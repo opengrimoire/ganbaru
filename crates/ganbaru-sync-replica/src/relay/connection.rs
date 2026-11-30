@@ -1,14 +1,16 @@
 //! The pinned TLS connection to the relay: dialing the configured endpoints under the server
-//! dial rule, certificate pinning, request framing with its bounds, and the one-shot claim,
-//! probe, and remove-space requests that need no relay session.
+//! dial rule, certificate pinning, request framing with its bounds, and the one-shot claim (with
+//! a setup token or an admin of a claimed space), probe, and remove-space requests that need no
+//! relay session.
 
 use super::{RelayError, RelayProblem, RelayTarget, relay_ranges, unexpected};
 use ganbaru_handoff::dial::{LoopbackPolicy, authorize_server_dial_target};
 use ganbaru_handoff::pairing::certificate_fingerprint;
 use ganbaru_handoff::protocol::relay::{
-    RELAY_ADMIN_DOMAIN, RELAY_EXPORTER_BYTES, RELAY_EXPORTER_LABEL, RELAY_PROTOCOL_VERSION,
-    RELAY_WAIT_TIMEOUT, RelayAdminAction, RelayAdminCommand, RelayBinding, RelayRefusalCode,
-    RelayRequest, RelayResponse, RelaySetupToken, encode_relay_bytes,
+    RELAY_ADMIN_DOMAIN, RELAY_CLAIM_ADMIN_DOMAIN, RELAY_CLAIM_DOMAIN, RELAY_EXPORTER_BYTES,
+    RELAY_EXPORTER_LABEL, RELAY_PROTOCOL_VERSION, RELAY_WAIT_TIMEOUT, RelayAdminAction,
+    RelayAdminCommand, RelayAuthorizedClaim, RelayBinding, RelayRefusalCode, RelayRequest,
+    RelayResponse, RelaySetupToken, encode_relay_bytes,
 };
 use ganbaru_handoff::protocol::{MAX_CONTROL_BYTES, read_frame, write_frame};
 use ganbaru_sync_contracts::{
@@ -193,6 +195,49 @@ impl Connection {
         }
     }
 
+    /// Claims the space without a setup token, on the authority of `claimant`: both its admin
+    /// and `admin`, which is in `admins`, sign the new space's first credential and admin set.
+    pub async fn claim_authorized(
+        &mut self,
+        claimant: &Claimant<'_>,
+        epoch: u32,
+        access: &RelayAccessKeyPair,
+        admin: &AdminKeyPair,
+        admins: &[AdminPublicKey],
+    ) -> Result<(), RelayError> {
+        let access_key = access.public_key();
+        let counter = 1;
+        let payload = self
+            .binding()
+            .authorized_claim_payload(&RelayAuthorizedClaim {
+                claimant: &claimant.space,
+                epoch,
+                access_key: &access_key,
+                admins,
+                counter,
+            });
+        let claimant_signature = claimant.admin.sign(RELAY_CLAIM_DOMAIN, &payload);
+        let signature = admin.sign(RELAY_CLAIM_ADMIN_DOMAIN, &payload);
+        let request = RelayRequest::ClaimAuthorized {
+            claimant: claimant.space.to_hex(),
+            claimant_signer: encode_relay_bytes(claimant.admin.public_key().as_bytes()),
+            claimant_signature: encode_relay_bytes(&claimant_signature),
+            epoch,
+            access_key: encode_relay_bytes(access_key.as_bytes()),
+            admins: admins
+                .iter()
+                .map(|key| encode_relay_bytes(key.as_bytes()))
+                .collect(),
+            counter,
+            signer: encode_relay_bytes(admin.public_key().as_bytes()),
+            signature: encode_relay_bytes(&signature),
+        };
+        match self.request(&request).await? {
+            RelayResponse::Claimed { epoch: claimed } if claimed == epoch => Ok(()),
+            other => Err(unexpected("Claimed", &other)),
+        }
+    }
+
     /// The last sequence of each writer the relay holds.
     pub(super) async fn ranges(&mut self) -> Result<VersionVector, RelayError> {
         match self.request(&RelayRequest::State).await? {
@@ -219,6 +264,37 @@ pub async fn claim_space(
     connection.hello().await?;
     connection
         .claim(token, first.epoch(), &access, admin, admins)
+        .await
+}
+
+/// A space the relay claimed with a setup token, with the admin key that answers for a further
+/// claim.
+#[derive(Clone, Copy, Debug)]
+pub struct Claimant<'a> {
+    /// The claimed space.
+    pub space: SpaceId,
+    /// An admin key in the relay's admin set of that space.
+    pub admin: &'a AdminKeyPair,
+}
+
+/// Claims `space` on the relay `target` names without a setup token, see
+/// [`Connection::claim_authorized`].
+pub async fn claim_space_authorized(
+    target: &RelayTarget,
+    space: SpaceId,
+    loopback: LoopbackPolicy,
+    claimant: &Claimant<'_>,
+    first: &ganbaru_sync_contracts::SpaceKey,
+    admin: &AdminKeyPair,
+    admins: &[AdminPublicKey],
+) -> Result<(), RelayError> {
+    let access = first
+        .relay_access_key(&space)
+        .map_err(|error| format!("derive relay access key: {error}"))?;
+    let mut connection = Connection::open(target, space, loopback).await?;
+    connection.hello().await?;
+    connection
+        .claim_authorized(claimant, first.epoch(), &access, admin, admins)
         .await
 }
 

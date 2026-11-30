@@ -1,5 +1,7 @@
 use crate::server::unix_time_ms;
-use crate::store::{AdminChange, ClaimRequest, RelayStore, RetentionPolicy, StoreError};
+use crate::store::{
+    AdminChange, ClaimAuthority, ClaimRequest, RelayStore, RetentionPolicy, StoreError,
+};
 use ganbaru_handoff::protocol::relay::{
     RelayAssetOutcome, RelayPushOutcome, RelayRefusalCode, RelaySetupToken,
 };
@@ -132,7 +134,7 @@ async fn claimed_store(
         .claim(
             &ClaimRequest {
                 space,
-                token: &token,
+                authority: ClaimAuthority::SetupToken(&token),
                 epoch: 1,
                 access_key: first.public_key(),
                 admins: &admins,
@@ -157,7 +159,7 @@ async fn claim_with(
         .claim(
             &ClaimRequest {
                 space,
-                token,
+                authority: ClaimAuthority::SetupToken(token),
                 epoch: 1,
                 access_key: first.public_key(),
                 admins: &admins,
@@ -183,7 +185,7 @@ async fn setup_tokens_claim_once_and_expire() {
     store.add_setup_token(&token, 1_000).await.unwrap();
     let claim = |space, token| ClaimRequest {
         space,
-        token,
+        authority: ClaimAuthority::SetupToken(token),
         epoch: 1,
         access_key: key.public_key(),
         admins: &admins,
@@ -801,5 +803,6 @@ async fn assets_store_read_and_expire_in_order_of_last_read() {
 }
 
 mod checkpoint;
+mod claims;
 mod mailbox;
 mod tls;

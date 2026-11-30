@@ -7,7 +7,7 @@ use super::{
 };
 use crate::identity::RelayIdentity;
 use crate::server::{ConnectionLimits, RelayServer, ServerProbe, unix_time_ms};
-use crate::store::{ClaimRequest, RelayStore, RetentionPolicy};
+use crate::store::{ClaimAuthority, ClaimRequest, RelayStore, RetentionPolicy};
 use ganbaru_handoff::pairing::certificate_fingerprint;
 use ganbaru_handoff::protocol::relay::{
     RELAY_ADMIN_DOMAIN, RELAY_AUTH_DOMAIN, RELAY_EPOCH_DOMAIN, RELAY_EXPORTER_BYTES,
@@ -520,7 +520,7 @@ async fn stale_epoch_credentials_below_the_claim_epoch_are_refused() {
         .claim(
             &ClaimRequest {
                 space,
-                token: &token,
+                authority: ClaimAuthority::SetupToken(&token),
                 epoch: 4,
                 access_key: access(&space, 4).public_key(),
                 admins: &admins,
@@ -1329,4 +1329,5 @@ async fn a_recreated_space_never_repeats_a_generation() {
 }
 
 mod checkpoint;
+mod claims;
 mod mailbox;

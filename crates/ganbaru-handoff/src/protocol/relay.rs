@@ -45,6 +45,12 @@ pub const RELAY_AUTH_DOMAIN: &[u8] = b"ganbaru-sync/relay-auth/v1";
 pub const RELAY_EPOCH_DOMAIN: &[u8] = b"ganbaru-sync/relay-epoch/v1";
 /// Signature domain of a relay admin command, signed with an admin key of the space.
 pub const RELAY_ADMIN_DOMAIN: &[u8] = b"ganbaru-sync/relay-admin/v1";
+/// Signature domain of the authorization for a further space, signed with an admin key of the
+/// claimed space that answers for it.
+pub const RELAY_CLAIM_DOMAIN: &[u8] = b"ganbaru-sync/relay-claim/v1";
+/// Signature domain of the proof that an authorized claim comes from an admin of the new space,
+/// signed with an admin key of the new space.
+pub const RELAY_CLAIM_ADMIN_DOMAIN: &[u8] = b"ganbaru-sync/relay-claim-admin/v1";
 /// TLS exporter label that binds relay signatures to one connection.
 pub const RELAY_EXPORTER_LABEL: &[u8] = b"ganbaru relay auth";
 /// Bytes taken from the TLS exporter.
@@ -104,6 +110,9 @@ const CHECKPOINT_TEXT_LENGTH: usize = base64_length(RELAY_CHECKPOINT_LOCATOR_BYT
 const CHECKPOINT_CHUNK_TEXT_BYTES: usize = base64_length(RELAY_CHECKPOINT_CHUNK_BYTES);
 /// Room for the message kind and the fixed fields around a deposit.
 const DEPOSIT_OVERHEAD: usize = 256;
+/// Room for the message kind and the fixed fields of an authorized claim around its admin list:
+/// the claimant, two signers, two signatures, the access key, the epoch, and the counter.
+const CLAIM_OVERHEAD: usize = 1024;
 /// JSON object around one message of a poll page: its sequence and the field names.
 const MAILBOX_ENTRY_OVERHEAD: usize = 64;
 /// JSON quotes and separator around one base64url string in a list.
@@ -128,6 +137,10 @@ const _: () = assert!(
 );
 const _: () = assert!(
     MAX_MAILBOX_MESSAGE_TEXT_BYTES + DEPOSIT_OVERHEAD <= super::MAX_UNAUTHENTICATED_CONTROL_BYTES
+);
+const _: () = assert!(
+    MAX_RELAY_ADMIN_KEYS * (KEY_TEXT_LENGTH + LIST_ITEM_OVERHEAD) + CLAIM_OVERHEAD
+        <= super::MAX_UNAUTHENTICATED_CONTROL_BYTES
 );
 const _: () = assert!(
     MAX_RELAY_MAILBOX_PAGE_MESSAGES * (MAX_MAILBOX_MESSAGE_TEXT_BYTES + MAILBOX_ENTRY_OVERHEAD)
@@ -266,6 +279,24 @@ fn check_bounded_text(label: &str, text: &str, max_length: usize) -> Result<(), 
     }
 }
 
+/// Checks the fields every claim carries about the space it creates.
+fn check_claim(
+    access_key: &str,
+    admins: &[String],
+    signer: &str,
+    signature: &str,
+) -> Result<(), String> {
+    check_fixed_text("relay access key", access_key, KEY_TEXT_LENGTH)?;
+    if admins.is_empty() || admins.len() > MAX_RELAY_ADMIN_KEYS {
+        return Err("relay admin set is invalid".to_string());
+    }
+    for admin in admins {
+        check_fixed_text("relay admin key", admin, KEY_TEXT_LENGTH)?;
+    }
+    check_fixed_text("relay admin key", signer, KEY_TEXT_LENGTH)?;
+    check_fixed_text("relay signature", signature, SIGNATURE_TEXT_LENGTH)
+}
+
 fn check_vector(have: &[SyncSeq]) -> Result<(), String> {
     if have.len() > MAX_WRITERS_PER_SPACE {
         return Err("relay vector has too many writers".to_string());
@@ -351,6 +382,37 @@ impl RelayBinding {
         }
         payload
     }
+
+    /// Payload both signatures of an authorized claim cover. The binding's space is the new one.
+    pub fn authorized_claim_payload(&self, claim: &RelayAuthorizedClaim<'_>) -> Vec<u8> {
+        let mut payload =
+            self.payload(16 + 8 + 4 + 1 + PUBLIC_KEY_BYTES * (MAX_RELAY_ADMIN_KEYS + 1));
+        payload.extend_from_slice(claim.claimant.as_bytes());
+        payload.extend_from_slice(&claim.counter.to_be_bytes());
+        payload.extend_from_slice(&claim.epoch.to_be_bytes());
+        payload.extend_from_slice(claim.access_key.as_bytes());
+        // The admin count is bounded by MAX_RELAY_ADMIN_KEYS, far below u8::MAX.
+        payload.push(u8::try_from(claim.admins.len()).unwrap_or(u8::MAX));
+        for admin in claim.admins {
+            payload.extend_from_slice(admin.as_bytes());
+        }
+        payload
+    }
+}
+
+/// A claim of a further space in the form its two signatures cover.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RelayAuthorizedClaim<'a> {
+    /// Claimed space whose admin authorizes the claim.
+    pub claimant: &'a SpaceId,
+    /// First epoch of the new space.
+    pub epoch: u32,
+    /// Access key of that epoch.
+    pub access_key: &'a RelayAccessPublicKey,
+    /// Admin set of the new space.
+    pub admins: &'a [AdminPublicKey],
+    /// First admin counter of the new space.
+    pub counter: u64,
 }
 
 /// The context every mailbox owner signature is bound to: the connection's TLS exporter and
@@ -449,6 +511,21 @@ pub enum RelayRequest {
         signer: String,
         signature: String,
     },
+    /// Creates the space without a setup token, on the authority of an admin of `claimant`, a
+    /// space claimed with one. Both signatures cover [`RelayBinding::authorized_claim_payload`]:
+    /// the claimant's under [`RELAY_CLAIM_DOMAIN`] and the new space's admin under
+    /// [`RELAY_CLAIM_ADMIN_DOMAIN`].
+    ClaimAuthorized {
+        claimant: String,
+        claimant_signer: String,
+        claimant_signature: String,
+        epoch: u32,
+        access_key: String,
+        admins: Vec<String>,
+        counter: u64,
+        signer: String,
+        signature: String,
+    },
     /// Runs an admin command signed by an admin key of the space.
     Admin {
         #[serde(flatten)]
@@ -535,6 +612,7 @@ impl RelayRequest {
             Self::Hello { .. }
                 | Self::Auth { .. }
                 | Self::Claim { .. }
+                | Self::ClaimAuthorized { .. }
                 | Self::Admin { .. }
                 | Self::MailboxHello { .. }
                 | Self::MailboxCreate { .. }
@@ -560,16 +638,21 @@ impl Frame for RelayRequest {
                 signer,
                 signature,
                 ..
+            } => check_claim(access_key, admins, signer, signature),
+            Self::ClaimAuthorized {
+                claimant,
+                claimant_signer,
+                claimant_signature,
+                access_key,
+                admins,
+                signer,
+                signature,
+                ..
             } => {
-                check_fixed_text("relay access key", access_key, KEY_TEXT_LENGTH)?;
-                if admins.is_empty() || admins.len() > MAX_RELAY_ADMIN_KEYS {
-                    return Err("relay admin set is invalid".to_string());
-                }
-                for admin in admins {
-                    check_fixed_text("relay admin key", admin, KEY_TEXT_LENGTH)?;
-                }
-                check_fixed_text("relay admin key", signer, KEY_TEXT_LENGTH)?;
-                check_fixed_text("relay signature", signature, SIGNATURE_TEXT_LENGTH)
+                check_hex("relay space", claimant, SPACE_TEXT_LENGTH)?;
+                check_fixed_text("relay admin key", claimant_signer, KEY_TEXT_LENGTH)?;
+                check_fixed_text("relay signature", claimant_signature, SIGNATURE_TEXT_LENGTH)?;
+                check_claim(access_key, admins, signer, signature)
             }
             Self::Admin {
                 action,
@@ -731,6 +814,9 @@ pub enum RelayRefusalCode {
     UnknownCheckpoint,
     /// The relay, or the space's share of it, holds as many checkpoints or bytes as it may.
     CheckpointFull,
+    /// The claimant already claimed as many spaces as it may, or the relay takes no authorized
+    /// claims.
+    ClaimLimit,
 }
 
 /// What happened to one pushed record.
@@ -1341,6 +1427,128 @@ mod tests {
                 }
             )
         );
+    }
+
+    #[test]
+    fn authorized_claims_bind_every_field_of_the_new_space() {
+        let access = |epoch| {
+            SpaceKey::generate(epoch)
+                .unwrap()
+                .relay_access_key(&binding().space)
+                .unwrap()
+                .public_key()
+        };
+        let admin = || AdminKeyPair::generate().unwrap().1.public_key();
+        let (first, second) = (access(1), access(1));
+        let admins = [admin(), admin()];
+        let claimant = SpaceId::from_bytes([9; 16]);
+        let claim = RelayAuthorizedClaim {
+            claimant: &claimant,
+            epoch: 1,
+            access_key: &first,
+            admins: &admins,
+            counter: 1,
+        };
+        let payload = binding().authorized_claim_payload(&claim);
+        let changed = [
+            RelayAuthorizedClaim {
+                claimant: &binding().space,
+                ..claim
+            },
+            RelayAuthorizedClaim { epoch: 2, ..claim },
+            RelayAuthorizedClaim {
+                access_key: &second,
+                ..claim
+            },
+            RelayAuthorizedClaim {
+                admins: &admins[..1],
+                ..claim
+            },
+            RelayAuthorizedClaim {
+                counter: 2,
+                ..claim
+            },
+        ];
+        for other in &changed {
+            assert_ne!(payload, binding().authorized_claim_payload(other));
+        }
+        for other in [
+            RelayBinding {
+                exporter: [8; RELAY_EXPORTER_BYTES],
+                ..binding()
+            },
+            RelayBinding {
+                space: SpaceId::from_bytes([4; 16]),
+                ..binding()
+            },
+        ] {
+            assert_ne!(payload, other.authorized_claim_payload(&claim));
+        }
+        let (_, signer) = AdminKeyPair::generate().unwrap();
+        let signature = signer.sign(RELAY_CLAIM_DOMAIN, &payload);
+        assert!(
+            signer
+                .public_key()
+                .verify(RELAY_CLAIM_DOMAIN, &payload, &signature)
+        );
+        for domain in [RELAY_CLAIM_ADMIN_DOMAIN, RELAY_ADMIN_DOMAIN] {
+            assert!(!signer.public_key().verify(domain, &payload, &signature));
+        }
+    }
+
+    #[test]
+    fn authorized_claims_validate_every_field_and_fit_an_unauthenticated_frame() {
+        let key = || encode_relay_bytes(&[1; PUBLIC_KEY_BYTES]);
+        let signature = || encode_relay_bytes(&[2; SIGNATURE_BYTES]);
+        let wire = |claim: RelayRequest| serde_json::to_value(claim).unwrap();
+        let valid = wire(RelayRequest::ClaimAuthorized {
+            claimant: binding().space.to_hex(),
+            claimant_signer: key(),
+            claimant_signature: signature(),
+            epoch: u32::MAX,
+            access_key: key(),
+            admins: vec![key(); MAX_RELAY_ADMIN_KEYS],
+            counter: u64::MAX,
+            signer: key(),
+            signature: signature(),
+        });
+        let check = |value: serde_json::Value| {
+            serde_json::from_value::<RelayRequest>(value)
+                .map_err(|error| error.to_string())
+                .and_then(|request| request.validate())
+        };
+        assert!(check(valid.clone()).is_ok());
+        assert!(
+            serde_json::to_vec(&valid).unwrap().len()
+                <= super::super::MAX_UNAUTHENTICATED_CONTROL_BYTES
+        );
+        let bad = [
+            ("claimant", serde_json::json!("ZZ")),
+            (
+                "claimant",
+                serde_json::json!(format!("{}00", binding().space.to_hex())),
+            ),
+            ("claimant_signer", serde_json::json!("AAAA")),
+            (
+                "claimant_signature",
+                serde_json::json!(format!("{}A", signature())),
+            ),
+            ("access_key", serde_json::json!("!".repeat(KEY_TEXT_LENGTH))),
+            ("admins", serde_json::json!([])),
+            (
+                "admins",
+                serde_json::json!(vec![key(); MAX_RELAY_ADMIN_KEYS + 1]),
+            ),
+            ("admins", serde_json::json!(["AAAA"])),
+            ("signer", serde_json::json!("")),
+            ("signature", serde_json::json!("AAAA")),
+            ("epoch", serde_json::json!(-1)),
+        ];
+        for (field, value) in bad {
+            let mut damaged = valid.clone();
+            damaged[field] = value;
+            assert!(check(damaged).is_err(), "{field}");
+        }
     }
 
     #[test]

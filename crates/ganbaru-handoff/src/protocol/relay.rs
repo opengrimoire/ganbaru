@@ -27,8 +27,14 @@ use serde::{Deserialize, Serialize};
 use std::fmt;
 use std::time::Duration;
 
+mod authorization;
 mod checkpoint;
 
+pub use authorization::{
+    MAX_RELAY_AUTHORIZATION_LANE_BYTES, MAX_RELAY_AUTHORIZATION_PAGE,
+    MAX_RELAY_AUTHORIZATION_POSITION, MAX_RELAY_AUTHORIZATION_RECORDS,
+    RELAY_AUTHORIZATION_PUSH_DOMAIN, RelayAuthorizationPage,
+};
 pub use checkpoint::{
     RELAY_CHECKPOINT_CHUNK_BYTES, RELAY_CHECKPOINT_DIGEST_BYTES, RELAY_CHECKPOINT_LOCATOR_BYTES,
     RELAY_CHECKPOINT_SECRET_BYTES, RelayCheckpointGrant, RelayCheckpointLocator,
@@ -36,7 +42,7 @@ pub use checkpoint::{
 };
 
 /// Version of the relay exchange; a relay refuses any other version.
-pub const RELAY_PROTOCOL_VERSION: u16 = 1;
+pub const RELAY_PROTOCOL_VERSION: u16 = 2;
 /// Default TCP port of a relay server.
 pub const RELAY_PORT: u16 = 43_823;
 /// Signature domain of a relay access credential.
@@ -540,8 +546,21 @@ pub enum RelayRequest {
     Push { records: Vec<String> },
     /// Fetches records after a version vector.
     Pull { have: Vec<SyncSeq> },
-    /// Waits until the relay holds records after a version vector.
-    Wait { have: Vec<SyncSeq> },
+    /// Waits until the relay holds records after a version vector, or authorization records
+    /// after the arrival position `authorization_after`.
+    Wait {
+        have: Vec<SyncSeq>,
+        authorization_after: u64,
+    },
+    /// Stores sealed authorization records, signed with an admin key the space keeps on the
+    /// relay, see [`RelayBinding::authorization_push_payload`].
+    AuthorizationPush {
+        signer: String,
+        signature: String,
+        records: Vec<String>,
+    },
+    /// Fetches sealed authorization records after an arrival position.
+    AuthorizationPull { after: u64 },
     /// Fetches the key epoch entries registered after `after`.
     Epochs { after: u32 },
     /// Registers `epoch`, the current epoch plus one, with its access key and key epoch entry.
@@ -686,7 +705,24 @@ impl Frame for RelayRequest {
                 }
                 Ok(())
             }
-            Self::Pull { have } | Self::Wait { have } => check_vector(have),
+            Self::Pull { have } => check_vector(have),
+            Self::Wait {
+                have,
+                authorization_after,
+            } => {
+                authorization::check_position(*authorization_after)?;
+                check_vector(have)
+            }
+            Self::AuthorizationPush {
+                signer,
+                signature,
+                records,
+            } => {
+                check_fixed_text("relay admin key", signer, KEY_TEXT_LENGTH)?;
+                check_fixed_text("relay signature", signature, SIGNATURE_TEXT_LENGTH)?;
+                authorization::check_push(records)
+            }
+            Self::AuthorizationPull { after } => authorization::check_position(*after),
             Self::RegisterEpoch {
                 access_key,
                 entry,
@@ -817,6 +853,8 @@ pub enum RelayRefusalCode {
     /// The claimant already claimed as many spaces as it may, or the relay takes no authorized
     /// claims.
     ClaimLimit,
+    /// The space's authorization record lane holds as many records or bytes as it may.
+    AuthorizationFull,
 }
 
 /// What happened to one pushed record.
@@ -960,6 +998,10 @@ pub enum RelayResponse {
     CheckpointOpened { size: u64, digest: String },
     /// One chunk of the opened checkpoint. After the last one the relay no longer holds it.
     CheckpointChunk { data: String },
+    /// Every pushed authorization record is stored.
+    AuthorizationStored,
+    /// A page of the authorization record lane.
+    AuthorizationRecords { page: RelayAuthorizationPage },
     /// The request was refused.
     Refused {
         code: RelayRefusalCode,
@@ -1014,7 +1056,9 @@ impl Frame for RelayResponse {
             | Self::MailboxAcknowledged { .. }
             | Self::MailboxRemoved
             | Self::CheckpointOffered
-            | Self::CheckpointStored { .. } => Ok(()),
+            | Self::CheckpointStored { .. }
+            | Self::AuthorizationStored => Ok(()),
+            Self::AuthorizationRecords { page } => page.validate(),
             Self::CheckpointOpened { size, digest } => {
                 check_fixed_text("relay checkpoint digest", digest, CHECKPOINT_TEXT_LENGTH)?;
                 if *size == 0 || *size > super::MAX_SYNC_CHECKPOINT_BYTES {

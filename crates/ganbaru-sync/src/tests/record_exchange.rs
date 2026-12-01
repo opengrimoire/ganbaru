@@ -18,8 +18,8 @@ use super::replica::{
     device_key, enroll_entry, person, proposal,
 };
 use crate::{
-    AuthorizationView, EvidenceOutcome, RecordClass, RecordCursor, RecordEnvelope, RecordRole,
-    StoreOutcome, StoreRefusal,
+    AuthorizationView, EvidenceOutcome, LaneBounds, LaneItem, LaneTier, RecordClass, RecordCursor,
+    RecordEnvelope, RecordRole, StoreOutcome, StoreRefusal,
 };
 
 use std::collections::BTreeSet;
@@ -106,6 +106,131 @@ fn pages_carry_the_whole_store_once_and_select_the_same_head_without_operations(
         assert_eq!(view(&mut phone).await, view(&mut hub).await);
         // A second delivery stores nothing new.
         assert_eq!(admit(&mut phone, &envelopes).await.admitted, 0);
+    });
+}
+
+/// The lane selection of `replica` for a lane of `bytes`, with the bytes of each item.
+async fn lane(replica: &mut Replica, bytes: u64) -> Vec<(LaneItem, Vec<u8>)> {
+    let bounds = LaneBounds {
+        bytes,
+        records: 65_536,
+        overhead: 10,
+    };
+    let items = replica
+        .engine
+        .lane_selection(&mut replica.conn, &replica.ctx, &bounds)
+        .await
+        .unwrap();
+    let mut selected = Vec::new();
+    for item in items {
+        let envelope = replica
+            .engine
+            .lane_envelope(&mut replica.conn, &replica.ctx, &item)
+            .await
+            .unwrap();
+        assert_eq!(item.bytes, envelope.len() as u64 + 10);
+        selected.push((item, envelope));
+    }
+    selected
+}
+
+#[test]
+fn a_lane_holds_the_chain_whole_and_verified_envelopes_within_their_shares() {
+    block_on(async {
+        let mut hub = anchor_with_admins(95).await;
+        let (envelopes, _) = all_pages(&mut hub, PAGE_ENVELOPES).await;
+        // A lane without room still lists the chain, which a fresh member selects alone.
+        let chain = lane(&mut hub, 0).await;
+        assert!(chain.iter().all(|(item, _)| item.tier == LaneTier::Chain));
+        let records = chain
+            .iter()
+            .filter(|(item, _)| item.role == RecordRole::Record)
+            .count();
+        assert!(records >= 3, "{records}");
+        let sent: Vec<Vec<u8>> = chain.iter().map(|(_, bytes)| bytes.clone()).collect();
+        let mut phone = Replica::new(30, 95).await;
+        let now_ms = phone.now_ms;
+        phone
+            .engine
+            .admit_records(&mut phone.conn, &phone.ctx, &sent, now_ms)
+            .await
+            .unwrap();
+        phone.apply_all().await.unwrap();
+        assert_eq!(view(&mut phone).await, view(&mut hub).await);
+
+        // Records outside the chain, as a member's own writer certifies them.
+        let genesis = envelopes
+            .iter()
+            .find(|envelope| envelope.role == RecordRole::Certificate)
+            .expect("a certificate");
+        let identity = Identity::new([77; 32], &device_key(&person(), 22), &device_id(22), None);
+        let mut junk = vec![genesis_of(&genesis.bytes, &identity)];
+        let template = envelopes
+            .iter()
+            .rev()
+            .find(|envelope| envelope.role == RecordRole::Record)
+            .expect("a record");
+        for index in 0..40u8 {
+            let previous = Envelope::decode(junk.last().unwrap()).unwrap();
+            let mut operation = Envelope::decode(&template.bytes)
+                .unwrap()
+                .operation()
+                .unwrap();
+            let Content::Authorization(record) = &mut operation.content else {
+                panic!("a record");
+            };
+            record.previous_entry_hash = [index; 32];
+            operation.writer = previous.writer;
+            operation.seq = previous.seq + 1;
+            operation.previous_hash = previous.hash();
+            junk.push(operation.seal(&identity.key).unwrap().into_bytes());
+        }
+        let before = hub
+            .engine
+            .lane_fingerprint(&mut hub.conn, &hub.ctx)
+            .await
+            .unwrap();
+        // Without the certificate nothing of it is verified, so nothing of it travels.
+        let now_ms = hub.now_ms;
+        hub.engine
+            .admit_records(&mut hub.conn, &hub.ctx, &junk[1..3], now_ms)
+            .await
+            .unwrap();
+        let wide = lane(&mut hub, 1 << 30).await;
+        assert!(wide.iter().all(|(_, bytes)| !junk.contains(bytes)));
+        hub.engine
+            .admit_records(&mut hub.conn, &hub.ctx, &junk, now_ms)
+            .await
+            .unwrap();
+        let after = hub
+            .engine
+            .lane_fingerprint(&mut hub.conn, &hub.ctx)
+            .await
+            .unwrap();
+        assert_ne!(before, after);
+        let wide = lane(&mut hub, 1 << 30).await;
+        assert!(
+            junk[1..]
+                .iter()
+                .all(|one| wide.iter().any(|(_, bytes)| bytes == one))
+        );
+        let bound = 64 * 1024;
+        let narrow = lane(&mut hub, bound).await;
+        assert!(narrow.iter().is_sorted_by_key(|(item, _)| item.tier));
+        assert_eq!(narrow[..chain.len()], chain[..]);
+        for tier in [LaneTier::Contest, LaneTier::Evidence, LaneTier::Rest] {
+            let bytes: u64 = narrow
+                .iter()
+                .filter(|(item, _)| item.tier >= tier && item.tier != LaneTier::Chain)
+                .map(|(item, _)| item.bytes)
+                .sum();
+            assert!(bytes <= bound / 8 * tier.eighths_with_later());
+        }
+        assert!(
+            junk[1..]
+                .iter()
+                .any(|one| narrow.iter().all(|(_, bytes)| bytes != one))
+        );
     });
 }
 

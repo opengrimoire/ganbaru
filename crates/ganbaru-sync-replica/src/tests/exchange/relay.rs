@@ -17,6 +17,7 @@ use crate::authority::{self, Enrollment};
 use crate::client::{MAX_EXCHANGE_BYTES, PeerIds};
 use crate::keys::SpaceKeys;
 use crate::outbox::Outbox;
+use crate::records::RecordExchange;
 use crate::relay::{
     Claimant, Connection, RelayError, RelayLimits, RelayPass, RelayProblem, RelaySession,
     RelayTarget, UNMETERED_MAX_ASSET_BYTES, claim_space, claim_space_authorized,
@@ -29,7 +30,7 @@ use ganbaru_handoff::protocol::relay::{
 };
 use ganbaru_server::identity::RelayIdentity;
 use ganbaru_server::server::{ConnectionLimits, RelayServer, unix_time_ms};
-use ganbaru_server::store::{RelayStore, RetentionPolicy};
+use ganbaru_server::store::{AuthorizationPolicy, RelayStore, RetentionPolicy};
 use ganbaru_sync::assets::AssetRef;
 use ganbaru_sync::{AuthorizationView, RelayKeys};
 use ganbaru_sync_contracts::bounds::RELAY_ASSET_CHUNK_BYTES;
@@ -47,6 +48,7 @@ use std::time::Duration;
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
 
+mod authorization;
 mod checkpoint;
 mod mailbox;
 
@@ -66,12 +68,18 @@ impl Drop for TestRelay {
 }
 
 async fn start_relay(label: &str) -> TestRelay {
+    start_relay_with(label, AuthorizationPolicy::default()).await
+}
+
+/// [`start_relay`] with the authorization lane limits `policy`.
+async fn start_relay_with(label: &str, policy: AuthorizationPolicy) -> TestRelay {
     let directory = TestDirectory::new(label);
     let identity = RelayIdentity::load_or_create(directory.path()).expect("relay identity");
     let database = directory.path().join("relay.sqlite");
     let store = RelayStore::open(&database, RetentionPolicy::default())
         .await
-        .expect("relay store");
+        .expect("relay store")
+        .with_authorization_policy(policy);
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind relay");
     let server = RelayServer::new(
         listener,
@@ -97,6 +105,7 @@ async fn start_relay(label: &str) -> TestRelay {
 struct Keyed {
     replica: Replica,
     keys: Arc<SpaceKeys>,
+    records: RecordExchange,
 }
 
 fn new_space_keys(device_id: &str) -> Arc<SpaceKeys> {
@@ -165,7 +174,11 @@ async fn keyed_space(label: &str, members: &[&str]) -> (Keyed, Vec<Keyed>) {
         .expect("sign the member's device key");
         sequence_here(&mut hub_replica, &published).await;
         replica.writer.attach_keys(keys.clone());
-        keyed.push(Keyed { replica, keys });
+        keyed.push(Keyed {
+            replica,
+            keys,
+            records: RecordExchange::default(),
+        });
     }
     let (transport, _changes) = hub(&hub_replica);
     for member in &mut keyed {
@@ -183,6 +196,7 @@ async fn keyed_space(label: &str, members: &[&str]) -> (Keyed, Vec<Keyed>) {
         Keyed {
             replica: hub_replica,
             keys: hub_space_keys,
+            records: RecordExchange::default(),
         },
         keyed,
     )
@@ -258,6 +272,8 @@ impl Keyed {
             engine: &self.replica.engine,
             pool: &self.replica.pool,
             ctx: &self.replica.ctx,
+            own_device_id: &self.replica.device_id,
+            records: &self.records,
             holder: self.keys.as_ref(),
             admin: admin.then_some(&admin_key),
             own_writers: &own_writers,

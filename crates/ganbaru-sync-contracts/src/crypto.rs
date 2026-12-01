@@ -299,16 +299,23 @@ pub enum Subkey {
     BackupWrap,
     /// Relay asset ids, taken from epoch 1 only so ids stay stable across rotations.
     RelayAssetId,
+    /// Relay authorization record encryption.
+    RelayAuthorization,
+    /// Relay authorization record ids, taken from epoch 1 only so ids stay stable across
+    /// rotations.
+    RelayAuthorizationId,
 }
 
 impl Subkey {
     /// Every purpose.
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 7] = [
         Self::RelayRecord,
         Self::RelayAsset,
         Self::RelayAccess,
         Self::BackupWrap,
         Self::RelayAssetId,
+        Self::RelayAuthorization,
+        Self::RelayAuthorizationId,
     ];
 
     /// The HKDF info label of the purpose.
@@ -319,6 +326,8 @@ impl Subkey {
             Self::RelayAccess => b"ganbaru-sync/relay-access/v1",
             Self::BackupWrap => b"ganbaru-sync/backup-wrap/v1",
             Self::RelayAssetId => b"ganbaru-sync/relay-asset-id/v1",
+            Self::RelayAuthorization => b"ganbaru-sync/relay-authorization/v1",
+            Self::RelayAuthorizationId => b"ganbaru-sync/relay-authorization-id/v1",
         }
     }
 }

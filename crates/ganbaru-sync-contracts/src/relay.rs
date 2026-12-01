@@ -7,6 +7,18 @@
 //! AAD covers every header byte, so a relay cannot move a ciphertext to another slot. Opening a
 //! record checks the decrypted operation against the clear slot, and reassembling an asset checks
 //! chunk order, completeness, and the plaintext digest.
+//!
+//! [`RelayAuthorizationRecord`] seals one envelope of the authorization record store for the
+//! relay's record lane.
+
+mod authorization;
+
+pub use authorization::{
+    MAX_RELAY_AUTHORIZATION_BYTES, RELAY_AUTHORIZATION_DOMAIN, RELAY_AUTHORIZATION_HEADER_BYTES,
+    RELAY_AUTHORIZATION_ID_BYTES, RELAY_AUTHORIZATION_MAGIC, RELAY_AUTHORIZATION_VERSION,
+    RelayAuthorizationHeader, RelayAuthorizationId, RelayAuthorizationRecord,
+    relay_authorization_aad,
+};
 
 use crate::bounds::{
     MAX_CERTIFICATE_BYTES, MAX_OPERATION_BYTES, MAX_RELAY_ASSET_BYTES, MAX_RELAY_ASSET_CHUNKS,

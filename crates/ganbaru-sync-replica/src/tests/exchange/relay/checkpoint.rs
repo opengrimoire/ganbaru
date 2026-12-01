@@ -37,6 +37,8 @@ async fn upload(
         engine: &hub.replica.engine,
         pool: &hub.replica.pool,
         ctx: &hub.replica.ctx,
+        own_device_id: &hub.replica.device_id,
+        records: &hub.records,
         holder: hub.keys.as_ref(),
         admin: None,
         own_writers: &own_writers,

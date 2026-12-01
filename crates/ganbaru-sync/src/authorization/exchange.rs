@@ -20,6 +20,10 @@ use crate::error::{SyncResult, corrupt};
 use crate::log::{self, seq_i64, stored_u64};
 use crate::{Engine, SpaceContext, records};
 
+mod lane;
+
+pub use lane::{LaneBounds, LaneItem, LaneTier};
+
 /// Envelope classes of the exchange, in serving priority.
 pub const RECORD_CLASSES: usize = 5;
 

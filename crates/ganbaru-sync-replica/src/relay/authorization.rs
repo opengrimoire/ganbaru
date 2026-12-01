@@ -104,24 +104,35 @@ impl LaneUse {
     }
 }
 
-/// The key a lane record is sealed under, `None` while this device seals none: it does not
-/// anchor the space, the log takes no entries, a removal still waits for its key epoch, or the
-/// session at `epoch` and the newest key this device holds are not both at the log's key epoch.
-/// A removed device may hold any earlier key.
-pub(crate) fn lane_key<'k>(
+/// The key a relay lane's frame is sealed under, `None` while nothing is sealed: the log takes
+/// no entries, a removal still waits for its key epoch, or the session at `epoch` and the newest
+/// key this device holds are not both at the log's key epoch. A removed device may hold any
+/// earlier key.
+pub(crate) fn seal_key<'k>(
     keys: &'k RelayKeys,
     view: &AuthorizationView,
-    own_device_id: &str,
     epoch: u32,
 ) -> Option<&'k SpaceKey> {
-    (view.anchor_device_id == own_device_id
-        && view.pending_removal.is_none()
+    (view.pending_removal.is_none()
         && view.closed_revision.is_none()
         && view.frozen_at.is_none()
         && view.key_epoch == epoch
         && keys.newest_epoch() == Some(epoch))
     .then(|| keys.key(epoch))
     .flatten()
+}
+
+/// The key an authorization record is sealed under: [`seal_key`] while this device anchors the
+/// space.
+pub(crate) fn lane_key<'k>(
+    keys: &'k RelayKeys,
+    view: &AuthorizationView,
+    own_device_id: &str,
+    epoch: u32,
+) -> Option<&'k SpaceKey> {
+    (view.anchor_device_id == own_device_id)
+        .then(|| seal_key(keys, view, epoch))
+        .flatten()
 }
 
 impl RelaySession<'_> {

@@ -7,6 +7,8 @@
 //! The personal space keeps the pass in `service.rs`. A shared space joins the pass while its
 //! row is active and holds a charter, and leaves it when the space closes.
 
+#[cfg(desktop)]
+use super::ProposalRequest;
 use super::host::SyncHost;
 use super::relay_pass::relay_step;
 use super::status::{HeldView, RelayDeliveryView, SyncPhase, SyncState, SyncStatusView};
@@ -21,6 +23,9 @@ use crate::peers::admission::fingerprint_hex;
 use crate::peers::book::PeerBook;
 use crate::quarantine::{PullSkips, Quarantine};
 use crate::records::{RecordExchange, RecordLink};
+use crate::relay::ProposalRole;
+#[cfg(desktop)]
+use crate::relay::RelayedProposal;
 use crate::spaces;
 use crate::writer::ActiveWriter;
 use ganbaru_handoff::pairing::PairingManager;
@@ -28,11 +33,15 @@ use ganbaru_handoff::protocol::{ControlMessage, MAX_SYNC_SPACES};
 use ganbaru_sync::{AuthorizationView, PurgeRefusal, SpaceContext, compaction_limit, local};
 #[cfg(desktop)]
 use ganbaru_sync_contracts::ProposalRejection;
-use ganbaru_sync_contracts::{DeviceKind, Digest32, Seq, SpaceId, VersionVector, WriterId};
+use ganbaru_sync_contracts::{
+    DeviceKind, Digest32, Seq, SignedProposal, SpaceId, VersionVector, WriterId,
+};
 use sqlx::SqlitePool;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+#[cfg(desktop)]
+use tokio::sync::oneshot;
 
 mod child_enrollment;
 #[cfg(desktop)]
@@ -1143,6 +1152,10 @@ impl<H: SyncHost> SpacePass<'_, '_, H> {
                 exchanged = true;
             }
         }
+        #[cfg(desktop)]
+        let mut relayed = Vec::new();
+        // The proposals the outbox held when this pass offered them to the relay.
+        let mut offered = None;
         // A paused pass keeps the last relay status.
         if !self.moves_operations(state) {
             state.status.relay = None;
@@ -1152,7 +1165,13 @@ impl<H: SyncHost> SpacePass<'_, '_, H> {
                 .set(name_relay::RelayNaming::Due, &mut state.status);
         } else if self.relay {
             let previous = state.status.relay.as_ref();
-            let step = relay_step(session, &state.records, &state.writer, previous).await;
+            let role = self.proposal_role().await?;
+            if matches!(role, ProposalRole::Deposit(_)) {
+                offered = Some(self.waiting_proposals().await?);
+            }
+            let step = relay_step(session, &state.records, &state.writer, previous, role).await;
+            #[cfg(desktop)]
+            relayed.extend(step.proposals);
             exchanged |= step.status.is_some();
             outcome.more |= step.more;
             state.status.relay = step.status;
@@ -1167,6 +1186,16 @@ impl<H: SyncHost> SpacePass<'_, '_, H> {
             }
         }
         if self.moves_operations(state) {
+            match self.waiting_proposals().await {
+                // What the outbox gained since the relay step goes to the relay on the next pass.
+                Ok(waiting) => {
+                    outcome.more |= state.status.relay.is_some()
+                        && offered.is_some_and(|offered| !waiting.is_subset(&offered));
+                }
+                Err(error) => state
+                    .status
+                    .report(format!("follow the proposal outbox: {error}")),
+            }
             // The exchange and the apply may have moved the anchor, so the outbox goes to the
             // anchor the log names now.
             let head = read_head(session).await?;
@@ -1187,7 +1216,7 @@ impl<H: SyncHost> SpacePass<'_, '_, H> {
         {
             // Members learn of the new records from this device's links or from the relay.
             let reaches_members = !self.links.is_empty() || state.status.relay.is_some();
-            outcome.more |= self.sequence_proposals(state).await? && reaches_members;
+            outcome.more |= self.sequence_proposals(state, relayed).await? && reaches_members;
             self.upload_joiner_checkpoints(state).await;
             if self.moves_operations(state) {
                 match self.take_from_old_anchor(state).await {
@@ -1353,16 +1382,55 @@ impl<H: SyncHost> SpacePass<'_, '_, H> {
         }
     }
 
-    /// Sequences the queued proposals of the space when this device anchors it, may sequence,
-    /// and the space moves operations, and refuses them otherwise. Returns whether an entry was
-    /// sealed.
+    /// The proposals that wait for the anchor, after following the selected chain with
+    /// [`Outbox::prune`], so one whose entry came back over the relay settles with no link to the
+    /// anchor.
+    async fn waiting_proposals(&self) -> Result<BTreeSet<Digest32>, String> {
+        let session = self.session;
+        let path = session.space_files.outbox_path();
+        let mut outbox = blocking(move || Outbox::load(&path)).await?;
+        if outbox.entries().is_empty() {
+            return Ok(BTreeSet::new());
+        }
+        let mut conn = acquire(&session.pool).await?;
+        outbox
+            .prune(&session.engine, &mut conn, &session.ctx)
+            .await?;
+        Ok(outbox.pending().iter().map(SignedProposal::hash).collect())
+    }
+
+    /// What the relay step does with the proposal lane: the anchor sequences it while it may, and
+    /// every other device deposits what its outbox holds.
+    async fn proposal_role(&self) -> Result<ProposalRole, String> {
+        let anchor = self.session.anchor_device_id().await?;
+        if anchor.as_deref() != Some(self.own_device_id) {
+            return Ok(ProposalRole::Deposit(
+                self.session.space_files.outbox_path(),
+            ));
+        }
+        Ok(if cfg!(desktop) && self.may_sequence {
+            ProposalRole::Sequence
+        } else {
+            ProposalRole::Idle
+        })
+    }
+
+    /// Sequences the queued proposals of the space, and after them the ones its relay served,
+    /// when this device anchors it, may sequence, and the space moves operations, and refuses
+    /// them otherwise. A relayed proposal passes the checks a queued one does, and counts as
+    /// handled whatever its answer is, since its depositor deposits it again while it waits.
+    /// Returns whether an entry was sealed or the relay holds handled proposals to drop.
     #[cfg(desktop)]
-    async fn sequence_proposals(&self, state: &mut SpaceState) -> Result<bool, String> {
+    async fn sequence_proposals(
+        &self,
+        state: &mut SpaceState,
+        relayed: Vec<RelayedProposal>,
+    ) -> Result<bool, String> {
         let space = self.session.ctx.space;
-        let requests = self
+        let mut requests = self
             .runtime
             .take_proposal_requests(|proposed| *proposed == space);
-        if requests.is_empty() {
+        if requests.is_empty() && relayed.is_empty() {
             return Ok(false);
         }
         if !self.moves_operations(state)
@@ -1386,6 +1454,17 @@ impl<H: SyncHost> SpacePass<'_, '_, H> {
             return Ok(false);
         }
         let before = read_head(self.session).await?.records;
+        let handled = !relayed.is_empty();
+        for relayed in relayed {
+            // Handled before sequencing, so no proposal that fails locally is served forever.
+            state
+                .records
+                .handled_proposal(&relayed.relay, relayed.position);
+            requests.push(ProposalRequest {
+                proposal: relayed.proposal,
+                reply: oneshot::channel().0,
+            });
+        }
         let requests = self.answer_nominations(state, requests).await?;
         self.session
             .sequence_proposals(
@@ -1395,7 +1474,7 @@ impl<H: SyncHost> SpacePass<'_, '_, H> {
                 &VersionVector::new(),
             )
             .await;
-        Ok(read_head(self.session).await?.records != before)
+        Ok(handled || read_head(self.session).await?.records != before)
     }
 
     /// Removes from the space a device that the parent's selected log removed,

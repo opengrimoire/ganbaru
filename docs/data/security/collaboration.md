@@ -95,6 +95,7 @@ These hold in the current build and keep every invariant above unless a line say
 
 - The relay cannot read records, assets, or mailbox messages, but it sees the sizes, timing, source addresses, opaque ids, and mailbox ids that [Network and privacy](network-and-privacy.md#relay-encryption) lists, and nothing pads them.
 - A relay can withhold or replay sealed authorization records, so a member may act on an older log until it meets another member. It cannot add or change one: members apply them only through the chain verification of a direct link.
+- A relay, or an admin of the space, can drop or withhold sealed proposals, and a member with many source addresses can fill the part of the lane that holds unsigned ones, so a proposal may wait for a direct link. None gains authority there: only the anchor reads them, under the checks of a direct proposal, and it bounds how many it takes at a time.
 - The mailbox caps messages per unknown sender key, not per source, so one source with many keys can block new contact requests for up to 8 days, the message lifetime with clock tolerance; moving to a new mailbox and handing out a new card is the mitigation.
 - A private channel or direct conversation is a child space in the project's log, so every project member sees that one exists, its kind, how many there are, and when each was founded, though never its name, people, or rows.
 

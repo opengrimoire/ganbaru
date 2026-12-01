@@ -11,8 +11,8 @@ use crate::now_ms;
 use crate::quarantine::Quarantine;
 use crate::records::RecordExchange;
 use crate::relay::{
-    METERED_MAX_ASSET_BYTES, RelayError, RelayLimits, RelayPass, RelayProblem, RelaySession,
-    RelayTarget, UNMETERED_MAX_ASSET_BYTES,
+    METERED_MAX_ASSET_BYTES, ProposalRole, RelayError, RelayLimits, RelayPass, RelayProblem,
+    RelaySession, RelayTarget, RelayedProposal, UNMETERED_MAX_ASSET_BYTES,
 };
 use crate::writer::ActiveWriter;
 use std::sync::Arc;
@@ -58,6 +58,9 @@ pub(super) struct RelayStep {
     pub(super) status: Option<RelayDeliveryView>,
     /// Whether the relay holds more to move.
     pub(super) more: bool,
+    /// The proposals the relay served this device as the anchor.
+    #[cfg_attr(mobile, allow(dead_code))]
+    pub(super) proposals: Vec<RelayedProposal>,
 }
 
 /// Runs one relay pass of the session's space while its server configuration names a relay,
@@ -70,6 +73,7 @@ pub(super) async fn relay_step<H: SyncHost>(
     records: &RecordExchange,
     writer: &Option<ActiveWriter>,
     previous: Option<&RelayDeliveryView>,
+    proposals: ProposalRole,
 ) -> RelayStep {
     let target = match relay_target(session).await {
         Ok(Some(target)) => target,
@@ -77,20 +81,26 @@ pub(super) async fn relay_step<H: SyncHost>(
             return RelayStep {
                 status: None,
                 more: false,
+                proposals: Vec::new(),
             };
         }
         Err(error) => {
             return RelayStep {
                 status: Some(relay_outcome(Err(error.into()), previous)),
                 more: false,
+                proposals: Vec::new(),
             };
         }
     };
-    let outcome = run_relay(session, records, writer, &target).await;
-    let more = outcome.as_ref().is_ok_and(|pass| pass.more);
+    let mut outcome = run_relay(session, records, writer, &target, proposals).await;
+    let (more, proposals) = match &mut outcome {
+        Ok(pass) => (pass.more, std::mem::take(&mut pass.proposals)),
+        Err(_) => (false, Vec::new()),
+    };
     RelayStep {
         status: Some(relay_outcome(outcome, previous)),
         more,
+        proposals,
     }
 }
 
@@ -104,7 +114,14 @@ impl ServiceState {
     ) -> bool {
         // `self.view` still holds the status the previous pass published.
         let previous = self.view.relay.as_ref();
-        let step = relay_step(session, &self.records, &self.writer, previous).await;
+        let step = relay_step(
+            session,
+            &self.records,
+            &self.writer,
+            previous,
+            ProposalRole::Idle,
+        )
+        .await;
         view.relay = step.status;
         step.more
     }
@@ -130,6 +147,7 @@ async fn run_relay<H: SyncHost>(
     records: &RecordExchange,
     writer: &Option<ActiveWriter>,
     target: &RelayTarget,
+    proposals: ProposalRole,
 ) -> Result<RelayPass, RelayError> {
     let holder = writer
         .as_ref()
@@ -158,6 +176,7 @@ async fn run_relay<H: SyncHost>(
         own_writers: &own_writers,
         quarantined: quarantine.devices(),
         assets: Some(&assets),
+        proposals,
         limits: RelayLimits {
             max_bytes: crate::client::MAX_EXCHANGE_BYTES,
             max_asset_bytes: relay_asset_bound(session.host),

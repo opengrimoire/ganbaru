@@ -13,6 +13,9 @@ pub(crate) mod authorization;
 mod checkpoint;
 mod connection;
 pub mod mailbox;
+pub(crate) mod proposal;
+
+pub use proposal::{ProposalRole, RelayedProposal};
 
 pub use checkpoint::{RelayCheckpoint, fetch_relay_checkpoint};
 pub use connection::{
@@ -117,6 +120,11 @@ pub struct RelayPass {
     pub pulled: usize,
     /// Authorization records this replica stored from the relay's authorization lane.
     pub records: usize,
+    /// Proposals the relay stored from this pass.
+    pub deposited: usize,
+    /// Proposals the relay served the anchor, in arrival order, which the pass of the space
+    /// sequences.
+    pub proposals: Vec<RelayedProposal>,
     /// Operations this replica holds that the relay refused to take, which wait for a direct
     /// connection or a later pass. `None` when the pass stopped before the relay reported what
     /// it holds, so nothing is known about delivery.
@@ -236,6 +244,7 @@ impl RelayProblem {
             | RelayRefusalCode::AssetMismatch
             | RelayRefusalCode::MailboxFull
             | RelayRefusalCode::AuthorizationFull
+            | RelayRefusalCode::ProposalsFull
             | RelayRefusalCode::UnknownCheckpoint
             | RelayRefusalCode::CheckpointFull => Self::Refused,
         }
@@ -313,6 +322,8 @@ pub struct RelaySession<'a> {
     pub quarantined: &'a BTreeSet<String>,
     /// The vault's managed asset files; without it only records move.
     pub assets: Option<&'a Arc<dyn AssetStore>>,
+    /// What the pass does with the proposal lane.
+    pub proposals: ProposalRole,
     pub limits: RelayLimits,
 }
 
@@ -421,6 +432,9 @@ impl RelaySession<'_> {
         if pass.pulled > 0 && self.assets.is_some() {
             pass.more = true;
         }
+        // Before the admin set, so an admin whose key the relay does not hold yet still proposes.
+        self.move_proposals(&mut connection, &keys, current, &relay, &mut pass)
+            .await?;
         // Taking a key away only narrows the set, so every live admin pass retires the keys
         // its chain removed or demoted, drained or not. Adding keys waits until this replica
         // holds everything the relay holds for it, so an admin that lags behind a demotion
@@ -477,9 +491,14 @@ impl RelaySession<'_> {
             return Ok(true);
         };
         let have = vector_to_relay(&self.stored().await?);
+        let relay = self.relay_peer(target);
         let request = RelayRequest::Wait {
             have,
-            authorization_after: self.records.lane_cursor(&self.relay_peer(target)),
+            authorization_after: self.records.lane_cursor(&relay),
+            proposals_after: match self.proposals {
+                ProposalRole::Sequence => self.records.proposal_wait(&relay),
+                ProposalRole::Idle | ProposalRole::Deposit(_) => None,
+            },
         };
         match connection.request(&request).await? {
             RelayResponse::Waited { ready } => Ok(ready),

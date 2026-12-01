@@ -304,6 +304,31 @@ fn records_apply_in_chain_order_whatever_order_they_arrive_in() {
     });
 }
 
+/// The records of a removal of `device_id` whose key epoch the anchor has not sealed.
+pub(super) async fn unsealed_removal(hub_device: &Keyed, device_id: &str) -> Vec<Vec<u8>> {
+    let charter = hub_device.replica.charter().await;
+    let mut removal = enrollment_record(hub_device, &hub_keys().admin).await;
+    removal.proposal = signed_entry(
+        hub_device,
+        charter,
+        &hub_keys().admin,
+        Entry::Remove(Remove {
+            device_id: device_id.to_string(),
+        }),
+    );
+    removal.sequencing = Sequencing::Removal {
+        cutoffs: Vec::new(),
+        discovery_key: [6; 32],
+    };
+    carried_by(
+        hub_device,
+        HUB_DEVICE,
+        &device_key(HUB_DEVICE),
+        vec![removal],
+    )
+    .await
+}
+
 #[test]
 fn a_removal_waits_for_its_key_epoch() {
     block_on(async {
@@ -319,27 +344,7 @@ fn a_removal_waits_for_its_key_epoch() {
 
         // A removal whose key epoch is not sealed yet, as after a crash between the two: nothing
         // is sealed under the key the removed device holds.
-        let charter = hub_device.replica.charter().await;
-        let mut removal = enrollment_record(&hub_device, &hub_keys().admin).await;
-        removal.proposal = signed_entry(
-            &hub_device,
-            charter,
-            &hub_keys().admin,
-            Entry::Remove(Remove {
-                device_id: TABLET_DEVICE.to_string(),
-            }),
-        );
-        removal.sequencing = Sequencing::Removal {
-            cutoffs: Vec::new(),
-            discovery_key: [6; 32],
-        };
-        let removal = carried_by(
-            &hub_device,
-            HUB_DEVICE,
-            &device_key(HUB_DEVICE),
-            vec![removal],
-        )
-        .await;
+        let removal = unsealed_removal(&hub_device, TABLET_DEVICE).await;
         hub_device.replica.hold_records(&removal).await;
         hub_device.replica.apply().await;
         assert_eq!(
@@ -986,6 +991,7 @@ fn a_store_that_changed_since_the_selection_seals_nothing() {
             own_writers: &own_writers,
             quarantined: &quarantined,
             assets: None,
+            proposals: ProposalRole::Idle,
             limits: RelayLimits {
                 max_bytes: MAX_EXCHANGE_BYTES,
                 max_asset_bytes: UNMETERED_MAX_ASSET_BYTES,

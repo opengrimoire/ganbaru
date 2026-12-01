@@ -274,6 +274,7 @@ fn wait_for_records() -> RelayRequest {
     RelayRequest::Wait {
         have: Vec::new(),
         authorization_after: 0,
+        proposals_after: None,
     }
 }
 
@@ -1339,3 +1340,4 @@ mod authorization;
 mod checkpoint;
 mod claims;
 mod mailbox;
+mod proposal;

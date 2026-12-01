@@ -12,6 +12,8 @@
 mod chat;
 mod notes;
 mod projects;
+#[cfg(desktop)]
+mod relay_proposals;
 
 use super::*;
 use crate::authority;

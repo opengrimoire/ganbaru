@@ -19,8 +19,8 @@ use crate::keys::SpaceKeys;
 use crate::outbox::Outbox;
 use crate::records::RecordExchange;
 use crate::relay::{
-    Claimant, Connection, RelayError, RelayLimits, RelayPass, RelayProblem, RelaySession,
-    RelayTarget, UNMETERED_MAX_ASSET_BYTES, claim_space, claim_space_authorized,
+    Claimant, Connection, ProposalRole, RelayError, RelayLimits, RelayPass, RelayProblem,
+    RelaySession, RelayTarget, UNMETERED_MAX_ASSET_BYTES, claim_space, claim_space_authorized,
 };
 use crate::tests::{NOW_MS, TestDirectory, VAULT_ID, acquire, add_note};
 use ganbaru_handoff::dial::LoopbackPolicy;
@@ -51,6 +51,7 @@ use tokio::sync::oneshot;
 mod authorization;
 mod checkpoint;
 mod mailbox;
+mod proposal;
 
 /// A relay server running on a loopback port for one test.
 struct TestRelay {
@@ -265,6 +266,19 @@ impl Keyed {
         max_bytes: usize,
         max_asset_bytes: u32,
     ) -> Result<RelayPass, RelayError> {
+        let limits = (max_bytes, max_asset_bytes);
+        self.pass_with(relay, admin, limits, ProposalRole::Idle)
+            .await
+    }
+
+    /// [`Self::pass_as`] with a part in the proposal lane.
+    async fn pass_with(
+        &self,
+        relay: &TestRelay,
+        admin: bool,
+        (max_bytes, max_asset_bytes): (usize, u32),
+        proposals: ProposalRole,
+    ) -> Result<RelayPass, RelayError> {
         let admin_key = hub_keys().admin;
         let own_writers = self.replica.writer.own_writers();
         let quarantined = BTreeSet::new();
@@ -279,6 +293,7 @@ impl Keyed {
             own_writers: &own_writers,
             quarantined: &quarantined,
             assets: Some(&self.replica.assets),
+            proposals,
             limits: RelayLimits {
                 max_bytes,
                 max_asset_bytes,

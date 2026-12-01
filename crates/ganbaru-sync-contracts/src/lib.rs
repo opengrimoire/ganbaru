@@ -91,7 +91,8 @@ pub use recovery::{KitCode, RecoveryError, RecoveryPublicKeys, RecoverySeed};
 pub use relay::{
     OpenedRecord, RelayAssetChunk, RelayAssetHeader, RelayAssetId, RelayAssetOpener,
     RelayAuthorizationHeader, RelayAuthorizationId, RelayAuthorizationRecord, RelayError,
-    RelayRecord, RelayRecordHeader, relay_asset_chunk_count, seal_relay_asset,
+    RelayProposalHeader, RelayProposalId, RelayProposalRecord, RelayRecord, RelayRecordHeader,
+    relay_asset_chunk_count, seal_relay_asset,
 };
 pub use signing::{Digest32, WriterKeyError, WriterKeyPair, WriterPublicKey};
 pub use space::{ScopeKind, ScopeRoot, SpaceKind, SpaceMembership};

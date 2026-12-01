@@ -29,6 +29,7 @@ use std::time::Duration;
 
 mod authorization;
 mod checkpoint;
+mod proposal;
 
 pub use authorization::{
     MAX_RELAY_AUTHORIZATION_LANE_BYTES, MAX_RELAY_AUTHORIZATION_PAGE,
@@ -40,9 +41,14 @@ pub use checkpoint::{
     RELAY_CHECKPOINT_SECRET_BYTES, RelayCheckpointGrant, RelayCheckpointLocator,
     RelayCheckpointSecret,
 };
+pub use proposal::{
+    MAX_RELAY_PROPOSAL_PAGE, MAX_RELAY_PROPOSAL_POSITION, MAX_RELAY_PROPOSALS,
+    RELAY_PROPOSAL_DEPOSIT_DOMAIN, RELAY_PROPOSAL_PULL_DOMAIN, RelayAdminProof, RelayProposalEntry,
+    RelayProposalPage,
+};
 
 /// Version of the relay exchange; a relay refuses any other version.
-pub const RELAY_PROTOCOL_VERSION: u16 = 2;
+pub const RELAY_PROTOCOL_VERSION: u16 = 3;
 /// Default TCP port of a relay server.
 pub const RELAY_PORT: u16 = 43_823;
 /// Signature domain of a relay access credential.
@@ -546,11 +552,29 @@ pub enum RelayRequest {
     Push { records: Vec<String> },
     /// Fetches records after a version vector.
     Pull { have: Vec<SyncSeq> },
-    /// Waits until the relay holds records after a version vector, or authorization records
-    /// after the arrival position `authorization_after`.
+    /// Waits until the relay holds records after a version vector, authorization records after
+    /// the arrival position `authorization_after`, or proposals after `proposals_after` when it
+    /// is set, which only a device that sequences them sets.
     Wait {
         have: Vec<SyncSeq>,
         authorization_after: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        proposals_after: Option<u64>,
+    },
+    /// Deposits proposals sealed under the current epoch, in the share of the admin key that
+    /// signed them or, without one, in the unattributed part, see
+    /// [`RelayBinding::proposal_deposit_payload`].
+    ProposalDeposit {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        proof: Option<RelayAdminProof>,
+        records: Vec<String>,
+    },
+    /// Drops the proposals at the positions `handled`, then fetches proposals after `after`, see
+    /// [`RelayBinding::proposal_pull_payload`].
+    ProposalPull {
+        proof: RelayAdminProof,
+        after: u64,
+        handled: Vec<u64>,
     },
     /// Stores sealed authorization records, signed with an admin key the space keeps on the
     /// relay, see [`RelayBinding::authorization_push_payload`].
@@ -709,9 +733,28 @@ impl Frame for RelayRequest {
             Self::Wait {
                 have,
                 authorization_after,
+                proposals_after,
             } => {
                 authorization::check_position(*authorization_after)?;
+                if let Some(after) = proposals_after {
+                    proposal::check_position(*after)?;
+                }
                 check_vector(have)
+            }
+            Self::ProposalDeposit { proof, records } => {
+                if let Some(proof) = proof {
+                    proof.validate()?;
+                }
+                proposal::check_deposit(records)
+            }
+            Self::ProposalPull {
+                proof,
+                after,
+                handled,
+            } => {
+                proof.validate()?;
+                proposal::check_position(*after)?;
+                proposal::check_handled(handled)
             }
             Self::AuthorizationPush {
                 signer,
@@ -855,6 +898,8 @@ pub enum RelayRefusalCode {
     ClaimLimit,
     /// The space's authorization record lane holds as many records or bytes as it may.
     AuthorizationFull,
+    /// The unattributed part of the space's proposal lane holds as much as it may.
+    ProposalsFull,
 }
 
 /// What happened to one pushed record.
@@ -1002,6 +1047,10 @@ pub enum RelayResponse {
     AuthorizationStored,
     /// A page of the authorization record lane.
     AuthorizationRecords { page: RelayAuthorizationPage },
+    /// Every deposited proposal is stored.
+    ProposalsStored,
+    /// A page of the proposal lane.
+    Proposals { page: RelayProposalPage },
     /// The request was refused.
     Refused {
         code: RelayRefusalCode,
@@ -1057,8 +1106,10 @@ impl Frame for RelayResponse {
             | Self::MailboxRemoved
             | Self::CheckpointOffered
             | Self::CheckpointStored { .. }
-            | Self::AuthorizationStored => Ok(()),
+            | Self::AuthorizationStored
+            | Self::ProposalsStored => Ok(()),
             Self::AuthorizationRecords { page } => page.validate(),
+            Self::Proposals { page } => page.validate(),
             Self::CheckpointOpened { size, digest } => {
                 check_fixed_text("relay checkpoint digest", digest, CHECKPOINT_TEXT_LENGTH)?;
                 if *size == 0 || *size > super::MAX_SYNC_CHECKPOINT_BYTES {

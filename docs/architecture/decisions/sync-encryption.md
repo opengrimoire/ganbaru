@@ -20,6 +20,8 @@ A relay record (`GBSR`) carries one stored operation and its writer certificate,
 
 A relay authorization record (`GBSL`) seals one envelope of the authorization record store under its own subkey, with its header (space, record id, epoch) as associated data. The id is an HMAC of the envelope under a per-space subkey of epoch 1, so the anchor can tell what the relay lacks while the relay cannot match an id to an envelope, and an opened record whose envelope derives another id is refused. The order the relay gives out is a transport cursor with no authority.
 
+A relay proposal record (`GBSP`) seals one signed proposal in the same way under subkeys of its own. It is sealed only at the current epoch while no removal is pending, decided in one read transaction. The anchor drops every proposal it read whatever the answer was, and the proposer settles it from the log alone, depositing it again after a growing wait, so a lost or dropped proposal costs time and never a wrong answer.
+
 Encryption stops at intermediaries: direct links rely on mutual TLS with pinned certificates, because both ends are members that may read the content anyway, and a record is sealed only when a relay will store it. An always-on anchor is a member, so it holds keys and reads the vault.
 
 Key epoch records stay plain signed operations on the relay, because a lagging member needs one to open its envelope before it can open anything sealed under that epoch. The relay can read their recipient key ids, and those ids are stable across epochs, so it can track membership changes as opaque ids. [Network and privacy](../../data/security/network-and-privacy.md#relay-encryption) owns the full list of what a relay observes.

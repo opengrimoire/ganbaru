@@ -1339,5 +1339,6 @@ async fn a_recreated_space_never_repeats_a_generation() {
 mod authorization;
 mod checkpoint;
 mod claims;
+mod head;
 mod mailbox;
 mod proposal;

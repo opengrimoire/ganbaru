@@ -2,7 +2,8 @@
 //! parent and the child name. His pass queues a sealed request for Alice's mailbox, her sync
 //! service runs it through the gate a request over the parent's channel meets and answers with
 //! a one-time checkpoint grant, and his pass imports the checkpoint through the parent's relay.
-//! The import waits for a LAN exchange with the anchor to confirm it.
+//! The import waits for the anchor to confirm it, here with a head it signs and leaves at the
+//! relay.
 
 use super::*;
 use crate::quarantine::Quarantine;
@@ -122,7 +123,7 @@ async fn through_mailboxes(
 
 /// Bob enrolls in an inheriting child through the relay alone and imports its content, a fetch
 /// cut short after it spent its grant resumes through a new request, a replayed request gets no
-/// second grant or enrollment, and the import confirms once Alice's anchor answers on the LAN.
+/// second grant or enrollment, and the import confirms from the head Alice's anchor signs.
 #[test]
 fn a_parent_member_enrolls_in_a_child_through_the_relay_and_resumes_a_cut_grant() {
     block_on(|| async {
@@ -178,7 +179,7 @@ fn a_parent_member_enrolls_in_a_child_through_the_relay_and_resumes_a_cut_grant(
             "a replay enrolls nothing new"
         );
 
-        network.set_offline(inviter.alice.id(), false);
+        // Alice's listener stays silent: her signed head confirms the import.
         let alice = &inviter.alice;
         add_page(alice, "page-after").await;
         settle_until(alice, &bob, "the confirmed child reaching Bob", || async {

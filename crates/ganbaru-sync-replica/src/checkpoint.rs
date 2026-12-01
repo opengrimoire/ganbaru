@@ -8,13 +8,14 @@
 //! relay never learns which person joins.
 
 use super::client::{PeerIds, SyncTransport, answer};
+use super::keys::SpaceKeys;
 use super::wire::{bytes_from_wire, bytes_to_wire, hash_to_wire};
 use ganbaru_handoff::protocol::{
     ControlMessage, MAX_SYNC_CHECKPOINT_BYTES, PROTOCOL_VERSION, SYNC_ASSET_CHUNK_BYTES,
 };
-use ganbaru_sync::{CheckpointImport, Engine, Joiner};
+use ganbaru_sync::{CheckpointBuilder, CheckpointImport, Engine, Joiner, SpaceKeyHolder};
 use ganbaru_sync_contracts::{
-    DeviceKeyPair, Digest32, EncryptionKeyPair, SpaceId, checkpoint::MAX_SEALED_CHECKPOINT_BYTES,
+    Digest32, EncryptionKeyPair, SpaceId, checkpoint::MAX_SEALED_CHECKPOINT_BYTES,
 };
 use sha2::{Digest, Sha256};
 use sqlx::SqliteConnection;
@@ -48,12 +49,10 @@ const _: () = assert!(
     "the wire bound of a checkpoint is the bound its opener enforces"
 );
 
-/// Reads this device's key for the vault with the given id, which signs the checkpoints the
-/// hub builds.
-pub type CheckpointDeviceKey = Arc<
-    dyn Fn(String) -> Pin<Box<dyn Future<Output = Result<DeviceKeyPair, String>> + Send>>
-        + Send
-        + Sync,
+/// Reads this device's keys for the vault with the given id, which sign the checkpoints the
+/// hub builds and open the space key they carry.
+pub type CheckpointKeys = Arc<
+    dyn Fn(String) -> Pin<Box<dyn Future<Output = Result<SpaceKeys, String>> + Send>> + Send + Sync,
 >;
 
 /// A checkpoint the hub built, held for the chunks its recipient fetches.
@@ -93,23 +92,23 @@ impl BuiltCheckpoint {
     }
 }
 
-/// The checkpoints a hub serves and the key that signs them.
+/// The checkpoints a hub serves and the keys it builds them with.
 #[derive(Clone)]
 pub struct HubCheckpoints {
-    key: CheckpointDeviceKey,
+    keys: CheckpointKeys,
     built: Arc<Mutex<VecDeque<Arc<BuiltCheckpoint>>>>,
 }
 
 impl HubCheckpoints {
-    pub fn new(key: CheckpointDeviceKey) -> Self {
+    pub fn new(keys: CheckpointKeys) -> Self {
         Self {
-            key,
+            keys,
             built: Arc::default(),
         }
     }
 
-    pub(crate) async fn device_key(&self, vault_id: &str) -> Result<DeviceKeyPair, String> {
-        (self.key)(vault_id.to_string()).await
+    pub(crate) async fn keys(&self, vault_id: &str) -> Result<SpaceKeys, String> {
+        (self.keys)(vault_id.to_string()).await
     }
 
     /// The fresh checkpoint built for `device_id` in `space`, if the hub still holds one.
@@ -294,7 +293,7 @@ pub enum JoinerCheckpointRefusal {
 }
 
 /// Builds the checkpoint of `ctx`'s space for `joiner`, signed by this device, `device_id`,
-/// with `device_key`, under the rules every path that serves one shares: a shared space that is
+/// with its device key in `keys` and carrying the newest space key they open, under the rules every path that serves one shares: a shared space that is
 /// not closed and whose join this device confirmed, sealed to the key the selected log
 /// certifies for an enrolled device no contest holds. The engine adds the rule that only the
 /// anchor or a member manager's live device builds.
@@ -304,7 +303,7 @@ pub async fn joiner_checkpoint(
     ctx: &ganbaru_sync::SpaceContext,
     vault_id: &str,
     device_id: &str,
-    device_key: &DeviceKeyPair,
+    keys: &SpaceKeys,
     joiner: &str,
 ) -> Result<Vec<u8>, JoinerCheckpointRefusal> {
     let read = |error: ganbaru_sync::SyncError| {
@@ -334,6 +333,9 @@ pub async fn joiner_checkpoint(
             "this device has not confirmed its join of the space".to_string(),
         ));
     }
+    // Read before the recipient: a removal in between rotates, and the builder then carries none.
+    let held = engine.relay_keys(conn, ctx, keys).await.map_err(read)?;
+    let space_key = held.newest_epoch().and_then(|epoch| held.key(epoch));
     let recipient = engine
         .checkpoint_recipient(conn, ctx, joiner)
         .await
@@ -344,8 +346,11 @@ pub async fn joiner_checkpoint(
             conn,
             ctx,
             ganbaru_sync::HistoryBoundary::Full,
-            device_id,
-            device_key,
+            CheckpointBuilder {
+                device_id,
+                device_key: keys.device_key(),
+                space_key,
+            },
             &recipient,
         )
         .await

@@ -11,6 +11,7 @@
 
 mod authorization;
 mod checkpoint;
+mod head;
 mod mailbox;
 mod proposal;
 
@@ -1121,6 +1122,10 @@ impl Session {
                     .proposal_pull(space, epoch, &proof, after, &handled)
                     .await;
             }
+            RelayRequest::HeadPut { proof, record } => {
+                return self.head_put(space, epoch, &proof, &record).await;
+            }
+            RelayRequest::HeadGet { id } => return self.head_get(space, epoch, &id).await,
             RelayRequest::AuthorizationPush {
                 signer,
                 signature,

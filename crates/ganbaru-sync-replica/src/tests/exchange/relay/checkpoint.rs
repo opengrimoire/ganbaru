@@ -215,6 +215,10 @@ fn a_join_whose_anchor_is_offline_reads_its_grant_once_through_the_relay() {
         let recipient =
             ganbaru_sync_contracts::EncryptionKeyPair::generate().expect("encryption key");
         let device_key = super::device_key(super::PHONE_DEVICE).public_key();
+        let keys = crate::keys::SpaceKeys::new(
+            super::device_key(super::PHONE_DEVICE),
+            ganbaru_sync_contracts::EncryptionKeyPair::generate().expect("encryption key"),
+        );
         let invited_anchor = AnchorAddress {
             device_id: super::HUB_DEVICE.to_string(),
             device_key: super::device_key(super::HUB_DEVICE).public_key(),
@@ -233,6 +237,7 @@ fn a_join_whose_anchor_is_offline_reads_its_grant_once_through_the_relay() {
             device_id: super::PHONE_DEVICE,
             device_key: &device_key,
             recipient: &recipient,
+            keys: &keys,
             manager: &manager,
             dialer: Arc::new(NoAnchor),
             invited_anchor: &invited_anchor,

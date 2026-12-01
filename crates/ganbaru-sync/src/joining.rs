@@ -8,8 +8,12 @@
 
 use crate::error::corrupt;
 use crate::{Engine, SyncResult};
-use ganbaru_sync_contracts::{Digest32, SpaceId};
+use ganbaru_sync_contracts::{Digest32, HeadNonce, SpaceId};
 use sqlx::SqliteConnection;
+
+/// How long a joining device waits for the answer to one nonce. A nonce drawn since gives the
+/// head it names an age bound that no clock of the anchor takes part in.
+pub const JOIN_NONCE_LIFETIME_MS: i64 = 24 * 60 * 60 * 1000;
 
 /// The head of a selected authorization log: its last revision and the hash of that entry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -87,7 +91,8 @@ pub(crate) async fn record_joining(conn: &mut SqliteConnection, space: SpaceId) 
     sqlx::query(
         "INSERT INTO sync_space_joins (space_id, revision, entry_hash) VALUES (?, ?, ?)
          ON CONFLICT (space_id) DO UPDATE
-         SET revision = excluded.revision, entry_hash = excluded.entry_hash",
+         SET revision = excluded.revision, entry_hash = excluded.entry_hash,
+             head_nonce = NULL, head_nonce_at_ms = NULL",
     )
     .bind(space.as_bytes().as_slice())
     .bind(i64::try_from(head.revision).map_err(|_| corrupt("selected revision"))?)
@@ -122,6 +127,55 @@ impl Engine {
                 .fetch_optional(&mut *conn)
                 .await?;
         row.map(head_from_row).transpose()
+    }
+
+    /// The nonce a log head this device asked for must name while `space` is joining, with none
+    /// drawn yet or the drawn one past [`JOIN_NONCE_LIFETIME_MS`] as `None`. A nonce from ahead
+    /// of the clock is past it too.
+    pub async fn join_nonce(
+        &self,
+        conn: &mut SqliteConnection,
+        space: SpaceId,
+        now_ms: i64,
+    ) -> SyncResult<Option<HeadNonce>> {
+        let row: Option<(Vec<u8>, i64)> = sqlx::query_as(
+            "SELECT head_nonce, head_nonce_at_ms FROM sync_space_joins
+             WHERE space_id = ? AND head_nonce IS NOT NULL",
+        )
+        .bind(space.as_bytes().as_slice())
+        .fetch_optional(&mut *conn)
+        .await?;
+        let Some((nonce, drawn)) = row else {
+            return Ok(None);
+        };
+        if drawn > now_ms || now_ms.saturating_sub(drawn) >= JOIN_NONCE_LIFETIME_MS {
+            return Ok(None);
+        }
+        let nonce = nonce.try_into().map_err(|_| corrupt("join nonce length"))?;
+        Ok(Some(HeadNonce::from_bytes(nonce)))
+    }
+
+    /// [`Engine::join_nonce`], drawing and storing a new one when none is usable. `None` for a
+    /// space that is not joining. The confirmation deletes the nonce, so it serves one join.
+    pub async fn draw_join_nonce(
+        &self,
+        conn: &mut SqliteConnection,
+        space: SpaceId,
+        now_ms: i64,
+    ) -> SyncResult<Option<HeadNonce>> {
+        if let Some(nonce) = self.join_nonce(conn, space, now_ms).await? {
+            return Ok(Some(nonce));
+        }
+        let nonce = HeadNonce::generate().map_err(|error| corrupt(error.to_string()))?;
+        let stored = sqlx::query(
+            "UPDATE sync_space_joins SET head_nonce = ?, head_nonce_at_ms = ? WHERE space_id = ?",
+        )
+        .bind(nonce.as_bytes().as_slice())
+        .bind(now_ms)
+        .bind(space.as_bytes().as_slice())
+        .execute(&mut *conn)
+        .await?;
+        Ok((stored.rows_affected() == 1).then_some(nonce))
     }
 
     /// The selected head of `space`, or `None` while it selects no entry.

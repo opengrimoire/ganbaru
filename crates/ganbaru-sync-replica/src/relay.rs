@@ -12,6 +12,7 @@ mod assets;
 pub(crate) mod authorization;
 mod checkpoint;
 mod connection;
+pub mod head;
 pub mod mailbox;
 pub(crate) mod proposal;
 
@@ -122,6 +123,8 @@ pub struct RelayPass {
     pub records: usize,
     /// Proposals the relay stored from this pass.
     pub deposited: usize,
+    /// Log heads the relay stored from this pass, each an answer to a joining device.
+    pub heads: usize,
     /// Proposals the relay served the anchor, in arrival order, which the pass of the space
     /// sequences.
     pub proposals: Vec<RelayedProposal>,
@@ -507,12 +510,10 @@ impl RelaySession<'_> {
 
     async fn open_keys(&self) -> Result<RelayKeys, RelayError> {
         let mut conn = acquire(self.pool).await?;
-        let stored = self
-            .engine
-            .space_keys(&mut conn, self.ctx)
+        self.engine
+            .relay_keys(&mut conn, self.ctx, self.holder)
             .await
-            .map_err(|error| format!("read sync space keys: {error}"))?;
-        Ok(RelayKeys::open(self.ctx.space, &stored, self.holder))
+            .map_err(|error| format!("read sync space keys: {error}").into())
     }
 
     async fn view(&self) -> Result<AuthorizationView, RelayError> {

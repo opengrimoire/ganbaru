@@ -6,7 +6,7 @@ use super::*;
 use crate::SignedProposal;
 use crate::relay::{
     MAX_RELAY_PROPOSAL_BYTES, MAX_RELAY_PROPOSAL_PLAINTEXT_BYTES, RELAY_PROPOSAL_HEADER_BYTES,
-    RelayProposalId, RelayProposalRecord,
+    RelayProposalBody, RelayProposalId, RelayProposalRecord,
 };
 use crate::tests::fixtures::{enroll_entry, proposal};
 
@@ -18,8 +18,12 @@ fn golden() -> SignedProposal {
     proposal(enroll_entry(), 1)
 }
 
+fn body() -> RelayProposalBody {
+    RelayProposalBody::Proposal(Box::new(golden()))
+}
+
 fn sealed(key: &SpaceKey) -> RelayProposalRecord {
-    RelayProposalRecord::seal_with_nonce(key, &first(), &golden(), RECORD_NONCE).unwrap()
+    RelayProposalRecord::seal_with_nonce(key, &first(), &body(), RECORD_NONCE).unwrap()
 }
 
 #[test]
@@ -30,16 +34,13 @@ fn a_proposal_record_encodes_to_frozen_bytes_and_round_trips() {
     let decoded = RelayProposalRecord::decode(&bytes).unwrap();
     assert_eq!(decoded, record);
     assert_eq!(decoded.header().epoch, 2);
-    assert_eq!(
-        decoded.open(&space_key(2, 0x42), &first()).unwrap(),
-        golden()
-    );
+    assert_eq!(decoded.open(&space_key(2, 0x42), &first()).unwrap(), body());
     assert!(!format!("{record:?}").contains(&hex(&golden().encode()[..8])));
 }
 
 #[test]
 fn a_proposal_record_id_is_blind_and_stable_across_epochs() {
-    let bytes = golden().encode();
+    let bytes = body().encode();
     let space = golden().proposal.space;
     let id = RelayProposalId::derive(&space, &first(), &bytes).unwrap();
     assert_eq!(sealed(&first()).header().id, id);
@@ -126,7 +127,7 @@ fn contents_that_disagree_with_the_header_or_are_not_signed_are_refused() {
             .unwrap_err()
     };
     let space = golden().proposal.space;
-    let bytes = golden().encode();
+    let bytes = body().encode();
     assert_eq!(
         open(SpaceId::from_bytes([0x77; 16]), &bytes),
         RelayError::Mismatch("space")
@@ -138,8 +139,21 @@ fn contents_that_disagree_with_the_header_or_are_not_signed_are_refused() {
     trailing.push(0);
     assert_eq!(open(space, &trailing), RelayError::Mismatch("proposal"));
     assert_eq!(
-        open(space, b"not a proposal"),
+        open(space, b"\0not a proposal"),
         RelayError::Mismatch("proposal")
+    );
+    // The encoding of one kind is never read as another, and no further kind exists.
+    let mut other_kind = bytes.clone();
+    other_kind[0] = 1;
+    assert!(matches!(
+        open(space, &other_kind),
+        RelayError::Codec(_) | RelayError::Certificate(_) | RelayError::Version(_)
+    ));
+    let mut unknown_kind = bytes.clone();
+    unknown_kind[0] = 2;
+    assert_eq!(
+        open(space, &unknown_kind),
+        RelayError::Codec(CodecError::Malformed("relay proposal kind"))
     );
     let mut renamed = *sealed(&key).header();
     renamed.id = RelayProposalId::from_bytes([0x11; 32]);
@@ -169,10 +183,10 @@ fn proposal_record_bounds_and_versions_are_typed_rejections() {
         bound
     );
     let mut newer = bytes.clone();
-    newer[4] = 2;
+    newer[4] = 3;
     assert_eq!(
         RelayProposalRecord::decode(&newer).unwrap_err(),
-        RelayError::Version(2)
+        RelayError::Version(3)
     );
     let mut no_epoch = bytes.clone();
     no_epoch[RELAY_PROPOSAL_HEADER_BYTES - 4..RELAY_PROPOSAL_HEADER_BYTES].fill(0);

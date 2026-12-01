@@ -6,7 +6,9 @@
 //! The anchor drops a proposal whatever its answer was, so none stays to fill the lane: a
 //! depositor whose proposal still waits deposits it again, each time after a longer wait, until
 //! [`MAX_RELAYED_PROPOSAL_AGE_MS`]. A copy already deposited may still be sequenced until then,
-//! whatever its depositor's outbox did with it since.
+//! whatever its depositor's outbox did with it since. The lane also carries the requests of a
+//! joining device for a signed head, which the anchor answers as [`super::head`] describes and
+//! drops alike.
 
 use super::authorization::seal_key;
 use super::{Connection, RelayError, RelayPass, RelayProblem, RelaySession, acquire, unexpected};
@@ -24,7 +26,8 @@ use ganbaru_sync_contracts::mailbox::{
 };
 use ganbaru_sync_contracts::relay::MAX_RELAY_PROPOSAL_BYTES;
 use ganbaru_sync_contracts::{
-    AdminKeyPair, Digest32, RelayProposalRecord, SignedProposal, SpaceId, SpaceKey,
+    AdminKeyPair, Digest32, RelayProposalBody, RelayProposalRecord, SignedHeadRequest,
+    SignedProposal, SpaceId, SpaceKey,
 };
 use sqlx::Connection as _;
 use std::path::{Path, PathBuf};
@@ -195,8 +198,9 @@ impl RelaySession<'_> {
         let (Some(key), Some(first)) = (seal_key(keys, &view, epoch), keys.key(1)) else {
             return Ok(None);
         };
+        let body = RelayProposalBody::Proposal(Box::new(proposal.clone()));
         Ok(Some(
-            RelayProposalRecord::seal(key, first, proposal)
+            RelayProposalRecord::seal(key, first, &body)
                 .map(|record| record.encode())
                 .map_err(|error| error.to_string()),
         ))
@@ -266,20 +270,24 @@ impl RelaySession<'_> {
             pass.more = true;
             return Ok(());
         }
-        let all = self.open_proposals(&page, (key, first), relay, pass);
+        let mut requests = Vec::new();
+        let all = self.open_proposals(&page, (key, first), relay, &mut requests, pass);
         pass.more |= page.more && all;
-        Ok(())
+        self.answer_heads(connection, (keys, epoch), admin, &requests, pass)
+            .await
     }
 
-    /// Opens the proposals of `page` the window takes, adding them to `pass`. One that does not
-    /// open counts as handled, so it holds back no other, and asks for no further pass: anyone
-    /// with the lane's credential can deposit it, and a later pass drops it. Returns whether it took the whole page,
-    /// which holds at least one.
+    /// Opens the proposals of `page` the window takes, adding them to `pass` and the head
+    /// requests among them to `requests`. A head request, and a frame that does not open, counts
+    /// as handled, so it holds back no other, and asks for no further pass: anyone with the
+    /// lane's credential can deposit it, and a later pass drops it. Returns whether it took the
+    /// whole page, which holds at least one.
     fn open_proposals(
         &self,
         page: &RelayProposalPage,
         (key, first): (&SpaceKey, &SpaceKey),
         relay: &Peer,
+        requests: &mut Vec<SignedHeadRequest>,
         pass: &mut RelayPass,
     ) -> bool {
         let (cursor, _) = self.records.proposal_cursor(relay);
@@ -311,11 +319,17 @@ impl RelaySession<'_> {
                         }
                     });
             match opened {
-                Ok(proposal) => pass.proposals.push(RelayedProposal {
-                    relay: relay.clone(),
-                    position: entry.position,
-                    proposal,
-                }),
+                Ok(RelayProposalBody::Proposal(proposal)) => {
+                    pass.proposals.push(RelayedProposal {
+                        relay: relay.clone(),
+                        position: entry.position,
+                        proposal: *proposal,
+                    });
+                }
+                Ok(RelayProposalBody::HeadRequest(request)) => {
+                    self.records.handled_proposal(relay, entry.position);
+                    requests.push(request);
+                }
                 Err(error) => {
                     self.records.handled_proposal(relay, entry.position);
                     pass.note(
@@ -329,7 +343,7 @@ impl RelaySession<'_> {
     }
 }
 
-fn proof(admin: &AdminKeyPair, domain: &[u8], payload: &[u8]) -> RelayAdminProof {
+pub(super) fn proof(admin: &AdminKeyPair, domain: &[u8], payload: &[u8]) -> RelayAdminProof {
     RelayAdminProof {
         signer: encode_relay_bytes(admin.public_key().as_bytes()),
         signature: encode_relay_bytes(&admin.sign(domain, payload)),
@@ -337,7 +351,7 @@ fn proof(admin: &AdminKeyPair, domain: &[u8], payload: &[u8]) -> RelayAdminProof
 }
 
 /// Deposits one proposal, signed when `admin` is given. Returns the relay's refusal, if any.
-async fn deposit(
+pub(super) async fn deposit(
     connection: &mut Connection,
     admin: Option<&AdminKeyPair>,
     frame: &[u8],

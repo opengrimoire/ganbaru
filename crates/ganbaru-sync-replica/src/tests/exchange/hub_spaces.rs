@@ -8,8 +8,7 @@ use super::{
 use crate::assets::{ASSET_REFUSED, ASSET_UNAVAILABLE};
 use crate::authority::{self, Enrollment};
 use crate::checkpoint::{
-    BuiltCheckpoint, CHECKPOINT_RESTART, CHECKPOINT_UNAVAILABLE, CheckpointDeviceKey,
-    HubCheckpoints,
+    BuiltCheckpoint, CHECKPOINT_RESTART, CHECKPOINT_UNAVAILABLE, CheckpointKeys, HubCheckpoints,
 };
 use crate::client::SyncTransport;
 use crate::hub::{HubForwards, HubProposals, SyncHub};
@@ -1126,8 +1125,13 @@ fn hub_head_digests_separate_spaces_logs_and_stored_operations() {
 /// A hub serving the replica's vault that builds checkpoints signed with the hub's device key,
 /// and the checkpoints it holds.
 fn checkpoint_hub(replica: &Replica) -> (DirectTransport, HubCheckpoints) {
-    let key: CheckpointDeviceKey = Arc::new(|_| Box::pin(async { Ok(device_key(HUB_DEVICE)) }));
-    let checkpoints = HubCheckpoints::new(key);
+    let keys: CheckpointKeys = Arc::new(|_| {
+        Box::pin(async {
+            let encryption = EncryptionKeyPair::generate().expect("encryption key");
+            Ok(SpaceKeys::new(device_key(HUB_DEVICE), encryption))
+        })
+    });
+    let checkpoints = HubCheckpoints::new(keys);
     let hub = SyncHub::new(open_hub(replica), watch::Sender::new(0))
         .with_checkpoints(checkpoints.clone());
     (DirectTransport(hub), checkpoints)

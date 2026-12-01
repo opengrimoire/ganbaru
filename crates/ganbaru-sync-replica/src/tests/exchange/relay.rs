@@ -50,6 +50,7 @@ use tokio::sync::oneshot;
 
 mod authorization;
 mod checkpoint;
+mod head;
 mod mailbox;
 mod proposal;
 

@@ -2,6 +2,7 @@
 //! slot checks, epochs, bounds, and chunk set reassembly.
 
 mod authorization;
+mod head;
 mod proposal;
 
 use super::fixtures::{

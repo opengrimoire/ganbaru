@@ -493,8 +493,8 @@ impl SyncHub {
             None => {
                 let engine = Engine::vault();
                 let mut conn = acquire(&vault.pool).await?;
-                let key = checkpoints
-                    .device_key(&vault.vault_id)
+                let keys = checkpoints
+                    .keys(&vault.vault_id)
                     .await
                     .map_err(HubError::failed)?;
                 let bytes = joiner_checkpoint(
@@ -503,7 +503,7 @@ impl SyncHub {
                     ctx,
                     &vault.vault_id,
                     &vault.device_id,
-                    &key,
+                    &keys,
                     device_id,
                 )
                 .await

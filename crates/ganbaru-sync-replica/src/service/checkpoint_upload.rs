@@ -4,7 +4,7 @@
 
 use super::host::SyncHost;
 use super::relay_pass::relay_target;
-use super::{RuntimeState, Session, acquire, blocking};
+use super::{RuntimeState, Session, acquire};
 use crate::checkpoint::{JoinerCheckpointRefusal, joiner_checkpoint};
 use crate::records::RecordExchange;
 use crate::relay::{
@@ -83,11 +83,6 @@ pub(super) async fn upload_joiner_checkpoint<H: SyncHost>(
         .and_then(ActiveWriter::space_keys)
         .ok_or("this device holds no space keys yet")?;
     let vault_id = session.files.vault_id.clone();
-    let keys = session.keys.clone();
-    let device_key = {
-        let vault_id = vault_id.clone();
-        blocking(move || crate::writer::ensure_device_key(keys.as_ref(), &vault_id)).await?
-    };
     let bytes = {
         let mut conn = acquire(&session.pool).await?;
         joiner_checkpoint(
@@ -96,7 +91,7 @@ pub(super) async fn upload_joiner_checkpoint<H: SyncHost>(
             &session.ctx,
             &vault_id,
             own_device_id,
-            &device_key,
+            holder,
             device_id,
         )
         .await

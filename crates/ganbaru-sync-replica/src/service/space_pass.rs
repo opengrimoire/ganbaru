@@ -2,7 +2,8 @@
 //! space handshake with each peer the pass reached (the coordinator, the anchor server, and the
 //! desktops that anchor a shared space),
 //! asset transfer by reach and the exchange of the spaces that are not idle, the relay pass,
-//! apply, proposals, acknowledgement, stability, compaction, and the status of each space.
+//! apply, proposals, acknowledgement, and the status of each space. A shared space is never
+//! compacted, see [`ganbaru_sync::Engine::compact_with`], so its pass computes no stability.
 //!
 //! The personal space keeps the pass in `service.rs`. A shared space joins the pass while its
 //! row is active and holds a charter, and leaves it when the space closes.
@@ -30,11 +31,11 @@ use crate::spaces;
 use crate::writer::ActiveWriter;
 use ganbaru_handoff::pairing::PairingManager;
 use ganbaru_handoff::protocol::{ControlMessage, MAX_SYNC_SPACES};
-use ganbaru_sync::{AuthorizationView, PurgeRefusal, SpaceContext, compaction_limit, local};
+use ganbaru_sync::{AuthorizationView, PurgeRefusal, SpaceContext, local};
 #[cfg(desktop)]
 use ganbaru_sync_contracts::ProposalRejection;
 use ganbaru_sync_contracts::{
-    DeviceKind, Digest32, Seq, SignedProposal, SpaceId, VersionVector, WriterId,
+    DeviceKind, Digest32, SignedProposal, SpaceId, VersionVector, WriterId,
 };
 use sqlx::SqlitePool;
 use std::collections::{BTreeMap, BTreeSet};
@@ -173,8 +174,6 @@ struct SpaceState {
     /// The selected head of the parent log at the last apply. The operations of a bound space
     /// wait for the bind in the parent log, so a parent head that moved makes an apply due.
     parent_head: Option<LogHead>,
-    /// The head of the active writer the coordinator last confirmed holding.
-    confirmed: Option<(WriterId, Seq)>,
     pull_skips: PullSkips,
     /// Record exchange cursors and windows of this space.
     records: RecordExchange,
@@ -194,7 +193,6 @@ impl SpaceState {
             stalled_captures: None,
             applied: ApplyMark::default(),
             parent_head: None,
-            confirmed: None,
             pull_skips: PullSkips::default(),
             records: records.for_space(),
             peers: BTreeMap::new(),
@@ -484,8 +482,6 @@ struct SpaceHead {
 #[derive(Default)]
 pub(super) struct Spaces {
     states: BTreeMap<SpaceId, SpaceState>,
-    /// Which shared space runs stability and compaction in the next pass.
-    turn: usize,
     /// Captures the seals of the last pass left in the vault.
     leftover: u64,
     /// The held roots and settled binds the last seal saw.
@@ -731,10 +727,10 @@ impl Spaces {
     /// Runs the per-space stages after the personal space finished its own: for each peer in
     /// `links`, one space handshake and the exchange of every answered space that is not idle,
     /// with the files each space reaches; then the relay pass, apply, proposals, and
-    /// acknowledgement of every space, stability and compaction of the space whose turn it is,
-    /// and the status of each space, which `runtime` keeps and `view` summarizes. A space that
-    /// fails reports why and leaves the others and the pass running, and never changes what the
-    /// personal space waits for. Returns whether a space needs another pass at once.
+    /// acknowledgement of every space, and the status of each space, which `runtime` keeps and
+    /// `view` summarizes. A space that fails reports why and leaves the others and the pass
+    /// running, and never changes what the personal space waits for. Returns whether a space
+    /// needs another pass at once.
     pub(super) async fn run<H: SyncHost>(
         &mut self,
         personal: &Session<'_, H>,
@@ -798,8 +794,6 @@ impl Spaces {
             answered.push(handshake(offer.spaces, link).await);
         }
         let known: BTreeSet<SpaceId> = contexts.iter().map(|ctx| ctx.space).collect();
-        let turn = self.turn % contexts.len();
-        self.turn = turn + 1;
         let mut more = false;
         let mut applied = false;
         let mut relay_silent = false;
@@ -823,7 +817,7 @@ impl Spaces {
             },
         )
         .await;
-        for (index, ctx) in contexts.into_iter().enumerate() {
+        for ctx in contexts {
             let Some(state) = self.states.get_mut(&ctx.space) else {
                 continue;
             };
@@ -846,7 +840,6 @@ impl Spaces {
                 relay: options.relay,
                 relay_silent,
                 unreachable_anchors: options.unreachable_anchors,
-                turn: index == turn,
                 runtime,
             };
             state.status.in_step = pass.in_step();
@@ -1066,8 +1059,6 @@ struct SpacePass<'a, 's, H: SyncHost> {
     relay_silent: bool,
     /// The anchors of shared spaces that no link reaches for want of an endpoint.
     unreachable_anchors: &'a BTreeSet<String>,
-    /// Whether the space runs stability and compaction in this pass.
-    turn: bool,
     runtime: &'a RuntimeState,
 }
 
@@ -1286,9 +1277,6 @@ impl<H: SyncHost> SpacePass<'_, '_, H> {
                 // The peers learn of the acknowledgement on the next exchange.
                 outcome.more = true;
             }
-            if self.turn {
-                outcome.more |= self.compact(state).await?;
-            }
         }
         // A sequenced or received admission changes who the space admits, which the
         // collaboration lists show.
@@ -1404,9 +1392,9 @@ impl<H: SyncHost> SpacePass<'_, '_, H> {
     }
 
     /// Answers the queued relay checkpoint uploads of this space. A space that does not move
-    /// operations here refuses them.
+    /// operations here refuses them, and the space reports an upload that failed.
     #[cfg(desktop)]
-    async fn upload_joiner_checkpoints(&self, state: &SpaceState) {
+    async fn upload_joiner_checkpoints(&self, state: &mut SpaceState) {
         let space = self.session.ctx.space;
         for request in self
             .runtime
@@ -1423,6 +1411,11 @@ impl<H: SyncHost> SpacePass<'_, '_, H> {
             } else {
                 Err("the space is paused, closed, or removed here".to_string())
             };
+            if let Err(error) = &outcome {
+                state
+                    .status
+                    .report(format!("send a copy to a joining device: {error}"));
+            }
             let _ = request.reply.send(outcome);
         }
     }
@@ -1922,19 +1915,14 @@ impl<H: SyncHost> SpacePass<'_, '_, H> {
             // Files the peer lacked may have arrived with the operations that name them.
             state.peer(&link.device_id).assets.hub_changed();
         }
-        // Stability, anchor marks, and the confirmed head mean something only from the anchor;
-        // another peer, such as the anchor server, only holds operations.
+        // Anchor marks mean something only from the anchor; another peer, such as the anchor
+        // server, only holds operations.
         let anchors = read_head(session)
             .await?
             .view
             .is_some_and(|view| view.anchor_device_id == link.device_id);
         if anchors {
             let mut conn = acquire(&session.pool).await?;
-            session
-                .engine
-                .record_stable(&mut conn, &session.ctx, &done.stable)
-                .await
-                .map_err(|error| format!("record sync stability: {error}"))?;
             crate::client::record_anchor_marks(
                 &session.engine,
                 &mut conn,
@@ -1945,9 +1933,6 @@ impl<H: SyncHost> SpacePass<'_, '_, H> {
             )
             .await
             .map_err(|error| format!("record anchor marks: {error}"))?;
-        }
-        if anchors && done.confirmed.is_some() {
-            state.confirmed = done.confirmed;
         }
         if anchors && done.problem.is_none() && !done.more && !done.bootstrap_required {
             state.peer(&link.device_id).anchor_stored = Some(done.hub.clone());
@@ -1961,60 +1946,6 @@ impl<H: SyncHost> SpacePass<'_, '_, H> {
             Some(problem) => Err(problem),
             None => Ok(done.more),
         }
-    }
-
-    /// Runs stability and compaction of the space. The device that anchors the space computes
-    /// stability over its counted devices and, on a desktop, publishes it for the hub; any
-    /// other device compacts below the stable vector the coordinator last reported, with its
-    /// own writers capped at the confirmed head. Returns whether bodies below the limit
-    /// remain.
-    async fn compact(&self, state: &SpaceState) -> Result<bool, String> {
-        let session = self.session;
-        let mut conn = acquire(&session.pool).await?;
-        let anchors = session
-            .engine
-            .authorization(&mut conn, &session.ctx)
-            .await
-            .map_err(|error| format!("read sync authorization: {error}"))?
-            .is_some_and(|view| view.anchor_device_id == self.own_device_id);
-        let limit = if anchors {
-            let devices = session
-                .engine
-                .counted_devices(&mut conn, &session.ctx, self.own_device_id)
-                .await
-                .map_err(|error| format!("read the sync counted set: {error}"))?;
-            let stable = session
-                .engine
-                .stability(&mut conn, &session.ctx, &devices, now_ms()?)
-                .await
-                .map_err(|error| format!("compute sync stability: {error}"))?
-                .stable;
-            #[cfg(desktop)]
-            self.runtime
-                .stability
-                .publish(session.ctx.space, stable.clone());
-            stable
-        } else {
-            let stable = session
-                .engine
-                .stable_vector(&mut conn, &session.ctx)
-                .await
-                .map_err(|error| format!("read sync stability: {error}"))?;
-            let own_writers = state
-                .writer
-                .as_ref()
-                .map(ActiveWriter::own_writers)
-                .unwrap_or_default();
-            compaction_limit(&stable, &own_writers, state.confirmed)
-        };
-        #[cfg(mobile)]
-        let _ = self.runtime;
-        Ok(session
-            .engine
-            .compact(&mut conn, &session.ctx, &limit)
-            .await
-            .map_err(|error| format!("compact sync log: {error}"))?
-            .more)
     }
 
     /// Reads the counts of the space when the pass changed it, its log or record store moved

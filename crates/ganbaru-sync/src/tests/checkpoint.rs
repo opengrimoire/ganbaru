@@ -25,7 +25,7 @@ use crate::checkpoint::{
 use crate::manifest::vault::{chat, projects, quick_notes};
 use crate::merge;
 use crate::{
-    CheckpointBuilder, CheckpointImport, CheckpointRefusal, HistoryBoundary,
+    CheckpointBuilder, CheckpointImport, CheckpointRefusal, CompactionReport, HistoryBoundary,
     JOIN_NONCE_LIFETIME_MS, JoinConfirmation, Joiner, SelectedHead, SpaceContext, StoreRefusal,
     SyncError,
 };
@@ -1205,13 +1205,35 @@ fn only_a_member_manager_builds_and_only_the_admitted_device_imports() {
 }
 
 #[test]
-fn a_source_that_compacted_the_space_builds_no_checkpoint() {
+fn a_shared_space_is_never_compacted_and_still_builds_a_checkpoint() {
     block_on(async {
-        let mut source = source(0x7a, 2).await;
+        let mut source = source(0x7e, 2).await;
+        let before = source.parts().await;
         let personal = std::mem::replace(&mut source.founder.ctx, source.shared.ctx.clone());
         let applied = source.founder.applied_vector().await;
-        source.founder.compact(&applied, 64).await.unwrap();
+        let report = source.founder.compact(&applied, 64).await.unwrap();
         source.founder.ctx = personal;
+        assert_eq!(report, CompactionReport::default());
+        assert!(source.parts().await == before);
+        assert!(!source.build().await.is_empty());
+    });
+}
+
+#[test]
+fn a_source_that_lost_an_operation_body_builds_no_checkpoint() {
+    block_on(async {
+        let mut source = source(0x7a, 2).await;
+        let space = source.shared.ctx.space;
+        for statement in [
+            "UPDATE sync_ops SET envelope = x'' WHERE space_id = ?1 AND seq = 2",
+            "UPDATE sync_writers SET compacted_seq = 2 WHERE space_id = ?1",
+        ] {
+            sqlx::query(statement)
+                .bind(space.as_bytes().as_slice())
+                .execute(&mut source.founder.conn)
+                .await
+                .unwrap();
+        }
         let error = source
             .founder
             .engine

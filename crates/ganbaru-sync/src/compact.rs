@@ -10,6 +10,10 @@
 //! compacted operation; that writer is no longer local, so only its head hash and clock are
 //! read.
 //!
+//! A shared space is never compacted. A checkpoint for a person who joins carries every signed
+//! operation of the space, see [`crate::checkpoint`], and the counted devices name only those
+//! already enrolled, so a body dropped once they all hold it would keep the next person out.
+//!
 //! Before a body is dropped, every elided version the operation wrote is stored back from the
 //! body, since a later invalid local edit or a concurrent sibling may need the old winner after
 //! the domain row changed.
@@ -24,10 +28,11 @@ use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
 use ganbaru_sync_contracts::{
-    Content, Envelope, OperationKind, Seq, SpaceId, VersionVector, WriterId,
+    Content, Envelope, OperationKind, Seq, SpaceId, SpaceKind, VersionVector, WriterId,
 };
 use sqlx::{Connection, Row, SqliteConnection};
 
+use crate::authorization::load_charter;
 use crate::error::{SyncResult, corrupt, failpoint};
 use crate::log::{self, WriterState, seq_i64, stored_u64};
 use crate::merge::table_param;
@@ -162,7 +167,8 @@ impl Engine {
 
     /// Compacts operations up to `limit` in transactions of at most `batch_ops` operations,
     /// starting no transaction after `budget`. Every committed transaction leaves each writer's
-    /// compacted operations a contiguous prefix.
+    /// compacted operations a contiguous prefix. A shared space keeps every body, so a run over
+    /// one compacts nothing.
     pub async fn compact_with(
         &self,
         conn: &mut SqliteConnection,
@@ -175,6 +181,12 @@ impl Engine {
         let batch_ops = batch_ops.max(1);
         let mut report = CompactionReport::default();
         log::ensure_space(conn, ctx.space).await?;
+        if load_charter(conn, ctx.space)
+            .await?
+            .is_some_and(|charter| matches!(charter.charter.kind, SpaceKind::Shared { .. }))
+        {
+            return Ok(report);
+        }
         let mut lanes = lanes(conn, ctx.space, limit).await?;
         while !lanes.is_empty() {
             if report.batches > 0 && started.elapsed() >= budget {

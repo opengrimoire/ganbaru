@@ -1,5 +1,19 @@
 import { describe, expect, it } from "vitest";
-import { calendarDaysUntil, pendingCodeAnswer, pendingInvitationAnswer, isTransferWithdrawing, pendingTransferAnswer, sentAttentionCount } from "./inbox-row";
+import { SYNC_STATES } from "$lib/api/sync";
+import { calendarDaysUntil, joinStall, pendingCodeAnswer, pendingInvitationAnswer, isTransferWithdrawing, pendingTransferAnswer, sentAttentionCount } from "./inbox-row";
+
+describe("join stall", () => {
+  it("stalls only while sync is paused or stopped on an error", () => {
+    const stalls = SYNC_STATES.map((state) => [state, joinStall({ kind: "joining", here: true }, state)]);
+    expect(stalls.filter(([, stall]) => stall !== null)).toEqual([["paused", "paused"], ["error", "failing"]]);
+  });
+
+  it("says nothing about a join on another device or an invitation that is not joining", () => {
+    expect(joinStall({ kind: "joining", here: false }, "error")).toBeNull();
+    expect(joinStall({ kind: "joined", here: true }, "paused")).toBeNull();
+    expect(joinStall({ kind: "offered" }, "paused")).toBeNull();
+  });
+});
 
 describe("pending answers", () => {
   it("names the answer running for one invitation only", () => {

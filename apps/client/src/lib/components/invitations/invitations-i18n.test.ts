@@ -40,7 +40,8 @@ describe("invitations inbox text", () => {
       inbox.empty.sentDescription,
       inbox.row.confirmLeaveMessage,
       inbox.transfers.confirmMessage("Plan"),
-      connectivity.line,
+      ...Object.values(connectivity.server),
+      ...Object.values(connectivity.direct),
     ];
     for (const text of descriptions) expect(isOneSentence(text), text).toBe(true);
   });

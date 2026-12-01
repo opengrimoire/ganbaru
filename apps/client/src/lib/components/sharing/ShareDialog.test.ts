@@ -44,6 +44,7 @@ vi.mock("$lib/stores/sharing.svelte", () => ({
     earlierStillOut: [],
     open: () => undefined,
     close: () => undefined,
+    refresh: () => Promise.resolve(),
     retry: () => undefined,
     dismissResult: () => undefined,
   }),

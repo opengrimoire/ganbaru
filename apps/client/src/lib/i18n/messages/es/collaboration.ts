@@ -212,8 +212,34 @@ export const collaboration = {
     },
   },
   connectivity: {
-    line: "Los demás reciben cambios solo si uno de tus dispositivos está encendido.",
-    action: "Mantén uno siempre encendido",
+    server: {
+      own: "Los cambios viajan por tu servidor.",
+      others: "Los cambios viajan por el servidor de su propietario.",
+    },
+    direct: {
+      own: "Configura un servidor para que personas en otros lugares puedan acceder a esto.",
+      others: "Las personas en otros lugares podrán acceder a esto cuando su propietario configure un servidor.",
+    },
+    setUp: "Configurar",
+    unreachable: {
+      own: "No se puede conectar con tu servidor, así que las personas en otros lugares recibirán los cambios después",
+      others: "No se puede conectar con el servidor del propietario, así que las personas en otros lugares recibirán los cambios después",
+    },
+    stopped: {
+      own: "Se detuvo el intercambio con tu servidor, así que las personas en otros lugares recibirán los cambios después",
+      others: "Se detuvo el intercambio con el servidor del propietario, así que las personas en otros lugares recibirán los cambios después",
+    },
+    refused: {
+      claimLimit: "Tu servidor ya tiene todos los elementos compartidos que permite, así que las personas en otros lugares no pueden acceder a esto",
+      notAdmin: "Tu servidor no acepta esta computadora como administradora, así que las personas en otros lugares no pueden acceder a esto",
+      failed: "Tu servidor no pudo recibir este elemento, así que las personas en otros lugares no pueden acceder a él",
+    },
+    review: "Revisar servidor",
+    lapsed: {
+      add: (name: string) => `Agregar a ${name} esperó demasiado, así que envía la invitación de nuevo`,
+      access: (name: string) => `El cambio de acceso de ${name} esperó demasiado, así que hazlo de nuevo`,
+      remove: (name: string) => `Quitar a ${name} esperó demasiado, así que hazlo de nuevo`,
+    },
   },
   inbox: {
     loading: "Cargando invitaciones",
@@ -250,13 +276,16 @@ export const collaboration = {
     progress: {
       expired: "Venció",
       declined: "Rechazada",
-      joining: "Uniéndote",
+      joining: "Uniéndote, lo que puede tardar unos minutos cuando la respuesta viaja por un servidor",
+      joinPaused: "La unión espera porque la sincronización está en pausa",
+      joinFailing: "La unión espera porque la sincronización se detuvo por un error",
+      joinResume: "Reanudar sincronización",
       joiningElsewhere: "Uniéndote en otro dispositivo",
       joined: "Te uniste",
       joinedElsewhere: "Te uniste en otro dispositivo",
       lapsed: "La invitación venció antes de que terminaras de unirte",
-      refused: (name: string) => `No pudiste unirte. Pídele a ${name} una invitación nueva.`,
-      refusedUnknown: "No pudiste unirte. Pide una invitación nueva.",
+      refused: (name: string) => `No pudiste unirte, así que pídele a ${name} una invitación nueva`,
+      refusedUnknown: "No pudiste unirte, así que pide una invitación nueva",
       removed: "Ya no tienes acceso",
       left: "Saliste",
     },

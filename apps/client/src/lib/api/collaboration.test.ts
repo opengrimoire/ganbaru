@@ -244,6 +244,30 @@ describe("scoped collaboration client", () => {
     expect(() => parseScopeAccess({ ...unshared, shareBlock: undefined })).toThrow();
   });
 
+  it.each([
+    { kind: "none" },
+    { kind: "unnamed", reason: "claimLimit" },
+    { kind: "unknown" },
+    { kind: "carried" },
+    { kind: "failing", problem: "mailboxFull" },
+  ])("reads the delivery of a shared scope with relay %j", async (relay) => {
+    const { parseScopeAccess } = await import("./collaboration");
+    const delivery = { relay, lapsed: [{ change: "access", personKey: "key", name: null }] };
+    expect(parseScopeAccess({ ...sharedAccess, delivery }).delivery).toEqual(delivery);
+  });
+
+  it("reads no delivery as absent and refuses a malformed one", async () => {
+    const { parseScopeAccess } = await import("./collaboration");
+    expect(parseScopeAccess({ ...sharedAccess, delivery: null }).delivery).toBeUndefined();
+    for (const delivery of [
+      { relay: { kind: "maybe" }, lapsed: [] },
+      { relay: { kind: "unnamed" }, lapsed: [] },
+      { relay: { kind: "failing", problem: "tired" }, lapsed: [] },
+      { relay: { kind: "none" }, lapsed: [{ change: "found", personKey: "key", name: null }] },
+      { relay: { kind: "none" } },
+    ]) expect(() => parseScopeAccess({ ...sharedAccess, delivery })).toThrow();
+  });
+
   it("reads the earlier shares of a shared project with what its share did to each", async () => {
     const { parseScopeAccess } = await import("./collaboration");
     expect(parseScopeAccess(sharedAccess).earlierShares).toEqual([]);

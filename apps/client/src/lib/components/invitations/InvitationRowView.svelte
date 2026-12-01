@@ -6,8 +6,9 @@
   import Notice from "$lib/components/ui/Notice.svelte";
   import { formatRelativeDays } from "$lib/i18n/formatters";
   import { getLocalization } from "$lib/i18n/translator.svelte";
+  import { getSync } from "$lib/stores/sync.svelte";
   import { canAnswer, canLeave, type InvitationProgress, type InvitationRow } from "./inbox-model";
-  import { calendarDaysUntil, type InboxRowFailure } from "./inbox-row";
+  import { calendarDaysUntil, joinStall, type InboxRowFailure } from "./inbox-row";
 
   /**
    * One received invitation, laid out like a Contacts row: the inviter's avatar, the item's title, and one line saying
@@ -48,6 +49,14 @@
 
   const AVATAR_SIZE = 28;
   const { t } = getLocalization();
+  const sync = getSync();
+
+  const joiningHere = $derived(row.progress.kind === "joining" && row.progress.here);
+  const stall = $derived(joinStall(row.progress, sync.status.state));
+
+  $effect(() => {
+    if (joiningHere) return sync.subscribe();
+  });
 
   const inviterName = $derived(row.inviterName ?? t("collaboration.share.unknownPerson"));
   const answerable = $derived(canAnswer(row));
@@ -123,7 +132,11 @@
           {/if}
         {/if}
         {#if acceptElsewhere}<p class="text-panel-detail text-muted-foreground">{t("collaboration.inbox.row.acceptOnComputer")}</p>{/if}
-        {#if progress !== null}<p class="text-panel-detail text-muted-foreground" role="status">{progress}</p>{/if}
+        {#if stall === "paused"}
+          <Notice tone="warning" role="status" copy={false} message={t("collaboration.inbox.progress.joinPaused")} onRetry={() => sync.setPaused(false)} retryLabel={t("collaboration.inbox.progress.joinResume")} />
+        {:else if stall === "failing"}
+          <Notice tone="warning" role="status" copy={false} message={t("collaboration.inbox.progress.joinFailing")} onRetry={() => sync.requestSync()} retryLabel={t("collaboration.inbox.retry")} />
+        {:else if progress !== null}<p class="text-panel-detail text-muted-foreground" role="status">{progress}</p>{/if}
         {#if failure !== null}
           <Notice message={failure.message} onRetry={failure.onRetry} retryLabel={t("collaboration.inbox.retry")} onDismiss={failure.onDismiss} copy={false} />
         {/if}

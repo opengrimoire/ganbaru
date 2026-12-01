@@ -206,8 +206,34 @@ export const collaboration = {
     },
   },
   connectivity: {
-    line: "Others get changes only while one of your devices is on.",
-    action: "Keep one always on",
+    server: {
+      own: "Changes travel through your server.",
+      others: "Changes travel through its owner's server.",
+    },
+    direct: {
+      own: "Set up a server so people elsewhere can reach this.",
+      others: "People elsewhere can reach this once its owner sets up a server.",
+    },
+    setUp: "Set up",
+    unreachable: {
+      own: "Your server isn't reachable, so people elsewhere get changes later",
+      others: "The owner's server isn't reachable, so people elsewhere get changes later",
+    },
+    stopped: {
+      own: "Exchanging changes with your server stopped, so people elsewhere get them later",
+      others: "Exchanging changes with the owner's server stopped, so people elsewhere get them later",
+    },
+    refused: {
+      claimLimit: "Your server holds as many shared items as it allows, so people elsewhere can't reach this",
+      notAdmin: "Your server doesn't accept this computer as an administrator, so people elsewhere can't reach this",
+      failed: "Your server couldn't take this item, so people elsewhere can't reach it",
+    },
+    review: "Review server",
+    lapsed: {
+      add: (name: string) => `Adding ${name} waited too long, so invite them again`,
+      access: (name: string) => `The access change for ${name} waited too long, so make it again`,
+      remove: (name: string) => `Removing ${name} waited too long, so remove them again`,
+    },
   },
   inbox: {
     loading: "Loading invitations",
@@ -244,13 +270,16 @@ export const collaboration = {
     progress: {
       expired: "Expired",
       declined: "Declined",
-      joining: "Joining",
+      joining: "Joining, which can take a few minutes when the answer travels through a server",
+      joinPaused: "Joining waits because sync is paused",
+      joinFailing: "Joining waits because sync stopped on an error",
+      joinResume: "Resume sync",
       joiningElsewhere: "Joining on another device",
       joined: "Joined",
       joinedElsewhere: "Joined on another device",
       lapsed: "The invitation expired before you finished joining",
-      refused: (name: string) => `Couldn't join. Ask ${name} for a new invitation.`,
-      refusedUnknown: "Couldn't join. Ask for a new invitation.",
+      refused: (name: string) => `Couldn't join, so ask ${name} for a new invitation`,
+      refusedUnknown: "Couldn't join, so ask for a new invitation",
       removed: "You no longer have access",
       left: "You left",
     },

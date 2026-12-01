@@ -1,4 +1,6 @@
+import type { SyncState } from "$lib/api/sync";
 import type { InboxAction } from "./inbox-flow";
+import type { InvitationProgress } from "./inbox-model";
 
 /** A failure one inbox row shows in place; `onRetry` is absent when trying again cannot succeed. */
 export interface InboxRowFailure {
@@ -27,6 +29,17 @@ export function pendingTransferAnswer(action: InboxAction | null, offerId: strin
 /** Whether the withdrawal of the sent ownership offer `offerId` runs. */
 export function isTransferWithdrawing(action: InboxAction | null, offerId: string): boolean {
   return action !== null && action.kind === "withdrawTransfer" && action.offerId === offerId;
+}
+
+/**
+ * Why a join that runs on this device cannot advance: sync is paused, or stopped on an error. Null while it can.
+ *
+ * Only what stops every space counts: the state of one's own devices and server says nothing about the item's.
+ */
+export function joinStall(progress: InvitationProgress, state: SyncState): "paused" | "failing" | null {
+  if (progress.kind !== "joining" || !progress.here) return null;
+  if (state === "paused") return "paused";
+  return state === "error" ? "failing" : null;
 }
 
 const DAY_MS = 86_400_000;

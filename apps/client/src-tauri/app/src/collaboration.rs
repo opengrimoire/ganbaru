@@ -32,6 +32,10 @@ pub(crate) mod transfer;
 #[cfg(desktop)]
 pub(crate) mod waiting;
 
+#[cfg(desktop)]
+pub(crate) use pass::deposit;
+#[cfg(test)]
+pub(crate) use pass::known_senders;
 use serde::Serialize;
 #[cfg(desktop)]
 use std::sync::Arc;
@@ -187,6 +191,9 @@ async fn run_pass<R: Runtime>(
         && ganbaru_sync_replica::service::resends::due_acceptances(&pool, now.timestamp_millis())
             .await?
             .is_empty()
+        && crate::contacts::mailbox::due_answers(&pool, now)
+            .await?
+            .is_empty()
     {
         // Nothing to poll or send: skip before the person key is read from the keyring.
         return Ok(false);
@@ -229,6 +236,10 @@ async fn run_pass<R: Runtime>(
                 eprintln!("collaboration: marking revoked codes failed: {error}");
                 false
             });
+    // Answers go to other people's relays, so a fault of this person's own does not hold them.
+    if let Err(error) = send_contact_answers(app, &pool, &identity, key).await {
+        eprintln!("collaboration: send contact answers: {error}");
+    }
     match outcome {
         Ok(changed) => Ok(changed || revoked),
         Err(error) => {
@@ -238,6 +249,36 @@ async fn run_pass<R: Runtime>(
             Err(error)
         }
     }
+}
+
+/// Sends the answers to contact requests that arrived through the mailbox. The card is signed
+/// only when an answer carries it, and the answers that need no card go out when it cannot be.
+#[cfg(desktop)]
+async fn send_contact_answers<R: Runtime>(
+    app: &AppHandle<R>,
+    pool: &sqlx::SqlitePool,
+    identity: &crate::contacts::identity::LocalIdentity,
+    key: &ganbaru_contacts::PersonKeyPair,
+) -> Result<(), String> {
+    use crate::contacts::{card, mailbox};
+    let now = chrono::Utc::now();
+    let due = mailbox::due_answers(pool, now).await?;
+    let own_card = if due.iter().any(mailbox::OwedAnswer::accepts) {
+        card::sign_local_card(app, identity)
+            .await
+            .map_err(|error| format!("sign this person's card: {}", error.into_message()))
+    } else {
+        Err("no due answer carries this person's card".to_string())
+    };
+    mailbox::send_answers(
+        pool,
+        key,
+        own_card.as_ref().map_err(String::as_str),
+        due,
+        now,
+        async |address, message| deposit(key, &address, &message).await,
+    )
+    .await
 }
 
 /// Tells every window that collaboration state changed.

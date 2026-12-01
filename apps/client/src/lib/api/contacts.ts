@@ -31,6 +31,8 @@ export const CONTACTS_ERROR_CODES = [
   "invalid_card",
   "card_revoked",
   "recipient_unreachable",
+  "mailbox_full",
+  "own_mailbox_missing",
   "revision_conflict",
   "failed",
 ] as const;
@@ -53,6 +55,8 @@ export interface ContactCardData {
   color: number;
   /** Empty when nobody can reach this person right now. */
   endpointHint: string;
+  /** Whether the card names a relay mailbox that takes requests while this device is away. */
+  hasMailbox: boolean;
 }
 
 export interface LocalContactCard {
@@ -178,6 +182,7 @@ function readCard(value: unknown, label: string): ContactCardData {
     displayName: readString(record.displayName, `${label}.displayName`),
     color: readColor(record.color, `${label}.color`),
     endpointHint: readString(record.endpointHint, `${label}.endpointHint`),
+    hasMailbox: readBoolean(record.hasMailbox, `${label}.hasMailbox`),
   };
 }
 

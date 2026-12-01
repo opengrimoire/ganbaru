@@ -724,6 +724,7 @@ where
 }
 
 /// Removes pending rows in one direction from a person so a newer request can replace them.
+#[cfg(any(desktop, test))]
 pub(crate) async fn delete_pending<'e, E>(
     executor: E,
     direction: RequestDirection,
@@ -741,6 +742,69 @@ where
     .execute(executor)
     .await
     .map_err(|error| db_error("replace pending contact request", error))?;
+    Ok(())
+}
+
+/// Removes the pending requests sent to a person other than `kept`, which replaces them.
+pub(crate) async fn delete_other_pending_sent<'e, E>(
+    executor: E,
+    public_key: &str,
+    kept: &str,
+) -> Result<(), String>
+where
+    E: Executor<'e, Database = Sqlite>,
+{
+    sqlx::query(
+        "DELETE FROM contact_requests
+         WHERE direction = 'sent' AND public_key = ? AND state = 'pending' AND id <> ?",
+    )
+    .bind(public_key)
+    .bind(kept)
+    .execute(executor)
+    .await
+    .map_err(|error| db_error("replace pending contact requests", error))?;
+    Ok(())
+}
+
+/// Removes the pending sent request `id`, which never reached its recipient.
+#[cfg(any(desktop, test))]
+pub(crate) async fn delete_pending_sent<'e, E>(executor: E, id: &str) -> Result<(), String>
+where
+    E: Executor<'e, Database = Sqlite>,
+{
+    sqlx::query(
+        "DELETE FROM contact_requests
+         WHERE id = ? AND direction = 'sent' AND state = 'pending'",
+    )
+    .bind(id)
+    .execute(executor)
+    .await
+    .map_err(|error| db_error("remove an undelivered contact request", error))?;
+    Ok(())
+}
+
+/// Replaces the trust the pending sent request `id` grants once accepted.
+pub(crate) async fn set_sent_trust<'e, E>(
+    executor: E,
+    id: &str,
+    invite_trust: TrustKind,
+    message_trust: TrustKind,
+    now: DateTime<Utc>,
+) -> Result<(), String>
+where
+    E: Executor<'e, Database = Sqlite>,
+{
+    sqlx::query(
+        "UPDATE contact_requests SET invite_trust = ?, message_trust = ?, updated_at = ?
+         WHERE id = ? AND direction = 'sent' AND state = 'pending'",
+    )
+    .bind(invite_trust.as_str())
+    .bind(message_trust.as_str())
+    .bind(format_time(now))
+    .bind(id)
+    .execute(executor)
+    .await
+    .map_err(|error| db_error("update contact request trust", error))?;
     Ok(())
 }
 
@@ -813,25 +877,201 @@ where
     .map_err(|error| db_error("count pending contact requests", error))
 }
 
-/// Deletes the oldest pending received requests until at most `keep` remain. A deleted request
-/// looks pending to its requester until it expires on their side.
+/// Whether the request row `r` comes from a person this person knows: an active contact, or
+/// someone they sent a request that is still pending. Binds the current time once.
 #[cfg(any(desktop, test))]
-pub(crate) async fn delete_oldest_pending_received<'e, E>(
+const FROM_KNOWN_PERSON: &str = "(
+    EXISTS (
+        SELECT 1 FROM contacts c WHERE c.public_key = r.public_key AND c.state = 'active'
+    )
+    OR EXISTS (
+        SELECT 1 FROM contact_requests s
+        WHERE s.direction = 'sent' AND s.public_key = r.public_key AND s.state = 'pending'
+          AND s.expires_at > ?
+    )
+)";
+
+/// Whether this person knows `public_key`, as [`FROM_KNOWN_PERSON`] defines it.
+#[cfg(any(desktop, test))]
+pub(crate) async fn is_known_person<'e, E>(
     executor: E,
-    keep: i64,
+    public_key: &str,
+    now: DateTime<Utc>,
+) -> Result<bool, String>
+where
+    E: Executor<'e, Database = Sqlite>,
+{
+    sqlx::query_scalar(AssertSqlSafe(format!(
+        "SELECT {FROM_KNOWN_PERSON} FROM (SELECT ? AS public_key) r"
+    )))
+    .bind(format_time(now))
+    .bind(public_key)
+    .fetch_one(executor)
+    .await
+    .map_err(|error| db_error("read whether a person is known", error))
+}
+
+/// Records that the answer to the stored request `peer_request_id` of `public_key` is owed
+/// through the requester's mailbox. It writes nothing when no such request is stored, or when
+/// the requester is blocked.
+#[cfg(any(desktop, test))]
+pub(crate) async fn owe_mailbox_answer<'e, E>(
+    executor: E,
+    public_key: &str,
+    peer_request_id: &str,
 ) -> Result<(), String>
 where
     E: Executor<'e, Database = Sqlite>,
 {
     sqlx::query(
-        "DELETE FROM contact_requests
-         WHERE id IN (
-            SELECT id FROM contact_requests
-            WHERE direction = 'received' AND state = 'pending'
-            ORDER BY created_at DESC, id DESC
-            LIMIT -1 OFFSET ?
+        "INSERT OR IGNORE INTO contact_mailbox_answers (request_id)
+         SELECT r.id FROM contact_requests r
+         WHERE r.direction = 'received' AND r.public_key = ? AND r.peer_request_id = ?
+           AND NOT EXISTS (
+             SELECT 1 FROM contacts c WHERE c.public_key = r.public_key AND c.state = 'blocked'
+           )",
+    )
+    .bind(public_key)
+    .bind(peer_request_id)
+    .execute(executor)
+    .await
+    .map_err(|error| db_error("record an owed contact answer", error))?;
+    Ok(())
+}
+
+/// Deletes the owed answers that will never be sent: their request is gone, expired, or past
+/// its deadline, or its requester is blocked.
+#[cfg(any(desktop, test))]
+pub(crate) async fn prune_mailbox_answers<'e, E>(
+    executor: E,
+    now: DateTime<Utc>,
+) -> Result<(), String>
+where
+    E: Executor<'e, Database = Sqlite>,
+{
+    sqlx::query(
+        "DELETE FROM contact_mailbox_answers
+         WHERE NOT EXISTS (
+            SELECT 1 FROM contact_requests r
+            WHERE r.id = contact_mailbox_answers.request_id AND r.direction = 'received'
+              AND r.state <> 'expired' AND r.expires_at > ?
+              AND NOT EXISTS (
+                SELECT 1 FROM contacts c
+                WHERE c.public_key = r.public_key AND c.state = 'blocked'
+              )
          )",
     )
+    .bind(format_time(now))
+    .execute(executor)
+    .await
+    .map_err(|error| db_error("prune owed contact answers", error))?;
+    Ok(())
+}
+
+/// The row ids, requester-chosen ids, and attempt counts of owed answers whose request was
+/// answered and whose next attempt is due, in the order they fell due.
+#[cfg(any(desktop, test))]
+pub(crate) async fn due_mailbox_answers<'e, E>(
+    executor: E,
+    now: DateTime<Utc>,
+    limit: i64,
+) -> Result<Vec<(String, String, i64)>, String>
+where
+    E: Executor<'e, Database = Sqlite>,
+{
+    sqlx::query_as(
+        "SELECT a.request_id, r.peer_request_id, a.attempts
+         FROM contact_mailbox_answers a
+         JOIN contact_requests r ON r.id = a.request_id
+         WHERE r.state IN ('accepted', 'declined') AND r.peer_request_id IS NOT NULL
+           AND a.next_at_ms <= ?
+         ORDER BY a.next_at_ms, a.request_id
+         LIMIT ?",
+    )
+    .bind(now.timestamp_millis())
+    .bind(limit)
+    .fetch_all(executor)
+    .await
+    .map_err(|error| db_error("list due contact answers", error))
+}
+
+/// Schedules the next attempt of the owed answer to the request row `id` after one that failed.
+#[cfg(any(desktop, test))]
+pub(crate) async fn retry_mailbox_answer<'e, E>(
+    executor: E,
+    id: &str,
+    next_at_ms: i64,
+) -> Result<(), String>
+where
+    E: Executor<'e, Database = Sqlite>,
+{
+    sqlx::query(
+        "UPDATE contact_mailbox_answers SET attempts = attempts + 1, next_at_ms = ?
+         WHERE request_id = ?",
+    )
+    .bind(next_at_ms)
+    .bind(id)
+    .execute(executor)
+    .await
+    .map_err(|error| db_error("schedule a contact answer", error))?;
+    Ok(())
+}
+
+/// Forgets the owed answer to the request row `id`.
+#[cfg(any(desktop, test))]
+pub(crate) async fn forget_mailbox_answer<'e, E>(executor: E, id: &str) -> Result<(), String>
+where
+    E: Executor<'e, Database = Sqlite>,
+{
+    sqlx::query("DELETE FROM contact_mailbox_answers WHERE request_id = ?")
+        .bind(id)
+        .execute(executor)
+        .await
+        .map_err(|error| db_error("forget a contact answer", error))?;
+    Ok(())
+}
+
+/// How many pending received requests come from people this person knows.
+#[cfg(any(desktop, test))]
+pub(crate) async fn known_pending_received_count<'e, E>(
+    executor: E,
+    now: DateTime<Utc>,
+) -> Result<i64, String>
+where
+    E: Executor<'e, Database = Sqlite>,
+{
+    sqlx::query_scalar(AssertSqlSafe(format!(
+        "SELECT count(*) FROM contact_requests r
+         WHERE r.direction = 'received' AND r.state = 'pending' AND {FROM_KNOWN_PERSON}"
+    )))
+    .bind(format_time(now))
+    .fetch_one(executor)
+    .await
+    .map_err(|error| db_error("count pending contact requests of known people", error))
+}
+
+/// Deletes pending received requests until at most `keep` remain: those of strangers first, and
+/// the oldest first among each. A deleted request looks pending to its requester until it
+/// expires on their side.
+#[cfg(any(desktop, test))]
+pub(crate) async fn delete_oldest_pending_received<'e, E>(
+    executor: E,
+    keep: i64,
+    now: DateTime<Utc>,
+) -> Result<(), String>
+where
+    E: Executor<'e, Database = Sqlite>,
+{
+    sqlx::query(AssertSqlSafe(format!(
+        "DELETE FROM contact_requests
+         WHERE id IN (
+            SELECT r.id FROM contact_requests r
+            WHERE r.direction = 'received' AND r.state = 'pending'
+            ORDER BY {FROM_KNOWN_PERSON} DESC, r.created_at DESC, r.id DESC
+            LIMIT -1 OFFSET ?
+         )"
+    )))
+    .bind(format_time(now))
     .bind(keep)
     .execute(executor)
     .await

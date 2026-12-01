@@ -183,6 +183,9 @@ pub enum RelayProblem {
     /// The space that answers for a claim already claimed the most spaces the relay allows.
     /// Only a claim reports it, so it never reaches a delivery status.
     ClaimLimit,
+    /// The mailbox, or this network address's share of it, is at its quota. Only a mailbox
+    /// deposit reports it, so it never reaches a delivery status.
+    MailboxFull,
     /// The relay refused a request for another reason.
     Refused,
     /// This device holds no key epoch of the space yet.
@@ -255,6 +258,7 @@ impl RelayProblem {
                 | Self::Busy
                 | Self::WriterLimit
                 | Self::ClaimLimit
+                | Self::MailboxFull
                 | Self::Refused
         )
     }

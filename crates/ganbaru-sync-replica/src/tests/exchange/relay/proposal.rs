@@ -149,7 +149,7 @@ async fn held(relay: &TestRelay) -> i64 {
     count
 }
 
-async fn keyed_phone(relay: &TestRelay, label: &str) -> (Keyed, Keyed) {
+pub(super) async fn keyed_phone(relay: &TestRelay, label: &str) -> (Keyed, Keyed) {
     let (hub_device, members) = keyed_space(label, &[PHONE_DEVICE]).await;
     hub_device.claim(relay).await;
     let phone = members.into_iter().next().expect("phone");

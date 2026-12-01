@@ -17,11 +17,11 @@ fn anchor(name: &str, pin: u8) -> LogAnchor {
     }
 }
 
-fn head(revision: u64) -> SelectedHead {
-    SelectedHead {
+fn head(revision: u64) -> ReportedHead {
+    ReportedHead::Direct(SelectedHead {
         revision,
         entry_hash: [u8::try_from(revision).unwrap(); 32],
-    }
+    })
 }
 
 fn waiting() -> JoinRecord {
@@ -52,11 +52,11 @@ struct Scripted {
     anchor_after_exchange: RefCell<Option<LogAnchor>>,
     removed: RefCell<bool>,
     removed_after_exchange: RefCell<bool>,
-    exchanges: RefCell<VecDeque<Result<SelectedHead, StepFailure>>>,
+    exchanges: RefCell<VecDeque<Result<ReportedHead, StepFailure>>>,
     /// The confirmation the engine gives a reported head.
     confirms: RefCell<VecDeque<JoinConfirmation>>,
     exchanged_with: RefCell<Vec<LogAnchor>>,
-    confirmed: RefCell<Vec<(SelectedHead, JoinRecord)>>,
+    confirmed: RefCell<Vec<(ReportedHead, JoinRecord)>>,
     saved: RefCell<Vec<JoinRecord>>,
     purged: RefCell<Vec<SpaceId>>,
 }
@@ -93,7 +93,7 @@ impl JoinSteps for Scripted {
         &self,
         _space: SpaceId,
         anchor: &LogAnchor,
-    ) -> Result<SelectedHead, StepFailure> {
+    ) -> Result<ReportedHead, StepFailure> {
         self.exchanged_with.borrow_mut().push(anchor.clone());
         if let Some(moved) = self.anchor_after_exchange.borrow_mut().take() {
             *self.log_anchor.borrow_mut() = Some(moved);
@@ -110,7 +110,7 @@ impl JoinSteps for Scripted {
     async fn confirm(
         &self,
         _space: SpaceId,
-        reported: &SelectedHead,
+        reported: &ReportedHead,
         record: &JoinRecord,
     ) -> Result<JoinConfirmation, String> {
         let confirmation = self
@@ -121,7 +121,7 @@ impl JoinSteps for Scripted {
         if confirmation == JoinConfirmation::Confirmed {
             self.confirmed
                 .borrow_mut()
-                .push((*reported, record.clone()));
+                .push((reported.clone(), record.clone()));
         }
         Ok(confirmation)
     }
@@ -436,6 +436,20 @@ fn a_purge_refusal_names_what_holds_the_space() {
     assert_eq!(
         purge_refusal_message(PurgeRefusal::Anchor),
         "this device anchors the space"
+    );
+}
+
+#[test]
+fn a_failed_or_silent_relay_only_delays_a_join() {
+    assert_eq!(
+        relayed_head("offline".to_string(), Err("refused")),
+        Err(StepFailure::Transient(
+            "offline; relay log head: refused".to_string()
+        ))
+    );
+    assert_eq!(
+        relayed_head::<String>("offline".to_string(), Ok(None)),
+        Err(StepFailure::Transient("offline".to_string()))
     );
 }
 

@@ -1022,9 +1022,9 @@ fn invitation_issue_checks_hold_against_the_real_authorization_log() {
 /// space, Alice answers his resent acceptance by having her sync service upload his checkpoint
 /// under a one-time grant and sends the grant through his mailbox, and his join pass checks it
 /// against his invitation and imports it from the relay, spending the grant. The space
-/// stays unusable until a confirming exchange with the anchor itself, once it answers again.
+/// stays unusable until Alice's anchor signs its head for his device and leaves it at the relay.
 #[test]
-fn an_unreachable_anchor_serves_the_checkpoint_through_a_relay_grant_and_confirms_later() {
+fn an_unreachable_anchor_serves_a_relay_grant_and_confirms_the_join_through_the_relay() {
     block_on(|| async {
         let relay = start_relay().await;
         let network = Network::default();
@@ -1124,7 +1124,8 @@ fn an_unreachable_anchor_serves_the_checkpoint_through_a_relay_grant_and_confirm
         bob.device.pass().await;
         assert_eq!(join_status(&bob, &id).await, JoinStatus::Waiting);
 
-        network.set_offline(inviter.alice.id(), false);
+        // The anchor never answers a dial: its signed head reaches Bob through the relay.
+        let dials = network.dials().len();
         settle_until(alice, &bob, "the confirmed join", || async {
             matches!(join_status(&bob, &id).await, JoinStatus::Joined { .. })
         })
@@ -1134,6 +1135,15 @@ fn an_unreachable_anchor_serves_the_checkpoint_through_a_relay_grant_and_confirm
             bob.device.count("project_tasks", "task-alice").await == 1
         })
         .await;
+        assert!(
+            network
+                .dials()
+                .iter()
+                .skip(dials)
+                .filter(|dial| dial.fingerprint == fingerprint_of(&alice.device))
+                .all(|dial| dial.answer.is_none()),
+            "no dial to Alice was answered"
+        );
     });
 }
 

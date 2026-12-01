@@ -181,6 +181,7 @@ impl Joins {
                     device_id: &device_id,
                     device_key: &device_key,
                     recipient: space_keys.encryption(),
+                    keys: &space_keys,
                     manager,
                     dialer: dialer.clone(),
                     invited_anchor: &invited_anchor,

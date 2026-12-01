@@ -592,10 +592,11 @@ async fn created_by_removed(salt: u64, past_bound: bool) -> [Replica; 3] {
     let mut anchor = opt_in(Replica::anchor(0, salt).await);
     let mut removed = opt_in(Replica::new(1, salt).await);
     let mut one = opt_in(Replica::new(2, salt).await);
+    // Created by the anchor, so it stays and losing it cannot raise the floor instead.
+    note(&mut anchor, "note-2", "Kept").await;
     removed.pull(&mut anchor).await;
     if past_bound {
-        note(&mut removed, "note-2", "Bound").await;
-        for index in 1..MAX_EXCLUDED_PER_WRITER {
+        for index in 0..MAX_EXCLUDED_PER_WRITER {
             retitle(&mut removed, "note-2", &format!("Bound {index}")).await;
         }
     }
@@ -649,9 +650,9 @@ fn settle_base_floor_rises_when_an_operation_skips_a_row() {
         let seq = one.applied_vector().await.get(&one.writer());
         assert_eq!(learned.count(&floor).await, i64::try_from(seq).unwrap());
 
-        // A replica that applied the creation purges the row.
+        // A replica that applied the creation purges the row, which the edit would keep.
         let mut applied = opt_in(Replica::new(4, 939).await);
-        applied.pull(&mut removed).await;
+        applied.pull(&mut one).await;
         assert_eq!(applied.count(FLOOR).await, 0);
         assert_lost_with_row(&mut applied, &mut anchor).await;
     });

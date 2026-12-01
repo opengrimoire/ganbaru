@@ -288,16 +288,18 @@ fn text_merges_of_maximum_size_stay_within_the_budget() {
         text
     };
     let large = [base.clone(), edited(8), edited(last - 8)];
-    for (name, [base, one, two], merges) in [
-        ("given up", given_up, false),
-        ("searched", searched, true),
-        ("large", large, true),
+    // A search without its bound on edits would stay within the whole budget on these texts.
+    let search_budget = MERGE_BUDGET / 2;
+    for (name, [base, one, two], merges, budget) in [
+        ("given up", given_up, false, search_budget),
+        ("searched", searched, true, search_budget),
+        ("large", large, true, MERGE_BUDGET),
     ] {
         let started = Instant::now();
         let outcome = merge_block_text(&base, &one, &two);
         let took = started.elapsed();
         eprintln!("maximum-size merge, {name}: {} bytes, {took:?}", base.len());
-        assert!(took < MERGE_BUDGET, "a {name} merge took {took:?}");
+        assert!(took < budget, "a {name} merge took {took:?}");
         assert_eq!(
             matches!(outcome, MergeOutcome::Merged(_)),
             merges,

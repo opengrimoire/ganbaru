@@ -1146,8 +1146,13 @@ impl TextSim {
                     meet(&mut self.rng, x, y, false).await;
                     note_skipped(x, &self.ledger).await;
                     note_skipped(y, &self.ledger).await;
-                    let same = assert_same_if_level(x, y).await;
-                    self.coverage.compared += usize::from(same);
+                    if let Some(same) = same_if_level(x, y).await {
+                        self.coverage.compared += 1;
+                        self.coverage.unequal.extend(
+                            same.err()
+                                .map(|differ| format!("seed {}: {differ}", self.seed)),
+                        );
+                    }
                 }
             }
             70..=77 => seal(&mut self.rng, &mut self.replicas[index]).await,
@@ -1423,6 +1428,8 @@ struct Coverage {
     bootstrapped: usize,
     /// Moments when two replicas with the same operations were compared.
     compared: usize,
+    /// Such moments when they held another state, with what they differ by.
+    unequal: Vec<String>,
     /// Most settles of one row.
     settles: usize,
     /// Hostile operations that name an honest one that saw an earlier hostile edit.
@@ -1440,6 +1447,7 @@ impl Coverage {
         self.restored += other.restored;
         self.bootstrapped += other.bootstrapped;
         self.compared += other.compared;
+        self.unequal.extend(other.unequal);
         self.settles = self.settles.max(other.settles);
         self.answered += other.answered;
         self.forked_above += other.forked_above;
@@ -1483,23 +1491,44 @@ async fn moment(replica: &mut Replica) -> Option<Vec<String>> {
     )
 }
 
-/// Asserts that two replicas that stored and applied the same operations hold the same state.
-/// Returns whether they did.
-async fn assert_same_if_level(x: &mut Replica, y: &mut Replica) -> bool {
-    let (Some(one), Some(two)) = (moment(x).await, moment(y).await) else {
-        return false;
-    };
+/// Whether two replicas that stored and applied the same operations hold the same state, or what
+/// they differ by: the tables, the texts without a version, and the forks with the anchor's
+/// confirmation of their branches. `None` while their operations differ.
+async fn same_if_level(x: &mut Replica, y: &mut Replica) -> Option<Result<(), String>> {
+    let (one, two) = (moment(x).await?, moment(y).await?);
     if one != two {
-        return false;
+        return None;
     }
-    assert_eq!(
-        x.dump().await,
-        y.dump().await,
-        "replicas {} and {} hold the same operations and another state",
-        x.index,
-        y.index
-    );
-    true
+    let (one, two) = (x.dump().await, y.dump().await);
+    if one == two {
+        return Some(Ok(()));
+    }
+    let tables: Vec<&str> = one
+        .iter()
+        .zip(&two)
+        .filter(|(one, two)| one != two)
+        .map(|((table, _), _)| *table)
+        .collect();
+    let mut differ = format!("{tables:?}");
+    for replica in [x, y] {
+        let facts = ids(
+            replica,
+            "SELECT 'no version of ' || row_key FROM sync_rows r WHERE EXISTS (
+                SELECT 1 FROM sync_row_creations c
+                WHERE c.table_id = r.table_id AND c.row_key = r.row_key
+             ) AND NOT EXISTS (
+                SELECT 1 FROM sync_register_versions v
+                WHERE v.table_id = r.table_id AND v.row_key = r.row_key
+             )
+             UNION ALL
+             SELECT 'fork of ' || hex(f.writer_id) || ' at ' || f.seq || ' confirmed '
+                || COALESCE(m.seq, 0)
+             FROM sync_fork_evidence f LEFT JOIN sync_anchor_marks m USING (writer_id)",
+        )
+        .await;
+        differ = format!("{differ}; replica {}: {facts:?}", replica.index);
+    }
+    Some(Err(differ))
 }
 
 /// Records the concurrent texts of `replica` that wait because their row has a capture.
@@ -1583,6 +1612,11 @@ fn run_shard(shard: u64) {
             "text runs of shard {shard}: {runs} runs, slowest merge {slowest:?}, {counts:?}, \
              {coverage:?}"
         );
+        assert!(
+            coverage.unequal.is_empty(),
+            "replicas held the same operations and another state: {:#?}",
+            coverage.unequal
+        );
         // A replay or a short run need not reach everything.
         if runs < DEFAULT_SEEDS / SHARDS {
             return;
@@ -1613,6 +1647,18 @@ fn text_runs_converge_shard_2() {
 #[test]
 fn text_runs_converge_shard_3() {
     run_shard(3);
+}
+
+/// Two replicas that hold the same operations show another text while a group has no version:
+/// the fork exclusion of one dropped it after the anchor confirmed the branch, so nothing it
+/// displaced was retained.
+#[test]
+#[ignore = "a fork exclusion leaves a group without a version on some replicas"]
+fn text_run_107_holds_one_state_at_every_moment() {
+    block_on(async {
+        let (_, coverage, _) = run(107).await;
+        assert!(coverage.unequal.is_empty(), "{:#?}", coverage.unequal);
+    });
 }
 
 /// Steps before, between, and after a removal and its lift.

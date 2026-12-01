@@ -21,7 +21,7 @@ use super::groups::{insert_note, new_ops, reseal_chain};
 use super::replica::{Replica, connection_from, converge, pair, quoted};
 use crate::error::failpoints;
 use crate::hooks::{
-    ChangeSink, ConcurrentVersion, HookFuture, Hooks, MaterializeHook, SettleFuture,
+    ChangeSink, ConcurrentVersion, HookFuture, Hooks, MaterializeHook, MergeBase, SettleFuture,
 };
 use crate::manifest::TableSpec;
 use crate::{ApplyReport, Engine, SyncError, local};
@@ -573,6 +573,7 @@ impl MaterializeHook for LinkEndsHook {
         _key: &'a str,
         _group: GroupId,
         versions: &'a [ConcurrentVersion],
+        _base: Option<&'a MergeBase>,
     ) -> SettleFuture<'a> {
         let left = |version: &ConcurrentVersion| match version.value.fields().get(1) {
             Some(Field::Text(left)) => Some(left.clone()),

@@ -95,6 +95,7 @@ pub const SYNC_TABLES: &[&str] = &[
     "sync_recovery_kit",
     "sync_merge_bases",
     "sync_merge_base_frontier",
+    "sync_merge_base_floor",
 ];
 
 /// Engine tables of device-bound state that every manifest classifies as `Local`, so snapshot

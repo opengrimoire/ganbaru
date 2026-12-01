@@ -317,6 +317,7 @@ function outboxStateLabel(t: Translate, state: SyncOutboxState): string {
     case "pending": return t("sync.outbox.state.pending");
     case "held": return t("sync.outbox.state.held");
     case "rejected": return t("sync.outbox.state.rejected");
+    case "lapsed": return t("sync.outbox.state.lapsed");
   }
 }
 

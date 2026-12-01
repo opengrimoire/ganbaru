@@ -137,6 +137,8 @@ export const sync = {
       adminRefused: "El relé rechazó una solicitud de administrador de este dispositivo.",
       busy: "El relé está ocupado. La sincronización lo intentará más tarde.",
       writerLimit: "El relé ya guarda el máximo de dispositivos que permite para esta bóveda.",
+      claimLimit: "El relé ya guarda el máximo de elementos compartidos que permite para esta bóveda.",
+      mailboxFull: "El relé ya guarda el máximo de mensajes que permite el buzón.",
       refused: "El relé rechazó una solicitud.",
       noKeys: "Este dispositivo aún no tiene las claves de cifrado de la bóveda.",
       epochUnsettled: "El relé todavía se está poniendo al día con un cambio de clave de cifrado.",
@@ -373,6 +375,7 @@ export const sync = {
       pending: "En espera del ancla",
       held: "En espera de que este dispositivo se ponga al día",
       rejected: "Rechazado",
+      lapsed: "Esperó demasiado al ancla, así que vuelve a hacer este cambio",
     },
     rejection: {
       not_anchor: "El dispositivo que lo recibió no es el ancla.",

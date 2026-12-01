@@ -520,6 +520,8 @@ describe("sync authority API boundary", () => {
       ["handover", "held", null],
     ]);
     expect(entries[0]?.target).toEqual(target);
+    expect(mapSyncOutboxEntry({ change: "remove", target: null, createdAtMs: 1, state: "lapsed", rejection: null }, "entry").state).toBe("lapsed");
+    expect(() => mapSyncOutboxEntry({ change: "remove", target: null, createdAtMs: 1, state: "lapsed", rejection: "not_admin" }, "entry")).toThrow();
     expect(() => mapSyncOutboxEntry({ change: "remove", target: null, createdAtMs: 1, state: "rejected", rejection: null }, "entry")).toThrow();
     expect(() => mapSyncOutboxEntry({ change: "remove", target: null, createdAtMs: 1, state: "pending", rejection: "not_admin" }, "entry")).toThrow();
     expect(() => mapSyncOutboxEntry({ change: "remove", target: null, createdAtMs: 1, state: "rejected", rejection: "bad_luck" }, "entry")).toThrow();

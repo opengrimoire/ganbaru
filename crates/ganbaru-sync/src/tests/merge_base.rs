@@ -224,6 +224,20 @@ fn merge_base_bind_clears_the_row_and_never_keeps_an_outside_version() {
         );
         assert_eq!(anchor.count(BASES).await, 0, "the bind drops the bases");
         assert_eq!(anchor.count(FRONTIER).await, 0);
+        for space in [anchor.ctx.space, shared.ctx.space] {
+            let unlost = "SELECT COUNT(*) FROM sync_writers w
+                 WHERE w.space_id = x'{space}' AND w.stored_seq >= 1 AND NOT EXISTS (
+                    SELECT 1 FROM sync_merge_base_floor f
+                    WHERE f.space_id = w.space_id AND f.writer_id = w.writer_id)"
+                .replace("{space}", &space.to_hex());
+            assert_eq!(anchor.count(&unlost).await, 0);
+        }
+        assert!(
+            anchor
+                .count("SELECT COUNT(*) FROM sync_merge_base_floor")
+                .await
+                > 0
+        );
 
         // The baseline replaces the personal version, which no space writer wrote.
         let baseline = shared.seal(&mut anchor).await;

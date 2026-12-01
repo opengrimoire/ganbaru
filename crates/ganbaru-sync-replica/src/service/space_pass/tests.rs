@@ -8,6 +8,7 @@ mod budgets;
 mod enrollment;
 mod follow_anchor;
 mod identity;
+mod name_relay;
 mod own_devices;
 mod two_people;
 
@@ -35,7 +36,7 @@ use ganbaru_sync::RelayKeys;
 use ganbaru_sync::assets::AssetRef;
 use ganbaru_sync::domains::projects::{icon_path, parse_icon_path};
 use ganbaru_sync::{Engine, SpaceContext};
-use ganbaru_sync_contracts::{Entry, Server, ServerConfig, ServerMode};
+use ganbaru_sync_contracts::{AdminKeyPair, Entry, Server, ServerMode, SpaceKey};
 use ganbaru_sync_contracts::{
     OrderKey, SignedCharter, SpaceId, SpaceKind, SpaceMembership, device_id_for_fingerprint,
     sign_charter,
@@ -625,19 +626,6 @@ impl Pair {
         pair
     }
 
-    /// Names `relay` in the server configuration of `space`, which the coordinator anchors,
-    /// and claims the space on the relay.
-    async fn name_relay(&self, relay: &TestRelay, space: SpaceId) {
-        name_relay_on(
-            &self.coordinator,
-            VAULT_ID,
-            person().public_key(),
-            relay,
-            space,
-        )
-        .await;
-    }
-
     /// Runs passes on both devices until neither reports a problem and both are idle, which
     /// two rounds in a row without a shared space exchange show.
     async fn settle(&self) {
@@ -694,64 +682,44 @@ impl Pair {
     }
 }
 
-/// Names `relay` in the server configuration of `space`, which `device` of the vault
-/// `vault_id` anchors for `person_key`, and claims the space on the relay with the admin key
-/// the shared charter names, the one derived from the id of the space.
-async fn name_relay_on(
-    device: &Device,
-    vault_id: &str,
-    person_key: PersonPublicKey,
-    relay: &TestRelay,
-    space: SpaceId,
-) {
-    let engine = Engine::vault();
-    let ctx = SpaceContext { space, person_key };
-    let keys = device.host.key_store().expect("key store");
-    let admin = read_admin_key(keys.as_ref(), vault_id, &space)
-        .expect("read admin key")
-        .expect("admin key");
-    let now = crate::now_ms().expect("clock");
-    let mut state = device.state.lock().await;
-    let writer = state
-        .spaces
-        .states
-        .get_mut(&space)
-        .and_then(|space| space.writer.as_mut())
-        .expect("shared writer");
-    let holder = writer.space_keys().expect("shared space keys").clone();
-    let mut conn = acquire(&device.pool).await.expect("connection");
-    let proposal = authority::propose(
+/// The epoch keys of the personal space or of `space` that `device` opens.
+async fn relay_keys_of(device: &Device, space: SpaceId) -> RelayKeys {
+    let state = device.state.lock().await;
+    let writer = if space == SpaceId::personal(&device.host.0.vault_id) {
+        state.writer.as_ref()
+    } else {
+        state
+            .spaces
+            .states
+            .get(&space)
+            .and_then(|space| space.writer.as_ref())
+    };
+    let holder = writer
+        .and_then(|writer| writer.space_keys())
+        .expect("space keys");
+    let ctx = SpaceContext {
         space,
-        authority::charter_hash(&engine, &mut conn, &ctx)
-            .await
-            .expect("charter hash"),
-        &admin,
-        Entry::ServerConfig(ServerConfig {
-            server: Some(Server {
-                mode: ServerMode::Relay,
-                endpoints: relay.target.endpoints.clone(),
-                certificate_fingerprint: relay.target.certificate_fingerprint,
-            }),
-        }),
-        now,
-    )
-    .expect("sign server configuration");
-    authority::sequence(
-        &engine,
-        &mut conn,
-        &ctx,
-        &mut writer.local(),
-        &proposal,
-        now,
-    )
-    .await
-    .expect("sequence server configuration")
-    .expect("the anchor accepts the server configuration");
-    let stored = engine
+        person_key: device.host.0.person().public_key(),
+    };
+    let mut conn = acquire(&device.pool).await.expect("connection");
+    let stored = Engine::vault()
         .space_keys(&mut conn, &ctx)
         .await
         .expect("stored space keys");
-    let relay_keys = RelayKeys::open(space, &stored, holder.as_ref());
+    RelayKeys::open(space, &stored, holder.as_ref())
+}
+
+/// The relay server entry that names `relay`.
+fn relay_server(relay: &TestRelay) -> Server {
+    Server {
+        mode: ServerMode::Relay,
+        endpoints: relay.target.endpoints.clone(),
+        certificate_fingerprint: relay.target.certificate_fingerprint,
+    }
+}
+
+/// Claims `space` on `relay` with a fresh setup token, under `key` and `admin`.
+async fn claim_with_token(relay: &TestRelay, space: SpaceId, key: &SpaceKey, admin: &AdminKeyPair) {
     let token = RelaySetupToken::generate().expect("setup token");
     let lifetime = i64::try_from(RELAY_SETUP_TOKEN_LIFETIME.as_millis()).expect("lifetime");
     relay
@@ -764,12 +732,42 @@ async fn name_relay_on(
         space,
         LoopbackPolicy::Allow,
         &token,
-        relay_keys.key(1).expect("epoch 1 key"),
-        &admin,
+        key,
+        admin,
         &[admin.public_key()],
     )
     .await
     .expect("claim the space");
+}
+
+/// Puts `device`, which anchors its personal space, on `relay` as linking one in Settings does:
+/// claims the personal space with a setup token and names the relay in the personal log. The
+/// pass then names it on the shared spaces the device anchors.
+async fn name_relay_on(device: &Device, relay: &TestRelay) {
+    let vault_id = device.host.0.vault_id.clone();
+    let space = SpaceId::personal(&vault_id);
+    let keys = relay_keys_of(device, space).await;
+    let newest = keys.newest_epoch().expect("a personal key epoch");
+    let store = device.host.key_store().expect("key store");
+    let admin = read_admin_key(store.as_ref(), &vault_id, &space)
+        .expect("read admin key")
+        .expect("admin key");
+    claim_with_token(relay, space, keys.key(newest).expect("newest key"), &admin).await;
+    let mut named = device
+        .runtime
+        .request_authority(crate::service::AuthorityAction::SetServer(Some(
+            relay_server(relay),
+        )))
+        .expect("request the server configuration");
+    for _ in 0..SETTLE_ROUNDS {
+        device.pass().await;
+        if let Ok(answer) = named.try_recv() {
+            answer.expect("name the relay");
+            device.pass().await;
+            return;
+        }
+    }
+    panic!("the personal space never named the relay");
 }
 
 /// The spaces each space handshake in `dialed` named.
@@ -1919,6 +1917,21 @@ struct TestRelay {
     task: tokio::task::JoinHandle<()>,
 }
 
+impl TestRelay {
+    /// Stops listening, so every new connection is refused.
+    async fn stop(&mut self) {
+        self.task.abort();
+        let _ = (&mut self.task).await;
+    }
+
+    /// Listens again at the same address with the store as it stands, after [`Self::stop`].
+    async fn restart(&mut self) {
+        let identity = RelayIdentity::load_or_create(&self.root).expect("relay identity");
+        let server = relay_server_at(&self.target.endpoints[0], &identity, &self.store).await;
+        self.task = tokio::spawn(server.run());
+    }
+}
+
 impl Drop for TestRelay {
     fn drop(&mut self) {
         self.task.abort();
@@ -1939,18 +1952,7 @@ async fn start_relay() -> TestRelay {
     let store = RelayStore::open(&root.join("relay.sqlite"), RetentionPolicy::default())
         .await
         .expect("relay store");
-    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind relay");
-    let server = RelayServer::new(
-        listener,
-        identity.server_config().expect("relay TLS"),
-        store.clone(),
-        // Every simulated person reaches the relay from the same loopback address, so the
-        // per-source mailbox rate of one real person would throttle the whole test.
-        ConnectionLimits {
-            mailbox_rate_burst: u32::MAX,
-            ..ConnectionLimits::default()
-        },
-    );
+    let server = relay_server_at("127.0.0.1:0", &identity, &store).await;
     let address = server.local_addr().expect("relay address");
     TestRelay {
         task: tokio::spawn(server.run()),
@@ -1963,14 +1965,30 @@ async fn start_relay() -> TestRelay {
     }
 }
 
+async fn relay_server_at(
+    address: &str,
+    identity: &RelayIdentity,
+    store: &RelayStore,
+) -> RelayServer {
+    RelayServer::new(
+        TcpListener::bind(address).await.expect("bind relay"),
+        identity.server_config().expect("relay TLS"),
+        store.clone(),
+        // Every simulated person reaches the relay from the same loopback address, so the
+        // per-source mailbox rate of one real person would throttle the whole test.
+        ConnectionLimits {
+            mailbox_rate_burst: u32::MAX,
+            ..ConnectionLimits::default()
+        },
+    )
+}
+
 #[test]
-fn two_shared_spaces_move_through_the_relay_while_the_coordinator_is_away() {
+fn every_space_moves_through_the_relay_while_the_coordinator_is_away() {
     block_on(|| async {
-        let (pair, one, two) = pair_with_three_spaces().await;
+        let (pair, _one, _two) = pair_with_three_spaces().await;
         let relay = start_relay().await;
-        for charter in [&one, &two] {
-            pair.name_relay(&relay, charter.charter.space).await;
-        }
+        name_relay_on(&pair.coordinator, &relay).await;
         // The member learns of the relay over the LAN.
         pair.settle().await;
         pair.offline.store(true, Ordering::Relaxed);
@@ -1996,13 +2014,13 @@ fn two_shared_spaces_move_through_the_relay_while_the_coordinator_is_away() {
             pair.coordinator.count("project_tasks", "two-reply").await,
             1
         );
-        // The personal space names no relay, so its operations wait for the coordinator.
         pair.member.add_task("three", "three-task", 0).await;
         pair.member.pass().await;
         pair.coordinator.pass().await;
+        pair.coordinator.pass().await;
         assert_eq!(
             pair.coordinator.count("project_tasks", "three-task").await,
-            0
+            1
         );
         for status in pair.member.runtime.space_statuses() {
             let relay = status.relay.expect("a relay status of every shared space");

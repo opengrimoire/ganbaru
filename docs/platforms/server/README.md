@@ -157,7 +157,7 @@ An admin of a vault added with a setup code can add further spaces to the same r
 
 ## Removed devices
 
-When a removal changes the keys of a space, the relay stops serving content to devices that hold only the older keys. A device that was away and was not removed has 30 days to catch up, unless `--catch-up-days` says otherwise (at most 365); `--catch-up-days 0` gives it none, so it must reach another device directly. The limit is measured with the server's clock and, once passed, a longer setting does not reopen it.
+When a removal changes the keys of a space and a device registers the new key here, the relay stops serving content to devices that hold only the older keys. A device that was away and was not removed has 30 days to catch up, unless `--catch-up-days` says otherwise (at most 365); `--catch-up-days 0` gives it none, so it must reach another device directly. The limit is measured with the server's clock and, once passed, a longer setting does not reopen it.
 
 ## Authorization records
 

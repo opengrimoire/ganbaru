@@ -1,5 +1,10 @@
 <script lang="ts">
   import type { SyncAuthorityDevice } from "$lib/api/sync";
+  import Monitor from "@lucide/svelte/icons/monitor";
+  import Server from "@lucide/svelte/icons/server";
+  import Smartphone from "@lucide/svelte/icons/smartphone";
+  import SettingsActionRow from "$lib/components/settings/SettingsActionRow.svelte";
+  import SettingsDialog from "$lib/components/settings/SettingsDialog.svelte";
   import Checkbox from "$lib/components/ui/Checkbox.svelte";
   import ConfirmDialog from "$lib/components/ui/ConfirmDialog.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
@@ -22,10 +27,17 @@
     buttonClass,
     context,
     mobileLayout = false,
+    linkedDeviceIds,
+    unlinkDisabled,
+    onUnlink,
   }: {
     buttonClass: string;
     context: SyncAuthorityContext;
     mobileLayout?: boolean;
+    /** Devices linked with this one directly, which unlink here. */
+    linkedDeviceIds: readonly string[];
+    unlinkDisabled: boolean;
+    onUnlink: (deviceId: string) => void;
   } = $props();
 
   type DeviceAction = "remove" | "quarantine" | "lift" | "promote";
@@ -38,6 +50,8 @@
   const actionAccess: SyncActionAccess<"device"> = { read: () => actions, write: (next) => { actions = next; } };
   const busy = $derived(actions.running.length > 0);
   let confirmation = $state<Confirmation | null>(null);
+  /** The device whose dialog is open. */
+  let openDeviceId = $state<string | null>(null);
 
   const actionClass = $derived(mobileLayout ? `${buttonClass} min-h-12` : buttonClass);
   const own = $derived(syncOwnDevice(context.authority));
@@ -101,13 +115,33 @@
     if ("device" in current) void run(current.kind, current.device.device.deviceId);
     else void run(current.kind, null);
   }
+
+  const openDevice = $derived(
+    context.authority.devices.find((entry) => entry.device.deviceId === openDeviceId) ?? null,
+  );
+
+  function hasActions(entry: SyncAuthorityDevice): boolean {
+    const available = syncDeviceActions(context, entry);
+    return available.remove || available.quarantine || available.lift || available.promote
+      || (entry.device.ownDevice && takeAnchor) || linkedDeviceIds.includes(entry.device.deviceId);
+  }
+
+  /** The row's short line: what kind of device it is, and whether it was removed or quarantined. */
+  function stateLine(entry: SyncAuthorityDevice): string {
+    const states = syncDeviceBadges(entry).filter((badge) => badge === "removed" || badge === "quarantined");
+    return [t(`sync.authority.kind.${entry.kind}`), ...states.map((badge) => syncDeviceBadgeLabel(t, badge))].join(", ");
+  }
 </script>
 
+{#snippet feedback()}
+  {#if actions.feedback.kind === "failed"}
+    <Notice class="px-1 text-[0.8rem] leading-5" message={actions.feedback.message} copy={false} />
+  {:else if actions.feedback.kind === "done" && actions.feedback.message}
+    <p role="status" class="px-1 text-[0.8rem] leading-5 text-muted-foreground">{actions.feedback.message}</p>
+  {/if}
+{/snippet}
+
 <div class="flex min-w-0 flex-col gap-2">
-  <div class="px-1">
-    <div class="text-[0.866667rem] text-foreground">{t("sync.authority.heading")}</div>
-    <div class="mt-0.5 text-[0.8rem] text-muted-foreground">{t("sync.authority.description")}</div>
-  </div>
   {#if own && own.removedRevision !== null}
     <Notice tone="warning" role="status" copy={false} class="px-1 text-[0.8rem] leading-5" message={t("sync.authority.ownRemoved")} />
   {/if}
@@ -115,53 +149,18 @@
     <Notice tone="warning" role="status" copy={false} class="px-1 text-[0.8rem] leading-5" message={t("sync.authority.frozen")} />
   {/if}
   {#each context.authority.devices as entry (entry.device.deviceId)}
-    {@const actions = syncDeviceActions(context, entry)}
-    <div class="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2 px-1">
-      <div class="min-w-0 flex-1 basis-48">
-        <div class="truncate text-[0.866667rem] font-medium text-foreground">{syncAuthorityDeviceName(t, entry)}</div>
-        <div class="mt-0.5 flex flex-wrap gap-1 text-[0.75rem] text-muted-foreground">
-          <span>{t(`sync.authority.kind.${entry.kind}`)}</span>
-          {#each syncDeviceBadges(entry) as badge (badge)}
-            <span class="rounded-sm bg-muted px-1.5">{syncDeviceBadgeLabel(t, badge)}</span>
-          {/each}
-        </div>
-      </div>
-      {#if actions.remove || actions.quarantine || actions.lift || actions.promote}
-        <div class="flex shrink-0 flex-wrap gap-2">
-          {#if actions.promote}
-            <button type="button" class={actionClass} disabled={busy} onclick={() => void run("promote", entry.device.deviceId)}>
-              {t("sync.authority.promote")}
-            </button>
-          {/if}
-          {#if actions.lift}
-            <button type="button" class={actionClass} disabled={busy} onclick={() => void run("lift", entry.device.deviceId)}>
-              {t("sync.authority.lift")}
-            </button>
-          {/if}
-          {#if actions.quarantine}
-            <button type="button" class={actionClass} disabled={busy} onclick={() => { confirmation = { kind: "quarantine", device: entry }; }}>
-              {t("sync.authority.quarantine")}
-            </button>
-          {/if}
-          {#if actions.remove}
-            <button type="button" class={actionClass} disabled={busy} onclick={() => { confirmation = { kind: "remove", device: entry }; }}>
-              {t("sync.authority.remove")}
-            </button>
-          {/if}
-        </div>
-      {/if}
-    </div>
+    <SettingsActionRow label={syncAuthorityDeviceName(t, entry)} description={stateLine(entry)}>
+      {#snippet icon()}
+        {@const Icon = entry.kind === "server" ? Server : entry.kind === "mobile" ? Smartphone : Monitor}
+        <Icon size={17} strokeWidth={1.8} class="shrink-0 opacity-70" aria-hidden="true" />
+      {/snippet}
+      {#snippet actions()}
+        <button type="button" class={actionClass} onclick={() => { openDeviceId = entry.device.deviceId; }}>
+          {hasActions(entry) ? t("sync.manage") : t("sync.details")}
+        </button>
+      {/snippet}
+    </SettingsActionRow>
   {/each}
-  {#if !mobileLayout && !context.authority.ownIsAdmin}
-    <p class="px-1 text-[0.8rem] leading-5 text-muted-foreground">{t("sync.authority.notAdmin")}</p>
-  {/if}
-  {#if takeAnchor}
-    <div class="flex flex-wrap gap-2">
-      <button type="button" class={actionClass} disabled={busy} onclick={() => { confirmation = { kind: "takeAnchor" }; }}>
-        {t("sync.authority.takeAnchor")}
-      </button>
-    </div>
-  {/if}
   {#if forceAnchor}
     <div class="flex min-w-0 flex-col gap-2">
       {#if lostAnchor}
@@ -177,12 +176,60 @@
       </div>
     </div>
   {/if}
-  {#if actions.feedback.kind === "failed"}
-    <Notice class="px-1 text-[0.8rem] leading-5" message={actions.feedback.message} copy={false} />
-  {:else if actions.feedback.kind === "done"}
-    <p role="status" class="px-1 text-[0.8rem] leading-5 text-muted-foreground">{actions.feedback.message}</p>
-  {/if}
+  {#if !openDevice}{@render feedback()}{/if}
 </div>
+
+{#if openDevice}
+  {@const entry = openDevice}
+  {@const available = syncDeviceActions(context, entry)}
+  {@const deviceId = entry.device.deviceId}
+  <SettingsDialog title={syncAuthorityDeviceName(t, entry)} onClose={() => { openDeviceId = null; }}>
+    <div class="flex flex-wrap gap-1 px-1 text-[0.8rem] text-muted-foreground">
+      <span>{t(`sync.authority.kind.${entry.kind}`)}</span>
+      {#each syncDeviceBadges(entry) as badge (badge)}
+        <span class="rounded-sm bg-muted px-1.5">{syncDeviceBadgeLabel(t, badge)}</span>
+      {/each}
+    </div>
+    {#if !mobileLayout && !context.authority.ownIsAdmin}
+      <p class="px-1 text-[0.8rem] leading-5 text-muted-foreground">{t("sync.authority.notAdmin")}</p>
+    {/if}
+    {#if hasActions(entry)}
+      <div class="flex flex-wrap gap-2 px-1">
+        {#if available.promote}
+          <button type="button" class={actionClass} disabled={busy} onclick={() => void run("promote", deviceId)}>
+            {t("sync.authority.promote")}
+          </button>
+        {/if}
+        {#if available.lift}
+          <button type="button" class={actionClass} disabled={busy} onclick={() => void run("lift", deviceId)}>
+            {t("sync.authority.lift")}
+          </button>
+        {/if}
+        {#if available.quarantine}
+          <button type="button" class={actionClass} disabled={busy} onclick={() => { confirmation = { kind: "quarantine", device: entry }; }}>
+            {t("sync.authority.quarantine")}
+          </button>
+        {/if}
+        {#if available.remove}
+          <button type="button" class={actionClass} disabled={busy} onclick={() => { confirmation = { kind: "remove", device: entry }; }}>
+            {t("sync.authority.remove")}
+          </button>
+        {/if}
+        {#if entry.device.ownDevice && takeAnchor}
+          <button type="button" class={actionClass} disabled={busy} onclick={() => { confirmation = { kind: "takeAnchor" }; }}>
+            {t("sync.authority.takeAnchor")}
+          </button>
+        {/if}
+        {#if linkedDeviceIds.includes(deviceId)}
+          <button type="button" class={actionClass} disabled={unlinkDisabled} onclick={() => { openDeviceId = null; onUnlink(deviceId); }}>
+            {t("vaultHandoff.unlink")}
+          </button>
+        {/if}
+      </div>
+    {/if}
+    {@render feedback()}
+  </SettingsDialog>
+{/if}
 
 {#if confirmation?.kind === "remove"}
   <ConfirmDialog

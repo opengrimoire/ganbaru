@@ -279,6 +279,7 @@ export const SYNC_PROPOSAL_CHANGES = [
   "replaceRecoveryKit",
   "resolveLate",
   "handover",
+  "serverConfig",
   "unknown",
 ] as const;
 export type SyncProposalChange = (typeof SYNC_PROPOSAL_CHANGES)[number];

@@ -242,7 +242,7 @@ export const general = {
   data: {
     backupHeading: "Backups",
     automaticBackup: "Automatic backups",
-    automaticBackupDescription: "Save an encrypted copy on a schedule while Ganbaru is open, keeping the five newest",
+    automaticBackupDescription: "Keep the five newest encrypted copies",
     automaticBackupFrequency: "Frequency",
     automaticBackupFrequencyTooltip: "A backup missed while Ganbaru was closed is saved shortly after it opens",
     automaticBackupInterval: {
@@ -268,17 +268,14 @@ export const general = {
     },
     automaticBackupInsideVault: "Choose a folder outside the vault, since a backup can't hold itself",
     backupNow: "Manual backup",
-    backupNowDescription:
-      "Save an encrypted copy to Downloads that stays after uninstalling, which your recovery kit opens on any device",
-    backupNowDescriptionDesktop: "Save an encrypted copy to a file you choose, which your recovery kit opens on any device",
+    backupNowDescription: "Save an encrypted copy to Downloads",
+    backupNowDescriptionDesktop: "Save an encrypted copy to a file you choose",
     backupAction: "Back up",
     backupSaved: (fileName: string) => `Saved ${fileName} to Downloads`,
     backupSavedFile: (fileName: string) => `Saved ${fileName}`,
     restoreBackup: "Restore backup",
-    restoreBackupDescription:
-      "Replace this device's data with a Ganbaru backup. A backup of another vault, or of a vault linked to other devices, becomes a separate vault.",
-    restoreBackupDescriptionDesktop:
-      "Open a Ganbaru backup. A backup of this vault replaces it while no other device is linked; any other backup opens as a separate vault in a folder you choose.",
+    restoreBackupDescription: "Open a backup in place of this vault or as a separate one",
+    restoreBackupDescriptionDesktop: "Open a backup in place of this vault or as a separate one",
     restoreAction: "Restore",
     restoreConfirmTitle: "Restore this backup?",
     restoreConfirmMessage:
@@ -313,7 +310,7 @@ export const general = {
     statusHeading: "Status",
     reloadFolderStatus: "Reload folder status",
     rollbacksHeading: "Previous local data",
-    rollbacksDescription: "Resetting local data, restoring a copy, and receiving a vault from another device each keep a copy here. Restoring one replaces the current data and keeps it as another copy.",
+    rollbacksDescription: "Copies kept when your data was replaced",
     rollbackOriginReset: "Kept by a reset or restore",
     rollbackOriginReplacement: "Kept when another device replaced the vault",
     rollbackUnreadable: "This copy can't be read, so it stays here untouched",
@@ -325,10 +322,10 @@ export const general = {
     rollbackRestoreTitle: "Restore this copy?",
     rollbackRestoreMessage: "Ganbaru will replace the current local data with this copy and restart. The current data is kept as another copy.",
     replacedVaultsHeading: "Replaced vaults",
-    replacedVaultsDescription: "When a linked vault replaces this phone's vault, Ganbaru keeps a copy of the replaced one here so you can restore it. The two newest are kept. Export saves an encrypted backup to Downloads that opens with the recovery kit of the vault in use.",
+    replacedVaultsDescription: "The two newest vaults replaced by a linked one",
     replacedVaultUnnamed: "Unnamed vault",
     keptVaultFoldersHeading: "Kept vault folders",
-    keptVaultFoldersDescription: "Whole vault folders that Ganbaru set aside on this phone instead of deleting them, which you can put back in place of the current vault.",
+    keptVaultFoldersDescription: "Vault folders set aside instead of deleted",
     keptVaultPutBack: "Put back",
     keptVaultPutBackTitle: "Put this vault back?",
     keptVaultPutBackMessage: "Ganbaru will put this vault back and restart, keeping the current vault whole in this list.",

@@ -512,12 +512,14 @@ describe("sync authority API boundary", () => {
       { change: "remove", target, createdAtMs: 9, state: "rejected", rejection: "last_admin" },
       { change: "replaceRecoveryKit", target: null, createdAtMs: 8, state: "pending", rejection: null },
       { change: "handover", target: null, createdAtMs: 7, state: "held", rejection: null },
+      { change: "serverConfig", target: null, createdAtMs: 6, state: "pending", rejection: null },
     ]);
     const entries = await listSyncOutbox();
     expect(entries.map((entry) => [entry.change, entry.state, entry.rejection])).toEqual([
       ["remove", "rejected", "last_admin"],
       ["replaceRecoveryKit", "pending", null],
       ["handover", "held", null],
+      ["serverConfig", "pending", null],
     ]);
     expect(entries[0]?.target).toEqual(target);
     expect(mapSyncOutboxEntry({ change: "remove", target: null, createdAtMs: 1, state: "lapsed", rejection: null }, "entry").state).toBe("lapsed");

@@ -277,6 +277,8 @@ describe("sync outbox presentation", () => {
       .toBe("Make Unnamed device an admin");
     expect(syncOutboxChangeLabel(t, { change: "handover", target: null, createdAtMs: 1, state: "held", rejection: null }))
       .toBe("Hand over the anchor");
+    expect(syncOutboxChangeLabel(t, { change: "serverConfig", target: null, createdAtMs: 1, state: "pending", rejection: null }))
+      .toBe("Change the server");
   });
 
   it("explains each refusal and plain waiting states", () => {

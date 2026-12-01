@@ -308,6 +308,7 @@ export function syncOutboxChangeLabel(t: Translate, entry: SyncOutboxEntry): str
     case "replaceRecoveryKit": return t("sync.outbox.change.replaceRecoveryKit");
     case "resolveLate": return t("sync.outbox.change.resolveLate");
     case "handover": return t("sync.outbox.change.handover");
+    case "serverConfig": return t("sync.outbox.change.serverConfig");
     case "unknown": return t("sync.outbox.change.unknown");
   }
 }

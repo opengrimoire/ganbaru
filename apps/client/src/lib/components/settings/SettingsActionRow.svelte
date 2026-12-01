@@ -1,0 +1,38 @@
+<!--
+  @component
+  A Settings row with a label, an optional short description, and its buttons on the side.
+-->
+<script lang="ts">
+  import type { Snippet } from "svelte";
+
+  let {
+    label,
+    description,
+    actions,
+    role,
+    icon,
+  }: {
+    label: string;
+    description?: string;
+    actions?: Snippet;
+    /** Announces the text when it changes, for rows that show a live state. */
+    role?: "status";
+    /** Shown before the label. */
+    icon?: Snippet;
+  } = $props();
+</script>
+
+<div class="flex items-center justify-between gap-4 px-1 py-1 max-[520px]:flex-col max-[520px]:items-stretch max-[520px]:gap-2">
+  <div class="min-w-0 flex-1" {role}>
+    <div class="flex min-w-0 items-center gap-2 text-[0.866667rem] text-foreground">
+      {@render icon?.()}
+      <span class="min-w-0 wrap-anywhere">{label}</span>
+    </div>
+    {#if description}
+      <div class="mt-0.5 text-[0.8rem] leading-5 wrap-anywhere text-muted-foreground">{description}</div>
+    {/if}
+  </div>
+  {#if actions}
+    <div class="flex shrink-0 flex-wrap gap-2 max-[520px]:flex-col">{@render actions()}</div>
+  {/if}
+</div>

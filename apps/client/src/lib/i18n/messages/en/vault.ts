@@ -234,7 +234,6 @@ export const language = {
 
 export const vaultHandoff = {
   heading: "Linked devices",
-  description: "Manage your connected devices",
   androidOnboardingTitle: "Connect this phone",
   networkAccessDescription:
     "Allow Ganbaru to receive connections from your phone on this network.",
@@ -255,15 +254,18 @@ export const vaultHandoff = {
   networkAccessGranted: "Phone connections are allowed on this network.",
   networkAccessRevoked: "Phone connection access was removed.",
   networkAccessManual:
-    "Ganbaru cannot request network access automatically on this Linux system.",
+    "Ganbaru cannot request network access automatically on this Linux system",
   notLinked: "No devices linked",
   anchorServer: "Anchor server",
   relayServer: "Relay server",
   syncSettings: "Sync settings",
-  devicesHeading: "Devices",
   desktopDevice: "Desktop",
   androidDevice: "Phone",
   createQr: "Show pairing QR code",
+  linkDescription: "Use your vault on another phone or computer",
+  linkAction: "Show code",
+  enterCodeAction: "Enter code",
+  enterCodeDescription: "Use a vault from another device here",
   linkAnotherDevice: "Link another device",
   enterCode: "Connect to a computer or server",
   connectTitle: "Connect to",

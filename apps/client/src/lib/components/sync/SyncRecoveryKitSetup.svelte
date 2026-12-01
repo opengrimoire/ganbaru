@@ -6,6 +6,9 @@
     getSyncRecoveryKitState,
     type SyncRecoveryKitState,
   } from "$lib/api/sync";
+  import { SETTINGS_PRIMARY_BUTTON_CLASS } from "$lib/components/settings/action-buttons";
+  import SettingsActionRow from "$lib/components/settings/SettingsActionRow.svelte";
+  import SettingsDialog from "$lib/components/settings/SettingsDialog.svelte";
   import ConfirmDialog from "$lib/components/ui/ConfirmDialog.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
@@ -30,6 +33,8 @@
   let busy = $state(false);
   let failure = $state("");
   let replacing = $state(false);
+  /** Whether the dialog that shows the waiting kit is open. */
+  let open = $state(false);
   let generation = 0;
   /** Advances when the active vault changes, so an action started for the previous vault cannot report into this one. */
   let vaultEpoch = 0;
@@ -53,9 +58,15 @@
       kitState = null;
       failure = "";
       replacing = false;
+      open = false;
       void load();
     });
   });
+
+  function retryLoad(): Promise<void> {
+    failure = "";
+    return load();
+  }
 
   async function create(): Promise<void> {
     replacing = false;
@@ -65,6 +76,7 @@
     const epoch = vaultEpoch;
     try {
       await createSyncRecoveryKit();
+      if (epoch === vaultEpoch) open = true;
     } catch (cause: unknown) {
       console.warn("recovery kit could not be created", cause);
       if (epoch === vaultEpoch) failure = t("sync.kit.createFailed");
@@ -76,7 +88,9 @@
 
   async function confirmSaved(lastGroup: string): Promise<boolean> {
     try {
-      return await confirmSyncRecoveryKitSaved(lastGroup);
+      const saved = await confirmSyncRecoveryKitSaved(lastGroup);
+      if (saved) open = false;
+      return saved;
     } finally {
       await load();
     }
@@ -84,34 +98,40 @@
 </script>
 
 {#if kitState}
+  {@const kit = kitState}
   <div class="flex min-w-0 flex-col gap-2">
-    <div class="px-1">
-      <div class="text-[0.866667rem] text-foreground">{t("sync.kit.heading")}</div>
-      <div class="mt-0.5 text-[0.8rem] text-muted-foreground">{t("sync.kit.description")}</div>
-    </div>
-    {#if kitState.pending}
-      <SyncRecoveryKitSheet kit={kitState.pending} {buttonClass} {printable} onConfirm={confirmSaved} />
-    {:else}
-      <p class="px-1 text-[0.8rem] leading-5 text-muted-foreground">
-        {kitState.stored ? t("sync.kit.createStored") : t("sync.kit.createDescription")}
-      </p>
-      <div class="flex flex-wrap gap-2">
-        <button
-          type="button"
-          class={buttonClass}
-          disabled={busy}
-          onclick={() => { if (kitState?.stored) replacing = true; else void create(); }}
-        >
-          {kitState.stored ? t("sync.kit.replace") : t("sync.kit.create")}
-        </button>
-      </div>
-    {/if}
+    <SettingsActionRow
+      label={t("sync.kit.heading")}
+      description={kit.pending ? t("sync.kit.unsaved") : t("sync.kit.description")}
+    >
+      {#snippet actions()}
+        {#if kit.pending}
+          <button type="button" class={SETTINGS_PRIMARY_BUTTON_CLASS} onclick={() => { open = true; }}>
+            {t("sync.kit.save")}
+          </button>
+        {:else}
+          <button
+            type="button"
+            class={buttonClass}
+            disabled={busy}
+            onclick={() => { if (kit.stored) replacing = true; else void create(); }}
+          >
+            {kit.stored ? t("sync.kit.replaceShort") : t("sync.kit.createShort")}
+          </button>
+        {/if}
+      {/snippet}
+    </SettingsActionRow>
     {#if failure}
       <Notice class="px-1 text-[0.8rem] leading-5" message={failure} copy={false} />
     {/if}
   </div>
+  {#if open && kit.pending}
+    <SettingsDialog title={t("sync.kit.heading")} onClose={() => { open = false; }}>
+      <SyncRecoveryKitSheet kit={kit.pending} {buttonClass} {printable} onConfirm={confirmSaved} />
+    </SettingsDialog>
+  {/if}
 {:else if failure}
-  <Notice class="px-1 text-[0.8rem] leading-5" message={failure} copy={false} />
+  <Notice class="px-1 text-[0.8rem] leading-5" message={failure} copy={false} onRetry={retryLoad} />
 {/if}
 
 {#if replacing}

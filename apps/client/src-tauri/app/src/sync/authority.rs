@@ -91,6 +91,7 @@ pub(crate) enum ProposalChangeView {
     ReplaceRecoveryKit,
     ResolveLate,
     Handover,
+    ServerConfig,
     Unknown,
 }
 
@@ -344,11 +345,11 @@ fn outbox_views(entries: &[OutboxEntry], names: &DeviceNames) -> Vec<OutboxEntry
                     ProposalChangeView::Handover,
                     Some(&handover.new_anchor_device_id),
                 ),
+                Entry::ServerConfig(_) => (ProposalChangeView::ServerConfig, None),
                 Entry::Yield(_)
                 | Entry::DeviceKey(_)
                 | Entry::KeyEpoch(_)
                 | Entry::RecoveryKey(_)
-                | Entry::ServerConfig(_)
                 | Entry::ChildSpace(_)
                 | Entry::ScopeBind(_)
                 | Entry::PersonAdmit(_)

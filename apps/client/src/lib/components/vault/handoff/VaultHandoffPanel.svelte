@@ -34,6 +34,11 @@
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import SwitchField from "$lib/components/ui/SwitchField.svelte";
   import SyncRecoveryKitSetup from "$lib/components/sync/SyncRecoveryKitSetup.svelte";
+  import SyncDevicesList from "$lib/components/sync/SyncDevicesList.svelte";
+  import SettingsActionRow from "$lib/components/settings/SettingsActionRow.svelte";
+  import { getSync } from "$lib/stores/sync.svelte";
+  import { getSyncAuthorityState } from "$lib/stores/sync-authority.svelte";
+  import type { SyncAuthorityContext } from "$lib/sync/authority";
   import SyncServer from "$lib/components/sync/SyncServer.svelte";
   import SyncSection from "$lib/components/sync/SyncSection.svelte";
   import {
@@ -184,6 +189,28 @@
   );
   /** Bumped to replay the flash on the Local network access setting, which re-creates the row. */
   let networkFlash = $state(0);
+  const sync = getSync();
+  const authorityState = getSyncAuthorityState();
+  /** The enrolled devices and what this one may do with them, once the vault syncs and they loaded. */
+  const authorityContext = $derived<SyncAuthorityContext | null>(
+    syncing && sync.status.state !== "off" && authorityState.authority
+      ? {
+        authority: authorityState.authority,
+        statusRole: sync.status.role,
+        mobileLayout: platform === "android",
+        anchorUnreachableSinceMs: sync.status.anchorUnreachableSinceMs,
+      }
+      : null,
+  );
+  /** The linked devices the enrolled list does not show already; the control lists every one. */
+  const shownDevices = $derived(
+    (status?.devices ?? []).filter((device) =>
+      presentation !== "settings"
+      || !authorityContext?.authority.devices.some((entry) => entry.device.deviceId === device.deviceId)),
+  );
+  const linkingDisabled = $derived(
+    presentation === "settings" && status !== null && status.linked && status.canInvite && !networkAccessEnabled,
+  );
   const networkAccessDescription = $derived(
     networkAccess?.state === "notRequired"
       ? t("vaultHandoff.networkAccessNotRequired")
@@ -814,18 +841,22 @@
       <Loading layout="fill" label={t("settings.data.loadingFolder")} />
     {/if}
   {:else if status}
+    {#if presentation === "settings" && authorityContext}
+      <SyncDevicesList
+        {buttonClass}
+        context={authorityContext}
+        mobileLayout={platform === "android"}
+        linkedDeviceIds={status.devices.map((device) => device.deviceId)}
+        unlinkDisabled={controlsBusy || linkingDisabled}
+        onUnlink={(deviceId) => { confirmation = { kind: "unlink", deviceId }; }}
+      />
+    {/if}
     <fieldset
-      disabled={presentation === "settings" && status.linked && status.canInvite && !networkAccessEnabled}
+      disabled={linkingDisabled}
       class={presentation === "settings"
-        ? `m-0 flex min-w-0 flex-col gap-3 border-0 p-0 ${status.linked && status.canInvite && !networkAccessEnabled ? "opacity-50" : ""}`
+        ? `m-0 flex min-w-0 flex-col gap-3 border-0 p-0 ${linkingDisabled ? "opacity-50" : ""}`
         : "contents"}
     >
-    {#if presentation === "settings"}
-      <div class="px-1 py-1">
-        <div class="text-[0.866667rem] text-foreground">{t("vaultHandoff.devicesHeading")}</div>
-        <div class="mt-0.5 text-[0.8rem] text-muted-foreground">{t("vaultHandoff.description")}</div>
-      </div>
-    {/if}
     {#if presentation === "onboarding" && status.linked}
       {#if bootstrapReplicaOnLink && !status.replicaReady}
         {#if error && busy === null}
@@ -858,8 +889,8 @@
           </div>
         </div>
       {/if}
-      {#if status.devices.length > 0 && presentation !== "onboarding"}
-        {#each status.devices as device (device.deviceId)}
+      {#if shownDevices.length > 0 && presentation !== "onboarding"}
+        {#each shownDevices as device (device.deviceId)}
           <div class={presentation === "control"
             ? `flex w-full min-w-0 items-center gap-2 px-3 ${platform === "android" ? "min-h-12" : "py-1.5"}`
             : "flex min-w-0 items-center gap-2 px-1 py-1"}>
@@ -893,23 +924,32 @@
               <span class="min-w-0 truncate">{t("vaultHandoff.notLinked")}</span>
             </div>
           {/if}
-        {:else if presentation !== "onboarding"}
+        {:else if presentation !== "onboarding" && !authorityContext && platform === "android"}
           <p class="px-1 py-1 text-[0.866667rem] text-muted-foreground">{t("vaultHandoff.notLinked")}</p>
         {/if}
       {/if}
     {/if}
 
     {#if platform === "desktop" && presentation === "settings" && status.canInvite}
-      <div class="flex flex-wrap gap-2">
-        <button type="button" class={status.linked ? buttonClass : primaryButtonClass} disabled={controlsBusy} onclick={openInvitationDialog}>
-          {status.linked ? t("vaultHandoff.linkAnotherDevice") : t("vaultHandoff.createQr")}
-        </button>
-        {#if !status.linked}
-          <button type="button" class={buttonClass} disabled={busy !== null} onclick={() => { codeDialogVisible = true; error = null; codeError = null; }}>
-            {t("vaultHandoff.enterCode")}
+      <SettingsActionRow
+        label={status.linked ? t("vaultHandoff.linkAnotherDevice") : t("vaultHandoff.createQr")}
+        description={t("vaultHandoff.linkDescription")}
+      >
+        {#snippet actions()}
+          <button type="button" class={buttonClass} disabled={controlsBusy} onclick={openInvitationDialog}>
+            {t("vaultHandoff.linkAction")}
           </button>
-        {/if}
-      </div>
+        {/snippet}
+      </SettingsActionRow>
+      {#if !status.linked}
+        <SettingsActionRow label={t("vaultHandoff.enterCode")} description={t("vaultHandoff.enterCodeDescription")}>
+          {#snippet actions()}
+            <button type="button" class={buttonClass} disabled={busy !== null} onclick={() => { codeDialogVisible = true; error = null; codeError = null; }}>
+              {t("vaultHandoff.enterCodeAction")}
+            </button>
+          {/snippet}
+        </SettingsActionRow>
+      {/if}
     {:else if !status.linked && platform === "desktop" && presentation === "onboarding"}
       <ConnectSteps
         bind:this={onboardingSteps}
@@ -1033,6 +1073,8 @@
       </div>
     {/if}
     {#if presentation === "settings"}
+      <div class="my-3 h-px shrink-0 bg-border/50" aria-hidden="true"></div>
+      <h3 class="px-1 text-[0.866667rem] font-semibold text-foreground">{t("sync.heading")}</h3>
       {#if syncing}
         <SyncSection
           {buttonClass}

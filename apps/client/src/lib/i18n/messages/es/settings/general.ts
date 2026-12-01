@@ -247,7 +247,7 @@ export const general = {
   data: {
     backupHeading: "Copias de seguridad",
     automaticBackup: "Copias automáticas",
-    automaticBackupDescription: "Guarda una copia cifrada con regularidad mientras Ganbaru está abierto y conserva las cinco más recientes",
+    automaticBackupDescription: "Conserva las cinco copias cifradas más recientes",
     automaticBackupFrequency: "Frecuencia",
     automaticBackupFrequencyTooltip: "Una copia que no se hizo mientras Ganbaru estaba cerrado se guarda poco después de abrirlo",
     automaticBackupInterval: {
@@ -273,18 +273,14 @@ export const general = {
     },
     automaticBackupInsideVault: "Elige una carpeta fuera de la bóveda, ya que una copia no puede contenerse a sí misma",
     backupNow: "Copia manual",
-    backupNowDescription:
-      "Guarda una copia cifrada en Descargas que permanece tras desinstalar y que tu kit de recuperación abre en cualquier dispositivo",
-    backupNowDescriptionDesktop:
-      "Guarda una copia cifrada en un archivo que elijas y que tu kit de recuperación abre en cualquier dispositivo",
+    backupNowDescription: "Guarda una copia cifrada en Descargas",
+    backupNowDescriptionDesktop: "Guarda una copia cifrada en un archivo que elijas",
     backupAction: "Crear copia",
     backupSaved: (fileName: string) => `Se guardó ${fileName} en Descargas`,
     backupSavedFile: (fileName: string) => `Se guardó ${fileName}`,
     restoreBackup: "Restaurar copia",
-    restoreBackupDescription:
-      "Reemplaza los datos de este dispositivo con una copia de Ganbaru. Una copia de otra bóveda, o de una bóveda vinculada a otros dispositivos, se convierte en una bóveda aparte.",
-    restoreBackupDescriptionDesktop:
-      "Abre una copia de Ganbaru. Una copia de esta bóveda la reemplaza mientras no haya otro dispositivo vinculado; cualquier otra copia se abre como una bóveda aparte en la carpeta que elijas.",
+    restoreBackupDescription: "Abre una copia en lugar de esta bóveda o como una aparte",
+    restoreBackupDescriptionDesktop: "Abre una copia en lugar de esta bóveda o como una aparte",
     restoreAction: "Restaurar",
     restoreConfirmTitle: "¿Restaurar esta copia?",
     restoreConfirmMessage:
@@ -319,7 +315,7 @@ export const general = {
     statusHeading: "Estado",
     reloadFolderStatus: "Recargar estado de carpeta",
     rollbacksHeading: "Datos locales anteriores",
-    rollbacksDescription: "Al reiniciar los datos locales, restaurar una copia o recibir una bóveda de otro dispositivo se guarda una copia aquí. Restaurar una reemplaza los datos actuales y los guarda como otra copia.",
+    rollbacksDescription: "Copias guardadas cuando se reemplazaron tus datos",
     rollbackOriginReset: "Guardada al reiniciar o restaurar",
     rollbackOriginReplacement: "Guardada cuando otro dispositivo reemplazó la bóveda",
     rollbackUnreadable: "Esta copia no se puede leer, así que se conserva sin cambios",
@@ -331,10 +327,10 @@ export const general = {
     rollbackRestoreTitle: "¿Restaurar esta copia?",
     rollbackRestoreMessage: "Ganbaru reemplazará los datos locales actuales con esta copia y se reiniciará. Los datos actuales se guardan como otra copia.",
     replacedVaultsHeading: "Bóvedas reemplazadas",
-    replacedVaultsDescription: "Cuando una bóveda vinculada reemplaza la bóveda de este teléfono, Ganbaru guarda aquí una copia de la reemplazada para que puedas restaurarla. Se conservan las dos más recientes. Exportar guarda en Descargas una copia cifrada que se abre con el kit de recuperación de la bóveda en uso.",
+    replacedVaultsDescription: "Las dos bóvedas más recientes reemplazadas por una vinculada",
     replacedVaultUnnamed: "Bóveda sin nombre",
     keptVaultFoldersHeading: "Carpetas de bóveda conservadas",
-    keptVaultFoldersDescription: "Carpetas de bóveda enteras que Ganbaru apartó en este teléfono en lugar de borrarlas, que puedes restaurar en lugar de la bóveda actual.",
+    keptVaultFoldersDescription: "Carpetas de bóveda apartadas en lugar de borrarse",
     keptVaultPutBack: "Restaurar",
     keptVaultPutBackTitle: "¿Restaurar esta bóveda?",
     keptVaultPutBackMessage: "Ganbaru restaurará esta bóveda y se reiniciará, conservando entera la bóveda actual en esta lista.",

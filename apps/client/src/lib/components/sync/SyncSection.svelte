@@ -1,5 +1,4 @@
 <script lang="ts">
-  import LoaderCircle from "@lucide/svelte/icons/loader-circle";
   import RefreshCw from "@lucide/svelte/icons/refresh-cw";
   import SwitchField from "$lib/components/ui/SwitchField.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
@@ -27,7 +26,8 @@
   import { syncPresentations } from "$lib/sync/presentations";
   import { openMobileBackgroundExecutionSettings } from "$lib/scheduling/mobile-background-execution";
   import SyncRecoveryList from "./SyncRecoveryList.svelte";
-  import SyncDevicesList from "./SyncDevicesList.svelte";
+  import SettingsActionRow from "$lib/components/settings/SettingsActionRow.svelte";
+  import SettingsDialog from "$lib/components/settings/SettingsDialog.svelte";
   import SyncLateChanges from "./SyncLateChanges.svelte";
   import SyncOutboxList from "./SyncOutboxList.svelte";
   import SyncRecoveryKit from "./SyncRecoveryKit.svelte";
@@ -130,6 +130,25 @@
   let freshCopyConfirming = $state(false);
   const copyingFresh = $derived(syncActionRunning(actions, "freshCopy"));
 
+  const actionClass = $derived(mobileLayout ? `${buttonClass} min-h-12` : buttonClass);
+  /** Whether the dialog with the connection details is open. */
+  let detailsOpen = $state(false);
+  const lastExchange = $derived(syncLastExchangeLabel(t, localization.locale, status, now));
+  const pendingLine = $derived(status.pendingLocalChanges > 0 ? t("sync.pending", status.pendingLocalChanges) : null);
+  const statusDescription = $derived(pendingLine ?? lastExchange);
+  const detailLines = $derived([
+    status.role ? syncRoleLabel(t, status.role) : null,
+    connectionLabel,
+    lastExchange,
+    pendingLine,
+    status.waiting > 0 ? t("sync.waiting", status.waiting) : null,
+    ...deliveryLines,
+    ...relayLines,
+    ...acknowledgementLines.map((entry) => entry.line),
+  ].filter((line): line is string => Boolean(line)));
+  /** A held change already took effect and only awaits housekeeping, so it needs nobody's attention. */
+  const waitingChanges = $derived(authorityState.outbox.filter((entry) => entry.state !== "held"));
+
   async function getFreshCopy(): Promise<void> {
     freshCopyConfirming = false;
     const copy = onFreshCopy;
@@ -207,35 +226,8 @@
 
 <div class="flex min-w-0 flex-col gap-3">
   {#if status.state !== "off"}
-    <div class="flex flex-col gap-1 px-1 text-[0.8rem] leading-5" role="status">
-      <div class="flex items-center gap-2 text-foreground">
-        {#if status.state === "syncing"}
-          <LoaderCircle size={14} strokeWidth={2} class="shrink-0 animate-spin" aria-hidden="true" />
-        {/if}
-        <span class="min-w-0">{stateLabel}</span>
-      </div>
-      {#if status.role}
-        <div class="text-muted-foreground">{syncRoleLabel(t, status.role)}</div>
-      {/if}
-      {#if connectionLabel}
-        <div class="min-w-0 break-words text-muted-foreground">{connectionLabel}</div>
-      {/if}
-      <div class="text-muted-foreground">{syncLastExchangeLabel(t, localization.locale, status, now)}</div>
-      {#if status.pendingLocalChanges > 0}
-        <div class="text-muted-foreground">{t("sync.pending", status.pendingLocalChanges)}</div>
-      {/if}
-      {#if status.waiting > 0}
-        <div class="text-muted-foreground">{t("sync.waiting", status.waiting)}</div>
-      {/if}
-      {#each deliveryLines as line (line)}
-        <div class="min-w-0 break-words text-muted-foreground">{line}</div>
-      {/each}
-      {#each relayLines as line (line)}
-        <div class="min-w-0 break-words text-muted-foreground">{line}</div>
-      {/each}
-      {#each acknowledgementLines as entry (entry.deviceId)}
-        <div class="min-w-0 break-words text-muted-foreground">{entry.line}</div>
-      {/each}
+    <SettingsActionRow label={stateLabel} description={statusDescription} role="status" actions={statusButtons} />
+    <div class="contents text-[0.8rem] leading-5" role="status">
       {#if status.state === "error" && status.lastErrorCode === "writerLimit"}
         <Notice message={t("sync.writerLimit")} />
       {:else if status.state === "error" && status.lastErrorCode === "forkClaimUnproven"}
@@ -326,34 +318,18 @@
       </div>
     {/if}
 
+    {#if actions.feedback.kind === "failed"}
+      <Notice class="px-1 text-[0.8rem] leading-5" message={actions.feedback.message} />
+    {:else if actions.feedback.kind === "done"}
+      <p role="status" class="px-1 text-[0.8rem] leading-5 text-muted-foreground">{actions.feedback.message}</p>
+    {/if}
+
     <SwitchField
       label={t("sync.pause")}
       checked={status.paused}
       disabled={pausing}
       onChange={(paused) => void setPaused(paused)}
     />
-
-    <div class="flex flex-wrap gap-2">
-      <button
-        type="button"
-        class={mobileLayout ? `${buttonClass} min-h-12` : buttonClass}
-        disabled={requesting || !canRequestSync(status)}
-        onclick={() => void requestSync()}
-      >
-        <RefreshCw size={14} strokeWidth={1.8} class={requesting ? "animate-spin" : ""} aria-hidden="true" />
-        {t("sync.syncNow")}
-      </button>
-      {#if canReset}
-        <button type="button" class={buttonClass} disabled={resetting} onclick={() => { resetConfirming = true; }}>
-          {t("sync.reset.action")}
-        </button>
-      {/if}
-    </div>
-    {#if actions.feedback.kind === "failed"}
-      <Notice class="px-1 text-[0.8rem] leading-5" message={actions.feedback.message} />
-    {:else if actions.feedback.kind === "done"}
-      <p role="status" class="px-1 text-[0.8rem] leading-5 text-muted-foreground">{actions.feedback.message}</p>
-    {/if}
 
     {#if recoveryTotal > 0}
       <SyncRecoveryList {buttonClass} {mobileLayout} recoveryCount={recoveryTotal} {now} />
@@ -366,9 +342,8 @@
       {#each contests?.contests ?? [] as contest (contest.rootHash)}
         <SyncContestCard buttonClass={mobileLayout ? `${buttonClass} min-h-12` : buttonClass} {contest} />
       {/each}
-      <SyncDevicesList {buttonClass} {mobileLayout} context={authorityContext} />
-      {#if authorityState.outbox.length > 0}
-        <SyncOutboxList entries={authorityState.outbox} {now} />
+      {#if waitingChanges.length > 0}
+        <SyncOutboxList entries={waitingChanges} {now} />
       {/if}
       {#if authorityState.lateChanges.length > 0}
         <SyncLateChanges
@@ -394,6 +369,37 @@
     {/if}
   {/if}
 </div>
+
+{#snippet statusButtons()}
+  <button type="button" class={actionClass} onclick={() => { detailsOpen = true; }}>{t("sync.details")}</button>
+  <button
+    type="button"
+    class={actionClass}
+    disabled={requesting || !canRequestSync(status)}
+    onclick={() => void requestSync()}
+  >
+    <RefreshCw size={14} strokeWidth={1.8} class={requesting || status.state === "syncing" ? "animate-spin" : ""} aria-hidden="true" />
+    {t("sync.syncNow")}
+  </button>
+{/snippet}
+
+{#if detailsOpen}
+  <SettingsDialog title={t("sync.heading")} onClose={() => { detailsOpen = false; }}>
+    <div class="flex flex-col gap-1 px-1 text-[0.8rem] leading-5 text-muted-foreground">
+      <div class="text-foreground">{stateLabel}</div>
+      {#each detailLines as line, index (index)}
+        <div class="min-w-0 wrap-anywhere">{line}</div>
+      {/each}
+    </div>
+    {#if canReset}
+      <div class="flex flex-wrap gap-2 px-1">
+        <button type="button" class={actionClass} disabled={resetting} onclick={() => { detailsOpen = false; resetConfirming = true; }}>
+          {t("sync.reset.action")}
+        </button>
+      </div>
+    {/if}
+  </SettingsDialog>
+{/if}
 
 {#if freshCopyConfirming}
   <ConfirmDialog

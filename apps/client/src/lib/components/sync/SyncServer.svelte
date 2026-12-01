@@ -9,6 +9,9 @@
     type SyncServerRemoval,
     type SyncServerView,
   } from "$lib/api/sync";
+  import LoaderCircle from "@lucide/svelte/icons/loader-circle";
+  import SettingsActionRow from "$lib/components/settings/SettingsActionRow.svelte";
+  import SettingsDialog from "$lib/components/settings/SettingsDialog.svelte";
   import Checkbox from "$lib/components/ui/Checkbox.svelte";
   import ConfirmDialog from "$lib/components/ui/ConfirmDialog.svelte";
   import MaskedCodeInput from "$lib/components/ui/MaskedCodeInput.svelte";
@@ -46,9 +49,20 @@
   /** Whether an anchor server is being added and the form stays up to repeat it with the same code. */
   let resuming = $state(false);
   let removeConfirming = $state(false);
+  /** Whether the dialog with the code form or the server details is open. */
+  let open = $state(false);
 
   const lines = $derived(server ? syncServerLines(t, server) : []);
   const isAnchorCode = $derived(code.trim().startsWith(ANCHOR_CODE_PREFIX));
+  const rowDescription = $derived.by(() => {
+    if (busy) return t("sync.server.changing");
+    if (resuming) return t("sync.server.waiting");
+    if (!server) return loading ? t("sync.server.checking") : t("sync.server.description");
+    const mode = server.mode === "relay" ? t("sync.server.relay") : t("sync.server.anchor");
+    if (!server.probe) return mode;
+    if (server.probe.compatible) return t("sync.server.connected", mode);
+    return server.probe.protocolVersion === null && server.probe.problem !== "incompatible" ? t("sync.server.unreachable") : t("sync.server.needsUpdate");
+  });
 
   /** Counts status reads, so only the newest one settles the view and ends the loading state. */
   let statusReads = 0;
@@ -88,7 +102,10 @@
       try {
         const step = await addSyncServer(entered, isAnchorCode && takeAnchor);
         resuming = step === "waitingForAnchor";
-        if (!resuming) code = "";
+        if (!resuming) {
+          code = "";
+          open = false;
+        }
         return step;
       } finally {
         await refresh();
@@ -112,6 +129,7 @@
     removeConfirming = false;
     await runSyncAction(actionAccess, "server", async () => {
       const removal = await removeSyncServer();
+      open = false;
       await refresh();
       return removal;
     }, { success: removedMessage, failure: errorMessage, exclusive: true });
@@ -131,11 +149,32 @@
 </script>
 
 <div class="flex min-w-0 flex-col gap-2">
-  <div class="px-1">
-    <div class="text-[0.866667rem] text-foreground">{t("sync.server.heading")}</div>
-    <div class="mt-0.5 text-[0.8rem] text-muted-foreground">{t("sync.server.description")}</div>
-  </div>
+  <SettingsActionRow label={t("sync.server.heading")} description={rowDescription} actions={serverButton} />
+  {#if loadFailed && !server}
+    <Notice class="px-1 text-[0.8rem] leading-5" message={t("sync.server.loadFailed")} copy={false} onRetry={refresh} />
+  {/if}
+  {#if !open}{@render feedback()}{/if}
+</div>
 
+{#snippet serverButton()}
+  <button type="button" class={buttonClass} disabled={!open && !server && !resuming && !busy && (loading || loadFailed)} onclick={() => { open = true; }}>
+    {#if busy}
+      <LoaderCircle size={14} strokeWidth={2.1} class="animate-spin" aria-hidden="true" />
+    {/if}
+    {server && !resuming ? t("sync.manage") : canManage ? t("sync.server.add") : t("sync.details")}
+  </button>
+{/snippet}
+
+{#snippet feedback()}
+  {#if actions.feedback.kind === "failed"}
+    <Notice class="px-1 text-[0.8rem] leading-5" message={actions.feedback.message} copy={false} />
+  {:else if actions.feedback.kind === "done"}
+    <p role="status" class="px-1 text-[0.8rem] leading-5 text-muted-foreground">{actions.feedback.message}</p>
+  {/if}
+{/snippet}
+
+{#if open}
+<SettingsDialog title={t("sync.server.heading")} onClose={() => { open = false; }}>
   {#if loadFailed && !server}
     <Notice class="px-1 text-[0.8rem] leading-5" message={t("sync.server.loadFailed")} copy={false} onRetry={refresh} />
   {:else if server && !resuming}
@@ -159,9 +198,6 @@
       {/if}
     </div>
   {:else if !loading || resuming || busy}
-    {#if !resuming}
-      <p class="px-1 text-[0.8rem] leading-5 text-muted-foreground">{t("sync.server.none")}</p>
-    {/if}
     {#if canManage || busy}
       <form class="flex min-w-0 flex-col gap-2 px-1" onsubmit={(event) => void add(event)}>
         <label class="text-[0.8rem] text-muted-foreground" for="sync-server-code">{t("sync.server.codeLabel")}</label>
@@ -204,12 +240,9 @@
     </button>
   </div>
 
-  {#if actions.feedback.kind === "failed"}
-    <Notice class="px-1 text-[0.8rem] leading-5" message={actions.feedback.message} copy={false} />
-  {:else if actions.feedback.kind === "done"}
-    <p role="status" class="px-1 text-[0.8rem] leading-5 text-muted-foreground">{actions.feedback.message}</p>
-  {/if}
-</div>
+  {@render feedback()}
+</SettingsDialog>
+{/if}
 
 {#if removeConfirming}
   <ConfirmDialog

@@ -242,7 +242,6 @@ export const language = {
 
 export const vaultHandoff = {
   heading: "Dispositivos vinculados",
-  description: "Administra tus dispositivos conectados",
   androidOnboardingTitle: "Conecta este teléfono",
   networkAccessDescription:
     "Permite que Ganbaru reciba conexiones de tu teléfono en esta red.",
@@ -263,15 +262,18 @@ export const vaultHandoff = {
   networkAccessGranted: "Las conexiones del teléfono están permitidas en esta red.",
   networkAccessRevoked: "Se quitó el acceso para conectar el teléfono.",
   networkAccessManual:
-    "Ganbaru no puede solicitar acceso a la red automáticamente en este sistema Linux.",
+    "Ganbaru no puede solicitar acceso a la red automáticamente en este sistema Linux",
   notLinked: "No hay dispositivos vinculados",
   anchorServer: "Servidor ancla",
   relayServer: "Servidor relé",
   syncSettings: "Ajustes de sincronización",
-  devicesHeading: "Dispositivos",
   desktopDevice: "Computadora",
   androidDevice: "Teléfono",
   createQr: "Mostrar código QR de vinculación",
+  linkDescription: "Usa tu bóveda en otro teléfono o computadora",
+  linkAction: "Mostrar código",
+  enterCodeAction: "Escribir código",
+  enterCodeDescription: "Usa aquí una bóveda de otro dispositivo",
   linkAnotherDevice: "Vincular otro dispositivo",
   enterCode: "Conectar con una computadora o servidor",
   connectTitle: "Conectar con",

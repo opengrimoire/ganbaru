@@ -38,6 +38,7 @@ const PARTIAL_PROBLEMS: ReadonlySet<SyncRelayProblem> = new Set<SyncRelayProblem
   "adminSetFull",
   "assetRefused",
   "epochAhead",
+  "epochDisputed",
   "noProgress",
   "recordRefused",
   "refused",

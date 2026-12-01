@@ -51,6 +51,7 @@ mod replica;
 mod scopes;
 mod seal_firewall;
 mod settle;
+mod settle_base;
 mod sim;
 mod space_assets;
 mod space_keys;

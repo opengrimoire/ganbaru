@@ -38,6 +38,7 @@ use crate::authorization::{self, Selection};
 use crate::error::{SyncResult, corrupt};
 use crate::log::{self, seq_i64, stored_u64};
 use crate::merge::{self, Batch, table_param};
+use crate::merge_base;
 use crate::op_state::{self, OpMove, OpState};
 use crate::{Engine, SpaceContext, records, reseal, store};
 
@@ -517,7 +518,7 @@ pub(crate) async fn drop_orphan_rows(
 ) -> SyncResult<()> {
     let mut orphaned = Vec::new();
     for (table, key) in &batch.dirty {
-        let dropped = sqlx::query(
+        let dropped: Option<Vec<u8>> = sqlx::query_scalar(
             "DELETE FROM sync_rows WHERE table_id = ?1 AND row_key = ?2
                 AND NOT EXISTS (
                     SELECT 1 FROM sync_register_versions WHERE table_id = ?1 AND row_key = ?2
@@ -527,14 +528,17 @@ pub(crate) async fn drop_orphan_rows(
                 )
                 AND NOT EXISTS (
                     SELECT 1 FROM sync_row_creations WHERE table_id = ?1 AND row_key = ?2
-                )",
+                )
+             RETURNING space_id",
         )
         .bind(table_param(*table))
         .bind(key)
-        .execute(&mut *conn)
-        .await?
-        .rows_affected();
-        if dropped > 0 {
+        .fetch_optional(&mut *conn)
+        .await?;
+        if let Some(space) = dropped {
+            let space =
+                SpaceId::from_slice(&space).ok_or_else(|| corrupt("stored row space id"))?;
+            merge_base::lose_history(conn, space).await?;
             orphaned.push((*table, key.clone()));
         }
     }
@@ -1033,6 +1037,9 @@ async fn purge_row(
     table: TableId,
     key: String,
 ) -> SyncResult<()> {
+    if let Some(space) = merge::row_home(conn, table, &key).await? {
+        merge_base::lose_history(conn, space).await?;
+    }
     for merge_table in [
         "sync_version_refs",
         "sync_register_versions",

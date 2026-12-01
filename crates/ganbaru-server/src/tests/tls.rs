@@ -274,6 +274,7 @@ fn wait_for_records() -> RelayRequest {
     RelayRequest::Wait {
         have: Vec::new(),
         authorization_after: 0,
+        proposals_after: None,
     }
 }
 
@@ -1338,4 +1339,6 @@ async fn a_recreated_space_never_repeats_a_generation() {
 mod authorization;
 mod checkpoint;
 mod claims;
+mod head;
 mod mailbox;
+mod proposal;

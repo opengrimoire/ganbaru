@@ -12,7 +12,11 @@ mod assets;
 pub(crate) mod authorization;
 mod checkpoint;
 mod connection;
+pub mod head;
 pub mod mailbox;
+pub(crate) mod proposal;
+
+pub use proposal::{MAX_RELAYED_PROPOSAL_AGE_MS, ProposalRole, RelayedProposal, relay_timely};
 
 pub use checkpoint::{RelayCheckpoint, fetch_relay_checkpoint};
 pub use connection::{
@@ -117,6 +121,13 @@ pub struct RelayPass {
     pub pulled: usize,
     /// Authorization records this replica stored from the relay's authorization lane.
     pub records: usize,
+    /// Proposals the relay stored from this pass.
+    pub deposited: usize,
+    /// Log heads the relay stored from this pass, each an answer to a joining device.
+    pub heads: usize,
+    /// Proposals the relay served the anchor, in arrival order, which the pass of the space
+    /// sequences.
+    pub proposals: Vec<RelayedProposal>,
     /// Operations this replica holds that the relay refused to take, which wait for a direct
     /// connection or a later pass. `None` when the pass stopped before the relay reported what
     /// it holds, so nothing is known about delivery.
@@ -183,6 +194,9 @@ pub enum RelayProblem {
     /// The space that answers for a claim already claimed the most spaces the relay allows.
     /// Only a claim reports it, so it never reaches a delivery status.
     ClaimLimit,
+    /// The mailbox, or this network address's share of it, is at its quota. Only a mailbox
+    /// deposit reports it, so it never reaches a delivery status.
+    MailboxFull,
     /// The relay refused a request for another reason.
     Refused,
     /// This device holds no key epoch of the space yet.
@@ -236,6 +250,7 @@ impl RelayProblem {
             | RelayRefusalCode::AssetMismatch
             | RelayRefusalCode::MailboxFull
             | RelayRefusalCode::AuthorizationFull
+            | RelayRefusalCode::ProposalsFull
             | RelayRefusalCode::UnknownCheckpoint
             | RelayRefusalCode::CheckpointFull => Self::Refused,
         }
@@ -255,6 +270,7 @@ impl RelayProblem {
                 | Self::Busy
                 | Self::WriterLimit
                 | Self::ClaimLimit
+                | Self::MailboxFull
                 | Self::Refused
         )
     }
@@ -313,6 +329,8 @@ pub struct RelaySession<'a> {
     pub quarantined: &'a BTreeSet<String>,
     /// The vault's managed asset files; without it only records move.
     pub assets: Option<&'a Arc<dyn AssetStore>>,
+    /// What the pass does with the proposal lane.
+    pub proposals: ProposalRole,
     pub limits: RelayLimits,
 }
 
@@ -331,9 +349,10 @@ enum Authenticated {
 
 impl RelaySession<'_> {
     /// Runs one pass against `target`. Errors are transport or local faults; refusals of
-    /// particular records or assets are reported in [`RelayPass::problem`].
-    pub async fn pass(&self, target: &RelayTarget) -> Result<RelayPass, RelayError> {
-        let mut pass = RelayPass::default();
+    /// particular records or assets are reported in [`RelayPass::problem`]. What the pass did is
+    /// in `pass` even when it ends in an error: the proposals it read spent the lane's window, so
+    /// a caller that dropped them would wait for the next one.
+    pub async fn pass(&self, target: &RelayTarget, pass: &mut RelayPass) -> Result<(), RelayError> {
         let relay = self.relay_peer(target);
         let mut keys = self.open_keys().await?;
         let Some(mut epoch) = keys.newest_epoch() else {
@@ -361,10 +380,10 @@ impl RelaySession<'_> {
                     current,
                 } => {
                     // The relay is at a newer epoch than any key this replica holds.
-                    self.admit_epochs(&mut connection, epoch, &mut pass).await?;
-                    self.pull_authorization(&mut connection, &keys, &relay, &mut pass)
+                    self.admit_epochs(&mut connection, epoch, pass).await?;
+                    self.pull_authorization(&mut connection, &keys, &relay, pass)
                         .await?;
-                    let drained = self.pull(&mut connection, &keys, &mut pass).await?;
+                    let drained = self.pull(&mut connection, &keys, pass).await?;
                     keys = self.open_keys().await?;
                     let newest = keys.newest_epoch().unwrap_or(epoch);
                     if newest > epoch {
@@ -373,7 +392,7 @@ impl RelaySession<'_> {
                     }
                     if drained && self.repairs_squat(&mut connection, epoch).await? {
                         drop(connection);
-                        self.repair(target, &keys, epoch, &mut pass).await?;
+                        self.repair(target, &keys, epoch, pass).await?;
                         continue;
                     }
                     pass.epoch = epoch;
@@ -383,14 +402,12 @@ impl RelaySession<'_> {
                             "the relay is at epoch {current}, which this device cannot open yet"
                         ),
                     );
-                    return Ok(pass);
+                    return Ok(());
                 }
                 Authenticated::UnknownEpoch => {
-                    if let Some(stalled) =
-                        self.catch_up_relay(target, &keys, epoch, &mut pass).await?
-                    {
+                    if let Some(stalled) = self.catch_up_relay(target, &keys, epoch, pass).await? {
                         pass.epoch = stalled;
-                        return Ok(pass);
+                        return Ok(());
                     }
                 }
                 Authenticated::KeyMismatch => {
@@ -403,24 +420,25 @@ impl RelaySession<'_> {
                             ),
                         ));
                     }
-                    self.repair(target, &keys, epoch, &mut pass).await?;
+                    self.repair(target, &keys, epoch, pass).await?;
                 }
             }
         };
         pass.epoch = current;
-        self.pull_authorization(&mut connection, &keys, &relay, &mut pass)
+        self.pull_authorization(&mut connection, &keys, &relay, pass)
             .await?;
         if let Some(store) = self.assets {
-            self.upload_assets(&mut connection, &keys, store, current, &mut pass)
+            self.upload_assets(&mut connection, &keys, store, current, pass)
                 .await?;
         }
-        let compacted = self
-            .push(&mut connection, &keys, current, &mut pass)
-            .await?;
-        let drained = self.pull(&mut connection, &keys, &mut pass).await?;
+        let compacted = self.push(&mut connection, &keys, current, pass).await?;
+        let drained = self.pull(&mut connection, &keys, pass).await?;
         if pass.pulled > 0 && self.assets.is_some() {
             pass.more = true;
         }
+        // Before the admin set, so an admin whose key the relay does not hold yet still proposes.
+        self.move_proposals(&mut connection, &keys, current, &relay, pass)
+            .await?;
         // Taking a key away only narrows the set, so every live admin pass retires the keys
         // its chain removed or demoted, drained or not. Adding keys waits until this replica
         // holds everything the relay holds for it, so an admin that lags behind a demotion
@@ -428,17 +446,15 @@ impl RelaySession<'_> {
         if let Some(admin) = self.admin
             && self.is_live_admin().await?
         {
-            self.retire_admin_keys(&mut connection, admin, &mut pass)
-                .await?;
+            self.retire_admin_keys(&mut connection, admin, pass).await?;
             if drained {
-                self.keep_admin_set(&mut connection, admin, &mut pass)
-                    .await?;
+                self.keep_admin_set(&mut connection, admin, pass).await?;
             }
         }
-        self.push_authorization(&mut connection, &keys, current, &relay, &mut pass)
+        self.push_authorization(&mut connection, &keys, current, &relay, pass)
             .await?;
         if let Some(store) = self.assets {
-            self.download_assets(&mut connection, &keys, store, &mut pass)
+            self.download_assets(&mut connection, &keys, store, pass)
                 .await?;
         }
         match connection.request(&RelayRequest::State).await? {
@@ -461,7 +477,7 @@ impl RelaySession<'_> {
             } => pass.more = true,
             other => return Err(unexpected("State", &other)),
         }
-        Ok(pass)
+        Ok(())
     }
 
     /// Long poll after a pass: whether the relay holds records past this replica's log before
@@ -477,9 +493,14 @@ impl RelaySession<'_> {
             return Ok(true);
         };
         let have = vector_to_relay(&self.stored().await?);
+        let relay = self.relay_peer(target);
         let request = RelayRequest::Wait {
             have,
-            authorization_after: self.records.lane_cursor(&self.relay_peer(target)),
+            authorization_after: self.records.lane_cursor(&relay),
+            proposals_after: match self.proposals {
+                ProposalRole::Sequence => self.records.proposal_wait(&relay),
+                ProposalRole::Idle | ProposalRole::Deposit(_) => None,
+            },
         };
         match connection.request(&request).await? {
             RelayResponse::Waited { ready } => Ok(ready),
@@ -489,12 +510,10 @@ impl RelaySession<'_> {
 
     async fn open_keys(&self) -> Result<RelayKeys, RelayError> {
         let mut conn = acquire(self.pool).await?;
-        let stored = self
-            .engine
-            .space_keys(&mut conn, self.ctx)
+        self.engine
+            .relay_keys(&mut conn, self.ctx, self.holder)
             .await
-            .map_err(|error| format!("read sync space keys: {error}"))?;
-        Ok(RelayKeys::open(self.ctx.space, &stored, self.holder))
+            .map_err(|error| format!("read sync space keys: {error}").into())
     }
 
     async fn view(&self) -> Result<AuthorizationView, RelayError> {

@@ -132,6 +132,8 @@ export const sync = {
       adminRefused: "The relay refused an admin request from this device.",
       busy: "The relay is busy. Sync tries again later.",
       writerLimit: "The relay holds the most devices it allows for this vault.",
+      claimLimit: "The relay already holds as many shared items as it allows for this vault.",
+      mailboxFull: "The relay holds as many messages as the mailbox allows.",
       refused: "The relay refused a request.",
       noKeys: "This device does not hold the vault's encryption keys yet.",
       epochUnsettled: "The relay is still catching up with an encryption key change.",
@@ -361,6 +363,7 @@ export const sync = {
       pending: "Waiting for the anchor",
       held: "Waiting for this device to catch up",
       rejected: "Refused",
+      lapsed: "Waited too long for the anchor, so make this change again",
     },
     rejection: {
       not_anchor: "The device that received it is not the anchor.",

@@ -1,4 +1,6 @@
+import type { SyncStatusView } from "$lib/api/sync";
 import type { InboxAction } from "./inbox-flow";
+import type { InvitationProgress } from "./inbox-model";
 
 /** A failure one inbox row shows in place; `onRetry` is absent when trying again cannot succeed. */
 export interface InboxRowFailure {
@@ -27,6 +29,16 @@ export function pendingTransferAnswer(action: InboxAction | null, offerId: strin
 /** Whether the withdrawal of the sent ownership offer `offerId` runs. */
 export function isTransferWithdrawing(action: InboxAction | null, offerId: string): boolean {
   return action !== null && action.kind === "withdrawTransfer" && action.offerId === offerId;
+}
+
+/**
+ * Whether a join that runs on this device waits because sync is paused.
+ *
+ * The pause is read on its own, since the computer that coordinates the devices stays idle while paused. The sync
+ * state and its error cover every space together, so neither says anything about this join.
+ */
+export function isJoinPaused(progress: InvitationProgress, status: Pick<SyncStatusView, "paused">): boolean {
+  return progress.kind === "joining" && progress.here && status.paused;
 }
 
 const DAY_MS = 86_400_000;

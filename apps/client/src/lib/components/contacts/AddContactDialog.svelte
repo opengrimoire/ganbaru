@@ -9,6 +9,7 @@
   import { BUILD_PLATFORM_PROFILE } from "$lib/platform";
   import { getContacts } from "$lib/stores/contacts.svelte";
   import { getPreferences } from "$lib/stores/preferences.svelte";
+  import { getSettingsLauncher } from "$lib/stores/settings-launcher.svelte";
   import { cn } from "$lib/utils";
   import ContactsDialog from "./ContactsDialog.svelte";
   import PersonAvatar from "./PersonAvatar.svelte";
@@ -33,6 +34,7 @@
   const { t } = getLocalization();
   const contacts = getContacts();
   const preferences = getPreferences();
+  const launcher = getSettingsLauncher();
   const canScan = BUILD_PLATFORM_PROFILE.shell === "mobile";
   let codeInput = $state<HTMLTextAreaElement | null>(null);
   /** What reading a code found, kept with the code so it never describes a code typed since. */
@@ -105,6 +107,10 @@
         return t("contacts.addContact.revoked");
       case "recipient_unreachable":
         return t("contacts.addContact.unreachable");
+      case "mailbox_full":
+        return t("contacts.addContact.mailboxFull");
+      case "own_mailbox_missing":
+        return t("contacts.addContact.ownMailboxMissing");
       case "key_unavailable":
         return t("contacts.card.keyPending");
       case "identity_unavailable":
@@ -116,16 +122,46 @@
     }
   }
 
+  /** Whether sending the same code again can succeed, and nothing else has to change first. */
+  function canResend(error: ContactsErrorCode): boolean {
+    switch (error) {
+      case "invalid_card":
+      case "card_revoked":
+      case "own_mailbox_missing":
+      case "identity_unavailable":
+      case "profile_incomplete":
+        return false;
+      default:
+        return true;
+    }
+  }
+
+  function setUpMailbox(): void {
+    onClose();
+    launcher.open("contacts", { contactsTab: "invitations" });
+  }
+
+  /** Sends again and keeps the failure on screen meanwhile; resolves false when it failed again. */
+  async function resend(): Promise<boolean> {
+    await deliver();
+    return sendFailure === null;
+  }
+
   async function send(): Promise<void> {
+    sendFailure = null;
+    await deliver();
+  }
+
+  async function deliver(): Promise<void> {
     if (!canSend) return;
     const sentCode = trimmedCode;
     sending = true;
-    sendFailure = null;
     try {
       await contacts.sendRequest(sentCode, {
         inviteTrust: trustKindForDuration(preferences.contactsInviteTrustDefault),
         messageTrust: trustKindForDuration(preferences.contactsMessageTrustDefault),
       });
+      sendFailure = null;
       onSent?.();
       onClose();
     } catch (cause: unknown) {
@@ -151,6 +187,10 @@
     scanFailed = true;
   }
 </script>
+
+{#snippet mailboxAction()}
+  <button type="button" class="notice-action-text" onclick={setUpMailbox}>{t("collaboration.share.setUpInvitations")}</button>
+{/snippet}
 
 <ContactsDialog
   title={t("contacts.addContact.title")}
@@ -207,7 +247,13 @@
 
   {#if message}
     {#if sendError || parseError || scanFailed}
-      <Notice class="text-panel-detail" {message} />
+      <Notice
+        class="text-panel-detail"
+        {message}
+        onRetry={sendError && canResend(sendError) ? resend : undefined}
+        retryLabel={t("common.retry")}
+        actions={sendError === "own_mailbox_missing" ? mailboxAction : undefined}
+      />
     {:else}
       <p class="text-panel-detail text-muted-foreground" aria-live="polite">{message}</p>
     {/if}

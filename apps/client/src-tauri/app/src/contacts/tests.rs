@@ -18,6 +18,8 @@ use ganbaru_contacts::{
 use ganbaru_sync_contracts::mailbox::{ContactRequestBody, MailboxMessage, MailboxMessageKind};
 use sqlx::SqlitePool;
 
+mod mailbox_exchange;
+
 pub(crate) async fn migrated_memory_pool() -> SqlitePool {
     let pool = sqlx::sqlite::SqlitePoolOptions::new()
         .max_connections(1)

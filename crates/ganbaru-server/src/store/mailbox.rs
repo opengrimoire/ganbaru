@@ -31,7 +31,7 @@ pub const DEFAULT_MAX_MAILBOX_MESSAGES_PER_SOURCE: u64 = 8;
 /// lifetime an envelope may claim plus the clock tolerance of its recipient.
 const MAILBOX_RETENTION_MS: i64 = MAX_MAILBOX_MESSAGE_LIFETIME_MS + MAILBOX_CLOCK_TOLERANCE_MS;
 /// Bytes of a stored source tag.
-const SOURCE_TAG_BYTES: usize = 16;
+pub(super) const SOURCE_TAG_BYTES: usize = 16;
 /// Acknowledged digests one mailbox keeps per message it may hold. Past the cap the oldest
 /// digests go first, so a replay of an old message may be stored again; the recipient's inbox
 /// still refuses it as a duplicate or an expired message.
@@ -68,7 +68,7 @@ pub struct MailboxPage {
     pub more: bool,
 }
 
-fn source_bytes(source: SourceKey) -> Vec<u8> {
+pub(super) fn source_bytes(source: SourceKey) -> Vec<u8> {
     match source {
         SourceKey::V4(octets) => [&[4u8][..], &octets].concat(),
         SourceKey::V6(prefix) => [&[6u8][..], &prefix].concat(),

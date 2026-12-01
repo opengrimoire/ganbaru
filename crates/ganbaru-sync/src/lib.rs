@@ -90,7 +90,9 @@ pub use authorization::{
     RecordAdmission, RecordClass, RecordCursor, RecordEnvelope, RecordPage, RecordRole,
     RecordWants, StopSharing, StoredSpaceKey, UnenrolledDeadline,
 };
-pub use checkpoint::{CheckpointImport, CheckpointRefusal, HistoryBoundary, Joiner};
+pub use checkpoint::{
+    CheckpointBuilder, CheckpointImport, CheckpointRefusal, HistoryBoundary, Joiner,
+};
 pub use compact::{
     COMPACTION_BATCH_OPS, COMPACTION_TIME_BUDGET, CompactionReport, compaction_limit,
 };
@@ -103,7 +105,7 @@ pub use exclusion::{
     LateChange, LateKind, MAX_EXCLUDED_ENTRIES_PER_WRITER, MAX_EXCLUDED_PER_WRITER,
 };
 pub use fork::{EvidenceOutcome, EvidenceRefusal, ForkEvidence};
-pub use joining::{JoinConfirmation, SelectedHead};
+pub use joining::{JOIN_NONCE_LIFETIME_MS, JoinConfirmation, SelectedHead};
 pub use local::{CarryReport, LocalRestoreReport, LocalWriterHead};
 pub use log::{OpsPage, WriterState};
 pub use purge::{PurgeRefusal, PurgeReport};

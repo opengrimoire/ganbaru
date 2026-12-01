@@ -805,5 +805,7 @@ async fn assets_store_read_and_expire_in_order_of_last_read() {
 mod authorization;
 mod checkpoint;
 mod claims;
+mod head;
 mod mailbox;
+mod proposal;
 mod tls;

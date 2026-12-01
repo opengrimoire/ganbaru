@@ -28,6 +28,9 @@
 //! builds none and fails with [`CheckpointRefusal::ForeignVersions`]. A row the baseline judged
 //! unrestatable stays out of the checkpoint, as it stays out of the space log. A child space
 //! comes as its own checkpoint, which [`CheckpointImport::child_spaces`] lists from the imported log.
+//!
+//! It also carries the space key of the log's current epoch, which lets a joiner no direct link
+//! reaches use the space's relay, see [`key`].
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -36,8 +39,8 @@ use ganbaru_sync_contracts::bounds::{MAX_CHARTER_BYTES, MAX_OPERATION_BYTES};
 use ganbaru_sync_contracts::checkpoint::{CheckpointError, open_checkpoint, seal_checkpoint};
 use ganbaru_sync_contracts::{
     Capabilities, Content, DeviceKeyPair, DevicePublicKey, Digest32, EncryptionKeyPair,
-    EncryptionPublicKey, Envelope, Seq, SignedCertificate, SignedCharter, SpaceId, SpaceKind,
-    TableId, VersionVector, WriterId,
+    EncryptionPublicKey, Envelope, Seq, SignedCertificate, SignedCharter, SpaceId, SpaceKey,
+    SpaceKind, TableId, VersionVector, WriterId,
 };
 use sqlx::{Connection, SqliteConnection};
 
@@ -49,7 +52,10 @@ use crate::merge;
 use crate::seal::baseline;
 use crate::{Engine, SpaceContext, StoreOutcome, StoreRefusal, bind, joining, local, materialize};
 
-/// Bytes of the length prefix of the charter, the operation count, and each operation.
+mod key;
+pub(crate) use key::CarriedKey;
+
+/// Bytes of the length prefix of the charter, the space key, the operation count, and each operation.
 const LENGTH_PREFIX_BYTES: usize = 4;
 
 /// Most operations one checkpoint carries. It keeps the slice list a forged payload of tiny
@@ -110,6 +116,9 @@ pub enum CheckpointRefusal {
     Builder,
     /// The selected log does not enroll this device with its key.
     NotAdmitted,
+    /// The space key the checkpoint carries does not open for this device, or is not the one
+    /// the selected log announces for its current epoch.
+    Key,
 }
 
 impl fmt::Display for CheckpointRefusal {
@@ -136,6 +145,7 @@ impl fmt::Display for CheckpointRefusal {
             Self::Incomplete => formatter.write_str("checkpoint operations could not all apply"),
             Self::Builder => formatter.write_str("checkpoint builder may not build checkpoints"),
             Self::NotAdmitted => formatter.write_str("the space does not admit this device"),
+            Self::Key => formatter.write_str("checkpoint space key is not the one the log opens"),
         }
     }
 }
@@ -167,10 +177,27 @@ pub struct Joiner<'a> {
     pub device_key: &'a DevicePublicKey,
 }
 
+/// The local device that builds a checkpoint.
+#[derive(Clone, Copy)]
+pub struct CheckpointBuilder<'a> {
+    /// Device id the log enrolls.
+    pub device_id: &'a str,
+    /// Device key the log enrolls with that id, which signs the checkpoint.
+    pub device_key: &'a DeviceKeyPair,
+    /// The newest space key this device holds, which the checkpoint carries while it is the key
+    /// of the selected log's current epoch. A caller reads it before the recipient, so a removal
+    /// in between never hands the recipient a later key.
+    pub space_key: Option<&'a SpaceKey>,
+}
+
 /// The parent space id and the charter of a recorded space row.
 type SpaceRow = (Option<Vec<u8>>, Option<Vec<u8>>);
 
-pub(crate) fn encode_payload(charter: &[u8], ops: &[Vec<u8>]) -> SyncResult<Vec<u8>> {
+pub(crate) fn encode_payload(
+    charter: &[u8],
+    key: Option<&CarriedKey>,
+    ops: &[Vec<u8>],
+) -> SyncResult<Vec<u8>> {
     let too_large = || SyncError::from(CheckpointRefusal::Protection(CheckpointError::TooLarge));
     if ops.len() > MAX_CHECKPOINT_OPERATIONS {
         return Err(too_large());
@@ -179,6 +206,9 @@ pub(crate) fn encode_payload(charter: &[u8], ops: &[Vec<u8>]) -> SyncResult<Vec<
     let mut payload = Vec::new();
     payload.extend_from_slice(&length(charter.len())?.to_be_bytes());
     payload.extend_from_slice(charter);
+    let key = key.map(CarriedKey::encode).unwrap_or_default();
+    payload.extend_from_slice(&length(key.len())?.to_be_bytes());
+    payload.extend_from_slice(&key);
     payload.extend_from_slice(&length(ops.len())?.to_be_bytes());
     for op in ops {
         payload.extend_from_slice(&length(op.len())?.to_be_bytes());
@@ -204,8 +234,18 @@ fn take<'a>(bytes: &mut &'a [u8], length: usize) -> Option<&'a [u8]> {
     Some(taken)
 }
 
-/// Splits a payload into its charter, bounded by [`MAX_CHARTER_BYTES`], and the operation part
-/// after it, so the charter is checked before any operation is read.
+/// Splits the space key, absent at length zero, from the operation part after it.
+fn split_key(mut bytes: &[u8]) -> Option<(Option<CarriedKey>, &[u8])> {
+    let length = take_length(&mut bytes)?;
+    let key = take(&mut bytes, length)?;
+    let key = match key.is_empty() {
+        true => None,
+        false => Some(CarriedKey::decode(key)?),
+    };
+    Some((key, bytes))
+}
+
+/// Splits a payload into its charter, bounded by [`MAX_CHARTER_BYTES`], and the part after it, so the charter is checked before any operation is read.
 fn split_charter(mut bytes: &[u8]) -> Option<(&[u8], &[u8])> {
     let charter_length = take_length(&mut bytes)?;
     if charter_length > MAX_CHARTER_BYTES {
@@ -365,7 +405,7 @@ fn may_build(selection: &Selection, device_id: &str, key: &DevicePublicKey) -> b
 
 impl Engine {
     /// Builds a checkpoint of the shared space of `ctx` for the device whose encryption key is
-    /// `recipient`, signed by this device, `device_id`, with `device_key`.
+    /// `recipient`, signed by this device, the `builder`.
     ///
     /// Fails with [`CheckpointRefusal::Builder`] when the selected log does not let this device
     /// build one, and with [`SyncError::Compacted`] when an operation the boundary includes lost
@@ -375,11 +415,15 @@ impl Engine {
         conn: &mut SqliteConnection,
         ctx: &SpaceContext,
         boundary: HistoryBoundary,
-        device_id: &str,
-        device_key: &DeviceKeyPair,
+        builder: CheckpointBuilder<'_>,
         recipient: &EncryptionPublicKey,
     ) -> SyncResult<Vec<u8>> {
         let HistoryBoundary::Full = boundary;
+        let CheckpointBuilder {
+            device_id,
+            device_key,
+            space_key,
+        } = builder;
         let mut tx = conn.begin().await?;
         log::ensure_space(&mut tx, ctx.space).await?;
         let charter = authorization::load_charter(&mut tx, ctx.space)
@@ -415,8 +459,9 @@ impl Engine {
                 break;
             }
         }
+        let carried = key::carry(self, &mut tx, ctx, space_key, recipient).await?;
         tx.commit().await?;
-        let payload = encode_payload(&charter.encode(), &ops)?;
+        let payload = encode_payload(&charter.encode(), carried.as_ref(), &ops)?;
         seal_checkpoint(&ctx.space, recipient, device_id, device_key, &payload)
             .map_err(|error| CheckpointRefusal::Protection(error).into())
     }
@@ -437,9 +482,9 @@ impl Engine {
     ) -> SyncResult<CheckpointImport> {
         let opened = open_checkpoint(bytes, recipient).map_err(CheckpointRefusal::Protection)?;
         let space = opened.header.space;
-        let (charter, operations) =
-            split_charter(&opened.payload).ok_or(CheckpointRefusal::Malformed)?;
+        let (charter, rest) = split_charter(&opened.payload).ok_or(CheckpointRefusal::Malformed)?;
         let charter = verified_charter(charter, space, invited)?;
+        let (carried, operations) = split_key(rest).ok_or(CheckpointRefusal::Malformed)?;
         let ops = decode_operations(operations).ok_or(CheckpointRefusal::Malformed)?;
         let chains = chains(space, &ops)?;
         let ctx = SpaceContext {
@@ -467,6 +512,9 @@ impl Engine {
         }
         self.store_and_apply(&mut tx, &ctx, chains, now_ms).await?;
         self.accept(&mut tx, &ctx, &opened, joiner).await?;
+        if let Some(carried) = &carried {
+            key::receive(self, &mut tx, &ctx, carried, recipient).await?;
+        }
         joining::record_joining(&mut tx, space).await?;
         let applied = log::applied_vector(&mut tx, space).await?;
         let child_spaces = child_spaces(&mut tx, space).await?;

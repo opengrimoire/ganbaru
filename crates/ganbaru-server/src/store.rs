@@ -7,9 +7,15 @@
 
 mod authorization;
 mod checkpoint;
+mod head;
 mod mailbox;
+mod proposal;
 
 pub use authorization::{AuthorizationPage, AuthorizationPolicy};
+
+pub use head::MAX_RELAY_HEADS;
+
+pub use proposal::{ProposalDepositor, ProposalPage, ProposalPolicy, ProposalShare};
 
 pub use checkpoint::{
     CHECKPOINT_READ_WINDOW, CheckpointOffer, CheckpointPolicy, DEFAULT_CHECKPOINT_LIFETIME,
@@ -353,6 +359,7 @@ pub struct RelayStore {
     checkpoints: CheckpointPolicy,
     claims: ClaimPolicy,
     authorization: AuthorizationPolicy,
+    proposals: ProposalPolicy,
     source_salt: SourceSalt,
 }
 
@@ -389,6 +396,7 @@ impl RelayStore {
             checkpoints: CheckpointPolicy::default(),
             claims: ClaimPolicy::default(),
             authorization: AuthorizationPolicy::default(),
+            proposals: ProposalPolicy::default(),
             source_salt: SourceSalt(salt),
         })
     }
@@ -713,6 +721,14 @@ impl RelayStore {
                 }
                 admins.remove(position);
                 set_admins(&mut transaction, space, &admins, counter_sql).await?;
+                sqlx::query(
+                    "DELETE FROM relay_proposals \
+                     WHERE space_id = ? AND attributed = 1 AND depositor = ?",
+                )
+                .bind(space_bytes)
+                .bind(key.as_bytes().as_slice())
+                .execute(&mut *transaction)
+                .await?;
             }
             AdminChange::Wipe => {
                 for statement in [
@@ -721,6 +737,8 @@ impl RelayStore {
                     "DELETE FROM relay_assets WHERE space_id = ?",
                     "DELETE FROM relay_checkpoints WHERE space_id = ?",
                     "DELETE FROM relay_authorization WHERE space_id = ?",
+                    "DELETE FROM relay_proposals WHERE space_id = ?",
+                    "DELETE FROM relay_heads WHERE space_id = ?",
                 ] {
                     sqlx::query(statement)
                         .bind(space_bytes)
@@ -1114,6 +1132,18 @@ impl RelayStore {
             .bind(space_bytes)
             .execute(&mut *transaction)
             .await?;
+        // Whoever the new epoch leaves out deposits nothing more, and what it left goes with the
+        // epoch it was sealed in. A member deposits its pending proposals again, and a joining
+        // device asks for a head again.
+        for statement in [
+            "DELETE FROM relay_proposals WHERE space_id = ?",
+            "DELETE FROM relay_heads WHERE space_id = ?",
+        ] {
+            sqlx::query(statement)
+                .bind(space_bytes)
+                .execute(&mut *transaction)
+                .await?;
+        }
         transaction.commit().await?;
         Ok(())
     }
@@ -1626,6 +1656,15 @@ async fn repair_epoch(
     .bind(last_kept)
     .fetch_one(&mut *connection)
     .await?;
+    for statement in [
+        "DELETE FROM relay_proposals WHERE space_id = ?",
+        "DELETE FROM relay_heads WHERE space_id = ?",
+    ] {
+        sqlx::query(statement)
+            .bind(space_bytes)
+            .execute(&mut *connection)
+            .await?;
+    }
     for statement in [
         "DELETE FROM relay_authorization WHERE space_id = ? AND epoch > ?",
         "DELETE FROM relay_records WHERE space_id = ? AND epoch > ?",

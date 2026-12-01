@@ -1,5 +1,25 @@
 import { describe, expect, it } from "vitest";
-import { calendarDaysUntil, pendingCodeAnswer, pendingInvitationAnswer, isTransferWithdrawing, pendingTransferAnswer, sentAttentionCount } from "./inbox-row";
+import { OFF_SYNC_STATUS, SYNC_STATES, type SyncStatusView } from "$lib/api/sync";
+import { calendarDaysUntil, isJoinPaused, pendingCodeAnswer, pendingInvitationAnswer, isTransferWithdrawing, pendingTransferAnswer, sentAttentionCount } from "./inbox-row";
+
+describe("join pause", () => {
+  const here = { kind: "joining", here: true } as const;
+  const statuses = SYNC_STATES.map((state): SyncStatusView => ({ ...OFF_SYNC_STATUS, state, lastError: "another space failed" }));
+
+  it("follows the pause itself, whatever the sync state is", () => {
+    for (const status of statuses) expect(isJoinPaused(here, { ...status, paused: true })).toBe(true);
+  });
+
+  it("claims nothing from the state or error that every space shares", () => {
+    for (const status of statuses) expect(isJoinPaused(here, status)).toBe(false);
+  });
+
+  it("says nothing about a join on another device or an invitation that is not joining", () => {
+    expect(isJoinPaused({ kind: "joining", here: false }, { paused: true })).toBe(false);
+    expect(isJoinPaused({ kind: "joined", here: true }, { paused: true })).toBe(false);
+    expect(isJoinPaused({ kind: "offered" }, { paused: true })).toBe(false);
+  });
+});
 
 describe("pending answers", () => {
   it("names the answer running for one invitation only", () => {

@@ -5,11 +5,13 @@
 //! Nothing here feeds an authority rule. Budgets only delay envelopes to a later window, and
 //! the backstop only stops this device from storing more than it can hold until the user acts.
 
+mod proposal;
+
 use super::client::{PeerIds, SyncTransport, answer};
 use super::wire::{hash_from_wire, hash_to_wire, ops_from_wire, ops_to_wire, writer_from_wire};
 use ganbaru_handoff::protocol::relay::{
     MAX_RELAY_AUTHORIZATION_LANE_BYTES, MAX_RELAY_AUTHORIZATION_POSITION,
-    MAX_RELAY_AUTHORIZATION_RECORDS,
+    MAX_RELAY_AUTHORIZATION_RECORDS, MAX_RELAY_PROPOSAL_PAGE,
 };
 use ganbaru_handoff::protocol::{
     ControlMessage, MAX_SYNC_RECORDS, PROTOCOL_VERSION, SYNC_PAGE_BYTES, SYNC_RECORD_CLASSES,
@@ -61,6 +63,11 @@ pub const NORMAL_BUDGET: RecordBudget = RecordBudget {
 pub const LOW_BUDGET: RecordBudget = RecordBudget {
     bytes: 64 * 1024,
     envelopes: 64,
+};
+/// What one relay's proposal lane may send the anchor per window.
+pub const PROPOSAL_BUDGET: RecordBudget = RecordBudget {
+    bytes: 2 * 1024 * 1024,
+    envelopes: MAX_RELAY_PROPOSAL_PAGE,
 };
 /// The smallest low budget a device preference may set.
 pub const LOW_BUDGET_MIN: RecordBudget = RecordBudget {
@@ -136,6 +143,8 @@ pub struct RecordLimits {
     pub lane_bytes: u64,
     /// Records one relay's authorization lane holds.
     pub lane_records: u64,
+    /// What one relay's proposal lane may send per window, rereads included.
+    pub proposals: RecordBudget,
 }
 
 impl Default for RecordLimits {
@@ -157,6 +166,7 @@ impl Default for RecordLimits {
             wants_per_request: MAX_SYNC_RECORDS,
             lane_bytes: MAX_RELAY_AUTHORIZATION_LANE_BYTES,
             lane_records: MAX_RELAY_AUTHORIZATION_RECORDS,
+            proposals: PROPOSAL_BUDGET,
         }
     }
 }
@@ -431,6 +441,8 @@ struct Inner {
     away: BTreeSet<Peer>,
     /// What this device knows of each relay's authorization lane.
     lanes: HashMap<Peer, RelayLane>,
+    /// What this device knows of each relay's proposal lane.
+    proposals: HashMap<Peer, proposal::ProposalLane>,
     /// Counts the times every lane was forgotten, so a pass that runs meanwhile does not put back
     /// what it took before.
     generation: u64,
@@ -638,7 +650,8 @@ impl RecordExchange {
             && inner.backstop.is_none()
             && inner.kit_lineage.is_empty()
             && inner.away.is_empty()
-            && inner.lanes.is_empty())
+            && inner.lanes.is_empty()
+            && inner.proposals.is_empty())
     }
 
     /// Forgets the cursors of the peer `device` in `space`, as when it connects anew, and lets every wanted entry be asked

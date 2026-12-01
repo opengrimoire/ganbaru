@@ -11,7 +11,7 @@ use crate::service::checkpoint_upload::upload_joiner_checkpoint;
 use crate::service::child_relay::{ChildAdmission, ChildRelayRequest, fresh_child_request};
 use crate::service::host::SyncHost;
 use crate::service::relay_pass::relay_target;
-use crate::service::{RuntimeState, Session, acquire, blocking};
+use crate::service::{ProposalOrigin, RuntimeState, Session, acquire, blocking};
 use ganbaru_collaboration::ChildEnrollRequest;
 use ganbaru_handoff::pairing::PairingManager;
 use ganbaru_sync::{Engine, SpaceContext};
@@ -160,7 +160,7 @@ async fn admit<H: SyncHost>(
     // pass sequences it.
     match proposal {
         Some(proposal) => Ok(ChildAdmission::Sequencing(
-            runtime.request_proposal(*proposal)?,
+            runtime.request_proposal(ProposalOrigin::Enrollment, *proposal)?,
         )),
         None => Ok(ChildAdmission::Enrolled),
     }

@@ -8,14 +8,14 @@ This guide explains sharing in plain terms. [Contacts and invitations](README.md
 
 There is no Ganbaru account and no company server. Each person keeps their own copy of what is shared, on their own devices, and changes travel between those copies encrypted. You can share a Notes page, a project (with its tasks, pages, and channels), a Chat channel, or a Chat conversation.
 
-Each shared item lives on one of the sharer's computers, called its anchor. Other people's changes reach the item through that computer, so it has to be on, and reachable, for changes to move. Everyone can keep editing while it is off; changes catch up when it is back.
+Each shared item lives on one of the sharer's computers, called its anchor. Other people's changes reach the item through that computer, so it has to be on, and reachable directly or through a server, for changes to move. Everyone can keep editing while it is off; changes catch up when it is back.
 
 ## Before you start
 
 - Both of you need Ganbaru and a display name in Settings > Profile.
-- To add each other as contacts without a server, your computers must be on the same home or office network.
+- To add each other as contacts without a server, your computers must be on the same home or office network. Across networks, each of you needs a person mailbox.
 - Invitations and their answers travel through a person mailbox on a relay, so both of you need one, even on the same network ([Set up a mailbox](#set-up-a-mailbox)).
-- Shared items move between your computers directly, over the same network or the same VPN, such as [Tailscale](https://tailscale.com), never over a public Internet address.
+- When the sharer's vault uses a relay, shared items also travel through it. Without one they move between your computers directly, over the same network or the same VPN, such as [Tailscale](https://tailscale.com), never over a public Internet address.
 
 ## Add a contact
 
@@ -33,7 +33,7 @@ A person mailbox is a box on a relay, a [self-hosted server](../../platforms/ser
 2. Print a setup code for the mailbox with `relay setup`. Use a new code, not the one your vault used to add the server.
 3. On your desktop, open **Settings > Contacts > Invitations**, paste the code under **Mailbox for invitations**, and choose **Create mailbox**. Then share your contact code again, so contacts who saved your older card can reach your mailbox.
 
-The other person's devices must reach the relay's address, so give it one that works from outside your network ([Reach it from other places](../../platforms/server/README.md#reach-it-from-other-places)). An anchor server holds no mailboxes. The relay carries only mailbox messages between people; shared items still move directly to the sharer's anchor computer.
+The other person's devices must reach the relay's address, so give it one that works from outside your network ([Reach it from other places](../../platforms/server/README.md#reach-it-from-other-places)). An anchor server holds no mailboxes. A mailbox carries only messages between people. To also carry shared items, the sharer adds the relay to the vault in Settings > Data; each shared item names it in a later sync pass, and the Share dialog says how its changes travel, as far as a pass observed it.
 
 ## Share an item
 
@@ -43,7 +43,7 @@ Open the item's Share entry: in project settings, the Notes page header, or the 
 
 A received invitation appears in Settings > Contacts, with a notification on desktop. It shows who sent it, whether they are your contact, and their verification code to compare. Choose accept or decline; declining tells the sender only that you declined. An invitation lapses after seven days.
 
-Once you accept, the item appears under **Shared with me** in the Projects or Chat sidebar, or in the Notes home, and fills in as soon as the sharer's anchor computer is on and reachable.
+Once you accept, the item appears under **Shared with me** in the Projects or Chat sidebar, or in the Notes home, and fills in as soon as the sharer's anchor computer is on and reachable. Through a server, joining can take a few minutes.
 
 ## Remove people or stop sharing
 

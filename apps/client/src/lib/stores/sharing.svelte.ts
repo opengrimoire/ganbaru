@@ -441,6 +441,8 @@ export function getSharing() {
     get toast(): ShareToast | null { return toast; },
     open,
     close,
+    /** Reads the list again without a loading phase. */
+    refresh: refreshQuietly,
     submit,
     chooseMembership,
     setKeepSeparate,

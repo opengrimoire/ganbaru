@@ -2,6 +2,8 @@
 //! slot checks, epochs, bounds, and chunk set reassembly.
 
 mod authorization;
+mod head;
+mod proposal;
 
 use super::fixtures::{
     XorShift, certificate_for, golden_chain, other_writer_id, other_writer_key, writer_key,

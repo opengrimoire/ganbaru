@@ -81,6 +81,16 @@ pub(super) async fn commit_sequenced(replica: &mut Replica) {
 
 /// The enrollment of [`seeded_device`] `seed` as a mobile, signed with the hub's admin key.
 pub(super) fn enroll_mobile(space: SpaceId, charter: Digest32, seed: u8) -> SignedProposal {
+    enroll_mobile_at(space, charter, seed, NOW_MS + 1)
+}
+
+/// [`enroll_mobile`] signed at `created_at_ms`.
+pub(super) fn enroll_mobile_at(
+    space: SpaceId,
+    charter: Digest32,
+    seed: u8,
+    created_at_ms: u64,
+) -> SignedProposal {
     let device_id = seeded_device(seed);
     authority::propose(
         space,
@@ -93,7 +103,7 @@ pub(super) fn enroll_mobile(space: SpaceId, charter: Digest32, seed: u8) -> Sign
             device_id,
             device_kind: DeviceKind::Mobile,
         }),
-        NOW_MS + 1,
+        created_at_ms,
     )
     .expect("sign enrollment")
 }
@@ -670,7 +680,7 @@ fn holding_hub(replica: &Replica) -> DirectTransport {
     let (pool, ctx) = (replica.pool.clone(), replica.ctx.clone());
     let path = replica.directory.files().outbox_path();
     let DirectTransport(hub) = forwarding_hub(replica);
-    let proposals: HubProposals = Arc::new(move |proposal| {
+    let proposals: HubProposals = Arc::new(move |_, proposal| {
         let (pool, ctx, path) = (pool.clone(), ctx.clone(), path.clone());
         Box::pin(async move {
             let mut outbox = Outbox::load(&path)?;

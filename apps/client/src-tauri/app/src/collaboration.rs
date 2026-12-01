@@ -252,7 +252,7 @@ async fn run_pass<R: Runtime>(
 }
 
 /// Sends the answers to contact requests that arrived through the mailbox. The card is signed
-/// only when an answer carries it.
+/// only when an answer carries it, and the answers that need no card go out when it cannot be.
 #[cfg(desktop)]
 async fn send_contact_answers<R: Runtime>(
     app: &AppHandle<R>,
@@ -264,17 +264,16 @@ async fn send_contact_answers<R: Runtime>(
     let now = chrono::Utc::now();
     let due = mailbox::due_answers(pool, now).await?;
     let own_card = if due.iter().any(mailbox::OwedAnswer::accepts) {
-        let card = card::sign_local_card(app, identity)
+        card::sign_local_card(app, identity)
             .await
-            .map_err(|error| error.into_message())?;
-        Some(card)
+            .map_err(|error| format!("sign this person's card: {}", error.into_message()))
     } else {
-        None
+        Err("no due answer carries this person's card".to_string())
     };
     mailbox::send_answers(
         pool,
         key,
-        own_card.as_ref(),
+        own_card.as_ref().map_err(String::as_str),
         due,
         now,
         async |address, message| deposit(key, &address, &message).await,

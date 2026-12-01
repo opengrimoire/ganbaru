@@ -110,6 +110,7 @@ export const contacts = {
     revoked: "This code was regenerated. Ask for the current one",
     unreachable: "This person cannot be reached right now, so try again later",
     mailboxFull: "This person's mailbox cannot take more requests right now, so try again later",
+    ownMailboxMissing: "This person can only be reached by mailbox, so create yours first to receive the answer",
     identityPending: "Requests need your contact identity, which the coordinating computer creates. Open Contacts there, then try again",
     failed: "The request could not be sent",
     sent: "Request sent. It stays pending until the other person accepts",

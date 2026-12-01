@@ -32,6 +32,7 @@ export const CONTACTS_ERROR_CODES = [
   "card_revoked",
   "recipient_unreachable",
   "mailbox_full",
+  "own_mailbox_missing",
   "revision_conflict",
   "failed",
 ] as const;

@@ -107,6 +107,8 @@
         return t("contacts.addContact.unreachable");
       case "mailbox_full":
         return t("contacts.addContact.mailboxFull");
+      case "own_mailbox_missing":
+        return t("contacts.addContact.ownMailboxMissing");
       case "key_unavailable":
         return t("contacts.card.keyPending");
       case "identity_unavailable":

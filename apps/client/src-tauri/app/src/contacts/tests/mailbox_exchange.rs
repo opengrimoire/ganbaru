@@ -3,8 +3,9 @@
 use super::*;
 use crate::collaboration::known_senders;
 use crate::contacts::mailbox::{
-    MailboxResponseOutcome, due_answers, receive_mailbox_response, send_answers,
+    DepositError, MailboxResponseOutcome, due_answers, receive_mailbox_response, send_answers,
 };
+use crate::contacts::requests::OutgoingRequest;
 use chrono::{DateTime, Duration, Utc};
 use ganbaru_collaboration::ContactAddress;
 use ganbaru_contacts::{CardMailbox, MAILBOX_ID_BYTES, RelayAddress};
@@ -29,7 +30,7 @@ impl Relay {
         sender: &PersonKeyPair,
         address: &ContactAddress,
         message: &MailboxMessage,
-    ) -> Result<(), RelayError> {
+    ) -> Result<(), DepositError> {
         let mailbox = MailboxId::from_bytes(address.mailbox.mailbox_id);
         let sealed = seal_for_contact(message, sender, &mailbox, &address.encryption_key).unwrap();
         self.deposits.lock().unwrap().push((mailbox, sealed));
@@ -77,7 +78,61 @@ fn mailbox_card(person: &Person) -> SignedCard {
     sign_card(&card, &person.key).unwrap()
 }
 
-/// Sends a request from `requester` to `recipient` through `relay` and stores it as sent.
+fn failure(problem: RelayProblem, sent: bool) -> DepositError {
+    DepositError {
+        error: RelayError::new(problem, "refused"),
+        sent,
+    }
+}
+
+/// Sends a request from `requester`, whose card is `own_card`, to `recipient` as the command
+/// does. `delivered` is whether `relay` takes the message, and `problem` what the sender sees.
+async fn send_by_mailbox(
+    pool: &SqlitePool,
+    relay: &Relay,
+    (requester, own_card): (&Person, &SignedCard),
+    recipient: &Person,
+    delivered: bool,
+    problem: Option<DepositError>,
+    now: DateTime<Utc>,
+) -> Result<String, ContactsError> {
+    let card = mailbox_card(recipient);
+    let text = card.text();
+    let trust = (TrustKind::UntilRevoked, TrustKind::NotAllowed);
+    let request = OutgoingRequest::prepare(pool, &card, &text, trust.0, trust.1, now).await?;
+    let signature = requester
+        .key
+        .sign(&request_signature_payload(&recipient.nonce(), &request.id));
+    let id = request.id.clone();
+    mailbox::deliver_request(
+        pool,
+        &requester.key,
+        own_card,
+        &request,
+        signature,
+        async |address, message| {
+            assert!(
+                store::request_by_id(pool, &id).await.unwrap().is_some(),
+                "the row is stored before the message leaves"
+            );
+            if delivered {
+                relay.deposit(&requester.key, &address, &message)?;
+            }
+            problem.map_or(Ok(()), Err)
+        },
+    )
+    .await?;
+    Ok(id)
+}
+
+async fn sent_ids(pool: &SqlitePool) -> Vec<String> {
+    let rows = store::pending_requests(pool, RequestDirection::Sent, store::now())
+        .await
+        .unwrap();
+    rows.into_iter().map(|row| row.id).collect()
+}
+
+/// Sends a request from `requester` to `recipient` through `relay` under a known id.
 async fn request_by_relay(
     pool: &SqlitePool,
     relay: &Relay,
@@ -89,22 +144,27 @@ async fn request_by_relay(
     let signature = requester
         .key
         .sign(&request_signature_payload(&recipient.nonce(), id));
+    let text = card.text();
+    let trust = (TrustKind::UntilRevoked, TrustKind::NotAllowed);
+    let mut request = OutgoingRequest::prepare(pool, &card, &text, trust.0, trust.1, store::now())
+        .await
+        .unwrap();
+    request.id = id.to_string();
+    request.stored_before = false;
     mailbox::deliver_request(
+        pool,
         &requester.key,
-        &card,
         &mailbox_card(requester),
-        id,
+        &request,
         signature,
-        store::now(),
         async |address, message| relay.deposit(&requester.key, &address, &message),
     )
     .await
     .unwrap();
-    store_sent(pool, &card, id, store::now()).await;
 }
 
 async fn store_sent(pool: &SqlitePool, card: &SignedCard, id: &str, now: DateTime<Utc>) {
-    requests::store_sent_request(
+    requests::insert_sent_request(
         pool,
         card,
         &card.text(),
@@ -195,11 +255,11 @@ async fn answer(
     send_answers(
         pool,
         &person.key,
-        Some(&card),
+        Ok(&card),
         due,
         now,
         async |address, message| match problem {
-            Some(problem) => Err(RelayError::new(problem, "refused")),
+            Some(problem) => Err(failure(problem, false)),
             None => relay.deposit(&person.key, &address, &message),
         },
     )
@@ -400,26 +460,266 @@ async fn a_request_delivered_on_both_paths_is_one_request() {
 async fn a_relay_refusal_surfaces_instead_of_a_sent_request() {
     let (requester, recipient) = (Person::new("Requester"), Person::new("Recipient"));
     for (problem, code) in [
-        (RelayProblem::MailboxFull, "mailbox_full"),
-        (RelayProblem::Busy, "recipient_unreachable"),
-        (RelayProblem::Unreachable, "recipient_unreachable"),
-        (RelayProblem::Refused, "failed"),
+        (failure(RelayProblem::MailboxFull, true), "mailbox_full"),
+        (failure(RelayProblem::Busy, true), "recipient_unreachable"),
+        (
+            failure(RelayProblem::Unreachable, false),
+            "recipient_unreachable",
+        ),
+        (failure(RelayProblem::Failed, false), "failed"),
     ] {
-        let signature = requester
-            .key
-            .sign(&request_signature_payload(&recipient.nonce(), "one"));
-        let error = mailbox::deliver_request(
-            &requester.key,
-            &mailbox_card(&recipient),
-            &mailbox_card(&requester),
-            "one",
-            signature,
-            store::now(),
-            async |_, _| Err(RelayError::new(problem, "refused")),
+        let pool = migrated_memory_pool().await;
+        let relay = Relay::default();
+        let own_card = mailbox_card(&requester);
+        let sender = (&requester, &own_card);
+        let now = store::now();
+        let error =
+            send_by_mailbox(&pool, &relay, sender, &recipient, false, Some(problem), now).await;
+        assert_eq!(
+            serde_json::to_value(error.unwrap_err()).unwrap()["code"],
+            code
+        );
+        assert!(sent_ids(&pool).await.is_empty());
+
+        // A request an earlier attempt may have delivered outlives a later refusal.
+        let lost = failure(RelayProblem::Unreachable, true);
+        send_by_mailbox(&pool, &relay, sender, &recipient, true, Some(lost), now)
+            .await
+            .unwrap_err();
+        let kept = sent_ids(&pool).await;
+        assert_eq!(kept.len(), 1);
+        let full = failure(RelayProblem::MailboxFull, true);
+        send_by_mailbox(&pool, &relay, sender, &recipient, false, Some(full), now)
+            .await
+            .unwrap_err();
+        assert_eq!(sent_ids(&pool).await, kept);
+    }
+}
+
+#[tokio::test]
+async fn a_refusal_of_a_new_card_keeps_the_request_to_the_older_one() {
+    let pool = migrated_memory_pool().await;
+    let relay = Relay::default();
+    let (requester, recipient) = (Person::new("Requester"), Person::new("Recipient"));
+    let mut older = mailbox_card(&recipient).card;
+    older.display_name = "Earlier name".to_string();
+    let older = sign_card(&older, &recipient.key).unwrap();
+    let now = store::now();
+    store_sent(&pool, &older, "contact-older", now).await;
+
+    let own_card = mailbox_card(&requester);
+    let sender = (&requester, &own_card);
+    let full = failure(RelayProblem::MailboxFull, true);
+    send_by_mailbox(&pool, &relay, sender, &recipient, false, Some(full), now)
+        .await
+        .unwrap_err();
+    assert_eq!(sent_ids(&pool).await, vec!["contact-older".to_string()]);
+
+    let id = send_by_mailbox(&pool, &relay, sender, &recipient, true, None, now)
+        .await
+        .unwrap();
+    assert_eq!(
+        sent_ids(&pool).await,
+        vec![id],
+        "a delivered one replaces it"
+    );
+}
+
+#[tokio::test]
+async fn a_lost_reply_keeps_the_request_and_its_retry_is_the_same_one() {
+    let mut pair = Pair::new().await;
+    let own_card = mailbox_card(&pair.ada);
+    let now = store::now();
+    for problem in [RelayProblem::Unreachable, RelayProblem::Refused] {
+        send_by_mailbox(
+            &pair.ada_pool,
+            &pair.relay,
+            (&pair.ada, &own_card),
+            &pair.ben,
+            true,
+            Some(failure(problem, true)),
+            now,
         )
         .await
         .unwrap_err();
-        assert_eq!(serde_json::to_value(error).unwrap()["code"], code);
+    }
+    let sent = sent_ids(&pair.ada_pool).await;
+    assert_eq!(sent.len(), 1);
+    let id = send_by_mailbox(
+        &pair.ada_pool,
+        &pair.relay,
+        (&pair.ada, &own_card),
+        &pair.ben,
+        true,
+        None,
+        now + Duration::hours(1),
+    )
+    .await
+    .unwrap();
+    assert_eq!(sent, vec![id.clone()]);
+
+    for message in pair.relay.collect(&pair.ben, &mut pair.ben_inbox) {
+        receive_by_mailbox(&pair.ben_pool, &pair.ben, &message).await;
+    }
+    assert_eq!(peer_ids(&pair.ben_pool).await, vec![id.clone()]);
+    let row = received_row(&pair.ben_pool, &pair.ada, &id).await;
+    let asked = store::request_by_id(&pair.ada_pool, &id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        row.expires_at, asked.expires_at,
+        "both sides lapse together"
+    );
+    accept(&pair.ben_pool, &row).await;
+    assert_eq!(pair.reply().await, vec![MailboxResponseOutcome::Applied]);
+    assert_eq!(state_of(&pair.ada_pool, &id).await, "accepted");
+}
+
+#[tokio::test]
+async fn a_retry_carries_the_trust_chosen_last_once_it_may_have_arrived() {
+    let pool = migrated_memory_pool().await;
+    let relay = Relay::default();
+    let (requester, recipient) = (Person::new("Requester"), Person::new("Recipient"));
+    let card = mailbox_card(&recipient);
+    let text = card.text();
+    let now = store::now();
+    let id = "contact-one";
+    requests::insert_sent_request(
+        &pool,
+        &card,
+        &text,
+        id,
+        TrustKind::NotAllowed,
+        TrustKind::NotAllowed,
+        now,
+    )
+    .await
+    .unwrap();
+    let own_card = mailbox_card(&requester);
+    let sender = (&requester, &own_card);
+    for (problem, trust) in [
+        (failure(RelayProblem::Busy, true), "not_allowed"),
+        (failure(RelayProblem::Unreachable, true), "until_revoked"),
+    ] {
+        send_by_mailbox(&pool, &relay, sender, &recipient, false, Some(problem), now)
+            .await
+            .unwrap_err();
+        let row = store::request_by_id(&pool, id).await.unwrap().unwrap();
+        assert_eq!(row.invite_trust, trust);
+    }
+}
+
+#[tokio::test]
+async fn a_person_without_a_mailbox_sends_no_request_by_mailbox() {
+    let pool = migrated_memory_pool().await;
+    let relay = Relay::default();
+    let (requester, recipient) = (Person::new("Requester"), Person::new("Recipient"));
+    let own_card = requester.card();
+    let sender = (&requester, &own_card);
+    let error = send_by_mailbox(&pool, &relay, sender, &recipient, true, None, store::now())
+        .await
+        .unwrap_err();
+    assert_eq!(
+        serde_json::to_value(error).unwrap()["code"],
+        "own_mailbox_missing"
+    );
+    assert_eq!(relay.count(), 0);
+    assert!(sent_ids(&pool).await.is_empty());
+}
+
+#[tokio::test]
+async fn a_request_read_late_lapses_when_its_sender_stops_waiting() {
+    let pool = migrated_memory_pool().await;
+    let (recipient, requester) = (Person::new("Recipient"), Person::new("Requester"));
+    let sent = store::now();
+    let message = mailbox_request(&requester, &requester, &recipient.nonce(), "contact-one");
+    let polled = sent + Duration::days(requests::REQUEST_TTL_DAYS - 1);
+    mailbox::receive_mailbox_request(&pool, &recipient.identity, &message, polled)
+        .await
+        .unwrap();
+    let row = received_row(&pool, &requester, "contact-one").await;
+    let late = sent + Duration::days(requests::REQUEST_TTL_DAYS + 3);
+    let trust = TrustKind::NotAllowed;
+    requests::accept_request(&pool, &row.id, row.revision, trust, trust, late)
+        .await
+        .unwrap_err();
+    assert!(store::list_contacts(&pool).await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn an_answer_that_cannot_be_made_holds_no_other() {
+    let pool = migrated_memory_pool().await;
+    let relay = Relay::default();
+    let recipient = Person::new("Recipient");
+    let (welcome, unwelcome) = (Person::new("Welcome"), Person::new("Unwelcome"));
+    let card = mailbox_card(&welcome);
+    let row = admit_by_mailbox(&pool, &welcome, card, &recipient, "contact-one").await;
+    accept(&pool, &row).await;
+    let card = mailbox_card(&unwelcome);
+    let row = admit_by_mailbox(&pool, &unwelcome, card, &recipient, "contact-two").await;
+    decline(&pool, &row).await;
+
+    let now = store::now();
+    let due = due_answers(&pool, now).await.unwrap();
+    assert_eq!(due.len(), 2);
+    let unsigned = Err("the key is unavailable");
+    send_answers(
+        &pool,
+        &recipient.key,
+        unsigned,
+        due,
+        now,
+        async |address, message| relay.deposit(&recipient.key, &address, &message),
+    )
+    .await
+    .unwrap();
+    assert_eq!(relay.count(), 1, "the declined answer went out");
+    assert!(due_answers(&pool, now).await.unwrap().is_empty());
+
+    let later = now + Duration::minutes(1);
+    assert_eq!(answer(&pool, &relay, &recipient, later, None).await, 1);
+    assert_eq!(relay.count(), 2, "the acceptance follows");
+}
+
+#[tokio::test]
+async fn an_acceptance_is_not_sent_to_a_removed_contact() {
+    let mut pair = Pair::new().await;
+    let row = pair.request("contact-one").await;
+    accept(&pair.ben_pool, &row).await;
+    sqlx::query("DELETE FROM contacts")
+        .execute(&pair.ben_pool)
+        .await
+        .unwrap();
+
+    let sent = pair.relay.count();
+    assert!(pair.reply().await.is_empty());
+    assert_eq!(pair.relay.count(), sent);
+}
+
+#[tokio::test]
+async fn a_person_blocked_after_being_asked_is_not_added_by_their_answer() {
+    let recipient = Person::new("Recipient");
+    let key = recipient.key.public_key().to_text();
+    for closes_request in [true, false] {
+        let pool = migrated_memory_pool().await;
+        let now = store::now();
+        store_sent(&pool, &mailbox_card(&recipient), "contact-one", now).await;
+        requests::block_person(&pool, &key, now).await.unwrap();
+        if !closes_request {
+            // A linked device's request row can arrive after the block.
+            store_sent(&pool, &mailbox_card(&recipient), "contact-two", now).await;
+        }
+
+        for id in ["contact-one", "contact-two"] {
+            receive(&pool, &accepting(&recipient, &recipient, id), now).await;
+        }
+        let contact = store::contact_by_key(&pool, &key).await.unwrap().unwrap();
+        assert_eq!(contact.state, "blocked");
+        assert!(sent_ids(&pool).await.is_empty());
+        for row in store::list_contacts(&pool).await.unwrap() {
+            assert_eq!(row.state, "blocked");
+        }
     }
 }
 

@@ -41,6 +41,9 @@ pub enum ContactsError {
     /// The recipient's mailbox takes no more messages, or no more from this network, for now.
     #[cfg_attr(mobile, allow(dead_code))]
     MailboxFull(String),
+    /// Only a mailbox reaches the recipient, and this person has none for the answer.
+    #[cfg_attr(mobile, allow(dead_code))]
+    OwnMailboxMissing(String),
     /// The row changed since the frontend last read it.
     RevisionConflict(String),
     Failed(String),
@@ -63,6 +66,7 @@ impl ContactsError {
             | Self::CardRevoked(message)
             | Self::RecipientUnreachable(message)
             | Self::MailboxFull(message)
+            | Self::OwnMailboxMissing(message)
             | Self::RevisionConflict(message)
             | Self::Failed(message) => message,
         }

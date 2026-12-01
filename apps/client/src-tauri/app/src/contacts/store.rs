@@ -724,6 +724,7 @@ where
 }
 
 /// Removes pending rows in one direction from a person so a newer request can replace them.
+#[cfg(any(desktop, test))]
 pub(crate) async fn delete_pending<'e, E>(
     executor: E,
     direction: RequestDirection,
@@ -741,6 +742,69 @@ where
     .execute(executor)
     .await
     .map_err(|error| db_error("replace pending contact request", error))?;
+    Ok(())
+}
+
+/// Removes the pending requests sent to a person other than `kept`, which replaces them.
+pub(crate) async fn delete_other_pending_sent<'e, E>(
+    executor: E,
+    public_key: &str,
+    kept: &str,
+) -> Result<(), String>
+where
+    E: Executor<'e, Database = Sqlite>,
+{
+    sqlx::query(
+        "DELETE FROM contact_requests
+         WHERE direction = 'sent' AND public_key = ? AND state = 'pending' AND id <> ?",
+    )
+    .bind(public_key)
+    .bind(kept)
+    .execute(executor)
+    .await
+    .map_err(|error| db_error("replace pending contact requests", error))?;
+    Ok(())
+}
+
+/// Removes the pending sent request `id`, which never reached its recipient.
+#[cfg(any(desktop, test))]
+pub(crate) async fn delete_pending_sent<'e, E>(executor: E, id: &str) -> Result<(), String>
+where
+    E: Executor<'e, Database = Sqlite>,
+{
+    sqlx::query(
+        "DELETE FROM contact_requests
+         WHERE id = ? AND direction = 'sent' AND state = 'pending'",
+    )
+    .bind(id)
+    .execute(executor)
+    .await
+    .map_err(|error| db_error("remove an undelivered contact request", error))?;
+    Ok(())
+}
+
+/// Replaces the trust the pending sent request `id` grants once accepted.
+pub(crate) async fn set_sent_trust<'e, E>(
+    executor: E,
+    id: &str,
+    invite_trust: TrustKind,
+    message_trust: TrustKind,
+    now: DateTime<Utc>,
+) -> Result<(), String>
+where
+    E: Executor<'e, Database = Sqlite>,
+{
+    sqlx::query(
+        "UPDATE contact_requests SET invite_trust = ?, message_trust = ?, updated_at = ?
+         WHERE id = ? AND direction = 'sent' AND state = 'pending'",
+    )
+    .bind(invite_trust.as_str())
+    .bind(message_trust.as_str())
+    .bind(format_time(now))
+    .bind(id)
+    .execute(executor)
+    .await
+    .map_err(|error| db_error("update contact request trust", error))?;
     Ok(())
 }
 

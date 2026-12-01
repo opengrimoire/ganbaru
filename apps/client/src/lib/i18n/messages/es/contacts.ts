@@ -113,6 +113,7 @@ export const contacts = {
     revoked: "Este código fue regenerado. Pide el actual",
     unreachable: "No se puede contactar a esta persona ahora mismo, inténtalo más tarde",
     mailboxFull: "El buzón de esta persona no puede recibir más solicitudes ahora mismo, inténtalo más tarde",
+    ownMailboxMissing: "Solo se puede contactar a esta persona por buzón, así que crea primero el tuyo para recibir la respuesta",
     identityPending: "Las solicitudes necesitan tu identidad de contacto, que crea la computadora coordinadora. Abre Contactos allí e inténtalo de nuevo",
     failed: "No se pudo enviar la solicitud",
     sent: "Solicitud enviada. Queda pendiente hasta que la otra persona acepte",

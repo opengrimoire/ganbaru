@@ -7,7 +7,8 @@
 use super::ContactsError;
 use super::identity::LocalIdentity;
 use super::requests::{
-    admit_received_request, apply_status_response, pinned_card, verified_request_card,
+    OutgoingRequest, admit_received_request, apply_status_response, expires_at, pinned_card,
+    verified_request_card,
 };
 use super::store::{self, ContactState, RequestDirection, RequestRow, RequestState};
 use crate::vault::handoff::protocol::{ContactRequestOutcome, ControlMessage};
@@ -59,7 +60,11 @@ pub(crate) async fn receive_mailbox_request(
         Ok(request) => request,
         Err(error) => return Ok(MailboxRequestOutcome::Refused(error)),
     };
-    admit_received_request(pool, &request.requester, &request.request_id, now).await?;
+    // The requester counts the deadline from sending, so a request read late must not outlive
+    // it: an answer given after it would be refused there.
+    let deadline = DateTime::from_timestamp_millis(message.expires_at_ms)
+        .map_or(expires_at(now), |lapses| lapses.min(expires_at(now)));
+    admit_received_request(pool, &request.requester, &request.request_id, deadline, now).await?;
     // A crash before this line loses nothing: the entry is acknowledged after it, so the relay
     // serves it again and the repeated delivery records the debt.
     store::owe_mailbox_answer(
@@ -80,9 +85,10 @@ pub(crate) enum MailboxResponseOutcome {
     Refused(String),
 }
 
-/// Applies the contact response an opened mailbox `message` carries, checked at `now`. It counts only for a request this person sent to the message's sender that is still
-/// pending and within its deadline, so it is accepted once, and the trust it grants is what this
-/// person chose when sending the request.
+/// Applies the contact response an opened mailbox `message` carries, checked at `now`. It counts
+/// only for a request this person sent to the message's sender that is still pending and within
+/// its deadline, so it is accepted once, and the trust it grants is what this person chose when
+/// sending the request.
 pub(crate) async fn receive_mailbox_response(
     pool: &SqlitePool,
     message: &MailboxMessage,
@@ -126,30 +132,77 @@ pub(crate) async fn receive_mailbox_response(
 /// request carries, under the same id and signature: a copy that arrives over both paths is one
 /// request, and the signature already names this recipient's card, so neither path gains
 /// anything from the other's bytes.
+///
+/// The answer comes back through the mailbox `own_card` names, so a card without one sends
+/// nothing. The pending row is stored before the deposit and removed only when the request
+/// definitely did not arrive: a crash or a lost reply leaves a row the answer still finds.
 pub(super) async fn deliver_request<F, Fut>(
+    pool: &SqlitePool,
     key: &PersonKeyPair,
-    recipient: &SignedCard,
     own_card: &SignedCard,
-    request_id: &str,
+    request: &OutgoingRequest<'_>,
     signature: [u8; SIGNATURE_BYTES],
-    now: DateTime<Utc>,
     deposit: F,
 ) -> Result<(), ContactsError>
 where
     F: FnOnce(ContactAddress, MailboxMessage) -> Fut,
-    Fut: Future<Output = Result<(), RelayError>>,
+    Fut: Future<Output = Result<(), DepositError>>,
 {
+    if own_card.card.mailbox.is_none() {
+        return Err(ContactsError::OwnMailboxMissing(
+            "this person has no mailbox the answer could return to".to_string(),
+        ));
+    }
+    let recipient = request.recipient;
     let address = ContactAddress::from_card(recipient, &recipient.card.public_key, None)
         .map_err(|error| ContactsError::RecipientUnreachable(error.to_string()))?;
     let message = MailboxContent::ContactRequest(ContactRequestBody {
         recipient_card_nonce: recipient.card.nonce,
-        request_id: request_id.to_string(),
+        request_id: request.id.clone(),
         requester_card: own_card.bytes.clone(),
         signature,
     })
-    .message(key, now.timestamp_millis())
+    .message(key, request.created_at.timestamp_millis())
     .map_err(|error| ContactsError::Failed(format!("build the contact request: {error}")))?;
-    deposit(address, message).await.map_err(request_error)
+    request.store(pool).await?;
+    match deposit(address, message).await {
+        Ok(()) => {
+            request.keep(pool, store::now()).await?;
+            Ok(())
+        }
+        Err(failure) => {
+            if failure.is_definite() {
+                request.discard(pool).await?;
+            } else {
+                request.update_trust(pool, store::now()).await?;
+            }
+            Err(request_error(failure.error))
+        }
+    }
+}
+
+/// Why a deposit failed, and how far it got.
+#[derive(Debug)]
+pub(crate) struct DepositError {
+    pub(crate) error: RelayError,
+    /// Whether the message may have left this device.
+    pub(crate) sent: bool,
+}
+
+impl DepositError {
+    /// Whether the relay certainly does not hold the message: it never left this device, or the
+    /// relay answered that it took nothing. [`RelayProblem::Refused`] is not definite, because it
+    /// also covers an answer this device does not understand.
+    fn is_definite(&self) -> bool {
+        !self.sent
+            || matches!(
+                self.error.problem,
+                RelayProblem::MailboxFull
+                    | RelayProblem::NotClaimed
+                    | RelayProblem::Busy
+                    | RelayProblem::Incompatible
+            )
+    }
 }
 
 fn request_error(error: RelayError) -> ContactsError {
@@ -202,62 +255,89 @@ pub(crate) async fn due_answers(
     Ok(due)
 }
 
-/// Sends `due` answers through `deposit`, accepted ones with `own_card`. A failed one is tried
-/// again after a growing delay until its request's deadline, and one whose requester has no
-/// mailbox is forgotten, because only a LAN poll can fetch it.
+/// Sends `due` answers through `deposit`, accepted ones with `own_card`. One that fails or cannot
+/// be made yet is tried again after a growing delay until its request's deadline, without holding
+/// the others, and one whose requester has no mailbox is forgotten, because only a LAN poll can
+/// fetch it.
 pub(crate) async fn send_answers<F, Fut>(
     pool: &SqlitePool,
     key: &PersonKeyPair,
-    own_card: Option<&SignedCard>,
+    own_card: Result<&SignedCard, &str>,
     due: Vec<OwedAnswer>,
     now: DateTime<Utc>,
     deposit: F,
 ) -> Result<(), String>
 where
     F: Fn(ContactAddress, MailboxMessage) -> Fut,
-    Fut: Future<Output = Result<(), RelayError>>,
+    Fut: Future<Output = Result<(), DepositError>>,
 {
     for answer in due {
-        let Some((address, message)) = answer_message(pool, key, own_card, &answer, now).await?
-        else {
-            store::forget_mailbox_answer(pool, &answer.row.id).await?;
-            continue;
+        let waits = match answer_message(pool, key, own_card, &answer, now).await? {
+            AnswerStep::Send(address, message) => deposit(*address, *message)
+                .await
+                .err()
+                .map(|failure| failure.error.to_string()),
+            AnswerStep::Wait(reason) => Some(reason),
+            AnswerStep::Drop => None,
         };
-        match deposit(address, message).await {
-            Ok(()) => store::forget_mailbox_answer(pool, &answer.row.id).await?,
-            Err(error) => {
-                eprintln!("collaboration: contact answer waits: {error}");
-                let doublings = answer.attempts.clamp(0, ANSWER_RETRY_DOUBLINGS);
-                let delay = Duration::minutes(ANSWER_RETRY_MINUTES << doublings);
-                let next = (now + delay).timestamp_millis();
-                store::retry_mailbox_answer(pool, &answer.row.id, next).await?;
-            }
+        if let Some(reason) = waits {
+            eprintln!("collaboration: contact answer waits: {reason}");
+            let doublings = answer.attempts.clamp(0, ANSWER_RETRY_DOUBLINGS);
+            let delay = Duration::minutes(ANSWER_RETRY_MINUTES << doublings);
+            let next = (now + delay).timestamp_millis();
+            store::retry_mailbox_answer(pool, &answer.row.id, next).await?;
+        } else {
+            store::forget_mailbox_answer(pool, &answer.row.id).await?;
         }
     }
     Ok(())
 }
 
-/// The sealed-to address and content of an owed answer, or `None` when it cannot be sent by
-/// mailbox.
+/// What to do with an owed answer.
+enum AnswerStep {
+    /// Leave this message at this address.
+    Send(Box<ContactAddress>, Box<MailboxMessage>),
+    /// Try again later, for this reason.
+    Wait(String),
+    /// The requester has no mailbox to send it to.
+    Drop,
+}
+
+/// The next step of an owed answer. An acceptance carries this person's card, so it needs the
+/// requester to be an active contact still. It waits otherwise, because a linked device may have
+/// accepted and its contact row may arrive after the request row.
 async fn answer_message(
     pool: &SqlitePool,
     key: &PersonKeyPair,
-    own_card: Option<&SignedCard>,
+    own_card: Result<&SignedCard, &str>,
     answer: &OwedAnswer,
     now: DateTime<Utc>,
-) -> Result<Option<(ContactAddress, MailboxMessage)>, String> {
+) -> Result<AnswerStep, String> {
     let card = match verified_request_card(pool, &answer.row).await {
         Ok(card) => card,
         Err(error) => {
             eprintln!("collaboration: contact answer dropped: {error}");
-            return Ok(None);
+            return Ok(AnswerStep::Drop);
         }
     };
     let Ok(address) = ContactAddress::from_card(&card, &card.card.public_key, None) else {
-        return Ok(None);
+        return Ok(AnswerStep::Drop);
     };
     let outcome = if answer.accepts() {
-        let own_card = own_card.ok_or("an accepting answer needs this person's card")?;
+        let active = store::contact_by_key(pool, &answer.row.public_key)
+            .await?
+            .is_some_and(|contact| {
+                ContactState::parse(&contact.state) == Some(ContactState::Active)
+            });
+        if !active {
+            return Ok(AnswerStep::Wait(
+                "the requester is not an active contact".to_string(),
+            ));
+        }
+        let own_card = match own_card {
+            Ok(card) => card,
+            Err(reason) => return Ok(AnswerStep::Wait(reason.to_string())),
+        };
         ContactResponseOutcome::Accepted {
             recipient_card: own_card.bytes.clone(),
         }
@@ -268,9 +348,11 @@ async fn answer_message(
         request_id: answer.peer_request_id.clone(),
         outcome,
     })
-    .message(key, now.timestamp_millis())
-    .map_err(|error| format!("build the contact answer: {error}"))?;
-    Ok(Some((address, message)))
+    .message(key, now.timestamp_millis());
+    Ok(match message {
+        Ok(message) => AnswerStep::Send(Box::new(address), Box::new(message)),
+        Err(error) => AnswerStep::Wait(format!("build the contact answer: {error}")),
+    })
 }
 
 /// The relay mailbox and encryption key of an active contact, read from the verified card

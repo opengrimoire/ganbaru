@@ -101,7 +101,7 @@ impl PeerReply {
     }
 }
 
-fn expires_at(now: DateTime<Utc>) -> DateTime<Utc> {
+pub(super) fn expires_at(now: DateTime<Utc>) -> DateTime<Utc> {
     now + Duration::days(REQUEST_TTL_DAYS)
 }
 
@@ -162,7 +162,7 @@ pub(crate) async fn receive_request(
     if signed.card.public_key == identity.public_key {
         return Ok(PeerReply::invalid());
     }
-    admit_received_request(pool, &signed, request_id, now).await?;
+    admit_received_request(pool, &signed, request_id, expires_at(now), now).await?;
     Ok(PeerReply::Received {
         request_id: request_id.to_string(),
     })
@@ -174,12 +174,13 @@ pub(crate) async fn receive_request(
 /// trust. Past [`MAX_PENDING_RECEIVED`] the oldest pending requests of strangers give way first,
 /// and a stranger's request never displaces one from a contact or from someone this person sent
 /// a request: it is dropped instead. The caller acknowledges every outcome alike, so a requester
-/// cannot learn that it was blocked.
+/// cannot learn that it was blocked. The row lapses at `deadline`.
 #[cfg(any(desktop, test))]
 pub(crate) async fn admit_received_request(
     pool: &SqlitePool,
     signed: &SignedCard,
     request_id: &str,
+    deadline: DateTime<Utc>,
     now: DateTime<Utc>,
 ) -> Result<bool, String> {
     let public_key = signed.card.public_key.to_text();
@@ -231,7 +232,7 @@ pub(crate) async fn admit_received_request(
             coordinator_fingerprint: &fingerprint,
             invite_trust: TrustKind::NotAllowed,
             message_trust: TrustKind::NotAllowed,
-            expires_at: expires_at(now),
+            expires_at: deadline,
         },
         now,
     )
@@ -396,19 +397,27 @@ pub(crate) async fn send_request<R: Runtime>(
     }
     let key = identity.signing_key()?;
     let own_card = sign_local_card(app, identity).await?;
-    let request_id = random_token("contact")?;
+    let request = OutgoingRequest::prepare(
+        pool,
+        &recipient,
+        card_text,
+        invite_trust,
+        message_trust,
+        store::now(),
+    )
+    .await?;
     let signature = key.sign(&request_signature_payload(
         &recipient.card.nonce,
-        &request_id,
+        &request.id,
     ));
     let message = ControlMessage::ContactRequest {
         protocol_version: PROTOCOL_VERSION,
         recipient_card_nonce: encode_nonce(&recipient.card.nonce),
         requester_card: own_card.text(),
-        request_id: request_id.clone(),
+        request_id: request.id.clone(),
         signature: URL_SAFE_NO_PAD.encode(signature),
     };
-    if let Err(unreachable) = deliver_by_lan(&recipient, &request_id, message).await? {
+    if let Err(unreachable) = deliver_by_lan(&recipient, &request.id, message).await? {
         #[cfg(mobile)]
         return Err(ContactsError::RecipientUnreachable(unreachable));
         #[cfg(desktop)]
@@ -416,30 +425,123 @@ pub(crate) async fn send_request<R: Runtime>(
             if recipient.card.mailbox.is_none() {
                 return Err(ContactsError::RecipientUnreachable(unreachable));
             }
-            super::mailbox::deliver_request(
+            return super::mailbox::deliver_request(
+                pool,
                 key,
-                &recipient,
                 &own_card,
-                &request_id,
+                &request,
                 signature,
-                store::now(),
                 async |address, message| {
                     crate::collaboration::deposit(key, &address, &message).await
                 },
             )
-            .await?;
+            .await;
         }
     }
-    store_sent_request(
-        pool,
-        &recipient,
-        card_text,
-        &request_id,
-        invite_trust,
-        message_trust,
-        store::now(),
-    )
-    .await
+    request.store(pool).await?;
+    request.keep(pool, store::now()).await?;
+    Ok(())
+}
+
+/// A request to the person whose card was pasted or scanned, from its preparation until its
+/// delivery is settled.
+pub(super) struct OutgoingRequest<'a> {
+    pub(super) id: String,
+    /// When the request was made, which its deadline on both sides counts from.
+    pub(super) created_at: DateTime<Utc>,
+    pub(super) recipient: &'a SignedCard,
+    /// Whether an earlier attempt, whose delivery was not refused, stored the row.
+    pub(super) stored_before: bool,
+    card_text: &'a str,
+    invite_trust: TrustKind,
+    message_trust: TrustKind,
+}
+
+impl<'a> OutgoingRequest<'a> {
+    /// A request to `recipient`. While one to the same card is pending, its id and time are used
+    /// again: the recipient may hold it already, and knows a repeated id as the same request.
+    pub(super) async fn prepare(
+        pool: &SqlitePool,
+        recipient: &'a SignedCard,
+        card_text: &'a str,
+        invite_trust: TrustKind,
+        message_trust: TrustKind,
+        now: DateTime<Utc>,
+    ) -> Result<Self, String> {
+        let public_key = recipient.card.public_key.to_text();
+        let digest = store::encode_hex(&recipient.digest);
+        let mut request = Self {
+            id: random_token("contact")?,
+            created_at: now,
+            recipient,
+            stored_before: false,
+            card_text,
+            invite_trust,
+            message_trust,
+        };
+        for row in store::pending_requests(pool, RequestDirection::Sent, now).await? {
+            if row.public_key != public_key {
+                continue;
+            }
+            let same_card = store::request_card(pool, &row.id)
+                .await?
+                .is_some_and(|(_, stored)| stored == digest);
+            if let (true, Ok(deadline)) = (same_card, DateTime::parse_from_rfc3339(&row.expires_at))
+            {
+                request.id = row.id;
+                request.created_at =
+                    deadline.with_timezone(&Utc) - Duration::days(REQUEST_TTL_DAYS);
+                request.stored_before = true;
+            }
+        }
+        Ok(request)
+    }
+
+    /// Stores the pending row, unless an earlier attempt did.
+    pub(super) async fn store(&self, pool: &SqlitePool) -> Result<(), String> {
+        if self.stored_before {
+            return Ok(());
+        }
+        insert_sent_request(
+            pool,
+            self.recipient,
+            self.card_text,
+            &self.id,
+            self.invite_trust,
+            self.message_trust,
+            self.created_at,
+        )
+        .await
+    }
+
+    /// Settles a delivered request: it carries the trust chosen now and replaces the older
+    /// pending ones to the same person.
+    pub(super) async fn keep(&self, pool: &SqlitePool, now: DateTime<Utc>) -> Result<(), String> {
+        self.update_trust(pool, now).await?;
+        let public_key = self.recipient.card.public_key.to_text();
+        store::delete_other_pending_sent(pool, &public_key, &self.id).await
+    }
+
+    /// Gives a row an earlier attempt stored the trust chosen now.
+    pub(super) async fn update_trust(
+        &self,
+        pool: &SqlitePool,
+        now: DateTime<Utc>,
+    ) -> Result<(), String> {
+        if !self.stored_before {
+            return Ok(());
+        }
+        store::set_sent_trust(pool, &self.id, self.invite_trust, self.message_trust, now).await
+    }
+
+    /// Removes the row after a definite refusal, unless an earlier attempt may have delivered it.
+    #[cfg(any(desktop, test))]
+    pub(super) async fn discard(&self, pool: &SqlitePool) -> Result<(), String> {
+        if self.stored_before {
+            return Ok(());
+        }
+        store::delete_pending_sent(pool, &self.id).await
+    }
 }
 
 /// Delivers a request over the LAN. The inner error says why no local path answered, so another
@@ -471,8 +573,8 @@ async fn deliver_by_lan(
     }
 }
 
-/// Records a delivered request, replacing an older pending one to the same person.
-pub(super) async fn store_sent_request(
+/// Records a pending sent request made at `now`.
+pub(super) async fn insert_sent_request(
     pool: &SqlitePool,
     recipient: &SignedCard,
     card_text: &str,
@@ -480,7 +582,7 @@ pub(super) async fn store_sent_request(
     invite_trust: TrustKind,
     message_trust: TrustKind,
     now: DateTime<Utc>,
-) -> Result<(), ContactsError> {
+) -> Result<(), String> {
     let public_key = recipient.card.public_key.to_text();
     let fingerprint_hex = recipient
         .card
@@ -488,13 +590,8 @@ pub(super) async fn store_sent_request(
         .map(|fingerprint| store::encode_hex(&fingerprint))
         .unwrap_or_default();
     let digest = store::encode_hex(&recipient.digest);
-    let mut tx = pool
-        .begin()
-        .await
-        .map_err(|error| format!("begin contact request transaction: {error}"))?;
-    store::delete_pending(&mut *tx, RequestDirection::Sent, &public_key).await?;
     store::insert_request(
-        &mut *tx,
+        pool,
         NewRequest {
             id: request_id,
             direction: RequestDirection::Sent,
@@ -512,11 +609,7 @@ pub(super) async fn store_sent_request(
         },
         now,
     )
-    .await?;
-    tx.commit()
-        .await
-        .map_err(|error| format!("commit contact request: {error}"))?;
-    Ok(())
+    .await
 }
 
 fn peer_error(code: &str, message: String) -> ContactsError {

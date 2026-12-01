@@ -16,8 +16,8 @@ use super::mailbox::{self as mailbox_store, PersonMailbox};
 use crate::contacts::collaboration as records_store;
 use crate::contacts::identity::LocalIdentity;
 use crate::contacts::mailbox::{
-    MailboxRequestOutcome, MailboxResponseOutcome, contact_address, receive_mailbox_request,
-    receive_mailbox_response,
+    DepositError, MailboxRequestOutcome, MailboxResponseOutcome, contact_address,
+    receive_mailbox_request, receive_mailbox_response,
 };
 use crate::contacts::store::{self, ContactState, RequestDirection, TrustGrant};
 use chrono::{DateTime, Utc};
@@ -32,8 +32,8 @@ use ganbaru_contacts::{PersonKeyPair, PersonPublicKey, TrustKind};
 use ganbaru_sync_contracts::DeviceCertificate;
 use ganbaru_sync_contracts::mailbox::{MailboxId, MailboxMessage, MailboxMessageKind};
 use ganbaru_sync_replica::relay::mailbox::{
-    InboxRefusal, MailboxConnection, MailboxInbox, deposit_message, person_inbox_key,
-    person_owner_key, seal_for_contact,
+    InboxRefusal, MailboxConnection, MailboxInbox, person_inbox_key, person_owner_key,
+    seal_for_contact,
 };
 use ganbaru_sync_replica::relay::{RelayError, RelayProblem, RelayTarget};
 #[cfg(desktop)]
@@ -644,21 +644,32 @@ pub(super) async fn deposit_to_address(
 ) -> Result<(), String> {
     deposit(key, address, message)
         .await
-        .map_err(|error| format!("deposit the message: {error}"))
+        .map_err(|failure| format!("deposit the message: {}", failure.error))
 }
 
-/// Like [`deposit_to_address`], keeping what the relay answered for callers that report it.
+/// Like [`deposit_to_address`], keeping what the relay answered, and whether the message was
+/// sent, for callers that act on it.
 pub(crate) async fn deposit(
     key: &PersonKeyPair,
     address: &ContactAddress,
     message: &MailboxMessage,
-) -> Result<(), RelayError> {
+) -> Result<(), DepositError> {
+    let unsent = |error| DepositError { error, sent: false };
     let mailbox = MailboxId::from_bytes(address.mailbox.mailbox_id);
     let sealed =
         seal_for_contact(message, key, &mailbox, &address.encryption_key).map_err(|error| {
-            RelayError::new(RelayProblem::Failed, format!("seal the message: {error}"))
+            unsent(RelayError::new(
+                RelayProblem::Failed,
+                format!("seal the message: {error}"),
+            ))
         })?;
     let target = relay_target(&address.mailbox.relay_address, address.mailbox.relay_pin);
-    deposit_message(&target, mailbox, RELAY_LOOPBACK, &sealed).await?;
+    let mut connection = MailboxConnection::open(&target, mailbox, RELAY_LOOPBACK)
+        .await
+        .map_err(unsent)?;
+    connection
+        .deposit(&sealed)
+        .await
+        .map_err(|error| DepositError { error, sent: true })?;
     Ok(())
 }

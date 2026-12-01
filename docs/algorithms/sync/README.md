@@ -137,7 +137,7 @@ The authorization log's format, roles, and bounds are owned by [Device linking a
 
 ## Merge bases
 
-**Status: Planned.** Retained bases, their frontier and floor, base derivation, and the base in the settle input exist in the engine, but no shipped manifest names a group that keeps bases, so concurrent saved texts of one block stay a conflict. Merging stays off because the [text simulation](../../testing/README.md#focused-sync-behavior) reaches schedules where a fork exclusion leaves two devices with the same operations and different texts, a fault that needs no merge and that no sound fix closes within the current design.
+**Status: Planned.** Retained bases, their frontier and floor, base derivation, and the base in the settle input exist in the engine, but no shipped manifest names a group that keeps bases, so concurrent saved texts of one block stay a conflict. Merging stays off because the [text simulation](../../testing/README.md#focused-sync-behavior) reaches schedules where a fork exclusion leaves two devices with the same operations and different texts, until the anchor publishes or the text is edited. That window is the one [fork exclusion](../../data/sync.md) has without merging, and no small sound fix for it was found.
 
 A group whose concurrent versions are merged as text needs the version they started from. The manifest names such groups, which are surfaced `Register` groups. When apply drops a version of such a group because a later one covers it, each device keeps it with its value, including a version applied again after a newer one that saw it. A version by a writer outside the space is never kept, so the history a row had before a bind is no one's merge base in the bound space.
 

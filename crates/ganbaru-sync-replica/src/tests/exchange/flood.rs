@@ -47,19 +47,19 @@ const MAX_SESSIONS: usize = 256;
 
 /// A clock the admission windows read, moved by hand.
 #[derive(Clone)]
-struct ManualClock(Arc<Mutex<Instant>>);
+pub(super) struct ManualClock(Arc<Mutex<Instant>>);
 
 impl ManualClock {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         Self(Arc::new(Mutex::new(Instant::now())))
     }
 
-    fn clock(&self) -> RecordClock {
+    pub(super) fn clock(&self) -> RecordClock {
         let now = Arc::clone(&self.0);
         Arc::new(move || *now.lock().unwrap_or_else(PoisonError::into_inner))
     }
 
-    fn advance(&self, by: Duration) {
+    pub(super) fn advance(&self, by: Duration) {
         *self.0.lock().unwrap_or_else(PoisonError::into_inner) += by;
     }
 }
@@ -515,7 +515,7 @@ impl Replica {
     }
 
     /// Whether the record store holds a verified envelope with `hash`.
-    async fn holds_verified(&self, hash: &[u8]) -> bool {
+    pub(super) async fn holds_verified(&self, hash: &[u8]) -> bool {
         let verified: Option<i64> = sqlx::query_scalar(
             "SELECT verified FROM sync_auth_envelopes WHERE envelope_hash = ? LIMIT 1",
         )
@@ -538,7 +538,7 @@ impl Replica {
     }
 
     /// The envelope hashes held for refetch.
-    async fn refetching(&self) -> Vec<Vec<u8>> {
+    pub(super) async fn refetching(&self) -> Vec<Vec<u8>> {
         sqlx::query_scalar("SELECT envelope_hash FROM sync_auth_refetch ORDER BY envelope_hash")
             .fetch_all(&self.pool)
             .await

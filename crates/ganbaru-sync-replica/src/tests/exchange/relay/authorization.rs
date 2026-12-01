@@ -5,13 +5,18 @@
 //! its records is filled again.
 
 use super::*;
-use crate::records::RelayLane;
-use crate::relay::authorization::lane_key;
-use crate::tests::exchange::flood::large_changes;
+use crate::records::{
+    LaneFrame, MAX_REREAD_WAIT, MIN_REREAD_WAIT, RecordLimits, RelayLane, RereadGate,
+};
+use crate::relay::authorization::{LaneUse, lane_key};
+use crate::tests::exchange::flood::{ManualClock, large_changes};
 use crate::tests::exchange::handover::enroll_mobile;
 use crate::tests::exchange::seeded_device;
-use ganbaru_sync::RecordCursor;
-use ganbaru_sync_contracts::{Envelope, RelayAuthorizationRecord, Remove, SpaceId, Yield};
+use ganbaru_sync::{LaneBounds, LaneTier, RecordCursor};
+use ganbaru_sync_contracts::{
+    Envelope, RelayAuthorizationId, RelayAuthorizationRecord, Remove, SpaceId, Yield,
+};
+use std::time::Instant;
 
 /// Seed of the device that joins after the relay is claimed.
 const INVITEE_SEED: u8 = 64;
@@ -442,7 +447,9 @@ fn a_lane_key_needs_the_anchor_an_open_log_and_the_logs_own_epoch() {
         frozen.frozen_at = Some(1);
         let mut rotated = view.clone();
         rotated.key_epoch = 2;
-        for stopped in [closed, frozen, rotated] {
+        let mut removing = view.clone();
+        removing.pending_removal = Some(PHONE_DEVICE.to_string());
+        for stopped in [closed, frozen, rotated, removing] {
             assert!(!allowed(&stopped, 1));
         }
         hub_device.close().await;
@@ -571,14 +578,437 @@ fn a_lane_that_lost_its_records_is_filled_again() {
 fn a_changed_vault_forgets_what_it_read_of_a_lane() {
     let exchange = RecordExchange::default();
     let peer = crate::records::peer_key(SpaceId::from_bytes([1; 16]), "relay:00");
-    exchange.keep_lane(
-        &peer,
-        RelayLane {
-            cursor: 7,
-            ..RelayLane::default()
-        },
+    let forgets: [fn(&RecordExchange); 2] = [RecordExchange::resume, RecordExchange::reset_vault];
+    for forget in forgets {
+        let mut lane = exchange.take_lane(&peer);
+        lane.cursor = 7;
+        exchange.keep_lane(&peer, lane);
+        assert_eq!(exchange.lane_cursor(&peer), 7);
+        forget(&exchange);
+        assert_eq!(exchange.lane_cursor(&peer), 0);
+
+        // A pass that took the lane before does not put it back.
+        let mut lane = exchange.take_lane(&peer);
+        lane.cursor = 7;
+        forget(&exchange);
+        exchange.keep_lane(&peer, lane);
+        assert_eq!(exchange.lane_cursor(&peer), 0);
+    }
+}
+
+#[test]
+fn rereads_wait_longer_each_time_and_start_over_after_a_quiet_time() {
+    let mut now = Instant::now();
+    let mut gate = RereadGate::default();
+    let mut wait = MIN_REREAD_WAIT;
+    assert!(gate.enter(now));
+    while wait < MAX_REREAD_WAIT {
+        assert!(!gate.enter(now + wait - Duration::from_secs(1)));
+        now += wait;
+        assert!(gate.enter(now));
+        wait = (wait * 2).min(MAX_REREAD_WAIT);
+    }
+    now += MAX_REREAD_WAIT * 2;
+    assert!(gate.enter(now));
+    assert!(gate.open(now + MIN_REREAD_WAIT));
+}
+
+/// The lane as the record exchange of `keyed` knows it.
+fn known_lane<T>(keyed: &Keyed, relay: &TestRelay, read: impl FnOnce(&RelayLane) -> T) -> T {
+    let name = format!(
+        "relay:{}",
+        encode_relay_bytes(&relay.target.certificate_fingerprint)
     );
-    assert_eq!(exchange.lane_cursor(&peer), 7);
-    exchange.resume();
-    assert_eq!(exchange.lane_cursor(&peer), 0);
+    let peer = crate::records::peer_key(keyed.replica.ctx.space, &name);
+    let lane = keyed.records.take_lane(&peer);
+    let value = read(&lane);
+    keyed.records.keep_lane(&peer, lane);
+    value
+}
+
+/// Every envelope the lane holds, opened with the keys of `keyed`.
+async fn lane_envelopes(relay: &TestRelay, keyed: &Keyed) -> Vec<Vec<u8>> {
+    let keys = keyed.relay_keys().await;
+    let first = keys.key(1).expect("epoch 1 key");
+    let pool = relay_database(relay).await;
+    let frames: Vec<Vec<u8>> = sqlx::query_scalar("SELECT record FROM relay_authorization")
+        .fetch_all(&pool)
+        .await
+        .expect("read the lane");
+    pool.close().await;
+    frames
+        .iter()
+        .map(|frame| {
+            let record = RelayAuthorizationRecord::decode(frame).expect("decode");
+            let key = keys.key(record.header().epoch).expect("an epoch key");
+            record.open(key, first).expect("open")
+        })
+        .collect()
+}
+
+/// The stored record of `keyed` whose proposed entry `is` names.
+async fn entry_envelope(keyed: &Keyed, is: impl Fn(&Entry) -> bool) -> Vec<u8> {
+    stored_records(keyed)
+        .await
+        .into_iter()
+        .find(|bytes| match operation_of(bytes).content {
+            Content::Authorization(record) => is(&record.proposal.proposal.entry),
+            _ => false,
+        })
+        .expect("a stored record of the entry")
+}
+
+/// Bytes of the frames the lane holds.
+async fn lane_bytes(relay: &TestRelay) -> u64 {
+    let pool = relay_database(relay).await;
+    let bytes: i64 =
+        sqlx::query_scalar("SELECT COALESCE(SUM(length(record)), 0) FROM relay_authorization")
+            .fetch_one(&pool)
+            .await
+            .expect("measure the lane");
+    pool.close().await;
+    u64::try_from(bytes).expect("a size")
+}
+
+/// `count` records that continue no entry, carried by a writer of `seed` that the tablet
+/// certifies, after the certificate. `fill` tells one set of records from another.
+async fn flood(hub: &Keyed, seed: u8, fill: u8, count: usize) -> Vec<Vec<u8>> {
+    let (genesis, own) = hub.replica.own_records(hub.replica.writer.id()).await;
+    let template = operation_of(own.last().expect("a hub record"));
+    let head = enrollment_record(hub, &hub_keys().admin).await;
+    let (key, genesis) =
+        throwaway_writer(&genesis, seed, TABLET_DEVICE, &device_key(TABLET_DEVICE));
+    let mut sealed = vec![genesis];
+    for index in 0..count {
+        let mut record = head.clone();
+        record.previous_entry_hash = [fill; 32];
+        record.previous_entry_hash[..8].copy_from_slice(&index.to_be_bytes());
+        let mut operation = template.clone();
+        operation.content = Content::Authorization(Box::new(record));
+        sealed.push(seal_next(
+            sealed.last().expect("a genesis"),
+            &key,
+            operation,
+        ));
+    }
+    sealed
+}
+
+/// Lane bounds small enough for a test to flood.
+const SMALL_LANE: u64 = 64 * 1024;
+
+fn small_lane() -> RecordLimits {
+    RecordLimits {
+        lane_bytes: SMALL_LANE,
+        ..RecordLimits::default()
+    }
+}
+
+#[test]
+fn a_flood_at_the_anchor_leaves_the_lane_room_for_a_removal() {
+    block_on(async {
+        let relay = start_relay_with(
+            "relay-lane-flood",
+            AuthorizationPolicy {
+                max_bytes: SMALL_LANE,
+                ..AuthorizationPolicy::default()
+            },
+        )
+        .await;
+        let (mut hub_device, members) =
+            keyed_space("lane-flood", &[PHONE_DEVICE, TABLET_DEVICE]).await;
+        let mut phone = members.into_iter().next().expect("phone");
+        hub_device.records = RecordExchange::default().with_limits(small_lane());
+        let clock = ManualClock::new();
+        phone.records = RecordExchange::default()
+            .with_limits(small_lane())
+            .with_clock(clock.clock());
+        hub_device.claim(&relay).await;
+        assert_eq!(hub_device.pass(&relay).await.problem, None);
+        let chain = lane_bytes(&relay).await;
+
+        // Records under certified writers, one set after another, as the live tablet would
+        // send them between the passes, and records whose certificate the anchor never saw.
+        let mut flooded = 0u64;
+        for seed in 100..104 {
+            let records = flood(&hub_device, seed, seed, 100).await;
+            flooded += records.iter().map(|one| one.len() as u64).sum::<u64>();
+            hub_device.replica.hold_records(&records).await;
+            while hub_device.pass(&relay).await.more {}
+        }
+        let uncertified = flood(&hub_device, 110, 110, 20).await;
+        hub_device.replica.hold_records(&uncertified[1..]).await;
+        while hub_device.pass(&relay).await.more {}
+        assert!(flooded > SMALL_LANE, "{flooded}");
+        let held = lane_bytes(&relay).await;
+        assert!(held <= chain + SMALL_LANE / 2, "{held} after {chain}");
+        let pulled = phone.pass(&relay).await;
+        assert_eq!(pulled.problem, None, "{pulled:?}");
+        let on_phone = stored_records(&phone).await;
+        assert!(
+            uncertified[1..]
+                .iter()
+                .all(|envelope| !on_phone.contains(envelope))
+        );
+
+        remove_and_rotate(&mut hub_device, TABLET_DEVICE).await;
+        // The removed tablet goes on.
+        let more = flood(&hub_device, 120, 120, 100).await;
+        hub_device.replica.hold_records(&more).await;
+        let pushed = hub_device.pass(&relay).await;
+        assert_eq!(pushed.problem, None, "{pushed:?}");
+        let removal = entry_envelope(&hub_device, |entry| matches!(entry, Entry::Remove(_))).await;
+        assert!(lane_envelopes(&relay, &hub_device).await.contains(&removal));
+
+        clock.advance(Duration::from_secs(60));
+        let pulled = phone.pass(&relay).await;
+        phone.replica.apply().await;
+        assert_eq!(pulled.epoch, 2, "{pulled:?}");
+        assert_eq!(phone.view().await, hub_device.view().await);
+        assert!(
+            phone.view().await.devices.iter().any(
+                |device| device.device_id == TABLET_DEVICE && device.removed_revision.is_some()
+            )
+        );
+        assert!(stored_records(&phone).await.contains(&removal));
+
+        // What follows reaches the phone over the lane alone.
+        enroll_invitee(&mut hub_device, INVITEE_SEED).await;
+        assert_eq!(hub_device.pass(&relay).await.problem, None);
+        trim(&relay, hub_device.replica.writer.id()).await;
+        clock.advance(Duration::from_secs(60));
+        phone.pass(&relay).await;
+        phone.replica.apply().await;
+        assert_eq!(phone.view().await, hub_device.view().await);
+        hub_device.close().await;
+        phone.close().await;
+    });
+}
+
+#[test]
+fn what_a_lane_holds_bounds_the_less_needed_tiers_together() {
+    let bounds = LaneBounds {
+        bytes: 800,
+        records: 80,
+        overhead: 0,
+    };
+    let mut held = LaneUse::default();
+    held.add(LaneTier::Chain, 10_000);
+    assert!(held.takes(LaneTier::Rest, 100, &bounds));
+    assert!(!held.takes(LaneTier::Rest, 101, &bounds));
+    held.add(LaneTier::Rest, 100);
+    assert!(!held.takes(LaneTier::Rest, 1, &bounds));
+    assert!(held.takes(LaneTier::Evidence, 200, &bounds));
+    assert!(!held.takes(LaneTier::Evidence, 201, &bounds));
+    held.add(LaneTier::Evidence, 200);
+    assert!(held.takes(LaneTier::Contest, 100, &bounds));
+    assert!(!held.takes(LaneTier::Contest, 101, &bounds));
+    // A frame the store no longer selects takes the same room as the rest.
+    let frames = [(
+        RelayAuthorizationId::from_bytes([1; 32]),
+        LaneFrame {
+            opened: true,
+            bytes: 100,
+        },
+    )]
+    .into();
+    let stale = LaneUse::of(&frames, &[]);
+    assert!(!stale.takes(LaneTier::Rest, 1, &bounds));
+    assert!(stale.takes(LaneTier::Chain, 10_000, &bounds));
+    // The records are bounded as the bytes are.
+    let mut many = LaneUse::default();
+    for _ in 0..10 {
+        many.add(LaneTier::Rest, 0);
+    }
+    assert!(!many.takes(LaneTier::Rest, 0, &bounds));
+    assert!(many.takes(LaneTier::Evidence, 0, &bounds));
+}
+
+#[test]
+fn a_member_reads_no_more_than_a_lane_holds_between_two_rereads() {
+    block_on(async {
+        let relay = start_relay("relay-lane-overrun").await;
+        let (hub_device, members) = keyed_space("lane-overrun", &[PHONE_DEVICE]).await;
+        let mut phone = members.into_iter().next().expect("phone");
+        hub_device.claim(&relay).await;
+        assert_eq!(hub_device.pass(&relay).await.problem, None);
+        let sent = lane_epochs(&relay).await.len() as u64;
+        let clock = ManualClock::new();
+        let limits = |lane_records, lane_bytes| RecordLimits {
+            lane_records,
+            lane_bytes,
+            ..RecordLimits::default()
+        };
+
+        // A lane of exactly the bound is read whole, and again after a wipe filled it anew.
+        phone.records = RecordExchange::default()
+            .with_limits(limits(sent, lane_bytes(&relay).await))
+            .with_clock(clock.clock());
+        assert_eq!(phone.pass(&relay).await.problem, None);
+        assert!(known_lane(&phone, &relay, |lane| lane.complete));
+        let pool = relay_database(&relay).await;
+        sqlx::query("DELETE FROM relay_authorization")
+            .execute(&pool)
+            .await
+            .expect("empty the lane");
+        pool.close().await;
+        assert_eq!(hub_device.pass(&relay).await.problem, None);
+        assert_eq!(phone.pass(&relay).await.problem, None);
+        assert!(known_lane(&phone, &relay, |lane| lane.complete));
+
+        // A longer one is not, on either bound.
+        for limits in [limits(sent - 1, u64::MAX), limits(u64::MAX, 1)] {
+            phone.records = RecordExchange::default()
+                .with_limits(limits)
+                .with_clock(clock.clock());
+            let refused = phone.pass(&relay).await;
+            assert_eq!(refused.problem, Some(RelayProblem::RecordRefused));
+            assert!(known_lane(&phone, &relay, |lane| lane.overrun
+                && !lane.complete
+                && lane.received.0 <= limits.lane_bytes
+                && lane.received.1 <= limits.lane_records));
+        }
+
+        // What the relay lost since is read only once the wait is over.
+        phone.records = RecordExchange::default()
+            .with_limits(limits(sent - 1, u64::MAX))
+            .with_clock(clock.clock());
+        phone.pass(&relay).await;
+        let pool = relay_database(&relay).await;
+        sqlx::query(
+            "DELETE FROM relay_authorization WHERE position = \
+             (SELECT MAX(position) FROM relay_authorization)",
+        )
+        .execute(&pool)
+        .await
+        .expect("shorten the lane");
+        pool.close().await;
+        assert_eq!(
+            phone.pass(&relay).await.problem,
+            Some(RelayProblem::RecordRefused)
+        );
+        clock.advance(MIN_REREAD_WAIT);
+        assert_eq!(phone.pass(&relay).await.problem, None);
+        assert!(known_lane(&phone, &relay, |lane| lane.complete));
+        hub_device.close().await;
+        phone.close().await;
+    });
+}
+
+#[test]
+fn a_record_dropped_behind_a_bad_copy_is_read_again() {
+    block_on(async {
+        let relay = start_relay("relay-lane-refetch").await;
+        let (hub_device, members) = keyed_space("lane-refetch", &[PHONE_DEVICE]).await;
+        let mut phone = members.into_iter().next().expect("phone");
+        let clock = ManualClock::new();
+        phone.records = RecordExchange::default().with_clock(clock.clock());
+        hub_device.claim(&relay).await;
+        let record = enrollment_record(&hub_device, &hub_keys().admin).await;
+        let carried = carried_by(
+            &hub_device,
+            HUB_DEVICE,
+            &device_key(HUB_DEVICE),
+            vec![record],
+        )
+        .await;
+        let hash = Envelope::decode(&carried[1]).expect("decode").hash();
+        let mut bad = carried[1].clone();
+        *bad.last_mut().expect("a signature") ^= 1;
+        for envelope in [bad, carried[1].clone(), carried[0].clone()] {
+            put_on_lane(&relay, &hub_device, &[envelope]).await;
+            phone.pass(&relay).await;
+        }
+        assert!(!phone.replica.holds_verified(&hash).await);
+        assert_eq!(phone.replica.refetching().await, vec![hash.to_vec()]);
+
+        // The reread waits, so a hash no one holds never makes every pass read the lane.
+        phone.pass(&relay).await;
+        assert!(!phone.replica.holds_verified(&hash).await);
+        clock.advance(MIN_REREAD_WAIT);
+        phone.pass(&relay).await;
+        assert!(phone.replica.holds_verified(&hash).await);
+        assert!(phone.replica.refetching().await.is_empty());
+        hub_device.close().await;
+        phone.close().await;
+    });
+}
+
+#[test]
+fn a_record_that_replaces_one_of_its_size_is_uploaded() {
+    block_on(async {
+        let relay = start_relay("relay-lane-replaced").await;
+        let (hub_device, _) = keyed_space("lane-replaced", &[TABLET_DEVICE]).await;
+        hub_device.claim(&relay).await;
+        let first = flood(&hub_device, 100, 1, 1).await;
+        hub_device.replica.hold_records(&first).await;
+        assert_eq!(hub_device.pass(&relay).await.problem, None);
+        assert_eq!(hub_device.pass(&relay).await.problem, None);
+        let before = lane_epochs(&relay).await.len();
+
+        let second = flood(&hub_device, 100, 2, 1).await;
+        assert_eq!(first[1].len(), second[1].len());
+        let hash = Envelope::decode(&first[1]).expect("decode").hash();
+        sqlx::query("DELETE FROM sync_auth_envelopes WHERE envelope_hash = ?")
+            .bind(hash.as_slice())
+            .execute(&hub_device.replica.pool)
+            .await
+            .expect("drop a record");
+        hub_device.replica.hold_records(&second).await;
+        assert!(stored_records(&hub_device).await.contains(&second[1]));
+        assert_eq!(hub_device.pass(&relay).await.problem, None);
+        assert_eq!(lane_epochs(&relay).await.len(), before + 1);
+        hub_device.close().await;
+    });
+}
+
+#[test]
+fn a_store_that_changed_since_the_selection_seals_nothing() {
+    block_on(async {
+        let (mut hub_device, _) = keyed_space("lane-step", &[]).await;
+        let keys = hub_device.relay_keys().await;
+        let admin = hub_keys().admin;
+        let own_writers = hub_device.replica.writer.own_writers();
+        let quarantined = BTreeSet::new();
+        let pool = hub_device.replica.pool.clone();
+        let ctx = hub_device.replica.ctx.clone();
+        let engine = ganbaru_sync::Engine::vault();
+        let holder = hub_device.keys.clone();
+        let records = RecordExchange::default();
+        let session = RelaySession {
+            engine: &engine,
+            pool: &pool,
+            ctx: &ctx,
+            own_device_id: HUB_DEVICE,
+            records: &records,
+            holder: holder.as_ref(),
+            admin: Some(&admin),
+            own_writers: &own_writers,
+            quarantined: &quarantined,
+            assets: None,
+            limits: RelayLimits {
+                max_bytes: MAX_EXCHANGE_BYTES,
+                max_asset_bytes: UNMETERED_MAX_ASSET_BYTES,
+                loopback: LoopbackPolicy::Allow,
+            },
+        };
+        let lane = RelayLane::default();
+        let (fingerprint, selected) = session
+            .select_lane(&keys, 1, &lane)
+            .await
+            .expect("select")
+            .expect("the anchor seals records");
+        let sealed = session
+            .seal_step(&keys, 1, &fingerprint, &selected)
+            .await
+            .expect("seal");
+        assert!(sealed.is_some());
+        enroll_invitee(&mut hub_device, INVITEE_SEED).await;
+        let sealed = session
+            .seal_step(&keys, 1, &fingerprint, &selected)
+            .await
+            .expect("seal");
+        assert!(sealed.is_none());
+        hub_device.close().await;
+    });
 }

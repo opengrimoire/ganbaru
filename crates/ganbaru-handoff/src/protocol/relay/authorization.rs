@@ -17,6 +17,8 @@ pub const RELAY_AUTHORIZATION_PUSH_DOMAIN: &[u8] = b"ganbaru-sync/relay-authoriz
 pub const MAX_RELAY_AUTHORIZATION_PAGE: usize = 1_024;
 /// Records a relay may hold in one space's lane.
 pub const MAX_RELAY_AUTHORIZATION_RECORDS: u64 = 65_536;
+/// Bytes of sealed records a relay holds in one space's lane, and a device reads of one lane.
+pub const MAX_RELAY_AUTHORIZATION_LANE_BYTES: u64 = 16 * 1024 * 1024;
 /// Highest arrival position a lane can reach.
 pub const MAX_RELAY_AUTHORIZATION_POSITION: u64 = i64::MAX as u64;
 

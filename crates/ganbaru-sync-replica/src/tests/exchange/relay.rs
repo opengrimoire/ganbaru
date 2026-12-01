@@ -30,7 +30,7 @@ use ganbaru_handoff::protocol::relay::{
 };
 use ganbaru_server::identity::RelayIdentity;
 use ganbaru_server::server::{ConnectionLimits, RelayServer, unix_time_ms};
-use ganbaru_server::store::{RelayStore, RetentionPolicy};
+use ganbaru_server::store::{AuthorizationPolicy, RelayStore, RetentionPolicy};
 use ganbaru_sync::assets::AssetRef;
 use ganbaru_sync::{AuthorizationView, RelayKeys};
 use ganbaru_sync_contracts::bounds::RELAY_ASSET_CHUNK_BYTES;
@@ -68,12 +68,18 @@ impl Drop for TestRelay {
 }
 
 async fn start_relay(label: &str) -> TestRelay {
+    start_relay_with(label, AuthorizationPolicy::default()).await
+}
+
+/// [`start_relay`] with the authorization lane limits `policy`.
+async fn start_relay_with(label: &str, policy: AuthorizationPolicy) -> TestRelay {
     let directory = TestDirectory::new(label);
     let identity = RelayIdentity::load_or_create(directory.path()).expect("relay identity");
     let database = directory.path().join("relay.sqlite");
     let store = RelayStore::open(&database, RetentionPolicy::default())
         .await
-        .expect("relay store");
+        .expect("relay store")
+        .with_authorization_policy(policy);
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind relay");
     let server = RelayServer::new(
         listener,

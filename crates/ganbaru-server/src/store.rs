@@ -9,7 +9,7 @@ mod authorization;
 mod checkpoint;
 mod mailbox;
 
-pub use authorization::{AuthorizationPage, AuthorizationPolicy, DEFAULT_MAX_AUTHORIZATION_BYTES};
+pub use authorization::{AuthorizationPage, AuthorizationPolicy};
 
 pub use checkpoint::{
     CHECKPOINT_READ_WINDOW, CheckpointOffer, CheckpointPolicy, DEFAULT_CHECKPOINT_LIFETIME,

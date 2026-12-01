@@ -7,6 +7,10 @@
 
 use super::client::{PeerIds, SyncTransport, answer};
 use super::wire::{hash_from_wire, hash_to_wire, ops_from_wire, ops_to_wire, writer_from_wire};
+use ganbaru_handoff::protocol::relay::{
+    MAX_RELAY_AUTHORIZATION_LANE_BYTES, MAX_RELAY_AUTHORIZATION_POSITION,
+    MAX_RELAY_AUTHORIZATION_RECORDS,
+};
 use ganbaru_handoff::protocol::{
     ControlMessage, MAX_SYNC_RECORDS, PROTOCOL_VERSION, SYNC_PAGE_BYTES, SYNC_RECORD_CLASSES,
 };
@@ -15,7 +19,7 @@ use ganbaru_sync::{
     RecordWants, SpaceContext, SyncError,
 };
 use ganbaru_sync_contracts::{
-    Content, Envelope, OperationKind, RelayAuthorizationId, SpaceId, WriterId,
+    Content, Digest32, Envelope, OperationKind, RelayAuthorizationId, SpaceId, WriterId,
 };
 use sqlx::SqliteConnection;
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
@@ -84,6 +88,10 @@ const WANTED_ROUNDS: usize = 64;
 /// Sessions a wanted entry every peer answered unknown waits at most before it is asked again,
 /// doubling from one; with sessions every few seconds to minutes, about an hour.
 const MAX_BACKOFF_SESSIONS: u32 = 256;
+/// The first wait between two rereads of a relay's authorization lane.
+pub(crate) const MIN_REREAD_WAIT: Duration = Duration::from_secs(60);
+/// The longest wait between two rereads of a relay's authorization lane.
+pub(crate) const MAX_REREAD_WAIT: Duration = Duration::from_secs(60 * 60);
 
 /// Bytes and envelopes of one admission window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -124,6 +132,10 @@ pub struct RecordLimits {
     pub wanted_rounds: usize,
     /// Wanted keys one request asks for at most.
     pub wants_per_request: usize,
+    /// Bytes of sealed records one relay's authorization lane holds.
+    pub lane_bytes: u64,
+    /// Records one relay's authorization lane holds.
+    pub lane_records: u64,
 }
 
 impl Default for RecordLimits {
@@ -143,6 +155,8 @@ impl Default for RecordLimits {
             alert_total_bytes: ALERT_TOTAL_BYTES,
             wanted_rounds: WANTED_ROUNDS,
             wants_per_request: MAX_SYNC_RECORDS,
+            lane_bytes: MAX_RELAY_AUTHORIZATION_LANE_BYTES,
+            lane_records: MAX_RELAY_AUTHORIZATION_RECORDS,
         }
     }
 }
@@ -417,6 +431,17 @@ struct Inner {
     away: BTreeSet<Peer>,
     /// What this device knows of each relay's authorization lane.
     lanes: HashMap<Peer, RelayLane>,
+    /// Counts the times every lane was forgotten, so a pass that runs meanwhile does not put back
+    /// what it took before.
+    generation: u64,
+}
+
+/// What this device knows of one frame of a lane.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct LaneFrame {
+    /// Whether this device opened or sealed it.
+    pub(crate) opened: bool,
+    pub(crate) bytes: u64,
 }
 
 /// What this device knows of the authorization lane of one relay.
@@ -424,13 +449,70 @@ struct Inner {
 pub(crate) struct RelayLane {
     /// Arrival position reading continues after.
     pub(crate) cursor: u64,
-    /// Ids read so far, by whether the frame opened.
-    pub(crate) ids: BTreeMap<RelayAuthorizationId, bool>,
-    /// The state the last complete push left: the record store's bytes and envelopes, the ids
+    /// Frames read or pushed so far.
+    pub(crate) frames: BTreeMap<RelayAuthorizationId, LaneFrame>,
+    /// Bytes and records read since reading last started over. Frames the relay sends again
+    /// count again, so they bound what a relay can make this device read.
+    pub(crate) received: (u64, u64),
+    /// Whether the relay sent more than a lane holds, which stops reading until it starts over.
+    pub(crate) overrun: bool,
+    /// Whether the last pass read the whole lane, so `frames` tells what the lane lacks.
+    pub(crate) complete: bool,
+    /// The state the last complete push left: the record store's lane fingerprint, the frames
     /// the lane held, and the key epoch.
-    pub(crate) pushed: Option<(u64, u64, usize, u32)>,
+    pub(crate) pushed: Option<(Digest32, usize, u32)>,
     /// The newest key epoch this device held when it last read the lane.
     pub(crate) newest_epoch: u32,
+    /// When reading may start over because the lane does not match what was read of it.
+    pub(crate) mismatch: RereadGate,
+    /// When reading may start over because records the store wants may be on the lane. Apart
+    /// from `mismatch`, so records no one holds delay no other reread.
+    pub(crate) wanted: RereadGate,
+    /// [`Inner::generation`] when a pass took the lane.
+    generation: u64,
+}
+
+impl RelayLane {
+    /// Forgets what was read, so reading starts over.
+    pub(crate) fn restart(&mut self) {
+        *self = Self {
+            newest_epoch: self.newest_epoch,
+            mismatch: self.mismatch,
+            wanted: self.wanted,
+            generation: self.generation,
+            ..Self::default()
+        };
+    }
+}
+
+/// Spaces out the rereads of a lane: the first is immediate, and each one soon after the last
+/// waits twice as long, from [`MIN_REREAD_WAIT`] to [`MAX_REREAD_WAIT`].
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct RereadGate {
+    /// When the next reread may run, and how long that wait was.
+    next: Option<(Instant, Duration)>,
+}
+
+impl RereadGate {
+    pub(crate) fn open(&self, now: Instant) -> bool {
+        self.next.is_none_or(|(next, _)| now >= next)
+    }
+
+    /// Takes a reread at `now` if one may run. A gate no reread asked for during
+    /// [`MAX_REREAD_WAIT`] after it opened starts again from the shortest wait.
+    pub(crate) fn enter(&mut self, now: Instant) -> bool {
+        if !self.open(now) {
+            return false;
+        }
+        let wait = match self.next {
+            Some((next, wait)) if now.duration_since(next) < MAX_REREAD_WAIT => {
+                wait.saturating_mul(2).min(MAX_REREAD_WAIT)
+            }
+            _ => MIN_REREAD_WAIT,
+        };
+        self.next = Some((now + wait, wait));
+        true
+    }
 }
 
 /// Device-local state of record exchange, shared by every session and listener of one
@@ -522,6 +604,7 @@ impl RecordExchange {
         // Pages pulled while it ran left out what it did not store.
         inner.pulled.clear();
         inner.lanes.clear();
+        inner.generation += 1;
         inner.kit_lineage.clear();
     }
 
@@ -532,8 +615,10 @@ impl RecordExchange {
     pub fn reset_vault(&self) {
         let mut inner = self.lock();
         let low = inner.low;
+        let generation = inner.generation + 1;
         *inner = Inner {
             low,
+            generation,
             ..Inner::default()
         };
     }
@@ -704,17 +789,36 @@ impl RecordExchange {
     /// Takes what this device knows of the authorization lane of `relay`. A pass that does not
     /// put it back with [`Self::keep_lane`] makes the next one read the lane from its start.
     pub(crate) fn take_lane(&self, relay: &Peer) -> RelayLane {
-        self.lock().lanes.remove(relay).unwrap_or_default()
+        let mut inner = self.lock();
+        let mut lane = inner.lanes.remove(relay).unwrap_or_default();
+        lane.generation = inner.generation;
+        lane
     }
 
-    /// Keeps what a pass learned of the authorization lane of `relay`.
+    /// Keeps what a pass learned of the authorization lane of `relay`, unless every lane was
+    /// forgotten since the pass took it.
     pub(crate) fn keep_lane(&self, relay: &Peer, lane: RelayLane) {
-        self.lock().lanes.insert(relay.clone(), lane);
+        let mut inner = self.lock();
+        if lane.generation == inner.generation {
+            inner.lanes.insert(relay.clone(), lane);
+        }
     }
 
-    /// Where reading the authorization lane of `relay` continues.
+    /// The time the admission windows read.
+    pub(crate) fn now(&self) -> Instant {
+        (self.clock)()
+    }
+
+    /// Where reading the authorization lane of `relay` continues, past every position while the
+    /// lane holds more than this device reads, so waiting for news of it does not return at once.
     pub(crate) fn lane_cursor(&self, relay: &Peer) -> u64 {
-        self.lock().lanes.get(relay).map_or(0, |lane| lane.cursor)
+        self.lock().lanes.get(relay).map_or(0, |lane| {
+            if lane.overrun {
+                MAX_RELAY_AUTHORIZATION_POSITION
+            } else {
+                lane.cursor
+            }
+        })
     }
 
     /// Marks the peer `device` in `space` whose session failed, so the next session with it starts as a new

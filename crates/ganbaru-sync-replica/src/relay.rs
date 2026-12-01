@@ -408,8 +408,7 @@ impl RelaySession<'_> {
             }
         };
         pass.epoch = current;
-        let lane_read = self
-            .pull_authorization(&mut connection, &keys, &relay, &mut pass)
+        self.pull_authorization(&mut connection, &keys, &relay, &mut pass)
             .await?;
         if let Some(store) = self.assets {
             self.upload_assets(&mut connection, &keys, store, current, &mut pass)
@@ -436,10 +435,8 @@ impl RelaySession<'_> {
                     .await?;
             }
         }
-        if lane_read {
-            self.push_authorization(&mut connection, &keys, current, &relay, &mut pass)
-                .await?;
-        }
+        self.push_authorization(&mut connection, &keys, current, &relay, &mut pass)
+            .await?;
         if let Some(store) = self.assets {
             self.download_assets(&mut connection, &keys, store, &mut pass)
                 .await?;

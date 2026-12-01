@@ -157,7 +157,7 @@ An admin of a vault added with a setup code can add further spaces to the same r
 
 ## Authorization records
 
-A relay carries the authorization records of each space, sealed, so members learn of enrollments and removals while the anchor is away. Only an admin key of the space adds to them. They count against the storage quota and stay until the space is removed or repaired, at most 16 MiB and 65,536 records per space.
+A relay carries the authorization records of each space, sealed, so members learn of enrollments and removals while the anchor is away. Only an admin key of the space adds to them. They count against the storage quota and stay until the space is removed or repaired, at most 16 MiB and 65,536 records per space; the anchor keeps at least half of that for the chain of entries in force.
 
 ## Shared space checkpoints
 

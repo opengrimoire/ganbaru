@@ -8,7 +8,7 @@ use super::authorization::{Superseded, remove_entry, superseded};
 use super::block_on;
 use super::fixture::test_adapters;
 use super::merge_base::{MANIFEST, note, opt_in, retitle};
-use super::replica::Replica;
+use super::replica::{ANCHOR_DEVICE_ID, Replica, converge};
 use crate::Engine;
 use crate::domains::vault_hooks;
 use crate::exclusion::MAX_EXCLUDED_PER_WRITER;
@@ -522,6 +522,242 @@ fn settle_base_is_none_when_a_third_writer_could_have_signed_two() {
         edit(&mut two, "Theirs").await;
         one.pull(&mut two).await;
         assert_eq!(base(&mut one).await.as_deref(), Some("First"));
+    });
+}
+
+/// Replicas of a space whose note has a forked edit that superseded "Kept". Both `kept` and
+/// `released` hold every operation and the evidence, and know that the anchor confirmed the
+/// branch. `released` learned that before it excluded the branch, so it restored nothing.
+struct Released {
+    anchor: Replica,
+    kept: Replica,
+    released: Replica,
+    /// Wrote "First".
+    author: Replica,
+    /// Wrote "Kept" over "First".
+    editor: Replica,
+    /// Holds "First" only.
+    other: Replica,
+}
+
+const NOTE_VERSIONS: &str = "SELECT COUNT(*) FROM sync_register_versions
+    WHERE row_key = 'note-1' AND group_id = ";
+
+async fn title_versions(replica: &mut Replica) -> i64 {
+    replica
+        .count(&format!("{NOTE_VERSIONS}{}", note_group::TITLE.get()))
+        .await
+}
+
+/// The retained versions as `(writer, sequence, value hash)`.
+async fn retained(replica: &mut Replica) -> Vec<(Vec<u8>, i64, Vec<u8>)> {
+    sqlx::query_as(
+        "SELECT writer_id, seq, value_hash FROM sync_merge_bases ORDER BY writer_id, seq",
+    )
+    .fetch_all(&mut replica.conn)
+    .await
+    .unwrap()
+}
+
+async fn stored_operations(replica: &mut Replica) -> Vec<(Vec<u8>, i64, String)> {
+    sqlx::query_as("SELECT writer_id, seq, state FROM sync_ops ORDER BY writer_id, seq")
+        .fetch_all(&mut replica.conn)
+        .await
+        .unwrap()
+}
+
+/// Builds [`Released`] with the engine `with` gives each replica.
+async fn released(salt: u64, with: fn(Replica) -> Replica) -> Released {
+    let mut anchor = with(Replica::anchor(0, salt).await);
+    let mut made = Vec::new();
+    for index in 1..=6 {
+        made.push(with(Replica::new(index, salt).await));
+    }
+    let [
+        mut author,
+        mut editor,
+        mut other,
+        mut forked,
+        mut kept,
+        mut released,
+    ]: [Replica; 6] = made.try_into().ok().unwrap();
+    create(&mut author, "First").await;
+    note(&mut forked, "note-3", "Shared").await;
+    let mut clone = with(forked.clone_device().await);
+    editor.pull(&mut author).await;
+    other.pull(&mut author).await;
+    edit(&mut editor, "Kept").await;
+    for branch in [&mut forked, &mut clone] {
+        branch.pull(&mut editor).await;
+    }
+    edit(&mut forked, "Branch").await;
+    edit(&mut clone, "Other").await;
+    for replica in [&mut anchor, &mut kept, &mut released] {
+        replica.pull(&mut forked).await;
+        assert_eq!(title(replica).await.as_deref(), Some("Branch"));
+    }
+    let confirmed = anchor.stored_vector().await;
+    mark(&mut released, &confirmed).await;
+    let branch = clone.own_ops().await;
+    kept.receive(&branch).await;
+    assert_eq!(kept.evidence().await.len(), 1);
+    anchor.take_evidence(&mut kept).await;
+    released.take_evidence(&mut kept).await;
+    for replica in [&mut anchor, &mut kept, &mut released] {
+        replica.apply_all().await.unwrap();
+        assert_eq!(replica.evidence().await.len(), 1);
+    }
+    mark(&mut kept, &confirmed).await;
+    Released {
+        anchor,
+        kept,
+        released,
+        author,
+        editor,
+        other,
+    }
+}
+
+async fn mark(replica: &mut Replica, confirmed: &VersionVector) {
+    replica
+        .engine
+        .record_anchor_marks(&mut replica.conn, &replica.ctx, ANCHOR_DEVICE_ID, confirmed)
+        .await
+        .unwrap();
+}
+
+/// Delivers everything, the anchor's publication of its state last, and requires one state.
+async fn settled(made: Released) -> String {
+    let Released {
+        anchor,
+        kept,
+        released,
+        author,
+        editor,
+        other,
+    } = made;
+    let mut replicas = vec![anchor, kept, released, author, editor, other];
+    converge(&mut replicas).await;
+    let expected = replicas[0].dump().await;
+    for replica in &mut replicas {
+        assert_eq!(replica.dump().await, expected, "replica {}", replica.index);
+    }
+    title(&mut replicas[0]).await.unwrap()
+}
+
+/// Nothing here merges or keeps bases: the exclusion of a confirmed branch alone leaves two
+/// members that hold the same operations with another state, until the anchor publishes its own.
+#[test]
+fn members_that_excluded_a_confirmed_branch_differ_until_the_anchor_publishes_its_state() {
+    block_on(async {
+        let mut made = released(950, |replica| replica).await;
+        for _ in 0..2 {
+            made.kept.pull(&mut made.released).await;
+            made.released.pull(&mut made.kept).await;
+            assert_eq!(made.kept.seal().await.unwrap().sealed_ops, 0);
+            assert_eq!(made.released.seal().await.unwrap().sealed_ops, 0);
+        }
+        assert_eq!(
+            stored_operations(&mut made.kept).await,
+            stored_operations(&mut made.released).await
+        );
+        for table in ["sync_fork_evidence", "sync_anchor_marks"] {
+            let count = format!("SELECT COUNT(*) FROM {table}");
+            assert!(made.kept.count(&count).await > 0, "{table}");
+            assert!(made.released.count(&count).await > 0, "{table}");
+        }
+        assert_eq!(
+            made.kept.count("SELECT COUNT(*) FROM sync_capture").await,
+            0
+        );
+        assert_eq!(
+            made.released
+                .count("SELECT COUNT(*) FROM sync_capture")
+                .await,
+            0
+        );
+        assert_eq!(title(&mut made.kept).await.as_deref(), Some("Kept"));
+        assert_eq!(title(&mut made.released).await.as_deref(), Some("Branch"));
+        assert_eq!(title_versions(&mut made.kept).await, 1);
+        assert_eq!(title_versions(&mut made.released).await, 0);
+
+        assert_eq!(made.anchor.seal().await.unwrap().sealed_ops, 1);
+        for replica in [&mut made.kept, &mut made.released] {
+            replica.pull(&mut made.anchor).await;
+        }
+        assert_eq!(
+            made.kept.dump().await,
+            made.released.dump().await,
+            "the anchor's one operation ends it"
+        );
+        assert_eq!(settled(made).await, "Branch");
+    });
+}
+
+/// The bases of a device that restored nothing are those of every other device, so the two
+/// merge one pair alike, or one of them does not hold the pair.
+#[test]
+fn settle_merges_a_pair_alike_on_a_device_that_released_what_a_fork_displaced() {
+    block_on(async {
+        // Both versions of the pair saw the version only one device still holds.
+        let mut made = released(951, merging).await;
+        assert_eq!(title_versions(&mut made.kept).await, 1);
+        assert_eq!(title_versions(&mut made.released).await, 0);
+        let bases = retained(&mut made.kept).await;
+        assert_eq!(bases, retained(&mut made.released).await);
+        assert_eq!(bases.len(), 2, "the first title and the restored one");
+        made.other.pull(&mut made.editor).await;
+        edit(&mut made.other, "Theirs").await;
+        edit(&mut made.editor, "Mine").await;
+        for replica in [&mut made.kept, &mut made.released] {
+            replica
+                .receive(&made.other.ops_since(&VersionVector::new()).await)
+                .await;
+            replica
+                .receive(&made.editor.ops_since(&VersionVector::new()).await)
+                .await;
+            replica.apply_all().await.unwrap();
+            assert_eq!(
+                title(replica).await.as_deref(),
+                Some("Kept: Mine and Theirs")
+            );
+        }
+        assert_eq!(
+            retained(&mut made.kept).await,
+            retained(&mut made.released).await
+        );
+        assert_eq!(settled(made).await, "Kept: Mine and Theirs");
+
+        // The pair holds the version itself, so the other device holds no pair.
+        let mut made = released(952, merging).await;
+        edit(&mut made.author, "Theirs").await;
+        for replica in [&mut made.kept, &mut made.released] {
+            replica.pull(&mut made.author).await;
+        }
+        let merged = Some("First: Kept and Theirs");
+        assert_eq!(title(&mut made.kept).await.as_deref(), merged);
+        assert_eq!(title(&mut made.released).await.as_deref(), Some("Theirs"));
+        settled(made).await;
+
+        // A pair beside the version, which only the device that released it holds as a pair.
+        let mut made = released(953, merging).await;
+        edit(&mut made.author, "Mine").await;
+        edit(&mut made.other, "Theirs").await;
+        for replica in [&mut made.kept, &mut made.released] {
+            replica
+                .receive(&made.author.ops_since(&VersionVector::new()).await)
+                .await;
+            replica
+                .receive(&made.other.ops_since(&VersionVector::new()).await)
+                .await;
+            replica.apply_all().await.unwrap();
+        }
+        assert_eq!(title_versions(&mut made.kept).await, 3);
+        assert_eq!(
+            title(&mut made.released).await.as_deref(),
+            Some("First: Mine and Theirs")
+        );
+        settled(made).await;
     });
 }
 

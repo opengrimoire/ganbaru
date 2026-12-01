@@ -15,24 +15,27 @@
 use super::mailbox::{self as mailbox_store, PersonMailbox};
 use crate::contacts::collaboration as records_store;
 use crate::contacts::identity::LocalIdentity;
-use crate::contacts::mailbox::{MailboxRequestOutcome, contact_address, receive_mailbox_request};
-use crate::contacts::store::{self, ContactState, TrustGrant};
+use crate::contacts::mailbox::{
+    MailboxRequestOutcome, MailboxResponseOutcome, contact_address, receive_mailbox_request,
+    receive_mailbox_response,
+};
+use crate::contacts::store::{self, ContactState, RequestDirection, TrustGrant};
 use chrono::{DateTime, Utc};
 #[cfg(desktop)]
 use ganbaru_collaboration::child_checkpoint_grant_message;
 use ganbaru_collaboration::{
-    CollaborationRecords, JoinStatus, Receipt, SenderStanding, ShareableScopes, SignedAcceptance,
-    acceptance_message, checkpoint_grant_message, child_enroll_request_message, read_acceptance,
-    read_child_enroll_request,
+    CollaborationRecords, ContactAddress, JoinStatus, Receipt, SenderStanding, ShareableScopes,
+    SignedAcceptance, acceptance_message, checkpoint_grant_message, child_enroll_request_message,
+    read_acceptance, read_child_enroll_request,
 };
 use ganbaru_contacts::{PersonKeyPair, PersonPublicKey, TrustKind};
 use ganbaru_sync_contracts::DeviceCertificate;
 use ganbaru_sync_contracts::mailbox::{MailboxId, MailboxMessage, MailboxMessageKind};
-use ganbaru_sync_replica::relay::RelayTarget;
 use ganbaru_sync_replica::relay::mailbox::{
     InboxRefusal, MailboxConnection, MailboxInbox, deposit_message, person_inbox_key,
     person_owner_key, seal_for_contact,
 };
+use ganbaru_sync_replica::relay::{RelayError, RelayProblem, RelayTarget};
 #[cfg(desktop)]
 use ganbaru_sync_replica::service::anchors_parent_member;
 use ganbaru_sync_replica::service::{RELAY_LOOPBACK, SyncRuntime, resends};
@@ -187,7 +190,7 @@ async fn poll(
         .authenticate(&owner)
         .await
         .map_err(|error| format!("authenticate to the mailbox: {error}"))?;
-    let known = active_contacts(context.pool).await?;
+    let known = known_senders(context.pool, context.now).await?;
     let now_ms = context.now.timestamp_millis();
     let mut after = mailbox.read_through;
     let mut changed = false;
@@ -232,13 +235,25 @@ async fn poll(
     Ok(changed)
 }
 
-/// The person keys of active contacts, the senders the inbox does not cap.
-async fn active_contacts(pool: &SqlitePool) -> Result<HashSet<PersonPublicKey>, String> {
-    Ok(store::list_contacts(pool)
+/// The person keys the inbox holds to a known sender's share instead of a stranger's: active
+/// contacts, and the people who owe an answer to a contact request of this person, so strangers
+/// cannot crowd that answer out.
+pub(crate) async fn known_senders(
+    pool: &SqlitePool,
+    now: DateTime<Utc>,
+) -> Result<HashSet<PersonPublicKey>, String> {
+    let contacts = store::list_contacts(pool)
         .await?
         .into_iter()
         .filter(|contact| ContactState::parse(&contact.state) == Some(ContactState::Active))
-        .filter_map(|contact| PersonPublicKey::from_text(&contact.public_key).ok())
+        .map(|contact| contact.public_key);
+    let asked = store::pending_requests(pool, RequestDirection::Sent, now)
+        .await?
+        .into_iter()
+        .map(|request| request.public_key);
+    Ok(contacts
+        .chain(asked)
+        .filter_map(|key| PersonPublicKey::from_text(&key).ok())
         .collect())
 }
 
@@ -295,10 +310,13 @@ pub(super) async fn route(
             Ok(false)
         }
         MailboxMessageKind::ContactResponse => {
-            eprintln!(
-                "collaboration: contact response refused: this build does not read contact responses yet"
-            );
-            Ok(false)
+            match receive_mailbox_response(context.pool, message, context.now).await? {
+                MailboxResponseOutcome::Applied => Ok(true),
+                MailboxResponseOutcome::Refused(reason) => {
+                    eprintln!("collaboration: contact response refused: {reason}");
+                    Ok(false)
+                }
+            }
         }
         // A poll keeps these for the end of the pass through [`handle`].
         MailboxMessageKind::ChildEnrollRequest => Ok(false),
@@ -621,15 +639,26 @@ pub(super) async fn deposit_for_contact(
 /// Seals `message` for the person at `address` and leaves it in the mailbox it names.
 pub(super) async fn deposit_to_address(
     key: &PersonKeyPair,
-    address: &ganbaru_collaboration::ContactAddress,
+    address: &ContactAddress,
     message: &MailboxMessage,
 ) -> Result<(), String> {
-    let mailbox = MailboxId::from_bytes(address.mailbox.mailbox_id);
-    let sealed = seal_for_contact(message, key, &mailbox, &address.encryption_key)
-        .map_err(|error| format!("seal the message: {error}"))?;
-    let target = relay_target(&address.mailbox.relay_address, address.mailbox.relay_pin);
-    deposit_message(&target, mailbox, RELAY_LOOPBACK, &sealed)
+    deposit(key, address, message)
         .await
-        .map_err(|error| format!("deposit the message: {error}"))?;
+        .map_err(|error| format!("deposit the message: {error}"))
+}
+
+/// Like [`deposit_to_address`], keeping what the relay answered for callers that report it.
+pub(crate) async fn deposit(
+    key: &PersonKeyPair,
+    address: &ContactAddress,
+    message: &MailboxMessage,
+) -> Result<(), RelayError> {
+    let mailbox = MailboxId::from_bytes(address.mailbox.mailbox_id);
+    let sealed =
+        seal_for_contact(message, key, &mailbox, &address.encryption_key).map_err(|error| {
+            RelayError::new(RelayProblem::Failed, format!("seal the message: {error}"))
+        })?;
+    let target = relay_target(&address.mailbox.relay_address, address.mailbox.relay_pin);
+    deposit_message(&target, mailbox, RELAY_LOOPBACK, &sealed).await?;
     Ok(())
 }

@@ -170,9 +170,11 @@ pub(crate) async fn receive_request(
 
 /// Stores a verified request under the admission rules every transport shares, and returns
 /// whether a row was written. A blocked requester is dropped, a repeated delivery writes
-/// nothing, a newer request replaces the person's pending one, the oldest pending requests give
-/// way past [`MAX_PENDING_RECEIVED`], and receiving a request grants no trust. The caller
-/// acknowledges every outcome alike, so a requester cannot learn that it was blocked.
+/// nothing, a newer request replaces the person's pending one, and receiving a request grants no
+/// trust. Past [`MAX_PENDING_RECEIVED`] the oldest pending requests of strangers give way first,
+/// and a stranger's request never displaces one from a contact or from someone this person sent
+/// a request: it is dropped instead. The caller acknowledges every outcome alike, so a requester
+/// cannot learn that it was blocked.
 #[cfg(any(desktop, test))]
 pub(crate) async fn admit_received_request(
     pool: &SqlitePool,
@@ -200,7 +202,12 @@ pub(crate) async fn admit_received_request(
         .map_err(|error| format!("begin contact request transaction: {error}"))?;
     store::delete_pending(&mut *tx, RequestDirection::Received, &public_key).await?;
     if store::pending_received_count(&mut *tx).await? >= MAX_PENDING_RECEIVED {
-        store::delete_oldest_pending_received(&mut *tx, MAX_PENDING_RECEIVED - 1).await?;
+        if !store::is_known_person(&mut *tx, &public_key, now).await?
+            && store::known_pending_received_count(&mut *tx, now).await? >= MAX_PENDING_RECEIVED
+        {
+            return Ok(false);
+        }
+        store::delete_oldest_pending_received(&mut *tx, MAX_PENDING_RECEIVED - 1, now).await?;
     }
     prune_handled(&mut *tx, now).await?;
     let digest = store::encode_hex(&signed.digest);
@@ -387,16 +394,6 @@ pub(crate) async fn send_request<R: Runtime>(
         };
         return Err(ContactsError::Failed(message.to_string()));
     }
-    let Some(fingerprint) = recipient.card.coordinator_fingerprint else {
-        return Err(ContactsError::RecipientUnreachable(
-            "the card carries no delivery address".to_string(),
-        ));
-    };
-    if recipient.card.endpoint_hint.is_empty() {
-        return Err(ContactsError::RecipientUnreachable(
-            "the card carries no delivery address".to_string(),
-        ));
-    }
     let key = identity.signing_key()?;
     let own_card = sign_local_card(app, identity).await?;
     let request_id = random_token("contact")?;
@@ -411,21 +408,85 @@ pub(crate) async fn send_request<R: Runtime>(
         request_id: request_id.clone(),
         signature: URL_SAFE_NO_PAD.encode(signature),
     };
-    let fingerprint_hex = store::encode_hex(&fingerprint);
-    let response =
-        unauthenticated_exchange(&recipient.card.endpoint_hint, &fingerprint_hex, message)
-            .await
-            .map_err(ContactsError::RecipientUnreachable)?;
-    match response {
-        ControlMessage::ContactRequestReceived { request_id: echoed } if echoed == request_id => {}
-        ControlMessage::Error { code, message, .. } => return Err(peer_error(&code, message)),
-        _ => {
-            return Err(ContactsError::Failed(
-                "the recipient answered with an unexpected message".to_string(),
-            ));
+    if let Err(unreachable) = deliver_by_lan(&recipient, &request_id, message).await? {
+        #[cfg(mobile)]
+        return Err(ContactsError::RecipientUnreachable(unreachable));
+        #[cfg(desktop)]
+        {
+            if recipient.card.mailbox.is_none() {
+                return Err(ContactsError::RecipientUnreachable(unreachable));
+            }
+            super::mailbox::deliver_request(
+                key,
+                &recipient,
+                &own_card,
+                &request_id,
+                signature,
+                store::now(),
+                async |address, message| {
+                    crate::collaboration::deposit(key, &address, &message).await
+                },
+            )
+            .await?;
         }
     }
-    let now = store::now();
+    store_sent_request(
+        pool,
+        &recipient,
+        card_text,
+        &request_id,
+        invite_trust,
+        message_trust,
+        store::now(),
+    )
+    .await
+}
+
+/// Delivers a request over the LAN. The inner error says why no local path answered, so another
+/// transport may carry it; whatever the recipient answers is final.
+async fn deliver_by_lan(
+    recipient: &SignedCard,
+    request_id: &str,
+    message: ControlMessage,
+) -> Result<Result<(), String>, ContactsError> {
+    let Some(fingerprint) = recipient
+        .card
+        .coordinator_fingerprint
+        .filter(|_| !recipient.card.endpoint_hint.is_empty())
+    else {
+        return Ok(Err("the card carries no delivery address".to_string()));
+    };
+    let fingerprint = store::encode_hex(&fingerprint);
+    match unauthenticated_exchange(&recipient.card.endpoint_hint, &fingerprint, message).await {
+        Ok(ControlMessage::ContactRequestReceived { request_id: echoed })
+            if echoed == request_id =>
+        {
+            Ok(Ok(()))
+        }
+        Ok(ControlMessage::Error { code, message, .. }) => Err(peer_error(&code, message)),
+        Ok(_) => Err(ContactsError::Failed(
+            "the recipient answered with an unexpected message".to_string(),
+        )),
+        Err(unreachable) => Ok(Err(unreachable)),
+    }
+}
+
+/// Records a delivered request, replacing an older pending one to the same person.
+pub(super) async fn store_sent_request(
+    pool: &SqlitePool,
+    recipient: &SignedCard,
+    card_text: &str,
+    request_id: &str,
+    invite_trust: TrustKind,
+    message_trust: TrustKind,
+    now: DateTime<Utc>,
+) -> Result<(), ContactsError> {
+    let public_key = recipient.card.public_key.to_text();
+    let fingerprint_hex = recipient
+        .card
+        .coordinator_fingerprint
+        .map(|fingerprint| store::encode_hex(&fingerprint))
+        .unwrap_or_default();
     let digest = store::encode_hex(&recipient.digest);
     let mut tx = pool
         .begin()
@@ -435,7 +496,7 @@ pub(crate) async fn send_request<R: Runtime>(
     store::insert_request(
         &mut *tx,
         NewRequest {
-            id: &request_id,
+            id: request_id,
             direction: RequestDirection::Sent,
             public_key: &public_key,
             peer_request_id: None,
@@ -495,7 +556,10 @@ async fn pending_row_in_direction(
 /// The signed card a received request carries, checked again before it grants trust. A
 /// request row may arrive from a linked device, so its stored columns are not proof that the
 /// card was ever verified here.
-async fn verified_request_card(pool: &SqlitePool, row: &RequestRow) -> Result<SignedCard, String> {
+pub(super) async fn verified_request_card(
+    pool: &SqlitePool,
+    row: &RequestRow,
+) -> Result<SignedCard, String> {
     let (card_text, card_digest) = store::request_card(pool, &row.id)
         .await?
         .ok_or_else(|| "the contact request has no stored card".to_string())?;
@@ -725,9 +789,12 @@ pub(crate) async fn poll_sent_requests(
     prune_handled(pool, now).await?;
     let mut still_pending = false;
     for row in store::pending_requests(pool, RequestDirection::Sent, now).await? {
+        // A mailbox keeps the request and its answer, so a person who names one is not
+        // unavailable while no LAN path reaches them.
+        let by_mailbox = names_mailbox(pool, &row).await?;
         if row.endpoint_hint.is_empty() || row.coordinator_fingerprint.is_empty() {
-            store::touch_request_attempt(pool, &row.id, now, Some(RECIPIENT_UNAVAILABLE_CODE))
-                .await?;
+            let code = (!by_mailbox).then_some(RECIPIENT_UNAVAILABLE_CODE);
+            store::touch_request_attempt(pool, &row.id, now, code).await?;
             still_pending = true;
             continue;
         }
@@ -743,10 +810,23 @@ pub(crate) async fn poll_sent_requests(
         let response =
             unauthenticated_exchange(&row.endpoint_hint, &row.coordinator_fingerprint, message)
                 .await;
+        if by_mailbox && response.is_err() {
+            store::touch_request_attempt(pool, &row.id, now, None).await?;
+            still_pending = true;
+            continue;
+        }
         let resolved = apply_status_response(pool, &row, response, now).await?;
         still_pending |= !resolved;
     }
     Ok(still_pending)
+}
+
+/// Whether the card a sent request was addressed to names a mailbox.
+async fn names_mailbox(pool: &SqlitePool, row: &RequestRow) -> Result<bool, String> {
+    Ok(store::request_card(pool, &row.id)
+        .await?
+        .and_then(|(card, _)| decode_card_text(&card).ok())
+        .is_some_and(|card| card.card.mailbox.is_some()))
 }
 
 /// Records one status answer for a sent request. Returns true when the row left `pending`.

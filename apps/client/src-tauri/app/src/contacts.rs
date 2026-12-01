@@ -38,6 +38,9 @@ pub enum ContactsError {
     CardRevoked(String),
     /// The recipient could not be reached through the hint in the card.
     RecipientUnreachable(String),
+    /// The recipient's mailbox takes no more messages, or no more from this network, for now.
+    #[cfg_attr(mobile, allow(dead_code))]
+    MailboxFull(String),
     /// The row changed since the frontend last read it.
     RevisionConflict(String),
     Failed(String),
@@ -59,6 +62,7 @@ impl ContactsError {
             | Self::InvalidCard(message)
             | Self::CardRevoked(message)
             | Self::RecipientUnreachable(message)
+            | Self::MailboxFull(message)
             | Self::RevisionConflict(message)
             | Self::Failed(message) => message,
         }
@@ -84,8 +88,10 @@ pub struct CardView {
     pub verification_code: String,
     pub display_name: String,
     pub color: u8,
-    /// Empty when nobody can reach this person right now.
+    /// Empty when nobody can reach this person over the LAN right now.
     pub endpoint_hint: String,
+    /// Whether the card names a relay mailbox, which takes requests while no LAN path answers.
+    pub has_mailbox: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -325,10 +331,12 @@ pub async fn contacts_parse_card<R: Runtime>(
         color: signed.card.color,
         verification_code: signed.verification_code(),
         contact_id: signed.card.public_key.contact_id(),
-        has_endpoint: signed.card.coordinator_fingerprint.is_some()
-            && signed.card.endpoint_hint.parse().is_ok_and(|endpoint| {
-                ganbaru_handoff::dial::validate_dial_endpoint(endpoint).is_ok()
-            }),
+        // Only desktops deliver through a mailbox.
+        has_endpoint: (cfg!(desktop) && signed.card.mailbox.is_some())
+            || (signed.card.coordinator_fingerprint.is_some()
+                && signed.card.endpoint_hint.parse().is_ok_and(|endpoint| {
+                    ganbaru_handoff::dial::validate_dial_endpoint(endpoint).is_ok()
+                })),
         is_self: identity.is_some_and(|identity| identity.public_key == signed.card.public_key),
         existing_state: existing.and_then(|row| ContactState::parse(&row.state)),
         pending_sent,
@@ -380,8 +388,22 @@ pub async fn contacts_accept_request<R: Runtime>(
         store::now(),
     )
     .await?;
+    wake_mailbox_pass(&app);
     snapshot(&app, &pool).await
 }
+
+/// Has the mailbox pass send an answer that is owed through a mailbox without waiting its
+/// interval.
+#[cfg(desktop)]
+fn wake_mailbox_pass<R: Runtime>(app: &AppHandle<R>) {
+    use tauri::Manager;
+    app.state::<crate::collaboration::CollaborationPass>()
+        .wake();
+}
+
+/// Android polls no mailbox and owes no answer through one.
+#[cfg(mobile)]
+fn wake_mailbox_pass<R: Runtime>(_app: &AppHandle<R>) {}
 
 #[tauri::command]
 pub async fn contacts_decline_request<R: Runtime>(
@@ -396,6 +418,7 @@ pub async fn contacts_decline_request<R: Runtime>(
         requests::RequestClosure::Decline,
     )
     .await?;
+    wake_mailbox_pass(&app);
     snapshot(&app, &pool).await
 }
 

@@ -1592,12 +1592,46 @@ impl MaterializeHook for OverrideHook {
     }
 }
 
+/// Group ids of [`TEXTS`].
+pub(super) mod text_group {
+    use ganbaru_sync_contracts::GroupId;
+
+    use crate::manifest::group_id;
+
+    /// The encoded block text.
+    pub(in crate::tests) const TEXT: GroupId = group_id(0);
+}
+
+/// Encoded block texts, whose concurrent versions a manifest with merge bases can merge.
+pub(super) const TEXTS: TableSpec = TableSpec {
+    id: TEXTS_TABLE,
+    name: "fixture_texts",
+    groups: &[GroupSpec {
+        id: text_group::TEXT,
+        name: "text",
+        kind: MergeKind::Register,
+        storage: GroupStorage::Columns(&[ColumnSpec {
+            name: "text",
+            ty: ColumnType::Text { max_chars: 8_192 },
+        }]),
+        references: &[],
+        surfaced: true,
+        recoverable: false,
+        bumps_revision: false,
+    }],
+    holds_deletes: false,
+    ..MEMOS
+};
+
+/// `fixture_texts`.
+pub(super) const TEXTS_TABLE: TableId = TableId(FIXTURE_TABLE_IDS + 21);
+
 /// The fixture domain.
 pub(super) const FIXTURE_DOMAIN: DomainManifest = DomainManifest {
     name: "fixture",
     table_ids: TableIdRange {
         first: FIXTURE_TABLE_IDS,
-        last: FIXTURE_TABLE_IDS + 20,
+        last: FIXTURE_TABLE_IDS + 21,
     },
     tables: &[
         ITEMS,
@@ -1621,6 +1655,7 @@ pub(super) const FIXTURE_DOMAIN: DomainManifest = DomainManifest {
         BOARDS,
         SCROLLS,
         OVERRIDES,
+        TEXTS,
     ],
     derived: &["fixture_items_index", "fixture_list_counts"],
     local: &[
@@ -1714,6 +1749,7 @@ pub(super) const FIXTURE_SCOPES: &[TableScope] = &[
     personal(NODE_NOTES_TABLE),
     personal(EDGE_NOTES_TABLE),
     personal(NOTE_POINTERS_TABLE),
+    personal(TEXTS_TABLE),
 ];
 
 /// The vault scope rules followed by [`FIXTURE_SCOPES`].
@@ -1944,6 +1980,10 @@ fn fixture_schema() -> String {
              id TEXT PRIMARY KEY CHECK (trim(id) <> ''),
              draft_id TEXT REFERENCES fixture_drafts(id) ON DELETE CASCADE,
              body TEXT NOT NULL CHECK (length(body) <= 40)
+         );
+         CREATE TABLE fixture_texts (
+             id TEXT PRIMARY KEY CHECK (trim(id) <> ''),
+             text TEXT NOT NULL CHECK (length(text) <= 8192)
          );
          CREATE TABLE fixture_memos (
              id TEXT PRIMARY KEY CHECK (trim(id) <> ''),

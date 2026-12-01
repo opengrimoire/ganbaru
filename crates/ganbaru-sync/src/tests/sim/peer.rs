@@ -220,7 +220,7 @@ async fn store_pages(rng: &mut Rng, to: &mut Replica, ops: &[Vec<u8>]) -> (bool,
 /// writers of `skipped` devices, the way one direction of a peer exchange does: the pages of
 /// writers that carry authorization entries first and applied, then the rest. Returns whether
 /// `to` stored anything new.
-async fn forward(
+pub(super) async fn forward(
     rng: &mut Rng,
     from: &mut Replica,
     to: &mut Replica,
@@ -266,7 +266,7 @@ async fn forward(
 /// ahead of the operation lanes: past a held lane, past a fork, and whatever the operation
 /// vectors cover. Draws nothing from the simulation's random source. Returns whether `to` stored
 /// anything new.
-async fn pull_record_pages(from: &mut Replica, to: &mut Replica) -> bool {
+pub(super) async fn pull_record_pages(from: &mut Replica, to: &mut Replica) -> bool {
     let mut cursor = RecordCursor::default();
     let mut stored = false;
     for _ in 0..RECORD_ROUNDS {
@@ -299,7 +299,7 @@ async fn pull_record_pages(from: &mut Replica, to: &mut Replica) -> bool {
 /// `from`, until nothing more arrives. A forked writer's records past its fork reach other
 /// replicas only this way, since operation vectors stop at the fork. Draws nothing from the
 /// simulation's random source. Returns whether `to` stored anything new.
-async fn fetch_wanted_records(from: &mut Replica, to: &mut Replica) -> bool {
+pub(super) async fn fetch_wanted_records(from: &mut Replica, to: &mut Replica) -> bool {
     let mut stored = false;
     for _ in 0..RECORD_ROUNDS {
         let wants = to
@@ -364,7 +364,7 @@ async fn hash_at(replica: &mut Replica, writer: WriterId, seq: u64) -> Option<[u
 /// two branches of one writer apart when they have the same length, and a peer topology lets a
 /// member store one branch from a copy while the anchor stores the other. Returns whether
 /// either side stored new evidence.
-async fn probe_forks(x: &mut Replica, y: &mut Replica) -> bool {
+pub(super) async fn probe_forks(x: &mut Replica, y: &mut Replica) -> bool {
     let (vx, vy) = (x.stored_vector().await, y.stored_vector().await);
     let mut found = false;
     for (writer, seq) in vx.iter() {

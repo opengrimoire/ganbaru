@@ -2,7 +2,7 @@
 //! relay, a removed device opens nothing sealed after its removal, an admin repairs a wrong epoch
 //! registration, an admin that lags behind a rotation or a demotion leaves the relay alone, a
 //! removed admin's key leaves the relay although a planted floor keeps pulls from draining, a
-//! stalled flush registers nothing, a rotation during a pass ends it without failure, asset
+//! device whose key delivery is gone recovers from the relay's entry, a rotation during a pass ends it without failure, asset
 //! chunks round trip and a tampered chunk is refused, and an access proof bound to another
 //! connection is refused. An admin of a claimed space claims a further one without a setup token.
 
@@ -50,6 +50,7 @@ use tokio::sync::oneshot;
 
 mod authorization;
 mod checkpoint;
+mod epoch;
 mod head;
 mod mailbox;
 mod proposal;
@@ -498,7 +499,7 @@ fn a_removed_device_pulls_nothing_sealed_after_its_removal() {
         assert_eq!(rotated.registered, vec![2]);
         assert_eq!(rotated.epoch, 2);
 
-        // The phone opens epoch 2 from the records the hub delivered under epoch 1.
+        // The phone opens epoch 2 from the key epoch record the relay serves its epoch 1 key.
         let caught_up = phone.pass(&relay).await;
         assert_eq!(caught_up.problem, None);
         assert_eq!(caught_up.epoch, 2);
@@ -507,19 +508,14 @@ fn a_removed_device_pulls_nothing_sealed_after_its_removal() {
         phone.replica.seal_note("note-from-phone-at-two").await;
         assert_eq!(phone.pass(&relay).await.problem, None);
 
-        // The tablet learns its removal and opens nothing sealed after it.
+        // The tablet pulls and opens nothing. Its removal reaches it over a direct connection.
         let removed = tablet.pass(&relay).await;
-        assert!(removed.problem.is_some());
-        assert_eq!(removed.epoch, 1);
+        assert_eq!(removed.problem, Some(RelayProblem::EpochAhead));
+        assert_eq!((removed.epoch, removed.pulled), (1, 0));
         tablet.replica.apply().await;
         assert!(!tablet.replica.has_note("note-after-removal").await);
         assert!(!tablet.replica.has_note("note-from-phone-at-two").await);
-        let view = tablet.view().await;
-        assert!(
-            view.devices.iter().any(
-                |device| device.device_id == TABLET_DEVICE && device.removed_revision.is_some()
-            )
-        );
+        assert!(tablet.relay_keys().await.key(2).is_none());
         let writer = phone.replica.writer.id();
         assert!(
             tablet.replica.stored().await.get(&writer) < phone.replica.stored().await.get(&writer)
@@ -968,7 +964,7 @@ async fn lagging_admin_keeps_the_rotation(label: &str, lag: Lag) {
         }
     }
 
-    // The phone holds an admin key but has not reached the rotation: it repairs nothing.
+    // The phone holds an admin key but has not read what the hub pushed: it repairs nothing.
     let max_bytes = if lag == Lag::ByteBound {
         1
     } else {
@@ -976,28 +972,24 @@ async fn lagging_admin_keeps_the_rotation(label: &str, lag: Lag) {
     };
     let lagging = phone.admin_pass(&relay, max_bytes).await;
     assert_eq!(lagging.repaired, None, "{lagging:?}");
-    assert_eq!(lagging.epoch, 1, "{lagging:?}");
-    assert!(lagging.problem.is_some(), "{lagging:?}");
-    if lag == Lag::ByteBound {
-        assert!(lagging.pulled > 0 && lagging.more, "{lagging:?}");
-    }
     assert_eq!(relay_epoch(&pool).await, 2);
     let kept = hub_device.pass(&relay).await;
     assert_eq!((kept.epoch, kept.repaired), (2, None), "{kept:?}");
     assert!(kept.registered.is_empty(), "{kept:?}");
 
-    if lag == Lag::ByteBound {
-        // Once it drains, the phone opens epoch 2, and neither side repairs or registers again.
-        let mut passes = 0;
-        loop {
-            let caught_up = phone.admin_pass(&relay, MAX_EXCHANGE_BYTES).await;
-            assert_eq!(caught_up.repaired, None, "{caught_up:?}");
-            if caught_up.epoch == 2 {
-                break;
-            }
-            passes += 1;
-            assert!(passes < 4, "{caught_up:?}");
+    // The entry and the authorization lane take it to epoch 2 whatever the operation lane lacks,
+    // and neither side repairs or registers again.
+    let mut passes = 0;
+    loop {
+        let caught_up = phone.admin_pass(&relay, MAX_EXCHANGE_BYTES).await;
+        assert_eq!(caught_up.repaired, None, "{caught_up:?}");
+        if caught_up.epoch == 2 {
+            break;
         }
+        passes += 1;
+        assert!(passes < 4, "{caught_up:?}");
+    }
+    if lag == Lag::ByteBound {
         for _ in 0..2 {
             for settled in [
                 hub_device.pass(&relay).await,
@@ -1008,8 +1000,8 @@ async fn lagging_admin_keeps_the_rotation(label: &str, lag: Lag) {
                 assert!(settled.registered.is_empty(), "{settled:?}");
             }
         }
-        assert_eq!(relay_epoch(&pool).await, 2);
     }
+    assert_eq!(relay_epoch(&pool).await, 2);
     pool.close().await;
     hub_device.close().await;
     phone.close().await;
@@ -1017,37 +1009,48 @@ async fn lagging_admin_keeps_the_rotation(label: &str, lag: Lag) {
 }
 
 #[test]
-fn a_device_whose_flush_stalls_does_not_register_the_next_epoch() {
+fn a_device_whose_key_delivery_is_gone_recovers_over_the_relay() {
     block_on(async {
         let relay = start_relay("relay-stall").await;
         let (mut hub_device, members) = keyed_space("stall", &[PHONE_DEVICE, TABLET_DEVICE]).await;
         let mut members = members.into_iter();
-        let phone = members.next().expect("phone");
+        let mut phone = members.next().expect("phone");
         let tablet = members.next().expect("tablet");
         hub_device.claim(&relay).await;
         for keyed in [&hub_device, &phone, &tablet] {
             assert_eq!(keyed.pass(&relay).await.problem, None);
         }
 
-        // The hub compacts an operation the relay never received, so its flush meets a gap
-        // before the record that opens epoch 2.
+        // The hub compacts an operation the relay never received, so the operation lane meets a
+        // gap before the record that opens epoch 2. The rotation registers all the same.
         hub_device.replica.seal_note("note-before-removal").await;
         remove_and_rotate(&mut hub_device, TABLET_DEVICE).await;
         hub_device.replica.seal_note("note-after-removal").await;
         assert!(hub_device.replica.compact().await > 0);
-        let stalled = hub_device.pass(&relay).await;
-        assert!(stalled.registered.is_empty(), "{stalled:?}");
-        assert_eq!(stalled.epoch, 1, "{stalled:?}");
-        assert_eq!(
-            stalled.problem,
-            Some(RelayProblem::RelayBehind),
-            "{stalled:?}"
-        );
-        assert_eq!(stalled.undelivered, None, "{stalled:?}");
+        let rotated = hub_device.pass(&relay).await;
+        assert_eq!(rotated.registered, vec![2], "{rotated:?}");
+        assert_eq!(rotated.epoch, 2, "{rotated:?}");
+        assert_eq!(rotated.problem, Some(RelayProblem::Gap), "{rotated:?}");
         let pool = relay_database(&relay).await;
-        assert_eq!(relay_epoch(&pool).await, 1);
+        assert_eq!(relay_epoch(&pool).await, 2);
         pool.close().await;
-        assert_eq!(phone.pass(&relay).await.epoch, 1);
+
+        // The entry holds the phone's envelope, and the lane read with it holds the removal.
+        let recovered = phone.pass(&relay).await;
+        assert_eq!(recovered.epoch, 2, "{recovered:?}");
+        assert_eq!(phone.view().await.key_epoch, 2);
+        phone.replica.seal_note("note-from-phone-at-two").await;
+        let pushed = phone.pass(&relay).await;
+        assert!(pushed.pushed > 0, "{pushed:?}");
+        hub_device.pass(&relay).await;
+        hub_device.replica.apply().await;
+        assert!(hub_device.replica.has_note("note-from-phone-at-two").await);
+
+        // The tablet has no envelope there.
+        let removed = tablet.pass(&relay).await;
+        assert_eq!(removed.problem, Some(RelayProblem::EpochAhead));
+        assert_eq!(removed.pulled, 0, "{removed:?}");
+        assert!(tablet.relay_keys().await.key(2).is_none());
         hub_device.close().await;
         phone.close().await;
         tablet.close().await;
@@ -1299,6 +1302,8 @@ fn removed_admin_key_leaves_the_relay_without_a_drained_pull() {
                 &RelayAdminCommand::RelayEpochRepair {
                     epoch: 1,
                     access_key: &access.public_key(),
+                    entry: None,
+                    revoked_through: 0,
                 },
             )
             .await

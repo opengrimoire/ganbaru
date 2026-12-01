@@ -323,8 +323,10 @@ fn relay_requests() -> Vec<relay::RelayRequest> {
         admin(RelayAdminAction::Wipe),
         admin(RelayAdminAction::RemoveSpace),
         admin(RelayAdminAction::RelayEpochRepair {
-            epoch: 1,
+            epoch: 2,
             access_key: relay_key(1),
+            entry: Some("AAEC".to_string()),
+            revoked_through: 1,
         }),
         RelayRequest::State,
         RelayRequest::Push {
@@ -432,6 +434,7 @@ fn relay_responses() -> Vec<relay::RelayResponse> {
         RelayResponse::AdminApplied { counter: 2 },
         RelayResponse::State {
             current_epoch: 1,
+            entry_digest: Some(checkpoint_text(4)),
             writers: vec![RelayWriterRange {
                 writer: writer(),
                 floor: 1,

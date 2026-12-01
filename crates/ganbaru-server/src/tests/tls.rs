@@ -455,12 +455,10 @@ async fn devices_claim_authenticate_push_pull_and_rotate_over_tls() {
             stale: true
         }
     );
-    let RelayResponse::Records { records, .. } =
-        removed.send(&RelayRequest::Pull { have: Vec::new() }).await
-    else {
-        panic!("expected records");
-    };
-    assert_eq!(records, vec![encode_relay_bytes(&bytes)]);
+    assert_eq!(
+        refusal(&removed.send(&RelayRequest::Pull { have: Vec::new() }).await),
+        Some(RelayRefusalCode::StaleEpoch)
+    );
     let RelayResponse::Epochs {
         entries,
         current_epoch,
@@ -577,24 +575,53 @@ impl Client {
         epoch: u32,
         key: &RelayAccessKeyPair,
     ) -> RelayResponse {
+        self.revoke(space, signer, counter, epoch, key, 0).await
+    }
+
+    /// A repair of `epoch` with its key that refuses every credential up to `revoked_through`.
+    async fn revoke(
+        &mut self,
+        space: SpaceId,
+        signer: &AdminKeyPair,
+        counter: u64,
+        epoch: u32,
+        key: &RelayAccessKeyPair,
+        revoked_through: u32,
+    ) -> RelayResponse {
+        let request = self.revocation(space, signer, counter, epoch, key, revoked_through);
+        self.send(&request).await
+    }
+
+    fn revocation(
+        &self,
+        space: SpaceId,
+        signer: &AdminKeyPair,
+        counter: u64,
+        epoch: u32,
+        key: &RelayAccessKeyPair,
+        revoked_through: u32,
+    ) -> RelayRequest {
         let access_key = key.public_key();
         let payload = self.binding(space).admin_payload(
             counter,
             &RelayAdminCommand::RelayEpochRepair {
                 epoch,
                 access_key: &access_key,
+                entry: None,
+                revoked_through,
             },
         );
-        self.send(&RelayRequest::Admin {
+        RelayRequest::Admin {
             action: RelayAdminAction::RelayEpochRepair {
                 epoch,
                 access_key: encode_relay_bytes(access_key.as_bytes()),
+                entry: None,
+                revoked_through,
             },
             counter,
             signer: encode_relay_bytes(signer.public_key().as_bytes()),
             signature: encode_relay_bytes(&signer.sign(RELAY_ADMIN_DOMAIN, &payload)),
-        })
-        .await
+        }
     }
 
     async fn push(&mut self, bytes: &[u8]) -> RelayResponse {
@@ -950,13 +977,7 @@ async fn a_stale_session_gets_no_state() {
         Some(RelayRefusalCode::StaleEpoch)
     );
 
-    // A lagging member still catches up through Pull, Epochs, and Wait.
-    let RelayResponse::Records { records, .. } =
-        removed.send(&RelayRequest::Pull { have: Vec::new() }).await
-    else {
-        panic!("expected records");
-    };
-    assert_eq!(records, vec![encode_relay_bytes(&sealed)]);
+    // A lagging member still reads the next epoch's entry, and nothing else.
     let RelayResponse::Epochs {
         current_epoch,
         entries,
@@ -967,8 +988,8 @@ async fn a_stale_session_gets_no_state() {
     };
     assert_eq!((current_epoch, entries.len()), (2, 1));
     assert_eq!(
-        removed.send(&wait_for_records()).await,
-        RelayResponse::Waited { ready: true }
+        refusal(&removed.send(&wait_for_records()).await),
+        Some(RelayRefusalCode::StaleEpoch)
     );
     // The session stays usable after the refusal.
     assert_eq!(
@@ -1339,6 +1360,7 @@ async fn a_recreated_space_never_repeats_a_generation() {
 mod authorization;
 mod checkpoint;
 mod claims;
+mod epoch;
 mod head;
 mod mailbox;
 mod proposal;

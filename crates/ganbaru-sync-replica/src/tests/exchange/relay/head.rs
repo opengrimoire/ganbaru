@@ -21,7 +21,7 @@ fn now() -> i64 {
 
 impl Keyed {
     /// Runs `use_session` on a session of this device that quarantined `quarantined`.
-    fn session<'a>(
+    pub(super) fn session<'a>(
         &'a self,
         quarantined: &'a BTreeSet<String>,
         own_writers: &'a BTreeSet<WriterId>,

@@ -32,6 +32,8 @@ Key epoch records stay plain signed operations on the relay, because a lagging m
 
 Each epoch has its own relay access key pair, an Ed25519 key seeded from a subkey of the epoch key. A device authenticates by signing the TLS exporter of its session, so the credential proves it opened that epoch and a captured signature replays on no other connection. The relay stores only public keys, so it cannot impersonate a device to another relay or derive the space key. It also cannot check that a registered key is the real next one, so the first registration wins, and an admin repairs a wrong one with a signed command.
 
+A credential of an older epoch obtains only the next key epoch record, for a bounded window. Credentials per device are not needed to cut a removed one: only a device the rotation kept opens that record, so the record itself separates kept members from removed ones, and the relay learns no more about devices than the record already shows.
+
 ## Encrypted backups
 
 A backup file (`GBBK`) seals a whole-vault archive in fixed-size chunks under a random file key, each chunk bound to the header digest, its index, and a final-chunk flag, so truncation, reordering, and swapped chunks fail. The file key is sealed separately, so a backup opens with the space key or the recovery kit and a kit holder needs no device. [Sync](../../data/sync.md#bootstrap-assets-backup-and-compaction) owns the behavior.

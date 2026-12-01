@@ -50,7 +50,7 @@ pub use proposal::{
 };
 
 /// Version of the relay exchange; a relay refuses any other version.
-pub const RELAY_PROTOCOL_VERSION: u16 = 4;
+pub const RELAY_PROTOCOL_VERSION: u16 = 5;
 /// Default TCP port of a relay server.
 pub const RELAY_PORT: u16 = 43_823;
 /// Signature domain of a relay access credential.
@@ -118,6 +118,8 @@ const SIGNATURE_TEXT_LENGTH: usize = base64_length(SIGNATURE_BYTES);
 const MAX_RECORD_TEXT_BYTES: usize = base64_length(MAX_RELAY_RECORD_BYTES);
 const MAX_CHUNK_TEXT_BYTES: usize = base64_length(MAX_RELAY_ASSET_CHUNK_BYTES);
 const MAX_ENTRY_TEXT_BYTES: usize = base64_length(MAX_RELAY_EPOCH_ENTRY_BYTES);
+/// Length of a SHA-256 digest in base64url text.
+const DIGEST_TEXT_LENGTH: usize = base64_length(32);
 const MAILBOX_TEXT_LENGTH: usize = MAILBOX_ID_BYTES * 2;
 const MAX_MAILBOX_MESSAGE_TEXT_BYTES: usize = base64_length(MAX_MAILBOX_MESSAGE_BYTES);
 const CHECKPOINT_TEXT_LENGTH: usize = base64_length(RELAY_CHECKPOINT_LOCATOR_BYTES);
@@ -388,10 +390,20 @@ impl RelayBinding {
             }
             RelayAdminCommand::Wipe => payload.push(ADMIN_COMMAND_WIPE),
             RelayAdminCommand::RemoveSpace => payload.push(ADMIN_COMMAND_REMOVE_SPACE),
-            RelayAdminCommand::RelayEpochRepair { epoch, access_key } => {
+            RelayAdminCommand::RelayEpochRepair {
+                epoch,
+                access_key,
+                entry,
+                revoked_through,
+            } => {
                 payload.push(ADMIN_COMMAND_EPOCH_REPAIR);
                 payload.extend_from_slice(&epoch.to_be_bytes());
                 payload.extend_from_slice(access_key.as_bytes());
+                payload.extend_from_slice(&revoked_through.to_be_bytes());
+                // Everything before the entry has a fixed length, and an entry is never empty.
+                if let Some(entry) = entry {
+                    payload.extend_from_slice(entry);
+                }
             }
         }
         payload
@@ -481,10 +493,18 @@ pub enum RelayAdminCommand<'a> {
     /// Sets the space's current epoch and its access key, also below the current epoch, and
     /// deletes every epoch, record, and asset chunk stored above it. The relay cannot check that a
     /// registered epoch key is the real one, so this is how an admin undoes a wrong registration;
-    /// the admin counter, not the epoch, keeps it from being replayed.
+    /// the admin counter, not the epoch, keeps it from being replayed. Every proposal, log head,
+    /// and checkpoint grant goes too, and every session of the space ends.
     RelayEpochRepair {
         epoch: u32,
         access_key: &'a RelayAccessPublicKey,
+        /// Key epoch entry the epoch serves from now on. Without one, an epoch whose key stays
+        /// keeps its entry and any other has none. A large one fits only a frame of an
+        /// authenticated connection.
+        entry: Option<&'a [u8]>,
+        /// Newest epoch whose credentials the relay refuses from now on; zero refuses none
+        /// early. It must be below `epoch`.
+        revoked_through: u32,
     },
 }
 
@@ -501,7 +521,12 @@ pub enum RelayAdminAction {
     /// See [`RelayAdminCommand::RemoveSpace`].
     RemoveSpace,
     /// See [`RelayAdminCommand::RelayEpochRepair`].
-    RelayEpochRepair { epoch: u32, access_key: String },
+    RelayEpochRepair {
+        epoch: u32,
+        access_key: String,
+        entry: Option<String>,
+        revoked_through: u32,
+    },
 }
 
 /// A request a device sends to a relay.
@@ -718,8 +743,20 @@ impl Frame for RelayRequest {
                 {
                     check_fixed_text("relay admin key", key, KEY_TEXT_LENGTH)?;
                 }
-                if let RelayAdminAction::RelayEpochRepair { access_key, .. } = action {
+                if let RelayAdminAction::RelayEpochRepair {
+                    epoch,
+                    access_key,
+                    entry,
+                    revoked_through,
+                } = action
+                {
                     check_fixed_text("relay access key", access_key, KEY_TEXT_LENGTH)?;
+                    if let Some(entry) = entry {
+                        check_bounded_text("relay epoch entry", entry, MAX_ENTRY_TEXT_BYTES)?;
+                    }
+                    if revoked_through >= epoch {
+                        return Err("relay epoch repair revokes its own epoch".to_string());
+                    }
                 }
                 check_fixed_text("relay admin key", signer, KEY_TEXT_LENGTH)?;
                 check_fixed_text("relay signature", signature, SIGNATURE_TEXT_LENGTH)
@@ -1004,6 +1041,8 @@ pub enum RelayResponse {
     /// State of the space.
     State {
         current_epoch: u32,
+        /// SHA-256 of the current epoch's key epoch entry, when the relay holds one.
+        entry_digest: Option<String>,
         writers: Vec<RelayWriterRange>,
         stored_bytes: u64,
         quota_bytes: u64,
@@ -1155,8 +1194,14 @@ impl Frame for RelayResponse {
                 Ok(())
             }
             Self::State {
-                writers, admins, ..
+                entry_digest,
+                writers,
+                admins,
+                ..
             } => {
+                if let Some(digest) = entry_digest {
+                    check_fixed_text("relay epoch entry digest", digest, DIGEST_TEXT_LENGTH)?;
+                }
                 if writers.len() > MAX_WRITERS_PER_SPACE {
                     return Err("relay state has too many writers".to_string());
                 }
@@ -1522,9 +1567,30 @@ mod tests {
         let repair = |counter: u64, epoch: u32, access_key| {
             binding().admin_payload(
                 counter,
-                &RelayAdminCommand::RelayEpochRepair { epoch, access_key },
+                &RelayAdminCommand::RelayEpochRepair {
+                    epoch,
+                    access_key,
+                    entry: None,
+                    revoked_through: 0,
+                },
             )
         };
+        let closing = |entry, revoked_through| {
+            binding().admin_payload(
+                2,
+                &RelayAdminCommand::RelayEpochRepair {
+                    epoch: 5,
+                    access_key: &next,
+                    entry,
+                    revoked_through,
+                },
+            )
+        };
+        let with_entry = closing(Some(&b"entry"[..]), 0);
+        assert_ne!(with_entry, closing(None, 0));
+        assert_ne!(with_entry, closing(Some(&b"other"[..]), 0));
+        assert_ne!(with_entry, closing(Some(&b"entry"[..]), 4));
+        assert_ne!(closing(None, 0), closing(None, 4));
         let repaired = repair(2, 5, &next);
         assert_ne!(repaired, repair(2, 4, &next));
         assert_ne!(repaired, repair(2, 5, &public));
@@ -1540,6 +1606,8 @@ mod tests {
                 &RelayAdminCommand::RelayEpochRepair {
                     epoch: 5,
                     access_key: &next,
+                    entry: None,
+                    revoked_through: 0,
                 }
             )
         );
@@ -1669,15 +1737,34 @@ mod tests {
 
     #[test]
     fn epoch_repairs_validate_their_access_key_and_stale_counters_name_the_next_one() {
-        let repair = |access_key: String| RelayRequest::Admin {
+        let full = |access_key: String, entry, revoked_through| RelayRequest::Admin {
             action: RelayAdminAction::RelayEpochRepair {
                 epoch: 3,
                 access_key,
+                entry,
+                revoked_through,
             },
             counter: 7,
             signer: encode_relay_bytes(&[1; PUBLIC_KEY_BYTES]),
             signature: encode_relay_bytes(&[2; SIGNATURE_BYTES]),
         };
+        let repair = |access_key: String| full(access_key, None, 0);
+        let key = encode_relay_bytes(&[3; PUBLIC_KEY_BYTES]);
+        for (entry, revoked_through, accepted) in [
+            (Some("AAEC".to_string()), 2, true),
+            (None, 2, true),
+            (None, 3, false),
+            (None, u32::MAX, false),
+            (Some(String::new()), 0, false),
+            (Some("!!!!".to_string()), 0, false),
+            (Some("A".repeat(MAX_ENTRY_TEXT_BYTES)), 0, true),
+            (Some("A".repeat(MAX_ENTRY_TEXT_BYTES + 1)), 0, false),
+        ] {
+            assert_eq!(
+                full(key.clone(), entry, revoked_through).validate().is_ok(),
+                accepted
+            );
+        }
         assert!(
             repair(encode_relay_bytes(&[3; PUBLIC_KEY_BYTES]))
                 .validate()

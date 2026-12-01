@@ -10,6 +10,7 @@ use ganbaru_sync_contracts::{
     AdminKeyPair, RelayAccessKeyPair, RelayAssetHeader, RelayAssetId, RelayRecordHeader, SpaceId,
     SpaceKey, WriterId,
 };
+use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -489,6 +490,8 @@ async fn an_epoch_repair_lowers_the_epoch_and_deletes_everything_above_it() {
     let repair = AdminChange::RelayEpochRepair {
         epoch: 2,
         access_key: second,
+        entry: None,
+        revoked_through: 0,
     };
     assert_eq!(
         code_of(
@@ -500,6 +503,8 @@ async fn an_epoch_repair_lowers_the_epoch_and_deletes_everything_above_it() {
                     AdminChange::RelayEpochRepair {
                         epoch: 0,
                         access_key: second,
+                        entry: None,
+                        revoked_through: 0,
                     },
                     8,
                 )
@@ -508,7 +513,7 @@ async fn an_epoch_repair_lowers_the_epoch_and_deletes_everything_above_it() {
         RelayRefusalCode::BadRequest
     );
     store
-        .apply_admin(&space, &owner.public_key(), 1, repair, 8)
+        .apply_admin(&space, &owner.public_key(), 1, repair.clone(), 8)
         .await
         .unwrap();
     // A replay of the same signed repair is refused by the counter, whatever the epoch.
@@ -588,6 +593,8 @@ async fn an_epoch_repair_with_another_key_drops_what_the_wrong_key_wrote() {
             AdminChange::RelayEpochRepair {
                 epoch: 2,
                 access_key: real,
+                entry: None,
+                revoked_through: 0,
             },
             4,
         )
@@ -597,23 +604,36 @@ async fn an_epoch_repair_with_another_key_drops_what_the_wrong_key_wrote() {
     assert_eq!(ranges(&state), vec![(writer, 1, 2)]);
     assert_eq!(state.stored_bytes, u64::try_from(kept.len()).unwrap());
     assert_eq!(store.credential(&space, 2).await.unwrap().access_key, real);
-    // The wrong entry is gone; the holder of the real key fills it in by registering again.
+    // The wrong entry is gone, and a registration from a credential of the old epoch, whose
+    // holder may be the removed person, cannot fill it: only the admin's repair does.
+    assert_eq!(store.state(&space).await.unwrap().entry_digest, None);
+    store
+        .register_epoch(&space, 1, 2, &real, b"planted entry", 5)
+        .await
+        .unwrap();
     assert!(store.epochs(&space, 0).await.unwrap().entries.is_empty());
     store
-        .register_epoch(&space, 1, 2, &real, b"real entry", 5)
+        .apply_admin(
+            &space,
+            &owner.public_key(),
+            5,
+            AdminChange::RelayEpochRepair {
+                epoch: 2,
+                access_key: real,
+                entry: Some(b"real entry".to_vec()),
+                revoked_through: 0,
+            },
+            6,
+        )
         .await
         .unwrap();
     assert_eq!(
         store.epochs(&space, 0).await.unwrap().entries,
         vec![(2, b"real entry".to_vec())]
     );
-    store
-        .register_epoch(&space, 1, 2, &real, b"other entry", 6)
-        .await
-        .unwrap();
     assert_eq!(
-        store.epochs(&space, 0).await.unwrap().entries,
-        vec![(2, b"real entry".to_vec())]
+        store.state(&space).await.unwrap().entry_digest,
+        Some(Sha256::digest(b"real entry").into())
     );
 }
 
@@ -805,6 +825,7 @@ async fn assets_store_read_and_expire_in_order_of_last_read() {
 mod authorization;
 mod checkpoint;
 mod claims;
+mod epoch;
 mod head;
 mod mailbox;
 mod proposal;

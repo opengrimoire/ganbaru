@@ -23,15 +23,18 @@ use crate::limits::{
     MAX_RATE_LIMITED_SOURCES, PRE_AUTH_DEADLINE, PRE_AUTH_FRAME_TIMEOUT, RateLimiter, SourceKey,
     TLS_HANDSHAKE_TIMEOUT, WRITE_TIMEOUT,
 };
-use crate::store::{AdminChange, ClaimAuthority, ClaimRequest, RelayStore, StoreError};
+use crate::store::{
+    AdminChange, ClaimAuthority, ClaimRequest, EpochPage, EpochStanding, RelayStore, StoreError,
+};
 use ganbaru_handoff::protocol::relay::{
-    MAX_RELAY_ADMIN_KEYS, RELAY_ADMIN_DOMAIN, RELAY_AUTH_DOMAIN, RELAY_CLAIM_ADMIN_DOMAIN,
-    RELAY_CLAIM_DOMAIN, RELAY_EPOCH_DOMAIN, RELAY_EXPORTER_BYTES, RELAY_EXPORTER_LABEL,
-    RELAY_PROTOCOL_VERSION, RELAY_WAIT_TIMEOUT, RelayAdminAction, RelayAdminCommand,
-    RelayAuthorizedClaim, RelayBinding, RelayCheckpointLocator, RelayEpochEntry, RelayRefusalCode,
-    RelayRequest, RelayResponse, RelaySetupToken, RelayWriterRange, decode_relay_access_key,
-    decode_relay_admin_key, decode_relay_asset, decode_relay_bytes, decode_relay_signature,
-    decode_relay_space, decode_relay_writer, encode_relay_asset, encode_relay_bytes,
+    MAX_RELAY_ADMIN_KEYS, MAX_RELAY_EPOCH_ENTRY_BYTES, RELAY_ADMIN_DOMAIN, RELAY_AUTH_DOMAIN,
+    RELAY_CLAIM_ADMIN_DOMAIN, RELAY_CLAIM_DOMAIN, RELAY_EPOCH_DOMAIN, RELAY_EXPORTER_BYTES,
+    RELAY_EXPORTER_LABEL, RELAY_PROTOCOL_VERSION, RELAY_WAIT_TIMEOUT, RelayAdminAction,
+    RelayAdminCommand, RelayAuthorizedClaim, RelayBinding, RelayCheckpointLocator, RelayEpochEntry,
+    RelayRefusalCode, RelayRequest, RelayResponse, RelaySetupToken, RelayWriterRange,
+    decode_relay_access_key, decode_relay_admin_key, decode_relay_asset, decode_relay_bytes,
+    decode_relay_signature, decode_relay_space, decode_relay_writer, encode_relay_asset,
+    encode_relay_bytes,
 };
 use ganbaru_handoff::protocol::{
     MAX_CONTROL_BYTES, MAX_UNAUTHENTICATED_CONTROL_BYTES, SyncSeq, read_frame, read_frame_body,
@@ -51,7 +54,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::io::AsyncWriteExt;
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::{Notify, RwLock};
+use tokio::sync::{Notify, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use tokio::time::Instant;
 use tokio_rustls::TlsAcceptor;
 use tokio_rustls::server::TlsStream;
@@ -469,6 +472,29 @@ fn is_unknown_space(error: &StoreError) -> bool {
     )
 }
 
+/// The refusal for a credential below the current epoch.
+fn stale_epoch() -> (RelayResponse, Next) {
+    refused(
+        RelayRefusalCode::StaleEpoch,
+        "the space moved to a newer epoch; authenticate at it",
+    )
+}
+
+/// A space's generation lock as one request holds it.
+enum HeldGeneration<'a> {
+    Read(RwLockReadGuard<'a, u64>),
+    Write(RwLockWriteGuard<'a, u64>),
+}
+
+impl HeldGeneration<'_> {
+    fn value(&self) -> u64 {
+        match self {
+            Self::Read(guard) => **guard,
+            Self::Write(guard) => **guard,
+        }
+    }
+}
+
 /// The refusal for an admin request on a space the relay does not hold. It matches the store's
 /// answer to an unknown signer on a hosted space, so the admin path does not reveal which
 /// spaces exist.
@@ -780,6 +806,18 @@ impl Session {
                 "access signature is invalid",
             );
         }
+        // A credential that catches up learns that its next epoch exists and nothing beyond it.
+        let current_epoch = match self
+            .shared
+            .store
+            .standing(&space, epoch, unix_time_ms())
+            .await
+        {
+            Ok(EpochStanding::Current) => epoch,
+            Ok(EpochStanding::CatchUp) => epoch.saturating_add(1),
+            Ok(EpochStanding::Closed) => return stale_epoch(),
+            Err(error) => return store_failure(error),
+        };
         let Some(permit) = self.shared.authenticated.try_acquire(self.source) else {
             return refused(RelayRefusalCode::Busy, "relay is at its connection limit");
         };
@@ -793,8 +831,8 @@ impl Session {
         (
             RelayResponse::Authenticated {
                 epoch,
-                current_epoch: credential.current_epoch,
-                stale: epoch < credential.current_epoch,
+                current_epoch,
+                stale: epoch < current_epoch,
             },
             Next::Continue,
         )
@@ -926,12 +964,26 @@ impl Session {
                 }
                 RelayAdminAction::Wipe => AdminChange::Wipe,
                 RelayAdminAction::RemoveSpace => AdminChange::RemoveSpace,
-                RelayAdminAction::RelayEpochRepair { epoch, access_key } => {
-                    AdminChange::RelayEpochRepair {
-                        epoch: *epoch,
-                        access_key: decode_relay_access_key(access_key)?,
-                    }
-                }
+                RelayAdminAction::RelayEpochRepair {
+                    epoch,
+                    access_key,
+                    entry,
+                    revoked_through,
+                } => AdminChange::RelayEpochRepair {
+                    epoch: *epoch,
+                    access_key: decode_relay_access_key(access_key)?,
+                    entry: entry
+                        .as_deref()
+                        .map(|entry| {
+                            decode_relay_bytes(
+                                "relay epoch entry",
+                                entry,
+                                MAX_RELAY_EPOCH_ENTRY_BYTES,
+                            )
+                        })
+                        .transpose()?,
+                    revoked_through: *revoked_through,
+                },
             };
             Ok((
                 change,
@@ -948,12 +1000,17 @@ impl Session {
             AdminChange::RemoveKey(key) => RelayAdminCommand::RemoveKey(key),
             AdminChange::Wipe => RelayAdminCommand::Wipe,
             AdminChange::RemoveSpace => RelayAdminCommand::RemoveSpace,
-            AdminChange::RelayEpochRepair { epoch, access_key } => {
-                RelayAdminCommand::RelayEpochRepair {
-                    epoch: *epoch,
-                    access_key,
-                }
-            }
+            AdminChange::RelayEpochRepair {
+                epoch,
+                access_key,
+                entry,
+                revoked_through,
+            } => RelayAdminCommand::RelayEpochRepair {
+                epoch: *epoch,
+                access_key,
+                entry: entry.as_deref(),
+                revoked_through: *revoked_through,
+            },
         };
         let payload = self.binding(space).admin_payload(counter, &command);
         if !signer.verify(RELAY_ADMIN_DOMAIN, &payload, &signature) {
@@ -1021,47 +1078,74 @@ impl Session {
                 "an admin replaced the space's epoch keys; authenticate again",
             );
         };
-        let current = lock.read().await;
-        if *current != generation {
+        // Registering moves the epoch, so it waits for every request a credential of the current
+        // epoch already has running, and no request that passed the check below runs after it.
+        let held = if matches!(request, RelayRequest::RegisterEpoch { .. }) {
+            HeldGeneration::Write(lock.write().await)
+        } else {
+            HeldGeneration::Read(lock.read().await)
+        };
+        if held.value() != generation {
             return refused(
                 RelayRefusalCode::Authentication,
                 "an admin replaced the space's epoch keys; authenticate again",
             );
         }
-        // A wait only reads, so it must not hold off an admin change for its whole timeout.
-        let _generation = (!matches!(request, RelayRequest::Wait { .. })).then_some(current);
+        let standing = match self
+            .shared
+            .store
+            .standing(&space, epoch, unix_time_ms())
+            .await
+        {
+            Ok(standing) => standing,
+            Err(error) => return store_failure(error),
+        };
+        match standing {
+            EpochStanding::Current => {}
+            EpochStanding::CatchUp => match &request {
+                RelayRequest::Epochs { after } => {
+                    let page = self
+                        .shared
+                        .store
+                        .catch_up_entry(&space, epoch, *after)
+                        .await;
+                    return match page {
+                        Ok(page) => (epochs_response(page), Next::Continue),
+                        Err(error) => store_failure(error),
+                    };
+                }
+                // The store accepts only the repeat of the registration that already happened.
+                RelayRequest::RegisterEpoch { .. } => {}
+                _ => return stale_epoch(),
+            },
+            EpochStanding::Closed => return stale_epoch(),
+        }
+        // A wait only reads, so it must not hold off an admin change or a registration for its
+        // whole timeout.
+        let _generation = (!matches!(request, RelayRequest::Wait { .. })).then_some(held);
         let store = &self.shared.store;
         let result = match request {
-            // A session below the current epoch may still read what was sealed for it, but not
-            // the space's writer ranges, usage, or admin set.
-            RelayRequest::State => match store.state(&space).await {
-                Ok(state) if state.current_epoch > epoch => {
-                    return refused(
-                        RelayRefusalCode::StaleEpoch,
-                        "the space moved to a newer epoch; authenticate at it",
-                    );
-                }
-                result => result.map(|state| RelayResponse::State {
-                    current_epoch: state.current_epoch,
-                    writers: state
-                        .writers
-                        .iter()
-                        .map(|range| RelayWriterRange {
-                            writer: range.writer.to_hex(),
-                            floor: range.floor,
-                            next: range.next,
-                        })
-                        .collect(),
-                    stored_bytes: state.stored_bytes,
-                    quota_bytes: state.quota_bytes,
-                    admins: state
-                        .admins
-                        .iter()
-                        .map(|admin| encode_relay_bytes(admin.as_bytes()))
-                        .collect(),
-                    admin_counter: state.admin_counter,
-                }),
-            },
+            RelayRequest::State => store.state(&space).await.map(|state| RelayResponse::State {
+                current_epoch: state.current_epoch,
+                entry_digest: state.entry_digest.map(|digest| encode_relay_bytes(&digest)),
+                writers: state
+                    .writers
+                    .iter()
+                    .map(|range| RelayWriterRange {
+                        writer: range.writer.to_hex(),
+                        floor: range.floor,
+                        next: range.next,
+                    })
+                    .collect(),
+                stored_bytes: state.stored_bytes,
+                quota_bytes: state.quota_bytes,
+                admins: state
+                    .admins
+                    .iter()
+                    .map(|admin| encode_relay_bytes(admin.as_bytes()))
+                    .collect(),
+                admin_counter: state.admin_counter,
+            }),
             RelayRequest::Push { records } => {
                 let mut decoded = Vec::with_capacity(records.len());
                 for text in &records {
@@ -1104,7 +1188,7 @@ impl Session {
                         authorization_after,
                         proposals_after,
                     };
-                    self.wait(space, epoch, &have, lanes).await
+                    self.wait(space, epoch, generation, &have, lanes).await
                 }
                 Err(error) => return bad_request(&error),
             },
@@ -1139,21 +1223,7 @@ impl Session {
                 return self.authorization_pull(space, epoch, after).await;
             }
             RelayRequest::Epochs { after } => {
-                store
-                    .epochs(&space, after)
-                    .await
-                    .map(|page| RelayResponse::Epochs {
-                        current_epoch: page.current_epoch,
-                        entries: page
-                            .entries
-                            .iter()
-                            .map(|(epoch, entry)| RelayEpochEntry {
-                                epoch: *epoch,
-                                entry: encode_relay_bytes(entry),
-                            })
-                            .collect(),
-                        more: page.more,
-                    })
+                store.epochs(&space, after).await.map(epochs_response)
             }
             RelayRequest::RegisterEpoch {
                 epoch: new_epoch,
@@ -1167,7 +1237,7 @@ impl Session {
                         decode_relay_bytes(
                             "relay epoch entry",
                             &entry,
-                            ganbaru_handoff::protocol::relay::MAX_RELAY_EPOCH_ENTRY_BYTES,
+                            MAX_RELAY_EPOCH_ENTRY_BYTES,
                         )?,
                         decode_relay_signature(&signature)?,
                     ))
@@ -1193,7 +1263,7 @@ impl Session {
                         unix_time_ms(),
                     )
                     .await;
-                if result.is_ok() {
+                if result.is_ok() && standing == EpochStanding::Current {
                     self.shared.wake(&space);
                 }
                 result.map(|()| RelayResponse::EpochRegistered { epoch: new_epoch })
@@ -1283,11 +1353,13 @@ impl Session {
 
     /// Answers whether records the device lacks are ready. The request's frame memory is
     /// released while it sleeps, so idle waits never hold the budget; after a wake the check
-    /// runs only if memory is free now, and otherwise the device is told to pull.
+    /// runs only if memory is free now, and otherwise the device is told to pull. A wait whose
+    /// credential went stale ends the same way without reading anything: the pull finds out.
     async fn wait(
         &mut self,
         space: SpaceId,
         epoch: u32,
+        generation: u64,
         have: &HashMap<WriterId, u64>,
         lanes: LaneCursors,
     ) -> Result<RelayResponse, StoreError> {
@@ -1295,7 +1367,7 @@ impl Session {
         let notified = notify.notified();
         tokio::pin!(notified);
         notified.as_mut().enable();
-        if self.has_new(&space, epoch, have, lanes).await? {
+        if self.has_new(&space, epoch, generation, have, lanes).await? {
             return Ok(RelayResponse::Waited { ready: true });
         }
         self.reservation = None;
@@ -1309,19 +1381,31 @@ impl Session {
         if self.reservation.is_none() {
             return Ok(RelayResponse::Waited { ready: true });
         }
-        let ready = self.has_new(&space, epoch, have, lanes).await?;
+        let ready = self.has_new(&space, epoch, generation, have, lanes).await?;
         Ok(RelayResponse::Waited { ready })
     }
 
-    /// Whether the relay holds records after `have`, or a lane record after `lanes`.
+    /// Whether the relay holds records after `have`, or a lane record after `lanes`. Also true,
+    /// without a look at either, for a session whose keys were replaced or whose epoch is no
+    /// longer current.
     async fn has_new(
         &self,
         space: &SpaceId,
         epoch: u32,
+        generation: u64,
         have: &HashMap<WriterId, u64>,
         lanes: LaneCursors,
     ) -> Result<bool, StoreError> {
+        let Some(lock) = self.shared.existing_generation(space) else {
+            return Ok(true);
+        };
+        let held = lock.read().await;
         let store = &self.shared.store;
+        if *held != generation
+            || store.standing(space, epoch, unix_time_ms()).await? != EpochStanding::Current
+        {
+            return Ok(true);
+        }
         if let Some(after) = lanes.proposals_after
             && store.has_proposal_after(space, after).await?
         {
@@ -1341,6 +1425,21 @@ struct LaneCursors {
     authorization_after: u64,
     /// Absent for a device that does not read proposals.
     proposals_after: Option<u64>,
+}
+
+fn epochs_response(page: EpochPage) -> RelayResponse {
+    RelayResponse::Epochs {
+        current_epoch: page.current_epoch,
+        entries: page
+            .entries
+            .iter()
+            .map(|(epoch, entry)| RelayEpochEntry {
+                epoch: *epoch,
+                entry: encode_relay_bytes(entry),
+            })
+            .collect(),
+        more: page.more,
+    }
 }
 
 fn records_response(page: crate::store::PullPage) -> RelayResponse {

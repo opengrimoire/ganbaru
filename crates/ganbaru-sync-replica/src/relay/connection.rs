@@ -139,12 +139,17 @@ impl Connection {
             },
             RelayAdminCommand::Wipe => RelayAdminAction::Wipe,
             RelayAdminCommand::RemoveSpace => RelayAdminAction::RemoveSpace,
-            RelayAdminCommand::RelayEpochRepair { epoch, access_key } => {
-                RelayAdminAction::RelayEpochRepair {
-                    epoch: *epoch,
-                    access_key: encode_relay_bytes(access_key.as_bytes()),
-                }
-            }
+            RelayAdminCommand::RelayEpochRepair {
+                epoch,
+                access_key,
+                entry,
+                revoked_through,
+            } => RelayAdminAction::RelayEpochRepair {
+                epoch: *epoch,
+                access_key: encode_relay_bytes(access_key.as_bytes()),
+                entry: entry.map(encode_relay_bytes),
+                revoked_through: *revoked_through,
+            },
             RelayAdminCommand::Claim { .. } => {
                 return Err("a claim is not an admin request".to_string().into());
             }

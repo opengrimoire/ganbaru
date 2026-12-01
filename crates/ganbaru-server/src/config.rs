@@ -2,8 +2,8 @@
 //! through an argument parser dependency.
 
 use crate::store::{
-    CheckpointPolicy, ClaimPolicy, DEFAULT_MAX_AGE, DEFAULT_QUOTA_BYTES, MIN_MAX_AGE,
-    MIN_QUOTA_BYTES, MailboxPolicy, RetentionPolicy,
+    CheckpointPolicy, ClaimPolicy, DEFAULT_MAX_AGE, DEFAULT_QUOTA_BYTES, EpochPolicy,
+    MAX_CATCH_UP_WINDOW, MIN_MAX_AGE, MIN_QUOTA_BYTES, MailboxPolicy, RetentionPolicy,
 };
 use ganbaru_handoff::protocol::relay::{RELAY_PORT, RelaySetupCode, RelaySetupToken};
 use ganbaru_sync_contracts::SpaceId;
@@ -41,6 +41,7 @@ Anchor: an always-on copy of one vault. It can read the vault, so run it on hard
 Relay: holds encrypted changes for devices that are not online together. It cannot read them.
   ganbaru-server relay [--listen <address:port>] [--quota-mib <n>] [--max-age-days <n>]
                        [--max-mailboxes <n>] [--max-checkpoints <n>] [--max-claims <n>]
+                       [--catch-up-days <n>]
   ganbaru-server relay setup --endpoint <host:port> [--endpoint <host:port> ...]
   ganbaru-server relay spaces
   ganbaru-server relay remove-space --space <space id>
@@ -57,6 +58,7 @@ relay                runs the relay on 0.0.0.0:43823 unless --listen is given. T
                      with the shared spaces it adds: a vault that adds some keeps half of it, and they share the rest.
                      A vault adds up to 64 without a setup code; 0 turns that off.
                      It holds up to 1024 contact mailboxes, each created with a setup code; 0 turns them off.
+                     A device that was away while a removal changed the keys catches up for 30 days.
 relay setup          prints a one-time setup code that lets one desktop add this relay.
 relay spaces         lists the vaults this relay stores, with their epoch and stored bytes.
 relay remove-space   deletes one vault and everything stored for it. Stop the relay first.
@@ -79,6 +81,8 @@ pub struct ServeConfig {
     pub checkpoints: CheckpointPolicy,
     /// How many further spaces a vault may claim without a setup code.
     pub claims: ClaimPolicy,
+    /// How long a device that was away while the keys changed can catch up.
+    pub epochs: EpochPolicy,
 }
 
 /// Settings of the `relay setup` and `anchor setup` commands.
@@ -301,6 +305,7 @@ fn parse_serve(flags: Flags) -> Result<ServeConfig, String> {
             "--max-mailboxes",
             "--max-checkpoints",
             "--max-claims",
+            "--catch-up-days",
         ],
     )?;
     let listen = parse_listen(&flags)?;
@@ -342,6 +347,19 @@ fn parse_serve(flags: Flags) -> Result<ServeConfig, String> {
     if let Some(value) = single(&flags, "--max-claims")? {
         claims.max_claims_per_claimant = parse_count("--max-claims", &value)?;
     }
+    let mut epochs = EpochPolicy::default();
+    if let Some(value) = single(&flags, "--catch-up-days")? {
+        epochs.catch_up_window = parse_count("--catch-up-days", &value)?
+            .checked_mul(SECONDS_PER_DAY)
+            .map(Duration::from_secs)
+            .filter(|window| *window <= MAX_CATCH_UP_WINDOW)
+            .ok_or_else(|| {
+                format!(
+                    "--catch-up-days must be at most {}",
+                    MAX_CATCH_UP_WINDOW.as_secs() / SECONDS_PER_DAY
+                )
+            })?;
+    }
     Ok(ServeConfig {
         data_dir: data_dir(&flags)?,
         listen,
@@ -352,6 +370,7 @@ fn parse_serve(flags: Flags) -> Result<ServeConfig, String> {
         mailboxes,
         checkpoints,
         claims,
+        epochs,
     })
 }
 
@@ -496,6 +515,25 @@ mod tests {
         assert!(parse_text("relay --data-dir d --max-claims 1 --max-claims 2").is_err());
         assert!(parse_text("anchor --data-dir d --max-claims 4").is_err());
         assert!(USAGE.contains(&format!("up to {DEFAULT_MAX_CLAIMS_PER_CLAIMANT} without")));
+        assert_eq!(config.epochs, EpochPolicy::default());
+        assert!(USAGE.contains(&format!(
+            "catches up for {} days",
+            EpochPolicy::default().catch_up_window.as_secs() / SECONDS_PER_DAY
+        )));
+        for (days, accepted) in [(0, true), (7, true), (365, true), (366, false)] {
+            match parse_text(&format!("relay --data-dir d --catch-up-days {days}")) {
+                Ok(Command::Relay(config)) => {
+                    assert!(accepted, "{days}");
+                    assert_eq!(
+                        config.epochs.catch_up_window.as_secs(),
+                        days * SECONDS_PER_DAY
+                    );
+                }
+                _ => assert!(!accepted, "{days}"),
+            }
+        }
+        assert!(parse_text("relay --data-dir d --catch-up-days 99999999999999999").is_err());
+        assert!(parse_text("anchor --data-dir d --catch-up-days 4").is_err());
         let Command::Relay(config) = parse_text(
             "relay --data-dir d --listen 127.0.0.1:9000 --quota-mib 100 --max-age-days 7",
         )

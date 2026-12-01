@@ -6,6 +6,7 @@
 //! member that withholds, replays, or replaces one delays a join and confirms none.
 
 use super::authorization::{lane_key, seal_key};
+use super::epoch::{CatchUpRead, CaughtUp};
 use super::proposal::{deposit, proof};
 use super::{
     Authenticated, Connection, MAX_EPOCH_STEPS, ProposalRole, RelayError, RelayLimits, RelayPass,
@@ -374,7 +375,7 @@ impl RelaySession<'_> {
     }
 
     /// A connection at the newest key epoch this device holds, with the lane read on it. A
-    /// relay ahead of this device serves the epochs in between and the lane first.
+    /// relay ahead of this device serves its way to the current epoch and the lane there first.
     async fn reach_lane(
         &self,
         target: &RelayTarget,
@@ -400,6 +401,12 @@ impl RelaySession<'_> {
                         "the relay is behind this device's key epoch",
                     ));
                 }
+                Authenticated::Closed => {
+                    return Err(RelayError::new(
+                        RelayProblem::EpochAhead,
+                        "the relay closed this device's key epoch",
+                    ));
+                }
                 Authenticated::KeyMismatch => {
                     return Err(RelayError::new(
                         RelayProblem::AccessRefused,
@@ -407,15 +414,16 @@ impl RelaySession<'_> {
                     ));
                 }
             };
-            if current != epoch {
-                self.admit_epochs(&mut connection, epoch, pass).await?;
-            }
-            self.pull_authorization(&mut connection, &keys, relay, pass)
-                .await?;
             if current == epoch {
+                self.pull_authorization(&mut connection, &keys, relay, pass)
+                    .await?;
                 return Ok((connection, keys, epoch));
             }
-            if self.open_keys().await?.newest_epoch() <= Some(epoch) {
+            let at = (connection, epoch);
+            let caught_up = self
+                .catch_up(target, relay, at, CatchUpRead::Authorization, pass)
+                .await?;
+            if caught_up != CaughtUp::Advanced {
                 return Err(RelayError::new(
                     RelayProblem::EpochAhead,
                     "the relay is at a key epoch this device cannot open yet",

@@ -139,6 +139,8 @@ async fn invariant_8_a_new_epoch_a_wipe_and_a_repair_remove_every_head() {
         Some(AdminChange::RelayEpochRepair {
             epoch: 1,
             access_key: access(&space, 1).public_key(),
+            entry: None,
+            revoked_through: 0,
         }),
     ] {
         let dir = TempDir::new();

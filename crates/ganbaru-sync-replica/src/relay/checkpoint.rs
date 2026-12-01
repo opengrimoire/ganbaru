@@ -109,7 +109,9 @@ impl RelaySession<'_> {
                 connection,
                 current,
             } if current == epoch => connection,
-            super::Authenticated::Session { .. } | super::Authenticated::UnknownEpoch => {
+            super::Authenticated::Session { .. }
+            | super::Authenticated::UnknownEpoch
+            | super::Authenticated::Closed => {
                 return Err(RelayError::new(
                     RelayProblem::EpochUnsettled,
                     "the relay is not at this device's newest key epoch",

@@ -25,8 +25,8 @@ use crate::checkpoint::{
 use crate::manifest::vault::{chat, projects, quick_notes};
 use crate::merge;
 use crate::{
-    CheckpointImport, CheckpointRefusal, HistoryBoundary, JoinConfirmation, Joiner, SelectedHead,
-    SpaceContext, StoreRefusal, SyncError,
+    CheckpointImport, CheckpointRefusal, HistoryBoundary, JOIN_NONCE_LIFETIME_MS, JoinConfirmation,
+    Joiner, SelectedHead, SpaceContext, StoreRefusal, SyncError,
 };
 use ganbaru_sync_contracts::checkpoint::CheckpointError;
 
@@ -385,6 +385,33 @@ fn an_imported_space_stays_joining_until_a_head_extending_the_import_confirms_it
             engine.selected_head(&mut joiner.conn, space).await.unwrap(),
             Some(imported)
         );
+        let now = 5_000_000_000;
+        let conn = &mut joiner.conn;
+        assert_eq!(engine.join_nonce(conn, space, now).await.unwrap(), None);
+        let nonce = engine.draw_join_nonce(conn, space, now).await.unwrap();
+        assert!(nonce.is_some());
+        let last = now + JOIN_NONCE_LIFETIME_MS - 1;
+        for (at, expected) in [
+            (now, nonce),
+            (last, nonce),
+            (last + 1, None),
+            (now - 1, None),
+        ] {
+            assert_eq!(engine.join_nonce(conn, space, at).await.unwrap(), expected);
+        }
+        assert_eq!(
+            engine.draw_join_nonce(conn, space, last).await.unwrap(),
+            nonce
+        );
+        let rotated = engine.draw_join_nonce(conn, space, last + 1).await.unwrap();
+        assert!(rotated.is_some() && rotated != nonce);
+        crate::joining::record_joining(conn, space).await.unwrap();
+        assert_eq!(
+            engine.join_nonce(conn, space, last + 1).await.unwrap(),
+            None
+        );
+        engine.draw_join_nonce(conn, space, now).await.unwrap();
+
         let unheld = SelectedHead {
             revision: imported.revision + 1,
             entry_hash: [0x77; 32],
@@ -428,6 +455,12 @@ fn an_imported_space_stays_joining_until_a_head_extending_the_import_confirms_it
                 .await
                 .unwrap(),
             JoinConfirmation::NotJoining
+        );
+        let conn = &mut joiner.conn;
+        assert_eq!(engine.join_nonce(conn, space, now).await.unwrap(), None);
+        assert_eq!(
+            engine.draw_join_nonce(conn, space, now).await.unwrap(),
+            None
         );
         // The founder's own space never joins.
         assert_eq!(

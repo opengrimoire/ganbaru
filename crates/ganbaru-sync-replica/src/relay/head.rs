@@ -283,14 +283,6 @@ impl RelaySession<'_> {
             return Ok(Vec::new());
         };
         let own = self.holder.device_key();
-        let anchors = view.devices.iter().any(|device| {
-            device.device_id == self.own_device_id
-                && device.removed_revision.is_none()
-                && device.device_key == own.public_key()
-        });
-        if !anchors {
-            return Ok(Vec::new());
-        }
         let mut answered = BTreeMap::new();
         for signed in requests {
             if answers(self.ctx.space, &view, self.quarantined, signed) {

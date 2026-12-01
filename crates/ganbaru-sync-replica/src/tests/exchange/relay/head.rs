@@ -296,6 +296,10 @@ fn invariant_8_a_head_confirms_nothing_once_the_log_moved_past_who_signed_or_ask
             ("closed", moved(&|v| v.closed_revision = Some(1))),
             ("frozen", moved(&|v| v.frozen_at = Some(1))),
             (
+                "a removal waits for its key epoch",
+                moved(&|v| v.pending_removal = Some(MADE_UP_DEVICE.to_string())),
+            ),
+            (
                 "handed over",
                 moved(&|v| v.anchor_device_id = PHONE_DEVICE.to_string()),
             ),

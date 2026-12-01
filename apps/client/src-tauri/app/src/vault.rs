@@ -748,14 +748,28 @@ async fn pick_folder(
 
 #[cfg(desktop)]
 fn existing_documents_directory(app: &tauri::AppHandle) -> Option<PathBuf> {
-    app.path().document_dir().ok().filter(|path| path.is_dir())
+    default_data_parent(app).ok().filter(|path| path.is_dir())
 }
 
 #[cfg(desktop)]
 fn default_data_parent(app: &tauri::AppHandle) -> Result<PathBuf, String> {
-    app.path()
-        .document_dir()
-        .map_err(|e| format!("find Documents folder: {e}"))
+    let paths = app.path();
+    documents_or_home_folder(paths.document_dir().ok(), paths.home_dir().ok())
+}
+
+/// The system's Documents folder, or `Documents` in the home folder on a system that configures none, as minimal
+/// Linux desktops without XDG user directories do.
+#[cfg(desktop)]
+fn documents_or_home_folder(
+    documents: Option<PathBuf>,
+    home: Option<PathBuf>,
+) -> Result<PathBuf, String> {
+    documents
+        .or_else(|| home.map(|home| home.join("Documents")))
+        .ok_or_else(|| {
+            "find Documents folder: the system names neither a Documents nor a home folder"
+                .to_string()
+        })
 }
 
 #[cfg(mobile)]

@@ -27,6 +27,15 @@ describe("vault setup errors", () => {
     expect(vaultSetupErrorText(both, format)).toBe("change: denied. general: no documents folder.");
   });
 
+  it("says one cause once when using the default location fails for the reason it could not be loaded", () => {
+    const location = recordVaultSetupFailure(NO_VAULT_SETUP_ERRORS, "location", { raw: "no documents folder", action: "general" });
+    const same = recordVaultSetupFailure(location, "attempt", { raw: "no documents folder", action: "default" });
+    const other = recordVaultSetupFailure(location, "attempt", { raw: "denied", action: "default" });
+
+    expect(vaultSetupErrorText(same, format)).toBe("default: no documents folder.");
+    expect(vaultSetupErrorText(other, format)).toBe("default: denied. general: no documents folder.");
+  });
+
   it("replaces the startup failure with a later attempt's failure", () => {
     const startup = recordVaultSetupFailure(NO_VAULT_SETUP_ERRORS, "attempt", { raw: "locked", action: "startup" });
     const retried = recordVaultSetupFailure(startup, "attempt", { raw: "denied", action: "import" });

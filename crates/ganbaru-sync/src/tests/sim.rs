@@ -22,6 +22,7 @@ mod peer;
 mod people;
 mod relay;
 mod spaces;
+mod text;
 
 use std::collections::{BTreeMap, BTreeSet};
 

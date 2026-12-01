@@ -422,6 +422,27 @@ describe("finishing a share", () => {
     }
   });
 
+  it.each(["not_shared", "relay_unavailable"] as const)("bounds a finishing share whose first invite failed with %s", async (code) => {
+    vi.useFakeTimers();
+    try {
+      api.loadScopeAccess.mockResolvedValueOnce(privateAccess()).mockResolvedValue(access({ sharing: "pending" }));
+      api.shareSummary.mockResolvedValue(counts);
+      api.shareScope.mockResolvedValue([]);
+      api.issueInvitation.mockRejectedValue({ code, message: "x" });
+      const store = await sharing();
+      store.open(projectOne);
+      await vi.advanceTimersByTimeAsync(0);
+      await store.submit(invite("inherit"));
+      expect(store.access?.sharing).toBe("pending");
+      expect(store.failure?.error.code).toBe(code === "not_shared" ? undefined : code);
+      await vi.advanceTimersByTimeAsync(SHARE_FINISH_TIMEOUT_MS);
+      expect(store.state).toMatchObject({ phase: "ready", result: { kind: "finishStalled" } });
+      store.close();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("never reports a stall after the dialog closed or the share finished", async () => {
     vi.useFakeTimers();
     try {

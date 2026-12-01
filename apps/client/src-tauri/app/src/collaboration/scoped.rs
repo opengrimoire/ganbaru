@@ -1262,11 +1262,11 @@ pub(super) async fn share_keeping_separate(
             }
             let founded = runtime.request_shared_space(root)?;
             let charter = pass_answer(founded, "found the shared space").await?;
+            publish_context(pool, &charter).await;
+            await_bound(pool, target).await?;
             let Some(project) = project else {
-                publish_context(pool, &charter).await;
                 return Ok(Vec::new());
             };
-            publish_context(pool, &charter).await;
             adopt_earlier_shares(
                 pool,
                 runtime,
@@ -1287,6 +1287,7 @@ pub(super) async fn share_keeping_separate(
                 child_spaces,
             )
             .await?;
+            await_bound(pool, target).await?;
             Ok(Vec::new())
         }
     }
@@ -1798,6 +1799,33 @@ pub(super) async fn found_child(
     Ok(charter)
 }
 
+/// Waits until the bind of a scope just founded applied here, so a command that follows the
+/// share, such as its first invitation, finds the scope shared. The pass that founds a space
+/// only reserves its root, and a later pass applies the bind. A scope still pending after
+/// [`BIND_WAIT`] is left to finish on its own, and its access view says so.
+#[cfg(desktop)]
+async fn await_bound(pool: &SqlitePool, target: &ScopeTarget) -> Result<(), CollaborationError> {
+    let deadline = tokio::time::Instant::now() + BIND_WAIT;
+    loop {
+        let pending = space_of_scope(pool, target.kind, &target.root_key)
+            .await
+            .map_err(|error| CollaborationError::Failed(error.to_string()))?
+            .is_none_or(|found| found.state == ScopeState::Pending);
+        if !pending || tokio::time::Instant::now() >= deadline {
+            return Ok(());
+        }
+        tokio::time::sleep(BIND_POLL).await;
+    }
+}
+
+/// How long a founding command waits for the bind of its root to apply.
+#[cfg(desktop)]
+const BIND_WAIT: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// How often a founding command reads the scope while it waits for the bind.
+#[cfg(desktop)]
+const BIND_POLL: std::time::Duration = std::time::Duration::from_millis(50);
+
 /// Publishes the context of a space just founded. The space exists either way; a context the
 /// write misses follows on the next pass.
 #[cfg(desktop)]
@@ -1917,9 +1945,10 @@ pub(super) async fn set_restricted(
         Ok(None) => Err(CollaborationError::NotChildSpace(
             "the scope does not live in a shared space".to_string(),
         )),
-        Ok(Some(parent)) => found_child(pool, runtime, root, &parent, wanted, child_spaces)
-            .await
-            .map(drop),
+        Ok(Some(parent)) => {
+            found_child(pool, runtime, root, &parent, wanted, child_spaces).await?;
+            await_bound(pool, target).await
+        }
     }
 }
 

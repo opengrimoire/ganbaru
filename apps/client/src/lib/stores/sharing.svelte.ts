@@ -47,6 +47,7 @@ import {
   type ShareState,
   type ShareTarget,
   earlierShareKey,
+  showsFinishing,
   mergeEarlierAnswers,
   withEarlierAnswers,
   type EarlierAnswers,
@@ -109,10 +110,13 @@ function disarmFinishTimer(): void {
   finishTimer = null;
 }
 
-/** Arms the bound while a ready phase shows a finishing share, and disarms it once that phase moves on. */
+/**
+ * Arms the bound while a ready phase shows a finishing share, whatever else it shows, and disarms it once that phase
+ * moves on or the finishing share failed in its own place.
+ */
 function syncFinishTimer(): void {
   const current = state;
-  if (current.phase !== "ready" || current.access.sharing !== "pending" || current.result.kind !== "none") {
+  if (current.phase !== "ready" || !showsFinishing(current)) {
     disarmFinishTimer();
     return;
   }

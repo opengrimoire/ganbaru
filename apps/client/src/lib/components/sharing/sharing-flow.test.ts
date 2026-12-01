@@ -288,6 +288,21 @@ describe("a finishing share past its bound", () => {
     expect(transition(stalled, { type: "refreshed", token: 1, access: shared({ sharing: "pending" }) })).toMatchObject({ result: { kind: "finishStalled" } });
   });
 
+  it("reports a command that outran the share as finishing, and still stalls beside another failure", () => {
+    const invite: ShareRequest = { kind: "invite", personKey: "k1", level: "can_edit", accessEndsAt: null, share: { membership: "inherit", keepSeparate: [] } };
+    const submitting = transition(opened(target, privateAccess), { type: "summarized", token: 1, summary });
+    const running = transition(submitting, { type: "submit", token: 2, request: invite });
+    const failed = (code: "not_shared" | "no_mailbox") =>
+      transition(running, { type: "failed", token: 2, error: { code }, retry: { ...invite, share: null }, access: shared({ sharing: "pending" }) });
+    expect(failed("not_shared")).toMatchObject({ phase: "ready", access: { sharing: "pending" }, result: { kind: "none" } });
+    const other = failed("no_mailbox");
+    expect(other).toMatchObject({ result: { kind: "failed" } });
+    expect(transition(other, { type: "finishStalled", token: 2 })).toMatchObject({ result: { kind: "finishStalled" } });
+    const sync = transition(opened(target, shared({ sharing: "pending" })), { type: "submit", token: 2, request: { kind: "finishSharing" } });
+    const own = transition(sync, { type: "failed", token: 2, error: { code: "failed" } });
+    expect(transition(own, { type: "finishStalled", token: 2 })).toBe(own);
+  });
+
   it("asks for sync only while sharing is finishing", () => {
     expect(transition(pending(), { type: "submit", token: 2, request: { kind: "finishSharing" } }).phase).toBe("submitting");
     const ready = opened(target, shared());

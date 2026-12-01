@@ -384,8 +384,9 @@ impl RuntimeState {
     }
 
     /// A receiver that sees a change whenever the join pass changes a join record or purges
-    /// the space of an ended join, or a space pass stores new authorization records, so the
-    /// invitation list and the admissions it shows can refresh.
+    /// the space of an ended join, a space pass stores new authorization records, or a scope
+    /// starts or finishes being bound, so the invitation list, the admissions it shows, and
+    /// how a scope is shared can refresh.
     pub fn collaboration_changes(&self) -> watch::Receiver<u64> {
         self.collaboration_changes.subscribe()
     }
@@ -1477,6 +1478,8 @@ struct ServiceState {
     records: RecordExchange,
     /// The shared spaces of the vault, which the pass runs after the personal space.
     spaces: space_pass::Spaces,
+    /// The scope bindings the last pass left, see [`space_pass::ScopeMark`].
+    scope_mark: Option<space_pass::ScopeMark>,
     /// The joins this device drives and their checkpoint grants.
     joins: join_pass::Joins,
 }
@@ -1774,6 +1777,9 @@ impl ServiceState {
         let vault_id = host.active_vault_id()?;
         if self.vault_id.as_deref() != Some(vault_id.as_str()) {
             self.enter_vault(vault_id.clone(), runtime, host.active_vault_path()?);
+        }
+        if self.scope_mark.is_none() {
+            self.scope_mark = Some(space_pass::ScopeMark::read(&pool).await?);
         }
         let manager = host.pairing();
         let peer = sync_peer(&manager)?.filter(|(linked_vault, _)| *linked_vault == vault_id);
@@ -2184,7 +2190,7 @@ impl ServiceState {
                     )
                     .await;
                 #[cfg(desktop)]
-                Box::pin(self.spaces.found_requested(
+                let founded = Box::pin(self.spaces.found_requested(
                     &session,
                     &manager,
                     &mut self.writer,
@@ -2192,6 +2198,11 @@ impl ServiceState {
                     runtime.take_founding_requests(|request| request.child_of.is_none()),
                 ))
                 .await;
+                #[cfg(desktop)]
+                if founded && matches!(next, Next::Idle | Next::Online(_)) {
+                    // The next pass applies the binds, which make the scopes shared.
+                    next = Next::Continue;
+                }
             } else {
                 if let Err(error) = session.maintain_space_keys(&mut self.writer, false).await {
                     eprintln!("sync: maintain space keys: {error}");
@@ -2369,6 +2380,15 @@ impl ServiceState {
             view,
         ))
         .await?;
+        // A scope whose bind settled reads as shared without any new authorization record.
+        let scope_mark = space_pass::ScopeMark::read(&session.pool).await?;
+        if self
+            .scope_mark
+            .replace(scope_mark)
+            .is_some_and(|before| before != scope_mark)
+        {
+            runtime.note_collaboration_change();
+        }
         let next = if more && matches!(next, Next::Idle | Next::Online(_)) {
             Next::Continue
         } else {

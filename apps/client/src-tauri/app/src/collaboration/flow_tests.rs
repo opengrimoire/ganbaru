@@ -196,6 +196,8 @@ async fn a_shared_project_issues_an_invitation_whose_invitee_the_scope_lists() {
         .expect("mark server sync");
     let runtime = SyncRuntime::default();
     spawned_pass(&host, &runtime).await.expect("founding pass");
+    let mut changes = runtime.collaboration_changes();
+    changes.mark_unchanged();
     let pool = host.connect_for_sync().await.expect("vault pool");
     let target = ScopeTarget {
         kind: ScopeKind::Project,
@@ -217,11 +219,13 @@ async fn a_shared_project_issues_an_invitation_whose_invitee_the_scope_lists() {
     )
     .await
     .expect("share the project");
-    // The pass reserves the root with the charter and binds it once the founding applies.
-    let shared = access_after_passes(&host, &runtime, &pool, &target, &alice, |view| {
-        view["sharing"] == "shared"
-    })
-    .await;
+    // The share ends once the root is bound, so the invitation that follows finds it shared,
+    // and the pass that bound it tells the collaboration lists.
+    let shared = access(&pool, &target, &alice).await;
+    assert!(
+        changes.has_changed().expect("change signal"),
+        "binding the root is a collaboration change"
+    );
     assert_eq!(shared["sharing"], "shared", "{shared}");
     assert_eq!(shared["isOwner"], true, "{shared}");
     let again = share(

@@ -526,6 +526,29 @@ impl BindMark {
     }
 }
 
+/// How many scopes are being bound and how many are bound. A change means the sharing state a
+/// scope reads as moved.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) struct ScopeMark {
+    pending: i64,
+    active: i64,
+}
+
+impl ScopeMark {
+    /// Reads the mark of the vault behind `pool`.
+    pub(super) async fn read(pool: &SqlitePool) -> Result<Self, String> {
+        let (pending, active): (i64, i64) = sqlx::query_as(
+            "SELECT COUNT(*) FILTER (WHERE state = 'pending'),
+                    COUNT(*) FILTER (WHERE state = 'active')
+             FROM sync_scopes",
+        )
+        .fetch_one(pool)
+        .await
+        .map_err(|error| format!("read the scopes: {error}"))?;
+        Ok(Self { pending, active })
+    }
+}
+
 /// A session of the shared space `ctx` over the pool of the vault session `personal`.
 fn shared_session<'a, H: SyncHost>(
     personal: &Session<'a, H>,
@@ -867,7 +890,9 @@ impl Spaces {
         {
             let children = runtime.take_founding_requests(|request| request.child_of.is_some());
             if !children.is_empty() {
-                Box::pin(self.found_children(
+                // The next pass applies the binds and names the relay on the children founded
+                // here.
+                more |= Box::pin(self.found_children(
                     personal,
                     manager,
                     options.records,
@@ -875,10 +900,6 @@ impl Spaces {
                     children,
                 ))
                 .await;
-                // The next pass names the relay on the children founded here.
-                more |= personal_view
-                    .as_ref()
-                    .is_some_and(|view| crate::relay::RelayTarget::of(view).is_some());
             }
         }
         refuse_unknown_proposals(personal, runtime, &known);

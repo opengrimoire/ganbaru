@@ -55,7 +55,7 @@ pub(super) struct BindLog {
 impl Spaces {
     /// Resumes the foundings a failure or crash cut short, see [`Self::resume_foundings`], then
     /// founds the requested shared spaces under the personal space and answers each request
-    /// with the charter of its space.
+    /// with the charter of its space. Returns whether a request founded one.
     pub(in crate::service) async fn found_requested<H: SyncHost>(
         &mut self,
         personal: &Session<'_, H>,
@@ -63,8 +63,9 @@ impl Spaces {
         writer: &mut Option<ActiveWriter>,
         records: &RecordExchange,
         requests: Vec<SharedSpaceRequest>,
-    ) {
+    ) -> bool {
         self.resume_foundings(personal, manager, records).await;
+        let mut founded = false;
         for request in requests {
             let outcome = match writer.as_mut() {
                 Some(active) => {
@@ -79,12 +80,14 @@ impl Spaces {
                 }
                 None => Err("founding a shared space waits for the sync writer".to_string()),
             };
+            founded |= outcome.is_ok();
             let _ = request.reply.send(outcome);
         }
+        founded
     }
 
     /// Founds the requested child spaces whose parent is among `ready`, the shared spaces this
-    /// pass may sequence in, and refuses the others.
+    /// pass may sequence in, and refuses the others. Returns whether a request founded one.
     pub(in crate::service) async fn found_children<H: SyncHost>(
         &mut self,
         personal: &Session<'_, H>,
@@ -92,7 +95,8 @@ impl Spaces {
         records: &RecordExchange,
         ready: &BTreeSet<SpaceId>,
         requests: Vec<SharedSpaceRequest>,
-    ) {
+    ) -> bool {
+        let mut founded = false;
         for request in requests {
             let outcome = match request.child_of {
                 Some(child_of) if ready.contains(&child_of.parent) => {
@@ -113,8 +117,10 @@ impl Spaces {
                     "a space under the personal space is founded by the personal pass".to_string(),
                 ),
             };
+            founded |= outcome.is_ok();
             let _ = request.reply.send(outcome);
         }
+        founded
     }
 
     /// The log `bind_in` names as it stands now: its space, charter, the admin key that signs

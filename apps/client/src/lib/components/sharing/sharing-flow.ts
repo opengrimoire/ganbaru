@@ -244,6 +244,12 @@ export function samePlace(left: RequestPlace, right: RequestPlace): boolean {
   return left.kind !== "row" || (right.kind === "row" && left.key === right.key);
 }
 
+/** Whether a ready dialog shows the finishing spinner, which must end in success, a stall, or a failure of its own. */
+export function showsFinishing(state: Extract<ShareState, { phase: "ready" }>): boolean {
+  if (state.access.sharing !== "pending" || state.result.kind === "finishStalled") return false;
+  return state.result.kind !== "failed" || requestPlace(state.result.request).kind !== "finish";
+}
+
 /** Whether the failure on screen can be retried; a refusal that would fail again offers only dismissal. */
 export function canRetry(state: ShareState): boolean {
   if (state.phase === "loadFailed") return isRetryableCollaborationError(state.error.code);
@@ -463,8 +469,12 @@ export function transition(state: ShareState, event: ShareEvent): ShareState {
         return { phase: "loadFailed", target: state.target, token: state.token, error: event.error };
       }
       if (state.phase === "submitting" && state.token === event.token) {
-        const result: ShareResult = { kind: "failed", request: state.request, retry: event.retry ?? state.request, error: event.error };
-        return readyState(state.target, state.token, event.access ?? state.access, state.summary, withOutcome(choicesOf(state), event.earlier), result);
+        const access = event.access ?? state.access;
+        // A command that outran the share is answered by the finishing spinner: "not shared" would contradict it.
+        const result: ShareResult = event.error.code === "not_shared" && access.sharing === "pending"
+          ? { kind: "none" }
+          : { kind: "failed", request: state.request, retry: event.retry ?? state.request, error: event.error };
+        return readyState(state.target, state.token, access, state.summary, withOutcome(choicesOf(state), event.earlier), result);
       }
       return state;
     case "retry":
@@ -483,8 +493,7 @@ export function transition(state: ShareState, event: ShareEvent): ShareState {
         request: state.result.kind === "failed" ? state.result.retry : { kind: "finishSharing" },
       };
     case "finishStalled":
-      if (state.phase !== "ready" || state.token !== event.token || state.access.sharing !== "pending") return state;
-      if (state.result.kind !== "none") return state;
+      if (state.phase !== "ready" || state.token !== event.token || !showsFinishing(state)) return state;
       return { ...state, result: { kind: "finishStalled" } };
     case "dismissResult":
       if (state.phase !== "ready" || state.result.kind === "none") return state;

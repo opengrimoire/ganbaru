@@ -3,23 +3,30 @@
 //!
 //! Every writer edits its own words, with words nobody edits between them, so a person would
 //! expect each pair of edits to merge. The runs assert only that the devices converge to equal
-//! bytes; the fractions are reported. A soak run repeats each scenario under relaxed [`Rules`],
-//! which shows what the rules cost.
+//! bytes; the fractions are reported. A soak run repeats each scenario in other variants: under
+//! relaxed [`Rules`], which shows what the rules cost, with more retained versions, with edits
+//! of the same words, and with a writer that has no network for hours.
 
 use std::collections::BTreeMap;
-use std::sync::PoisonError;
 
 use super::super::super::block_on;
 use super::super::super::fixture::{TEXTS_TABLE, text_group};
 use super::super::super::replica::{Replica, converge, pair};
 use super::super::{Rng, SEEDS_VARIABLE, SeedGuard, number};
 use super::{
-    Ledger, Outcome, ROWS, Rules, SharedLedger, WORDS, acknowledge, create, first_words, merging,
-    outcomes, row_key, words, write,
+    Counts, Ledger, Outcome, ROWS, Rules, SharedLedger, WORDS, acknowledge, create, first_words,
+    locked, merging, note_skipped, open_conflicts, row_key, words, write,
+};
+use crate::merge_base::{
+    BYTES_PER_SPACE, CapsOverride, VERSION_OVERHEAD_BYTES, VERSIONS_PER_GROUP,
 };
 
 /// Seconds of a session, long enough for acknowledgements to fall due more than once.
 const SESSION_SECONDS: u64 = 1_500;
+/// Seconds of the one session of a run without a soak count.
+const SHORT_SESSION_SECONDS: u64 = 300;
+/// Seconds one writer has no network in the sessions with hours offline.
+const HOURS_OFFLINE_SECONDS: u64 = 2 * 60 * 60;
 /// Chance in percent per second that a typing person's text is saved: about every 7 seconds.
 const SAVE_PERCENT: u64 = 15;
 /// Chance in permille per second that a typing person pauses, after 100 seconds on average.
@@ -38,8 +45,6 @@ const DELIVERY_SECONDS: (u64, u64) = (1, 3);
 const UNRELATED_PERCENT: u64 = 2;
 /// Seconds a person leaves a conflict card open before picking a version.
 const CARD_SECONDS: u64 = 60;
-/// Seeds of each scenario without a soak count.
-const SEEDS: u64 = 1;
 /// Most writers that edit words in any scenario.
 const MAX_WRITERS: usize = 4;
 
@@ -66,7 +71,9 @@ struct Device {
 #[derive(Default)]
 struct Tally {
     edits: u64,
-    sets: BTreeMap<Outcome, u64>,
+    counts: Counts,
+    /// Most bytes a device charged for retained versions at the end.
+    bytes: i64,
     /// Sets of exactly two edits that people made, rather than of a merge.
     plain: BTreeMap<Outcome, u64>,
     /// Cards a person resolved.
@@ -77,16 +84,15 @@ struct Tally {
 }
 
 impl Tally {
-    fn add(&mut self, other: Self) {
+    fn add(&mut self, other: &Self) {
         self.edits += other.edits;
         self.cards += other.cards;
         self.kept += other.kept;
         self.words += other.words;
-        for (outcome, count) in other.sets {
-            *self.sets.entry(outcome).or_default() += count;
-        }
-        for (outcome, count) in other.plain {
-            *self.plain.entry(outcome).or_default() += count;
+        self.bytes = self.bytes.max(other.bytes);
+        self.counts.add(&other.counts);
+        for (outcome, count) in &other.plain {
+            *self.plain.entry(outcome.clone()).or_default() += count;
         }
     }
 }
@@ -134,7 +140,65 @@ async fn pick_shown(replica: &mut Replica, key: &str) {
     replica.seal().await.unwrap();
 }
 
-async fn session(seed: u64, roles: &[Role], rules: Rules) -> Tally {
+/// How a session differs from the plain one, [`DERIVED`].
+#[derive(Clone, Copy)]
+struct Variant {
+    name: &'static str,
+    rules: Rules,
+    seconds: u64,
+    /// Versions a device retains of a text.
+    versions: i64,
+    /// Chance in percent that an edit changes a word of any writer.
+    shared_percent: u64,
+    /// Whether one writer has no network for hours.
+    hours_offline: bool,
+}
+
+const DERIVED: Variant = Variant {
+    name: "derived",
+    rules: Rules::Derived,
+    seconds: SESSION_SECONDS,
+    versions: VERSIONS_PER_GROUP,
+    shared_percent: 0,
+    hours_offline: false,
+};
+
+const VARIANTS: [Variant; 7] = [
+    DERIVED,
+    Variant {
+        name: "without third writer rules",
+        rules: Rules::ThirdWriters,
+        ..DERIVED
+    },
+    Variant {
+        name: "with equal candidates",
+        rules: Rules::EqualCandidates,
+        ..DERIVED
+    },
+    Variant {
+        name: "32 versions",
+        versions: 32,
+        ..DERIVED
+    },
+    Variant {
+        name: "128 versions",
+        versions: 128,
+        ..DERIVED
+    },
+    Variant {
+        name: "some overlapping edits",
+        shared_percent: 10,
+        ..DERIVED
+    },
+    Variant {
+        name: "one writer hours offline",
+        seconds: HOURS_OFFLINE_SECONDS + 600,
+        hours_offline: true,
+        ..DERIVED
+    },
+];
+
+async fn session(seed: u64, roles: &[Role], variant: Variant) -> Tally {
     let _guard = SeedGuard(seed);
     let mut rng = Rng(seed);
     let ledger = SharedLedger::default();
@@ -143,7 +207,7 @@ async fn session(seed: u64, roles: &[Role], rules: Rules) -> Tally {
     let mut devices = Vec::with_capacity(roles.len());
     for (index, &role) in roles.iter().enumerate() {
         let mut replica = Replica::new(index, seed).await;
-        merging(&mut replica, &ledger, rules);
+        merging(&mut replica, &ledger, variant.rules);
         replicas.push(replica);
         devices.push(Device {
             role,
@@ -165,7 +229,10 @@ async fn session(seed: u64, roles: &[Role], rules: Rules) -> Tally {
     let mut last_words: BTreeMap<(usize, usize), String> = BTreeMap::new();
     let mut made = std::collections::BTreeSet::new();
     let mut fresh = 0;
-    for now in 0..SESSION_SECONDS {
+    if variant.hours_offline {
+        devices[1].offline_until = HOURS_OFFLINE_SECONDS;
+    }
+    for now in 0..variant.seconds {
         for replica in &mut replicas {
             replica.now_ms += 1_000;
         }
@@ -205,7 +272,13 @@ async fn session(seed: u64, roles: &[Role], rules: Rules) -> Tally {
                         .expect("an editor");
                     // Every second word belongs to nobody.
                     let slots = WORDS / (2 * MAX_WRITERS);
-                    let slot = 2 * (position + MAX_WRITERS * rng.below(slots));
+                    let owner = if variant.shared_percent > 0 && rng.chance(variant.shared_percent)
+                    {
+                        rng.below(editors.len())
+                    } else {
+                        position
+                    };
+                    let slot = 2 * (owner + MAX_WRITERS * rng.below(slots));
                     let mut edited = words(replica, device.row).await.expect("the text stays");
                     assert_eq!(edited.len(), WORDS, "a merge kept every word");
                     fresh += 1;
@@ -240,6 +313,7 @@ async fn session(seed: u64, roles: &[Role], rules: Rules) -> Tally {
                 // A pass ends by sealing what it settled.
                 receiver.seal().await.unwrap();
                 acknowledge(&mut rng, receiver).await;
+                note_skipped(receiver, &ledger).await;
             }
         }
         for &editor in &editors {
@@ -276,8 +350,21 @@ async fn session(seed: u64, roles: &[Role], rules: Rules) -> Tally {
             }
         }
     }
-    tally.sets = outcomes(&ledger);
-    let ledger = ledger.lock().unwrap_or_else(PoisonError::into_inner);
+    for replica in &mut replicas {
+        let bytes = replica
+            .count(&format!(
+                "SELECT COALESCE(SUM(value_bytes + {VERSION_OVERHEAD_BYTES}), 0)
+                 FROM sync_merge_bases"
+            ))
+            .await;
+        tally.bytes = tally.bytes.max(bytes);
+    }
+    let open = open_conflicts(&mut replicas[0]).await;
+    let ledger = locked(&ledger);
+    tally.counts = Counts {
+        open,
+        ..ledger.counts()
+    };
     tally.plain = plain(&ledger, &made);
     tally
 }
@@ -293,7 +380,7 @@ fn plain(
             && versions
                 .iter()
                 .all(|(writer, seq, ..)| made.contains(&(*writer, *seq)));
-        let best = decided.outcomes.first().expect("a decided set").clone();
+        let best = decided.best().clone();
         if two_edits && best != Outcome::Equal {
             *counts.entry(best).or_default() += 1;
         }
@@ -301,7 +388,21 @@ fn plain(
     counts
 }
 
-fn report(scenario: &str, variant: &str, seeds: u64, tally: &Tally) {
+fn report(scenario: &str, variant: &Variant, tallies: &[Tally]) {
+    let variant = variant.name;
+    let seeds = tallies.len();
+    let mut spread: Vec<f64> = tallies
+        .iter()
+        .map(|tally| {
+            let (total, merged, _) = shares(&tally.counts.sets);
+            100.0 * merged as f64 / total.max(1) as f64
+        })
+        .collect();
+    spread.sort_by(f64::total_cmp);
+    let mut tally = Tally::default();
+    for one in tallies {
+        tally.add(one);
+    }
     let percent = |part: u64, whole: u64| {
         if whole == 0 {
             0.0
@@ -309,7 +410,8 @@ fn report(scenario: &str, variant: &str, seeds: u64, tally: &Tally) {
             100.0 * part as f64 / whole as f64
         }
     };
-    let (total, merged, third) = shares(&tally.sets);
+    let counts = &tally.counts;
+    let (total, merged, third) = shares(&counts.sets);
     let (plain_total, plain_merged, plain_third) = shares(&tally.plain);
     let mut lines = vec![format!(
         "MEASURE {scenario}, {variant}: {seeds} sessions, {} edits, {total} concurrent sets, \
@@ -327,7 +429,24 @@ fn report(scenario: &str, variant: &str, seeds: u64, tally: &Tally) {
         tally.kept,
         tally.words,
     )];
-    for (outcome, count) in &tally.sets {
+    lines.push(format!(
+        "MEASURE   {scenario}, {variant}: merged per session min {:.1}% median {:.1}% max {:.1}%; \
+         conflicts {}, merged somewhere {}, merged on one device and left on another {} ({} sets); \
+         equal to the winner {}; sets skipped under a capture {}; open at the end {}; retained \
+         bytes per device at most {}",
+        spread[0],
+        spread[seeds / 2],
+        spread[seeds - 1],
+        counts.conflicts,
+        counts.merged,
+        counts.split,
+        counts.split_sets,
+        counts.winner,
+        counts.skipped,
+        counts.open,
+        tally.bytes,
+    ));
+    for (outcome, count) in &counts.sets {
         lines.push(format!(
             "MEASURE   {scenario}, {variant}: {outcome:?} {count}"
         ));
@@ -336,25 +455,37 @@ fn report(scenario: &str, variant: &str, seeds: u64, tally: &Tally) {
 }
 
 /// Measured sessions per soak seed of the gate, which is far shorter than one session.
-const GATE_SEEDS_PER_SESSION: u64 = 100;
+const GATE_SEEDS_PER_SESSION: u64 = 50;
+/// How many times fewer the sessions with hours offline are, which are far longer.
+const FEWER_LONG_SESSIONS: u64 = 4;
 
 fn measure(scenario: &str, roles: &[Role]) {
     block_on(async {
-        let seeds = number(SEEDS_VARIABLE)
-            .map_or(SEEDS, |seeds| (seeds / GATE_SEEDS_PER_SESSION).max(SEEDS));
-        // Only a soak run asks what the rules cost.
-        let relaxed = number(SEEDS_VARIABLE).is_some();
-        for rules in [Rules::Derived, Rules::ThirdWriters, Rules::EqualCandidates] {
-            let third_writer = roles.len() > 2;
-            if rules != Rules::Derived && !relaxed || rules == Rules::ThirdWriters && !third_writer
-            {
+        // Only a soak run asks what the rules and the caps cost, in whole sessions.
+        let Some(soak) = number(SEEDS_VARIABLE) else {
+            let variant = Variant {
+                seconds: SHORT_SESSION_SECONDS,
+                ..DERIVED
+            };
+            let tally = session(0, roles, variant).await;
+            report(scenario, &variant, &[tally]);
+            return;
+        };
+        for variant in VARIANTS {
+            if variant.rules == Rules::ThirdWriters && roles.len() < 3 {
                 continue;
             }
-            let mut total = Tally::default();
-            for seed in 0..seeds {
-                total.add(session(seed, roles, rules).await);
+            let _caps = CapsOverride::new(variant.versions, BYTES_PER_SPACE);
+            let fewer = if variant.hours_offline {
+                FEWER_LONG_SESSIONS
+            } else {
+                1
+            };
+            let mut tallies = Vec::new();
+            for seed in 0..(soak / GATE_SEEDS_PER_SESSION / fewer).max(1) {
+                tallies.push(session(seed, roles, variant).await);
             }
-            report(scenario, &format!("{rules:?}"), seeds, &total);
+            report(scenario, &variant, &tallies);
         }
     });
 }

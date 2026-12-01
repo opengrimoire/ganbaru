@@ -2,9 +2,11 @@
 //! against their retained base.
 //!
 //! Replicas edit shared texts under partitions, one of them mostly offline, over a network that
-//! drops, duplicates, and reorders, and all but one compact. Every second seed replaces
-//! compaction with a hostile writer, which signs operations that leave out what they saw and
-//! sometimes two of them with one sequence. A second simulation lifts a removal after operations
+//! drops, duplicates, and reorders. All but one compact, are put back to backups, and are
+//! replaced by new installations, some runs retain few bytes, and most have a hostile writer,
+//! which sees what the others do and signs operations that leave out what they saw and
+//! sometimes two of them with one sequence. [`oracle`] checks every base against all operations
+//! of the run. A second simulation lifts a removal after operations
 //! were sealed without the excluded one. The replicas of a run share one [`Ledger`], so whenever
 //! two of them settle the same versions they must use the same base and write the same bytes.
 //! At quiescence, which must come within a bound, every replica holds the same state.
@@ -12,15 +14,17 @@
 //! [`measure`] reports how many honest concurrent edits merge.
 
 mod measure;
+mod oracle;
+mod scenarios;
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::{Arc, LazyLock, Mutex, PoisonError};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use ganbaru_notes::text_merge::{MergeOutcome, merge_block_text};
 use ganbaru_sync_contracts::{
     Change, ChangeAction, Content, Envelope, Field, GroupId, GroupValue, Header, HlcClock,
-    Operation, RowKey, Seq, SpaceId, Value, VersionVector, WriterId,
+    Operation, RowKey, Seq, SpaceId, TableId, Value, VersionVector, WriterId,
 };
 use serde_json::json;
 use sqlx::SqliteConnection;
@@ -32,11 +36,11 @@ use super::super::fixture::{
     test_adapters, test_scopes, text_group,
 };
 use super::super::notes::with_notes_hooks;
-use super::super::replica::{Replica, START_MS, device_id, pair, quoted};
+use super::super::replica::{Replica, START_MS, connection_from, device_id, pair, quoted};
 use super::peer::{fetch_wanted_records, forward, probe_forks, pull_record_pages};
 use super::{
-    DEFAULT_SEEDS, NEVER_COMPACTS, Rng, SEED_VARIABLE, SEEDS_VARIABLE, SeedGuard, acknowledge,
-    apply_all, compact, confirmed_head, ids, number, seal, seeds,
+    DEFAULT_SEEDS, NEVER_COMPACTS, Rng, SEED_VARIABLE, SEEDS_VARIABLE, SHARDS, SeedGuard,
+    acknowledge, apply_all, compact, confirmed_head, ids, number, seal, seeds,
 };
 use crate::acknowledge::{ACKNOWLEDGEMENT_INTERVAL_MS, KEEPALIVE_INTERVAL_MS};
 use crate::domains::vault_hooks;
@@ -45,11 +49,13 @@ use crate::hooks::{
 };
 use crate::log;
 use crate::manifest::vault::VAULT_MANIFEST_VERSION;
+use crate::manifest::vault::projects::task_group;
 use crate::manifest::{Manifest, TableSpec};
 use crate::merge;
-use crate::merge_base::{NoBase, decide};
+use crate::merge_base::{BYTES_PER_SPACE, CapsOverride, NoBase, VERSIONS_PER_GROUP, decide};
 use crate::stability::CountedDevice;
-use crate::{Engine, compaction_limit};
+use crate::{Engine, SyncError, compaction_limit};
+use oracle::Archive;
 
 /// [`super::super::fixture::TEST_MANIFEST`] with merge bases for the texts.
 static MANIFEST: LazyLock<Manifest> = LazyLock::new(|| {
@@ -64,6 +70,8 @@ const MERGE_BUDGET: Duration = Duration::from_secs(2);
 const WORDS: usize = 48;
 const STEPS: usize = 80;
 const ROWS: usize = 2;
+/// Bytes a space retains in the runs that evict by bytes, a few versions of a text.
+const FEW_BYTES: i64 = 6 * 1024;
 /// Rounds of reliable exchanges of everyone with everyone until nothing changes.
 const QUIESCE_ROUNDS: usize = 24;
 
@@ -93,45 +101,222 @@ type VersionId = (WriterId, Seq, Vec<(WriterId, Seq)>, String);
 /// Row and concurrent versions, sorted.
 type SetId = (String, Vec<VersionId>);
 
+/// Concurrent versions as a device names them.
+type OpIds = Vec<(WriterId, Seq)>;
+
+/// A base as devices must agree on it: writer, sequence, and text.
+type BaseId = (WriterId, Seq, String);
+
 /// What the devices of a run decided about one set.
 #[derive(Debug, Default)]
 struct Decided {
-    outcomes: BTreeSet<Outcome>,
-    /// The base and the bytes the set was merged to.
-    merged: Option<(WriterId, Seq, String)>,
+    /// What each device decided, every time it was asked.
+    outcomes: BTreeMap<usize, BTreeSet<Outcome>>,
+    /// The base the set was merged from, or would have been had the merge not abstained.
+    base: Option<BaseId>,
+    /// The text the set was merged to.
+    merged: Option<String>,
+    /// Whether that text is the version the devices show anyway.
+    winner: bool,
+}
+
+impl Decided {
+    fn best(&self) -> &Outcome {
+        self.outcomes
+            .values()
+            .flatten()
+            .min()
+            .expect("a decided set")
+    }
+
+    fn merged_on(&self, device: usize) -> bool {
+        self.outcomes
+            .get(&device)
+            .is_some_and(|outcomes| outcomes.contains(&Outcome::Merged))
+    }
 }
 
 /// Decisions of every device of a run.
 #[derive(Debug, Default)]
 struct Ledger {
     sets: BTreeMap<SetId, Decided>,
+    /// Devices and the concurrent versions they left unsettled because the row had a capture.
+    skipped: BTreeSet<(usize, String, OpIds)>,
     slowest: Duration,
 }
 
+/// What one device decided about one set.
+struct Decision {
+    set: SetId,
+    outcome: Outcome,
+    base: Option<BaseId>,
+    /// The merged text, and whether the winner holds it.
+    merged: Option<(String, bool)>,
+}
+
 impl Ledger {
-    fn record(&mut self, set: SetId, outcome: Outcome, merged: Option<(WriterId, Seq, String)>) {
+    fn record(&mut self, device: usize, decision: Decision) {
+        let Decision {
+            set,
+            outcome,
+            base,
+            merged,
+        } = decision;
         let decided = self.sets.entry(set.clone()).or_default();
-        decided.outcomes.insert(outcome);
-        let Some(merged) = merged else {
-            return;
-        };
-        match &decided.merged {
-            Some(earlier) => assert_eq!(
-                *earlier, merged,
-                "two devices settled the same versions of {} differently: {set:?}",
-                set.0
-            ),
-            None => decided.merged = Some(merged),
+        decided.outcomes.entry(device).or_default().insert(outcome);
+        if let Some(base) = base {
+            let first = decided.base.get_or_insert_with(|| base.clone());
+            assert_eq!(*first, base, "two devices derived other bases of {set:?}");
         }
+        if let Some((text, winner)) = merged {
+            let first = decided.merged.get_or_insert_with(|| text.clone());
+            assert_eq!(*first, text, "two devices settled {set:?} differently");
+            decided.winner |= winner;
+        }
+    }
+
+    /// Whether `device` decided about concurrent `versions` of `row`.
+    fn decided(&self, device: usize, row: &str, versions: &[(WriterId, Seq)]) -> bool {
+        self.sets.iter().any(|((key, ids), decided)| {
+            key == row
+                && decided.outcomes.contains_key(&device)
+                && ids
+                    .iter()
+                    .map(|(writer, seq, ..)| (*writer, *seq))
+                    .eq(versions.iter().copied())
+        })
+    }
+
+    /// The texts merges of `row` wrote.
+    fn merged_texts(&self, row: &str) -> BTreeSet<&str> {
+        self.sets
+            .iter()
+            .filter(|((key, _), decided)| key == row && !decided.winner)
+            .filter_map(|(_, decided)| decided.merged.as_deref())
+            .collect()
+    }
+
+    /// Asserts that every base is the one the operations in `archive` leave.
+    fn check(&self, archive: &Archive) {
+        for (set, decided) in &self.sets {
+            if let Some(base) = &decided.base {
+                archive.check(set, base);
+            }
+        }
+    }
+
+    /// Counts sets, and conflicts: sets of a row that share a version are one conflict, which
+    /// its devices see grow and shrink.
+    fn counts(&self) -> Counts {
+        let mut counts = Counts {
+            skipped: self.skipped.len() as u64,
+            ..Counts::default()
+        };
+        let mut conflicts: Vec<Conflict> = Vec::new();
+        for ((row, versions), decided) in &self.sets {
+            if *decided.best() == Outcome::Equal {
+                continue;
+            }
+            *counts.sets.entry(decided.best().clone()).or_default() += 1;
+            counts.winner += u64::from(decided.winner);
+            let mut conflict = Conflict::default();
+            for (writer, seq, _, text) in versions {
+                conflict
+                    .versions
+                    .insert((row.clone(), *writer, *seq, text.clone()));
+            }
+            for device in decided.outcomes.keys() {
+                if decided.merged_on(*device) {
+                    conflict.merged.insert(*device);
+                } else {
+                    conflict.abstained.insert(*device);
+                }
+            }
+            counts.split_sets +=
+                u64::from(!conflict.merged.is_empty() && !conflict.abstained.is_empty());
+            conflicts.retain_mut(|other| {
+                let apart = other.versions.is_disjoint(&conflict.versions);
+                if !apart {
+                    conflict.versions.append(&mut other.versions);
+                    conflict.merged.append(&mut other.merged);
+                    conflict.abstained.append(&mut other.abstained);
+                }
+                apart
+            });
+            conflicts.push(conflict);
+        }
+        counts.conflicts = conflicts.len() as u64;
+        for Conflict {
+            merged, abstained, ..
+        } in &conflicts
+        {
+            counts.merged += u64::from(!merged.is_empty());
+            counts.split += u64::from(
+                merged
+                    .iter()
+                    .any(|one| abstained.iter().any(|other| one != other)),
+            );
+        }
+        counts
+    }
+}
+
+/// Sets of one row linked by shared versions, and the devices that decided them.
+#[derive(Default)]
+struct Conflict {
+    versions: BTreeSet<(String, WriterId, Seq, String)>,
+    merged: BTreeSet<usize>,
+    abstained: BTreeSet<usize>,
+}
+
+/// Counts of a run.
+#[derive(Debug, Default)]
+struct Counts {
+    /// Outcomes of the sets that are conflicts, the best one of each set.
+    sets: BTreeMap<Outcome, u64>,
+    /// Sets merged on one device and left on another.
+    split_sets: u64,
+    /// Sets merged to the version the devices show anyway, which writes nothing.
+    winner: u64,
+    conflicts: u64,
+    /// Conflicts that merged somewhere.
+    merged: u64,
+    /// Conflicts that merged on one device and were left on another.
+    split: u64,
+    /// Sets a device left unsettled because the row had a capture.
+    skipped: u64,
+    /// Conflicts open at the end.
+    open: u64,
+}
+
+impl Counts {
+    fn add(&mut self, other: &Self) {
+        for (outcome, count) in &other.sets {
+            *self.sets.entry(outcome.clone()).or_default() += count;
+        }
+        self.split_sets += other.split_sets;
+        self.winner += other.winner;
+        self.conflicts += other.conflicts;
+        self.merged += other.merged;
+        self.split += other.split;
+        self.skipped += other.skipped;
+        self.open += other.open;
     }
 }
 
 type SharedLedger = Arc<Mutex<Ledger>>;
 
+fn locked(ledger: &SharedLedger) -> MutexGuard<'_, Ledger> {
+    ledger.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 /// Settles concurrent texts with the word merge of Notes, and records what it decided.
 struct MergeWords {
+    device: usize,
     ledger: SharedLedger,
     rules: Rules,
+    table: TableId,
+    group: GroupId,
 }
 
 /// Which of the rules about merge bases the hook merges under. The relaxed ones are sound only
@@ -177,7 +362,8 @@ fn set_id(key: &str, versions: &[ConcurrentVersion]) -> SetId {
     (key.to_owned(), ids)
 }
 
-/// The word merge of both versions, which ignores their order, and how long it took.
+/// The word merge of both versions, which ignores their order, and how long it took. Every word
+/// of the result is one of the base or of a side.
 fn merged(base: &Value, one: &str, two: &str) -> (MergeOutcome, Duration) {
     let started = Instant::now();
     let outcome = merge_block_text(text(base), one, two);
@@ -188,16 +374,30 @@ fn merged(base: &Value, one: &str, two: &str) -> (MergeOutcome, Duration) {
         merge_block_text(text(base), two, one),
         "the merge depends on the order of its sides"
     );
+    if let MergeOutcome::Merged(merged) = &outcome {
+        let known: BTreeSet<String> = [text(base), one, two]
+            .into_iter()
+            .flat_map(decoded)
+            .collect();
+        for word in decoded(merged) {
+            assert!(known.contains(&word), "a merge made up the word {word}");
+        }
+    }
     (outcome, took)
 }
 
 /// Whether the bound on versions per row evicted one that both versions saw, or a later one of
 /// its writer.
-async fn evicted(conn: &mut SqliteConnection, key: &str, versions: &[ConcurrentVersion]) -> bool {
+async fn evicted(
+    conn: &mut SqliteConnection,
+    table: TableId,
+    key: &str,
+    versions: &[ConcurrentVersion],
+) -> bool {
     let writers: Vec<(Vec<u8>,)> = sqlx::query_as(
         "SELECT writer_id FROM sync_merge_base_frontier WHERE table_id = ? AND row_key = ?",
     )
-    .bind(merge::table_param(TEXTS_TABLE))
+    .bind(merge::table_param(table))
     .bind(key)
     .fetch_all(&mut *conn)
     .await
@@ -218,6 +418,7 @@ async fn evicted(conn: &mut SqliteConnection, key: &str, versions: &[ConcurrentV
 async fn equal_tips(
     conn: &mut SqliteConnection,
     space: SpaceId,
+    table: TableId,
     key: &str,
     versions: &[ConcurrentVersion],
 ) -> Option<MergeBase> {
@@ -229,7 +430,7 @@ async fn equal_tips(
         "SELECT writer_id, seq, value FROM sync_merge_bases WHERE table_id = ? AND row_key = ?
          ORDER BY writer_id, seq",
     )
-    .bind(merge::table_param(TEXTS_TABLE))
+    .bind(merge::table_param(table))
     .bind(key)
     .fetch_all(&mut *conn)
     .await
@@ -269,11 +470,11 @@ impl MergeWords {
         versions: &[ConcurrentVersion],
         base: Option<&MergeBase>,
     ) -> Option<Value> {
-        let home = merge::row_home(conn, TEXTS_TABLE, key)
+        let home = merge::row_home(conn, self.table, key)
             .await
             .unwrap()
             .expect("a settled row has a home space");
-        let decision = decide(conn, home, TEXTS_TABLE, key, text_group::TEXT, versions)
+        let decision = decide(conn, home, self.table, key, self.group, versions)
             .await
             .unwrap();
         assert_eq!(
@@ -283,8 +484,9 @@ impl MergeWords {
         );
         let set = set_id(key, versions);
         let one = text(&versions[0].value);
+        let derived = base.map(|base| (base.writer, base.seq, text(&base.value).to_owned()));
         if versions.iter().all(|version| text(&version.value) == one) {
-            self.record(set, Outcome::Equal, None);
+            self.record(set, Outcome::Equal, derived, None);
             return None;
         }
         let two = text(&versions[1].value);
@@ -297,15 +499,19 @@ impl MergeWords {
                     NoBase::Row => ("row", None),
                     NoBase::Unapplied => ("unapplied", None),
                     NoBase::Writer => ("writer", None),
-                    NoBase::NoCandidate if evicted(conn, key, versions).await => {
+                    NoBase::NoCandidate if evicted(conn, self.table, key, versions).await => {
                         ("no candidate, some evicted", None)
                     }
                     NoBase::NoCandidate => ("no candidate", None),
-                    NoBase::Incomparable => match equal_tips(conn, home, key, versions).await {
-                        Some(base) if self.rules == Rules::EqualCandidates => (EQUAL, Some(base)),
-                        Some(_) => (EQUAL, None),
-                        None => ("incomparable candidates", None),
-                    },
+                    NoBase::Incomparable => {
+                        match equal_tips(conn, home, self.table, key, versions).await {
+                            Some(base) if self.rules == Rules::EqualCandidates => {
+                                (EQUAL, Some(base))
+                            }
+                            Some(_) => (EQUAL, None),
+                            None => ("incomparable candidates", None),
+                        }
+                    }
                     NoBase::Lost => ("lost", None),
                     NoBase::ThirdWriterBase(base) => ("base of a third writer", Some(base)),
                     NoBase::Unpinned(base) => ("third writer past the base", Some(base)),
@@ -317,7 +523,7 @@ impl MergeWords {
                 match mergeable {
                     Some(base) if self.rules != Rules::Derived => base,
                     _ => {
-                        self.record(set, outcome, None);
+                        self.record(set, outcome, None, None);
                         return None;
                     }
                 }
@@ -330,29 +536,45 @@ impl MergeWords {
                 .is_some(),
             "a base of a writer outside the space"
         );
+        let id = (base.writer, base.seq, text(&base.value).to_owned());
         let (outcome, took) = merged(&base.value, one, two);
         {
-            let mut ledger = self.ledger.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut ledger = locked(&self.ledger);
             ledger.slowest = ledger.slowest.max(took);
         }
         match outcome {
-            MergeOutcome::Merged(text) => {
-                let bytes = (base.writer, base.seq, text.clone());
-                self.record(set, Outcome::Merged, Some(bytes));
-                Some(Value::new(vec![Field::Text(text)]).unwrap())
+            MergeOutcome::Merged(merged) => {
+                let winner = versions
+                    .iter()
+                    .any(|version| version.won && text(&version.value) == merged);
+                let bytes = (merged.clone(), winner);
+                self.record(set, Outcome::Merged, Some(id), Some(bytes));
+                Some(Value::new(vec![Field::Text(merged)]).unwrap())
             }
             MergeOutcome::Abstained(reason) => {
-                self.record(set, Outcome::Core(format!("{reason:?}")), None);
+                let outcome = Outcome::Core(format!("{reason:?}"));
+                self.record(set, outcome, Some(id), None);
                 None
             }
         }
     }
 
-    fn record(&self, set: SetId, outcome: Outcome, merged: Option<(WriterId, Seq, String)>) {
-        self.ledger
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .record(set, outcome, merged);
+    fn record(
+        &self,
+        set: SetId,
+        outcome: Outcome,
+        base: Option<BaseId>,
+        merged: Option<(String, bool)>,
+    ) {
+        locked(&self.ledger).record(
+            self.device,
+            Decision {
+                set,
+                outcome,
+                base,
+                merged,
+            },
+        );
     }
 }
 
@@ -377,7 +599,11 @@ impl MaterializeHook for MergeWords {
     }
 
     fn settled_groups(&self, _table: &'static TableSpec) -> &'static [GroupId] {
-        &[text_group::TEXT]
+        if self.table == TEXTS_TABLE {
+            &[text_group::TEXT]
+        } else {
+            &[task_group::TITLE]
+        }
     }
 
     fn settle<'a>(
@@ -404,8 +630,11 @@ fn merging(replica: &mut Replica, ledger: &SharedLedger, rules: Rules) {
             .with(
                 TEXTS_TABLE,
                 Box::new(MergeWords {
+                    device: replica.index,
                     ledger: Arc::clone(ledger),
                     rules,
+                    table: TEXTS_TABLE,
+                    group: text_group::TEXT,
                 }),
             ),
     )
@@ -608,13 +837,17 @@ async fn assert_converged(replicas: &mut [Replica]) {
 /// A member that signs whatever it likes: its operations name only some of what it saw, and
 /// after [`Hostile::equivocate`] it signs two branches from one sequence on.
 struct Hostile {
-    /// Learns what the others sealed. It seals nothing after its first operations, so it merges
-    /// nothing and never takes back the operations of the branches, which it did not seal.
+    /// Stores and applies what the others sealed and what the member signed, as any replica
+    /// does, but without a writer, so it seals and merges nothing.
     replica: Replica,
     /// Operations of each branch, from the genesis.
     branches: Vec<Vec<Vec<u8>>>,
     /// Context of each branch's last operation.
     named: Vec<VersionVector>,
+    /// The sequence of the member's last operation that edits nothing.
+    first: Seq,
+    /// Operations that name an honest one that saw an earlier edit of the member.
+    answered: usize,
 }
 
 impl Hostile {
@@ -651,7 +884,39 @@ impl Hostile {
             replica,
             branches: vec![branch],
             named: vec![named],
+            first: last,
+            answered: 0,
         }
+    }
+
+    /// Whether `from` lacks bodies of operations the member did not store.
+    async fn compacted(&mut self, from: &mut Replica) -> bool {
+        let known = self.replica.stored_vector().await;
+        let page = from
+            .engine
+            .ops_after(&mut from.conn, &from.ctx, &known, 1)
+            .await;
+        match page {
+            Ok(_) => false,
+            Err(SyncError::Compacted { .. }) => true,
+            Err(error) => panic!("replica {} failed to serve: {error:?}", from.index),
+        }
+    }
+
+    /// Learns everything `from` stores, the member's own operations included.
+    async fn observe(&mut self, from: &mut Replica) {
+        self.replica.take_evidence(from).await;
+        let known = self.replica.stored_vector().await;
+        let ops = from.ops_since(&known).await;
+        self.replica.receive(&ops).await;
+        self.apply().await;
+    }
+
+    async fn apply(&mut self) {
+        let Replica {
+            engine, conn, ctx, ..
+        } = &mut self.replica;
+        while engine.apply(conn, ctx, None, START_MS).await.unwrap().more {}
     }
 
     /// Signs both branches of a sequence from here on.
@@ -665,6 +930,11 @@ impl Hostile {
     /// Adds an edit of a text to a branch, naming a random part of what the member saw.
     async fn write(&mut self, rng: &mut Rng, fresh: &mut usize) {
         let branch = rng.below(self.branches.len());
+        self.write_branch(rng, fresh, branch, false).await;
+    }
+
+    /// Adds an edit of a text to `branch`, naming everything the member saw if it names `all`.
+    async fn write_branch(&mut self, rng: &mut Rng, fresh: &mut usize, branch: usize, all: bool) {
         let row = rng.below(ROWS);
         let Some(mut edited) = words(&mut self.replica, row).await else {
             return;
@@ -675,15 +945,27 @@ impl Hostile {
         let mut dependencies = Vec::new();
         for (other, seq) in seen.iter() {
             let named = self.named[branch].get(&other);
-            if other == writer || seq <= named || rng.chance(40) {
+            if other == writer || seq <= named || (!all && rng.chance(40)) {
                 continue;
             }
-            let seq = if rng.chance(50) {
+            let seq = if all || rng.chance(50) {
                 seq
             } else {
                 named + 1 + rng.next() % (seq - named)
             };
             dependencies.push((other, seq));
+        }
+        let space = self.replica.ctx.space;
+        for (other, seq) in &dependencies {
+            let saw = log::load_context(&mut self.replica.conn, space, *other, *seq)
+                .await
+                .unwrap()
+                .flatten()
+                .is_some_and(|context| context.covers(&writer, self.first + 1));
+            if saw {
+                self.answered += 1;
+                break;
+            }
         }
         let revision = view(&mut self.replica).await.revision;
         let chain = &mut self.branches[branch];
@@ -724,6 +1006,10 @@ impl Hostile {
         .unwrap()
         .into_bytes();
         chain.push(sealed);
+        // It keeps the branch it signed first, like any replica that receives both.
+        let branch = chain.clone();
+        self.replica.receive(&branch).await;
+        self.apply().await;
     }
 
     /// Sends a branch to `to`, which refuses what its own branch contradicts.
@@ -736,6 +1022,7 @@ impl Hostile {
 
 /// A run of the gate.
 struct TextSim {
+    seed: u64,
     rng: Rng,
     /// The replicas that edit, then the anchor.
     replicas: Vec<Replica>,
@@ -743,9 +1030,17 @@ struct TextSim {
     /// The side of a partition each replica is on.
     side: Vec<bool>,
     hostile: Option<Hostile>,
+    /// Whether the hostile member signs one branch until [`TextSim::fork_above_a_merge`].
+    forks_after_a_merge: bool,
     fresh: usize,
     /// How many replicas edit texts; the others of [`REPLICAS`] only relay and acknowledge.
     editors: usize,
+    /// The databases replicas can be restored to.
+    backups: BTreeMap<usize, Vec<u8>>,
+    /// How many installations were replaced by new ones.
+    installations: u64,
+    archive: Archive,
+    coverage: Coverage,
     ledger: SharedLedger,
 }
 
@@ -772,7 +1067,8 @@ impl TextSim {
                 }
             }
         }
-        let hostile = if seed.is_multiple_of(2) {
+        // Two of every three seeds of a shard have a hostile writer.
+        let hostile = if (seed / SHARDS).is_multiple_of(3) {
             None
         } else {
             Some(Hostile::new(REPLICAS + 1, seed, &mut replicas[0]).await)
@@ -780,14 +1076,27 @@ impl TextSim {
         let editors = 2 + rng.below(REPLICAS - 1);
         let mut offline = vec![false; replicas.len()];
         offline[MOSTLY_OFFLINE] = true;
+        let mut archive = Archive::new(TEXTS_TABLE, text_group::TEXT);
+        for replica in &mut replicas {
+            archive.harvest(replica).await;
+        }
+        if let Some(hostile) = &hostile {
+            archive.add(hostile.branches.concat());
+        }
         Self {
+            seed,
             rng,
             side: vec![false; replicas.len()],
             replicas,
             offline,
             hostile,
+            forks_after_a_merge: seed / SHARDS % 3 == 2,
             fresh: 0,
             editors,
+            backups: BTreeMap::new(),
+            installations: 0,
+            archive,
+            coverage: Coverage::default(),
             ledger,
         }
     }
@@ -835,6 +1144,10 @@ impl TextSim {
                 if self.reach(index, other) {
                     let (x, y) = pair(&mut self.replicas, index, other);
                     meet(&mut self.rng, x, y, false).await;
+                    note_skipped(x, &self.ledger).await;
+                    note_skipped(y, &self.ledger).await;
+                    let same = assert_same_if_level(x, y).await;
+                    self.coverage.compared += usize::from(same);
                 }
             }
             70..=77 => seal(&mut self.rng, &mut self.replicas[index]).await,
@@ -852,13 +1165,10 @@ impl TextSim {
                 let seldom = index == MOSTLY_OFFLINE && self.rng.chance(60);
                 self.offline[index] = !self.offline[index] || seldom;
             }
-            _ => {
-                if self.hostile.is_some() {
-                    self.act_hostile().await;
-                } else {
-                    self.compact(index).await;
-                }
-            }
+            93..=94 => self.compact(index).await,
+            95..=96 => self.back_up(index).await,
+            97..=98 => self.restore().await,
+            _ => self.bootstrap(index).await,
         }
         if self.hostile.is_some() && self.rng.chance(20) {
             self.act_hostile().await;
@@ -878,16 +1188,19 @@ impl TextSim {
         };
         let index = rng.below(replicas.len());
         match rng.below(20) {
-            0..=4 => {
-                let known = hostile.replica.stored_vector().await;
-                let writer = hostile.replica.writer();
-                let mut ops = replicas[index].ops_since(&known).await;
-                ops.retain(|op| Envelope::decode(op).unwrap().writer != writer);
-                hostile.replica.receive(&ops).await;
-                hostile.replica.apply_all().await.unwrap();
+            0..=5 => {
+                let source = if hostile.compacted(&mut replicas[index]).await {
+                    NEVER_COMPACTS
+                } else {
+                    index
+                };
+                hostile.observe(&mut replicas[source]).await;
             }
-            5 => hostile.equivocate(),
-            6..=12 => hostile.write(rng, fresh).await,
+            6..=7 if !self.forks_after_a_merge => hostile.equivocate(),
+            6..=12 => {
+                hostile.write(rng, fresh).await;
+                self.archive.add(hostile.branches.concat());
+            }
             _ => {
                 let branch = rng.below(hostile.branches.len());
                 hostile.send(rng, branch, &mut replicas[index]).await;
@@ -895,11 +1208,49 @@ impl TextSim {
         }
     }
 
+    /// Two replicas merge their edits of a text everyone holds, and the hostile member signs two
+    /// branches above the merge, one for each of them.
+    async fn fork_above_a_merge(&mut self) {
+        self.forks_after_a_merge = false;
+        quiesce(&mut self.rng, &mut self.replicas).await;
+        for (editors, spread) in [(1, 0), (2, 12)] {
+            for index in 0..editors {
+                let replica = &mut self.replicas[index];
+                let mut edited = words(replica, 0).await.expect("no one deletes the row");
+                self.fresh += 1;
+                edited[4 + spread * index] = format!("n{}", self.fresh);
+                write(replica, 0, &edited).await;
+                seal(&mut self.rng, replica).await;
+            }
+            quiesce(&mut self.rng, &mut self.replicas).await;
+        }
+        let Self {
+            rng,
+            replicas,
+            hostile: Some(hostile),
+            fresh,
+            ..
+        } = self
+        else {
+            return;
+        };
+        hostile.observe(&mut replicas[NEVER_COMPACTS]).await;
+        hostile.equivocate();
+        let branches = 0..hostile.branches.len();
+        for (branch, replica) in branches.zip(replicas.iter_mut()) {
+            hostile.write_branch(rng, fresh, branch, true).await;
+            hostile.send(rng, branch, replica).await;
+        }
+        self.archive.add(hostile.branches.concat());
+    }
+
     /// Compacts the anchor up to what every editing replica acknowledged, and `index` too unless
     /// it is the replica that never compacts.
     async fn compact(&mut self, index: usize) {
         let Self { rng, replicas, .. } = self;
         let batch = 1 + rng.below(16);
+        self.archive.harvest(&mut replicas[index]).await;
+        self.archive.harvest(&mut replicas[REPLICAS]).await;
         let (replica, anchor) = pair(replicas, index, REPLICAS);
         let devices: Vec<CountedDevice> = (0..REPLICAS)
             .map(|index| CountedDevice {
@@ -940,80 +1291,307 @@ impl TextSim {
         compact(rng, replica, &limit, batch).await;
     }
 
+    /// Keeps a copy of a replica's database.
+    async fn back_up(&mut self, index: usize) {
+        if index != NEVER_COMPACTS {
+            let bytes = self.replicas[index].snapshot().await;
+            self.backups.insert(index, bytes);
+        }
+    }
+
+    /// Puts a replica's backup over its database. The installation continues with a new writer
+    /// and fetches what it lost from the replica that keeps every body.
+    async fn restore(&mut self) {
+        let Some((index, bytes)) = self.backups.pop_first() else {
+            return;
+        };
+        self.archive.harvest(&mut self.replicas[index]).await;
+        let replica = &mut self.replicas[index];
+        replica.conn = connection_from(&bytes).await;
+        replica.rotate();
+        self.coverage.restored += 1;
+        let (replica, source) = pair(&mut self.replicas, index, NEVER_COMPACTS);
+        meet(&mut self.rng, replica, source, true).await;
+    }
+
+    /// Replaces an installation by a new one of the same device, which fetches the whole log.
+    async fn bootstrap(&mut self, index: usize) {
+        if index == NEVER_COMPACTS {
+            return;
+        }
+        self.archive.harvest(&mut self.replicas[index]).await;
+        self.backups.remove(&index);
+        self.installations += 1;
+        let mut fresh = Replica::new(index, self.seed + (self.installations << 32)).await;
+        fresh.now_ms = self.replicas[index].now_ms;
+        merging(&mut fresh, &self.ledger, Rules::Derived);
+        self.replicas[index] = fresh;
+        self.coverage.bootstrapped += 1;
+        let (replica, source) = pair(&mut self.replicas, index, NEVER_COMPACTS);
+        meet(&mut self.rng, replica, source, true).await;
+    }
+
     async fn finish(&mut self) {
-        let Self {
-            rng,
-            replicas,
-            hostile,
-            ..
-        } = self;
-        if let Some(hostile) = hostile {
+        if let Some(hostile) = &mut self.hostile {
+            // Its operations may name some that only it still has after a restore.
+            hostile.apply().await;
+            self.replicas[NEVER_COMPACTS]
+                .pull(&mut hostile.replica)
+                .await;
             let branches = 0..hostile.branches.len();
-            for (branch, replica) in branches.zip(replicas.iter_mut()) {
-                hostile.send(rng, branch, replica).await;
+            for (branch, replica) in branches.zip(self.replicas.iter_mut()) {
+                hostile.send(&mut self.rng, branch, replica).await;
             }
         }
-        quiesce(rng, replicas).await;
-        assert_converged(replicas).await;
-        if hostile.is_none() {
-            for replica in replicas.iter_mut() {
-                replica.now_ms += KEEPALIVE_INTERVAL_MS;
+        quiesce(&mut self.rng, &mut self.replicas).await;
+        assert_converged(&mut self.replicas).await;
+        for replica in &mut self.replicas {
+            replica.now_ms += KEEPALIVE_INTERVAL_MS;
+        }
+        quiesce(&mut self.rng, &mut self.replicas).await;
+        for index in 0..REPLICAS {
+            self.compact(index).await;
+        }
+        assert_converged(&mut self.replicas).await;
+        // The editors start from what compaction left, apart from each other, then meet.
+        for _ in 0..2 {
+            for index in 0..self.editors {
+                self.edit(index).await;
+                seal(&mut self.rng, &mut self.replicas[index]).await;
             }
-            quiesce(rng, replicas).await;
-            for index in 0..REPLICAS {
-                self.compact(index).await;
-            }
-            assert_converged(&mut self.replicas).await;
+        }
+        quiesce(&mut self.rng, &mut self.replicas).await;
+        assert_converged(&mut self.replicas).await;
+        self.conclude().await;
+    }
+
+    /// Checks the decisions of the run against all its operations, and records what it reached.
+    async fn conclude(&mut self) {
+        for replica in &mut self.replicas {
+            self.archive.harvest(replica).await;
+            self.coverage.compacted += replica
+                .count("SELECT COUNT(*) FROM sync_ops WHERE length(envelope) = 0")
+                .await;
+            self.coverage.evicted += replica
+                .count("SELECT COUNT(*) FROM sync_merge_base_frontier")
+                .await;
+            self.coverage.lost += replica
+                .count("SELECT COUNT(*) FROM sync_merge_base_floor")
+                .await;
+            let forked = replica
+                .engine
+                .forked_writers(&mut replica.conn, &replica.ctx)
+                .await
+                .unwrap();
+            self.coverage.forked += forked.len();
+        }
+        let ledger = locked(&self.ledger);
+        ledger.check(&self.archive);
+        for row in 0..ROWS {
+            let key = row_key(row);
+            let (settled, edited) = self.archive.writes(&key, &ledger.merged_texts(&key));
+            self.coverage.settles = self.coverage.settles.max(settled);
+            // Each edit joins at most one other version, once on each device.
+            assert!(
+                settled <= edited * self.replicas.len(),
+                "{settled} settles of {edited} edits of {key}"
+            );
+        }
+        if let Some(hostile) = &self.hostile {
+            let texts: BTreeSet<&str> = (0..ROWS)
+                .flat_map(|row| ledger.merged_texts(&row_key(row)))
+                .collect();
+            let writer = hostile.replica.writer();
+            self.coverage.forked_above += usize::from(self.archive.forks_above(writer, &texts));
+            self.coverage.answered += hostile.answered;
         }
     }
 }
 
-/// Outcomes of the sets of a run that are conflicts, the best one of each set.
-fn outcomes(ledger: &SharedLedger) -> BTreeMap<Outcome, u64> {
-    let mut counts = BTreeMap::new();
-    let ledger = ledger.lock().unwrap_or_else(PoisonError::into_inner);
-    for decided in ledger.sets.values() {
-        let best = decided.outcomes.first().expect("a decided set").clone();
-        if best != Outcome::Equal {
-            *counts.entry(best).or_default() += 1;
-        }
-    }
-    counts
+/// What the runs of a shard reached.
+#[derive(Debug, Default)]
+struct Coverage {
+    /// Operations without a body at the end.
+    compacted: i64,
+    /// Frontier rows at the end.
+    evicted: i64,
+    /// Floor rows at the end.
+    lost: i64,
+    /// Writers known to have forked at the end.
+    forked: usize,
+    restored: usize,
+    bootstrapped: usize,
+    /// Moments when two replicas with the same operations were compared.
+    compared: usize,
+    /// Most settles of one row.
+    settles: usize,
+    /// Hostile operations that name an honest one that saw an earlier hostile edit.
+    answered: usize,
+    /// Runs whose hostile writer forked after it saw a merge.
+    forked_above: usize,
 }
 
-async fn run(seed: u64) -> (BTreeMap<Outcome, u64>, Duration) {
+impl Coverage {
+    fn add(&mut self, other: Self) {
+        self.compacted += other.compacted;
+        self.evicted += other.evicted;
+        self.lost += other.lost;
+        self.forked += other.forked;
+        self.restored += other.restored;
+        self.bootstrapped += other.bootstrapped;
+        self.compared += other.compared;
+        self.settles = self.settles.max(other.settles);
+        self.answered += other.answered;
+        self.forked_above += other.forked_above;
+    }
+
+    fn assert_reached(&self) {
+        for (reached, what) in [
+            (self.compacted > 0, "compacted"),
+            (self.evicted > 0, "evicted a retained version"),
+            (self.forked > 0, "forked a writer"),
+            (self.restored > 0, "restored a backup"),
+            (self.bootstrapped > 0, "bootstrapped an installation"),
+            (self.compared > 0, "compared replicas before the end"),
+            (self.answered > 0, "answered an edit of a hostile one"),
+            (self.forked_above > 0, "forked above a merge"),
+        ] {
+            assert!(reached, "no run {what}");
+        }
+    }
+}
+
+/// The operations and writer states of `replica`, unless it has something left to seal or apply.
+/// Replicas at one such moment hold the same state.
+async fn moment(replica: &mut Replica) -> Option<Vec<String>> {
+    let status = replica
+        .engine
+        .status(&mut replica.conn, &replica.ctx)
+        .await
+        .unwrap();
+    if status.pending_captures > 0 || status.waiting > 0 || status.held.total() > 0 {
+        return None;
+    }
+    Some(
+        ids(
+            replica,
+            "SELECT hex(writer_id) || ' ' || state || ' ' || stored_seq || ' ' || applied_seq
+                || ' ' || hex(head_hash)
+             FROM sync_writers ORDER BY writer_id",
+        )
+        .await,
+    )
+}
+
+/// Asserts that two replicas that stored and applied the same operations hold the same state.
+/// Returns whether they did.
+async fn assert_same_if_level(x: &mut Replica, y: &mut Replica) -> bool {
+    let (Some(one), Some(two)) = (moment(x).await, moment(y).await) else {
+        return false;
+    };
+    if one != two {
+        return false;
+    }
+    assert_eq!(
+        x.dump().await,
+        y.dump().await,
+        "replicas {} and {} hold the same operations and another state",
+        x.index,
+        y.index
+    );
+    true
+}
+
+/// Records the concurrent texts of `replica` that wait because their row has a capture.
+async fn note_skipped(replica: &mut Replica, ledger: &SharedLedger) {
+    let rows: Vec<(String, Vec<u8>, i64)> = sqlx::query_as(
+        "SELECT v.row_key, v.writer_id, v.seq
+         FROM sync_register_versions v JOIN sync_capture c USING (table_id, row_key)
+         WHERE v.table_id = ? AND v.group_id = ? ORDER BY v.row_key, v.writer_id",
+    )
+    .bind(merge::table_param(TEXTS_TABLE))
+    .bind(i64::from(text_group::TEXT.get()))
+    .fetch_all(&mut replica.conn)
+    .await
+    .unwrap();
+    let mut versions: BTreeMap<String, Vec<(WriterId, Seq)>> = BTreeMap::new();
+    for (key, writer, seq) in rows {
+        let version = (
+            log::writer_id(&writer).unwrap(),
+            u64::try_from(seq).unwrap(),
+        );
+        versions.entry(key).or_default().push(version);
+    }
+    let mut ledger = locked(ledger);
+    for (key, versions) in versions {
+        if versions.len() > 1 && !ledger.decided(replica.index, &key, &versions) {
+            ledger.skipped.insert((replica.index, key, versions));
+        }
+    }
+}
+
+/// Conflicts of texts `replica` shows.
+async fn open_conflicts(replica: &mut Replica) -> u64 {
+    let conflicts = replica
+        .engine
+        .conflicts(&mut replica.conn, TEXTS_TABLE)
+        .await
+        .unwrap();
+    conflicts.len() as u64
+}
+
+async fn run(seed: u64) -> (Counts, Coverage, Duration) {
     let _guard = SeedGuard(seed);
+    // Every third seed of a shard retains so few bytes that the space evicts too.
+    let bytes = if seed / SHARDS % 3 == 1 {
+        FEW_BYTES
+    } else {
+        BYTES_PER_SPACE
+    };
+    let _caps = CapsOverride::new(VERSIONS_PER_GROUP, bytes);
     let mut sim = TextSim::new(seed).await;
-    for _ in 0..STEPS {
+    for step in 0..STEPS {
+        if step == STEPS / 2 && sim.forks_after_a_merge {
+            sim.fork_above_a_merge().await;
+        }
         sim.step().await;
     }
     sim.finish().await;
-    let slowest = sim
-        .ledger
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .slowest;
-    (outcomes(&sim.ledger), slowest)
+    let open = open_conflicts(&mut sim.replicas[NEVER_COMPACTS]).await;
+    let ledger = locked(&sim.ledger);
+    let counts = Counts {
+        open,
+        ..ledger.counts()
+    };
+    (counts, sim.coverage, ledger.slowest)
 }
 
 fn run_shard(shard: u64) {
     block_on(async {
         let mut runs = 0;
-        let mut counts: BTreeMap<Outcome, u64> = BTreeMap::new();
+        let mut counts = Counts::default();
+        let mut coverage = Coverage::default();
         let mut slowest = Duration::ZERO;
         for seed in seeds(shard) {
             runs += 1;
-            let (outcomes, took) = run(seed).await;
+            let (counted, covered, took) = run(seed).await;
             slowest = slowest.max(took);
-            for (outcome, count) in outcomes {
-                *counts.entry(outcome).or_default() += count;
-            }
+            counts.add(&counted);
+            coverage.add(covered);
         }
-        eprintln!("text runs of shard {shard}: {runs} runs, slowest merge {slowest:?}, {counts:?}");
+        eprintln!(
+            "text runs of shard {shard}: {runs} runs, slowest merge {slowest:?}, {counts:?}, \
+             {coverage:?}"
+        );
+        // A replay or a short run need not reach everything.
+        if runs < DEFAULT_SEEDS / SHARDS {
+            return;
+        }
         assert!(
-            counts.contains_key(&Outcome::Merged) || number(SEED_VARIABLE).is_some(),
+            counts.sets.contains_key(&Outcome::Merged),
             "no run merged anything"
         );
+        coverage.assert_reached();
     });
 }
 
@@ -1084,11 +1662,13 @@ async fn mix(
 /// reader that learned the removal edits the text: its operation supersedes those of the two
 /// members, which saw the excluded operation, and omits it. A handover that never knew the
 /// removal then lifts it.
-async fn lift_run(seed: u64) {
+/// Returns whether the devices merged anything once the lift reached the first of them.
+async fn lift_run(seed: u64) -> bool {
     let _guard = SeedGuard(seed);
     let mut rng = Rng(seed);
     let mut fresh = 0;
     let ledger = SharedLedger::default();
+    let mut archive = Archive::new(TEXTS_TABLE, text_group::TEXT);
     let Superseded {
         hub,
         contender,
@@ -1174,6 +1754,10 @@ async fn lift_run(seed: u64) {
         "the reader saw the excluded operation"
     );
 
+    for replica in &mut replicas {
+        archive.harvest(replica).await;
+    }
+    let before: BTreeSet<SetId> = locked(&ledger).sets.keys().cloned().collect();
     // The lift reaches the editors one by one.
     for target in [ONE, READER, TWO, HUB] {
         let (target, contender) = pair(&mut replicas, target, CONTENDER);
@@ -1189,6 +1773,15 @@ async fn lift_run(seed: u64) {
     }
     quiesce(&mut rng, &mut replicas).await;
     assert_converged(&mut replicas).await;
+    for replica in &mut replicas {
+        archive.harvest(replica).await;
+    }
+    let ledger = locked(&ledger);
+    ledger.check(&archive);
+    ledger
+        .sets
+        .iter()
+        .any(|(set, decided)| decided.merged.is_some() && !before.contains(set))
 }
 
 /// Seeds of the lift simulation, one for this many of the gate's.
@@ -1201,8 +1794,16 @@ fn text_runs_converge_across_a_removal_and_its_lift() {
             Some(seed) => seed..seed + 1,
             None => 0..number(SEEDS_VARIABLE).unwrap_or(DEFAULT_SEEDS) / GATE_SEEDS_PER_LIFT_SEED,
         };
+        let mut runs = 0;
+        let mut merged = 0;
         for seed in all {
-            lift_run(seed).await;
+            runs += 1;
+            merged += u64::from(lift_run(seed).await);
         }
+        eprintln!("lift runs: {merged} of {runs} merged after the lift");
+        assert!(
+            merged > 0 || number(SEED_VARIABLE).is_some(),
+            "no run merged after the lift"
+        );
     });
 }

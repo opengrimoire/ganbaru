@@ -41,15 +41,15 @@ const FORGED: &str = "2027-02-02T00:00:00.000Z";
 /// A founder's shared space of [`PROJECT`] with a project and tasks sealed in it and a note in
 /// the founder's personal space, the guest it admits with `capabilities`, and the encryption
 /// key the guest device's certificate names.
-struct Source {
-    founder: Replica,
-    shared: Shared,
-    guest: PersonKeyPair,
+pub(super) struct Source {
+    pub(super) founder: Replica,
+    pub(super) shared: Shared,
+    pub(super) guest: PersonKeyPair,
     encryption: EncryptionKeyPair,
 }
 
 /// The id of the guest's device.
-fn guest_device() -> String {
+pub(super) fn guest_device() -> String {
     device_named(GUEST_LABEL)
 }
 
@@ -90,7 +90,7 @@ enum Rows {
     ChangedAfterBind(&'static str),
 }
 
-async fn source(salt: u8, tasks: u32) -> Source {
+pub(super) async fn source(salt: u8, tasks: u32) -> Source {
     let mut sql = format!("{NOTE_SQL}{}", project_sql());
     for position in 1..=tasks {
         sql.push_str(&task_sql(&format!("task-{position}"), "Write", position));
@@ -176,7 +176,7 @@ async fn admit_guest(mut founder: Replica, mut shared: Shared, salt: u8) -> Sour
 
 impl Source {
     /// A checkpoint the anchor builds for the guest device.
-    async fn build(&mut self) -> Vec<u8> {
+    pub(super) async fn build(&mut self) -> Vec<u8> {
         self.founder
             .engine
             .build_checkpoint(
@@ -224,12 +224,12 @@ impl Source {
     }
 
     /// The guest's fresh installation.
-    async fn joiner(&self, salt: u8) -> Replica {
+    pub(super) async fn joiner(&self, salt: u8) -> Replica {
         Replica::with_space(1, u64::from(salt), GUEST_VAULT, guest(salt)).await
     }
 }
 
-async fn import(
+pub(super) async fn import(
     joiner: &mut Replica,
     bytes: &[u8],
     source: &Source,
@@ -760,7 +760,7 @@ fn a_root_the_joiner_already_holds_aborts_the_import() {
 }
 
 /// Confirms the join of `space` at the head its import recorded.
-async fn confirm(joiner: &mut Replica, space: SpaceId) {
+pub(super) async fn confirm(joiner: &mut Replica, space: SpaceId) {
     let head = joiner
         .engine
         .joining_head(&mut joiner.conn, space)

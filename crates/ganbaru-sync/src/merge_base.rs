@@ -34,6 +34,42 @@ pub(crate) const BYTES_PER_SPACE: i64 = 4 * 1024 * 1024;
 /// holds.
 pub(crate) const VERSION_OVERHEAD_BYTES: i64 = 512;
 
+/// Versions per row and group and bytes per space that are retained.
+#[cfg(not(test))]
+fn caps() -> (i64, i64) {
+    (VERSIONS_PER_GROUP, BYTES_PER_SPACE)
+}
+
+#[cfg(test)]
+thread_local! {
+    static CAPS: std::cell::Cell<(i64, i64)> =
+        const { std::cell::Cell::new((VERSIONS_PER_GROUP, BYTES_PER_SPACE)) };
+}
+
+#[cfg(test)]
+fn caps() -> (i64, i64) {
+    CAPS.get()
+}
+
+/// Other retention caps for the tests of the current thread, until it is dropped.
+#[cfg(test)]
+pub(crate) struct CapsOverride(());
+
+#[cfg(test)]
+impl CapsOverride {
+    pub(crate) fn new(versions_per_group: i64, bytes_per_space: i64) -> Self {
+        CAPS.set((versions_per_group, bytes_per_space));
+        Self(())
+    }
+}
+
+#[cfg(test)]
+impl Drop for CapsOverride {
+    fn drop(&mut self) {
+        CAPS.set((VERSIONS_PER_GROUP, BYTES_PER_SPACE));
+    }
+}
+
 /// Retains `stored` with `value`, a version the operations of `space` superseded, and evicts
 /// the oldest retained versions past the caps. A row homed in another space retains nothing.
 pub(crate) async fn retain(
@@ -90,7 +126,7 @@ async fn trim_group(
     .bind(table_param(table))
     .bind(key)
     .bind(i64::from(group.get()))
-    .bind(VERSIONS_PER_GROUP)
+    .bind(caps().0)
     .fetch_all(&mut *conn)
     .await?;
     for order in past {
@@ -108,7 +144,7 @@ async fn trim_space(conn: &mut SqliteConnection, space: SpaceId) -> SyncResult<(
     .bind(space.as_bytes().as_slice())
     .fetch_one(&mut *conn)
     .await?;
-    while charged > BYTES_PER_SPACE {
+    while charged > caps().1 {
         let (order, bytes): (i64, i64) = sqlx::query_as(
             "SELECT retained_order, value_bytes FROM sync_merge_bases
              WHERE space_id = ? ORDER BY retained_order LIMIT 1",

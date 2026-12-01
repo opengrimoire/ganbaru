@@ -3,6 +3,7 @@
 import { flushSync, mount, unmount } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type { ParsedContactCard } from "$lib/api/contacts";
+import { getSettingsLauncher } from "$lib/stores/settings-launcher.svelte";
 import AddContactDialog from "./AddContactDialog.svelte";
 
 const contactsApi = vi.hoisted(() => ({
@@ -117,6 +118,38 @@ describe("AddContactDialog", () => {
     flushSync();
 
     expect(document.body.textContent).not.toContain("The request could not be sent");
+  });
+
+  async function failSendWith(code: string): Promise<void> {
+    contactsApi.parseContactCard.mockResolvedValueOnce(card("Alice", "1111"));
+    typeCode("GANB-alice");
+    await vi.waitFor(() => expect(sendButton().disabled).toBe(false));
+    contactsApi.sendRequest.mockRejectedValueOnce({ code, message: "refused" });
+    sendButton().click();
+    await vi.waitFor(() => expect(document.querySelector('[role="alert"]')).not.toBeNull());
+  }
+
+  function noticeButton(label: string): HTMLButtonElement | undefined {
+    return [...document.querySelectorAll<HTMLButtonElement>("button")]
+      .find((entry) => entry.getAttribute("aria-label") === label || entry.textContent?.trim() === label);
+  }
+
+  it.each(["recipient_unreachable", "mailbox_full", "key_unavailable", "failed"])("sends again in place after %s", async (code) => {
+    await failSendWith(code);
+    contactsApi.sendRequest.mockResolvedValueOnce();
+    noticeButton("Retry")?.click();
+    await vi.waitFor(() => expect(contactsApi.sendRequest).toHaveBeenCalledTimes(2));
+    expect(contactsApi.sendRequest.mock.lastCall?.[0]).toBe("GANB-alice");
+  });
+
+  it("offers the mailbox setup instead of a retry when the sender has no mailbox", async () => {
+    await failSendWith("own_mailbox_missing");
+    expect(noticeButton("Retry")).toBeUndefined();
+    noticeButton("Set up invitations")?.click();
+    const launcher = getSettingsLauncher();
+    onTestFinished(() => launcher.close());
+    expect(launcher.targetSection).toBe("contacts");
+    expect(launcher.targetContactsTab).toBe("invitations");
   });
 
   it("replaces a failed scan notice with what a pasted code says", async () => {

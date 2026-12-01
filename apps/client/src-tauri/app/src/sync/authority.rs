@@ -104,6 +104,8 @@ pub(crate) enum OutboxStateView {
     Held,
     /// The anchor refused it for good.
     Rejected,
+    /// It waited longer than a proposal may travel, so the person makes the change again.
+    Lapsed,
 }
 
 /// A row a removed device changed after its removal cutoff.
@@ -361,7 +363,8 @@ fn outbox_views(entries: &[OutboxEntry], names: &DeviceNames) -> Vec<OutboxEntry
             let state = match entry.state {
                 OutboxState::Gated { .. } | OutboxState::Pending { .. } => OutboxStateView::Pending,
                 OutboxState::Held { .. } => OutboxStateView::Held,
-                OutboxState::Rejected { .. } | OutboxState::Lapsed => OutboxStateView::Rejected,
+                OutboxState::Rejected { .. } => OutboxStateView::Rejected,
+                OutboxState::Lapsed => OutboxStateView::Lapsed,
             };
             OutboxEntryView {
                 change,

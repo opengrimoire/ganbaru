@@ -287,6 +287,8 @@ describe("sync outbox presentation", () => {
       .toBe("Refused. It would leave the vault without an admin.");
     expect(syncOutboxStateLine(t, { change: "remove", target: null, createdAtMs: 1, state: "held", rejection: null }))
       .toBe("Waiting for this device to catch up");
+    expect(syncOutboxStateLine(t, { change: "remove", target: null, createdAtMs: 1, state: "lapsed", rejection: null }))
+      .toBe("Waited too long for the anchor, so make this change again");
   });
 });
 

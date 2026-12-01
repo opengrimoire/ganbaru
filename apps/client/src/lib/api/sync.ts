@@ -78,6 +78,8 @@ export const SYNC_RELAY_PROBLEMS = [
   "adminRefused",
   "busy",
   "writerLimit",
+  "claimLimit",
+  "mailboxFull",
   "refused",
   "noKeys",
   "epochUnsettled",
@@ -280,8 +282,8 @@ export const SYNC_PROPOSAL_CHANGES = [
 ] as const;
 export type SyncProposalChange = (typeof SYNC_PROPOSAL_CHANGES)[number];
 
-export const SYNC_OUTBOX_STATES = ["pending", "held", "rejected"] as const;
-export type SyncOutboxState = (typeof SYNC_OUTBOX_STATES)[number];
+export const SYNC_OUTBOX_STATES = ["pending", "held", "rejected", "lapsed"] as const;
+export type SyncOutboxState= (typeof SYNC_OUTBOX_STATES)[number];
 
 /** Why the anchor refused a proposal, by the stable names the native side reports. */
 export const SYNC_PROPOSAL_REJECTIONS = [

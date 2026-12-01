@@ -1290,7 +1290,7 @@ fn proposals_reach_the_anchor_through_the_hub_until_the_chain_holds_them() {
             .expect("anchor writer"),
         ));
         let (pool, ctx) = (hub_replica.pool.clone(), hub_replica.ctx.clone());
-        let sequence: HubProposals = Arc::new(move |proposal| {
+        let sequence: HubProposals = Arc::new(move |_, proposal| {
             let (pool, ctx, writer) = (pool.clone(), ctx.clone(), Arc::clone(&anchor_writer));
             Box::pin(async move {
                 let mut writer = writer.lock().await;

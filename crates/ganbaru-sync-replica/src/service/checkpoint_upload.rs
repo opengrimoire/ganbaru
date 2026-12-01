@@ -7,7 +7,9 @@ use super::relay_pass::relay_target;
 use super::{RuntimeState, Session, acquire, blocking};
 use crate::checkpoint::{JoinerCheckpointRefusal, joiner_checkpoint};
 use crate::records::RecordExchange;
-use crate::relay::{METERED_MAX_ASSET_BYTES, RelayCheckpoint, RelayLimits, RelaySession};
+use crate::relay::{
+    METERED_MAX_ASSET_BYTES, ProposalRole, RelayCheckpoint, RelayLimits, RelaySession,
+};
 use crate::writer::ActiveWriter;
 use ganbaru_sync_contracts::SpaceId;
 use std::collections::BTreeSet;
@@ -123,6 +125,7 @@ pub(super) async fn upload_joiner_checkpoint<H: SyncHost>(
         own_writers: &own_writers,
         quarantined: &quarantined,
         assets: None,
+        proposals: ProposalRole::Idle,
         limits: RelayLimits {
             max_bytes: crate::client::MAX_EXCHANGE_BYTES,
             max_asset_bytes: METERED_MAX_ASSET_BYTES,

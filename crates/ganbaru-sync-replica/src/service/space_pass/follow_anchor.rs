@@ -12,7 +12,7 @@ use crate::outbox::{self, Outbox};
 use crate::records::RecordExchange;
 use crate::service::anchor::KitRecovery;
 use crate::service::host::SyncHost;
-use crate::service::{ProposalRequest, Session, acquire, blocking};
+use crate::service::{ProposalOrigin, ProposalRequest, Session, acquire, blocking};
 use ganbaru_handoff::pairing::PairingManager;
 use ganbaru_sync::AuthorizationView;
 use ganbaru_sync_contracts::{
@@ -68,19 +68,35 @@ pub(super) fn follows_personal_anchor(
         })
 }
 
-/// The device and admin key a self-nomination for `space` names: a `set role` that makes a
-/// device an admin, signed by the admin key it names, so the signature proves the nominee
-/// holds that key.
-fn nomination(proposal: &SignedProposal, charter: &Digest32) -> Option<(String, AdminPublicKey)> {
+/// The device and admin key a self-nomination names: a `set role` that makes a device an admin,
+/// signed by the admin key it names. The signature proves only that the signer holds that key,
+/// not that it is the named device, so only the link that carried it may say so.
+fn self_nomination(proposal: &SignedProposal) -> Option<(String, AdminPublicKey)> {
     match &proposal.proposal.entry {
         Entry::SetRole(SetRole::Device {
             device_id,
             role: DeviceRole::Admin(key),
-        }) if proposal.proposal.author == *key && proposal.proposal.charter == *charter => {
-            Some((device_id.clone(), *key))
-        }
+        }) if proposal.proposal.author == *key => Some((device_id.clone(), *key)),
         _ => None,
     }
+}
+
+/// The [`self_nomination`] of a device for the space of `charter`.
+fn nomination(proposal: &SignedProposal, charter: &Digest32) -> Option<(String, AdminPublicKey)> {
+    self_nomination(proposal).filter(|_| proposal.proposal.charter == *charter)
+}
+
+/// Refuses every self-nomination among `requests` that no authenticated link carried, so none
+/// reaches a rule that could accept it, and returns the others.
+pub(super) fn refuse_carried_nominations(requests: Vec<ProposalRequest>) -> Vec<ProposalRequest> {
+    let (carried, rest): (Vec<_>, Vec<_>) = requests.into_iter().partition(|request| {
+        !matches!(request.origin, ProposalOrigin::Direct { .. })
+            && self_nomination(&request.proposal).is_some()
+    });
+    for request in carried {
+        let _ = request.reply.send(Ok(Err(ProposalRejection::NotAdmin)));
+    }
+    rest
 }
 
 impl<H: SyncHost> SpacePass<'_, '_, H> {
@@ -129,11 +145,11 @@ impl<H: SyncHost> SpacePass<'_, '_, H> {
             let mut outbox = Outbox::load(&path)?;
             let existing = outbox
                 .find(|queued| *queued == entry)
-                .map(|queued| (queued.proposal.hash(), queued.rejection().is_none()));
+                .map(|queued| (queued.proposal.hash(), !queued.ended()));
             match (existing, proposal) {
                 (Some((_, true)), Some(_)) | (None, None) => Ok(()),
-                // A refused nomination is signed again, so the old anchor sees it once more
-                // after the logs moved.
+                // A nomination that was refused or lapsed is signed again, so the old anchor sees
+                // it once more after the logs moved.
                 (Some((hash, false)), Some(proposal)) => {
                     outbox.withdraw(&hash)?;
                     outbox.add(proposal).map(drop)
@@ -148,8 +164,9 @@ impl<H: SyncHost> SpacePass<'_, '_, H> {
     /// On the anchor of this space, answers the self-nominations among `requests` that the
     /// desktop anchoring the personal space sent, by promoting it with this anchor's own admin
     /// key of the space, and returns the other requests. Only the personal anchor's nomination
-    /// is answered, and only while the space should follow it; any other self-nomination goes
-    /// on to the anchor's rules, which refuse it as not signed by an admin.
+    /// is answered, only over a link that desktop authenticated, and only while the space should
+    /// follow it; any other self-nomination goes on to the anchor's rules, which refuse it as not
+    /// signed by an admin.
     pub(super) async fn answer_nominations(
         &self,
         state: &mut SpaceState,
@@ -178,7 +195,11 @@ impl<H: SyncHost> SpacePass<'_, '_, H> {
             BTreeMap::new();
         for request in requests {
             let nominee = nomination(&request.proposal, &view.charter).filter(|(device_id, _)| {
+                let carrier = ProposalOrigin::Direct {
+                    device_id: device_id.clone(),
+                };
                 *device_id == personal.anchor_device_id
+                    && request.origin == carrier
                     && SignedProposal::decode(&request.proposal.encode()).is_ok()
             });
             let Some((device_id, key)) = nominee else {

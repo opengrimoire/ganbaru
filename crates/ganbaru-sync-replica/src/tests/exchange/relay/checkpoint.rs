@@ -6,7 +6,7 @@
 use super::{Keyed, TestRelay, keyed_space, relay_database, start_relay};
 use crate::client::MAX_EXCHANGE_BYTES;
 use crate::relay::{
-    RelayCheckpoint, RelayError, RelayLimits, RelayProblem, RelaySession,
+    ProposalRole, RelayCheckpoint, RelayError, RelayLimits, RelayProblem, RelaySession,
     UNMETERED_MAX_ASSET_BYTES, fetch_relay_checkpoint,
 };
 use crate::service::join::{AnchorEndpoints, FetchFailure, JoinSteps, LinkSteps, RelayGrantSource};
@@ -44,6 +44,7 @@ async fn upload(
         own_writers: &own_writers,
         quarantined: &quarantined,
         assets: None,
+        proposals: ProposalRole::Idle,
         limits: RelayLimits {
             max_bytes: MAX_EXCHANGE_BYTES,
             max_asset_bytes: UNMETERED_MAX_ASSET_BYTES,

@@ -806,4 +806,5 @@ mod authorization;
 mod checkpoint;
 mod claims;
 mod mailbox;
+mod proposal;
 mod tls;

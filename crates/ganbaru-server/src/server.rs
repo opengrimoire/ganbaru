@@ -12,6 +12,7 @@
 mod authorization;
 mod checkpoint;
 mod mailbox;
+mod proposal;
 
 use crate::limits::{
     BudgetPermit, ConnectionBudget, FRAME_BODY_TIMEOUT, FRAME_MEMORY_WAIT, FrameMemory,
@@ -1095,10 +1096,31 @@ impl Session {
             RelayRequest::Wait {
                 have,
                 authorization_after,
+                proposals_after,
             } => match parse_vector(&have) {
-                Ok(have) => self.wait(space, epoch, &have, authorization_after).await,
+                Ok(have) => {
+                    let lanes = LaneCursors {
+                        authorization_after,
+                        proposals_after,
+                    };
+                    self.wait(space, epoch, &have, lanes).await
+                }
                 Err(error) => return bad_request(&error),
             },
+            RelayRequest::ProposalDeposit { proof, records } => {
+                return self
+                    .proposal_deposit(space, epoch, proof.as_ref(), &records)
+                    .await;
+            }
+            RelayRequest::ProposalPull {
+                proof,
+                after,
+                handled,
+            } => {
+                return self
+                    .proposal_pull(space, epoch, &proof, after, &handled)
+                    .await;
+            }
             RelayRequest::AuthorizationPush {
                 signer,
                 signature,
@@ -1262,16 +1284,13 @@ impl Session {
         space: SpaceId,
         epoch: u32,
         have: &HashMap<WriterId, u64>,
-        authorization_after: u64,
+        lanes: LaneCursors,
     ) -> Result<RelayResponse, StoreError> {
         let notify = self.shared.notifier(&space);
         let notified = notify.notified();
         tokio::pin!(notified);
         notified.as_mut().enable();
-        if self
-            .has_new(&space, epoch, have, authorization_after)
-            .await?
-        {
+        if self.has_new(&space, epoch, have, lanes).await? {
             return Ok(RelayResponse::Waited { ready: true });
         }
         self.reservation = None;
@@ -1285,27 +1304,38 @@ impl Session {
         if self.reservation.is_none() {
             return Ok(RelayResponse::Waited { ready: true });
         }
-        let ready = self
-            .has_new(&space, epoch, have, authorization_after)
-            .await?;
+        let ready = self.has_new(&space, epoch, have, lanes).await?;
         Ok(RelayResponse::Waited { ready })
     }
 
-    /// Whether the relay holds records after `have`, or authorization records after
-    /// `authorization_after`.
+    /// Whether the relay holds records after `have`, or a lane record after `lanes`.
     async fn has_new(
         &self,
         space: &SpaceId,
         epoch: u32,
         have: &HashMap<WriterId, u64>,
-        authorization_after: u64,
+        lanes: LaneCursors,
     ) -> Result<bool, StoreError> {
         let store = &self.shared.store;
+        if let Some(after) = lanes.proposals_after
+            && store.has_proposal_after(space, after).await?
+        {
+            return Ok(true);
+        }
+        let authorization_after = lanes.authorization_after;
         Ok(store
             .has_authorization_after(space, epoch, authorization_after)
             .await?
             || !store.pull(space, epoch, have).await?.records.is_empty())
     }
+}
+
+/// Lane positions a waiting device read up to.
+#[derive(Clone, Copy)]
+struct LaneCursors {
+    authorization_after: u64,
+    /// Absent for a device that does not read proposals.
+    proposals_after: Option<u64>,
 }
 
 fn records_response(page: crate::store::PullPage) -> RelayResponse {

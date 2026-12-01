@@ -15,6 +15,10 @@ use super::writer::{
     SelectedHead, SequencedCheck, SyncKey, SyncKeyStore, WriterRecord, ensure_device_key,
     sequenced_check,
 };
+#[cfg(desktop)]
+use crate::relay::relay_timely;
+#[cfg(desktop)]
+use crate::service::ProposalOrigin;
 use crate::service::blocking;
 use ganbaru_contacts::PersonKeyPair;
 use ganbaru_handoff::discovery::DiscoveryKey;
@@ -404,6 +408,81 @@ pub async fn sequence_covering(
     ))
     .await
     .map_err(|error| format!("sequence sync proposal: {error}"))
+}
+
+/// Why the anchor refuses `proposal` because of how it arrived, before its own rules: the checks
+/// a link makes of the device it authenticates, on what the selected log says of the author. The
+/// relay authenticates no device, so a relayed proposal stands for the devices that hold the key
+/// that signed it, and one no enrolled device holds (a recovery kit's, for example) waits for a
+/// link. A carried enrollment proves its own authority and may carry nothing else.
+#[cfg(desktop)]
+pub(crate) async fn origin_refusal(
+    engine: &Engine,
+    conn: &mut SqliteConnection,
+    ctx: &SpaceContext,
+    origin: &ProposalOrigin,
+    proposal: &SignedProposal,
+    quarantined: &BTreeSet<String>,
+    now_ms: u64,
+) -> Result<Option<ProposalRejection>, String> {
+    match origin {
+        ProposalOrigin::Direct { .. } => return Ok(None),
+        ProposalOrigin::Enrollment => {
+            let enrollment = matches!(proposal.proposal.entry, Entry::PersonDevice(_));
+            return Ok((!enrollment).then_some(ProposalRejection::NotAdmin));
+        }
+        ProposalOrigin::Relayed => {}
+    }
+    if !relay_timely(proposal.proposal.created_at_ms, millis(now_ms)?) {
+        return Ok(Some(ProposalRejection::NotPermitted));
+    }
+    let engine_error = |error| format!("check a relayed proposal: {error}");
+    let view = engine
+        .authorization(conn, ctx)
+        .await
+        .map_err(engine_error)?
+        .ok_or("a relayed proposal has no authorization state")?;
+    if let Entry::PersonDevice(device) = &proposal.proposal.entry {
+        // The person's device key certifies a device the log does not hold yet, so any device
+        // of that person may have signed the certificate and carried it.
+        let certified = &device.certificate.certificate;
+        let Some(access) = engine
+            .person_access(conn, ctx, &certified.person_key)
+            .await
+            .map_err(engine_error)?
+            .filter(|access| access.member)
+        else {
+            return Ok(Some(ProposalRejection::NotPermitted));
+        };
+        let distrusted = quarantined.contains(&certified.device_id)
+            || access.devices.iter().any(|id| quarantined.contains(id));
+        return Ok(distrusted.then_some(ProposalRejection::DeviceQuarantined));
+    }
+    let admin = proposal.proposal.admin_author();
+    let device_key = proposal.proposal.device_author();
+    let authors: Vec<_> = view
+        .devices
+        .iter()
+        .filter(|device| match (&admin, &device_key) {
+            (Some(admin), _) => device.role == DeviceRole::Admin(*admin),
+            (None, Some(key)) => device.device_key == *key,
+            (None, None) => false,
+        })
+        .collect();
+    if authors
+        .iter()
+        .any(|device| quarantined.contains(&device.device_id))
+    {
+        return Ok(Some(ProposalRejection::DeviceQuarantined));
+    }
+    let leaving = engine
+        .pending_removal_devices(conn, ctx)
+        .await
+        .map_err(engine_error)?;
+    let live = authors
+        .iter()
+        .any(|device| device.removed_revision.is_none() && !leaving.contains(&device.device_id));
+    Ok((!live).then_some(ProposalRejection::NotAdmin))
 }
 
 /// Sequences every waiting proposal of the anchor's outbox in order, records final rejections,

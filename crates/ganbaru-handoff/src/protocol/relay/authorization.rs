@@ -198,7 +198,8 @@ mod tests {
         assert!(
             RelayRequest::Wait {
                 have: Vec::new(),
-                authorization_after: u64::MAX
+                authorization_after: u64::MAX,
+                proposals_after: None,
             }
             .validate()
             .is_err()

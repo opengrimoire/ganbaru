@@ -9,15 +9,22 @@
 //! chunk order, completeness, and the plaintext digest.
 //!
 //! [`RelayAuthorizationRecord`] seals one envelope of the authorization record store for the
-//! relay's record lane.
+//! relay's record lane, and [`RelayProposalRecord`] seals one proposal for its proposal lane.
 
 mod authorization;
+mod proposal;
 
 pub use authorization::{
     MAX_RELAY_AUTHORIZATION_BYTES, RELAY_AUTHORIZATION_DOMAIN, RELAY_AUTHORIZATION_HEADER_BYTES,
     RELAY_AUTHORIZATION_ID_BYTES, RELAY_AUTHORIZATION_MAGIC, RELAY_AUTHORIZATION_VERSION,
     RelayAuthorizationHeader, RelayAuthorizationId, RelayAuthorizationRecord,
     relay_authorization_aad,
+};
+pub use proposal::{
+    MAX_RELAY_PROPOSAL_BYTES, MAX_RELAY_PROPOSAL_PLAINTEXT_BYTES, RELAY_PROPOSAL_DOMAIN,
+    RELAY_PROPOSAL_HEADER_BYTES, RELAY_PROPOSAL_ID_BYTES, RELAY_PROPOSAL_MAGIC,
+    RELAY_PROPOSAL_VERSION, RelayProposalHeader, RelayProposalId, RelayProposalRecord,
+    relay_proposal_aad,
 };
 
 use crate::bounds::{

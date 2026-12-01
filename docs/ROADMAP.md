@@ -38,7 +38,7 @@ The sync engine, signed operation log, installation writers, anchored authorizat
 
 ### Human collaboration
 
-Contacts, shared spaces for Notes pages, projects, Chat channels, and Chat conversations, invitations and invitation codes, access levels, removal, stopping sharing, and ownership transfer exist in source, separate from linking one person's devices. Remaining work: a control that creates the person mailbox invitations need, server delivery of shared spaces between people, groups, direct conversations outside a shared project, the history boundary at acceptance, and physical two-person acceptance. See [Contacts and invitations](features/collaboration/README.md), its [user guide](features/collaboration/guide.md), and [Collaboration security](data/security/collaboration.md#known-limits).
+Contacts, shared spaces for Notes pages, projects, Chat channels, and Chat conversations, invitations and invitation codes, access levels, removal, stopping sharing, and ownership transfer exist in source, separate from linking one person's devices, with delivery through the sharer's relay. Remaining work: groups, Calendar invitations, Notes folder sharing, direct conversations outside a shared project, telling the sender of a decline, the history boundary at acceptance, and physical two-person acceptance. See [Contacts and invitations](features/collaboration/README.md), its [user guide](features/collaboration/guide.md), and [Collaboration security](data/security/collaboration.md#known-limits).
 
 ### Android release readiness
 

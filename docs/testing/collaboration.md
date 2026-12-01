@@ -9,7 +9,7 @@
 - **B:** a second desktop with Ben's own vault, independent of A's, coordinating it.
 - **P:** the Android 10 phone, linked to B's vault, so it is Ben's second device and keeps B's sync service running.
 - **C (optional):** a third desktop with a third person's vault, linked to another device of that person. Only rows marked "Needs C" use it.
-- **S:** a `ganbaru-server` in relay mode that A and B both reach, set up as the [server guide](../platforms/server/README.md) describes, and two `relay setup` codes, one per mailbox, never the code a vault used to add the server. A setup code lasts 10 minutes and works for one vault, so print each one just before CM2.
+- **S:** a `ganbaru-server` in relay mode that A and B both reach, set up as the [server guide](../platforms/server/README.md) describes, and three `relay setup` codes: one that adds S to A's vault in relay mode, and one per mailbox. A setup code lasts 10 minutes and works once, so print each one just before NW2 and CM2.
 - Release builds from the same revision on every device, a complete display name in Settings > Profile on A and B, and at least one detected agent provider on A and B.
 - Content on A, each item used only by the rows that name it:
   - **Project 1:** tasks, Notes pages, a database, and two channels; the main shared project.
@@ -18,10 +18,10 @@
   - **Pages 2 to 5:** throwaway standalone pages, Page 2 for CM1, IN3, and IN4, Page 3 for IN7, Page 4 for RM2, and Page 5 for RM3.
   - **Folder 1:** a Notes folder.
 
-Run the matrix twice and fill one result column per pass. Each pass starts from fresh vaults on every device and two fresh setup codes, because mailboxes, contacts, shares, and blocks persist:
+Run the matrix twice and fill one result column per pass. Each pass starts from fresh vaults on every device and fresh setup codes, because mailboxes, contacts, shares, and blocks persist:
 
-- **Same network:** every device on one private LAN.
-- **Across networks:** A and B on different networks, both joined to one shared private network such as [Tailscale](https://tailscale.com), with S reachable from both; P stays on B's network and A2 on A's. For CM4 the request and its answer travel through the mailboxes, unless the private network carries the address on the card.
+- **Same network:** every device on one private LAN. Skip NW3, NW4, and NW6, which need the relay to be the only path.
+- **Across networks:** A and B on different networks, with no VPN and no forwarded port on either computer, so S is the only path between them; P stays on B's network and A2 on A's. A's vault uses S as its relay, B's vault does not need one. Each change takes up to one relay or mailbox pass to arrive.
 
 Run the sections in order, since later rows build on the state earlier rows leave.
 
@@ -29,13 +29,28 @@ Run the sections in order, since later rows build on the state earlier rows leav
 
 - Contact requests are delivered by dialing the address on the recipient's card, and from a desktop through the mailbox on that card when nothing answers there. The answer comes back by the path the request took, and both people need a mailbox for it to come back by mailbox.
 - Invitations, their answers, and code redemptions travel only through person mailboxes on a relay, so both people need a mailbox even on one network. Only the desktop that created a mailbox polls it, and only the desktop that anchors a space issues its invitations and codes.
-- A shared space uses a relay only when the sharer's vault is on one; its anchor desktop then names that relay on the space by itself. Without one the server carries only mailbox messages, and shared rows, checkpoints, and files move directly between a member's devices and the sharer's anchor desktop, so across networks they need the shared private network; without it an accepted invitation stays joining until it lapses. With a relay a join also confirms through it while the sharer's anchor desktop runs, which takes a few minutes.
+- A shared space uses a relay only when the sharer's vault is on one; its anchor desktop then names that relay on the space by itself. Without one the server carries only mailbox messages, and shared rows, checkpoints, and files move directly between a member's devices and the sharer's anchor desktop, so across networks they need a shared private network; without it an accepted invitation stays joining until it lapses. With a relay a join also confirms through it while the sharer's anchor desktop runs, which takes a few minutes.
+- A removed device learns of its removal only over a direct link. Across networks its copy stops updating and stays in place, so in RM5 and RM6 the purge is expected only in the same network pass, and edits A never receives do not become late changes.
 - A decline sends nothing, so the inviter sees the invitation lapse. The admission an invitation proposed stays in the space log until a person who manages members removes it, so a second invitation to the same person on the same item is refused until the first is withdrawn.
 - Android has no mailbox and no collaboration commands beyond listing and declining received invitations, showing who has access and the share summary, and changing agent grants. Everything else answers that it runs on a computer, and Android shows no invitation notifications.
 - The released kinds are Notes pages, projects, Chat channels, and Chat conversations. A Chat conversation is shared only as a direct message inside a shared project. Notes folders are not shareable.
 - Private channels and direct messages are created by the project's owner on the anchoring desktop, admit people at no more than Can comment, and do not reach the founder's other linked devices yet. They are spaces inside the project, so the project cannot be stopped or transferred while they exist.
 - An agent appears in a shared space only once its owner grants it to someone there.
+- Text merging between devices that saved different text while apart is not part of this matrix; CF4 and CF5 cover only unsaved typing in an open page.
 - Groups, Calendar event sharing, the history boundary at acceptance, consumption of once permissions, and direct conversations outside a shared project are not built and have no rows.
+
+## Devices and relay
+
+Run NW1 and NW2 first, NW3 and NW4 after IN5, NW5 after CF1, and NW6 in place of RM6 in the across networks pass.
+
+| ID | Steps | Expected | Same network | Across networks |
+| --- | --- | --- | --- | --- |
+| NW1 | On development vaults, reset the vault and pairing state on A, A2, B, and P, then link A2 to A and P to B again. | Each link completes, and edits on one device of each pair reach the other. | | |
+| NW2 | Before A's vault has a server, open Share on a throwaway page on A and share it. Then add S to A's vault with the first setup code and open Share on it again. | The dialog first says changes travel over a direct connection and offers setting up a server. Once a pass used S, it says changes travel through the server. | | |
+| NW3 | Once B joined Project 1, edit one task on A and another on B, and add a page on each. | Both directions arrive with no direct connection, and the join itself confirmed while A was running. | | |
+| NW4 | On A, lower B to Can view in Project 1, check it on B, then restore Can edit. | Each access change reaches B through the relay. | | |
+| NW5 | Stop S and open Share on Project 1 on A. Press retry, start S again, and press retry. Then pause sync on A. | The dialog names the problem with a retry that stays pending until a pass reports, returns to travelling through the server, and says when sync is paused, with a way to resume it. | | |
+| NW6 | On A, remove B from Project 1, wait for a relay pass, then edit a task on A. | B's copy stops updating and the edit never arrives. B keeps what it had already received. | | |
 
 ## Mailbox and contacts
 
@@ -44,7 +59,7 @@ Run the sections in order, since later rows build on the state earlier rows leav
 | CM1 | Before any mailbox exists, open Share on Page 2 on A and create an invitation code. | The dialog shares Page 2 first, then refuses the code with "Set up invitations in Contacts first". Page 2 stays shared with nobody, which IN3 builds on. | | |
 | CM2 | On A, open Settings > Contacts > Invitations, paste the first setup code under Mailbox for invitations, and choose Create mailbox. On B, paste the same used code first, then the second code. | Each Invitations tab names the relay once its mailbox exists. The used code is refused on B with the relay message and no mailbox is created from it. | | |
 | CM3 | On P, open Settings > Contacts > Invitations. | No mailbox setup is offered on the phone. | | |
-| CM4 | Copy A's contact code. On B choose Add contact and paste it. On A compare the verification code on the request with the one under B's card, then Accept with Can invite me and Can message me directly. Accept the same trust on B. | The request shows on both sides while pending. After acceptance each is the other's contact, the verification codes match the ones under each card, and A appears as a contact on P after its next sync. In the across networks pass each step takes up to one mailbox pass to arrive. | | |
+| CM4 | Copy A's contact code. On B choose Add contact and paste it. On A compare the verification code on the request with the one under B's card, then Accept with Can invite me and Can message me directly. Accept the same trust on B. | The request shows on both sides while pending. After acceptance each is the other's contact, the verification codes match the ones under each card, and A appears as a contact on P after its next sync. In the across networks pass the request and its answer travel through the mailboxes. | | |
 
 ## Invitations
 
@@ -102,6 +117,8 @@ Set each level from A's Share dialog and check it on B, and on P where noted.
 | CF1 | Raise Page 1 back to Can edit. Turn A off, edit its subpage and a Project 1 task on B, then turn A on. | B's edits wait while A is off and reach A once it is back, with nothing lost on either side. | | |
 | CF2 | Disconnect A and B. Both edit the title and the same block's text in Page 1, then reconnect. | A card above the page lists each version with its author's name, device, and time on both sides. Choosing one writes it everywhere, keeping every version adds the others as blocks after it, and the replaced text is kept in page history. | | |
 | CF3 | Disconnect A and B. On A delete a block of Page 1 that B edits, then reconnect. | B's edit is not lost silently: it is listed under "Recently deleted with unsaved edits" in Settings > Data with Restore and Discard. | | |
+| CF4 | Open the same paragraph of Page 1 on A and B, connected. On A keep typing at its end without pausing while B changes its first word and saves. Repeat with a device of the same person (A and A2). | A keeps the caret and its typing, the block ends with both changes on every device, and no choice is shown. If A saved before B's change arrived, the two saves conflict and the card of CF2 is correct, so repeat the row. | | |
+| CF5 | Repeat CF4 with both sides changing the same word. | The block on A shows both texts with Use your text, Use saved text, and Keep both. Choosing one saves it, and the replaced text is in page history. | | |
 
 ## Notifications
 

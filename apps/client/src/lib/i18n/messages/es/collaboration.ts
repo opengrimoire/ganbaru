@@ -216,11 +216,22 @@ export const collaboration = {
       own: "Los cambios viajan por tu servidor.",
       others: "Los cambios viajan por el servidor de su propietario.",
     },
+    unknown: "Aún no se sabe cómo viajan los cambios.",
     direct: {
-      own: "Configura un servidor para que personas en otros lugares puedan acceder a esto.",
-      others: "Las personas en otros lugares podrán acceder a esto cuando su propietario configure un servidor.",
+      setUp: "Configura un servidor para que personas en otros lugares puedan acceder a esto.",
+      neutral: "Los cambios viajan por una conexión directa.",
     },
     setUp: "Configurar",
+    paused: "La sincronización está en pausa, así que los cambios esperan hasta que la reanudes",
+    resume: "Reanudar sincronización",
+    busy: {
+      own: "Tu servidor está ocupado, así que las personas en otros lugares recibirán los cambios después",
+      others: "El servidor del propietario está ocupado, así que las personas en otros lugares recibirán los cambios después",
+    },
+    partial: {
+      own: "Tu servidor reportó un problema, así que algunos cambios pueden llegar después a las personas en otros lugares",
+      others: "El servidor del propietario reportó un problema, así que algunos cambios pueden llegar después a las personas en otros lugares",
+    },
     unreachable: {
       own: "No se puede conectar con tu servidor, así que las personas en otros lugares recibirán los cambios después",
       others: "No se puede conectar con el servidor del propietario, así que las personas en otros lugares recibirán los cambios después",
@@ -278,7 +289,6 @@ export const collaboration = {
       declined: "Rechazada",
       joining: "Uniéndote, lo que puede tardar unos minutos cuando la respuesta viaja por un servidor",
       joinPaused: "La unión espera porque la sincronización está en pausa",
-      joinFailing: "La unión espera porque la sincronización se detuvo por un error",
       joinResume: "Reanudar sincronización",
       joiningElsewhere: "Uniéndote en otro dispositivo",
       joined: "Te uniste",

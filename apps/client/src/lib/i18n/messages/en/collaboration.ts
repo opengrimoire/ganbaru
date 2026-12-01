@@ -210,11 +210,22 @@ export const collaboration = {
       own: "Changes travel through your server.",
       others: "Changes travel through its owner's server.",
     },
+    unknown: "How changes travel isn't known yet.",
     direct: {
-      own: "Set up a server so people elsewhere can reach this.",
-      others: "People elsewhere can reach this once its owner sets up a server.",
+      setUp: "Set up a server so people elsewhere can reach this.",
+      neutral: "Changes travel over a direct connection.",
     },
     setUp: "Set up",
+    paused: "Sync is paused, so changes wait until you resume it",
+    resume: "Resume sync",
+    busy: {
+      own: "Your server is busy, so people elsewhere get changes later",
+      others: "The owner's server is busy, so people elsewhere get changes later",
+    },
+    partial: {
+      own: "Your server reported a problem, so some changes may reach people elsewhere later",
+      others: "The owner's server reported a problem, so some changes may reach people elsewhere later",
+    },
     unreachable: {
       own: "Your server isn't reachable, so people elsewhere get changes later",
       others: "The owner's server isn't reachable, so people elsewhere get changes later",
@@ -272,7 +283,6 @@ export const collaboration = {
       declined: "Declined",
       joining: "Joining, which can take a few minutes when the answer travels through a server",
       joinPaused: "Joining waits because sync is paused",
-      joinFailing: "Joining waits because sync stopped on an error",
       joinResume: "Resume sync",
       joiningElsewhere: "Joining on another device",
       joined: "Joined",

@@ -503,7 +503,7 @@ export interface ScopeAccess {
   delivery?: ScopeDelivery;
 }
 
-export const RELAY_UNNAMED_REASONS = ["unreachable", "claimLimit", "notAdmin", "failed"] as const;
+export const RELAY_UNNAMED_REASONS = ["unreachable", "busy", "claimLimit", "notAdmin", "failed"] as const;
 /** Why a space could not name the sharer's relay and stays direct meanwhile. */
 export type RelayUnnamedReason = (typeof RELAY_UNNAMED_REASONS)[number];
 
@@ -511,15 +511,15 @@ const SCOPE_RELAY_KINDS = ["none", "unnamed", "unknown", "carried", "failing"] a
 
 /** Where the relay of a shared scope stands. */
 export type ScopeRelay =
-  /** The space names no relay, so its devices reach each other directly. */
-  | { kind: "none" }
+  /** The space names no relay, so its devices reach each other directly. `ownServer` when the viewer's vault has a server. */
+  | { kind: "none"; ownServer: boolean }
   | { kind: "unnamed"; reason: RelayUnnamedReason }
-  /** The space names a relay that no pass of this app run used yet. */
+  /** The space names a relay that no pass of this app run used yet, or the delivery could not be read. */
   | { kind: "unknown" }
   /** The last pass used the relay. */
-  | { kind: "carried" }
-  /** The last pass of the relay stopped. */
-  | { kind: "failing"; problem: SyncRelayProblem };
+  | { kind: "carried"; passAtMs: number }
+  /** The last pass of the relay met a problem. */
+  | { kind: "failing"; problem: SyncRelayProblem; passAtMs: number };
 
 export const LAPSED_CHANGES = ["add", "access", "remove"] as const;
 
@@ -643,8 +643,16 @@ function readScopeRelay(value: unknown, label: string): ScopeRelay {
     case "unnamed":
       return { kind, reason: readEnum(record.reason, RELAY_UNNAMED_REASONS, `${label}.reason`) };
     case "failing":
-      return { kind, problem: readEnum(record.problem, SYNC_RELAY_PROBLEMS, `${label}.problem`) };
-    default:
+      return {
+        kind,
+        problem: readEnum(record.problem, SYNC_RELAY_PROBLEMS, `${label}.problem`),
+        passAtMs: readNonNegativeSafeInteger(record.passAtMs, `${label}.passAtMs`),
+      };
+    case "carried":
+      return { kind, passAtMs: readNonNegativeSafeInteger(record.passAtMs, `${label}.passAtMs`) };
+    case "none":
+      return { kind, ownServer: readBoolean(record.ownServer, `${label}.ownServer`) };
+    case "unknown":
       return { kind };
   }
 }

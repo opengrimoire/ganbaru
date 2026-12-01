@@ -41,6 +41,7 @@ describe("invitations inbox text", () => {
       inbox.row.confirmLeaveMessage,
       inbox.transfers.confirmMessage("Plan"),
       ...Object.values(connectivity.server),
+      connectivity.unknown,
       ...Object.values(connectivity.direct),
     ];
     for (const text of descriptions) expect(isOneSentence(text), text).toBe(true);

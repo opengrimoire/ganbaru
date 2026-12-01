@@ -245,11 +245,11 @@ describe("scoped collaboration client", () => {
   });
 
   it.each([
-    { kind: "none" },
-    { kind: "unnamed", reason: "claimLimit" },
+    { kind: "none", ownServer: true },
+    { kind: "unnamed", reason: "busy" },
     { kind: "unknown" },
-    { kind: "carried" },
-    { kind: "failing", problem: "mailboxFull" },
+    { kind: "carried", passAtMs: 7 },
+    { kind: "failing", problem: "mailboxFull", passAtMs: 7 },
   ])("reads the delivery of a shared scope with relay %j", async (relay) => {
     const { parseScopeAccess } = await import("./collaboration");
     const delivery = { relay, lapsed: [{ change: "access", personKey: "key", name: null }] };
@@ -262,9 +262,12 @@ describe("scoped collaboration client", () => {
     for (const delivery of [
       { relay: { kind: "maybe" }, lapsed: [] },
       { relay: { kind: "unnamed" }, lapsed: [] },
-      { relay: { kind: "failing", problem: "tired" }, lapsed: [] },
-      { relay: { kind: "none" }, lapsed: [{ change: "found", personKey: "key", name: null }] },
-      { relay: { kind: "none" } },
+      { relay: { kind: "failing", problem: "tired", passAtMs: 7 }, lapsed: [] },
+      { relay: { kind: "failing", problem: "busy" }, lapsed: [] },
+      { relay: { kind: "carried" }, lapsed: [] },
+      { relay: { kind: "none" }, lapsed: [] },
+      { relay: { kind: "unknown" }, lapsed: [{ change: "found", personKey: "key", name: null }] },
+      { relay: { kind: "unknown" } },
     ]) expect(() => parseScopeAccess({ ...sharedAccess, delivery })).toThrow();
   });
 

@@ -31,19 +31,27 @@ pub struct ScopeDeliveryView {
 
 /// Where the relay of a shared scope stands.
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase", tag = "kind")]
+#[serde(
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    tag = "kind"
+)]
 pub(super) enum ScopeRelayView {
-    /// The scope's space names no relay, so its devices reach each other directly.
-    None,
+    /// The scope's space names no relay, so its devices reach each other directly. `own_server`
+    /// when the caller's own vault has a server, so the interface offers no setup of one.
+    None { own_server: bool },
     /// The space could not name the sharer's relay and stays direct meanwhile.
     Unnamed { reason: RelayUnnamedReason },
     /// The space names a relay that no pass of this run has used yet, or the delivery could not
     /// be read.
     Unknown,
-    /// The last pass used the relay.
-    Carried,
-    /// The last pass of the relay stopped.
-    Failing { problem: RelayProblem },
+    /// The last pass, which finished at `pass_at_ms`, used the relay.
+    Carried { pass_at_ms: u64 },
+    /// The last pass met a problem of the relay, which may not have stopped it.
+    Failing {
+        problem: RelayProblem,
+        pass_at_ms: u64,
+    },
 }
 
 /// Why a space could not name the sharer's relay.
@@ -52,6 +60,8 @@ pub(super) enum ScopeRelayView {
 pub(super) enum RelayUnnamedReason {
     /// The relay did not answer.
     Unreachable,
+    /// The relay asked to be left alone for a while.
+    Busy,
     /// The relay holds as many shared spaces as it allows.
     ClaimLimit,
     /// The relay does not accept this computer as an admin of the vault.
@@ -64,9 +74,8 @@ pub(super) enum RelayUnnamedReason {
 impl RelayUnnamedReason {
     fn of(problem: RelayNamingProblem) -> Self {
         match problem {
-            RelayNamingProblem::Fault(RelayProblem::Unreachable | RelayProblem::Busy) => {
-                Self::Unreachable
-            }
+            RelayNamingProblem::Fault(RelayProblem::Unreachable) => Self::Unreachable,
+            RelayNamingProblem::Fault(RelayProblem::Busy) => Self::Busy,
             RelayNamingProblem::ClaimLimit => Self::ClaimLimit,
             RelayNamingProblem::NotClaimant => Self::NotAdmin,
             RelayNamingProblem::Fault(_)
@@ -108,24 +117,41 @@ fn unnamed_reason(status: &SpaceStatus) -> Option<RelayUnnamedReason> {
 }
 
 /// Where the relay stands for a space whose log names one when `named`, by what the last pass
-/// moved over it and why the space could not name one.
+/// moved over it, why the space could not name one, and whether the caller's own vault has a
+/// server.
 fn relay_view(
     named: bool,
     pass: Option<&RelayDeliveryView>,
     unnamed: Option<RelayUnnamedReason>,
+    own_server: bool,
 ) -> ScopeRelayView {
     if !named {
         return match unnamed {
-            None => ScopeRelayView::None,
+            None => ScopeRelayView::None { own_server },
             Some(reason) => ScopeRelayView::Unnamed { reason },
         };
     }
-    match pass {
-        None => ScopeRelayView::Unknown,
-        Some(pass) => match pass.problem {
-            None => ScopeRelayView::Carried,
-            Some(problem) => ScopeRelayView::Failing { problem },
+    let Some(pass) = pass else {
+        return ScopeRelayView::Unknown;
+    };
+    let pass_at_ms = pass.last_pass_at_ms;
+    match pass.problem {
+        None => ScopeRelayView::Carried { pass_at_ms },
+        Some(problem) => ScopeRelayView::Failing {
+            problem,
+            pass_at_ms,
         },
+    }
+}
+
+/// Whether the vault itself has a server: one that its devices use, or one set up for it.
+async fn vault_has_server(pool: &SqlitePool, vault_id: &str) -> Result<bool, CollaborationError> {
+    let personal = SpaceId::personal(vault_id);
+    match space_authorization(pool, vault_id, personal).await {
+        Ok((log, _)) => Ok(log.server.is_some()),
+        // A vault without an authorization log has nowhere to name a server.
+        Err(CollaborationError::NotShared(_)) => Ok(false),
+        Err(error) => Err(error),
     }
 }
 
@@ -256,6 +282,7 @@ async fn read_delivery<R: Runtime>(
         RelayTarget::of(&log).is_some(),
         status.and_then(|status| status.relay.as_ref()),
         status.and_then(unnamed_reason),
+        vault_has_server(pool, &vault_id).await?,
     );
     let path = crate::sync::sync_files(app, &vault_id)?
         .space(&space)
@@ -340,28 +367,38 @@ mod tests {
 
     #[test]
     fn scope_delivery_tells_a_direct_space_from_a_relay_that_works_fails_or_was_not_used() {
-        let pass = RelayDeliveryView::default();
-        let stopped = RelayDeliveryView {
-            problem: Some(RelayProblem::Unreachable),
+        let pass = RelayDeliveryView {
+            last_pass_at_ms: 7,
             ..RelayDeliveryView::default()
         };
-        assert_eq!(relay_view(false, None, None), ScopeRelayView::None);
+        let stopped = RelayDeliveryView {
+            problem: Some(RelayProblem::Unreachable),
+            ..pass.clone()
+        };
+        for own_server in [false, true] {
+            assert_eq!(
+                relay_view(false, None, None, own_server),
+                ScopeRelayView::None { own_server }
+            );
+        }
         assert_eq!(
-            relay_view(false, None, Some(RelayUnnamedReason::ClaimLimit)),
+            relay_view(false, None, Some(RelayUnnamedReason::ClaimLimit), true),
             ScopeRelayView::Unnamed {
                 reason: RelayUnnamedReason::ClaimLimit
             }
         );
-        assert_eq!(relay_view(true, None, None), ScopeRelayView::Unknown);
+        assert_eq!(relay_view(true, None, None, true), ScopeRelayView::Unknown);
+        let unnamed = Some(RelayUnnamedReason::Unreachable);
         assert_eq!(
-            relay_view(true, Some(&pass), Some(RelayUnnamedReason::Unreachable)),
-            ScopeRelayView::Carried,
+            relay_view(true, Some(&pass), unnamed, true),
+            ScopeRelayView::Carried { pass_at_ms: 7 },
             "a space that names a relay is past naming it"
         );
         assert_eq!(
-            relay_view(true, Some(&stopped), None),
+            relay_view(true, Some(&stopped), None, true),
             ScopeRelayView::Failing {
-                problem: RelayProblem::Unreachable
+                problem: RelayProblem::Unreachable,
+                pass_at_ms: 7,
             }
         );
     }
@@ -376,7 +413,7 @@ mod tests {
                 Naming::Fault(RelayProblem::Unreachable),
                 Reason::Unreachable,
             ),
-            (Naming::Fault(RelayProblem::Busy), Reason::Unreachable),
+            (Naming::Fault(RelayProblem::Busy), Reason::Busy),
             (Naming::Fault(RelayProblem::NoKeys), Reason::Failed),
             (Naming::ClaimLimit, Reason::ClaimLimit),
             (Naming::NotClaimant, Reason::NotAdmin),
@@ -400,7 +437,7 @@ mod tests {
             }
         );
         let read = || ScopeDeliveryView {
-            relay: ScopeRelayView::Carried,
+            relay: ScopeRelayView::Carried { pass_at_ms: 7 },
             lapsed: Vec::new(),
         };
         assert_eq!(delivery_or_unknown(Ok(read()), space()), read());
@@ -411,15 +448,21 @@ mod tests {
         let view = ScopeDeliveryView {
             relay: ScopeRelayView::Failing {
                 problem: RelayProblem::ClaimLimit,
+                pass_at_ms: 7,
             },
             lapsed: lapsed(&[entry(access(7), NOW, OutboxState::Lapsed)], &[]),
         };
         assert_eq!(
             serde_json::to_value(view).expect("serialize the view"),
             serde_json::json!({
-                "relay": { "kind": "failing", "problem": "claimLimit" },
+                "relay": { "kind": "failing", "problem": "claimLimit", "passAtMs": 7 },
                 "lapsed": [{ "change": "access", "personKey": person(7).to_text(), "name": null }],
             })
+        );
+        assert_eq!(
+            serde_json::to_value(ScopeRelayView::None { own_server: true })
+                .expect("serialize the relay"),
+            serde_json::json!({ "kind": "none", "ownServer": true })
         );
     }
 

@@ -7,11 +7,13 @@
   import { getSettingsLauncher } from "$lib/stores/settings-launcher.svelte";
   import { getSync } from "$lib/stores/sync.svelte";
   import { getSyncAuthorityState } from "$lib/stores/sync-authority.svelte";
-  import { connectivityLine } from "./connectivity";
+  import { BUILD_PLATFORM_PROFILE } from "$lib/platform";
+  import { connectivityLine, DELIVERY_REFRESH_MS, RETRY_READ_MS, RETRY_WAIT_MS, retryOutcome } from "./connectivity";
 
   /**
-   * Says in one sentence how a shared item's changes travel: through a server, only directly with a link to the
-   * Settings section that sets a server up, or through a server that has a problem, with a retry in place.
+   * Says in one sentence how a shared item's changes travel: through a server, directly with a link to the Settings
+   * section that sets a server up when the owner has none, or through a server that has a problem, with a retry in
+   * place.
    */
   let {
     delivery,
@@ -32,14 +34,23 @@
   const syncAuthority = getSyncAuthorityState();
   const launcher = getSettingsLauncher();
 
-  const line = $derived(connectivityLine(delivery, isOwner, syncAuthority.authority));
-  const statusKey = $derived(sync.loaded ? `${sync.status.state}:${sync.status.relay?.lastPassAtMs ?? "never"}` : null);
+  const line = $derived(connectivityLine(delivery, {
+    isOwner,
+    authority: syncAuthority.authority,
+    paused: sync.loaded ? sync.status.paused : null,
+    desktop: BUILD_PLATFORM_PROFILE.shell === "desktop",
+  }));
+  const statusKey = $derived(sync.loaded ? `${sync.status.state}:${sync.status.paused}:${sync.status.lastExchangeAtMs ?? "never"}:${sync.status.relay?.lastPassAtMs ?? "never"}` : null);
   let readKey: string | null = null;
+  let destroyed = false;
 
   onMount(() => {
     const stopStatus = sync.subscribe();
     const stopAuthority = syncAuthority.subscribe();
+    const reading = setInterval(() => void onRefresh(), DELIVERY_REFRESH_MS);
     return () => {
+      destroyed = true;
+      clearInterval(reading);
       stopStatus();
       stopAuthority();
     };
@@ -52,9 +63,18 @@
     if (changed) void untrack(onRefresh);
   });
 
-  async function retry(): Promise<void> {
+  /** Asks for a pass and waits until the delivery shows what it found; false when the failure remains. */
+  async function retry(): Promise<boolean> {
+    const before = delivery?.relay;
     await sync.requestSync();
-    await onRefresh();
+    for (let waited = 0; waited < RETRY_WAIT_MS; waited += RETRY_READ_MS) {
+      await new Promise((resolve) => setTimeout(resolve, RETRY_READ_MS));
+      if (destroyed) return false;
+      await onRefresh();
+      const outcome = retryOutcome(before, delivery?.relay);
+      if (outcome !== null) return outcome;
+    }
+    return false;
   }
 
   function openSettings(): void {
@@ -78,8 +98,19 @@
 {#if line !== null}
   {#if line.kind === "server"}
     {@render settled(line.own ? t("collaboration.connectivity.server.own") : t("collaboration.connectivity.server.others"), false)}
+  {:else if line.kind === "unknown"}
+    {@render settled(t("collaboration.connectivity.unknown"), false)}
+  {:else if line.kind === "paused"}
+    <Notice
+      tone="warning"
+      role="status"
+      copy={false}
+      message={t("collaboration.connectivity.paused")}
+      onRetry={() => sync.setPaused(false)}
+      retryLabel={t("collaboration.connectivity.resume")}
+    />
   {:else if line.kind === "direct"}
-    {@render settled(line.canSetUp ? t("collaboration.connectivity.direct.own") : t("collaboration.connectivity.direct.others"), line.canSetUp)}
+    {@render settled(line.canSetUp ? t("collaboration.connectivity.direct.setUp") : t("collaboration.connectivity.direct.neutral"), line.canSetUp)}
   {:else if line.kind === "stalled"}
     <Notice
       tone="warning"
@@ -90,10 +121,17 @@
       retryLabel={t("collaboration.share.retry")}
     />
   {:else}
-    <Notice tone="warning" role="status" copy={false} message={t(`collaboration.connectivity.refused.${line.reason}`)} onRetry={retry} retryLabel={t("collaboration.share.retry")}>
-      {#snippet actions()}
-        <button type="button" class="notice-action-text" onclick={openSettings}>{t("collaboration.connectivity.review")}</button>
-      {/snippet}
-    </Notice>
+    {#snippet review()}
+      <button type="button" class="notice-action-text" onclick={openSettings}>{t("collaboration.connectivity.review")}</button>
+    {/snippet}
+    <Notice
+      tone="warning"
+      role="status"
+      copy={false}
+      message={t(`collaboration.connectivity.refused.${line.reason}`)}
+      onRetry={retry}
+      retryLabel={t("collaboration.share.retry")}
+      actions={line.canReview ? review : undefined}
+    />
   {/if}
 {/if}

@@ -21,13 +21,13 @@
 Run the matrix twice and fill one result column per pass. Each pass starts from fresh vaults on every device and two fresh setup codes, because mailboxes, contacts, shares, and blocks persist:
 
 - **Same network:** every device on one private LAN.
-- **Across networks:** A and B on different networks, both joined to one shared private network such as [Tailscale](https://tailscale.com), with S reachable from both; P stays on B's network and A2 on A's. Contact requests go directly to the address on the card, so for CM4 bring B onto A's network, then move it back before IN1.
+- **Across networks:** A and B on different networks, both joined to one shared private network such as [Tailscale](https://tailscale.com), with S reachable from both; P stays on B's network and A2 on A's. For CM4 the request and its answer travel through the mailboxes, unless the private network carries the address on the card.
 
 Run the sections in order, since later rows build on the state earlier rows leave.
 
 ## Limits that shape the rows
 
-- Contact requests are delivered only by dialing the address on the recipient's card, never through a mailbox.
+- Contact requests are delivered by dialing the address on the recipient's card, and from a desktop through the mailbox on that card when nothing answers there. The answer comes back by the path the request took, and both people need a mailbox for it to come back by mailbox.
 - Invitations, their answers, and code redemptions travel only through person mailboxes on a relay, so both people need a mailbox even on one network. Only the desktop that created a mailbox polls it, and only the desktop that anchors a space issues its invitations and codes.
 - A shared space uses a relay only when the sharer's vault is on one; its anchor desktop then names that relay on the space by itself. Without one the server carries only mailbox messages, and shared rows, checkpoints, and files move directly between a member's devices and the sharer's anchor desktop, so across networks they need the shared private network; without it an accepted invitation stays joining until it lapses.
 - A decline sends nothing, so the inviter sees the invitation lapse. The admission an invitation proposed stays in the space log until a person who manages members removes it, so a second invitation to the same person on the same item is refused until the first is withdrawn.
@@ -44,7 +44,7 @@ Run the sections in order, since later rows build on the state earlier rows leav
 | CM1 | Before any mailbox exists, open Share on Page 2 on A and create an invitation code. | The dialog shares Page 2 first, then refuses the code with "Set up invitations in Contacts first". Page 2 stays shared with nobody, which IN3 builds on. | | |
 | CM2 | On A, open Settings > Contacts > Invitations, paste the first setup code under Mailbox for invitations, and choose Create mailbox. On B, paste the same used code first, then the second code. | Each Invitations tab names the relay once its mailbox exists. The used code is refused on B with the relay message and no mailbox is created from it. | | |
 | CM3 | On P, open Settings > Contacts > Invitations. | No mailbox setup is offered on the phone. | | |
-| CM4 | Copy A's contact code. On B choose Add contact and paste it. On A compare the verification code on the request with the one under B's card, then Accept with Can invite me and Can message me directly. Accept the same trust on B. | The request shows on both sides while pending. After acceptance each is the other's contact, the verification codes match the ones under each card, and A appears as a contact on P after its next sync. In the across networks pass B is on A's network for this row, since the request is dialed directly. | | |
+| CM4 | Copy A's contact code. On B choose Add contact and paste it. On A compare the verification code on the request with the one under B's card, then Accept with Can invite me and Can message me directly. Accept the same trust on B. | The request shows on both sides while pending. After acceptance each is the other's contact, the verification codes match the ones under each card, and A appears as a contact on P after its next sync. In the across networks pass each step takes up to one mailbox pass to arrive. | | |
 
 ## Invitations
 

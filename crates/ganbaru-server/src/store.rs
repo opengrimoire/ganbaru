@@ -1,12 +1,15 @@
 //! Relay persistence: spaces, epochs, sealed records with per-writer floors, sealed asset
-//! chunks, setup tokens, person mailboxes, one-time checkpoint grants, and retention by quota
-//! and age.
+//! chunks, authorization record lanes, setup tokens, person mailboxes, one-time checkpoint
+//! grants, and retention by quota and age.
 //!
 //! Every write that a refusal can stop runs in one transaction, so a refused request leaves the
 //! store as it was.
 
+mod authorization;
 mod checkpoint;
 mod mailbox;
+
+pub use authorization::{AuthorizationPage, AuthorizationPolicy};
 
 pub use checkpoint::{
     CHECKPOINT_READ_WINDOW, CheckpointOffer, CheckpointPolicy, DEFAULT_CHECKPOINT_LIFETIME,
@@ -349,6 +352,7 @@ pub struct RelayStore {
     mailboxes: MailboxPolicy,
     checkpoints: CheckpointPolicy,
     claims: ClaimPolicy,
+    authorization: AuthorizationPolicy,
     source_salt: SourceSalt,
 }
 
@@ -384,6 +388,7 @@ impl RelayStore {
             mailboxes: MailboxPolicy::default(),
             checkpoints: CheckpointPolicy::default(),
             claims: ClaimPolicy::default(),
+            authorization: AuthorizationPolicy::default(),
             source_salt: SourceSalt(salt),
         })
     }
@@ -715,6 +720,7 @@ impl RelayStore {
                     "DELETE FROM relay_floors WHERE space_id = ?",
                     "DELETE FROM relay_assets WHERE space_id = ?",
                     "DELETE FROM relay_checkpoints WHERE space_id = ?",
+                    "DELETE FROM relay_authorization WHERE space_id = ?",
                 ] {
                     sqlx::query(statement)
                         .bind(space_bytes)
@@ -1612,6 +1618,8 @@ async fn repair_epoch(
         "SELECT (SELECT COALESCE(SUM(length(record)), 0) FROM relay_records \
                  WHERE space_id = ?1 AND epoch > ?2) \
               + (SELECT COALESCE(SUM(length(chunk)), 0) FROM relay_assets \
+                 WHERE space_id = ?1 AND epoch > ?2) \
+              + (SELECT COALESCE(SUM(length(record)), 0) FROM relay_authorization \
                  WHERE space_id = ?1 AND epoch > ?2)",
     )
     .bind(space_bytes)
@@ -1619,6 +1627,7 @@ async fn repair_epoch(
     .fetch_one(&mut *connection)
     .await?;
     for statement in [
+        "DELETE FROM relay_authorization WHERE space_id = ? AND epoch > ?",
         "DELETE FROM relay_records WHERE space_id = ? AND epoch > ?",
         "DELETE FROM relay_assets WHERE space_id = ? AND epoch > ?",
         "DELETE FROM relay_epochs WHERE space_id = ? AND epoch > ?",

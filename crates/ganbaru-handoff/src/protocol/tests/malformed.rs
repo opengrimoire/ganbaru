@@ -324,7 +324,16 @@ fn relay_requests() -> Vec<relay::RelayRequest> {
             records: vec!["AAEC".to_string()],
         },
         RelayRequest::Pull { have: seqs() },
-        RelayRequest::Wait { have: seqs() },
+        RelayRequest::Wait {
+            have: seqs(),
+            authorization_after: 4,
+        },
+        RelayRequest::AuthorizationPush {
+            signer: relay_key(1),
+            signature: relay::encode_relay_bytes(&[2; 64]),
+            records: vec!["AAEC".to_string()],
+        },
+        RelayRequest::AuthorizationPull { after: 4 },
         RelayRequest::Epochs { after: 0 },
         RelayRequest::RegisterEpoch {
             epoch: 2,
@@ -458,6 +467,16 @@ fn relay_responses() -> Vec<relay::RelayResponse> {
         },
         RelayResponse::CheckpointChunk {
             data: "AAEC".to_string(),
+        },
+        RelayResponse::AuthorizationStored,
+        RelayResponse::AuthorizationRecords {
+            page: relay::RelayAuthorizationPage {
+                records: vec!["AAEC".to_string()],
+                cursor: 2,
+                head: 3,
+                count: 3,
+                more: true,
+            },
         },
         RelayResponse::stale_admin_counter(2),
         RelayResponse::refused(relay::RelayRefusalCode::Busy, "relay is busy"),

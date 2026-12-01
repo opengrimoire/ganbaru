@@ -9,6 +9,7 @@
 //! A session may instead name a mailbox, see [`mailbox`], or open a checkpoint grant, see
 //! [`checkpoint`].
 
+mod authorization;
 mod checkpoint;
 mod mailbox;
 
@@ -1091,10 +1092,25 @@ impl Session {
                 Ok(have) => store.pull(&space, epoch, &have).await.map(records_response),
                 Err(error) => return bad_request(&error),
             },
-            RelayRequest::Wait { have } => match parse_vector(&have) {
-                Ok(have) => self.wait(space, epoch, &have).await,
+            RelayRequest::Wait {
+                have,
+                authorization_after,
+            } => match parse_vector(&have) {
+                Ok(have) => self.wait(space, epoch, &have, authorization_after).await,
                 Err(error) => return bad_request(&error),
             },
+            RelayRequest::AuthorizationPush {
+                signer,
+                signature,
+                records,
+            } => {
+                return self
+                    .authorization_push(space, epoch, &signer, &signature, &records)
+                    .await;
+            }
+            RelayRequest::AuthorizationPull { after } => {
+                return self.authorization_pull(space, epoch, after).await;
+            }
             RelayRequest::Epochs { after } => {
                 store
                     .epochs(&space, after)
@@ -1246,18 +1262,15 @@ impl Session {
         space: SpaceId,
         epoch: u32,
         have: &HashMap<WriterId, u64>,
+        authorization_after: u64,
     ) -> Result<RelayResponse, StoreError> {
         let notify = self.shared.notifier(&space);
         let notified = notify.notified();
         tokio::pin!(notified);
         notified.as_mut().enable();
-        if !self
-            .shared
-            .store
-            .pull(&space, epoch, have)
+        if self
+            .has_new(&space, epoch, have, authorization_after)
             .await?
-            .records
-            .is_empty()
         {
             return Ok(RelayResponse::Waited { ready: true });
         }
@@ -1272,14 +1285,26 @@ impl Session {
         if self.reservation.is_none() {
             return Ok(RelayResponse::Waited { ready: true });
         }
-        let ready = !self
-            .shared
-            .store
-            .pull(&space, epoch, have)
-            .await?
-            .records
-            .is_empty();
+        let ready = self
+            .has_new(&space, epoch, have, authorization_after)
+            .await?;
         Ok(RelayResponse::Waited { ready })
+    }
+
+    /// Whether the relay holds records after `have`, or authorization records after
+    /// `authorization_after`.
+    async fn has_new(
+        &self,
+        space: &SpaceId,
+        epoch: u32,
+        have: &HashMap<WriterId, u64>,
+        authorization_after: u64,
+    ) -> Result<bool, StoreError> {
+        let store = &self.shared.store;
+        Ok(store
+            .has_authorization_after(space, epoch, authorization_after)
+            .await?
+            || !store.pull(space, epoch, have).await?.records.is_empty())
     }
 }
 

@@ -1,6 +1,8 @@
 //! Relay records and relay asset chunks: frozen encodings, round trips, header authentication,
 //! slot checks, epochs, bounds, and chunk set reassembly.
 
+mod authorization;
+
 use super::fixtures::{
     XorShift, certificate_for, golden_chain, other_writer_id, other_writer_key, writer_key,
 };

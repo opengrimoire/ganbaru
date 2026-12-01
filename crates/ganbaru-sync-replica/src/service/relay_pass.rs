@@ -9,6 +9,7 @@ use super::{RELAY_LOOPBACK, ServiceState, Session, acquire, blocking};
 use crate::assets::AssetStore;
 use crate::now_ms;
 use crate::quarantine::Quarantine;
+use crate::records::RecordExchange;
 use crate::relay::{
     METERED_MAX_ASSET_BYTES, RelayError, RelayLimits, RelayPass, RelayProblem, RelaySession,
     RelayTarget, UNMETERED_MAX_ASSET_BYTES,
@@ -66,6 +67,7 @@ pub(super) struct RelayStep {
 /// pass before this one.
 pub(super) async fn relay_step<H: SyncHost>(
     session: &Session<'_, H>,
+    records: &RecordExchange,
     writer: &Option<ActiveWriter>,
     previous: Option<&RelayDeliveryView>,
 ) -> RelayStep {
@@ -84,7 +86,7 @@ pub(super) async fn relay_step<H: SyncHost>(
             };
         }
     };
-    let outcome = run_relay(session, writer, &target).await;
+    let outcome = run_relay(session, records, writer, &target).await;
     let more = outcome.as_ref().is_ok_and(|pass| pass.more);
     RelayStep {
         status: Some(relay_outcome(outcome, previous)),
@@ -101,7 +103,8 @@ impl ServiceState {
         view: &mut SyncStatusView,
     ) -> bool {
         // `self.view` still holds the status the previous pass published.
-        let step = relay_step(session, &self.writer, self.view.relay.as_ref()).await;
+        let previous = self.view.relay.as_ref();
+        let step = relay_step(session, &self.records, &self.writer, previous).await;
         view.relay = step.status;
         step.more
     }
@@ -124,6 +127,7 @@ pub(super) async fn relay_target<H: SyncHost>(
 /// `target`.
 async fn run_relay<H: SyncHost>(
     session: &Session<'_, H>,
+    records: &RecordExchange,
     writer: &Option<ActiveWriter>,
     target: &RelayTarget,
 ) -> Result<RelayPass, RelayError> {
@@ -134,6 +138,7 @@ async fn run_relay<H: SyncHost>(
             RelayError::new(RelayProblem::NoKeys, "this device holds no space keys yet")
         })?;
     let vault_id = session.host.active_vault_id()?;
+    let own_device_id = session.host.pairing().device_id()?;
     let admin = session.stored_admin_key().await?;
     let path = session.files.quarantine_path();
     let quarantine = blocking(move || Quarantine::load(&path)).await?;
@@ -146,6 +151,8 @@ async fn run_relay<H: SyncHost>(
         engine: &session.engine,
         pool: &session.pool,
         ctx: &session.ctx,
+        own_device_id: &own_device_id,
+        records,
         holder: holder.as_ref(),
         admin: admin.as_ref(),
         own_writers: &own_writers,

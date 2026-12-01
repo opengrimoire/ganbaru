@@ -59,8 +59,9 @@ pub(crate) use engine::MAX_COVERED_AHEAD;
 pub(crate) use engine::record_charter;
 use engine::{follow_with_rotation, removal_cutoffs};
 pub use exchange::{
-    AuthorizationStorage, AuthorizationTotals, ForkedWriter, RECORD_CLASSES, RecordAdmission,
-    RecordClass, RecordCursor, RecordEnvelope, RecordPage, RecordRole, RecordWants,
+    AuthorizationStorage, AuthorizationTotals, ForkedWriter, LaneBounds, LaneItem, LaneTier,
+    RECORD_CLASSES, RecordAdmission, RecordClass, RecordCursor, RecordEnvelope, RecordPage,
+    RecordRole, RecordWants,
 };
 pub use key_epoch::KeyEpochStanding;
 pub(crate) use key_epoch::key_epoch_standing;

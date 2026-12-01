@@ -270,6 +270,13 @@ fn refusal(response: &RelayResponse) -> Option<RelayRefusalCode> {
     }
 }
 
+fn wait_for_records() -> RelayRequest {
+    RelayRequest::Wait {
+        have: Vec::new(),
+        authorization_after: 0,
+    }
+}
+
 async fn issue_token(relay: &Relay) -> RelaySetupToken {
     let token = RelaySetupToken::generate().unwrap();
     let lifetime = i64::try_from(RELAY_SETUP_TOKEN_LIFETIME.as_millis()).unwrap();
@@ -868,7 +875,7 @@ async fn a_wait_wakes_when_a_record_arrives() {
     let mut pusher = Client::connect(&relay).await;
     pusher.hello(space).await;
     pusher.auth(space, 1, &key).await;
-    write_frame(&mut waiter.stream, &RelayRequest::Wait { have: Vec::new() })
+    write_frame(&mut waiter.stream, &wait_for_records())
         .await
         .unwrap();
     tokio::time::sleep(Duration::from_millis(50)).await;
@@ -959,7 +966,7 @@ async fn a_stale_session_gets_no_state() {
     };
     assert_eq!((current_epoch, entries.len()), (2, 1));
     assert_eq!(
-        removed.send(&RelayRequest::Wait { have: Vec::new() }).await,
+        removed.send(&wait_for_records()).await,
         RelayResponse::Waited { ready: true }
     );
     // The session stays usable after the refusal.
@@ -1280,7 +1287,7 @@ async fn a_recreated_space_never_repeats_a_generation() {
     let mut pusher = Client::connect(&relay).await;
     pusher.hello(space).await;
     pusher.auth(space, 1, &key).await;
-    write_frame(&mut old.stream, &RelayRequest::Wait { have: Vec::new() })
+    write_frame(&mut old.stream, &wait_for_records())
         .await
         .unwrap();
     tokio::time::sleep(Duration::from_millis(50)).await;
@@ -1328,6 +1335,7 @@ async fn a_recreated_space_never_repeats_a_generation() {
     assert_eq!(relay.probe.generations(), 1);
 }
 
+mod authorization;
 mod checkpoint;
 mod claims;
 mod mailbox;

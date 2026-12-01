@@ -20,7 +20,9 @@ use crate::Engine;
 use crate::adapter::{AdapterError, Adapters, DomainAdapter, Presentation};
 use crate::assets::{AssetClass, LocalAssetColumn, LocalDigest};
 use crate::domains::{vault_adapters, vault_hooks};
-use crate::hooks::{ChangeSink, ConcurrentVersion, HookFuture, MaterializeHook, SettleFuture};
+use crate::hooks::{
+    ChangeSink, ConcurrentVersion, HookFuture, MaterializeHook, MergeBase, SettleFuture,
+};
 use crate::manifest::scopes::{TableScope, VAULT_SCOPES, personal};
 use crate::manifest::vault::{
     VAULT_MANIFEST_VERSION, calendar, chat, collaboration, contacts, distractions, enrollment,
@@ -1561,6 +1563,7 @@ impl MaterializeHook for OverrideHook {
         key: &'a str,
         _group: GroupId,
         versions: &'a [ConcurrentVersion],
+        _base: Option<&'a MergeBase>,
     ) -> SettleFuture<'a> {
         Box::pin(async move {
             let fallback: String =

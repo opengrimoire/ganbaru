@@ -58,7 +58,7 @@
   const detail = $derived.by<{ message: string; blocking: boolean } | null>(() => {
     if (contacts.cardError) return { message: describeCardError(contacts.cardError.code), blocking: true };
     if (contacts.identity && !contacts.identity.privateKeyAvailable) return { message: t("contacts.card.keyPending"), blocking: true };
-    if (card && card.endpointHint === "") return { message: t("contacts.card.unreachable"), blocking: false };
+    if (card && card.endpointHint === "" && !card.hasMailbox) return { message: t("contacts.card.unreachable"), blocking: false };
     return null;
   });
 

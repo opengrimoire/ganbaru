@@ -384,7 +384,12 @@ pub const DOMAIN: DomainManifest = DomainManifest {
     },
     tables: &[CONTACTS, REQUESTS, CARD],
     derived: &[],
-    local: &[],
+    local: &[DeviceTable {
+        name: "contact_mailbox_answers",
+        seed: None,
+        triggers: &[],
+        assets: &[],
+    }],
     engine: &[DeviceTable {
         name: "contacts_local_identity",
         seed: None,

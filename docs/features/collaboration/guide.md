@@ -13,7 +13,7 @@ Each shared item lives on one of the sharer's computers, called its anchor. Othe
 ## Before you start
 
 - Both of you need Ganbaru and a display name in Settings > Profile.
-- To add each other as contacts without a server, your computers must be on the same home or office network.
+- To add each other as contacts without a server, your computers must be on the same home or office network. Across networks, each of you needs a person mailbox.
 - Invitations and their answers travel through a person mailbox on a relay, so both of you need one, even on the same network ([Set up a mailbox](#set-up-a-mailbox)).
 - Shared items move between your computers directly, over the same network or the same VPN, such as [Tailscale](https://tailscale.com), never over a public Internet address.
 

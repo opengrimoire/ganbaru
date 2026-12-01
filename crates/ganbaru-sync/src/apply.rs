@@ -22,6 +22,7 @@ use crate::hooks::ChangeNotice;
 use crate::log::{self, seq_i64, stored_u64};
 use crate::materialize::{Execution, Materialized};
 use crate::merge::{self, Batch};
+use crate::merge_base;
 use crate::op_state::{self, OpMove, OpState};
 use crate::refused::Refusals;
 use crate::seal::{self, SealReport, SealSlot, baseline};
@@ -1080,6 +1081,8 @@ async fn apply_one(
                         .await?;
                 }
                 if unknown.skipped.contains(&key) {
+                    merge_base::skip_operation(conn, ctx.space, candidate.writer, candidate.seq)
+                        .await?;
                     continue;
                 }
                 if unknown.deferred.contains(&key) {
@@ -1499,7 +1502,7 @@ pub(crate) async fn finish(
             );
             // A settle is a local edit, so it needs a slot that could seal it, and it waits
             // with the repairs for the state the whole chain leaves.
-            let settles = !resuming && slot.may_seal(conn, ctx).await?;
+            let settles = (!resuming && slot.may_seal(conn, ctx).await?).then_some(ctx.space);
             let planned: Vec<RowRef> = plan.rows(engine).collect();
             let execution =
                 materialize::execute(engine, conn, &mut visibility, plan, &kept, settles, now_ms)

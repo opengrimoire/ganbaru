@@ -143,6 +143,7 @@ export const sync = {
       noKeys: "Este dispositivo aún no tiene las claves de cifrado de la bóveda.",
       epochUnsettled: "El relé todavía se está poniendo al día con un cambio de clave de cifrado.",
       epochAhead: "El relé usa una clave de cifrado más nueva que la de este dispositivo. Sincroniza con el ancla para ponerte al día.",
+      epochDisputed: "El cambio de clave de cifrado del relé no coincide con el de este dispositivo, así que la sincronización con él espera a que el ancla repare el relé.",
       relayBehind: "Al relé le faltan cambios anteriores a un cambio de clave de cifrado. Los dispositivos atrasados esperan una conexión directa.",
       adminSetFull: "El relé ya guarda el máximo de claves de administrador que permite para esta bóveda.",
       gap: "Al relé le faltan cambios anteriores. Los posteriores esperan una conexión directa.",

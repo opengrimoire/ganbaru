@@ -138,6 +138,7 @@ export const sync = {
       noKeys: "This device does not hold the vault's encryption keys yet.",
       epochUnsettled: "The relay is still catching up with an encryption key change.",
       epochAhead: "The relay uses a newer encryption key than this device holds. Sync with the anchor to catch up.",
+      epochDisputed: "The relay's encryption key change does not match this device's, so sync with it waits until the anchor repairs the relay.",
       relayBehind: "The relay missed changes before an encryption key change. Devices behind it wait for a direct connection.",
       adminSetFull: "The relay holds the most admin keys it allows for this vault.",
       gap: "The relay is missing earlier changes. Later ones wait for a direct connection.",

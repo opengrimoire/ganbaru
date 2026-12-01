@@ -14,6 +14,8 @@ mod notes;
 mod projects;
 #[cfg(desktop)]
 mod relay_proposals;
+#[cfg(desktop)]
+mod relay_removal;
 
 use super::*;
 use crate::authority;

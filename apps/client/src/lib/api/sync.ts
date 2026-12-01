@@ -84,6 +84,7 @@ export const SYNC_RELAY_PROBLEMS = [
   "noKeys",
   "epochUnsettled",
   "epochAhead",
+  "epochDisputed",
   "relayBehind",
   "adminSetFull",
   "gap",

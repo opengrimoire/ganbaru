@@ -43,7 +43,8 @@ pub async fn serve(config: ServeConfig) -> Result<(), String> {
         .await?
         .with_mailbox_policy(config.mailboxes)
         .with_checkpoint_policy(config.checkpoints)
-        .with_claim_policy(config.claims);
+        .with_claim_policy(config.claims)
+        .with_epoch_policy(config.epochs);
     let listener = tokio::net::TcpListener::bind(config.listen)
         .await
         .map_err(|error| format!("listen on {}: {error}", config.listen))?;

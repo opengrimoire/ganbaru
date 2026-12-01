@@ -30,7 +30,9 @@ Key epoch records stay plain signed operations on the relay, because a lagging m
 
 ## Relay access
 
-Each epoch has its own relay access key pair, an Ed25519 key seeded from a subkey of the epoch key. A device authenticates by signing the TLS exporter of its session, so the credential proves it opened that epoch and a captured signature replays on no other connection. The relay stores only public keys, so it cannot impersonate a device to another relay or derive the space key. It also cannot check that a registered key is the real next one, so the first registration wins, and an admin repairs a wrong one with a signed command.
+Each epoch has its own relay access key pair, an Ed25519 key seeded from a subkey of the epoch key. A device authenticates by signing the TLS exporter of its session, so the credential proves it opened that epoch and a captured signature replays on no other connection. The relay stores only public keys, so it cannot impersonate a device to another relay or derive the space key. It also cannot check that a registered key is the real next one, so the first registration wins, and the anchor repairs a wrong one with an admin-signed command. No other admin does, because an admin that lags behind a rotation cannot tell a false epoch from the real one and would restore a removed credential.
+
+A credential of an older epoch obtains only the next key epoch record, for a bounded window. Credentials per device are not needed to cut a removed one: only a device the rotation kept opens that record, so the record itself separates kept members from removed ones, and the relay learns no more about devices than the record already shows.
 
 ## Encrypted backups
 

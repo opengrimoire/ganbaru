@@ -51,7 +51,7 @@ async fn lane(relay: &TestRelay) -> i64 {
     count
 }
 
-fn assert_apart(network: &Network, dials: usize) {
+pub(super) fn assert_apart(network: &Network, dials: usize) {
     assert!(
         network
             .dials()

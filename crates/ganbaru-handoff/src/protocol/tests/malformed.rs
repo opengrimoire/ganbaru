@@ -323,9 +323,14 @@ fn relay_requests() -> Vec<relay::RelayRequest> {
         admin(RelayAdminAction::Wipe),
         admin(RelayAdminAction::RemoveSpace),
         admin(RelayAdminAction::RelayEpochRepair {
-            epoch: 1,
+            epoch: 2,
             access_key: relay_key(1),
+            direction: relay::RelayRepairDirection::Lower,
+            entry: Some("AAEC".to_string()),
+            revoked_through: 1,
         }),
+        admin(RelayAdminAction::EpochRead { epoch: 2 }),
+        admin(RelayAdminAction::HoldEpochs { term: 1 }),
         RelayRequest::State,
         RelayRequest::Push {
             records: vec!["AAEC".to_string()],
@@ -432,6 +437,7 @@ fn relay_responses() -> Vec<relay::RelayResponse> {
         RelayResponse::AdminApplied { counter: 2 },
         RelayResponse::State {
             current_epoch: 1,
+            entry_digest: Some(checkpoint_text(4)),
             writers: vec![RelayWriterRange {
                 writer: writer(),
                 floor: 1,
@@ -441,6 +447,17 @@ fn relay_responses() -> Vec<relay::RelayResponse> {
             quota_bytes: 100,
             admins: vec![relay_key(2)],
             admin_counter: 2,
+            epoch_holder: Some(Box::new(relay::RelayEpochHolder {
+                key: relay_key(2),
+                term: 1,
+            })),
+        },
+        RelayResponse::EpochState {
+            current_epoch: 2,
+            entry: Some("AAEC".to_string()),
+            admins: vec![relay_key(2)],
+            admin_counter: 2,
+            epoch_holder: None,
         },
         RelayResponse::Pushed {
             outcomes: vec![RelayPushOutcome::Stored, RelayPushOutcome::Gap],

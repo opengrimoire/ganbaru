@@ -298,6 +298,9 @@ async fn a_repair_deletes_the_records_above_the_repaired_epoch() {
             AdminChange::RelayEpochRepair {
                 epoch: 1,
                 access_key: first_key.public_key(),
+                direction: ganbaru_handoff::protocol::relay::RelayRepairDirection::Lower,
+                entry: None,
+                revoked_through: 0,
             },
             3,
         )

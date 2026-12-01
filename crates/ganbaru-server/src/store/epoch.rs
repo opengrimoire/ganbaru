@@ -1,0 +1,162 @@
+//! What a credential of an epoch may do. A credential below the current epoch reads no content
+//! and writes nothing: for a bounded window after the next epoch registered it reads that epoch's
+//! key epoch entry, from which a device the rotation kept opens its own envelope, and afterwards,
+//! or once an admin revokes it, it does not authenticate.
+
+use super::{EpochPage, RelayStore, StoreResult, epoch_from_sql, refuse, space_row};
+use ganbaru_handoff::protocol::relay::RelayRefusalCode;
+use ganbaru_sync_contracts::SpaceId;
+use sqlx::sqlite::SqliteConnection;
+use std::time::Duration;
+
+/// Default time a credential of an epoch stays good for reading the next epoch's entry.
+pub const DEFAULT_CATCH_UP_WINDOW: Duration = Duration::from_secs(30 * 24 * 60 * 60);
+/// Longest catch-up window a relay accepts.
+pub const MAX_CATCH_UP_WINDOW: Duration = Duration::from_secs(365 * 24 * 60 * 60);
+
+/// How long a credential outlives its epoch.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EpochPolicy {
+    /// Time after the next epoch registered in which a credential reads that epoch's entry. Zero
+    /// closes an epoch as the next one registers.
+    pub catch_up_window: Duration,
+}
+
+impl Default for EpochPolicy {
+    fn default() -> Self {
+        Self {
+            catch_up_window: DEFAULT_CATCH_UP_WINDOW,
+        }
+    }
+}
+
+/// What a credential of an epoch may do now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EpochStanding {
+    /// Everything a device of the space does.
+    Current,
+    /// Reading the entry of the next epoch.
+    CatchUp,
+    /// Nothing.
+    Closed,
+}
+
+impl RelayStore {
+    /// The store with the catch-up window of `policy` instead of the default.
+    pub fn with_epoch_policy(mut self, policy: EpochPolicy) -> Self {
+        self.epochs = policy;
+        self
+    }
+
+    /// What a credential for `epoch` of `space` may do at `now_ms`. An epoch the window closed
+    /// stays closed when the clock goes back, and a clock before the next registration closes it
+    /// until the clock passes that time.
+    pub async fn standing(
+        &self,
+        space: &SpaceId,
+        epoch: u32,
+        now_ms: i64,
+    ) -> StoreResult<EpochStanding> {
+        let mut connection = self.pool.acquire().await?;
+        self.standing_in(&mut connection, space, epoch, now_ms)
+            .await
+    }
+
+    async fn standing_in(
+        &self,
+        connection: &mut SqliteConnection,
+        space: &SpaceId,
+        epoch: u32,
+        now_ms: i64,
+    ) -> StoreResult<EpochStanding> {
+        let Some(row) = space_row(connection, space).await? else {
+            return refuse(RelayRefusalCode::UnknownSpace, "space is not on this relay");
+        };
+        if epoch == row.current_epoch {
+            return Ok(EpochStanding::Current);
+        }
+        if epoch > row.current_epoch || epoch <= row.closed_through {
+            return Ok(EpochStanding::Closed);
+        }
+        let registered: Option<i64> = sqlx::query_scalar(
+            "SELECT registered_at_ms FROM relay_epochs WHERE space_id = ? AND epoch = ?",
+        )
+        .bind(space.as_bytes().as_slice())
+        .bind(i64::from(epoch) + 1)
+        .fetch_optional(&mut *connection)
+        .await?;
+        let Some(registered) = registered else {
+            return Ok(EpochStanding::Closed);
+        };
+        if now_ms >= registered.saturating_add(self.window_ms()) {
+            close_through(connection, space, epoch).await?;
+            return Ok(EpochStanding::Closed);
+        }
+        Ok(if now_ms < registered {
+            EpochStanding::Closed
+        } else {
+            EpochStanding::CatchUp
+        })
+    }
+
+    /// The page a credential for `epoch`, which is catching up, reads after `after`: the entry of
+    /// the next epoch alone, reported as the newest.
+    pub async fn catch_up_entry(
+        &self,
+        space: &SpaceId,
+        epoch: u32,
+        after: u32,
+    ) -> StoreResult<EpochPage> {
+        let next = epoch.saturating_add(1);
+        let entry: Option<Vec<u8>> = sqlx::query_scalar(
+            "SELECT entry FROM relay_epochs \
+             WHERE space_id = ? AND epoch = ? AND epoch > ? AND entry IS NOT NULL",
+        )
+        .bind(space.as_bytes().as_slice())
+        .bind(i64::from(next))
+        .bind(i64::from(after))
+        .fetch_optional(&self.pool)
+        .await?;
+        Ok(EpochPage {
+            current_epoch: next,
+            entries: entry.into_iter().map(|entry| (next, entry)).collect(),
+            more: false,
+        })
+    }
+
+    /// Closes every epoch of `space` whose catch-up window ended by `now_ms`.
+    pub(super) async fn close_ended_epochs(&self, space: &SpaceId, now_ms: i64) -> StoreResult<()> {
+        let mut connection = self.pool.acquire().await?;
+        let ended: Option<i64> = sqlx::query_scalar(
+            "SELECT MAX(epoch) - 1 FROM relay_epochs WHERE space_id = ? AND epoch > 1 \
+             AND registered_at_ms <= ?",
+        )
+        .bind(space.as_bytes().as_slice())
+        .bind(now_ms.saturating_sub(self.window_ms()))
+        .fetch_one(&mut *connection)
+        .await?;
+        match ended {
+            Some(ended) => close_through(&mut connection, space, epoch_from_sql(ended)).await,
+            None => Ok(()),
+        }
+    }
+
+    fn window_ms(&self) -> i64 {
+        i64::try_from(self.epochs.catch_up_window.as_millis()).unwrap_or(i64::MAX)
+    }
+}
+
+async fn close_through(
+    connection: &mut SqliteConnection,
+    space: &SpaceId,
+    epoch: u32,
+) -> StoreResult<()> {
+    sqlx::query(
+        "UPDATE relay_spaces SET closed_through = MAX(closed_through, ?) WHERE space_id = ?",
+    )
+    .bind(i64::from(epoch))
+    .bind(space.as_bytes().as_slice())
+    .execute(&mut *connection)
+    .await?;
+    Ok(())
+}

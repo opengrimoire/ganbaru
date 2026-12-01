@@ -37,7 +37,8 @@ pub(super) enum ScopeRelayView {
     None,
     /// The space could not name the sharer's relay and stays direct meanwhile.
     Unnamed { reason: RelayUnnamedReason },
-    /// The space names a relay that no pass of this run has used yet.
+    /// The space names a relay that no pass of this run has used yet, or the delivery could not
+    /// be read.
     Unknown,
     /// The last pass used the relay.
     Carried,
@@ -204,7 +205,8 @@ fn lapsed_changes(
 }
 
 /// Adds to the access view of a shared scope how the changes of its `space` travel. A scope
-/// that is not shared keeps none.
+/// that is not shared keeps none. It never fails: the view also answers a change that already
+/// committed, which an error would invite the person to send again.
 pub(super) async fn with_delivery<R: Runtime>(
     app: &AppHandle<R>,
     pool: &SqlitePool,
@@ -212,10 +214,40 @@ pub(super) async fn with_delivery<R: Runtime>(
     people: &PeopleSources,
     now_ms: i64,
     mut view: ScopeAccessView,
-) -> Result<ScopeAccessView, CollaborationError> {
-    let Some(space) = space.filter(|_| view.sharing == "shared") else {
-        return Ok(view);
-    };
+) -> ScopeAccessView {
+    if let Some(space) = space.filter(|_| view.sharing == "shared") {
+        let read = read_delivery(app, pool, space, people, now_ms, &view.members).await;
+        view.delivery = Some(delivery_or_unknown(read, space));
+    }
+    view
+}
+
+/// The delivery that was read, or after a failed read one that claims nothing about how the
+/// changes of `space` travel.
+fn delivery_or_unknown(
+    read: Result<ScopeDeliveryView, CollaborationError>,
+    space: SpaceId,
+) -> ScopeDeliveryView {
+    read.unwrap_or_else(|error| {
+        eprintln!(
+            "collaboration: read how the changes of space {} travel: {error:?}",
+            space.to_hex()
+        );
+        ScopeDeliveryView {
+            relay: ScopeRelayView::Unknown,
+            lapsed: Vec::new(),
+        }
+    })
+}
+
+async fn read_delivery<R: Runtime>(
+    app: &AppHandle<R>,
+    pool: &SqlitePool,
+    space: SpaceId,
+    people: &PeopleSources,
+    now_ms: i64,
+    members: &[ScopeMemberView],
+) -> Result<ScopeDeliveryView, CollaborationError> {
     let vault_id = crate::vault::active_vault_id(app)?;
     let (log, _) = space_authorization(pool, &vault_id, space).await?;
     let statuses = app.state::<SyncRuntime>().space_statuses();
@@ -231,9 +263,8 @@ pub(super) async fn with_delivery<R: Runtime>(
     let outbox = tauri::async_runtime::spawn_blocking(move || Outbox::load(&path))
         .await
         .map_err(|error| CollaborationError::Failed(format!("read the outbox: {error}")))??;
-    let lapsed = lapsed_changes(outbox.entries(), &view.members, people, space, now_ms);
-    view.delivery = Some(ScopeDeliveryView { relay, lapsed });
-    Ok(view)
+    let lapsed = lapsed_changes(outbox.entries(), members, people, space, now_ms);
+    Ok(ScopeDeliveryView { relay, lapsed })
 }
 
 #[cfg(test)]
@@ -356,6 +387,23 @@ mod tests {
         for (problem, reason) in cases {
             assert_eq!(RelayUnnamedReason::of(problem), reason);
         }
+    }
+
+    #[test]
+    fn scope_delivery_that_cannot_be_read_is_unknown_instead_of_an_error() {
+        let failed = Err(CollaborationError::Failed("read the outbox".to_string()));
+        assert_eq!(
+            delivery_or_unknown(failed, space()),
+            ScopeDeliveryView {
+                relay: ScopeRelayView::Unknown,
+                lapsed: Vec::new(),
+            }
+        );
+        let read = || ScopeDeliveryView {
+            relay: ScopeRelayView::Carried,
+            lapsed: Vec::new(),
+        };
+        assert_eq!(delivery_or_unknown(Ok(read()), space()), read());
     }
 
     #[test]

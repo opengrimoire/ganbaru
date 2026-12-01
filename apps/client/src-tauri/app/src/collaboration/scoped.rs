@@ -851,7 +851,7 @@ pub async fn collaboration_scope_access<R: Runtime>(
         now_ms,
     )
     .await?;
-    with_delivery(&app, &pool, space, &people, now_ms, view).await
+    Ok(with_delivery(&app, &pool, space, &people, now_ms, view).await)
 }
 
 /// What sharing a scope shares, counted before or after it is shared.
@@ -1849,7 +1849,7 @@ pub async fn collaboration_set_restricted<R: Runtime>(
         now_ms,
     )
     .await?;
-    with_delivery(&app, &pool, space, &people, now_ms, view).await
+    Ok(with_delivery(&app, &pool, space, &people, now_ms, view).await)
 }
 
 /// A request to make a scope restricted or have it follow its parent's members.

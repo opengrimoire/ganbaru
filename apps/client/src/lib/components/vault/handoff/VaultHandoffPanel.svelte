@@ -93,6 +93,14 @@
   );
   /** The vault's server, listed with the devices in the sync control. */
   let server = $state<SyncServerView | null>(null);
+  /** Whether this device may manage the server, as the sync section reads it. */
+  let canManageServer = $state(false);
+  /**
+   * Keeps the unsynced view while a server is added to a vault that syncs with nothing. The add turns sync on before
+   * it finishes and off again if it fails, and the sections around the form must not change under it.
+   */
+  let holdUnsynced = $state(false);
+  const syncing = $derived(!holdUnsynced && status !== null && (status.linked || status.serverSync));
   let invitation = $state<PairingInvitation | null>(untrack(() => initialInvitation));
   let deviceIdsAtInvitation = new Set(
     untrack(() => status?.devices.map((device) => device.deviceId) ?? []),
@@ -316,6 +324,17 @@
     qrDialogVisible = false;
     invitation = null;
     approvalError = null;
+  }
+
+  /** Shows the sync state a finished server add left, read before the held view is released. */
+  async function releaseSyncView(): Promise<void> {
+    try {
+      await loadStatus();
+    } catch (cause) {
+      fail(cause);
+    } finally {
+      holdUnsynced = false;
+    }
   }
 
   async function refreshStatus(): Promise<void> {
@@ -1013,19 +1032,26 @@
         {/if}
       </div>
     {/if}
-    {#if presentation === "settings" && !status.linked && !status.serverSync}
-      <SyncRecoveryKitSetup {buttonClass} printable={platform === "desktop"} />
-      {#if platform === "desktop"}
-        <SyncServer {buttonClass} canManage onAdded={() => void refreshStatus()} />
+    {#if presentation === "settings"}
+      {#if syncing}
+        <SyncSection
+          {buttonClass}
+          mobileLayout={platform === "android"}
+          bind:canManageServer
+          onRecoverLocalCopy={recoverAvailable && busy === null ? () => { confirmation = { kind: "recover" }; } : undefined}
+          onFreshCopy={isCoordinatorClient && status.replicaReady ? getFreshCopy : undefined}
+        />
+      {:else}
+        <SyncRecoveryKitSetup {buttonClass} printable={platform === "desktop"} />
       {/if}
-    {/if}
-    {#if presentation === "settings" && (status.linked || status.serverSync)}
-      <SyncSection
-        {buttonClass}
-        mobileLayout={platform === "android"}
-        onRecoverLocalCopy={recoverAvailable && busy === null ? () => { confirmation = { kind: "recover" }; } : undefined}
-        onFreshCopy={isCoordinatorClient && status.replicaReady ? getFreshCopy : undefined}
-      />
+      {#if syncing || platform === "desktop"}
+        <SyncServer
+          buttonClass={platform === "android" ? `${buttonClass} min-h-12` : buttonClass}
+          canManage={!syncing || canManageServer}
+          onAddStarted={() => { holdUnsynced = !syncing; }}
+          onAddEnded={releaseSyncView}
+        />
+      {/if}
     {/if}
   {:else if error}
     {#if presentation === "onboarding"}

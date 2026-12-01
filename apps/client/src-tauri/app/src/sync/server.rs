@@ -318,86 +318,99 @@ pub async fn sync_add_server<R: Runtime>(
     take_anchor: bool,
 ) -> Result<SyncServerAdded, SyncServerError> {
     let code = parse_setup_code(&code)?;
-    let founded = ensure_sync_space(&app, &runtime).await?;
+    let started = start_syncing(&app, &runtime).await?;
     let added = match code {
         SetupCode::Relay(code) => add_relay(&app, &runtime, code).await,
         SetupCode::Anchor(code) => add_anchor_server(&app, &runtime, &code, take_anchor).await,
     };
     if added.is_err()
-        && let Some(marker) = founded
+        && let Some(marker) = started
     {
         // The space stays founded; without its server this desktop stops syncing again.
-        if let Err(error) = std::fs::remove_file(&marker) {
-            eprintln!("sync: remove the server sync marker: {error}");
-        }
+        remove_sync_marker(&marker);
     }
     added
 }
 
-/// How long adding a server waits for a desktop that syncs with nothing yet to found its space.
+/// How long a desktop that syncs with nothing waits for its space and first key epoch. Founding
+/// records everything the vault already holds before it seals the key, so a large vault needs
+/// more than one pass.
 #[cfg(desktop)]
-const FOUNDING_WAIT: std::time::Duration = std::time::Duration::from_secs(20);
+const FOUNDING_WAIT: std::time::Duration = std::time::Duration::from_secs(90);
 #[cfg(desktop)]
 const FOUNDING_POLL: std::time::Duration = std::time::Duration::from_millis(500);
 
-/// Lets a desktop that is linked to nothing add a server: marks the active vault as syncing
-/// through a server and waits for the service to found its space, as the first link would.
-/// Returns the marker it wrote, so a failed add can remove it, or `None` when the vault already
-/// had a space.
 #[cfg(desktop)]
-async fn ensure_sync_space<R: Runtime>(
+fn remove_sync_marker(marker: &std::path::Path) {
+    if let Err(error) = std::fs::remove_file(marker) {
+        eprintln!("sync: remove the server sync marker: {error}");
+    }
+}
+
+/// Makes the active vault sync when nothing does yet: marks it as syncing through a server and
+/// waits until the service founded its space and opened a key epoch. Returns the marker it wrote,
+/// so a failed add can remove it, or `None` when the vault already syncs. A vault that has a space
+/// but syncs through nothing starts again only on the device that anchors it: a copy unlinked from
+/// another device's space stays unsynced, since that space is no longer its to sequence.
+#[cfg(desktop)]
+async fn start_syncing<R: Runtime>(
     app: &AppHandle<R>,
     runtime: &SyncRuntime,
 ) -> Result<Option<std::path::PathBuf>, SyncServerError> {
-    if authorization(app).await?.is_some() {
+    let host = AppHost::of(app);
+    if host.sync_enabled()? {
         return Ok(None);
     }
-    let host = AppHost::of(app);
+    if let Some(view) = authorization(app).await?
+        && view.anchor_device_id != host.device_id()?
+    {
+        return Err(SyncServerError::NotSyncing);
+    }
     let files = host.sync_files(&host.active_vault_id()?)?;
     let marker = files.server_sync_path();
-    let wrote = !marker.exists();
-    if wrote {
-        blocking(move || files.mark_server_sync()).await?;
+    blocking(move || files.mark_server_sync()).await?;
+    match wait_for_space_key(app, runtime).await {
+        Ok(()) => Ok(Some(marker)),
+        Err(error) => {
+            remove_sync_marker(&marker);
+            Err(error)
+        }
     }
+}
+
+/// Waits until the active vault has an authorization and an open key epoch. The service commits
+/// the authorization well before it seals the first epoch, so the authorization alone does not
+/// mean the space can be used.
+#[cfg(desktop)]
+async fn wait_for_space_key<R: Runtime>(
+    app: &AppHandle<R>,
+    runtime: &SyncRuntime,
+) -> Result<(), SyncServerError> {
     let deadline = tokio::time::Instant::now() + FOUNDING_WAIT;
     loop {
         runtime.sync_now();
         tokio::time::sleep(FOUNDING_POLL).await;
         if authorization(app).await?.is_some() {
-            return Ok(wrote.then_some(marker));
+            match newest_space_key(app).await {
+                Ok(_) => return Ok(()),
+                Err(SyncServerError::NoKeys | SyncServerError::NotSyncing) => {}
+                Err(error) => return Err(error),
+            }
         }
         if tokio::time::Instant::now() >= deadline {
-            if wrote && let Err(error) = std::fs::remove_file(&marker) {
-                eprintln!("sync: remove the server sync marker: {error}");
-            }
             return Err(SyncServerError::NotSyncing);
         }
     }
 }
 
 /// Makes the active vault sync when nothing does yet, so a person with one computer and no server
-/// of their own can share and join. A vault that has a space but syncs through nothing starts
-/// again only on the device that anchors it: a copy unlinked from another device's space stays
-/// unsynced, since that space is no longer its to sequence.
+/// of their own can share and join.
 #[cfg(desktop)]
 pub(crate) async fn ensure_syncing<R: Runtime>(
     app: &AppHandle<R>,
     runtime: &SyncRuntime,
 ) -> Result<(), SyncServerError> {
-    let host = AppHost::of(app);
-    if host.sync_enabled()? {
-        return Ok(());
-    }
-    match authorization(app).await? {
-        None => ensure_sync_space(app, runtime).await.map(drop),
-        Some(view) if view.anchor_device_id == host.device_id()? => {
-            let files = host.sync_files(&host.active_vault_id()?)?;
-            blocking(move || files.mark_server_sync()).await?;
-            runtime.sync_now();
-            Ok(())
-        }
-        Some(_) => Err(SyncServerError::NotSyncing),
-    }
+    start_syncing(app, runtime).await.map(drop)
 }
 
 /// Claims the relay `code` names for the active vault's space and proposes the server

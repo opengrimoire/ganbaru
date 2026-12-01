@@ -31,7 +31,6 @@
   import SyncLateChanges from "./SyncLateChanges.svelte";
   import SyncOutboxList from "./SyncOutboxList.svelte";
   import SyncRecoveryKit from "./SyncRecoveryKit.svelte";
-  import SyncServer from "./SyncServer.svelte";
   import SyncContestCard from "./SyncContestCard.svelte";
   import { syncKitContested, syncStorageAlertLines } from "$lib/sync/contests";
   import ConfirmDialog from "$lib/components/ui/ConfirmDialog.svelte";
@@ -62,11 +61,14 @@
   let {
     buttonClass,
     mobileLayout = false,
+    canManageServer = $bindable(false),
     onRecoverLocalCopy,
     onFreshCopy,
   }: {
     buttonClass: string;
     mobileLayout?: boolean;
+    /** Whether this device may add or remove the server, for the server form beside this section. */
+    canManageServer?: boolean;
     /** Starts recovering this local copy as a separate vault, when this device can. */
     onRecoverLocalCopy?: () => void;
     /** Copies the linked vault to this device again after sync reported that it must; absent where this device cannot receive one. */
@@ -192,6 +194,10 @@
 
   $effect(() => sync.subscribe());
   $effect(() => authorityState.subscribe());
+
+  $effect(() => {
+    canManageServer = authorityContext !== null && canManageSyncServer(authorityContext);
+  });
 
   $effect(() => {
     const timer = setInterval(() => { now = Date.now(); }, CLOCK_TICK_MS);
@@ -386,10 +392,6 @@
         />
       {/if}
     {/if}
-    <SyncServer
-      buttonClass={mobileLayout ? `${buttonClass} min-h-12` : buttonClass}
-      canManage={authorityContext !== null && canManageSyncServer(authorityContext)}
-    />
   {/if}
 </div>
 

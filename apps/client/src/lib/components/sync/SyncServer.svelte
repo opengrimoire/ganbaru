@@ -20,16 +20,17 @@
   let {
     buttonClass,
     canManage,
-    onAdded,
+    onAddStarted,
+    onAddEnded,
   }: {
     buttonClass: string;
     /** Whether this live admin desktop may add or remove the server. */
     canManage: boolean;
-    /** Runs after a server was added, so a desktop that synced with nothing can show sync. */
-    onAdded?: () => void;
+    /** Runs when an add starts, and after it ends either way; its outcome shows once `onAddEnded` settles. */
+    onAddStarted?: () => void;
+    onAddEnded?: () => Promise<void>;
   } = $props();
 
-  /** The self-hosted server guide, which also explains syncing devices in different places. */
   /** The text every anchor server setup code starts with. */
   const ANCHOR_CODE_PREFIX = "ganbaru-anchor:";
 
@@ -83,14 +84,16 @@
     const entered = code.trim();
     if (entered.length === 0) return;
     await runSyncAction(actionAccess, "server", async () => {
-      const step = await addSyncServer(entered, isAnchorCode && takeAnchor);
-      resuming = step === "waitingForAnchor";
-      if (!resuming) {
-        code = "";
+      onAddStarted?.();
+      try {
+        const step = await addSyncServer(entered, isAnchorCode && takeAnchor);
+        resuming = step === "waitingForAnchor";
+        if (!resuming) code = "";
+        return step;
+      } finally {
+        await refresh();
+        await onAddEnded?.();
       }
-      await refresh();
-      onAdded?.();
-      return step;
     }, { success: addedMessage, failure: errorMessage, exclusive: true });
   }
 
@@ -155,11 +158,11 @@
         </button>
       {/if}
     </div>
-  {:else if !loading || resuming}
+  {:else if !loading || resuming || busy}
     {#if !resuming}
       <p class="px-1 text-[0.8rem] leading-5 text-muted-foreground">{t("sync.server.none")}</p>
     {/if}
-    {#if canManage}
+    {#if canManage || busy}
       <form class="flex min-w-0 flex-col gap-2 px-1" onsubmit={(event) => void add(event)}>
         <label class="text-[0.8rem] text-muted-foreground" for="sync-server-code">{t("sync.server.codeLabel")}</label>
         <MaskedCodeInput

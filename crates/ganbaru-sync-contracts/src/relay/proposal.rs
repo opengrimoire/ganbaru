@@ -1,9 +1,12 @@
-//! Relay proposal records: one signed proposal, sealed for the relay's proposal lane.
+//! Relay proposal records: one signed proposal or log head request, sealed for the relay's
+//! proposal lane.
 //!
 //! A proposal waits on the relay under a blind id until the anchor of the space reads it. The
 //! record carries no authority: the anchor sequences what it opens only after the checks a
-//! proposal on a direct link passes, and the proposer learns the result from the log.
+//! proposal on a direct link passes, and the proposer learns the result from the log. A head
+//! request waits the same way and changes nothing.
 
+use super::head::SignedHeadRequest;
 use super::{
     RELAY_NONCE_BYTES, RelayError, check_epoch, open_payload, random_nonce, read_version,
     seal_payload,
@@ -19,15 +22,15 @@ use std::fmt;
 /// Magic bytes that open every relay proposal record.
 pub const RELAY_PROPOSAL_MAGIC: &[u8; 4] = b"GBSP";
 /// Relay proposal record format version.
-pub const RELAY_PROPOSAL_VERSION: u8 = 1;
+pub const RELAY_PROPOSAL_VERSION: u8 = 2;
 /// AAD domain of relay proposal records, followed by a zero byte and the clear header.
 pub const RELAY_PROPOSAL_DOMAIN: &[u8] = b"ganbaru-sync/relay-proposal/v1";
 /// Length of a relay proposal record id.
 pub const RELAY_PROPOSAL_ID_BYTES: usize = 32;
 /// Clear relay proposal record header: magic, version, space, id, and epoch.
 pub const RELAY_PROPOSAL_HEADER_BYTES: usize = 4 + 1 + 16 + RELAY_PROPOSAL_ID_BYTES + 4;
-/// Largest encoded proposal a relay carries, below what a direct link takes, so one proposal
-/// cannot fill a proposer's share of the lane.
+/// Largest contents of one record, its kind byte and an encoded proposal, below what a direct
+/// link takes, so one proposal cannot fill a proposer's share of the lane.
 pub const MAX_RELAY_PROPOSAL_PLAINTEXT_BYTES: usize = 64 * 1024;
 /// Largest relay proposal record encoding.
 pub const MAX_RELAY_PROPOSAL_BYTES: usize = RELAY_PROPOSAL_HEADER_BYTES
@@ -35,7 +38,7 @@ pub const MAX_RELAY_PROPOSAL_BYTES: usize = RELAY_PROPOSAL_HEADER_BYTES
     + MAX_RELAY_PROPOSAL_PLAINTEXT_BYTES
     + TAG_BYTES;
 
-/// The id of a proposal on a relay: an HMAC over the SHA-256 of the whole signed proposal, so the
+/// The id of a proposal on a relay: an HMAC over the SHA-256 of the whole sealed contents, so the
 /// relay cannot match a known proposal.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct RelayProposalId([u8; RELAY_PROPOSAL_ID_BYTES]);
@@ -50,9 +53,9 @@ fn id_key(space: &SpaceId, first: &SpaceKey) -> Result<hmac::Key, RelayError> {
 }
 
 impl RelayProposalId {
-    /// Derives the id of the encoded `proposal`, from the epoch 1 key `first`.
-    pub fn derive(space: &SpaceId, first: &SpaceKey, proposal: &[u8]) -> Result<Self, RelayError> {
-        let tag = hmac::sign(&id_key(space, first)?, digest(&SHA256, proposal).as_ref());
+    /// Derives the id of the sealed contents `body`, from the epoch 1 key `first`.
+    pub fn derive(space: &SpaceId, first: &SpaceKey, body: &[u8]) -> Result<Self, RelayError> {
+        let tag = hmac::sign(&id_key(space, first)?, digest(&SHA256, body).as_ref());
         let mut id = [0u8; RELAY_PROPOSAL_ID_BYTES];
         id.copy_from_slice(tag.as_ref());
         Ok(Self(id))
@@ -120,7 +123,53 @@ pub fn relay_proposal_aad(header: &RelayProposalHeader) -> Vec<u8> {
     aad
 }
 
-/// One sealed proposal as a relay stores it.
+/// What a relay proposal record seals for the anchor of its space.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RelayProposalBody {
+    /// A signed proposal.
+    Proposal(Box<SignedProposal>),
+    /// A joining device's request for the log head.
+    HeadRequest(SignedHeadRequest),
+}
+
+impl RelayProposalBody {
+    const PROPOSAL: u8 = 0;
+    const HEAD_REQUEST: u8 = 1;
+
+    /// The space the contents belong to.
+    pub fn space(&self) -> SpaceId {
+        match self {
+            Self::Proposal(proposal) => proposal.proposal.space,
+            Self::HeadRequest(request) => request.request.space,
+        }
+    }
+
+    /// The plaintext of the record: one kind byte, then the encoding of the kind.
+    pub(crate) fn encode(&self) -> Vec<u8> {
+        let (kind, contents) = match self {
+            Self::Proposal(proposal) => (Self::PROPOSAL, proposal.encode()),
+            Self::HeadRequest(request) => (Self::HEAD_REQUEST, request.encode()),
+        };
+        let mut bytes = Vec::with_capacity(1 + contents.len());
+        bytes.push(kind);
+        bytes.extend_from_slice(&contents);
+        bytes
+    }
+
+    fn decode(bytes: &[u8]) -> Result<Self, RelayError> {
+        match bytes.split_first() {
+            Some((&Self::PROPOSAL, contents)) => SignedProposal::decode(contents)
+                .map(|proposal| Self::Proposal(Box::new(proposal)))
+                .map_err(|_| RelayError::Mismatch("proposal")),
+            Some((&Self::HEAD_REQUEST, contents)) => {
+                SignedHeadRequest::decode(contents).map(Self::HeadRequest)
+            }
+            _ => Err(CodecError::Malformed("relay proposal kind").into()),
+        }
+    }
+}
+
+/// One sealed proposal or head request as a relay stores it.
 #[derive(Clone, PartialEq, Eq)]
 pub struct RelayProposalRecord {
     header: RelayProposalHeader,
@@ -129,24 +178,24 @@ pub struct RelayProposalRecord {
 }
 
 impl RelayProposalRecord {
-    /// Seals `proposal` under `key` with a fresh nonce. `first` is the space's epoch 1 key, which
+    /// Seals `body` under `key` with a fresh nonce. `first` is the space's epoch 1 key, which
     /// names the record.
     pub fn seal(
         key: &SpaceKey,
         first: &SpaceKey,
-        proposal: &SignedProposal,
+        body: &RelayProposalBody,
     ) -> Result<Self, RelayError> {
-        Self::seal_with_nonce(key, first, proposal, random_nonce()?)
+        Self::seal_with_nonce(key, first, body, random_nonce()?)
     }
 
     pub(crate) fn seal_with_nonce(
         key: &SpaceKey,
         first: &SpaceKey,
-        proposal: &SignedProposal,
+        body: &RelayProposalBody,
         nonce: [u8; RELAY_NONCE_BYTES],
     ) -> Result<Self, RelayError> {
-        let bytes = proposal.encode();
-        let space = proposal.proposal.space;
+        let bytes = body.encode();
+        let space = body.space();
         let header = RelayProposalHeader {
             space,
             id: RelayProposalId::derive(&space, first, &bytes)?,
@@ -216,10 +265,11 @@ impl RelayProposalRecord {
         })
     }
 
-    /// Opens the record with the key of its stated epoch and returns the proposal, after checking
-    /// that its signature verifies, that it is a proposal of the header's space, and that it is
-    /// the one the id names. Whether its author may propose it is for the sequencer to judge.
-    pub fn open(&self, key: &SpaceKey, first: &SpaceKey) -> Result<SignedProposal, RelayError> {
+    /// Opens the record with the key of its stated epoch and returns its contents, after checking
+    /// that they belong to the header's space, that they are the ones the id names, and that the
+    /// signature of a proposal verifies. Whether its author may propose it is for the sequencer
+    /// to judge, as is who signed a head request.
+    pub fn open(&self, key: &SpaceKey, first: &SpaceKey) -> Result<RelayProposalBody, RelayError> {
         check_epoch(self.header.epoch, key)?;
         let bytes = open_payload(
             key,
@@ -238,12 +288,11 @@ impl RelayProposalRecord {
             self.header.id.as_bytes(),
         )
         .map_err(|_| RelayError::Mismatch("proposal record id"))?;
-        let proposal =
-            SignedProposal::decode(&bytes).map_err(|_| RelayError::Mismatch("proposal"))?;
-        if proposal.proposal.space != self.header.space {
+        let body = RelayProposalBody::decode(&bytes)?;
+        if body.space() != self.header.space {
             return Err(RelayError::Mismatch("space"));
         }
-        Ok(proposal)
+        Ok(body)
     }
 }
 

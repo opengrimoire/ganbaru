@@ -9,9 +9,11 @@
 //! chunk order, completeness, and the plaintext digest.
 //!
 //! [`RelayAuthorizationRecord`] seals one envelope of the authorization record store for the
-//! relay's record lane, and [`RelayProposalRecord`] seals one proposal for its proposal lane.
+//! relay's record lane, and [`RelayProposalRecord`] seals one proposal or head request for its
+//! proposal lane. [`RelayHeadRecord`] seals the signed log head that answers a head request.
 
 mod authorization;
+mod head;
 mod proposal;
 
 pub use authorization::{
@@ -20,11 +22,17 @@ pub use authorization::{
     RelayAuthorizationHeader, RelayAuthorizationId, RelayAuthorizationRecord,
     relay_authorization_aad,
 };
+pub use head::{
+    HEAD_NONCE_BYTES, HeadNonce, HeadRequest, LogHead, MAX_RELAY_HEAD_BYTES,
+    MAX_RELAY_HEAD_PLAINTEXT_BYTES, RELAY_HEAD_HEADER_BYTES, RELAY_HEAD_ID_BYTES, RELAY_HEAD_MAGIC,
+    RELAY_HEAD_RECORD_DOMAIN, RELAY_HEAD_VERSION, RelayHeadHeader, RelayHeadId, RelayHeadRecord,
+    SignedHeadRequest, SignedLogHead, relay_head_aad,
+};
 pub use proposal::{
     MAX_RELAY_PROPOSAL_BYTES, MAX_RELAY_PROPOSAL_PLAINTEXT_BYTES, RELAY_PROPOSAL_DOMAIN,
     RELAY_PROPOSAL_HEADER_BYTES, RELAY_PROPOSAL_ID_BYTES, RELAY_PROPOSAL_MAGIC,
-    RELAY_PROPOSAL_VERSION, RelayProposalHeader, RelayProposalId, RelayProposalRecord,
-    relay_proposal_aad,
+    RELAY_PROPOSAL_VERSION, RelayProposalBody, RelayProposalHeader, RelayProposalId,
+    RelayProposalRecord, relay_proposal_aad,
 };
 
 use crate::bounds::{

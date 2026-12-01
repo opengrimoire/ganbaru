@@ -14,7 +14,7 @@ use ganbaru_server::limits::SourceKey;
 use ganbaru_server::store::ProposalDepositor;
 use ganbaru_sync_contracts::mailbox::MAILBOX_CLOCK_TOLERANCE_MS;
 use ganbaru_sync_contracts::relay::MAX_RELAY_PROPOSAL_BYTES;
-use ganbaru_sync_contracts::{RelayProposalRecord, SpaceId};
+use ganbaru_sync_contracts::{RelayProposalBody, RelayProposalRecord, SpaceId};
 use std::net::{IpAddr, Ipv4Addr};
 
 const NO_LIMITS: (usize, u32) = (MAX_EXCHANGE_BYTES, UNMETERED_MAX_ASSET_BYTES);
@@ -69,7 +69,8 @@ impl Keyed {
     async fn sealed(&self, proposal: &SignedProposal) -> Vec<u8> {
         let keys = self.relay_keys().await;
         let first = keys.key(1).expect("epoch 1 key");
-        RelayProposalRecord::seal(first, first, proposal)
+        let body = RelayProposalBody::Proposal(Box::new(proposal.clone()));
+        RelayProposalRecord::seal(first, first, &body)
             .expect("seal")
             .encode()
     }

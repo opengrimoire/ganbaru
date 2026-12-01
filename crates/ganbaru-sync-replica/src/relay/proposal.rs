@@ -24,7 +24,8 @@ use ganbaru_sync_contracts::mailbox::{
 };
 use ganbaru_sync_contracts::relay::MAX_RELAY_PROPOSAL_BYTES;
 use ganbaru_sync_contracts::{
-    AdminKeyPair, Digest32, RelayProposalRecord, SignedProposal, SpaceId, SpaceKey,
+    AdminKeyPair, Digest32, RelayProposalBody, RelayProposalRecord, SignedProposal, SpaceId,
+    SpaceKey,
 };
 use sqlx::Connection as _;
 use std::path::{Path, PathBuf};
@@ -195,8 +196,9 @@ impl RelaySession<'_> {
         let (Some(key), Some(first)) = (seal_key(keys, &view, epoch), keys.key(1)) else {
             return Ok(None);
         };
+        let body = RelayProposalBody::Proposal(Box::new(proposal.clone()));
         Ok(Some(
-            RelayProposalRecord::seal(key, first, proposal)
+            RelayProposalRecord::seal(key, first, &body)
                 .map(|record| record.encode())
                 .map_err(|error| error.to_string()),
         ))
@@ -311,11 +313,16 @@ impl RelaySession<'_> {
                         }
                     });
             match opened {
-                Ok(proposal) => pass.proposals.push(RelayedProposal {
-                    relay: relay.clone(),
-                    position: entry.position,
-                    proposal,
-                }),
+                Ok(RelayProposalBody::Proposal(proposal)) => {
+                    pass.proposals.push(RelayedProposal {
+                        relay: relay.clone(),
+                        position: entry.position,
+                        proposal: *proposal,
+                    });
+                }
+                Ok(RelayProposalBody::HeadRequest(_)) => {
+                    self.records.handled_proposal(relay, entry.position);
+                }
                 Err(error) => {
                     self.records.handled_proposal(relay, entry.position);
                     pass.note(

@@ -178,7 +178,7 @@ pub fn is_android_package_name(value: &str) -> bool {
 /// The desktop match names of a JSON array, or `None` when the text is not an array of at most
 /// [`MAX_MATCH_NAMES`] non-blank names.
 pub fn parse_match_names(json: &str) -> Option<Vec<String>> {
-    let names: Vec<String> = serde_json::from_str(json).ok()?;
+    let names: Vec<String> = ganbaru_sync_contracts::json::parse(json).ok()?;
     let valid = names.len() <= MAX_MATCH_NAMES
         && names
             .iter()

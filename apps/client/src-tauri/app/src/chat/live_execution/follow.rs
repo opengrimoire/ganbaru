@@ -119,8 +119,8 @@ fn page(message: ControlMessage, assignment_id: &str) -> Result<ChatLiveFollowRe
     else {
         return Err("not a live execution page".to_string());
     };
-    let read: ChatLiveExecutionRead =
-        serde_json::from_str(&payload).map_err(|error| format!("decode the page: {error}"))?;
+    let read: ChatLiveExecutionRead = ganbaru_sync_contracts::json::parse(&payload)
+        .map_err(|error| format!("decode the page: {error}"))?;
     let matches = read.assignment_id == assignment_id
         && read.change_cursor == change_cursor
         && read.has_more == has_more

@@ -28,6 +28,7 @@ pub mod device_id;
 pub mod device_root;
 pub mod hlc;
 pub mod ids;
+pub mod json;
 pub mod keys;
 pub mod mailbox;
 pub mod op;

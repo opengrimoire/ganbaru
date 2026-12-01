@@ -298,7 +298,7 @@ pub(super) fn validate_non_negative(value: i64, field: &str) -> Result<(), Strin
 }
 pub(super) fn validate_json_option(value: &Option<String>, field: &str) -> Result<(), String> {
     if let Some(json) = value {
-        serde_json::from_str::<serde_json::Value>(json)
+        ganbaru_sync_contracts::json::parse::<serde_json::Value>(json)
             .map_err(|e| format!("{field} is not valid JSON: {e}"))?;
     }
     Ok(())

@@ -68,7 +68,7 @@ pub(super) fn plan_graph(
     component_id: &str,
     raw_jcal: &str,
 ) -> Result<Vec<PlannedProperty>, String> {
-    let value = serde_json::from_str::<Value>(raw_jcal)
+    let value = ganbaru_sync_contracts::json::parse::<Value>(raw_jcal)
         .map_err(|e| format!("parse preserved iCalendar component: {e}"))?;
     let component = value
         .as_array()

@@ -6,7 +6,7 @@
 use super::{Keyed, TestRelay, keyed_space, relay_database, start_relay};
 use crate::client::MAX_EXCHANGE_BYTES;
 use crate::relay::{
-    RelayCheckpoint, RelayError, RelayLimits, RelayProblem, RelaySession,
+    ProposalRole, RelayCheckpoint, RelayError, RelayLimits, RelayProblem, RelaySession,
     UNMETERED_MAX_ASSET_BYTES, fetch_relay_checkpoint,
 };
 use crate::service::join::{AnchorEndpoints, FetchFailure, JoinSteps, LinkSteps, RelayGrantSource};
@@ -37,11 +37,14 @@ async fn upload(
         engine: &hub.replica.engine,
         pool: &hub.replica.pool,
         ctx: &hub.replica.ctx,
+        own_device_id: &hub.replica.device_id,
+        records: &hub.records,
         holder: hub.keys.as_ref(),
         admin: None,
         own_writers: &own_writers,
         quarantined: &quarantined,
         assets: None,
+        proposals: ProposalRole::Idle,
         limits: RelayLimits {
             max_bytes: MAX_EXCHANGE_BYTES,
             max_asset_bytes: UNMETERED_MAX_ASSET_BYTES,
@@ -212,10 +215,14 @@ fn a_join_whose_anchor_is_offline_reads_its_grant_once_through_the_relay() {
         let recipient =
             ganbaru_sync_contracts::EncryptionKeyPair::generate().expect("encryption key");
         let device_key = super::device_key(super::PHONE_DEVICE).public_key();
+        let keys = crate::keys::SpaceKeys::new(
+            super::device_key(super::PHONE_DEVICE),
+            ganbaru_sync_contracts::EncryptionKeyPair::generate().expect("encryption key"),
+        );
         let invited_anchor = AnchorAddress {
             device_id: super::HUB_DEVICE.to_string(),
             device_key: super::device_key(super::HUB_DEVICE).public_key(),
-            tls_fingerprint: [7; 32],
+            tls_fingerprint: [23; 32],
             endpoints: vec!["192.168.1.20:4000".to_string()],
         };
         let manager = ganbaru_handoff::pairing::PairingManager::default();
@@ -230,6 +237,7 @@ fn a_join_whose_anchor_is_offline_reads_its_grant_once_through_the_relay() {
             device_id: super::PHONE_DEVICE,
             device_key: &device_key,
             recipient: &recipient,
+            keys: &keys,
             manager: &manager,
             dialer: Arc::new(NoAnchor),
             invited_anchor: &invited_anchor,

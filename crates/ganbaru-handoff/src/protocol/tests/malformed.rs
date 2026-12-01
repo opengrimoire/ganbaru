@@ -261,6 +261,13 @@ fn relay_signature() -> String {
     relay::encode_relay_bytes(&[6; ganbaru_sync_contracts::keys::SIGNATURE_BYTES])
 }
 
+fn proposal_proof() -> relay::RelayAdminProof {
+    relay::RelayAdminProof {
+        signer: relay_key(1),
+        signature: relay_signature(),
+    }
+}
+
 /// Base64url text of a relay checkpoint locator, secret, or digest filled with `byte`.
 fn checkpoint_text(byte: u8) -> String {
     relay::encode_relay_bytes(&[byte; relay::RELAY_CHECKPOINT_LOCATOR_BYTES])
@@ -300,20 +307,62 @@ fn relay_requests() -> Vec<relay::RelayRequest> {
             signer: relay_key(2),
             signature: relay_signature(),
         },
+        RelayRequest::ClaimAuthorized {
+            claimant: SPACE.to_string(),
+            claimant_signer: relay_key(4),
+            claimant_signature: relay_signature(),
+            epoch: 1,
+            access_key: relay_key(1),
+            admins: vec![relay_key(2)],
+            counter: 1,
+            signer: relay_key(2),
+            signature: relay_signature(),
+        },
         admin(RelayAdminAction::AddKey { key: relay_key(3) }),
         admin(RelayAdminAction::RemoveKey { key: relay_key(3) }),
         admin(RelayAdminAction::Wipe),
         admin(RelayAdminAction::RemoveSpace),
         admin(RelayAdminAction::RelayEpochRepair {
-            epoch: 1,
+            epoch: 2,
             access_key: relay_key(1),
+            direction: relay::RelayRepairDirection::Lower,
+            entry: Some("AAEC".to_string()),
+            revoked_through: 1,
         }),
+        admin(RelayAdminAction::EpochRead { epoch: 2 }),
+        admin(RelayAdminAction::HoldEpochs { term: 1 }),
         RelayRequest::State,
         RelayRequest::Push {
             records: vec!["AAEC".to_string()],
         },
         RelayRequest::Pull { have: seqs() },
-        RelayRequest::Wait { have: seqs() },
+        RelayRequest::Wait {
+            have: seqs(),
+            authorization_after: 4,
+            proposals_after: Some(5),
+        },
+        RelayRequest::ProposalDeposit {
+            proof: Some(proposal_proof()),
+            records: vec!["AAEC".to_string()],
+        },
+        RelayRequest::ProposalPull {
+            proof: proposal_proof(),
+            after: 4,
+            handled: vec![1, 3],
+        },
+        RelayRequest::HeadPut {
+            proof: proposal_proof(),
+            record: "AAEC".to_string(),
+        },
+        RelayRequest::HeadGet {
+            id: checkpoint_text(5),
+        },
+        RelayRequest::AuthorizationPush {
+            signer: relay_key(1),
+            signature: relay::encode_relay_bytes(&[2; 64]),
+            records: vec!["AAEC".to_string()],
+        },
+        RelayRequest::AuthorizationPull { after: 4 },
         RelayRequest::Epochs { after: 0 },
         RelayRequest::RegisterEpoch {
             epoch: 2,
@@ -388,6 +437,7 @@ fn relay_responses() -> Vec<relay::RelayResponse> {
         RelayResponse::AdminApplied { counter: 2 },
         RelayResponse::State {
             current_epoch: 1,
+            entry_digest: Some(checkpoint_text(4)),
             writers: vec![RelayWriterRange {
                 writer: writer(),
                 floor: 1,
@@ -397,6 +447,17 @@ fn relay_responses() -> Vec<relay::RelayResponse> {
             quota_bytes: 100,
             admins: vec![relay_key(2)],
             admin_counter: 2,
+            epoch_holder: Some(Box::new(relay::RelayEpochHolder {
+                key: relay_key(2),
+                term: 1,
+            })),
+        },
+        RelayResponse::EpochState {
+            current_epoch: 2,
+            entry: Some("AAEC".to_string()),
+            admins: vec![relay_key(2)],
+            admin_counter: 2,
+            epoch_holder: None,
         },
         RelayResponse::Pushed {
             outcomes: vec![RelayPushOutcome::Stored, RelayPushOutcome::Gap],
@@ -447,6 +508,31 @@ fn relay_responses() -> Vec<relay::RelayResponse> {
         },
         RelayResponse::CheckpointChunk {
             data: "AAEC".to_string(),
+        },
+        RelayResponse::AuthorizationStored,
+        RelayResponse::AuthorizationRecords {
+            page: relay::RelayAuthorizationPage {
+                records: vec!["AAEC".to_string()],
+                cursor: 2,
+                head: 3,
+                count: 3,
+                more: true,
+            },
+        },
+        RelayResponse::HeadStored,
+        RelayResponse::Head {
+            record: "AAEC".to_string(),
+        },
+        RelayResponse::ProposalsStored,
+        RelayResponse::Proposals {
+            page: relay::RelayProposalPage {
+                proposals: vec![relay::RelayProposalEntry {
+                    position: 2,
+                    record: "AAEC".to_string(),
+                }],
+                count: 3,
+                more: true,
+            },
         },
         RelayResponse::stale_admin_counter(2),
         RelayResponse::refused(relay::RelayRefusalCode::Busy, "relay is busy"),

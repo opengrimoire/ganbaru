@@ -12,19 +12,16 @@ use ganbaru_atomic_files::{
     FileAccess, FinalSymlink, create_private_directories, read_regular_file_capped,
     write_file_atomically,
 };
-use ganbaru_sync_contracts::{Seq, VersionVector, WriterId};
+use ganbaru_sync_contracts::{Seq, VersionVector, WriterId, is_derived_device_id};
 use serde::{Deserialize, Serialize};
 
-const QUARANTINE_SCHEMA_VERSION: u32 = 1;
+const QUARANTINE_SCHEMA_VERSION: u32 = 2;
 
 /// Most devices one installation can quarantine, the most a space enrolls besides itself.
 pub const MAX_QUARANTINED_DEVICES: usize = 256;
 
 /// Largest quarantine file this installation writes or reads.
 pub const MAX_QUARANTINE_BYTES: usize = 64 * 1024;
-
-/// Longest device id a quarantine file holds.
-const MAX_DEVICE_ID_BYTES: usize = 128;
 
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -42,7 +39,8 @@ pub struct Quarantine {
 
 impl Quarantine {
     /// Reads the quarantine at `path`, empty when the file does not exist. Refuses a file that
-    /// is too large, does not parse, or holds too many or malformed device ids.
+    /// is too large, does not parse, has another schema version, or holds too many or
+    /// malformed device ids.
     pub fn load(path: &Path) -> Result<Self, String> {
         let bytes = match read_regular_file_capped(
             path,
@@ -61,7 +59,11 @@ impl Quarantine {
         let file: QuarantineFile = serde_json::from_slice(&bytes)
             .map_err(|error| format!("parse sync quarantine: {error}"))?;
         if file.schema_version != QUARANTINE_SCHEMA_VERSION {
-            return Err("sync quarantine has an unsupported schema version".to_string());
+            return Err(format!(
+                "sync quarantine {} has schema version {}, and only {QUARANTINE_SCHEMA_VERSION} is supported",
+                path.display(),
+                file.schema_version
+            ));
         }
         if file.devices.len() > MAX_QUARANTINED_DEVICES {
             return Err("sync quarantine holds too many devices".to_string());
@@ -130,10 +132,7 @@ impl Quarantine {
 }
 
 fn validate_device_id(device_id: &str) -> Result<(), String> {
-    if device_id.is_empty()
-        || device_id.len() > MAX_DEVICE_ID_BYTES
-        || device_id.chars().any(char::is_control)
-    {
+    if !is_derived_device_id(device_id) {
         return Err("sync quarantine names a malformed device id".to_string());
     }
     Ok(())

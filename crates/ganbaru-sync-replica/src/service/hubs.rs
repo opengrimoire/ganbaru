@@ -2,14 +2,15 @@
 //! server's hub, with the proposal and forward handoffs to the pass and the admission sources
 //! their listeners read from the selected log.
 
-#[cfg(desktop)]
-use super::DELEGATED_PASS_TIMEOUT;
 use super::host::SyncHost;
+#[cfg(desktop)]
+use super::{DELEGATED_PASS_TIMEOUT, ProposalOrigin};
 use super::{SyncRuntime, blocking, peers};
 use crate::checkpoint::HubCheckpoints;
 #[cfg(desktop)]
 use crate::hub::{HubContact, HubContactSource, HubForwards, HubProposals};
 use crate::hub::{HubVault, OpenHubVault, SyncHub};
+use crate::keys::SpaceKeys;
 use crate::quarantine::Quarantine;
 use crate::serve::MemberAdmissionSource;
 #[cfg(desktop)]
@@ -56,10 +57,11 @@ fn hub_forwards(runtime: &SyncRuntime) -> HubForwards {
 #[cfg(desktop)]
 fn hub_proposals(runtime: &SyncRuntime) -> HubProposals {
     let queue = runtime.clone();
-    Arc::new(move |proposal| {
+    Arc::new(move |device_id, proposal| {
         let runtime = queue.clone();
         Box::pin(async move {
-            let receiver = runtime.request_proposal(proposal)?;
+            let receiver =
+                runtime.request_proposal(ProposalOrigin::Direct { device_id }, proposal)?;
             tokio::time::timeout(DELEGATED_PASS_TIMEOUT, receiver)
                 .await
                 .map_err(|_| "the anchor did not sequence the proposal in time".to_string())?
@@ -127,14 +129,14 @@ fn with_anchor_services(hub: SyncHub, _runtime: &SyncRuntime) -> SyncHub {
 }
 
 /// The checkpoints a member hub builds for joining devices, signed with this installation's
-/// device key for the vault.
+/// device key for the vault and carrying the space key it opens.
 fn hub_checkpoints<H: SyncHost>(host: &H) -> HubCheckpoints {
     let host = host.clone();
     HubCheckpoints::new(Arc::new(move |vault_id: String| {
         let host = host.clone();
         Box::pin(async move {
             let keys = host.key_store()?;
-            blocking(move || crate::writer::ensure_device_key(keys.as_ref(), &vault_id)).await
+            blocking(move || SpaceKeys::load(keys.as_ref(), &vault_id)).await
         })
     }))
 }

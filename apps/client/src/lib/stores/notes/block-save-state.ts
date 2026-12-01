@@ -46,6 +46,8 @@ export type NotesBlockSaveEvent =
   | { type: "flushed" }
   /** A save of `revision` was acknowledged with the saved content. */
   | { type: "saved"; revision: number; saved: NotesBlockUpdate }
+  /** Typing newer than a replayed save was carried onto the saved content and waits to be saved as `revision`. */
+  | { type: "replayed"; update: NotesBlockUpdate; revision: number }
   /** A structural edit that captured the block at `revision` committed. */
   | { type: "committed"; revision: number }
   /** A refused save cannot be replayed without the user choosing. */
@@ -64,7 +66,9 @@ export const CLEAN_BLOCK_SAVE: NotesBlockSaveState = { phase: "clean" };
 export function transitionBlockSave(state: NotesBlockSaveState, event: NotesBlockSaveEvent): NotesBlockSaveState {
   switch (event.type) {
     case "edited":
-      if (state.phase === "clean") return { phase: "dirty", base: event.base, revision: event.revision, scheduled: null };
+      if (state.phase === "clean") {
+        return { phase: "dirty", base: event.base, revision: event.revision, scheduled: null };
+      }
       return { ...state, revision: event.revision };
     case "scheduled": {
       const scheduled = { update: event.update, revision: event.revision };
@@ -77,6 +81,11 @@ export function transitionBlockSave(state: NotesBlockSaveState, event: NotesBloc
     case "saved":
       if (state.phase !== "dirty") return state;
       return state.revision === event.revision ? CLEAN_BLOCK_SAVE : { ...state, base: event.saved };
+    case "replayed": {
+      if (state.phase !== "dirty") return state;
+      const { update, revision } = event;
+      return { ...state, revision, scheduled: { update, revision } };
+    }
     case "committed":
       return state.phase === "dirty" && state.revision === event.revision && !state.scheduled ? CLEAN_BLOCK_SAVE : state;
     case "held":

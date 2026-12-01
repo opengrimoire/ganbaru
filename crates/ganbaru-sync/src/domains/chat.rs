@@ -304,7 +304,7 @@ fn json_object(field: &Field, what: &'static str) -> Result<(), AdapterError> {
     if json.chars().count() > MAX_JSON_CHARS {
         return Err(AdapterError(what));
     }
-    serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(json)
+    ganbaru_sync_contracts::json::parse::<serde_json::Map<String, serde_json::Value>>(json)
         .map(|_| ())
         .map_err(|_| AdapterError(what))
 }
@@ -783,8 +783,10 @@ fn validate_revision(group: GroupId, fields: &[Field]) -> Result<(), AdapterErro
                 MAX_RICH_CONTENT_BYTES,
                 "chat message rich content is too large",
             )?;
-            serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(text(rich_content)?)
-                .map_err(|_| AdapterError("chat message rich content"))?;
+            ganbaru_sync_contracts::json::parse::<serde_json::Map<String, serde_json::Value>>(
+                text(rich_content)?,
+            )
+            .map_err(|_| AdapterError("chat message rich content"))?;
             timestamp(created_at)
         }
         (timeline_group::ATTACHMENTS, [blob]) => attachments(blob).map(|_| ()),
@@ -1022,8 +1024,10 @@ fn presented_markdown(table: TableId, values: &[(GroupId, Value)]) -> Option<Str
             let Field::Text(request) = group_value(scheduled_group::CONTENT)?.get(1)? else {
                 return None;
             };
-            let request =
-                serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(request).ok()?;
+            let request = ganbaru_sync_contracts::json::parse::<
+                serde_json::Map<String, serde_json::Value>,
+            >(request)
+            .ok()?;
             request
                 .get("normalizedMarkdown")?
                 .as_str()
@@ -1058,8 +1062,10 @@ fn validate_scheduled(group: GroupId, fields: &[Field]) -> Result<(), AdapterErr
                 MAX_SCHEDULED_REQUEST_BYTES,
                 "chat scheduled request is too large",
             )?;
-            serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(text(request)?)
-                .map_err(|_| AdapterError("chat scheduled request"))?;
+            ganbaru_sync_contracts::json::parse::<serde_json::Map<String, serde_json::Value>>(
+                text(request)?,
+            )
+            .map_err(|_| AdapterError("chat scheduled request"))?;
             timestamp(scheduled_for)?;
             attachments(attachment_blob)?;
             let Field::Blob(references) = reference_blob else {
@@ -1354,8 +1360,8 @@ fn delegation_folder_ceiling(field: &Field) -> Result<(), AdapterError> {
     if json.chars().count() > MAX_JSON_CHARS {
         return Err(AdapterError(WHAT));
     }
-    let folders =
-        serde_json::from_str::<Vec<CeilingFolder>>(json).map_err(|_| AdapterError(WHAT))?;
+    let folders = ganbaru_sync_contracts::json::parse::<Vec<CeilingFolder>>(json)
+        .map_err(|_| AdapterError(WHAT))?;
     let mut seen = std::collections::BTreeSet::new();
     for folder in &folders {
         let id = folder.working_folder_id.as_str();
@@ -1447,8 +1453,10 @@ fn validate_semantic_update(group: GroupId, fields: &[Field]) -> Result<(), Adap
                 MAX_SEMANTIC_PAYLOAD_BYTES,
                 "chat semantic update payload is too large",
             )?;
-            serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(text(payload)?)
-                .map_err(|_| AdapterError("chat semantic update payload"))?;
+            ganbaru_sync_contracts::json::parse::<serde_json::Map<String, serde_json::Value>>(
+                text(payload)?,
+            )
+            .map_err(|_| AdapterError("chat semantic update payload"))?;
             timestamp(created_at)
         }
         _ => Err(AdapterError("chat semantic update value")),

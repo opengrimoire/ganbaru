@@ -24,9 +24,11 @@ pub mod codec;
 pub mod creator_key;
 pub mod crypto;
 pub mod device_certificate;
+pub mod device_id;
 pub mod device_root;
 pub mod hlc;
 pub mod ids;
+pub mod json;
 pub mod keys;
 pub mod mailbox;
 pub mod op;
@@ -66,6 +68,9 @@ pub use crypto::{
 pub use device_certificate::{
     DeviceCertificate, DeviceCertificateError, SignedDeviceCertificate, sign_device_certificate,
 };
+pub use device_id::{
+    DeviceIdError, device_id_for_fingerprint, device_id_matches, is_derived_device_id,
+};
 pub use device_root::{DeviceRootError, DeviceRootSecret, generate_writer_index};
 pub use hlc::{Hlc, HlcClock};
 pub use ids::{
@@ -85,8 +90,11 @@ pub use order_key::{OrderKey, OrderKeyError};
 pub use order_placement::{OrderPlacementError, OrderedRow};
 pub use recovery::{KitCode, RecoveryError, RecoveryPublicKeys, RecoverySeed};
 pub use relay::{
-    OpenedRecord, RelayAssetChunk, RelayAssetHeader, RelayAssetId, RelayAssetOpener, RelayError,
-    RelayRecord, RelayRecordHeader, relay_asset_chunk_count, seal_relay_asset,
+    HeadNonce, HeadRequest, LogHead, OpenedRecord, RelayAssetChunk, RelayAssetHeader, RelayAssetId,
+    RelayAssetOpener, RelayAuthorizationHeader, RelayAuthorizationId, RelayAuthorizationRecord,
+    RelayError, RelayHeadHeader, RelayHeadId, RelayHeadRecord, RelayProposalBody,
+    RelayProposalHeader, RelayProposalId, RelayProposalRecord, RelayRecord, RelayRecordHeader,
+    SignedHeadRequest, SignedLogHead, relay_asset_chunk_count, seal_relay_asset,
 };
 pub use signing::{Digest32, WriterKeyError, WriterKeyPair, WriterPublicKey};
 pub use space::{ScopeKind, ScopeRoot, SpaceKind, SpaceMembership};

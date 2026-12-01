@@ -7,6 +7,8 @@
 mod budgets;
 mod enrollment;
 mod follow_anchor;
+mod identity;
+mod name_relay;
 mod own_devices;
 mod two_people;
 
@@ -15,6 +17,8 @@ use crate::assets::{AssetStore, ContentAddressedStore};
 use crate::authority::{self, read_admin_key};
 use crate::recovery::RecoveryRestorers;
 use crate::relay::{RelayTarget, claim_space};
+#[cfg(desktop)]
+use crate::service::ProposalOrigin;
 use crate::service::host::SyncHost;
 use crate::service::status::{SyncState, SyncStatusView};
 use crate::service::transport::{DialFuture, SyncDialer};
@@ -34,10 +38,13 @@ use ganbaru_sync::RelayKeys;
 use ganbaru_sync::assets::AssetRef;
 use ganbaru_sync::domains::projects::{icon_path, parse_icon_path};
 use ganbaru_sync::{Engine, SpaceContext};
-use ganbaru_sync_contracts::{Entry, Server, ServerConfig, ServerMode};
+use ganbaru_sync_contracts::{AdminKeyPair, Entry, Server, ServerMode, SpaceKey};
 use ganbaru_sync_contracts::{
-    OrderKey, SignedCharter, SpaceId, SpaceKind, SpaceMembership, sign_charter,
+    OrderKey, SignedCharter, SpaceId, SpaceKind, SpaceMembership, device_id_for_fingerprint,
+    sign_charter,
 };
+#[cfg(desktop)]
+use ganbaru_sync_contracts::{ProposalRejection, SignedProposal};
 use sha2::{Digest, Sha256};
 use sqlx::SqlitePool;
 use std::path::PathBuf;
@@ -229,7 +236,7 @@ impl SyncHost for TestHost {
     }
 
     fn key_store(&self) -> Result<Arc<dyn SyncKeyStore>, String> {
-        Ok(self.0.keys.clone())
+        Ok(Arc::new(self.0.keys.for_device(self.device_id()?)))
     }
 
     /// The vault engine with the Notes hooks the app registers, so a replicated page arrives
@@ -320,25 +327,31 @@ struct Device {
 }
 
 impl Device {
-    /// A device with a migrated vault that holds the test person identity.
-    async fn new(device_id: &str, dialer: Arc<dyn SyncDialer>) -> Self {
-        Self::with_person_key(device_id, dialer, true).await
+    /// A device with a migrated vault that holds the test person identity. `name` only labels
+    /// its directory.
+    async fn new(name: &str, dialer: Arc<dyn SyncDialer>) -> Self {
+        Self::with_person_key(name, dialer, true).await
     }
 
     /// A device with a migrated vault that holds the test person identity, and opens the
     /// person key when `holds_person_key`.
     async fn with_person_key(
-        device_id: &str,
+        name: &str,
         dialer: Arc<dyn SyncDialer>,
         holds_person_key: bool,
     ) -> Self {
-        Self::of_person(device_id, dialer, holds_person_key, PERSON_SEED, VAULT_ID).await
+        Self::of_person(name, dialer, holds_person_key, PERSON_SEED, VAULT_ID).await
+    }
+
+    /// The id the device's TLS certificate derives.
+    fn id(&self) -> &str {
+        &self.host.0.device_id
     }
 
     /// A device of the person `person_seed` derives, with a migrated vault `vault_id` that
     /// holds that person's identity, opening the person key when `holds_person_key`.
     async fn of_person(
-        device_id: &str,
+        name: &str,
         dialer: Arc<dyn SyncDialer>,
         holds_person_key: bool,
         person_seed: [u8; 32],
@@ -346,7 +359,7 @@ impl Device {
     ) -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let root = std::env::temp_dir().join(format!(
-            "ganbaru-space-pass-{device_id}-{}-{}",
+            "ganbaru-space-pass-{name}-{}-{}",
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));
@@ -354,12 +367,12 @@ impl Device {
         std::fs::create_dir_all(root.join("vault")).expect("create vault directory");
         std::fs::create_dir_all(root.join("config")).expect("create config directory");
         let pairing = PairingManager::default();
-        pairing
-            .initialize(root.join("config"), device_id.to_string())
+        let device_id = pairing
+            .initialize(root.join("config"))
             .expect("initialize pairing");
         let host = TestHost(Arc::new(HostParts {
             root,
-            device_id: device_id.to_string(),
+            device_id,
             pairing,
             pools: DatabasePoolRegistry::default(),
             keys: Arc::default(),
@@ -617,19 +630,6 @@ impl Pair {
         pair
     }
 
-    /// Names `relay` in the server configuration of `space`, which the coordinator anchors,
-    /// and claims the space on the relay.
-    async fn name_relay(&self, relay: &TestRelay, space: SpaceId) {
-        name_relay_on(
-            &self.coordinator,
-            VAULT_ID,
-            person().public_key(),
-            relay,
-            space,
-        )
-        .await;
-    }
-
     /// Runs passes on both devices until neither reports a problem and both are idle, which
     /// two rounds in a row without a shared space exchange show.
     async fn settle(&self) {
@@ -686,64 +686,44 @@ impl Pair {
     }
 }
 
-/// Names `relay` in the server configuration of `space`, which `device` of the vault
-/// `vault_id` anchors for `person_key`, and claims the space on the relay with the admin key
-/// the shared charter names, the one derived from the id of the space.
-async fn name_relay_on(
-    device: &Device,
-    vault_id: &str,
-    person_key: PersonPublicKey,
-    relay: &TestRelay,
-    space: SpaceId,
-) {
-    let engine = Engine::vault();
-    let ctx = SpaceContext { space, person_key };
-    let keys = device.host.key_store().expect("key store");
-    let admin = read_admin_key(keys.as_ref(), vault_id, &space)
-        .expect("read admin key")
-        .expect("admin key");
-    let now = crate::now_ms().expect("clock");
-    let mut state = device.state.lock().await;
-    let writer = state
-        .spaces
-        .states
-        .get_mut(&space)
-        .and_then(|space| space.writer.as_mut())
-        .expect("shared writer");
-    let holder = writer.space_keys().expect("shared space keys").clone();
-    let mut conn = acquire(&device.pool).await.expect("connection");
-    let proposal = authority::propose(
+/// The epoch keys of the personal space or of `space` that `device` opens.
+async fn relay_keys_of(device: &Device, space: SpaceId) -> RelayKeys {
+    let state = device.state.lock().await;
+    let writer = if space == SpaceId::personal(&device.host.0.vault_id) {
+        state.writer.as_ref()
+    } else {
+        state
+            .spaces
+            .states
+            .get(&space)
+            .and_then(|space| space.writer.as_ref())
+    };
+    let holder = writer
+        .and_then(|writer| writer.space_keys())
+        .expect("space keys");
+    let ctx = SpaceContext {
         space,
-        authority::charter_hash(&engine, &mut conn, &ctx)
-            .await
-            .expect("charter hash"),
-        &admin,
-        Entry::ServerConfig(ServerConfig {
-            server: Some(Server {
-                mode: ServerMode::Relay,
-                endpoints: relay.target.endpoints.clone(),
-                certificate_fingerprint: relay.target.certificate_fingerprint,
-            }),
-        }),
-        now,
-    )
-    .expect("sign server configuration");
-    authority::sequence(
-        &engine,
-        &mut conn,
-        &ctx,
-        &mut writer.local(),
-        &proposal,
-        now,
-    )
-    .await
-    .expect("sequence server configuration")
-    .expect("the anchor accepts the server configuration");
-    let stored = engine
+        person_key: device.host.0.person().public_key(),
+    };
+    let mut conn = acquire(&device.pool).await.expect("connection");
+    let stored = Engine::vault()
         .space_keys(&mut conn, &ctx)
         .await
         .expect("stored space keys");
-    let relay_keys = RelayKeys::open(space, &stored, holder.as_ref());
+    RelayKeys::open(space, &stored, holder.as_ref())
+}
+
+/// The relay server entry that names `relay`.
+fn relay_server(relay: &TestRelay) -> Server {
+    Server {
+        mode: ServerMode::Relay,
+        endpoints: relay.target.endpoints.clone(),
+        certificate_fingerprint: relay.target.certificate_fingerprint,
+    }
+}
+
+/// Claims `space` on `relay` with a fresh setup token, under `key` and `admin`.
+async fn claim_with_token(relay: &TestRelay, space: SpaceId, key: &SpaceKey, admin: &AdminKeyPair) {
     let token = RelaySetupToken::generate().expect("setup token");
     let lifetime = i64::try_from(RELAY_SETUP_TOKEN_LIFETIME.as_millis()).expect("lifetime");
     relay
@@ -756,12 +736,42 @@ async fn name_relay_on(
         space,
         LoopbackPolicy::Allow,
         &token,
-        relay_keys.key(1).expect("epoch 1 key"),
-        &admin,
+        key,
+        admin,
         &[admin.public_key()],
     )
     .await
     .expect("claim the space");
+}
+
+/// Puts `device`, which anchors its personal space, on `relay` as linking one in Settings does:
+/// claims the personal space with a setup token and names the relay in the personal log. The
+/// pass then names it on the shared spaces the device anchors.
+async fn name_relay_on(device: &Device, relay: &TestRelay) {
+    let vault_id = device.host.0.vault_id.clone();
+    let space = SpaceId::personal(&vault_id);
+    let keys = relay_keys_of(device, space).await;
+    let newest = keys.newest_epoch().expect("a personal key epoch");
+    let store = device.host.key_store().expect("key store");
+    let admin = read_admin_key(store.as_ref(), &vault_id, &space)
+        .expect("read admin key")
+        .expect("admin key");
+    claim_with_token(relay, space, keys.key(newest).expect("newest key"), &admin).await;
+    let mut named = device
+        .runtime
+        .request_authority(crate::service::AuthorityAction::SetServer(Some(
+            relay_server(relay),
+        )))
+        .expect("request the server configuration");
+    for _ in 0..SETTLE_ROUNDS {
+        device.pass().await;
+        if let Ok(answer) = named.try_recv() {
+            answer.expect("name the relay");
+            device.pass().await;
+            return;
+        }
+    }
+    panic!("the personal space never named the relay");
 }
 
 /// The spaces each space handshake in `dialed` named.
@@ -917,7 +927,7 @@ fn a_removed_space_stops() {
                 &ctx,
                 &admin,
                 &mut writer.local(),
-                MEMBER,
+                pair.member.id(),
                 crate::now_ms().expect("clock"),
             )
             .await
@@ -1032,13 +1042,13 @@ fn a_member_links_the_live_desktop_anchor_of_a_shared_space_it_lives_in() {
     block_on(|| async {
         let (pair, one, _) = pair_with_three_spaces().await;
         let view = view_of(&pair.member, one.charter.space).await;
-        let linked: std::collections::BTreeSet<String> = [COORDINATOR.to_string()].into();
+        let linked: std::collections::BTreeSet<String> = [pair.coordinator.id().to_string()].into();
         // The coordinator is reached through its pin, and a device never links itself.
-        assert!(shared_anchors(std::slice::from_ref(&view), MEMBER, &linked).is_empty());
+        assert!(shared_anchors(std::slice::from_ref(&view), pair.member.id(), &linked).is_empty());
         assert!(
             shared_anchors(
                 std::slice::from_ref(&view),
-                COORDINATOR,
+                pair.coordinator.id(),
                 &Default::default()
             )
             .is_empty()
@@ -1046,35 +1056,46 @@ fn a_member_links_the_live_desktop_anchor_of_a_shared_space_it_lives_in() {
         let anchor = view
             .devices
             .iter()
-            .find(|device| device.device_id == COORDINATOR)
+            .find(|device| device.device_id == pair.coordinator.id())
             .expect("the anchor is enrolled")
             .clone();
         let fingerprint = crate::peers::admission::fingerprint_hex(&anchor.tls_fingerprint);
         // An anchor that is not the coordinator is linked by the certificate the log enrolled.
         assert_eq!(
-            shared_anchors(std::slice::from_ref(&view), MEMBER, &Default::default()),
-            [(COORDINATOR.to_string(), fingerprint)].into()
+            shared_anchors(
+                std::slice::from_ref(&view),
+                pair.member.id(),
+                &Default::default()
+            ),
+            [(pair.coordinator.id().to_string(), fingerprint)].into()
         );
         // A removed anchor, a mobile anchor, and a space that removed this device link nobody.
         let mut removed = view.clone();
         for device in &mut removed.devices {
-            if device.device_id == COORDINATOR {
+            if device.device_id == pair.coordinator.id() {
                 device.removed_revision = Some(view.revision);
             }
         }
         let mut phone = view.clone();
         for device in &mut phone.devices {
-            if device.device_id == COORDINATOR {
+            if device.device_id == pair.coordinator.id() {
                 device.kind = ganbaru_sync_contracts::DeviceKind::Mobile;
             }
         }
         let mut gone = view.clone();
         for device in &mut gone.devices {
-            if device.device_id == MEMBER {
+            if device.device_id == pair.member.id() {
                 device.removed_revision = Some(view.revision);
             }
         }
-        assert!(shared_anchors(&[removed, phone, gone], MEMBER, &Default::default()).is_empty());
+        assert!(
+            shared_anchors(
+                &[removed, phone, gone],
+                pair.member.id(),
+                &Default::default()
+            )
+            .is_empty()
+        );
     });
 }
 
@@ -1085,7 +1106,9 @@ fn a_space_without_the_coordinator_is_never_offered() {
 
         // A space this device holds whose charter names another anchor, and no log yet.
         let mut elsewhere = one.charter.clone();
-        elsewhere.anchor_device_id = "device-elsewhere".to_string();
+        elsewhere.anchor_tls_fingerprint = [99; 32];
+        elsewhere.anchor_device_id =
+            device_id_for_fingerprint(&elsewhere.anchor_tls_fingerprint).expect("device id");
         elsewhere.space = elsewhere.shared_space_id().expect("shared space id");
         let elsewhere = sign_charter(&elsewhere, &person()).expect("sign charter");
         let space = elsewhere.charter.space;
@@ -1657,7 +1680,9 @@ fn a_kept_founding_that_cannot_finish_is_dropped_and_installs_nothing() {
             sign_charter(&charter, signer).expect("sign charter")
         };
         let mut elsewhere = base.clone();
-        elsewhere.anchor_device_id = "device-elsewhere".to_string();
+        elsewhere.anchor_tls_fingerprint = [99; 32];
+        elsewhere.anchor_device_id =
+            device_id_for_fingerprint(&elsewhere.anchor_tls_fingerprint).expect("device id");
         let elsewhere = resign(elsewhere, &person());
         let stranger = PersonKeyPair::from_seed(&[0x33; 32]).expect("stranger");
         let foreign = resign(base.clone(), &stranger);
@@ -1896,6 +1921,21 @@ struct TestRelay {
     task: tokio::task::JoinHandle<()>,
 }
 
+impl TestRelay {
+    /// Stops listening, so every new connection is refused.
+    async fn stop(&mut self) {
+        self.task.abort();
+        let _ = (&mut self.task).await;
+    }
+
+    /// Listens again at the same address with the store as it stands, after [`Self::stop`].
+    async fn restart(&mut self) {
+        let identity = RelayIdentity::load_or_create(&self.root).expect("relay identity");
+        let server = relay_server_at(&self.target.endpoints[0], &identity, &self.store).await;
+        self.task = tokio::spawn(server.run());
+    }
+}
+
 impl Drop for TestRelay {
     fn drop(&mut self) {
         self.task.abort();
@@ -1916,18 +1956,7 @@ async fn start_relay() -> TestRelay {
     let store = RelayStore::open(&root.join("relay.sqlite"), RetentionPolicy::default())
         .await
         .expect("relay store");
-    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind relay");
-    let server = RelayServer::new(
-        listener,
-        identity.server_config().expect("relay TLS"),
-        store.clone(),
-        // Every simulated person reaches the relay from the same loopback address, so the
-        // per-source mailbox rate of one real person would throttle the whole test.
-        ConnectionLimits {
-            mailbox_rate_burst: u32::MAX,
-            ..ConnectionLimits::default()
-        },
-    );
+    let server = relay_server_at("127.0.0.1:0", &identity, &store).await;
     let address = server.local_addr().expect("relay address");
     TestRelay {
         task: tokio::spawn(server.run()),
@@ -1940,14 +1969,30 @@ async fn start_relay() -> TestRelay {
     }
 }
 
+async fn relay_server_at(
+    address: &str,
+    identity: &RelayIdentity,
+    store: &RelayStore,
+) -> RelayServer {
+    RelayServer::new(
+        TcpListener::bind(address).await.expect("bind relay"),
+        identity.server_config().expect("relay TLS"),
+        store.clone(),
+        // Every simulated person reaches the relay from the same loopback address, so the
+        // per-source mailbox rate of one real person would throttle the whole test.
+        ConnectionLimits {
+            mailbox_rate_burst: u32::MAX,
+            ..ConnectionLimits::default()
+        },
+    )
+}
+
 #[test]
-fn two_shared_spaces_move_through_the_relay_while_the_coordinator_is_away() {
+fn every_space_moves_through_the_relay_while_the_coordinator_is_away() {
     block_on(|| async {
-        let (pair, one, two) = pair_with_three_spaces().await;
+        let (pair, _one, _two) = pair_with_three_spaces().await;
         let relay = start_relay().await;
-        for charter in [&one, &two] {
-            pair.name_relay(&relay, charter.charter.space).await;
-        }
+        name_relay_on(&pair.coordinator, &relay).await;
         // The member learns of the relay over the LAN.
         pair.settle().await;
         pair.offline.store(true, Ordering::Relaxed);
@@ -1973,13 +2018,13 @@ fn two_shared_spaces_move_through_the_relay_while_the_coordinator_is_away() {
             pair.coordinator.count("project_tasks", "two-reply").await,
             1
         );
-        // The personal space names no relay, so its operations wait for the coordinator.
         pair.member.add_task("three", "three-task", 0).await;
         pair.member.pass().await;
         pair.coordinator.pass().await;
+        pair.coordinator.pass().await;
         assert_eq!(
             pair.coordinator.count("project_tasks", "three-task").await,
-            0
+            1
         );
         for status in pair.member.runtime.space_statuses() {
             let relay = status.relay.expect("a relay status of every shared space");
@@ -2066,7 +2111,7 @@ async fn hand_personal_anchor_to_member(pair: &Pair) {
     let promoted = pair
         .coordinator
         .runtime
-        .request_authority(AuthorityAction::Promote(MEMBER.to_string()))
+        .request_authority(AuthorityAction::Promote(pair.member.id().to_string()))
         .expect("request the promotion");
     pair.settle().await;
     assert!(matches!(
@@ -2099,25 +2144,25 @@ fn a_shared_space_follows_a_planned_handover_of_the_personal_anchor() {
         let space = one.charter.space;
         assert_eq!(
             view_of(&pair.coordinator, space).await.anchor_device_id,
-            COORDINATOR
+            pair.coordinator.id()
         );
         hand_personal_anchor_to_member(&pair).await;
         let personal = SpaceId::personal(VAULT_ID);
         assert_eq!(
             view_of(&pair.member, personal).await.anchor_device_id,
-            MEMBER
+            pair.member.id()
         );
         pair.settle().await;
         assert_eq!(
             view_of(&pair.coordinator, personal).await.anchor_device_id,
-            MEMBER
+            pair.member.id()
         );
         let mut followed = false;
         for _ in 0..SETTLE_ROUNDS {
             pair.coordinator.pass().await;
             pair.member.pass().await;
-            if view_of(&pair.coordinator, space).await.anchor_device_id == MEMBER
-                && view_of(&pair.member, space).await.anchor_device_id == MEMBER
+            if view_of(&pair.coordinator, space).await.anchor_device_id == pair.member.id()
+                && view_of(&pair.member, space).await.anchor_device_id == pair.member.id()
             {
                 followed = true;
                 break;
@@ -2135,8 +2180,12 @@ fn a_shared_space_follows_a_planned_handover_of_the_personal_anchor() {
             .expect("read admin key")
             .expect("space admin key");
         let view = view_of(&pair.member, space).await;
-        assert!(authority::is_admin(&view, MEMBER, &admin.public_key()));
-        assert!(authority::is_admin(&view, COORDINATOR, &{
+        assert!(authority::is_admin(
+            &view,
+            pair.member.id(),
+            &admin.public_key()
+        ));
+        assert!(authority::is_admin(&view, pair.coordinator.id(), &{
             let keys = pair.coordinator.host.key_store().expect("key store");
             read_admin_key(keys.as_ref(), VAULT_ID, &space)
                 .expect("read admin key")
@@ -2183,6 +2232,173 @@ fn a_shared_space_follows_a_planned_handover_of_the_personal_anchor() {
     });
 }
 
+/// Hands `proposal` to the pass of `device` as one that reached it by `origin`, and returns how
+/// the anchor answered.
+#[cfg(desktop)]
+async fn propose_by(
+    device: &Device,
+    origin: ProposalOrigin,
+    proposal: SignedProposal,
+) -> Result<u64, ProposalRejection> {
+    let answer = device
+        .runtime
+        .request_proposal(origin, proposal)
+        .expect("queue proposal");
+    device.pass().await;
+    answer
+        .await
+        .expect("the pass answered")
+        .expect("the proposal reached the anchor")
+}
+
+#[cfg(desktop)]
+fn space_admin(device: &Device, space: SpaceId) -> AdminKeyPair {
+    let keys = device.host.key_store().expect("key store");
+    read_admin_key(keys.as_ref(), VAULT_ID, &space)
+        .expect("read admin key")
+        .expect("space admin key")
+}
+
+/// Invariant 7: while a shared space follows the personal anchor, a self-nomination is answered
+/// only over the link the nominee authenticated. Anyone who names that desktop and a key of their
+/// own by another path, or over another device's link, is promoted to nothing.
+#[cfg(desktop)]
+#[test]
+fn invariant_7_a_nomination_the_nominee_did_not_carry_promotes_no_key() {
+    block_on(|| async {
+        let (pair, one, _) = pair_with_three_spaces().await;
+        let space = one.charter.space;
+        hand_personal_anchor_to_member(&pair).await;
+        let personal = SpaceId::personal(VAULT_ID);
+        let charter = view_of(&pair.coordinator, space).await.charter;
+        let forged = AdminKeyPair::generate().expect("admin key").1;
+        let mut exposed = 0;
+        for _ in 0..SETTLE_ROUNDS {
+            let follows = super::follow_anchor::follows_personal_anchor(
+                &view_of(&pair.coordinator, personal).await,
+                &view_of(&pair.coordinator, space).await,
+            );
+            exposed += usize::from(follows);
+            if exposed > 1 {
+                break;
+            }
+            for origin in [
+                ProposalOrigin::Relayed,
+                ProposalOrigin::Enrollment,
+                ProposalOrigin::Direct {
+                    device_id: "another-device".to_string(),
+                },
+            ] {
+                let nomination = authority::propose(
+                    space,
+                    charter,
+                    &forged,
+                    authority::promote_entry(pair.member.id(), forged.public_key()),
+                    crate::now_ms().expect("clock"),
+                )
+                .expect("sign the nomination");
+                assert_eq!(
+                    propose_by(&pair.coordinator, origin.clone(), nomination).await,
+                    Err(ProposalRejection::NotAdmin),
+                    "{origin:?}"
+                );
+            }
+            let view = view_of(&pair.coordinator, space).await;
+            assert!(!authority::is_admin(
+                &view,
+                pair.member.id(),
+                &forged.public_key()
+            ));
+            if !follows {
+                pair.member.pass().await;
+            }
+        }
+        assert!(exposed > 0, "the space never waited for its new anchor");
+        // The nominee's own link is answered.
+        let key = AdminKeyPair::generate().expect("admin key").1;
+        let nomination = authority::propose(
+            space,
+            charter,
+            &key,
+            authority::promote_entry(pair.member.id(), key.public_key()),
+            crate::now_ms().expect("clock"),
+        )
+        .expect("sign the nomination");
+        let own = ProposalOrigin::Direct {
+            device_id: pair.member.id().to_string(),
+        };
+        assert!(propose_by(&pair.coordinator, own, nomination).await.is_ok());
+    });
+}
+
+/// Invariant 7: an admin desktop the anchor quarantined changes nothing over the relay, and
+/// neither does the recovery kit, whose key names no device a direct link would have checked.
+#[cfg(desktop)]
+#[test]
+fn invariant_7_a_relayed_admin_entry_needs_a_device_a_direct_link_would_admit() {
+    block_on(|| async {
+        let (pair, one, _) = pair_with_three_spaces().await;
+        let space = one.charter.space;
+        hand_personal_anchor_to_member(&pair).await;
+        for _ in 0..SETTLE_ROUNDS {
+            pair.coordinator.pass().await;
+            pair.member.pass().await;
+        }
+        let anchor = &pair.member;
+        let view = view_of(anchor, space).await;
+        assert_eq!(view.anchor_device_id, anchor.id());
+        let admin = space_admin(&pair.coordinator, space);
+        assert!(authority::is_admin(
+            &view,
+            pair.coordinator.id(),
+            &admin.public_key()
+        ));
+        let demote = |signer: &AdminKeyPair| {
+            authority::propose(
+                space,
+                view.charter,
+                signer,
+                Entry::SetRole(ganbaru_sync_contracts::SetRole::Device {
+                    device_id: pair.coordinator.id().to_string(),
+                    role: ganbaru_sync_contracts::DeviceRole::Member,
+                }),
+                crate::now_ms().expect("clock"),
+            )
+            .expect("sign the demotion")
+        };
+        let keys = pair.coordinator.host.key_store().expect("key store");
+        let kit = authority::pending_recovery_seed(keys.as_ref(), VAULT_ID)
+            .expect("read the recovery seed")
+            .expect("the printed kit")
+            .kit_code();
+        let kit = authority::kit_admin(&kit).expect("kit admin");
+        assert_eq!(view.recovery_admin_key, kit.public_key());
+        let stranger = AdminKeyPair::generate().expect("admin key").1;
+        for signer in [&kit, &stranger] {
+            assert_eq!(
+                propose_by(anchor, ProposalOrigin::Relayed, demote(signer)).await,
+                Err(ProposalRejection::NotAdmin)
+            );
+        }
+        let path = crate::service::sync_files(&anchor.host, VAULT_ID)
+            .expect("sync files")
+            .quarantine_path();
+        let mut quarantine = crate::quarantine::Quarantine::load(&path).expect("quarantine");
+        assert!(quarantine.add(pair.coordinator.id()).expect("quarantine"));
+        assert_eq!(
+            propose_by(anchor, ProposalOrigin::Relayed, demote(&admin)).await,
+            Err(ProposalRejection::DeviceQuarantined)
+        );
+        assert_eq!(view_of(anchor, space).await.devices, view.devices);
+        assert!(quarantine.lift(pair.coordinator.id()).expect("lift"));
+        assert!(
+            propose_by(anchor, ProposalOrigin::Relayed, demote(&admin))
+                .await
+                .is_ok()
+        );
+    });
+}
+
 #[test]
 fn the_recovery_kit_moves_a_shared_space_of_the_lost_anchor_with_the_personal_space() {
     block_on(|| async {
@@ -2219,14 +2435,14 @@ fn the_recovery_kit_moves_a_shared_space_of_the_lost_anchor_with_the_personal_sp
             "{answer:?}"
         );
         let personal = view_of(&pair.member, SpaceId::personal(VAULT_ID)).await;
-        assert_eq!(personal.anchor_device_id, MEMBER);
+        assert_eq!(personal.anchor_device_id, pair.member.id());
         for _ in 0..3 {
             pair.member.pass().await;
         }
         let view = view_of(&pair.member, space).await;
         assert_eq!(
             view.anchor_device_id,
-            MEMBER,
+            pair.member.id(),
             "{:?}",
             pair.member.runtime.space_statuses()
         );
@@ -2234,10 +2450,14 @@ fn the_recovery_kit_moves_a_shared_space_of_the_lost_anchor_with_the_personal_sp
         let admin = read_admin_key(member_keys.as_ref(), VAULT_ID, &space)
             .expect("read admin key")
             .expect("space admin key");
-        assert!(authority::is_admin(&view, MEMBER, &admin.public_key()));
+        assert!(authority::is_admin(
+            &view,
+            pair.member.id(),
+            &admin.public_key()
+        ));
         // The kit removed the lost anchor from the space as well.
         assert!(view.devices.iter().any(|device| {
-            device.device_id == COORDINATOR && device.removed_revision.is_some()
+            device.device_id == pair.coordinator.id() && device.removed_revision.is_some()
         }));
         // The member still writes to the space its new anchor sequences.
         pair.member.add_task("one", "after-recovery", 3).await;
@@ -2562,7 +2782,7 @@ fn a_purge_interrupted_after_a_child_is_finished_from_the_parent() {
                         space: child,
                         person_key: personal.person_key,
                     },
-                    MEMBER,
+                    pair.member.id(),
                 )
                 .await
                 .expect("purge the child")

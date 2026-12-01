@@ -12,7 +12,8 @@ use ganbaru_contacts::{
 use ganbaru_sync_contracts::{
     AdminKeyPair, Capabilities, Charter, DeviceCertificate, DeviceKeyPair, DeviceKind,
     EncryptionKeyPair, RowKey, ScopeKind, ScopeRoot, SignedCharter, SignedDeviceCertificate,
-    SpaceId, SpaceKind, sign_charter, sign_device_certificate, tls_fingerprint,
+    SpaceId, SpaceKind, device_id_for_fingerprint, sign_charter, sign_device_certificate,
+    tls_fingerprint,
 };
 
 /// The tests' clock.
@@ -52,16 +53,17 @@ pub(super) struct Device {
 }
 
 impl Device {
-    /// A desktop device of `owner` named `id`.
-    pub(super) fn of(owner: &PersonKeyPair, id: &str) -> Self {
+    /// A desktop device of `owner` with a fresh TLS identity.
+    pub(super) fn of(owner: &PersonKeyPair) -> Self {
         let key = DeviceKeyPair::from_seed(&next_seed()).unwrap();
         let (tls_certificate, tls_key) = tls_identity();
+        let fingerprint = tls_fingerprint(&tls_certificate);
         let certificate = sign_device_certificate(
             &DeviceCertificate {
                 person_key: owner.public_key(),
-                device_id: id.to_string(),
+                device_id: device_id_for_fingerprint(&fingerprint).unwrap(),
                 device_key: key.public_key(),
-                tls_fingerprint: tls_fingerprint(&tls_certificate),
+                tls_fingerprint: fingerprint,
                 encryption_key: EncryptionKeyPair::generate().unwrap().public_key(),
                 device_kind: DeviceKind::Desktop,
                 issued_at_ms: NOW - DAY,
@@ -195,9 +197,9 @@ impl World {
     /// A fresh world.
     pub(super) fn new() -> Self {
         let owner = person();
-        let owner_device = Device::of(&owner, "owner-desktop");
+        let owner_device = Device::of(&owner);
         let guest = person();
-        let guest_device = Device::of(&guest, "guest-desktop");
+        let guest_device = Device::of(&guest);
         let charter = shared_charter(&owner, &owner_device, ScopeKind::NotesPage, "page-1");
         Self {
             owner,

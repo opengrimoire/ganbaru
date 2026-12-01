@@ -28,7 +28,7 @@ use ganbaru_sync_replica::service::test_support::{
 };
 use ganbaru_sync_replica::service::{AuthorityAction, AuthorityAnswer};
 use ganbaru_sync_replica::writer::{
-    ActiveWriter, FileKeyStore, SuccessorPlan, SyncFiles, create_writer,
+    ActiveWriter, FileKeyStore, SuccessorPlan, SyncFiles, SyncKey, create_writer, key_reference,
 };
 use sqlx::SqliteConnection;
 use sqlx::SqlitePool;
@@ -41,8 +41,26 @@ use std::time::Duration;
 use tokio::sync::watch;
 
 const VAULT_ID: &str = "vault-1";
-const COORDINATOR_DEVICE: &str = "device-desktop";
-const PHONE_DEVICE: &str = "device-phone";
+
+/// The device id the pairing identity under `config_dir` derives.
+fn installation_device(config_dir: &Path) -> String {
+    ganbaru_handoff::pairing::ensure_device_identity(config_dir).expect("device id")
+}
+
+/// The TLS certificate fingerprint of the pairing identity under `config_dir`.
+fn installation_fingerprint(config_dir: &Path) -> [u8; 32] {
+    let manager = PairingManager::default();
+    manager
+        .initialize(config_dir.to_path_buf())
+        .expect("open pairing identity");
+    ganbaru_sync_contracts::tls_fingerprint(&manager.certificate().expect("certificate"))
+}
+
+/// Reference of the device key of `vault_id` on the installation under `config_dir`.
+fn device_key_reference(config_dir: &Path, vault_id: &str) -> String {
+    key_reference(&installation_device(config_dir), vault_id, SyncKey::Device)
+}
+
 /// Topic the counting hook reports for each changed note.
 const NOTE_TOPIC: &str = "test-notes";
 /// Long enough for a pass over a local hub, short enough to fail a stuck test quickly.
@@ -109,7 +127,7 @@ async fn has_note(pool: &SqlitePool, id: &str) -> bool {
         > 0
 }
 
-/// The anchor keys of [`COORDINATOR_DEVICE`].
+/// The anchor keys of the coordinator.
 /// Seed of the recovery kit the test anchor founds its space with.
 const RECOVERY_SEED: [u8; 32] = [10; 32];
 
@@ -125,20 +143,26 @@ fn anchor_keys() -> AnchorKeys {
 
 /// The founded space of a coordinator vault and the writer its anchor seals with.
 struct HubSpace {
+    coordinator: String,
     ctx: SpaceContext,
     charter: SignedCharter,
     writer: ActiveWriter,
 }
 
 impl HubSpace {
-    /// Enrolls the phone with `device_key` through the anchor's writer.
-    async fn enroll_phone(&mut self, pool: &SqlitePool, device_key: DevicePublicKey) {
+    /// Enrolls the phone of `config_dir` with `device_key` through the anchor's writer.
+    async fn enroll_phone(
+        &mut self,
+        pool: &SqlitePool,
+        config_dir: &Path,
+        device_key: DevicePublicKey,
+    ) {
         self.enroll(
             pool,
             Enrollment {
-                device_id: PHONE_DEVICE.to_string(),
+                device_id: installation_device(config_dir),
                 device_key,
-                tls_fingerprint: [14; 32],
+                tls_fingerprint: installation_fingerprint(config_dir),
                 label: "Phone".to_string(),
                 device_kind: DeviceKind::Mobile,
             },
@@ -163,10 +187,11 @@ impl HubSpace {
     }
 }
 
-/// A coordinator vault at `directory`, founded with [`COORDINATOR_DEVICE`] as its anchor and
+/// A coordinator vault at `directory`, founded with the coordinator as its anchor and
 /// holding a note the anchor sealed.
 async fn hub_vault(
     directory: &Path,
+    desktop_config: &Path,
     registry: &DatabasePoolRegistry,
     person: &PersonKeyPair,
 ) -> (SqlitePool, HubSpace) {
@@ -204,10 +229,11 @@ async fn hub_vault(
         .await
         .expect("read hub space")
         .expect("hub space context");
+    let coordinator = installation_device(desktop_config);
     let anchor = anchor_keys();
     let founding = Founding {
-        device_id: COORDINATOR_DEVICE,
-        tls_fingerprint: [12; 32],
+        device_id: &coordinator,
+        tls_fingerprint: installation_fingerprint(desktop_config),
         discovery_key: [7; ganbaru_handoff::protocol::DISCOVERY_KEY_BYTES],
         person,
         now_ms: now,
@@ -221,11 +247,12 @@ async fn hub_vault(
             .space(&SpaceId::personal(VAULT_ID)),
         &FileKeyStore::new(
             directory.join("keys"),
+            coordinator.clone(),
             crate::sync::key_protection::test_wrapper(),
         ),
         SuccessorPlan::default(),
         &anchor.device,
-        COORDINATOR_DEVICE,
+        &coordinator,
         now,
     )
     .expect("create hub writer");
@@ -242,6 +269,7 @@ async fn hub_vault(
     (
         pool,
         HubSpace {
+            coordinator,
             ctx,
             charter,
             writer,
@@ -251,10 +279,12 @@ async fn hub_vault(
 
 /// A hub serving `pool` over the coordinator listener as the device `device_id`, reporting a
 /// LAN contact.
-fn serving_hub(pool: SqlitePool, assets: PathBuf, device_id: &'static str) -> SyncHub {
+fn serving_hub(pool: SqlitePool, assets: PathBuf, device_id: &str) -> SyncHub {
     let assets: Arc<dyn AssetStore> = Arc::new(ContentAddressedStore::new(assets));
+    let device_id = device_id.to_string();
     let open: OpenHubVault = Arc::new(move || {
         let pool = pool.clone();
+        let device_id = device_id.clone();
         let assets = Arc::clone(&assets);
         Box::pin(async move {
             Ok(Some(HubVault {
@@ -262,7 +292,7 @@ fn serving_hub(pool: SqlitePool, assets: PathBuf, device_id: &'static str) -> Sy
                 vault_id: VAULT_ID.to_string(),
                 assets,
                 quarantined: std::collections::BTreeSet::new(),
-                device_id: device_id.to_string(),
+                device_id,
             }))
         })
     });
@@ -289,7 +319,7 @@ async fn phone_vault(
         config_dir,
         &config_dir.join("vault"),
         VAULT_ID,
-        PHONE_DEVICE,
+        &installation_device(config_dir),
     )
     .expect("activate phone vault");
     ganbaru_db::test_support::write_migrated_database(&database)
@@ -355,12 +385,20 @@ async fn headless_pass_converges_with_the_hub_and_runs_hooks() {
     let (person_pkcs8, person) = PersonKeyPair::generate().expect("person key");
     let hub_directory = TestDirectory::new("headless-hub");
     let hub_registry = DatabasePoolRegistry::default();
-    let (hub_pool, mut hub_space) = hub_vault(hub_directory.path(), &hub_registry, &person).await;
+    let desktop_root = TestDirectory::new("headless-desktop");
+    let (hub_pool, mut hub_space) = hub_vault(
+        hub_directory.path(),
+        desktop_root.path(),
+        &hub_registry,
+        &person,
+    )
+    .await;
     let pair = LocalPair::start_with_hub_charter(
+        desktop_root,
         Some(serving_hub(
             hub_pool.clone(),
             hub_directory.path().join("assets"),
-            COORDINATOR_DEVICE,
+            &hub_space.coordinator,
         )),
         PinnedCharter {
             charter: ganbaru_handoff::protocol::encode_sync_charter(&hub_space.charter),
@@ -385,7 +423,9 @@ async fn headless_pass_converges_with_the_hub_and_runs_hooks() {
     let phone_key = ganbaru_sync_replica::service::ensure_device_key(&host, VAULT_ID)
         .await
         .expect("phone device key");
-    hub_space.enroll_phone(&hub_pool, phone_key).await;
+    hub_space
+        .enroll_phone(&hub_pool, &config_dir, phone_key)
+        .await;
     let live = Mutex::new(Weak::new());
     let gate = tokio::sync::Mutex::new(());
     // Without the enrollment a vault bundle carries, the first pass only pulls it and the hub's
@@ -425,7 +465,7 @@ async fn headless_pass_converges_with_the_hub_and_runs_hooks() {
     );
     let phone_writers: i64 =
         sqlx::query_scalar("SELECT COUNT(*) FROM sync_writers WHERE device_id = ?")
-            .bind(PHONE_DEVICE)
+            .bind(installation_device(&config_dir))
             .fetch_one(&hub_pool)
             .await
             .expect("count phone writers");
@@ -475,12 +515,20 @@ async fn a_failed_apply_still_runs_proposal_actions() {
     let (person_pkcs8, person) = PersonKeyPair::generate().expect("person key");
     let hub_directory = TestDirectory::new("failed-apply-hub");
     let hub_registry = DatabasePoolRegistry::default();
-    let (hub_pool, mut hub_space) = hub_vault(hub_directory.path(), &hub_registry, &person).await;
+    let desktop_root = TestDirectory::new("headless-desktop");
+    let (hub_pool, mut hub_space) = hub_vault(
+        hub_directory.path(),
+        desktop_root.path(),
+        &hub_registry,
+        &person,
+    )
+    .await;
     let pair = LocalPair::start_with_hub_charter(
+        desktop_root,
         Some(serving_hub(
             hub_pool.clone(),
             hub_directory.path().join("assets"),
-            COORDINATOR_DEVICE,
+            &hub_space.coordinator,
         )),
         PinnedCharter {
             charter: ganbaru_handoff::protocol::encode_sync_charter(&hub_space.charter),
@@ -499,7 +547,9 @@ async fn a_failed_apply_still_runs_proposal_actions() {
     let phone_key = ganbaru_sync_replica::service::ensure_device_key(&host, VAULT_ID)
         .await
         .expect("phone device key");
-    hub_space.enroll_phone(&hub_pool, phone_key).await;
+    hub_space
+        .enroll_phone(&hub_pool, &config_dir, phone_key)
+        .await;
     let live = Mutex::new(Weak::new());
     let gate = tokio::sync::Mutex::new(());
     tokio::time::timeout(
@@ -549,7 +599,7 @@ async fn a_failed_apply_still_runs_proposal_actions() {
     let runtime = SyncRuntime::default();
     let answer = runtime
         .request_authority(AuthorityAction::ProposeRemoval(
-            COORDINATOR_DEVICE.to_string(),
+            hub_space.coordinator.clone(),
         ))
         .expect("queue the removal proposal");
     let host = open_host();
@@ -609,13 +659,21 @@ async fn count_rows(pool: &SqlitePool, sql: &'static str) -> i64 {
 #[tokio::test]
 async fn a_member_gives_a_coordinator_its_log_removed_record_exchange_only() {
     use sha2::{Digest, Sha256};
-    const LAPTOP_DEVICE: &str = "device-laptop";
+    const LAPTOP_DEVICE: &str = "d-2rw5c6h5j2e03j1mmm76e1jjgbpgcrv7";
     let (person_pkcs8, person) = PersonKeyPair::generate().expect("person key");
     let hub_directory = TestDirectory::new("headless-removed-hub");
     let hub_registry = DatabasePoolRegistry::default();
-    let (hub_pool, mut hub_space) = hub_vault(hub_directory.path(), &hub_registry, &person).await;
+    let desktop_root = TestDirectory::new("headless-desktop");
+    let (hub_pool, mut hub_space) = hub_vault(
+        hub_directory.path(),
+        desktop_root.path(),
+        &hub_registry,
+        &person,
+    )
+    .await;
     let stability = HubStability::default();
     let pair = LocalPair::start_with_hub_charter(
+        desktop_root,
         Some(
             // Rooted at the vault folder as on a coordinator, so an upload would land, and
             // serving under another device id, so the hub never refuses on its own and only
@@ -644,7 +702,9 @@ async fn a_member_gives_a_coordinator_its_log_removed_record_exchange_only() {
     let phone_key = ganbaru_sync_replica::service::ensure_device_key(&host, VAULT_ID)
         .await
         .expect("phone device key");
-    hub_space.enroll_phone(&hub_pool, phone_key).await;
+    hub_space
+        .enroll_phone(&hub_pool, &config_dir, phone_key)
+        .await;
     let laptop_key = DeviceKeyPair::from_seed(&[20; 32]).expect("laptop device key");
     hub_space
         .enroll(
@@ -705,6 +765,7 @@ async fn a_member_gives_a_coordinator_its_log_removed_record_exchange_only() {
         &laptop_files,
         &FileKeyStore::new(
             laptop_directory.path().join("keys"),
+            LAPTOP_DEVICE.to_string(),
             crate::sync::key_protection::test_wrapper(),
         ),
         SuccessorPlan::default(),
@@ -738,7 +799,7 @@ async fn a_member_gives_a_coordinator_its_log_removed_record_exchange_only() {
         .expect("read phone authorization")
         .expect("phone charter");
     assert!(
-        ganbaru_sync_replica::hub::removes_device(&view, COORDINATOR_DEVICE),
+        ganbaru_sync_replica::hub::removes_device(&view, &hub_space.coordinator),
         "the phone's selected log removed the coordinator"
     );
     let stable_before = engine
@@ -805,12 +866,13 @@ async fn a_member_gives_a_coordinator_its_log_removed_record_exchange_only() {
         .connect_path_read_only(&phone_database)
         .await
         .expect("read phone vault");
+    let phone_id = &installation_device(&config_dir);
     let phone_ops = |pool: SqlitePool| async move {
         sqlx::query_scalar::<_, i64>(
             "SELECT COUNT(*) FROM sync_ops JOIN sync_writers USING (space_id, writer_id)
              WHERE sync_writers.device_id = ?",
         )
-        .bind(PHONE_DEVICE)
+        .bind(phone_id)
         .fetch_one(&pool)
         .await
         .expect("count phone operations")
@@ -844,13 +906,13 @@ async fn a_member_gives_a_coordinator_its_log_removed_record_exchange_only() {
     let removed_hub = serving_hub(
         hub_pool.clone(),
         hub_directory.path().to_path_buf(),
-        COORDINATOR_DEVICE,
+        &hub_space.coordinator,
     );
     let answer = removed_hub
         .respond(ganbaru_handoff::protocol::ControlMessage::SyncHello {
             protocol_version: ganbaru_handoff::protocol::PROTOCOL_VERSION,
             space_id: ganbaru_sync_contracts::SpaceId::personal(VAULT_ID).to_hex(),
-            device_id: PHONE_DEVICE.to_string(),
+            device_id: installation_device(pair.phone_config_dir()),
             manifest_version: engine.manifest().version,
             stored: Vec::new(),
             probe: None,
@@ -911,14 +973,12 @@ async fn the_headless_host_never_resurrects_a_pin_the_runtime_unlinked() {
         config_dir,
         &config_dir.join("vault"),
         VAULT_ID,
-        PHONE_DEVICE,
+        &installation_device(config_dir),
     )
     .expect("activate phone vault");
     // App startup loads the process managers before a headless pass opens its host on them.
     let managers = ProcessManagers::default();
-    managers
-        .load_pairing(config_dir, PHONE_DEVICE.to_string())
-        .expect("load pairing");
+    managers.load_pairing(config_dir).expect("load pairing");
     let host = HeadlessHost::open_with(config_dir, &managers).expect("open headless host");
     let pin = host
         .pairing()
@@ -951,9 +1011,7 @@ async fn the_headless_host_never_resurrects_a_pin_the_runtime_unlinked() {
         .expect("record coordinator contact");
     assert!(!recorded, "the host has no pin left to save");
     assert!(
-        managers
-            .load_pairing(config_dir, PHONE_DEVICE.to_string())
-            .is_ok()
+        managers.load_pairing(config_dir).is_ok()
             && managers
                 .pairing()
                 .coordinator_pin()
@@ -963,7 +1021,7 @@ async fn the_headless_host_never_resurrects_a_pin_the_runtime_unlinked() {
     );
     let reloaded = PairingManager::default();
     reloaded
-        .initialize(config_dir.to_path_buf(), PHONE_DEVICE.to_string())
+        .initialize(config_dir.to_path_buf())
         .expect("reload pairing");
     assert!(
         reloaded
@@ -1032,13 +1090,11 @@ async fn linked_phone_host(
         config_dir,
         &config_dir.join("vault"),
         VAULT_ID,
-        PHONE_DEVICE,
+        &installation_device(config_dir),
     )
     .expect("activate phone vault");
     let managers = ProcessManagers::with_key_wrapper(wrapper);
-    managers
-        .load_pairing(config_dir, PHONE_DEVICE.to_string())
-        .expect("load pairing");
+    managers.load_pairing(config_dir).expect("load pairing");
     let host = HeadlessHost::open_with(config_dir, &managers).expect("open headless host");
     assert!(host.pairing().has_links().expect("links"));
     (pair, managers, host)
@@ -1077,7 +1133,7 @@ async fn a_failed_pass_without_a_recorded_key_loss_keeps_the_phone_linked() {
         pair.phone_config_dir(),
         "sync",
         VAULT_ID,
-        &format!("device-key:{VAULT_ID}"),
+        &device_key_reference(pair.phone_config_dir(), VAULT_ID),
     );
     host.recover_lost_keys().await;
     assert!(host.pairing().has_links().expect("links"));
@@ -1092,7 +1148,7 @@ async fn a_recorded_vault_key_loss_unlinks_and_removes_only_that_vaults_keys() {
     let wrapper = Arc::new(ganbaru_handoff::key_wrap::TestKeyWrapper::default());
     let (pair, managers, host) = linked_phone_host(wrapper.clone()).await;
     let config_dir = pair.phone_config_dir();
-    let device_reference = format!("device-key:{VAULT_ID}");
+    let device_reference = device_key_reference(config_dir, VAULT_ID);
     let lost_device = seal_vault_key(
         wrapper.as_ref(),
         config_dir,
@@ -1105,7 +1161,11 @@ async fn a_recorded_vault_key_loss_unlinks_and_removes_only_that_vaults_keys() {
         config_dir,
         "sync",
         VAULT_ID,
-        &format!("device-root:{VAULT_ID}"),
+        &key_reference(
+            &installation_device(config_dir),
+            VAULT_ID,
+            SyncKey::DeviceRoot,
+        ),
     );
     let lost_person = seal_vault_key(
         wrapper.as_ref(),
@@ -1119,7 +1179,7 @@ async fn a_recorded_vault_key_loss_unlinks_and_removes_only_that_vaults_keys() {
         config_dir,
         "sync",
         "vault-2",
-        "device-key:vault-2",
+        &device_key_reference(config_dir, "vault-2"),
     );
     let lost_alias = vault_keys_alias(VAULT_ID);
     wrapper.forget(&lost_alias).expect("lose the vault key");
@@ -1159,9 +1219,9 @@ async fn a_recorded_vault_key_loss_unlinks_and_removes_only_that_vaults_keys() {
 async fn a_replaced_linking_key_on_a_relinked_phone_keeps_it_linked_after_a_failed_pass() {
     use ganbaru_handoff::key_wrap::{linking_key_alias, open, seal};
     let wrapper = Arc::new(ganbaru_handoff::key_wrap::TestKeyWrapper::default());
-    let (_pair, managers, host) = linked_phone_host(wrapper).await;
+    let (pair, managers, host) = linked_phone_host(wrapper).await;
     let protection = managers.key_protection();
-    let alias = linking_key_alias(PHONE_DEVICE);
+    let alias = linking_key_alias(&installation_device(pair.phone_config_dir()));
     // The linking key was found lost while the phone was unlinked, then replaced and sealed with
     // a key the platform store generated again; the phone linked anew afterwards.
     open(protection.as_ref(), &alias, "linking-key", b"lost").expect_err("lost key");
@@ -1182,14 +1242,14 @@ async fn a_lost_key_of_a_vault_without_links_removes_only_its_keys_and_keeps_the
         config_dir,
         "sync",
         VAULT_ID,
-        &format!("device-key:{VAULT_ID}"),
+        &device_key_reference(pair.phone_config_dir(), VAULT_ID),
     );
     let inactive_key = seal_vault_key(
         wrapper.as_ref(),
         config_dir,
         "sync",
         "vault-2",
-        "device-key:vault-2",
+        &device_key_reference(config_dir, "vault-2"),
     );
     wrapper
         .forget(&vault_keys_alias("vault-2"))
@@ -1197,7 +1257,7 @@ async fn a_lost_key_of_a_vault_without_links_removes_only_its_keys_and_keeps_the
     read_protected_file(
         managers.key_wrapper().as_ref(),
         &vault_keys_alias("vault-2"),
-        "device-key:vault-2",
+        &device_key_reference(config_dir, "vault-2"),
         &inactive_key,
     )
     .expect_err("lost key");
@@ -1222,9 +1282,7 @@ async fn unsealed_keys_on_a_linked_phone_unlink_it_and_are_removed() {
     let managers = ProcessManagers::with_key_wrapper(Arc::new(
         ganbaru_handoff::key_wrap::TestKeyWrapper::default(),
     ));
-    managers
-        .load_pairing(config_dir, PHONE_DEVICE.to_string())
-        .expect("load pairing");
+    managers.load_pairing(config_dir).expect("load pairing");
     assert!(!plaintext.exists());
     assert!(!managers.pairing().has_links().expect("links"));
     assert_eq!(

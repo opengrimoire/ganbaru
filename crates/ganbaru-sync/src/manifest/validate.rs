@@ -22,8 +22,8 @@ impl Manifest {
     /// `Local` column
     /// declares a SQL literal; key-derived columns are named apart from the key of a
     /// single-column key; references, owned tables, derived keys, trees, edges, and
-    /// publication are well formed; retention rules can hold; no delete can reach a
-    /// never-deleted table; and tables follow
+    /// publication are well formed; retention rules can hold; only a surfaced `Register` group
+    /// keeps merge bases; no delete can reach a never-deleted table; and tables follow
     /// the dependency order of their references. Adapter and hook registration is checked by the
     /// engine.
     pub fn validate(&self) -> Result<(), String> {
@@ -148,6 +148,21 @@ impl Manifest {
         }
         for problem in self.scope_problems() {
             let _ = writeln!(problems, "{problem}");
+        }
+        for (table, group) in self.merge_bases {
+            let mergeable = self
+                .table(*table)
+                .filter(|spec| !spec.is_exists_group(*group))
+                .and_then(|spec| spec.group(*group))
+                .is_some_and(|spec| spec.kind == MergeKind::Register && spec.surfaced);
+            if !mergeable {
+                let _ = writeln!(
+                    problems,
+                    "table {} group {}: only a surfaced register group keeps merge bases",
+                    table.0,
+                    group.get()
+                );
+            }
         }
         if problems.is_empty() {
             Ok(())

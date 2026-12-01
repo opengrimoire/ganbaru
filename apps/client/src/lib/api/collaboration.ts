@@ -13,6 +13,7 @@ import {
 import type { UtcTimestamp } from "$lib/chat/contracts";
 import { notifyCollaborationChanged } from "$lib/api/collaboration-events";
 import { CONTACT_TRUST_KINDS, type ContactTrustKind } from "./contacts";
+import { SYNC_RELAY_PROBLEMS, type SyncRelayProblem } from "./sync";
 import { isPersonId } from "$lib/contacts/person-id";
 
 export { COLLABORATION_CHANGED_EVENT, onCollaborationChanged } from "$lib/api/collaboration-events";
@@ -498,6 +499,41 @@ export interface ScopeAccess {
   shareBlock: ShareBlock | null;
   /** For a shared project read by its owner, the items shared on their own earlier inside it and what the project share did to each as the space logs now say, so a pending or refused join shows. Empty otherwise, and absent from a response that predates the field. */
   earlierShares: EarlierShare[];
+  /** How the changes of a shared scope travel; absent for a private or pending one. */
+  delivery?: ScopeDelivery;
+}
+
+export const RELAY_UNNAMED_REASONS = ["unreachable", "busy", "claimLimit", "notAdmin", "failed"] as const;
+/** Why a space could not name the sharer's relay and stays direct meanwhile. */
+export type RelayUnnamedReason = (typeof RELAY_UNNAMED_REASONS)[number];
+
+const SCOPE_RELAY_KINDS = ["none", "unnamed", "unknown", "carried", "failing"] as const;
+
+/** Where the relay of a shared scope stands. */
+export type ScopeRelay =
+  /** The space names no relay, so its devices reach each other directly. `ownServer` when the viewer's vault has a server. */
+  | { kind: "none"; ownServer: boolean }
+  | { kind: "unnamed"; reason: RelayUnnamedReason }
+  /** The space names a relay that no pass of this app run used yet, or the delivery could not be read. */
+  | { kind: "unknown" }
+  /** The last pass used the relay. */
+  | { kind: "carried"; passAtMs: number }
+  /** The last pass of the relay met a problem. */
+  | { kind: "failing"; problem: SyncRelayProblem; passAtMs: number };
+
+export const LAPSED_CHANGES = ["add", "access", "remove"] as const;
+
+/** A people change made on this device that waited too long to be accepted, so the person makes it again. */
+export interface ScopeLapsedChange {
+  change: (typeof LAPSED_CHANGES)[number];
+  personKey: string;
+  name: string | null;
+}
+
+/** How the changes of a shared scope travel, with at most one lapsed change for each person, newest first. */
+export interface ScopeDelivery {
+  relay: ScopeRelay;
+  lapsed: ScopeLapsedChange[];
 }
 
 /** What sharing a scope for the first time would share, counted over the scope and everything inside it. */
@@ -600,6 +636,44 @@ function readScopeInvitation(value: unknown, label: string): ScopeInvitation {
   };
 }
 
+function readScopeRelay(value: unknown, label: string): ScopeRelay {
+  const record = readRecord(value, label);
+  const kind = readEnum(record.kind, SCOPE_RELAY_KINDS, `${label}.kind`);
+  switch (kind) {
+    case "unnamed":
+      return { kind, reason: readEnum(record.reason, RELAY_UNNAMED_REASONS, `${label}.reason`) };
+    case "failing":
+      return {
+        kind,
+        problem: readEnum(record.problem, SYNC_RELAY_PROBLEMS, `${label}.problem`),
+        passAtMs: readNonNegativeSafeInteger(record.passAtMs, `${label}.passAtMs`),
+      };
+    case "carried":
+      return { kind, passAtMs: readNonNegativeSafeInteger(record.passAtMs, `${label}.passAtMs`) };
+    case "none":
+      return { kind, ownServer: readBoolean(record.ownServer, `${label}.ownServer`) };
+    case "unknown":
+      return { kind };
+  }
+}
+
+function readScopeLapsedChange(value: unknown, label: string): ScopeLapsedChange {
+  const record = readRecord(value, label);
+  return {
+    change: readEnum(record.change, LAPSED_CHANGES, `${label}.change`),
+    personKey: readString(record.personKey, `${label}.personKey`),
+    name: readNullable(record.name, `${label}.name`, readString),
+  };
+}
+
+function readScopeDelivery(value: unknown, label: string): ScopeDelivery {
+  const record = readRecord(value, label);
+  return {
+    relay: readScopeRelay(record.relay, `${label}.relay`),
+    lapsed: readArray(record.lapsed, `${label}.lapsed`, readScopeLapsedChange),
+  };
+}
+
 export function parseScopeAccess(value: unknown): ScopeAccess {
   const record = readRecord(value, "scope access");
   const access: ScopeAccess = {
@@ -614,6 +688,7 @@ export function parseScopeAccess(value: unknown): ScopeAccess {
     childSpacesOpen: record.childSpacesOpen === undefined ? false : readBoolean(record.childSpacesOpen, "scope access.childSpacesOpen"),
     shareBlock: readNullable(record.shareBlock, "scope access.shareBlock", (item, label) => readEnum(item, SHARE_BLOCKS, label)),
     earlierShares: record.earlierShares === undefined ? [] : parseEarlierShares(record.earlierShares, "scope access.earlierShares"),
+    ...(record.delivery == null ? {} : { delivery: readScopeDelivery(record.delivery, "scope access.delivery") }),
   };
   if (access.sharing !== "shared" && (access.members.length > 0 || access.isOwner)) {
     throw new Error("scope access lists members only for a shared scope");

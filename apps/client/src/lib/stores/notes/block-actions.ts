@@ -116,6 +116,8 @@ export interface NotesBlockLocalMutationCapabilities {
 
 export interface NotesBlockPersistenceCapabilities {
   readCanonicalRevision?: (id: string) => string | undefined;
+  captureToken?: () => number;
+  mergedSince?: (blockId: string, token: number) => boolean;
   retryEditorMutations?: () => Promise<void>;
   enqueueEditorMutation: (mutation: () => Promise<void>) => Promise<void>;
   awaitSelectedPageReady: () => Promise<void>;
@@ -290,6 +292,8 @@ export function createNotesBlockActions(context: NotesBlockActionsContext): Note
     recordUndo: (before, after) => context.recordUndo({ kind: "paste", before, after }),
     reconcileIdentity: context.reconcileDatabaseIdentity,
     reconcileCanonicalBlocks: context.reconcileCanonicalBlocks,
+    captureToken: context.captureToken,
+    mergedSince: context.mergedSince,
   });
   const tableActions = createNotesTableBlockActions({
     ...context,

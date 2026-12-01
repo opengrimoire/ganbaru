@@ -16,11 +16,15 @@
 //! - Confirming, the device exchanges authorization records with the anchor the log it holds
 //!   names, follows a handover those records bring, and asks that anchor for the head of its
 //!   log. The join is confirmed only when this device selects that head and it extends the
-//!   imported one; the gate is cleared in the transaction that records the join as joined.
+//!   imported one; the gate is cleared in the transaction that records the join as joined. When
+//!   the anchor is unreachable and the log names a relay, the records and a head the anchor
+//!   signed for this device come through the relay instead, see [`crate::relay::head`].
 //! - A join that ended after its import began purges the space and drops its keys.
 
 use crate::client::{PeerIds, SyncTransport};
+use crate::keys::SpaceKeys;
 use crate::records::{RecordExchange, RecordSession, peer_class};
+use crate::relay::head::{Confirming, HeadAsk, ReportedHead, confirm_reported, quarantined};
 use crate::service::transport::{MemberTransport, SyncDialer};
 use crate::writer::{SpaceFiles, SyncFiles};
 use ganbaru_collaboration::JoinStatus;
@@ -33,7 +37,7 @@ use ganbaru_handoff::pairing::PairingManager;
 use ganbaru_handoff::protocol::{ControlMessage, PROTOCOL_VERSION};
 use ganbaru_sync::{Engine, JoinConfirmation, Joiner, PurgeRefusal, SelectedHead, SpaceContext};
 use ganbaru_sync_contracts::ids::{hex, parse_hex};
-use ganbaru_sync_contracts::{Digest32, EncryptionKeyPair, SpaceId};
+use ganbaru_sync_contracts::{Digest32, EncryptionKeyPair, SignedLogHead, SpaceId};
 use sqlx::{FromRow, SqliteConnection, SqlitePool};
 use std::collections::BTreeSet;
 use std::net::SocketAddr;
@@ -79,20 +83,20 @@ pub trait JoinSteps {
     /// removal of its person also does.
     async fn person_removed(&self, space: SpaceId) -> Result<bool, String>;
 
-    /// Exchanges authorization records with `anchor` and returns the head of the log it
-    /// selects.
+    /// Exchanges authorization records with `anchor`, or with the space's relay when the anchor
+    /// is unreachable, and returns the head of the log the anchor reported that way.
     async fn exchange(
         &self,
         space: SpaceId,
         anchor: &LogAnchor,
-    ) -> Result<SelectedHead, StepFailure>;
+    ) -> Result<ReportedHead, StepFailure>;
 
     /// Confirms the join of `space` against `reported` and, when that holds, saves `record` in
     /// the same transaction.
     async fn confirm(
         &self,
         space: SpaceId,
-        reported: &SelectedHead,
+        reported: &ReportedHead,
         record: &JoinRecord,
     ) -> Result<JoinConfirmation, String>;
 
@@ -309,6 +313,8 @@ pub struct LinkSteps<'a> {
     pub device_key: &'a ganbaru_sync_contracts::DevicePublicKey,
     /// The encryption key a checkpoint for this device is sealed to.
     pub recipient: &'a EncryptionKeyPair,
+    /// The installation's keys, which open the space's key epochs and sign a head request.
+    pub keys: &'a SpaceKeys,
     pub manager: &'a PairingManager,
     pub dialer: Arc<dyn SyncDialer>,
     /// The anchor the invitation names, which serves the checkpoint.
@@ -384,6 +390,55 @@ impl LinkSteps<'_> {
             .authorization(&mut conn, &ctx)
             .await
             .map_err(|error| format!("read sync authorization: {error}"))
+    }
+
+    /// Exchanges records with `anchor` over its listener and asks it for the head of its log.
+    async fn direct_head(
+        &self,
+        ctx: &SpaceContext,
+        anchor: &LogAnchor,
+    ) -> Result<SelectedHead, String> {
+        let transport = self.transport(anchor);
+        let ids = self.ids(ctx.space);
+        let class = {
+            let mut conn = self.conn().await?;
+            peer_class(self.engine, &mut conn, ctx, &anchor.device_id)
+                .await
+                .map_err(|error| error.to_string())?
+        };
+        RecordSession {
+            transport: &transport,
+            ids: &ids,
+            engine: self.engine,
+            pool: self.pool,
+            ctx,
+            state: self.records,
+            peer: &anchor.device_id,
+            peer_class: class,
+        }
+        .exchange()
+        .await?;
+        let answer = transport
+            .request(ControlMessage::SyncLogHead {
+                protocol_version: PROTOCOL_VERSION,
+                space_id: ids.space_id.clone(),
+                device_id: ids.device_id.clone(),
+            })
+            .await?;
+        reported_head(answer)
+    }
+
+    fn head_ask<'a>(&'a self, ctx: &'a SpaceContext) -> HeadAsk<'a> {
+        HeadAsk {
+            engine: self.engine,
+            pool: self.pool,
+            ctx,
+            own_device_id: self.device_id,
+            records: self.records,
+            keys: self.keys,
+            quarantine: self.files.quarantine_path(),
+            loopback: self.loopback,
+        }
     }
 }
 
@@ -472,60 +527,42 @@ impl JoinSteps for LinkSteps<'_> {
         &self,
         space: SpaceId,
         anchor: &LogAnchor,
-    ) -> Result<SelectedHead, StepFailure> {
+    ) -> Result<ReportedHead, StepFailure> {
         let ctx = self
             .context(space)
             .await
             .map_err(StepFailure::Transient)?
             .ok_or_else(|| StepFailure::Transient("the space is not held".to_string()))?;
-        let transport = self.transport(anchor);
-        let ids = self.ids(space);
-        let class = {
-            let mut conn = self.conn().await.map_err(StepFailure::Transient)?;
-            peer_class(self.engine, &mut conn, &ctx, &anchor.device_id)
-                .await
-                .map_err(|error| StepFailure::Transient(error.to_string()))?
+        let direct = match self.direct_head(&ctx, anchor).await {
+            Ok(head) => return Ok(ReportedHead::Direct(head)),
+            Err(error) => error,
         };
-        RecordSession {
-            transport: &transport,
-            ids: &ids,
-            engine: self.engine,
-            pool: self.pool,
-            ctx: &ctx,
-            state: self.records,
-            peer: &anchor.device_id,
-            peer_class: class,
-        }
-        .exchange()
-        .await
-        .map_err(StepFailure::Transient)?;
-        let answer = transport
-            .request(ControlMessage::SyncLogHead {
-                protocol_version: PROTOCOL_VERSION,
-                space_id: ids.space_id.clone(),
-                device_id: ids.device_id.clone(),
-            })
-            .await
-            .map_err(StepFailure::Transient)?;
-        reported_head(answer).map_err(StepFailure::Transient)
+        relayed_head(direct, self.head_ask(&ctx).ask().await)
     }
 
     async fn confirm(
         &self,
         space: SpaceId,
-        reported: &SelectedHead,
+        reported: &ReportedHead,
         record: &JoinRecord,
     ) -> Result<JoinConfirmation, String> {
+        let ctx = self
+            .context(space)
+            .await?
+            .ok_or_else(|| "the space is not held".to_string())?;
+        let quarantined = quarantined(self.files.quarantine_path()).await?;
         let mut tx = self
             .pool
             .begin()
             .await
             .map_err(|error| format!("start a join confirmation: {error}"))?;
-        let confirmation = self
-            .engine
-            .confirm_join(&mut tx, space, reported)
-            .await
-            .map_err(|error| format!("confirm the join: {error}"))?;
+        let by = Confirming {
+            engine: self.engine,
+            ctx: &ctx,
+            own_device_id: self.device_id,
+            quarantined: &quarantined,
+        };
+        let confirmation = confirm_reported(by, &mut tx, reported, self.now_ms()).await?;
         if confirmation == JoinConfirmation::Confirmed {
             upsert(&mut tx, &join_row(record)).await?;
         }
@@ -554,6 +591,21 @@ impl JoinSteps for LinkSteps<'_> {
         purge_held_space(self.pool, self.engine, self.files, self.device_id, space)
             .await?
             .map_err(|refusal| format!("purge the space: {}", purge_refusal_message(refusal)))
+    }
+}
+
+/// What the ask over the relay gave once the direct exchange failed with `direct`. Every relay
+/// failure is transient: a relay cannot end a join.
+fn relayed_head<E: std::fmt::Display>(
+    direct: String,
+    asked: Result<Option<SignedLogHead>, E>,
+) -> Result<ReportedHead, StepFailure> {
+    match asked {
+        Ok(Some(head)) => Ok(ReportedHead::Attested(Box::new(head))),
+        Ok(None) => Err(StepFailure::Transient(direct)),
+        Err(error) => Err(StepFailure::Transient(format!(
+            "{direct}; relay log head: {error}"
+        ))),
     }
 }
 

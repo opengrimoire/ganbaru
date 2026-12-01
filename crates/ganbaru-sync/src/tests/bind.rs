@@ -16,7 +16,7 @@ use super::authorization::head;
 use super::block_on;
 use super::checkpoint::{merge_state_in, try_build};
 use super::containment::{acting, next_op, receive};
-use super::people::{admit, guest, join, propose, stop_sharing};
+use super::people::{admit, device_named, guest, join, propose, stop_sharing};
 use super::projects::{PROJECT, project_sql, task_sql};
 use super::replica::{
     Replica, anchor_device_key, device_admin, person, quoted, rank, test_charter,
@@ -63,7 +63,7 @@ fn root(key: &str) -> ScopeRoot {
 }
 
 /// The child space entry that binds [`PROJECT`] to `shared`.
-fn child_entry(shared: &Shared) -> Entry {
+pub(super) fn child_entry(shared: &Shared) -> Entry {
     Entry::ChildSpace(ChildSpace {
         charter_digest: shared.charter,
         space: shared.ctx.space,
@@ -85,7 +85,7 @@ async fn title(replica: &mut Replica) -> Option<String> {
         .await
 }
 
-async fn rename(replica: &mut Replica, title: &str) {
+pub(super) async fn rename(replica: &mut Replica, title: &str) {
     replica
         .exec(&format!(
             "UPDATE project_tasks SET title = '{title}' WHERE id = '{TASK}'"
@@ -97,7 +97,7 @@ async fn rename(replica: &mut Replica, title: &str) {
 
 /// An anchor that sealed [`PROJECT`] with [`TASK`] into the personal space, and members that
 /// pulled it.
-async fn vault(salt: u64, members: usize) -> (Replica, Vec<Replica>) {
+pub(super) async fn vault(salt: u64, members: usize) -> (Replica, Vec<Replica>) {
     let mut anchor = Replica::anchor(0, salt).await;
     anchor
         .exec(&format!("{}{}", project_sql(), task_sql(TASK, "Write", 1)))
@@ -1403,7 +1403,7 @@ fn baseline_leaves_out_rows_of_other_people_and_agents_and_names_them_before_the
         let device = "guest-35.desktop";
         join(&mut anchor, &holder, device, 1).await;
         let mut editor = Replica::new(1, 235).await;
-        editor.act_as(&holder, [0x35; 32], device);
+        editor.act_as(&holder, [0x35; 32], &device_named(device));
         editor.pull(&mut anchor).await;
         editor.exec(&task_sql(GUEST_TASK, "Theirs", 2)).await;
         assert_eq!(editor.seal().await.unwrap().changes, 1);

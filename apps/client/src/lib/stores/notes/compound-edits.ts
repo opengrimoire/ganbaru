@@ -12,6 +12,16 @@ export interface NotesCompoundEditContext {
   reconcileCompoundUndo?: (result: NotesCompoundEditResult) => void;
   readCanonicalRevision?: (id: string) => string | undefined;
   readBlocksById?: () => Readonly<Record<string, NotesBlock>>;
+  captureToken?: () => number;
+  mergedSince?: (blockId: string, token: number) => boolean;
+}
+
+/**
+ * Builds the refusal of a write captured before a text merge. It reads like the native one, so the editor reloads the
+ * page instead of retrying the write.
+ */
+export function notesMergedSinceCaptureError(): Error {
+  return new Error("Notes edit conflict: the block was merged with text saved elsewhere after this edit was made");
 }
 
 /** Identify persisted preconditions while excluding identities created by this action. */
@@ -65,6 +75,7 @@ export function createNotesCompoundPersistence(
     if (block) original.set(id, block);
   }
   const operationId = crypto.randomUUID();
+  const token = context.captureToken?.() ?? null;
   let request: NotesCompoundEdit | null = null;
   const presented = new Map<string, NotesBlock>();
   for (const id of new Set([...original.keys(), ...references, ...frozenOperations.flatMap((operation) => operation.type === "append" ? operation.request.children.map((child) => child.id) : [])])) {
@@ -77,6 +88,7 @@ export function createNotesCompoundPersistence(
         frozenOperations = cloneNotesJson(refreshOperations());
         references = notesEditReferences(frozenOperations);
       }
+      if (token !== null && references.some((id) => context.mergedSince?.(id, token))) throw notesMergedSinceCaptureError();
       const expected: Record<string, string> = {};
       for (const id of references) {
         const revision = context.readCanonicalRevision?.(id) ?? context.blockById(id)?.edit_revision ?? original.get(id)?.edit_revision;

@@ -181,7 +181,7 @@ pub async fn read_provider_status(
 
 /// The models of a stored catalog, skipping any model that does not parse.
 fn parse_models(catalog_data: &str) -> Vec<ProviderModel> {
-    let Ok(catalog) = serde_json::from_str::<Value>(catalog_data) else {
+    let Ok(catalog) = ganbaru_sync_contracts::json::parse::<Value>(catalog_data) else {
         return Vec::new();
     };
     canonical_catalog(&catalog)
@@ -202,7 +202,7 @@ fn parse_limits(
     limits_data: Option<&str>,
     observed_at: Option<&str>,
 ) -> Option<ChatLinkedUsageLimitsRead> {
-    let limits = serde_json::from_str::<Value>(limits_data?).ok()?;
+    let limits = ganbaru_sync_contracts::json::parse::<Value>(limits_data?).ok()?;
     let status = serde_json::from_value(canonical_limits(&limits)).ok()?;
     let observed_at = UtcTimestamp::new(observed_at?).ok()?;
     Some(ChatLinkedUsageLimitsRead {

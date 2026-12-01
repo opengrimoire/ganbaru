@@ -59,7 +59,7 @@ describe("formatHandoffError", () => {
 
   it("explains a missing or unreadable device linking key instead of a connectivity failure", () => {
     const missing =
-      "this device's linking key is missing from the system keyring; unlink this device and link it again";
+      "this device's linking key is missing from the system keyring; unlink this device if it is linked, reset sync, restart Ganbaru, then link again";
     expect(formatHandoffError(missing, t)).toBe("vaultHandoff.deviceKeyMissing");
     const unavailable =
       "this device's linking key could not be read from the system keyring: secret service connection unavailable";

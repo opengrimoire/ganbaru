@@ -22,6 +22,7 @@ use crate::hydrate;
 use crate::log::{self, ContextCache, seq_i64, stored_u64};
 use crate::manifest::{GroupSpec, MergeKind, TableSpec};
 use crate::materialize;
+use crate::merge_base;
 use crate::recovery;
 use crate::visibility::Visibility;
 
@@ -427,8 +428,20 @@ async fn displace(
     writer: WriterId,
     seq: Seq,
 ) -> SyncResult<()> {
-    let value = match &stored.value {
-        Some(value) => value.clone(),
+    let value = stored_value(engine, conn, table, key, &stored).await?;
+    insert_displaced(conn, table.id, key, &stored, &value, writer, seq).await
+}
+
+/// The value of a stored version, read back when it is elided.
+async fn stored_value(
+    engine: &Engine,
+    conn: &mut SqliteConnection,
+    table: &TableSpec,
+    key: &str,
+    stored: &Stored,
+) -> SyncResult<Value> {
+    match &stored.value {
+        Some(value) => Ok(value.clone()),
         None => {
             hydrate::elided_value(
                 engine,
@@ -440,10 +453,9 @@ async fn displace(
                 stored.seq,
                 &stored.hash,
             )
-            .await?
+            .await
         }
-    };
-    insert_displaced(conn, table.id, key, &stored, &value, writer, seq).await
+    }
 }
 
 /// Records `stored` with `value` as displaced by the operation `(writer, seq)`.
@@ -862,7 +874,8 @@ pub(crate) fn keeps_immutable(table: &TableSpec, spec: &GroupSpec) -> bool {
 }
 
 /// Records one change of an applied operation in the merge state. With `retain`, the versions
-/// it supersedes are kept as displaced until the anchor confirms storing the operation.
+/// it supersedes are kept as displaced until the anchor confirms storing the operation. A
+/// superseded version of a group that keeps merge bases, the change's own included, becomes one.
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn apply_change(
     engine: &Engine,
@@ -964,6 +977,7 @@ pub(crate) async fn apply_change(
             }
             continue;
         }
+        let retains_bases = engine.manifest().retains_bases(table.id, group.group);
         let existing = if created {
             Vec::new()
         } else {
@@ -973,7 +987,7 @@ pub(crate) async fn apply_change(
                  FROM sync_register_versions
                  WHERE table_id = ? AND row_key = ? AND group_id = ?",
             )
-            .bind(retain)
+            .bind(retain || retains_bases)
             .bind(table_param(change.table))
             .bind(key)
             .bind(i64::from(group.group.get()))
@@ -990,6 +1004,10 @@ pub(crate) async fn apply_change(
             if base || context.covers(&other.writer, other.seq) {
                 if retain {
                     displace(engine, conn, table, key, other.clone(), writer, seq).await?;
+                }
+                if retains_bases && !base {
+                    let value = stored_value(engine, conn, table, key, &other).await?;
+                    merge_base::retain(conn, batch.space, table.id, key, &other, &value).await?;
                 }
                 sqlx::query(
                     "DELETE FROM sync_register_versions
@@ -1016,6 +1034,16 @@ pub(crate) async fn apply_change(
         }
         if !superseded {
             upserts.push((group, spec));
+        } else if retains_bases {
+            let stored = Stored {
+                group: group.group,
+                writer,
+                seq,
+                clock,
+                hash: group.hash,
+                value: None,
+            };
+            merge_base::retain(conn, batch.space, table.id, key, &stored, &group.value).await?;
         }
     }
     upsert_versions(

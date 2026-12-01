@@ -140,7 +140,7 @@ fn optional_json(field: &Field, what: &'static str) -> Result<(), AdapterError> 
     if is_null(field) {
         return Ok(());
     }
-    serde_json::from_str::<serde_json::Value>(text(field)?)
+    ganbaru_sync_contracts::json::parse::<serde_json::Value>(text(field)?)
         .map(|_| ())
         .map_err(|_| AdapterError(what))
 }
@@ -151,7 +151,7 @@ fn json_object(field: &Field, max_bytes: usize, what: &'static str) -> Result<()
     if json.len() > max_bytes {
         return Err(AdapterError(what));
     }
-    serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(json)
+    ganbaru_sync_contracts::json::parse::<serde_json::Map<String, serde_json::Value>>(json)
         .map(|_| ())
         .map_err(|_| AdapterError(what))
 }
@@ -234,14 +234,14 @@ fn validate_block(group: GroupId, fields: &[Field]) -> Result<(), AdapterError> 
 
 /// Valid JSON of any shape.
 fn json(field: &Field, what: &'static str) -> Result<(), AdapterError> {
-    serde_json::from_str::<serde_json::Value>(text(field)?)
+    ganbaru_sync_contracts::json::parse::<serde_json::Value>(text(field)?)
         .map(|_| ())
         .map_err(|_| AdapterError(what))
 }
 
 /// A JSON array.
 fn json_array(field: &Field, what: &'static str) -> Result<(), AdapterError> {
-    serde_json::from_str::<Vec<serde_json::Value>>(text(field)?)
+    ganbaru_sync_contracts::json::parse::<Vec<serde_json::Value>>(text(field)?)
         .map(|_| ())
         .map_err(|_| AdapterError(what))
 }
@@ -430,8 +430,8 @@ fn comment_attachments(field: &Field) -> Result<(), AdapterError> {
     if json.len() > MAX_COMMENT_ATTACHMENTS_BYTES {
         return Err(AdapterError(WHAT));
     }
-    let attachments =
-        serde_json::from_str::<Vec<serde_json::Value>>(json).map_err(|_| AdapterError(WHAT))?;
+    let attachments = ganbaru_sync_contracts::json::parse::<Vec<serde_json::Value>>(json)
+        .map_err(|_| AdapterError(WHAT))?;
     if attachments.len() > MAX_COMMENT_ATTACHMENTS || !attachments.iter().all(|a| a.is_object()) {
         return Err(AdapterError(WHAT));
     }
@@ -709,7 +709,7 @@ fn collect_field_assets(fields: &[Field], owned: Option<&OwnedTable>, assets: &m
     for field in fields {
         match field {
             Field::Text(text) if text.contains("ganbaru_asset_path") => {
-                if let Ok(json) = serde_json::from_str::<serde_json::Value>(text) {
+                if let Ok(json) = ganbaru_sync_contracts::json::parse::<serde_json::Value>(text) {
                     collect_json_assets(&json, assets);
                 }
             }

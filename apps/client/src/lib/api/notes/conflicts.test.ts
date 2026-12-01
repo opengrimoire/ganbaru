@@ -1,12 +1,47 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { createTextRichText } from "$lib/notes/rich-text/core";
 import {
   NotesConflictError,
   mapNotesBlockText,
   mapNotesBlockTextOutcome,
+  mapNotesMergedBlockText,
   mapNotesMismatchedValuePreview,
   mapNotesPageConflicts,
+  mergeNotesBlockText,
   toNotesConflictError,
 } from "./conflicts";
+
+const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }));
+vi.mock("@tauri-apps/api/core", () => ({ invoke }));
+
+describe("Notes block text merges", () => {
+  const group = (content: string) => ({ rich_text: [createTextRichText(content)] });
+
+  it("sends each side encoded and returns the merged text group", async () => {
+    invoke.mockReset().mockResolvedValue(JSON.stringify(group("1 two 3")));
+    const merged = await mergeNotesBlockText(group("one two three"), group("1 two three"), group("one two 3"));
+    expect(merged).toEqual(group("1 two 3"));
+    expect(invoke).toHaveBeenCalledWith("notes_merge_block_text", {
+      base: JSON.stringify(group("one two three")),
+      left: JSON.stringify(group("1 two three")),
+      right: JSON.stringify(group("one two 3")),
+    });
+  });
+
+  it("returns null when the merge abstained", () => {
+    expect(mapNotesMergedBlockText(null, ["rich_text"])).toBeNull();
+  });
+
+  it("rejects merged text that is not a text group of the same keys", () => {
+    const keys = ["rich_text"];
+    expect(() => mapNotesMergedBlockText(undefined, keys)).toThrow();
+    expect(() => mapNotesMergedBlockText("{", keys)).toThrow();
+    expect(() => mapNotesMergedBlockText("[]", keys)).toThrow();
+    expect(() => mapNotesMergedBlockText("{}", keys)).toThrow();
+    expect(() => mapNotesMergedBlockText(JSON.stringify({ rich_text: [{ type: "unknown" }] }), keys)).toThrow();
+    expect(() => mapNotesMergedBlockText(JSON.stringify({ ...group("a"), color: "red" }), keys)).toThrow();
+  });
+});
 
 const device = { deviceId: "device-a", deviceLabel: "Phone", ownDevice: false };
 const person = { name: "Ana", hue: 120, own: false };

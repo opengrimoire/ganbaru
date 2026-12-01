@@ -23,7 +23,10 @@ const FOLLOW_UP: &str = "assignment:follow-up";
 pub(super) const MENTION: &str = "item:mention";
 const UPDATE: &str = "item:update";
 const SCHEDULED: &str = "scheduled:reminder";
-const EXECUTOR: &str = "device-0";
+/// The device of replica 0, which executes the assignments.
+const EXECUTOR: &str = "d-nrm6r31ha15e7dnyjssq9thc91q7cfqr";
+/// The device of replica 1, which executes the assignments it starts concurrently.
+const OTHER_EXECUTOR: &str = "d-z8et520c0tks63d7s28b0nhcy4cwf5xd";
 
 /// The model the creating device resolves and freezes into every assignment it starts.
 const FROZEN_MODEL: &str = "model-frozen";
@@ -416,7 +419,7 @@ fn chat_concurrent_starts_of_one_mention_merge_into_one_assignment() {
             .await;
         converge(&mut replicas).await;
 
-        for (index, executor) in [(0, "device-0"), (1, "device-1")] {
+        for (index, executor) in [(0, EXECUTOR), (1, OTHER_EXECUTOR)] {
             replicas[index]
                 .exec(&format!(
                     "{}{}",
@@ -454,8 +457,8 @@ fn chat_concurrent_starts_of_one_mention_merge_into_one_assignment() {
             );
         }
         assert!(
-            executors[0] == format!("device-0 {ASSIGNMENT}")
-                || executors[0] == format!("device-1 {ASSIGNMENT}")
+            executors[0] == format!("{EXECUTOR} {ASSIGNMENT}")
+                || executors[0] == format!("{OTHER_EXECUTOR} {ASSIGNMENT}")
         );
         assert!(
             executors.iter().all(|executor| *executor == executors[0]),
@@ -1048,8 +1051,8 @@ fn chat_concurrent_starts_keep_one_whole_frozen_model_and_instructions() {
         converge(&mut replicas).await;
 
         for (index, executor, model, instructions) in [
-            (0, "device-0", "model-a", "Vault rules A"),
-            (1, "device-1", "model-b", "Vault rules B"),
+            (0, EXECUTOR, "model-a", "Vault rules A"),
+            (1, OTHER_EXECUTOR, "model-b", "Vault rules B"),
         ] {
             replicas[index]
                 .exec(&frozen_assignment_sql(executor, model, instructions))
@@ -1064,10 +1067,10 @@ fn chat_concurrent_starts_keep_one_whole_frozen_model_and_instructions() {
         }
         assert!(
             [
-                "device-0 1 model-a Vault rules A",
-                "device-1 1 model-b Vault rules B"
+                format!("{EXECUTOR} 1 model-a Vault rules A"),
+                format!("{OTHER_EXECUTOR} 1 model-b Vault rules B")
             ]
-            .contains(&created[0].as_str()),
+            .contains(&created[0]),
             "the model and instructions stay with their own create: {}",
             created[0]
         );

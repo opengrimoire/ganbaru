@@ -7,16 +7,14 @@ use std::sync::Arc;
 
 use super::{
     DEVICE_ID, NOW_MS, TestDirectory, VAULT_ID, acquire, anchor_keys, block_on, context,
-    create_vault, device, test_wrapper,
+    create_vault, device,
 };
 use crate::authority::{
     self, DeviceKeyPublication, Enrollment, device_key_proposal, propose, recovery_key_entry,
 };
 use crate::keys::SpaceKeys;
 use crate::outbox::Outbox;
-use crate::writer::{
-    FileKeyStore, MemoryKeyStore, SuccessorPlan, SyncKey, SyncKeyStore, create_writer,
-};
+use crate::writer::{MemoryKeyStore, SuccessorPlan, SyncKey, SyncKeyStore, create_writer};
 use ganbaru_db::DatabasePoolRegistry;
 use ganbaru_handoff::key_wrap::is_envelope;
 use ganbaru_sync::Engine;
@@ -25,7 +23,7 @@ use ganbaru_sync_contracts::{
     VersionVector,
 };
 
-const PHONE_ID: &str = "device-phone";
+const PHONE_ID: &str = "d-epmsnbnrabc7cgj1hd14bj41dhec769e";
 const PHONE_SEED: u8 = 30;
 
 fn phone() -> DeviceKeyPair {
@@ -45,12 +43,12 @@ fn phone_enrollment() -> Enrollment {
 #[test]
 fn the_device_encryption_key_is_created_once_and_kept_sealed_in_the_file_store() {
     let directory = TestDirectory::new("space-keys-file");
-    let keys = FileKeyStore::new(directory.path().join("keys"), test_wrapper());
+    let keys = directory.keys();
     let created = SpaceKeys::load(&keys, VAULT_ID).expect("create keys");
     let path = directory
         .path()
         .join("keys")
-        .join(format!("device-encryption-key-{VAULT_ID}.key"));
+        .join(format!("device-encryption-key-{VAULT_ID}-{DEVICE_ID}.key"));
     let stored = std::fs::read(&path).expect("stored encryption key");
     assert!(is_envelope(&stored), "the encryption key is stored wrapped");
 
@@ -467,7 +465,7 @@ fn files_under(directory: &Path) -> Vec<(PathBuf, Vec<u8>)> {
 #[test]
 fn the_root_secret_never_leaves_the_key_store() {
     let directory = TestDirectory::new("device-root");
-    let keys = FileKeyStore::new(directory.path().join("keys"), test_wrapper());
+    let keys = directory.keys();
     let vault_files = directory.vault_files();
     let spaces = [SpaceId::personal(VAULT_ID), shared_space()];
     let mut writers = BTreeSet::new();
@@ -499,7 +497,7 @@ fn the_root_secret_never_leaves_the_key_store() {
         .collect();
     assert_eq!(
         names,
-        [format!("device-root-{VAULT_ID}.key")],
+        [format!("device-root-{VAULT_ID}-{DEVICE_ID}.key")],
         "derived writer and admin keys are never stored"
     );
     let synced = files_under(&vault_files.directory);

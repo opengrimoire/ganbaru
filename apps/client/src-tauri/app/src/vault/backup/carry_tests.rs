@@ -17,8 +17,8 @@ use sqlx::SqliteConnection;
 use std::collections::HashMap;
 use std::sync::Mutex;
 
-const OWNER_DEVICE: &str = "owner";
-const RECEIVING_DEVICE: &str = "receiver";
+const OWNER_DEVICE: &str = "d-v9sdtbxb1jkza9sk0xckxtad2fsnymzk";
+const RECEIVING_DEVICE: &str = "d-stvb1ah5nzcy048hq2nzhk41wvw6qpbd";
 
 /// Sync secrets kept in memory for the length of a test.
 #[derive(Default)]
@@ -567,9 +567,13 @@ async fn failed_carry_keeps_the_live_vault() {
         .unwrap();
     execute(
         &mut conn,
-        "INSERT INTO sync_writers SELECT * FROM live.sync_writers WHERE device_id = 'receiver';
-         UPDATE sync_writers SET head_hash = zeroblob(32) WHERE device_id = 'receiver';
-         DETACH DATABASE live;",
+        &format!(
+            "INSERT INTO sync_writers
+                SELECT * FROM live.sync_writers WHERE device_id = '{RECEIVING_DEVICE}';
+             UPDATE sync_writers SET head_hash = zeroblob(32)
+                WHERE device_id = '{RECEIVING_DEVICE}';
+             DETACH DATABASE live;"
+        ),
     )
     .await;
     drop(conn);

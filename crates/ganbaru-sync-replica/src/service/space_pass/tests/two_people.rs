@@ -12,6 +12,10 @@
 mod chat;
 mod notes;
 mod projects;
+#[cfg(desktop)]
+mod relay_proposals;
+#[cfg(desktop)]
+mod relay_removal;
 
 use super::*;
 use crate::authority;
@@ -23,7 +27,9 @@ use crate::service::hubs::member_hub;
 use crate::service::join::{load_records, save_records};
 use crate::service::peers::member_admission;
 use crate::service::resends;
-use crate::service::{SpaceProposal, TAKE_GRACE_MS, TransferProgress, TransferRequest};
+use crate::service::{
+    ProposalOrigin, SpaceProposal, TAKE_GRACE_MS, TransferProgress, TransferRequest,
+};
 use crate::writer::ensure_device_key as ensure_stored_device_key;
 use ganbaru_collaboration::limits::MIN_REGRANT_SPACING_MS;
 use ganbaru_collaboration::{
@@ -51,6 +57,13 @@ const BOB_SEED: [u8; 32] = [22; 32];
 /// A LAN address the invitation names for its anchor; the network routes by certificate.
 const ANCHOR_ENDPOINT: &str = "192.168.50.2:43821";
 const DAY_MS: i64 = 86_400_000;
+
+/// The origin of a proposal `device_id` sent on a link it authenticated.
+fn direct(device_id: &str) -> ProposalOrigin {
+    ProposalOrigin::Direct {
+        device_id: device_id.to_string(),
+    }
+}
 
 fn now_ms() -> i64 {
     i64::try_from(crate::now_ms().expect("clock")).expect("clock range")
@@ -331,13 +344,13 @@ impl Person {
     async fn new(
         network: &Network,
         relay: &TestRelay,
-        device_id: &str,
+        name: &str,
         seed: [u8; 32],
         vault_id: &'static str,
     ) -> Self {
-        let device = Device::of_person(device_id, network.dialer(), true, seed, vault_id).await;
+        let device = Device::of_person(name, network.dialer(), true, seed, vault_id).await;
         let laptop = Device::of_person(
-            &format!("{device_id}-laptop"),
+            &format!("{name}-laptop"),
             Arc::new(NoDialer),
             true,
             seed,
@@ -354,6 +367,11 @@ impl Person {
             vault_id,
             mailbox: Mailbox::create(relay, seed).await,
         }
+    }
+
+    /// The id of the person's desktop.
+    fn id(&self) -> &str {
+        self.device.id()
     }
 
     fn key(&self) -> PersonKeyPair {
@@ -435,7 +453,7 @@ impl Person {
         let answer = self
             .device
             .runtime
-            .request_proposal(proposal)
+            .request_proposal(direct(BOB), proposal)
             .expect("queue proposal");
         self.device.pass().await;
         answer
@@ -1006,30 +1024,19 @@ fn invitation_issue_checks_hold_against_the_real_authorization_log() {
 /// space, Alice answers his resent acceptance by having her sync service upload his checkpoint
 /// under a one-time grant and sends the grant through his mailbox, and his join pass checks it
 /// against his invitation and imports it from the relay, spending the grant. The space
-/// stays unusable until a confirming exchange with the anchor itself, once it answers again.
+/// stays unusable until Alice's anchor signs its head for his device and leaves it at the relay.
 #[test]
-fn an_unreachable_anchor_serves_the_checkpoint_through_a_relay_grant_and_confirms_later() {
+fn an_unreachable_anchor_serves_a_relay_grant_and_confirms_the_join_through_the_relay() {
     block_on(|| async {
         let relay = start_relay().await;
         let network = Network::default();
         let mut inviter = Inviter::new(&network, &relay).await;
         let space = inviter.space();
-        name_relay_on(
-            &inviter.alice.device,
-            ALICE_VAULT,
-            inviter.alice.key().public_key(),
-            &relay,
-            space,
-        )
-        .await;
-        inviter.alice.device.pass().await;
-        inviter.relay = Some(Server {
-            mode: ServerMode::Relay,
-            endpoints: relay.target.endpoints.clone(),
-            certificate_fingerprint: relay.target.certificate_fingerprint,
-        });
+        name_relay_on(&inviter.alice.device, &relay).await;
+        inviter.relay = inviter.alice.view(space).await.server;
+        assert_eq!(inviter.relay, Some(relay_server(&relay)));
         let mut bob = Person::new(&network, &relay, BOB, BOB_SEED, BOB_VAULT).await;
-        network.set_offline(ALICE, true);
+        network.set_offline(inviter.alice.id(), true);
         let editing = capabilities(&[Capabilities::EDIT_TASKS, Capabilities::COMMENT]);
         let issued = enroll(&inviter, &mut bob, &relay, editing).await;
         let alice = &inviter.alice;
@@ -1059,7 +1066,7 @@ fn an_unreachable_anchor_serves_the_checkpoint_through_a_relay_grant_and_confirm
         let resends::AcceptanceAnswer::Grant { device } = answer else {
             panic!("an enrolled device that resends gets a grant, not {answer:?}");
         };
-        assert_eq!(device.device_id, BOB);
+        assert_eq!(device.device_id, bob.id());
         let upload = alice
             .device
             .runtime
@@ -1119,7 +1126,8 @@ fn an_unreachable_anchor_serves_the_checkpoint_through_a_relay_grant_and_confirm
         bob.device.pass().await;
         assert_eq!(join_status(&bob, &id).await, JoinStatus::Waiting);
 
-        network.set_offline(ALICE, false);
+        // The anchor never answers a dial: its signed head reaches Bob through the relay.
+        let dials = network.dials().len();
         settle_until(alice, &bob, "the confirmed join", || async {
             matches!(join_status(&bob, &id).await, JoinStatus::Joined { .. })
         })
@@ -1129,18 +1137,37 @@ fn an_unreachable_anchor_serves_the_checkpoint_through_a_relay_grant_and_confirm
             bob.device.count("project_tasks", "task-alice").await == 1
         })
         .await;
+        assert!(
+            network
+                .dials()
+                .iter()
+                .skip(dials)
+                .filter(|dial| dial.fingerprint == fingerprint_of(&alice.device))
+                .all(|dial| dial.answer.is_none()),
+            "no dial to Alice was answered"
+        );
     });
 }
 
 /// A proposal Bob's device signs for `space` of the invitation `issued`.
 fn bob_proposal(bob: &Person, issued: &Issued, entry: Entry) -> SignedProposal {
+    bob_proposal_at(bob, issued, entry, now_ms())
+}
+
+/// [`bob_proposal`] signed at `created_at_ms`.
+fn bob_proposal_at(
+    bob: &Person,
+    issued: &Issued,
+    entry: Entry,
+    created_at_ms: i64,
+) -> SignedProposal {
     let device = bob.device_key();
     sign_device_proposal(
         &Proposal {
             space: issued.invitation.invitation.space(),
             charter: issued.invitation.invitation.charter_digest(),
             author: AdminPublicKey::from_bytes(*device.public_key().as_bytes()),
-            created_at_ms: now_ms(),
+            created_at_ms,
             entry,
         },
         &device,
@@ -1151,10 +1178,19 @@ fn bob_proposal(bob: &Person, issued: &Issued, entry: Entry) -> SignedProposal {
 /// Hands `proposal` to Alice's anchor pass, as her listener does with one Bob sends, and
 /// returns how the anchor answered.
 async fn propose_to(alice: &Person, proposal: SignedProposal) -> Result<u64, ProposalRejection> {
+    propose_from(alice, direct(BOB), proposal).await
+}
+
+/// [`propose_to`] for a proposal that reached Alice by `origin`.
+async fn propose_from(
+    alice: &Person,
+    origin: ProposalOrigin,
+    proposal: SignedProposal,
+) -> Result<u64, ProposalRejection> {
     let answer = alice
         .device
         .runtime
-        .request_proposal(proposal)
+        .request_proposal(origin, proposal)
         .expect("queue proposal");
     alice.device.pass().await;
     answer
@@ -1200,7 +1236,7 @@ fn after_a_space_close_device_keys_are_refused_and_the_joined_space_purges() {
             &bob,
             &issued,
             Entry::DeviceKey(ganbaru_sync_contracts::DeviceKey {
-                device_id: BOB.to_string(),
+                device_id: bob.id().to_string(),
                 encryption_key: encryption.public_key(),
             }),
         );
@@ -1234,7 +1270,7 @@ fn after_a_space_close_device_keys_are_refused_and_the_joined_space_purges() {
         };
         assert!(proposed(from).is_empty());
         assert!(
-            crate::service::join::load_ended_spaces(&bob.device.pool, BOB)
+            crate::service::join::load_ended_spaces(&bob.device.pool, bob.id())
                 .await
                 .expect("ended spaces")
                 .contains(&space)
@@ -1313,7 +1349,7 @@ fn operations_a_member_pushes_into_a_closed_space_are_refused() {
                 ControlMessage::SyncPush {
                     protocol_version: protocol::PROTOCOL_VERSION,
                     space_id: space.to_hex(),
-                    device_id: BOB.to_string(),
+                    device_id: bob.id().to_string(),
                     ops,
                 },
             )
@@ -1354,7 +1390,7 @@ fn a_person_device_removal_takes_the_device_out_of_the_shared_space() {
             &issued,
             Entry::PersonDeviceRemove(ganbaru_sync_contracts::PersonDeviceRemove {
                 person_key: bob_key,
-                device_id: BOB.to_string(),
+                device_id: bob.id().to_string(),
             }),
         );
         propose_to(alice, remove)
@@ -1392,7 +1428,7 @@ fn requested_person_entries_reach_the_anchor_from_the_owner_and_from_a_member() 
             SpaceProposal::Sign(Entry::PersonDeviceRemove(
                 ganbaru_sync_contracts::PersonDeviceRemove {
                     person_key: bob_key,
-                    device_id: BOB.to_string(),
+                    device_id: bob.id().to_string(),
                 },
             )),
         );
@@ -1472,7 +1508,7 @@ fn a_device_the_invitee_removes_from_the_personal_log_leaves_the_joined_space() 
             .expect("the anchor enrolls the laptop");
         let mut live = alice.access(space, &bob_key).await.devices;
         live.sort();
-        let mut expected = vec![BOB.to_string(), laptop_id.clone()];
+        let mut expected = vec![bob.id().to_string(), laptop_id.clone()];
         expected.sort();
         assert_eq!(live, expected);
 
@@ -1495,11 +1531,11 @@ fn a_device_the_invitee_removes_from_the_personal_log_leaves_the_joined_space() 
             .expect("the personal log removes the laptop");
 
         settle_until(alice, &bob, "the laptop leaving the space", || async {
-            alice.access(space, &bob_key).await.devices == vec![BOB.to_string()]
+            alice.access(space, &bob_key).await.devices == vec![bob.id().to_string()]
         })
         .await;
         settle_until(alice, &bob, "Bob's copy dropping the laptop", || async {
-            bob.access(space, &bob_key).await.devices == vec![BOB.to_string()]
+            bob.access(space, &bob_key).await.devices == vec![bob.id().to_string()]
         })
         .await;
         assert!(matches!(
@@ -1681,7 +1717,7 @@ async fn taking_key(bob: &Person, space: SpaceId) -> AdminPublicKey {
 fn offer_to(bob: &Person, admin_key: AdminPublicKey, expires_at_ms: i64) -> TransferRequest {
     TransferRequest::Offer {
         candidate: bob.key().public_key(),
-        device_id: BOB.to_string(),
+        device_id: bob.id().to_string(),
         admin_key,
         endpoints: vec![BOB_ENDPOINT.to_string()],
         expires_at_ms,
@@ -1744,7 +1780,7 @@ fn an_accepted_transfer_moves_ownership_to_the_candidate_desktop() {
         .await;
 
         let view = alice.view(space).await;
-        assert_eq!(view.anchor_device_id, BOB);
+        assert_eq!(view.anchor_device_id, bob.id());
         let access = alice.access(space, &alice_key).await;
         assert!(access.member);
         assert_eq!(access.capabilities, Capabilities::ALL);
@@ -1765,7 +1801,7 @@ fn an_accepted_transfer_moves_ownership_to_the_candidate_desktop() {
 
         let commenting = capabilities(&[Capabilities::COMMENT]);
         set_access(&bob, space, alice_key, commenting).await;
-        assert_eq!(bob.view(space).await.anchor_device_id, BOB);
+        assert_eq!(bob.view(space).await.anchor_device_id, bob.id());
         assert_eq!(bob.access(space, &alice_key).await.capabilities, commenting);
         settle_until(alice, &bob, "Bob's change at Alice", || async {
             alice.access(space, &alice_key).await.capabilities == commenting
@@ -1803,7 +1839,7 @@ fn an_expired_transfer_offer_lapses_before_and_after_it_was_sequenced() {
         );
         assert!(!authority::is_admin(
             &alice.view(space).await,
-            BOB,
+            bob.id(),
             &admin_key
         ));
 
@@ -1819,11 +1855,11 @@ fn an_expired_transfer_offer_lapses_before_and_after_it_was_sequenced() {
         );
         assert!(authority::is_admin(
             &alice.view(space).await,
-            BOB,
+            bob.id(),
             &admin_key
         ));
         settle_until(alice, &bob, "the offer at Bob", || async {
-            authority::is_admin(&bob.view(space).await, BOB, &admin_key)
+            authority::is_admin(&bob.view(space).await, bob.id(), &admin_key)
         })
         .await;
 
@@ -1855,7 +1891,7 @@ fn an_expired_transfer_offer_lapses_before_and_after_it_was_sequenced() {
             )
             .expect("request the take");
         settle_until(alice, &bob, "the demotion at Bob", || async {
-            !authority::is_admin(&bob.view(space).await, BOB, &admin_key)
+            !authority::is_admin(&bob.view(space).await, bob.id(), &admin_key)
                 && alice.device.runtime.transfer_progress(space) == Some(TransferProgress::Lapsed)
         })
         .await;
@@ -1865,7 +1901,7 @@ fn an_expired_transfer_offer_lapses_before_and_after_it_was_sequenced() {
         );
         let view = alice.view(space).await;
         assert_eq!(view.owner, alice_key);
-        assert_eq!(view.anchor_device_id, ALICE);
+        assert_eq!(view.anchor_device_id, alice.id());
     });
 }
 
@@ -1903,7 +1939,7 @@ fn a_narrowed_candidate_is_refused_before_and_after_the_offer() {
         );
         assert!(!authority::is_admin(
             &alice.view(space).await,
-            BOB,
+            bob.id(),
             &admin_key
         ));
 
@@ -1924,7 +1960,7 @@ fn a_narrowed_candidate_is_refused_before_and_after_the_offer() {
         alice.device.pass().await;
         settle_until(alice, &bob, "the narrowing and demotion at Bob", || async {
             let view = bob.view(space).await;
-            !authority::is_admin(&view, BOB, &admin_key)
+            !authority::is_admin(&view, bob.id(), &admin_key)
                 && bob.access(space, &bob_key).await.capabilities == editing
                 && alice.device.runtime.transfer_progress(space) == Some(TransferProgress::Lapsed)
         })
@@ -1941,7 +1977,7 @@ fn a_narrowed_candidate_is_refused_before_and_after_the_offer() {
         );
         let view = alice.view(space).await;
         assert_eq!(view.owner, alice_key);
-        assert_eq!(view.anchor_device_id, ALICE);
+        assert_eq!(view.anchor_device_id, alice.id());
     });
 }
 

@@ -136,7 +136,7 @@ fn is_canonical(data: &str, max_chars: usize, canonical: fn(&Value) -> Value) ->
     if data.chars().count() > max_chars {
         return false;
     }
-    match serde_json::from_str::<Value>(data) {
+    match crate::json::parse::<Value>(data) {
         Ok(value) => value.is_object() && canonical(&value) == value,
         Err(_) => false,
     }

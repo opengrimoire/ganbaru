@@ -245,7 +245,12 @@ pub struct FrameReservation {
 pub const MAILBOX_RATE_BURST: u32 = 16;
 /// Time one more mailbox request is allowed after a burst, per source.
 pub const MAILBOX_RATE_REFILL: Duration = Duration::from_secs(2);
-/// Sources the mailbox rate limiter tracks at once. An IPv6 /64 is cheap to obtain, so the map
+/// Admin requests one source may send before it authenticates in a burst. A pass that retires
+/// every key of a full admin set and repairs the epoch still fits beside another one.
+pub const ADMIN_RATE_BURST: u32 = 256;
+/// Time one more such request is allowed after a burst, per source.
+pub const ADMIN_RATE_REFILL: Duration = Duration::from_secs(1);
+/// Sources each rate limiter tracks at once. An IPv6 /64 is cheap to obtain, so the map
 /// is bounded and a new source is refused while every tracked source is still draining.
 pub const MAX_RATE_LIMITED_SOURCES: usize = 4096;
 

@@ -24,19 +24,34 @@ use ganbaru_sync_contracts::{
     AdminPublicKey, MailboxOwnerPublicKey, RelayAccessPublicKey, SpaceId, WriterId,
 };
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::fmt;
 use std::time::Duration;
 
+mod authorization;
 mod checkpoint;
+mod head;
+mod proposal;
 
+pub use authorization::{
+    MAX_RELAY_AUTHORIZATION_LANE_BYTES, MAX_RELAY_AUTHORIZATION_PAGE,
+    MAX_RELAY_AUTHORIZATION_POSITION, MAX_RELAY_AUTHORIZATION_RECORDS,
+    RELAY_AUTHORIZATION_PUSH_DOMAIN, RelayAuthorizationPage,
+};
 pub use checkpoint::{
     RELAY_CHECKPOINT_CHUNK_BYTES, RELAY_CHECKPOINT_DIGEST_BYTES, RELAY_CHECKPOINT_LOCATOR_BYTES,
     RELAY_CHECKPOINT_SECRET_BYTES, RelayCheckpointGrant, RelayCheckpointLocator,
     RelayCheckpointSecret,
 };
+pub use head::RELAY_HEAD_PUT_DOMAIN;
+pub use proposal::{
+    MAX_RELAY_PROPOSAL_PAGE, MAX_RELAY_PROPOSAL_POSITION, MAX_RELAY_PROPOSALS,
+    RELAY_PROPOSAL_DEPOSIT_DOMAIN, RELAY_PROPOSAL_PULL_DOMAIN, RelayAdminProof, RelayProposalEntry,
+    RelayProposalPage,
+};
 
 /// Version of the relay exchange; a relay refuses any other version.
-pub const RELAY_PROTOCOL_VERSION: u16 = 1;
+pub const RELAY_PROTOCOL_VERSION: u16 = 5;
 /// Default TCP port of a relay server.
 pub const RELAY_PORT: u16 = 43_823;
 /// Signature domain of a relay access credential.
@@ -45,6 +60,12 @@ pub const RELAY_AUTH_DOMAIN: &[u8] = b"ganbaru-sync/relay-auth/v1";
 pub const RELAY_EPOCH_DOMAIN: &[u8] = b"ganbaru-sync/relay-epoch/v1";
 /// Signature domain of a relay admin command, signed with an admin key of the space.
 pub const RELAY_ADMIN_DOMAIN: &[u8] = b"ganbaru-sync/relay-admin/v1";
+/// Signature domain of the authorization for a further space, signed with an admin key of the
+/// claimed space that answers for it.
+pub const RELAY_CLAIM_DOMAIN: &[u8] = b"ganbaru-sync/relay-claim/v1";
+/// Signature domain of the proof that an authorized claim comes from an admin of the new space,
+/// signed with an admin key of the new space.
+pub const RELAY_CLAIM_ADMIN_DOMAIN: &[u8] = b"ganbaru-sync/relay-claim-admin/v1";
 /// TLS exporter label that binds relay signatures to one connection.
 pub const RELAY_EXPORTER_LABEL: &[u8] = b"ganbaru relay auth";
 /// Bytes taken from the TLS exporter.
@@ -85,6 +106,8 @@ const ADMIN_COMMAND_REMOVE_KEY: u8 = 3;
 const ADMIN_COMMAND_WIPE: u8 = 4;
 const ADMIN_COMMAND_REMOVE_SPACE: u8 = 5;
 const ADMIN_COMMAND_EPOCH_REPAIR: u8 = 6;
+const ADMIN_COMMAND_EPOCH_READ: u8 = 7;
+const ADMIN_COMMAND_HOLD_EPOCHS: u8 = 8;
 const SPACE_TEXT_LENGTH: usize = 32;
 const WRITER_TEXT_LENGTH: usize = 32;
 const ASSET_TEXT_LENGTH: usize = RELAY_ASSET_ID_BYTES * 2;
@@ -98,12 +121,17 @@ const SIGNATURE_TEXT_LENGTH: usize = base64_length(SIGNATURE_BYTES);
 const MAX_RECORD_TEXT_BYTES: usize = base64_length(MAX_RELAY_RECORD_BYTES);
 const MAX_CHUNK_TEXT_BYTES: usize = base64_length(MAX_RELAY_ASSET_CHUNK_BYTES);
 const MAX_ENTRY_TEXT_BYTES: usize = base64_length(MAX_RELAY_EPOCH_ENTRY_BYTES);
+/// Length of a SHA-256 digest in base64url text.
+const DIGEST_TEXT_LENGTH: usize = base64_length(32);
 const MAILBOX_TEXT_LENGTH: usize = MAILBOX_ID_BYTES * 2;
 const MAX_MAILBOX_MESSAGE_TEXT_BYTES: usize = base64_length(MAX_MAILBOX_MESSAGE_BYTES);
 const CHECKPOINT_TEXT_LENGTH: usize = base64_length(RELAY_CHECKPOINT_LOCATOR_BYTES);
 const CHECKPOINT_CHUNK_TEXT_BYTES: usize = base64_length(RELAY_CHECKPOINT_CHUNK_BYTES);
 /// Room for the message kind and the fixed fields around a deposit.
 const DEPOSIT_OVERHEAD: usize = 256;
+/// Room for the message kind and the fixed fields of an authorized claim around its admin list:
+/// the claimant, two signers, two signatures, the access key, the epoch, and the counter.
+const CLAIM_OVERHEAD: usize = 1024;
 /// JSON object around one message of a poll page: its sequence and the field names.
 const MAILBOX_ENTRY_OVERHEAD: usize = 64;
 /// JSON quotes and separator around one base64url string in a list.
@@ -128,6 +156,10 @@ const _: () = assert!(
 );
 const _: () = assert!(
     MAX_MAILBOX_MESSAGE_TEXT_BYTES + DEPOSIT_OVERHEAD <= super::MAX_UNAUTHENTICATED_CONTROL_BYTES
+);
+const _: () = assert!(
+    MAX_RELAY_ADMIN_KEYS * (KEY_TEXT_LENGTH + LIST_ITEM_OVERHEAD) + CLAIM_OVERHEAD
+        <= super::MAX_UNAUTHENTICATED_CONTROL_BYTES
 );
 const _: () = assert!(
     MAX_RELAY_MAILBOX_PAGE_MESSAGES * (MAX_MAILBOX_MESSAGE_TEXT_BYTES + MAILBOX_ENTRY_OVERHEAD)
@@ -266,6 +298,24 @@ fn check_bounded_text(label: &str, text: &str, max_length: usize) -> Result<(), 
     }
 }
 
+/// Checks the fields every claim carries about the space it creates.
+fn check_claim(
+    access_key: &str,
+    admins: &[String],
+    signer: &str,
+    signature: &str,
+) -> Result<(), String> {
+    check_fixed_text("relay access key", access_key, KEY_TEXT_LENGTH)?;
+    if admins.is_empty() || admins.len() > MAX_RELAY_ADMIN_KEYS {
+        return Err("relay admin set is invalid".to_string());
+    }
+    for admin in admins {
+        check_fixed_text("relay admin key", admin, KEY_TEXT_LENGTH)?;
+    }
+    check_fixed_text("relay admin key", signer, KEY_TEXT_LENGTH)?;
+    check_fixed_text("relay signature", signature, SIGNATURE_TEXT_LENGTH)
+}
+
 fn check_vector(have: &[SyncSeq]) -> Result<(), String> {
     if have.len() > MAX_WRITERS_PER_SPACE {
         return Err("relay vector has too many writers".to_string());
@@ -343,14 +393,68 @@ impl RelayBinding {
             }
             RelayAdminCommand::Wipe => payload.push(ADMIN_COMMAND_WIPE),
             RelayAdminCommand::RemoveSpace => payload.push(ADMIN_COMMAND_REMOVE_SPACE),
-            RelayAdminCommand::RelayEpochRepair { epoch, access_key } => {
+            RelayAdminCommand::RelayEpochRepair {
+                epoch,
+                access_key,
+                direction,
+                entry,
+                revoked_through,
+            } => {
                 payload.push(ADMIN_COMMAND_EPOCH_REPAIR);
+                payload.push(direction.code());
                 payload.extend_from_slice(&epoch.to_be_bytes());
                 payload.extend_from_slice(access_key.as_bytes());
+                payload.extend_from_slice(&revoked_through.to_be_bytes());
+                match entry {
+                    Some(entry) => {
+                        payload.push(1);
+                        payload.extend_from_slice(&Sha256::digest(entry));
+                    }
+                    None => payload.push(0),
+                }
+            }
+            RelayAdminCommand::EpochRead { epoch } => {
+                payload.push(ADMIN_COMMAND_EPOCH_READ);
+                payload.extend_from_slice(&epoch.to_be_bytes());
+            }
+            RelayAdminCommand::HoldEpochs { term } => {
+                payload.push(ADMIN_COMMAND_HOLD_EPOCHS);
+                payload.extend_from_slice(&term.to_be_bytes());
             }
         }
         payload
     }
+
+    /// Payload both signatures of an authorized claim cover. The binding's space is the new one.
+    pub fn authorized_claim_payload(&self, claim: &RelayAuthorizedClaim<'_>) -> Vec<u8> {
+        let mut payload =
+            self.payload(16 + 8 + 4 + 1 + PUBLIC_KEY_BYTES * (MAX_RELAY_ADMIN_KEYS + 1));
+        payload.extend_from_slice(claim.claimant.as_bytes());
+        payload.extend_from_slice(&claim.counter.to_be_bytes());
+        payload.extend_from_slice(&claim.epoch.to_be_bytes());
+        payload.extend_from_slice(claim.access_key.as_bytes());
+        // The admin count is bounded by MAX_RELAY_ADMIN_KEYS, far below u8::MAX.
+        payload.push(u8::try_from(claim.admins.len()).unwrap_or(u8::MAX));
+        for admin in claim.admins {
+            payload.extend_from_slice(admin.as_bytes());
+        }
+        payload
+    }
+}
+
+/// A claim of a further space in the form its two signatures cover.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RelayAuthorizedClaim<'a> {
+    /// Claimed space whose admin authorizes the claim.
+    pub claimant: &'a SpaceId,
+    /// First epoch of the new space.
+    pub epoch: u32,
+    /// Access key of that epoch.
+    pub access_key: &'a RelayAccessPublicKey,
+    /// Admin set of the new space.
+    pub admins: &'a [AdminPublicKey],
+    /// First admin counter of the new space.
+    pub counter: u64,
 }
 
 /// The context every mailbox owner signature is bound to: the connection's TLS exporter and
@@ -405,11 +509,71 @@ pub enum RelayAdminCommand<'a> {
     /// Sets the space's current epoch and its access key, also below the current epoch, and
     /// deletes every epoch, record, and asset chunk stored above it. The relay cannot check that a
     /// registered epoch key is the real one, so this is how an admin undoes a wrong registration;
-    /// the admin counter, not the epoch, keeps it from being replayed.
+    /// the admin counter, not the epoch, keeps it from being replayed. Every proposal, log head,
+    /// and checkpoint grant goes too, and every session of the space ends.
     RelayEpochRepair {
         epoch: u32,
         access_key: &'a RelayAccessPublicKey,
+        /// Where `epoch` is from the relay's current epoch. The relay refuses a repair that its
+        /// current epoch contradicts, so a repair signed for one state never applies to another.
+        direction: RelayRepairDirection,
+        /// Key epoch entry the epoch serves from now on. Without one, an epoch whose key stays
+        /// keeps its entry and any other has none. A large one fits only a frame of an
+        /// authenticated connection.
+        entry: Option<&'a [u8]>,
+        /// Newest epoch whose credentials the relay refuses from now on; zero refuses none
+        /// early. It must be below `epoch`.
+        revoked_through: u32,
     },
+    /// Reads the current epoch, the entry of `epoch`, the admin set, and who holds the epochs,
+    /// whatever the standing of any access key. It spends a counter and changes nothing else.
+    EpochRead { epoch: u32 },
+    /// Makes the signer the one admin whose epoch repairs the relay takes, at `term`, the
+    /// authorization epoch in which the log names it the anchor. Another admin takes over with a
+    /// higher term, or once the holder left the admin set.
+    HoldEpochs { term: u32 },
+}
+
+/// Where the epoch of a repair is from the relay's current epoch.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum RelayRepairDirection {
+    /// Below it.
+    Lower,
+    /// The current epoch itself.
+    Keep,
+    /// The one after it.
+    Raise,
+}
+
+impl RelayRepairDirection {
+    /// The direction from `current` to `epoch`; `None` past the epoch after `current`.
+    pub fn between(current: u32, epoch: u32) -> Option<Self> {
+        match epoch.cmp(&current) {
+            std::cmp::Ordering::Less => Some(Self::Lower),
+            std::cmp::Ordering::Equal => Some(Self::Keep),
+            std::cmp::Ordering::Greater => {
+                (current.checked_add(1) == Some(epoch)).then_some(Self::Raise)
+            }
+        }
+    }
+
+    fn code(self) -> u8 {
+        match self {
+            Self::Lower => 1,
+            Self::Keep => 2,
+            Self::Raise => 3,
+        }
+    }
+}
+
+/// The admin whose epoch repairs a relay takes.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+pub struct RelayEpochHolder {
+    /// Admin public key.
+    pub key: String,
+    /// Authorization epoch it named.
+    pub term: u32,
 }
 
 /// An admin action on the wire.
@@ -425,7 +589,17 @@ pub enum RelayAdminAction {
     /// See [`RelayAdminCommand::RemoveSpace`].
     RemoveSpace,
     /// See [`RelayAdminCommand::RelayEpochRepair`].
-    RelayEpochRepair { epoch: u32, access_key: String },
+    RelayEpochRepair {
+        epoch: u32,
+        access_key: String,
+        direction: RelayRepairDirection,
+        entry: Option<String>,
+        revoked_through: u32,
+    },
+    /// See [`RelayAdminCommand::EpochRead`].
+    EpochRead { epoch: u32 },
+    /// See [`RelayAdminCommand::HoldEpochs`].
+    HoldEpochs { term: u32 },
 }
 
 /// A request a device sends to a relay.
@@ -449,6 +623,21 @@ pub enum RelayRequest {
         signer: String,
         signature: String,
     },
+    /// Creates the space without a setup token, on the authority of an admin of `claimant`, a
+    /// space claimed with one. Both signatures cover [`RelayBinding::authorized_claim_payload`]:
+    /// the claimant's under [`RELAY_CLAIM_DOMAIN`] and the new space's admin under
+    /// [`RELAY_CLAIM_ADMIN_DOMAIN`].
+    ClaimAuthorized {
+        claimant: String,
+        claimant_signer: String,
+        claimant_signature: String,
+        epoch: u32,
+        access_key: String,
+        admins: Vec<String>,
+        counter: u64,
+        signer: String,
+        signature: String,
+    },
     /// Runs an admin command signed by an admin key of the space.
     Admin {
         #[serde(flatten)]
@@ -463,8 +652,47 @@ pub enum RelayRequest {
     Push { records: Vec<String> },
     /// Fetches records after a version vector.
     Pull { have: Vec<SyncSeq> },
-    /// Waits until the relay holds records after a version vector.
-    Wait { have: Vec<SyncSeq> },
+    /// Waits until the relay holds records after a version vector, authorization records after
+    /// the arrival position `authorization_after`, or proposals after `proposals_after` when it
+    /// is set, which only a device that sequences them sets.
+    Wait {
+        have: Vec<SyncSeq>,
+        authorization_after: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        proposals_after: Option<u64>,
+    },
+    /// Deposits proposals sealed under the current epoch, in the share of the admin key that
+    /// signed them or, without one, in the unattributed part, see
+    /// [`RelayBinding::proposal_deposit_payload`].
+    ProposalDeposit {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        proof: Option<RelayAdminProof>,
+        records: Vec<String>,
+    },
+    /// Drops the proposals at the positions `handled`, then fetches proposals after `after`, see
+    /// [`RelayBinding::proposal_pull_payload`].
+    ProposalPull {
+        proof: RelayAdminProof,
+        after: u64,
+        handled: Vec<u64>,
+    },
+    /// Stores a signed log head sealed under the current epoch, see
+    /// [`RelayBinding::head_put_payload`].
+    HeadPut {
+        proof: RelayAdminProof,
+        record: String,
+    },
+    /// Fetches the sealed log head under the blind id `id`.
+    HeadGet { id: String },
+    /// Stores sealed authorization records, signed with an admin key the space keeps on the
+    /// relay, see [`RelayBinding::authorization_push_payload`].
+    AuthorizationPush {
+        signer: String,
+        signature: String,
+        records: Vec<String>,
+    },
+    /// Fetches sealed authorization records after an arrival position.
+    AuthorizationPull { after: u64 },
     /// Fetches the key epoch entries registered after `after`.
     Epochs { after: u32 },
     /// Registers `epoch`, the current epoch plus one, with its access key and key epoch entry.
@@ -535,6 +763,7 @@ impl RelayRequest {
             Self::Hello { .. }
                 | Self::Auth { .. }
                 | Self::Claim { .. }
+                | Self::ClaimAuthorized { .. }
                 | Self::Admin { .. }
                 | Self::MailboxHello { .. }
                 | Self::MailboxCreate { .. }
@@ -560,16 +789,21 @@ impl Frame for RelayRequest {
                 signer,
                 signature,
                 ..
+            } => check_claim(access_key, admins, signer, signature),
+            Self::ClaimAuthorized {
+                claimant,
+                claimant_signer,
+                claimant_signature,
+                access_key,
+                admins,
+                signer,
+                signature,
+                ..
             } => {
-                check_fixed_text("relay access key", access_key, KEY_TEXT_LENGTH)?;
-                if admins.is_empty() || admins.len() > MAX_RELAY_ADMIN_KEYS {
-                    return Err("relay admin set is invalid".to_string());
-                }
-                for admin in admins {
-                    check_fixed_text("relay admin key", admin, KEY_TEXT_LENGTH)?;
-                }
-                check_fixed_text("relay admin key", signer, KEY_TEXT_LENGTH)?;
-                check_fixed_text("relay signature", signature, SIGNATURE_TEXT_LENGTH)
+                check_hex("relay space", claimant, SPACE_TEXT_LENGTH)?;
+                check_fixed_text("relay admin key", claimant_signer, KEY_TEXT_LENGTH)?;
+                check_fixed_text("relay signature", claimant_signature, SIGNATURE_TEXT_LENGTH)?;
+                check_claim(access_key, admins, signer, signature)
             }
             Self::Admin {
                 action,
@@ -582,8 +816,21 @@ impl Frame for RelayRequest {
                 {
                     check_fixed_text("relay admin key", key, KEY_TEXT_LENGTH)?;
                 }
-                if let RelayAdminAction::RelayEpochRepair { access_key, .. } = action {
+                if let RelayAdminAction::RelayEpochRepair {
+                    epoch,
+                    access_key,
+                    entry,
+                    revoked_through,
+                    ..
+                } = action
+                {
                     check_fixed_text("relay access key", access_key, KEY_TEXT_LENGTH)?;
+                    if let Some(entry) = entry {
+                        check_bounded_text("relay epoch entry", entry, MAX_ENTRY_TEXT_BYTES)?;
+                    }
+                    if revoked_through >= epoch {
+                        return Err("relay epoch repair revokes its own epoch".to_string());
+                    }
                 }
                 check_fixed_text("relay admin key", signer, KEY_TEXT_LENGTH)?;
                 check_fixed_text("relay signature", signature, SIGNATURE_TEXT_LENGTH)
@@ -603,7 +850,48 @@ impl Frame for RelayRequest {
                 }
                 Ok(())
             }
-            Self::Pull { have } | Self::Wait { have } => check_vector(have),
+            Self::Pull { have } => check_vector(have),
+            Self::Wait {
+                have,
+                authorization_after,
+                proposals_after,
+            } => {
+                authorization::check_position(*authorization_after)?;
+                if let Some(after) = proposals_after {
+                    proposal::check_position(*after)?;
+                }
+                check_vector(have)
+            }
+            Self::ProposalDeposit { proof, records } => {
+                if let Some(proof) = proof {
+                    proof.validate()?;
+                }
+                proposal::check_deposit(records)
+            }
+            Self::ProposalPull {
+                proof,
+                after,
+                handled,
+            } => {
+                proof.validate()?;
+                proposal::check_position(*after)?;
+                proposal::check_handled(handled)
+            }
+            Self::HeadPut { proof, record } => {
+                proof.validate()?;
+                head::check_record(record)
+            }
+            Self::HeadGet { id } => head::check_id(id),
+            Self::AuthorizationPush {
+                signer,
+                signature,
+                records,
+            } => {
+                check_fixed_text("relay admin key", signer, KEY_TEXT_LENGTH)?;
+                check_fixed_text("relay signature", signature, SIGNATURE_TEXT_LENGTH)?;
+                authorization::check_push(records)
+            }
+            Self::AuthorizationPull { after } => authorization::check_position(*after),
             Self::RegisterEpoch {
                 access_key,
                 entry,
@@ -731,6 +1019,13 @@ pub enum RelayRefusalCode {
     UnknownCheckpoint,
     /// The relay, or the space's share of it, holds as many checkpoints or bytes as it may.
     CheckpointFull,
+    /// The claimant already claimed as many spaces as it may, or the relay takes no authorized
+    /// claims.
+    ClaimLimit,
+    /// The space's authorization record lane holds as many records or bytes as it may.
+    AuthorizationFull,
+    /// The unattributed part of the space's proposal lane holds as much as it may.
+    ProposalsFull,
 }
 
 /// What happened to one pushed record.
@@ -820,11 +1115,24 @@ pub enum RelayResponse {
     /// State of the space.
     State {
         current_epoch: u32,
+        /// SHA-256 of the current epoch's key epoch entry, when the relay holds one.
+        entry_digest: Option<String>,
         writers: Vec<RelayWriterRange>,
         stored_bytes: u64,
         quota_bytes: u64,
         admins: Vec<String>,
         admin_counter: u64,
+        /// The admin whose epoch repairs the relay takes; `None` while every admin's are.
+        epoch_holder: Option<Box<RelayEpochHolder>>,
+    },
+    /// What an admin's epoch read asked for.
+    EpochState {
+        current_epoch: u32,
+        /// The entry of the epoch asked for, when the relay holds one.
+        entry: Option<String>,
+        admins: Vec<String>,
+        admin_counter: u64,
+        epoch_holder: Option<RelayEpochHolder>,
     },
     /// One outcome per pushed record, in order.
     Pushed { outcomes: Vec<RelayPushOutcome> },
@@ -874,6 +1182,18 @@ pub enum RelayResponse {
     CheckpointOpened { size: u64, digest: String },
     /// One chunk of the opened checkpoint. After the last one the relay no longer holds it.
     CheckpointChunk { data: String },
+    /// Every pushed authorization record is stored.
+    AuthorizationStored,
+    /// A page of the authorization record lane.
+    AuthorizationRecords { page: RelayAuthorizationPage },
+    /// Every deposited proposal is stored.
+    ProposalsStored,
+    /// A page of the proposal lane.
+    Proposals { page: RelayProposalPage },
+    /// The log head is stored.
+    HeadStored,
+    /// The asked log head, sealed.
+    Head { record: String },
     /// The request was refused.
     Refused {
         code: RelayRefusalCode,
@@ -910,6 +1230,16 @@ impl RelayResponse {
     }
 }
 
+fn check_admin_state(admins: &[String], holder: Option<&RelayEpochHolder>) -> Result<(), String> {
+    if admins.len() > MAX_RELAY_ADMIN_KEYS {
+        return Err("relay state has too many admins".to_string());
+    }
+    for admin in admins.iter().chain(holder.map(|holder| &holder.key)) {
+        check_fixed_text("relay admin key", admin, KEY_TEXT_LENGTH)?;
+    }
+    Ok(())
+}
+
 impl Frame for RelayResponse {
     const LABEL: &'static str = "relay response";
 
@@ -928,7 +1258,13 @@ impl Frame for RelayResponse {
             | Self::MailboxAcknowledged { .. }
             | Self::MailboxRemoved
             | Self::CheckpointOffered
-            | Self::CheckpointStored { .. } => Ok(()),
+            | Self::CheckpointStored { .. }
+            | Self::AuthorizationStored
+            | Self::ProposalsStored
+            | Self::HeadStored => Ok(()),
+            Self::Head { record } => head::check_record(record),
+            Self::AuthorizationRecords { page } => page.validate(),
+            Self::Proposals { page } => page.validate(),
             Self::CheckpointOpened { size, digest } => {
                 check_fixed_text("relay checkpoint digest", digest, CHECKPOINT_TEXT_LENGTH)?;
                 if *size == 0 || *size > super::MAX_SYNC_CHECKPOINT_BYTES {
@@ -953,21 +1289,34 @@ impl Frame for RelayResponse {
                 Ok(())
             }
             Self::State {
-                writers, admins, ..
+                entry_digest,
+                writers,
+                admins,
+                epoch_holder,
+                ..
             } => {
+                check_admin_state(admins, epoch_holder.as_deref())?;
+                if let Some(digest) = entry_digest {
+                    check_fixed_text("relay epoch entry digest", digest, DIGEST_TEXT_LENGTH)?;
+                }
                 if writers.len() > MAX_WRITERS_PER_SPACE {
                     return Err("relay state has too many writers".to_string());
                 }
                 for range in writers {
                     check_hex("relay writer", &range.writer, WRITER_TEXT_LENGTH)?;
                 }
-                if admins.len() > MAX_RELAY_ADMIN_KEYS {
-                    return Err("relay state has too many admins".to_string());
-                }
-                for admin in admins {
-                    check_fixed_text("relay admin key", admin, KEY_TEXT_LENGTH)?;
-                }
                 Ok(())
+            }
+            Self::EpochState {
+                entry,
+                admins,
+                epoch_holder,
+                ..
+            } => {
+                if let Some(entry) = entry {
+                    check_bounded_text("relay epoch entry", entry, MAX_ENTRY_TEXT_BYTES)?;
+                }
+                check_admin_state(admins, epoch_holder.as_ref())
             }
             Self::Pushed { outcomes } => {
                 if outcomes.len() > MAX_RELAY_PAGE_RECORDS {
@@ -1320,9 +1669,42 @@ mod tests {
         let repair = |counter: u64, epoch: u32, access_key| {
             binding().admin_payload(
                 counter,
-                &RelayAdminCommand::RelayEpochRepair { epoch, access_key },
+                &RelayAdminCommand::RelayEpochRepair {
+                    epoch,
+                    access_key,
+                    direction: RelayRepairDirection::Keep,
+                    entry: None,
+                    revoked_through: 0,
+                },
             )
         };
+        let directed = |direction, entry, revoked_through| {
+            binding().admin_payload(
+                2,
+                &RelayAdminCommand::RelayEpochRepair {
+                    epoch: 5,
+                    access_key: &next,
+                    direction,
+                    entry,
+                    revoked_through,
+                },
+            )
+        };
+        let closing =
+            |entry, revoked_through| directed(RelayRepairDirection::Keep, entry, revoked_through);
+        for other in [RelayRepairDirection::Lower, RelayRepairDirection::Raise] {
+            assert_ne!(closing(None, 0), directed(other, None, 0));
+        }
+        let reading = |epoch| binding().admin_payload(2, &RelayAdminCommand::EpochRead { epoch });
+        let holding = |term| binding().admin_payload(2, &RelayAdminCommand::HoldEpochs { term });
+        assert_ne!(reading(1), reading(2));
+        assert_ne!(holding(1), holding(2));
+        assert_ne!(reading(1), holding(1));
+        let with_entry = closing(Some(&b"entry"[..]), 0);
+        assert_ne!(with_entry, closing(None, 0));
+        assert_ne!(with_entry, closing(Some(&b"other"[..]), 0));
+        assert_ne!(with_entry, closing(Some(&b"entry"[..]), 4));
+        assert_ne!(closing(None, 0), closing(None, 4));
         let repaired = repair(2, 5, &next);
         assert_ne!(repaired, repair(2, 4, &next));
         assert_ne!(repaired, repair(2, 5, &public));
@@ -1338,22 +1720,167 @@ mod tests {
                 &RelayAdminCommand::RelayEpochRepair {
                     epoch: 5,
                     access_key: &next,
+                    direction: RelayRepairDirection::Keep,
+                    entry: None,
+                    revoked_through: 0,
                 }
             )
         );
     }
 
     #[test]
+    fn authorized_claims_bind_every_field_of_the_new_space() {
+        let access = |epoch| {
+            SpaceKey::generate(epoch)
+                .unwrap()
+                .relay_access_key(&binding().space)
+                .unwrap()
+                .public_key()
+        };
+        let admin = || AdminKeyPair::generate().unwrap().1.public_key();
+        let (first, second) = (access(1), access(1));
+        let admins = [admin(), admin()];
+        let claimant = SpaceId::from_bytes([9; 16]);
+        let claim = RelayAuthorizedClaim {
+            claimant: &claimant,
+            epoch: 1,
+            access_key: &first,
+            admins: &admins,
+            counter: 1,
+        };
+        let payload = binding().authorized_claim_payload(&claim);
+        let changed = [
+            RelayAuthorizedClaim {
+                claimant: &binding().space,
+                ..claim
+            },
+            RelayAuthorizedClaim { epoch: 2, ..claim },
+            RelayAuthorizedClaim {
+                access_key: &second,
+                ..claim
+            },
+            RelayAuthorizedClaim {
+                admins: &admins[..1],
+                ..claim
+            },
+            RelayAuthorizedClaim {
+                counter: 2,
+                ..claim
+            },
+        ];
+        for other in &changed {
+            assert_ne!(payload, binding().authorized_claim_payload(other));
+        }
+        for other in [
+            RelayBinding {
+                exporter: [8; RELAY_EXPORTER_BYTES],
+                ..binding()
+            },
+            RelayBinding {
+                space: SpaceId::from_bytes([4; 16]),
+                ..binding()
+            },
+        ] {
+            assert_ne!(payload, other.authorized_claim_payload(&claim));
+        }
+        let (_, signer) = AdminKeyPair::generate().unwrap();
+        let signature = signer.sign(RELAY_CLAIM_DOMAIN, &payload);
+        assert!(
+            signer
+                .public_key()
+                .verify(RELAY_CLAIM_DOMAIN, &payload, &signature)
+        );
+        for domain in [RELAY_CLAIM_ADMIN_DOMAIN, RELAY_ADMIN_DOMAIN] {
+            assert!(!signer.public_key().verify(domain, &payload, &signature));
+        }
+    }
+
+    #[test]
+    fn authorized_claims_validate_every_field_and_fit_an_unauthenticated_frame() {
+        let key = || encode_relay_bytes(&[1; PUBLIC_KEY_BYTES]);
+        let signature = || encode_relay_bytes(&[2; SIGNATURE_BYTES]);
+        let wire = |claim: RelayRequest| serde_json::to_value(claim).unwrap();
+        let valid = wire(RelayRequest::ClaimAuthorized {
+            claimant: binding().space.to_hex(),
+            claimant_signer: key(),
+            claimant_signature: signature(),
+            epoch: u32::MAX,
+            access_key: key(),
+            admins: vec![key(); MAX_RELAY_ADMIN_KEYS],
+            counter: u64::MAX,
+            signer: key(),
+            signature: signature(),
+        });
+        let check = |value: serde_json::Value| {
+            serde_json::from_value::<RelayRequest>(value)
+                .map_err(|error| error.to_string())
+                .and_then(|request| request.validate())
+        };
+        assert!(check(valid.clone()).is_ok());
+        assert!(
+            serde_json::to_vec(&valid).unwrap().len()
+                <= super::super::MAX_UNAUTHENTICATED_CONTROL_BYTES
+        );
+        let bad = [
+            ("claimant", serde_json::json!("ZZ")),
+            (
+                "claimant",
+                serde_json::json!(format!("{}00", binding().space.to_hex())),
+            ),
+            ("claimant_signer", serde_json::json!("AAAA")),
+            (
+                "claimant_signature",
+                serde_json::json!(format!("{}A", signature())),
+            ),
+            ("access_key", serde_json::json!("!".repeat(KEY_TEXT_LENGTH))),
+            ("admins", serde_json::json!([])),
+            (
+                "admins",
+                serde_json::json!(vec![key(); MAX_RELAY_ADMIN_KEYS + 1]),
+            ),
+            ("admins", serde_json::json!(["AAAA"])),
+            ("signer", serde_json::json!("")),
+            ("signature", serde_json::json!("AAAA")),
+            ("epoch", serde_json::json!(-1)),
+        ];
+        for (field, value) in bad {
+            let mut damaged = valid.clone();
+            damaged[field] = value;
+            assert!(check(damaged).is_err(), "{field}");
+        }
+    }
+
+    #[test]
     fn epoch_repairs_validate_their_access_key_and_stale_counters_name_the_next_one() {
-        let repair = |access_key: String| RelayRequest::Admin {
+        let full = |access_key: String, entry, revoked_through| RelayRequest::Admin {
             action: RelayAdminAction::RelayEpochRepair {
                 epoch: 3,
                 access_key,
+                direction: RelayRepairDirection::Lower,
+                entry,
+                revoked_through,
             },
             counter: 7,
             signer: encode_relay_bytes(&[1; PUBLIC_KEY_BYTES]),
             signature: encode_relay_bytes(&[2; SIGNATURE_BYTES]),
         };
+        let repair = |access_key: String| full(access_key, None, 0);
+        let key = encode_relay_bytes(&[3; PUBLIC_KEY_BYTES]);
+        for (entry, revoked_through, accepted) in [
+            (Some("AAEC".to_string()), 2, true),
+            (None, 2, true),
+            (None, 3, false),
+            (None, u32::MAX, false),
+            (Some(String::new()), 0, false),
+            (Some("!!!!".to_string()), 0, false),
+            (Some("A".repeat(MAX_ENTRY_TEXT_BYTES)), 0, true),
+            (Some("A".repeat(MAX_ENTRY_TEXT_BYTES + 1)), 0, false),
+        ] {
+            assert_eq!(
+                full(key.clone(), entry, revoked_through).validate().is_ok(),
+                accepted
+            );
+        }
         assert!(
             repair(encode_relay_bytes(&[3; PUBLIC_KEY_BYTES]))
                 .validate()

@@ -233,17 +233,25 @@ fn key_store_is_healthy(wrapper: &dyn KeyWrapper) -> bool {
 }
 
 /// Whether the key file stem `stem` holds a key of `vault_id`, sealed with its vault alias. A stem
-/// is `{kind}-{vault}` and must match whole, so the key of a vault whose ID extends `vault_id`
-/// with `-...` never matches. Writer and admin keys have no files: they derive from the device
-/// root. A vault ID the identifier rules refuse matches nothing.
+/// is `{kind}-{vault}`, or `{kind}-{vault}-{device}` for a key that belongs to a device id of this
+/// installation, and must match whole, so the key of a vault whose ID extends `vault_id` with
+/// `-...` never matches. Writer and admin keys have no files: they derive from the device root. A
+/// vault ID the identifier rules refuse matches nothing.
 #[cfg(any(mobile, test))]
 fn is_vault_key_file(stem: &str, vault_id: &str) -> bool {
     if ganbaru_handoff::protocol::validate_identifier("vault id", vault_id).is_err() {
         return false;
     }
-    ["device-root", "device-key", "recovery-seed", "person-key"]
+    let of_vault = ["recovery-seed", "person-key"]
         .iter()
-        .any(|kind| stem == format!("{kind}-{vault_id}"))
+        .any(|kind| stem == format!("{kind}-{vault_id}"));
+    let of_device = ["device-root", "device-key", "device-encryption-key"]
+        .iter()
+        .any(|kind| {
+            stem.strip_prefix(&format!("{kind}-{vault_id}-"))
+                .is_some_and(ganbaru_sync_contracts::is_derived_device_id)
+        });
+    of_vault || of_device
 }
 
 /// Whether a lost alias in `lost` held keys the device's links depend on: its own linking key,
@@ -275,9 +283,9 @@ fn loses_link(
 /// goes, but only when it lost its linking key or the keys of a vault it is linked for. Then
 /// each lost vault alias loses that vault's key files and its platform key, and a
 /// lost linking key of a device that was linked loses its file, cached copy, and platform key;
-/// an unlinked device replaces its linking identity on the next read instead. Key files of other
-/// vaults stay. An active handoff keeps the device linked and its keys in place until it
-/// finishes; the next pass that fails to open a key tries again.
+/// an unlinked device replaces its linking identity at the next start instead, once every vault
+/// releases it. Key files of other vaults stay. An active handoff keeps the device linked and its
+/// keys in place until it finishes; the next pass that fails to open a key tries again.
 #[cfg(any(mobile, test))]
 pub(crate) fn recover_after_key_loss(
     config_dir: &Path,
@@ -541,6 +549,7 @@ mod tests {
     use super::*;
     use crate::vault::process_managers::ProcessManagers;
     use ganbaru_handoff::key_wrap::TestKeyWrapper;
+    use ganbaru_sync_replica::writer::{SyncKey, key_reference};
 
     struct ConfigDirectory(std::path::PathBuf);
 
@@ -572,9 +581,7 @@ mod tests {
         let plaintext = config.0.join("sync").join("device-key-vault-1.key");
         write(&plaintext, &[0x30, 0x51]);
         let managers = ProcessManagers::with_key_wrapper(Arc::new(TestKeyWrapper::default()));
-        managers
-            .load_pairing(&config.0, "device-phone".to_string())
-            .expect("load pairing");
+        managers.load_pairing(&config.0).expect("load pairing");
         assert!(!plaintext.exists());
         assert_eq!(managers.pairing().unlink_reason().expect("reason"), None);
     }
@@ -584,17 +591,15 @@ mod tests {
         let config = ConfigDirectory::new("linking");
         let wrapper = Arc::new(TestKeyWrapper::default());
         let managers = ProcessManagers::with_key_wrapper(wrapper.clone());
-        managers
-            .load_pairing(&config.0, "device-phone".to_string())
-            .expect("load pairing");
-        managers.pairing().identity().expect("identity");
+        managers.load_pairing(&config.0).expect("load pairing");
+        let (device_id, _) = managers.pairing().identity().expect("identity");
         let state = std::fs::read_to_string(config.0.join("vault-handoff.json")).expect("state");
         assert!(!state.contains("privateKey"));
-        let sealed = identity_key_store(&config.0, wrapper.clone()).path("device-phone");
+        let sealed = identity_key_store(&config.0, wrapper.clone()).path(&device_id);
         assert!(key_wrap::is_envelope(
             &std::fs::read(sealed).expect("sealed key")
         ));
-        assert!(wrapper.has_key(&key_wrap::linking_key_alias("device-phone")));
+        assert!(wrapper.has_key(&key_wrap::linking_key_alias(&device_id)));
     }
 
     #[test]
@@ -602,10 +607,8 @@ mod tests {
         let config = ConfigDirectory::new("lost");
         let wrapper = Arc::new(TestKeyWrapper::default());
         let managers = ProcessManagers::with_key_wrapper(wrapper.clone());
-        managers
-            .load_pairing(&config.0, "device-phone".to_string())
-            .expect("load pairing");
-        let (_, original) = managers.pairing().identity().expect("identity");
+        managers.load_pairing(&config.0).expect("load pairing");
+        let (device_id, original) = managers.pairing().identity().expect("identity");
         let seal = |directory: &str, vault_id: &str, reference: &str| {
             let path = config
                 .0
@@ -622,12 +625,15 @@ mod tests {
             path
         };
         let person = seal("contacts", "vault-1", "person-key:vault-1");
-        let root = seal("sync", "vault-1", "device-root:vault-1");
-        let other = seal("sync", "vault-12", "device-key:vault-12");
-        let extended = seal("sync", "vault-1-2", "device-root:vault-1-2");
+        let seal_sync = |vault_id: &str, key: SyncKey| {
+            seal("sync", vault_id, &key_reference(&device_id, vault_id, key))
+        };
+        let root = seal_sync("vault-1", SyncKey::DeviceRoot);
+        let other = seal_sync("vault-12", SyncKey::Device);
+        let extended = seal_sync("vault-1-2", SyncKey::DeviceRoot);
         let lost = vec![
             key_wrap::vault_keys_alias("vault-1"),
-            key_wrap::linking_key_alias("device-phone"),
+            key_wrap::linking_key_alias(&device_id),
         ];
 
         recover_after_key_loss(&config.0, managers.pairing(), wrapper.as_ref(), &lost)
@@ -643,11 +649,11 @@ mod tests {
         assert!(wrapper.has_key(&key_wrap::vault_keys_alias("vault-12")));
         assert!(
             identity_key_store(&config.0, wrapper.clone())
-                .path("device-phone")
+                .path(&device_id)
                 .exists(),
             "an unlinked device replaces its own linking identity"
         );
-        assert!(wrapper.has_key(&key_wrap::linking_key_alias("device-phone")));
+        assert!(wrapper.has_key(&key_wrap::linking_key_alias(&device_id)));
         let (_, kept) = managers.pairing().identity().expect("identity");
         assert_eq!(kept.certificate, original.certificate);
     }
@@ -657,9 +663,7 @@ mod tests {
         let config = ConfigDirectory::new("unavailable");
         let wrapper = Arc::new(TestKeyWrapper::default());
         let managers = ProcessManagers::with_key_wrapper(wrapper.clone());
-        managers
-            .load_pairing(&config.0, "device-phone".to_string())
-            .expect("load pairing");
+        managers.load_pairing(&config.0).expect("load pairing");
         let person = config.0.join("contacts").join("person-key-vault-1.key");
         key_wrap::write_protected_file(
             wrapper.as_ref(),
@@ -723,19 +727,21 @@ mod tests {
         let config = ConfigDirectory::new("replaced");
         let wrapper = Arc::new(TestKeyWrapper::default());
         let managers = ProcessManagers::with_key_wrapper(wrapper.clone());
-        managers
-            .load_pairing(&config.0, "device-phone".to_string())
-            .expect("load pairing");
-        let (_, original) = managers.pairing().identity().expect("identity");
+        managers.load_pairing(&config.0).expect("load pairing");
+        let (device_id, original) = managers.pairing().identity().expect("identity");
         wrapper
-            .forget(&key_wrap::linking_key_alias("device-phone"))
+            .forget(&key_wrap::linking_key_alias(&device_id))
             .expect("lose the linking key");
-        managers
-            .pairing()
-            .forget_cached_identity_key()
-            .expect("forget cached key");
-        let (_, replaced) = managers.pairing().identity().expect("replaced identity");
+        let managers = ProcessManagers::with_key_wrapper(wrapper);
+        managers.load_pairing(&config.0).expect("reload pairing");
+        let (replaced_id, replaced) = managers.pairing().identity().expect("replaced identity");
         assert_ne!(replaced.certificate, original.certificate);
+        assert_ne!(replaced_id, device_id);
+        assert_eq!(
+            crate::vault::ensure_device_id_in(&config.0).expect("device id"),
+            replaced_id,
+            "app state names the replacement"
+        );
         assert!(
             managers.key_protection().take_lost().is_empty(),
             "a relinked device must not read the replaced key as lost"
@@ -744,7 +750,17 @@ mod tests {
 
     #[test]
     fn vault_key_files_match_only_their_own_vault() {
-        assert!(is_vault_key_file("device-root-vault-1", "vault-1"));
+        let device = "d-tcqtgpbwk9t3dcprf29ykxf6a3jmjv3a";
+        for kind in ["device-root", "device-key", "device-encryption-key"] {
+            let stem = format!("{kind}-vault-1-{device}");
+            assert!(is_vault_key_file(&stem, "vault-1"), "{stem}");
+            assert!(!is_vault_key_file(&stem, "vault"), "{stem}");
+            let other = format!("{kind}-vault-1-2-{device}");
+            assert!(!is_vault_key_file(&other, "vault-1"), "{other}");
+        }
+        assert!(is_vault_key_file("recovery-seed-vault-1", "vault-1"));
+        assert!(is_vault_key_file("person-key-vault-1", "vault-1"));
+        assert!(!is_vault_key_file("recovery-seed-vault-1-2", "vault-1"));
         assert!(!is_vault_key_file("device-root-vault-1-2", "vault-1"));
         assert!(!is_vault_key_file("device-root-vault-1-", "vault-1"));
         assert!(!is_vault_key_file("device-key-vault/1", "vault/1"));

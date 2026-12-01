@@ -108,6 +108,7 @@ describe("parseLocalContactCard", () => {
       displayName: "Ada",
       color: 7,
       endpointHint: "",
+      hasMailbox: true,
     };
     expect(parseLocalContactCard({ identity, card }).card?.qr.width).toBe(2);
     expect(() => parseLocalContactCard({ identity, card: { ...card, qr: { width: 2, modules: [true] } } })).toThrow();

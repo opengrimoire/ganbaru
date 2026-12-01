@@ -195,6 +195,7 @@ pub(crate) async fn local_card_view<R: Runtime>(
             display_name: signed.card.display_name,
             color: signed.card.color,
             endpoint_hint: signed.card.endpoint_hint,
+            has_mailbox: signed.card.mailbox.is_some(),
         }),
     })
 }

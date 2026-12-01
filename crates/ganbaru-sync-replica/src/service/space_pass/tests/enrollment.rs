@@ -111,7 +111,7 @@ async fn settle_enrollment(pair: &Pair, tower: &Device, space: SpaceId) {
         pair.coordinator.pass().await;
         pair.member.pass().await;
         tower.pass().await;
-        if holds(tower, space, TOWER).await
+        if holds(tower, space, tower.id()).await
             && tower.count("projects", "one").await == 1
             && has_writer(tower, space).await
             && enrollment_rows(&pair.coordinator).await.is_empty()
@@ -121,7 +121,7 @@ async fn settle_enrollment(pair: &Pair, tower: &Device, space: SpaceId) {
     }
     panic!(
         "the tower never joined the shared space: held {}, project {}, writer {}, requests {:?}, tower requests {:?}, tower status {:?}, spaces {:?}",
-        holds(tower, space, TOWER).await,
+        holds(tower, space, tower.id()).await,
         tower.count("projects", "one").await,
         has_writer(tower, space).await,
         enrollment_rows(&pair.coordinator).await,
@@ -137,7 +137,7 @@ async fn tower_writes(pair: &Pair, tower: &Device, space: SpaceId) {
     for device in [&pair.coordinator, &pair.member, tower] {
         let mut held = false;
         for _ in 0..SETTLE_ROUNDS {
-            if holds(device, space, TOWER).await {
+            if holds(device, space, tower.id()).await {
                 held = true;
                 break;
             }
@@ -168,7 +168,7 @@ fn a_computer_linked_after_a_share_joins_the_shared_space() {
     block_on(|| async {
         let (pair, tower, charter) = shared_then_linked(true).await;
         let space = charter.charter.space;
-        assert!(!holds(&tower, space, TOWER).await);
+        assert!(!holds(&tower, space, tower.id()).await);
         settle_enrollment(&pair, &tower, space).await;
         tower_writes(&pair, &tower, space).await;
     });
@@ -219,10 +219,11 @@ fn requests_no_device_may_prove_stay_unanswered() {
         let charter = pair.share("one").await;
         pair.settle().await;
 
-        // A device the personal log never enrolled.
+        // A device the personal log never enrolled, under the id of its own certificate.
+        const GHOST: &str = "d-5g2c5q9xq3gz7r44gm05x0wjjsqh4n35";
         let ghost = DeviceCertificate {
             person_key: person().public_key(),
-            device_id: "device-ghost".to_string(),
+            device_id: GHOST.to_string(),
             device_key: DeviceKeyPair::from_seed(&[0x51; 32])
                 .expect("ghost device key")
                 .public_key(),
@@ -258,7 +259,7 @@ fn requests_no_device_may_prove_stay_unanswered() {
             .expect("member certificate");
         let own = DeviceCertificate {
             person_key: stranger.public_key(),
-            device_id: MEMBER.to_string(),
+            device_id: pair.member.id().to_string(),
             device_key: member_key,
             tls_fingerprint: tls_fingerprint(member_certificate.as_ref()),
             encryption_key: EncryptionKeyPair::generate()
@@ -276,7 +277,7 @@ fn requests_no_device_may_prove_stay_unanswered() {
         expected.sort();
         for device in [&pair.coordinator, &pair.member] {
             assert_eq!(enrollment_rows(device).await, expected);
-            assert!(!holds(device, charter.charter.space, "device-ghost").await);
+            assert!(!holds(device, charter.charter.space, GHOST).await);
             let spaces: i64 =
                 sqlx::query_scalar("SELECT COUNT(*) FROM sync_spaces WHERE space_id = ?")
                     .bind(foreign.charter.space.as_bytes().as_slice())
@@ -427,9 +428,9 @@ fn a_device_the_personal_space_removed_never_joins_a_shared_space() {
         pair.settle().await;
         let (issue, proposal) = proven_request(&tower, &charter);
 
-        remove_from_personal(&pair.coordinator, TOWER).await;
+        remove_from_personal(&pair.coordinator, tower.id()).await;
         pair.settle().await;
-        assert!(holds_removed(&pair.member, SpaceId::personal(VAULT_ID), TOWER).await);
+        assert!(holds_removed(&pair.member, SpaceId::personal(VAULT_ID), tower.id()).await);
 
         // The anchor refuses the proof itself, whichever path brings it.
         {
@@ -465,7 +466,7 @@ fn a_device_the_personal_space_removed_never_joins_a_shared_space() {
         assert!(!waits(&pair.coordinator, space, &proposal));
         pair.settle().await;
         for device in [&pair.coordinator, &pair.member] {
-            assert!(!holds(device, space, TOWER).await);
+            assert!(!holds(device, space, tower.id()).await);
             assert!(!holds_request(device, &issue.key()).await);
         }
     });
@@ -478,19 +479,19 @@ fn a_device_the_personal_space_removes_leaves_the_shared_space_it_joined() {
         let space = charter.charter.space;
         settle_enrollment(&pair, &tower, space).await;
 
-        remove_from_personal(&pair.coordinator, TOWER).await;
+        remove_from_personal(&pair.coordinator, tower.id()).await;
         for _ in 0..SETTLE_ROUNDS {
             pair.coordinator.pass().await;
             pair.member.pass().await;
-            if holds_removed(&pair.coordinator, space, TOWER).await
-                && holds_removed(&pair.member, space, TOWER).await
+            if holds_removed(&pair.coordinator, space, tower.id()).await
+                && holds_removed(&pair.member, space, tower.id()).await
             {
                 break;
             }
         }
-        assert!(holds_removed(&pair.coordinator, space, TOWER).await);
-        assert!(holds_removed(&pair.member, space, TOWER).await);
-        assert!(holds(&pair.member, space, COORDINATOR).await);
-        assert!(holds(&pair.member, space, MEMBER).await);
+        assert!(holds_removed(&pair.coordinator, space, tower.id()).await);
+        assert!(holds_removed(&pair.member, space, tower.id()).await);
+        assert!(holds(&pair.member, space, pair.coordinator.id()).await);
+        assert!(holds(&pair.member, space, pair.member.id()).await);
     });
 }

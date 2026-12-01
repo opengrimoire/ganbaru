@@ -55,6 +55,7 @@ mod joining;
 mod log;
 mod materialize;
 mod merge;
+mod merge_base;
 mod op_state;
 mod publication;
 mod purge;
@@ -84,12 +85,14 @@ pub use authorization::{
     AuthorizationStorage, AuthorizationTotals, AuthorizationView, CandidateKind, ContestAction,
     ContestCandidate, ContestCause, ContestEntry, ContestInstance, ContestObjection,
     ContestRejection, ContestRole, ContestView, ContestYield, ContestsView, EnrolledDevice,
-    ForkedWriter, HandoverPoint, KeyEpochStanding, KitPoint, KitPointPlace, LosingRemoval,
-    MAX_MIRRORED_PER_PASS, PersonAccessView, RECORD_CLASSES, RecordAdmission, RecordClass,
-    RecordCursor, RecordEnvelope, RecordPage, RecordRole, RecordWants, StopSharing, StoredSpaceKey,
-    UnenrolledDeadline,
+    ForkedWriter, HandoverPoint, KeyEpochStanding, KitPoint, KitPointPlace, LaneBounds, LaneItem,
+    LaneTier, LosingRemoval, MAX_MIRRORED_PER_PASS, PersonAccessView, RECORD_CLASSES,
+    RecordAdmission, RecordClass, RecordCursor, RecordEnvelope, RecordPage, RecordRole,
+    RecordWants, StopSharing, StoredSpaceKey, UnenrolledDeadline,
 };
-pub use checkpoint::{CheckpointImport, CheckpointRefusal, HistoryBoundary, Joiner};
+pub use checkpoint::{
+    CheckpointBuilder, CheckpointImport, CheckpointRefusal, HistoryBoundary, Joiner,
+};
 pub use compact::{
     COMPACTION_BATCH_OPS, COMPACTION_TIME_BUDGET, CompactionReport, compaction_limit,
 };
@@ -102,7 +105,7 @@ pub use exclusion::{
     LateChange, LateKind, MAX_EXCLUDED_ENTRIES_PER_WRITER, MAX_EXCLUDED_PER_WRITER,
 };
 pub use fork::{EvidenceOutcome, EvidenceRefusal, ForkEvidence};
-pub use joining::{JoinConfirmation, SelectedHead};
+pub use joining::{JOIN_NONCE_LIFETIME_MS, JoinConfirmation, SelectedHead};
 pub use local::{CarryReport, LocalRestoreReport, LocalWriterHead};
 pub use log::{OpsPage, WriterState};
 pub use purge::{PurgeRefusal, PurgeReport};
@@ -121,7 +124,7 @@ pub use store::{HoldReason, StoreOutcome, StoreRefusal};
 use domains::{vault_adapters, vault_hooks};
 pub use hooks::{
     ChangeNotice, ChangeSink, ConcurrentVersion, HookError, HookFuture, Hooks, MaterializeHook,
-    SettleFuture, rebuild_every_key,
+    MergeBase, SettleFuture, rebuild_every_key,
 };
 use manifest::Manifest;
 use manifest::vault::VAULT_MANIFEST;

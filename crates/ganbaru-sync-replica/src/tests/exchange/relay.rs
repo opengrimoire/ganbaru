@@ -2,9 +2,9 @@
 //! relay, a removed device opens nothing sealed after its removal, an admin repairs a wrong epoch
 //! registration, an admin that lags behind a rotation or a demotion leaves the relay alone, a
 //! removed admin's key leaves the relay although a planted floor keeps pulls from draining, a
-//! stalled flush registers nothing, a rotation during a pass ends it without failure, asset
+//! device whose key delivery is gone recovers from the relay's entry, a rotation during a pass ends it without failure, asset
 //! chunks round trip and a tampered chunk is refused, and an access proof bound to another
-//! connection is refused.
+//! connection is refused. An admin of a claimed space claims a further one without a setup token.
 
 use super::flood::{authorization_record, operation_of, seal_next, throwaway_writer};
 use super::handover::{commit_sequenced, sequence_here};
@@ -17,19 +17,21 @@ use crate::authority::{self, Enrollment};
 use crate::client::{MAX_EXCHANGE_BYTES, PeerIds};
 use crate::keys::SpaceKeys;
 use crate::outbox::Outbox;
+use crate::records::RecordExchange;
 use crate::relay::{
-    Connection, RelayError, RelayLimits, RelayPass, RelayProblem, RelaySession, RelayTarget,
-    UNMETERED_MAX_ASSET_BYTES, claim_space,
+    Claimant, Connection, ProposalRole, RelayError, RelayLimits, RelayPass, RelayProblem,
+    RelaySession, RelayTarget, UNMETERED_MAX_ASSET_BYTES, claim_space, claim_space_authorized,
 };
 use crate::tests::{NOW_MS, TestDirectory, VAULT_ID, acquire, add_note};
 use ganbaru_handoff::dial::LoopbackPolicy;
 use ganbaru_handoff::protocol::relay::{
     RELAY_AUTH_DOMAIN, RELAY_EPOCH_DOMAIN, RELAY_SETUP_TOKEN_LIFETIME, RelayAdminCommand,
-    RelayRefusalCode, RelayRequest, RelayResponse, RelaySetupToken, encode_relay_bytes,
+    RelayRefusalCode, RelayRepairDirection, RelayRequest, RelayResponse, RelaySetupToken,
+    encode_relay_bytes,
 };
 use ganbaru_server::identity::RelayIdentity;
 use ganbaru_server::server::{ConnectionLimits, RelayServer, unix_time_ms};
-use ganbaru_server::store::{RelayStore, RetentionPolicy};
+use ganbaru_server::store::{AuthorizationPolicy, EpochPolicy, RelayStore, RetentionPolicy};
 use ganbaru_sync::assets::AssetRef;
 use ganbaru_sync::{AuthorizationView, RelayKeys};
 use ganbaru_sync_contracts::bounds::RELAY_ASSET_CHUNK_BYTES;
@@ -47,8 +49,13 @@ use std::time::Duration;
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
 
+mod authorization;
 mod checkpoint;
+mod epoch;
+mod head;
 mod mailbox;
+mod proposal;
+mod settle;
 
 /// A relay server running on a loopback port for one test.
 struct TestRelay {
@@ -66,12 +73,32 @@ impl Drop for TestRelay {
 }
 
 async fn start_relay(label: &str) -> TestRelay {
+    start_relay_with(label, AuthorizationPolicy::default()).await
+}
+
+/// [`start_relay`] with the authorization lane limits `policy`.
+async fn start_relay_with(label: &str, policy: AuthorizationPolicy) -> TestRelay {
+    start_relay_under(label, policy, EpochPolicy::default()).await
+}
+
+/// [`start_relay`] with the catch-up window `epochs`.
+async fn start_relay_with_epochs(label: &str, epochs: EpochPolicy) -> TestRelay {
+    start_relay_under(label, AuthorizationPolicy::default(), epochs).await
+}
+
+async fn start_relay_under(
+    label: &str,
+    policy: AuthorizationPolicy,
+    epochs: EpochPolicy,
+) -> TestRelay {
     let directory = TestDirectory::new(label);
     let identity = RelayIdentity::load_or_create(directory.path()).expect("relay identity");
     let database = directory.path().join("relay.sqlite");
     let store = RelayStore::open(&database, RetentionPolicy::default())
         .await
-        .expect("relay store");
+        .expect("relay store")
+        .with_authorization_policy(policy)
+        .with_epoch_policy(epochs);
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind relay");
     let server = RelayServer::new(
         listener,
@@ -97,6 +124,7 @@ async fn start_relay(label: &str) -> TestRelay {
 struct Keyed {
     replica: Replica,
     keys: Arc<SpaceKeys>,
+    records: RecordExchange,
 }
 
 fn new_space_keys(device_id: &str) -> Arc<SpaceKeys> {
@@ -165,7 +193,11 @@ async fn keyed_space(label: &str, members: &[&str]) -> (Keyed, Vec<Keyed>) {
         .expect("sign the member's device key");
         sequence_here(&mut hub_replica, &published).await;
         replica.writer.attach_keys(keys.clone());
-        keyed.push(Keyed { replica, keys });
+        keyed.push(Keyed {
+            replica,
+            keys,
+            records: RecordExchange::default(),
+        });
     }
     let (transport, _changes) = hub(&hub_replica);
     for member in &mut keyed {
@@ -183,6 +215,7 @@ async fn keyed_space(label: &str, members: &[&str]) -> (Keyed, Vec<Keyed>) {
         Keyed {
             replica: hub_replica,
             keys: hub_space_keys,
+            records: RecordExchange::default(),
         },
         keyed,
     )
@@ -251,6 +284,40 @@ impl Keyed {
         max_bytes: usize,
         max_asset_bytes: u32,
     ) -> Result<RelayPass, RelayError> {
+        let limits = (max_bytes, max_asset_bytes);
+        self.pass_with(relay, admin, limits, ProposalRole::Idle)
+            .await
+    }
+
+    /// [`Self::pass_as`] with a part in the proposal lane.
+    async fn pass_with(
+        &self,
+        relay: &TestRelay,
+        admin: bool,
+        (max_bytes, max_asset_bytes): (usize, u32),
+        proposals: ProposalRole,
+    ) -> Result<RelayPass, RelayError> {
+        let mut pass = RelayPass::default();
+        self.pass_into(
+            relay,
+            admin,
+            (max_bytes, max_asset_bytes),
+            proposals,
+            &mut pass,
+        )
+        .await
+        .map(|()| pass)
+    }
+
+    /// [`Self::pass_with`] that leaves what the pass did in `pass`, whatever its outcome.
+    async fn pass_into(
+        &self,
+        relay: &TestRelay,
+        admin: bool,
+        (max_bytes, max_asset_bytes): (usize, u32),
+        proposals: ProposalRole,
+        pass: &mut RelayPass,
+    ) -> Result<(), RelayError> {
         let admin_key = hub_keys().admin;
         let own_writers = self.replica.writer.own_writers();
         let quarantined = BTreeSet::new();
@@ -258,18 +325,21 @@ impl Keyed {
             engine: &self.replica.engine,
             pool: &self.replica.pool,
             ctx: &self.replica.ctx,
+            own_device_id: &self.replica.device_id,
+            records: &self.records,
             holder: self.keys.as_ref(),
             admin: admin.then_some(&admin_key),
             own_writers: &own_writers,
             quarantined: &quarantined,
             assets: Some(&self.replica.assets),
+            proposals,
             limits: RelayLimits {
                 max_bytes,
                 max_asset_bytes,
                 loopback: LoopbackPolicy::Allow,
             },
         }
-        .pass(&relay.target)
+        .pass(&relay.target, pass)
         .await
     }
 
@@ -320,6 +390,64 @@ async fn remove_and_rotate(hub: &mut Keyed, device_id: &str) {
         .expect("the anchor seals it");
     }
     commit_sequenced(&mut hub.replica).await;
+}
+
+#[test]
+fn an_admin_claims_a_further_space_without_a_setup_token() {
+    block_on(async {
+        let relay = start_relay("relay-claims").await;
+        let (hub_device, _) = keyed_space("claims", &[]).await;
+        let shared = ganbaru_sync_contracts::SpaceId::from_bytes([7; 16]);
+        let first = SpaceKey::generate(1).expect("space key");
+        let vault_admin = hub_keys().admin;
+        let (_, shared_admin) = AdminKeyPair::generate().expect("admin key");
+        let claim = |space, admin| {
+            let (target, first, shared_admin) = (&relay.target, &first, &shared_admin);
+            async move {
+                claim_space_authorized(
+                    target,
+                    shared,
+                    LoopbackPolicy::Allow,
+                    &Claimant { space, admin },
+                    first,
+                    shared_admin,
+                    &[shared_admin.public_key()],
+                )
+                .await
+            }
+        };
+        let vault = hub_device.replica.ctx.space;
+        let before = claim(vault, &vault_admin).await.expect_err("no claimant");
+        assert_eq!(before.problem, RelayProblem::AdminRefused);
+        hub_device.claim(&relay).await;
+        let stranger = claim(vault, &shared_admin)
+            .await
+            .expect_err("not an admin of the claimant");
+        assert_eq!(stranger.problem, RelayProblem::AdminRefused);
+        claim(vault, &vault_admin)
+            .await
+            .expect("claim the shared space");
+        let again = claim(vault, &vault_admin)
+            .await
+            .expect_err("already claimed");
+        assert_eq!(again.problem, RelayProblem::AlreadyClaimed);
+
+        let access = first.relay_access_key(&shared).expect("access key");
+        let mut connection = Connection::open(&relay.target, shared, LoopbackPolicy::Allow)
+            .await
+            .expect("connect");
+        connection.hello().await.expect("hello");
+        let signature = access.sign(RELAY_AUTH_DOMAIN, &connection.binding().auth_payload(1));
+        let answer = connection
+            .request(&RelayRequest::Auth {
+                epoch: 1,
+                signature: encode_relay_bytes(&signature),
+            })
+            .await
+            .expect("authenticate");
+        assert!(!matches!(answer, RelayResponse::Refused { .. }));
+        hub_device.close().await;
+    });
 }
 
 #[test]
@@ -387,7 +515,7 @@ fn a_removed_device_pulls_nothing_sealed_after_its_removal() {
         assert_eq!(rotated.registered, vec![2]);
         assert_eq!(rotated.epoch, 2);
 
-        // The phone opens epoch 2 from the records the hub delivered under epoch 1.
+        // The phone opens epoch 2 from the key epoch record the relay serves its epoch 1 key.
         let caught_up = phone.pass(&relay).await;
         assert_eq!(caught_up.problem, None);
         assert_eq!(caught_up.epoch, 2);
@@ -396,19 +524,14 @@ fn a_removed_device_pulls_nothing_sealed_after_its_removal() {
         phone.replica.seal_note("note-from-phone-at-two").await;
         assert_eq!(phone.pass(&relay).await.problem, None);
 
-        // The tablet learns its removal and opens nothing sealed after it.
+        // The tablet pulls and opens nothing. Its removal reaches it over a direct connection.
         let removed = tablet.pass(&relay).await;
-        assert!(removed.problem.is_some());
-        assert_eq!(removed.epoch, 1);
+        assert_eq!(removed.problem, Some(RelayProblem::EpochAhead));
+        assert_eq!((removed.epoch, removed.pulled), (1, 0));
         tablet.replica.apply().await;
         assert!(!tablet.replica.has_note("note-after-removal").await);
         assert!(!tablet.replica.has_note("note-from-phone-at-two").await);
-        let view = tablet.view().await;
-        assert!(
-            view.devices.iter().any(
-                |device| device.device_id == TABLET_DEVICE && device.removed_revision.is_some()
-            )
-        );
+        assert!(tablet.relay_keys().await.key(2).is_none());
         let writer = phone.replica.writer.id();
         assert!(
             tablet.replica.stored().await.get(&writer) < phone.replica.stored().await.get(&writer)
@@ -490,7 +613,7 @@ enum Hijack {
 }
 
 /// An admin device id the chain never enrolls.
-const MADE_UP_DEVICE: &str = "device-made-up";
+const MADE_UP_DEVICE: &str = "d-p3fe3jes857hn88p973re9jdhj58k3t8";
 
 /// A writer key seed no replica of these tests uses.
 const FORGER_WRITER_SEED: u8 = 90;
@@ -692,6 +815,7 @@ async fn hijacked_epoch_is_repaired(label: &str, hijack: Hijack) {
     let repaired = hub_device.pass(&relay).await;
     assert_eq!(repaired.repaired, Some(1));
     assert_eq!(repaired.epoch, 1);
+    assert_eq!((repaired.pushed, repaired.more), (0, true), "{repaired:?}");
     hub_device.replica.seal_note("note-after-repair").await;
     assert_eq!(hub_device.pass(&relay).await.problem, None);
 
@@ -712,7 +836,7 @@ const LARGE_NOTE_CHARS: usize = 60_000;
 /// Large notes that take more than one relay pull page.
 const LARGE_NOTES: u64 = 12;
 /// An admin device that only ever appears in the authorization chain.
-const SECOND_ADMIN_DEVICE: &str = "device-second-admin";
+const SECOND_ADMIN_DEVICE: &str = "d-3vzr4ja9nkzkjegvz8ag0kgptbbsc470";
 
 /// Opens the relay's database beside its running server.
 async fn relay_database(relay: &TestRelay) -> sqlx::SqlitePool {
@@ -857,7 +981,7 @@ async fn lagging_admin_keeps_the_rotation(label: &str, lag: Lag) {
         }
     }
 
-    // The phone holds an admin key but has not reached the rotation: it repairs nothing.
+    // The phone holds an admin key but has not read what the hub pushed: it repairs nothing.
     let max_bytes = if lag == Lag::ByteBound {
         1
     } else {
@@ -865,28 +989,24 @@ async fn lagging_admin_keeps_the_rotation(label: &str, lag: Lag) {
     };
     let lagging = phone.admin_pass(&relay, max_bytes).await;
     assert_eq!(lagging.repaired, None, "{lagging:?}");
-    assert_eq!(lagging.epoch, 1, "{lagging:?}");
-    assert!(lagging.problem.is_some(), "{lagging:?}");
-    if lag == Lag::ByteBound {
-        assert!(lagging.pulled > 0 && lagging.more, "{lagging:?}");
-    }
     assert_eq!(relay_epoch(&pool).await, 2);
     let kept = hub_device.pass(&relay).await;
     assert_eq!((kept.epoch, kept.repaired), (2, None), "{kept:?}");
     assert!(kept.registered.is_empty(), "{kept:?}");
 
-    if lag == Lag::ByteBound {
-        // Once it drains, the phone opens epoch 2, and neither side repairs or registers again.
-        let mut passes = 0;
-        loop {
-            let caught_up = phone.admin_pass(&relay, MAX_EXCHANGE_BYTES).await;
-            assert_eq!(caught_up.repaired, None, "{caught_up:?}");
-            if caught_up.epoch == 2 {
-                break;
-            }
-            passes += 1;
-            assert!(passes < 4, "{caught_up:?}");
+    // The entry and the authorization lane take it to epoch 2 whatever the operation lane lacks,
+    // and neither side repairs or registers again.
+    let mut passes = 0;
+    loop {
+        let caught_up = phone.admin_pass(&relay, MAX_EXCHANGE_BYTES).await;
+        assert_eq!(caught_up.repaired, None, "{caught_up:?}");
+        if caught_up.epoch == 2 {
+            break;
         }
+        passes += 1;
+        assert!(passes < 4, "{caught_up:?}");
+    }
+    if lag == Lag::ByteBound {
         for _ in 0..2 {
             for settled in [
                 hub_device.pass(&relay).await,
@@ -897,8 +1017,8 @@ async fn lagging_admin_keeps_the_rotation(label: &str, lag: Lag) {
                 assert!(settled.registered.is_empty(), "{settled:?}");
             }
         }
-        assert_eq!(relay_epoch(&pool).await, 2);
     }
+    assert_eq!(relay_epoch(&pool).await, 2);
     pool.close().await;
     hub_device.close().await;
     phone.close().await;
@@ -906,37 +1026,48 @@ async fn lagging_admin_keeps_the_rotation(label: &str, lag: Lag) {
 }
 
 #[test]
-fn a_device_whose_flush_stalls_does_not_register_the_next_epoch() {
+fn a_device_whose_key_delivery_is_gone_recovers_over_the_relay() {
     block_on(async {
         let relay = start_relay("relay-stall").await;
         let (mut hub_device, members) = keyed_space("stall", &[PHONE_DEVICE, TABLET_DEVICE]).await;
         let mut members = members.into_iter();
-        let phone = members.next().expect("phone");
+        let mut phone = members.next().expect("phone");
         let tablet = members.next().expect("tablet");
         hub_device.claim(&relay).await;
         for keyed in [&hub_device, &phone, &tablet] {
             assert_eq!(keyed.pass(&relay).await.problem, None);
         }
 
-        // The hub compacts an operation the relay never received, so its flush meets a gap
-        // before the record that opens epoch 2.
+        // The hub compacts an operation the relay never received, so the operation lane meets a
+        // gap before the record that opens epoch 2. The rotation registers all the same.
         hub_device.replica.seal_note("note-before-removal").await;
         remove_and_rotate(&mut hub_device, TABLET_DEVICE).await;
         hub_device.replica.seal_note("note-after-removal").await;
         assert!(hub_device.replica.compact().await > 0);
-        let stalled = hub_device.pass(&relay).await;
-        assert!(stalled.registered.is_empty(), "{stalled:?}");
-        assert_eq!(stalled.epoch, 1, "{stalled:?}");
-        assert_eq!(
-            stalled.problem,
-            Some(RelayProblem::RelayBehind),
-            "{stalled:?}"
-        );
-        assert_eq!(stalled.undelivered, None, "{stalled:?}");
+        let rotated = hub_device.pass(&relay).await;
+        assert_eq!(rotated.registered, vec![2], "{rotated:?}");
+        assert_eq!(rotated.epoch, 2, "{rotated:?}");
+        assert_eq!(rotated.problem, Some(RelayProblem::Gap), "{rotated:?}");
         let pool = relay_database(&relay).await;
-        assert_eq!(relay_epoch(&pool).await, 1);
+        assert_eq!(relay_epoch(&pool).await, 2);
         pool.close().await;
-        assert_eq!(phone.pass(&relay).await.epoch, 1);
+
+        // The entry holds the phone's envelope, and the lane read with it holds the removal.
+        let recovered = phone.pass(&relay).await;
+        assert_eq!(recovered.epoch, 2, "{recovered:?}");
+        assert_eq!(phone.view().await.key_epoch, 2);
+        phone.replica.seal_note("note-from-phone-at-two").await;
+        let pushed = phone.pass(&relay).await;
+        assert!(pushed.pushed > 0, "{pushed:?}");
+        hub_device.pass(&relay).await;
+        hub_device.replica.apply().await;
+        assert!(hub_device.replica.has_note("note-from-phone-at-two").await);
+
+        // The tablet has no envelope there.
+        let removed = tablet.pass(&relay).await;
+        assert_eq!(removed.problem, Some(RelayProblem::EpochAhead));
+        assert_eq!(removed.pulled, 0, "{removed:?}");
+        assert!(tablet.relay_keys().await.key(2).is_none());
         hub_device.close().await;
         phone.close().await;
         tablet.close().await;
@@ -1139,7 +1270,7 @@ fn removed_admin_key_leaves_the_relay_without_a_drained_pull() {
             authority::enroll_entry(Enrollment {
                 device_id: SECOND_ADMIN_DEVICE.to_string(),
                 device_key: device_key(SECOND_ADMIN_DEVICE).public_key(),
-                tls_fingerprint: [62; 32],
+                tls_fingerprint: [61; 32],
                 label: SECOND_ADMIN_DEVICE.to_string(),
                 device_kind: DeviceKind::Desktop,
             }),
@@ -1188,6 +1319,9 @@ fn removed_admin_key_leaves_the_relay_without_a_drained_pull() {
                 &RelayAdminCommand::RelayEpochRepair {
                     epoch: 1,
                     access_key: &access.public_key(),
+                    direction: RelayRepairDirection::Lower,
+                    entry: None,
+                    revoked_through: 0,
                 },
             )
             .await

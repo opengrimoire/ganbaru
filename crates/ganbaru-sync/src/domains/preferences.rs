@@ -105,7 +105,8 @@ fn preference_json(value: &Value) -> Result<Json, AdapterError> {
     if text.len() > MAX_VALUE_BYTES {
         return Err(AdapterError("preference value is too long"));
     }
-    serde_json::from_str(text).map_err(|_| AdapterError("preference value is not JSON"))
+    ganbaru_sync_contracts::json::parse(text)
+        .map_err(|_| AdapterError("preference value is not JSON"))
 }
 
 /// Adapter of the preferences domain.

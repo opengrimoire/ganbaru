@@ -77,9 +77,11 @@ pub type OpenHubVault = Arc<
 
 /// Sequences an admin-signed proposal a linked device sent, answering the revision that holds
 /// it or why the anchor rejected it. The coordinator's service owns the anchor writer, so the
-/// hub hands proposals to it instead of sealing them here.
+/// hub hands proposals to it instead of sealing them here. The first argument is the
+/// authenticated device id of the requester.
 pub type HubProposals = Arc<
     dyn Fn(
+            String,
             SignedProposal,
         )
             -> Pin<Box<dyn Future<Output = Result<Result<u64, ProposalRejection>, String>> + Send>>
@@ -491,8 +493,8 @@ impl SyncHub {
             None => {
                 let engine = Engine::vault();
                 let mut conn = acquire(&vault.pool).await?;
-                let key = checkpoints
-                    .device_key(&vault.vault_id)
+                let keys = checkpoints
+                    .keys(&vault.vault_id)
                     .await
                     .map_err(HubError::failed)?;
                 let bytes = joiner_checkpoint(
@@ -501,7 +503,7 @@ impl SyncHub {
                     ctx,
                     &vault.vault_id,
                     &vault.device_id,
-                    &key,
+                    &keys,
                     device_id,
                 )
                 .await
@@ -566,7 +568,9 @@ impl SyncHub {
         let outcome = match admitted {
             child_enroll::ChildEnrollment::Answered(outcome) => outcome,
             child_enroll::ChildEnrollment::Sequence(proposal) => match self.proposals.as_ref() {
-                Some(sequence) => sequence(*proposal).await.map_err(HubError::unavailable)?,
+                Some(sequence) => sequence(device_id.to_string(), *proposal)
+                    .await
+                    .map_err(HubError::unavailable)?,
                 None => Err(ProposalRejection::NotAnchor),
             },
         };
@@ -919,7 +923,9 @@ impl SyncHub {
                     ));
                 }
                 let outcome = match self.proposals.as_ref() {
-                    Some(sequence) => sequence(proposal).await.map_err(HubError::unavailable)?,
+                    Some(sequence) => sequence(device_id, proposal)
+                        .await
+                        .map_err(HubError::unavailable)?,
                     None => Err(ProposalRejection::NotAnchor),
                 };
                 if outcome.is_ok() {

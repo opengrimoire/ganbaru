@@ -1,5 +1,5 @@
 /** A device linking action that holds the panel's controls while it runs. */
-export type HandoffAction = "status" | "network" | "pair" | "approval" | "bootstrap" | "unlink" | "recover" | "linkFolder";
+export type HandoffAction = "status" | "network" | "pair" | "approval" | "bootstrap" | "unlink" | "recover" | "reset" | "linkFolder";
 
 /** What the panel reports as running: one action, or the pairing invitation being created. */
 export type HandoffBusy = HandoffAction | "invite";
@@ -71,4 +71,5 @@ export type HandoffConfirmation =
   | { kind: "networkRevoke" }
   | { kind: "unlink"; deviceId: string }
   | { kind: "recover" }
+  | { kind: "resetSync" }
   | { kind: "firstCopy" };

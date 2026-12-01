@@ -120,7 +120,7 @@ fn founding_and_kit_creation_name_one_kit(label: &str, pending: bool) {
         }
         let person = person();
         let founding = Founding {
-            device_id: "device-anchor",
+            device_id: "d-0t0vpzz6amt3abg512b3g4ayf1b06547",
             tls_fingerprint: [41; 32],
             discovery_key: [42; 32],
             person: &person,

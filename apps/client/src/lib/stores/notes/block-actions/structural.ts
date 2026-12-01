@@ -179,9 +179,9 @@ export function createNotesStructuralBlockActions(
     blockId: string,
     target: NotesUnsupportedConversionTarget,
   ): Promise<void> {
+    await context.flushBlockSave(blockId);
     const block = context.blockById(blockId);
     if (!block || block.type !== "unsupported") return;
-    await context.flushBlockSave(blockId);
     const before = undoSnapshot(blockId);
     const text = target === "code"
       ? unsupportedBlockJsonText(block.unsupported)

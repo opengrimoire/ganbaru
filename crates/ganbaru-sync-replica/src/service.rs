@@ -21,6 +21,7 @@ pub mod discovery_keys;
 mod exchange;
 pub mod host;
 mod hubs;
+pub mod identity;
 pub mod join;
 mod join_pass;
 mod local_writer;
@@ -47,6 +48,8 @@ pub use host::{SYNC_DIRECTORY, SyncHost};
 #[cfg(desktop)]
 pub use hubs::{log_admission_source, quarantined_devices, server_hub, sync_hub};
 pub use hubs::{member_admission_source, member_hub};
+#[cfg(desktop)]
+pub use space_pass::RelayNamingProblem;
 pub use space_pass::SpaceStatus;
 #[cfg(all(desktop, any(test, feature = "test-support")))]
 pub use space_pass::install_shared_charter;
@@ -779,13 +782,18 @@ impl RuntimeState {
     #[cfg(desktop)]
     pub fn request_proposal(
         &self,
+        origin: ProposalOrigin,
         proposal: SignedProposal,
     ) -> Result<oneshot::Receiver<ProposalOutcome>, String> {
         let (reply, receiver) = oneshot::channel();
         self.proposals
             .lock()
             .map_err(|_| "sync proposal lock is unavailable".to_string())?
-            .push(ProposalRequest { proposal, reply });
+            .push(ProposalRequest {
+                origin,
+                proposal,
+                reply,
+            });
         self.now.notify_one();
         Ok(receiver)
     }
@@ -877,7 +885,6 @@ impl RuntimeState {
     }
 
     /// Queues Reset sync state for the service and wakes it. The receiver gets the outcome.
-    #[cfg(desktop)]
     pub fn request_reset(&self) -> Result<oneshot::Receiver<Result<(), String>>, String> {
         let (reply, receiver) = oneshot::channel();
         self.resets
@@ -987,9 +994,26 @@ struct QueuedSpaceProposal {
     reply: oneshot::Sender<Result<(), String>>,
 }
 
-/// A proposal a linked device sent through the hub, with where its answer goes.
+/// How a proposal reached the anchor, which decides what the anchor may conclude about who
+/// carried it.
+#[cfg(desktop)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ProposalOrigin {
+    /// A listener received it from the device its admission authenticated.
+    Direct { device_id: String },
+    /// A step that checked the enrollment it carries, such as an invitee's acceptance. Only a
+    /// [`ganbaru_sync_contracts::Entry::PersonDevice`], which proves its own authority, arrives
+    /// this way.
+    Enrollment,
+    /// The relay's proposal lane served it. Every member holds the lane's credential, so nothing
+    /// says who carried it.
+    Relayed,
+}
+
+/// A proposal that waits for the anchor, how it arrived, and where its answer goes.
 #[cfg(desktop)]
 struct ProposalRequest {
+    origin: ProposalOrigin,
     proposal: SignedProposal,
     reply: oneshot::Sender<ProposalOutcome>,
 }
@@ -1738,9 +1762,13 @@ impl ServiceState {
         recovery: &mut Vec<RecoveryRequest>,
         resets: &mut Vec<ResetReply>,
     ) -> Result<Next, String> {
-        if !host.sync_enabled()? {
+        let enabled = host.sync_enabled()?;
+        if !enabled {
             host.stop_serving_members().await;
-            return Ok(Next::Idle);
+            // A device that lost its linking key resets after it was unlinked.
+            if resets.is_empty() {
+                return Ok(Next::Idle);
+            }
         }
         let pool = host.connect_for_sync().await?;
         let vault_id = host.active_vault_id()?;
@@ -1768,8 +1796,33 @@ impl ServiceState {
                     runtime.set_pairing_charter(None)?;
                 }
             }
+            // Nothing is founded or sealed again by a vault that does not sync, a phone, or a
+            // device whose id is about to be replaced.
+            let reset = outcome.is_ok();
             for reply in resets.drain(..) {
                 let _ = reply.send(outcome.clone());
+            }
+            if !enabled || (reset && (cfg!(mobile) || manager.identity_lost()?)) {
+                return Ok(Next::Idle);
+            }
+        }
+        #[cfg(desktop)]
+        if peer.is_none() && !host.is_server() {
+            let vault_files = host.sync_files(&vault_id)?;
+            let founded_before = {
+                let mut conn = acquire(&pool).await?;
+                identity::founded_under_replaced_id(
+                    &host.engine()?,
+                    &mut conn,
+                    &vault_files,
+                    &host.device_id()?,
+                )
+                .await?
+            };
+            if founded_before {
+                self.clear_sync_state(host, &pool, &vault_id).await?;
+                runtime.stability.clear();
+                runtime.set_pairing_charter(None)?;
             }
         }
         let session =
@@ -2395,11 +2448,12 @@ impl ServiceState {
         }
     }
 
-    /// Reset sync state on the coordinator: unlinks every device linked for the vault, because
-    /// each pinned the charter the reset discards, clears the engine tables of every space, and
-    /// removes this installation's writer state of every space. The rest of the pass founds a new
-    /// personal space with a new charter and republishes every current row, and unlinked devices
-    /// pair again. Shared spaces are left to their other members: this device takes part in one
+    /// Reset sync state on the coordinator or an unlinked device: unlinks every device linked for
+    /// the vault, because each pinned the charter the reset discards, clears the engine tables of
+    /// every space, and removes this installation's writer state of every space. On a desktop
+    /// that syncs and holds its linking key, the rest of the pass founds a new personal space
+    /// with a new charter and republishes every current row, and unlinked devices pair again. A
+    /// device that lost its key founds nothing until it has a new id. Shared spaces are left to their other members: this device takes part in one
     /// again once it is enrolled again. A pending handoff refuses the reset before anything
     /// changes.
     async fn reset_sync_state<H: SyncHost>(
@@ -2413,6 +2467,28 @@ impl ServiceState {
         for peer in manager.linked_peers_for(vault_id)? {
             manager.unlink_device(&peer.device_id)?;
         }
+        self.clear_sync_state(host, pool, vault_id).await?;
+        // A server marker alone would keep a phone syncing a space it no longer holds.
+        #[cfg(mobile)]
+        {
+            let marker = host.sync_files(vault_id)?.server_sync_path();
+            match std::fs::remove_file(&marker) {
+                Ok(()) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => return Err(format!("remove the server sync marker: {error}")),
+            }
+        }
+        Ok(())
+    }
+
+    /// Clears the engine tables of every space and this installation's writer state of every
+    /// space, keeping the links, the domain rows, and the keys.
+    async fn clear_sync_state<H: SyncHost>(
+        &mut self,
+        host: &H,
+        pool: &SqlitePool,
+        vault_id: &str,
+    ) -> Result<(), String> {
         *self = Self {
             vault_id: Some(vault_id.to_string()),
             view: std::mem::take(&mut self.view),

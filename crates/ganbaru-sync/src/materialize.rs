@@ -19,7 +19,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use ganbaru_sync_contracts::{Field, GroupId, TableId, Value, WriterId};
+use ganbaru_sync_contracts::{Field, GroupId, SpaceId, TableId, Value, WriterId};
 use sqlx::error::ErrorKind;
 use sqlx::{AssertSqlSafe, SqliteConnection};
 
@@ -29,11 +29,13 @@ use crate::enforce;
 use crate::error::{SyncError, SyncResult, corrupt};
 use crate::hooks::{ChangeNotice, ConcurrentVersion, Notices};
 use crate::hydrate::{self, Elision};
+use crate::log;
 use crate::manifest::scopes::{Parent, ScopeRule};
 use crate::manifest::{
     ColumnSpec, ColumnType, Deletion, GroupSpec, MergeKind, OwnedTable, Resolution, TableSpec,
 };
 use crate::merge::{self, MergedRows, RowState};
+use crate::merge_base;
 use crate::publication;
 use crate::refused::{Refusal, RefusalKind};
 use crate::seal::{self, InvalidRow};
@@ -433,7 +435,7 @@ async fn desired(
 }
 
 /// The concurrent versions of each group of `table` its hook settles, for groups that keep
-/// more than one.
+/// more than one, without the contexts [`settle`] reads.
 fn concurrent_versions(
     engine: &Engine,
     table: &'static TableSpec,
@@ -459,6 +461,8 @@ fn concurrent_versions(
                 .into_iter()
                 .map(|version| ConcurrentVersion {
                     writer: version.writer,
+                    seq: version.seq,
+                    context: None,
                     clock: version.clock,
                     value: version.value.clone(),
                     won: won == Some(version.writer),
@@ -904,9 +908,11 @@ async fn has_capture(conn: &mut SqliteConnection, table: TableId, key: &str) -> 
 /// domain row, with the derived columns the adapter computes from it, and captured as a local
 /// edit of its group; its row joins `changed`. A reference column of the value must name a row
 /// one of the versions names, and is written resolved as a winner's would be.
+#[allow(clippy::too_many_arguments)]
 async fn settle(
     engine: &Engine,
     conn: &mut SqliteConnection,
+    space: SpaceId,
     visibility: &mut Visibility,
     plans: &[BTreeMap<String, Desired>],
     changed: &mut [BTreeSet<String>],
@@ -934,8 +940,20 @@ async fn settle(
                 continue;
             }
             for (group, versions) in concurrent {
+                let mut versions = versions.clone();
+                for version in &mut versions {
+                    version.context = log::load_context(conn, space, version.writer, version.seq)
+                        .await?
+                        .flatten();
+                }
+                let versions = versions.as_slice();
+                let base = if engine.manifest().retains_bases(table.id, group.id) {
+                    merge_base::derive(conn, space, table.id, key, group.id, versions).await?
+                } else {
+                    None
+                };
                 let decided = hook
-                    .settle(&mut *conn, table, key, group.id, versions)
+                    .settle(&mut *conn, table, key, group.id, versions, base.as_ref())
                     .await
                     .map_err(|error| SyncError::Hook {
                         table: table.name,
@@ -1319,7 +1337,7 @@ pub(crate) async fn execute(
     visibility: &mut Visibility,
     plan: Plan,
     kept: &BTreeSet<RowRef>,
-    settles: bool,
+    settles: Option<SpaceId>,
     now_ms: u64,
 ) -> SyncResult<Execution> {
     let tables = engine.manifest().tables;
@@ -1352,10 +1370,11 @@ pub(crate) async fn execute(
         refusals,
         ..Materialized::default()
     };
-    if settles {
+    if let Some(space) = settles {
         settle(
             engine,
             conn,
+            space,
             visibility,
             &plans,
             &mut changed,

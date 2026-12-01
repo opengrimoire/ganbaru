@@ -36,6 +36,10 @@ pub const PROPOSAL_HASH_DOMAIN: &[u8] = b"ganbaru-sync/proposal-hash/v1";
 pub const AUTHORIZATION_ENTRY_DOMAIN: &[u8] = b"ganbaru-sync/auth-entry/v1";
 /// Builder device signature over a checkpoint header digest and payload digest.
 pub const CHECKPOINT_DOMAIN: &[u8] = b"ganbaru-sync/checkpoint/v1";
+/// Joining device signature over the log head request it leaves for the anchor of a space.
+pub const RELAY_HEAD_REQUEST_DOMAIN: &[u8] = b"ganbaru-sync/relay-head-request/v1";
+/// Anchor device signature over the log head that answers a head request.
+pub const RELAY_HEAD_DOMAIN: &[u8] = b"ganbaru-sync/relay-head/v1";
 /// Checksum of a recovery kit code.
 pub const RECOVERY_KIT_DOMAIN: &[u8] = b"ganbaru-sync/recovery-kit/v1";
 /// Derivation of a personal space id from a vault id.

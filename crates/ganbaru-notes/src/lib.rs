@@ -28,6 +28,7 @@ pub mod sync_apply;
 pub mod sync_keys;
 pub mod sync_repair;
 pub mod templates;
+pub mod text_merge;
 pub mod transfers;
 pub mod undo_state;
 pub mod validation;

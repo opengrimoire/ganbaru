@@ -408,7 +408,11 @@ export const vaultHandoff = {
   bundleRequestLimit:
     "This device asked for the vault too many times in the last hour. Wait a while, then try again.",
   deviceKeyMissing:
-    "This device's linking key is missing from the system keyring. Unlink this device, then link it again.",
+    "This device's linking key is missing from the system keyring. Unlink this device if it is linked, reset sync in each of its vaults, restart Ganbaru, then link it again.",
+  identityResetMessage:
+    "Start sync over on this device? Your data stays here and the keys of its old identity go unused, but every device of yours linked to this vault is unlinked and shared projects stay as personal copies. Linking this device to another one copies that vault here, so changes it never sent stay only in the backup of the vault in use.",
+  identityResetDone: "Sync was reset; restart Ganbaru to create a new linking key.",
+  identityResetFailed: "Sync could not be reset",
   deviceKeyUnavailable:
     "This device's linking key could not be read from the system keyring. Unlock the keyring or sign in again, then retry.",
   linkingDisabled:

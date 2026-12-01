@@ -117,6 +117,7 @@ impl<H: SyncHost> Session<'_, H> {
             self.attach_space_keys(writer).await?;
             return Ok(true);
         }
+        let device_id = self.host.device_id()?;
         let files = self.space_files.clone();
         let keys = self.keys.clone();
         let (device_key, stored) = blocking(move || {
@@ -132,7 +133,7 @@ impl<H: SyncHost> Session<'_, H> {
                 &mut conn,
                 &self.ctx,
                 &self.space_files,
-                &device_key,
+                (&device_id, &device_key),
                 stored,
             )
             .await?

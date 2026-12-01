@@ -22,8 +22,9 @@
 //! instead, see [`crate::service::child_relay`]: it queues the same proposal for the mailbox of
 //! the person whose device anchors the parent, and once that person's grant arrives it fetches
 //! the checkpoint once through the relay the parent's log names and imports it against the same
-//! charter digest. The import stays joining until a LAN exchange with the child's anchor
-//! confirms it, as an invitation join through a relay grant does.
+//! charter digest. The import stays joining until the child's anchor confirms it, over the LAN
+//! or with a head it signed for this device and left at the child's relay, as an invitation
+//! join through a relay grant does.
 //!
 //! Nothing here is stored: each pass reads the parent's binds and the child's join state
 //! again, so a step cut short resumes from what the vault holds. A replayed enrollment is
@@ -39,6 +40,7 @@ use crate::keys::SpaceKeys;
 use crate::now_ms;
 use crate::peers::admission::MemberRefusal;
 use crate::records::{RecordExchange, RecordSession, peer_class};
+use crate::relay::head::{Confirming, HeadAsk, ReportedHead, confirm_reported, quarantined};
 use crate::relay::{RelayCheckpoint, RelayTarget, fetch_relay_checkpoint};
 use crate::service::child_relay::OutgoingChildEnroll;
 use crate::service::host::SyncHost;
@@ -50,7 +52,7 @@ use ganbaru_handoff::pairing::PairingManager;
 use ganbaru_handoff::protocol::relay::{RelayCheckpointLocator, RelayCheckpointSecret};
 use ganbaru_handoff::protocol::{ControlMessage, PROTOCOL_VERSION};
 use ganbaru_sync::{
-    AuthorizationView, JoinConfirmation, Joiner, SpaceContext, SpaceKeyHolder, local,
+    AuthorizationView, JoinConfirmation, Joiner, SelectedHead, SpaceContext, SpaceKeyHolder, local,
     local::BoundChild,
 };
 use ganbaru_sync_contracts::{
@@ -572,8 +574,8 @@ async fn enroll<H: SyncHost>(
 
 /// Enrolls this device in `child` through the relay: imports the checkpoint of a grant the
 /// person `anchor` sent for this device, spending it, or else queues a request for that
-/// person's mailbox and waits. The import stays joining until a LAN exchange with the child's
-/// anchor confirms it.
+/// person's mailbox and waits. The import stays joining until [`confirm`] hears from the child's
+/// anchor.
 async fn enroll_over_relay<H: SyncHost>(
     with: &Enrolling<'_, '_, H>,
     parent: &SpaceContext,
@@ -747,8 +749,9 @@ async fn import<H: SyncHost>(
 }
 
 /// Confirms the join of the imported child `ctx` while it is joining: exchanges records with
-/// the anchor its imported log names and confirms the head the anchor reports when it extends
-/// the imported one. Returns whether the join was confirmed.
+/// the anchor its imported log names, or with the relay that log names when the anchor is out of
+/// reach, and confirms the head the anchor reports when it extends the imported one. Returns
+/// whether the join was confirmed.
 async fn confirm<H: SyncHost>(
     personal: &Session<'_, H>,
     links: &[SpaceLink],
@@ -771,13 +774,69 @@ async fn confirm<H: SyncHost>(
     let Some(anchor) = view.as_ref().and_then(anchor_of) else {
         return Ok(false);
     };
-    let Some(link) = link_to(links, &anchor.device_id) else {
-        return Ok(false);
+    let direct = match link_to(links, &anchor.device_id) {
+        Some(link) => direct_head(&session, link, records, &anchor.device_id, ctx)
+            .await
+            .map(Some),
+        None => Ok(None),
     };
+    let reported = match direct {
+        Ok(Some(head)) => ReportedHead::Direct(head),
+        unreached => {
+            let ask = HeadAsk {
+                engine: &session.engine,
+                pool: &session.pool,
+                ctx,
+                own_device_id: &own.device_id,
+                records,
+                keys: &own.keys,
+                quarantine: session.files.quarantine_path(),
+                loopback: RELAY_LOOPBACK,
+            };
+            match (ask.ask().await, unreached) {
+                (Ok(Some(head)), _) => ReportedHead::Attested(Box::new(head)),
+                (Ok(None), Err(direct)) => return Err(direct),
+                (Ok(None), Ok(_)) => return Ok(false),
+                (Err(error), Err(direct)) => {
+                    return Err(format!("{direct}; relay log head: {error}"));
+                }
+                (Err(error), Ok(_)) => return Err(format!("relay log head: {error}")),
+            }
+        }
+    };
+    let quarantined = quarantined(session.files.quarantine_path()).await?;
+    let now = i64::try_from(now_ms()?).map_err(|_| "the clock is out of range".to_string())?;
+    let mut tx = session
+        .pool
+        .begin()
+        .await
+        .map_err(|error| format!("start a join confirmation: {error}"))?;
+    let by = Confirming {
+        engine: &session.engine,
+        ctx,
+        own_device_id: &own.device_id,
+        quarantined: &quarantined,
+    };
+    let confirmation = confirm_reported(by, &mut tx, &reported, now).await?;
+    tx.commit()
+        .await
+        .map_err(|error| format!("commit the join confirmation: {error}"))?;
+    Ok(confirmation == JoinConfirmation::Confirmed)
+}
+
+/// Exchanges records of the child `ctx` with `anchor` over `link` and asks it for the head of
+/// its log.
+async fn direct_head<H: SyncHost>(
+    session: &Session<'_, H>,
+    link: &SpaceLink,
+    records: &RecordExchange,
+    anchor: &str,
+    ctx: &SpaceContext,
+) -> Result<SelectedHead, String> {
     let ids = ids_in(link, ctx.space);
     let class = {
         let mut conn = acquire(&session.pool).await?;
-        peer_class(&session.engine, &mut conn, ctx, &anchor.device_id)
+        peer_class(&session.engine, &mut conn, ctx, anchor)
             .await
             .map_err(|error| error.to_string())?
     };
@@ -788,7 +847,7 @@ async fn confirm<H: SyncHost>(
         pool: &session.pool,
         ctx,
         state: records,
-        peer: &anchor.device_id,
+        peer: anchor,
         peer_class: class,
     }
     .exchange()
@@ -798,24 +857,10 @@ async fn confirm<H: SyncHost>(
         .request(ControlMessage::SyncLogHead {
             protocol_version: PROTOCOL_VERSION,
             space_id: ids.space_id.clone(),
-            device_id: own.device_id.clone(),
+            device_id: ids.device_id.clone(),
         })
         .await?;
-    let reported = reported_head(answer)?;
-    let mut tx = session
-        .pool
-        .begin()
-        .await
-        .map_err(|error| format!("start a join confirmation: {error}"))?;
-    let confirmation = session
-        .engine
-        .confirm_join(&mut tx, ctx.space, &reported)
-        .await
-        .map_err(|error| format!("confirm the join: {error}"))?;
-    tx.commit()
-        .await
-        .map_err(|error| format!("commit the join confirmation: {error}"))?;
-    Ok(confirmation == JoinConfirmation::Confirmed)
+    reported_head(answer)
 }
 
 #[cfg(test)]

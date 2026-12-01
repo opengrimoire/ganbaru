@@ -1,7 +1,23 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createTextRichText } from "$lib/notes/rich-text/core";
 import type { NotesBlockUpdate, NotesRichText } from "$lib/notes/types";
-import { notesBlockContentEqual, notesCaretAfterRefresh, rebaseNotesBlockEdit } from "./block-rebase";
+import {
+  notesBlockContentEqual,
+  notesCaretAfterRefresh,
+  rebaseNotesBlockEdit as rebaseWithMerge,
+  type NotesBlockRebase,
+} from "./block-rebase";
+
+const abstain = async () => null;
+
+/** Rebases with a text merge that fails the test when it is called without need. */
+function rebaseNotesBlockEdit(
+  base: NotesBlockUpdate | undefined,
+  local: NotesBlockUpdate,
+  canonical: NotesBlockUpdate | null,
+): Promise<NotesBlockRebase> {
+  return rebaseWithMerge(base, local, canonical, async () => { throw new Error("unexpected text merge"); });
+}
 
 function text(content: string): NotesRichText[] {
   return [createTextRichText(content)];
@@ -20,58 +36,88 @@ function toggle(content: string, open: boolean): NotesBlockUpdate {
 }
 
 describe("rebaseNotesBlockEdit", () => {
-  it("keeps the local text when a remote edit to the block changed only its kind", () => {
-    const result = rebaseNotesBlockEdit(paragraph("Draft"), paragraph("Draft and more"), heading("Draft"));
+  it("keeps the local text when a remote edit to the block changed only its kind", async () => {
+    const result = await rebaseNotesBlockEdit(paragraph("Draft"), paragraph("Draft and more"), heading("Draft"));
     expect(result).toEqual({ kind: "rebased", update: heading("Draft and more") });
   });
 
-  it("takes the remote text when the editor changed only the kind", () => {
-    const result = rebaseNotesBlockEdit(paragraph("Draft"), paragraph("Draft", "red"), paragraph("Remote draft"));
+  it("takes the remote text when the editor changed only the kind", async () => {
+    const result = await rebaseNotesBlockEdit(paragraph("Draft"), paragraph("Draft", "red"), paragraph("Remote draft"));
     expect(result).toEqual({ kind: "rebased", update: paragraph("Remote draft", "red") });
   });
 
-  it("reports a conflict when both sides changed the text differently", () => {
-    expect(rebaseNotesBlockEdit(paragraph("Draft"), paragraph("Mine"), paragraph("Theirs"))).toEqual({ kind: "conflict" });
+  it("takes the merged text when both sides changed the text and it merges", async () => {
+    const merge = vi.fn(async () => ({ rich_text: text("My draft two") }));
+    const result = await rebaseWithMerge(paragraph("Draft one"), paragraph("My draft one"), paragraph("Draft two"), merge);
+    expect(result).toEqual({ kind: "rebased", update: paragraph("My draft two") });
+    expect(merge).toHaveBeenCalledWith(
+      { rich_text: text("Draft one") },
+      { rich_text: text("My draft one") },
+      { rich_text: text("Draft two") },
+    );
   });
 
-  it("does not report a conflict when both sides typed the same text", () => {
-    expect(rebaseNotesBlockEdit(paragraph("Draft"), paragraph("Same"), paragraph("Same"))).toEqual({
+  it("keeps the kind and view rules when the text merges", async () => {
+    const merge = async () => ({ rich_text: text("Merged") });
+    expect(await rebaseWithMerge(paragraph("Draft"), paragraph("Mine"), heading("Theirs"), merge)).toEqual({
+      kind: "rebased",
+      update: heading("Merged"),
+    });
+    expect(await rebaseWithMerge(toggle("Draft", true), toggle("Mine", false), toggle("Theirs", true), merge)).toEqual({
+      kind: "rebased",
+      update: toggle("Merged", false),
+    });
+  });
+
+  it("gives the merged update again when replayed from the canonical content", async () => {
+    const canonical = paragraph("Theirs");
+    const first = await rebaseWithMerge(paragraph("Draft"), paragraph("Mine"), canonical, async () => ({ rich_text: text("Merged") }));
+    if (first.kind !== "rebased") throw new Error("expected a rebased update");
+    expect(await rebaseNotesBlockEdit(canonical, first.update, canonical)).toEqual(first);
+  });
+
+  it("reports a conflict when both sides changed the text and the merge abstains", async () => {
+    expect(await rebaseWithMerge(paragraph("Draft"), paragraph("Mine"), paragraph("Theirs"), abstain)).toEqual({ kind: "conflict" });
+  });
+
+  it("does not report a conflict when both sides typed the same text", async () => {
+    expect(await rebaseNotesBlockEdit(paragraph("Draft"), paragraph("Same"), paragraph("Same"))).toEqual({
       kind: "rebased",
       update: paragraph("Same"),
     });
   });
 
-  it("reports a removed block when the canonical block is gone", () => {
-    expect(rebaseNotesBlockEdit(paragraph("Draft"), paragraph("Mine"), null)).toEqual({ kind: "removed" });
+  it("reports a removed block when the canonical block is gone", async () => {
+    expect(await rebaseNotesBlockEdit(paragraph("Draft"), paragraph("Mine"), null)).toEqual({ kind: "removed" });
   });
 
-  it("keeps the local content when the block was only moved elsewhere", () => {
+  it("keeps the local content when the block was only moved elsewhere", async () => {
     // A move changes the parent and order key, which are not content, so the canonical content equals the base.
-    expect(rebaseNotesBlockEdit(paragraph("Draft"), paragraph("Draft typed"), paragraph("Draft"))).toEqual({
+    expect(await rebaseNotesBlockEdit(paragraph("Draft"), paragraph("Draft typed"), paragraph("Draft"))).toEqual({
       kind: "rebased",
       update: paragraph("Draft typed"),
     });
   });
 
-  it("treats any text difference as a conflict when the base is unknown", () => {
-    expect(rebaseNotesBlockEdit(undefined, paragraph("Mine"), paragraph("Theirs"))).toEqual({ kind: "conflict" });
-    expect(rebaseNotesBlockEdit(undefined, paragraph("Same", "red"), paragraph("Same"))).toEqual({
+  it("treats any text difference as a conflict when the base is unknown", async () => {
+    expect(await rebaseNotesBlockEdit(undefined, paragraph("Mine"), paragraph("Theirs"))).toEqual({ kind: "conflict" });
+    expect(await rebaseNotesBlockEdit(undefined, paragraph("Same", "red"), paragraph("Same"))).toEqual({
       kind: "rebased",
       update: paragraph("Same", "red"),
     });
   });
 
-  it("keeps the device-local view state of the editor", () => {
-    const result = rebaseNotesBlockEdit(toggle("Draft", true), toggle("Draft typed", false), toggle("Draft", true));
+  it("keeps the device-local view state of the editor", async () => {
+    const result = await rebaseNotesBlockEdit(toggle("Draft", true), toggle("Draft typed", false), toggle("Draft", true));
     expect(result).toEqual({ kind: "rebased", update: toggle("Draft typed", false) });
   });
 
-  it("gives the same update when reapplied on the same canonical content", () => {
+  it("gives the same update when reapplied on the same canonical content", async () => {
     const canonical = heading("Draft");
-    const first = rebaseNotesBlockEdit(paragraph("Draft"), paragraph("Draft and more"), canonical);
+    const first = await rebaseNotesBlockEdit(paragraph("Draft"), paragraph("Draft and more"), canonical);
     if (first.kind !== "rebased") throw new Error("expected a rebased update");
-    expect(rebaseNotesBlockEdit(paragraph("Draft"), first.update, canonical)).toEqual(first);
-    expect(rebaseNotesBlockEdit(canonical, first.update, canonical)).toEqual(first);
+    expect(await rebaseNotesBlockEdit(paragraph("Draft"), first.update, canonical)).toEqual(first);
+    expect(await rebaseNotesBlockEdit(canonical, first.update, canonical)).toEqual(first);
   });
 
   it("compares content regardless of key order and view state", () => {

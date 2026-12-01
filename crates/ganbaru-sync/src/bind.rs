@@ -39,6 +39,7 @@ use crate::error::{SyncError, SyncResult, corrupt};
 use crate::log::{self, seq_i64, stored_u64};
 use crate::manifest::scopes::ScopeRule;
 use crate::merge::{self, Batch, table_param};
+use crate::merge_base;
 use crate::op_state::{self, OpMove, OpState};
 use crate::scope::{Home, Overlay, Resolver, Unresolved};
 use crate::{Engine, SpaceContext, apply, enforce, exclusion, materialize, reseal, seal, sql};
@@ -1060,9 +1061,11 @@ async fn rehome(
             .bind(&key)
             .execute(&mut *conn)
             .await?;
+        merge_base::clear_row(conn, table, &key).await?;
         batch.dirty.insert((table, key));
     }
-    Ok(())
+    merge_base::lose_history(conn, ctx.space).await?;
+    merge_base::lose_history(conn, bound.child).await
 }
 
 /// Applies the rolled back operations again, in order, against the settled homes. A local

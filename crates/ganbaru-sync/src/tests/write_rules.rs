@@ -20,7 +20,7 @@ use super::block_on;
 use super::exclusion::late_changes;
 use super::groups::reseal_chain;
 use super::notes::{BLOCK_B, CREATED, EDITED, PAGE, page_sql};
-use super::people::{access, admit, guest, join, propose, remove_person};
+use super::people::{access, admit, device_named, guest, join, propose, remove_person};
 use super::projects::{PROJECT, project_sql, task_sql};
 use super::replica::{
     Identity, Replica, anchor_device_key, committed, device_key, forge_change, forge_changes,
@@ -69,8 +69,9 @@ pub(super) async fn member(
     )
     .await
     .unwrap();
-    let device = format!("guest-{seed}.desktop");
-    join(anchor, &holder, &device, index).await;
+    let label = format!("guest-{seed}.desktop");
+    join(anchor, &holder, &label, index).await;
+    let device = device_named(&label);
     let mut replica = Replica::new(index, SALT).await;
     replica.identity = Identity::new([seed; 32], &device_key(&holder, index), &device, None);
     replica.device_id = device;

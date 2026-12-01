@@ -9,7 +9,7 @@ use super::engine::{
     membership_rows, memberships, node_parents, replicas, seed_note, title,
 };
 use super::fixture::{ITEMS_TABLE, NODES_TABLE, membership_key};
-use super::replica::{Replica, converge, pair};
+use super::replica::{Replica, converge, device_id, pair};
 use crate::SyncError;
 use crate::manifest::vault::quick_notes::{NOTES_TABLE, note_group};
 
@@ -36,7 +36,7 @@ async fn deleted_while_edited() -> Vec<Replica> {
         assert_eq!(entries[0].table, NOTES_TABLE);
         assert_eq!(entries[0].row_key, "note-1");
         assert_eq!(entries[0].presentation.title, "Edited");
-        assert_eq!(entries[0].device_id, "device-1");
+        assert_eq!(entries[0].device_id, device_id(1));
         let status = replica
             .engine
             .status(&mut replica.conn, &replica.ctx)
@@ -197,7 +197,7 @@ fn a_child_edited_while_its_parent_is_deleted_is_offered_under_the_parent() {
             assert_eq!(replica.count("SELECT count(*) FROM fixture_nodes").await, 0);
             assert_eq!(
                 single_entry(replica).await,
-                (NODES_TABLE, "n-1".to_string(), 2, "device-1".to_string())
+                (NODES_TABLE, "n-1".to_string(), 2, device_id(1))
             );
             assert_eq!(
                 descendant_keys(replica, NODES_TABLE, "n-1").await,
@@ -274,7 +274,7 @@ fn a_root_stops_being_flagged_when_its_edited_hidden_child_is_shown_again() {
         assert!(node_parents(observer).await.is_empty());
         assert_eq!(
             single_entry(observer).await,
-            (NODES_TABLE, "n-1".to_string(), 1, "device-1".to_string())
+            (NODES_TABLE, "n-1".to_string(), 1, device_id(1))
         );
 
         let (observer, mover) = pair(&mut replicas, 3, 2);
@@ -327,7 +327,7 @@ fn a_hidden_derived_key_child_is_offered_with_its_deleted_parent() {
             assert!(memberships(replica).await.is_empty());
             assert_eq!(
                 single_entry(replica).await,
-                (ITEMS_TABLE, "item-1".to_string(), 1, "device-1".to_string())
+                (ITEMS_TABLE, "item-1".to_string(), 1, device_id(1))
             );
             let descendants = replica
                 .engine

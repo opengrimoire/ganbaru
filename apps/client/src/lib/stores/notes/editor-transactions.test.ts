@@ -5,12 +5,13 @@ import type { NotesCompoundEdit } from "$lib/api/notes/compound-edits";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { applyBlockUpdate, blockIndent, blockEditableRichText, blockPlainText, blockUpdateWithIndent, createBlockUpdate, createBlockWrite } from "$lib/notes/blocks/factory";
 import { buildNotesChildIdsByParent, flattenNotesBlockTree, notesIndentationContextIds } from "$lib/notes/blocks/tree";
+import { createTextRichText } from "$lib/notes/rich-text/core";
 import { parseNotesBlock } from "$lib/notes/blocks/validation";
 import { notesNumberedListOrdinals } from "$lib/notes/blocks/editor-ui";
 import { notesBlockOutlineFromBlock, notesOutlineSubtreeIds } from "$lib/notes/blocks/outline";
 import type { NotesAppendBlockChildrenRequest, NotesBlock, NotesBlockUpdate, NotesBlockWrite, NotesDatabaseCreateRequest, NotesParent } from "$lib/notes/types";
 import { createNotesBlockActions } from "./block-actions";
-import { createNotesBlockPersistence } from "./persistence";
+import { createNotesBlockPersistence, type NotesBlockPersistenceContext } from "./persistence";
 import { NotesTreeProjectionController } from "./tree-projection.svelte";
 import { createNotesUndoController } from "./undo";
 
@@ -20,6 +21,11 @@ const api = vi.hoisted(() => ({
   createNotesDatabase: vi.fn(),
 }));
 vi.mock("$lib/api/notes", () => api);
+const conflictsApi = vi.hoisted(() => ({
+  mergeNotesBlockText: vi.fn<() => Promise<Record<string, unknown> | null>>(),
+  recordNotesSetAsideEdit: vi.fn(async () => "snapshot"),
+}));
+vi.mock("$lib/api/notes/conflicts", () => conflictsApi);
 let compoundAdapter = createNotesCompoundTestAdapter(api);
 vi.mock("$lib/api/notes/compound-edits", () => ({ applyNotesCompoundEdit: (request: NotesCompoundEdit) => compoundAdapter(request) }));
 const pageId = "00000000-0000-4000-8000-000000000001";
@@ -41,6 +47,7 @@ function editor(
   initialBlocks?: NotesBlock[],
   prepareIndentation?: (ids: readonly string[], direction: "nest" | "outdent") => void | Promise<void>,
   prepareBlockDeletion?: (blockId: string) => void | Promise<void>,
+  persistenceOptions: Partial<NotesBlockPersistenceContext> = {},
 ) {
   let release!: () => void;
   const gate = new Promise<void>((resolve) => { release = resolve; });
@@ -107,11 +114,13 @@ function editor(
     reconcileCanonicalBlocks: (blocks) => undo.reconcileCanonicalBlocks(blocks),
     readBlock: (id) => projection.blocksById[id], beforeSave: async () => undefined,
     replaceBlock: (block) => projection.replaceBlock(block), setLoadError: error, debounceMs: 250,
+    ...persistenceOptions,
   });
   projection.setLocalChangeMarker(persistence.markBlockLocallyChanged);
   const undo = createNotesUndoController({
     applyPostMutation: (result) => projection.applyPostMutation(result),
     readCanonicalRevision: persistence.readCanonicalRevision,
+    captureToken: persistence.captureToken, mergedSince: persistence.mergedSince,
     acknowledgeCanonicalBlocks: persistence.acknowledgeCanonicalBlocks,
     readSelectedPageId: () => pageId, readTreeState: () => projection.treeState(),
     loadPageTreeForUndo: async () => undefined, requestBlockFocus: focus,
@@ -149,6 +158,176 @@ function editor(
 }
 
 afterEach(() => { vi.clearAllMocks(); });
+
+describe("Notes structural edits and undo around a text merge", () => {
+  const text = (block: NotesBlock | undefined) => block ? blockPlainText(block) : undefined;
+  const revised = (block: NotesBlock, revision: string): NotesBlock => (
+    { ...block, edit_revision: revision.repeat(64), content_revision: revision.repeat(64) }
+  );
+  const refused = (id: string) => new Error(`Notes edit conflict: block ${id} changed; reload before retrying`);
+
+  /** An editor with "1 two" typed in the last block while another device saved "one 2", on storage that checks revisions. */
+  async function diverged() {
+    const first = revised(fromWrite(createBlockWrite(firstId, "paragraph", "First")), "0");
+    const last = revised(fromWrite(createBlockWrite(lastId, "paragraph", "one two")), "a");
+    const onConflict = vi.fn();
+    let h!: ReturnType<typeof editor>;
+    h = editor([first, last], undefined, undefined, {
+      onConflict,
+      currentPageId: () => pageId,
+      readCanonicalBlock: async (id) => h.stored.get(id) ?? null,
+      onBlockConflict: () => undefined,
+    });
+    h.release();
+    h.stored.set(lastId, revised(applyBlockUpdate(last, createBlockUpdate("paragraph", "one 2")), "b"));
+    let finishSave: (() => void) | null = null;
+    let pauseSave = false;
+    let revision = 0;
+    api.updateNotesBlock.mockImplementation(async (id: string, update: NotesBlockUpdate, expected?: string) => {
+      const block = h.stored.get(id);
+      if (!block) throw new Error(`Missing block ${id}`);
+      if (expected !== undefined && block.content_revision !== expected) throw refused(id);
+      if (pauseSave) await new Promise<void>((resolve) => { finishSave = resolve; });
+      const saved = revised(applyBlockUpdate(block, update), ["c", "d", "e", "f"][revision++ % 4]);
+      h.stored.set(id, saved);
+      return saved;
+    });
+    const unchecked = compoundAdapter;
+    compoundAdapter = async (request) => {
+      for (const [id, expected] of Object.entries(request.expected_blocks)) {
+        if (h.stored.get(id)?.edit_revision !== expected) throw refused(id);
+      }
+      return unchecked(request);
+    };
+    let finishMerge: (() => void) | null = null;
+    let pauseMerge = false;
+    conflictsApi.mergeNotesBlockText.mockReset().mockImplementation(async () => {
+      if (pauseMerge) await new Promise<void>((resolve) => { finishMerge = resolve; });
+      return { rich_text: [createTextRichText("1 2")] };
+    });
+    await h.actions.updateBlockText(lastId, "1 two");
+    return {
+      ...h,
+      onConflict,
+      /** Runs the typed save until it waits in the named call, when one is named. */
+      async save(waitIn: "merge" | "save" | null) {
+        pauseMerge = waitIn === "merge";
+        pauseSave = waitIn === "save";
+        void h.persistence.flushPendingBlockSaves();
+        if (waitIn === "merge") await vi.waitFor(() => expect(finishMerge).not.toBeNull());
+        else if (waitIn === "save") await vi.waitFor(() => expect(finishSave).not.toBeNull());
+        else await h.persistence.flushPendingBlockSaves();
+      },
+      finish() {
+        pauseMerge = false;
+        pauseSave = false;
+        finishMerge?.();
+        finishSave?.();
+      },
+    };
+  }
+
+  const cases = (["join", "split"] as const).flatMap((edit) => (
+    [null, "merge", "save"] as const
+  ).map((waitIn) => [edit, waitIn] as const));
+
+  it.each(cases)("holds typing captured by a %s made before the merge (save waiting in %s)", async (edit, waitIn) => {
+    const h = await diverged();
+    if (waitIn) await h.save(waitIn);
+
+    if (edit === "join") await h.actions.mergeBlockWithPrevious(lastId);
+    else await h.actions.splitTextBlockAtSelection(lastId, 1, 1);
+    h.finish();
+    await h.persistence.flushPendingBlockSaves();
+
+    expect(text(h.stored.get(lastId))).toBe(waitIn === "save" ? "1 2" : "one 2");
+    expect(text(h.stored.get(firstId))).toBe("First");
+    expect(h.stored.get(lastId)?.in_trash).toBe(false);
+    expect([...h.stored.keys()]).toEqual([firstId, lastId]);
+    expect(h.persistence.readBlockConflict(lastId)?.mine).toMatchObject(createBlockUpdate("paragraph", "1 two"));
+    expect(h.onConflict).toHaveBeenCalled();
+    expect(h.error).not.toHaveBeenCalledWith(expect.any(String));
+  });
+
+  it("refuses a join made while later typing of the block is merged", async () => {
+    const h = await diverged();
+    await h.save("save");
+    await h.actions.updateBlockText(lastId, "1 two more");
+    await h.actions.mergeBlockWithPrevious(lastId);
+    h.finish();
+    await h.persistence.flushPendingBlockSaves();
+
+    expect(text(h.stored.get(firstId))).toBe("First");
+    expect(text(h.stored.get(lastId))).toBe("1 2");
+    expect(h.persistence.readBlockConflict(lastId)?.mine).toMatchObject(createBlockUpdate("paragraph", "1 two more"));
+  });
+
+  it.each(["join", "split"] as const)("commits a %s made after the merge", async (edit) => {
+    const h = await diverged();
+    await h.save(null);
+    expect(text(h.projection.blocksById[lastId])).toBe("1 2");
+
+    if (edit === "join") await h.actions.mergeBlockWithPrevious(lastId);
+    else await h.actions.splitTextBlockAtSelection(lastId, 1, 1);
+    await h.persistence.flushPendingBlockSaves();
+
+    expect(h.onConflict).not.toHaveBeenCalled();
+    expect(text(h.stored.get(edit === "join" ? firstId : lastId))).toBe(edit === "join" ? "First1 2" : "1");
+  });
+
+  it("refuses undo and redo of typing captured before the merge and keeps later history", async () => {
+    const h = await diverged();
+    await h.save(null);
+
+    await h.actions.updateBlockText(firstId, "First edited");
+    await h.persistence.flushPendingBlockSaves();
+    await h.undo.undo();
+    await h.undo.undo();
+    await h.persistence.flushPendingBlockSaves();
+
+    expect(text(h.stored.get(lastId))).toBe("1 2");
+    expect(text(h.projection.blocksById[lastId])).toBe("1 2");
+    expect(text(h.stored.get(firstId))).toBe("First");
+    expect(h.onConflict).toHaveBeenCalledOnce();
+
+    await h.undo.redo();
+    await h.undo.redo();
+    await h.persistence.flushPendingBlockSaves();
+
+    expect(text(h.stored.get(lastId))).toBe("1 2");
+    expect(text(h.stored.get(firstId))).toBe("First edited");
+    expect(h.onConflict).toHaveBeenCalledTimes(2);
+  });
+
+  it("refuses a tab label typed before the flush it runs merges the label", async () => {
+    const h = await diverged();
+    const tabId = "00000000-0000-4000-8000-000000000004";
+    h.projection.blocksById = {
+      ...h.projection.blocksById,
+      [tabId]: fromWrite(createBlockWrite(tabId, "tab")),
+      [lastId]: { ...h.projection.blocksById[lastId], parent: { type: "block_id", block_id: tabId } },
+    };
+
+    await h.actions.updateTabLabel(lastId, "1 two label");
+    await h.persistence.flushPendingBlockSaves();
+
+    expect(text(h.stored.get(lastId))).toBe("1 2");
+    expect(h.onConflict).toHaveBeenCalledOnce();
+  });
+
+  it("undoes typing made after the merge back to the merged text", async () => {
+    const h = await diverged();
+    await h.save(null);
+
+    await h.actions.updateBlockText(lastId, "1 2 after");
+    await h.persistence.flushPendingBlockSaves();
+    await h.undo.undo();
+    await h.persistence.flushPendingBlockSaves();
+
+    expect(text(h.stored.get(lastId))).toBe("1 2");
+    expect(h.onConflict).not.toHaveBeenCalled();
+  });
+});
 
 describe("Notes editing with delayed persistence", () => {
   it("replaces a selected database with a fresh paragraph and restores its original identity on undo", async () => {

@@ -156,7 +156,7 @@ async fn a_recovery_kit_is_created_only_before_the_vault_has_a_sync_space() {
         recovery: kept,
     };
     let founding = Founding {
-        device_id: "device-anchor",
+        device_id: "d-v9sdtbxb1jkza9sk0xckxtad2fsnymzk",
         tls_fingerprint: [12; 32],
         discovery_key: [13; 32],
         person: &person,
@@ -237,7 +237,7 @@ async fn found(
         recovery,
     };
     let founding = Founding {
-        device_id: "device-anchor",
+        device_id: "d-v9sdtbxb1jkza9sk0xckxtad2fsnymzk",
         tls_fingerprint: [12; 32],
         discovery_key: [13; 32],
         person,

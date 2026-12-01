@@ -68,7 +68,7 @@ fn project_sql(number: usize) -> String {
 }
 
 /// SQL adding task `id` to project `number` at `position`.
-fn task_sql(id: &str, number: usize, title: &str, position: u32) -> String {
+pub(super) fn task_sql(id: &str, number: usize, title: &str, position: u32) -> String {
     let created = quoted(CREATED);
     let order = quoted(&rank(position));
     format!(
@@ -91,7 +91,7 @@ fn seed(purpose: u8, space: SpaceId, index: usize) -> [u8; 32] {
 }
 
 /// A shared space every replica holds.
-struct Shared {
+pub(super) struct Shared {
     ctx: SpaceContext,
     charter: SignedCharter,
     root: String,
@@ -99,7 +99,7 @@ struct Shared {
 
 impl Shared {
     /// The child space entry that binds the space's root.
-    fn entry(&self) -> Entry {
+    pub(super) fn entry(&self) -> Entry {
         Entry::ChildSpace(ChildSpace {
             charter_digest: self.charter.hash(),
             space: self.ctx.space,
@@ -122,7 +122,7 @@ impl Shared {
 /// the space with its charter and a local writer, and replica 0 sequences the enrollment of
 /// every replica's device into the space's log. The charter reaches the replicas out of band,
 /// as an invitation carries it.
-async fn found(replicas: &mut [Replica], key: &str) -> Shared {
+pub(super) async fn found(replicas: &mut [Replica], key: &str) -> Shared {
     let person = person();
     let personal = replicas[0].ctx.space;
     let mut charter = test_charter(&person, personal).charter;
@@ -211,7 +211,7 @@ async fn found(replicas: &mut [Replica], key: &str) -> Shared {
 
 /// Applies every space the replica holds until none applies anything more: a bound space's
 /// operations wait for the bind in its parent's log, so one pass over the spaces is not enough.
-async fn apply_spaces(replica: &mut Replica) {
+pub(super) async fn apply_spaces(replica: &mut Replica) {
     let home = replica.ctx.space;
     loop {
         let mut applied = 0;
@@ -231,7 +231,7 @@ async fn apply_spaces(replica: &mut Replica) {
 /// Seals the replica's captures into every space it holds. Returns the operations sealed. A
 /// space whose log has not enrolled the replica's device yet refuses the seal, and the captures
 /// of its rows stay for a later one.
-async fn seal_spaces(replica: &mut Replica) -> usize {
+pub(super) async fn seal_spaces(replica: &mut Replica) -> usize {
     let home = replica.ctx.space;
     let mut sealed = 0;
     for space in replica.spaces() {
@@ -253,7 +253,7 @@ async fn seal_spaces(replica: &mut Replica) -> usize {
 
 /// Stores what `from` holds of `spaces`, in that order, and applies. Returns whether `to`
 /// stored anything.
-async fn exchange(to: &mut Replica, from: &mut Replica, spaces: &[SpaceId]) -> bool {
+pub(super) async fn exchange(to: &mut Replica, from: &mut Replica, spaces: &[SpaceId]) -> bool {
     let (home, from_home) = (to.ctx.space, from.ctx.space);
     let mut stored = false;
     for space in spaces {
@@ -273,7 +273,7 @@ async fn exchange(to: &mut Replica, from: &mut Replica, spaces: &[SpaceId]) -> b
 
 /// Exchanges every space between every pair, sealing in between, until nothing new is stored
 /// or sealed and every replica stores the same operations of every space.
-async fn settle(replicas: &mut [Replica]) {
+pub(super) async fn settle(replicas: &mut [Replica]) {
     let spaces = replicas[0].spaces();
     for _ in 0..32 {
         let mut stored = false;
@@ -384,7 +384,7 @@ async fn assert_settled(replicas: &mut [Replica]) {
 
 /// An anchor and `members` further replicas that hold [`PROJECTS`] projects in the personal
 /// space.
-async fn vault(salt: u64, members: usize) -> Vec<Replica> {
+pub(super) async fn vault(salt: u64, members: usize) -> Vec<Replica> {
     let mut anchor = Replica::anchor(0, salt).await;
     for number in 0..PROJECTS {
         anchor.exec(&project_sql(number)).await;

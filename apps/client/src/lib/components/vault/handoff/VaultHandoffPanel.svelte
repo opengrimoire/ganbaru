@@ -6,7 +6,7 @@
   import Settings from "@lucide/svelte/icons/settings";
   import Smartphone from "@lucide/svelte/icons/smartphone";
   import { onMount, untrack } from "svelte";
-  import { getSyncServerStatus, type SyncServerView } from "$lib/api/sync";
+  import { getSyncServerStatus, resetSyncState, type SyncServerView } from "$lib/api/sync";
   import ConfirmDialog from "$lib/components/ui/ConfirmDialog.svelte";
   import Loading from "$lib/components/ui/Loading.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
@@ -513,6 +513,23 @@
     }
   }
 
+  /** Resets sync on a device that lost its linking key, so its next start may create a new identity. */
+  async function resetLostIdentity(): Promise<void> {
+    confirmation = null;
+    const started = startHandoffAction("reset");
+    error = null;
+    try {
+      await resetSyncState();
+      await loadStatus();
+      notice = t("vaultHandoff.identityResetDone");
+    } catch (cause) {
+      console.warn("sync reset failed", cause);
+      error = t("vaultHandoff.identityResetFailed");
+    } finally {
+      finishHandoffAction(started);
+    }
+  }
+
   async function cancelReceive(): Promise<void> {
     try {
       await cancelDesktopBundleReceive();
@@ -986,6 +1003,16 @@
         <Settings size={14} strokeWidth={1.8} class="shrink-0 opacity-70" aria-hidden="true" />
       </button>
     {/if}
+    {#if presentation === "settings" && status.identityLost}
+      <div class="flex flex-col items-start gap-2 px-1">
+        <Notice class="text-[0.8rem] leading-5" message={t("vaultHandoff.deviceKeyMissing")} />
+        {#if !status.linked}
+          <button type="button" class={buttonClass} disabled={busy !== null} onclick={() => { confirmation = { kind: "resetSync" }; }}>
+            {t("sync.reset.action")}
+          </button>
+        {/if}
+      </div>
+    {/if}
     {#if presentation === "settings" && !status.linked && !status.serverSync}
       <SyncRecoveryKitSetup {buttonClass} printable={platform === "desktop"} />
       {#if platform === "desktop"}
@@ -1149,6 +1176,15 @@
     confirmLabel={t("vaultHandoff.recover")}
     cancelLabel={t("common.cancel")}
     onConfirm={() => void recover()}
+    onCancel={() => { confirmation = null; }}
+  />
+{:else if confirmation?.kind === "resetSync"}
+  <ConfirmDialog
+    title={t("sync.reset.title")}
+    message={t("vaultHandoff.identityResetMessage")}
+    confirmLabel={t("sync.reset.action")}
+    cancelLabel={t("common.cancel")}
+    onConfirm={() => void resetLostIdentity()}
     onCancel={() => { confirmation = null; }}
   />
 {:else if confirmation?.kind === "firstCopy"}

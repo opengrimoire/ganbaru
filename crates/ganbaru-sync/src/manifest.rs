@@ -93,6 +93,9 @@ pub const SYNC_TABLES: &[&str] = &[
     "sync_contested_classes",
     "sync_unique_class_rules",
     "sync_recovery_kit",
+    "sync_merge_bases",
+    "sync_merge_base_frontier",
+    "sync_merge_base_floor",
 ];
 
 /// Engine tables of device-bound state that every manifest classifies as `Local`, so snapshot
@@ -100,6 +103,7 @@ pub const SYNC_TABLES: &[&str] = &[
 pub const SYNC_LOCAL_TABLES: &[&str] = &[
     "sync_anchor_marks",
     "sync_baseline_verdicts",
+    "sync_checkpoint_keys",
     "sync_restated_groups",
     "sync_released_marks",
     "sync_space_joins",
@@ -1111,6 +1115,8 @@ pub struct Manifest {
     /// Scope and write rule of each replicated table, empty when the manifest declares none
     /// (see [`scopes`]).
     pub scopes: &'static [scopes::TableScope],
+    /// Groups whose superseded versions each device keeps as merge bases.
+    pub merge_bases: &'static [(TableId, GroupId)],
 }
 
 impl Manifest {
@@ -1154,7 +1160,21 @@ impl Manifest {
             local: leak(local),
             engine: leak(engine),
             scopes: &[],
+            merge_bases: &[],
         }
+    }
+
+    /// The same manifest with `groups` keeping merge bases.
+    pub fn with_merge_bases(self, groups: &'static [(TableId, GroupId)]) -> Self {
+        Self {
+            merge_bases: groups,
+            ..self
+        }
+    }
+
+    /// Whether superseded versions of `group` are kept as merge bases.
+    pub fn retains_bases(&self, table: TableId, group: GroupId) -> bool {
+        self.merge_bases.contains(&(table, group))
     }
 
     /// The seed statements of the domains' `Local` tables.

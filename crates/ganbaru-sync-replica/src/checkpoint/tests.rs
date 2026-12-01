@@ -200,7 +200,7 @@ fn a_built_checkpoint_serves_bounded_chunks_and_nothing_past_its_end() {
 
 #[test]
 fn held_checkpoints_stay_within_the_byte_bound_and_the_newest_is_always_kept() {
-    let key: CheckpointDeviceKey = Arc::new(|_| Box::pin(async { Err("no key".to_string()) }));
+    let key: CheckpointKeys = Arc::new(|_| Box::pin(async { Err("no key".to_string()) }));
     let checkpoints = HubCheckpoints::new(key);
     let held = |device: &str, len: usize| {
         checkpoints.hold_within(
@@ -225,7 +225,7 @@ fn held_checkpoints_stay_within_the_byte_bound_and_the_newest_is_always_kept() {
 
 #[test]
 fn the_hub_holds_one_checkpoint_per_recipient_within_its_bound() {
-    let key: CheckpointDeviceKey = Arc::new(|_| Box::pin(async { Err("no key".to_string()) }));
+    let key: CheckpointKeys = Arc::new(|_| Box::pin(async { Err("no key".to_string()) }));
     let checkpoints = HubCheckpoints::new(key);
     checkpoints.hold(built(b"first".to_vec()));
     checkpoints.hold(built(b"second".to_vec()));

@@ -7,14 +7,14 @@ use super::{
 };
 use crate::identity::RelayIdentity;
 use crate::server::{ConnectionLimits, RelayServer, ServerProbe, unix_time_ms};
-use crate::store::{ClaimRequest, RelayStore, RetentionPolicy};
+use crate::store::{ClaimAuthority, ClaimRequest, RelayStore, RetentionPolicy};
 use ganbaru_handoff::pairing::certificate_fingerprint;
 use ganbaru_handoff::protocol::relay::{
     RELAY_ADMIN_DOMAIN, RELAY_AUTH_DOMAIN, RELAY_EPOCH_DOMAIN, RELAY_EXPORTER_BYTES,
     RELAY_EXPORTER_LABEL, RELAY_PROTOCOL_VERSION, RELAY_SETUP_TOKEN_LIFETIME, RelayAdminAction,
     RelayAdminCommand, RelayAssetOutcome, RelayBinding, RelayPushOutcome, RelayRefusalCode,
-    RelayRequest, RelayResponse, RelaySetupToken, decode_relay_bytes, encode_relay_asset,
-    encode_relay_bytes,
+    RelayRepairDirection, RelayRequest, RelayResponse, RelaySetupToken, decode_relay_bytes,
+    encode_relay_asset, encode_relay_bytes,
 };
 use ganbaru_handoff::protocol::{MAX_CONTROL_BYTES, MAX_UNAUTHENTICATED_CONTROL_BYTES, SyncSeq};
 use ganbaru_handoff::protocol::{read_frame, write_frame};
@@ -270,6 +270,14 @@ fn refusal(response: &RelayResponse) -> Option<RelayRefusalCode> {
     }
 }
 
+fn wait_for_records() -> RelayRequest {
+    RelayRequest::Wait {
+        have: Vec::new(),
+        authorization_after: 0,
+        proposals_after: None,
+    }
+}
+
 async fn issue_token(relay: &Relay) -> RelaySetupToken {
     let token = RelaySetupToken::generate().unwrap();
     let lifetime = i64::try_from(RELAY_SETUP_TOKEN_LIFETIME.as_millis()).unwrap();
@@ -447,12 +455,10 @@ async fn devices_claim_authenticate_push_pull_and_rotate_over_tls() {
             stale: true
         }
     );
-    let RelayResponse::Records { records, .. } =
-        removed.send(&RelayRequest::Pull { have: Vec::new() }).await
-    else {
-        panic!("expected records");
-    };
-    assert_eq!(records, vec![encode_relay_bytes(&bytes)]);
+    assert_eq!(
+        refusal(&removed.send(&RelayRequest::Pull { have: Vec::new() }).await),
+        Some(RelayRefusalCode::StaleEpoch)
+    );
     let RelayResponse::Epochs {
         entries,
         current_epoch,
@@ -520,7 +526,7 @@ async fn stale_epoch_credentials_below_the_claim_epoch_are_refused() {
         .claim(
             &ClaimRequest {
                 space,
-                token: &token,
+                authority: ClaimAuthority::SetupToken(&token),
                 epoch: 4,
                 access_key: access(&space, 4).public_key(),
                 admins: &admins,
@@ -566,27 +572,72 @@ impl Client {
         space: SpaceId,
         signer: &AdminKeyPair,
         counter: u64,
-        epoch: u32,
+        (epoch, direction): (u32, RelayRepairDirection),
         key: &RelayAccessKeyPair,
     ) -> RelayResponse {
+        let request = self.repairing(space, signer, counter, (epoch, direction), key, 0);
+        self.send(&request).await
+    }
+
+    /// A repair of `epoch` with its key that refuses every credential up to `revoked_through`.
+    async fn revoke(
+        &mut self,
+        space: SpaceId,
+        signer: &AdminKeyPair,
+        counter: u64,
+        epoch: u32,
+        key: &RelayAccessKeyPair,
+        revoked_through: u32,
+    ) -> RelayResponse {
+        let request = self.revocation(space, signer, counter, epoch, key, revoked_through);
+        self.send(&request).await
+    }
+
+    fn revocation(
+        &self,
+        space: SpaceId,
+        signer: &AdminKeyPair,
+        counter: u64,
+        epoch: u32,
+        key: &RelayAccessKeyPair,
+        revoked_through: u32,
+    ) -> RelayRequest {
+        let epoch = (epoch, RelayRepairDirection::Keep);
+        self.repairing(space, signer, counter, epoch, key, revoked_through)
+    }
+
+    fn repairing(
+        &self,
+        space: SpaceId,
+        signer: &AdminKeyPair,
+        counter: u64,
+        (epoch, direction): (u32, RelayRepairDirection),
+        key: &RelayAccessKeyPair,
+        revoked_through: u32,
+    ) -> RelayRequest {
         let access_key = key.public_key();
         let payload = self.binding(space).admin_payload(
             counter,
             &RelayAdminCommand::RelayEpochRepair {
                 epoch,
                 access_key: &access_key,
+                direction,
+                entry: None,
+                revoked_through,
             },
         );
-        self.send(&RelayRequest::Admin {
+        RelayRequest::Admin {
             action: RelayAdminAction::RelayEpochRepair {
                 epoch,
                 access_key: encode_relay_bytes(access_key.as_bytes()),
+                direction,
+                entry: None,
+                revoked_through,
             },
             counter,
             signer: encode_relay_bytes(signer.public_key().as_bytes()),
             signature: encode_relay_bytes(&signer.sign(RELAY_ADMIN_DOMAIN, &payload)),
-        })
-        .await
+        }
     }
 
     async fn push(&mut self, bytes: &[u8]) -> RelayResponse {
@@ -665,7 +716,8 @@ async fn an_admin_repairs_a_hijacked_epoch_registration_over_tls() {
     // An admin repairs without epoch authentication, learning the counter from a refusal.
     let mut repair = Client::connect(&relay).await;
     repair.hello(space).await;
-    let stale = repair.repair(space, &owner, 1, 2, &second).await;
+    let below = (2, RelayRepairDirection::Lower);
+    let stale = repair.repair(space, &owner, 1, below, &second).await;
     let RelayResponse::Refused {
         code: RelayRefusalCode::AdminCounter,
         next_counter: Some(next),
@@ -676,11 +728,11 @@ async fn an_admin_repairs_a_hijacked_epoch_registration_over_tls() {
     };
     assert_eq!(next, 2);
     assert_eq!(
-        repair.repair(space, &owner, next, 2, &second).await,
+        repair.repair(space, &owner, next, below, &second).await,
         RelayResponse::AdminApplied { counter: next }
     );
     assert_eq!(
-        refusal(&repair.repair(space, &owner, next, 2, &second).await),
+        refusal(&repair.repair(space, &owner, next, below, &second).await),
         Some(RelayRefusalCode::AdminCounter)
     );
 
@@ -868,7 +920,7 @@ async fn a_wait_wakes_when_a_record_arrives() {
     let mut pusher = Client::connect(&relay).await;
     pusher.hello(space).await;
     pusher.auth(space, 1, &key).await;
-    write_frame(&mut waiter.stream, &RelayRequest::Wait { have: Vec::new() })
+    write_frame(&mut waiter.stream, &wait_for_records())
         .await
         .unwrap();
     tokio::time::sleep(Duration::from_millis(50)).await;
@@ -942,13 +994,7 @@ async fn a_stale_session_gets_no_state() {
         Some(RelayRefusalCode::StaleEpoch)
     );
 
-    // A lagging member still catches up through Pull, Epochs, and Wait.
-    let RelayResponse::Records { records, .. } =
-        removed.send(&RelayRequest::Pull { have: Vec::new() }).await
-    else {
-        panic!("expected records");
-    };
-    assert_eq!(records, vec![encode_relay_bytes(&sealed)]);
+    // A lagging member still reads the next epoch's entry, and nothing else.
     let RelayResponse::Epochs {
         current_epoch,
         entries,
@@ -959,8 +1005,8 @@ async fn a_stale_session_gets_no_state() {
     };
     assert_eq!((current_epoch, entries.len()), (2, 1));
     assert_eq!(
-        removed.send(&RelayRequest::Wait { have: Vec::new() }).await,
-        RelayResponse::Waited { ready: true }
+        refusal(&removed.send(&wait_for_records()).await),
+        Some(RelayRefusalCode::StaleEpoch)
     );
     // The session stays usable after the refusal.
     assert_eq!(
@@ -1268,7 +1314,9 @@ async fn a_recreated_space_never_repeats_a_generation() {
     );
     // A repair advances the generation before the session below verifies.
     assert_eq!(
-        operator.repair(space, &owner, 2, 1, &key).await,
+        operator
+            .repair(space, &owner, 2, (1, RelayRepairDirection::Keep), &key)
+            .await,
         RelayResponse::AdminApplied { counter: 2 }
     );
     let mut old = Client::connect(&relay).await;
@@ -1280,7 +1328,7 @@ async fn a_recreated_space_never_repeats_a_generation() {
     let mut pusher = Client::connect(&relay).await;
     pusher.hello(space).await;
     pusher.auth(space, 1, &key).await;
-    write_frame(&mut old.stream, &RelayRequest::Wait { have: Vec::new() })
+    write_frame(&mut old.stream, &wait_for_records())
         .await
         .unwrap();
     tokio::time::sleep(Duration::from_millis(50)).await;
@@ -1328,5 +1376,10 @@ async fn a_recreated_space_never_repeats_a_generation() {
     assert_eq!(relay.probe.generations(), 1);
 }
 
+mod authorization;
 mod checkpoint;
+mod claims;
+mod epoch;
+mod head;
 mod mailbox;
+mod proposal;

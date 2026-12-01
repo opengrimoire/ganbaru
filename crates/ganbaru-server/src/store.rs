@@ -1,12 +1,24 @@
 //! Relay persistence: spaces, epochs, sealed records with per-writer floors, sealed asset
-//! chunks, setup tokens, person mailboxes, one-time checkpoint grants, and retention by quota
-//! and age.
+//! chunks, authorization record lanes, setup tokens, person mailboxes, one-time checkpoint
+//! grants, and retention by quota and age.
 //!
 //! Every write that a refusal can stop runs in one transaction, so a refused request leaves the
 //! store as it was.
 
+mod authorization;
 mod checkpoint;
+mod epoch;
+mod head;
 mod mailbox;
+mod proposal;
+
+pub use authorization::{AuthorizationPage, AuthorizationPolicy};
+
+pub use epoch::{DEFAULT_CATCH_UP_WINDOW, EpochPolicy, EpochStanding, MAX_CATCH_UP_WINDOW};
+
+pub use head::MAX_RELAY_HEADS;
+
+pub use proposal::{ProposalDepositor, ProposalPage, ProposalPolicy, ProposalShare};
 
 pub use checkpoint::{
     CHECKPOINT_READ_WINDOW, CheckpointOffer, CheckpointPolicy, DEFAULT_CHECKPOINT_LIFETIME,
@@ -21,7 +33,8 @@ pub use mailbox::{
 
 use ganbaru_handoff::protocol::relay::{
     MAX_RELAY_ADMIN_KEYS, MAX_RELAY_EPOCH_ENTRY_BYTES, MAX_RELAY_PAGE_RECORDS, RELAY_PAGE_BYTES,
-    RelayAssetOutcome, RelayPushOutcome, RelayRefusalCode, RelaySetupToken, constant_time_equal,
+    RelayAssetOutcome, RelayPushOutcome, RelayRefusalCode, RelayRepairDirection, RelaySetupToken,
+    constant_time_equal,
 };
 use ganbaru_sync_contracts::bounds::MAX_WRITERS_PER_SPACE;
 use ganbaru_sync_contracts::keys::PUBLIC_KEY_BYTES;
@@ -49,8 +62,15 @@ const RETENTION_BATCH: i64 = 256;
 /// Epoch entries one epoch page examines.
 const EPOCH_PAGE_ROWS: i64 = 256;
 
-/// Default storage quota of one space.
+/// Further spaces one space may claim without a setup token, by default.
+pub const DEFAULT_MAX_CLAIMS_PER_CLAIMANT: u64 = 64;
+/// Default storage quota of one space claimed with a setup token and the spaces it claimed.
 pub const DEFAULT_QUOTA_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+/// What the quota divides by for the own data of a space that has claimed others; the spaces it
+/// claimed share the rest. The line is fixed because every member of a shared space can fill it,
+/// and must not trim the claimant's personal data, while a full claimant must still leave shared
+/// spaces room. Half favors neither.
+pub const CLAIMANT_QUOTA_DIVISOR: u64 = 2;
 /// Smallest quota a relay accepts, so a space always holds many pages.
 pub const MIN_QUOTA_BYTES: u64 = 64 * 1024 * 1024;
 /// Default age after which records and unread assets are trimmed.
@@ -61,10 +81,24 @@ pub const MIN_MAX_AGE: Duration = Duration::from_secs(24 * 60 * 60);
 /// When stored data is trimmed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RetentionPolicy {
-    /// Bytes of records and asset chunks one space may hold.
+    /// Bytes of records and asset chunks a space claimed with a setup token and every space it
+    /// claimed may hold together. It has the whole quota while it has claimed none, and
+    /// [`Self::claimant_bytes`] afterwards.
     pub quota_bytes: u64,
     /// Age after which a record, or an asset not read since, is trimmed.
     pub max_age: Duration,
+}
+
+impl RetentionPolicy {
+    /// Bytes a space that has claimed others may hold itself.
+    pub fn claimant_bytes(&self) -> u64 {
+        self.quota_bytes / CLAIMANT_QUOTA_DIVISOR
+    }
+
+    /// Bytes the spaces of one claimant may hold together, the rest of the quota.
+    pub fn claimed_bytes(&self) -> u64 {
+        self.quota_bytes - self.claimant_bytes()
+    }
 }
 
 impl Default for RetentionPolicy {
@@ -134,6 +168,11 @@ fn writer_from_sql(bytes: &[u8]) -> StoreResult<WriterId> {
         .ok_or_else(|| StoreError::Database(sqlx::Error::Protocol("stored writer id".into())))
 }
 
+fn space_from_sql(bytes: &[u8]) -> StoreResult<SpaceId> {
+    SpaceId::from_slice(bytes)
+        .ok_or_else(|| StoreError::Database(sqlx::Error::Protocol("stored space id".into())))
+}
+
 fn token_hash(token: &RelaySetupToken) -> [u8; 32] {
     Sha256::digest(token.as_bytes()).into()
 }
@@ -165,13 +204,43 @@ async fn live_setup_token(
     Ok(matched)
 }
 
+/// How many spaces the admins of one space may claim without a setup token.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ClaimPolicy {
+    /// Further spaces one space claimed with a setup token may claim. Zero turns authorized
+    /// claims off; spaces claimed earlier stay.
+    pub max_claims_per_claimant: u64,
+}
+
+impl Default for ClaimPolicy {
+    fn default() -> Self {
+        Self {
+            max_claims_per_claimant: DEFAULT_MAX_CLAIMS_PER_CLAIMANT,
+        }
+    }
+}
+
+/// What allows a claim.
+#[derive(Clone, Copy, Debug)]
+pub enum ClaimAuthority<'a> {
+    /// A one-time setup token, which the claim consumes.
+    SetupToken(&'a RelaySetupToken),
+    /// An admin of a space claimed with a setup token, after its signature verified.
+    Claimant {
+        /// Space that answers for the claim.
+        space: SpaceId,
+        /// Key that signed for it.
+        signer: AdminPublicKey,
+    },
+}
+
 /// What a claim creates.
 #[derive(Clone, Debug)]
 pub struct ClaimRequest<'a> {
     /// Space to create.
     pub space: SpaceId,
-    /// One-time setup token.
-    pub token: &'a RelaySetupToken,
+    /// What allows the claim.
+    pub authority: ClaimAuthority<'a>,
     /// First epoch the relay accepts credentials for.
     pub epoch: u32,
     /// Relay access key of that epoch.
@@ -183,7 +252,7 @@ pub struct ClaimRequest<'a> {
 }
 
 /// A change an admin makes, after its signature verified.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AdminChange {
     /// Adds a key to the admin set.
     AddKey(AdminPublicKey),
@@ -195,11 +264,52 @@ pub enum AdminChange {
     RemoveSpace,
     /// Sets the current epoch and its access key and deletes what is stored above it.
     RelayEpochRepair {
-        /// Epoch that becomes current, also below the current epoch.
+        /// Epoch that becomes current, at most the one after the current epoch.
         epoch: u32,
         /// Access key of that epoch.
         access_key: RelayAccessPublicKey,
+        /// Where the signer says `epoch` is from the current epoch.
+        direction: RelayRepairDirection,
+        /// Key epoch entry the epoch serves from now on. Without one, an epoch whose key stays
+        /// keeps its entry and any other has none.
+        entry: Option<Vec<u8>>,
+        /// Newest epoch that closes at once; zero closes none.
+        revoked_through: u32,
     },
+    /// Spends the counter of an epoch read, see [`RelayStore::epoch_state`].
+    EpochRead {
+        /// Epoch whose entry it asks for.
+        epoch: u32,
+    },
+    /// Makes the signer the one admin whose epoch repairs the relay takes.
+    HoldEpochs {
+        /// Authorization epoch that names the signer.
+        term: u32,
+    },
+}
+
+/// The admin whose epoch repairs the relay takes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EpochHolder {
+    /// Its key.
+    pub key: AdminPublicKey,
+    /// Authorization epoch it named.
+    pub term: u32,
+}
+
+/// What an admin reads about the epochs of a space, whatever its credential may do.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EpochState {
+    /// Current epoch.
+    pub current_epoch: u32,
+    /// Entry of the epoch asked for, when it has one.
+    pub entry: Option<Vec<u8>>,
+    /// Admin set.
+    pub admins: Vec<AdminPublicKey>,
+    /// Last accepted admin counter.
+    pub admin_counter: u64,
+    /// Who holds the epochs.
+    pub epoch_holder: Option<EpochHolder>,
 }
 
 /// Stored range of one writer.
@@ -218,14 +328,20 @@ pub struct WriterRange {
 pub struct SpaceState {
     /// Current epoch.
     pub current_epoch: u32,
+    /// SHA-256 of the current epoch's entry, when it has one.
+    pub entry_digest: Option<[u8; 32]>,
     /// Stored writer ranges, ordered by writer id.
     pub writers: Vec<WriterRange>,
     /// Bytes of stored records and chunks.
     pub stored_bytes: u64,
+    /// Limit that applies to the space. Claimed spaces of one claimant share theirs.
+    pub quota_bytes: u64,
     /// Admin set.
     pub admins: Vec<AdminPublicKey>,
     /// Last accepted admin counter.
     pub admin_counter: u64,
+    /// Who holds the epochs.
+    pub epoch_holder: Option<EpochHolder>,
 }
 
 /// One page of pulled records.
@@ -290,6 +406,10 @@ pub struct RelayStore {
     retention: RetentionPolicy,
     mailboxes: MailboxPolicy,
     checkpoints: CheckpointPolicy,
+    claims: ClaimPolicy,
+    authorization: AuthorizationPolicy,
+    proposals: ProposalPolicy,
+    epochs: EpochPolicy,
     source_salt: SourceSalt,
 }
 
@@ -324,6 +444,10 @@ impl RelayStore {
             retention,
             mailboxes: MailboxPolicy::default(),
             checkpoints: CheckpointPolicy::default(),
+            claims: ClaimPolicy::default(),
+            authorization: AuthorizationPolicy::default(),
+            proposals: ProposalPolicy::default(),
+            epochs: EpochPolicy::default(),
             source_salt: SourceSalt(salt),
         })
     }
@@ -340,9 +464,10 @@ impl RelayStore {
         self
     }
 
-    /// Retention the store applies.
-    pub fn retention(&self) -> RetentionPolicy {
-        self.retention
+    /// The store with authorized claim limits `policy` instead of the defaults.
+    pub fn with_claim_policy(mut self, policy: ClaimPolicy) -> Self {
+        self.claims = policy;
+        self
     }
 
     /// Mailbox limits the store applies.
@@ -399,9 +524,7 @@ impl RelayStore {
             .map(|row| {
                 let space: Vec<u8> = row.try_get(0)?;
                 Ok(SpaceSummary {
-                    space: SpaceId::from_slice(&space).ok_or_else(|| {
-                        StoreError::Database(sqlx::Error::Protocol("stored space id".into()))
-                    })?,
+                    space: space_from_sql(&space)?,
                     current_epoch: epoch_from_sql(row.try_get(1)?),
                     stored_bytes: from_sql(row.try_get(2)?),
                     created_at_ms: row.try_get(3)?,
@@ -411,7 +534,8 @@ impl RelayStore {
     }
 
     /// Deletes a space with its epochs, records, and assets on an operator's command. Returns
-    /// whether the space existed. Its admins can claim it again only with a new setup code.
+    /// whether the space existed. Its admins can claim it again only with a new setup code
+    /// or through the space that claimed it. The spaces it claimed stay.
     pub async fn remove_space(&self, space: &SpaceId) -> StoreResult<bool> {
         let deleted = sqlx::query("DELETE FROM relay_spaces WHERE space_id = ?")
             .bind(space.as_bytes().as_slice())
@@ -421,7 +545,11 @@ impl RelayStore {
         Ok(deleted > 0)
     }
 
-    /// Creates a space with a setup token, consuming the token.
+    /// Creates a space with a setup token, consuming the token, or on the authority of an admin
+    /// of a space claimed with one, within that claimant's limit. The claimant is checked first,
+    /// so only its admins learn whether the space exists. A claimant's first claim lowers its
+    /// own limit to its share of the quota; the claim trims nothing, and the claimant's next
+    /// write or the next sweep trims the claimant alone.
     pub async fn claim(&self, claim: &ClaimRequest<'_>, now_ms: i64) -> StoreResult<()> {
         if claim.epoch == 0 {
             return refuse(
@@ -443,30 +571,76 @@ impl RelayStore {
         let counter = to_sql(claim.counter, "admin counter is too large")?;
         let mut connection = self.pool.acquire().await?;
         let mut transaction = connection.begin().await?;
-        let Some(matched) = live_setup_token(&mut transaction, claim.token, now_ms).await? else {
-            transaction.commit().await?;
-            return refuse(
-                RelayRefusalCode::Token,
-                "setup token is unknown, expired, or used",
-            );
+        let (token, claimant) = match claim.authority {
+            ClaimAuthority::SetupToken(token) => {
+                let Some(matched) = live_setup_token(&mut transaction, token, now_ms).await? else {
+                    transaction.commit().await?;
+                    return refuse(
+                        RelayRefusalCode::Token,
+                        "setup token is unknown, expired, or used",
+                    );
+                };
+                (Some(matched), None)
+            }
+            ClaimAuthority::Claimant { space, signer } => {
+                let authorized = space != claim.space
+                    && space_row(&mut transaction, &space)
+                        .await?
+                        .is_some_and(|row| row.claimant.is_none() && row.admins.contains(&signer));
+                if !authorized {
+                    return refuse(
+                        RelayRefusalCode::AdminSignature,
+                        "signer is not an admin of a space that may claim",
+                    );
+                }
+                (None, Some(space))
+            }
         };
         if space_row(&mut transaction, &claim.space).await?.is_some() {
             transaction.commit().await?;
             return refuse(RelayRefusalCode::SpaceExists, "space is already claimed");
         }
-        sqlx::query("DELETE FROM relay_setup_tokens WHERE token_hash = ?")
-            .bind(matched.as_slice())
-            .execute(&mut *transaction)
-            .await?;
+        if let Some(claimant) = claimant {
+            // A removed claimant comes back only with a setup token. Under another claimant it
+            // would put the spaces it claimed one level deeper, with a quota of their own.
+            if has_claimed_spaces(&mut transaction, &claim.space).await? {
+                return refuse(
+                    RelayRefusalCode::SpaceExists,
+                    "spaces on this relay name the space as their claimant",
+                );
+            }
+            let claimed: i64 =
+                sqlx::query_scalar("SELECT COUNT(*) FROM relay_spaces WHERE claimant_id = ?")
+                    .bind(claimant.as_bytes().as_slice())
+                    .fetch_one(&mut *transaction)
+                    .await?;
+            if from_sql(claimed) >= self.claims.max_claims_per_claimant {
+                return refuse(
+                    RelayRefusalCode::ClaimLimit,
+                    "the claimant holds as many spaces as it may",
+                );
+            }
+        }
+        if let Some(token) = token {
+            sqlx::query("DELETE FROM relay_setup_tokens WHERE token_hash = ?")
+                .bind(token.as_slice())
+                .execute(&mut *transaction)
+                .await?;
+        }
         sqlx::query(
             "INSERT INTO relay_spaces (space_id, current_epoch, admin_keys, admin_counter, \
-             created_at_ms) VALUES (?, ?, ?, ?, ?)",
+             created_at_ms, claimant_id) VALUES (?, ?, ?, ?, ?, ?)",
         )
         .bind(claim.space.as_bytes().as_slice())
         .bind(i64::from(claim.epoch))
         .bind(join_keys(claim.admins))
         .bind(counter)
         .bind(now_ms)
+        .bind(
+            claimant
+                .as_ref()
+                .map(|claimant| claimant.as_bytes().as_slice()),
+        )
         .execute(&mut *transaction)
         .await?;
         sqlx::query(
@@ -545,6 +719,45 @@ impl RelayStore {
         }
     }
 
+    /// Refuses a request that claims `signer` and `counter` unless `space` is here, `signer` is in
+    /// its admin set, and `counter` is above the last accepted one. The relay asks it before it
+    /// verifies a signature; [`Self::apply_admin`] decides.
+    pub async fn check_admin(
+        &self,
+        space: &SpaceId,
+        signer: &AdminPublicKey,
+        counter: u64,
+    ) -> StoreResult<()> {
+        let mut connection = self.pool.acquire().await?;
+        let Some(row) = space_row(&mut connection, space).await? else {
+            return refuse(RelayRefusalCode::UnknownSpace, "space is not on this relay");
+        };
+        row.check_admin(signer, counter)
+    }
+
+    /// Epoch state of `space` with the entry of `epoch`.
+    pub async fn epoch_state(&self, space: &SpaceId, epoch: u32) -> StoreResult<EpochState> {
+        let mut connection = self.pool.acquire().await?;
+        let mut transaction = connection.begin().await?;
+        let Some(row) = space_row(&mut transaction, space).await? else {
+            return refuse(RelayRefusalCode::UnknownSpace, "space is not on this relay");
+        };
+        let entry: Option<Vec<u8>> =
+            sqlx::query_scalar("SELECT entry FROM relay_epochs WHERE space_id = ? AND epoch = ?")
+                .bind(space.as_bytes().as_slice())
+                .bind(i64::from(epoch))
+                .fetch_optional(&mut *transaction)
+                .await?
+                .flatten();
+        Ok(EpochState {
+            current_epoch: row.current_epoch,
+            entry,
+            admins: row.admins,
+            admin_counter: row.admin_counter,
+            epoch_holder: row.epoch_holder,
+        })
+    }
+
     /// Applies a verified admin change if `signer` is an admin and `counter` is above the last
     /// accepted counter.
     pub async fn apply_admin(
@@ -555,11 +768,28 @@ impl RelayStore {
         change: AdminChange,
         now_ms: i64,
     ) -> StoreResult<()> {
-        if let AdminChange::RelayEpochRepair { epoch: 0, .. } = change {
-            return refuse(
-                RelayRefusalCode::BadRequest,
-                "repaired epoch must be at least 1",
-            );
+        if let AdminChange::RelayEpochRepair {
+            epoch,
+            entry,
+            revoked_through,
+            ..
+        } = &change
+        {
+            if revoked_through >= epoch {
+                return refuse(
+                    RelayRefusalCode::BadRequest,
+                    "repaired epoch must be above every epoch it revokes",
+                );
+            }
+            if entry
+                .as_ref()
+                .is_some_and(|entry| entry.is_empty() || entry.len() > MAX_RELAY_EPOCH_ENTRY_BYTES)
+            {
+                return refuse(
+                    RelayRefusalCode::BadRequest,
+                    "epoch entry has an invalid size",
+                );
+            }
         }
         let counter_sql = to_sql(counter, "admin counter is too large")?;
         let mut connection = self.pool.acquire().await?;
@@ -567,14 +797,33 @@ impl RelayStore {
         let Some(row) = space_row(&mut transaction, space).await? else {
             return refuse(RelayRefusalCode::UnknownSpace, "space is not on this relay");
         };
-        if !row.admins.contains(signer) {
-            return refuse(RelayRefusalCode::AdminSignature, "signer is not an admin");
-        }
-        if counter <= row.admin_counter {
-            return Err(StoreError::StaleAdminCounter(row.admin_counter));
-        }
+        row.check_admin(signer, counter)?;
         let space_bytes = space.as_bytes().as_slice();
         match change {
+            AdminChange::EpochRead { .. } => {
+                set_admins(&mut transaction, space, &row.admins, counter_sql).await?;
+            }
+            AdminChange::HoldEpochs { term } => {
+                if let Some(holder) = row.present_holder()
+                    && holder.key != *signer
+                    && term <= holder.term
+                {
+                    return refuse(
+                        RelayRefusalCode::AdminSet,
+                        "another admin holds the epochs at this term or a later one",
+                    );
+                }
+                sqlx::query(
+                    "UPDATE relay_spaces SET epoch_holder_key = ?, epoch_holder_term = ?, \
+                     admin_counter = ? WHERE space_id = ?",
+                )
+                .bind(signer.as_bytes().as_slice())
+                .bind(i64::from(term))
+                .bind(counter_sql)
+                .bind(space_bytes)
+                .execute(&mut *transaction)
+                .await?;
+            }
             AdminChange::AddKey(key) => {
                 let mut admins = row.admins;
                 if !admins.contains(&key) {
@@ -598,6 +847,14 @@ impl RelayStore {
                 }
                 admins.remove(position);
                 set_admins(&mut transaction, space, &admins, counter_sql).await?;
+                sqlx::query(
+                    "DELETE FROM relay_proposals \
+                     WHERE space_id = ? AND attributed = 1 AND depositor = ?",
+                )
+                .bind(space_bytes)
+                .bind(key.as_bytes().as_slice())
+                .execute(&mut *transaction)
+                .await?;
             }
             AdminChange::Wipe => {
                 for statement in [
@@ -605,6 +862,9 @@ impl RelayStore {
                     "DELETE FROM relay_floors WHERE space_id = ?",
                     "DELETE FROM relay_assets WHERE space_id = ?",
                     "DELETE FROM relay_checkpoints WHERE space_id = ?",
+                    "DELETE FROM relay_authorization WHERE space_id = ?",
+                    "DELETE FROM relay_proposals WHERE space_id = ?",
+                    "DELETE FROM relay_heads WHERE space_id = ?",
                 ] {
                     sqlx::query(statement)
                         .bind(space_bytes)
@@ -626,8 +886,44 @@ impl RelayStore {
                     .execute(&mut *transaction)
                     .await?;
             }
-            AdminChange::RelayEpochRepair { epoch, access_key } => {
-                repair_epoch(&mut transaction, space, epoch, &access_key, now_ms).await?;
+            AdminChange::RelayEpochRepair {
+                epoch,
+                access_key,
+                direction,
+                entry,
+                revoked_through,
+            } => {
+                if row
+                    .present_holder()
+                    .is_some_and(|holder| holder.key != *signer)
+                {
+                    return refuse(RelayRefusalCode::AdminSet, "another admin holds the epochs");
+                }
+                match RelayRepairDirection::between(row.current_epoch, epoch) {
+                    None => {
+                        return refuse(
+                            RelayRefusalCode::UnknownEpoch,
+                            "repaired epoch is past the one after the current",
+                        );
+                    }
+                    Some(actual) if actual != direction => {
+                        return refuse(
+                            RelayRefusalCode::StaleEpoch,
+                            "the current epoch is not where the repair was signed for",
+                        );
+                    }
+                    Some(_) => {}
+                }
+                repair_epoch(
+                    &mut transaction,
+                    space,
+                    epoch,
+                    &access_key,
+                    entry.as_deref(),
+                    revoked_through,
+                    now_ms,
+                )
+                .await?;
                 sqlx::query(
                     "UPDATE relay_spaces SET current_epoch = ?, admin_counter = ? \
                      WHERE space_id = ?",
@@ -650,12 +946,25 @@ impl RelayStore {
             return refuse(RelayRefusalCode::UnknownSpace, "space is not on this relay");
         };
         let writers = writer_ranges(&mut connection, space).await?;
+        let limit = QuotaPart::of(space, &row)
+            .limit(&mut connection, &self.retention)
+            .await?;
+        let entry: Option<Vec<u8>> =
+            sqlx::query_scalar("SELECT entry FROM relay_epochs WHERE space_id = ? AND epoch = ?")
+                .bind(space.as_bytes().as_slice())
+                .bind(i64::from(row.current_epoch))
+                .fetch_optional(&mut *connection)
+                .await?
+                .flatten();
         Ok(SpaceState {
             current_epoch: row.current_epoch,
+            entry_digest: entry.map(|entry| Sha256::digest(entry).into()),
             writers,
             stored_bytes: row.stored_bytes,
+            quota_bytes: from_sql(limit),
             admins: row.admins,
             admin_counter: row.admin_counter,
+            epoch_holder: row.epoch_holder,
         })
     }
 
@@ -953,19 +1262,9 @@ impl RelayStore {
             .bind(i64::from(new_epoch))
             .fetch_optional(&mut *transaction)
             .await?;
+            // The entry is never written here: the credential of the epoch below is one the
+            // rotation may have left out.
             if stored.as_deref() == Some(access_key.as_bytes().as_slice()) {
-                // An epoch an admin repaired has no entry until a holder of its key registers
-                // again.
-                sqlx::query(
-                    "UPDATE relay_epochs SET entry = ? \
-                     WHERE space_id = ? AND epoch = ? AND entry IS NULL",
-                )
-                .bind(entry)
-                .bind(space_bytes)
-                .bind(i64::from(new_epoch))
-                .execute(&mut *transaction)
-                .await?;
-                transaction.commit().await?;
                 return Ok(());
             }
         }
@@ -994,6 +1293,20 @@ impl RelayStore {
             .bind(space_bytes)
             .execute(&mut *transaction)
             .await?;
+        // Whoever the new epoch leaves out deposits nothing more, and what it left goes with the
+        // epoch it was sealed in. A member deposits its pending proposals again, a joining device
+        // asks for a head again, and a checkpoint, which carries the key of its epoch, is
+        // granted again.
+        for statement in [
+            "DELETE FROM relay_proposals WHERE space_id = ?",
+            "DELETE FROM relay_heads WHERE space_id = ?",
+            "DELETE FROM relay_checkpoints WHERE space_id = ?",
+        ] {
+            sqlx::query(statement)
+                .bind(space_bytes)
+                .execute(&mut *transaction)
+                .await?;
+        }
         transaction.commit().await?;
         Ok(())
     }
@@ -1157,61 +1470,26 @@ impl RelayStore {
         Ok(complete)
     }
 
-    /// Trims a space by age, then by quota, oldest first: records in arrival order, which is
-    /// always the front of their writer, and assets whole in order of last read.
+    /// Trims a space by age, then its part of the quota to that part's limit, oldest first:
+    /// records in arrival order, which is always the front of their writer, and assets whole in
+    /// order of last read. A space claimed with a setup token is a part of its own, and the
+    /// spaces it claimed are another, so neither trims the other. Among claimed spaces each item
+    /// comes from the one that holds the most, so filling one does not push out what smaller
+    /// ones hold.
     pub async fn enforce_retention(&self, space: &SpaceId, now_ms: i64) -> StoreResult<()> {
         let max_age_ms = i64::try_from(self.retention.max_age.as_millis()).unwrap_or(i64::MAX);
         let cutoff = now_ms.saturating_sub(max_age_ms);
-        let quota = i64::try_from(self.retention.quota_bytes).unwrap_or(i64::MAX);
         let mut connection = self.pool.acquire().await?;
         let mut transaction = connection.begin().await?;
-        let space_bytes = space.as_bytes().as_slice();
-        loop {
-            let Some(row) = space_row(&mut transaction, space).await? else {
+        let Some(row) = space_row(&mut transaction, space).await? else {
+            return Ok(());
+        };
+        let part = QuotaPart::of(space, &row);
+        let limit = part.limit(&mut transaction, &self.retention).await?;
+        while evict_next(&mut transaction, space, cutoff, false).await? {}
+        while let Some((stored, largest)) = part.usage(&mut transaction).await? {
+            if stored <= limit || !evict_next(&mut transaction, &largest, cutoff, true).await? {
                 break;
-            };
-            let stored = i64::try_from(row.stored_bytes).unwrap_or(i64::MAX);
-            let record = sqlx::query(
-                "SELECT arrival, writer_id, seq, stored_at_ms, length(record) AS size \
-                 FROM relay_records WHERE space_id = ? ORDER BY arrival LIMIT 1",
-            )
-            .bind(space_bytes)
-            .fetch_optional(&mut *transaction)
-            .await?;
-            let asset = sqlx::query(
-                "SELECT asset_id, MAX(last_read_at_ms) AS read_at, SUM(length(chunk)) AS size \
-                 FROM relay_assets WHERE space_id = ? GROUP BY asset_id \
-                 ORDER BY read_at, asset_id LIMIT 1",
-            )
-            .bind(space_bytes)
-            .fetch_optional(&mut *transaction)
-            .await?;
-            let record_time = record
-                .as_ref()
-                .map(|row| row.try_get::<i64, _>("stored_at_ms"))
-                .transpose()?;
-            let asset_time = asset
-                .as_ref()
-                .map(|row| row.try_get::<i64, _>("read_at"))
-                .transpose()?;
-            let Some(evict_record) =
-                choose_eviction(record_time, asset_time, cutoff, stored > quota)
-            else {
-                break;
-            };
-            if evict_record {
-                let Some(record) = record else { break };
-                evict_front_record(&mut transaction, space, &record).await?;
-            } else {
-                let Some(asset) = asset else { break };
-                let asset_id: Vec<u8> = asset.try_get("asset_id")?;
-                let size: i64 = asset.try_get("size")?;
-                sqlx::query("DELETE FROM relay_assets WHERE space_id = ? AND asset_id = ?")
-                    .bind(space_bytes)
-                    .bind(asset_id.as_slice())
-                    .execute(&mut *transaction)
-                    .await?;
-                add_stored_bytes(&mut transaction, space, -size).await?;
             }
         }
         transaction.commit().await?;
@@ -1241,6 +1519,7 @@ impl RelayStore {
             };
             for space in spaces {
                 if let Some(space) = SpaceId::from_slice(&space) {
+                    self.close_ended_epochs(&space, now_ms).await?;
                     self.enforce_retention(&space, now_ms).await?;
                 }
             }
@@ -1277,11 +1556,165 @@ fn choose_eviction(
     }
 }
 
+/// Trims the next item of `space` that [`choose_eviction`] picks. Returns whether it trimmed one.
+async fn evict_next(
+    connection: &mut SqliteConnection,
+    space: &SpaceId,
+    cutoff: i64,
+    over_quota: bool,
+) -> StoreResult<bool> {
+    let space_bytes = space.as_bytes().as_slice();
+    let record = sqlx::query(
+        "SELECT arrival, writer_id, seq, stored_at_ms, length(record) AS size \
+         FROM relay_records WHERE space_id = ? ORDER BY arrival LIMIT 1",
+    )
+    .bind(space_bytes)
+    .fetch_optional(&mut *connection)
+    .await?;
+    let asset = sqlx::query(
+        "SELECT asset_id, MAX(last_read_at_ms) AS read_at, SUM(length(chunk)) AS size \
+         FROM relay_assets WHERE space_id = ? GROUP BY asset_id \
+         ORDER BY read_at, asset_id LIMIT 1",
+    )
+    .bind(space_bytes)
+    .fetch_optional(&mut *connection)
+    .await?;
+    let record_time = record
+        .as_ref()
+        .map(|row| row.try_get::<i64, _>("stored_at_ms"))
+        .transpose()?;
+    let asset_time = asset
+        .as_ref()
+        .map(|row| row.try_get::<i64, _>("read_at"))
+        .transpose()?;
+    let Some(evict_record) = choose_eviction(record_time, asset_time, cutoff, over_quota) else {
+        return Ok(false);
+    };
+    if evict_record {
+        let Some(record) = record else {
+            return Ok(false);
+        };
+        evict_front_record(connection, space, &record).await?;
+    } else {
+        let Some(asset) = asset else {
+            return Ok(false);
+        };
+        let asset_id: Vec<u8> = asset.try_get("asset_id")?;
+        let size: i64 = asset.try_get("size")?;
+        sqlx::query("DELETE FROM relay_assets WHERE space_id = ? AND asset_id = ?")
+            .bind(space_bytes)
+            .bind(asset_id.as_slice())
+            .execute(&mut *connection)
+            .await?;
+        add_stored_bytes(connection, space, -size).await?;
+    }
+    Ok(true)
+}
+
+/// The spaces that one limit covers and that trimming chooses among.
+enum QuotaPart {
+    /// A space claimed with a setup token, alone.
+    Claimant(SpaceId),
+    /// Every space the named space claimed, also after that space is gone.
+    ClaimedBy(SpaceId),
+}
+
+impl QuotaPart {
+    fn of(space: &SpaceId, row: &SpaceRow) -> Self {
+        row.claimant.map_or(Self::Claimant(*space), Self::ClaimedBy)
+    }
+
+    /// Bytes the spaces of this part may hold together.
+    async fn limit(
+        &self,
+        connection: &mut SqliteConnection,
+        retention: &RetentionPolicy,
+    ) -> StoreResult<i64> {
+        let bytes = match self {
+            Self::Claimant(space) if has_claimed_spaces(connection, space).await? => {
+                retention.claimant_bytes()
+            }
+            Self::Claimant(_) => retention.quota_bytes,
+            Self::ClaimedBy(_) => retention.claimed_bytes(),
+        };
+        Ok(i64::try_from(bytes).unwrap_or(i64::MAX))
+    }
+
+    /// Bytes the spaces of this part hold together, with the space among them that holds the
+    /// most. `None` when none of them exists.
+    async fn usage(
+        &self,
+        connection: &mut SqliteConnection,
+    ) -> StoreResult<Option<(i64, SpaceId)>> {
+        let (query, id) = match self {
+            Self::Claimant(space) => (
+                "SELECT space_id, stored_bytes FROM relay_spaces WHERE space_id = ?",
+                space,
+            ),
+            Self::ClaimedBy(claimant) => (
+                "SELECT space_id, stored_bytes FROM relay_spaces WHERE claimant_id = ? \
+                 ORDER BY stored_bytes DESC, space_id",
+                claimant,
+            ),
+        };
+        let rows = sqlx::query(query)
+            .bind(id.as_bytes().as_slice())
+            .fetch_all(&mut *connection)
+            .await?;
+        let mut total = 0i64;
+        for row in &rows {
+            total = total.saturating_add(row.try_get("stored_bytes")?);
+        }
+        let Some(largest) = rows.first() else {
+            return Ok(None);
+        };
+        let largest: Vec<u8> = largest.try_get("space_id")?;
+        Ok(Some((total, space_from_sql(&largest)?)))
+    }
+}
+
+/// Whether the relay holds a space that names `claimant`, which need not exist itself.
+async fn has_claimed_spaces(
+    connection: &mut SqliteConnection,
+    claimant: &SpaceId,
+) -> StoreResult<bool> {
+    let found: Option<i64> =
+        sqlx::query_scalar("SELECT 1 FROM relay_spaces WHERE claimant_id = ? LIMIT 1")
+            .bind(claimant.as_bytes().as_slice())
+            .fetch_optional(&mut *connection)
+            .await?;
+    Ok(found.is_some())
+}
+
 struct SpaceRow {
+    /// Space whose admin authorized the claim; `None` for a claim with a setup token.
+    claimant: Option<SpaceId>,
     current_epoch: u32,
+    /// Newest epoch whose credentials the relay refuses outright; zero when none.
+    closed_through: u32,
     admins: Vec<AdminPublicKey>,
     admin_counter: u64,
     stored_bytes: u64,
+    epoch_holder: Option<EpochHolder>,
+}
+
+impl SpaceRow {
+    fn check_admin(&self, signer: &AdminPublicKey, counter: u64) -> StoreResult<()> {
+        if !self.admins.contains(signer) {
+            return refuse(RelayRefusalCode::AdminSignature, "signer is not an admin");
+        }
+        if counter <= self.admin_counter {
+            return Err(StoreError::StaleAdminCounter(self.admin_counter));
+        }
+        Ok(())
+    }
+
+    /// The holder of the epochs while the admin set carries its key. An admin that left the set
+    /// holds nothing, whatever term it named.
+    fn present_holder(&self) -> Option<EpochHolder> {
+        self.epoch_holder
+            .filter(|holder| self.admins.contains(&holder.key))
+    }
 }
 
 async fn space_row(
@@ -1289,8 +1722,9 @@ async fn space_row(
     space: &SpaceId,
 ) -> StoreResult<Option<SpaceRow>> {
     let row = sqlx::query(
-        "SELECT current_epoch, admin_keys, admin_counter, stored_bytes FROM relay_spaces \
-         WHERE space_id = ?",
+        "SELECT claimant_id, current_epoch, closed_through, admin_keys, admin_counter, \
+         stored_bytes, epoch_holder_key, epoch_holder_term \
+         FROM relay_spaces WHERE space_id = ?",
     )
     .bind(space.as_bytes().as_slice())
     .fetch_optional(&mut *connection)
@@ -1310,8 +1744,18 @@ async fn space_row(
         .map(|key| AdminPublicKey::from_slice(key))
         .collect::<Result<Vec<_>, _>>()
         .map_err(|_| stored_admin_key_error())?;
+    let claimant: Option<Vec<u8>> = row.try_get("claimant_id")?;
+    let holder: Option<Vec<u8>> = row.try_get("epoch_holder_key")?;
+    let term = epoch_from_sql(row.try_get("epoch_holder_term")?);
+    let epoch_holder = holder
+        .map(|key| AdminPublicKey::from_slice(&key).map(|key| EpochHolder { key, term }))
+        .transpose()
+        .map_err(|_| stored_admin_key_error())?;
     Ok(Some(SpaceRow {
+        epoch_holder,
+        claimant: claimant.as_deref().map(space_from_sql).transpose()?,
         current_epoch: epoch_from_sql(row.try_get("current_epoch")?),
+        closed_through: epoch_from_sql(row.try_get("closed_through")?),
         admins,
         admin_counter: from_sql(row.try_get("admin_counter")?),
         stored_bytes: from_sql(row.try_get("stored_bytes")?),
@@ -1362,7 +1806,8 @@ async fn set_admins(
 
 /// Makes `epoch` with `access_key` the newest epoch of a space and deletes everything stored
 /// above it. When the stored key of `epoch` differs, its entry, records, and chunks were written
-/// by whoever registered that wrong key, so they go too and the entry is left empty.
+/// by whoever registered that wrong key, so they go too. `entry` becomes the entry of `epoch` when
+/// given, and every epoch up to `revoked_through` closes.
 ///
 /// A writer's records never move to a lower epoch as its sequence grows, so the deleted records
 /// of each writer are a suffix of its stored range: its next sequence becomes the first deleted
@@ -1372,6 +1817,8 @@ async fn repair_epoch(
     space: &SpaceId,
     epoch: u32,
     access_key: &RelayAccessPublicKey,
+    entry: Option<&[u8]>,
+    revoked_through: u32,
     now_ms: i64,
 ) -> StoreResult<()> {
     let space_bytes = space.as_bytes().as_slice();
@@ -1399,6 +1846,8 @@ async fn repair_epoch(
         "SELECT (SELECT COALESCE(SUM(length(record)), 0) FROM relay_records \
                  WHERE space_id = ?1 AND epoch > ?2) \
               + (SELECT COALESCE(SUM(length(chunk)), 0) FROM relay_assets \
+                 WHERE space_id = ?1 AND epoch > ?2) \
+              + (SELECT COALESCE(SUM(length(record)), 0) FROM relay_authorization \
                  WHERE space_id = ?1 AND epoch > ?2)",
     )
     .bind(space_bytes)
@@ -1406,6 +1855,17 @@ async fn repair_epoch(
     .fetch_one(&mut *connection)
     .await?;
     for statement in [
+        "DELETE FROM relay_proposals WHERE space_id = ?",
+        "DELETE FROM relay_heads WHERE space_id = ?",
+        "DELETE FROM relay_checkpoints WHERE space_id = ?",
+    ] {
+        sqlx::query(statement)
+            .bind(space_bytes)
+            .execute(&mut *connection)
+            .await?;
+    }
+    for statement in [
+        "DELETE FROM relay_authorization WHERE space_id = ? AND epoch > ?",
         "DELETE FROM relay_records WHERE space_id = ? AND epoch > ?",
         "DELETE FROM relay_assets WHERE space_id = ? AND epoch > ?",
         "DELETE FROM relay_epochs WHERE space_id = ? AND epoch > ?",
@@ -1445,6 +1905,36 @@ async fn repair_epoch(
         .execute(&mut *connection)
         .await?;
     }
+    if let Some(entry) = entry {
+        sqlx::query("UPDATE relay_epochs SET entry = ? WHERE space_id = ? AND epoch = ?")
+            .bind(entry)
+            .bind(space_bytes)
+            .bind(i64::from(epoch))
+            .execute(&mut *connection)
+            .await?;
+    }
+    // A closing that only a wrong registration brought about goes with it: the epoch below a
+    // replaced key gets the window of the key that replaces it. A revocation stands on its own and
+    // ends below the epoch that becomes current, so a repair leaves that epoch's credentials
+    // usable whatever was revoked above it and reopens none that was revoked below it.
+    let still_closed = if key_kept {
+        i64::from(epoch) - 1
+    } else {
+        i64::from(epoch) - 2
+    };
+    sqlx::query(
+        "UPDATE relay_spaces SET \
+         revoked_through = MIN(MAX(revoked_through, ?1), ?2), \
+         closed_through = MAX(MIN(closed_through, MAX(?3, 0)), \
+                              MIN(MAX(revoked_through, ?1), ?2)) \
+         WHERE space_id = ?4",
+    )
+    .bind(i64::from(revoked_through))
+    .bind(i64::from(epoch) - 1)
+    .bind(still_closed)
+    .bind(space_bytes)
+    .execute(&mut *connection)
+    .await?;
     add_stored_bytes(connection, space, -removed_bytes).await
 }
 

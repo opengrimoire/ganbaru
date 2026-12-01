@@ -9,17 +9,18 @@ use ganbaru_sync_contracts::{
     DeviceCertificate, DeviceKeyPair, DeviceKind, DeviceRole, Digest32, EncryptionKeyPair, Enroll,
     Entry, Envelope, Handover, PersonAccess, PersonAdmit, PersonDeviceRemove, PersonRemoval,
     PersonRemove, Proposal, ProposalRejection, Remove, Sequencing, SetRole, SignedProposal,
-    SpaceId, SpaceMembership, SpaceParent, WriterKeyPair, Yield, sign_device_proposal,
+    SpaceId, SpaceMembership, SpaceParent, WriterKeyPair, Yield, sign_charter,
+    sign_device_proposal,
 };
 
 use super::block_on;
 use super::exclusion::{edit, note};
-use super::people::{proven_device, tls_identity};
+use super::people::{admit, id_of, propose, proven_device, signed_in, tls_identity};
 use super::replica::{
     ANCHOR_DEVICE_ID, Identity, Replica, anchor_admin, anchor_device_key, device_admin, device_id,
     device_key, enroll_entry, person, proposal, recovery_admin, test_charter, tls_fingerprint,
 };
-use crate::authorization::tour_spans;
+use crate::authorization::{names_derived_anchor, tour_spans};
 use crate::store::MAX_UNSELECTED_WRITERS_PER_SPACE;
 pub(super) use crate::test_support::{seal_after, seal_at};
 use crate::{
@@ -1837,10 +1838,10 @@ fn a_certificate_enrolls_one_device_for_the_life_of_the_log() {
             .unwrap()
             .unwrap();
         hub.remove(&device_id(20)).await.unwrap();
-        let decoy = |index: usize, fingerprint: [u8; 32]| {
+        let decoy = |device_id: String, fingerprint: [u8; 32]| {
             Entry::Enroll(Enroll {
-                device_id: device_id(index),
-                device_key: device_key(&person(), index).public_key(),
+                device_id,
+                device_key: device_key(&person(), 21).public_key(),
                 tls_fingerprint: fingerprint,
                 label: "Decoy".to_owned(),
                 device_kind: DeviceKind::Desktop,
@@ -1855,13 +1856,34 @@ fn a_certificate_enrolls_one_device_for_the_life_of_the_log() {
             .unwrap()
             .charter
             .anchor_tls_fingerprint;
-        for fingerprint in [tls_fingerprint(20), anchor_fingerprint] {
+        for (id, fingerprint, refusal) in [
+            (
+                device_id(20),
+                tls_fingerprint(20),
+                ProposalRejection::AlreadyEnrolled,
+            ),
+            (
+                ANCHOR_DEVICE_ID.to_owned(),
+                anchor_fingerprint,
+                ProposalRejection::AlreadyEnrolled,
+            ),
+            (
+                device_id(21),
+                tls_fingerprint(20),
+                ProposalRejection::Malformed,
+            ),
+            (
+                device_id(21),
+                anchor_fingerprint,
+                ProposalRejection::Malformed,
+            ),
+        ] {
             assert_eq!(
-                hub.sequence(decoy(21, fingerprint)).await.unwrap(),
-                Err(ProposalRejection::AlreadyEnrolled)
+                hub.sequence(decoy(id, fingerprint)).await.unwrap(),
+                Err(refusal)
             );
         }
-        hub.sequence(decoy(21, tls_fingerprint(21)))
+        hub.sequence(decoy(device_id(21), tls_fingerprint(21)))
             .await
             .unwrap()
             .unwrap();
@@ -2200,7 +2222,7 @@ fn a_writer_keeps_the_unselected_bound_when_the_selection_enrolls_its_device_und
         hub.sequence(Entry::Enroll(Enroll {
             device_id: device_id(30),
             device_key: device_key(&person(), 99).public_key(),
-            tls_fingerprint: tls_fingerprint(99),
+            tls_fingerprint: tls_fingerprint(30),
             label: "Device 30".to_owned(),
             device_kind: DeviceKind::Desktop,
             role: DeviceRole::Member,
@@ -2270,19 +2292,23 @@ fn refused_person_and_space_entries(
     anchor: &Replica,
 ) -> Vec<(SignedProposal, Sequencing, ProposalRejection)> {
     let guest = PersonKeyPair::from_seed(&[0x5a; 32]).unwrap();
-    let device = proven_device(
-        DeviceCertificate {
-            person_key: guest.public_key(),
-            device_id: "guest.desktop".to_owned(),
-            device_key: device_key(&guest, 1).public_key(),
-            tls_fingerprint: [0; 32],
-            encryption_key: EncryptionKeyPair::generate().unwrap().public_key(),
-            device_kind: DeviceKind::Desktop,
-            issued_at_ms: i64::try_from(anchor.now_ms).unwrap(),
-        },
-        &guest,
-        &tls_identity(),
-    );
+    let tls = tls_identity();
+    let guest_device = id_of(&tls);
+    let certified = |device_id: &str| {
+        proven_device(
+            DeviceCertificate {
+                person_key: guest.public_key(),
+                device_id: device_id.to_owned(),
+                device_key: device_key(&guest, 1).public_key(),
+                tls_fingerprint: [0; 32],
+                encryption_key: EncryptionKeyPair::generate().unwrap().public_key(),
+                device_kind: DeviceKind::Desktop,
+                issued_at_ms: i64::try_from(anchor.now_ms).unwrap(),
+            },
+            &guest,
+            &tls,
+        )
+    };
     let direct = Sequencing::Person {
         inherited: false,
         removal: None,
@@ -2332,14 +2358,14 @@ fn refused_person_and_space_entries(
             ProposalRejection::UnknownPerson,
         ),
         (
-            Entry::PersonDevice(device),
+            Entry::PersonDevice(certified(&guest_device)),
             Sequencing::Empty,
             ProposalRejection::NotPermitted,
         ),
         (
             Entry::PersonDeviceRemove(PersonDeviceRemove {
                 person_key: guest.public_key(),
-                device_id: "guest.desktop".to_owned(),
+                device_id: guest_device,
             }),
             removal,
             ProposalRejection::UnknownDevice,
@@ -2436,6 +2462,96 @@ fn a_follower_refuses_anchor_sealed_person_and_space_entries_the_log_does_not_ad
         assert_eq!(revision, hub_before.revision + 1);
         observer.pull(&mut hub).await;
         assert_eq!(view(&mut observer).await.revision, revision);
+    });
+}
+
+/// Carries `signed` as the anchor's next record to `hub` and from it to `observer`.
+async fn carry_record(hub: &mut Replica, observer: &mut Replica, signed: SignedProposal) {
+    let record = next_record(hub, ANCHOR_DEVICE_ID, signed, Sequencing::Empty).await;
+    let (_, revision, _) = head(hub).await;
+    let carried = forge(hub, Content::Authorization(Box::new(record)), revision).await;
+    assert_eq!(hub.receive(&[carried]).await, vec![STORED]);
+    hub.apply_all().await.unwrap();
+    observer.pull(hub).await;
+}
+
+/// Every replica derives a device id itself, so an anchor that seals an enrollment under another
+/// id is followed by nobody, while the same enrollment under the derived id is.
+#[test]
+fn a_follower_refuses_an_anchor_sealed_enrollment_under_an_id_that_does_not_derive() {
+    block_on(async {
+        let mut hub = Replica::anchor(0, 46).await;
+        let mut observer = Replica::new(2, 46).await;
+        let holder = PersonKeyPair::from_seed(&[0x5b; 32]).unwrap();
+        let owner = anchor_device_key(&person());
+        let edit = AccessLevel::CanEdit.capabilities();
+        propose(&mut hub, &owner, admit(&holder.public_key(), edit, None))
+            .await
+            .unwrap();
+        observer.pull(&mut hub).await;
+
+        let tls = tls_identity();
+        let holder_device = device_key(&holder, 1);
+        let space = hub.ctx.space;
+        let charter = test_charter(&person(), space).hash();
+        let now = i64::try_from(hub.now_ms).unwrap();
+        let by_device = |device_id: String| {
+            let certificate = DeviceCertificate {
+                person_key: holder.public_key(),
+                device_id,
+                device_key: holder_device.public_key(),
+                tls_fingerprint: [0; 32],
+                encryption_key: EncryptionKeyPair::generate().unwrap().public_key(),
+                device_kind: DeviceKind::Desktop,
+                issued_at_ms: 1,
+            };
+            let entry = Entry::PersonDevice(proven_device(certificate, &holder, &tls));
+            signed_in(space, charter, &holder_device, now, entry)
+        };
+        let by_owner = |device_id: String| {
+            let entry = Entry::Enroll(Enroll {
+                device_id,
+                device_key: device_key(&person(), 20).public_key(),
+                tls_fingerprint: tls_fingerprint(20),
+                label: "Device 20".to_owned(),
+                device_kind: DeviceKind::Desktop,
+                role: DeviceRole::Member,
+            });
+            proposal(space, &anchor_admin(&person()), hub.now_ms, entry)
+        };
+        let refused = [by_device(device_id(21)), by_owner(device_id(21))];
+        let admitted = [by_device(id_of(&tls)), by_owner(device_id(20))];
+        let before = view(&mut observer).await;
+        for signed in refused {
+            carry_record(&mut hub, &mut observer, signed).await;
+            assert_eq!(view(&mut hub).await, before);
+            assert_eq!(view(&mut observer).await, before);
+        }
+        for (signed, id) in admitted.into_iter().zip([id_of(&tls), device_id(20)]) {
+            carry_record(&mut hub, &mut observer, signed).await;
+            let devices = view(&mut observer).await.devices;
+            assert!(devices.iter().any(|device| device.device_id == id));
+        }
+    });
+}
+
+#[test]
+fn a_charter_whose_anchor_id_does_not_derive_is_never_installed() {
+    block_on(async {
+        let mut replica = Replica::new(1, 47).await;
+        let ctx = replica.ctx.clone();
+        let mut charter = test_charter(&person(), ctx.space).charter;
+        charter.anchor_device_id = device_id(21);
+        let charter = sign_charter(&charter, &person()).unwrap();
+        assert!(
+            replica
+                .engine
+                .install_charter(&mut replica.conn, &ctx, &charter)
+                .await
+                .is_err()
+        );
+        assert!(!names_derived_anchor(&charter));
+        assert!(names_derived_anchor(&test_charter(&person(), ctx.space)));
     });
 }
 

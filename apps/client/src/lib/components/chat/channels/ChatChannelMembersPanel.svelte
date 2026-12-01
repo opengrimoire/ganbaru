@@ -10,6 +10,7 @@
   import ChatParticipantAvatar from "$lib/components/chat/identity/ChatParticipantAvatar.svelte";
   import { floatPanel } from "$lib/components/contacts/float-panel";
   import LocalPersonAvatar from "$lib/components/contacts/LocalPersonAvatar.svelte";
+  import type { ParticipantSelection } from "$lib/components/contacts/model";
   import ParticipantPicker from "$lib/components/contacts/ParticipantPicker.svelte";
   import MemberRow from "$lib/components/contacts/MemberRow.svelte";
   import MemberRoleChip from "$lib/components/contacts/MemberRoleChip.svelte";
@@ -99,10 +100,10 @@
     });
   }
 
-  async function addAgents(agentIds: string[]): Promise<void> {
+  async function addAgents({ agents }: ParticipantSelection): Promise<void> {
     error = null;
     try {
-      for (const agentId of agentIds) await chatApi.addChatChannelAgent({ channelId: channel.id, agentId });
+      for (const agent of agents) await chatApi.addChatChannelAgent({ channelId: channel.id, agentId: agent.participant.id });
       await chat.channelAgentsChanged(channel.id);
     } catch (cause: unknown) {
       error = chatErrorMessage(cause, t("chatErrors.actions.membersAction"));
@@ -180,6 +181,7 @@
     title={t("contacts.picker.title")}
     agents={chat.agents}
     memberAgentIds={summary.agentIds}
+    includeContacts={false}
     includeAgents
     onConfirm={addAgents}
     onClose={() => { pickerOpen = false; }}

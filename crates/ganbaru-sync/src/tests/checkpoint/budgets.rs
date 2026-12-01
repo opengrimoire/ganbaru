@@ -76,13 +76,13 @@ async fn shared_pair(salt: u8) -> (Replica, Replica) {
     let bytes = source.build().await;
     let mut joiner = source.joiner(salt).await;
     let space = source.shared.ctx.space;
-    let imported = import(&mut joiner, &bytes, &source, GUEST_DEVICE)
+    let imported = import(&mut joiner, &bytes, &source, &guest_device())
         .await
         .unwrap();
     let guest_key = device_key(&source.guest, 0);
     joiner.hold(
         imported.ctx.clone(),
-        Identity::new([salt ^ 0x80; 32], &guest_key, GUEST_DEVICE, None),
+        Identity::new([salt ^ 0x80; 32], &guest_key, &guest_device(), None),
     );
     joiner.enter(space);
     confirm(&mut joiner, space).await;
@@ -222,7 +222,7 @@ fn checkpoint_build_and_import_are_recorded() {
             for _ in 0..RUNS {
                 let mut joiner = source.joiner(salt).await;
                 let started = Instant::now();
-                import(&mut joiner, &bytes, &source, GUEST_DEVICE)
+                import(&mut joiner, &bytes, &source, &guest_device())
                     .await
                     .unwrap();
                 imports.push(started.elapsed());

@@ -117,15 +117,16 @@ fn records_reload_from_their_rows_unchanged() {
     let (code_id, issuer) = reloaded.code_issuers.iter().next().unwrap();
     assert!(reloaded.issued_code_here(code_id, issuer));
     assert!(!reloaded.issued_code_here(code_id, "guest-desktop"));
-    let invitation = reloaded
+    let issued = &reloaded
         .ledger
         .records()
         .next()
         .unwrap()
         .invitation
-        .invitation
-        .id;
-    assert!(reloaded.issued_invitation_here(&invitation, "owner-desktop"));
+        .invitation;
+    let invitation = issued.id;
+    let inviter_device = &issued.inviter_device.certificate.device_id;
+    assert!(reloaded.issued_invitation_here(&invitation, inviter_device));
     assert!(!reloaded.issued_invitation_here(&invitation, "owner-laptop"));
     for row in &rows {
         assert!(row.key.starts_with(&format!("{}:", row.kind.as_str())));
@@ -303,7 +304,10 @@ fn accepting_a_received_invitation_records_its_join_once() {
     );
     let join = records.joins.get(&id).unwrap().clone();
     assert_eq!(join.status, JoinStatus::Waiting);
-    assert_eq!(join.device, "guest-desktop");
+    assert_eq!(
+        join.device,
+        world.guest_device.certificate.certificate.device_id
+    );
     assert_eq!(join.space, issued.invitation.invitation.space());
     let acceptance = read_acceptance(&answer, NOW + 1).unwrap();
     world.ledger.accept(&acceptance, NOW + 1).unwrap();

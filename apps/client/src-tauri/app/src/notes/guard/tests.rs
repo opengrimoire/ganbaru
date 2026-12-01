@@ -637,7 +637,7 @@ const COMMAND_SOURCES: [(&str, &str); 14] = [
 /// exports to a picked file, the person's own read, mute, notification, history settings, and
 /// undo state, device-local history versions, managed asset bytes (their rows are personal and
 /// a page or block only names them through a guarded write), working Markdown files in the
-/// project's folder, external links, and the import cancel.
+/// project's folder, external links, the text merge of values given to it, and the import cancel.
 const UNGUARDED: &[&str] = &[
     "notes_load_workspace_shell",
     "notes_list_folders",
@@ -703,6 +703,7 @@ const UNGUARDED: &[&str] = &[
     "notes_pick_page_icon_file",
     "notes_save_page_icon_data_url",
     "notes_page_icon_asset_data_url",
+    "notes_merge_block_text",
     "notes_preview_project_history_restore",
     "notes_list_project_history_versions",
     "notes_load_project_history_tree",

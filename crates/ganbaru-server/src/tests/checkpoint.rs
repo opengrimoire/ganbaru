@@ -70,6 +70,16 @@ async fn upload(store: &RelayStore, space: &SpaceId, at: RelayCheckpointLocator,
     }
 }
 
+/// Stores a whole one-chunk checkpoint as a device at `epoch` does.
+pub(super) async fn store_grant(store: &RelayStore, space: &SpaceId, epoch: u32) {
+    let bytes = [7u8; 64];
+    store
+        .offer_checkpoint(space, epoch, &offer(locator(1), &secret(2), &bytes), NOW_MS)
+        .await
+        .unwrap();
+    upload(store, space, locator(1), &bytes).await;
+}
+
 #[tokio::test]
 async fn a_checkpoint_is_read_once_by_its_secret_and_then_deleted() {
     let dir = TempDir::new();

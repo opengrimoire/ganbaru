@@ -20,6 +20,13 @@ use ganbaru_sync_contracts::{
     DeviceKeyPair, DeviceKind, Digest32, ProposalRejection, SignedProposal, SpaceId,
 };
 
+/// The ids of the devices the seeds 30, 31, 32, 41, and 33 enroll.
+const PHONE: &str = "d-epmsnbnrabc7cgj1hd14bj41dhec769e";
+const TABLET: &str = "d-rfhqwp8qkxckr1kxp0wb5v886cej1rzf";
+const WATCH: &str = "d-qvsp1pmwad4pmma7908en6ymewyzfpq2";
+const LAPTOP: &str = "d-0t0vpzz6amt3abg512b3g4ayf1b06547";
+const TV: &str = "d-arf7228n5yrvtv5bgn0nvqm5qv2qeafj";
+
 fn enrollment(device_id: &str, seed: u8) -> Enrollment {
     Enrollment {
         device_id: device_id.to_string(),
@@ -62,8 +69,8 @@ fn the_outbox_keeps_waiting_proposals_and_final_rejections_across_reloads() {
     let mut outbox = Outbox::load(&path).expect("missing outbox is empty");
     assert!(outbox.entries().is_empty());
 
-    let first = enroll_proposal("device-phone", 30, NOW_MS);
-    let second = enroll_proposal("device-tablet", 31, NOW_MS);
+    let first = enroll_proposal(PHONE, 30, NOW_MS);
+    let second = enroll_proposal(TABLET, 31, NOW_MS);
     assert!(outbox.add(first.clone()).expect("add first"));
     assert!(!outbox.add(first.clone()).expect("same proposal again"));
     assert!(outbox.add(second.clone()).expect("add second"));
@@ -99,8 +106,8 @@ fn the_outbox_refuses_files_it_did_not_write() {
     let directory = TestDirectory::new("outbox-refuse");
     let path = directory.files().outbox_path();
     std::fs::create_dir_all(path.parent().expect("parent")).expect("create directory");
-    let proposal = URL_SAFE_NO_PAD.encode(enroll_proposal("device-phone", 30, NOW_MS).encode());
-    let mut forged = enroll_proposal("device-phone", 30, NOW_MS).encode();
+    let proposal = URL_SAFE_NO_PAD.encode(enroll_proposal(PHONE, 30, NOW_MS).encode());
+    let mut forged = enroll_proposal(PHONE, 30, NOW_MS).encode();
     let last = forged.len() - 1;
     forged[last] ^= 1;
     let handover = URL_SAFE_NO_PAD.encode([9_u8; 32]);
@@ -161,10 +168,10 @@ fn the_outbox_is_bounded() {
     for index in 0..MAX_OUTBOX_PROPOSALS {
         let now = NOW_MS + u64::try_from(index).expect("index");
         outbox
-            .add(enroll_proposal("device-phone", 30, now))
+            .add(enroll_proposal(PHONE, 30, now))
             .expect("add within bound");
     }
-    let extra = enroll_proposal("device-phone", 30, NOW_MS + 10_000);
+    let extra = enroll_proposal(PHONE, 30, NOW_MS + 10_000);
     assert!(!outbox.has_room());
     assert!(outbox.add(extra.clone()).is_err());
 
@@ -177,8 +184,8 @@ fn the_outbox_is_bounded() {
         ANY_CHARTER,
         &admin,
         authority::Reconciliation {
-            enroll: vec![enrollment("device-laptop", 41)],
-            remove: vec!["device-tablet".to_string()],
+            enroll: vec![enrollment(LAPTOP, 41)],
+            remove: vec![TABLET.to_string()],
         },
         NOW_MS + 20_000,
     )
@@ -227,11 +234,11 @@ fn a_gated_proposal_is_neither_pending_nor_evictable() {
     for index in 0..MAX_OUTBOX_PROPOSALS - 1 {
         let now = NOW_MS + u64::try_from(index).expect("index");
         outbox
-            .add(enroll_proposal("device-phone", 30, now))
+            .add(enroll_proposal(PHONE, 30, now))
             .expect("add within bound");
     }
     let handover: Digest32 = [9; 32];
-    let gated = enroll_proposal("device-watch", 32, NOW_MS + 10_000);
+    let gated = enroll_proposal(WATCH, 32, NOW_MS + 10_000);
     outbox
         .add_gated(vec![gated.clone()], handover)
         .expect("add gated");
@@ -244,8 +251,8 @@ fn a_gated_proposal_is_neither_pending_nor_evictable() {
     let before = outbox.entries().to_vec();
     let refused = outbox.add_gated(
         vec![
-            enroll_proposal("device-tablet", 31, NOW_MS + 20_000),
-            enroll_proposal("device-tv", 33, NOW_MS + 20_000),
+            enroll_proposal(TABLET, 31, NOW_MS + 20_000),
+            enroll_proposal(TV, 33, NOW_MS + 20_000),
         ],
         handover,
     );
@@ -287,8 +294,8 @@ fn a_gated_proposal_runs_once_the_chain_holds_its_handover() {
         let charter = authority::charter_hash(&engine, &mut conn, &ctx)
             .await
             .expect("charter");
-        let first = enroll_proposal_under(charter, "device-phone", 30, NOW_MS);
-        let gated = enroll_proposal_under(charter, "device-watch", 32, NOW_MS);
+        let first = enroll_proposal_under(charter, PHONE, 30, NOW_MS);
+        let gated = enroll_proposal_under(charter, WATCH, 32, NOW_MS);
         let mut outbox = Outbox::load(&files.outbox_path()).expect("load");
         outbox
             .add_gated(vec![gated.clone()], first.hash())
@@ -392,7 +399,7 @@ fn the_anchor_sequences_its_outbox_reserves_each_entry_and_keeps_final_rejection
         let charter = authority::charter_hash(&engine, &mut conn, &ctx)
             .await
             .expect("charter");
-        let enroll = enroll_proposal_under(charter, "device-phone", 30, NOW_MS);
+        let enroll = enroll_proposal_under(charter, PHONE, 30, NOW_MS);
         let remove_anchor = propose(
             ctx.space,
             charter,
@@ -576,13 +583,9 @@ fn a_restored_anchor_sees_its_lost_entries_and_hands_over_to_itself() {
             NOW_MS,
         )
         .expect("create writer");
-        for (index, (device_id, seed)) in [
-            ("device-phone", 30),
-            ("device-tablet", 31),
-            ("device-watch", 32),
-        ]
-        .into_iter()
-        .enumerate()
+        for (index, (device_id, seed)) in [(PHONE, 30), (TABLET, 31), (WATCH, 32)]
+            .into_iter()
+            .enumerate()
         {
             if index == 1 {
                 let backup = directory.path().join("backup.sqlite");
@@ -756,7 +759,7 @@ fn a_restored_anchor_sees_its_lost_entries_and_hands_over_to_itself() {
             &ctx,
             &admin,
             &mut writer.local(),
-            enrollment("device-tablet", 31),
+            enrollment(TABLET, 31),
             NOW_MS,
         )
         .await
@@ -788,10 +791,7 @@ fn a_restore_that_loses_one_recorded_entry_is_not_a_rolled_back_seal() {
             NOW_MS,
         )
         .expect("create writer");
-        for (index, (device_id, seed)) in [("device-phone", 40), ("device-tablet", 41)]
-            .into_iter()
-            .enumerate()
-        {
+        for (index, (device_id, seed)) in [(PHONE, 30), (TABLET, 31)].into_iter().enumerate() {
             if index == 1 {
                 sqlx::query("VACUUM INTO ?")
                     .bind(
@@ -877,7 +877,7 @@ fn the_anchor_removes_an_enrolled_device_once() {
             &ctx,
             &admin,
             &mut writer.local(),
-            enrollment("device-phone", 30),
+            enrollment(PHONE, 30),
             NOW_MS,
         )
         .await
@@ -888,7 +888,7 @@ fn the_anchor_removes_an_enrolled_device_once() {
             &ctx,
             &admin,
             &mut writer.local(),
-            "device-phone",
+            PHONE,
             NOW_MS + 1,
         )
         .await
@@ -902,7 +902,7 @@ fn the_anchor_removes_an_enrolled_device_once() {
         let phone = view
             .devices
             .iter()
-            .find(|device| device.device_id == "device-phone")
+            .find(|device| device.device_id == PHONE)
             .expect("phone");
         assert_eq!(phone.removed_revision, Some(removed));
         let error = authority::remove(
@@ -911,7 +911,7 @@ fn the_anchor_removes_an_enrolled_device_once() {
             &ctx,
             &admin,
             &mut writer.local(),
-            "device-phone",
+            PHONE,
             NOW_MS + 2,
         )
         .await
@@ -930,8 +930,8 @@ fn reconciliation_proposes_each_membership_change_once() {
     let admin = anchor_keys().admin;
     let space = SpaceId::personal(VAULT_ID);
     let changes = || authority::Reconciliation {
-        enroll: vec![enrollment("device-phone", 40)],
-        remove: vec!["device-tablet".to_string()],
+        enroll: vec![enrollment(PHONE, 30)],
+        remove: vec![TABLET.to_string()],
     };
 
     let added =
@@ -952,14 +952,14 @@ fn reconciliation_proposes_each_membership_change_once() {
 
     // A finally rejected change is never proposed again, even with a new label.
     let enroll = outbox
-        .find(|entry| *entry == enroll_entry(enrollment("device-phone", 40)))
+        .find(|entry| *entry == enroll_entry(enrollment(PHONE, 30)))
         .expect("enrollment queued")
         .proposal
         .hash();
     outbox
         .settle(&enroll, Err(ProposalRejection::DeviceRemoved))
         .expect("settle final");
-    let mut relabeled = enrollment("device-phone", 40);
+    let mut relabeled = enrollment(PHONE, 30);
     relabeled.label = "renamed phone".to_string();
     let relinked = authority::queue_reconciliation(
         &mut outbox,
@@ -967,7 +967,7 @@ fn reconciliation_proposes_each_membership_change_once() {
         ANY_CHARTER,
         &admin,
         authority::Reconciliation {
-            enroll: vec![relabeled, enrollment("device-laptop", 41)],
+            enroll: vec![relabeled, enrollment(LAPTOP, 41)],
             remove: Vec::new(),
         },
         NOW_MS + 2,
@@ -979,7 +979,7 @@ fn reconciliation_proposes_each_membership_change_once() {
     assert_eq!(reloaded.entries().len(), 3);
     assert!(
         reloaded
-            .find(|entry| *entry == remove_entry("device-tablet"))
+            .find(|entry| *entry == remove_entry(TABLET))
             .is_some_and(|entry| entry.pending())
     );
 }
@@ -1033,7 +1033,7 @@ fn reading_the_admin_key_never_creates_one() {
 /// Every outbox state, each with and without the handover that released it where it keeps one.
 fn outbox_states() -> Vec<OutboxState> {
     let released = [None, Some([7; 32])];
-    let mut states = vec![OutboxState::Gated { after: [9; 32] }];
+    let mut states = vec![OutboxState::Gated { after: [9; 32] }, OutboxState::Lapsed];
     for released_from in released {
         states.push(OutboxState::Pending { released_from });
         states.push(OutboxState::Held {
@@ -1050,7 +1050,7 @@ fn outbox_states() -> Vec<OutboxState> {
 
 fn released_from(state: OutboxState) -> Option<Digest32> {
     match state {
-        OutboxState::Gated { .. } => None,
+        OutboxState::Gated { .. } | OutboxState::Lapsed => None,
         OutboxState::Pending { released_from }
         | OutboxState::Held { released_from, .. }
         | OutboxState::Rejected { released_from, .. } => released_from,
@@ -1093,7 +1093,9 @@ fn following_the_chain_holds_drops_or_waits_and_keeps_rejections_and_closed_gate
                         .transition(OutboxEvent::Followed(facts))
                         .expect("following never fails");
                     let gate_closed = matches!(state, OutboxState::Gated { .. }) && !gate_sealed;
-                    let expected = if matches!(state, OutboxState::Rejected { .. }) || gate_closed {
+                    let lapsed = matches!(state, OutboxState::Lapsed) && held_at.is_none();
+                    let rejected = matches!(state, OutboxState::Rejected { .. });
+                    let expected = if rejected || lapsed || gate_closed {
                         Some(state)
                     } else {
                         let released_from = match state {
@@ -1117,11 +1119,45 @@ fn following_the_chain_holds_drops_or_waits_and_keeps_rejections_and_closed_gate
 }
 
 #[test]
+fn a_lapse_ends_waiting_proposals_alone_and_never_the_follow_ups_of_a_handover() {
+    for state in outbox_states() {
+        let expected = match state {
+            OutboxState::Pending {
+                released_from: None,
+            } => OutboxState::Lapsed,
+            kept => kept,
+        };
+        assert_eq!(state.transition(OutboxEvent::Lapsed), Ok(Some(expected)));
+    }
+}
+
+#[test]
+fn lapsed_proposals_leave_room_in_a_full_outbox_and_survive_a_reload() {
+    let directory = TestDirectory::new("outbox-lapse");
+    let path = directory.files().outbox_path();
+    let mut outbox = Outbox::load(&path).expect("load");
+    for index in 0..MAX_OUTBOX_PROPOSALS {
+        let at = NOW_MS + u64::try_from(index).expect("index");
+        assert!(outbox.add(enroll_proposal(WATCH, 32, at)).expect("add"));
+    }
+    let fresh = enroll_proposal(WATCH, 32, NOW_MS + 100_000);
+    assert!(outbox.add(fresh.clone()).is_err(), "full of waiting ones");
+    let first = i64::try_from(NOW_MS).expect("time");
+    outbox.lapse(|created| created > first).expect("lapse");
+    assert_eq!(outbox.pending().len(), MAX_OUTBOX_PROPOSALS - 1);
+    assert_eq!(
+        Outbox::load(&path).expect("reload").entries(),
+        outbox.entries()
+    );
+    assert!(outbox.add(fresh).expect("the lapsed one makes room"));
+}
+
+#[test]
 fn settling_a_gated_proposal_changes_nothing() {
     let directory = TestDirectory::new("outbox-settle-states");
     let path = directory.files().outbox_path();
     let mut outbox = Outbox::load(&path).expect("load");
-    let gated = enroll_proposal("device-watch", 32, NOW_MS);
+    let gated = enroll_proposal(WATCH, 32, NOW_MS);
     outbox
         .add_gated(vec![gated.clone()], [9; 32])
         .expect("add gated");

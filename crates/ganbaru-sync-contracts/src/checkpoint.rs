@@ -1,4 +1,4 @@
-//! The `GBCP` checkpoint protection format, version 1: a scoped checkpoint sealed to one
+//! The `GBCP` checkpoint protection format, version 2: a scoped checkpoint sealed to one
 //! joining device and signed by the device that built it.
 //!
 //! A sealed checkpoint is a clear header followed by chunk frames. The header holds the magic,
@@ -33,7 +33,7 @@ use std::fmt;
 /// Magic bytes that open every sealed checkpoint.
 pub const CHECKPOINT_MAGIC: [u8; 4] = *b"GBCP";
 /// The format version this build writes and reads.
-pub const CHECKPOINT_VERSION: u8 = 1;
+pub const CHECKPOINT_VERSION: u8 = 2;
 /// HPKE info prefix of the file key envelope.
 pub const CHECKPOINT_INFO: &[u8] = b"ganbaru-sync/checkpoint-key/v1";
 /// Largest plaintext a checkpoint holds: the signer fields and the payload, 256 MiB.

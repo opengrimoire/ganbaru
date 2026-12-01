@@ -13,8 +13,12 @@ use ganbaru_sync_replica::serve::live::{
 };
 
 const VAULT: &str = "vault-1";
-const MEMBER: &str = "device-laptop";
-const PHONE: &str = "device-phone";
+
+/// The id of the device whose certificate has `fingerprint`.
+fn derived_id(fingerprint: &str) -> String {
+    let digest = decode_certificate_fingerprint(fingerprint).expect("fingerprint");
+    ganbaru_sync_contracts::device_id_for_fingerprint(&digest).expect("device id")
+}
 
 /// Admission the test changes while the listener runs, as a log update or a quarantine does.
 type SharedAdmission = std::sync::Arc<std::sync::Mutex<Option<MemberAdmission>>>;
@@ -47,12 +51,12 @@ impl MemberListener {
         let phone_root = TestDirectory::new("member-phone");
         let member = PairingManager::default();
         member
-            .initialize(member_root.path().to_path_buf(), MEMBER.to_string())
+            .initialize(member_root.path().to_path_buf())
             .expect("initialize member");
         let phone = phone.unwrap_or_else(|| {
             let phone = PairingManager::default();
             phone
-                .initialize(phone_root.path().to_path_buf(), PHONE.to_string())
+                .initialize(phone_root.path().to_path_buf())
                 .expect("initialize phone");
             phone
         });
@@ -124,10 +128,15 @@ impl MemberListener {
         .await
     }
 
+    /// The id of the phone that dials this listener.
+    fn phone_id(&self) -> String {
+        derived_id(&self.phone_fingerprint)
+    }
+
     /// This listener as a vault copy source.
     fn source(&self) -> BundleSource {
         BundleSource::Member {
-            device_id: MEMBER.to_string(),
+            device_id: derived_id(&self.member_fingerprint),
             endpoints: vec![self.endpoint.clone()],
             fingerprint: self.member_fingerprint.clone(),
         }
@@ -165,12 +174,12 @@ fn snapshot_copies(root: PathBuf) -> server::MemberBundles {
     ))
 }
 
-fn bundle_request() -> ControlMessage {
+fn bundle_request(device_id: &str) -> ControlMessage {
     ControlMessage::RequestBundle {
         protocol_version: PROTOCOL_VERSION,
         compatibility: super::super::super::protocol::test_compatibility(),
         vault_id: VAULT.to_string(),
-        device_id: PHONE.to_string(),
+        device_id: device_id.to_string(),
     }
 }
 
@@ -197,7 +206,7 @@ fn admission_quarantining(fingerprint: &str) -> MemberAdmission {
     MemberAdmission::new(
         VAULT,
         &enrolling_view(fingerprint, false),
-        &std::collections::BTreeSet::from([PHONE.to_string()]),
+        &std::collections::BTreeSet::from([derived_id(fingerprint)]),
     )
 }
 
@@ -214,7 +223,7 @@ fn enrolling_view(fingerprint: &str, removed: bool) -> AuthorizationView {
         kit_admin_key: AdminPublicKey::from_bytes([9; 32]),
         retired_admin_keys: std::collections::BTreeSet::new(),
         devices: vec![EnrolledDevice {
-            device_id: PHONE.to_string(),
+            device_id: derived_id(fingerprint),
             device_key: DevicePublicKey::from_bytes([3; 32]),
             tls_fingerprint: decode_certificate_fingerprint(fingerprint).expect("fingerprint"),
             label: None,
@@ -255,7 +264,10 @@ fn refused_with(response: &ControlMessage, expected: &str) -> bool {
 #[tokio::test]
 async fn an_enrolled_member_reaches_the_hub_of_a_member_listener() {
     let listener = MemberListener::start().await;
-    let response = listener.request(hello(PHONE)).await.expect("sync exchange");
+    let response = listener
+        .request(hello(&listener.phone_id()))
+        .await
+        .expect("sync exchange");
     assert!(
         matches!(
             &response,
@@ -271,7 +283,7 @@ async fn a_member_listener_refuses_a_client_without_a_certificate() {
     let unauthenticated = unauthenticated_exchange(
         &listener.endpoint,
         &listener.member_fingerprint,
-        hello(PHONE),
+        hello(&listener.phone_id()),
     )
     .await;
     assert!(
@@ -286,7 +298,7 @@ async fn a_member_listener_serves_a_device_removed_before_the_handshake_record_e
     listener.admit(admission_with(&listener.phone_fingerprint, true));
     // A removed device still completes the handshake so it can take the records that removed
     // it, and every other request is refused.
-    let response = listener.request(hello(PHONE)).await;
+    let response = listener.request(hello(&listener.phone_id())).await;
     assert!(
         matches!(&response, Ok(message) if refused_with(message, "member_removed")),
         "{response:?}"
@@ -294,7 +306,7 @@ async fn a_member_listener_serves_a_device_removed_before_the_handshake_record_e
     let records = ControlMessage::SyncRecordGet {
         protocol_version: PROTOCOL_VERSION,
         space_id: ganbaru_sync_contracts::SpaceId::personal(VAULT).to_hex(),
-        device_id: PHONE.to_string(),
+        device_id: listener.phone_id(),
         hashes: Vec::new(),
         writers: Vec::new(),
     };
@@ -309,19 +321,19 @@ async fn a_member_listener_serves_a_device_removed_before_the_handshake_record_e
 async fn a_member_listener_rechecks_the_log_after_the_handshake() {
     let listener = MemberListener::start().await;
     listener
-        .request(hello(PHONE))
+        .request(hello(&listener.phone_id()))
         .await
         .expect("admitted before the removal");
     // The handshake reuses the admission it read moments ago, so the fresh read refuses.
     listener.admit(admission_with(&listener.phone_fingerprint, true));
-    let response = listener.request(hello(PHONE)).await;
+    let response = listener.request(hello(&listener.phone_id())).await;
     assert!(
         matches!(&response, Ok(message) if refused_with(message, "member_removed")),
         "{response:?}"
     );
     *listener.admission.lock().expect("admission") = None;
     assert!(
-        listener.request(hello(PHONE)).await.is_err(),
+        listener.request(hello(&listener.phone_id())).await.is_err(),
         "a listener whose vault does not run sync answers nothing"
     );
 }
@@ -350,7 +362,7 @@ async fn a_member_client_refuses_a_listener_with_another_certificate() {
         &listener.phone,
         std::slice::from_ref(&listener.endpoint),
         &wrong,
-        hello(PHONE),
+        hello(&listener.phone_id()),
     )
     .await;
     assert!(
@@ -388,7 +400,9 @@ async fn the_coordinator_serves_nothing_to_a_device_the_log_removed() {
             ControlMessage::SyncWait {
                 protocol_version: PROTOCOL_VERSION,
                 space_id: ganbaru_sync_contracts::SpaceId::personal(VAULT).to_hex(),
-                device_id: PHONE.to_string(),
+                device_id: derived_id(&certificate_fingerprint(
+                    pair.phone.certificate().expect("certificate").as_ref(),
+                )),
                 known: Vec::new(),
             },
         )
@@ -570,7 +584,9 @@ async fn the_coordinator_serves_nothing_while_its_log_admission_cannot_be_read()
         ControlMessage::SyncWait {
             protocol_version: PROTOCOL_VERSION,
             space_id: ganbaru_sync_contracts::SpaceId::personal(VAULT).to_hex(),
-            device_id: PHONE.to_string(),
+            device_id: derived_id(&certificate_fingerprint(
+                pair.phone.certificate().expect("certificate").as_ref(),
+            )),
             known: Vec::new(),
         },
     )
@@ -613,7 +629,7 @@ async fn a_member_listener_serves_a_vault_copy_to_an_enrolled_device() {
     .await
     .expect("copy from the member");
     assert_eq!(fetched.source, source);
-    assert_eq!(fetched.metadata.device_id, PHONE);
+    assert_eq!(fetched.metadata.device_id, member.phone_id());
     assert_eq!(fs::read(&fetched.archive).expect("read copy"), MEMBER_COPY);
 
     let pending = acknowledgement_of(&fetched.metadata);
@@ -639,14 +655,14 @@ async fn a_member_listener_gives_no_copy_to_a_removed_quarantined_or_unknown_dev
     let listener = MemberListener::start_serving(None, true, None).await;
     listener.admit(admission_with(&listener.phone_fingerprint, true));
     let removed = listener
-        .request(bundle_request())
+        .request(bundle_request(&listener.phone_id()))
         .await
         .expect("answered refusal");
     assert!(refused_with(&removed, "member_removed"), "{removed:?}");
 
     // A handshake may reuse the admission read moments ago; the fresh read after it refuses.
     listener.admit(admission_quarantining(&listener.phone_fingerprint));
-    let quarantined = listener.request(bundle_request()).await;
+    let quarantined = listener.request(bundle_request(&listener.phone_id())).await;
     assert!(
         quarantined
             .as_ref()
@@ -655,7 +671,7 @@ async fn a_member_listener_gives_no_copy_to_a_removed_quarantined_or_unknown_dev
     );
 
     listener.admit(admission_with(&"0".repeat(64), false));
-    let unknown = listener.request(bundle_request()).await;
+    let unknown = listener.request(bundle_request(&listener.phone_id())).await;
     assert!(
         unknown
             .as_ref()
@@ -666,13 +682,19 @@ async fn a_member_listener_gives_no_copy_to_a_removed_quarantined_or_unknown_dev
     // Once the handshake admission is read again, neither completes a handshake.
     tokio::time::sleep(Duration::from_secs(6)).await;
     assert!(
-        listener.request(bundle_request()).await.is_err(),
+        listener
+            .request(bundle_request(&listener.phone_id()))
+            .await
+            .is_err(),
         "a device the log never enrolled completes no handshake"
     );
     listener.admit(admission_quarantining(&listener.phone_fingerprint));
     tokio::time::sleep(Duration::from_secs(6)).await;
     assert!(
-        listener.request(bundle_request()).await.is_err(),
+        listener
+            .request(bundle_request(&listener.phone_id()))
+            .await
+            .is_err(),
         "a quarantined device completes no handshake"
     );
 }
@@ -752,7 +774,7 @@ fn live_read(device_id: &str, assignment_id: &str) -> ControlMessage {
 async fn a_member_listener_serves_the_live_execution_it_runs_to_an_enrolled_phone() {
     let listener = MemberListener::start_serving(None, false, Some(live_reader())).await;
     let response = listener
-        .request(live_read(PHONE, "assignment-here"))
+        .request(live_read(&listener.phone_id(), "assignment-here"))
         .await
         .expect("live read");
     assert_eq!(
@@ -766,7 +788,7 @@ async fn a_member_listener_serves_the_live_execution_it_runs_to_an_enrolled_phon
         }
     );
     let elsewhere = listener
-        .request(live_read(PHONE, "assignment-elsewhere"))
+        .request(live_read(&listener.phone_id(), "assignment-elsewhere"))
         .await
         .expect("live read");
     assert!(
@@ -778,13 +800,20 @@ async fn a_member_listener_serves_the_live_execution_it_runs_to_an_enrolled_phon
 #[tokio::test]
 async fn a_member_listener_refuses_live_reads_from_a_quarantined_or_mismatched_phone() {
     let listener = MemberListener::start_serving(None, false, Some(live_reader())).await;
-    let mismatched = listener.request(live_read(MEMBER, "assignment-here")).await;
+    let mismatched = listener
+        .request(live_read(
+            &derived_id(&listener.member_fingerprint),
+            "assignment-here",
+        ))
+        .await;
     assert!(
         !matches!(mismatched, Ok(ControlMessage::ChatLive { .. })),
         "a device naming another device must not read: {mismatched:?}"
     );
     listener.admit(admission_quarantining(&listener.phone_fingerprint));
-    let quarantined = listener.request(live_read(PHONE, "assignment-here")).await;
+    let quarantined = listener
+        .request(live_read(&listener.phone_id(), "assignment-here"))
+        .await;
     assert!(
         !matches!(quarantined, Ok(ControlMessage::ChatLive { .. })),
         "a quarantined device must not read: {quarantined:?}"
@@ -794,7 +823,9 @@ async fn a_member_listener_refuses_live_reads_from_a_quarantined_or_mismatched_p
 #[tokio::test]
 async fn a_member_listener_without_live_reads_does_not_answer_them() {
     let listener = MemberListener::start().await;
-    let response = listener.request(live_read(PHONE, "assignment-here")).await;
+    let response = listener
+        .request(live_read(&listener.phone_id(), "assignment-here"))
+        .await;
     assert!(
         !matches!(response, Ok(ControlMessage::ChatLive { .. })),
         "{response:?}"

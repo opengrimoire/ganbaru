@@ -1,42 +1,52 @@
 //! The relay's TLS listener and per-connection sessions.
 //!
 //! A session starts unauthenticated with small frames, names its space, and then either claims
-//! the space, runs signed admin commands, or authenticates with an epoch credential. Every
-//! signature covers the connection's TLS exporter, so a captured credential or admin command
-//! cannot be replayed on another connection.
+//! the space with a setup token or an admin of a space claimed with one, runs signed admin
+//! commands, or authenticates with an epoch credential. Every signature covers the connection's
+//! TLS exporter, so a captured credential or admin command cannot be replayed on another
+//! connection.
 //!
 //! A session may instead name a mailbox, see [`mailbox`], or open a checkpoint grant, see
 //! [`checkpoint`].
 
+mod authorization;
 mod checkpoint;
+mod head;
 mod mailbox;
+mod proposal;
 
 use crate::limits::{
-    BudgetPermit, ConnectionBudget, FRAME_BODY_TIMEOUT, FRAME_MEMORY_WAIT, FrameMemory,
-    FrameReservation, IDLE_TIMEOUT, MAILBOX_RATE_BURST, MAILBOX_RATE_REFILL,
-    MAX_AUTHENTICATED_CONNECTIONS, MAX_AUTHENTICATED_CONNECTIONS_PER_SOURCE,
+    ADMIN_RATE_BURST, ADMIN_RATE_REFILL, BudgetPermit, ConnectionBudget, FRAME_BODY_TIMEOUT,
+    FRAME_MEMORY_WAIT, FrameMemory, FrameReservation, IDLE_TIMEOUT, MAILBOX_RATE_BURST,
+    MAILBOX_RATE_REFILL, MAX_AUTHENTICATED_CONNECTIONS, MAX_AUTHENTICATED_CONNECTIONS_PER_SOURCE,
     MAX_IN_FLIGHT_FRAME_BYTES, MAX_PENDING_CONNECTIONS, MAX_PENDING_CONNECTIONS_PER_SOURCE,
     MAX_RATE_LIMITED_SOURCES, PRE_AUTH_DEADLINE, PRE_AUTH_FRAME_TIMEOUT, RateLimiter, SourceKey,
     TLS_HANDSHAKE_TIMEOUT, WRITE_TIMEOUT,
 };
-use crate::store::{AdminChange, ClaimRequest, RelayStore, StoreError};
+use crate::store::{
+    AdminChange, ClaimAuthority, ClaimRequest, EpochHolder, EpochPage, EpochStanding, EpochState,
+    RelayStore, StoreError,
+};
 use ganbaru_handoff::protocol::relay::{
-    MAX_RELAY_ADMIN_KEYS, RELAY_ADMIN_DOMAIN, RELAY_AUTH_DOMAIN, RELAY_EPOCH_DOMAIN,
-    RELAY_EXPORTER_BYTES, RELAY_EXPORTER_LABEL, RELAY_PROTOCOL_VERSION, RELAY_WAIT_TIMEOUT,
-    RelayAdminAction, RelayAdminCommand, RelayBinding, RelayCheckpointLocator, RelayEpochEntry,
-    RelayRefusalCode, RelayRequest, RelayResponse, RelaySetupToken, RelayWriterRange,
-    decode_relay_access_key, decode_relay_admin_key, decode_relay_asset, decode_relay_bytes,
-    decode_relay_signature, decode_relay_space, decode_relay_writer, encode_relay_asset,
-    encode_relay_bytes,
+    MAX_RELAY_ADMIN_KEYS, MAX_RELAY_EPOCH_ENTRY_BYTES, RELAY_ADMIN_DOMAIN, RELAY_AUTH_DOMAIN,
+    RELAY_CLAIM_ADMIN_DOMAIN, RELAY_CLAIM_DOMAIN, RELAY_EPOCH_DOMAIN, RELAY_EXPORTER_BYTES,
+    RELAY_EXPORTER_LABEL, RELAY_PROTOCOL_VERSION, RELAY_WAIT_TIMEOUT, RelayAdminAction,
+    RelayAdminCommand, RelayAuthorizedClaim, RelayBinding, RelayCheckpointLocator, RelayEpochEntry,
+    RelayEpochHolder, RelayRefusalCode, RelayRequest, RelayResponse, RelaySetupToken,
+    RelayWriterRange, decode_relay_access_key, decode_relay_admin_key, decode_relay_asset,
+    decode_relay_bytes, decode_relay_signature, decode_relay_space, decode_relay_writer,
+    encode_relay_asset, encode_relay_bytes,
 };
 use ganbaru_handoff::protocol::{
     MAX_CONTROL_BYTES, MAX_UNAUTHENTICATED_CONTROL_BYTES, SyncSeq, read_frame, read_frame_body,
     read_frame_length, write_frame,
 };
+use ganbaru_sync_contracts::keys::SIGNATURE_BYTES;
 use ganbaru_sync_contracts::mailbox::MailboxId;
 use ganbaru_sync_contracts::relay::{MAX_RELAY_ASSET_CHUNK_BYTES, MAX_RELAY_RECORD_BYTES};
 use ganbaru_sync_contracts::{
-    MailboxOwnerPublicKey, RelayAssetChunk, RelayRecord, SpaceId, WriterId,
+    AdminPublicKey, MailboxOwnerPublicKey, RelayAccessPublicKey, RelayAssetChunk, RelayRecord,
+    SpaceId, WriterId,
 };
 use std::collections::HashMap;
 use std::net::SocketAddr;
@@ -45,10 +55,48 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::io::AsyncWriteExt;
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::{Notify, RwLock};
+use tokio::sync::{Notify, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use tokio::time::Instant;
 use tokio_rustls::TlsAcceptor;
 use tokio_rustls::server::TlsStream;
+
+/// The decoded fields every claim carries about the space it creates.
+struct ClaimParts {
+    access_key: RelayAccessPublicKey,
+    admins: Vec<AdminPublicKey>,
+    signer: AdminPublicKey,
+    signature: [u8; SIGNATURE_BYTES],
+}
+
+impl ClaimParts {
+    fn decode(
+        access_key: &str,
+        admins: &[String],
+        signer: &str,
+        signature: &str,
+    ) -> Result<Self, String> {
+        Ok(Self {
+            access_key: decode_relay_access_key(access_key)?,
+            admins: admins
+                .iter()
+                .map(|admin| decode_relay_admin_key(admin))
+                .collect::<Result<_, _>>()?,
+            signer: decode_relay_admin_key(signer)?,
+            signature: decode_relay_signature(signature)?,
+        })
+    }
+
+    /// Checks that an admin of the new space signed `payload` under `domain`.
+    fn verify(&self, domain: &[u8], payload: &[u8]) -> Result<(), &'static str> {
+        if self.admins.len() > MAX_RELAY_ADMIN_KEYS || !self.admins.contains(&self.signer) {
+            return Err("signer is not in the admin set");
+        }
+        if !self.signer.verify(domain, payload, &self.signature) {
+            return Err("admin signature is invalid");
+        }
+        Ok(())
+    }
+}
 
 /// How often the relay trims every space by age and drops expired setup tokens.
 pub const RETENTION_SWEEP_INTERVAL: Duration = Duration::from_secs(10 * 60);
@@ -83,7 +131,11 @@ pub struct ConnectionLimits {
     pub mailbox_rate_burst: u32,
     /// Time one more such request is allowed after a burst.
     pub mailbox_rate_refill: Duration,
-    /// Sources the mailbox rate limiter tracks at once.
+    /// Admin requests one source may send in a burst before it authenticates.
+    pub admin_rate_burst: u32,
+    /// Time one more such request is allowed after a burst.
+    pub admin_rate_refill: Duration,
+    /// Sources each rate limiter tracks at once.
     pub rate_limited_sources: usize,
 }
 
@@ -98,6 +150,8 @@ impl Default for ConnectionLimits {
             frame_memory_wait: FRAME_MEMORY_WAIT,
             mailbox_rate_burst: MAILBOX_RATE_BURST,
             mailbox_rate_refill: MAILBOX_RATE_REFILL,
+            admin_rate_burst: ADMIN_RATE_BURST,
+            admin_rate_refill: ADMIN_RATE_REFILL,
             rate_limited_sources: MAX_RATE_LIMITED_SOURCES,
         }
     }
@@ -138,6 +192,8 @@ struct Shared {
     frame_memory_wait: Duration,
     /// Charged before any store work of a mailbox creation, deposit, or owner credential.
     mailbox_rate: RateLimiter,
+    /// Charged before any work of an admin request on a connection that has not authenticated.
+    admin_rate: RateLimiter,
 }
 
 impl Shared {
@@ -274,6 +330,11 @@ impl RelayServer {
                 mailbox_rate: RateLimiter::new(
                     limits.mailbox_rate_burst,
                     limits.mailbox_rate_refill,
+                    limits.rate_limited_sources,
+                ),
+                admin_rate: RateLimiter::new(
+                    limits.admin_rate_burst,
+                    limits.admin_rate_refill,
                     limits.rate_limited_sources,
                 ),
             }),
@@ -425,11 +486,55 @@ fn is_unknown_space(error: &StoreError) -> bool {
     )
 }
 
+/// The refusal for a credential below the current epoch.
+fn stale_epoch() -> (RelayResponse, Next) {
+    refused(
+        RelayRefusalCode::StaleEpoch,
+        "the space moved to a newer epoch; authenticate at it",
+    )
+}
+
+/// A space's generation lock as one request holds it.
+enum HeldGeneration<'a> {
+    Read(RwLockReadGuard<'a, u64>),
+    Write(RwLockWriteGuard<'a, u64>),
+}
+
+impl HeldGeneration<'_> {
+    fn value(&self) -> u64 {
+        match self {
+            Self::Read(guard) => **guard,
+            Self::Write(guard) => **guard,
+        }
+    }
+}
+
 /// The refusal for an admin request on a space the relay does not hold. It matches the store's
 /// answer to an unknown signer on a hosted space, so the admin path does not reveal which
 /// spaces exist.
 fn not_an_admin() -> (RelayResponse, Next) {
     refused(RelayRefusalCode::AdminSignature, "signer is not an admin")
+}
+
+fn holder_text(holder: EpochHolder) -> RelayEpochHolder {
+    RelayEpochHolder {
+        key: encode_relay_bytes(holder.key.as_bytes()),
+        term: holder.term,
+    }
+}
+
+fn epoch_state_response(state: &EpochState) -> RelayResponse {
+    RelayResponse::EpochState {
+        current_epoch: state.current_epoch,
+        entry: state.entry.as_deref().map(encode_relay_bytes),
+        admins: state
+            .admins
+            .iter()
+            .map(|admin| encode_relay_bytes(admin.as_bytes()))
+            .collect(),
+        admin_counter: state.admin_counter,
+        epoch_holder: state.epoch_holder.map(holder_text),
+    }
 }
 
 fn bad_request(message: &str) -> (RelayResponse, Next) {
@@ -604,6 +709,35 @@ impl Session {
                 .await
             }
             (
+                Phase::Space(space),
+                RelayRequest::ClaimAuthorized {
+                    claimant,
+                    claimant_signer,
+                    claimant_signature,
+                    epoch,
+                    access_key,
+                    admins,
+                    counter,
+                    signer,
+                    signature,
+                },
+            ) => {
+                let space = *space;
+                self.claim_authorized(
+                    space,
+                    &claimant,
+                    &claimant_signer,
+                    &claimant_signature,
+                    epoch,
+                    &access_key,
+                    &admins,
+                    counter,
+                    &signer,
+                    &signature,
+                )
+                .await
+            }
+            (
                 Phase::Space(_) | Phase::Authenticated { .. },
                 RelayRequest::Admin {
                     action,
@@ -615,6 +749,17 @@ impl Session {
                 let Some(space) = self.space() else {
                     return bad_request("admin needs a space");
                 };
+                if matches!(self.phase, Phase::Space(_))
+                    && !self
+                        .shared
+                        .admin_rate
+                        .try_take(self.source, std::time::Instant::now())
+                {
+                    return refused(
+                        RelayRefusalCode::RateLimited,
+                        "too many admin requests; try again later",
+                    );
+                }
                 self.admin(space, &action, counter, &signer, &signature)
                     .await
             }
@@ -707,6 +852,18 @@ impl Session {
                 "access signature is invalid",
             );
         }
+        // A credential that catches up learns that its next epoch exists and nothing beyond it.
+        let current_epoch = match self
+            .shared
+            .store
+            .standing(&space, epoch, unix_time_ms())
+            .await
+        {
+            Ok(EpochStanding::Current) => epoch,
+            Ok(EpochStanding::CatchUp) => epoch.saturating_add(1),
+            Ok(EpochStanding::Closed) => return stale_epoch(),
+            Err(error) => return store_failure(error),
+        };
         let Some(permit) = self.shared.authenticated.try_acquire(self.source) else {
             return refused(RelayRefusalCode::Busy, "relay is at its connection limit");
         };
@@ -720,8 +877,8 @@ impl Session {
         (
             RelayResponse::Authenticated {
                 epoch,
-                current_epoch: credential.current_epoch,
-                stale: epoch < credential.current_epoch,
+                current_epoch,
+                stale: epoch < current_epoch,
             },
             Next::Continue,
         )
@@ -739,50 +896,98 @@ impl Session {
         signer: &str,
         signature: &str,
     ) -> (RelayResponse, Next) {
-        let parsed = (|| -> Result<_, String> {
-            let access_key = decode_relay_access_key(access_key)?;
-            let admins = admins
-                .iter()
-                .map(|admin| decode_relay_admin_key(admin))
-                .collect::<Result<Vec<_>, _>>()?;
-            let signer = decode_relay_admin_key(signer)?;
-            let signature = decode_relay_signature(signature)?;
-            Ok((access_key, admins, signer, signature))
-        })();
-        let (access_key, admins, signer, signature) = match parsed {
-            Ok(parsed) => parsed,
+        let parts = match ClaimParts::decode(access_key, admins, signer, signature) {
+            Ok(parts) => parts,
             Err(error) => return bad_request(&error),
         };
-        if admins.len() > MAX_RELAY_ADMIN_KEYS || !admins.contains(&signer) {
-            return refused(
-                RelayRefusalCode::AdminSignature,
-                "signer is not in the admin set",
-            );
-        }
         let payload = self.binding(space).admin_payload(
             counter,
             &RelayAdminCommand::Claim {
                 epoch,
-                access_key: &access_key,
-                admins: &admins,
+                access_key: &parts.access_key,
+                admins: &parts.admins,
             },
         );
-        if !signer.verify(RELAY_ADMIN_DOMAIN, &payload, &signature) {
+        if let Err(reason) = parts.verify(RELAY_ADMIN_DOMAIN, &payload) {
+            return refused(RelayRefusalCode::AdminSignature, reason);
+        }
+        self.store_claim(ClaimRequest {
+            space,
+            authority: ClaimAuthority::SetupToken(token),
+            epoch,
+            access_key: parts.access_key,
+            admins: &parts.admins,
+            counter,
+        })
+        .await
+    }
+
+    /// Creates `space` on the authority of an admin of `claimant`. Both signatures verify before
+    /// the store is read, and the store decides whether the claimant's signer is its admin.
+    #[allow(clippy::too_many_arguments)]
+    async fn claim_authorized(
+        &mut self,
+        space: SpaceId,
+        claimant: &str,
+        claimant_signer: &str,
+        claimant_signature: &str,
+        epoch: u32,
+        access_key: &str,
+        admins: &[String],
+        counter: u64,
+        signer: &str,
+        signature: &str,
+    ) -> (RelayResponse, Next) {
+        let parsed = (|| -> Result<_, String> {
+            Ok((
+                ClaimParts::decode(access_key, admins, signer, signature)?,
+                decode_relay_space(claimant)?,
+                decode_relay_admin_key(claimant_signer)?,
+                decode_relay_signature(claimant_signature)?,
+            ))
+        })();
+        let (parts, claimant, claimant_signer, claimant_signature) = match parsed {
+            Ok(parsed) => parsed,
+            Err(error) => return bad_request(&error),
+        };
+        let payload = self
+            .binding(space)
+            .authorized_claim_payload(&RelayAuthorizedClaim {
+                claimant: &claimant,
+                epoch,
+                access_key: &parts.access_key,
+                admins: &parts.admins,
+                counter,
+            });
+        if let Err(reason) = parts.verify(RELAY_CLAIM_ADMIN_DOMAIN, &payload) {
+            return refused(RelayRefusalCode::AdminSignature, reason);
+        }
+        if !claimant_signer.verify(RELAY_CLAIM_DOMAIN, &payload, &claimant_signature) {
             return refused(
                 RelayRefusalCode::AdminSignature,
-                "admin signature is invalid",
+                "claimant signature is invalid",
             );
         }
-        let claim = ClaimRequest {
+        self.store_claim(ClaimRequest {
             space,
-            token,
+            authority: ClaimAuthority::Claimant {
+                space: claimant,
+                signer: claimant_signer,
+            },
             epoch,
-            access_key,
-            admins: &admins,
+            access_key: parts.access_key,
+            admins: &parts.admins,
             counter,
-        };
+        })
+        .await
+    }
+
+    async fn store_claim(&self, claim: ClaimRequest<'_>) -> (RelayResponse, Next) {
         match self.shared.store.claim(&claim, unix_time_ms()).await {
-            Ok(()) => (RelayResponse::Claimed { epoch }, Next::Continue),
+            Ok(()) => (
+                RelayResponse::Claimed { epoch: claim.epoch },
+                Next::Continue,
+            ),
             Err(error) => store_failure(error),
         }
     }
@@ -805,12 +1010,30 @@ impl Session {
                 }
                 RelayAdminAction::Wipe => AdminChange::Wipe,
                 RelayAdminAction::RemoveSpace => AdminChange::RemoveSpace,
-                RelayAdminAction::RelayEpochRepair { epoch, access_key } => {
-                    AdminChange::RelayEpochRepair {
-                        epoch: *epoch,
-                        access_key: decode_relay_access_key(access_key)?,
-                    }
-                }
+                RelayAdminAction::RelayEpochRepair {
+                    epoch,
+                    access_key,
+                    direction,
+                    entry,
+                    revoked_through,
+                } => AdminChange::RelayEpochRepair {
+                    epoch: *epoch,
+                    access_key: decode_relay_access_key(access_key)?,
+                    direction: *direction,
+                    entry: entry
+                        .as_deref()
+                        .map(|entry| {
+                            decode_relay_bytes(
+                                "relay epoch entry",
+                                entry,
+                                MAX_RELAY_EPOCH_ENTRY_BYTES,
+                            )
+                        })
+                        .transpose()?,
+                    revoked_through: *revoked_through,
+                },
+                RelayAdminAction::EpochRead { epoch } => AdminChange::EpochRead { epoch: *epoch },
+                RelayAdminAction::HoldEpochs { term } => AdminChange::HoldEpochs { term: *term },
             };
             Ok((
                 change,
@@ -822,17 +1045,38 @@ impl Session {
             Ok(parsed) => parsed,
             Err(error) => return bad_request(&error),
         };
+        // An unknown space, a signer outside the admin set, and a spent counter cost no signature
+        // check and no digest of the entry.
+        match self
+            .shared
+            .store
+            .check_admin(&space, &signer, counter)
+            .await
+        {
+            Ok(()) => {}
+            Err(error) if is_unknown_space(&error) => return not_an_admin(),
+            Err(error) => return store_failure(error),
+        }
         let command = match &change {
+            AdminChange::EpochRead { epoch } => RelayAdminCommand::EpochRead { epoch: *epoch },
+            AdminChange::HoldEpochs { term } => RelayAdminCommand::HoldEpochs { term: *term },
             AdminChange::AddKey(key) => RelayAdminCommand::AddKey(key),
             AdminChange::RemoveKey(key) => RelayAdminCommand::RemoveKey(key),
             AdminChange::Wipe => RelayAdminCommand::Wipe,
             AdminChange::RemoveSpace => RelayAdminCommand::RemoveSpace,
-            AdminChange::RelayEpochRepair { epoch, access_key } => {
-                RelayAdminCommand::RelayEpochRepair {
-                    epoch: *epoch,
-                    access_key,
-                }
-            }
+            AdminChange::RelayEpochRepair {
+                epoch,
+                access_key,
+                direction,
+                entry,
+                revoked_through,
+            } => RelayAdminCommand::RelayEpochRepair {
+                epoch: *epoch,
+                access_key,
+                direction: *direction,
+                entry: entry.as_deref(),
+                revoked_through: *revoked_through,
+            },
         };
         let payload = self.binding(space).admin_payload(counter, &command);
         if !signer.verify(RELAY_ADMIN_DOMAIN, &payload, &signature) {
@@ -841,11 +1085,10 @@ impl Session {
                 "admin signature is invalid",
             );
         }
-        match self.shared.store.space_exists(&space).await {
-            Ok(true) => {}
-            Ok(false) => return not_an_admin(),
-            Err(error) => return store_failure(error),
-        }
+        let read_epoch = match change {
+            AdminChange::EpochRead { epoch } => Some(epoch),
+            _ => None,
+        };
         let replaces_keys = matches!(
             change,
             AdminChange::RelayEpochRepair { .. } | AdminChange::RemoveSpace
@@ -868,6 +1111,13 @@ impl Session {
                     **generation = self.shared.fresh_generation();
                 }
                 drop(generation);
+                if let Some(epoch) = read_epoch {
+                    return match self.shared.store.epoch_state(&space, epoch).await {
+                        Ok(state) => (epoch_state_response(&state), Next::Continue),
+                        Err(error) if is_unknown_space(&error) => not_an_admin(),
+                        Err(error) => store_failure(error),
+                    };
+                }
                 if removes_space {
                     self.shared.release_removed(&space, lock);
                     self.shared.forget_waits(&space);
@@ -900,47 +1150,75 @@ impl Session {
                 "an admin replaced the space's epoch keys; authenticate again",
             );
         };
-        let current = lock.read().await;
-        if *current != generation {
+        // Registering moves the epoch, so it waits for every request a credential of the current
+        // epoch already has running, and no request that passed the check below runs after it.
+        let held = if matches!(request, RelayRequest::RegisterEpoch { .. }) {
+            HeldGeneration::Write(lock.write().await)
+        } else {
+            HeldGeneration::Read(lock.read().await)
+        };
+        if held.value() != generation {
             return refused(
                 RelayRefusalCode::Authentication,
                 "an admin replaced the space's epoch keys; authenticate again",
             );
         }
-        // A wait only reads, so it must not hold off an admin change for its whole timeout.
-        let _generation = (!matches!(request, RelayRequest::Wait { .. })).then_some(current);
+        let standing = match self
+            .shared
+            .store
+            .standing(&space, epoch, unix_time_ms())
+            .await
+        {
+            Ok(standing) => standing,
+            Err(error) => return store_failure(error),
+        };
+        match standing {
+            EpochStanding::Current => {}
+            EpochStanding::CatchUp => match &request {
+                RelayRequest::Epochs { after } => {
+                    let page = self
+                        .shared
+                        .store
+                        .catch_up_entry(&space, epoch, *after)
+                        .await;
+                    return match page {
+                        Ok(page) => (epochs_response(page), Next::Continue),
+                        Err(error) => store_failure(error),
+                    };
+                }
+                // The store accepts only the repeat of the registration that already happened.
+                RelayRequest::RegisterEpoch { .. } => {}
+                _ => return stale_epoch(),
+            },
+            EpochStanding::Closed => return stale_epoch(),
+        }
+        // A wait only reads, so it must not hold off an admin change or a registration for its
+        // whole timeout.
+        let _generation = (!matches!(request, RelayRequest::Wait { .. })).then_some(held);
         let store = &self.shared.store;
         let result = match request {
-            // A session below the current epoch may still read what was sealed for it, but not
-            // the space's writer ranges, usage, or admin set.
-            RelayRequest::State => match store.state(&space).await {
-                Ok(state) if state.current_epoch > epoch => {
-                    return refused(
-                        RelayRefusalCode::StaleEpoch,
-                        "the space moved to a newer epoch; authenticate at it",
-                    );
-                }
-                result => result.map(|state| RelayResponse::State {
-                    current_epoch: state.current_epoch,
-                    writers: state
-                        .writers
-                        .iter()
-                        .map(|range| RelayWriterRange {
-                            writer: range.writer.to_hex(),
-                            floor: range.floor,
-                            next: range.next,
-                        })
-                        .collect(),
-                    stored_bytes: state.stored_bytes,
-                    quota_bytes: store.retention().quota_bytes,
-                    admins: state
-                        .admins
-                        .iter()
-                        .map(|admin| encode_relay_bytes(admin.as_bytes()))
-                        .collect(),
-                    admin_counter: state.admin_counter,
-                }),
-            },
+            RelayRequest::State => store.state(&space).await.map(|state| RelayResponse::State {
+                current_epoch: state.current_epoch,
+                entry_digest: state.entry_digest.map(|digest| encode_relay_bytes(&digest)),
+                writers: state
+                    .writers
+                    .iter()
+                    .map(|range| RelayWriterRange {
+                        writer: range.writer.to_hex(),
+                        floor: range.floor,
+                        next: range.next,
+                    })
+                    .collect(),
+                stored_bytes: state.stored_bytes,
+                quota_bytes: state.quota_bytes,
+                admins: state
+                    .admins
+                    .iter()
+                    .map(|admin| encode_relay_bytes(admin.as_bytes()))
+                    .collect(),
+                admin_counter: state.admin_counter,
+                epoch_holder: state.epoch_holder.map(holder_text).map(Box::new),
+            }),
             RelayRequest::Push { records } => {
                 let mut decoded = Vec::with_capacity(records.len());
                 for text in &records {
@@ -973,26 +1251,52 @@ impl Session {
                 Ok(have) => store.pull(&space, epoch, &have).await.map(records_response),
                 Err(error) => return bad_request(&error),
             },
-            RelayRequest::Wait { have } => match parse_vector(&have) {
-                Ok(have) => self.wait(space, epoch, &have).await,
+            RelayRequest::Wait {
+                have,
+                authorization_after,
+                proposals_after,
+            } => match parse_vector(&have) {
+                Ok(have) => {
+                    let lanes = LaneCursors {
+                        authorization_after,
+                        proposals_after,
+                    };
+                    self.wait(space, epoch, generation, &have, lanes).await
+                }
                 Err(error) => return bad_request(&error),
             },
+            RelayRequest::ProposalDeposit { proof, records } => {
+                return self
+                    .proposal_deposit(space, epoch, proof.as_ref(), &records)
+                    .await;
+            }
+            RelayRequest::ProposalPull {
+                proof,
+                after,
+                handled,
+            } => {
+                return self
+                    .proposal_pull(space, epoch, &proof, after, &handled)
+                    .await;
+            }
+            RelayRequest::HeadPut { proof, record } => {
+                return self.head_put(space, epoch, &proof, &record).await;
+            }
+            RelayRequest::HeadGet { id } => return self.head_get(space, epoch, &id).await,
+            RelayRequest::AuthorizationPush {
+                signer,
+                signature,
+                records,
+            } => {
+                return self
+                    .authorization_push(space, epoch, &signer, &signature, &records)
+                    .await;
+            }
+            RelayRequest::AuthorizationPull { after } => {
+                return self.authorization_pull(space, epoch, after).await;
+            }
             RelayRequest::Epochs { after } => {
-                store
-                    .epochs(&space, after)
-                    .await
-                    .map(|page| RelayResponse::Epochs {
-                        current_epoch: page.current_epoch,
-                        entries: page
-                            .entries
-                            .iter()
-                            .map(|(epoch, entry)| RelayEpochEntry {
-                                epoch: *epoch,
-                                entry: encode_relay_bytes(entry),
-                            })
-                            .collect(),
-                        more: page.more,
-                    })
+                store.epochs(&space, after).await.map(epochs_response)
             }
             RelayRequest::RegisterEpoch {
                 epoch: new_epoch,
@@ -1006,7 +1310,7 @@ impl Session {
                         decode_relay_bytes(
                             "relay epoch entry",
                             &entry,
-                            ganbaru_handoff::protocol::relay::MAX_RELAY_EPOCH_ENTRY_BYTES,
+                            MAX_RELAY_EPOCH_ENTRY_BYTES,
                         )?,
                         decode_relay_signature(&signature)?,
                     ))
@@ -1032,7 +1336,7 @@ impl Session {
                         unix_time_ms(),
                     )
                     .await;
-                if result.is_ok() {
+                if result.is_ok() && standing == EpochStanding::Current {
                     self.shared.wake(&space);
                 }
                 result.map(|()| RelayResponse::EpochRegistered { epoch: new_epoch })
@@ -1079,7 +1383,10 @@ impl Session {
                     }),
                 Err(error) => return bad_request(&error),
             },
-            RelayRequest::Hello { .. } | RelayRequest::Auth { .. } | RelayRequest::Claim { .. } => {
+            RelayRequest::Hello { .. }
+            | RelayRequest::Auth { .. }
+            | RelayRequest::Claim { .. }
+            | RelayRequest::ClaimAuthorized { .. } => {
                 return bad_request("the connection is already authenticated");
             }
             RelayRequest::Admin { .. } => return bad_request("admin is handled before"),
@@ -1119,25 +1426,21 @@ impl Session {
 
     /// Answers whether records the device lacks are ready. The request's frame memory is
     /// released while it sleeps, so idle waits never hold the budget; after a wake the check
-    /// runs only if memory is free now, and otherwise the device is told to pull.
+    /// runs only if memory is free now, and otherwise the device is told to pull. A wait whose
+    /// credential went stale ends the same way without reading anything: the pull finds out.
     async fn wait(
         &mut self,
         space: SpaceId,
         epoch: u32,
+        generation: u64,
         have: &HashMap<WriterId, u64>,
+        lanes: LaneCursors,
     ) -> Result<RelayResponse, StoreError> {
         let notify = self.shared.notifier(&space);
         let notified = notify.notified();
         tokio::pin!(notified);
         notified.as_mut().enable();
-        if !self
-            .shared
-            .store
-            .pull(&space, epoch, have)
-            .await?
-            .records
-            .is_empty()
-        {
+        if self.has_new(&space, epoch, generation, have, lanes).await? {
             return Ok(RelayResponse::Waited { ready: true });
         }
         self.reservation = None;
@@ -1151,14 +1454,64 @@ impl Session {
         if self.reservation.is_none() {
             return Ok(RelayResponse::Waited { ready: true });
         }
-        let ready = !self
-            .shared
-            .store
-            .pull(&space, epoch, have)
-            .await?
-            .records
-            .is_empty();
+        let ready = self.has_new(&space, epoch, generation, have, lanes).await?;
         Ok(RelayResponse::Waited { ready })
+    }
+
+    /// Whether the relay holds records after `have`, or a lane record after `lanes`. Also true,
+    /// without a look at either, for a session whose keys were replaced or whose epoch is no
+    /// longer current.
+    async fn has_new(
+        &self,
+        space: &SpaceId,
+        epoch: u32,
+        generation: u64,
+        have: &HashMap<WriterId, u64>,
+        lanes: LaneCursors,
+    ) -> Result<bool, StoreError> {
+        let Some(lock) = self.shared.existing_generation(space) else {
+            return Ok(true);
+        };
+        let held = lock.read().await;
+        let store = &self.shared.store;
+        if *held != generation
+            || store.standing(space, epoch, unix_time_ms()).await? != EpochStanding::Current
+        {
+            return Ok(true);
+        }
+        if let Some(after) = lanes.proposals_after
+            && store.has_proposal_after(space, after).await?
+        {
+            return Ok(true);
+        }
+        let authorization_after = lanes.authorization_after;
+        Ok(store
+            .has_authorization_after(space, epoch, authorization_after)
+            .await?
+            || !store.pull(space, epoch, have).await?.records.is_empty())
+    }
+}
+
+/// Lane positions a waiting device read up to.
+#[derive(Clone, Copy)]
+struct LaneCursors {
+    authorization_after: u64,
+    /// Absent for a device that does not read proposals.
+    proposals_after: Option<u64>,
+}
+
+fn epochs_response(page: EpochPage) -> RelayResponse {
+    RelayResponse::Epochs {
+        current_epoch: page.current_epoch,
+        entries: page
+            .entries
+            .iter()
+            .map(|(epoch, entry)| RelayEpochEntry {
+                epoch: *epoch,
+                entry: encode_relay_bytes(entry),
+            })
+            .collect(),
+        more: page.more,
     }
 }
 

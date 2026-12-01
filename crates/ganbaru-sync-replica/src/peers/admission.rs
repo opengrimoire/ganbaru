@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use ganbaru_handoff::protocol::ControlMessage;
 use ganbaru_sync::AuthorizationView;
-use ganbaru_sync_contracts::SpaceId;
+use ganbaru_sync_contracts::{SpaceId, device_id_matches};
 
 use crate::wire::DEVICE_HELD;
 
@@ -94,10 +94,12 @@ struct Enrolled {
     held: bool,
 }
 
-/// The devices `view` enrolled, removed ones included, by certificate fingerprint.
+/// The devices `view` enrolled, removed ones included, by certificate fingerprint. A device
+/// whose id does not derive from its certificate is left out, so it is never admitted.
 fn enrollments(view: &AuthorizationView) -> BTreeMap<String, Enrolled> {
     view.devices
         .iter()
+        .filter(|device| device_id_matches(&device.device_id, &device.tls_fingerprint))
         .map(|device| {
             (
                 fingerprint_hex(&device.tls_fingerprint),

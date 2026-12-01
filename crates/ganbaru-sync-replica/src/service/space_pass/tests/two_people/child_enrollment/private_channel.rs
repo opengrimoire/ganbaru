@@ -389,7 +389,7 @@ async fn reaches_only_listed_members(held: Held) {
     );
     let channels = i64::from(held == Held::Channel);
     settle_until(alice, &bob, "the private rows reaching Bob", || async {
-        child_enrolls(alice, child, BOB).await
+        child_enrolls(alice, child, bob.id()).await
             && !joining(&bob, child).await
             && bob.device.count("chat_channels", &rows.channel).await == channels
             && bob
@@ -459,7 +459,7 @@ fn a_project_narrowing_narrows_a_listed_member_of_a_private_channel() {
             alice,
             &bob,
             "Bob enrolled in the private channel",
-            || async { child_enrolls(alice, child, BOB).await && !joining(&bob, child).await },
+            || async { child_enrolls(alice, child, bob.id()).await && !joining(&bob, child).await },
         )
         .await;
         let bob_key = bob.key().public_key();

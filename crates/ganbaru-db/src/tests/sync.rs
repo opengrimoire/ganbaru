@@ -522,6 +522,97 @@ fn stale_rows_and_restated_groups_keep_one_bounded_entry_each() {
 }
 
 #[test]
+fn merge_bases_keep_whole_versions_and_go_with_their_row() {
+    super::block_on(async {
+        let pool = super::helpers::migrated_memory_pool().await;
+        for setup in [
+            "INSERT INTO sync_spaces (space_id, vault_id, created_at_ms)
+             VALUES (zeroblob(16), 'vault-a', 1)",
+            "INSERT INTO sync_rows (table_id, row_key, space_id, state)
+             VALUES (1, 'row-a', zeroblob(16), 'live')",
+        ] {
+            sqlx::query(setup).execute(&pool).await.unwrap();
+        }
+        let base = "INSERT INTO sync_merge_bases
+                (table_id, row_key, group_id, writer_id, seq, space_id, clock, value_hash,
+                 value_bytes, value)
+            VALUES (1, ?, 0, zeroblob(16), ?, zeroblob(16), 1, zeroblob(32), ?, zeroblob(3))";
+        for (row, seq, bytes, accepted, reason) in [
+            ("row-a", 1, 3, true, "a base keeps its value and its length"),
+            ("row-a", 1, 3, false, "a version is kept once"),
+            ("row-a", 2, 3, true, "a writer has several kept versions"),
+            ("row-a", 3, 2, false, "the length is the value's"),
+            ("row-a", 0, 3, false, "a kept sequence is positive"),
+            ("row-b", 1, 3, false, "a kept version names a row"),
+        ] {
+            let result = sqlx::query(base)
+                .bind(row)
+                .bind(seq)
+                .bind(bytes)
+                .execute(&pool)
+                .await;
+            assert_eq!(result.is_ok(), accepted, "{reason}");
+        }
+        let frontier = "INSERT INTO sync_merge_base_frontier
+                (table_id, row_key, group_id, writer_id, seq)
+            VALUES (1, ?, 0, zeroblob(16), ?)";
+        for (row, seq, accepted, reason) in [
+            ("row-a", 1, true, "a frontier names a writer and a sequence"),
+            ("row-a", 2, false, "a writer has one frontier sequence"),
+            ("row-b", 1, false, "a frontier names a row"),
+        ] {
+            let result = sqlx::query(frontier)
+                .bind(row)
+                .bind(seq)
+                .execute(&pool)
+                .await;
+            assert_eq!(result.is_ok(), accepted, "{reason}");
+        }
+        sqlx::query("DELETE FROM sync_rows")
+            .execute(&pool)
+            .await
+            .unwrap();
+        for table in ["sync_merge_bases", "sync_merge_base_frontier"] {
+            let left: i64 =
+                sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT count(*) FROM {table}")))
+                    .fetch_one(&pool)
+                    .await
+                    .unwrap();
+            assert_eq!(left, 0, "{table} goes with its row");
+        }
+        let floor = "INSERT INTO sync_merge_base_floor (space_id, writer_id, seq)
+            VALUES (zeroblob(16), ?, ?)";
+        for (writer, seq, accepted, reason) in [
+            (
+                vec![0; 16],
+                1,
+                true,
+                "a floor names a writer and a sequence",
+            ),
+            (vec![0; 16], 2, false, "a writer has one floor sequence"),
+            (vec![1; 16], 0, false, "a floor sequence is positive"),
+            (vec![1; 15], 1, false, "a writer id has 16 bytes"),
+        ] {
+            let result = sqlx::query(floor)
+                .bind(writer)
+                .bind(seq)
+                .execute(&pool)
+                .await;
+            assert_eq!(result.is_ok(), accepted, "{reason}");
+        }
+        sqlx::query("DELETE FROM sync_spaces")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let left: i64 = sqlx::query_scalar("SELECT count(*) FROM sync_merge_base_floor")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(left, 0, "the floor goes with its space");
+    });
+}
+
+#[test]
 fn released_marks_keep_one_positive_sequence_per_writer_and_go_with_their_space() {
     super::block_on(async {
         let pool = super::helpers::migrated_memory_pool().await;

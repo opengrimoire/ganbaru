@@ -9,9 +9,10 @@ use super::{RELAY_LOOPBACK, ServiceState, Session, acquire, blocking};
 use crate::assets::AssetStore;
 use crate::now_ms;
 use crate::quarantine::Quarantine;
+use crate::records::RecordExchange;
 use crate::relay::{
-    METERED_MAX_ASSET_BYTES, RelayError, RelayLimits, RelayPass, RelayProblem, RelaySession,
-    RelayTarget, UNMETERED_MAX_ASSET_BYTES,
+    METERED_MAX_ASSET_BYTES, ProposalRole, RelayError, RelayLimits, RelayPass, RelayProblem,
+    RelaySession, RelayTarget, RelayedProposal, UNMETERED_MAX_ASSET_BYTES,
 };
 use crate::writer::ActiveWriter;
 use std::sync::Arc;
@@ -57,6 +58,9 @@ pub(super) struct RelayStep {
     pub(super) status: Option<RelayDeliveryView>,
     /// Whether the relay holds more to move.
     pub(super) more: bool,
+    /// The proposals the relay served this device as the anchor.
+    #[cfg_attr(mobile, allow(dead_code))]
+    pub(super) proposals: Vec<RelayedProposal>,
 }
 
 /// Runs one relay pass of the session's space while its server configuration names a relay,
@@ -66,8 +70,10 @@ pub(super) struct RelayStep {
 /// pass before this one.
 pub(super) async fn relay_step<H: SyncHost>(
     session: &Session<'_, H>,
+    records: &RecordExchange,
     writer: &Option<ActiveWriter>,
     previous: Option<&RelayDeliveryView>,
+    proposals: ProposalRole,
 ) -> RelayStep {
     let target = match relay_target(session).await {
         Ok(Some(target)) => target,
@@ -75,20 +81,25 @@ pub(super) async fn relay_step<H: SyncHost>(
             return RelayStep {
                 status: None,
                 more: false,
+                proposals: Vec::new(),
             };
         }
         Err(error) => {
             return RelayStep {
                 status: Some(relay_outcome(Err(error.into()), previous)),
                 more: false,
+                proposals: Vec::new(),
             };
         }
     };
-    let outcome = run_relay(session, writer, &target).await;
-    let more = outcome.as_ref().is_ok_and(|pass| pass.more);
+    let mut pass = RelayPass::default();
+    let outcome = run_relay(session, records, writer, &target, proposals, &mut pass).await;
+    let proposals = std::mem::take(&mut pass.proposals);
+    let more = outcome.is_ok() && pass.more;
     RelayStep {
-        status: Some(relay_outcome(outcome, previous)),
+        status: Some(relay_outcome(outcome.map(|()| pass), previous)),
         more,
+        proposals,
     }
 }
 
@@ -101,7 +112,15 @@ impl ServiceState {
         view: &mut SyncStatusView,
     ) -> bool {
         // `self.view` still holds the status the previous pass published.
-        let step = relay_step(session, &self.writer, self.view.relay.as_ref()).await;
+        let previous = self.view.relay.as_ref();
+        let step = relay_step(
+            session,
+            &self.records,
+            &self.writer,
+            previous,
+            ProposalRole::Idle,
+        )
+        .await;
         view.relay = step.status;
         step.more
     }
@@ -121,12 +140,15 @@ pub(super) async fn relay_target<H: SyncHost>(
 }
 
 /// Prepares this installation's relay session of the session's space and runs one pass against
-/// `target`.
+/// `target`, which records what it did in `pass` even when it ends in an error.
 async fn run_relay<H: SyncHost>(
     session: &Session<'_, H>,
+    records: &RecordExchange,
     writer: &Option<ActiveWriter>,
     target: &RelayTarget,
-) -> Result<RelayPass, RelayError> {
+    proposals: ProposalRole,
+    pass: &mut RelayPass,
+) -> Result<(), RelayError> {
     let holder = writer
         .as_ref()
         .and_then(ActiveWriter::space_keys)
@@ -134,6 +156,7 @@ async fn run_relay<H: SyncHost>(
             RelayError::new(RelayProblem::NoKeys, "this device holds no space keys yet")
         })?;
     let vault_id = session.host.active_vault_id()?;
+    let own_device_id = session.host.pairing().device_id()?;
     let admin = session.stored_admin_key().await?;
     let path = session.files.quarantine_path();
     let quarantine = blocking(move || Quarantine::load(&path)).await?;
@@ -146,16 +169,19 @@ async fn run_relay<H: SyncHost>(
         engine: &session.engine,
         pool: &session.pool,
         ctx: &session.ctx,
+        own_device_id: &own_device_id,
+        records,
         holder: holder.as_ref(),
         admin: admin.as_ref(),
         own_writers: &own_writers,
         quarantined: quarantine.devices(),
         assets: Some(&assets),
+        proposals,
         limits: RelayLimits {
             max_bytes: crate::client::MAX_EXCHANGE_BYTES,
             max_asset_bytes: relay_asset_bound(session.host),
             loopback: RELAY_LOOPBACK,
         },
     };
-    relay.pass(target).await
+    relay.pass(target, pass).await
 }

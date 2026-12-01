@@ -1,15 +1,14 @@
 //! Recovery kit handovers: a regenerated recovery key beside the printed kit, kits that promote
 //! or force the anchor to a member desktop, kit takeovers of the recovery key, and kit rotation.
 
-use super::{
-    LAPTOP_DEVICE, commit_sequenced, enroll_mobile, forwarding_hub, laptop_ids, sequence_here,
-    view_of,
-};
+use super::{commit_sequenced, enroll_mobile, forwarding_hub, laptop_ids, sequence_here, view_of};
 use crate::authority::{self, DeviceKeyPublication, Enrollment};
 use crate::client;
 use crate::keys::SpaceKeys;
 use crate::outbox::{MAX_OUTBOX_PROPOSALS, Outbox};
-use crate::tests::exchange::{HUB_DEVICE, Replica, device_key, hub_keys, hub_recovery_seed};
+use crate::tests::exchange::{
+    HUB_DEVICE, LAPTOP_DEVICE, Replica, device_key, hub_keys, hub_recovery_seed, seeded_device,
+};
 use crate::tests::{NOW_MS, TestDirectory, VAULT_ID, acquire, block_on};
 use crate::writer::{SyncKey, SyncKeyStore};
 use ganbaru_sync::SpaceKeyHolder;
@@ -19,6 +18,11 @@ use ganbaru_sync_contracts::{
 };
 use ganbaru_sync_contracts::{KitCode, RecoverySeed, SpaceId};
 use std::sync::Arc;
+
+/// The seed of a watch a kit handover removes.
+const WATCH_SEED: u8 = 50;
+/// The seed of a device the lost hub removed itself.
+const GONE_SEED: u8 = 51;
 
 /// The code of the recovery kit waiting in `keys`, which tests compare because seeds have no
 /// equality.
@@ -113,9 +117,9 @@ fn a_regenerated_recovery_key_recovers_beside_the_printed_kit() {
         // An outbox with room for only one of the two proposals keeps neither, and no seed
         // replaces anything.
         for index in 0..MAX_OUTBOX_PROPOSALS - 1 {
-            let device_id = format!("device-filler-{index}");
+            let seed = u8::try_from(index).expect("one seed per filler");
             outbox
-                .add(enroll_mobile(space, charter, &device_id, 60))
+                .add(enroll_mobile(space, charter, seed))
                 .expect("fill the outbox");
         }
         assert!(regenerate(&mut outbox, &view).is_err());
@@ -171,16 +175,17 @@ fn a_regenerated_recovery_key_recovers_beside_the_printed_kit() {
         );
 
         // The installed recovery key signs for the space, and the printed kit still does.
-        let enroll = |admin: &AdminKeyPair, device_id: &str, fingerprint: u8| {
+        let enroll = |admin: &AdminKeyPair, seed: u8| {
+            let device_id = seeded_device(seed);
             authority::propose(
                 space,
                 charter,
                 admin,
                 authority::enroll_entry(Enrollment {
-                    device_id: device_id.to_string(),
-                    device_key: device_key(device_id).public_key(),
-                    tls_fingerprint: [fingerprint; 32],
-                    label: device_id.to_string(),
+                    device_key: device_key(&device_id).public_key(),
+                    tls_fingerprint: [seed; 32],
+                    label: device_id.clone(),
+                    device_id,
                     device_kind: DeviceKind::Mobile,
                 }),
                 NOW_MS + 1,
@@ -191,7 +196,7 @@ fn a_regenerated_recovery_key_recovers_beside_the_printed_kit() {
             .recovery_admin_key()
             .expect("old recovery key");
         let new_kit = seed.recovery_admin_key().expect("new recovery key");
-        sequence_here(&mut hub_replica, &enroll(&new_kit, "device-new-kit", 42)).await;
+        sequence_here(&mut hub_replica, &enroll(&new_kit, 42)).await;
         let view = view_of(&hub_replica).await;
         assert_eq!(
             view.recovery_admin_key,
@@ -203,7 +208,7 @@ fn a_regenerated_recovery_key_recovers_beside_the_printed_kit() {
             old_kit.public_key(),
             "a recovery key never replaces the printed kit"
         );
-        sequence_here(&mut hub_replica, &enroll(&old_kit, "device-old-kit", 43)).await;
+        sequence_here(&mut hub_replica, &enroll(&old_kit, 43)).await;
         let view = view_of(&hub_replica).await;
         authority::forget_recovery_seed(&keys, VAULT_ID, &view).expect("save the active kit");
         assert_eq!(pending_code(&keys), None);
@@ -325,7 +330,7 @@ fn a_recovery_kit_promotes_a_member_desktop_that_then_takes_the_anchor() {
             authority::enroll_entry(Enrollment {
                 device_id: LAPTOP_DEVICE.to_string(),
                 device_key: device_key(LAPTOP_DEVICE).public_key(),
-                tls_fingerprint: [33; 32],
+                tls_fingerprint: [27; 32],
                 label: "Laptop".to_string(),
                 device_kind: DeviceKind::Desktop,
             }),
@@ -450,7 +455,7 @@ fn a_recovery_kit_forces_the_anchor_to_a_member_desktop_without_the_lost_anchor(
             authority::enroll_entry(Enrollment {
                 device_id: LAPTOP_DEVICE.to_string(),
                 device_key: device_key(LAPTOP_DEVICE).public_key(),
-                tls_fingerprint: [33; 32],
+                tls_fingerprint: [27; 32],
                 label: "Laptop".to_string(),
                 device_kind: DeviceKind::Desktop,
             }),
@@ -458,11 +463,7 @@ fn a_recovery_kit_forces_the_anchor_to_a_member_desktop_without_the_lost_anchor(
         )
         .expect("sign enrollment");
         sequence_here(&mut hub_replica, &enroll).await;
-        sequence_here(
-            &mut hub_replica,
-            &enroll_mobile(space, charter, "device-watch", 50),
-        )
-        .await;
+        sequence_here(&mut hub_replica, &enroll_mobile(space, charter, WATCH_SEED)).await;
         laptop
             .exchange(&forwarding_hub(&hub_replica), &laptop_ids())
             .await
@@ -486,7 +487,7 @@ fn a_recovery_kit_forces_the_anchor_to_a_member_desktop_without_the_lost_anchor(
             promote: Some(laptop_admin.public_key()),
             point: None,
             removals: vec![
-                "device-watch".to_string(),
+                seeded_device(WATCH_SEED),
                 HUB_DEVICE.to_string(),
                 LAPTOP_DEVICE.to_string(),
             ],
@@ -540,7 +541,7 @@ fn a_recovery_kit_forces_the_anchor_to_a_member_desktop_without_the_lost_anchor(
             2,
             "the reviewed device is removed under the kit, each device once and never this desktop"
         );
-        assert!(removed.contains(&"device-watch"));
+        assert!(removed.contains(&seeded_device(WATCH_SEED).as_str()));
         assert!(
             authority::recovery_admin(&view, &RecoverySeed::from_bytes([78; 32]).kit_code())
                 .is_err()
@@ -551,9 +552,9 @@ fn a_recovery_kit_forces_the_anchor_to_a_member_desktop_without_the_lost_anchor(
 }
 
 /// A member laptop holding the log of a lost hub that enrolled it and `others`, each
-/// `(device id, removed)`, removing the ones marked removed before it was lost. Returns the
+/// `(device seed, removed)`, removing the ones marked removed before it was lost. Returns the
 /// laptop with the hub already closed.
-async fn lost_hub_space(label: &str, others: &[(&str, bool)]) -> Replica {
+async fn lost_hub_space(label: &str, others: &[(u8, bool)]) -> Replica {
     let mut hub_replica = Replica::new(&format!("hub-{label}"), HUB_DEVICE).await;
     let mut laptop = Replica::new(&format!("laptop-{label}"), LAPTOP_DEVICE).await;
     let charter = hub_replica.charter().await;
@@ -565,7 +566,7 @@ async fn lost_hub_space(label: &str, others: &[(&str, bool)]) -> Replica {
         authority::enroll_entry(Enrollment {
             device_id: LAPTOP_DEVICE.to_string(),
             device_key: device_key(LAPTOP_DEVICE).public_key(),
-            tls_fingerprint: [33; 32],
+            tls_fingerprint: [27; 32],
             label: "Laptop".to_string(),
             device_kind: DeviceKind::Desktop,
         }),
@@ -573,19 +574,14 @@ async fn lost_hub_space(label: &str, others: &[(&str, bool)]) -> Replica {
     )
     .expect("sign enrollment");
     sequence_here(&mut hub_replica, &enroll).await;
-    for (index, (device_id, removed)) in others.iter().enumerate() {
-        let seed = 50 + u8::try_from(index).expect("few devices");
-        sequence_here(
-            &mut hub_replica,
-            &enroll_mobile(space, charter, device_id, seed),
-        )
-        .await;
-        if *removed {
+    for &(seed, removed) in others {
+        sequence_here(&mut hub_replica, &enroll_mobile(space, charter, seed)).await;
+        if removed {
             let removal = authority::propose(
                 space,
                 charter,
                 &hub_keys().admin,
-                authority::remove_entry(device_id),
+                authority::remove_entry(&seeded_device(seed)),
                 NOW_MS,
             )
             .expect("sign removal");
@@ -604,7 +600,7 @@ async fn lost_hub_space(label: &str, others: &[(&str, bool)]) -> Replica {
 #[test]
 fn a_crash_after_the_forced_seal_finishes_the_follow_ups() {
     block_on(async {
-        let mut laptop = lost_hub_space("forced-crash", &[("device-watch", false)]).await;
+        let mut laptop = lost_hub_space("forced-crash", &[(WATCH_SEED, false)]).await;
         let laptop_admin = AdminKeyPair::from_seed(&[32; 32]).expect("admin seed");
         let view = view_of(&laptop).await;
         let recovery =
@@ -613,7 +609,7 @@ fn a_crash_after_the_forced_seal_finishes_the_follow_ups() {
             signer: &recovery,
             promote: Some(laptop_admin.public_key()),
             point: None,
-            removals: vec!["device-watch".to_string()],
+            removals: vec![seeded_device(WATCH_SEED)],
             recovery: None,
         };
         let outbox_path = laptop.directory.files().outbox_path();
@@ -658,7 +654,7 @@ fn a_crash_after_the_forced_seal_finishes_the_follow_ups() {
         .expect("sequence the outbox");
         drop(conn);
         let view = view_of(&laptop).await;
-        for device_id in [HUB_DEVICE, "device-watch"] {
+        for device_id in [HUB_DEVICE, &seeded_device(WATCH_SEED)] {
             assert!(
                 view.devices.iter().any(
                     |device| device.device_id == device_id && device.removed_revision.is_some()
@@ -678,11 +674,8 @@ fn a_crash_after_the_forced_seal_finishes_the_follow_ups() {
 #[test]
 fn a_rejected_review_entry_does_not_stop_the_rest() {
     block_on(async {
-        let mut laptop = lost_hub_space(
-            "forced-review",
-            &[("device-gone", true), ("device-watch", false)],
-        )
-        .await;
+        let mut laptop =
+            lost_hub_space("forced-review", &[(GONE_SEED, true), (WATCH_SEED, false)]).await;
         let laptop_admin = AdminKeyPair::from_seed(&[32; 32]).expect("admin seed");
         let view = view_of(&laptop).await;
         let recovery =
@@ -692,7 +685,7 @@ fn a_rejected_review_entry_does_not_stop_the_rest() {
             signer: &recovery,
             promote: Some(laptop_admin.public_key()),
             point: None,
-            removals: vec!["device-gone".to_string(), "device-watch".to_string()],
+            removals: vec![seeded_device(GONE_SEED), seeded_device(WATCH_SEED)],
             recovery: None,
         };
         let mut outbox = Outbox::load(&laptop.directory.files().outbox_path()).expect("outbox");
@@ -714,7 +707,7 @@ fn a_rejected_review_entry_does_not_stop_the_rest() {
         assert_eq!(forced.incomplete, 0, "a device gone already is no failure");
         let view = view_of(&laptop).await;
         assert_eq!(view.revision, forced.revision);
-        for device_id in [HUB_DEVICE, "device-watch"] {
+        for device_id in [HUB_DEVICE, &seeded_device(WATCH_SEED)] {
             assert!(
                 view.devices.iter().any(
                     |device| device.device_id == device_id && device.removed_revision.is_some()
@@ -734,7 +727,7 @@ fn a_rejected_review_entry_does_not_stop_the_rest() {
 #[test]
 fn a_lost_forced_handover_withdraws_its_gated_entries() {
     block_on(async {
-        let mut laptop = lost_hub_space("forced-lost", &[("device-watch", false)]).await;
+        let mut laptop = lost_hub_space("forced-lost", &[(WATCH_SEED, false)]).await;
         let before = view_of(&laptop).await;
         // A key the log does not name signs the handover, so the engine refuses it.
         let stranger = AdminKeyPair::from_seed(&[77; 32]).expect("admin seed");
@@ -852,7 +845,7 @@ async fn regenerated_space(label: &str, publish_laptop_key: bool) -> (Replica, R
         authority::enroll_entry(Enrollment {
             device_id: LAPTOP_DEVICE.to_string(),
             device_key: device_key(LAPTOP_DEVICE).public_key(),
-            tls_fingerprint: [33; 32],
+            tls_fingerprint: [27; 32],
             label: "Laptop".to_string(),
             device_kind: DeviceKind::Desktop,
         }),
@@ -1037,7 +1030,7 @@ async fn founded_space(label: &str) -> (Replica, Replica, EncryptionPublicKey, A
         authority::enroll_entry(Enrollment {
             device_id: LAPTOP_DEVICE.to_string(),
             device_key: device_key(LAPTOP_DEVICE).public_key(),
-            tls_fingerprint: [33; 32],
+            tls_fingerprint: [27; 32],
             label: "Laptop".to_string(),
             device_kind: DeviceKind::Desktop,
         }),
@@ -1078,11 +1071,7 @@ async fn kit_space(
         .expect("sign the planted recovery key");
         sequence_here(&mut hub_replica, &plant).await;
         // The next entry seals the rotation the planted key waits for.
-        sequence_here(
-            &mut hub_replica,
-            &enroll_mobile(space, charter, "device-watch", 50),
-        )
-        .await;
+        sequence_here(&mut hub_replica, &enroll_mobile(space, charter, WATCH_SEED)).await;
         let view = view_of(&hub_replica).await;
         assert_eq!(view.recovery_encryption_key, Some(thief));
         let sealed = key_epoch_of(&hub_replica, view.key_epoch).await;
@@ -1341,8 +1330,8 @@ fn rotate_recovery_kit_retires_the_old_code() {
             charter,
             &old_code,
             Enrollment {
-                device_id: "device-intruder".to_string(),
-                device_key: device_key("device-intruder").public_key(),
+                device_id: seeded_device(70),
+                device_key: device_key(&seeded_device(70)).public_key(),
                 tls_fingerprint: [70; 32],
                 label: "Intruder".to_string(),
                 device_kind: DeviceKind::Desktop,

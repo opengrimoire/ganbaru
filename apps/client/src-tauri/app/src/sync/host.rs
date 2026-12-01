@@ -524,13 +524,16 @@ impl<R: Runtime> SyncHost for AppHost<R> {
 
     #[cfg(desktop)]
     fn key_store(&self) -> Result<Arc<dyn SyncKeyStore>, String> {
-        Ok(Arc::new(super::writer::KeyringStore))
+        Ok(Arc::new(super::writer::KeyringStore::new(
+            self.device_id()?,
+        )))
     }
 
     #[cfg(mobile)]
     fn key_store(&self) -> Result<Arc<dyn SyncKeyStore>, String> {
         Ok(Arc::new(super::writer::FileKeyStore::new(
             self.sync_directory()?,
+            self.device_id()?,
             crate::vault::process_managers::process_managers().key_wrapper(),
         )))
     }
@@ -735,8 +738,7 @@ impl HeadlessHost {
     /// unless the process already loaded it. The host reads only the app config directory and
     /// the active vault it points at.
     pub(crate) fn open_with(config_dir: &Path, managers: &ProcessManagers) -> Result<Self, String> {
-        let device_id = crate::vault::ensure_device_id_in(config_dir)?;
-        managers.load_pairing(config_dir, device_id)?;
+        managers.load_pairing(config_dir)?;
         Ok(Self(Arc::new(HeadlessParts {
             config_dir: config_dir.to_path_buf(),
             pairing: managers.pairing().clone(),
@@ -774,6 +776,7 @@ impl SyncHost for HeadlessHost {
     fn key_store(&self) -> Result<Arc<dyn SyncKeyStore>, String> {
         Ok(Arc::new(super::writer::FileKeyStore::new(
             self.sync_directory()?,
+            self.device_id()?,
             self.0.key_protection.clone(),
         )))
     }

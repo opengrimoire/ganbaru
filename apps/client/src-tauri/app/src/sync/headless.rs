@@ -436,8 +436,7 @@ fn run_pass_json(
 #[cfg(target_os = "android")]
 fn pinned_discovery_names(config_dir: &Path) -> Result<Vec<String>, String> {
     let managers = crate::vault::process_managers::process_managers();
-    let device_id = crate::vault::ensure_device_id_in(config_dir)?;
-    managers.load_pairing(config_dir, device_id)?;
+    managers.load_pairing(config_dir)?;
     Ok(managers
         .pairing()
         .coordinator_pin()?

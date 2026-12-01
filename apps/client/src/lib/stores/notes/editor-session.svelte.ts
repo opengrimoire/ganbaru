@@ -7,6 +7,7 @@ import {
 } from "$lib/api/notes";
 import { blockPlainText, isTextEditableBlock } from "$lib/notes/blocks/factory";
 import { getLocalization } from "$lib/i18n/translator.svelte";
+import { notesCompositions } from "$lib/notes/rich-text/composition";
 import { registerNotesMentionLabelSource } from "$lib/notes/rich-text/mention-labels";
 import { notesPageTitle } from "$lib/notes/pages/title";
 import { LocalizedError } from "$lib/i18n/user-errors";
@@ -1064,6 +1065,9 @@ export function createNotesEditorStore(
   }
 
   const {
+    captureToken,
+    mergedSince,
+    readBlockConflict,
     readCanonicalRevision,
     acknowledgeCanonicalBlocks,
     retryEditorMutations,
@@ -1093,6 +1097,7 @@ export function createNotesEditorStore(
       void refreshAfterConflict();
     },
     readCanonicalBlock,
+    isComposing: notesCompositions.isComposing,
     currentPageId: () => pageSession.selectedPageId,
     onBlockConflict: (blockId, conflict) => {
       const { [blockId]: _settled, ...others } = blockConflicts;
@@ -1227,6 +1232,8 @@ export function createNotesEditorStore(
       return blocks;
     },
     readCanonicalRevision,
+    captureToken,
+    mergedSince,
     acknowledgeCanonicalBlocks,
     applyPostMutation,
     restoreDocumentSelection: (pageId, selection) => { documentSelectionRestore = { pageId, selection }; },
@@ -1322,6 +1329,8 @@ export function createNotesEditorStore(
       destination,
       actions: spaceCopyActions,
     }),
+    captureToken,
+    textChangedSince: (blockId, token) => mergedSince(blockId, token) || readBlockConflict(blockId) !== undefined,
     readSelectedPageId: () => pageSession.selectedPageId,
     readPages: () => pages,
     readAllPages: () => allPages,
@@ -1380,6 +1389,8 @@ export function createNotesEditorStore(
       actions: spaceCopyActions,
     }),
     readCanonicalRevision,
+    captureToken,
+    mergedSince,
     reconcileCanonicalBlocks: undoController.reconcileCanonicalBlocks,
     reconcileCompoundUndo: undoController.reconcileCompoundUndo,
     retryEditorMutations,

@@ -87,7 +87,7 @@ impl AnchorHost {
     }
 
     pub fn keys(&self) -> KeyFiles {
-        KeyFiles::new(self.0.paths.keys())
+        KeyFiles::new(self.0.paths.keys(), self.0.device_id.clone())
     }
 
     pub fn activation(&self) -> Result<Option<Activation>, String> {

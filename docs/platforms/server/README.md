@@ -17,7 +17,7 @@ This is the setup guide. Every step is a command you can paste, so you can also 
 Pick one mode per server, and one server per vault.
 
 - **Anchor** (recommended on hardware you own, such as a home server, NAS, or old PC): a full, always-on copy of the vault. It keeps every device syncing while your computers are off, takes the anchor role, and lets a new computer or phone [join through it](#adding-a-device-through-the-server). It holds the vault keys and can read the whole vault, so encryption does not protect the vault from that machine.
-- **Relay** (for a rented server): stores encrypted changes until your devices pick them up. It cannot read them; it sees only sizes, timing, and opaque ids. It keeps at most 2 GiB per vault for 90 days (`--quota-mib`, `--max-age-days`).
+- **Relay** (for a rented server): stores encrypted changes until your devices pick them up. It cannot read them; it sees only sizes, timing, and opaque ids. It keeps at most 2 GiB per vault for 90 days; a vault that adds shared spaces keeps half of that, and they share the other half (`--quota-mib`, `--max-age-days`).
 
 ## What you need
 
@@ -151,9 +151,29 @@ An anchor takes the anchor role only when it is added. If a desktop later takes 
 
 A relay can also hold person mailboxes, so people who are never online together can exchange contact requests, invitations, and acceptances. They are on by default. Each mailbox needs its own setup code from `relay setup`, holds at most 128 sealed messages it cannot read, and keeps each one at most 9 days. A relay holds 1024 mailboxes unless `--max-mailboxes` says otherwise, and `--max-mailboxes 0` turns them off, existing ones included. A mailbox needs a relay; an anchor holds none. Sending and receiving invitations needs a mailbox for each person, and the app creates one from a relay setup code that differs from the vault's own server code. A desktop enters that code under Settings > Contacts > Invitations.
 
+## Shared spaces
+
+An admin of a vault added with a setup code can add further spaces to the same relay without another code. Their admin signs each claim, and so does the admin of the new space. A vault adds at most 64 spaces unless `--max-claims` says otherwise, and `--max-claims 0` turns this off and keeps the spaces already added. The vault and the spaces it added share one storage quota, split by a fixed line: while the vault has added at least one space, it may hold half of the quota and the spaces it added share the other half. Neither side trims the other, because every member of a shared space can fill it and must not push out personal data, while a full vault must still leave shared spaces room. Over its half, the vault loses its own oldest data, and the added spaces lose the oldest data of whichever holds the most. Adding the first space lowers the vault's limit, and the relay trims the vault to it on the vault's next write or within 10 minutes; removing the last one gives the vault the whole quota again. Removing a space frees its place; removing the vault keeps the spaces it added, still under the same shared half. A removed vault whose spaces remain can be added again only with a setup code. A space added this way cannot add others. A desktop whose vault is on a relay adds each shared space it anchors by itself, at founding and for spaces founded earlier; when the relay refuses or cannot be reached, the space stays direct and the desktop tries again later.
+
+## Removed devices
+
+When a removal changes the keys of a space and a device registers the new key here, the relay stops serving content to devices that hold only the older keys. A device that was away and was not removed has 30 days to catch up, unless `--catch-up-days` says otherwise (at most 365); `--catch-up-days 0` gives it none, so it must reach another device directly. The limit is measured with the server's clock and, once passed, a longer setting does not reopen it.
+
+## Authorization records
+
+A relay carries the authorization records of each space, sealed, so members learn of enrollments and removals while the anchor is away. Only an admin key of the space adds to them. They count against the storage quota and stay until the space is removed or repaired, at most 16 MiB and 65,536 records per space; the anchor keeps at least half of that for the chain of entries in force.
+
+## Proposals
+
+A relay also holds proposals of a shared space, sealed, until the anchor reads them, so a member can propose a change while no direct link reaches the anchor. Any member deposits, and an admin key of the space reads and drops. Each admin key has a share of 64 proposals and 256 KiB, past which its own oldest go. A deposit that no admin key signed counts against its source address, with the same share, and against 256 proposals and 1 MiB for all of them, past which it is refused. Every member shares the credential, so the relay cannot tell apart members behind one address, and one member with many addresses can fill the unsigned part for a time; that takes nothing from an admin key's share, the authorization records, or the storage quota. Bytes of the lane are not counted in the space's stored bytes; its shares bound them instead. The relay expires no proposal by age, since it cannot read the signed time: the anchor refuses one older than 8 days, and drops what it read whether or not it accepted it, and a new key epoch empties the lane.
+
+## Log heads
+
+A device that joins a space asks the anchor, through the proposals above, for the current head of the space's authorization log. The anchor signs the answer, seals it, and stores it on the relay with an admin key; any member fetches it by an opaque id. A space keeps 64 answers, past which the oldest go, and a new key epoch, a wipe, or an epoch repair removes them all. A device whose answer is gone asks again.
+
 ## Shared space checkpoints
 
-A relay can also hand a shared space's sealed checkpoint to a person joining it. A device of the space uploads it, and the relay gives it out once to whoever presents the one-time secret from the invitation answer, then deletes it; it cannot read it. Each checkpoint lasts at most a day, and once opened it must be read within 15 minutes; a space holds at most 2, and a relay holds 8 (1 GiB in total) unless `--max-checkpoints` says otherwise. `--max-checkpoints 0` turns them off. Opening a checkpoint spends its secret, so a second read gets the same refusal as a wrong secret, and a relay at its connection limit refuses before it spends one. The app fetches through a grant only when the joiner cannot reach the space's anchor directly, and only from a space that names a relay, which no app control sets yet, so today joiners fetch from the anchor directly.
+A relay can also hand a shared space's sealed checkpoint to a person joining it. A device of the space uploads it, and the relay gives it out once to whoever presents the one-time secret from the invitation answer, then deletes it; it cannot read it. Each checkpoint lasts at most a day, and once opened it must be read within 15 minutes; a space holds at most 2, and a relay holds 8 (1 GiB in total) unless `--max-checkpoints` says otherwise. `--max-checkpoints 0` turns them off. Opening a checkpoint spends its secret, so a second read gets the same refusal as a wrong secret, and a relay at its connection limit refuses before it spends one. The app fetches through a grant only when the joiner cannot reach the space's anchor directly, and only from a space that names a relay.
 
 ## Adding a device through the server
 

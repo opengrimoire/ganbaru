@@ -2,7 +2,6 @@
 //! server's hub, with the proposal and forward handoffs to the pass and the admission sources
 //! their listeners read from the selected log.
 
-#[cfg(desktop)]
 use super::host::SyncHost;
 #[cfg(desktop)]
 use super::{DELEGATED_PASS_TIMEOUT, ProposalOrigin};

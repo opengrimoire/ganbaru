@@ -7,16 +7,22 @@
 //! home space are retained, so every member of the space can hold the same ones.
 //!
 //! Rolling back operations removes their retained versions and leaves the frontier, which can
-//! only make a reader find no base.
+//! only make a reader find no base. Retained versions lost with their row, or never retained
+//! because the row was unknown, advance the space's floor instead.
+//!
+//! [`derive`] finds the base of two concurrent versions, or nothing where another device could
+//! find another one; the sync algorithm documentation argues why that holds.
 //!
 //! [`Manifest::retains_bases`]: crate::manifest::Manifest::retains_bases
 
-use ganbaru_sync_contracts::{GroupId, SpaceId, TableId, Value};
-use sqlx::SqliteConnection;
+use ganbaru_sync_contracts::{GroupId, Seq, SpaceId, TableId, Value, VersionVector, WriterId};
+use sqlx::{Row, SqliteConnection};
 
+use crate::bind;
 use crate::error::{SyncResult, corrupt};
-use crate::log::{self, seq_i64};
-use crate::merge::{Stored, table_param};
+use crate::hooks::{ConcurrentVersion, MergeBase};
+use crate::log::{self, seq_i64, stored_u64};
+use crate::merge::{self, Stored, table_param};
 
 /// Versions retained per row and group at most.
 pub(crate) const VERSIONS_PER_GROUP: i64 = 8;
@@ -117,7 +123,7 @@ async fn trim_space(conn: &mut SqliteConnection, space: SpaceId) -> SyncResult<(
 }
 
 /// Drops a retained version and advances the evicted frontier of its row and group past it.
-async fn evict(conn: &mut SqliteConnection, order: i64) -> SyncResult<()> {
+pub(crate) async fn evict(conn: &mut SqliteConnection, order: i64) -> SyncResult<()> {
     sqlx::query(
         "INSERT INTO sync_merge_base_frontier (table_id, row_key, group_id, writer_id, seq)
          SELECT table_id, row_key, group_id, writer_id, seq
@@ -133,6 +139,207 @@ async fn evict(conn: &mut SqliteConnection, order: i64) -> SyncResult<()> {
         .execute(&mut *conn)
         .await?;
     Ok(())
+}
+
+/// Raises the floor of `space` to what it stored of every writer, because retained versions of
+/// a row it holds are lost together with the frontier that would say so.
+pub(crate) async fn lose_history(conn: &mut SqliteConnection, space: SpaceId) -> SyncResult<()> {
+    sqlx::query(
+        "INSERT INTO sync_merge_base_floor (space_id, writer_id, seq)
+         SELECT space_id, writer_id, stored_seq FROM sync_writers
+         WHERE space_id = ? AND stored_seq >= 1
+         ON CONFLICT (space_id, writer_id) DO UPDATE SET seq = MAX(seq, excluded.seq)",
+    )
+    .bind(space.as_bytes().as_slice())
+    .execute(&mut *conn)
+    .await?;
+    Ok(())
+}
+
+/// Raises the floor of `space` past operation `(writer, seq)`, which applies without recording
+/// a change it makes.
+pub(crate) async fn skip_operation(
+    conn: &mut SqliteConnection,
+    space: SpaceId,
+    writer: WriterId,
+    seq: Seq,
+) -> SyncResult<()> {
+    sqlx::query(
+        "INSERT INTO sync_merge_base_floor (space_id, writer_id, seq) VALUES (?, ?, ?)
+         ON CONFLICT (space_id, writer_id) DO UPDATE SET seq = MAX(seq, excluded.seq)",
+    )
+    .bind(space.as_bytes().as_slice())
+    .bind(writer.as_bytes().as_slice())
+    .bind(seq_i64(seq)?)
+    .execute(&mut *conn)
+    .await?;
+    Ok(())
+}
+
+/// The version of the row and group that the concurrent `versions` started from: the newest
+/// write among those both contexts cover. `None` unless every device that derives a base for
+/// the same two versions derives this one.
+pub(crate) async fn derive(
+    conn: &mut SqliteConnection,
+    space: SpaceId,
+    table: TableId,
+    key: &str,
+    group: GroupId,
+    versions: &[ConcurrentVersion],
+) -> SyncResult<Option<MergeBase>> {
+    let [one, two] = versions else {
+        return Ok(None);
+    };
+    let (Some(seen_by_one), Some(seen_by_two)) = (&one.context, &two.context) else {
+        return Ok(None);
+    };
+    if seen_by_one.covers(&two.writer, two.seq) || seen_by_two.covers(&one.writer, one.seq) {
+        return Ok(None);
+    }
+    if merge::row_home(conn, table, key).await? != Some(space)
+        || collided(conn, table, key).await?
+        || bind::suspended(conn, space).await?
+    {
+        return Ok(None);
+    }
+    let applied = log::applied_vector(conn, space).await?;
+    if !applied.dominates(seen_by_one) || !applied.dominates(seen_by_two) {
+        return Ok(None);
+    }
+    let mut shared = seen_by_one.clone();
+    shared.meet(seen_by_two);
+    for version in [one, two] {
+        if log::writer(conn, space, version.writer).await?.is_none() {
+            return Ok(None);
+        }
+    }
+    for (writer, seq) in shared.iter() {
+        let Some(row) = log::writer(conn, space, writer).await? else {
+            return Ok(None);
+        };
+        // The branch a forked or removed device keeps of its own writer is no other device's.
+        if row.state.cutoff().is_some_and(|cutoff| cutoff < seq) {
+            return Ok(None);
+        }
+    }
+    let Some((base, seen_by_base)) = newest(conn, space, table, key, group, &shared).await? else {
+        return Ok(None);
+    };
+    // A context names an operation of another writer by its sequence only, so only the two
+    // writers' own chains say which operations, of a writer that could have signed two, they
+    // started from.
+    if base.writer != one.writer && base.writer != two.writer {
+        return Ok(None);
+    }
+    for (writer, seq) in shared.iter() {
+        if writer != one.writer && writer != two.writer && !seen_by_base.covers(&writer, seq) {
+            return Ok(None);
+        }
+    }
+    for (writer, seq) in lost(conn, space, table, key, group).await? {
+        if !seen_by_base.covers(&writer, seq.min(shared.get(&writer))) {
+            return Ok(None);
+        }
+    }
+    Ok(Some(base))
+}
+
+/// The retained version `shared` covers whose context covers every other such version, with its
+/// context and itself, or `None` when no version does.
+async fn newest(
+    conn: &mut SqliteConnection,
+    space: SpaceId,
+    table: TableId,
+    key: &str,
+    group: GroupId,
+    shared: &VersionVector,
+) -> SyncResult<Option<(MergeBase, VersionVector)>> {
+    let rows = sqlx::query(
+        "SELECT writer_id, seq, value_hash, value FROM sync_merge_bases
+         WHERE table_id = ? AND row_key = ? AND group_id = ? AND space_id = ?
+         ORDER BY writer_id, seq",
+    )
+    .bind(table_param(table))
+    .bind(key)
+    .bind(i64::from(group.get()))
+    .bind(space.as_bytes().as_slice())
+    .fetch_all(&mut *conn)
+    .await?;
+    let mut candidates = Vec::new();
+    for row in &rows {
+        let writer = log::writer_id(row.try_get(0)?)?;
+        let seq = stored_u64(row.try_get(1)?, "merge base sequence")?;
+        if !shared.covers(&writer, seq) {
+            continue;
+        }
+        let Some(Some(mut seen)) = log::load_context(conn, space, writer, seq).await? else {
+            return Ok(None);
+        };
+        seen.advance(writer, seq);
+        candidates.push((writer, seq, row, seen));
+    }
+    let Some((writer, seq, row, seen)) = candidates.iter().find(|(.., seen)| {
+        candidates
+            .iter()
+            .all(|(writer, seq, ..)| seen.covers(writer, *seq))
+    }) else {
+        return Ok(None);
+    };
+    let encoded: Vec<u8> = row.try_get(3)?;
+    let Ok(value) = Value::decode(&encoded) else {
+        return Ok(None);
+    };
+    if value.hash(table, group) != log::digest(row.try_get(2)?)? {
+        return Ok(None);
+    }
+    let base = MergeBase {
+        writer: *writer,
+        seq: *seq,
+        value,
+    };
+    Ok(Some((base, seen.clone())))
+}
+
+/// Per writer, the highest sequence up to which retained versions of the row and group can be
+/// missing: the evicted frontier and the space's floor.
+async fn lost(
+    conn: &mut SqliteConnection,
+    space: SpaceId,
+    table: TableId,
+    key: &str,
+    group: GroupId,
+) -> SyncResult<Vec<(WriterId, Seq)>> {
+    let rows: Vec<(Vec<u8>, i64)> = sqlx::query_as(
+        "SELECT writer_id, seq FROM sync_merge_base_frontier
+         WHERE table_id = ? AND row_key = ? AND group_id = ?
+         UNION ALL
+         SELECT writer_id, seq FROM sync_merge_base_floor WHERE space_id = ?",
+    )
+    .bind(table_param(table))
+    .bind(key)
+    .bind(i64::from(group.get()))
+    .bind(space.as_bytes().as_slice())
+    .fetch_all(&mut *conn)
+    .await?;
+    rows.iter()
+        .map(|(writer, seq)| {
+            Ok((
+                log::writer_id(writer)?,
+                stored_u64(*seq, "merge base frontier")?,
+            ))
+        })
+        .collect()
+}
+
+/// Whether two spaces created the row's key.
+async fn collided(conn: &mut SqliteConnection, table: TableId, key: &str) -> SyncResult<bool> {
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM sync_key_collisions WHERE table_id = ? AND row_key = ?)",
+    )
+    .bind(table_param(table))
+    .bind(key)
+    .fetch_one(&mut *conn)
+    .await?)
 }
 
 /// Forgets the retained versions and the evicted frontier of a row a bind moves to another

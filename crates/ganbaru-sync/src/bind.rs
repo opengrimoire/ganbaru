@@ -1064,7 +1064,7 @@ async fn rehome(
         merge_base::clear_row(conn, table, &key).await?;
         batch.dirty.insert((table, key));
     }
-    Ok(())
+    merge_base::lose_history(conn, ctx.space).await
 }
 
 /// Applies the rolled back operations again, in order, against the settled homes. A local

@@ -580,6 +580,35 @@ fn merge_bases_keep_whole_versions_and_go_with_their_row() {
                     .unwrap();
             assert_eq!(left, 0, "{table} goes with its row");
         }
+        let floor = "INSERT INTO sync_merge_base_floor (space_id, writer_id, seq)
+            VALUES (zeroblob(16), ?, ?)";
+        for (writer, seq, accepted, reason) in [
+            (
+                vec![0; 16],
+                1,
+                true,
+                "a floor names a writer and a sequence",
+            ),
+            (vec![0; 16], 2, false, "a writer has one floor sequence"),
+            (vec![1; 16], 0, false, "a floor sequence is positive"),
+            (vec![1; 15], 1, false, "a writer id has 16 bytes"),
+        ] {
+            let result = sqlx::query(floor)
+                .bind(writer)
+                .bind(seq)
+                .execute(&pool)
+                .await;
+            assert_eq!(result.is_ok(), accepted, "{reason}");
+        }
+        sqlx::query("DELETE FROM sync_spaces")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let left: i64 = sqlx::query_scalar("SELECT count(*) FROM sync_merge_base_floor")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(left, 0, "the floor goes with its space");
     });
 }
 

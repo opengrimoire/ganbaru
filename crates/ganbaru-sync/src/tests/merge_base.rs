@@ -32,7 +32,7 @@ fn manifest_with(groups: &'static [(TableId, GroupId)]) -> Manifest {
         .with_merge_bases(groups)
 }
 
-static MANIFEST: LazyLock<Manifest> = LazyLock::new(|| {
+pub(super) static MANIFEST: LazyLock<Manifest> = LazyLock::new(|| {
     manifest_with(&[
         (TASKS_TABLE, task_group::TITLE),
         (NOTES_TABLE, note_group::TITLE),
@@ -40,12 +40,12 @@ static MANIFEST: LazyLock<Manifest> = LazyLock::new(|| {
 });
 
 /// Makes `replica` run the manifest that opts titles in.
-fn opt_in(mut replica: Replica) -> Replica {
+pub(super) fn opt_in(mut replica: Replica) -> Replica {
     replica.engine = test_engine_of(&MANIFEST);
     replica
 }
 
-async fn note(replica: &mut Replica, id: &str, title: &str) {
+pub(super) async fn note(replica: &mut Replica, id: &str, title: &str) {
     replica
         .exec(&format!(
             "INSERT INTO quick_notes (id, title, order_key, body_plain_text)
@@ -55,7 +55,7 @@ async fn note(replica: &mut Replica, id: &str, title: &str) {
     replica.seal().await.unwrap();
 }
 
-async fn retitle(replica: &mut Replica, id: &str, title: &str) {
+pub(super) async fn retitle(replica: &mut Replica, id: &str, title: &str) {
     replica
         .exec(&format!(
             "UPDATE quick_notes SET title = '{title}' WHERE id = '{id}'"

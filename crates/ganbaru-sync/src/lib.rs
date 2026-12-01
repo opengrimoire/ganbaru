@@ -55,6 +55,7 @@ mod joining;
 mod log;
 mod materialize;
 mod merge;
+mod merge_base;
 mod op_state;
 mod publication;
 mod purge;

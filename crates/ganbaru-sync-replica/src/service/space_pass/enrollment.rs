@@ -21,7 +21,8 @@
 
 use super::shared_session;
 use crate::now_ms;
-use crate::outbox::Outbox;
+use crate::outbox::{Outbox, OutboxState};
+use crate::relay::relay_timely;
 use crate::service::host::SyncHost;
 use crate::service::{Session, acquire, blocking};
 use crate::writer::ensure_device_key;
@@ -230,8 +231,8 @@ pub(super) async fn issue<H: SyncHost>(
 /// The proving step. For each request that certifies this device, with its own person, device
 /// key, and TLS fingerprint, in a shared space under the personal space: installs the charter
 /// once the personal log binds it, and writes the `PersonDevice` proposal signed by the device
-/// key and proven with the TLS key, unless the row already holds one for this certificate or
-/// the space already names the device. A request for another device, a charter the personal
+/// key and proven with the TLS key, unless the row already holds one for this certificate that
+/// may still travel over a relay or the space already names the device. A request for another device, a charter the personal
 /// log does not bind yet, or a certificate that names keys this device does not hold is left
 /// alone.
 pub(super) async fn prove<H: SyncHost>(
@@ -242,6 +243,7 @@ pub(super) async fn prove<H: SyncHost>(
     if rows.is_empty() {
         return Ok(());
     }
+    let now = i64::try_from(now_ms()?).map_err(|_| "the clock is out of range".to_string())?;
     let own_device_id = manager.device_id()?;
     let own_fingerprint = tls_fingerprint(manager.certificate()?.as_ref());
     let keys = personal.keys.clone();
@@ -257,7 +259,9 @@ pub(super) async fn prove<H: SyncHost>(
             || certified.device_key != device.public_key()
             || certified.tls_fingerprint != own_fingerprint
             || !under(&issue.charter, &personal.ctx)
-            || row.proposal_for(&issue).is_some()
+            || row
+                .proposal_for(&issue)
+                .is_some_and(|proven| relay_timely(proven.proposal.created_at_ms, now))
         {
             continue;
         }
@@ -302,8 +306,7 @@ pub(super) async fn prove<H: SyncHost>(
                 space: ctx.space,
                 charter: issue.charter.hash(),
                 author: AdminPublicKey::from_bytes(*device.public_key().as_bytes()),
-                created_at_ms: i64::try_from(now_ms()?)
-                    .map_err(|_| "the clock is out of range".to_string())?,
+                created_at_ms: now,
                 entry: Entry::PersonDevice(proven),
             },
             &device,
@@ -495,6 +498,7 @@ pub(super) async fn remove_dropped<H: SyncHost>(
             if outbox
                 .entries()
                 .iter()
+                .filter(|queued| !matches!(queued.state, OutboxState::Lapsed))
                 .any(|queued| queued.proposal.proposal.entry == entry)
             {
                 continue;
@@ -542,10 +546,11 @@ pub(super) async fn place_requested<H: SyncHost>(
         let mut outbox = Outbox::load(&path)?;
         let mut outcomes = Vec::with_capacity(requested.len());
         for request in requested {
-            if outbox.entries().iter().any(|queued| {
-                !matches!(queued.state, crate::outbox::OutboxState::Rejected { .. })
-                    && queued.proposal.proposal.entry == *request.entry()
-            }) {
+            if outbox
+                .entries()
+                .iter()
+                .any(|queued| !queued.ended() && queued.proposal.proposal.entry == *request.entry())
+            {
                 outcomes.push(Ok(()));
                 continue;
             }

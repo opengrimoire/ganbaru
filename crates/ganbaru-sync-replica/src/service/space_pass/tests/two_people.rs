@@ -25,7 +25,9 @@ use crate::service::hubs::member_hub;
 use crate::service::join::{load_records, save_records};
 use crate::service::peers::member_admission;
 use crate::service::resends;
-use crate::service::{SpaceProposal, TAKE_GRACE_MS, TransferProgress, TransferRequest};
+use crate::service::{
+    ProposalOrigin, SpaceProposal, TAKE_GRACE_MS, TransferProgress, TransferRequest,
+};
 use crate::writer::ensure_device_key as ensure_stored_device_key;
 use ganbaru_collaboration::limits::MIN_REGRANT_SPACING_MS;
 use ganbaru_collaboration::{
@@ -53,6 +55,13 @@ const BOB_SEED: [u8; 32] = [22; 32];
 /// A LAN address the invitation names for its anchor; the network routes by certificate.
 const ANCHOR_ENDPOINT: &str = "192.168.50.2:43821";
 const DAY_MS: i64 = 86_400_000;
+
+/// The origin of a proposal `device_id` sent on a link it authenticated.
+fn direct(device_id: &str) -> ProposalOrigin {
+    ProposalOrigin::Direct {
+        device_id: device_id.to_string(),
+    }
+}
 
 fn now_ms() -> i64 {
     i64::try_from(crate::now_ms().expect("clock")).expect("clock range")
@@ -442,7 +451,7 @@ impl Person {
         let answer = self
             .device
             .runtime
-            .request_proposal(proposal)
+            .request_proposal(direct(BOB), proposal)
             .expect("queue proposal");
         self.device.pass().await;
         answer
@@ -1130,13 +1139,23 @@ fn an_unreachable_anchor_serves_the_checkpoint_through_a_relay_grant_and_confirm
 
 /// A proposal Bob's device signs for `space` of the invitation `issued`.
 fn bob_proposal(bob: &Person, issued: &Issued, entry: Entry) -> SignedProposal {
+    bob_proposal_at(bob, issued, entry, now_ms())
+}
+
+/// [`bob_proposal`] signed at `created_at_ms`.
+fn bob_proposal_at(
+    bob: &Person,
+    issued: &Issued,
+    entry: Entry,
+    created_at_ms: i64,
+) -> SignedProposal {
     let device = bob.device_key();
     sign_device_proposal(
         &Proposal {
             space: issued.invitation.invitation.space(),
             charter: issued.invitation.invitation.charter_digest(),
             author: AdminPublicKey::from_bytes(*device.public_key().as_bytes()),
-            created_at_ms: now_ms(),
+            created_at_ms,
             entry,
         },
         &device,
@@ -1147,10 +1166,19 @@ fn bob_proposal(bob: &Person, issued: &Issued, entry: Entry) -> SignedProposal {
 /// Hands `proposal` to Alice's anchor pass, as her listener does with one Bob sends, and
 /// returns how the anchor answered.
 async fn propose_to(alice: &Person, proposal: SignedProposal) -> Result<u64, ProposalRejection> {
+    propose_from(alice, direct(BOB), proposal).await
+}
+
+/// [`propose_to`] for a proposal that reached Alice by `origin`.
+async fn propose_from(
+    alice: &Person,
+    origin: ProposalOrigin,
+    proposal: SignedProposal,
+) -> Result<u64, ProposalRejection> {
     let answer = alice
         .device
         .runtime
-        .request_proposal(proposal)
+        .request_proposal(origin, proposal)
         .expect("queue proposal");
     alice.device.pass().await;
     answer

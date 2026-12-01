@@ -361,7 +361,7 @@ fn outbox_views(entries: &[OutboxEntry], names: &DeviceNames) -> Vec<OutboxEntry
             let state = match entry.state {
                 OutboxState::Gated { .. } | OutboxState::Pending { .. } => OutboxStateView::Pending,
                 OutboxState::Held { .. } => OutboxStateView::Held,
-                OutboxState::Rejected { .. } => OutboxStateView::Rejected,
+                OutboxState::Rejected { .. } | OutboxState::Lapsed => OutboxStateView::Rejected,
             };
             OutboxEntryView {
                 change,

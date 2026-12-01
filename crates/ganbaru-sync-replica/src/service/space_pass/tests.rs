@@ -17,6 +17,8 @@ use crate::assets::{AssetStore, ContentAddressedStore};
 use crate::authority::{self, read_admin_key};
 use crate::recovery::RecoveryRestorers;
 use crate::relay::{RelayTarget, claim_space};
+#[cfg(desktop)]
+use crate::service::ProposalOrigin;
 use crate::service::host::SyncHost;
 use crate::service::status::{SyncState, SyncStatusView};
 use crate::service::transport::{DialFuture, SyncDialer};
@@ -41,6 +43,8 @@ use ganbaru_sync_contracts::{
     OrderKey, SignedCharter, SpaceId, SpaceKind, SpaceMembership, device_id_for_fingerprint,
     sign_charter,
 };
+#[cfg(desktop)]
+use ganbaru_sync_contracts::{ProposalRejection, SignedProposal};
 use sha2::{Digest, Sha256};
 use sqlx::SqlitePool;
 use std::path::PathBuf;
@@ -2225,6 +2229,173 @@ fn a_shared_space_follows_a_planned_handover_of_the_personal_anchor() {
         pair.settle().await;
         let later = view_of(&pair.member, space).await;
         assert_eq!(settled.epoch, later.epoch);
+    });
+}
+
+/// Hands `proposal` to the pass of `device` as one that reached it by `origin`, and returns how
+/// the anchor answered.
+#[cfg(desktop)]
+async fn propose_by(
+    device: &Device,
+    origin: ProposalOrigin,
+    proposal: SignedProposal,
+) -> Result<u64, ProposalRejection> {
+    let answer = device
+        .runtime
+        .request_proposal(origin, proposal)
+        .expect("queue proposal");
+    device.pass().await;
+    answer
+        .await
+        .expect("the pass answered")
+        .expect("the proposal reached the anchor")
+}
+
+#[cfg(desktop)]
+fn space_admin(device: &Device, space: SpaceId) -> AdminKeyPair {
+    let keys = device.host.key_store().expect("key store");
+    read_admin_key(keys.as_ref(), VAULT_ID, &space)
+        .expect("read admin key")
+        .expect("space admin key")
+}
+
+/// Invariant 7: while a shared space follows the personal anchor, a self-nomination is answered
+/// only over the link the nominee authenticated. Anyone who names that desktop and a key of their
+/// own by another path, or over another device's link, is promoted to nothing.
+#[cfg(desktop)]
+#[test]
+fn invariant_7_a_nomination_the_nominee_did_not_carry_promotes_no_key() {
+    block_on(|| async {
+        let (pair, one, _) = pair_with_three_spaces().await;
+        let space = one.charter.space;
+        hand_personal_anchor_to_member(&pair).await;
+        let personal = SpaceId::personal(VAULT_ID);
+        let charter = view_of(&pair.coordinator, space).await.charter;
+        let forged = AdminKeyPair::generate().expect("admin key").1;
+        let mut exposed = 0;
+        for _ in 0..SETTLE_ROUNDS {
+            let follows = super::follow_anchor::follows_personal_anchor(
+                &view_of(&pair.coordinator, personal).await,
+                &view_of(&pair.coordinator, space).await,
+            );
+            exposed += usize::from(follows);
+            if exposed > 1 {
+                break;
+            }
+            for origin in [
+                ProposalOrigin::Relayed,
+                ProposalOrigin::Enrollment,
+                ProposalOrigin::Direct {
+                    device_id: "another-device".to_string(),
+                },
+            ] {
+                let nomination = authority::propose(
+                    space,
+                    charter,
+                    &forged,
+                    authority::promote_entry(pair.member.id(), forged.public_key()),
+                    crate::now_ms().expect("clock"),
+                )
+                .expect("sign the nomination");
+                assert_eq!(
+                    propose_by(&pair.coordinator, origin.clone(), nomination).await,
+                    Err(ProposalRejection::NotAdmin),
+                    "{origin:?}"
+                );
+            }
+            let view = view_of(&pair.coordinator, space).await;
+            assert!(!authority::is_admin(
+                &view,
+                pair.member.id(),
+                &forged.public_key()
+            ));
+            if !follows {
+                pair.member.pass().await;
+            }
+        }
+        assert!(exposed > 0, "the space never waited for its new anchor");
+        // The nominee's own link is answered.
+        let key = AdminKeyPair::generate().expect("admin key").1;
+        let nomination = authority::propose(
+            space,
+            charter,
+            &key,
+            authority::promote_entry(pair.member.id(), key.public_key()),
+            crate::now_ms().expect("clock"),
+        )
+        .expect("sign the nomination");
+        let own = ProposalOrigin::Direct {
+            device_id: pair.member.id().to_string(),
+        };
+        assert!(propose_by(&pair.coordinator, own, nomination).await.is_ok());
+    });
+}
+
+/// Invariant 7: an admin desktop the anchor quarantined changes nothing over the relay, and
+/// neither does the recovery kit, whose key names no device a direct link would have checked.
+#[cfg(desktop)]
+#[test]
+fn invariant_7_a_relayed_admin_entry_needs_a_device_a_direct_link_would_admit() {
+    block_on(|| async {
+        let (pair, one, _) = pair_with_three_spaces().await;
+        let space = one.charter.space;
+        hand_personal_anchor_to_member(&pair).await;
+        for _ in 0..SETTLE_ROUNDS {
+            pair.coordinator.pass().await;
+            pair.member.pass().await;
+        }
+        let anchor = &pair.member;
+        let view = view_of(anchor, space).await;
+        assert_eq!(view.anchor_device_id, anchor.id());
+        let admin = space_admin(&pair.coordinator, space);
+        assert!(authority::is_admin(
+            &view,
+            pair.coordinator.id(),
+            &admin.public_key()
+        ));
+        let demote = |signer: &AdminKeyPair| {
+            authority::propose(
+                space,
+                view.charter,
+                signer,
+                Entry::SetRole(ganbaru_sync_contracts::SetRole::Device {
+                    device_id: pair.coordinator.id().to_string(),
+                    role: ganbaru_sync_contracts::DeviceRole::Member,
+                }),
+                crate::now_ms().expect("clock"),
+            )
+            .expect("sign the demotion")
+        };
+        let keys = pair.coordinator.host.key_store().expect("key store");
+        let kit = authority::pending_recovery_seed(keys.as_ref(), VAULT_ID)
+            .expect("read the recovery seed")
+            .expect("the printed kit")
+            .kit_code();
+        let kit = authority::kit_admin(&kit).expect("kit admin");
+        assert_eq!(view.recovery_admin_key, kit.public_key());
+        let stranger = AdminKeyPair::generate().expect("admin key").1;
+        for signer in [&kit, &stranger] {
+            assert_eq!(
+                propose_by(anchor, ProposalOrigin::Relayed, demote(signer)).await,
+                Err(ProposalRejection::NotAdmin)
+            );
+        }
+        let path = crate::service::sync_files(&anchor.host, VAULT_ID)
+            .expect("sync files")
+            .quarantine_path();
+        let mut quarantine = crate::quarantine::Quarantine::load(&path).expect("quarantine");
+        assert!(quarantine.add(pair.coordinator.id()).expect("quarantine"));
+        assert_eq!(
+            propose_by(anchor, ProposalOrigin::Relayed, demote(&admin)).await,
+            Err(ProposalRejection::DeviceQuarantined)
+        );
+        assert_eq!(view_of(anchor, space).await.devices, view.devices);
+        assert!(quarantine.lift(pair.coordinator.id()).expect("lift"));
+        assert!(
+            propose_by(anchor, ProposalOrigin::Relayed, demote(&admin))
+                .await
+                .is_ok()
+        );
     });
 }
 

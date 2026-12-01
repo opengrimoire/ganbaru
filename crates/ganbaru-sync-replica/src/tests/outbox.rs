@@ -1033,7 +1033,7 @@ fn reading_the_admin_key_never_creates_one() {
 /// Every outbox state, each with and without the handover that released it where it keeps one.
 fn outbox_states() -> Vec<OutboxState> {
     let released = [None, Some([7; 32])];
-    let mut states = vec![OutboxState::Gated { after: [9; 32] }];
+    let mut states = vec![OutboxState::Gated { after: [9; 32] }, OutboxState::Lapsed];
     for released_from in released {
         states.push(OutboxState::Pending { released_from });
         states.push(OutboxState::Held {
@@ -1050,7 +1050,7 @@ fn outbox_states() -> Vec<OutboxState> {
 
 fn released_from(state: OutboxState) -> Option<Digest32> {
     match state {
-        OutboxState::Gated { .. } => None,
+        OutboxState::Gated { .. } | OutboxState::Lapsed => None,
         OutboxState::Pending { released_from }
         | OutboxState::Held { released_from, .. }
         | OutboxState::Rejected { released_from, .. } => released_from,
@@ -1093,7 +1093,9 @@ fn following_the_chain_holds_drops_or_waits_and_keeps_rejections_and_closed_gate
                         .transition(OutboxEvent::Followed(facts))
                         .expect("following never fails");
                     let gate_closed = matches!(state, OutboxState::Gated { .. }) && !gate_sealed;
-                    let expected = if matches!(state, OutboxState::Rejected { .. }) || gate_closed {
+                    let lapsed = matches!(state, OutboxState::Lapsed) && held_at.is_none();
+                    let rejected = matches!(state, OutboxState::Rejected { .. });
+                    let expected = if rejected || lapsed || gate_closed {
                         Some(state)
                     } else {
                         let released_from = match state {
@@ -1114,6 +1116,40 @@ fn following_the_chain_holds_drops_or_waits_and_keeps_rejections_and_closed_gate
             }
         }
     }
+}
+
+#[test]
+fn a_lapse_ends_waiting_proposals_alone_and_never_the_follow_ups_of_a_handover() {
+    for state in outbox_states() {
+        let expected = match state {
+            OutboxState::Pending {
+                released_from: None,
+            } => OutboxState::Lapsed,
+            kept => kept,
+        };
+        assert_eq!(state.transition(OutboxEvent::Lapsed), Ok(Some(expected)));
+    }
+}
+
+#[test]
+fn lapsed_proposals_leave_room_in_a_full_outbox_and_survive_a_reload() {
+    let directory = TestDirectory::new("outbox-lapse");
+    let path = directory.files().outbox_path();
+    let mut outbox = Outbox::load(&path).expect("load");
+    for index in 0..MAX_OUTBOX_PROPOSALS {
+        let at = NOW_MS + u64::try_from(index).expect("index");
+        assert!(outbox.add(enroll_proposal(WATCH, 32, at)).expect("add"));
+    }
+    let fresh = enroll_proposal(WATCH, 32, NOW_MS + 100_000);
+    assert!(outbox.add(fresh.clone()).is_err(), "full of waiting ones");
+    let first = i64::try_from(NOW_MS).expect("time");
+    outbox.lapse(|created| created > first).expect("lapse");
+    assert_eq!(outbox.pending().len(), MAX_OUTBOX_PROPOSALS - 1);
+    assert_eq!(
+        Outbox::load(&path).expect("reload").entries(),
+        outbox.entries()
+    );
+    assert!(outbox.add(fresh).expect("the lapsed one makes room"));
 }
 
 #[test]

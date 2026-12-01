@@ -4,10 +4,13 @@
 //! and only the selected chain settles an outbox entry.
 //!
 //! The anchor drops a proposal whatever its answer was, so none stays to fill the lane: a
-//! depositor whose proposal still waits deposits it again, each time after a longer wait.
+//! depositor whose proposal still waits deposits it again, each time after a longer wait, until
+//! [`MAX_RELAYED_PROPOSAL_AGE_MS`]. A copy already deposited may still be sequenced until then,
+//! whatever its depositor's outbox did with it since.
 
 use super::authorization::seal_key;
 use super::{Connection, RelayError, RelayPass, RelayProblem, RelaySession, acquire, unexpected};
+use crate::now_ms;
 use crate::outbox::Outbox;
 use crate::records::Peer;
 use ganbaru_handoff::protocol::relay::{
@@ -16,6 +19,9 @@ use ganbaru_handoff::protocol::relay::{
     decode_relay_bytes, encode_relay_bytes,
 };
 use ganbaru_sync::RelayKeys;
+use ganbaru_sync_contracts::mailbox::{
+    MAILBOX_CLOCK_TOLERANCE_MS, MAX_MAILBOX_MESSAGE_LIFETIME_MS,
+};
 use ganbaru_sync_contracts::relay::MAX_RELAY_PROPOSAL_BYTES;
 use ganbaru_sync_contracts::{
     AdminKeyPair, Digest32, RelayProposalRecord, SignedProposal, SpaceId, SpaceKey,
@@ -25,6 +31,21 @@ use std::path::{Path, PathBuf};
 
 /// Proposals one pass deposits. The rest wait for a later pass.
 const MAX_DEPOSITS: usize = 32;
+
+/// How long after its signed time a proposal may still travel over the relay. An anchor that
+/// refused it, or never read it, answers nothing, so age alone ends the wait. The bound is the
+/// one an acceptance in a relay mailbox has, since both carry a person's signed decision to a
+/// desktop that may be off for a week.
+pub const MAX_RELAYED_PROPOSAL_AGE_MS: i64 = MAX_MAILBOX_MESSAGE_LIFETIME_MS;
+
+/// How far ahead of the anchor's clock a relayed proposal's signed time may be.
+const RELAYED_PROPOSAL_LEAD_MS: i64 = MAILBOX_CLOCK_TOLERANCE_MS;
+
+/// Whether a proposal signed at `created_at_ms` may travel over the relay at `now_ms`.
+pub fn relay_timely(created_at_ms: i64, now_ms: i64) -> bool {
+    created_at_ms <= now_ms.saturating_add(RELAYED_PROPOSAL_LEAD_MS)
+        && now_ms.saturating_sub(created_at_ms) <= MAX_RELAYED_PROPOSAL_AGE_MS
+}
 
 /// What a pass does with the proposal lane.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -81,10 +102,12 @@ impl RelaySession<'_> {
         pass: &mut RelayPass,
     ) -> Result<(), RelayError> {
         let path = outbox.to_path_buf();
-        let pending = tokio::task::spawn_blocking(move || Outbox::load(&path))
+        let now = i64::try_from(now_ms()?).map_err(|_| "the clock is out of range".to_string())?;
+        let mut pending = tokio::task::spawn_blocking(move || Outbox::load(&path))
             .await
             .map_err(|error| format!("read the proposal outbox: {error}"))??
             .pending();
+        pending.retain(|proposal| relay_timely(proposal.proposal.created_at_ms, now));
         let hashes: Vec<Digest32> = pending.iter().map(SignedProposal::hash).collect();
         let due = self
             .records
@@ -249,7 +272,8 @@ impl RelaySession<'_> {
     }
 
     /// Opens the proposals of `page` the window takes, adding them to `pass`. One that does not
-    /// open counts as handled, so it holds back no other. Returns whether it took the whole page,
+    /// open counts as handled, so it holds back no other, and asks for no further pass: anyone
+    /// with the lane's credential can deposit it, and a later pass drops it. Returns whether it took the whole page,
     /// which holds at least one.
     fn open_proposals(
         &self,
@@ -294,8 +318,6 @@ impl RelaySession<'_> {
                 }),
                 Err(error) => {
                     self.records.handled_proposal(relay, entry.position);
-                    // Dropping it is the next pass's work.
-                    pass.more = true;
                     pass.note(
                         RelayProblem::RecordRefused,
                         format!("this device refused a relay proposal: {error}"),

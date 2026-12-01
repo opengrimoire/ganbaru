@@ -92,13 +92,12 @@ pub(super) async fn relay_step<H: SyncHost>(
             };
         }
     };
-    let mut outcome = run_relay(session, records, writer, &target, proposals).await;
-    let (more, proposals) = match &mut outcome {
-        Ok(pass) => (pass.more, std::mem::take(&mut pass.proposals)),
-        Err(_) => (false, Vec::new()),
-    };
+    let mut pass = RelayPass::default();
+    let outcome = run_relay(session, records, writer, &target, proposals, &mut pass).await;
+    let proposals = std::mem::take(&mut pass.proposals);
+    let more = outcome.is_ok() && pass.more;
     RelayStep {
-        status: Some(relay_outcome(outcome, previous)),
+        status: Some(relay_outcome(outcome.map(|()| pass), previous)),
         more,
         proposals,
     }
@@ -141,14 +140,15 @@ pub(super) async fn relay_target<H: SyncHost>(
 }
 
 /// Prepares this installation's relay session of the session's space and runs one pass against
-/// `target`.
+/// `target`, which records what it did in `pass` even when it ends in an error.
 async fn run_relay<H: SyncHost>(
     session: &Session<'_, H>,
     records: &RecordExchange,
     writer: &Option<ActiveWriter>,
     target: &RelayTarget,
     proposals: ProposalRole,
-) -> Result<RelayPass, RelayError> {
+    pass: &mut RelayPass,
+) -> Result<(), RelayError> {
     let holder = writer
         .as_ref()
         .and_then(ActiveWriter::space_keys)
@@ -183,5 +183,5 @@ async fn run_relay<H: SyncHost>(
             loopback: RELAY_LOOPBACK,
         },
     };
-    relay.pass(target).await
+    relay.pass(target, pass).await
 }

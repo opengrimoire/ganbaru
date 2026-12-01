@@ -782,13 +782,18 @@ impl RuntimeState {
     #[cfg(desktop)]
     pub fn request_proposal(
         &self,
+        origin: ProposalOrigin,
         proposal: SignedProposal,
     ) -> Result<oneshot::Receiver<ProposalOutcome>, String> {
         let (reply, receiver) = oneshot::channel();
         self.proposals
             .lock()
             .map_err(|_| "sync proposal lock is unavailable".to_string())?
-            .push(ProposalRequest { proposal, reply });
+            .push(ProposalRequest {
+                origin,
+                proposal,
+                reply,
+            });
         self.now.notify_one();
         Ok(receiver)
     }
@@ -989,9 +994,26 @@ struct QueuedSpaceProposal {
     reply: oneshot::Sender<Result<(), String>>,
 }
 
-/// A proposal a linked device sent through the hub, with where its answer goes.
+/// How a proposal reached the anchor, which decides what the anchor may conclude about who
+/// carried it.
+#[cfg(desktop)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ProposalOrigin {
+    /// A listener received it from the device its admission authenticated.
+    Direct { device_id: String },
+    /// A step that checked the enrollment it carries, such as an invitee's acceptance. Only a
+    /// [`ganbaru_sync_contracts::Entry::PersonDevice`], which proves its own authority, arrives
+    /// this way.
+    Enrollment,
+    /// The relay's proposal lane served it. Every member holds the lane's credential, so nothing
+    /// says who carried it.
+    Relayed,
+}
+
+/// A proposal that waits for the anchor, how it arrived, and where its answer goes.
 #[cfg(desktop)]
 struct ProposalRequest {
+    origin: ProposalOrigin,
     proposal: SignedProposal,
     reply: oneshot::Sender<ProposalOutcome>,
 }

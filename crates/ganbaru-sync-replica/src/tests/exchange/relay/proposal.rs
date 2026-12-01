@@ -5,12 +5,14 @@
 
 use super::*;
 use crate::records::{MAX_REREAD_WAIT, MIN_REREAD_WAIT, RECORD_WINDOW, RecordBudget, RecordLimits};
+use crate::relay::{MAX_RELAYED_PROPOSAL_AGE_MS, relay_timely};
 use crate::tests::exchange::flood::ManualClock;
-use crate::tests::exchange::handover::enroll_mobile;
+use crate::tests::exchange::handover::{enroll_mobile, enroll_mobile_at};
 use crate::tests::exchange::seeded_device;
 use ganbaru_handoff::protocol::relay::{MAX_RELAY_PROPOSAL_PAGE, MAX_RELAY_PROPOSAL_POSITION};
 use ganbaru_server::limits::SourceKey;
 use ganbaru_server::store::ProposalDepositor;
+use ganbaru_sync_contracts::mailbox::MAILBOX_CLOCK_TOLERANCE_MS;
 use ganbaru_sync_contracts::relay::MAX_RELAY_PROPOSAL_BYTES;
 use ganbaru_sync_contracts::{RelayProposalRecord, SpaceId};
 use std::net::{IpAddr, Ipv4Addr};
@@ -52,9 +54,16 @@ impl Keyed {
         }
     }
 
-    /// The enrollment of [`seeded_device`] `seed`, signed with the space's admin key.
+    /// The enrollment of [`seeded_device`] `seed`, signed now with the space's admin key, since
+    /// a proposal travels for a bounded time by the system clock.
     async fn enrollment(&self, seed: u8) -> SignedProposal {
-        enroll_mobile(self.replica.ctx.space, self.replica.charter().await, seed)
+        let now = crate::now_ms().expect("clock");
+        self.enrollment_at(seed, now).await
+    }
+
+    async fn enrollment_at(&self, seed: u8, created_at_ms: u64) -> SignedProposal {
+        let space = self.replica.ctx.space;
+        enroll_mobile_at(space, self.replica.charter().await, seed, created_at_ms)
     }
 
     async fn sealed(&self, proposal: &SignedProposal) -> Vec<u8> {
@@ -206,6 +215,62 @@ fn a_members_proposal_is_sequenced_and_the_record_lane_settles_it() {
 }
 
 #[test]
+fn a_pass_that_fails_after_the_lane_still_returns_what_it_read() {
+    block_on(async {
+        let relay = start_relay("relay-proposal-late-failure").await;
+        let (hub_device, phone) = keyed_phone(&relay, "proposal-late-failure").await;
+        let proposal = hub_device.enrollment(64).await;
+        phone.queue(&proposal);
+        assert_eq!(phone.deposit(&relay, false).await.deposited, 1);
+        let pool = relay_database(&relay).await;
+        sqlx::query(
+            "CREATE TRIGGER refuse_records BEFORE INSERT ON relay_authorization \
+             BEGIN SELECT RAISE(ABORT, 'refused'); END",
+        )
+        .execute(&pool)
+        .await
+        .expect("refuse authorization records");
+        pool.close().await;
+
+        let mut read = RelayPass::default();
+        hub_device
+            .pass_into(&relay, true, NO_LIMITS, ProposalRole::Sequence, &mut read)
+            .await
+            .expect_err("the step after the proposal lane fails");
+        let served: Vec<_> = read.proposals.iter().map(|one| &one.proposal).collect();
+        assert_eq!(served, vec![&proposal]);
+        hub_device.close().await;
+        phone.close().await;
+    });
+}
+
+#[test]
+fn a_proposal_too_old_for_the_relay_is_not_deposited() {
+    block_on(async {
+        let relay = start_relay("relay-proposal-old").await;
+        let (hub_device, phone) = keyed_phone(&relay, "proposal-old").await;
+        let age = u64::try_from(MAX_RELAYED_PROPOSAL_AGE_MS + 60_000).expect("an age");
+        let signed = crate::now_ms().expect("clock") - age;
+        let old = hub_device.enrollment_at(64, signed).await;
+        phone.queue(&old);
+        assert_eq!(phone.deposit(&relay, false).await.deposited, 0);
+        hub_device.close().await;
+        phone.close().await;
+    });
+}
+
+#[test]
+fn a_proposal_travels_for_the_bounded_age_and_from_a_bounded_lead() {
+    let now = 100 * MAX_RELAYED_PROPOSAL_AGE_MS;
+    let lead = MAILBOX_CLOCK_TOLERANCE_MS;
+    assert!(relay_timely(now - MAX_RELAYED_PROPOSAL_AGE_MS, now));
+    assert!(!relay_timely(now - MAX_RELAYED_PROPOSAL_AGE_MS - 1, now));
+    assert!(relay_timely(now + lead, now));
+    assert!(!relay_timely(now + lead + 1, now));
+    assert!(!relay_timely(i64::MIN, now) && !relay_timely(i64::MAX, now));
+}
+
+#[test]
 fn a_proposal_taken_but_not_handled_is_read_again() {
     block_on(async {
         let relay = start_relay("relay-proposal-again").await;
@@ -298,7 +363,10 @@ fn invariant_11_malformed_proposals_are_dropped_and_hold_back_no_other() {
 
         let read = hub_device.sequence_pass(&relay).await;
         assert_eq!(read.problem, Some(RelayProblem::RecordRefused));
-        assert!(read.more, "the dropped ones leave on the next pass");
+        assert!(
+            !read.more,
+            "what does not open starts no pass, and leaves on the next one"
+        );
         assert_eq!(read.proposals.len(), 1, "{read:?}");
         assert_eq!(read.proposals[0].proposal, honest);
         hub_device.handle(&read);

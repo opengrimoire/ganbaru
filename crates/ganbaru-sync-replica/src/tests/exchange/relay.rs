@@ -279,6 +279,27 @@ impl Keyed {
         (max_bytes, max_asset_bytes): (usize, u32),
         proposals: ProposalRole,
     ) -> Result<RelayPass, RelayError> {
+        let mut pass = RelayPass::default();
+        self.pass_into(
+            relay,
+            admin,
+            (max_bytes, max_asset_bytes),
+            proposals,
+            &mut pass,
+        )
+        .await
+        .map(|()| pass)
+    }
+
+    /// [`Self::pass_with`] that leaves what the pass did in `pass`, whatever its outcome.
+    async fn pass_into(
+        &self,
+        relay: &TestRelay,
+        admin: bool,
+        (max_bytes, max_asset_bytes): (usize, u32),
+        proposals: ProposalRole,
+        pass: &mut RelayPass,
+    ) -> Result<(), RelayError> {
         let admin_key = hub_keys().admin;
         let own_writers = self.replica.writer.own_writers();
         let quarantined = BTreeSet::new();
@@ -300,7 +321,7 @@ impl Keyed {
                 loopback: LoopbackPolicy::Allow,
             },
         }
-        .pass(&relay.target)
+        .pass(&relay.target, pass)
         .await
     }
 

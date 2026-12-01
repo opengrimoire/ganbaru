@@ -3,8 +3,9 @@
 //! their listeners read from the selected log.
 
 #[cfg(desktop)]
-use super::DELEGATED_PASS_TIMEOUT;
 use super::host::SyncHost;
+#[cfg(desktop)]
+use super::{DELEGATED_PASS_TIMEOUT, ProposalOrigin};
 use super::{SyncRuntime, blocking, peers};
 use crate::checkpoint::HubCheckpoints;
 #[cfg(desktop)]
@@ -56,10 +57,11 @@ fn hub_forwards(runtime: &SyncRuntime) -> HubForwards {
 #[cfg(desktop)]
 fn hub_proposals(runtime: &SyncRuntime) -> HubProposals {
     let queue = runtime.clone();
-    Arc::new(move |proposal| {
+    Arc::new(move |device_id, proposal| {
         let runtime = queue.clone();
         Box::pin(async move {
-            let receiver = runtime.request_proposal(proposal)?;
+            let receiver =
+                runtime.request_proposal(ProposalOrigin::Direct { device_id }, proposal)?;
             tokio::time::timeout(DELEGATED_PASS_TIMEOUT, receiver)
                 .await
                 .map_err(|_| "the anchor did not sequence the proposal in time".to_string())?

@@ -5,7 +5,7 @@
 
 use super::host::SyncHost;
 #[cfg(desktop)]
-use super::{ProposalRequest, linked_enrollment, tls_fingerprint};
+use super::{ProposalOrigin, ProposalRequest, linked_enrollment, tls_fingerprint};
 use super::{Session, acquire, blocking, discovery_keys, peers};
 #[cfg(desktop)]
 use crate::authority::{self, Founding};
@@ -366,6 +366,10 @@ impl<H: SyncHost> Session<'_, H> {
         for request in requests {
             let outcome = match (&anchor, writer.as_mut()) {
                 (Err(error), _) => Err(error.clone()),
+                // Nothing that arrived over a relay is passed on over a link.
+                (Ok(false), _) if request.origin == ProposalOrigin::Relayed => {
+                    Ok(Err(ProposalRejection::NotAnchor))
+                }
                 (Ok(false), _) => match (outbox.as_mut(), acquire(&self.pool).await) {
                     (Some(Ok(outbox)), Ok(mut conn)) => {
                         authority::hold_for_anchor(
@@ -385,17 +389,33 @@ impl<H: SyncHost> Session<'_, H> {
                     Ok(mut conn) => match now_ms() {
                         Ok(now) => match &quarantined {
                             Ok(quarantined) => {
-                                authority::sequence_covering(
+                                let refusal = Box::pin(authority::origin_refusal(
                                     &self.engine,
                                     &mut conn,
                                     &self.ctx,
-                                    &mut active.local(),
+                                    &request.origin,
                                     &request.proposal,
-                                    covered,
                                     quarantined,
                                     now,
-                                )
-                                .await
+                                ))
+                                .await;
+                                match refusal {
+                                    Ok(None) => {
+                                        authority::sequence_covering(
+                                            &self.engine,
+                                            &mut conn,
+                                            &self.ctx,
+                                            &mut active.local(),
+                                            &request.proposal,
+                                            covered,
+                                            quarantined,
+                                            now,
+                                        )
+                                        .await
+                                    }
+                                    Ok(Some(refusal)) => Ok(Err(refusal)),
+                                    Err(error) => Err(error),
+                                }
                             }
                             Err(error) => Err(error.clone()),
                         },

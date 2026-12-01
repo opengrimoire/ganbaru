@@ -15,7 +15,7 @@ mod connection;
 pub mod mailbox;
 pub(crate) mod proposal;
 
-pub use proposal::{ProposalRole, RelayedProposal};
+pub use proposal::{MAX_RELAYED_PROPOSAL_AGE_MS, ProposalRole, RelayedProposal, relay_timely};
 
 pub use checkpoint::{RelayCheckpoint, fetch_relay_checkpoint};
 pub use connection::{
@@ -342,9 +342,10 @@ enum Authenticated {
 
 impl RelaySession<'_> {
     /// Runs one pass against `target`. Errors are transport or local faults; refusals of
-    /// particular records or assets are reported in [`RelayPass::problem`].
-    pub async fn pass(&self, target: &RelayTarget) -> Result<RelayPass, RelayError> {
-        let mut pass = RelayPass::default();
+    /// particular records or assets are reported in [`RelayPass::problem`]. What the pass did is
+    /// in `pass` even when it ends in an error: the proposals it read spent the lane's window, so
+    /// a caller that dropped them would wait for the next one.
+    pub async fn pass(&self, target: &RelayTarget, pass: &mut RelayPass) -> Result<(), RelayError> {
         let relay = self.relay_peer(target);
         let mut keys = self.open_keys().await?;
         let Some(mut epoch) = keys.newest_epoch() else {
@@ -372,10 +373,10 @@ impl RelaySession<'_> {
                     current,
                 } => {
                     // The relay is at a newer epoch than any key this replica holds.
-                    self.admit_epochs(&mut connection, epoch, &mut pass).await?;
-                    self.pull_authorization(&mut connection, &keys, &relay, &mut pass)
+                    self.admit_epochs(&mut connection, epoch, pass).await?;
+                    self.pull_authorization(&mut connection, &keys, &relay, pass)
                         .await?;
-                    let drained = self.pull(&mut connection, &keys, &mut pass).await?;
+                    let drained = self.pull(&mut connection, &keys, pass).await?;
                     keys = self.open_keys().await?;
                     let newest = keys.newest_epoch().unwrap_or(epoch);
                     if newest > epoch {
@@ -384,7 +385,7 @@ impl RelaySession<'_> {
                     }
                     if drained && self.repairs_squat(&mut connection, epoch).await? {
                         drop(connection);
-                        self.repair(target, &keys, epoch, &mut pass).await?;
+                        self.repair(target, &keys, epoch, pass).await?;
                         continue;
                     }
                     pass.epoch = epoch;
@@ -394,14 +395,12 @@ impl RelaySession<'_> {
                             "the relay is at epoch {current}, which this device cannot open yet"
                         ),
                     );
-                    return Ok(pass);
+                    return Ok(());
                 }
                 Authenticated::UnknownEpoch => {
-                    if let Some(stalled) =
-                        self.catch_up_relay(target, &keys, epoch, &mut pass).await?
-                    {
+                    if let Some(stalled) = self.catch_up_relay(target, &keys, epoch, pass).await? {
                         pass.epoch = stalled;
-                        return Ok(pass);
+                        return Ok(());
                     }
                 }
                 Authenticated::KeyMismatch => {
@@ -414,26 +413,24 @@ impl RelaySession<'_> {
                             ),
                         ));
                     }
-                    self.repair(target, &keys, epoch, &mut pass).await?;
+                    self.repair(target, &keys, epoch, pass).await?;
                 }
             }
         };
         pass.epoch = current;
-        self.pull_authorization(&mut connection, &keys, &relay, &mut pass)
+        self.pull_authorization(&mut connection, &keys, &relay, pass)
             .await?;
         if let Some(store) = self.assets {
-            self.upload_assets(&mut connection, &keys, store, current, &mut pass)
+            self.upload_assets(&mut connection, &keys, store, current, pass)
                 .await?;
         }
-        let compacted = self
-            .push(&mut connection, &keys, current, &mut pass)
-            .await?;
-        let drained = self.pull(&mut connection, &keys, &mut pass).await?;
+        let compacted = self.push(&mut connection, &keys, current, pass).await?;
+        let drained = self.pull(&mut connection, &keys, pass).await?;
         if pass.pulled > 0 && self.assets.is_some() {
             pass.more = true;
         }
         // Before the admin set, so an admin whose key the relay does not hold yet still proposes.
-        self.move_proposals(&mut connection, &keys, current, &relay, &mut pass)
+        self.move_proposals(&mut connection, &keys, current, &relay, pass)
             .await?;
         // Taking a key away only narrows the set, so every live admin pass retires the keys
         // its chain removed or demoted, drained or not. Adding keys waits until this replica
@@ -442,17 +439,15 @@ impl RelaySession<'_> {
         if let Some(admin) = self.admin
             && self.is_live_admin().await?
         {
-            self.retire_admin_keys(&mut connection, admin, &mut pass)
-                .await?;
+            self.retire_admin_keys(&mut connection, admin, pass).await?;
             if drained {
-                self.keep_admin_set(&mut connection, admin, &mut pass)
-                    .await?;
+                self.keep_admin_set(&mut connection, admin, pass).await?;
             }
         }
-        self.push_authorization(&mut connection, &keys, current, &relay, &mut pass)
+        self.push_authorization(&mut connection, &keys, current, &relay, pass)
             .await?;
         if let Some(store) = self.assets {
-            self.download_assets(&mut connection, &keys, store, &mut pass)
+            self.download_assets(&mut connection, &keys, store, pass)
                 .await?;
         }
         match connection.request(&RelayRequest::State).await? {
@@ -475,7 +470,7 @@ impl RelaySession<'_> {
             } => pass.more = true,
             other => return Err(unexpected("State", &other)),
         }
-        Ok(pass)
+        Ok(())
     }
 
     /// Long poll after a pass: whether the relay holds records past this replica's log before

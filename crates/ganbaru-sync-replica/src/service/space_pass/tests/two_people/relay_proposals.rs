@@ -152,6 +152,189 @@ fn invariant_7_a_relayed_proposal_its_author_may_not_make_changes_nothing() {
     });
 }
 
+fn leave_entry(bob: &Person) -> Entry {
+    Entry::PersonRemove(PersonRemove {
+        person_key: bob.key().public_key(),
+    })
+}
+
+/// Invariant 7: a device the anchor quarantined, which a direct link refuses, changes nothing
+/// over the relay either, and its proposal leaves the lane.
+#[test]
+fn invariant_7_a_quarantined_device_proposes_nothing_over_the_relay() {
+    block_on(|| async {
+        let relay = start_relay().await;
+        let network = Network::default();
+        let editing = capabilities(&[Capabilities::EDIT_TASKS, Capabilities::COMMENT]);
+        let (inviter, bob, issued, dials) = apart(&network, &relay, editing).await;
+        let alice = &inviter.alice;
+        let space = inviter.space();
+        let leave = bob_proposal(&bob, &issued, leave_entry(&bob));
+        assert!(outbox_of(&bob, space).add(leave.clone()).expect("queue"));
+        bob.device.pass().await;
+        assert_eq!(lane(&relay).await, 1);
+        // After the deposit, so only the state at sequencing can refuse it.
+        let path = crate::service::sync_files(&alice.device.host, alice.vault_id)
+            .expect("sync files")
+            .quarantine_path();
+        let mut quarantine = crate::quarantine::Quarantine::load(&path).expect("quarantine");
+        assert!(quarantine.add(bob.id()).expect("quarantine Bob's device"));
+        for _ in 0..3 {
+            alice.device.pass().await;
+        }
+        assert_eq!(lane(&relay).await, 0);
+        assert!(alice.access(space, &bob.key().public_key()).await.member);
+        assert_eq!(outbox_of(&bob, space).pending(), vec![leave]);
+        assert_apart(&network, dials);
+    });
+}
+
+/// A step after the proposal lane that fails takes nothing from the proposals the pass read.
+#[test]
+fn a_relay_pass_that_fails_after_the_lane_still_sequences_what_it_read() {
+    block_on(|| async {
+        let relay = start_relay().await;
+        let network = Network::default();
+        let editing = capabilities(&[Capabilities::EDIT_TASKS, Capabilities::COMMENT]);
+        let (inviter, bob, issued, _) = apart(&network, &relay, editing).await;
+        let alice = &inviter.alice;
+        let space = inviter.space();
+        let leave = bob_proposal(&bob, &issued, leave_entry(&bob));
+        assert!(outbox_of(&bob, space).add(leave).expect("queue"));
+        bob.device.pass().await;
+        assert_eq!(lane(&relay).await, 1);
+        let path = relay.root.join("relay.sqlite");
+        let pool = sqlx::SqlitePool::connect(&format!("sqlite://{}", path.display()))
+            .await
+            .expect("open relay database");
+        for statement in [
+            "DELETE FROM relay_authorization",
+            "CREATE TRIGGER refuse_records BEFORE INSERT ON relay_authorization \
+             BEGIN SELECT RAISE(ABORT, 'refused'); END",
+        ] {
+            sqlx::query(statement)
+                .execute(&pool)
+                .await
+                .expect("refuse authorization records");
+        }
+        pool.close().await;
+        alice.device.pass().await;
+        assert!(
+            alice
+                .device
+                .runtime
+                .space_statuses()
+                .into_iter()
+                .filter(|status| status.space == space)
+                .any(|status| status.relay.is_some_and(|relay| relay.problem.is_some())),
+            "the relay pass failed"
+        );
+        let key = bob.key().public_key();
+        assert!(!alice.access(space, &key).await.member);
+    });
+}
+
+/// The anchor takes a relayed proposal only inside the bounded age, so one that waited for
+/// months, or was signed for the future, never applies.
+#[test]
+fn the_anchor_refuses_a_relayed_proposal_outside_its_age() {
+    block_on(|| async {
+        let relay = start_relay().await;
+        let network = Network::default();
+        let editing = capabilities(&[Capabilities::EDIT_TASKS, Capabilities::COMMENT]);
+        let (inviter, bob, issued, _) = apart(&network, &relay, editing).await;
+        let alice = &inviter.alice;
+        let age = crate::relay::MAX_RELAYED_PROPOSAL_AGE_MS;
+        for created_at_ms in [now_ms() - age - 60_000, now_ms() + age] {
+            let leave = bob_proposal_at(&bob, &issued, leave_entry(&bob), created_at_ms);
+            assert_eq!(
+                propose_from(alice, ProposalOrigin::Relayed, leave).await,
+                Err(ProposalRejection::NotPermitted)
+            );
+        }
+        let leave = bob_proposal(&bob, &issued, leave_entry(&bob));
+        assert!(
+            propose_from(alice, ProposalOrigin::Relayed, leave)
+                .await
+                .is_ok()
+        );
+    });
+}
+
+/// A proposal its anchor did not answer in time lapses, so it is not sent again and the person
+/// learns that the change was not made.
+#[test]
+fn an_unanswered_proposal_lapses_and_is_reported() {
+    block_on(|| async {
+        let relay = start_relay().await;
+        let network = Network::default();
+        let editing = capabilities(&[Capabilities::EDIT_TASKS, Capabilities::COMMENT]);
+        let (inviter, bob, issued, dials) = apart(&network, &relay, editing).await;
+        let space = inviter.space();
+        let signed = now_ms() - crate::relay::MAX_RELAYED_PROPOSAL_AGE_MS - 60_000;
+        let leave = bob_proposal_at(&bob, &issued, leave_entry(&bob), signed);
+        assert!(outbox_of(&bob, space).add(leave).expect("queue"));
+        bob.device.pass().await;
+        assert_eq!(lane(&relay).await, 0);
+        let outbox = outbox_of(&bob, space);
+        assert!(outbox.pending().is_empty());
+        assert!(
+            outbox
+                .entries()
+                .iter()
+                .any(|entry| entry.state == crate::outbox::OutboxState::Lapsed)
+        );
+        assert!(
+            space_problem(&bob, space).is_some_and(|problem| problem.contains("expired")),
+            "{:?}",
+            space_problem(&bob, space)
+        );
+        assert_apart(&network, dials);
+    });
+}
+
+fn space_problem(person: &Person, space: SpaceId) -> Option<String> {
+    person
+        .device
+        .runtime
+        .space_statuses()
+        .into_iter()
+        .find(|status| status.space == space)
+        .and_then(|status| status.problem)
+}
+
+/// An outbox this device cannot read stops its own proposals alone.
+#[test]
+fn records_move_over_the_relay_while_the_outbox_cannot_be_read() {
+    block_on(|| async {
+        let relay = start_relay().await;
+        let network = Network::default();
+        let editing = capabilities(&[Capabilities::EDIT_TASKS, Capabilities::COMMENT]);
+        let (inviter, bob, _, dials) = apart(&network, &relay, editing).await;
+        let space = inviter.space();
+        let path = crate::service::sync_files(&bob.device.host, bob.vault_id)
+            .expect("sync files")
+            .space(&space)
+            .outbox_path();
+        std::fs::write(&path, b"not an outbox").expect("damage the outbox");
+        inviter
+            .alice
+            .device
+            .add_task("shared", "task-over-relay", 0)
+            .await;
+        inviter.alice.device.pass().await;
+        bob.device.pass().await;
+        assert_eq!(
+            bob.device.count("project_tasks", "task-over-relay").await,
+            1,
+            "{:?}",
+            space_problem(&bob, space)
+        );
+        assert!(space_problem(&bob, space).is_some_and(|problem| problem.contains("outbox")));
+        assert_apart(&network, dials);
+    });
+}
+
 /// A device that does not anchor the space puts a proposal it was served back where it was, and
 /// never in its own outbox, so nothing is sequenced or passed on.
 #[test]

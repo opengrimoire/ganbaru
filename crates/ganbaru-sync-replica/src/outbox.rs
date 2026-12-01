@@ -7,7 +7,7 @@
 //! own proposals take the same path.
 //!
 //! Each entry is in one [`OutboxState`]: gated on a handover the chain does not hold yet,
-//! pending, held by a selected entry, or finally rejected. [`OutboxState::transition`] owns
+//! pending, held by a selected entry, finally rejected, or lapsed by age. [`OutboxState::transition`] owns
 //! every move, and loading refuses a file whose entry combines states.
 
 use std::path::{Path, PathBuf};
@@ -82,6 +82,10 @@ pub enum OutboxState {
         /// The handover that released the proposal, if it was gated.
         released_from: Option<Digest32>,
     },
+    /// The proposal grew too old to travel over the relay with no anchor having taken it, so it
+    /// is no longer proposed. A copy the relay already holds may still be sequenced, and then
+    /// the proposal is held.
+    Lapsed,
 }
 
 /// What the outbox learned about one proposal.
@@ -91,6 +95,8 @@ pub enum OutboxEvent {
     Rejected(ProposalRejection),
     /// The local replica's selected chain moved, see [`ChainFacts`].
     Followed(ChainFacts),
+    /// The proposal is too old to travel over the relay.
+    Lapsed,
 }
 
 /// What the local replica's selected chain says about one proposal.
@@ -139,7 +145,10 @@ impl OutboxState {
     /// - Following the chain keeps a rejected proposal and a gated one whose handover the chain
     ///   does not hold yet. Any other proposal is held at the epoch of the entry that holds it,
     ///   dropped once the chain is in a later epoch, and waits while no entry holds it; a
-    ///   released gate becomes its `released_from`.
+    ///   released gate becomes its `released_from`. A lapsed proposal no entry holds stays
+    ///   lapsed.
+    /// - A lapse ends a waiting proposal no handover released and keeps every other one, so a
+    ///   handover's follow-ups are never lost to age.
     pub fn transition(self, event: OutboxEvent) -> Result<Option<Self>, IllegalOutboxMove> {
         match event {
             OutboxEvent::Rejected(rejection) => {
@@ -154,15 +163,27 @@ impl OutboxState {
                         rejection,
                         released_from,
                     })),
+                    Self::Lapsed => Ok(Some(Self::Rejected {
+                        rejection,
+                        released_from: None,
+                    })),
                 }
             }
             OutboxEvent::Followed(facts) => Ok(self.follow(facts)),
+            OutboxEvent::Lapsed => Ok(Some(match self {
+                Self::Pending {
+                    released_from: None,
+                } => Self::Lapsed,
+                kept => kept,
+            })),
         }
     }
 
     fn follow(self, facts: ChainFacts) -> Option<Self> {
         let released_from = match self {
             Self::Rejected { .. } => return Some(self),
+            Self::Lapsed if facts.held_at.is_none() => return Some(self),
+            Self::Lapsed => None,
             Self::Gated { .. } if !facts.gate_sealed => return Some(self),
             Self::Gated { after } => Some(after),
             Self::Pending { released_from } | Self::Held { released_from, .. } => released_from,
@@ -220,20 +241,26 @@ impl OutboxEntry {
     /// The handover that released the proposal from its gate.
     pub fn released_from(&self) -> Option<Digest32> {
         match self.state {
-            OutboxState::Gated { .. } => None,
+            OutboxState::Gated { .. } | OutboxState::Lapsed => None,
             OutboxState::Pending { released_from }
             | OutboxState::Held { released_from, .. }
             | OutboxState::Rejected { released_from, .. } => released_from,
         }
     }
 
-    /// Whether [`Outbox::add`] may drop the entry to make room: a final rejection or a held
-    /// proposal. A gated proposal is never dropped, since nothing else would sign it again.
-    fn evictable(&self) -> bool {
+    /// Whether the proposal ended with no entry holding it, finally rejected or lapsed, so the
+    /// change takes a newly signed proposal.
+    pub fn ended(&self) -> bool {
         matches!(
             self.state,
-            OutboxState::Held { .. } | OutboxState::Rejected { .. }
+            OutboxState::Rejected { .. } | OutboxState::Lapsed
         )
+    }
+
+    /// Whether [`Outbox::add`] may drop the entry to make room: a proposal that ended or a held
+    /// one. A gated proposal is never dropped, since nothing else would sign it again.
+    fn evictable(&self) -> bool {
+        self.ended() || self.held().is_some()
     }
 
     /// Whether the entry belongs to the follow-ups of the handover `handover` and has not
@@ -243,7 +270,7 @@ impl OutboxEntry {
         match self.state {
             OutboxState::Gated { after } => after == *handover,
             OutboxState::Pending { released_from } => released_from.as_ref() == Some(handover),
-            OutboxState::Held { .. } => false,
+            OutboxState::Held { .. } | OutboxState::Lapsed => false,
             OutboxState::Rejected {
                 rejection,
                 released_from,
@@ -277,6 +304,8 @@ struct StoredProposal {
     after: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     released_from: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    lapsed: bool,
 }
 
 /// The outbox file of one vault with the proposals it holds.
@@ -348,13 +377,13 @@ impl Outbox {
     }
 
     /// Whether [`Self::add`] can take another proposal: the outbox is below its bound or holds
-    /// a final rejection or a held proposal it can drop.
+    /// a proposal that ended or a held one it can drop.
     pub fn has_room(&self) -> bool {
         self.entries.len() < MAX_OUTBOX_PROPOSALS || self.entries.iter().any(OutboxEntry::evictable)
     }
 
     /// Adds a waiting proposal and writes the outbox. A proposal already present is left as it
-    /// is. At the bound the oldest final rejection makes room, then the oldest held proposal, so
+    /// is. At the bound the oldest proposal that ended makes room, then the oldest held proposal, so
     /// neither blocks new proposals; an outbox full of waiting proposals refuses. Returns
     /// whether the proposal was added.
     pub fn add(&mut self, proposal: SignedProposal) -> Result<bool, String> {
@@ -366,7 +395,7 @@ impl Outbox {
         if next.len() >= MAX_OUTBOX_PROPOSALS {
             let Some(evicted) = next
                 .iter()
-                .position(|entry| entry.rejection().is_some())
+                .position(OutboxEntry::ended)
                 .or_else(|| next.iter().position(OutboxEntry::evictable))
             else {
                 return Err("sync proposal outbox is full".to_string());
@@ -401,7 +430,7 @@ impl Outbox {
             if next.len() >= MAX_OUTBOX_PROPOSALS {
                 let Some(evicted) = next
                     .iter()
-                    .position(|entry| entry.rejection().is_some())
+                    .position(OutboxEntry::ended)
                     .or_else(|| next.iter().position(OutboxEntry::evictable))
                 else {
                     return Err("sync proposal outbox is full".to_string());
@@ -519,6 +548,24 @@ impl Outbox {
         self.replace(next)
     }
 
+    /// Ends with [`OutboxEvent::Lapsed`] every waiting proposal whose signed time is not
+    /// `timely`.
+    pub fn lapse(&mut self, timely: impl Fn(i64) -> bool) -> Result<(), String> {
+        let mut next = self.entries.clone();
+        for entry in &mut next {
+            if timely(entry.proposal.proposal.created_at_ms) {
+                continue;
+            }
+            if let Ok(Some(state)) = entry.state.transition(OutboxEvent::Lapsed) {
+                entry.state = state;
+            }
+        }
+        if next == self.entries {
+            return Ok(());
+        }
+        self.replace(next)
+    }
+
     /// Deletes the outbox file, as Reset sync state does.
     pub fn remove(path: &Path) -> Result<(), String> {
         match std::fs::remove_file(path) {
@@ -583,7 +630,7 @@ async fn chain_facts(
                 return Ok(facts);
             }
         }
-        OutboxState::Pending { .. } | OutboxState::Held { .. } => {}
+        OutboxState::Pending { .. } | OutboxState::Held { .. } | OutboxState::Lapsed => {}
     }
     facts.held_at = position_epoch(engine, conn, ctx, &entry.proposal.hash()).await?;
     Ok(facts)
@@ -612,18 +659,19 @@ fn encode_entry(entry: &OutboxEntry) -> StoredProposal {
         released_from: entry
             .released_from()
             .map(|hash| URL_SAFE_NO_PAD.encode(hash)),
+        lapsed: matches!(entry.state, OutboxState::Lapsed),
     };
     match entry.state {
         OutboxState::Gated { after } => stored.after = Some(URL_SAFE_NO_PAD.encode(after)),
-        OutboxState::Pending { .. } => {}
+        OutboxState::Pending { .. } | OutboxState::Lapsed => {}
         OutboxState::Held { epoch, .. } => stored.held = Some(epoch),
         OutboxState::Rejected { rejection, .. } => stored.rejection = Some(rejection.as_u8()),
     }
     stored
 }
 
-/// Decodes one stored entry. At most one of `after`, `held`, and `rejection` is set, and a
-/// gated entry names no releasing handover, so a file that combines them is refused.
+/// Decodes one stored entry. At most one of `after`, `held`, `rejection`, and `lapsed` is set,
+/// and a gated or lapsed entry names no releasing handover, so a file that combines them is refused.
 fn decode_entry(stored: StoredProposal) -> Result<OutboxEntry, String> {
     let bytes = URL_SAFE_NO_PAD
         .decode(stored.proposal.as_bytes())
@@ -645,6 +693,10 @@ fn decode_entry(stored: StoredProposal) -> Result<OutboxEntry, String> {
         .map(decode_digest)
         .transpose()?;
     let state = match (after, stored.held, rejection, released_from) {
+        (None, None, None, None) if stored.lapsed => OutboxState::Lapsed,
+        _ if stored.lapsed => {
+            return Err("sync proposal outbox holds a contradictory entry".to_string());
+        }
         (Some(after), None, None, None) => OutboxState::Gated { after },
         (None, None, None, released_from) => OutboxState::Pending { released_from },
         (None, Some(epoch), None, released_from) => OutboxState::Held {

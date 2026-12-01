@@ -18,14 +18,14 @@ use crate::anchor_link::ServerTransport;
 use crate::assets::{AssetMemory, AssetSession, AssetStore, AssetTransfer, MAX_ASSET_PASS_BYTES};
 use crate::client::{ClientSession, Exchange, Exchanged, PeerIds, SyncTransport};
 use crate::now_ms;
-use crate::outbox::Outbox;
+use crate::outbox::{Outbox, OutboxState};
 use crate::peers::admission::fingerprint_hex;
 use crate::peers::book::PeerBook;
 use crate::quarantine::{PullSkips, Quarantine};
 use crate::records::{RecordExchange, RecordLink};
-use crate::relay::ProposalRole;
 #[cfg(desktop)]
 use crate::relay::RelayedProposal;
+use crate::relay::{MAX_RELAYED_PROPOSAL_AGE_MS, ProposalRole, relay_timely};
 use crate::spaces;
 use crate::writer::ActiveWriter;
 use ganbaru_handoff::pairing::PairingManager;
@@ -1164,11 +1164,20 @@ impl<H: SyncHost> SpacePass<'_, '_, H> {
                 .naming
                 .set(name_relay::RelayNaming::Due, &mut state.status);
         } else if self.relay {
+            // An outbox that cannot be read stops its proposals alone, not records and removals.
+            let role = match self.relay_proposals().await {
+                Ok((role, waiting)) => {
+                    offered = waiting;
+                    role
+                }
+                Err(error) => {
+                    state
+                        .status
+                        .report(format!("follow the proposal outbox: {error}"));
+                    ProposalRole::Idle
+                }
+            };
             let previous = state.status.relay.as_ref();
-            let role = self.proposal_role().await?;
-            if matches!(role, ProposalRole::Deposit(_)) {
-                offered = Some(self.waiting_proposals().await?);
-            }
             let step = relay_step(session, &state.records, &state.writer, previous, role).await;
             #[cfg(desktop)]
             relayed.extend(step.proposals);
@@ -1190,7 +1199,9 @@ impl<H: SyncHost> SpacePass<'_, '_, H> {
                 // What the outbox gained since the relay step goes to the relay on the next pass.
                 Ok(waiting) => {
                     outcome.more |= state.status.relay.is_some()
-                        && offered.is_some_and(|offered| !waiting.is_subset(&offered));
+                        && offered
+                            .as_ref()
+                            .is_some_and(|offered| !waiting.is_subset(offered));
                 }
                 Err(error) => state
                     .status
@@ -1209,6 +1220,19 @@ impl<H: SyncHost> SpacePass<'_, '_, H> {
                     session
                         .replay_outbox(&link.transport, &self.ids(link), &link.device_id)
                         .await;
+                }
+            }
+            // After the replay, so a proposal that meets its anchor again is sent once more.
+            if offered.is_some() && state.status.relay.is_some() {
+                match self.lapse_proposals().await {
+                    Ok(0) => {}
+                    Ok(lapsed) => state.status.report(format!(
+                        "changes to this space that expired before its owner's desktop answered \
+                         them: {lapsed}"
+                    )),
+                    Err(error) => state
+                        .status
+                        .report(format!("expire old proposals: {error}")),
                 }
             }
         }
@@ -1399,6 +1423,39 @@ impl<H: SyncHost> SpacePass<'_, '_, H> {
         Ok(outbox.pending().iter().map(SignedProposal::hash).collect())
     }
 
+    /// Lapses the proposals too old to travel over the relay. Returns how many lapsed ones the
+    /// outbox holds that the person should still learn about, which is those no older than twice
+    /// the bound, so the report does not outlast the change it is about.
+    async fn lapse_proposals(&self) -> Result<usize, String> {
+        let now = i64::try_from(now_ms()?).map_err(|_| "the clock is out of range".to_string())?;
+        let path = self.session.space_files.outbox_path();
+        blocking(move || {
+            let mut outbox = Outbox::load(&path)?;
+            outbox.lapse(|created| relay_timely(created, now))?;
+            Ok(outbox
+                .entries()
+                .iter()
+                .filter(|entry| matches!(entry.state, OutboxState::Lapsed))
+                .filter(|entry| {
+                    now.saturating_sub(entry.proposal.proposal.created_at_ms)
+                        <= MAX_RELAYED_PROPOSAL_AGE_MS.saturating_mul(2)
+                })
+                .count())
+        })
+        .await
+    }
+
+    /// The part of the relay step in the proposal lane, and the proposals that wait while it
+    /// deposits.
+    async fn relay_proposals(&self) -> Result<(ProposalRole, Option<BTreeSet<Digest32>>), String> {
+        let role = self.proposal_role().await?;
+        let waiting = match role {
+            ProposalRole::Deposit(_) => Some(self.waiting_proposals().await?),
+            ProposalRole::Sequence | ProposalRole::Idle => None,
+        };
+        Ok((role, waiting))
+    }
+
     /// What the relay step does with the proposal lane: the anchor sequences it while it may, and
     /// every other device deposits what its outbox holds.
     async fn proposal_role(&self) -> Result<ProposalRole, String> {
@@ -1417,8 +1474,9 @@ impl<H: SyncHost> SpacePass<'_, '_, H> {
 
     /// Sequences the queued proposals of the space, and after them the ones its relay served,
     /// when this device anchors it, may sequence, and the space moves operations, and refuses
-    /// them otherwise. A relayed proposal passes the checks a queued one does, and counts as
-    /// handled whatever its answer is, since its depositor deposits it again while it waits.
+    /// them otherwise. A relayed proposal passes the checks a queued one does and those that
+    /// stand for the device a link authenticates, see [`crate::authority::origin_refusal`], and counts
+    /// as handled whatever its answer is, since its depositor deposits it again while it waits.
     /// Returns whether an entry was sealed or the relay holds handled proposals to drop.
     #[cfg(desktop)]
     async fn sequence_proposals(
@@ -1461,10 +1519,12 @@ impl<H: SyncHost> SpacePass<'_, '_, H> {
                 .records
                 .handled_proposal(&relayed.relay, relayed.position);
             requests.push(ProposalRequest {
+                origin: crate::service::ProposalOrigin::Relayed,
                 proposal: relayed.proposal,
                 reply: oneshot::channel().0,
             });
         }
+        let requests = follow_anchor::refuse_carried_nominations(requests);
         let requests = self.answer_nominations(state, requests).await?;
         self.session
             .sequence_proposals(

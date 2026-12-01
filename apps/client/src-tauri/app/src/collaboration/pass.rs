@@ -34,7 +34,7 @@ use ganbaru_sync_replica::relay::mailbox::{
     person_owner_key, seal_for_contact,
 };
 #[cfg(desktop)]
-use ganbaru_sync_replica::service::anchors_parent_member;
+use ganbaru_sync_replica::service::{ProposalOrigin, anchors_parent_member};
 use ganbaru_sync_replica::service::{RELAY_LOOPBACK, SyncRuntime, resends};
 use sqlx::SqlitePool;
 use std::collections::HashSet;
@@ -518,7 +518,9 @@ async fn answer_acceptance(
     let Some(enrollment) = answer.enrollment() else {
         return Ok(false);
     };
-    let outcome = context.runtime.request_proposal(enrollment.clone())?;
+    let outcome = context
+        .runtime
+        .request_proposal(ProposalOrigin::Enrollment, enrollment.clone())?;
     tauri::async_runtime::spawn(async move {
         match outcome.await {
             Ok(Ok(Ok(_))) => {}

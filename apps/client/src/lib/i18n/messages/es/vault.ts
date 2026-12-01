@@ -172,6 +172,9 @@ export const vaultSetup = {
   sourceCode: "Código fuente",
   sourceOpenError: "No se pudo abrir el código fuente. Visita github.com/opengrimoire/ganbaru en tu navegador.",
   continue: "Continuar",
+  openFailed: "Ganbaru no pudo abrir tu bóveda; reintenta o reinicia la aplicación si continúa.",
+  openFailedLinking:
+    "Ganbaru no pudo abrir tu bóveda porque los datos de vinculación guardados en esta computadora están dañados o son de otra versión.",
   title: "Elige dónde guardar tus datos",
   defaultLocation: "Carpeta predeterminada",
   useDefaultFolder: "Continuar con la carpeta predeterminada",

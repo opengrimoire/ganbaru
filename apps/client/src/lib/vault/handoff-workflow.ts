@@ -19,8 +19,8 @@ function isConnectivityFailure(message: string): boolean {
 }
 
 /** Whether startup disabled linking because saved pairing state could not be loaded. */
-function isLinkingDisabled(message: string): boolean {
-  return message.includes("vault linking is disabled");
+export function isLinkingDisabled(cause: unknown): boolean {
+  return errorText(cause).toLowerCase().includes("vault linking is disabled");
 }
 
 /** Whether the coordinator refused the connection because its connection budget is full. */

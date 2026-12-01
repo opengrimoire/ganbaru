@@ -164,6 +164,9 @@ export const vaultSetup = {
   sourceCode: "Source code",
   sourceOpenError: "Could not open the source code. Visit github.com/opengrimoire/ganbaru in your browser.",
   continue: "Continue",
+  openFailed: "Ganbaru could not open your vault; retry, or restart the app if this persists.",
+  openFailedLinking:
+    "Ganbaru could not open your vault because this computer's saved device linking data is damaged or comes from another version.",
   title: "Choose where to store your data",
   defaultLocation: "Default folder",
   useDefaultFolder: "Continue with the default folder",

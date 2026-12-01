@@ -32,6 +32,7 @@
     data,
     last,
     lastBackDisabled = false,
+    lastSecondary,
   }: {
     stage: WelcomeStage;
     step?: number;
@@ -41,6 +42,8 @@
     last: OnboardingNavPrimary;
     /** Keeps Back off the last screen while its action is running. */
     lastBackDisabled?: boolean;
+    /** What the last screen shows above its primary action, such as why that action failed. */
+    lastSecondary?: Snippet;
   } = $props();
 
   const { t } = getLocalization();
@@ -108,6 +111,7 @@
     onBack={index > 0 ? back : undefined}
     backLocked={stage === "tour"}
     backDisabled={onLast && lastBackDisabled}
+    secondary={onLast ? lastSecondary : undefined}
     {progress}
   />
 </div>

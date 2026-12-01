@@ -364,7 +364,7 @@ async fn entry_digest(
             ..
         } => Ok(Some((
             entry_digest,
-            RelayAdmins::of(&admins, admin_counter, epoch_holder.as_ref())?,
+            RelayAdmins::of(&admins, admin_counter, epoch_holder.as_deref())?,
         ))),
         RelayResponse::Refused {
             code: RelayRefusalCode::StaleEpoch,

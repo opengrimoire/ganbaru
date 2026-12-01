@@ -1123,7 +1123,7 @@ pub enum RelayResponse {
         admins: Vec<String>,
         admin_counter: u64,
         /// The admin whose epoch repairs the relay takes; `None` while every admin's are.
-        epoch_holder: Option<RelayEpochHolder>,
+        epoch_holder: Option<Box<RelayEpochHolder>>,
     },
     /// What an admin's epoch read asked for.
     EpochState {
@@ -1295,7 +1295,7 @@ impl Frame for RelayResponse {
                 epoch_holder,
                 ..
             } => {
-                check_admin_state(admins, epoch_holder.as_ref())?;
+                check_admin_state(admins, epoch_holder.as_deref())?;
                 if let Some(digest) = entry_digest {
                     check_fixed_text("relay epoch entry digest", digest, DIGEST_TEXT_LENGTH)?;
                 }

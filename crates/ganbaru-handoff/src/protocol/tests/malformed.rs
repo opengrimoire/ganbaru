@@ -447,10 +447,10 @@ fn relay_responses() -> Vec<relay::RelayResponse> {
             quota_bytes: 100,
             admins: vec![relay_key(2)],
             admin_counter: 2,
-            epoch_holder: Some(relay::RelayEpochHolder {
+            epoch_holder: Some(Box::new(relay::RelayEpochHolder {
                 key: relay_key(2),
                 term: 1,
-            }),
+            })),
         },
         RelayResponse::EpochState {
             current_epoch: 2,

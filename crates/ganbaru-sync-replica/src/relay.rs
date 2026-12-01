@@ -1159,7 +1159,7 @@ async fn relay_admins(
             admin_counter,
             epoch_holder,
             ..
-        } => RelayAdmins::of(&admins, admin_counter, epoch_holder.as_ref()).map(Some),
+        } => RelayAdmins::of(&admins, admin_counter, epoch_holder.as_deref()).map(Some),
         RelayResponse::Refused {
             code: RelayRefusalCode::StaleEpoch,
             ..

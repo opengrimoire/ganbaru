@@ -1217,7 +1217,7 @@ impl Session {
                     .map(|admin| encode_relay_bytes(admin.as_bytes()))
                     .collect(),
                 admin_counter: state.admin_counter,
-                epoch_holder: state.epoch_holder.map(holder_text),
+                epoch_holder: state.epoch_holder.map(holder_text).map(Box::new),
             }),
             RelayRequest::Push { records } => {
                 let mut decoded = Vec::with_capacity(records.len());

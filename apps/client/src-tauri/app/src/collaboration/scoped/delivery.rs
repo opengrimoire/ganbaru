@@ -501,7 +501,7 @@ mod tests {
         for again in [access(5), remove(5)] {
             let entries = [
                 entry(access(5), NOW - 20, OutboxState::Lapsed),
-                entry(again, NOW, pending.clone()),
+                entry(again, NOW, pending),
             ];
             assert_eq!(lapsed(&entries, &[member(5, Vec::new())]), []);
         }

@@ -141,7 +141,7 @@ A group whose concurrent versions are merged as text needs the version they star
 
 - **Bounds.** A row and group keeps its 8 most recently kept versions, and a space keeps 4 MiB, each version charged 512 bytes besides its value. The oldest kept versions are evicted first, in the order this device kept them rather than by clock, so a clock far ahead cannot pin versions. Each eviction advances the row and group's frontier for that writer.
 - **Frontier.** Devices can evict different versions, so a kept set alone does not decide a base. A reader compares the frontier with the causal contexts it merges and finds no base when an evicted version could have been a better one.
-- **Rollback.** Removing a writer's effects removes its kept versions past the cut and leaves the frontier, which can only make a reader find no base. A bind clears both for every row it moves.
+- **Rollback.** Removing a writer's effects removes its kept versions past the cut and leaves the frontier, which can only make a reader find no base. Lowering it would let the device take an older version as the base of versions that saw an evicted one, while a device that still applies the writer takes the newer base. A bind clears both for every row it moves.
 
 ## Worked examples
 

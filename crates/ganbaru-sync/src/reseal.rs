@@ -119,10 +119,11 @@ fn remap(
 
 /// Removes the versions, retained merge bases, held Creates, tombstones, row creations, and
 /// recorded key collisions of a writer's operations past `keep_through`, revives rows left without
-/// tombstones, and marks
-/// every touched row dirty; the caller settles the groups those held Creates kept with
-/// [`merge::settle_kept`]. A re-seal replaces what it removes; a removal cutoff leaves rows its
-/// excluded operations created without merge state, which late changes keep hidden.
+/// tombstones, and marks every touched row dirty; the caller settles the groups those held Creates
+/// kept with [`merge::settle_kept`]. A re-seal replaces what it removes; a removal cutoff leaves
+/// rows its excluded operations created without merge state, which late changes keep hidden. The
+/// evicted frontier of the writer stays, since lowering it would let an older version pass for the
+/// base of versions that saw the evicted one.
 pub(crate) async fn remove_effects(
     conn: &mut SqliteConnection,
     batch: &mut Batch,

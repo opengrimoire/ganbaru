@@ -5,11 +5,13 @@
 
 use std::sync::LazyLock;
 
-use ganbaru_sync_contracts::{GroupId, TableId};
+use ganbaru_sync_contracts::{GroupId, Hlc, SpaceId, TableId};
 
+use super::authorization::{Superseded, remove_entry, superseded};
 use super::bind::{child_entry, rename, vault};
 use super::block_on;
 use super::fixture::{TEST_DOMAINS, test_engine_of, test_scopes};
+use super::holds::sealed_create;
 use super::projects::{PROJECT, project_sql, task_sql};
 use super::replica::Replica;
 use super::seal_firewall::{Shared, row_space};
@@ -18,8 +20,8 @@ use crate::manifest::Manifest;
 use crate::manifest::vault::VAULT_MANIFEST_VERSION;
 use crate::manifest::vault::projects::{PROJECTS_TABLE, TASKS_TABLE, task_group};
 use crate::manifest::vault::quick_notes::{NOTES_TABLE, note_group};
-use crate::merge::table_param;
-use crate::merge_base::{BYTES_PER_SPACE, VERSION_OVERHEAD_BYTES, VERSIONS_PER_GROUP};
+use crate::merge::{Stored, table_param};
+use crate::merge_base::{BYTES_PER_SPACE, VERSION_OVERHEAD_BYTES, VERSIONS_PER_GROUP, retain};
 
 const BASES: &str = "SELECT COUNT(*) FROM sync_merge_bases";
 const FRONTIER: &str = "SELECT COUNT(*) FROM sync_merge_base_frontier";
@@ -319,6 +321,140 @@ fn merge_base_rollback_drops_the_bases_of_the_removed_operations() {
                 .await,
             0
         );
+    });
+}
+
+/// Without the removed writer's frontier past the cut, the device that rolled back would find the
+/// restored first title as the base of two edits that a device yet to learn the removal merges
+/// against the removed writer's last title.
+#[test]
+fn merge_base_rollback_keeps_the_frontier_that_marks_a_lost_better_base() {
+    block_on(async {
+        let mut anchor = opt_in(Replica::anchor(0, 909).await);
+        let mut removed = opt_in(Replica::new(1, 909).await);
+        let mut learned = opt_in(Replica::new(2, 909).await);
+        let mut behind = opt_in(Replica::new(3, 909).await);
+        let mut editors = [
+            opt_in(Replica::new(4, 909).await),
+            opt_in(Replica::new(5, 909).await),
+        ];
+        note(&mut anchor, "note-1", "First").await;
+        removed.pull(&mut anchor).await;
+        for edit in 0..VERSIONS_PER_GROUP + 2 {
+            retitle(&mut removed, "note-1", &format!("Late {edit}")).await;
+        }
+        for replica in [&mut learned, &mut behind] {
+            replica.pull(&mut removed).await;
+        }
+        for (index, editor) in editors.iter_mut().enumerate() {
+            editor.pull(&mut removed).await;
+            retitle(editor, "note-1", &format!("Seen {index}")).await;
+            behind.pull(editor).await;
+        }
+        assert!(!keeps(&mut learned, "note-1", "First").await);
+        let frontier = format!(
+            "SELECT seq FROM sync_merge_base_frontier WHERE writer_id = x'{}'",
+            removed.writer().to_hex()
+        );
+        let evicted = learned.count(&frontier).await;
+
+        let device = removed.device_id.clone();
+        anchor.remove(&device).await.unwrap();
+        learned.pull(&mut anchor).await;
+        for editor in &mut editors {
+            learned.pull(editor).await;
+        }
+
+        let last = format!("Late {}", VERSIONS_PER_GROUP + 1);
+        assert!(keeps(&mut behind, "note-1", &last).await);
+        assert_eq!(bases(&mut learned, NOTES_TABLE, "note-1").await.len(), 1);
+        assert!(keeps(&mut learned, "note-1", "First").await);
+        assert_eq!(learned.count(&frontier).await, evicted);
+    });
+}
+
+#[test]
+fn merge_base_retention_keeps_a_version_applied_again_after_one_that_saw_it() {
+    block_on(async {
+        let Superseded {
+            mut hub,
+            mut contender,
+            mut member,
+            ..
+        } = superseded(910).await;
+        note(&mut member, "note-1", "First").await;
+        hub.pull(&mut member).await;
+        retitle(&mut member, "note-1", "Late").await;
+        let mut honest = Replica::new(2, 910).await;
+        honest.pull(&mut member).await;
+        retitle(&mut honest, "note-1", "Seen").await;
+        hub.sequence(remove_entry(&member.device_id))
+            .await
+            .unwrap()
+            .unwrap();
+
+        let mut lifted = opt_in(Replica::new(3, 910).await);
+        lifted.pull(&mut hub).await;
+        for operations in [member.own_ops().await, honest.own_ops().await] {
+            lifted.receive(&operations).await;
+            lifted.apply_all().await.unwrap();
+        }
+        assert!(keeps(&mut lifted, "note-1", "First").await);
+        assert!(!keeps(&mut lifted, "note-1", "Late").await);
+
+        // The contender's chain lifts the removal, so the late edit applies after the one that
+        // saw it.
+        lifted.receive(&contender.own_ops().await).await;
+        lifted.apply_all().await.unwrap();
+        assert_eq!(
+            lifted
+                .scalar_text("SELECT title FROM quick_notes WHERE id = 'note-1'")
+                .await
+                .as_deref(),
+            Some("Seen")
+        );
+        assert!(keeps(&mut lifted, "note-1", "First").await);
+        assert!(keeps(&mut lifted, "note-1", "Late").await);
+        assert_eq!(bases(&mut lifted, NOTES_TABLE, "note-1").await.len(), 2);
+    });
+}
+
+#[test]
+fn merge_base_retention_refuses_a_row_of_another_space() {
+    block_on(async {
+        let mut replica = opt_in(Replica::new(0, 911).await);
+        note(&mut replica, "note-1", "First").await;
+        let create = sealed_create(&mut replica, NOTES_TABLE, "note-1").await;
+        let title = create
+            .groups
+            .iter()
+            .find(|group| group.group == note_group::TITLE)
+            .unwrap();
+        let stored = Stored {
+            group: title.group,
+            writer: replica.writer(),
+            seq: 1,
+            clock: Hlc::from_u64(1),
+            hash: title.hash,
+            value: None,
+        };
+        let home = replica.ctx.space;
+        let other = SpaceId::from_bytes([9; 16]);
+        assert_ne!(home, other);
+        for (space, kept) in [(other, 0), (home, 1)] {
+            retain(
+                &mut replica.conn,
+                space,
+                NOTES_TABLE,
+                "note-1",
+                &stored,
+                &title.value,
+            )
+            .await
+            .unwrap();
+            assert_eq!(replica.count(BASES).await, kept);
+            assert_eq!(replica.count(FRONTIER).await, 0);
+        }
     });
 }
 

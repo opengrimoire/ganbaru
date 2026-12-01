@@ -300,6 +300,11 @@ async fn a_registration_seen_twice_changes_nothing_and_an_old_credential_registe
     super::push_one(&space.store, &bytes, 150).await;
     space.register(2, 200).await;
     assert_eq!(space.standing(1, 100 + WINDOW_MS).await, Closed);
+    space
+        .store
+        .register_epoch(&space.space, 1, 2, &space.key(2), b"planted", 250)
+        .await
+        .unwrap();
     let other = access(&space.space, 2).public_key();
     assert!(
         space

@@ -29,6 +29,7 @@ use std::time::Duration;
 
 mod authorization;
 mod checkpoint;
+mod head;
 mod proposal;
 
 pub use authorization::{
@@ -41,6 +42,7 @@ pub use checkpoint::{
     RELAY_CHECKPOINT_SECRET_BYTES, RelayCheckpointGrant, RelayCheckpointLocator,
     RelayCheckpointSecret,
 };
+pub use head::RELAY_HEAD_PUT_DOMAIN;
 pub use proposal::{
     MAX_RELAY_PROPOSAL_PAGE, MAX_RELAY_PROPOSAL_POSITION, MAX_RELAY_PROPOSALS,
     RELAY_PROPOSAL_DEPOSIT_DOMAIN, RELAY_PROPOSAL_PULL_DOMAIN, RelayAdminProof, RelayProposalEntry,
@@ -48,7 +50,7 @@ pub use proposal::{
 };
 
 /// Version of the relay exchange; a relay refuses any other version.
-pub const RELAY_PROTOCOL_VERSION: u16 = 3;
+pub const RELAY_PROTOCOL_VERSION: u16 = 4;
 /// Default TCP port of a relay server.
 pub const RELAY_PORT: u16 = 43_823;
 /// Signature domain of a relay access credential.
@@ -576,6 +578,14 @@ pub enum RelayRequest {
         after: u64,
         handled: Vec<u64>,
     },
+    /// Stores a signed log head sealed under the current epoch, see
+    /// [`RelayBinding::head_put_payload`].
+    HeadPut {
+        proof: RelayAdminProof,
+        record: String,
+    },
+    /// Fetches the sealed log head under the blind id `id`.
+    HeadGet { id: String },
     /// Stores sealed authorization records, signed with an admin key the space keeps on the
     /// relay, see [`RelayBinding::authorization_push_payload`].
     AuthorizationPush {
@@ -756,6 +766,11 @@ impl Frame for RelayRequest {
                 proposal::check_position(*after)?;
                 proposal::check_handled(handled)
             }
+            Self::HeadPut { proof, record } => {
+                proof.validate()?;
+                head::check_record(record)
+            }
+            Self::HeadGet { id } => head::check_id(id),
             Self::AuthorizationPush {
                 signer,
                 signature,
@@ -1051,6 +1066,10 @@ pub enum RelayResponse {
     ProposalsStored,
     /// A page of the proposal lane.
     Proposals { page: RelayProposalPage },
+    /// The log head is stored.
+    HeadStored,
+    /// The asked log head, sealed.
+    Head { record: String },
     /// The request was refused.
     Refused {
         code: RelayRefusalCode,
@@ -1107,7 +1126,9 @@ impl Frame for RelayResponse {
             | Self::CheckpointOffered
             | Self::CheckpointStored { .. }
             | Self::AuthorizationStored
-            | Self::ProposalsStored => Ok(()),
+            | Self::ProposalsStored
+            | Self::HeadStored => Ok(()),
+            Self::Head { record } => head::check_record(record),
             Self::AuthorizationRecords { page } => page.validate(),
             Self::Proposals { page } => page.validate(),
             Self::CheckpointOpened { size, digest } => {

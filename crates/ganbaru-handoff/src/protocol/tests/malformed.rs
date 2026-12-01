@@ -345,6 +345,13 @@ fn relay_requests() -> Vec<relay::RelayRequest> {
             after: 4,
             handled: vec![1, 3],
         },
+        RelayRequest::HeadPut {
+            proof: proposal_proof(),
+            record: "AAEC".to_string(),
+        },
+        RelayRequest::HeadGet {
+            id: checkpoint_text(5),
+        },
         RelayRequest::AuthorizationPush {
             signer: relay_key(1),
             signature: relay::encode_relay_bytes(&[2; 64]),
@@ -494,6 +501,10 @@ fn relay_responses() -> Vec<relay::RelayResponse> {
                 count: 3,
                 more: true,
             },
+        },
+        RelayResponse::HeadStored,
+        RelayResponse::Head {
+            record: "AAEC".to_string(),
         },
         RelayResponse::ProposalsStored,
         RelayResponse::Proposals {

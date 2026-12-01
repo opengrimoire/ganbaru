@@ -7,10 +7,13 @@
 
 mod authorization;
 mod checkpoint;
+mod head;
 mod mailbox;
 mod proposal;
 
 pub use authorization::{AuthorizationPage, AuthorizationPolicy};
+
+pub use head::MAX_RELAY_HEADS;
 
 pub use proposal::{ProposalDepositor, ProposalPage, ProposalPolicy, ProposalShare};
 
@@ -735,6 +738,7 @@ impl RelayStore {
                     "DELETE FROM relay_checkpoints WHERE space_id = ?",
                     "DELETE FROM relay_authorization WHERE space_id = ?",
                     "DELETE FROM relay_proposals WHERE space_id = ?",
+                    "DELETE FROM relay_heads WHERE space_id = ?",
                 ] {
                     sqlx::query(statement)
                         .bind(space_bytes)
@@ -1129,11 +1133,17 @@ impl RelayStore {
             .execute(&mut *transaction)
             .await?;
         // Whoever the new epoch leaves out deposits nothing more, and what it left goes with the
-        // epoch it was sealed in. A member deposits its pending proposals again.
-        sqlx::query("DELETE FROM relay_proposals WHERE space_id = ?")
-            .bind(space_bytes)
-            .execute(&mut *transaction)
-            .await?;
+        // epoch it was sealed in. A member deposits its pending proposals again, and a joining
+        // device asks for a head again.
+        for statement in [
+            "DELETE FROM relay_proposals WHERE space_id = ?",
+            "DELETE FROM relay_heads WHERE space_id = ?",
+        ] {
+            sqlx::query(statement)
+                .bind(space_bytes)
+                .execute(&mut *transaction)
+                .await?;
+        }
         transaction.commit().await?;
         Ok(())
     }
@@ -1646,10 +1656,15 @@ async fn repair_epoch(
     .bind(last_kept)
     .fetch_one(&mut *connection)
     .await?;
-    sqlx::query("DELETE FROM relay_proposals WHERE space_id = ?")
-        .bind(space_bytes)
-        .execute(&mut *connection)
-        .await?;
+    for statement in [
+        "DELETE FROM relay_proposals WHERE space_id = ?",
+        "DELETE FROM relay_heads WHERE space_id = ?",
+    ] {
+        sqlx::query(statement)
+            .bind(space_bytes)
+            .execute(&mut *connection)
+            .await?;
+    }
     for statement in [
         "DELETE FROM relay_authorization WHERE space_id = ? AND epoch > ?",
         "DELETE FROM relay_records WHERE space_id = ? AND epoch > ?",

@@ -23,7 +23,7 @@ fn parse(records: &[String]) -> Result<Vec<(RelayProposalHeader, Vec<u8>)>, Stri
 }
 
 /// The admin key `proof` proves over `payload`.
-fn proven_admin(
+pub(super) fn proven_admin(
     proof: &RelayAdminProof,
     domain: &[u8],
     payload: &[u8],
@@ -35,7 +35,7 @@ fn proven_admin(
     if !signer.verify(domain, payload, &signature) {
         return Err(refused(
             RelayRefusalCode::AdminSignature,
-            "proposal request is not signed by its admin key",
+            "request is not signed by its admin key",
         ));
     }
     Ok(signer)

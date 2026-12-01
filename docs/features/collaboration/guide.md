@@ -33,7 +33,7 @@ A person mailbox is a box on a relay, a [self-hosted server](../../platforms/ser
 2. Print a setup code for the mailbox with `relay setup`. Use a new code, not the one your vault used to add the server.
 3. On your desktop, open **Settings > Contacts > Invitations**, paste the code under **Mailbox for invitations**, and choose **Create mailbox**. Then share your contact code again, so contacts who saved your older card can reach your mailbox.
 
-The other person's devices must reach the relay's address, so give it one that works from outside your network ([Reach it from other places](../../platforms/server/README.md#reach-it-from-other-places)). An anchor server holds no mailboxes. A mailbox carries only messages between people. To also carry shared items, the sharer adds the relay to the vault in Settings > Data, and the Share dialog then says that changes travel through the server, or what keeps them from it.
+The other person's devices must reach the relay's address, so give it one that works from outside your network ([Reach it from other places](../../platforms/server/README.md#reach-it-from-other-places)). An anchor server holds no mailboxes. A mailbox carries only messages between people. To also carry shared items, the sharer adds the relay to the vault in Settings > Data; each shared item names it in a later sync pass, and the Share dialog says how its changes travel, as far as a pass observed it.
 
 ## Share an item
 

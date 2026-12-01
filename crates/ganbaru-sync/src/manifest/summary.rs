@@ -105,6 +105,9 @@ impl Manifest {
                 if group.surfaced {
                     line.push_str(" surfaced");
                 }
+                if self.retains_bases(table.id, group.id) {
+                    line.push_str(" merge bases");
+                }
                 if group.recoverable {
                     line.push_str(" recoverable");
                 }

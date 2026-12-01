@@ -118,6 +118,16 @@ impl From<String> for CollaborationError {
     }
 }
 
+/// Turns sync on before a share or a join, which only the sync service carries out.
+#[cfg(desktop)]
+async fn ensure_syncing<R: Runtime>(app: &AppHandle<R>) -> Result<(), CollaborationError> {
+    use tauri::Manager;
+    let runtime = app.state::<crate::sync::SyncRuntime>();
+    crate::sync::ensure_syncing(app, &runtime)
+        .await
+        .map_err(|error| CollaborationError::Failed(format!("turn sync on: {error:?}")))
+}
+
 /// Wakes the mailbox pass ahead of its interval, and keeps mailbox creation to one at a time.
 #[cfg(desktop)]
 #[derive(Default)]

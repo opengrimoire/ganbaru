@@ -1171,8 +1171,8 @@ pub(super) fn plan_withdraw(
 }
 
 /// Shares a scope as a new space anchored by this device. Founding is decided by the shareable
-/// scope kinds, which open none in a release build, so the command refuses there before anything
-/// is written. A scope whose root lives in a shared space becomes a child space of it when the
+/// scope kinds, so a closed kind is refused before anything of the scope is written; only sync
+/// may be on by then. A scope whose root lives in a shared space becomes a child space of it when the
 /// [`ChildSpaces`] switch is open, as the released one is. Sharing a project brings in the
 /// shares made earlier inside it, except those named in `keep_separate`, and returns what it did
 /// to each.
@@ -1187,6 +1187,7 @@ pub async fn collaboration_share<R: Runtime>(
     let keep_separate = parse_keep_separate(keep_separate.as_deref().unwrap_or_default())?;
     let pool = crate::contacts::contacts_pool(&app).await?;
     let (own, _) = own_person(&app, &pool).await?;
+    super::ensure_syncing(&app).await?;
     let shared = share_keeping_separate(
         &pool,
         app.state::<SyncRuntime>().inner(),

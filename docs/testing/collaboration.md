@@ -5,10 +5,10 @@
 ## Required setup
 
 - **A:** a Linux or Windows desktop with Ana's vault, coordinating it. Ana shares, so A anchors her shares.
-- **A2:** a second device of Ana (a desktop or an Android device) linked to A's vault through [device linking](device-linking.md). The sync service, which founds shared spaces and runs joins, runs only in a vault linked to another device, so a standalone vault cannot share or join.
+- **A2:** a second device of Ana (a desktop or an Android device) linked to A's vault through [device linking](device-linking.md). Optional: sharing turns sync on by itself, so only rows that name A2 need it.
 - **B:** a second desktop with Ben's own vault, independent of A's, coordinating it.
-- **P:** the Android 10 phone, linked to B's vault, so it is Ben's second device and keeps B's sync service running.
-- **C (optional):** a third desktop with a third person's vault, linked to another device of that person. Only rows marked "Needs C" use it.
+- **P:** the Android 10 phone, linked to B's vault, so it is Ben's second device. Optional: accepting an invitation turns sync on by itself, so only rows that name P need it.
+- **C (optional):** a third desktop with a third person's vault, which needs no second device. Only rows marked "Needs C" use it.
 - **S:** a `ganbaru-server` in relay mode that A and B both reach, set up as the [server guide](../platforms/server/README.md) describes, and three `relay setup` codes: one that adds S to A's vault in relay mode, and one per mailbox. A setup code lasts 10 minutes and works once, so print each one just before NW2 and CM2.
 - Release builds from the same revision on every device, a complete display name in Settings > Profile on A and B, and at least one detected agent provider on A and B.
 - Content on A, each item used only by the rows that name it:

@@ -375,6 +375,31 @@ async fn ensure_sync_space<R: Runtime>(
     }
 }
 
+/// Makes the active vault sync when nothing does yet, so a person with one computer and no server
+/// of their own can share and join. A vault that has a space but syncs through nothing starts
+/// again only on the device that anchors it: a copy unlinked from another device's space stays
+/// unsynced, since that space is no longer its to sequence.
+#[cfg(desktop)]
+pub(crate) async fn ensure_syncing<R: Runtime>(
+    app: &AppHandle<R>,
+    runtime: &SyncRuntime,
+) -> Result<(), SyncServerError> {
+    let host = AppHost::of(app);
+    if host.sync_enabled()? {
+        return Ok(());
+    }
+    match authorization(app).await? {
+        None => ensure_sync_space(app, runtime).await.map(drop),
+        Some(view) if view.anchor_device_id == host.device_id()? => {
+            let files = host.sync_files(&host.active_vault_id()?)?;
+            blocking(move || files.mark_server_sync()).await?;
+            runtime.sync_now();
+            Ok(())
+        }
+        Some(_) => Err(SyncServerError::NotSyncing),
+    }
+}
+
 /// Claims the relay `code` names for the active vault's space and proposes the server
 /// configuration that names it, which every device follows once the anchor sequences it. A
 /// failed proposal removes the claimed relay space again.

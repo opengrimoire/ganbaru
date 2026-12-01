@@ -368,6 +368,8 @@ pub async fn collaboration_accept<R: Runtime>(
     request: InvitationRequest,
 ) -> Result<Vec<InvitationView>, CollaborationError> {
     let id = parse_invitation_id(&request.id)?;
+    // A join nothing drives would stay joining until it lapses.
+    super::ensure_syncing(&app).await?;
     let pool = crate::contacts::contacts_pool(&app).await?;
     let identity = crate::contacts::identity::load_identity(&app, &pool)
         .await?

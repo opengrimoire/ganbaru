@@ -84,10 +84,10 @@ pub use authorization::{
     AuthorizationStorage, AuthorizationTotals, AuthorizationView, CandidateKind, ContestAction,
     ContestCandidate, ContestCause, ContestEntry, ContestInstance, ContestObjection,
     ContestRejection, ContestRole, ContestView, ContestYield, ContestsView, EnrolledDevice,
-    ForkedWriter, HandoverPoint, KeyEpochStanding, KitPoint, KitPointPlace, LosingRemoval,
-    MAX_MIRRORED_PER_PASS, PersonAccessView, RECORD_CLASSES, RecordAdmission, RecordClass,
-    RecordCursor, RecordEnvelope, RecordPage, RecordRole, RecordWants, StopSharing, StoredSpaceKey,
-    UnenrolledDeadline,
+    ForkedWriter, HandoverPoint, KeyEpochStanding, KitPoint, KitPointPlace, LaneBounds, LaneItem,
+    LaneTier, LosingRemoval, MAX_MIRRORED_PER_PASS, PersonAccessView, RECORD_CLASSES,
+    RecordAdmission, RecordClass, RecordCursor, RecordEnvelope, RecordPage, RecordRole,
+    RecordWants, StopSharing, StoredSpaceKey, UnenrolledDeadline,
 };
 pub use checkpoint::{CheckpointImport, CheckpointRefusal, HistoryBoundary, Joiner};
 pub use compact::{

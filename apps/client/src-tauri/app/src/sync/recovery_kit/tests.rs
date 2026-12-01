@@ -27,6 +27,34 @@ fn keys() -> Arc<dyn SyncKeyStore> {
 }
 
 #[tokio::test]
+async fn a_named_vault_without_a_sync_space_reads_and_creates_its_kit() {
+    let directory = TestDirectory::new("recovery-kit-named");
+    let registry = DatabasePoolRegistry::default();
+    let pool = vault(&registry, &directory).await;
+    let mut conn = pool.acquire().await.expect("connection");
+    let keys = keys();
+    let person = PersonKeyPair::from_seed(&[7; 32]).expect("person key");
+    sqlx::query(
+        "INSERT INTO contacts_local_identity (singleton, public_key, created_at)
+         VALUES (1, ?, '2026-01-01T00:00:00Z')",
+    )
+    .bind(person.public_key().to_text())
+    .execute(&mut *conn)
+    .await
+    .expect("name the profile");
+
+    let empty = state(&mut conn, &keys, VAULT_ID).await.expect("state");
+    assert!(!empty.stored && empty.pending.is_none());
+    create(&mut conn, &keys, VAULT_ID, NOW_MS)
+        .await
+        .expect("create");
+    let space = ganbaru_sync_replica::backup::seal_keys::space_state(&mut conn, VAULT_ID)
+        .await
+        .expect("a backup reads the vault too");
+    assert!(space.is_none());
+}
+
+#[tokio::test]
 async fn an_unlinked_recovery_kit_is_kept_for_the_first_charter_once_confirmed() {
     let directory = TestDirectory::new("recovery-kit-unlinked");
     let registry = DatabasePoolRegistry::default();

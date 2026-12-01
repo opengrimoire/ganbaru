@@ -15,7 +15,7 @@ pub async fn space_state(
     conn: &mut SqliteConnection,
     vault_id: &str,
 ) -> Result<Option<(SpaceContext, AuthorizationView)>, String> {
-    let Some(ctx) = local::space_context(conn, vault_id)
+    let Some(ctx) = local::initialized_space_context(conn, vault_id)
         .await
         .map_err(|error| format!("read sync space: {error}"))?
     else {

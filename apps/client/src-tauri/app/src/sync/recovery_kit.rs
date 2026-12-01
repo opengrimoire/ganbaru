@@ -80,7 +80,7 @@ async fn authorization(
     conn: &mut SqliteConnection,
     vault_id: &str,
 ) -> Result<Option<AuthorizationView>, String> {
-    let Some(ctx) = local::space_context(conn, vault_id)
+    let Some(ctx) = local::initialized_space_context(conn, vault_id)
         .await
         .map_err(|error| format!("read sync space: {error}"))?
     else {
@@ -94,7 +94,7 @@ async fn authorization(
 
 /// Whether the vault's sync space has a charter, which names its kit from then on.
 async fn has_charter(conn: &mut SqliteConnection, vault_id: &str) -> Result<bool, String> {
-    let Some(ctx) = local::space_context(conn, vault_id)
+    let Some(ctx) = local::initialized_space_context(conn, vault_id)
         .await
         .map_err(|error| format!("read sync space: {error}"))?
     else {

@@ -373,7 +373,7 @@ async fn live_charter(
     conn: &mut sqlx::SqliteConnection,
     vault_id: &str,
 ) -> Result<Option<CharterTrust>, String> {
-    let Some(ctx) = ganbaru_sync::local::space_context(conn, vault_id)
+    let Some(ctx) = ganbaru_sync::local::initialized_space_context(conn, vault_id)
         .await
         .map_err(|error| format!("read sync space: {error}"))?
     else {

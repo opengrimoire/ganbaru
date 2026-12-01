@@ -73,6 +73,23 @@ pub async fn space_context(
     }))
 }
 
+/// The [`space_context`] of a vault whose personal space row exists, `None` otherwise. Naming the
+/// profile creates the person identity before anything founds the space, and engine reads refuse
+/// a space without a row, so whoever asks what a vault's sync holds reads it through this.
+pub async fn initialized_space_context(
+    conn: &mut SqliteConnection,
+    vault_id: &str,
+) -> SyncResult<Option<SpaceContext>> {
+    let Some(ctx) = space_context(conn, vault_id).await? else {
+        return Ok(None);
+    };
+    match log::ensure_space(conn, ctx.space).await {
+        Ok(()) => Ok(Some(ctx)),
+        Err(SyncError::UnknownSpace) => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
 /// The space context of every space the vault takes part in: its personal space first, then each
 /// active shared space whose charter is installed, in space id order, signed by that charter's
 /// founder. Empty while the vault has no person identity and therefore does not sync.

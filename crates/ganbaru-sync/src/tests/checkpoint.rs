@@ -25,12 +25,14 @@ use crate::checkpoint::{
 use crate::manifest::vault::{chat, projects, quick_notes};
 use crate::merge;
 use crate::{
-    CheckpointImport, CheckpointRefusal, HistoryBoundary, JOIN_NONCE_LIFETIME_MS, JoinConfirmation,
-    Joiner, SelectedHead, SpaceContext, StoreRefusal, SyncError,
+    CheckpointBuilder, CheckpointImport, CheckpointRefusal, HistoryBoundary,
+    JOIN_NONCE_LIFETIME_MS, JoinConfirmation, Joiner, SelectedHead, SpaceContext, StoreRefusal,
+    SyncError,
 };
 use ganbaru_sync_contracts::checkpoint::CheckpointError;
 
 mod budgets;
+mod space_key;
 
 const GUEST_VAULT: &str = "vault-guest";
 const GUEST_LABEL: &str = "guest-desktop";
@@ -174,6 +176,15 @@ async fn admit_guest(mut founder: Replica, mut shared: Shared, salt: u8) -> Sour
     }
 }
 
+/// The builder `device_id` with `device_key`, which holds no space key.
+fn builder<'a>(device_id: &'a str, device_key: &'a DeviceKeyPair) -> CheckpointBuilder<'a> {
+    CheckpointBuilder {
+        device_id,
+        device_key,
+        space_key: None,
+    }
+}
+
 impl Source {
     /// A checkpoint the anchor builds for the guest device.
     async fn build(&mut self) -> Vec<u8> {
@@ -183,8 +194,7 @@ impl Source {
                 &mut self.founder.conn,
                 &self.shared.ctx,
                 HistoryBoundary::Full,
-                ANCHOR_DEVICE_ID,
-                &anchor_device_key(&person()),
+                builder(ANCHOR_DEVICE_ID, &anchor_device_key(&person())),
                 &self.encryption.public_key(),
             )
             .await
@@ -208,7 +218,7 @@ impl Source {
 
     /// A checkpoint of `charter` and `ops` signed by `device` with `key`.
     fn forge(&self, charter: &[u8], ops: &[Vec<u8>], device: &str, key: &DeviceKeyPair) -> Vec<u8> {
-        let payload = encode_payload(charter, ops).unwrap();
+        let payload = encode_payload(charter, None, ops).unwrap();
         self.sealed(&payload, device, key)
     }
 
@@ -585,9 +595,16 @@ fn malformed_payload_counts_and_lengths_are_refused_before_reading() {
         let (charter, ops) = source.parts().await;
         let anchor = anchor_device_key(&person());
         let mut joiner = source.joiner(0x72).await;
-        let valid = encode_payload(&charter, &ops).unwrap();
-        let count_at = 4 + charter.len();
+        let valid = encode_payload(&charter, None, &ops).unwrap();
+        let key_at = 4 + charter.len();
+        let count_at = key_at + 4;
         let mut forged = Vec::new();
+        // A space key length past the end, and one that is not a key's.
+        for length in [u32::MAX, 4, 101] {
+            let mut key_long = valid.clone();
+            key_long[key_at..count_at].copy_from_slice(&length.to_be_bytes());
+            forged.push(key_long);
+        }
         // A count no remaining bytes can hold.
         let mut huge = valid.clone();
         huge[count_at..count_at + 4].copy_from_slice(&u32::MAX.to_be_bytes());
@@ -644,8 +661,8 @@ fn a_charter_whose_anchor_id_does_not_derive_from_its_certificate_is_refused() {
             founded.space = founded.shared_space_id().unwrap();
             let signed = sign_charter(&founded, &person()).unwrap();
             let bytes = signed.encode();
-            let mut payload = encode_payload(&bytes, &[]).unwrap();
-            let count_at = 4 + bytes.len();
+            let mut payload = encode_payload(&bytes, None, &[]).unwrap();
+            let count_at = 4 + bytes.len() + 4;
             payload[count_at..count_at + 4].copy_from_slice(&u32::MAX.to_be_bytes());
             source.shared.ctx.space = founded.space;
             source.shared.charter = signed.hash();
@@ -857,8 +874,7 @@ pub(super) async fn try_build(
             &mut founder.conn,
             &shared.ctx,
             HistoryBoundary::Full,
-            ANCHOR_DEVICE_ID,
-            &anchor_device_key(&person()),
+            builder(ANCHOR_DEVICE_ID, &anchor_device_key(&person())),
             &recipient.public_key(),
         )
         .await
@@ -1132,8 +1148,7 @@ fn only_a_member_manager_builds_and_only_the_admitted_device_imports() {
                 &mut source.founder.conn,
                 &source.shared.ctx,
                 HistoryBoundary::Full,
-                &editor_device(),
-                &editor_key,
+                builder(&editor_device(), &editor_key),
                 &source.encryption.public_key(),
             )
             .await
@@ -1181,8 +1196,7 @@ fn only_a_member_manager_builds_and_only_the_admitted_device_imports() {
                 &mut source.founder.conn,
                 &source.shared.ctx,
                 HistoryBoundary::Full,
-                &super::replica::device_id(0),
-                &device_key(&person(), 0),
+                builder(&super::replica::device_id(0), &device_key(&person(), 0)),
                 &source.encryption.public_key(),
             )
             .await
@@ -1205,8 +1219,7 @@ fn a_source_that_compacted_the_space_builds_no_checkpoint() {
                 &mut source.founder.conn,
                 &source.shared.ctx,
                 HistoryBoundary::Full,
-                ANCHOR_DEVICE_ID,
-                &anchor_device_key(&person()),
+                builder(ANCHOR_DEVICE_ID, &anchor_device_key(&person())),
                 &source.encryption.public_key(),
             )
             .await

@@ -90,7 +90,9 @@ pub use authorization::{
     RecordAdmission, RecordClass, RecordCursor, RecordEnvelope, RecordPage, RecordRole,
     RecordWants, StopSharing, StoredSpaceKey, UnenrolledDeadline,
 };
-pub use checkpoint::{CheckpointImport, CheckpointRefusal, HistoryBoundary, Joiner};
+pub use checkpoint::{
+    CheckpointBuilder, CheckpointImport, CheckpointRefusal, HistoryBoundary, Joiner,
+};
 pub use compact::{
     COMPACTION_BATCH_OPS, COMPACTION_TIME_BUDGET, CompactionReport, compaction_limit,
 };

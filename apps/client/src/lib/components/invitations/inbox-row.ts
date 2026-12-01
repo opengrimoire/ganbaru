@@ -1,4 +1,4 @@
-import type { SyncState } from "$lib/api/sync";
+import type { SyncStatusView } from "$lib/api/sync";
 import type { InboxAction } from "./inbox-flow";
 import type { InvitationProgress } from "./inbox-model";
 
@@ -32,14 +32,13 @@ export function isTransferWithdrawing(action: InboxAction | null, offerId: strin
 }
 
 /**
- * Why a join that runs on this device cannot advance: sync is paused, or stopped on an error. Null while it can.
+ * Whether a join that runs on this device waits because sync is paused.
  *
- * Only what stops every space counts: the state of one's own devices and server says nothing about the item's.
+ * The pause is read on its own, since the computer that coordinates the devices stays idle while paused. The sync
+ * state and its error cover every space together, so neither says anything about this join.
  */
-export function joinStall(progress: InvitationProgress, state: SyncState): "paused" | "failing" | null {
-  if (progress.kind !== "joining" || !progress.here) return null;
-  if (state === "paused") return "paused";
-  return state === "error" ? "failing" : null;
+export function isJoinPaused(progress: InvitationProgress, status: Pick<SyncStatusView, "paused">): boolean {
+  return progress.kind === "joining" && progress.here && status.paused;
 }
 
 const DAY_MS = 86_400_000;

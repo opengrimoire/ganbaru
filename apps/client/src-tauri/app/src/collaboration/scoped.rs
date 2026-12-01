@@ -16,6 +16,7 @@ use super::commands::{capability_names, invitation_id_text, parse_invitation_id,
 use super::{CollaborationError, emit_changed};
 use crate::contacts::collaboration as records_store;
 use crate::contacts::store as contact_store;
+use delivery::{ScopeDeliveryView, with_delivery};
 use ganbaru_collaboration::limits::{MAX_ANCHOR_ENDPOINTS, MAX_INVITATION_LIFETIME_MS};
 use ganbaru_collaboration::{
     Adoption, AnchorAddress, ChildSpaces, CollaborationRecords, EarlierShare, GrantSource,
@@ -365,6 +366,8 @@ pub struct ScopeAccessView {
     /// project share did to each as the space logs now say, so a request to join that is still
     /// pending or was refused shows. Empty otherwise.
     earlier_shares: Vec<EarlierShareView>,
+    /// How the changes of a shared scope travel, `None` for a scope that is not shared.
+    delivery: Option<ScopeDeliveryView>,
 }
 
 /// Why a private scope cannot be shared from this build and device. The share command refuses
@@ -545,6 +548,7 @@ pub(super) async fn access_view(
             members: Vec::new(),
             invitations: Vec::new(),
             earlier_shares: Vec::new(),
+            delivery: None,
         });
     }
     let standing = require_capability(pool, scope, caller, Capabilities::NONE, now_ms).await?;
@@ -616,6 +620,7 @@ pub(super) async fn access_view(
         members,
         invitations,
         earlier_shares,
+        delivery: None,
     })
 }
 
@@ -836,7 +841,7 @@ pub async fn collaboration_scope_access<R: Runtime>(
         .map_err(|error| CollaborationError::Failed(error.to_string()))?
         .map(|found| found.space);
     let people = people_sources(&pool, name.map(|name| (own, name)), space, now_ms).await?;
-    access_view(
+    let view = access_view(
         &pool,
         &target,
         &own,
@@ -845,7 +850,8 @@ pub async fn collaboration_scope_access<R: Runtime>(
         ChildSpaces::released(),
         now_ms,
     )
-    .await
+    .await?;
+    with_delivery(&app, &pool, space, &people, now_ms, view).await
 }
 
 /// What sharing a scope shares, counted before or after it is shared.
@@ -1833,7 +1839,7 @@ pub async fn collaboration_set_restricted<R: Runtime>(
         .map_err(|error| CollaborationError::Failed(error.to_string()))?
         .map(|found| found.space);
     let people = people_sources(&pool, name.map(|name| (own, name)), space, now_ms).await?;
-    access_view(
+    let view = access_view(
         &pool,
         &target,
         &own,
@@ -1842,7 +1848,8 @@ pub async fn collaboration_set_restricted<R: Runtime>(
         ChildSpaces::released(),
         now_ms,
     )
-    .await
+    .await?;
+    with_delivery(&app, &pool, space, &people, now_ms, view).await
 }
 
 /// A request to make a scope restricted or have it follow its parent's members.
@@ -2393,5 +2400,6 @@ pub(super) async fn transfer_ownership(
     Ok(caller.space)
 }
 
+mod delivery;
 #[cfg(test)]
 mod tests;

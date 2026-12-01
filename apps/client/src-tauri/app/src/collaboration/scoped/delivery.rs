@@ -1,0 +1,443 @@
+//! How the changes of one shared scope travel, as the Share dialog shows it: whether the space
+//! names a relay, what the last pass found of it, and the people changes of this device that
+//! waited too long to be accepted.
+
+use super::{
+    AppHandle, BTreeMap, CollaborationError, Entry, Manager, PeopleSources, PersonPublicKey,
+    Runtime, ScopeAccessView, ScopeMemberView, Serialize, SpaceId, SqlitePool, capability_names,
+    space_authorization, time_text,
+};
+use crate::sync::SyncRuntime;
+use ganbaru_sync_replica::outbox::{Outbox, OutboxEntry, OutboxState};
+use ganbaru_sync_replica::relay::{MAX_RELAYED_PROPOSAL_AGE_MS, RelayProblem, RelayTarget};
+#[cfg(desktop)]
+use ganbaru_sync_replica::service::RelayNamingProblem;
+use ganbaru_sync_replica::service::SpaceStatus;
+use ganbaru_sync_replica::service::status::RelayDeliveryView;
+
+/// How long after it was made a lapsed change still shows, so the notice does not outlast the
+/// change it is about.
+const LAPSED_SHOWN_MS: i64 = MAX_RELAYED_PROPOSAL_AGE_MS * 2;
+
+/// How the changes of a shared scope travel.
+#[derive(Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ScopeDeliveryView {
+    relay: ScopeRelayView,
+    /// The people changes of this device that lapsed and that the person has not made again,
+    /// newest first.
+    lapsed: Vec<LapsedChangeView>,
+}
+
+/// Where the relay of a shared scope stands.
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", tag = "kind")]
+pub(super) enum ScopeRelayView {
+    /// The scope's space names no relay, so its devices reach each other directly.
+    None,
+    /// The space could not name the sharer's relay and stays direct meanwhile.
+    Unnamed { reason: RelayUnnamedReason },
+    /// The space names a relay that no pass of this run has used yet.
+    Unknown,
+    /// The last pass used the relay.
+    Carried,
+    /// The last pass of the relay stopped.
+    Failing { problem: RelayProblem },
+}
+
+/// Why a space could not name the sharer's relay.
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub(super) enum RelayUnnamedReason {
+    /// The relay did not answer.
+    Unreachable,
+    /// The relay holds as many shared spaces as it allows.
+    ClaimLimit,
+    /// The relay does not accept this computer as an admin of the vault.
+    NotAdmin,
+    /// The relay, this computer, or the space's log refused for another reason.
+    Failed,
+}
+
+#[cfg(desktop)]
+impl RelayUnnamedReason {
+    fn of(problem: RelayNamingProblem) -> Self {
+        match problem {
+            RelayNamingProblem::Fault(RelayProblem::Unreachable | RelayProblem::Busy) => {
+                Self::Unreachable
+            }
+            RelayNamingProblem::ClaimLimit => Self::ClaimLimit,
+            RelayNamingProblem::NotClaimant => Self::NotAdmin,
+            RelayNamingProblem::Fault(_)
+            | RelayNamingProblem::TakenByOther
+            | RelayNamingProblem::Refused
+            | RelayNamingProblem::NotSequenced => Self::Failed,
+        }
+    }
+}
+
+/// A people change of this device that waited too long to be accepted.
+#[derive(Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+struct LapsedChangeView {
+    change: LapsedChange,
+    person_key: String,
+    name: Option<String>,
+}
+
+/// What a lapsed change would have done.
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+enum LapsedChange {
+    Add,
+    Access,
+    Remove,
+}
+
+/// Why the last attempt of the space could not name a relay. A phone anchors no space, so it
+/// names none.
+fn unnamed_reason(status: &SpaceStatus) -> Option<RelayUnnamedReason> {
+    #[cfg(desktop)]
+    return status.relay_naming.map(RelayUnnamedReason::of);
+    #[cfg(mobile)]
+    {
+        let _ = status;
+        None
+    }
+}
+
+/// Where the relay stands for a space whose log names one when `named`, by what the last pass
+/// moved over it and why the space could not name one.
+fn relay_view(
+    named: bool,
+    pass: Option<&RelayDeliveryView>,
+    unnamed: Option<RelayUnnamedReason>,
+) -> ScopeRelayView {
+    if !named {
+        return match unnamed {
+            None => ScopeRelayView::None,
+            Some(reason) => ScopeRelayView::Unnamed { reason },
+        };
+    }
+    match pass {
+        None => ScopeRelayView::Unknown,
+        Some(pass) => match pass.problem {
+            None => ScopeRelayView::Carried,
+            Some(problem) => ScopeRelayView::Failing { problem },
+        },
+    }
+}
+
+/// The person a people change names and what it does to them.
+fn people_change(entry: &Entry) -> Option<(&PersonPublicKey, LapsedChange)> {
+    match entry {
+        Entry::PersonAdmit(admit) => Some((&admit.person_key, LapsedChange::Add)),
+        Entry::PersonAccess(access) => Some((&access.person_key, LapsedChange::Access)),
+        Entry::PersonRemove(remove) => Some((&remove.person_key, LapsedChange::Remove)),
+        _ => None,
+    }
+}
+
+/// Whether the access list already shows what a people change asks for.
+fn in_effect(entry: &Entry, member: Option<&ScopeMemberView>) -> bool {
+    let active = member.filter(|member| member.status == "active");
+    let holds = |capabilities, expires_at_ms: Option<i64>| {
+        active.is_some_and(|member| {
+            member.capabilities == capability_names(capabilities)
+                && member.access_ends_at == expires_at_ms.and_then(time_text)
+        })
+    };
+    match entry {
+        Entry::PersonAdmit(admit) => holds(admit.capabilities, admit.expires_at_ms),
+        Entry::PersonAccess(access) => holds(access.capabilities, access.expires_at_ms),
+        Entry::PersonRemove(_) => member.is_none_or(|member| member.status == "removed"),
+        _ => false,
+    }
+}
+
+/// The lapsed people changes among `entries` that the person should still make again, newest
+/// first and at most one for each person: an older change of a person, one made again since,
+/// and one the access list already shows are left out.
+fn lapsed_changes(
+    entries: &[OutboxEntry],
+    members: &[ScopeMemberView],
+    people: &PeopleSources,
+    space: SpaceId,
+    now_ms: i64,
+) -> Vec<LapsedChangeView> {
+    let mut newest: BTreeMap<String, &OutboxEntry> = BTreeMap::new();
+    for entry in entries {
+        let Some((person, _)) = people_change(&entry.proposal.proposal.entry) else {
+            continue;
+        };
+        let kept = newest.entry(person.to_text()).or_insert(entry);
+        if entry.proposal.proposal.created_at_ms >= kept.proposal.proposal.created_at_ms {
+            *kept = entry;
+        }
+    }
+    let mut lapsed: Vec<_> = newest
+        .into_iter()
+        .filter(|(person_key, entry)| {
+            let proposal = &entry.proposal.proposal;
+            matches!(entry.state, OutboxState::Lapsed)
+                && now_ms.saturating_sub(proposal.created_at_ms) <= LAPSED_SHOWN_MS
+                && !in_effect(
+                    &proposal.entry,
+                    members
+                        .iter()
+                        .find(|member| member.person_key == *person_key),
+                )
+        })
+        .filter_map(|(person_key, entry)| {
+            let proposal = &entry.proposal.proposal;
+            let (person, change) = people_change(&proposal.entry)?;
+            let view = LapsedChangeView {
+                change,
+                person_key,
+                name: people.resolve_in(Some(space), person).name,
+            };
+            Some((proposal.created_at_ms, view))
+        })
+        .collect();
+    lapsed.sort_by_key(|(created_at_ms, _)| std::cmp::Reverse(*created_at_ms));
+    lapsed.into_iter().map(|(_, view)| view).collect()
+}
+
+/// Adds to the access view of a shared scope how the changes of its `space` travel. A scope
+/// that is not shared keeps none.
+pub(super) async fn with_delivery<R: Runtime>(
+    app: &AppHandle<R>,
+    pool: &SqlitePool,
+    space: Option<SpaceId>,
+    people: &PeopleSources,
+    now_ms: i64,
+    mut view: ScopeAccessView,
+) -> Result<ScopeAccessView, CollaborationError> {
+    let Some(space) = space.filter(|_| view.sharing == "shared") else {
+        return Ok(view);
+    };
+    let vault_id = crate::vault::active_vault_id(app)?;
+    let (log, _) = space_authorization(pool, &vault_id, space).await?;
+    let statuses = app.state::<SyncRuntime>().space_statuses();
+    let status = statuses.iter().find(|status| status.space == space);
+    let relay = relay_view(
+        RelayTarget::of(&log).is_some(),
+        status.and_then(|status| status.relay.as_ref()),
+        status.and_then(unnamed_reason),
+    );
+    let path = crate::sync::sync_files(app, &vault_id)?
+        .space(&space)
+        .outbox_path();
+    let outbox = tauri::async_runtime::spawn_blocking(move || Outbox::load(&path))
+        .await
+        .map_err(|error| CollaborationError::Failed(format!("read the outbox: {error}")))??;
+    let lapsed = lapsed_changes(outbox.entries(), &view.members, people, space, now_ms);
+    view.delivery = Some(ScopeDeliveryView { relay, lapsed });
+    Ok(view)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ganbaru_contacts::PersonKeyPair;
+    use ganbaru_sync_contracts::{
+        AdminPublicKey, Capabilities, DeviceKeyPair, PersonAccess, PersonRemove, Proposal,
+        sign_device_proposal,
+    };
+
+    const NOW: i64 = 1_800_000_000_000;
+
+    fn space() -> SpaceId {
+        SpaceId::from_slice(&[2; 16]).expect("space id")
+    }
+
+    fn person(seed: u8) -> PersonPublicKey {
+        PersonKeyPair::from_seed(&[seed; 32])
+            .expect("person seed")
+            .public_key()
+    }
+
+    fn access(seed: u8) -> Entry {
+        Entry::PersonAccess(PersonAccess {
+            person_key: person(seed),
+            capabilities: Capabilities::COMMENT,
+            expires_at_ms: None,
+        })
+    }
+
+    fn remove(seed: u8) -> Entry {
+        Entry::PersonRemove(PersonRemove {
+            person_key: person(seed),
+        })
+    }
+
+    fn entry(entry: Entry, created_at_ms: i64, state: OutboxState) -> OutboxEntry {
+        let device = DeviceKeyPair::from_seed(&[9; 32]).expect("device seed");
+        let proposal = Proposal {
+            space: space(),
+            charter: [3; 32],
+            author: AdminPublicKey::from_bytes(*device.public_key().as_bytes()),
+            created_at_ms,
+            entry,
+        };
+        OutboxEntry {
+            proposal: sign_device_proposal(&proposal, &device).expect("sign the proposal"),
+            state,
+        }
+    }
+
+    fn member(seed: u8, capabilities: Vec<&'static str>) -> ScopeMemberView {
+        ScopeMemberView {
+            person_key: person(seed).to_text(),
+            person_id: person(seed).contact_id(),
+            name: None,
+            hue: 0,
+            name_source: "none",
+            status: "active",
+            source: "direct",
+            parent_title: None,
+            level: None,
+            capabilities,
+            access_ends_at: None,
+            is_self: false,
+        }
+    }
+
+    fn lapsed(entries: &[OutboxEntry], members: &[ScopeMemberView]) -> Vec<LapsedChangeView> {
+        lapsed_changes(entries, members, &PeopleSources::default(), space(), NOW)
+    }
+
+    #[test]
+    fn scope_delivery_tells_a_direct_space_from_a_relay_that_works_fails_or_was_not_used() {
+        let pass = RelayDeliveryView::default();
+        let stopped = RelayDeliveryView {
+            problem: Some(RelayProblem::Unreachable),
+            ..RelayDeliveryView::default()
+        };
+        assert_eq!(relay_view(false, None, None), ScopeRelayView::None);
+        assert_eq!(
+            relay_view(false, None, Some(RelayUnnamedReason::ClaimLimit)),
+            ScopeRelayView::Unnamed {
+                reason: RelayUnnamedReason::ClaimLimit
+            }
+        );
+        assert_eq!(relay_view(true, None, None), ScopeRelayView::Unknown);
+        assert_eq!(
+            relay_view(true, Some(&pass), Some(RelayUnnamedReason::Unreachable)),
+            ScopeRelayView::Carried,
+            "a space that names a relay is past naming it"
+        );
+        assert_eq!(
+            relay_view(true, Some(&stopped), None),
+            ScopeRelayView::Failing {
+                problem: RelayProblem::Unreachable
+            }
+        );
+    }
+
+    #[cfg(desktop)]
+    #[test]
+    fn scope_delivery_groups_why_a_space_could_not_name_a_relay_by_what_the_person_can_do() {
+        use RelayNamingProblem as Naming;
+        use RelayUnnamedReason as Reason;
+        let cases = [
+            (
+                Naming::Fault(RelayProblem::Unreachable),
+                Reason::Unreachable,
+            ),
+            (Naming::Fault(RelayProblem::Busy), Reason::Unreachable),
+            (Naming::Fault(RelayProblem::NoKeys), Reason::Failed),
+            (Naming::ClaimLimit, Reason::ClaimLimit),
+            (Naming::NotClaimant, Reason::NotAdmin),
+            (Naming::TakenByOther, Reason::Failed),
+            (Naming::Refused, Reason::Failed),
+            (Naming::NotSequenced, Reason::Failed),
+        ];
+        for (problem, reason) in cases {
+            assert_eq!(RelayUnnamedReason::of(problem), reason);
+        }
+    }
+
+    #[test]
+    fn scope_delivery_serializes_the_names_the_interface_reads() {
+        let view = ScopeDeliveryView {
+            relay: ScopeRelayView::Failing {
+                problem: RelayProblem::ClaimLimit,
+            },
+            lapsed: lapsed(&[entry(access(7), NOW, OutboxState::Lapsed)], &[]),
+        };
+        assert_eq!(
+            serde_json::to_value(view).expect("serialize the view"),
+            serde_json::json!({
+                "relay": { "kind": "failing", "problem": "claimLimit" },
+                "lapsed": [{ "change": "access", "personKey": person(7).to_text(), "name": null }],
+            })
+        );
+    }
+
+    #[test]
+    fn scope_delivery_lists_lapsed_people_changes_newest_first() {
+        let entries = [
+            entry(access(5), NOW - 20, OutboxState::Lapsed),
+            entry(remove(6), NOW - 10, OutboxState::Lapsed),
+            entry(
+                access(7),
+                NOW,
+                OutboxState::Pending {
+                    released_from: None,
+                },
+            ),
+        ];
+        let members = [member(5, Vec::new()), member(6, Vec::new())];
+        let shown: Vec<_> = lapsed(&entries, &members)
+            .into_iter()
+            .map(|view| (view.person_key, view.change))
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                (person(6).to_text(), LapsedChange::Remove),
+                (person(5).to_text(), LapsedChange::Access),
+            ]
+        );
+    }
+
+    #[test]
+    fn scope_delivery_drops_a_lapsed_change_that_was_made_again() {
+        let pending = OutboxState::Pending {
+            released_from: None,
+        };
+        for again in [access(5), remove(5)] {
+            let entries = [
+                entry(access(5), NOW - 20, OutboxState::Lapsed),
+                entry(again, NOW, pending.clone()),
+            ];
+            assert_eq!(lapsed(&entries, &[member(5, Vec::new())]), []);
+        }
+    }
+
+    #[test]
+    fn scope_delivery_drops_a_lapsed_change_the_access_list_already_shows() {
+        let comment = capability_names(Capabilities::COMMENT);
+        let changed = [entry(access(5), NOW, OutboxState::Lapsed)];
+        assert_eq!(lapsed(&changed, &[member(5, comment)]), []);
+        assert_eq!(lapsed(&changed, &[member(5, Vec::new())]).len(), 1);
+        let removed = [entry(remove(5), NOW, OutboxState::Lapsed)];
+        assert_eq!(lapsed(&removed, &[]), []);
+        assert_eq!(lapsed(&removed, &[member(5, Vec::new())]).len(), 1);
+    }
+
+    #[test]
+    fn scope_delivery_forgets_a_lapsed_change_in_time() {
+        let members = [member(5, Vec::new())];
+        let shown = |age| {
+            lapsed(
+                &[entry(access(5), NOW - age, OutboxState::Lapsed)],
+                &members,
+            )
+            .len()
+        };
+        assert_eq!(shown(LAPSED_SHOWN_MS), 1);
+        assert_eq!(shown(LAPSED_SHOWN_MS + 1), 0);
+    }
+}

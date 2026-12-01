@@ -185,6 +185,37 @@ fn invariant_7_a_quarantined_device_proposes_nothing_over_the_relay() {
         assert_eq!(lane(&relay).await, 0);
         assert!(alice.access(space, &bob.key().public_key()).await.member);
         assert_eq!(outbox_of(&bob, space).pending(), vec![leave]);
+
+        // The quarantined device's key may have certified the person's next device.
+        let tls = bob.laptop.host.pairing().identity().expect("laptop TLS").1;
+        let proven = ganbaru_sync_contracts::PersonDevice::prove(
+            bob.certificate_of(&bob.laptop),
+            tls.certificate.to_vec(),
+            tls.private_key.secret_der(),
+        )
+        .expect("prove the laptop certificate");
+        let key = bob.device_key_of(&bob.laptop);
+        let enroll = sign_device_proposal(
+            &Proposal {
+                space,
+                charter: issued.invitation.invitation.charter_digest(),
+                author: AdminPublicKey::from_bytes(*key.public_key().as_bytes()),
+                created_at_ms: now_ms(),
+                entry: Entry::PersonDevice(proven),
+            },
+            &key,
+        )
+        .expect("sign the laptop enrollment");
+        assert_eq!(
+            propose_from(alice, ProposalOrigin::Relayed, enroll.clone()).await,
+            Err(ProposalRejection::DeviceQuarantined)
+        );
+        assert!(quarantine.lift(bob.id()).expect("lift the quarantine"));
+        assert!(
+            propose_from(alice, ProposalOrigin::Relayed, enroll)
+                .await
+                .is_ok()
+        );
         assert_apart(&network, dials);
     });
 }

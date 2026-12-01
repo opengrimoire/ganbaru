@@ -11,8 +11,10 @@
 //! two of them settle the same versions they must use the same base and write the same bytes.
 //! At quiescence, which must come within a bound, every replica holds the same state.
 //!
-//! [`measure`] reports how many honest concurrent edits merge.
+//! [`measure`] reports how many honest concurrent edits merge, and [`absence`] what people meet
+//! on each text after hours apart.
 
+mod absence;
 mod measure;
 mod oracle;
 mod scenarios;
@@ -142,6 +144,8 @@ struct Ledger {
     sets: BTreeMap<SetId, Decided>,
     /// Devices and the concurrent versions they left unsettled because the row had a capture.
     skipped: BTreeSet<(usize, String, OpIds)>,
+    /// Every decision in the order the devices took them, with its row.
+    decisions: Vec<(String, Outcome)>,
     slowest: Duration,
 }
 
@@ -162,6 +166,7 @@ impl Ledger {
             base,
             merged,
         } = decision;
+        self.decisions.push((set.0.clone(), outcome.clone()));
         let decided = self.sets.entry(set.clone()).or_default();
         decided.outcomes.entry(device).or_default().insert(outcome);
         if let Some(base) = base {

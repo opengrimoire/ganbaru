@@ -373,7 +373,10 @@ async fn close_all(devices: [Keyed; 3]) {
 fn invariant_15_a_lagging_admin_never_restores_a_removed_devices_credential() {
     block_on(async {
         let relay = start_relay("relay-lagging-repair").await;
-        let (mut hub_device, mut phone, mut tablet) = settled(&relay, "lagging-repair").await;
+        let (mut hub_device, phone, mut tablet) = settled(&relay, "lagging-repair").await;
+        let (mut laptop, admin) =
+            second_desktop(&mut hub_device, &relay, "lagging-repair-laptop").await;
+        assert_eq!(pass_of(&laptop, &admin, &relay).await.problem, None);
         remove_and_rotate(&mut hub_device, TABLET_DEVICE).await;
         // A member that already holds epoch 2 registers it with the right key and a wrong record.
         let access = hub_device.access(2).await;
@@ -388,8 +391,8 @@ fn invariant_15_a_lagging_admin_never_restores_a_removed_devices_credential() {
                 .await
                 .expect("read the record")
         };
-        phone.replica.seal_note("note-of-the-lagging-admin").await;
-        let writer = phone.replica.writer.id();
+        laptop.replica.seal_note("note-of-the-lagging-admin").await;
+        let writer = laptop.replica.writer.id();
         let before = records_of(&pool, writer).await;
         for absent in [false, true] {
             if absent {
@@ -399,7 +402,7 @@ fn invariant_15_a_lagging_admin_never_restores_a_removed_devices_credential() {
                 )
                 .await;
             }
-            let stopped = phone.admin_pass(&relay, MAX_EXCHANGE_BYTES).await;
+            let stopped = pass_of(&laptop, &admin, &relay).await;
             assert_eq!(
                 (stopped.problem, stopped.repaired, stopped.pushed),
                 (Some(RelayProblem::EpochDisputed), None, 0),
@@ -415,7 +418,7 @@ fn invariant_15_a_lagging_admin_never_restores_a_removed_devices_credential() {
         let healed = hub_device.pass(&relay).await;
         assert_eq!((healed.problem, healed.epoch), (None, 2), "{healed:?}");
         assert_eq!(entry_of(&pool, 2).await, genuine);
-        let caught_up = phone.admin_pass(&relay, MAX_EXCHANGE_BYTES).await;
+        let caught_up = pass_of(&laptop, &admin, &relay).await;
         assert_eq!(
             (caught_up.problem, caught_up.epoch),
             (None, 2),
@@ -425,6 +428,7 @@ fn invariant_15_a_lagging_admin_never_restores_a_removed_devices_credential() {
         tablet.replica.apply().await;
         assert!(!tablet.replica.has_note("note-of-the-lagging-admin").await);
         pool.close().await;
+        laptop.close().await;
         close_all([hub_device, phone, tablet]).await;
     });
 }
@@ -433,26 +437,33 @@ fn invariant_15_a_lagging_admin_never_restores_a_removed_devices_credential() {
 fn a_wrong_access_key_is_repaired_by_the_anchor_alone() {
     block_on(async {
         let relay = start_relay("relay-key-mismatch").await;
-        let (hub_device, phone, tablet) = settled(&relay, "key-mismatch").await;
+        let (mut hub_device, phone, tablet) = settled(&relay, "key-mismatch").await;
+        // The first epoch reaches the laptop with its checkpoint alone, so a rotation brings it one.
+        let (mut laptop, admin) =
+            second_desktop(&mut hub_device, &relay, "key-mismatch-laptop").await;
+        remove_and_rotate(&mut hub_device, TABLET_DEVICE).await;
+        assert_eq!(hub_device.pass(&relay).await.registered, vec![2]);
+        link(&hub_device, &mut laptop).await;
+        assert_eq!(phone.pass(&relay).await.problem, None);
         let pool = relay_database(&relay).await;
-        let stranger = SpaceKey::generate(1)
+        let stranger = SpaceKey::generate(2)
             .expect("key")
             .relay_access_key(&hub_device.replica.ctx.space)
             .expect("access key");
-        sqlx::query("UPDATE relay_epochs SET access_key = ? WHERE epoch = 1")
+        sqlx::query("UPDATE relay_epochs SET access_key = ? WHERE epoch = 2")
             .bind(stranger.public_key().as_bytes().as_slice())
             .execute(&pool)
             .await
             .expect("replace the access key");
-        let refused = phone
-            .pass_as(&relay, true, MAX_EXCHANGE_BYTES, UNMETERED_MAX_ASSET_BYTES)
+        let refused = try_pass_of(&laptop, &admin, &relay)
             .await
             .expect_err("an admin that is not the anchor");
         assert_eq!(refused.problem, RelayProblem::AccessRefused, "{refused:?}");
         let repaired = hub_device.pass(&relay).await;
-        assert_eq!(repaired.repaired, Some(1), "{repaired:?}");
+        assert_eq!(repaired.repaired, Some(2), "{repaired:?}");
         assert_eq!(phone.pass(&relay).await.problem, None);
         pool.close().await;
+        laptop.close().await;
         close_all([hub_device, phone, tablet]).await;
     });
 }
@@ -787,24 +798,8 @@ fn a_member_registers_nothing_before_its_anchor_took_the_epochs() {
     block_on(async {
         let relay = start_relay("relay-holder-term").await;
         let (mut hub_device, mut phone, tablet) = settled(&relay, "holder-term").await;
-        let admin = AdminKeyPair::from_seed(&[63; 32]).expect("admin seed");
-        promote(&mut hub_device, &admin).await;
-        let mut laptop = Keyed {
-            replica: Replica::new("relay-holder-term-laptop", SECOND_ADMIN_DEVICE).await,
-            keys: new_space_keys(SECOND_ADMIN_DEVICE),
-            records: RecordExchange::default(),
-        };
-        let published = authority::device_key_proposal(
-            hub_device.replica.ctx.space,
-            hub_device.replica.charter().await,
-            SECOND_ADMIN_DEVICE,
-            laptop.keys.as_ref(),
-            NOW_MS,
-        )
-        .expect("sign the device key");
-        sequence_here(&mut hub_device.replica, &published).await;
-        laptop.replica.writer.attach_keys(laptop.keys.clone());
-        assert_eq!(hub_device.pass(&relay).await.problem, None);
+        let (mut laptop, admin) =
+            second_desktop(&mut hub_device, &relay, "holder-term-laptop").await;
         remove_and_rotate(&mut hub_device, TABLET_DEVICE).await;
         link(&hub_device, &mut laptop).await;
 
@@ -853,6 +848,54 @@ fn a_member_registers_nothing_before_its_anchor_took_the_epochs() {
         laptop.close().await;
         close_all([hub_device, phone, tablet]).await;
     });
+}
+
+/// Enrolls and promotes [`SECOND_ADMIN_DEVICE`], publishes its device key, and adds its admin key
+/// to the relay. Returns it up to date, with that key.
+async fn second_desktop(
+    hub_device: &mut Keyed,
+    relay: &TestRelay,
+    label: &str,
+) -> (Keyed, AdminKeyPair) {
+    let admin = AdminKeyPair::from_seed(&[63; 32]).expect("admin seed");
+    promote(hub_device, &admin).await;
+    let mut desktop = Keyed {
+        replica: Replica::new(&format!("relay-{label}"), SECOND_ADMIN_DEVICE).await,
+        keys: new_space_keys(SECOND_ADMIN_DEVICE),
+        records: RecordExchange::default(),
+    };
+    let published = authority::device_key_proposal(
+        hub_device.replica.ctx.space,
+        hub_device.replica.charter().await,
+        SECOND_ADMIN_DEVICE,
+        desktop.keys.as_ref(),
+        NOW_MS,
+    )
+    .expect("sign the device key");
+    sequence_here(&mut hub_device.replica, &published).await;
+    desktop.replica.writer.attach_keys(desktop.keys.clone());
+    assert_eq!(hub_device.pass(relay).await.problem, None);
+    link(hub_device, &mut desktop).await;
+    (desktop, admin)
+}
+
+/// Runs a pass of `device` with its own admin key.
+async fn pass_of(device: &Keyed, admin: &AdminKeyPair, relay: &TestRelay) -> RelayPass {
+    try_pass_of(device, admin, relay).await.expect("relay pass")
+}
+
+async fn try_pass_of(
+    device: &Keyed,
+    admin: &AdminKeyPair,
+    relay: &TestRelay,
+) -> Result<RelayPass, RelayError> {
+    let running = Running::of(device);
+    let mut pass = RelayPass::default();
+    running
+        .session(Some(admin))
+        .pass(&relay.target, &mut pass)
+        .await
+        .map(|()| pass)
 }
 
 /// Brings `member` up to date with `source` over a direct link.

@@ -18,6 +18,7 @@ use ganbaru_handoff::protocol::relay::{
     RELAY_CHECKPOINT_CHUNK_BYTES, RELAY_PROTOCOL_VERSION, RelayCheckpointLocator,
     RelayCheckpointSecret, RelayRequest, RelayResponse, decode_relay_bytes, encode_relay_bytes,
 };
+use ganbaru_sync::RelayKeys;
 use ganbaru_sync_contracts::{DevicePublicKey, Server, ServerMode, SpaceId};
 use sha2::{Digest, Sha256};
 
@@ -137,6 +138,7 @@ impl RelaySession<'_> {
             size,
             digest: encode_relay_bytes(&checkpoint.digest),
         };
+        self.fence_checkpoint(&keys, epoch).await?;
         match connection.request(&offer).await? {
             RelayResponse::CheckpointOffered => {}
             other => return Err(unexpected("CheckpointOffered", &other)),
@@ -149,12 +151,25 @@ impl RelaySession<'_> {
                 offset: (index * RELAY_CHECKPOINT_CHUNK_BYTES) as u64,
                 data: encode_relay_bytes(chunk),
             };
+            self.fence_checkpoint(&keys, epoch).await?;
             match connection.request(&put).await? {
                 RelayResponse::CheckpointStored { complete } if complete == (index == last) => {}
                 other => return Err(unexpected("CheckpointStored", &other)),
             }
         }
         Ok(checkpoint)
+    }
+
+    /// Ends the upload once a removal or a rotation committed, see [`Self::seals_in`]. The relay
+    /// opens an incomplete checkpoint to nobody and drops it when it registers the rotation.
+    async fn fence_checkpoint(&self, keys: &RelayKeys, epoch: u32) -> Result<(), RelayError> {
+        if self.seals(keys, epoch).await? {
+            return Ok(());
+        }
+        Err(RelayError::new(
+            RelayProblem::EpochUnsettled,
+            "a removal or a rotation ended the key epoch of the checkpoint",
+        ))
     }
 }
 

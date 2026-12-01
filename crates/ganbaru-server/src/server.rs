@@ -16,25 +16,26 @@ mod mailbox;
 mod proposal;
 
 use crate::limits::{
-    BudgetPermit, ConnectionBudget, FRAME_BODY_TIMEOUT, FRAME_MEMORY_WAIT, FrameMemory,
-    FrameReservation, IDLE_TIMEOUT, MAILBOX_RATE_BURST, MAILBOX_RATE_REFILL,
-    MAX_AUTHENTICATED_CONNECTIONS, MAX_AUTHENTICATED_CONNECTIONS_PER_SOURCE,
+    ADMIN_RATE_BURST, ADMIN_RATE_REFILL, BudgetPermit, ConnectionBudget, FRAME_BODY_TIMEOUT,
+    FRAME_MEMORY_WAIT, FrameMemory, FrameReservation, IDLE_TIMEOUT, MAILBOX_RATE_BURST,
+    MAILBOX_RATE_REFILL, MAX_AUTHENTICATED_CONNECTIONS, MAX_AUTHENTICATED_CONNECTIONS_PER_SOURCE,
     MAX_IN_FLIGHT_FRAME_BYTES, MAX_PENDING_CONNECTIONS, MAX_PENDING_CONNECTIONS_PER_SOURCE,
     MAX_RATE_LIMITED_SOURCES, PRE_AUTH_DEADLINE, PRE_AUTH_FRAME_TIMEOUT, RateLimiter, SourceKey,
     TLS_HANDSHAKE_TIMEOUT, WRITE_TIMEOUT,
 };
 use crate::store::{
-    AdminChange, ClaimAuthority, ClaimRequest, EpochPage, EpochStanding, RelayStore, StoreError,
+    AdminChange, ClaimAuthority, ClaimRequest, EpochHolder, EpochPage, EpochStanding, EpochState,
+    RelayStore, StoreError,
 };
 use ganbaru_handoff::protocol::relay::{
     MAX_RELAY_ADMIN_KEYS, MAX_RELAY_EPOCH_ENTRY_BYTES, RELAY_ADMIN_DOMAIN, RELAY_AUTH_DOMAIN,
     RELAY_CLAIM_ADMIN_DOMAIN, RELAY_CLAIM_DOMAIN, RELAY_EPOCH_DOMAIN, RELAY_EXPORTER_BYTES,
     RELAY_EXPORTER_LABEL, RELAY_PROTOCOL_VERSION, RELAY_WAIT_TIMEOUT, RelayAdminAction,
     RelayAdminCommand, RelayAuthorizedClaim, RelayBinding, RelayCheckpointLocator, RelayEpochEntry,
-    RelayRefusalCode, RelayRequest, RelayResponse, RelaySetupToken, RelayWriterRange,
-    decode_relay_access_key, decode_relay_admin_key, decode_relay_asset, decode_relay_bytes,
-    decode_relay_signature, decode_relay_space, decode_relay_writer, encode_relay_asset,
-    encode_relay_bytes,
+    RelayEpochHolder, RelayRefusalCode, RelayRequest, RelayResponse, RelaySetupToken,
+    RelayWriterRange, decode_relay_access_key, decode_relay_admin_key, decode_relay_asset,
+    decode_relay_bytes, decode_relay_signature, decode_relay_space, decode_relay_writer,
+    encode_relay_asset, encode_relay_bytes,
 };
 use ganbaru_handoff::protocol::{
     MAX_CONTROL_BYTES, MAX_UNAUTHENTICATED_CONTROL_BYTES, SyncSeq, read_frame, read_frame_body,
@@ -130,7 +131,11 @@ pub struct ConnectionLimits {
     pub mailbox_rate_burst: u32,
     /// Time one more such request is allowed after a burst.
     pub mailbox_rate_refill: Duration,
-    /// Sources the mailbox rate limiter tracks at once.
+    /// Admin requests one source may send in a burst before it authenticates.
+    pub admin_rate_burst: u32,
+    /// Time one more such request is allowed after a burst.
+    pub admin_rate_refill: Duration,
+    /// Sources each rate limiter tracks at once.
     pub rate_limited_sources: usize,
 }
 
@@ -145,6 +150,8 @@ impl Default for ConnectionLimits {
             frame_memory_wait: FRAME_MEMORY_WAIT,
             mailbox_rate_burst: MAILBOX_RATE_BURST,
             mailbox_rate_refill: MAILBOX_RATE_REFILL,
+            admin_rate_burst: ADMIN_RATE_BURST,
+            admin_rate_refill: ADMIN_RATE_REFILL,
             rate_limited_sources: MAX_RATE_LIMITED_SOURCES,
         }
     }
@@ -185,6 +192,8 @@ struct Shared {
     frame_memory_wait: Duration,
     /// Charged before any store work of a mailbox creation, deposit, or owner credential.
     mailbox_rate: RateLimiter,
+    /// Charged before any work of an admin request on a connection that has not authenticated.
+    admin_rate: RateLimiter,
 }
 
 impl Shared {
@@ -321,6 +330,11 @@ impl RelayServer {
                 mailbox_rate: RateLimiter::new(
                     limits.mailbox_rate_burst,
                     limits.mailbox_rate_refill,
+                    limits.rate_limited_sources,
+                ),
+                admin_rate: RateLimiter::new(
+                    limits.admin_rate_burst,
+                    limits.admin_rate_refill,
                     limits.rate_limited_sources,
                 ),
             }),
@@ -500,6 +514,27 @@ impl HeldGeneration<'_> {
 /// spaces exist.
 fn not_an_admin() -> (RelayResponse, Next) {
     refused(RelayRefusalCode::AdminSignature, "signer is not an admin")
+}
+
+fn holder_text(holder: EpochHolder) -> RelayEpochHolder {
+    RelayEpochHolder {
+        key: encode_relay_bytes(holder.key.as_bytes()),
+        term: holder.term,
+    }
+}
+
+fn epoch_state_response(state: &EpochState) -> RelayResponse {
+    RelayResponse::EpochState {
+        current_epoch: state.current_epoch,
+        entry: state.entry.as_deref().map(encode_relay_bytes),
+        admins: state
+            .admins
+            .iter()
+            .map(|admin| encode_relay_bytes(admin.as_bytes()))
+            .collect(),
+        admin_counter: state.admin_counter,
+        epoch_holder: state.epoch_holder.map(holder_text),
+    }
 }
 
 fn bad_request(message: &str) -> (RelayResponse, Next) {
@@ -714,6 +749,17 @@ impl Session {
                 let Some(space) = self.space() else {
                     return bad_request("admin needs a space");
                 };
+                if matches!(self.phase, Phase::Space(_))
+                    && !self
+                        .shared
+                        .admin_rate
+                        .try_take(self.source, std::time::Instant::now())
+                {
+                    return refused(
+                        RelayRefusalCode::RateLimited,
+                        "too many admin requests; try again later",
+                    );
+                }
                 self.admin(space, &action, counter, &signer, &signature)
                     .await
             }
@@ -967,11 +1013,13 @@ impl Session {
                 RelayAdminAction::RelayEpochRepair {
                     epoch,
                     access_key,
+                    direction,
                     entry,
                     revoked_through,
                 } => AdminChange::RelayEpochRepair {
                     epoch: *epoch,
                     access_key: decode_relay_access_key(access_key)?,
+                    direction: *direction,
                     entry: entry
                         .as_deref()
                         .map(|entry| {
@@ -984,6 +1032,8 @@ impl Session {
                         .transpose()?,
                     revoked_through: *revoked_through,
                 },
+                RelayAdminAction::EpochRead { epoch } => AdminChange::EpochRead { epoch: *epoch },
+                RelayAdminAction::HoldEpochs { term } => AdminChange::HoldEpochs { term: *term },
             };
             Ok((
                 change,
@@ -995,7 +1045,21 @@ impl Session {
             Ok(parsed) => parsed,
             Err(error) => return bad_request(&error),
         };
+        // An unknown space, a signer outside the admin set, and a spent counter cost no signature
+        // check and no digest of the entry.
+        match self
+            .shared
+            .store
+            .check_admin(&space, &signer, counter)
+            .await
+        {
+            Ok(()) => {}
+            Err(error) if is_unknown_space(&error) => return not_an_admin(),
+            Err(error) => return store_failure(error),
+        }
         let command = match &change {
+            AdminChange::EpochRead { epoch } => RelayAdminCommand::EpochRead { epoch: *epoch },
+            AdminChange::HoldEpochs { term } => RelayAdminCommand::HoldEpochs { term: *term },
             AdminChange::AddKey(key) => RelayAdminCommand::AddKey(key),
             AdminChange::RemoveKey(key) => RelayAdminCommand::RemoveKey(key),
             AdminChange::Wipe => RelayAdminCommand::Wipe,
@@ -1003,11 +1067,13 @@ impl Session {
             AdminChange::RelayEpochRepair {
                 epoch,
                 access_key,
+                direction,
                 entry,
                 revoked_through,
             } => RelayAdminCommand::RelayEpochRepair {
                 epoch: *epoch,
                 access_key,
+                direction: *direction,
                 entry: entry.as_deref(),
                 revoked_through: *revoked_through,
             },
@@ -1019,11 +1085,10 @@ impl Session {
                 "admin signature is invalid",
             );
         }
-        match self.shared.store.space_exists(&space).await {
-            Ok(true) => {}
-            Ok(false) => return not_an_admin(),
-            Err(error) => return store_failure(error),
-        }
+        let read_epoch = match change {
+            AdminChange::EpochRead { epoch } => Some(epoch),
+            _ => None,
+        };
         let replaces_keys = matches!(
             change,
             AdminChange::RelayEpochRepair { .. } | AdminChange::RemoveSpace
@@ -1046,6 +1111,13 @@ impl Session {
                     **generation = self.shared.fresh_generation();
                 }
                 drop(generation);
+                if let Some(epoch) = read_epoch {
+                    return match self.shared.store.epoch_state(&space, epoch).await {
+                        Ok(state) => (epoch_state_response(&state), Next::Continue),
+                        Err(error) if is_unknown_space(&error) => not_an_admin(),
+                        Err(error) => store_failure(error),
+                    };
+                }
                 if removes_space {
                     self.shared.release_removed(&space, lock);
                     self.shared.forget_waits(&space);
@@ -1145,6 +1217,7 @@ impl Session {
                     .map(|admin| encode_relay_bytes(admin.as_bytes()))
                     .collect(),
                 admin_counter: state.admin_counter,
+                epoch_holder: state.epoch_holder.map(holder_text),
             }),
             RelayRequest::Push { records } => {
                 let mut decoded = Vec::with_capacity(records.len());

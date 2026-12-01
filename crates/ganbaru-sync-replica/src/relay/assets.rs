@@ -3,7 +3,7 @@
 //! lacks.
 
 use super::{
-    Connection, RelayError, RelayPass, RelayProblem, RelaySession, acquire, relay_asset_id,
+    Connection, RelayError, RelayPass, RelayProblem, RelaySession, acquire, begin, relay_asset_id,
     sha256_of, unexpected,
 };
 use crate::assets::{AssetStore, AssetStoreError, blocking, partition_held, write_staged};
@@ -16,17 +16,37 @@ use ganbaru_sync::assets::AssetRef;
 use ganbaru_sync_contracts::bounds::RELAY_ASSET_CHUNK_BYTES;
 use ganbaru_sync_contracts::relay::MAX_RELAY_ASSET_CHUNK_BYTES;
 use ganbaru_sync_contracts::{RelayAssetId, relay_asset_chunk_count};
+use sqlx::SqliteConnection;
 use std::collections::BTreeSet;
 use std::sync::Arc;
 use zeroize::Zeroizing;
+
+/// How the upload of one file ended.
+enum Uploaded {
+    /// The relay holds every chunk.
+    Stored,
+    /// The local file changed or vanished.
+    Gone,
+    /// A removal or a rotation committed meanwhile, so the epoch of the pass seals nothing more.
+    EpochEnded,
+    /// The relay cannot take the file.
+    Refused(String),
+}
 
 impl RelaySession<'_> {
     /// Every asset the pass's space reaches. Relay asset ids and envelopes belong to the space,
     /// so the relay of a space holds only the files its members may read.
     async fn referenced(&self) -> Result<Vec<AssetRef>, RelayError> {
         let mut conn = acquire(self.pool).await?;
+        self.referenced_in(&mut conn).await
+    }
+
+    async fn referenced_in(
+        &self,
+        conn: &mut SqliteConnection,
+    ) -> Result<Vec<AssetRef>, RelayError> {
         self.engine
-            .space_assets(&mut conn, self.ctx.space)
+            .space_assets(conn, self.ctx.space)
             .await
             .map_err(|error| format!("load asset references: {error}").into())
     }
@@ -72,10 +92,15 @@ impl RelaySession<'_> {
         epoch: u32,
         pass: &mut RelayPass,
     ) -> Result<(), RelayError> {
-        if keys.newest_epoch() != Some(epoch) {
-            return Ok(());
-        }
-        let (held, _) = partition_held(store, self.referenced().await?)
+        let referenced = {
+            let mut conn = acquire(self.pool).await?;
+            let mut tx = begin(&mut conn).await?;
+            if !self.seals_in(&mut tx, keys, epoch).await? {
+                return Ok(());
+            }
+            self.referenced_in(&mut tx).await?
+        };
+        let (held, _) = partition_held(store, referenced)
             .await
             .map_err(|error| error.describe())?;
         let (held, deferred): (Vec<_>, Vec<_>) = held
@@ -94,12 +119,16 @@ impl RelaySession<'_> {
                 break;
             }
             match self
-                .upload_asset(connection, keys, store, asset, id, &mut moved)
+                .upload_asset(connection, (keys, epoch), store, asset, id, &mut moved)
                 .await?
             {
-                Ok(true) => pass.uploaded += 1,
-                Ok(false) => {}
-                Err(message) => pass.note(
+                Uploaded::Stored => pass.uploaded += 1,
+                Uploaded::Gone => {}
+                Uploaded::EpochEnded => {
+                    pass.more = true;
+                    break;
+                }
+                Uploaded::Refused(message) => pass.note(
                     RelayProblem::AssetRefused,
                     format!(
                         "the relay refused {} asset {}: {message}",
@@ -112,27 +141,29 @@ impl RelaySession<'_> {
         Ok(())
     }
 
-    /// Seals and puts every chunk of one file. `Ok(false)` when the local file changed or
-    /// vanished; the inner error is the relay's refusal.
+    /// Seals and puts every chunk of one file while content is sealed under `epoch`, asked
+    /// again for each chunk after it is read, see [`Self::seals_in`].
     async fn upload_asset(
         &self,
         connection: &mut Connection,
-        keys: &RelayKeys,
+        (keys, epoch): (&RelayKeys, u32),
         store: &Arc<dyn AssetStore>,
         asset: &AssetRef,
         id: RelayAssetId,
         moved: &mut usize,
-    ) -> Result<Result<bool, String>, RelayError> {
+    ) -> Result<Uploaded, RelayError> {
         let size = asset.byte_size() as usize;
         let Some(count) = relay_asset_chunk_count(size) else {
-            return Ok(Err(
-                "the file is empty or too large for the relay".to_string()
+            return Ok(Uploaded::Refused(
+                "the file is empty or too large for the relay".to_string(),
             ));
         };
         for index in 0..count {
             let offset = index as usize * RELAY_ASSET_CHUNK_BYTES;
             let Ok(offset) = u32::try_from(offset) else {
-                return Ok(Err("the file is too large for the relay".to_string()));
+                return Ok(Uploaded::Refused(
+                    "the file is too large for the relay".to_string(),
+                ));
             };
             let plaintext = {
                 let asset = asset.clone();
@@ -143,9 +174,12 @@ impl RelaySession<'_> {
             };
             let plaintext = match plaintext {
                 Ok(bytes) if !bytes.is_empty() => Zeroizing::new(bytes),
-                Ok(_) | Err(AssetStoreError::Unavailable) => return Ok(Ok(false)),
+                Ok(_) | Err(AssetStoreError::Unavailable) => return Ok(Uploaded::Gone),
                 Err(error) => return Err(error.describe().into()),
             };
+            if !self.seals(keys, epoch).await? {
+                return Ok(Uploaded::EpochEnded);
+            }
             let chunk = keys
                 .seal_asset_chunk(id, index, count, &plaintext)
                 .map_err(|error| format!("seal relay asset chunk: {error}"))?;
@@ -161,12 +195,12 @@ impl RelaySession<'_> {
                         | RelayAssetOutcome::SlotTaken,
                 } => {}
                 RelayResponse::Refused { code, message, .. } => {
-                    return Ok(Err(format!("{code:?}: {message}")));
+                    return Ok(Uploaded::Refused(format!("{code:?}: {message}")));
                 }
                 other => return Err(unexpected("AssetStored", &other)),
             }
         }
-        Ok(Ok(true))
+        Ok(Uploaded::Stored)
     }
 
     /// Downloads the referenced files this replica lacks and the relay holds.

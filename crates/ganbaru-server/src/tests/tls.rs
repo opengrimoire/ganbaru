@@ -13,8 +13,8 @@ use ganbaru_handoff::protocol::relay::{
     RELAY_ADMIN_DOMAIN, RELAY_AUTH_DOMAIN, RELAY_EPOCH_DOMAIN, RELAY_EXPORTER_BYTES,
     RELAY_EXPORTER_LABEL, RELAY_PROTOCOL_VERSION, RELAY_SETUP_TOKEN_LIFETIME, RelayAdminAction,
     RelayAdminCommand, RelayAssetOutcome, RelayBinding, RelayPushOutcome, RelayRefusalCode,
-    RelayRequest, RelayResponse, RelaySetupToken, decode_relay_bytes, encode_relay_asset,
-    encode_relay_bytes,
+    RelayRepairDirection, RelayRequest, RelayResponse, RelaySetupToken, decode_relay_bytes,
+    encode_relay_asset, encode_relay_bytes,
 };
 use ganbaru_handoff::protocol::{MAX_CONTROL_BYTES, MAX_UNAUTHENTICATED_CONTROL_BYTES, SyncSeq};
 use ganbaru_handoff::protocol::{read_frame, write_frame};
@@ -572,10 +572,11 @@ impl Client {
         space: SpaceId,
         signer: &AdminKeyPair,
         counter: u64,
-        epoch: u32,
+        (epoch, direction): (u32, RelayRepairDirection),
         key: &RelayAccessKeyPair,
     ) -> RelayResponse {
-        self.revoke(space, signer, counter, epoch, key, 0).await
+        let request = self.repairing(space, signer, counter, (epoch, direction), key, 0);
+        self.send(&request).await
     }
 
     /// A repair of `epoch` with its key that refuses every credential up to `revoked_through`.
@@ -601,12 +602,26 @@ impl Client {
         key: &RelayAccessKeyPair,
         revoked_through: u32,
     ) -> RelayRequest {
+        let epoch = (epoch, RelayRepairDirection::Keep);
+        self.repairing(space, signer, counter, epoch, key, revoked_through)
+    }
+
+    fn repairing(
+        &self,
+        space: SpaceId,
+        signer: &AdminKeyPair,
+        counter: u64,
+        (epoch, direction): (u32, RelayRepairDirection),
+        key: &RelayAccessKeyPair,
+        revoked_through: u32,
+    ) -> RelayRequest {
         let access_key = key.public_key();
         let payload = self.binding(space).admin_payload(
             counter,
             &RelayAdminCommand::RelayEpochRepair {
                 epoch,
                 access_key: &access_key,
+                direction,
                 entry: None,
                 revoked_through,
             },
@@ -615,6 +630,7 @@ impl Client {
             action: RelayAdminAction::RelayEpochRepair {
                 epoch,
                 access_key: encode_relay_bytes(access_key.as_bytes()),
+                direction,
                 entry: None,
                 revoked_through,
             },
@@ -700,7 +716,8 @@ async fn an_admin_repairs_a_hijacked_epoch_registration_over_tls() {
     // An admin repairs without epoch authentication, learning the counter from a refusal.
     let mut repair = Client::connect(&relay).await;
     repair.hello(space).await;
-    let stale = repair.repair(space, &owner, 1, 2, &second).await;
+    let below = (2, RelayRepairDirection::Lower);
+    let stale = repair.repair(space, &owner, 1, below, &second).await;
     let RelayResponse::Refused {
         code: RelayRefusalCode::AdminCounter,
         next_counter: Some(next),
@@ -711,11 +728,11 @@ async fn an_admin_repairs_a_hijacked_epoch_registration_over_tls() {
     };
     assert_eq!(next, 2);
     assert_eq!(
-        repair.repair(space, &owner, next, 2, &second).await,
+        repair.repair(space, &owner, next, below, &second).await,
         RelayResponse::AdminApplied { counter: next }
     );
     assert_eq!(
-        refusal(&repair.repair(space, &owner, next, 2, &second).await),
+        refusal(&repair.repair(space, &owner, next, below, &second).await),
         Some(RelayRefusalCode::AdminCounter)
     );
 
@@ -1297,7 +1314,9 @@ async fn a_recreated_space_never_repeats_a_generation() {
     );
     // A repair advances the generation before the session below verifies.
     assert_eq!(
-        operator.repair(space, &owner, 2, 1, &key).await,
+        operator
+            .repair(space, &owner, 2, (1, RelayRepairDirection::Keep), &key)
+            .await,
         RelayResponse::AdminApplied { counter: 2 }
     );
     let mut old = Client::connect(&relay).await;

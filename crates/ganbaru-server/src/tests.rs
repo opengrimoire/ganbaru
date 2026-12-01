@@ -3,7 +3,7 @@ use crate::store::{
     AdminChange, ClaimAuthority, ClaimRequest, RelayStore, RetentionPolicy, StoreError,
 };
 use ganbaru_handoff::protocol::relay::{
-    RelayAssetOutcome, RelayPushOutcome, RelayRefusalCode, RelaySetupToken,
+    RelayAssetOutcome, RelayPushOutcome, RelayRefusalCode, RelayRepairDirection, RelaySetupToken,
 };
 use ganbaru_sync_contracts::relay::RELAY_NONCE_BYTES;
 use ganbaru_sync_contracts::{
@@ -490,6 +490,7 @@ async fn an_epoch_repair_lowers_the_epoch_and_deletes_everything_above_it() {
     let repair = AdminChange::RelayEpochRepair {
         epoch: 2,
         access_key: second,
+        direction: RelayRepairDirection::Lower,
         entry: None,
         revoked_through: 0,
     };
@@ -503,6 +504,7 @@ async fn an_epoch_repair_lowers_the_epoch_and_deletes_everything_above_it() {
                     AdminChange::RelayEpochRepair {
                         epoch: 0,
                         access_key: second,
+                        direction: RelayRepairDirection::Lower,
                         entry: None,
                         revoked_through: 0,
                     },
@@ -593,6 +595,7 @@ async fn an_epoch_repair_with_another_key_drops_what_the_wrong_key_wrote() {
             AdminChange::RelayEpochRepair {
                 epoch: 2,
                 access_key: real,
+                direction: RelayRepairDirection::Keep,
                 entry: None,
                 revoked_through: 0,
             },
@@ -620,6 +623,7 @@ async fn an_epoch_repair_with_another_key_drops_what_the_wrong_key_wrote() {
             AdminChange::RelayEpochRepair {
                 epoch: 2,
                 access_key: real,
+                direction: RelayRepairDirection::Keep,
                 entry: Some(b"real entry".to_vec()),
                 revoked_through: 0,
             },

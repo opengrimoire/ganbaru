@@ -418,6 +418,7 @@ async fn a_removed_admin_key_loses_its_share_and_a_wipe_or_repair_empties_the_la
     let repair = AdminChange::RelayEpochRepair {
         epoch: 1,
         access_key: access(&space, 1).public_key(),
+        direction: ganbaru_handoff::protocol::relay::RelayRepairDirection::Keep,
         entry: None,
         revoked_through: 0,
     };

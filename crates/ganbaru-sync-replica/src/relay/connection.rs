@@ -3,14 +3,15 @@
 //! a setup token or an admin of a claimed space), probe, and remove-space requests that need no
 //! relay session.
 
+use super::epoch::{RelayAdmins, RelayEpochState};
 use super::{RelayError, RelayProblem, RelayTarget, relay_ranges, unexpected};
 use ganbaru_handoff::dial::{LoopbackPolicy, authorize_server_dial_target};
 use ganbaru_handoff::pairing::certificate_fingerprint;
 use ganbaru_handoff::protocol::relay::{
-    RELAY_ADMIN_DOMAIN, RELAY_CLAIM_ADMIN_DOMAIN, RELAY_CLAIM_DOMAIN, RELAY_EXPORTER_BYTES,
-    RELAY_EXPORTER_LABEL, RELAY_PROTOCOL_VERSION, RELAY_WAIT_TIMEOUT, RelayAdminAction,
-    RelayAdminCommand, RelayAuthorizedClaim, RelayBinding, RelayRefusalCode, RelayRequest,
-    RelayResponse, RelaySetupToken, encode_relay_bytes,
+    MAX_RELAY_EPOCH_ENTRY_BYTES, RELAY_ADMIN_DOMAIN, RELAY_CLAIM_ADMIN_DOMAIN, RELAY_CLAIM_DOMAIN,
+    RELAY_EXPORTER_BYTES, RELAY_EXPORTER_LABEL, RELAY_PROTOCOL_VERSION, RELAY_WAIT_TIMEOUT,
+    RelayAdminAction, RelayAdminCommand, RelayAuthorizedClaim, RelayBinding, RelayRefusalCode,
+    RelayRequest, RelayResponse, RelaySetupToken, decode_relay_bytes, encode_relay_bytes,
 };
 use ganbaru_handoff::protocol::{MAX_CONTROL_BYTES, read_frame, write_frame};
 use ganbaru_sync_contracts::{
@@ -105,17 +106,58 @@ impl Connection {
         counter: u64,
         command: &RelayAdminCommand<'_>,
     ) -> Result<u64, RelayError> {
+        match self.admin_answer(admin, counter, command).await? {
+            RelayResponse::AdminApplied { counter: applied } => Ok(applied),
+            other => Err(unexpected("AdminApplied", &other)),
+        }
+    }
+
+    /// Reads the space's current epoch, admin set, and epoch holder and the entry of `epoch` on
+    /// the authority of `admin` alone, whatever this connection authenticated with.
+    pub(super) async fn read_epoch(
+        &mut self,
+        admin: &AdminKeyPair,
+        epoch: u32,
+    ) -> Result<RelayEpochState, RelayError> {
+        let command = RelayAdminCommand::EpochRead { epoch };
+        match self.admin_answer(admin, 1, &command).await? {
+            RelayResponse::EpochState {
+                current_epoch,
+                entry,
+                admins,
+                admin_counter,
+                epoch_holder,
+            } => Ok(RelayEpochState {
+                current: current_epoch,
+                entry: entry
+                    .map(|entry| {
+                        decode_relay_bytes("relay epoch entry", &entry, MAX_RELAY_EPOCH_ENTRY_BYTES)
+                    })
+                    .transpose()?,
+                admins: RelayAdmins::of(&admins, admin_counter, epoch_holder.as_ref())?,
+            }),
+            other => Err(unexpected("EpochState", &other)),
+        }
+    }
+
+    /// The relay's answer to `command`, asked again once with the counter it names when the first
+    /// was stale.
+    async fn admin_answer(
+        &mut self,
+        admin: &AdminKeyPair,
+        counter: u64,
+        command: &RelayAdminCommand<'_>,
+    ) -> Result<RelayResponse, RelayError> {
         let mut counter = counter.max(1);
         for _ in 0..2 {
             let request = self.admin_request(admin, counter, command)?;
             match self.request(&request).await? {
-                RelayResponse::AdminApplied { counter: applied } => return Ok(applied),
                 RelayResponse::Refused {
                     code: RelayRefusalCode::AdminCounter,
                     next_counter: Some(next),
                     ..
                 } if next > counter => counter = next,
-                other => return Err(unexpected("AdminApplied", &other)),
+                answer => return Ok(answer),
             }
         }
         Err(RelayError::new(
@@ -142,14 +184,18 @@ impl Connection {
             RelayAdminCommand::RelayEpochRepair {
                 epoch,
                 access_key,
+                direction,
                 entry,
                 revoked_through,
             } => RelayAdminAction::RelayEpochRepair {
                 epoch: *epoch,
                 access_key: encode_relay_bytes(access_key.as_bytes()),
+                direction: *direction,
                 entry: entry.map(encode_relay_bytes),
                 revoked_through: *revoked_through,
             },
+            RelayAdminCommand::EpochRead { epoch } => RelayAdminAction::EpochRead { epoch: *epoch },
+            RelayAdminCommand::HoldEpochs { term } => RelayAdminAction::HoldEpochs { term: *term },
             RelayAdminCommand::Claim { .. } => {
                 return Err("a claim is not an admin request".to_string().into());
             }

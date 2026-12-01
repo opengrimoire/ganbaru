@@ -8,7 +8,9 @@ use super::{
 };
 use crate::store::EpochStanding::{self, CatchUp, Closed, Current};
 use crate::store::{AdminChange, EpochPolicy, RelayStore, RetentionPolicy, StoreError};
-use ganbaru_handoff::protocol::relay::{MAX_RELAY_EPOCH_ENTRY_BYTES, RelayRefusalCode};
+use ganbaru_handoff::protocol::relay::{
+    MAX_RELAY_EPOCH_ENTRY_BYTES, RelayRefusalCode, RelayRepairDirection,
+};
 use ganbaru_sync_contracts::{AdminKeyPair, RelayAccessKeyPair, RelayAccessPublicKey, SpaceId};
 use std::time::Duration;
 
@@ -67,9 +69,12 @@ impl Space {
         revoked_through: u32,
         now_ms: i64,
     ) -> Result<(), StoreError> {
+        let current = self.store.state(&self.space).await.unwrap().current_epoch;
         let change = AdminChange::RelayEpochRepair {
             epoch,
             access_key: *key,
+            direction: RelayRepairDirection::between(current, epoch)
+                .unwrap_or(RelayRepairDirection::Raise),
             entry: entry.map(<[u8]>::to_vec),
             revoked_through,
         };
@@ -212,6 +217,118 @@ async fn an_admin_revokes_old_epochs_at_once_and_a_later_repair_never_reopens_th
     assert_eq!(space.standing(1, 302).await, Closed);
     assert_eq!(space.standing(2, 302).await, Closed);
     assert_eq!(space.standing(3, 302).await, Current);
+}
+
+/// A demoted admin closes the true epoch under an epoch of its own. The repair below gives the
+/// true epoch back whole and keeps closed what was revoked below it.
+#[tokio::test]
+async fn a_repair_below_keeps_earlier_revocations_and_restores_the_epoch_it_names() {
+    let mut space = Space::new().await;
+    space.register(2, 100).await;
+    space.register(3, 200).await;
+    space.revoke(3, 1, 300).await;
+    let squat = access(&space.space, 4).public_key();
+    space.repair(4, &squat, None, 3, 400).await.unwrap();
+    assert_eq!(space.standing(3, 400).await, Closed);
+    let key = space.key(3);
+    space.repair(3, &key, None, 0, 500).await.unwrap();
+    assert_eq!(space.standing(3, 500).await, Current);
+    assert_eq!(space.standing(1, 500).await, Closed);
+    // The revocation that named epochs 2 and 3 stays for epoch 2, which the true chain left.
+    assert_eq!(space.standing(2, 500).await, Closed);
+    space.register(4, 600).await;
+    assert_eq!(space.standing(3, 600).await, CatchUp);
+
+    // Replacing the key of an epoch reopens the one below it only when no admin revoked that.
+    space.revoke(4, 3, 700).await;
+    let other = access(&space.space, 4).public_key();
+    space.repair(4, &other, None, 0, 901).await.unwrap();
+    assert_eq!(space.standing(3, 901).await, Closed);
+    assert_eq!(space.standing(4, 901).await, Current);
+}
+
+#[tokio::test]
+async fn a_repair_past_the_next_epoch_or_signed_for_another_current_epoch_is_refused() {
+    let mut space = Space::new().await;
+    space.register(2, 100).await;
+    let key = space.key(2);
+    for epoch in [4, 5, u32::MAX] {
+        assert_eq!(
+            code_of(space.repair(epoch, &key, None, 0, 200).await),
+            RelayRefusalCode::UnknownEpoch
+        );
+    }
+    use RelayRepairDirection::{Keep, Lower, Raise};
+    for (epoch, wrong) in [(1, [Keep, Raise]), (2, [Lower, Raise]), (3, [Lower, Keep])] {
+        for direction in wrong {
+            let change = AdminChange::RelayEpochRepair {
+                epoch,
+                access_key: space.key(epoch),
+                direction,
+                entry: None,
+                revoked_through: 0,
+            };
+            let refused = space
+                .store
+                .apply_admin(&space.space, &space.owner.public_key(), 1, change, 200)
+                .await;
+            assert_eq!(code_of(refused), RelayRefusalCode::StaleEpoch);
+        }
+    }
+    assert_eq!(space.standing(2, 200).await, Current);
+}
+
+/// Only the holder repairs, an admin takes the epochs over with a higher term alone, and a key
+/// that left the admin set holds nothing.
+#[tokio::test]
+async fn one_admin_at_a_time_repairs_the_epochs() {
+    let space = Space::new().await;
+    let second = admin();
+    let apply = async |space: &Space, signer: &AdminKeyPair, change: AdminChange| {
+        let counter = space.store.state(&space.space).await.unwrap().admin_counter + 1;
+        space
+            .store
+            .apply_admin(&space.space, &signer.public_key(), counter, change, 100)
+            .await
+    };
+    let hold = |term| AdminChange::HoldEpochs { term };
+    let repair = AdminChange::RelayEpochRepair {
+        epoch: 1,
+        access_key: space.key(1),
+        direction: RelayRepairDirection::Keep,
+        entry: None,
+        revoked_through: 0,
+    };
+    let owner = &space.owner;
+    apply(&space, owner, AdminChange::AddKey(second.public_key()))
+        .await
+        .unwrap();
+    apply(&space, &second, repair.clone()).await.unwrap();
+    apply(&space, owner, hold(2)).await.unwrap();
+    assert_eq!(
+        code_of(apply(&space, &second, repair.clone()).await),
+        RelayRefusalCode::AdminSet
+    );
+    for term in [0, 1, 2] {
+        assert_eq!(
+            code_of(apply(&space, &second, hold(term)).await),
+            RelayRefusalCode::AdminSet
+        );
+    }
+    apply(&space, owner, repair.clone()).await.unwrap();
+    apply(&space, &second, hold(3)).await.unwrap();
+    assert_eq!(
+        code_of(apply(&space, owner, repair.clone()).await),
+        RelayRefusalCode::AdminSet
+    );
+    let holder = space.store.state(&space.space).await.unwrap().epoch_holder;
+    assert_eq!(holder.map(|holder| holder.key), Some(second.public_key()));
+    apply(&space, &second, hold(u32::MAX)).await.unwrap();
+    apply(&space, owner, AdminChange::RemoveKey(second.public_key()))
+        .await
+        .unwrap();
+    apply(&space, owner, repair).await.unwrap();
+    apply(&space, owner, hold(1)).await.unwrap();
 }
 
 #[tokio::test]

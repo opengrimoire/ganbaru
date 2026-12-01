@@ -26,11 +26,12 @@ use crate::tests::{NOW_MS, TestDirectory, VAULT_ID, acquire, add_note};
 use ganbaru_handoff::dial::LoopbackPolicy;
 use ganbaru_handoff::protocol::relay::{
     RELAY_AUTH_DOMAIN, RELAY_EPOCH_DOMAIN, RELAY_SETUP_TOKEN_LIFETIME, RelayAdminCommand,
-    RelayRefusalCode, RelayRequest, RelayResponse, RelaySetupToken, encode_relay_bytes,
+    RelayRefusalCode, RelayRepairDirection, RelayRequest, RelayResponse, RelaySetupToken,
+    encode_relay_bytes,
 };
 use ganbaru_server::identity::RelayIdentity;
 use ganbaru_server::server::{ConnectionLimits, RelayServer, unix_time_ms};
-use ganbaru_server::store::{AuthorizationPolicy, RelayStore, RetentionPolicy};
+use ganbaru_server::store::{AuthorizationPolicy, EpochPolicy, RelayStore, RetentionPolicy};
 use ganbaru_sync::assets::AssetRef;
 use ganbaru_sync::{AuthorizationView, RelayKeys};
 use ganbaru_sync_contracts::bounds::RELAY_ASSET_CHUNK_BYTES;
@@ -54,6 +55,7 @@ mod epoch;
 mod head;
 mod mailbox;
 mod proposal;
+mod settle;
 
 /// A relay server running on a loopback port for one test.
 struct TestRelay {
@@ -76,13 +78,27 @@ async fn start_relay(label: &str) -> TestRelay {
 
 /// [`start_relay`] with the authorization lane limits `policy`.
 async fn start_relay_with(label: &str, policy: AuthorizationPolicy) -> TestRelay {
+    start_relay_under(label, policy, EpochPolicy::default()).await
+}
+
+/// [`start_relay`] with the catch-up window `epochs`.
+async fn start_relay_with_epochs(label: &str, epochs: EpochPolicy) -> TestRelay {
+    start_relay_under(label, AuthorizationPolicy::default(), epochs).await
+}
+
+async fn start_relay_under(
+    label: &str,
+    policy: AuthorizationPolicy,
+    epochs: EpochPolicy,
+) -> TestRelay {
     let directory = TestDirectory::new(label);
     let identity = RelayIdentity::load_or_create(directory.path()).expect("relay identity");
     let database = directory.path().join("relay.sqlite");
     let store = RelayStore::open(&database, RetentionPolicy::default())
         .await
         .expect("relay store")
-        .with_authorization_policy(policy);
+        .with_authorization_policy(policy)
+        .with_epoch_policy(epochs);
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind relay");
     let server = RelayServer::new(
         listener,
@@ -799,6 +815,7 @@ async fn hijacked_epoch_is_repaired(label: &str, hijack: Hijack) {
     let repaired = hub_device.pass(&relay).await;
     assert_eq!(repaired.repaired, Some(1));
     assert_eq!(repaired.epoch, 1);
+    assert_eq!((repaired.pushed, repaired.more), (0, true), "{repaired:?}");
     hub_device.replica.seal_note("note-after-repair").await;
     assert_eq!(hub_device.pass(&relay).await.problem, None);
 
@@ -1302,6 +1319,7 @@ fn removed_admin_key_leaves_the_relay_without_a_drained_pull() {
                 &RelayAdminCommand::RelayEpochRepair {
                     epoch: 1,
                     access_key: &access.public_key(),
+                    direction: RelayRepairDirection::Lower,
                     entry: None,
                     revoked_through: 0,
                 },

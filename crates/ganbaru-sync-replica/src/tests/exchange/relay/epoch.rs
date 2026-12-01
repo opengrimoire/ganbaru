@@ -1,7 +1,7 @@
 //! Rotations over a relay: a lagging device catches up through the next epoch's entry across
 //! several rotations, a key opened only from an entry pushes nothing, an entry that does not fit
 //! its space, epoch, or access key opens nothing, a closed or revoked epoch reads nothing, an
-//! admin pass heals a wrong entry once, and no content is pushed while a removal waits for its
+//! anchor's pass heals a wrong entry once, and no content is pushed while a removal waits for its
 //! key epoch (security invariants 5, 8, and 15).
 
 use super::*;
@@ -16,7 +16,7 @@ async fn close_through(pool: &sqlx::SqlitePool, epoch: u32) {
         .expect("close epochs");
 }
 
-async fn entry_of(pool: &sqlx::SqlitePool, epoch: u32) -> Option<Vec<u8>> {
+pub(super) async fn entry_of(pool: &sqlx::SqlitePool, epoch: u32) -> Option<Vec<u8>> {
     sqlx::query_scalar("SELECT entry FROM relay_epochs WHERE epoch = ?")
         .bind(i64::from(epoch))
         .fetch_one(pool)
@@ -24,7 +24,7 @@ async fn entry_of(pool: &sqlx::SqlitePool, epoch: u32) -> Option<Vec<u8>> {
         .expect("read the entry")
 }
 
-async fn records_of(pool: &sqlx::SqlitePool, writer: WriterId) -> i64 {
+pub(super) async fn records_of(pool: &sqlx::SqlitePool, writer: WriterId) -> i64 {
     sqlx::query_scalar("SELECT COUNT(*) FROM relay_records WHERE writer_id = ?")
         .bind(writer.as_bytes().as_slice())
         .fetch_one(pool)
@@ -33,7 +33,7 @@ async fn records_of(pool: &sqlx::SqlitePool, writer: WriterId) -> i64 {
 }
 
 /// A space on `relay` whose hub, phone, and tablet all settled at epoch 1.
-async fn settled(relay: &TestRelay, label: &str) -> (Keyed, Keyed, Keyed) {
+pub(super) async fn settled(relay: &TestRelay, label: &str) -> (Keyed, Keyed, Keyed) {
     let (hub_device, members) = keyed_space(label, &[PHONE_DEVICE, TABLET_DEVICE]).await;
     let mut members = members.into_iter();
     let phone = members.next().expect("phone");
@@ -135,6 +135,17 @@ async fn entry_for(
     recipient: &Keyed,
     access_key: ganbaru_sync_contracts::RelayAccessPublicKey,
 ) -> Vec<u8> {
+    entry_after(hub, key, recipient, access_key, None).await
+}
+
+/// [`entry_for`] that continues the entry `previous`, or the hub's newest one.
+pub(super) async fn entry_after(
+    hub: &Keyed,
+    key: &SpaceKey,
+    recipient: &Keyed,
+    access_key: ganbaru_sync_contracts::RelayAccessPublicKey,
+    previous: Option<ganbaru_sync_contracts::Digest32>,
+) -> Vec<u8> {
     let space = hub.replica.ctx.space;
     let first = hub.relay_keys().await;
     let device = device_key(PHONE_DEVICE);
@@ -160,7 +171,7 @@ async fn entry_for(
     let record = AuthorizationRecord {
         epoch: head.epoch,
         revision: head.revision + 1,
-        previous_entry_hash: head.hash(),
+        previous_entry_hash: previous.unwrap_or_else(|| head.hash()),
         anchor_device_id: PHONE_DEVICE.to_string(),
         proposal: sign_device_proposal(&proposal, &device).expect("sign the key epoch"),
         sequencing: Sequencing::Empty,
@@ -291,7 +302,7 @@ fn an_admin_pass_heals_a_missing_or_wrong_entry_once() {
                 .expect("plant an entry");
             // A device that is no admin leaves it.
             let stopped = phone.pass(&relay).await;
-            assert_eq!(stopped.problem, Some(RelayProblem::EpochAhead));
+            assert_eq!(stopped.problem, Some(RelayProblem::EpochDisputed));
             assert_eq!(entry_of(&pool, 2).await, wrong);
             let healed = hub_device.pass(&relay).await;
             assert_eq!((healed.problem, healed.epoch), (None, 2), "{healed:?}");

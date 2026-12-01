@@ -12,8 +12,9 @@ use crate::server::ConnectionLimits;
 use crate::store::{EpochPolicy, RetentionPolicy};
 use crate::tests::{TempDir, open_store};
 use ganbaru_handoff::protocol::relay::{
-    RELAY_AUTHORIZATION_PUSH_DOMAIN, RELAY_HEAD_PUT_DOMAIN, RELAY_PROPOSAL_PULL_DOMAIN,
-    RelayAdminProof, RelayRefusalCode, RelayRequest, RelayResponse, encode_relay_asset,
+    RELAY_ADMIN_DOMAIN, RELAY_AUTHORIZATION_PUSH_DOMAIN, RELAY_HEAD_PUT_DOMAIN,
+    RELAY_PROPOSAL_PULL_DOMAIN, RelayAdminAction, RelayAdminCommand, RelayAdminProof,
+    RelayRefusalCode, RelayRepairDirection, RelayRequest, RelayResponse, encode_relay_asset,
     encode_relay_bytes,
 };
 use ganbaru_handoff::protocol::{MAX_CONTROL_BYTES, read_frame, write_frame};
@@ -361,12 +362,16 @@ async fn a_revocation_signature_covers_the_revoked_epoch_and_the_connection() {
     anchor.hello(setup.space).await;
     let mut other = Client::connect(&setup.relay).await;
     other.hello(setup.space).await;
-    let altered = |request: RelayRequest, planted: bool, through: u32| match request {
+    let altered = |request: RelayRequest,
+                   planted: bool,
+                   through: u32,
+                   turned: Option<RelayRepairDirection>| match request {
         RelayRequest::Admin {
             action:
                 super::RelayAdminAction::RelayEpochRepair {
                     epoch,
                     access_key,
+                    direction,
                     entry,
                     ..
                 },
@@ -377,6 +382,7 @@ async fn a_revocation_signature_covers_the_revoked_epoch_and_the_connection() {
             action: super::RelayAdminAction::RelayEpochRepair {
                 epoch,
                 access_key,
+                direction: turned.unwrap_or(direction),
                 entry: if planted {
                     Some(encode_relay_bytes(b"planted"))
                 } else {
@@ -395,17 +401,216 @@ async fn a_revocation_signature_covers_the_revoked_epoch_and_the_connection() {
         refusal(&other.send(&signed).await),
         Some(RelayRefusalCode::AdminSignature)
     );
-    for (planted, through) in [(true, 1), (false, 0)] {
+    let turned = Some(RelayRepairDirection::Raise);
+    for (planted, through, turned) in [(true, 1, None), (false, 0, None), (false, 1, turned)] {
         let mut anchor = Client::connect(&setup.relay).await;
         anchor.hello(setup.space).await;
         let signed = anchor.revocation(setup.space, &setup.owner, 2, 2, &setup.second, 1);
         assert_eq!(
-            refusal(&anchor.send(&altered(signed, planted, through)).await),
+            refusal(
+                &anchor
+                    .send(&altered(signed, planted, through, turned))
+                    .await
+            ),
             Some(RelayRefusalCode::AdminSignature),
             "{planted} {through}"
         );
     }
     setup.session(1).await;
+}
+
+/// `action` signed by `signer` for `client`'s connection as `command`.
+fn admin_request(
+    client: &Client,
+    space: SpaceId,
+    signer: &AdminKeyPair,
+    counter: u64,
+    (command, action): (&RelayAdminCommand<'_>, RelayAdminAction),
+) -> RelayRequest {
+    let payload = client.binding(space).admin_payload(counter, command);
+    RelayRequest::Admin {
+        action,
+        counter,
+        signer: encode_relay_bytes(signer.public_key().as_bytes()),
+        signature: encode_relay_bytes(&signer.sign(RELAY_ADMIN_DOMAIN, &payload)),
+    }
+}
+
+fn read_of(
+    client: &Client,
+    space: SpaceId,
+    signer: &AdminKeyPair,
+    counter: u64,
+    epoch: u32,
+) -> RelayRequest {
+    let read = (
+        &RelayAdminCommand::EpochRead { epoch },
+        RelayAdminAction::EpochRead { epoch },
+    );
+    admin_request(client, space, signer, counter, read)
+}
+
+fn hold_of(
+    client: &Client,
+    space: SpaceId,
+    signer: &AdminKeyPair,
+    counter: u64,
+    term: u32,
+) -> RelayRequest {
+    let hold = (
+        &RelayAdminCommand::HoldEpochs { term },
+        RelayAdminAction::HoldEpochs { term },
+    );
+    admin_request(client, space, signer, counter, hold)
+}
+
+/// The admin with the closed credential of epoch 1 reads the epochs and repairs them.
+#[tokio::test]
+async fn an_admin_reads_and_repairs_the_epochs_without_any_credential() {
+    let dir = TempDir::new();
+    let store = open_store(&dir, RetentionPolicy::default())
+        .await
+        .with_epoch_policy(EpochPolicy {
+            catch_up_window: Duration::ZERO,
+        });
+    let setup = Setup::on(start_relay_on(dir, store, ConnectionLimits::default()).await).await;
+    setup.rotate().await;
+    assert_eq!(
+        setup.refused_auth(1, &setup.first).await,
+        Some(RelayRefusalCode::StaleEpoch)
+    );
+    let mut anchor = Client::connect(&setup.relay).await;
+    anchor.hello(setup.space).await;
+    let read = read_of(&anchor, setup.space, &setup.owner, 2, 2);
+    assert_eq!(
+        anchor.send(&read).await,
+        RelayResponse::EpochState {
+            current_epoch: 2,
+            entry: Some(encode_relay_bytes(b"entry 2")),
+            admins: vec![encode_relay_bytes(setup.owner.public_key().as_bytes())],
+            admin_counter: 2,
+            epoch_holder: None,
+        }
+    );
+    // A read spends its counter, so it cannot be repeated on this connection either.
+    assert_eq!(
+        refusal(&anchor.send(&read).await),
+        Some(RelayRefusalCode::AdminCounter)
+    );
+    let hold = hold_of(&anchor, setup.space, &setup.owner, 3, 4);
+    assert_eq!(
+        anchor.send(&hold).await,
+        RelayResponse::AdminApplied { counter: 3 }
+    );
+    let read = read_of(&anchor, setup.space, &setup.owner, 4, 9);
+    let RelayResponse::EpochState {
+        entry,
+        epoch_holder,
+        ..
+    } = anchor.send(&read).await
+    else {
+        panic!("expected the epoch state");
+    };
+    assert_eq!(entry, None);
+    assert_eq!(epoch_holder.map(|holder| holder.term), Some(4));
+    let below = (1, RelayRepairDirection::Lower);
+    assert_eq!(
+        anchor
+            .repair(setup.space, &setup.owner, 5, below, &setup.first)
+            .await,
+        RelayResponse::AdminApplied { counter: 5 }
+    );
+    assert!(setup.refused_auth(1, &setup.first).await.is_none());
+}
+
+#[tokio::test]
+async fn an_epoch_read_holds_only_for_its_signer_epoch_and_connection() {
+    let setup = Setup::new().await;
+    let connect = async || {
+        let mut client = Client::connect(&setup.relay).await;
+        client.hello(setup.space).await;
+        client
+    };
+    let source = connect().await;
+    let signed = read_of(&source, setup.space, &setup.owner, 2, 1);
+    let other = connect().await.send(&signed).await;
+    assert_eq!(refusal(&other), Some(RelayRefusalCode::AdminSignature));
+    let mut client = connect().await;
+    let altered = admin_request(
+        &client,
+        setup.space,
+        &setup.owner,
+        2,
+        (
+            &RelayAdminCommand::EpochRead { epoch: 1 },
+            RelayAdminAction::EpochRead { epoch: 2 },
+        ),
+    );
+    assert_eq!(
+        refusal(&client.send(&altered).await),
+        Some(RelayRefusalCode::AdminSignature)
+    );
+    let mut client = connect().await;
+    let stranger = read_of(&client, setup.space, &admin(), 2, 1);
+    assert_eq!(
+        refusal(&client.send(&stranger).await),
+        Some(RelayRefusalCode::AdminSignature)
+    );
+}
+
+/// The counter and the admin set are checked before the signature: with a wrong signature, a spent
+/// counter is answered as spent and an unknown space like an unknown signer.
+#[tokio::test]
+async fn the_admin_set_and_the_counter_are_checked_before_any_signature() {
+    let setup = Setup::new().await;
+    let forged = |signer: &AdminKeyPair, counter| RelayRequest::Admin {
+        action: RelayAdminAction::EpochRead { epoch: 1 },
+        counter,
+        signer: encode_relay_bytes(signer.public_key().as_bytes()),
+        signature: encode_relay_bytes(&[7; 64]),
+    };
+    let mut client = Client::connect(&setup.relay).await;
+    client.hello(setup.space).await;
+    assert_eq!(
+        refusal(&client.send(&forged(&setup.owner, 1)).await),
+        Some(RelayRefusalCode::AdminCounter)
+    );
+    let mut answers = Vec::new();
+    for space in [setup.space, space_id(9)] {
+        let mut client = Client::connect(&setup.relay).await;
+        client.hello(space).await;
+        answers.push(client.send(&forged(&admin(), 9)).await);
+    }
+    assert_eq!(answers[0], answers[1]);
+    assert_eq!(refusal(&answers[0]), Some(RelayRefusalCode::AdminSignature));
+}
+
+#[tokio::test]
+async fn admin_requests_before_authentication_are_limited_per_source() {
+    let setup = Setup::on(
+        start_relay(ConnectionLimits {
+            admin_rate_burst: 2,
+            admin_rate_refill: Duration::from_secs(3600),
+            ..ConnectionLimits::default()
+        })
+        .await,
+    )
+    .await;
+    let mut client = Client::connect(&setup.relay).await;
+    client.hello(setup.space).await;
+    for counter in [2, 3] {
+        let read = read_of(&client, setup.space, &setup.owner, counter, 1);
+        assert_eq!(refusal(&client.send(&read).await), None);
+    }
+    let read = read_of(&client, setup.space, &setup.owner, 4, 1);
+    assert_eq!(
+        refusal(&client.send(&read).await),
+        Some(RelayRefusalCode::RateLimited)
+    );
+    // A session that authenticated is bounded by its own budget instead.
+    let mut session = setup.session(1).await;
+    let read = read_of(&session, setup.space, &setup.owner, 4, 1);
+    assert_eq!(refusal(&session.send(&read).await), None);
 }
 
 #[tokio::test]

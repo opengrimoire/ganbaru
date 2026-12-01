@@ -24,6 +24,7 @@ use ganbaru_sync_contracts::{
     AdminPublicKey, MailboxOwnerPublicKey, RelayAccessPublicKey, SpaceId, WriterId,
 };
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::fmt;
 use std::time::Duration;
 
@@ -105,6 +106,8 @@ const ADMIN_COMMAND_REMOVE_KEY: u8 = 3;
 const ADMIN_COMMAND_WIPE: u8 = 4;
 const ADMIN_COMMAND_REMOVE_SPACE: u8 = 5;
 const ADMIN_COMMAND_EPOCH_REPAIR: u8 = 6;
+const ADMIN_COMMAND_EPOCH_READ: u8 = 7;
+const ADMIN_COMMAND_HOLD_EPOCHS: u8 = 8;
 const SPACE_TEXT_LENGTH: usize = 32;
 const WRITER_TEXT_LENGTH: usize = 32;
 const ASSET_TEXT_LENGTH: usize = RELAY_ASSET_ID_BYTES * 2;
@@ -393,17 +396,30 @@ impl RelayBinding {
             RelayAdminCommand::RelayEpochRepair {
                 epoch,
                 access_key,
+                direction,
                 entry,
                 revoked_through,
             } => {
                 payload.push(ADMIN_COMMAND_EPOCH_REPAIR);
+                payload.push(direction.code());
                 payload.extend_from_slice(&epoch.to_be_bytes());
                 payload.extend_from_slice(access_key.as_bytes());
                 payload.extend_from_slice(&revoked_through.to_be_bytes());
-                // Everything before the entry has a fixed length, and an entry is never empty.
-                if let Some(entry) = entry {
-                    payload.extend_from_slice(entry);
+                match entry {
+                    Some(entry) => {
+                        payload.push(1);
+                        payload.extend_from_slice(&Sha256::digest(entry));
+                    }
+                    None => payload.push(0),
                 }
+            }
+            RelayAdminCommand::EpochRead { epoch } => {
+                payload.push(ADMIN_COMMAND_EPOCH_READ);
+                payload.extend_from_slice(&epoch.to_be_bytes());
+            }
+            RelayAdminCommand::HoldEpochs { term } => {
+                payload.push(ADMIN_COMMAND_HOLD_EPOCHS);
+                payload.extend_from_slice(&term.to_be_bytes());
             }
         }
         payload
@@ -498,6 +514,9 @@ pub enum RelayAdminCommand<'a> {
     RelayEpochRepair {
         epoch: u32,
         access_key: &'a RelayAccessPublicKey,
+        /// Where `epoch` is from the relay's current epoch. The relay refuses a repair that its
+        /// current epoch contradicts, so a repair signed for one state never applies to another.
+        direction: RelayRepairDirection,
         /// Key epoch entry the epoch serves from now on. Without one, an epoch whose key stays
         /// keeps its entry and any other has none. A large one fits only a frame of an
         /// authenticated connection.
@@ -506,6 +525,55 @@ pub enum RelayAdminCommand<'a> {
         /// early. It must be below `epoch`.
         revoked_through: u32,
     },
+    /// Reads the current epoch, the entry of `epoch`, the admin set, and who holds the epochs,
+    /// whatever the standing of any access key. It spends a counter and changes nothing else.
+    EpochRead { epoch: u32 },
+    /// Makes the signer the one admin whose epoch repairs the relay takes, at `term`, the
+    /// authorization epoch in which the log names it the anchor. Another admin takes over with a
+    /// higher term, or once the holder left the admin set.
+    HoldEpochs { term: u32 },
+}
+
+/// Where the epoch of a repair is from the relay's current epoch.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum RelayRepairDirection {
+    /// Below it.
+    Lower,
+    /// The current epoch itself.
+    Keep,
+    /// The one after it.
+    Raise,
+}
+
+impl RelayRepairDirection {
+    /// The direction from `current` to `epoch`; `None` past the epoch after `current`.
+    pub fn between(current: u32, epoch: u32) -> Option<Self> {
+        match epoch.cmp(&current) {
+            std::cmp::Ordering::Less => Some(Self::Lower),
+            std::cmp::Ordering::Equal => Some(Self::Keep),
+            std::cmp::Ordering::Greater => {
+                (current.checked_add(1) == Some(epoch)).then_some(Self::Raise)
+            }
+        }
+    }
+
+    fn code(self) -> u8 {
+        match self {
+            Self::Lower => 1,
+            Self::Keep => 2,
+            Self::Raise => 3,
+        }
+    }
+}
+
+/// The admin whose epoch repairs a relay takes.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+pub struct RelayEpochHolder {
+    /// Admin public key.
+    pub key: String,
+    /// Authorization epoch it named.
+    pub term: u32,
 }
 
 /// An admin action on the wire.
@@ -524,9 +592,14 @@ pub enum RelayAdminAction {
     RelayEpochRepair {
         epoch: u32,
         access_key: String,
+        direction: RelayRepairDirection,
         entry: Option<String>,
         revoked_through: u32,
     },
+    /// See [`RelayAdminCommand::EpochRead`].
+    EpochRead { epoch: u32 },
+    /// See [`RelayAdminCommand::HoldEpochs`].
+    HoldEpochs { term: u32 },
 }
 
 /// A request a device sends to a relay.
@@ -748,6 +821,7 @@ impl Frame for RelayRequest {
                     access_key,
                     entry,
                     revoked_through,
+                    ..
                 } = action
                 {
                     check_fixed_text("relay access key", access_key, KEY_TEXT_LENGTH)?;
@@ -1048,6 +1122,17 @@ pub enum RelayResponse {
         quota_bytes: u64,
         admins: Vec<String>,
         admin_counter: u64,
+        /// The admin whose epoch repairs the relay takes; `None` while every admin's are.
+        epoch_holder: Option<RelayEpochHolder>,
+    },
+    /// What an admin's epoch read asked for.
+    EpochState {
+        current_epoch: u32,
+        /// The entry of the epoch asked for, when the relay holds one.
+        entry: Option<String>,
+        admins: Vec<String>,
+        admin_counter: u64,
+        epoch_holder: Option<RelayEpochHolder>,
     },
     /// One outcome per pushed record, in order.
     Pushed { outcomes: Vec<RelayPushOutcome> },
@@ -1145,6 +1230,16 @@ impl RelayResponse {
     }
 }
 
+fn check_admin_state(admins: &[String], holder: Option<&RelayEpochHolder>) -> Result<(), String> {
+    if admins.len() > MAX_RELAY_ADMIN_KEYS {
+        return Err("relay state has too many admins".to_string());
+    }
+    for admin in admins.iter().chain(holder.map(|holder| &holder.key)) {
+        check_fixed_text("relay admin key", admin, KEY_TEXT_LENGTH)?;
+    }
+    Ok(())
+}
+
 impl Frame for RelayResponse {
     const LABEL: &'static str = "relay response";
 
@@ -1197,8 +1292,10 @@ impl Frame for RelayResponse {
                 entry_digest,
                 writers,
                 admins,
+                epoch_holder,
                 ..
             } => {
+                check_admin_state(admins, epoch_holder.as_ref())?;
                 if let Some(digest) = entry_digest {
                     check_fixed_text("relay epoch entry digest", digest, DIGEST_TEXT_LENGTH)?;
                 }
@@ -1208,13 +1305,18 @@ impl Frame for RelayResponse {
                 for range in writers {
                     check_hex("relay writer", &range.writer, WRITER_TEXT_LENGTH)?;
                 }
-                if admins.len() > MAX_RELAY_ADMIN_KEYS {
-                    return Err("relay state has too many admins".to_string());
-                }
-                for admin in admins {
-                    check_fixed_text("relay admin key", admin, KEY_TEXT_LENGTH)?;
-                }
                 Ok(())
+            }
+            Self::EpochState {
+                entry,
+                admins,
+                epoch_holder,
+                ..
+            } => {
+                if let Some(entry) = entry {
+                    check_bounded_text("relay epoch entry", entry, MAX_ENTRY_TEXT_BYTES)?;
+                }
+                check_admin_state(admins, epoch_holder.as_ref())
             }
             Self::Pushed { outcomes } => {
                 if outcomes.len() > MAX_RELAY_PAGE_RECORDS {
@@ -1570,22 +1672,34 @@ mod tests {
                 &RelayAdminCommand::RelayEpochRepair {
                     epoch,
                     access_key,
+                    direction: RelayRepairDirection::Keep,
                     entry: None,
                     revoked_through: 0,
                 },
             )
         };
-        let closing = |entry, revoked_through| {
+        let directed = |direction, entry, revoked_through| {
             binding().admin_payload(
                 2,
                 &RelayAdminCommand::RelayEpochRepair {
                     epoch: 5,
                     access_key: &next,
+                    direction,
                     entry,
                     revoked_through,
                 },
             )
         };
+        let closing =
+            |entry, revoked_through| directed(RelayRepairDirection::Keep, entry, revoked_through);
+        for other in [RelayRepairDirection::Lower, RelayRepairDirection::Raise] {
+            assert_ne!(closing(None, 0), directed(other, None, 0));
+        }
+        let reading = |epoch| binding().admin_payload(2, &RelayAdminCommand::EpochRead { epoch });
+        let holding = |term| binding().admin_payload(2, &RelayAdminCommand::HoldEpochs { term });
+        assert_ne!(reading(1), reading(2));
+        assert_ne!(holding(1), holding(2));
+        assert_ne!(reading(1), holding(1));
         let with_entry = closing(Some(&b"entry"[..]), 0);
         assert_ne!(with_entry, closing(None, 0));
         assert_ne!(with_entry, closing(Some(&b"other"[..]), 0));
@@ -1606,6 +1720,7 @@ mod tests {
                 &RelayAdminCommand::RelayEpochRepair {
                     epoch: 5,
                     access_key: &next,
+                    direction: RelayRepairDirection::Keep,
                     entry: None,
                     revoked_through: 0,
                 }
@@ -1741,6 +1856,7 @@ mod tests {
             action: RelayAdminAction::RelayEpochRepair {
                 epoch: 3,
                 access_key,
+                direction: RelayRepairDirection::Lower,
                 entry,
                 revoked_through,
             },

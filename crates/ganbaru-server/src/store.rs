@@ -33,7 +33,8 @@ pub use mailbox::{
 
 use ganbaru_handoff::protocol::relay::{
     MAX_RELAY_ADMIN_KEYS, MAX_RELAY_EPOCH_ENTRY_BYTES, MAX_RELAY_PAGE_RECORDS, RELAY_PAGE_BYTES,
-    RelayAssetOutcome, RelayPushOutcome, RelayRefusalCode, RelaySetupToken, constant_time_equal,
+    RelayAssetOutcome, RelayPushOutcome, RelayRefusalCode, RelayRepairDirection, RelaySetupToken,
+    constant_time_equal,
 };
 use ganbaru_sync_contracts::bounds::MAX_WRITERS_PER_SPACE;
 use ganbaru_sync_contracts::keys::PUBLIC_KEY_BYTES;
@@ -263,16 +264,52 @@ pub enum AdminChange {
     RemoveSpace,
     /// Sets the current epoch and its access key and deletes what is stored above it.
     RelayEpochRepair {
-        /// Epoch that becomes current, also below the current epoch.
+        /// Epoch that becomes current, at most the one after the current epoch.
         epoch: u32,
         /// Access key of that epoch.
         access_key: RelayAccessPublicKey,
+        /// Where the signer says `epoch` is from the current epoch.
+        direction: RelayRepairDirection,
         /// Key epoch entry the epoch serves from now on. Without one, an epoch whose key stays
         /// keeps its entry and any other has none.
         entry: Option<Vec<u8>>,
         /// Newest epoch that closes at once; zero closes none.
         revoked_through: u32,
     },
+    /// Spends the counter of an epoch read, see [`RelayStore::epoch_state`].
+    EpochRead {
+        /// Epoch whose entry it asks for.
+        epoch: u32,
+    },
+    /// Makes the signer the one admin whose epoch repairs the relay takes.
+    HoldEpochs {
+        /// Authorization epoch that names the signer.
+        term: u32,
+    },
+}
+
+/// The admin whose epoch repairs the relay takes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EpochHolder {
+    /// Its key.
+    pub key: AdminPublicKey,
+    /// Authorization epoch it named.
+    pub term: u32,
+}
+
+/// What an admin reads about the epochs of a space, whatever its credential may do.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EpochState {
+    /// Current epoch.
+    pub current_epoch: u32,
+    /// Entry of the epoch asked for, when it has one.
+    pub entry: Option<Vec<u8>>,
+    /// Admin set.
+    pub admins: Vec<AdminPublicKey>,
+    /// Last accepted admin counter.
+    pub admin_counter: u64,
+    /// Who holds the epochs.
+    pub epoch_holder: Option<EpochHolder>,
 }
 
 /// Stored range of one writer.
@@ -303,6 +340,8 @@ pub struct SpaceState {
     pub admins: Vec<AdminPublicKey>,
     /// Last accepted admin counter.
     pub admin_counter: u64,
+    /// Who holds the epochs.
+    pub epoch_holder: Option<EpochHolder>,
 }
 
 /// One page of pulled records.
@@ -680,6 +719,45 @@ impl RelayStore {
         }
     }
 
+    /// Refuses a request that claims `signer` and `counter` unless `space` is here, `signer` is in
+    /// its admin set, and `counter` is above the last accepted one. The relay asks it before it
+    /// verifies a signature; [`Self::apply_admin`] decides.
+    pub async fn check_admin(
+        &self,
+        space: &SpaceId,
+        signer: &AdminPublicKey,
+        counter: u64,
+    ) -> StoreResult<()> {
+        let mut connection = self.pool.acquire().await?;
+        let Some(row) = space_row(&mut connection, space).await? else {
+            return refuse(RelayRefusalCode::UnknownSpace, "space is not on this relay");
+        };
+        row.check_admin(signer, counter)
+    }
+
+    /// Epoch state of `space` with the entry of `epoch`.
+    pub async fn epoch_state(&self, space: &SpaceId, epoch: u32) -> StoreResult<EpochState> {
+        let mut connection = self.pool.acquire().await?;
+        let mut transaction = connection.begin().await?;
+        let Some(row) = space_row(&mut transaction, space).await? else {
+            return refuse(RelayRefusalCode::UnknownSpace, "space is not on this relay");
+        };
+        let entry: Option<Vec<u8>> =
+            sqlx::query_scalar("SELECT entry FROM relay_epochs WHERE space_id = ? AND epoch = ?")
+                .bind(space.as_bytes().as_slice())
+                .bind(i64::from(epoch))
+                .fetch_optional(&mut *transaction)
+                .await?
+                .flatten();
+        Ok(EpochState {
+            current_epoch: row.current_epoch,
+            entry,
+            admins: row.admins,
+            admin_counter: row.admin_counter,
+            epoch_holder: row.epoch_holder,
+        })
+    }
+
     /// Applies a verified admin change if `signer` is an admin and `counter` is above the last
     /// accepted counter.
     pub async fn apply_admin(
@@ -719,14 +797,33 @@ impl RelayStore {
         let Some(row) = space_row(&mut transaction, space).await? else {
             return refuse(RelayRefusalCode::UnknownSpace, "space is not on this relay");
         };
-        if !row.admins.contains(signer) {
-            return refuse(RelayRefusalCode::AdminSignature, "signer is not an admin");
-        }
-        if counter <= row.admin_counter {
-            return Err(StoreError::StaleAdminCounter(row.admin_counter));
-        }
+        row.check_admin(signer, counter)?;
         let space_bytes = space.as_bytes().as_slice();
         match change {
+            AdminChange::EpochRead { .. } => {
+                set_admins(&mut transaction, space, &row.admins, counter_sql).await?;
+            }
+            AdminChange::HoldEpochs { term } => {
+                if let Some(holder) = row.present_holder()
+                    && holder.key != *signer
+                    && term <= holder.term
+                {
+                    return refuse(
+                        RelayRefusalCode::AdminSet,
+                        "another admin holds the epochs at this term or a later one",
+                    );
+                }
+                sqlx::query(
+                    "UPDATE relay_spaces SET epoch_holder_key = ?, epoch_holder_term = ?, \
+                     admin_counter = ? WHERE space_id = ?",
+                )
+                .bind(signer.as_bytes().as_slice())
+                .bind(i64::from(term))
+                .bind(counter_sql)
+                .bind(space_bytes)
+                .execute(&mut *transaction)
+                .await?;
+            }
             AdminChange::AddKey(key) => {
                 let mut admins = row.admins;
                 if !admins.contains(&key) {
@@ -792,9 +889,31 @@ impl RelayStore {
             AdminChange::RelayEpochRepair {
                 epoch,
                 access_key,
+                direction,
                 entry,
                 revoked_through,
             } => {
+                if row
+                    .present_holder()
+                    .is_some_and(|holder| holder.key != *signer)
+                {
+                    return refuse(RelayRefusalCode::AdminSet, "another admin holds the epochs");
+                }
+                match RelayRepairDirection::between(row.current_epoch, epoch) {
+                    None => {
+                        return refuse(
+                            RelayRefusalCode::UnknownEpoch,
+                            "repaired epoch is past the one after the current",
+                        );
+                    }
+                    Some(actual) if actual != direction => {
+                        return refuse(
+                            RelayRefusalCode::StaleEpoch,
+                            "the current epoch is not where the repair was signed for",
+                        );
+                    }
+                    Some(_) => {}
+                }
                 repair_epoch(
                     &mut transaction,
                     space,
@@ -845,6 +964,7 @@ impl RelayStore {
             quota_bytes: from_sql(limit),
             admins: row.admins,
             admin_counter: row.admin_counter,
+            epoch_holder: row.epoch_holder,
         })
     }
 
@@ -1575,6 +1695,26 @@ struct SpaceRow {
     admins: Vec<AdminPublicKey>,
     admin_counter: u64,
     stored_bytes: u64,
+    epoch_holder: Option<EpochHolder>,
+}
+
+impl SpaceRow {
+    fn check_admin(&self, signer: &AdminPublicKey, counter: u64) -> StoreResult<()> {
+        if !self.admins.contains(signer) {
+            return refuse(RelayRefusalCode::AdminSignature, "signer is not an admin");
+        }
+        if counter <= self.admin_counter {
+            return Err(StoreError::StaleAdminCounter(self.admin_counter));
+        }
+        Ok(())
+    }
+
+    /// The holder of the epochs while the admin set carries its key. An admin that left the set
+    /// holds nothing, whatever term it named.
+    fn present_holder(&self) -> Option<EpochHolder> {
+        self.epoch_holder
+            .filter(|holder| self.admins.contains(&holder.key))
+    }
 }
 
 async fn space_row(
@@ -1583,7 +1723,8 @@ async fn space_row(
 ) -> StoreResult<Option<SpaceRow>> {
     let row = sqlx::query(
         "SELECT claimant_id, current_epoch, closed_through, admin_keys, admin_counter, \
-         stored_bytes FROM relay_spaces WHERE space_id = ?",
+         stored_bytes, epoch_holder_key, epoch_holder_term \
+         FROM relay_spaces WHERE space_id = ?",
     )
     .bind(space.as_bytes().as_slice())
     .fetch_optional(&mut *connection)
@@ -1604,7 +1745,14 @@ async fn space_row(
         .collect::<Result<Vec<_>, _>>()
         .map_err(|_| stored_admin_key_error())?;
     let claimant: Option<Vec<u8>> = row.try_get("claimant_id")?;
+    let holder: Option<Vec<u8>> = row.try_get("epoch_holder_key")?;
+    let term = epoch_from_sql(row.try_get("epoch_holder_term")?);
+    let epoch_holder = holder
+        .map(|key| AdminPublicKey::from_slice(&key).map(|key| EpochHolder { key, term }))
+        .transpose()
+        .map_err(|_| stored_admin_key_error())?;
     Ok(Some(SpaceRow {
+        epoch_holder,
         claimant: claimant.as_deref().map(space_from_sql).transpose()?,
         current_epoch: epoch_from_sql(row.try_get("current_epoch")?),
         closed_through: epoch_from_sql(row.try_get("closed_through")?),
@@ -1766,18 +1914,24 @@ async fn repair_epoch(
             .await?;
     }
     // A closing that only a wrong registration brought about goes with it: the epoch below a
-    // replaced key gets the window of the key that replaces it. A revocation stands on its own.
+    // replaced key gets the window of the key that replaces it. A revocation stands on its own and
+    // ends below the epoch that becomes current, so a repair leaves that epoch's credentials
+    // usable whatever was revoked above it and reopens none that was revoked below it.
     let still_closed = if key_kept {
         i64::from(epoch) - 1
     } else {
         i64::from(epoch) - 2
     };
     sqlx::query(
-        "UPDATE relay_spaces SET closed_through = MAX(MIN(closed_through, MAX(?, 0)), ?) \
-         WHERE space_id = ?",
+        "UPDATE relay_spaces SET \
+         revoked_through = MIN(MAX(revoked_through, ?1), ?2), \
+         closed_through = MAX(MIN(closed_through, MAX(?3, 0)), \
+                              MIN(MAX(revoked_through, ?1), ?2)) \
+         WHERE space_id = ?4",
     )
-    .bind(still_closed)
     .bind(i64::from(revoked_through))
+    .bind(i64::from(epoch) - 1)
+    .bind(still_closed)
     .bind(space_bytes)
     .execute(&mut *connection)
     .await?;

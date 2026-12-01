@@ -423,11 +423,20 @@ impl RelaySession<'_> {
             let caught_up = self
                 .catch_up(target, relay, at, CatchUpRead::Authorization, pass)
                 .await?;
-            if caught_up != CaughtUp::Advanced {
-                return Err(RelayError::new(
-                    RelayProblem::EpochAhead,
-                    "the relay is at a key epoch this device cannot open yet",
-                ));
+            match caught_up {
+                CaughtUp::Advanced => {}
+                CaughtUp::Stopped => {
+                    return Err(RelayError::new(
+                        RelayProblem::EpochAhead,
+                        "the relay is at a key epoch this device cannot open yet",
+                    ));
+                }
+                CaughtUp::Disputed => {
+                    return Err(RelayError::new(
+                        RelayProblem::EpochDisputed,
+                        "the relay holds no real record of the next key epoch",
+                    ));
+                }
             }
         }
         Err(RelayError::new(

@@ -608,7 +608,8 @@ async fn assert_converged(replicas: &mut [Replica]) {
 /// A member that signs whatever it likes: its operations name only some of what it saw, and
 /// after [`Hostile::equivocate`] it signs two branches from one sequence on.
 struct Hostile {
-    /// Learns what the others sealed. It seals nothing after its first operations.
+    /// Learns what the others sealed. It seals nothing after its first operations, so it merges
+    /// nothing and never takes back the operations of the branches, which it did not seal.
     replica: Replica,
     /// Operations of each branch, from the genesis.
     branches: Vec<Vec<Vec<u8>>>,
@@ -774,13 +775,7 @@ impl TextSim {
         let hostile = if seed.is_multiple_of(2) {
             None
         } else {
-            let mut hostile = Hostile::new(REPLICAS + 1, seed, &mut replicas[0]).await;
-            merging(
-                &mut hostile.replica,
-                &SharedLedger::default(),
-                Rules::Derived,
-            );
-            Some(hostile)
+            Some(Hostile::new(REPLICAS + 1, seed, &mut replicas[0]).await)
         };
         let editors = 2 + rng.below(REPLICAS - 1);
         let mut offline = vec![false; replicas.len()];
@@ -885,7 +880,9 @@ impl TextSim {
         match rng.below(20) {
             0..=4 => {
                 let known = hostile.replica.stored_vector().await;
-                let ops = replicas[index].ops_since(&known).await;
+                let writer = hostile.replica.writer();
+                let mut ops = replicas[index].ops_since(&known).await;
+                ops.retain(|op| Envelope::decode(op).unwrap().writer != writer);
                 hostile.replica.receive(&ops).await;
                 hostile.replica.apply_all().await.unwrap();
             }

@@ -41,7 +41,7 @@ Open the item's Share entry: in project settings, the Notes page header, or the 
 
 ## Receive an invitation
 
-A received invitation appears in Settings > Contacts, with a notification on desktop. It shows who sent it, whether they are your contact, and their verification code to compare. Choose accept or decline; declining tells the sender only that you declined. An invitation lapses after seven days.
+A received invitation appears in Settings > Contacts, with a notification on desktop. It shows who sent it, whether they are your contact, and their verification code to compare. Choose accept or decline; declining sends nothing, so the sender sees the invitation lapse. An invitation lapses after seven days.
 
 Once you accept, the item appears under **Shared with me** in the Projects or Chat sidebar, or in the Notes home, and fills in as soon as the sharer's anchor computer is on and reachable. Through a server, joining can take a few minutes.
 

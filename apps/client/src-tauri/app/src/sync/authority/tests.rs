@@ -213,6 +213,21 @@ fn sync_outbox_views_name_the_change_its_target_and_its_state_newest_first() {
 }
 
 #[test]
+fn sync_outbox_views_show_a_lapsed_proposal_apart_from_a_refused_one() {
+    let mut lapsed = entry(
+        Entry::Remove(Remove {
+            device_id: "device-a".to_string(),
+        }),
+        AT_MS,
+    );
+    lapsed.state = OutboxState::Lapsed;
+    let views = outbox_views(&[lapsed], &names());
+    let wire = serde_json::to_value(&views[0]).expect("serialize outbox entry");
+    assert_eq!(wire["state"], "lapsed");
+    assert!(wire["rejection"].is_null());
+}
+
+#[test]
 fn sync_late_views_mark_rows_a_pending_proposal_already_decides() {
     let engine = Engine::vault();
     let table = engine

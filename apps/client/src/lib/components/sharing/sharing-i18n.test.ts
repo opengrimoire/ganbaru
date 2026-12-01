@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ACCESS_LEVELS, COLLABORATION_ERROR_CODES, EARLIER_SHARE_EFFECTS, SHARED_SCOPE_KINDS } from "$lib/api/collaboration";
+import { ACCESS_LEVELS, COLLABORATION_ERROR_CODES, EARLIER_SHARE_EFFECTS, LAPSED_CHANGES, SHARED_SCOPE_KINDS } from "$lib/api/collaboration";
 import { GRANTABLE_ACCESS_LEVELS } from "$lib/components/contacts/model";
 import { en } from "$lib/i18n/messages/en";
 import { es } from "$lib/i18n/messages/es";
@@ -69,9 +69,15 @@ describe("share dialog text", () => {
     expect(toast.codeCopied("Dec 5")).toContain("Dec 5");
   });
 
-  it.each(catalogs)("says the connectivity hint in one sentence in %s", (_language, collaboration) => {
-    expectOneSentence(collaboration.connectivity.line);
-    expectPhrase(collaboration.connectivity.action);
+  it.each(catalogs)("says each connectivity state and lapsed change in one sentence in %s", (_language, collaboration) => {
+    const { server, unknown, direct, paused, resume, unreachable, busy, partial, stopped, refused, lapsed, setUp, review } = collaboration.connectivity;
+    for (const text of [...Object.values(server), unknown, ...Object.values(direct)]) expectOneSentence(text);
+    const problems = [unreachable, busy, partial, stopped, refused].flatMap((texts) => Object.values(texts));
+    for (const text of [...problems, paused, resume, setUp, review]) expectPhrase(text);
+    for (const change of LAPSED_CHANGES) {
+      expectPhrase(lapsed[change]("Ana"));
+      expect(lapsed[change]("Ana")).toContain("Ana");
+    }
   });
 });
 

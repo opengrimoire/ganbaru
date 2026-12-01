@@ -362,6 +362,10 @@
       {/if}
       {@render placeFailure({ kind: "invite" })}
 
+      {#each access.delivery?.lapsed ?? [] as lapsed (lapsed.personKey)}
+        <Notice tone="warning" role="status" copy={false} message={t(`collaboration.connectivity.lapsed.${lapsed.change}`, lapsed.name ?? t("collaboration.share.unknownPerson"))} />
+      {/each}
+
       <section class="flex flex-col gap-1" aria-labelledby="share-people-heading">
         <h3 id="share-people-heading" class="menu-label -mx-2">{t("collaboration.share.people")}</h3>
         {@render placeFailure({ kind: "list" })}
@@ -455,7 +459,7 @@
     {@const showCodesAction = desktopActions && codeCount > 0}
     {#if showCode || showStop || showCodesAction || access.sharing === "shared"}
       <footer class={cn("flex flex-col gap-2 border-t border-border/70", mobile ? "px-4 py-3" : "px-3 py-2.5")}>
-        {#if access.sharing === "shared"}<ConnectivityLine onBeforeOpen={onClose} />{/if}
+        {#if access.sharing === "shared"}<ConnectivityLine delivery={access.delivery} isOwner={access.isOwner} onRefresh={sharing.refresh} onBeforeOpen={onClose} />{/if}
         {#if showCode || showStop || showCodesAction}
           <div class="flex flex-wrap items-center justify-between gap-2">
             {#if showCode}

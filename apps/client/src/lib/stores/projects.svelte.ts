@@ -140,6 +140,12 @@ let otherWindowRefresh: Promise<void> | null = null;
 let otherWindowRefreshQueued = false;
 const selectors = createProjectStoreSelectors(() => snapshot);
 
+/** A task to open in the Projects view, with the project that holds it. */
+export interface ProjectTaskOpenRequest {
+  readonly projectId: string;
+  readonly taskId: string;
+}
+
 /**
  * What one split pane's Projects view shows: its project, the view open in each project, its sidebar, and its
  * task page. The project data and the other preferences are shared by the window. Only the primary pane
@@ -152,6 +158,8 @@ class ProjectsPane {
   taskViewPage = $state<ProjectTaskViewPage | null>(null);
   taskViewLoading = $state(false);
   taskViewError = $state<string | null>(null);
+  /** Task another feature asked the Projects view to open, until the view opens it or finds it gone. */
+  taskOpenRequest = $state.raw<ProjectTaskOpenRequest | null>(null);
   selectProjectRequestId = 0;
   readonly taskViewRequestGate = new ProjectTaskViewRequestGate();
   readonly owner: boolean;
@@ -280,6 +288,14 @@ function selectView(pane: ProjectsPane, view: ProjectView): void {
   const projectIds = new Set(snapshot.projects.map((project) => project.id));
   pane.activeViewIds = pruneProjectActiveViewIds({ ...pane.activeViewIds, [view.projectId]: view.id }, projectIds);
   if (pane.owner) saveProjectActiveViewIds(pane.activeViewIds);
+}
+
+/** Leaves a pane's hosted workspace for its project's first task view. */
+function showProjectView(pane: ProjectsPane): void {
+  const view = activeProjectView(pane);
+  if (!view || !isProjectHostedViewType(view.viewType)) return;
+  const taskView = viewsForProject(view.projectId).find((entry) => isProjectTaskViewType(entry.viewType));
+  if (taskView) selectView(pane, taskView);
 }
 
 /** Opens a pane project's view of a task type; does nothing when the project has no view of that type. */
@@ -992,10 +1008,7 @@ function createProjectsStore(pane: ProjectsPane) {
     },
     /** Leaves a hosted workspace for the project's first task view, for routes that open a project or one of its tasks. */
     showProjectView(): void {
-      const view = activeProjectView(pane);
-      if (!view || !isProjectHostedViewType(view.viewType)) return;
-      const taskView = viewsForProject(view.projectId).find((entry) => isProjectTaskViewType(entry.viewType));
-      if (taskView) selectView(pane, taskView);
+      showProjectView(pane);
     },
     /** Whether the docked desktop Projects sidebar is collapsed to its rail. */
     get sidebarCollapsed(): boolean {
@@ -1090,6 +1103,25 @@ function createProjectsStore(pane: ProjectsPane) {
     isProjectDataLoaded,
     selectProject(projectId: string | null): Promise<void> {
       return selectProject(pane, projectId);
+    },
+    /**
+     * Selects a task's project on its task view and asks the Projects view to open the task's detail, for routes
+     * outside Projects that link one task. The caller navigates to Projects.
+     */
+    async openTask(projectId: string, taskId: string): Promise<void> {
+      pane.taskOpenRequest = null;
+      await selectProject(pane, projectId);
+      if (pane.selectedProjectId !== projectId) return;
+      showProjectView(pane);
+      pane.taskOpenRequest = { projectId, taskId };
+    },
+    /** Task the Projects view should open next, if any. */
+    get taskOpenRequest(): ProjectTaskOpenRequest | null {
+      return pane.taskOpenRequest;
+    },
+    /** Settles a task open request once the Projects view opened its task or found it gone. */
+    settleTaskOpenRequest(request: ProjectTaskOpenRequest): void {
+      if (pane.taskOpenRequest === request) pane.taskOpenRequest = null;
     },
     projectById,
     groupById,

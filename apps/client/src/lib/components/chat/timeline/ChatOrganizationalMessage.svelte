@@ -161,12 +161,11 @@
     }
   }
 
-  /** Opens the project that holds the linked task in Projects. */
+  /** Opens the linked task in Projects, with its detail open. */
   async function openTask(taskId: string): Promise<void> {
     const projectId = projects.taskById(taskId)?.projectId
       ?? (await import("$lib/api/projects").then((api) => api.loadProjectTaskDetail(taskId))).task.projectId;
-    await projects.selectProject(projectId);
-    projects.showProjectView();
+    await projects.openTask(projectId, taskId);
     navigation.navigate("projects");
   }
 

@@ -218,9 +218,12 @@
         navigation.navigate("calendar");
         return;
       }
-      const projectId = objectMention.type === "project" ? objectMention.id : (await resolveTask(objectMention.id)).projectId;
-      await projects.selectProject(projectId);
-      projects.showProjectView();
+      if (objectMention.type === "project") {
+        await projects.selectProject(objectMention.id);
+        projects.showProjectView();
+      } else {
+        await projects.openTask((await resolveTask(objectMention.id)).projectId, objectMention.id);
+      }
       navigation.navigate("projects");
     } catch (error: unknown) {
       console.warn("Notes mention navigation failed", { type: objectMention.type, id: objectMention.id, error });

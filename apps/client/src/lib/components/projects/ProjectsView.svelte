@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, untrack } from "svelte";
   import ConfirmDialog from "$lib/components/ui/ConfirmDialog.svelte";
   import { getCalendar } from "$lib/stores/calendar.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
@@ -273,6 +273,19 @@
   $effect(() => {
     if (!routeUi.selectedTaskId) return;
     void routeLoad.requestTaskDetailData(selectedProjectId, routeUi.selectedTaskId);
+  });
+
+  $effect(() => {
+    const request = projects.taskOpenRequest;
+    if (!request) return;
+    if (request.projectId !== selectedProjectId) {
+      projects.settleTaskOpenRequest(request);
+      return;
+    }
+    if (!projects.isProjectDataLoaded(request.projectId)) return;
+    const task = untrack(() => allProjectTasks.find((entry) => entry.id === request.taskId));
+    projects.settleTaskOpenRequest(request);
+    if (task) untrack(() => routeUi.openTask(task));
   });
 
   $effect(() => {

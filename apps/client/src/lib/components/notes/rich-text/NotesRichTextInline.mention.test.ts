@@ -32,6 +32,7 @@ vi.mock("$lib/stores/projects.svelte", () => {
     taskById: () => undefined,
     selectProject: async () => undefined,
     showProjectView: () => undefined,
+    openTask: async () => undefined,
   });
   return { getProjects, useProjects: getProjects, getProjectsStore: getProjects };
 });

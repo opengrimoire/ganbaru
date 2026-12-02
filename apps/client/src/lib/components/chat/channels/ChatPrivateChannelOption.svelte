@@ -13,6 +13,7 @@
   import Switch from "$lib/components/ui/Switch.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { getProjectPeople } from "$lib/stores/project-people.svelte";
+  import { getContacts } from "$lib/stores/contacts.svelte";
 
   /**
    * The private choice of a new channel, with the project members the channel admits, or turned off with the reason
@@ -33,6 +34,9 @@
   const localization = getLocalization();
   const { t } = localization;
   const projectPeople = getProjectPeople();
+  const contacts = getContacts();
+  /** The people this person blocked, whom no private conversation lists. */
+  const blockedKeys = $derived(new Set(contacts.blocked.map((contact) => contact.publicKey)));
 
   /**
    * Whether this device may start a private channel in the project, and why not when it may not, keyed by a token so a
@@ -50,7 +54,7 @@
   const peopleRead = $derived(projectPeople.read(projectId));
   const candidates = $derived(
     peopleRead.phase === "loaded"
-      ? privateCandidates(peopleRead.access.members, t("collaboration.privateChat.unknownPerson"), localization.locale)
+      ? privateCandidates(peopleRead.access.members, t("collaboration.privateChat.unknownPerson"), localization.locale, blockedKeys)
       : [],
   );
 
@@ -85,7 +89,9 @@
   });
 
   $effect(() => {
-    if (enabled) projectPeople.ensure(projectId);
+    if (!enabled) return;
+    projectPeople.ensure(projectId);
+    void contacts.ensureLoaded().catch(() => undefined);
   });
 
   $effect(() => {

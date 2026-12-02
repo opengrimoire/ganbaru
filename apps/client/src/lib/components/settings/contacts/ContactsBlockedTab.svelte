@@ -10,7 +10,7 @@
   import { personSecondaryName } from "$lib/contacts/names";
   import { getContacts } from "$lib/stores/contacts.svelte";
 
-  /** Contacts the local person blocked. Blocking is silent; unblocking only lets them send a new contact request. */
+  /** People the local person blocked, contacts or not. Blocking is silent; unblocking only lets them reach this person again. */
   const AVATAR_SIZE = 26;
   const { t } = getLocalization();
   const contacts = getContacts();

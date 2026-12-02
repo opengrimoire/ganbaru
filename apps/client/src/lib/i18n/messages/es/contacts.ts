@@ -151,9 +151,9 @@ export const contacts = {
     },
   },
   blocked: {
-    heading: "Contactos bloqueados",
+    heading: "Personas bloqueadas",
     emptyTitle: "No hay nadie bloqueado",
-    emptyDescription: "Los contactos bloqueados desaparecen de todos los selectores y no reciben ningún aviso",
+    emptyDescription: "Las personas bloqueadas desaparecen de todos los selectores y no reciben ningún aviso",
     unblock: "Desbloquear",
   },
   role: {

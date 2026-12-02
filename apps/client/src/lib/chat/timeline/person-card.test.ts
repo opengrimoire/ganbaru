@@ -4,6 +4,7 @@ import { keyHue } from "$lib/components/sharing/person-color";
 import {
   authorPersonCardSubject,
   canOfferDirectMessage,
+  personBlockOffer,
   differingPublishedName,
   mentionPersonCardSubject,
   personCardAvatar,
@@ -97,11 +98,26 @@ describe("card avatars and actions", () => {
   });
 
   it("offers a direct message only to a current member with a key, outside a direct conversation", () => {
-    expect(canOfferDirectMessage(member, false)).toBe(true);
-    expect(canOfferDirectMessage(member, true)).toBe(false);
-    expect(canOfferDirectMessage({ ...member, standing: "left" }, false)).toBe(false);
-    expect(canOfferDirectMessage({ ...member, standing: "unknown" }, false)).toBe(false);
-    expect(canOfferDirectMessage({ ...member, personKey: null }, false)).toBe(false);
-    expect(canOfferDirectMessage({ kind: "published_agent", name: "Atlas", ownerName: "Bob", hue: 3, left: false }, false)).toBe(false);
+    const none = new Set<string>();
+    expect(canOfferDirectMessage(member, false, none)).toBe(true);
+    expect(canOfferDirectMessage(member, true, none)).toBe(false);
+    expect(canOfferDirectMessage({ ...member, standing: "left" }, false, none)).toBe(false);
+    expect(canOfferDirectMessage({ ...member, standing: "unknown" }, false, none)).toBe(false);
+    expect(canOfferDirectMessage({ ...member, personKey: null }, false, none)).toBe(false);
+    expect(canOfferDirectMessage({ kind: "published_agent", name: "Atlas", ownerName: "Bob", hue: 3, left: false }, false, none)).toBe(false);
+  });
+
+  it("offers no direct message to a blocked person", () => {
+    expect(canOfferDirectMessage(member, false, new Set(["key-ana"]))).toBe(false);
+    expect(canOfferDirectMessage(member, false, new Set(["key-bob"]))).toBe(true);
+  });
+
+  it("offers to block a known person and to unblock a blocked one, never a published agent", () => {
+    expect(personBlockOffer(member, new Set())).toBe("block");
+    expect(personBlockOffer({ ...member, standing: "left" }, new Set())).toBe("block");
+    expect(personBlockOffer(member, new Set(["key-ana"]))).toBe("unblock");
+    expect(personBlockOffer({ ...member, personKey: null }, new Set())).toBeNull();
+    expect(personBlockOffer({ kind: "published_agent", name: "Atlas", ownerName: "Bob", hue: 3, left: false }, new Set()))
+      .toBeNull();
   });
 });

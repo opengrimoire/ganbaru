@@ -128,12 +128,23 @@ describe("private candidates", () => {
       ],
       UNKNOWN,
       "en",
+      new Set(),
     );
     expect(candidates.map((person) => [person.personKey, person.name])).toEqual([
       ["amy", "amy"],
       ["nameless", UNKNOWN],
       ["zed", "Zed"],
     ]);
+  });
+
+  it("leaves out the people the reader blocked", () => {
+    const candidates = privateCandidates(
+      [member({ personKey: "zed", name: "Zed" }), member({ personKey: "amy", name: "Amy" })],
+      UNKNOWN,
+      "en",
+      new Set(["zed"]),
+    );
+    expect(candidates.map((person) => person.personKey)).toEqual(["amy"]);
   });
 });
 

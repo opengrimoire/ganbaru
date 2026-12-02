@@ -241,7 +241,7 @@
   .identity-card :global(.identity-heading small) { overflow:hidden; color:var(--muted-foreground); font-size:var(--panel-detail-font-size); text-overflow:ellipsis; white-space:nowrap; }
   .identity-card :global(.identity-body) { display:grid; gap:0.65rem; padding:0.3rem 0.8rem 0.7rem; }
   .identity-card :global(.identity-description) { overflow-wrap:anywhere; font-size:var(--panel-font-size); line-height:1.1rem; }
-  .identity-card :global(footer) { display:flex; justify-content:flex-end; padding:0.25rem 0.65rem 0.5rem; }
+  .identity-card :global(footer) { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:0.25rem; padding:0.25rem 0.65rem 0.5rem; }
   .identity-card :global(footer button) { display:inline-flex; min-height:1.75rem; align-items:center; gap:0.35rem; border-radius:var(--floating-item-radius); padding:0.25rem 0.45rem; color:var(--muted-foreground); font-size:var(--panel-detail-font-size); }
   .identity-card :global(footer button:hover),.identity-card :global(footer button:focus-visible) { background:var(--accent); color:var(--foreground); }
   @media (forced-colors:active) { .identity-card { border-color:CanvasText; } }

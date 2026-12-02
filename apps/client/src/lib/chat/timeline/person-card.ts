@@ -117,12 +117,37 @@ export function personCardAvatar(subject: ChatPersonCardSubject): ChatMessageAut
 }
 
 /**
- * Whether the card may offer a direct conversation with the person: a current member whose key is known, outside a
- * direct conversation. The project must still allow private conversations on this device.
+ * Whether the card may offer a direct conversation with the person: a current member whose key is known and whom the
+ * reader has not blocked, outside a direct conversation. The project must still allow private conversations on this
+ * device.
  *
  * @param subject The card subject.
  * @param inDirectConversation Whether the card opens inside a direct conversation.
+ * @param blockedKeys The public keys of the people the reader blocked.
  */
-export function canOfferDirectMessage(subject: ChatPersonCardSubject, inDirectConversation: boolean): boolean {
-  return !inDirectConversation && subject.kind === "person" && subject.standing === "member" && subject.personKey !== null;
+export function canOfferDirectMessage(
+  subject: ChatPersonCardSubject,
+  inDirectConversation: boolean,
+  blockedKeys: ReadonlySet<string>,
+): boolean {
+  return !inDirectConversation
+    && subject.kind === "person"
+    && subject.standing === "member"
+    && subject.personKey !== null
+    && !blockedKeys.has(subject.personKey);
+}
+
+/** Whether a card offers to block the person, to unblock them, or neither. */
+export type PersonBlockOffer = "block" | "unblock" | null;
+
+/**
+ * The block action a card offers: any person whose key is known, whatever their standing, and never a published
+ * agent, whose owner's card carries the action.
+ *
+ * @param subject The card subject.
+ * @param blockedKeys The public keys of the people the reader blocked.
+ */
+export function personBlockOffer(subject: ChatPersonCardSubject, blockedKeys: ReadonlySet<string>): PersonBlockOffer {
+  if (subject.kind !== "person" || subject.personKey === null) return null;
+  return blockedKeys.has(subject.personKey) ? "unblock" : "block";
 }

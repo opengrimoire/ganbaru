@@ -148,9 +148,9 @@ export const contacts = {
     },
   },
   blocked: {
-    heading: "Blocked contacts",
+    heading: "Blocked people",
     emptyTitle: "Nobody is blocked",
-    emptyDescription: "Blocked contacts disappear from every picker and are not notified",
+    emptyDescription: "Blocked people disappear from every picker and are not notified",
     unblock: "Unblock",
   },
   role: {

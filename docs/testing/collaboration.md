@@ -153,6 +153,7 @@ Run last, since it ends the contact.
 | ID | Steps | Expected | Same network | Across networks |
 | --- | --- | --- | --- | --- |
 | BL1 | On A, block B. From B, share a new page of Ben's with A, then unblock B on A. | B receives no signal of the block, and nothing B sends reaches A. B disappears from A's pickers, and after unblocking B is still not a contact until a new contact request. | | |
+| BL2 | After BL1, with B still in a project A shares but no longer a contact, open B's identity card in that project's Chat on A and block B. From B, send A a direct message and mention A in a channel, then unblock B from the card. | The card offers Block, then Unblock with no Message while B is blocked. The direct message and its unread count stay hidden and nothing notifies A, while B's channel message stays readable. Unblocking shows the direct message with its history, and B is not in A's contact list. | | |
 
 ## Maintainer record
 

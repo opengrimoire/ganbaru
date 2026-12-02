@@ -157,11 +157,21 @@ export function privateConversationRows(
     });
 }
 
-/** The project members a private conversation may list: active members other than the reader, ordered by name. */
-export function privateCandidates(members: readonly ScopeMember[], unknownName: string, locale: string): PrivatePersonLabel[] {
+/**
+ * The project members a private conversation may list: active members other than the reader and the people they
+ * blocked, ordered by name.
+ *
+ * @param blockedKeys The public keys of the people the reader blocked.
+ */
+export function privateCandidates(
+  members: readonly ScopeMember[],
+  unknownName: string,
+  locale: string,
+  blockedKeys: ReadonlySet<string>,
+): PrivatePersonLabel[] {
   const collator = new Intl.Collator(locale, { sensitivity: "base" });
   return members
-    .filter((member) => member.status === "active" && !member.isSelf)
+    .filter((member) => member.status === "active" && !member.isSelf && !blockedKeys.has(member.personKey))
     .map((member) => ({ personKey: member.personKey, name: labelOf(member.name, unknownName), admitted: false }))
     .sort((left, right) => collator.compare(left.name, right.name) || left.personKey.localeCompare(right.personKey));
 }

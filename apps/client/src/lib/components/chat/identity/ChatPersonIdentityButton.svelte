@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Ban from "@lucide/svelte/icons/ban";
   import MessageCircle from "@lucide/svelte/icons/message-circle";
   import {
     listPrivateConversations,
@@ -9,10 +10,15 @@
   import {
     canOfferDirectMessage,
     differingPublishedName,
+    personBlockOffer,
     personCardAvatar,
     type ChatPersonCardSubject,
   } from "$lib/chat/timeline/person-card";
+  import { normalizeContactsError, type ContactsErrorCode } from "$lib/api/contacts";
+  import ConfirmDialog from "$lib/components/ui/ConfirmDialog.svelte";
   import { addedFullName } from "$lib/contacts/names";
+  import { contactsMutationErrorKey } from "$lib/contacts/presentation";
+  import { isolateText } from "$lib/i18n/formatters";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { useChat } from "$lib/stores/chat.svelte";
   import { getContacts } from "$lib/stores/contacts.svelte";
@@ -25,6 +31,13 @@
     | { phase: "available"; projectId: string; personKey: string; name: string }
     | { phase: "opening"; projectId: string; personKey: string; name: string }
     | { phase: "failed"; projectId: string; personKey: string; name: string; code: CollaborationErrorCode };
+
+  /** Blocking or unblocking the card's person, keyed by the person it acts on so a failure shows on their card only. */
+  type BlockStep =
+    | { phase: "idle" }
+    | { phase: "confirming"; personKey: string; name: string }
+    | { phase: "saving"; personKey: string }
+    | { phase: "failed"; personKey: string; code: ContactsErrorCode };
 
   /**
    * The identity card of another person or another person's published agent in a shared conversation, opened the same
@@ -55,6 +68,7 @@
   let subjectRequest = 0;
   let action = $state<DirectMessageAction>({ phase: "hidden" });
   let actionRequest = 0;
+  let blockStep = $state.raw<BlockStep>({ phase: "idle" });
 
   const shown = $derived(loadedSubject ?? subject);
   const wanted = $derived(open || previewPending);
@@ -66,6 +80,14 @@
    * row predates it.
    */
   const fullName = $derived(shown.kind === "person" ? addedFullName([shown.name, goesBy], shown.fullName ?? contactFullName(shown.personKey)) : null);
+  const blockedKeys = $derived(new Set(contacts.blocked.map((contact) => contact.publicKey)));
+  const blockOffer = $derived(personBlockOffer(shown, blockedKeys));
+  const blockFailure = $derived(
+    blockStep.phase === "failed" && shown.kind === "person" && shown.personKey === blockStep.personKey
+      ? t(`contacts.list.error.${contactsMutationErrorKey(blockStep.code)}`)
+      : null,
+  );
+
   const projectId = $derived(chat.directConversation ? null : chat.selectedChannel?.projectId ?? null);
 
   function contactFullName(personKey: string | null): string | null {
@@ -92,7 +114,7 @@
     const request = ++actionRequest;
     action = { phase: "hidden" };
     if (!open || !owner || target.kind !== "person" || !target.personKey) return;
-    if (!canOfferDirectMessage(target, chat.directConversation !== null)) return;
+    if (!canOfferDirectMessage(target, chat.directConversation !== null, blockedKeys)) return;
     const personKey = target.personKey;
     listPrivateConversations(owner)
       .then((read) => {
@@ -110,6 +132,47 @@
       case "left": return t("chat.organization.personLeft");
       case "absent": return t("chat.organization.personAbsent");
       case "unknown": return null;
+    }
+  }
+
+  /** Closes the card with `close` and asks to confirm blocking its person. */
+  function askToBlock(close: () => void): void {
+    if (shown.kind !== "person" || shown.personKey === null) return;
+    blockStep = { phase: "confirming", personKey: shown.personKey, name: shown.name };
+    close();
+  }
+
+  /**
+   * Blocks the confirmed person. Inside a direct conversation the person is its partner, so the timeline leaves it,
+   * since the conversation is hidden from then on. A failure reopens the card with the reason.
+   */
+  async function confirmBlock(): Promise<void> {
+    if (blockStep.phase !== "confirming") return;
+    const personKey = blockStep.personKey;
+    const direct = chat.directConversation;
+    blockStep = { phase: "saving", personKey };
+    try {
+      await contacts.block(personKey);
+      blockStep = { phase: "idle" };
+      if (direct) await chat.leaveDirectConversation(direct.conversationId);
+    } catch (error: unknown) {
+      blockStep = { phase: "failed", personKey, code: normalizeContactsError(error).code };
+      open = true;
+    }
+  }
+
+  /** Unblocks the card's person, who keeps no contact when they were never one. */
+  async function unblock(): Promise<void> {
+    if (shown.kind !== "person" || shown.personKey === null) return;
+    const personKey = shown.personKey;
+    const row = contacts.blocked.find((contact) => contact.publicKey === personKey);
+    if (!row) return;
+    blockStep = { phase: "saving", personKey };
+    try {
+      await contacts.unblock({ id: row.id, expectedRevision: row.revision });
+      blockStep = { phase: "idle" };
+    } catch (error: unknown) {
+      blockStep = { phase: "failed", personKey, code: normalizeContactsError(error).code };
     }
   }
 
@@ -168,17 +231,42 @@
       {#if action.phase === "failed"}
         <p class="identity-description person-card-error" role="alert">{t(`collaboration.share.error.${action.code}`)}</p>
       {/if}
+      {#if blockFailure}<p class="identity-description person-card-error" role="alert">{blockFailure}</p>{/if}
     </div>
 
-    {#if action.phase !== "hidden"}
+    {#if action.phase !== "hidden" || blockOffer !== null}
       <footer>
-        <button type="button" disabled={action.phase === "opening"} aria-busy={action.phase === "opening" || undefined} onclick={() => void messagePerson(close)}>
-          <MessageCircle size={13} />{action.phase === "failed" ? t("common.retry") : t("chat.organization.messagePerson")}
-        </button>
+        {#if action.phase !== "hidden"}
+          <button type="button" disabled={action.phase === "opening"} aria-busy={action.phase === "opening" || undefined} onclick={() => void messagePerson(close)}>
+            <MessageCircle size={13} />{action.phase === "failed" ? t("common.retry") : t("chat.organization.messagePerson")}
+          </button>
+        {/if}
+        {#if blockOffer !== null}
+          <button
+            type="button"
+            disabled={blockStep.phase === "saving"}
+            aria-busy={blockStep.phase === "saving" || undefined}
+            onclick={() => (blockOffer === "block" ? askToBlock(close) : void unblock())}
+          >
+            <Ban size={13} />{blockOffer === "block" ? t("chat.organization.blockPerson") : t("chat.organization.unblockPerson")}
+          </button>
+        {/if}
       </footer>
     {/if}
   {/snippet}
 </ChatIdentityPopover>
+
+{#if blockStep.phase === "confirming"}
+  {@const target = blockStep}
+  <ConfirmDialog
+    title={t("contacts.list.blockTitle")}
+    message={t("chat.organization.blockPersonMessage", isolateText(target.name))}
+    confirmLabel={t("chat.organization.blockPerson")}
+    cancelLabel={t("contacts.invite.cancel")}
+    onConfirm={() => void confirmBlock()}
+    onCancel={() => { blockStep = { phase: "idle" }; }}
+  />
+{/if}
 
 <style>
   .person-card-error { color: var(--destructive); }

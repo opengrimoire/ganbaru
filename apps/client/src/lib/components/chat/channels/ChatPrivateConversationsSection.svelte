@@ -46,6 +46,7 @@
   import Notice from "$lib/components/ui/Notice.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { getProjectPeople } from "$lib/stores/project-people.svelte";
+  import { getContacts } from "$lib/stores/contacts.svelte";
   import { listenSyncApplied } from "$lib/api/sync";
   import { CHAT_SYNC_TABLES } from "$lib/chat/sync-presentation";
   import type { ChatDirectConversationTarget } from "$lib/stores/chat.svelte";
@@ -85,6 +86,9 @@
   const localization = getLocalization();
   const { t } = localization;
   const projectPeople = getProjectPeople();
+  const contacts = getContacts();
+  /** The people this person blocked, whom no private conversation lists. */
+  const blockedKeys = $derived(new Set(contacts.blocked.map((contact) => contact.publicKey)));
 
   /** The read of one project's private conversations, keyed by project and token so a late answer never lands on another. */
   type ListRead =
@@ -129,7 +133,7 @@
   const peopleRead = $derived(projectPeople.read(projectId));
   const candidates = $derived(
     peopleRead.phase === "loaded"
-      ? privateCandidates(peopleRead.access.members, t("collaboration.privateChat.unknownPerson"), localization.locale)
+      ? privateCandidates(peopleRead.access.members, t("collaboration.privateChat.unknownPerson"), localization.locale, blockedKeys)
       : [],
   );
 
@@ -157,6 +161,19 @@
     leftOut = {};
     directOpen = false;
     untrack(() => load(target));
+  });
+
+  $effect(() => {
+    void contacts.ensureLoaded().catch(() => undefined);
+  });
+
+  // Blocking or unblocking someone hides or shows their direct conversation, so the list is read again.
+  let shownBlocked: string | null = null;
+  $effect(() => {
+    const signature = [...blockedKeys].sort().join(",");
+    const previous = shownBlocked;
+    shownBlocked = signature;
+    if (previous !== null && previous !== signature) untrack(() => load(projectId));
   });
 
   // Leaving a direct conversation rereads the list, so its count reflects the reading done while it was open.

@@ -314,8 +314,8 @@ describe("ChatOrganizationalMessage", () => {
     expect(card?.querySelector("strong")?.textContent).toBe("Bee");
     expect(card?.textContent).toContain("Goes by Beatriz");
     expect(card?.textContent).toContain("Beatriz Ruiz");
-    expect(card?.textContent).toContain("In your contacts");
-    expect(card?.textContent).toContain("Member of this conversation");
+    expect(card?.textContent).not.toContain("contacts");
+    expect(card?.textContent).not.toContain("Member");
 
     document.body.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
     await tick();
@@ -354,7 +354,7 @@ describe("ChatOrganizationalMessage", () => {
     expect(mention?.textContent).toBe("@Bea");
     mention?.click();
     await vi.waitFor(() => {
-      expect(document.body.querySelector(".identity-card")?.textContent).toContain("Member of this conversation");
+      expect(document.body.querySelector(".identity-card")?.textContent).toContain("Goes by Beatriz");
     });
     expect(listChatConversationPeople).toHaveBeenCalledWith("conversation:general");
     expect(document.body.querySelector(".identity-card strong")?.textContent).toBe("Bee");

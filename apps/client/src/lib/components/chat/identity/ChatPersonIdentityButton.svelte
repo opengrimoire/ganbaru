@@ -62,9 +62,6 @@
     ?? (presentation === "mention" ? `@${shown.name}` : shown.name));
   const goesBy = $derived(shown.kind === "person" ? differingPublishedName(shown.name, shown.publishedName) : null);
   const fullName = $derived(shown.kind === "person" ? addedFullName([shown.name, goesBy], shown.fullName) : null);
-  const isContact = $derived(shown.kind === "person" && shown.personKey !== null && contacts.loaded
-    ? contacts.activeContacts.some((contact) => contact.publicKey === shown.personKey)
-    : null);
   const projectId = $derived(chat.directConversation ? null : chat.selectedChannel?.projectId ?? null);
 
   $effect(() => {
@@ -100,7 +97,7 @@
   function standingLabel(): string | null {
     if (shown.kind === "published_agent") return shown.left ? t("chat.organization.personLeft") : null;
     switch (shown.standing) {
-      case "member": return t("chat.organization.personMember");
+      case "member": return null;
       case "left": return t("chat.organization.personLeft");
       case "absent": return t("chat.organization.personAbsent");
       case "unknown": return null;
@@ -157,8 +154,6 @@
     <div class="identity-body">
       {#if shown.kind === "published_agent"}
         <p class="identity-description">{t("chat.organization.publishedAgentIdentity")}</p>
-      {:else if isContact !== null}
-        <p class="identity-description">{isContact ? t("chat.organization.personInContacts") : t("chat.organization.personNotInContacts")}</p>
       {/if}
       {#if standingLabel()}<p class="identity-description">{standingLabel()}</p>{/if}
       {#if action.phase === "failed"}

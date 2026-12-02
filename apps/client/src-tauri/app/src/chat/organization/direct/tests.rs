@@ -574,6 +574,67 @@ fn a_scheduled_direct_request_for_another_conversation_fails_visibly() {
     });
 }
 
+#[test]
+fn a_scheduled_direct_message_mentions_a_reader_and_refuses_one_who_no_longer_reads_at_send() {
+    tauri::async_runtime::block_on(async {
+        let pool = seeded_pool().await;
+        let outsider = schedule(&pool, {
+            let mut request = post("command:outsider", DIRECT, "@someone");
+            request.references = vec![mention(OUTSIDER)];
+            request
+        })
+        .await;
+        assert_eq!(
+            outsider.unwrap_err().field.as_deref(),
+            Some("references"),
+            "scheduling checks that the person reads the conversation"
+        );
+
+        // Only the local person reads this personal fixture.
+        let author = local_participant_id(&pool).await.unwrap();
+        let mut request = post("command:later", DIRECT, "@someone");
+        request.references = vec![mention(&author)];
+        let stored = schedule(&pool, request.clone()).await.unwrap();
+        assert!(matches!(
+            &stored.references[..],
+            [ChatMessageReference::Participant { participant_id, .. }]
+                if participant_id.as_str() == author
+        ));
+        let columns: (Option<String>, Option<String>) = sqlx::query_as(
+            "SELECT person_id, participant_id FROM chat_scheduled_message_references",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(columns, (Some(author.clone()), None));
+
+        // The person stops reading the conversation before the send.
+        sqlx::query("UPDATE chat_scheduled_message_references SET person_id = ?")
+            .bind(OUTSIDER)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let mut stale = request.clone();
+        stale.references = vec![mention(OUTSIDER)];
+        claim(&pool, "claim:a").await;
+        let id = scheduled_id();
+        let send = ScheduledSend {
+            scheduled_message_id: &id,
+            claim_token: "claim:a",
+            occurrence: None,
+        };
+        let Err(refused) = post_scheduled_direct_message(&pool, DEVICE, &stale, send).await else {
+            panic!("a send mentioning someone who no longer reads posted");
+        };
+        assert_eq!(refused.field.as_deref(), Some("references"));
+        let items: i64 = sqlx::query_scalar("SELECT count(*) FROM chat_conversation_items")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(items, 0, "a refused send posts nothing");
+    });
+}
+
 /// Puts one message in the fixture channel, whose history a channel link reads from.
 async fn seed_channel_message(pool: &SqlitePool) {
     let author = local_participant_id(pool).await.unwrap();

@@ -1820,7 +1820,9 @@ pub const SCHEDULED_ATTACHMENT_REFERENCES: OwnedTable = OwnedTable {
 
 /// `chat_scheduled_message_references`, the mention spans of one scheduled message in order.
 /// A row whose participant, channel, or working folder is gone is not materialized; a task or
-/// Notes page mention keeps no foreign key, so the send refuses it once its target is gone.
+/// Notes page mention keeps no foreign key, so the send refuses it once its target is gone. A
+/// person mention names its person in `person_id`, which has no participant row on other
+/// people's devices, so the send refuses it once the person no longer reads the conversation.
 pub const SCHEDULED_REFERENCES: OwnedTable = OwnedTable {
     table: "chat_scheduled_message_references",
     parent_column: "scheduled_message_id",
@@ -1840,6 +1842,7 @@ pub const SCHEDULED_REFERENCES: OwnedTable = OwnedTable {
         optional_text("execution_environment_id", MAX_ENVIRONMENT_ID_CHARS),
         optional_row_key("task_id"),
         optional_row_key("page_id"),
+        optional_row_key("person_id"),
     ],
     references: &[
         OwnedReference {

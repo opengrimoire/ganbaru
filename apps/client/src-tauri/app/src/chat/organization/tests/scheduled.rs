@@ -546,6 +546,7 @@ fn scheduled_request_mismatch_passes_a_row_with_its_stored_references() {
         insert_scheduled_reference(
             &mut transaction,
             &scheduled_message_id,
+            &ChatConversationId::new("conversation:review").unwrap(),
             &request.references[0],
             0,
         )

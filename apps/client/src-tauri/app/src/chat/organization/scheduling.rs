@@ -180,13 +180,14 @@ impl StoredRequest {
         }
     }
 
-    /// Refuses a request whose destination cannot take it now.
-    async fn require_destination(&self, pool: &SqlitePool) -> ChatResult<()> {
+    /// Refuses a request whose destination cannot take it now, and returns the conversation it
+    /// posts to.
+    async fn require_destination(&self, pool: &SqlitePool) -> ChatResult<ChatConversationId> {
         match self {
             Self::Channel(request) => require_scheduled_destination(pool, request).await,
             Self::Direct(request) => {
                 super::direct::read_direct_conversation(pool, &request.conversation_id).await?;
-                Ok(())
+                Ok(request.conversation_id.clone())
             }
         }
     }
@@ -223,7 +224,7 @@ async fn store_scheduled(
     let serialized = request.validate()?;
     let now = now_timestamp()?;
     let first_occurrence_at = validate_schedule(&scheduled_for, recurrence.as_ref(), &now)?;
-    request.require_destination(pool).await?;
+    let conversation_id = request.require_destination(pool).await?;
     validate_scheduled_attachments(pool, request.attachment_ids()).await?;
     if let Some(existing) =
         sqlx::query("SELECT request_data, scheduled_for FROM chat_scheduled_messages WHERE id = ?")
@@ -313,8 +314,14 @@ async fn store_scheduled(
     )
     .await?;
     for (index, reference) in request.references().iter().enumerate() {
-        insert_scheduled_reference(&mut transaction, &scheduled_message_id, reference, index)
-            .await?;
+        insert_scheduled_reference(
+            &mut transaction,
+            &scheduled_message_id,
+            &conversation_id,
+            reference,
+            index,
+        )
+        .await?;
     }
     transaction.commit().await.map_err(persistence_error)?;
     read_scheduled_message(pool, &scheduled_message_id).await
@@ -346,11 +353,12 @@ fn validate_schedule(
 }
 
 /// Refuses a scheduled `message` whose channel is archived, whose reply thread is not in the
-/// channel's conversation, or whose mentions would widen the scope of work it continues.
+/// channel's conversation, or whose mentions would widen the scope of work it continues, and
+/// returns the channel's conversation.
 async fn require_scheduled_destination(
     pool: &SqlitePool,
     message: &PostChatMessageCommand,
-) -> ChatResult<()> {
+) -> ChatResult<ChatConversationId> {
     let channel = super::super::channels::read_channel(pool, &message.channel_id).await?;
     if channel.archived_at.is_some() {
         return Err(ChatError::new(
@@ -375,7 +383,8 @@ async fn require_scheduled_destination(
             .and_then(|invocation| invocation.active_assignment.as_ref())
             .is_some(),
         &message.references,
-    )
+    )?;
+    Ok(channel.conversation_id)
 }
 
 /// Refuses a scheduled request whose stored content would not fit one sync operation: the
@@ -421,13 +430,26 @@ pub(super) struct ScheduledReferenceTarget {
     pub(super) execution_environment_id: Option<String>,
     pub(super) task_id: Option<String>,
     pub(super) page_id: Option<String>,
+    /// The person a person mention names, who needs no participant row.
+    pub(super) person_id: Option<String>,
 }
 
-/// The columns a stored mention of `reference` holds.
+/// The columns a stored mention of `reference` holds. A person mention keeps its person in
+/// `person_id`, since people of a shared space have no participant row on each other's devices.
 pub(super) fn scheduled_reference_target(
     reference: &ChatMessageReference,
 ) -> ScheduledReferenceTarget {
     match reference {
+        ChatMessageReference::Participant {
+            participant_id,
+            participant_kind,
+            ..
+        } if super::direct::is_person_mention(reference) => ScheduledReferenceTarget {
+            kind: "participant".to_owned(),
+            participant_kind: Some(wire_participant_kind(*participant_kind).to_owned()),
+            person_id: Some(participant_id.as_str().to_owned()),
+            ..Default::default()
+        },
         ChatMessageReference::Participant {
             participant_id,
             participant_kind,
@@ -489,46 +511,51 @@ pub(super) fn scheduled_reference_target(
     }
 }
 
+/// Stores `reference` as mention `ordinal` of `scheduled_message_id`, which posts to
+/// `conversation_id`. A person mention must name someone who reads that conversation, as posting
+/// checks again; any other participant mention must name a participant row of its kind.
 pub(super) async fn insert_scheduled_reference(
     transaction: &mut Transaction<'_, Sqlite>,
     scheduled_message_id: &ChatScheduledMessageId,
+    conversation_id: &ChatConversationId,
     reference: &ChatMessageReference,
     ordinal: usize,
 ) -> ChatResult<()> {
     let metadata = reference.metadata();
-    if let ChatMessageReference::Participant {
-        participant_id,
-        participant_kind,
-        ..
-    } = reference
-    {
-        let stored_kind = sqlx::query_scalar::<_, String>(
-            "SELECT participant_kind FROM chat_participants WHERE id = ?",
-        )
-        .bind(participant_id.as_str())
-        .fetch_optional(&mut **transaction)
-        .await
-        .map_err(persistence_error)?
-        .ok_or_else(|| {
-            // Scheduled mentions keep a participant row per mention, which another person of a
-            // shared space does not have on this device.
-            if ganbaru_sync_contracts::chat_agents::is_person_participant_key(
+    match reference {
+        ChatMessageReference::Participant { participant_id, .. }
+            if super::direct::is_person_mention(reference) =>
+        {
+            crate::chat::shared_authors::require_conversation_reader_on(
+                transaction,
+                conversation_id.as_str(),
                 participant_id.as_str(),
-            ) {
-                ChatError::validation(
-                    "references",
-                    "A scheduled message cannot mention another person yet",
-                )
-            } else {
-                ChatError::validation("references", "Referenced participant was not found")
-            }
-        })?;
-        if stored_kind != wire_participant_kind(*participant_kind) {
-            return Err(ChatError::validation(
-                "references",
-                "Referenced participant identity is stale",
-            ));
+            )
+            .await?;
         }
+        ChatMessageReference::Participant {
+            participant_id,
+            participant_kind,
+            ..
+        } => {
+            let stored_kind = sqlx::query_scalar::<_, String>(
+                "SELECT participant_kind FROM chat_participants WHERE id = ?",
+            )
+            .bind(participant_id.as_str())
+            .fetch_optional(&mut **transaction)
+            .await
+            .map_err(persistence_error)?
+            .ok_or_else(|| {
+                ChatError::validation("references", "Referenced participant was not found")
+            })?;
+            if stored_kind != wire_participant_kind(*participant_kind) {
+                return Err(ChatError::validation(
+                    "references",
+                    "Referenced participant identity is stale",
+                ));
+            }
+        }
+        _ => {}
     }
     let target = scheduled_reference_target(reference);
     sqlx::query(
@@ -536,8 +563,8 @@ pub(super) async fn insert_scheduled_reference(
             (scheduled_message_id, reference_kind, label_snapshot,
              plain_text_projection, start_offset, end_offset, participant_id,
              participant_kind, channel_id, working_folder_id, path_kind,
-             relative_path, execution_environment_id, task_id, page_id, ordinal)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+             relative_path, execution_environment_id, task_id, page_id, person_id, ordinal)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(scheduled_message_id.as_str())
     .bind(&target.kind)
@@ -554,6 +581,7 @@ pub(super) async fn insert_scheduled_reference(
     .bind(&target.execution_environment_id)
     .bind(&target.task_id)
     .bind(&target.page_id)
+    .bind(&target.person_id)
     .bind(i64::try_from(ordinal).unwrap_or(i64::MAX))
     .execute(&mut **transaction)
     .await
@@ -794,7 +822,7 @@ pub(super) async fn apply_scheduled_update(
     if serialized == stored_request && timing.is_none() && !rule_changed {
         return read_scheduled_message(&pool, &scheduled_message_id).await;
     }
-    message.require_destination(&pool).await?;
+    let conversation_id = message.require_destination(&pool).await?;
     if attachments_changed {
         validate_scheduled_attachments(&pool, message.attachment_ids()).await?;
     }
@@ -835,8 +863,14 @@ pub(super) async fn apply_scheduled_update(
         .await
         .map_err(persistence_error)?;
     for (index, reference) in message.references().iter().enumerate() {
-        insert_scheduled_reference(&mut transaction, &scheduled_message_id, reference, index)
-            .await?;
+        insert_scheduled_reference(
+            &mut transaction,
+            &scheduled_message_id,
+            &conversation_id,
+            reference,
+            index,
+        )
+        .await?;
     }
     if attachments_changed {
         replace_scheduled_attachments(
@@ -1212,7 +1246,8 @@ async fn read_scheduled_references(
 ) -> ChatResult<Vec<ScheduledReferenceTarget>> {
     let rows = sqlx::query(
         "SELECT reference_kind, participant_id, participant_kind, channel_id, working_folder_id,
-                path_kind, relative_path, execution_environment_id, task_id, page_id
+                path_kind, relative_path, execution_environment_id, task_id, page_id,
+                person_id
          FROM chat_scheduled_message_references
          WHERE scheduled_message_id = ? ORDER BY ordinal",
     )
@@ -1237,6 +1272,7 @@ async fn read_scheduled_references(
                     .map_err(persistence_error)?,
                 task_id: row.try_get("task_id").map_err(persistence_error)?,
                 page_id: row.try_get("page_id").map_err(persistence_error)?,
+                person_id: row.try_get("person_id").map_err(persistence_error)?,
             })
         })
         .collect()

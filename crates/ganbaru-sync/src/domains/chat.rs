@@ -1211,7 +1211,8 @@ fn validate_recurrence(group: GroupId, fields: &[Field]) -> Result<(), AdapterEr
 }
 
 /// The mention references of a scheduled message: well-formed spans, distinct per message, each
-/// naming exactly the target its kind needs.
+/// naming exactly the target its kind needs. A participant mention names an agent row in
+/// `participant_id` or a person, who is no agent, in `person_id`.
 fn scheduled_references(bytes: &[u8]) -> Result<(), AdapterError> {
     let rows = codec::decode(&SCHEDULED_REFERENCES, bytes)
         .map_err(|_| AdapterError("chat scheduled references encoding"))?;
@@ -1232,6 +1233,7 @@ fn scheduled_references(bytes: &[u8]) -> Result<(), AdapterError> {
             environment,
             task,
             page,
+            person,
         ] = row.fields.as_slice()
         else {
             return Err(AdapterError("chat scheduled reference value"));
@@ -1246,7 +1248,7 @@ fn scheduled_references(bytes: &[u8]) -> Result<(), AdapterError> {
         }
         let set = |field: &Field| !matches!(field, Field::Null);
         let shape = [
-            set(participant),
+            set(participant) || set(person),
             set(participant_kind),
             set(channel),
             set(folder),
@@ -1265,8 +1267,13 @@ fn scheduled_references(bytes: &[u8]) -> Result<(), AdapterError> {
             "notes_page" => [false, false, false, false, false, false, false, false, true],
             _ => [false, false, false, false, false, false, true, false, false],
         };
-        if shape != expected {
+        if shape != expected || (set(participant) && set(person)) {
             return Err(AdapterError("chat scheduled reference target"));
+        }
+        if set(person)
+            && (!is_person_participant_key(text(person)?) || text(participant_kind)? == "ai_agent")
+        {
+            return Err(AdapterError("chat scheduled person mention"));
         }
         optional_one_of(
             participant_kind,

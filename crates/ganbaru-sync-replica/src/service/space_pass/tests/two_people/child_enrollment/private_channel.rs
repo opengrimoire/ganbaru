@@ -675,3 +675,4 @@ fn a_private_channel_reaches_a_device_linked_later_without_the_person_key() {
 }
 
 mod joined_siblings;
+mod member_founded;

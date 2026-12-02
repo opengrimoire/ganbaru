@@ -536,6 +536,31 @@ impl SyncFiles {
         }
     }
 
+    /// The charter this device keeps for a founding of a shared space rooted at `root` that has
+    /// not finished, see [`SpaceFiles::founding_path`]. A member's founding is kept while the
+    /// parent's anchor has not sequenced its bind, so this answers whether such a founding still
+    /// waits. A kept file that does not decode is passed over.
+    pub fn kept_founding_for(
+        &self,
+        root: &ganbaru_sync_contracts::ScopeRoot,
+    ) -> Result<Option<SignedCharter>, String> {
+        Ok(self.kept_foundings()?.into_iter().find(|charter| {
+            matches!(&charter.charter.kind, ganbaru_sync_contracts::SpaceKind::Shared { root: kept, .. } if kept == root)
+        }))
+    }
+
+    /// Every charter this device keeps for a founding of a shared space that has not finished,
+    /// see [`Self::kept_founding_for`]. A kept file that does not decode is passed over.
+    pub fn kept_foundings(&self) -> Result<Vec<SignedCharter>, String> {
+        let mut kept = Vec::new();
+        for space in self.stored_spaces()? {
+            if let KeptFounding::Charter(charter) = self.space(&space).read_founding()? {
+                kept.push(*charter);
+            }
+        }
+        Ok(kept)
+    }
+
     /// Directory of the vault's device-local sync files.
     pub fn vault_directory(&self) -> PathBuf {
         self.directory.join(&self.vault_id)

@@ -255,17 +255,25 @@ pub struct BoundChild {
     pub charter_digest: Digest32,
     /// Whether this replica installed the child's charter.
     pub chartered: bool,
+    /// The device of the member who founded the child and anchors it, for a member child
+    /// space; `None` when the parent's anchor founded it.
+    pub founder_device_id: Option<String>,
 }
 
+/// A raw `sync_binds` row joined to its child space: id, membership, charter digest, whether
+/// the charter is installed, and the founder device.
+type BoundChildRow = (Vec<u8>, String, Vec<u8>, bool, Option<String>);
+
 /// The child spaces `conn` records under `parent` that the parent's selected log binds, one per
-/// bind revision, in bind order, leaving out a bind that applied as void. A child recorded with a membership this build does not know
-/// fails as corrupt.
+/// bind revision, in bind order, leaving out a bind that applied as void. A child recorded with
+/// a membership this build does not know fails as corrupt.
 pub async fn bound_children(
     conn: &mut SqliteConnection,
     parent: SpaceId,
 ) -> SyncResult<Vec<BoundChild>> {
-    let rows: Vec<(Vec<u8>, String, Vec<u8>, bool)> = sqlx::query_as(
-        "SELECT space.space_id, space.membership, bind.charter_digest, space.charter IS NOT NULL
+    let rows: Vec<BoundChildRow> = sqlx::query_as(
+        "SELECT space.space_id, space.membership, bind.charter_digest, space.charter IS NOT NULL,
+                bind.founder_device_id
          FROM sync_binds bind
          JOIN sync_spaces space
            ON space.space_id = bind.child_space_id AND space.parent_space_id = bind.space_id
@@ -276,21 +284,24 @@ pub async fn bound_children(
     .fetch_all(&mut *conn)
     .await?;
     rows.into_iter()
-        .map(|(space, membership, digest, chartered)| {
-            let membership = match membership.as_str() {
-                "inherit" => SpaceMembership::Inherit,
-                "explicit" => SpaceMembership::Explicit,
-                _ => return Err(corrupt("child space membership")),
-            };
-            Ok(BoundChild {
-                space: SpaceId::from_slice(&space)
-                    .ok_or_else(|| corrupt("child space id length"))?,
-                membership,
-                charter_digest: Digest32::try_from(digest.as_slice())
-                    .map_err(|_| corrupt("bind charter digest length"))?,
-                chartered,
-            })
-        })
+        .map(
+            |(space, membership, digest, chartered, founder_device_id)| {
+                let membership = match membership.as_str() {
+                    "inherit" => SpaceMembership::Inherit,
+                    "explicit" => SpaceMembership::Explicit,
+                    _ => return Err(corrupt("child space membership")),
+                };
+                Ok(BoundChild {
+                    space: SpaceId::from_slice(&space)
+                        .ok_or_else(|| corrupt("child space id length"))?,
+                    membership,
+                    charter_digest: Digest32::try_from(digest.as_slice())
+                        .map_err(|_| corrupt("bind charter digest length"))?,
+                    chartered,
+                    founder_device_id,
+                })
+            },
+        )
         .collect()
 }
 

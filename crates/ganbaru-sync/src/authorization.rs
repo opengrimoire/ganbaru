@@ -26,11 +26,11 @@ use std::sync::Arc;
 use ganbaru_contacts::PersonPublicKey;
 use ganbaru_sync_contracts::bounds::DISCOVERY_KEY_BYTES;
 use ganbaru_sync_contracts::{
-    AdminPublicKey, AuthorizationRecord, Capabilities, ChainLink, Content, DeviceCertificate,
-    DeviceKind, DevicePublicKey, DeviceRole, Digest32, EncryptionPublicKey, Entry, Envelope,
-    KeyEnvelope, KeyEpoch, KeyId, Proposal, ProposalRejection, ScopeRoot, Seq, Sequencing, Server,
-    SetRole, SignedCharter, SpaceId, SpaceKind, SpaceMembership, SpaceParent, VersionVector,
-    WriterId, device_id_matches,
+    AdminPublicKey, AuthorizationRecord, Capabilities, ChainLink, ChildSpace, Content,
+    DeviceCertificate, DeviceKind, DevicePublicKey, DeviceRole, Digest32, EncryptionPublicKey,
+    Entry, Envelope, KeyEnvelope, KeyEpoch, KeyId, Proposal, ProposalRejection, ScopeKind,
+    ScopeRoot, Seq, Sequencing, Server, SetRole, SignedCharter, SpaceId, SpaceKind,
+    SpaceMembership, SpaceParent, VersionVector, WriterId, device_id_matches,
 };
 use sqlx::SqliteConnection;
 
@@ -358,6 +358,18 @@ pub(crate) struct BindState {
     pub(crate) cutoffs: BTreeMap<WriterId, Seq>,
     /// When the proposal was created.
     pub(crate) created_at_ms: i64,
+    /// The member whose device founded and anchors a member child space, with that device;
+    /// `None` for a child space the log's anchor founded and for a scope bind.
+    pub(crate) founder: Option<BindFounder>,
+}
+
+/// The person and device that founded a member child space.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct BindFounder {
+    /// The founding member.
+    pub(crate) person: PersonPublicKey,
+    /// The founding device, which the child's charter names as its anchor.
+    pub(crate) device_id: String,
 }
 
 /// A space key rotation the anchor seals as the entry right after the one that needs it: a
@@ -940,7 +952,10 @@ impl AuthState {
             Entry::ServerConfig(_) => {}
             // A space hangs from one root, a root belongs to one space, and a log never binds a
             // root of its own space to itself.
-            Entry::ChildSpace(_) | Entry::ScopeBind(_) => {
+            Entry::ChildSpace(_) | Entry::MemberChild(_) | Entry::ScopeBind(_) => {
+                if let Entry::MemberChild(child) = &proposal.entry {
+                    self.check_member_child(record, child)?;
+                }
                 let Some((space, root)) = proposal.entry.binding() else {
                     return Err(ProposalRejection::Malformed);
                 };
@@ -1430,6 +1445,54 @@ impl AuthState {
         Ok(())
     }
 
+    /// Whether `record`, a member child space entry, follows from what its signing device's
+    /// person holds: a live device of a live member founds a restricted child of a shared space,
+    /// a channel only with `manage_channels`, and a direct conversation as any member. Other
+    /// roots stay with the anchor's child space entry.
+    fn check_member_child(
+        &self,
+        record: &AuthorizationRecord,
+        child: &ChildSpace,
+    ) -> Result<(), ProposalRejection> {
+        if self.personal {
+            return Err(ProposalRejection::NotPermitted);
+        }
+        if child.membership != SpaceMembership::Explicit {
+            return Err(ProposalRejection::Malformed);
+        }
+        let (device_id, signer) = self.signing_device(&record.proposal.proposal)?;
+        if self
+            .pending_removal_devices()
+            .iter()
+            .any(|pending| pending == device_id)
+        {
+            return Err(ProposalRejection::DeviceRemoved);
+        }
+        let needed = match child.root.kind {
+            ScopeKind::ChatChannel => Capabilities::MANAGE_CHANNELS,
+            ScopeKind::ChatConversation => Capabilities::NONE,
+            ScopeKind::Project | ScopeKind::NotesFolder | ScopeKind::NotesPage => {
+                return Err(ProposalRejection::NotPermitted);
+            }
+        };
+        if !self.capabilities_of(&signer.person).grants(needed) {
+            return Err(ProposalRejection::NotPermitted);
+        }
+        Ok(())
+    }
+
+    /// The person and device whose device key signed `proposal`, enrolled or removed since.
+    pub(crate) fn bind_founder(&self, proposal: &Proposal) -> Option<BindFounder> {
+        let key = proposal.device_author()?;
+        self.devices
+            .iter()
+            .find(|(_, device)| device.device_key == key)
+            .map(|(device_id, device)| BindFounder {
+                person: device.person,
+                device_id: device_id.clone(),
+            })
+    }
+
     /// The parent a space parent entry named, which the anchor mirrors people from in place of
     /// the charter's parent.
     pub(crate) fn parent_link(&self) -> Option<&SpaceParent> {
@@ -1752,11 +1815,11 @@ impl AuthState {
                 }
             }
             Entry::ServerConfig(config) => self.server = config.server.clone(),
-            Entry::ChildSpace(_) | Entry::ScopeBind(_) => {
+            Entry::ChildSpace(_) | Entry::MemberChild(_) | Entry::ScopeBind(_) => {
                 let proposal = &record.proposal.proposal;
                 if let Some((space, root)) = proposal.entry.binding() {
                     let (membership, charter_digest) = match &proposal.entry {
-                        Entry::ChildSpace(child) => {
+                        Entry::ChildSpace(child) | Entry::MemberChild(child) => {
                             (Some(child.membership), Some(child.charter_digest))
                         }
                         _ => (None, None),
@@ -1764,6 +1827,10 @@ impl AuthState {
                     let cutoffs = match &record.sequencing {
                         Sequencing::Bind { cutoffs } => cutoffs.iter().copied().collect(),
                         _ => BTreeMap::new(),
+                    };
+                    let founder = match &proposal.entry {
+                        Entry::MemberChild(_) => self.bind_founder(proposal),
+                        _ => None,
                     };
                     Arc::make_mut(&mut self.binds).insert(
                         record.revision,
@@ -1774,6 +1841,7 @@ impl AuthState {
                             charter_digest,
                             cutoffs,
                             created_at_ms: proposal.created_at_ms,
+                            founder,
                         },
                     );
                 }

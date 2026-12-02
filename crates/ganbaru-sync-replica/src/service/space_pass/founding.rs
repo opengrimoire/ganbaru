@@ -14,8 +14,8 @@ use ganbaru_contacts::PersonPublicKey;
 use ganbaru_handoff::pairing::PairingManager;
 use ganbaru_sync::{AuthorizationView, SpaceContext};
 use ganbaru_sync_contracts::{
-    AdminKeyPair, Charter, ChildSpace, Digest32, Entry, ScopeRoot, SetRole, SignedCharter,
-    SignedProposal, SpaceId, SpaceKind, SpaceMembership, sign_charter,
+    AdminKeyPair, AdminPublicKey, Charter, ChildSpace, Digest32, Entry, ScopeRoot, SetRole,
+    SignedCharter, SignedProposal, SpaceId, SpaceKind, SpaceMembership, sign_charter,
 };
 use std::collections::BTreeSet;
 use tokio::sync::oneshot;
@@ -86,8 +86,10 @@ impl Spaces {
         founded
     }
 
-    /// Founds the requested child spaces whose parent is among `ready`, the shared spaces this
-    /// pass may sequence in, and refuses the others. Returns whether a request founded one.
+    /// Founds the requested child spaces: one whose parent is among `ready`, the shared spaces
+    /// this pass may sequence in, is bound here, and one under a parent another device anchors
+    /// is founded as a member child space whose bind that anchor sequences, see
+    /// [`Self::found_member`]. Returns whether a request founded or placed one.
     pub(in crate::service) async fn found_children<H: SyncHost>(
         &mut self,
         personal: &Session<'_, H>,
@@ -99,20 +101,27 @@ impl Spaces {
         let mut founded = false;
         for request in requests {
             let outcome = match request.child_of {
-                Some(child_of) if ready.contains(&child_of.parent) => {
-                    self.found(
-                        personal,
-                        manager,
-                        BindIn::Shared(child_of),
-                        records,
-                        &request.root,
-                    )
-                    .await
-                }
-                Some(_) => Err(
-                    "this device may not sequence in the shared space the scope lives in"
-                        .to_string(),
-                ),
+                Some(child_of) => match anchors_parent(personal, manager, child_of.parent).await {
+                    Ok(true) if ready.contains(&child_of.parent) => {
+                        self.found(
+                            personal,
+                            manager,
+                            BindIn::Shared(child_of),
+                            records,
+                            &request.root,
+                        )
+                        .await
+                    }
+                    Ok(true) => Err(
+                        "this device may not sequence in the shared space the scope lives in"
+                            .to_string(),
+                    ),
+                    Ok(false) => {
+                        self.found_member(personal, manager, child_of, &request.root)
+                            .await
+                    }
+                    Err(error) => Err(error),
+                },
                 None => Err(
                     "a space under the personal space is founded by the personal pass".to_string(),
                 ),
@@ -264,53 +273,10 @@ impl Spaces {
             &bind_in,
         )
         .await?;
-        let keys = personal.keys.clone();
-        let vault_id = personal.files.vault_id.clone();
-        let device = blocking(move || ensure_device_key(keys.as_ref(), &vault_id)).await?;
         let now = now_ms()?;
         let root = root.clone();
-        // A share whose baseline could not restate every row it moves is refused before
-        // anything is proposed, naming those rows.
-        {
-            let mut conn = acquire(&personal.pool).await?;
-            personal
-                .engine
-                .check_shareable(&mut conn, log.space, &root, &person.public_key())
-                .await
-                .map_err(|error| format!("share the scope: {error}"))?;
-        }
-        let mut charter = Charter {
-            space: log.space,
-            founder: person.public_key(),
-            kind: SpaceKind::Shared {
-                parent: log.space,
-                root: root.clone(),
-            },
-            anchor_device_id: own_device_id.clone(),
-            anchor_device_key: device.public_key(),
-            anchor_tls_fingerprint: tls_fingerprint(manager.certificate()?.as_ref()),
-            // Replaced below by the key of the new space, which the id does not depend on.
-            anchor_admin_key: log.admin.public_key(),
-            recovery_admin_key: view.kit_admin_key,
-            discovery_key: *ganbaru_handoff::discovery::DiscoveryKey::generate()?.as_bytes(),
-            created_at_ms: i64::try_from(now)
-                .map_err(|_| "the clock is out of range".to_string())?,
-        };
-        let space = charter
-            .shared_space_id()
-            .ok_or_else(|| "a shared charter has a shared space id".to_string())?;
-        let keys = personal.keys.clone();
-        let vault_id = personal.files.vault_id.clone();
-        let admin = blocking(move || ensure_admin_key(keys.as_ref(), &vault_id, &space)).await?;
-        charter.space = space;
-        charter.anchor_admin_key = admin.public_key();
         let charter =
-            sign_charter(&charter, &person).map_err(|error| format!("sign charter: {error}"))?;
-        // The charter is kept before the bind names its digest, so a founding cut short after
-        // the bind resumes with this charter, see [`Self::resume_foundings`].
-        let files = personal.files.space(&charter.charter.space);
-        let kept = charter.clone();
-        blocking(move || files.write_founding(&kept)).await?;
+            kept_charter(personal, manager, &person, log.space, &root, &view, now).await?;
         #[cfg(test)]
         let cut_key = root.key.as_str().to_string();
         let bind = authority::propose(
@@ -335,10 +301,105 @@ impl Spaces {
         Ok(charter)
     }
 
+    /// Founds a restricted child space rooted at `root` under `child_of.parent`, a shared space
+    /// another device anchors, as a member child space: this device anchors the child, and the
+    /// bind is a [`Entry::MemberChild`] its device key signs into the parent's outbox, which
+    /// travels to the parent's anchor like any other proposal of a member, directly or sealed
+    /// through the relay. The charter is kept until that bind lands, when
+    /// [`Self::resume_foundings`] finishes the founding, or is finally refused, when it is
+    /// dropped and the root stays held for a new attempt. A founding of the same root already
+    /// waiting answers with its charter. Returns the charter before the bind is sequenced.
+    async fn found_member<H: SyncHost>(
+        &mut self,
+        personal: &Session<'_, H>,
+        manager: &PairingManager,
+        child_of: ChildOf,
+        root: &ScopeRoot,
+    ) -> Result<SignedCharter, String> {
+        if child_of.membership != SpaceMembership::Explicit {
+            return Err(
+                "a space that follows the parent's people is founded by the parent's anchor"
+                    .to_string(),
+            );
+        }
+        let Some(person) = personal.host.person_key(&personal.ctx.person_key).await? else {
+            return Err("the person key that founds a shared space is missing".to_string());
+        };
+        let files = personal.files.clone();
+        let wanted = root.clone();
+        if let Some(kept) = blocking(move || files.kept_founding_for(&wanted)).await? {
+            return Ok(kept);
+        }
+        let own_device_id = manager.device_id()?;
+        let session = shared_session(
+            personal,
+            SpaceContext {
+                space: child_of.parent,
+                person_key: personal.ctx.person_key,
+            },
+        )?;
+        let (parent_view, personal_view) = {
+            let mut conn = acquire(&personal.pool).await?;
+            let read = |error: ganbaru_sync::SyncError| format!("read sync authorization: {error}");
+            let parent_view = session
+                .engine
+                .authorization(&mut conn, &session.ctx)
+                .await
+                .map_err(read)?
+                .ok_or_else(|| "the parent space has no selected log".to_string())?;
+            let personal_view = personal
+                .engine
+                .authorization(&mut conn, &personal.ctx)
+                .await
+                .map_err(read)?
+                .ok_or_else(|| "the personal space has no selected log".to_string())?;
+            (parent_view, personal_view)
+        };
+        if parent_view.anchor_device_id == own_device_id {
+            return Err(
+                "this device may not sequence in the shared space the scope lives in".to_string(),
+            );
+        }
+        if parent_view.closed_revision.is_some() {
+            return Err("the parent space is closed".to_string());
+        }
+        let now = now_ms()?;
+        let charter = kept_charter(
+            personal,
+            manager,
+            &person,
+            child_of.parent,
+            root,
+            &personal_view,
+            now,
+        )
+        .await?;
+        let bind = crate::service::SpaceProposal::Sign(Entry::MemberChild(ChildSpace {
+            charter_digest: charter.hash(),
+            space: charter.charter.space,
+            root: root.clone(),
+            membership: SpaceMembership::Explicit,
+        }));
+        let placed = super::enrollment::place_requested(&session, &parent_view, vec![bind])
+            .await
+            .and_then(|mut outcomes| {
+                outcomes
+                    .pop()
+                    .unwrap_or_else(|| Err("the bind was not placed".to_string()))
+            });
+        if let Err(error) = placed {
+            drop_founding(personal.files.space(&charter.charter.space)).await?;
+            return Err(error);
+        }
+        Ok(charter)
+    }
+
     /// Resumes every founding this device kept a charter for, see
     /// [`SpaceFiles::write_founding`]. A kept charter whose bind the parent's selected log
-    /// holds finishes as [`Self::finish_founding`] does; one whose bind never committed, which
-    /// the founder sequences itself, is dropped, and the scope stays unshared for a new share.
+    /// holds finishes as [`Self::finish_founding`] does. A member's founding whose bind still
+    /// waits in the parent's outbox for the parent's anchor is kept; any other whose bind never
+    /// committed, or was finally refused, is dropped, and the scope stays unshared for a new
+    /// share.
     /// A kept file that does not decode, or does not verify as this person's founding on this
     /// device, cannot finish either, so it is dropped and reported once.
     ///
@@ -432,6 +493,21 @@ impl Spaces {
             return self
                 .finish_founding(personal, records, own_device_id, &charter, now)
                 .await;
+        }
+        let outbox = personal.files.space(&parent).outbox_path();
+        let digest = charter.hash();
+        let waits = blocking(move || {
+            Ok(crate::outbox::Outbox::load(&outbox)?
+                .entries()
+                .iter()
+                .any(|entry| {
+                    !entry.ended()
+                        && matches!(&entry.proposal.proposal.entry, Entry::MemberChild(child) if child.charter_digest == digest)
+                }))
+        })
+        .await?;
+        if waits {
+            return Ok(());
         }
         drop_founding(files).await
     }
@@ -560,6 +636,88 @@ impl Spaces {
         let files = personal.files.space(&ctx.space);
         blocking(move || files.remove_founding()).await
     }
+}
+
+/// Whether the selected log of the shared space `parent` names this device its anchor.
+async fn anchors_parent<H: SyncHost>(
+    personal: &Session<'_, H>,
+    manager: &PairingManager,
+    parent: SpaceId,
+) -> Result<bool, String> {
+    let session = shared_session(
+        personal,
+        SpaceContext {
+            space: parent,
+            person_key: personal.ctx.person_key,
+        },
+    )?;
+    let mut conn = acquire(&session.pool).await?;
+    let view = session
+        .engine
+        .authorization(&mut conn, &session.ctx)
+        .await
+        .map_err(|error| format!("read the parent's authorization: {error}"))?
+        .ok_or_else(|| "the parent space has no selected log".to_string())?;
+    Ok(view.anchor_device_id == manager.device_id()?)
+}
+
+/// Signs the charter of a new shared space under `parent`, rooted at `root` and anchored by
+/// this device, and keeps it before any bind names its digest, so a founding cut short after
+/// the bind resumes with this charter, see [`Spaces::resume_foundings`]. The charter names an
+/// admin key derived from the new space's id, and the recovery admin key `personal_view`, the
+/// personal log as it stands now, names: a rotation since founding replaced the personal
+/// charter's. A share whose baseline could not restate every row it moves is refused first,
+/// naming those rows.
+async fn kept_charter<H: SyncHost>(
+    personal: &Session<'_, H>,
+    manager: &PairingManager,
+    person: &ganbaru_contacts::PersonKeyPair,
+    parent: SpaceId,
+    root: &ScopeRoot,
+    personal_view: &AuthorizationView,
+    now: u64,
+) -> Result<SignedCharter, String> {
+    {
+        let mut conn = acquire(&personal.pool).await?;
+        personal
+            .engine
+            .check_shareable(&mut conn, parent, root, &person.public_key())
+            .await
+            .map_err(|error| format!("share the scope: {error}"))?;
+    }
+    let keys = personal.keys.clone();
+    let vault_id = personal.files.vault_id.clone();
+    let device = blocking(move || ensure_device_key(keys.as_ref(), &vault_id)).await?;
+    let mut charter = Charter {
+        space: parent,
+        founder: person.public_key(),
+        kind: SpaceKind::Shared {
+            parent,
+            root: root.clone(),
+        },
+        anchor_device_id: manager.device_id()?,
+        anchor_device_key: device.public_key(),
+        anchor_tls_fingerprint: tls_fingerprint(manager.certificate()?.as_ref()),
+        // Replaced below by the key of the new space, which the id does not depend on.
+        anchor_admin_key: AdminPublicKey::from_bytes(*device.public_key().as_bytes()),
+        recovery_admin_key: personal_view.kit_admin_key,
+        discovery_key: *ganbaru_handoff::discovery::DiscoveryKey::generate()?.as_bytes(),
+        created_at_ms: i64::try_from(now).map_err(|_| "the clock is out of range".to_string())?,
+    };
+    let space = charter
+        .shared_space_id()
+        .ok_or_else(|| "a shared charter has a shared space id".to_string())?;
+    let keys = personal.keys.clone();
+    let vault_id = personal.files.vault_id.clone();
+    let admin = blocking(move || ensure_admin_key(keys.as_ref(), &vault_id, &space)).await?;
+    charter.space = space;
+    charter.anchor_admin_key = admin.public_key();
+    let charter =
+        sign_charter(&charter, person).map_err(|error| format!("sign charter: {error}"))?;
+    let files = personal.files.space(&charter.charter.space);
+    let kept = charter.clone();
+    blocking(move || files.write_founding(&kept)).await?;
+    Ok(charter)
 }
 
 /// Removes the kept charter of a founding that cannot finish, and the space's directory when

@@ -131,13 +131,17 @@ struct SharedAuthorization {
     space: SpaceId,
     view: AuthorizationView,
     departing: Vec<String>,
+    /// Whether the space binds a member child space that `own_device_id` anchors.
+    anchors_child: bool,
 }
 
-/// The selected authorization state of each shared space the active vault holds. A shared
-/// space without a selected log is left out, since it enrolls no device yet.
+/// The selected authorization state of each shared space the active vault holds, and whether
+/// it binds a member child space `own_device_id` anchors. A shared space without a selected
+/// log is left out, since it enrolls no device yet.
 async fn shared_authorizations<H: SyncHost>(
     host: &H,
     vault_id: &str,
+    own_device_id: &str,
 ) -> Result<Vec<SharedAuthorization>, String> {
     let pool = host.connect_for_sync().await?;
     let mut conn = pool
@@ -160,10 +164,16 @@ async fn shared_authorizations<H: SyncHost>(
                 .pending_removal_devices(&mut conn, ctx)
                 .await
                 .map_err(|error| format!("read the pending sync removal: {error}"))?;
+            let anchors_child = local::bound_children(&mut conn, ctx.space)
+                .await
+                .map_err(|error| format!("read the children of a shared space: {error}"))?
+                .iter()
+                .any(|child| child.founder_device_id.as_deref() == Some(own_device_id));
             views.push(SharedAuthorization {
                 space: ctx.space,
                 view,
                 departing,
+                anchors_child,
             });
         }
     }
@@ -183,14 +193,19 @@ pub async fn member_admission<H: SyncHost>(host: &H) -> Result<Option<MemberAdmi
     let admission =
         MemberAdmission::new(&vault_id, &view, quarantined.devices()).served_by(&own_device_id);
     Ok(Some(
-        shared_authorizations(host, &vault_id).await?.iter().fold(
-            admission,
-            |admission, shared| {
-                admission
+        shared_authorizations(host, &vault_id, &own_device_id)
+            .await?
+            .iter()
+            .fold(admission, |admission, shared| {
+                let admission = admission
                     .with_space(shared.space, &shared.view)
-                    .with_departing(shared.space, &shared.departing)
-            },
-        ),
+                    .with_departing(shared.space, &shared.departing);
+                if shared.anchors_child {
+                    admission.anchoring_child_of(shared.space)
+                } else {
+                    admission
+                }
+            }),
     ))
 }
 
@@ -206,14 +221,19 @@ pub async fn log_admission<H: SyncHost>(host: &H) -> Result<Option<MemberAdmissi
     let admission =
         MemberAdmission::new(&vault_id, &view, &BTreeSet::new()).served_by(&own_device_id);
     Ok(Some(
-        shared_authorizations(host, &vault_id).await?.iter().fold(
-            admission,
-            |admission, shared| {
-                admission
+        shared_authorizations(host, &vault_id, &own_device_id)
+            .await?
+            .iter()
+            .fold(admission, |admission, shared| {
+                let admission = admission
                     .with_space(shared.space, &shared.view)
-                    .with_departing(shared.space, &shared.departing)
-            },
-        ),
+                    .with_departing(shared.space, &shared.departing);
+                if shared.anchors_child {
+                    admission.anchoring_child_of(shared.space)
+                } else {
+                    admission
+                }
+            }),
     ))
 }
 

@@ -319,6 +319,7 @@ async fn enroll_children<H: SyncHost>(
             membership: adopted.membership,
             charter_digest: adopted.charter_digest,
             chartered: true,
+            founder_device_id: None,
         }));
         let link = link_to(links, &view.anchor_device_id);
         if let Some(link) = link.filter(|_| !linked.contains(&view.anchor_device_id))
@@ -344,6 +345,7 @@ async fn enroll_children<H: SyncHost>(
                     membership: SpaceMembership::Inherit,
                     charter_digest: *charter_digest,
                     chartered: false,
+                    founder_device_id: None,
                 }),
         );
         let mut seen = BTreeSet::new();
@@ -369,64 +371,79 @@ async fn enroll_children<H: SyncHost>(
     };
     let mut progressed = false;
     for (parent, parent_view, child) in wanted {
-        let outcome = match held.get(&child.space) {
-            Some(child_ctx) if child.chartered => {
-                confirm(personal, links, records, &own, child_ctx).await
-            }
-            Some(_) => Ok(false),
-            None if child.chartered => Ok(false),
-            None => {
-                // The anchoring person is kept as a grant sender while the child waits, so a
-                // grant arriving during the wait is not dropped, and is read at once.
-                let relay_anchor = match relay_anchor(personal, &own, &parent, &parent_view).await {
-                    Ok(anchor) => anchor,
-                    Err(error) => {
-                        eprintln!(
-                            "sync: find the anchor of child space {}: {error}",
-                            child.space.to_hex()
-                        );
-                        None
-                    }
-                };
-                if let Some(anchor) = &relay_anchor {
-                    senders.insert(*anchor);
+        let outcome =
+            match held.get(&child.space) {
+                Some(child_ctx) if child.chartered => {
+                    confirm(personal, links, records, &own, child_ctx).await
                 }
-                let now = Instant::now();
-                if backoff.waits(child.space, now) && !runtime.holds_child_grant(child.space) {
-                    continue;
+                Some(_) => Ok(false),
+                None if child.chartered => Ok(false),
+                // A child this device founded as a member finishes through its kept founding.
+                None if child.founder_device_id.as_deref() == Some(own.device_id.as_str()) => {
+                    Ok(false)
                 }
-                let enrolled = enroll(
-                    Enrolling {
-                        personal,
-                        manager,
-                        links,
-                        records,
-                        runtime,
-                        own: &own,
-                    },
-                    &parent,
-                    &parent_view,
-                    child.space,
-                    child.charter_digest,
-                    relay_anchor,
-                )
-                .await;
-                match enrolled {
-                    Ok(Ok(imported)) => {
-                        backoff.clear(child.space);
-                        Ok(imported)
+                None => {
+                    // The anchoring person is kept as a grant sender while the child waits, so a
+                    // grant arriving during the wait is not dropped, and is read at once.
+                    let anchor_device = child
+                        .founder_device_id
+                        .as_deref()
+                        .unwrap_or(&parent_view.anchor_device_id);
+                    let relay_anchor =
+                        match relay_anchor(personal, &own, &parent, &parent_view, anchor_device)
+                            .await
+                        {
+                            Ok(anchor) => anchor,
+                            Err(error) => {
+                                eprintln!(
+                                    "sync: find the anchor of child space {}: {error}",
+                                    child.space.to_hex()
+                                );
+                                None
+                            }
+                        };
+                    if let Some(anchor) = &relay_anchor {
+                        senders.insert(*anchor);
                     }
-                    Ok(Err(held)) => {
-                        backoff.hold(child.space, now, held);
-                        Ok(false)
+                    let now = Instant::now();
+                    if backoff.waits(child.space, now) && !runtime.holds_child_grant(child.space) {
+                        continue;
                     }
-                    Err(error) => {
-                        backoff.hold(child.space, now, Held::of_failure(&error));
-                        Err(error)
+                    let enrolled = enroll(
+                        Enrolling {
+                            personal,
+                            manager,
+                            links,
+                            records,
+                            runtime,
+                            own: &own,
+                        },
+                        &parent,
+                        &parent_view,
+                        ChildTarget {
+                            space: child.space,
+                            charter: child.charter_digest,
+                            anchor_device,
+                        },
+                        relay_anchor,
+                    )
+                    .await;
+                    match enrolled {
+                        Ok(Ok(imported)) => {
+                            backoff.clear(child.space);
+                            Ok(imported)
+                        }
+                        Ok(Err(held)) => {
+                            backoff.hold(child.space, now, held);
+                            Ok(false)
+                        }
+                        Err(error) => {
+                            backoff.hold(child.space, now, Held::of_failure(&error));
+                            Err(error)
+                        }
                     }
                 }
-            }
-        };
+            };
         match outcome {
             Ok(done) => progressed |= done,
             Err(error) => eprintln!(
@@ -482,15 +499,16 @@ struct Enrolling<'s, 'a, H: SyncHost> {
     own: &'s OwnDevice,
 }
 
-/// The person whose device anchors `parent`, when this device may ask for its children over
-/// the relay: the anchor is not linked to this device and the parent's log names a relay.
+/// The person whose device `anchor` anchors a child of `parent`, the parent's anchor or the
+/// member who founded the child, when this device may ask for the child over the relay: the
+/// anchor is not linked to this device and the parent's log names a relay.
 async fn relay_anchor<H: SyncHost>(
     personal: &Session<'_, H>,
     own: &OwnDevice,
     parent: &SpaceContext,
     parent_view: &AuthorizationView,
+    anchor: &str,
 ) -> Result<Option<PersonPublicKey>, String> {
-    let anchor = &parent_view.anchor_device_id;
     if own.linked.contains(anchor) || RelayTarget::of(parent_view).is_none() {
         return Ok(None);
     }
@@ -502,10 +520,18 @@ async fn relay_anchor<H: SyncHost>(
         .map_err(|error| format!("read sync authorization: {error}"))
 }
 
-/// Asks the parent's anchor to enroll this device in `child`, then fetches and imports the
-/// child's checkpoint and tries to confirm the join. Returns whether the child was imported,
+/// The child space one enrollment asks for, with the charter digest its bind names and the
+/// device that anchors it.
+struct ChildTarget<'a> {
+    space: SpaceId,
+    charter: Digest32,
+    anchor_device: &'a str,
+}
+
+/// Asks the child's anchor, over the parent's channel, to enroll this device in `child`, then
+/// fetches and imports the child's checkpoint and tries to confirm the join. Returns whether the child was imported,
 /// `Ok(Err(held))` when the anchor refused or the step cannot run yet, and `Err` on a failure.
-/// The person key is read only once the parent's anchor is in reach, so a device that cannot
+/// The person key is read only once the child's anchor is in reach, so a device that cannot
 /// reach it, or holds no person key, does not read the keyring on every pass. When
 /// `relay_anchor` names the person to ask through the relay, a held grant, a missing LAN link
 /// to the anchor, or an enrollment request that fails in transit takes the relay path instead.
@@ -513,14 +539,18 @@ async fn enroll<H: SyncHost>(
     with: Enrolling<'_, '_, H>,
     parent: &SpaceContext,
     parent_view: &AuthorizationView,
-    child: SpaceId,
-    charter: Digest32,
+    target: ChildTarget<'_>,
     relay_anchor: Option<PersonPublicKey>,
 ) -> Result<Result<bool, Held>, String> {
     let own = with.own;
-    // A device linked to the parent's anchor is a device of that anchor's person, which the
+    let ChildTarget {
+        space: child,
+        charter,
+        anchor_device,
+    } = target;
+    // A device linked to the child's anchor is a device of that anchor's person, which the
     // personal enrollment rows carry into the child (see `enrollment`), so it asks for nothing.
-    if own.linked.contains(&parent_view.anchor_device_id) {
+    if own.linked.contains(anchor_device) {
         return Ok(Ok(false));
     }
     let Some(enrolled) = parent_view
@@ -547,7 +577,7 @@ async fn enroll<H: SyncHost>(
         )
         .await
     };
-    let link = link_to(with.links, &parent_view.anchor_device_id)
+    let link = link_to(with.links, anchor_device)
         .filter(|_| relay_anchor.is_none() || !with.runtime.holds_child_grant(child));
     let Some(link) = link else {
         return match relay_anchor {

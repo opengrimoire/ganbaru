@@ -122,8 +122,9 @@ const ENTRY_PERSON_DEVICE: u8 = 15;
 const ENTRY_PERSON_DEVICE_REMOVE: u8 = 16;
 const ENTRY_SPACE_PARENT: u8 = 17;
 const ENTRY_SPACE_CLOSE: u8 = 18;
+const ENTRY_MEMBER_CHILD: u8 = 19;
 /// The highest entry kind this build knows.
-const ENTRY_LAST_KNOWN: u8 = ENTRY_SPACE_CLOSE;
+const ENTRY_LAST_KNOWN: u8 = ENTRY_MEMBER_CHILD;
 
 const ROLE_MEMBER: u8 = 0;
 const ROLE_ADMIN: u8 = 1;
@@ -701,6 +702,9 @@ pub enum Entry {
     ServerConfig(ServerConfig),
     /// Declares a child space and binds its root.
     ChildSpace(ChildSpace),
+    /// Declares a restricted child space that the proposing member's device founds and
+    /// anchors, and binds its root. A device of a live member signs it, never an admin key.
+    MemberChild(ChildSpace),
     /// Binds a root to another space.
     ScopeBind(ScopeBind),
     /// Admits a person.
@@ -741,6 +745,7 @@ impl Entry {
             Self::RecoveryKey(_) => ENTRY_RECOVERY_KEY,
             Self::ServerConfig(_) => ENTRY_SERVER_CONFIG,
             Self::ChildSpace(_) => ENTRY_CHILD_SPACE,
+            Self::MemberChild(_) => ENTRY_MEMBER_CHILD,
             Self::ScopeBind(_) => ENTRY_SCOPE_BIND,
             Self::PersonAdmit(_) => ENTRY_PERSON_ADMIT,
             Self::PersonAccess(_) => ENTRY_PERSON_ACCESS,
@@ -757,7 +762,7 @@ impl Entry {
     /// entry.
     pub fn binding(&self) -> Option<(SpaceId, &ScopeRoot)> {
         match self {
-            Self::ChildSpace(child) => Some((child.space, &child.root)),
+            Self::ChildSpace(child) | Self::MemberChild(child) => Some((child.space, &child.root)),
             Self::ScopeBind(bind) => Some((bind.space, &bind.root)),
             _ => None,
         }
@@ -778,8 +783,8 @@ impl Entry {
     }
 
     /// Whether a device key, rather than an admin key, signs this entry: a device key, a key
-    /// epoch, and every person and space entry, which the proposing device signs. An unknown
-    /// kind is admin-signed.
+    /// epoch, a member child space, and every person and space entry, which the proposing
+    /// device signs. An unknown kind is admin-signed.
     pub fn device_signed(&self) -> bool {
         matches!(
             self,
@@ -792,6 +797,7 @@ impl Entry {
                 | Self::PersonDeviceRemove(_)
                 | Self::SpaceParent(_)
                 | Self::SpaceClose
+                | Self::MemberChild(_)
         )
     }
 
@@ -825,7 +831,11 @@ impl Entry {
                     return Err(CodecError::Malformed("handover").into());
                 }
             }
-            Self::Yield(_) | Self::RecoveryKey(_) | Self::ChildSpace(_) | Self::ScopeBind(_) => {}
+            Self::Yield(_)
+            | Self::RecoveryKey(_)
+            | Self::ChildSpace(_)
+            | Self::MemberChild(_)
+            | Self::ScopeBind(_) => {}
             Self::DeviceKey(device_key) => validate_device_id(&device_key.device_id)?,
             Self::KeyEpoch(key_epoch) => {
                 if key_epoch.key_epoch == 0
@@ -959,7 +969,7 @@ impl Entry {
                     writer.raw(&server.certificate_fingerprint);
                 }
             }
-            Self::ChildSpace(child) => {
+            Self::ChildSpace(child) | Self::MemberChild(child) => {
                 writer.raw(&child.charter_digest);
                 writer.raw(child.space.as_bytes());
                 child.root.encode_into(&mut writer);
@@ -1144,6 +1154,13 @@ impl Entry {
                 Self::ServerConfig(ServerConfig { server })
             }
             ENTRY_CHILD_SPACE => Self::ChildSpace(ChildSpace {
+                charter_digest: reader.array::<DIGEST_BYTES>()?,
+                space: SpaceId::from_bytes(reader.array()?),
+                root: ScopeRoot::decode_from(&mut reader)?,
+                membership: SpaceMembership::from_u8(reader.u8()?)
+                    .ok_or(CodecError::Malformed("space membership"))?,
+            }),
+            ENTRY_MEMBER_CHILD => Self::MemberChild(ChildSpace {
                 charter_digest: reader.array::<DIGEST_BYTES>()?,
                 space: SpaceId::from_bytes(reader.array()?),
                 root: ScopeRoot::decode_from(&mut reader)?,
@@ -1589,7 +1606,7 @@ impl Sequencing {
                 cutoffs: decode_cutoffs(&mut reader, MAX_REMOVAL_CUTOFFS, "removal cutoffs")?,
                 discovery_key: reader.array()?,
             },
-            Entry::ChildSpace(_) | Entry::ScopeBind(_) => Self::Bind {
+            Entry::ChildSpace(_) | Entry::MemberChild(_) | Entry::ScopeBind(_) => Self::Bind {
                 cutoffs: decode_cutoffs(&mut reader, MAX_WRITERS_PER_SPACE, "bind cutoffs")?,
             },
             Entry::Handover(_) => match reader.u8()? {
@@ -1680,9 +1697,10 @@ impl Sequencing {
             (Entry::Remove(_), Self::Removal { cutoffs, .. }) => {
                 validate_cutoffs(cutoffs, MAX_REMOVAL_CUTOFFS, "removal cutoffs")
             }
-            (Entry::ChildSpace(_) | Entry::ScopeBind(_), Self::Bind { cutoffs }) => {
-                validate_cutoffs(cutoffs, MAX_WRITERS_PER_SPACE, "bind cutoffs")
-            }
+            (
+                Entry::ChildSpace(_) | Entry::MemberChild(_) | Entry::ScopeBind(_),
+                Self::Bind { cutoffs },
+            ) => validate_cutoffs(cutoffs, MAX_WRITERS_PER_SPACE, "bind cutoffs"),
             (Entry::Handover(_), Self::Handover { old_anchor_vector }) => {
                 if old_anchor_vector
                     .as_ref()

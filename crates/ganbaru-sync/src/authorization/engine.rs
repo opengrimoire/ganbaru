@@ -1220,9 +1220,17 @@ impl Engine {
                         }
                     }
                     Entry::RecoveryKey(_) | Entry::ServerConfig(_) => Sequencing::Empty,
-                    Entry::ChildSpace(_) | Entry::ScopeBind(_) => {
+                    Entry::ChildSpace(_) | Entry::MemberChild(_) | Entry::ScopeBind(_) => {
+                        let founder = match entry {
+                            Entry::MemberChild(_) => match state.bind_founder(&proposal.proposal) {
+                                Some(founder) => Some(founder.person),
+                                None => return Ok(Err(ProposalRejection::UnknownDevice)),
+                            },
+                            _ => None,
+                        };
                         if let Some(rejection) =
-                            crate::bind::refusal(self, &mut tx, ctx.space, entry).await?
+                            crate::bind::refusal(self, &mut tx, ctx.space, entry, founder.as_ref())
+                                .await?
                         {
                             return Ok(Err(rejection));
                         }

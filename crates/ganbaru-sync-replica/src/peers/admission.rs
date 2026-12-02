@@ -126,6 +126,8 @@ pub struct MemberAdmission {
     shared: BTreeMap<SpaceId, BTreeMap<String, Enrolled>>,
     /// The anchor device each shared space's selected log names.
     shared_anchors: BTreeMap<SpaceId, String>,
+    /// The shared spaces whose log binds a member child space this listener's device anchors.
+    child_parents: BTreeSet<SpaceId>,
     quarantined: BTreeSet<String>,
     anchor_device_id: String,
     /// The device whose listener this admission serves, once [`Self::served_by`] names it.
@@ -145,6 +147,7 @@ impl MemberAdmission {
             by_fingerprint: enrollments(view),
             shared: BTreeMap::new(),
             shared_anchors: BTreeMap::new(),
+            child_parents: BTreeSet::new(),
             quarantined: quarantined.clone(),
             anchor_device_id: view.anchor_device_id.clone(),
             own_device_id: None,
@@ -179,6 +182,15 @@ impl MemberAdmission {
                 }
             }
         }
+        self
+    }
+
+    /// Marks `parent` as the parent of a member child space this listener's device founded and
+    /// anchors, so the parent's members ask it, over the parent's channel, to enroll them in
+    /// that child.
+    #[must_use]
+    pub fn anchoring_child_of(mut self, parent: SpaceId) -> Self {
+        self.child_parents.insert(parent);
         self
     }
 
@@ -317,10 +329,11 @@ impl MemberAdmission {
     /// enrolled in that space, and only record exchange when the space's selected log removed
     /// that device. A space the listener does not hold is answered like one that never
     /// enrolled the device. The space handshake names no space and is answered for a device
-    /// any space enrolled. A proposal or child enrollment is answered only by the listener of
-    /// the anchor of the space it names, and a forward request never, since the coordinator
-    /// holds proposals for an anchor that is not reachable directly. A phone runs a member listener only while the
-    /// app is in the foreground.
+    /// any space enrolled. A proposal or adopted list is answered only by the listener of the
+    /// anchor of the space it names, a child enrollment also by the listener of a device that
+    /// anchors a member child space of it, and a forward request never, since the coordinator
+    /// holds proposals for an anchor that is not reachable directly. A phone runs a member
+    /// listener only while the app is in the foreground.
     pub fn request(
         &self,
         fingerprint: &str,
@@ -339,9 +352,12 @@ impl MemberAdmission {
         };
         let enrolled = self.enrolled_in(devices, fingerprint, request.is_record_exchange())?;
         match request {
-            ControlMessage::SyncPropose { .. }
-            | ControlMessage::SyncChildEnroll { .. }
-            | ControlMessage::SyncAdoptedChildren { .. }
+            ControlMessage::SyncChildEnroll { .. }
+                if !self.anchors(&space) && !self.child_parents.contains(&space) =>
+            {
+                return Err(MemberRefusal::Proposal);
+            }
+            ControlMessage::SyncPropose { .. } | ControlMessage::SyncAdoptedChildren { .. }
                 if !self.anchors(&space) =>
             {
                 return Err(MemberRefusal::Proposal);

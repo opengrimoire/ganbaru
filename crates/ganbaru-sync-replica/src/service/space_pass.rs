@@ -341,7 +341,6 @@ pub(super) async fn shared_anchor_links<H: SyncHost>(
     })
     .await?;
     let invited = invited_anchor_endpoints(&personal.pool).await?;
-    let dialer = personal.host.dialer();
     let mut result = SharedAnchorLinks::default();
     for (device_id, fingerprint) in anchors {
         let mut endpoints = book.endpoints(&device_id);
@@ -356,23 +355,41 @@ pub(super) async fn shared_anchor_links<H: SyncHost>(
             result.unreachable.insert(device_id);
             continue;
         }
-        result.links.push(SpaceLink {
-            transport: LinkTransport::Member(MemberTransport {
-                manager: manager.clone(),
-                device_id: device_id.clone(),
-                endpoints,
-                fingerprint,
-                dialer: dialer.clone(),
-            }),
-            ids: PeerIds {
-                vault_id: personal.files.vault_id.clone(),
-                space_id: personal_space.to_hex(),
-                device_id: own_device_id.to_string(),
-            },
+        result.links.push(member_link(
+            personal,
+            manager,
+            own_device_id,
             device_id,
-        });
+            (endpoints, fingerprint),
+        ));
     }
     Ok(result)
+}
+
+/// A link to the member listener of `device_id`, dialed at `endpoints` and pinned to
+/// `fingerprint`, the hex of the certificate fingerprint its enrollment recorded.
+pub(super) fn member_link<H: SyncHost>(
+    personal: &Session<'_, H>,
+    manager: &PairingManager,
+    own_device_id: &str,
+    device_id: String,
+    (endpoints, fingerprint): (Vec<String>, String),
+) -> SpaceLink {
+    SpaceLink {
+        transport: LinkTransport::Member(MemberTransport {
+            manager: manager.clone(),
+            device_id: device_id.clone(),
+            endpoints,
+            fingerprint,
+            dialer: personal.host.dialer(),
+        }),
+        ids: PeerIds {
+            vault_id: personal.files.vault_id.clone(),
+            space_id: personal.ctx.space.to_hex(),
+            device_id: own_device_id.to_string(),
+        },
+        device_id,
+    }
 }
 
 /// The desktops an ownership transfer hint of a space in `views` names, with the endpoints it

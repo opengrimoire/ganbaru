@@ -618,6 +618,35 @@ fn bind_authorization_entries_encode_to_frozen_bytes_and_round_trip() {
 }
 
 #[test]
+fn a_member_child_is_device_signed_and_round_trips_like_a_child_space() {
+    let (_, Entry::ChildSpace(child), sequencing) = bind_entries().remove(0) else {
+        panic!("the first bind entry declares a child space");
+    };
+    let entry = Entry::MemberChild(ChildSpace {
+        membership: SpaceMembership::Explicit,
+        ..child
+    });
+    assert_eq!(entry.kind(), 19);
+    assert!(entry.device_signed());
+    assert!(entry.binding().is_some());
+    let record = record(entry.clone(), sequencing, 3);
+    assert!(record.proposal.proposal.device_author().is_some());
+    let bytes = record.encode();
+    assert_vector("authorization-member-child", &hex(&bytes));
+    let decoded = AuthorizationRecord::decode(&bytes).unwrap();
+    assert_eq!(decoded, record);
+    assert_eq!(decoded.encode(), bytes);
+    let as_admin = Proposal {
+        author: admin_key().public_key(),
+        ..record.proposal.proposal
+    };
+    assert_eq!(
+        sign_proposal(&as_admin, &admin_key()),
+        Err(AuthorizationError::Signer)
+    );
+}
+
+#[test]
 fn bind_authorization_entries_refuse_trailing_bytes_and_unknown_fields() {
     for (name, entry, _) in bind_entries() {
         let kind = entry.kind();
@@ -762,12 +791,12 @@ fn bind_authorization_entries_take_bind_sequencing_only() {
 }
 
 #[test]
-fn authorization_kinds_above_space_close_decode_as_unknown() {
-    let signed = resigned(19, b"later").unwrap();
+fn authorization_kinds_above_member_child_decode_as_unknown() {
+    let signed = resigned(20, b"later").unwrap();
     assert_eq!(
         signed.proposal.entry,
         Entry::Unknown {
-            kind: 19,
+            kind: 20,
             bytes: b"later".to_vec(),
         }
     );

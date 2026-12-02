@@ -27,6 +27,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use ganbaru_contacts::PersonPublicKey;
 use ganbaru_sync_contracts::{
     Change, ChangeAction, Content, Digest32, Entry, Envelope, GroupMask, OperationKind,
     ProposalRejection, RowKey, ScopeKind, ScopeRoot, Seq, SpaceId, SpaceKind, SpaceMembership,
@@ -34,7 +35,7 @@ use ganbaru_sync_contracts::{
 };
 use sqlx::SqliteConnection;
 
-use crate::authorization::{AuthState, load_charter};
+use crate::authorization::{AuthState, BindFounder, load_charter};
 use crate::error::{SyncError, SyncResult, corrupt};
 use crate::log::{self, seq_i64, stored_u64};
 use crate::manifest::scopes::ScopeRule;
@@ -72,12 +73,16 @@ pub(crate) async fn space_depth(conn: &mut SqliteConnection, space: SpaceId) -> 
 /// Why the anchor of `space` refuses to sequence a bind `entry`, if it does: its space is at
 /// [`MAX_SPACE_DEPTH`], its root neither lives in `space` nor is a fresh root the anchor holds
 /// no sync state of (see [`commits_to_owner`]), or the child space charter the anchor stores
-/// does not hash to the entry's digest or names another parent or root.
+/// does not hash to the entry's digest or names another parent or root. A member child space,
+/// which a device of `founder` signed, binds only a fresh root whose key commits to `founder`,
+/// so a member never takes a channel or conversation that lives in the space or that another
+/// person made.
 pub(crate) async fn refusal(
     engine: &Engine,
     conn: &mut SqliteConnection,
     space: SpaceId,
     entry: &Entry,
+    founder: Option<&PersonPublicKey>,
 ) -> SyncResult<Option<ProposalRejection>> {
     if space_depth(conn, space).await? >= MAX_SPACE_DEPTH {
         return Ok(Some(ProposalRejection::ScopeTaken));
@@ -85,14 +90,22 @@ pub(crate) async fn refusal(
     let Some((child, root)) = entry.binding() else {
         return Ok(Some(ProposalRejection::Malformed));
     };
-    if !lives_in(engine, conn, root, space).await?
-        && !(matches!(entry, Entry::ChildSpace(_))
-            && unsealed(engine, conn, root).await?
-            && commits_to_owner(engine, conn, space, root, u64::MAX).await?)
-    {
+    let placed = match (entry, founder) {
+        (Entry::MemberChild(_), Some(founder)) => {
+            unsealed(engine, conn, root).await? && commits_to(engine, root, founder)
+        }
+        (Entry::MemberChild(_), None) => false,
+        _ => {
+            lives_in(engine, conn, root, space).await?
+                || (matches!(entry, Entry::ChildSpace(_))
+                    && unsealed(engine, conn, root).await?
+                    && commits_to_owner(engine, conn, space, root, u64::MAX).await?)
+        }
+    };
+    if !placed {
         return Ok(Some(ProposalRejection::WrongSpace));
     }
-    if let Entry::ChildSpace(entry) = entry
+    if let Entry::ChildSpace(entry) | Entry::MemberChild(entry) = entry
         && !charter_matches(conn, child, &entry.charter_digest, space, root).await?
     {
         return Ok(Some(ProposalRejection::Malformed));
@@ -178,6 +191,13 @@ async fn commits_to_owner(
         return Ok(false);
     };
     Ok(key_commits_to(root.key.as_str(), &owner.contact_id()))
+}
+
+/// Whether the key of `root`, of a kind some table roots, commits to `person`: the founder of a
+/// member child space binds only a root they created.
+fn commits_to(engine: &Engine, root: &ScopeRoot, person: &PersonPublicKey) -> bool {
+    root_table(engine, root.kind).is_some()
+        && key_commits_to(root.key.as_str(), &person.contact_id())
 }
 
 /// Whether `change` creates a row of a table that roots scopes under a key of the creator-bound
@@ -401,6 +421,7 @@ pub(crate) async fn write_binds(
                 && bind.root == bound.root
                 && bind.charter_digest == bound.charter_digest
                 && bind.cutoffs == bound.cutoffs
+                && bind.founder == bound.founder
         });
         if !same {
             if matches!(bound.outcome, Outcome::Applied) {
@@ -430,8 +451,9 @@ pub(crate) async fn write_binds(
         }
         let inserted = sqlx::query(
             "INSERT OR IGNORE INTO sync_binds
-                (space_id, revision, child_space_id, scope_kind, root_key, charter_digest)
-             VALUES (?, ?, ?, ?, ?, ?)",
+                (space_id, revision, child_space_id, scope_kind, root_key, charter_digest,
+                 founder_person_key, founder_device_id)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(space.as_bytes().as_slice())
         .bind(seq_i64(*revision)?)
@@ -439,6 +461,16 @@ pub(crate) async fn write_binds(
         .bind(bind.root.kind.as_str())
         .bind(bind.root.key.as_str())
         .bind(bind.charter_digest.as_ref().map(|digest| digest.as_slice()))
+        .bind(
+            bind.founder
+                .as_ref()
+                .map(|founder| founder.person.as_bytes().as_slice()),
+        )
+        .bind(
+            bind.founder
+                .as_ref()
+                .map(|founder| founder.device_id.as_str()),
+        )
         .execute(&mut *conn)
         .await?
         .rows_affected();
@@ -609,6 +641,8 @@ pub(crate) struct Bound {
     pub(crate) fresh: bool,
     /// Whether it holds the root's pending scope.
     pub(crate) holds_scope: bool,
+    /// The member who founded a member child space, with the device that anchors it.
+    pub(crate) founder: Option<BindFounder>,
 }
 
 impl Bound {
@@ -638,20 +672,22 @@ pub(crate) async fn binds(conn: &mut SqliteConnection, space: SpaceId) -> SyncRe
         String,
         bool,
         bool,
+        Option<Vec<u8>>,
+        Option<String>,
     )> = sqlx::query_as(
         "SELECT b.revision, b.child_space_id, b.scope_kind, b.root_key, b.charter_digest,
                 b.outcome, b.fresh = 1, EXISTS (
                     SELECT 1 FROM sync_scopes c
                     WHERE c.scope_kind = b.scope_kind AND c.root_key = b.root_key
                         AND c.space_id = b.child_space_id AND c.state = 'pending'
-                )
+                ), b.founder_person_key, b.founder_device_id
              FROM sync_binds b WHERE b.space_id = ? ORDER BY b.revision",
     )
     .bind(space.as_bytes().as_slice())
     .fetch_all(&mut *conn)
     .await?;
     let mut binds = Vec::with_capacity(rows.len());
-    for (revision, child, kind, key, digest, outcome, fresh, holds_scope) in rows {
+    for (revision, child, kind, key, digest, outcome, fresh, holds_scope, person, device) in rows {
         let cutoffs: Vec<(Vec<u8>, i64)> = sqlx::query_as(
             "SELECT writer_id, seq FROM sync_bind_cutoffs WHERE space_id = ? AND revision = ?",
         )
@@ -680,9 +716,26 @@ pub(crate) async fn binds(conn: &mut SqliteConnection, space: SpaceId) -> SyncRe
             outcome: Outcome::parse(&outcome)?,
             fresh,
             holds_scope,
+            founder: stored_founder(person, device)?,
         });
     }
     Ok(binds)
+}
+
+/// The founder a bind row stores: both columns or neither.
+fn stored_founder(
+    person: Option<Vec<u8>>,
+    device: Option<String>,
+) -> SyncResult<Option<BindFounder>> {
+    match (person, device) {
+        (None, None) => Ok(None),
+        (Some(person), Some(device_id)) => Ok(Some(BindFounder {
+            person: PersonPublicKey::from_slice(&person)
+                .map_err(|_| corrupt("stored bind founder"))?,
+            device_id,
+        })),
+        _ => Err(corrupt("stored bind founder")),
+    }
 }
 
 /// The pending binds of a space that hold their scope, which keep the row changes past their
@@ -929,10 +982,14 @@ async fn settle_one(
 ) -> SyncResult<()> {
     let rolled_back = roll_back(engine, conn, ctx, batch, bound).await?;
     let lives = lives_in(engine, conn, &bound.root, ctx.space).await?;
+    // A member child space binds only a fresh root of its founder, see [`refusal`].
     let fresh = !lives
         && bound.charter_digest.is_some()
-        && commits_to_owner(engine, conn, ctx.space, &bound.root, bound.revision).await?;
-    let valid = (lives || fresh)
+        && match &bound.founder {
+            Some(founder) => commits_to(engine, &bound.root, &founder.person),
+            None => commits_to_owner(engine, conn, ctx.space, &bound.root, bound.revision).await?,
+        };
+    let valid = (fresh || (lives && bound.founder.is_none()))
         && match &bound.charter_digest {
             Some(digest) => {
                 charter_matches(conn, bound.child, digest, ctx.space, &bound.root).await?

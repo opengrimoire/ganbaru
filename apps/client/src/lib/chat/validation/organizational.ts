@@ -846,6 +846,7 @@ function parseChatSharedAuthor(value: unknown, label: string): ChatSharedAuthorR
   return {
     participantId: readNullable(record.participantId, `${label}.participantId`, readIdentifier),
     displayName: readNullable(record.displayName, `${label}.displayName`, readString),
+    publishedName: readNullable(record.publishedName, `${label}.publishedName`, readString),
     kind: readEnum(record.kind, CHAT_SHARED_AUTHOR_KINDS, `${label}.kind`),
     personKey: readNullable(record.personKey, `${label}.personKey`, readIdentifier),
     hue: readNullable(record.hue, `${label}.hue`, readSharedAuthorHue),
@@ -935,6 +936,7 @@ export function parseChatConversationPeople(
     const record = readRecord(entry, entryLabel);
     return {
       ...person,
+      publishedName: readNullable(record.publishedName, `${entryLabel}.publishedName`, readString),
       personKey: readNullable(record.personKey, `${entryLabel}.personKey`, readIdentifier),
       hue: readNullable(record.hue, `${entryLabel}.hue`, readSharedAuthorHue),
     };

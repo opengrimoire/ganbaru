@@ -683,6 +683,8 @@ export interface ChatSharedAuthorRead {
   participantId: string | null;
   /** A contact's own name first, then the name published in the space; null when neither is known. */
   displayName: string | null;
+  /** The name a person author publishes in the space, shown beside a contact name that differs; null when unknown, for a published agent, and for the local person. */
+  publishedName: string | null;
   /** Whether the author is a person or a person's published agent. */
   kind: ChatSharedAuthorKind;
   /** The public key text of the person, or of the agent's owner, when known here. */
@@ -757,6 +759,8 @@ export interface ChatConversationPersonRead {
   participantId: string;
   /** The contact name first, then the name published in the space; null when unknown or for the local person. */
   displayName: string | null;
+  /** The name the person publishes in the conversation's space, shown beside a contact name that differs; null when unknown or for the local person. */
+  publishedName: string | null;
   /** The person's public key as text, which picks their contact color; null for the local person or when unknown. */
   personKey: string | null;
   /** The hue the person shows in, 0 to 359, when known. */

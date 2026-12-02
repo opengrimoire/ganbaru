@@ -19,6 +19,9 @@
   import { getWorkspacePaneScope } from "$lib/workspace-tabs/pane-scope";
   import { useProjects } from "$lib/stores/projects.svelte";
   import ChatIdentityButton from "$lib/components/chat/identity/ChatIdentityButton.svelte";
+  import ChatPersonIdentityButton from "$lib/components/chat/identity/ChatPersonIdentityButton.svelte";
+  import { authorPersonCardSubject, mentionPersonCardSubject } from "$lib/chat/timeline/person-card";
+  import { listChatConversationPeople } from "$lib/api/chat";
   import { localChatParticipant } from "$lib/chat/agents/local-participant.svelte";
   import ChatMessageActionToolbar from "./ChatMessageActionToolbar.svelte";
   import ChatMessageReactionList from "./ChatMessageReactionList.svelte";
@@ -86,6 +89,8 @@
   const authorParticipant = $derived(
     message.sharedAuthor ? (authorView.kind === "self" && message.author?.kind === "local_user" ? message.author : null) : message.author,
   );
+  /** The card of an author who is another person or their published agent. */
+  const authorCardSubject = $derived(authorPersonCardSubject(authorView));
   const authorLeft = $derived((authorView.kind === "person" || authorView.kind === "published_agent") && authorView.left);
   const authorOwnerLabel = $derived(
     authorView.kind === "published_agent"
@@ -177,6 +182,14 @@
     };
   }
 
+  /** Whether a mention names another person, who has no participant row on this device to open. */
+  function isOtherPersonMention(
+    reference: Extract<ChatMessageReference, { kind: "participant" }>,
+    mentionsYou: boolean,
+  ): boolean {
+    return !mentionsYou && reference.participantKind === "human" && reference.participantId.startsWith("person:");
+  }
+
   function openReference(reference: ChatMessageReference): void {
     if (reference.kind === "channel") {
       void chat.selectChannel(reference.channelId);
@@ -241,7 +254,27 @@
         const reference = slot.reference;
         if (reference.kind === "participant") {
           // A mention of the local person stands out, as a mention notifies them.
-          target.classList.toggle("mentions-you", localChatParticipant.isLocal(reference.participantId));
+          const mentionsYou = localChatParticipant.isLocal(reference.participantId);
+          target.classList.toggle("mentions-you", mentionsYou);
+          if (isOtherPersonMention(reference, mentionsYou)) {
+            const { participantId } = reference;
+            const conversationId = message.conversationId;
+            mounted.push(mount(ChatPersonIdentityButton, {
+              target,
+              context: contexts,
+              props: {
+                subject: mentionPersonCardSubject(participantId, slot.text, null),
+                loadSubject: async () => mentionPersonCardSubject(
+                  participantId,
+                  slot.text,
+                  await listChatConversationPeople(conversationId),
+                ),
+                presentation: "mention",
+                triggerLabel: slot.text,
+              },
+            }));
+            continue;
+          }
           mounted.push(mount(ChatIdentityButton, {
             target,
             context: contexts,
@@ -319,12 +352,12 @@
   }}
 >
   <div class="avatar-cell">
-    {#if !grouped && authorParticipant}<ChatIdentityButton participant={authorParticipant} presentation="avatar" size={34} {currentResponseSettings} />{:else if !grouped && message.sharedAuthor}<ChatSharedAuthorAvatar author={authorView} size={34} />{/if}
+    {#if !grouped && authorParticipant}<ChatIdentityButton participant={authorParticipant} presentation="avatar" size={34} {currentResponseSettings} />{:else if !grouped && authorCardSubject}<ChatPersonIdentityButton subject={authorCardSubject} presentation="avatar" size={34} />{:else if !grouped && message.sharedAuthor}<ChatSharedAuthorAvatar author={authorView} size={34} />{/if}
   </div>
   <div class="message-body">
     {#if !grouped}
       <header>
-        <strong>{#if authorParticipant}<ChatIdentityButton participant={authorParticipant} presentation="name" triggerLabel={authorDisplayName} {currentResponseSettings} />{:else}{authorDisplayName}{/if}</strong>
+        <strong>{#if authorParticipant}<ChatIdentityButton participant={authorParticipant} presentation="name" triggerLabel={authorDisplayName} {currentResponseSettings} />{:else if authorCardSubject}<ChatPersonIdentityButton subject={authorCardSubject} presentation="name" />{:else}{authorDisplayName}{/if}</strong>
         {#if authorOwnerLabel}<span class="author-note">{authorOwnerLabel}</span>{/if}
         {#if authorLeft}<span class="author-note author-left" title={t("chat.timeline.authorLeftDetail")}>{t("chat.timeline.authorLeft")}<span class="sr-only">, {t("chat.timeline.authorLeftDetail")}</span></span>{/if}
         <time datetime={message.createdAt}>{formatDateTime(localization.locale, Date.parse(message.createdAt), { timeStyle: "short" })}</time>

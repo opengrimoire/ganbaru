@@ -180,12 +180,19 @@ pub(crate) async fn conversation_people(
             }
             _ => None,
         };
-        let (display_name, person_key, hue) = known.map_or((None, None, None), |person| {
-            (person.name, person.person_key, person.hue)
-        });
+        let (display_name, published_name, person_key, hue) =
+            known.map_or((None, None, None, None), |person| {
+                (
+                    person.name,
+                    person.published_name,
+                    person.person_key,
+                    person.hue,
+                )
+            });
         people.push(ChatConversationPersonRead {
             participant_id,
             display_name,
+            published_name,
             person_key,
             hue,
             is_self,
@@ -199,6 +206,7 @@ fn unknown_author(participant_id: Option<String>) -> ChatSharedAuthorRead {
     ChatSharedAuthorRead {
         participant_id,
         display_name: None,
+        published_name: None,
         kind: ChatSharedAuthorKind::Unknown,
         person_key: None,
         hue: None,
@@ -231,6 +239,7 @@ impl SharedAuthors {
             let owner = self.person(pool, space, &owner_id).await?;
             return Ok(ChatSharedAuthorRead {
                 display_name: agent.as_ref().and_then(|(name, _)| name.clone()),
+                published_name: None,
                 kind: ChatSharedAuthorKind::PublishedAgent,
                 hue: agent
                     .map(|(_, hue)| hue)
@@ -249,6 +258,7 @@ impl SharedAuthors {
         let person = self.person(pool, space, &participant_id).await?;
         Ok(ChatSharedAuthorRead {
             display_name: person.name,
+            published_name: person.published_name,
             kind: ChatSharedAuthorKind::Person,
             person_key: person.person_key,
             hue: person.hue,
@@ -290,17 +300,24 @@ impl SharedAuthors {
             return Ok(KnownPerson {
                 person_key: None,
                 name: None,
+                published_name: None,
                 hue: None,
                 is_self: false,
                 standing: ChatSharedAuthorStanding::Left,
             });
         };
         let view = people.map(|people| people.resolve_in(Some(space), &key));
+        let is_self = own == Some(key);
+        let published_name = people
+            .and_then(|people| people.members.get(&(space, key)))
+            .map(|entry| entry.name.clone())
+            .filter(|name| !is_self && shows_name(name));
         Ok(KnownPerson {
             person_key: Some(key.to_text()),
             name: view.as_ref().and_then(|view| view.name.clone()),
+            published_name,
             hue: Some(view.map_or_else(|| key_hue(&key), |view| view.hue)),
-            is_self: own == Some(key),
+            is_self,
             standing: standing_of(listed.map(|(_, status)| status)),
         })
     }
@@ -410,6 +427,8 @@ impl SharedAuthors {
 struct KnownPerson {
     person_key: Option<String>,
     name: Option<String>,
+    /// The name the person publishes in the space, when it shows one.
+    published_name: Option<String>,
     hue: Option<u16>,
     is_self: bool,
     standing: ChatSharedAuthorStanding,

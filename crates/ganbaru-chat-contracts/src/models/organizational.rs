@@ -1418,6 +1418,9 @@ pub struct ChatConversationPersonRead {
     /// The contact name this device keeps for the person, else the name they publish in the
     /// space; `None` when neither is known or the person is the local person.
     pub display_name: Option<String>,
+    /// The name the person publishes in the conversation's space, shown beside a contact name
+    /// that differs; `None` when unknown or for the local person.
+    pub published_name: Option<String>,
     /// The person's public key as text, which picks their contact color; `None` for the local
     /// person or when this device does not know the key.
     pub person_key: Option<String>,
@@ -1438,6 +1441,9 @@ pub struct ChatSharedAuthorRead {
     /// The name this device knows for that participant: a contact's own name first, then the
     /// name the person or agent published in the space. `None` when neither is known.
     pub display_name: Option<String>,
+    /// The name a person author publishes in the space, shown beside a contact name that
+    /// differs; `None` when unknown, for a published agent, and for the local person.
+    pub published_name: Option<String>,
     /// Whether the author is a person or a person's published agent.
     pub kind: ChatSharedAuthorKind,
     /// The public key text of the person, or of the agent's owner, when this device knows it.

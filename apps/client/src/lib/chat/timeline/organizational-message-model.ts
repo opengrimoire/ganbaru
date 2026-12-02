@@ -59,7 +59,7 @@ export function unreadMessageStartIndex(
 export type ChatMessageAuthorView =
   | { kind: "participant"; name: string }
   | { kind: "self"; name: string }
-  | { kind: "person"; name: string; personKey: string; hue: number; left: boolean }
+  | { kind: "person"; name: string; publishedName: string | null; personKey: string; hue: number; left: boolean }
   | { kind: "published_agent"; name: string; ownerName: string | null; hue: number; left: boolean; ownAgent: boolean }
   | { kind: "unknown"; name: string }
   | { kind: "snapshot"; name: string };
@@ -92,6 +92,7 @@ export function organizationalMessageAuthor(
       return {
         kind: "person",
         name: name ?? labels.unknownAuthor,
+        publishedName: sharedAuthor.publishedName?.trim() || null,
         personKey: sharedAuthor.personKey,
         hue: sharedAuthor.hue ?? idHue(sharedAuthor.personKey),
         left,

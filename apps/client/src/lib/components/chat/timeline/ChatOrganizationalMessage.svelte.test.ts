@@ -7,6 +7,21 @@ import { getPreferences } from "$lib/stores/preferences.svelte";
 import ChatOrganizationalMessage from "./ChatOrganizationalMessage.svelte";
 import { localChatParticipant } from "$lib/chat/agents/local-participant.svelte";
 
+const listChatConversationPeople = vi.hoisted(() => vi.fn());
+
+vi.mock("$lib/api/chat", async (importOriginal) => ({
+  ...await importOriginal<typeof import("$lib/api/chat")>(),
+  listChatConversationPeople,
+}));
+
+vi.mock("$lib/stores/contacts.svelte", () => ({
+  getContacts: () => ({
+    loaded: true,
+    activeContacts: [{ publicKey: "key-bea" }],
+    ensureLoaded: async () => undefined,
+  }),
+}));
+
 localChatParticipant.id = "person:S7Bvjk46dxXSAdVz0KpCN2LlXavWGiwC";
 
 const localParticipant: ChatParticipantRead = {
@@ -238,6 +253,7 @@ describe("ChatOrganizationalMessage", () => {
           sharedAuthor: {
             participantId: "agent:bob",
             displayName: "Atlas",
+            publishedName: null,
             kind: "published_agent",
             personKey: "key-bob",
             hue: 200,
@@ -255,7 +271,90 @@ describe("ChatOrganizationalMessage", () => {
     expect(header?.textContent).toContain("Bob's agent");
     expect(header?.querySelector(".author-left")?.textContent).toContain("Left");
     expect(target.querySelector(".avatar-cell .shared-author-avatar")).not.toBeNull();
-    expect(target.querySelector(".avatar-cell button")).toBeNull();
+
+    target.querySelector<HTMLButtonElement>(".avatar-cell button")?.click();
+    await tick();
+    const card = document.body.querySelector(".identity-card");
+    expect(card?.textContent).toContain("Bob's agent");
+    expect(card?.textContent).not.toContain("Profile settings");
+  });
+
+  it("opens another person's card from their avatar and name, with how this device knows them", async () => {
+    target = document.createElement("div");
+    document.body.append(target);
+    component = mount(ChatOrganizationalMessage, {
+      target,
+      props: {
+        message: {
+          ...message,
+          references: [],
+          normalizedMarkdown: "Hello",
+          authorLabelSnapshot: "Bee",
+          sharedAuthor: {
+            participantId: "person:bea",
+            displayName: "Bee",
+            publishedName: "Beatriz",
+            kind: "person",
+            personKey: "key-bea",
+            hue: 120,
+            ownerName: null,
+            isSelf: false,
+            standing: "member",
+          },
+        },
+      },
+    });
+    await tick();
+
+    target.querySelector<HTMLButtonElement>(".avatar-cell button")?.click();
+    await tick();
+    const card = document.body.querySelector(".identity-card");
+    expect(card?.querySelector("strong")?.textContent).toBe("Bee");
+    expect(card?.textContent).toContain("Goes by Beatriz");
+    expect(card?.textContent).toContain("In your contacts");
+    expect(card?.textContent).toContain("Member of this conversation");
+
+    document.body.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
+    await tick();
+    expect(document.body.querySelector(".identity-card")).toBeNull();
+    const name = target.querySelector<HTMLButtonElement>("header .name-trigger");
+    expect(name?.textContent).toBe("Bee");
+    name?.click();
+    await tick();
+    expect(document.body.querySelector(".identity-card strong")?.textContent).toBe("Bee");
+  });
+
+  it("opens a mentioned person's card with their current standing in the conversation", async () => {
+    listChatConversationPeople.mockResolvedValue([
+      { participantId: "person:bea", displayName: "Bee", publishedName: "Beatriz", personKey: "key-bea", hue: 120, isSelf: false },
+    ]);
+    target = document.createElement("div");
+    document.body.append(target);
+    component = mount(ChatOrganizationalMessage, {
+      target,
+      props: {
+        message: {
+          ...message,
+          normalizedMarkdown: "Ask @Bea now",
+          references: [{
+            kind: "participant",
+            metadata: { referenceId: "reference:bea", labelSnapshot: "Bea", startOffset: 4, endOffset: 8, plainTextProjection: "@Bea" },
+            participantId: "person:bea",
+            participantKind: "human",
+          }],
+        },
+      },
+    });
+    await tick();
+
+    const mention = target.querySelector<HTMLButtonElement>(".message-copy .mention-trigger");
+    expect(mention?.textContent).toBe("@Bea");
+    mention?.click();
+    await vi.waitFor(() => {
+      expect(document.body.querySelector(".identity-card")?.textContent).toContain("Member of this conversation");
+    });
+    expect(listChatConversationPeople).toHaveBeenCalledWith("conversation:general");
+    expect(document.body.querySelector(".identity-card strong")?.textContent).toBe("Bee");
   });
 
   it("marks a reply strip whose thread holds an unseen failure", async () => {

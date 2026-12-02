@@ -623,7 +623,10 @@ async fn a_shared_conversation_is_read_by_its_active_members_and_mentions_only_t
         ],
         "the local person comes first, then every active member"
     );
-    assert_eq!(people[0].person_key, None, "the local person draws their own picture");
+    assert_eq!(
+        people[0].person_key, None,
+        "the local person draws their own picture"
+    );
     assert_eq!(
         people[1].person_key,
         Some(person(2).to_text()),
@@ -652,5 +655,52 @@ async fn a_shared_conversation_is_read_by_its_active_members_and_mentions_only_t
         error.code,
         ChatErrorCode::Validation,
         "a removed member no longer reads the conversation"
+    );
+}
+
+#[tokio::test]
+async fn a_contact_shows_the_name_they_publish_in_the_space_beside_their_contact_name() {
+    use crate::chat::shared_authors::conversation_people;
+    let pool = migrated_memory_pool().await;
+    let space = shared_project(&pool, "active").await;
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "INSERT INTO contacts_local_identity (singleton, public_key, created_at)
+         VALUES (1, '{owner}', '2026-08-04T10:00:00.000Z');
+         INSERT INTO contacts (public_key, id, display_name, created_at, updated_at)
+         VALUES ('{bea}', 'contact-{bea}', 'Bee', '2026-08-04T10:00:00.000Z',
+                 '2026-08-04T10:00:00.000Z');
+         INSERT INTO collab_space_members (space_id, person_id, name, hue, sync_key)
+         VALUES ('{space}', '{bea_id}', 'Beatriz', 120, 'member:bea');
+         INSERT INTO project_groups (id, name, order_key) VALUES ('group:test', 'Test', 'a1');
+         INSERT INTO projects (id, name) VALUES ('{PROJECT}', 'Shared');
+         INSERT INTO collab_placements (id, group_id, order_key)
+         VALUES ('{PROJECT}', 'group:test', 'a1');
+         INSERT INTO chat_conversations
+             (id, project_id, conversation_kind, last_activity_at, created_at, updated_at)
+         VALUES ('{CONVERSATION}', '{PROJECT}', 'channel', '2026-08-04T10:00:00.000Z',
+                 '2026-08-04T10:00:00.000Z', '2026-08-04T10:00:00.000Z');",
+        owner = person(1).to_text(),
+        bea = person(2).to_text(),
+        bea_id = person(2).contact_id(),
+        space = space.to_hex(),
+    )))
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let people = conversation_people(&pool, CONVERSATION).await.unwrap();
+    assert_eq!(
+        people[0].published_name, None,
+        "the local person needs no published name"
+    );
+    assert_eq!(
+        people[1].display_name.as_deref(),
+        Some("Bee"),
+        "the contact name comes first"
+    );
+    assert_eq!(
+        people[1].published_name.as_deref(),
+        Some("Beatriz"),
+        "the name published in the space shows beside it"
     );
 }

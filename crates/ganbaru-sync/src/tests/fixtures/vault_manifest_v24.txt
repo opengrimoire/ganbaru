@@ -932,6 +932,13 @@ table 383 chat_notes_page_reference_targets replicated key reference_id rule any
   group 0 immutable page_id:row_key
   scope under key
   write comment append only parent author in space or ancestor page_id->290
+table 384 chat_message_reactions replicated key sync_key rule any
+  derived key exists 2 inputs message_item_id,person_id,emoji prefix chat-message-reaction
+  group 0 immutable message_item_id:row_key->372:cascade person_id:text(..=128) emoji:text(..=128)
+  group 1 register created_at:timestamp
+  group 2 register
+  scope under message_item_id
+  write comment author person_id
 table 380 chat_conversation_read_cursors replicated key sync_key rule any
   derived key exists 3 inputs conversation_id,participant_id prefix conversation-read-cursor
   group 0 immutable conversation_id:row_key->360:cascade participant_id:row_key->352:cascade

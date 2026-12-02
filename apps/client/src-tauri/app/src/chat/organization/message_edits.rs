@@ -3,7 +3,7 @@
 //! row, or another person's message is refused here, and every replica refuses it again through
 //! the write rules of the message and its revisions. An edit writes a new revision and starts no
 //! work; a delete keeps the message's place and reply thread and removes every revision, with
-//! the references and attachments they carry.
+//! the references and attachments they carry, and the author's own reactions to it.
 
 use super::common::{
     json_object, message_revision_id, validate_attachment_ids, validate_message_references,
@@ -340,7 +340,7 @@ async fn insert_edited_attachments(
 /// lives. The message keeps its place, author, and reply thread, and reads as deleted; every
 /// revision goes, and with them the message's text, links, and attachment references, so no
 /// replica keeps or serves what it said. Deleting a deleted message returns it unchanged.
-async fn delete_own_message(
+pub(super) async fn delete_own_message(
     pool: &SqlitePool,
     device_id: &str,
     item_id: &ChatConversationItemId,
@@ -390,6 +390,15 @@ async fn delete_own_message(
         .map_err(persistence_error)?;
     sqlx::query("DELETE FROM chat_communication_search_fts WHERE message_item_id = ?")
         .bind(item_id.as_str())
+        .execute(&mut *transaction)
+        .await
+        .map_err(persistence_error)?;
+    // Each person removes only their own reactions, so the author drops theirs here and a
+    // deleted message reads with none.
+    let local_id = local_participant_id(&mut *transaction).await?;
+    sqlx::query("DELETE FROM chat_message_reactions WHERE message_item_id = ? AND person_id = ?")
+        .bind(item_id.as_str())
+        .bind(local_id.as_str())
         .execute(&mut *transaction)
         .await
         .map_err(persistence_error)?;

@@ -231,6 +231,7 @@ function directMessage(itemId: string): ChatMessageRead {
     replyThread: null,
     orderKey: itemId,
     awaitingDelivery: false,
+    reactions: [],
     referenceTargets: [],
     editedAt: null,
     deletedAt: null,

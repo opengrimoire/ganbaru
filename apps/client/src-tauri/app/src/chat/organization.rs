@@ -61,6 +61,7 @@ mod provider_agents;
 mod push_approvals;
 #[cfg(desktop)]
 mod push_requests;
+pub mod reactions;
 mod reads;
 mod remembered_approvals;
 mod remote_requests;

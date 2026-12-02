@@ -18,6 +18,7 @@ function reply(itemId: string, value: unknown): ChatMessageRead {
     replyThread: null,
     orderKey: itemId,
     awaitingDelivery: false,
+    reactions: [],
     referenceTargets: [],
     editedAt: null,
     deletedAt: null,

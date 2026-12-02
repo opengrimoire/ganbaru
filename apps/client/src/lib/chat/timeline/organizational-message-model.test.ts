@@ -10,12 +10,13 @@ import {
   applyReplyThreadSummary,
   inlineReferenceView,
   isChatMessageReactionValue,
+  chatMessageReactionNames,
+  isChatMessageReactionSelected,
   isOwnMessage,
   isTruncatedChatMessage,
   messageAuthorGroupKey,
   organizationalMessageAuthor,
   organizationalMessageAuthorName,
-  toggleChatMessageReactionParticipant,
   unreadMessageStartIndex,
 } from "./organizational-message-model";
 
@@ -42,6 +43,7 @@ function message(itemId: string, kind: ChatParticipantKind): ChatMessageRead {
     replyThread: null,
     orderKey: "c001",
     awaitingDelivery: false,
+    reactions: [],
     referenceTargets: [],
     editedAt: null,
     deletedAt: null,
@@ -101,10 +103,7 @@ describe("shortened projected messages", () => {
   });
 });
 
-describe("local message reactions", () => {
-  const localParticipant = { participantId: "person:S7Bvjk46dxXSAdVz0KpCN2LlXavWGiwC", displayName: "Alice" };
-  const agent = { participantId: "participant:agent", displayName: "Atlas" };
-
+describe("message reactions", () => {
   it("accepts only Unicode and custom emoji picker values", () => {
     expect(isChatMessageReactionValue("emoji:✅")).toBe(true);
     expect(isChatMessageReactionValue("custom-emoji:focus")).toBe(true);
@@ -112,24 +111,18 @@ describe("local message reactions", () => {
     expect(isChatMessageReactionValue("emoji:  ")).toBe(false);
   });
 
-  it("adds multiple reactions and removes only the local participant when toggled", () => {
-    const existing = [{ value: "emoji:✅", participants: [agent] }];
-    const selected = toggleChatMessageReactionParticipant(existing, "emoji:✅", localParticipant);
-    const withAnother = toggleChatMessageReactionParticipant(selected, "emoji:🙌", localParticipant);
+  it("names the local person by their own name and others by the name known here", () => {
+    const reaction = {
+      people: [
+        { participantId: "person:other", displayName: "Bea", isSelf: false },
+        { participantId: "person:stranger", displayName: null, isSelf: false },
+        { participantId: "person:me", displayName: "Contact name of me", isSelf: true },
+      ],
+    };
 
-    expect(withAnother).toEqual([
-      { value: "emoji:✅", participants: [agent, localParticipant] },
-      { value: "emoji:🙌", participants: [localParticipant] },
-    ]);
-    expect(toggleChatMessageReactionParticipant(withAnother, "emoji:✅", localParticipant)).toEqual([
-      { value: "emoji:✅", participants: [agent] },
-      { value: "emoji:🙌", participants: [localParticipant] },
-    ]);
-  });
-
-  it("removes a reaction when its final participant toggles it off", () => {
-    const selected = toggleChatMessageReactionParticipant([], "custom-emoji:focus", localParticipant);
-    expect(toggleChatMessageReactionParticipant(selected, "custom-emoji:focus", localParticipant)).toEqual([]);
+    expect(chatMessageReactionNames(reaction, "Alice", "Unknown member")).toEqual(["Bea", "Unknown member", "Alice"]);
+    expect(isChatMessageReactionSelected(reaction)).toBe(true);
+    expect(isChatMessageReactionSelected({ people: reaction.people.slice(0, 2) })).toBe(false);
   });
 });
 

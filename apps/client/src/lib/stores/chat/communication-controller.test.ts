@@ -191,6 +191,7 @@ function message(itemId: string, position: number): ChatMessageRead {
     replyThread: null,
     orderKey: `c${String(position).padStart(3, "0")}`,
     awaitingDelivery: false,
+    reactions: [],
     referenceTargets: [],
     editedAt: null,
     deletedAt: null,

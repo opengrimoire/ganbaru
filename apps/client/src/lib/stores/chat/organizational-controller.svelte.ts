@@ -247,6 +247,13 @@ export class ChatOrganizationalController {
     return message;
   }
 
+  /** Adds or removes the local person's reaction on a posted message, then rereads the selected channel and open reply thread. */
+  async togglePostedReaction(itemId: ChatConversationItemId, reaction: string): Promise<ChatMessageRead> {
+    const message = await chatApi.toggleChatMessageReaction(itemId, reaction);
+    await this.reloadOpenMessages();
+    return message;
+  }
+
   private async reloadOpenMessages(): Promise<void> {
     const channelId = this.options.selectedChannelId();
     if (channelId) await this.options.loadChannelMessages(channelId, true);

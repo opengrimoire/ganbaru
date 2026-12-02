@@ -18,8 +18,6 @@
   } from "$lib/chat/timeline/message-action-target";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { LocalizedError } from "$lib/i18n/user-errors";
-  import { useChat } from "$lib/stores/chat.svelte";
-  import { getPreferences } from "$lib/stores/preferences.svelte";
   import { syncDeviceName } from "$lib/sync/status";
   import { anchoredPopover } from "$lib/utils/anchored-popover";
   import { writeTextToClipboard } from "$lib/utils/clipboard";
@@ -31,21 +29,22 @@
     placement = "participant-header",
     actions = DEFAULT_MESSAGE_TOOLBAR_ACTIONS,
     ownMessageActions = null,
+    onReact,
     onError,
   }: {
     target: ChatMessageActionTarget;
     visible?: boolean;
     placement?: "participant-header" | "grouped-message";
-    /** The buttons in toolbar order; posted and provider messages keep the default reaction, copy, and more actions. */
+    /** The buttons in toolbar order; the reaction button also needs `onReact`. */
     actions?: readonly ChatMessageToolbarAction[];
     /** Edit and Delete for a message the local person wrote, which turn the more button into a menu. */
     ownMessageActions?: ChatOwnMessageActions | null;
+    /** Adds or removes the local person's reaction; the reaction button shows only when it is given. */
+    onReact?: (value: string) => void;
     onError?: (error: unknown) => void;
   } = $props();
 
   const { t } = getLocalization();
-  const chat = useChat();
-  const preferences = getPreferences();
   let copied = $state(false);
   let copiedResetTimer: ReturnType<typeof setTimeout> | null = null;
   let ReactionPicker = $state<typeof IconPicker | null>(null);
@@ -54,7 +53,6 @@
   let provenance = $state<ChatMessageProvenance | null>(null);
   let provenanceRequest = 0;
   let menuOpen = $state(false);
-  const localDisplayName = $derived(preferences.profileDisplayName.trim() || t("chat.timeline.you"));
   const hasProvenance = $derived(target.kind === "organizational");
 
   function reportError(error: unknown): void {
@@ -90,7 +88,7 @@
 
   function toggleReaction(value: string): void {
     reactionPickerValue = value;
-    chat.toggleSessionMessageReaction(target.reactionKey, value, localDisplayName);
+    onReact?.(value);
   }
 
   function closeSentFrom(): void {
@@ -163,38 +161,40 @@
 >
   {#each actions as action (typeof action === "string" ? action : action.id)}
     {#if action === "reaction"}
-      {#if ReactionPicker}
-        <ReactionPicker
-          value={reactionPickerValue}
-          onChange={toggleReaction}
-          ariaLabel={t("chat.organization.addReaction")}
-          showIcons={false}
-          showUpload={false}
-          showRemove={false}
-          initiallyOpen
-        >
-          {#snippet trigger({ open, toggle, panelId })}
-            <button
-              type="button"
-              class="message-action-button"
-              class:active={open}
-              aria-label={t("chat.organization.addReaction")}
-              aria-haspopup="dialog"
-              aria-expanded={open}
-              aria-controls={panelId}
-              data-app-tooltip={t("chat.organization.addReaction")}
-              onclick={toggle}
-            ><SmilePlus size={14} /></button>
-          {/snippet}
-        </ReactionPicker>
-      {:else}
-        <button
-          type="button"
-          class="message-action-button"
-          aria-label={t("chat.organization.addReaction")}
-          data-app-tooltip={t("chat.organization.addReaction")}
-          onclick={() => void openReactionPicker()}
-        ><SmilePlus size={14} /></button>
+      {#if onReact}
+        {#if ReactionPicker}
+          <ReactionPicker
+            value={reactionPickerValue}
+            onChange={toggleReaction}
+            ariaLabel={t("chat.organization.addReaction")}
+            showIcons={false}
+            showUpload={false}
+            showRemove={false}
+            initiallyOpen
+          >
+            {#snippet trigger({ open, toggle, panelId })}
+              <button
+                type="button"
+                class="message-action-button"
+                class:active={open}
+                aria-label={t("chat.organization.addReaction")}
+                aria-haspopup="dialog"
+                aria-expanded={open}
+                aria-controls={panelId}
+                data-app-tooltip={t("chat.organization.addReaction")}
+                onclick={toggle}
+              ><SmilePlus size={14} /></button>
+            {/snippet}
+          </ReactionPicker>
+        {:else}
+          <button
+            type="button"
+            class="message-action-button"
+            aria-label={t("chat.organization.addReaction")}
+            data-app-tooltip={t("chat.organization.addReaction")}
+            onclick={() => void openReactionPicker()}
+          ><SmilePlus size={14} /></button>
+        {/if}
       {/if}
     {:else if action === "copy"}
       <button

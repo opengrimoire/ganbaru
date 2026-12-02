@@ -48,15 +48,15 @@ use crate::manifest::vault::chat::{
     ENVIRONMENT_TARGETS_TABLE, FOLDER_TARGETS_TABLE, INPUTS_TABLE, ITEMS_TABLE, MEMBERSHIPS_TABLE,
     MESSAGES_TABLE, PAGE_TARGETS_TABLE, PARTICIPANT_TARGETS_TABLE, PARTICIPANTS_TABLE,
     PATH_TARGETS_TABLE, POLICY_REVISIONS_TABLE, PROJECT_SETTINGS_TABLE, PROVIDER_STATUS_TABLE,
-    PUSH_APPROVALS_TABLE, RECURRENCES_TABLE, REFERENCES_TABLE, REMEMBERED_APPROVALS_TABLE,
-    REPLY_CURSORS_TABLE, REPLY_THREADS_TABLE, REVISIONS_TABLE, SCHEDULED_ATTACHMENT_REFERENCES,
-    SCHEDULED_REFERENCES, SCHEDULED_TABLE, SEMANTIC_UPDATES_TABLE, TASK_TARGETS_TABLE, agent_group,
-    agent_usage_group, app_settings_group, assignment_group, channel_group,
-    channel_membership_group, channel_note_group, conversation_group, input_group, item_group,
-    membership_group, message_group, participant_group, policy_revision_group,
-    project_settings_group, provider_status_group, push_approval_group, read_cursor_group,
-    recurrence_group, remembered_approval_group, reply_thread_group, scheduled_group,
-    semantic_update_group, timeline_group,
+    PUSH_APPROVALS_TABLE, REACTIONS_TABLE, RECURRENCES_TABLE, REFERENCES_TABLE,
+    REMEMBERED_APPROVALS_TABLE, REPLY_CURSORS_TABLE, REPLY_THREADS_TABLE, REVISIONS_TABLE,
+    SCHEDULED_ATTACHMENT_REFERENCES, SCHEDULED_REFERENCES, SCHEDULED_TABLE, SEMANTIC_UPDATES_TABLE,
+    TASK_TARGETS_TABLE, agent_group, agent_usage_group, app_settings_group, assignment_group,
+    channel_group, channel_membership_group, channel_note_group, conversation_group, input_group,
+    item_group, membership_group, message_group, participant_group, policy_revision_group,
+    project_settings_group, provider_status_group, push_approval_group, reaction_group,
+    read_cursor_group, recurrence_group, remembered_approval_group, reply_thread_group,
+    scheduled_group, semantic_update_group, timeline_group,
 };
 
 /// Characters of a display name after trimming.
@@ -98,6 +98,10 @@ pub const MEMBERSHIP_ROLES: [&str; 2] = ["owner", "member"];
 pub const MAX_ID_CHARS: usize = 1024;
 /// Bytes of a Chat participant id, the Chat organizational identifier limit.
 pub const MAX_PARTICIPANT_ID_BYTES: usize = 128;
+/// Characters of a message reaction value, such as `emoji:` or `custom-emoji:` and its name.
+pub const MAX_REACTION_CHARS: usize = 128;
+/// Prefixes a message reaction value starts with: a Unicode emoji, or a custom emoji by name.
+pub const REACTION_PREFIXES: [&str; 2] = ["emoji:", "custom-emoji:"];
 /// Characters of an execution environment id.
 pub const MAX_ENVIRONMENT_ID_CHARS: usize = 2048;
 /// Characters of a mention label or its plain text projection.
@@ -280,6 +284,18 @@ fn bounded(field: &Field, min: usize, max: usize, what: &'static str) -> Result<
     } else {
         Err(AdapterError(what))
     }
+}
+
+/// Whether `value` is a message reaction: one of [`REACTION_PREFIXES`] followed by a name
+/// without surrounding blanks or control characters, within [`MAX_REACTION_CHARS`].
+pub fn is_reaction_value(value: &str) -> bool {
+    value.chars().count() <= MAX_REACTION_CHARS
+        && !value.chars().any(char::is_control)
+        && REACTION_PREFIXES.iter().any(|prefix| {
+            value
+                .strip_prefix(prefix)
+                .is_some_and(|name| !name.is_empty() && name.trim() == name)
+        })
 }
 
 /// Checks a Chat participant id held outside a row key: nonempty, at most
@@ -978,6 +994,24 @@ fn validate_target(table: TableId, group: GroupId, fields: &[Field]) -> Result<(
             relative_path(path)
         }
         _ => Err(AdapterError("chat reference target value")),
+    }
+}
+
+/// A message reaction: a person participant id and a reaction value.
+fn validate_reaction(group: GroupId, fields: &[Field]) -> Result<(), AdapterError> {
+    match (group, fields) {
+        (reaction_group::IDENTITY, [_, person, emoji]) => {
+            if !is_person_participant_key(text(person)?) {
+                return Err(AdapterError("chat reaction person"));
+            }
+            if !is_reaction_value(text(emoji)?) {
+                return Err(AdapterError("chat reaction value"));
+            }
+            Ok(())
+        }
+        (reaction_group::CREATED, [at]) => timestamp(at),
+        (reaction_group::EXISTS, []) => Ok(()),
+        _ => Err(AdapterError("chat reaction value")),
     }
 }
 
@@ -1743,6 +1777,8 @@ impl DomainAdapter for ChatAdapter {
             || table == PAGE_TARGETS_TABLE
         {
             validate_target(table, group, fields)
+        } else if table == REACTIONS_TABLE {
+            validate_reaction(group, fields)
         } else if table == CONVERSATION_CURSORS_TABLE || table == REPLY_CURSORS_TABLE {
             validate_read_cursor(group, fields)
         } else if table == SCHEDULED_TABLE {

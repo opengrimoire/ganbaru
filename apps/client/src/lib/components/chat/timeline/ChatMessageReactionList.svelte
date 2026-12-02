@@ -1,34 +1,31 @@
 <script lang="ts">
-  import type { ChatMessageActionTarget } from "$lib/chat/timeline/message-action-target";
-  import type { ChatMessageReaction } from "$lib/chat/timeline/organizational-message-model";
-  import { localChatParticipant } from "$lib/chat/agents/local-participant.svelte";
+  import type { ChatMessageReactionRead } from "$lib/chat/contracts";
+  import {
+    chatMessageReactionNames,
+    isChatMessageReactionSelected,
+  } from "$lib/chat/timeline/organizational-message-model";
   import ProjectIcon from "$lib/components/projects/ProjectIcon.svelte";
   import { formatList } from "$lib/i18n/formatters";
   import { getLocalization } from "$lib/i18n/translator.svelte";
-  import { useChat } from "$lib/stores/chat.svelte";
   import { getPreferences } from "$lib/stores/preferences.svelte";
 
-  let { target }: { target: ChatMessageActionTarget } = $props();
+  let {
+    reactions,
+    onToggle,
+  }: {
+    /** The message's saved reactions, each with the people who left it. */
+    reactions: readonly ChatMessageReactionRead[];
+    /** Adds the local person's reaction with this value, or removes it. */
+    onToggle: (value: string) => void;
+  } = $props();
 
   const localization = getLocalization();
   const { t } = localization;
-  const chat = useChat();
   const preferences = getPreferences();
-  const reactions = $derived(chat.messageReactionsFor(target.reactionKey));
   const localDisplayName = $derived(preferences.profileDisplayName.trim() || t("chat.timeline.you"));
 
-  function toggleReaction(value: string): void {
-    chat.toggleSessionMessageReaction(target.reactionKey, value, localDisplayName);
-  }
-
-  function isSelectedByLocalUser(reaction: ChatMessageReaction): boolean {
-    return reaction.participants.some(({ participantId }) => localChatParticipant.isLocal(participantId));
-  }
-
-  function reactionTooltip(reaction: ChatMessageReaction): string {
-    const names = reaction.participants.map((participant) => localChatParticipant.isLocal(participant.participantId)
-      ? localDisplayName
-      : participant.displayName);
+  function reactionTooltip(reaction: ChatMessageReactionRead): string {
+    const names = chatMessageReactionNames(reaction, localDisplayName, t("chat.timeline.unknownAuthor"));
     return t("chat.organization.reactedBy", formatList(localization.locale, names), names.length);
   }
 </script>
@@ -36,17 +33,18 @@
 {#if reactions.length > 0}
   <div class="message-reaction-list reaction-list">
     {#each reactions as reaction (reaction.value)}
+      {@const selected = isChatMessageReactionSelected(reaction)}
       <button
         type="button"
         class="message-reaction-chip reaction-chip"
-        class:selected={isSelectedByLocalUser(reaction)}
-        aria-pressed={isSelectedByLocalUser(reaction)}
+        class:selected
+        aria-pressed={selected}
         aria-label={reactionTooltip(reaction)}
         data-app-tooltip={reactionTooltip(reaction)}
-        onclick={() => toggleReaction(reaction.value)}
+        onclick={() => onToggle(reaction.value)}
       >
         <ProjectIcon name={reaction.value} size={12} />
-        <span>{reaction.participants.length}</span>
+        <span>{reaction.people.length}</span>
       </button>
     {/each}
   </div>

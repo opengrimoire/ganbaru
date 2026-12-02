@@ -1380,9 +1380,36 @@ pub struct ChatMessageRead {
     /// Whether the message is a reply waiting for running work, or one cancelled before it
     /// reached a run. The timeline leaves it out; the queue of its work lists a waiting one.
     pub awaiting_delivery: bool,
+    /// The reactions people left on the message, one entry per reaction value in the order it
+    /// was first left. A deleted message reads with none.
+    pub reactions: Vec<ChatMessageReactionRead>,
 }
 
-/// The author of a shared-space message as the signed log binds it, never as the message row
+/// One reaction value on a message and the people who left it.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatMessageReactionRead {
+    /// The reaction, `emoji:` followed by a Unicode emoji or `custom-emoji:` followed by a
+    /// custom emoji name.
+    pub value: String,
+    /// The people who left it, in the order they reacted.
+    pub people: Vec<ChatReactionPersonRead>,
+}
+
+/// A person who left a reaction, named as this device knows them.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatReactionPersonRead {
+    /// The person's participant id, `person:` followed by the digest of their key.
+    pub participant_id: String,
+    /// The contact name this device keeps for the person, else the name they publish in the
+    /// space; `None` when neither is known or the person is the local person.
+    pub display_name: Option<String>,
+    /// Whether the person is the local person.
+    pub is_self: bool,
+}
+
+/// The author of a shared-space message as the signed log binds it), never as the message row
 /// names it.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]

@@ -22,6 +22,7 @@ export const CHAT_SYNC_TABLES: readonly string[] = [
   "chat_communication_messages",
   "chat_communication_message_revisions",
   "chat_message_references",
+  "chat_message_reactions",
   "chat_channel_reference_targets",
   "chat_execution_environment_reference_targets",
   "chat_participant_reference_targets",

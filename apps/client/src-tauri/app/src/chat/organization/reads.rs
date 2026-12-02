@@ -421,6 +421,11 @@ pub(super) async fn read_message_with(
     } else {
         None
     };
+    let reactions = if deleted_at.is_none() {
+        read_message_reactions(pool, item_id.as_str(), authors).await?
+    } else {
+        Vec::new()
+    };
     let content = content.unwrap_or_else(RevisionContent::deleted);
     Ok(ChatMessageRead {
         item_id: item_id.clone(),
@@ -458,7 +463,42 @@ pub(super) async fn read_message_with(
         awaiting_delivery: row
             .try_get("awaiting_delivery")
             .map_err(persistence_error)?,
+        reactions,
     })
+}
+
+/// The reactions on message `item_id`, grouped by value in the order each value was first left,
+/// with the people who left each one.
+async fn read_message_reactions(
+    pool: &SqlitePool,
+    item_id: &str,
+    authors: &mut crate::chat::shared_authors::SharedAuthors,
+) -> ChatResult<Vec<ChatMessageReactionRead>> {
+    let rows = sqlx::query(
+        "SELECT emoji, person_id FROM chat_message_reactions
+         WHERE message_item_id = ? ORDER BY created_at, person_id, emoji",
+    )
+    .bind(item_id)
+    .fetch_all(pool)
+    .await
+    .map_err(persistence_error)?;
+    let mut grouped: Vec<(String, Vec<String>)> = Vec::new();
+    for row in rows {
+        let value: String = row.try_get("emoji").map_err(persistence_error)?;
+        let person_id: String = row.try_get("person_id").map_err(persistence_error)?;
+        match grouped.iter_mut().find(|(known, _)| *known == value) {
+            Some((_, people)) => people.push(person_id),
+            None => grouped.push((value, vec![person_id])),
+        }
+    }
+    let mut reactions = Vec::with_capacity(grouped.len());
+    for (value, person_ids) in grouped {
+        let people =
+            crate::chat::shared_authors::reaction_people(pool, item_id, person_ids, authors)
+                .await?;
+        reactions.push(ChatMessageReactionRead { value, people });
+    }
+    Ok(reactions)
 }
 
 /// What the current revision of a message says, with its display number.

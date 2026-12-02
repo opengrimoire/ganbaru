@@ -18,6 +18,8 @@ A conversation membership records the participant, an owner or member role, and 
 
 Canonical messages and coordination events retain channel identity, author or actor identity, sequence, reply or reference provenance, and delivery state. A provider transcript is not a replacement for this history.
 
+A reaction is a `chat_message_reactions` row naming a posted message, the reacting person's participant id, and an `emoji:` or `custom-emoji:` value, keyed by a sync key derived from all three so devices converge on one row. It replicates with the message's conversation and is written only under the writer's own person id. A message holds at most 20 different values, removing the message row cascades to its reactions, and a soft delete removes only the author's own, while reads hide the rest.
+
 A channel's and its conversation's ids commit to the person who created them, so a shared space can bind either row as the root of a child space: a channel id a client requests keeps its unique part and gains the creator's tag. A direct message is a `direct_message` conversation with no channel, and its id derives from its project, its creator, and the other person, so each person's opening finds the conversation the other created. Broader groups and cross-project workspaces are future schema work unless a later migration and feature specification introduce them.
 
 ## Channel and provider-session links

@@ -22,6 +22,8 @@ pub const CATALOG_AGENT_KEY_PREFIX: &str = "agent-catalog";
 pub const CONVERSATION_CURSOR_KEY_PREFIX: &str = "conversation-read-cursor";
 /// Prefix of reply thread read cursor keys, over the reply thread and participant.
 pub const REPLY_CURSOR_KEY_PREFIX: &str = "reply-thread-read-cursor";
+/// Prefix of message reaction keys, over the message, the reacting person, and the reaction.
+pub const REACTION_KEY_PREFIX: &str = "chat-message-reaction";
 
 fn key(prefix: &str, parts: &[&str]) -> Result<String, String> {
     derived_key(prefix, parts)
@@ -67,6 +69,15 @@ pub fn conversation_cursor_key(
 /// The `sync_key` of a participant's reply thread read cursor.
 pub fn reply_cursor_key(reply_thread_id: &str, participant_id: &str) -> Result<String, String> {
     key(REPLY_CURSOR_KEY_PREFIX, &[reply_thread_id, participant_id])
+}
+
+/// The `sync_key` of one person's reaction to a message.
+pub fn reaction_key(
+    message_item_id: &str,
+    person_id: &str,
+    reaction: &str,
+) -> Result<String, String> {
+    key(REACTION_KEY_PREFIX, &[message_item_id, person_id, reaction])
 }
 
 /// A table whose placeholder keys are rewritten from its primary key columns.

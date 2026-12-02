@@ -1,7 +1,8 @@
 //! Chat write rules with hostile writers: a message speaks for its writer or one of the
 //! writer's published agents, a membership names a person or the writer's own agent, a mention
 //! never names a device-local agent, removing another person's message needs
-//! `manage_channels`, as does creating a channel, only a member writes their published agents
+//! `manage_channels`, as does creating a channel, each person adds and removes only their own
+//! reactions, only a member writes their published agents
 //! and only an agent's owner writes its grants, a timeline row is created only under a key that
 //! commits to its writer, and a personal Chat row, such as a work assignment, never enters a
 //! shared space.
@@ -20,7 +21,7 @@ use super::{
 };
 use crate::manifest::vault::chat::{
     ASSIGNMENTS_TABLE, ITEMS_TABLE, MEMBERSHIP_KEY_PREFIX, MEMBERSHIPS_TABLE, MESSAGES_TABLE,
-    REPLY_THREAD_KEY_PREFIX,
+    REACTION_KEY_PREFIX, REPLY_THREAD_KEY_PREFIX,
 };
 use crate::manifest::vault::collaboration::{
     AGENT_KEY_PREFIX, AGENTS_TABLE, GRANT_KEY_PREFIX, GRANTS_TABLE,
@@ -1104,5 +1105,62 @@ fn a_work_assignment_for_another_persons_published_agent_is_held() {
             0
         );
         assert_eq!(texts(&mut target, MENTIONS).await, vec![published]);
+    });
+}
+
+/// SQL adding `person`'s `emoji` reaction to message `item`, under its derived key.
+fn reaction_sql(item: &str, person: &str, emoji: &str) -> String {
+    let key = derived_key(REACTION_KEY_PREFIX, &[item, person, emoji]).unwrap();
+    format!(
+        "INSERT INTO chat_message_reactions
+            (message_item_id, person_id, emoji, sync_key, created_at)
+         VALUES ({}, {}, {}, {}, {});",
+        quoted(item),
+        quoted(person),
+        quoted(emoji),
+        quoted(key.as_str()),
+        quoted(CREATED)
+    )
+}
+
+#[test]
+fn each_person_adds_and_removes_only_their_own_reactions() {
+    block_on(async {
+        let (ana, bob) = ana_and_bob();
+        let (mut anchor, mut ana_device, mut bob_device) = ana_posted_from(&ana, &bob).await;
+        let item = item_of("ana", &ana);
+        let reactions = "SELECT person_id || ':' || emoji FROM chat_message_reactions
+             ORDER BY person_id, emoji";
+
+        // Ana and Bob each react to Ana's message as themselves.
+        ana_device
+            .exec(&reaction_sql(&item, &ana, "emoji:👍"))
+            .await;
+        assert_eq!(seal(&mut ana_device).await.denied_changes, 0);
+        assert_eq!(pull_held(&mut anchor, &mut ana_device).await, 0);
+        assert_eq!(pull_held(&mut bob_device, &mut anchor).await, 0);
+        bob_device
+            .exec(&reaction_sql(&item, &bob, "emoji:🎉"))
+            .await;
+        assert_eq!(seal(&mut bob_device).await.denied_changes, 0);
+        assert_eq!(pull_held(&mut anchor, &mut bob_device).await, 0);
+
+        // Bob reacts in Ana's name and removes her reaction; both are hers alone.
+        refused_everywhere(
+            &mut anchor,
+            &mut bob_device,
+            &reaction_sql(&item, &ana, "emoji:🎉"),
+            10,
+        )
+        .await;
+        let removal = format!(
+            "DELETE FROM chat_message_reactions WHERE person_id = {}",
+            quoted(&ana)
+        );
+        refused_everywhere(&mut anchor, &mut bob_device, &removal, 12).await;
+
+        let mut expected = vec![format!("{ana}:emoji:👍"), format!("{bob}:emoji:🎉")];
+        expected.sort();
+        assert_eq!(texts(&mut anchor, reactions).await, expected);
     });
 }

@@ -72,6 +72,7 @@ function message(
     replyThread: null,
     orderKey: `c${String(position).padStart(3, "0")}`,
     awaitingDelivery: false,
+    reactions: [],
     referenceTargets: [],
     editedAt: null,
     deletedAt: null,

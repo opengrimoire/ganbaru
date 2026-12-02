@@ -57,6 +57,7 @@ fn chat_derives_sync_keys_with_the_manifest_prefixes() {
         conversion::REPLY_CURSOR_KEY_PREFIX,
         chat::REPLY_CURSOR_KEY_PREFIX
     );
+    assert_eq!(conversion::REACTION_KEY_PREFIX, chat::REACTION_KEY_PREFIX);
 }
 
 #[test]

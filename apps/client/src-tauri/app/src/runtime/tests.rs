@@ -152,6 +152,7 @@ fn mobile_runtime_registers_portable_core_commands() {
         "chat::organization::direct::chat_set_direct_conversation_read",
         "chat::organization::message_edits::chat_edit_message",
         "chat::organization::message_edits::chat_delete_message",
+        "chat::organization::reactions::chat_toggle_message_reaction",
         "chat::organization::chat_read_reply_thread_page",
         "chat::organization::chat_cancel_assignment",
         "chat::organization::chat_list_assignment_inputs",

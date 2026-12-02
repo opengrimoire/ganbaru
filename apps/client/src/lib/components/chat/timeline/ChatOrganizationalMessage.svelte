@@ -39,6 +39,7 @@
     onRetryFailure,
     onEdit,
     onDelete,
+    onToggleReaction,
   }: {
     message: ChatMessageRead;
     grouped?: boolean;
@@ -59,6 +60,8 @@
     onEdit?: (message: ChatMessageRead) => void;
     /** Deletes a message the local person wrote once they confirm; without it the message offers no Delete. */
     onDelete?: (message: ChatMessageRead) => Promise<unknown>;
+    /** Saves the local person's reaction toggle; without it the message uses the selected channel's Chat store. */
+    onToggleReaction?: (message: ChatMessageRead, reaction: string) => Promise<unknown>;
   } = $props();
 
   const localization = getLocalization();
@@ -95,6 +98,18 @@
     const edit = onEdit;
     return { onEdit: () => edit(message), onDelete: () => { confirmingDelete = true; } };
   });
+  const reactable = $derived(actions.includes("reaction") && !deleted);
+
+  /** Adds or removes the local person's reaction, reporting a failure to the surrounding view. */
+  async function toggleReaction(reaction: string): Promise<void> {
+    try {
+      if (onToggleReaction) await onToggleReaction(message, reaction);
+      else await chat.toggleOrganizationalMessageReaction(message.itemId, reaction);
+    } catch (error: unknown) {
+      onActionError?.(error);
+    }
+  }
+
   let confirmingDelete = $state(false);
   let deleting = $state(false);
 
@@ -370,12 +385,13 @@
         {#if message.replyThread.unseenFailure}<span class="unread-dot failure-dot" role="img" aria-label={t("chat.channels.unseenFailure")} data-chat-thread-failure></span>{/if}
       </button>
     {/if}
-    {#if actions.includes("reaction") && !deleted}<ChatMessageReactionList target={actionTarget} />{/if}
+    {#if reactable}<ChatMessageReactionList reactions={message.reactions} onToggle={(reaction) => void toggleReaction(reaction)} />{/if}
     {#if actions.length > 0 && !deleted}
       <ChatMessageActionToolbar
         target={actionTarget}
         {actions}
         {ownMessageActions}
+        onReact={reactable ? (reaction) => void toggleReaction(reaction) : undefined}
         visible={actionToolbarVisible || heldMessageActionsKey() === touchActionsKey}
         placement={grouped ? "grouped-message" : "participant-header"}
         onError={onActionError}

@@ -16,6 +16,7 @@
     listScheduledChatDirectMessages,
     pickChatImages,
     deleteChatMessage,
+    toggleChatMessageReaction,
     editChatMessage,
     postChatDirectMessage,
     readChatDirectConversationPage,
@@ -864,6 +865,11 @@
     scheduleError = chatErrorMessage(error, t("chatErrors.actions.messageAction"));
   }
 
+  /** Adds or removes this person's reaction on a message and shows the message as it now reads. */
+  async function togglePostedReaction(message: ChatMessageRead, reaction: string): Promise<void> {
+    replaceShownMessage(await toggleChatMessageReaction(message.itemId, reaction));
+  }
+
   /** Deletes a message this person posted after they confirmed it. */
   async function deletePostedMessage(message: ChatMessageRead): Promise<void> {
     replaceShownMessage(await deleteChatMessage(message.itemId));
@@ -1067,7 +1073,7 @@
             <div class="divider" class:first-date={row.first}><span>{row.label}</span></div>
           {:else if row.kind === "message"}
             {@const editable = closed === null && isOwnMessage(row.message)}
-            <ChatOrganizationalMessage message={row.message} grouped={row.grouped} showReplyStrip={false} actions={editable ? OWN_DIRECT_MESSAGE_TOOLBAR_ACTIONS : DIRECT_MESSAGE_TOOLBAR_ACTIONS} onEdit={editable ? startPostedEdit : undefined} onDelete={editable ? deletePostedMessage : undefined} onActionError={reportMessageActionError} />
+            <ChatOrganizationalMessage message={row.message} grouped={row.grouped} showReplyStrip={false} actions={editable ? OWN_DIRECT_MESSAGE_TOOLBAR_ACTIONS : DIRECT_MESSAGE_TOOLBAR_ACTIONS} onEdit={editable ? startPostedEdit : undefined} onDelete={editable ? deletePostedMessage : undefined} onToggleReaction={togglePostedReaction} onActionError={reportMessageActionError} />
           {/if}
         </div>
       {/each}

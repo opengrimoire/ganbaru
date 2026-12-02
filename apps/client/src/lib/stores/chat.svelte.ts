@@ -59,10 +59,6 @@ import type { WorkspacePaneScope } from "$lib/workspace-tabs/model";
 import { getWorkspacePaneScope } from "$lib/workspace-tabs/pane-scope";
 import { registerWindowCloseFlusher } from "$lib/windows/close-flush";
 import { AsyncFrameKeyedCoalescer } from "$lib/chat/timeline/frame-coalescer";
-import {
-  toggleChatMessageReactionParticipant,
-  type ChatMessageReaction,
-} from "$lib/chat/timeline/organizational-message-model";
 import { localChatParticipant } from "$lib/chat/agents/local-participant.svelte";
 import { providerBecameReady, readyProviderInstances } from "$lib/chat/agents/agent-setup";
 import { getProjectsStore, type ProjectsStore } from "$lib/stores/projects.svelte";
@@ -312,7 +308,6 @@ export class ChatStore {
   /** The reply thread each channel had open when it was left, in memory for this app session. */
   private readonly openReplyThreadByChannel = new Map<ChatChannelId, ChatReplyThreadId>();
   private channelReadPromise: { channelId: ChatChannelId; promise: Promise<void> } | null = null;
-  private sessionMessageReactions = $state<Record<string, ChatMessageReaction[]>>({});
   private loadPromise: Promise<void> | null = null;
   private readonly nativeChanges = new AsyncFrameKeyedCoalescer<string, ChatNativeChange>(
     (threadId, change) => this.refreshNativeChange(threadId, change),
@@ -675,7 +670,6 @@ export class ChatStore {
     this.projectSelectionProjectId = null;
     this.projectSelectionPromise = null;
     this.channelReadPromise = null;
-    this.sessionMessageReactions = {};
     this.selectedTarget = null;
     this.openReplyThreadId = null;
     this.openReplyThreadByChannel.clear();
@@ -1079,24 +1073,6 @@ export class ChatStore {
     return promise;
   }
 
-  messageReactionsFor(messageKey: string): readonly ChatMessageReaction[] {
-    return this.sessionMessageReactions[messageKey] ?? [];
-  }
-
-  toggleSessionMessageReaction(messageKey: string, value: string, displayName: string): void {
-    const normalizedKey = messageKey.trim();
-    if (!normalizedKey) return;
-    const current = this.sessionMessageReactions[normalizedKey] ?? [];
-    this.sessionMessageReactions[normalizedKey] = toggleChatMessageReactionParticipant(
-      current,
-      value,
-      {
-        participantId: localChatParticipant.id ?? "",
-        displayName: displayName.trim(),
-      },
-    );
-  }
-
   /** Lists and selects a channel a collaboration command created, such as a private channel. */
   async adoptCreatedChannel(channel: ChatChannelRead): Promise<void> {
     await this.channelNavigationController.adopt(channel);
@@ -1172,6 +1148,17 @@ export class ChatStore {
   ): Promise<import("$lib/chat/contracts").ChatMessageRead> {
     const channelId = this.selectedChannelId;
     const message = await this.organizationalController.deletePosted(itemId);
+    this.publishChannelChange(channelId);
+    return message;
+  }
+
+  /** Adds or removes the local person's reaction on a posted message and rereads what shows it. */
+  async toggleOrganizationalMessageReaction(
+    itemId: import("$lib/chat/contracts").ChatConversationItemId,
+    reaction: string,
+  ): Promise<import("$lib/chat/contracts").ChatMessageRead> {
+    const channelId = this.selectedChannelId;
+    const message = await this.organizationalController.togglePostedReaction(itemId, reaction);
     this.publishChannelChange(channelId);
     return message;
   }

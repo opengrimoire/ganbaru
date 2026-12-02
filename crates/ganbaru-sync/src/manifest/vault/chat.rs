@@ -53,7 +53,11 @@
 //! Execution, drafts, review history, provider state, receipts, dispatch claims, cleanup jobs,
 //! and the audience counters stay on the device as `Local` tables, and message search is
 //! `Derived`. Replicas write Chat like the owner; device-local state never leaves the device.
-//! Ids 359, 367 to 369, 382 to 389, 391 to 394, 398, and 403 to 447 are reserved.
+//! Message reactions replicate (table 384): one row per message, reacting person, and reaction,
+//! keyed by a derived `sync_key` and written only by the reacting person's devices. Removing a
+//! reaction writes its existence register, so adding it again revives the same row.
+//!
+//! Ids 359, 367 to 369, 385 to 389, 391 to 394, 398, and 403 to 447 are reserved.
 
 use ganbaru_sync_contracts::bounds::MAX_DEVICE_ID_BYTES;
 use ganbaru_sync_contracts::chat_provider_status::{
@@ -83,9 +87,10 @@ use crate::domains::chat::{
     MAX_DELEGATION_OBJECTIVE_CHARS, MAX_DISPLAY_NAME_CHARS, MAX_ENUM_CHARS,
     MAX_ENVIRONMENT_ID_CHARS, MAX_ID_CHARS, MAX_INSTRUCTIONS_CHARS, MAX_JSON_CHARS,
     MAX_LABEL_CHARS, MAX_MESSAGE_ATTACHMENTS, MAX_MESSAGE_MARKDOWN_BYTES, MAX_MODEL_LABEL_CHARS,
-    MAX_PROVIDER_INSTANCE_CHARS, MAX_REASON_CHARS, MAX_RELATIVE_PATH_CHARS,
-    MAX_RESOLVED_INSTRUCTIONS_CHARS, MAX_RICH_CONTENT_BYTES, MAX_SCHEDULED_REFERENCES,
-    MAX_SCHEDULED_REQUEST_BYTES, MAX_SEMANTIC_PAYLOAD_BYTES, SHA256_HEX_CHARS,
+    MAX_PARTICIPANT_ID_BYTES, MAX_PROVIDER_INSTANCE_CHARS, MAX_REACTION_CHARS, MAX_REASON_CHARS,
+    MAX_RELATIVE_PATH_CHARS, MAX_RESOLVED_INSTRUCTIONS_CHARS, MAX_RICH_CONTENT_BYTES,
+    MAX_SCHEDULED_REFERENCES, MAX_SCHEDULED_REQUEST_BYTES, MAX_SEMANTIC_PAYLOAD_BYTES,
+    SHA256_HEX_CHARS,
 };
 use crate::manifest::vault::projects::{FOLDERS_TABLE, PROJECTS_TABLE};
 use crate::manifest::{
@@ -150,6 +155,8 @@ pub const PATH_TARGETS_TABLE: TableId = TableId(379);
 pub const TASK_TARGETS_TABLE: TableId = TableId(382);
 /// `chat_notes_page_reference_targets`.
 pub const PAGE_TARGETS_TABLE: TableId = TableId(383);
+/// `chat_message_reactions`.
+pub const REACTIONS_TABLE: TableId = TableId(384);
 /// `chat_conversation_read_cursors`.
 pub const CONVERSATION_CURSORS_TABLE: TableId = TableId(380);
 /// `chat_reply_thread_read_cursors`.
@@ -181,6 +188,8 @@ pub const REPLY_THREAD_KEY_PREFIX: &str = "reply-thread";
 pub const CONVERSATION_CURSOR_KEY_PREFIX: &str = "conversation-read-cursor";
 /// Prefix of reply thread read cursor keys, over the reply thread and participant.
 pub const REPLY_CURSOR_KEY_PREFIX: &str = "reply-thread-read-cursor";
+/// Prefix of message reaction keys, over the message, the reacting person, and the reaction.
+pub const REACTION_KEY_PREFIX: &str = "chat-message-reaction";
 /// Prefix of assignment input ids, over the routed message.
 pub const ASSIGNMENT_INPUT_KEY_PREFIX: &str = "assignment-input";
 /// Prefix of scheduled message recurrence ids, over the scheduled message.
@@ -410,6 +419,18 @@ pub mod timeline_group {
     pub const CREATED: GroupId = group_id(0);
     /// The attachments of a message revision, as owned rows. Other timeline tables have none.
     pub const ATTACHMENTS: GroupId = group_id(1);
+}
+
+/// Message reaction field groups.
+pub mod reaction_group {
+    use super::{GroupId, group_id};
+
+    /// `message_item_id`, `person_id`, and `emoji`.
+    pub const IDENTITY: GroupId = group_id(0);
+    /// `created_at`.
+    pub const CREATED: GroupId = group_id(1);
+    /// Whether the row exists.
+    pub const EXISTS: GroupId = group_id(2);
 }
 
 /// Read cursor field groups, shared by conversation and reply thread cursors.
@@ -1688,6 +1709,37 @@ pub const PAGE_TARGETS: TableSpec = TableSpec {
     ..TARGET
 };
 
+/// `chat_message_reactions`: one person's reaction to one message, keyed by the message, the
+/// person, and the reaction, and deleted with its message.
+pub const REACTIONS: TableSpec = TableSpec {
+    id: REACTIONS_TABLE,
+    name: "chat_message_reactions",
+    key_column: SYNC_KEY_COLUMN,
+    groups: &[
+        identity(
+            reaction_group::IDENTITY,
+            &[
+                row_key("message_item_id"),
+                text("person_id", MAX_PARTICIPANT_ID_BYTES),
+                text("emoji", MAX_REACTION_CHARS),
+            ],
+            &[cascade("message_item_id", MESSAGES_TABLE)],
+        ),
+        register(
+            reaction_group::CREATED,
+            "created",
+            &[timestamp("created_at")],
+        ),
+        exists(reaction_group::EXISTS),
+    ],
+    derived_key: Some(DerivedKey {
+        exists_group: reaction_group::EXISTS,
+        prefix: Some(REACTION_KEY_PREFIX),
+        key_inputs: &["message_item_id", "person_id", "emoji"],
+    }),
+    ..BASE
+};
+
 /// The columns of a read cursor's `read` group: `''` for both when nothing is read.
 const READ_COLUMNS: &[ColumnSpec] = &[
     text("last_read_order_key", MAX_ORDER_KEY_BYTES),
@@ -2257,6 +2309,7 @@ pub const DOMAIN: DomainManifest = DomainManifest {
         PATH_TARGETS,
         TASK_TARGETS,
         PAGE_TARGETS,
+        REACTIONS,
         CONVERSATION_CURSORS,
         REPLY_CURSORS,
         SCHEDULED,

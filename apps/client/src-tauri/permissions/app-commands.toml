@@ -246,6 +246,7 @@ commands.allow = [
   "chat_terminal_resize",
   "chat_terminal_snapshot",
   "chat_test_provider",
+  "chat_toggle_message_reaction",
   "chat_unwatch_workspace",
   "chat_update_app_agent_settings",
   "chat_update_behavior",

@@ -188,6 +188,7 @@ describe("Chat provider contracts", () => {
         replyThread: null,
         orderKey: "c001",
         awaitingDelivery: false,
+        reactions: [],
         referenceTargets: [],
         editedAt: null,
         deletedAt: null,

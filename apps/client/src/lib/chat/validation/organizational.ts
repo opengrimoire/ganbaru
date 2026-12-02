@@ -49,6 +49,8 @@ import {
   type ChatExecutionTarget,
   type ChatMessageRead,
   type ChatReferenceTargetRead,
+  type ChatMessageReactionRead,
+  type ChatReactionPersonRead,
   type ChatSharedAuthorRead,
   type ChatMessageReference,
   type ChatMessageSearchResultRead,
@@ -897,6 +899,27 @@ export function parseChatMessage(value: unknown, label = "Chat message"): ChatMe
     deletedAt: readNullable(record.deletedAt, `${label}.deletedAt`, readUtcTimestamp),
     createdAt: readUtcTimestamp(record.createdAt, `${label}.createdAt`),
     awaitingDelivery: readBoolean(record.awaitingDelivery, `${label}.awaitingDelivery`),
+    reactions: readArray(record.reactions, `${label}.reactions`, parseChatMessageReaction),
+  };
+}
+
+/** Parses one reaction value on a message with the people who left it. */
+function parseChatMessageReaction(value: unknown, label: string): ChatMessageReactionRead {
+  const record = readRecord(value, label);
+  const reaction = readString(record.value, `${label}.value`);
+  if (!/^(?:emoji|custom-emoji):\S/u.test(reaction)) throw new Error(`${label}.value must be a reaction`);
+  return {
+    value: reaction,
+    people: readArray(record.people, `${label}.people`, parseChatReactionPerson),
+  };
+}
+
+function parseChatReactionPerson(value: unknown, label: string): ChatReactionPersonRead {
+  const record = readRecord(value, label);
+  return {
+    participantId: readIdentifier(record.participantId, `${label}.participantId`),
+    displayName: readNullable(record.displayName, `${label}.displayName`, readString),
+    isSelf: readBoolean(record.isSelf, `${label}.isSelf`),
   };
 }
 

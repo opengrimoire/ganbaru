@@ -585,6 +585,21 @@ export async function deleteChatMessage(itemId: ChatConversationItemId): Promise
 }
 
 /**
+ * Adds this person's reaction to a posted message, or removes it when they already left it.
+ *
+ * @param itemId - The message to react to.
+ * @param reaction - The reaction value, `emoji:` or `custom-emoji:` followed by its name.
+ */
+export async function toggleChatMessageReaction(
+  itemId: ChatConversationItemId,
+  reaction: string,
+): Promise<ChatMessageRead> {
+  return parseChatMessage(await invoke<unknown>("chat_toggle_message_reaction", {
+    dbUrl: await ensureDbUrl(), itemId, reaction,
+  }));
+}
+
+/**
  * Schedules a direct message to post later from this device. The other person sees nothing until it posts.
  *
  * @param request - The message, its delivery time, and its repeat rule.

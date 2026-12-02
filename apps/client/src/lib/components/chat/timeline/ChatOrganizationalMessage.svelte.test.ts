@@ -44,6 +44,7 @@ const message: ChatMessageRead = {
   replyThread: null,
   orderKey: "c001",
   awaitingDelivery: false,
+  reactions: [],
   referenceTargets: [],
   editedAt: null,
   deletedAt: null,
@@ -371,5 +372,35 @@ describe("ChatOrganizationalMessage", () => {
     component = mount(ChatOrganizationalMessage, { target, props: { message: { ...message, editedAt: "2026-08-12T20:30:00.000Z" } } });
     await tick();
     expect(target.querySelector("[data-message-edited]")?.textContent).toBe("(edited)");
+  });
+
+  it("counts saved reactions, names who left them, and toggles through the given handler", async () => {
+    const onToggleReaction = vi.fn().mockResolvedValue(undefined);
+    const reactions: ChatMessageRead["reactions"] = [{
+      value: "emoji:👍",
+      people: [
+        { participantId: "person:Ana", displayName: "Ana", isSelf: false },
+        { participantId: localParticipant.id, displayName: null, isSelf: true },
+      ],
+    }];
+    target = document.createElement("div");
+    document.body.append(target);
+    component = mount(ChatOrganizationalMessage, { target, props: { message: { ...message, reactions }, onToggleReaction } });
+    await tick();
+
+    const chip = target.querySelector<HTMLButtonElement>(".message-reaction-chip");
+    expect(chip?.querySelector("span:last-child")?.textContent).toBe("2");
+    expect(chip?.getAttribute("aria-pressed")).toBe("true");
+    expect(chip?.dataset.appTooltip).toContain("Ana");
+    chip?.click();
+    expect(onToggleReaction).toHaveBeenCalledWith(expect.objectContaining({ itemId: message.itemId }), "emoji:👍");
+
+    await unmount(component);
+    component = mount(ChatOrganizationalMessage, {
+      target,
+      props: { message: { ...message, reactions, normalizedMarkdown: "", references: [], deletedAt: "2026-08-12T21:00:00.000Z" }, onToggleReaction },
+    });
+    await tick();
+    expect(target.querySelector(".message-reaction-chip")).toBeNull();
   });
 });

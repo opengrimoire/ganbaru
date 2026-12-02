@@ -733,6 +733,23 @@ export interface ChatMessageRead {
   createdAt: UtcTimestamp;
   /** Whether the message is a reply waiting for running work, or one cancelled before it reached a run. The timeline leaves it out, and the queue of its work lists a waiting one. */
   awaitingDelivery: boolean;
+  /** The reactions people left, one entry per value in the order it was first left; a deleted message reads with none. */
+  reactions: ChatMessageReactionRead[];
+}
+
+/** One reaction value on a message and the people who left it, in the order they reacted. */
+export interface ChatMessageReactionRead {
+  /** `emoji:` followed by a Unicode emoji, or `custom-emoji:` followed by a custom emoji name. */
+  value: string;
+  people: ChatReactionPersonRead[];
+}
+
+/** A person who left a reaction, named as this device knows them. */
+export interface ChatReactionPersonRead {
+  participantId: string;
+  /** The contact name first, then the name published in the space; null when unknown or for the local person. */
+  displayName: string | null;
+  isSelf: boolean;
 }
 
 /** A reference's target as this device reads it now: its current title, or `null` when the target is not on this device, so the reference shows as unavailable under its posted label. */

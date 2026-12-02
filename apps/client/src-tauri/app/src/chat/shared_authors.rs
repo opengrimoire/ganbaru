@@ -9,8 +9,8 @@
 use std::collections::HashMap;
 
 use ganbaru_chat_contracts::models::{
-    ChatError, ChatErrorCode, ChatResult, ChatSharedAuthorKind, ChatSharedAuthorRead,
-    ChatSharedAuthorStanding,
+    ChatError, ChatErrorCode, ChatReactionPersonRead, ChatResult, ChatSharedAuthorKind,
+    ChatSharedAuthorRead, ChatSharedAuthorStanding,
 };
 use ganbaru_collaboration::{
     COLOR_HUES, MemberStatus, PeopleSources, PersonEntry, key_hue, members_of_space, shows_name,
@@ -74,6 +74,45 @@ pub(crate) async fn shared_message_author(
             .map(Some),
         None => Ok(Some(unknown_author(None))),
     }
+}
+
+/// The people `person_ids` who reacted to message `item_id`, in the given order. In a shared
+/// space each is named as this device knows them there; elsewhere only the local person reacts,
+/// and a name is left to the reader, which shows the local person's own.
+pub(crate) async fn reaction_people(
+    pool: &SqlitePool,
+    item_id: &str,
+    person_ids: Vec<String>,
+    authors: &mut SharedAuthors,
+) -> ChatResult<Vec<ChatReactionPersonRead>> {
+    if person_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let engine = Engine::vault();
+    let home = {
+        let mut conn = pool.acquire().await.map_err(read_error)?;
+        Resolver::new()
+            .resolve(&engine, &mut conn, MESSAGES_TABLE, item_id)
+            .await
+            .map_err(read_error)?
+    };
+    let own_id = ganbaru_chat::local_participant::local_participant_id(pool).await?;
+    let mut people = Vec::with_capacity(person_ids.len());
+    for participant_id in person_ids {
+        let is_self = own_id == participant_id;
+        let display_name = match home {
+            Home::Space(space) if !is_self => {
+                authors.person(pool, space, &participant_id).await?.name
+            }
+            _ => None,
+        };
+        people.push(ChatReactionPersonRead {
+            participant_id,
+            display_name,
+            is_self,
+        });
+    }
+    Ok(people)
 }
 
 /// An author this device knows nothing about beyond, at most, its participant id.
@@ -187,8 +226,8 @@ impl SharedAuthors {
         })
     }
 
-    /// Reads the own key and contacts once, and the people and directory of `space` once.
-    async fn load_space(&mut self, pool: &SqlitePool, space: SpaceId) -> ChatResult<()> {
+    /// Reads the local person's key once.
+    async fn load_own(&mut self, pool: &SqlitePool) -> ChatResult<()> {
         if self.own.is_none() {
             let identity = crate::contacts::identity::load_identity_row(pool)
                 .await
@@ -197,6 +236,12 @@ impl SharedAuthors {
                 identity.and_then(|identity| PersonPublicKey::from_text(&identity.public_key).ok()),
             );
         }
+        Ok(())
+    }
+
+    /// Reads the own key and contacts once, and the people and directory of `space` once.
+    async fn load_space(&mut self, pool: &SqlitePool, space: SpaceId) -> ChatResult<()> {
+        self.load_own(pool).await?;
         if self.people.is_none() {
             let mut people = PeopleSources::default();
             for contact in crate::contacts::store::list_contacts(pool)

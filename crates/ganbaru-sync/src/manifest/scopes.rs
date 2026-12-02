@@ -915,6 +915,13 @@ pub const CHAT: &[TableScope] = &[
         &[Parent::Key],
         MESSAGE_PART.in_space_or_ancestor(&[("page_id", notes::PAGES_TABLE)]),
     ),
+    // A reaction lives with its message and names the person who reacted, so only that
+    // person's devices add or remove it.
+    under(
+        chat::REACTIONS_TABLE,
+        &[column("message_item_id")],
+        COMMENT.author("person_id"),
+    ),
     personal(chat::CONVERSATION_CURSORS_TABLE),
     personal(chat::REPLY_CURSORS_TABLE),
     personal(chat::SCHEDULED_TABLE),

@@ -31,7 +31,7 @@ use crate::{SpaceContext, SyncError, SyncResult, sql};
 
 const PROJECT_B: &str = "project-b";
 /// The channel [`conversation_sql`] creates.
-const CHANNEL: &str = "channel-shared";
+pub(super) const CHANNEL: &str = "channel-shared";
 
 /// A shared space of the replica's vault rooted at a project, with the replica's device
 /// enrolled and a writer of its own.

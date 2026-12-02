@@ -5,8 +5,10 @@
     listPrivateConversations,
     normalizeCollaborationError,
     openDirectConversation,
+    startDirectConversation,
     type CollaborationErrorCode,
   } from "$lib/api/collaboration";
+  import { directStartWaiting, startsOnLinkedDesktop } from "$lib/chat/private-conversations";
   import {
     canOfferDirectMessage,
     differingPublishedName,
@@ -25,12 +27,19 @@
   import ChatIdentityPopover, { type IdentityPresentation } from "./ChatIdentityPopover.svelte";
   import ChatSharedAuthorAvatar from "./ChatSharedAuthorAvatar.svelte";
 
+  /**
+   * Who a direct message goes to, and whether one of the person's linked computers starts the conversation because
+   * this device cannot found it.
+   */
+  type DirectMessageTarget = { projectId: string; personKey: string; name: string; viaLinkedDesktop: boolean };
+
   /** The direct message action of a card, keyed by the project and person it was offered for. */
   type DirectMessageAction =
     | { phase: "hidden" }
-    | { phase: "available"; projectId: string; personKey: string; name: string }
-    | { phase: "opening"; projectId: string; personKey: string; name: string }
-    | { phase: "failed"; projectId: string; personKey: string; name: string; code: CollaborationErrorCode };
+    | ({ phase: "available" } & DirectMessageTarget)
+    | ({ phase: "opening" } & DirectMessageTarget)
+    | ({ phase: "requested" } & DirectMessageTarget)
+    | ({ phase: "failed"; code: CollaborationErrorCode } & DirectMessageTarget);
 
   /** Blocking or unblocking the card's person, keyed by the person it acts on so a failure shows on their card only. */
   type BlockStep =
@@ -119,7 +128,7 @@
     listPrivateConversations(owner)
       .then((read) => {
         if (request !== actionRequest || !read.projectShared || read.block !== null) return;
-        action = { phase: "available", projectId: owner, personKey, name: target.name };
+        action = { phase: directStartWaiting(read, personKey) ? "requested" : "available", projectId: owner, personKey, name: target.name, viaLinkedDesktop: startsOnLinkedDesktop(read) };
       })
       // A project this device cannot read private conversations for offers no direct message.
       .catch(() => undefined);
@@ -174,13 +183,38 @@
     }
   }
 
-  /** Opens or creates the direct conversation with the person, then closes the card with `close`. */
+  /**
+   * Opens or creates the direct conversation with the person, then closes the card with `close`. Where a linked
+   * computer starts it instead, the card stays open and says so until the conversation arrives.
+   */
   async function messagePerson(close: () => void): Promise<void> {
     if (action.phase !== "available" && action.phase !== "failed") return;
-    const target = { projectId: action.projectId, personKey: action.personKey, name: action.name };
+    const target: DirectMessageTarget = {
+      projectId: action.projectId,
+      personKey: action.personKey,
+      name: action.name,
+      viaLinkedDesktop: action.viaLinkedDesktop,
+    };
     const request = actionRequest;
     action = { phase: "opening", ...target };
     try {
+      if (target.viaLinkedDesktop) {
+        const answer = await startDirectConversation(target.projectId, target.personKey);
+        if (request !== actionRequest) return;
+        if (answer.kind === "starting") {
+          action = { phase: "requested", ...target };
+          return;
+        }
+        action = { phase: "available", ...target };
+        close();
+        chat.openDirectConversation({
+          conversationId: answer.conversationId,
+          projectId: target.projectId,
+          title: target.name,
+          standing: { state: "active", partnerAdmitted: true, canFinish: false, partnerLeft: false, partnerKey: target.personKey },
+        });
+        return;
+      }
       const settled = await openDirectConversation(target.projectId, target.personKey);
       if (request !== actionRequest) return;
       action = { phase: "available", ...target };
@@ -226,6 +260,9 @@
         <p class="identity-description">{t("chat.organization.publishedAgentIdentity")}</p>
       {/if}
       {#if standingLabel()}<p class="identity-description">{standingLabel()}</p>{/if}
+      {#if action.phase === "requested"}
+        <p class="identity-description" role="status">{t("collaboration.privateChat.startRequested")}</p>
+      {/if}
       {#if action.phase === "failed"}
         <p class="identity-description person-card-error" role="alert">{t(`collaboration.share.error.${action.code}`)}</p>
       {/if}
@@ -235,7 +272,7 @@
     {#if action.phase !== "hidden" || blockOffer !== null}
       <footer>
         {#if action.phase !== "hidden"}
-          <button type="button" disabled={action.phase === "opening"} aria-busy={action.phase === "opening" || undefined} onclick={() => void messagePerson(close)}>
+          <button type="button" disabled={action.phase === "opening" || action.phase === "requested"} aria-busy={action.phase === "opening" || undefined} onclick={() => void messagePerson(close)}>
             <MessageCircle size={13} />{action.phase === "failed" ? t("common.retry") : t("chat.organization.messagePerson")}
           </button>
         {/if}

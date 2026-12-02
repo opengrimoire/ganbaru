@@ -24,11 +24,14 @@
   import UserRound from "@lucide/svelte/icons/user-round";
   import {
     discardPrivateConversation,
+    discardPrivateStart,
     finishPrivateConversation,
     listPrivateConversations,
     normalizeCollaborationError,
     onCollaborationChanged,
     openDirectConversation,
+    retryPrivateStart,
+    startDirectConversation,
     type CollaborationErrorCode,
     type PrivateConversations,
   } from "$lib/api/collaboration";
@@ -39,6 +42,8 @@
     notAddedGroups,
     privateCandidates,
     privateConversationRows,
+    privateStartRows,
+    startsOnLinkedDesktop,
     type PrivateConversationRow,
     type PrivatePersonLabel,
     type PrivateSetupReport,
@@ -102,7 +107,9 @@
   type StepTarget =
     | { kind: "finish"; conversationId: string }
     | { kind: "discard"; conversationId: string; channelId: string | null }
-    | { kind: "direct"; personKey: string; name: string };
+    | { kind: "direct"; personKey: string; name: string }
+    | { kind: "retry_start"; startId: string }
+    | { kind: "discard_start"; startId: string };
   type Step =
     | { phase: "idle" }
     | { phase: "running"; target: StepTarget }
@@ -119,6 +126,7 @@
 
   const view = $derived(read?.phase === "loaded" ? read.view : read?.phase === "loading" ? read.previous : null);
   const rows = $derived(view ? privateConversationRows(view, t("collaboration.privateChat.unknownPerson"), localization.locale) : []);
+  const startRows = $derived(view ? privateStartRows(view, t("collaboration.privateChat.unknownPerson")) : []);
   const canStart = $derived(view !== null && view.projectShared && view.block === null);
   /** Why this device cannot start a private conversation here, shown in place of the entry it disables. */
   const unavailable = $derived.by((): string | null => {
@@ -238,20 +246,60 @@
     if (directOpen) projectPeople.ensure(projectId);
   });
 
-  function sameTarget(left: StepTarget, right: StepTarget): boolean {
-    if (left.kind === "direct" || right.kind === "direct") {
-      return left.kind === right.kind && left.kind === "direct" && right.kind === "direct" && left.personKey === right.personKey;
+  /** What a step acts on, so two targets on the same conversation, person, or start compare equal. */
+  function targetKey(target: StepTarget): string {
+    switch (target.kind) {
+      case "finish":
+      case "discard": return `${target.kind}:${target.conversationId}`;
+      case "direct": return `direct:${target.personKey}`;
+      case "retry_start":
+      case "discard_start": return `start:${target.startId}`;
     }
-    return left.kind === right.kind && left.conversationId === right.conversationId;
   }
 
   function runningOn(target: StepTarget): boolean {
-    return step.phase === "running" && sameTarget(step.target, target);
+    return step.phase === "running" && targetKey(step.target) === targetKey(target);
   }
 
   function failureOn(conversationId: string): CollaborationErrorCode | null {
-    if (step.phase !== "failed" || step.target.kind === "direct") return null;
+    if (step.phase !== "failed" || (step.target.kind !== "finish" && step.target.kind !== "discard")) return null;
     return step.target.conversationId === conversationId ? step.code : null;
+  }
+
+  function startFailureOn(startId: string): CollaborationErrorCode | null {
+    if (step.phase !== "failed" || (step.target.kind !== "retry_start" && step.target.kind !== "discard_start")) return null;
+    return step.target.startId === startId ? step.code : null;
+  }
+
+  /** Opens the direct conversation with a person, or asks a linked computer to start it where this device cannot. */
+  async function openDirect(owner: string, target: { personKey: string; name: string }): Promise<void> {
+    if (view !== null && startsOnLinkedDesktop(view)) {
+      const answer = await startDirectConversation(owner, target.personKey);
+      if (owner !== projectId) return;
+      directOpen = false;
+      if (answer.kind === "opened") {
+        const row = rows.find((entry) => entry.conversation.conversationId === answer.conversationId);
+        onOpenDirect({
+          conversationId: answer.conversationId,
+          projectId: owner,
+          title: row?.title ?? target.name,
+          standing: row
+            ? directConversationStanding(row)
+            : { state: "active", partnerAdmitted: true, canFinish: false, partnerLeft: false, partnerKey: target.personKey },
+        });
+      }
+      return;
+    }
+    const settled = await openDirectConversation(owner, target.personKey);
+    if (owner !== projectId) return;
+    keepReport(settled);
+    directOpen = false;
+    onOpenDirect({
+      conversationId: settled.conversationId,
+      projectId: owner,
+      title: target.name,
+      standing: { state: settled.state, partnerAdmitted: settled.notAdded.length === 0, canFinish: false, partnerLeft: false, partnerKey: target.personKey },
+    });
   }
 
   /** Runs one setup step unless another is running, so two steps never race over the same setup. */
@@ -266,18 +314,12 @@
       } else if (target.kind === "discard") {
         await discardPrivateConversation(owner, target.conversationId);
         onDiscarded(target.conversationId, target.channelId);
+      } else if (target.kind === "direct") {
+        await openDirect(owner, target);
+      } else if (target.kind === "retry_start") {
+        await retryPrivateStart(owner, target.startId);
       } else {
-        const settled = await openDirectConversation(owner, target.personKey);
-        if (owner === projectId) {
-          keepReport(settled);
-          directOpen = false;
-          onOpenDirect({
-            conversationId: settled.conversationId,
-            projectId: owner,
-            title: target.name,
-            standing: { state: settled.state, partnerAdmitted: settled.notAdded.length === 0, canFinish: false, partnerLeft: false, partnerKey: target.personKey },
-          });
-        }
+        await discardPrivateStart(owner, target.startId);
       }
       if (owner === projectId) step = { phase: "idle" };
       return true;
@@ -422,6 +464,39 @@
               <Notice class="text-panel-detail" title={t("collaboration.privateChat.actionFailed")} message={errorText(failure)} onRetry={retryStep} retryLabel={t("collaboration.privateChat.retry")} />
             {:else if stopped !== null}
               <Notice class="text-panel-detail" title={t("collaboration.privateChat.actionFailed")} message={errorText(stopped)} onRetry={row.canFinish ? () => void run(finishTarget) : undefined} retryLabel={t("collaboration.privateChat.retry")} />
+            {/if}
+          </div>
+        {/each}
+        {#each startRows as row (row.start.startId)}
+          {@const startId = row.start.startId}
+          {@const retryTarget = { kind: "retry_start" as const, startId }}
+          {@const discardTarget = { kind: "discard_start" as const, startId }}
+          {@const stepFailure = startFailureOn(startId)}
+          <div class="private-entry">
+            <div class="private-row-group explorer-row" role="group" aria-label={row.title} data-private-start-id={startId}>
+              <span class="private-row explorer-row-label">
+                {#if row.start.kind === "channel"}
+                  <Lock size={14} class="explorer-row-icon" aria-label={t("collaboration.privateChat.kind.channel")} />
+                {:else}
+                  <UserRound size={14} class="explorer-row-icon" aria-label={t("collaboration.privateChat.kind.direct")} />
+                {/if}
+                <span class="min-w-0 flex-1 truncate">{row.title}</span>
+              </span>
+              <span class="explorer-row-trailing private-actions">
+                {#if row.start.failure === null}<span class="private-state">{t("collaboration.privateChat.starting")}</span>{/if}
+                {#if row.start.failure !== null}
+                  <button type="button" class="explorer-icon" aria-label={`${t("collaboration.privateChat.retry")}: ${row.title}`} aria-busy={runningOn(retryTarget)} data-app-tooltip={t("collaboration.privateChat.retry")} disabled={step.phase === "running"} onclick={() => void run(retryTarget)}>
+                    {#if runningOn(retryTarget)}<LoaderCircle size={14} class="animate-spin" />{:else}<RotateCw size={14} />{/if}
+                  </button>
+                {/if}
+                <button type="button" class="explorer-icon" aria-label={`${t("collaboration.privateChat.discard")}: ${row.title}`} aria-busy={runningOn(discardTarget)} data-app-tooltip={t("collaboration.privateChat.discard")} disabled={step.phase === "running"} onclick={() => void run(discardTarget)}><Trash size={14} /></button>
+              </span>
+            </div>
+            {#if row.start.failure !== null}
+              <p class="private-detail" role="alert">{t(`collaboration.privateChat.startFailure.${row.start.failure}`)}</p>
+            {/if}
+            {#if stepFailure !== null}
+              <Notice class="text-panel-detail" title={t("collaboration.privateChat.actionFailed")} message={errorText(stepFailure)} onRetry={retryStep} retryLabel={t("collaboration.privateChat.retry")} />
             {/if}
           </div>
         {/each}

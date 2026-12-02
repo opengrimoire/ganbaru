@@ -172,6 +172,7 @@ export const collaboration = {
     block: {
       not_shareable: "Este elemento no se puede compartir",
       desktop_only: "Continúa en una computadora para compartir esto o cambiar quién tiene acceso",
+      no_linked_desktop: "Vincula una computadora para iniciar conversaciones privadas desde este teléfono",
       child_spaces_closed: "Todos en el elemento superior tienen acceso, así que esto no se puede compartir por separado",
       not_parent_owner: "Solo el propietario del elemento superior puede compartir esto por separado",
       parent_anchored_elsewhere: "Comparte esto desde la computadora que compartió el elemento superior",
@@ -441,6 +442,15 @@ export const collaboration = {
       active: "Privado",
     },
     heldHint: "Solo en este dispositivo hasta que termine su configuración",
+    starting: "Iniciando en tu computadora",
+    startRequested: "Tu computadora inicia esta conversación en su próxima sincronización",
+    startFailure: {
+      key_unavailable: "Tu computadora no puede iniciarla porque no tiene tu clave de identidad",
+      not_permitted: "Ya no puedes iniciar conversaciones privadas en este proyecto",
+      not_shared: "Este proyecto ya no está compartido, así que nada en él puede ser privado",
+      invalid: "Tu computadora no pudo iniciarla como se pidió",
+      failed: "Tu computadora no pudo iniciarla",
+    },
     privateOption: "Canal privado",
     privateHint: "Solo los miembros del proyecto que elijas pueden leerlo",
     members: "Personas",

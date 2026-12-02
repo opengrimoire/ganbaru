@@ -421,10 +421,11 @@ export type ScopeSharingState = (typeof SCOPE_SHARING_STATES)[number];
 
 /**
  * Why a private scope cannot be shared from this build and device: its kind is not open in this build (or its shared
- * parent is closed), sharing starts on a computer, the build founds no space inside a shared one, the viewer does not
- * own the shared parent, another device anchors it, or it holds items other people created in the shared parent.
+ * parent is closed), sharing starts on a computer, no linked computer can start a private conversation for this phone,
+ * the build founds no space inside a shared one, the viewer does not own the shared parent, another device anchors it,
+ * or it holds items other people created in the shared parent.
  */
-export const SHARE_BLOCKS = ["not_shareable", "desktop_only", "child_spaces_closed", "not_parent_owner", "parent_anchored_elsewhere", "holds_others_rows"] as const;
+export const SHARE_BLOCKS = ["not_shareable", "desktop_only", "no_linked_desktop", "child_spaces_closed", "not_parent_owner", "parent_anchored_elsewhere", "holds_others_rows"] as const;
 export type ShareBlock = (typeof SHARE_BLOCKS)[number];
 
 export const MEMBER_STATUSES = ["active", "expired", "removed", "pending"] as const;
@@ -1219,6 +1220,31 @@ export interface PrivateConversation {
   partnerLeft: boolean;
 }
 
+/** Which device founds a private conversation started here: this computer, or one of the person's linked computers. */
+export const PRIVATE_START_ROUTES = ["here", "linked_desktop"] as const;
+export type PrivateStartRoute = (typeof PRIVATE_START_ROUTES)[number];
+
+/** Why a linked computer did not found a start: it holds no person key, no permission, no shared project, an invalid request, or another failure. */
+export const PRIVATE_START_FAILURES = ["key_unavailable", "not_permitted", "not_shared", "invalid", "failed"] as const;
+export type PrivateStartFailure = (typeof PRIVATE_START_FAILURES)[number];
+
+/** A private conversation this person started from a phone whose conversation has not reached this device yet. */
+export interface PrivateStart {
+  startId: string;
+  kind: PrivateConversationKind;
+  /** The channel name, null for a direct conversation. */
+  name: string | null;
+  /** The people it admits besides the reader. */
+  people: PrivatePerson[];
+  /** Why the linked computer did not found it, null while it is starting. */
+  failure: PrivateStartFailure | null;
+}
+
+/** What starting a private conversation answered: the direct conversation already here, or a start a linked computer founds. */
+export type PrivateStartAnswer =
+  | { kind: "opened"; conversationId: string }
+  | { kind: "starting"; startId: string };
+
 /** The private conversations of a project and whether this device can start one. */
 export interface PrivateConversations {
   /** Whether the project belongs to an active shared space, without which nothing is private to anyone. */
@@ -1226,6 +1252,10 @@ export interface PrivateConversations {
   /** Why this device cannot start a private conversation in the project, null when it can. */
   block: ShareBlock | null;
   conversations: PrivateConversation[];
+  /** Which device founds a conversation started here, null when this device cannot start one. */
+  route: PrivateStartRoute | null;
+  /** This person's starts whose conversation has not reached this device, oldest first. */
+  starts: PrivateStart[];
 }
 
 /** A person a setup step did not admit, with the reason. */
@@ -1275,6 +1305,32 @@ function readPrivateConversation(value: unknown, label: string): PrivateConversa
   return conversation;
 }
 
+/** The lowercase hex of a 16-byte start id. */
+const START_ID = /^[0-9a-f]{32}$/;
+
+function readStartId(value: unknown, label: string): string {
+  const id = readString(value, label);
+  if (!START_ID.test(id)) throw new Error(`${label} must be a start id`);
+  return id;
+}
+
+function readPrivateStart(value: unknown, label: string): PrivateStart {
+  const record = readRecord(value, label);
+  const start: PrivateStart = {
+    startId: readStartId(record.startId, `${label}.startId`),
+    kind: readEnum(record.kind, PRIVATE_CONVERSATION_KINDS, `${label}.kind`),
+    name: readNullable(record.name, `${label}.name`, readString),
+    people: readArray(record.people, `${label}.people`, readPrivatePerson),
+    failure: readNullable(record.failure, `${label}.failure`, (item, itemLabel) => readEnum(item, PRIVATE_START_FAILURES, itemLabel)),
+  };
+  if ((start.kind === "channel") !== (start.name !== null)) throw new Error(`${label}.name must be set exactly for a channel`);
+  if (start.kind === "direct" && start.people.length !== 1) throw new Error(`${label}.people must name the other person`);
+  if (start.people.length > MAX_PRIVATE_CHANNEL_MEMBERS) {
+    throw new Error(`${label}.people lists at most ${MAX_PRIVATE_CHANNEL_MEMBERS} people`);
+  }
+  return start;
+}
+
 /** Reads the private conversations of a project. */
 export function parsePrivateConversations(value: unknown): PrivateConversations {
   const record = readRecord(value, "private conversations");
@@ -1286,6 +1342,8 @@ export function parsePrivateConversations(value: unknown): PrivateConversations 
     projectShared: readBoolean(record.projectShared, "private conversations.projectShared"),
     block: readNullable(record.block, "private conversations.block", (item, label) => readEnum(item, SHARE_BLOCKS, label)),
     conversations,
+    route: readNullable(record.route, "private conversations.route", (item, label) => readEnum(item, PRIVATE_START_ROUTES, label)),
+    starts: readArray(record.starts, "private conversations.starts", readPrivateStart),
   };
 }
 
@@ -1341,5 +1399,50 @@ export function finishPrivateConversation(projectId: string, conversationId: str
 export function discardPrivateConversation(projectId: string, conversationId: string): Promise<void> {
   return invokeCollaborationChange("collaboration_discard_private_conversation", () => undefined, {
     request: { projectId, conversationId },
+  });
+}
+
+/** Reads what starting a private conversation answered. */
+export function parsePrivateStartAnswer(value: unknown): PrivateStartAnswer {
+  const record = readRecord(value, "private start");
+  const kind = readEnum(record.kind, ["opened", "starting"] as const, "private start.kind");
+  return kind === "opened"
+    ? { kind, conversationId: readIdentifier(record.conversationId, "private start.conversationId") }
+    : { kind, startId: readStartId(record.startId, "private start.startId") };
+}
+
+/**
+ * Asks one of this person's linked computers to open the direct conversation with a project member, answering the
+ * conversation itself when it already reached this device. Used where the list's `route` is `linked_desktop`.
+ */
+export function startDirectConversation(projectId: string, personKey: string): Promise<PrivateStartAnswer> {
+  return invokeCollaborationChange("collaboration_start_direct_conversation", parsePrivateStartAnswer, {
+    request: { projectId, personKey },
+  });
+}
+
+/** Asks one of this person's linked computers to create a private channel that admits the project members it lists. */
+export function startPrivateChannel(
+  projectId: string,
+  name: string,
+  topic: string,
+  memberKeys: readonly string[],
+): Promise<PrivateStartAnswer> {
+  return invokeCollaborationChange("collaboration_start_private_channel", parsePrivateStartAnswer, {
+    request: { projectId, name, topic, memberKeys: [...memberKeys] },
+  });
+}
+
+/** Records a failed start again, naming a linked computer that can act on it, and discards the failed one. */
+export function retryPrivateStart(projectId: string, startId: string): Promise<PrivateStartAnswer> {
+  return invokeCollaborationChange("collaboration_retry_private_start", parsePrivateStartAnswer, {
+    request: { projectId, startId },
+  });
+}
+
+/** Discards a start that is still waiting or that failed, so no linked computer founds it. */
+export function discardPrivateStart(projectId: string, startId: string): Promise<void> {
+  return invokeCollaborationChange("collaboration_discard_private_start", () => undefined, {
+    request: { projectId, startId },
   });
 }

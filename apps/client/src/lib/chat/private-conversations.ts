@@ -5,6 +5,7 @@ import type {
   PrivateConversation,
   PrivateConversationState,
   PrivateConversations,
+  PrivateStart,
   ScopeMember,
 } from "$lib/api/collaboration";
 import type { ChatChannelRead, ChatDirectConversationPageRead, ChatMessageRead } from "$lib/chat/contracts";
@@ -175,6 +176,36 @@ export function privateConversationRows(
       if (left.conversation.kind !== right.conversation.kind) return left.conversation.kind === "channel" ? -1 : 1;
       return collator.compare(left.title, right.title) || left.conversation.conversationId.localeCompare(right.conversation.conversationId);
     });
+}
+
+/** What the rail shows for one private conversation a linked computer has yet to found. */
+export interface PrivateStartRow {
+  start: PrivateStart;
+  /** The channel name, or the other person's name for a direct conversation. */
+  title: string;
+}
+
+/** Presents the starts of a project in the order the list gives, oldest first. */
+export function privateStartRows(view: Pick<PrivateConversations, "starts">, unknownName: string): PrivateStartRow[] {
+  return view.starts.map((start) => ({
+    start,
+    title: start.kind === "channel"
+      ? labelOf(start.name, unknownName)
+      : labelOf(start.people[0]?.name ?? null, unknownName),
+  }));
+}
+
+/**
+ * Whether a new private conversation here is recorded as a start that one of the person's linked computers founds,
+ * rather than founded on this device.
+ */
+export function startsOnLinkedDesktop(view: Pick<PrivateConversations, "route">): boolean {
+  return view.route === "linked_desktop";
+}
+
+/** Whether a start of the direct conversation with `personKey` waits for a linked computer, so asking again adds nothing. */
+export function directStartWaiting(view: Pick<PrivateConversations, "starts">, personKey: string): boolean {
+  return view.starts.some((start) => start.kind === "direct" && start.failure === null && start.people[0]?.personKey === personKey);
 }
 
 /**

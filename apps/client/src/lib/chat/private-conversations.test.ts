@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { PrivateConversation, ScopeMember } from "$lib/api/collaboration";
+import type { PrivateConversation, PrivateStart, ScopeMember } from "$lib/api/collaboration";
 import type { ChatMessageRead } from "$lib/chat/contracts";
 import {
   directReadWait,
@@ -15,7 +15,10 @@ import {
   privateCandidates,
   privateConversationRow,
   privateConversationRows,
+  privateStartRows,
   setupUnfinished,
+  startsOnLinkedDesktop,
+  directStartWaiting,
   togglePicked,
 } from "./private-conversations";
 
@@ -104,6 +107,8 @@ describe("private conversation rows", () => {
       {
         projectShared: true,
         block: null,
+        route: "here",
+        starts: [],
         conversations: [
           conversation({ kind: "direct", conversationId: "d1", channelId: null, name: null, people: [{ personKey: "z", name: "Zoe", admitted: true }] }),
           conversation({ conversationId: "c2", channelId: "channel:two", name: "ops" }),
@@ -336,5 +341,51 @@ describe("direct conversation read", () => {
   it("waits for the reader to reach the end when they scrolled up, focused or not", () => {
     expect(directReadWait({ focused: true, latestInView: false })).toBe("end");
     expect(directReadWait({ focused: false, latestInView: false })).toBe("end");
+  });
+});
+
+describe("private starts", () => {
+  function start(overrides: Partial<PrivateStart> = {}): PrivateStart {
+    return {
+      startId: "0".repeat(32),
+      kind: "direct",
+      name: null,
+      people: [{ personKey: "bob", name: "Bob", admitted: false }],
+      failure: null,
+      ...overrides,
+    };
+  }
+
+  it("names a start after its channel or the other person, keeping the list order", () => {
+    const rows = privateStartRows(
+      {
+        starts: [
+          start(),
+          start({ startId: "1".repeat(32), kind: "channel", name: "design", failure: "key_unavailable" }),
+          start({ startId: "2".repeat(32), people: [{ personKey: "cy", name: " ", admitted: false }] }),
+          start({ startId: "3".repeat(32), kind: "channel", name: "", people: [] }),
+        ],
+      },
+      UNKNOWN,
+    );
+    expect(rows.map((row) => row.title)).toEqual(["Bob", "design", UNKNOWN, UNKNOWN]);
+    expect(rows[1]?.start.failure).toBe("key_unavailable");
+  });
+
+  it("starts through a linked computer only where the list routes there", () => {
+    expect(startsOnLinkedDesktop({ route: "linked_desktop" })).toBe(true);
+    expect(startsOnLinkedDesktop({ route: "here" })).toBe(false);
+    expect(startsOnLinkedDesktop({ route: null })).toBe(false);
+  });
+
+  it("finds a waiting direct start for one person, ignoring failed starts and channels", () => {
+    const starts = [
+      start(),
+      start({ startId: "1".repeat(32), people: [{ personKey: "cy", name: "Cy", admitted: false }], failure: "failed" }),
+      start({ startId: "2".repeat(32), kind: "channel", name: "design", people: [{ personKey: "di", name: "Di", admitted: false }] }),
+    ];
+    expect(directStartWaiting({ starts }, "bob")).toBe(true);
+    expect(directStartWaiting({ starts }, "cy")).toBe(false);
+    expect(directStartWaiting({ starts }, "di")).toBe(false);
   });
 });

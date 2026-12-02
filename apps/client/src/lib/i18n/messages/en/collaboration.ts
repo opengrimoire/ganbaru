@@ -166,6 +166,7 @@ export const collaboration = {
     block: {
       not_shareable: "This item can't be shared",
       desktop_only: "Continue on a computer to share this or change who has access",
+      no_linked_desktop: "Link a computer to start private conversations from this phone",
       child_spaces_closed: "Everyone in the parent has access, so this can't be shared separately",
       not_parent_owner: "Only the owner of the parent can share this separately",
       parent_anchored_elsewhere: "Share this from the computer that shared the parent",
@@ -440,6 +441,15 @@ export const collaboration = {
       active: "Private",
     },
     heldHint: "Only on this device until its setup finishes",
+    starting: "Starting on your computer",
+    startRequested: "Your computer starts this conversation when it next syncs",
+    startFailure: {
+      key_unavailable: "Your computer can't start this because it doesn't hold your identity key",
+      not_permitted: "You can't start private conversations in this project anymore",
+      not_shared: "This project isn't shared anymore, so nothing in it can be private",
+      invalid: "Your computer couldn't start this as asked",
+      failed: "Your computer couldn't start this",
+    },
     privateOption: "Private channel",
     privateHint: "Only the project members you pick can read it",
     members: "People",

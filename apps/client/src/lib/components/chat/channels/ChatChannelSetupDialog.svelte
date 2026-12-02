@@ -28,7 +28,7 @@
   import { useProjects } from "$lib/stores/projects.svelte";
   import { getSettingsLauncher } from "$lib/stores/settings-launcher.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
-  import { CollaborationError } from "$lib/api/collaboration";
+  import { CollaborationError, startPrivateChannel } from "$lib/api/collaboration";
   import { createPrivateChannel } from "$lib/api/private-channels";
   import type { PrivateSetupReport } from "$lib/chat/private-conversations";
   import ChatPrivateChannelOption from "./ChatPrivateChannelOption.svelte";
@@ -84,6 +84,12 @@
   /** Who the private channel this dialog created left out, reported with the saved channel. */
   let createdSetup = $state.raw<PrivateSetupReport | null>(null);
   let privateMembers = $state<ReadonlySet<string>>(new Set());
+  /**
+   * Whether one of the person's linked computers creates the private channel, so saving records the request and closes;
+   * agents join once the channel arrives.
+   */
+  let privateViaLinkedDesktop = $state(false);
+  const startsElsewhere = $derived(!currentChannel && privateChannel && privateViaLinkedDesktop);
 
   const memberAgents = $derived(chat.agents.filter((agent) => selectedAgentIds.has(agent.participant.id)));
   const localName = $derived(preferences.profileDisplayName.trim() || t("contacts.you"));
@@ -191,6 +197,11 @@
     saving = true;
     error = null;
     try {
+      if (startsElsewhere) {
+        await startPrivateChannel(projectId, name, topic, [...privateMembers]);
+        onCancel();
+        return;
+      }
       let saved = currentChannel
         ? await chat.updateChannelDetails(currentChannel, name, topic)
         : (createdChannel ?? await createNewChannel());
@@ -269,9 +280,10 @@
         </div>
       {/if}
       {#if !currentChannel && projectId}
-        <ChatPrivateChannelOption {projectId} bind:enabled={privateChannel} bind:picked={privateMembers} disabled={saving || createdChannel !== null} />
+        <ChatPrivateChannelOption {projectId} bind:enabled={privateChannel} bind:picked={privateMembers} bind:viaLinkedDesktop={privateViaLinkedDesktop} disabled={saving || createdChannel !== null} />
       {/if}
 
+      {#if !startsElsewhere}
       <div class="grid gap-1.5">
         <div class="flex items-center justify-between gap-2">
           <span class="field-label">{t("chat.organization.members")}</span>
@@ -308,6 +320,7 @@
           {/each}
         </ul>
       </div>
+      {/if}
 
       {#if error}<Notice class="text-panel-detail" message={error} />{/if}
     </div>

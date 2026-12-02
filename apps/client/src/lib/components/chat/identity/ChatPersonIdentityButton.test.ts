@@ -87,7 +87,7 @@ describe("ChatPersonIdentityButton", () => {
     chat.activeChannels = [channel()];
     chat.selectedChannelId = "channel:general";
     vi.spyOn(collaborationApi, "listPrivateConversations")
-      .mockResolvedValue({ projectShared: true, block: null, conversations: [] });
+      .mockResolvedValue({ projectShared: true, block: null, route: "here", starts: [], conversations: [] });
   });
 
   afterEach(async () => {

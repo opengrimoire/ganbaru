@@ -7,7 +7,7 @@
     type CollaborationErrorCode,
     type ShareBlock,
   } from "$lib/api/collaboration";
-  import { privateCandidates, togglePicked } from "$lib/chat/private-conversations";
+  import { privateCandidates, startsOnLinkedDesktop, togglePicked } from "$lib/chat/private-conversations";
   import Checkbox from "$lib/components/ui/Checkbox.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
   import Switch from "$lib/components/ui/Switch.svelte";
@@ -23,11 +23,14 @@
     projectId,
     enabled = $bindable(false),
     picked = $bindable<ReadonlySet<string>>(new Set()),
+    viaLinkedDesktop = $bindable(false),
     disabled = false,
   }: {
     projectId: string;
     enabled?: boolean;
     picked?: ReadonlySet<string>;
+    /** Whether one of the person's linked computers creates the channel because this device cannot found it. */
+    viaLinkedDesktop?: boolean;
     disabled?: boolean;
   } = $props();
 
@@ -69,6 +72,7 @@
             : view.block !== null
               ? { phase: "unavailable", reason: { kind: "blocked", block: view.block } }
               : { phase: "open" };
+          viaLinkedDesktop = startsOnLinkedDesktop(view);
         }
         return true;
       },

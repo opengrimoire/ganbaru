@@ -237,7 +237,7 @@ describe("scoped collaboration client", () => {
     const { parseScopeAccess } = await import("./collaboration");
     const unshared = { ...sharedAccess, sharing: "private", ownCapabilities: [], members: [], invitations: [] };
     expect(parseScopeAccess(unshared).shareBlock).toBeNull();
-    for (const block of ["not_shareable", "desktop_only", "child_spaces_closed", "not_parent_owner", "parent_anchored_elsewhere", "holds_others_rows"]) {
+    for (const block of ["not_shareable", "desktop_only", "no_linked_desktop", "child_spaces_closed", "not_parent_owner", "parent_anchored_elsewhere", "holds_others_rows"]) {
       expect(parseScopeAccess({ ...unshared, shareBlock: block }).shareBlock).toBe(block);
     }
     expect(() => parseScopeAccess({ ...unshared, shareBlock: "maybe_later" })).toThrow();
@@ -817,7 +817,7 @@ describe("private conversations", () => {
   };
 
   it("lists a project's private channels and direct conversations as a read", async () => {
-    invokeMock.mockResolvedValue({ projectShared: true, block: null, conversations: [privateChannel, direct] });
+    invokeMock.mockResolvedValue({ projectShared: true, block: null, route: "here", starts: [], conversations: [privateChannel, direct] });
     const { listPrivateConversations } = await import("./collaboration");
     const listed = await listPrivateConversations("project-1");
     expect(invokeMock).toHaveBeenLastCalledWith("collaboration_private_conversations", { request: { projectId: "project-1" } });
@@ -831,9 +831,9 @@ describe("private conversations", () => {
 
   it("reads why this device cannot start one", async () => {
     const { parsePrivateConversations } = await import("./collaboration");
-    const view = parsePrivateConversations({ projectShared: true, block: "parent_anchored_elsewhere", conversations: [] });
+    const view = parsePrivateConversations({ projectShared: true, block: "parent_anchored_elsewhere", route: null, starts: [], conversations: [] });
     expect(view.block).toBe("parent_anchored_elsewhere");
-    expect(() => parsePrivateConversations({ projectShared: true, block: "elsewhere", conversations: [] })).toThrow();
+    expect(() => parsePrivateConversations({ projectShared: true, block: "elsewhere", route: null, starts: [], conversations: [] })).toThrow();
   });
 
   it.each([
@@ -849,17 +849,17 @@ describe("private conversations", () => {
     ["a person without an admission flag", { ...privateChannel, people: [{ personKey: bob, name: null }] }],
   ])("refuses %s", async (_label, value) => {
     const { parsePrivateConversations } = await import("./collaboration");
-    expect(() => parsePrivateConversations({ projectShared: true, block: null, conversations: [value] })).toThrow();
+    expect(() => parsePrivateConversations({ projectShared: true, block: null, route: "here", starts: [], conversations: [value] })).toThrow();
   });
 
   it("refuses lists longer than the Rust bounds", async () => {
     const { MAX_LISTED_PRIVATE_CONVERSATIONS, MAX_PRIVATE_CHANNEL_MEMBERS, parsePrivateConversations } =
       await import("./collaboration");
     const conversations = Array.from({ length: MAX_LISTED_PRIVATE_CONVERSATIONS + 1 }, () => privateChannel);
-    expect(() => parsePrivateConversations({ projectShared: true, block: null, conversations })).toThrow();
+    expect(() => parsePrivateConversations({ projectShared: true, block: null, route: "here", starts: [], conversations })).toThrow();
     const people = Array.from({ length: MAX_PRIVATE_CHANNEL_MEMBERS + 1 }, () => privateChannel.people[0]);
     expect(() =>
-      parsePrivateConversations({ projectShared: true, block: null, conversations: [{ ...privateChannel, people }] }),
+      parsePrivateConversations({ projectShared: true, block: null, route: "here", starts: [], conversations: [{ ...privateChannel, people }] }),
     ).toThrow();
   });
 
@@ -937,6 +937,46 @@ describe("private conversations", () => {
       request: { projectId: "project-1", conversationId: "conversation:one" },
     });
     expect(notifyMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("reads a phone's starts and the computer that founds them", async () => {
+    const { parsePrivateConversations } = await import("./collaboration");
+    const startId = "ab".repeat(16);
+    const waiting = { startId, kind: "direct", name: null, people: [{ personKey: bob, name: "Bob", admitted: false }], failure: null };
+    const failed = { ...waiting, kind: "channel", name: "design", failure: "key_unavailable" };
+    const view = parsePrivateConversations({ projectShared: true, block: null, route: "linked_desktop", starts: [waiting, failed], conversations: [] });
+    expect(view.route).toBe("linked_desktop");
+    expect(view.starts.map((start) => [start.kind, start.failure])).toEqual([["direct", null], ["channel", "key_unavailable"]]);
+    const refused = (start: unknown) => () => parsePrivateConversations({ projectShared: true, block: null, route: "here", starts: [start], conversations: [] });
+    expect(refused({ ...waiting, startId: "AB".repeat(16) })).toThrow();
+    expect(refused({ ...waiting, startId: "ab" })).toThrow();
+    expect(refused({ ...waiting, failure: "later" })).toThrow();
+    expect(refused({ ...waiting, name: "design" })).toThrow();
+    expect(refused({ ...waiting, people: [] })).toThrow();
+    expect(refused({ ...failed, name: null })).toThrow();
+    expect(() => parsePrivateConversations({ projectShared: true, block: null, route: "elsewhere", starts: [], conversations: [] })).toThrow();
+    expect(() => parsePrivateConversations({ projectShared: true, block: null, conversations: [] })).toThrow();
+  });
+
+  it("starts, retries, and discards a start as changes and reads what each answered", async () => {
+    const startId = "cd".repeat(16);
+    const { discardPrivateStart, retryPrivateStart, startDirectConversation, startPrivateChannel } = await import("./collaboration");
+    invokeMock.mockResolvedValue({ kind: "starting", startId });
+    await expect(startDirectConversation("project-1", bob)).resolves.toEqual({ kind: "starting", startId });
+    expect(invokeMock).toHaveBeenLastCalledWith("collaboration_start_direct_conversation", { request: { projectId: "project-1", personKey: bob } });
+    await expect(startPrivateChannel("project-1", "design", "", [bob])).resolves.toEqual({ kind: "starting", startId });
+    expect(invokeMock).toHaveBeenLastCalledWith("collaboration_start_private_channel", {
+      request: { projectId: "project-1", name: "design", topic: "", memberKeys: [bob] },
+    });
+    invokeMock.mockResolvedValue({ kind: "opened", conversationId: "conversation:direct" });
+    await expect(retryPrivateStart("project-1", startId)).resolves.toEqual({ kind: "opened", conversationId: "conversation:direct" });
+    expect(invokeMock).toHaveBeenLastCalledWith("collaboration_retry_private_start", { request: { projectId: "project-1", startId } });
+    invokeMock.mockResolvedValue(null);
+    await discardPrivateStart("project-1", startId);
+    expect(invokeMock).toHaveBeenLastCalledWith("collaboration_discard_private_start", { request: { projectId: "project-1", startId } });
+    expect(notifyMock).toHaveBeenCalledTimes(4);
+    invokeMock.mockResolvedValue({ kind: "starting", conversationId: "conversation:direct" });
+    await expect(startDirectConversation("project-1", bob)).rejects.toMatchObject({ code: "failed" });
   });
 
   it("passes a desktop-only refusal through with its code", async () => {

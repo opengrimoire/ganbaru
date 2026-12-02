@@ -1703,8 +1703,16 @@ impl ServiceState {
         let mut recovery = runtime.take_recovery_requests();
         let mut resets = runtime.take_reset_requests();
         let mut succeeded = false;
+        let mut took_turns = false;
         let next = match self
-            .pass_inner(host, runtime, &mut view, &mut recovery, &mut resets)
+            .pass_inner(
+                host,
+                runtime,
+                &mut view,
+                &mut recovery,
+                &mut resets,
+                &mut took_turns,
+            )
             .await
         {
             Ok(next) => {
@@ -1727,11 +1735,12 @@ impl ServiceState {
         for reply in resets {
             let _ = reply.send(Err("sync is not ready on this device".to_string()));
         }
-        // A pass that ended before the anchor step leaves hub proposal, forward, and authority
-        // requests queued; each is answered so no one waits, and a sender keeps its proposal in
-        // its outbox.
+        // A pass that failed or ended before the steps that take hub proposal, forward,
+        // authority, and founding requests leaves them queued; each is answered so no one waits,
+        // and a sender keeps its proposal in its outbox. After a whole pass, a request still
+        // queued arrived after its step, and the wake it sent runs the next pass at once.
         #[cfg(desktop)]
-        {
+        if !(succeeded && took_turns) {
             for request in runtime.take_proposal_requests(|_| true) {
                 let _ = request
                     .reply
@@ -1766,6 +1775,7 @@ impl ServiceState {
         view: &mut SyncStatusView,
         recovery: &mut Vec<RecoveryRequest>,
         resets: &mut Vec<ResetReply>,
+        took_turns: &mut bool,
     ) -> Result<Next, String> {
         let enabled = host.sync_enabled()?;
         if !enabled {
@@ -1845,6 +1855,8 @@ impl ServiceState {
             view.set_phase(SyncPhase::WaitingForIdentity);
             return Ok(Next::Idle);
         };
+        // Every step that takes queued requests runs from here unless the pass fails.
+        *took_turns = true;
         if peer.is_none() {
             let charter = session.found_space(&manager).await?;
             #[cfg(desktop)]

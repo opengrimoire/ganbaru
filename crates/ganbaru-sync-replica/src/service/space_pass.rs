@@ -44,6 +44,7 @@ use std::time::{Duration, Instant};
 #[cfg(desktop)]
 use tokio::sync::oneshot;
 
+mod child_anchors;
 mod child_enrollment;
 #[cfg(desktop)]
 mod child_relay;
@@ -68,6 +69,10 @@ pub use transfer::{MAX_TRANSFER_ENDPOINTS, TAKE_GRACE_MS, TransferProgress, Tran
 /// How often a space whose operation lanes are in step with the coordinator still exchanges
 /// authorization records, which the head digest does not cover.
 const IDLE_RECORD_INTERVAL: Duration = Duration::from_secs(15 * 60);
+
+/// How long a device waits before it asks the anchor of an idle space again where a child
+/// anchor it cannot reach listens.
+const CHILD_ANCHOR_RETRY: Duration = Duration::from_secs(60);
 
 /// What a device knows of one shared space after a pass.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -218,6 +223,9 @@ struct PeerState {
     /// current with it, empty when the lanes were already in step. Cleared at the start of
     /// each pass, so only an exchange of the same pass vouches for it.
     anchor_stored: Option<VersionVector>,
+    /// The endpoints this device last named to the peer, which anchors the space, and when that
+    /// exchange ran; see [`SpacePass::child_contact_due`].
+    child_contact: Option<(Vec<String>, Instant)>,
 }
 
 impl PeerState {
@@ -292,15 +300,17 @@ pub(super) struct SharedAnchorLinks {
     pub(super) unreachable: BTreeSet<String>,
 }
 
-/// Links to the desktops that anchor a shared space this device is live in, and to the taking
-/// desktop an ownership transfer of a space this device anchors names, one per device and
-/// certificate, leaving out this device and the devices in `linked`, which the pass already
-/// reaches. An anchor is dialed at the endpoints the peer book holds for it, which keeps the
-/// person's own devices, or else at the endpoints of a joined invitation whose anchor has the
-/// same device id and certificate fingerprint as the log's anchor, the rule the join itself
-/// dials by, or else at the endpoints of the space's transfer hint while the hinted desktop
-/// anchors the space or holds the admin role this anchor offered it; an anchor none names is
-/// not linked and is returned as unreachable. The space handshake then names to each link only
+/// Links to the desktops that anchor a shared space this device is live in, to the desktops
+/// that founded a child space one of those spaces binds, and to the taking desktop an ownership
+/// transfer of a space this device anchors names, one per device and certificate, leaving out
+/// this device and the devices in `linked`, which the pass already reaches. An anchor is dialed
+/// at the endpoints the peer book holds for it, which keeps the person's own devices, or else at
+/// the endpoints of a joined invitation whose anchor has the same device id and certificate
+/// fingerprint as the log's anchor, the rule the join itself dials by, or else at the endpoints
+/// of the space's transfer hint while the hinted desktop anchors the space or holds the admin
+/// role this anchor offered it, or else at the endpoints a parent's anchor last reported for a
+/// child anchor, see [`child_anchors`]; an anchor none names is not linked and is returned as
+/// unreachable. The space handshake then names to each link only
 /// the spaces whose state shows that peer, so the anchor of one space learns nothing of the
 /// others.
 pub(super) async fn shared_anchor_links<H: SyncHost>(
@@ -327,9 +337,12 @@ pub(super) async fn shared_anchor_links<H: SyncHost>(
         views
     };
     let hinted = transfer_targets(personal, &views, own_device_id, linked).await;
+    let founders = child_anchors::founders_of(personal, &views, own_device_id, linked).await?;
+    let spaces: Vec<SpaceId> = views.iter().map(|(space, _)| *space).collect();
     let views: Vec<AuthorizationView> = views.into_iter().map(|(_, view)| view).collect();
     let mut anchors = shared_anchors(&views, own_device_id, linked);
     anchors.extend(hinted.keys().cloned());
+    anchors.extend(founders);
     if anchors.is_empty() {
         return Ok(SharedAnchorLinks::default());
     }
@@ -341,6 +354,7 @@ pub(super) async fn shared_anchor_links<H: SyncHost>(
     })
     .await?;
     let invited = invited_anchor_endpoints(&personal.pool).await?;
+    let reported = child_anchors::reported(personal, &spaces).await;
     let mut result = SharedAnchorLinks::default();
     for (device_id, fingerprint) in anchors {
         let mut endpoints = book.endpoints(&device_id);
@@ -350,6 +364,9 @@ pub(super) async fn shared_anchor_links<H: SyncHost>(
         }
         if endpoints.is_empty() {
             endpoints = hinted.get(&key).cloned().unwrap_or_default();
+        }
+        if endpoints.is_empty() {
+            endpoints = reported.get(&key.0).cloned().unwrap_or_default();
         }
         if endpoints.is_empty() {
             result.unreachable.insert(device_id);
@@ -810,6 +827,15 @@ impl Spaces {
             answered.push(handshake(offer.spaces, link).await);
         }
         let known: BTreeSet<SpaceId> = contexts.iter().map(|ctx| ctx.space).collect();
+        let founded_parents = {
+            let mut conn = acquire(&personal.pool).await?;
+            child_anchors::founded_parents(&mut conn, &contexts, &own_device_id).await?
+        };
+        let listening = if founded_parents.is_empty() {
+            Vec::new()
+        } else {
+            personal.host.serve_members().await
+        };
         let mut more = false;
         let mut applied = false;
         let mut relay_silent = false;
@@ -856,6 +882,11 @@ impl Spaces {
                 relay: options.relay,
                 relay_silent,
                 unreachable_anchors: options.unreachable_anchors,
+                listening: if founded_parents.contains(&space) {
+                    &listening
+                } else {
+                    &[]
+                },
                 runtime,
             };
             state.status.in_step = pass.in_step();
@@ -1075,6 +1106,9 @@ struct SpacePass<'a, 's, H: SyncHost> {
     relay_silent: bool,
     /// The anchors of shared spaces that no link reaches for want of an endpoint.
     unreachable_anchors: &'a BTreeSet<String>,
+    /// Where this device listens, named in the space's hellos while it anchors a child space
+    /// it founded under the space, and empty otherwise.
+    listening: &'a [String],
     runtime: &'a RuntimeState,
 }
 
@@ -1154,7 +1188,11 @@ impl<H: SyncHost> SpacePass<'_, '_, H> {
                 continue;
             }
             let head = read_head(session).await?;
-            if !self.moves_operations(state) || (in_step && self.idle(state, &head).await?) {
+            if !self.moves_operations(state)
+                || (in_step
+                    && self.idle(state, &head).await?
+                    && !self.child_contact_due(state, link, &head).await?)
+            {
                 if self.moves_operations(state)
                     && head
                         .view
@@ -1790,6 +1828,50 @@ impl<H: SyncHost> SpacePass<'_, '_, H> {
         .await
     }
 
+    /// Whether an idle space still exchanges with `link`, the desktop that anchors it, for the
+    /// endpoints of child anchors, which only a sync hello and a sync state carry: this device
+    /// founded a child of the space and has not named where it listens to the anchor, named
+    /// other endpoints, or named them [`IDLE_RECORD_INTERVAL`] ago, since the anchor keeps
+    /// them in memory only; or the space binds a child whose founder no link reaches for want
+    /// of an endpoint and [`CHILD_ANCHOR_RETRY`] passed since the last report.
+    async fn child_contact_due(
+        &self,
+        state: &SpaceState,
+        link: &SpaceLink,
+        head: &SpaceHead,
+    ) -> Result<bool, String> {
+        if !head
+            .view
+            .as_ref()
+            .is_some_and(|view| view.anchor_device_id == link.device_id)
+        {
+            return Ok(false);
+        }
+        let last = state
+            .peers
+            .get(&link.device_id)
+            .and_then(|peer| peer.child_contact.as_ref());
+        if !self.listening.is_empty()
+            && last.is_none_or(|(named, at)| {
+                named.as_slice() != self.listening || at.elapsed() >= IDLE_RECORD_INTERVAL
+            })
+        {
+            return Ok(true);
+        }
+        if self.unreachable_anchors.is_empty()
+            || last.is_some_and(|(_, at)| at.elapsed() < CHILD_ANCHOR_RETRY)
+        {
+            return Ok(false);
+        }
+        let mut conn = acquire(&self.session.pool).await?;
+        Ok(local::bound_children(&mut conn, self.session.ctx.space)
+            .await
+            .map_err(|error| format!("read the children of the space: {error}"))?
+            .iter()
+            .filter_map(|child| child.founder_device_id.as_ref())
+            .any(|founder| self.unreachable_anchors.contains(founder)))
+    }
+
     async fn apply_due(&self, state: &SpaceState, head: &SpaceHead) -> Result<bool, String> {
         let pending = self.session.pending_captures().await?;
         Ok(state.applied.due(&head.stored, head.records, pending)
@@ -1834,7 +1916,7 @@ impl<H: SyncHost> SpacePass<'_, '_, H> {
             quarantined,
             pull_skips: Some(&state.pull_skips),
             max_bytes: crate::client::MAX_EXCHANGE_BYTES,
-            listening: &[],
+            listening: self.listening,
             records: Some(RecordLink {
                 state: &state.records,
                 peer: &link.device_id,
@@ -1933,11 +2015,22 @@ impl<H: SyncHost> SpacePass<'_, '_, H> {
         }
         // Anchor marks mean something only from the anchor; another peer, such as the anchor
         // server, only holds operations.
-        let anchors = read_head(session)
+        let view = read_head(session)
             .await?
             .view
-            .is_some_and(|view| view.anchor_device_id == link.device_id);
+            .filter(|view| view.anchor_device_id == link.device_id);
+        let anchors = view.is_some();
+        // Only the anchor reports where child anchors listen; a failure to keep the report
+        // leaves the last one and never fails the exchange.
+        if let Some(view) = &view
+            && let Err(error) =
+                child_anchors::keep_report(session.space_files.clone(), view, &done.members).await
+        {
+            eprintln!("sync: space {}: {error}", session.ctx.space.to_hex());
+        }
         if anchors {
+            state.peer(&link.device_id).child_contact =
+                Some((self.listening.to_vec(), Instant::now()));
             let mut conn = acquire(&session.pool).await?;
             crate::client::record_anchor_marks(
                 &session.engine,

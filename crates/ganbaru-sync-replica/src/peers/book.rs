@@ -159,6 +159,13 @@ impl PeerEndpoints {
         self.entries.len() != before
     }
 
+    /// Drops every endpoint of `device_id`. Returns whether the book changed.
+    pub fn forget(&mut self, device_id: &str) -> bool {
+        let before = self.entries.len();
+        self.entries.retain(|(device, _), _| device != device_id);
+        self.entries.len() != before
+    }
+
     /// The endpoints of `device_id` in dial order: those the member announced itself before
     /// those another member reported, newest first within each.
     pub fn endpoints(&self, device_id: &str) -> Vec<String> {
@@ -249,6 +256,14 @@ pub struct PeerBook {
 }
 
 impl PeerBook {
+    /// An empty book that replaces the file at `path` when stored.
+    pub fn empty(path: &Path) -> Self {
+        Self {
+            path: path.to_path_buf(),
+            endpoints: PeerEndpoints::default(),
+        }
+    }
+
     /// Reads the peer book at `path`, empty when the file does not exist. Refuses a file that is
     /// too large, does not parse, has another schema version, or holds too many or malformed
     /// entries.

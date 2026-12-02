@@ -71,9 +71,16 @@ struct Founded {
 /// owner, and Carol receive nothing of it. With `over_relay`, Alice's and Bob's personal spaces
 /// name the test relay first, so the project and the child name it too.
 async fn a_member_founds(held: Held, over_relay: bool) -> Founded {
+    a_member_founds_listening(held, over_relay, &[]).await
+}
+
+/// [`a_member_founds`] with Bob's member listener answering at `listening`.
+async fn a_member_founds_listening(held: Held, over_relay: bool, listening: &[&str]) -> Founded {
     let relay = start_relay().await;
     let network = Network::default();
     let (inviter, bob, carol) = three_members(&network, &relay).await;
+    *bob.device.host.0.listening.lock().expect("listening lock") =
+        listening.iter().map(ToString::to_string).collect();
     if over_relay {
         name_relay_on(&inviter.alice.device, &relay).await;
         name_relay_on(&bob.device, &relay).await;
@@ -130,9 +137,9 @@ async fn a_member_founds(held: Held, over_relay: bool) -> Founded {
     }
 
     for _ in 0..SETTLE_ROUNDS {
-        carol.device.pass().await;
         bob.device.pass().await;
         inviter.alice.device.pass().await;
+        carol.device.pass().await;
     }
     let alice = &inviter.alice;
     assert!(
@@ -274,5 +281,74 @@ fn a_member_founds_a_direct_conversation_that_reaches_the_listed_owner() {
         }
         assert!(!holds(&carol, target.0).await);
         assert_learns_nothing_of(&carol, CAROL_VAULT, target.0, &rows).await;
+    });
+}
+
+/// With no relay anywhere, Bob's desktop names where it listens in the project's hellos, Alice's
+/// anchor reports it to the project's members, and Carol, once Bob lists her, enrolls in the
+/// private channel and receives its rows by dialing Bob's desktop at that endpoint, pinned to
+/// the certificate the project's log enrolled for it. Alice, never listed, still learns nothing.
+#[test]
+fn a_member_founded_private_channel_reaches_a_listed_member_on_the_lan_alone() {
+    block_on(|| async {
+        let Founded {
+            relay: _relay,
+            network,
+            inviter,
+            bob,
+            carol,
+            rows,
+            target,
+        } = a_member_founds_listening(Held::Channel, false, &[BOB_ENDPOINT]).await;
+        let entry = Entry::PersonAdmit(PersonAdmit {
+            person_key: carol.key().public_key(),
+            capabilities: Capabilities::COMMENT,
+            expires_at_ms: None,
+        });
+        bob.sequence(alice_signs(&bob, target, entry)).await;
+        let from = network.dials().len();
+        let channels = i64::from(rows.held == Held::Channel);
+        for _ in 0..SETTLE_ROUNDS {
+            bob.device.pass().await;
+            inviter.alice.device.pass().await;
+            carol.device.pass().await;
+            if holds(&carol, target.0).await
+                && !joining(&carol, target.0).await
+                && carol.device.count("chat_channels", &rows.channel).await == channels
+                && carol
+                    .device
+                    .count("chat_conversation_items", &rows.item)
+                    .await
+                    == 1
+            {
+                break;
+            }
+        }
+        assert!(holds(&carol, target.0).await, "Carol enrolls in the child");
+        assert!(
+            !joining(&carol, target.0).await,
+            "Carol's join is confirmed"
+        );
+        assert_eq!(
+            carol.device.count("chat_channels", &rows.channel).await,
+            channels
+        );
+        assert_eq!(
+            carol
+                .device
+                .count("chat_conversation_items", &rows.item)
+                .await,
+            1
+        );
+        let bob_fingerprint = fingerprint_of(&bob.device);
+        assert!(
+            network
+                .dials_by(&carol.device, from)
+                .iter()
+                .any(|dial| dial.reached(&bob_fingerprint, BOB_ENDPOINT)),
+            "Carol dials Bob's desktop at the endpoint the project's anchor reported"
+        );
+        assert!(!holds(&inviter.alice, target.0).await);
+        assert_learns_nothing_of(&inviter.alice, ALICE_VAULT, target.0, &rows).await;
     });
 }

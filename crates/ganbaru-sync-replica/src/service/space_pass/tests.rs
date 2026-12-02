@@ -204,6 +204,8 @@ struct HostParts {
     vault_id: String,
     /// The tables the service told the host to refresh.
     applied: std::sync::Mutex<BTreeSet<String>>,
+    /// The endpoints the device's member listener answers at, none unless a test sets them.
+    listening: std::sync::Mutex<Vec<String>>,
 }
 
 impl HostParts {
@@ -260,6 +262,10 @@ impl SyncHost for TestHost {
 
     fn dialer(&self) -> Arc<dyn SyncDialer> {
         self.0.dialer.clone()
+    }
+
+    async fn serve_members(&self) -> Vec<String> {
+        self.0.listening.lock().expect("listening lock").clone()
     }
 
     fn asset_store(&self, _vault_id: &str) -> Result<Arc<dyn AssetStore>, String> {
@@ -395,6 +401,7 @@ impl Device {
             person_seed,
             vault_id: vault_id.to_string(),
             applied: std::sync::Mutex::default(),
+            listening: std::sync::Mutex::default(),
         }));
         let database = host.active_database_path().expect("database path");
         ganbaru_db::test_support::write_migrated_database(&database)

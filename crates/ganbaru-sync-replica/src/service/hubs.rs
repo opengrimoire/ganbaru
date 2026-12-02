@@ -33,6 +33,7 @@ pub fn sync_hub<H: SyncHost>(host: &H, runtime: &SyncRuntime) -> SyncHub {
     });
     SyncHub::new(open, runtime.changes.clone())
         .with_records(runtime.records.clone())
+        .with_child_anchors(runtime.child_anchors.clone())
         .with_checkpoints(hub_checkpoints(host))
         .with_stability(runtime.stability.clone())
         .with_proposals(hub_proposals(runtime))
@@ -90,6 +91,7 @@ pub fn member_hub<H: SyncHost>(host: &H, runtime: &SyncRuntime) -> SyncHub {
         SyncHub::new(open, runtime.changes.clone())
             .with_relayed_geneses()
             .with_records(runtime.records.clone())
+            .with_child_anchors(runtime.child_anchors.clone())
             .with_checkpoints(hub_checkpoints(host)),
         runtime,
     )

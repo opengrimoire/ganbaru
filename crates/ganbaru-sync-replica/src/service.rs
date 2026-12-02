@@ -179,6 +179,9 @@ pub struct RuntimeState {
     /// Record exchange windows, cursors, and backstop that this device's hubs and sessions
     /// share.
     records: RecordExchange,
+    /// Where the desktops that anchor member-founded child spaces listen, as this device's hubs
+    /// heard them in hellos of the parent spaces.
+    child_anchors: crate::hub::child_anchors::ChildAnchors,
     /// The root of the vault the service last ran for, whose volume the record backstop reads
     /// free space from.
     vault_root: Arc<Mutex<Option<PathBuf>>>,
@@ -271,6 +274,7 @@ impl Default for RuntimeState {
             now: Arc::default(),
             changes: watch::Sender::new(0),
             records: RecordExchange::default().with_free_space(free_space),
+            child_anchors: crate::hub::child_anchors::ChildAnchors::default(),
             vault_root,
             #[cfg(desktop)]
             stability: HubStability::default(),

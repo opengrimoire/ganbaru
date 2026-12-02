@@ -115,8 +115,8 @@ These hold in the current build and keep every invariant above unless a line say
 - A narrowing contested by a concurrent ownership take freezes sharing changes in that space until the candidate yields, with no bounded resolution, because letting the recovery kit settle it would let a previous owner undo any transfer.
 - A transfer keeps no cutoffs for the previous owner, so their operations at revisions before the transfer are still judged as the owner's.
 - A transfer checks for child spaces only when it is offered, so a member can found a private channel or direct conversation under the project before the candidate takes it, and the founder keeps owning and anchoring it afterwards.
-- A private channel or direct conversation a member founds is anchored on the founder's desktop, which nobody else reaches on the LAN, since a shared space hands out no listener addresses: the other people it lists join and exchange it only through a relay, and only when the founder's personal relay is the one the project names.
-- When the founder of such a channel or conversation leaves the project or loses their desktop, what each person holds stays readable, but nobody can be admitted or removed there and its key never rotates again, because no handover moves its anchor.
+- A private channel or direct conversation a member founds is anchored on the founder's desktop, whose listener addresses the project's anchor reports to every project member, listed or not. Its people exchange it through a relay only when the founder's personal relay is the one the project names, and directly otherwise.
+- The anchor of such a channel or conversation moves only to another desktop of its founder, with the founder's personal space through a planned handover or the founder's recovery kit, because only the owner's devices anchor a space and ownership passes only to a person with full access, which a private conversation never grants. When the founder leaves the project, or loses every desktop without the kit, what each person holds stays readable, but nobody can be admitted or removed there and its key never rotates again.
 
 ### Membership and joining
 

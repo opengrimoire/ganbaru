@@ -674,6 +674,12 @@ impl SpaceFiles {
         self.space_directory().join("transfer.json")
     }
 
+    /// Where the anchors of the member-founded child spaces this space binds listen, as the
+    /// space's anchor last reported them.
+    pub fn child_anchors_path(&self) -> PathBuf {
+        self.space_directory().join("child-anchors.json")
+    }
+
     /// The discovery keys the log names and when this device first saw the current one.
     pub fn discovery_keys_path(&self) -> PathBuf {
         self.space_directory().join("discovery.json")

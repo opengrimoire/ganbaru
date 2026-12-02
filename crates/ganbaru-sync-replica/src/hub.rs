@@ -1,6 +1,7 @@
 //! The hub side of sync. The coordinator stores what linked devices push, serves what they pull,
 //! and answers long polls when its log grows. Its own service applies what the hub stores.
 
+pub(crate) mod child_anchors;
 pub(crate) mod child_enroll;
 
 use super::assets::{
@@ -369,6 +370,8 @@ pub struct SyncHub {
     contact: Option<HubContactSource>,
     /// Where member listener endpoints from sync hellos go; without it they are ignored.
     peer_hints: Option<HubPeerHints>,
+    /// Where the anchors of member-founded child spaces listen, from hellos of their parents.
+    child_anchors: child_anchors::ChildAnchors,
     /// The stable vector every sync state carries.
     stability: HubStability,
     /// Where proposals go; without it the hub answers that it is not the anchor.
@@ -403,6 +406,7 @@ impl SyncHub {
             delivered: Arc::default(),
             contact: None,
             peer_hints: None,
+            child_anchors: child_anchors::ChildAnchors::default(),
             stability: HubStability::default(),
             proposals: None,
             forwards: None,
@@ -455,6 +459,13 @@ impl SyncHub {
     /// Sets where the hub reports the listener endpoints members send in their sync hellos.
     pub fn with_peer_hints(mut self, hints: HubPeerHints) -> Self {
         self.peer_hints = Some(hints);
+        self
+    }
+
+    /// Shares the child anchor endpoints the hub hears with the device's other hubs, so a hub
+    /// built for one request reports what another heard.
+    pub(crate) fn with_child_anchors(mut self, anchors: child_anchors::ChildAnchors) -> Self {
+        self.child_anchors = anchors;
         self
     }
 
@@ -580,15 +591,23 @@ impl SyncHub {
         Ok(proposed_to_wire(outcome))
     }
 
-    /// The contact and stable vector a sync state of `space` reports. The member contact lists
-    /// where the devices of the vault listen, which only the personal space of `vault_id`
-    /// reports: a shared space reaches devices of other people, who are told no endpoints.
-    fn report(&self, vault_id: &str, space: &SpaceId) -> Result<StateReport, HubError> {
+    /// The contact and stable vector a sync state of `space` reports to `requester`, which is
+    /// `None` for a held peer. The personal space of `vault_id` lists where the devices of the
+    /// vault listen. A shared space reaches devices of other people, so it lists only where the
+    /// anchors of the member-founded child spaces it binds listen, and nothing to a held peer.
+    fn report(
+        &self,
+        vault_id: &str,
+        space: &SpaceId,
+        requester: Option<&str>,
+    ) -> Result<StateReport, HubError> {
         let contact = if *space == SpaceId::personal(vault_id) {
             self.contact(vault_id)?
         } else {
             HubContact {
-                members: Vec::new(),
+                members: requester
+                    .map(|requester| self.child_anchors.report(space, requester))
+                    .unwrap_or_default(),
             }
         };
         Ok(StateReport {
@@ -871,6 +890,14 @@ impl SyncHub {
                 if !shared && let Some(hints) = self.peer_hints.as_ref() {
                     hints(&vault_id, &device_id, &listening);
                 }
+                if shared && hub.held.is_none() {
+                    let received_ms = crate::now_ms().map_err(HubError::failed)?;
+                    let mut conn = acquire(&hub.pool).await?;
+                    self.child_anchors
+                        .observe(&mut conn, space, &device_id, &listening, received_ms)
+                        .await
+                        .map_err(HubError::failed)?;
+                }
                 let probe = match probe {
                     Some(probe) => {
                         Some((writer_from_wire(&probe.writer).map_err(invalid)?, probe.seq))
@@ -878,7 +905,8 @@ impl SyncHub {
                     None => None,
                 };
                 let peer = vector_from_wire(&stored).map_err(invalid)?;
-                let report = self.report(&vault_id, &space)?;
+                let requester = hub.held.is_none().then_some(device_id.as_str());
+                let report = self.report(&vault_id, &space, requester)?;
                 hub.state(&peer, probe, report).await
             }
             ControlMessage::SyncPush { ops, .. } => {
@@ -897,7 +925,8 @@ impl SyncHub {
             }
             ControlMessage::SyncWait { known, .. } => {
                 let known = vector_from_wire(&known).map_err(invalid)?;
-                let report = self.report(&vault_id, &space)?;
+                let requester = hub.held.is_none().then_some(device_id.as_str());
+                let report = self.report(&vault_id, &space, requester)?;
                 self.wait(&hub, (space, device_id), &known, report).await
             }
             ControlMessage::SyncHashes {

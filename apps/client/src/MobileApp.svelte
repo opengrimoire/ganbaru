@@ -201,7 +201,7 @@
     if (view !== "projects" || !projectsStore) return null;
     return {
       hostedPlace: projectsStore.hostedPlace,
-      projectSelected: Boolean(projectsStore.selectedProject && projectsStore.selectedGroup),
+      projectSelected: Boolean(projectsStore.selectedProject),
     };
   }
 

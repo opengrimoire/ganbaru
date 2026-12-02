@@ -812,7 +812,7 @@
   function projectHostedPlace(scope: WorkspacePaneScope): ProjectHostedViewType | null {
     const store = projectsIn(scope);
     const place = store.hostedPlace;
-    return place && store.selectedProject && store.selectedGroup ? place : null;
+    return place && store.selectedProject ? place : null;
   }
   /** The area the split view shows in, which decides how the tab menu offers to arrange a split. */
   let splitArea = $state<WorkspaceSplitArea>({ width: 0, height: 0 });

@@ -58,8 +58,6 @@ mod name_relay;
 mod tests;
 mod transfer;
 
-#[cfg(all(desktop, any(test, feature = "test-support")))]
-pub use founding::install_shared_charter;
 #[cfg(desktop)]
 pub(super) use founding::{ChildOf, SharedSpaceRequest};
 #[cfg(desktop)]
@@ -1705,8 +1703,8 @@ impl<H: SyncHost> SpacePass<'_, '_, H> {
         if crate::hub::log_refusal(&view, self.own_device_id).is_some() {
             return Ok(false);
         }
-        enrollment::forward(self.session, &view).await?;
         if let Some(personal) = self.personal_view {
+            enrollment::forward(self.session, &view, personal).await?;
             enrollment::remove_dropped(self.session, &view, personal, self.own_device_id).await?;
         }
         #[cfg(desktop)]

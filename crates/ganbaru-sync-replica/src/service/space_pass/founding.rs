@@ -603,42 +603,6 @@ fn recovery_entries(personal: &AuthorizationView, founded: &AuthorizationView) -
     entries
 }
 
-/// Installs the charter of a shared space the personal log of this device binds, for tests:
-/// the founder's other linked devices learn the charter through no production path yet.
-/// Returns whether the space is known here yet; the bind arrives through the personal log.
-#[cfg(any(test, feature = "test-support"))]
-pub async fn install_shared_charter<H: SyncHost>(
-    host: &H,
-    charter: &SignedCharter,
-) -> Result<bool, String> {
-    use ganbaru_sync::{SyncError, local};
-
-    let pool = host.connect_for_sync().await?;
-    let vault_id = host.active_vault_id()?;
-    let mut conn = acquire(&pool).await?;
-    let Some(personal) = local::space_contexts(&mut conn, &vault_id)
-        .await
-        .map_err(|error| format!("read sync spaces: {error}"))?
-        .into_iter()
-        .next()
-    else {
-        return Ok(false);
-    };
-    let ctx = SpaceContext {
-        space: charter.charter.space,
-        person_key: personal.person_key,
-    };
-    match host
-        .engine()?
-        .install_charter(&mut conn, &ctx, charter)
-        .await
-    {
-        Ok(_) => Ok(true),
-        Err(SyncError::UnknownSpace) => Ok(false),
-        Err(error) => Err(format!("install shared charter: {error}")),
-    }
-}
-
 /// Points where a test cuts a founding short, as a failure or crash there would, named by the
 /// key of the root whose founding stops.
 #[cfg(test)]

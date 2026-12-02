@@ -51,8 +51,6 @@ pub use hubs::{member_admission_source, member_hub};
 #[cfg(desktop)]
 pub use space_pass::RelayNamingProblem;
 pub use space_pass::SpaceStatus;
-#[cfg(all(desktop, any(test, feature = "test-support")))]
-pub use space_pass::install_shared_charter;
 pub use space_pass::{MAX_TRANSFER_ENDPOINTS, TAKE_GRACE_MS, TransferProgress, TransferRequest};
 use status::{DegradedReasons, SyncPhase, SyncRole, SyncState, SyncStatusView};
 use transport::PairedTransport;

@@ -518,8 +518,8 @@ async fn enroll<H: SyncHost>(
     relay_anchor: Option<PersonPublicKey>,
 ) -> Result<Result<bool, Held>, String> {
     let own = with.own;
-    // A child is founded by the parent's anchor, which enrolls every device its personal log
-    // holds, so a device linked to that anchor is in the child already and asks for nothing.
+    // A device linked to the parent's anchor is a device of that anchor's person, which the
+    // personal enrollment rows carry into the child (see `enrollment`), so it asks for nothing.
     if own.linked.contains(&parent_view.anchor_device_id) {
         return Ok(Ok(false));
     }

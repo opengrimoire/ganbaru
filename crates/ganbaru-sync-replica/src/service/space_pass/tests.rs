@@ -12,7 +12,7 @@ mod name_relay;
 mod own_devices;
 mod two_people;
 
-use super::{install_shared_charter, shared_anchors, unknown_proposal_space};
+use super::{shared_anchors, unknown_proposal_space};
 use crate::assets::{AssetStore, ContentAddressedStore};
 use crate::authority::{self, read_admin_key};
 use crate::recovery::RecoveryRestorers;
@@ -167,7 +167,7 @@ impl SyncDialer for HubDialer {
                     })
                 },
             ));
-            let response = hub.respond_paired(VAULT_ID, message);
+            let response = hub.respond_paired(&self.device.host.0.vault_id, message);
             tokio::pin!(response);
             loop {
                 tokio::select! {
@@ -675,8 +675,8 @@ impl Pair {
         self.dialed.lock().expect("dial log").clone()
     }
 
-    /// Founds a shared space rooted at `project` on the coordinator and installs its charter
-    /// on the member once the member's personal log holds the bind.
+    /// Founds a shared space rooted at `project` on the coordinator, and runs passes until the
+    /// personal enrollment rows deliver its charter to the member, which the founding enrolled.
     async fn share(&self, project: &str) -> SignedCharter {
         let answer = self
             .coordinator
@@ -689,15 +689,13 @@ impl Pair {
             .expect("founding answered")
             .expect("found shared space");
         for _ in 0..SETTLE_ROUNDS {
+            self.coordinator.pass().await;
             self.member.pass().await;
-            if install_shared_charter(&self.member.host, &charter)
-                .await
-                .expect("install shared charter")
-            {
+            if holds_space(&self.member, charter.charter.space).await {
                 return charter;
             }
         }
-        panic!("the member never held the bind of {project}");
+        panic!("the member never received the charter of {project}");
     }
 }
 

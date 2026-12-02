@@ -104,6 +104,7 @@ commands.allow = [
   "chat_list_assignment_targets",
   "chat_list_channel_notes",
   "chat_list_channels",
+  "chat_list_conversation_people",
   "chat_list_execution_environments",
   "chat_list_hosted_change_requests",
   "chat_list_navigation_channels",

@@ -587,3 +587,63 @@ fn every_organizational_chat_command_is_guarded_or_writes_nothing_shared() {
         );
     }
 }
+
+#[tokio::test]
+async fn a_shared_conversation_is_read_by_its_active_members_and_mentions_only_them() {
+    use crate::chat::shared_authors::{conversation_people, require_conversation_reader_on};
+    let pool = migrated_memory_pool().await;
+    shared_project(&pool, "active").await;
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "INSERT INTO contacts_local_identity (singleton, public_key, created_at)
+         VALUES (1, '{owner}', '2026-08-04T10:00:00.000Z');
+         INSERT INTO project_groups (id, name, order_key) VALUES ('group:test', 'Test', 'a1');
+         INSERT INTO projects (id, name) VALUES ('{PROJECT}', 'Shared');
+         INSERT INTO collab_placements (id, group_id, order_key)
+         VALUES ('{PROJECT}', 'group:test', 'a1');
+         INSERT INTO chat_conversations
+             (id, project_id, conversation_kind, last_activity_at, created_at, updated_at)
+         VALUES ('{CONVERSATION}', '{PROJECT}', 'channel', '2026-08-04T10:00:00.000Z',
+                 '2026-08-04T10:00:00.000Z', '2026-08-04T10:00:00.000Z');",
+        owner = person(1).to_text(),
+    )))
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let people = conversation_people(&pool, CONVERSATION).await.unwrap();
+    let listed: Vec<_> = people
+        .iter()
+        .map(|person| (person.participant_id.clone(), person.is_self))
+        .collect();
+    assert_eq!(
+        listed,
+        [
+            (person(1).contact_id(), true),
+            (person(2).contact_id(), false)
+        ],
+        "the local person comes first, then every active member"
+    );
+
+    let mut conn = pool.acquire().await.unwrap();
+    require_conversation_reader_on(&mut conn, CONVERSATION, &person(2).contact_id())
+        .await
+        .unwrap();
+    let error = require_conversation_reader_on(&mut conn, CONVERSATION, &person(3).contact_id())
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, ChatErrorCode::Validation);
+
+    sqlx::query("UPDATE sync_people SET removed_revision = 1 WHERE person_key = ?")
+        .bind(person(2).as_bytes().as_slice())
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+    let error = require_conversation_reader_on(&mut conn, CONVERSATION, &person(2).contact_id())
+        .await
+        .unwrap_err();
+    assert_eq!(
+        error.code,
+        ChatErrorCode::Validation,
+        "a removed member no longer reads the conversation"
+    );
+}

@@ -5,6 +5,7 @@ import type {
   ChatChannelId,
   ChatConversationId,
   ChatChannelRead,
+  ChatConversationPersonRead,
   ChatReferenceItemsRead,
   ChatParticipantId,
   ChatReplyThreadId,
@@ -91,6 +92,7 @@ import {
   parseChatProjectPrimaryWorkingFolder,
   parseChatChannelPage,
   parseChatDirectConversationPage,
+  parseChatConversationPeople,
   parseChatMessage,
   parseChatReplyThreadPage,
   parseChatMessageSearchResults,
@@ -596,6 +598,19 @@ export async function toggleChatMessageReaction(
 ): Promise<ChatMessageRead> {
   return parseChatMessage(await invoke<unknown>("chat_toggle_message_reaction", {
     dbUrl: await ensureDbUrl(), itemId, reaction,
+  }));
+}
+
+/**
+ * Lists the people who can read a conversation and so can be mentioned in it, this person first.
+ *
+ * @param conversationId - The channel, reply thread, or direct message conversation.
+ */
+export async function listChatConversationPeople(
+  conversationId: ChatConversationId,
+): Promise<ChatConversationPersonRead[]> {
+  return parseChatConversationPeople(await invoke<unknown>("chat_list_conversation_people", {
+    dbUrl: await ensureDbUrl(), conversationId,
   }));
 }
 

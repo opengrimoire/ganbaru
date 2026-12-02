@@ -11,6 +11,7 @@
   import {
     importChatImage,
     importChatTextSnippet,
+    listChatConversationPeople,
     listChatNavigationChannels,
     searchChatReferenceItems,
     listScheduledChatDirectMessages,
@@ -65,6 +66,7 @@
     firstPickerIndex,
     lastPickerIndex,
     nextPickerIndex,
+    personReferenceCandidates,
     type ReferenceCandidate,
   } from "$lib/chat/composer/reference-candidates";
   import {
@@ -93,6 +95,7 @@
   import { buildChannelFeedRows } from "$lib/chat/timeline/channel-feed-rows";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { useChat, type ChatDirectConversationTarget } from "$lib/stores/chat.svelte";
+  import { getPreferences } from "$lib/stores/preferences.svelte";
   import { useProjects } from "$lib/stores/projects.svelte";
   import { isAppFloatingSurfaceTarget } from "$lib/utils";
   import ChatComposerFrame from "$lib/components/chat/composer/ChatComposerFrame.svelte";
@@ -111,6 +114,7 @@
   const { t } = localization;
   const chat = useChat();
   const projects = useProjects();
+  const preferences = getPreferences();
 
   /** The read of the newest page, keyed by token so a late answer never replaces a newer one. */
   type LatestRead =
@@ -439,37 +443,29 @@
     saveDraft();
   }
 
-  /** Opens, refines, or closes the `#` picker for the caret; a direct message links channels, tasks, and pages. */
+  /**
+   * Opens, refines, or closes the reference picker for the caret: `#` links channels, tasks, and pages, and `@`
+   * mentions either person in the conversation. A direct message offers no agents.
+   */
   function updatePicker(
     text: string,
     caret: ChatComposerSelection,
     references: readonly ChatMessageReference[],
   ): void {
     const trigger = closed === null ? chatReferenceTriggerAtCaret(text, caret, references) : null;
-    if (trigger?.kind !== "channel") {
+    if (!trigger) {
       closePicker();
       return;
     }
     const token = ++pickerToken;
     // While the query is refined, the current results stay until the new ones replace them.
-    picker = picker.phase === "ready" || picker.phase === "loading"
-      ? { phase: "loading", trigger, token, entries: picker.entries, index: picker.index }
+    picker = (picker.phase === "ready" || picker.phase === "loading") && picker.trigger.kind === trigger.kind
+      ?{ phase: "loading", trigger, token, entries: picker.entries, index: picker.index }
       : { phase: "loading", trigger, token, entries: [], index: 0 };
-    const currentProjectGroup = t("chat.organization.currentProjectChannels");
-    Promise.all([listChatNavigationChannels(), searchChatReferenceItems(target.projectId, trigger.query)]).then(
-      ([channels, items]) => {
+    const read = trigger.kind === "mention" ? mentionEntries(trigger.query) : hashEntries(trigger.query);
+    read.then(
+      (entries) => {
         if (picker.phase !== "loading" || picker.token !== token) return;
-        const channelEntries = channelReferenceCandidates(
-          channels.filter((channel) => channel.projectId === target.projectId),
-          trigger.query,
-          { currentProjectId: target.projectId, currentProjectGroup, ancestry: channelAncestry },
-        );
-        const itemEntries = itemReferenceCandidates(items, {
-          taskGroup: t("chat.organization.projectTasks"),
-          pageGroup: t("chat.organization.projectPages"),
-          description: projects.projects.find((entry) => entry.id === target.projectId)?.name ?? "",
-        });
-        const entries = hashReferenceCandidates(channelEntries, itemEntries, currentProjectGroup);
         picker = { phase: "ready", trigger, entries, index: firstPickerIndex(entries) };
       },
       (error: unknown) => {
@@ -477,6 +473,37 @@
         picker = { phase: "failed", trigger, message: chatErrorMessage(error) };
       },
     );
+  }
+
+  /** The people of the conversation whose name matches `query`, this person first. */
+  async function mentionEntries(query: string): Promise<ReferenceCandidate[]> {
+    return personReferenceCandidates(await listChatConversationPeople(target.conversationId), query, {
+      group: t("chat.organization.people"),
+      description: t("chat.organization.humanMember"),
+      selfDescription: t("chat.organization.you"),
+      selfName: preferences.profileDisplayName.trim() || t("chat.timeline.you"),
+      unknownName: t("chat.timeline.unknownAuthor"),
+    });
+  }
+
+  /** The channels, tasks, and pages of the project whose name matches `query`. */
+  async function hashEntries(query: string): Promise<ReferenceCandidate[]> {
+    const currentProjectGroup = t("chat.organization.currentProjectChannels");
+    const [channels, items] = await Promise.all([
+      listChatNavigationChannels(),
+      searchChatReferenceItems(target.projectId, query),
+    ]);
+    const channelEntries = channelReferenceCandidates(
+      channels.filter((channel) => channel.projectId === target.projectId),
+      query,
+      { currentProjectId: target.projectId, currentProjectGroup, ancestry: channelAncestry },
+    );
+    const itemEntries = itemReferenceCandidates(items, {
+      taskGroup: t("chat.organization.projectTasks"),
+      pageGroup: t("chat.organization.projectPages"),
+      description: projects.projects.find((entry) => entry.id === target.projectId)?.name ?? "",
+    });
+    return hashReferenceCandidates(channelEntries, itemEntries, currentProjectGroup);
   }
 
   /** Reads the picker's query again after a failed read. */
@@ -497,8 +524,8 @@
     return [group?.name, project?.name].filter(Boolean).join(" / ") || channel.projectId;
   }
 
-  /** Puts the chosen channel in place of the typed `#` query as a link. */
-  function chooseChannel(candidate: ReferenceCandidate): void {
+  /** Puts the chosen channel, task, page, or person in place of the typed query as a reference. */
+  function chooseReference(candidate: ReferenceCandidate): void {
     if (picker.phase === "closed" || !editor) return;
     const reference = candidateReference(candidate);
     const { trigger } = picker;
@@ -529,7 +556,7 @@
     else if (event.key === "End") next = lastPickerIndex(entries);
     else if ((event.key === "Enter" || event.key === "Tab") && entries[index]) {
       event.preventDefault();
-      chooseChannel(entries[index]);
+      chooseReference(entries[index]);
       return true;
     }
     if (next === null) return false;
@@ -1113,14 +1140,14 @@
             composer={composerRoot}
             id="chat-direct-reference-picker"
             optionIdPrefix="chat-direct-reference-"
-            label={t("chat.organization.referenceChannel")}
+            label={picker.trigger.kind === "mention" ? t("chat.organization.people") : t("chat.organization.referenceChannel")}
             entries={picker.phase === "ready" || picker.phase === "loading" ? picker.entries : []}
             selectedIndex={picker.phase === "ready" ? picker.index : -1}
             loading={picker.phase === "loading" && picker.entries.length === 0}
             error={picker.phase === "failed" ? picker.message : null}
             onRetry={retryPicker}
             onHighlight={(index) => { if (picker.phase === "ready") picker = { ...picker, index }; }}
-            onChoose={chooseChannel}
+            onChoose={chooseReference}
           />
           {/if}
         {/snippet}

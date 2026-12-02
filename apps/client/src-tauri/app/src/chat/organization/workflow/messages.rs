@@ -15,6 +15,7 @@ use crate::chat::space_guard::{ReferenceAudience, reference_audience_on};
 use ganbaru_chat::coordination::contracts::*;
 use ganbaru_chat::ids::{MESSAGE_REFERENCE_ID_PREFIX, creator_id};
 use ganbaru_chat_contracts::models::*;
+use ganbaru_sync_contracts::chat_agents::is_person_participant_key;
 use ganbaru_sync_contracts::key_commits_to;
 use sqlx::{Row, Sqlite, SqliteConnection, SqlitePool, Transaction};
 
@@ -144,6 +145,24 @@ pub(in crate::chat::organization) async fn insert_communication_message(
     Ok(())
 }
 
+/// Records that reference `reference_key` names participant `participant_id`.
+async fn insert_participant_target(
+    transaction: &mut Transaction<'_, Sqlite>,
+    reference_key: &str,
+    participant_id: &ChatParticipantId,
+) -> ChatResult<()> {
+    sqlx::query(
+        "INSERT INTO chat_participant_reference_targets (reference_id, participant_id)
+         VALUES (?, ?)",
+    )
+    .bind(reference_key)
+    .bind(participant_id.as_str())
+    .execute(&mut **transaction)
+    .await
+    .map_err(persistence_error)?;
+    Ok(())
+}
+
 /// The revision a reference belongs to, with what checking its target needs.
 #[derive(Clone, Copy, Debug)]
 pub(in crate::chat::organization) struct ReferenceDestination<'a> {
@@ -212,6 +231,28 @@ pub(in crate::chat::organization) async fn insert_message_reference(
             participant_id,
             participant_kind,
             ..
+        } if is_person_participant_key(participant_id.as_str()) => {
+            // A person mention needs no participant row, since people of a shared space are not
+            // participants on each other's devices; it must name someone who reads the
+            // conversation, and never an agent.
+            if *participant_kind == ChatParticipantKind::AiAgent {
+                return Err(ChatError::validation(
+                    "references",
+                    "Referenced participant identity is stale",
+                ));
+            }
+            crate::chat::shared_authors::require_conversation_reader_on(
+                transaction,
+                destination_conversation_id.as_str(),
+                participant_id.as_str(),
+            )
+            .await?;
+            insert_participant_target(transaction, &reference_key, participant_id).await?;
+        }
+        ChatMessageReference::Participant {
+            participant_id,
+            participant_kind,
+            ..
         } => {
             let stored_kind = sqlx::query_scalar::<_, String>(
                 "SELECT participant_kind FROM chat_participants WHERE id = ?",
@@ -229,15 +270,7 @@ pub(in crate::chat::organization) async fn insert_message_reference(
                     "Referenced participant identity is stale",
                 ));
             }
-            sqlx::query(
-                "INSERT INTO chat_participant_reference_targets (reference_id, participant_id)
-                 VALUES (?, ?)",
-            )
-            .bind(reference_key.as_str())
-            .bind(participant_id.as_str())
-            .execute(&mut **transaction)
-            .await
-            .map_err(persistence_error)?;
+            insert_participant_target(transaction, &reference_key, participant_id).await?;
         }
         ChatMessageReference::Channel { channel_id, .. } => {
             let source = sqlx::query(
@@ -763,11 +796,17 @@ pub(in crate::chat::organization) async fn read_message_references(
         let reference_kind: String = row.try_get("reference_kind").map_err(persistence_error)?;
         let reference = match reference_kind.as_str() {
             "participant" => {
-                // A mention can outlive its target when a linked device deletes a named agent
-                // concurrently. Only named agents are ever deleted, so a missing target is one.
+                // A person mention has no participant row except for the local person, so a
+                // missing row under a person id is another person. A mention can also outlive
+                // its target when a linked device deletes a named agent concurrently; only named
+                // agents are ever deleted, so any other missing target is one.
                 let target = sqlx::query(
                     "SELECT target.participant_id,
-                            coalesce(participant.participant_kind, 'ai_agent') AS participant_kind
+                            coalesce(
+                                participant.participant_kind,
+                                CASE WHEN target.participant_id LIKE 'person:%'
+                                     THEN 'human' ELSE 'ai_agent' END
+                            ) AS participant_kind
                      FROM chat_participant_reference_targets target
                      LEFT JOIN chat_participants participant
                        ON participant.id = target.participant_id

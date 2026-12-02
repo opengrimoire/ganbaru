@@ -7,6 +7,7 @@ import type {
   ChatAiAgentRead,
   ChatAssignmentTargetRead,
   ChatChannelRead,
+  ChatConversationPersonRead,
   ChatMessageReference,
   ChatParticipantRead,
   ChatReferenceItemRead,
@@ -25,6 +26,15 @@ export type ReferenceCandidate =
       description: string;
       participant: ChatParticipantRead;
       agent: ChatAiAgentRead | null;
+    }
+  | {
+      key: string;
+      kind: "person";
+      group: string;
+      label: string;
+      description: string;
+      participantId: string;
+      isSelf: boolean;
     }
   | {
       key: string;
@@ -253,6 +263,13 @@ export function candidateReference(candidate: ReferenceCandidate): ChatMessageRe
         participantId: candidate.participant.id,
         participantKind: candidate.participant.kind,
       };
+    case "person":
+      return {
+        kind: "participant",
+        metadata,
+        participantId: candidate.participantId,
+        participantKind: candidate.isSelf ? "local_user" : "human",
+      };
     case "channel":
       return { kind: "channel", metadata, channelId: candidate.channel.id };
     case "task":
@@ -297,4 +314,45 @@ export function inferAssignmentTarget(
     if (target) return target;
   }
   return targets.find((target) => target.isDefault && target.eligible) ?? null;
+}
+
+/** Labels for the people a conversation's `@` picker offers. */
+export interface PersonCandidateLabels {
+  /** The group the people show under. */
+  group: string;
+  /** The line under another person's name. */
+  description: string;
+  /** The line under the local person's name. */
+  selfDescription: string;
+  /** The local person's display name. */
+  selfName: string;
+  /** The name for a person this device knows no name for. */
+  unknownName: string;
+}
+
+/**
+ * Builds the `@` candidates for the people who can read a conversation, in the order given, keeping those whose
+ * name matches `query` and skipping participant IDs in `excluded`, such as people the channel roster already offers.
+ */
+export function personReferenceCandidates(
+  people: readonly ChatConversationPersonRead[],
+  query: string,
+  labels: PersonCandidateLabels,
+  excluded: ReadonlySet<string> = new Set(),
+): ReferenceCandidate[] {
+  const normalized = query.trim().toLocaleLowerCase();
+  return people.flatMap((person): ReferenceCandidate[] => {
+    if (excluded.has(person.participantId)) return [];
+    const label = person.isSelf ? labels.selfName : person.displayName?.trim() || labels.unknownName;
+    if (normalized && !label.toLocaleLowerCase().includes(normalized)) return [];
+    return [{
+      key: `participant:${person.participantId}`,
+      kind: "person",
+      group: labels.group,
+      label,
+      description: person.isSelf ? labels.selfDescription : labels.description,
+      participantId: person.participantId,
+      isSelf: person.isSelf,
+    }];
+  });
 }

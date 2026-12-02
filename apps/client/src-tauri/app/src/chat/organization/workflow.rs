@@ -21,7 +21,9 @@ use ganbaru_chat::coordination::contracts::*;
 use ganbaru_chat::repository::state_writes::{narrowed_sources_sql, sources_sql};
 use ganbaru_chat::state::{ChatDispatchJobState, transition_assignment};
 use ganbaru_chat_contracts::models::*;
-use ganbaru_sync_contracts::chat_agents::{published_agent_owner, published_agent_within_cap_sql};
+use ganbaru_sync_contracts::chat_agents::{
+    is_person_participant_key, published_agent_owner, published_agent_within_cap_sql,
+};
 pub(super) use messages::{
     ChannelCopy, CommunicationMessageWrite, MessageAuthor, MessageContent, ReferenceDestination,
     insert_channel_copy, insert_communication_message, insert_message_reference,
@@ -210,6 +212,17 @@ pub(super) async fn resolve_invoked_agent(
                     ai_mentions.push(agent_id);
                 }
                 PublishedMention::Granted => published.granted = true,
+            }
+            continue;
+        }
+        if is_person_participant_key(participant_id.as_str()) {
+            // A person mention names someone who reads the conversation; it starts no work and
+            // grants nothing, and posting checks that the person can read it.
+            if *participant_kind == ChatParticipantKind::AiAgent {
+                return Err(ChatError::validation(
+                    "references",
+                    "A participant reference has stale identity data",
+                ));
             }
             continue;
         }

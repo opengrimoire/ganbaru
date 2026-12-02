@@ -144,6 +144,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             chat::organization::message_edits::chat_edit_message,
             chat::organization::message_edits::chat_delete_message,
             chat::organization::reactions::chat_toggle_message_reaction,
+            chat::organization::people::chat_list_conversation_people,
             chat::organization::chat_read_reply_thread_page,
             chat::organization::chat_search_messages,
             chat::organization::chat_cancel_assignment,

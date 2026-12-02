@@ -139,7 +139,8 @@ async fn require_own_live_message(
 }
 
 /// Checks the edited content on its own: it carries text, links, or attachments, fits one
-/// message, and in a direct conversation links channels, tasks, and pages only.
+/// message, and in a direct conversation links channels, tasks, and pages and mentions its
+/// people only.
 fn validate_edit(request: &EditChatMessageCommand, direct: bool) -> ChatResult<()> {
     if request.normalized_markdown.trim().is_empty()
         && request.attachment_ids.is_empty()
@@ -158,12 +159,12 @@ fn validate_edit(request: &EditChatMessageCommand, direct: bool) -> ChatResult<(
                 ChatMessageReference::Channel { .. }
                     | ChatMessageReference::Task { .. }
                     | ChatMessageReference::NotesPage { .. }
-            )
+            ) && !super::direct::is_person_mention(reference)
         })
     {
         return Err(ChatError::validation(
             "references",
-            "A direct message links channels, tasks, and pages only",
+            "A direct message links channels, tasks, and pages and mentions its people only",
         ));
     }
     validate_message_references(&request.normalized_markdown, &request.references)?;

@@ -264,3 +264,116 @@ fn a_guest_posts_in_a_channel_held_without_its_project() {
         assert_eq!(conversation.as_deref(), Some("conversation:review"));
     });
 }
+
+/// The test vault's local person.
+const LOCAL_PERSON: &str = "person:S7Bvjk46dxXSAdVz0KpCN2LlXavWGiwC";
+
+#[test]
+fn a_person_mention_starts_no_work_and_names_only_someone_who_reads_the_conversation() {
+    use crate::chat::organization::workflow::{
+        ReferenceDestination, insert_message_reference, read_message_references,
+    };
+    tauri::async_runtime::block_on(async {
+        let pool = migrated_pool().await;
+        let now = now_timestamp().unwrap();
+        seed_test_channel(&pool, &now).await;
+        sqlx::raw_sql(
+            "INSERT INTO chat_conversation_items
+                 (id, conversation_id, item_kind, order_key, created_at)
+             VALUES ('item:mention', 'conversation:test', 'message', 'a1',
+                     '2026-08-04T19:00:00.000Z');
+             INSERT INTO chat_communication_messages
+                 (item_id, author_participant_id, author_label_snapshot, created_at)
+             VALUES ('item:mention', 'person:S7Bvjk46dxXSAdVz0KpCN2LlXavWGiwC', 'Me',
+                     '2026-08-04T19:00:00.000Z');
+             INSERT INTO chat_communication_message_revisions
+                 (id, message_item_id, normalized_markdown, created_at)
+             VALUES ('revision:mention', 'item:mention', '@Me @Ana', '2026-08-04T19:00:00.000Z');",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let conversation_id = ChatConversationId::new("conversation:test").unwrap();
+        let revision_id = ChatMessageRevisionId::new("revision:mention").unwrap();
+        let destination = ReferenceDestination {
+            revision_id: &revision_id,
+            conversation_id: &conversation_id,
+            invoked_agent_id: None,
+            now: &now,
+        };
+        let me = participant_reference(
+            "reference:me",
+            ChatParticipantId::new(LOCAL_PERSON).unwrap(),
+            ChatParticipantKind::LocalUser,
+            "Me",
+            "@Me",
+            0,
+            3,
+        );
+        let other = ChatParticipantId::new("person:Other000000000000000000000000000").unwrap();
+        let ana = participant_reference(
+            "reference:ana",
+            other.clone(),
+            ChatParticipantKind::Human,
+            "Ana",
+            "@Ana",
+            4,
+            8,
+        );
+
+        let invocation =
+            resolve_invoked_agent(&pool, &conversation_id, None, &[me.clone(), ana.clone()])
+                .await
+                .unwrap();
+        assert!(invocation.is_none(), "a person mention starts no work");
+        let as_agent = participant_reference(
+            "reference:ana",
+            other,
+            ChatParticipantKind::AiAgent,
+            "Ana",
+            "@Ana",
+            4,
+            8,
+        );
+        let error = resolve_invoked_agent(
+            &pool,
+            &conversation_id,
+            None,
+            std::slice::from_ref(&as_agent),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(error.code, ChatErrorCode::Validation);
+
+        let mut transaction = pool.begin().await.unwrap();
+        insert_message_reference(&mut transaction, destination, "writer", &me, 0)
+            .await
+            .unwrap();
+        transaction.commit().await.unwrap();
+        for refused in [&ana, &as_agent] {
+            let mut transaction = pool.begin().await.unwrap();
+            let error =
+                insert_message_reference(&mut transaction, destination, "writer", refused, 1)
+                    .await
+                    .unwrap_err();
+            assert_eq!(
+                error.code,
+                ChatErrorCode::Validation,
+                "only the local person reads a personal conversation"
+            );
+        }
+
+        let references = read_message_references(&pool, &revision_id).await.unwrap();
+        assert_eq!(references.len(), 1);
+        let ChatMessageReference::Participant {
+            participant_id,
+            participant_kind,
+            ..
+        } = &references[0]
+        else {
+            panic!("the mention reads back as a participant reference");
+        };
+        assert_eq!(participant_id.as_str(), LOCAL_PERSON);
+        assert_ne!(*participant_kind, ChatParticipantKind::AiAgent);
+    });
+}

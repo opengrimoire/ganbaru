@@ -19,6 +19,7 @@
   import { useNotesWorkspace } from "$lib/stores/notes.svelte";
   import { useProjects } from "$lib/stores/projects.svelte";
   import ChatIdentityButton from "$lib/components/chat/identity/ChatIdentityButton.svelte";
+  import { localChatParticipant } from "$lib/chat/agents/local-participant.svelte";
   import ChatMessageActionToolbar from "./ChatMessageActionToolbar.svelte";
   import ChatMessageReactionList from "./ChatMessageReactionList.svelte";
   import { heldMessageActionsKey, messageTouchActions } from "./message-touch-actions.svelte";
@@ -236,6 +237,8 @@
         filled.push(target);
         const reference = slot.reference;
         if (reference.kind === "participant") {
+          // A mention of the local person stands out, as a mention notifies them.
+          target.classList.toggle("mentions-you", localChatParticipant.isLocal(reference.participantId));
           mounted.push(mount(ChatIdentityButton, {
             target,
             context: contexts,
@@ -426,6 +429,7 @@
   .message-copy :global(.inline-reference) { display:inline; border-radius:0.25rem; background:color-mix(in srgb,var(--primary) 10%,transparent); padding-inline:0.1rem; color:color-mix(in srgb,var(--primary) 76%,var(--foreground)); font:inherit; }
   .message-copy :global(.inline-reference:hover),.message-copy :global(.inline-reference:focus-visible) { text-decoration:underline; }
   .message-copy :global(.inline-reference.unavailable) { background:var(--accent); color:var(--muted-foreground); text-decoration:line-through; }
+  .message-copy :global([data-chat-reference-slot].mentions-you) { border-radius:0.25rem; background:color-mix(in srgb,var(--primary) 18%,transparent); }
   .message-failure { font-size:var(--chat-organizational-font-size,calc(0.875rem * var(--type-scale))); }
   .message-failure :global(.notice) { line-height:var(--chat-organizational-line-height,calc(1.3125rem * var(--type-scale))); }
   .message-deleted { color:var(--muted-foreground); font-size:var(--chat-organizational-font-size,calc(0.875rem * var(--type-scale))); font-style:italic; line-height:var(--chat-organizational-line-height,calc(1.3125rem * var(--type-scale))); }

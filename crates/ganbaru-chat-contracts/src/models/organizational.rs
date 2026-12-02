@@ -1409,7 +1409,20 @@ pub struct ChatReactionPersonRead {
     pub is_self: bool,
 }
 
-/// The author of a shared-space message as the signed log binds it), never as the message row
+/// A person who can read a conversation, offered as a mention, named as this device knows them.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatConversationPersonRead {
+    /// The person's participant id, `person:` followed by the digest of their key.
+    pub participant_id: String,
+    /// The contact name this device keeps for the person, else the name they publish in the
+    /// space; `None` when neither is known or the person is the local person.
+    pub display_name: Option<String>,
+    /// Whether the person is the local person.
+    pub is_self: bool,
+}
+
+/// The author of a shared-space message as the signed log binds it, never as the message row
 /// names it.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]

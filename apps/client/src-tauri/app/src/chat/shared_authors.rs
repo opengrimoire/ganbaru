@@ -9,11 +9,12 @@
 use std::collections::HashMap;
 
 use ganbaru_chat_contracts::models::{
-    ChatError, ChatErrorCode, ChatReactionPersonRead, ChatResult, ChatSharedAuthorKind,
-    ChatSharedAuthorRead, ChatSharedAuthorStanding,
+    ChatConversationPersonRead, ChatError, ChatErrorCode, ChatReactionPersonRead, ChatResult,
+    ChatSharedAuthorKind, ChatSharedAuthorRead, ChatSharedAuthorStanding,
 };
 use ganbaru_collaboration::{
-    COLOR_HUES, MemberStatus, PeopleSources, PersonEntry, key_hue, members_of_space, shows_name,
+    COLOR_HUES, MemberStatus, PeopleSources, PersonEntry, key_hue, members_of_space,
+    members_of_space_on, shows_name,
 };
 use ganbaru_contacts::PersonPublicKey;
 use ganbaru_sync::Engine;
@@ -21,7 +22,9 @@ use ganbaru_sync::manifest::vault::chat::MESSAGES_TABLE;
 use ganbaru_sync::scope::{Home, Resolver};
 use ganbaru_sync_contracts::SpaceId;
 use ganbaru_sync_contracts::chat_agents::{is_person_participant_key, published_agent_owner};
-use sqlx::{Row, SqlitePool};
+use sqlx::{Row, SqliteConnection, SqlitePool};
+
+use crate::chat::space_guard::{ConversationHome, conversation_home_on};
 
 /// The name a published agent shows, when it shows one, and its hue.
 type PublishedAgentLook = (Option<String>, u16);
@@ -107,6 +110,77 @@ pub(crate) async fn reaction_people(
             _ => None,
         };
         people.push(ChatReactionPersonRead {
+            participant_id,
+            display_name,
+            is_self,
+        });
+    }
+    Ok(people)
+}
+
+/// Where conversation `conversation_id` lives and the participant ids of the people who can read
+/// it, the local person first, read on `conn` so a caller inside a transaction reads its own
+/// snapshot: the active members of a shared conversation's space, or the local person alone in
+/// the personal space.
+async fn conversation_readers_on(
+    conn: &mut SqliteConnection,
+    conversation_id: &str,
+) -> ChatResult<(ConversationHome, Vec<String>)> {
+    let own_id = ganbaru_chat::local_participant::local_participant_id(&mut *conn).await?;
+    let home = conversation_home_on(conn, conversation_id).await?;
+    let mut readers = vec![own_id];
+    if let ConversationHome::Shared(space) = home {
+        let members = members_of_space_on(conn, &space, now_ms())
+            .await
+            .map_err(read_error)?;
+        for member in members {
+            let person_id = member.person.contact_id();
+            if member.status == MemberStatus::Active && !readers.contains(&person_id) {
+                readers.push(person_id);
+            }
+        }
+    }
+    Ok((home, readers))
+}
+
+/// Refuses a mention of person `person_id` in conversation `conversation_id` unless the person
+/// can read it, so a mention never reaches someone the conversation is hidden from.
+pub(crate) async fn require_conversation_reader_on(
+    conn: &mut SqliteConnection,
+    conversation_id: &str,
+    person_id: &str,
+) -> ChatResult<()> {
+    let (_, readers) = conversation_readers_on(conn, conversation_id).await?;
+    if readers.iter().any(|reader| reader == person_id) {
+        return Ok(());
+    }
+    Err(ChatError::validation(
+        "references",
+        "The mentioned person cannot read this conversation",
+    ))
+}
+
+/// The people who can read conversation `conversation_id`, the local person first, each named as
+/// this device knows them in the conversation's space.
+pub(crate) async fn conversation_people(
+    pool: &SqlitePool,
+    conversation_id: &str,
+) -> ChatResult<Vec<ChatConversationPersonRead>> {
+    let (home, readers) = {
+        let mut conn = pool.acquire().await.map_err(read_error)?;
+        conversation_readers_on(&mut conn, conversation_id).await?
+    };
+    let mut authors = SharedAuthors::default();
+    let mut people = Vec::with_capacity(readers.len());
+    for (index, participant_id) in readers.into_iter().enumerate() {
+        let is_self = index == 0;
+        let display_name = match home {
+            ConversationHome::Shared(space) if !is_self => {
+                authors.person(pool, space, &participant_id).await?.name
+            }
+            _ => None,
+        };
+        people.push(ChatConversationPersonRead {
             participant_id,
             display_name,
             is_self,
@@ -344,11 +418,11 @@ fn now_ms() -> i64 {
     i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX)
 }
 
-/// A failure to read who wrote a shared message, which fails the read.
+/// A failure to read the people of a shared conversation, which fails the read.
 fn read_error<E: std::fmt::Display>(error: E) -> ChatError {
     ChatError::new(
         ChatErrorCode::Persistence,
-        format!("Read the author of a shared message: {error}"),
+        format!("Read the people of a shared conversation: {error}"),
         true,
     )
 }

@@ -23,6 +23,7 @@
     ChatAssignmentReviewRequest,
     ChatAssignmentTargetRead,
     ChatChannelRead,
+    ChatConversationPersonRead,
     ChatChannelRosterRead,
     ChatFollowupRouting,
     ChatInteractionStateRead,
@@ -95,6 +96,7 @@
     hashReferenceCandidates,
     itemReferenceCandidates,
     firstPickerIndex,
+    personReferenceCandidates,
     inferAssignmentTarget,
     lastPickerIndex,
     matchesQuery,
@@ -234,6 +236,8 @@
   let assignmentPreviewPending: Promise<void> | null = null;
   let navigationChannels = $state<ChatChannelRead[]>([]);
   let navigationChannelsLoaded = false;
+  /** The people who can read the conversation, read once per opened `@` picker. */
+  let conversationPeople: { conversationId: string; people: ChatConversationPersonRead[] } | null = null;
   let promptMenuKind = $state<"skill" | "command" | null>(null);
   let promptMenuEntries = $state<ChatPromptCatalogEntry[]>([]);
   let promptMenuIndex = $state(0);
@@ -757,6 +761,22 @@
     return hashReferenceCandidates(channels, items, currentProjectGroup);
   }
 
+  /** The people who can read the channel and are not already on its roster, as `@` candidates. */
+  async function peopleCandidates(query: string, excluded: ReadonlySet<string>): Promise<ReferenceCandidate[]> {
+    const conversationId = chat.selectedChannel?.conversationId;
+    if (!conversationId) return [];
+    if (conversationPeople?.conversationId !== conversationId) {
+      conversationPeople = { conversationId, people: await chatApi.listChatConversationPeople(conversationId) };
+    }
+    return personReferenceCandidates(conversationPeople.people, query, {
+      group: t("chat.organization.people"),
+      description: t("chat.organization.humanMember"),
+      selfDescription: t("chat.organization.you"),
+      selfName: preferences.profileDisplayName.trim() || t("chat.timeline.you"),
+      unknownName: t("chat.timeline.unknownAuthor"),
+    }, excluded);
+  }
+
   async function mentionCandidates(query: string): Promise<ReferenceCandidate[]> {
     const normalized = query.trim().toLocaleLowerCase();
     const memberships = (chat.selectedChannel?.memberships ?? []).filter((membership) => (
@@ -779,6 +799,7 @@
         agent,
       }];
     });
+    entries.push(...await peopleCandidates(query, new Set(memberships.map((membership) => membership.participant.id))));
     const projectId = chat.selectedChannel?.projectId;
     const folders = chat.workingFolders.filter((folder) => (
       folder.workingFolder.projectId === projectId
@@ -870,6 +891,7 @@
 
   function closePicker(): void {
     pickerRequest += 1;
+    conversationPeople = null;
     pickerOpen = false;
     pickerTrigger = null;
     pickerEntries = [];
@@ -1916,6 +1938,7 @@
       return candidate.channel.projectId === chat.selectedChannel?.projectId ? 0 : 1;
     }
     if (candidate.kind === "participant") return 0;
+    if (candidate.kind === "person") return 1;
     if (candidate.kind === "workingFolder") return 2;
     if (candidate.kind === "workspacePath") return 3;
     return 4;

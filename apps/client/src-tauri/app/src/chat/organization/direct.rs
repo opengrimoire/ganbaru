@@ -1,7 +1,8 @@
 //! Direct conversations in the Chat timeline: reading a page of a direct message conversation,
 //! posting a message to one, and scheduling one. A direct conversation carries people's
-//! messages only, so a post names text, attachments, and links to channels its two people may
-//! read, and never an agent, a mention, a folder, or a reply thread. Its attachment references
+//! messages only, so a post names text, attachments, links to channels its two people may read,
+//! and mentions of its two people, and never an agent, a folder, or a reply thread. Its
+//! attachment references
 //! are homed with the message in the conversation's own space, so their files reach only its
 //! two people. A scheduled message waits in its author's personal space and posts through the
 //! same write path.
@@ -248,15 +249,28 @@ pub(super) fn validate_direct_message(request: &PostDirectMessageCommand) -> Cha
             ChatMessageReference::Channel { .. }
                 | ChatMessageReference::Task { .. }
                 | ChatMessageReference::NotesPage { .. }
-        )
+        ) && !is_person_mention(reference)
     }) {
         return Err(ChatError::validation(
             "references",
-            "A direct message links channels, tasks, and pages only",
+            "A direct message links channels, tasks, and pages and mentions its people only",
         ));
     }
     validate_message_references(&request.normalized_markdown, &request.references)?;
     validate_attachment_ids(&request.attachment_ids)
+}
+
+/// Whether `reference` mentions a person rather than an agent. Posting checks that the person
+/// reads the conversation.
+pub(super) fn is_person_mention(reference: &ChatMessageReference) -> bool {
+    matches!(
+        reference,
+        ChatMessageReference::Participant { participant_id, participant_kind, .. }
+            if *participant_kind != ChatParticipantKind::AiAgent
+                && ganbaru_sync_contracts::chat_agents::is_person_participant_key(
+                    participant_id.as_str(),
+                )
+    )
 }
 
 /// Reads one page of direct conversation `conversation_id` ending at `cursor`, oldest first,

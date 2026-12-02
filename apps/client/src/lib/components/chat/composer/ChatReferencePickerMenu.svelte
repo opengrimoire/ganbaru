@@ -10,6 +10,7 @@
   import GitBranch from "@lucide/svelte/icons/git-branch";
   import Hash from "@lucide/svelte/icons/hash";
   import ListChecks from "@lucide/svelte/icons/list-checks";
+  import UserRound from "@lucide/svelte/icons/user-round";
   import {
     candidateIsDisabled,
     groupReferenceCandidates,
@@ -83,6 +84,7 @@
             <button id={`${optionIdPrefix}${index}`} data-reference-index={index} type="button" role="option" tabindex="-1" aria-selected={selectedIndex === index} disabled={candidateIsDisabled(candidate)} class="menu-item" data-highlighted={selectedIndex === index ? "" : undefined} onpointerenter={() => { if (!candidateIsDisabled(candidate)) onHighlight(index); }} onpointerdown={(event) => event.preventDefault()} onclick={() => onChoose(candidate)}>
               <span class="candidate-icon">
                 {#if candidate.kind === "participant"}<ChatParticipantAvatar participant={candidate.participant} agent={candidate.agent ?? undefined} size={28} />
+                {:else if candidate.kind === "person"}<UserRound size={15} />
                 {:else if candidate.kind === "channel"}<Hash size={15} />
                 {:else if candidate.kind === "task"}<ListChecks size={15} />
                 {:else if candidate.kind === "notesPage"}<FileText size={15} />

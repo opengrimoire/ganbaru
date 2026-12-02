@@ -55,6 +55,7 @@ pub mod message_edits;
 mod model_choice;
 #[cfg(desktop)]
 pub mod notices;
+pub mod people;
 mod primary_folder;
 #[cfg(desktop)]
 mod provider_agents;

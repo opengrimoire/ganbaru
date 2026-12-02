@@ -510,7 +510,18 @@ pub(super) async fn insert_scheduled_reference(
         .await
         .map_err(persistence_error)?
         .ok_or_else(|| {
-            ChatError::validation("references", "Referenced participant was not found")
+            // Scheduled mentions keep a participant row per mention, which another person of a
+            // shared space does not have on this device.
+            if ganbaru_sync_contracts::chat_agents::is_person_participant_key(
+                participant_id.as_str(),
+            ) {
+                ChatError::validation(
+                    "references",
+                    "A scheduled message cannot mention another person yet",
+                )
+            } else {
+                ChatError::validation("references", "Referenced participant was not found")
+            }
         })?;
         if stored_kind != wire_participant_kind(*participant_kind) {
             return Err(ChatError::validation(

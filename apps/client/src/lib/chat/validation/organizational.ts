@@ -51,6 +51,7 @@ import {
   type ChatReferenceTargetRead,
   type ChatMessageReactionRead,
   type ChatReactionPersonRead,
+  type ChatConversationPersonRead,
   type ChatSharedAuthorRead,
   type ChatMessageReference,
   type ChatMessageSearchResultRead,
@@ -921,6 +922,18 @@ function parseChatReactionPerson(value: unknown, label: string): ChatReactionPer
     displayName: readNullable(record.displayName, `${label}.displayName`, readString),
     isSelf: readBoolean(record.isSelf, `${label}.isSelf`),
   };
+}
+
+/** Parses the people who can read a conversation, the local person first. */
+export function parseChatConversationPeople(
+  value: unknown,
+  label = "Chat conversation people",
+): ChatConversationPersonRead[] {
+  return readArray(value, label, (entry, entryLabel) => {
+    const person = parseChatReactionPerson(entry, entryLabel);
+    if (!person.participantId.startsWith("person:")) throw new Error(`${entryLabel}.participantId must name a person`);
+    return person;
+  });
 }
 
 export function parseChatChannelPage(value: unknown, label = "Chat channel page"): ChatChannelPageRead {

@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type {
   ChatAssignmentTargetRead,
   ChatChannelRead,
+  ChatConversationPersonRead,
   ChatMessageReference,
   ChatParticipantRead,
 } from "$lib/chat/contracts";
@@ -17,6 +18,7 @@ import {
   lastPickerIndex,
   matchesQuery,
   nextPickerIndex,
+  personReferenceCandidates,
   type ReferenceCandidate,
 } from "./reference-candidates";
 
@@ -367,5 +369,53 @@ describe("task and page candidates", () => {
       "Current project",
     );
     expect(ordered.map((candidate) => candidate.key)).toEqual(["here", "task:t1", "there"]);
+  });
+});
+
+describe("person reference candidates", () => {
+  const people: ChatConversationPersonRead[] = [
+    { participantId: "person:self", displayName: null, isSelf: true },
+    { participantId: "person:ana", displayName: "Ana Ruiz", isSelf: false },
+    { participantId: "person:unknown", displayName: null, isSelf: false },
+  ];
+  const labels = {
+    group: "People",
+    description: "Team member",
+    selfDescription: "You",
+    selfName: "Victor",
+    unknownName: "Unknown",
+  };
+
+  it("names the local person with their own name and others with the name this device knows", () => {
+    const candidates = personReferenceCandidates(people, "", labels);
+    expect(candidates.map((candidate) => [candidate.label, candidate.description])).toEqual([
+      ["Victor", "You"],
+      ["Ana Ruiz", "Team member"],
+      ["Unknown", "Team member"],
+    ]);
+  });
+
+  it("keeps names that contain the query, ignoring case and spaces around it", () => {
+    expect(personReferenceCandidates(people, "  rUI ", labels).map((candidate) => candidate.key))
+      .toEqual(["participant:person:ana"]);
+    expect(personReferenceCandidates(people, "nobody", labels)).toEqual([]);
+  });
+
+  it("skips people the roster already offers", () => {
+    const candidates = personReferenceCandidates(people, "", labels, new Set(["person:self"]));
+    expect(candidates.map((candidate) => candidate.label)).toEqual(["Ana Ruiz", "Unknown"]);
+  });
+
+  it("mentions another person as a human and the local person as the local user", () => {
+    const [self, ana] = personReferenceCandidates(people, "", labels);
+    const selfReference = candidateReference(self);
+    const anaReference = candidateReference(ana);
+    expect(selfReference).toMatchObject({ kind: "participant", participantId: "person:self", participantKind: "local_user" });
+    expect(anaReference).toMatchObject({
+      kind: "participant",
+      participantId: "person:ana",
+      participantKind: "human",
+      metadata: { labelSnapshot: "Ana Ruiz", plainTextProjection: "@Ana Ruiz" },
+    });
   });
 });

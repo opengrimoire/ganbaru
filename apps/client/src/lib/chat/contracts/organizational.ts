@@ -752,6 +752,14 @@ export interface ChatReactionPersonRead {
   isSelf: boolean;
 }
 
+/** A person who can read a conversation and so can be mentioned in it, named as this device knows them. */
+export interface ChatConversationPersonRead {
+  participantId: string;
+  /** The contact name first, then the name published in the space; null when unknown or for the local person. */
+  displayName: string | null;
+  isSelf: boolean;
+}
+
 /** A reference's target as this device reads it now: its current title, or `null` when the target is not on this device, so the reference shows as unavailable under its posted label. */
 export interface ChatReferenceTargetRead {
   referenceId: ChatMessageReferenceId;

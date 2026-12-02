@@ -414,7 +414,7 @@ fn scheduling_a_direct_message_refuses_a_channel_conversation_and_empty_text() {
 }
 
 #[test]
-fn editing_a_scheduled_direct_message_keeps_its_conversation_and_refuses_mentions() {
+fn editing_a_scheduled_direct_message_keeps_its_conversation_and_refuses_another_persons_mention() {
     tauri::async_runtime::block_on(async {
         let pool = seeded_pool().await;
         schedule(&pool, post("command:later", DIRECT, "draft"))
@@ -422,9 +422,8 @@ fn editing_a_scheduled_direct_message_keeps_its_conversation_and_refuses_mention
             .unwrap();
         let now = now_timestamp().unwrap();
 
-        let author = local_participant_id(&pool).await.unwrap();
         let mut mentioning = scheduled_edit("@someone");
-        mentioning.references = vec![mention(&author)];
+        mentioning.references = vec![mention(OUTSIDER)];
         let refused = scheduling::apply_scheduled_update(&pool, mentioning, &now).await;
         assert_eq!(refused.unwrap_err().field.as_deref(), Some("references"));
         let mut also = scheduled_edit("hi");
@@ -616,6 +615,9 @@ fn channel_link() -> ChatMessageReference {
     }
 }
 
+/// A person who does not read the fixture's conversations.
+const OUTSIDER: &str = "person:Outsider000000000000000000000000";
+
 /// A mention of `participant_id` as the whole text `@someone`.
 fn mention(participant_id: &str) -> ChatMessageReference {
     ChatMessageReference::Participant {
@@ -679,14 +681,29 @@ fn a_direct_post_links_a_project_channel_and_reads_the_link_back() {
 }
 
 #[test]
-fn a_direct_post_refuses_mentions_and_links_outside_its_text() {
+fn a_direct_post_mentions_only_its_people_and_refuses_links_outside_its_text() {
     tauri::async_runtime::block_on(async {
         let pool = seeded_pool().await;
         seed_channel_message(&pool).await;
-        let author = local_participant_id(&pool).await.unwrap();
-        let mut mentioning = post("command:mention", DIRECT, "@someone");
-        mentioning.references = vec![mention(&author)];
-        let refused = write(&pool, &mentioning).await.unwrap_err();
+        let mut outsider = post("command:outsider", DIRECT, "@someone");
+        outsider.references = vec![mention(OUTSIDER)];
+        let refused = write(&pool, &outsider).await.unwrap_err();
+        assert_eq!(refused.field.as_deref(), Some("references"));
+        let ChatMessageReference::Participant {
+            metadata,
+            participant_id,
+            ..
+        } = mention(OUTSIDER)
+        else {
+            unreachable!()
+        };
+        let mut agent = post("command:agent", DIRECT, "@someone");
+        agent.references = vec![ChatMessageReference::Participant {
+            metadata,
+            participant_id,
+            participant_kind: ChatParticipantKind::AiAgent,
+        }];
+        let refused = write(&pool, &agent).await.unwrap_err();
         assert_eq!(refused.field.as_deref(), Some("references"));
         let mut outside = post("command:outside", DIRECT, "#gen");
         outside.references = vec![channel_link()];
@@ -697,6 +714,17 @@ fn a_direct_post_refuses_mentions_and_links_outside_its_text() {
             .await
             .unwrap();
         assert_eq!(count, 0, "a refused post writes no reference");
+
+        // Only the local person reads this personal fixture, so mentioning them posts.
+        let author = local_participant_id(&pool).await.unwrap();
+        let mut mentioning = post("command:mention", DIRECT, "@someone");
+        mentioning.references = vec![mention(&author)];
+        let posted = write(&pool, &mentioning).await.unwrap();
+        assert!(matches!(
+            &posted.references[..],
+            [ChatMessageReference::Participant { participant_id, .. }]
+                if participant_id.as_str() == author
+        ));
     });
 }
 

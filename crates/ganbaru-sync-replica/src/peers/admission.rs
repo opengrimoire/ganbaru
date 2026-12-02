@@ -226,6 +226,35 @@ impl MemberAdmission {
             .collect()
     }
 
+    /// The certificate fingerprints of the devices the shared spaces enrolled and this
+    /// installation did not quarantine: other people's devices, which a coordinator listener
+    /// admits for those spaces alone.
+    pub fn shared_fingerprints(&self) -> BTreeSet<String> {
+        self.shared
+            .values()
+            .flatten()
+            .filter(|(_, enrolled)| !self.quarantined.contains(&enrolled.device_id))
+            .map(|(fingerprint, _)| fingerprint.clone())
+            .collect()
+    }
+
+    /// Whether a connection whose certificate pairing does not link may have `request`
+    /// answered: [`Self::request`] for a request that names a shared space, or the space
+    /// handshake, which the hub answers with the spaces that name the device. A request for
+    /// the personal space needs a linked device.
+    pub fn person_request(
+        &self,
+        fingerprint: &str,
+        request: &ControlMessage,
+    ) -> Result<(), MemberRefusal> {
+        if let Some((space_id, _)) = request.sync_peer()
+            && SpaceId::from_hex(space_id).is_none_or(|space| space == self.space)
+        {
+            return Err(MemberRefusal::Unknown);
+        }
+        self.request(fingerprint, request)
+    }
+
     /// The device of the personal space a certificate with `fingerprint` belongs to, if it may
     /// connect.
     pub fn certificate(&self, fingerprint: &str) -> Result<&str, MemberRefusal> {

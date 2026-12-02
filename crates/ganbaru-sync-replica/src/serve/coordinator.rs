@@ -5,6 +5,7 @@ use super::bundles::{
     StreamCheck, StreamCheckFuture, continue_stream, continue_unless_unavailable,
 };
 use super::limits::{ConnectionLimits, PendingPermit};
+use super::member::{HandshakeAdmission, refuse};
 use super::{
     COORDINATOR_BUSY_CODE, CoordinatorListener, LanAdmission, MEMBERSHIP_REVOKED_CODE,
     MemberAdmissionSource, Peer, Routes, TLS_HANDSHAKE_TIMEOUT, accept_connections, accept_tls,
@@ -32,21 +33,30 @@ struct ServerConfigCache(Arc<Mutex<Option<CachedServerConfig>>>);
 
 struct CachedServerConfig {
     client_certificates: Vec<CertificateDer<'static>>,
+    people: BTreeSet<String>,
     config: Arc<rustls::ServerConfig>,
 }
 
 impl ServerConfigCache {
-    async fn current(&self, manager: &PairingManager) -> Result<Arc<rustls::ServerConfig>, String> {
+    /// The configuration for the linked and revoked devices pairing pins and the `people`
+    /// fingerprints the shared spaces enrolled.
+    async fn current(
+        &self,
+        manager: &PairingManager,
+        people: BTreeSet<String>,
+    ) -> Result<Arc<rustls::ServerConfig>, String> {
         let client_certificates = manager.client_auth_certificates()?;
         if let Some(cached) = self.lock()?.as_ref()
             && cached.client_certificates == client_certificates
+            && cached.people == people
         {
             return Ok(cached.config.clone());
         }
         let (_, identity) = load_tls_identity(manager).await?;
-        let config = Arc::new(server_config(identity, client_certificates.clone())?);
+        let config = Arc::new(server_config(identity, &client_certificates, &people)?);
         *self.lock()? = Some(CachedServerConfig {
             client_certificates,
+            people,
             config: config.clone(),
         });
         Ok(config)
@@ -94,6 +104,7 @@ pub async fn serve_coordinator<R: Routes>(
     shutdown: tokio::sync::oneshot::Receiver<()>,
 ) {
     let configs = ServerConfigCache::default();
+    let handshakes = HandshakeAdmission::default();
     accept_connections(
         || listener.accept(),
         shutdown,
@@ -114,6 +125,7 @@ pub async fn serve_coordinator<R: Routes>(
                 manager: manager.clone(),
                 features: services.clone(),
                 limits: limits.clone(),
+                handshakes: handshakes.clone(),
             };
             tokio::spawn(async move {
                 if !connection.features.admission.admits(local).await {
@@ -135,6 +147,8 @@ struct Services<R> {
     manager: PairingManager,
     features: CoordinatorServices<R>,
     limits: ConnectionLimits,
+    /// The log admission handshakes are configured from, read at most every few seconds.
+    handshakes: HandshakeAdmission,
 }
 
 async fn handle_connection<R: Routes>(
@@ -155,8 +169,21 @@ async fn handle_connection<R: Routes>(
                 routes,
             },
         limits,
+        handshakes,
     } = services;
-    let config = configs.current(&manager).await?;
+    let people = match log_admission.as_ref() {
+        Some(source) => match handshakes.current(source).await {
+            Ok(admission) => admission
+                .map(|admission| admission.shared_fingerprints())
+                .unwrap_or_default(),
+            Err(error) => {
+                eprintln!("sync: read the log admission for the handshake: {error}");
+                BTreeSet::new()
+            }
+        },
+        None => BTreeSet::new(),
+    };
+    let config = configs.current(&manager, people).await?;
     let Some(mut stream) =
         accept_tls(TlsAcceptor::from(config), socket, TLS_HANDSHAKE_TIMEOUT).await?
     else {
@@ -214,6 +241,21 @@ async fn handle_connection<R: Routes>(
         .await;
     }
 
+    // A certificate pairing does not link passed the handshake as a device a shared space
+    // enrolled, another person's, which reaches the sync of that space and nothing else.
+    if let Some(certificate) = peer_certificate.as_ref()
+        && manager.authenticated_peer(Some(certificate)).is_err()
+        && request.sync_device().is_some()
+    {
+        let person = Person {
+            hub: hub.as_ref(),
+            admission: log_admission.as_ref(),
+            quarantined: quarantined.as_ref(),
+            certificate,
+        };
+        return serve_person(&mut stream, person, request).await;
+    }
+
     if let (Some(source), Some(certificate)) = (log_admission.as_ref(), peer_certificate.as_ref())
         && let Some(refusal) = log_refusal(source().await, certificate, &request)
     {
@@ -264,18 +306,70 @@ async fn handle_connection<R: Routes>(
     .await
 }
 
+/// What a sync request from another person's device is checked against and answered by.
+struct Person<'a> {
+    hub: Option<&'a SyncHub>,
+    admission: Option<&'a MemberAdmissionSource>,
+    quarantined: Option<&'a QuarantinedDevices>,
+    certificate: &'a CertificateDer<'static>,
+}
+
+/// Answers a sync request from a device pairing does not link: only for a shared space whose
+/// selected log enrolled the device with this certificate, as a member listener would, and
+/// never for a device this installation quarantined.
+async fn serve_person<S>(
+    stream: &mut S,
+    person: Person<'_>,
+    request: ControlMessage,
+) -> Result<(), String>
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+{
+    let (Some(hub), Some(source)) = (person.hub, person.admission) else {
+        return Err("authenticated client certificate is required".to_string());
+    };
+    let admission = match source().await {
+        Ok(Some(admission)) => admission,
+        Ok(None) => return refuse(stream, MemberRefusal::Unknown).await,
+        Err(error) => {
+            eprintln!("sync: read the log admission: {error}");
+            return refuse(stream, MemberRefusal::Unavailable).await;
+        }
+    };
+    let fingerprint = certificate_fingerprint(person.certificate.as_ref());
+    if let Err(refusal) = admission.person_request(&fingerprint, &request) {
+        return refuse(stream, refusal).await;
+    }
+    if let Some(quarantined) = person.quarantined
+        && let Some(device_id) = request.sync_device()
+        && refuses_quarantined(quarantined().await, device_id)
+    {
+        return refuse(stream, MemberRefusal::Quarantined).await;
+    }
+    let response = hub.respond(request).await;
+    timeout_control(write_control(stream, &response)).await
+}
+
 /// Coordinator TLS: version 1.3 only, and client certificates checked against the exact pinned
-/// certificates of linked and revoked devices, so a revoked device still reaches its stale-link
-/// cleanup while an unknown certificate never completes the handshake.
+/// certificates of linked and revoked devices and the `people` fingerprints shared spaces
+/// enrolled, so a revoked device still reaches its stale-link cleanup while an unknown
+/// certificate never completes the handshake. A client without a certificate still connects,
+/// for pairing and contact requests.
 fn server_config(
     identity: TlsIdentity,
-    client_certificates: Vec<CertificateDer<'static>>,
+    client_certificates: &[CertificateDer<'static>],
+    people: &BTreeSet<String>,
 ) -> Result<rustls::ServerConfig, String> {
     let builder = rustls::ServerConfig::builder_with_protocol_versions(&[&rustls::version::TLS13]);
-    let config = if !client_certificates.is_empty() {
-        builder.with_client_cert_verifier(Arc::new(PinnedClientVerifier::new(&client_certificates)))
-    } else {
+    let config = if client_certificates.is_empty() && people.is_empty() {
         builder.with_no_client_auth()
+    } else {
+        let fingerprints = client_certificates
+            .iter()
+            .map(|certificate| certificate_fingerprint(certificate.as_ref()))
+            .chain(people.iter().cloned());
+        builder
+            .with_client_cert_verifier(Arc::new(PinnedClientVerifier::pinned(fingerprints, false)))
     }
     .with_single_cert(vec![identity.certificate], identity.private_key.clone_key())
     .map_err(|error| format!("configure coordinator TLS identity: {error}"))?;

@@ -21,7 +21,9 @@ use std::sync::Arc;
 #[cfg(desktop)]
 use std::sync::Mutex;
 
-/// The hub the coordinator listener routes sync requests to, serving the active vault.
+/// The hub the coordinator listener routes sync requests to, serving the active vault. It
+/// builds checkpoints for the joining devices the selected log of a shared space enrolls, since
+/// an invitation names this listener as the anchor's address.
 #[cfg(desktop)]
 pub fn sync_hub<H: SyncHost>(host: &H, runtime: &SyncRuntime) -> SyncHub {
     let opener = host.clone();
@@ -31,6 +33,7 @@ pub fn sync_hub<H: SyncHost>(host: &H, runtime: &SyncRuntime) -> SyncHub {
     });
     SyncHub::new(open, runtime.changes.clone())
         .with_records(runtime.records.clone())
+        .with_checkpoints(hub_checkpoints(host))
         .with_stability(runtime.stability.clone())
         .with_proposals(hub_proposals(runtime))
         .with_forwards(hub_forwards(runtime))

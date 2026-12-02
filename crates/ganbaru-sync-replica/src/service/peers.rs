@@ -195,17 +195,25 @@ pub async fn member_admission<H: SyncHost>(host: &H) -> Result<Option<MemberAdmi
 }
 
 #[cfg(desktop)]
-/// Admission from the selected log alone, for the coordinator listener, which applies the
-/// quarantine through its own list with a last-known fallback. `None` while sync does not run
-/// there.
+/// Admission from the selected logs alone, for the coordinator listener, which applies the
+/// quarantine through its own list with a last-known fallback. The shared spaces let other
+/// people's devices reach the spaces that enrolled them. `None` while sync does not run there.
 pub async fn log_admission<H: SyncHost>(host: &H) -> Result<Option<MemberAdmission>, String> {
     let Some((vault_id, view)) = selected_authorization(host).await? else {
         return Ok(None);
     };
     let own_device_id = host.pairing().device_id()?;
+    let admission =
+        MemberAdmission::new(&vault_id, &view, &BTreeSet::new()).served_by(&own_device_id);
     Ok(Some(
-        MemberAdmission::new(&vault_id, &view, &std::collections::BTreeSet::new())
-            .served_by(&own_device_id),
+        shared_authorizations(host, &vault_id).await?.iter().fold(
+            admission,
+            |admission, shared| {
+                admission
+                    .with_space(shared.space, &shared.view)
+                    .with_departing(shared.space, &shared.departing)
+            },
+        ),
     ))
 }
 

@@ -1190,6 +1190,7 @@ pub async fn collaboration_approve<R: Runtime>(
     )
     .await;
     emit_changed(&app);
+    app.state::<super::CollaborationPass>().wake();
     Ok(approved?.map(|approved| CodeInvitationView {
         id: invitation_id_text(&approved.invitation.invitation.id),
         expires_at: time_text(approved.invitation.invitation.expires_at_ms),

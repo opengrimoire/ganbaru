@@ -39,7 +39,9 @@ pub const REGRANT_WINDOW_MS: i64 = 7 * DAY_MS;
 pub const MAX_REGRANTS: u32 = 5;
 /// Shortest spacing between two grants for one accepted invitation.
 pub const MIN_REGRANT_SPACING_MS: i64 = 10 * 60 * 1000;
-/// First wait before the invitee resends an acceptance that no grant answered.
-pub const FIRST_ACCEPTANCE_RESEND_MS: i64 = 5 * 60 * 1000;
+/// First wait before the invitee resends an acceptance that no grant answered. The repeat tells
+/// the inviter that the anchor cannot be reached directly, so a person who can only join through
+/// the relay waits at least this long; a direct join gets this long to arrive first.
+pub const FIRST_ACCEPTANCE_RESEND_MS: i64 = 30 * 1000;
 /// Longest wait between two resends of one acceptance.
 pub const MAX_ACCEPTANCE_RESEND_MS: i64 = 6 * 60 * 60 * 1000;

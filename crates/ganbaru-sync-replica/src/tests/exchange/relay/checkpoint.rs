@@ -230,6 +230,7 @@ fn a_join_whose_anchor_is_offline_reads_its_grant_once_through_the_relay() {
         let directory = crate::tests::TestDirectory::new("checkpoint-grant-join-files");
         let files = directory.vault_files();
         let grant = Mutex::new(None);
+        let changes = Mutex::default();
         let steps = LinkSteps {
             pool: &hub.replica.pool,
             engine: &hub.replica.engine,
@@ -246,6 +247,7 @@ fn a_join_whose_anchor_is_offline_reads_its_grant_once_through_the_relay() {
             files: &files,
             relay_grant: &grant,
             loopback: LoopbackPolicy::Allow,
+            changes: &changes,
         };
         let record = JoinRecord {
             invitation: InvitationId::from_bytes([5; 16]),

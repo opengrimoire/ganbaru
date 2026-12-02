@@ -80,7 +80,9 @@ use ganbaru_db::DatabasePoolRegistry;
 use ganbaru_handoff::pairing::PairingManager;
 #[cfg(desktop)]
 use ganbaru_handoff::pairing::PinnedCharter;
-use ganbaru_sync::{ChangeNotice, Engine, SealReport, SpaceContext, compaction_limit, hold, local};
+use ganbaru_sync::{
+    ChangeNotice, DomainChanges, Engine, SealReport, SpaceContext, compaction_limit, hold, local,
+};
 use ganbaru_sync_contracts::{DevicePublicKey, Seq, SpaceId, VersionVector, WriterId};
 #[cfg(desktop)]
 use ganbaru_sync_contracts::{Digest32, ProposalRejection, SignedProposal};
@@ -2812,6 +2814,16 @@ impl<'a, H: SyncHost> Session<'a, H> {
     /// Tells the host which tables changed and what the registered hooks reported.
     async fn report(&self, tables: Vec<String>, notices: &[ChangeNotice]) {
         self.host.report_changes(tables, notices).await;
+    }
+
+    /// Tells the host what an import or a purge changed, if anything.
+    async fn report_changes(&self, changes: DomainChanges) {
+        if changes.is_empty() {
+            return;
+        }
+        let tables: Vec<&str> = changes.tables.into_iter().collect();
+        let notices: Vec<ChangeNotice> = changes.notices.into_iter().collect();
+        self.report(table_names(&tables), &notices).await;
     }
 
     /// Tells the host what one seal changed.

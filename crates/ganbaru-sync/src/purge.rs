@@ -15,6 +15,8 @@
 //! Edits of the space's rows not sealed yet, and its rows offered for recovery, are discarded
 //! with the space today and counted in the report.
 
+use std::collections::BTreeSet;
+
 use ganbaru_sync_contracts::TableId;
 use sqlx::{Connection, SqliteConnection};
 
@@ -41,7 +43,7 @@ const ROW_BOOKKEEPING: [&str; 11] = [
 ];
 
 /// What a purge removed.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PurgeReport {
     /// Rows the space homed, deleted from their domain tables with their owned rows.
     pub rows: usize,
@@ -52,6 +54,8 @@ pub struct PurgeReport {
     pub unsealed_rows: usize,
     /// Homed rows offered for recovery, discarded with the space.
     pub recovery_rows: usize,
+    /// Domain tables the purge deleted rows of.
+    pub tables: BTreeSet<&'static str>,
 }
 
 /// Why a space is not purged.
@@ -223,6 +227,7 @@ impl Engine {
                 Some(spec) => {
                     materialize::delete_row(&mut tx, spec, key).await?;
                     report.rows += 1;
+                    report.tables.insert(spec.name);
                 }
                 None => report.unknown_table_rows += 1,
             }

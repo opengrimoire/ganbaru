@@ -21,6 +21,8 @@ pub(crate) mod mailbox;
 pub(crate) mod mobile;
 pub(crate) mod notices;
 #[cfg(desktop)]
+mod pace;
+#[cfg(desktop)]
 mod pass;
 pub(crate) mod private_chat;
 #[cfg(desktop)]
@@ -44,6 +46,8 @@ use tauri::{AppHandle, Emitter, Runtime};
 use tauri::{Manager, State};
 #[cfg(desktop)]
 use tokio::sync::Notify;
+#[cfg(desktop)]
+use tokio::time::Instant;
 
 /// Emitted with no payload whenever collaboration records, received invitations, or contacts
 /// changed through the mailbox pass or a collaboration command.
@@ -52,10 +56,6 @@ pub(crate) const COLLABORATION_CHANGED_EVENT: &str = "collaboration://changed";
 /// The device preference entry that holds the codes this desktop redeemed and that wait for
 /// approval. It is native-owned on every platform, though only a desktop writes it.
 pub(crate) const WAITING_DEVICE_ENTRY: &str = "collaborationWaitingCodes";
-
-/// How long the mailbox pass waits between polls when nothing wakes it.
-#[cfg(desktop)]
-const PASS_INTERVAL: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// Stable collaboration failure codes the frontend branches on.
 #[cfg_attr(mobile, allow(dead_code))]
@@ -158,17 +158,31 @@ pub(crate) fn setup<R: Runtime>(app: &AppHandle<R>) {
         .collaboration_changes();
     tauri::async_runtime::spawn(async move {
         let mut memory = pass::InboxMemory::default();
+        let mut pace = pace::PassPace::default();
         loop {
             match run_pass(&app, &mut memory).await {
-                Ok(true) => emit_changed(&app),
+                Ok(true) => {
+                    pace.note_activity(Instant::now());
+                    emit_changed(&app);
+                }
                 Ok(false) => {}
                 Err(error) => eprintln!("collaboration: mailbox pass: {error}"),
             }
             publish_member_rows(&app).await;
+            let now = Instant::now();
+            if pace.is_eager(now)
+                && let Err(error) = try_waiting_joins(&app).await
+            {
+                eprintln!("collaboration: read the kept acceptances: {error}");
+            }
+            let next_poll = pace.next_poll(now);
             loop {
                 tokio::select! {
-                    () = wake.notified() => break,
-                    () = tokio::time::sleep(PASS_INTERVAL) => break,
+                    () = wake.notified() => {
+                        pace.note_activity(Instant::now());
+                        break;
+                    }
+                    () = tokio::time::sleep_until(next_poll) => break,
                     changed = joins.changed() => {
                         if changed.is_err() {
                             // The sync runtime lives as long as the app, so this ends only at
@@ -184,6 +198,21 @@ pub(crate) fn setup<R: Runtime>(app: &AppHandle<R>) {
             }
         }
     });
+}
+
+/// Runs a sync pass while this device keeps an acceptance, so a join whose enrollment was
+/// sequenced since the last pass reaches the anchor directly before the acceptance is resent,
+/// which would ask for a copy through the relay.
+#[cfg(desktop)]
+async fn try_waiting_joins<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
+    let Ok(pool) = crate::contacts::contacts_pool(app).await else {
+        return Ok(());
+    };
+    let kept = ganbaru_sync_replica::service::resends::kept_invitations(&pool).await?;
+    if !kept.is_empty() {
+        app.state::<crate::sync::SyncRuntime>().sync_now();
+    }
+    Ok(())
 }
 
 /// One mailbox pass against the active vault. Without a vault, an identity, or the person key

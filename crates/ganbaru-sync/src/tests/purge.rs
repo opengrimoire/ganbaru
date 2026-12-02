@@ -64,6 +64,10 @@ fn a_purge_deletes_the_rows_the_space_homes_without_capturing_them() {
         let report = purge(&mut replica, &shared.ctx, &device).await.unwrap();
         assert_eq!(usize::try_from(homed).unwrap(), report.rows);
         assert_eq!(report.unknown_table_rows, 0);
+        for table in ["projects", "project_tasks"] {
+            assert!(report.tables.contains(table), "{:?}", report.tables);
+        }
+        assert!(!report.tables.contains("quick_notes"));
         assert_eq!(
             replica
                 .count(&format!(

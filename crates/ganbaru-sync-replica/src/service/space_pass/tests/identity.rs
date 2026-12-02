@@ -24,6 +24,7 @@ async fn replaced(device: &Device, dialer: Arc<dyn SyncDialer>) -> Device {
         holds_person_key: parts.holds_person_key,
         person_seed: parts.person_seed,
         vault_id: parts.vault_id.clone(),
+        applied: std::sync::Mutex::default(),
     }));
     let pool = host.connect_for_sync().await.expect("open vault");
     let runtime = SyncRuntime::default();

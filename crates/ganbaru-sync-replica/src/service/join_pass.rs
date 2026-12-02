@@ -28,7 +28,7 @@ use ganbaru_collaboration::{
 };
 use ganbaru_contacts::PersonPublicKey;
 use ganbaru_handoff::pairing::PairingManager;
-use ganbaru_sync::{PurgeRefusal, SpaceKeyHolder};
+use ganbaru_sync::{DomainChanges, PurgeRefusal, SpaceKeyHolder};
 use ganbaru_sync_contracts::mailbox::MailboxMessage;
 use ganbaru_sync_contracts::{DevicePublicKey, SpaceId};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -172,6 +172,7 @@ impl Joins {
         }
         let dialer = session.host.dialer();
         for (record, invited_anchor) in open {
+            let changes = Mutex::new(DomainChanges::default());
             let outcome = {
                 let grant = self.grants.entry(record.invitation).or_default();
                 let steps = LinkSteps {
@@ -190,9 +191,15 @@ impl Joins {
                     files: &session.files,
                     relay_grant: grant,
                     loopback: RELAY_LOOPBACK,
+                    changes: &changes,
                 };
                 drive_one(&steps, &record, &device_id, leaving).await
             };
+            // Reported also when the join failed later in the pass: what it committed stays.
+            let changes = changes
+                .into_inner()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            session.report_changes(changes).await;
             if !matches!(outcome, Ok(JoinProgress::Waiting)) {
                 self.grants.remove(&record.invitation);
             }
@@ -233,6 +240,7 @@ async fn purge_ended<H: SyncHost>(
         .into_iter()
         .collect();
     let mut purges = Vec::new();
+    let mut changes = DomainChanges::default();
     for space in ended {
         if !held.contains(&space) && !stored_files.contains(&space) {
             continue;
@@ -243,11 +251,13 @@ async fn purge_ended<H: SyncHost>(
             &session.files,
             device_id,
             space,
+            &mut changes,
         )
         .await
         .map(Result::err);
         purges.push((space, outcome));
     }
+    session.report_changes(changes).await;
     sweep_orphaned_files(session, stored).await?;
     Ok(purges)
 }

@@ -52,8 +52,8 @@ use ganbaru_handoff::pairing::PairingManager;
 use ganbaru_handoff::protocol::relay::{RelayCheckpointLocator, RelayCheckpointSecret};
 use ganbaru_handoff::protocol::{ControlMessage, PROTOCOL_VERSION};
 use ganbaru_sync::{
-    AuthorizationView, JoinConfirmation, Joiner, SelectedHead, SpaceContext, SpaceKeyHolder, local,
-    local::BoundChild,
+    AuthorizationView, DomainChanges, JoinConfirmation, Joiner, SelectedHead, SpaceContext,
+    SpaceKeyHolder, local, local::BoundChild,
 };
 use ganbaru_sync_contracts::{
     AdminPublicKey, DeviceCertificate, DeviceKind, Digest32, Entry, PersonDevice, Proposal,
@@ -694,7 +694,7 @@ async fn import<H: SyncHost>(
     let now = now_ms()?;
     let mut conn = acquire(&personal.pool).await?;
     // Boxed: the engine future is about 12 KB in debug builds, see `crate::authority`.
-    let ctx = Box::pin(personal.engine.import_checkpoint(
+    let imported = Box::pin(personal.engine.import_checkpoint(
         &mut conn,
         bytes,
         own.keys.encryption(),
@@ -706,8 +706,9 @@ async fn import<H: SyncHost>(
         now,
     ))
     .await
-    .map(|imported| imported.ctx)
     .map_err(|error| format!("import the child checkpoint: {error}"))?;
+    let ctx = imported.ctx;
+    personal.report_changes(imported.changes).await;
     let read = |error: ganbaru_sync::SyncError| format!("read the imported child: {error}");
     let founded_under = personal
         .engine
@@ -727,15 +728,18 @@ async fn import<H: SyncHost>(
     if founded_under || adopted_into {
         return Ok(ctx);
     }
-    purge_held_space(
+    let mut changes = DomainChanges::default();
+    let purged = purge_held_space(
         &personal.pool,
         &personal.engine,
         &personal.files,
         &own.device_id,
         ctx.space,
+        &mut changes,
     )
-    .await?
-    .map_err(|refusal| {
+    .await;
+    personal.report_changes(changes).await;
+    purged?.map_err(|refusal| {
         format!(
             "purge an unlinked child: {}",
             purge_refusal_message(refusal)

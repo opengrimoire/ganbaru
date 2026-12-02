@@ -47,6 +47,7 @@ use ganbaru_sync_contracts::{
 use ganbaru_sync_contracts::{ProposalRejection, SignedProposal};
 use sha2::{Digest, Sha256};
 use sqlx::SqlitePool;
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
@@ -201,9 +202,16 @@ struct HostParts {
     person_seed: [u8; 32],
     /// The vault the device replicates.
     vault_id: String,
+    /// The tables the service told the host to refresh.
+    applied: std::sync::Mutex<BTreeSet<String>>,
 }
 
 impl HostParts {
+    /// The tables reported since the last call.
+    fn take_applied(&self) -> BTreeSet<String> {
+        std::mem::take(&mut self.applied.lock().expect("applied tables lock"))
+    }
+
     fn person(&self) -> PersonKeyPair {
         PersonKeyPair::from_seed(&self.person_seed).expect("test person seed")
     }
@@ -286,7 +294,13 @@ impl SyncHost for TestHost {
 
     fn emit_status(&self, _view: &SyncStatusView) {}
 
-    fn emit_applied(&self, _tables: Vec<String>) {}
+    fn emit_applied(&self, tables: Vec<String>) {
+        self.0
+            .applied
+            .lock()
+            .expect("applied tables lock")
+            .extend(tables);
+    }
 
     fn device_id(&self) -> Result<String, String> {
         Ok(self.0.device_id.clone())
@@ -380,6 +394,7 @@ impl Device {
             holds_person_key,
             person_seed,
             vault_id: vault_id.to_string(),
+            applied: std::sync::Mutex::default(),
         }));
         let database = host.active_database_path().expect("database path");
         ganbaru_db::test_support::write_migrated_database(&database)
@@ -2612,7 +2627,12 @@ fn an_ended_join_whose_purge_never_ran_is_purged_on_the_next_pass() {
         assert!(files.record_path().exists());
         // The ended join was saved, and the device stopped before the purge ran.
         end_join(&pair.member, space).await;
+        pair.member.host.0.take_applied();
         pair.member.pass().await;
+        assert!(
+            pair.member.host.0.take_applied().contains("projects"),
+            "open views are told the space's rows are gone"
+        );
         assert!(!holds_space(&pair.member, space).await);
         assert!(!files.record_path().exists());
         assert!(!files.space_directory().exists());

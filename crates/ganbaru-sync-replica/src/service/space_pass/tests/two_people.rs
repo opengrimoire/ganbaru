@@ -808,10 +808,15 @@ async fn join(
 ) -> Issued {
     let issued = enroll(inviter, bob, relay, capabilities).await;
     let id = issued.invitation.invitation.id;
+    bob.device.host.0.take_applied();
     settle_until(&inviter.alice, bob, "the join", || async {
         matches!(join_status(bob, &id).await, JoinStatus::Joined { .. })
     })
     .await;
+    assert!(
+        bob.device.host.0.take_applied().contains("projects"),
+        "open views are told the joined space's rows arrived"
+    );
     assert_eq!(bob.device.count("projects", "shared").await, 1);
     issued
 }
@@ -926,7 +931,12 @@ fn two_people_join_edit_both_ways_and_a_removed_person_gets_nothing_new_and_purg
         .expect_err("a removed person's acceptance is refused");
         assert!(refused.contains("no access"), "{refused}");
         alice.device.add_task("shared", "task-after", 2).await;
+        bob.device.host.0.take_applied();
         purge_without_new_operations(&network, alice, &bob, (space, &id), "task-after").await;
+        assert!(
+            bob.device.host.0.take_applied().contains("projects"),
+            "open views are told the space's rows are gone"
+        );
         for _ in 0..2 {
             bob.device.pass().await;
             alice.device.pass().await;

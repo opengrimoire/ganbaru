@@ -35,7 +35,9 @@ use ganbaru_collaboration::{
 use ganbaru_handoff::dial::validate_dial_endpoint;
 use ganbaru_handoff::pairing::PairingManager;
 use ganbaru_handoff::protocol::{ControlMessage, PROTOCOL_VERSION};
-use ganbaru_sync::{Engine, JoinConfirmation, Joiner, PurgeRefusal, SelectedHead, SpaceContext};
+use ganbaru_sync::{
+    DomainChanges, Engine, JoinConfirmation, Joiner, PurgeRefusal, SelectedHead, SpaceContext,
+};
 use ganbaru_sync_contracts::ids::{hex, parse_hex};
 use ganbaru_sync_contracts::{Digest32, EncryptionKeyPair, SignedLogHead, SpaceId};
 use sqlx::{FromRow, SqliteConnection, SqlitePool};
@@ -328,6 +330,8 @@ pub struct LinkSteps<'a> {
     pub relay_grant: &'a std::sync::Mutex<Option<RelayGrantSource>>,
     /// Whether loopback relay addresses are dialed; release builds refuse them.
     pub loopback: ganbaru_handoff::dial::LoopbackPolicy,
+    /// What imports and purges changed, which the caller reports to the host.
+    pub changes: &'a std::sync::Mutex<DomainChanges>,
 }
 
 /// Where a granted checkpoint waits: the relay and the grant.
@@ -338,6 +342,15 @@ pub struct RelayGrantSource {
 }
 
 impl LinkSteps<'_> {
+    /// Adds `changes` to what the caller reports. The set stays valid after a poisoned lock,
+    /// since every writer only adds to it.
+    fn record(&self, changes: DomainChanges) {
+        self.changes
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .merge(changes);
+    }
+
     fn transport(&self, anchor: &LogAnchor) -> MemberTransport {
         let endpoints = if anchor.device_id == self.invited_anchor.device_id
             && anchor.tls_fingerprint == self.invited_anchor.tls_fingerprint
@@ -486,7 +499,8 @@ impl JoinSteps for LinkSteps<'_> {
     async fn import(&self, join: &Join, bytes: &[u8]) -> Result<SpaceId, StepFailure> {
         let now = crate::now_ms().map_err(StepFailure::Transient)?;
         let mut conn = self.conn().await.map_err(StepFailure::Transient)?;
-        self.engine
+        let imported = self
+            .engine
             .import_checkpoint(
                 &mut conn,
                 bytes,
@@ -504,8 +518,9 @@ impl JoinSteps for LinkSteps<'_> {
                     StepFailure::Final(format!("import checkpoint: {refusal:?}"))
                 }
                 other => StepFailure::Transient(format!("import checkpoint: {other}")),
-            })
-            .map(|imported| imported.ctx.space)
+            })?;
+        self.record(imported.changes);
+        Ok(imported.ctx.space)
     }
 
     async fn log_anchor(&self, space: SpaceId) -> Result<Option<LogAnchor>, String> {
@@ -588,9 +603,18 @@ impl JoinSteps for LinkSteps<'_> {
     }
 
     async fn purge(&self, space: SpaceId) -> Result<(), String> {
-        purge_held_space(self.pool, self.engine, self.files, self.device_id, space)
-            .await?
-            .map_err(|refusal| format!("purge the space: {}", purge_refusal_message(refusal)))
+        let mut changes = DomainChanges::default();
+        let outcome = purge_held_space(
+            self.pool,
+            self.engine,
+            self.files,
+            self.device_id,
+            space,
+            &mut changes,
+        )
+        .await;
+        self.record(changes);
+        outcome?.map_err(|refusal| format!("purge the space: {}", purge_refusal_message(refusal)))
     }
 }
 
@@ -616,13 +640,15 @@ fn relayed_head<E: std::fmt::Display>(
 /// engine then refuses the parent with [`PurgeRefusal::HasChildren`]. The children are listed
 /// before anything is removed, and a space this device no longer holds purges as a no-op, so a
 /// purge a crash interrupted runs again from the parent. Returns why the engine refused, which
-/// leaves the refused space's files in place.
+/// leaves the refused space's files in place. `changes` gains the tables rows were deleted of,
+/// also when a later space is refused or fails.
 pub async fn purge_held_space(
     pool: &SqlitePool,
     engine: &Engine,
     files: &SyncFiles,
     device_id: &str,
     space: SpaceId,
+    changes: &mut DomainChanges,
 ) -> Result<Result<(), PurgeRefusal>, String> {
     if space == SpaceId::personal(&files.vault_id) {
         return Ok(Err(PurgeRefusal::Personal));
@@ -656,11 +682,11 @@ pub async fn purge_held_space(
         if kept.contains(child) {
             continue;
         }
-        if let Err(refusal) = purge_one(pool, engine, files, device_id, *child).await? {
+        if let Err(refusal) = purge_one(pool, engine, files, device_id, *child, changes).await? {
             return Ok(Err(refusal));
         }
     }
-    purge_one(pool, engine, files, device_id, space).await
+    purge_one(pool, engine, files, device_id, space, changes).await
 }
 
 /// Removes `space` alone from this device: its rows and log through [`Engine::purge_space`],
@@ -674,6 +700,7 @@ async fn purge_one(
     files: &SyncFiles,
     device_id: &str,
     space: SpaceId,
+    changes: &mut DomainChanges,
 ) -> Result<Result<(), PurgeRefusal>, String> {
     {
         let mut conn = pool
@@ -689,9 +716,8 @@ async fn purge_one(
         let personal = ganbaru_sync::local::space_context(&mut conn, &files.vault_id)
             .await
             .map_err(|error| format!("read the personal space: {error}"))?;
-        if held
-            && let Some(personal) = personal
-            && let Err(refusal) = engine
+        if held && let Some(personal) = personal {
+            let purged = engine
                 .purge_space(
                     &mut conn,
                     &SpaceContext {
@@ -701,9 +727,11 @@ async fn purge_one(
                     device_id,
                 )
                 .await
-                .map_err(|error| format!("purge the space: {error}"))?
-        {
-            return Ok(Err(refusal));
+                .map_err(|error| format!("purge the space: {error}"))?;
+            match purged {
+                Ok(report) => changes.tables.extend(report.tables),
+                Err(refusal) => return Ok(Err(refusal)),
+            }
         }
     }
     let files = files.space(&space);

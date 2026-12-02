@@ -302,6 +302,13 @@ fn a_guest_joins_from_a_checkpoint_and_converges_with_its_source() {
             .unwrap();
         assert_eq!(imported.ctx, source.shared.ctx);
         assert!(imported.child_spaces.is_empty());
+        for table in ["projects", "project_tasks"] {
+            assert!(
+                imported.changes.tables.contains(table),
+                "{:?}",
+                imported.changes
+            );
+        }
         assert_eq!(
             rows_in(&mut joiner, space).await,
             rows_in(&mut source.founder, space).await

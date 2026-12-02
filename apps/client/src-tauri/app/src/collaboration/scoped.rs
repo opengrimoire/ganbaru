@@ -2191,6 +2191,7 @@ pub async fn collaboration_issue_invitation<R: Runtime>(
     .await?;
     emit_changed(&app);
     let delivered = deliver_invitation(&pool, person, &invitation, now_ms).await;
+    app.state::<super::CollaborationPass>().wake();
     Ok(IssuedInvitationView {
         id: invitation_id_text(&invitation.invitation.id),
         expires_at: time_text(invitation.invitation.expires_at_ms),

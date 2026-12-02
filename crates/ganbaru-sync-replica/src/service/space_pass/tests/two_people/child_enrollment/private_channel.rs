@@ -673,3 +673,5 @@ fn a_private_channel_reaches_a_computer_its_founding_enrolled() {
 fn a_private_channel_reaches_a_device_linked_later_without_the_person_key() {
     block_on(|| reaches_every_device_of_its_founder(false, false));
 }
+
+mod joined_siblings;

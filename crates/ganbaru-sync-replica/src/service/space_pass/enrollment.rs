@@ -6,22 +6,26 @@
 //! - A device that holds the person key and is live in a carried space issues: for each live
 //!   device of the personal log that the space never named, or names live without a published
 //!   encryption key, it writes the space's charter and a person-signed certificate of that
-//!   device. A carried space is one the person founded, under any parent, or a child of another
-//!   shared space, which the person is in as this device is.
-//! - The device a row certifies installs the charter, which a parent log it holds must bind,
-//!   and, unless the space already names it, proves the certificate with its own device and TLS
-//!   keys and writes the signed `PersonDevice` proposal back.
+//!   device. A carried space is one the person founded, under any parent, one the person joined
+//!   by invitation, or a child of another shared space, which the person is in as this device
+//!   is.
+//! - The device a row certifies installs the charter once a parent log it holds binds it and,
+//!   unless the space already names it, proves the certificate with its own device and TLS keys
+//!   and writes the signed `PersonDevice` proposal back. For a space the person joined by
+//!   invitation it writes the proposal without the charter, and the join pass then drives the
+//!   person's joined record on this device: it fetches the space's checkpoint from the anchor
+//!   once the anchor sequences the proposal, as the accepting device did.
 //! - A device live in the space forwards that proposal: the anchor sequences it, and any other
 //!   device carries it to the anchor in its outbox. It forwards only a device the personal log
-//!   and the space's parent log both hold live with the certified device key and TLS
-//!   fingerprint; a row for a device either log removed or names with other keys is deleted,
-//!   and its proposal leaves the outbox.
+//!   holds live with the certified device key and TLS fingerprint, and the space's parent log
+//!   too when this device holds it; a row for a device either log removed or names with other
+//!   keys is deleted, and its proposal leaves the outbox.
 //!
 //! The rows stay in the personal space, so only the person's own devices read them. Nothing
 //! here widens what the space admits: the anchor validates the proposal as it validates any
-//! person device entry, which needs the certified device key's signature and the TLS proof, and
-//! it sequences an entry certifying a device of the owner only while its replica of the parent
-//! holds that device live with the same keys.
+//! person device entry, which needs the person's signature over the certificate, the certified
+//! device key's signature, and the TLS proof, and it sequences an entry certifying a device of
+//! the owner only while its replica of the parent holds that device live with the same keys.
 
 use super::shared_session;
 use crate::now_ms;
@@ -30,16 +34,19 @@ use crate::relay::relay_timely;
 use crate::service::host::SyncHost;
 use crate::service::{Session, acquire, blocking};
 use crate::writer::ensure_device_key;
+use ganbaru_collaboration::JoinStatus;
 use ganbaru_handoff::pairing::PairingManager;
 use ganbaru_sync::domains::enrollment::{
     EnrollmentIssue, decode_proposal, encode_hex, enrollment_key, person_device,
 };
 use ganbaru_sync::{AuthorizationView, SpaceContext, SyncError};
 use ganbaru_sync_contracts::{
-    AdminPublicKey, DeviceCertificate, Entry, PersonDevice, PersonDeviceRemove, Proposal,
-    SignedCharter, SignedProposal, SpaceKind, sign_device_certificate, sign_device_proposal,
-    tls_fingerprint,
+    AdminPublicKey, DeviceCertificate, Digest32, Entry, PersonDevice, PersonDeviceRemove, Proposal,
+    SignedCharter, SignedProposal, SpaceId, SpaceKind, sign_device_certificate,
+    sign_device_proposal, tls_fingerprint,
 };
+use sqlx::SqlitePool;
+use std::collections::BTreeSet;
 
 /// One stored row of `device_enrollments`.
 struct Row {
@@ -70,8 +77,8 @@ impl Row {
     }
 }
 
-async fn read_rows<H: SyncHost>(session: &Session<'_, H>) -> Result<Vec<Row>, String> {
-    let mut conn = acquire(&session.pool).await?;
+async fn read_rows(pool: &SqlitePool) -> Result<Vec<Row>, String> {
+    let mut conn = acquire(pool).await?;
     let rows: Vec<(String, String, String, Option<String>)> = sqlx::query_as(
         "SELECT key, charter, certificate, proposal FROM device_enrollments ORDER BY key",
     )
@@ -113,15 +120,48 @@ fn holds_live(view: &AuthorizationView, device_id: &str) -> bool {
         .any(|device| device.device_id == device_id && device.removed_revision.is_none())
 }
 
+/// The shared spaces the person joined by invitation, each with the charter digest its joined
+/// record names. A join that ended, or still waits, names none.
+async fn joined_charters(pool: &SqlitePool) -> Result<BTreeSet<(SpaceId, Digest32)>, String> {
+    let records = crate::service::join::load_records(pool).await?;
+    Ok(records
+        .joins
+        .values()
+        .filter(|record| matches!(record.status, JoinStatus::Joined { .. }))
+        .map(|record| (record.space, record.charter))
+        .collect())
+}
+
+/// The shared spaces a stored request certifies `own_device_id` in. The join pass drives the
+/// person's joined record of such a space on this device, which fetches the space's checkpoint
+/// from its anchor once the log enrolls the device.
+pub(in crate::service) async fn certified_spaces(
+    pool: &SqlitePool,
+    own_device_id: &str,
+) -> Result<BTreeSet<SpaceId>, String> {
+    Ok(read_rows(pool)
+        .await?
+        .iter()
+        .filter_map(Row::issue)
+        .filter(|issue| issue.certificate.certificate.device_id == own_device_id)
+        .map(|issue| issue.space())
+        .collect())
+}
+
 /// Whether the rows of the personal space `personal` carry the shared space `charter` founds
-/// to the person's devices: a space the person founded, under any parent, or a child of a
-/// shared space among `held`. A top-level space another person founded hangs from that
-/// person's personal log, which no device of this person holds, so none could install it.
-fn carried(charter: &SignedCharter, personal: &SpaceContext, held: &[SpaceContext]) -> bool {
+/// to the person's devices: a space the person founded, under any parent, a space among
+/// `joined` the person joined with this charter, or a child of a shared space among `held`.
+fn carried(
+    charter: &SignedCharter,
+    personal: &SpaceContext,
+    held: &[SpaceContext],
+    joined: &BTreeSet<(SpaceId, Digest32)>,
+) -> bool {
     let SpaceKind::Shared { parent, .. } = charter.charter.kind else {
         return false;
     };
     charter.charter.founder == personal.person_key
+        || joined.contains(&(charter.charter.space, charter.hash()))
         || (parent != personal.space && held.iter().any(|ctx| ctx.space == parent))
 }
 
@@ -167,7 +207,8 @@ pub(super) async fn issue<H: SyncHost>(
     let Some(personal_view) = personal_view else {
         return Ok(());
     };
-    let rows = read_rows(personal).await?;
+    let rows = read_rows(&personal.pool).await?;
+    let joined = joined_charters(&personal.pool).await?;
     let now = i64::try_from(now_ms()?).map_err(|_| "the clock is out of range".to_string())?;
     for ctx in contexts {
         let session = shared_session(personal, ctx.clone())?;
@@ -188,7 +229,8 @@ pub(super) async fn issue<H: SyncHost>(
         let (Some(charter), Some(view)) = (charter, view) else {
             continue;
         };
-        if !carried(&charter, &personal.ctx, contexts) || !holds_live(&view, own_device_id) {
+        if !carried(&charter, &personal.ctx, contexts, &joined) || !holds_live(&view, own_device_id)
+        {
             continue;
         }
         for device in &personal_view.devices {
@@ -252,18 +294,23 @@ pub(super) async fn issue<H: SyncHost>(
 /// key, and TLS fingerprint, in a shared space: installs the charter once a parent log this
 /// device holds binds it, and writes the `PersonDevice` proposal signed by the device key and
 /// proven with the TLS key, unless the row already holds one for this certificate that may
-/// still travel over a relay or the space already names the device. A request for another
-/// device, a charter no parent log here binds yet, or a certificate that names keys this device
-/// does not hold is left alone. The charter is verified against its founder, who is another
-/// person for a child space someone else founded; the parent's bind is what makes it trusted.
+/// still travel over a relay or the space already names the device. A space the person joined
+/// by invitation, whose parent no device of the person holds, gets the proposal without the
+/// charter: the join pass on this device fetches the space's checkpoint from its anchor once
+/// the proposal is sequenced, and imports it against the joined record's charter digest. A
+/// request for another device, a charter no parent log here binds and no joined record names,
+/// or a certificate that names keys this device does not hold is left alone. The charter is
+/// verified against its founder, who is another person for a child space someone else
+/// founded; the parent's bind is what makes it trusted.
 pub(super) async fn prove<H: SyncHost>(
     personal: &Session<'_, H>,
     manager: &PairingManager,
 ) -> Result<(), String> {
-    let rows = read_rows(personal).await?;
+    let rows = read_rows(&personal.pool).await?;
     if rows.is_empty() {
         return Ok(());
     }
+    let joined = joined_charters(&personal.pool).await?;
     let now = i64::try_from(now_ms()?).map_err(|_| "the clock is out of range".to_string())?;
     let own_device_id = manager.device_id()?;
     let own_fingerprint = tls_fingerprint(manager.certificate()?.as_ref());
@@ -298,15 +345,19 @@ pub(super) async fn prove<H: SyncHost>(
                 .await
             {
                 Ok(()) => {}
+                // A joined space arrives with its checkpoint, which the join fetches once the
+                // anchor sequences this proposal.
+                Err(SyncError::UnknownSpace | SyncError::InvalidCharter)
+                    if joined.contains(&(ctx.space, issue.charter.hash())) => {}
                 // No parent log here binds the space yet.
                 Err(SyncError::UnknownSpace | SyncError::InvalidCharter) => continue,
                 Err(error) => return Err(format!("install shared charter: {error}")),
             }
-            personal
-                .engine
-                .authorization(&mut conn, &ctx)
-                .await
-                .map_err(|error| format!("read sync authorization: {error}"))?
+            match personal.engine.authorization(&mut conn, &ctx).await {
+                Ok(view) => view,
+                Err(SyncError::UnknownSpace) => None,
+                Err(error) => return Err(format!("read sync authorization: {error}")),
+            }
         };
         if view.is_some_and(|view| names(&view, &own_device_id)) {
             continue;
@@ -376,17 +427,16 @@ fn vouching(log: &AuthorizationView, certificate: &DeviceCertificate) -> Vouchin
     }
 }
 
-/// How the personal log `personal` and the parent log `parent` together stand toward
-/// `certificate`: a refusal of either refuses, and the device is live only where both hold it.
+/// How the personal log `personal` and the parent log `parent`, when held, together stand
+/// toward `certificate`: a refusal of either refuses, and the device is live only where every
+/// held log holds it.
 fn standing(
     personal: &AuthorizationView,
-    parent: &AuthorizationView,
+    parent: Option<&AuthorizationView>,
     certificate: &DeviceCertificate,
 ) -> Vouching {
-    match (
-        vouching(personal, certificate),
-        vouching(parent, certificate),
-    ) {
+    let parent = parent.map_or(Vouching::Live, |parent| vouching(parent, certificate));
+    match (vouching(personal, certificate), parent) {
         (Vouching::Refused, _) | (_, Vouching::Refused) => Vouching::Refused,
         (Vouching::Live, Vouching::Live) => Vouching::Live,
         _ => Vouching::Unnamed,
@@ -421,11 +471,14 @@ async fn parent_view<H: SyncHost>(
 
 /// The forwarding step of the shared space of `session`, whose selected log is `view` and
 /// holds this device live, for the person whose personal log is `personal`. A request
-/// certifying a device of this person forwards only while both `personal` and the log of the
-/// space's parent hold that device live with the certified keys, which is what the anchor
-/// checks for a device of the space's owner: a request for a device either log removed or
-/// names with other keys is deleted, and so is any proof of such a device still waiting in the
-/// outbox, so a device removed from the personal space or the parent never reaches a shared
+/// certifying a device of this person forwards only while `personal` holds that device live
+/// with the certified keys, and the log of the space's parent too when this device holds it,
+/// which is what the anchor checks for a device of the space's owner. A space another person
+/// owns under a parent this device does not hold, such as a top-level space the person joined,
+/// forwards on the personal log alone, and so does one the person took over by transfer; a
+/// space the person founded waits for its parent. A request
+/// for a device a judging log removed or names with other keys is deleted, and so is any proof
+/// of such a device still waiting in the outbox, so a removed device never reaches a shared
 /// space through a request issued before its removal. Every other proven request for a device
 /// the space never named goes to the space's outbox, which keeps one copy of each.
 pub(super) async fn forward<H: SyncHost>(
@@ -433,12 +486,13 @@ pub(super) async fn forward<H: SyncHost>(
     view: &AuthorizationView,
     personal: &AuthorizationView,
 ) -> Result<(), String> {
-    let Some(parent) = parent_view(session).await? else {
-        return Ok(());
-    };
     let person = personal.owner;
+    let parent = parent_view(session).await?;
+    if parent.is_none() && view.owner == person && session.ctx.person_key == person {
+        return Ok(());
+    }
     let mut proposals = Vec::new();
-    for row in read_rows(session).await? {
+    for row in read_rows(&session.pool).await? {
         let Some(issue) = row.issue() else {
             continue;
         };
@@ -449,7 +503,7 @@ pub(super) async fn forward<H: SyncHost>(
         if certified.person_key != person {
             continue;
         }
-        match standing(personal, &parent, certified) {
+        match standing(personal, parent.as_ref(), certified) {
             Vouching::Live => {}
             Vouching::Unnamed => continue,
             Vouching::Refused => {
@@ -476,7 +530,7 @@ pub(super) async fn forward<H: SyncHost>(
                 person_device(&entry.proposal).is_some_and(|device| {
                     let certified = &device.certificate.certificate;
                     certified.person_key == person
-                        && standing(&personal, &parent, certified) == Vouching::Refused
+                        && standing(&personal, parent.as_ref(), certified) == Vouching::Refused
                 })
             })
             .map(|entry| entry.proposal.hash())

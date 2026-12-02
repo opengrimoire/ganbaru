@@ -115,18 +115,25 @@ impl Joins {
             .iter()
             .any(|(_, outcome)| matches!(outcome, Ok(None)));
         let kept = super::resends::kept_invitations(&session.pool).await?;
+        // A space a request of the person's enrollment rows certifies this device in counts as
+        // held: the device fetches the checkpoint of the person's joined space once the anchor
+        // sequences its enrollment.
         let held: BTreeSet<SpaceId> = {
             let mut conn = session
                 .pool
                 .acquire()
                 .await
                 .map_err(|error| format!("acquire sync connection: {error}"))?;
-            ganbaru_sync::local::space_contexts(&mut conn, &session.files.vault_id)
-                .await
-                .map_err(|error| format!("read sync spaces: {error}"))?
-                .into_iter()
-                .map(|ctx| ctx.space)
-                .collect()
+            let mut held: BTreeSet<SpaceId> =
+                ganbaru_sync::local::space_contexts(&mut conn, &session.files.vault_id)
+                    .await
+                    .map_err(|error| format!("read sync spaces: {error}"))?
+                    .into_iter()
+                    .map(|ctx| ctx.space)
+                    .collect();
+            drop(conn);
+            held.extend(super::space_pass::certified_spaces(&session.pool, &device_id).await?);
+            held
         };
         let open: Vec<_> = stored
             .joins
@@ -352,8 +359,9 @@ impl Joins {
 /// person drives it. Two devices of the person may accept one invitation before their records
 /// sync, and the merged record then names only one of them while the inviter enrolled the
 /// first acceptance it received. So a device drives a join the record names, one it keeps its
-/// own acceptance of, and one of a space it holds; only the enrolled device can ever fetch the
-/// checkpoint, and the other one waits until it lapses.
+/// own acceptance of, and one of a space it holds or a request of the person's enrollment rows
+/// certifies it in; only an enrolled device can ever fetch the checkpoint, and the other one
+/// waits until it lapses.
 fn driven(
     record: &JoinRecord,
     device_id: &str,

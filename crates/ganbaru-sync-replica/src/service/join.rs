@@ -591,10 +591,15 @@ impl JoinSteps for LinkSteps<'_> {
         if matches!(
             record.status,
             JoinStatus::Ended(JoinEnd::Lapsed | JoinEnd::Refused)
-        ) && self.log_anchor(record.space).await?.is_none()
-        {
+        ) {
             let stored = load_records(self.pool).await?;
-            if !ends_person_join(stored.joins.get(&record.invitation)) {
+            let stored = stored.joins.get(&record.invitation);
+            // A refusal or lapse on a device the joined record does not name concerns that
+            // device alone, and so does one on a device that holds no log of the space.
+            let sibling = stored.is_some_and(|stored| stored.device != self.device_id);
+            if (sibling || self.log_anchor(record.space).await?.is_none())
+                && !ends_person_join(stored)
+            {
                 return Ok(());
             }
         }

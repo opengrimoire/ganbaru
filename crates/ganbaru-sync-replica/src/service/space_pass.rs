@@ -48,6 +48,7 @@ mod child_enrollment;
 #[cfg(desktop)]
 mod child_relay;
 mod enrollment;
+pub(super) use enrollment::certified_spaces;
 #[cfg(desktop)]
 mod follow_anchor;
 #[cfg(desktop)]

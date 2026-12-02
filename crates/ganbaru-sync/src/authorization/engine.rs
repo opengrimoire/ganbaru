@@ -1607,7 +1607,9 @@ async fn effective_parent(
 
 /// Whether the parent of the shared space `space` vouches for a person device `certificate`.
 /// A device of the owner must be held live with the certified keys by the anchor's replica of
-/// the parent, which waits with [`ProposalRejection::CatchingUp`] while that replica is absent.
+/// the parent, which waits with [`ProposalRejection::CatchingUp`] while that replica is absent;
+/// in a space transferred to its owner from the person who founded it, whose parent the anchor
+/// need not hold, the owner's personal log on the anchor vouches instead.
 /// A device of anyone else that the parent names, as a child enrollment by a parent member
 /// does, must be held there just as strictly, so a device the parent removed or names with
 /// other keys never enters a child; a device the parent never named answers only to the
@@ -1643,11 +1645,19 @@ async fn parent_vouches(
         }
     }
     let Some(parent) = select(conn, parent).await? else {
-        return Ok(if owner {
-            Err(ProposalRejection::CatchingUp)
-        } else {
-            Ok(())
-        });
+        if !owner {
+            return Ok(Ok(()));
+        }
+        // A space another person founded came to its owner by transfer, and the anchor, a
+        // desktop of the owner, holds the owner's personal log rather than the founder's.
+        if charter.charter.founder != *state.owner()
+            && let Some(personal) = crate::scope::personal_space(conn).await?
+            && let Some(personal) = select(conn, personal).await?
+            && personal.state.owner() == state.owner()
+        {
+            return Ok(personal.state.vouches_for(certificate));
+        }
+        return Ok(Err(ProposalRejection::CatchingUp));
     };
     if owner || parent.state.names_device(&certificate.device_id) {
         return Ok(parent.state.vouches_for(certificate));

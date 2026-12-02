@@ -485,6 +485,7 @@ export const collaboration = {
     directReadOnly: "Puedes leer esta conversación, pero no responder en ella",
     directUnavailable: "Esta conversación no está disponible en este dispositivo",
     directBlocked: (name: string) => `Bloqueaste a ${name}`,
+    directPartnerLeft: (name: string) => `${name} ya no está en este proyecto, así que esta conversación es de solo lectura`,
     blocked: "Bloqueado",
     sending: "Enviando",
   },

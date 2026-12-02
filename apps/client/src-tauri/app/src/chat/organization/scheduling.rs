@@ -187,8 +187,7 @@ impl StoredRequest {
             Self::Channel(request) => require_scheduled_destination(pool, request).await,
             Self::Direct(request) => {
                 super::direct::read_direct_conversation(pool, &request.conversation_id).await?;
-                super::direct::require_partner_not_blocked(pool, request.conversation_id.as_str())
-                    .await?;
+                super::direct::require_direct_open(pool, request.conversation_id.as_str()).await?;
                 Ok(request.conversation_id.clone())
             }
         }
@@ -1824,7 +1823,7 @@ pub(super) async fn claim_scheduled_message_for_immediate_send(
 ) -> ChatResult<String> {
     require_scheduled_executor(pool, scheduled_message_id, device_id).await?;
     if let Some(conversation_id) = direct_conversation_of(pool, scheduled_message_id).await? {
-        super::direct::require_partner_not_blocked(pool, &conversation_id).await?;
+        super::direct::require_direct_open(pool, &conversation_id).await?;
     }
     let mut transaction = pool.begin().await.map_err(persistence_error)?;
     sqlx::query(

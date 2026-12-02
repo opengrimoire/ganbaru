@@ -275,7 +275,7 @@
             conversationId: settled.conversationId,
             projectId: owner,
             title: target.name,
-            standing: { state: settled.state, partnerAdmitted: settled.notAdded.length === 0, canFinish: false, partnerKey: target.personKey },
+            standing: { state: settled.state, partnerAdmitted: settled.notAdded.length === 0, canFinish: false, partnerLeft: false, partnerKey: target.personKey },
           });
         }
       }

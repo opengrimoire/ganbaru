@@ -69,6 +69,7 @@ impl Anchor {
             signer: DeviceSigner {
                 device,
                 vault_id: VAULT_ID.to_string(),
+                foundings: Foundings::default(),
             },
         }
     }
@@ -203,6 +204,7 @@ impl Anchor {
             &self.pool,
             "shared",
             &self.alice.public_key(),
+            &Foundings::default(),
             &open_scopes(),
             ChildSpaces::released(),
             super::super::scoped::now_ms(),
@@ -313,6 +315,7 @@ impl Anchor {
                 .expect("device key")
                 .1,
             vault_id: self.signer.vault_id.clone(),
+            foundings: Foundings::default(),
         }
     }
 
@@ -447,6 +450,7 @@ async fn a_private_channel_founds_its_own_child_and_admits_the_members_it_lists(
         &anchor.pool,
         &named(&conversation_id),
         &anchor.alice.public_key(),
+        &Foundings::default(),
     )
     .await;
     assert!(
@@ -484,6 +488,70 @@ async fn a_private_channel_founds_its_own_child_and_admits_the_members_it_lists(
         serde_json::Value::Null,
         "{direct_view}"
     );
+}
+
+#[tokio::test]
+async fn a_direct_conversation_turns_read_only_once_its_other_person_leaves_the_project() {
+    let anchor = Anchor::sharing("private-left-flow").await;
+    let bob = PersonKeyPair::generate().expect("bob").1.public_key();
+    anchor.invite(bob).await;
+    let direct = anchor
+        .open_direct(&bob)
+        .await
+        .expect("open the direct conversation");
+    anchor
+        .settle(|| anchor.admits_only(&direct.conversation_id, &bob))
+        .await;
+    assert!(
+        !direct_partner_left(&anchor.pool, &direct.conversation_id)
+            .await
+            .expect("read the standing")
+    );
+    assert_eq!(
+        anchor.listed_one(&direct.conversation_id).await["partnerLeft"],
+        false
+    );
+
+    // Removing Bob from the project removes him from the conversation's space too, and the
+    // conversation still names him while it stays read only.
+    let project = project_space(&anchor.pool).await;
+    anchor
+        .runtime
+        .request_space_proposal(
+            project,
+            ganbaru_sync_replica::service::SpaceProposal::Sign(
+                ganbaru_sync_contracts::Entry::PersonRemove(ganbaru_sync_contracts::PersonRemove {
+                    person_key: bob,
+                }),
+            ),
+        )
+        .expect("propose removing Bob");
+    let child = space_of_scope(
+        &anchor.pool,
+        ScopeKind::ChatConversation,
+        &direct.conversation_id,
+    )
+    .await
+    .expect("read the conversation's space")
+    .expect("the conversation is founded")
+    .space;
+    anchor
+        .settle(|| async {
+            let members = members_of_space(&anchor.pool, &child, super::super::scoped::now_ms())
+                .await
+                .expect("read the conversation's members");
+            !is_active(&members, &bob)
+        })
+        .await;
+    assert!(
+        direct_partner_left(&anchor.pool, &direct.conversation_id)
+            .await
+            .expect("read the standing")
+    );
+    let view = anchor.listed_one(&direct.conversation_id).await;
+    assert_eq!(view["partnerLeft"], true, "{view}");
+    assert_eq!(view["people"][0]["personKey"], bob.to_text(), "{view}");
+    assert_eq!(view["people"].as_array().map(Vec::len), Some(1), "{view}");
 }
 
 #[tokio::test]
@@ -602,9 +670,14 @@ async fn a_held_conversation_is_finished_or_discarded_by_its_id() {
     )
     .expect("root");
     let before = conversation_count(&anchor.pool).await;
-    discard_private_conversation(&anchor.pool, &named(&dropped.conversation_id), &own)
-        .await
-        .expect("discard the held rows");
+    discard_private_conversation(
+        &anchor.pool,
+        &named(&dropped.conversation_id),
+        &own,
+        &Foundings::default(),
+    )
+    .await
+    .expect("discard the held rows");
     assert_eq!(conversation_count(&anchor.pool).await, before - 1);
     assert_eq!(
         waiting_count(&anchor.pool, &dropped.conversation_id).await,
@@ -614,7 +687,8 @@ async fn a_held_conversation_is_finished_or_discarded_by_its_id() {
 
     // Someone else's conversation is neither finished nor discarded.
     let foreign = named(&kept.conversation_id);
-    let not_creator = discard_private_conversation(&anchor.pool, &foreign, &bob).await;
+    let not_creator =
+        discard_private_conversation(&anchor.pool, &foreign, &bob, &Foundings::default()).await;
     assert!(
         matches!(not_creator, Err(CollaborationError::NotPermitted(_))),
         "{not_creator:?}"
@@ -638,6 +712,7 @@ async fn private_conversations_are_refused_before_any_row_is_written() {
             &anchor.pool,
             "solo",
             &anchor.alice.public_key(),
+            &Foundings::default(),
             &open_scopes(),
             ChildSpaces::released(),
             super::super::scoped::now_ms(),

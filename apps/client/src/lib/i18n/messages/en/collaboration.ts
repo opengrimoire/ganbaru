@@ -483,6 +483,7 @@ export const collaboration = {
     directReadOnly: "You can read this conversation but can't reply in it",
     directUnavailable: "This conversation isn't available on this device",
     directBlocked: (name: string) => `You blocked ${name}`,
+    directPartnerLeft: (name: string) => `${name} is no longer in this project, so this conversation is read only`,
     blocked: "Blocked",
     sending: "Sending",
   },

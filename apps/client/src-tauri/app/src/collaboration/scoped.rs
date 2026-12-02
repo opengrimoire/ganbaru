@@ -1674,7 +1674,7 @@ async fn founding(
 /// Why `caller` cannot found a child space of `parent` from this device, see [`founding`]:
 /// the `child_spaces` switch, the caller's ownership and manage space capability there, and
 /// this device anchoring the parent. `None` when every check passes.
-pub(super) async fn parent_block(
+async fn parent_block(
     pool: &SqlitePool,
     parent: &SharedParent,
     caller: &PersonPublicKey,
@@ -1702,6 +1702,25 @@ pub(super) async fn parent_block(
     if !anchors_space(pool, &parent.space).await? {
         return Ok(Some(ShareBlock::ParentAnchoredElsewhere));
     }
+    Ok(None)
+}
+
+/// Why `caller` cannot start a private conversation needing `needed` in `parent` from this
+/// device: the `child_spaces` switch, then an active membership there that grants `needed`,
+/// refused with [`CollaborationError::NotPermitted`] otherwise. Any such member founds the
+/// private conversation from their own desktop, which anchors it. `None` when both pass.
+pub(super) async fn member_block(
+    pool: &SqlitePool,
+    parent: &SharedParent,
+    caller: &PersonPublicKey,
+    needed: Capabilities,
+    child_spaces: ChildSpaces,
+    now_ms: i64,
+) -> Result<Option<ShareBlock>, CollaborationError> {
+    if !child_spaces.is_open() {
+        return Ok(Some(ShareBlock::ChildSpacesClosed));
+    }
+    require_capability(pool, &parent.scope, caller, needed, now_ms).await?;
     Ok(None)
 }
 

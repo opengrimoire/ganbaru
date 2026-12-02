@@ -194,7 +194,7 @@ async fn post_direct_message(
     request: &PostDirectMessageCommand,
 ) -> ChatResult<ChatMessageRead> {
     let conversation = read_direct_conversation(pool, &request.conversation_id).await?;
-    require_partner_not_blocked(pool, request.conversation_id.as_str()).await?;
+    require_direct_open(pool, request.conversation_id.as_str()).await?;
     let home = space_guard::require_conversation_capability(
         pool,
         device_id,
@@ -223,7 +223,7 @@ pub(super) async fn post_scheduled_direct_message(
         return Ok(PostOutcome::Refused(refusal));
     }
     let conversation = read_direct_conversation(pool, &request.conversation_id).await?;
-    require_partner_not_blocked(pool, request.conversation_id.as_str()).await?;
+    require_direct_open(pool, request.conversation_id.as_str()).await?;
     let home = space_guard::require_conversation_capability(
         pool,
         device_id,
@@ -364,13 +364,53 @@ pub(super) async fn partner_blocked(pool: &SqlitePool, conversation_id: &str) ->
         })
 }
 
-/// Refuses a write to conversation `conversation_id` while it is a direct conversation whose
-/// other person this vault blocks: posting, editing, reacting, and scheduling there wait for an
-/// unblock, while reading and deleting one's own messages stay open.
-pub(super) async fn require_partner_not_blocked(
+/// Error detail reason of a write refused because the other person of the direct conversation
+/// is no longer a member of its project, which the client shows as a localized explanation.
+pub(super) const PARTNER_LEFT_REASON: &str = "partner_left";
+
+/// Whether conversation `conversation_id` is a direct conversation whose other person is no
+/// longer an active member of its shared project. Any other conversation answers `false`.
+pub(super) async fn partner_left(pool: &SqlitePool, conversation_id: &str) -> ChatResult<bool> {
+    let direct: Option<bool> = sqlx::query_scalar(
+        "SELECT conversation_kind = 'direct_message' FROM chat_conversations WHERE id = ?",
+    )
+    .bind(conversation_id)
+    .fetch_optional(pool)
+    .await
+    .map_err(persistence_error)?;
+    if direct != Some(true) {
+        return Ok(false);
+    }
+    crate::collaboration::private_chat::direct_partner_left(pool, conversation_id)
+        .await
+        .map_err(|error| {
+            ChatError::new(
+                ChatErrorCode::Persistence,
+                format!("The project's members could not be read: {error:?}"),
+                true,
+            )
+        })
+}
+
+/// Refuses a write to conversation `conversation_id` while it is a direct conversation that is
+/// closed to writing: one whose other person this vault blocks waits for an unblock, and one
+/// whose other person left the project stays read only. Posting, editing, reacting, and
+/// scheduling are refused, while reading and deleting one's own messages stay open.
+pub(super) async fn require_direct_open(
     pool: &SqlitePool,
     conversation_id: &str,
 ) -> ChatResult<()> {
+    if partner_left(pool, conversation_id).await? {
+        let mut error = ChatError::new(
+            ChatErrorCode::Permission,
+            "The other person of this conversation is no longer in the project",
+            false,
+        );
+        error.details = Some(Box::new(
+            serde_json::json!({ "reason": PARTNER_LEFT_REASON }),
+        ));
+        return Err(error);
+    }
     if partner_blocked(pool, conversation_id).await? {
         let mut error = ChatError::new(
             ChatErrorCode::Permission,

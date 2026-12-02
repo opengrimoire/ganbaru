@@ -160,7 +160,7 @@
    * Why the composer is closed, said in its place: the reader blocked the other person, the setup is unfinished, or
    * this person may only read.
    */
-  type Closed = "blocked" | "only_this_device" | "setting_up" | "not_added" | "read_only" | "unavailable";
+  type Closed = "partner_left" | "blocked" | "only_this_device" | "setting_up" | "not_added" | "read_only" | "unavailable";
   /** Unblocking the other person from the line that replaces the composer, keyed by the person it acts on. */
   type Unblock =
     | { phase: "idle" }
@@ -266,6 +266,10 @@
     const partnerKey = target.standing?.partnerKey ?? null;
     return partnerKey === null ? null : (contacts.blocked.find((contact) => contact.publicKey === partnerKey) ?? null);
   });
+  /** Whether the other person left the project, which leaves the conversation read only for good. */
+  const partnerLeft = $derived(target.standing?.partnerLeft === true);
+  /** Whether a line replaces the composer: the other person left, or the reader blocked them. */
+  const composerReplaced = $derived(partnerLeft || blockedPartner !== null);
   let unblockStep = $state.raw<Unblock>({ phase: "idle" });
   const unblockFailure = $derived(
     unblockStep.phase === "failed" && unblockStep.personKey === blockedPartner?.publicKey
@@ -274,6 +278,7 @@
   );
   /** What the composer says in its place, from the reader's blocks, the newest page's posting, and the Private section's standing. */
   const closed = $derived.by((): Closed | null => {
+    if (partnerLeft) return "partner_left";
     if (blockedPartner !== null) return "blocked";
     if (posting === "read_only" || posting === "unavailable") return posting;
     const reach = target.standing ? directConversationReach(target.standing) : null;
@@ -287,7 +292,7 @@
       case "not_added": return t("collaboration.privateChat.directNotAdded", target.title);
       case "read_only": return t("collaboration.privateChat.directReadOnly");
       case "unavailable": return t("collaboration.privateChat.directUnavailable");
-      case "blocked": case null: return null;
+      case "partner_left": case "blocked": case null: return null;
     }
   });
   const canFinish = $derived(
@@ -1186,7 +1191,11 @@
     </div>
   </div>
   <div class="direct-composer-dock" use:chatComposerDock={{ onMeasure: reserveDockSpace, scroller: feed }}>
-    {#if blockedPartner !== null}
+    {#if partnerLeft}
+      <div class="direct-blocked" data-direct-left>
+        <Notice role="status" tone="neutral" icon={Lock} message={t("collaboration.privateChat.directPartnerLeft", target.title)} copy={false} />
+      </div>
+    {:else if blockedPartner !== null}
       <div class="direct-blocked" data-direct-blocked>
         <Notice role="status" tone="neutral" icon={Ban} message={t("collaboration.privateChat.directBlocked", target.title)} copy={false} actions={unblockAction} />
         {#if unblockFailure}<Notice message={unblockFailure} onRetry={unblockPartner} />{/if}
@@ -1195,11 +1204,11 @@
         {#if scheduleError}<Notice message={scheduleError} copy={false} />{/if}
       </div>
     {/if}
-    <!-- The composer stays mounted while blocked, so its editor and draft return with an unblock. -->
-    <div bind:this={composerRoot} class="direct-composer" hidden={blockedPartner !== null}>
+    <!-- The composer stays mounted while replaced, so its editor and draft return with an unblock. -->
+    <div bind:this={composerRoot} class="direct-composer" hidden={composerReplaced}>
       {#if messageEdit}
         <ChatScheduledEditBar label={messageEdit.kind === "posted" ? t("chat.organization.editingPostedMessage") : undefined} discardDisabled={messageEdit.phase === "saving"} saveDisabled={messageEdit.phase !== "ready" || closed !== null || !hasContent} onDiscard={discardMessageEdit} onSave={submit} />
-      {:else if blockedPartner === null}
+      {:else if !composerReplaced}
         <ChatScheduledMessagesSummary bind:open={scheduledMessagesOpen} {scheduledMessages} disabled={closed !== null} onMessagesChange={(next) => { scheduledMessages = next; }} onEdit={closed === null ? startScheduledEdit : undefined} onOpen={() => { scheduleMenuOpen = false; }} onError={(message) => { scheduleError = message; }} />
       {/if}
       <ChatComposerFrame

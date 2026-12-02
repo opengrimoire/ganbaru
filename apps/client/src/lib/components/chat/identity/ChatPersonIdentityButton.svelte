@@ -189,7 +189,7 @@
         conversationId: settled.conversationId,
         projectId: target.projectId,
         title: target.name,
-        standing: { state: settled.state, partnerAdmitted: settled.notAdded.length === 0, canFinish: false, partnerKey: target.personKey },
+        standing: { state: settled.state, partnerAdmitted: settled.notAdded.length === 0, canFinish: false, partnerLeft: false, partnerKey: target.personKey },
       });
     } catch (error: unknown) {
       if (request === actionRequest) action = { phase: "failed", ...target, code: normalizeCollaborationError(error).code };

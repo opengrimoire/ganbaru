@@ -4,9 +4,10 @@
 //! direct conversation, at the conversation row. Only the people the child's own list names
 //! receive its rows. The rows are inserted and held back from every seal in one transaction
 //! (`Engine::hold_root`), so nothing reaches the project's space before the child is founded;
-//! the bind that founds the child releases the hold. Founding stays with the owner of the
-//! project's space on the device that anchors it, the same checks a share inside a shared
-//! space takes, and the root ids commit to their creator, which the bind requires. A direct
+//! the bind that founds the child releases the hold. Any active member of the project founds one
+//! from their desktop, a private channel under channel management: that desktop anchors the
+//! child and sequences its admissions, while the project's anchor only sequences the bind, which
+//! names the founder. The root ids commit to their creator, which the bind requires. A direct
 //! conversation's id is random, so the parent log's clear record of the child root names no
 //! one but its creator.
 //!
@@ -24,7 +25,7 @@
 use std::collections::{BTreeSet, HashSet};
 
 use super::CollaborationError;
-use super::scoped::{ShareBlock, SharedParent, parent_block, parse_person_key, shared_parent};
+use super::scoped::{ShareBlock, SharedParent, member_block, parse_person_key, shared_parent};
 use crate::chat::channels::{
     NewConversationRows, insert_conversation_rows, new_channel_details, normalized_channel_name,
     read_channel,
@@ -36,7 +37,9 @@ use ganbaru_collaboration::{
 };
 use ganbaru_contacts::PersonPublicKey;
 use ganbaru_sync::Engine;
-use ganbaru_sync_contracts::{RowKey, ScopeKind, ScopeRoot, SpaceId, SpaceMembership};
+use ganbaru_sync_contracts::{
+    Capabilities, RowKey, ScopeKind, ScopeRoot, SpaceId, SpaceMembership,
+};
 use serde::{Deserialize, Serialize};
 use sqlx::{Row, SqliteConnection, SqlitePool};
 use tauri::{AppHandle, Runtime};
@@ -77,6 +80,9 @@ pub struct PrivateConversationView {
     people: Vec<PrivatePersonView>,
     /// Root messages others posted past the reader's own read cursor.
     unread_count: u32,
+    /// Whether it is a direct conversation whose other person is no longer an active member
+    /// of the project, which leaves it read only.
+    partner_left: bool,
 }
 
 /// One person of a private conversation besides the reader.
@@ -200,10 +206,12 @@ pub async fn collaboration_private_conversations<R: Runtime>(
 ) -> Result<PrivateConversationsView, CollaborationError> {
     let pool = crate::contacts::contacts_pool(&app).await?;
     let (own, _) = super::scoped::own_person(&app, &pool).await?;
+    let foundings = Foundings::of(&app, &crate::vault::active_vault_id(&app)?);
     private_conversations(
         &pool,
         &request.project_id,
         &own,
+        &foundings,
         &ShareableScopes::released(),
         ChildSpaces::released(),
         super::scoped::now_ms(),
@@ -218,6 +226,7 @@ pub(super) async fn private_conversations(
     pool: &SqlitePool,
     project_id: &str,
     own: &PersonPublicKey,
+    foundings: &Foundings,
     scopes: &ShareableScopes,
     child_spaces: ChildSpaces,
     now_ms: i64,
@@ -263,13 +272,18 @@ pub(super) async fn private_conversations(
     // A direct conversation with a blocked person stays listed with its history but counts
     // nothing unread, since what they post after the block is not shown.
     let blocked = blocked_people(pool).await?;
+    let members = match &parent {
+        Some(parent) => active_members(pool, &parent.space, now_ms).await?,
+        None => HashSet::new(),
+    };
     let mut conversations = Vec::new();
     for row in rows {
         let conversation_id: String = row.get("conversation_id");
         let channel_id: Option<String> = row.get("channel_id");
         let name: Option<String> = row.get("name");
         let root = conversation_root(&conversation_id, channel_id.as_deref())?;
-        let Some(standing) = private_standing(pool, &root, &conversation_id, own, now_ms).await?
+        let Some(standing) =
+            private_standing(pool, &root, &conversation_id, own, foundings, now_ms).await?
         else {
             continue;
         };
@@ -286,6 +300,9 @@ pub(super) async fn private_conversations(
             } else {
                 PrivateKindView::Direct
             },
+            partner_left: channel_id.is_none()
+                && parent.is_some()
+                && standing.partner_left(&members),
             created_by_self: ganbaru_sync_contracts::key_commits_to(root.key.as_str(), &local_id),
             conversation_id,
             channel_id,
@@ -293,7 +310,7 @@ pub(super) async fn private_conversations(
             state: standing.state,
             unread_count,
             people: standing
-                .people
+                .named()
                 .iter()
                 .map(|(person, admitted)| PrivatePersonView {
                     person_key: person.to_text(),
@@ -336,12 +353,15 @@ pub async fn collaboration_create_private_channel<R: Runtime>(
         ChildSpaces::released(),
     )
     .await;
+    if let Ok(created) = &created {
+        follow_founding(&app, &created.settled);
+    }
     super::emit_changed(&app);
     created
 }
 
 /// Opens the direct conversation of a shared project with one person, creating it when none
-/// exists. Either person may have created it; only the project's owner creates one.
+/// exists. Either person may have created it, and any member of the project creates one.
 #[cfg(desktop)]
 #[tauri::command]
 pub async fn collaboration_open_direct_conversation<R: Runtime>(
@@ -365,6 +385,9 @@ pub async fn collaboration_open_direct_conversation<R: Runtime>(
         ChildSpaces::released(),
     )
     .await;
+    if let Ok(opened) = &opened {
+        follow_founding(&app, opened);
+    }
     super::emit_changed(&app);
     opened
 }
@@ -392,8 +415,21 @@ pub async fn collaboration_finish_private_conversation<R: Runtime>(
         ChildSpaces::released(),
     )
     .await;
+    if let Ok(finished) = &finished {
+        follow_founding(&app, finished);
+    }
     super::emit_changed(&app);
     finished
+}
+
+/// Wakes the collaboration pass when a setup step left the conversation founding, so the pass
+/// runs at its eager pace and finishes the setup soon after the bind applies.
+#[cfg(desktop)]
+fn follow_founding<R: Runtime>(app: &AppHandle<R>, settled: &PrivateSettled) {
+    use tauri::Manager;
+    if settled.state == PrivateStateView::Pending {
+        app.state::<super::CollaborationPass>().wake();
+    }
 }
 
 /// Discards a private conversation this person created whose founding never went through:
@@ -406,9 +442,117 @@ pub async fn collaboration_discard_private_conversation<R: Runtime>(
 ) -> Result<(), CollaborationError> {
     let pool = crate::contacts::contacts_pool(&app).await?;
     let (own, _) = super::scoped::own_person(&app, &pool).await?;
-    let discarded = discard_private_conversation(&pool, &request, &own).await;
+    let foundings = Foundings::of(&app, &crate::vault::active_vault_id(&app)?);
+    let discarded = discard_private_conversation(&pool, &request, &own, &foundings).await;
     super::emit_changed(&app);
     discarded
+}
+
+/// Finishes the setup of the private conversations this person created whose child became
+/// active with people still waiting, as a founding that waited for the project's anchor leaves
+/// them. `tried` keeps the conversations already finished this run, so a refused admission
+/// waits for Finish setting up instead of being signed again each pass; a conversation seen
+/// founding again is tried again once active. Returns whether anything changed.
+#[cfg(desktop)]
+pub(super) async fn settle_founded<R: Runtime>(
+    app: &AppHandle<R>,
+    tried: &mut HashSet<String>,
+) -> Result<bool, CollaborationError> {
+    use tauri::Manager;
+    let pool = crate::contacts::contacts_pool(app).await?;
+    let pending: Vec<(String, String)> = sqlx::query_as(
+        "SELECT DISTINCT conversation.id, conversation.project_id
+         FROM collaboration_private_admissions waiting
+         JOIN chat_conversations conversation ON conversation.id = waiting.conversation_id
+         WHERE conversation.project_id IS NOT NULL
+         LIMIT ?",
+    )
+    .bind(MAX_LISTED_CONVERSATIONS)
+    .fetch_all(&pool)
+    .await
+    .map_err(|error| failed("read the waiting admissions", error))?;
+    if pending.is_empty() {
+        return Ok(false);
+    }
+    let (own, _) = super::scoped::own_person(app, &pool).await?;
+    let signer = DeviceSigner::of(app).await?;
+    let runtime = app.state::<ganbaru_sync_replica::service::SyncRuntime>();
+    let mut changed = false;
+    for (conversation_id, project_id) in pending {
+        let request = PrivateConversationRequest {
+            project_id,
+            conversation_id,
+        };
+        let Ok(root) = own_private_root(&pool, &request, &own).await else {
+            continue;
+        };
+        let standing = private_standing(
+            &pool,
+            &root,
+            &request.conversation_id,
+            &own,
+            &signer.foundings,
+            super::scoped::now_ms(),
+        )
+        .await?;
+        match standing.map(|standing| standing.state) {
+            Some(PrivateStateView::Active) if !tried.contains(&request.conversation_id) => {
+                tried.insert(request.conversation_id.clone());
+                let finished = finish_private_conversation(
+                    &pool,
+                    runtime.inner(),
+                    &signer,
+                    &request,
+                    &own,
+                    &ShareableScopes::released(),
+                    ChildSpaces::released(),
+                )
+                .await;
+                if let Err(error) = finished {
+                    eprintln!("collaboration: finish a founded private conversation: {error:?}");
+                }
+                changed = true;
+            }
+            Some(PrivateStateView::Pending) => {
+                tried.remove(&request.conversation_id);
+            }
+            _ => {}
+        }
+    }
+    Ok(changed)
+}
+
+/// The foundings of private conversations this device placed whose bind the project's anchor
+/// has not sequenced yet, read from the device-local sync files. A member founds on their own
+/// desktop, and the founding waits there until the bind comes back through the project's log.
+#[derive(Default)]
+pub(super) struct Foundings(Option<ganbaru_sync_replica::writer::SyncFiles>);
+
+impl Foundings {
+    /// The foundings kept for `vault_id`. Sync files that cannot be opened keep none, so a
+    /// waiting founding reads as held and finishing it again finds the kept founding.
+    pub(super) fn of<R: Runtime>(app: &AppHandle<R>, vault_id: &str) -> Self {
+        match crate::sync::sync_files(app, vault_id) {
+            Ok(files) => Self(Some(files)),
+            Err(error) => {
+                eprintln!("collaboration: open the sync files for the kept foundings: {error}");
+                Self(None)
+            }
+        }
+    }
+
+    /// Whether a founding of `root` this device placed waits for its bind.
+    fn waits(&self, root: &ScopeRoot) -> Result<bool, CollaborationError> {
+        let Some(files) = &self.0 else {
+            return Ok(false);
+        };
+        files
+            .kept_founding_for(root)
+            .map(|kept| kept.is_some())
+            .map_err(|error| {
+                CollaborationError::Failed(format!("read the kept foundings: {error}"))
+            })
+    }
 }
 
 /// The device key that signs the admissions into a child space this device anchors.
@@ -417,6 +561,8 @@ pub(super) struct DeviceSigner {
     pub(super) device: ganbaru_sync_contracts::DeviceKeyPair,
     /// The active vault, whose spaces the admissions go to.
     pub(super) vault_id: String,
+    /// The foundings this device placed in the active vault.
+    pub(super) foundings: Foundings,
 }
 
 #[cfg(desktop)]
@@ -425,7 +571,12 @@ impl DeviceSigner {
     async fn of<R: Runtime>(app: &AppHandle<R>) -> Result<Self, CollaborationError> {
         let vault_id = crate::vault::active_vault_id(app)?;
         let (device, _) = crate::sync::accepting_device_keys(app, &vault_id).await?;
-        Ok(Self { device, vault_id })
+        let foundings = Foundings::of(app, &vault_id);
+        Ok(Self {
+            device,
+            vault_id,
+            foundings,
+        })
     }
 
     /// Signs the admission of `admission` into `space` under its charter `charter`.
@@ -542,7 +693,9 @@ pub(super) async fn open_direct_conversation(
     let now_ms = super::scoped::now_ms();
     crate::chat::channels::validate_project_id(project_id).map_err(chat_refusal)?;
     refuse_blocked(pool, std::slice::from_ref(other)).await?;
-    if let Some(found) = find_direct(pool, project_id, own, other, now_ms).await? {
+    if let Some(found) =
+        find_direct(pool, project_id, own, other, &signer.foundings, now_ms).await?
+    {
         if !found.created_by_own || found.standing.complete() {
             return Ok(PrivateSettled {
                 conversation_id: found.conversation_id,
@@ -627,9 +780,16 @@ pub(super) async fn finish_private_conversation(
 ) -> Result<PrivateSettled, CollaborationError> {
     let now_ms = super::scoped::now_ms();
     let root = own_private_root(pool, request, own).await?;
-    let standing = private_standing(pool, &root, &request.conversation_id, own, now_ms)
-        .await?
-        .ok_or_else(not_private)?;
+    let standing = private_standing(
+        pool,
+        &root,
+        &request.conversation_id,
+        own,
+        &signer.foundings,
+        now_ms,
+    )
+    .await?
+    .ok_or_else(not_private)?;
     if standing.complete() {
         return Ok(PrivateSettled {
             conversation_id: request.conversation_id.clone(),
@@ -668,6 +828,7 @@ pub(super) async fn discard_private_conversation(
     pool: &SqlitePool,
     request: &PrivateConversationRequest,
     own: &PersonPublicKey,
+    foundings: &Foundings,
 ) -> Result<(), CollaborationError> {
     let root = own_private_root(pool, request, own).await?;
     let founded = space_of_scope(pool, root.kind, root.key.as_str())
@@ -677,7 +838,7 @@ pub(super) async fn discard_private_conversation(
         .begin()
         .await
         .map_err(|error| failed("begin the discard", error))?;
-    if founded.is_some() || !root_held(&mut transaction, &root).await? {
+    if founded.is_some() || foundings.waits(&root)? || !root_held(&mut transaction, &root).await? {
         return Err(CollaborationError::Refused(
             "only a private conversation whose setup never started its space can be discarded"
                 .to_string(),
@@ -748,13 +909,16 @@ async fn startable_parent(
     let parent = project_parent(pool, project_id)
         .await?
         .ok_or_else(|| CollaborationError::NotShared("the project is not shared".to_string()))?;
-    if let Some(block) = parent_block(pool, &parent, own, child_spaces, now_ms).await? {
+    if let Some(block) =
+        member_block(pool, &parent, own, needed(kind), child_spaces, now_ms).await?
+    {
         return Err(block.refusal());
     }
     Ok(parent)
 }
 
-/// Why `own` cannot start a private conversation in the project's space `parent`.
+/// Why `own` cannot start a private conversation in the project's space `parent`. A person who
+/// is not an active member there reads the project as not shareable.
 async fn start_block(
     pool: &SqlitePool,
     parent: &SharedParent,
@@ -769,7 +933,23 @@ async fn start_block(
     if cfg!(mobile) {
         return Ok(Some(ShareBlock::DesktopOnly));
     }
-    parent_block(pool, parent, own, child_spaces, now_ms).await
+    let direct = needed(ScopeKind::ChatConversation);
+    match member_block(pool, parent, own, direct, child_spaces, now_ms).await {
+        Err(CollaborationError::NotPermitted(_) | CollaborationError::NotShared(_)) => {
+            Ok(Some(ShareBlock::NotShareable))
+        }
+        other => other,
+    }
+}
+
+/// The capability starting a private conversation of `kind` takes in the project's space: a
+/// private channel needs channel management, while any member opens a direct conversation.
+fn needed(kind: ScopeKind) -> Capabilities {
+    if kind == ScopeKind::ChatChannel {
+        Capabilities::MANAGE_CHANNELS
+    } else {
+        Capabilities::NONE
+    }
 }
 
 /// The shared space the project's rows live in, `None` when the project is not shared. A
@@ -906,6 +1086,18 @@ async fn settle(
                 child_spaces,
             )
             .await?;
+            // A member's founding waits for the project's anchor to sequence its bind, and the
+            // admissions follow once the child is active here.
+            if !super::scoped::anchors_space(pool, &parent.space)
+                .await
+                .map_err(CollaborationError::Failed)?
+            {
+                let not_added = waiting
+                    .iter()
+                    .map(|person| not_added(person, NotAddedReason::Founding))
+                    .collect();
+                return Ok(settled(PrivateStateView::Pending, not_added));
+            }
             (charter.charter.space, charter.hash())
         }
     };
@@ -996,8 +1188,15 @@ async fn settle_held(
         Ok(settled) => return Ok(settled),
         Err(error) => error,
     };
-    let Some(standing) =
-        private_standing(pool, &root, conversation_id, own, super::scoped::now_ms()).await?
+    let Some(standing) = private_standing(
+        pool,
+        &root,
+        conversation_id,
+        own,
+        &signer.foundings,
+        super::scoped::now_ms(),
+    )
+    .await?
     else {
         return Err(error);
     };
@@ -1025,12 +1224,35 @@ struct Standing {
     /// Each person besides the reader, with whether they are admitted: the child's active
     /// members, then the people still waiting to be admitted.
     people: Vec<(PersonPublicKey, bool)>,
+    /// The people a direct conversation's child removed, so a conversation whose other person
+    /// left the project still names them.
+    former: Vec<PersonPublicKey>,
 }
 
 impl Standing {
     /// Whether nothing of the setup is left: founded, with nobody waiting.
     fn complete(&self) -> bool {
         self.state == PrivateStateView::Active && self.people.iter().all(|(_, admitted)| *admitted)
+    }
+
+    /// Whether nobody it lists, admitted or waiting, is still an active member of the project,
+    /// whose `members` are given: a direct conversation in that standing is read only, as its
+    /// other person left the project and nothing written there reaches them.
+    fn partner_left(&self, members: &HashSet<PersonPublicKey>) -> bool {
+        !self
+            .people
+            .iter()
+            .any(|(person, _)| members.contains(person))
+    }
+
+    /// The people a view names: the people it lists, or the people a direct conversation's
+    /// child removed when it lists nobody.
+    fn named(&self) -> Vec<(PersonPublicKey, bool)> {
+        if self.people.is_empty() {
+            self.former.iter().map(|person| (*person, true)).collect()
+        } else {
+            self.people.clone()
+        }
     }
 
     /// Whether it lists anyone in `blocked`, admitted or waiting.
@@ -1086,9 +1308,79 @@ pub(crate) async fn direct_partner_blocked(
         return Ok(false);
     }
     let root = scope_root(ScopeKind::ChatConversation, conversation_id)?;
-    let standing =
-        private_standing(pool, &root, conversation_id, &own, super::scoped::now_ms()).await?;
+    let standing = private_standing(
+        pool,
+        &root,
+        conversation_id,
+        &own,
+        &Foundings::default(),
+        super::scoped::now_ms(),
+    )
+    .await?;
     Ok(standing.is_some_and(|standing| standing.with_blocked(&blocked)))
+}
+
+/// Whether the direct conversation `conversation_id` of a shared project lists nobody besides
+/// the local person, admitted or waiting, who is still an active member of the project: its
+/// other person left the project or was removed from it, so it is read only for whoever still
+/// holds it. A conversation that is not private to its people, outside a shared project, or a
+/// vault with no person identity answers `false`.
+pub(crate) async fn direct_partner_left(
+    pool: &SqlitePool,
+    conversation_id: &str,
+) -> Result<bool, CollaborationError> {
+    let own: Option<String> =
+        sqlx::query_scalar("SELECT public_key FROM contacts_local_identity WHERE singleton = 1")
+            .fetch_optional(pool)
+            .await
+            .map_err(|error| failed("read the person identity", error))?;
+    let Some(own) = own.and_then(|key| PersonPublicKey::from_text(&key).ok()) else {
+        return Ok(false);
+    };
+    let project_id: Option<Option<String>> =
+        sqlx::query_scalar("SELECT project_id FROM chat_conversations WHERE id = ?")
+            .bind(conversation_id)
+            .fetch_optional(pool)
+            .await
+            .map_err(|error| failed("read the conversation's project", error))?;
+    let Some(project_id) = project_id.flatten() else {
+        return Ok(false);
+    };
+    let Some(parent) = project_parent(pool, &project_id).await? else {
+        return Ok(false);
+    };
+    let now_ms = super::scoped::now_ms();
+    let root = scope_root(ScopeKind::ChatConversation, conversation_id)?;
+    let standing = private_standing(
+        pool,
+        &root,
+        conversation_id,
+        &own,
+        &Foundings::default(),
+        now_ms,
+    )
+    .await?;
+    let Some(standing) = standing else {
+        return Ok(false);
+    };
+    let members = active_members(pool, &parent.space, now_ms).await?;
+    Ok(standing.partner_left(&members))
+}
+
+/// The people active in `space` at `now_ms`, its owner included.
+async fn active_members(
+    pool: &SqlitePool,
+    space: &SpaceId,
+    now_ms: i64,
+) -> Result<HashSet<PersonPublicKey>, CollaborationError> {
+    let members = members_of_space(pool, space, now_ms)
+        .await
+        .map_err(|error| CollaborationError::Failed(error.to_string()))?;
+    Ok(members
+        .into_iter()
+        .filter(|member| member.status == MemberStatus::Active)
+        .map(|member| member.person)
+        .collect())
 }
 
 /// How the private conversation `conversation_id` rooted at `root` stands for `own`: held rows
@@ -1100,12 +1392,14 @@ async fn private_standing(
     root: &ScopeRoot,
     conversation_id: &str,
     own: &PersonPublicKey,
+    foundings: &Foundings,
     now_ms: i64,
 ) -> Result<Option<Standing>, CollaborationError> {
     let found = space_of_scope(pool, root.kind, root.key.as_str())
         .await
         .map_err(|error| CollaborationError::Failed(error.to_string()))?;
     let mut people: Vec<(PersonPublicKey, bool)> = Vec::new();
+    let mut former = Vec::new();
     let state = match found {
         None => {
             let mut conn = pool
@@ -1115,7 +1409,12 @@ async fn private_standing(
             if !root_held(&mut conn, root).await? {
                 return Ok(None);
             }
-            PrivateStateView::Held
+            drop(conn);
+            if foundings.waits(root)? {
+                PrivateStateView::Pending
+            } else {
+                PrivateStateView::Held
+            }
         }
         Some(found) => {
             let standing = super::scoped::space_standing(pool, &found.space).await?;
@@ -1131,6 +1430,16 @@ async fn private_standing(
                     .filter(|member| member.status == MemberStatus::Active && member.person != *own)
                     .map(|member| (member.person, true)),
             );
+            if root.kind == ScopeKind::ChatConversation {
+                former.extend(
+                    members
+                        .iter()
+                        .filter(|member| {
+                            member.status == MemberStatus::Removed && member.person != *own
+                        })
+                        .map(|member| member.person),
+                );
+            }
             match found.state {
                 ScopeState::Pending => PrivateStateView::Pending,
                 ScopeState::Active => PrivateStateView::Active,
@@ -1147,7 +1456,11 @@ async fn private_standing(
             people.push((person, false));
         }
     }
-    Ok(Some(Standing { state, people }))
+    Ok(Some(Standing {
+        state,
+        people,
+        former,
+    }))
 }
 
 /// A direct conversation found for a pair of people.
@@ -1165,6 +1478,7 @@ async fn find_direct(
     project_id: &str,
     own: &PersonPublicKey,
     other: &PersonPublicKey,
+    foundings: &Foundings,
     now_ms: i64,
 ) -> Result<Option<FoundDirect>, CollaborationError> {
     let ids: Vec<String> = sqlx::query_scalar(
@@ -1195,7 +1509,8 @@ async fn find_direct(
             continue;
         }
         let root = scope_root(ScopeKind::ChatConversation, &id)?;
-        let Some(standing) = private_standing(pool, &root, &id, own, now_ms).await? else {
+        let Some(standing) = private_standing(pool, &root, &id, own, foundings, now_ms).await?
+        else {
             continue;
         };
         if !matches!(standing.people.as_slice(), [(person, _)] if person == other) {

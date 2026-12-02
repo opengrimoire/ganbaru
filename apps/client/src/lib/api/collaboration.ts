@@ -1215,6 +1215,8 @@ export interface PrivateConversation {
   people: PrivatePerson[];
   /** Root messages others posted past the reader's own read cursor. */
   unreadCount: number;
+  /** Whether it is a direct conversation whose other person is no longer in the project, which leaves it read only. */
+  partnerLeft: boolean;
 }
 
 /** The private conversations of a project and whether this device can start one. */
@@ -1262,6 +1264,7 @@ function readPrivateConversation(value: unknown, label: string): PrivateConversa
     createdBySelf: readBoolean(record.createdBySelf, `${label}.createdBySelf`),
     people: readArray(record.people, `${label}.people`, readPrivatePerson),
     unreadCount: readNonNegativeSafeInteger(record.unreadCount, `${label}.unreadCount`),
+    partnerLeft: readBoolean(record.partnerLeft, `${label}.partnerLeft`),
   };
   if ((conversation.kind === "channel") !== (conversation.channelId !== null)) {
     throw new Error(`${label}.channelId must be set exactly for a channel`);

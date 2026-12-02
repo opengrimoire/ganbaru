@@ -191,7 +191,7 @@ pub(super) async fn edit_own_message(
         message.conversation_kind == DIRECT_CONVERSATION_KIND,
     )?;
     if message.conversation_kind == DIRECT_CONVERSATION_KIND {
-        super::direct::require_partner_not_blocked(pool, &message.conversation_id).await?;
+        super::direct::require_direct_open(pool, &message.conversation_id).await?;
     }
     let home = space_guard::require_conversation_capability(
         pool,

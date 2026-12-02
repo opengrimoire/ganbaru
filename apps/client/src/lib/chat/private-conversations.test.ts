@@ -31,6 +31,7 @@ function conversation(overrides: Partial<PrivateConversation> = {}): PrivateConv
     createdBySelf: true,
     people: [{ personKey: "bob", name: "Bob", admitted: true }],
     unreadCount: 0,
+    partnerLeft: false,
     ...overrides,
   };
 }
@@ -200,13 +201,13 @@ describe("notAddedGroups", () => {
 
 describe("direct conversation reach", () => {
   it("says nothing once the conversation reaches the other person", () => {
-    expect(directConversationReach({ state: "active", partnerAdmitted: true, canFinish: false, partnerKey: "bob" })).toBeNull();
+    expect(directConversationReach({ state: "active", partnerAdmitted: true, canFinish: false, partnerKey: "bob", partnerLeft: false })).toBeNull();
   });
 
   it("names a held, pending, or unadmitted conversation before anyone types into it", () => {
-    expect(directConversationReach({ state: "held", partnerAdmitted: true, canFinish: true, partnerKey: "bob" })).toBe("only_this_device");
-    expect(directConversationReach({ state: "pending", partnerAdmitted: false, canFinish: true, partnerKey: "bob" })).toBe("setting_up");
-    expect(directConversationReach({ state: "active", partnerAdmitted: false, canFinish: true, partnerKey: "bob" })).toBe("not_added");
+    expect(directConversationReach({ state: "held", partnerAdmitted: true, canFinish: true, partnerKey: "bob", partnerLeft: false })).toBe("only_this_device");
+    expect(directConversationReach({ state: "pending", partnerAdmitted: false, canFinish: true, partnerKey: "bob", partnerLeft: false })).toBe("setting_up");
+    expect(directConversationReach({ state: "active", partnerAdmitted: false, canFinish: true, partnerKey: "bob", partnerLeft: false })).toBe("not_added");
   });
 
   it("reads the standing from a direct row, waiting on a person who is not admitted", () => {
@@ -215,8 +216,24 @@ describe("direct conversation reach", () => {
       UNKNOWN,
       true,
     );
-    expect(directConversationStanding(row)).toEqual({ state: "active", partnerAdmitted: false, canFinish: row.canFinish, partnerKey: "bob" });
+    expect(directConversationStanding(row)).toEqual({
+      state: "active",
+      partnerAdmitted: false,
+      canFinish: row.canFinish,
+      partnerKey: "bob",
+      partnerLeft: false,
+    });
     expect(directConversationReach(directConversationStanding(row))).toBe("not_added");
+  });
+
+  it("reads a direct conversation whose other person left the project as such", () => {
+    const row = privateConversationRow(
+      conversation({ kind: "direct", channelId: null, name: null, partnerLeft: true }),
+      UNKNOWN,
+      true,
+    );
+    expect(directConversationStanding(row)).toMatchObject({ partnerKey: "bob", partnerLeft: true });
+    expect(row.title).toBe("Bob");
   });
 
   it("names the other person of a direct conversation only, and whether the reader blocked them", () => {

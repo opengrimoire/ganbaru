@@ -103,7 +103,7 @@ pub(super) async fn toggle_reaction(
         read_reacted_message(&mut connection, item_id).await?
     };
     require_reactable(&message)?;
-    super::direct::require_partner_not_blocked(pool, &message.conversation_id).await?;
+    super::direct::require_direct_open(pool, &message.conversation_id).await?;
     space_guard::require_conversation_capability(
         pool,
         device_id,

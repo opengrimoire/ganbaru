@@ -25,9 +25,9 @@ export function parsePrivateChannelCreated(value: unknown): PrivateChannelCreate
 }
 
 /**
- * Creates a private channel in a shared project and admits the project members it lists. Only the project's owner,
- * on the desktop that anchors it, creates one; the name must be free, and a setup that did not finish is resumed with
- * `finishPrivateConversation`.
+ * Creates a private channel in a shared project and admits the project members it lists. Any project member who may manage
+ * channels creates one from their desktop, which anchors it; the name must be free, and a setup that did not finish is
+ * resumed with `finishPrivateConversation`.
  */
 export function createPrivateChannel(
   projectId: string,

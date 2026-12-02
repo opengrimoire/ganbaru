@@ -38,6 +38,7 @@ export const chatErrors = {
     agentNotGranted: (name: string) => `Pídele a ${name} que permita su agente aquí.`,
     agentNotGrantedUnknownOwner: "Pídele a la persona dueña del agente que lo permita aquí.",
     partnerBlocked: "Desbloquea a esta persona para volver a escribirle.",
+    partnerLeft: "Esta persona ya no está en el proyecto, así que la conversación es de solo lectura.",
   },
   actions: {
     loadChat: "No se pudo cargar el chat.",

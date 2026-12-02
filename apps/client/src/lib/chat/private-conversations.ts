@@ -36,6 +36,8 @@ export interface DirectConversationStanding {
   canFinish: boolean;
   /** The other person's public key, null when the conversation lists nobody else. */
   partnerKey: string | null;
+  /** Whether the other person is no longer in the project, which leaves the conversation read only. */
+  partnerLeft: boolean;
 }
 
 /** The standing of a direct conversation from its rail row. */
@@ -45,6 +47,7 @@ export function directConversationStanding(row: PrivateConversationRow): DirectC
     partnerAdmitted: row.waiting.length === 0,
     canFinish: row.canFinish,
     partnerKey: directPartnerKey(row.conversation),
+    partnerLeft: row.conversation.partnerLeft,
   };
 }
 

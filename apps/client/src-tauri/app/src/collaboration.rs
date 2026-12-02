@@ -159,6 +159,7 @@ pub(crate) fn setup<R: Runtime>(app: &AppHandle<R>) {
     tauri::async_runtime::spawn(async move {
         let mut memory = pass::InboxMemory::default();
         let mut pace = pace::PassPace::default();
+        let mut settled = std::collections::HashSet::new();
         loop {
             match run_pass(&app, &mut memory).await {
                 Ok(true) => {
@@ -167,6 +168,11 @@ pub(crate) fn setup<R: Runtime>(app: &AppHandle<R>) {
                 }
                 Ok(false) => {}
                 Err(error) => eprintln!("collaboration: mailbox pass: {error}"),
+            }
+            match private_chat::settle_founded(&app, &mut settled).await {
+                Ok(true) => emit_changed(&app),
+                Ok(false) => {}
+                Err(error) => eprintln!("collaboration: settle private conversations: {error:?}"),
             }
             publish_member_rows(&app).await;
             let now = Instant::now();

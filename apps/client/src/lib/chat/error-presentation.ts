@@ -17,6 +17,7 @@ export const CHAT_ERROR_REASON_MESSAGES = {
   assignment_checkpoints: "chatErrors.reasons.assignmentCheckpoints",
   assignment_repository_changed: "chatErrors.reasons.assignmentRepositoryChanged",
   partner_blocked: "chatErrors.reasons.partnerBlocked",
+  partner_left: "chatErrors.reasons.partnerLeft",
 } as const satisfies Record<string, TranslationKey>;
 
 export type ChatErrorReason = keyof typeof CHAT_ERROR_REASON_MESSAGES;

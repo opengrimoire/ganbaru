@@ -783,6 +783,7 @@ describe("private conversations", () => {
     createdBySelf: true,
     people: [{ personKey: bob, name: "Bob", admitted: true }],
     unreadCount: 0,
+    partnerLeft: false,
   };
   const direct = {
     ...privateChannel,
@@ -842,6 +843,7 @@ describe("private conversations", () => {
     ["an unknown kind", { ...privateChannel, kind: "group" }],
     ["an empty conversation id", { ...privateChannel, conversationId: "" }],
     ["a missing creator flag", { ...privateChannel, createdBySelf: undefined }],
+    ["a missing partner left flag", { ...privateChannel, partnerLeft: undefined }],
     ["a negative unread count", { ...privateChannel, unreadCount: -1 }],
     ["a person given as bare key text", { ...privateChannel, people: [bob] }],
     ["a person without an admission flag", { ...privateChannel, people: [{ personKey: bob, name: null }] }],

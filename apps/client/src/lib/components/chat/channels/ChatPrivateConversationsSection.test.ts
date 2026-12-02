@@ -57,6 +57,7 @@ const view: PrivateConversations = {
     createdBySelf: true,
     people: [{ personKey: "bob", name: "Bob", admitted: true }],
     unreadCount: 0,
+    partnerLeft: false,
   }],
 };
 
@@ -107,7 +108,7 @@ describe("ChatPrivateConversationsSection", () => {
       conversationId: "conversation:bob",
       projectId: "project:alpha",
       title: "Bob",
-      standing: { state: "active", partnerAdmitted: true, canFinish: false, partnerKey: "bob" },
+      standing: { state: "active", partnerAdmitted: true, canFinish: false, partnerKey: "bob", partnerLeft: false },
     });
   });
 
@@ -197,6 +198,7 @@ describe("ChatPrivateConversationsSection", () => {
         createdBySelf: true,
         people: [{ personKey: "bob", name: "Bob", admitted: false }],
         unreadCount: 0,
+        partnerLeft: false,
       }],
     });
     const onSetupReportUsed = vi.fn<() => void>();

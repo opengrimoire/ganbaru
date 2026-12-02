@@ -1248,6 +1248,7 @@ fn after_a_space_close_device_keys_are_refused_and_the_joined_space_purges() {
             Entry::DeviceKey(ganbaru_sync_contracts::DeviceKey {
                 device_id: bob.id().to_string(),
                 encryption_key: encryption.public_key(),
+                admin_key: None,
             }),
         );
         // The anchor answers the proposal with the final rejection a closed log gives.

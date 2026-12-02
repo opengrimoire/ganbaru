@@ -352,3 +352,5 @@ fn a_member_founded_private_channel_reaches_a_listed_member_on_the_lan_alone() {
         assert_learns_nothing_of(&inviter.alice, ALICE_VAULT, target.0, &rows).await;
     });
 }
+
+mod admins;

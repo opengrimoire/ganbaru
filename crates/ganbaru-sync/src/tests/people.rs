@@ -667,7 +667,7 @@ fn child_root_sql(kind: ScopeKind) -> (String, &'static str) {
 
 /// As [`inheriting_child`], with the child bound under `membership` and its charter rooted at
 /// a row of `kind`.
-async fn bound_child(
+pub(super) async fn bound_child(
     anchor: &mut Replica,
     salt: u8,
     membership: SpaceMembership,

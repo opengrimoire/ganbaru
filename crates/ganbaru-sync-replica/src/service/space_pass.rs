@@ -44,6 +44,8 @@ use std::time::{Duration, Instant};
 #[cfg(desktop)]
 use tokio::sync::oneshot;
 
+#[cfg(desktop)]
+mod channel_admins;
 mod child_anchors;
 mod child_enrollment;
 #[cfg(desktop)]
@@ -1319,6 +1321,12 @@ impl<H: SyncHost> SpacePass<'_, '_, H> {
                 Err(error) => state
                     .status
                     .report(format!("transfer ownership of the space: {error}")),
+            }
+            match self.run_channel_admins(state).await {
+                Ok(sealed) => outcome.more |= sealed,
+                Err(error) => state
+                    .status
+                    .report(format!("move the channel between its admins: {error}")),
             }
             match self.maintain_people(state).await {
                 Ok(sealed) => outcome.more |= sealed,

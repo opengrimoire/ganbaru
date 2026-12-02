@@ -177,6 +177,46 @@ impl<H: SyncHost> Session<'_, H> {
         Ok(())
     }
 
+    /// The admin key this desktop offers for a take of a Chat channel space, so an admin of
+    /// the channel can take its anchor once the owner left the project; `None` on another kind
+    /// of device, in any other space, or when the log retired the key or makes it the kit or
+    /// recovery key, which a device key entry may not offer.
+    async fn channel_offer(
+        &self,
+        conn: &mut sqlx::SqliteConnection,
+        view: &ganbaru_sync::AuthorizationView,
+        device_id: &str,
+    ) -> Result<Option<ganbaru_sync_contracts::AdminPublicKey>, String> {
+        #[cfg(desktop)]
+        {
+            let desktop = view.devices.iter().any(|device| {
+                device.device_id == device_id
+                    && device.removed_revision.is_none()
+                    && device.kind.may_be_admin()
+            });
+            let channel = desktop
+                && self
+                    .engine
+                    .channel_admins(conn, &self.ctx)
+                    .await
+                    .map_err(|error| format!("read the channel admins: {error}"))?
+                    .is_some();
+            if !channel {
+                return Ok(None);
+            }
+            let key = self.admin_key().await?.public_key();
+            let usable = key != view.kit_admin_key
+                && key != view.recovery_admin_key
+                && !view.retired_admin_keys.contains(&key);
+            Ok(usable.then_some(key))
+        }
+        #[cfg(not(desktop))]
+        {
+            let _ = (conn, view, device_id);
+            Ok(None)
+        }
+    }
+
     /// Publishes this installation's device encryption key while the selected log lacks it and,
     /// on an anchor that may sequence, seals the key epoch a removal waits for, then reopens the
     /// epoch keys. A member queues its device key in the outbox for the anchor. Returns whether
@@ -186,7 +226,9 @@ impl<H: SyncHost> Session<'_, H> {
         writer: &mut Option<ActiveWriter>,
         may_sequence: bool,
     ) -> Result<bool, String> {
-        use crate::authority::{DeviceKeyPublication, complete_rotation, publish_device_key};
+        use crate::authority::{
+            DeviceKeyPublication, complete_rotation, publish_device_key_offering,
+        };
         let Some(active) = writer.as_mut() else {
             return Ok(false);
         };
@@ -208,13 +250,17 @@ impl<H: SyncHost> Session<'_, H> {
         }
         let path = self.space_files.outbox_path();
         let mut outbox = blocking(move || Outbox::load(&path)).await?;
+        let offered = self
+            .channel_offer(&mut conn, &view, active.device_id())
+            .await?;
         let mut sealed = false;
-        match publish_device_key(
+        match publish_device_key_offering(
             &self.engine,
             &mut conn,
             &self.ctx,
             &mut active.local(),
             space_keys.as_ref(),
+            offered,
             &mut outbox,
             now_ms()?,
         )

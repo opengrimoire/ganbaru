@@ -203,6 +203,7 @@ fn a_device_key_envelope_is_addressed_to_the_published_key() {
     let entry = Entry::DeviceKey(DeviceKey {
         device_id: GOLDEN_DEVICE_ID.to_string(),
         encryption_key: published,
+        admin_key: None,
     });
     assert!(
         key_record(entry.clone(), Sequencing::DeviceKey { envelope: None })

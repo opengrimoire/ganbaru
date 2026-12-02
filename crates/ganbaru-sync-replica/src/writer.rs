@@ -4,6 +4,7 @@
 use super::keys::SpaceKeys;
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use ganbaru_contacts::PersonPublicKey;
 use ganbaru_handoff::key_wrap::{self, KeyWrapper};
 use ganbaru_sync::local::LocalWriterHead;
 use ganbaru_sync::{
@@ -742,6 +743,51 @@ impl SpaceFiles {
             Ok(()) => Ok(()),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
             Err(error) => Err(format!("remove the charter of a founding: {error}")),
+        }
+    }
+
+    /// The admin a person stepping down as the owner of a Chat channel space named to take its
+    /// anchor, kept from the leave until this device's person left the channel.
+    pub fn step_down_path(&self) -> PathBuf {
+        self.space_directory().join("step-down.key")
+    }
+
+    /// Keeps `successor` at [`Self::step_down_path`], creating the space's directory.
+    pub fn write_step_down(&self, successor: &PersonPublicKey) -> Result<(), String> {
+        self.create_directory()?;
+        ganbaru_atomic_files::write_file_atomically(
+            &self.step_down_path(),
+            successor.as_bytes(),
+            ganbaru_atomic_files::FileAccess::OwnerOnly,
+        )
+        .map_err(|error| format!("keep the admin named to take the channel: {error}"))
+    }
+
+    /// The admin kept at [`Self::step_down_path`], `None` when none is kept. A symbolic link, a
+    /// file that is not regular, and bytes that are no person key are refused.
+    pub fn read_step_down(&self) -> Result<Option<PersonPublicKey>, String> {
+        let bytes = match ganbaru_atomic_files::read_regular_file_capped(
+            &self.step_down_path(),
+            64,
+            ganbaru_atomic_files::FinalSymlink::Refuse,
+        ) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(format!("read the admin named to take the channel: {error}")),
+        };
+        PersonPublicKey::from_slice(&bytes)
+            .map(Some)
+            .map_err(|_| "the admin named to take the channel is malformed".to_string())
+    }
+
+    /// Removes the admin at [`Self::step_down_path`]; a missing one is already removed.
+    pub fn remove_step_down(&self) -> Result<(), String> {
+        match std::fs::remove_file(self.step_down_path()) {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(format!(
+                "remove the admin named to take the channel: {error}"
+            )),
         }
     }
 

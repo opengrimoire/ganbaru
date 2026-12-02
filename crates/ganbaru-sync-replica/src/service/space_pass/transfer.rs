@@ -345,7 +345,7 @@ impl<H: SyncHost> SpacePass<'_, '_, H> {
     }
 
     /// Signs `entry` with this anchor's admin key and sequences it through the space's writer.
-    async fn sequence_entry(
+    pub(super) async fn sequence_entry(
         &self,
         state: &mut SpaceState,
         admin: &ganbaru_sync_contracts::AdminKeyPair,

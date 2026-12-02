@@ -26,6 +26,11 @@ impl Capabilities {
     pub const MANAGE_SPACE: Self = Self(1 << 6);
     /// No capability.
     pub const NONE: Self = Self(0);
+    /// What makes a person an admin of a Chat channel space: managing the channel, its people,
+    /// and its settings. A channel admin whose grant never ends may take the channel's anchor.
+    pub const CHANNEL_ADMIN: Self = Self(
+        Self::MANAGE_CHANNELS.0 | Self::INVITE.0 | Self::MANAGE_MEMBERS.0 | Self::MANAGE_SPACE.0,
+    );
     /// Every capability this build knows.
     pub const ALL: Self = Self(
         Self::COMMENT.0

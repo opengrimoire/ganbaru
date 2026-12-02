@@ -1582,6 +1582,20 @@ pub fn device_key_proposal(
     keys: &dyn SpaceKeyHolder,
     now_ms: u64,
 ) -> Result<SignedProposal, String> {
+    device_key_proposal_offering(space, charter, device_id, keys, None, now_ms)
+}
+
+/// The proposal that publishes the device encryption key of `keys` for the device `device_id`
+/// with the admin key `offered` the desktop offers for a take of a Chat channel space, signed
+/// by that device's key.
+pub fn device_key_proposal_offering(
+    space: SpaceId,
+    charter: Digest32,
+    device_id: &str,
+    keys: &dyn SpaceKeyHolder,
+    offered: Option<AdminPublicKey>,
+    now_ms: u64,
+) -> Result<SignedProposal, String> {
     let device = keys.device_key();
     sign_device_proposal(
         &Proposal {
@@ -1592,6 +1606,7 @@ pub fn device_key_proposal(
             entry: Entry::DeviceKey(DeviceKey {
                 device_id: device_id.to_string(),
                 encryption_key: keys.encryption_key(),
+                admin_key: offered,
             }),
         },
         device,
@@ -1631,6 +1646,24 @@ pub async fn publish_device_key(
     outbox: &mut Outbox,
     now_ms: u64,
 ) -> Result<DeviceKeyPublication, String> {
+    publish_device_key_offering(engine, conn, ctx, writer, keys, None, outbox, now_ms).await
+}
+
+/// Publishes the device encryption key of `keys` as [`publish_device_key`] does, with the
+/// admin key `offered` a desktop offers for a take of a Chat channel space. The entry is
+/// published again when the log names another offered key, unless the device already holds
+/// `offered` as its admin role, as it does after its take.
+#[allow(clippy::too_many_arguments)]
+pub async fn publish_device_key_offering(
+    engine: &Engine,
+    conn: &mut SqliteConnection,
+    ctx: &SpaceContext,
+    writer: &mut LocalWriter<'_>,
+    keys: &dyn SpaceKeyHolder,
+    offered: Option<AdminPublicKey>,
+    outbox: &mut Outbox,
+    now_ms: u64,
+) -> Result<DeviceKeyPublication, String> {
     let Some(view) = engine
         .authorization(conn, ctx)
         .await
@@ -1648,15 +1681,29 @@ pub async fn publish_device_key(
     let Some(device) = live else {
         return Ok(DeviceKeyPublication::Current);
     };
-    if device.encryption_key == Some(encryption_key) {
+    let offered = offered.filter(|key| device.role != DeviceRole::Admin(*key));
+    let offer_current = match offered {
+        None => true,
+        Some(key) => engine
+            .channel_admins(conn, ctx)
+            .await
+            .map_err(|error| format!("read the channel admins: {error}"))?
+            .is_some_and(|admins| {
+                admins.offered.get(&device_id).map(|offer| offer.key) == Some(key)
+            }),
+    };
+    if device.encryption_key == Some(encryption_key) && offer_current {
         return Ok(DeviceKeyPublication::Current);
     }
-    let proposal = device_key_proposal(ctx.space, view.charter, &device_id, keys, now_ms)?;
+    let proposal =
+        device_key_proposal_offering(ctx.space, view.charter, &device_id, keys, offered, now_ms)?;
     if view.anchor_device_id != device_id {
         let queued = outbox
             .find(|entry| {
                 matches!(entry, Entry::DeviceKey(queued)
-                    if queued.device_id == device_id && queued.encryption_key == encryption_key)
+                    if queued.device_id == device_id
+                        && queued.encryption_key == encryption_key
+                        && queued.admin_key == offered)
             })
             .is_some();
         if !queued && outbox.has_room() {

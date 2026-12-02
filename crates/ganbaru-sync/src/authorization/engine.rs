@@ -25,8 +25,8 @@ use crate::{Engine, LocalWriter, SpaceContext, SpaceKeyHolder, exclusion, local,
 use super::ContestAction;
 use super::selection::{handover_point, kit_point, select_for_sequencing};
 use super::{
-    AuthState, AuthorizationView, ContestEntry, EpochKeys, HandoverPoint, OWNER_CAPABILITIES,
-    PersonAccessView, Signer, StoredSpaceKey, UnenrolledDeadline, load_charter,
+    AuthState, AuthorizationView, ChannelAdmins, ContestEntry, EpochKeys, HandoverPoint,
+    OWNER_CAPABILITIES, PersonAccessView, Signer, StoredSpaceKey, UnenrolledDeadline, load_charter,
     names_derived_anchor, rederive, refuse_legacy, select, stored_space_keys, write_space_keys,
 };
 
@@ -303,6 +303,27 @@ impl Engine {
         Ok(select(conn, ctx.space)
             .await?
             .and_then(|selection| selection.state.parent_link().cloned()))
+    }
+
+    /// The admins of a Chat channel space and who takes its anchor once its owner left the
+    /// parent, as the selected chains leave them; `None` without a charter or for any other
+    /// space.
+    pub async fn channel_admins(
+        &self,
+        conn: &mut SqliteConnection,
+        ctx: &SpaceContext,
+    ) -> SyncResult<Option<ChannelAdmins>> {
+        log::ensure_space(conn, ctx.space).await?;
+        let Some(selection) = select(conn, ctx.space).await? else {
+            return Ok(None);
+        };
+        let parent = match effective_parent(conn, ctx.space).await? {
+            Some(parent) => select(conn, parent).await?,
+            None => None,
+        };
+        Ok(selection
+            .state
+            .channel_admins(parent.as_ref().map(|parent| &parent.state)))
     }
 
     /// What `person` holds in the space and which of their devices are enrolled, as the
@@ -1589,6 +1610,25 @@ async fn parent_refusal(
         }
     }
     Ok(Some(ProposalRejection::NotPermitted))
+}
+
+/// Whether `space` is a Chat channel space whose owner left its parent, so its admins take the
+/// anchor and the owner's devices no longer hold its authority.
+pub(crate) async fn orphaned_channel(
+    conn: &mut SqliteConnection,
+    space: SpaceId,
+) -> SyncResult<bool> {
+    let Some(selection) = select(conn, space).await? else {
+        return Ok(false);
+    };
+    let parent = match effective_parent(conn, space).await? {
+        Some(parent) => select(conn, parent).await?,
+        None => None,
+    };
+    Ok(selection
+        .state
+        .channel_admins(parent.as_ref().map(|parent| &parent.state))
+        .is_some_and(|admins| admins.orphaned))
 }
 
 /// The space `space` follows: the parent its space parent entry named, else the parent this

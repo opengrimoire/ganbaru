@@ -131,6 +131,7 @@ fn a_request_naming_its_own_child_as_parent_or_another_entry_is_refused() {
             entry: Entry::DeviceKey(DeviceKey {
                 device_id: device.certificate.certificate.device_id.clone(),
                 encryption_key: device.certificate.certificate.encryption_key,
+                admin_key: None,
             }),
             ..proposal(&world, device).proposal
         },

@@ -38,7 +38,8 @@
 //! - Handover (4): new anchor device id length (1) and id | new epoch (4) | continues from
 //!   revision (8) | continues from entry hash (32).
 //! - Yield (5): hash of the handover the author gives way to (32).
-//! - Device key (6): device id length (1) and id | device encryption public key (32).
+//! - Device key (6): device id length (1) and id | device encryption public key (32) | admin key
+//!   flag (1), `1` followed by the admin public key the device offers for a take (32).
 //! - Key epoch (7): key epoch (4) | chain link flag (1), `1` followed by the link sealing the
 //!   previous epoch's key (72) and present exactly when the key epoch is above 1 | envelope count
 //!   (2) and envelopes (96 each), strictly ascending by recipient key id | relay access public key
@@ -134,6 +135,8 @@ const VECTOR_ABSENT: u8 = 0;
 const VECTOR_PRESENT: u8 = 1;
 const LINK_ABSENT: u8 = 0;
 const LINK_PRESENT: u8 = 1;
+const ADMIN_KEY_ABSENT: u8 = 0;
+const ADMIN_KEY_PRESENT: u8 = 1;
 const ENVELOPE_ABSENT: u8 = 0;
 const ENVELOPE_PRESENT: u8 = 1;
 const END_ABSENT: u8 = 0;
@@ -398,6 +401,10 @@ pub struct DeviceKey {
     pub device_id: String,
     /// The device's static X25519 encryption key for this vault.
     pub encryption_key: EncryptionPublicKey,
+    /// The admin key this desktop would take the space with, or `None`. Only a desktop whose
+    /// person may take the space's anchor without an offer uses it, see the take rules of a
+    /// Chat channel space.
+    pub admin_key: Option<AdminPublicKey>,
 }
 
 /// Opens a key epoch, signed by the anchor device: the new epoch's key sealed to every live
@@ -942,6 +949,13 @@ impl Entry {
             Self::DeviceKey(device_key) => {
                 writer.bytes_u8(device_key.device_id.as_bytes());
                 writer.raw(device_key.encryption_key.as_bytes());
+                match &device_key.admin_key {
+                    Some(key) => {
+                        writer.u8(ADMIN_KEY_PRESENT);
+                        writer.raw(key.as_bytes());
+                    }
+                    None => writer.u8(ADMIN_KEY_ABSENT),
+                }
             }
             Self::KeyEpoch(key_epoch) => {
                 writer.u32(key_epoch.key_epoch);
@@ -1090,6 +1104,13 @@ impl Entry {
             ENTRY_DEVICE_KEY => Self::DeviceKey(DeviceKey {
                 device_id: read_device_id(&mut reader)?,
                 encryption_key: read_encryption_key(&mut reader)?,
+                admin_key: match reader.u8()? {
+                    ADMIN_KEY_ABSENT => None,
+                    ADMIN_KEY_PRESENT => Some(AdminPublicKey::from_bytes(
+                        reader.array::<PUBLIC_KEY_BYTES>()?,
+                    )),
+                    _ => return Err(CodecError::Malformed("device key admin key").into()),
+                },
             }),
             ENTRY_KEY_EPOCH => {
                 let key_epoch = reader.u32()?;

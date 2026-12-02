@@ -6,7 +6,8 @@
 //! row. It clears the merge state and local bookkeeping of those rows, then deletes the
 //! space's `sync_spaces` row, which takes its log, writers, authorization records, people,
 //! keys, scopes, and binds with it. The personal space is never purged, the anchor ends a
-//! space by stopping sharing instead, and a space that still parents another is purged only
+//! space by stopping sharing instead, apart from a Chat channel whose owner left the project,
+//! which its admins take over, and a space that still parents another is purged only
 //! after its children.
 //!
 //! A domain foreign key into a purged row would cascade or clear a row the space does not
@@ -23,7 +24,7 @@ use std::collections::BTreeSet;
 use ganbaru_sync_contracts::TableId;
 use sqlx::{Connection, SqliteConnection};
 
-use crate::authorization::select;
+use crate::authorization::{orphaned_channel, select};
 use crate::error::{SyncResult, corrupt};
 use crate::manifest::scopes::ScopeRule;
 use crate::manifest::{Manifest, OnDelete};
@@ -228,8 +229,11 @@ impl Engine {
         if kind != "shared" {
             return Ok(Err(PurgeRefusal::Personal));
         }
+        // The anchor's device of a Chat channel whose owner left the project holds no authority
+        // there any more: the channel's admins take the anchor from their own replicas.
         if let Some(selection) = select(&mut tx, ctx.space).await?
             && selection.state.anchor_device_id() == own_device_id
+            && !orphaned_channel(&mut tx, ctx.space).await?
         {
             return Ok(Err(PurgeRefusal::Anchor));
         }

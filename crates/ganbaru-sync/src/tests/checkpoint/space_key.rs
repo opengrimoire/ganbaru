@@ -45,6 +45,7 @@ async fn keyed(salt: u8) -> (Source, Arc<TestKeys>) {
         Entry::DeviceKey(DeviceKey {
             device_id: ANCHOR_DEVICE_ID.to_owned(),
             encryption_key: keys.encryption_key(),
+            admin_key: None,
         }),
     )
     .await
@@ -277,6 +278,7 @@ fn a_kept_key_yields_to_an_envelope_of_the_devices_own() {
             Entry::DeviceKey(DeviceKey {
                 device_id: guest_device(),
                 encryption_key: source.encryption.public_key(),
+                admin_key: None,
             }),
         )
         .await

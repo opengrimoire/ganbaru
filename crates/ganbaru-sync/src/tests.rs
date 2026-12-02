@@ -5,6 +5,7 @@ mod budgets;
 mod calendar;
 mod capture;
 mod chains;
+mod channel_admins;
 mod chat;
 mod chat_scope_rules;
 mod checkpoint;

@@ -365,6 +365,7 @@ pub fn golden_key_entries() -> Vec<(&'static str, Entry, Sequencing)> {
             Entry::DeviceKey(DeviceKey {
                 device_id: GOLDEN_DEVICE_ID.to_string(),
                 encryption_key: device_encryption_key,
+                admin_key: None,
             }),
             Sequencing::DeviceKey {
                 envelope: Some(fixed_envelope(&device_encryption_key, 0x77)),

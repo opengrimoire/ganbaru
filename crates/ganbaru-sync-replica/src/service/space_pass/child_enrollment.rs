@@ -29,9 +29,11 @@
 //! Nothing here is stored: each pass reads the parent's binds and the child's join state
 //! again, so a step cut short resumes from what the vault holds. A replayed enrollment is
 //! answered with the revision that already enrolls the device. A child the anchor cannot be
-//! asked for yet, or that failed, waits briefly, and a refusal waits longer, since the child's
-//! member list may still change; each wait doubles with every attempt in a row that does not
-//! succeed, up to a bound. A child whose join on this device ended is never asked for again.
+//! asked for yet, or that failed, waits briefly. A child whose own member list does not name the
+//! person yet waits briefly too and is asked for at least every ten minutes, since private
+//! conversations admit their people right after their bind; any other refusal waits longer.
+//! Each wait doubles with every attempt in a row that does not succeed, up to a bound. A child
+//! whose join on this device ended is never asked for again.
 
 use super::{SpaceLink, shared_session};
 use crate::client::{PeerIds, SyncTransport, adopted_children, child_enroll};
@@ -90,12 +92,18 @@ const NOT_LINKED: &str = "child_not_linked";
 /// The longest wait a child grows to; each further attempt that does not succeed doubles the
 /// wait up to it.
 const MAX_BACKOFF: Duration = Duration::from_secs(6 * 60 * 60);
+/// The longest wait of a child whose own member list does not name this person. A private
+/// conversation admits its people just after its bind reaches the parent's members, and its
+/// owner can add a person later, so the anchor is asked again at least this often.
+const NOT_LISTED_MAX_BACKOFF: Duration = Duration::from_secs(10 * 60);
 
 /// Why a child is not enrolled on this pass, which sets how long it waits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Held {
     /// The anchor is out of reach, catching up, or not the anchor, or a step failed.
     Waiting,
+    /// The child's own member list does not name this person, or not yet.
+    NotListed,
     /// The anchor refused, the parent let this device go, or no person key is held here.
     Refused,
 }
@@ -105,6 +113,7 @@ impl Held {
     fn of(rejection: ProposalRejection) -> Self {
         match rejection {
             ProposalRejection::CatchingUp | ProposalRejection::NotAnchor => Self::Waiting,
+            ProposalRejection::NotListed => Self::NotListed,
             _ => Self::Refused,
         }
     }
@@ -125,8 +134,15 @@ impl Held {
 
     fn first_wait(self) -> Duration {
         match self {
-            Self::Waiting => WAITING_BACKOFF,
+            Self::Waiting | Self::NotListed => WAITING_BACKOFF,
             Self::Refused => REFUSED_BACKOFF,
+        }
+    }
+
+    fn max_wait(self) -> Duration {
+        match self {
+            Self::Waiting | Self::Refused => MAX_BACKOFF,
+            Self::NotListed => NOT_LISTED_MAX_BACKOFF,
         }
     }
 }
@@ -188,10 +204,10 @@ impl ChildBackoff {
     }
 
     /// Holds `child` back: the first wait `held` names, doubled for each earlier attempt in a
-    /// row that did not succeed, up to [`MAX_BACKOFF`].
+    /// row that did not succeed, up to the longest wait `held` names.
     fn hold(&mut self, child: SpaceId, now: Instant, held: Held) {
         let attempts = self.until.get(&child).map_or(0, |(_, attempts)| *attempts);
-        let wait = grown(held.first_wait(), attempts);
+        let wait = grown(held.first_wait(), attempts, held.max_wait());
         self.until
             .insert(child, (now + wait, attempts.saturating_add(1)));
     }
@@ -203,11 +219,11 @@ impl ChildBackoff {
 }
 
 /// The wait after `attempts` earlier attempts in a row that did not succeed: `first` doubled
-/// once for each, up to [`MAX_BACKOFF`].
-fn grown(first: Duration, attempts: u32) -> Duration {
+/// once for each, up to `max`.
+fn grown(first: Duration, attempts: u32, max: Duration) -> Duration {
     first
         .saturating_mul(2u32.saturating_pow(attempts.min(16)))
-        .min(MAX_BACKOFF)
+        .min(max)
 }
 
 /// What this device enrolls with: its keys and the facts the parent's log holds for it.
@@ -869,7 +885,7 @@ async fn direct_head<H: SyncHost>(
 
 #[cfg(test)]
 mod tests {
-    use super::{ChildBackoff, Held, MAX_BACKOFF, grown};
+    use super::{ChildBackoff, Held, MAX_BACKOFF, NOT_LISTED_MAX_BACKOFF, grown};
     use ganbaru_sync_contracts::{ProposalRejection, SpaceId};
     use std::time::{Duration, Instant};
 
@@ -901,18 +917,23 @@ mod tests {
     #[test]
     fn a_wait_doubles_with_each_attempt_up_to_the_bound() {
         let first = Duration::from_secs(30);
-        assert_eq!(grown(first, 0), first);
-        assert_eq!(grown(first, 1), Duration::from_secs(60));
-        assert_eq!(grown(first, 3), Duration::from_secs(240));
-        assert_eq!(grown(first, 20), MAX_BACKOFF);
-        assert_eq!(grown(first, u32::MAX), MAX_BACKOFF);
+        assert_eq!(grown(first, 0, MAX_BACKOFF), first);
+        assert_eq!(grown(first, 1, MAX_BACKOFF), Duration::from_secs(60));
+        assert_eq!(grown(first, 3, MAX_BACKOFF), Duration::from_secs(240));
+        assert_eq!(grown(first, 20, MAX_BACKOFF), MAX_BACKOFF);
+        assert_eq!(grown(first, u32::MAX, MAX_BACKOFF), MAX_BACKOFF);
+        assert_eq!(
+            grown(first, 20, Held::NotListed.max_wait()),
+            NOT_LISTED_MAX_BACKOFF
+        );
     }
 
     #[test]
     fn a_removal_or_closed_space_waits_as_a_refusal() {
         assert_eq!(Held::of(ProposalRejection::CatchingUp), Held::Waiting);
         assert_eq!(Held::of(ProposalRejection::NotAnchor), Held::Waiting);
-        assert_eq!(Held::of(ProposalRejection::NotListed), Held::Refused);
+        assert_eq!(Held::of(ProposalRejection::NotListed), Held::NotListed);
+        assert_eq!(Held::of(ProposalRejection::NotPermitted), Held::Refused);
         assert_eq!(Held::of_failure("member_removed"), Held::Refused);
         assert_eq!(Held::of_failure("space_closed"), Held::Refused);
         assert_eq!(

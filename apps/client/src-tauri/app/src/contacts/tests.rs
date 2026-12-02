@@ -66,12 +66,17 @@ impl Person {
     }
 
     fn card(&self) -> SignedCard {
+        self.card_with_full_name("")
+    }
+
+    /// The card this person hands out, sharing `full_name`.
+    fn card_with_full_name(&self, full_name: &str) -> SignedCard {
         sign_card(
             &ContactCard {
                 public_key: self.key.public_key(),
                 display_name: self.name.to_string(),
                 color: 7,
-                full_name: String::new(),
+                full_name: full_name.to_string(),
                 nonce: self.nonce(),
                 endpoint_hint: "127.0.0.1:43821".to_string(),
                 coordinator_fingerprint: Some([9u8; 32]),
@@ -1886,4 +1891,69 @@ async fn collaboration_records_survive_a_reload_and_never_move_back() {
         ended,
         "a stale copy keeps the later state"
     );
+}
+
+#[tokio::test]
+async fn contact_reads_carry_the_full_name_of_the_stored_card() {
+    let pool = migrated_memory_pool().await;
+    let ada = Person::new("Ada");
+    let grace = Person::new("Grace");
+    let other = Person::new("Other");
+    insert_contact_with_card(&pool, &ada, &ada.card().text()).await;
+    insert_contact_with_card(
+        &pool,
+        &grace,
+        &grace.card_with_full_name("Grace Hopper").text(),
+    )
+    .await;
+    insert_contact_with_card(
+        &pool,
+        &other,
+        &ada.card_with_full_name("Ada Lovelace").text(),
+    )
+    .await;
+
+    let full_names = |views: Vec<super::ContactView>| {
+        views
+            .into_iter()
+            .map(|view| (view.display_name, view.full_name))
+            .collect::<Vec<_>>()
+    };
+    let views = super::contact_views(store::list_contacts(&pool).await.unwrap());
+    assert_eq!(
+        full_names(views),
+        [
+            ("Ada".to_string(), None),
+            ("Grace".to_string(), Some("Grace Hopper".to_string())),
+            ("Other".to_string(), None),
+        ],
+        "a card with no full name, or one signed by someone else, shares none"
+    );
+
+    insert_contact_with_card(&pool, &ada, &ada.card_with_full_name("Ada Lovelace").text()).await;
+    let views = super::contact_views(store::list_contacts(&pool).await.unwrap());
+    assert_eq!(views[0].full_name.as_deref(), Some("Ada Lovelace"));
+}
+
+#[tokio::test]
+async fn a_received_request_carries_the_full_name_of_its_card() {
+    let pool = migrated_memory_pool().await;
+    let recipient = Person::new("Recipient");
+    let requester = Person::new("Requester");
+    let request_id = "request-full-name";
+    requests::receive_request(
+        &pool,
+        &recipient.identity,
+        store::now(),
+        &encode_nonce(&recipient.nonce()),
+        &requester.card_with_full_name("Requester Full").text(),
+        request_id,
+        &requester.request_signature(&recipient.nonce(), request_id),
+    )
+    .await
+    .unwrap();
+
+    let views = super::request_views(&store::list_requests(&pool).await.unwrap());
+    assert_eq!(views.len(), 1);
+    assert_eq!(views[0].full_name.as_deref(), Some("Requester Full"));
 }

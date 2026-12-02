@@ -96,19 +96,6 @@ export function differingPublishedName(name: string, publishedName: string | nul
 }
 
 /**
- * The full name a card shows under the person's names, only when it adds to them.
- *
- * @param shownNames The names the card already shows, such as the lead name and the published name.
- * @param fullName The full name the person shares, or `null`.
- */
-export function addedFullName(shownNames: readonly (string | null)[], fullName: string | null): string | null {
-  const full = fullName?.trim();
-  if (!full) return null;
-  const folded = full.toLocaleLowerCase();
-  return shownNames.some((name) => name?.trim().toLocaleLowerCase() === folded) ? null : full;
-}
-
-/**
  * The avatar view of a card subject, drawn the same way as the person's message avatars.
  *
  * @param subject The card subject.

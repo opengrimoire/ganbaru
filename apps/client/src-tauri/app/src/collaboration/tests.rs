@@ -743,6 +743,7 @@ fn contact_with_trust(kind: &str, expires_at: Option<&str>) -> crate::contacts::
         public_key: "ada".to_owned(),
         display_name: "Ada".to_owned(),
         color: 0,
+        card: None,
         state: "active".to_owned(),
         invite_trust: kind.to_owned(),
         invite_trust_expires_at: expires_at.map(str::to_owned),

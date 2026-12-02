@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import type { ChatConversationPersonRead } from "$lib/chat/contracts";
 import { keyHue } from "$lib/components/sharing/person-color";
 import {
-  addedFullName,
   authorPersonCardSubject,
   canOfferDirectMessage,
   differingPublishedName,
@@ -82,16 +81,6 @@ describe("published names", () => {
     expect(differingPublishedName("Ana", " ana ")).toBeNull();
     expect(differingPublishedName("Ana", null)).toBeNull();
     expect(differingPublishedName("Ana", "  ")).toBeNull();
-  });
-});
-
-describe("full names", () => {
-  it("shows a shared full name only when the card does not already show it", () => {
-    expect(addedFullName(["Bee", "Beatriz"], " Beatriz Ruiz ")).toBe("Beatriz Ruiz");
-    expect(addedFullName(["Beatriz Ruiz", null], "beatriz ruiz")).toBeNull();
-    expect(addedFullName(["Bee", "Beatriz Ruiz"], "Beatriz Ruiz")).toBeNull();
-    expect(addedFullName(["Bee", null], null)).toBeNull();
-    expect(addedFullName(["Bee", null], "   ")).toBeNull();
   });
 });
 

@@ -156,12 +156,25 @@ pub(crate) fn color_from_row(value: i64) -> u8 {
         .unwrap_or(30)
 }
 
+/// The full name a stored card shares, `None` when the person shares none or the card does not
+/// verify or belongs to another key. Cards replicate between linked devices, so the read checks
+/// the card again instead of trusting the row.
+pub(crate) fn card_full_name(card: Option<&str>, public_key: &str) -> Option<String> {
+    let signed = ganbaru_contacts::decode_card_text(card?).ok()?;
+    if signed.card.public_key.to_text() != public_key || signed.card.full_name.is_empty() {
+        return None;
+    }
+    Some(signed.card.full_name)
+}
+
 #[derive(Debug, Clone, FromRow)]
 pub(crate) struct ContactRow {
     pub id: String,
     pub public_key: String,
     pub display_name: String,
     pub color: i64,
+    /// The person's signed card in text form, absent for a person blocked before any card arrived.
+    pub card: Option<String>,
     pub state: String,
     pub invite_trust: String,
     pub invite_trust_expires_at: Option<String>,
@@ -186,10 +199,12 @@ impl ContactRow {
             Some(&self.created_at),
             Some(&self.updated_at),
         ])?;
+        let full_name = card_full_name(self.card.as_deref(), &self.public_key);
         Ok(ContactView {
             id: self.id,
             public_key: self.public_key,
             display_name: self.display_name,
+            full_name,
             color: color_from_row(self.color),
             state,
             invite_trust: parse_trust(&self.invite_trust)?,
@@ -212,6 +227,8 @@ pub(crate) struct RequestRow {
     pub public_key: String,
     pub display_name: String,
     pub color: i64,
+    /// The requester's or recipient's signed card in text form.
+    pub card: String,
     pub endpoint_hint: String,
     pub coordinator_fingerprint: String,
     pub invite_trust: String,
@@ -245,6 +262,7 @@ impl RequestRow {
             public_key: self.public_key.clone(),
             contact_id: public_key.contact_id(),
             display_name: self.display_name.clone(),
+            full_name: card_full_name(Some(&self.card), &self.public_key),
             color: color_from_row(self.color),
             verification_code: public_key.verification_code(),
             invite_trust: parse_trust(&self.invite_trust)?,
@@ -260,11 +278,11 @@ impl RequestRow {
     }
 }
 
-const CONTACT_COLUMNS: &str = "id, public_key, display_name, color, state, invite_trust, \
+const CONTACT_COLUMNS: &str = "id, public_key, display_name, color, card, state, invite_trust, \
     invite_trust_expires_at, message_trust, message_trust_expires_at, accepted_at, blocked_at, \
     revision, created_at, updated_at";
 
-const REQUEST_COLUMNS: &str = "id, direction, public_key, display_name, color, \
+const REQUEST_COLUMNS: &str = "id, direction, public_key, display_name, color, card, \
     endpoint_hint, coordinator_fingerprint, invite_trust, message_trust, state, expires_at, \
     last_attempt_at, last_error_code, revision, created_at, updated_at";
 

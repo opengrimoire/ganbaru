@@ -3,6 +3,7 @@
   import Ellipsis from "@lucide/svelte/icons/ellipsis";
   import { levelForCapabilities, readGrantableLevel, type GrantableAccessLevel } from "$lib/components/contacts/model";
   import MemberRow from "$lib/components/contacts/MemberRow.svelte";
+  import { addedFullName } from "$lib/contacts/names";
   import Loading from "$lib/components/ui/Loading.svelte";
   import MiniDatePicker from "$lib/components/ui/MiniDatePicker.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
@@ -26,6 +27,7 @@
   let {
     row,
     displayName,
+    fullName = null,
     grantableLevels,
     ownAccessEndsAt,
     anchoredHere,
@@ -40,6 +42,8 @@
     row: AccessRow;
     /** The name to show, already resolved for the viewer's own row and for people no source names. */
     displayName: string;
+    /** The full name the person shares, shown under the name when it differs. */
+    fullName?: string | null;
     /** Levels the viewer may grant, never above their own access. */
     grantableLevels: readonly GrantableAccessLevel[];
     /** When the viewer's own access ends; an end date offered here never goes past it. */
@@ -167,7 +171,7 @@
   }
 </script>
 
-<MemberRow name={displayName} detail={caption} stacked>
+<MemberRow name={displayName} subtitle={addedFullName([displayName], fullName)} detail={caption} stacked>
   {#snippet avatar()}<SharePersonAvatar personKey={row.personKey} name={displayName} hue={row.hue} isSelf={row.isSelf} size={AVATAR_SIZE} />{/snippet}
   {#snippet trailing()}
     {#if pending}<Loading layout="inline" delay={0} label={t("collaboration.share.loading")} />{/if}

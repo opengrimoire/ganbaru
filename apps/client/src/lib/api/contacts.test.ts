@@ -22,6 +22,7 @@ const contact = {
   id: "contact-1",
   publicKey: "b".repeat(43),
   displayName: "Ada",
+  fullName: "Ada Lovelace",
   color: 7,
   state: "active",
   inviteTrust: "seven_days",
@@ -41,6 +42,7 @@ const request = {
   publicKey: "c".repeat(43),
   contactId: "person:zyxwvutsrqponmlkjihgfedcba543210",
   displayName: "Grace",
+  fullName: null,
   color: 3,
   verificationCode: "ABCD-EFGH-JKMN",
   inviteTrust: "not_allowed",
@@ -60,6 +62,8 @@ describe("parseContactsSnapshot", () => {
     const snapshot = parseContactsSnapshot({ identity: null, contacts: [contact], requests: [request] });
     expect(snapshot.identity).toBeNull();
     expect(snapshot.contacts[0]?.inviteTrust).toBe("seven_days");
+    expect(snapshot.contacts[0]?.fullName).toBe("Ada Lovelace");
+    expect(snapshot.requests[0]?.fullName).toBeNull();
     expect(snapshot.requests[0]?.lastErrorCode).toBe("recipient_unreachable");
   });
 
@@ -87,6 +91,7 @@ describe("parseContactsSnapshot", () => {
     expect(() => parseContactsSnapshot({ identity, contacts: [{ ...contact, inviteTrust: "forever" }], requests: [] })).toThrow();
     expect(() => parseContactsSnapshot({ identity, contacts: [{ ...contact, state: "muted" }], requests: [] })).toThrow();
     expect(() => parseContactsSnapshot({ identity, contacts: [{ ...contact, color: 32 }], requests: [] })).toThrow();
+    expect(() => parseContactsSnapshot({ identity, contacts: [{ ...contact, fullName: 7 }], requests: [] })).toThrow();
     expect(() => parseContactsSnapshot({ identity, contacts: [], requests: [{ ...request, direction: "both" }] })).toThrow();
   });
 });

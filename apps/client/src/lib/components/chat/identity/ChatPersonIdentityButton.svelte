@@ -7,12 +7,12 @@
     type CollaborationErrorCode,
   } from "$lib/api/collaboration";
   import {
-    addedFullName,
     canOfferDirectMessage,
     differingPublishedName,
     personCardAvatar,
     type ChatPersonCardSubject,
   } from "$lib/chat/timeline/person-card";
+  import { addedFullName } from "$lib/contacts/names";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { useChat } from "$lib/stores/chat.svelte";
   import { getContacts } from "$lib/stores/contacts.svelte";
@@ -61,8 +61,17 @@
   const visibleTriggerLabel = $derived(triggerLabel
     ?? (presentation === "mention" ? `@${shown.name}` : shown.name));
   const goesBy = $derived(shown.kind === "person" ? differingPublishedName(shown.name, shown.publishedName) : null);
-  const fullName = $derived(shown.kind === "person" ? addedFullName([shown.name, goesBy], shown.fullName) : null);
+  /**
+   * The full name the space shares, else the one the person's contact card shares, such as for a partner whose space
+   * row predates it.
+   */
+  const fullName = $derived(shown.kind === "person" ? addedFullName([shown.name, goesBy], shown.fullName ?? contactFullName(shown.personKey)) : null);
   const projectId = $derived(chat.directConversation ? null : chat.selectedChannel?.projectId ?? null);
+
+  function contactFullName(personKey: string | null): string | null {
+    if (!personKey) return null;
+    return contacts.activeContacts.find((contact) => contact.publicKey === personKey)?.fullName ?? null;
+  }
 
   $effect(() => {
     if (!wanted || !loadSubject) return;

@@ -111,6 +111,8 @@ pub struct LocalCardView {
 #[serde(rename_all = "camelCase")]
 pub struct ParsedCardView {
     pub display_name: String,
+    /// The full name the card shares, absent when the person shares none.
+    pub full_name: Option<String>,
     pub color: u8,
     pub verification_code: String,
     pub public_key: String,
@@ -127,6 +129,8 @@ pub struct ContactView {
     pub id: String,
     pub public_key: String,
     pub display_name: String,
+    /// The full name the contact's card shares, absent when they share none.
+    pub full_name: Option<String>,
     pub color: u8,
     pub state: ContactState,
     pub invite_trust: TrustKind,
@@ -148,6 +152,8 @@ pub struct ContactRequestView {
     pub public_key: String,
     pub contact_id: String,
     pub display_name: String,
+    /// The full name the request's card shares, absent when the person shares none.
+    pub full_name: Option<String>,
     pub color: u8,
     pub verification_code: String,
     pub invite_trust: TrustKind,
@@ -332,6 +338,7 @@ pub async fn contacts_parse_card<R: Runtime>(
             .is_some();
     Ok(ParsedCardView {
         display_name: signed.card.display_name.clone(),
+        full_name: Some(signed.card.full_name.clone()).filter(|name| !name.is_empty()),
         color: signed.card.color,
         verification_code: signed.verification_code(),
         contact_id: signed.card.public_key.contact_id(),

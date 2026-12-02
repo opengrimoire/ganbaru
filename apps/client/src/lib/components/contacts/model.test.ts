@@ -13,11 +13,12 @@ import {
   placeholderCardMatrix,
 } from "./model";
 
-function contact(name: string): Contact {
+function contact(name: string, fullName: string | null = null): Contact {
   return {
     id: `person:${name}`,
     publicKey: `key-${name}`,
     displayName: name,
+    fullName,
     color: 1,
     state: "active",
     inviteTrust: "not_allowed",
@@ -47,6 +48,11 @@ describe("participantGroup", () => {
 
   it("matches part of a name in any letter case", () => {
     expect(group([ada, grace], none, none, " RAC ").matching).toEqual([grace]);
+  });
+
+  it("matches the full name a contact shares", () => {
+    const bee = contact("Bee", "Beatriz Ruiz");
+    expect(group([ada, bee], none, none, "ruiz").matching).toEqual([bee]);
   });
 
   it("says why nobody is offered", () => {

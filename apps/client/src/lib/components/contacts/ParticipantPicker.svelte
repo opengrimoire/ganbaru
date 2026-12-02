@@ -21,6 +21,7 @@
   import { floatPanel } from "./float-panel";
   import { AGENT_PARTICIPANT, CONTACT_PARTICIPANT, participantGroup, type ParticipantSelection } from "./model";
   import PersonAvatar from "./PersonAvatar.svelte";
+  import PersonNameLines from "./PersonNameLines.svelte";
 
   /**
    * The one member picker: contacts and agents in one searchable list with multi-selection chips, the way
@@ -178,7 +179,7 @@
         <label class="menu-item cursor-pointer gap-2.5">
           <Checkbox checked={selectedContactKeys.has(contact.publicKey)} onChange={(checked) => setContactSelected(contact.publicKey, checked)} />
           <PersonAvatar displayName={contact.displayName} color={contact.color} size={AVATAR_SIZE} />
-          <span class="min-w-0 flex-1 truncate" dir="auto">{contact.displayName}</span>
+          <PersonNameLines person={contact} />
         </label>
       {/each}
     {/if}

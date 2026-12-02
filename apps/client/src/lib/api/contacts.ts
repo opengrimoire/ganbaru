@@ -67,6 +67,8 @@ export interface LocalContactCard {
 
 export interface ParsedContactCard {
   displayName: string;
+  /** The full name the card shares, `null` when the person shares none. */
+  fullName: string | null;
   color: number;
   verificationCode: string;
   publicKey: string;
@@ -81,6 +83,8 @@ export interface Contact {
   id: string;
   publicKey: string;
   displayName: string;
+  /** The full name the contact's card shares, `null` when they share none. */
+  fullName: string | null;
   color: number;
   state: ContactState;
   inviteTrust: ContactTrustKind;
@@ -100,6 +104,8 @@ export interface ContactRequest {
   publicKey: string;
   contactId: string;
   displayName: string;
+  /** The full name the request's card shares, `null` when the person shares none. */
+  fullName: string | null;
   color: number;
   verificationCode: string;
   inviteTrust: ContactTrustKind;
@@ -198,6 +204,7 @@ export function parseParsedContactCard(value: unknown): ParsedContactCard {
   const record = readRecord(value, "parsed card");
   return {
     displayName: readString(record.displayName, "parsed card.displayName"),
+    fullName: readNullable(record.fullName, "parsed card.fullName", readString),
     color: readColor(record.color, "parsed card.color"),
     verificationCode: readString(record.verificationCode, "parsed card.verificationCode"),
     publicKey: readString(record.publicKey, "parsed card.publicKey"),
@@ -216,6 +223,7 @@ function readContact(value: unknown, label: string): Contact {
     id: readString(record.id, `${label}.id`),
     publicKey: readString(record.publicKey, `${label}.publicKey`),
     displayName: readString(record.displayName, `${label}.displayName`),
+    fullName: readNullable(record.fullName, `${label}.fullName`, readString),
     color: readColor(record.color, `${label}.color`),
     state: readEnum(record.state, CONTACT_STATES, `${label}.state`),
     inviteTrust: readEnum(record.inviteTrust, CONTACT_TRUST_KINDS, `${label}.inviteTrust`),
@@ -238,6 +246,7 @@ function readRequest(value: unknown, label: string): ContactRequest {
     publicKey: readString(record.publicKey, `${label}.publicKey`),
     contactId: readString(record.contactId, `${label}.contactId`),
     displayName: readString(record.displayName, `${label}.displayName`),
+    fullName: readNullable(record.fullName, `${label}.fullName`, readString),
     color: readColor(record.color, `${label}.color`),
     verificationCode: readString(record.verificationCode, `${label}.verificationCode`),
     inviteTrust: readEnum(record.inviteTrust, CONTACT_TRUST_KINDS, `${label}.inviteTrust`),

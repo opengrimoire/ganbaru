@@ -7,6 +7,7 @@
 import { COLLABORATION_CAPABILITIES, type AccessLevel, type CollaborationCapability } from "$lib/api/collaboration";
 import type { Contact } from "$lib/api/contacts";
 import type { ChatAiAgentRead } from "$lib/chat/contracts";
+import { personMatchesQuery } from "$lib/contacts/names";
 
 /** What the participant picker confirms. Agents and contacts keep their own types, so neither can stand in for the other. */
 export interface ParticipantSelection {
@@ -17,18 +18,19 @@ export interface ParticipantSelection {
 /** How one kind of participant is identified and searched in the picker. */
 export interface ParticipantKind<T> {
   id: (entry: T) => string;
-  name: (entry: T) => string;
+  /** Whether the entry matches the search; an empty search matches every entry. */
+  matches: (entry: T, query: string) => boolean;
 }
 
 export const AGENT_PARTICIPANT: ParticipantKind<ChatAiAgentRead> = {
   id: (agent) => agent.participant.id,
-  name: (agent) => agent.participant.displayName,
+  matches: (agent, query) => agent.participant.displayName.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()),
 };
 
-/** A contact is identified by its person key, the identity other people's records name it by. */
+/** A contact is identified by its person key, the identity other people's records name it by, and found by the display name or the full name it shares. */
 export const CONTACT_PARTICIPANT: ParticipantKind<Contact> = {
   id: (contact) => contact.publicKey,
-  name: (contact) => contact.displayName,
+  matches: personMatchesQuery,
 };
 
 /** One group of the picker: why it offers nobody, or who it offers, with the selected entries in list order. */
@@ -51,9 +53,8 @@ export function participantGroup<T>(
   selectedIds: ReadonlySet<string>,
   query: string,
 ): ParticipantGroup<T> {
-  const needle = query.trim().toLocaleLowerCase();
   const candidates = entries.filter((entry) => !memberIds.has(kind.id(entry)));
-  const matching = candidates.filter((entry) => kind.name(entry).toLocaleLowerCase().includes(needle));
+  const matching = candidates.filter((entry) => kind.matches(entry, query));
   const selected = candidates.filter((entry) => selectedIds.has(kind.id(entry)));
   if (entries.length === 0) return { status: "empty", matching, selected };
   if (candidates.length === 0) return { status: "allAdded", matching, selected };

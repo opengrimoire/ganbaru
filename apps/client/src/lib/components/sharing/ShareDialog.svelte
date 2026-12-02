@@ -13,6 +13,7 @@
   import Loading from "$lib/components/ui/Loading.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
+  import { getContacts } from "$lib/stores/contacts.svelte";
   import { getInvitations } from "$lib/stores/invitations.svelte";
   import { getPreferences } from "$lib/stores/preferences.svelte";
   import { getScopeCodes } from "$lib/stores/scope-codes.svelte";
@@ -54,6 +55,7 @@
 
   const localization = getLocalization();
   const { t } = localization;
+  const contacts = getContacts();
   const preferences = getPreferences();
   const sharing = getSharing();
   const invitations = getInvitations();
@@ -158,6 +160,12 @@
   function rowName(row: AccessRow): string {
     if (row.isSelf) return localName;
     return row.name ?? t("collaboration.share.unknownPerson");
+  }
+
+  /** The full name a person's contact card shares, `null` for the viewer and for people who are not contacts. */
+  function rowFullName(row: AccessRow): string | null {
+    if (row.isSelf) return null;
+    return contacts.contacts.find((contact) => contact.publicKey === row.personKey)?.fullName ?? null;
   }
 
   /** Whether the dialog still shows the same item after a confirmation, so a late answer never acts on another. */
@@ -374,6 +382,7 @@
             <ShareAccessRow
               row={desktopActions ? row : readOnlyRow(row)}
               displayName={rowName(row)}
+              fullName={rowFullName(row)}
               grantableLevels={view.grantableLevels}
               ownAccessEndsAt={view.ownAccessEndsAt}
               anchoredHere={view.anchoredHere}

@@ -23,6 +23,7 @@ import {
   type ContactTrustChoice,
 } from "$lib/api/contacts";
 import { listenSyncApplied } from "$lib/api/sync";
+import { personMatchesQuery } from "$lib/contacts/names";
 import { onActiveVaultIdentityChange } from "$lib/vault/active-vault";
 import { registerNotesMentionLabelSource } from "$lib/notes/rich-text/mention-labels";
 
@@ -200,9 +201,7 @@ async function runCardCommand(run: () => Promise<LocalContactCard>, kind: Comman
 }
 
 function filterContacts(list: readonly Contact[], query: string): Contact[] {
-  const needle = query.trim().toLocaleLowerCase();
-  if (!needle) return [...list];
-  return list.filter((contact) => contact.displayName.toLocaleLowerCase().includes(needle));
+  return list.filter((contact) => personMatchesQuery(contact, query));
 }
 
 /** Contacts runtime state: the local card, contacts, requests, and the actions that change them. */

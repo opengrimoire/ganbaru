@@ -15,6 +15,7 @@ const contact: Contact = {
   id: "contact:ana",
   publicKey: "key-ana",
   displayName: "Ana",
+  fullName: null,
   color: 2,
   state: "active",
   inviteTrust: "not_allowed",

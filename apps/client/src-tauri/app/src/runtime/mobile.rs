@@ -572,6 +572,12 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             #[cfg(mobile)]
             crate::collaboration::mobile::collaboration_remove_person,
             #[cfg(mobile)]
+            crate::collaboration::mobile::collaboration_set_channel_admin,
+            #[cfg(mobile)]
+            crate::collaboration::mobile::collaboration_leave_private_channel,
+            #[cfg(mobile)]
+            crate::collaboration::mobile::collaboration_leave_blockers,
+            #[cfg(mobile)]
             crate::collaboration::mobile::collaboration_withdraw_invitation,
             #[cfg(mobile)]
             crate::collaboration::mobile::collaboration_share,

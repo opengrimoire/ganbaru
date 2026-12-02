@@ -33,6 +33,7 @@ function access(sharing: ScopeAccess["sharing"], ownCapabilities: CollaborationC
     childSpacesOpen: false,
     shareBlock: null,
     earlierShares: [],
+    channelFrozen: false,
   };
 }
 

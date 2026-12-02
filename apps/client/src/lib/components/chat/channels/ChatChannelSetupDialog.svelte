@@ -28,7 +28,11 @@
   import { useProjects } from "$lib/stores/projects.svelte";
   import { getSettingsLauncher } from "$lib/stores/settings-launcher.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
-  import { CollaborationError, startPrivateChannel } from "$lib/api/collaboration";
+  import { CollaborationError, leavePrivateChannel, removeMember as removeScopeMember, setChannelAdmin, startPrivateChannel } from "$lib/api/collaboration";
+  import { channelAdminView, type ChannelPersonRow } from "$lib/chat/channel-admins";
+  import { activeConfirmation, requestConfirmation } from "$lib/components/ui/confirmation.svelte";
+  import SharePersonAvatar from "$lib/components/sharing/SharePersonAvatar.svelte";
+  import { getChannelAccess } from "$lib/stores/channel-access.svelte";
   import { createPrivateChannel } from "$lib/api/private-channels";
   import type { PrivateSetupReport } from "$lib/chat/private-conversations";
   import ChatPrivateChannelOption from "./ChatPrivateChannelOption.svelte";
@@ -90,6 +94,24 @@
    */
   let privateViaLinkedDesktop = $state(false);
   const startsElsewhere = $derived(!currentChannel && privateChannel && privateViaLinkedDesktop);
+
+  const channelAccess = getChannelAccess();
+  /** The people and admins of an existing private channel, null for any other channel or before its access is read. */
+  const admins = $derived.by(() => {
+    if (!currentChannel) return null;
+    const read = channelAccess.read(currentChannel.id);
+    const access = read.phase === "loaded" ? read.access
+      : read.phase === "loading" && read.previous?.kind === "access" ? read.previous.access
+      : null;
+    return access ? channelAdminView(access) : null;
+  });
+  /** The leave in progress: picking the next admin, or the request running. */
+  let leaving = $state<{ phase: "idle" } | { phase: "picking"; successorKey: string | null } | { phase: "running" }>({ phase: "idle" });
+  let peopleBusy = $state(false);
+
+  $effect(() => {
+    if (currentChannel) channelAccess.ensure(currentChannel.id);
+  });
 
   const memberAgents = $derived(chat.agents.filter((agent) => selectedAgentIds.has(agent.participant.id)));
   const localName = $derived(preferences.profileDisplayName.trim() || t("contacts.you"));
@@ -219,8 +241,77 @@
     }
   }
 
+  function personName(person: ChannelPersonRow): string {
+    return person.name ?? t("chat.organization.unknownPerson");
+  }
+
+  /** The localized message of a failed people change. */
+  function peopleError(cause: unknown): string {
+    return cause instanceof CollaborationError
+      ? t(`collaboration.share.error.${cause.code}`)
+      : chatErrorMessage(cause, t("chatErrors.actions.membersAction"));
+  }
+
+  async function changeAdmin(person: ChannelPersonRow, admin: boolean): Promise<void> {
+    if (!currentChannel || peopleBusy || person.admin === admin) return;
+    peopleBusy = true;
+    error = null;
+    try {
+      await setChannelAdmin(currentChannel.id, person.personKey, admin);
+    } catch (cause: unknown) {
+      error = peopleError(cause);
+    } finally {
+      peopleBusy = false;
+    }
+  }
+
+  async function removePerson(person: ChannelPersonRow): Promise<void> {
+    const channelId = currentChannel?.id;
+    if (!channelId || peopleBusy) return;
+    const name = personName(person);
+    const confirmed = await requestConfirmation({
+      title: t("chat.organization.removePersonTitle", name),
+      message: t("chat.organization.removePersonMessage"),
+      confirmLabel: t("collaboration.share.row.remove"),
+      danger: true,
+    });
+    if (!confirmed || peopleBusy) return;
+    peopleBusy = true;
+    error = null;
+    try {
+      await removeScopeMember({ kind: "chat_channel", rootKey: channelId }, person.personKey);
+    } catch (cause: unknown) {
+      error = peopleError(cause);
+    } finally {
+      peopleBusy = false;
+    }
+  }
+
+  /** Opens the leave step: the last admin picks the next one there, and anyone else confirms. */
+  function startLeave(): void {
+    if (!admins || leaving.phase !== "idle") return;
+    leaving = { phase: "picking", successorKey: admins.leaveNeedsSuccessor ? (admins.successors[0]?.personKey ?? null) : null };
+  }
+
+  async function leave(): Promise<void> {
+    const channelId = currentChannel?.id;
+    const current = leaving;
+    if (!channelId || !admins || current.phase !== "picking") return;
+    if (admins.leaveNeedsSuccessor && current.successorKey === null) return;
+    leaving = { phase: "running" };
+    error = null;
+    try {
+      await leavePrivateChannel(channelId, admins.leaveNeedsSuccessor ? current.successorKey : null);
+      leaving = { phase: "idle" };
+      onCancel();
+    } catch (cause: unknown) {
+      error = peopleError(cause);
+      leaving = current;
+    }
+  }
+
   function handleKeydown(event: KeyboardEvent): void {
-    if (removal) return;
+    if (removal || activeConfirmation() !== null) return;
     if (event.key === "Tab" && dialog) {
       trapModalTabKey(dialog, event);
       return;
@@ -293,8 +384,28 @@
         <ul class="member-list">
           <MemberRow name={localName} detail={localDetail}>
             {#snippet avatar()}<LocalPersonAvatar size={MEMBER_AVATAR_SIZE} />{/snippet}
-            {#snippet trailing()}<MemberRoleChip label={t("contacts.role.owner")} />{/snippet}
+            {#snippet trailing()}
+              {#if !admins}<MemberRoleChip label={t("contacts.role.owner")} />
+              {:else if admins.viewerIsAdmin}<MemberRoleChip label={t("contacts.role.administrator")} />{/if}
+            {/snippet}
           </MemberRow>
+          {#if admins}
+            {#each admins.people as person (person.personKey)}
+              <MemberRow name={personName(person)}>
+                {#snippet avatar()}<SharePersonAvatar personKey={person.personKey} name={personName(person)} hue={person.hue} size={MEMBER_AVATAR_SIZE} />{/snippet}
+                {#snippet trailing()}
+                  {#if person.canChangeAdmin}
+                    <MemberRoleSelect ariaLabel={t("contacts.role.label")} roles={["administrator", "member"]} value={person.admin ? "administrator" : "member"} onChange={(role) => void changeAdmin(person, role === "administrator")} />
+                  {:else if person.admin}
+                    <MemberRoleChip label={t("contacts.role.administrator")} />
+                  {/if}
+                  {#if person.canRemove}
+                    <button type="button" class="dialog-icon-button" aria-label={t("chat.organization.removePerson", personName(person))} disabled={peopleBusy} onclick={() => void removePerson(person)}><X size={14} /></button>
+                  {/if}
+                {/snippet}
+              </MemberRow>
+            {/each}
+          {:else}
           {#each currentMembers.people as membership (membership.participant.id)}
             <MemberRow name={membership.participant.displayName}>
               {#snippet avatar()}<ChatParticipantAvatar participant={membership.participant} size={MEMBER_AVATAR_SIZE} />{/snippet}
@@ -304,7 +415,9 @@
               {/snippet}
             </MemberRow>
           {/each}
+          {/if}
         </ul>
+        {#if admins?.frozen}<p class="text-panel-detail text-muted-foreground">{t("chat.organization.channelFrozen")}</p>{/if}
         <span class="member-group-label">{t("chat.organization.agents")}</span>
         <ul class="member-list">
           {#each memberAgents as agent (agent.participant.id)}
@@ -322,10 +435,44 @@
       </div>
       {/if}
 
+      {#if admins && leaving.phase !== "idle"}
+        <div class="grid gap-1.5">
+          {#if !admins.leaveNeedsSuccessor}
+            <p class="text-panel-detail text-muted-foreground">{t("chat.organization.leaveMessage")}</p>
+          {:else if admins.successors.length === 0}
+            <p class="text-panel-detail text-muted-foreground">{t("chat.organization.noNextAdmin")}</p>
+          {:else}
+            <span class="field-label">{t("chat.organization.nextAdmin")}</span>
+            <Select
+              inline
+              class="w-full"
+              value={leaving.phase === "picking" ? (leaving.successorKey ?? "") : ""}
+              options={admins.successors.map((person) => ({ value: person.personKey, label: personName(person) }))}
+              ariaLabel={t("chat.organization.nextAdmin")}
+              disabled={leaving.phase === "running"}
+              onChange={(value) => { if (leaving.phase === "picking") leaving = { phase: "picking", successorKey: value }; }}
+            />
+            <p class="text-panel-detail text-muted-foreground">{t("chat.organization.nextAdminHint")}</p>
+          {/if}
+          <div class="flex justify-end gap-2">
+            <button type="button" class="chat-secondary-button" disabled={leaving.phase === "running"} onclick={() => { leaving = { phase: "idle" }; }}>{t("common.cancel")}</button>
+            <button
+              type="button"
+              class="chat-secondary-button"
+              disabled={leaving.phase === "running" || (admins.leaveNeedsSuccessor && (leaving.phase !== "picking" || leaving.successorKey === null))}
+              onclick={() => void leave()}
+            >{#if leaving.phase === "running"}<LoaderCircle size={14} class="animate-spin" />{/if}{t("chat.organization.leaveChannel")}</button>
+          </div>
+        </div>
+      {/if}
+
       {#if error}<Notice class="text-panel-detail" message={error} />{/if}
     </div>
 
     <footer class="flex justify-end gap-2 px-5 pt-2 pb-4">
+      {#if admins && leaving.phase === "idle"}
+        <button type="button" class="chat-secondary-button mr-auto" disabled={saving} onclick={startLeave}>{t("chat.organization.leaveChannel")}</button>
+      {/if}
       <button type="button" class="chat-secondary-button" disabled={saving} onclick={dismiss}>{t("common.cancel")}</button>
       <button type="submit" class="chat-primary-button" disabled={saving || !name.trim()}>{#if saving}<LoaderCircle size={14} class="animate-spin" />{/if}{currentChannel ? t("common.save") : t("chat.channels.create")}</button>
     </footer>

@@ -369,6 +369,9 @@ pub struct ScopeAccessView {
     earlier_shares: Vec<EarlierShareView>,
     /// How the changes of a shared scope travel, `None` for a scope that is not shared.
     delivery: Option<ScopeDeliveryView>,
+    /// Whether the scope is a private channel whose owner left and no admin remains to take its
+    /// anchor, so nobody can be added or removed.
+    channel_frozen: bool,
 }
 
 /// Why a private scope cannot be shared from this build and device. The share command refuses
@@ -446,6 +449,12 @@ pub struct ScopeMemberView {
     capabilities: Vec<&'static str>,
     access_ends_at: Option<String>,
     is_self: bool,
+    /// Whether the person administers the private channel the scope is, `false` for any other
+    /// scope.
+    channel_admin: bool,
+    /// For a shared project read by a member who manages its people, how many private channels
+    /// of the project the person founded, as the project's log records them; `0` otherwise.
+    founded_private_channels: u32,
 }
 
 /// One invitation this vault issued for a shared scope.
@@ -514,6 +523,8 @@ fn member_view(
         capabilities: capability_names(member.capabilities),
         access_ends_at: member.access_end_ms.and_then(time_text),
         is_self: member.person == *caller,
+        channel_admin: false,
+        founded_private_channels: 0,
     }
 }
 
@@ -556,6 +567,7 @@ pub(super) async fn access_view(
             invitations: Vec::new(),
             earlier_shares: Vec::new(),
             delivery: None,
+            channel_frozen: false,
         });
     }
     let standing = require_capability(pool, scope, caller, Capabilities::NONE, now_ms).await?;
@@ -569,11 +581,25 @@ pub(super) async fn access_view(
             parent_titles.insert(parent, title);
         }
     }
-    let members = standing
-        .members
-        .iter()
-        .map(|member| member_view(member, standing.space, people, caller, &parent_titles))
-        .collect();
+    let private_channel = scope.kind == ScopeKind::ChatChannel
+        && tree.child_membership == Some(SpaceMembership::Explicit);
+    let counts_founders = scope.kind == ScopeKind::Project
+        && standing
+            .member
+            .capabilities
+            .grants(Capabilities::MANAGE_MEMBERS);
+    let mut members = Vec::with_capacity(standing.members.len());
+    for member in &standing.members {
+        let mut view = member_view(member, standing.space, people, caller, &parent_titles);
+        view.channel_admin = private_channel && super::channel_admins::administers(member);
+        if counts_founders && member.person != *caller {
+            view.founded_private_channels =
+                super::channel_admins::founded_channels(pool, &standing.space, &member.person)
+                    .await?;
+        }
+        members.push(view);
+    }
+    let channel_frozen = private_channel && channel_frozen(pool, standing.space).await?;
     let sees_invitations = standing.member.capabilities.grants(Capabilities::INVITE)
         || standing
             .member
@@ -628,6 +654,7 @@ pub(super) async fn access_view(
         invitations,
         earlier_shares,
         delivery: None,
+        channel_frozen,
     })
 }
 
@@ -1114,6 +1141,15 @@ pub async fn collaboration_remove_person<R: Runtime>(
     let pool = crate::contacts::contacts_pool(&app).await?;
     let (own, _) = own_person(&app, &pool).await?;
     let caller = require_capability(&pool, &target, &own, Capabilities::NONE, now_ms).await?;
+    if person == own {
+        if target.kind == ScopeKind::ChatChannel
+            && space_standing(&pool, &caller.space).await?.child_membership
+                == Some(SpaceMembership::Explicit)
+        {
+            return super::channel_admins::leave_channel(&app, &caller, None).await;
+        }
+        super::channel_admins::hand_over_channels(&app, &pool, &caller.space, &own, &[]).await?;
+    }
     let entry = plan_remove(&caller, &person)?;
     app.state::<SyncRuntime>()
         .request_space_proposal(caller.space, SpaceProposal::Sign(entry))?;
@@ -1471,6 +1507,29 @@ async fn joined_project(
         .is_some_and(|link| link.parent == project_space))
 }
 
+/// Whether the private channel `space` is frozen: its owner left the project and no admin
+/// remains whose desktop could take its anchor, so nobody can be added or removed.
+async fn channel_frozen(pool: &SqlitePool, space: SpaceId) -> Result<bool, CollaborationError> {
+    let mut conn = pool
+        .acquire()
+        .await
+        .map_err(|error| CollaborationError::Failed(format!("acquire a connection: {error}")))?;
+    let Some(charter) = ganbaru_sync::local::installed_charter(&mut conn, space)
+        .await
+        .map_err(|error| CollaborationError::Failed(format!("read the space charter: {error}")))?
+    else {
+        return Ok(false);
+    };
+    let ctx = SpaceContext {
+        space,
+        person_key: charter.charter.founder,
+    };
+    let admins = Engine::vault()
+        .channel_admins(&mut conn, &ctx)
+        .await
+        .map_err(|error| CollaborationError::Failed(format!("read the channel admins: {error}")))?;
+    Ok(admins.is_some_and(|admins| admins.orphaned && admins.successor.is_none()))
+}
 /// The space parent link the selected chain of `space` sequenced, or `None` for a space this
 /// vault holds no charter for or whose log links it to no parent.
 async fn space_parent_link(

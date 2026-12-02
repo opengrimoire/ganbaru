@@ -65,6 +65,13 @@ desktop_only!(
     collaboration_stop_sharing,
     /// Creating a private channel, which founds a child space and signs admissions.
     collaboration_create_private_channel,
+    /// Making a person of a private channel an admin or taking admin away.
+    collaboration_set_channel_admin,
+    /// Leaving a private channel, which may name its next admin.
+    collaboration_leave_private_channel,
+    /// Listing the private channels whose last admin leaving the project would leave without
+    /// one, which only matters to a leave this build refuses.
+    collaboration_leave_blockers,
     /// Opening a direct conversation, which may found a child space and sign an admission.
     collaboration_open_direct_conversation,
     /// Finishing a private conversation's setup, which may found a child space and sign admissions.

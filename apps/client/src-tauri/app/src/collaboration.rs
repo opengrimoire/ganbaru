@@ -12,6 +12,7 @@
 //! those commands with [`CollaborationError::DesktopOnly`].
 
 pub(crate) mod agent_grants;
+pub(crate) mod channel_admins;
 #[cfg(desktop)]
 pub(crate) mod codes;
 pub(crate) mod commands;
@@ -105,6 +106,9 @@ pub enum CollaborationError {
     /// The scope inside a shared space holds rows other people created, so it cannot become a
     /// space of its own.
     HoldsOthersRows(String),
+    /// The caller is the last admin of a private channel, who names another before leaving the
+    /// channel or its project.
+    LastChannelAdmin(String),
     /// The command runs only on a desktop: this device cannot sign, queue, or deliver it.
     #[cfg_attr(desktop, allow(dead_code))]
     DesktopOnly(String),

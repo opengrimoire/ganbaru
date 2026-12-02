@@ -15,6 +15,8 @@ function member(partial: Partial<ScopeMember> & { personKey: string }): ScopeMem
     capabilities: ["comment", "edit_tasks", "edit_notes"],
     accessEndsAt: null,
     isSelf: false,
+    channelAdmin: false,
+    foundedPrivateChannels: 0,
     ...partial,
   };
 }
@@ -36,6 +38,7 @@ function access(partial: Partial<ScopeAccess>): ScopeAccess {
     isChild: false,
     shareBlock: null,
     earlierShares: [],
+    channelFrozen: false,
     ...partial,
   };
 }

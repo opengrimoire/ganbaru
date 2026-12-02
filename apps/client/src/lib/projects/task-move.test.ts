@@ -61,6 +61,8 @@ function member(personId: string, status: MemberStatus = "active"): ScopeMember 
     capabilities: [],
     accessEndsAt: null,
     isSelf: false,
+    channelAdmin: false,
+    foundedPrivateChannels: 0,
   };
 }
 
@@ -77,6 +79,7 @@ function access(sharing: ScopeSharingState, members: ScopeMember[]): ScopeAccess
     childSpacesOpen: false,
     shareBlock: null,
     earlierShares: [],
+    channelFrozen: false,
   };
 }
 

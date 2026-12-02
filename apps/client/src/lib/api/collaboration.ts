@@ -37,6 +37,7 @@ export const COLLABORATION_ERROR_CODES = [
   "membership_fixed",
   "child_spaces_closed",
   "holds_others_rows",
+  "last_channel_admin",
   "desktop_only",
   "failed",
 ] as const;
@@ -329,9 +330,76 @@ export function declineInvitation(id: string): Promise<ReceivedInvitation[]> {
   return invokeCollaborationChange("collaboration_decline", parseReceivedInvitations, { request: { id } });
 }
 
-/** Leaves the space this device joined through the invitation. */
-export function leaveSharedSpace(id: string): Promise<ReceivedInvitation[]> {
-  return invokeCollaborationChange("collaboration_leave", parseReceivedInvitations, { request: { id } });
+/** The admin who succeeds the person leaving in one private channel. */
+export interface ChannelSuccessor {
+  channelId: string;
+  personKey: string;
+}
+
+/**
+ * Leaves the space this device joined through the invitation. Each private channel in it the person is the last admin
+ * of needs a successor, or Rust refuses with `last_channel_admin`.
+ */
+export function leaveSharedSpace(id: string, successors: readonly ChannelSuccessor[] = []): Promise<ReceivedInvitation[]> {
+  return invokeCollaborationChange("collaboration_leave", parseReceivedInvitations, {
+    request: { id, successors: successors.map(({ channelId, personKey }) => ({ channelId, personKey })) },
+  });
+}
+
+/** A person of a private channel who could become its admin. */
+export interface ChannelPerson {
+  personKey: string;
+  /** Absent for a person no source names, so the UI supplies the localized text. */
+  name: string | null;
+}
+
+/** A private channel whose last admin is the viewer, with the people who could succeed them. */
+export interface SoleAdminChannel {
+  channelId: string;
+  /** Absent when this vault holds no channel row. */
+  name: string | null;
+  people: ChannelPerson[];
+}
+
+function readChannelPerson(value: unknown, label: string): ChannelPerson {
+  const record = readRecord(value, label);
+  return {
+    personKey: readString(record.personKey, `${label}.personKey`),
+    name: readNullable(record.name, `${label}.name`, readString),
+  };
+}
+
+function readSoleAdminChannel(value: unknown, label: string): SoleAdminChannel {
+  const record = readRecord(value, label);
+  return {
+    channelId: readString(record.channelId, `${label}.channelId`),
+    name: readNullable(record.name, `${label}.name`, readString),
+    people: readArray(record.people, `${label}.people`, readChannelPerson),
+  };
+}
+
+/** Parses the private channels that block leaving a shared space until each has a successor. */
+export function parseSoleAdminChannels(value: unknown): SoleAdminChannel[] {
+  return readArray(value, "leave blockers", readSoleAdminChannel);
+}
+
+/** The private channels of the space joined through the invitation whose last admin is the viewer. */
+export function listLeaveBlockers(id: string): Promise<SoleAdminChannel[]> {
+  return invokeCollaboration("collaboration_leave_blockers", parseSoleAdminChannels, { request: { id } });
+}
+
+/** Makes a person of a private channel an admin, or takes admin away from them. */
+export function setChannelAdmin(channelId: string, personKey: string, admin: boolean): Promise<void> {
+  return invokeCollaborationChange("collaboration_set_channel_admin", () => undefined, {
+    request: { channelId, personKey, admin },
+  });
+}
+
+/** Leaves a private channel; the last admin names the person who succeeds them. */
+export function leavePrivateChannel(channelId: string, successorKey: string | null): Promise<void> {
+  return invokeCollaborationChange("collaboration_leave_private_channel", () => undefined, {
+    request: successorKey === null ? { channelId } : { channelId, successorKey },
+  });
 }
 
 /** Clears finished invitations from the inbox on this device; the records stay, so a copy that arrives again is still refused. */
@@ -468,6 +536,10 @@ export interface ScopeMember {
   capabilities: CollaborationCapability[];
   accessEndsAt: UtcTimestamp | null;
   isSelf: boolean;
+  /** Whether the person administers the private channel the scope is; false for any other scope. */
+  channelAdmin: boolean;
+  /** For a shared project read by a member who manages its people, how many private channels in it the person started; 0 otherwise. */
+  foundedPrivateChannels: number;
 }
 
 export interface ScopeInvitation {
@@ -502,6 +574,8 @@ export interface ScopeAccess {
   earlierShares: EarlierShare[];
   /** How the changes of a shared scope travel; absent for a private or pending one. */
   delivery?: ScopeDelivery;
+  /** Whether the scope is a private channel whose owner left and no admin remains to take it over, so nobody can be added or removed. */
+  channelFrozen: boolean;
 }
 
 export const RELAY_UNNAMED_REASONS = ["unreachable", "busy", "claimLimit", "notAdmin", "failed"] as const;
@@ -621,6 +695,8 @@ function readScopeMember(value: unknown, label: string): ScopeMember {
     capabilities: readCapabilities(record.capabilities, `${label}.capabilities`),
     accessEndsAt: readNullable(record.accessEndsAt, `${label}.accessEndsAt`, readUtcTimestamp),
     isSelf: readBoolean(record.isSelf, `${label}.isSelf`),
+    channelAdmin: readBoolean(record.channelAdmin, `${label}.channelAdmin`),
+    foundedPrivateChannels: readNonNegativeSafeInteger(record.foundedPrivateChannels, `${label}.foundedPrivateChannels`),
   };
 }
 
@@ -690,6 +766,7 @@ export function parseScopeAccess(value: unknown): ScopeAccess {
     shareBlock: readNullable(record.shareBlock, "scope access.shareBlock", (item, label) => readEnum(item, SHARE_BLOCKS, label)),
     earlierShares: record.earlierShares === undefined ? [] : parseEarlierShares(record.earlierShares, "scope access.earlierShares"),
     ...(record.delivery == null ? {} : { delivery: readScopeDelivery(record.delivery, "scope access.delivery") }),
+    channelFrozen: readBoolean(record.channelFrozen, "scope access.channelFrozen"),
   };
   if (access.sharing !== "shared" && (access.members.length > 0 || access.isOwner)) {
     throw new Error("scope access lists members only for a shared scope");

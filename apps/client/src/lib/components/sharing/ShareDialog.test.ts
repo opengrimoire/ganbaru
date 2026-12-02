@@ -23,6 +23,7 @@ const PRIVATE_ACCESS: ScopeAccess = {
   childSpacesOpen: true,
   shareBlock: null,
   earlierShares: [],
+  channelFrozen: false,
 };
 
 vi.mock("$lib/stores/sharing.svelte", () => ({

@@ -35,6 +35,16 @@ pub struct InvitationRequest {
     id: String,
 }
 
+/// A request to leave the space joined through one received invitation, naming the next admin
+/// of each private channel in it the person is the last admin of.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LeaveRequest {
+    id: String,
+    #[serde(default)]
+    successors: Vec<super::channel_admins::ChannelSuccessor>,
+}
+
 /// The join an accepted invitation started, as the interface shows it.
 #[derive(Debug, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -443,13 +453,15 @@ pub async fn collaboration_decline<R: Runtime>(
     current_views(&app, &pool).await
 }
 
-/// Leaves the space this device joined through invitation `id`. The sync service removes the
-/// person's own grant and purges the space on its next pass.
+/// Leaves the space this device joined through invitation `id`. Each private channel in it the
+/// person is the last admin of first gets the admin `successors` names for it, and the leave is
+/// refused with [`CollaborationError::LastChannelAdmin`] when one has none. The sync service
+/// removes the person's own grant and purges the space on its next pass.
 #[cfg(desktop)]
 #[tauri::command]
 pub async fn collaboration_leave<R: Runtime>(
     app: AppHandle<R>,
-    request: InvitationRequest,
+    request: LeaveRequest,
 ) -> Result<Vec<InvitationView>, CollaborationError> {
     let id = parse_invitation_id(&request.id)?;
     let pool = crate::contacts::contacts_pool(&app).await?;
@@ -469,6 +481,9 @@ pub async fn collaboration_leave<R: Runtime>(
             "the join already ended".to_string(),
         ));
     }
+    let (own, _) = super::scoped::own_person(&app, &pool).await?;
+    super::channel_admins::hand_over_channels(&app, &pool, &join.space, &own, &request.successors)
+        .await?;
     app.state::<crate::sync::SyncRuntime>().leave_space(id)?;
     emit_changed(&app);
     current_views(&app, &pool).await

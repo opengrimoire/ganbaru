@@ -219,7 +219,7 @@
         void confirmThen(
           row.isSelf
             ? { title: t("collaboration.share.confirm.leave", title), message: t("collaboration.share.confirm.leaveMessage"), confirmLabel: t("collaboration.share.row.leave"), danger: true }
-            : { title: t("collaboration.share.confirm.remove", name, itemName), message: t("collaboration.share.confirm.removeMessage"), confirmLabel: t("collaboration.share.row.remove"), danger: true },
+            : { title: t("collaboration.share.confirm.remove", name, itemName), message: t(row.foundedPrivateChannels > 0 ? "collaboration.share.confirm.removeFounderMessage" : "collaboration.share.confirm.removeMessage"), confirmLabel: t("collaboration.share.row.remove"), danger: true },
           { kind: "remove", personKey: row.personKey },
         );
         return;
@@ -396,7 +396,7 @@
             />
           {:else}
             <ShareAccessRow
-              row={{ key: "self", kind: "owner", personKey: "", name: localName, hue: 0, isSelf: true, level: "owner", capabilities: [], accessEndsAt: null, expiresAt: null, parentTitle: null, invitationId: null, actions: { setLevel: false, setEndDate: false, remove: false, withdraw: false, restore: false, transfer: "none" } }}
+              row={{ key: "self", kind: "owner", personKey: "", name: localName, hue: 0, isSelf: true, level: "owner", capabilities: [], accessEndsAt: null, expiresAt: null, parentTitle: null, foundedPrivateChannels: 0, invitationId: null, actions: { setLevel: false, setEndDate: false, remove: false, withdraw: false, restore: false, transfer: "none" } }}
               displayName={localName}
               grantableLevels={[]}
               ownAccessEndsAt={null}

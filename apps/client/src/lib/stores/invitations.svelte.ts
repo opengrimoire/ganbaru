@@ -229,7 +229,7 @@ async function runCommand(action: InboxAction): Promise<void> {
       await declineInvitation(action.id);
       return;
     case "leave":
-      await leaveSharedSpace(action.id);
+      await leaveSharedSpace(action.id, action.successors);
       return;
     case "answerCode":
       // An invitation that did not reach the person stays on its approval row, which the next read lists.

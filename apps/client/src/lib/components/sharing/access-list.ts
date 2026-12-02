@@ -52,6 +52,8 @@ export interface AccessRow {
   expiresAt: UtcTimestamp | null;
   /** Title of the parent space an inherited person comes through; null when unknown or not inherited. */
   parentTitle: string | null;
+  /** How many private channels of the project the person started, as the viewer may know it; 0 otherwise. */
+  foundedPrivateChannels: number;
   /** Set for an invitation row. */
   invitationId: string | null;
   actions: AccessRowActions;
@@ -166,6 +168,7 @@ function memberRow(member: ScopeMember, canManage: boolean, canTransfer: boolean
     accessEndsAt: member.accessEndsAt,
     expiresAt: null,
     parentTitle: kind === "inherited" ? member.parentTitle : null,
+    foundedPrivateChannels: member.foundedPrivateChannels,
     invitationId: null,
     actions: memberActions(member, kind, canManage, canTransfer),
   };
@@ -184,6 +187,7 @@ function invitationRow(invitation: ScopeInvitation, canInvite: boolean): AccessR
     accessEndsAt: null,
     expiresAt: invitation.expiresAt,
     parentTitle: null,
+    foundedPrivateChannels: 0,
     invitationId: invitation.id,
     actions: { ...NO_ACTIONS, withdraw: canInvite },
   };

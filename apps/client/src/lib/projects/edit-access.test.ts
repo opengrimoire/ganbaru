@@ -18,6 +18,7 @@ function access(sharing: ScopeSharingState, ownCapabilities: CollaborationCapabi
     childSpacesOpen: false,
     shareBlock: null,
     earlierShares: [],
+    channelFrozen: false,
   };
 }
 

@@ -42,6 +42,8 @@ const carol: ScopeMember = {
   capabilities: ["comment"],
   accessEndsAt: null,
   isSelf: false,
+  channelAdmin: false,
+  foundedPrivateChannels: 0,
 };
 vi.mock("$lib/stores/project-people.svelte", () => ({
   getProjectPeople: () => ({

@@ -127,6 +127,7 @@ export const collaboration = {
     confirm: {
       remove: (name: string, item: string) => `¿Quitar a ${name} de ${item}?`,
       removeMessage: "Necesitará una nueva invitación para volver.",
+      removeFounderMessage: "Los canales privados que inició conservan a sus personas actuales, salvo que haya hecho admin a alguien más ahí.",
       leave: (item: string) => `¿Salir de ${item}?`,
       leaveMessage: "Necesitarás una nueva invitación para volver.",
       withdraw: (name: string) => `¿Cancelar la invitación para ${name}?`,
@@ -207,6 +208,7 @@ export const collaboration = {
       not_child_space: "Solo un elemento dentro de algo compartido puede seguir a sus personas",
       child_spaces_closed: "Esto ya está compartido con todos en el elemento superior",
       holds_others_rows: "Esto contiene cosas creadas por otras personas, así que no se puede compartir por separado",
+      last_channel_admin: "Primero haz admin a otra persona de tu canal privado",
       membership_fixed: "Quién puede abrir esto se definió al compartirlo",
       desktop_only: "Continúa en una computadora para hacer esto",
       failed: "Algo salió mal",
@@ -284,6 +286,8 @@ export const collaboration = {
       leave: "Salir",
       confirmLeave: (title: string) => `¿Salir de ${title}?`,
       confirmLeaveMessage: "Necesitas una invitación nueva para volver.",
+      nameNextAdmins: "Elige quién dirige cada canal privado del que eres el último admin.",
+      unnamedChannel: "Un canal privado",
     },
     progress: {
       expired: "Venció",

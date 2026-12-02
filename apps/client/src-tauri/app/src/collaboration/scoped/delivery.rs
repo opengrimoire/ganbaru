@@ -358,6 +358,8 @@ mod tests {
             capabilities,
             access_ends_at: None,
             is_self: false,
+            channel_admin: false,
+            founded_private_channels: 0,
         }
     }
 

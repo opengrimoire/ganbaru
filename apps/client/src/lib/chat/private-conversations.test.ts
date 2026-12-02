@@ -53,6 +53,8 @@ function member(overrides: Partial<ScopeMember>): ScopeMember {
     capabilities: ["comment"],
     accessEndsAt: null,
     isSelf: false,
+    channelAdmin: false,
+    foundedPrivateChannels: 0,
     ...overrides,
   };
 }

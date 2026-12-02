@@ -61,15 +61,18 @@ describe("collaboration client", () => {
     const { acceptInvitation, declineInvitation, leaveSharedSpace } = await import("./collaboration");
     await acceptInvitation(invitation.id);
     await declineInvitation(invitation.id);
-    await leaveSharedSpace(invitation.id);
+    await leaveSharedSpace(invitation.id, [{ channelId: "channel-1", personKey: "carol" }]);
     expect(invokeMock.mock.calls.map(([command]) => command)).toEqual([
       "collaboration_accept",
       "collaboration_decline",
       "collaboration_leave",
     ]);
-    for (const [, args] of invokeMock.mock.calls) {
-      expect(args).toEqual({ request: { id: invitation.id } });
-    }
+    const [accept, decline, leave] = invokeMock.mock.calls.map(([, args]) => args);
+    expect(accept).toEqual({ request: { id: invitation.id } });
+    expect(decline).toEqual({ request: { id: invitation.id } });
+    expect(leave).toEqual({
+      request: { id: invitation.id, successors: [{ channelId: "channel-1", personKey: "carol" }] },
+    });
   });
 
   it("sends the ids of the finished invitations to clear", async () => {
@@ -153,6 +156,8 @@ const member = {
   capabilities: ["comment"],
   accessEndsAt: null,
   isSelf: false,
+  channelAdmin: false,
+  foundedPrivateChannels: 0,
 };
 
 const issued = {
@@ -172,6 +177,7 @@ const sharedAccess = {
   members: [member],
   invitations: [issued],
   shareBlock: null,
+  channelFrozen: false,
 };
 
 const scope = { kind: "project", rootKey: "p1" } as const;

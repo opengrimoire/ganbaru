@@ -374,9 +374,9 @@ describe("task and page candidates", () => {
 
 describe("person reference candidates", () => {
   const people: ChatConversationPersonRead[] = [
-    { participantId: "person:self", displayName: null, publishedName: null, personKey: null, hue: null, isSelf: true },
-    { participantId: "person:ana", displayName: "Ana Ruiz", publishedName: null, personKey: "key-ana", hue: 210, isSelf: false },
-    { participantId: "person:unknown", displayName: null, publishedName: null, personKey: null, hue: null, isSelf: false },
+    { participantId: "person:self", displayName: null, publishedName: null, fullName: null, personKey: null, hue: null, isSelf: true },
+    { participantId: "person:ana", displayName: "Ana Ruiz", publishedName: null, fullName: null, personKey: "key-ana", hue: 210, isSelf: false },
+    { participantId: "person:unknown", displayName: null, publishedName: null, fullName: null, personKey: null, hue: null, isSelf: false },
   ];
   const labels = {
     group: "People",

@@ -25,17 +25,23 @@ use crate::manifest::vault::collaboration::{
     agent_group, context_group, grant_group, group, member_group,
 };
 
-/// Checks a member directory row: the name must pass the display text checks every client applies
-/// before it shows another person's name, so a name that could not be shown never replicates.
+/// Checks a member directory row: the name, and the full name when the member shares one, must
+/// pass the display text checks every client applies before it shows another person's name, so a
+/// name that could not be shown never replicates.
 fn validate_member(group: GroupId, value: &Value) -> Result<(), AdapterError> {
     if group != member_group::PROFILE {
         return Ok(());
     }
-    let [Field::Text(name), Field::Integer(_)] = value.fields() else {
+    let [Field::Text(name), Field::Integer(_), Field::Text(full_name)] = value.fields() else {
         return Err(AdapterError("member profile"));
     };
     validate_display_text(name, 4 * MAX_MEMBER_NAME_CHARS)
-        .map_err(|_| AdapterError("member name is not displayable"))
+        .map_err(|_| AdapterError("member name is not displayable"))?;
+    if full_name.is_empty() {
+        return Ok(());
+    }
+    validate_display_text(full_name, 4 * MAX_MEMBER_FULL_NAME_CHARS)
+        .map_err(|_| AdapterError("member full name is not displayable"))
 }
 
 /// Checks a published agent row: the agent id is a published agent's id whose owner is the row's
@@ -171,6 +177,10 @@ pub const MAX_PERSON_ID_CHARS: usize = 39;
 /// Most characters of a member display name.
 pub const MAX_MEMBER_NAME_CHARS: usize = 40;
 
+/// Most characters of the full name a member shares, the bound of the profile full name; empty
+/// when the member shares none.
+pub const MAX_MEMBER_FULL_NAME_CHARS: usize = 50;
+
 /// Characters of a published agent id: `agent-of:`, the owner's 32 digest characters, `:`, and
 /// 32 hexadecimal digits.
 pub const MAX_PUBLISHED_AGENT_ID_CHARS: usize = PUBLISHED_AGENT_KEY_PREFIX.len()
@@ -283,6 +293,33 @@ mod tests {
 
     fn text(value: &str) -> Field {
         Field::Text(value.to_owned())
+    }
+
+    #[test]
+    fn a_member_profile_shares_a_displayable_full_name_or_none() {
+        let adapter = CollaborationAdapter;
+        let profile = |name: &str, full_name: &str| {
+            adapter.validate(
+                MEMBERS_TABLE,
+                member_group::PROFILE,
+                &value(vec![text(name), Field::Integer(10), text(full_name)]),
+            )
+        };
+        assert_eq!(profile("Ana", ""), Ok(()));
+        assert_eq!(profile("Ana", "Ana María López"), Ok(()));
+        assert!(profile("Ana", "   ").is_err(), "blank full name");
+        assert!(profile("Ana", "Ana\u{202e}").is_err(), "bidi override");
+        assert!(profile("", "Ana López").is_err(), "empty display name");
+        assert!(
+            adapter
+                .validate(
+                    MEMBERS_TABLE,
+                    member_group::PROFILE,
+                    &value(vec![text("Ana"), Field::Integer(10)]),
+                )
+                .is_err(),
+            "a profile without its full name field"
+        );
     }
 
     #[test]

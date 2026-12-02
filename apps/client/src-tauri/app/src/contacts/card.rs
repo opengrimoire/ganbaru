@@ -9,12 +9,14 @@ use ganbaru_contacts::{
     MAX_ENDPOINT_HINT_BYTES, SignedCard, decode_card, decode_nonce, encode_nonce,
     is_disallowed_display_character, random_bytes, sign_card,
 };
+use ganbaru_sync::domains::collaboration::MAX_MEMBER_FULL_NAME_CHARS;
 use ganbaru_sync::domains::contacts::MAX_CONTACT_CARD_REVISION;
 use sqlx::SqlitePool;
 use tauri::{AppHandle, Manager, Runtime};
 
 const PROFILE_KEY: &str = "profile";
 const DISPLAY_NAME_KEY: &str = "displayName";
+const FULL_NAME_KEY: &str = "fullName";
 const COLOR_KEY: &str = "color";
 const DEFAULT_COLOR: u8 = 30;
 const MAX_COLOR: u8 = 31;
@@ -23,6 +25,9 @@ const MAX_COLOR: u8 = 31;
 pub(crate) struct CardProfile {
     pub display_name: String,
     pub color: u8,
+    /// The full name the person shares with contacts and the members of their shared spaces,
+    /// empty when they set none.
+    pub full_name: String,
 }
 
 /// Where other people can deliver requests for this vault.
@@ -66,10 +71,25 @@ fn profile_from_view(view: &serde_json::Value) -> Result<CardProfile, ContactsEr
         .and_then(|color| u8::try_from(color).ok())
         .filter(|color| *color <= MAX_COLOR)
         .unwrap_or(DEFAULT_COLOR);
+    let full_name = profile
+        .and_then(|profile| profile.get(FULL_NAME_KEY))
+        .and_then(serde_json::Value::as_str)
+        .map(shareable_full_name)
+        .unwrap_or_default();
     Ok(CardProfile {
         display_name,
         color,
+        full_name,
     })
+}
+
+/// The shareable form of the profile full name, cut to the bound every reader accepts.
+fn shareable_full_name(name: &str) -> String {
+    let cut: String = shareable_display_name(name)
+        .chars()
+        .take(MAX_MEMBER_FULL_NAME_CHARS)
+        .collect();
+    cut.trim_end().to_string()
 }
 
 /// The profile name without characters every card decoder refuses. Profile settings reject them
@@ -163,6 +183,7 @@ pub(crate) async fn sign_local_card<R: Runtime>(
         public_key: identity.public_key,
         display_name: profile.display_name,
         color: profile.color,
+        full_name: profile.full_name,
         nonce,
         endpoint_hint: hint.endpoint,
         coordinator_fingerprint: hint.coordinator_fingerprint,
@@ -556,6 +577,7 @@ mod tests {
             public_key: key.public_key(),
             display_name: "n".repeat(MAX_DISPLAY_NAME_BYTES),
             color: 7,
+            full_name: "f".repeat(ganbaru_contacts::MAX_FULL_NAME_BYTES),
             nonce: [1u8; CARD_NONCE_BYTES],
             endpoint_hint: "h".repeat(MAX_ENDPOINT_HINT_BYTES),
             coordinator_fingerprint: Some([2u8; 32]),
@@ -587,6 +609,26 @@ mod tests {
     }
 
     #[test]
+    fn the_card_profile_shares_the_full_name_cut_to_the_member_bound() {
+        let profile = profile_from_view(&serde_json::json!({
+            "profile": { "displayName": "Ada", "fullName": " Ada\u{202E} Lovelace " },
+        }))
+        .unwrap();
+        assert_eq!(profile.full_name, "Ada Lovelace");
+
+        let long = format!("{} tail", "é".repeat(MAX_MEMBER_FULL_NAME_CHARS - 1));
+        let profile = profile_from_view(&serde_json::json!({
+            "profile": { "displayName": "Ada", "fullName": long },
+        }))
+        .unwrap();
+        assert_eq!(
+            profile.full_name.chars().count(),
+            MAX_MEMBER_FULL_NAME_CHARS - 1
+        );
+        assert!(profile.full_name.len() <= ganbaru_contacts::MAX_FULL_NAME_BYTES);
+    }
+
+    #[test]
     fn preferences_card_profile_reads_the_view_and_defaults_the_color() {
         let profile = profile_from_view(&serde_json::json!({
             "profile": { "displayName": " Ada ", "color": 7 },
@@ -597,6 +639,7 @@ mod tests {
         let profile =
             profile_from_view(&serde_json::json!({ "profile": { "displayName": "Ada" } })).unwrap();
         assert_eq!(profile.color, DEFAULT_COLOR);
+        assert_eq!(profile.full_name, "");
 
         for view in [
             serde_json::json!({}),

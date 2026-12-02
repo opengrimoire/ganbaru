@@ -11,7 +11,7 @@ Ganbaru already coordinates work between a person and AI agents added to channel
 ## Vocabulary
 
 - **Person:** a human participant with a locally generated identity. The local person is the vault owner described in [Profile](../profile.md).
-- **Contact card:** the shareable public identity of a person: public key, display name, avatar, and an optional self-hosted relay address, as a QR code or a pasteable code.
+- **Contact card:** the shareable public identity of a person: public key, display name, optional full name, avatar, and an optional self-hosted relay address, as a QR code or a pasteable code.
 - **Contact:** a person whose contact card was accepted. Contacts are the only people who can send anything to the local person.
 - **Trust scope:** what a contact may do unsolicited: invite the local person to shared spaces, or message them directly. Each permission has a duration.
 - **Space:** anything a person can be invited to: a group, a project, a channel, a Calendar event, a Notes page or subtree, or a direct conversation.

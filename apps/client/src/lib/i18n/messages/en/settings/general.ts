@@ -72,7 +72,7 @@ export const general = {
     displayName: "Display name",
     description: "Used wherever your local profile name appears",
     fullName: "Full name",
-    fullNameDescription: "Used for personal profile details",
+    fullNameDescription: "Shared with your contacts and the people in spaces you share",
     save: "Save changes",
     saving: "Saving...",
     saveFailed: "The profile could not be saved.",

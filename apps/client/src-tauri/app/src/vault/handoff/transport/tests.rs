@@ -1236,6 +1236,7 @@ fn sample_contact_card() -> (ganbaru_contacts::PersonKeyPair, String) {
         public_key: key.public_key(),
         display_name: "Requester".to_string(),
         color: 3,
+        full_name: String::new(),
         nonce: [4u8; ganbaru_contacts::CARD_NONCE_BYTES],
         endpoint_hint: "127.0.0.1:43821".to_string(),
         coordinator_fingerprint: Some([5u8; 32]),

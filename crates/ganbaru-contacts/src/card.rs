@@ -1,10 +1,11 @@
 //! Signed contact card encoding.
 //!
 //! Binary layout, big endian: magic (4) | version (1) | public key (32) | name length (1) and
-//! name | color (1) | nonce (16) | hint length (1) and hint | fingerprint flag (1) and optional
-//! fingerprint (32) | encryption key (32) | mailbox flag (1) and optional mailbox (relay address
-//! length (1) and address | relay TLS pin (32) | mailbox id (16)) | issued at milliseconds (8) |
-//! signature (64) over everything before it. The longest card is 471 bytes.
+//! name | color (1) | full name length (1) and full name, empty when the person shares none |
+//! nonce (16) | hint length (1) and hint | fingerprint flag (1) and optional fingerprint (32) |
+//! encryption key (32) | mailbox flag (1) and optional mailbox (relay address length (1) and
+//! address | relay TLS pin (32) | mailbox id (16)) | issued at milliseconds (8) | signature (64)
+//! over everything before it. The longest card is 672 bytes.
 
 use crate::display_text::{DisplayTextError, validate_display_text};
 use crate::encryption::{ENCRYPTION_KEY_BYTES, PersonEncryptionKey};
@@ -22,9 +23,12 @@ pub const CARD_MAGIC: &[u8; 4] = b"GBC\x01";
 /// Prefix of the pasteable text form.
 pub const CARD_TEXT_PREFIX: &str = "GANB-";
 /// Upper bound on a binary card.
-pub const MAX_CARD_BYTES: usize = 512;
+pub const MAX_CARD_BYTES: usize = 704;
 /// Upper bound on the display name in bytes.
 pub const MAX_DISPLAY_NAME_BYTES: usize = 100;
+/// Upper bound on the full name in bytes: the 50 characters of the profile full name at four
+/// bytes each.
+pub const MAX_FULL_NAME_BYTES: usize = 200;
 /// Upper bound on the endpoint hint in bytes.
 pub const MAX_ENDPOINT_HINT_BYTES: usize = 64;
 /// Upper bound on a mailbox relay address in bytes.
@@ -33,8 +37,9 @@ pub const MAX_RELAY_ADDRESS_BYTES: usize = 64;
 pub const RELAY_PIN_BYTES: usize = 32;
 /// Length of a mailbox id.
 pub const MAILBOX_ID_BYTES: usize = 16;
-/// Card format version. Version 1 cards, which lack the encryption key, are not accepted.
-pub const CARD_VERSION: u8 = 2;
+/// Card format version. Earlier versions, which lack the full name or the encryption key, are not
+/// accepted.
+pub const CARD_VERSION: u8 = 3;
 
 const FINGERPRINT_BYTES: usize = 32;
 const MAX_COLOR: u8 = 31;
@@ -86,6 +91,8 @@ pub struct ContactCard {
     pub display_name: String,
     /// Palette slot of the person's avatar color.
     pub color: u8,
+    /// Full name from the profile, empty when the person shares none.
+    pub full_name: String,
     /// Nonce that new contact requests must echo; regenerating the card rotates it.
     pub nonce: [u8; CARD_NONCE_BYTES],
     /// Reachable coordinator endpoint, or empty when the person cannot receive requests.
@@ -141,10 +148,22 @@ fn validate_fields(card: &ContactCard) -> Result<(), CardError> {
     if card.endpoint_hint.len() > MAX_ENDPOINT_HINT_BYTES {
         return Err(CardError::Bounds);
     }
-    if card.color > MAX_COLOR {
+    if card.color > MAX_COLOR || card.full_name.len() > MAX_FULL_NAME_BYTES {
         return Err(CardError::Bounds);
     }
-    match validate_display_text(&card.display_name, MAX_DISPLAY_NAME_BYTES) {
+    display_text_error(validate_display_text(
+        &card.display_name,
+        MAX_DISPLAY_NAME_BYTES,
+    ))?;
+    if card.full_name.is_empty() {
+        return Ok(());
+    }
+    display_text_error(validate_display_text(&card.full_name, MAX_FULL_NAME_BYTES))
+}
+
+/// The card error of a display text check.
+fn display_text_error(result: Result<(), DisplayTextError>) -> Result<(), CardError> {
+    match result {
         Ok(()) => Ok(()),
         Err(DisplayTextError::TooLong) => Err(CardError::Bounds),
         Err(DisplayTextError::Empty | DisplayTextError::DisallowedCharacter) => {
@@ -161,6 +180,8 @@ fn encode_unsigned(card: &ContactCard) -> Vec<u8> {
     bytes.push(card.display_name.len() as u8);
     bytes.extend_from_slice(card.display_name.as_bytes());
     bytes.push(card.color);
+    bytes.push(card.full_name.len() as u8);
+    bytes.extend_from_slice(card.full_name.as_bytes());
     bytes.extend_from_slice(&card.nonce);
     bytes.push(card.endpoint_hint.len() as u8);
     bytes.extend_from_slice(card.endpoint_hint.as_bytes());
@@ -252,6 +273,7 @@ pub fn decode_card(bytes: &[u8]) -> Result<SignedCard, CardError> {
         .map_err(|_| CardError::Bounds)?;
     let display_name = cursor.take_string(MAX_DISPLAY_NAME_BYTES)?;
     let color = cursor.take_u8()?;
+    let full_name = cursor.take_string(MAX_FULL_NAME_BYTES)?;
     let mut nonce = [0u8; CARD_NONCE_BYTES];
     nonce.copy_from_slice(cursor.take(CARD_NONCE_BYTES)?);
     let endpoint_hint = cursor.take_string(MAX_ENDPOINT_HINT_BYTES)?;
@@ -295,6 +317,7 @@ pub fn decode_card(bytes: &[u8]) -> Result<SignedCard, CardError> {
         public_key,
         display_name,
         color,
+        full_name,
         nonce,
         endpoint_hint,
         coordinator_fingerprint,

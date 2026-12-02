@@ -75,7 +75,7 @@ export const general = {
     displayName: "Nombre visible",
     description: "Se usa donde aparece tu nombre de perfil local",
     fullName: "Nombre completo",
-    fullNameDescription: "Se usa en detalles personales del perfil",
+    fullNameDescription: "Se comparte con tus contactos y con las personas de los espacios que compartes",
     save: "Guardar cambios",
     saving: "Guardando...",
     saveFailed: "No se pudo guardar el perfil.",

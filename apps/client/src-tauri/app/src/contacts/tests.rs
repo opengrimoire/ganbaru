@@ -71,6 +71,7 @@ impl Person {
                 public_key: self.key.public_key(),
                 display_name: self.name.to_string(),
                 color: 7,
+                full_name: String::new(),
                 nonce: self.nonce(),
                 endpoint_hint: "127.0.0.1:43821".to_string(),
                 coordinator_fingerprint: Some([9u8; 32]),

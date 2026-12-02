@@ -138,6 +138,7 @@ describe("organizational message author names", () => {
       participantId: "person:bob",
       displayName: "Bob",
       publishedName: null,
+      fullName: null,
       kind: "person",
       personKey: "key-bob",
       hue: 120,
@@ -182,7 +183,7 @@ describe("organizational message author names", () => {
   it("marks a person who left and keeps their hue", () => {
     const left = { ...remote("Ana"), sharedAuthor: shared({ standing: "left" }) };
     expect(organizationalMessageAuthor(left, labels)).toEqual({
-      kind: "person", name: "Bob", publishedName: null, personKey: "key-bob", hue: 120, left: true,
+      kind: "person", name: "Bob", publishedName: null, fullName: null, personKey: "key-bob", hue: 120, left: true,
     });
   });
 
@@ -207,6 +208,7 @@ describe("shared message ownership and grouping", () => {
     participantId: "person:bob",
     displayName: "Bob",
     publishedName: null,
+    fullName: null,
     kind: "person",
     personKey: "key-bob",
     hue: 10,

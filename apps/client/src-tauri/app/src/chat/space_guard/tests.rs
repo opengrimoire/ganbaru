@@ -669,8 +669,8 @@ async fn a_contact_shows_the_name_they_publish_in_the_space_beside_their_contact
          INSERT INTO contacts (public_key, id, display_name, created_at, updated_at)
          VALUES ('{bea}', 'contact-{bea}', 'Bee', '2026-08-04T10:00:00.000Z',
                  '2026-08-04T10:00:00.000Z');
-         INSERT INTO collab_space_members (space_id, person_id, name, hue, sync_key)
-         VALUES ('{space}', '{bea_id}', 'Beatriz', 120, 'member:bea');
+         INSERT INTO collab_space_members (space_id, person_id, name, hue, full_name, sync_key)
+         VALUES ('{space}', '{bea_id}', 'Beatriz', 120, 'Beatriz Ruiz', 'member:bea');
          INSERT INTO project_groups (id, name, order_key) VALUES ('group:test', 'Test', 'a1');
          INSERT INTO projects (id, name) VALUES ('{PROJECT}', 'Shared');
          INSERT INTO collab_placements (id, group_id, order_key)
@@ -703,4 +703,10 @@ async fn a_contact_shows_the_name_they_publish_in_the_space_beside_their_contact
         Some("Beatriz"),
         "the name published in the space shows beside it"
     );
+    assert_eq!(
+        people[1].full_name.as_deref(),
+        Some("Beatriz Ruiz"),
+        "the full name shared in the space shows on the card"
+    );
+    assert_eq!(people[0].full_name, None);
 }

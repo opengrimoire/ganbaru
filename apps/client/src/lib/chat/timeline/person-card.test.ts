@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { ChatConversationPersonRead } from "$lib/chat/contracts";
 import { keyHue } from "$lib/components/sharing/person-color";
 import {
+  addedFullName,
   authorPersonCardSubject,
   canOfferDirectMessage,
   differingPublishedName,
@@ -14,6 +15,7 @@ const ana: ChatConversationPersonRead = {
   participantId: "person:ana",
   displayName: "Ana",
   publishedName: "Ana Ruiz",
+  fullName: "Ana Ruiz Soto",
   personKey: "key-ana",
   hue: 210,
   isSelf: false,
@@ -22,6 +24,7 @@ const me: ChatConversationPersonRead = {
   participantId: "person:me",
   displayName: null,
   publishedName: null,
+  fullName: null,
   personKey: null,
   hue: null,
   isSelf: true,
@@ -30,8 +33,10 @@ const me: ChatConversationPersonRead = {
 describe("author card subjects", () => {
   it("describes another person with their standing and published name", () => {
     expect(authorPersonCardSubject({
-      kind: "person", name: "Bee", publishedName: "Beatriz", personKey: "key-bea", hue: 40, left: true,
-    })).toEqual({ kind: "person", name: "Bee", publishedName: "Beatriz", personKey: "key-bea", hue: 40, standing: "left" });
+      kind: "person", name: "Bee", publishedName: "Beatriz", fullName: "Beatriz Ruiz", personKey: "key-bea", hue: 40, left: true,
+    })).toEqual({
+      kind: "person", name: "Bee", publishedName: "Beatriz", fullName: "Beatriz Ruiz", personKey: "key-bea", hue: 40, standing: "left",
+    });
   });
 
   it("describes a published agent with its owner", () => {
@@ -51,13 +56,13 @@ describe("author card subjects", () => {
 describe("mention card subjects", () => {
   it("shows the posted name with an unknown standing before the people are read", () => {
     expect(mentionPersonCardSubject("person:ana", "@Ana R", null)).toEqual({
-      kind: "person", name: "Ana R", publishedName: null, personKey: null, hue: keyHue("person:ana"), standing: "unknown",
+      kind: "person", name: "Ana R", publishedName: null, fullName: null, personKey: null, hue: keyHue("person:ana"), standing: "unknown",
     });
   });
 
   it("names a current reader as this device knows them", () => {
     expect(mentionPersonCardSubject("person:ana", "@Annie", [me, ana])).toEqual({
-      kind: "person", name: "Ana", publishedName: "Ana Ruiz", personKey: "key-ana", hue: 210, standing: "member",
+      kind: "person", name: "Ana", publishedName: "Ana Ruiz", fullName: "Ana Ruiz Soto", personKey: "key-ana", hue: 210, standing: "member",
     });
   });
 
@@ -80,9 +85,19 @@ describe("published names", () => {
   });
 });
 
+describe("full names", () => {
+  it("shows a shared full name only when the card does not already show it", () => {
+    expect(addedFullName(["Bee", "Beatriz"], " Beatriz Ruiz ")).toBe("Beatriz Ruiz");
+    expect(addedFullName(["Beatriz Ruiz", null], "beatriz ruiz")).toBeNull();
+    expect(addedFullName(["Bee", "Beatriz Ruiz"], "Beatriz Ruiz")).toBeNull();
+    expect(addedFullName(["Bee", null], null)).toBeNull();
+    expect(addedFullName(["Bee", null], "   ")).toBeNull();
+  });
+});
+
 describe("card avatars and actions", () => {
   const member: ChatPersonCardSubject = {
-    kind: "person", name: "Ana", publishedName: null, personKey: "key-ana", hue: 210, standing: "member",
+    kind: "person", name: "Ana", publishedName: null, fullName: null, personKey: "key-ana", hue: 210, standing: "member",
   };
 
   it("draws a known person by key and an unknown one by name", () => {

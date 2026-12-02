@@ -7,6 +7,7 @@
     type CollaborationErrorCode,
   } from "$lib/api/collaboration";
   import {
+    addedFullName,
     canOfferDirectMessage,
     differingPublishedName,
     personCardAvatar,
@@ -60,6 +61,7 @@
   const visibleTriggerLabel = $derived(triggerLabel
     ?? (presentation === "mention" ? `@${shown.name}` : shown.name));
   const goesBy = $derived(shown.kind === "person" ? differingPublishedName(shown.name, shown.publishedName) : null);
+  const fullName = $derived(shown.kind === "person" ? addedFullName([shown.name, goesBy], shown.fullName) : null);
   const isContact = $derived(shown.kind === "person" && shown.personKey !== null && contacts.loaded
     ? contacts.activeContacts.some((contact) => contact.publicKey === shown.personKey)
     : null);
@@ -144,6 +146,7 @@
       <ChatSharedAuthorAvatar author={personCardAvatar(shown)} size={40} />
       <div class="identity-heading">
         <div class="identity-name-line"><strong>{shown.name}</strong></div>
+        {#if fullName}<small>{fullName}</small>{/if}
         {#if goesBy}<small>{t("chat.organization.personGoesBy", goesBy)}</small>{/if}
         {#if shown.kind === "published_agent"}
           <small>{shown.ownerName ? t("chat.timeline.agentOf", shown.ownerName) : t("chat.timeline.agentOfUnknown")}</small>

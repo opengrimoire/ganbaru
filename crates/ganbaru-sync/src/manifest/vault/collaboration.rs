@@ -18,9 +18,10 @@ use ganbaru_sync_contracts::bounds::{
 use ganbaru_sync_contracts::{GroupId, TableId};
 
 use crate::domains::collaboration::{
-    MAX_CONTEXT_KIND_CHARS, MAX_GRANT_CEILING_CHARS, MAX_KIND_CHARS, MAX_MEMBER_NAME_CHARS,
-    MAX_PERSON_ID_CHARS, MAX_PROVIDER_LABEL_CHARS, MAX_PUBLISHED_AGENT_ID_CHARS, MAX_RECORD_CHARS,
-    MAX_RECORD_KEY_CHARS, MAX_SPACE_ID_CHARS, MAX_STATE_CHARS,
+    MAX_CONTEXT_KIND_CHARS, MAX_GRANT_CEILING_CHARS, MAX_KIND_CHARS, MAX_MEMBER_FULL_NAME_CHARS,
+    MAX_MEMBER_NAME_CHARS, MAX_PERSON_ID_CHARS, MAX_PROVIDER_LABEL_CHARS,
+    MAX_PUBLISHED_AGENT_ID_CHARS, MAX_RECORD_CHARS, MAX_RECORD_KEY_CHARS, MAX_SPACE_ID_CHARS,
+    MAX_STATE_CHARS,
 };
 use crate::manifest::{
     ColumnSpec, ColumnType, Deletion, DerivedKey, DeviceTable, DomainManifest, DomainTrigger,
@@ -77,7 +78,7 @@ pub mod member_group {
 
     /// `space_id` and `person_id`, which the key derives from.
     pub const IDENTITY: GroupId = group_id(0);
-    /// `name` and `hue`.
+    /// `name`, `hue`, and `full_name`.
     pub const PROFILE: GroupId = group_id(1);
     /// Whether the row exists.
     pub const EXISTS: GroupId = group_id(2);
@@ -193,7 +194,7 @@ pub const RECORDS: TableSpec = TableSpec {
     creator_bound: false,
 };
 
-/// `collab_space_members`: the display name and color a member publishes in a space, one row
+/// `collab_space_members`: the display name, color, and full name a member publishes in a space, one row
 /// per space and person. The person writes only their own row.
 pub const MEMBERS: TableSpec = TableSpec {
     id: MEMBERS_TABLE,
@@ -224,6 +225,12 @@ pub const MEMBERS: TableSpec = TableSpec {
                 ColumnSpec {
                     name: "hue",
                     ty: ColumnType::Integer { min: 0, max: 359 },
+                },
+                ColumnSpec {
+                    name: "full_name",
+                    ty: ColumnType::Text {
+                        max_chars: MAX_MEMBER_FULL_NAME_CHARS,
+                    },
                 },
             ],
         ),

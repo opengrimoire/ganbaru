@@ -254,6 +254,7 @@ describe("ChatOrganizationalMessage", () => {
             participantId: "agent:bob",
             displayName: "Atlas",
             publishedName: null,
+            fullName: null,
             kind: "published_agent",
             personKey: "key-bob",
             hue: 200,
@@ -294,6 +295,7 @@ describe("ChatOrganizationalMessage", () => {
             participantId: "person:bea",
             displayName: "Bee",
             publishedName: "Beatriz",
+            fullName: "Beatriz Ruiz",
             kind: "person",
             personKey: "key-bea",
             hue: 120,
@@ -311,6 +313,7 @@ describe("ChatOrganizationalMessage", () => {
     const card = document.body.querySelector(".identity-card");
     expect(card?.querySelector("strong")?.textContent).toBe("Bee");
     expect(card?.textContent).toContain("Goes by Beatriz");
+    expect(card?.textContent).toContain("Beatriz Ruiz");
     expect(card?.textContent).toContain("In your contacts");
     expect(card?.textContent).toContain("Member of this conversation");
 
@@ -326,7 +329,7 @@ describe("ChatOrganizationalMessage", () => {
 
   it("opens a mentioned person's card with their current standing in the conversation", async () => {
     listChatConversationPeople.mockResolvedValue([
-      { participantId: "person:bea", displayName: "Bee", publishedName: "Beatriz", personKey: "key-bea", hue: 120, isSelf: false },
+      { participantId: "person:bea", displayName: "Bee", publishedName: "Beatriz", fullName: null, personKey: "key-bea", hue: 120, isSelf: false },
     ]);
     target = document.createElement("div");
     document.body.append(target);

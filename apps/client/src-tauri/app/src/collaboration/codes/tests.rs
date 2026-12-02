@@ -36,6 +36,7 @@ fn card(key: &PersonKeyPair, name: &str) -> SignedCard {
             public_key: key.public_key(),
             display_name: name.to_string(),
             color: 3,
+            full_name: String::new(),
             nonce: [7; 16],
             endpoint_hint: String::new(),
             coordinator_fingerprint: None,

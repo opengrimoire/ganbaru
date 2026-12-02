@@ -163,6 +163,7 @@ pub(super) fn card(key: &PersonKeyPair, mailbox: bool) -> SignedCard {
             public_key: key.public_key(),
             display_name: "Ana".to_string(),
             color: 3,
+            full_name: String::new(),
             nonce: [7u8; 16],
             endpoint_hint: "192.168.1.30:43821".to_string(),
             coordinator_fingerprint: None,

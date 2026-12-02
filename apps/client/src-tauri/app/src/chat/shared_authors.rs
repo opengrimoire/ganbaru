@@ -39,6 +39,8 @@ pub(crate) struct SharedAuthors {
     people: Option<PeopleSources>,
     /// The listed people of each space read so far, with their standing.
     spaces: HashMap<SpaceId, Vec<(PersonPublicKey, MemberStatus)>>,
+    /// The full names listed people share in each space read so far, for those who share one.
+    full_names: HashMap<(SpaceId, PersonPublicKey), String>,
     /// The published agents read so far, keyed by space and agent id.
     agents: HashMap<(SpaceId, String), Option<PublishedAgentLook>>,
 }
@@ -180,11 +182,12 @@ pub(crate) async fn conversation_people(
             }
             _ => None,
         };
-        let (display_name, published_name, person_key, hue) =
-            known.map_or((None, None, None, None), |person| {
+        let (display_name, published_name, full_name, person_key, hue) =
+            known.map_or((None, None, None, None, None), |person| {
                 (
                     person.name,
                     person.published_name,
+                    person.full_name,
                     person.person_key,
                     person.hue,
                 )
@@ -193,6 +196,7 @@ pub(crate) async fn conversation_people(
             participant_id,
             display_name,
             published_name,
+            full_name,
             person_key,
             hue,
             is_self,
@@ -207,6 +211,7 @@ fn unknown_author(participant_id: Option<String>) -> ChatSharedAuthorRead {
         participant_id,
         display_name: None,
         published_name: None,
+        full_name: None,
         kind: ChatSharedAuthorKind::Unknown,
         person_key: None,
         hue: None,
@@ -240,6 +245,7 @@ impl SharedAuthors {
             return Ok(ChatSharedAuthorRead {
                 display_name: agent.as_ref().and_then(|(name, _)| name.clone()),
                 published_name: None,
+                full_name: None,
                 kind: ChatSharedAuthorKind::PublishedAgent,
                 hue: agent
                     .map(|(_, hue)| hue)
@@ -259,6 +265,7 @@ impl SharedAuthors {
         Ok(ChatSharedAuthorRead {
             display_name: person.name,
             published_name: person.published_name,
+            full_name: person.full_name,
             kind: ChatSharedAuthorKind::Person,
             person_key: person.person_key,
             hue: person.hue,
@@ -301,6 +308,7 @@ impl SharedAuthors {
                 person_key: None,
                 name: None,
                 published_name: None,
+                full_name: None,
                 hue: None,
                 is_self: false,
                 standing: ChatSharedAuthorStanding::Left,
@@ -312,10 +320,16 @@ impl SharedAuthors {
             .and_then(|people| people.members.get(&(space, key)))
             .map(|entry| entry.name.clone())
             .filter(|name| !is_self && shows_name(name));
+        let full_name = self
+            .full_names
+            .get(&(space, key))
+            .filter(|_| !is_self)
+            .cloned();
         Ok(KnownPerson {
             person_key: Some(key.to_text()),
             name: view.as_ref().and_then(|view| view.name.clone()),
             published_name,
+            full_name,
             hue: Some(view.map_or_else(|| key_hue(&key), |view| view.hue)),
             is_self,
             standing: standing_of(listed.map(|(_, status)| status)),
@@ -360,27 +374,34 @@ impl SharedAuthors {
         let members = members_of_space(pool, &space, now_ms())
             .await
             .map_err(read_error)?;
-        let rows =
-            sqlx::query("SELECT person_id, name, hue FROM collab_space_members WHERE space_id = ?")
-                .bind(space.to_hex())
-                .fetch_all(pool)
-                .await
-                .map_err(read_error)?;
-        let mut directory: HashMap<String, PersonEntry> = HashMap::with_capacity(rows.len());
+        let rows = sqlx::query(
+            "SELECT person_id, name, hue, full_name FROM collab_space_members WHERE space_id = ?",
+        )
+        .bind(space.to_hex())
+        .fetch_all(pool)
+        .await
+        .map_err(read_error)?;
+        let mut directory: HashMap<String, (PersonEntry, String)> =
+            HashMap::with_capacity(rows.len());
         for row in rows {
             let person_id: String = row.try_get("person_id").map_err(read_error)?;
             let name: String = row.try_get("name").map_err(read_error)?;
+            let full_name: String = row.try_get("full_name").map_err(read_error)?;
             let hue = row
                 .try_get::<i64, _>("hue")
                 .ok()
                 .and_then(|hue| u16::try_from(hue).ok());
-            directory.insert(person_id, PersonEntry { name, hue });
+            directory.insert(person_id, (PersonEntry { name, hue }, full_name));
         }
         let people = self.people.get_or_insert_with(PeopleSources::default);
         let mut listed = Vec::with_capacity(members.len());
         for member in members {
-            if let Some(entry) = directory.get(&member.person.contact_id()) {
+            if let Some((entry, full_name)) = directory.get(&member.person.contact_id()) {
                 people.members.insert((space, member.person), entry.clone());
+                if shows_name(full_name) {
+                    self.full_names
+                        .insert((space, member.person), full_name.clone());
+                }
             }
             listed.push((member.person, member.status));
         }
@@ -429,6 +450,8 @@ struct KnownPerson {
     name: Option<String>,
     /// The name the person publishes in the space, when it shows one.
     published_name: Option<String>,
+    /// The full name the person shares in the space, when they share one.
+    full_name: Option<String>,
     hue: Option<u16>,
     is_self: bool,
     standing: ChatSharedAuthorStanding,

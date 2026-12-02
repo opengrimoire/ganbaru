@@ -508,19 +508,19 @@ async fn member_rows_publish_once_per_active_space_and_follow_a_rename() {
     };
 
     assert!(
-        publish_member_rows(&pool, &person(3), "  Ana  ", NOW)
+        publish_member_rows(&pool, &person(3), "  Ana  ", "", NOW)
             .await
             .unwrap()
     );
     assert_eq!(names(pool.clone()).await, vec!["Ana".to_string()]);
     assert!(
-        !publish_member_rows(&pool, &person(3), "Ana", NOW)
+        !publish_member_rows(&pool, &person(3), "Ana", "", NOW)
             .await
             .unwrap(),
         "unchanged"
     );
     assert!(
-        publish_member_rows(&pool, &person(3), "Ana B", NOW)
+        publish_member_rows(&pool, &person(3), "Ana B", "", NOW)
             .await
             .unwrap()
     );
@@ -539,13 +539,13 @@ async fn member_rows_publish_once_per_active_space_and_follow_a_rename() {
     // Expired, removed, and unknown people publish nothing, and neither does a blank name.
     for seed in [4, 5, 9] {
         assert!(
-            !publish_member_rows(&pool, &person(seed), "Bo", NOW)
+            !publish_member_rows(&pool, &person(seed), "Bo", "", NOW)
                 .await
                 .unwrap()
         );
     }
     assert!(
-        !publish_member_rows(&pool, &person(2), "   ", NOW)
+        !publish_member_rows(&pool, &person(2), "   ", "", NOW)
             .await
             .unwrap()
     );
@@ -554,6 +554,45 @@ async fn member_rows_publish_once_per_active_space_and_follow_a_rename() {
         member_name(&"x".repeat(50)).map(|name| name.len()),
         Some(40)
     );
+}
+
+#[tokio::test]
+async fn member_rows_share_the_full_name_and_follow_its_changes() {
+    let pool = migrated_memory_pool().await;
+    shared_project(&pool, true).await;
+    let full_name = |pool: SqlitePool| async move {
+        sqlx::query_scalar::<_, String>("SELECT full_name FROM collab_space_members")
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+    };
+
+    assert!(
+        publish_member_rows(&pool, &person(3), "Ana", "", NOW)
+            .await
+            .unwrap()
+    );
+    assert_eq!(full_name(pool.clone()).await, "");
+    assert!(
+        publish_member_rows(&pool, &person(3), "Ana", " Ana\u{202E} López ", NOW)
+            .await
+            .unwrap()
+    );
+    assert_eq!(full_name(pool.clone()).await, "Ana López");
+    assert!(
+        !publish_member_rows(&pool, &person(3), "Ana", "Ana López", NOW)
+            .await
+            .unwrap(),
+        "unchanged"
+    );
+    assert!(
+        publish_member_rows(&pool, &person(3), "Ana", "", NOW)
+            .await
+            .unwrap(),
+        "clearing the full name stops sharing it"
+    );
+    assert_eq!(full_name(pool.clone()).await, "");
+    assert_eq!(member_full_name(&"x".repeat(60)).len(), 50);
 }
 
 #[tokio::test]
@@ -575,7 +614,7 @@ async fn the_access_view_resolves_people_and_shows_invitations_only_to_managers(
         .sharing,
         "private"
     );
-    publish_member_rows(&pool, &person(3), "Ana", NOW)
+    publish_member_rows(&pool, &person(3), "Ana", "", NOW)
         .await
         .unwrap();
     let people = people_sources(&pool, Some((person(1), "Owner".into())), Some(shared), NOW)

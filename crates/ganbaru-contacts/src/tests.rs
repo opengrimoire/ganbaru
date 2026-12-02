@@ -1,11 +1,12 @@
 use crate::{
     CARD_TEXT_PREFIX, CARD_VERSION, CardError, CardMailbox, ContactCard, ENCRYPTION_KEY_BYTES,
     MAILBOX_ID_BYTES, MAX_CARD_BYTES, MAX_DISPLAY_NAME_BYTES, MAX_ENDPOINT_HINT_BYTES,
-    MAX_RELAY_ADDRESS_BYTES, PersonEncryptionKey, PersonKeyPair, PersonPublicKey, RELAY_PIN_BYTES,
-    RelayAddress, RelayHost, SIGNATURE_BYTES, STORED_TIME_FORMAT, SignatureError, TrustKind,
-    decode_card, decode_card_text, decode_nonce, encode_card_text, encode_nonce,
-    is_stored_timestamp, is_valid_public_key_text, is_valid_request_window, nonces_match,
-    request_signature_payload, sign_card, status_signature_payload, verification_code, verify,
+    MAX_FULL_NAME_BYTES, MAX_RELAY_ADDRESS_BYTES, PersonEncryptionKey, PersonKeyPair,
+    PersonPublicKey, RELAY_PIN_BYTES, RelayAddress, RelayHost, SIGNATURE_BYTES, STORED_TIME_FORMAT,
+    SignatureError, TrustKind, decode_card, decode_card_text, decode_nonce, encode_card_text,
+    encode_nonce, is_stored_timestamp, is_valid_public_key_text, is_valid_request_window,
+    nonces_match, request_signature_payload, sign_card, status_signature_payload,
+    verification_code, verify,
 };
 use chrono::{TimeZone, Utc};
 
@@ -111,6 +112,7 @@ fn sample_card(key: &PersonKeyPair) -> ContactCard {
         public_key: key.public_key(),
         display_name: "Ana".to_string(),
         color: 7,
+        full_name: String::new(),
         nonce: [9u8; 16],
         endpoint_hint: "192.168.1.20:43821".to_string(),
         coordinator_fingerprint: Some([3u8; 32]),
@@ -263,6 +265,37 @@ fn oversized_fields_are_rejected_before_signing() {
         ..sample_card(&key)
     };
     assert_eq!(sign_card(&bad_color, &key), Err(CardError::Bounds));
+    let long_full_name = ContactCard {
+        full_name: "f".repeat(MAX_FULL_NAME_BYTES + 1),
+        ..sample_card(&key)
+    };
+    assert_eq!(sign_card(&long_full_name, &key), Err(CardError::Bounds));
+}
+
+#[test]
+fn a_card_carries_an_optional_displayable_full_name() {
+    let (_, key) = PersonKeyPair::generate().unwrap();
+    let plain = sign_card(&sample_card(&key), &key).unwrap();
+    assert_eq!(decode_card(&plain.bytes).unwrap().card.full_name, "");
+
+    let named = ContactCard {
+        full_name: "Ana María López".to_string(),
+        ..sample_card(&key)
+    };
+    let signed = sign_card(&named, &key).unwrap();
+    assert_eq!(decode_card(&signed.bytes).unwrap().card, named);
+    assert_eq!(
+        signed.bytes.len(),
+        plain.bytes.len() + "Ana María López".len()
+    );
+
+    for refused in ["   ", "Ana\u{202E}"] {
+        let card = ContactCard {
+            full_name: refused.to_string(),
+            ..sample_card(&key)
+        };
+        assert_eq!(sign_card(&card, &key), Err(CardError::Field), "{refused:?}");
+    }
 }
 
 #[test]
@@ -601,6 +634,7 @@ fn the_largest_card_fits_the_card_bound_and_every_text_form_bound() {
     let (_, key) = PersonKeyPair::generate().unwrap();
     let largest = ContactCard {
         display_name: "a".repeat(MAX_DISPLAY_NAME_BYTES),
+        full_name: "f".repeat(MAX_FULL_NAME_BYTES),
         endpoint_hint: "h".repeat(MAX_ENDPOINT_HINT_BYTES),
         mailbox: Some(CardMailbox {
             relay_address: RelayAddress::parse(&format!(
@@ -613,18 +647,20 @@ fn the_largest_card_fits_the_card_bound_and_every_text_form_bound() {
         ..sample_card(&key)
     };
     let signed = sign_card(&largest, &key).unwrap();
-    assert_eq!(signed.bytes.len(), 471);
+    assert_eq!(signed.bytes.len(), 672);
     assert!(signed.bytes.len() <= MAX_CARD_BYTES);
     assert_eq!(decode_card_text(&signed.text()).unwrap().card, largest);
 }
 
 #[test]
-fn a_version_one_card_is_refused_even_when_validly_signed() {
+fn an_earlier_card_version_is_refused_even_when_validly_signed() {
     let (_, key) = PersonKeyPair::generate().unwrap();
     let signed = sign_card(&sample_card(&key), &key).unwrap();
-    let mut legacy = signed.bytes.clone();
-    legacy[4] = 1;
-    assert_eq!(decode_card(&resign(legacy, &key)), Err(CardError::Format));
+    for earlier in 1..CARD_VERSION {
+        let mut legacy = signed.bytes.clone();
+        legacy[4] = earlier;
+        assert_eq!(decode_card(&resign(legacy, &key)), Err(CardError::Format));
+    }
     let mut future = signed.bytes.clone();
     future[4] = CARD_VERSION + 1;
     assert_eq!(decode_card(&resign(future, &key)), Err(CardError::Format));

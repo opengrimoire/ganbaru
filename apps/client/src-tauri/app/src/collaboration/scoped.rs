@@ -26,6 +26,7 @@ use ganbaru_collaboration::{
     invitations_of_space, key_hue, members_of_space, space_of_scope,
 };
 use ganbaru_contacts::PersonPublicKey;
+use ganbaru_sync::domains::collaboration::MAX_MEMBER_FULL_NAME_CHARS;
 use ganbaru_sync::manifest::vault::collaboration::MEMBER_KEY_PREFIX;
 use ganbaru_sync::{AuthorizationView, Engine, SpaceContext};
 use ganbaru_sync_contracts::{
@@ -729,19 +730,37 @@ pub(super) fn member_name(display_name: &str) -> Option<String> {
     (!cut.is_empty()).then(|| cut.to_string())
 }
 
+/// The full name a member row publishes for `full_name`: without characters no reader shows,
+/// trimmed and cut to the directory bound, and empty when the person shares none.
+pub(super) fn member_full_name(full_name: &str) -> String {
+    let shown: String = full_name
+        .chars()
+        .filter(|character| !ganbaru_contacts::is_disallowed_display_character(*character))
+        .collect();
+    let cut: String = shown
+        .trim()
+        .chars()
+        .take(MAX_MEMBER_FULL_NAME_CHARS)
+        .collect();
+    cut.trim().to_string()
+}
+
 /// Writes this person's directory row in every active shared space where they hold access,
 /// and leaves an unchanged row untouched so no operation is sealed. The hue is the key's stable
 /// hue: the profile color is a theme palette slot, which has no hue other devices could show.
+/// The full name is shared with the members of those spaces, empty when the profile has none.
 /// Returns whether any row changed.
 pub(super) async fn publish_member_rows(
     pool: &SqlitePool,
     own: &PersonPublicKey,
     display_name: &str,
+    full_name: &str,
     now_ms: i64,
 ) -> Result<bool, String> {
     let Some(name) = member_name(display_name) else {
         return Ok(false);
     };
+    let full_name = member_full_name(full_name);
     let hue = i64::from(key_hue(own));
     let person_id = own.contact_id();
     let spaces: Vec<Vec<u8>> = sqlx::query_scalar(
@@ -768,16 +787,18 @@ pub(super) async fn publish_member_rows(
         let key = derived_key(MEMBER_KEY_PREFIX, &[&space_hex, &person_id])
             .map_err(|error| format!("derive the member row key: {error}"))?;
         let written = sqlx::query(
-            "INSERT INTO collab_space_members (space_id, person_id, name, hue, sync_key)
-             VALUES (?, ?, ?, ?, ?)
+            "INSERT INTO collab_space_members (space_id, person_id, name, hue, full_name, sync_key)
+             VALUES (?, ?, ?, ?, ?, ?)
              ON CONFLICT (space_id, person_id) DO UPDATE SET name = excluded.name,
-                 hue = excluded.hue
-             WHERE name IS NOT excluded.name OR hue IS NOT excluded.hue",
+                 hue = excluded.hue, full_name = excluded.full_name
+             WHERE name IS NOT excluded.name OR hue IS NOT excluded.hue
+                 OR full_name IS NOT excluded.full_name",
         )
         .bind(&space_hex)
         .bind(&person_id)
         .bind(&name)
         .bind(hue)
+        .bind(&full_name)
         .bind(key.as_str())
         .execute(pool)
         .await
@@ -818,7 +839,14 @@ pub(super) async fn reconcile_member_rows<R: Runtime>(app: &AppHandle<R>) -> Res
         return Ok(false);
     };
     let now_ms = crate::vault::now_utc().timestamp_millis();
-    publish_member_rows(&pool, &own, &profile.display_name, now_ms).await
+    publish_member_rows(
+        &pool,
+        &own,
+        &profile.display_name,
+        &profile.full_name,
+        now_ms,
+    )
+    .await
 }
 
 pub(super) fn now_ms() -> i64 {

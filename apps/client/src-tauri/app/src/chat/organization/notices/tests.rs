@@ -402,6 +402,7 @@ fn verified(participant_id: Option<&str>, is_self: bool) -> ChatSharedAuthorRead
         participant_id: participant_id.map(str::to_owned),
         display_name: Some("Bob".to_owned()),
         published_name: None,
+        full_name: None,
         kind: ChatSharedAuthorKind::Person,
         person_key: None,
         hue: None,

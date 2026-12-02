@@ -116,6 +116,7 @@ fn every_person_key_signature_domain_is_distinct_and_prefix_free() {
             public_key: person.public_key(),
             display_name: "Ana".to_string(),
             color: 1,
+            full_name: String::new(),
             nonce: [2u8; 16],
             endpoint_hint: "192.168.1.20:43821".to_string(),
             coordinator_fingerprint: None,

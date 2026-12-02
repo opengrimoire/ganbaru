@@ -13,6 +13,8 @@ export type ChatPersonCardSubject =
     name: string;
     /** The name the person publishes in the space, null when unknown. */
     publishedName: string | null;
+    /** The full name the person shares in the space, null when they share none or it is unknown. */
+    fullName: string | null;
     /** The person's public key as text, null when this device does not know it. */
     personKey: string | null;
     hue: number;
@@ -32,6 +34,7 @@ export function authorPersonCardSubject(author: ChatMessageAuthorView): ChatPers
       kind: "person",
       name: author.name,
       publishedName: author.publishedName,
+      fullName: author.fullName,
       personKey: author.personKey,
       hue: author.hue,
       standing: author.left ? "left" : "member",
@@ -61,6 +64,7 @@ export function mentionPersonCardSubject(
     kind: "person",
     name: postedName,
     publishedName: null,
+    fullName: null,
     personKey: null,
     hue: keyHue(participantId),
     standing: people === null ? "unknown" : "absent",
@@ -71,6 +75,7 @@ export function mentionPersonCardSubject(
     kind: "person",
     name: person.displayName?.trim() || postedName,
     publishedName: person.publishedName?.trim() || null,
+    fullName: person.fullName?.trim() || null,
     personKey: person.personKey,
     hue: person.hue ?? (person.personKey ? keyHue(person.personKey) : keyHue(participantId)),
     standing: "member",
@@ -91,6 +96,19 @@ export function differingPublishedName(name: string, publishedName: string | nul
 }
 
 /**
+ * The full name a card shows under the person's names, only when it adds to them.
+ *
+ * @param shownNames The names the card already shows, such as the lead name and the published name.
+ * @param fullName The full name the person shares, or `null`.
+ */
+export function addedFullName(shownNames: readonly (string | null)[], fullName: string | null): string | null {
+  const full = fullName?.trim();
+  if (!full) return null;
+  const folded = full.toLocaleLowerCase();
+  return shownNames.some((name) => name?.trim().toLocaleLowerCase() === folded) ? null : full;
+}
+
+/**
  * The avatar view of a card subject, drawn the same way as the person's message avatars.
  *
  * @param subject The card subject.
@@ -104,6 +122,7 @@ export function personCardAvatar(subject: ChatPersonCardSubject): ChatMessageAut
     kind: "person",
     name: subject.name,
     publishedName: subject.publishedName,
+    fullName: subject.fullName,
     personKey: subject.personKey,
     hue: subject.hue,
     left: subject.standing === "left",

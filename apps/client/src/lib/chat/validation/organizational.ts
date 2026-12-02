@@ -894,6 +894,7 @@ export function parseChatMessage(value: unknown, label = "Chat message"): ChatMe
     replyThread: readNullable(record.replyThread, `${label}.replyThread`, parseChatReplyThreadSummary),
     orderKey: readOrderKey(record.orderKey, `${label}.orderKey`),
     editedAt: readNullable(record.editedAt, `${label}.editedAt`, readUtcTimestamp),
+    deletedAt: readNullable(record.deletedAt, `${label}.deletedAt`, readUtcTimestamp),
     createdAt: readUtcTimestamp(record.createdAt, `${label}.createdAt`),
     awaitingDelivery: readBoolean(record.awaitingDelivery, `${label}.awaitingDelivery`),
   };

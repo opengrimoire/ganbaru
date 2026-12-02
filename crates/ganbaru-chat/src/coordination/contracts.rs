@@ -195,6 +195,24 @@ pub struct PostChatMessageCommand {
     pub followup_routing: Option<ChatFollowupRouting>,
 }
 
+/// New content for a message the local person posted. The edit becomes the message's current
+/// revision, keeps its place, reply thread, and any work it started, and starts no new work.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EditChatMessageCommand {
+    pub item_id: ChatConversationItemId,
+    /// The revision the editor started from; another revision written since refuses the edit.
+    pub expected_revision_id: ChatMessageRevisionId,
+    pub normalized_markdown: String,
+    pub rich_content: VersionedJson,
+    /// Attachments of the edited message in order: kept ones of the current revision, and new
+    /// ones of this device.
+    #[serde(default)]
+    pub attachment_ids: Vec<ChatAttachmentId>,
+    #[serde(default)]
+    pub references: Vec<ChatMessageReference>,
+}
+
 /// How a reply reaches the active work of its thread.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]

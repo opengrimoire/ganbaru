@@ -302,7 +302,7 @@
               <div class="divider" class:first-date={row.first}><span>{row.label}</span></div>
             {:else}
               {@const message = row.message}
-              <ChatOrganizationalMessage {message} grouped={row.grouped} onOpenThread={(trigger) => { if (message.replyThread) void openThread(message.replyThread.id, trigger); }} onActionError={reportActionError} />
+              <ChatOrganizationalMessage {message} grouped={row.grouped} onOpenThread={(trigger) => { if (message.replyThread) void openThread(message.replyThread.id, trigger); }} onActionError={reportActionError} onEdit={(edited) => chat.requestPostedMessageEdit(destination, edited)} onDelete={(deleted) => chat.deleteOrganizationalMessage(deleted.itemId)} />
             {/if}
           </div>
         {/each}

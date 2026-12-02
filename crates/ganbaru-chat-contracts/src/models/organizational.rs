@@ -1371,6 +1371,9 @@ pub struct ChatMessageRead {
     /// Position of the item within its scope; items order by `(order_key, item_id)`.
     pub order_key: String,
     pub edited_at: Option<UtcTimestamp>,
+    /// When the author deleted the message. A deleted message reads with no text, references,
+    /// or attachments, and keeps its place and its reply thread.
+    pub deleted_at: Option<UtcTimestamp>,
     /// When the item entered its scope: the post time, or for a reply that waited for running
     /// work, the time the work received it.
     pub created_at: UtcTimestamp,

@@ -68,6 +68,7 @@ export const chatErrors = {
     accessAction: "The access settings could not be updated.",
     membersAction: "The channel members could not be updated.",
     scheduleAction: "The scheduled message could not be updated.",
+    messageAction: "The message could not be updated.",
     secretAction: "The secret request could not be answered.",
   },
 };

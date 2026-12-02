@@ -141,6 +141,7 @@ describe("delegated work reads", () => {
       awaitingDelivery: false,
       referenceTargets: [],
       editedAt: null,
+      deletedAt: null,
       createdAt: TIMESTAMP,
     };
     const pageWire = (delegatedChildren: unknown[]) => ({

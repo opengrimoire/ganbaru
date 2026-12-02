@@ -51,6 +51,7 @@ mod dispatch;
 mod inputs;
 #[cfg(desktop)]
 mod instruction_files;
+pub mod message_edits;
 mod model_choice;
 #[cfg(desktop)]
 pub mod notices;

@@ -68,6 +68,7 @@ export const chatErrors = {
     accessAction: "No se pudo actualizar la configuración de acceso.",
     membersAction: "No se pudieron actualizar los miembros del canal.",
     scheduleAction: "No se pudo actualizar el mensaje programado.",
+    messageAction: "No se pudo actualizar el mensaje.",
     secretAction: "No se pudo responder a la solicitud de secreto.",
   },
 } as const satisfies MessageShape<typeof enChatErrors>;

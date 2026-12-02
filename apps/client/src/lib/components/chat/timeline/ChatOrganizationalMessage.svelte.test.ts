@@ -46,6 +46,7 @@ const message: ChatMessageRead = {
   awaitingDelivery: false,
   referenceTargets: [],
   editedAt: null,
+  deletedAt: null,
   createdAt: "2026-08-12T20:00:00.000Z",
 };
 
@@ -322,5 +323,53 @@ describe("ChatOrganizationalMessage", () => {
     expect(target.querySelector(".message-copy")).toBeNull();
     expect(failure?.querySelector("[data-notice-retry]")).toBeNull();
     expect(failure?.querySelector("[data-notice-copy]")).not.toBeNull();
+  });
+
+  it("offers Edit and Delete only on a live message the local person wrote, and deletes after confirming", async () => {
+    target = document.createElement("div");
+    document.body.append(target);
+    const onEdit = vi.fn();
+    const onDelete = vi.fn(() => Promise.resolve());
+    component = mount(ChatOrganizationalMessage, { target, props: { message, onEdit, onDelete } });
+    await tick();
+
+    target.querySelector<HTMLButtonElement>("[data-message-action=\"more\"]")?.click();
+    await tick();
+    const menu = document.body.querySelector("[data-chat-message-menu]");
+    expect([...(menu?.querySelectorAll("[data-message-menu-action]") ?? [])].map((item) => item.getAttribute("data-message-menu-action")))
+      .toEqual(["edit", "delete", "sent-from"]);
+    menu?.querySelector<HTMLButtonElement>("[data-message-menu-action=\"delete\"]")?.click();
+    await tick();
+    expect(onDelete).not.toHaveBeenCalled();
+    [...document.body.querySelectorAll<HTMLButtonElement>(".confirm-dialog button")].at(-1)?.click();
+    await tick();
+    expect(onDelete).toHaveBeenCalledWith(message);
+    expect(document.body.querySelector("[data-chat-message-menu]")).toBeNull();
+
+    await unmount(component);
+    const agent: ChatParticipantRead = { ...localParticipant, id: "participant:atlas", kind: "ai_agent", displayName: "Atlas" };
+    component = mount(ChatOrganizationalMessage, { target, props: { message: { ...message, author: agent }, onEdit, onDelete } });
+    await tick();
+    target.querySelector<HTMLButtonElement>("[data-message-action=\"more\"]")?.click();
+    await tick();
+    expect(document.body.querySelector("[data-chat-message-menu]")).toBeNull();
+  });
+
+  it("shows a deleted message as a placeholder without its text or actions, and marks an edited one", async () => {
+    target = document.createElement("div");
+    document.body.append(target);
+    component = mount(ChatOrganizationalMessage, {
+      target,
+      props: { message: { ...message, normalizedMarkdown: "", references: [], deletedAt: "2026-08-12T21:00:00.000Z" }, onEdit: vi.fn(), onDelete: vi.fn() },
+    });
+    await tick();
+    expect(target.querySelector("[data-message-deleted]")?.textContent).toBe("Message deleted");
+    expect(target.querySelector(".message-copy")).toBeNull();
+    expect(target.querySelector("[data-message-action-kind]")).toBeNull();
+
+    await unmount(component);
+    component = mount(ChatOrganizationalMessage, { target, props: { message: { ...message, editedAt: "2026-08-12T20:30:00.000Z" } } });
+    await tick();
+    expect(target.querySelector("[data-message-edited]")?.textContent).toBe("(edited)");
   });
 });

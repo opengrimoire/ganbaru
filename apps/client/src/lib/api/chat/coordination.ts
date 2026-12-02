@@ -48,6 +48,8 @@ import type {
   ChatDirectConversationPageRead,
   ChatMessageRead,
   PostDirectMessageRequest,
+  EditChatMessageRequest,
+  ChatConversationItemId,
   ChatReplyThreadPageRead,
   ChatMessageSearchResultRead,
   PostChatMessageRequest,
@@ -557,6 +559,28 @@ export async function readChatDirectConversationPage(
 export async function postChatDirectMessage(request: PostDirectMessageRequest): Promise<ChatMessageRead> {
   return parseChatMessage(await invoke<unknown>("chat_post_direct_message", {
     dbUrl: await ensureDbUrl(), request,
+  }));
+}
+
+/**
+ * Replaces the content of a message this person posted with a new revision; it starts no agent work.
+ *
+ * @param request - The message, the revision the edit started from, and its new content.
+ */
+export async function editChatMessage(request: EditChatMessageRequest): Promise<ChatMessageRead> {
+  return parseChatMessage(await invoke<unknown>("chat_edit_message", {
+    dbUrl: await ensureDbUrl(), request,
+  }));
+}
+
+/**
+ * Deletes a message this person posted, leaving a placeholder that keeps its place and reply thread.
+ *
+ * @param itemId - The message to delete.
+ */
+export async function deleteChatMessage(itemId: ChatConversationItemId): Promise<ChatMessageRead> {
+  return parseChatMessage(await invoke<unknown>("chat_delete_message", {
+    dbUrl: await ensureDbUrl(), itemId,
   }));
 }
 

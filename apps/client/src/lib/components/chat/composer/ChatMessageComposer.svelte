@@ -58,6 +58,7 @@
   import {
     DRAFT_EDIT_TARGET,
     composerSubmitPlan,
+    editedPosted,
     editedReply,
     editedScheduled,
     transitionComposerEditTarget,
@@ -254,6 +255,7 @@
   let editTarget = $state.raw<ComposerEditTarget>(DRAFT_EDIT_TARGET);
   const editingInput = $derived(editedReply(editTarget));
   const editingScheduled = $derived(editedScheduled(editTarget));
+  const editingPosted = $derived(editedPosted(editTarget));
   let inputBusyId = $state<string | null>(null);
   /** Why every tool beyond text is off: an edit replaces only the text of a waiting reply. */
   const editLockReason = $derived(editingInput ? t("chat.composer.pendingInputs.textOnly") : null);
@@ -342,10 +344,10 @@
     interactionState?.rateLimitStatus ?? null,
   ));
   /** Whether a post becomes a reply to work an agent is on, which Enter queues and Mod+Enter steers. */
-  const routesFollowups = $derived(activeAssignment !== null && !scheduledFor && !editingInput);
+  const routesFollowups = $derived(activeAssignment !== null && !scheduledFor && !editingInput && !editingPosted);
   const sendTooltip = $derived(routesFollowups
     ? t("chat.composer.queueOrSteerTooltip", "Enter", formatShortcut("Mod + Enter"))
-    : editingInput ? t("chat.composer.pendingInputs.save")
+    : editingInput || editingPosted ? t("chat.composer.pendingInputs.save")
     : editingScheduled ? t("chat.organization.saveScheduledMessage")
     : scheduledFor ? t("chat.organization.scheduleMessage")
     : t("chat.composer.sendTooltip", "Enter"));
@@ -1190,6 +1192,83 @@
   }
 
   /**
+   * Loads a message this person posted into the editor with its text, references, and attachments. The draft's
+   * schedule steps aside, since saving an edit replaces the message in place.
+   */
+  function startPostedEdit(message: ChatMessageRead): void {
+    if (editTarget.phase !== "draft" || sending || message.deletedAt !== null) return;
+    persist();
+    closePicker();
+    closePromptMenu();
+    scheduleMenuOpen = false;
+    scheduledMessagesOpen = false;
+    error = null;
+    dispatchEdit({ type: "postedEditStarted", message });
+    scheduledFor = null;
+    scheduledRecurrence = null;
+    loadEditorContent(
+      parseChatComposerDocument(message.richContent, message.normalizedMarkdown),
+      message.references,
+      message.attachmentIds,
+    );
+    void loadAttachmentReads(message.attachmentIds);
+  }
+
+  /** Ends a posted message edit and puts the set aside draft, with its time and repeat rule, back in the editor. */
+  function restoreDraftAfterPostedEdit(): void {
+    if (!editingPosted) return;
+    const draft = chat.organizationalDraft(destination);
+    scheduledFor = draft.scheduledFor;
+    scheduledRecurrence = draft.recurrence;
+    restoreDraftAfterEdit();
+  }
+
+  function discardPostedEdit(): void {
+    if (!editingPosted || sending) return;
+    restoreDraftAfterPostedEdit();
+  }
+
+  /**
+   * Saves the editor as a new revision of the posted message it holds. The edit starts no agent work. A message
+   * that changed or was deleted meanwhile keeps the edit open with an explanation, so the text is not lost.
+   */
+  async function savePostedEdit(): Promise<void> {
+    const original = editingPosted;
+    if (!original || postingLockReason || sending || !hasMessageContent) return;
+    if (validation || messageTooLarge) {
+      await focusBlocker();
+      return;
+    }
+    sending = true;
+    error = null;
+    try {
+      await chat.editOrganizationalMessage({
+        itemId: original.itemId,
+        expectedRevisionId: original.revisionId,
+        normalizedMarkdown,
+        richContent: chatComposerDocumentVersioned(editorDocument),
+        attachmentIds: [...attachmentIds],
+        references: chatReferencesForMarkdown(editorDocument, editorReferences),
+      });
+      if (editTarget.phase === "posted" && editTarget.message.itemId === original.itemId) restoreDraftAfterPostedEdit();
+    } catch (cause: unknown) {
+      error = chatErrorMessage(cause, t("chatErrors.actions.messageAction"));
+    } finally {
+      sending = false;
+    }
+  }
+
+  /** Starts each edit request addressed to this composer once, as the message menu sends it. */
+  $effect(() => {
+    const request = chat.postedMessageEditRequest;
+    if (!request || request.destination !== destination) return;
+    untrack(() => {
+      chat.settlePostedMessageEdit(request.token);
+      startPostedEdit(request.message);
+    });
+  });
+
+  /**
    * The explanation of an edit or cancel refused because the reply already left the list's view of
    * it, as when it reached the agent or started its own work after the list loaded, or null for
    * any other failure.
@@ -1589,6 +1668,10 @@
       return;
     }
     if (sending || !hasMessageContent) return;
+    if (plan.action === "savePosted") {
+      await savePostedEdit();
+      return;
+    }
     if (plan.awaitsPreview) await waitForAssignmentPreview();
     if (plan.action === "saveScheduled") {
       await saveScheduledEdit();
@@ -1916,7 +1999,9 @@
   {#if assignmentAwaitingReview}
     <ChatAssignmentReviewCard bind:note={reviewNote} bind:composingNote={reviewNoteOpen} onAccept={acceptReviewedWork} onRequestChanges={requestChangesOnReviewedWork} />
   {/if}
-  {#if editingScheduled}
+  {#if editingPosted}
+    <ChatScheduledEditBar label={t("chat.organization.editingPostedMessage")} discardDisabled={sending} saveDisabled={postingLockReason !== null || sending || !hasMessageContent} onDiscard={discardPostedEdit} onSave={() => { void savePostedEdit(); }} />
+  {:else if editingScheduled}
     <ChatScheduledEditBar discardDisabled={sending} saveDisabled={postingLockReason !== null || sending || !hasMessageContent} onDiscard={discardScheduledEdit} onSave={() => { void saveScheduledEdit(); }} />
   {:else}
     <ChatScheduledMessagesSummary bind:open={scheduledMessagesOpen} {scheduledMessages} disabled={postingLockReason !== null} onMessagesChange={updateScheduledMessages} onEdit={editingInput || postingLockReason ? undefined : startScheduledEdit} onOpen={() => { scheduleMenuOpen = false; }} onError={(message) => { error = message; }} />
@@ -1938,7 +2023,7 @@
         hasContent: hasMessageContent,
         optionSet: Boolean(scheduledFor) || alsoSendToChannel,
         menuOpen: pickerOpen || promptMenuKind !== null || scheduleMenuOpen || statusPanelOpen || emojiPickerOpen,
-        showsStatus: Boolean(postingLockReason || error || routingNotice || validation || disclosureBlocker || providerBlockers.length || messageTooLarge || editingInput || editingScheduled),
+        showsStatus: Boolean(postingLockReason || error || routingNotice || validation || disclosureBlocker || providerBlockers.length || messageTooLarge || editingInput || editingScheduled || editingPosted),
       })}
       editor={() => editorController ?? undefined}
       disabled={postingLockReason !== null}
@@ -1997,7 +2082,7 @@
         {:else}
           <button type="button" class="tool-button" aria-label={t("chat.composer.insertEmoji")} aria-haspopup="dialog" aria-expanded="false" disabled={toolLockReason !== null} title={toolLockReason ?? t("chat.composer.insertEmoji")} onclick={() => void openEmojiPicker()}><Smile size={15} /></button>
         {/if}
-        <ChatScheduleMenuAnchor bind:open={scheduleMenuOpen} {scheduledFor} recurrence={scheduledRecurrence} allowClear={!editingScheduled} disabled={sending} onSelect={selectSchedule} onClear={clearSchedule} onOpen={() => { scheduledMessagesOpen = false; }} onError={(message) => { error = message; }}>
+        <ChatScheduleMenuAnchor bind:open={scheduleMenuOpen} {scheduledFor} recurrence={scheduledRecurrence} allowClear={!editingScheduled} disabled={sending || editingPosted !== null} onSelect={selectSchedule} onClear={clearSchedule} onOpen={() => { scheduledMessagesOpen = false; }} onError={(message) => { error = message; }}>
           {#snippet trigger({ preload, toggle })}
             <button type="button" class="tool-button" class:active={scheduleMenuOpen || Boolean(scheduledFor)} aria-label={scheduledFor ? t("chat.organization.scheduleSelected", formatScheduledInstant(scheduledFor)) : t("chat.organization.scheduleMessage")} aria-haspopup="dialog" aria-expanded={scheduleMenuOpen} disabled={toolLockReason !== null} aria-pressed={Boolean(scheduledFor)} title={toolLockReason ?? (scheduledFor ? t("chat.organization.scheduleSelected", formatScheduledInstant(scheduledFor)) : t("chat.organization.scheduleMessage"))} onpointerenter={preload} onfocus={preload} onclick={toggle}><Clock3 size={15} /></button>
           {/snippet}
@@ -2005,7 +2090,7 @@
         {#if threadComposer}<button type="button" class="tool-button" class:active={alsoSendToChannel} aria-label={t("chat.organization.shareReplyToChannel", channelName)} disabled={toolLockReason !== null} aria-pressed={alsoSendToChannel} title={toolLockReason ?? t("chat.organization.shareReplyToChannel", channelName)} onclick={() => { alsoSendToChannel = !alsoSendToChannel; }}><MessageSquareShare size={15} /></button>{/if}
       {/snippet}
       {#snippet actions()}
-        <button type="button" class="send-button" data-action={editingInput || editingScheduled ? "save" : "send"} disabled={postingLockReason !== null || sending || inputBusyId !== null || !hasMessageContent} aria-disabled={sendBlocked} aria-label={editingInput ? t("chat.composer.pendingInputs.save") : editingScheduled ? t("chat.organization.saveScheduledMessage") : scheduledFor ? t("chat.organization.scheduleMessage") : t("chat.composer.send")} data-app-tooltip={sendTooltip} onclick={() => { void post(); }}><ArrowUp size={16} /></button>
+        <button type="button" class="send-button" data-action={editingInput || editingScheduled || editingPosted ? "save" : "send"} disabled={postingLockReason !== null || sending || inputBusyId !== null || !hasMessageContent} aria-disabled={sendBlocked} aria-label={editingInput || editingPosted ? t("chat.composer.pendingInputs.save") : editingScheduled ? t("chat.organization.saveScheduledMessage") : scheduledFor ? t("chat.organization.scheduleMessage") : t("chat.composer.send")} data-app-tooltip={sendTooltip} onclick={() => { void post(); }}><ArrowUp size={16} /></button>
       {/snippet}
       {#snippet below()}
         {#if postingLockReason}<Notice class="composer-error" role="status" tone="neutral" icon={Lock} message={postingLockReason} copy={false} />{/if}

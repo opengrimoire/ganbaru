@@ -15,6 +15,8 @@
     searchChatReferenceItems,
     listScheduledChatDirectMessages,
     pickChatImages,
+    deleteChatMessage,
+    editChatMessage,
     postChatDirectMessage,
     readChatDirectConversationPage,
     readChatAttachments,
@@ -34,6 +36,7 @@
     ChatAttachmentRead,
     ChatChannelRead,
     ChatDirectPosting,
+    ChatMessageRead,
     ChatMessageReference,
     ChatRecurrenceSpec,
     ChatScheduledMessageRead,
@@ -44,7 +47,8 @@
   import { composerAttachmentChipNames, projectAttachmentFolderId } from "$lib/chat/composer/composer-attachments";
   import { CHAT_IMAGE_CONTENT_TYPES, CHAT_IMAGE_LIMIT, validateImageFiles } from "$lib/chat/composer/model";
   import { pastedTextLineCount } from "$lib/chat/composer/paste";
-  import { DIRECT_MESSAGE_TOOLBAR_ACTIONS } from "$lib/chat/timeline/message-action-target";
+  import { DIRECT_MESSAGE_TOOLBAR_ACTIONS, OWN_DIRECT_MESSAGE_TOOLBAR_ACTIONS } from "$lib/chat/timeline/message-action-target";
+  import { isOwnMessage } from "$lib/chat/timeline/organizational-message-model";
   import { parseProjectIcon } from "$lib/projects/icons/values";
   import { ChatComposerEditor, type ChatComposerEditorChange } from "$lib/chat/composer/editor";
   import {
@@ -141,15 +145,23 @@
   /** Why the composer is closed, said in its place: the setup is unfinished, or this person may only read. */
   type Closed = "only_this_device" | "setting_up" | "not_added" | "read_only" | "unavailable";
   /**
-   * A scheduled message loaded into the editor in place of the draft, which stays saved with its delivery choice so
-   * ending the edit puts it back. The message's attachments are read before it can be saved.
+   * A scheduled or posted message loaded into the editor in place of the draft, which stays saved with its delivery
+   * choice so ending the edit puts it back. The message's attachments are read before it can be saved.
    */
-  type ScheduledEdit = {
+  type MessageEdit = {
     phase: "loading" | "ready" | "saving";
-    message: ChatScheduledMessageRead;
     draftScheduledFor: string | null;
     draftRecurrence: ChatRecurrenceSpec | null;
-  };
+  } & (
+    | { kind: "scheduled"; message: ChatScheduledMessageRead }
+    | { kind: "posted"; message: ChatMessageRead }
+  );
+
+  /** The id of the message an edit holds, a scheduled message id or a posted message item id. */
+  function editedMessageId(edit: MessageEdit | null): string | null {
+    if (!edit) return null;
+    return edit.kind === "scheduled" ? edit.message.id : edit.message.itemId;
+  }
 
   /**
    * The `#` picker for the project's channels, keyed by token so a late read never fills a newer query; a failed
@@ -189,7 +201,7 @@
   let scheduleMenuOpen = $state(false);
   let scheduledMessagesOpen = $state(false);
   let scheduledMessages = $state.raw<ChatScheduledMessageRead[]>([]);
-  let scheduledEdit = $state.raw<ScheduledEdit | null>(null);
+  let messageEdit = $state.raw<MessageEdit | null>(null);
   let scheduleError = $state<string | null>(null);
   let scheduledToken = 0;
   /** The scheduled messages version this view last reread for, so a send or cancel made anywhere here rereads once. */
@@ -247,14 +259,15 @@
   const canFinish = $derived(
     target.standing?.canFinish === true && (closed === "only_this_device" || closed === "not_added"),
   );
-  /** Whether the draft is on its way or a scheduled message edit is being saved. */
-  const busy = $derived(send.phase === "sending" || scheduledEdit?.phase === "saving");
+  /** Whether the draft is on its way or a message edit is being saved. */
+  const busy = $derived(send.phase === "sending" || messageEdit?.phase === "saving");
   const scheduleLabel = $derived(scheduledFor
     ? t("chat.organization.scheduleSelected", formatChatScheduledInstant(scheduledFor, localization.locale))
     : t("chat.organization.scheduleMessage"));
   const sendLabel = $derived.by((): string => {
     if (busy) return t("collaboration.privateChat.sending");
-    if (scheduledEdit) return t("chat.organization.saveScheduledMessage");
+    if (messageEdit?.kind === "posted") return t("chat.composer.pendingInputs.save");
+    if (messageEdit) return t("chat.organization.saveScheduledMessage");
     return scheduledFor ? t("chat.organization.scheduleMessage") : t("chat.composer.send");
   });
 
@@ -388,7 +401,7 @@
 
   function saveDraft(): void {
     // The draft set aside for a scheduled message edit stays as it was until the edit ends.
-    if (scheduledEdit) return;
+    if (messageEdit) return;
     chat.saveDirectDraft(target.conversationId, { document: draft, markdown: draftMarkdown, references: draftReferences, attachments });
     // An edited draft is another message, so a failed post of the earlier one is not retried as this one.
     if (send.phase === "failed" && send.content !== draftContent()) send = { phase: "idle" };
@@ -694,10 +707,11 @@
    * its pending occurrence as the time, so saving without touching the time keeps its series where it is.
    */
   function startScheduledEdit(message: ChatScheduledMessageRead): void {
-    if (scheduledEdit || send.phase === "sending" || message.state === "dispatching") return;
+    if (messageEdit || send.phase === "sending" || message.state === "dispatching") return;
     saveDraft();
     const ids = message.attachmentIds;
-    scheduledEdit = {
+    messageEdit = {
+      kind: "scheduled",
       phase: ids.length === 0 ? "ready" : "loading",
       message,
       draftScheduledFor: scheduledFor,
@@ -713,37 +727,37 @@
     if (ids.length > 0) void loadEditedAttachments(message.id, ids);
   }
 
-  /** Reads the attachments of the scheduled message being edited; a failed read ends the edit and says why. */
+  /** Reads the attachments of the message being edited; a failed read ends the edit and says why. */
   async function loadEditedAttachments(messageId: string, ids: readonly string[]): Promise<void> {
     try {
       if (attachFolderId === null) throw new Error(attachUnavailable ?? t("chatErrors.actions.fileAction"));
       const reads = await readChatAttachments(attachFolderId, [...ids]);
-      if (scheduledEdit?.phase !== "loading" || scheduledEdit.message.id !== messageId) return;
+      if (messageEdit?.phase !== "loading" || editedMessageId(messageEdit) !== messageId) return;
       const byId = new Map(reads.map((read) => [read.id, read]));
       attachments = ids.flatMap((id) => byId.get(id) ?? []);
-      scheduledEdit = { ...scheduledEdit, phase: "ready" };
+      messageEdit = { ...messageEdit, phase: "ready" };
     } catch (error: unknown) {
-      if (scheduledEdit?.message.id !== messageId) return;
-      endScheduledEdit();
+      if (editedMessageId(messageEdit) !== messageId) return;
+      endMessageEdit();
       scheduleError = chatErrorMessage(error, t("chatErrors.actions.fileAction"));
     }
   }
 
-  /** Ends a scheduled message edit and puts the set aside draft, with its delivery choice, back in the editor. */
-  function endScheduledEdit(): void {
-    const ended = scheduledEdit;
+  /** Ends a message edit and puts the set aside draft, with its delivery choice, back in the editor. */
+  function endMessageEdit(): void {
+    const ended = messageEdit;
     if (!ended) return;
-    scheduledEdit = null;
+    messageEdit = null;
     const saved = chat.directDraft(target.conversationId);
     scheduledFor = ended.draftScheduledFor;
     scheduledRecurrence = ended.draftRecurrence;
     loadEditor(saved?.document ?? chatComposerDocumentFromText(""), saved?.markdown ?? "", saved?.references ?? [], saved?.attachments ?? []);
   }
 
-  function discardScheduledEdit(): void {
-    if (scheduledEdit?.phase === "saving") return;
+  function discardMessageEdit(): void {
+    if (messageEdit?.phase === "saving") return;
     scheduleError = null;
-    endScheduledEdit();
+    endMessageEdit();
   }
 
   /**
@@ -751,20 +765,20 @@
    * meanwhile ends the edit with an explanation and a fresh list.
    */
   async function saveScheduledEdit(): Promise<void> {
-    const editing = scheduledEdit;
-    if (editing?.phase !== "ready" || closed !== null || !hasContent || tooLarge) return;
+    const editing = messageEdit;
+    if (editing?.phase !== "ready" || editing.kind !== "scheduled" || closed !== null || !hasContent || tooLarge) return;
     const original = editing.message;
     const when = scheduledFor;
     if (!when) {
       scheduleError = t("chat.organization.invalidScheduleTime");
       return;
     }
-    scheduledEdit = { ...editing, phase: "saving" };
+    messageEdit = { ...editing, phase: "saving" };
     scheduleError = null;
     try {
       const originalScheduledFor = original.recurrence?.nextOccurrenceAt ?? original.scheduledFor;
       if (when !== originalScheduledFor && !(await scheduleIsFuture(when))) {
-        scheduledEdit = { ...editing, phase: "ready" };
+        messageEdit = { ...editing, phase: "ready" };
         scheduleError = t("chat.organization.invalidScheduleTime");
         return;
       }
@@ -778,23 +792,88 @@
         alsoSendToChannel: false,
         recurrence: scheduledRecurrence,
       });
-      endScheduledEdit();
+      endMessageEdit();
       loadScheduled();
     } catch (error: unknown) {
       scheduleError = chatErrorMessage(error, t("chatErrors.actions.scheduleAction"));
       const code = chatErrorCode(error);
       if (code === "not_found" || code === "busy") {
-        endScheduledEdit();
+        endMessageEdit();
         loadScheduled();
-      } else if (scheduledEdit?.message.id === original.id) {
-        scheduledEdit = { ...editing, phase: "ready" };
+      } else if (editedMessageId(messageEdit) === original.id) {
+        messageEdit = { ...editing, phase: "ready" };
       }
     }
   }
 
-  /** Sends the editor: saves the scheduled message being edited, schedules the draft, or posts it at once. */
+  /** Loads a message this person posted into the editor with its text, links, and attachments; the draft's schedule steps aside. */
+  function startPostedEdit(message: ChatMessageRead): void {
+    if (messageEdit || send.phase === "sending" || message.deletedAt !== null) return;
+    saveDraft();
+    const ids = message.attachmentIds;
+    messageEdit = {
+      kind: "posted",
+      phase: ids.length === 0 ? "ready" : "loading",
+      message,
+      draftScheduledFor: scheduledFor,
+      draftRecurrence: scheduledRecurrence,
+    };
+    scheduledFor = null;
+    scheduledRecurrence = null;
+    scheduleError = null;
+    loadEditor(parseChatComposerDocument(message.richContent, message.normalizedMarkdown), message.normalizedMarkdown, message.references, []);
+    if (ids.length > 0) void loadEditedAttachments(message.itemId, ids);
+  }
+
+  /** Puts a message the server returned in place of the one shown, as after an edit or delete. */
+  function replaceShownMessage(updated: ChatMessageRead): void {
+    if (!shown) return;
+    shown = { ...shown, messages: shown.messages.map((message) => message.itemId === updated.itemId ? updated : message) };
+  }
+
+  /**
+   * Saves the editor as a new revision of the posted message it holds. A message that changed or was deleted
+   * meanwhile keeps the edit open with an explanation, so the text is not lost.
+   */
+  async function savePostedEdit(): Promise<void> {
+    const editing = messageEdit;
+    if (editing?.phase !== "ready" || editing.kind !== "posted" || closed !== null || !hasContent || tooLarge) return;
+    const original = editing.message;
+    messageEdit = { ...editing, phase: "saving" };
+    scheduleError = null;
+    try {
+      const updated = await editChatMessage({
+        itemId: original.itemId,
+        expectedRevisionId: original.revisionId,
+        normalizedMarkdown: draftMarkdown,
+        richContent: chatComposerDocumentVersioned(draft),
+        attachmentIds: attachments.map((attachment) => attachment.id),
+        references: [...draftReferences],
+      });
+      replaceShownMessage(updated);
+      if (editedMessageId(messageEdit) === original.itemId) endMessageEdit();
+      loadLatest();
+    } catch (error: unknown) {
+      scheduleError = chatErrorMessage(error, t("chatErrors.actions.messageAction"));
+      if (editedMessageId(messageEdit) === original.itemId) messageEdit = { ...editing, phase: "ready" };
+    }
+  }
+
+  /** Shows a failed message action, such as a delete or a Sent from lookup, under the composer. */
+  function reportMessageActionError(error: unknown): void {
+    scheduleError = chatErrorMessage(error, t("chatErrors.actions.messageAction"));
+  }
+
+  /** Deletes a message this person posted after they confirmed it. */
+  async function deletePostedMessage(message: ChatMessageRead): Promise<void> {
+    replaceShownMessage(await deleteChatMessage(message.itemId));
+    loadLatest();
+  }
+
+  /** Sends the editor: saves the message being edited, schedules the draft, or posts it at once. */
   function submit(): void {
-    if (scheduledEdit) void saveScheduledEdit();
+    if (messageEdit?.kind === "posted") void savePostedEdit();
+    else if (messageEdit) void saveScheduledEdit();
     else void post();
   }
 
@@ -987,7 +1066,8 @@
           {#if row.kind === "date-divider"}
             <div class="divider" class:first-date={row.first}><span>{row.label}</span></div>
           {:else if row.kind === "message"}
-            <ChatOrganizationalMessage message={row.message} grouped={row.grouped} showReplyStrip={false} actions={DIRECT_MESSAGE_TOOLBAR_ACTIONS} />
+            {@const editable = closed === null && isOwnMessage(row.message)}
+            <ChatOrganizationalMessage message={row.message} grouped={row.grouped} showReplyStrip={false} actions={editable ? OWN_DIRECT_MESSAGE_TOOLBAR_ACTIONS : DIRECT_MESSAGE_TOOLBAR_ACTIONS} onEdit={editable ? startPostedEdit : undefined} onDelete={editable ? deletePostedMessage : undefined} onActionError={reportMessageActionError} />
           {/if}
         </div>
       {/each}
@@ -1000,8 +1080,8 @@
   </div>
   <div class="direct-composer-dock" use:chatComposerDock={{ onMeasure: reserveDockSpace, scroller: feed }}>
     <div bind:this={composerRoot} class="direct-composer">
-      {#if scheduledEdit}
-        <ChatScheduledEditBar discardDisabled={scheduledEdit.phase === "saving"} saveDisabled={scheduledEdit.phase !== "ready" || closed !== null || !hasContent} onDiscard={discardScheduledEdit} onSave={() => { void saveScheduledEdit(); }} />
+      {#if messageEdit}
+        <ChatScheduledEditBar label={messageEdit.kind === "posted" ? t("chat.organization.editingPostedMessage") : undefined} discardDisabled={messageEdit.phase === "saving"} saveDisabled={messageEdit.phase !== "ready" || closed !== null || !hasContent} onDiscard={discardMessageEdit} onSave={submit} />
       {:else}
         <ChatScheduledMessagesSummary bind:open={scheduledMessagesOpen} {scheduledMessages} disabled={closed !== null} onMessagesChange={(next) => { scheduledMessages = next; }} onEdit={closed === null ? startScheduledEdit : undefined} onOpen={() => { scheduleMenuOpen = false; }} onError={(message) => { scheduleError = message; }} />
       {/if}
@@ -1061,14 +1141,14 @@
           {:else}
             <button type="button" class="tool-button" aria-label={t("chat.composer.insertEmoji")} aria-haspopup="dialog" aria-expanded="false" disabled={closed !== null} title={t("chat.composer.insertEmoji")} onclick={() => void openEmojiPicker()}><Smile size={15} /></button>
           {/if}
-          <ChatScheduleMenuAnchor bind:open={scheduleMenuOpen} {scheduledFor} recurrence={scheduledRecurrence} allowClear={scheduledEdit === null} disabled={busy} onSelect={selectSchedule} onClear={clearSchedule} onOpen={() => { scheduledMessagesOpen = false; }} onError={(message) => { scheduleError = message; }}>
+          <ChatScheduleMenuAnchor bind:open={scheduleMenuOpen} {scheduledFor} recurrence={scheduledRecurrence} allowClear={messageEdit === null} disabled={busy || messageEdit?.kind === "posted"} onSelect={selectSchedule} onClear={clearSchedule} onOpen={() => { scheduledMessagesOpen = false; }} onError={(message) => { scheduleError = message; }}>
             {#snippet trigger({ preload, toggle })}
               <button type="button" class="tool-button" class:active={scheduleMenuOpen || scheduledFor !== null} aria-label={scheduleLabel} aria-haspopup="dialog" aria-expanded={scheduleMenuOpen} aria-pressed={scheduledFor !== null} disabled={closed !== null} title={scheduleLabel} onpointerenter={preload} onfocus={preload} onclick={toggle}><Clock3 size={15} /></button>
             {/snippet}
           </ChatScheduleMenuAnchor>
         {/snippet}
         {#snippet actions()}
-          <button type="button" class="send-button" data-action={scheduledEdit ? "save" : "send"} disabled={busy || closed !== null || !hasContent || scheduledEdit?.phase === "loading"} aria-disabled={tooLarge} aria-busy={busy} aria-label={sendLabel} data-app-tooltip={t("chat.composer.sendTooltip", "Enter")} onclick={submit}>{#if busy}<LoaderCircle size={16} class="animate-spin" />{:else}<ArrowUp size={16} />{/if}</button>
+          <button type="button" class="send-button" data-action={messageEdit ? "save" : "send"} disabled={busy || closed !== null || !hasContent || messageEdit?.phase === "loading"} aria-disabled={tooLarge} aria-busy={busy} aria-label={sendLabel} data-app-tooltip={t("chat.composer.sendTooltip", "Enter")} onclick={submit}>{#if busy}<LoaderCircle size={16} class="animate-spin" />{:else}<ArrowUp size={16} />{/if}</button>
         {/snippet}
         {#snippet below()}
           {#if closedMessage}

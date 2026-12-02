@@ -343,16 +343,17 @@ pub(super) async fn read_message_with(
     item_id: &ChatConversationItemId,
     authors: &mut crate::chat::shared_authors::SharedAuthors,
 ) -> ChatResult<ChatMessageRead> {
+    let not_found = || ChatError::new(ChatErrorCode::NotFound, "Chat message was not found", true);
     let row = sqlx::query(AssertSqlSafe(format!(
         "SELECT item.conversation_id, item.reply_thread_id, item.order_key, item.created_at,
                 {AWAITING_DELIVERY_SQL} AS awaiting_delivery,
                 message.author_participant_id, message.author_label_snapshot,
-                message.current_revision_id,
-                message.edited_at, revision.revision, revision.normalized_markdown,
+                message.current_revision_id, message.edited_at, message.deleted_at,
+                revision.revision, revision.normalized_markdown,
                 revision.rich_content_schema_version, revision.rich_content_data
          FROM chat_conversation_items item
          JOIN chat_communication_messages message ON message.item_id = item.id
-         JOIN chat_communication_message_revisions_numbered revision
+         LEFT JOIN chat_communication_message_revisions_numbered revision
            ON revision.id = message.current_revision_id
          WHERE item.id = ?"
     )))
@@ -360,12 +361,19 @@ pub(super) async fn read_message_with(
     .fetch_optional(pool)
     .await
     .map_err(persistence_error)?
-    .ok_or_else(|| ChatError::new(ChatErrorCode::NotFound, "Chat message was not found", true))?;
+    .ok_or_else(not_found)?;
     let revision_id = ChatMessageRevisionId::new(
-        row.try_get::<String, _>("current_revision_id")
-            .map_err(persistence_error)?,
+        row.try_get::<Option<String>, _>("current_revision_id")
+            .map_err(persistence_error)?
+            .ok_or_else(not_found)?,
     )
     .map_err(identifier_error)?;
+    let deleted_at = optional_timestamp(row.try_get("deleted_at").map_err(persistence_error)?)?;
+    // A deleted message shows none of what it said, even a revision a concurrent edit left.
+    let content = match deleted_at {
+        Some(_) => None,
+        None => Some(revision_content(&row)?.ok_or_else(not_found)?),
+    };
     let author_id = row
         .try_get::<Option<String>, _>("author_participant_id")
         .map_err(persistence_error)?
@@ -376,20 +384,25 @@ pub(super) async fn read_message_with(
         Some(participant_id) => Some(read_participant(pool, &participant_id).await?),
         None => None,
     };
-    let references = read_message_references(pool, &revision_id).await?;
-    let reference_targets = read_reference_targets(pool, &references).await?;
-    let attachment_ids = sqlx::query_scalar::<_, String>(
-        "SELECT attachment_id FROM chat_communication_attachment_references
-         WHERE message_revision_id = ? ORDER BY ordinal",
-    )
-    .bind(revision_id.as_str())
-    .fetch_all(pool)
-    .await
-    .map_err(persistence_error)?
-    .into_iter()
-    .map(ChatAttachmentId::new)
-    .collect::<Result<Vec<_>, _>>()
-    .map_err(identifier_error)?;
+    let (references, reference_targets, attachment_ids) = if content.is_some() {
+        let references = read_message_references(pool, &revision_id).await?;
+        let reference_targets = read_reference_targets(pool, &references).await?;
+        let attachment_ids = sqlx::query_scalar::<_, String>(
+            "SELECT attachment_id FROM chat_communication_attachment_references
+             WHERE message_revision_id = ? ORDER BY ordinal",
+        )
+        .bind(revision_id.as_str())
+        .fetch_all(pool)
+        .await
+        .map_err(persistence_error)?
+        .into_iter()
+        .map(ChatAttachmentId::new)
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(identifier_error)?;
+        (references, reference_targets, attachment_ids)
+    } else {
+        (Vec::new(), Vec::new(), Vec::new())
+    };
     let reply_thread_id = row
         .try_get::<Option<String>, _>("reply_thread_id")
         .map_err(persistence_error)?
@@ -408,6 +421,7 @@ pub(super) async fn read_message_with(
     } else {
         None
     };
+    let content = content.unwrap_or_else(RevisionContent::deleted);
     Ok(ChatMessageRead {
         item_id: item_id.clone(),
         conversation_id: ChatConversationId::new(
@@ -417,7 +431,7 @@ pub(super) async fn read_message_with(
         .map_err(identifier_error)?,
         reply_thread_id,
         revision_id,
-        revision: u64_value(row.try_get("revision").map_err(persistence_error)?)?,
+        revision: content.revision,
         author,
         author_label_snapshot: row
             .try_get("author_label_snapshot")
@@ -428,6 +442,57 @@ pub(super) async fn read_message_with(
             authors,
         )
         .await?,
+        normalized_markdown: content.normalized_markdown,
+        rich_content: content.rich_content,
+        attachment_ids,
+        references,
+        reference_targets,
+        reply_thread: match root_thread_id {
+            Some(thread_id) => Some(read_reply_thread_summary(pool, &thread_id).await?),
+            None => None,
+        },
+        order_key: row.try_get("order_key").map_err(persistence_error)?,
+        edited_at: optional_timestamp(row.try_get("edited_at").map_err(persistence_error)?)?,
+        deleted_at,
+        created_at: timestamp(row.try_get("created_at").map_err(persistence_error)?)?,
+        awaiting_delivery: row
+            .try_get("awaiting_delivery")
+            .map_err(persistence_error)?,
+    })
+}
+
+/// What the current revision of a message says, with its display number.
+struct RevisionContent {
+    revision: u64,
+    normalized_markdown: String,
+    rich_content: VersionedJson,
+}
+
+impl RevisionContent {
+    /// The empty content a deleted message reads with, numbered 0 as no revision is shown.
+    fn deleted() -> Self {
+        Self {
+            revision: 0,
+            normalized_markdown: String::new(),
+            rich_content: VersionedJson {
+                schema_version: 1,
+                value: serde_json::json!({ "type": "doc", "content": [] }),
+            },
+        }
+    }
+}
+
+/// The current revision `row` joined, or `None` when the row names a revision this device does
+/// not hold.
+fn revision_content(row: &sqlx::sqlite::SqliteRow) -> ChatResult<Option<RevisionContent>> {
+    let Some(revision) = row
+        .try_get::<Option<i64>, _>("revision")
+        .map_err(persistence_error)?
+    else {
+        return Ok(None);
+    };
+    Ok(Some(RevisionContent {
+        revision: u64_value(revision)?,
         normalized_markdown: row
             .try_get("normalized_markdown")
             .map_err(persistence_error)?,
@@ -441,20 +506,7 @@ pub(super) async fn read_message_with(
                     .map_err(persistence_error)?,
             )?,
         },
-        attachment_ids,
-        references,
-        reference_targets,
-        reply_thread: match root_thread_id {
-            Some(thread_id) => Some(read_reply_thread_summary(pool, &thread_id).await?),
-            None => None,
-        },
-        order_key: row.try_get("order_key").map_err(persistence_error)?,
-        edited_at: optional_timestamp(row.try_get("edited_at").map_err(persistence_error)?)?,
-        created_at: timestamp(row.try_get("created_at").map_err(persistence_error)?)?,
-        awaiting_delivery: row
-            .try_get("awaiting_delivery")
-            .map_err(persistence_error)?,
-    })
+    }))
 }
 
 pub(crate) async fn read_reply_thread_summary(

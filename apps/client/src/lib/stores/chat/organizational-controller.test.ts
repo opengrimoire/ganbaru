@@ -9,12 +9,14 @@ import { ChatOrganizationalController } from "./organizational-controller.svelte
 
 const api = vi.hoisted(() => ({
   postMessage: vi.fn<() => Promise<PostChatMessageResult>>(),
+  deleteMessage: vi.fn<(itemId: string) => Promise<ChatMessageRead>>(),
   readChannel: vi.fn<(channelId: string) => Promise<ChatChannelRead>>(),
 }));
 
 vi.mock("$lib/api/chat", async (importOriginal) => ({
   ...await importOriginal<typeof import("$lib/api/chat")>(),
   postChatMessage: api.postMessage,
+  deleteChatMessage: api.deleteMessage,
   readChatChannel: api.readChannel,
 }));
 
@@ -69,6 +71,54 @@ describe("ChatOrganizationalController posting", () => {
   });
 });
 
+describe("ChatOrganizationalController posted message edits", () => {
+  it("hands each edit request to its composer once and keeps a newer request when an older one settles", () => {
+    const controller = new ChatOrganizationalController(controllerOptions());
+    const message = postResult().message;
+    controller.requestPostedEdit("channel:channel:a", message);
+    const first = controller.postedEditRequest;
+    controller.requestPostedEdit("channel:channel:a", { ...message, normalizedMarkdown: "Newer" });
+    const second = controller.postedEditRequest;
+
+    expect(second?.token).not.toBe(first?.token);
+    controller.settlePostedEdit(first?.token ?? -1);
+    expect(controller.postedEditRequest).toBe(second);
+    controller.settlePostedEdit(second?.token ?? -1);
+    expect(controller.postedEditRequest).toBeNull();
+  });
+
+  it("rereads the selected channel and the open reply thread after a delete", async () => {
+    const loadChannelMessages = vi.fn(async () => undefined);
+    const loadReplyThread = vi.fn(async () => undefined);
+    const controller = new ChatOrganizationalController({
+      ...controllerOptions(),
+      openReplyThreadId: () => REPLY_THREAD_ID,
+      loadChannelMessages,
+      loadReplyThread,
+    });
+    const deleted = { ...postResult().message, normalizedMarkdown: "", deletedAt: "2026-08-12T21:00:00.000Z" };
+    api.deleteMessage.mockResolvedValueOnce(deleted);
+
+    await expect(controller.deletePosted(deleted.itemId)).resolves.toBe(deleted);
+
+    expect(api.deleteMessage).toHaveBeenCalledWith(deleted.itemId);
+    expect(loadChannelMessages).toHaveBeenCalledWith("channel:a", true);
+    expect(loadReplyThread).toHaveBeenCalledWith(REPLY_THREAD_ID, true);
+  });
+});
+
+function controllerOptions(): ConstructorParameters<typeof ChatOrganizationalController>[0] {
+  return {
+    selectedChannel: () => channel("channel:a"),
+    selectedChannelId: () => "channel:a",
+    openReplyThreadId: () => null,
+    upsertChannel: () => undefined,
+    loadChannelMessages: async () => undefined,
+    loadReplyThread: async () => undefined,
+    openReplyThread: async () => undefined,
+  };
+}
+
 const author: ChatParticipantRead = {
   id: "person:S7Bvjk46dxXSAdVz0KpCN2LlXavWGiwC",
   kind: "local_user",
@@ -120,6 +170,7 @@ function postResult(): PostChatMessageResult {
     awaitingDelivery: false,
     referenceTargets: [],
     editedAt: null,
+    deletedAt: null,
     createdAt: "2026-01-01T00:00:00Z",
   };
   return { message, replyThreadId: REPLY_THREAD_ID, assignment: null, assignmentInputQueued: false, routedAs: null };

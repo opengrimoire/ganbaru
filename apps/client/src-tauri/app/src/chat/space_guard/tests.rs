@@ -394,6 +394,10 @@ const GUARD_SOURCES: &[&str] = &[
     )),
     include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
+        "/src/chat/organization/message_edits.rs"
+    )),
+    include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
         "/src/chat/organization/assignments.rs"
     )),
     include_str!(concat!(
@@ -413,6 +417,7 @@ const ORGANIZATIONAL_MODULES: &[&str] = &[
     "chat::organization",
     "chat::organization::access",
     "chat::organization::direct",
+    "chat::organization::message_edits",
     "chat::organization::notices",
 ];
 
@@ -426,6 +431,8 @@ const GUARDED: &[(&str, &str)] = &[
     ("chat_resolve_conflict", "chat_resolve_conflict"),
     ("chat_post_message", "post_message"),
     ("chat_post_direct_message", "post_direct_message"),
+    ("chat_edit_message", "edit_own_message"),
+    ("chat_delete_message", "delete_own_message"),
     ("chat_create_channel_note", "chat_create_channel_note"),
     ("chat_update_channel_note", "chat_update_channel_note"),
     ("chat_delete_channel_note", "chat_delete_channel_note"),

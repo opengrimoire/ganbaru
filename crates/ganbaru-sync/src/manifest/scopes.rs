@@ -869,10 +869,14 @@ pub const CHAT: &[TableScope] = &[
             .on_behalf()
             .deleted_with(Capability::ManageChannels),
     ),
+    // The author deletes a message's revisions with the message, which takes the references
+    // and attachments they carry with them. Revisions are never rewritten, and the parent
+    // author binding keeps every other person's tombstone out unless it follows a deletion of
+    // the message itself.
     under(
         chat::REVISIONS_TABLE,
         &[column("message_item_id")],
-        MESSAGE_PART,
+        COMMENT.parent_author().deleted_with(Capability::Comment),
     ),
     under(
         chat::REFERENCES_TABLE,

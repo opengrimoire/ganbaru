@@ -190,6 +190,7 @@ describe("Chat provider contracts", () => {
         awaitingDelivery: false,
         referenceTargets: [],
         editedAt: null,
+        deletedAt: null,
         createdAt: timestamp,
       }],
       previousCursor: "before:c001:message-1",

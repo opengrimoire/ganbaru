@@ -697,6 +697,12 @@ fn item_of(name: &str, person: &str) -> String {
 /// An anchor holding Ana's message `item_of("ana", ana)` and the reply thread she opened
 /// under it, and the installation of Bob, a commenter who pulled both.
 async fn ana_posted(ana: &str, bob: &str) -> (Replica, Replica) {
+    let (anchor, _, bob_device) = ana_posted_from(ana, bob).await;
+    (anchor, bob_device)
+}
+
+/// The anchor of [`ana_posted`] with the installations of Ana and of Bob.
+async fn ana_posted_from(ana: &str, bob: &str) -> (Replica, Replica, Replica) {
     let mut anchor = chat_anchor(&[(ana, "human"), (bob, "human")]).await;
     let commenting = AccessLevel::CanComment.capabilities();
     let (_, mut ana_device) = member(&mut anchor, 0x90, 1, commenting).await;
@@ -712,7 +718,7 @@ async fn ana_posted(ana: &str, bob: &str) -> (Replica, Replica) {
     assert_eq!(seal(&mut ana_device).await.denied_changes, 0);
     assert_eq!(pull_held(&mut anchor, &mut ana_device).await, 0);
     assert_eq!(pull_held(&mut bob_device, &mut anchor).await, 0);
-    (anchor, bob_device)
+    (anchor, ana_device, bob_device)
 }
 
 /// Ana and Bob, the people [`ana_posted`] admits.
@@ -775,6 +781,52 @@ fn only_the_author_edits_or_clears_a_chat_message() {
         assert_eq!(
             texts(&mut anchor, content).await,
             vec![format!("{item}:0:")]
+        );
+    });
+}
+
+#[test]
+fn only_the_author_deletes_a_chat_message_and_its_revisions() {
+    block_on(async {
+        let (ana, bob) = ana_and_bob();
+        let (mut anchor, mut ana_device, mut bob_device) = ana_posted_from(&ana, &bob).await;
+        let item = item_of("ana", &ana);
+        let mark = format!(
+            "UPDATE chat_communication_messages SET deleted_at = '2027-01-05T00:00:00.000Z'
+             WHERE item_id = {}",
+            quoted(&item)
+        );
+        let clear = format!(
+            "DELETE FROM chat_communication_message_revisions WHERE message_item_id = {}",
+            quoted(&item)
+        );
+        let deleted = "SELECT item_id || ':' || coalesce(deleted_at, '')
+             FROM chat_communication_messages";
+        let revisions = "SELECT id FROM chat_communication_message_revisions";
+
+        // Bob marks Ana's message deleted and removes its revisions; both are hers alone.
+        refused_everywhere(&mut anchor, &mut bob_device, &mark, 10).await;
+        refused_everywhere(&mut anchor, &mut bob_device, &clear, 12).await;
+        assert_eq!(texts(&mut anchor, deleted).await, vec![format!("{item}:")]);
+        assert_eq!(
+            texts(&mut anchor, revisions).await,
+            vec![format!("{item}:0")]
+        );
+
+        // Ana deletes her message: it stays as a placeholder with its reply thread, without
+        // the revision that held its text and links.
+        ana_device.exec(&format!("{mark};{clear}")).await;
+        assert_eq!(seal(&mut ana_device).await.denied_changes, 0);
+        assert_eq!(pull_held(&mut anchor, &mut ana_device).await, 0);
+        assert_eq!(
+            texts(&mut anchor, deleted).await,
+            vec![format!("{item}:2027-01-05T00:00:00.000Z")]
+        );
+        assert_eq!(texts(&mut anchor, revisions).await, Vec::<String>::new());
+        assert_eq!(texts(&mut anchor, MENTIONS).await, Vec::<String>::new());
+        assert_eq!(
+            texts(&mut anchor, "SELECT root_item_id FROM chat_reply_threads").await,
+            vec![item]
         );
     });
 }

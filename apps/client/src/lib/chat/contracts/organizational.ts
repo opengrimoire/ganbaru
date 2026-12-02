@@ -724,10 +724,11 @@ export interface ChatMessageRead {
   /** What this device reads of each channel reference's target, in reference order. */
   referenceTargets: ChatReferenceTargetRead[];
   replyThread: ChatReplyThreadSummaryRead | null;
-  /** Position within its scope| null;
   /** Position within its scope; messages order by `(orderKey, itemId)`. */
   orderKey: string;
   editedAt: UtcTimestamp | null;
+  /** When the author deleted the message; a deleted message reads with no text, links, or attachments and keeps its place and reply thread. */
+  deletedAt: UtcTimestamp | null;
   /** When the message entered its scope: the post time, or for a reply that waited for running work, the time the work received it. */
   createdAt: UtcTimestamp;
   /** Whether the message is a reply waiting for running work, or one cancelled before it reached a run. The timeline leaves it out, and the queue of its work lists a waiting one. */
@@ -974,6 +975,17 @@ export interface PostDirectMessageRequest {
   /** This device's attachments, in order, which the post copies into the message. */
   attachmentIds: ChatAttachmentId[];
   /** Channel links in the text; a direct message carries no other reference. */
+  references: ChatMessageReference[];
+}
+
+/** New content for a message this person posted; the edit refuses a message that changed since `expectedRevisionId`. */
+export interface EditChatMessageRequest {
+  itemId: ChatConversationItemId;
+  expectedRevisionId: ChatMessageRevisionId;
+  normalizedMarkdown: string;
+  richContent: VersionedJson;
+  /** Attachments in order: ones the message already carries, or this device's. */
+  attachmentIds: ChatAttachmentId[];
   references: ChatMessageReference[];
 }
 

@@ -1841,7 +1841,9 @@ async fn read_scheduled_message(
     })
 }
 
-async fn mark_attachment_unreferenced_if_unused(
+/// Marks attachment `attachment_id` unreferenced at `now` once no draft, queued input, message
+/// revision, or scheduled message refers to it, so cleanup can reclaim its file.
+pub(super) async fn mark_attachment_unreferenced_if_unused(
     transaction: &mut Transaction<'_, Sqlite>,
     attachment_id: &str,
     now: &UtcTimestamp,

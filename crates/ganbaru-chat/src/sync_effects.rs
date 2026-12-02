@@ -937,7 +937,7 @@ async fn rebuild_message_search(
            ON participant.id = message.author_participant_id
          JOIN chat_communication_message_revisions revision
            ON revision.id = message.current_revision_id
-         WHERE message.item_id = ?",
+         WHERE message.item_id = ? AND message.deleted_at IS NULL",
     )
     .bind(message_item_id)
     .execute(&mut *connection)

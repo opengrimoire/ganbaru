@@ -44,6 +44,7 @@ function message(itemId: string, authorId: string | null, createdAt: string): Ch
     awaitingDelivery: false,
     referenceTargets: [],
     editedAt: null,
+    deletedAt: null,
     createdAt,
   };
 }

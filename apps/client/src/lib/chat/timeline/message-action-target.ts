@@ -26,14 +26,25 @@ export interface ChatMessageCustomAction {
   onSelect: () => void;
 }
 
+/** The more menu's actions on a message the local person wrote. */
+export interface ChatOwnMessageActions {
+  /** Loads the message into the composer to save a new revision. */
+  onEdit: () => void;
+  /** Asks to confirm, then deletes the message. */
+  onDelete: () => void;
+}
+
 /** One toolbar entry: a shared action by name, or a surface's own button. */
 export type ChatMessageToolbarAction = "reaction" | "copy" | "more" | ChatMessageCustomAction;
 
 /** The actions of a posted or provider message, in toolbar order. */
 export const DEFAULT_MESSAGE_TOOLBAR_ACTIONS: readonly ChatMessageToolbarAction[] = ["reaction", "copy", "more"];
 
-/** The actions of a direct message, which has no reactions or message menu yet. */
+/** The actions of a direct message, which has no reactions. */
 export const DIRECT_MESSAGE_TOOLBAR_ACTIONS: readonly ChatMessageToolbarAction[] = ["copy"];
+
+/** The actions of a direct message the local person wrote, whose more menu edits or deletes it. */
+export const OWN_DIRECT_MESSAGE_TOOLBAR_ACTIONS: readonly ChatMessageToolbarAction[] = ["copy", "more"];
 
 /** Creates the shared action target for a durable organizational message. */
 export function organizationalMessageActionTarget(

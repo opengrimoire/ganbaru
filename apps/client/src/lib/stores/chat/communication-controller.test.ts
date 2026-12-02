@@ -193,6 +193,7 @@ function message(itemId: string, position: number): ChatMessageRead {
     awaitingDelivery: false,
     referenceTargets: [],
     editedAt: null,
+    deletedAt: null,
     createdAt: `2026-08-04T17:0${position}:00.000Z`,
   };
 }

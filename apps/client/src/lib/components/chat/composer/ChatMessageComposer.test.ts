@@ -57,6 +57,7 @@ function workingReplyThread(): ChatReplyThreadPageRead {
       awaitingDelivery: false,
       referenceTargets: [],
       editedAt: null,
+      deletedAt: null,
       createdAt: timestamp,
     },
     replies: [],

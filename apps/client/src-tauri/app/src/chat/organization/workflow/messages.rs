@@ -125,8 +125,14 @@ pub(in crate::chat::organization) async fn insert_communication_message(
     .execute(&mut **transaction)
     .await
     .map_err(persistence_error)?;
+    let destination = ReferenceDestination {
+        revision_id: write.revision_id,
+        conversation_id: write.conversation_id,
+        invoked_agent_id: write.invoked_agent_id,
+        now: write.now,
+    };
     for (index, reference) in write.content.references.iter().enumerate() {
-        insert_message_reference(transaction, &write, &writer_id, reference, index).await?;
+        insert_message_reference(transaction, destination, &writer_id, reference, index).await?;
     }
     insert_revision_attachments(transaction, write.revision_id.as_str(), write.attachments).await?;
     sqlx::query("UPDATE chat_communication_messages SET current_revision_id = ? WHERE item_id = ?")
@@ -138,20 +144,34 @@ pub(in crate::chat::organization) async fn insert_communication_message(
     Ok(())
 }
 
-/// Writes `reference` of the message `write` posts at `ordinal`, under a key that commits to
-/// `writer_id`. A requested id that already commits to the writer is kept; any other id becomes
-/// the unique part of the minted key.
-async fn insert_message_reference(
+/// The revision a reference belongs to, with what checking its target needs.
+#[derive(Clone, Copy, Debug)]
+pub(in crate::chat::organization) struct ReferenceDestination<'a> {
+    /// Revision that carries the reference.
+    pub(in crate::chat::organization) revision_id: &'a ChatMessageRevisionId,
+    /// Conversation the revision's message lives in.
+    pub(in crate::chat::organization) conversation_id: &'a ChatConversationId,
+    /// Agent the message starts or continues work for, whose reach a channel reference must
+    /// stay within.
+    pub(in crate::chat::organization) invoked_agent_id: Option<&'a ChatParticipantId>,
+    /// When the revision is written.
+    pub(in crate::chat::organization) now: &'a UtcTimestamp,
+}
+
+/// Writes `reference` of the revision `destination` names at `ordinal`, under a key that commits
+/// to `writer_id`. A requested id that already commits to the writer is kept; any other id
+/// becomes the unique part of the minted key.
+pub(in crate::chat::organization) async fn insert_message_reference(
     transaction: &mut Transaction<'_, Sqlite>,
-    write: &CommunicationMessageWrite<'_>,
+    destination: ReferenceDestination<'_>,
     writer_id: &str,
     reference: &ChatMessageReference,
     ordinal: usize,
 ) -> ChatResult<()> {
-    let revision_id = write.revision_id;
-    let destination_conversation_id = write.conversation_id;
-    let invoked_agent_id = write.invoked_agent_id;
-    let now = write.now;
+    let revision_id = destination.revision_id;
+    let destination_conversation_id = destination.conversation_id;
+    let invoked_agent_id = destination.invoked_agent_id;
+    let now = destination.now;
     let metadata = reference.metadata();
     let requested = metadata.reference_id.as_str();
     let reference_key = if key_commits_to(requested, writer_id) {

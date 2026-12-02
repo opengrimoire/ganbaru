@@ -44,6 +44,7 @@ function message(itemId: string, kind: ChatParticipantKind): ChatMessageRead {
     awaitingDelivery: false,
     referenceTargets: [],
     editedAt: null,
+    deletedAt: null,
     createdAt: "2026-08-04T12:00:00.000Z",
   };
 }

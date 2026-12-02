@@ -4,7 +4,7 @@
   import X from "@lucide/svelte/icons/x";
   import { tick, untrack } from "svelte";
   import * as chatApi from "$lib/api/chat";
-  import type { ChatAgentRunRead, ChatThreadShellRead } from "$lib/chat/contracts";
+  import type { ChatAgentRunRead, ChatMessageRead, ChatThreadShellRead } from "$lib/chat/contracts";
   import { chatErrorMessage } from "$lib/chat/error-presentation";
   import {
     agentRunRestart,
@@ -164,6 +164,16 @@
   const destination = $derived(chat.openReplyThreadId
     ? `reply-thread:${chat.openReplyThreadId}`
     : "reply-thread:none");
+
+  /** Loads a message the local person wrote in this thread into the thread composer. */
+  function editMessage(message: ChatMessageRead): void {
+    chat.requestPostedMessageEdit(destination, message);
+  }
+
+  /** Deletes a message the local person wrote in this thread. */
+  function deleteMessage(message: ChatMessageRead): Promise<ChatMessageRead> {
+    return chat.deleteOrganizationalMessage(message.itemId);
+  }
   const preferences = getPreferences();
   /** Changes to remount the composer after its draft was replaced from outside, such as by an answer choice. */
   let composerRevision = $state(0);
@@ -535,7 +545,7 @@
       <div bind:this={canvas} class="thread-canvas">
         {#if page.previousCursor}<button type="button" class="load-older" onclick={() => void chat.loadOlderReplyThreadMessages()}>{t("chat.organization.loadOlder")}</button>{/if}
         <div class="date-divider"><span>{formatDateTime(localization.locale, Date.parse(page.rootMessage.createdAt), { dateStyle: "full" })}</span></div>
-        <ChatOrganizationalMessage message={page.rootMessage} showReplyStrip={false} currentResponseSettings onActionError={reportMessageActionError} />
+        <ChatOrganizationalMessage message={page.rootMessage} showReplyStrip={false} currentResponseSettings onActionError={reportMessageActionError} onEdit={editMessage} onDelete={deleteMessage} />
         {#if assignment?.delegation}<ChatDelegationOrigin delegation={assignment.delegation} onOpenThread={openThread} />{/if}
         {#if runLocationLabel}<p class="run-location" data-run-location>{runLocationLabel}</p>{/if}
         {#each renderEntries as entry, index (entry.key)}
@@ -551,6 +561,8 @@
               currentResponseSettings
               grouped={previousEntry?.kind === "message" && shouldGroupReplyMessages(previousEntry.message, entry.message)}
               onActionError={reportMessageActionError}
+              onEdit={editMessage}
+              onDelete={deleteMessage}
               answerChoices={answerableQuestion?.messageItemId === entry.message.itemId ? answerableQuestion.choices : []}
               onChooseAnswer={answerableQuestion?.messageItemId === entry.message.itemId ? chooseAnswer : undefined}
               onRetryFailure={retryableFailureKey === entry.key ? retryFailedWork : undefined}

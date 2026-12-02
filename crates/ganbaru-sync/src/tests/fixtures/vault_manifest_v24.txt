@@ -882,7 +882,7 @@ table 373 chat_communication_message_revisions replicated key id rule any
   group 1 immutable
     owned chat_communication_attachment_references parent message_revision_id ordinal ordinal rows 20 codec custom attachment_id:text(..=128) working_folder_id:text(..=128) kind:text(..=32) original_display_name:trimmed_text(1..=1000) mime_type:text(..=64) byte_size:integer(0..=52428800) sha256:text(..=64)
   scope under message_item_id
-  write comment append only parent author
+  write comment delete comment parent author
 table 374 chat_message_references replicated key id rule any
   creator bound key
   group 0 immutable message_revision_id:row_key->373:cascade reference_kind:text(..=32) label_snapshot:text(..=4096) plain_text_projection:text(..=4096) start_offset:integer(0..=9223372036854775807) end_offset:integer(1..=9223372036854775807) ordinal:integer(0..=9223372036854775807) created_at:timestamp

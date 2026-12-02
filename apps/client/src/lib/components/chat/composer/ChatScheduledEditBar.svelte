@@ -2,12 +2,17 @@
   import Pencil from "@lucide/svelte/icons/pencil";
   import { getLocalization } from "$lib/i18n/translator.svelte";
 
+  const { t } = getLocalization();
+
   let {
+    label = t("chat.organization.editingScheduledMessage"),
     discardDisabled = false,
     saveDisabled = false,
     onDiscard,
     onSave,
   }: {
+    /** What the bar says is being edited. */
+    label?: string;
     /** Turns off discarding while the edit is being saved. */
     discardDisabled?: boolean;
     /** Turns off saving while the edit cannot be saved, as when the message is empty. */
@@ -15,13 +20,11 @@
     onDiscard: () => void;
     onSave: () => void;
   } = $props();
-
-  const { t } = getLocalization();
 </script>
 
 <div class="scheduled-edit-bar" data-scheduled-edit>
   <Pencil size={13} />
-  <span>{t("chat.organization.editingScheduledMessage")}</span>
+  <span>{label}</span>
   <button type="button" data-scheduled-edit-action="discard" disabled={discardDisabled} onclick={onDiscard}>{t("chat.organization.discardScheduledMessageEdit")}</button>
   <button type="button" data-scheduled-edit-action="save" disabled={saveDisabled} onclick={onSave}>{t("chat.composer.pendingInputs.save")}</button>
 </div>

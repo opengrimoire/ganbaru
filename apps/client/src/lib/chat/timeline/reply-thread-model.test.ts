@@ -121,6 +121,7 @@ function message(
     awaitingDelivery: false,
     referenceTargets: [],
     editedAt: null,
+    deletedAt: null,
     createdAt,
   };
 }

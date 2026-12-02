@@ -1141,6 +1141,41 @@ export class ChatStore {
     return result;
   }
 
+  /** The posted message waiting to load into a composer for editing, or `null`. */
+  get postedMessageEditRequest(): import("./chat/organizational-controller.svelte").ChatPostedEditRequest | null {
+    return this.organizationalController.postedEditRequest;
+  }
+
+  /** Asks the composer of `destination` to load a posted message for editing. */
+  requestPostedMessageEdit(destination: string, message: import("$lib/chat/contracts").ChatMessageRead): void {
+    this.organizationalController.requestPostedEdit(destination, message);
+  }
+
+  /** Clears a handled edit request, leaving a newer one in place. */
+  settlePostedMessageEdit(token: number): void {
+    this.organizationalController.settlePostedEdit(token);
+  }
+
+  /** Saves new content for a posted message in the selected channel and rereads what shows it. */
+  async editOrganizationalMessage(
+    request: import("$lib/chat/contracts").EditChatMessageRequest,
+  ): Promise<import("$lib/chat/contracts").ChatMessageRead> {
+    const channelId = this.selectedChannelId;
+    const message = await this.organizationalController.editPosted(request);
+    this.publishChannelChange(channelId);
+    return message;
+  }
+
+  /** Deletes a posted message in the selected channel and rereads what shows it. */
+  async deleteOrganizationalMessage(
+    itemId: import("$lib/chat/contracts").ChatConversationItemId,
+  ): Promise<import("$lib/chat/contracts").ChatMessageRead> {
+    const channelId = this.selectedChannelId;
+    const message = await this.organizationalController.deletePosted(itemId);
+    this.publishChannelChange(channelId);
+    return message;
+  }
+
   async scheduleOrganizationalMessage(
     destination: string,
     scheduledFor: UtcTimestamp,

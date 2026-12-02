@@ -20,6 +20,7 @@ function reply(itemId: string, value: unknown): ChatMessageRead {
     awaitingDelivery: false,
     referenceTargets: [],
     editedAt: null,
+    deletedAt: null,
     createdAt: "2026-11-12T10:00:00.000Z",
   };
 }

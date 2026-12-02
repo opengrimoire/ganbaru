@@ -2,13 +2,16 @@ import * as chatApi from "$lib/api/chat";
 import type {
   ChatChannelId,
   ChatChannelRead,
+  ChatConversationItemId,
   ChatFollowupRouting,
+  ChatMessageRead,
   ChatMessageReference,
   ChatRecurrenceSpec,
   ChatReplyThreadId,
   ChatScheduledMessageDispatchRead,
   ChatScheduledMessageId,
   ChatScheduledMessageRead,
+  EditChatMessageRequest,
   PostChatMessageResult,
   UpdateScheduledChatMessageRequest,
   UtcTimestamp,
@@ -41,6 +44,14 @@ export interface ChatOrganizationalPostOptions {
   onWritten?: (result: PostChatMessageResult) => void;
 }
 
+/** A request from a message's menu to load that posted message into the composer of `destination`. */
+export interface ChatPostedEditRequest {
+  destination: string;
+  message: ChatMessageRead;
+  /** Distinguishes repeated requests for the same message, so each one reaches the composer once. */
+  token: number;
+}
+
 export interface ChatOrganizationalControllerOptions {
   selectedChannel: () => ChatChannelRead | null;
   selectedChannelId: () => ChatChannelId | null;
@@ -65,9 +76,14 @@ export class ChatOrganizationalController {
   /** Bumped when push request states may have changed, including pushes that ran without a person, so open cards reread. */
   pushRequestsVersion = $state(0);
 
+  /** The latest posted message a composer should load for editing, or `null` when none waits. */
+  postedEditRequest = $state<ChatPostedEditRequest | null>(null);
+  private postedEditToken = 0;
+
   constructor(private readonly options: ChatOrganizationalControllerOptions) {}
 
   reset(): void {
+    this.postedEditRequest = null;
     this.drafts = {};
     this.scrollPositions = {};
     this.scheduledMessagesByDestination = {};
@@ -204,6 +220,38 @@ export class ChatOrganizationalController {
       await this.options.loadReplyThread(replyThreadId, true);
     }
     return result;
+  }
+
+  /** Asks the composer of `destination` to load a posted message for editing. */
+  requestPostedEdit(destination: string, message: ChatMessageRead): void {
+    this.postedEditToken += 1;
+    this.postedEditRequest = { destination, message: cloneData(message), token: this.postedEditToken };
+  }
+
+  /** Clears a handled edit request, leaving a newer one in place. */
+  settlePostedEdit(token: number): void {
+    if (this.postedEditRequest?.token === token) this.postedEditRequest = null;
+  }
+
+  /** Saves new content for a posted message, then rereads the selected channel and open reply thread. */
+  async editPosted(request: EditChatMessageRequest): Promise<ChatMessageRead> {
+    const message = await chatApi.editChatMessage(request);
+    await this.reloadOpenMessages();
+    return message;
+  }
+
+  /** Deletes a posted message, then rereads the selected channel and open reply thread. */
+  async deletePosted(itemId: ChatConversationItemId): Promise<ChatMessageRead> {
+    const message = await chatApi.deleteChatMessage(itemId);
+    await this.reloadOpenMessages();
+    return message;
+  }
+
+  private async reloadOpenMessages(): Promise<void> {
+    const channelId = this.options.selectedChannelId();
+    if (channelId) await this.options.loadChannelMessages(channelId, true);
+    const replyThreadId = this.options.openReplyThreadId();
+    if (replyThreadId) await this.options.loadReplyThread(replyThreadId, true);
   }
 
   /** Replaces the content, time, and repeat rule of a scheduled message in place. */

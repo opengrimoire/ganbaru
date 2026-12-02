@@ -1,14 +1,15 @@
 <script lang="ts">
   import MessageCircle from "@lucide/svelte/icons/message-circle";
   import type { ChatMessageRead, ChatMessageReference, ChatParticipantRead } from "$lib/chat/contracts";
-  import { DEFAULT_MESSAGE_TOOLBAR_ACTIONS, organizationalMessageActionTarget, type ChatMessageToolbarAction } from "$lib/chat/timeline/message-action-target";
+  import { DEFAULT_MESSAGE_TOOLBAR_ACTIONS, organizationalMessageActionTarget, type ChatMessageToolbarAction, type ChatOwnMessageActions } from "$lib/chat/timeline/message-action-target";
   import { getAllContexts, mount, unmount, untrack } from "svelte";
   import { openChatExternalUrl } from "$lib/api/chat";
   import { ORGANIZATIONAL_REFERENCE_SLOT_ATTRIBUTE, renderOrganizationalMarkdown, type RenderedOrganizationalMarkdown } from "$lib/chat/timeline/organizational-markdown";
-  import { inlineReferenceView, isTruncatedChatMessage, organizationalMessageAuthor } from "$lib/chat/timeline/organizational-message-model";
+  import { inlineReferenceView, isOwnMessage, isTruncatedChatMessage, organizationalMessageAuthor } from "$lib/chat/timeline/organizational-message-model";
   import { chatAgentUpdatePresentation, chatFailureTechnicalDetail, type ChatAgentFailureCause } from "$lib/chat/timeline/agent-update";
   import { chatErrorMessage } from "$lib/chat/error-presentation";
   import Notice from "$lib/components/ui/Notice.svelte";
+  import ConfirmDialog from "$lib/components/ui/ConfirmDialog.svelte";
   import { formatDateTime } from "$lib/i18n/formatters";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { useChatPaneEvents } from "$lib/chat/pane-events";
@@ -36,6 +37,8 @@
     answerChoices = [],
     onChooseAnswer,
     onRetryFailure,
+    onEdit,
+    onDelete,
   }: {
     message: ChatMessageRead;
     grouped?: boolean;
@@ -52,6 +55,10 @@
     onChooseAnswer?: (choice: string) => void;
     /** Retries the failed work, offered on the failure message that still stands for it. */
     onRetryFailure?: () => unknown;
+    /** Loads a message the local person wrote into the composer; without it the message offers no Edit. */
+    onEdit?: (message: ChatMessageRead) => void;
+    /** Deletes a message the local person wrote once they confirm; without it the message offers no Delete. */
+    onDelete?: (message: ChatMessageRead) => Promise<unknown>;
   } = $props();
 
   const localization = getLocalization();
@@ -81,6 +88,29 @@
       : null,
   );
   const actionTarget = $derived(organizationalMessageActionTarget(message));
+  const deleted = $derived(message.deletedAt !== null);
+  /** Edit and Delete, offered only on a live message the local person wrote; agents and system rows never qualify. */
+  const ownMessageActions = $derived.by((): ChatOwnMessageActions | null => {
+    if (deleted || !onEdit || !onDelete || !isOwnMessage(message)) return null;
+    const edit = onEdit;
+    return { onEdit: () => edit(message), onDelete: () => { confirmingDelete = true; } };
+  });
+  let confirmingDelete = $state(false);
+  let deleting = $state(false);
+
+  /** Deletes the message after the person confirmed, reporting a failure to the surrounding view. */
+  async function confirmDelete(): Promise<void> {
+    confirmingDelete = false;
+    if (!onDelete || deleting) return;
+    deleting = true;
+    try {
+      await onDelete(message);
+    } catch (error: unknown) {
+      onActionError?.(error);
+    } finally {
+      deleting = false;
+    }
+  }
   const agentUpdate = $derived(chatAgentUpdatePresentation(message.richContent));
   const failure = $derived(agentUpdate?.kind === "failure" ? agentUpdate : null);
   const contexts = getAllContexts();
@@ -279,7 +309,9 @@
         <time datetime={message.createdAt}>{formatDateTime(localization.locale, Date.parse(message.createdAt), { timeStyle: "short" })}</time>
       </header>
     {/if}
-    {#if failure}
+    {#if deleted}
+      <p class="message-deleted" data-message-deleted>{t("chat.organization.messageDeleted")}</p>
+    {:else if failure}
       <div class="message-failure" data-chat-failure>
         <Notice
           title={failureTitle(failure.cause)}
@@ -292,6 +324,7 @@
       </div>
     {:else}
       <div bind:this={copy} class="message-copy chat-markdown" data-selectable-content>{@html renderedCopy.html}</div>
+      {#if message.editedAt}<span class="edited-marker" data-message-edited title={formatDateTime(localization.locale, Date.parse(message.editedAt), { dateStyle: "medium", timeStyle: "short" })}>{t("chat.organization.edited")}</span>{/if}
     {/if}
     {#if truncated}<p class="message-elision">{t("chat.organization.truncatedMessage")}</p>{/if}
     {#if message.attachmentIds.length > 0}
@@ -337,11 +370,12 @@
         {#if message.replyThread.unseenFailure}<span class="unread-dot failure-dot" role="img" aria-label={t("chat.channels.unseenFailure")} data-chat-thread-failure></span>{/if}
       </button>
     {/if}
-    {#if actions.includes("reaction")}<ChatMessageReactionList target={actionTarget} />{/if}
-    {#if actions.length > 0}
+    {#if actions.includes("reaction") && !deleted}<ChatMessageReactionList target={actionTarget} />{/if}
+    {#if actions.length > 0 && !deleted}
       <ChatMessageActionToolbar
         target={actionTarget}
         {actions}
+        {ownMessageActions}
         visible={actionToolbarVisible || heldMessageActionsKey() === touchActionsKey}
         placement={grouped ? "grouped-message" : "participant-header"}
         onError={onActionError}
@@ -349,6 +383,17 @@
     {/if}
   </div>
 </article>
+
+{#if confirmingDelete}
+  <ConfirmDialog
+    title={t("chat.organization.deleteMessageTitle")}
+    message={t("chat.organization.deleteMessageImpact")}
+    confirmLabel={t("chat.organization.deleteMessage")}
+    cancelLabel={t("common.cancel")}
+    onConfirm={() => { void confirmDelete(); }}
+    onCancel={() => { confirmingDelete = false; }}
+  />
+{/if}
 
 <style>
   .message-row { display:grid; grid-template-columns:34px minmax(0,1fr); gap:0.65rem; padding:var(--chat-conversation-entry-space,0.45rem) var(--chat-message-row-padding-inline,1rem); outline:none; }
@@ -367,6 +412,8 @@
   .message-copy :global(.inline-reference.unavailable) { background:var(--accent); color:var(--muted-foreground); text-decoration:line-through; }
   .message-failure { font-size:var(--chat-organizational-font-size,calc(0.875rem * var(--type-scale))); }
   .message-failure :global(.notice) { line-height:var(--chat-organizational-line-height,calc(1.3125rem * var(--type-scale))); }
+  .message-deleted { color:var(--muted-foreground); font-size:var(--chat-organizational-font-size,calc(0.875rem * var(--type-scale))); font-style:italic; line-height:var(--chat-organizational-line-height,calc(1.3125rem * var(--type-scale))); }
+  .edited-marker { color:var(--muted-foreground); font-size:var(--chat-organizational-time-font-size,calc(0.6875rem * var(--type-scale))); }
   .message-elision { margin-top:0.2rem; color:var(--muted-foreground); font-size:var(--chat-organizational-time-font-size,calc(0.6875rem * var(--type-scale))); font-style:italic; }
   .message-context { display:flex; flex-wrap:wrap; gap:0.3rem; margin-top:0.3rem; }
   .message-context span { border-radius:999px; background:var(--accent); padding:0.15rem 0.4rem; color:var(--muted-foreground); font-size: calc(0.65rem * var(--type-scale)); }

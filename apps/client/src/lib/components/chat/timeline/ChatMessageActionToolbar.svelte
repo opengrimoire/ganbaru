@@ -2,7 +2,10 @@
   import Check from "@lucide/svelte/icons/check";
   import Copy from "@lucide/svelte/icons/copy";
   import EllipsisVertical from "@lucide/svelte/icons/ellipsis-vertical";
+  import MonitorSmartphone from "@lucide/svelte/icons/monitor-smartphone";
+  import Pencil from "@lucide/svelte/icons/pencil";
   import SmilePlus from "@lucide/svelte/icons/face-slightly-smiling-plus";
+  import Trash2 from "@lucide/svelte/icons/trash";
   import { onDestroy } from "svelte";
   import { loadChatMessageProvenance, type ChatMessageProvenance } from "$lib/api/chat/provenance";
   import type { SyncDeviceRef } from "$lib/api/sync";
@@ -10,6 +13,7 @@
   import {
     DEFAULT_MESSAGE_TOOLBAR_ACTIONS,
     type ChatMessageActionTarget,
+    type ChatOwnMessageActions,
     type ChatMessageToolbarAction,
   } from "$lib/chat/timeline/message-action-target";
   import { getLocalization } from "$lib/i18n/translator.svelte";
@@ -26,6 +30,7 @@
     visible = false,
     placement = "participant-header",
     actions = DEFAULT_MESSAGE_TOOLBAR_ACTIONS,
+    ownMessageActions = null,
     onError,
   }: {
     target: ChatMessageActionTarget;
@@ -33,6 +38,8 @@
     placement?: "participant-header" | "grouped-message";
     /** The buttons in toolbar order; posted and provider messages keep the default reaction, copy, and more actions. */
     actions?: readonly ChatMessageToolbarAction[];
+    /** Edit and Delete for a message the local person wrote, which turn the more button into a menu. */
+    ownMessageActions?: ChatOwnMessageActions | null;
     onError?: (error: unknown) => void;
   } = $props();
 
@@ -46,6 +53,7 @@
   let moreButton = $state<HTMLButtonElement>();
   let provenance = $state<ChatMessageProvenance | null>(null);
   let provenanceRequest = 0;
+  let menuOpen = $state(false);
   const localDisplayName = $derived(preferences.profileDisplayName.trim() || t("chat.timeline.you"));
   const hasProvenance = $derived(target.kind === "organizational");
 
@@ -112,8 +120,30 @@
     }
   }
 
+  function closeMenu(): void {
+    menuOpen = false;
+  }
+
+  /** Opens the own-message menu, or the Sent from devices when the message offers no menu. */
+  function selectMore(): void {
+    if (ownMessageActions) {
+      if (provenance) closeSentFrom();
+      menuOpen = !menuOpen;
+      return;
+    }
+    if (hasProvenance) void toggleSentFrom();
+  }
+
+  /** Closes the menu, then runs the chosen action. */
+  function runMenuAction(action: () => void): void {
+    closeMenu();
+    action();
+  }
+
   function handleWindowKeydown(event: KeyboardEvent): void {
-    if (event.key === "Escape" && provenance) closeSentFrom();
+    if (event.key !== "Escape") return;
+    if (menuOpen) closeMenu();
+    else if (provenance) closeSentFrom();
   }
 
   onDestroy(() => {
@@ -182,12 +212,13 @@
         bind:this={moreButton}
         type="button"
         class="message-action-button"
-        class:active={provenance !== null}
+        class:active={provenance !== null || menuOpen}
         aria-label={t("chat.moreActions")}
-        aria-haspopup={hasProvenance ? "dialog" : undefined}
-        aria-expanded={hasProvenance ? provenance !== null : undefined}
+        aria-haspopup={ownMessageActions ? "menu" : hasProvenance ? "dialog" : undefined}
+        aria-expanded={ownMessageActions ? menuOpen : hasProvenance ? provenance !== null : undefined}
+        data-message-action="more"
         data-app-tooltip={t("chat.moreActions")}
-        onclick={hasProvenance ? () => void toggleSentFrom() : undefined}
+        onclick={ownMessageActions || hasProvenance ? selectMore : undefined}
       ><EllipsisVertical size={14} /></button>
     {:else}
       {@const Icon = action.icon}
@@ -212,6 +243,37 @@
     {/each}
   </ul>
 {/snippet}
+
+{#if menuOpen && ownMessageActions}
+  {@const own = ownMessageActions}
+  <div
+    use:portal
+    use:anchoredPopover={{ anchor: moreButton, onOutside: closeMenu, horizontalAlign: "end" }}
+    class="surface-floating fixed z-90 flex w-floating-sm flex-col overflow-hidden"
+    role="menu"
+    tabindex="-1"
+    aria-label={t("chat.moreActions")}
+    data-app-floating-surface
+    data-chat-message-menu
+  >
+    <div class="surface-floating-body flex flex-col">
+      <button type="button" role="menuitem" class="menu-item" data-message-menu-action="edit" onclick={() => runMenuAction(own.onEdit)}>
+        <Pencil />
+        <span>{t("chat.organization.editMessage")}</span>
+      </button>
+      <button type="button" role="menuitem" class="menu-item menu-item-destructive" data-message-menu-action="delete" onclick={() => runMenuAction(own.onDelete)}>
+        <Trash2 />
+        <span>{t("chat.organization.deleteMessage")}</span>
+      </button>
+      {#if hasProvenance}
+        <button type="button" role="menuitem" class="menu-item" data-message-menu-action="sent-from" onclick={() => runMenuAction(() => void toggleSentFrom())}>
+          <MonitorSmartphone />
+          <span>{t("chat.organization.sentFrom")}</span>
+        </button>
+      {/if}
+    </div>
+  </div>
+{/if}
 
 {#if provenance}
   <div

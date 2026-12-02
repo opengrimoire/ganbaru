@@ -15,14 +15,19 @@
 //! device-local `collaboration_private_admissions` table, until each admission lands. A
 //! founding or admission that fails leaves its rows held or its people waiting, reaching
 //! nobody new; finishing the setup by conversation id founds the held rows and retries every
-//! waiting admission, and discarding a held conversation deletes its rows and releases the hold
-//! before anything of it sealed.
+//! waiting admission, which the collaboration pass also does on its own with a growing wait
+//! until the setup settles, and discarding a held conversation deletes its rows and releases
+//! the hold before anything of it sealed.
 //!
 //! Android lists private conversations; creating, opening, finishing, and discarding found
 //! spaces and sign admissions, so they run on a desktop.
 #![cfg_attr(mobile, allow(dead_code, unused_imports))]
 
 use std::collections::{BTreeSet, HashSet};
+
+mod retries;
+use retries::RetryOutcome;
+pub(crate) use retries::SetupRetries;
 
 use super::CollaborationError;
 use super::scoped::{ShareBlock, SharedParent, member_block, parse_person_key, shared_parent};
@@ -448,18 +453,42 @@ pub async fn collaboration_discard_private_conversation<R: Runtime>(
     discarded
 }
 
-/// Finishes the setup of the private conversations this person created whose child became
-/// active with people still waiting, as a founding that waited for the project's anchor leaves
-/// them. `tried` keeps the conversations already finished this run, so a refused admission
-/// waits for Finish setting up instead of being signed again each pass; a conversation seen
-/// founding again is tried again once active. Returns whether anything changed.
+/// Retries the setup of each private conversation this person created that is unfinished:
+/// held after a founding that failed, or active with people still waiting, as a founding that
+/// waited for the project's anchor leaves them. `retries` spaces the attempts of each setup, so
+/// one the anchor did not take is tried again on a later pass after a growing wait instead of
+/// on every pass. Returns whether anything changed.
 #[cfg(desktop)]
 pub(super) async fn settle_founded<R: Runtime>(
     app: &AppHandle<R>,
-    tried: &mut HashSet<String>,
+    retries: &mut SetupRetries,
 ) -> Result<bool, CollaborationError> {
     use tauri::Manager;
     let pool = crate::contacts::contacts_pool(app).await?;
+    let (own, _) = super::scoped::own_person(app, &pool).await?;
+    let signer = DeviceSigner::of(app).await?;
+    let runtime = app.state::<ganbaru_sync_replica::service::SyncRuntime>();
+    retry_unfinished(
+        &pool,
+        runtime.inner(),
+        &signer,
+        &own,
+        retries,
+        std::time::Instant::now(),
+    )
+    .await
+}
+
+/// [`settle_founded`] against an explicit vault, signer, and clock.
+#[cfg(desktop)]
+pub(super) async fn retry_unfinished(
+    pool: &SqlitePool,
+    runtime: &ganbaru_sync_replica::service::SyncRuntime,
+    signer: &DeviceSigner,
+    own: &PersonPublicKey,
+    retries: &mut SetupRetries,
+    now: std::time::Instant,
+) -> Result<bool, CollaborationError> {
     let pending: Vec<(String, String)> = sqlx::query_as(
         "SELECT DISTINCT conversation.id, conversation.project_id
          FROM collaboration_private_admissions waiting
@@ -468,56 +497,70 @@ pub(super) async fn settle_founded<R: Runtime>(
          LIMIT ?",
     )
     .bind(MAX_LISTED_CONVERSATIONS)
-    .fetch_all(&pool)
+    .fetch_all(pool)
     .await
     .map_err(|error| failed("read the waiting admissions", error))?;
-    if pending.is_empty() {
-        return Ok(false);
-    }
-    let (own, _) = super::scoped::own_person(app, &pool).await?;
-    let signer = DeviceSigner::of(app).await?;
-    let runtime = app.state::<ganbaru_sync_replica::service::SyncRuntime>();
+    retries.retain(&pending.iter().map(|(id, _)| id.clone()).collect());
     let mut changed = false;
     for (conversation_id, project_id) in pending {
+        if !retries.due(&conversation_id, now) {
+            continue;
+        }
         let request = PrivateConversationRequest {
             project_id,
             conversation_id,
         };
-        let Ok(root) = own_private_root(&pool, &request, &own).await else {
+        let Ok(root) = own_private_root(pool, &request, own).await else {
             continue;
         };
         let standing = private_standing(
-            &pool,
+            pool,
             &root,
             &request.conversation_id,
-            &own,
+            own,
             &signer.foundings,
             super::scoped::now_ms(),
         )
         .await?;
-        match standing.map(|standing| standing.state) {
-            Some(PrivateStateView::Active) if !tried.contains(&request.conversation_id) => {
-                tried.insert(request.conversation_id.clone());
-                let finished = finish_private_conversation(
-                    &pool,
-                    runtime.inner(),
-                    &signer,
-                    &request,
-                    &own,
-                    &ShareableScopes::released(),
-                    ChildSpaces::released(),
-                )
-                .await;
-                if let Err(error) = finished {
-                    eprintln!("collaboration: finish a founded private conversation: {error:?}");
-                }
-                changed = true;
-            }
-            Some(PrivateStateView::Pending) => {
-                tried.remove(&request.conversation_id);
-            }
-            _ => {}
+        // A founding placed waits for its bind, which the sync pass applies, so nothing is
+        // tried and no wait grows until the child is active.
+        if !matches!(
+            standing.map(|standing| standing.state),
+            Some(PrivateStateView::Held | PrivateStateView::Active)
+        ) {
+            continue;
         }
+        let finished = finish_private_conversation(
+            pool,
+            runtime,
+            signer,
+            &request,
+            own,
+            &ShareableScopes::released(),
+            ChildSpaces::released(),
+        )
+        .await;
+        // An admission the outbox took may still be refused by the anchor, so the setup is
+        // settled only once nobody waits.
+        let outcome = match &finished {
+            Ok(settled) => match &settled.stopped {
+                Some(error) => RetryOutcome::of_error(error),
+                None if settled.state == PrivateStateView::Active
+                    && waiting_people(pool, &request.conversation_id)
+                        .await?
+                        .is_empty() =>
+                {
+                    RetryOutcome::Settled
+                }
+                None => RetryOutcome::Unfinished,
+            },
+            Err(error) => {
+                eprintln!("collaboration: finish a private conversation setup: {error:?}");
+                RetryOutcome::of_error(error)
+            }
+        };
+        retries.record(&request.conversation_id, outcome, now);
+        changed = true;
     }
     Ok(changed)
 }

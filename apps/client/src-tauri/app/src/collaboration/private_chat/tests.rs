@@ -827,3 +827,100 @@ async fn a_direct_conversation_with_a_blocked_person_stays_listed_and_refuses_ne
     assert!(unblocked);
     assert!(anchor.admits_only(&direct.conversation_id, &bob).await);
 }
+
+impl Anchor {
+    /// Runs the pass's retry of unfinished setups at `now`, signed by `signer`.
+    async fn retry(
+        &self,
+        signer: &DeviceSigner,
+        retries: &mut SetupRetries,
+        now: std::time::Instant,
+    ) -> bool {
+        let own = self.alice.public_key();
+        with_passes(
+            &self.host,
+            &self.runtime,
+            retry_unfinished(&self.pool, &self.runtime, signer, &own, retries, now),
+        )
+        .await
+        .expect("retry the unfinished setups")
+    }
+
+    /// Retries the unfinished setups at `now` and runs a sync pass until `conversation_id`
+    /// admits only `person`.
+    async fn retry_until_admitted(
+        &self,
+        retries: &mut SetupRetries,
+        now: std::time::Instant,
+        conversation_id: &str,
+        person: &PersonPublicKey,
+    ) {
+        for _ in 0..MAX_PASSES {
+            if self.admits_only(conversation_id, person).await {
+                return;
+            }
+            self.retry(&self.signer, retries, now).await;
+            spawned_pass(&self.host, &self.runtime)
+                .await
+                .expect("sync pass");
+        }
+        panic!("the setup did not settle within {MAX_PASSES} passes");
+    }
+}
+
+#[tokio::test]
+async fn an_unfinished_setup_is_retried_by_the_pass_with_a_growing_wait() {
+    let anchor = Anchor::sharing("private-pass-retry-flow").await;
+    let bob = PersonKeyPair::generate().expect("bob").1.public_key();
+    anchor.invite(bob).await;
+    let own = anchor.alice.public_key();
+
+    // An admission the anchor refuses is tried once, then not again until its wait passes.
+    let stranger = anchor.stranger_signer();
+    let direct = anchor
+        .open_direct_as(&stranger, &bob)
+        .await
+        .expect("open the direct conversation");
+    anchor.passes(REFUSAL_PASSES).await;
+    let start = std::time::Instant::now();
+    let mut retries = SetupRetries::default();
+    assert!(anchor.retry(&stranger, &mut retries, start).await);
+    anchor.passes(REFUSAL_PASSES).await;
+    assert!(
+        !anchor.retry(&anchor.signer, &mut retries, start).await,
+        "a refused admission waits before its next retry"
+    );
+    assert!(!anchor.admits_only(&direct.conversation_id, &bob).await);
+
+    // Once the wait passes, a later retry admits Bob without Finish setting up.
+    let later = start + std::time::Duration::from_secs(60);
+    anchor
+        .retry_until_admitted(&mut retries, later, &direct.conversation_id, &bob)
+        .await;
+    assert_eq!(
+        waiting_count(&anchor.pool, &direct.conversation_id).await,
+        0
+    );
+
+    // Rows held by a founding that failed are founded and their people admitted on their own.
+    let requested =
+        ChatChannelId::new(ganbaru_chat::ids::new_id("channel").expect("id")).expect("channel id");
+    let held = NewConversationRows::channel(&own.contact_id(), "shared", &requested).expect("rows");
+    insert_held(
+        &anchor.pool,
+        &held,
+        Some(("held", "")),
+        &[bob],
+        super::super::scoped::now_ms(),
+    )
+    .await
+    .expect("hold the rows");
+    anchor
+        .retry_until_admitted(
+            &mut SetupRetries::default(),
+            later,
+            &held.conversation_id,
+            &bob,
+        )
+        .await;
+}

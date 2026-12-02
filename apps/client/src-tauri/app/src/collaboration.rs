@@ -159,7 +159,7 @@ pub(crate) fn setup<R: Runtime>(app: &AppHandle<R>) {
     tauri::async_runtime::spawn(async move {
         let mut memory = pass::InboxMemory::default();
         let mut pace = pace::PassPace::default();
-        let mut settled = std::collections::HashSet::new();
+        let mut settled = private_chat::SetupRetries::default();
         loop {
             match run_pass(&app, &mut memory).await {
                 Ok(true) => {

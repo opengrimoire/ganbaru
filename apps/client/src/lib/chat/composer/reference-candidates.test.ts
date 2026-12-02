@@ -9,6 +9,8 @@ import {
   candidateIsDisabled,
   candidateReference,
   channelReferenceCandidates,
+  hashReferenceCandidates,
+  itemReferenceCandidates,
   firstPickerIndex,
   groupReferenceCandidates,
   inferAssignmentTarget,
@@ -315,5 +317,55 @@ describe("channelReferenceCandidates", () => {
     expect(channelReferenceCandidates(channels, "home", options).map((candidate) => candidate.key))
       .toEqual(["channel:b1"]);
     expect(channelReferenceCandidates(channels, "missing", options)).toEqual([]);
+  });
+});
+
+describe("task and page candidates", () => {
+  const options = { taskGroup: "Project tasks", pageGroup: "Project pages", description: "Launch" };
+
+  it("lists tasks before pages in search order, as hash labels, leaving out blank titles", () => {
+    const candidates = itemReferenceCandidates({
+      tasks: [{ id: "t2", title: "Write docs " }, { id: "t1", title: "  " }],
+      pages: [{ id: "p1", title: "Plan" }],
+    }, options);
+    expect(candidates.map(({ key, group, label, description }) => ({ key, group, label, description }))).toEqual([
+      { key: "task:t2", group: "Project tasks", label: "#Write docs", description: "Launch" },
+      { key: "notes-page:p1", group: "Project pages", label: "#Plan", description: "Launch" },
+    ]);
+  });
+
+  it("builds task and page references with a hash projection and a bare label", () => {
+    const [task, page] = itemReferenceCandidates({
+      tasks: [{ id: "t1", title: "Write docs" }],
+      pages: [{ id: "p1", title: "Plan" }],
+    }, options).map(candidateReference);
+    expect(task).toMatchObject({
+      kind: "task",
+      taskId: "t1",
+      metadata: { labelSnapshot: "Write docs", plainTextProjection: "#Write docs" },
+    });
+    expect(page).toMatchObject({
+      kind: "notesPage",
+      pageId: "p1",
+      metadata: { labelSnapshot: "Plan", plainTextProjection: "#Plan" },
+    });
+  });
+
+  it("places items after the current project's channels and before other projects", () => {
+    const channel = (key: string, group: string): ReferenceCandidate => ({
+      key,
+      kind: "channel",
+      group,
+      label: `#${key}`,
+      description: group,
+      channel: { id: key } as Extract<ReferenceCandidate, { kind: "channel" }>["channel"],
+    });
+    const items = itemReferenceCandidates({ tasks: [{ id: "t1", title: "Task" }], pages: [] }, options);
+    const ordered = hashReferenceCandidates(
+      [channel("here", "Current project"), channel("there", "Other / Project")],
+      items,
+      "Current project",
+    );
+    expect(ordered.map((candidate) => candidate.key)).toEqual(["here", "task:t1", "there"]);
   });
 });

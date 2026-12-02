@@ -91,6 +91,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             chat::conflicts::chat_resolve_conflict,
             chat::provenance::chat_message_provenance,
             chat::channels::chat_list_navigation_channels,
+            chat::channels::chat_search_reference_items,
             chat::channels::chat_read_channel,
             chat::channels::chat_read_local_participant_id,
             chat::channels::chat_create_channel,

@@ -14,6 +14,9 @@
   import { useChatPaneEvents } from "$lib/chat/pane-events";
   import { useChat } from "$lib/stores/chat.svelte";
   import { getPreferences } from "$lib/stores/preferences.svelte";
+  import { getNavigation } from "$lib/stores/navigation.svelte";
+  import { useNotesWorkspace } from "$lib/stores/notes.svelte";
+  import { useProjects } from "$lib/stores/projects.svelte";
   import ChatIdentityButton from "$lib/components/chat/identity/ChatIdentityButton.svelte";
   import ChatMessageActionToolbar from "./ChatMessageActionToolbar.svelte";
   import ChatMessageReactionList from "./ChatMessageReactionList.svelte";
@@ -56,6 +59,9 @@
   const chat = useChat();
   const paneEvents = useChatPaneEvents();
   const preferences = getPreferences();
+  const navigation = getNavigation();
+  const notes = useNotesWorkspace();
+  const projects = useProjects();
   const touchActionsKey = $props.id();
   let actionToolbarVisible = $state(false);
   const authorView = $derived(organizationalMessageAuthor(message, {
@@ -142,9 +148,32 @@
       }));
       return;
     }
+    if (reference.kind === "task") {
+      void openTask(reference.taskId).catch((error: unknown) => onActionError?.(error));
+      return;
+    }
+    if (reference.kind === "notesPage") {
+      void openPage(reference.pageId).catch((error: unknown) => onActionError?.(error));
+      return;
+    }
     if (reference.kind === "executionEnvironment") {
       chat.setExecutionEnvironment(reference.executionEnvironmentId);
     }
+  }
+
+  /** Opens the project that holds the linked task in Projects. */
+  async function openTask(taskId: string): Promise<void> {
+    const projectId = projects.taskById(taskId)?.projectId
+      ?? (await import("$lib/api/projects").then((api) => api.loadProjectTaskDetail(taskId))).task.projectId;
+    await projects.selectProject(projectId);
+    projects.showProjectView();
+    navigation.navigate("projects");
+  }
+
+  /** Opens the linked page in Notes. */
+  async function openPage(pageId: string): Promise<void> {
+    await notes.selectPage(pageId, { openMode: "full" });
+    navigation.navigate("notes");
   }
 
   $effect(() => {
@@ -193,7 +222,7 @@
   });
 
   /**
-   * Builds the inline control for a channel, working folder, path, or environment reference, or a plain label for a
+   * Builds the inline control for a channel, task, page, working folder, path, or environment reference, or a plain label for a
    * reference whose target is not on this device.
    */
   function referenceControl(reference: ChatMessageReference, postedText: string): HTMLElement {

@@ -5,6 +5,7 @@ import type {
   ChatChannelId,
   ChatConversationId,
   ChatChannelRead,
+  ChatReferenceItemsRead,
   ChatParticipantId,
   ChatReplyThreadId,
   ChatWorkAssignmentId,
@@ -67,6 +68,7 @@ import {
   parseChatChannel,
   parseChatAgentUsageDay,
   parseChatChannels,
+  parseChatReferenceItems,
   parseChatAiAgent,
   parseChatAiAgents,
   parseChatCustomAgentRemoval,
@@ -115,6 +117,18 @@ export async function listChatChannels(projectId: string, archived = false): Pro
 export async function listChatNavigationChannels(): Promise<ChatChannelRead[]> {
   return parseChatChannels(await invoke<unknown>("chat_list_navigation_channels", {
     dbUrl: await ensureDbUrl(),
+  }));
+}
+
+/**
+ * Lists the open tasks and Notes pages of a project whose titles contain the query, for `#` links.
+ *
+ * @param projectId The project the message is written in.
+ * @param query The typed `#` query; an empty query lists the most recent items.
+ */
+export async function searchChatReferenceItems(projectId: string, query: string): Promise<ChatReferenceItemsRead> {
+  return parseChatReferenceItems(await invoke<unknown>("chat_search_reference_items", {
+    dbUrl: await ensureDbUrl(), projectId, query,
   }));
 }
 

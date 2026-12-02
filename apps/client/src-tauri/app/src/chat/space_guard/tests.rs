@@ -328,7 +328,7 @@ async fn a_shared_space_names_people_and_published_agents_but_never_a_local_agen
 }
 
 #[tokio::test]
-async fn a_shared_space_never_names_a_local_environment_or_a_channel_outside_it() {
+async fn a_shared_space_never_names_a_local_environment_or_a_channel_task_or_page_outside_it() {
     let pool = migrated_memory_pool().await;
     let shared = ConversationHome::Shared(space(2));
     let environment = reference(
@@ -339,7 +339,14 @@ async fn a_shared_space_never_names_a_local_environment_or_a_channel_outside_it(
         "channel",
         serde_json::json!({ "channelId": "channel-private" }),
     );
-    for refused in [&environment, &personal_channel] {
+    let personal_task = reference("task", serde_json::json!({ "taskId": "task-private" }));
+    let personal_page = reference("notesPage", serde_json::json!({ "pageId": "page-private" }));
+    for refused in [
+        &environment,
+        &personal_channel,
+        &personal_task,
+        &personal_page,
+    ] {
         let error = require_shareable_references(&pool, shared, std::slice::from_ref(refused))
             .await
             .unwrap_err();
@@ -450,6 +457,7 @@ const GUARDED: &[(&str, &str)] = &[
 const UNGUARDED: &[&str] = &[
     "chat_list_channels",
     "chat_list_navigation_channels",
+    "chat_search_reference_items",
     "chat_read_channel",
     "chat_read_local_participant_id",
     "chat_set_channel_read",

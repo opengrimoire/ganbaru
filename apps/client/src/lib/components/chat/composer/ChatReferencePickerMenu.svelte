@@ -5,9 +5,11 @@
 -->
 <script lang="ts">
   import FileIcon from "@lucide/svelte/icons/file";
+  import FileText from "@lucide/svelte/icons/file-text";
   import Folder from "@lucide/svelte/icons/folder";
   import GitBranch from "@lucide/svelte/icons/git-branch";
   import Hash from "@lucide/svelte/icons/hash";
+  import ListChecks from "@lucide/svelte/icons/list-checks";
   import {
     candidateIsDisabled,
     groupReferenceCandidates,
@@ -82,6 +84,8 @@
               <span class="candidate-icon">
                 {#if candidate.kind === "participant"}<ChatParticipantAvatar participant={candidate.participant} agent={candidate.agent ?? undefined} size={28} />
                 {:else if candidate.kind === "channel"}<Hash size={15} />
+                {:else if candidate.kind === "task"}<ListChecks size={15} />
+                {:else if candidate.kind === "notesPage"}<FileText size={15} />
                 {:else if candidate.kind === "workingFolder"}<Folder size={15} />
                 {:else if candidate.kind === "workspacePath"}{#if candidate.path.kind === "directory"}<Folder size={15} />{:else}<FileIcon size={15} />{/if}
                 {:else}<GitBranch size={15} />{/if}

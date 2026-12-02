@@ -13,7 +13,8 @@ use ganbaru_sync::Engine;
 use ganbaru_sync::manifest::scopes::Capability;
 use ganbaru_sync::manifest::vault::{
     chat::{CHANNELS_TABLE, CONVERSATIONS_TABLE},
-    projects::PROJECTS_TABLE,
+    notes::PAGES_TABLE,
+    projects::{PROJECTS_TABLE, TASKS_TABLE},
 };
 use ganbaru_sync::scope::{Home, Resolver, Unresolved, shared_ancestors};
 use ganbaru_sync_contracts::{SpaceId, TableId, chat_agents::participant_person};
@@ -205,8 +206,8 @@ pub(crate) async fn require_project_capability(
 
 /// Refuses a post into a shared space that names what no other person of the space can
 /// resolve or may read: a device-local or built-in agent, an execution environment of this
-/// device, or a channel outside the space and the spaces it descends from. A person, a published
-/// agent, a channel of the same space or of an ancestor (the project channels a private channel
+/// device, or a channel, task, or Notes page outside the space and the spaces it descends from. A
+/// person, a published agent, a channel, task, or page of the same space or of an ancestor (the project channels a private channel
 /// or direct conversation sits under), and working folder and workspace path references are
 /// allowed, as the write rules of the space allow them.
 pub(crate) async fn require_shareable_references(
@@ -236,16 +237,34 @@ pub(crate) async fn require_shareable_references(
                 ));
             }
             ChatMessageReference::Channel { channel_id, .. } => {
-                let target = channel_home(pool, channel_id.as_str()).await?;
-                let mut conn = pool.acquire().await.map_err(guard_error)?;
-                if space_reaches(&mut conn, space, target).await? {
-                    continue;
-                }
-                return Err(ChatError::new(
-                    ChatErrorCode::Permission,
+                require_reached_row(
+                    pool,
+                    space,
+                    CHANNELS_TABLE,
+                    channel_id.as_str(),
                     "Only channels of this shared space or its project can be referenced here",
-                    false,
-                ));
+                )
+                .await?;
+            }
+            ChatMessageReference::Task { task_id, .. } => {
+                require_reached_row(
+                    pool,
+                    space,
+                    TASKS_TABLE,
+                    task_id.as_str(),
+                    "Only tasks of this shared space or its project can be referenced here",
+                )
+                .await?;
+            }
+            ChatMessageReference::NotesPage { page_id, .. } => {
+                require_reached_row(
+                    pool,
+                    space,
+                    PAGES_TABLE,
+                    page_id.as_str(),
+                    "Only pages of this shared space or its project can be referenced here",
+                )
+                .await?;
             }
             _ => {}
         }
@@ -311,18 +330,28 @@ pub(crate) async fn reference_audience_on(
     })
 }
 
-/// The home of channel `channel_id`, or the personal space for a channel with no merge state.
-async fn channel_home(pool: &SqlitePool, channel_id: &str) -> ChatResult<Home> {
+/// The home of row `key` of table `table`, or the personal space for a row with no merge state.
+async fn row_home(pool: &SqlitePool, table: TableId, key: &str) -> ChatResult<Home> {
     let engine = Engine::vault();
     let mut conn = pool.acquire().await.map_err(guard_error)?;
-    resolve_unsealed(
-        &engine,
-        &mut conn,
-        &mut Resolver::new(),
-        CHANNELS_TABLE,
-        channel_id,
-    )
-    .await
+    resolve_unsealed(&engine, &mut conn, &mut Resolver::new(), table, key).await
+}
+
+/// Refuses a reference to row `key` of table `table` unless every person of shared space
+/// `space` may read it, with `refusal` as the error message.
+async fn require_reached_row(
+    pool: &SqlitePool,
+    space: SpaceId,
+    table: TableId,
+    key: &str,
+    refusal: &'static str,
+) -> ChatResult<()> {
+    let target = row_home(pool, table, key).await?;
+    let mut conn = pool.acquire().await.map_err(guard_error)?;
+    if space_reaches(&mut conn, space, target).await? {
+        return Ok(());
+    }
+    Err(ChatError::new(ChatErrorCode::Permission, refusal, false))
 }
 
 /// Refuses adding agent `agent_id` to a conversation in a shared space, where only people and

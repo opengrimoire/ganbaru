@@ -920,6 +920,18 @@ table 379 chat_workspace_path_reference_targets replicated key reference_id rule
   group 0 immutable working_folder_id:row_key path_kind:text(..=32) relative_path:text(..=4096)
   scope under key
   write comment append only parent author
+table 382 chat_task_reference_targets replicated key reference_id rule any
+  creator bound key
+  key parent 374
+  group 0 immutable task_id:row_key
+  scope under key
+  write comment append only parent author in space or ancestor task_id->104
+table 383 chat_notes_page_reference_targets replicated key reference_id rule any
+  creator bound key
+  key parent 374
+  group 0 immutable page_id:row_key
+  scope under key
+  write comment append only parent author in space or ancestor page_id->290
 table 380 chat_conversation_read_cursors replicated key sync_key rule any
   derived key exists 3 inputs conversation_id,participant_id prefix conversation-read-cursor
   group 0 immutable conversation_id:row_key->360:cascade participant_id:row_key->352:cascade
@@ -938,7 +950,7 @@ table 390 chat_scheduled_messages replicated key id rule any redirects
   group 0 immutable client_command_id:text(..=1024) channel_id:optional_row_key->364:cascade direct_conversation_id:optional_row_key->360:cascade reply_thread_id:optional_row_key->370:cascade executing_device_id:optional_text(..=160) created_at:timestamp
   group 1 register request_schema_version:integer(1..=9223372036854775807) request_data:text(..=262144) scheduled_for:timestamp
     owned chat_scheduled_message_attachment_references parent scheduled_message_id ordinal ordinal rows 20 codec custom attachment_id:text(..=128) working_folder_id:text(..=128) kind:text(..=32) original_display_name:trimmed_text(1..=1000) mime_type:text(..=64) byte_size:integer(0..=52428800) sha256:text(..=64)
-    owned chat_scheduled_message_references parent scheduled_message_id ordinal ordinal rows 256 codec generic reference_kind:text(..=32) label_snapshot:text(..=4096) plain_text_projection:text(..=4096) start_offset:integer(0..=9223372036854775807) end_offset:integer(1..=9223372036854775807) participant_id:optional_row_key->352:cascade participant_kind:optional_text(..=32) channel_id:optional_row_key->364:cascade working_folder_id:optional_row_key->98:cascade path_kind:optional_text(..=32) relative_path:optional_text(..=4096) execution_environment_id:optional_text(..=2048) bound domain
+    owned chat_scheduled_message_references parent scheduled_message_id ordinal ordinal rows 256 codec generic reference_kind:text(..=32) label_snapshot:text(..=4096) plain_text_projection:text(..=4096) start_offset:integer(0..=9223372036854775807) end_offset:integer(1..=9223372036854775807) participant_id:optional_row_key->352:cascade participant_kind:optional_text(..=32) channel_id:optional_row_key->364:cascade working_folder_id:optional_row_key->98:cascade path_kind:optional_text(..=32) relative_path:optional_text(..=4096) execution_environment_id:optional_text(..=2048) task_id:optional_row_key page_id:optional_row_key bound domain
   group 2 register failed_at:optional_timestamp last_error:optional_text(..=4000)
   group 3 max updated_at:timestamp
   unique client_command_id binary

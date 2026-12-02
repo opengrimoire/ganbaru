@@ -4,8 +4,8 @@ use super::{
     ChatMessageReferenceId, ChatMessageRevisionId, ChatParticipantId, ChatReplyThreadId,
     ChatScratchCleanupJobId, ChatScratchGenerationId, ChatScratchPromotionId, ChatScratchScopeId,
     ChatThreadId, ChatTurnId, ChatWorkAssignmentId, InteractionMode, ModelId, ModelOptionSelection,
-    ProjectWorkingFolderId, ProviderFamilyId, ProviderInstanceId, ProviderModel, UtcTimestamp,
-    VersionedJson,
+    NotesPageId, ProjectTaskId, ProjectWorkingFolderId, ProviderFamilyId, ProviderInstanceId,
+    ProviderModel, UtcTimestamp, VersionedJson,
 };
 use serde::{Deserialize, Serialize};
 
@@ -1291,6 +1291,16 @@ pub enum ChatMessageReference {
         metadata: ChatReferenceMetadata,
         execution_environment_id: ChatExecutionEnvironmentId,
     },
+    /// A task of the project the message is posted in.
+    Task {
+        metadata: ChatReferenceMetadata,
+        task_id: ProjectTaskId,
+    },
+    /// A Notes page of the project the message is posted in.
+    NotesPage {
+        metadata: ChatReferenceMetadata,
+        page_id: NotesPageId,
+    },
 }
 
 impl ChatMessageReference {
@@ -1301,7 +1311,9 @@ impl ChatMessageReference {
             | Self::Channel { metadata, .. }
             | Self::WorkingFolder { metadata, .. }
             | Self::WorkspacePath { metadata, .. }
-            | Self::ExecutionEnvironment { metadata, .. } => metadata,
+            | Self::ExecutionEnvironment { metadata, .. }
+            | Self::Task { metadata, .. }
+            | Self::NotesPage { metadata, .. } => metadata,
         }
     }
 
@@ -1312,7 +1324,9 @@ impl ChatMessageReference {
             | Self::Channel { metadata, .. }
             | Self::WorkingFolder { metadata, .. }
             | Self::WorkspacePath { metadata, .. }
-            | Self::ExecutionEnvironment { metadata, .. } => metadata,
+            | Self::ExecutionEnvironment { metadata, .. }
+            | Self::Task { metadata, .. }
+            | Self::NotesPage { metadata, .. } => metadata,
         }
     }
 }

@@ -412,7 +412,15 @@ export function parseChatMessageReference(
   const record = readRecord(value, label);
   const kind = readEnum(
     record.kind,
-    ["participant", "channel", "workingFolder", "workspacePath", "executionEnvironment"] as const,
+    [
+      "participant",
+      "channel",
+      "workingFolder",
+      "workspacePath",
+      "executionEnvironment",
+      "task",
+      "notesPage",
+    ] as const,
     `${label}.kind`,
   );
   const metadataRecord = readRecord(record.metadata, `${label}.metadata`);
@@ -463,6 +471,10 @@ export function parseChatMessageReference(
           `${label}.executionEnvironmentId`,
         ),
       };
+    case "task":
+      return { kind, metadata, taskId: readIdentifier(record.taskId, `${label}.taskId`) };
+    case "notesPage":
+      return { kind, metadata, pageId: readIdentifier(record.pageId, `${label}.pageId`) };
   }
 }
 

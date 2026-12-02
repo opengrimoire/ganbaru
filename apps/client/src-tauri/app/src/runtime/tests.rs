@@ -134,6 +134,7 @@ fn mobile_runtime_registers_portable_core_commands() {
         "crate::sync::server_join::sync_join_through_server",
         "crate::sync::server_join::sync_recover_through_server",
         "chat::channels::chat_list_navigation_channels",
+        "chat::channels::chat_search_reference_items",
         "chat::conflicts::chat_conflicts",
         "chat::conflicts::chat_resolve_conflict",
         "chat::provenance::chat_message_provenance",

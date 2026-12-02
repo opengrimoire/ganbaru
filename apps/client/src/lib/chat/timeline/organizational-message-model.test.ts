@@ -267,3 +267,41 @@ describe("inline reference views", () => {
       .toEqual({ text: "#release", available: true });
   });
 });
+
+describe("task and page reference views", () => {
+  const task: ChatMessageReference = {
+    kind: "task",
+    metadata: {
+      referenceId: "reference:task",
+      labelSnapshot: "Ship notes",
+      startOffset: 0,
+      endOffset: 11,
+      plainTextProjection: "#Ship notes",
+    },
+    taskId: "task:ship",
+  };
+  const page: ChatMessageReference = {
+    kind: "notesPage",
+    metadata: { ...task.metadata, referenceId: "reference:page" },
+    pageId: "page:plan",
+  };
+
+  it("shows a task and a page under their current titles with a hash", () => {
+    const targets = [
+      { referenceId: "reference:task", title: "Ship notes today" },
+      { referenceId: "reference:page", title: "Plan" },
+    ];
+    expect(inlineReferenceView(task, "#Ship notes", targets)).toEqual({ text: "#Ship notes today", available: true });
+    expect(inlineReferenceView(page, "#Plan v1", targets)).toEqual({ text: "#Plan", available: true });
+  });
+
+  it("keeps the posted text when the current title is blank", () => {
+    expect(inlineReferenceView(page, "#Plan v1", [{ referenceId: "reference:page", title: "  " }]))
+      .toEqual({ text: "#Plan v1", available: true });
+  });
+
+  it("marks a task that is not on this device unavailable under its posted text", () => {
+    expect(inlineReferenceView(task, "#Ship notes", [{ referenceId: "reference:task", title: null }]))
+      .toEqual({ text: "#Ship notes", available: false });
+  });
+});

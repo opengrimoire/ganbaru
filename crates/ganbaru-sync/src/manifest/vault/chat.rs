@@ -146,6 +146,10 @@ pub const PARTICIPANT_TARGETS_TABLE: TableId = TableId(377);
 pub const FOLDER_TARGETS_TABLE: TableId = TableId(378);
 /// `chat_workspace_path_reference_targets`.
 pub const PATH_TARGETS_TABLE: TableId = TableId(379);
+/// `chat_task_reference_targets`.
+pub const TASK_TARGETS_TABLE: TableId = TableId(382);
+/// `chat_notes_page_reference_targets`.
+pub const PAGE_TARGETS_TABLE: TableId = TableId(383);
 /// `chat_conversation_read_cursors`.
 pub const CONVERSATION_CURSORS_TABLE: TableId = TableId(380);
 /// `chat_reply_thread_read_cursors`.
@@ -1658,6 +1662,32 @@ pub const PATH_TARGETS: TableSpec = TableSpec {
     ..TARGET
 };
 
+/// `chat_task_reference_targets`: the project task a message links, kept without a foreign key
+/// so a deleted task leaves the label the message posted.
+pub const TASK_TARGETS: TableSpec = TableSpec {
+    id: TASK_TARGETS_TABLE,
+    name: "chat_task_reference_targets",
+    groups: &[immutable(
+        timeline_group::CREATED,
+        &[row_key("task_id")],
+        &[],
+    )],
+    ..TARGET
+};
+
+/// `chat_notes_page_reference_targets`: the Notes page a message links, kept without a foreign
+/// key so a deleted page leaves the label the message posted.
+pub const PAGE_TARGETS: TableSpec = TableSpec {
+    id: PAGE_TARGETS_TABLE,
+    name: "chat_notes_page_reference_targets",
+    groups: &[immutable(
+        timeline_group::CREATED,
+        &[row_key("page_id")],
+        &[],
+    )],
+    ..TARGET
+};
+
 /// The columns of a read cursor's `read` group: `''` for both when nothing is read.
 const READ_COLUMNS: &[ColumnSpec] = &[
     text("last_read_order_key", MAX_ORDER_KEY_BYTES),
@@ -1737,7 +1767,8 @@ pub const SCHEDULED_ATTACHMENT_REFERENCES: OwnedTable = OwnedTable {
 };
 
 /// `chat_scheduled_message_references`, the mention spans of one scheduled message in order.
-/// A row whose participant, channel, or working folder is gone is not materialized.
+/// A row whose participant, channel, or working folder is gone is not materialized; a task or
+/// Notes page mention keeps no foreign key, so the send refuses it once its target is gone.
 pub const SCHEDULED_REFERENCES: OwnedTable = OwnedTable {
     table: "chat_scheduled_message_references",
     parent_column: "scheduled_message_id",
@@ -1755,6 +1786,8 @@ pub const SCHEDULED_REFERENCES: OwnedTable = OwnedTable {
         optional_text("path_kind", MAX_ENUM_CHARS),
         optional_text("relative_path", MAX_RELATIVE_PATH_CHARS),
         optional_text("execution_environment_id", MAX_ENVIRONMENT_ID_CHARS),
+        optional_row_key("task_id"),
+        optional_row_key("page_id"),
     ],
     references: &[
         OwnedReference {
@@ -2222,6 +2255,8 @@ pub const DOMAIN: DomainManifest = DomainManifest {
         PARTICIPANT_TARGETS,
         FOLDER_TARGETS,
         PATH_TARGETS,
+        TASK_TARGETS,
+        PAGE_TARGETS,
         CONVERSATION_CURSORS,
         REPLY_CURSORS,
         SCHEDULED,

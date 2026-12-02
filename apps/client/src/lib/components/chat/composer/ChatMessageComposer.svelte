@@ -91,6 +91,8 @@
   import {
     candidateReference,
     channelReferenceCandidates,
+    hashReferenceCandidates,
+    itemReferenceCandidates,
     firstPickerIndex,
     inferAssignmentTarget,
     lastPickerIndex,
@@ -737,11 +739,20 @@
       navigationChannels = await chatApi.listChatNavigationChannels();
       navigationChannelsLoaded = true;
     }
-    return channelReferenceCandidates(navigationChannels, query, {
-      currentProjectId: chat.selectedChannel?.projectId ?? null,
-      currentProjectGroup: t("chat.organization.currentProjectChannels"),
+    const projectId = chat.selectedChannel?.projectId ?? null;
+    const currentProjectGroup = t("chat.organization.currentProjectChannels");
+    const channels = channelReferenceCandidates(navigationChannels, query, {
+      currentProjectId: projectId,
+      currentProjectGroup,
       ancestry: channelAncestry,
     });
+    if (!projectId) return channels;
+    const items = itemReferenceCandidates(await chatApi.searchChatReferenceItems(projectId, query), {
+      taskGroup: t("chat.organization.projectTasks"),
+      pageGroup: t("chat.organization.projectPages"),
+      description: projects.projects.find((entry) => entry.id === projectId)?.name ?? "",
+    });
+    return hashReferenceCandidates(channels, items, currentProjectGroup);
   }
 
   async function mentionCandidates(query: string): Promise<ReferenceCandidate[]> {

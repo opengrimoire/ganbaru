@@ -901,6 +901,16 @@ pub const CHAT: &[TableScope] = &[
     ),
     under(chat::FOLDER_TARGETS_TABLE, &[Parent::Key], MESSAGE_PART),
     under(chat::PATH_TARGETS_TABLE, &[Parent::Key], MESSAGE_PART),
+    under(
+        chat::TASK_TARGETS_TABLE,
+        &[Parent::Key],
+        MESSAGE_PART.in_space_or_ancestor(&[("task_id", projects::TASKS_TABLE)]),
+    ),
+    under(
+        chat::PAGE_TARGETS_TABLE,
+        &[Parent::Key],
+        MESSAGE_PART.in_space_or_ancestor(&[("page_id", notes::PAGES_TABLE)]),
+    ),
     personal(chat::CONVERSATION_CURSORS_TABLE),
     personal(chat::REPLY_CURSORS_TABLE),
     personal(chat::SCHEDULED_TABLE),

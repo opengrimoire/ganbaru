@@ -46,16 +46,17 @@ use crate::manifest::vault::chat::{
     ATTACHMENT_REFERENCES, ATTACHMENTS_CLASS, CHANNEL_MEMBERSHIPS_TABLE, CHANNEL_NOTES_TABLE,
     CHANNEL_TARGETS_TABLE, CHANNELS_TABLE, CONVERSATION_CURSORS_TABLE, CONVERSATIONS_TABLE,
     ENVIRONMENT_TARGETS_TABLE, FOLDER_TARGETS_TABLE, INPUTS_TABLE, ITEMS_TABLE, MEMBERSHIPS_TABLE,
-    MESSAGES_TABLE, PARTICIPANT_TARGETS_TABLE, PARTICIPANTS_TABLE, PATH_TARGETS_TABLE,
-    POLICY_REVISIONS_TABLE, PROJECT_SETTINGS_TABLE, PROVIDER_STATUS_TABLE, PUSH_APPROVALS_TABLE,
-    RECURRENCES_TABLE, REFERENCES_TABLE, REMEMBERED_APPROVALS_TABLE, REPLY_CURSORS_TABLE,
-    REPLY_THREADS_TABLE, REVISIONS_TABLE, SCHEDULED_ATTACHMENT_REFERENCES, SCHEDULED_REFERENCES,
-    SCHEDULED_TABLE, SEMANTIC_UPDATES_TABLE, agent_group, agent_usage_group, app_settings_group,
-    assignment_group, channel_group, channel_membership_group, channel_note_group,
-    conversation_group, input_group, item_group, membership_group, message_group,
-    participant_group, policy_revision_group, project_settings_group, provider_status_group,
-    push_approval_group, read_cursor_group, recurrence_group, remembered_approval_group,
-    reply_thread_group, scheduled_group, semantic_update_group, timeline_group,
+    MESSAGES_TABLE, PAGE_TARGETS_TABLE, PARTICIPANT_TARGETS_TABLE, PARTICIPANTS_TABLE,
+    PATH_TARGETS_TABLE, POLICY_REVISIONS_TABLE, PROJECT_SETTINGS_TABLE, PROVIDER_STATUS_TABLE,
+    PUSH_APPROVALS_TABLE, RECURRENCES_TABLE, REFERENCES_TABLE, REMEMBERED_APPROVALS_TABLE,
+    REPLY_CURSORS_TABLE, REPLY_THREADS_TABLE, REVISIONS_TABLE, SCHEDULED_ATTACHMENT_REFERENCES,
+    SCHEDULED_REFERENCES, SCHEDULED_TABLE, SEMANTIC_UPDATES_TABLE, TASK_TARGETS_TABLE, agent_group,
+    agent_usage_group, app_settings_group, assignment_group, channel_group,
+    channel_membership_group, channel_note_group, conversation_group, input_group, item_group,
+    membership_group, message_group, participant_group, policy_revision_group,
+    project_settings_group, provider_status_group, push_approval_group, read_cursor_group,
+    recurrence_group, remembered_approval_group, reply_thread_group, scheduled_group,
+    semantic_update_group, timeline_group,
 };
 
 /// Characters of a display name after trimming.
@@ -137,12 +138,14 @@ pub const ITEM_KINDS: [&str; 5] = [
     "review_packet",
 ];
 /// Kinds of message references.
-pub const REFERENCE_KINDS: [&str; 5] = [
+pub const REFERENCE_KINDS: [&str; 7] = [
     "participant",
     "channel",
     "working_folder",
     "workspace_path",
     "execution_environment",
+    "task",
+    "notes_page",
 ];
 /// Kinds of a workspace path in a mention.
 pub const PATH_KINDS: [&str; 2] = ["file", "folder"];
@@ -968,6 +971,8 @@ fn validate_target(table: TableId, group: GroupId, fields: &[Field]) -> Result<(
         ),
         (timeline_group::CREATED, [_participant]) if table == PARTICIPANT_TARGETS_TABLE => Ok(()),
         (timeline_group::CREATED, [_folder]) if table == FOLDER_TARGETS_TABLE => Ok(()),
+        (timeline_group::CREATED, [_task]) if table == TASK_TARGETS_TABLE => Ok(()),
+        (timeline_group::CREATED, [_page]) if table == PAGE_TARGETS_TABLE => Ok(()),
         (timeline_group::CREATED, [_folder, kind, path]) if table == PATH_TARGETS_TABLE => {
             one_of(kind, &PATH_KINDS, "chat workspace path kind")?;
             relative_path(path)
@@ -1191,6 +1196,8 @@ fn scheduled_references(bytes: &[u8]) -> Result<(), AdapterError> {
             path_kind,
             path,
             environment,
+            task,
+            page,
         ] = row.fields.as_slice()
         else {
             return Err(AdapterError("chat scheduled reference value"));
@@ -1212,13 +1219,17 @@ fn scheduled_references(bytes: &[u8]) -> Result<(), AdapterError> {
             set(path_kind),
             set(path),
             set(environment),
+            set(task),
+            set(page),
         ];
         let expected = match text(kind)? {
-            "participant" => [true, true, false, false, false, false, false],
-            "channel" => [false, false, true, false, false, false, false],
-            "working_folder" => [false, false, false, true, false, false, false],
-            "workspace_path" => [false, false, false, true, true, true, false],
-            _ => [false, false, false, false, false, false, true],
+            "participant" => [true, true, false, false, false, false, false, false, false],
+            "channel" => [false, false, true, false, false, false, false, false, false],
+            "working_folder" => [false, false, false, true, false, false, false, false, false],
+            "workspace_path" => [false, false, false, true, true, true, false, false, false],
+            "task" => [false, false, false, false, false, false, false, true, false],
+            "notes_page" => [false, false, false, false, false, false, false, false, true],
+            _ => [false, false, false, false, false, false, true, false, false],
         };
         if shape != expected {
             return Err(AdapterError("chat scheduled reference target"));
@@ -1728,6 +1739,8 @@ impl DomainAdapter for ChatAdapter {
             || table == PARTICIPANT_TARGETS_TABLE
             || table == FOLDER_TARGETS_TABLE
             || table == PATH_TARGETS_TABLE
+            || table == TASK_TARGETS_TABLE
+            || table == PAGE_TARGETS_TABLE
         {
             validate_target(table, group, fields)
         } else if table == CONVERSATION_CURSORS_TABLE || table == REPLY_CURSORS_TABLE {

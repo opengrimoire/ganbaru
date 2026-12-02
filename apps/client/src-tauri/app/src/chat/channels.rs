@@ -13,7 +13,7 @@ use ganbaru_chat_contracts::models::{
     ChatErrorCode, ChatResult, ChatWorkAssignmentState, UtcTimestamp,
 };
 use ganbaru_sync::manifest::scopes::Capability;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use sqlx::{AssertSqlSafe, Row, SqlitePool};
 use std::time::SystemTime;
 
@@ -22,6 +22,10 @@ use super::space_guard::{self, guard_device_id};
 const MAX_CHANNEL_NAME_CHARS: usize = 80;
 const MAX_CHANNEL_TOPIC_CHARS: usize = 250;
 const MAX_CHANNEL_RESULTS: u32 = 500;
+/// Tasks and pages, each, that one `#` query returns.
+const MAX_REFERENCE_ITEM_RESULTS: i64 = 20;
+/// Characters of a `#` query that the search matches.
+const MAX_REFERENCE_QUERY_CHARS: usize = 200;
 
 /// Days a failed assignment keeps asking for attention after it settled. Failures have no
 /// review outcome, so they age out instead; Retry and a successor end them sooner, and the
@@ -173,6 +177,91 @@ pub async fn chat_list_navigation_channels(
     let pool = chat_pool(app, db_url).await?;
     ensure_chat_defaults(&pool, ChatDefaultsScope::AllProjects).await?;
     read_channels(&pool, None, false).await
+}
+
+/// One task or Notes page a `#` link can name, with its current title.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatReferenceItem {
+    pub id: String,
+    pub title: String,
+}
+
+/// The tasks and Notes pages of one project whose titles match a `#` query.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatReferenceItems {
+    pub tasks: Vec<ChatReferenceItem>,
+    pub pages: Vec<ChatReferenceItem>,
+}
+
+/// Lists the open tasks and Notes pages of a project that a message may link with `#`.
+#[tauri::command]
+pub async fn chat_search_reference_items(
+    app: tauri::AppHandle,
+    db_url: String,
+    project_id: String,
+    query: String,
+) -> ChatResult<ChatReferenceItems> {
+    validate_project_id(&project_id)?;
+    let query = query
+        .trim()
+        .chars()
+        .take(MAX_REFERENCE_QUERY_CHARS)
+        .collect::<String>();
+    search_reference_items(&chat_pool(app, db_url).await?, &project_id, &query).await
+}
+
+/// Reads the titled, open tasks and pages of `project_id` whose titles contain `query`, ignoring
+/// case, most recently changed first.
+pub(crate) async fn search_reference_items(
+    pool: &SqlitePool,
+    project_id: &str,
+    query: &str,
+) -> ChatResult<ChatReferenceItems> {
+    let tasks = read_reference_items(
+        pool,
+        "SELECT id, title FROM project_tasks
+         WHERE project_id = ? AND archived_at IS NULL AND instr(lower(title), lower(?)) > 0
+         ORDER BY updated_at DESC, id LIMIT ?",
+        project_id,
+        query,
+    )
+    .await?;
+    let pages = read_reference_items(
+        pool,
+        "SELECT id, title FROM notes_pages
+         WHERE project_id = ? AND in_trash = 0 AND archived = 0 AND trim(title) <> ''
+           AND instr(lower(title), lower(?)) > 0
+         ORDER BY last_edited_time DESC, id LIMIT ?",
+        project_id,
+        query,
+    )
+    .await?;
+    Ok(ChatReferenceItems { tasks, pages })
+}
+
+async fn read_reference_items(
+    pool: &SqlitePool,
+    sql: &'static str,
+    project_id: &str,
+    query: &str,
+) -> ChatResult<Vec<ChatReferenceItem>> {
+    let rows = sqlx::query(sql)
+        .bind(project_id)
+        .bind(query)
+        .bind(MAX_REFERENCE_ITEM_RESULTS)
+        .fetch_all(pool)
+        .await
+        .map_err(persistence_error)?;
+    rows.into_iter()
+        .map(|row| {
+            Ok(ChatReferenceItem {
+                id: row.try_get("id").map_err(persistence_error)?,
+                title: row.try_get("title").map_err(persistence_error)?,
+            })
+        })
+        .collect()
 }
 
 #[tauri::command]

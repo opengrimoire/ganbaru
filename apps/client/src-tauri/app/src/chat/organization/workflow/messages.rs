@@ -165,6 +165,8 @@ async fn insert_message_reference(
         ChatMessageReference::WorkingFolder { .. } => "working_folder",
         ChatMessageReference::WorkspacePath { .. } => "workspace_path",
         ChatMessageReference::ExecutionEnvironment { .. } => "execution_environment",
+        ChatMessageReference::Task { .. } => "task",
+        ChatMessageReference::NotesPage { .. } => "notes_page",
     };
     sqlx::query(
         "INSERT INTO chat_message_references
@@ -485,8 +487,78 @@ async fn insert_message_reference(
             .await
             .map_err(persistence_error)?;
         }
+        ChatMessageReference::Task { task_id, .. } => {
+            require_destination_project_row(
+                transaction,
+                destination_conversation_id,
+                "SELECT project_id FROM project_tasks WHERE id = ? AND archived_at IS NULL",
+                task_id.as_str(),
+                "Referenced task was not found in the conversation project",
+            )
+            .await?;
+            sqlx::query(
+                "INSERT INTO chat_task_reference_targets (reference_id, task_id) VALUES (?, ?)",
+            )
+            .bind(reference_key.as_str())
+            .bind(task_id.as_str())
+            .execute(&mut **transaction)
+            .await
+            .map_err(persistence_error)?;
+        }
+        ChatMessageReference::NotesPage { page_id, .. } => {
+            require_destination_project_row(
+                transaction,
+                destination_conversation_id,
+                "SELECT project_id FROM notes_pages WHERE id = ? AND in_trash = 0",
+                page_id.as_str(),
+                "Referenced page was not found in the conversation project",
+            )
+            .await?;
+            sqlx::query(
+                "INSERT INTO chat_notes_page_reference_targets (reference_id, page_id)
+                 VALUES (?, ?)",
+            )
+            .bind(reference_key.as_str())
+            .bind(page_id.as_str())
+            .execute(&mut **transaction)
+            .await
+            .map_err(persistence_error)?;
+        }
     }
     Ok(())
+}
+
+/// Refuses a reference to a project row unless `project_query`, which selects the row's project
+/// by `key`, finds it in the project of `destination_conversation_id`. A conversation with no
+/// project, such as a direct conversation, accepts a row of any project; the space guard
+/// decides whether its readers may see it.
+async fn require_destination_project_row(
+    transaction: &mut Transaction<'_, Sqlite>,
+    destination_conversation_id: &ChatConversationId,
+    project_query: &'static str,
+    key: &str,
+    refusal: &'static str,
+) -> ChatResult<()> {
+    let row_project = sqlx::query_scalar::<_, Option<String>>(project_query)
+        .bind(key)
+        .fetch_optional(&mut **transaction)
+        .await
+        .map_err(persistence_error)?
+        .ok_or_else(|| ChatError::validation("references", refusal))?;
+    let destination_project = sqlx::query_scalar::<_, Option<String>>(
+        "SELECT project_id FROM chat_conversations WHERE id = ?",
+    )
+    .bind(destination_conversation_id.as_str())
+    .fetch_optional(&mut **transaction)
+    .await
+    .map_err(persistence_error)?
+    .flatten();
+    match destination_project {
+        Some(project) if row_project.as_deref() != Some(project.as_str()) => {
+            Err(ChatError::validation("references", refusal))
+        }
+        _ => Ok(()),
+    }
 }
 
 async fn require_destination_project_folder(
@@ -597,24 +669,38 @@ pub(in crate::chat::organization) async fn next_item_order_key(
     .await
 }
 
-/// Reads what this device holds of each channel reference's target in `references`: the
-/// channel's current name, or `None` when the channel is not on this device, as when it lives
-/// in a space this device no longer holds.
+/// Reads what this device holds of each channel, task, and Notes page reference's target in
+/// `references`: the target's current name or title, or `None` when it is not on this device,
+/// as when it lives in a space this device no longer holds or was deleted, archived, or trashed.
 pub(in crate::chat::organization) async fn read_reference_targets(
     pool: &SqlitePool,
     references: &[ChatMessageReference],
 ) -> ChatResult<Vec<ChatReferenceTargetRead>> {
     let mut targets = Vec::new();
     for reference in references {
-        let ChatMessageReference::Channel {
-            metadata,
-            channel_id,
-        } = reference
-        else {
-            continue;
+        let (metadata, query, key) = match reference {
+            ChatMessageReference::Channel {
+                metadata,
+                channel_id,
+            } => (
+                metadata,
+                "SELECT name FROM chat_channels WHERE id = ?",
+                channel_id.as_str(),
+            ),
+            ChatMessageReference::Task { metadata, task_id } => (
+                metadata,
+                "SELECT title FROM project_tasks WHERE id = ? AND archived_at IS NULL",
+                task_id.as_str(),
+            ),
+            ChatMessageReference::NotesPage { metadata, page_id } => (
+                metadata,
+                "SELECT title FROM notes_pages WHERE id = ? AND in_trash = 0",
+                page_id.as_str(),
+            ),
+            _ => continue,
         };
-        let title = sqlx::query_scalar::<_, String>("SELECT name FROM chat_channels WHERE id = ?")
-            .bind(channel_id.as_str())
+        let title = sqlx::query_scalar::<_, String>(query)
+            .bind(key)
             .fetch_optional(pool)
             .await
             .map_err(persistence_error)?;
@@ -749,6 +835,32 @@ pub(in crate::chat::organization) async fn read_message_references(
                     .map_err(identifier_error)?,
                     path_kind,
                     relative_path: target.try_get("relative_path").map_err(persistence_error)?,
+                }
+            }
+            "task" => {
+                let task_id: String = sqlx::query_scalar(
+                    "SELECT task_id FROM chat_task_reference_targets WHERE reference_id = ?",
+                )
+                .bind(reference_id.as_str())
+                .fetch_one(pool)
+                .await
+                .map_err(persistence_error)?;
+                ChatMessageReference::Task {
+                    metadata,
+                    task_id: ProjectTaskId::new(task_id).map_err(identifier_error)?,
+                }
+            }
+            "notes_page" => {
+                let page_id: String = sqlx::query_scalar(
+                    "SELECT page_id FROM chat_notes_page_reference_targets WHERE reference_id = ?",
+                )
+                .bind(reference_id.as_str())
+                .fetch_one(pool)
+                .await
+                .map_err(persistence_error)?;
+                ChatMessageReference::NotesPage {
+                    metadata,
+                    page_id: NotesPageId::new(page_id).map_err(identifier_error)?,
                 }
             }
             "execution_environment" => {

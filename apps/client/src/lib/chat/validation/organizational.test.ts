@@ -3,6 +3,7 @@ import {
   parseChatCustomAgentRemoval,
   parseChatDirectConversationPage,
   parseChatLinkedProviderStatus,
+  parseChatMessageReference,
   parseChatReplyThreadPage,
   parseChatReviewQueue,
   parseChatSecretRequests,
@@ -343,5 +344,27 @@ describe("parseChatDirectConversationPage", () => {
   it("refuses a page without a known posting standing", () => {
     expect(() => parseChatDirectConversationPage(pageWire)).toThrow();
     expect(() => parseChatDirectConversationPage({ ...pageWire, posting: "maybe" })).toThrow();
+  });
+});
+
+describe("parseChatMessageReference", () => {
+  const metadata = {
+    referenceId: "reference:1",
+    labelSnapshot: "Plan",
+    startOffset: 0,
+    endOffset: 5,
+    plainTextProjection: "#Plan",
+  };
+
+  it("reads task and Notes page links with their target ids", () => {
+    expect(parseChatMessageReference({ kind: "task", metadata, taskId: "task:1" }))
+      .toEqual({ kind: "task", metadata, taskId: "task:1" });
+    expect(parseChatMessageReference({ kind: "notesPage", metadata, pageId: "page:1" }))
+      .toEqual({ kind: "notesPage", metadata, pageId: "page:1" });
+  });
+
+  it("refuses a task or page link without its target id", () => {
+    expect(() => parseChatMessageReference({ kind: "task", metadata, pageId: "page:1" })).toThrow();
+    expect(() => parseChatMessageReference({ kind: "notesPage", metadata, pageId: "" })).toThrow();
   });
 });

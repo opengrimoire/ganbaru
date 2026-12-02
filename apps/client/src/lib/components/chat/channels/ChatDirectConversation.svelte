@@ -12,6 +12,7 @@
     importChatImage,
     importChatTextSnippet,
     listChatNavigationChannels,
+    searchChatReferenceItems,
     listScheduledChatDirectMessages,
     pickChatImages,
     postChatDirectMessage,
@@ -54,6 +55,8 @@
   import {
     candidateReference,
     channelReferenceCandidates,
+    hashReferenceCandidates,
+    itemReferenceCandidates,
     firstPickerIndex,
     lastPickerIndex,
     nextPickerIndex,
@@ -422,7 +425,7 @@
     saveDraft();
   }
 
-  /** Opens, refines, or closes the `#` picker for the caret; a direct message links channels only. */
+  /** Opens, refines, or closes the `#` picker for the caret; a direct message links channels, tasks, and pages. */
   function updatePicker(
     text: string,
     caret: ChatComposerSelection,
@@ -438,18 +441,21 @@
     picker = picker.phase === "ready" || picker.phase === "loading"
       ? { phase: "loading", trigger, token, entries: picker.entries, index: picker.index }
       : { phase: "loading", trigger, token, entries: [], index: 0 };
-    listChatNavigationChannels().then(
-      (channels) => {
+    const currentProjectGroup = t("chat.organization.currentProjectChannels");
+    Promise.all([listChatNavigationChannels(), searchChatReferenceItems(target.projectId, trigger.query)]).then(
+      ([channels, items]) => {
         if (picker.phase !== "loading" || picker.token !== token) return;
-        const entries = channelReferenceCandidates(
+        const channelEntries = channelReferenceCandidates(
           channels.filter((channel) => channel.projectId === target.projectId),
           trigger.query,
-          {
-            currentProjectId: target.projectId,
-            currentProjectGroup: t("chat.organization.currentProjectChannels"),
-            ancestry: channelAncestry,
-          },
+          { currentProjectId: target.projectId, currentProjectGroup, ancestry: channelAncestry },
         );
+        const itemEntries = itemReferenceCandidates(items, {
+          taskGroup: t("chat.organization.projectTasks"),
+          pageGroup: t("chat.organization.projectPages"),
+          description: projects.projects.find((entry) => entry.id === target.projectId)?.name ?? "",
+        });
+        const entries = hashReferenceCandidates(channelEntries, itemEntries, currentProjectGroup);
         picker = { phase: "ready", trigger, entries, index: firstPickerIndex(entries) };
       },
       (error: unknown) => {

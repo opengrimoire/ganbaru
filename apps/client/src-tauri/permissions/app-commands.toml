@@ -105,6 +105,7 @@ commands.allow = [
   "chat_list_execution_environments",
   "chat_list_hosted_change_requests",
   "chat_list_navigation_channels",
+  "chat_search_reference_items",
   "chat_list_personal_notices",
   "chat_list_processes",
   "chat_list_push_approvals",

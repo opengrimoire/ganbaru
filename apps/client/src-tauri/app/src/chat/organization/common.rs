@@ -378,6 +378,10 @@ fn reference_semantic_key(reference: &ChatMessageReference) -> String {
             "execution_environment:{}",
             execution_environment_id.as_str()
         ),
+        ChatMessageReference::Task { task_id, .. } => format!("task:{}", task_id.as_str()),
+        ChatMessageReference::NotesPage { page_id, .. } => {
+            format!("notes_page:{}", page_id.as_str())
+        }
     }
 }
 

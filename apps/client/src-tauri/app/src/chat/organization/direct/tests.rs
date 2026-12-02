@@ -3,6 +3,7 @@
 use super::super::tests::{migrated_pool, seed_test_channel};
 use super::*;
 use ganbaru_chat::coordination::contracts::UpdateScheduledChatMessageCommand;
+use ganbaru_chat_contracts::models::{NotesPageId, ProjectTaskId};
 use serde_json::json;
 
 const DIRECT: &str = "conversation:direct";
@@ -721,5 +722,195 @@ fn a_scheduled_direct_message_keeps_its_channel_link_through_an_edit() {
                 .await
                 .unwrap();
         assert_eq!(stored, 1);
+    });
+}
+
+/// Seeds an open task `task:ship` titled `Ship` and a page `page:plan` titled `Plan` in the
+/// fixture project, an archived task, a trashed page, and a task and page of another project.
+async fn seed_tasks_and_pages(pool: &SqlitePool) {
+    sqlx::raw_sql(
+        "INSERT INTO projects (id, name) VALUES ('project:other', 'Other');
+         INSERT INTO project_sections (id, project_id, name, created_at, updated_at, order_key)
+         VALUES ('section:test', 'project:test', 'Backlog', '2026-01-01T00:00:00.000Z',
+                 '2026-01-01T00:00:00.000Z', 'a1'),
+                ('section:other', 'project:other', 'Backlog', '2026-01-01T00:00:00.000Z',
+                 '2026-01-01T00:00:00.000Z', 'a1');
+         INSERT INTO project_statuses
+            (id, project_id, name, category, terminal, created_at, updated_at, order_key)
+         VALUES ('status:test', 'project:test', 'Open', 'not_started', 0,
+                 '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z', 'a1'),
+                ('status:other', 'project:other', 'Open', 'not_started', 0,
+                 '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z', 'a1');
+         INSERT INTO project_tasks
+            (id, project_id, section_id, status_id, title, section_order_key, status_order_key,
+             archived_at, created_at, updated_at)
+         VALUES ('task:ship', 'project:test', 'section:test', 'status:test', 'Ship', 'a1', 'a1',
+                 NULL, '2026-01-01T00:00:00.000Z', '2026-01-02T00:00:00.000Z'),
+                ('task:shipped', 'project:test', 'section:test', 'status:test', 'Shipped', 'a2',
+                 'a2', '2026-01-03T00:00:00.000Z', '2026-01-01T00:00:00.000Z',
+                 '2026-01-01T00:00:00.000Z'),
+                ('task:away', 'project:other', 'section:other', 'status:other', 'Ship away', 'a1',
+                 'a1', NULL, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z');
+         INSERT INTO notes_pages (id, project_id, title, in_trash, trashed_time)
+         VALUES ('page:plan', 'project:test', 'Plan', 0, NULL),
+                ('page:trashed', 'project:test', 'Plan old', 1, '2026-01-03T00:00:00.000Z'),
+                ('page:blank', 'project:test', '', 0, NULL),
+                ('page:away', 'project:other', 'Plan away', 0, NULL);",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+fn link_metadata(id: &str, label: &str, start: u64) -> ChatReferenceMetadata {
+    ChatReferenceMetadata {
+        reference_id: ChatMessageReferenceId::new(id).unwrap(),
+        label_snapshot: label.to_string(),
+        start_offset: start,
+        end_offset: start + 1 + label.chars().count() as u64,
+        plain_text_projection: format!("#{label}"),
+    }
+}
+
+/// A link to task `task_id` as `#Ship` at the start of the text.
+fn task_link(task_id: &str) -> ChatMessageReference {
+    ChatMessageReference::Task {
+        metadata: link_metadata("reference:task", "Ship", 0),
+        task_id: ProjectTaskId::new(task_id).unwrap(),
+    }
+}
+
+/// A link to page `page_id` as `#Plan` after `#Ship `.
+fn page_link(page_id: &str) -> ChatMessageReference {
+    ChatMessageReference::NotesPage {
+        metadata: link_metadata("reference:page", "Plan", 6),
+        page_id: NotesPageId::new(page_id).unwrap(),
+    }
+}
+
+#[test]
+fn a_direct_post_links_a_task_and_a_page_and_reads_their_current_titles() {
+    tauri::async_runtime::block_on(async {
+        let pool = seeded_pool().await;
+        seed_tasks_and_pages(&pool).await;
+        let mut request = post("command:items", DIRECT, "#Ship #Plan");
+        request.references = vec![task_link("task:ship"), page_link("page:plan")];
+        let posted = write(&pool, &request).await.unwrap();
+        assert!(
+            matches!(&posted.references[0], ChatMessageReference::Task { task_id, .. } if task_id.as_str() == "task:ship")
+        );
+        assert!(
+            matches!(&posted.references[1], ChatMessageReference::NotesPage { page_id, .. } if page_id.as_str() == "page:plan")
+        );
+        let titles = posted
+            .reference_targets
+            .iter()
+            .map(|target| target.title.as_deref())
+            .collect::<Vec<_>>();
+        assert_eq!(titles, [Some("Ship"), Some("Plan")]);
+
+        // A rename shows on the next read; a page moved to the trash reads as unavailable.
+        sqlx::raw_sql(
+            "UPDATE project_tasks SET title = 'Ship it' WHERE id = 'task:ship';
+             UPDATE notes_pages SET in_trash = 1, trashed_time = '2026-01-04T00:00:00.000Z'
+             WHERE id = 'page:plan';",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let targets = super::super::workflow::read_reference_targets(&pool, &posted.references)
+            .await
+            .unwrap();
+        let titles = targets
+            .iter()
+            .map(|target| target.title.as_deref())
+            .collect::<Vec<_>>();
+        assert_eq!(titles, [Some("Ship it"), None]);
+    });
+}
+
+#[test]
+fn a_post_refuses_a_task_or_page_of_another_project_or_no_longer_open() {
+    tauri::async_runtime::block_on(async {
+        let pool = seeded_pool().await;
+        seed_tasks_and_pages(&pool).await;
+        for (command, reference) in [
+            ("command:away-task", task_link("task:away")),
+            ("command:archived-task", task_link("task:shipped")),
+            ("command:missing-task", task_link("task:missing")),
+            ("command:away-page", page_link("page:away")),
+            ("command:trashed-page", page_link("page:trashed")),
+        ] {
+            let mut request = post(command, DIRECT, "#Ship #Plan");
+            request.references = vec![reference];
+            let refused = write(&pool, &request).await.unwrap_err();
+            assert_eq!(refused.field.as_deref(), Some("references"), "{command}");
+        }
+        let count: i64 = sqlx::query_scalar(
+            "SELECT (SELECT count(*) FROM chat_task_reference_targets)
+                  + (SELECT count(*) FROM chat_notes_page_reference_targets)",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(count, 0, "a refused post writes no link");
+    });
+}
+
+#[test]
+fn a_scheduled_direct_message_keeps_its_task_and_page_links() {
+    tauri::async_runtime::block_on(async {
+        let pool = seeded_pool().await;
+        seed_tasks_and_pages(&pool).await;
+        let mut message = post("command:later", DIRECT, "#Ship #Plan");
+        message.references = vec![task_link("task:ship"), page_link("page:plan")];
+        let stored = schedule(&pool, message).await.unwrap();
+        assert!(
+            matches!(&stored.references[0], ChatMessageReference::Task { task_id, .. } if task_id.as_str() == "task:ship")
+        );
+        assert!(
+            matches!(&stored.references[1], ChatMessageReference::NotesPage { page_id, .. } if page_id.as_str() == "page:plan")
+        );
+        let rows: Vec<(Option<String>, Option<String>)> = sqlx::query_as(
+            "SELECT task_id, page_id FROM chat_scheduled_message_references ORDER BY start_offset",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            rows,
+            [
+                (Some("task:ship".to_string()), None),
+                (None, Some("page:plan".to_string()))
+            ]
+        );
+    });
+}
+
+#[test]
+fn the_reference_search_lists_open_titled_items_of_the_project_only() {
+    tauri::async_runtime::block_on(async {
+        let pool = seeded_pool().await;
+        seed_tasks_and_pages(&pool).await;
+        let items = crate::chat::channels::search_reference_items(&pool, "project:test", "")
+            .await
+            .unwrap();
+        let ids = |entries: &[crate::chat::channels::ChatReferenceItem]| {
+            entries
+                .iter()
+                .map(|entry| entry.id.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(ids(&items.tasks), ["task:ship"]);
+        assert_eq!(ids(&items.pages), ["page:plan"]);
+        let none = crate::chat::channels::search_reference_items(&pool, "project:test", "PLAN X")
+            .await
+            .unwrap();
+        assert!(none.tasks.is_empty() && none.pages.is_empty());
+        let matched = crate::chat::channels::search_reference_items(&pool, "project:test", "sHi")
+            .await
+            .unwrap();
+        assert_eq!(ids(&matched.tasks), ["task:ship"]);
+        assert!(matched.pages.is_empty());
     });
 }

@@ -213,7 +213,8 @@ export interface InlineReferenceView {
 
 /**
  * Shows a reference under its target's current title when this device reads the target, and as unavailable under
- * its posted text when the target is not on this device. A reference with no listed target keeps its posted text.
+ * its posted text when the target is not on this device. A reference with no listed target, or whose target now has
+ * a blank title, keeps its posted text. Channel, task, and page links read as `#title`.
  */
 export function inlineReferenceView(
   reference: ChatMessageReference,
@@ -223,5 +224,10 @@ export function inlineReferenceView(
   const target = targets.find((entry) => entry.referenceId === reference.metadata.referenceId);
   if (!target) return { text: postedText, available: true };
   if (target.title === null) return { text: postedText, available: false };
-  return { text: reference.kind === "channel" ? `#${target.title}` : target.title, available: true };
+  const title = target.title.trim();
+  if (!title) return { text: postedText, available: true };
+  return { text: HASH_REFERENCE_KINDS.has(reference.kind) ? `#${title}` : title, available: true };
 }
+
+/** Reference kinds whose links read as `#title`. */
+const HASH_REFERENCE_KINDS: ReadonlySet<ChatMessageReference["kind"]> = new Set(["channel", "task", "notesPage"]);

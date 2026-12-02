@@ -419,6 +419,8 @@ pub(super) struct ScheduledReferenceTarget {
     pub(super) path_kind: Option<String>,
     pub(super) relative_path: Option<String>,
     pub(super) execution_environment_id: Option<String>,
+    pub(super) task_id: Option<String>,
+    pub(super) page_id: Option<String>,
 }
 
 /// The columns a stored mention of `reference` holds.
@@ -474,6 +476,16 @@ pub(super) fn scheduled_reference_target(
             execution_environment_id: Some(execution_environment_id.as_str().to_owned()),
             ..Default::default()
         },
+        ChatMessageReference::Task { task_id, .. } => ScheduledReferenceTarget {
+            kind: "task".to_owned(),
+            task_id: Some(task_id.as_str().to_owned()),
+            ..Default::default()
+        },
+        ChatMessageReference::NotesPage { page_id, .. } => ScheduledReferenceTarget {
+            kind: "notes_page".to_owned(),
+            page_id: Some(page_id.as_str().to_owned()),
+            ..Default::default()
+        },
     }
 }
 
@@ -513,8 +525,8 @@ pub(super) async fn insert_scheduled_reference(
             (scheduled_message_id, reference_kind, label_snapshot,
              plain_text_projection, start_offset, end_offset, participant_id,
              participant_kind, channel_id, working_folder_id, path_kind,
-             relative_path, execution_environment_id, ordinal)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+             relative_path, execution_environment_id, task_id, page_id, ordinal)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(scheduled_message_id.as_str())
     .bind(&target.kind)
@@ -529,6 +541,8 @@ pub(super) async fn insert_scheduled_reference(
     .bind(&target.path_kind)
     .bind(&target.relative_path)
     .bind(&target.execution_environment_id)
+    .bind(&target.task_id)
+    .bind(&target.page_id)
     .bind(i64::try_from(ordinal).unwrap_or(i64::MAX))
     .execute(&mut **transaction)
     .await
@@ -1187,7 +1201,7 @@ async fn read_scheduled_references(
 ) -> ChatResult<Vec<ScheduledReferenceTarget>> {
     let rows = sqlx::query(
         "SELECT reference_kind, participant_id, participant_kind, channel_id, working_folder_id,
-                path_kind, relative_path, execution_environment_id
+                path_kind, relative_path, execution_environment_id, task_id, page_id
          FROM chat_scheduled_message_references
          WHERE scheduled_message_id = ? ORDER BY ordinal",
     )
@@ -1210,6 +1224,8 @@ async fn read_scheduled_references(
                 execution_environment_id: row
                     .try_get("execution_environment_id")
                     .map_err(persistence_error)?,
+                task_id: row.try_get("task_id").map_err(persistence_error)?,
+                page_id: row.try_get("page_id").map_err(persistence_error)?,
             })
         })
         .collect()

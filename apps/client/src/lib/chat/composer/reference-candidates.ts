@@ -9,6 +9,8 @@ import type {
   ChatChannelRead,
   ChatMessageReference,
   ChatParticipantRead,
+  ChatReferenceItemRead,
+  ChatReferenceItemsRead,
   ProjectWorkingFolderPathRead,
 } from "$lib/chat/contracts";
 import { listsAmongProjectChannels } from "$lib/chat/private-conversations";
@@ -31,6 +33,22 @@ export type ReferenceCandidate =
       label: string;
       description: string;
       channel: ChatChannelRead;
+    }
+  | {
+      key: string;
+      kind: "task";
+      group: string;
+      label: string;
+      description: string;
+      taskId: string;
+    }
+  | {
+      key: string;
+      kind: "notesPage";
+      group: string;
+      label: string;
+      description: string;
+      pageId: string;
     }
   | {
       key: string;
@@ -119,6 +137,66 @@ export function channelReferenceCandidates(
       || left.label.localeCompare(right.label));
 }
 
+/** How the task and page candidates of one `#` query are grouped and described. */
+export interface ItemCandidateOptions {
+  taskGroup: string;
+  pageGroup: string;
+  /** The project the items belong to, shown under each title. */
+  description: string;
+}
+
+/**
+ * The `#` candidates for the tasks and Notes pages a search returned, tasks first, each kept in
+ * the order the search ranked it. Items with a blank title are left out, since a link needs a label.
+ */
+export function itemReferenceCandidates(
+  items: ChatReferenceItemsRead,
+  options: ItemCandidateOptions,
+): ReferenceCandidate[] {
+  const titled = (entries: readonly ChatReferenceItemRead[]) => entries
+    .map((entry) => ({ id: entry.id, title: entry.title.trim() }))
+    .filter((entry) => entry.title.length > 0);
+  return [
+    ...titled(items.tasks).map((task): ReferenceCandidate => ({
+      key: `task:${task.id}`,
+      kind: "task",
+      group: options.taskGroup,
+      label: `#${task.title}`,
+      description: options.description,
+      taskId: task.id,
+    })),
+    ...titled(items.pages).map((page): ReferenceCandidate => ({
+      key: `notes-page:${page.id}`,
+      kind: "notesPage",
+      group: options.pageGroup,
+      label: `#${page.title}`,
+      description: options.description,
+      pageId: page.id,
+    })),
+  ];
+}
+
+/**
+ * Orders the `#` picker: the current project's channels, then its tasks and pages, then the
+ * channels of other projects.
+ *
+ * @param channels Channel candidates as `channelReferenceCandidates` ordered them.
+ * @param items Task and page candidates of the current project.
+ * @param currentProjectGroup The group label of the current project's channels.
+ */
+export function hashReferenceCandidates(
+  channels: readonly ReferenceCandidate[],
+  items: readonly ReferenceCandidate[],
+  currentProjectGroup: string,
+): ReferenceCandidate[] {
+  const current = channels.filter((candidate) => candidate.group === currentProjectGroup);
+  const other = channels.filter((candidate) => candidate.group !== currentProjectGroup);
+  return [...current, ...items, ...other];
+}
+
+/** Candidate kinds a `#` trigger offers, whose links read as `#label`. */
+const HASH_CANDIDATE_KINDS: ReadonlySet<ReferenceCandidate["kind"]> = new Set(["channel", "task", "notesPage"]);
+
 /** Whether the picker shows the candidate without letting it be chosen. */
 export function candidateIsDisabled(candidate: ReferenceCandidate): boolean {
   return candidate.kind === "executionEnvironment" && !candidate.target.eligible;
@@ -163,7 +241,7 @@ export function candidateReference(candidate: ReferenceCandidate): ChatMessageRe
     labelSnapshot: candidate.label.replace(/^[@#]/u, ""),
     startOffset: 0,
     endOffset: 0,
-    plainTextProjection: candidate.kind === "channel"
+    plainTextProjection: HASH_CANDIDATE_KINDS.has(candidate.kind)
       ? candidate.label
       : `@${candidate.label.replace(/^@/u, "")}`,
   };
@@ -177,6 +255,10 @@ export function candidateReference(candidate: ReferenceCandidate): ChatMessageRe
       };
     case "channel":
       return { kind: "channel", metadata, channelId: candidate.channel.id };
+    case "task":
+      return { kind: "task", metadata, taskId: candidate.taskId };
+    case "notesPage":
+      return { kind: "notesPage", metadata, pageId: candidate.pageId };
     case "workingFolder":
       return { kind: "workingFolder", metadata, workingFolderId: candidate.workingFolderId };
     case "workspacePath":

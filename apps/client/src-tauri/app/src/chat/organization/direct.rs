@@ -242,14 +242,17 @@ pub(super) fn validate_direct_message(request: &PostDirectMessageCommand) -> Cha
         ));
     }
     validate_message_size(&request.normalized_markdown, &request.rich_content)?;
-    if request
-        .references
-        .iter()
-        .any(|reference| !matches!(reference, ChatMessageReference::Channel { .. }))
-    {
+    if request.references.iter().any(|reference| {
+        !matches!(
+            reference,
+            ChatMessageReference::Channel { .. }
+                | ChatMessageReference::Task { .. }
+                | ChatMessageReference::NotesPage { .. }
+        )
+    }) {
         return Err(ChatError::validation(
             "references",
-            "A direct message links channels only",
+            "A direct message links channels, tasks, and pages only",
         ));
     }
     validate_message_references(&request.normalized_markdown, &request.references)?;

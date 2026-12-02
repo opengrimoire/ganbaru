@@ -652,6 +652,18 @@ export type ChatMessageReference =
       kind: "executionEnvironment";
       metadata: ChatReferenceMetadata;
       executionEnvironmentId: ChatExecutionEnvironmentId;
+    }
+  | {
+      kind: "task";
+      metadata: ChatReferenceMetadata;
+      /** The linked project task; its live title shows when this device reads it. */
+      taskId: string;
+    }
+  | {
+      kind: "notesPage";
+      metadata: ChatReferenceMetadata;
+      /** The linked Notes page; its live title shows when this device reads it. */
+      pageId: string;
     };
 
 export interface ChatReplyThreadSummaryRead {

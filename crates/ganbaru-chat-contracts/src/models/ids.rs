@@ -151,6 +151,16 @@ chat_identifier!(
     MAX_ORGANIZATIONAL_IDENTIFIER_BYTES
 );
 chat_identifier!(
+    ProjectTaskId,
+    "project task ID",
+    MAX_ORGANIZATIONAL_IDENTIFIER_BYTES
+);
+chat_identifier!(
+    NotesPageId,
+    "Notes page ID",
+    MAX_ORGANIZATIONAL_IDENTIFIER_BYTES
+);
+chat_identifier!(
     ChatAuthorizationRevisionId,
     "Chat authorization revision ID"
 );

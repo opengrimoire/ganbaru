@@ -414,16 +414,31 @@ fn verified(participant_id: Option<&str>, is_self: bool) -> ChatSharedAuthorRead
 
 #[test]
 fn a_notice_names_the_verified_author_and_never_the_readers_own_writing() {
-    let notice = admit(candidate(), Some(verified(Some(BOB), false))).unwrap();
+    let notice = admit(
+        candidate(),
+        Some(verified(Some(BOB), false)),
+        &HashSet::new(),
+    )
+    .unwrap();
     assert_eq!(notice.author_name.as_deref(), Some("Bob"));
     assert_eq!(notice.preview, "Hello there");
 
     // A row that claims another author is judged by the signed writer, here the reader.
-    assert_eq!(admit(candidate(), Some(verified(Some(LOCAL), true))), None);
+    assert_eq!(
+        admit(
+            candidate(),
+            Some(verified(Some(LOCAL), true)),
+            &HashSet::new()
+        ),
+        None
+    );
     // No creating writer is known, so nothing vouches for who wrote it.
-    assert_eq!(admit(candidate(), Some(verified(None, false))), None);
+    assert_eq!(
+        admit(candidate(), Some(verified(None, false)), &HashSet::new()),
+        None
+    );
     // The personal space.
-    assert_eq!(admit(candidate(), None), None);
+    assert_eq!(admit(candidate(), None, &HashSet::new()), None);
 }
 
 #[test]
@@ -433,4 +448,22 @@ fn a_long_preview_is_cut_with_an_ellipsis() {
     assert_eq!(preview.chars().count(), MAX_PREVIEW_CHARS);
     assert!(preview.ends_with('\u{2026}'));
     assert_eq!(preview_of("  short  "), "short");
+}
+
+#[test]
+fn a_blocked_person_or_their_published_agent_causes_no_notice() {
+    let key = "blocked-person-key".to_owned();
+    let blocked = HashSet::from([key.clone()]);
+    let mut person = verified(Some(BOB), false);
+    person.person_key = Some(key.clone());
+    assert_eq!(admit(candidate(), Some(person.clone()), &blocked), None);
+
+    let mut agent = person;
+    agent.kind = ChatSharedAuthorKind::PublishedAgent;
+    assert_eq!(admit(candidate(), Some(agent), &blocked), None);
+
+    // Someone else's message still notifies.
+    let mut other = verified(Some(EVE), false);
+    other.person_key = Some("another-key".to_owned());
+    assert!(admit(candidate(), Some(other), &blocked).is_some());
 }

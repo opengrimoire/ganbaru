@@ -6,12 +6,14 @@
 //! the scope table in `ganbaru_sync::manifest::scopes` writes messages on behalf of their author,
 //! so a message whose row claims another author, or that claims the reader to stay quiet, is
 //! judged by who really wrote it. The personal space holds only this person's own writing and their local
-//! agents, whose work already reaches them through the review queue.
+//! agents, whose work already reaches them through the review queue. A person this vault blocks,
+//! or their published agent, causes no notice anywhere, though their messages stay readable.
 
 use chrono::{DateTime, SecondsFormat, Utc};
-use ganbaru_chat_contracts::models::{ChatResult, ChatSharedAuthorRead};
+use ganbaru_chat_contracts::models::{ChatError, ChatErrorCode, ChatResult, ChatSharedAuthorRead};
 use serde::Serialize;
 use sqlx::{Row, SqlitePool};
+use std::collections::HashSet;
 use std::time::SystemTime;
 
 use super::{chat_pool, local_participant_id, persistence_error};
@@ -89,11 +91,20 @@ async fn list_personal_notices(
 ) -> ChatResult<Vec<ChatPersonalNotice>> {
     let local_id = local_participant_id(pool).await?;
     let candidates = notice_candidates(pool, &local_id, since).await?;
+    let blocked = crate::contacts::store::blocked_keys(pool)
+        .await
+        .map_err(|_| {
+            ChatError::new(
+                ChatErrorCode::Persistence,
+                "The people you blocked could not be read",
+                true,
+            )
+        })?;
     let mut authors = SharedAuthors::default();
     let mut notices = Vec::new();
     for candidate in candidates {
         let author = shared_message_author(pool, &candidate.item_id, &mut authors).await?;
-        if let Some(notice) = admit(candidate, author) {
+        if let Some(notice) = admit(candidate, author, &blocked) {
             notices.push(notice);
         }
     }
@@ -190,13 +201,22 @@ async fn notice_candidates(
 }
 
 /// The notice of `candidate` given its verified `author`: none in the personal space (`None`),
-/// none when no creating writer is known, and none when the reader or their own agent wrote it.
+/// none when no creating writer is known, none when the reader or their own agent wrote it, and
+/// none when a person in `blocked` wrote it or owns the agent that did.
 fn admit(
     candidate: NoticeCandidate,
     author: Option<ChatSharedAuthorRead>,
+    blocked: &HashSet<String>,
 ) -> Option<ChatPersonalNotice> {
     let author = author?;
     if author.participant_id.is_none() || author.is_self {
+        return None;
+    }
+    if author
+        .person_key
+        .as_ref()
+        .is_some_and(|key| blocked.contains(key))
+    {
         return None;
     }
     Some(ChatPersonalNotice {

@@ -1957,3 +1957,54 @@ async fn a_received_request_carries_the_full_name_of_its_card() {
     assert_eq!(views.len(), 1);
     assert_eq!(views[0].full_name.as_deref(), Some("Requester Full"));
 }
+
+#[tokio::test]
+async fn a_person_known_only_from_a_shared_space_can_be_blocked_and_unblocked() {
+    let pool = migrated_memory_pool().await;
+    let recipient = Person::new("Recipient");
+    let member = Person::new("Member");
+    let key = member.key.public_key().to_text();
+
+    let unknown = requests::block_person(&pool, &key, store::now()).await;
+    assert!(
+        matches!(unknown, Err(ContactsError::Failed(_))),
+        "{unknown:?}"
+    );
+
+    sqlx::query(
+        "INSERT INTO collab_space_members (space_id, person_id, name, hue, sync_key)
+         VALUES ('0123456789abcdef0123456789abcdef', ?, 'Mallory', 200, 'test:member')",
+    )
+    .bind(member.key.public_key().contact_id())
+    .execute(&pool)
+    .await
+    .unwrap();
+    requests::block_person(&pool, &key, store::now())
+        .await
+        .unwrap();
+    let blocked = store::contact_by_key(&pool, &key).await.unwrap().unwrap();
+    assert_eq!(blocked.state, "blocked");
+    assert_eq!(blocked.display_name, "Mallory");
+    assert_eq!(blocked.color, 17, "hue 200 falls in palette slot 17 of 32");
+    assert!(blocked.card.is_none());
+    assert!(store::blocked_keys(&pool).await.unwrap().contains(&key));
+
+    // Their contact requests are dropped like a blocked contact's.
+    deliver(&pool, &recipient, &member, "member-request").await;
+    assert!(store::list_requests(&pool).await.unwrap().is_empty());
+
+    // Unblocking leaves no contact behind.
+    let removed = store::remove_contact(
+        &pool,
+        &blocked.id,
+        blocked.revision,
+        ContactState::Blocked,
+        store::now(),
+    )
+    .await
+    .unwrap();
+    assert!(removed);
+    assert!(store::contact_by_key(&pool, &key).await.unwrap().is_none());
+    assert!(store::list_contacts(&pool).await.unwrap().is_empty());
+    assert!(store::blocked_keys(&pool).await.unwrap().is_empty());
+}

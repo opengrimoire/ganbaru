@@ -8,6 +8,7 @@ use ganbaru_contacts::{
 use ganbaru_sync::manifest::vault::contacts::CONTACT_ID_PREFIX;
 use serde::{Deserialize, Serialize};
 use sqlx::{AssertSqlSafe, Executor, FromRow, Sqlite, SqlitePool};
+use std::collections::HashSet;
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -318,6 +319,52 @@ where
     .fetch_optional(executor)
     .await
     .map_err(|error| db_error("load contact", error))
+}
+
+/// The public keys of every person this vault blocks, whether or not they were ever a contact.
+pub(crate) async fn blocked_keys<'e, E>(executor: E) -> Result<HashSet<String>, String>
+where
+    E: Executor<'e, Database = Sqlite>,
+{
+    let keys: Vec<String> =
+        sqlx::query_scalar("SELECT public_key FROM contacts WHERE state = 'blocked'")
+            .fetch_all(executor)
+            .await
+            .map_err(|error| db_error("list blocked people", error))?;
+    Ok(keys.into_iter().collect())
+}
+
+/// Number of colors in the shared palette (`PALETTE_SIZE` in `calendar/types.ts`).
+const PALETTE_SIZE: i64 = 32;
+
+/// Degrees in a full turn of the hue circle a member directory row publishes.
+const FULL_TURN: i64 = 360;
+
+/// The palette slot a published hue falls in, matching `personColor` in the interface.
+fn palette_color_of_hue(hue: i64) -> u8 {
+    let turn = hue.rem_euclid(FULL_TURN);
+    u8::try_from(turn * PALETTE_SIZE / FULL_TURN).unwrap_or(0)
+}
+
+/// The name and palette color a person publishes in the member directory of a shared space
+/// this vault holds, `None` when no space lists them. A person in several spaces is read from
+/// one of them in a stable order.
+pub(crate) async fn member_directory_entry<'e, E>(
+    executor: E,
+    person: &PersonPublicKey,
+) -> Result<Option<(String, u8)>, String>
+where
+    E: Executor<'e, Database = Sqlite>,
+{
+    let row: Option<(String, i64)> = sqlx::query_as(
+        "SELECT name, hue FROM collab_space_members WHERE person_id = ?
+         ORDER BY space_id LIMIT 1",
+    )
+    .bind(person.contact_id())
+    .fetch_optional(executor)
+    .await
+    .map_err(|error| db_error("load member directory row", error))?;
+    Ok(row.map(|(name, hue)| (name, palette_color_of_hue(hue))))
 }
 
 #[cfg(test)]

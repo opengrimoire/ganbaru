@@ -21,7 +21,7 @@
 //! spaces and sign admissions, so they run on a desktop.
 #![cfg_attr(mobile, allow(dead_code, unused_imports))]
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 
 use super::CollaborationError;
 use super::scoped::{ShareBlock, SharedParent, parent_block, parse_person_key, shared_parent};
@@ -260,6 +260,9 @@ pub(super) async fn private_conversations(
         None => ganbaru_collaboration::PeopleSources::default(),
     };
     let local_id = own.contact_id();
+    // A direct conversation with a blocked person stays hidden, with its unread count, until
+    // they are unblocked; it is kept, so unblocking shows it again with its history.
+    let blocked = blocked_people(pool).await?;
     let mut conversations = Vec::new();
     for row in rows {
         let conversation_id: String = row.get("conversation_id");
@@ -270,6 +273,9 @@ pub(super) async fn private_conversations(
         else {
             continue;
         };
+        if channel_id.is_none() && standing.with_blocked(&blocked) {
+            continue;
+        }
         let unread_count =
             crate::chat::channels::conversation_unread_count(pool, &conversation_id, &local_id)
                 .await
@@ -466,6 +472,7 @@ pub(super) async fn create_private_channel(
     child_spaces: ChildSpaces,
 ) -> Result<PrivateChannelCreated, CollaborationError> {
     let now_ms = super::scoped::now_ms();
+    refuse_blocked(pool, picks).await?;
     let parent = startable_parent(
         pool,
         &request.project_id,
@@ -534,6 +541,7 @@ pub(super) async fn open_direct_conversation(
 ) -> Result<PrivateSettled, CollaborationError> {
     let now_ms = super::scoped::now_ms();
     crate::chat::channels::validate_project_id(project_id).map_err(chat_refusal)?;
+    refuse_blocked(pool, std::slice::from_ref(other)).await?;
     if let Some(found) = find_direct(pool, project_id, own, other, now_ms).await? {
         if !found.created_by_own || found.standing.complete() {
             return Ok(PrivateSettled {
@@ -1024,6 +1032,38 @@ impl Standing {
     fn complete(&self) -> bool {
         self.state == PrivateStateView::Active && self.people.iter().all(|(_, admitted)| *admitted)
     }
+
+    /// Whether it lists anyone in `blocked`, admitted or waiting.
+    fn with_blocked(&self, blocked: &HashSet<String>) -> bool {
+        self.people
+            .iter()
+            .any(|(person, _)| blocked.contains(&person.to_text()))
+    }
+}
+
+/// The public keys of the people this vault blocks.
+async fn blocked_people(pool: &SqlitePool) -> Result<HashSet<String>, CollaborationError> {
+    crate::contacts::store::blocked_keys(pool)
+        .await
+        .map_err(CollaborationError::Failed)
+}
+
+/// Refuses a private conversation with anyone in `people` this vault blocks, so blocking a
+/// person also stops starting one with them.
+async fn refuse_blocked(
+    pool: &SqlitePool,
+    people: &[PersonPublicKey],
+) -> Result<(), CollaborationError> {
+    let blocked = blocked_people(pool).await?;
+    if people
+        .iter()
+        .any(|person| blocked.contains(&person.to_text()))
+    {
+        return Err(CollaborationError::Refused(
+            "you blocked this person".to_string(),
+        ));
+    }
+    Ok(())
 }
 
 /// How the private conversation `conversation_id` rooted at `root` stands for `own`: held rows

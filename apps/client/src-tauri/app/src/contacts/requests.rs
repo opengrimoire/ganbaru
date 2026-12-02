@@ -815,19 +815,30 @@ pub(crate) async fn close_request(
     }
 }
 
-/// Blocks a person by public key, closing every pending request with them.
+/// Blocks a person by public key, closing every pending request with them. The person is a
+/// contact, someone who sent a request, or a member of a shared space this vault holds, whose
+/// name and color come from the space's member directory. The blocked row replicates to every
+/// linked device like any contact.
 pub(crate) async fn block_person(
     pool: &SqlitePool,
     public_key: &str,
     now: DateTime<Utc>,
 ) -> Result<(), ContactsError> {
-    PersonPublicKey::from_text(public_key)
+    let person = PersonPublicKey::from_text(public_key)
         .map_err(|error| ContactsError::Failed(format!("public key is invalid: {error}")))?;
+    let own = super::identity::load_identity_row(pool).await?;
+    if own.is_some_and(|own| own.public_key == public_key) {
+        return Err(ContactsError::Failed(
+            "you cannot block yourself".to_string(),
+        ));
+    }
     let (display_name, color) =
         if let Some(contact) = store::contact_by_key(pool, public_key).await? {
             (contact.display_name, store::color_from_row(contact.color))
         } else if let Some(request) = store::latest_request_from(pool, public_key).await? {
             (request.display_name, store::color_from_row(request.color))
+        } else if let Some(entry) = store::member_directory_entry(pool, &person).await? {
+            entry
         } else {
             return Err(ContactsError::Failed("this person is unknown".to_string()));
         };

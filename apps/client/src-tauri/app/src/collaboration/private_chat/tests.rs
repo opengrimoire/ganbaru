@@ -682,3 +682,73 @@ async fn private_conversations_are_refused_before_any_row_is_written() {
     );
     assert_eq!(conversation_count(&anchor.pool).await, before);
 }
+
+#[tokio::test]
+async fn a_direct_conversation_with_a_blocked_person_stays_hidden_until_unblocked() {
+    let anchor = Anchor::sharing("private-blocked-flow").await;
+    let bob = PersonKeyPair::generate().expect("bob").1.public_key();
+    anchor.invite(bob).await;
+    let direct = anchor
+        .open_direct(&bob)
+        .await
+        .expect("open the direct conversation");
+    anchor
+        .settle(|| anchor.admits_only(&direct.conversation_id, &bob))
+        .await;
+
+    let bob_key = bob.to_text();
+    crate::contacts::store::block_contact(
+        &anchor.pool,
+        crate::contacts::store::NewContact {
+            public_key: &bob_key,
+            display_name: "Bob",
+            color: 3,
+            card: None,
+        },
+        chrono::Utc::now(),
+    )
+    .await
+    .expect("block Bob");
+    let listed = anchor.listed().await;
+    assert!(
+        listed["conversations"]
+            .as_array()
+            .expect("conversations")
+            .iter()
+            .all(|view| view["conversationId"] != direct.conversation_id.as_str()),
+        "{listed}"
+    );
+
+    // Nothing new is started with a blocked person.
+    let before = conversation_count(&anchor.pool).await;
+    let reopened = anchor.open_direct(&bob).await;
+    assert!(
+        matches!(reopened, Err(CollaborationError::Refused(_))),
+        "{reopened:?}"
+    );
+    let channel = anchor
+        .create("shared", "Design", &[bob], &open_scopes())
+        .await;
+    assert!(
+        matches!(channel, Err(CollaborationError::Refused(_))),
+        "{channel:?}"
+    );
+    assert_eq!(conversation_count(&anchor.pool).await, before);
+
+    // Unblocking shows it again, with the conversation it always was.
+    let row = crate::contacts::store::contact_by_key(&anchor.pool, &bob_key)
+        .await
+        .expect("read the block")
+        .expect("Bob is blocked");
+    let unblocked = crate::contacts::store::remove_contact(
+        &anchor.pool,
+        &row.id,
+        row.revision,
+        crate::contacts::store::ContactState::Blocked,
+        chrono::Utc::now(),
+    )
+    .await
+    .expect("unblock Bob");
+    assert!(unblocked);
+    assert!(anchor.admits_only(&direct.conversation_id, &bob).await);
+}

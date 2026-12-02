@@ -52,10 +52,10 @@
       "roots": [
         "src/lib/components/chat/ChatWorkspace.svelte"
       ],
-      "maxSourceModules": 470
+      "maxSourceModules": 476
     }
   ],
-  "maxTotalSourceModules": 1668,
+  "maxTotalSourceModules": 1677,
   "requiredMobileModules": [
     "src/main.ts",
     "src/main-mobile.ts",

@@ -16,7 +16,7 @@
   import { useChat } from "$lib/stores/chat.svelte";
   import { getPreferences } from "$lib/stores/preferences.svelte";
   import { getNavigation } from "$lib/stores/navigation.svelte";
-  import { useNotesWorkspace } from "$lib/stores/notes.svelte";
+  import { getWorkspacePaneScope } from "$lib/workspace-tabs/pane-scope";
   import { useProjects } from "$lib/stores/projects.svelte";
   import ChatIdentityButton from "$lib/components/chat/identity/ChatIdentityButton.svelte";
   import { localChatParticipant } from "$lib/chat/agents/local-participant.svelte";
@@ -71,7 +71,8 @@
   const paneEvents = useChatPaneEvents();
   const preferences = getPreferences();
   const navigation = getNavigation();
-  const notes = useNotesWorkspace();
+  /** The workspace pane this message renders in, so a linked page opens in the matching Notes workspace. */
+  const paneScope = getWorkspacePaneScope();
   const projects = useProjects();
   const touchActionsKey = $props.id();
   let actionToolbarVisible = $state(false);
@@ -217,7 +218,9 @@
 
   /** Opens the linked page in Notes. */
   async function openPage(pageId: string): Promise<void> {
-    await notes.selectPage(pageId, { openMode: "full" });
+    // Notes loads on first use so the Chat bundle does not carry the Notes workspace.
+    const { getNotesWorkspace } = await import("$lib/stores/notes.svelte");
+    await getNotesWorkspace(paneScope).selectPage(pageId, { openMode: "full" });
     navigation.navigate("notes");
   }
 

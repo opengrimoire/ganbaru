@@ -380,6 +380,9 @@ pub enum ShareBlock {
     NotShareable,
     /// Sharing starts on a computer.
     DesktopOnly,
+    /// A private conversation starts on one of the person's computers, and the personal space
+    /// enrolls none that could.
+    NoLinkedDesktop,
     /// The scope lives in a shared space, and this build founds no space inside one.
     ChildSpacesClosed,
     /// The scope lives in a shared space the caller does not own.
@@ -401,6 +404,9 @@ impl ShareBlock {
             Self::DesktopOnly => {
                 CollaborationError::DesktopOnly("sharing starts on a computer".to_string())
             }
+            Self::NoLinkedDesktop => CollaborationError::DesktopOnly(
+                "no linked computer can start a private conversation".to_string(),
+            ),
             Self::ChildSpacesClosed => CollaborationError::ChildSpacesClosed(
                 "a scope inside a shared space cannot be shared on its own in this build"
                     .to_string(),

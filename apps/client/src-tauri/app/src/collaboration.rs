@@ -174,6 +174,13 @@ pub(crate) fn setup<R: Runtime>(app: &AppHandle<R>) {
                 Ok(false) => {}
                 Err(error) => eprintln!("collaboration: settle private conversations: {error:?}"),
             }
+            match private_chat::act_on_starts(&app).await {
+                Ok(true) => emit_changed(&app),
+                Ok(false) => {}
+                Err(error) => {
+                    eprintln!("collaboration: act on private conversation starts: {error:?}")
+                }
+            }
             publish_member_rows(&app).await;
             let now = Instant::now();
             if pace.is_eager(now)
@@ -382,9 +389,22 @@ async fn fill_member_shells<R: Runtime>(app: &AppHandle<R>, pool: &sqlx::SqliteP
     }
 }
 
-/// Refreshes the shells of joined spaces after a sync pass applied scope context rows.
+/// The personal table that carries invitations, codes, joins, and private conversation starts.
+#[cfg(desktop)]
+const COLLABORATION_RECORDS_TABLE: &str = "collaboration_records";
+
+/// Wakes the collaboration pass after a sync pass applied collaboration records, and refreshes
+/// the shells of joined spaces after it applied scope context rows.
 #[cfg(desktop)]
 pub(crate) fn on_sync_changes<R: Runtime>(app: &AppHandle<R>, tables: &[String]) {
+    // A start another device of the person recorded may name this desktop, which acts on it in
+    // its next collaboration pass.
+    if tables
+        .iter()
+        .any(|table| table == COLLABORATION_RECORDS_TABLE)
+    {
+        app.state::<CollaborationPass>().wake();
+    }
     if !scope_context::applied_scope_context(tables) {
         return;
     }

@@ -219,12 +219,21 @@ pub(super) async fn authorization<R: Runtime>(
 ) -> Result<Option<AuthorizationView>, String> {
     let pool = crate::db::connect_active_vault_for_sync(app).await?;
     let vault_id = AppHost::of(app).active_vault_id()?;
+    personal_authorization(&pool, &vault_id).await
+}
+
+/// The selected authorization state of the personal space of `vault_id`, `None` before the
+/// space is initialized.
+pub(crate) async fn personal_authorization(
+    pool: &sqlx::SqlitePool,
+    vault_id: &str,
+) -> Result<Option<AuthorizationView>, String> {
     let engine = Engine::vault();
     let mut conn = pool
         .acquire()
         .await
         .map_err(|error| format!("acquire sync connection: {error}"))?;
-    let Some(ctx) = local::initialized_space_context(&mut conn, &vault_id)
+    let Some(ctx) = local::initialized_space_context(&mut conn, vault_id)
         .await
         .map_err(|error| format!("read sync space: {error}"))?
     else {

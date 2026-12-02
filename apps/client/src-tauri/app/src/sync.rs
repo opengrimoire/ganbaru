@@ -34,6 +34,7 @@ pub(crate) use ganbaru_sync_replica::service::discovery_keys;
 use ganbaru_sync_replica::service::peers;
 use ganbaru_sync_replica::{assets, writer};
 
+pub(crate) use authority::personal_authorization;
 #[cfg(target_os = "linux")]
 pub(crate) use connectivity::firewall::changed as firewall_changed;
 pub(crate) use ganbaru_sync_replica::now_ms;

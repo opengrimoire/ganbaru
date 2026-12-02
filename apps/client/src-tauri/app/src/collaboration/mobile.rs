@@ -9,8 +9,10 @@
 //!   the accepting device drives or leaves the join.
 //! - Access changes, removal, withdrawal, sharing, stopping, and ownership transfer queue a
 //!   space proposal, and only the desktop sync service takes space proposals.
-//! - Creating a private channel or opening a direct conversation founds a child space and
-//!   signs admissions with the desktop device key that anchors the project's space.
+//! - Creating a private channel or opening a direct conversation directly founds a child space
+//!   and signs admissions with a desktop device key, and finishing or discarding a setup acts on
+//!   rows held on that desktop. A phone records a start instead, which one of the person's
+//!   desktops founds.
 //! - Invitation notices are claimed and shown only on a desktop. The phone receives no
 //!   invitation itself, and claiming here would mark invitations announced that no
 //!   notification showed.

@@ -19,15 +19,19 @@
 //! until the setup settles, and discarding a held conversation deletes its rows and releases
 //! the hold before anything of it sealed.
 //!
-//! Android lists private conversations; creating, opening, finishing, and discarding found
-//! spaces and sign admissions, so they run on a desktop.
+//! A phone founds nothing itself: it records a start that one of the person's desktops founds,
+//! see [`starts`]. Finishing and discarding a held setup run on the desktop that holds it.
 #![cfg_attr(mobile, allow(dead_code, unused_imports))]
 
 use std::collections::{BTreeSet, HashSet};
 
 mod retries;
+pub(crate) mod starts;
 use retries::RetryOutcome;
 pub(crate) use retries::SetupRetries;
+#[cfg(desktop)]
+pub(super) use starts::act_on_starts;
+use starts::{PrivateStartView, StartRoute};
 
 use super::CollaborationError;
 use super::scoped::{ShareBlock, SharedParent, member_block, parse_person_key, shared_parent};
@@ -65,7 +69,12 @@ pub struct PrivateConversationsView {
     /// Why this build or device cannot start a private conversation in the project, `None`
     /// when it can.
     block: Option<ShareBlock>,
+    /// Which device founds a private conversation started here, `None` when no desktop of the
+    /// person can.
+    route: Option<StartRoute>,
     conversations: Vec<PrivateConversationView>,
+    /// The starts of this person whose conversation has not reached this device.
+    starts: Vec<PrivateStartView>,
 }
 
 /// One private channel or direct conversation.
@@ -212,6 +221,7 @@ pub async fn collaboration_private_conversations<R: Runtime>(
     let pool = crate::contacts::contacts_pool(&app).await?;
     let (own, _) = super::scoped::own_person(&app, &pool).await?;
     let foundings = Foundings::of(&app, &crate::vault::active_vault_id(&app)?);
+    let route = starts::start_route(&app, &pool).await;
     private_conversations(
         &pool,
         &request.project_id,
@@ -219,6 +229,7 @@ pub async fn collaboration_private_conversations<R: Runtime>(
         &foundings,
         &ShareableScopes::released(),
         ChildSpaces::released(),
+        route,
         super::scoped::now_ms(),
     )
     .await
@@ -227,6 +238,7 @@ pub async fn collaboration_private_conversations<R: Runtime>(
 /// Lists the private conversations of `project_id` that `own` reads: held rows of their own,
 /// and the restricted child spaces of the project rooted at a channel or direct conversation.
 /// Only private roots are read, so the bound applies to them alone.
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn private_conversations(
     pool: &SqlitePool,
     project_id: &str,
@@ -234,12 +246,13 @@ pub(super) async fn private_conversations(
     foundings: &Foundings,
     scopes: &ShareableScopes,
     child_spaces: ChildSpaces,
+    route: Option<StartRoute>,
     now_ms: i64,
 ) -> Result<PrivateConversationsView, CollaborationError> {
     let parent = project_parent(pool, project_id).await?;
     let block = match &parent {
         None => None,
-        Some(parent) => start_block(pool, parent, own, scopes, child_spaces, now_ms).await?,
+        Some(parent) => start_block(pool, parent, own, scopes, child_spaces, route, now_ms).await?,
     };
     let rows = sqlx::query(
         "WITH roots AS (
@@ -327,10 +340,20 @@ pub(super) async fn private_conversations(
                 .collect(),
         });
     }
+    let starts = starts::listed_starts(
+        pool,
+        project_id,
+        &people,
+        parent.as_ref().map(|parent| parent.space),
+        now_ms,
+    )
+    .await?;
     Ok(PrivateConversationsView {
         project_shared: parent.is_some(),
         block,
+        route: route.filter(|_| block.is_none()),
         conversations,
+        starts,
     })
 }
 
@@ -960,21 +983,23 @@ async fn startable_parent(
     Ok(parent)
 }
 
-/// Why `own` cannot start a private conversation in the project's space `parent`. A person who
-/// is not an active member there reads the project as not shareable.
+/// Why `own` cannot start a private conversation in the project's space `parent`. A device with
+/// no `route` to a desktop of the person cannot start one, and a person who is not an active
+/// member there reads the project as not shareable.
 async fn start_block(
     pool: &SqlitePool,
     parent: &SharedParent,
     own: &PersonPublicKey,
     scopes: &ShareableScopes,
     child_spaces: ChildSpaces,
+    route: Option<StartRoute>,
     now_ms: i64,
 ) -> Result<Option<ShareBlock>, CollaborationError> {
     if !scopes.allows(ScopeKind::ChatChannel) && !scopes.allows(ScopeKind::ChatConversation) {
         return Ok(Some(ShareBlock::NotShareable));
     }
-    if cfg!(mobile) {
-        return Ok(Some(ShareBlock::DesktopOnly));
+    if route.is_none() {
+        return Ok(Some(ShareBlock::NoLinkedDesktop));
     }
     let direct = needed(ScopeKind::ChatConversation);
     match member_block(pool, parent, own, direct, child_spaces, now_ms).await {

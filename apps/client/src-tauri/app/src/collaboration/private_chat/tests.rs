@@ -207,6 +207,7 @@ impl Anchor {
             &Foundings::default(),
             &open_scopes(),
             ChildSpaces::released(),
+            Some(StartRoute::Here),
             super::super::scoped::now_ms(),
         )
         .await
@@ -715,6 +716,7 @@ async fn private_conversations_are_refused_before_any_row_is_written() {
             &Foundings::default(),
             &open_scopes(),
             ChildSpaces::released(),
+            Some(StartRoute::Here),
             super::super::scoped::now_ms(),
         )
         .await
@@ -923,4 +925,238 @@ async fn an_unfinished_setup_is_retried_by_the_pass_with_a_growing_wait() {
             &bob,
         )
         .await;
+}
+
+/// The device id a phone records its starts under.
+const PHONE: &str = "phone-1";
+
+impl Anchor {
+    /// The personal log as this vault reads it.
+    async fn authorization(&self) -> ganbaru_sync::AuthorizationView {
+        crate::sync::personal_authorization(&self.pool, VAULT_ID)
+            .await
+            .expect("read the personal log")
+            .expect("the vault has a personal log")
+    }
+
+    /// A phone of Alice's that records starts against this vault.
+    fn phone<'a>(
+        &'a self,
+        authorization: &'a ganbaru_sync::AuthorizationView,
+        scopes: &'a ShareableScopes,
+        foundings: &'a Foundings,
+        own: &'a PersonPublicKey,
+    ) -> super::starts::Starter<'a> {
+        super::starts::Starter {
+            pool: &self.pool,
+            own,
+            device_id: PHONE,
+            foundings,
+            authorization: Some(authorization),
+            scopes,
+            child_spaces: ChildSpaces::released(),
+            now_ms: super::super::scoped::now_ms(),
+        }
+    }
+
+    /// This desktop's device id.
+    fn device_id(&self) -> String {
+        self.host.pairing().identity().expect("pairing identity").0
+    }
+
+    /// Acts on the starts that name this desktop, as one that holds the person key or not.
+    async fn act(&self, holds_person_key: bool) -> bool {
+        let records = crate::contacts::collaboration::load(&self.pool)
+            .await
+            .expect("load the records");
+        let device_id = self.device_id();
+        let own = self.alice.public_key();
+        let scopes = open_scopes();
+        let actor = super::starts::Actor {
+            pool: &self.pool,
+            runtime: &self.runtime,
+            signer: &self.signer,
+            own: &own,
+            device_id: &device_id,
+            holds_person_key,
+            scopes: &scopes,
+            child_spaces: ChildSpaces::released(),
+        };
+        with_passes(
+            &self.host,
+            &self.runtime,
+            super::starts::act_on_starts_with(&actor, &records),
+        )
+        .await
+        .expect("act on the starts")
+    }
+
+    /// The start `start_id` as the vault holds it.
+    async fn start(&self, start_id: &str) -> ganbaru_collaboration::PrivateStart {
+        let id = ganbaru_collaboration::PrivateStartId::from_hex(start_id).expect("start id");
+        crate::contacts::collaboration::load(&self.pool)
+            .await
+            .expect("load the records")
+            .starts
+            .get(&id)
+            .cloned()
+            .expect("the start is recorded")
+    }
+}
+
+/// The id of the start `answer` reports.
+fn starting_id(answer: &super::starts::StartAnswer) -> String {
+    match answer {
+        super::starts::StartAnswer::Starting { start_id } => start_id.clone(),
+        other => panic!("expected a start: {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn a_phone_start_is_founded_by_the_desktop_and_admits_the_other_person() {
+    let anchor = Anchor::sharing("private-start-flow").await;
+    let bob = PersonKeyPair::generate().expect("bob").1.public_key();
+    anchor.invite(bob).await;
+    let authorization = anchor.authorization().await;
+    let (scopes, foundings, own) = (
+        open_scopes(),
+        Foundings::default(),
+        anchor.alice.public_key(),
+    );
+    let phone = anchor.phone(&authorization, &scopes, &foundings, &own);
+    let before = conversation_count(&anchor.pool).await;
+
+    let direct = super::starts::start_direct(&phone, "shared", &bob)
+        .await
+        .expect("start the direct conversation");
+    let direct_id = starting_id(&direct);
+    let again = super::starts::start_direct(&phone, "shared", &bob)
+        .await
+        .expect("start it again");
+    assert_eq!(starting_id(&again), direct_id);
+    let channel_request = PrivateChannelRequest {
+        project_id: "shared".to_string(),
+        name: "Design".to_string(),
+        topic: "Plans".to_string(),
+        member_keys: vec![bob.to_text()],
+    };
+    let channel_id = starting_id(
+        &super::starts::start_channel(&phone, &channel_request)
+            .await
+            .expect("start the private channel"),
+    );
+    assert_eq!(conversation_count(&anchor.pool).await, before);
+    let start = anchor.start(&direct_id).await;
+    assert_eq!(start.requested_by, PHONE);
+    assert_eq!(start.actor, anchor.device_id());
+    let listed = anchor.listed().await;
+    let starts = listed["starts"].as_array().expect("starts");
+    assert_eq!(starts.len(), 2, "{listed}");
+    assert_eq!(starts[0]["kind"], "direct", "{listed}");
+    assert_eq!(starts[0]["failure"], serde_json::Value::Null, "{listed}");
+    assert_eq!(starts[1]["name"], "design", "{listed}");
+
+    assert!(anchor.act(true).await);
+    let ganbaru_collaboration::PrivateStartState::Founded { conversation_id } =
+        anchor.start(&direct_id).await.state
+    else {
+        panic!("the direct start is founded");
+    };
+    let ganbaru_collaboration::PrivateStartState::Founded {
+        conversation_id: channel_conversation,
+    } = anchor.start(&channel_id).await.state
+    else {
+        panic!("the channel start is founded");
+    };
+    anchor
+        .settle(|| anchor.admits_only(&conversation_id, &bob))
+        .await;
+    anchor
+        .settle(|| anchor.admits_only(&channel_conversation, &bob))
+        .await;
+    let listed = anchor.listed().await;
+    assert_eq!(listed["starts"], serde_json::json!([]), "{listed}");
+    assert!(
+        !anchor.act(true).await,
+        "a founded start is not acted on again"
+    );
+    let opened = super::starts::start_direct(&phone, "shared", &bob)
+        .await
+        .expect("open the founded conversation");
+    assert!(
+        matches!(&opened, super::starts::StartAnswer::Opened { conversation_id: found }
+            if *found == conversation_id),
+        "{opened:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_desktop_without_the_person_key_fails_the_start_and_the_phone_can_discard_it() {
+    let anchor = Anchor::sharing("private-start-refused-flow").await;
+    let bob = PersonKeyPair::generate().expect("bob").1.public_key();
+    anchor.invite(bob).await;
+    let authorization = anchor.authorization().await;
+    let (scopes, foundings, own) = (
+        open_scopes(),
+        Foundings::default(),
+        anchor.alice.public_key(),
+    );
+    let phone = anchor.phone(&authorization, &scopes, &foundings, &own);
+    let before = conversation_count(&anchor.pool).await;
+
+    let start_id = starting_id(
+        &super::starts::start_direct(&phone, "shared", &bob)
+            .await
+            .expect("start the direct conversation"),
+    );
+    assert!(anchor.act(false).await);
+    assert_eq!(
+        anchor.start(&start_id).await.state,
+        ganbaru_collaboration::PrivateStartState::Failed(
+            ganbaru_collaboration::StartFailure::KeyUnavailable
+        )
+    );
+    assert_eq!(conversation_count(&anchor.pool).await, before);
+    let listed = anchor.listed().await;
+    assert_eq!(
+        listed["starts"][0]["failure"], "key_unavailable",
+        "{listed}"
+    );
+
+    // The only desktop failed for lack of the key, so nothing can act on a retry.
+    let records = crate::contacts::collaboration::load(&anchor.pool)
+        .await
+        .expect("load the records");
+    assert_eq!(
+        super::starts::start_actor(Some(&authorization), &records),
+        None
+    );
+    let reference = super::starts::PrivateStartRef {
+        project_id: "shared".to_string(),
+        start_id: start_id.clone(),
+    };
+    let retried = super::starts::retry_start(&phone, &reference).await;
+    assert!(
+        matches!(retried, Err(CollaborationError::DesktopOnly(_))),
+        "{retried:?}"
+    );
+
+    super::starts::discard_start(&anchor.pool, &reference)
+        .await
+        .expect("discard the failed start");
+    let listed = anchor.listed().await;
+    assert_eq!(listed["starts"], serde_json::json!([]), "{listed}");
+    let records = crate::contacts::collaboration::load(&anchor.pool)
+        .await
+        .expect("load the records");
+    assert_eq!(
+        super::starts::start_actor(Some(&authorization), &records),
+        Some(anchor.device_id())
+    );
+    let discarded = super::starts::discard_start(&anchor.pool, &reference).await;
+    assert!(
+        matches!(discarded, Err(CollaborationError::Refused(_))),
+        "{discarded:?}"
+    );
+    assert_eq!(conversation_count(&anchor.pool).await, before);
 }

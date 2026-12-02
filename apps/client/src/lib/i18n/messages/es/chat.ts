@@ -368,6 +368,9 @@ export const chat = {
     scheduledMessageSummary: (count: number, value: string) => count === 1
       ? `1 mensaje programado para ${value}`
       : `${count} mensajes programados · Próximo ${value}`,
+    heldScheduledMessageSummary: (count: number) => count === 1
+      ? "1 mensaje programado espera a que desbloquees a esta persona"
+      : `${count} mensajes programados esperan a que desbloquees a esta persona`,
     viewScheduledMessages: (count: number) => count === 1 ? "Ver" : "Ver todos",
     closeScheduledMessages: "Cerrar mensajes programados",
     scheduleLine: (value: string) => `Programado: ${value}`,

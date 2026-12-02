@@ -1066,6 +1066,31 @@ async fn refuse_blocked(
     Ok(())
 }
 
+/// Whether this vault blocks someone the direct conversation `conversation_id` lists besides
+/// the local person, admitted or waiting. A conversation that is not private to its people, or
+/// a vault with no person identity, lists nobody to block.
+pub(crate) async fn direct_partner_blocked(
+    pool: &SqlitePool,
+    conversation_id: &str,
+) -> Result<bool, CollaborationError> {
+    let own: Option<String> =
+        sqlx::query_scalar("SELECT public_key FROM contacts_local_identity WHERE singleton = 1")
+            .fetch_optional(pool)
+            .await
+            .map_err(|error| failed("read the person identity", error))?;
+    let Some(own) = own.and_then(|key| PersonPublicKey::from_text(&key).ok()) else {
+        return Ok(false);
+    };
+    let blocked = blocked_people(pool).await?;
+    if blocked.is_empty() {
+        return Ok(false);
+    }
+    let root = scope_root(ScopeKind::ChatConversation, conversation_id)?;
+    let standing =
+        private_standing(pool, &root, conversation_id, &own, super::scoped::now_ms()).await?;
+    Ok(standing.is_some_and(|standing| standing.with_blocked(&blocked)))
+}
+
 /// How the private conversation `conversation_id` rooted at `root` stands for `own`: held rows
 /// of their own, or a restricted child space, with its people and the people still waiting to
 /// be admitted. A waiting person the child already lists as a member stops waiting. `None` for

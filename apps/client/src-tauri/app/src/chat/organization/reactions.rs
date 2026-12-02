@@ -86,7 +86,8 @@ fn require_reactable(message: &ReactedMessage) -> ChatResult<()> {
 }
 
 /// Toggles the local person's `reaction` on message `item_id`, once this device's person may
-/// comment where the message lives. A new value is refused once the message holds
+/// comment where the message lives and has not blocked the other person of a direct
+/// conversation. A new value is refused once the message holds
 /// [`MAX_MESSAGE_REACTION_KINDS`] different ones.
 pub(super) async fn toggle_reaction(
     pool: &SqlitePool,
@@ -102,6 +103,7 @@ pub(super) async fn toggle_reaction(
         read_reacted_message(&mut connection, item_id).await?
     };
     require_reactable(&message)?;
+    super::direct::require_partner_not_blocked(pool, &message.conversation_id).await?;
     space_guard::require_conversation_capability(
         pool,
         device_id,

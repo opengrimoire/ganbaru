@@ -37,6 +37,7 @@ export const chatErrors = {
     assignmentRepositoryChanged: "The folder's repository changed during this work, so its changes cannot be compared.",
     agentNotGranted: (name: string) => `Ask ${name} to allow their agent here.`,
     agentNotGrantedUnknownOwner: "Ask the agent's owner to allow their agent here.",
+    partnerBlocked: "Unblock this person to write to them again.",
   },
   actions: {
     loadChat: "Chat could not be loaded.",

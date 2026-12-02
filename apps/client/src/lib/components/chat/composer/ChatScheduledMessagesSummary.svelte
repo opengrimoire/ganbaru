@@ -16,6 +16,7 @@
     open = $bindable(false),
     scheduledMessages,
     disabled = false,
+    held = false,
     onMessagesChange,
     onEdit,
     onOpen,
@@ -26,6 +27,8 @@
     scheduledMessages: ChatScheduledMessageRead[];
     /** Turns off the send and retry actions, which a person who may not post cannot use. */
     disabled?: boolean;
+    /** Says the messages wait for the reader to unblock the destination's other person instead of naming the next delivery. */
+    held?: boolean;
     onMessagesChange: (messages: ChatScheduledMessageRead[]) => void;
     /** Loads a scheduled message into the composer; the list offers no edit action without it. */
     onEdit?: (message: ChatScheduledMessageRead) => void;
@@ -80,7 +83,7 @@
 {#if next}
   <div class="scheduled-summary">
     <Clock3 size={13} />
-    <span>{t("chat.organization.scheduledMessageSummary", scheduledMessages.length, formatChatScheduledInstant(chatScheduledNextDelivery(next), localization.locale))}</span>
+    <span>{held ? t("chat.organization.heldScheduledMessageSummary", scheduledMessages.length) : t("chat.organization.scheduledMessageSummary", scheduledMessages.length, formatChatScheduledInstant(chatScheduledNextDelivery(next), localization.locale))}</span>
     <div bind:this={anchor} class="scheduled-summary-anchor">
       <button type="button" aria-haspopup="dialog" aria-expanded={open} onpointerenter={preload} onfocus={preload} onclick={toggle}>{t("chat.organization.viewScheduledMessages", scheduledMessages.length)}</button>
       {#if open}

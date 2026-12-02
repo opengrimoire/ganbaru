@@ -1088,6 +1088,7 @@
         closePicker();
         scheduleMenuOpen = false;
         scheduledMessagesOpen = false;
+        scheduleError = null;
       }
       shown = null;
       older = { phase: "idle" };
@@ -1189,13 +1190,16 @@
       <div class="direct-blocked" data-direct-blocked>
         <Notice role="status" tone="neutral" icon={Ban} message={t("collaboration.privateChat.directBlocked", target.title)} copy={false} actions={unblockAction} />
         {#if unblockFailure}<Notice message={unblockFailure} onRetry={unblockPartner} />{/if}
+        <!-- Scheduled messages wait here while blocked; they can still be read and cancelled. -->
+        <ChatScheduledMessagesSummary bind:open={scheduledMessagesOpen} {scheduledMessages} disabled held onMessagesChange={(next) => { scheduledMessages = next; }} onError={(message) => { scheduleError = message; }} />
+        {#if scheduleError}<Notice message={scheduleError} copy={false} />{/if}
       </div>
     {/if}
     <!-- The composer stays mounted while blocked, so its editor and draft return with an unblock. -->
     <div bind:this={composerRoot} class="direct-composer" hidden={blockedPartner !== null}>
       {#if messageEdit}
         <ChatScheduledEditBar label={messageEdit.kind === "posted" ? t("chat.organization.editingPostedMessage") : undefined} discardDisabled={messageEdit.phase === "saving"} saveDisabled={messageEdit.phase !== "ready" || closed !== null || !hasContent} onDiscard={discardMessageEdit} onSave={submit} />
-      {:else}
+      {:else if blockedPartner === null}
         <ChatScheduledMessagesSummary bind:open={scheduledMessagesOpen} {scheduledMessages} disabled={closed !== null} onMessagesChange={(next) => { scheduledMessages = next; }} onEdit={closed === null ? startScheduledEdit : undefined} onOpen={() => { scheduleMenuOpen = false; }} onError={(message) => { scheduleError = message; }} />
       {/if}
       <ChatComposerFrame

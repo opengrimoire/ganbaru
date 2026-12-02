@@ -180,13 +180,15 @@ impl StoredRequest {
         }
     }
 
-    /// Refuses a request whose destination cannot take it now, and returns the conversation it
-    /// posts to.
+    /// Refuses a request whose destination cannot take it now, such as a direct conversation
+    /// whose other person this vault blocks, and returns the conversation it posts to.
     async fn require_destination(&self, pool: &SqlitePool) -> ChatResult<ChatConversationId> {
         match self {
             Self::Channel(request) => require_scheduled_destination(pool, request).await,
             Self::Direct(request) => {
                 super::direct::read_direct_conversation(pool, &request.conversation_id).await?;
+                super::direct::require_partner_not_blocked(pool, request.conversation_id.as_str())
+                    .await?;
                 Ok(request.conversation_id.clone())
             }
         }
@@ -1484,8 +1486,8 @@ pub(super) async fn dispatch_due_scheduled_messages(
     prepare_scheduled_dispatch(&pool, &device_id, &now).await?;
     let quiet = quiet_gate(&app, &now).await?;
     series::release_stale_quiet_holds(&pool, &quiet, &now).await?;
-    let ids = sqlx::query_scalar::<_, String>(
-        "SELECT scheduled.id
+    let due = sqlx::query_as::<_, (String, Option<String>)>(
+        "SELECT scheduled.id, scheduled.direct_conversation_id
          FROM chat_scheduled_message_dispatch dispatch
          JOIN chat_scheduled_messages scheduled ON scheduled.id = dispatch.scheduled_message_id
          WHERE dispatch.claim_token IS NULL AND dispatch.available_at <= ?1
@@ -1502,8 +1504,18 @@ pub(super) async fn dispatch_due_scheduled_messages(
     let mut dispatched_count = 0_u32;
     let mut dispatched_channel_ids = Vec::new();
     let mut dispatched_conversation_ids = Vec::new();
-    for id in ids {
+    for (id, direct_conversation_id) in due {
         let scheduled_message_id = ChatScheduledMessageId::new(id).map_err(identifier_error)?;
+        if waits_for_unblock(
+            &pool,
+            &scheduled_message_id,
+            direct_conversation_id.as_deref(),
+            &now,
+        )
+        .await?
+        {
+            continue;
+        }
         let claim_token = new_id("scheduled-message-claim")?;
         let claimed = sqlx::query(
             "UPDATE chat_scheduled_message_dispatch
@@ -1742,8 +1754,67 @@ async fn validate_scheduled_attachments(
     Ok(())
 }
 
+/// The direct conversation the scheduled message `scheduled_message_id` posts to, or `None`
+/// for a channel message.
+async fn direct_conversation_of(
+    pool: &SqlitePool,
+    scheduled_message_id: &ChatScheduledMessageId,
+) -> ChatResult<Option<String>> {
+    sqlx::query_scalar::<_, Option<String>>(
+        "SELECT direct_conversation_id FROM chat_scheduled_messages WHERE id = ?",
+    )
+    .bind(scheduled_message_id.as_str())
+    .fetch_optional(pool)
+    .await
+    .map_err(persistence_error)?
+    .ok_or_else(scheduled_not_found)
+}
+
+/// Whether the due scheduled message `scheduled_message_id`, posting to direct conversation
+/// `direct_conversation_id` when it names one, waits because this vault blocks that
+/// conversation's other person. A waiting message stays unclaimed, scheduled, and with its
+/// attempts, and is checked again after [`SCHEDULE_RETRY_SECONDS`], so it sends once they are
+/// unblocked unless it is cancelled first.
+pub(super) async fn waits_for_unblock(
+    pool: &SqlitePool,
+    scheduled_message_id: &ChatScheduledMessageId,
+    direct_conversation_id: Option<&str>,
+    now: &UtcTimestamp,
+) -> ChatResult<bool> {
+    let Some(conversation_id) = direct_conversation_id else {
+        return Ok(false);
+    };
+    if !super::direct::partner_blocked(pool, conversation_id).await? {
+        return Ok(false);
+    }
+    let recheck_at = DateTime::parse_from_rfc3339(now.as_str())
+        .map_err(|_| {
+            ChatError::new(
+                ChatErrorCode::Internal,
+                "Current time could not be resolved",
+                true,
+            )
+        })?
+        .with_timezone(&Utc)
+        + Duration::seconds(SCHEDULE_RETRY_SECONDS);
+    let recheck_at = recheck_at.to_rfc3339_opts(SecondsFormat::Millis, true);
+    sqlx::query(
+        "UPDATE chat_scheduled_message_dispatch
+         SET available_at = ?1, updated_at = ?2
+         WHERE scheduled_message_id = ?3 AND claim_token IS NULL",
+    )
+    .bind(recheck_at.as_str())
+    .bind(now.as_str())
+    .bind(scheduled_message_id.as_str())
+    .execute(pool)
+    .await
+    .map_err(persistence_error)?;
+    Ok(true)
+}
+
 /// Claims the scheduled message `scheduled_message_id` for an immediate send by its executing
-/// device `device_id` and returns its stored request.
+/// device `device_id` and returns its stored request. A direct message whose other person this
+/// vault blocks is refused before any claim, so it stays scheduled.
 pub(super) async fn claim_scheduled_message_for_immediate_send(
     pool: &SqlitePool,
     scheduled_message_id: &ChatScheduledMessageId,
@@ -1752,6 +1823,9 @@ pub(super) async fn claim_scheduled_message_for_immediate_send(
     claim_token: &str,
 ) -> ChatResult<String> {
     require_scheduled_executor(pool, scheduled_message_id, device_id).await?;
+    if let Some(conversation_id) = direct_conversation_of(pool, scheduled_message_id).await? {
+        super::direct::require_partner_not_blocked(pool, &conversation_id).await?;
+    }
     let mut transaction = pool.begin().await.map_err(persistence_error)?;
     sqlx::query(
         "INSERT INTO chat_scheduled_message_dispatch

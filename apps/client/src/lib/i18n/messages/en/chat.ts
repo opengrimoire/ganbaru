@@ -365,6 +365,9 @@ export const chat = {
     scheduledMessageSummary: (count: number, value: string) => count === 1
       ? `1 scheduled message for ${value}`
       : `${count} scheduled messages · Next ${value}`,
+    heldScheduledMessageSummary: (count: number) => count === 1
+      ? "1 scheduled message waits until you unblock this person"
+      : `${count} scheduled messages wait until you unblock this person`,
     viewScheduledMessages: (count: number) => count === 1 ? "View" : "View all",
     closeScheduledMessages: "Close scheduled messages",
     scheduleLine: (value: string) => `Schedule: ${value}`,

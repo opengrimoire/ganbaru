@@ -37,6 +37,7 @@ export const chatErrors = {
     assignmentRepositoryChanged: "El repositorio de la carpeta cambió durante este trabajo, así que sus cambios no se pueden comparar.",
     agentNotGranted: (name: string) => `Pídele a ${name} que permita su agente aquí.`,
     agentNotGrantedUnknownOwner: "Pídele a la persona dueña del agente que lo permita aquí.",
+    partnerBlocked: "Desbloquea a esta persona para volver a escribirle.",
   },
   actions: {
     loadChat: "No se pudo cargar el chat.",

@@ -187,13 +187,14 @@ async fn mark_direct_conversation_read(
 }
 
 /// Posts `request` from `device_id` once this device's person may comment where the direct
-/// conversation lives.
+/// conversation lives and has not blocked its other person.
 async fn post_direct_message(
     pool: &SqlitePool,
     device_id: &str,
     request: &PostDirectMessageCommand,
 ) -> ChatResult<ChatMessageRead> {
     let conversation = read_direct_conversation(pool, &request.conversation_id).await?;
+    require_partner_not_blocked(pool, request.conversation_id.as_str()).await?;
     let home = space_guard::require_conversation_capability(
         pool,
         device_id,
@@ -209,7 +210,8 @@ async fn post_direct_message(
 /// Sends the scheduled direct message `send` with its stored `request` from `device_id`. A
 /// request that does not match its stored row is refused and posts nothing; otherwise the post
 /// waits for this device's person to be able to comment where the conversation lives, and a
-/// refusal there fails the send as any other error does.
+/// refusal there or a block of the other person fails the send as any other error does; the
+/// dispatch holds a blocked one before claiming it.
 pub(super) async fn post_scheduled_direct_message(
     pool: &SqlitePool,
     device_id: &str,
@@ -221,6 +223,7 @@ pub(super) async fn post_scheduled_direct_message(
         return Ok(PostOutcome::Refused(refusal));
     }
     let conversation = read_direct_conversation(pool, &request.conversation_id).await?;
+    require_partner_not_blocked(pool, request.conversation_id.as_str()).await?;
     let home = space_guard::require_conversation_capability(
         pool,
         device_id,
@@ -331,6 +334,55 @@ fn posted_after_block(message: &ChatMessageRead, blocked: &HashMap<String, DateT
     };
     DateTime::parse_from_rfc3339(message.created_at.as_str())
         .map_or(true, |created| created.with_timezone(&Utc) > *since)
+}
+
+/// Error detail reason of a write refused because the local person blocked the other person of
+/// the direct conversation, which the client shows as a localized explanation.
+pub(super) const PARTNER_BLOCKED_REASON: &str = "partner_blocked";
+
+/// Whether conversation `conversation_id` is a direct conversation whose other person this
+/// vault blocks. Any other conversation answers `false`.
+pub(super) async fn partner_blocked(pool: &SqlitePool, conversation_id: &str) -> ChatResult<bool> {
+    let direct: Option<bool> = sqlx::query_scalar(
+        "SELECT conversation_kind = 'direct_message' FROM chat_conversations WHERE id = ?",
+    )
+    .bind(conversation_id)
+    .fetch_optional(pool)
+    .await
+    .map_err(persistence_error)?;
+    if direct != Some(true) {
+        return Ok(false);
+    }
+    crate::collaboration::private_chat::direct_partner_blocked(pool, conversation_id)
+        .await
+        .map_err(|error| {
+            ChatError::new(
+                ChatErrorCode::Persistence,
+                format!("The people you blocked could not be read: {error:?}"),
+                true,
+            )
+        })
+}
+
+/// Refuses a write to conversation `conversation_id` while it is a direct conversation whose
+/// other person this vault blocks: posting, editing, reacting, and scheduling there wait for an
+/// unblock, while reading and deleting one's own messages stay open.
+pub(super) async fn require_partner_not_blocked(
+    pool: &SqlitePool,
+    conversation_id: &str,
+) -> ChatResult<()> {
+    if partner_blocked(pool, conversation_id).await? {
+        let mut error = ChatError::new(
+            ChatErrorCode::Permission,
+            "You blocked the other person of this conversation",
+            true,
+        );
+        error.details = Some(Box::new(
+            serde_json::json!({ "reason": PARTNER_BLOCKED_REASON }),
+        ));
+        return Err(error);
+    }
+    Ok(())
 }
 
 /// Reads conversation `conversation_id`, refusing one that is not a direct conversation, so

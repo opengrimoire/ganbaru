@@ -172,11 +172,12 @@ fn validate_edit(request: &EditChatMessageCommand, direct: bool) -> ChatResult<(
 }
 
 /// Writes `request` as the new current revision of a message the local person posted, once this
-/// device's person may comment where the message lives. The revision carries the edited text,
+/// device's person may comment where the message lives and, in a direct conversation, has not
+/// blocked its other person. The revision carries the edited text,
 /// links, and attachments: an attachment the current revision carries keeps its stored values,
 /// and any other must be this device's. The edit starts no work and leaves any assignment the
 /// message started as it is.
-async fn edit_own_message(
+pub(super) async fn edit_own_message(
     pool: &SqlitePool,
     device_id: &str,
     request: &EditChatMessageCommand,
@@ -189,6 +190,9 @@ async fn edit_own_message(
         request,
         message.conversation_kind == DIRECT_CONVERSATION_KIND,
     )?;
+    if message.conversation_kind == DIRECT_CONVERSATION_KIND {
+        super::direct::require_partner_not_blocked(pool, &message.conversation_id).await?;
+    }
     let home = space_guard::require_conversation_capability(
         pool,
         device_id,

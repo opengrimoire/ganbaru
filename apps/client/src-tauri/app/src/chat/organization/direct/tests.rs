@@ -2,7 +2,9 @@
 
 use super::super::tests::{migrated_pool, seed_test_channel};
 use super::*;
-use ganbaru_chat::coordination::contracts::UpdateScheduledChatMessageCommand;
+use ganbaru_chat::coordination::contracts::{
+    ChatScheduledMessageState, EditChatMessageCommand, UpdateScheduledChatMessageCommand,
+};
 use ganbaru_chat_contracts::models::{NotesPageId, ProjectTaskId};
 use serde_json::json;
 
@@ -1069,5 +1071,199 @@ fn a_blocked_persons_messages_after_the_block_are_hidden_and_earlier_ones_stay()
             &blocked
         ));
         assert!(!posted_after_block(&message, &blocked));
+    });
+}
+
+/// Makes [`DIRECT`] a held private conversation of the seeded local person that waits to admit
+/// another person, whom this vault blocks, and returns that person's key.
+async fn block_partner(pool: &SqlitePool) -> String {
+    let partner = ganbaru_contacts::PersonKeyPair::generate()
+        .unwrap()
+        .1
+        .public_key()
+        .to_text();
+    let now = now_timestamp().unwrap();
+    sqlx::query(
+        "INSERT INTO sync_held_roots (scope_kind, root_key, held_at_ms)
+         VALUES ('chat_conversation', ?, 0)",
+    )
+    .bind(DIRECT)
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO collaboration_private_admissions (conversation_id, person_key, created_at_ms)
+         VALUES (?, ?, 0)",
+    )
+    .bind(DIRECT)
+    .bind(&partner)
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO contacts
+            (public_key, id, display_name, state, blocked_at, created_at, updated_at)
+         VALUES (?1, 'contact-' || ?1, 'Bob', 'blocked', ?2, ?2, ?2)",
+    )
+    .bind(&partner)
+    .bind(now.as_str())
+    .execute(pool)
+    .await
+    .unwrap();
+    partner
+}
+
+/// Unblocks `partner`, who stays known without becoming a contact again.
+async fn unblock(pool: &SqlitePool, partner: &str) {
+    sqlx::query("UPDATE contacts SET state = 'removed', blocked_at = NULL WHERE public_key = ?")
+        .bind(partner)
+        .execute(pool)
+        .await
+        .unwrap();
+}
+
+/// Asserts `result` is the refusal of a write to a direct conversation with a blocked person.
+fn assert_partner_blocked<T: std::fmt::Debug>(result: ChatResult<T>) {
+    let error = result.expect_err("a write to a blocked person was accepted");
+    assert_eq!(error.code, ChatErrorCode::Permission);
+    assert_eq!(
+        error
+            .details
+            .as_deref()
+            .and_then(|details| details["reason"].as_str()),
+        Some(PARTNER_BLOCKED_REASON)
+    );
+}
+
+#[test]
+fn writes_to_a_direct_conversation_with_a_blocked_person_are_refused() {
+    tauri::async_runtime::block_on(async {
+        let pool = seeded_pool().await;
+        let posted = write(&pool, &post("command:before", DIRECT, "before"))
+            .await
+            .unwrap();
+        schedule(&pool, post("command:later", DIRECT, "later"))
+            .await
+            .unwrap();
+        assert!(!partner_blocked(&pool, DIRECT).await.unwrap());
+        block_partner(&pool).await;
+        assert!(partner_blocked(&pool, DIRECT).await.unwrap());
+
+        assert_partner_blocked(
+            post_direct_message(&pool, DEVICE, &post("command:after", DIRECT, "after")).await,
+        );
+        let edit = EditChatMessageCommand {
+            item_id: posted.item_id.clone(),
+            expected_revision_id: posted.revision_id.clone(),
+            normalized_markdown: "edited".to_string(),
+            rich_content: posted.rich_content.clone(),
+            attachment_ids: Vec::new(),
+            references: Vec::new(),
+        };
+        assert_partner_blocked(
+            super::super::message_edits::edit_own_message(&pool, DEVICE, &edit).await,
+        );
+        assert_partner_blocked(
+            super::super::reactions::toggle_reaction(&pool, DEVICE, &posted.item_id, "emoji:👍")
+                .await,
+        );
+        let another = scheduling::schedule_direct_message(
+            &pool,
+            DEVICE,
+            ScheduleDirectMessageCommand {
+                scheduled_message_id: ChatScheduledMessageId::new("scheduled:another").unwrap(),
+                scheduled_for: in_an_hour(),
+                message: post("command:another", DIRECT, "another"),
+                recurrence: None,
+            },
+        )
+        .await;
+        assert_partner_blocked(another);
+        let now = now_timestamp().unwrap();
+        assert_partner_blocked(
+            scheduling::apply_scheduled_update(&pool, scheduled_edit("changed"), &now).await,
+        );
+        assert_partner_blocked(
+            scheduling::claim_scheduled_message_for_immediate_send(
+                &pool,
+                &scheduled_id(),
+                DEVICE,
+                &now,
+                "claim:now",
+            )
+            .await,
+        );
+
+        // Nothing was written, and the scheduled message is still waiting, unclaimed.
+        let page = read_direct_conversation_page(&pool, DEVICE, direct_id(), None, None)
+            .await
+            .unwrap();
+        assert_eq!(page.messages.len(), 1);
+        assert_eq!(page.messages[0].normalized_markdown, "before");
+        let listed = scheduling::list_scheduled_direct_messages(&pool, &direct_id())
+            .await
+            .unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].normalized_markdown, "later");
+        assert_eq!(listed[0].state, ChatScheduledMessageState::Scheduled);
+    });
+}
+
+#[test]
+fn a_due_scheduled_message_to_a_blocked_person_waits_and_is_due_again_once_unblocked() {
+    tauri::async_runtime::block_on(async {
+        let pool = seeded_pool().await;
+        schedule(&pool, post("command:later", DIRECT, "later"))
+            .await
+            .unwrap();
+        let partner = block_partner(&pool).await;
+        let now = now_timestamp().unwrap();
+        scheduling::prepare_scheduled_dispatch(&pool, DEVICE, &now)
+            .await
+            .unwrap();
+        let dispatch_row = || async {
+            sqlx::query_as::<_, (i64, Option<String>, String)>(
+                "SELECT attempt_count, claim_token, available_at
+                 FROM chat_scheduled_message_dispatch WHERE scheduled_message_id = ?",
+            )
+            .bind(SCHEDULED)
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+        };
+
+        // A channel message, or a direct one with nobody blocked, does not wait.
+        assert!(
+            !scheduling::waits_for_unblock(&pool, &scheduled_id(), None, &now)
+                .await
+                .unwrap()
+        );
+        assert!(
+            scheduling::waits_for_unblock(&pool, &scheduled_id(), Some(DIRECT), &now)
+                .await
+                .unwrap()
+        );
+        let (attempts, claim, available_at) = dispatch_row().await;
+        assert_eq!(attempts, 0, "waiting spends no attempt");
+        assert!(claim.is_none());
+        assert!(
+            available_at.as_str() > now.as_str(),
+            "it is checked again later"
+        );
+        let listed = scheduling::list_scheduled_direct_messages(&pool, &direct_id())
+            .await
+            .unwrap();
+        assert_eq!(listed[0].state, ChatScheduledMessageState::Scheduled);
+        assert!(listed[0].last_error.is_none());
+
+        unblock(&pool, &partner).await;
+        assert!(
+            !scheduling::waits_for_unblock(&pool, &scheduled_id(), Some(DIRECT), &now)
+                .await
+                .unwrap()
+        );
+        let (attempts, claim, _) = dispatch_row().await;
+        assert_eq!(attempts, 0);
+        assert!(claim.is_none());
     });
 }

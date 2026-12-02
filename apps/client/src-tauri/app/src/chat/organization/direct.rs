@@ -1,10 +1,12 @@
 //! Direct conversations in the Chat timeline: reading a page of a direct message conversation
-//! and posting a plain message to one. A direct conversation carries people's messages only, so
-//! a post names no agent, reference, attachment, reply thread, or schedule.
+//! and posting a message to one. A direct conversation carries people's messages only, so a
+//! post names text and attachments and never an agent, reference, reply thread, or schedule.
+//! Its attachment references are homed with the message in the conversation's own space, so
+//! their files reach only its two people.
 
 use super::common::{
     AttachmentSource, conversation_item_id, map_command_receipt_error, message_revision_id,
-    serialization_error, this_device_id, validate_message_size,
+    serialization_error, this_device_id, validate_attachment_ids, validate_message_size,
 };
 use super::workflow::{
     CommunicationMessageWrite, MessageAuthor, MessageContent, insert_communication_message,
@@ -19,7 +21,8 @@ use ganbaru_sync::manifest::scopes::Capability;
 use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
 
-/// A plain message to a direct conversation.
+/// A message to a direct conversation: text and this device's attachments, and nothing that
+/// names an agent, reference, reply thread, or schedule, which unknown fields refuse.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PostDirectMessageCommand {
@@ -31,6 +34,8 @@ pub struct PostDirectMessageCommand {
     pub normalized_markdown: String,
     /// The message rich content.
     pub rich_content: VersionedJson,
+    /// This device's attachments, in order, copied into the message by value.
+    pub attachment_ids: Vec<ChatAttachmentId>,
 }
 
 /// One page of a direct conversation's messages, oldest first.
@@ -207,13 +212,14 @@ async fn write_direct_message(
     pool: &SqlitePool,
     request: &PostDirectMessageCommand,
 ) -> ChatResult<ChatMessageRead> {
-    if request.normalized_markdown.trim().is_empty() {
+    if request.normalized_markdown.trim().is_empty() && request.attachment_ids.is_empty() {
         return Err(ChatError::validation(
             "normalizedMarkdown",
             "Message content is required",
         ));
     }
     validate_message_size(&request.normalized_markdown, &request.rich_content)?;
+    validate_attachment_ids(&request.attachment_ids)?;
     if let Some(result) = read_post_receipt(pool, &request.client_command_id).await? {
         if result.message.conversation_id != request.conversation_id {
             return Err(ChatError::validation(
@@ -256,7 +262,7 @@ async fn write_direct_message(
                 rich_content: &request.rich_content,
                 references: &[],
             },
-            attachments: AttachmentSource::Device(&[]),
+            attachments: AttachmentSource::Device(&request.attachment_ids),
             invoked_agent_id: None,
             now: &now,
         },

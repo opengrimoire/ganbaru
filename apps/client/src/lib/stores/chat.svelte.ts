@@ -117,10 +117,11 @@ export interface ChatDirectConversationTarget {
   standing: DirectConversationStanding | null;
 }
 
-/** The unsent text of a direct conversation, as the composer document and its Markdown. */
+/** The unsent message of a direct conversation: the composer document, its Markdown, and the attachments imported for it. */
 export interface ChatDirectDraft {
   document: ChatComposerDocument;
   markdown: string;
+  attachments: readonly ChatAttachmentRead[];
 }
 
 /** What a pane shows: one channel, or one direct conversation in place of a channel. */
@@ -888,14 +889,14 @@ export class ChatStore {
     this.selectedTarget = { ...target, title, standing };
   }
 
-  /** The unsent text of direct conversation `conversationId`, kept while the pane shows other places. */
+  /** The unsent message of direct conversation `conversationId`, kept while the pane shows other places. */
   directDraft(conversationId: ChatConversationId): ChatDirectDraft | null {
     return this.directDrafts.get(conversationId) ?? null;
   }
 
-  /** Keeps the unsent text of direct conversation `conversationId`; empty text forgets it. */
+  /** Keeps the unsent message of direct conversation `conversationId`; a draft with no text and no attachment is forgotten. */
   saveDirectDraft(conversationId: ChatConversationId, draft: ChatDirectDraft): void {
-    if (draft.markdown.trim().length === 0) this.directDrafts.delete(conversationId);
+    if (draft.markdown.trim().length === 0 && draft.attachments.length === 0) this.directDrafts.delete(conversationId);
     else this.directDrafts.set(conversationId, draft);
   }
 

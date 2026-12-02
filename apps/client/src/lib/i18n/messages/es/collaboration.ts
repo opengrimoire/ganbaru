@@ -475,7 +475,7 @@ export const collaboration = {
     directPlaceholder: (name: string) => `Escribe a ${name}`,
     directEmpty: "Todavía no hay mensajes",
     directLoadFailed: "No se pudo cargar esta conversación",
-    directTextOnly: "Los mensajes directos solo llevan texto",
+    directAttachUnavailable: "Agrega una carpeta de trabajo a este proyecto en este dispositivo para adjuntar archivos",
     directSendFailed: "No se pudo enviar el mensaje",
     notAddedYet: "Todavía sin añadir",
     notAddedFor: (names: string, reason: string) => `${names}: ${reason}`,

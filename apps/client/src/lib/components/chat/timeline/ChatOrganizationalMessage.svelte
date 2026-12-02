@@ -1,7 +1,7 @@
 <script lang="ts">
   import MessageCircle from "@lucide/svelte/icons/message-circle";
   import type { ChatMessageRead, ChatMessageReference, ChatParticipantRead } from "$lib/chat/contracts";
-  import { organizationalMessageActionTarget } from "$lib/chat/timeline/message-action-target";
+  import { DEFAULT_MESSAGE_TOOLBAR_ACTIONS, organizationalMessageActionTarget, type ChatMessageToolbarAction } from "$lib/chat/timeline/message-action-target";
   import { getAllContexts, mount, unmount, untrack } from "svelte";
   import { openChatExternalUrl } from "$lib/api/chat";
   import { ORGANIZATIONAL_REFERENCE_SLOT_ATTRIBUTE, renderOrganizationalMarkdown, type RenderedOrganizationalMarkdown } from "$lib/chat/timeline/organizational-markdown";
@@ -26,7 +26,7 @@
     message,
     grouped = false,
     showReplyStrip = true,
-    actions = true,
+    actions = DEFAULT_MESSAGE_TOOLBAR_ACTIONS,
     currentResponseSettings = false,
     onOpenThread = () => undefined,
     onActionError,
@@ -37,8 +37,8 @@
     message: ChatMessageRead;
     grouped?: boolean;
     showReplyStrip?: boolean;
-    /** Offers reactions and the message action toolbar, which a direct conversation leaves out. */
-    actions?: boolean;
+    /** The message toolbar's actions in order; reactions show only when it offers them, and an empty list hides the toolbar. */
+    actions?: readonly ChatMessageToolbarAction[];
     currentResponseSettings?: boolean;
     onOpenThread?: (trigger: HTMLElement) => void;
     /** Shows a failed message action, such as a Sent from lookup, in the surrounding view. */
@@ -296,10 +296,11 @@
         {#if message.replyThread.unseenFailure}<span class="unread-dot failure-dot" role="img" aria-label={t("chat.channels.unseenFailure")} data-chat-thread-failure></span>{/if}
       </button>
     {/if}
-    {#if actions}
-      <ChatMessageReactionList target={actionTarget} />
+    {#if actions.includes("reaction")}<ChatMessageReactionList target={actionTarget} />{/if}
+    {#if actions.length > 0}
       <ChatMessageActionToolbar
         target={actionTarget}
+        {actions}
         visible={actionToolbarVisible || heldMessageActionsKey() === touchActionsKey}
         placement={grouped ? "grouped-message" : "participant-header"}
         onError={onActionError}

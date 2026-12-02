@@ -32,6 +32,9 @@ export type ChatMessageToolbarAction = "reaction" | "copy" | "more" | ChatMessag
 /** The actions of a posted or provider message, in toolbar order. */
 export const DEFAULT_MESSAGE_TOOLBAR_ACTIONS: readonly ChatMessageToolbarAction[] = ["reaction", "copy", "more"];
 
+/** The actions of a direct message, which has no reactions or message menu yet. */
+export const DIRECT_MESSAGE_TOOLBAR_ACTIONS: readonly ChatMessageToolbarAction[] = ["copy"];
+
 /** Creates the shared action target for a durable organizational message. */
 export function organizationalMessageActionTarget(
   message: Pick<ChatMessageRead, "itemId" | "normalizedMarkdown">,

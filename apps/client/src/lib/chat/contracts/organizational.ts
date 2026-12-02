@@ -944,12 +944,14 @@ export interface CreateChatAgentRequest {
   policy: ChatAgentPolicyInput;
 }
 
-/** A plain message to a direct conversation: no agents, references, attachments, reply threads, or scheduling. */
+/** A message to a direct conversation: text and attachments, with no agents, references, reply threads, or scheduling. */
 export interface PostDirectMessageRequest {
   clientCommandId: ChatCommandId;
   conversationId: ChatConversationId;
   normalizedMarkdown: string;
   richContent: VersionedJson;
+  /** This device's attachments, in order, which the post copies into the message. */
+  attachmentIds: ChatAttachmentId[];
 }
 
 export interface PostChatMessageRequest {

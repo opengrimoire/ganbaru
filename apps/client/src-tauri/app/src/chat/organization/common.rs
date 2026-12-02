@@ -303,14 +303,23 @@ pub(super) fn validate_message_request(request: &PostChatMessageCommand) -> Chat
             "Inline reference ranges must not overlap",
         ));
     }
-    if request.attachment_ids.len() > MAX_MESSAGE_ATTACHMENTS {
+    validate_attachment_ids(&request.attachment_ids)
+}
+
+/// Checks the attachment ids a post names: at most [`MAX_MESSAGE_ATTACHMENTS`], each within
+/// [`MAX_ATTACHMENT_ID_CHARS`], and none named twice.
+///
+/// # Errors
+///
+/// Returns a validation error naming `attachmentIds` when any check fails.
+pub(super) fn validate_attachment_ids(attachment_ids: &[ChatAttachmentId]) -> ChatResult<()> {
+    if attachment_ids.len() > MAX_MESSAGE_ATTACHMENTS {
         return Err(ChatError::validation(
             "attachmentIds",
             "A message can carry at most 20 attachments",
         ));
     }
-    if request
-        .attachment_ids
+    if attachment_ids
         .iter()
         .any(|id| id.as_str().chars().count() > MAX_ATTACHMENT_ID_CHARS)
     {
@@ -320,8 +329,7 @@ pub(super) fn validate_message_request(request: &PostChatMessageCommand) -> Chat
         ));
     }
     let mut attachments = BTreeSet::new();
-    if request
-        .attachment_ids
+    if attachment_ids
         .iter()
         .any(|id| !attachments.insert(id.as_str()))
     {

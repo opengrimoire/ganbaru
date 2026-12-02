@@ -37,6 +37,7 @@ fn post(command_id: &str, conversation_id: &str, markdown: &str) -> PostDirectMe
             schema_version: 1,
             value: json!({ "type": "doc", "content": [] }),
         },
+        attachment_ids: Vec::new(),
     }
 }
 
@@ -159,4 +160,135 @@ fn a_command_id_that_posted_elsewhere_is_refused() {
             write_direct_message(&pool, &post("command:one", "conversation:other", "hello")).await;
         assert_eq!(reused.unwrap_err().code, ChatErrorCode::Validation);
     });
+}
+
+/// The attachment this device imported into the fixture project's working folder.
+const ATTACHMENT: &str = "attachment:photo";
+
+/// Seeds the fixture project's working folder with image attachment [`ATTACHMENT`].
+async fn seed_attachment(pool: &SqlitePool) {
+    sqlx::raw_sql(
+        "INSERT INTO project_working_folders
+             (id, project_id, display_name, kind, managed_relative_path)
+         VALUES ('folder:test', 'project:test', 'Test', 'managed', 'projects/test');
+         INSERT INTO chat_attachments
+             (id, working_folder_id, kind, original_display_name, mime_type, byte_size,
+              sha256, managed_relative_path, signature_kind, created_at)
+         VALUES ('attachment:photo', 'folder:test', 'image', 'photo.png', 'image/png', 14,
+                 '0000000000000000000000000000000000000000000000000000000000000000',
+                 'assets/chat/attachments/photo.png', 'png', '2026-08-04T19:00:00.000Z');",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+fn with_attachments(
+    mut command: PostDirectMessageCommand,
+    ids: &[&str],
+) -> PostDirectMessageCommand {
+    command.attachment_ids = ids
+        .iter()
+        .map(|id| ChatAttachmentId::new(*id).unwrap())
+        .collect();
+    command
+}
+
+#[test]
+fn a_direct_post_carries_its_attachments_by_value_even_without_text() {
+    tauri::async_runtime::block_on(async {
+        let pool = seeded_pool().await;
+        seed_attachment(&pool).await;
+        let posted = write_direct_message(
+            &pool,
+            &with_attachments(post("command:photo", DIRECT, ""), &[ATTACHMENT]),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            posted.attachment_ids,
+            [ChatAttachmentId::new(ATTACHMENT).unwrap()]
+        );
+        let stored: (String, String, String, i64) = sqlx::query_as(
+            "SELECT reference.attachment_id, reference.working_folder_id,
+                    reference.original_display_name, reference.byte_size
+             FROM chat_communication_attachment_references reference
+             JOIN chat_communication_message_revisions revision ON revision.id = reference.message_revision_id
+             WHERE revision.message_item_id = ?",
+        )
+        .bind(posted.item_id.as_str())
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            stored,
+            (
+                ATTACHMENT.to_string(),
+                "folder:test".to_string(),
+                "photo.png".to_string(),
+                14
+            )
+        );
+        let page = read_direct_conversation_page(&pool, DEVICE, direct_id(), None, None)
+            .await
+            .unwrap();
+        assert_eq!(page.messages[0].attachment_ids, posted.attachment_ids);
+    });
+}
+
+#[test]
+fn a_direct_post_refuses_unknown_and_repeated_attachments() {
+    tauri::async_runtime::block_on(async {
+        let pool = seeded_pool().await;
+        seed_attachment(&pool).await;
+        let unknown = write_direct_message(
+            &pool,
+            &with_attachments(
+                post("command:unknown", DIRECT, "hi"),
+                &["attachment:missing"],
+            ),
+        )
+        .await;
+        assert_eq!(unknown.unwrap_err().code, ChatErrorCode::Validation);
+        let repeated = write_direct_message(
+            &pool,
+            &with_attachments(
+                post("command:twice", DIRECT, "hi"),
+                &[ATTACHMENT, ATTACHMENT],
+            ),
+        )
+        .await;
+        assert_eq!(repeated.unwrap_err().code, ChatErrorCode::Validation);
+        let count: i64 = sqlx::query_scalar("SELECT count(*) FROM chat_conversation_items")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(count, 0, "a refused post writes nothing");
+    });
+}
+
+#[test]
+fn a_direct_post_refuses_agents_references_reply_threads_and_schedules() {
+    let base = json!({
+        "clientCommandId": "command:one",
+        "conversationId": DIRECT,
+        "normalizedMarkdown": "hi",
+        "richContent": { "schemaVersion": 1, "value": { "type": "doc", "content": [] } },
+        "attachmentIds": [],
+    });
+    serde_json::from_value::<PostDirectMessageCommand>(base.clone()).unwrap();
+    for (field, value) in [
+        ("references", json!([])),
+        ("replyThreadId", json!("thread:one")),
+        ("scheduledFor", json!("2026-08-04T19:00:00.000Z")),
+        ("invokedAgentId", json!("participant:agent")),
+        ("channelId", json!("channel:test")),
+    ] {
+        let mut request = base.clone();
+        request[field] = value;
+        assert!(
+            serde_json::from_value::<PostDirectMessageCommand>(request).is_err(),
+            "a direct post refuses {field}"
+        );
+    }
 }

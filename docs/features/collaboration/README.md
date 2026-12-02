@@ -136,7 +136,7 @@ Stopping a project share is refused while a share that joined it stays shared, a
 ## Safety and privacy
 
 - Nothing is discoverable. Without a handed-out card there is no way to reach a person.
-- Removal and revocation stop future reads, context assembly, notifications, and exports immediately, and never rewrite legitimate shared history. They cannot erase copies another person already holds, and the app says so where it matters.
+- Removal and revocation stop future reads, context assembly, notifications, and exports immediately, and never rewrite legitimate shared history. They cannot erase copies another person already holds, and the app says so where it matters. Removing from the project a person who started private channels there warns that a channel they are the only admin of keeps its current people, since the remover sees only who founded each one.
 - Each space has an anchor that orders membership and role changes; editing never waits for it, and an organization can run it always-on on hardware it controls. Offline edits by a removed member that the anchor had not received become late changes that an admin restores or discards. See [Device linking and synchronization](../../data/sync.md#topology-and-authority).
 - Mentions, links, and references identify context and never transfer access, for people exactly as for agents.
 - Each person's own planning around a shared project stays theirs: the Calendar events they link to shared tasks, Focus runs on those events, and where their device keeps the project's managed folder. Scheduling a shared task leaves its dates and activity unchanged for everyone, and a joined project's folder takes a safe local name whatever name its creator chose.

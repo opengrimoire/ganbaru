@@ -482,6 +482,8 @@ export const collaboration = {
     directNotAdded: (name: string) => `${name} isn't in this conversation yet, so nobody else reads it`,
     directReadOnly: "You can read this conversation but can't reply in it",
     directUnavailable: "This conversation isn't available on this device",
+    directBlocked: (name: string) => `You blocked ${name}`,
+    blocked: "Blocked",
     sending: "Sending",
   },
 } as const;

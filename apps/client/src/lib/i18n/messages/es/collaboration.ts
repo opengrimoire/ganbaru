@@ -484,6 +484,8 @@ export const collaboration = {
     directNotAdded: (name: string) => `${name} todavía no está en esta conversación, así que nadie más la lee`,
     directReadOnly: "Puedes leer esta conversación, pero no responder en ella",
     directUnavailable: "Esta conversación no está disponible en este dispositivo",
+    directBlocked: (name: string) => `Bloqueaste a ${name}`,
+    blocked: "Bloqueado",
     sending: "Enviando",
   },
 } as const satisfies MessageShape<typeof enCollaboration>;

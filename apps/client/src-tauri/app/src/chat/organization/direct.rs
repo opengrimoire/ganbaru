@@ -21,12 +21,14 @@ use super::{
     now_timestamp, persistence_error, read_message, read_root_message_page, scheduling,
     space_guard,
 };
+use chrono::{DateTime, Utc};
 use ganbaru_chat::coordination::contracts::ChatScheduledMessageRead;
 use ganbaru_chat::scheduling::RecurrenceSpec;
 use ganbaru_chat_contracts::models::*;
 use ganbaru_sync::manifest::scopes::Capability;
 use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
+use std::collections::HashMap;
 
 /// A message to a direct conversation: text, this device's attachments, and channel links, and
 /// nothing that names an agent or a reply thread, which unknown fields refuse.
@@ -292,13 +294,43 @@ async fn read_direct_conversation_page(
     )
     .await?;
     let page = read_root_message_page(pool, &conversation_id, cursor, limit).await?;
+    let blocked = crate::contacts::store::blocked_since(pool)
+        .await
+        .map_err(|_| {
+            ChatError::new(
+                ChatErrorCode::Persistence,
+                "The people you blocked could not be read",
+                true,
+            )
+        })?;
+    let messages = page
+        .messages
+        .into_iter()
+        .filter(|message| !posted_after_block(message, &blocked))
+        .collect();
     Ok(ChatDirectConversationPageRead {
         conversation_id,
-        messages: page.messages,
+        messages,
         previous_cursor: page.previous_cursor,
         revision: conversation.revision,
         posting: posting_of(posting),
     })
+}
+
+/// Whether `message` was written by a person in `blocked`, or by their published agent, after
+/// the time they were blocked. The creation time is the one its writer claims, so a message
+/// whose time does not parse counts as written after the block.
+fn posted_after_block(message: &ChatMessageRead, blocked: &HashMap<String, DateTime<Utc>>) -> bool {
+    let Some(since) = message
+        .shared_author
+        .as_ref()
+        .and_then(|author| author.person_key.as_ref())
+        .and_then(|key| blocked.get(key))
+    else {
+        return false;
+    };
+    DateTime::parse_from_rfc3339(message.created_at.as_str())
+        .map_or(true, |created| created.with_timezone(&Utc) > *since)
 }
 
 /// Reads conversation `conversation_id`, refusing one that is not a direct conversation, so

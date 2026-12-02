@@ -260,8 +260,8 @@ pub(super) async fn private_conversations(
         None => ganbaru_collaboration::PeopleSources::default(),
     };
     let local_id = own.contact_id();
-    // A direct conversation with a blocked person stays hidden, with its unread count, until
-    // they are unblocked; it is kept, so unblocking shows it again with its history.
+    // A direct conversation with a blocked person stays listed with its history but counts
+    // nothing unread, since what they post after the block is not shown.
     let blocked = blocked_people(pool).await?;
     let mut conversations = Vec::new();
     for row in rows {
@@ -273,13 +273,13 @@ pub(super) async fn private_conversations(
         else {
             continue;
         };
-        if channel_id.is_none() && standing.with_blocked(&blocked) {
-            continue;
-        }
-        let unread_count =
+        let unread_count = if channel_id.is_none() && standing.with_blocked(&blocked) {
+            0
+        } else {
             crate::chat::channels::conversation_unread_count(pool, &conversation_id, &local_id)
                 .await
-                .map_err(|error| CollaborationError::Failed(error.message))?;
+                .map_err(|error| CollaborationError::Failed(error.message))?
+        };
         conversations.push(PrivateConversationView {
             kind: if channel_id.is_some() {
                 PrivateKindView::Channel

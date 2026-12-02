@@ -684,7 +684,7 @@ async fn private_conversations_are_refused_before_any_row_is_written() {
 }
 
 #[tokio::test]
-async fn a_direct_conversation_with_a_blocked_person_stays_hidden_until_unblocked() {
+async fn a_direct_conversation_with_a_blocked_person_stays_listed_and_refuses_new_ones() {
     let anchor = Anchor::sharing("private-blocked-flow").await;
     let bob = PersonKeyPair::generate().expect("bob").1.public_key();
     anchor.invite(bob).await;
@@ -709,15 +709,15 @@ async fn a_direct_conversation_with_a_blocked_person_stays_hidden_until_unblocke
     )
     .await
     .expect("block Bob");
+    // It stays listed to read, counting nothing unread.
     let listed = anchor.listed().await;
-    assert!(
-        listed["conversations"]
-            .as_array()
-            .expect("conversations")
-            .iter()
-            .all(|view| view["conversationId"] != direct.conversation_id.as_str()),
-        "{listed}"
-    );
+    let kept = listed["conversations"]
+        .as_array()
+        .expect("conversations")
+        .iter()
+        .find(|view| view["conversationId"] == direct.conversation_id.as_str())
+        .unwrap_or_else(|| panic!("the blocked conversation is listed: {listed}"));
+    assert_eq!(kept["unreadCount"], 0, "{listed}");
 
     // Nothing new is started with a blocked person.
     let before = conversation_count(&anchor.pool).await;
@@ -735,7 +735,7 @@ async fn a_direct_conversation_with_a_blocked_person_stays_hidden_until_unblocke
     );
     assert_eq!(conversation_count(&anchor.pool).await, before);
 
-    // Unblocking shows it again, with the conversation it always was.
+    // Unblocking keeps the conversation it always was.
     let row = crate::contacts::store::contact_by_key(&anchor.pool, &bob_key)
         .await
         .expect("read the block")

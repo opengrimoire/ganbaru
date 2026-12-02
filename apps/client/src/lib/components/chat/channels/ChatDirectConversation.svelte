@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount, tick, untrack } from "svelte";
   import ArrowUp from "@lucide/svelte/icons/arrow-up";
+  import Ban from "@lucide/svelte/icons/ban";
   import Clock3 from "@lucide/svelte/icons/clock-3";
   import FileText from "@lucide/svelte/icons/file-text";
   import Image from "@lucide/svelte/icons/image";
@@ -33,6 +34,8 @@
     onCollaborationChanged,
     type CollaborationErrorCode,
   } from "$lib/api/collaboration";
+  import { normalizeContactsError, type ContactsErrorCode } from "$lib/api/contacts";
+  import { contactsMutationErrorKey } from "$lib/contacts/presentation";
   import { listenSyncApplied } from "$lib/api/sync";
   import type {
     ChatAttachmentRead,
@@ -49,7 +52,11 @@
   import { composerAttachmentChipNames, projectAttachmentFolderId } from "$lib/chat/composer/composer-attachments";
   import { CHAT_IMAGE_CONTENT_TYPES, CHAT_IMAGE_LIMIT, validateImageFiles } from "$lib/chat/composer/model";
   import { pastedTextLineCount } from "$lib/chat/composer/paste";
-  import { DIRECT_MESSAGE_TOOLBAR_ACTIONS, OWN_DIRECT_MESSAGE_TOOLBAR_ACTIONS } from "$lib/chat/timeline/message-action-target";
+  import {
+    BLOCKED_DIRECT_MESSAGE_TOOLBAR_ACTIONS,
+    DIRECT_MESSAGE_TOOLBAR_ACTIONS,
+    OWN_DIRECT_MESSAGE_TOOLBAR_ACTIONS,
+  } from "$lib/chat/timeline/message-action-target";
   import { isOwnMessage } from "$lib/chat/timeline/organizational-message-model";
   import { parseProjectIcon } from "$lib/projects/icons/values";
   import { ChatComposerEditor, type ChatComposerEditorChange } from "$lib/chat/composer/editor";
@@ -95,6 +102,7 @@
   import { buildChannelFeedRows } from "$lib/chat/timeline/channel-feed-rows";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { useChat, type ChatDirectConversationTarget } from "$lib/stores/chat.svelte";
+  import { getContacts } from "$lib/stores/contacts.svelte";
   import { getPreferences } from "$lib/stores/preferences.svelte";
   import { useProjects } from "$lib/stores/projects.svelte";
   import { isAppFloatingSurfaceTarget } from "$lib/utils";
@@ -115,6 +123,7 @@
   const chat = useChat();
   const projects = useProjects();
   const preferences = getPreferences();
+  const contacts = getContacts();
 
   /** The read of the newest page, keyed by token so a late answer never replaces a newer one. */
   type LatestRead =
@@ -147,8 +156,16 @@
     | { phase: "idle" }
     | { phase: "running" }
     | { phase: "failed"; code: CollaborationErrorCode };
-  /** Why the composer is closed, said in its place: the setup is unfinished, or this person may only read. */
-  type Closed = "only_this_device" | "setting_up" | "not_added" | "read_only" | "unavailable";
+  /**
+   * Why the composer is closed, said in its place: the reader blocked the other person, the setup is unfinished, or
+   * this person may only read.
+   */
+  type Closed = "blocked" | "only_this_device" | "setting_up" | "not_added" | "read_only" | "unavailable";
+  /** Unblocking the other person from the line that replaces the composer, keyed by the person it acts on. */
+  type Unblock =
+    | { phase: "idle" }
+    | { phase: "saving"; personKey: string }
+    | { phase: "failed"; personKey: string; code: ContactsErrorCode };
   /**
    * A scheduled or posted message loaded into the editor in place of the draft, which stays saved with its delivery
    * choice so ending the edit puts it back. The message's attachments are read before it can be saved.
@@ -244,8 +261,20 @@
     ? t("collaboration.privateChat.directAttachUnavailable")
     : null);
   const placeholder = $derived(t("collaboration.privateChat.directPlaceholder", target.title));
-  /** What the composer says in its place, from the newest page's posting and the Private section's standing. */
+  /** The block row of the other person when the reader blocked them, which replaces the composer with a way to unblock. */
+  const blockedPartner = $derived.by(() => {
+    const partnerKey = target.standing?.partnerKey ?? null;
+    return partnerKey === null ? null : (contacts.blocked.find((contact) => contact.publicKey === partnerKey) ?? null);
+  });
+  let unblockStep = $state.raw<Unblock>({ phase: "idle" });
+  const unblockFailure = $derived(
+    unblockStep.phase === "failed" && unblockStep.personKey === blockedPartner?.publicKey
+      ? t(`contacts.list.error.${contactsMutationErrorKey(unblockStep.code)}`)
+      : null,
+  );
+  /** What the composer says in its place, from the reader's blocks, the newest page's posting, and the Private section's standing. */
   const closed = $derived.by((): Closed | null => {
+    if (blockedPartner !== null) return "blocked";
     if (posting === "read_only" || posting === "unavailable") return posting;
     const reach = target.standing ? directConversationReach(target.standing) : null;
     if (reach) return reach;
@@ -258,7 +287,7 @@
       case "not_added": return t("collaboration.privateChat.directNotAdded", target.title);
       case "read_only": return t("collaboration.privateChat.directReadOnly");
       case "unavailable": return t("collaboration.privateChat.directUnavailable");
-      case null: return null;
+      case "blocked": case null: return null;
     }
   });
   const canFinish = $derived(
@@ -982,6 +1011,19 @@
     }
   }
 
+  /** Unblocks the other person, who keeps no contact when they were never one; the composer then returns. */
+  async function unblockPartner(): Promise<void> {
+    const row = blockedPartner;
+    if (row === null || unblockStep.phase === "saving") return;
+    unblockStep = { phase: "saving", personKey: row.publicKey };
+    try {
+      await contacts.unblock({ id: row.id, expectedRevision: row.revision });
+      unblockStep = { phase: "idle" };
+    } catch (error: unknown) {
+      unblockStep = { phase: "failed", personKey: row.publicKey, code: normalizeContactsError(error).code };
+    }
+  }
+
   function handleKeydown(event: KeyboardEvent): void {
     if (event.isComposing || event.keyCode === 229) return;
     if (handlePickerKey(event)) return;
@@ -1023,6 +1065,33 @@
       loadStanding();
       loadPrimaryFolder();
       loadScheduled();
+    });
+  });
+
+  $effect(() => {
+    void contacts.ensureLoaded().catch((error: unknown) => console.error("Read the people you blocked failed", error));
+  });
+
+  /**
+   * Blocking the other person ends any edit and closes the composer menus; blocking or unblocking rereads the messages
+   * from the newest page, since what they posted after the block shows only while they are not blocked.
+   */
+  let shownBlocked: boolean | null = null;
+  $effect(() => {
+    const blocked = blockedPartner !== null;
+    const previous = shownBlocked;
+    shownBlocked = blocked;
+    if (previous === null || previous === blocked) return;
+    untrack(() => {
+      if (blocked) {
+        if (messageEdit && messageEdit.phase !== "saving") endMessageEdit();
+        closePicker();
+        scheduleMenuOpen = false;
+        scheduledMessagesOpen = false;
+      }
+      shown = null;
+      older = { phase: "idle" };
+      loadLatest();
     });
   });
 
@@ -1083,7 +1152,11 @@
   <button type="button" class="notice-action-text" disabled={finish.phase === "running"} aria-busy={finish.phase === "running"} onclick={() => { void finishSetup(); }}>{#if finish.phase === "running"}<LoaderCircle size={12} class="animate-spin" aria-hidden="true" />{/if}<span>{t("collaboration.privateChat.resume")}</span></button>
 {/snippet}
 
-<section class="direct-surface" style:--chat-composer-dock-height={`${dockHeight}px`} aria-label={t("collaboration.privateChat.directLabel", target.title)} data-direct-conversation-id={target.conversationId}>
+{#snippet unblockAction()}
+  <button type="button" class="notice-action-text" disabled={unblockStep.phase === "saving"} aria-busy={unblockStep.phase === "saving"} onclick={() => { void unblockPartner(); }}>{#if unblockStep.phase === "saving"}<LoaderCircle size={12} class="animate-spin" aria-hidden="true" />{/if}<span>{t("chat.organization.unblockPerson")}</span></button>
+{/snippet}
+
+<section class="direct-surface"style:--chat-composer-dock-height={`${dockHeight}px`} aria-label={t("collaboration.privateChat.directLabel", target.title)} data-direct-conversation-id={target.conversationId}>
   <div bind:this={feed} data-mobile-scroll-fade class="direct-feed" role="feed" onscroll={markReadIfSeen} aria-busy={latest.phase === "loading"}>
     <div class="feed-canvas">
       {#if latest.phase === "failed"}
@@ -1100,7 +1173,7 @@
             <div class="divider" class:first-date={row.first}><span>{row.label}</span></div>
           {:else if row.kind === "message"}
             {@const editable = closed === null && isOwnMessage(row.message)}
-            <ChatOrganizationalMessage message={row.message} grouped={row.grouped} showReplyStrip={false} actions={editable ? OWN_DIRECT_MESSAGE_TOOLBAR_ACTIONS : DIRECT_MESSAGE_TOOLBAR_ACTIONS} onEdit={editable ? startPostedEdit : undefined} onDelete={editable ? deletePostedMessage : undefined} onToggleReaction={togglePostedReaction} onActionError={reportMessageActionError} />
+            <ChatOrganizationalMessage message={row.message} grouped={row.grouped} showReplyStrip={false} actions={closed === "blocked" ? BLOCKED_DIRECT_MESSAGE_TOOLBAR_ACTIONS : editable ? OWN_DIRECT_MESSAGE_TOOLBAR_ACTIONS : DIRECT_MESSAGE_TOOLBAR_ACTIONS} onEdit={editable ? startPostedEdit : undefined} onDelete={editable ? deletePostedMessage : undefined} onToggleReaction={togglePostedReaction} onActionError={reportMessageActionError} />
           {/if}
         </div>
       {/each}
@@ -1112,7 +1185,14 @@
     </div>
   </div>
   <div class="direct-composer-dock" use:chatComposerDock={{ onMeasure: reserveDockSpace, scroller: feed }}>
-    <div bind:this={composerRoot} class="direct-composer">
+    {#if blockedPartner !== null}
+      <div class="direct-blocked" data-direct-blocked>
+        <Notice role="status" tone="neutral" icon={Ban} message={t("collaboration.privateChat.directBlocked", target.title)} copy={false} actions={unblockAction} />
+        {#if unblockFailure}<Notice message={unblockFailure} onRetry={unblockPartner} />{/if}
+      </div>
+    {/if}
+    <!-- The composer stays mounted while blocked, so its editor and draft return with an unblock. -->
+    <div bind:this={composerRoot} class="direct-composer" hidden={blockedPartner !== null}>
       {#if messageEdit}
         <ChatScheduledEditBar label={messageEdit.kind === "posted" ? t("chat.organization.editingPostedMessage") : undefined} discardDisabled={messageEdit.phase === "saving"} saveDisabled={messageEdit.phase !== "ready" || closed !== null || !hasContent} onDiscard={discardMessageEdit} onSave={submit} />
       {:else}
@@ -1214,6 +1294,7 @@
   /* The dock floats over the feed end like a channel's, and only the composer takes pointer input. */
   .direct-composer-dock { position:absolute; inset:auto 0 0; z-index:1; display:flex; justify-content:center; padding:0.5rem var(--chat-conversation-gutter,1rem) 0.75rem; background:linear-gradient(to bottom,transparent var(--chat-composer-dock-backdrop-top,0px),var(--cal-bg) var(--chat-composer-dock-backdrop-top,0px)); pointer-events:none; }
   .direct-composer { --composer-button-size:1.9rem; --composer-send-visual-size:2.35rem; --composer-control-size:var(--composer-button-size); width:min(100%,var(--chat-conversation-max-width,60rem)); pointer-events:auto; }
+  .direct-blocked { display:grid; gap:0.25rem; width:min(100%,var(--chat-conversation-max-width,60rem)); padding:0.5rem; font-size:calc(0.75rem * var(--type-scale)); pointer-events:auto; }
   .direct-composer :global(.composer-error) { padding:0 0.5rem 0.5rem; font-size:calc(0.7rem * var(--type-scale)); }
   .context-chips { display:flex; flex-wrap:wrap; gap:0.3rem; padding:0.65rem 0.5rem 0; }.context-chips button { display:flex; max-width:14rem; align-items:center; gap:0.25rem; border-radius:999px; background:var(--accent); padding:0.22rem 0.45rem; font-size:calc(0.68rem * var(--type-scale)); }.context-chips button span { color:var(--muted-foreground); }.context-chips .chip-label { overflow:hidden; color:inherit; text-overflow:ellipsis; white-space:nowrap; }
   .tool-button { display:grid; width:var(--composer-button-size); height:var(--composer-button-size); place-items:center; border-radius:0.5rem; color:var(--muted-foreground); }.tool-button:hover:not(:disabled),.tool-button.active { background:var(--accent); color:var(--foreground); }.tool-button:disabled,.tool-button[aria-disabled="true"] { opacity:0.45; }

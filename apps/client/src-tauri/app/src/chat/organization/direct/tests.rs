@@ -1003,3 +1003,71 @@ fn the_reference_search_lists_open_titled_items_of_the_project_only() {
         assert!(matched.pages.is_empty());
     });
 }
+
+/// A copy of `message` whose verified author is `person_key` as a person, or as their published
+/// agent, created at `created_at`.
+fn authored(
+    message: &ChatMessageRead,
+    person_key: &str,
+    kind: ChatSharedAuthorKind,
+    created_at: &str,
+) -> ChatMessageRead {
+    ChatMessageRead {
+        shared_author: Some(ChatSharedAuthorRead {
+            participant_id: Some("participant:bob".to_owned()),
+            display_name: Some("Bob".to_owned()),
+            published_name: None,
+            full_name: None,
+            kind,
+            person_key: Some(person_key.to_owned()),
+            hue: None,
+            owner_name: None,
+            is_self: false,
+            standing: ChatSharedAuthorStanding::Member,
+        }),
+        created_at: UtcTimestamp::new(created_at).unwrap(),
+        ..message.clone()
+    }
+}
+
+#[test]
+fn a_blocked_persons_messages_after_the_block_are_hidden_and_earlier_ones_stay() {
+    tauri::async_runtime::block_on(async {
+        let pool = seeded_pool().await;
+        let message = write(&pool, &post("command:one", DIRECT, "hello"))
+            .await
+            .unwrap();
+        let since = DateTime::parse_from_rfc3339("2026-12-01T12:00:00.000Z")
+            .unwrap()
+            .with_timezone(&Utc);
+        let blocked = HashMap::from([("bob-key".to_owned(), since)]);
+        let before = "2026-12-01T11:59:59.000Z";
+        let after = "2026-12-01T12:00:01.000Z";
+
+        let person = ChatSharedAuthorKind::Person;
+        let agent = ChatSharedAuthorKind::PublishedAgent;
+        assert!(!posted_after_block(
+            &authored(&message, "bob-key", person, before),
+            &blocked
+        ));
+        assert!(posted_after_block(
+            &authored(&message, "bob-key", person, after),
+            &blocked
+        ));
+        // Their published agent follows the same rule.
+        assert!(posted_after_block(
+            &authored(&message, "bob-key", agent, after),
+            &blocked
+        ));
+        assert!(!posted_after_block(
+            &authored(&message, "bob-key", agent, before),
+            &blocked
+        ));
+        // Someone else, and a message with no verified author, always show.
+        assert!(!posted_after_block(
+            &authored(&message, "eve-key", person, after),
+            &blocked
+        ));
+        assert!(!posted_after_block(&message, &blocked));
+    });
+}

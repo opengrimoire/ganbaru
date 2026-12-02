@@ -5,6 +5,8 @@ import {
   directReadWait,
   directConversationReach,
   directConversationStanding,
+  directPartnerBlocked,
+  directPartnerKey,
   listedNames,
   listsAmongProjectChannels,
   mergeDirectConversationPage,
@@ -198,13 +200,13 @@ describe("notAddedGroups", () => {
 
 describe("direct conversation reach", () => {
   it("says nothing once the conversation reaches the other person", () => {
-    expect(directConversationReach({ state: "active", partnerAdmitted: true, canFinish: false })).toBeNull();
+    expect(directConversationReach({ state: "active", partnerAdmitted: true, canFinish: false, partnerKey: "bob" })).toBeNull();
   });
 
   it("names a held, pending, or unadmitted conversation before anyone types into it", () => {
-    expect(directConversationReach({ state: "held", partnerAdmitted: true, canFinish: true })).toBe("only_this_device");
-    expect(directConversationReach({ state: "pending", partnerAdmitted: false, canFinish: true })).toBe("setting_up");
-    expect(directConversationReach({ state: "active", partnerAdmitted: false, canFinish: true })).toBe("not_added");
+    expect(directConversationReach({ state: "held", partnerAdmitted: true, canFinish: true, partnerKey: "bob" })).toBe("only_this_device");
+    expect(directConversationReach({ state: "pending", partnerAdmitted: false, canFinish: true, partnerKey: "bob" })).toBe("setting_up");
+    expect(directConversationReach({ state: "active", partnerAdmitted: false, canFinish: true, partnerKey: "bob" })).toBe("not_added");
   });
 
   it("reads the standing from a direct row, waiting on a person who is not admitted", () => {
@@ -213,8 +215,19 @@ describe("direct conversation reach", () => {
       UNKNOWN,
       true,
     );
-    expect(directConversationStanding(row)).toEqual({ state: "active", partnerAdmitted: false, canFinish: row.canFinish });
+    expect(directConversationStanding(row)).toEqual({ state: "active", partnerAdmitted: false, canFinish: row.canFinish, partnerKey: "bob" });
     expect(directConversationReach(directConversationStanding(row))).toBe("not_added");
+  });
+
+  it("names the other person of a direct conversation only, and whether the reader blocked them", () => {
+    const direct = { kind: "direct" as const, people: [{ personKey: "bob", name: "Bob", admitted: true }] };
+    const channel = { kind: "channel" as const, people: direct.people };
+    expect(directPartnerKey(direct)).toBe("bob");
+    expect(directPartnerKey(channel)).toBeNull();
+    expect(directPartnerKey({ kind: "direct", people: [] })).toBeNull();
+    expect(directPartnerBlocked(direct, new Set(["bob"]))).toBe(true);
+    expect(directPartnerBlocked(direct, new Set(["eve"]))).toBe(false);
+    expect(directPartnerBlocked(channel, new Set(["bob"]))).toBe(false);
   });
 });
 

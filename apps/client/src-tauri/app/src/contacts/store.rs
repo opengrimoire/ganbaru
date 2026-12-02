@@ -8,7 +8,7 @@ use ganbaru_contacts::{
 use ganbaru_sync::manifest::vault::contacts::CONTACT_ID_PREFIX;
 use serde::{Deserialize, Serialize};
 use sqlx::{AssertSqlSafe, Executor, FromRow, Sqlite, SqlitePool};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -332,6 +332,30 @@ where
             .await
             .map_err(|error| db_error("list blocked people", error))?;
     Ok(keys.into_iter().collect())
+}
+
+/// When this vault blocked each person it blocks, keyed by their public key. A row whose block
+/// time does not parse counts as blocked since the earliest time, so it hides everything later.
+pub(crate) async fn blocked_since<'e, E>(
+    executor: E,
+) -> Result<HashMap<String, DateTime<Utc>>, String>
+where
+    E: Executor<'e, Database = Sqlite>,
+{
+    let rows: Vec<(String, Option<String>)> =
+        sqlx::query_as("SELECT public_key, blocked_at FROM contacts WHERE state = 'blocked'")
+            .fetch_all(executor)
+            .await
+            .map_err(|error| db_error("list blocked people", error))?;
+    Ok(rows
+        .into_iter()
+        .map(|(key, blocked_at)| {
+            let since = blocked_at
+                .and_then(|text| DateTime::parse_from_rfc3339(&text).ok())
+                .map_or(DateTime::<Utc>::MIN_UTC, |time| time.with_timezone(&Utc));
+            (key, since)
+        })
+        .collect())
 }
 
 /// Number of colors in the shared palette (`PALETTE_SIZE` in `calendar/types.ts`).

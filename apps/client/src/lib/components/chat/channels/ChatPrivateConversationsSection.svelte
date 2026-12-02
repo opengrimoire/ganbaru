@@ -13,6 +13,7 @@
 
 <script lang="ts">
   import { untrack } from "svelte";
+  import Ban from "@lucide/svelte/icons/ban";
   import ChevronDown from "@lucide/svelte/icons/chevron-down";
   import ChevronRight from "@lucide/svelte/icons/chevron-right";
   import LoaderCircle from "@lucide/svelte/icons/loader-circle";
@@ -33,6 +34,7 @@
   } from "$lib/api/collaboration";
   import {
     directConversationStanding,
+    directPartnerBlocked,
     listedNames,
     notAddedGroups,
     privateCandidates,
@@ -167,7 +169,7 @@
     void contacts.ensureLoaded().catch(() => undefined);
   });
 
-  // Blocking or unblocking someone hides or shows their direct conversation, so the list is read again.
+  // Blocking or unblocking someone changes whether their direct conversation counts unread messages, so the list is read again.
   let shownBlocked: string | null = null;
   $effect(() => {
     const signature = [...blockedKeys].sort().join(",");
@@ -273,7 +275,7 @@
             conversationId: settled.conversationId,
             projectId: owner,
             title: target.name,
-            standing: { state: settled.state, partnerAdmitted: settled.notAdded.length === 0, canFinish: false },
+            standing: { state: settled.state, partnerAdmitted: settled.notAdded.length === 0, canFinish: false, partnerKey: target.personKey },
           });
         }
       }
@@ -395,7 +397,9 @@
                 <button type="button" class="private-row explorer-row-label" aria-current={selected ? "page" : undefined} onclick={() => onOpenDirect({ conversationId: conversation.conversationId, projectId, title: row.title, standing: directConversationStanding(row) })}>
                   <UserRound size={14} class="explorer-row-icon" aria-label={t("collaboration.privateChat.kind.direct")} />
                   <span class="min-w-0 flex-1 truncate">{row.title}</span>
-                  {#if !selected && conversation.unreadCount > 0}<span class="unread-count" aria-label={t("chat.channels.unreadCount", conversation.unreadCount)} data-direct-unread>{conversation.unreadCount}</span>{/if}
+                  {#if directPartnerBlocked(conversation, blockedKeys)}
+                    <span class="blocked-mark" title={t("collaboration.privateChat.blocked")} data-direct-blocked><Ban size={12} aria-label={t("collaboration.privateChat.blocked")} /></span>
+                  {:else if !selected && conversation.unreadCount > 0}<span class="unread-count" aria-label={t("chat.channels.unreadCount", conversation.unreadCount)} data-direct-unread>{conversation.unreadCount}</span>{/if}
                 </button>
               {/if}
               <span class="explorer-row-trailing private-actions">{@render stateAndActions()}</span>
@@ -448,6 +452,7 @@
   .private-muted { color: var(--muted-foreground); font-size: var(--panel-detail-font-size); }
   .private-state { flex: 0 1 auto; min-width: 0; overflow: hidden; color: var(--muted-foreground); font-size: calc(0.68rem * var(--type-scale)); text-overflow: ellipsis; white-space: nowrap; }
   .private-actions { opacity: 1; }
+  .blocked-mark { display: flex; flex: 0 0 auto; color: var(--muted-foreground); }
   .unread-count { flex: 0 0 auto; color: var(--muted-foreground); font-size: calc(0.68rem * var(--type-scale)); font-variant-numeric: tabular-nums; }
   .private-detail { overflow-wrap: anywhere; padding-inline: 2rem 0.5rem; color: var(--muted-foreground); font-size: calc(0.68rem * var(--type-scale)); line-height: 1.4; }
   @media (pointer: coarse) { .private-heading > button, .private-actions > button { min-width: var(--touch-target-min); min-height: var(--touch-target-min); } }

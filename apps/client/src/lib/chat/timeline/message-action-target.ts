@@ -38,6 +38,9 @@ export const DEFAULT_MESSAGE_TOOLBAR_ACTIONS: readonly ChatMessageToolbarAction[
 /** The actions of a direct message someone else wrote. */
 export const DIRECT_MESSAGE_TOOLBAR_ACTIONS: readonly ChatMessageToolbarAction[] = ["reaction", "copy"];
 
+/** The actions of a direct message in a conversation whose other person the reader blocked, which takes no reactions. */
+export const BLOCKED_DIRECT_MESSAGE_TOOLBAR_ACTIONS: readonly ChatMessageToolbarAction[] = ["copy"];
+
 /** The actions of a direct message the local person wrote, whose more menu edits or deletes it. */
 export const OWN_DIRECT_MESSAGE_TOOLBAR_ACTIONS: readonly ChatMessageToolbarAction[] = ["reaction", "copy", "more"];
 

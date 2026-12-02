@@ -3,7 +3,10 @@
 import { flushSync, mount, tick, unmount } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PrivateConversations, PrivateSettled, ScopeMember } from "$lib/api/collaboration";
+import * as contactsApi from "$lib/api/contacts";
+import type { Contact } from "$lib/api/contacts";
 import type { ChatDirectConversationTarget } from "$lib/stores/chat.svelte";
+import { getContacts } from "$lib/stores/contacts.svelte";
 import ChatPrivateConversationsSection from "./ChatPrivateConversationsSection.svelte";
 
 const api = vi.hoisted(() => ({
@@ -104,7 +107,7 @@ describe("ChatPrivateConversationsSection", () => {
       conversationId: "conversation:bob",
       projectId: "project:alpha",
       title: "Bob",
-      standing: { state: "active", partnerAdmitted: true, canFinish: false },
+      standing: { state: "active", partnerAdmitted: true, canFinish: false, partnerKey: "bob" },
     });
   });
 
@@ -123,6 +126,45 @@ describe("ChatPrivateConversationsSection", () => {
     expect(target.querySelector("[data-direct-unread]")).toBeNull();
   });
 
+  it("keeps a direct conversation with a blocked person listed and openable, marked blocked with no unread count", async () => {
+    const bob: Contact = {
+      id: "contact-bob",
+      publicKey: "bob",
+      displayName: "Bob",
+      fullName: null,
+      color: 4,
+      state: "blocked",
+      inviteTrust: "not_allowed",
+      inviteTrustExpiresAt: null,
+      messageTrust: "not_allowed",
+      messageTrustExpiresAt: null,
+      acceptedAt: null,
+      blockedAt: "2026-12-01T10:00:00Z",
+      revision: 1,
+      createdAt: "2026-12-01T10:00:00Z",
+      updatedAt: "2026-12-01T10:00:00Z",
+    };
+    const listContacts = vi.spyOn(contactsApi, "listContacts").mockResolvedValue({ identity: null, contacts: [bob], requests: [] });
+    try {
+      await getContacts().refresh();
+      api.listPrivateConversations.mockResolvedValue({
+        ...view,
+        conversations: view.conversations.map((conversation) => ({ ...conversation, unreadCount: 3 })),
+      });
+      await mountSection();
+      const item = target.querySelector('[data-private-conversation-id="conversation:bob"]');
+      expect(item?.querySelector("[data-direct-blocked]")).not.toBeNull();
+      expect(item?.querySelector("[data-direct-unread]")).toBeNull();
+
+      item?.querySelector<HTMLButtonElement>("button.private-row")?.click();
+      expect(onOpenDirect).toHaveBeenCalledWith(expect.objectContaining({ conversationId: "conversation:bob", standing: expect.objectContaining({ partnerKey: "bob" }) }));
+    } finally {
+      listContacts.mockResolvedValue({ identity: null, contacts: [], requests: [] });
+      await getContacts().refresh();
+      listContacts.mockRestore();
+    }
+  });
+
   it("opens the conversation that messaging a project member creates or finds", async () => {
     api.openDirectConversation.mockResolvedValue({ conversationId: "conversation:carol", state: "active", notAdded: [], stopped: null });
     await mountSection();
@@ -139,7 +181,7 @@ describe("ChatPrivateConversationsSection", () => {
       conversationId: "conversation:carol",
       projectId: "project:alpha",
       title: "Carol",
-      standing: { state: "active", partnerAdmitted: true, canFinish: false },
+      standing: { state: "active", partnerAdmitted: true, canFinish: false, partnerKey: "carol" },
     });
   });
 

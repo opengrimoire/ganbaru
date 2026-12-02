@@ -312,10 +312,10 @@ describe("ChatWorkspaceHeader", () => {
 
   it("says when a direct conversation's messages do not reach the other person yet", () => {
     const chat = getChat();
-    chat.openDirectConversation({ conversationId: "conversation:bob", projectId: "project-1", title: "Bob", standing: { state: "held", partnerAdmitted: true, canFinish: true } });
+    chat.openDirectConversation({ conversationId: "conversation:bob", projectId: "project-1", title: "Bob", standing: { state: "held", partnerAdmitted: true, canFinish: true, partnerKey: "bob" } });
     expect(setup(true).querySelector("[data-chat-channel-audience='held']")?.textContent).toContain("Only on this device");
 
-    chat.updateDirectConversation("conversation:bob", "Bob", { state: "active", partnerAdmitted: false, canFinish: true });
+    chat.updateDirectConversation("conversation:bob", "Bob", { state: "active", partnerAdmitted: false, canFinish: true, partnerKey: "bob" });
     expect(setup(true).querySelector("[data-chat-channel-audience='not_added']")?.textContent).toContain("Not added yet");
   });
 

@@ -143,18 +143,16 @@
   }
 
   /**
-   * Blocks the confirmed person. Inside a direct conversation the person is its partner, so the timeline leaves it,
-   * since the conversation is hidden from then on. A failure reopens the card with the reason.
+   * Blocks the confirmed person. A direct conversation with them stays open and turns blocked in place. A failure
+   * reopens the card with the reason.
    */
   async function confirmBlock(): Promise<void> {
     if (blockStep.phase !== "confirming") return;
     const personKey = blockStep.personKey;
-    const direct = chat.directConversation;
     blockStep = { phase: "saving", personKey };
     try {
       await contacts.block(personKey);
       blockStep = { phase: "idle" };
-      if (direct) await chat.leaveDirectConversation(direct.conversationId);
     } catch (error: unknown) {
       blockStep = { phase: "failed", personKey, code: normalizeContactsError(error).code };
       open = true;
@@ -191,7 +189,7 @@
         conversationId: settled.conversationId,
         projectId: target.projectId,
         title: target.name,
-        standing: { state: settled.state, partnerAdmitted: settled.notAdded.length === 0, canFinish: false },
+        standing: { state: settled.state, partnerAdmitted: settled.notAdded.length === 0, canFinish: false, partnerKey: target.personKey },
       });
     } catch (error: unknown) {
       if (request === actionRequest) action = { phase: "failed", ...target, code: normalizeCollaborationError(error).code };

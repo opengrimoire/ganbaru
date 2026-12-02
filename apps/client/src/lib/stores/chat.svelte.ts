@@ -880,7 +880,8 @@ export class ChatStore {
     const sameStanding = current !== null
       && current.state === standing.state
       && current.partnerAdmitted === standing.partnerAdmitted
-      && current.canFinish === standing.canFinish;
+      && current.canFinish === standing.canFinish
+      && current.partnerKey === standing.partnerKey;
     if (target.title === title && sameStanding) return;
     this.selectedTarget = { ...target, title, standing };
   }

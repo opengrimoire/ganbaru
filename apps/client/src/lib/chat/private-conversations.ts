@@ -34,6 +34,8 @@ export interface DirectConversationStanding {
   partnerAdmitted: boolean;
   /** Whether finishing the setup can do anything from this device. */
   canFinish: boolean;
+  /** The other person's public key, null when the conversation lists nobody else. */
+  partnerKey: string | null;
 }
 
 /** The standing of a direct conversation from its rail row. */
@@ -42,7 +44,22 @@ export function directConversationStanding(row: PrivateConversationRow): DirectC
     state: row.conversation.state,
     partnerAdmitted: row.waiting.length === 0,
     canFinish: row.canFinish,
+    partnerKey: directPartnerKey(row.conversation),
   };
+}
+
+/** The public key of the other person in a direct conversation, null for a private channel or an empty listing. */
+export function directPartnerKey(conversation: Pick<PrivateConversation, "kind" | "people">): string | null {
+  return conversation.kind === "direct" ? (conversation.people[0]?.personKey ?? null) : null;
+}
+
+/** Whether `conversation` is a direct conversation with a person the reader blocked. */
+export function directPartnerBlocked(
+  conversation: Pick<PrivateConversation, "kind" | "people">,
+  blockedKeys: ReadonlySet<string>,
+): boolean {
+  const partner = directPartnerKey(conversation);
+  return partner !== null && blockedKeys.has(partner);
 }
 
 /** What a direct conversation says about its reach: nothing once it reaches the other person. */

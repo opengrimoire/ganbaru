@@ -1,12 +1,14 @@
 import { describe, expect, it } from "vitest";
 import type {
   ChatMessageRead,
+  ChatMessageReference,
   ChatParticipantKind,
   ChatReplyThreadSummaryRead,
   ChatSharedAuthorRead,
 } from "$lib/chat/contracts";
 import {
   applyReplyThreadSummary,
+  inlineReferenceView,
   isChatMessageReactionValue,
   isOwnMessage,
   isTruncatedChatMessage,
@@ -40,6 +42,7 @@ function message(itemId: string, kind: ChatParticipantKind): ChatMessageRead {
     replyThread: null,
     orderKey: "c001",
     awaitingDelivery: false,
+    referenceTargets: [],
     editedAt: null,
     createdAt: "2026-08-04T12:00:00.000Z",
   };
@@ -233,5 +236,34 @@ describe("shared message ownership and grouping", () => {
     expect(messageAuthorGroupKey(first)).not.toBe(messageAuthorGroupKey(second));
     expect(messageAuthorGroupKey({ ...first, sharedAuthor: verified({ participantId: null }) })).toBeNull();
     expect(messageAuthorGroupKey(message("local", "local_user"))).toBe("participant:participant:local");
+  });
+});
+
+describe("inline reference views", () => {
+  const reference: ChatMessageReference = {
+    kind: "channel",
+    metadata: {
+      referenceId: "reference:release",
+      labelSnapshot: "release",
+      startOffset: 0,
+      endOffset: 8,
+      plainTextProjection: "#release",
+    },
+    channelId: "channel:release",
+  };
+
+  it("shows a channel under its current name when this device reads it", () => {
+    expect(inlineReferenceView(reference, "#release", [{ referenceId: "reference:release", title: "launch" }]))
+      .toEqual({ text: "#launch", available: true });
+  });
+
+  it("keeps the posted text and marks the link unavailable when the channel is not on this device", () => {
+    expect(inlineReferenceView(reference, "#release", [{ referenceId: "reference:release", title: null }]))
+      .toEqual({ text: "#release", available: false });
+  });
+
+  it("keeps the posted text for a reference with no listed target", () => {
+    expect(inlineReferenceView(reference, "#release", [{ referenceId: "reference:other", title: null }]))
+      .toEqual({ text: "#release", available: true });
   });
 });

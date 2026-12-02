@@ -197,6 +197,11 @@ pub struct WriteRule {
     /// Columns naming a row of the paired table that must live in the space the row lives in,
     /// so a row never carries the ids of rows outside it.
     pub in_space: &'static [(&'static str, TableId)],
+    /// Columns naming a row of the paired table that must live in the space the row lives in or
+    /// in one of the shared spaces its charter descends from, never a descendant, a sibling, or
+    /// the personal space. Only references use it: a child space admits only people its parent
+    /// admits, so its people already read every row of its ancestors.
+    pub in_space_or_ancestor: &'static [(&'static str, TableId)],
     /// Columns filing the row under a row of the paired table, such as its project, that may
     /// live outside the space. Through a space that roots no row of that table only the owner
     /// writes them, and anyone else only creates a row filed under none, so a share never moves
@@ -232,6 +237,7 @@ impl WriteRule {
             parent_creator: false,
             creator_columns: &[],
             in_space: &[],
+            in_space_or_ancestor: &[],
             anchored: &[],
             activity: None,
             device_local: false,
@@ -285,6 +291,15 @@ impl WriteRule {
     pub const fn in_space(self, columns: &'static [(&'static str, TableId)]) -> Self {
         Self {
             in_space: columns,
+            ..self
+        }
+    }
+
+    /// The same rule, with each column of `columns` naming a row of its table in the same space
+    /// or in a shared space it descends from.
+    pub const fn in_space_or_ancestor(self, columns: &'static [(&'static str, TableId)]) -> Self {
+        Self {
+            in_space_or_ancestor: columns,
             ..self
         }
     }
@@ -867,11 +882,12 @@ pub const CHAT: &[TableScope] = &[
     under(
         chat::CHANNEL_TARGETS_TABLE,
         &[Parent::Key],
-        MESSAGE_PART.in_space(&[
-            ("channel_id", chat::CHANNELS_TABLE),
-            ("source_conversation_id", chat::CONVERSATIONS_TABLE),
-            ("destination_conversation_id", chat::CONVERSATIONS_TABLE),
-        ]),
+        MESSAGE_PART
+            .in_space(&[("destination_conversation_id", chat::CONVERSATIONS_TABLE)])
+            .in_space_or_ancestor(&[
+                ("channel_id", chat::CHANNELS_TABLE),
+                ("source_conversation_id", chat::CONVERSATIONS_TABLE),
+            ]),
     ),
     under(
         chat::ENVIRONMENT_TARGETS_TABLE,
@@ -1298,6 +1314,14 @@ impl Manifest {
                     .collect();
                 let _ = write!(line, " in space {}", columns.join(","));
             }
+            if !write.in_space_or_ancestor.is_empty() {
+                let columns: Vec<String> = write
+                    .in_space_or_ancestor
+                    .iter()
+                    .map(|(column, table)| format!("{column}->{}", table.0))
+                    .collect();
+                let _ = write!(line, " in space or ancestor {}", columns.join(","));
+            }
             if !write.anchored.is_empty() {
                 let columns: Vec<String> = write
                     .anchored
@@ -1377,6 +1401,7 @@ fn write_problems(table: &TableSpec, rule: ScopeRule, write: WriteRule) -> Vec<S
         .creator_columns
         .iter()
         .chain(write.in_space.iter().map(|(column, _)| column))
+        .chain(write.in_space_or_ancestor.iter().map(|(column, _)| column))
         .chain(write.anchored.iter().map(|(column, _)| column))
         .chain(
             write

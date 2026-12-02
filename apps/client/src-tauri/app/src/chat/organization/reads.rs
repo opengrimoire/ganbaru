@@ -5,7 +5,7 @@ use super::common::{
     stored_value_error, u32_value,
 };
 use super::inputs::AWAITING_DELIVERY_SQL;
-use super::workflow::{parse_model_selection, read_message_references};
+use super::workflow::{parse_model_selection, read_message_references, read_reference_targets};
 use super::{
     identifier_error, local_participant_id, now_timestamp, optional_timestamp, persistence_error,
     timestamp, u64_value,
@@ -377,6 +377,7 @@ pub(super) async fn read_message_with(
         None => None,
     };
     let references = read_message_references(pool, &revision_id).await?;
+    let reference_targets = read_reference_targets(pool, &references).await?;
     let attachment_ids = sqlx::query_scalar::<_, String>(
         "SELECT attachment_id FROM chat_communication_attachment_references
          WHERE message_revision_id = ? ORDER BY ordinal",
@@ -442,6 +443,7 @@ pub(super) async fn read_message_with(
         },
         attachment_ids,
         references,
+        reference_targets,
         reply_thread: match root_thread_id {
             Some(thread_id) => Some(read_reply_thread_summary(pool, &thread_id).await?),
             None => None,

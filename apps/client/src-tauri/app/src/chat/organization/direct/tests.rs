@@ -39,6 +39,7 @@ fn post(command_id: &str, conversation_id: &str, markdown: &str) -> PostDirectMe
             value: json!({ "type": "doc", "content": [] }),
         },
         attachment_ids: Vec::new(),
+        references: Vec::new(),
     }
 }
 
@@ -275,7 +276,7 @@ fn a_direct_post_refuses_unknown_and_repeated_attachments() {
 }
 
 #[test]
-fn a_direct_post_refuses_agents_references_reply_threads_and_schedules() {
+fn a_direct_post_refuses_agents_reply_threads_and_schedules() {
     let base = json!({
         "clientCommandId": "command:one",
         "conversationId": DIRECT,
@@ -285,7 +286,6 @@ fn a_direct_post_refuses_agents_references_reply_threads_and_schedules() {
     });
     serde_json::from_value::<PostDirectMessageCommand>(base.clone()).unwrap();
     for (field, value) in [
-        ("references", json!([])),
         ("replyThreadId", json!("thread:one")),
         ("scheduledFor", json!("2026-08-04T19:00:00.000Z")),
         ("invokedAgentId", json!("participant:agent")),
@@ -413,7 +413,7 @@ fn scheduling_a_direct_message_refuses_a_channel_conversation_and_empty_text() {
 }
 
 #[test]
-fn editing_a_scheduled_direct_message_keeps_its_conversation_and_refuses_channel_choices() {
+fn editing_a_scheduled_direct_message_keeps_its_conversation_and_refuses_mentions() {
     tauri::async_runtime::block_on(async {
         let pool = seeded_pool().await;
         schedule(&pool, post("command:later", DIRECT, "draft"))
@@ -421,17 +421,9 @@ fn editing_a_scheduled_direct_message_keeps_its_conversation_and_refuses_channel
             .unwrap();
         let now = now_timestamp().unwrap();
 
-        let mut mentioning = scheduled_edit("hi");
-        mentioning.references = vec![ChatMessageReference::Channel {
-            metadata: ChatReferenceMetadata {
-                reference_id: ChatMessageReferenceId::new("reference:channel").unwrap(),
-                label_snapshot: "test".to_string(),
-                start_offset: 0,
-                end_offset: 5,
-                plain_text_projection: "#test".to_string(),
-            },
-            channel_id: ChatChannelId::new("channel:test").unwrap(),
-        }];
+        let author = local_participant_id(&pool).await.unwrap();
+        let mut mentioning = scheduled_edit("@someone");
+        mentioning.references = vec![mention(&author)];
         let refused = scheduling::apply_scheduled_update(&pool, mentioning, &now).await;
         assert_eq!(refused.unwrap_err().field.as_deref(), Some("references"));
         let mut also = scheduled_edit("hi");
@@ -579,5 +571,155 @@ fn a_scheduled_direct_request_for_another_conversation_fails_visibly() {
             .await
             .unwrap();
         assert_eq!(items, 0);
+    });
+}
+
+/// Puts one message in the fixture channel, whose history a channel link reads from.
+async fn seed_channel_message(pool: &SqlitePool) {
+    let author = local_participant_id(pool).await.unwrap();
+    let now = now_timestamp().unwrap();
+    for statement in [
+        "INSERT INTO chat_conversation_items
+            (id, conversation_id, reply_thread_id, item_kind, order_key, created_at)
+         VALUES ('item:channel', 'conversation:test', NULL, 'message', 'a0', ?1)",
+        "INSERT INTO chat_communication_messages
+            (item_id, author_participant_id, author_label_snapshot, created_at)
+         VALUES ('item:channel', ?2, 'Me', ?1)",
+        "INSERT INTO chat_communication_message_revisions
+            (id, message_item_id, normalized_markdown, rich_content_schema_version,
+             rich_content_data, created_at)
+         VALUES ('revision:channel', 'item:channel', 'hello', 1, '{}', ?1)",
+        "UPDATE chat_communication_messages SET current_revision_id = 'revision:channel'
+         WHERE item_id = 'item:channel'",
+    ] {
+        sqlx::query(statement)
+            .bind(now.as_str())
+            .bind(&author)
+            .execute(pool)
+            .await
+            .unwrap();
+    }
+}
+
+/// A link to the fixture channel as the whole text `#general`.
+fn channel_link() -> ChatMessageReference {
+    ChatMessageReference::Channel {
+        metadata: ChatReferenceMetadata {
+            reference_id: ChatMessageReferenceId::new("reference:channel").unwrap(),
+            label_snapshot: "general".to_string(),
+            start_offset: 0,
+            end_offset: 8,
+            plain_text_projection: "#general".to_string(),
+        },
+        channel_id: ChatChannelId::new("channel:test").unwrap(),
+    }
+}
+
+/// A mention of `participant_id` as the whole text `@someone`.
+fn mention(participant_id: &str) -> ChatMessageReference {
+    ChatMessageReference::Participant {
+        metadata: ChatReferenceMetadata {
+            reference_id: ChatMessageReferenceId::new("reference:mention").unwrap(),
+            label_snapshot: "someone".to_string(),
+            start_offset: 0,
+            end_offset: 8,
+            plain_text_projection: "@someone".to_string(),
+        },
+        participant_id: ChatParticipantId::new(participant_id).unwrap(),
+        participant_kind: ChatParticipantKind::Human,
+    }
+}
+
+#[test]
+fn a_direct_post_links_a_project_channel_and_reads_the_link_back() {
+    tauri::async_runtime::block_on(async {
+        let pool = seeded_pool().await;
+        seed_channel_message(&pool).await;
+        let mut request = post("command:link", DIRECT, "#general");
+        request.references = vec![channel_link()];
+        let posted = write(&pool, &request).await.unwrap();
+        assert_eq!(posted.references.len(), 1);
+        let ChatMessageReference::Channel { channel_id, .. } = &posted.references[0] else {
+            panic!("the link reads back as a channel");
+        };
+        assert_eq!(channel_id.as_str(), "channel:test");
+        let destination: String = sqlx::query_scalar(
+            "SELECT destination_conversation_id FROM chat_channel_reference_targets",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(destination, DIRECT);
+        let title: String =
+            sqlx::query_scalar("SELECT name FROM chat_channels WHERE id = 'channel:test'")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(posted.reference_targets.len(), 1);
+        assert_eq!(
+            posted.reference_targets[0].title.as_deref(),
+            Some(title.as_str())
+        );
+
+        // A link whose channel is not on this device reads with no title, so it shows as unavailable.
+        let ChatMessageReference::Channel { metadata, .. } = channel_link() else {
+            unreachable!()
+        };
+        let missing = ChatMessageReference::Channel {
+            metadata,
+            channel_id: ChatChannelId::new("channel:elsewhere").unwrap(),
+        };
+        let targets = super::super::workflow::read_reference_targets(&pool, &[missing])
+            .await
+            .unwrap();
+        assert_eq!(targets.len(), 1);
+        assert_eq!(targets[0].title, None);
+    });
+}
+
+#[test]
+fn a_direct_post_refuses_mentions_and_links_outside_its_text() {
+    tauri::async_runtime::block_on(async {
+        let pool = seeded_pool().await;
+        seed_channel_message(&pool).await;
+        let author = local_participant_id(&pool).await.unwrap();
+        let mut mentioning = post("command:mention", DIRECT, "@someone");
+        mentioning.references = vec![mention(&author)];
+        let refused = write(&pool, &mentioning).await.unwrap_err();
+        assert_eq!(refused.field.as_deref(), Some("references"));
+        let mut outside = post("command:outside", DIRECT, "#gen");
+        outside.references = vec![channel_link()];
+        let refused = write(&pool, &outside).await.unwrap_err();
+        assert_eq!(refused.field.as_deref(), Some("references"));
+        let count: i64 = sqlx::query_scalar("SELECT count(*) FROM chat_message_references")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(count, 0, "a refused post writes no reference");
+    });
+}
+
+#[test]
+fn a_scheduled_direct_message_keeps_its_channel_link_through_an_edit() {
+    tauri::async_runtime::block_on(async {
+        let pool = seeded_pool().await;
+        seed_channel_message(&pool).await;
+        let mut message = post("command:later", DIRECT, "#general");
+        message.references = vec![channel_link()];
+        let stored = schedule(&pool, message).await.unwrap();
+        assert_eq!(stored.references.len(), 1);
+        let now = now_timestamp().unwrap();
+        let mut edit = scheduled_edit("#general");
+        edit.references = vec![channel_link()];
+        let edited = scheduling::apply_scheduled_update(&pool, edit, &now)
+            .await
+            .unwrap();
+        assert_eq!(edited.references.len(), 1);
+        let stored: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM chat_scheduled_message_references")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(stored, 1);
     });
 }

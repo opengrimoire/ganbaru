@@ -1,5 +1,10 @@
 import { chatParticipantDisplayName } from "$lib/chat/agents/participant-display";
-import type { ChatMessageRead, ChatReplyThreadSummaryRead } from "$lib/chat/contracts";
+import type {
+  ChatMessageRead,
+  ChatMessageReference,
+  ChatReferenceTargetRead,
+  ChatReplyThreadSummaryRead,
+} from "$lib/chat/contracts";
 
 export interface ChatMessageReactionParticipant {
   participantId: string;
@@ -197,4 +202,26 @@ export function toggleChatMessageReactionParticipant(
   return reactions.map((entry, index) => index === reactionIndex
     ? { ...entry, participants }
     : entry);
+}
+
+/** How one inline reference shows in a posted message. */
+export interface InlineReferenceView {
+  text: string;
+  /** Whether the target is on this device, so the reference opens it. */
+  available: boolean;
+}
+
+/**
+ * Shows a reference under its target's current title when this device reads the target, and as unavailable under
+ * its posted text when the target is not on this device. A reference with no listed target keeps its posted text.
+ */
+export function inlineReferenceView(
+  reference: ChatMessageReference,
+  postedText: string,
+  targets: readonly ChatReferenceTargetRead[],
+): InlineReferenceView {
+  const target = targets.find((entry) => entry.referenceId === reference.metadata.referenceId);
+  if (!target) return { text: postedText, available: true };
+  if (target.title === null) return { text: postedText, available: false };
+  return { text: reference.kind === "channel" ? `#${target.title}` : target.title, available: true };
 }

@@ -317,6 +317,7 @@ export const chat = {
     worktreeReference: "Árbol de trabajo administrado existente",
     targetUnavailable: "Este destino de ejecución no está disponible.",
     referenceChannel: "Referenciar un canal",
+    referenceUnavailable: "No disponible en este dispositivo",
     referencePeopleAndResources: "Referenciar personas y recursos del proyecto",
     noReferenceResults: "Ninguna referencia coincide con tu búsqueda.",
     you: "Tú",

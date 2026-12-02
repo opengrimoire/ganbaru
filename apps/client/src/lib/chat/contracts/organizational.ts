@@ -709,7 +709,10 @@ export interface ChatMessageRead {
   richContent: VersionedJson;
   attachmentIds: ChatAttachmentId[];
   references: ChatMessageReference[];
+  /** What this device reads of each channel reference's target, in reference order. */
+  referenceTargets: ChatReferenceTargetRead[];
   replyThread: ChatReplyThreadSummaryRead | null;
+  /** Position within its scope| null;
   /** Position within its scope; messages order by `(orderKey, itemId)`. */
   orderKey: string;
   editedAt: UtcTimestamp | null;
@@ -717,6 +720,12 @@ export interface ChatMessageRead {
   createdAt: UtcTimestamp;
   /** Whether the message is a reply waiting for running work, or one cancelled before it reached a run. The timeline leaves it out, and the queue of its work lists a waiting one. */
   awaitingDelivery: boolean;
+}
+
+/** A reference's target as this device reads it now: its current title, or `null` when the target is not on this device, so the reference shows as unavailable under its posted label. */
+export interface ChatReferenceTargetRead {
+  referenceId: ChatMessageReferenceId;
+  title: string | null;
 }
 
 export interface ChatChannelPageRead {
@@ -944,7 +953,7 @@ export interface CreateChatAgentRequest {
   policy: ChatAgentPolicyInput;
 }
 
-/** A message to a direct conversation: text and attachments, with no agents, references, reply threads, or scheduling. */
+/** A message to a direct conversation: text, attachments, and links to its project's channels, with no agents, mentions, or reply threads. */
 export interface PostDirectMessageRequest {
   clientCommandId: ChatCommandId;
   conversationId: ChatConversationId;
@@ -952,6 +961,8 @@ export interface PostDirectMessageRequest {
   richContent: VersionedJson;
   /** This device's attachments, in order, which the post copies into the message. */
   attachmentIds: ChatAttachmentId[];
+  /** Channel links in the text; a direct message carries no other reference. */
+  references: ChatMessageReference[];
 }
 
 export interface PostChatMessageRequest {

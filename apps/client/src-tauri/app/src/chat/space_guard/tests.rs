@@ -436,13 +436,10 @@ const GUARDED: &[(&str, &str)] = &[
     ),
     ("chat_review_assignment", "review_assignment"),
     ("chat_confirm_push_request", "answer_push_request"),
-    (
-        "chat_send_scheduled_message_now",
-        "send_scheduled_message_now",
-    ),
+    ("chat_send_scheduled_message_now", "post_stored_request"),
     (
         "chat_dispatch_due_scheduled_messages",
-        "dispatch_due_scheduled_messages",
+        "post_stored_request",
     ),
 ];
 

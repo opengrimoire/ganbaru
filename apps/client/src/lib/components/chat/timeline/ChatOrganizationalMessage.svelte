@@ -5,7 +5,7 @@
   import { getAllContexts, mount, unmount, untrack } from "svelte";
   import { openChatExternalUrl } from "$lib/api/chat";
   import { ORGANIZATIONAL_REFERENCE_SLOT_ATTRIBUTE, renderOrganizationalMarkdown, type RenderedOrganizationalMarkdown } from "$lib/chat/timeline/organizational-markdown";
-  import { isTruncatedChatMessage, organizationalMessageAuthor } from "$lib/chat/timeline/organizational-message-model";
+  import { inlineReferenceView, isTruncatedChatMessage, organizationalMessageAuthor } from "$lib/chat/timeline/organizational-message-model";
   import { chatAgentUpdatePresentation, chatFailureTechnicalDetail, type ChatAgentFailureCause } from "$lib/chat/timeline/agent-update";
   import { chatErrorMessage } from "$lib/chat/error-presentation";
   import Notice from "$lib/components/ui/Notice.svelte";
@@ -150,6 +150,8 @@
   $effect(() => {
     const root = copy;
     const { slots } = renderedCopy;
+    // A renamed or missing target remounts the references with its current title.
+    void message.referenceTargets;
     if (!root) return;
     const mounted: ReturnType<typeof mount>[] = [];
     const filled: HTMLElement[] = [];
@@ -173,7 +175,7 @@
             },
           }));
         } else {
-          target.append(referenceButton(reference, slot.text));
+          target.append(referenceControl(reference, slot.text));
         }
       }
     });
@@ -190,12 +192,23 @@
     return () => root.removeEventListener("click", openExternalLink);
   });
 
-  /** Builds the inline control for a channel, working folder, path, or environment reference. */
-  function referenceButton(reference: ChatMessageReference, text: string): HTMLButtonElement {
+  /**
+   * Builds the inline control for a channel, working folder, path, or environment reference, or a plain label for a
+   * reference whose target is not on this device.
+   */
+  function referenceControl(reference: ChatMessageReference, postedText: string): HTMLElement {
+    const view = inlineReferenceView(reference, postedText, message.referenceTargets);
+    if (!view.available) {
+      const label = document.createElement("span");
+      label.className = "inline-reference unavailable";
+      label.textContent = view.text;
+      label.title = t("chat.organization.referenceUnavailable");
+      return label;
+    }
     const button = document.createElement("button");
     button.type = "button";
     button.className = "inline-reference";
-    button.textContent = text;
+    button.textContent = view.text;
     button.addEventListener("click", () => openReference(reference));
     return button;
   }
@@ -323,6 +336,7 @@
   .message-copy { overflow-wrap:anywhere; color:var(--foreground); font-size:var(--chat-organizational-font-size,calc(0.875rem * var(--type-scale))); line-height:var(--chat-organizational-line-height,calc(1.3125rem * var(--type-scale))); }
   .message-copy :global(.inline-reference) { display:inline; border-radius:0.25rem; background:color-mix(in srgb,var(--primary) 10%,transparent); padding-inline:0.1rem; color:color-mix(in srgb,var(--primary) 76%,var(--foreground)); font:inherit; }
   .message-copy :global(.inline-reference:hover),.message-copy :global(.inline-reference:focus-visible) { text-decoration:underline; }
+  .message-copy :global(.inline-reference.unavailable) { background:var(--accent); color:var(--muted-foreground); text-decoration:line-through; }
   .message-failure { font-size:var(--chat-organizational-font-size,calc(0.875rem * var(--type-scale))); }
   .message-failure :global(.notice) { line-height:var(--chat-organizational-line-height,calc(1.3125rem * var(--type-scale))); }
   .message-elision { margin-top:0.2rem; color:var(--muted-foreground); font-size:var(--chat-organizational-time-font-size,calc(0.6875rem * var(--type-scale))); font-style:italic; }

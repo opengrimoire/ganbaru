@@ -1,8 +1,14 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { ChatAssignmentTargetRead, ChatMessageReference, ChatParticipantRead } from "$lib/chat/contracts";
+import type {
+  ChatAssignmentTargetRead,
+  ChatChannelRead,
+  ChatMessageReference,
+  ChatParticipantRead,
+} from "$lib/chat/contracts";
 import {
   candidateIsDisabled,
   candidateReference,
+  channelReferenceCandidates,
   firstPickerIndex,
   groupReferenceCandidates,
   inferAssignmentTarget,
@@ -238,5 +244,76 @@ describe("inferAssignmentTarget", () => {
 
   it("returns null when the default is ineligible and nothing is referenced", () => {
     expect(inferAssignmentTarget([], [target("env-default", { isDefault: true, eligible: false })])).toBeNull();
+  });
+});
+
+describe("channelReferenceCandidates", () => {
+  function channel(id: string, projectId: string, name: string, overrides: Partial<ChatChannelRead> = {}): ChatChannelRead {
+    return {
+      id,
+      conversationId: `conversation:${id}`,
+      projectId,
+      name,
+      topic: "",
+      isDefault: false,
+      memberships: [],
+      messageCount: 0,
+      unreadCount: 0,
+      unreadReplyCount: 0,
+      unseenFailure: false,
+      audience: "project",
+      latestPreview: null,
+      lastActivityAt: "2026-08-02T08:00:00Z",
+      attentionState: null,
+      revision: 1,
+      archivedAt: null,
+      createdAt: "2026-08-02T08:00:00Z",
+      updatedAt: "2026-08-02T08:00:00Z",
+      ...overrides,
+    };
+  }
+
+  const ancestry: Record<string, string> = { alpha: "Work / Alpha", beta: "Home / Beta" };
+  const options = {
+    currentProjectId: "beta",
+    currentProjectGroup: "This project",
+    ancestry: (entry: ChatChannelRead) => ancestry[entry.projectId] ?? entry.projectId,
+  };
+
+  it("lists the current project's channels first, then other projects by group and name", () => {
+    const candidates = channelReferenceCandidates([
+      channel("a2", "alpha", "release"),
+      channel("b1", "beta", "general"),
+      channel("a1", "alpha", "design"),
+      channel("b0", "beta", "backlog"),
+    ], "", options);
+
+    expect(candidates.map((candidate) => [candidate.group, candidate.label])).toEqual([
+      ["This project", "#backlog"],
+      ["This project", "#general"],
+      ["Work / Alpha", "#design"],
+      ["Work / Alpha", "#release"],
+    ]);
+    expect(candidates[0]).toMatchObject({ kind: "channel", key: "channel:b0", description: "Home / Beta" });
+  });
+
+  it("leaves out archived channels and channels the whole project cannot read", () => {
+    const candidates = channelReferenceCandidates([
+      channel("open", "beta", "open"),
+      channel("archived", "beta", "archived", { archivedAt: "2026-08-02T09:00:00Z" }),
+      channel("private", "beta", "private", { audience: "private" }),
+    ], "", options);
+
+    expect(candidates.map((candidate) => candidate.key)).toEqual(["channel:open"]);
+  });
+
+  it("matches the query against the name and the group and project, ignoring case and spaces", () => {
+    const channels = [channel("a1", "alpha", "Design"), channel("b1", "beta", "general")];
+
+    expect(channelReferenceCandidates(channels, " DES ", options).map((candidate) => candidate.key))
+      .toEqual(["channel:a1"]);
+    expect(channelReferenceCandidates(channels, "home", options).map((candidate) => candidate.key))
+      .toEqual(["channel:b1"]);
+    expect(channelReferenceCandidates(channels, "missing", options)).toEqual([]);
   });
 });

@@ -15,7 +15,7 @@ use ganbaru_sync::manifest::vault::{
     chat::{CHANNELS_TABLE, CONVERSATIONS_TABLE},
     projects::PROJECTS_TABLE,
 };
-use ganbaru_sync::scope::{Home, Resolver, Unresolved};
+use ganbaru_sync::scope::{Home, Resolver, Unresolved, shared_ancestors};
 use ganbaru_sync_contracts::{SpaceId, TableId, chat_agents::participant_person};
 use sqlx::{SqliteConnection, SqlitePool};
 
@@ -205,9 +205,10 @@ pub(crate) async fn require_project_capability(
 
 /// Refuses a post into a shared space that names what no other person of the space can
 /// resolve or may read: a device-local or built-in agent, an execution environment of this
-/// device, or a channel outside the space. A person, a published agent, a channel of the same
-/// space, and working folder and workspace path references are allowed, as the write rules of
-/// the space allow them.
+/// device, or a channel outside the space and the spaces it descends from. A person, a published
+/// agent, a channel of the same space or of an ancestor (the project channels a private channel
+/// or direct conversation sits under), and working folder and workspace path references are
+/// allowed, as the write rules of the space allow them.
 pub(crate) async fn require_shareable_references(
     pool: &SqlitePool,
     home: ConversationHome,
@@ -234,12 +235,15 @@ pub(crate) async fn require_shareable_references(
                     false,
                 ));
             }
-            ChatMessageReference::Channel { channel_id, .. }
-                if channel_home(pool, channel_id.as_str()).await? != Home::Space(space) =>
-            {
+            ChatMessageReference::Channel { channel_id, .. } => {
+                let target = channel_home(pool, channel_id.as_str()).await?;
+                let mut conn = pool.acquire().await.map_err(guard_error)?;
+                if space_reaches(&mut conn, space, target).await? {
+                    continue;
+                }
                 return Err(ChatError::new(
                     ChatErrorCode::Permission,
-                    "Only channels of this shared space can be referenced here",
+                    "Only channels of this shared space or its project can be referenced here",
                     false,
                 ));
             }
@@ -247,6 +251,64 @@ pub(crate) async fn require_shareable_references(
         }
     }
     Ok(())
+}
+
+/// Whether every person of shared space `space` may read rows homed in `target`: rows of the
+/// space itself or of a shared space it descends from, since a child space admits only people
+/// its parent admits and loses them when the parent removes them. A personal, pending, or
+/// unresolved home is never readable from a shared space.
+async fn space_reaches(
+    conn: &mut SqliteConnection,
+    space: SpaceId,
+    target: Home,
+) -> ChatResult<bool> {
+    let Home::Space(target) = target else {
+        return Ok(false);
+    };
+    if target == space {
+        return Ok(true);
+    }
+    Ok(shared_ancestors(conn, space)
+        .await
+        .map_err(guard_error)?
+        .contains(&target))
+}
+
+/// Who may read a channel a message references, as judged from where the message is posted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ReferenceAudience {
+    /// The message is posted in the personal space, so the referenced channel's memberships
+    /// decide who may read it.
+    Personal,
+    /// The channel lives in the message's shared space or one it descends from, so every person
+    /// who reads the message may read the channel.
+    Reached,
+    /// The channel lives outside the message's shared space and the spaces it descends from.
+    Outside,
+}
+
+/// Who may read conversation `source_conversation_id` when a message posted to conversation
+/// `destination_conversation_id` references it, read on `conn` so a caller inside a transaction
+/// reads its own snapshot.
+pub(crate) async fn reference_audience_on(
+    conn: &mut SqliteConnection,
+    destination_conversation_id: &str,
+    source_conversation_id: &str,
+) -> ChatResult<ReferenceAudience> {
+    let ConversationHome::Shared(space) =
+        conversation_home_on(conn, destination_conversation_id).await?
+    else {
+        return Ok(ReferenceAudience::Personal);
+    };
+    let source = match conversation_home_on(conn, source_conversation_id).await? {
+        ConversationHome::Personal => Home::Personal,
+        ConversationHome::Shared(source) => Home::Space(source),
+    };
+    Ok(if space_reaches(conn, space, source).await? {
+        ReferenceAudience::Reached
+    } else {
+        ReferenceAudience::Outside
+    })
 }
 
 /// The home of channel `channel_id`, or the personal space for a channel with no merge state.

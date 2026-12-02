@@ -1,14 +1,15 @@
 //! Direct conversations in the Chat timeline: reading a page of a direct message conversation,
 //! posting a message to one, and scheduling one. A direct conversation carries people's
-//! messages only, so a post names text and attachments and never an agent, reference, or reply
-//! thread. Its attachment references are homed with the message in the conversation's own
-//! space, so their files reach only its two people. A scheduled message waits in its author's
-//! personal space and posts through the same write path.
+//! messages only, so a post names text, attachments, and links to channels its two people may
+//! read, and never an agent, a mention, a folder, or a reply thread. Its attachment references
+//! are homed with the message in the conversation's own space, so their files reach only its
+//! two people. A scheduled message waits in its author's personal space and posts through the
+//! same write path.
 
 use super::common::{
     AttachmentSource, ScheduledPostTarget, conversation_item_id, map_command_receipt_error,
     message_revision_id, scheduled_post_ids, serialization_error, this_device_id,
-    validate_attachment_ids, validate_message_size,
+    validate_attachment_ids, validate_message_references, validate_message_size,
 };
 use super::workflow::{
     CommunicationMessageWrite, MessageAuthor, MessageContent, insert_communication_message,
@@ -26,8 +27,8 @@ use ganbaru_sync::manifest::scopes::Capability;
 use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
 
-/// A message to a direct conversation: text and this device's attachments, and nothing that
-/// names an agent, reference, or reply thread, which unknown fields refuse.
+/// A message to a direct conversation: text, this device's attachments, and channel links, and
+/// nothing that names an agent or a reply thread, which unknown fields refuse.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PostDirectMessageCommand {
@@ -41,6 +42,10 @@ pub struct PostDirectMessageCommand {
     pub rich_content: VersionedJson,
     /// This device's attachments, in order, copied into the message by value.
     pub attachment_ids: Vec<ChatAttachmentId>,
+    /// Inline links in the text, each to a channel of the project or of this conversation's
+    /// space.
+    #[serde(default)]
+    pub references: Vec<ChatMessageReference>,
 }
 
 /// A direct message to send later, once or on a repeat rule, from this device.
@@ -186,7 +191,7 @@ async fn post_direct_message(
     request: &PostDirectMessageCommand,
 ) -> ChatResult<ChatMessageRead> {
     let conversation = read_direct_conversation(pool, &request.conversation_id).await?;
-    space_guard::require_conversation_capability(
+    let home = space_guard::require_conversation_capability(
         pool,
         device_id,
         request.conversation_id.as_str(),
@@ -194,6 +199,7 @@ async fn post_direct_message(
         Capability::Comment,
     )
     .await?;
+    space_guard::require_shareable_references(pool, home, &request.references).await?;
     write_direct_message(pool, request, None).await
 }
 
@@ -212,7 +218,7 @@ pub(super) async fn post_scheduled_direct_message(
         return Ok(PostOutcome::Refused(refusal));
     }
     let conversation = read_direct_conversation(pool, &request.conversation_id).await?;
-    space_guard::require_conversation_capability(
+    let home = space_guard::require_conversation_capability(
         pool,
         device_id,
         request.conversation_id.as_str(),
@@ -220,6 +226,7 @@ pub(super) async fn post_scheduled_direct_message(
         Capability::Comment,
     )
     .await?;
+    space_guard::require_shareable_references(pool, home, &request.references).await?;
     write_direct_message(pool, request, Some(send))
         .await
         .map(PostOutcome::Posted)
@@ -235,6 +242,17 @@ pub(super) fn validate_direct_message(request: &PostDirectMessageCommand) -> Cha
         ));
     }
     validate_message_size(&request.normalized_markdown, &request.rich_content)?;
+    if request
+        .references
+        .iter()
+        .any(|reference| !matches!(reference, ChatMessageReference::Channel { .. }))
+    {
+        return Err(ChatError::validation(
+            "references",
+            "A direct message links channels only",
+        ));
+    }
+    validate_message_references(&request.normalized_markdown, &request.references)?;
     validate_attachment_ids(&request.attachment_ids)
 }
 
@@ -371,7 +389,7 @@ async fn write_direct_message(
             content: MessageContent {
                 normalized_markdown: &request.normalized_markdown,
                 rich_content: &request.rich_content,
-                references: &[],
+                references: &request.references,
             },
             attachments,
             invoked_agent_id: None,

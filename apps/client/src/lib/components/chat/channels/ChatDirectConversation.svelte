@@ -11,6 +11,7 @@
   import {
     importChatImage,
     importChatTextSnippet,
+    listChatNavigationChannels,
     listScheduledChatDirectMessages,
     pickChatImages,
     postChatDirectMessage,
@@ -30,7 +31,9 @@
   import { listenSyncApplied } from "$lib/api/sync";
   import type {
     ChatAttachmentRead,
+    ChatChannelRead,
     ChatDirectPosting,
+    ChatMessageReference,
     ChatRecurrenceSpec,
     ChatScheduledMessageRead,
     PostDirectMessageRequest,
@@ -43,6 +46,19 @@
   import { DIRECT_MESSAGE_TOOLBAR_ACTIONS } from "$lib/chat/timeline/message-action-target";
   import { parseProjectIcon } from "$lib/projects/icons/values";
   import { ChatComposerEditor, type ChatComposerEditorChange } from "$lib/chat/composer/editor";
+  import {
+    chatReferenceTriggerAtCaret,
+    rebaseChatMessageReferences,
+    type ChatReferenceTrigger,
+  } from "$lib/chat/composer/message-references";
+  import {
+    candidateReference,
+    channelReferenceCandidates,
+    firstPickerIndex,
+    lastPickerIndex,
+    nextPickerIndex,
+    type ReferenceCandidate,
+  } from "$lib/chat/composer/reference-candidates";
   import {
     chatComposerDocumentFromText,
     chatComposerDocumentVersioned,
@@ -69,7 +85,10 @@
   import { buildChannelFeedRows } from "$lib/chat/timeline/channel-feed-rows";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { useChat, type ChatDirectConversationTarget } from "$lib/stores/chat.svelte";
+  import { useProjects } from "$lib/stores/projects.svelte";
+  import { isAppFloatingSurfaceTarget } from "$lib/utils";
   import ChatComposerFrame from "$lib/components/chat/composer/ChatComposerFrame.svelte";
+  import ChatReferencePickerMenu from "$lib/components/chat/composer/ChatReferencePickerMenu.svelte";
   import ChatScheduledEditBar from "$lib/components/chat/composer/ChatScheduledEditBar.svelte";
   import ChatScheduledMessagesSummary from "$lib/components/chat/composer/ChatScheduledMessagesSummary.svelte";
   import ChatScheduleMenuAnchor from "$lib/components/chat/composer/ChatScheduleMenuAnchor.svelte";
@@ -83,6 +102,7 @@
   const localization = getLocalization();
   const { t } = localization;
   const chat = useChat();
+  const projects = useProjects();
 
   /** The read of the newest page, keyed by token so a late answer never replaces a newer one. */
   type LatestRead =
@@ -128,6 +148,16 @@
     draftRecurrence: ChatRecurrenceSpec | null;
   };
 
+  /**
+   * The `#` picker for the project's channels, keyed by token so a late read never fills a newer query; a failed
+   * read keeps the picker open with its error and a retry.
+   */
+  type ChannelPicker =
+    | { phase: "closed" }
+    | { phase: "loading"; trigger: ChatReferenceTrigger; token: number; entries: readonly ReferenceCandidate[]; index: number }
+    | { phase: "ready"; trigger: ChatReferenceTrigger; entries: readonly ReferenceCandidate[]; index: number }
+    | { phase: "failed"; trigger: ChatReferenceTrigger; message: string };
+
   /** Text entry focuses on mount only where a keyboard is expected, so a touch layout does not raise one unasked. */
   const focusEditorOnMount = BUILD_PLATFORM_PROFILE.shell === "desktop";
   /** Whether this device binds working folders itself and opens the system image dialog, as desktops do. */
@@ -142,6 +172,11 @@
   let posting = $state<ChatDirectPosting | null>(null);
   let draft = $state.raw<ChatComposerDocument>(savedDraft?.document ?? chatComposerDocumentFromText(""));
   let draftMarkdown = $state(savedDraft?.markdown ?? "");
+  let draftReferences = $state.raw<readonly ChatMessageReference[]>(savedDraft?.references ?? []);
+  let picker = $state.raw<ChannelPicker>({ phase: "closed" });
+  let pickerToken = 0;
+  let pickerRoot = $state<HTMLDivElement | null>(null);
+  let composerRoot = $state<HTMLDivElement | null>(null);
   let attachments = $state.raw<readonly ChatAttachmentRead[]>(savedDraft?.attachments ?? []);
   let primaryFolder = $state.raw<PrimaryFolderRead>({ phase: "loading", token: 0 });
   let attachError = $state<string | null>(null);
@@ -343,15 +378,15 @@
     loadScheduled();
   }
 
-  /** Names the draft by its text, attachments, and delivery, so a retry reuses a command id only for the same message. */
+  /** Names the draft by its text, links, attachments, and delivery, so a retry reuses a command id only for the same message. */
   function draftContent(): string {
-    return JSON.stringify([draftMarkdown, attachments.map((attachment) => attachment.id), scheduledFor, scheduledRecurrence]);
+    return JSON.stringify([draftMarkdown, draftReferences, attachments.map((attachment) => attachment.id), scheduledFor, scheduledRecurrence]);
   }
 
   function saveDraft(): void {
     // The draft set aside for a scheduled message edit stays as it was until the edit ends.
     if (scheduledEdit) return;
-    chat.saveDirectDraft(target.conversationId, { document: draft, markdown: draftMarkdown, attachments });
+    chat.saveDirectDraft(target.conversationId, { document: draft, markdown: draftMarkdown, references: draftReferences, attachments });
     // An edited draft is another message, so a failed post of the earlier one is not retried as this one.
     if (send.phase === "failed" && send.content !== draftContent()) send = { phase: "idle" };
   }
@@ -359,21 +394,128 @@
   function handleChange(change: ChatComposerEditorChange): void {
     draft = change.document;
     draftMarkdown = change.markdown;
+    draftReferences = change.references;
     refusal = null;
     saveDraft();
+    const end = change.plainText.length;
+    updatePicker(change.plainText, editor?.selection() ?? { start: end, end }, change.references);
   }
 
   /** Puts a picked native emoji in place of the draft selection and keeps the caret after it. */
   function insertEmoji(value: string): void {
     const icon = parseProjectIcon(value);
     if (icon.kind !== "emoji") return;
+    const previousText = chatComposerPlainText(draft);
     const next = replaceChatComposerText(draft, selection, icon.emoji);
+    draftReferences = rebaseChatMessageReferences(
+      previousText,
+      chatComposerPlainText(next.document),
+      draftReferences,
+      selection.start,
+      selection.end,
+    );
     draft = next.document;
     draftMarkdown = chatComposerMarkdown(next.document);
     selection = { start: next.selection.end, end: next.selection.end };
-    editor?.setDocument(draft);
+    editor?.setDocument(draft, draftReferences);
     editor?.focus(selection);
     saveDraft();
+  }
+
+  /** Opens, refines, or closes the `#` picker for the caret; a direct message links channels only. */
+  function updatePicker(
+    text: string,
+    caret: ChatComposerSelection,
+    references: readonly ChatMessageReference[],
+  ): void {
+    const trigger = closed === null ? chatReferenceTriggerAtCaret(text, caret, references) : null;
+    if (trigger?.kind !== "channel") {
+      closePicker();
+      return;
+    }
+    const token = ++pickerToken;
+    // While the query is refined, the current results stay until the new ones replace them.
+    picker = picker.phase === "ready" || picker.phase === "loading"
+      ? { phase: "loading", trigger, token, entries: picker.entries, index: picker.index }
+      : { phase: "loading", trigger, token, entries: [], index: 0 };
+    listChatNavigationChannels().then(
+      (channels) => {
+        if (picker.phase !== "loading" || picker.token !== token) return;
+        const entries = channelReferenceCandidates(
+          channels.filter((channel) => channel.projectId === target.projectId),
+          trigger.query,
+          {
+            currentProjectId: target.projectId,
+            currentProjectGroup: t("chat.organization.currentProjectChannels"),
+            ancestry: channelAncestry,
+          },
+        );
+        picker = { phase: "ready", trigger, entries, index: firstPickerIndex(entries) };
+      },
+      (error: unknown) => {
+        if (picker.phase !== "loading" || picker.token !== token) return;
+        picker = { phase: "failed", trigger, message: chatErrorMessage(error) };
+      },
+    );
+  }
+
+  /** Reads the picker's query again after a failed read. */
+  function retryPicker(): void {
+    if (!editor) return;
+    updatePicker(editor.plainText(), editor.selection(), editor.messageReferences());
+  }
+
+  function closePicker(): void {
+    pickerToken += 1;
+    picker = { phase: "closed" };
+  }
+
+  /** The group and project a channel belongs to, which the picker shows under its name. */
+  function channelAncestry(channel: ChatChannelRead): string {
+    const project = projects.projects.find((entry) => entry.id === channel.projectId);
+    const group = projects.groups.find((entry) => entry.id === project?.groupId);
+    return [group?.name, project?.name].filter(Boolean).join(" / ") || channel.projectId;
+  }
+
+  /** Puts the chosen channel in place of the typed `#` query as a link. */
+  function chooseChannel(candidate: ReferenceCandidate): void {
+    if (picker.phase === "closed" || !editor) return;
+    const reference = candidateReference(candidate);
+    const { trigger } = picker;
+    closePicker();
+    if (reference) editor.insertReference(trigger.start, trigger.end, reference);
+  }
+
+  /** Closes the picker on a press outside it and outside the composer. */
+  function closePickerOutside(event: PointerEvent): void {
+    if (picker.phase === "closed" || !(event.target instanceof Node)) return;
+    if (pickerRoot?.contains(event.target) || composerRoot?.contains(event.target) || isAppFloatingSurfaceTarget(event.target)) return;
+    closePicker();
+  }
+
+  /** Moves through or chooses from the open picker; returns whether the key was used. */
+  function handlePickerKey(event: KeyboardEvent): boolean {
+    if (picker.phase === "closed") return false;
+    if (event.key === "Escape") {
+      event.preventDefault();
+      closePicker();
+      return true;
+    }
+    if (picker.phase !== "ready") return false;
+    const { entries, index } = picker;
+    let next: number | null = null;
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") next = nextPickerIndex(entries, index, event.key === "ArrowDown" ? 1 : -1);
+    else if (event.key === "Home") next = firstPickerIndex(entries);
+    else if (event.key === "End") next = lastPickerIndex(entries);
+    else if ((event.key === "Enter" || event.key === "Tab") && entries[index]) {
+      event.preventDefault();
+      chooseChannel(entries[index]);
+      return true;
+    }
+    if (next === null) return false;
+    event.preventDefault();
+    picker = { ...picker, index: next };
+    return true;
   }
 
   /** Loads the emoji picker on first use; it then mounts already open. */
@@ -525,12 +667,19 @@
     saveDraft();
   }
 
-  /** Puts a document and its attachments in the editor, as when an edit starts or ends. */
-  function loadEditor(document: ChatComposerDocument, markdown: string, nextAttachments: readonly ChatAttachmentRead[]): void {
+  /** Puts a document with its links and attachments in the editor, as when an edit starts or ends. */
+  function loadEditor(
+    document: ChatComposerDocument,
+    markdown: string,
+    references: readonly ChatMessageReference[],
+    nextAttachments: readonly ChatAttachmentRead[],
+  ): void {
+    closePicker();
     draft = document;
     draftMarkdown = markdown;
+    draftReferences = references;
     attachments = nextAttachments;
-    editor?.setDocument(document);
+    editor?.setDocument(document, references);
     editor?.focus();
   }
 
@@ -554,7 +703,7 @@
       ? { rule: { ...recurrence.rule }, timeZone: recurrence.timeZone, quietPolicy: recurrence.quietPolicy }
       : null;
     scheduleError = null;
-    loadEditor(parseChatComposerDocument(message.richContent, message.normalizedMarkdown), message.normalizedMarkdown, []);
+    loadEditor(parseChatComposerDocument(message.richContent, message.normalizedMarkdown), message.normalizedMarkdown, message.references, []);
     if (ids.length > 0) void loadEditedAttachments(message.id, ids);
   }
 
@@ -582,7 +731,7 @@
     const saved = chat.directDraft(target.conversationId);
     scheduledFor = ended.draftScheduledFor;
     scheduledRecurrence = ended.draftRecurrence;
-    loadEditor(saved?.document ?? chatComposerDocumentFromText(""), saved?.markdown ?? "", saved?.attachments ?? []);
+    loadEditor(saved?.document ?? chatComposerDocumentFromText(""), saved?.markdown ?? "", saved?.references ?? [], saved?.attachments ?? []);
   }
 
   function discardScheduledEdit(): void {
@@ -619,7 +768,7 @@
         normalizedMarkdown: draftMarkdown,
         richContent: chatComposerDocumentVersioned(draft),
         attachmentIds: attachments.map((attachment) => attachment.id),
-        references: [],
+        references: [...draftReferences],
         alsoSendToChannel: false,
         recurrence: scheduledRecurrence,
       });
@@ -647,6 +796,7 @@
     if (send.phase === "sending" || closed !== null || !hasContent || tooLarge) return;
     const markdown = draftMarkdown;
     const sent = attachments;
+    const references = draftReferences;
     const when = scheduledFor;
     const recurrence = scheduledRecurrence;
     const content = draftContent();
@@ -665,6 +815,7 @@
         normalizedMarkdown: markdown,
         richContent: chatComposerDocumentVersioned(draft),
         attachmentIds: sent.map((attachment) => attachment.id),
+        references: [...references],
       };
       // A retried schedule reuses the command id as the scheduled message id, so it is stored once.
       if (when === null) await postChatDirectMessage(message);
@@ -680,6 +831,7 @@
         editor?.setDocument(empty);
         draft = empty;
         draftMarkdown = "";
+        draftReferences = [];
       }
       attachments = attachments.filter((attachment) => !sent.includes(attachment));
       saveDraft();
@@ -714,6 +866,7 @@
 
   function handleKeydown(event: KeyboardEvent): void {
     if (event.isComposing || event.keyCode === 229) return;
+    if (handlePickerKey(event)) return;
     if (editor?.handleKeydown(event)) return;
     if (event.key === "Enter" && !event.shiftKey) {
       event.preventDefault();
@@ -732,8 +885,11 @@
     if (!editorRoot) return;
     editor = new ChatComposerEditor(editorRoot, draft, {
       onChange: handleChange,
-      onSelectionChange: (next) => { selection = next; },
-    });
+      onSelectionChange: (next) => {
+        selection = next;
+        if (editor) updatePicker(editor.plainText(), next, editor.messageReferences());
+      },
+    }, draftReferences);
     selection = editor.selection();
     if (focusEditorOnMount && closed === null) editor.focus();
     return () => {
@@ -803,7 +959,7 @@
   }
 </script>
 
-<svelte:window onfocus={markReadIfSeen} />
+<svelte:window onfocus={markReadIfSeen} onpointerdown={closePickerOutside} />
 
 {#snippet finishAction()}
   <button type="button" class="notice-action-text" disabled={finish.phase === "running"} aria-busy={finish.phase === "running"} onclick={() => { void finishSetup(); }}>{#if finish.phase === "running"}<LoaderCircle size={12} class="animate-spin" aria-hidden="true" />{/if}<span>{t("collaboration.privateChat.resume")}</span></button>
@@ -837,7 +993,7 @@
     </div>
   </div>
   <div class="direct-composer-dock" use:chatComposerDock={{ onMeasure: reserveDockSpace, scroller: feed }}>
-    <div class="direct-composer">
+    <div bind:this={composerRoot} class="direct-composer">
       {#if scheduledEdit}
         <ChatScheduledEditBar discardDisabled={scheduledEdit.phase === "saving"} saveDisabled={scheduledEdit.phase !== "ready" || closed !== null || !hasContent} onDiscard={discardScheduledEdit} onSave={() => { void saveScheduledEdit(); }} />
       {:else}
@@ -850,10 +1006,32 @@
         label={placeholder}
         {placeholder}
         showMeter={false}
+        role="combobox"
+        menuOpen={picker.phase !== "closed"}
+        menuId="chat-direct-reference-picker"
+        activeOptionId={picker.phase === "ready" && picker.entries.length > 0 ? `chat-direct-reference-${picker.index}` : undefined}
         onKeydown={handleKeydown}
         onFiles={(files) => { void importFiles(files); }}
         onLargeText={(text) => { void importLargeText(text); }}
       >
+        {#snippet menu()}
+          {#if picker.phase !== "closed"}
+          <ChatReferencePickerMenu
+            bind:element={pickerRoot}
+            composer={composerRoot}
+            id="chat-direct-reference-picker"
+            optionIdPrefix="chat-direct-reference-"
+            label={t("chat.organization.referenceChannel")}
+            entries={picker.phase === "ready" || picker.phase === "loading" ? picker.entries : []}
+            selectedIndex={picker.phase === "ready" ? picker.index : -1}
+            loading={picker.phase === "loading" && picker.entries.length === 0}
+            error={picker.phase === "failed" ? picker.message : null}
+            onRetry={retryPicker}
+            onHighlight={(index) => { if (picker.phase === "ready") picker = { ...picker, index }; }}
+            onChoose={chooseChannel}
+          />
+          {/if}
+        {/snippet}
         {#snippet above()}
           {#if attachments.length > 0}
             <div class="context-chips">

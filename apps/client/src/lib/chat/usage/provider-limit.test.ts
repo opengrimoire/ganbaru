@@ -18,6 +18,7 @@ function reply(itemId: string, value: unknown): ChatMessageRead {
     replyThread: null,
     orderKey: itemId,
     awaitingDelivery: false,
+    referenceTargets: [],
     editedAt: null,
     createdAt: "2026-11-12T10:00:00.000Z",
   };

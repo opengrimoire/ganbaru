@@ -11,7 +11,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use ganbaru_sync_contracts::{
-    Change, ChangeAction, Field, GroupId, ScopeKind, SpaceId, TableId, Value,
+    Change, ChangeAction, Field, GroupId, ScopeKind, SpaceId, SpaceKind, TableId, Value,
 };
 use sqlx::SqliteConnection;
 
@@ -698,6 +698,37 @@ pub(crate) async fn personal_space(conn: &mut SqliteConnection) -> SyncResult<Op
         )),
         _ => Err(corrupt("the database records more than one personal space")),
     }
+}
+
+/// The shared spaces `space` descends from, nearest first: the parent its signed charter names,
+/// that parent's charter parent, and so on, stopping at the personal space, at a space whose
+/// charter this replica does not hold, or past [`crate::bind::MAX_SPACE_DEPTH`]. The personal
+/// space is never among them. A replica of a child holds every ancestor's charter, since only a
+/// member of the parent enrolls in a child, so every replica of `space` reads the same list.
+pub async fn shared_ancestors(
+    conn: &mut SqliteConnection,
+    space: SpaceId,
+) -> SyncResult<Vec<SpaceId>> {
+    let mut ancestors = Vec::new();
+    let mut charter = crate::authorization::load_charter(conn, space).await?;
+    while ancestors.len() < crate::bind::MAX_SPACE_DEPTH {
+        let Some(SpaceKind::Shared { parent, .. }) = charter.map(|signed| signed.charter.kind)
+        else {
+            break;
+        };
+        if parent == space || ancestors.contains(&parent) {
+            break;
+        }
+        charter = crate::authorization::load_charter(conn, parent).await?;
+        if !charter
+            .as_ref()
+            .is_some_and(|signed| matches!(signed.charter.kind, SpaceKind::Shared { .. }))
+        {
+            break;
+        }
+        ancestors.push(parent);
+    }
+    Ok(ancestors)
 }
 
 /// Whether every row that does not name its space lives in the personal space: the vault records

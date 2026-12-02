@@ -13,6 +13,7 @@ import type {
   ChatReplyThreadId,
   ChatReplyThreadPageRead,
   ChatMessageRead,
+  ChatMessageReference,
   ChatMessageSearchResultRead,
   ChatScheduledMessageDispatchRead,
   ChatScheduledMessageId,
@@ -117,10 +118,11 @@ export interface ChatDirectConversationTarget {
   standing: DirectConversationStanding | null;
 }
 
-/** The unsent message of a direct conversation: the composer document, its Markdown, and the attachments imported for it. */
+/** The unsent message of a direct conversation: the composer document, its Markdown, its channel links, and the attachments imported for it. */
 export interface ChatDirectDraft {
   document: ChatComposerDocument;
   markdown: string;
+  references: readonly ChatMessageReference[];
   attachments: readonly ChatAttachmentRead[];
 }
 

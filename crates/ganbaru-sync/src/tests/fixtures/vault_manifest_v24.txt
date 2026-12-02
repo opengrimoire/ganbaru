@@ -895,7 +895,7 @@ table 375 chat_channel_reference_targets replicated key reference_id rule any
   group 0 immutable channel_id:row_key source_conversation_id:row_key destination_conversation_id:row_key source_lower_order_key:optional_text(..=128) source_lower_item_id:optional_text(..=1024) source_high_order_key:optional_text(..=128) source_high_item_id:optional_row_key source_revision_cutoff_id:optional_row_key
   check source_lower_order_key,source_lower_item_id,source_high_order_key,source_high_item_id,source_revision_cutoff_id within 0
   scope under key
-  write comment append only parent author in space channel_id->364,source_conversation_id->360,destination_conversation_id->360
+  write comment append only parent author in space destination_conversation_id->360 in space or ancestor channel_id->364,source_conversation_id->360
 table 376 chat_execution_environment_reference_targets replicated key reference_id rule any
   creator bound key
   key parent 374

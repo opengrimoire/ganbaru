@@ -3,12 +3,8 @@
   import ArrowUp from "@lucide/svelte/icons/arrow-up";
   import CircleAlert from "@lucide/svelte/icons/circle-alert";
   import Clock3 from "@lucide/svelte/icons/clock-3";
-  import FileIcon from "@lucide/svelte/icons/file";
   import FileText from "@lucide/svelte/icons/file-text";
   import Lock from "@lucide/svelte/icons/lock";
-  import Folder from "@lucide/svelte/icons/folder";
-  import GitBranch from "@lucide/svelte/icons/git-branch";
-  import Hash from "@lucide/svelte/icons/hash";
   import Image from "@lucide/svelte/icons/image";
   import MessageSquareShare from "@lucide/svelte/icons/message-square-share";
   import Plus from "@lucide/svelte/icons/plus";
@@ -19,7 +15,6 @@
   import { agentNeedsSetupHere } from "$lib/chat/agents/agent-setup";
   import { chatAgentDefaultModelId } from "$lib/chat/agents/channel-access";
   import { isActiveChannelMember } from "$lib/chat/agents/channel-members";
-  import { listsAmongProjectChannels } from "$lib/chat/private-conversations";
   import { chatParticipantDisplayName } from "$lib/chat/agents/participant-display";
   import { getPreferences } from "$lib/stores/preferences.svelte";
   import type {
@@ -94,10 +89,9 @@
     type ChatReferenceTrigger,
   } from "$lib/chat/composer/message-references";
   import {
-    candidateIsDisabled,
     candidateReference,
+    channelReferenceCandidates,
     firstPickerIndex,
-    groupReferenceCandidates,
     inferAssignmentTarget,
     lastPickerIndex,
     matchesQuery,
@@ -118,8 +112,6 @@
   import { channelPosting, type ChannelPosting } from "$lib/chat/channel-posting";
   import { requireActiveVaultIdentity } from "$lib/vault/active-vault";
   import { BUILD_PLATFORM_PROFILE, platformHasCapability } from "$lib/platform";
-  import ChatParticipantAvatar from "$lib/components/chat/identity/ChatParticipantAvatar.svelte";
-  import Loading from "$lib/components/ui/Loading.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
   import ChatAssignmentReviewCard from "./ChatAssignmentReviewCard.svelte";
   import ChatComposerFrame from "./ChatComposerFrame.svelte";
@@ -132,8 +124,7 @@
   import { formatChatScheduledInstant } from "$lib/chat/composer/scheduled-delivery";
   import ChatTaskProgressCard from "./ChatTaskProgressCard.svelte";
   import { isAppFloatingSurfaceTarget } from "$lib/utils";
-  import { scrollEdgeFadeAction } from "$lib/utils/scroll-edge-fade";
-  import { chatReferencePickerPosition } from "./reference-picker-position";
+  import ChatReferencePickerMenu from "./ChatReferencePickerMenu.svelte";
 
   type EmojiPickerComponent = typeof import("$lib/components/icon-picker/IconPicker.svelte").default;
 
@@ -205,7 +196,6 @@
   let pickerLoading = $state(false);
   let pickerRequest = 0;
   let pickerRoot = $state<HTMLDivElement | null>(null);
-  let pickerScroll = $state<HTMLDivElement | null>(null);
   let composerRoot = $state<HTMLDivElement | null>(null);
   let focusWithin = $state(false);
   let emojiPickerOpen = $state(false);
@@ -314,7 +304,6 @@
     chat.selectedChannel,
     assignmentTargets,
   ));
-  const pickerGroups = $derived.by(() => groupReferenceCandidates(pickerEntries));
   const threadAssignment = $derived(threadComposer ? chat.replyThread?.assignment ?? null : null);
   /** The agent a post starts or continues work for: the mentioned one, else the thread's. */
   const targetAgentId = $derived(mentionedAgentId ?? threadAssignment?.agent.id ?? null);
@@ -513,15 +502,6 @@
       return;
     }
     assignmentPreviewPending = untrack(() => loadAssignmentPreview(agentId, channelId, replyThreadId));
-  });
-
-  $effect(() => {
-    if (!pickerOpen || !pickerRoot) return;
-    const selectedIndex = pickerIndex;
-    void tick().then(() => {
-      const selected = pickerRoot?.querySelector<HTMLElement>(`[data-reference-index="${selectedIndex}"]`);
-      selected?.scrollIntoView({ block: "nearest" });
-    });
   });
 
   $effect(() => {
@@ -757,23 +737,11 @@
       navigationChannels = await chatApi.listChatNavigationChannels();
       navigationChannelsLoaded = true;
     }
-    const normalized = query.trim().toLocaleLowerCase();
-    const selectedProjectId = chat.selectedChannel?.projectId ?? null;
-    return navigationChannels
-      .filter((channel) => channel.archivedAt === null && listsAmongProjectChannels(channel))
-      .filter((channel) => !normalized || channel.name.toLocaleLowerCase().includes(normalized)
-        || channelAncestry(channel).toLocaleLowerCase().includes(normalized))
-      .map((channel) => ({
-        key: `channel:${channel.id}`,
-        kind: "channel" as const,
-        group: channel.projectId === selectedProjectId
-          ? t("chat.organization.currentProjectChannels")
-          : channelAncestry(channel),
-        label: `#${channel.name}`,
-        description: channelAncestry(channel),
-        channel,
-      }))
-      .sort(candidateSort);
+    return channelReferenceCandidates(navigationChannels, query, {
+      currentProjectId: chat.selectedChannel?.projectId ?? null,
+      currentProjectGroup: t("chat.organization.currentProjectChannels"),
+      ancestry: channelAncestry,
+    });
   }
 
   async function mentionCandidates(query: string): Promise<ReferenceCandidate[]> {
@@ -2001,32 +1969,7 @@
       {/snippet}
       {#snippet menu()}
         {#if pickerOpen}
-          <div bind:this={pickerRoot} use:chatReferencePickerPosition={{ composer: composerRoot, scrollArea: () => pickerScroll, contentKey: [pickerLoading, pickerEntries] }} id="chat-reference-picker" class="reference-picker surface-floating" data-app-floating-surface role="listbox" aria-label={pickerTrigger?.kind === "channel" ? t("chat.organization.referenceChannel") : t("chat.organization.referencePeopleAndResources")}>
-            <div bind:this={pickerScroll} class="reference-picker-scroll surface-floating-body" use:scrollEdgeFadeAction>
-              {#if pickerLoading}<Loading layout="rows" rows={3} />
-              {:else if pickerEntries.length === 0}<p>{t("chat.organization.noReferenceResults")}</p>
-              {:else}
-                {#each pickerGroups as group, groupIndex (group.label)}
-                  <div role="group" aria-labelledby={`chat-reference-group-${groupIndex}`}>
-                    <div id={`chat-reference-group-${groupIndex}`} class="picker-group menu-label">{group.label}</div>
-                    {#each group.entries as entry (entry.candidate.key)}
-                      {@const candidate = entry.candidate}
-                      {@const index = entry.index}
-                      <button id={`chat-reference-${index}`} data-reference-index={index} type="button" role="option" tabindex="-1" aria-selected={pickerIndex === index} disabled={candidateIsDisabled(candidate)} class="menu-item" data-highlighted={pickerIndex === index ? "" : undefined} onpointerenter={() => { if (!candidateIsDisabled(candidate)) pickerIndex = index; }} onpointerdown={(event) => event.preventDefault()} onclick={() => void chooseReferenceCandidate(candidate)}>
-                        <span class="candidate-icon">
-                          {#if candidate.kind === "participant"}<ChatParticipantAvatar participant={candidate.participant} agent={candidate.agent ?? undefined} size={28} />
-                          {:else if candidate.kind === "channel"}<Hash size={15} />
-                          {:else if candidate.kind === "workingFolder"}<Folder size={15} />
-                          {:else if candidate.kind === "workspacePath"}{#if candidate.path.kind === "directory"}<Folder size={15} />{:else}<FileIcon size={15} />{/if}
-                          {:else}<GitBranch size={15} />{/if}
-                        </span>
-                        <span class="candidate-copy"><strong>{candidate.label}</strong><small>{candidate.description}</small></span>                      </button>
-                    {/each}
-                  </div>
-                {/each}
-              {/if}
-            </div>
-          </div>
+          <ChatReferencePickerMenu bind:element={pickerRoot} composer={composerRoot} id="chat-reference-picker" optionIdPrefix="chat-reference-" label={pickerTrigger?.kind === "channel" ? t("chat.organization.referenceChannel") : t("chat.organization.referencePeopleAndResources")} entries={pickerEntries} selectedIndex={pickerIndex} loading={pickerLoading} onHighlight={(index) => { pickerIndex = index; }} onChoose={(candidate) => { void chooseReferenceCandidate(candidate); }} />
         {:else if promptMenuKind}
           <ChatComposerSuggestionMenu bind:element={promptMenuRoot} bind:includeIgnored={promptMenuIncludeIgnored} kind={promptMenuKind} entries={promptMenuEntries} selectedIndex={promptMenuIndex} loading={promptMenuLoading} hasMore={false} onRefreshMentions={() => undefined} onChoose={(index) => { void choosePromptEntry(index); }} onLoadMore={() => undefined} />
         {/if}
@@ -2079,13 +2022,6 @@
   .composer-stack > :global(*) { pointer-events:auto; }
   .composer-stack :global(.assignment-notice) { margin:0 0.35rem 0.35rem; border-radius:0.55rem; background:var(--cal-bg); padding:0.25rem 0.35rem 0.25rem 0.55rem; font-size:calc(0.7rem * var(--type-scale)); }
   .organizational-composer { --composer-button-size:1.9rem; --composer-send-visual-size:2.35rem; --composer-control-size:var(--composer-button-size); position:relative; width:100%; }
-  .reference-picker { z-index:100; display:flex; flex-direction:column; overflow:hidden; }
-  .reference-picker-scroll { min-height:0; flex:1 1 auto; overflow-y:auto; }
-  .reference-picker-scroll > p { padding:0.5rem; color:var(--muted-foreground); font-size:var(--panel-detail-font-size); }
-  .picker-group { position:sticky; top:calc(-1 * var(--floating-padding)); z-index:1; background:var(--popover); }
-  .candidate-icon { display:grid; width:2rem; flex:0 0 auto; place-items:center; color:var(--muted-foreground); }
-  .candidate-copy { display:grid; min-width:0; flex:1 1 0%; }
-  .reference-picker strong,.reference-picker small { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }.reference-picker strong { font-weight:500; }.reference-picker small { color:var(--muted-foreground); font-size:var(--panel-detail-font-size); }
   .context-chips { display:flex; flex-wrap:wrap; gap:0.3rem; padding:0.65rem 0.5rem 0; }.context-chips button { display:flex; max-width:14rem; align-items:center; gap:0.25rem; border-radius:999px; background:var(--accent); padding:0.22rem 0.45rem; font-size:calc(0.68rem * var(--type-scale)); }.context-chips button span { color:var(--muted-foreground); }.context-chips .chip-label { overflow:hidden; color:inherit; text-overflow:ellipsis; white-space:nowrap; }
   .mention-suggestion { display:flex; width:fit-content; align-items:center; gap:0.1rem; margin-top:0.45rem; border-radius:999px; background:color-mix(in srgb,var(--primary) 10%,transparent); padding:0.1rem 0.15rem 0.1rem 0.45rem; color:color-mix(in srgb,var(--primary) 78%,var(--foreground)); font-size:calc(0.68rem * var(--type-scale)); }.mention-suggestion-action { display:flex; align-items:center; gap:0.25rem; }.mention-suggestion-dismiss { display:grid; width:1.25rem; height:1.25rem; place-items:center; border-radius:999px; color:var(--muted-foreground); }.mention-suggestion-dismiss:hover { background:var(--accent); color:var(--foreground); }
   .tool-button { display:grid; width:var(--composer-button-size); height:var(--composer-button-size); place-items:center; border-radius:0.5rem; color:var(--muted-foreground); }.tool-button:hover:not(:disabled),.tool-button.active { background:var(--accent); color:var(--foreground); }.tool-button:disabled { opacity:0.45; }

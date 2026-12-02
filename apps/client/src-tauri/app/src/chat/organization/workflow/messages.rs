@@ -11,6 +11,7 @@ use super::super::{
     StoredPostMessageReceipt, i64_value, identifier_error, local_participant_id, persistence_error,
     u64_value,
 };
+use crate::chat::space_guard::{ReferenceAudience, reference_audience_on};
 use ganbaru_chat::coordination::contracts::*;
 use ganbaru_chat::ids::{MESSAGE_REFERENCE_ID_PREFIX, creator_id};
 use ganbaru_chat_contracts::models::*;
@@ -260,8 +261,20 @@ async fn insert_message_reference(
                         "An empty channel cannot be used as an assignment context source",
                     )
                 })?;
-            let audience_gap: i64 = sqlx::query_scalar(
-                "SELECT count(*)
+            // In a shared space every person reads the whole space and the spaces it descends
+            // from, so the space decides who reads the referenced channel. In the personal space
+            // the channel memberships decide.
+            let audience = reference_audience_on(
+                transaction,
+                destination_conversation_id.as_str(),
+                &source_conversation_id,
+            )
+            .await?;
+            let audience_gap: i64 = match audience {
+                ReferenceAudience::Reached => 0,
+                ReferenceAudience::Outside => 1,
+                ReferenceAudience::Personal => sqlx::query_scalar(
+                    "SELECT count(*)
                  FROM chat_conversation_memberships destination
                  JOIN chat_participants participant ON participant.id = destination.participant_id
                  LEFT JOIN chat_agent_channel_memberships destination_ai
@@ -293,12 +306,13 @@ async fn insert_message_reference(
                          )
                        )
                    )",
-            )
-            .bind(destination_conversation_id.as_str())
-            .bind(&source_conversation_id)
-            .fetch_one(&mut **transaction)
-            .await
-            .map_err(persistence_error)?;
+                )
+                .bind(destination_conversation_id.as_str())
+                .bind(&source_conversation_id)
+                .fetch_one(&mut **transaction)
+                .await
+                .map_err(persistence_error)?,
+            };
             if audience_gap > 0 {
                 return Err(ChatError::new(
                     ChatErrorCode::Conflict,
@@ -581,6 +595,35 @@ pub(in crate::chat::organization) async fn next_item_order_key(
         reply_thread_id.map(ChatReplyThreadId::as_str),
     )
     .await
+}
+
+/// Reads what this device holds of each channel reference's target in `references`: the
+/// channel's current name, or `None` when the channel is not on this device, as when it lives
+/// in a space this device no longer holds.
+pub(in crate::chat::organization) async fn read_reference_targets(
+    pool: &SqlitePool,
+    references: &[ChatMessageReference],
+) -> ChatResult<Vec<ChatReferenceTargetRead>> {
+    let mut targets = Vec::new();
+    for reference in references {
+        let ChatMessageReference::Channel {
+            metadata,
+            channel_id,
+        } = reference
+        else {
+            continue;
+        };
+        let title = sqlx::query_scalar::<_, String>("SELECT name FROM chat_channels WHERE id = ?")
+            .bind(channel_id.as_str())
+            .fetch_optional(pool)
+            .await
+            .map_err(persistence_error)?;
+        targets.push(ChatReferenceTargetRead {
+            reference_id: metadata.reference_id.clone(),
+            title,
+        });
+    }
+    Ok(targets)
 }
 
 pub(in crate::chat::organization) async fn read_message_references(

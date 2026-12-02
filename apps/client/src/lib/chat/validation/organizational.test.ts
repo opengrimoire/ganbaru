@@ -138,6 +138,7 @@ describe("delegated work reads", () => {
       replyThread: null,
       orderKey: "c001",
       awaitingDelivery: false,
+      referenceTargets: [],
       editedAt: null,
       createdAt: TIMESTAMP,
     };
@@ -183,6 +184,12 @@ describe("delegated work reads", () => {
       .toThrow("Chat reply thread page.delegatedChildren[0].state");
     expect(() => parseChatReplyThreadPage({ ...pageWire([]), delegatedChildren: undefined }))
       .toThrow("Chat reply thread page.delegatedChildren");
+    const withTargets = (targets: unknown) => ({ ...pageWire([]), rootMessage: { ...message, referenceTargets: targets } });
+    const targets = [{ referenceId: "reference:a", title: "general" }, { referenceId: "reference:b", title: null }];
+    expect(parseChatReplyThreadPage(withTargets(targets)).rootMessage.referenceTargets).toEqual(targets);
+    expect(() => parseChatReplyThreadPage(withTargets([{ referenceId: "reference:a", title: 3 }])))
+      .toThrow("referenceTargets[0].title");
+    expect(() => parseChatReplyThreadPage(withTargets(undefined))).toThrow("referenceTargets");
   });
 });
 

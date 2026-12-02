@@ -1244,6 +1244,16 @@ pub struct ChatReferenceMetadata {
     pub plain_text_projection: String,
 }
 
+/// The target of one message reference as this device reads it now: its current title, or
+/// `None` when the target is not on this device, so the reference shows as unavailable under
+/// the label it was posted with.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatReferenceTargetRead {
+    pub reference_id: ChatMessageReferenceId,
+    pub title: Option<String>,
+}
+
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ChatWorkspacePathKind {
@@ -1341,6 +1351,8 @@ pub struct ChatMessageRead {
     pub rich_content: VersionedJson,
     pub attachment_ids: Vec<ChatAttachmentId>,
     pub references: Vec<ChatMessageReference>,
+    /// What this device reads of each channel reference's target, in reference order.
+    pub reference_targets: Vec<ChatReferenceTargetRead>,
     pub reply_thread: Option<ChatReplyThreadSummaryRead>,
     /// Position of the item within its scope; items order by `(order_key, item_id)`.
     pub order_key: String,

@@ -55,6 +55,7 @@ function workingReplyThread(): ChatReplyThreadPageRead {
       replyThread: null,
       orderKey: "c001",
       awaitingDelivery: false,
+      referenceTargets: [],
       editedAt: null,
       createdAt: timestamp,
     },

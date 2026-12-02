@@ -163,7 +163,7 @@ impl StoredRequest {
     fn references(&self) -> &[ChatMessageReference] {
         match self {
             Self::Channel(request) => &request.references,
-            Self::Direct(_) => &[],
+            Self::Direct(request) => &request.references,
         }
     }
 
@@ -174,7 +174,7 @@ impl StoredRequest {
             Self::Direct(request) => {
                 super::direct::validate_direct_message(request)?;
                 let serialized = serde_json::to_string(request).map_err(serialization_error)?;
-                validate_scheduled_content(&serialized, &[])?;
+                validate_scheduled_content(&serialized, &request.references)?;
                 Ok(serialized)
             }
         }
@@ -740,12 +740,6 @@ pub(super) async fn apply_scheduled_update(
             followup_routing: None,
         }),
         StoredRequest::Direct(previous) => {
-            if !request.references.is_empty() {
-                return Err(ChatError::validation(
-                    "references",
-                    "A direct message cannot mention anyone",
-                ));
-            }
             if request.also_send_to_channel {
                 return Err(ChatError::validation(
                     "alsoSendToChannel",
@@ -758,6 +752,7 @@ pub(super) async fn apply_scheduled_update(
                 normalized_markdown: request.normalized_markdown,
                 rich_content: request.rich_content,
                 attachment_ids: request.attachment_ids,
+                references: request.references,
             })
         }
     };
@@ -1273,7 +1268,13 @@ pub(super) async fn refuse_mismatched_direct_request(
         Some("conversationId")
     } else if client_command_id != request.client_command_id.as_str() {
         Some("clientCommandId")
-    } else if !references.is_empty() {
+    } else if references.len() != request.references.len()
+        || request
+            .references
+            .iter()
+            .zip(&references)
+            .any(|(reference, stored)| scheduled_reference_target(reference) != *stored)
+    {
         Some("references")
     } else {
         None
@@ -1780,7 +1781,7 @@ async fn read_scheduled_message(
                 request.normalized_markdown,
                 request.rich_content,
                 request.attachment_ids,
-                Vec::new(),
+                request.references,
                 false,
             ),
         };

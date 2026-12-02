@@ -42,6 +42,7 @@ function message(itemId: string, authorId: string | null, createdAt: string): Ch
     replyThread: null,
     orderKey: itemId,
     awaitingDelivery: false,
+    referenceTargets: [],
     editedAt: null,
     createdAt,
   };

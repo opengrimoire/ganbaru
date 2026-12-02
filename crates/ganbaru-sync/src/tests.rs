@@ -46,6 +46,7 @@ mod publication;
 mod purge;
 mod record_exchange;
 mod recovery;
+mod reference_reach;
 mod refusal;
 mod replica;
 mod scopes;

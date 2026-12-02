@@ -413,6 +413,8 @@ pub(crate) struct Judge {
     restates: bool,
     /// The roots the log of `space` names up to the judged revision.
     roots: SpaceRoots,
+    /// The shared spaces `space` descends from, see [`crate::scope::shared_ancestors`].
+    ancestors: Vec<SpaceId>,
 }
 
 impl Judge {
@@ -440,6 +442,7 @@ impl Judge {
         };
         let personal = crate::scope::personal_space(conn).await? == Some(space);
         let roots = SpaceRoots::load(conn, space, Some(revision)).await?;
+        let ancestors = crate::scope::shared_ancestors(conn, space).await?;
         Ok(Self {
             space,
             personal,
@@ -448,6 +451,7 @@ impl Judge {
             member,
             restates: false,
             roots,
+            ancestors,
         })
     }
 
@@ -468,6 +472,7 @@ impl Judge {
             member: true,
             restates: true,
             roots: SpaceRoots::default(),
+            ancestors: Vec::new(),
         }
     }
 
@@ -496,7 +501,14 @@ impl Judge {
             member: true,
             restates: false,
             roots: SpaceRoots::default(),
+            ancestors: Vec::new(),
         }
+    }
+
+    /// The judge with the shared spaces its space descends from replaced by `ancestors`.
+    pub(crate) fn with_ancestors(mut self, ancestors: Vec<SpaceId>) -> Self {
+        self.ancestors = ancestors;
+        self
     }
 
     /// The judge with the space's roots replaced by `roots`.
@@ -795,31 +807,46 @@ impl Judge {
         {
             return Ok(Some(AUTHOR));
         }
-        if !rule.in_space.is_empty() {
-            let mut resolver = Resolver::new();
-            for (column, target) in rule.in_space {
-                let key = match written(table, change, column) {
-                    None | Some(Field::Null) => continue,
-                    Some(Field::Text(key)) => key,
-                    Some(_) => return Ok(Some(OUTSIDE_SPACE)),
-                };
-                // A row that the same operation creates, while no replica records it yet or in
-                // the restatement of a share, lives in the operation's space, as apply
-                // containment requires of every create, so a row created together with the rows
-                // naming it counts as inside. Otherwise a row keeps the home its walk reads
-                // whatever the operation carries for it.
-                if self.restates && siblings.creates(*target, key) {
-                    continue;
+        let columns = rule
+            .in_space
+            .iter()
+            .map(|(column, target)| (*column, *target, false))
+            .chain(
+                rule.in_space_or_ancestor
+                    .iter()
+                    .map(|(column, target)| (*column, *target, true)),
+            );
+        let mut resolver = Resolver::new();
+        for (column, target, ancestor) in columns {
+            let key = match written(table, change, column) {
+                None | Some(Field::Null) => continue,
+                Some(Field::Text(key)) => key,
+                Some(_) => return Ok(Some(OUTSIDE_SPACE)),
+            };
+            // A row that the same operation creates, while no replica records it yet or in the
+            // restatement of a share, lives in the operation's space, as apply containment
+            // requires of every create, so a row created together with the rows naming it
+            // counts as inside. Otherwise a row keeps the home its walk reads whatever the
+            // operation carries for it.
+            if self.restates && siblings.creates(target, key) {
+                continue;
+            }
+            // An ancestor counts only for a reference column: every person of a child space is
+            // a person of its parent, since the parent's anchor enrolls a device in a child only
+            // for a live member of the parent (`NotParentMember`) and a removal from the parent
+            // removes the person's devices from each child, so naming an ancestor's row shows
+            // nobody a row they cannot read already. The ancestors come from signed charters,
+            // so every replica of the space reads the same ones.
+            let inside = match resolver.resolve(engine, conn, target, key).await? {
+                Home::Space(space) => {
+                    space == self.space || (ancestor && self.ancestors.contains(&space))
                 }
-                let inside = match resolver.resolve(engine, conn, *target, key).await? {
-                    Home::Space(space) => space == self.space,
-                    Home::Personal => self.personal,
-                    Home::Unresolved(Unresolved::Missing) => siblings.creates(*target, key),
-                    Home::Pending(_) | Home::Unresolved(_) => false,
-                };
-                if !inside {
-                    return Ok(Some(OUTSIDE_SPACE));
-                }
+                Home::Personal => self.personal,
+                Home::Unresolved(Unresolved::Missing) => siblings.creates(target, key),
+                Home::Pending(_) | Home::Unresolved(_) => false,
+            };
+            if !inside {
+                return Ok(Some(OUTSIDE_SPACE));
             }
         }
         Ok(None)

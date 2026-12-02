@@ -70,7 +70,7 @@ function message(channelId: string): ChatMessageRead {
     },
     authorLabelSnapshot: "User", sharedAuthor: null, normalizedMarkdown: "Saved local history",
     richContent: { schemaVersion: 1, value: {} }, attachmentIds: [], references: [],
-    replyThread: null, orderKey: "c001", awaitingDelivery: false, editedAt: null,
+    replyThread: null, orderKey: "c001", awaitingDelivery: false, referenceTargets: [], editedAt: null,
     createdAt: "2026-09-22T12:00:00Z",
   };
 }

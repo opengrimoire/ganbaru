@@ -25,6 +25,7 @@ use ganbaru_sync_contracts::chat_agents::{published_agent_owner, published_agent
 pub(super) use messages::{
     ChannelCopy, CommunicationMessageWrite, MessageAuthor, MessageContent, insert_channel_copy,
     insert_communication_message, next_item_order_key, read_message_references, read_post_receipt,
+    read_reference_targets,
 };
 use sqlx::{Row, Sqlite, SqliteConnection, SqlitePool, Transaction};
 

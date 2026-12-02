@@ -48,6 +48,7 @@ import {
   type ChatDelegatedChildRead,
   type ChatExecutionTarget,
   type ChatMessageRead,
+  type ChatReferenceTargetRead,
   type ChatSharedAuthorRead,
   type ChatMessageReference,
   type ChatMessageSearchResultRead,
@@ -848,6 +849,15 @@ function readSharedAuthorHue(value: unknown, label: string): number {
   return hue;
 }
 
+/** Parses what the reading device holds of one reference's target. */
+function parseChatReferenceTarget(value: unknown, label: string): ChatReferenceTargetRead {
+  const record = readRecord(value, label);
+  return {
+    referenceId: readIdentifier(record.referenceId, `${label}.referenceId`),
+    title: readNullable(record.title, `${label}.title`, readString),
+  };
+}
+
 export function parseChatMessage(value: unknown, label = "Chat message"): ChatMessageRead {
   const record = readRecord(value, label);
   const normalizedMarkdown = readString(record.normalizedMarkdown, `${label}.normalizedMarkdown`);
@@ -868,6 +878,7 @@ export function parseChatMessage(value: unknown, label = "Chat message"): ChatMe
       normalizedMarkdown,
       `${label}.references`,
     ),
+    referenceTargets: readArray(record.referenceTargets, `${label}.referenceTargets`, parseChatReferenceTarget),
     replyThread: readNullable(record.replyThread, `${label}.replyThread`, parseChatReplyThreadSummary),
     orderKey: readOrderKey(record.orderKey, `${label}.orderKey`),
     editedAt: readNullable(record.editedAt, `${label}.editedAt`, readUtcTimestamp),

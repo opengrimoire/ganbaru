@@ -11,6 +11,7 @@ import type {
   ChatParticipantRead,
   ProjectWorkingFolderPathRead,
 } from "$lib/chat/contracts";
+import { listsAmongProjectChannels } from "$lib/chat/private-conversations";
 
 /** One entry the reference picker offers for an `@` or `#` trigger. */
 export type ReferenceCandidate =
@@ -77,6 +78,45 @@ export function groupReferenceCandidates(candidates: readonly ReferenceCandidate
     else groups.push({ label: candidate.group, entries: [{ candidate, index }] });
   });
   return groups;
+}
+
+/** How channel candidates are labeled and ordered for one composer. */
+export interface ChannelCandidateOptions {
+  /** The project the composer writes in, whose channels list first under `currentProjectGroup`. */
+  currentProjectId: string | null;
+  currentProjectGroup: string;
+  /** The group and project a channel belongs to, shown as its description and matched by the query. */
+  ancestry: (channel: ChatChannelRead) => string;
+}
+
+/**
+ * The `#` candidates among `channels` that match `query`: open channels everyone in their project reads,
+ * the current project's first, then by group and name.
+ */
+export function channelReferenceCandidates(
+  channels: readonly ChatChannelRead[],
+  query: string,
+  options: ChannelCandidateOptions,
+): ReferenceCandidate[] {
+  const normalized = query.trim().toLocaleLowerCase();
+  return channels
+    .filter((channel) => channel.archivedAt === null && listsAmongProjectChannels(channel))
+    .filter((channel) => matchesQuery(normalized, channel.name, options.ancestry(channel)))
+    .map((channel): ReferenceCandidate & { kind: "channel" } => {
+      const ancestry = options.ancestry(channel);
+      return {
+        key: `channel:${channel.id}`,
+        kind: "channel",
+        group: channel.projectId === options.currentProjectId ? options.currentProjectGroup : ancestry,
+        label: `#${channel.name}`,
+        description: ancestry,
+        channel,
+      };
+    })
+    .sort((left, right) => Number(left.channel.projectId !== options.currentProjectId)
+      - Number(right.channel.projectId !== options.currentProjectId)
+      || left.group.localeCompare(right.group)
+      || left.label.localeCompare(right.label));
 }
 
 /** Whether the picker shows the candidate without letting it be chosen. */

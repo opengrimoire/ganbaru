@@ -350,7 +350,8 @@ async fn judge_rows(
     }
     planned.sort_by_key(|(position, _)| *position);
     let changes: Vec<Change> = planned.into_iter().map(|(_, change)| change).collect();
-    let judge = Judge::owner(space, *founder);
+    let judge = Judge::owner(space, *founder)
+        .with_ancestors(crate::scope::shared_ancestors(conn, space).await?);
     let mut restated = Vec::with_capacity(changes.len());
     for change in &changes {
         let row = (change.table, change.row.as_str().to_string());

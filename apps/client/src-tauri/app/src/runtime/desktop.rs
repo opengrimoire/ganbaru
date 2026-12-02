@@ -462,6 +462,8 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             chat::organization::chat_read_channel_page,
             chat::organization::direct::chat_read_direct_conversation_page,
             chat::organization::direct::chat_post_direct_message,
+            chat::organization::direct::chat_schedule_direct_message,
+            chat::organization::direct::chat_list_scheduled_direct_messages,
             chat::organization::direct::chat_set_direct_conversation_read,
             chat::organization::notices::chat_list_personal_notices,
             chat::organization::chat_read_reply_thread_page,

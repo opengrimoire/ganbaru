@@ -1408,6 +1408,8 @@ pub struct ChatScheduledMessageDispatchRead {
     pub processed_count: u32,
     pub dispatched_count: u32,
     pub dispatched_channel_ids: Vec<ChatChannelId>,
+    /// Direct conversations that received a scheduled message in this pass.
+    pub dispatched_conversation_ids: Vec<ChatConversationId>,
     pub next_dispatch_at: Option<UtcTimestamp>,
 }
 

@@ -987,6 +987,15 @@ export interface ScheduleChatMessageRequest {
   recurrence: ChatRecurrenceSpec | null;
 }
 
+/** A direct message to post later, once or on a repeat rule, from this device. */
+export interface ScheduleDirectMessageRequest {
+  scheduledMessageId: ChatScheduledMessageId;
+  scheduledFor: UtcTimestamp;
+  message: PostDirectMessageRequest;
+  /** Repeat rule anchored at `scheduledFor`; `null` sends the message once. */
+  recurrence: ChatRecurrenceSpec | null;
+}
+
 /** New content, delivery time, and repeat rule for a message still waiting to be sent; its channel, reply thread, and command id stay. */
 export interface UpdateScheduledChatMessageRequest {
   scheduledMessageId: ChatScheduledMessageId;
@@ -1003,7 +1012,10 @@ export interface UpdateScheduledChatMessageRequest {
 
 export interface ChatScheduledMessageRead {
   id: ChatScheduledMessageId;
-  channelId: ChatChannelId;
+  /** Channel the message posts to, or `null` when it posts to a direct conversation. */
+  channelId: ChatChannelId | null;
+  /** Direct conversation the message posts to, or `null` when it posts to a channel. */
+  directConversationId: ChatConversationId | null;
   replyThreadId: ChatReplyThreadId | null;
   normalizedMarkdown: string;
   richContent: VersionedJson;
@@ -1022,5 +1034,7 @@ export interface ChatScheduledMessageDispatchRead {
   processedCount: number;
   dispatchedCount: number;
   dispatchedChannelIds: ChatChannelId[];
+  /** Direct conversations that received at least one scheduled message. */
+  dispatchedConversationIds: ChatConversationId[];
   nextDispatchAt: UtcTimestamp | null;
 }

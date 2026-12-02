@@ -350,6 +350,7 @@ describe("ChatMessageComposer", () => {
     return {
       id: "scheduled:1",
       channelId: "channel:1",
+      directConversationId: null,
       replyThreadId: null,
       normalizedMarkdown: "Post the weekly status",
       richContent: { schemaVersion: 1, value: {} },

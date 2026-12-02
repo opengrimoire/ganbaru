@@ -5,8 +5,6 @@ import {
   CHAT_RECURRENCE_MAX_INTERVAL_MINUTES,
   CHAT_RECURRENCE_MIN_INTERVAL_MINUTES,
   type ChatRecurrenceSpec,
-  type ChatScheduledMessageRead,
-  type UtcTimestamp,
 } from "$lib/chat/contracts";
 
 export type ChatScheduleSuggestionKind = "later_today" | "tomorrow_morning" | "monday_morning";
@@ -207,11 +205,3 @@ export function chatLocalMinuteTime(localMinute: number): string {
   return `${String(hour).padStart(2, "0")}:${String(localMinute % 60).padStart(2, "0")}`;
 }
 
-/** When a scheduled message next posts: its pending occurrence, or the end of the quiet period that occurrence waits for. */
-export function chatScheduledNextDelivery(
-  message: Pick<ChatScheduledMessageRead, "scheduledFor" | "recurrence">,
-): UtcTimestamp {
-  const recurrence = message.recurrence;
-  if (!recurrence) return message.scheduledFor;
-  return recurrence.deferredUntil ?? recurrence.nextOccurrenceAt;
-}

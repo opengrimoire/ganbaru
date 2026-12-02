@@ -6,7 +6,6 @@ import {
   chatLocalMinuteTime,
   chatRecurrenceFromRepeat,
   chatRepeatFromRecurrence,
-  chatScheduledNextDelivery,
   chatTimeLocalMinute,
   chatWeekdayBit,
   chatWeekdaysOfMask,
@@ -127,22 +126,6 @@ describe("Chat repeat options", () => {
     expect(chatRepeatFromRecurrence(interval(90)).intervalHours).toBe(2);
   });
 
-  it("names the next delivery of a series, preferring a quiet period deferral", () => {
-    const scheduledFor = "2026-11-13T07:30:00.000Z";
-    expect(chatScheduledNextDelivery({ scheduledFor, recurrence: null })).toBe(scheduledFor);
-    const recurrence = {
-      rule: { kind: "interval" as const, minutes: 60 },
-      timeZone: zone,
-      quietPolicy: "defer" as const,
-      nextOccurrenceAt: "2026-11-14T07:30:00.000Z",
-      firedCount: 1,
-      skippedOccurrences: 0,
-      deferredUntil: null,
-    };
-    expect(chatScheduledNextDelivery({ scheduledFor, recurrence })).toBe(recurrence.nextOccurrenceAt);
-    expect(chatScheduledNextDelivery({ scheduledFor, recurrence: { ...recurrence, deferredUntil: "2026-11-14T08:00:00.000Z" } }))
-      .toBe("2026-11-14T08:00:00.000Z");
-  });
 });
 
 describe("Chat quiet window editing", () => {

@@ -459,6 +459,10 @@ const CLASSIFIED_TRIGGERS: &[(&str, TriggerClass)] = &[
     ("collab_scope_context_sync_key_update", SYNC_KEY),
     ("chat_channels_conversation_kind_insert", CROSS_ROW),
     (
+        "chat_scheduled_messages_direct_conversation_insert",
+        CROSS_ROW,
+    ),
+    (
         "chat_communication_message_revision_immutable_update",
         IMMUTABLE_ROW,
     ),

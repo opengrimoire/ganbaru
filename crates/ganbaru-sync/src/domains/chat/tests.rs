@@ -377,6 +377,31 @@ fn a_replicated_scheduled_failure_carries_its_error() {
 }
 
 #[test]
+fn a_replicated_scheduled_message_names_one_channel_or_one_direct_conversation() {
+    let adapter = ChatAdapter;
+    let check = |channel: Field, direct: Field, thread: Field| {
+        adapter.validate(
+            SCHEDULED_TABLE,
+            scheduled_group::CREATED,
+            &value(vec![
+                t("command-1"),
+                channel,
+                direct,
+                thread,
+                t("device-1"),
+                t(AT),
+            ]),
+        )
+    };
+    assert!(check(t("channel-1"), Field::Null, Field::Null).is_ok());
+    assert!(check(t("channel-1"), Field::Null, t("thread-1")).is_ok());
+    assert!(check(Field::Null, t("conversation-1"), Field::Null).is_ok());
+    assert!(check(Field::Null, t("conversation-1"), t("thread-1")).is_err());
+    assert!(check(t("channel-1"), t("conversation-1"), Field::Null).is_err());
+    assert!(check(Field::Null, Field::Null, Field::Null).is_err());
+}
+
+#[test]
 fn chat_assignment_settled_time_is_present_exactly_on_settled_work() {
     let adapter = ChatAdapter;
     let check =

@@ -52,6 +52,7 @@ import type {
   PostChatMessageRequest,
   PostChatMessageResult,
   ScheduleChatMessageRequest,
+  ScheduleDirectMessageRequest,
   UpdateScheduledChatMessageRequest,
   ChatScheduledMessageDispatchRead,
   ChatScheduledMessageId,
@@ -542,6 +543,32 @@ export async function readChatDirectConversationPage(
 export async function postChatDirectMessage(request: PostDirectMessageRequest): Promise<ChatMessageRead> {
   return parseChatMessage(await invoke<unknown>("chat_post_direct_message", {
     dbUrl: await ensureDbUrl(), request,
+  }));
+}
+
+/**
+ * Schedules a direct message to post later from this device. The other person sees nothing until it posts.
+ *
+ * @param request - The message, its delivery time, and its repeat rule.
+ */
+export async function scheduleChatDirectMessage(
+  request: ScheduleDirectMessageRequest,
+): Promise<ChatScheduledMessageRead> {
+  return parseChatScheduledMessage(await invoke<unknown>("chat_schedule_direct_message", {
+    dbUrl: await ensureDbUrl(), request,
+  }));
+}
+
+/**
+ * Lists the messages waiting to be sent to a direct conversation, soonest first.
+ *
+ * @param conversationId - The direct conversation, which must be of the direct message kind.
+ */
+export async function listScheduledChatDirectMessages(
+  conversationId: ChatConversationId,
+): Promise<ChatScheduledMessageRead[]> {
+  return parseChatScheduledMessages(await invoke<unknown>("chat_list_scheduled_direct_messages", {
+    dbUrl: await ensureDbUrl(), conversationId,
   }));
 }
 

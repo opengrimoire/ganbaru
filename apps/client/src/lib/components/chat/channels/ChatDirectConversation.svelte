@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount, tick, untrack } from "svelte";
   import ArrowUp from "@lucide/svelte/icons/arrow-up";
+  import Clock3 from "@lucide/svelte/icons/clock-3";
   import FileText from "@lucide/svelte/icons/file-text";
   import Image from "@lucide/svelte/icons/image";
   import LoaderCircle from "@lucide/svelte/icons/loader-circle";
@@ -10,10 +11,13 @@
   import {
     importChatImage,
     importChatTextSnippet,
+    listScheduledChatDirectMessages,
     pickChatImages,
     postChatDirectMessage,
     readChatDirectConversationPage,
+    readChatAttachments,
     readChatProjectPrimaryWorkingFolder,
+    scheduleChatDirectMessage,
     setChatDirectConversationRead,
   } from "$lib/api/chat";
   import {
@@ -24,7 +28,14 @@
     type CollaborationErrorCode,
   } from "$lib/api/collaboration";
   import { listenSyncApplied } from "$lib/api/sync";
-  import type { ChatAttachmentRead, ChatDirectPosting, ProjectWorkingFolderId } from "$lib/chat/contracts";
+  import type {
+    ChatAttachmentRead,
+    ChatDirectPosting,
+    ChatRecurrenceSpec,
+    ChatScheduledMessageRead,
+    PostDirectMessageRequest,
+    ProjectWorkingFolderId,
+  } from "$lib/chat/contracts";
   import { BUILD_PLATFORM_PROFILE, platformHasCapability } from "$lib/platform";
   import { composerAttachmentChipNames, projectAttachmentFolderId } from "$lib/chat/composer/composer-attachments";
   import { CHAT_IMAGE_CONTENT_TYPES, CHAT_IMAGE_LIMIT, validateImageFiles } from "$lib/chat/composer/model";
@@ -38,6 +49,7 @@
     chatComposerMarkdown,
     chatComposerPlainText,
     chatMessageTooLarge,
+    parseChatComposerDocument,
     replaceChatComposerText,
     type ChatComposerDocument,
     type ChatComposerSelection,
@@ -52,11 +64,15 @@
     directReadWait,
     type DirectConversationMessages,
   } from "$lib/chat/private-conversations";
+  import { formatChatScheduledInstant } from "$lib/chat/composer/scheduled-delivery";
   import { CHAT_SYNC_TABLES } from "$lib/chat/sync-presentation";
   import { buildChannelFeedRows } from "$lib/chat/timeline/channel-feed-rows";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { useChat, type ChatDirectConversationTarget } from "$lib/stores/chat.svelte";
   import ChatComposerFrame from "$lib/components/chat/composer/ChatComposerFrame.svelte";
+  import ChatScheduledEditBar from "$lib/components/chat/composer/ChatScheduledEditBar.svelte";
+  import ChatScheduledMessagesSummary from "$lib/components/chat/composer/ChatScheduledMessagesSummary.svelte";
+  import ChatScheduleMenuAnchor from "$lib/components/chat/composer/ChatScheduleMenuAnchor.svelte";
   import { chatComposerDock, type ChatComposerDockMetrics } from "$lib/components/chat/composer/composer-dock";
   import ChatOrganizationalMessage from "$lib/components/chat/timeline/ChatOrganizationalMessage.svelte";
   import Loading from "$lib/components/ui/Loading.svelte";
@@ -101,6 +117,16 @@
     | { phase: "failed"; code: CollaborationErrorCode };
   /** Why the composer is closed, said in its place: the setup is unfinished, or this person may only read. */
   type Closed = "only_this_device" | "setting_up" | "not_added" | "read_only" | "unavailable";
+  /**
+   * A scheduled message loaded into the editor in place of the draft, which stays saved with its delivery choice so
+   * ending the edit puts it back. The message's attachments are read before it can be saved.
+   */
+  type ScheduledEdit = {
+    phase: "loading" | "ready" | "saving";
+    message: ChatScheduledMessageRead;
+    draftScheduledFor: string | null;
+    draftRecurrence: ChatRecurrenceSpec | null;
+  };
 
   /** Text entry focuses on mount only where a keyboard is expected, so a touch layout does not raise one unasked. */
   const focusEditorOnMount = BUILD_PLATFORM_PROFILE.shell === "desktop";
@@ -119,6 +145,17 @@
   let attachments = $state.raw<readonly ChatAttachmentRead[]>(savedDraft?.attachments ?? []);
   let primaryFolder = $state.raw<PrimaryFolderRead>({ phase: "loading", token: 0 });
   let attachError = $state<string | null>(null);
+  /** When the draft is sent instead of at once, and its repeat rule; neither is kept with the saved draft. */
+  let scheduledFor = $state<string | null>(null);
+  let scheduledRecurrence = $state.raw<ChatRecurrenceSpec | null>(null);
+  let scheduleMenuOpen = $state(false);
+  let scheduledMessagesOpen = $state(false);
+  let scheduledMessages = $state.raw<ChatScheduledMessageRead[]>([]);
+  let scheduledEdit = $state.raw<ScheduledEdit | null>(null);
+  let scheduleError = $state<string | null>(null);
+  let scheduledToken = 0;
+  /** The scheduled messages version this view last reread for, so a send or cancel made anywhere here rereads once. */
+  let seenScheduledVersion = untrack(() => chat.scheduledMessagesVersion);
   /** The editor selection, kept while focus is in the emoji picker so a picked emoji lands where the caret was. */
   let selection: ChatComposerSelection = { start: 0, end: 0 };
   let EmojiPicker = $state<typeof import("$lib/components/icon-picker/IconPicker.svelte").default | null>(null);
@@ -172,6 +209,16 @@
   const canFinish = $derived(
     target.standing?.canFinish === true && (closed === "only_this_device" || closed === "not_added"),
   );
+  /** Whether the draft is on its way or a scheduled message edit is being saved. */
+  const busy = $derived(send.phase === "sending" || scheduledEdit?.phase === "saving");
+  const scheduleLabel = $derived(scheduledFor
+    ? t("chat.organization.scheduleSelected", formatChatScheduledInstant(scheduledFor, localization.locale))
+    : t("chat.organization.scheduleMessage"));
+  const sendLabel = $derived.by((): string => {
+    if (busy) return t("collaboration.privateChat.sending");
+    if (scheduledEdit) return t("chat.organization.saveScheduledMessage");
+    return scheduledFor ? t("chat.organization.scheduleMessage") : t("chat.composer.send");
+  });
 
   function atEnd(): boolean {
     if (!feed) return true;
@@ -276,17 +323,34 @@
     );
   }
 
+  /**
+   * Rereads the messages this person scheduled here. A failed read keeps the last list, which the next change
+   * rereads, so it is logged rather than shown.
+   */
+  function loadScheduled(): void {
+    const token = ++scheduledToken;
+    listScheduledChatDirectMessages(target.conversationId).then(
+      (messages) => {
+        if (token === scheduledToken && !destroyed) scheduledMessages = messages;
+      },
+      (error: unknown) => console.error("Read scheduled direct messages failed", error),
+    );
+  }
+
   function refreshAll(): void {
     refresh();
     loadStanding();
+    loadScheduled();
   }
 
-  /** Names the draft by its text and attachments, so a retry reuses a command id only for the same message. */
+  /** Names the draft by its text, attachments, and delivery, so a retry reuses a command id only for the same message. */
   function draftContent(): string {
-    return JSON.stringify([draftMarkdown, attachments.map((attachment) => attachment.id)]);
+    return JSON.stringify([draftMarkdown, attachments.map((attachment) => attachment.id), scheduledFor, scheduledRecurrence]);
   }
 
   function saveDraft(): void {
+    // The draft set aside for a scheduled message edit stays as it was until the edit ends.
+    if (scheduledEdit) return;
     chat.saveDirectDraft(target.conversationId, { document: draft, markdown: draftMarkdown, attachments });
     // An edited draft is another message, so a failed post of the earlier one is not retried as this one.
     if (send.phase === "failed" && send.content !== draftContent()) send = { phase: "idle" };
@@ -441,22 +505,175 @@
     }
   }
 
+  /** Whether `value` is still ahead; the scheduling helpers load on first use, so an unscheduled send never waits for them. */
+  async function scheduleIsFuture(value: string): Promise<boolean> {
+    const { chatScheduleIsFuture } = await import("$lib/chat/composer/message-scheduling");
+    return chatScheduleIsFuture(value);
+  }
+
+  function selectSchedule(nextScheduledFor: string, nextRecurrence: ChatRecurrenceSpec | null): void {
+    scheduledFor = nextScheduledFor;
+    scheduledRecurrence = nextRecurrence;
+    scheduleError = null;
+    saveDraft();
+  }
+
+  function clearSchedule(): void {
+    scheduledFor = null;
+    scheduledRecurrence = null;
+    scheduleError = null;
+    saveDraft();
+  }
+
+  /** Puts a document and its attachments in the editor, as when an edit starts or ends. */
+  function loadEditor(document: ChatComposerDocument, markdown: string, nextAttachments: readonly ChatAttachmentRead[]): void {
+    draft = document;
+    draftMarkdown = markdown;
+    attachments = nextAttachments;
+    editor?.setDocument(document);
+    editor?.focus();
+  }
+
+  /**
+   * Loads a scheduled message into the editor with its attachments, time, and repeat rule. A repeating message shows
+   * its pending occurrence as the time, so saving without touching the time keeps its series where it is.
+   */
+  function startScheduledEdit(message: ChatScheduledMessageRead): void {
+    if (scheduledEdit || send.phase === "sending" || message.state === "dispatching") return;
+    saveDraft();
+    const ids = message.attachmentIds;
+    scheduledEdit = {
+      phase: ids.length === 0 ? "ready" : "loading",
+      message,
+      draftScheduledFor: scheduledFor,
+      draftRecurrence: scheduledRecurrence,
+    };
+    const recurrence = message.recurrence;
+    scheduledFor = recurrence ? recurrence.nextOccurrenceAt : message.scheduledFor;
+    scheduledRecurrence = recurrence
+      ? { rule: { ...recurrence.rule }, timeZone: recurrence.timeZone, quietPolicy: recurrence.quietPolicy }
+      : null;
+    scheduleError = null;
+    loadEditor(parseChatComposerDocument(message.richContent, message.normalizedMarkdown), message.normalizedMarkdown, []);
+    if (ids.length > 0) void loadEditedAttachments(message.id, ids);
+  }
+
+  /** Reads the attachments of the scheduled message being edited; a failed read ends the edit and says why. */
+  async function loadEditedAttachments(messageId: string, ids: readonly string[]): Promise<void> {
+    try {
+      if (attachFolderId === null) throw new Error(attachUnavailable ?? t("chatErrors.actions.fileAction"));
+      const reads = await readChatAttachments(attachFolderId, [...ids]);
+      if (scheduledEdit?.phase !== "loading" || scheduledEdit.message.id !== messageId) return;
+      const byId = new Map(reads.map((read) => [read.id, read]));
+      attachments = ids.flatMap((id) => byId.get(id) ?? []);
+      scheduledEdit = { ...scheduledEdit, phase: "ready" };
+    } catch (error: unknown) {
+      if (scheduledEdit?.message.id !== messageId) return;
+      endScheduledEdit();
+      scheduleError = chatErrorMessage(error, t("chatErrors.actions.fileAction"));
+    }
+  }
+
+  /** Ends a scheduled message edit and puts the set aside draft, with its delivery choice, back in the editor. */
+  function endScheduledEdit(): void {
+    const ended = scheduledEdit;
+    if (!ended) return;
+    scheduledEdit = null;
+    const saved = chat.directDraft(target.conversationId);
+    scheduledFor = ended.draftScheduledFor;
+    scheduledRecurrence = ended.draftRecurrence;
+    loadEditor(saved?.document ?? chatComposerDocumentFromText(""), saved?.markdown ?? "", saved?.attachments ?? []);
+  }
+
+  function discardScheduledEdit(): void {
+    if (scheduledEdit?.phase === "saving") return;
+    scheduleError = null;
+    endScheduledEdit();
+  }
+
+  /**
+   * Saves the editor over the scheduled message it holds. A message that was sent, cancelled, or started sending
+   * meanwhile ends the edit with an explanation and a fresh list.
+   */
+  async function saveScheduledEdit(): Promise<void> {
+    const editing = scheduledEdit;
+    if (editing?.phase !== "ready" || closed !== null || !hasContent || tooLarge) return;
+    const original = editing.message;
+    const when = scheduledFor;
+    if (!when) {
+      scheduleError = t("chat.organization.invalidScheduleTime");
+      return;
+    }
+    scheduledEdit = { ...editing, phase: "saving" };
+    scheduleError = null;
+    try {
+      const originalScheduledFor = original.recurrence?.nextOccurrenceAt ?? original.scheduledFor;
+      if (when !== originalScheduledFor && !(await scheduleIsFuture(when))) {
+        scheduledEdit = { ...editing, phase: "ready" };
+        scheduleError = t("chat.organization.invalidScheduleTime");
+        return;
+      }
+      await chat.updateScheduledOrganizationalMessage({
+        scheduledMessageId: original.id,
+        scheduledFor: when,
+        normalizedMarkdown: draftMarkdown,
+        richContent: chatComposerDocumentVersioned(draft),
+        attachmentIds: attachments.map((attachment) => attachment.id),
+        references: [],
+        alsoSendToChannel: false,
+        recurrence: scheduledRecurrence,
+      });
+      endScheduledEdit();
+      loadScheduled();
+    } catch (error: unknown) {
+      scheduleError = chatErrorMessage(error, t("chatErrors.actions.scheduleAction"));
+      const code = chatErrorCode(error);
+      if (code === "not_found" || code === "busy") {
+        endScheduledEdit();
+        loadScheduled();
+      } else if (scheduledEdit?.message.id === original.id) {
+        scheduledEdit = { ...editing, phase: "ready" };
+      }
+    }
+  }
+
+  /** Sends the editor: saves the scheduled message being edited, schedules the draft, or posts it at once. */
+  function submit(): void {
+    if (scheduledEdit) void saveScheduledEdit();
+    else void post();
+  }
+
   async function post(): Promise<void> {
     if (send.phase === "sending" || closed !== null || !hasContent || tooLarge) return;
     const markdown = draftMarkdown;
     const sent = attachments;
+    const when = scheduledFor;
+    const recurrence = scheduledRecurrence;
     const content = draftContent();
     const commandId = send.phase === "failed" && send.content === content ? send.commandId : crypto.randomUUID();
     send = { phase: "sending", commandId, content };
+    scheduleError = null;
     try {
-      await postChatDirectMessage({
+      if (when !== null && !(await scheduleIsFuture(when))) {
+        send = { phase: "idle" };
+        scheduleError = t("chat.organization.invalidScheduleTime");
+        return;
+      }
+      const message: PostDirectMessageRequest = {
         clientCommandId: commandId,
         conversationId: target.conversationId,
         normalizedMarkdown: markdown,
         richContent: chatComposerDocumentVersioned(draft),
         attachmentIds: sent.map((attachment) => attachment.id),
-      });
+      };
+      // A retried schedule reuses the command id as the scheduled message id, so it is stored once.
+      if (when === null) await postChatDirectMessage(message);
+      else await scheduleChatDirectMessage({ scheduledMessageId: commandId, scheduledFor: when, message, recurrence });
       send = { phase: "idle" };
+      if (when !== null && scheduledFor === when) {
+        scheduledFor = null;
+        scheduledRecurrence = null;
+      }
       // Text typed or files attached while the message was on its way are another message, so only what was sent clears.
       if (draftMarkdown === markdown) {
         const empty = chatComposerDocumentFromText("");
@@ -466,6 +683,10 @@
       }
       attachments = attachments.filter((attachment) => !sent.includes(attachment));
       saveDraft();
+      if (when !== null) {
+        loadScheduled();
+        return;
+      }
       loadLatest();
       void scrollToEnd();
     } catch (error: unknown) {
@@ -496,7 +717,7 @@
     if (editor?.handleKeydown(event)) return;
     if (event.key === "Enter" && !event.shiftKey) {
       event.preventDefault();
-      void post();
+      submit();
     }
   }
 
@@ -527,6 +748,18 @@
       loadLatest();
       loadStanding();
       loadPrimaryFolder();
+      loadScheduled();
+    });
+  });
+
+  // A scheduled message sent, cancelled, or dispatched from this window may have posted here or left the list.
+  $effect(() => {
+    const version = chat.scheduledMessagesVersion;
+    if (version === seenScheduledVersion) return;
+    seenScheduledVersion = version;
+    untrack(() => {
+      loadScheduled();
+      refresh();
     });
   });
 
@@ -605,6 +838,11 @@
   </div>
   <div class="direct-composer-dock" use:chatComposerDock={{ onMeasure: reserveDockSpace, scroller: feed }}>
     <div class="direct-composer">
+      {#if scheduledEdit}
+        <ChatScheduledEditBar discardDisabled={scheduledEdit.phase === "saving"} saveDisabled={scheduledEdit.phase !== "ready" || closed !== null || !hasContent} onDiscard={discardScheduledEdit} onSave={() => { void saveScheduledEdit(); }} />
+      {:else}
+        <ChatScheduledMessagesSummary bind:open={scheduledMessagesOpen} {scheduledMessages} disabled={closed !== null} onMessagesChange={(next) => { scheduledMessages = next; }} onEdit={closed === null ? startScheduledEdit : undefined} onOpen={() => { scheduleMenuOpen = false; }} onError={(message) => { scheduleError = message; }} />
+      {/if}
       <ChatComposerFrame
         bind:editorRoot
         editor={() => editor ?? undefined}
@@ -639,9 +877,14 @@
           {:else}
             <button type="button" class="tool-button" aria-label={t("chat.composer.insertEmoji")} aria-haspopup="dialog" aria-expanded="false" disabled={closed !== null} title={t("chat.composer.insertEmoji")} onclick={() => void openEmojiPicker()}><Smile size={15} /></button>
           {/if}
+          <ChatScheduleMenuAnchor bind:open={scheduleMenuOpen} {scheduledFor} recurrence={scheduledRecurrence} allowClear={scheduledEdit === null} disabled={busy} onSelect={selectSchedule} onClear={clearSchedule} onOpen={() => { scheduledMessagesOpen = false; }} onError={(message) => { scheduleError = message; }}>
+            {#snippet trigger({ preload, toggle })}
+              <button type="button" class="tool-button" class:active={scheduleMenuOpen || scheduledFor !== null} aria-label={scheduleLabel} aria-haspopup="dialog" aria-expanded={scheduleMenuOpen} aria-pressed={scheduledFor !== null} disabled={closed !== null} title={scheduleLabel} onpointerenter={preload} onfocus={preload} onclick={toggle}><Clock3 size={15} /></button>
+            {/snippet}
+          </ChatScheduleMenuAnchor>
         {/snippet}
         {#snippet actions()}
-          <button type="button" class="send-button" disabled={send.phase === "sending" || closed !== null || !hasContent} aria-disabled={tooLarge} aria-busy={send.phase === "sending"} aria-label={send.phase === "sending" ? t("collaboration.privateChat.sending") : t("chat.composer.send")} data-app-tooltip={t("chat.composer.sendTooltip", "Enter")} onclick={() => { void post(); }}>{#if send.phase === "sending"}<LoaderCircle size={16} class="animate-spin" />{:else}<ArrowUp size={16} />{/if}</button>
+          <button type="button" class="send-button" data-action={scheduledEdit ? "save" : "send"} disabled={busy || closed !== null || !hasContent || scheduledEdit?.phase === "loading"} aria-disabled={tooLarge} aria-busy={busy} aria-label={sendLabel} data-app-tooltip={t("chat.composer.sendTooltip", "Enter")} onclick={submit}>{#if busy}<LoaderCircle size={16} class="animate-spin" />{:else}<ArrowUp size={16} />{/if}</button>
         {/snippet}
         {#snippet below()}
           {#if closedMessage}
@@ -653,6 +896,7 @@
           {#if attachError}<Notice class="composer-error" message={attachError} copy={false} />{/if}
           {#if primaryFolder.phase === "failed"}<Notice class="composer-error" message={primaryFolder.message} onRetry={loadPrimaryFolder} />{/if}
           {#if send.phase === "failed"}<Notice class="composer-error" message={send.message} onRetry={post} />{/if}
+          {#if scheduleError}<Notice class="composer-error" message={scheduleError} copy={false} />{/if}
         {/snippet}
       </ChatComposerFrame>
     </div>

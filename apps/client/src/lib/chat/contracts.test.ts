@@ -301,6 +301,7 @@ describe("Chat provider contracts", () => {
     const scheduled = {
       id: "scheduled-message-1",
       channelId: "channel:general",
+      directConversationId: null,
       replyThreadId: null,
       normalizedMarkdown: "Post the update",
       richContent: { schemaVersion: 1, value: {} },
@@ -332,15 +333,23 @@ describe("Chat provider contracts", () => {
       processedCount: 2,
       dispatchedCount: 1,
       dispatchedChannelIds: ["channel:general"],
+      dispatchedConversationIds: ["conversation:direct"],
       nextDispatchAt: timestamp,
     })).toEqual({
       processedCount: 2,
       dispatchedCount: 1,
       dispatchedChannelIds: ["channel:general"],
+      dispatchedConversationIds: ["conversation:direct"],
       nextDispatchAt: timestamp,
     });
     expect(() => parseChatScheduledMessage({ ...scheduled, state: "lost" }))
       .toThrow("state has an unsupported value");
+    const direct = { ...scheduled, channelId: null, directConversationId: "conversation:direct" };
+    expect(parseChatScheduledMessage(direct)).toEqual(direct);
+    expect(() => parseChatScheduledMessage({ ...scheduled, directConversationId: "conversation:direct" }))
+      .toThrow("exactly one channel or direct conversation");
+    expect(() => parseChatScheduledMessage({ ...scheduled, channelId: null }))
+      .toThrow("exactly one channel or direct conversation");
   });
 
   it("parses metadata-only provider registry entries", () => {

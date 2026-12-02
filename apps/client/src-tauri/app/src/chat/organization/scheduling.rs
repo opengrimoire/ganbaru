@@ -19,6 +19,9 @@ use super::common::{
     AttachmentReferenceOwner, insert_attachment_references, new_id, serialization_error,
     this_device_id, validate_message_request, wire_participant_kind,
 };
+use super::direct::{
+    PostDirectMessageCommand, ScheduleDirectMessageCommand, post_scheduled_direct_message,
+};
 use super::{
     PostOutcome, ScheduledSend, chat_pool, i64_value, identifier_error, now_timestamp,
     persistence_error, post_message, require_continuation_scope_is_unchanged, require_reply_thread,
@@ -59,18 +62,173 @@ pub(super) async fn schedule_message(
     db_url: String,
     request: ScheduleChatMessageCommand,
 ) -> ChatResult<ChatScheduledMessageRead> {
-    let serialized = validate_scheduled_message(&request.message)?;
-    let now = now_timestamp()?;
-    let first_occurrence_at =
-        validate_schedule(&request.scheduled_for, request.recurrence.as_ref(), &now)?;
     let device_id = this_device_id(&app)?;
     let pool = chat_pool(app.clone(), db_url).await?;
-    require_scheduled_destination(&pool, &request.message).await?;
-    validate_scheduled_attachments(&pool, &request.message.attachment_ids).await?;
+    store_scheduled(
+        &pool,
+        &device_id,
+        NewScheduled {
+            scheduled_message_id: request.scheduled_message_id,
+            scheduled_for: request.scheduled_for,
+            recurrence: request.recurrence,
+            request: StoredRequest::Channel(request.message),
+        },
+    )
+    .await
+}
+
+/// Schedules the direct message `request` for delivery from `device_id`. The row stays in its
+/// author's personal space, so the other person sees nothing until it posts.
+pub(super) async fn schedule_direct_message(
+    pool: &SqlitePool,
+    device_id: &str,
+    request: ScheduleDirectMessageCommand,
+) -> ChatResult<ChatScheduledMessageRead> {
+    store_scheduled(
+        pool,
+        device_id,
+        NewScheduled {
+            scheduled_message_id: request.scheduled_message_id,
+            scheduled_for: request.scheduled_for,
+            recurrence: request.recurrence,
+            request: StoredRequest::Direct(request.message),
+        },
+    )
+    .await
+}
+
+/// A scheduled message about to be stored.
+struct NewScheduled {
+    scheduled_message_id: ChatScheduledMessageId,
+    scheduled_for: UtcTimestamp,
+    recurrence: Option<RecurrenceSpec>,
+    request: StoredRequest,
+}
+
+/// The request a scheduled message stores, by where its row sends it.
+pub(super) enum StoredRequest {
+    /// A post to a channel, optionally in a reply thread.
+    Channel(PostChatMessageCommand),
+    /// A post to a direct conversation.
+    Direct(PostDirectMessageCommand),
+}
+
+impl StoredRequest {
+    /// Parses `request_data` as the request of a row that names a direct conversation when
+    /// `direct` is set, and a channel otherwise.
+    pub(super) fn parse(direct: bool, request_data: &str) -> ChatResult<Self> {
+        if direct {
+            serde_json::from_str(request_data).map(Self::Direct)
+        } else {
+            serde_json::from_str(request_data).map(Self::Channel)
+        }
+        .map_err(serialization_error)
+    }
+
+    fn client_command_id(&self) -> &ChatCommandId {
+        match self {
+            Self::Channel(request) => &request.client_command_id,
+            Self::Direct(request) => &request.client_command_id,
+        }
+    }
+
+    fn channel_id(&self) -> Option<&ChatChannelId> {
+        match self {
+            Self::Channel(request) => Some(&request.channel_id),
+            Self::Direct(_) => None,
+        }
+    }
+
+    fn direct_conversation_id(&self) -> Option<&ChatConversationId> {
+        match self {
+            Self::Channel(_) => None,
+            Self::Direct(request) => Some(&request.conversation_id),
+        }
+    }
+
+    fn reply_thread_id(&self) -> Option<&ChatReplyThreadId> {
+        match self {
+            Self::Channel(request) => request.reply_thread_id.as_ref(),
+            Self::Direct(_) => None,
+        }
+    }
+
+    fn attachment_ids(&self) -> &[ChatAttachmentId] {
+        match self {
+            Self::Channel(request) => &request.attachment_ids,
+            Self::Direct(request) => &request.attachment_ids,
+        }
+    }
+
+    fn references(&self) -> &[ChatMessageReference] {
+        match self {
+            Self::Channel(request) => &request.references,
+            Self::Direct(_) => &[],
+        }
+    }
+
+    /// Checks the request on its own and returns the text it stores.
+    fn validate(&self) -> ChatResult<String> {
+        match self {
+            Self::Channel(request) => validate_scheduled_message(request),
+            Self::Direct(request) => {
+                super::direct::validate_direct_message(request)?;
+                let serialized = serde_json::to_string(request).map_err(serialization_error)?;
+                validate_scheduled_content(&serialized, &[])?;
+                Ok(serialized)
+            }
+        }
+    }
+
+    /// Refuses a request whose destination cannot take it now.
+    async fn require_destination(&self, pool: &SqlitePool) -> ChatResult<()> {
+        match self {
+            Self::Channel(request) => require_scheduled_destination(pool, request).await,
+            Self::Direct(request) => {
+                super::direct::read_direct_conversation(pool, &request.conversation_id).await?;
+                Ok(())
+            }
+        }
+    }
+
+    /// Refuses another repeating message once the destination holds as many as it can.
+    async fn require_series_room(
+        &self,
+        transaction: &mut Transaction<'_, Sqlite>,
+    ) -> ChatResult<()> {
+        match self {
+            Self::Channel(request) => {
+                series::require_series_room(transaction, &request.channel_id).await
+            }
+            Self::Direct(request) => {
+                series::require_direct_series_room(transaction, &request.conversation_id).await
+            }
+        }
+    }
+}
+
+/// Stores `scheduled` with `device_id` as its executing device and a local dispatch row due at
+/// its first delivery. Storing the same request again returns the stored message.
+async fn store_scheduled(
+    pool: &SqlitePool,
+    device_id: &str,
+    scheduled: NewScheduled,
+) -> ChatResult<ChatScheduledMessageRead> {
+    let NewScheduled {
+        scheduled_message_id,
+        scheduled_for,
+        recurrence,
+        request,
+    } = scheduled;
+    let serialized = request.validate()?;
+    let now = now_timestamp()?;
+    let first_occurrence_at = validate_schedule(&scheduled_for, recurrence.as_ref(), &now)?;
+    request.require_destination(pool).await?;
+    validate_scheduled_attachments(pool, request.attachment_ids()).await?;
     if let Some(existing) =
         sqlx::query("SELECT request_data, scheduled_for FROM chat_scheduled_messages WHERE id = ?")
-            .bind(request.scheduled_message_id.as_str())
-            .fetch_optional(&pool)
+            .bind(scheduled_message_id.as_str())
+            .fetch_optional(pool)
             .await
             .map_err(persistence_error)?
     {
@@ -80,14 +238,14 @@ pub(super) async fn schedule_message(
         let existing_schedule: String = existing
             .try_get("scheduled_for")
             .map_err(persistence_error)?;
-        let existing_recurrence = series::read_series(&pool, &request.scheduled_message_id)
+        let existing_recurrence = series::read_series(pool, &scheduled_message_id)
             .await?
             .map(|series| series.spec);
         if existing_request == serialized
-            && existing_schedule == request.scheduled_for.as_str()
-            && existing_recurrence == request.recurrence
+            && existing_schedule == scheduled_for.as_str()
+            && existing_recurrence == recurrence
         {
-            return read_scheduled_message(&pool, &request.scheduled_message_id).await;
+            return read_scheduled_message(pool, &scheduled_message_id).await;
         }
         return Err(ChatError::new(
             ChatErrorCode::Conflict,
@@ -96,28 +254,27 @@ pub(super) async fn schedule_message(
         ));
     }
     let mut transaction = pool.begin().await.map_err(persistence_error)?;
-    if request.recurrence.is_some() {
-        series::require_series_room(&mut transaction, &request.message.channel_id).await?;
+    if recurrence.is_some() {
+        request.require_series_room(&mut transaction).await?;
     }
     sqlx::query(
         "INSERT INTO chat_scheduled_messages
-            (id, client_command_id, channel_id, reply_thread_id, executing_device_id,
-             request_data, scheduled_for, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (id, client_command_id, channel_id, direct_conversation_id, reply_thread_id,
+             executing_device_id, request_data, scheduled_for, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
-    .bind(request.scheduled_message_id.as_str())
-    .bind(request.message.client_command_id.as_str())
-    .bind(request.message.channel_id.as_str())
+    .bind(scheduled_message_id.as_str())
+    .bind(request.client_command_id().as_str())
+    .bind(request.channel_id().map(ChatChannelId::as_str))
     .bind(
         request
-            .message
-            .reply_thread_id
-            .as_ref()
-            .map(ChatReplyThreadId::as_str),
+            .direct_conversation_id()
+            .map(ChatConversationId::as_str),
     )
-    .bind(&device_id)
+    .bind(request.reply_thread_id().map(ChatReplyThreadId::as_str))
+    .bind(device_id)
     .bind(&serialized)
-    .bind(request.scheduled_for.as_str())
+    .bind(scheduled_for.as_str())
     .bind(now.as_str())
     .bind(now.as_str())
     .execute(&mut *transaction)
@@ -128,20 +285,20 @@ pub(super) async fn schedule_message(
             (scheduled_message_id, attempt_count, available_at, updated_at)
          VALUES (?, 0, ?, ?)",
     )
-    .bind(request.scheduled_message_id.as_str())
+    .bind(scheduled_message_id.as_str())
     .bind(
         first_occurrence_at
             .as_deref()
-            .unwrap_or(request.scheduled_for.as_str()),
+            .unwrap_or(scheduled_for.as_str()),
     )
     .bind(now.as_str())
     .execute(&mut *transaction)
     .await
     .map_err(persistence_error)?;
-    if let (Some(spec), Some(first_at)) = (request.recurrence.as_ref(), &first_occurrence_at) {
+    if let (Some(spec), Some(first_at)) = (recurrence.as_ref(), &first_occurrence_at) {
         series::insert_series(
             &mut transaction,
-            &request.scheduled_message_id,
+            &scheduled_message_id,
             spec,
             first_at,
             &now,
@@ -151,21 +308,16 @@ pub(super) async fn schedule_message(
     insert_attachment_references(
         &mut transaction,
         AttachmentReferenceOwner::ScheduledMessage,
-        request.scheduled_message_id.as_str(),
-        &request.message.attachment_ids,
+        scheduled_message_id.as_str(),
+        request.attachment_ids(),
     )
     .await?;
-    for (index, reference) in request.message.references.iter().enumerate() {
-        insert_scheduled_reference(
-            &mut transaction,
-            &request.scheduled_message_id,
-            reference,
-            index,
-        )
-        .await?;
+    for (index, reference) in request.references().iter().enumerate() {
+        insert_scheduled_reference(&mut transaction, &scheduled_message_id, reference, index)
+            .await?;
     }
     transaction.commit().await.map_err(persistence_error)?;
-    read_scheduled_message(&pool, &request.scheduled_message_id).await
+    read_scheduled_message(pool, &scheduled_message_id).await
 }
 
 /// Checks the scheduled `message` on its own and returns the request it stores.
@@ -409,11 +561,42 @@ pub(super) async fn list_scheduled_messages(
     .fetch_all(&pool)
     .await
     .map_err(persistence_error)?;
+    read_scheduled_messages(&pool, ids).await
+}
+
+/// Lists the messages waiting to be sent to direct conversation `conversation_id`, soonest
+/// first.
+pub(super) async fn list_scheduled_direct_messages(
+    pool: &SqlitePool,
+    conversation_id: &ChatConversationId,
+) -> ChatResult<Vec<ChatScheduledMessageRead>> {
+    super::direct::read_direct_conversation(pool, conversation_id).await?;
+    let ids = sqlx::query_scalar::<_, String>(
+        "SELECT scheduled.id FROM chat_scheduled_messages scheduled
+         LEFT JOIN chat_scheduled_message_recurrences recurrence
+           ON recurrence.scheduled_message_id = scheduled.id
+         WHERE scheduled.direct_conversation_id = ?
+         ORDER BY coalesce(recurrence.next_occurrence_at, scheduled.scheduled_for),
+                  scheduled.created_at, scheduled.id
+         LIMIT 100",
+    )
+    .bind(conversation_id.as_str())
+    .fetch_all(pool)
+    .await
+    .map_err(persistence_error)?;
+    read_scheduled_messages(pool, ids).await
+}
+
+/// Reads the scheduled messages `ids` in order.
+async fn read_scheduled_messages(
+    pool: &SqlitePool,
+    ids: Vec<String>,
+) -> ChatResult<Vec<ChatScheduledMessageRead>> {
     let mut scheduled = Vec::with_capacity(ids.len());
     for id in ids {
         scheduled.push(
             read_scheduled_message(
-                &pool,
+                pool,
                 &ChatScheduledMessageId::new(id).map_err(identifier_error)?,
             )
             .await?,
@@ -446,6 +629,15 @@ pub(super) async fn cancel_scheduled_message(
     scheduled_message_id: ChatScheduledMessageId,
 ) -> ChatResult<()> {
     let pool = chat_pool(app.clone(), db_url).await?;
+    remove_scheduled_message(&pool, &scheduled_message_id).await
+}
+
+/// Deletes scheduled message `scheduled_message_id` unless this device is sending it, and
+/// releases the attachments only it referenced.
+pub(super) async fn remove_scheduled_message(
+    pool: &SqlitePool,
+    scheduled_message_id: &ChatScheduledMessageId,
+) -> ChatResult<()> {
     let now = now_timestamp()?;
     let mut transaction = pool.begin().await.map_err(persistence_error)?;
     let attachment_ids = sqlx::query_scalar::<_, String>(
@@ -516,33 +708,60 @@ pub(super) async fn apply_scheduled_update(
     let pool = pool.clone();
     let now = now.clone();
     let scheduled_message_id = request.scheduled_message_id.clone();
-    let stored =
-        sqlx::query("SELECT request_data, scheduled_for FROM chat_scheduled_messages WHERE id = ?")
-            .bind(scheduled_message_id.as_str())
-            .fetch_optional(&pool)
-            .await
-            .map_err(persistence_error)?
-            .ok_or_else(scheduled_not_found)?;
+    let stored = sqlx::query(
+        "SELECT request_data, scheduled_for, direct_conversation_id IS NOT NULL AS direct
+         FROM chat_scheduled_messages WHERE id = ?",
+    )
+    .bind(scheduled_message_id.as_str())
+    .fetch_optional(&pool)
+    .await
+    .map_err(persistence_error)?
+    .ok_or_else(scheduled_not_found)?;
     let stored_request: String = stored.try_get("request_data").map_err(persistence_error)?;
     let stored_scheduled_for: String =
         stored.try_get("scheduled_for").map_err(persistence_error)?;
-    let previous = serde_json::from_str::<PostChatMessageCommand>(&stored_request)
-        .map_err(serialization_error)?;
+    let previous = StoredRequest::parse(
+        stored.try_get("direct").map_err(persistence_error)?,
+        &stored_request,
+    )?;
     let previous_series = series::read_series(&pool, &scheduled_message_id).await?;
-    let attachments_changed = previous.attachment_ids != request.attachment_ids;
-    let message = PostChatMessageCommand {
-        client_command_id: previous.client_command_id,
-        channel_id: previous.channel_id,
-        reply_thread_id: previous.reply_thread_id,
-        normalized_markdown: request.normalized_markdown,
-        rich_content: request.rich_content,
-        attachment_ids: request.attachment_ids,
-        references: request.references,
-        execution_target: previous.execution_target,
-        also_send_to_channel: request.also_send_to_channel,
-        followup_routing: None,
+    let attachments_changed = previous.attachment_ids() != request.attachment_ids.as_slice();
+    let message = match previous {
+        StoredRequest::Channel(previous) => StoredRequest::Channel(PostChatMessageCommand {
+            client_command_id: previous.client_command_id,
+            channel_id: previous.channel_id,
+            reply_thread_id: previous.reply_thread_id,
+            normalized_markdown: request.normalized_markdown,
+            rich_content: request.rich_content,
+            attachment_ids: request.attachment_ids,
+            references: request.references,
+            execution_target: previous.execution_target,
+            also_send_to_channel: request.also_send_to_channel,
+            followup_routing: None,
+        }),
+        StoredRequest::Direct(previous) => {
+            if !request.references.is_empty() {
+                return Err(ChatError::validation(
+                    "references",
+                    "A direct message cannot mention anyone",
+                ));
+            }
+            if request.also_send_to_channel {
+                return Err(ChatError::validation(
+                    "alsoSendToChannel",
+                    "A direct message has no channel to also send to",
+                ));
+            }
+            StoredRequest::Direct(PostDirectMessageCommand {
+                client_command_id: previous.client_command_id,
+                conversation_id: previous.conversation_id,
+                normalized_markdown: request.normalized_markdown,
+                rich_content: request.rich_content,
+                attachment_ids: request.attachment_ids,
+            })
+        }
     };
-    let serialized = validate_scheduled_message(&message)?;
+    let serialized = message.validate()?;
     let timing = scheduled_timing_change(
         &request.scheduled_for,
         request.recurrence.as_ref(),
@@ -555,9 +774,9 @@ pub(super) async fn apply_scheduled_update(
     if serialized == stored_request && timing.is_none() && !rule_changed {
         return read_scheduled_message(&pool, &scheduled_message_id).await;
     }
-    require_scheduled_destination(&pool, &message).await?;
+    message.require_destination(&pool).await?;
     if attachments_changed {
-        validate_scheduled_attachments(&pool, &message.attachment_ids).await?;
+        validate_scheduled_attachments(&pool, message.attachment_ids()).await?;
     }
     let mut transaction = pool.begin().await.map_err(persistence_error)?;
     let updated = sqlx::query(
@@ -595,13 +814,18 @@ pub(super) async fn apply_scheduled_update(
         .execute(&mut *transaction)
         .await
         .map_err(persistence_error)?;
-    for (index, reference) in message.references.iter().enumerate() {
+    for (index, reference) in message.references().iter().enumerate() {
         insert_scheduled_reference(&mut transaction, &scheduled_message_id, reference, index)
             .await?;
     }
     if attachments_changed {
-        replace_scheduled_attachments(&mut transaction, &scheduled_message_id, &message, &now)
-            .await?;
+        replace_scheduled_attachments(
+            &mut transaction,
+            &scheduled_message_id,
+            message.attachment_ids(),
+            &now,
+        )
+        .await?;
     }
     let due_at = match (request.recurrence.as_ref(), previous_series.as_ref()) {
         (None, None) => timing
@@ -612,7 +836,7 @@ pub(super) async fn apply_scheduled_update(
             Some(request.scheduled_for.as_str().to_owned())
         }
         (Some(spec), None) => {
-            series::require_series_room(&mut transaction, &message.channel_id).await?;
+            message.require_series_room(&mut transaction).await?;
             let first_at = timing
                 .clone()
                 .unwrap_or_else(|| request.scheduled_for.as_str().to_owned());
@@ -684,12 +908,12 @@ fn scheduled_timing_change(
     ))
 }
 
-/// Replaces the attachments of `scheduled_message_id` with those of `message`, marking each one
+/// Replaces the attachments of `scheduled_message_id` with `attachment_ids`, marking each one
 /// it no longer holds unreferenced when nothing else does.
 async fn replace_scheduled_attachments(
     transaction: &mut Transaction<'_, Sqlite>,
     scheduled_message_id: &ChatScheduledMessageId,
-    message: &PostChatMessageCommand,
+    attachment_ids: &[ChatAttachmentId],
     now: &UtcTimestamp,
 ) -> ChatResult<()> {
     let removed = sqlx::query_scalar::<_, String>(
@@ -704,12 +928,11 @@ async fn replace_scheduled_attachments(
         transaction,
         AttachmentReferenceOwner::ScheduledMessage,
         scheduled_message_id.as_str(),
-        &message.attachment_ids,
+        attachment_ids,
     )
     .await?;
     for attachment_id in removed {
-        if !message
-            .attachment_ids
+        if !attachment_ids
             .iter()
             .any(|kept| kept.as_str() == attachment_id)
         {
@@ -836,13 +1059,15 @@ pub(super) async fn send_scheduled_message_now(
         claim_token: &claim_token,
         occurrence: occurrence.as_ref().map(PendingOccurrence::as_send),
     };
-    let result = match serde_json::from_str::<PostChatMessageCommand>(&request_data) {
-        Ok(request) => match post_message(app.clone(), db_url, &request, Some(send), None).await {
-            Ok(PostOutcome::Posted(result)) => Ok(result),
-            Ok(PostOutcome::Refused(refusal)) => return Err(refusal),
-            Err(error) => Err(error),
-        },
-        Err(error) => Err(serialization_error(error)),
+    let result = match parse_claimed_request(&pool, &scheduled_message_id, &request_data).await {
+        Ok(request) => {
+            match post_stored_request(&app, &db_url, &pool, &device_id, &request, send).await {
+                Ok(PostOutcome::Posted(result)) => Ok(result),
+                Ok(PostOutcome::Refused(refusal)) => return Err(refusal),
+                Err(error) => Err(error),
+            }
+        }
+        Err(error) => Err(error),
     };
     match result {
         Ok(result) => Ok(result),
@@ -850,6 +1075,53 @@ pub(super) async fn send_scheduled_message_now(
             record_send_failure(&pool, &scheduled_message_id, &claim_token, &error, None).await?;
             Err(error)
         }
+    }
+}
+
+/// Parses the claimed `request_data` of `scheduled_message_id` by where its row sends it.
+async fn parse_claimed_request(
+    pool: &SqlitePool,
+    scheduled_message_id: &ChatScheduledMessageId,
+    request_data: &str,
+) -> ChatResult<StoredRequest> {
+    let direct: bool = sqlx::query_scalar(
+        "SELECT direct_conversation_id IS NOT NULL FROM chat_scheduled_messages WHERE id = ?",
+    )
+    .bind(scheduled_message_id.as_str())
+    .fetch_optional(pool)
+    .await
+    .map_err(persistence_error)?
+    .ok_or_else(scheduled_not_found)?;
+    StoredRequest::parse(direct, request_data)
+}
+
+/// Posts the stored `request` of the claimed send `send` from `device_id`: a channel post
+/// through the channel write path, which may start work, and a direct message through the
+/// direct write path, which reports the posted message alone.
+async fn post_stored_request(
+    app: &tauri::AppHandle,
+    db_url: &str,
+    pool: &SqlitePool,
+    device_id: &str,
+    request: &StoredRequest,
+    send: ScheduledSend<'_>,
+) -> ChatResult<PostOutcome<PostChatMessageResult>> {
+    match request {
+        StoredRequest::Channel(request) => {
+            post_message(app.clone(), db_url.to_owned(), request, Some(send), None).await
+        }
+        StoredRequest::Direct(request) => Ok(
+            match post_scheduled_direct_message(pool, device_id, request, send).await? {
+                PostOutcome::Posted(message) => PostOutcome::Posted(PostChatMessageResult {
+                    message,
+                    reply_thread_id: None,
+                    assignment: None,
+                    assignment_input_queued: false,
+                    routed_as: None,
+                }),
+                PostOutcome::Refused(refusal) => PostOutcome::Refused(refusal),
+            },
+        ),
     }
 }
 
@@ -878,7 +1150,8 @@ pub(super) const SCHEDULED_REQUEST_MISMATCH_REASON: &str =
 /// The stored fields of a scheduled message that its request must repeat.
 pub(super) struct ScheduledRowBinding<'a> {
     pub(super) client_command_id: &'a str,
-    pub(super) channel_id: &'a str,
+    /// Stored channel, or `None` on a direct message row, which no channel request matches.
+    pub(super) channel_id: Option<&'a str>,
     pub(super) reply_thread_id: Option<&'a str>,
     /// Stored mentions in ordinal order.
     pub(super) references: &'a [ScheduledReferenceTarget],
@@ -889,7 +1162,7 @@ pub(super) fn scheduled_request_mismatch(
     row: &ScheduledRowBinding<'_>,
     request: &PostChatMessageCommand,
 ) -> Option<&'static str> {
-    if request.channel_id.as_str() != row.channel_id {
+    if Some(request.channel_id.as_str()) != row.channel_id {
         return Some("channelId");
     }
     if request
@@ -955,7 +1228,7 @@ pub(super) async fn refuse_mismatched_request(
     send: ScheduledSend<'_>,
     request: &PostChatMessageCommand,
 ) -> ChatResult<Option<ChatError>> {
-    let (client_command_id, channel_id, reply_thread_id): (String, String, Option<String>) =
+    let (client_command_id, channel_id, reply_thread_id): (String, Option<String>, Option<String>) =
         sqlx::query_as(
             "SELECT client_command_id, channel_id, reply_thread_id
              FROM chat_scheduled_messages WHERE id = ?",
@@ -968,13 +1241,56 @@ pub(super) async fn refuse_mismatched_request(
     let references = read_scheduled_references(pool, send.scheduled_message_id).await?;
     let row = ScheduledRowBinding {
         client_command_id: &client_command_id,
-        channel_id: &channel_id,
+        channel_id: channel_id.as_deref(),
         reply_thread_id: reply_thread_id.as_deref(),
         references: &references,
     };
-    let Some(field) = scheduled_request_mismatch(&row, request) else {
-        return Ok(None);
+    match scheduled_request_mismatch(&row, request) {
+        Some(field) => refuse_mismatch(pool, send, field).await.map(Some),
+        None => Ok(None),
+    }
+}
+
+/// Fails the claimed send `send` when the direct `request` does not name its row's direct
+/// conversation and client command id, or the row holds mentions a direct message never has,
+/// returning the refusal.
+pub(super) async fn refuse_mismatched_direct_request(
+    pool: &SqlitePool,
+    send: ScheduledSend<'_>,
+    request: &PostDirectMessageCommand,
+) -> ChatResult<Option<ChatError>> {
+    let (client_command_id, conversation_id): (String, Option<String>) = sqlx::query_as(
+        "SELECT client_command_id, direct_conversation_id
+         FROM chat_scheduled_messages WHERE id = ?",
+    )
+    .bind(send.scheduled_message_id.as_str())
+    .fetch_optional(pool)
+    .await
+    .map_err(persistence_error)?
+    .ok_or_else(scheduled_not_found)?;
+    let references = read_scheduled_references(pool, send.scheduled_message_id).await?;
+    let field = if conversation_id.as_deref() != Some(request.conversation_id.as_str()) {
+        Some("conversationId")
+    } else if client_command_id != request.client_command_id.as_str() {
+        Some("clientCommandId")
+    } else if !references.is_empty() {
+        Some("references")
+    } else {
+        None
     };
+    match field {
+        Some(field) => refuse_mismatch(pool, send, field).await.map(Some),
+        None => Ok(None),
+    }
+}
+
+/// Records the refusal of the claimed send `send`, whose request differs from its row in
+/// `field`, as the failure of the scheduled message, and returns it.
+async fn refuse_mismatch(
+    pool: &SqlitePool,
+    send: ScheduledSend<'_>,
+    field: &str,
+) -> ChatResult<ChatError> {
     eprintln!(
         "Scheduled message {} was not sent: its request differs in {field}",
         send.scheduled_message_id.as_str()
@@ -992,7 +1308,7 @@ pub(super) async fn refuse_mismatched_request(
         None,
     )
     .await?;
-    Ok(Some(refusal))
+    Ok(refusal)
 }
 
 /// Releases the claim `claim_token` of a send that failed with `error`. With `retry_at` the
@@ -1121,6 +1437,7 @@ pub(super) async fn dispatch_due_scheduled_messages(
     let mut processed_count = 0_u32;
     let mut dispatched_count = 0_u32;
     let mut dispatched_channel_ids = Vec::new();
+    let mut dispatched_conversation_ids = Vec::new();
     for id in ids {
         let scheduled_message_id = ChatScheduledMessageId::new(id).map_err(identifier_error)?;
         let claim_token = new_id("scheduled-message-claim")?;
@@ -1141,7 +1458,8 @@ pub(super) async fn dispatch_due_scheduled_messages(
         }
         processed_count = processed_count.saturating_add(1);
         let row = sqlx::query(
-            "SELECT scheduled.request_data, dispatch.attempt_count
+            "SELECT scheduled.request_data, dispatch.attempt_count,
+                    scheduled.direct_conversation_id IS NOT NULL AS direct
              FROM chat_scheduled_message_dispatch dispatch
              JOIN chat_scheduled_messages scheduled ON scheduled.id = dispatch.scheduled_message_id
              WHERE dispatch.scheduled_message_id = ? AND dispatch.claim_token = ?",
@@ -1156,6 +1474,7 @@ pub(super) async fn dispatch_due_scheduled_messages(
         };
         let request_data: String = row.try_get("request_data").map_err(persistence_error)?;
         let attempt_count: i64 = row.try_get("attempt_count").map_err(persistence_error)?;
+        let direct: bool = row.try_get("direct").map_err(persistence_error)?;
         let occurrence = match series::resolve_claimed_series(
             &pool,
             &scheduled_message_id,
@@ -1180,8 +1499,7 @@ pub(super) async fn dispatch_due_scheduled_messages(
                 continue;
             }
         };
-        let message = serde_json::from_str::<PostChatMessageCommand>(&request_data)
-            .map_err(serialization_error);
+        let message = StoredRequest::parse(direct, &request_data);
         let result = match message {
             Ok(message) => {
                 let send = ScheduledSend {
@@ -1189,8 +1507,8 @@ pub(super) async fn dispatch_due_scheduled_messages(
                     claim_token: &claim_token,
                     occurrence: occurrence.as_ref().map(PendingOccurrence::as_send),
                 };
-                match post_message(app.clone(), db_url.clone(), &message, Some(send), None).await {
-                    Ok(PostOutcome::Posted(_)) => Ok(message.channel_id.clone()),
+                match post_stored_request(&app, &db_url, &pool, &device_id, &message, send).await {
+                    Ok(PostOutcome::Posted(_)) => Ok(message),
                     Ok(PostOutcome::Refused(_)) => continue,
                     Err(error) => Err(error),
                 }
@@ -1198,10 +1516,17 @@ pub(super) async fn dispatch_due_scheduled_messages(
             Err(error) => Err(error),
         };
         match result {
-            Ok(channel_id) => {
+            Ok(message) => {
                 dispatched_count = dispatched_count.saturating_add(1);
-                if !dispatched_channel_ids.contains(&channel_id) {
-                    dispatched_channel_ids.push(channel_id);
+                if let Some(channel_id) = message.channel_id()
+                    && !dispatched_channel_ids.contains(channel_id)
+                {
+                    dispatched_channel_ids.push(channel_id.clone());
+                }
+                if let Some(conversation_id) = message.direct_conversation_id()
+                    && !dispatched_conversation_ids.contains(conversation_id)
+                {
+                    dispatched_conversation_ids.push(conversation_id.clone());
                 }
             }
             Err(error) => {
@@ -1235,6 +1560,7 @@ pub(super) async fn dispatch_due_scheduled_messages(
         processed_count,
         dispatched_count,
         dispatched_channel_ids,
+        dispatched_conversation_ids,
         next_dispatch_at,
     })
 }
@@ -1408,7 +1734,8 @@ async fn read_scheduled_message(
     scheduled_message_id: &ChatScheduledMessageId,
 ) -> ChatResult<ChatScheduledMessageRead> {
     let query = format!(
-        "SELECT scheduled.id, scheduled.channel_id, scheduled.reply_thread_id,
+        "SELECT scheduled.id, scheduled.channel_id, scheduled.direct_conversation_id,
+                scheduled.reply_thread_id,
                 scheduled.request_data, scheduled.scheduled_for, scheduled.last_error,
                 scheduled.created_at,
                 dispatch.claim_token IS NOT NULL AS claimed,
@@ -1429,30 +1756,55 @@ async fn read_scheduled_message(
         .await
         .map_err(persistence_error)?
         .ok_or_else(scheduled_not_found)?;
-    let request = serde_json::from_str::<PostChatMessageCommand>(
+    let direct_conversation_id = row
+        .try_get::<Option<String>, _>("direct_conversation_id")
+        .map_err(persistence_error)?
+        .map(ChatConversationId::new)
+        .transpose()
+        .map_err(identifier_error)?;
+    let request = StoredRequest::parse(
+        direct_conversation_id.is_some(),
         &row.try_get::<String, _>("request_data")
             .map_err(persistence_error)?,
-    )
-    .map_err(serialization_error)?;
+    )?;
+    let (normalized_markdown, rich_content, attachment_ids, references, also_send_to_channel) =
+        match request {
+            StoredRequest::Channel(request) => (
+                request.normalized_markdown,
+                request.rich_content,
+                request.attachment_ids,
+                request.references,
+                request.also_send_to_channel,
+            ),
+            StoredRequest::Direct(request) => (
+                request.normalized_markdown,
+                request.rich_content,
+                request.attachment_ids,
+                Vec::new(),
+                false,
+            ),
+        };
     Ok(ChatScheduledMessageRead {
         id: ChatScheduledMessageId::new(row.try_get::<String, _>("id").map_err(persistence_error)?)
             .map_err(identifier_error)?,
-        channel_id: ChatChannelId::new(
-            row.try_get::<String, _>("channel_id")
-                .map_err(persistence_error)?,
-        )
-        .map_err(identifier_error)?,
+        channel_id: row
+            .try_get::<Option<String>, _>("channel_id")
+            .map_err(persistence_error)?
+            .map(ChatChannelId::new)
+            .transpose()
+            .map_err(identifier_error)?,
+        direct_conversation_id,
         reply_thread_id: row
             .try_get::<Option<String>, _>("reply_thread_id")
             .map_err(persistence_error)?
             .map(ChatReplyThreadId::new)
             .transpose()
             .map_err(identifier_error)?,
-        normalized_markdown: request.normalized_markdown,
-        rich_content: request.rich_content,
-        attachment_ids: request.attachment_ids,
-        references: request.references,
-        also_send_to_channel: request.also_send_to_channel,
+        normalized_markdown,
+        rich_content,
+        attachment_ids,
+        references,
+        also_send_to_channel,
         state: ChatScheduledMessageState::from_columns(
             row.try_get("claimed").map_err(persistence_error)?,
             row.try_get("failed").map_err(persistence_error)?,

@@ -276,6 +276,7 @@ fn schema_creates_chat_tables_indexes_and_no_device_paths() {
             "idx_chat_assignment_dispatch_jobs_ready",
             "idx_chat_scheduled_messages_device",
             "idx_chat_scheduled_messages_destination",
+            "idx_chat_scheduled_messages_direct_destination",
             "idx_chat_scheduled_message_attachment_references_attachment",
             "idx_chat_scheduled_message_attachment_references_digest",
             "idx_chat_communication_attachment_references_attachment",
@@ -878,6 +879,156 @@ fn a_failed_scheduled_message_carries_its_error_for_local_writes() {
         fail(None)
             .await
             .expect("a remote apply is checked by the Chat sync domain instead");
+    });
+}
+
+#[test]
+fn a_scheduled_message_names_one_channel_or_one_direct_conversation() {
+    super::block_on(async {
+        let pool = migrated_memory_pool().await;
+        insert_default_channel(&pool).await;
+        let (channel_id, project_id): (String, String) =
+            sqlx::query_as("SELECT id, project_id FROM chat_channels WHERE is_default = 1 LIMIT 1")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        sqlx::query(
+            "INSERT INTO chat_conversations
+                (id, project_id, conversation_kind, last_activity_at, created_at, updated_at)
+             VALUES ('direct-1', NULL, 'direct_message', ?1, ?1, ?1),
+                    ('discussion-1', ?2, 'task_discussion', ?1, ?1, ?1)",
+        )
+        .bind(NOW)
+        .bind(&project_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+        let insert = |id: &'static str, channel: Option<&str>, direct: Option<&'static str>| {
+            sqlx::query(
+                "INSERT INTO chat_scheduled_messages
+                    (id, client_command_id, channel_id, direct_conversation_id, request_data,
+                     scheduled_for, created_at, updated_at)
+                 VALUES (?1, ?1, ?2, ?3, '{}', ?4, ?5, ?5)",
+            )
+            .bind(id)
+            .bind(channel.map(str::to_string))
+            .bind(direct)
+            .bind("2026-08-03T15:00:00Z")
+            .bind(NOW)
+            .execute(&pool)
+        };
+
+        insert("to-channel", Some(&channel_id), None).await.unwrap();
+        insert("to-direct", None, Some("direct-1")).await.unwrap();
+        assert!(
+            insert("to-both", Some(&channel_id), Some("direct-1"))
+                .await
+                .is_err()
+        );
+        assert!(insert("to-neither", None, None).await.is_err());
+        let error = insert("to-discussion", None, Some("discussion-1"))
+            .await
+            .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("Scheduled direct message needs a direct conversation"),
+            "{error}"
+        );
+
+        sqlx::query("DELETE FROM chat_conversations WHERE id = 'direct-1'")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let remaining: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM chat_scheduled_messages WHERE id = 'to-direct'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(remaining, 0, "a removed conversation removes its schedules");
+    });
+}
+
+#[test]
+fn scheduled_channel_messages_keep_their_rows_through_the_direct_destination_rebuild() {
+    /// The last migration before `chat_scheduled_messages` gained a direct destination.
+    const BEFORE_DIRECT_DESTINATION: i64 = 20261201070420;
+    super::block_on(async {
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        sqlx::raw_sql("PRAGMA foreign_keys=ON")
+            .execute(&pool)
+            .await
+            .unwrap();
+        crate::MIGRATOR
+            .run_to(BEFORE_DIRECT_DESTINATION, &pool)
+            .await
+            .unwrap();
+        crate::test_support::seed_test_local_person(&pool)
+            .await
+            .unwrap();
+        let (_, channel_id) = insert_default_channel(&pool).await;
+        sqlx::query(
+            "INSERT INTO chat_scheduled_messages
+                (id, client_command_id, channel_id, request_data, scheduled_for, created_at,
+                 updated_at)
+             VALUES ('scheduled-1', 'command-1', ?1, '{}', ?2, ?3, ?3);
+             INSERT INTO chat_scheduled_message_attachment_references
+                (scheduled_message_id, ordinal, attachment_id, working_folder_id, kind,
+                 original_display_name, mime_type, byte_size, sha256)
+             VALUES ('scheduled-1', 0, 'attachment-1', 'folder-1', 'image', 'a.png',
+                     'image/png', 1, ?4);
+             INSERT INTO chat_scheduled_message_dispatch
+                (scheduled_message_id, available_at, updated_at)
+             VALUES ('scheduled-1', ?2, ?3);
+             INSERT INTO sync_seeded_tables (table_id) VALUES (390);",
+        )
+        .bind(&channel_id)
+        .bind("2026-08-03T15:00:00Z")
+        .bind(NOW)
+        .bind("b".repeat(64))
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        crate::run_migrations(&pool).await.unwrap();
+
+        let row: (Option<String>, Option<String>) = sqlx::query_as(
+            "SELECT channel_id, direct_conversation_id FROM chat_scheduled_messages
+             WHERE id = 'scheduled-1'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(row, (Some(channel_id), None));
+        for table in [
+            "chat_scheduled_message_attachment_references",
+            "chat_scheduled_message_dispatch",
+        ] {
+            let kept: i64 = sqlx::query_scalar(AssertSqlSafe(format!(
+                "SELECT COUNT(*) FROM {table} WHERE scheduled_message_id = 'scheduled-1'"
+            )))
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            assert_eq!(kept, 1, "{table} keeps its row");
+        }
+        let seeded: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM sync_seeded_tables WHERE table_id = 390")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(seeded, 0, "the rebuilt table republishes its rows");
+        let foreign_key_errors: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM pragma_foreign_key_check")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(foreign_key_errors, 0);
     });
 }
 

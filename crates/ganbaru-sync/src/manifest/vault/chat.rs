@@ -1777,7 +1777,8 @@ pub const SCHEDULED_REFERENCES: OwnedTable = OwnedTable {
     bound: OwnedBound::Domain,
 };
 
-/// `chat_scheduled_messages`. The executing device sends the message, posting it under ids
+/// `chat_scheduled_messages`. Each row is bound to one channel, optionally in a reply thread, or
+/// to one direct conversation. The executing device sends the message, posting it under ids
 /// derived from the scheduled message and deleting the row in one transaction. Claims and
 /// retries stay in the device's `chat_scheduled_message_dispatch` row; only the executing device
 /// writes a failure.
@@ -1789,13 +1790,15 @@ pub const SCHEDULED: TableSpec = TableSpec {
             scheduled_group::CREATED,
             &[
                 text("client_command_id", MAX_ID_CHARS),
-                row_key("channel_id"),
+                optional_row_key("channel_id"),
+                optional_row_key("direct_conversation_id"),
                 optional_row_key("reply_thread_id"),
                 optional_text("executing_device_id", MAX_DEVICE_ID_BYTES),
                 timestamp("created_at"),
             ],
             &[
                 cascade("channel_id", CHANNELS_TABLE),
+                cascade("direct_conversation_id", CONVERSATIONS_TABLE),
                 cascade("reply_thread_id", REPLY_THREADS_TABLE),
             ],
         ),
@@ -1820,13 +1823,20 @@ pub const SCHEDULED: TableSpec = TableSpec {
         ),
         updated(scheduled_group::UPDATED),
     ],
-    resolutions: &[Resolution::DuplicateRepair {
-        columns: &["client_command_id"],
-        collation: Collation::Binary,
-    }],
+    resolutions: &[
+        Resolution::DuplicateRepair {
+            columns: &["client_command_id"],
+            collation: Collation::Binary,
+        },
+        within(
+            &["channel_id", "direct_conversation_id", "reply_thread_id"],
+            scheduled_group::CREATED,
+        ),
+    ],
     redirects: true,
     triggers: &[
         applier_visible("chat_scheduled_messages_reply_thread_insert"),
+        applier_visible("chat_scheduled_messages_direct_conversation_insert"),
         gated("chat_scheduled_messages_failure_names_its_error_insert"),
         gated("chat_scheduled_messages_failure_names_its_error_update"),
     ],

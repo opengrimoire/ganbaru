@@ -1156,7 +1156,7 @@ export function parseChatScheduledMessage(
   const normalizedMarkdown = readString(record.normalizedMarkdown, `${label}.normalizedMarkdown`);
   return {
     id: readIdentifier(record.id, `${label}.id`),
-    channelId: readIdentifier(record.channelId, `${label}.channelId`),
+    ...readScheduledDestination(record, label),
     replyThreadId: readNullable(record.replyThreadId, `${label}.replyThreadId`, readIdentifier),
     normalizedMarkdown,
     richContent: readVersionedJson(record.richContent, `${label}.richContent`),
@@ -1173,6 +1173,26 @@ export function parseChatScheduledMessage(
     createdAt: readUtcTimestamp(record.createdAt, `${label}.createdAt`),
     recurrence: readNullable(record.recurrence, `${label}.recurrence`, parseChatScheduledRecurrence),
   };
+}
+
+/**
+ * Reads the destination of a scheduled message, which names exactly one channel or one direct
+ * conversation.
+ */
+function readScheduledDestination(
+  record: Record<string, unknown>,
+  label: string,
+): Pick<ChatScheduledMessageRead, "channelId" | "directConversationId"> {
+  const channelId = readNullable(record.channelId, `${label}.channelId`, readIdentifier);
+  const directConversationId = readNullable(
+    record.directConversationId,
+    `${label}.directConversationId`,
+    readIdentifier,
+  );
+  if ((channelId === null) === (directConversationId === null)) {
+    throw new Error(`${label} must name exactly one channel or direct conversation`);
+  }
+  return { channelId, directConversationId };
 }
 
 function parseChatMessageReferencesForText(
@@ -1204,6 +1224,11 @@ export function parseChatScheduledMessageDispatch(
     processedCount: readNonNegativeSafeInteger(record.processedCount, `${label}.processedCount`),
     dispatchedCount: readNonNegativeSafeInteger(record.dispatchedCount, `${label}.dispatchedCount`),
     dispatchedChannelIds: readArray(record.dispatchedChannelIds, `${label}.dispatchedChannelIds`, readIdentifier),
+    dispatchedConversationIds: readArray(
+      record.dispatchedConversationIds,
+      `${label}.dispatchedConversationIds`,
+      readIdentifier,
+    ),
     nextDispatchAt: readNullable(record.nextDispatchAt, `${label}.nextDispatchAt`, readUtcTimestamp),
   };
 }

@@ -1,29 +1,34 @@
-//! Direct conversations in the Chat timeline: reading a page of a direct message conversation
-//! and posting a message to one. A direct conversation carries people's messages only, so a
-//! post names text and attachments and never an agent, reference, reply thread, or schedule.
-//! Its attachment references are homed with the message in the conversation's own space, so
-//! their files reach only its two people.
+//! Direct conversations in the Chat timeline: reading a page of a direct message conversation,
+//! posting a message to one, and scheduling one. A direct conversation carries people's
+//! messages only, so a post names text and attachments and never an agent, reference, or reply
+//! thread. Its attachment references are homed with the message in the conversation's own
+//! space, so their files reach only its two people. A scheduled message waits in its author's
+//! personal space and posts through the same write path.
 
 use super::common::{
-    AttachmentSource, conversation_item_id, map_command_receipt_error, message_revision_id,
-    serialization_error, this_device_id, validate_attachment_ids, validate_message_size,
+    AttachmentSource, ScheduledPostTarget, conversation_item_id, map_command_receipt_error,
+    message_revision_id, scheduled_post_ids, serialization_error, this_device_id,
+    validate_attachment_ids, validate_message_size,
 };
 use super::workflow::{
     CommunicationMessageWrite, MessageAuthor, MessageContent, insert_communication_message,
     next_item_order_key, read_post_receipt,
 };
 use super::{
-    StoredPostMessageReceipt, chat_pool, local_participant_id, now_timestamp, persistence_error,
-    read_message, read_root_message_page, space_guard,
+    PostOutcome, ScheduledSend, StoredPostMessageReceipt, chat_pool, local_participant_id,
+    now_timestamp, persistence_error, read_message, read_root_message_page, scheduling,
+    space_guard,
 };
+use ganbaru_chat::coordination::contracts::ChatScheduledMessageRead;
+use ganbaru_chat::scheduling::RecurrenceSpec;
 use ganbaru_chat_contracts::models::*;
 use ganbaru_sync::manifest::scopes::Capability;
 use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
 
 /// A message to a direct conversation: text and this device's attachments, and nothing that
-/// names an agent, reference, reply thread, or schedule, which unknown fields refuse.
-#[derive(Clone, Debug, Deserialize)]
+/// names an agent, reference, or reply thread, which unknown fields refuse.
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PostDirectMessageCommand {
     /// Client command id, which makes a retried post land once.
@@ -36,6 +41,21 @@ pub struct PostDirectMessageCommand {
     pub rich_content: VersionedJson,
     /// This device's attachments, in order, copied into the message by value.
     pub attachment_ids: Vec<ChatAttachmentId>,
+}
+
+/// A direct message to send later, once or on a repeat rule, from this device.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ScheduleDirectMessageCommand {
+    /// Id of the scheduled message, which makes a retried schedule land once.
+    pub scheduled_message_id: ChatScheduledMessageId,
+    /// Delivery time of a one-time message, or the anchor of a repeating one.
+    pub scheduled_for: UtcTimestamp,
+    /// The message posted when it is due.
+    pub message: PostDirectMessageCommand,
+    /// Repeat rule; `None` sends the message once.
+    #[serde(default)]
+    pub recurrence: Option<RecurrenceSpec>,
 }
 
 /// One page of a direct conversation's messages, oldest first.
@@ -80,7 +100,7 @@ fn posting_of(standing: space_guard::HomeStanding) -> DirectPosting {
 }
 
 /// The stored facts of a direct conversation a command needs.
-struct DirectConversation {
+pub(super) struct DirectConversation {
     project_id: Option<String>,
     revision: u64,
 }
@@ -122,6 +142,31 @@ pub async fn chat_set_direct_conversation_read(
     mark_direct_conversation_read(&pool, &conversation_id).await
 }
 
+/// Schedules a direct message for delivery from this device, which records itself as the
+/// executing device.
+#[tauri::command]
+pub async fn chat_schedule_direct_message(
+    app: tauri::AppHandle,
+    db_url: String,
+    request: ScheduleDirectMessageCommand,
+) -> ChatResult<ChatScheduledMessageRead> {
+    let device_id = this_device_id(&app)?;
+    let pool = chat_pool(app, db_url).await?;
+    scheduling::schedule_direct_message(&pool, &device_id, request).await
+}
+
+/// Lists the messages waiting to be sent to direct conversation `conversation_id`, soonest
+/// first. Edit, cancel, retry, and Send now use the commands every scheduled message shares.
+#[tauri::command]
+pub async fn chat_list_scheduled_direct_messages(
+    app: tauri::AppHandle,
+    db_url: String,
+    conversation_id: ChatConversationId,
+) -> ChatResult<Vec<ChatScheduledMessageRead>> {
+    let pool = chat_pool(app, db_url).await?;
+    scheduling::list_scheduled_direct_messages(&pool, &conversation_id).await
+}
+
 /// Advances this device's person's read cursor of direct conversation `conversation_id`.
 async fn mark_direct_conversation_read(
     pool: &SqlitePool,
@@ -149,7 +194,48 @@ async fn post_direct_message(
         Capability::Comment,
     )
     .await?;
-    write_direct_message(pool, request).await
+    write_direct_message(pool, request, None).await
+}
+
+/// Sends the scheduled direct message `send` with its stored `request` from `device_id`. A
+/// request that does not match its stored row is refused and posts nothing; otherwise the post
+/// waits for this device's person to be able to comment where the conversation lives, and a
+/// refusal there fails the send as any other error does.
+pub(super) async fn post_scheduled_direct_message(
+    pool: &SqlitePool,
+    device_id: &str,
+    request: &PostDirectMessageCommand,
+    send: ScheduledSend<'_>,
+) -> ChatResult<PostOutcome<ChatMessageRead>> {
+    if let Some(refusal) = scheduling::refuse_mismatched_direct_request(pool, send, request).await?
+    {
+        return Ok(PostOutcome::Refused(refusal));
+    }
+    let conversation = read_direct_conversation(pool, &request.conversation_id).await?;
+    space_guard::require_conversation_capability(
+        pool,
+        device_id,
+        request.conversation_id.as_str(),
+        conversation.project_id.as_deref(),
+        Capability::Comment,
+    )
+    .await?;
+    write_direct_message(pool, request, Some(send))
+        .await
+        .map(PostOutcome::Posted)
+}
+
+/// Checks `request` on its own: it carries text or attachments, fits one message, and names
+/// each attachment once.
+pub(super) fn validate_direct_message(request: &PostDirectMessageCommand) -> ChatResult<()> {
+    if request.normalized_markdown.trim().is_empty() && request.attachment_ids.is_empty() {
+        return Err(ChatError::validation(
+            "normalizedMarkdown",
+            "Message content is required",
+        ));
+    }
+    validate_message_size(&request.normalized_markdown, &request.rich_content)?;
+    validate_attachment_ids(&request.attachment_ids)
 }
 
 /// Reads one page of direct conversation `conversation_id` ending at `cursor`, oldest first,
@@ -182,7 +268,7 @@ async fn read_direct_conversation_page(
 
 /// Reads conversation `conversation_id`, refusing one that is not a direct conversation, so
 /// these commands never reach a channel past its own guards and options.
-async fn read_direct_conversation(
+pub(super) async fn read_direct_conversation(
     pool: &SqlitePool,
     conversation_id: &ChatConversationId,
 ) -> ChatResult<DirectConversation> {
@@ -207,25 +293,29 @@ async fn read_direct_conversation(
 }
 
 /// Writes the post of `request` in one transaction under a command receipt, so a retried
-/// command returns the message it already posted.
+/// command returns the message it already posted. A scheduled send `scheduled` posts under ids
+/// derived from the scheduled message and its occurrence, copies its stored attachment values,
+/// and in the same transaction deletes a one-time scheduled message or advances a repeating one,
+/// so each occurrence posts once.
 async fn write_direct_message(
     pool: &SqlitePool,
     request: &PostDirectMessageCommand,
+    scheduled: Option<ScheduledSend<'_>>,
 ) -> ChatResult<ChatMessageRead> {
-    if request.normalized_markdown.trim().is_empty() && request.attachment_ids.is_empty() {
-        return Err(ChatError::validation(
-            "normalizedMarkdown",
-            "Message content is required",
-        ));
-    }
-    validate_message_size(&request.normalized_markdown, &request.rich_content)?;
-    validate_attachment_ids(&request.attachment_ids)?;
-    if let Some(result) = read_post_receipt(pool, &request.client_command_id).await? {
+    validate_direct_message(request)?;
+    let receipt_command_id = match scheduled {
+        Some(scheduled) => scheduled.receipt_command_id(&request.client_command_id)?,
+        None => request.client_command_id.clone(),
+    };
+    if let Some(result) = read_post_receipt(pool, &receipt_command_id).await? {
         if result.message.conversation_id != request.conversation_id {
             return Err(ChatError::validation(
                 "clientCommandId",
                 "This command id already posted to another conversation",
             ));
+        }
+        if let Some(scheduled) = scheduled {
+            scheduled.settle_already_posted(pool).await?;
         }
         return Ok(result.message);
     }
@@ -233,15 +323,36 @@ async fn write_direct_message(
     let now = now_timestamp()?;
     // This device's person posts the message, so its ids commit to that person.
     let person_id = local_participant_id(pool).await?;
-    let item_id = conversation_item_id(&person_id)?;
-    let revision_id = message_revision_id(&person_id)?;
+    let (item_id, revision_id, attachments) = match scheduled {
+        Some(scheduled) => {
+            let ids = scheduled_post_ids(
+                &person_id,
+                scheduled.scheduled_message_id.as_str(),
+                ScheduledPostTarget::Message,
+                scheduled.occurrence.map(|occurrence| occurrence.key),
+            )?;
+            (
+                ids.item_id,
+                ids.revision_id,
+                AttachmentSource::Scheduled {
+                    scheduled_message_id: scheduled.scheduled_message_id.as_str(),
+                    expected: request.attachment_ids.len(),
+                },
+            )
+        }
+        None => (
+            conversation_item_id(&person_id)?,
+            message_revision_id(&person_id)?,
+            AttachmentSource::Device(&request.attachment_ids),
+        ),
+    };
     let mut transaction = pool.begin().await.map_err(persistence_error)?;
     sqlx::query(
         "INSERT INTO chat_organizational_command_receipts
             (client_command_id, command_kind, state, created_at, updated_at)
          VALUES (?, 'post_message', 'accepted', ?, ?)",
     )
-    .bind(request.client_command_id.as_str())
+    .bind(receipt_command_id.as_str())
     .bind(now.as_str())
     .bind(now.as_str())
     .execute(&mut *transaction)
@@ -262,7 +373,7 @@ async fn write_direct_message(
                 rich_content: &request.rich_content,
                 references: &[],
             },
-            attachments: AttachmentSource::Device(&request.attachment_ids),
+            attachments,
             invoked_agent_id: None,
             now: &now,
         },
@@ -278,6 +389,9 @@ async fn write_direct_message(
     .execute(&mut *transaction)
     .await
     .map_err(persistence_error)?;
+    if let Some(scheduled) = scheduled {
+        scheduled.finish_in(&mut transaction, &now).await?;
+    }
     let receipt_locator = StoredPostMessageReceipt::Locator {
         message_item_id: item_id.clone(),
         reply_thread_id: None,
@@ -292,7 +406,7 @@ async fn write_direct_message(
     )
     .bind(serde_json::to_string(&receipt_locator).map_err(serialization_error)?)
     .bind(now.as_str())
-    .bind(request.client_command_id.as_str())
+    .bind(receipt_command_id.as_str())
     .execute(&mut *transaction)
     .await
     .map_err(persistence_error)?;

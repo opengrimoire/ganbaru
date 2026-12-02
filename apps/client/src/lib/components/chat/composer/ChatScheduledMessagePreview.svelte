@@ -4,7 +4,7 @@
   import Trash2 from "@lucide/svelte/icons/trash";
   import { untrack } from "svelte";
   import type { ChatScheduledMessageRead } from "$lib/chat/contracts";
-  import { chatScheduledNextDelivery } from "$lib/chat/composer/message-scheduling";
+  import { chatScheduledNextDelivery } from "$lib/chat/composer/scheduled-delivery";
   import { chatRecurrenceSummary } from "$lib/chat/composer/recurrence-presentation";
   import { scheduledMessageActionTarget, type ChatMessageToolbarAction } from "$lib/chat/timeline/message-action-target";
   import { ORGANIZATIONAL_REFERENCE_SLOT_ATTRIBUTE, renderOrganizationalMarkdown } from "$lib/chat/timeline/organizational-markdown";

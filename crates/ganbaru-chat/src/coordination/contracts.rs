@@ -219,7 +219,8 @@ pub struct ScheduleChatMessageCommand {
 }
 
 /// New content, delivery time, and repeat rule for a message still waiting to be sent. The
-/// message keeps its id, client command id, channel, reply thread, and executing device.
+/// message keeps its id, client command id, destination, and executing device. A direct message
+/// takes no references and is never also sent to a channel.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdateScheduledChatMessageCommand {
@@ -262,12 +263,16 @@ impl ChatScheduledMessageState {
     }
 }
 
-/// A message waiting to be sent, once or on a repeat rule.
+/// A message waiting to be sent, once or on a repeat rule, to one channel or one direct
+/// conversation.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChatScheduledMessageRead {
     pub id: ChatScheduledMessageId,
-    pub channel_id: ChatChannelId,
+    /// Channel the message posts to, or `None` for a direct message.
+    pub channel_id: Option<ChatChannelId>,
+    /// Direct conversation the message posts to, or `None` for a channel message.
+    pub direct_conversation_id: Option<ChatConversationId>,
     pub reply_thread_id: Option<ChatReplyThreadId>,
     pub normalized_markdown: String,
     pub rich_content: VersionedJson,

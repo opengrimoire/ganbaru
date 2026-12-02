@@ -425,14 +425,80 @@ impl ScheduledSend<'_> {
     /// Command id the post of this send records its receipt under: the stored request's id for
     /// a one-time message, and one derived from it and the occurrence for a repeating message,
     /// so each occurrence posts once.
-    fn receipt_command_id(&self, request: &PostChatMessageCommand) -> ChatResult<ChatCommandId> {
+    fn receipt_command_id(&self, client_command_id: &ChatCommandId) -> ChatResult<ChatCommandId> {
         match self.occurrence {
-            None => Ok(request.client_command_id.clone()),
+            None => Ok(client_command_id.clone()),
             Some(occurrence) => ChatCommandId::new(ganbaru_chat::ids::derived_id(
                 ganbaru_chat::ids::SCHEDULED_OCCURRENCE_COMMAND_ID_PREFIX,
-                &[request.client_command_id.as_str(), occurrence.key],
+                &[client_command_id.as_str(), occurrence.key],
             )?)
             .map_err(identifier_error),
+        }
+    }
+
+    /// Settles the claim of a send whose post already landed: a repeating message advances
+    /// past the occurrence, and a one-time message is deleted.
+    async fn settle_already_posted(&self, pool: &SqlitePool) -> ChatResult<()> {
+        match self.occurrence {
+            Some(occurrence) => {
+                scheduling::finish_posted_occurrence(
+                    pool,
+                    self.scheduled_message_id,
+                    self.claim_token,
+                    occurrence,
+                )
+                .await
+            }
+            None => {
+                sqlx::query(DELETE_CLAIMED_SCHEDULED_MESSAGE)
+                    .bind(self.scheduled_message_id.as_str())
+                    .bind(self.claim_token)
+                    .execute(pool)
+                    .await
+                    .map_err(persistence_error)?;
+                Ok(())
+            }
+        }
+    }
+
+    /// Finishes the send in `transaction`, the one that posts it: a repeating message advances
+    /// past the occurrence, and a one-time message is deleted. A lost claim or a series that
+    /// moved, as after a cancel, refuses the post so it rolls back.
+    async fn finish_in(
+        &self,
+        transaction: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+        now: &UtcTimestamp,
+    ) -> ChatResult<()> {
+        let finished = match self.occurrence {
+            Some(occurrence) => {
+                scheduling::advance_claimed_series(
+                    transaction,
+                    self.scheduled_message_id,
+                    self.claim_token,
+                    occurrence,
+                    now,
+                )
+                .await?
+            }
+            None => {
+                sqlx::query(DELETE_CLAIMED_SCHEDULED_MESSAGE)
+                    .bind(self.scheduled_message_id.as_str())
+                    .bind(self.claim_token)
+                    .execute(&mut **transaction)
+                    .await
+                    .map_err(persistence_error)?
+                    .rows_affected()
+                    == 1
+            }
+        };
+        if finished {
+            Ok(())
+        } else {
+            Err(ChatError::new(
+                ChatErrorCode::Conflict,
+                "The scheduled message changed before it was sent",
+                true,
+            ))
         }
     }
 }
@@ -592,34 +658,12 @@ async fn persist_post_with(
     device: PostingDevice<'_>,
 ) -> ChatResult<PersistedPost> {
     let receipt_command_id = match scheduled {
-        Some(scheduled) => scheduled.receipt_command_id(request)?,
+        Some(scheduled) => scheduled.receipt_command_id(&request.client_command_id)?,
         None => request.client_command_id.clone(),
     };
     if let Some(result) = read_post_receipt(pool, &receipt_command_id).await? {
-        match scheduled {
-            Some(ScheduledSend {
-                occurrence: Some(occurrence),
-                scheduled_message_id,
-                claim_token,
-                ..
-            }) => {
-                scheduling::finish_posted_occurrence(
-                    pool,
-                    scheduled_message_id,
-                    claim_token,
-                    occurrence,
-                )
-                .await?;
-            }
-            Some(scheduled) => {
-                sqlx::query(DELETE_CLAIMED_SCHEDULED_MESSAGE)
-                    .bind(scheduled.scheduled_message_id.as_str())
-                    .bind(scheduled.claim_token)
-                    .execute(pool)
-                    .await
-                    .map_err(persistence_error)?;
-            }
-            None => {}
+        if let Some(scheduled) = scheduled {
+            scheduled.settle_already_posted(pool).await?;
         }
         return Ok(PersistedPost {
             item_id: result.message.item_id.clone(),
@@ -835,35 +879,7 @@ async fn persist_post_with(
         .await?;
     }
     if let Some(scheduled) = scheduled {
-        let finished = match scheduled.occurrence {
-            Some(occurrence) => {
-                scheduling::advance_claimed_series(
-                    &mut transaction,
-                    scheduled.scheduled_message_id,
-                    scheduled.claim_token,
-                    occurrence,
-                    &now,
-                )
-                .await?
-            }
-            None => {
-                sqlx::query(DELETE_CLAIMED_SCHEDULED_MESSAGE)
-                    .bind(scheduled.scheduled_message_id.as_str())
-                    .bind(scheduled.claim_token)
-                    .execute(&mut *transaction)
-                    .await
-                    .map_err(persistence_error)?
-                    .rows_affected()
-                    == 1
-            }
-        };
-        if !finished {
-            return Err(ChatError::new(
-                ChatErrorCode::Conflict,
-                "The scheduled message changed before it was sent",
-                true,
-            ));
-        }
+        scheduled.finish_in(&mut transaction, &now).await?;
     }
     let receipt_locator = StoredPostMessageReceipt::Locator {
         message_item_id: item_id.clone(),

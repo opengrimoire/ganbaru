@@ -11,7 +11,6 @@
   import Hash from "@lucide/svelte/icons/hash";
   import Image from "@lucide/svelte/icons/image";
   import MessageSquareShare from "@lucide/svelte/icons/message-square-share";
-  import Pencil from "@lucide/svelte/icons/pencil";
   import Plus from "@lucide/svelte/icons/plus";
   import Smile from "@lucide/svelte/icons/smile";
   import AtSign from "@lucide/svelte/icons/at-sign";
@@ -127,12 +126,15 @@
   import ChatComposerInfoPanel from "./ChatComposerInfoPanel.svelte";
   import ChatComposerSuggestionMenu from "./ChatComposerSuggestionMenu.svelte";
   import ChatQueuedReplies from "./ChatQueuedReplies.svelte";
+  import ChatScheduledEditBar from "./ChatScheduledEditBar.svelte";
+  import ChatScheduledMessagesSummary from "./ChatScheduledMessagesSummary.svelte";
+  import ChatScheduleMenuAnchor from "./ChatScheduleMenuAnchor.svelte";
+  import { formatChatScheduledInstant } from "$lib/chat/composer/scheduled-delivery";
   import ChatTaskProgressCard from "./ChatTaskProgressCard.svelte";
   import { isAppFloatingSurfaceTarget } from "$lib/utils";
   import { scrollEdgeFadeAction } from "$lib/utils/scroll-edge-fade";
   import { chatReferencePickerPosition } from "./reference-picker-position";
 
-  type ScheduleMenuComponent = typeof import("./ChatMessageScheduleMenu.svelte").default;
   type EmojiPickerComponent = typeof import("$lib/components/icon-picker/IconPicker.svelte").default;
 
   interface DisclosureBlocker {
@@ -208,11 +210,7 @@
   let focusWithin = $state(false);
   let emojiPickerOpen = $state(false);
   let scheduleMenuOpen = $state(false);
-  let scheduleMenuAnchor = $state<HTMLDivElement | null>(null);
   let scheduledMessagesOpen = $state(false);
-  let scheduledMessagesAnchor = $state<HTMLDivElement | null>(null);
-  let ScheduleMenu = $state<ScheduleMenuComponent | null>(null);
-  let scheduleMenuLoad = $state<Promise<void> | null>(null);
   let EmojiPicker = $state<EmojiPickerComponent | null>(null);
   let scheduledFor = $state<string | null>(initialDraft.scheduledFor);
   let scheduledRecurrence = $state<ChatRecurrenceSpec | null>(initialDraft.recurrence);
@@ -317,13 +315,6 @@
     assignmentTargets,
   ));
   const pickerGroups = $derived.by(() => groupReferenceCandidates(pickerEntries));
-  const nextScheduledMessage = $derived(
-    scheduledMessages.find((message) => message.state !== "failed") ?? scheduledMessages[0] ?? null,
-  );
-  // A repeating message next posts at its pending occurrence, later when that occurrence waits for a quiet period.
-  const nextScheduledDelivery = $derived(nextScheduledMessage
-    ? nextScheduledMessage.recurrence?.deferredUntil ?? nextScheduledMessage.recurrence?.nextOccurrenceAt ?? nextScheduledMessage.scheduledFor
-    : null);
   const threadAssignment = $derived(threadComposer ? chat.replyThread?.assignment ?? null : null);
   /** The agent a post starts or continues work for: the mentioned one, else the thread's. */
   const targetAgentId = $derived(mentionedAgentId ?? threadAssignment?.agent.id ?? null);
@@ -534,12 +525,10 @@
   });
 
   $effect(() => {
-    if (!scheduleMenuOpen && !scheduledMessagesOpen && !pickerOpen && !promptMenuKind) return;
+    if (!pickerOpen && !promptMenuKind) return;
     const closeMenusFromOutside = (event: PointerEvent) => {
       const target = event.target;
       if (!(target instanceof Node) || isAppFloatingSurfaceTarget(target)) return;
-      if (scheduleMenuOpen && !scheduleMenuAnchor?.contains(target)) scheduleMenuOpen = false;
-      if (scheduledMessagesOpen && !scheduledMessagesAnchor?.contains(target)) scheduledMessagesOpen = false;
       if (pickerOpen && !editorRoot?.contains(target) && !pickerRoot?.contains(target)) closePicker();
       if (promptMenuKind && !editorRoot?.contains(target) && !promptMenuRoot?.contains(target)) closePromptMenu();
     };
@@ -1786,24 +1775,7 @@
   }
 
   function formatScheduledInstant(value: string): string {
-    const instant = new Date(value);
-    if (!Number.isFinite(instant.getTime())) return value;
-    return new Intl.DateTimeFormat(localization.locale, {
-      weekday: "short",
-      month: "short",
-      day: "numeric",
-      hour: "numeric",
-      minute: "2-digit",
-    }).format(instant);
-  }
-
-  function loadScheduleMenu(): Promise<void> {
-    if (ScheduleMenu) return Promise.resolve();
-    scheduleMenuLoad ??= import("./ChatMessageScheduleMenu.svelte")
-      .then((module) => { ScheduleMenu = module.default; })
-      .catch((cause: unknown) => { error = chatErrorMessage(cause); })
-      .finally(() => { scheduleMenuLoad = null; });
-    return scheduleMenuLoad;
+    return formatChatScheduledInstant(value, localization.locale);
   }
 
   /** Loads the emoji picker on first use; it then mounts already open. */
@@ -1833,7 +1805,6 @@
   function toggleScheduleMenu(): void {
     scheduleMenuOpen = !scheduleMenuOpen;
     scheduledMessagesOpen = false;
-    if (scheduleMenuOpen) void loadScheduleMenu();
   }
 
   function selectSchedule(nextScheduledFor: string, nextRecurrence: ChatRecurrenceSpec | null): void {
@@ -1846,12 +1817,6 @@
     scheduledFor = null;
     scheduledRecurrence = null;
     persist();
-  }
-
-  function toggleScheduledMessages(): void {
-    scheduledMessagesOpen = !scheduledMessagesOpen;
-    scheduleMenuOpen = false;
-    if (scheduledMessagesOpen) void loadScheduleMenu();
   }
 
   async function loadScheduledMessages(currentDestination: string): Promise<void> {
@@ -1973,26 +1938,9 @@
     <ChatAssignmentReviewCard bind:note={reviewNote} bind:composingNote={reviewNoteOpen} onAccept={acceptReviewedWork} onRequestChanges={requestChangesOnReviewedWork} />
   {/if}
   {#if editingScheduled}
-    <div class="scheduled-summary" data-scheduled-edit>
-      <Pencil size={13} />
-      <span>{t("chat.organization.editingScheduledMessage")}</span>
-      <button type="button" data-scheduled-edit-action="discard" disabled={sending} onclick={discardScheduledEdit}>{t("chat.organization.discardScheduledMessageEdit")}</button>
-      <button type="button" data-scheduled-edit-action="save" disabled={postingLockReason !== null || sending || !hasMessageContent} onclick={() => { void saveScheduledEdit(); }}>{t("chat.composer.pendingInputs.save")}</button>
-    </div>
-  {:else if nextScheduledMessage}
-    <div class="scheduled-summary">
-      <Clock3 size={13} />
-      <span>{t("chat.organization.scheduledMessageSummary", scheduledMessages.length, formatScheduledInstant(nextScheduledDelivery ?? nextScheduledMessage.scheduledFor))}</span>
-      <div bind:this={scheduledMessagesAnchor} class="scheduled-summary-anchor">
-        <button type="button" aria-haspopup="dialog" aria-expanded={scheduledMessagesOpen} onpointerenter={() => { void loadScheduleMenu(); }} onfocus={() => { void loadScheduleMenu(); }} onclick={toggleScheduledMessages}>{t("chat.organization.viewScheduledMessages", scheduledMessages.length)}</button>
-        {#if scheduledMessagesOpen}
-          {#if ScheduleMenu}
-            {@const LoadedScheduledMessagesMenu = ScheduleMenu}
-            <LoadedScheduledMessagesMenu mode="manage" align="right" {scheduledMessages} disabled={postingLockReason !== null} onMessagesChange={updateScheduledMessages} onEdit={editingInput || postingLockReason ? undefined : startScheduledEdit} onClose={() => { scheduledMessagesOpen = false; }} />
-          {:else}<div class="composer-menu schedule-loading align-right surface-floating surface-floating-body"><Loading layout="fill" /></div>{/if}
-        {/if}
-      </div>
-    </div>
+    <ChatScheduledEditBar discardDisabled={sending} saveDisabled={postingLockReason !== null || sending || !hasMessageContent} onDiscard={discardScheduledEdit} onSave={() => { void saveScheduledEdit(); }} />
+  {:else}
+    <ChatScheduledMessagesSummary bind:open={scheduledMessagesOpen} {scheduledMessages} disabled={postingLockReason !== null} onMessagesChange={updateScheduledMessages} onEdit={editingInput || postingLockReason ? undefined : startScheduledEdit} onOpen={() => { scheduleMenuOpen = false; }} onError={(message) => { error = message; }} />
   {/if}
 
   {#if taskProgress}<ChatTaskProgressCard summary={taskProgress} />{/if}
@@ -2095,15 +2043,11 @@
         {:else}
           <button type="button" class="tool-button" aria-label={t("chat.composer.insertEmoji")} aria-haspopup="dialog" aria-expanded="false" disabled={toolLockReason !== null} title={toolLockReason ?? t("chat.composer.insertEmoji")} onclick={() => void openEmojiPicker()}><Smile size={15} /></button>
         {/if}
-        <div bind:this={scheduleMenuAnchor} class="menu-anchor">
-          <button type="button" class="tool-button" class:active={scheduleMenuOpen || Boolean(scheduledFor)} aria-label={scheduledFor ? t("chat.organization.scheduleSelected", formatScheduledInstant(scheduledFor)) : t("chat.organization.scheduleMessage")} aria-haspopup="dialog" aria-expanded={scheduleMenuOpen} disabled={toolLockReason !== null} aria-pressed={Boolean(scheduledFor)} title={toolLockReason ?? (scheduledFor ? t("chat.organization.scheduleSelected", formatScheduledInstant(scheduledFor)) : t("chat.organization.scheduleMessage"))} onpointerenter={() => { void loadScheduleMenu(); }} onfocus={() => { void loadScheduleMenu(); }} onclick={toggleScheduleMenu}><Clock3 size={15} /></button>
-          {#if scheduleMenuOpen}
-            {#if ScheduleMenu}
-              {@const LoadedScheduleMenu = ScheduleMenu}
-              <LoadedScheduleMenu mode="choose" persistent selectedScheduledFor={scheduledFor} selectedRecurrence={scheduledRecurrence} allowClear={!editingScheduled} disabled={sending} onSelect={selectSchedule} onClear={clearSchedule} onClose={() => { scheduleMenuOpen = false; }} />
-            {:else}<div class="composer-menu schedule-loading surface-floating surface-floating-body"><Loading layout="fill" /></div>{/if}
-          {/if}
-        </div>
+        <ChatScheduleMenuAnchor bind:open={scheduleMenuOpen} {scheduledFor} recurrence={scheduledRecurrence} allowClear={!editingScheduled} disabled={sending} onSelect={selectSchedule} onClear={clearSchedule} onOpen={() => { scheduledMessagesOpen = false; }} onError={(message) => { error = message; }}>
+          {#snippet trigger({ preload, toggle })}
+            <button type="button" class="tool-button" class:active={scheduleMenuOpen || Boolean(scheduledFor)} aria-label={scheduledFor ? t("chat.organization.scheduleSelected", formatScheduledInstant(scheduledFor)) : t("chat.organization.scheduleMessage")} aria-haspopup="dialog" aria-expanded={scheduleMenuOpen} disabled={toolLockReason !== null} aria-pressed={Boolean(scheduledFor)} title={toolLockReason ?? (scheduledFor ? t("chat.organization.scheduleSelected", formatScheduledInstant(scheduledFor)) : t("chat.organization.scheduleMessage"))} onpointerenter={preload} onfocus={preload} onclick={toggle}><Clock3 size={15} /></button>
+          {/snippet}
+        </ChatScheduleMenuAnchor>
         {#if threadComposer}<button type="button" class="tool-button" class:active={alsoSendToChannel} aria-label={t("chat.organization.shareReplyToChannel", channelName)} disabled={toolLockReason !== null} aria-pressed={alsoSendToChannel} title={toolLockReason ?? t("chat.organization.shareReplyToChannel", channelName)} onclick={() => { alsoSendToChannel = !alsoSendToChannel; }}><MessageSquareShare size={15} /></button>{/if}
       {/snippet}
       {#snippet actions()}
@@ -2133,12 +2077,7 @@
   /* The stack floats over the timeline end, so its gaps pass pointer input through and each surface above the composer paints an opaque background. */
   .composer-stack { width:min(100%,var(--chat-conversation-max-width,60rem)); pointer-events:none; }
   .composer-stack > :global(*) { pointer-events:auto; }
-  .scheduled-summary { display:flex; min-height:2rem; align-items:center; gap:0.45rem; margin:0 0.35rem 0.35rem; border-radius:0.55rem; padding:0.25rem 0.35rem 0.25rem 0.55rem; }
   .composer-stack :global(.assignment-notice) { margin:0 0.35rem 0.35rem; border-radius:0.55rem; background:var(--cal-bg); padding:0.25rem 0.35rem 0.25rem 0.55rem; font-size:calc(0.7rem * var(--type-scale)); }
-  .scheduled-summary > span { min-width:0; flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:calc(0.7rem * var(--type-scale)); }
-  .scheduled-summary button { min-height:1.75rem; border-radius:0.4rem; padding:0.2rem 0.45rem; font-size:calc(0.68rem * var(--type-scale)); font-weight:500; }
-  .scheduled-summary { background:color-mix(in srgb,var(--accent) 58%,var(--cal-bg)); color:var(--muted-foreground); }
-  .scheduled-summary-anchor,.menu-anchor { position:relative; }
   .organizational-composer { --composer-button-size:1.9rem; --composer-send-visual-size:2.35rem; --composer-control-size:var(--composer-button-size); position:relative; width:100%; }
   .reference-picker { z-index:100; display:flex; flex-direction:column; overflow:hidden; }
   .reference-picker-scroll { min-height:0; flex:1 1 auto; overflow-y:auto; }
@@ -2151,7 +2090,6 @@
   .mention-suggestion { display:flex; width:fit-content; align-items:center; gap:0.1rem; margin-top:0.45rem; border-radius:999px; background:color-mix(in srgb,var(--primary) 10%,transparent); padding:0.1rem 0.15rem 0.1rem 0.45rem; color:color-mix(in srgb,var(--primary) 78%,var(--foreground)); font-size:calc(0.68rem * var(--type-scale)); }.mention-suggestion-action { display:flex; align-items:center; gap:0.25rem; }.mention-suggestion-dismiss { display:grid; width:1.25rem; height:1.25rem; place-items:center; border-radius:999px; color:var(--muted-foreground); }.mention-suggestion-dismiss:hover { background:var(--accent); color:var(--foreground); }
   .tool-button { display:grid; width:var(--composer-button-size); height:var(--composer-button-size); place-items:center; border-radius:0.5rem; color:var(--muted-foreground); }.tool-button:hover:not(:disabled),.tool-button.active { background:var(--accent); color:var(--foreground); }.tool-button:disabled { opacity:0.45; }
   .send-button { display:grid; width:var(--composer-button-size); height:var(--composer-button-size); flex:0 0 auto; place-items:center; border-radius:999px; background:color-mix(in srgb,var(--primary) 92%,transparent); color:var(--primary-foreground); box-shadow:0 2px 7px color-mix(in srgb,var(--primary) 22%,transparent); transition:transform 120ms ease,filter 120ms ease; }.send-button:hover:not(:disabled) { filter:brightness(1.04); transform:scale(1.04); }.send-button:disabled,.send-button[aria-disabled="true"] { opacity:0.45; }
-  .composer-menu { position:absolute; z-index:110; max-width:calc(100vw - 1rem); }.schedule-loading { bottom:calc(100% + 0.35rem); left:0; }.schedule-loading.align-right { right:0; left:auto; }
   .composer-blocker { display:flex; gap:0.45rem; margin:0 0.65rem 0.5rem; border-radius:0.5rem; background:color-mix(in srgb,var(--destructive) 8%,transparent); padding:0.45rem 0.55rem; color:var(--destructive); outline:none; }.composer-blocker:focus-visible { outline:2px solid var(--ring); }.composer-blocker > div { display:grid; gap:0.2rem; }.composer-blocker p { font-size:calc(0.68rem * var(--type-scale)); }.composer-blocker span { display:flex; flex-wrap:wrap; gap:0.25rem; }.composer-blocker button { min-height:1.75rem; border-radius:0.35rem; padding:0.2rem 0.4rem; font-size:calc(0.62rem * var(--type-scale)); font-weight:600; }.composer-blocker button:hover { background:color-mix(in srgb,var(--destructive) 10%,transparent); }
   .composer-stack :global(.composer-error) { padding:0 0.5rem 0.5rem; font-size:calc(0.7rem * var(--type-scale)); }
   .sr-only { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0,0,0,0); white-space:nowrap; }

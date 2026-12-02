@@ -1039,8 +1039,12 @@ fn presented_markdown(table: TableId, values: &[(GroupId, Value)]) -> Option<Str
 
 fn validate_scheduled(group: GroupId, fields: &[Field]) -> Result<(), AdapterError> {
     match (group, fields) {
-        (scheduled_group::CREATED, [command, _channel, _thread, device, created_at]) => {
+        (scheduled_group::CREATED, [command, channel, direct, thread, device, created_at]) => {
             bounded(command, 1, MAX_ID_CHARS, "chat scheduled command id")?;
+            match (channel, direct, thread) {
+                (Field::Text(_), Field::Null, _) | (Field::Null, Field::Text(_), Field::Null) => {}
+                _ => return Err(AdapterError("chat scheduled message destination")),
+            }
             executing_device(device)?;
             timestamp(created_at)
         }

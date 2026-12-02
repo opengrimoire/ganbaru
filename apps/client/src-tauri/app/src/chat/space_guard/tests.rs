@@ -623,6 +623,13 @@ async fn a_shared_conversation_is_read_by_its_active_members_and_mentions_only_t
         ],
         "the local person comes first, then every active member"
     );
+    assert_eq!(people[0].person_key, None, "the local person draws their own picture");
+    assert_eq!(
+        people[1].person_key,
+        Some(person(2).to_text()),
+        "another person carries the key that picks their contact color"
+    );
+    assert!(people[1].hue.is_some_and(|hue| hue < 360));
 
     let mut conn = pool.acquire().await.unwrap();
     require_conversation_reader_on(&mut conn, CONVERSATION, &person(2).contact_id())

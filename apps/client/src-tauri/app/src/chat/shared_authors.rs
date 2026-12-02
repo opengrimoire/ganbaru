@@ -174,15 +174,20 @@ pub(crate) async fn conversation_people(
     let mut people = Vec::with_capacity(readers.len());
     for (index, participant_id) in readers.into_iter().enumerate() {
         let is_self = index == 0;
-        let display_name = match home {
+        let known = match home {
             ConversationHome::Shared(space) if !is_self => {
-                authors.person(pool, space, &participant_id).await?.name
+                Some(authors.person(pool, space, &participant_id).await?)
             }
             _ => None,
         };
+        let (display_name, person_key, hue) = known.map_or((None, None, None), |person| {
+            (person.name, person.person_key, person.hue)
+        });
         people.push(ChatConversationPersonRead {
             participant_id,
             display_name,
+            person_key,
+            hue,
             is_self,
         });
     }

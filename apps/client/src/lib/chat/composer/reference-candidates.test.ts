@@ -374,9 +374,9 @@ describe("task and page candidates", () => {
 
 describe("person reference candidates", () => {
   const people: ChatConversationPersonRead[] = [
-    { participantId: "person:self", displayName: null, isSelf: true },
-    { participantId: "person:ana", displayName: "Ana Ruiz", isSelf: false },
-    { participantId: "person:unknown", displayName: null, isSelf: false },
+    { participantId: "person:self", displayName: null, personKey: null, hue: null, isSelf: true },
+    { participantId: "person:ana", displayName: "Ana Ruiz", personKey: "key-ana", hue: 210, isSelf: false },
+    { participantId: "person:unknown", displayName: null, personKey: null, hue: null, isSelf: false },
   ];
   const labels = {
     group: "People",
@@ -392,6 +392,17 @@ describe("person reference candidates", () => {
       ["Victor", "You"],
       ["Ana Ruiz", "Team member"],
       ["Unknown", "Team member"],
+    ]);
+  });
+
+  it("carries each person's key and hue so the picker draws them as messages do", () => {
+    const candidates = personReferenceCandidates(people, "", labels);
+    expect(candidates.map((candidate) => (
+      candidate.kind === "person" ? [candidate.personKey, candidate.hue, candidate.isSelf] : null
+    ))).toEqual([
+      [null, null, true],
+      ["key-ana", 210, false],
+      [null, null, false],
     ]);
   });
 

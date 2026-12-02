@@ -932,7 +932,12 @@ export function parseChatConversationPeople(
   return readArray(value, label, (entry, entryLabel) => {
     const person = parseChatReactionPerson(entry, entryLabel);
     if (!person.participantId.startsWith("person:")) throw new Error(`${entryLabel}.participantId must name a person`);
-    return person;
+    const record = readRecord(entry, entryLabel);
+    return {
+      ...person,
+      personKey: readNullable(record.personKey, `${entryLabel}.personKey`, readIdentifier),
+      hue: readNullable(record.hue, `${entryLabel}.hue`, readSharedAuthorHue),
+    };
   });
 }
 

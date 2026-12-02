@@ -34,6 +34,10 @@ export type ReferenceCandidate =
       label: string;
       description: string;
       participantId: string;
+      /** The person's public key as text, which picks their contact color, when known. */
+      personKey: string | null;
+      /** The hue the person shows in, when known. */
+      hue: number | null;
       isSelf: boolean;
     }
   | {
@@ -352,6 +356,8 @@ export function personReferenceCandidates(
       label,
       description: person.isSelf ? labels.selfDescription : labels.description,
       participantId: person.participantId,
+      personKey: person.personKey,
+      hue: person.hue,
       isSelf: person.isSelf,
     }];
   });

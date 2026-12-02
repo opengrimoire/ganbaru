@@ -1418,6 +1418,11 @@ pub struct ChatConversationPersonRead {
     /// The contact name this device keeps for the person, else the name they publish in the
     /// space; `None` when neither is known or the person is the local person.
     pub display_name: Option<String>,
+    /// The person's public key as text, which picks their contact color; `None` for the local
+    /// person or when this device does not know the key.
+    pub person_key: Option<String>,
+    /// The hue the person shows in, 0 to 359, when this device knows it.
+    pub hue: Option<u16>,
     /// Whether the person is the local person.
     pub is_self: bool,
 }

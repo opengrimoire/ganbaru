@@ -757,6 +757,10 @@ export interface ChatConversationPersonRead {
   participantId: string;
   /** The contact name first, then the name published in the space; null when unknown or for the local person. */
   displayName: string | null;
+  /** The person's public key as text, which picks their contact color; null for the local person or when unknown. */
+  personKey: string | null;
+  /** The hue the person shows in, 0 to 359, when known. */
+  hue: number | null;
   isSelf: boolean;
 }
 

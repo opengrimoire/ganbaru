@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  parseChatConversationPeople,
   parseChatCustomAgentRemoval,
   parseChatDirectConversationPage,
   parseChatLinkedProviderStatus,
@@ -368,5 +369,23 @@ describe("parseChatMessageReference", () => {
   it("refuses a task or page link without its target id", () => {
     expect(() => parseChatMessageReference({ kind: "task", metadata, pageId: "page:1" })).toThrow();
     expect(() => parseChatMessageReference({ kind: "notesPage", metadata, pageId: "" })).toThrow();
+  });
+});
+
+describe("Chat conversation people", () => {
+  it("reads each person's key and hue and leaves them null when unknown", () => {
+    expect(parseChatConversationPeople([
+      { participantId: "person:me", displayName: null, personKey: null, hue: null, isSelf: true },
+      { participantId: "person:ana", displayName: "Ana", personKey: "key-ana", hue: 210, isSelf: false },
+    ])).toEqual([
+      { participantId: "person:me", displayName: null, personKey: null, hue: null, isSelf: true },
+      { participantId: "person:ana", displayName: "Ana", personKey: "key-ana", hue: 210, isSelf: false },
+    ]);
+  });
+
+  it("refuses a hue outside the color wheel", () => {
+    expect(() => parseChatConversationPeople([
+      { participantId: "person:ana", displayName: "Ana", personKey: "key-ana", hue: 360, isSelf: false },
+    ])).toThrow();
   });
 });

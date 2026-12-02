@@ -157,7 +157,7 @@ pub const CONTEXT_KINDS: [&str; 2] = ["project", "notes_folder"];
 pub const MAX_CONTEXT_KIND_CHARS: usize = 12;
 
 /// Record kinds, each also the prefix of its row keys before `:`.
-pub const RECORD_KINDS: [&str; 4] = ["issued", "code", "received", "join"];
+pub const RECORD_KINDS: [&str; 5] = ["issued", "code", "received", "join", "start"];
 
 /// Longest record kind.
 pub const MAX_KIND_CHARS: usize = 8;
@@ -439,6 +439,7 @@ mod tests {
         };
         assert_eq!(record("issued", "0102"), Ok(()));
         assert_eq!(record("join", "ff"), Ok(()));
+        assert_eq!(record("start", "0102"), Ok(()));
         assert!(record("other", "0102").is_err(), "unknown kind");
         assert!(record("code", "").is_err(), "empty record");
         assert!(record("code", "0A").is_err(), "uppercase");

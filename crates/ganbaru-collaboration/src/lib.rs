@@ -33,6 +33,7 @@ mod ledger;
 pub mod limits;
 mod message;
 mod people;
+mod private_start;
 mod project_shares;
 mod resend;
 mod scope_context;
@@ -90,6 +91,11 @@ pub use message::{
 pub use people::{
     COLOR_HUES, PeopleSources, PersonEntry, PersonSource, PersonView, key_hue, shows_name,
 };
+pub use private_start::{
+    MAX_START_CONVERSATION_ID_BYTES, MAX_START_NAME_BYTES, MAX_START_PROJECT_ID_BYTES,
+    MAX_START_TOPIC_BYTES, PRIVATE_START_ID_BYTES, PrivateStart, PrivateStartId,
+    PrivateStartRequest, PrivateStartState, StartCandidate, StartFailure, choose_start_actor,
+};
 pub use project_shares::{
     Adoption, EarlierShare, MAX_EARLIER_SHARES, MAX_PROJECT_WALK, earlier_shares_in_project,
 };
@@ -105,7 +111,7 @@ pub use space_read::{
 };
 pub use store::{
     CollaborationRecords, RecordKind, StoredCode, StoredRecord, code_row, issued_row, join_row,
-    received_row,
+    received_row, start_row,
 };
 pub use transfer::{
     MAX_TRANSFER_ANSWER_BYTES, TRANSFER_OFFER_BYTES, TRANSFER_OFFER_ID_BYTES, TakingDevice,

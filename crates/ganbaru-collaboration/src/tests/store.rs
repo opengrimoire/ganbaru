@@ -87,6 +87,7 @@ fn records() -> CollaborationRecords {
         code_issuers,
         inbox,
         joins,
+        starts: Default::default(),
         undecodable: Vec::new(),
     }
 }

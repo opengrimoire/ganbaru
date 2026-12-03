@@ -35,6 +35,7 @@ fn view(anchor: u8, devices: &[u8], owner: u8) -> AuthorizationView {
         recovery_admin_key: AdminPublicKey::from_bytes([9; 32]),
         kit_admin_key: AdminPublicKey::from_bytes([9; 32]),
         retired_admin_keys: BTreeSet::new(),
+        offered_admin_keys: BTreeSet::new(),
         devices: devices.iter().copied().map(desktop).collect(),
         discovery_key: [5; 32],
         previous_discovery_key: None,

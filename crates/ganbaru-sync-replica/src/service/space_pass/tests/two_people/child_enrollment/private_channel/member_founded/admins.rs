@@ -1,11 +1,53 @@
 //! Admins of a member's private channel: Bob founds it, lists Carol, and makes her an admin,
 //! her desktop offers its admin key, and once Bob leaves the project her desktop takes the
-//! channel's anchor, ends Bob's grant with a key rotation, and removes Alice, whom Bob listed. Alice,
-//! the project's owner, never anchors the channel and never takes it.
+//! channel's anchor, ends Bob's grant with a key rotation, and points the project's log at
+//! itself. Dave, who joins the project later, reaches the channel through Carol's desktop once
+//! she lists him, and Alice, whom Bob listed and Carol removes, deletes her copy. Alice, the
+//! project's owner, never anchors the channel and never takes it.
 
 use super::*;
 use ganbaru_sync::ChannelAdmins;
 use ganbaru_sync_contracts::PersonAccess;
+
+/// Dave, who joins the project after Bob left it.
+const DAVE: &str = "device-dave";
+const DAVE_VAULT: &str = "vault-dave";
+const DAVE_SEED: [u8; 32] = [24; 32];
+
+/// Where Carol's member listener answers once her desktop anchors the channel.
+const CAROL_ENDPOINT: &str = "192.168.50.4:43821";
+
+/// The device the project's log on `alice`'s anchor points the child `child` at, `None` while
+/// it points at the founding device.
+async fn pointed_at(alice: &Person, project: SpaceId, child: SpaceId) -> Option<String> {
+    sqlx::query_scalar(
+        "SELECT anchor_device_id FROM sync_binds WHERE space_id = ? AND child_space_id = ?",
+    )
+    .bind(project.as_bytes().as_slice())
+    .bind(child.as_bytes().as_slice())
+    .fetch_one(&alice.device.pool)
+    .await
+    .expect("read the bind on Alice's anchor")
+}
+
+/// Hands `anchor`'s desktop a child anchor claim `signer`'s desktop signs in `project` under
+/// `charter` with `proof`, and returns the rejection, `None` when it was sequenced.
+async fn repoint(
+    anchor: &Person,
+    signer: &Person,
+    project: SpaceId,
+    charter: Digest32,
+    proof: ganbaru_sync::ChildAnchorProof,
+) -> Option<ProposalRejection> {
+    let claim = crate::service::space_pass::channel_admins::claim(
+        &signer.device_key(),
+        project,
+        charter,
+        proof,
+    )
+    .expect("sign the claim");
+    propose_from(anchor, direct(signer.id()), claim).await.err()
+}
 
 /// What a channel admin holds.
 fn channel_admin() -> Capabilities {
@@ -44,7 +86,7 @@ fn an_admin_takes_a_private_channel_once_its_founder_leaves_the_project() {
     block_on(|| async {
         let Founded {
             relay,
-            network: _network,
+            network,
             mut inviter,
             mut bob,
             mut carol,
@@ -147,6 +189,66 @@ fn an_admin_takes_a_private_channel_once_its_founder_leaves_the_project() {
             bob.device.runtime.space_statuses()
         );
 
+        // Carol's desktop points the project's log at itself, with proof from the channel's log,
+        // and names where its member listener answers in the project's hellos.
+        *carol
+            .device
+            .host
+            .0
+            .listening
+            .lock()
+            .expect("listening lock") = vec![CAROL_ENDPOINT.to_string()];
+        settle_all(
+            [&inviter.alice, &bob, &carol],
+            "the project's log pointing the channel at Carol's desktop",
+            || async {
+                pointed_at(&inviter.alice, project, channel)
+                    .await
+                    .as_deref()
+                    == Some(carol.id())
+            },
+        )
+        .await;
+
+        // Dave joins the project and Carol lists him: his desktop asks Carol's, never Bob's.
+        let mut dave = Person::new(&network, &relay, DAVE, DAVE_SEED, DAVE_VAULT).await;
+        join(&inviter, &mut dave, &relay, Capabilities::COMMENT).await;
+
+        // The project's anchor refuses every other repoint: Carol's again at the same epoch, a
+        // proof whose handover does not match the pointer, and the owner's or a project
+        // member's desktop, which the channel's log never handed the anchor to.
+        let proof = {
+            let mut conn = acquire(&carol.device.pool).await.expect("connection");
+            Engine::vault()
+                .child_anchor_proof(&mut conn, &carol.ctx(channel))
+                .await
+                .expect("the channel's proof")
+                .expect("Carol anchors the channel after a take")
+        };
+        let stale = repoint(&inviter.alice, &carol, project, charter, proof.clone()).await;
+        assert_eq!(stale, Some(ProposalRejection::HandoverConflict));
+        let mut forged = proof.clone();
+        forged.pointer.epoch += 1;
+        let forged = repoint(&inviter.alice, &carol, project, charter, forged).await;
+        assert_eq!(forged, Some(ProposalRejection::NotPermitted));
+        for outsider in [&inviter.alice, &dave] {
+            let mut own = proof.clone();
+            own.pointer.device_id = outsider.id().to_string();
+            own.pointer.epoch += 1;
+            let refusal = repoint(&inviter.alice, outsider, project, charter, own).await;
+            assert_eq!(refusal, Some(ProposalRejection::NotPermitted));
+            let refusal = repoint(&inviter.alice, outsider, project, charter, proof.clone()).await;
+            assert_eq!(refusal, Some(ProposalRejection::NotOwnDevice));
+        }
+        assert_eq!(
+            pointed_at(&inviter.alice, project, channel)
+                .await
+                .as_deref(),
+            Some(carol.id())
+        );
+
+        bob_admits(&relay, &mut carol, &mut dave, target, &rows).await;
+
         // Carol, now its anchor, removes Alice with a key rotation; the project's owner, a
         // member without the grant, never anchors the channel.
         assert_ne!(
@@ -175,5 +277,33 @@ fn an_admin_takes_a_private_channel_once_its_founder_leaves_the_project() {
         )
         .await;
         assert_eq!(carol.view(channel).await.owner, carol_key);
+
+        // Alice's own desktop, which the rotation left without a relay credential, reaches
+        // Carol's at the endpoint its hub heard in the project's hellos, learns of the removal,
+        // and deletes its copy of the channel.
+        let from = network.dials().len();
+        settle_all(
+            [&inviter.alice, &carol, &dave],
+            "Alice purging the channel",
+            || async { !holds(&inviter.alice, channel).await },
+        )
+        .await;
+        let carol_fingerprint = fingerprint_of(&carol.device);
+        assert!(
+            network
+                .dials_by(&inviter.alice.device, from)
+                .iter()
+                .any(|dial| dial.reached(&carol_fingerprint, CAROL_ENDPOINT)),
+            "Alice dials Carol's desktop at the endpoint her hub heard"
+        );
+        assert_eq!(
+            inviter
+                .alice
+                .device
+                .count("chat_conversation_items", &rows.item)
+                .await,
+            0,
+            "the channel's rows leave Alice's vault"
+        );
     });
 }

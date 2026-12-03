@@ -11,10 +11,11 @@ use crate::ids::hex;
 use crate::op::{AUTHORIZATION_FORMAT_VERSION, FORMAT_VERSION, OPERATION_MAGIC};
 use crate::signing::PROPOSAL_DOMAIN;
 use crate::{
-    AdminKeyPair, AuthorizationError, AuthorizationRecord, ChildSpace, Content, DeviceRole, Enroll,
-    Entry, Envelope, Handover, LateResolution, LateRow, OperationError, OperationKind,
-    PayloadError, Proposal, ProposalRejection, Remove, ResolveLate, RowKey, ScopeBind, ScopeKind,
-    ScopeRoot, Sequencing, SignedProposal, SpaceId, SpaceMembership, TableId, Yield, sign_proposal,
+    AdminKeyPair, AuthorizationError, AuthorizationRecord, ChildAnchor, ChildAnchorClaim,
+    ChildSpace, Content, DeviceRole, Enroll, Entry, Envelope, Handover, LateResolution, LateRow,
+    OperationError, OperationKind, PayloadError, Proposal, ProposalRejection, Remove, ResolveLate,
+    RowKey, ScopeBind, ScopeKind, ScopeRoot, Sequencing, SignedProposal, SpaceId, SpaceMembership,
+    TableId, Yield, sign_proposal,
 };
 use std::collections::BTreeSet;
 
@@ -791,14 +792,112 @@ fn bind_authorization_entries_take_bind_sequencing_only() {
 }
 
 #[test]
-fn authorization_kinds_above_member_child_decode_as_unknown() {
-    let signed = resigned(20, b"later").unwrap();
+fn authorization_kinds_above_child_anchor_claim_decode_as_unknown() {
+    let signed = resigned(22, b"later").unwrap();
     assert_eq!(
         signed.proposal.entry,
         Entry::Unknown {
-            kind: 20,
+            kind: 22,
             bytes: b"later".to_vec(),
         }
     );
     assert_eq!(signed.proposal.entry.binding(), None);
+}
+
+fn child_anchor() -> Entry {
+    Entry::ChildAnchor(ChildAnchor {
+        space: SpaceId::from_bytes([0x5c; 16]),
+        device_id: "device-c.desktop".to_string(),
+        epoch: 1,
+        handover_hash: [0x4e; 32],
+    })
+}
+
+fn claim(anchor: SignedProposal) -> Entry {
+    Entry::ChildAnchorClaim(ChildAnchorClaim {
+        anchor: Box::new(anchor),
+        charter: golden_charter(),
+        records: vec![record(enroll_entry(), Sequencing::Empty, 1)],
+    })
+}
+
+#[test]
+fn a_child_anchor_is_device_signed_and_round_trips_with_empty_sequencing() {
+    let entry = child_anchor();
+    assert_eq!(entry.kind(), 20);
+    assert!(entry.device_signed());
+    let record = record(entry, Sequencing::Empty, 3);
+    let bytes = record.encode();
+    assert_eq!(AuthorizationRecord::decode(&bytes).unwrap(), record);
+    let Entry::ChildAnchor(mut zero) = child_anchor() else {
+        unreachable!();
+    };
+    zero.epoch = 0;
+    let unsigned = Proposal {
+        entry: Entry::ChildAnchor(zero),
+        ..proposal(child_anchor(), 0).proposal
+    };
+    assert_eq!(
+        crate::sign_device_proposal(&unsigned, &super::fixtures::device_key()),
+        Err(AuthorizationError::Codec(CodecError::Malformed(
+            "child anchor epoch"
+        )))
+    );
+}
+
+#[test]
+fn a_child_anchor_claim_carries_its_proposal_and_never_enters_a_record() {
+    let anchor = proposal(child_anchor(), 0);
+    let carried = proposal(claim(anchor.clone()), 1);
+    assert_eq!(carried.proposal.entry.kind(), 21);
+    let decoded = SignedProposal::decode(&carried.encode()).unwrap();
+    assert_eq!(decoded, carried);
+    assert_eq!(decoded.sequenced(), &anchor);
+    assert_eq!(anchor.sequenced(), &anchor);
+    assert_ne!(carried.hash(), anchor.hash());
+
+    // A record never holds a claim, so a claim's records never hold one either.
+    let sealed = AuthorizationRecord {
+        proposal: carried.clone(),
+        ..record(enroll_entry(), Sequencing::Empty, 3)
+    };
+    assert_eq!(
+        AuthorizationRecord::decode(&sealed.encode()),
+        Err(AuthorizationError::Codec(CodecError::Malformed(
+            "nested child anchor claim"
+        )))
+    );
+    // A claim carries a child anchor and nothing else, and no claim inside another.
+    let inner = carried.encode();
+    let mut writer = Writer::default();
+    writer.bytes_u32(&inner);
+    writer.bytes_u32(&golden_charter().encode());
+    writer.u16(0);
+    let mut nested = Writer::default();
+    nested.u8(2);
+    nested.raw(space().as_bytes());
+    nested.raw(&golden_charter().hash());
+    nested.raw(super::fixtures::device_key().public_key().as_bytes());
+    nested.i64(GOLDEN_CREATED_AT_MS);
+    nested.u8(21);
+    nested.bytes_u32(writer.as_bytes());
+    let signature = super::fixtures::device_key()
+        .sign(crate::signing::DEVICE_PROPOSAL_DOMAIN, nested.as_bytes());
+    nested.raw(&signature);
+    assert_eq!(
+        SignedProposal::decode(nested.as_bytes()),
+        Err(AuthorizationError::Codec(CodecError::Malformed(
+            "nested child anchor claim"
+        )))
+    );
+    let unsigned = Proposal {
+        entry: claim(proposal(enroll_entry(), 0)),
+        ..carried.proposal.clone()
+    };
+    assert_eq!(
+        crate::sign_device_proposal(&unsigned, &super::fixtures::device_key()),
+        Err(AuthorizationError::Codec(CodecError::Malformed(
+            "child anchor claim"
+        )))
+    );
 }

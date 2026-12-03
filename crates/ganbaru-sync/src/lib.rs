@@ -83,12 +83,12 @@ pub use adapter::{AdapterError, Adapters, DomainAdapter, Presentation};
 pub use apply::{ApplyReport, ClockWarning, MAX_CHANGES_PER_APPLY, MAX_OPS_PER_APPLY};
 pub use authorization::{
     AuthorizationStorage, AuthorizationTotals, AuthorizationView, CandidateKind, ChannelAdmins,
-    ContestAction, ContestCandidate, ContestCause, ContestEntry, ContestInstance, ContestObjection,
-    ContestRejection, ContestRole, ContestView, ContestYield, ContestsView, EnrolledDevice,
-    ForkedWriter, HandoverPoint, KeyEpochStanding, KitPoint, KitPointPlace, LaneBounds, LaneItem,
-    LaneTier, LosingRemoval, MAX_MIRRORED_PER_PASS, OfferedKey, PersonAccessView, RECORD_CLASSES,
-    RecordAdmission, RecordClass, RecordCursor, RecordEnvelope, RecordPage, RecordRole,
-    RecordWants, StopSharing, StoredSpaceKey, UnenrolledDeadline,
+    ChildAnchorProof, ContestAction, ContestCandidate, ContestCause, ContestEntry, ContestInstance,
+    ContestObjection, ContestRejection, ContestRole, ContestView, ContestYield, ContestsView,
+    EnrolledDevice, ForkedWriter, HandoverPoint, KeyEpochStanding, KitPoint, KitPointPlace,
+    LaneBounds, LaneItem, LaneTier, LosingRemoval, MAX_MIRRORED_PER_PASS, OfferedKey,
+    PersonAccessView, RECORD_CLASSES, RecordAdmission, RecordClass, RecordCursor, RecordEnvelope,
+    RecordPage, RecordRole, RecordWants, StopSharing, StoredSpaceKey, UnenrolledDeadline,
 };
 pub use checkpoint::{
     CheckpointBuilder, CheckpointImport, CheckpointRefusal, HistoryBoundary, Joiner,

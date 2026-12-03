@@ -45,11 +45,12 @@ pub mod vector;
 mod tests;
 
 pub use authorization::{
-    AuthorizationError, AuthorizationRecord, ChildSpace, DeviceKey, DeviceKind, DeviceRole, Enroll,
-    Entry, Handover, KeyEpoch, LateResolution, LateRow, PersonAccess, PersonAdmit, PersonDevice,
-    PersonDeviceRemove, PersonRemoval, PersonRemove, Proposal, ProposalRejection, RecoveryKey,
-    Remove, ResolveLate, ScopeBind, Sequencing, Server, ServerConfig, ServerMode, SetRole,
-    SignedProposal, SpaceParent, Yield, sign_device_proposal, sign_proposal,
+    AuthorizationError, AuthorizationRecord, ChildAnchor, ChildAnchorClaim, ChildSpace, DeviceKey,
+    DeviceKind, DeviceRole, Enroll, Entry, Handover, KeyEpoch, LateResolution, LateRow,
+    MAX_CLAIM_RECORDS, PersonAccess, PersonAdmit, PersonDevice, PersonDeviceRemove, PersonRemoval,
+    PersonRemove, Proposal, ProposalRejection, RecoveryKey, Remove, ResolveLate, ScopeBind,
+    Sequencing, Server, ServerConfig, ServerMode, SetRole, SignedProposal, SpaceParent, Yield,
+    sign_device_proposal, sign_proposal,
 };
 pub use capabilities::{AccessLevel, Capabilities};
 pub use certificate::{

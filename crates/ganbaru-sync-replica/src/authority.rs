@@ -538,15 +538,18 @@ pub async fn hold_for_anchor(
     outbox: &mut Outbox,
     proposal: SignedProposal,
 ) -> Result<Result<u64, ProposalRejection>, String> {
-    let hash = proposal.hash();
+    // A child anchor claim lands in the log as the proposal it carries.
     if let Some(revision) = engine
-        .proposal_revision(conn, ctx, &hash)
+        .proposal_revision(conn, ctx, &proposal.sequenced().hash())
         .await
         .map_err(|error| format!("read sync proposal revision: {error}"))?
     {
         return Ok(Ok(revision));
     }
-    if let Some(rejection) = outbox.get(&hash).and_then(OutboxEntry::rejection) {
+    if let Some(rejection) = outbox
+        .get(&proposal.hash())
+        .and_then(OutboxEntry::rejection)
+    {
         return Ok(Err(rejection));
     }
     if outbox.has_room() {

@@ -2368,7 +2368,7 @@ impl ServiceState {
                 &session,
                 &manager,
                 &manager.device_id()?,
-                &linked,
+                (&linked, &runtime.child_anchors),
             )
             .await
             {

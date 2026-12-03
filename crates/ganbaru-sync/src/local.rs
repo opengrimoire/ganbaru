@@ -258,11 +258,21 @@ pub struct BoundChild {
     /// The device of the member who founded the child and anchors it, for a member child
     /// space; `None` when the parent's anchor founded it.
     pub founder_device_id: Option<String>,
+    /// The device that anchors a member child space now: the one the newest child anchor entry
+    /// points at, else the founding device; `None` when the parent's anchor founded it.
+    pub anchor_device_id: Option<String>,
 }
 
 /// A raw `sync_binds` row joined to its child space: id, membership, charter digest, whether
-/// the charter is installed, and the founder device.
-type BoundChildRow = (Vec<u8>, String, Vec<u8>, bool, Option<String>);
+/// the charter is installed, the founder device, and the current anchor device.
+type BoundChildRow = (
+    Vec<u8>,
+    String,
+    Vec<u8>,
+    bool,
+    Option<String>,
+    Option<String>,
+);
 
 /// The child spaces `conn` records under `parent` that the parent's selected log binds, one per
 /// bind revision, in bind order, leaving out a bind that applied as void. A child recorded with
@@ -273,7 +283,7 @@ pub async fn bound_children(
 ) -> SyncResult<Vec<BoundChild>> {
     let rows: Vec<BoundChildRow> = sqlx::query_as(
         "SELECT space.space_id, space.membership, bind.charter_digest, space.charter IS NOT NULL,
-                bind.founder_device_id
+                bind.founder_device_id, COALESCE(bind.anchor_device_id, bind.founder_device_id)
          FROM sync_binds bind
          JOIN sync_spaces space
            ON space.space_id = bind.child_space_id AND space.parent_space_id = bind.space_id
@@ -285,7 +295,7 @@ pub async fn bound_children(
     .await?;
     rows.into_iter()
         .map(
-            |(space, membership, digest, chartered, founder_device_id)| {
+            |(space, membership, digest, chartered, founder_device_id, anchor_device_id)| {
                 let membership = match membership.as_str() {
                     "inherit" => SpaceMembership::Inherit,
                     "explicit" => SpaceMembership::Explicit,
@@ -299,6 +309,7 @@ pub async fn bound_children(
                         .map_err(|_| corrupt("bind charter digest length"))?,
                     chartered,
                     founder_device_id,
+                    anchor_device_id,
                 })
             },
         )

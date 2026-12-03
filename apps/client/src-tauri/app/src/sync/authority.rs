@@ -361,6 +361,8 @@ fn outbox_views(entries: &[OutboxEntry], names: &DeviceNames) -> Vec<OutboxEntry
                 | Entry::RecoveryKey(_)
                 | Entry::ChildSpace(_)
                 | Entry::MemberChild(_)
+                | Entry::ChildAnchor(_)
+                | Entry::ChildAnchorClaim(_)
                 | Entry::ScopeBind(_)
                 | Entry::PersonAdmit(_)
                 | Entry::PersonAccess(_)

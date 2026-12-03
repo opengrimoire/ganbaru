@@ -11,6 +11,7 @@
 
 use super::super::host::SyncHost;
 use super::super::{Session, acquire, blocking};
+use crate::hub::child_anchors::ChildAnchors;
 use crate::now_ms;
 use crate::peers::admission::fingerprint_hex;
 use crate::peers::book::{PeerBook, PeerEndpoints};
@@ -35,7 +36,7 @@ pub(super) async fn founded_parents(
             .await
             .map_err(|error| format!("read the children of a shared space: {error}"))?;
         if children.iter().any(|child| {
-            child.founder_device_id.as_deref() == Some(own_device_id) && held.contains(&child.space)
+            child.anchor_device_id.as_deref() == Some(own_device_id) && held.contains(&child.space)
         }) {
             parents.insert(ctx.space);
         }
@@ -62,7 +63,7 @@ pub(super) async fn founders_of<H: SyncHost>(
             .await
             .map_err(|error| format!("read the children of a shared space: {error}"))?
             .into_iter()
-            .filter_map(|child| child.founder_device_id)
+            .filter_map(|child| child.anchor_device_id)
             .filter(|founder| founder != own_device_id && !linked.contains(founder))
             .collect();
         all.extend(
@@ -102,11 +103,15 @@ pub(super) async fn keep_report(
     .await
 }
 
-/// The endpoints the anchors of `spaces` last reported for child anchors, merged by device id.
-/// A file that cannot be read is reported and skipped.
+/// The endpoints the anchors of `spaces` last reported for child anchors, and those this
+/// device's own hubs heard in hellos of `spaces` it anchors, merged by device id. The anchor of a
+/// parent space is reported nothing by anyone, so it reaches a child's anchor through what its
+/// hub heard, as when the child's log removed it and its relay credential ended. A file that
+/// cannot be read is reported and skipped.
 pub(super) async fn reported<H: SyncHost>(
     personal: &Session<'_, H>,
     spaces: &[SpaceId],
+    (heard, own_device_id): (&ChildAnchors, &str),
 ) -> BTreeMap<String, Vec<String>> {
     let paths: Vec<_> = spaces
         .iter()
@@ -134,6 +139,14 @@ pub(super) async fn reported<H: SyncHost>(
                 if !known.contains(&endpoint) {
                     known.push(endpoint);
                 }
+            }
+        }
+    }
+    for space in spaces {
+        for member in heard.report(space, own_device_id) {
+            let known = merged.entry(member.device_id).or_default();
+            if !known.contains(&member.endpoint) {
+                known.push(member.endpoint);
             }
         }
     }

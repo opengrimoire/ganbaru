@@ -49,6 +49,7 @@ fn view(devices: Vec<EnrolledDevice>) -> AuthorizationView {
         recovery_admin_key: AdminPublicKey::from_bytes([3; 32]),
         kit_admin_key: AdminPublicKey::from_bytes([3; 32]),
         retired_admin_keys: BTreeSet::new(),
+        offered_admin_keys: BTreeSet::new(),
         devices,
         discovery_key: [4; 32],
         previous_discovery_key: None,

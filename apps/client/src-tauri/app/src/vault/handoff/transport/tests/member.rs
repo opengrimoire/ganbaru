@@ -222,6 +222,7 @@ fn enrolling_view(fingerprint: &str, removed: bool) -> AuthorizationView {
         recovery_admin_key: AdminPublicKey::from_bytes([9; 32]),
         kit_admin_key: AdminPublicKey::from_bytes([9; 32]),
         retired_admin_keys: std::collections::BTreeSet::new(),
+        offered_admin_keys: std::collections::BTreeSet::new(),
         devices: vec![EnrolledDevice {
             device_id: derived_id(fingerprint),
             device_key: DevicePublicKey::from_bytes([3; 32]),

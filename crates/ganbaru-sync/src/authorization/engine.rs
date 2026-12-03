@@ -23,7 +23,9 @@ use crate::{Engine, LocalWriter, SpaceContext, SpaceKeyHolder, exclusion, local,
 
 #[cfg(doc)]
 use super::ContestAction;
-use super::selection::{handover_point, kit_point, select_for_sequencing};
+use super::selection::{
+    ChildAnchorProof, child_anchor_proof, handover_point, kit_point, select_for_sequencing,
+};
 use super::{
     AuthState, AuthorizationView, ChannelAdmins, ContestEntry, EpochKeys, HandoverPoint,
     OWNER_CAPABILITIES, PersonAccessView, Signer, StoredSpaceKey, UnenrolledDeadline, load_charter,
@@ -1096,6 +1098,18 @@ impl Engine {
         handover_point(conn, ctx.space, signer, target).await
     }
 
+    /// The proof that the selected epoch of the member child space `ctx` hands its anchor to
+    /// the device it names, which that device places in the parent's log, see
+    /// [`ChildAnchorProof`]. `None` while the founding device anchors the child.
+    pub async fn child_anchor_proof(
+        &self,
+        conn: &mut SqliteConnection,
+        ctx: &SpaceContext,
+    ) -> SyncResult<Option<ChildAnchorProof>> {
+        log::ensure_space(conn, ctx.space).await?;
+        child_anchor_proof(conn, ctx.space).await
+    }
+
     /// The kit point at `entry` for a handover the kit key `signer` signs for the desktop
     /// `target`, when `entry` is one of the kit points, see [`ContestAction::UseKit`]. `None`
     /// without a charter or when `entry` is not a kit point.
@@ -1152,6 +1166,9 @@ impl Engine {
         writer: &mut LocalWriter<'_>,
         now_ms: u64,
     ) -> SyncResult<Result<u64, ProposalRejection>> {
+        // A claim is sequenced as the child anchor it carries, once its proof verifies.
+        let claim = proposal.proposal.entry.claimed().map(|_| proposal);
+        let proposal = proposal.sequenced();
         let mut tx = conn.begin().await?;
         log::ensure_space(&mut tx, ctx.space).await?;
         if let Some(revision) =
@@ -1361,6 +1378,18 @@ impl Engine {
                         }
                     }
                     Entry::SpaceClose => Sequencing::Empty,
+                    Entry::ChildAnchor(_) => {
+                        let Some(claim) = claim else {
+                            return Ok(Err(ProposalRejection::NotPermitted));
+                        };
+                        if let Err(rejection) =
+                            crate::authorization::verify_child_anchor_claim(&state, claim)
+                        {
+                            return Ok(Err(rejection));
+                        }
+                        Sequencing::Empty
+                    }
+                    Entry::ChildAnchorClaim(_) => return Ok(Err(ProposalRejection::Malformed)),
                     Entry::SpaceParent(link) => {
                         if let Some(rejection) =
                             parent_refusal(&mut tx, ctx.space, &state, link).await?

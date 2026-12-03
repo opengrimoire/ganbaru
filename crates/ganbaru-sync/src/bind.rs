@@ -474,6 +474,18 @@ pub(crate) async fn write_binds(
         .execute(&mut *conn)
         .await?
         .rows_affected();
+        // The child anchor a later entry points the bind at changes in place, keeping the
+        // bind's outcome.
+        sqlx::query(
+            "UPDATE sync_binds SET anchor_device_id = ?
+             WHERE space_id = ? AND revision = ? AND anchor_device_id IS NOT ?",
+        )
+        .bind(bind.anchor.as_ref().map(|anchor| anchor.device_id.as_str()))
+        .bind(space.as_bytes().as_slice())
+        .bind(seq_i64(*revision)?)
+        .bind(bind.anchor.as_ref().map(|anchor| anchor.device_id.as_str()))
+        .execute(&mut *conn)
+        .await?;
         if inserted == 0 {
             continue;
         }

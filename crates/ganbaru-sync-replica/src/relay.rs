@@ -1171,11 +1171,12 @@ async fn relay_admins(
     }
 }
 
-/// The admin set the relay keeps for the space: every live admin device's key and the recovery
-/// kit's admin key.
+/// The admin set the relay keeps for the space: every live admin device's key, the recovery
+/// kit's admin key, and the keys Chat channel desktops offered for a take.
 pub fn relay_admin_set(view: &AuthorizationView) -> BTreeSet<AdminPublicKey> {
     let mut keys = live_admin_keys(view);
     keys.insert(view.recovery_admin_key);
+    keys.extend(view.offered_admin_keys.iter().copied());
     keys
 }
 

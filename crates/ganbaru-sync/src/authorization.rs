@@ -26,10 +26,10 @@ use std::sync::Arc;
 use ganbaru_contacts::PersonPublicKey;
 use ganbaru_sync_contracts::bounds::DISCOVERY_KEY_BYTES;
 use ganbaru_sync_contracts::{
-    AdminPublicKey, AuthorizationRecord, Capabilities, ChainLink, ChildSpace, Content,
+    AdminPublicKey, AuthorizationRecord, Capabilities, ChainLink, ChildAnchor, ChildSpace, Content,
     DeviceCertificate, DeviceKind, DevicePublicKey, DeviceRole, Digest32, EncryptionPublicKey,
     Entry, Envelope, KeyEnvelope, KeyEpoch, KeyId, Proposal, ProposalRejection, ScopeKind,
-    ScopeRoot, Seq, Sequencing, Server, SetRole, SignedCharter, SpaceId, SpaceKind,
+    ScopeRoot, Seq, Sequencing, Server, SetRole, SignedCharter, SignedProposal, SpaceId, SpaceKind,
     SpaceMembership, SpaceParent, VersionVector, WriterId, device_id_matches,
 };
 use sqlx::SqliteConnection;
@@ -65,7 +65,7 @@ pub use exchange::{
 };
 pub use key_epoch::KeyEpochStanding;
 pub(crate) use key_epoch::key_epoch_standing;
-pub use selection::HandoverPoint;
+pub use selection::{ChildAnchorProof, HandoverPoint};
 pub(crate) use selection::{EnrolledCache, Selection, enrolled_on_any_chain, select};
 use selection::{Outcome, Resolution, Stored, Walk};
 #[cfg(test)]
@@ -130,6 +130,10 @@ pub struct AuthorizationView {
     /// a role change replaced, and recovery and kit keys a rotation or kit handover replaced. A
     /// key stays here when a later entry names it again, so readers subtract the live set.
     pub retired_admin_keys: BTreeSet<AdminPublicKey>,
+    /// Admin keys the live desktops of a Chat channel space offered for a take. A candidate's
+    /// desktop signs the relay's admin commands with its key once it takes the anchor, so the
+    /// anchor keeps these keys in the relay's admin set ahead of a take.
+    pub offered_admin_keys: BTreeSet<AdminPublicKey>,
     /// The discovery key devices advertise under now: the charter's, replaced by each removal.
     pub discovery_key: [u8; DISCOVERY_KEY_BYTES],
     /// The key the latest removal replaced, which devices that have not applied it yet still
@@ -395,6 +399,18 @@ pub(crate) struct BindState {
     /// The member whose device founded and anchors a member child space, with that device;
     /// `None` for a child space the log's anchor founded and for a scope bind.
     pub(crate) founder: Option<BindFounder>,
+    /// The device a child anchor entry last pointed the member child space at, with the
+    /// child's epoch it names; `None` while the founding device anchors it.
+    pub(crate) anchor: Option<ChildAnchorPointer>,
+}
+
+/// The device that anchors a member child space after a handover in the child's own log.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ChildAnchorPointer {
+    /// The anchoring device.
+    pub(crate) device_id: String,
+    /// The child's epoch its handover opened.
+    pub(crate) epoch: u32,
 }
 
 /// The person and device that founded a member child space.
@@ -985,6 +1001,9 @@ impl AuthState {
             | Entry::PersonDeviceRemove(_) => self.check_person(record)?,
             Entry::SpaceClose => self.check_close(record)?,
             Entry::SpaceParent(link) => self.check_parent(record, link)?,
+            Entry::ChildAnchor(pointer) => self.check_child_anchor(record, pointer)?,
+            // A claim carries a child anchor to the anchor, which sequences the child anchor.
+            Entry::ChildAnchorClaim(_) => return Err(ProposalRejection::Malformed),
             Entry::ResolveLate(resolve) => {
                 if !self.excludes_with(resolve.removal_revision) {
                     return Err(ProposalRejection::UnknownRemoval);
@@ -1646,6 +1665,42 @@ impl AuthState {
         Ok(())
     }
 
+    /// Whether `record`, a child anchor entry, follows: a live device of a live member points a
+    /// member child space this log binds at itself, for a child epoch above the one the bind
+    /// points at. Whether the child's log hands its anchor to that device is the anchor's
+    /// question when it sequences the entry, see [`verify_child_anchor_claim`].
+    fn check_child_anchor(
+        &self,
+        record: &AuthorizationRecord,
+        pointer: &ChildAnchor,
+    ) -> Result<(), ProposalRejection> {
+        if record.sequencing != Sequencing::Empty {
+            return Err(ProposalRejection::Malformed);
+        }
+        let (device_id, _) = self.signing_device(&record.proposal.proposal)?;
+        if device_id != pointer.device_id {
+            return Err(ProposalRejection::NotOwnDevice);
+        }
+        let bind = self
+            .member_child_bind(&pointer.space)
+            .ok_or(ProposalRejection::ChildNotBound)?;
+        if bind
+            .anchor
+            .as_ref()
+            .is_some_and(|current| current.epoch >= pointer.epoch)
+        {
+            return Err(ProposalRejection::HandoverConflict);
+        }
+        Ok(())
+    }
+
+    /// The bind of the member child space `space`, `None` when the log binds no such child.
+    pub(crate) fn member_child_bind(&self, space: &SpaceId) -> Option<&BindState> {
+        self.binds
+            .values()
+            .find(|bind| bind.space == *space && bind.founder.is_some())
+    }
+
     /// The person and device whose device key signed `proposal`, enrolled or removed since.
     pub(crate) fn bind_founder(&self, proposal: &Proposal) -> Option<BindFounder> {
         let key = proposal.device_author()?;
@@ -2013,12 +2068,23 @@ impl AuthState {
                             cutoffs,
                             created_at_ms: proposal.created_at_ms,
                             founder,
+                            anchor: None,
                         },
                     );
                 }
             }
             Entry::ResolveLate(_) | Entry::Yield(_) | Entry::Unknown { .. } => {}
             Entry::SpaceParent(link) => self.parent_link = Some(link.clone()),
+            Entry::ChildAnchor(pointer) => {
+                let binds = Arc::make_mut(&mut self.binds);
+                if let Some(bind) = binds.values_mut().find(|bind| bind.space == pointer.space) {
+                    bind.anchor = Some(ChildAnchorPointer {
+                        device_id: pointer.device_id.clone(),
+                        epoch: pointer.epoch,
+                    });
+                }
+            }
+            Entry::ChildAnchorClaim(_) => {}
             Entry::SpaceClose => self.closed = Some(record.revision),
         }
     }
@@ -2240,6 +2306,12 @@ impl AuthState {
             recovery_admin_key: self.recovery_admin_key,
             kit_admin_key: self.kit_key,
             retired_admin_keys: (*self.retired_admin_keys).clone(),
+            offered_admin_keys: self
+                .devices
+                .values()
+                .filter(|device| device.removed.is_none())
+                .filter_map(|device| device.offered_admin_key)
+                .collect(),
             devices: self
                 .devices
                 .iter()
@@ -2348,6 +2420,67 @@ fn kind_text(kind: DeviceKind) -> &'static str {
         DeviceKind::Mobile => "mobile",
         DeviceKind::Server => "server",
     }
+}
+
+/// Verifies the proof a child anchor claim carries against `parent`, the state the anchor
+/// sequences in, and returns the child anchor proposal to sequence. The claim and the proposal
+/// share one space, charter, and author; the proof's charter is the one the member child bind
+/// names; every record follows from that charter under the child's own rules; and the last one
+/// is the handover the pointer names, to a device the child holds with the key that signs the
+/// pointer. The proof is read here and kept nowhere, so the log never names the child's people.
+pub(crate) fn verify_child_anchor_claim<'a>(
+    parent: &AuthState,
+    claim: &'a SignedProposal,
+) -> Result<&'a SignedProposal, ProposalRejection> {
+    let Entry::ChildAnchorClaim(carried) = &claim.proposal.entry else {
+        return Err(ProposalRejection::Malformed);
+    };
+    let anchor = carried.anchor.as_ref();
+    let Entry::ChildAnchor(pointer) = &anchor.proposal.entry else {
+        return Err(ProposalRejection::Malformed);
+    };
+    if claim.proposal.space != anchor.proposal.space
+        || claim.proposal.charter != anchor.proposal.charter
+        || claim.proposal.author != anchor.proposal.author
+    {
+        return Err(ProposalRejection::Malformed);
+    }
+    if anchor.proposal.space != parent.space || anchor.proposal.charter != parent.charter {
+        return Err(ProposalRejection::WrongSpace);
+    }
+    let bind = parent
+        .member_child_bind(&pointer.space)
+        .ok_or(ProposalRejection::ChildNotBound)?;
+    if bind.charter_digest != Some(carried.charter.hash())
+        || carried.charter.charter.space != pointer.space
+    {
+        return Err(ProposalRejection::Malformed);
+    }
+    let mut child = AuthState::from_charter(&carried.charter, Arc::default());
+    for record in &carried.records {
+        child
+            .check(record)
+            .map_err(|_| ProposalRejection::NotPermitted)?;
+        child.advance(record, record.hash());
+    }
+    let handover = carried.records.last().ok_or(ProposalRejection::Malformed)?;
+    let Entry::Handover(moved) = &handover.proposal.proposal.entry else {
+        return Err(ProposalRejection::NotPermitted);
+    };
+    if moved.new_anchor_device_id != pointer.device_id
+        || handover.epoch != pointer.epoch
+        || handover.hash() != pointer.handover_hash
+    {
+        return Err(ProposalRejection::NotPermitted);
+    }
+    let held = child
+        .devices
+        .get(&pointer.device_id)
+        .is_some_and(|device| Some(device.device_key) == anchor.proposal.device_author());
+    if !held {
+        return Err(ProposalRejection::NotOwnDevice);
+    }
+    Ok(anchor)
 }
 
 /// The record of a kind 4 envelope.

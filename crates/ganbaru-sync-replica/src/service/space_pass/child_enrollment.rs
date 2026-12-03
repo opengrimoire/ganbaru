@@ -320,6 +320,7 @@ async fn enroll_children<H: SyncHost>(
             charter_digest: adopted.charter_digest,
             chartered: true,
             founder_device_id: None,
+            anchor_device_id: None,
         }));
         let link = link_to(links, &view.anchor_device_id);
         if let Some(link) = link.filter(|_| !linked.contains(&view.anchor_device_id))
@@ -346,6 +347,7 @@ async fn enroll_children<H: SyncHost>(
                     charter_digest: *charter_digest,
                     chartered: false,
                     founder_device_id: None,
+                    anchor_device_id: None,
                 }),
         );
         let mut seen = BTreeSet::new();
@@ -374,7 +376,10 @@ async fn enroll_children<H: SyncHost>(
         let outcome =
             match held.get(&child.space) {
                 Some(child_ctx) if child.chartered => {
-                    confirm(personal, links, records, &own, child_ctx).await
+                    match purge_removed(personal, &own, child_ctx).await {
+                        Ok(false) => confirm(personal, links, records, &own, child_ctx).await,
+                        purged => purged,
+                    }
                 }
                 Some(_) => Ok(false),
                 None if child.chartered => Ok(false),
@@ -386,7 +391,7 @@ async fn enroll_children<H: SyncHost>(
                     // The anchoring person is kept as a grant sender while the child waits, so a
                     // grant arriving during the wait is not dropped, and is read at once.
                     let anchor_device = child
-                        .founder_device_id
+                        .anchor_device_id
                         .as_deref()
                         .unwrap_or(&parent_view.anchor_device_id);
                     let relay_anchor =
@@ -796,6 +801,54 @@ async fn import<H: SyncHost>(
         ctx.space.to_hex(),
         parent.space.to_hex()
     ))
+}
+
+/// Purges the held child `ctx` once its selected log removed this device, as when an admin of a
+/// private channel removes its person while they stay in the parent: the device keeps no copy
+/// of a space it was let go from. A child this device anchors stays, as the engine requires.
+/// Returns whether the child was purged.
+async fn purge_removed<H: SyncHost>(
+    personal: &Session<'_, H>,
+    own: &OwnDevice,
+    ctx: &SpaceContext,
+) -> Result<bool, String> {
+    let view = {
+        let mut conn = acquire(&personal.pool).await?;
+        personal
+            .engine
+            .authorization(&mut conn, ctx)
+            .await
+            .map_err(|error| format!("read sync authorization: {error}"))?
+    };
+    let removed = view.is_some_and(|view| {
+        view.anchor_device_id != own.device_id
+            && crate::hub::log_refusal(&view, &own.device_id) == Some(MemberRefusal::Removed)
+    });
+    if !removed {
+        return Ok(false);
+    }
+    let mut changes = DomainChanges::default();
+    let purged = purge_held_space(
+        &personal.pool,
+        &personal.engine,
+        &personal.files,
+        &own.device_id,
+        ctx.space,
+        &mut changes,
+    )
+    .await;
+    personal.report_changes(changes).await;
+    purged?.map_err(|refusal| {
+        format!(
+            "purge a child space that removed this device: {}",
+            purge_refusal_message(refusal)
+        )
+    })?;
+    eprintln!(
+        "sync: purged child space {}, whose log removed this device",
+        ctx.space.to_hex()
+    );
+    Ok(true)
 }
 
 /// Confirms the join of the imported child `ctx` while it is joining: exchanges records with

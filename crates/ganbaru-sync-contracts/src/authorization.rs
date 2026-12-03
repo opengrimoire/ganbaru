@@ -60,6 +60,13 @@
 //! - Person device remove (16): person public key (32) | device id length (1) and id.
 //! - Space parent (17): parent space id (16) | membership (1).
 //! - Space close (18): empty.
+//! - Member child space (19): as a child space.
+//! - Child anchor (20): child space id (16) | device id length (1) and id | child epoch (4) |
+//!   entry hash of the child handover that opened that epoch (32).
+//! - Child anchor claim (21): child anchor proposal length (4) and proposal | child charter
+//!   length (4) and charter | record count (2) and per record length (4) and record. A claim
+//!   carries a child anchor proposal to the anchor and is never sequenced itself, see
+//!   [`ChildAnchorClaim`].
 //!
 //! Sequencing is what only the anchor knows when it orders a proposal, outside the signature:
 //! for a removal, the stored sequence cutoff of each writer of the removed device and a fresh
@@ -81,6 +88,7 @@ use crate::bounds::{
 };
 use crate::capabilities::Capabilities;
 use crate::certificate::{CertificateError, read_device_id, validate_device_id};
+use crate::charter::SignedCharter;
 use crate::codec::{CodecError, Reader, Writer};
 use crate::crypto::{
     CHAIN_LINK_BYTES, ChainLink, ENCRYPTION_PUBLIC_KEY_BYTES, EncryptionPublicKey,
@@ -124,8 +132,12 @@ const ENTRY_PERSON_DEVICE_REMOVE: u8 = 16;
 const ENTRY_SPACE_PARENT: u8 = 17;
 const ENTRY_SPACE_CLOSE: u8 = 18;
 const ENTRY_MEMBER_CHILD: u8 = 19;
+const ENTRY_CHILD_ANCHOR: u8 = 20;
+const ENTRY_CHILD_ANCHOR_CLAIM: u8 = 21;
 /// The highest entry kind this build knows.
-const ENTRY_LAST_KNOWN: u8 = ENTRY_MEMBER_CHILD;
+const ENTRY_LAST_KNOWN: u8 = ENTRY_CHILD_ANCHOR_CLAIM;
+/// Most records a child anchor claim carries.
+pub const MAX_CLAIM_RECORDS: usize = 4096;
 
 const ROLE_MEMBER: u8 = 0;
 const ROLE_ADMIN: u8 = 1;
@@ -549,6 +561,36 @@ pub struct ScopeBind {
     pub root: ScopeRoot,
 }
 
+/// Points a member child space of the log's space at the device that anchors it now, after the
+/// child's own log handed its anchor over. The new anchor's device key signs it, and the log's
+/// anchor sequences it only out of a [`ChildAnchorClaim`] that proves the handover. It names
+/// a device and an epoch of the child and nothing else of it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChildAnchor {
+    /// The member child space.
+    pub space: SpaceId,
+    /// Device id of the child's anchor, the device that signs the entry.
+    pub device_id: String,
+    /// The child's epoch that the handover to the device opened.
+    pub epoch: u32,
+    /// Entry hash of that handover in the child's log.
+    pub handover_hash: Digest32,
+}
+
+/// A [`ChildAnchor`] proposal with its proof: the child's charter and its log from revision 1
+/// through the handover the pointer names. A claim travels to the log's anchor like any
+/// proposal, and the anchor verifies the proof and sequences the pointer alone, so the proof,
+/// which names the child's people, never enters the log.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChildAnchorClaim {
+    /// The signed child anchor proposal.
+    pub anchor: Box<SignedProposal>,
+    /// The child's charter.
+    pub charter: SignedCharter,
+    /// The child's records in revision order, the last one the handover.
+    pub records: Vec<AuthorizationRecord>,
+}
+
 /// Admits a person to the space with a set of capabilities.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PersonAdmit {
@@ -728,6 +770,10 @@ pub enum Entry {
     SpaceParent(SpaceParent),
     /// Closes the space to sync.
     SpaceClose,
+    /// Points a member child space at its current anchor.
+    ChildAnchor(ChildAnchor),
+    /// Carries a child anchor proposal with its proof; never sequenced.
+    ChildAnchorClaim(ChildAnchorClaim),
     /// An entry kind this build does not know, kept byte for byte.
     Unknown {
         /// Wire kind.
@@ -761,6 +807,8 @@ impl Entry {
             Self::PersonDeviceRemove(_) => ENTRY_PERSON_DEVICE_REMOVE,
             Self::SpaceParent(_) => ENTRY_SPACE_PARENT,
             Self::SpaceClose => ENTRY_SPACE_CLOSE,
+            Self::ChildAnchor(_) => ENTRY_CHILD_ANCHOR,
+            Self::ChildAnchorClaim(_) => ENTRY_CHILD_ANCHOR_CLAIM,
             Self::Unknown { kind, .. } => *kind,
         }
     }
@@ -790,8 +838,8 @@ impl Entry {
     }
 
     /// Whether a device key, rather than an admin key, signs this entry: a device key, a key
-    /// epoch, a member child space, and every person and space entry, which the proposing
-    /// device signs. An unknown kind is admin-signed.
+    /// epoch, a member child space, a child anchor and its claim, and every person and space
+    /// entry, which the proposing device signs. An unknown kind is admin-signed.
     pub fn device_signed(&self) -> bool {
         matches!(
             self,
@@ -805,7 +853,17 @@ impl Entry {
                 | Self::SpaceParent(_)
                 | Self::SpaceClose
                 | Self::MemberChild(_)
+                | Self::ChildAnchor(_)
+                | Self::ChildAnchorClaim(_)
         )
+    }
+
+    /// The child anchor proposal a claim carries; `None` for every other entry.
+    pub fn claimed(&self) -> Option<&SignedProposal> {
+        match self {
+            Self::ChildAnchorClaim(claim) => Some(&claim.anchor),
+            _ => None,
+        }
     }
 
     fn validate(&self) -> Result<(), AuthorizationError> {
@@ -900,6 +958,20 @@ impl Entry {
                 validate_device_id(&remove.device_id)?;
             }
             Self::SpaceParent(_) | Self::SpaceClose => {}
+            Self::ChildAnchor(anchor) => {
+                validate_device_id(&anchor.device_id)?;
+                if anchor.epoch == 0 {
+                    return Err(CodecError::Malformed("child anchor epoch").into());
+                }
+            }
+            Self::ChildAnchorClaim(claim) => {
+                if !matches!(claim.anchor.proposal.entry, Self::ChildAnchor(_)) {
+                    return Err(CodecError::Malformed("child anchor claim").into());
+                }
+                if claim.records.is_empty() || claim.records.len() > MAX_CLAIM_RECORDS {
+                    return Err(CodecError::Bounds("child anchor claim records").into());
+                }
+            }
             Self::Unknown { kind, .. } => {
                 if *kind <= ENTRY_LAST_KNOWN {
                     return Err(CodecError::Malformed("entry kind").into());
@@ -1022,12 +1094,28 @@ impl Entry {
                 writer.u8(parent.membership.as_u8());
             }
             Self::SpaceClose => {}
+            Self::ChildAnchor(anchor) => {
+                writer.raw(anchor.space.as_bytes());
+                writer.bytes_u8(anchor.device_id.as_bytes());
+                writer.u32(anchor.epoch);
+                writer.raw(&anchor.handover_hash);
+            }
+            Self::ChildAnchorClaim(claim) => {
+                writer.bytes_u32(&claim.anchor.encode());
+                writer.bytes_u32(&claim.charter.encode());
+                writer.u16(claim.records.len() as u16);
+                for record in &claim.records {
+                    writer.bytes_u32(&record.encode());
+                }
+            }
             Self::Unknown { bytes, .. } => writer.raw(bytes),
         }
         writer.into_bytes()
     }
 
-    fn decode(kind: u8, bytes: &[u8]) -> Result<Self, AuthorizationError> {
+    /// Decodes an entry of `kind`. A child anchor claim decodes only with `claims`, and what it
+    /// carries never holds another, so decoding nests one level at most.
+    fn decode(kind: u8, bytes: &[u8], claims: bool) -> Result<Self, AuthorizationError> {
         let mut reader = Reader::new(bytes);
         let entry = match kind {
             ENTRY_ENROLL => {
@@ -1225,6 +1313,38 @@ impl Entry {
                     .ok_or(CodecError::Malformed("space membership"))?,
             }),
             ENTRY_SPACE_CLOSE => Self::SpaceClose,
+            ENTRY_CHILD_ANCHOR => Self::ChildAnchor(ChildAnchor {
+                space: SpaceId::from_bytes(reader.array()?),
+                device_id: read_device_id(&mut reader)?,
+                epoch: reader.u32()?,
+                handover_hash: reader.array::<DIGEST_BYTES>()?,
+            }),
+            ENTRY_CHILD_ANCHOR_CLAIM if claims => {
+                let anchor = SignedProposal::decode_unclaimed(
+                    reader.bytes_u32(MAX_OPERATION_BYTES, "child anchor proposal")?,
+                )?;
+                let charter =
+                    SignedCharter::decode(reader.bytes_u32(MAX_OPERATION_BYTES, "child charter")?)
+                        .map_err(|_| CodecError::Malformed("child charter"))?;
+                let count = usize::from(reader.u16()?);
+                if count > MAX_CLAIM_RECORDS {
+                    return Err(CodecError::Bounds("child anchor claim records").into());
+                }
+                let mut records = Vec::with_capacity(count);
+                for _ in 0..count {
+                    records.push(AuthorizationRecord::decode(
+                        reader.bytes_u32(MAX_OPERATION_BYTES, "child record")?,
+                    )?);
+                }
+                Self::ChildAnchorClaim(ChildAnchorClaim {
+                    anchor: Box::new(anchor),
+                    charter,
+                    records,
+                })
+            }
+            ENTRY_CHILD_ANCHOR_CLAIM => {
+                return Err(CodecError::Malformed("nested child anchor claim").into());
+            }
             _ => {
                 let bytes = reader.take(reader.remaining())?.to_vec();
                 Self::Unknown { kind, bytes }
@@ -1353,6 +1473,19 @@ impl SignedProposal {
     /// Reads one proposal and verifies its signature against the embedded author key, under the
     /// domain its entry kind is signed with.
     pub fn decode_from(reader: &mut Reader<'_>) -> Result<Self, AuthorizationError> {
+        Self::read(reader, true)
+    }
+
+    /// Decodes a complete proposal that is no child anchor claim, as a claim and a record carry.
+    fn decode_unclaimed(bytes: &[u8]) -> Result<Self, AuthorizationError> {
+        let mut reader = Reader::new(bytes);
+        let proposal = Self::read(&mut reader, false)?;
+        reader.finish()?;
+        Ok(proposal)
+    }
+
+    /// Reads one proposal, a child anchor claim only with `claims`, and verifies its signature.
+    fn read(reader: &mut Reader<'_>, claims: bool) -> Result<Self, AuthorizationError> {
         if reader.u8()? != PROPOSAL_VERSION {
             return Err(AuthorizationError::Version);
         }
@@ -1361,7 +1494,11 @@ impl SignedProposal {
         let author = AdminPublicKey::from_bytes(reader.array::<PUBLIC_KEY_BYTES>()?);
         let created_at_ms = reader.i64()?;
         let kind = reader.u8()?;
-        let entry = Entry::decode(kind, reader.bytes_u32(MAX_OPERATION_BYTES, "entry")?)?;
+        let entry = Entry::decode(
+            kind,
+            reader.bytes_u32(MAX_OPERATION_BYTES, "entry")?,
+            claims,
+        )?;
         let signature = reader.array::<SIGNATURE_BYTES>()?;
         let proposal = Proposal {
             space,
@@ -1394,6 +1531,12 @@ impl SignedProposal {
         let mut writer = Writer::default();
         encode_unsigned_proposal(&self.proposal, &mut writer);
         domain_digest(PROPOSAL_HASH_DOMAIN, &[writer.as_bytes()])
+    }
+
+    /// The proposal the anchor sequences for this one: the child anchor proposal a claim
+    /// carries, or the proposal itself.
+    pub fn sequenced(&self) -> &SignedProposal {
+        self.proposal.entry.claimed().unwrap_or(self)
     }
 }
 
@@ -1574,7 +1717,9 @@ impl Sequencing {
             | Entry::ServerConfig(_)
             | Entry::PersonDevice(_)
             | Entry::SpaceParent(_)
+            | Entry::ChildAnchor(_)
             | Entry::SpaceClose => Self::Empty,
+            Entry::ChildAnchorClaim(_) => return Err(CodecError::Malformed("sequencing")),
             Entry::PersonAdmit(_)
             | Entry::PersonAccess(_)
             | Entry::PersonRemove(_)
@@ -1659,6 +1804,7 @@ impl Sequencing {
                 | Entry::ServerConfig(_)
                 | Entry::PersonDevice(_)
                 | Entry::SpaceParent(_)
+                | Entry::ChildAnchor(_)
                 | Entry::SpaceClose,
                 Self::Empty,
             )
@@ -1844,7 +1990,7 @@ impl AuthorizationRecord {
         let revision = reader.u64()?;
         let previous_entry_hash = reader.array::<DIGEST_BYTES>()?;
         let anchor_device_id = read_device_id(&mut reader)?;
-        let proposal = SignedProposal::decode_from(&mut reader)?;
+        let proposal = SignedProposal::read(&mut reader, false)?;
         let sequencing = Sequencing::decode(
             &proposal.proposal.entry,
             reader.bytes_u32(MAX_OPERATION_BYTES, "sequencing")?,

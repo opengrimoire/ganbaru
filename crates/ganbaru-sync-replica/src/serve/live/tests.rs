@@ -39,6 +39,7 @@ fn admission(phone: EnrolledDevice, quarantined: &[&str]) -> MemberAdmission {
         recovery_admin_key: AdminPublicKey::from_bytes([9; 32]),
         kit_admin_key: AdminPublicKey::from_bytes([9; 32]),
         retired_admin_keys: BTreeSet::new(),
+        offered_admin_keys: BTreeSet::new(),
         devices: vec![phone],
         discovery_key: [5; 32],
         previous_discovery_key: None,

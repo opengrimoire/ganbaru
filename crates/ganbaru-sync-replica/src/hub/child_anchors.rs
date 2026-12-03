@@ -5,9 +5,10 @@
 //! which the other members of the project have never dialed. That desktop names its member
 //! listener endpoints in the sync hellos of the parent space, and the parent's hub reports them
 //! in that space's sync states, so the members reach the child's anchor directly over the same
-//! networks they reach the project's anchor on, with no relay. The hub keeps the endpoints in
-//! memory only, takes them only from a live device that founded a child the parent's log binds,
-//! and reports them only to live devices of the parent, never to a held one. Which certificate
+//! networks they reach the project's anchor on, with no relay; the parent's anchor dials them
+//! itself. The hub keeps the endpoints in memory only, takes them only from a live device the
+//! parent's log points a bound child at, its founder or an admin's desktop that took it, and
+//! reports them only to live devices of the parent, never to a held one. Which certificate
 //! an endpoint must present always comes from the log, so a stale endpoint can at worst make a
 //! dial fail.
 
@@ -39,7 +40,7 @@ impl ChildAnchors {
             .await
             .map_err(|error| format!("read the children of a shared space: {error}"))?
             .iter()
-            .any(|child| child.founder_device_id.as_deref() == Some(device_id));
+            .any(|child| child.anchor_device_id.as_deref() == Some(device_id));
         let mut spaces = self
             .0
             .lock()

@@ -13,14 +13,23 @@
 //!   anchor with the key it offered.
 //!
 //! Nobody else ever takes, so a channel whose admins all lost their desktops stays frozen.
+//!
+//! A desktop that took the anchor of a member child space then points the parent's log at
+//! itself: it places a child anchor claim, carrying the child's chain through the handover, in
+//! the parent's outbox, and the parent's anchor records only the pointer.
 
-use super::{SpacePass, SpaceState, read_head};
+use super::{SpacePass, SpaceState, read_head, shared_session};
+use crate::outbox::Outbox;
 use crate::service::host::SyncHost;
 use crate::service::{SpaceProposal, acquire, blocking};
+use crate::writer::ensure_device_key;
 use crate::{authority, now_ms, outbox};
 use ganbaru_contacts::PersonPublicKey;
-use ganbaru_sync::{AuthorizationView, ChannelAdmins};
-use ganbaru_sync_contracts::{DeviceRole, Entry, PersonRemove};
+use ganbaru_sync::{AuthorizationView, ChannelAdmins, ChildAnchorProof, SpaceContext, local};
+use ganbaru_sync_contracts::{
+    AdminPublicKey, ChildAnchorClaim, DeviceRole, Entry, PersonRemove, Proposal, SignedProposal,
+    SpaceKind, sign_device_proposal,
+};
 
 impl<H: SyncHost> SpacePass<'_, '_, H> {
     /// Moves the anchor of a Chat channel space between its admins, see the module
@@ -54,7 +63,11 @@ impl<H: SyncHost> SpacePass<'_, '_, H> {
         if self.step_down(state, &view, &admins, &own_person).await? {
             return Ok(true);
         }
-        self.take_channel(state, &view, &admins, &own_person).await
+        let took = self
+            .take_channel(state, &view, &admins, &own_person)
+            .await?;
+        self.repoint_parent().await?;
+        Ok(took)
     }
 
     /// Acts on the step-down this device's person asked for: on the anchor, promotes the
@@ -199,4 +212,127 @@ impl<H: SyncHost> SpacePass<'_, '_, H> {
             }
         }
     }
+
+    /// Places a child anchor claim in the parent's outbox once this desktop anchors the member
+    /// child space after a handover and the parent's log still points the child elsewhere. One
+    /// claim per child epoch waits at a time; the parent's anchor sequences it.
+    async fn repoint_parent(&self) -> Result<(), String> {
+        let session = self.session;
+        let read =
+            |error: ganbaru_sync::SyncError| format!("read the child space's parent: {error}");
+        let mut conn = acquire(&session.pool).await?;
+        let Some(proof) = session
+            .engine
+            .child_anchor_proof(&mut conn, &session.ctx)
+            .await
+            .map_err(read)?
+        else {
+            return Ok(());
+        };
+        let SpaceKind::Shared { parent, .. } = &proof.charter.charter.kind else {
+            return Ok(());
+        };
+        let parent = *parent;
+        if proof.pointer.device_id != self.own_device_id {
+            return Ok(());
+        }
+        let pointed = local::bound_children(&mut conn, parent)
+            .await
+            .map_err(read)?
+            .into_iter()
+            .find(|child| child.space == session.ctx.space && child.founder_device_id.is_some())
+            .map(|child| child.anchor_device_id);
+        let Some(pointed) = pointed else {
+            return Ok(());
+        };
+        if pointed.as_deref() == Some(self.own_device_id) {
+            return Ok(());
+        }
+        let parent_session = shared_session(
+            self.personal,
+            SpaceContext {
+                space: parent,
+                person_key: self.personal.ctx.person_key,
+            },
+        )?;
+        let Some(parent_view) = parent_session
+            .engine
+            .authorization(&mut conn, &parent_session.ctx)
+            .await
+            .map_err(read)?
+        else {
+            return Ok(());
+        };
+        drop(conn);
+        if parent_view.closed_revision.is_some() {
+            return Ok(());
+        }
+        let path = parent_session.space_files.outbox_path();
+        let pointer = proof.pointer.clone();
+        let waiting = blocking(move || {
+            Ok(Outbox::load(&path)?.entries().iter().any(|queued| {
+                matches!(
+                    queued.proposal.sequenced().proposal.entry,
+                    Entry::ChildAnchor(ref placed)
+                        if placed.space == pointer.space && placed.epoch == pointer.epoch
+                )
+            }))
+        })
+        .await?;
+        if waiting {
+            return Ok(());
+        }
+        let keys = session.keys.clone();
+        let vault_id = session.files.vault_id.clone();
+        let charter = parent_view.charter;
+        let claim = blocking(move || {
+            let device = ensure_device_key(keys.as_ref(), &vault_id)?;
+            claim(&device, parent, charter, proof)
+        })
+        .await?;
+        let placed = super::enrollment::place_requested(
+            &parent_session,
+            &parent_view,
+            vec![SpaceProposal::Signed(claim)],
+        )
+        .await?;
+        placed.into_iter().collect::<Result<Vec<()>, String>>()?;
+        eprintln!(
+            "sync: pointed the parent of child space {} at this desktop",
+            session.ctx.space.to_hex()
+        );
+        Ok(())
+    }
+}
+
+/// The child anchor claim `device` signs in the parent space `parent` under its charter
+/// `charter`: the pointer `proof` names, signed alone, inside a claim that carries the proof.
+pub(super) fn claim(
+    device: &ganbaru_sync_contracts::DeviceKeyPair,
+    parent: ganbaru_sync_contracts::SpaceId,
+    charter: ganbaru_sync_contracts::Digest32,
+    proof: ChildAnchorProof,
+) -> Result<SignedProposal, String> {
+    let author = AdminPublicKey::from_bytes(*device.public_key().as_bytes());
+    let created_at_ms =
+        i64::try_from(now_ms()?).map_err(|_| "the clock is out of range".to_string())?;
+    let sign = |entry| {
+        sign_device_proposal(
+            &Proposal {
+                space: parent,
+                charter,
+                author,
+                created_at_ms,
+                entry,
+            },
+            device,
+        )
+        .map_err(|error| format!("sign the child anchor claim: {error}"))
+    };
+    let anchor = sign(Entry::ChildAnchor(proof.pointer))?;
+    sign(Entry::ChildAnchorClaim(ChildAnchorClaim {
+        anchor: Box::new(anchor),
+        charter: proof.charter,
+        records: proof.records,
+    }))
 }

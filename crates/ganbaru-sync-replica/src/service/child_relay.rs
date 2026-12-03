@@ -470,7 +470,7 @@ mod anchor {
                 .map_err(read)?
                 .iter()
                 .any(|bound| {
-                    bound.space == child && bound.founder_device_id.as_deref() == Some(device_id)
+                    bound.space == child && bound.anchor_device_id.as_deref() == Some(device_id)
                 });
         if !anchored && !founded {
             return Ok(false);

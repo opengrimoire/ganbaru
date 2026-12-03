@@ -1733,6 +1733,7 @@ mod tests {
             recovery_admin_key: admin,
             kit_admin_key: admin,
             retired_admin_keys: std::collections::BTreeSet::new(),
+            offered_admin_keys: std::collections::BTreeSet::new(),
             devices,
             discovery_key: [4; 32],
             previous_discovery_key: None,

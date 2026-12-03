@@ -311,15 +311,15 @@ pub(super) struct SharedAnchorLinks {
 /// fingerprint as the log's anchor, the rule the join itself dials by, or else at the endpoints
 /// of the space's transfer hint while the hinted desktop anchors the space or holds the admin
 /// role this anchor offered it, or else at the endpoints a parent's anchor last reported for a
-/// child anchor, see [`child_anchors`]; an anchor none names is not linked and is returned as
-/// unreachable. The space handshake then names to each link only
-/// the spaces whose state shows that peer, so the anchor of one space learns nothing of the
-/// others.
+/// child anchor, or that this device's own hubs, `heard`, took from a child anchor's hellos of a
+/// parent this device anchors, see [`child_anchors`]; an anchor none names is not linked and is
+/// returned as unreachable. The space handshake then names to each link only the spaces whose
+/// state shows that peer, so the anchor of one space learns nothing of the others.
 pub(super) async fn shared_anchor_links<H: SyncHost>(
     personal: &Session<'_, H>,
     manager: &PairingManager,
     own_device_id: &str,
-    linked: &BTreeSet<String>,
+    (linked, heard): (&BTreeSet<String>, &crate::hub::child_anchors::ChildAnchors),
 ) -> Result<SharedAnchorLinks, String> {
     let personal_space = personal.ctx.space;
     let views = {
@@ -356,7 +356,7 @@ pub(super) async fn shared_anchor_links<H: SyncHost>(
     })
     .await?;
     let invited = invited_anchor_endpoints(&personal.pool).await?;
-    let reported = child_anchors::reported(personal, &spaces).await;
+    let reported = child_anchors::reported(personal, &spaces, (heard, own_device_id)).await;
     let mut result = SharedAnchorLinks::default();
     for (device_id, fingerprint) in anchors {
         let mut endpoints = book.endpoints(&device_id);
@@ -1876,7 +1876,7 @@ impl<H: SyncHost> SpacePass<'_, '_, H> {
             .await
             .map_err(|error| format!("read the children of the space: {error}"))?
             .iter()
-            .filter_map(|child| child.founder_device_id.as_ref())
+            .filter_map(|child| child.anchor_device_id.as_ref())
             .any(|founder| self.unreachable_anchors.contains(founder)))
     }
 

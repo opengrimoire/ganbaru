@@ -632,7 +632,7 @@ async fn chain_facts(
         }
         OutboxState::Pending { .. } | OutboxState::Held { .. } | OutboxState::Lapsed => {}
     }
-    facts.held_at = position_epoch(engine, conn, ctx, &entry.proposal.hash()).await?;
+    facts.held_at = position_epoch(engine, conn, ctx, &entry.proposal.sequenced().hash()).await?;
     Ok(facts)
 }
 

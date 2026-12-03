@@ -168,7 +168,7 @@ async fn shared_authorizations<H: SyncHost>(
                 .await
                 .map_err(|error| format!("read the children of a shared space: {error}"))?
                 .iter()
-                .any(|child| child.founder_device_id.as_deref() == Some(own_device_id));
+                .any(|child| child.anchor_device_id.as_deref() == Some(own_device_id));
             views.push(SharedAuthorization {
                 space: ctx.space,
                 view,
@@ -1003,6 +1003,7 @@ mod tests {
             recovery_admin_key: AdminPublicKey::from_bytes([9; 32]),
             kit_admin_key: AdminPublicKey::from_bytes([9; 32]),
             retired_admin_keys: BTreeSet::new(),
+            offered_admin_keys: BTreeSet::new(),
             devices: vec![
                 enrolled("device-coordinator", 1, DeviceKind::Desktop, false),
                 enrolled("device-self", 2, DeviceKind::Mobile, false),

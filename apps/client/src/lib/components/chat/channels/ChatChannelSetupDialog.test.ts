@@ -152,7 +152,7 @@ describe("ChatChannelSetupDialog", () => {
     component = mount(ChatChannelSetupDialog, { target, props: { sections: [], onSaved, onCancel } });
     await tick();
 
-    const name = target.querySelector<HTMLInputElement>("input[required]");
+    const name = target.querySelector<HTMLInputElement>("input[aria-required]");
     if (!name) throw new Error("The dialog shows a name field");
     name.value = "design";
     name.dispatchEvent(new Event("input", { bubbles: true }));
@@ -176,7 +176,7 @@ describe("ChatChannelSetupDialog", () => {
   });
 
   function typeName(host: HTMLElement, value: string): HTMLInputElement {
-    const name = host.querySelector<HTMLInputElement>("input[required]");
+    const name = host.querySelector<HTMLInputElement>("input[aria-required]");
     if (!name) throw new Error("The dialog shows a name field");
     name.value = value;
     name.setSelectionRange(value.length, value.length);
@@ -196,18 +196,46 @@ describe("ChatChannelSetupDialog", () => {
     expect(chat.createChannel).toHaveBeenCalledWith(expect.objectContaining({ name: "test-channel" }));
   });
 
-  it("says a name another channel of the project holds is taken and keeps Create unavailable", async () => {
+  async function pressCreate(host: HTMLElement): Promise<void> {
+    host.querySelector<HTMLButtonElement>('button[type="submit"]')?.click();
+    await settle();
+  }
+
+  it("marks Name as required and shows an example name", async () => {
+    const host = await mountDialog();
+    const area = host.querySelector("[data-channel-name-area]");
+    expect(area?.querySelector(".field-label")?.textContent).toBe("Name*");
+    expect(host.querySelector<HTMLInputElement>("input[aria-required]")?.placeholder).toBe("weekly-planning");
+  });
+
+  it("flashes the Name area and focuses its field when Create is pressed without a name", async () => {
+    const host = await mountDialog();
+    expect(host.querySelector("[data-channel-name-area]")?.classList.contains("attention-flash")).toBe(false);
+    typeName(host, " - ");
+
+    await pressCreate(host);
+    const area = host.querySelector("[data-channel-name-area]");
+    expect(area?.classList.contains("attention-flash")).toBe(true);
+    expect(document.activeElement).toBe(host.querySelector("input[aria-required]"));
+    expect(chat.createChannel).not.toHaveBeenCalled();
+
+    await pressCreate(host);
+    expect(host.querySelector("[data-channel-name-area]")).not.toBe(area);
+  });
+
+  it("says a name another channel of the project holds is taken and flashes it instead of creating", async () => {
     chat.activeChannels = [created];
     const host = await mountDialog();
     const name = typeName(host, "Design");
-    const submit = host.querySelector<HTMLButtonElement>('button[type="submit"]');
     expect(host.querySelector('[role="alert"]')?.textContent).toBe("A channel with this name already exists");
     expect(name.getAttribute("aria-invalid")).toBe("true");
-    expect(submit?.disabled).toBe(true);
+
+    await pressCreate(host);
+    expect(host.querySelector("[data-channel-name-area]")?.classList.contains("attention-flash")).toBe(true);
+    expect(chat.createChannel).not.toHaveBeenCalled();
 
     typeName(host, "Design review");
     expect(host.querySelector('[role="alert"]')).toBeNull();
-    expect(submit?.disabled).toBe(false);
   });
 
   it("gives People and Agents their own heading and add button, and opens the agent picker without a title or group rows and with New agent beside its buttons", async () => {

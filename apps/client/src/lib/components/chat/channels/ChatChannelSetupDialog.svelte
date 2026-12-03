@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount, tick, untrack } from "svelte";
+  import { cn } from "$lib/utils";
   import Hash from "@lucide/svelte/icons/hash";
   import LoaderCircle from "@lucide/svelte/icons/loader-circle";
   import Settings2 from "@lucide/svelte/icons/settings-2";
@@ -83,6 +84,8 @@
   let addPeopleButton = $state<HTMLButtonElement | null>(null);
   let addAgentsButton = $state<HTMLButtonElement | null>(null);
   let nameInput = $state<HTMLInputElement | null>(null);
+  /** Bumped to replay the flash on the Name area, which re-creates it so the animation restarts. */
+  let nameFlash = $state(0);
   let name = $state(currentChannel?.name ?? "");
   let topic = $state(currentChannel?.topic ?? "");
   let sectionId = $state(untrack(() => initialSectionId ?? ""));
@@ -368,8 +371,19 @@
     return created.channel;
   }
 
+  /** Flashes the Name area and moves focus into it, when saving waits for a name the channel can take. */
+  async function pointAtName(): Promise<void> {
+    nameFlash += 1;
+    await tick();
+    nameInput?.focus();
+  }
+
   async function save(): Promise<void> {
-    if (!projectId || saving || !savedName || nameTaken) return;
+    if (!projectId || saving) return;
+    if (!savedName || nameTaken) {
+      await pointAtName();
+      return;
+    }
     saving = true;
     error = null;
     try {
@@ -574,11 +588,13 @@
     </header>
 
     <div class="dialog-body flex min-h-0 flex-col gap-4 overflow-y-auto px-5 py-3 text-panel">
-      <label class="grid gap-1.5">
-        <span class="field-label">{t("chat.channels.name")}</span>
-        <div class="field flex items-center gap-1 pl-2.5"><Hash size={14} class="shrink-0 text-muted-foreground" /><input bind:this={nameInput} class="field-bare min-w-0 flex-1" value={name} oninput={(event) => { name = applyChannelNameDraft(event.currentTarget); }} maxlength={MAX_CHANNEL_NAME_LENGTH} required disabled={currentChannel?.isDefault} aria-invalid={nameTaken ? "true" : undefined} aria-describedby={nameTaken ? "channel-name-taken" : undefined} /></div>
-        {#if nameTaken}<span id="channel-name-taken" class="text-panel-detail text-destructive" role="alert">{t("chat.channels.nameTaken")}</span>{/if}
-      </label>
+      {#key nameFlash}
+        <label class={cn("-mx-1.5 -my-1 grid gap-1.5 rounded-md px-1.5 py-1", nameFlash > 0 && "attention-flash")} data-channel-name-area>
+          <span class="field-label">{t("chat.channels.name")}<span class="ml-0.5 text-destructive" aria-hidden="true">*</span></span>
+          <div class="field flex items-center gap-1 pl-2.5"><Hash size={14} class="shrink-0 text-muted-foreground" /><input bind:this={nameInput} class="field-bare min-w-0 flex-1" value={name} oninput={(event) => { name = applyChannelNameDraft(event.currentTarget); }} placeholder={t("chat.channels.namePlaceholder")} maxlength={MAX_CHANNEL_NAME_LENGTH} aria-required="true" disabled={currentChannel?.isDefault} aria-invalid={nameTaken ? "true" : undefined} aria-describedby={nameTaken ? "channel-name-taken" : undefined} /></div>
+          {#if nameTaken}<span id="channel-name-taken" class="text-panel-detail text-destructive" role="alert">{t("chat.channels.nameTaken")}</span>{/if}
+        </label>
+      {/key}
       <label class="grid gap-1.5">
         <span class="field-label">{t("chat.channels.topic")}</span>
         <input class="field" bind:value={topic} maxlength="250" placeholder={t("chat.channels.topicPlaceholder")} />
@@ -688,7 +704,7 @@
         <button type="button" class="chat-secondary-button mr-auto" disabled={saving} onclick={startLeave}>{t("chat.organization.leaveChannel")}</button>
       {/if}
       <button type="button" class="chat-secondary-button" disabled={saving} onclick={dismiss}>{t("common.cancel")}</button>
-      <button type="submit" class="chat-primary-button" disabled={saving || !savedName || nameTaken}>{#if saving}<LoaderCircle size={14} class="animate-spin" />{/if}{currentChannel ? t("common.save") : t("chat.channels.create")}</button>
+      <button type="submit" class="chat-primary-button" disabled={saving}>{#if saving}<LoaderCircle size={14} class="animate-spin" />{/if}{currentChannel ? t("common.save") : t("chat.channels.create")}</button>
     </footer>
   </form>
   </div>

@@ -2,7 +2,10 @@
 
 import { createRawSnippet, mount, tick, unmount } from "svelte";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import type { PrivateConversations } from "$lib/api/collaboration";
+import { chatPaneEvents } from "$lib/chat/pane-events";
 import { getChat } from "$lib/stores/chat.svelte";
+import { getPrivateConversations } from "$lib/stores/private-conversations.svelte";
 import ChatWorkspaceHeader from "./ChatWorkspaceHeader.svelte";
 
 const projectState = vi.hoisted(() => {
@@ -71,6 +74,55 @@ vi.mock("$lib/stores/projects.svelte", () => ({
   useProjects: () => projectState.store,
   getProjectsStore: () => projectState.store,
 }));
+
+const privateApi = vi.hoisted(() => ({
+  listPrivateConversations: vi.fn<(projectId: string) => Promise<PrivateConversations>>(),
+}));
+
+vi.mock("$lib/api/collaboration", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("$lib/api/collaboration")>()),
+  listPrivateConversations: privateApi.listPrivateConversations,
+  onCollaborationChanged: () => Promise.resolve(() => undefined),
+}));
+
+vi.mock("$lib/api/sync", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("$lib/api/sync")>()),
+  listenSyncApplied: () => Promise.resolve(() => undefined),
+}));
+
+/** A direct conversation with `name`, active and read. */
+function directWith(name: string): PrivateConversations["conversations"][number] {
+  const key = name.toLowerCase();
+  return {
+    kind: "direct",
+    conversationId: `conversation:${key}`,
+    channelId: null,
+    name: null,
+    state: "active",
+    createdBySelf: true,
+    people: [{ personKey: key, name, admitted: true }],
+    unreadCount: 0,
+    partnerLeft: false,
+  };
+}
+
+const privateView: PrivateConversations = {
+  projectShared: true,
+  block: null,
+  route: "here",
+  starts: [],
+  conversations: [directWith("Bob"), directWith("Carol"), {
+    kind: "channel",
+    conversationId: "conversation:secret",
+    channelId: "channel-secret",
+    name: "secret",
+    state: "active",
+    createdBySelf: true,
+    people: [],
+    unreadCount: 0,
+    partnerLeft: false,
+  }],
+};
 
 class ResizeObserverMock implements ResizeObserver {
   constructor(_callback: ResizeObserverCallback) {}
@@ -180,6 +232,7 @@ describe("ChatWorkspaceHeader", () => {
     chat.selectedWorkingFolderId = "managed";
     chat.selectedThreadId = null;
     chat.inspectorOpen = false;
+    privateApi.listPrivateConversations.mockResolvedValue(privateView);
   });
 
   afterEach(async () => {
@@ -303,11 +356,89 @@ describe("ChatWorkspaceHeader", () => {
     const desktop = setup(true);
     expect(desktop.querySelector("[data-chat-direct-title]")?.textContent).toBe("Bob");
     expect(desktop.querySelector("[data-chat-channel-trigger]")).toBeNull();
-    expect(desktop.querySelector("[data-chat-channel-audience='private']")?.textContent).toContain("Private");
+    expect(desktop.querySelector("[data-chat-channel-audience]")).toBeNull();
 
     const mobile = setup(true, false, false, true);
     expect(mobile.querySelector("[data-mobile-direct-name]")?.textContent).toBe("Bob");
     expect(mobile.querySelector("[data-mobile-channel-name]")).toBeNull();
+    expect(mobile.querySelector("[data-chat-channel-audience]")).toBeNull();
+  });
+
+  it("switches from a direct conversation's name to the project's other direct messages or a new one", async () => {
+    const chat = getChat();
+    chat.openDirectConversation({ conversationId: "conversation:bob", projectId: "project-1", title: "Bob", standing: null });
+    getPrivateConversations().reload("project-1");
+    const target = setup(true);
+    const trigger = target.querySelector<HTMLButtonElement>("[data-chat-direct-trigger]");
+    trigger?.click();
+    await vi.waitFor(() => expect(document.querySelectorAll("[data-chat-direct-picker] [data-chat-direct-option]")).toHaveLength(2));
+    expect(trigger?.getAttribute("aria-expanded")).toBe("true");
+
+    const picker = document.querySelector("[data-chat-direct-picker]");
+    const options = [...(picker?.querySelectorAll("[data-chat-direct-option]") ?? [])];
+    expect(options.map((option) => option.textContent?.trim())).toEqual(["Bob", "Carol"]);
+    expect(options[0]?.getAttribute("aria-current")).toBe("page");
+    expect(picker?.textContent).not.toContain("secret");
+    expect(picker?.querySelector("[data-chat-direct-create]")?.textContent).toContain("New direct message");
+
+    const search = picker?.querySelector<HTMLInputElement>("input");
+    search!.value = "car";
+    search!.dispatchEvent(new Event("input", { bubbles: true }));
+    await tick();
+    const filtered = [...document.querySelectorAll<HTMLButtonElement>("[data-chat-direct-picker] [data-chat-direct-option]")];
+    expect(filtered.map((option) => option.textContent?.trim())).toEqual(["Carol"]);
+
+    filtered[0]?.click();
+    await tick();
+    expect(chat.directConversation).toMatchObject({
+      conversationId: "conversation:carol",
+      projectId: "project-1",
+      title: "Carol",
+      standing: { state: "active", partnerAdmitted: true, canFinish: false, partnerKey: "carol", partnerLeft: false },
+    });
+    expect(document.querySelector("[data-chat-direct-picker]")).toBeNull();
+  });
+
+  it("asks for a new direct message from the switcher's last entry", async () => {
+    getChat().openDirectConversation({ conversationId: "conversation:bob", projectId: "project-1", title: "Bob", standing: null });
+    const asked = vi.fn();
+    chatPaneEvents("primary").addEventListener("ganbaru:chat-new-direct-message", asked);
+    try {
+      const target = setup(true);
+      target.querySelector<HTMLButtonElement>("[data-chat-direct-trigger]")?.click();
+      await tick();
+      document.querySelector<HTMLButtonElement>("[data-chat-direct-create]")?.click();
+      await tick();
+      expect(asked).toHaveBeenCalledTimes(1);
+      expect(document.querySelector("[data-chat-direct-picker]")).toBeNull();
+    } finally {
+      chatPaneEvents("primary").removeEventListener("ganbaru:chat-new-direct-message", asked);
+    }
+  });
+
+  it("makes the breadcrumb's add button start a direct message in one and a channel elsewhere", () => {
+    const channelAsked = vi.fn();
+    const directAsked = vi.fn();
+    const events = chatPaneEvents("primary");
+    events.addEventListener("ganbaru:chat-new-channel", channelAsked);
+    events.addEventListener("ganbaru:chat-new-direct-message", directAsked);
+    try {
+      const inChannel = setup(true).querySelector<HTMLButtonElement>("[data-chat-new-channel-button]");
+      expect(inChannel?.getAttribute("aria-label")).toBe("New channel");
+      inChannel?.click();
+      expect(channelAsked).toHaveBeenCalledTimes(1);
+      expect(directAsked).not.toHaveBeenCalled();
+
+      getChat().openDirectConversation({ conversationId: "conversation:bob", projectId: "project-1", title: "Bob", standing: null });
+      const inDirect = setup(true).querySelector<HTMLButtonElement>("[data-chat-new-channel-button]");
+      expect(inDirect?.getAttribute("aria-label")).toBe("New direct message");
+      inDirect?.click();
+      expect(directAsked).toHaveBeenCalledTimes(1);
+      expect(channelAsked).toHaveBeenCalledTimes(1);
+    } finally {
+      events.removeEventListener("ganbaru:chat-new-channel", channelAsked);
+      events.removeEventListener("ganbaru:chat-new-direct-message", directAsked);
+    }
   });
 
   it("says when a direct conversation's messages do not reach the other person yet", () => {

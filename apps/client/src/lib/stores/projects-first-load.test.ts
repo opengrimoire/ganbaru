@@ -195,7 +195,7 @@ describe("Projects initial loading", () => {
     vi.mocked(loadProjectTaskView).mockResolvedValue(page);
     const initialRevision = projects.taskMutationRevision;
     await projects.loadTaskView({...PROJECT_TASK_FILTER_DEFAULTS, projectId: "project-1", view: "list", pageSize: 100, columnCursors: {}, showArchived: false,
-      visibleSectionIds: [], today: "2026-07-11", weekEnd: "2026-07-18", candidateEventIds: []});
+      visibleSectionIds: [], today: "2026-07-11", weekEnd: "2026-07-18", utcOffsetMinutes: 0, candidateEventIds: []});
     expect(projects.taskMutationRevision).toBe(initialRevision);
     const mutation = (title: string): ProjectMutation => ({changed: {...emptySnapshot(), groups: [], projects: [], tasks: [{...task, title}]}, removals: [], calendarEventProjectAssignments: []});
     vi.mocked(updateProjectTask).mockResolvedValueOnce(mutation("Updated"));
@@ -244,7 +244,7 @@ describe("Projects split panes", () => {
     const primaryPage = primary.taskViewPage;
     vi.mocked(loadProjectTaskView).mockResolvedValueOnce(page);
     await secondary.loadTaskView({...PROJECT_TASK_FILTER_DEFAULTS, projectId: "project-2", view: "list", pageSize: 100,
-      columnCursors: {}, showArchived: false, visibleSectionIds: [], today: "2026-07-11", weekEnd: "2026-07-18",
+      columnCursors: {}, showArchived: false, visibleSectionIds: [], today: "2026-07-11", weekEnd: "2026-07-18", utcOffsetMinutes: 0,
       candidateEventIds: []});
     expect(secondary.taskViewPage).toEqual(page);
     expect(primary.taskViewPage).toBe(primaryPage);

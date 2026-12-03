@@ -225,15 +225,6 @@ export function taskChangeEventsForTask(
   return taskId ? copy(projectLoadedDataIndex(source).taskChangeEventsByTask.get(taskId)) : [];
 }
 
-export function recentTaskChangeEventsForProject(
-  source: ProjectLoadedDataIndexSource,
-  projectId: string | null | undefined,
-  limit = 8,
-): ProjectTaskChangeEvent[] {
-  if (!projectId) return [];
-  return (projectLoadedDataIndex(source).taskChangeEventsByProject.get(projectId) ?? []).slice(0, limit);
-}
-
 export function checklistItemsForTask(
   source: ProjectLoadedDataIndexSource,
   taskId: string | null | undefined,

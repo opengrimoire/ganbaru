@@ -197,8 +197,6 @@ function compareEverySelector(snapshot: ProjectsSnapshot): void {
   const options = snapshot.customFieldOptions.filter((value) => value.fieldId === fieldId).sort(byOrder);
   const selectedOptionIds = new Set(snapshot.customFieldOptionValues.filter((value) => value.taskId === taskId && value.fieldId === fieldId).map((value) => value.optionId));
   const history = snapshot.taskChangeEvents.filter((value) => value.taskId === taskId).sort((a, b) => b.occurredAt.localeCompare(a.occurredAt));
-  const projectTaskIds = new Set(snapshot.tasks.filter((value) => value.projectId === projectId).map((value) => value.id));
-  const projectHistory = snapshot.taskChangeEvents.filter((value) => projectTaskIds.has(value.taskId)).sort((a, b) => b.occurredAt.localeCompare(a.occurredAt));
 
   expect(ids(indexed.activeProjects(snapshot))).toEqual(ids(activeProjects));
   expect(indexed.firstProjectId(snapshot)).toBe(activeProjects[0]?.id ?? snapshot.projects[0]?.id ?? null);
@@ -228,7 +226,6 @@ function compareEverySelector(snapshot: ProjectsSnapshot): void {
   expect(indexed.eventLinksForTask(snapshot, taskId)).toEqual(snapshot.eventLinks.filter((value) => value.taskId === taskId));
   expect(indexed.eventLinksForEvent(snapshot, "event-a")).toEqual(snapshot.eventLinks.filter((value) => value.eventId === "event-a"));
   expect(indexed.taskChangeEventsForTask(snapshot, taskId)).toEqual(history);
-  expect(indexed.recentTaskChangeEventsForProject(snapshot, projectId, 1)).toEqual(projectHistory.slice(0, 1));
   expect(ids(indexed.checklistItemsForTask(snapshot, taskId))).toEqual(ids(snapshot.checklistItems.filter((value) => value.taskId === taskId).sort((a, b) => byOrder(a, b))));
   expect(ids(indexed.tagsForProject(snapshot, projectId))).toEqual(ids(projectTags));
   expect(indexed.tagById(snapshot, "tag-a")).toBe(snapshot.tags.find((value) => value.id === "tag-a"));

@@ -70,6 +70,7 @@ import type {
   ProjectTaskAssignee,
   ProjectTaskTagLinkCreate,
   ProjectTaskUpdate,
+  ProjectDashboardTaskAggregates,
   ProjectTaskViewRequest,
   ProjectTaskViewPage,
   ProjectTaskListColumn,
@@ -390,9 +391,19 @@ interface ProjectTaskViewPageRows {
     open_estimate_minutes: number;
     blocked: number;
     overdue: number;
+    due_this_week: number;
     unscheduled_due: number;
     missing_estimate: number;
+    unassigned: number;
     status_counts: Record<string, number>;
+    section_counts: Array<{ section_id: string; open: number; completed: number }>;
+    assignee_counts: Array<{ person_id: string; open: number; open_estimate_minutes: number }>;
+    overdue_task_ids: string[];
+    upcoming_task_ids: string[];
+    blocked_task_ids: string[];
+    daily_flow: Array<{ date: string; created: number; completed: number }>;
+    first_created_date: string | null;
+    recent_events: ProjectTaskChangeEventRow[];
   };
   matched_event_ids: string[];
   task_tag_links: ProjectTaskTagLinkRow[];
@@ -842,6 +853,35 @@ function mapWorkspaceSnapshot(rows: ProjectsWorkspaceSnapshotRows): ProjectsWork
   };
 }
 
+function mapDashboardAggregates(
+  rows: NonNullable<ProjectTaskViewPageRows["aggregates"]>,
+): ProjectDashboardTaskAggregates {
+  return {
+    total: rows.total,
+    completed: rows.completed,
+    openEstimateMinutes: rows.open_estimate_minutes,
+    blocked: rows.blocked,
+    overdue: rows.overdue,
+    dueThisWeek: rows.due_this_week,
+    unscheduledDue: rows.unscheduled_due,
+    missingEstimate: rows.missing_estimate,
+    unassigned: rows.unassigned,
+    statusCounts: rows.status_counts,
+    sectionCounts: rows.section_counts.map((row) => ({ sectionId: row.section_id, open: row.open, completed: row.completed })),
+    assigneeCounts: rows.assignee_counts.map((row) => ({
+      personId: row.person_id,
+      open: row.open,
+      openEstimateMinutes: row.open_estimate_minutes,
+    })),
+    overdueTaskIds: rows.overdue_task_ids,
+    upcomingTaskIds: rows.upcoming_task_ids,
+    blockedTaskIds: rows.blocked_task_ids,
+    dailyFlow: rows.daily_flow,
+    firstCreatedDate: optionalText(rows.first_created_date),
+    recentEvents: rows.recent_events.map(mapTaskChangeEvent),
+  };
+}
+
 function mapTaskViewPage(rows: ProjectTaskViewPageRows): ProjectTaskViewPage {
   return {
     projectId: rows.project_id,
@@ -861,16 +901,7 @@ function mapTaskViewPage(rows: ProjectTaskViewPageRows): ProjectTaskViewPage {
       count: column.count,
       nextCursor: optionalText(column.next_cursor),
     })),
-    aggregates: rows.aggregates ? {
-      total: rows.aggregates.total,
-      completed: rows.aggregates.completed,
-      openEstimateMinutes: rows.aggregates.open_estimate_minutes,
-      blocked: rows.aggregates.blocked,
-      overdue: rows.aggregates.overdue,
-      unscheduledDue: rows.aggregates.unscheduled_due,
-      missingEstimate: rows.aggregates.missing_estimate,
-      statusCounts: rows.aggregates.status_counts,
-    } : undefined,
+    aggregates: rows.aggregates ? mapDashboardAggregates(rows.aggregates) : undefined,
     matchedEventIds: rows.matched_event_ids,
     taskTagLinks: rows.task_tag_links.map(mapTaskTagLink),
     taskAssignees: rows.task_assignees.map(mapTaskAssignee),

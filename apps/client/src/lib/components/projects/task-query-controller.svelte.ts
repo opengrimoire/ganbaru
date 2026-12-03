@@ -127,6 +127,8 @@ export class ProjectTaskQueryController {
   /** Saved span of a Calendar view; null keeps the platform default. */
   calendarMode = $state<CalendarViewMode | null>(null);
   readonly today = Temporal.Now.plainDateISO().toString();
+  /** Minutes local time is ahead of UTC today, for the dashboard's local dates. */
+  readonly utcOffsetMinutes = Math.round(Temporal.Now.zonedDateTimeISO().offsetNanoseconds / 60_000_000_000);
 
   constructor(input: ProjectTaskQueryControllerInput) {
     this.#projects = input.projects;
@@ -466,6 +468,7 @@ export class ProjectTaskQueryController {
       sortDirection: this.sortDirection,
       today: this.today,
       weekEnd: this.weekEnd,
+      utcOffsetMinutes: this.utcOffsetMinutes,
       candidateEventIds: view === "calendar" ? this.allEvents.map((event) => event.id) : [],
     };
   }

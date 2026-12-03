@@ -291,6 +291,8 @@ export interface ProjectTaskViewRequest {
   dueRangeEnd: string;
   today: string;
   weekEnd: string;
+  /** Minutes local time is ahead of UTC, so the dashboard counts timestamps on local dates. */
+  utcOffsetMinutes: number;
   scheduleFilter: ProjectTaskScheduleFilter;
   dependencyFilter: ProjectTaskDependencyFilter;
   tagFilter: ProjectTaskTagFilter;
@@ -306,15 +308,60 @@ export interface ProjectTaskColumnCount {
   nextCursor?: string;
 }
 
+/** Open and completed task counts of one section, as the dashboard breaks the project down. */
+export interface ProjectDashboardSectionCount {
+  sectionId: string;
+  open: number;
+  completed: number;
+}
+
+/** Open work assigned to one person: a planning signal, never a measure of the person. */
+export interface ProjectDashboardAssigneeCount {
+  personId: string;
+  open: number;
+  openEstimateMinutes: number;
+}
+
+/** Tasks created and completed on one local date. */
+export interface ProjectDashboardDailyFlow {
+  date: string;
+  created: number;
+  completed: number;
+}
+
+/**
+ * What the dashboard shows for the tasks a view's filters match: counts over the complete result, bounded task lists
+ * whose tasks the page carries, breakdowns by section and assignee, and the recent flow of work.
+ */
 export interface ProjectDashboardTaskAggregates {
   total: number;
   completed: number;
   openEstimateMinutes: number;
+  /** Open tasks blocked by their status, a blocker reason, or a dependency. */
   blocked: number;
+  /** Open tasks due before today. */
   overdue: number;
+  /** Open tasks due from today through the request's week end. */
+  dueThisWeek: number;
   unscheduledDue: number;
   missingEstimate: number;
+  /** Open tasks nobody is assigned to. */
+  unassigned: number;
   statusCounts: Record<string, number>;
+  sectionCounts: ProjectDashboardSectionCount[];
+  assigneeCounts: ProjectDashboardAssigneeCount[];
+  /** Overdue tasks, the most recently due first. */
+  overdueTaskIds: string[];
+  /** Open tasks due today or later, the soonest first. */
+  upcomingTaskIds: string[];
+  /** Blocked open tasks, the most recently updated first. */
+  blockedTaskIds: string[];
+  /** Created and completed tasks per local date over the last weeks, only for dates with any. */
+  dailyFlow: ProjectDashboardDailyFlow[];
+  /** Local date the earliest matched task was created, archived tasks included. */
+  firstCreatedDate?: string;
+  /** The latest changes to matched tasks, archived tasks included, the newest first. */
+  recentEvents: ProjectTaskChangeEvent[];
 }
 
 export interface ProjectTaskViewPage {

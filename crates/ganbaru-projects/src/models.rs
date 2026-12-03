@@ -724,6 +724,9 @@ pub struct ProjectTaskViewRequest {
     pub(crate) due_range_end: String,
     pub(crate) today: String,
     pub(crate) week_end: String,
+    /// Minutes the viewer's local time is ahead of UTC, so the dashboard counts timestamps on local dates.
+    #[serde(default)]
+    pub(crate) utc_offset_minutes: i32,
     pub(crate) schedule_filter: String,
     pub(crate) dependency_filter: String,
     pub(crate) tag_filter: String,
@@ -740,16 +743,62 @@ pub struct ProjectTaskColumnCount {
     pub(crate) next_cursor: Option<String>,
 }
 
+/// What the project dashboard shows for the tasks a view's filters match: counts over the complete result, bounded
+/// task lists whose rows the page carries, breakdowns by section and assignee, and the recent flow of work.
 #[derive(Default, Serialize)]
 pub struct ProjectDashboardTaskAggregates {
     pub(crate) total: i64,
     pub(crate) completed: i64,
     pub(crate) open_estimate_minutes: i64,
+    /// Open tasks that are blocked by their status, a blocker reason, or a dependency.
     pub(crate) blocked: i64,
+    /// Open tasks due before today.
     pub(crate) overdue: i64,
+    /// Open tasks due from today through the request's week end.
+    pub(crate) due_this_week: i64,
     pub(crate) unscheduled_due: i64,
     pub(crate) missing_estimate: i64,
+    /// Open tasks nobody is assigned to.
+    pub(crate) unassigned: i64,
     pub(crate) status_counts: HashMap<String, i64>,
+    pub(crate) section_counts: Vec<ProjectDashboardSectionCount>,
+    pub(crate) assignee_counts: Vec<ProjectDashboardAssigneeCount>,
+    /// Overdue tasks, the most recently due first.
+    pub(crate) overdue_task_ids: Vec<String>,
+    /// Open tasks due today or later, the soonest first.
+    pub(crate) upcoming_task_ids: Vec<String>,
+    /// Blocked open tasks, the most recently updated first.
+    pub(crate) blocked_task_ids: Vec<String>,
+    /// Tasks created and completed per local day over the flow window, only for days with any.
+    pub(crate) daily_flow: Vec<ProjectDashboardDailyFlow>,
+    /// Local date the earliest matched task was created, archived tasks included.
+    pub(crate) first_created_date: Option<String>,
+    /// The latest changes to matched tasks, archived tasks included, the newest first.
+    pub(crate) recent_events: Vec<ProjectTaskChangeEventRow>,
+}
+
+/// Open and completed task counts of one section.
+#[derive(Serialize, sqlx::FromRow)]
+pub struct ProjectDashboardSectionCount {
+    pub(crate) section_id: String,
+    pub(crate) open: i64,
+    pub(crate) completed: i64,
+}
+
+/// Open work assigned to one person: a planning signal, never a measure of the person.
+#[derive(Serialize, sqlx::FromRow)]
+pub struct ProjectDashboardAssigneeCount {
+    pub(crate) person_id: String,
+    pub(crate) open: i64,
+    pub(crate) open_estimate_minutes: i64,
+}
+
+/// Tasks created and completed on one local date.
+#[derive(Serialize, sqlx::FromRow)]
+pub struct ProjectDashboardDailyFlow {
+    pub(crate) date: String,
+    pub(crate) created: i64,
+    pub(crate) completed: i64,
 }
 
 #[derive(Serialize)]

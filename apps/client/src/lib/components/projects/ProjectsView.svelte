@@ -121,7 +121,6 @@
   const projectTags = $derived(taskQuery.projectTags);
   const projectCustomFields = $derived(taskQuery.customFields);
   const todayDate = $derived(taskQuery.today);
-  const scheduledTaskIds = $derived(taskQuery.scheduledTaskIds);
   const allProjectEvents = $derived(taskQuery.allEvents);
 
   function projectCalendarCreateDefaults(input: {
@@ -151,6 +150,11 @@
   const taskGroupingActive = $derived(taskQuery.groupingActive);
   const taskCustomizeActive = $derived(taskQuery.customizeActive);
   const scheduledThisWeekMinutes = $derived.by(() => thisWeekScheduledMinutes());
+  /** The dashboard answer for the open project, never a page another view or project left behind. */
+  const dashboardAggregates = $derived.by(() => {
+    const page = projects.taskViewPage;
+    return page?.view === "dashboard" && page.projectId === selectedProjectId ? page.aggregates : undefined;
+  });
   const selectedTask = $derived.by(() =>
     routeUi.selectedTaskId ? allProjectTasks.find((task) => task.id === routeUi.selectedTaskId) : undefined
   );
@@ -635,13 +639,14 @@
             <ProjectDashboardView
               {mobileLayout}
               projectId={selectedProjectId}
-              {tasks}
               {statuses}
-              {priorities}
+              {sections}
               {todayDate}
-              {scheduledTaskIds}
               {scheduledThisWeekMinutes}
-              aggregates={projects.taskViewPage?.aggregates}
+              aggregates={dashboardAggregates}
+              filtersActive={taskQuery.dataFiltersActive}
+              loadError={taskQuery.loadError}
+              onRetry={() => taskQuery.retryCurrent(routeUi.selectedTaskIds, routeUi.selectedTaskId)}
               onOpenTask={(task) => routeUi.openTask(task)}
             />
             {/if}

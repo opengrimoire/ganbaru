@@ -118,12 +118,6 @@ export function createProjectStoreSelectors(
     taskChangeEventsForTask(taskId: string | null | undefined): ProjectTaskChangeEvent[] {
       return projectSnapshot.taskChangeEventsForTask(readSnapshot(), taskId);
     },
-    recentTaskChangeEventsForProject(
-      projectId: string | null | undefined,
-      limit = 8,
-    ): ProjectTaskChangeEvent[] {
-      return projectSnapshot.recentTaskChangeEventsForProject(readSnapshot(), projectId, limit);
-    },
     checklistItemsForTask(taskId: string | null | undefined): ProjectChecklistItem[] {
       return projectSnapshot.checklistItemsForTask(readSnapshot(), taskId);
     },

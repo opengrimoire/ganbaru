@@ -74,7 +74,7 @@ Gantt renders dated tasks and milestones on a proportional timeline with section
 
 ## Dashboard
 
-Dashboard summarizes task counts, completion, open estimates, scheduled hours, blockers, deadlines, overdue work, unscheduled due tasks, missing estimates, and recent changes and completions. These are planning signals; they never become productivity scores, rankings, or automatic judgments.
+Dashboard answers what needs attention, what comes next, and how the project is moving, using database aggregates so it stays exact for a project of any size and honors the active data filters. A summary row shows completion by status, overdue, due within seven days, and blocked counts, the open estimate with tasks missing one, and hours scheduled this week with due tasks not yet scheduled. Bounded lists show overdue and blocked tasks, open tasks by due date, and recent activity, each opening task detail. Trend panels show weekly created and completed tasks over at most twelve weeks (shorter for young projects), progress per section, and, in shared projects, open tasks per person and unassigned. On desktop the dashboard fits the pane without page scrolling when there is room; panels scroll internally, and narrow or short panes stack into one scrolling column. These are planning signals; they never become productivity scores, rankings, or automatic judgments. Current state: implemented.
 
 ## Task detail
 

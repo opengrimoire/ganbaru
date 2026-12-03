@@ -86,7 +86,6 @@ export interface ProjectLoadedDataIndex {
   readonly eventLinksByEvent: ReadonlyMap<string, readonly ProjectTaskEventLink[]>;
   readonly eventLinkByKey: ReadonlyMap<string, ProjectTaskEventLink>;
   readonly taskChangeEventsByTask: ReadonlyMap<string, readonly ProjectTaskChangeEvent[]>;
-  readonly taskChangeEventsByProject: ReadonlyMap<string, readonly ProjectTaskChangeEvent[]>;
   readonly taskChangeEventById: ReadonlyMap<string, ProjectTaskChangeEvent>;
   readonly viewPreferencesByProject: ReadonlyMap<string, readonly ProjectViewPreference[]>;
   readonly viewPreferenceByKey: ReadonlyMap<string, ProjectViewPreference>;
@@ -345,18 +344,14 @@ export function buildProjectLoadedDataIndex(source: ProjectsSnapshot): ProjectLo
   }
 
   const taskChangeEventsByTask = new Map<string, ProjectTaskChangeEvent[]>();
-  const taskChangeEventsByProject = new Map<string, ProjectTaskChangeEvent[]>();
   const taskChangeEventById = new Map<string, ProjectTaskChangeEvent>();
   for (const event of source.taskChangeEvents) {
     taskChangeEventById.set(event.id, event);
     append(taskChangeEventsByTask, event.taskId, event);
-    const projectId = taskById.get(event.taskId)?.projectId;
-    if (projectId) append(taskChangeEventsByProject, projectId, event);
   }
   const newestFirst = (a: ProjectTaskChangeEvent, b: ProjectTaskChangeEvent) =>
     b.occurredAt.localeCompare(a.occurredAt);
   sortGroups(taskChangeEventsByTask, newestFirst);
-  sortGroups(taskChangeEventsByProject, newestFirst);
   const viewPreferencesByProject = new Map<string, ProjectViewPreference[]>();
   const viewPreferenceByKey = new Map<string, ProjectViewPreference>();
   for (const preference of source.viewPreferences) {
@@ -422,7 +417,6 @@ export function buildProjectLoadedDataIndex(source: ProjectsSnapshot): ProjectLo
     eventLinksByEvent,
     eventLinkByKey,
     taskChangeEventsByTask,
-    taskChangeEventsByProject,
     taskChangeEventById,
     viewPreferencesByProject,
     viewPreferenceByKey,

@@ -51,6 +51,7 @@ pub(super) fn list_task_view_request(page_size: i64) -> ProjectTaskViewRequest {
         due_range_end: String::new(),
         today: "2026-07-11".to_string(),
         week_end: "2026-07-18".to_string(),
+        utc_offset_minutes: 0,
         schedule_filter: "all".to_string(),
         dependency_filter: "all".to_string(),
         tag_filter: "all".to_string(),
@@ -289,7 +290,7 @@ fn task_view_filters_bodies_without_returning_them_and_detail_hydrates_one_task(
 }
 
 #[test]
-fn kanban_and_dashboard_return_counts_with_bounded_samples() {
+fn kanban_counts_columns_and_dashboard_names_no_tasks_without_signals() {
     block_on(async {
         let pool = migrated_memory_pool().await;
         insert_project_graph_fixture(&pool).await;
@@ -302,8 +303,122 @@ fn kanban_and_dashboard_return_counts_with_bounded_samples() {
         let mut dashboard = list_task_view_request(100);
         dashboard.view = ProjectViewId::Dashboard;
         let dashboard_page = load_task_view(&pool, dashboard).await.unwrap();
-        assert_eq!(dashboard_page.tasks.len(), 3);
+        assert!(dashboard_page.tasks.is_empty());
         assert_eq!(dashboard_page.aggregates.unwrap().total, 3);
+    });
+}
+
+#[test]
+fn dashboard_counts_lists_and_flow_cover_the_whole_filtered_project() {
+    block_on(async {
+        let pool = migrated_memory_pool().await;
+        insert_project_graph_fixture(&pool).await;
+        let person = format!("person:{}", "a".repeat(32));
+        sqlx::raw_sql(
+            "UPDATE project_tasks SET due_date = '2026-07-08', estimate_minutes = 30 WHERE id = 'task-a';
+             INSERT INTO project_tasks
+               (id, project_id, section_id, status_id, title, section_order_key, status_order_key,
+                created_at, archived_at, due_date, blocker_reason)
+             VALUES ('task-d', 'project-a', 'section-a', 'status-a', 'Archived', 'a4', 'a4',
+                     '2026-07-01T10:00:00.000Z', '2026-07-02T10:00:00.000Z', '2026-07-01', ''),
+                    ('task-e', 'project-a', 'section-a', 'status-a', 'Waiting', 'a5', 'a5',
+                     '2026-07-10T23:30:00.000Z', NULL, '2026-07-12', 'waiting');
+             INSERT INTO project_task_change_events (id, task_id, event_type, occurred_at)
+             VALUES ('event-a', 'task-a', 'created', '2026-07-05T10:00:00.000Z'),
+                    ('event-d', 'task-d', 'archived', '2026-07-10T10:00:00.000Z');",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO project_task_assignees (task_id, person_id, sync_key) VALUES ('task-a', ?, 'assignee-a')",
+        )
+        .bind(&person)
+        .execute(&pool)
+        .await
+        .unwrap();
+        complete_fixture_task(&pool, "task-c", "2026-07-09T12:00:00.000Z").await;
+
+        let mut request = list_task_view_request(100);
+        request.view = ProjectViewId::Dashboard;
+        request.utc_offset_minutes = 60;
+        let page = load_task_view(&pool, request).await.unwrap();
+        let aggregates = page.aggregates.as_ref().unwrap();
+        assert_eq!(
+            (
+                aggregates.total,
+                aggregates.completed,
+                aggregates.open_estimate_minutes
+            ),
+            (4, 1, 30)
+        );
+        assert_eq!(
+            (
+                aggregates.overdue,
+                aggregates.due_this_week,
+                aggregates.blocked
+            ),
+            (1, 1, 1)
+        );
+        assert_eq!(
+            (
+                aggregates.unscheduled_due,
+                aggregates.missing_estimate,
+                aggregates.unassigned
+            ),
+            (2, 2, 2)
+        );
+        assert_eq!(aggregates.overdue_task_ids, ["task-a"]);
+        assert_eq!(aggregates.upcoming_task_ids, ["task-e"]);
+        assert_eq!(aggregates.blocked_task_ids, ["task-e"]);
+        let sections: Vec<_> = aggregates
+            .section_counts
+            .iter()
+            .map(|row| (row.section_id.as_str(), row.open, row.completed))
+            .collect();
+        assert_eq!(sections, [("section-a", 3, 1)]);
+        let people: Vec<_> = aggregates
+            .assignee_counts
+            .iter()
+            .map(|row| (row.person_id.as_str(), row.open, row.open_estimate_minutes))
+            .collect();
+        assert_eq!(people, [(person.as_str(), 1, 30)]);
+
+        let flow: Vec<_> = aggregates
+            .daily_flow
+            .iter()
+            .map(|day| (day.date.as_str(), day.created, day.completed))
+            .collect();
+        assert_eq!(
+            flow,
+            [
+                ("2026-07-01", 1, 0),
+                ("2026-07-09", 0, 1),
+                ("2026-07-11", 1, 0)
+            ]
+        );
+        assert_eq!(aggregates.first_created_date.as_deref(), Some("2026-07-01"));
+        let events: Vec<_> = aggregates
+            .recent_events
+            .iter()
+            .map(|event| event.id.as_str())
+            .collect();
+        assert_eq!(events, ["event-d", "event-a"]);
+        let task_ids: HashSet<_> = page.tasks.iter().map(|task| task.id.as_str()).collect();
+        assert_eq!(task_ids, HashSet::from(["task-a", "task-d", "task-e"]));
+    });
+}
+
+#[test]
+fn dashboard_rejects_an_offset_beyond_any_time_zone() {
+    block_on(async {
+        let pool = migrated_memory_pool().await;
+        insert_project_graph_fixture(&pool).await;
+        let mut request = list_task_view_request(100);
+        request.view = ProjectViewId::Dashboard;
+        request.utc_offset_minutes = 19 * 60;
+        let error = load_task_view(&pool, request).await.err().unwrap();
+        assert_eq!(error, "utc_offset_minutes is out of range");
     });
 }
 

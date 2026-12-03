@@ -16,10 +16,7 @@
     ProjectView,
     ProjectViewId,
   } from "$lib/projects/types";
-  import {
-    projectCalendarCreateDefaults as buildProjectCalendarCreateDefaults,
-    projectEventDurationMinutesInDateRange,
-  } from "$lib/projects/scheduling/schedule";
+  import { projectCalendarCreateDefaults as buildProjectCalendarCreateDefaults } from "$lib/projects/scheduling/schedule";
   import {
     pickProjectTaskModalLayout,
     projectToolbarPanelsForView,
@@ -121,7 +118,6 @@
   const projectTags = $derived(taskQuery.projectTags);
   const projectCustomFields = $derived(taskQuery.customFields);
   const todayDate = $derived(taskQuery.today);
-  const allProjectEvents = $derived(taskQuery.allEvents);
 
   function projectCalendarCreateDefaults(input: {
     start: string;
@@ -149,7 +145,6 @@
   const taskFilterControlsActive = $derived(taskQuery.filterControlsActive);
   const taskGroupingActive = $derived(taskQuery.groupingActive);
   const taskCustomizeActive = $derived(taskQuery.customizeActive);
-  const scheduledThisWeekMinutes = $derived.by(() => thisWeekScheduledMinutes());
   /** The dashboard answer for the open project, never a page another view or project left behind. */
   const dashboardAggregates = $derived.by(() => {
     const page = projects.taskViewPage;
@@ -363,10 +358,6 @@
 
   async function toggleSectionCollapsed(section: ProjectSection): Promise<void> {
     await projects.updateSection(section, { collapsed: !section.collapsed });
-  }
-
-  function thisWeekScheduledMinutes(): number {
-    return projectEventDurationMinutesInDateRange(allProjectEvents, todayDate, taskQuery.weekEnd);
   }
 
 </script>
@@ -642,7 +633,6 @@
               {statuses}
               {priorities}
               {todayDate}
-              {scheduledThisWeekMinutes}
               aggregates={dashboardAggregates}
               slices={taskQuery.dashboardSlices}
               loading={projects.taskViewLoading}

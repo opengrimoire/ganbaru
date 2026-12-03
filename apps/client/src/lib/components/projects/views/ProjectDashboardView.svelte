@@ -16,7 +16,6 @@
     ProjectTask,
   } from "$lib/projects/types";
   import {
-    projectPriorityDisplayColor,
     projectPriorityDisplayLabel,
     projectStatusBadgeDotStyle,
     projectTaskTypeLabel,
@@ -31,6 +30,7 @@
     dashboardDueGroups,
     dashboardForecast,
     dashboardHistoryDays,
+    dashboardLeadBuckets,
     dashboardPercent,
     dashboardPercentile,
     dashboardRangeStart,
@@ -42,6 +42,7 @@
     toggleDashboardSlice,
     type DashboardCalendarDay,
     type DashboardForecast,
+    type DashboardLeadBucket,
     type DashboardRange,
     type DashboardWeekTotal,
   } from "$lib/projects/dashboard";
@@ -65,7 +66,6 @@
     statuses,
     priorities,
     todayDate,
-    scheduledThisWeekMinutes,
     aggregates,
     slices,
     loading,
@@ -80,7 +80,6 @@
     statuses: ProjectStatus[];
     priorities: ProjectPriorityConfig[];
     todayDate: string;
-    scheduledThisWeekMinutes: number;
     /** Counts and series for the current dashboard query; undefined until its first answer. */
     aggregates?: ProjectDashboardTaskAggregates;
     /** Values the dashboard is narrowed to by clicking its charts. */
@@ -155,9 +154,6 @@
     dashboardWeekTotals(daily.map((day) => ({ date: day.date, value: day.completed })), todayDate, trendWeeks),
   );
   const doneAverage = $derived(doneWeeks.reduce((sum, week) => sum + week.value, 0) / Math.max(doneWeeks.length, 1));
-  const focusWeeks = $derived(
-    dashboardWeekTotals((aggregates?.focusDays ?? []).map((day) => ({ date: day.date, value: day.minutes })), todayDate, trendWeeks),
-  );
   const dueAhead = $derived(
     Array.from({ length: 7 }, (_, offset) => {
       const date = shiftDays(todayDate, offset);
@@ -168,6 +164,12 @@
   const allLeadTimes = $derived((aggregates?.leadTimes ?? []).map((entry) => entry.days));
   const leadMedian = $derived(dashboardPercentile(allLeadTimes, 0.5));
   const leadTypical = $derived(dashboardPercentile(allLeadTimes, 0.85));
+  const leadBuckets = $derived(dashboardLeadBuckets(allLeadTimes));
+  /** The color done work wears in every chart: the project's first done status, so it matches the status bar. */
+  const doneColor = $derived.by(() => {
+    const status = statuses.find((entry) => entry.category === "done" && !entry.deletedAt);
+    return status ? getEventColor(status.color, theme.current).bg : "var(--primary)";
+  });
   const leadStart = $derived(rangeStart > shiftDays(todayDate, -(LEAD_TIME_DAYS - 1)) ? rangeStart : shiftDays(todayDate, -(LEAD_TIME_DAYS - 1)));
   const leadDots = $derived(
     (aggregates?.leadTimes ?? []).flatMap((entry): DashboardLeadTimeDot[] => {
@@ -197,6 +199,12 @@
   const activeSlices = $derived(dashboardActiveSlices(slices));
 
   const dueWeeks = $derived(dashboardDueCalendar(aggregates?.dueDays ?? [], todayDate));
+  const dueRangeLabel = $derived.by(() => {
+    const first = dueWeeks[0]?.[0]?.date;
+    const last = dueWeeks.at(-1)?.at(-1)?.date;
+    if (!first || !last) return "";
+    return formatDateRange(localization.locale, utcDate(first), utcDate(last), { month: "short", day: "numeric", timeZone: "UTC" });
+  });
   const dueTasks = $derived(listedTasks(aggregates?.dueTaskIds));
   const day = $derived(selectedDay?.projectId === projectId ? selectedDay.date : null);
   const dayTasks = $derived(day ? dueTasks.filter((task) => task.dueDate === day) : []);
@@ -228,12 +236,6 @@
 
   function count(value: number): string {
     return formatNumber(localization.locale, value);
-  }
-
-  function duration(minutes: number): string {
-    if (minutes < 60) return t("projects.dashboard.minutes", count(Math.round(minutes)));
-    const hours = formatNumber(localization.locale, minutes / 60, { maximumFractionDigits: minutes < 600 ? 1 : 0 });
-    return t("projects.dashboard.hours", hours);
   }
 
   function days(value: number): string {
@@ -321,15 +323,6 @@
     onSlicesChange(toggleDashboardSlice(slices, target, key));
   }
 
-  function markerColor(target: ProjectDashboardDimension, key: string): string | null {
-    if (target === "priority") return getEventColor(projectPriorityDisplayColor(key, priorities), theme.current).bg;
-    if (target === "tag") {
-      const color = projects.tagById(key)?.color;
-      return color === undefined ? null : getEventColor(color, theme.current).bg;
-    }
-    return null;
-  }
-
   function overdueLabel(task: ProjectTask): string {
     return task.dueDate ? formatRelativeDays(t, dashboardDaysFrom(todayDate, task.dueDate)) : "";
   }
@@ -353,16 +346,26 @@
   function weekBars(weeks: DashboardWeekTotal[], format: (value: number) => string): DashboardMiniBar[] {
     return weeks.map((week) => ({ key: week.end, value: week.value, label: weekLabel(week, format(week.value)) }));
   }
+
+  function leadBucketLabel(bucket: DashboardLeadBucket): string {
+    const range =
+      bucket.to === null ? t("projects.dashboard.leadBucketOver", days(bucket.from))
+      : bucket.from === 0 ? t("projects.dashboard.leadBucketUnder", days(bucket.to))
+      : t("projects.dashboard.leadBucketBetween", count(bucket.from), days(bucket.to));
+    return t("projects.dashboard.leadBucket", range, count(bucket.count));
+  }
 </script>
 
 {#snippet kpi(label: string, value: string, detail: string, tone: string, visual: Snippet | null)}
-  <div class="dashboard-kpi flex min-w-0 items-end gap-3 rounded-floating border border-border bg-card px-3 py-2.5">
-    <div class="min-w-0 flex-1">
-      <p class="truncate text-panel-detail text-muted-foreground">{label}</p>
-      <p class="truncate text-2xl leading-tight font-semibold {tone}">{value}</p>
-      <p class="truncate text-panel-detail text-muted-foreground">{detail}</p>
+  <div class="dashboard-kpi flex min-w-0 flex-col gap-0.5 rounded-floating border border-border bg-card px-3 py-2.5">
+    <p class="truncate text-panel-detail text-muted-foreground">{label}</p>
+    <div class="flex min-w-0 items-end gap-3">
+      <div class="min-w-0 flex-1">
+        <p class="truncate text-2xl leading-tight font-semibold tabular-nums {tone}">{value}</p>
+        <p class="truncate text-panel-detail text-muted-foreground">{detail}</p>
+      </div>
+      {#if visual}{@render visual()}{/if}
     </div>
-    {#if visual}{@render visual()}{/if}
   </div>
 {/snippet}
 
@@ -392,27 +395,16 @@
   </span>
 {/snippet}
 
-{#snippet breakdownMarker(item: DashboardBreakdownItem)}
-  {#if dimension === "status"}
-    <span class="size-2 shrink-0 rounded-full" style={projectStatusBadgeDotStyle(projects.statusById(item.key), theme.current)} aria-hidden="true"></span>
-  {:else if dimension === "assignee"}
-    {@const person = knownPeople.find((entry) => entry.personId === item.key)}
-    {#if person}
-      <SharePersonAvatar personKey={person.personKey} name={item.label} hue={person.hue} isSelf={person.isSelf} size={18} />
-    {:else}
-      <CircleDashed class="size-4.5 shrink-0 text-muted-foreground" aria-hidden="true" />
-    {/if}
+{#snippet personMarker(item: DashboardBreakdownItem)}
+  {@const person = knownPeople.find((entry) => entry.personId === item.key)}
+  {#if person}
+    <SharePersonAvatar personKey={person.personKey} name={item.label} hue={person.hue} isSelf={person.isSelf} size={18} />
   {:else}
-    {@const color = markerColor(dimension, item.key)}
-    <span
-      class="size-2 shrink-0 rounded-full {color ? '' : 'bg-muted-foreground/40'}"
-      style:background-color={color}
-      aria-hidden="true"
-    ></span>
+    <CircleDashed class="size-4.5 shrink-0 text-muted-foreground" aria-hidden="true" />
   {/if}
 {/snippet}
 
-<div class="project-dashboard h-full min-h-0 text-panel" class:mobile={mobileLayout}>
+<div class="project-dashboard h-full min-h-0 text-panel" class:mobile={mobileLayout} style:--dashboard-done={doneColor}>
   {#if !aggregates}
     {#if loadError}
       <Notice layout="fill" class="text-sm" message={t("projects.dashboard.loadFailed")} copy={loadError} {onRetry} />
@@ -455,15 +447,13 @@
       {/if}
 
       <div class="dashboard-kpis">
-        <div class="dashboard-kpi dashboard-progress flex min-w-0 flex-col justify-between gap-1 rounded-floating border border-border bg-card px-3 py-2.5">
-          <div class="flex min-w-0 items-baseline justify-between gap-2">
-            <p class="truncate text-panel-detail text-muted-foreground">{t("projects.dashboard.progress")}</p>
-            <p class="truncate text-panel-detail text-muted-foreground tabular-nums">
-              {t("projects.dashboard.progressDetail", count(aggregates.completed), count(aggregates.total))}
-            </p>
+        <div class="dashboard-kpi dashboard-progress flex min-w-0 flex-col gap-0.5 rounded-floating border border-border bg-card px-3 py-2.5">
+          <div class="flex min-w-0 items-baseline justify-between gap-2 text-panel-detail text-muted-foreground">
+            <p class="truncate">{t("projects.dashboard.progress")}</p>
+            <p class="shrink-0 tabular-nums">{t("projects.dashboard.progressDetail", count(aggregates.completed), count(aggregates.total))}</p>
           </div>
-          <p class="text-2xl leading-tight font-semibold">{formatNumber(localization.locale, percent / 100, { style: "percent" })}</p>
-          <div class="flex h-6 min-w-0 items-center gap-0.5">
+          <p class="truncate text-2xl leading-tight font-semibold tabular-nums">{formatNumber(localization.locale, percent / 100, { style: "percent" })}</p>
+          <div class="flex h-lh min-w-0 items-center gap-0.5 text-panel-detail">
             {#each statusRows as row (row.key)}
               {@const status = statuses.find((entry) => entry.id === row.key)}
               {@const total = row.open + row.completed}
@@ -503,7 +493,7 @@
         )}
 
         {#snippet doneVisual()}
-          <DashboardMiniBars bars={weekBars(doneWeeks, count)} />
+          <DashboardMiniBars bars={weekBars(doneWeeks, count)} color="var(--dashboard-done)" />
         {/snippet}
         {@render kpi(
           t("projects.dashboard.doneThisWeek"),
@@ -516,6 +506,8 @@
         {#snippet overdueVisual()}
           <DashboardMiniBars
             bars={dueAhead.map((entry) => ({ key: entry.date, value: entry.open, label: describeDay({ ...entry, milestones: 0, past: false, today: entry.date === todayDate }) }))}
+            color="var(--muted-foreground)"
+            emphasizeLast={false}
           />
         {/snippet}
         {@render kpi(
@@ -526,23 +518,19 @@
           overdueVisual,
         )}
 
+        {#snippet leadVisual()}
+          <DashboardMiniBars
+            bars={leadBuckets.map((bucket) => ({ key: String(bucket.from), value: bucket.count, label: leadBucketLabel(bucket) }))}
+            color="var(--dashboard-done)"
+            emphasizeLast={false}
+          />
+        {/snippet}
         {@render kpi(
           t("projects.dashboard.timeToDone"),
           leadMedian === null ? "-" : days(leadMedian),
           leadTypical === null ? t("projects.dashboard.timeToDoneNone") : t("projects.dashboard.timeToDoneTypical", days(leadTypical)),
           "",
-          null,
-        )}
-
-        {#snippet focusVisual()}
-          <DashboardMiniBars bars={weekBars(focusWeeks, duration)} />
-        {/snippet}
-        {@render kpi(
-          t("projects.dashboard.focused"),
-          duration(focusWeeks.at(-1)?.value ?? 0),
-          t("projects.dashboard.focusedScheduled", duration(scheduledThisWeekMinutes)),
-          "",
-          focusVisual,
+          allLeadTimes.length > 0 ? leadVisual : null,
         )}
       </div>
 
@@ -564,7 +552,7 @@
           {/snippet}
           <div class="flex size-full min-h-0 flex-col gap-1">
             <div class="flex shrink-0 flex-wrap gap-x-3 gap-y-0.5">
-              {@render legendItem(t("projects.dashboard.done"), "size-2 rounded-sm bg-primary")}
+              {@render legendItem(t("projects.dashboard.done"), "size-2 rounded-sm bg-(--dashboard-done)")}
               {@render legendItem(t("projects.dashboard.openWork"), "size-2 rounded-sm bg-muted-foreground/25")}
               {@render legendItem(t("projects.dashboard.scope"), "h-0.5 w-3 bg-muted-foreground")}
               {#if forecast.kind === "date"}
@@ -599,14 +587,14 @@
             {/if}
           {/snippet}
           <div class="flex flex-wrap gap-x-3 gap-y-0.5 px-2 pb-1">
-            {@render legendItem(t("projects.dashboard.done"), "size-2 rounded-sm bg-primary")}
+            {@render legendItem(t("projects.dashboard.done"), "size-2 rounded-sm bg-(--dashboard-done)")}
             {@render legendItem(t("projects.dashboard.openWork"), "size-2 rounded-sm bg-muted-foreground/40")}
             {@render legendItem(t("projects.dashboard.overdue"), "size-2 rounded-sm bg-destructive")}
           </div>
           <DashboardBreakdown
             items={breakdownItems}
             selectedKey={dashboardSliceValue(slices, dimension)}
-            leading={breakdownMarker}
+            leading={dimension === "assignee" ? personMarker : undefined}
             describe={describeBreakdown}
             onToggle={(key) => toggleSlice(dimension, key)}
           />
@@ -630,34 +618,39 @@
           {/each}
         </DashboardPanel>
 
-        <DashboardPanel title={t("projects.dashboard.dueCalendar")} scroll={false}>
-          <div class="dashboard-due flex size-full min-h-0 gap-3">
-            <div class="dashboard-due-grid min-h-0 min-w-0">
-              <DashboardDueCalendar
-                weeks={dueWeeks}
-                selected={day}
-                describe={describeDay}
-                onSelect={(date) => (selectedDay = date ? { projectId, date } : null)}
-              />
-            </div>
-            <div class="dashboard-due-list -mx-1.5 min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain">
-              {#if day}
-                {@render groupLabel(dueGroupLabel(day), dayTasks.length)}
-                {#each dayTasks as task (task.id)}
-                  {@render taskRow(task, dueTimeLabel(task), "text-muted-foreground")}
-                {:else}
-                  {@render emptyLine(t("projects.dashboard.nothingDueOnDay"))}
-                {/each}
-              {:else}
-                {#each upcomingGroups as group (group.date)}
-                  {@render groupLabel(dueGroupLabel(group.date), null)}
-                  {#each group.tasks as task (task.id)}
+        {#snippet dueRange()}
+          <span class="truncate text-panel-detail text-muted-foreground">{dueRangeLabel}</span>
+        {/snippet}
+        <DashboardPanel title={t("projects.dashboard.dueCalendar")} scroll={false} aside={dueRange}>
+          <div class="dashboard-due min-h-0">
+            <div class="dashboard-due-layout min-h-0">
+              <div class="dashboard-due-grid min-h-0 min-w-0">
+                <DashboardDueCalendar
+                  weeks={dueWeeks}
+                  selected={day}
+                  describe={describeDay}
+                  onSelect={(date) => (selectedDay = date ? { projectId, date } : null)}
+                />
+              </div>
+              <div class="dashboard-due-list -mx-1.5 min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain">
+                {#if day}
+                  {@render groupLabel(dueGroupLabel(day), dayTasks.length)}
+                  {#each dayTasks as task (task.id)}
                     {@render taskRow(task, dueTimeLabel(task), "text-muted-foreground")}
+                  {:else}
+                    {@render emptyLine(t("projects.dashboard.nothingDueOnDay"))}
                   {/each}
                 {:else}
-                  {@render emptyLine(t("projects.dashboard.noUpcoming"))}
-                {/each}
-              {/if}
+                  {#each upcomingGroups as group (group.date)}
+                    {@render groupLabel(dueGroupLabel(group.date), null)}
+                    {#each group.tasks as task (task.id)}
+                      {@render taskRow(task, dueTimeLabel(task), "text-muted-foreground")}
+                    {/each}
+                  {:else}
+                    {@render emptyLine(t("projects.dashboard.noUpcoming"))}
+                  {/each}
+                {/if}
+              </div>
             </div>
           </div>
         </DashboardPanel>
@@ -711,11 +704,38 @@
     padding: 0.75rem;
   }
 
+  /* Five tiles never leave one alone on a row: Progress takes a full row whenever the rest share one. */
   .dashboard-kpis {
     display: grid;
     flex-shrink: 0;
-    grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr));
+    grid-template-columns: minmax(0, 1fr);
     gap: 0.75rem;
+  }
+
+  @container (min-width: 24rem) {
+    .dashboard-kpis {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .dashboard-kpis .dashboard-progress {
+      grid-column: 1 / -1;
+    }
+  }
+
+  @container (min-width: 50rem) {
+    .dashboard-kpis {
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+    }
+  }
+
+  @container (min-width: 66rem) {
+    .dashboard-kpis {
+      grid-template-columns: repeat(5, minmax(0, 1fr));
+    }
+
+    .dashboard-kpis .dashboard-progress {
+      grid-column: auto;
+    }
   }
 
   .dashboard-row {
@@ -738,23 +758,46 @@
     height: 16rem;
   }
 
-  .dashboard-due-grid {
-    width: 58%;
-    flex-shrink: 0;
+  /* The due calendar sits beside its list when the panel has room and above it otherwise. */
+  .dashboard-due {
+    container: dashboard-due / inline-size;
   }
 
-  @container (max-width: 28rem) {
-    .dashboard-due {
-      flex-direction: column;
+  .dashboard-due-layout {
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+  }
+
+  .dashboard-due-grid {
+    width: 100%;
+    max-width: 20rem;
+    align-self: center;
+  }
+
+  .dashboard-due-list {
+    max-height: 12rem;
+  }
+
+  .dashboard-row :global(.dashboard-panel-chart:has(.dashboard-due)) {
+    height: auto;
+  }
+
+  @container dashboard-due (min-width: 22rem) {
+    .dashboard-due-layout {
+      height: 12rem;
+      flex-direction: row;
     }
 
     .dashboard-due-grid {
-      width: 100%;
-      height: 10rem;
+      width: clamp(12.5rem, 55%, 18rem);
+      max-width: none;
+      flex-shrink: 0;
+      align-self: stretch;
     }
 
-    .dashboard-row :global(.dashboard-panel-chart:has(.dashboard-due)) {
-      height: auto;
+    .dashboard-due-list {
+      max-height: none;
     }
   }
 
@@ -771,14 +814,14 @@
 
     .project-dashboard:not(.mobile) .dashboard-main {
       flex: 6 1 0;
-      min-height: 13rem;
+      min-height: 12.5rem;
       grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
     }
 
     .project-dashboard:not(.mobile) .dashboard-bottom {
       flex: 5 1 0;
-      min-height: 11rem;
-      grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr) minmax(0, 1fr);
+      min-height: 14.5rem;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr) minmax(0, 1fr);
     }
 
     .project-dashboard:not(.mobile) .dashboard-row :global(.dashboard-panel-body) {
@@ -788,6 +831,11 @@
     .project-dashboard:not(.mobile) .dashboard-row :global(.dashboard-panel-chart) {
       height: auto;
       flex: 1 1 0;
+    }
+
+    .project-dashboard:not(.mobile) .dashboard-due,
+    .project-dashboard:not(.mobile) .dashboard-due-layout {
+      height: 100%;
     }
   }
 </style>

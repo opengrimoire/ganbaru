@@ -526,7 +526,7 @@ fn dashboard_slices_cross_filter_every_figure_but_their_own_breakdown() {
 }
 
 #[test]
-fn dashboard_finds_stalled_work_and_sums_focus_on_linked_events_without_pauses() {
+fn dashboard_finds_stalled_work_and_unscheduled_due_tasks() {
     block_on(async {
         let pool = migrated_memory_pool().await;
         insert_dashboard_fixture(&pool).await;
@@ -542,33 +542,7 @@ fn dashboard_finds_stalled_work_and_sums_focus_on_linked_events_without_pauses()
                     ('event-other', 'Other', '2026-07-10T12:00:00.000Z', '2026-07-10T13:00:00.000Z');
              INSERT INTO project_task_event_links (task_id, event_id, link_kind, sync_key)
              VALUES ('task-a', 'event-linked', 'scheduled', 'link-a'),
-                    ('task-e', 'event-linked', 'reference', 'link-e');
-             INSERT INTO pomodoro_runs
-               (id, event_id, original_event_id, event_date, planned_start, planned_end, started_at,
-                rhythm_kind, rhythm_source, last_heartbeat)
-             VALUES ('run-a', 'event-linked', 'event-linked', '2026-07-10', '2026-07-10T10:00:00.000Z',
-                     '2026-07-10T11:00:00.000Z', '2026-07-10T10:00:00.000Z', 'count', 'preset',
-                     '2026-07-10T10:00:00.000Z');
-             INSERT INTO pomodoro_segments
-               (id, event_id, event_date, run_id, rhythm_position, phase, planned_start, planned_end,
-                actual_start, actual_end, status, end_reason)
-             VALUES ('seg-paused', 'event-linked', '2026-07-10', 'run-a', 1, 'focus',
-                     '2026-07-10T10:00:00.000Z', '2026-07-10T10:25:00.000Z',
-                     '2026-07-10T10:00:00.000Z', '2026-07-10T10:25:00.000Z', 'completed', 'completed'),
-                    ('seg-break', 'event-linked', '2026-07-10', 'run-a', 1, 'short_break',
-                     '2026-07-10T10:25:00.000Z', '2026-07-10T10:30:00.000Z',
-                     '2026-07-10T10:25:00.000Z', '2026-07-10T10:30:00.000Z', 'completed', 'completed'),
-                    ('seg-late', 'event-linked', '2026-07-10', 'run-a', 2, 'focus',
-                     '2026-07-10T23:30:00.000Z', '2026-07-10T23:55:00.000Z',
-                     '2026-07-10T23:30:00.000Z', '2026-07-10T23:55:00.000Z', 'interrupted', 'stopped'),
-                    ('seg-open', 'event-linked', '2026-07-10', 'run-a', 3, 'focus',
-                     '2026-07-11T08:00:00.000Z', '2026-07-11T08:25:00.000Z',
-                     '2026-07-11T08:00:00.000Z', NULL, 'active', NULL),
-                    ('seg-other', 'event-other', '2026-07-10', 'run-a', 1, 'focus',
-                     '2026-07-10T12:00:00.000Z', '2026-07-10T12:25:00.000Z',
-                     '2026-07-10T12:00:00.000Z', '2026-07-10T12:25:00.000Z', 'completed', 'completed');
-             INSERT INTO pomodoro_pauses (segment_id, ordinal, started_at, ended_at, reason)
-             VALUES ('seg-paused', 0, '2026-07-10T10:05:00.000Z', '2026-07-10T10:10:00.000Z', 'manual');",
+                    ('task-e', 'event-linked', 'reference', 'link-e');",
         )
         .execute(&pool)
         .await
@@ -582,12 +556,6 @@ fn dashboard_finds_stalled_work_and_sums_focus_on_linked_events_without_pauses()
         assert_eq!(aggregates.stalled, 1);
         assert_eq!(aggregates.stalled_task_ids, ["task-b"]);
         assert_eq!(aggregates.unscheduled_due, 1);
-        let focus: Vec<_> = aggregates
-            .focus_days
-            .iter()
-            .map(|day| (day.date.as_str(), day.minutes))
-            .collect();
-        assert_eq!(focus, [("2026-07-10", 20), ("2026-07-11", 25)]);
 
         let mut request = dashboard_request();
         request.dashboard_slices.status_id = Some("status-done".to_string());
@@ -596,7 +564,8 @@ fn dashboard_finds_stalled_work_and_sums_focus_on_linked_events_without_pauses()
             .unwrap()
             .aggregates
             .unwrap();
-        assert!(aggregates.focus_days.is_empty());
+        assert_eq!(aggregates.stalled, 0);
+        assert_eq!(aggregates.unscheduled_due, 0);
     });
 }
 

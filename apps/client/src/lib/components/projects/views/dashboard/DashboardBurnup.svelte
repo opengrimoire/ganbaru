@@ -149,14 +149,14 @@
       {/each}
 
       <path d={openBand} class="fill-muted-foreground/10"></path>
-      <path d={doneArea} class="fill-primary/15"></path>
+      <path d={doneArea} class="fill-(--dashboard-done)/15"></path>
       <path d={scopeLine} class="fill-none stroke-muted-foreground" stroke-width="2" stroke-linejoin="round"></path>
-      <path d={doneLine} class="fill-none stroke-primary" stroke-width="2" stroke-linejoin="round"></path>
+      <path d={doneLine} class="fill-none stroke-(--dashboard-done)" stroke-width="2" stroke-linejoin="round"></path>
 
       {#if projected && last}
         <line x1={todayX} x2={todayX} y1={PAD.top} y2={yAt(0)} class="stroke-border" stroke-width="1"></line>
         <line x1={todayX} y1={yAt(last.scope)} x2={projectionEndX} y2={yAt(projected.scope)} class="stroke-muted-foreground" stroke-width="2" stroke-dasharray="4 4"></line>
-        <line x1={todayX} y1={yAt(last.done)} x2={projectionEndX} y2={yAt(projected.done)} class="stroke-primary" stroke-width="2" stroke-dasharray="4 4"></line>
+        <line x1={todayX} y1={yAt(last.done)} x2={projectionEndX} y2={yAt(projected.done)} class="stroke-(--dashboard-done)" stroke-width="2" stroke-dasharray="4 4"></line>
       {/if}
 
       <text x={PAD.left} y={height - 6} class="fill-muted-foreground text-panel-detail">{dateLabel(start)}</text>
@@ -168,7 +168,7 @@
       {#if hovered && hover !== null}
         <line x1={xs[hover]} x2={xs[hover]} y1={PAD.top} y2={yAt(0)} class="stroke-foreground/30" stroke-width="1"></line>
         <circle cx={xs[hover]} cy={yAt(hovered.scope)} r="4" class="fill-muted-foreground stroke-card" stroke-width="2"></circle>
-        <circle cx={xs[hover]} cy={yAt(hovered.done)} r="4" class="fill-primary stroke-card" stroke-width="2"></circle>
+        <circle cx={xs[hover]} cy={yAt(hovered.done)} r="4" class="fill-(--dashboard-done) stroke-card" stroke-width="2"></circle>
       {/if}
     </svg>
 
@@ -179,7 +179,7 @@
         aria-hidden="true"
       >
         <p class="font-medium">{dateLabel(hovered.date)}</p>
-        <p class="flex items-center gap-1.5"><span class="size-2 rounded-sm bg-primary"></span>{t("projects.dashboard.done")}<span class="ml-auto pl-3 tabular-nums">{count(hovered.done)}</span></p>
+        <p class="flex items-center gap-1.5"><span class="size-2 rounded-sm bg-(--dashboard-done)"></span>{t("projects.dashboard.done")}<span class="ml-auto pl-3 tabular-nums">{count(hovered.done)}</span></p>
         <p class="flex items-center gap-1.5"><span class="size-2 rounded-sm bg-muted-foreground/40"></span>{t("projects.dashboard.openWork")}<span class="ml-auto pl-3 tabular-nums">{count(hovered.scope - hovered.done)}</span></p>
         <p class="flex items-center gap-1.5"><span class="size-2 rounded-sm bg-muted-foreground"></span>{t("projects.dashboard.scope")}<span class="ml-auto pl-3 tabular-nums">{count(hovered.scope)}</span></p>
       </div>

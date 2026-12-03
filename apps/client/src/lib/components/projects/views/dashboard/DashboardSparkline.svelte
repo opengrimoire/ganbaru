@@ -1,7 +1,7 @@
 <script lang="ts">
   let { values, label }: { values: number[]; label: string } = $props();
 
-  const WIDTH = 96;
+  const WIDTH = 80;
   const HEIGHT = 32;
 
   /** Line through the values, scaled between their lowest and highest so a small change still shows. */
@@ -19,11 +19,11 @@
   });
 </script>
 
-<div class="h-8 w-24 shrink-0" data-app-tooltip={label} role="img" aria-label={label}>
+<div class="h-8 w-20 shrink-0" data-app-tooltip={label} role="img" aria-label={label}>
   {#if line}
     <svg class="size-full overflow-visible" viewBox="0 0 {WIDTH} {HEIGHT}" preserveAspectRatio="none" aria-hidden="true">
-      <path d="{line}L{WIDTH},{HEIGHT}L0,{HEIGHT}Z" class="fill-primary/10"></path>
-      <path d={line} class="fill-none stroke-primary" stroke-width="2" vector-effect="non-scaling-stroke" stroke-linejoin="round"></path>
+      <path d="{line}L{WIDTH},{HEIGHT}L0,{HEIGHT}Z" class="fill-muted-foreground/10"></path>
+      <path d={line} class="fill-none stroke-muted-foreground" stroke-width="1.5" vector-effect="non-scaling-stroke" stroke-linejoin="round"></path>
     </svg>
   {/if}
 </div>

@@ -6,7 +6,6 @@ import {
   projectCalendarEventRootId,
   projectDefaultScheduleStart,
   projectEventDurationMinutes,
-  projectEventDurationMinutesInDateRange,
   projectScheduleWindowFor,
 } from "./schedule";
 import type { Project } from "$lib/projects/types";
@@ -160,14 +159,5 @@ describe("project scheduling helpers", () => {
   it("derives recurrence root ids for project event filtering", () => {
     expect(projectCalendarEventRootId({ id: "event-a::2026-06-21", recurringParentId: undefined })).toBe("event-a");
     expect(projectCalendarEventRootId({ id: "override-a", recurringParentId: "event-a" })).toBe("event-a");
-  });
-
-  it("sums scheduled event durations inside a date range", () => {
-    expect(projectEventDurationMinutesInDateRange([
-      { start: "2026-06-20 09:00", end: "2026-06-20 10:00" },
-      { start: "2026-06-21 09:00", end: "2026-06-21 10:30" },
-      { start: "2026-06-22 09:00", end: "2026-06-22 09:45" },
-      { start: "2026-06-23 09:00", end: "2026-06-23 10:00" },
-    ], "2026-06-21", "2026-06-22")).toBe(135);
   });
 });

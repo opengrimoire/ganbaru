@@ -139,16 +139,3 @@ export function projectEventDurationMinutes(event: Pick<CalendarEvent, "start" |
     return 0;
   }
 }
-
-export function projectEventDurationMinutesInDateRange(
-  events: readonly Pick<CalendarEvent, "start" | "end">[],
-  startDate: string,
-  endDate: string,
-): number {
-  return events
-    .filter((event) => {
-      const eventDate = event.start.slice(0, 10);
-      return eventDate >= startDate && eventDate <= endDate;
-    })
-    .reduce((total, event) => total + projectEventDurationMinutes(event), 0);
-}

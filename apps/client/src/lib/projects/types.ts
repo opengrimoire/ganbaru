@@ -359,12 +359,6 @@ export interface ProjectDashboardLeadTime {
   days: number;
 }
 
-/** Focused minutes on one local date in runs of events linked to matched tasks. */
-export interface ProjectDashboardFocusDay {
-  date: string;
-  minutes: number;
-}
-
 /**
  * What the dashboard shows for the tasks a view's filters and slices match: counts over the complete result,
  * breakdowns that each ignore their own slice, bounded task lists whose tasks the page carries, and history series.
@@ -401,8 +395,6 @@ export interface ProjectDashboardTaskAggregates {
   dailyFlow: ProjectDashboardDailyFlow[];
   /** Tasks completed over the last year, the most recent first. */
   leadTimes: ProjectDashboardLeadTime[];
-  /** Focused minutes per local date over the last twelve weeks. */
-  focusDays: ProjectDashboardFocusDay[];
 }
 
 export interface ProjectTaskViewPage {

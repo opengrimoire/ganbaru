@@ -1,11 +1,10 @@
 //! Dashboard aggregates over the tasks a view's filters and the dashboard's slices match: counts, breakdowns by
-//! dimension, bounded task lists, the due calendar, and the history of created, completed, and focused work.
+//! dimension, bounded task lists, the due calendar, and the history of created and completed work.
 
 use super::super::models::{
     ProjectDashboardBreakdownRow, ProjectDashboardDailyFlow, ProjectDashboardDimension,
-    ProjectDashboardDueDay, ProjectDashboardFocusDay, ProjectDashboardLeadTime,
-    ProjectDashboardSlices, ProjectDashboardTaskAggregates, ProjectTaskSummaryRow,
-    ProjectTaskViewRequest,
+    ProjectDashboardDueDay, ProjectDashboardLeadTime, ProjectDashboardSlices,
+    ProjectDashboardTaskAggregates, ProjectTaskSummaryRow, ProjectTaskViewRequest,
 };
 use super::{SUMMARY_SELECT, push_base_filters};
 
@@ -21,8 +20,6 @@ const DUE_WINDOW_FUTURE_DAYS: i64 = 34;
 const LEAD_TIME_DAYS: i64 = 365;
 /// Most completed tasks the completion time distribution carries.
 const LEAD_TIME_LIMIT: i64 = 300;
-/// Days, today included, the focus trend covers.
-const FOCUS_TREND_DAYS: i64 = 84;
 /// Days an in-progress task's status can stay unchanged before it counts as stalled.
 const STALL_DAYS: i64 = 14;
 
@@ -217,7 +214,6 @@ pub(super) async fn dashboard_aggregates(
         due_task_ids: dashboard_task_ids(pool, request, TaskList::Due).await?,
         daily_flow: dashboard_daily_flow(pool, request).await?,
         lead_times: dashboard_lead_times(pool, request).await?,
-        focus_days: dashboard_focus_days(pool, request).await?,
     })
 }
 
@@ -460,44 +456,6 @@ async fn dashboard_lead_times(
         .fetch_all(pool)
         .await
         .map_err(|e| format!("load project dashboard completion times: {e}"))
-}
-
-/// Focus minutes per local date on Calendar events linked to the matched tasks, each finished focus interval counted
-/// once whatever the number of its tasks, without its pauses.
-async fn dashboard_focus_days(
-    pool: &sqlx::SqlitePool,
-    request: &ProjectTaskViewRequest,
-) -> Result<Vec<ProjectDashboardFocusDay>, String> {
-    let local = local_time_modifier(request);
-    let mut query = sqlx::QueryBuilder::<sqlx::Sqlite>::new("");
-    push_matched_cte(&mut query, request, None);
-    query
-        .push(
-            " SELECT day AS date, CAST(ROUND(SUM(focused)) AS INTEGER) AS minutes FROM (
-                SELECT date(seg.actual_start, ",
-        )
-        .push_bind(local.clone())
-        .push(
-            ") AS day,
-                MAX((julianday(seg.actual_end) - julianday(seg.actual_start)) * 1440.0
-                  - COALESCE((SELECT SUM((julianday(COALESCE(p.ended_at, seg.actual_end)) - julianday(p.started_at)) * 1440.0)
-                              FROM pomodoro_pauses p WHERE p.segment_id = seg.id), 0.0), 0.0) AS focused
-                FROM pomodoro_segments seg
-                WHERE seg.phase = 'focus' AND seg.actual_end IS NOT NULL
-                  AND seg.event_id IN (SELECT el.event_id FROM project_task_event_links el JOIN matched m ON m.id = el.task_id)
-                  AND date(seg.actual_start, ",
-        )
-        .push_bind(local)
-        .push(") > date(")
-        .push_bind(&request.today)
-        .push(", ")
-        .push_bind(days_modifier(-FOCUS_TREND_DAYS))
-        .push(")) GROUP BY day ORDER BY day");
-    query
-        .build_query_as::<ProjectDashboardFocusDay>()
-        .fetch_all(pool)
-        .await
-        .map_err(|e| format!("load project dashboard focus time: {e}"))
 }
 
 /// The summaries of the tasks the dashboard names, in no particular order.

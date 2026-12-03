@@ -809,8 +809,6 @@ pub struct ProjectDashboardTaskAggregates {
     pub(crate) daily_flow: Vec<ProjectDashboardDailyFlow>,
     /// How long recently completed tasks took from creation to completion, the most recent first.
     pub(crate) lead_times: Vec<ProjectDashboardLeadTime>,
-    /// Minutes of finished focus intervals on Calendar events linked to the tasks, per local date over the trend window.
-    pub(crate) focus_days: Vec<ProjectDashboardFocusDay>,
 }
 
 /// Open, completed, and overdue tasks with one value of a dimension.
@@ -847,13 +845,6 @@ pub struct ProjectDashboardLeadTime {
     pub(crate) task_id: String,
     pub(crate) completed_date: String,
     pub(crate) days: f64,
-}
-
-/// Minutes of finished focus intervals on one local date.
-#[derive(Serialize, sqlx::FromRow)]
-pub struct ProjectDashboardFocusDay {
-    pub(crate) date: String,
-    pub(crate) minutes: i64,
 }
 
 #[derive(Serialize)]

@@ -73,7 +73,6 @@ import type {
   ProjectDashboardDailyFlow,
   ProjectDashboardDimension,
   ProjectDashboardDueDay,
-  ProjectDashboardFocusDay,
   ProjectDashboardTaskAggregates,
   ProjectTaskViewRequest,
   ProjectTaskViewPage,
@@ -409,7 +408,6 @@ interface ProjectTaskViewPageRows {
     due_task_ids: string[];
     daily_flow: ProjectDashboardDailyFlow[];
     lead_times: Array<{ task_id: string; completed_date: string; days: number }>;
-    focus_days: ProjectDashboardFocusDay[];
   };
   matched_event_ids: string[];
   task_tag_links: ProjectTaskTagLinkRow[];
@@ -889,7 +887,6 @@ function mapDashboardAggregates(
     dueTaskIds: rows.due_task_ids,
     dailyFlow: rows.daily_flow,
     leadTimes: rows.lead_times.map((row) => ({ taskId: row.task_id, completedDate: row.completed_date, days: row.days })),
-    focusDays: rows.focus_days,
   };
 }
 

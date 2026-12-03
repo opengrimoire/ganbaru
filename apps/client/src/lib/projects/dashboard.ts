@@ -294,3 +294,28 @@ export function dashboardAxisTicks(maximum: number, count = 4): number[] {
   const top = Math.ceil(maximum / wholeStep) * wholeStep;
   return Array.from({ length: Math.round(top / wholeStep) + 1 }, (_, index) => index * wholeStep);
 }
+
+/** Upper bounds in days of the completion time buckets, each bucket covering from the previous bound. */
+export const DASHBOARD_LEAD_BUCKET_LIMITS = [1, 3, 7, 14, 30] as const;
+
+/** Completed tasks within one completion time bucket; `to` is null for the last, open-ended one. */
+export interface DashboardLeadBucket {
+  from: number;
+  to: number | null;
+  count: number;
+}
+
+/** Counts completion times into fixed buckets from under a day to a month or more. */
+export function dashboardLeadBuckets(days: readonly number[]): DashboardLeadBucket[] {
+  const buckets: DashboardLeadBucket[] = DASHBOARD_LEAD_BUCKET_LIMITS.map((to, index) => ({
+    from: index === 0 ? 0 : DASHBOARD_LEAD_BUCKET_LIMITS[index - 1],
+    to,
+    count: 0,
+  }));
+  buckets.push({ from: DASHBOARD_LEAD_BUCKET_LIMITS.at(-1) ?? 0, to: null, count: 0 });
+  for (const value of days) {
+    const bucket = buckets.find((entry) => entry.to === null || value < entry.to);
+    if (bucket) bucket.count += 1;
+  }
+  return buckets;
+}

@@ -159,7 +159,7 @@
           cx={entry.x}
           cy={entry.y}
           r={index === hover ? 5 : 4}
-          class="stroke-card {index === hover ? 'fill-primary' : 'fill-primary/65'}"
+          class="stroke-card {index === hover ? 'fill-(--dashboard-done)' : 'fill-(--dashboard-done)/65'}"
           stroke-width="2"
         ></circle>
       {/each}

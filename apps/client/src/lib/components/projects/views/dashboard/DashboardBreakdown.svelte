@@ -24,8 +24,8 @@
     items: DashboardBreakdownItem[];
     /** The value the dashboard is narrowed to, if any. */
     selectedKey: string | undefined;
-    /** Identity mark before the label, such as a color dot or an avatar. */
-    leading: Snippet<[DashboardBreakdownItem]>;
+    /** Identity mark before the label, such as an avatar. */
+    leading?: Snippet<[DashboardBreakdownItem]>;
     /** The row's full figures, for its tooltip and accessible name. */
     describe: (item: DashboardBreakdownItem) => string;
     onToggle: (key: string) => void;
@@ -54,10 +54,10 @@
         data-app-tooltip={label}
         onclick={() => onToggle(item.key)}
       >
-        {@render leading(item)}
+        {#if leading}{@render leading(item)}{/if}
         <span class="w-[34%] min-w-0 shrink-0 truncate text-left">{item.label}</span>
         <span class="flex h-2.5 min-w-0 flex-1 items-stretch gap-0.5" aria-hidden="true">
-          {#if item.completed > 0}<span class="shrink-0 rounded-sm bg-primary" style:width={share(item.completed)}></span>{/if}
+          {#if item.completed > 0}<span class="shrink-0 rounded-sm bg-(--dashboard-done)" style:width={share(item.completed)}></span>{/if}
           {#if item.open - item.overdue > 0}<span class="shrink-0 rounded-sm bg-muted-foreground/40" style:width={share(item.open - item.overdue)}></span>{/if}
           {#if item.overdue > 0}<span class="shrink-0 rounded-sm bg-destructive" style:width={share(item.overdue)}></span>{/if}
         </span>

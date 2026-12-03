@@ -10,6 +10,7 @@ import {
   dashboardDueGroups,
   dashboardForecast,
   dashboardHistoryDays,
+  dashboardLeadBuckets,
   dashboardPercent,
   dashboardPercentile,
   dashboardRangeStart,
@@ -187,5 +188,24 @@ describe("dashboard dates", () => {
     expect(dashboardDaysFrom("2026-07-10", "2026-07-07")).toBe(-3);
     expect(dashboardPercent(1, 3)).toBe(33);
     expect(dashboardPercent(0, 0)).toBe(0);
+  });
+});
+
+describe("dashboardLeadBuckets", () => {
+  it("counts each completion time into the bucket below its upper bound", () => {
+    const buckets = dashboardLeadBuckets([0, 0.5, 1, 2.9, 3, 13.9, 14, 30, 400]);
+    expect(buckets.map((bucket) => [bucket.from, bucket.to, bucket.count])).toEqual([
+      [0, 1, 2],
+      [1, 3, 2],
+      [3, 7, 1],
+      [7, 14, 1],
+      [14, 30, 1],
+      [30, null, 2],
+    ]);
+  });
+
+  it("keeps every bucket when nothing was completed", () => {
+    expect(dashboardLeadBuckets([]).every((bucket) => bucket.count === 0)).toBe(true);
+    expect(dashboardLeadBuckets([])).toHaveLength(6);
   });
 });

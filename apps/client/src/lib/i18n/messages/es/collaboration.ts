@@ -488,7 +488,6 @@ export const collaboration = {
     retry: "Reintentar",
     unknownPerson: "Alguien",
     directLabel: (name: string) => `Conversación con ${name}`,
-    directPlaceholder: (name: string) => `Escribe a ${name}`,
     directEmpty: "Todavía no hay mensajes",
     directLoadFailed: "No se pudo cargar esta conversación",
     directAttachUnavailable: "Agrega una carpeta de trabajo a este proyecto en este dispositivo para adjuntar archivos",

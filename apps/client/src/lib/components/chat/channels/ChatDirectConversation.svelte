@@ -260,7 +260,7 @@
   const attachUnavailable = $derived(primaryFolder.phase === "loaded" && attachFolderId === null
     ? t("collaboration.privateChat.directAttachUnavailable")
     : null);
-  const placeholder = $derived(t("collaboration.privateChat.directPlaceholder", target.title));
+  const placeholder = $derived(t("chat.organization.messageChannel"));
   /** The block row of the other person when the reader blocked them, which replaces the composer with a way to unblock. */
   const blockedPartner = $derived.by(() => {
     const partnerKey = target.standing?.partnerKey ?? null;

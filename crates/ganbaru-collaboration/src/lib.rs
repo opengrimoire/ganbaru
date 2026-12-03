@@ -92,9 +92,10 @@ pub use people::{
     COLOR_HUES, PeopleSources, PersonEntry, PersonSource, PersonView, key_hue, shows_name,
 };
 pub use private_start::{
-    MAX_START_CONVERSATION_ID_BYTES, MAX_START_NAME_BYTES, MAX_START_PROJECT_ID_BYTES,
-    MAX_START_TOPIC_BYTES, PRIVATE_START_ID_BYTES, PrivateStart, PrivateStartId,
-    PrivateStartRequest, PrivateStartState, StartCandidate, StartFailure, choose_start_actor,
+    FINISHED_START_RETENTION_MS, MAX_START_CONVERSATION_ID_BYTES, MAX_START_NAME_BYTES,
+    MAX_START_PROJECT_ID_BYTES, MAX_START_STATE_RANK, MAX_START_TOPIC_BYTES,
+    PRIVATE_START_ID_BYTES, PrivateStart, PrivateStartId, PrivateStartRequest, PrivateStartState,
+    START_CLAIM_LEASE_MS, START_FAILOVER_MS, StartCandidate, StartFailure, choose_start_actor,
 };
 pub use project_shares::{
     Adoption, EarlierShare, MAX_EARLIER_SHARES, MAX_PROJECT_WALK, earlier_shares_in_project,

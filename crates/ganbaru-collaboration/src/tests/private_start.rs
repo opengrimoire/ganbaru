@@ -1,10 +1,11 @@
 //! Private conversation starts: their lifecycle, their stored rows, the merge of concurrent
-//! states, and the choice of the one desktop that acts.
+//! states, failover between desktops, pruning, and the choice of the desktop named first.
 
 use crate::{
-    CollaborationError, CollaborationRecords, MAX_PRIVATE_CHANNEL_MEMBERS, PrivateStart,
-    PrivateStartId, PrivateStartRequest, PrivateStartState, RecordKind, StartCandidate,
-    StartFailure, StoredRecord, choose_start_actor, start_row,
+    CollaborationError, CollaborationRecords, FINISHED_START_RETENTION_MS,
+    MAX_PRIVATE_CHANNEL_MEMBERS, MAX_START_STATE_RANK, PrivateStart, PrivateStartId,
+    PrivateStartRequest, PrivateStartState, RecordKind, START_CLAIM_LEASE_MS, START_FAILOVER_MS,
+    StartCandidate, StartFailure, StoredRecord, choose_start_actor, start_row,
 };
 use ganbaru_contacts::{PersonKeyPair, PersonPublicKey};
 
@@ -53,17 +54,24 @@ fn reload(start: &PrivateStart) -> PrivateStart {
 }
 
 #[test]
-fn a_start_moves_from_waiting_to_founded_or_failed_and_only_then_discards_when_failed() {
+fn a_pending_start_is_claimed_then_founded_or_failed_and_a_founding_outranks_a_discard() {
     let mut founded = direct();
-    assert!(founded.acts_here("desktop-1"));
-    assert!(!founded.acts_here("desktop-2"));
+    founded.claim("desktop-1", NOW).expect("claim it");
     founded.found("conversation-1").expect("found it");
-    assert!(!founded.acts_here("desktop-1"), "a founded start is done");
+    assert!(!founded.state.pending(), "a founded start is done");
+    assert_eq!(
+        founded.claim("desktop-2", NOW),
+        Err(CollaborationError::NotPending)
+    );
     assert_eq!(
         founded.fail(StartFailure::Failed),
         Err(CollaborationError::NotPending)
     );
     assert_eq!(founded.discard(), Err(CollaborationError::NotPending));
+    assert_eq!(
+        founded.found("conversation-2"),
+        Err(CollaborationError::NotPending)
+    );
     assert_eq!(
         founded.state,
         PrivateStartState::Founded {
@@ -74,25 +82,86 @@ fn a_start_moves_from_waiting_to_founded_or_failed_and_only_then_discards_when_f
     let mut failed = direct();
     failed.fail(StartFailure::KeyUnavailable).expect("fail it");
     assert_eq!(
-        failed.found("conversation-1"),
+        failed.claim("desktop-1", NOW),
         Err(CollaborationError::NotPending)
     );
     failed.discard().expect("a failed start is discarded");
     assert_eq!(failed.state, PrivateStartState::Discarded);
     assert_eq!(failed.discard(), Err(CollaborationError::NotPending));
-
-    let mut waiting = direct();
-    waiting.discard().expect("a waiting start is discarded");
     assert_eq!(
-        waiting.found("conversation-1"),
+        failed.fail(StartFailure::Failed),
         Err(CollaborationError::NotPending)
     );
+
+    let mut claimed = direct();
+    claimed.claim("desktop-1", NOW).expect("claim it");
+    claimed.discard().expect("a claimed start is discarded");
+    claimed
+        .found("conversation-1")
+        .expect("a founding that raced the discard still records its conversation");
+    assert!(matches!(claimed.state, PrivateStartState::Founded { .. }));
+}
+
+#[test]
+fn the_named_desktop_acts_first_and_another_after_its_silence_or_a_lapsed_claim() {
+    let waiting = direct();
+    assert!(waiting.due_for("desktop-1", NOW));
+    assert!(!waiting.due_for("desktop-2", NOW));
+    assert!(!waiting.due_for("desktop-2", NOW + START_FAILOVER_MS - 1));
+    assert!(waiting.due_for("desktop-2", NOW + START_FAILOVER_MS));
+
+    let mut claimed = direct();
+    let at = NOW + START_FAILOVER_MS;
+    claimed.claim("desktop-2", at).expect("desktop-2 claims it");
+    assert!(claimed.due_for("desktop-2", at), "the claimer resumes");
+    assert!(!claimed.due_for("desktop-1", at + START_CLAIM_LEASE_MS - 1));
+    assert!(claimed.due_for("desktop-1", at + START_CLAIM_LEASE_MS));
+    claimed
+        .claim("desktop-1", at + START_CLAIM_LEASE_MS)
+        .expect("desktop-1 takes the lapsed claim over");
+    assert!(!claimed.due_for("desktop-2", at + START_CLAIM_LEASE_MS));
+
+    let mut done = direct();
+    done.found("conversation-1").expect("found it");
+    assert!(!done.due_for("desktop-1", NOW));
+    assert!(!done.due_for("desktop-2", NOW + START_CLAIM_LEASE_MS));
+}
+
+#[test]
+fn only_a_finished_start_is_pruned() {
+    let late = NOW + FINISHED_START_RETENTION_MS;
+    let mut claimed = direct();
+    claimed.claim("desktop-1", NOW).expect("claim it");
+    for pending in [direct(), claimed] {
+        assert!(
+            !pending.prunable(late, true, false),
+            "a pending start stays"
+        );
+    }
+
+    let mut founded = direct();
+    founded.found("conversation-1").expect("found it");
+    assert!(!founded.prunable(late, false, true), "it has not arrived");
+    assert!(founded.prunable(NOW, true, true));
+    assert!(founded.prunable(NOW, false, false), "its phone was removed");
+
+    let mut failed = direct();
+    failed.fail(StartFailure::Failed).expect("fail it");
+    let mut discarded = direct();
+    discarded.discard().expect("discard it");
+    for finished in [failed, discarded] {
+        assert!(!finished.prunable(late - 1, false, true));
+        assert!(finished.prunable(late, false, true));
+        assert!(finished.prunable(NOW, false, false));
+    }
 }
 
 #[test]
 fn every_state_round_trips_through_its_row() {
     let picks = vec![person(), person()];
     let mut start = channel(picks).expect("a channel start");
+    assert_eq!(reload(&start), start);
+    start.claim("desktop-1", NOW).expect("claim it");
     assert_eq!(reload(&start), start);
     start.found("conversation-1").expect("found it");
     assert_eq!(reload(&start), start);
@@ -123,13 +192,20 @@ fn every_state_round_trips_through_its_row() {
 #[test]
 fn a_later_stage_outranks_an_earlier_one() {
     let waiting = direct();
-    let mut founded = waiting.clone();
-    founded.found("conversation-1").expect("found it");
+    let mut claimed = waiting.clone();
+    claimed.claim("desktop-1", NOW).expect("claim it");
+    let mut failed = waiting.clone();
+    failed.fail(StartFailure::Failed).expect("fail it");
     let mut discarded = waiting.clone();
     discarded.discard().expect("discard it");
+    let mut founded = waiting.clone();
+    founded.found("conversation-1").expect("found it");
     let rank = |start: &PrivateStart| start_row(start).state[..2].to_string();
-    assert!(rank(&waiting) < rank(&founded));
-    assert!(rank(&founded) < rank(&discarded));
+    assert!(rank(&waiting) < rank(&claimed));
+    assert!(rank(&claimed) < rank(&failed));
+    assert!(rank(&failed) < rank(&discarded));
+    assert!(rank(&discarded) < rank(&founded));
+    assert_eq!(founded.state.rank(), MAX_START_STATE_RANK);
 }
 
 #[test]

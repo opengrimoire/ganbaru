@@ -5,14 +5,22 @@
 //! serves nobody while it is in the background, and a sync server holds no person key, so only a
 //! desktop founds. A device without that standing records a start instead: a `start` row of the
 //! personal `collaboration_records` table, which only the person's own devices replicate,
-//! naming the request and the one desktop that acts on it. The phone writes no conversation rows,
-//! so nothing of the conversation exists before its founding.
+//! naming the request and the desktop that acts on it first. The phone writes no conversation
+//! rows, so nothing of the conversation exists before its founding.
 //!
-//! The acting desktop runs the same founding a create on that desktop runs and records the
-//! outcome in the row: founded with the conversation id, or failed with the reason. The founded
-//! conversation reaches the requesting device through the project's space like any other, and
-//! the start stays listed as starting until it arrives. A failed start offers Retry, which
-//! records a new start, and Discard.
+//! A desktop claims the start with a compare-and-set of its state, runs the same founding a
+//! create on that desktop runs, and records the outcome: founded with the conversation id, or
+//! failed with the reason. Another live desktop claims a start whose named desktop stayed silent,
+//! or whose claim lapsed. The conversation's ids derive from the start id, so a second founding
+//! of the same start names a root the project's log already bound and is refused there. A
+//! discard that lands before the claim stops the founding; a founding that placed its bind
+//! before it saw the discard records its conversation over the discard.
+//!
+//! The founded conversation reaches the requesting device through the project's space like any
+//! other, and the start stays listed as created until it arrives, with Retry to sync again and
+//! Dismiss. A failed start offers Retry, which records a new start, and Discard. Every device
+//! prunes a start once its conversation reached the requesting device, and a failed or
+//! discarded one after a retention.
 #![cfg_attr(mobile, allow(dead_code, unused_imports))]
 
 use super::{
@@ -26,7 +34,7 @@ use crate::collaboration::scoped::{ShareBlock, parse_person_key};
 use ganbaru_collaboration::{
     ChildSpaces, CollaborationRecords, PeopleSources, PrivateConversationKind, PrivateStart,
     PrivateStartId, PrivateStartRequest, PrivateStartState, ShareableScopes, StartCandidate,
-    StartFailure, choose_start_actor,
+    StartFailure, choose_start_actor, start_row,
 };
 use ganbaru_contacts::PersonPublicKey;
 use ganbaru_sync::AuthorizationView;
@@ -34,11 +42,6 @@ use ganbaru_sync_contracts::{DeviceKind, ScopeKind, SpaceId};
 use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
 use tauri::{AppHandle, Runtime};
-
-/// How long a founded start stays listed while its conversation has not reached this device,
-/// after which a conversation that never arrives, for example because the other person left the
-/// project, stops showing as starting.
-const FOUNDED_START_SHOWN_MS: i64 = 7 * 24 * 60 * 60 * 1000;
 
 /// Which device founds a private conversation started here.
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
@@ -60,7 +63,9 @@ pub struct PrivateStartView {
     name: Option<String>,
     /// The people it admits besides the reader.
     people: Vec<PrivatePersonView>,
-    /// Why the acting desktop did not found it, `None` while it is starting.
+    /// Whether a desktop founded it and the conversation is on its way to this device.
+    founded: bool,
+    /// Why a desktop did not found it, `None` while it is starting or once founded.
     failure: Option<StartFailureView>,
 }
 
@@ -152,7 +157,8 @@ pub async fn collaboration_start_private_channel<R: Runtime>(
     answer
 }
 
-/// Records a new start for the request of a failed one and discards the failed one.
+/// Records a new start for the request of a failed one and discards the failed one. A founded
+/// start whose conversation has not arrived stays as it is while sync runs again.
 #[tauri::command]
 pub async fn collaboration_retry_private_start<R: Runtime>(
     app: AppHandle<R>,
@@ -164,8 +170,8 @@ pub async fn collaboration_retry_private_start<R: Runtime>(
     answer
 }
 
-/// Discards a start that is waiting or failed. A start the acting desktop already founded keeps
-/// its conversation.
+/// Discards a start that is waiting or failed, or dismisses a founded one whose conversation has
+/// not arrived, which keeps the conversation.
 #[tauri::command]
 pub async fn collaboration_discard_private_start<R: Runtime>(
     app: AppHandle<R>,
@@ -282,7 +288,7 @@ pub(super) async fn start_direct(
     if let Some(start) = records.starts.values().find(|start| {
         start.project_id == project_id
             && !matches!(start.state, PrivateStartState::Failed(_))
-            && starting(start, &here, starter.now_ms)
+            && starting(start, starter.own, &here)
             && matches!(&start.request, PrivateStartRequest::Direct { person } if person == other)
     }) {
         return Ok(StartAnswer::Starting {
@@ -368,13 +374,19 @@ pub(super) async fn start_channel(
 }
 
 /// A new start for the request of the failed start `request` names, after which the failed one
-/// is discarded. A direct conversation that reached this device meanwhile opens instead.
+/// is discarded. A direct conversation that reached this device meanwhile opens instead. A
+/// founded start answers as starting, since only another sync brings its conversation.
 pub(super) async fn retry_start(
     starter: &Starter<'_>,
     request: &PrivateStartRef,
 ) -> Result<StartAnswer, CollaborationError> {
     let records = load_records(starter.pool).await?;
     let mut failed = named_start(&records, request)?;
+    if matches!(failed.state, PrivateStartState::Founded { .. }) {
+        return Ok(StartAnswer::Starting {
+            start_id: failed.id.to_hex(),
+        });
+    }
     if !matches!(failed.state, PrivateStartState::Failed(_)) {
         return Err(CollaborationError::Refused(
             "only a start that failed can be retried".to_string(),
@@ -398,23 +410,35 @@ pub(super) async fn retry_start(
             start_channel(starter, &channel).await?
         }
     };
+    let before = failed.state.clone();
     failed.discard().map_err(not_pending)?;
-    save_start(starter.pool, &failed).await?;
+    move_start(starter.pool, &before, &failed).await?;
     Ok(answer)
 }
 
-/// Discards the waiting or failed start `request` names.
+/// Discards the pending or failed start `request` names, or drops the row of a founded one, which
+/// keeps its conversation.
 pub(super) async fn discard_start(
     pool: &SqlitePool,
     request: &PrivateStartRef,
 ) -> Result<(), CollaborationError> {
     let records = load_records(pool).await?;
     let mut start = named_start(&records, request)?;
+    if matches!(start.state, PrivateStartState::Founded { .. }) {
+        return delete_start(pool, &start).await;
+    }
+    let before = start.state.clone();
     start.discard().map_err(not_pending)?;
-    save_start(pool, &start).await
+    if move_start(pool, &before, &start).await? {
+        Ok(())
+    } else {
+        Err(CollaborationError::Refused(
+            "the start changed meanwhile, so read it again".to_string(),
+        ))
+    }
 }
 
-/// Records a waiting start of `request` that names the one desktop acting on it.
+/// Records a waiting start of `request` that names the desktop acting on it first.
 async fn record_start(
     starter: &Starter<'_>,
     records: &CollaborationRecords,
@@ -431,7 +455,7 @@ async fn record_start(
         starter.now_ms,
     )
     .map_err(|error| CollaborationError::InvalidRequest(error.to_string()))?;
-    save_start(starter.pool, &start).await?;
+    insert_start(starter.pool, &start).await?;
     Ok(StartAnswer::Starting {
         start_id: start.id.to_hex(),
     })
@@ -463,21 +487,21 @@ pub(super) fn start_actor(
     choose_start_actor(&view.anchor_device_id, &candidates, &refused).map(str::to_string)
 }
 
-/// The starts of `project_id` to list: waiting, failed, or founded while the conversation has
-/// not reached this device, oldest first.
+/// The starts of `project_id` to list, oldest first: pending, failed, or founded, while the
+/// conversation has not reached this device.
 pub(super) async fn listed_starts(
     pool: &SqlitePool,
     project_id: &str,
+    own: &PersonPublicKey,
     people: &PeopleSources,
     space: Option<SpaceId>,
-    now_ms: i64,
 ) -> Result<Vec<PrivateStartView>, CollaborationError> {
     let records = load_records(pool).await?;
     let here = conversations_here(pool, project_id).await?;
     let mut starts: Vec<&PrivateStart> = records
         .starts
         .values()
-        .filter(|start| start.project_id == project_id && starting(start, &here, now_ms))
+        .filter(|start| start.project_id == project_id && starting(start, own, &here))
         .collect();
     starts.sort_by_key(|start| (start.created_at_ms, *start.id.as_bytes()));
     let person = |person: &PersonPublicKey| PrivatePersonView {
@@ -503,6 +527,7 @@ pub(super) async fn listed_starts(
                 kind,
                 name,
                 people,
+                founded: matches!(start.state, PrivateStartState::Founded { .. }),
                 failure: match start.state {
                     PrivateStartState::Failed(failure) => Some(failure.into()),
                     _ => None,
@@ -512,17 +537,101 @@ pub(super) async fn listed_starts(
         .collect())
 }
 
-/// Whether `start` still shows: waiting, failed, or founded recently with its conversation not
-/// on this device yet.
-fn starting(start: &PrivateStart, here: &[String], now_ms: i64) -> bool {
-    match &start.state {
-        PrivateStartState::Waiting | PrivateStartState::Failed(_) => true,
-        PrivateStartState::Founded { conversation_id } => {
-            !here.contains(conversation_id)
-                && now_ms.saturating_sub(start.created_at_ms) < FOUNDED_START_SHOWN_MS
-        }
-        PrivateStartState::Discarded => false,
+/// Whether `start` still shows: pending, failed, or founded, while neither the conversation it
+/// records nor the one its ids derive does is on this device. A discarded start never shows.
+fn starting(start: &PrivateStart, own: &PersonPublicKey, here: &[String]) -> bool {
+    if start.state == PrivateStartState::Discarded {
+        return false;
     }
+    !start_conversations(start, own)
+        .iter()
+        .any(|conversation_id| here.contains(conversation_id))
+}
+
+/// The conversations `start` may have founded: the one whose ids derive from the start, and the
+/// one its founded state records when that differs, as for a direct conversation that already
+/// existed.
+pub(super) fn start_conversations(start: &PrivateStart, own: &PersonPublicKey) -> Vec<String> {
+    let mut conversations = Vec::with_capacity(2);
+    match start_rows(start, own) {
+        Ok(rows) => conversations.push(rows.conversation_id),
+        Err(error) => eprintln!("collaboration: derive a start's conversation id: {error:?}"),
+    }
+    if let PrivateStartState::Founded { conversation_id } = &start.state
+        && !conversations.contains(conversation_id)
+    {
+        conversations.push(conversation_id.clone());
+    }
+    conversations
+}
+
+/// The rows `start` founds, with ids derived from its id.
+pub(super) fn start_rows(
+    start: &PrivateStart,
+    own: &PersonPublicKey,
+) -> Result<crate::chat::channels::NewConversationRows, CollaborationError> {
+    crate::chat::channels::NewConversationRows::for_start(
+        &own.contact_id(),
+        &start.project_id,
+        &start.id.to_hex(),
+        matches!(start.request, PrivateStartRequest::Channel { .. }),
+    )
+    .map_err(chat_refusal)
+}
+
+/// Prunes the starts every device of the person may drop, see [`PrivateStart::prunable`]. A
+/// founded start counts as arrived on this device when it requested it and holds the
+/// conversation. Without the personal log every requesting device counts as live. Returns
+/// whether a start was pruned.
+pub(super) async fn prune_starts(
+    pool: &SqlitePool,
+    own: &PersonPublicKey,
+    device_id: &str,
+    authorization: Option<&AuthorizationView>,
+    now_ms: i64,
+) -> Result<bool, CollaborationError> {
+    let records = load_records(pool).await?;
+    let mut pruned = false;
+    for start in records.starts.values() {
+        let requester_live = authorization.is_none_or(|view| {
+            view.devices.iter().any(|device| {
+                device.device_id == start.requested_by && device.removed_revision.is_none()
+            })
+        });
+        let arrived = start.requested_by == device_id
+            && matches!(start.state, PrivateStartState::Founded { .. })
+            && {
+                let here = conversations_here(pool, &start.project_id).await?;
+                start_conversations(start, own)
+                    .iter()
+                    .any(|conversation_id| here.contains(conversation_id))
+            };
+        if start.prunable(now_ms, arrived, requester_live) {
+            delete_start(pool, start).await?;
+            pruned = true;
+        }
+    }
+    Ok(pruned)
+}
+
+/// Prunes the starts of the active vault, see [`prune_starts`]. A device that cannot read its
+/// records yet prunes nothing.
+pub(super) async fn prune_active_starts<R: Runtime>(
+    app: &AppHandle<R>,
+    pool: &SqlitePool,
+    own: &PersonPublicKey,
+) -> Result<bool, CollaborationError> {
+    let device_id = crate::vault::ensure_device_id(app)?;
+    let vault_id = crate::vault::active_vault_id(app)?;
+    let authorization = crate::sync::personal_authorization(pool, &vault_id).await?;
+    prune_starts(
+        pool,
+        own,
+        &device_id,
+        authorization.as_ref(),
+        crate::collaboration::scoped::now_ms(),
+    )
+    .await
 }
 
 /// The private conversation ids of `project_id` this device holds, archived ones included.
@@ -568,8 +677,8 @@ async fn load_records(pool: &SqlitePool) -> Result<CollaborationRecords, Collabo
         .map_err(CollaborationError::Failed)
 }
 
-/// Writes `start` alone; its row moves only toward a later stage.
-pub(super) async fn save_start(
+/// Inserts the new start `start`.
+pub(super) async fn insert_start(
     pool: &SqlitePool,
     start: &PrivateStart,
 ) -> Result<(), CollaborationError> {
@@ -581,29 +690,63 @@ pub(super) async fn save_start(
         .map_err(CollaborationError::Failed)
 }
 
-/// Acts on every start that names this desktop: founds the conversation and records the outcome.
-/// Returns whether a start moved.
+/// Moves the stored start to the state of `start` when the stored state is still `before`, or
+/// when the new state outranks the stored one. Returns whether it moved. Only an existing row
+/// moves, so a pruned start is never written again.
+pub(super) async fn move_start(
+    pool: &SqlitePool,
+    before: &PrivateStartState,
+    start: &PrivateStart,
+) -> Result<bool, CollaborationError> {
+    let row = start_row(start);
+    let mut previous = start.clone();
+    previous.state = before.clone();
+    let expected = start_row(&previous).state;
+    let moved = sqlx::query(
+        "UPDATE collaboration_records SET state = ?
+         WHERE key = ? AND kind = 'start'
+           AND (state = ? OR substr(state, 1, 2) < substr(?, 1, 2))",
+    )
+    .bind(&row.state)
+    .bind(&row.key)
+    .bind(&expected)
+    .bind(&row.state)
+    .execute(pool)
+    .await
+    .map_err(|error| CollaborationError::Failed(format!("move a start: {error}")))?;
+    Ok(moved.rows_affected() > 0)
+}
+
+/// Deletes the row of `start`, which every device of the person then drops.
+async fn delete_start(pool: &SqlitePool, start: &PrivateStart) -> Result<(), CollaborationError> {
+    sqlx::query("DELETE FROM collaboration_records WHERE key = ? AND kind = 'start'")
+        .bind(start_row(start).key)
+        .execute(pool)
+        .await
+        .map(|_| ())
+        .map_err(|error| CollaborationError::Failed(format!("prune a start: {error}")))
+}
+
+/// Prunes the finished starts, then acts on every pending start due on this desktop: claims it,
+/// founds the conversation, and records the outcome. Returns whether a start moved.
 #[cfg(desktop)]
 pub(in crate::collaboration) async fn act_on_starts<R: Runtime>(
     app: &AppHandle<R>,
 ) -> Result<bool, CollaborationError> {
     use tauri::Manager;
     let pool = crate::contacts::contacts_pool(app).await?;
-    let device_id = crate::vault::ensure_device_id(app)?;
-    let records = load_records(&pool).await?;
-    if !records
-        .starts
-        .values()
-        .any(|start| start.acts_here(&device_id))
-    {
-        return Ok(false);
-    }
     let identity = crate::contacts::identity::load_identity(app, &pool)
         .await?
         .ok_or_else(|| CollaborationError::KeyUnavailable("no person identity".to_string()))?;
+    let pruned = prune_active_starts(app, &pool, &identity.public_key).await?;
+    let records = load_records(&pool).await?;
+    if records.starts.is_empty() {
+        return Ok(pruned);
+    }
+    let device_id = crate::vault::ensure_device_id(app)?;
     let signer = super::DeviceSigner::of(app).await?;
     let runtime = app.state::<ganbaru_sync_replica::service::SyncRuntime>();
-    act_on_starts_with(
+    let acted = act_on_starts_with(
         &Actor {
             pool: &pool,
             runtime: runtime.inner(),
@@ -615,8 +758,10 @@ pub(in crate::collaboration) async fn act_on_starts<R: Runtime>(
             child_spaces: ChildSpaces::released(),
         },
         &records,
+        crate::collaboration::scoped::now_ms(),
     )
-    .await
+    .await?;
+    Ok(pruned || acted)
 }
 
 /// What the acting desktop founds with.
@@ -633,81 +778,200 @@ pub(super) struct Actor<'a> {
     pub(super) child_spaces: ChildSpaces,
 }
 
-/// [`act_on_starts`] against explicit records and founding inputs.
+/// [`act_on_starts`] against explicit records, founding inputs, and clock. A start whose
+/// founding this device already knows was placed, by any desktop, is recorded as founded first,
+/// so no desktop founds it again.
 #[cfg(desktop)]
 pub(super) async fn act_on_starts_with(
     actor: &Actor<'_>,
     records: &CollaborationRecords,
+    now_ms: i64,
 ) -> Result<bool, CollaborationError> {
-    let due: Vec<PrivateStart> = records
-        .starts
-        .values()
-        .filter(|start| start.acts_here(actor.device_id))
-        .cloned()
-        .collect();
     let mut changed = false;
-    for mut start in due {
-        let outcome = if actor.holds_person_key {
-            found_start(actor, &start).await
-        } else {
-            Err(StartFailure::KeyUnavailable)
-        };
-        let moved = match outcome {
-            Ok(conversation_id) => start.found(&conversation_id),
-            Err(failure) => start.fail(failure),
-        };
-        if let Err(error) = moved {
-            eprintln!("collaboration: record a private conversation start: {error}");
+    for start in records.starts.values() {
+        if matches!(start.state, PrivateStartState::Founded { .. }) {
             continue;
         }
-        save_start(actor.pool, &start).await?;
-        changed = true;
+        if let Some(conversation_id) = placed_founding(actor.pool, start, actor.own).await? {
+            changed |= record_founded(actor.pool, start, &start.state, &conversation_id).await?;
+            continue;
+        }
+        if start.state.pending() && start.due_for(actor.device_id, now_ms) {
+            changed |= act_on_start(actor, start, now_ms).await?;
+        }
     }
     Ok(changed)
 }
 
-/// Founds the conversation `start` asks for and answers its id. A founding that stopped while
-/// its rows were still held is discarded, so a failed start leaves nothing behind; a held
-/// conversation the discard refuses stays, and its setup retries on later passes.
+/// Claims the due start `start`, founds its conversation, and records the outcome. A desktop
+/// without the person key claims nothing: the named one records that it cannot found while the
+/// start still waits, and any other leaves the start to a desktop that can.
 #[cfg(desktop)]
-async fn found_start(actor: &Actor<'_>, start: &PrivateStart) -> Result<String, StartFailure> {
-    let settled = match &start.request {
-        PrivateStartRequest::Direct { person } => {
-            super::open_direct_conversation(
-                actor.pool,
-                actor.runtime,
-                actor.signer,
-                &start.project_id,
-                actor.own,
-                person,
-                actor.scopes,
-                actor.child_spaces,
-            )
-            .await
+async fn act_on_start(
+    actor: &Actor<'_>,
+    start: &PrivateStart,
+    now_ms: i64,
+) -> Result<bool, CollaborationError> {
+    if !actor.holds_person_key {
+        if start.actor != actor.device_id || start.state != PrivateStartState::Waiting {
+            return Ok(false);
         }
-        PrivateStartRequest::Channel {
-            name,
-            topic,
-            members,
-        } => match own_channel_named(actor, &start.project_id, name).await {
-            Ok(Some(conversation_id)) => {
-                // A founding that ran before this desktop recorded its outcome left the channel
-                // in place, so its setup is finished instead of creating it again.
-                super::finish_private_conversation(
+        let mut failed = start.clone();
+        failed
+            .fail(StartFailure::KeyUnavailable)
+            .map_err(not_pending)?;
+        return move_start(actor.pool, &start.state, &failed).await;
+    }
+    let Some(claimed) = claim_start(actor.pool, start, actor.device_id, now_ms).await? else {
+        return Ok(false);
+    };
+    let outcome = found_start(actor, &claimed).await;
+    record_outcome(actor, &claimed, outcome).await?;
+    Ok(true)
+}
+
+/// Claims `start` for `device_id` when its stored state is still the one read, so a discard or
+/// another desktop's claim that landed first wins. Returns the claimed start, `None` when the
+/// claim lost.
+pub(super) async fn claim_start(
+    pool: &SqlitePool,
+    start: &PrivateStart,
+    device_id: &str,
+    now_ms: i64,
+) -> Result<Option<PrivateStart>, CollaborationError> {
+    let mut claimed = start.clone();
+    claimed.claim(device_id, now_ms).map_err(not_pending)?;
+    Ok(move_start(pool, &start.state, &claimed)
+        .await?
+        .then_some(claimed))
+}
+
+/// Records the outcome of founding the claimed start `claimed`. A failure is written only while
+/// the claim stands, and becomes the founding another desktop placed when this device learned of
+/// it. A founding that lands after a discard is undone when its rows are still held, and
+/// otherwise recorded over the discard, since the conversation exists.
+#[cfg(desktop)]
+pub(super) async fn record_outcome(
+    actor: &Actor<'_>,
+    claimed: &PrivateStart,
+    outcome: Result<String, StartFailure>,
+) -> Result<bool, CollaborationError> {
+    let conversation_id = match outcome {
+        Ok(conversation_id) => conversation_id,
+        Err(failure) => {
+            if let Some(conversation_id) = placed_founding(actor.pool, claimed, actor.own).await? {
+                return record_founded(actor.pool, claimed, &claimed.state, &conversation_id).await;
+            }
+            let mut failed = claimed.clone();
+            failed.fail(failure).map_err(not_pending)?;
+            return move_start(actor.pool, &claimed.state, &failed).await;
+        }
+    };
+    let records = load_records(actor.pool).await?;
+    let discarded = records
+        .starts
+        .get(&claimed.id)
+        .is_some_and(|stored| stored.state == PrivateStartState::Discarded);
+    if discarded {
+        let held = PrivateConversationRequest {
+            project_id: claimed.project_id.clone(),
+            conversation_id: conversation_id.clone(),
+        };
+        if super::discard_private_conversation(
+            actor.pool,
+            &held,
+            actor.own,
+            &actor.signer.foundings,
+        )
+        .await
+        .is_ok()
+        {
+            return Ok(false);
+        }
+    }
+    record_founded(actor.pool, claimed, &claimed.state, &conversation_id).await
+}
+
+/// Records `start` as founded with `conversation_id`, which outranks every other stage.
+async fn record_founded(
+    pool: &SqlitePool,
+    start: &PrivateStart,
+    before: &PrivateStartState,
+    conversation_id: &str,
+) -> Result<bool, CollaborationError> {
+    let mut founded = start.clone();
+    founded.found(conversation_id).map_err(not_pending)?;
+    move_start(pool, before, &founded).await
+}
+
+/// The conversation of `start` when this device knows its founding was placed: the root its ids
+/// derive is bound in a space, by whichever desktop founded it.
+async fn placed_founding(
+    pool: &SqlitePool,
+    start: &PrivateStart,
+    own: &PersonPublicKey,
+) -> Result<Option<String>, CollaborationError> {
+    let rows = start_rows(start, own)?;
+    let (kind, root_key) = match &rows.channel_id {
+        Some(channel_id) => (ScopeKind::ChatChannel, channel_id.as_str()),
+        None => (ScopeKind::ChatConversation, rows.conversation_id.as_str()),
+    };
+    let placed = ganbaru_collaboration::space_of_scope(pool, kind, root_key)
+        .await
+        .map_err(|error| CollaborationError::Failed(format!("read a start's root: {error}")))?;
+    Ok(placed.map(|_| rows.conversation_id))
+}
+
+/// Founds the conversation `start` asks for under ids derived from the start, and answers its
+/// id. Rows a previous founding of the start left here are finished instead of created again. A
+/// founding that stopped while its rows were still held is discarded, so a failed start leaves
+/// nothing behind; a held conversation the discard refuses stays, and its setup retries on later
+/// passes.
+#[cfg(desktop)]
+pub(super) async fn found_start(
+    actor: &Actor<'_>,
+    start: &PrivateStart,
+) -> Result<String, StartFailure> {
+    let rows = start_rows(start, actor.own).map_err(|error| start_failure(&error))?;
+    let start_id = start.id.to_hex();
+    let existing = conversation_exists(actor.pool, &rows.conversation_id)
+        .await
+        .map_err(|error| start_failure(&error))?;
+    let settled = if existing {
+        super::finish_private_conversation(
+            actor.pool,
+            actor.runtime,
+            actor.signer,
+            &PrivateConversationRequest {
+                project_id: start.project_id.clone(),
+                conversation_id: rows.conversation_id.clone(),
+            },
+            actor.own,
+            actor.scopes,
+            actor.child_spaces,
+        )
+        .await
+    } else {
+        match &start.request {
+            PrivateStartRequest::Direct { person } => {
+                super::open_direct_conversation(
                     actor.pool,
                     actor.runtime,
                     actor.signer,
-                    &PrivateConversationRequest {
-                        project_id: start.project_id.clone(),
-                        conversation_id,
-                    },
+                    &start.project_id,
                     actor.own,
+                    person,
                     actor.scopes,
                     actor.child_spaces,
+                    Some(&start_id),
                 )
                 .await
             }
-            Ok(None) => {
+            PrivateStartRequest::Channel {
+                name,
+                topic,
+                members,
+            } => {
                 let request = PrivateChannelRequest {
                     project_id: start.project_id.clone(),
                     name: name.clone(),
@@ -723,12 +987,12 @@ async fn found_start(actor: &Actor<'_>, start: &PrivateStart) -> Result<String, 
                     actor.own,
                     actor.scopes,
                     actor.child_spaces,
+                    Some(&start_id),
                 )
                 .await
                 .map(|created| created.settled)
             }
-            Err(error) => Err(error),
-        },
+        }
     };
     let settled = settled.map_err(|error| {
         eprintln!("collaboration: found a private conversation start: {error:?}");
@@ -756,34 +1020,17 @@ async fn found_start(actor: &Actor<'_>, start: &PrivateStart) -> Result<String, 
     }
 }
 
-/// The conversation of a private channel, held or founded, named `name` in `project_id` that this person created,
-/// `None` when there is none.
+/// Whether the conversation `conversation_id` is on this device.
 #[cfg(desktop)]
-async fn own_channel_named(
-    actor: &Actor<'_>,
-    project_id: &str,
-    name: &str,
-) -> Result<Option<String>, CollaborationError> {
-    let rows: Vec<(String, String)> = sqlx::query_as(
-        "SELECT channel.id, channel.conversation_id FROM chat_channels channel
-         JOIN chat_conversations conversation ON conversation.id = channel.conversation_id
-         WHERE conversation.project_id = ? AND channel.name = ?
-           AND (EXISTS (SELECT 1 FROM sync_held_roots held
-                        WHERE held.scope_kind = 'chat_channel' AND held.root_key = channel.id)
-                OR EXISTS (SELECT 1 FROM sync_scopes scope
-                           WHERE scope.scope_kind = 'chat_channel'
-                             AND scope.root_key = channel.id))",
-    )
-    .bind(project_id)
-    .bind(name)
-    .fetch_all(actor.pool)
-    .await
-    .map_err(|error| CollaborationError::Failed(format!("read the project's channels: {error}")))?;
-    let own_id = actor.own.contact_id();
-    Ok(rows
-        .into_iter()
-        .find(|(channel_id, _)| ganbaru_sync_contracts::key_commits_to(channel_id, &own_id))
-        .map(|(_, conversation_id)| conversation_id))
+async fn conversation_exists(
+    pool: &SqlitePool,
+    conversation_id: &str,
+) -> Result<bool, CollaborationError> {
+    sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM chat_conversations WHERE id = ?)")
+        .bind(conversation_id)
+        .fetch_one(pool)
+        .await
+        .map_err(|error| CollaborationError::Failed(format!("read a conversation: {error}")))
 }
 
 /// The start failure a founding error reads as.

@@ -242,6 +242,7 @@ impl Anchor {
                 &self.alice.public_key(),
                 scopes,
                 ChildSpaces::released(),
+                None,
             ),
         )
         .await
@@ -277,6 +278,7 @@ impl Anchor {
                 other,
                 &open_scopes(),
                 ChildSpaces::released(),
+                None,
             ),
         )
         .await
@@ -964,8 +966,14 @@ impl Anchor {
         self.host.pairing().identity().expect("pairing identity").0
     }
 
-    /// Acts on the starts that name this desktop, as one that holds the person key or not.
+    /// Acts on the starts due on this desktop now, as one that holds the person key or not.
     async fn act(&self, holds_person_key: bool) -> bool {
+        self.act_at(holds_person_key, super::super::scoped::now_ms())
+            .await
+    }
+
+    /// Acts on the starts due on this desktop at `now_ms`, holding the person key.
+    async fn act_at(&self, holds_person_key: bool, now_ms: i64) -> bool {
         let records = crate::contacts::collaboration::load(&self.pool)
             .await
             .expect("load the records");
@@ -985,10 +993,73 @@ impl Anchor {
         with_passes(
             &self.host,
             &self.runtime,
-            super::starts::act_on_starts_with(&actor, &records),
+            super::starts::act_on_starts_with(&actor, &records, now_ms),
         )
         .await
         .expect("act on the starts")
+    }
+
+    /// Claims and founds the start `start_id` while the phone discards it between the founding
+    /// and the record of its outcome. Returns whether the outcome moved the start.
+    async fn found_while_discarded(&self, start_id: &str) -> bool {
+        let device_id = self.device_id();
+        let own = self.alice.public_key();
+        let scopes = open_scopes();
+        let actor = super::starts::Actor {
+            pool: &self.pool,
+            runtime: &self.runtime,
+            signer: &self.signer,
+            own: &own,
+            device_id: &device_id,
+            holds_person_key: true,
+            scopes: &scopes,
+            child_spaces: ChildSpaces::released(),
+        };
+        let start = self.start(start_id).await;
+        let reference = super::starts::PrivateStartRef {
+            project_id: start.project_id.clone(),
+            start_id: start_id.to_string(),
+        };
+        with_passes(&self.host, &self.runtime, async {
+            let claimed = super::starts::claim_start(
+                &self.pool,
+                &start,
+                &device_id,
+                super::super::scoped::now_ms(),
+            )
+            .await
+            .expect("claim the start")
+            .expect("the claim wins");
+            let outcome = super::starts::found_start(&actor, &claimed).await;
+            super::starts::discard_start(&self.pool, &reference)
+                .await
+                .expect("discard the claimed start");
+            super::starts::record_outcome(&actor, &claimed, outcome).await
+        })
+        .await
+        .expect("record the outcome")
+    }
+
+    /// Records a waiting direct start with `other` that the phone made at `created_at_ms`,
+    /// naming `actor` to act first.
+    async fn start_naming(
+        &self,
+        actor: &str,
+        other: &PersonPublicKey,
+        created_at_ms: i64,
+    ) -> ganbaru_collaboration::PrivateStart {
+        let start = ganbaru_collaboration::PrivateStart::new(
+            PHONE,
+            actor,
+            "shared",
+            ganbaru_collaboration::PrivateStartRequest::Direct { person: *other },
+            created_at_ms,
+        )
+        .expect("a start");
+        super::starts::insert_start(&self.pool, &start)
+            .await
+            .expect("record the start");
+        start
     }
 
     /// The start `start_id` as the vault holds it.
@@ -1159,4 +1230,251 @@ async fn a_desktop_without_the_person_key_fails_the_start_and_the_phone_can_disc
         "{discarded:?}"
     );
     assert_eq!(conversation_count(&anchor.pool).await, before);
+}
+
+/// The conversation a founded start records.
+fn founded_conversation(start: &ganbaru_collaboration::PrivateStart) -> String {
+    match &start.state {
+        ganbaru_collaboration::PrivateStartState::Founded { conversation_id } => {
+            conversation_id.clone()
+        }
+        other => panic!("expected a founded start: {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn another_desktop_founds_a_start_once_its_named_desktop_stays_silent() {
+    let anchor = Anchor::sharing("private-start-failover").await;
+    let bob = PersonKeyPair::generate().expect("bob").1.public_key();
+    anchor.invite(bob).await;
+    let before = conversation_count(&anchor.pool).await;
+    let created = super::super::scoped::now_ms();
+    let start = anchor.start_naming("desktop-silent", &bob, created).await;
+    let start_id = start.id.to_hex();
+
+    let early = created + ganbaru_collaboration::START_FAILOVER_MS - 1;
+    assert!(!anchor.act_at(true, early).await);
+    assert_eq!(
+        anchor.start(&start_id).await.state,
+        ganbaru_collaboration::PrivateStartState::Waiting
+    );
+    assert_eq!(conversation_count(&anchor.pool).await, before);
+
+    let silent = created + ganbaru_collaboration::START_FAILOVER_MS;
+    assert!(anchor.act_at(true, silent).await);
+    let conversation_id = founded_conversation(&anchor.start(&start_id).await);
+    let derived = super::starts::start_rows(&start, &anchor.alice.public_key())
+        .expect("the start's rows")
+        .conversation_id;
+    assert_eq!(conversation_id, derived, "the ids derive from the start");
+    anchor
+        .settle(|| anchor.admits_only(&conversation_id, &bob))
+        .await;
+    assert_eq!(conversation_count(&anchor.pool).await, before + 1);
+}
+
+#[tokio::test]
+async fn a_lapsed_claim_is_taken_over_and_the_start_is_founded_once() {
+    let anchor = Anchor::sharing("private-start-lease").await;
+    let bob = PersonKeyPair::generate().expect("bob").1.public_key();
+    anchor.invite(bob).await;
+    let before = conversation_count(&anchor.pool).await;
+    let created = super::super::scoped::now_ms();
+    let start = anchor.start_naming("desktop-silent", &bob, created).await;
+    let start_id = start.id.to_hex();
+    let lapsed = super::starts::claim_start(&anchor.pool, &start, "desktop-silent", created)
+        .await
+        .expect("claim the start")
+        .expect("the claim wins");
+    let stale = super::starts::claim_start(&anchor.pool, &start, &anchor.device_id(), created)
+        .await
+        .expect("claim from a stale read");
+    assert!(stale.is_none(), "a claim from a stale read loses");
+
+    let held = created + ganbaru_collaboration::START_CLAIM_LEASE_MS - 1;
+    assert!(
+        !anchor.act_at(true, held).await,
+        "a live claim is left alone"
+    );
+    assert_eq!(conversation_count(&anchor.pool).await, before);
+
+    let expired = created + ganbaru_collaboration::START_CLAIM_LEASE_MS;
+    assert!(anchor.act_at(true, expired).await);
+    let conversation_id = founded_conversation(&anchor.start(&start_id).await);
+    assert_eq!(conversation_count(&anchor.pool).await, before + 1);
+
+    // The lapsed desktop's failure lands after the founding and changes nothing.
+    let mut late = lapsed.clone();
+    late.fail(ganbaru_collaboration::StartFailure::Failed)
+        .expect("fail the claimed start");
+    assert!(
+        !super::starts::move_start(&anchor.pool, &lapsed.state, &late)
+            .await
+            .expect("move the start")
+    );
+    // A device that still reads the lapsed claim records the placed founding instead of
+    // founding again.
+    sqlx::query("UPDATE collaboration_records SET state = ? WHERE key = ? AND kind = 'start'")
+        .bind(ganbaru_collaboration::start_row(&lapsed).state)
+        .bind(ganbaru_collaboration::start_row(&lapsed).key)
+        .execute(&anchor.pool)
+        .await
+        .expect("restore the lapsed claim");
+    let later = expired + ganbaru_collaboration::START_CLAIM_LEASE_MS;
+    assert!(anchor.act_at(true, later).await);
+    assert_eq!(
+        founded_conversation(&anchor.start(&start_id).await),
+        conversation_id
+    );
+    assert_eq!(conversation_count(&anchor.pool).await, before + 1);
+}
+
+#[tokio::test]
+async fn a_discard_before_the_claim_stops_the_founding() {
+    let anchor = Anchor::sharing("private-start-discard-first").await;
+    let bob = PersonKeyPair::generate().expect("bob").1.public_key();
+    anchor.invite(bob).await;
+    let before = conversation_count(&anchor.pool).await;
+    let start = anchor
+        .start_naming(&anchor.device_id(), &bob, super::super::scoped::now_ms())
+        .await;
+    let reference = super::starts::PrivateStartRef {
+        project_id: "shared".to_string(),
+        start_id: start.id.to_hex(),
+    };
+    super::starts::discard_start(&anchor.pool, &reference)
+        .await
+        .expect("discard the start");
+
+    let claimed = super::starts::claim_start(
+        &anchor.pool,
+        &start,
+        &anchor.device_id(),
+        super::super::scoped::now_ms(),
+    )
+    .await
+    .expect("claim from the read before the discard");
+    assert!(claimed.is_none(), "the discard wins over a later claim");
+    assert!(!anchor.act(true).await);
+    assert_eq!(
+        anchor.start(&reference.start_id).await.state,
+        ganbaru_collaboration::PrivateStartState::Discarded
+    );
+    assert_eq!(conversation_count(&anchor.pool).await, before);
+    let listed = anchor.listed().await;
+    assert_eq!(listed["starts"], serde_json::json!([]), "{listed}");
+}
+
+#[tokio::test]
+async fn a_founding_that_lands_after_a_discard_keeps_its_conversation() {
+    let anchor = Anchor::sharing("private-start-discard-late").await;
+    let bob = PersonKeyPair::generate().expect("bob").1.public_key();
+    anchor.invite(bob).await;
+    let before = conversation_count(&anchor.pool).await;
+    let start = anchor
+        .start_naming(&anchor.device_id(), &bob, super::super::scoped::now_ms())
+        .await;
+    let start_id = start.id.to_hex();
+
+    assert!(anchor.found_while_discarded(&start_id).await);
+    let conversation_id = founded_conversation(&anchor.start(&start_id).await);
+    anchor
+        .settle(|| anchor.admits_only(&conversation_id, &bob))
+        .await;
+    assert_eq!(conversation_count(&anchor.pool).await, before + 1);
+    let listed = anchor.listed().await;
+    assert_eq!(listed["starts"], serde_json::json!([]), "{listed}");
+    assert!(
+        listed["conversations"]
+            .as_array()
+            .expect("conversations")
+            .iter()
+            .any(|conversation| conversation["conversationId"] == conversation_id),
+        "{listed}"
+    );
+}
+
+#[tokio::test]
+async fn finished_starts_are_pruned_and_pending_ones_kept() {
+    let anchor = Anchor::sharing("private-start-prune").await;
+    let bob = PersonKeyPair::generate().expect("bob").1.public_key();
+    anchor.invite(bob).await;
+    let own = anchor.alice.public_key();
+    let now = super::super::scoped::now_ms();
+    let retention = ganbaru_collaboration::FINISHED_START_RETENTION_MS;
+    let prune = |device: &'static str, at: i64| {
+        let pool = anchor.pool.clone();
+        async move {
+            super::starts::prune_starts(&pool, &own, device, None, at)
+                .await
+                .expect("prune the starts")
+        }
+    };
+    let founded = anchor.start_naming(&anchor.device_id(), &bob, now).await;
+    assert!(anchor.act(true).await);
+    let founded_id = founded.id.to_hex();
+    founded_conversation(&anchor.start(&founded_id).await);
+    let discarded = anchor
+        .start_naming("desktop-silent", &bob, now - retention)
+        .await;
+    let reference = super::starts::PrivateStartRef {
+        project_id: "shared".to_string(),
+        start_id: discarded.id.to_hex(),
+    };
+    super::starts::discard_start(&anchor.pool, &reference)
+        .await
+        .expect("discard the start");
+    let waiting = anchor
+        .start_naming("desktop-silent", &bob, now - 2 * retention)
+        .await;
+    let held = |start_id: String| {
+        let pool = anchor.pool.clone();
+        async move {
+            crate::contacts::collaboration::load(&pool)
+                .await
+                .expect("load the records")
+                .starts
+                .contains_key(
+                    &ganbaru_collaboration::PrivateStartId::from_hex(&start_id).expect("start id"),
+                )
+        }
+    };
+
+    // A desktop keeps the founded start the phone still waits on, and a discarded one inside
+    // the retention.
+    assert!(!prune("desktop-other", now - 1).await);
+    assert!(held(founded_id.clone()).await);
+    assert!(held(discarded.id.to_hex()).await);
+
+    // Past the retention the discarded start goes; on the phone, which holds the conversation,
+    // the founded one goes too. The waiting start stays however old it is.
+    assert!(prune("desktop-other", now).await);
+    assert!(!held(discarded.id.to_hex()).await);
+    assert!(held(founded_id.clone()).await);
+    assert!(prune(PHONE, now).await);
+    assert!(!held(founded_id).await);
+    assert!(held(waiting.id.to_hex()).await);
+
+    // A start whose requesting device left the personal log goes at once.
+    let authorization = anchor.authorization().await;
+    let failed = anchor.start_naming("desktop-silent", &bob, now).await;
+    let mut refused = failed.clone();
+    refused
+        .fail(ganbaru_collaboration::StartFailure::NotShared)
+        .expect("fail the start");
+    assert!(
+        super::starts::move_start(&anchor.pool, &failed.state, &refused)
+            .await
+            .expect("move the start")
+    );
+    assert!(
+        super::starts::prune_starts(&anchor.pool, &own, PHONE, Some(&authorization), now)
+            .await
+            .expect("prune the starts")
+    );
+    assert!(!held(failed.id.to_hex()).await);
+    assert!(
+        held(waiting.id.to_hex()).await,
+        "a pending start is kept even when its requesting device left"
+    );
 }

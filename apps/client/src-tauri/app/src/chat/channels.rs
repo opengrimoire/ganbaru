@@ -2,7 +2,7 @@
 
 use chrono::{DateTime, SecondsFormat, Utc};
 use ganbaru_chat::conversion::{conversation_cursor_key, membership_key};
-use ganbaru_chat::ids::{creator_bound_id, new_creator_id};
+use ganbaru_chat::ids::{creator_bound_id, derived_creator_id, new_creator_id};
 use ganbaru_chat::local_participant::{local_participant_id, local_participant_sql};
 /// The local participant id of test vaults.
 #[cfg(test)]
@@ -356,6 +356,32 @@ impl NewConversationRows {
         })
     }
 
+    /// The rows a private conversation start founds, a channel when `channel` holds and a
+    /// direct conversation otherwise. Their ids derive from the start id `start_id` and commit
+    /// to the creator, so every desktop of the person that acts on the start founds the same
+    /// root, which the project's authorization log binds at most once. The start id is random,
+    /// so the ids name nobody else.
+    pub(crate) fn for_start(
+        local_id: &str,
+        project_id: &str,
+        start_id: &str,
+        channel: bool,
+    ) -> ChatResult<Self> {
+        let derived = |prefix: &str, part: &str| {
+            derived_creator_id(prefix, local_id, &[START_ID_PART, start_id, part])
+        };
+        Ok(Self {
+            local_id: local_id.to_string(),
+            project_id: project_id.to_string(),
+            channel_id: if channel {
+                Some(derived(CHANNEL_ID_PREFIX, CHANNEL_ID_PREFIX)?)
+            } else {
+                None
+            },
+            conversation_id: derived(CONVERSATION_ID_PREFIX, CONVERSATION_ID_PREFIX)?,
+        })
+    }
+
     /// The channel id, checked.
     pub(crate) fn channel_id(&self) -> ChatResult<ChatChannelId> {
         let id = self.channel_id.clone().ok_or_else(|| {
@@ -370,6 +396,9 @@ const CHANNEL_ID_PREFIX: &str = "channel";
 
 /// The prefix of conversation ids.
 const CONVERSATION_ID_PREFIX: &str = "conversation";
+
+/// The first derivation part of the ids a private conversation start founds.
+const START_ID_PART: &str = "private-start";
 
 /// Inserts `rows` in `transaction`: the conversation, the channel with `details` (its name and
 /// topic, already normalized) when the rows name one, and the creator's owner membership.

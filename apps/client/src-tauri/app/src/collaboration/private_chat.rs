@@ -8,8 +8,8 @@
 //! from their desktop, a private channel under channel management: that desktop anchors the
 //! child and sequences its admissions, while the project's anchor only sequences the bind, which
 //! names the founder. The root ids commit to their creator, which the bind requires. A direct
-//! conversation's id is random, so the parent log's clear record of the child root names no
-//! one but its creator.
+//! conversation's id is random or derives from its start, so the parent log's clear record of the
+//! child root names no one but its creator.
 //!
 //! The people the creator means to admit are kept on the creating device alone, in the
 //! device-local `collaboration_private_admissions` table, until each admission lands. A
@@ -221,6 +221,10 @@ pub async fn collaboration_private_conversations<R: Runtime>(
     let pool = crate::contacts::contacts_pool(&app).await?;
     let (own, _) = super::scoped::own_person(&app, &pool).await?;
     let foundings = Foundings::of(&app, &crate::vault::active_vault_id(&app)?);
+    // Pruning runs where the conversations are read, since a phone runs no collaboration pass.
+    if let Err(error) = starts::prune_active_starts(&app, &pool, &own).await {
+        eprintln!("collaboration: prune private conversation starts: {error:?}");
+    }
     let route = starts::start_route(&app, &pool).await;
     private_conversations(
         &pool,
@@ -343,9 +347,9 @@ pub(super) async fn private_conversations(
     let starts = starts::listed_starts(
         pool,
         project_id,
+        own,
         &people,
         parent.as_ref().map(|parent| parent.space),
-        now_ms,
     )
     .await?;
     Ok(PrivateConversationsView {
@@ -379,6 +383,7 @@ pub async fn collaboration_create_private_channel<R: Runtime>(
         &own,
         &ShareableScopes::released(),
         ChildSpaces::released(),
+        None,
     )
     .await;
     if let Ok(created) = &created {
@@ -411,6 +416,7 @@ pub async fn collaboration_open_direct_conversation<R: Runtime>(
         &other,
         &ShareableScopes::released(),
         ChildSpaces::released(),
+        None,
     )
     .await;
     if let Ok(opened) = &opened {
@@ -675,7 +681,8 @@ impl DeviceSigner {
 /// The create of a private channel: every check runs before a row is written, then the rows
 /// and the people to admit are inserted and held in one transaction, the child is founded, and
 /// each person admitted. The name must be free in the project, held channels included; a held
-/// channel is finished or discarded by its id instead.
+/// channel is finished or discarded by its id instead. The ids are random, or derive from the
+/// id of the private conversation `start` the channel founds.
 #[cfg(desktop)]
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn create_private_channel(
@@ -687,6 +694,7 @@ pub(super) async fn create_private_channel(
     own: &PersonPublicKey,
     scopes: &ShareableScopes,
     child_spaces: ChildSpaces,
+    start: Option<&str>,
 ) -> Result<PrivateChannelCreated, CollaborationError> {
     let now_ms = super::scoped::now_ms();
     refuse_blocked(pool, picks).await?;
@@ -713,10 +721,19 @@ pub(super) async fn create_private_channel(
     let (name, topic) = new_channel_details(pool, &request.project_id, &name, &request.topic)
         .await
         .map_err(chat_refusal)?;
-    let requested = ChatChannelId::new(ganbaru_chat::ids::new_id("channel").map_err(chat_refusal)?)
-        .map_err(CollaborationError::InvalidRequest)?;
-    let rows = NewConversationRows::channel(&own.contact_id(), &request.project_id, &requested)
-        .map_err(chat_refusal)?;
+    let rows = match start {
+        Some(start) => {
+            NewConversationRows::for_start(&own.contact_id(), &request.project_id, start, true)
+                .map_err(chat_refusal)?
+        }
+        None => {
+            let requested =
+                ChatChannelId::new(ganbaru_chat::ids::new_id("channel").map_err(chat_refusal)?)
+                    .map_err(CollaborationError::InvalidRequest)?;
+            NewConversationRows::channel(&own.contact_id(), &request.project_id, &requested)
+                .map_err(chat_refusal)?
+        }
+    };
     let waiting: Vec<PersonPublicKey> = admissions
         .iter()
         .map(|admission| admission.person)
@@ -743,7 +760,8 @@ pub(super) async fn create_private_channel(
 
 /// The open of a direct conversation: an existing one of either person whose people are
 /// exactly the other person is returned, its setup finished first when `own` created it, and
-/// otherwise `own` creates one under a random id and admits `other`.
+/// otherwise `own` creates one and admits `other`, under a random id or one derived from the id
+/// of the private conversation `start` it founds.
 #[cfg(desktop)]
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn open_direct_conversation(
@@ -755,6 +773,7 @@ pub(super) async fn open_direct_conversation(
     other: &PersonPublicKey,
     scopes: &ShareableScopes,
     child_spaces: ChildSpaces,
+    start: Option<&str>,
 ) -> Result<PrivateSettled, CollaborationError> {
     let now_ms = super::scoped::now_ms();
     crate::chat::channels::validate_project_id(project_id).map_err(chat_refusal)?;
@@ -815,7 +834,11 @@ pub(super) async fn open_direct_conversation(
     crate::chat::channels::require_active_project(pool, project_id)
         .await
         .map_err(chat_refusal)?;
-    let rows = NewConversationRows::direct(&own.contact_id(), project_id).map_err(chat_refusal)?;
+    let rows = match start {
+        Some(start) => NewConversationRows::for_start(&own.contact_id(), project_id, start, false),
+        None => NewConversationRows::direct(&own.contact_id(), project_id),
+    }
+    .map_err(chat_refusal)?;
     insert_held(pool, &rows, None, std::slice::from_ref(other), now_ms).await?;
     let root = scope_root(ScopeKind::ChatConversation, &rows.conversation_id)?;
     settle_held(

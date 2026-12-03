@@ -4,13 +4,19 @@
 //! Founding a private conversation signs a charter with the person key and names the founding
 //! desktop as the child space's anchor, which only a desktop holding the person key can do. A
 //! phone records the request as a `start` row of the personal `collaboration_records` table,
-//! which only the person's own devices replicate, and names the one desktop that acts on it. That
-//! desktop founds the conversation through the ordinary member founding and records the outcome
-//! in the row's state, which every device of the person then reads.
+//! which only the person's own devices replicate, and names the desktop that acts on it first.
+//! A desktop claims the start before founding and records the outcome in the row's state, which
+//! every device of the person then reads. When the named desktop stays silent past
+//! [`START_FAILOVER_MS`], or a claim lapses after [`START_CLAIM_LEASE_MS`], another live desktop
+//! of the person may claim it in turn.
 //!
-//! The record is written once. The state leads with its merge rank: waiting, then founded or
-//! failed, which only the acting desktop writes, then discarded, which the requesting person
-//! writes. A later stage always wins a concurrent write, so a discarded request never reopens.
+//! Two desktops never found the same start twice: the conversation's root ids derive from the
+//! start id, and the project's authorization log binds a root at most once, so a second founding
+//! is refused before anything of it seals.
+//!
+//! The record is written once. The state leads with its merge rank: waiting, claimed, failed,
+//! discarded, then founded. A later stage always wins a concurrent write, so a discarded request
+//! never reopens, while a founding that raced a discard still shows its conversation.
 
 use crate::error::CollaborationError;
 use crate::wire::random_array;
@@ -62,6 +68,9 @@ const _: () = assert!(
 const _: () = assert!(
     3 + MAX_START_CONVERSATION_ID_BYTES
         <= ganbaru_sync_contracts::bounds::MAX_COLLABORATION_STATE_BYTES
+);
+const _: () = assert!(
+    3 + MAX_DEVICE_ID_BYTES + 8 <= ganbaru_sync_contracts::bounds::MAX_COLLABORATION_STATE_BYTES
 );
 
 /// The random id of one start.
@@ -155,33 +164,64 @@ impl StartFailure {
     }
 }
 
+/// How long a waiting start waits for its named desktop before any other live desktop of the
+/// person may claim it. The collaboration pass of a desktop that is on runs at least every
+/// minute, so a named desktop that stays silent this long is off or cannot reach the others.
+pub const START_FAILOVER_MS: i64 = 3 * 60 * 1000;
+
+/// How long a claim holds before another desktop may take the start over. A founding waits at
+/// most a few minutes for the project's anchor, so a claim this old belongs to a desktop that
+/// went off while founding.
+pub const START_CLAIM_LEASE_MS: i64 = 10 * 60 * 1000;
+
+/// How long a failed or discarded start is kept before any device of the person prunes it. A
+/// founding that raced the discard records its conversation over the discard within this time.
+pub const FINISHED_START_RETENTION_MS: i64 = 30 * 24 * 60 * 60 * 1000;
+
 /// Where a start stands.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PrivateStartState {
-    /// The acting desktop has not acted on it yet.
+    /// No desktop has claimed it yet.
     Waiting,
-    /// The acting desktop founded the conversation, or found the direct conversation that
-    /// already existed.
+    /// A desktop is founding it.
+    Claimed {
+        /// The desktop founding it.
+        device_id: String,
+        /// When it claimed the start, by its own clock.
+        at_ms: i64,
+    },
+    /// A desktop did not found it; nothing of it was written.
+    Failed(StartFailure),
+    /// The person dropped the request.
+    Discarded,
+    /// A desktop founded the conversation, or found the direct conversation that already
+    /// existed.
     Founded {
         /// The conversation, which reaches the requesting device through the project's space.
         conversation_id: String,
     },
-    /// The acting desktop did not found it; nothing of it was written.
-    Failed(StartFailure),
-    /// The person dropped the request.
-    Discarded,
 }
 
 impl PrivateStartState {
-    /// The merge rank: a higher rank wins a concurrent write.
+    /// The merge rank: a higher rank wins a concurrent write, and equal ranks merge by clock.
     pub fn rank(&self) -> u8 {
         match self {
             Self::Waiting => 0,
-            Self::Founded { .. } | Self::Failed(_) => 1,
-            Self::Discarded => 2,
+            Self::Claimed { .. } => 1,
+            Self::Failed(_) => 2,
+            Self::Discarded => 3,
+            Self::Founded { .. } => 4,
         }
     }
+
+    /// Whether a desktop may still act on the start.
+    pub fn pending(&self) -> bool {
+        matches!(self, Self::Waiting | Self::Claimed { .. })
+    }
 }
+
+/// Highest merge rank a start state carries.
+pub const MAX_START_STATE_RANK: u8 = 4;
 
 /// One start: who asked, which desktop acts, the request, and where it stands.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -224,9 +264,24 @@ impl PrivateStart {
         Ok(start)
     }
 
-    /// Records that the acting desktop founded `conversation_id`. Only a waiting start moves.
+    /// Records that `device_id` founds the start from `now_ms`: a waiting start, a renewal of
+    /// its own claim, or a take-over that [`Self::due_for`] allowed.
+    pub fn claim(&mut self, device_id: &str, now_ms: i64) -> Result<(), CollaborationError> {
+        if !self.state.pending() {
+            return Err(CollaborationError::NotPending);
+        }
+        validate_device_id(device_id).map_err(|_| CollaborationError::Endpoint)?;
+        self.state = PrivateStartState::Claimed {
+            device_id: device_id.to_string(),
+            at_ms: now_ms,
+        };
+        Ok(())
+    }
+
+    /// Records that a desktop founded `conversation_id`. A founding outranks every other
+    /// outcome, a discard that raced it included, so only a founded start refuses.
     pub fn found(&mut self, conversation_id: &str) -> Result<(), CollaborationError> {
-        if self.state != PrivateStartState::Waiting {
+        if matches!(self.state, PrivateStartState::Founded { .. }) {
             return Err(CollaborationError::NotPending);
         }
         check_text(
@@ -240,19 +295,21 @@ impl PrivateStart {
         Ok(())
     }
 
-    /// Records that the acting desktop did not found it. Only a waiting start moves.
+    /// Records that a desktop did not found it. Only a pending start moves.
     pub fn fail(&mut self, failure: StartFailure) -> Result<(), CollaborationError> {
-        if self.state != PrivateStartState::Waiting {
+        if !self.state.pending() {
             return Err(CollaborationError::NotPending);
         }
         self.state = PrivateStartState::Failed(failure);
         Ok(())
     }
 
-    /// Drops a waiting or failed start. A founded start keeps its conversation.
+    /// Drops a pending or failed start. A founded start keeps its conversation.
     pub fn discard(&mut self) -> Result<(), CollaborationError> {
         match self.state {
-            PrivateStartState::Waiting | PrivateStartState::Failed(_) => {
+            PrivateStartState::Waiting
+            | PrivateStartState::Claimed { .. }
+            | PrivateStartState::Failed(_) => {
                 self.state = PrivateStartState::Discarded;
                 Ok(())
             }
@@ -262,9 +319,37 @@ impl PrivateStart {
         }
     }
 
-    /// Whether `device_id` is the desktop that acts on this start now.
-    pub fn acts_here(&self, device_id: &str) -> bool {
-        self.state == PrivateStartState::Waiting && self.actor == device_id
+    /// Whether the live desktop `device_id` may claim this start at `now_ms`: the named desktop
+    /// at once, any other once the named one stayed silent past [`START_FAILOVER_MS`], the
+    /// claiming desktop again to resume, and any other once the claim lapsed after
+    /// [`START_CLAIM_LEASE_MS`].
+    pub fn due_for(&self, device_id: &str, now_ms: i64) -> bool {
+        match &self.state {
+            PrivateStartState::Waiting => {
+                self.actor == device_id
+                    || now_ms.saturating_sub(self.created_at_ms) >= START_FAILOVER_MS
+            }
+            PrivateStartState::Claimed {
+                device_id: claimer,
+                at_ms,
+            } => claimer == device_id || now_ms.saturating_sub(*at_ms) >= START_CLAIM_LEASE_MS,
+            _ => false,
+        }
+    }
+
+    /// Whether every device of the person may drop the row at `now_ms`. A pending start is
+    /// always kept. A founded one goes once its conversation `arrived` on the requesting
+    /// device, a failed or discarded one after [`FINISHED_START_RETENTION_MS`], and either once
+    /// the requesting device is no longer `requester_live` in the personal log.
+    pub fn prunable(&self, now_ms: i64, arrived: bool, requester_live: bool) -> bool {
+        match self.state {
+            PrivateStartState::Waiting | PrivateStartState::Claimed { .. } => false,
+            PrivateStartState::Founded { .. } => arrived || !requester_live,
+            PrivateStartState::Failed(_) | PrivateStartState::Discarded => {
+                !requester_live
+                    || now_ms.saturating_sub(self.created_at_ms) >= FINISHED_START_RETENTION_MS
+            }
+        }
     }
 
     fn check(&self) -> Result<(), CollaborationError> {
@@ -338,6 +423,11 @@ impl PrivateStart {
                 state.u8(failure.code());
             }
             PrivateStartState::Discarded => state.u8(3),
+            PrivateStartState::Claimed { device_id, at_ms } => {
+                state.u8(4);
+                state.bytes_u8(device_id.as_bytes());
+                state.i64(*at_ms);
+            }
         }
         state.into_bytes()
     }
@@ -391,6 +481,14 @@ impl PrivateStart {
                 StartFailure::from_code(reader.u8()?).ok_or(malformed("start failure"))?,
             ),
             3 => PrivateStartState::Discarded,
+            4 => {
+                let device_id = read_text_u8(&mut reader, MAX_DEVICE_ID_BYTES, "device id")?;
+                validate_device_id(&device_id).map_err(|_| CollaborationError::Endpoint)?;
+                PrivateStartState::Claimed {
+                    device_id,
+                    at_ms: reader.i64()?,
+                }
+            }
             _ => return Err(malformed("start state")),
         };
         reader.finish()?;
@@ -424,7 +522,7 @@ pub struct StartCandidate {
     pub live: bool,
 }
 
-/// The one desktop that acts on a new start: the personal log's anchor when it is a live
+/// The desktop a new start names to act first: the personal log's anchor when it is a live
 /// desktop, otherwise the live desktop enrolled earliest, ties broken by device id. A desktop
 /// in `refused` already reported that it lacks the person key, so a new request skips it.
 /// `None` when no desktop can act.

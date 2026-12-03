@@ -399,45 +399,40 @@ describe("ChatWorkspaceHeader", () => {
     expect(document.querySelector("[data-chat-direct-picker]")).toBeNull();
   });
 
-  it("asks for a new direct message from the switcher's last entry", async () => {
+  it("opens the people picker for a new direct message from the switcher's last entry", async () => {
     getChat().openDirectConversation({ conversationId: "conversation:bob", projectId: "project-1", title: "Bob", standing: null });
-    const asked = vi.fn();
-    chatPaneEvents("primary").addEventListener("ganbaru:chat-new-direct-message", asked);
-    try {
-      const target = setup(true);
-      target.querySelector<HTMLButtonElement>("[data-chat-direct-trigger]")?.click();
-      await tick();
-      document.querySelector<HTMLButtonElement>("[data-chat-direct-create]")?.click();
-      await tick();
-      expect(asked).toHaveBeenCalledTimes(1);
-      expect(document.querySelector("[data-chat-direct-picker]")).toBeNull();
-    } finally {
-      chatPaneEvents("primary").removeEventListener("ganbaru:chat-new-direct-message", asked);
-    }
+    getPrivateConversations().reload("project-1");
+    const target = setup(true);
+    target.querySelector<HTMLButtonElement>("[data-chat-direct-trigger]")?.click();
+    await vi.waitFor(() => expect(document.querySelector("[data-chat-direct-create]")).not.toBeNull());
+    document.querySelector<HTMLButtonElement>("[data-chat-direct-create]")?.click();
+    await tick();
+    expect(document.querySelector("[data-chat-direct-picker]")).toBeNull();
+    expect(document.querySelector('[role="dialog"][aria-label="New direct message"]')).not.toBeNull();
   });
 
-  it("makes the breadcrumb's add button start a direct message in one and a channel elsewhere", () => {
+  it("makes the breadcrumb's add button start a direct message in one and a channel elsewhere", async () => {
     const channelAsked = vi.fn();
-    const directAsked = vi.fn();
     const events = chatPaneEvents("primary");
     events.addEventListener("ganbaru:chat-new-channel", channelAsked);
-    events.addEventListener("ganbaru:chat-new-direct-message", directAsked);
     try {
       const inChannel = setup(true).querySelector<HTMLButtonElement>("[data-chat-new-channel-button]");
       expect(inChannel?.getAttribute("aria-label")).toBe("New channel");
       inChannel?.click();
       expect(channelAsked).toHaveBeenCalledTimes(1);
-      expect(directAsked).not.toHaveBeenCalled();
+      expect(document.querySelector('[role="dialog"][aria-label="New direct message"]')).toBeNull();
 
       getChat().openDirectConversation({ conversationId: "conversation:bob", projectId: "project-1", title: "Bob", standing: null });
+      getPrivateConversations().reload("project-1");
       const inDirect = setup(true).querySelector<HTMLButtonElement>("[data-chat-new-channel-button]");
       expect(inDirect?.getAttribute("aria-label")).toBe("New direct message");
+      await vi.waitFor(() => expect(inDirect?.disabled).toBe(false));
       inDirect?.click();
-      expect(directAsked).toHaveBeenCalledTimes(1);
+      await tick();
+      expect(document.querySelector('[role="dialog"][aria-label="New direct message"]')).not.toBeNull();
       expect(channelAsked).toHaveBeenCalledTimes(1);
     } finally {
       events.removeEventListener("ganbaru:chat-new-channel", channelAsked);
-      events.removeEventListener("ganbaru:chat-new-direct-message", directAsked);
     }
   });
 

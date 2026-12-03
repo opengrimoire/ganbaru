@@ -33,8 +33,8 @@
     frameStyle: string;
     iconStrokeWidth?: number;
     onConversationSelected: (target: ChatDirectConversationTarget) => void;
-    /** Starts a new direct message, from the entry that ends the list. */
-    onCreateDirect: () => void;
+    /** Starts a new direct message, from the entry that ends the list; without it the list has no such entry. */
+    onCreateDirect?: () => void;
     mobileLayout?: boolean;
     title?: string;
     onBack?: () => void;
@@ -132,13 +132,15 @@
     {/if}
   </div>
 
-  <div class={cn("relative z-10 shrink-0 bg-popover", mobileLayout ? "p-2" : "p-1.5")}>
-    <div class="pointer-events-none absolute left-1.5 right-1.5 top-0 border-t border-border/70"></div>
-    <button type="button" class={cn("menu-item justify-center gap-1.5 text-popover-foreground", mobileLayout && "min-h-12 rounded-xl text-sm active:bg-accent")} data-chat-direct-create onclick={onCreateDirect}>
-      <Plus size={iconSize} strokeWidth={iconStrokeWidth} />
-      <span>{t("collaboration.privateChat.openDirect")}</span>
-    </button>
-  </div>
+  {#if onCreateDirect}
+    <div class={cn("relative z-10 shrink-0 bg-popover", mobileLayout ? "p-2" : "p-1.5")}>
+      <div class="pointer-events-none absolute left-1.5 right-1.5 top-0 border-t border-border/70"></div>
+      <button type="button" class={cn("menu-item justify-center gap-1.5 text-popover-foreground", mobileLayout && "min-h-12 rounded-xl text-sm active:bg-accent")} data-chat-direct-create onclick={onCreateDirect}>
+        <Plus size={iconSize} strokeWidth={iconStrokeWidth} />
+        <span>{t("collaboration.privateChat.openDirect")}</span>
+      </button>
+    </div>
+  {/if}
 </div>
 
 <style>

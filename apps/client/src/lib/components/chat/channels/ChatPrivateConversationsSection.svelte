@@ -3,7 +3,7 @@
 
   /** What the section hands the rail to render one private channel with the regular channel row. */
   export interface PrivateChannelRowArgs {
-    channelId: string;
+channelId: string;
     /** The setup state and setup actions, shown at the row's end. */
     extra: Snippet;
     /** The rail's private row, for a channel the Chat store does not list yet. */
@@ -40,15 +40,12 @@
   import LoaderCircle from "@lucide/svelte/icons/loader-circle";
   import RotateCw from "@lucide/svelte/icons/rotate-cw";
   import Trash from "@lucide/svelte/icons/trash";
-  import UserRound from "@lucide/svelte/icons/user-round";
   import {
     discardPrivateConversation,
     discardPrivateStart,
     finishPrivateConversation,
     normalizeCollaborationError,
-    openDirectConversation,
     retryPrivateStart,
-    startDirectConversation,
     type CollaborationErrorCode,
   } from "$lib/api/collaboration";
   import { normalizeContactsError, type ContactsErrorCode } from "$lib/api/contacts";
@@ -58,10 +55,8 @@
     directPartnerKey,
     listedNames,
     notAddedGroups,
-    privateCandidates,
     privateConversationRows,
     privateStartRows,
-    startsOnLinkedDesktop,
     type PrivateConversationRow,
     type PrivatePersonLabel,
     type PrivateSetupReport,
@@ -72,7 +67,6 @@
   import Notice from "$lib/components/ui/Notice.svelte";
   import { isolateText } from "$lib/i18n/formatters";
   import { getLocalization } from "$lib/i18n/translator.svelte";
-  import { getProjectPeople } from "$lib/stores/project-people.svelte";
   import { getContacts } from "$lib/stores/contacts.svelte";
   import { getPrivateConversations, privateConversationsView } from "$lib/stores/private-conversations.svelte";
   import type { ChatDirectConversationTarget } from "$lib/stores/chat.svelte";
@@ -83,7 +77,6 @@
     selectedChannelId,
     selectedDirectConversationId = null,
     collapsed = false,
-    pickerOpen = $bindable(false),
     unavailableId,
     setupReport = null,
     onSetupReportUsed,
@@ -95,20 +88,18 @@
   }: {
     /**
      * Which conversations this instance lists: private channels and their starts among the channels, or direct
-     * conversations with their starts, the person picker, and the read's loading and failure states.
+     * conversations with their starts and the read's loading and failure states.
      */
     part: "channels" | "direct";
     projectId: string;
     selectedChannelId: string | null;
     /** The direct conversation the Chat timeline shows, if any. */
     selectedDirectConversationId?: string | null;
-    /** Whether the section heading above this list is collapsed, which keeps only the picker. */
+    /** Whether the section heading above this list is collapsed, which hides the list. */
     collapsed?: boolean;
-    /** Whether the person picker for a new direct conversation is open. */
-    pickerOpen?: boolean;
     /** The id the reason this device cannot start a direct conversation takes, so the heading's button can name it. */
     unavailableId?: string;
-    /** Who the last private channel the setup dialog created left out, named next to its row. */
+    /** Who the last private conversation this device set up left out, named next to its row. */
     setupReport?: PrivateSetupReport | null;
     /** Reports that the section took `setupReport`, so a later mount never shows it again. */
     onSetupReportUsed?: () => void;
@@ -129,7 +120,6 @@
 
   const localization = getLocalization();
   const { t } = localization;
-  const projectPeople = getProjectPeople();
   const contacts = getContacts();
   const privateConversations = getPrivateConversations();
   /** The people this person blocked, whom no private conversation lists. */
@@ -139,7 +129,6 @@
   type StepTarget =
     | { kind: "finish"; conversationId: string }
     | { kind: "discard"; conversationId: string; channelId: string | null }
-    | { kind: "direct"; personKey: string; name: string }
     | { kind: "retry_start"; startId: string }
     | { kind: "discard_start"; startId: string };
   type Step =
@@ -169,7 +158,6 @@
   const startRows = $derived(view
     ? privateStartRows(view, t("collaboration.privateChat.unknownPerson")).filter((row) => row.start.kind === kind)
     : []);
-  const canStart = $derived(view !== null && view.projectShared && view.block === null);
   /** Why this device cannot start a private conversation here, shown in place of the entry it disables. */
   const unavailable = $derived.by((): string | null => {
     if (read.phase === "failed" && read.code === "desktop_only") return t("collaboration.share.block.desktop_only");
@@ -181,18 +169,12 @@
   const desktopOnly = $derived(read.phase === "failed" && read.code === "desktop_only");
   /** How many names a "not added" line lists before it counts the rest. */
   const LISTED_NAMES = 3;
-  const peopleRead = $derived(projectPeople.read(projectId));
-  const candidates = $derived(
-    peopleRead.phase === "loaded"
-      ? privateCandidates(peopleRead.access.members, t("collaboration.privateChat.unknownPerson"), localization.locale, blockedKeys)
-      : [],
-  );
 
   function reload(): void {
     privateConversations.reload(projectId);
   }
 
-  // A project change drops the steps, reports, and picker of the project shown before.
+  // A project change drops the steps and reports of the project shown before.
   let shownProjectId: string | null = null;
   $effect(() => {
     const target = projectId;
@@ -203,7 +185,6 @@
         step = { phase: "idle" };
         blockStep = { phase: "idle" };
         leftOut = {};
-        if (part === "direct") pickerOpen = false;
       }
       privateConversations.ensure(target);
     });
@@ -246,16 +227,11 @@
     leftOut = { ...leftOut, [report.conversationId]: { notAdded: report.notAdded, stopped: report.stopped } };
   }
 
-  $effect(() => {
-    if (part === "direct" && pickerOpen) projectPeople.ensure(projectId);
-  });
-
   /** What a step acts on, so two targets on the same conversation, person, or start compare equal. */
   function targetKey(target: StepTarget): string {
     switch (target.kind) {
       case "finish":
       case "discard": return `${target.kind}:${target.conversationId}`;
-      case "direct": return `direct:${target.personKey}`;
       case "retry_start":
       case "discard_start": return `start:${target.startId}`;
     }
@@ -275,37 +251,6 @@
     return step.target.startId === startId ? step.code : null;
   }
 
-  /** Opens the direct conversation with a person, or asks a linked computer to start it where this device cannot. */
-  async function openDirect(owner: string, target: { personKey: string; name: string }): Promise<void> {
-    if (view !== null && startsOnLinkedDesktop(view)) {
-      const answer = await startDirectConversation(owner, target.personKey);
-      if (owner !== projectId) return;
-      pickerOpen = false;
-      if (answer.kind === "opened") {
-        const row = rows.find((entry) => entry.conversation.conversationId === answer.conversationId);
-        onOpenDirect({
-          conversationId: answer.conversationId,
-          projectId: owner,
-          title: row?.title ?? target.name,
-          standing: row
-            ? directConversationStanding(row)
-            : { state: "active", partnerAdmitted: true, canFinish: false, partnerLeft: false, partnerKey: target.personKey },
-        });
-      }
-      return;
-    }
-    const settled = await openDirectConversation(owner, target.personKey);
-    if (owner !== projectId) return;
-    keepReport(settled);
-    pickerOpen = false;
-    onOpenDirect({
-      conversationId: settled.conversationId,
-      projectId: owner,
-      title: target.name,
-      standing: { state: settled.state, partnerAdmitted: settled.notAdded.length === 0, canFinish: false, partnerLeft: false, partnerKey: target.personKey },
-    });
-  }
-
   /** Runs one setup step unless another is running, so two steps never race over the same setup. */
   async function run(target: StepTarget): Promise<boolean> {
     if (step.phase === "running") return false;
@@ -318,8 +263,6 @@
       } else if (target.kind === "discard") {
         await discardPrivateConversation(owner, target.conversationId);
         onDiscarded(target.conversationId, target.channelId);
-      } else if (target.kind === "direct") {
-        await openDirect(owner, target);
       } else if (target.kind === "retry_start") {
         await retryPrivateStart(owner, target.startId);
       } else {
@@ -532,28 +475,6 @@
   {#if unavailable}
     <p id={unavailableId} class="private-detail">{unavailable}</p>
   {/if}
-  {#if pickerOpen && canStart}
-    <div class="private-picker" role="group" aria-label={t("collaboration.privateChat.openDirect")}>
-      {#if peopleRead.phase === "failed"}
-        <Notice class="text-panel-detail" message={t("collaboration.privateChat.membersFailed")} onRetry={() => projectPeople.reload(projectId)} retryLabel={t("collaboration.privateChat.retry")} />
-      {:else if peopleRead.phase !== "loaded"}
-        <Loading layout="rows" rows={2} label={t("collaboration.privateChat.loadingMembers")} />
-      {:else if candidates.length === 0}
-        <p class="private-muted">{t("collaboration.privateChat.noCandidates")}</p>
-      {:else}
-        {#each candidates as person (person.personKey)}
-          {@const target = { kind: "direct" as const, personKey: person.personKey, name: person.name }}
-          <button type="button" class="menu-item" disabled={step.phase === "running"} onclick={() => void run(target)}>
-            {#if runningOn(target)}<LoaderCircle size={14} class="animate-spin" />{:else}<UserRound size={14} />{/if}
-            <span class="min-w-0 truncate">{person.name}</span>
-          </button>
-        {/each}
-      {/if}
-      {#if step.phase === "failed" && step.target.kind === "direct"}
-        <Notice class="text-panel-detail" title={t("collaboration.privateChat.actionFailed")} message={errorText(step.code)} onRetry={retryStep} retryLabel={t("collaboration.privateChat.retry")} />
-      {/if}
-    </div>
-  {/if}
   {#if !collapsed}
     {#if read.phase === "failed" && !desktopOnly}
       <Notice class="text-panel-detail" title={t("collaboration.privateChat.loadFailed")} message={errorText(read.code)} onRetry={reload} retryLabel={t("collaboration.privateChat.retry")} />
@@ -588,8 +509,6 @@
 {/if}
 
 <style>
-  .private-picker { display: grid; gap: 0.125rem; margin-block: 0.125rem 0.375rem; }
-  .private-muted { padding: var(--explorer-row-padding) 0.5rem; color: var(--muted-foreground); font-size: var(--panel-detail-font-size); }
   .private-state { flex: 0 1 auto; min-width: 0; overflow: hidden; color: var(--muted-foreground); font-size: calc(0.68rem * var(--type-scale)); text-overflow: ellipsis; white-space: nowrap; }
   .private-detail { overflow-wrap: anywhere; padding-inline: 2rem 0.5rem; color: var(--muted-foreground); font-size: calc(0.68rem * var(--type-scale)); line-height: 1.4; }
 </style>

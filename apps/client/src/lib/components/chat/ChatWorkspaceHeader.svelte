@@ -10,7 +10,7 @@
   import MessageSquare from "@lucide/svelte/icons/message-square";
   import type { ChatChannelRead } from "$lib/chat/contracts";
   import { summarizeChannelMembers } from "$lib/chat/agents/channel-members";
-  import { directConversationReach } from "$lib/chat/private-conversations";
+  import { canStartPrivateConversation, directConversationReach } from "$lib/chat/private-conversations";
   import {
     COMPACT_IDENTITY_EMOJI_SCALE,
     COMPACT_IDENTITY_ICON_SIZE,
@@ -21,6 +21,7 @@
   import { chatErrorMessage } from "$lib/chat/error-presentation";
   import { projectNavigatorPanelGeometry, type ProjectNavigatorPanelMode } from "$lib/projects/toolbar";
   import { useChatPaneEvents } from "$lib/chat/pane-events";
+  import { getPrivateConversations, privateConversationsView } from "$lib/stores/private-conversations.svelte";
   import { useChat, type ChatDirectConversationTarget } from "$lib/stores/chat.svelte";
   import { getChatSidebarOrder } from "$lib/stores/chat/sidebar-order.svelte";
   import { useProjects } from "$lib/stores/projects.svelte";
@@ -36,6 +37,7 @@
   import WorkspaceBreadcrumbTerminalIcon from "$lib/components/ui/WorkspaceBreadcrumbTerminalIcon.svelte";
   import ChatChannelPickerPanel from "$lib/components/chat/channels/ChatChannelPickerPanel.svelte";
   import ChatDirectMessagePickerPanel from "$lib/components/chat/channels/ChatDirectMessagePickerPanel.svelte";
+  import ChatNewDirectPicker from "$lib/components/chat/channels/ChatNewDirectPicker.svelte";
   import ChatProjectNavigator from "$lib/components/chat/channels/ChatProjectNavigator.svelte";
   import { createHoverMenu } from "$lib/utils/menu-aim";
   import { CHAT_OPEN_MEMBERS_EVENT, readChatOpenMembersDetail } from "$lib/components/chat/channels/members-panel-events";
@@ -74,6 +76,7 @@
   const paneEvents = useChatPaneEvents();
   const chatSidebarOrder = getChatSidebarOrder();
   const projects = useProjects();
+  const privateConversations = getPrivateConversations();
   const tabs = getWorkspaceTabs();
   const viewport = getViewport();
   const { t, locale } = getLocalization();
@@ -88,6 +91,8 @@
   type ChatChannelMembersPanelComponent =
     typeof import("$lib/components/chat/channels/ChatChannelMembersPanel.svelte").default;
   let navigatorOpen = $state(false);
+  /** The open picker of people to start a direct message, with the trigger it is anchored to on desktop. */
+  let newDirect = $state.raw<{ anchor: HTMLElement | null } | null>(null);
   let membersChannelId = $state<string | null>(null);
   let membersPickerOnOpen = $state(false);
   let MembersPanel = $state<ChatChannelMembersPanelComponent | null>(null);
@@ -238,10 +243,22 @@
     navigatorOpen = false;
   }
 
-  /** Starts a new direct message from the rail's people picker. */
-  function createDirect(): void {
+  /** Whether this device can start a direct message in the selected project. */
+  const canStartDirect = $derived.by(() => {
+    const view = selectedProject ? privateConversationsView(privateConversations.read(selectedProject.id)) : null;
+    return view !== null && canStartPrivateConversation(view);
+  });
+
+  /** Opens the picker of people to start a direct message with, anchored to the trigger that asked for it. */
+  function createDirect(anchor: HTMLElement | null): void {
     navigatorOpen = false;
-    paneEvents.dispatchEvent(new Event("ganbaru:chat-new-direct-message"));
+    newDirect = { anchor };
+  }
+
+  /** Opens the direct conversation a pick reached. */
+  function openPickedDirect(target: ChatDirectConversationTarget): void {
+    newDirect = null;
+    selectDirect(target);
   }
 
   /** The breadcrumb's add button starts what the open place is: a direct message in one, otherwise a channel. */
@@ -395,7 +412,7 @@
           <button bind:this={directTriggerElement} type="button" class={cn("chat-context-segment", navigatorOpen && navigatorMode === "direct" && "bg-accent")} aria-label={t("collaboration.privateChat.section")} aria-expanded={navigatorOpen && navigatorMode === "direct"} data-chat-direct-trigger onpointerenter={(event) => { navigatorHover.enterTrigger(event, () => openNavigator("direct")); }} onpointerleave={navigatorHover.leave} onclick={() => toggleNavigator("direct")}><UserRound size={identityIconSize} strokeWidth={identityIconStrokeWidth} aria-hidden="true" class="shrink-0" /><span class="truncate" data-chat-direct-title>{directConversation.title}</span><WorkspaceBreadcrumbTerminalIcon kind="chevron" context="chat" class="shrink-0 text-muted-foreground" /></button>
           {@render audienceBadge()}
         {/if}
-        <button type="button" class="chat-inline-new-button" aria-label={createsDirect ? t("collaboration.privateChat.openDirect") : t("chat.channels.createTitle")} data-chat-new-channel-button onclick={createsDirect ? createDirect : createChannel}><WorkspaceBreadcrumbTerminalIcon kind="plus" /></button>
+        <button type="button" class="chat-inline-new-button" aria-label={createsDirect ? t("collaboration.privateChat.openDirect") : t("chat.channels.createTitle")} data-chat-new-channel-button disabled={createsDirect && !canStartDirect} onclick={(event) => { if (createsDirect) createDirect(event.currentTarget); else createChannel(); }}><WorkspaceBreadcrumbTerminalIcon kind="plus" /></button>
       {:else}
         <div class="chat-context-segment"><MessageSquare size={identityIconSize} /><span>{t("chat.title")}</span></div>
       {/if}
@@ -430,7 +447,7 @@
               frameStyle="height:100%;max-height:100%"
               iconStrokeWidth={identityIconStrokeWidth}
               onConversationSelected={selectDirect}
-              onCreateDirect={createDirect}
+              onCreateDirect={canStartDirect ? () => createDirect(directTriggerElement) : undefined}
               mobileLayout={mobilePresentation}
               title={selectedProject.name}
               onBack={() => { navigatorMode = "projects"; }}
@@ -475,7 +492,7 @@
               frameStyle={`width:100%;max-height:${navigatorPanelMaxHeight}px`}
               iconStrokeWidth={identityIconStrokeWidth}
               onConversationSelected={selectDirect}
-              onCreateDirect={createDirect}
+              onCreateDirect={canStartDirect ? () => createDirect(directTriggerElement) : undefined}
             />{/if}
           {:else}
             <ChatProjectNavigator
@@ -494,6 +511,9 @@
           {/if}
         </div>
       {/if}
+    {/if}
+    {#if newDirect && selectedProject && canStartDirect}
+      <ChatNewDirectPicker projectId={selectedProject.id} anchor={newDirect.anchor} onOpened={openPickedDirect} onClose={() => { newDirect = null; }} />
     {/if}
   </div>
   {#if !mobilePresentation}<div class="flex-1"></div>{/if}

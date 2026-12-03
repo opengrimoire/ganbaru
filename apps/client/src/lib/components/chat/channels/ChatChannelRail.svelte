@@ -28,7 +28,7 @@
   import UserRound from "@lucide/svelte/icons/user-round";
   import X from "@lucide/svelte/icons/x";
   import type { ChatChannelRead, ChatMessageSearchResultRead } from "$lib/chat/contracts";
-  import { listsAmongProjectChannels, type PrivateSetupReport } from "$lib/chat/private-conversations";
+  import { canStartPrivateConversation, listsAmongProjectChannels, type PrivateSetupReport } from "$lib/chat/private-conversations";
   import { channelAttentionMarker, channelUnreadBadge, reviewQueueCount } from "$lib/chat/review-queue/model";
   import { chatParticipantDisplayName } from "$lib/chat/agents/participant-display";
   import {
@@ -58,6 +58,7 @@
   import ConfirmDialog from "$lib/components/ui/ConfirmDialog.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
   import ExplorerRowStar from "$lib/components/ui/ExplorerRowStar.svelte";
+  import ChatNewDirectPicker from "./ChatNewDirectPicker.svelte";
   import ChatPrivateConversationsSection from "./ChatPrivateConversationsSection.svelte";
   import type { PrivateChannelRowArgs, PrivateRowAction, PrivateRowArgs } from "./ChatPrivateConversationsSection.svelte";
   import { getPrivateConversations, privateConversationsView } from "$lib/stores/private-conversations.svelte";
@@ -139,8 +140,11 @@
   let privateSetupReport = $state.raw<PrivateSetupReport | null>(null);
   const privateConversations = getPrivateConversations();
   let directCollapsed = $state(false);
-  /** Whether the Direct messages section shows its picker of people to start a direct conversation with. */
-  let directPickerOpen = $state(false);
+  /** The trigger the picker of people to start a direct conversation with is anchored to while it is open. */
+  let directPickerAnchor = $state<HTMLElement | null>(null);
+  let directAddButton = $state<HTMLButtonElement | null>(null);
+  /** Who the direct conversation this device last set up left out, named next to its row. */
+  let directSetupReport = $state.raw<PrivateSetupReport | null>(null);
   const directUnavailableId = `direct-unavailable-${crypto.randomUUID()}`;
   /** The actions menu of a direct conversation or pending start row, with the actions it offered when opened. */
   let privateRowMenu = $state.raw<{ key: string; actions: PrivateRowAction[]; x: number; y: number } | null>(null);
@@ -150,7 +154,7 @@
     ? privateConversationsView(privateConversations.read(projects.selectedProjectId))
     : null);
   /** Whether this device can start a direct conversation in the selected project. */
-  const canStartDirect = $derived(directView !== null && directView.projectShared && directView.block === null);
+  const canStartDirect = $derived(directView !== null && canStartPrivateConversation(directView));
   let SetupDialog = $state<ChatChannelSetupDialogComponent | null>(null);
   let setupDialogLoad: Promise<void> | null = null;
   let sections = $state<ChatSidebarSection[]>([]);
@@ -796,13 +800,18 @@
     else void chat.leaveDirectConversation(conversationId);
   }
 
-  /** Opens the rail on the Direct messages picker of people to start a direct conversation with. */
-  function openNewDirect(): void {
-    onExpand();
+  /** Opens the picker of people to start a direct conversation with, anchored to the trigger that asked for it. */
+  function openNewDirect(anchor: HTMLElement | null): void {
     closeSectionContextMenu();
-    query = "";
     directCollapsed = false;
-    directPickerOpen = true;
+    directPickerAnchor = anchor ?? directAddButton;
+  }
+
+  /** Opens the direct conversation a pick reached and keeps who its setup left out for its row. */
+  function openPickedDirect(target: ChatDirectConversationTarget, report: PrivateSetupReport | null): void {
+    directPickerAnchor = null;
+    if (report) directSetupReport = report;
+    openDirect(target);
   }
 
   function closePrivateRowMenu(): void {
@@ -908,7 +917,6 @@
       }
     };
     paneEvents.addEventListener("ganbaru:chat-new-channel", createChannel);
-    paneEvents.addEventListener("ganbaru:chat-new-direct-message", openNewDirect);
     paneEvents.addEventListener("ganbaru:chat-edit-channel", editChannelFromEvent);
     paneEvents.addEventListener("ganbaru:chat-focus-search", focusSearch);
     document.addEventListener("pointerdown", closeOpenMenus);
@@ -920,7 +928,6 @@
     });
     return () => {
       paneEvents.removeEventListener("ganbaru:chat-new-channel", createChannel);
-      paneEvents.removeEventListener("ganbaru:chat-new-direct-message", openNewDirect);
       paneEvents.removeEventListener("ganbaru:chat-edit-channel", editChannelFromEvent);
       paneEvents.removeEventListener("ganbaru:chat-focus-search", focusSearch);
       document.removeEventListener("pointerdown", closeOpenMenus);
@@ -1086,10 +1093,10 @@
                 <span use:overflowTooltip={t("collaboration.privateChat.section")}>{t("collaboration.privateChat.section")}</span>
                 {#if directCollapsed}<ChevronRight class="section-chevron" size={13} />{:else}<ChevronDown class="section-chevron" size={13} />{/if}
               </button>
-              <button type="button" class="section-create-action" aria-label={t("collaboration.privateChat.openDirect")} aria-describedby={canStartDirect ? undefined : directUnavailableId} data-app-tooltip={t("collaboration.privateChat.openDirect")} aria-expanded={canStartDirect ? directPickerOpen : undefined} disabled={!canStartDirect} onclick={() => { if (directPickerOpen) directPickerOpen = false; else openNewDirect(); }}><Plus size={13} /></button>
+              <button bind:this={directAddButton} type="button" class="section-create-action" aria-label={t("collaboration.privateChat.openDirect")} aria-haspopup="dialog" aria-describedby={canStartDirect ? undefined : directUnavailableId} data-app-tooltip={t("collaboration.privateChat.openDirect")} aria-expanded={canStartDirect ? directPickerAnchor !== null : undefined} disabled={!canStartDirect} onclick={(event) => { if (directPickerAnchor) directPickerAnchor = null; else openNewDirect(event.currentTarget); }}><Plus size={13} /></button>
               <button type="button" class="explorer-icon explorer-row-action" aria-label={`${t("chat.moreActions")}: ${t("collaboration.privateChat.section")}`} data-app-tooltip-disabled="true" aria-haspopup="menu" aria-expanded={sectionContextMenu?.target.kind === "direct"} onclick={(event) => void toggleSectionContextMenu(event, { kind: "direct" })}><EllipsisVertical size={14} /></button>
             </div>
-            <ChatPrivateConversationsSection part="direct" projectId={projects.selectedProjectId} selectedChannelId={chat.channelArchiveOpen ? null : chat.selectedChannelId} selectedDirectConversationId={chat.directConversation?.conversationId ?? null} collapsed={directCollapsed} bind:pickerOpen={directPickerOpen} unavailableId={directUnavailableId} privateRow={PrivateRow} onOpenChannel={(channelId) => void selectChannel(channelId)} onOpenDirect={openDirect} onDiscarded={leaveDiscarded} />
+            <ChatPrivateConversationsSection part="direct" projectId={projects.selectedProjectId} selectedChannelId={chat.channelArchiveOpen ? null : chat.selectedChannelId} selectedDirectConversationId={chat.directConversation?.conversationId ?? null} collapsed={directCollapsed} setupReport={directSetupReport} onSetupReportUsed={() => { directSetupReport = null; }} unavailableId={directUnavailableId} privateRow={PrivateRow} onOpenChannel={(channelId) => void selectChannel(channelId)} onOpenDirect={openDirect} onDiscarded={leaveDiscarded} />
           </section>
         {/if}
         {#if !query}
@@ -1119,7 +1126,7 @@
     {#if sectionContextMenu.target.kind === "channels"}
       <button type="button" role="menuitem" disabled={!projects.selectedProjectId} class="menu-item" onclick={createSectionFromContextMenu}><FolderPlus class="size-4" /><span>{t("chat.channels.newSection")}</span></button>
     {:else if sectionContextMenu.target.kind === "direct"}
-      <button type="button" role="menuitem" disabled={!canStartDirect} class="menu-item" onclick={openNewDirect}><MessageSquarePlus class="size-4" /><span>{t("collaboration.privateChat.openDirect")}</span></button>
+      <button type="button" role="menuitem" disabled={!canStartDirect} class="menu-item" onclick={() => openNewDirect(sectionMenuTrigger)}><MessageSquarePlus class="size-4" /><span>{t("collaboration.privateChat.openDirect")}</span></button>
     {:else}
       {@const sectionStarred = sectionContextMenu.target.section.starred === true}
       <button type="button" role="menuitem" class="menu-item" onclick={renameSectionFromContextMenu}><Pencil class="size-4" /><span>{t("chat.rename")}</span></button>
@@ -1199,6 +1206,10 @@
     {/if}
     {#if !channelContextMenu.channel.isDefault}<button type="button" role="menuitem" class="menu-item menu-item-destructive" onclick={archiveChannelFromContextMenu}><Archive class="size-4" /><span>{t("chat.archive")}</span></button>{/if}
   </div>
+{/if}
+
+{#if directPickerAnchor && canStartDirect && projects.selectedProjectId}
+  <ChatNewDirectPicker projectId={projects.selectedProjectId} anchor={directPickerAnchor} onOpened={openPickedDirect} onClose={() => { directPickerAnchor = null; }} />
 {/if}
 
 {#if privateRowMenu}

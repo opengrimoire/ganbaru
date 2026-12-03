@@ -266,12 +266,9 @@ export function listedNames(
   return new Intl.ListFormat(locale).format(rest > 0 ? [...shown, more(rest)] : shown);
 }
 
-/** Toggles `personKey` in a picked set, refusing to grow past `max` people. */
-export function togglePicked(picked: ReadonlySet<string>, personKey: string, max: number): ReadonlySet<string> {
-  const next = new Set(picked);
-  if (next.has(personKey)) next.delete(personKey);
-  else if (next.size < max) next.add(personKey);
-  return next;
+/** Whether this device can start a private conversation in the project: it is shared and nothing blocks a start here. */
+export function canStartPrivateConversation(view: Pick<PrivateConversations, "projectShared" | "block">): boolean {
+  return view.projectShared && view.block === null;
 }
 
 /** The messages a direct conversation shows, oldest first, with the cursor of the page before the oldest one. */

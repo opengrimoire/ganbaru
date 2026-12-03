@@ -19,7 +19,7 @@ import {
   setupUnfinished,
   startsOnLinkedDesktop,
   directStartWaiting,
-  togglePicked,
+  canStartPrivateConversation,
 } from "./private-conversations";
 
 const UNKNOWN = "Someone";
@@ -158,14 +158,12 @@ describe("private candidates", () => {
   });
 });
 
-describe("picking people", () => {
-  it("toggles a person and refuses to pass the bound", () => {
-    const one = togglePicked(new Set(), "a", 2);
-    const two = togglePicked(one, "b", 2);
-    expect([...togglePicked(two, "c", 2)]).toEqual(["a", "b"]);
-    expect([...togglePicked(two, "a", 2)]).toEqual(["b"]);
+describe("canStartPrivateConversation", () => {
+  it("allows a start only in a shared project whose device has no block", () => {
+    expect(canStartPrivateConversation({ projectShared: true, block: null })).toBe(true);
+    expect(canStartPrivateConversation({ projectShared: false, block: null })).toBe(false);
+    expect(canStartPrivateConversation({ projectShared: true, block: "desktop_only" })).toBe(false);
   });
-
 });
 
 describe("notAddedGroups", () => {

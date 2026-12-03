@@ -2,7 +2,7 @@
 
 import { flushSync, mount, tick, unmount } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { PrivateConversations, PrivateSettled, PrivateStartAnswer, ScopeMember } from "$lib/api/collaboration";
+import type { PrivateConversations, PrivateStartAnswer } from "$lib/api/collaboration";
 import * as contactsApi from "$lib/api/contacts";
 import type { Contact } from "$lib/api/contacts";
 import type { ChatDirectConversationTarget } from "$lib/stores/chat.svelte";
@@ -13,47 +13,19 @@ import ChatPrivateConversationsSectionHarness from "./ChatPrivateConversationsSe
 
 const api = vi.hoisted(() => ({
   listPrivateConversations: vi.fn<(projectId: string) => Promise<PrivateConversations>>(),
-  openDirectConversation: vi.fn<(projectId: string, personKey: string) => Promise<PrivateSettled>>(),
   discardPrivateConversation: vi.fn<(projectId: string, conversationId: string) => Promise<void>>(),
-  startDirectConversation: vi.fn<(projectId: string, personKey: string) => Promise<PrivateStartAnswer>>(),
   retryPrivateStart: vi.fn<(projectId: string, startId: string) => Promise<PrivateStartAnswer>>(),
   discardPrivateStart: vi.fn<(projectId: string, startId: string) => Promise<void>>(),
 }));
 vi.mock("$lib/api/collaboration", async (importOriginal) => ({
   ...(await importOriginal<typeof import("$lib/api/collaboration")>()),
   listPrivateConversations: api.listPrivateConversations,
-  openDirectConversation: api.openDirectConversation,
   discardPrivateConversation: api.discardPrivateConversation,
-  startDirectConversation: api.startDirectConversation,
   retryPrivateStart: api.retryPrivateStart,
   discardPrivateStart: api.discardPrivateStart,
   onCollaborationChanged: () => Promise.resolve(() => undefined),
 }));
 vi.mock("$lib/api/sync", () => ({ listenSyncApplied: () => Promise.resolve(() => undefined) }));
-
-const carol: ScopeMember = {
-  personKey: "carol",
-  personId: "person:carol",
-  name: "Carol",
-  hue: 0,
-  nameSource: "member",
-  status: "active",
-  source: "direct",
-  parentTitle: null,
-  level: "can_comment",
-  capabilities: ["comment"],
-  accessEndsAt: null,
-  isSelf: false,
-  channelAdmin: false,
-  foundedPrivateChannels: 0,
-};
-vi.mock("$lib/stores/project-people.svelte", () => ({
-  getProjectPeople: () => ({
-    read: () => ({ phase: "loaded", access: { members: [carol] } }),
-    ensure: () => undefined,
-    reload: () => undefined,
-  }),
-}));
 
 const view: PrivateConversations = {
   projectShared: true,
@@ -80,8 +52,6 @@ describe("ChatPrivateConversationsSection", () => {
 
   beforeEach(() => {
     api.listPrivateConversations.mockReset().mockResolvedValue(view);
-    api.openDirectConversation.mockReset();
-    api.startDirectConversation.mockReset();
     api.retryPrivateStart.mockReset();
     api.discardPrivateStart.mockReset();
     onOpenDirect.mockReset();
@@ -104,7 +74,6 @@ describe("ChatPrivateConversationsSection", () => {
   async function mountSection(options: {
     part?: "channels" | "direct";
     selectedDirectConversationId?: string | null;
-    pickerOpen?: boolean;
     setupReport?: PrivateSetupReport;
     onSetupReportUsed?: () => void;
   } = {}): Promise<void> {
@@ -117,7 +86,6 @@ describe("ChatPrivateConversationsSection", () => {
         projectId: "project:alpha",
         selectedChannelId: null,
         selectedDirectConversationId: options.selectedDirectConversationId ?? null,
-        pickerOpen: options.pickerOpen ?? false,
         setupReport: options.setupReport ?? null,
         onSetupReportUsed: options.onSetupReportUsed,
         onOpenChannel: () => undefined,
@@ -126,12 +94,6 @@ describe("ChatPrivateConversationsSection", () => {
       },
     });
     await settle();
-  }
-
-  function pickCarol(): void {
-    const person = [...target.querySelectorAll<HTMLButtonElement>(".private-picker .menu-item")].find((button) => button.textContent?.includes("Carol"));
-    if (!person) throw new Error("The picker lists Carol");
-    person.click();
   }
 
   it("opens a direct conversation from its row and marks the one the timeline shows", async () => {
@@ -234,35 +196,6 @@ describe("ChatPrivateConversationsSection", () => {
       await getContacts().refresh();
       listContacts.mockRestore();
     }
-  });
-
-  it("opens the conversation that messaging a project member creates or finds", async () => {
-    api.openDirectConversation.mockResolvedValue({ conversationId: "conversation:carol", state: "active", notAdded: [], stopped: null });
-    await mountSection({ pickerOpen: true });
-    pickCarol();
-    await settle();
-
-    expect(api.openDirectConversation).toHaveBeenCalledWith("project:alpha", "carol");
-    expect(onOpenDirect).toHaveBeenCalledWith({
-      conversationId: "conversation:carol",
-      projectId: "project:alpha",
-      title: "Carol",
-      standing: { state: "active", partnerAdmitted: true, canFinish: false, partnerLeft: false, partnerKey: "carol" },
-    });
-    expect(target.querySelector(".private-picker")).toBeNull();
-  });
-
-  it("asks a linked computer to start the conversation where this phone cannot found one, and opens nothing yet", async () => {
-    api.listPrivateConversations.mockResolvedValue({ ...view, route: "linked_desktop" });
-    api.startDirectConversation.mockResolvedValue({ kind: "starting", startId: "ab".repeat(16) });
-    await mountSection({ pickerOpen: true });
-    pickCarol();
-    await settle();
-
-    expect(api.startDirectConversation).toHaveBeenCalledWith("project:alpha", "carol");
-    expect(api.openDirectConversation).not.toHaveBeenCalled();
-    expect(onOpenDirect).not.toHaveBeenCalled();
-    expect(target.querySelector(".private-picker")).toBeNull();
   });
 
   it("shows each start with its kind: a waiting direct start under direct messages, a failed channel start among channels", async () => {

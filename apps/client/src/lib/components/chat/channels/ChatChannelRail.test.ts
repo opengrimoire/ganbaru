@@ -115,30 +115,6 @@ describe("ChatChannelRail", () => {
     expect(target.querySelectorAll(".channel-row")).toHaveLength(0);
   });
 
-  it("opens the rail and clears its search when asked for a new direct message, showing Direct messages", async () => {
-    const onExpand = vi.fn();
-    component = mount(ChatChannelRail, {
-      target,
-      props: { expanded: true, showCollapsedStrip: true, onExpand, onCollapse: vi.fn() },
-    });
-    await tick();
-    const input = target.querySelector<HTMLInputElement>('.explorer-toolbar input[type="search"]');
-    if (!input) throw new Error("Search input is missing");
-    input.value = "gen";
-    input.dispatchEvent(new Event("input", { bubbles: true }));
-    await tick();
-    expect(target.querySelector("[data-chat-direct-section]")).toBeNull();
-
-    chatPaneEvents("primary").dispatchEvent(new Event("ganbaru:chat-new-direct-message"));
-    await tick();
-    expect(onExpand).toHaveBeenCalled();
-    expect(input.value).toBe("");
-    const heading = target.querySelector("[data-chat-direct-section] .section-heading");
-    expect(heading?.querySelector(".section-toggle")?.getAttribute("aria-expanded")).toBe("true");
-    expect(heading?.querySelector(".section-create-action")).not.toBeNull();
-    expect(heading?.querySelector(".explorer-row-action")).not.toBeNull();
-  });
-
   it("keeps search in the toolbar and clears filtering without hiding the field", async () => {
     component = mount(ChatChannelRail, {
       target,

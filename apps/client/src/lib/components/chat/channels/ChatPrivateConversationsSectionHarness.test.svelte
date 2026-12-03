@@ -2,7 +2,7 @@
   import type { ComponentProps } from "svelte";
   import ChatPrivateConversationsSection, { type PrivateRowArgs } from "./ChatPrivateConversationsSection.svelte";
 
-  let { pickerOpen = $bindable(false), ...props }: Omit<ComponentProps<typeof ChatPrivateConversationsSection>, "privateRow"> = $props();
+  let props: Omit<ComponentProps<typeof ChatPrivateConversationsSection>, "privateRow"> = $props();
 </script>
 
 {#snippet privateRow(row: PrivateRowArgs)}
@@ -20,4 +20,4 @@
   </div>
 {/snippet}
 
-<ChatPrivateConversationsSection {...props} bind:pickerOpen {privateRow} />
+<ChatPrivateConversationsSection {...props} {privateRow} />

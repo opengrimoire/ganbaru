@@ -29,11 +29,17 @@ A request waits seven days. When you accept, you also choose what the contact ma
 
 A person mailbox is a box on a relay, a [self-hosted server](../../platforms/server/README.md) that you or someone you trust runs, where invitations, answers, and contact requests wait while the other person is offline. The relay cannot read them. Several people can each have a mailbox on the same relay.
 
+If your vault already syncs through a relay and this computer manages the vault, open **Settings > Contacts > Invitations** on your desktop and choose **Use this vault's server** under **Mailbox for invitations**. Then share your contact code again, so contacts who saved your older card can reach your mailbox. Otherwise, use a setup code:
+
 1. Set up the server in relay mode as the [server guide](../../platforms/server/README.md) describes.
 2. Print a setup code for the mailbox with `relay setup`. Use a new code, not the one your vault used to add the server.
 3. On your desktop, open **Settings > Contacts > Invitations**, paste the code under **Mailbox for invitations**, and choose **Create mailbox**. Then share your contact code again, so contacts who saved your older card can reach your mailbox.
 
 The other person's devices must reach the relay's address, so give it one that works from outside your network ([Reach it from other places](../../platforms/server/README.md#reach-it-from-other-places)). An anchor server holds no mailboxes. A mailbox carries only messages between people. To also carry shared items, the sharer adds the relay to the vault in Settings > Data; each shared item names it in a later sync pass, and the Share dialog says how its changes travel, as far as a pass observed it.
+
+## What others can see
+
+Whoever runs a server your device connects to can see your network address. That includes your own or your organization's relay, the relay of the person whose mailbox you send to, and the relay a shared project uses. People you share a project with see only the local or overlay addresses your devices use to reach each other directly. A VPN or an overlay network such as Tailscale hides your public address from servers.
 
 ## Share an item
 

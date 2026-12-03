@@ -9,6 +9,7 @@
   import * as chatApi from "$lib/api/chat";
   import type { ChatChannelRead, ChatChannelMembershipRemovalPreview } from "$lib/chat/contracts";
   import type { ChatSidebarSection } from "$lib/chat/channel-sections";
+  import { MAX_CHANNEL_NAME_LENGTH, applyChannelNameDraft, channelName, channelNameTaken } from "$lib/chat/channel-name";
   import { agentsInSettingsOrder } from "$lib/chat/agents/agent-order";
   import { agentNeedsSetupHere } from "$lib/chat/agents/agent-setup";
   import { peopleInTierOrder, projectMemberTier, type PersonTier, type TieredPerson } from "$lib/chat/channel-people";
@@ -95,6 +96,9 @@
   let privateChannel = $state(false);
   /** The channel this dialog already created, so a retry after a later step failed never creates it twice. */
   let createdChannel = $state.raw<ChatChannelRead | null>(null);
+  /** The name the channel saves as, and whether another channel of the project holds it. */
+  const savedName = $derived(channelName(name));
+  const nameTaken = $derived(channelNameTaken(chat.activeChannels, projectId, name, (currentChannel ?? createdChannel)?.id ?? null));
   /** Who the private channel this dialog created left out, reported with the saved channel. */
   let createdSetup = $state.raw<PrivateSetupReport | null>(null);
   /** The people a new private channel admits, as picked. */
@@ -357,25 +361,25 @@
    * rail, where finishing its setup retries them.
    */
   async function createNewChannel(): Promise<ChatChannelRead> {
-    if (!privateChannel) return chat.createChannel({ id: `channel:${crypto.randomUUID()}`, projectId, name, topic });
-    const created = await createPrivateChannel(projectId, name, topic, privateMembers.map((person) => person.personKey));
+    if (!privateChannel) return chat.createChannel({ id: `channel:${crypto.randomUUID()}`, projectId, name: savedName, topic });
+    const created = await createPrivateChannel(projectId, savedName, topic, privateMembers.map((person) => person.personKey));
     createdSetup = { conversationId: created.conversationId, notAdded: created.notAdded, stopped: created.stopped };
     await chat.adoptCreatedChannel(created.channel);
     return created.channel;
   }
 
   async function save(): Promise<void> {
-    if (!projectId || saving || !name.trim()) return;
+    if (!projectId || saving || !savedName || nameTaken) return;
     saving = true;
     error = null;
     try {
       if (startsElsewhere) {
-        await startPrivateChannel(projectId, name, topic, privateMembers.map((person) => person.personKey));
+        await startPrivateChannel(projectId, savedName, topic, privateMembers.map((person) => person.personKey));
         onCancel();
         return;
       }
       let saved = currentChannel
-        ? await chat.updateChannelDetails(currentChannel, name, topic)
+        ? await chat.updateChannelDetails(currentChannel, savedName, topic)
         : (createdChannel ?? await createNewChannel());
       createdChannel = currentChannel ? null : saved;
       const addedAgents = await applyAgentChanges(saved.id);
@@ -572,7 +576,8 @@
     <div class="dialog-body flex min-h-0 flex-col gap-4 overflow-y-auto px-5 py-3 text-panel">
       <label class="grid gap-1.5">
         <span class="field-label">{t("chat.channels.name")}</span>
-        <div class="field flex items-center gap-1 pl-2.5"><Hash size={14} class="shrink-0 text-muted-foreground" /><input bind:this={nameInput} class="field-bare min-w-0 flex-1" bind:value={name} maxlength="80" required disabled={currentChannel?.isDefault} /></div>
+        <div class="field flex items-center gap-1 pl-2.5"><Hash size={14} class="shrink-0 text-muted-foreground" /><input bind:this={nameInput} class="field-bare min-w-0 flex-1" value={name} oninput={(event) => { name = applyChannelNameDraft(event.currentTarget); }} maxlength={MAX_CHANNEL_NAME_LENGTH} required disabled={currentChannel?.isDefault} aria-invalid={nameTaken ? "true" : undefined} aria-describedby={nameTaken ? "channel-name-taken" : undefined} /></div>
+        {#if nameTaken}<span id="channel-name-taken" class="text-panel-detail text-destructive" role="alert">{t("chat.channels.nameTaken")}</span>{/if}
       </label>
       <label class="grid gap-1.5">
         <span class="field-label">{t("chat.channels.topic")}</span>
@@ -683,7 +688,7 @@
         <button type="button" class="chat-secondary-button mr-auto" disabled={saving} onclick={startLeave}>{t("chat.organization.leaveChannel")}</button>
       {/if}
       <button type="button" class="chat-secondary-button" disabled={saving} onclick={dismiss}>{t("common.cancel")}</button>
-      <button type="submit" class="chat-primary-button" disabled={saving || !name.trim()}>{#if saving}<LoaderCircle size={14} class="animate-spin" />{/if}{currentChannel ? t("common.save") : t("chat.channels.create")}</button>
+      <button type="submit" class="chat-primary-button" disabled={saving || !savedName || nameTaken}>{#if saving}<LoaderCircle size={14} class="animate-spin" />{/if}{currentChannel ? t("common.save") : t("chat.channels.create")}</button>
     </footer>
   </form>
   </div>

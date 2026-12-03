@@ -21,6 +21,9 @@ use super::space_guard::{self, guard_device_id};
 
 const MAX_CHANNEL_NAME_CHARS: usize = 80;
 const MAX_CHANNEL_TOPIC_CHARS: usize = 250;
+/// Error detail reason of a channel name another channel of the project holds, which the client
+/// shows as a localized explanation.
+const CHANNEL_NAME_TAKEN_REASON: &str = "channel_name_taken";
 const MAX_CHANNEL_RESULTS: u32 = 500;
 /// Tasks and pages, each, that one `#` query returns.
 const MAX_REFERENCE_ITEM_RESULTS: i64 = 20;
@@ -1053,31 +1056,64 @@ async fn require_unique_name(
     .await
     .map_err(persistence_error)?;
     if exists != 0 {
-        return Err(ChatError::validation(
+        let mut error = ChatError::validation(
             "name",
             "A channel with this name already exists in the project",
+        );
+        error.details = Some(Box::new(
+            serde_json::json!({ "reason": CHANNEL_NAME_TAKEN_REASON }),
         ));
+        return Err(error);
     }
     Ok(())
 }
 
+/// The name a channel stores for `value`: lowercase, without a leading `#`, with each run of
+/// whitespace and the dashes around it turned into one dash, and without dashes at its ends. The
+/// client's name field applies the same rule as the person types. Refuses an empty or overlong
+/// name and one holding control characters or path separators.
 pub(crate) fn normalized_channel_name(value: &str) -> ChatResult<String> {
-    let normalized = value.trim().trim_start_matches('#').trim().to_lowercase();
+    let lowered = value
+        .trim_start_matches(|character: char| character == '#' || character.is_whitespace())
+        .to_lowercase();
+    let normalized = dashed_whitespace(&lowered).trim_matches('-').to_string();
     if normalized.is_empty() || normalized.chars().count() > MAX_CHANNEL_NAME_CHARS {
         return Err(ChatError::validation(
             "name",
             "Channel name must contain 1 to 80 characters",
         ));
     }
-    if normalized.chars().any(|character| {
-        character.is_control() || character.is_whitespace() || matches!(character, '/' | '\\')
-    }) {
+    if normalized
+        .chars()
+        .any(|character| character.is_control() || matches!(character, '/' | '\\'))
+    {
         return Err(ChatError::validation(
             "name",
-            "Channel name cannot contain spaces, control characters, or path separators",
+            "Channel name cannot contain control characters or path separators",
         ));
     }
     Ok(normalized)
+}
+
+/// `value` with each run of whitespace and dashes that holds whitespace turned into one dash. A
+/// run of dashes alone stays as written.
+fn dashed_whitespace(value: &str) -> String {
+    let mut dashed = String::with_capacity(value.len());
+    let mut run = String::new();
+    let mut run_has_whitespace = false;
+    for character in value.chars() {
+        if character == '-' || character.is_whitespace() {
+            run.push(character);
+            run_has_whitespace |= character.is_whitespace();
+            continue;
+        }
+        dashed.push_str(if run_has_whitespace { "-" } else { &run });
+        run.clear();
+        run_has_whitespace = false;
+        dashed.push(character);
+    }
+    dashed.push_str(if run_has_whitespace { "-" } else { &run });
+    dashed
 }
 
 fn normalized_topic(value: &str) -> ChatResult<String> {

@@ -56,6 +56,11 @@ describe("chatErrorMessage", () => {
       .toBe(en.chatErrors.reasons.executedElsewhere);
   });
 
+  it("names a taken channel name instead of the caller's action message", () => {
+    expect(chatErrorMessage({ code: "validation", details: { reason: "channel_name_taken" } }, "The channel could not be updated."))
+      .toBe(en.chat.channels.nameTaken);
+  });
+
   it("asks the owner by name to allow an agent mentioned without a grant", () => {
     const refusal = { code: "permission", details: { reason: "agent_not_granted", ownerName: "Ana" } };
     expect(chatErrorMessage(refusal, "Fallback")).toBe("Ask Ana to allow their agent here.");

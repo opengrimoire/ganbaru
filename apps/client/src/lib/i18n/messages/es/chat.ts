@@ -107,6 +107,7 @@ export const chat = {
     createTitle: "Nuevo canal",
     sort: "Ordenar canales",
     name: "Nombre",
+    nameTaken: "Ya existe un canal con este nombre",
     topic: "Tema",
     topicPlaceholder: "Opcional",
     section: "Sección",

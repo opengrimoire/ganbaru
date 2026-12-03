@@ -631,3 +631,26 @@ mod attention {
         );
     }
 }
+
+#[test]
+fn channel_names_are_lowercase_with_dashes_for_spaces() {
+    use super::normalized_channel_name;
+    assert_eq!(normalized_channel_name("Test").unwrap(), "test");
+    assert_eq!(normalized_channel_name("Test channel").unwrap(), "test-channel");
+    assert_eq!(normalized_channel_name(" # Release - notes ").unwrap(), "release-notes");
+    assert_eq!(normalized_channel_name("first\n\tsecond").unwrap(), "first-second");
+    assert_eq!(normalized_channel_name("a--b").unwrap(), "a--b");
+    assert_eq!(normalized_channel_name("-launch-").unwrap(), "launch");
+    assert_eq!(normalized_channel_name("Ñandú Équipe").unwrap(), "ñandú-équipe");
+}
+
+#[test]
+fn channel_names_refuse_empty_overlong_and_unsafe_text() {
+    use super::normalized_channel_name;
+    assert!(normalized_channel_name(" # - ").is_err());
+    assert!(normalized_channel_name(&"a".repeat(81)).is_err());
+    assert!(normalized_channel_name(&"a".repeat(80)).is_ok());
+    assert!(normalized_channel_name("a/b").is_err());
+    assert!(normalized_channel_name("a\\b").is_err());
+    assert!(normalized_channel_name("a\u{7}b").is_err());
+}

@@ -10,7 +10,7 @@ import ChatChannelSetupDialog from "./ChatChannelSetupDialog.svelte";
 
 const chat = vi.hoisted(() => ({
   agents: [],
-  activeChannels: [],
+  activeChannels: [] as ChatChannelRead[],
   createChannel: vi.fn<(request: { id: string; projectId: string; name: string; topic: string }) => Promise<ChatChannelRead>>(),
   channelAgentsChanged: vi.fn<(channelId: string) => Promise<void>>(),
 }));
@@ -98,6 +98,7 @@ describe("ChatChannelSetupDialog", () => {
 
   beforeEach(() => {
     chat.createChannel.mockReset();
+    chat.activeChannels = [];
     chat.channelAgentsChanged.mockReset();
     people.read.mockReset().mockReturnValue(loadedMembers([]));
     people.ensure.mockReset();
@@ -172,6 +173,41 @@ describe("ChatChannelSetupDialog", () => {
 
     target.querySelector<HTMLButtonElement>(".chat-secondary-button")?.click();
     expect(onCancel).toHaveBeenCalledOnce();
+  });
+
+  function typeName(host: HTMLElement, value: string): HTMLInputElement {
+    const name = host.querySelector<HTMLInputElement>("input[required]");
+    if (!name) throw new Error("The dialog shows a name field");
+    name.value = value;
+    name.setSelectionRange(value.length, value.length);
+    name.dispatchEvent(new Event("input", { bubbles: true }));
+    flushSync();
+    return name;
+  }
+
+  it("writes the name in lowercase with dashes for spaces as it is typed, and creates the channel under that name", async () => {
+    chat.createChannel.mockResolvedValue(created);
+    const host = await mountDialog();
+    const name = typeName(host, "Test channel ");
+    expect(name.value).toBe("test-channel-");
+
+    host.querySelector<HTMLButtonElement>('button[type="submit"]')?.click();
+    flushSync();
+    expect(chat.createChannel).toHaveBeenCalledWith(expect.objectContaining({ name: "test-channel" }));
+  });
+
+  it("says a name another channel of the project holds is taken and keeps Create unavailable", async () => {
+    chat.activeChannels = [created];
+    const host = await mountDialog();
+    const name = typeName(host, "Design");
+    const submit = host.querySelector<HTMLButtonElement>('button[type="submit"]');
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe("A channel with this name already exists");
+    expect(name.getAttribute("aria-invalid")).toBe("true");
+    expect(submit?.disabled).toBe(true);
+
+    typeName(host, "Design review");
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(submit?.disabled).toBe(false);
   });
 
   it("gives People and Agents their own heading and add button, and opens the agent picker without a title or group rows and with New agent beside its buttons", async () => {

@@ -1,8 +1,8 @@
 use super::*;
-use crate::assignees::{assign_task_person, list_task_assignees, unassign_task_person};
 use crate::custom_fields::update_custom_field_value_with_history;
-use crate::keys::task_assignee_key;
+use crate::keys::{task_assignee_key, task_reviewer_key};
 use crate::person::local_person_id;
+use crate::task_people::{TaskPersonRole, add_task_person, list_task_people, remove_task_person};
 use ganbaru_contacts::{PersonKeyPair, PersonPublicKey};
 use sqlx::SqliteConnection;
 
@@ -72,13 +72,20 @@ fn assigning_a_person_lists_them_and_records_the_actor() {
         insert_identity(&pool, 1).await;
         let person = person_of(2);
 
-        let mutation = assign_task_person(&pool, "task-a".to_string(), person.clone())
-            .await
-            .unwrap();
+        let mutation = add_task_person(
+            &pool,
+            TaskPersonRole::Assignee,
+            "task-a".to_string(),
+            person.clone(),
+        )
+        .await
+        .unwrap();
 
         assert_eq!(mutation.task_assignees.len(), 1);
         assert_eq!(mutation.task_assignees[0].person_id, person);
-        let listed = list_task_assignees(&pool, "task-a").await.unwrap();
+        let listed = list_task_people(&pool, TaskPersonRole::Assignee, "task-a")
+            .await
+            .unwrap();
         assert_eq!(listed.len(), 1);
         assert_eq!(actors(&pool, "task-a").await, vec![Some(person_of(1))]);
         let key: String = sqlx::query_scalar("SELECT sync_key FROM project_task_assignees")
@@ -96,14 +103,30 @@ fn assigning_the_same_person_twice_writes_one_row_and_one_event() {
         insert_project_graph_fixture(&pool).await;
         let person = person_of(2);
 
-        assign_task_person(&pool, "task-a".to_string(), person.clone())
-            .await
-            .unwrap();
-        let again = assign_task_person(&pool, "task-a".to_string(), person)
-            .await
-            .unwrap();
+        add_task_person(
+            &pool,
+            TaskPersonRole::Assignee,
+            "task-a".to_string(),
+            person.clone(),
+        )
+        .await
+        .unwrap();
+        let again = add_task_person(
+            &pool,
+            TaskPersonRole::Assignee,
+            "task-a".to_string(),
+            person,
+        )
+        .await
+        .unwrap();
 
-        assert_eq!(list_task_assignees(&pool, "task-a").await.unwrap().len(), 1);
+        assert_eq!(
+            list_task_people(&pool, TaskPersonRole::Assignee, "task-a")
+                .await
+                .unwrap()
+                .len(),
+            1
+        );
         assert!(
             again
                 .task_change_events
@@ -123,9 +146,14 @@ fn events_have_no_actor_until_the_vault_has_a_person_identity() {
         assert_eq!(local_person_id(&mut connection).await.unwrap(), None);
         drop(connection);
 
-        assign_task_person(&pool, "task-a".to_string(), person_of(2))
-            .await
-            .unwrap();
+        add_task_person(
+            &pool,
+            TaskPersonRole::Assignee,
+            "task-a".to_string(),
+            person_of(2),
+        )
+        .await
+        .unwrap();
 
         assert_eq!(actors(&pool, "task-a").await, vec![None]);
     });
@@ -149,13 +177,23 @@ fn history_keys_commit_to_the_actor_and_stay_plain_without_an_identity() {
     block_on(async {
         let pool = migrated_memory_pool().await;
         insert_project_graph_fixture(&pool).await;
-        assign_task_person(&pool, "task-a".to_string(), person_of(2))
-            .await
-            .unwrap();
+        add_task_person(
+            &pool,
+            TaskPersonRole::Assignee,
+            "task-a".to_string(),
+            person_of(2),
+        )
+        .await
+        .unwrap();
         insert_identity(&pool, 1).await;
-        assign_task_person(&pool, "task-a".to_string(), person_of(3))
-            .await
-            .unwrap();
+        add_task_person(
+            &pool,
+            TaskPersonRole::Assignee,
+            "task-a".to_string(),
+            person_of(3),
+        )
+        .await
+        .unwrap();
 
         let mut connection = pool.acquire().await.unwrap();
         let events = assignee_events(&mut connection).await;
@@ -179,14 +217,24 @@ fn sharing_adopts_history_with_no_actor_under_the_sharers_key() {
         let pool = migrated_memory_pool().await;
         insert_project_graph_fixture(&pool).await;
         for person in [2, 3] {
-            assign_task_person(&pool, "task-a".to_string(), person_of(person))
-                .await
-                .unwrap();
-        }
-        insert_identity(&pool, 4).await;
-        assign_task_person(&pool, "task-a".to_string(), person_of(5))
+            add_task_person(
+                &pool,
+                TaskPersonRole::Assignee,
+                "task-a".to_string(),
+                person_of(person),
+            )
             .await
             .unwrap();
+        }
+        insert_identity(&pool, 4).await;
+        add_task_person(
+            &pool,
+            TaskPersonRole::Assignee,
+            "task-a".to_string(),
+            person_of(5),
+        )
+        .await
+        .unwrap();
         let mut connection = pool.acquire().await.unwrap();
         let before = assignee_events(&mut connection).await;
         let sharer = person_of(1);
@@ -233,16 +281,26 @@ fn unassigning_removes_the_row_reports_it_and_records_history() {
         insert_project_graph_fixture(&pool).await;
         insert_identity(&pool, 1).await;
         let person = person_of(2);
-        assign_task_person(&pool, "task-a".to_string(), person.clone())
-            .await
-            .unwrap();
+        add_task_person(
+            &pool,
+            TaskPersonRole::Assignee,
+            "task-a".to_string(),
+            person.clone(),
+        )
+        .await
+        .unwrap();
 
-        let mutation = unassign_task_person(&pool, "task-a".to_string(), person.clone())
-            .await
-            .unwrap();
+        let mutation = remove_task_person(
+            &pool,
+            TaskPersonRole::Assignee,
+            "task-a".to_string(),
+            person.clone(),
+        )
+        .await
+        .unwrap();
 
         assert!(
-            list_task_assignees(&pool, "task-a")
+            list_task_people(&pool, TaskPersonRole::Assignee, "task-a")
                 .await
                 .unwrap()
                 .is_empty()
@@ -250,9 +308,14 @@ fn unassigning_removes_the_row_reports_it_and_records_history() {
         assert_eq!(mutation.removals.len(), 1);
         assert_eq!(actors(&pool, "task-a").await.len(), 2);
 
-        let noop = unassign_task_person(&pool, "task-a".to_string(), person)
-            .await
-            .unwrap();
+        let noop = remove_task_person(
+            &pool,
+            TaskPersonRole::Assignee,
+            "task-a".to_string(),
+            person,
+        )
+        .await
+        .unwrap();
         assert!(noop.task_change_events.is_empty());
         assert_eq!(actors(&pool, "task-a").await.len(), 2);
     });
@@ -263,9 +326,14 @@ fn deleting_a_task_removes_its_assignees() {
     block_on(async {
         let pool = migrated_memory_pool().await;
         insert_project_graph_fixture(&pool).await;
-        assign_task_person(&pool, "task-c".to_string(), person_of(2))
-            .await
-            .unwrap();
+        add_task_person(
+            &pool,
+            TaskPersonRole::Assignee,
+            "task-c".to_string(),
+            person_of(2),
+        )
+        .await
+        .unwrap();
 
         sqlx::query("DELETE FROM project_tasks WHERE id = 'task-c'")
             .execute(&pool)
@@ -292,17 +360,29 @@ fn assigning_refuses_a_malformed_person_id_and_a_missing_task() {
             "person:short",
             "not-a-person",
         ] {
-            let result = assign_task_person(&pool, "task-a".to_string(), bad.to_string()).await;
+            let result = add_task_person(
+                &pool,
+                TaskPersonRole::Assignee,
+                "task-a".to_string(),
+                bad.to_string(),
+            )
+            .await;
             assert_eq!(
                 result.err().as_deref(),
                 Some("person_id must be a person id"),
                 "{bad}"
             );
         }
-        let missing = assign_task_person(&pool, "missing".to_string(), person_of(2)).await;
+        let missing = add_task_person(
+            &pool,
+            TaskPersonRole::Assignee,
+            "missing".to_string(),
+            person_of(2),
+        )
+        .await;
         assert_eq!(missing.err().as_deref(), Some("project task not found"));
         assert!(
-            list_task_assignees(&pool, "task-a")
+            list_task_people(&pool, TaskPersonRole::Assignee, "task-a")
                 .await
                 .unwrap()
                 .is_empty()
@@ -417,9 +497,14 @@ fn task_reads_carry_assignees_and_count_assigned_tasks() {
         let pool = migrated_memory_pool().await;
         insert_project_graph_fixture(&pool).await;
         let person = person_of(2);
-        assign_task_person(&pool, "task-a".to_string(), person.clone())
-            .await
-            .unwrap();
+        add_task_person(
+            &pool,
+            TaskPersonRole::Assignee,
+            "task-a".to_string(),
+            person.clone(),
+        )
+        .await
+        .unwrap();
 
         let detail = crate::task_views::load_task_detail(&pool, "task-a")
             .await
@@ -453,5 +538,199 @@ fn task_reads_carry_assignees_and_count_assigned_tasks() {
             .unwrap();
         assert_eq!(assignee.filled, 1);
         assert!(assignee.total > 1);
+    });
+}
+
+#[test]
+fn reviewers_are_kept_apart_from_assignees_with_their_own_key_and_history() {
+    block_on(async {
+        let pool = migrated_memory_pool().await;
+        insert_project_graph_fixture(&pool).await;
+        insert_identity(&pool, 1).await;
+        let person = person_of(2);
+
+        let added = add_task_person(
+            &pool,
+            TaskPersonRole::Reviewer,
+            "task-a".to_string(),
+            person.clone(),
+        )
+        .await
+        .unwrap();
+
+        assert!(added.task_assignees.is_empty());
+        assert_eq!(added.task_reviewers.len(), 1);
+        assert_eq!(added.task_reviewers[0].person_id, person);
+        assert!(
+            list_task_people(&pool, TaskPersonRole::Assignee, "task-a")
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        let key: String = sqlx::query_scalar("SELECT sync_key FROM project_task_reviewers")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(key, task_reviewer_key("task-a", &person).unwrap());
+        let events: Vec<(Option<String>, Option<String>, Option<String>)> = sqlx::query_as(
+            "SELECT field_name, new_value, actor_person_id FROM project_task_change_events
+             WHERE task_id = 'task-a' ORDER BY rowid",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            events,
+            vec![(
+                Some("reviewers".to_string()),
+                Some(person.clone()),
+                Some(person_of(1))
+            )]
+        );
+
+        // The same person may assign and review one task.
+        add_task_person(
+            &pool,
+            TaskPersonRole::Assignee,
+            "task-a".to_string(),
+            person.clone(),
+        )
+        .await
+        .unwrap();
+        let removed = remove_task_person(
+            &pool,
+            TaskPersonRole::Reviewer,
+            "task-a".to_string(),
+            person.clone(),
+        )
+        .await
+        .unwrap();
+        assert!(matches!(
+            removed.removals.as_slice(),
+            [ProjectMutationRemoval::TaskReviewer { task_id, person_id }]
+                if task_id == "task-a" && *person_id == person
+        ));
+        assert!(
+            list_task_people(&pool, TaskPersonRole::Reviewer, "task-a")
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(
+            list_task_people(&pool, TaskPersonRole::Assignee, "task-a")
+                .await
+                .unwrap()
+                .len(),
+            1
+        );
+    });
+}
+
+#[test]
+fn reviewing_refuses_a_malformed_person_id_and_the_schema_refuses_one_too() {
+    block_on(async {
+        let pool = migrated_memory_pool().await;
+        insert_project_graph_fixture(&pool).await;
+
+        let result = add_task_person(
+            &pool,
+            TaskPersonRole::Reviewer,
+            "task-a".to_string(),
+            "not-a-person".to_string(),
+        )
+        .await;
+        assert_eq!(
+            result.err().as_deref(),
+            Some("person_id must be a person id")
+        );
+        let missing = add_task_person(
+            &pool,
+            TaskPersonRole::Reviewer,
+            "missing".to_string(),
+            person_of(2),
+        )
+        .await;
+        assert_eq!(missing.err().as_deref(), Some("project task not found"));
+        let raw = sqlx::query(
+            "INSERT INTO project_task_reviewers (task_id, person_id, sync_key)
+             VALUES ('task-a', 'participant:not-a-person', 'k')",
+        )
+        .execute(&pool)
+        .await;
+        assert!(raw.is_err());
+    });
+}
+
+#[test]
+fn deleting_a_task_removes_its_reviewers() {
+    block_on(async {
+        let pool = migrated_memory_pool().await;
+        insert_project_graph_fixture(&pool).await;
+        add_task_person(
+            &pool,
+            TaskPersonRole::Reviewer,
+            "task-c".to_string(),
+            person_of(2),
+        )
+        .await
+        .unwrap();
+
+        sqlx::query("DELETE FROM project_tasks WHERE id = 'task-c'")
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM project_task_reviewers")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(rows, 0);
+    });
+}
+
+#[test]
+fn task_reads_carry_reviewers_and_count_reviewed_tasks() {
+    block_on(async {
+        let pool = migrated_memory_pool().await;
+        insert_project_graph_fixture(&pool).await;
+        let person = person_of(2);
+        add_task_person(
+            &pool,
+            TaskPersonRole::Reviewer,
+            "task-b".to_string(),
+            person.clone(),
+        )
+        .await
+        .unwrap();
+
+        let detail = crate::task_views::load_task_detail(&pool, "task-b")
+            .await
+            .unwrap();
+        assert_eq!(detail.task_reviewers.len(), 1);
+        assert_eq!(detail.task_reviewers[0].person_id, person);
+        assert!(detail.task_assignees.is_empty());
+
+        let relationships = crate::workspace::load_optional_data(
+            &pool,
+            Some("project-a"),
+            ProjectOptionalDataKind::Relationships,
+        )
+        .await
+        .unwrap();
+        assert_eq!(relationships.task_reviewers.len(), 1);
+        assert!(relationships.task_assignees.is_empty());
+
+        let page =
+            crate::task_views::load_task_view(&pool, super::task_views::list_task_view_request(50))
+                .await
+                .unwrap();
+        assert_eq!(page.task_reviewers.len(), 1);
+        let reviewer = page
+            .column_calculations
+            .iter()
+            .find(|entry| entry.column == "reviewer")
+            .unwrap();
+        assert_eq!(reviewer.filled, 1);
+        assert!(reviewer.total > 1);
     });
 }

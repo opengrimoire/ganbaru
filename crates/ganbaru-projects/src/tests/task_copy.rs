@@ -53,9 +53,9 @@ async fn insert_destination(pool: &SqlitePool) {
 }
 
 /// Gives `task-a` everything a copy decides about: fields, reminders, a priority the
-/// destination lacks, a checklist, a subtask, an archived subtask, tags, assignees, a custom
-/// field value, a dependency, and history.
-async fn dress_source(pool: &SqlitePool, assignees: &[String]) {
+/// destination lacks, a checklist, a subtask, an archived subtask, tags, `people` as both
+/// assignees and reviewers, a custom field value, a dependency, and history.
+async fn dress_source(pool: &SqlitePool, people: &[String]) {
     let statements = [
         (
             "fields",
@@ -108,15 +108,17 @@ async fn dress_source(pool: &SqlitePool, assignees: &[String]) {
             .await
             .unwrap_or_else(|error| panic!("dress source {what}: {error}"));
     }
-    for person_id in assignees {
-        sqlx::query(
-            "INSERT INTO project_task_assignees (task_id, person_id, sync_key)
-             VALUES ('task-a', ?1, 'assignee-' || ?1)",
-        )
-        .bind(person_id)
-        .execute(pool)
-        .await
-        .unwrap();
+    for table in ["project_task_assignees", "project_task_reviewers"] {
+        for person_id in people {
+            sqlx::query(sqlx::AssertSqlSafe(format!(
+                "INSERT INTO {table} (task_id, person_id, sync_key)
+                 VALUES ('task-a', ?1, '{table}-' || ?1)"
+            )))
+            .bind(person_id)
+            .execute(pool)
+            .await
+            .unwrap();
+        }
     }
 }
 
@@ -160,7 +162,8 @@ fn copy_keeps_the_task_fields_and_maps_its_rows_to_the_destination() {
             .unwrap();
 
         assert_ne!(copy.task_id, "task-a");
-        assert_eq!(copy.dropped_assignees, vec![gone]);
+        assert_eq!(copy.dropped_assignees, vec![gone.clone()]);
+        assert_eq!(copy.dropped_reviewers, vec![gone]);
         let copied = task(&pool, &copy.task_id).await;
         assert_eq!(copied.project_id, "project-b");
         assert_eq!(copied.section_id, "section-b", "the first open section");
@@ -224,7 +227,14 @@ fn copy_keeps_the_task_fields_and_maps_its_rows_to_the_destination() {
                 .fetch_all(&pool)
                 .await
                 .unwrap();
-        assert_eq!(people, vec![kept]);
+        assert_eq!(people, vec![kept.clone()]);
+        let reviewers: Vec<String> =
+            sqlx::query_scalar("SELECT person_id FROM project_task_reviewers WHERE task_id = ?")
+                .bind(&copy.task_id)
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+        assert_eq!(reviewers, vec![kept]);
 
         for (table, sql) in [
             (

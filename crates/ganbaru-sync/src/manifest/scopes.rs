@@ -572,8 +572,8 @@ pub const MUSIC: &[TableScope] = &[
 /// the primary working folder choice are each person's own arrangement, and an external working
 /// folder, a directory on one person's device, stays personal under any project. Changing the project
 /// itself, its structure, custom field definitions, and shared views needs `manage_space`;
-/// changing tasks and their checklists, assignees, dependencies, tags, values, and history needs
-/// `edit_tasks`, and a history row names its writer. A shared project holds no Focus playlist,
+/// changing tasks and their checklists, assignees, reviewers, dependencies, tags, values, and
+/// history needs `edit_tasks`, and a history row names its writer. A shared project holds no Focus playlist,
 /// work environment, or blocker rule reference and a shared task no date reminder, as those
 /// point into or belong to one person's own data. A task, dependency, tag link, or value names
 /// only rows of its own space.
@@ -627,6 +627,7 @@ pub const PROJECTS: &[TableScope] = &[
     ),
     under(projects::CHECKLIST_TABLE, &[column("task_id")], EDIT_TASKS),
     under(projects::ASSIGNEES_TABLE, &[column("task_id")], EDIT_TASKS),
+    under(projects::REVIEWERS_TABLE, &[column("task_id")], EDIT_TASKS),
     under(
         projects::DEPENDENCIES_TABLE,
         &[column("blocking_task_id")],

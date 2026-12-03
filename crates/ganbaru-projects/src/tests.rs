@@ -142,7 +142,6 @@ pub(super) fn task_update_from_row(task: &ProjectTaskRow) -> ProjectTaskUpdate {
     }
 }
 
-mod assignees;
 mod conversion;
 mod custom_fields;
 mod dependency_cascade;
@@ -159,6 +158,7 @@ mod task_bulk;
 mod task_completion;
 mod task_copy;
 mod task_lifecycle;
+mod task_people;
 mod task_reminders;
 mod task_summaries;
 mod task_views;

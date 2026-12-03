@@ -435,7 +435,7 @@ impl ShareBlock {
 #[serde(rename_all = "camelCase")]
 pub struct ScopeMemberView {
     person_key: String,
-    /// The person id assignees and task activity name the person by.
+    /// The person id assignees, reviewers, and task activity name the person by.
     person_id: String,
     name: Option<String>,
     hue: u16,

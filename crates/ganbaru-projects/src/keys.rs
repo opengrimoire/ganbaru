@@ -15,6 +15,8 @@ pub const DEPENDENCY_KEY_PREFIX: &str = "dependency";
 pub const TASK_TAG_KEY_PREFIX: &str = "task-tag";
 /// Prefix of task assignee keys, over the task and person id.
 pub const TASK_ASSIGNEE_KEY_PREFIX: &str = "task-assignee";
+/// Prefix of task reviewer keys, over the task and person id.
+pub const TASK_REVIEWER_KEY_PREFIX: &str = "task-reviewer";
 /// Prefix of custom field value keys, over the task and field.
 pub const CUSTOM_FIELD_VALUE_KEY_PREFIX: &str = "custom-field-value";
 /// Prefix of view preference keys, over the view and preference key.
@@ -69,6 +71,11 @@ pub fn task_tag_key(task_id: &str, tag_id: &str) -> Result<String, String> {
 /// Key of a task assignee.
 pub fn task_assignee_key(task_id: &str, person_id: &str) -> Result<String, String> {
     key(TASK_ASSIGNEE_KEY_PREFIX, &[task_id, person_id])
+}
+
+/// Key of a task reviewer.
+pub fn task_reviewer_key(task_id: &str, person_id: &str) -> Result<String, String> {
+    key(TASK_REVIEWER_KEY_PREFIX, &[task_id, person_id])
 }
 
 /// Key of a custom field value.
@@ -146,6 +153,10 @@ mod tests {
         assert_eq!(
             super::TASK_ASSIGNEE_KEY_PREFIX,
             projects::TASK_ASSIGNEE_KEY_PREFIX
+        );
+        assert_eq!(
+            super::TASK_REVIEWER_KEY_PREFIX,
+            projects::TASK_REVIEWER_KEY_PREFIX
         );
         assert_eq!(
             super::CUSTOM_FIELD_VALUE_KEY_PREFIX,

@@ -2,6 +2,7 @@ use super::placement::{PROJECT_ROW_ORDER, PROJECT_ROW_SELECT};
 use sqlx::{AssertSqlSafe, SqlitePool};
 
 use super::models::*;
+use super::task_people::TaskPersonRole;
 pub use super::task_views::{load_task_detail, load_task_view};
 use super::views::load_all_views;
 
@@ -120,6 +121,7 @@ async fn load_projects_core_snapshot(
         tags: Vec::new(),
         task_tag_links: Vec::new(),
         task_assignees: Vec::new(),
+        task_reviewers: Vec::new(),
         custom_fields: Vec::new(),
         custom_field_options: Vec::new(),
         custom_field_values: Vec::new(),
@@ -159,6 +161,7 @@ pub async fn load_optional_data(
         tags: Vec::new(),
         task_tag_links: Vec::new(),
         task_assignees: Vec::new(),
+        task_reviewers: Vec::new(),
         custom_fields: Vec::new(),
         custom_field_options: Vec::new(),
         custom_field_values: Vec::new(),
@@ -193,18 +196,10 @@ pub async fn load_optional_data(
             .fetch_all(pool)
             .await
             .map_err(|e| format!("load project task tag links: {e}"))?;
-            result.task_assignees = sqlx::query_as::<_, ProjectTaskAssigneeRow>(
-                "SELECT project_task_assignees.task_id, project_task_assignees.person_id,
-                        project_task_assignees.created_at
-                 FROM project_task_assignees
-                 JOIN project_tasks ON project_tasks.id = project_task_assignees.task_id
-                 WHERE project_tasks.project_id = ?
-                 ORDER BY project_task_assignees.created_at ASC, project_task_assignees.person_id ASC",
-            )
-            .bind(project_id)
-            .fetch_all(pool)
-            .await
-            .map_err(|e| format!("load project task assignees: {e}"))?;
+            result.task_assignees =
+                load_project_task_people(pool, TaskPersonRole::Assignee, project_id).await?;
+            result.task_reviewers =
+                load_project_task_people(pool, TaskPersonRole::Reviewer, project_id).await?;
             result.dependencies = sqlx::query_as::<_, ProjectTaskDependencyRow>(
                 "SELECT project_task_dependencies.*
                  FROM project_task_dependencies
@@ -340,4 +335,24 @@ pub(super) async fn load_project_custom_emojis(
     .fetch_all(pool)
     .await
     .map_err(|e| format!("load project custom emoji: {e}"))
+}
+
+/// The people of `role` on every task of project `project_id`, oldest first.
+async fn load_project_task_people(
+    pool: &sqlx::SqlitePool,
+    role: TaskPersonRole,
+    project_id: &str,
+) -> Result<Vec<ProjectTaskPersonRow>, String> {
+    let table = role.table();
+    sqlx::query_as::<_, ProjectTaskPersonRow>(AssertSqlSafe(format!(
+        "SELECT people.task_id, people.person_id, people.created_at
+         FROM {table} AS people
+         JOIN project_tasks ON project_tasks.id = people.task_id
+         WHERE project_tasks.project_id = ?
+         ORDER BY people.created_at ASC, people.person_id ASC"
+    )))
+    .bind(project_id)
+    .fetch_all(pool)
+    .await
+    .map_err(|e| format!("load project task {}: {e}", role.history_field()))
 }

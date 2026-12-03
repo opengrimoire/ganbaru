@@ -4,16 +4,16 @@
 //! a row. The interface copies it instead and archives the original once the copy commits. The
 //! copy takes fresh ids and keeps only what the destination can hold: title, description, type,
 //! estimate, dates, blocker reason, the milestone mark, the checklist, and the subtasks. Section,
-//! status, priority, and tags map to the destination's own rows; assignees stay only when they
-//! may be assigned there. Custom field values, dependencies, Calendar links, and history stay
+//! status, priority, and tags map to the destination's own rows; assignees and reviewers stay only
+//! when they may be assigned there. Custom field values, dependencies, Calendar links, and history stay
 //! with the original, and reminders stay behind when the destination is shared, as they are
 //! personal choices a shared project holds only empty.
 
 use serde::{Deserialize, Serialize};
-use sqlx::{Sqlite, SqlitePool, Transaction};
+use sqlx::{AssertSqlSafe, Sqlite, SqlitePool, Transaction};
 
 use super::history::{current_timestamp, insert_task_change_event, status_is_terminal};
-use super::keys::{new_row_id, task_assignee_key, task_tag_key};
+use super::keys::{new_row_id, task_tag_key};
 use super::models::ProjectTaskRow;
 use super::mutations::{
     ensure_priority_is_live, ensure_priority_matches_project,
@@ -22,6 +22,7 @@ use super::mutations::{
 };
 use super::order::{OrderGroup, OrderPlacement};
 use super::space::project_is_shared;
+use super::task_people::TaskPersonRole;
 use super::validation::require_non_empty;
 
 /// Priority a copied task takes when the destination has no priority of the same id.
@@ -53,10 +54,12 @@ pub struct ProjectTaskCopy {
     pub subtask_ids: Vec<String>,
     /// Person ids assigned on the original who may not be assigned in the destination, sorted.
     pub dropped_assignees: Vec<String>,
+    /// Person ids reviewing the original who may not review in the destination, sorted.
+    pub dropped_reviewers: Vec<String>,
 }
 
 /// Copies task `request.task_id` and its open subtasks into `request.project_id` in one
-/// transaction, keeping only the assignees `assignable` names.
+/// transaction, keeping only the assignees and reviewers `assignable` names.
 ///
 /// The caller judges access: it confirms the person may add tasks to the destination and
 /// passes the people who may be assigned there.
@@ -91,7 +94,8 @@ pub async fn copy_task_to_project(
         section_id: &section_id,
         keep_reminders,
         assignable,
-        dropped: Vec::new(),
+        dropped_assignees: Vec::new(),
+        dropped_reviewers: Vec::new(),
     };
     let task_id = copier.copy(&mut tx, &source, None, &status_id).await?;
     let mut subtask_ids = Vec::new();
@@ -104,14 +108,19 @@ pub async fn copy_task_to_project(
         );
     }
     tx.commit().await.map_err(|e| format!("commit: {e}"))?;
-    let mut dropped_assignees = copier.dropped;
-    dropped_assignees.sort();
-    dropped_assignees.dedup();
     Ok(ProjectTaskCopy {
         task_id,
         subtask_ids,
-        dropped_assignees,
+        dropped_assignees: sorted_unique(copier.dropped_assignees),
+        dropped_reviewers: sorted_unique(copier.dropped_reviewers),
     })
+}
+
+/// `people` sorted, each person once.
+fn sorted_unique(mut people: Vec<String>) -> Vec<String> {
+    people.sort();
+    people.dedup();
+    people
 }
 
 /// The destination of one copy and what it keeps.
@@ -120,12 +129,13 @@ struct Copier<'a> {
     section_id: &'a str,
     keep_reminders: bool,
     assignable: &'a [String],
-    dropped: Vec<String>,
+    dropped_assignees: Vec<String>,
+    dropped_reviewers: Vec<String>,
 }
 
 impl Copier<'_> {
     /// Copies `source` under `parent` with status `status_id`, then its checklist, tags, and
-    /// assignees, and returns the copy's id.
+    /// assignees and reviewers, and returns the copy's id.
     async fn copy(
         &mut self,
         tx: &mut Transaction<'_, Sqlite>,
@@ -188,7 +198,10 @@ impl Copier<'_> {
         insert_task_change_event(tx, &id, "created", None, None, None).await?;
         copy_checklist(tx, &source.id, &id).await?;
         self.copy_tags(tx, &source.id, &id).await?;
-        self.copy_assignees(tx, &source.id, &id).await?;
+        self.copy_people(tx, TaskPersonRole::Assignee, &source.id, &id)
+            .await?;
+        self.copy_people(tx, TaskPersonRole::Reviewer, &source.id, &id)
+            .await?;
         Ok(id)
     }
 
@@ -244,39 +257,48 @@ impl Copier<'_> {
         Ok(())
     }
 
-    /// Assigns the copy to the original's assignees who may be assigned in the destination,
+    /// Gives the copy the original's people of `role` who may take a part in the destination,
     /// and records the others as dropped.
-    async fn copy_assignees(
+    async fn copy_people(
         &mut self,
         tx: &mut Transaction<'_, Sqlite>,
+        role: TaskPersonRole,
         source_id: &str,
         copy_id: &str,
     ) -> Result<(), String> {
-        let people: Vec<String> = sqlx::query_scalar(
-            "SELECT person_id FROM project_task_assignees WHERE task_id = ?
-             ORDER BY created_at, person_id",
-        )
+        let table = role.table();
+        let people: Vec<String> = sqlx::query_scalar(AssertSqlSafe(format!(
+            "SELECT person_id FROM {table} WHERE task_id = ?
+             ORDER BY created_at, person_id"
+        )))
         .bind(source_id)
         .fetch_all(&mut **tx)
         .await
-        .map_err(|e| format!("load project task assignees to copy: {e}"))?;
+        .map_err(|e| format!("load project task {} to copy: {e}", role.history_field()))?;
         for person_id in people {
             if !self.assignable.contains(&person_id) {
-                self.dropped.push(person_id);
+                self.dropped(role).push(person_id);
                 continue;
             }
-            sqlx::query(
-                "INSERT INTO project_task_assignees (task_id, person_id, sync_key)
-                 VALUES (?, ?, ?)",
-            )
+            sqlx::query(AssertSqlSafe(format!(
+                "INSERT INTO {table} (task_id, person_id, sync_key) VALUES (?, ?, ?)"
+            )))
             .bind(copy_id)
             .bind(&person_id)
-            .bind(task_assignee_key(copy_id, &person_id)?)
+            .bind(role.row_key(copy_id, &person_id)?)
             .execute(&mut **tx)
             .await
-            .map_err(|e| format!("copy project task assignee: {e}"))?;
+            .map_err(|e| format!("copy project task {}: {e}", role.history_field()))?;
         }
         Ok(())
+    }
+
+    /// The people of `role` this copy has left behind so far.
+    fn dropped(&mut self, role: TaskPersonRole) -> &mut Vec<String> {
+        match role {
+            TaskPersonRole::Assignee => &mut self.dropped_assignees,
+            TaskPersonRole::Reviewer => &mut self.dropped_reviewers,
+        }
     }
 }
 

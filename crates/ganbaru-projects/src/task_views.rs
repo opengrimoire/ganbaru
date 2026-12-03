@@ -4,6 +4,7 @@ use super::custom_fields::SELECTED_OPTIONS_SQL;
 use super::models::*;
 use super::mutations::ensure_project_exists_in_pool;
 use super::task_completion::task_completed_at_sql;
+use super::task_people::TaskPersonRole;
 use super::validation::{require_non_empty, sql_like_contains_pattern, validate_enum};
 use dashboard::{dashboard_aggregates, dashboard_task_summaries};
 
@@ -519,28 +520,29 @@ async fn load_summary_page(
         .map_err(|e| format!("load project task view page: {e}"))
 }
 
-/// The assignees of tasks `task_ids`, grouped by task and oldest first within each, so every read lists a task's
-/// assignees in the same order.
-async fn load_assignees_for_task_ids(
+/// The people of `role` on tasks `task_ids`, grouped by task and oldest first within each, so every read lists a
+/// task's people in the same order.
+async fn load_people_for_task_ids(
     pool: &sqlx::SqlitePool,
+    role: TaskPersonRole,
     task_ids: &[String],
-) -> Result<Vec<ProjectTaskAssigneeRow>, String> {
+) -> Result<Vec<ProjectTaskPersonRow>, String> {
     if task_ids.is_empty() {
         return Ok(Vec::new());
     }
-    let mut query = sqlx::QueryBuilder::<sqlx::Sqlite>::new(
-        "SELECT task_id, person_id, created_at FROM project_task_assignees WHERE task_id IN (",
-    );
+    let mut query =
+        sqlx::QueryBuilder::<sqlx::Sqlite>::new("SELECT task_id, person_id, created_at FROM ");
+    query.push(role.table()).push(" WHERE task_id IN (");
     let mut separated = query.separated(", ");
     for task_id in task_ids {
         separated.push_bind(task_id);
     }
     separated.push_unseparated(") ORDER BY task_id, created_at, person_id");
     query
-        .build_query_as::<ProjectTaskAssigneeRow>()
+        .build_query_as::<ProjectTaskPersonRow>()
         .fetch_all(pool)
         .await
-        .map_err(|e| format!("load project task assignees: {e}"))
+        .map_err(|e| format!("load project task {}: {e}", role.history_field()))
 }
 
 async fn load_rows_for_task_ids<T>(
@@ -581,7 +583,10 @@ async fn attach_window_relationships(
         &task_ids,
     )
     .await?;
-    page.task_assignees = load_assignees_for_task_ids(pool, &task_ids).await?;
+    page.task_assignees =
+        load_people_for_task_ids(pool, TaskPersonRole::Assignee, &task_ids).await?;
+    page.task_reviewers =
+        load_people_for_task_ids(pool, TaskPersonRole::Reviewer, &task_ids).await?;
     page.custom_field_values = load_rows_for_task_ids(
         pool,
         "SELECT * FROM project_custom_field_values",
@@ -640,6 +645,7 @@ struct ListColumnAggregateRow {
     scheduled_filled: i64,
     dependencies_filled: i64,
     assignee_filled: i64,
+    reviewer_filled: i64,
 }
 
 /// Complete-result reductions for one custom field, including empty filtered results.
@@ -664,7 +670,8 @@ async fn list_column_calculations(
         COUNT(estimate_minutes) AS estimate_filled, CAST(SUM(estimate_minutes) AS REAL) AS estimate_sum, CAST(AVG(estimate_minutes) AS REAL) AS estimate_average, CAST(MIN(estimate_minutes) AS REAL) AS estimate_minimum, CAST(MAX(estimate_minutes) AS REAL) AS estimate_maximum,
         COALESCE(SUM(EXISTS(SELECT 1 FROM project_task_event_links el WHERE el.task_id = matched.id AND el.link_kind = 'scheduled')), 0) AS scheduled_filled,
         COALESCE(SUM(EXISTS(SELECT 1 FROM project_task_dependencies d WHERE d.blocking_task_id = matched.id OR d.blocked_task_id = matched.id)), 0) AS dependencies_filled,
-        COALESCE(SUM(EXISTS(SELECT 1 FROM project_task_assignees a WHERE a.task_id = matched.id)), 0) AS assignee_filled
+        COALESCE(SUM(EXISTS(SELECT 1 FROM project_task_assignees a WHERE a.task_id = matched.id)), 0) AS assignee_filled,
+        COALESCE(SUM(EXISTS(SELECT 1 FROM project_task_reviewers r WHERE r.task_id = matched.id)), 0) AS reviewer_filled
         FROM matched");
     let row = query
         .build_query_as::<ListColumnAggregateRow>()
@@ -682,7 +689,7 @@ async fn list_column_calculations(
         ("scheduled", row.scheduled_filled),
         ("dependencies", row.dependencies_filled),
         ("assignee", row.assignee_filled),
-        ("reviewer", row.total),
+        ("reviewer", row.reviewer_filled),
     ] {
         let numeric = column == "estimate";
         result.push(ProjectTaskColumnCalculations {
@@ -760,6 +767,7 @@ pub async fn load_task_view(
         matched_event_ids: Vec::new(),
         task_tag_links: Vec::new(),
         task_assignees: Vec::new(),
+        task_reviewers: Vec::new(),
         custom_field_values: Vec::new(),
         custom_field_option_values: Vec::new(),
         dependencies: Vec::new(),
@@ -939,7 +947,10 @@ pub async fn load_task_detail(
         &task_ids,
     )
     .await?;
-    let task_assignees = load_assignees_for_task_ids(pool, &task_ids).await?;
+    let task_assignees =
+        load_people_for_task_ids(pool, TaskPersonRole::Assignee, &task_ids).await?;
+    let task_reviewers =
+        load_people_for_task_ids(pool, TaskPersonRole::Reviewer, &task_ids).await?;
     let custom_fields = sqlx::query_as::<_, ProjectCustomFieldRow>(
         "SELECT * FROM project_custom_fields WHERE project_id = ? ORDER BY order_key, id",
     )
@@ -996,6 +1007,7 @@ pub async fn load_task_detail(
         tags,
         task_tag_links,
         task_assignees,
+        task_reviewers,
         custom_fields,
         custom_field_options,
         custom_field_values,

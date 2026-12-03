@@ -6,7 +6,6 @@
 //! folder under the supplied vault root, and [`managed_folders`] decides where this vault keeps
 //! each managed folder.
 
-pub mod assignees;
 pub mod conflicts;
 pub mod conversion;
 pub mod custom_fields;
@@ -41,6 +40,7 @@ pub mod task_bulk;
 pub mod task_commands;
 mod task_completion;
 pub mod task_copy;
+pub mod task_people;
 pub mod task_reminders;
 pub mod task_summaries;
 mod task_views;

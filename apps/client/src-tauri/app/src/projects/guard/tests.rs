@@ -383,22 +383,24 @@ async fn personal_and_binding_tasks_take_only_this_person() {
     }
 }
 
-/// Copies a personal task assigned to a member and to someone the shared project does not
-/// count into the shared project, as person `who`.
+/// Copies a personal task assigned to and reviewed by a member and by someone the shared
+/// project does not count into the shared project, as person `who`.
 async fn copy_into_shared(who: u8) -> Result<ProjectTaskCopy, String> {
     let pool = migrated_memory_pool().await;
     shared_project(&pool, "active").await;
     insert_identity(&pool, who).await;
-    for assignee in [4, 9] {
-        sqlx::query(
-            "INSERT INTO project_task_assignees (task_id, person_id, sync_key)
-             VALUES (?1, ?2, 'assignee-' || ?2)",
-        )
-        .bind(format!("{PRIVATE}-task"))
-        .bind(person(assignee).contact_id())
-        .execute(&pool)
-        .await
-        .unwrap();
+    for table in ["project_task_assignees", "project_task_reviewers"] {
+        for person_id in [4, 9] {
+            sqlx::query(sqlx::AssertSqlSafe(format!(
+                "INSERT INTO {table} (task_id, person_id, sync_key)
+                 VALUES (?1, ?2, '{table}-' || ?2)"
+            )))
+            .bind(format!("{PRIVATE}-task"))
+            .bind(person(person_id).contact_id())
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
     }
     let request = ProjectTaskCopyRequest {
         task_id: format!("{PRIVATE}-task"),
@@ -420,4 +422,5 @@ async fn a_copy_needs_edit_tasks_under_the_destination_and_keeps_its_members_onl
     }
     let copy = copy_into_shared(3).await.expect("an editor copies");
     assert_eq!(copy.dropped_assignees, vec![person(9).contact_id()]);
+    assert_eq!(copy.dropped_reviewers, vec![person(9).contact_id()]);
 }

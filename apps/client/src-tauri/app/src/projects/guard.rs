@@ -161,12 +161,13 @@ pub(crate) async fn require_external_folder_allowed(
     Ok(())
 }
 
-/// Refuses unless person `person_id` may be assigned task `task_id`.
+/// Refuses unless person `person_id` may be assigned task `task_id`, or review it, which follows
+/// the same rule.
 ///
 /// A task of a personal project takes only this person. A task of a shared space takes a person
 /// whose entry there is active; a space this device is still binding takes only this person, as
-/// its members are not known yet. Removing an assignee needs no such check, so a person who left
-/// the project can still be taken off its tasks.
+/// its members are not known yet. Removing an assignee or a reviewer needs no such check, so a
+/// person who left the project can still be taken off its tasks.
 pub(crate) async fn require_assignable(
     pool: &SqlitePool,
     task_id: &str,

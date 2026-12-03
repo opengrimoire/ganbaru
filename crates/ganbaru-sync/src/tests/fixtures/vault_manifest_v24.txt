@@ -390,6 +390,13 @@ table 116 collab_placements replicated key id rule any
   group 4 register pinned:flag
   group 5 max updated_at:timestamp
   scope personal
+table 117 project_task_reviewers replicated key sync_key rule any
+  derived key exists 2 inputs task_id,person_id prefix task-reviewer
+  group 0 immutable task_id:row_key->104:cascade person_id:row_key
+  group 1 register created_at:timestamp
+  group 2 register
+  scope under task_id
+  write edit_tasks
 table 160 calendars replicated key id rule any
   group 0 immutable created_at:timestamp
   group 1 register recoverable name:trimmed_text(1..=262144)

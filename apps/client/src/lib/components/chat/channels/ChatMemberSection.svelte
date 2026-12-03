@@ -86,7 +86,7 @@
   {#if status}
     {@render status()}
   {:else}
-    <ul class="member-list">
+    <ul class="member-list member-list-flush">
       {#each split.kind === "all" ? split.rows : split.shown as entry (key(entry))}
         {@render row(entry)}
       {/each}
@@ -140,7 +140,9 @@
   .field-label { color: var(--muted-foreground); font-size: var(--panel-detail-font-size); font-weight: 500; line-height: 1.4; }
   .member-list { display: grid; }
   .member-list:empty { display: none; }
-  .member-summary { display: flex; min-height: 2.25rem; min-width: 0; align-items: center; gap: 0.6rem; padding-inline: 0.375rem; }
+  .member-summary { display: flex; min-height: 2.25rem; min-width: 0; align-items: center; gap: 0.6rem; padding-inline: 0 0.375rem; }
+  /* The section aligns its avatars with its heading and the dialog fields above it. */
+  .member-list-flush :global(.member-row) { padding-inline-start: 0; }
   .summary-badge { display: grid; flex: 0 0 auto; place-items: center; border-radius: 9999px; background: var(--muted); color: var(--muted-foreground); font-size: var(--panel-detail-font-size); font-weight: 600; }
   .full-list { max-height: min(32rem, 100%); }
   .full-list-close { display: grid; width: 1.75rem; height: 1.75rem; flex: 0 0 auto; place-items: center; border-radius: 0.375rem; color: var(--muted-foreground); }

@@ -375,9 +375,9 @@ table 114 project_custom_emojis replicated key id rule any
   group 3 position order_key:order_key
   group 4 max updated_at:timestamp
   scope personal
-table 115 project_task_assignees replicated key sync_key rule any
-  derived key exists 2 inputs task_id,person_id prefix task-assignee
-  group 0 immutable task_id:row_key->104:cascade person_id:row_key
+table 115 project_task_people replicated key sync_key rule any
+  derived key exists 2 inputs task_id,role,person_id prefix task-person
+  group 0 immutable task_id:row_key->104:cascade role:text(..=32) person_id:row_key
   group 1 register created_at:timestamp
   group 2 register
   scope under task_id
@@ -390,13 +390,6 @@ table 116 collab_placements replicated key id rule any
   group 4 register pinned:flag
   group 5 max updated_at:timestamp
   scope personal
-table 117 project_task_reviewers replicated key sync_key rule any
-  derived key exists 2 inputs task_id,person_id prefix task-reviewer
-  group 0 immutable task_id:row_key->104:cascade person_id:row_key
-  group 1 register created_at:timestamp
-  group 2 register
-  scope under task_id
-  write edit_tasks
 table 160 calendars replicated key id rule any
   group 0 immutable created_at:timestamp
   group 1 register recoverable name:trimmed_text(1..=262144)

@@ -335,7 +335,7 @@ async fn insert_dashboard_fixture(pool: &sqlx::SqlitePool) {
     .await
     .unwrap();
     sqlx::query(
-        "INSERT INTO project_task_assignees (task_id, person_id, sync_key) VALUES ('task-a', ?, 'assignee-a')",
+        "INSERT INTO project_task_people (task_id, role, person_id, sync_key) VALUES ('task-a', 'assignee', ?, 'assignee-a')",
     )
     .bind(dashboard_fixture_person())
     .execute(pool)

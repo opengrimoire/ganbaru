@@ -19,8 +19,8 @@ import type {
   ProjectTaskChangeEvent,
   ProjectTaskDependency,
   ProjectTaskEventLink,
-  ProjectTaskAssignee,
-  ProjectTaskReviewer,
+  ProjectTaskPerson,
+  ProjectTaskPersonRole,
   ProjectTaskTagLink,
 } from "$lib/projects/types";
 
@@ -131,13 +131,9 @@ export function createProjectStoreSelectors(
     taskTagLinksForTask(taskId: string | null | undefined): ProjectTaskTagLink[] {
       return projectSnapshot.taskTagLinksForTask(readSnapshot(), taskId);
     },
-    /** The people assigned to `taskId`, in the order they were assigned. */
-    taskAssigneesForTask(taskId: string | null | undefined): ProjectTaskAssignee[] {
-      return projectSnapshot.taskAssigneesForTask(readSnapshot(), taskId);
-    },
-    /** The people reviewing `taskId`, in the order they were added. */
-    taskReviewersForTask(taskId: string | null | undefined): ProjectTaskReviewer[] {
-      return projectSnapshot.taskReviewersForTask(readSnapshot(), taskId);
+    /** The people in `role` on `taskId`, oldest first. */
+    taskPeopleForTask(taskId: string | null | undefined, role: ProjectTaskPersonRole): ProjectTaskPerson[] {
+      return projectSnapshot.taskPeopleForTask(readSnapshot(), taskId, role);
     },
     tagsForTask(taskId: string | null | undefined): ProjectTag[] {
       return projectSnapshot.tagsForTask(readSnapshot(), taskId);

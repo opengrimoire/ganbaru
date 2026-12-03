@@ -11,6 +11,7 @@ import type {
   Project,
   ProjectsSnapshot,
   ProjectTask,
+  ProjectTaskPersonRole,
 } from "$lib/projects/types";
 
 const createdAt = "2026-07-11T00:00:00.000Z";
@@ -19,7 +20,7 @@ const updatedAt = "2026-07-11T01:00:00.000Z";
 function emptySnapshot(): ProjectsSnapshot {
   return {
     groups: [], projects: [], sections: [], statuses: [], priorities: [], tasks: [],
-    checklistItems: [], tags: [], taskTagLinks: [], taskAssignees: [], taskReviewers: [], customFields: [], customFieldOptions: [],
+    checklistItems: [], tags: [], taskTagLinks: [], taskPeople: [], customFields: [], customFieldOptions: [],
     customFieldValues: [], customFieldOptionValues: [], dependencies: [], eventLinks: [],
     taskChangeEvents: [], viewPreferences: [], views: [], customEmojis: [],
   };
@@ -95,7 +96,7 @@ function nestedFixture(): ProjectsSnapshot {
       { id: "tag-a", projectId: "project-a", name: "Alpha", orderKey: "1000", createdAt, updatedAt },
     ],
     taskTagLinks: [{ taskId: "task-parent", tagId: "tag-b", createdAt }],
-    taskAssignees: [], taskReviewers: [],
+    taskPeople: [],
     customFields: [
       { id: "field-b", projectId: "project-a", name: "Text", fieldType: "text", orderKey: "2000", icon: null, createdAt, updatedAt },
       { id: "field-a", projectId: "project-a", name: "Choice", fieldType: "select", orderKey: "1000", icon: null, createdAt, updatedAt },
@@ -148,7 +149,7 @@ function denseFixture(count = 2_000): ProjectsSnapshot {
     tasks: Array.from({ length: count }, (_, index) =>
       task(`dense-${index}`, "project-a", index % 2 === 0 ? "section-a" : "section-b", index % 3 === 0 ? "status-done" : "status-todo", index + 1)
     ),
-    checklistItems: [], taskTagLinks: [], taskAssignees: [], taskReviewers: [], customFieldValues: [], customFieldOptionValues: [],
+    checklistItems: [], taskTagLinks: [], taskPeople: [], customFieldValues: [], customFieldOptionValues: [],
     dependencies: [], eventLinks: [], taskChangeEvents: [],
   };
 }
@@ -288,6 +289,23 @@ describe("ProjectLoadedDataIndex", () => {
     ];
 
     expect(ids(indexed.tagsForProject(snapshot, "project-a"))).toEqual(["tag-m", "tag-z", "tag-upper"]);
+  });
+
+  it("lists a task's people per role, oldest first, apart from the other role", () => {
+    const snapshot = nestedFixture();
+    snapshot.taskPeople = [
+      { taskId: "task-a", role: "reviewer", personId: "person:cy", createdAt: "2026-07-11T00:00:03.000Z" },
+      { taskId: "task-a", role: "assignee", personId: "person:bo", createdAt: "2026-07-11T00:00:02.000Z" },
+      { taskId: "task-a", role: "assignee", personId: "person:ana", createdAt: "2026-07-11T00:00:01.000Z" },
+      { taskId: "task-a", role: "reviewer", personId: "person:ana", createdAt: "2026-07-11T00:00:04.000Z" },
+      { taskId: "task-b", role: "assignee", personId: "person:dee", createdAt },
+    ];
+    const people = (taskId: string, role: ProjectTaskPersonRole) =>
+      indexed.taskPeopleForTask(snapshot, taskId, role).map((row) => row.personId);
+
+    expect(people("task-a", "assignee")).toEqual(["person:ana", "person:bo"]);
+    expect(people("task-a", "reviewer")).toEqual(["person:cy", "person:ana"]);
+    expect(people("task-b", "reviewer")).toEqual([]);
   });
 
   it("indexes identities for every loaded core and optional collection", () => {

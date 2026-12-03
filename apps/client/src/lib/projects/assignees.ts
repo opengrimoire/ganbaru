@@ -1,7 +1,7 @@
 import type { CollaborationErrorCode, ScopeAccess } from "$lib/api/collaboration";
 import { projectsRefusalCode } from "./refusals";
 import type { AccessRead } from "$lib/components/sharing/access-read";
-import type { ProjectTaskAssignee } from "$lib/projects/types";
+import type { ProjectTaskPerson } from "$lib/projects/types";
 
 /** A person a task in the project can be assigned to. */
 export interface AssignablePerson {
@@ -77,7 +77,7 @@ export interface AssigneeEntry {
 
 /** The assignees of a task matched to the people its project's access names, in the order they were assigned. */
 export function assigneeEntries(
-  assignees: readonly ProjectTaskAssignee[],
+  assignees: readonly ProjectTaskPerson[],
   candidates: AssigneeCandidates,
 ): AssigneeEntry[] {
   const known = new Map(candidates.known.map((person) => [person.personId, person]));
@@ -99,7 +99,7 @@ export type AssigneeTrigger =
   | { phase: "failed"; count: number };
 
 /** The trigger view of a task's assignees for the people read `people`. */
-export function assigneeTrigger(people: AssigneePeople, assignees: readonly ProjectTaskAssignee[]): AssigneeTrigger {
+export function assigneeTrigger(people: AssigneePeople, assignees: readonly ProjectTaskPerson[]): AssigneeTrigger {
   if (people.phase === "ready") return { phase: "ready", entries: assigneeEntries(assignees, people.candidates) };
   return { phase: people.phase, count: assignees.length };
 }
@@ -111,7 +111,7 @@ export function formerAssignees(entries: readonly AssigneeEntry[]): AssigneeEntr
 
 /** The change toggling `personId` makes on a task whose assignees are `assignees`. */
 export function assigneeToggle(
-  assignees: readonly ProjectTaskAssignee[],
+  assignees: readonly ProjectTaskPerson[],
   personId: string,
 ): "assign" | "unassign" {
   return assignees.some((assignee) => assignee.personId === personId) ? "unassign" : "assign";

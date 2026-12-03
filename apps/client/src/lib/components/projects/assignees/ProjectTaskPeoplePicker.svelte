@@ -106,7 +106,7 @@
           saveFirst: t("projects.reviewers.saveFirst"),
         },
   );
-  const holders = $derived(taskId === null ? [] : role === "assignee" ? projects.taskAssigneesForTask(taskId) : projects.taskReviewersForTask(taskId));
+  const holders = $derived(taskId === null ? [] : projects.taskPeopleForTask(taskId, role));
   const candidates = $derived(peopleView.phase === "ready" ? peopleView.candidates : null);
   const triggerView = $derived(assigneeTrigger(peopleView, holders));
   const entries = $derived<AssigneeEntry[]>(triggerView.phase === "ready" ? triggerView.entries : []);
@@ -148,10 +148,9 @@
 
   /** Saves one change of the picker's role on task `target`. */
   function writePerson(target: string, personId: string, action: AssigneeAction): Promise<void> {
-    if (role === "assignee") {
-      return action === "assign" ? projects.assignTaskPerson(target, personId) : projects.unassignTaskPerson(target, personId);
-    }
-    return action === "assign" ? projects.addTaskReviewer(target, personId) : projects.removeTaskReviewer(target, personId);
+    return action === "assign"
+      ? projects.addTaskPerson(target, role, personId)
+      : projects.removeTaskPerson(target, role, personId);
   }
 
   async function openPicker(): Promise<void> {

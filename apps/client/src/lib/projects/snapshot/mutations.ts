@@ -53,8 +53,7 @@ function removeProject(snapshot: ProjectsSnapshot, projectId: string): ProjectsS
     taskTagLinks: snapshot.taskTagLinks.filter(
       (link) => !taskIds.has(link.taskId) && !tagIds.has(link.tagId),
     ),
-    taskAssignees: snapshot.taskAssignees.filter((assignee) => !taskIds.has(assignee.taskId)),
-    taskReviewers: snapshot.taskReviewers.filter((reviewer) => !taskIds.has(reviewer.taskId)),
+    taskPeople: snapshot.taskPeople.filter((person) => !taskIds.has(person.taskId)),
     customFields: snapshot.customFields.filter((field) => !fieldIds.has(field.id)),
     customFieldOptions: snapshot.customFieldOptions.filter((option) => !fieldIds.has(option.fieldId)),
     customFieldValues: snapshot.customFieldValues.filter(
@@ -107,18 +106,12 @@ function applyRemoval(snapshot: ProjectsSnapshot, removal: ProjectMutationRemova
           (link) => link.taskId !== removal.taskId || link.tagId !== removal.tagId,
         ),
       };
-    case "task_assignee":
+    case "task_person":
       return {
         ...snapshot,
-        taskAssignees: snapshot.taskAssignees.filter(
-          (assignee) => assignee.taskId !== removal.taskId || assignee.personId !== removal.personId,
-        ),
-      };
-    case "task_reviewer":
-      return {
-        ...snapshot,
-        taskReviewers: snapshot.taskReviewers.filter(
-          (reviewer) => reviewer.taskId !== removal.taskId || reviewer.personId !== removal.personId,
+        taskPeople: snapshot.taskPeople.filter(
+          (person) =>
+            person.taskId !== removal.taskId || person.role !== removal.role || person.personId !== removal.personId,
         ),
       };
     case "custom_field": {
@@ -202,15 +195,10 @@ export function applyProjectMutation(
       changed.taskTagLinks,
       (link) => `${link.taskId}\u0000${link.tagId}`,
     ),
-    taskAssignees: upsertByKey(
-      removed.taskAssignees,
-      changed.taskAssignees,
-      (assignee) => `${assignee.taskId}\u0000${assignee.personId}`,
-    ),
-    taskReviewers: upsertByKey(
-      removed.taskReviewers,
-      changed.taskReviewers,
-      (reviewer) => `${reviewer.taskId}\u0000${reviewer.personId}`,
+    taskPeople: upsertByKey(
+      removed.taskPeople,
+      changed.taskPeople,
+      (person) => `${person.taskId}\u0000${person.role}\u0000${person.personId}`,
     ),
     customFields: upsertRevisioned(removed.customFields, changed.customFields),
     customFieldOptions: upsertRevisioned(removed.customFieldOptions, changed.customFieldOptions),

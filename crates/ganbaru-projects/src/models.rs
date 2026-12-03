@@ -1,5 +1,6 @@
 use crate::number::FixedPointNumber;
 use crate::order::OrderPlacement;
+use crate::task_people::TaskPersonRole;
 use ganbaru_db::impl_sqlite_from_row;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -15,8 +16,7 @@ pub struct ProjectsMutationRows {
     pub(crate) checklist_items: Vec<ProjectChecklistItemRow>,
     pub(crate) tags: Vec<ProjectTagRow>,
     pub(crate) task_tag_links: Vec<ProjectTaskTagLinkRow>,
-    pub(crate) task_assignees: Vec<ProjectTaskPersonRow>,
-    pub(crate) task_reviewers: Vec<ProjectTaskPersonRow>,
+    pub(crate) task_people: Vec<ProjectTaskPersonRow>,
     pub(crate) custom_fields: Vec<ProjectCustomFieldRow>,
     pub(crate) custom_field_options: Vec<ProjectCustomFieldOptionRow>,
     pub(crate) custom_field_values: Vec<ProjectCustomFieldValueRow>,
@@ -34,22 +34,56 @@ pub struct ProjectsMutationRows {
 #[derive(Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ProjectMutationRemoval {
-    Group { id: String },
-    Project { id: String },
-    Status { id: String },
-    Priority { id: String },
-    ChecklistItem { id: String },
-    Tag { id: String },
-    TaskTagLink { task_id: String, tag_id: String },
-    TaskAssignee { task_id: String, person_id: String },
-    TaskReviewer { task_id: String, person_id: String },
-    CustomField { id: String },
-    CustomFieldOption { id: String },
-    CustomFieldValue { task_id: String, field_id: String },
-    Dependency { id: String },
-    EventLink { task_id: String, event_id: String },
-    CustomEmoji { id: String },
-    View { id: String },
+    Group {
+        id: String,
+    },
+    Project {
+        id: String,
+    },
+    Status {
+        id: String,
+    },
+    Priority {
+        id: String,
+    },
+    ChecklistItem {
+        id: String,
+    },
+    Tag {
+        id: String,
+    },
+    TaskTagLink {
+        task_id: String,
+        tag_id: String,
+    },
+    TaskPerson {
+        task_id: String,
+        role: TaskPersonRole,
+        person_id: String,
+    },
+    CustomField {
+        id: String,
+    },
+    CustomFieldOption {
+        id: String,
+    },
+    CustomFieldValue {
+        task_id: String,
+        field_id: String,
+    },
+    Dependency {
+        id: String,
+    },
+    EventLink {
+        task_id: String,
+        event_id: String,
+    },
+    CustomEmoji {
+        id: String,
+    },
+    View {
+        id: String,
+    },
 }
 
 #[derive(Serialize)]
@@ -385,11 +419,14 @@ impl_sqlite_from_row!(ProjectTaskTagLinkRow {
 #[derive(Serialize)]
 pub struct ProjectTaskPersonRow {
     pub(crate) task_id: String,
+    /// The stored role, `assignee` or `reviewer`.
+    pub(crate) role: String,
     pub(crate) person_id: String,
     pub(crate) created_at: String,
 }
 impl_sqlite_from_row!(ProjectTaskPersonRow {
     task_id,
+    role,
     person_id,
     created_at,
 });
@@ -675,8 +712,7 @@ pub struct ProjectsSnapshot {
     pub(crate) checklist_items: Vec<ProjectChecklistItemRow>,
     pub(crate) tags: Vec<ProjectTagRow>,
     pub(crate) task_tag_links: Vec<ProjectTaskTagLinkRow>,
-    pub(crate) task_assignees: Vec<ProjectTaskPersonRow>,
-    pub(crate) task_reviewers: Vec<ProjectTaskPersonRow>,
+    pub(crate) task_people: Vec<ProjectTaskPersonRow>,
     pub(crate) custom_fields: Vec<ProjectCustomFieldRow>,
     pub(crate) custom_field_options: Vec<ProjectCustomFieldOptionRow>,
     pub(crate) custom_field_values: Vec<ProjectCustomFieldValueRow>,
@@ -864,8 +900,7 @@ pub struct ProjectTaskViewPage {
     pub(crate) column_calculations: Vec<ProjectTaskColumnCalculations>,
     pub(crate) matched_event_ids: Vec<String>,
     pub(crate) task_tag_links: Vec<ProjectTaskTagLinkRow>,
-    pub(crate) task_assignees: Vec<ProjectTaskPersonRow>,
-    pub(crate) task_reviewers: Vec<ProjectTaskPersonRow>,
+    pub(crate) task_people: Vec<ProjectTaskPersonRow>,
     pub(crate) custom_field_values: Vec<ProjectCustomFieldValueRow>,
     pub(crate) custom_field_option_values: Vec<ProjectCustomFieldOptionValueRow>,
     pub(crate) dependencies: Vec<ProjectTaskDependencyRow>,
@@ -894,8 +929,7 @@ pub struct ProjectTaskDetailData {
     pub(crate) checklist_items: Vec<ProjectChecklistItemRow>,
     pub(crate) tags: Vec<ProjectTagRow>,
     pub(crate) task_tag_links: Vec<ProjectTaskTagLinkRow>,
-    pub(crate) task_assignees: Vec<ProjectTaskPersonRow>,
-    pub(crate) task_reviewers: Vec<ProjectTaskPersonRow>,
+    pub(crate) task_people: Vec<ProjectTaskPersonRow>,
     pub(crate) custom_fields: Vec<ProjectCustomFieldRow>,
     pub(crate) custom_field_options: Vec<ProjectCustomFieldOptionRow>,
     pub(crate) custom_field_values: Vec<ProjectCustomFieldValueRow>,
@@ -929,8 +963,7 @@ pub struct ProjectsOptionalData {
     pub(crate) checklist_items: Vec<ProjectChecklistItemRow>,
     pub(crate) tags: Vec<ProjectTagRow>,
     pub(crate) task_tag_links: Vec<ProjectTaskTagLinkRow>,
-    pub(crate) task_assignees: Vec<ProjectTaskPersonRow>,
-    pub(crate) task_reviewers: Vec<ProjectTaskPersonRow>,
+    pub(crate) task_people: Vec<ProjectTaskPersonRow>,
     pub(crate) custom_fields: Vec<ProjectCustomFieldRow>,
     pub(crate) custom_field_options: Vec<ProjectCustomFieldOptionRow>,
     pub(crate) custom_field_values: Vec<ProjectCustomFieldValueRow>,

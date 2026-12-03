@@ -34,9 +34,9 @@ use ganbaru_sync::RecoveryDescendant;
 use ganbaru_sync::codec;
 use ganbaru_sync::manifest::vault::calendar::TASK_EVENT_LINKS;
 use ganbaru_sync::manifest::vault::projects::{
-    ASSIGNEES_TABLE, CHANGE_EVENTS_TABLE, DEPENDENCIES_TABLE, DOMAIN, FOLDERS_TABLE,
-    PRIORITIES_TABLE, PROJECTS_TABLE, REVIEWERS_TABLE, SECTIONS_TABLE, STATUSES_TABLE,
-    TAG_LINKS_TABLE, TASKS_TABLE, VALUES_TABLE, VIEW_PREFERENCES_TABLE,
+    CHANGE_EVENTS_TABLE, DEPENDENCIES_TABLE, DOMAIN, FOLDERS_TABLE, PRIORITIES_TABLE,
+    PROJECTS_TABLE, SECTIONS_TABLE, STATUSES_TABLE, TAG_LINKS_TABLE, TASK_PEOPLE_TABLE,
+    TASKS_TABLE, VALUES_TABLE, VIEW_PREFERENCES_TABLE,
 };
 use ganbaru_sync::manifest::{OnDelete, OwnedOrder, OwnedTable, TableSpec};
 use ganbaru_sync_contracts::{Field, GroupId, TableId, Value};
@@ -492,12 +492,9 @@ fn new_key(row: &mut RestoredRow) -> Result<String, String> {
             &row.required_text("task_id")?,
             &row.required_text("tag_id")?,
         )?),
-        ASSIGNEES_TABLE => Some(keys::task_assignee_key(
+        TASK_PEOPLE_TABLE => Some(keys::task_person_key(
             &row.required_text("task_id")?,
-            &row.required_text("person_id")?,
-        )?),
-        REVIEWERS_TABLE => Some(keys::task_reviewer_key(
-            &row.required_text("task_id")?,
+            &row.required_text("role")?,
             &row.required_text("person_id")?,
         )?),
         VALUES_TABLE => Some(keys::custom_field_value_key(

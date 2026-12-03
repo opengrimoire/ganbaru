@@ -1,6 +1,6 @@
 use super::*;
 use crate::custom_fields::update_custom_field_value_with_history;
-use crate::keys::{task_assignee_key, task_reviewer_key};
+use crate::keys::task_person_key;
 use crate::person::local_person_id;
 use crate::task_people::{TaskPersonRole, add_task_person, list_task_people, remove_task_person};
 use ganbaru_contacts::{PersonKeyPair, PersonPublicKey};
@@ -81,18 +81,19 @@ fn assigning_a_person_lists_them_and_records_the_actor() {
         .await
         .unwrap();
 
-        assert_eq!(mutation.task_assignees.len(), 1);
-        assert_eq!(mutation.task_assignees[0].person_id, person);
+        assert_eq!(mutation.task_people.len(), 1);
+        assert_eq!(mutation.task_people[0].person_id, person);
         let listed = list_task_people(&pool, TaskPersonRole::Assignee, "task-a")
             .await
             .unwrap();
         assert_eq!(listed.len(), 1);
         assert_eq!(actors(&pool, "task-a").await, vec![Some(person_of(1))]);
-        let key: String = sqlx::query_scalar("SELECT sync_key FROM project_task_assignees")
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-        assert_eq!(key, task_assignee_key("task-a", &person).unwrap());
+        let key: String =
+            sqlx::query_scalar("SELECT sync_key FROM project_task_people WHERE role = 'assignee'")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(key, task_person_key("task-a", "assignee", &person).unwrap());
     });
 }
 
@@ -340,7 +341,7 @@ fn deleting_a_task_removes_its_assignees() {
             .await
             .unwrap();
 
-        let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM project_task_assignees")
+        let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM project_task_people")
             .fetch_one(&pool)
             .await
             .unwrap();
@@ -397,8 +398,8 @@ fn the_schema_refuses_an_assignee_that_is_not_a_person_id() {
         insert_project_graph_fixture(&pool).await;
 
         let result = sqlx::query(
-            "INSERT INTO project_task_assignees (task_id, person_id, sync_key)
-             VALUES ('task-a', 'participant:not-a-person', 'k')",
+            "INSERT INTO project_task_people (task_id, role, person_id, sync_key)
+             VALUES ('task-a', 'assignee', 'participant:not-a-person', 'k')",
         )
         .execute(&pool)
         .await;
@@ -509,12 +510,12 @@ fn task_reads_carry_assignees_and_count_assigned_tasks() {
         let detail = crate::task_views::load_task_detail(&pool, "task-a")
             .await
             .unwrap();
-        assert_eq!(detail.task_assignees.len(), 1);
-        assert_eq!(detail.task_assignees[0].person_id, person);
+        assert_eq!(detail.task_people.len(), 1);
+        assert_eq!(detail.task_people[0].person_id, person);
         let other = crate::task_views::load_task_detail(&pool, "task-b")
             .await
             .unwrap();
-        assert!(other.task_assignees.is_empty());
+        assert!(other.task_people.is_empty());
 
         let relationships = crate::workspace::load_optional_data(
             &pool,
@@ -523,14 +524,14 @@ fn task_reads_carry_assignees_and_count_assigned_tasks() {
         )
         .await
         .unwrap();
-        assert_eq!(relationships.task_assignees.len(), 1);
-        assert_eq!(relationships.task_assignees[0].task_id, "task-a");
+        assert_eq!(relationships.task_people.len(), 1);
+        assert_eq!(relationships.task_people[0].task_id, "task-a");
 
         let page =
             crate::task_views::load_task_view(&pool, super::task_views::list_task_view_request(50))
                 .await
                 .unwrap();
-        assert_eq!(page.task_assignees.len(), 1);
+        assert_eq!(page.task_people.len(), 1);
         let assignee = page
             .column_calculations
             .iter()
@@ -558,20 +559,21 @@ fn reviewers_are_kept_apart_from_assignees_with_their_own_key_and_history() {
         .await
         .unwrap();
 
-        assert!(added.task_assignees.is_empty());
-        assert_eq!(added.task_reviewers.len(), 1);
-        assert_eq!(added.task_reviewers[0].person_id, person);
+        assert_eq!(added.task_people.len(), 1);
+        assert_eq!(added.task_people[0].role, "reviewer");
+        assert_eq!(added.task_people[0].person_id, person);
         assert!(
             list_task_people(&pool, TaskPersonRole::Assignee, "task-a")
                 .await
                 .unwrap()
                 .is_empty()
         );
-        let key: String = sqlx::query_scalar("SELECT sync_key FROM project_task_reviewers")
+        let key: String = sqlx::query_scalar("SELECT sync_key FROM project_task_people")
             .fetch_one(&pool)
             .await
             .unwrap();
-        assert_eq!(key, task_reviewer_key("task-a", &person).unwrap());
+        assert_eq!(key, task_person_key("task-a", "reviewer", &person).unwrap());
+        assert_ne!(key, task_person_key("task-a", "assignee", &person).unwrap());
         let events: Vec<(Option<String>, Option<String>, Option<String>)> = sqlx::query_as(
             "SELECT field_name, new_value, actor_person_id FROM project_task_change_events
              WHERE task_id = 'task-a' ORDER BY rowid",
@@ -607,7 +609,7 @@ fn reviewers_are_kept_apart_from_assignees_with_their_own_key_and_history() {
         .unwrap();
         assert!(matches!(
             removed.removals.as_slice(),
-            [ProjectMutationRemoval::TaskReviewer { task_id, person_id }]
+            [ProjectMutationRemoval::TaskPerson { task_id, role: TaskPersonRole::Reviewer, person_id }]
                 if task_id == "task-a" && *person_id == person
         ));
         assert!(
@@ -652,8 +654,8 @@ fn reviewing_refuses_a_malformed_person_id_and_the_schema_refuses_one_too() {
         .await;
         assert_eq!(missing.err().as_deref(), Some("project task not found"));
         let raw = sqlx::query(
-            "INSERT INTO project_task_reviewers (task_id, person_id, sync_key)
-             VALUES ('task-a', 'participant:not-a-person', 'k')",
+            "INSERT INTO project_task_people (task_id, role, person_id, sync_key)
+             VALUES ('task-a', 'reviewer', 'participant:not-a-person', 'k')",
         )
         .execute(&pool)
         .await;
@@ -680,7 +682,7 @@ fn deleting_a_task_removes_its_reviewers() {
             .await
             .unwrap();
 
-        let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM project_task_reviewers")
+        let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM project_task_people")
             .fetch_one(&pool)
             .await
             .unwrap();
@@ -706,9 +708,9 @@ fn task_reads_carry_reviewers_and_count_reviewed_tasks() {
         let detail = crate::task_views::load_task_detail(&pool, "task-b")
             .await
             .unwrap();
-        assert_eq!(detail.task_reviewers.len(), 1);
-        assert_eq!(detail.task_reviewers[0].person_id, person);
-        assert!(detail.task_assignees.is_empty());
+        assert_eq!(detail.task_people.len(), 1);
+        assert_eq!(detail.task_people[0].person_id, person);
+        assert_eq!(detail.task_people[0].role, "reviewer");
 
         let relationships = crate::workspace::load_optional_data(
             &pool,
@@ -717,14 +719,14 @@ fn task_reads_carry_reviewers_and_count_reviewed_tasks() {
         )
         .await
         .unwrap();
-        assert_eq!(relationships.task_reviewers.len(), 1);
-        assert!(relationships.task_assignees.is_empty());
+        assert_eq!(relationships.task_people.len(), 1);
+        assert_eq!(relationships.task_people[0].role, "reviewer");
 
         let page =
             crate::task_views::load_task_view(&pool, super::task_views::list_task_view_request(50))
                 .await
                 .unwrap();
-        assert_eq!(page.task_reviewers.len(), 1);
+        assert_eq!(page.task_people.len(), 1);
         let reviewer = page
             .column_calculations
             .iter()

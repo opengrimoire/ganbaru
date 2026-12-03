@@ -12,7 +12,7 @@ function emptySnapshot(): ProjectsSnapshot {
     tasks: [],
     checklistItems: [],
     tags: [],
-    taskTagLinks: [], taskAssignees: [], taskReviewers: [],
+    taskTagLinks: [], taskPeople: [],
     customFields: [],
     customFieldOptions: [],
     customFieldValues: [],

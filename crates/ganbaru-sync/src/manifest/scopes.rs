@@ -626,8 +626,11 @@ pub const PROJECTS: &[TableScope] = &[
             ]),
     ),
     under(projects::CHECKLIST_TABLE, &[column("task_id")], EDIT_TASKS),
-    under(projects::ASSIGNEES_TABLE, &[column("task_id")], EDIT_TASKS),
-    under(projects::REVIEWERS_TABLE, &[column("task_id")], EDIT_TASKS),
+    under(
+        projects::TASK_PEOPLE_TABLE,
+        &[column("task_id")],
+        EDIT_TASKS,
+    ),
     under(
         projects::DEPENDENCIES_TABLE,
         &[column("blocking_task_id")],

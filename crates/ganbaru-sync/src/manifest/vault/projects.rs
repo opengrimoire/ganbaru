@@ -2,12 +2,12 @@
 //!
 //! Project groups, projects, working folders, the primary folder of each project, sections,
 //! statuses, priorities, tags, tasks, checklist items, dependencies, tag links, custom fields,
-//! their options and values, task assignees and reviewers, task change events, views, view
-//! preferences, and custom emojis replicate. Priorities, tag links, assignees, reviewers, values,
-//! and view preferences have a composite primary key and are keyed by `sync_key`; dependencies
-//! keep their derived key in `id`.
+//! their options and values, the people of each task with their role, task change events, views,
+//! view preferences, and custom emojis replicate. Priorities, tag links, task people, values, and
+//! view preferences have a composite primary key and are keyed by `sync_key`; dependencies keep
+//! their derived key in `id`.
 //! Collapsed flags and revisions are `Local` columns, and the three command receipt tables stay on
-//! the device. Ids 118 to 159 are reserved.
+//! the device. Ids 117 to 159 are reserved.
 
 use ganbaru_sync_contracts::{GroupId, TableId};
 
@@ -76,12 +76,10 @@ pub const VIEWS_TABLE: TableId = TableId(112);
 pub const VIEW_PREFERENCES_TABLE: TableId = TableId(113);
 /// `project_custom_emojis`.
 pub const EMOJIS_TABLE: TableId = TableId(114);
-/// `project_task_assignees`.
-pub const ASSIGNEES_TABLE: TableId = TableId(115);
+/// `project_task_people`.
+pub const TASK_PEOPLE_TABLE: TableId = TableId(115);
 /// `collab_placements`.
 pub const PLACEMENTS_TABLE: TableId = TableId(116);
-/// `project_task_reviewers`.
-pub const REVIEWERS_TABLE: TableId = TableId(117);
 
 /// Prefix of priority keys, over the project and priority id.
 pub const PRIORITY_KEY_PREFIX: &str = "project-priority";
@@ -89,10 +87,8 @@ pub const PRIORITY_KEY_PREFIX: &str = "project-priority";
 pub const DEPENDENCY_KEY_PREFIX: &str = "dependency";
 /// Prefix of task tag link keys, over the task and tag.
 pub const TASK_TAG_KEY_PREFIX: &str = "task-tag";
-/// Prefix of task assignee keys, over the task and person id.
-pub const TASK_ASSIGNEE_KEY_PREFIX: &str = "task-assignee";
-/// Prefix of task reviewer keys, over the task and person id.
-pub const TASK_REVIEWER_KEY_PREFIX: &str = "task-reviewer";
+/// Prefix of task person keys, over the task, the role, and the person id.
+pub const TASK_PERSON_KEY_PREFIX: &str = "task-person";
 /// Prefix of custom field value keys, over the task and field.
 pub const CUSTOM_FIELD_VALUE_KEY_PREFIX: &str = "custom-field-value";
 /// Prefix of view preference keys, over the view and preference key.
@@ -379,23 +375,11 @@ pub mod value_group {
     pub const EXISTS: GroupId = group_id(3);
 }
 
-/// Task assignee field groups.
-pub mod assignee_group {
+/// Task person field groups.
+pub mod task_person_group {
     use super::{GroupId, group_id};
 
-    /// `task_id` and `person_id`, the primary key.
-    pub const IDENTITY: GroupId = group_id(0);
-    /// `created_at`.
-    pub const CREATED: GroupId = group_id(1);
-    /// Existence register.
-    pub const EXISTS: GroupId = group_id(2);
-}
-
-/// Task reviewer field groups.
-pub mod reviewer_group {
-    use super::{GroupId, group_id};
-
-    /// `task_id` and `person_id`, the primary key.
+    /// `task_id`, `role`, and `person_id`, the primary key.
     pub const IDENTITY: GroupId = group_id(0);
     /// `created_at`.
     pub const CREATED: GroupId = group_id(1);
@@ -1375,56 +1359,34 @@ pub const PLACEMENTS: TableSpec = TableSpec {
     ..BASE
 };
 
-/// `project_task_assignees`: one row per task and assigned person.
-pub const ASSIGNEES: TableSpec = TableSpec {
-    id: ASSIGNEES_TABLE,
-    name: "project_task_assignees",
+/// `project_task_people`: one row per task, role, and person, so the people of each role form a
+/// set that concurrent adds of different people both join.
+pub const TASK_PEOPLE: TableSpec = TableSpec {
+    id: TASK_PEOPLE_TABLE,
+    name: "project_task_people",
     key_column: SYNC_KEY_COLUMN,
     groups: &[
         immutable(
-            assignee_group::IDENTITY,
+            task_person_group::IDENTITY,
             "identity",
-            &[row_key("task_id"), row_key("person_id")],
+            &[
+                row_key("task_id"),
+                text("role", MAX_ENUM_CHARS),
+                row_key("person_id"),
+            ],
             &[cascade("task_id", TASKS_TABLE)],
         ),
-        register(assignee_group::CREATED, "created", &[CREATED_AT]),
-        exists(assignee_group::EXISTS),
+        register(task_person_group::CREATED, "created", &[CREATED_AT]),
+        exists(task_person_group::EXISTS),
     ],
     triggers: &[
-        applier_visible("project_task_assignees_sync_key_insert"),
-        applier_visible("project_task_assignees_sync_key_update"),
+        applier_visible("project_task_people_sync_key_insert"),
+        applier_visible("project_task_people_sync_key_update"),
     ],
     derived_key: Some(DerivedKey {
-        exists_group: assignee_group::EXISTS,
-        prefix: Some(TASK_ASSIGNEE_KEY_PREFIX),
-        key_inputs: &["task_id", "person_id"],
-    }),
-    ..BASE
-};
-
-/// `project_task_reviewers`: one row per task and reviewing person.
-pub const REVIEWERS: TableSpec = TableSpec {
-    id: REVIEWERS_TABLE,
-    name: "project_task_reviewers",
-    key_column: SYNC_KEY_COLUMN,
-    groups: &[
-        immutable(
-            reviewer_group::IDENTITY,
-            "identity",
-            &[row_key("task_id"), row_key("person_id")],
-            &[cascade("task_id", TASKS_TABLE)],
-        ),
-        register(reviewer_group::CREATED, "created", &[CREATED_AT]),
-        exists(reviewer_group::EXISTS),
-    ],
-    triggers: &[
-        applier_visible("project_task_reviewers_sync_key_insert"),
-        applier_visible("project_task_reviewers_sync_key_update"),
-    ],
-    derived_key: Some(DerivedKey {
-        exists_group: reviewer_group::EXISTS,
-        prefix: Some(TASK_REVIEWER_KEY_PREFIX),
-        key_inputs: &["task_id", "person_id"],
+        exists_group: task_person_group::EXISTS,
+        prefix: Some(TASK_PERSON_KEY_PREFIX),
+        key_inputs: &["task_id", "role", "person_id"],
     }),
     ..BASE
 };
@@ -1739,9 +1701,8 @@ pub const DOMAIN: DomainManifest = DomainManifest {
         VIEWS,
         VIEW_PREFERENCES,
         EMOJIS,
-        ASSIGNEES,
+        TASK_PEOPLE,
         PLACEMENTS,
-        REVIEWERS,
     ],
     derived: &[],
     local: &[

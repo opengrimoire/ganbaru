@@ -1,20 +1,22 @@
 //! The people who take a part on a task, by person id: its assignees and its reviewers.
 //!
-//! Both roles share one shape and one set of rules; each keeps its own table, row keys, and
-//! history field. Whether a person belongs to the space that holds the task is checked where
-//! spaces are known; this module accepts any well-formed person id.
+//! Every role shares one table, `project_task_people`, keyed by task, role, and person; each
+//! role keeps its own history field. Whether a person belongs to the space that holds the task
+//! is checked where spaces are known; this module accepts any well-formed person id.
 
-use sqlx::{AssertSqlSafe, SqlitePool};
+use serde::{Deserialize, Serialize};
+use sqlx::SqlitePool;
 
 use super::history::insert_task_change_event;
-use super::keys::{task_assignee_key, task_reviewer_key};
+use super::keys::task_person_key;
 use super::models::{ProjectMutationRemoval, ProjectTaskPersonRow, ProjectsMutationRows};
 use super::mutations::latest_task_change_events;
 use super::person::validate_person_id;
 use super::validation::require_non_empty;
 
-/// The part a person takes on a task.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// The part a person takes on a task. The serialized name is the stored `role` value.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum TaskPersonRole {
     /// A person the task is assigned to.
     Assignee,
@@ -23,11 +25,14 @@ pub enum TaskPersonRole {
 }
 
 impl TaskPersonRole {
-    /// The table that holds the people of this role.
-    pub fn table(self) -> &'static str {
+    /// Every role, in display order.
+    pub const ALL: [Self; 2] = [Self::Assignee, Self::Reviewer];
+
+    /// The stored `role` value of this role.
+    pub fn as_str(self) -> &'static str {
         match self {
-            Self::Assignee => "project_task_assignees",
-            Self::Reviewer => "project_task_reviewers",
+            Self::Assignee => "assignee",
+            Self::Reviewer => "reviewer",
         }
     }
 
@@ -41,40 +46,7 @@ impl TaskPersonRole {
 
     /// The derived row key of person `person_id` in this role on task `task_id`.
     pub fn row_key(self, task_id: &str, person_id: &str) -> Result<String, String> {
-        match self {
-            Self::Assignee => task_assignee_key(task_id, person_id),
-            Self::Reviewer => task_reviewer_key(task_id, person_id),
-        }
-    }
-
-    /// The name of one person of this role in error messages.
-    fn noun(self) -> &'static str {
-        match self {
-            Self::Assignee => "assignee",
-            Self::Reviewer => "reviewer",
-        }
-    }
-
-    /// The removal a mutation reports when this person leaves this role on the task.
-    fn removal(self, task_id: String, person_id: String) -> ProjectMutationRemoval {
-        match self {
-            Self::Assignee => ProjectMutationRemoval::TaskAssignee { task_id, person_id },
-            Self::Reviewer => ProjectMutationRemoval::TaskReviewer { task_id, person_id },
-        }
-    }
-
-    /// Mutation rows that carry `rows` as the people of this role.
-    fn mutation_rows(self, rows: Vec<ProjectTaskPersonRow>) -> ProjectsMutationRows {
-        match self {
-            Self::Assignee => ProjectsMutationRows {
-                task_assignees: rows,
-                ..ProjectsMutationRows::default()
-            },
-            Self::Reviewer => ProjectsMutationRows {
-                task_reviewers: rows,
-                ..ProjectsMutationRows::default()
-            },
-        }
+        task_person_key(task_id, self.as_str(), person_id)
     }
 }
 
@@ -84,18 +56,17 @@ pub async fn list_task_people(
     role: TaskPersonRole,
     task_id: &str,
 ) -> Result<Vec<ProjectTaskPersonRow>, String> {
-    let sql = format!(
-        "SELECT task_id, person_id, created_at
-         FROM {}
-         WHERE task_id = ?
+    sqlx::query_as::<_, ProjectTaskPersonRow>(
+        "SELECT task_id, role, person_id, created_at
+         FROM project_task_people
+         WHERE task_id = ? AND role = ?
          ORDER BY created_at ASC, person_id ASC",
-        role.table()
-    );
-    sqlx::query_as::<_, ProjectTaskPersonRow>(AssertSqlSafe(sql))
-        .bind(task_id.trim())
-        .fetch_all(pool)
-        .await
-        .map_err(|e| format!("load project task {}s: {e}", role.noun()))
+    )
+    .bind(task_id.trim())
+    .bind(role.as_str())
+    .fetch_all(pool)
+    .await
+    .map_err(|e| format!("load project task {}s: {e}", role.as_str()))
 }
 
 /// Adds a person to a task in `role`. Adding a person who already holds the role succeeds
@@ -119,20 +90,19 @@ pub async fn add_task_person(
     if task_exists.is_none() {
         return Err("project task not found".to_string());
     }
-    let insert = format!(
-        "INSERT INTO {} (task_id, person_id, sync_key)
-         VALUES (?, ?, ?)
+    let inserted = sqlx::query(
+        "INSERT INTO project_task_people (task_id, role, person_id, sync_key)
+         VALUES (?, ?, ?, ?)
          ON CONFLICT DO NOTHING",
-        role.table()
-    );
-    let inserted = sqlx::query(AssertSqlSafe(insert))
-        .bind(task_id)
-        .bind(person_id)
-        .bind(&sync_key)
-        .execute(&mut *tx)
-        .await
-        .map_err(|e| format!("add project task {}: {e}", role.noun()))?
-        .rows_affected();
+    )
+    .bind(task_id)
+    .bind(role.as_str())
+    .bind(person_id)
+    .bind(&sync_key)
+    .execute(&mut *tx)
+    .await
+    .map_err(|e| format!("add project task {}: {e}", role.as_str()))?
+    .rows_affected();
     if inserted > 0 {
         insert_task_change_event(
             &mut tx,
@@ -145,21 +115,21 @@ pub async fn add_task_person(
         .await?;
     }
     tx.commit().await.map_err(|e| format!("commit: {e}"))?;
-    let select = format!(
-        "SELECT task_id, person_id, created_at
-         FROM {}
-         WHERE task_id = ? AND person_id = ?",
-        role.table()
-    );
-    let rows = sqlx::query_as::<_, ProjectTaskPersonRow>(AssertSqlSafe(select))
-        .bind(task_id)
-        .bind(person_id)
-        .fetch_all(pool)
-        .await
-        .map_err(|e| format!("load project task {} mutation result: {e}", role.noun()))?;
+    let task_people = sqlx::query_as::<_, ProjectTaskPersonRow>(
+        "SELECT task_id, role, person_id, created_at
+         FROM project_task_people
+         WHERE task_id = ? AND role = ? AND person_id = ?",
+    )
+    .bind(task_id)
+    .bind(role.as_str())
+    .bind(person_id)
+    .fetch_all(pool)
+    .await
+    .map_err(|e| format!("load project task {} mutation result: {e}", role.as_str()))?;
     Ok(ProjectsMutationRows {
+        task_people,
         task_change_events: latest_task_change_events(pool, task_id).await?,
-        ..role.mutation_rows(rows)
+        ..ProjectsMutationRows::default()
     })
 }
 
@@ -175,17 +145,16 @@ pub async fn remove_task_person(
     let task_id = task_id.trim();
     let person_id = validate_person_id(&person_id, "person_id")?;
     let mut tx = pool.begin().await.map_err(|e| format!("begin: {e}"))?;
-    let delete = format!(
-        "DELETE FROM {} WHERE task_id = ? AND person_id = ?",
-        role.table()
-    );
-    let deleted = sqlx::query(AssertSqlSafe(delete))
-        .bind(task_id)
-        .bind(person_id)
-        .execute(&mut *tx)
-        .await
-        .map_err(|e| format!("remove project task {}: {e}", role.noun()))?
-        .rows_affected();
+    let deleted = sqlx::query(
+        "DELETE FROM project_task_people WHERE task_id = ? AND role = ? AND person_id = ?",
+    )
+    .bind(task_id)
+    .bind(role.as_str())
+    .bind(person_id)
+    .execute(&mut *tx)
+    .await
+    .map_err(|e| format!("remove project task {}: {e}", role.as_str()))?
+    .rows_affected();
     if deleted > 0 {
         insert_task_change_event(
             &mut tx,
@@ -205,7 +174,11 @@ pub async fn remove_task_person(
     };
     Ok(ProjectsMutationRows {
         task_change_events,
-        removals: vec![role.removal(task_id.to_string(), person_id.to_string())],
+        removals: vec![ProjectMutationRemoval::TaskPerson {
+            task_id: task_id.to_string(),
+            role,
+            person_id: person_id.to_string(),
+        }],
         ..ProjectsMutationRows::default()
     })
 }

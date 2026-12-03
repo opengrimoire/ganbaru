@@ -9,7 +9,7 @@ function detail(id: string, updatedAt: string, description = ""): ProjectTaskDet
       description, priority: "normal", taskType: "task", sectionOrderKey: "0",
       statusOrderKey: "0", milestone: false, createdAt: "2026-01-01", updatedAt,
     },
-    relatedTasks: [], checklistItems: [], tags: [], taskTagLinks: [], taskAssignees: [], taskReviewers: [], customFields: [],
+    relatedTasks: [], checklistItems: [], tags: [], taskTagLinks: [], taskPeople: [], customFields: [],
     customFieldOptions: [], customFieldValues: [], customFieldOptionValues: [],
     dependencies: [], eventLinks: [], taskChangeEvents: [],
   };

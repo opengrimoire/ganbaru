@@ -410,8 +410,7 @@ export interface ProjectTaskViewPage {
   columnCalculations?: ProjectTaskColumnCalculations[];
   matchedEventIds: string[];
   taskTagLinks: ProjectTaskTagLink[];
-  taskAssignees: ProjectTaskAssignee[];
-  taskReviewers: ProjectTaskReviewer[];
+  taskPeople: ProjectTaskPerson[];
   customFieldValues: ProjectCustomFieldValue[];
   customFieldOptionValues: ProjectCustomFieldOptionValue[];
   dependencies: ProjectTaskDependency[];
@@ -438,8 +437,7 @@ export interface ProjectTaskDetailData {
   checklistItems: ProjectChecklistItem[];
   tags: ProjectTag[];
   taskTagLinks: ProjectTaskTagLink[];
-  taskAssignees: ProjectTaskAssignee[];
-  taskReviewers: ProjectTaskReviewer[];
+  taskPeople: ProjectTaskPerson[];
   customFields: ProjectCustomField[];
   customFieldOptions: ProjectCustomFieldOption[];
   customFieldValues: ProjectCustomFieldValue[];
@@ -475,21 +473,19 @@ export interface ProjectTaskTagLink {
   createdAt: string;
 }
 
-/** A person who takes a part on a task, an assignee or a reviewer, named by person id. */
+/** The part a person takes on a task: doing it or reviewing it. */
+export type ProjectTaskPersonRole = "assignee" | "reviewer";
+
+/** Every task person role, in display order. */
+export const PROJECT_TASK_PERSON_ROLES: readonly ProjectTaskPersonRole[] = ["assignee", "reviewer"];
+
+/** A person who takes a part on a task in one role, named by person id. */
 export interface ProjectTaskPerson {
   taskId: string;
+  role: ProjectTaskPersonRole;
   personId: string;
   createdAt: string;
 }
-
-/** A person assigned to a task. */
-export type ProjectTaskAssignee = ProjectTaskPerson;
-
-/** A person who reviews a task. */
-export type ProjectTaskReviewer = ProjectTaskPerson;
-
-/** The part a person takes on a task: doing it or reviewing it. */
-export type ProjectTaskPersonRole = "assignee" | "reviewer";
 
 export interface ProjectCustomField {
   /** Canonical revision is available after native persistence. */
@@ -726,8 +722,7 @@ export interface ProjectsSnapshot {
   checklistItems: ProjectChecklistItem[];
   tags: ProjectTag[];
   taskTagLinks: ProjectTaskTagLink[];
-  taskAssignees: ProjectTaskAssignee[];
-  taskReviewers: ProjectTaskReviewer[];
+  taskPeople: ProjectTaskPerson[];
   customFields: ProjectCustomField[];
   customFieldOptions: ProjectCustomFieldOption[];
   customFieldValues: ProjectCustomFieldValue[];
@@ -748,8 +743,7 @@ export type ProjectMutationRemoval =
   | { kind: "checklist_item"; id: string }
   | { kind: "tag"; id: string }
   | { kind: "task_tag_link"; taskId: string; tagId: string }
-  | { kind: "task_assignee"; taskId: string; personId: string }
-  | { kind: "task_reviewer"; taskId: string; personId: string }
+  | { kind: "task_person"; taskId: string; role: ProjectTaskPersonRole; personId: string }
   | { kind: "custom_field"; id: string }
   | { kind: "custom_field_option"; id: string }
   | { kind: "custom_field_value"; taskId: string; fieldId: string }
@@ -783,8 +777,7 @@ export interface ProjectsOptionalData {
   checklistItems: ProjectChecklistItem[];
   tags: ProjectTag[];
   taskTagLinks: ProjectTaskTagLink[];
-  taskAssignees: ProjectTaskAssignee[];
-  taskReviewers: ProjectTaskReviewer[];
+  taskPeople: ProjectTaskPerson[];
   customFields: ProjectCustomField[];
   customFieldOptions: ProjectCustomFieldOption[];
   customFieldValues: ProjectCustomFieldValue[];

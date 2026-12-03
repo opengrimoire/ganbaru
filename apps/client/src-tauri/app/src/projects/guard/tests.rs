@@ -389,13 +389,14 @@ async fn copy_into_shared(who: u8) -> Result<ProjectTaskCopy, String> {
     let pool = migrated_memory_pool().await;
     shared_project(&pool, "active").await;
     insert_identity(&pool, who).await;
-    for table in ["project_task_assignees", "project_task_reviewers"] {
+    for role in ["assignee", "reviewer"] {
         for person_id in [4, 9] {
-            sqlx::query(sqlx::AssertSqlSafe(format!(
-                "INSERT INTO {table} (task_id, person_id, sync_key)
-                 VALUES (?1, ?2, '{table}-' || ?2)"
-            )))
+            sqlx::query(
+                "INSERT INTO project_task_people (task_id, role, person_id, sync_key)
+                 VALUES (?1, ?2, ?3, ?2 || '-' || ?3)",
+            )
             .bind(format!("{PRIVATE}-task"))
+            .bind(role)
             .bind(person(person_id).contact_id())
             .execute(&pool)
             .await

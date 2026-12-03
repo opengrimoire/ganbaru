@@ -1,11 +1,18 @@
 import { describe, expect, it } from "vitest";
 import { applyProjectMutation } from "./mutations";
-import type { ProjectCustomField, ProjectMutation, ProjectsSnapshot, ProjectTask } from "$lib/projects/types";
+import type {
+  ProjectCustomField,
+  ProjectMutation,
+  ProjectsSnapshot,
+  ProjectTask,
+  ProjectTaskPerson,
+  ProjectTaskPersonRole,
+} from "$lib/projects/types";
 
 function emptySnapshot(): ProjectsSnapshot {
   return {
     groups: [], projects: [], sections: [], statuses: [], priorities: [], tasks: [],
-    checklistItems: [], tags: [], taskTagLinks: [], taskAssignees: [], taskReviewers: [], customFields: [], customFieldOptions: [],
+    checklistItems: [], tags: [], taskTagLinks: [], taskPeople: [], customFields: [], customFieldOptions: [],
     customFieldValues: [], customFieldOptionValues: [], dependencies: [], eventLinks: [],
     taskChangeEvents: [], viewPreferences: [], views: [], customEmojis: [],
   };
@@ -132,17 +139,21 @@ describe("applyProjectMutation", () => {
   });
 
   it("keeps reviewers apart from assignees when one role of the same person is added or removed", () => {
-    const person = (taskId: string, personId: string) => ({ taskId, personId, createdAt: "c" });
+    const person = (taskId: string, role: ProjectTaskPersonRole, personId: string): ProjectTaskPerson =>
+      ({ taskId, role, personId, createdAt: "c" });
+    const roles = (snapshot: ProjectsSnapshot, role: ProjectTaskPersonRole) =>
+      snapshot.taskPeople.filter((row) => row.role === role).map((row) => row.personId).sort();
     const initial = mutation({
-      taskAssignees: [person("task-1", "person:ana")],
-      taskReviewers: [person("task-1", "person:ana")],
+      taskPeople: [person("task-1", "assignee", "person:ana"), person("task-1", "reviewer", "person:ana")],
     }).changed;
-    const added = applyProjectMutation(initial, mutation({ taskReviewers: [person("task-1", "person:bo")] }));
-    expect(added.taskReviewers.map((row) => row.personId).sort()).toEqual(["person:ana", "person:bo"]);
-    expect(added.taskAssignees.map((row) => row.personId)).toEqual(["person:ana"]);
+    const added = applyProjectMutation(initial, mutation({ taskPeople: [person("task-1", "reviewer", "person:bo")] }));
+    expect(roles(added, "reviewer")).toEqual(["person:ana", "person:bo"]);
+    expect(roles(added, "assignee")).toEqual(["person:ana"]);
 
-    const removed = applyProjectMutation(added, mutation({}, [{ kind: "task_reviewer", taskId: "task-1", personId: "person:ana" }]));
-    expect(removed.taskReviewers.map((row) => row.personId)).toEqual(["person:bo"]);
-    expect(removed.taskAssignees.map((row) => row.personId)).toEqual(["person:ana"]);
+    const removed = applyProjectMutation(added, mutation({}, [
+      { kind: "task_person", taskId: "task-1", role: "reviewer", personId: "person:ana" },
+    ]));
+    expect(roles(removed, "reviewer")).toEqual(["person:bo"]);
+    expect(roles(removed, "assignee")).toEqual(["person:ana"]);
   });
 });

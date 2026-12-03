@@ -137,12 +137,12 @@ fn push_slices(
     {
         Some("") => {
             query.push(
-                " AND NOT EXISTS(SELECT 1 FROM project_task_assignees a WHERE a.task_id = t.id)",
+                " AND NOT EXISTS(SELECT 1 FROM project_task_people a WHERE a.task_id = t.id AND a.role = 'assignee')",
             );
         }
         Some(person_id) => {
             query
-                .push(" AND EXISTS(SELECT 1 FROM project_task_assignees a WHERE a.task_id = t.id AND a.person_id = ")
+                .push(" AND EXISTS(SELECT 1 FROM project_task_people a WHERE a.task_id = t.id AND a.role = 'assignee' AND a.person_id = ")
                 .push_bind(person_id)
                 .push(")");
         }
@@ -242,7 +242,7 @@ async fn dashboard_counts(
             "), 0) AS due_this_week,
             COALESCE(SUM(s.terminal = 0 AND m.due_date IS NOT NULL AND NOT EXISTS(SELECT 1 FROM project_task_event_links el WHERE el.task_id = m.id AND el.link_kind = 'scheduled')), 0) AS unscheduled_due,
             COALESCE(SUM(s.terminal = 0 AND m.estimate_minutes IS NULL), 0) AS missing_estimate,
-            COALESCE(SUM(s.terminal = 0 AND NOT EXISTS(SELECT 1 FROM project_task_assignees a WHERE a.task_id = m.id)), 0) AS unassigned,
+            COALESCE(SUM(s.terminal = 0 AND NOT EXISTS(SELECT 1 FROM project_task_people a WHERE a.task_id = m.id AND a.role = 'assignee')), 0) AS unassigned,
             COALESCE(SUM(s.terminal = 0 AND ",
         );
     push_stalled(&mut query, request);
@@ -267,7 +267,7 @@ async fn dashboard_breakdown(
         ProjectDashboardDimension::Type => ("m.task_type", ""),
         ProjectDashboardDimension::Assignee => (
             "COALESCE(a.person_id, '')",
-            " LEFT JOIN project_task_assignees a ON a.task_id = m.id",
+            " LEFT JOIN project_task_people a ON a.task_id = m.id AND a.role = 'assignee'",
         ),
         ProjectDashboardDimension::Tag => (
             "COALESCE(tl.tag_id, '')",

@@ -69,8 +69,8 @@
       .filter((candidate) => candidate.parentTaskId === target.taskId && !candidate.archivedAt)
       .map((candidate) => candidate.id)];
     const assignableIds = assignable.candidates.people.map((person) => person.personId);
-    const assignees = copied.flatMap((taskId) => projects.taskAssigneesForTask(taskId).map((row) => row.personId));
-    const reviewers = copied.flatMap((taskId) => projects.taskReviewersForTask(taskId).map((row) => row.personId));
+    const assignees = copied.flatMap((taskId) => projects.taskPeopleForTask(taskId, "assignee").map((row) => row.personId));
+    const reviewers = copied.flatMap((taskId) => projects.taskPeopleForTask(taskId, "reviewer").map((row) => row.personId));
     return {
       assignees: predictedDroppedPeople(assignees, assignableIds),
       reviewers: predictedDroppedPeople(reviewers, assignableIds),

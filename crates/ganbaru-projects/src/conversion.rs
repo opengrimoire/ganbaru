@@ -1,6 +1,6 @@
 //! Projects conversion pass run at vault open, before sync captures are seeded.
 //!
-//! The order keys and Calendar replication migrations leave `'pending:' || rowid` placeholders in every `sync_key`
+//! The order keys, Calendar replication, and task people migrations leave `'pending:' || rowid` placeholders in every `sync_key`
 //! and dependency id, task event links included, and the order keys migration leaves
 //! icon references without the file size they now carry. This pass rewrites each placeholder to the key every device
 //! derives from the same row, and fills icon sizes from the vault files. It is idempotent, so a vault that is
@@ -9,15 +9,15 @@
 use std::path::Path;
 
 use ganbaru_sync_contracts::PENDING_KEY_PREFIX;
-use sqlx::{AssertSqlSafe, SqliteConnection, SqlitePool};
+use sqlx::{AssertSqlSafe, Row, SqliteConnection, SqlitePool};
 
 use crate::icons::{
     IconFile, MISSING_ICON_FALLBACK, PROJECT_ICON_REFERENCE_PREFIX, icon_asset_path,
     inspect_project_icon, is_project_icon_path, project_icon_byte_size,
 };
 use crate::keys::{
-    custom_field_value_key, dependency_key, priority_key, task_event_key, task_tag_key,
-    view_preference_key,
+    custom_field_value_key, dependency_key, priority_key, task_event_key, task_person_key,
+    task_tag_key, view_preference_key,
 };
 
 /// What one conversion pass changed.
@@ -34,51 +34,72 @@ pub struct ConversionReport {
     pub removed_emojis: u64,
 }
 
-/// A table whose placeholder keys are rewritten from two key columns.
+/// A table whose placeholder keys are rewritten from its key columns.
 struct KeyedTable {
     table: &'static str,
-    parts: [&'static str; 2],
-    derive: fn(&str, &str) -> Result<String, String>,
+    /// The key columns, in the order `derive` takes them.
+    parts: &'static [&'static str],
+    derive: fn(&[String]) -> Result<String, String>,
     /// Whether the `id` column holds the same key as `sync_key`, which only dependencies do; such a row is
     /// replaced instead of updated.
     id_is_key: bool,
 }
 
-const KEYED_TABLES: [KeyedTable; 6] = [
+/// The values of a two-column key, refusing any other count.
+fn pair(parts: &[String]) -> Result<(&str, &str), String> {
+    match parts {
+        [first, second] => Ok((first, second)),
+        _ => Err(format!("expected two key columns, found {}", parts.len())),
+    }
+}
+
+const KEYED_TABLES: [KeyedTable; 7] = [
     KeyedTable {
         table: "project_priorities",
-        parts: ["project_id", "id"],
-        derive: priority_key,
+        parts: &["project_id", "id"],
+        derive: |parts| pair(parts).and_then(|(a, b)| priority_key(a, b)),
         id_is_key: false,
     },
     KeyedTable {
         table: "project_task_dependencies",
-        parts: ["blocking_task_id", "blocked_task_id"],
-        derive: dependency_key,
+        parts: &["blocking_task_id", "blocked_task_id"],
+        derive: |parts| pair(parts).and_then(|(a, b)| dependency_key(a, b)),
         id_is_key: true,
     },
     KeyedTable {
         table: "project_task_tag_links",
-        parts: ["task_id", "tag_id"],
-        derive: task_tag_key,
+        parts: &["task_id", "tag_id"],
+        derive: |parts| pair(parts).and_then(|(a, b)| task_tag_key(a, b)),
+        id_is_key: false,
+    },
+    KeyedTable {
+        table: "project_task_people",
+        parts: &["task_id", "role", "person_id"],
+        derive: |parts| match parts {
+            [task, role, person] => task_person_key(task, role, person),
+            _ => Err(format!(
+                "expected three task person key columns, found {}",
+                parts.len()
+            )),
+        },
         id_is_key: false,
     },
     KeyedTable {
         table: "project_custom_field_values",
-        parts: ["task_id", "field_id"],
-        derive: custom_field_value_key,
+        parts: &["task_id", "field_id"],
+        derive: |parts| pair(parts).and_then(|(a, b)| custom_field_value_key(a, b)),
         id_is_key: false,
     },
     KeyedTable {
         table: "project_view_preferences",
-        parts: ["view_id", "preference_key"],
-        derive: view_preference_key,
+        parts: &["view_id", "preference_key"],
+        derive: |parts| pair(parts).and_then(|(a, b)| view_preference_key(a, b)),
         id_is_key: false,
     },
     KeyedTable {
         table: "project_task_event_links",
-        parts: ["task_id", "event_id"],
-        derive: task_event_key,
+        parts: &["task_id", "event_id"],
+        derive: |parts| pair(parts).and_then(|(a, b)| task_event_key(a, b)),
         id_is_key: false,
     },
 ];
@@ -137,18 +158,27 @@ pub async fn assert_converted(pool: &SqlitePool) -> Result<(), String> {
 const PENDING_CONDITION: &str = "substr(sync_key, 1, length(?1)) = ?1";
 
 async fn rekey_table(conn: &mut SqliteConnection, table: &KeyedTable) -> Result<u64, String> {
-    let rows = sqlx::query_as::<_, (i64, String, String)>(AssertSqlSafe(format!(
-        "SELECT rowid, {}, {} FROM {} WHERE {} ORDER BY rowid",
-        table.parts[0], table.parts[1], table.table, PENDING_CONDITION
+    let rows = sqlx::query(AssertSqlSafe(format!(
+        "SELECT rowid, {} FROM {} WHERE {} ORDER BY rowid",
+        table.parts.join(", "),
+        table.table,
+        PENDING_CONDITION
     )))
     .bind(PENDING_KEY_PREFIX)
     .fetch_all(&mut *conn)
     .await
     .map_err(|error| format!("load {} placeholder keys: {error}", table.table))?;
-    for (rowid, first, second) in &rows {
-        let key = (table.derive)(first, second)?;
+    for row in &rows {
+        let rowid: i64 = row
+            .try_get(0)
+            .map_err(|error| format!("read {} rowid: {error}", table.table))?;
+        let parts = (1..=table.parts.len())
+            .map(|index| row.try_get::<String, _>(index))
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|error| format!("read {} key columns: {error}", table.table))?;
+        let key = (table.derive)(&parts)?;
         if table.id_is_key {
-            replace_dependency(conn, *rowid, &key).await?;
+            replace_dependency(conn, rowid, &key).await?;
         } else {
             sqlx::query(AssertSqlSafe(format!(
                 "UPDATE {} SET sync_key = ?1 WHERE rowid = ?2",

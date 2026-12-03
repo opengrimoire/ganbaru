@@ -6,9 +6,8 @@ use ganbaru_projects::{
     ProjectTaskEventLinkCreate, ProjectTaskTagLinkCreate, ProjectsMutationRows,
 };
 use ganbaru_sync::manifest::vault::projects::{
-    ASSIGNEES_TABLE, DEPENDENCIES_TABLE, REVIEWERS_TABLE, TAG_LINKS_TABLE, TASKS_TABLE,
+    DEPENDENCIES_TABLE, TAG_LINKS_TABLE, TASK_PEOPLE_TABLE, TASKS_TABLE,
 };
-use ganbaru_sync_contracts::TableId;
 use tauri::{AppHandle, Runtime};
 
 use super::guard;
@@ -63,98 +62,39 @@ pub async fn projects_unlink_task_tag<R: Runtime>(
     relationship_commands::unlink_task_tag(&pool, task_id, tag_id).await
 }
 
-/// Assigns a person to a task. The person must hold access to the task's project, see
+/// Adds a person to a task in `role`. The person must hold access to the task's project, see
 /// [`guard::require_assignable`].
 #[tauri::command]
-pub async fn projects_assign_task_person<R: Runtime>(
+pub async fn projects_add_task_person<R: Runtime>(
     app: AppHandle<R>,
     db_url: String,
     task_id: String,
-    person_id: String,
-) -> Result<ProjectsMutationRows, String> {
-    add_task_person(app, db_url, TaskPersonRole::Assignee, task_id, person_id).await
-}
-
-/// Takes a person off a task, whether or not they still hold access to its project.
-#[tauri::command]
-pub async fn projects_unassign_task_person<R: Runtime>(
-    app: AppHandle<R>,
-    db_url: String,
-    task_id: String,
-    person_id: String,
-) -> Result<ProjectsMutationRows, String> {
-    remove_task_person(app, db_url, TaskPersonRole::Assignee, task_id, person_id).await
-}
-
-/// Adds a reviewer to a task. A reviewer follows the rules of an assignee, see
-/// [`guard::require_assignable`].
-#[tauri::command]
-pub async fn projects_add_task_reviewer<R: Runtime>(
-    app: AppHandle<R>,
-    db_url: String,
-    task_id: String,
-    person_id: String,
-) -> Result<ProjectsMutationRows, String> {
-    add_task_person(app, db_url, TaskPersonRole::Reviewer, task_id, person_id).await
-}
-
-/// Takes a reviewer off a task, whether or not they still hold access to its project.
-#[tauri::command]
-pub async fn projects_remove_task_reviewer<R: Runtime>(
-    app: AppHandle<R>,
-    db_url: String,
-    task_id: String,
-    person_id: String,
-) -> Result<ProjectsMutationRows, String> {
-    remove_task_person(app, db_url, TaskPersonRole::Reviewer, task_id, person_id).await
-}
-
-/// The replicated table that holds the people of `role`.
-fn people_table(role: TaskPersonRole) -> TableId {
-    match role {
-        TaskPersonRole::Assignee => ASSIGNEES_TABLE,
-        TaskPersonRole::Reviewer => REVIEWERS_TABLE,
-    }
-}
-
-/// Adds a person who may be assigned in the task's project to the task in `role`.
-async fn add_task_person<R: Runtime>(
-    app: AppHandle<R>,
-    db_url: String,
     role: TaskPersonRole,
-    task_id: String,
     person_id: String,
 ) -> Result<ProjectsMutationRows, String> {
     let pool = connect_sqlite(app, db_url).await?;
     guard::require(
         &pool,
-        &[SharedWrite::under(
-            people_table(role),
-            TASKS_TABLE,
-            &task_id,
-        )],
+        &[SharedWrite::under(TASK_PEOPLE_TABLE, TASKS_TABLE, &task_id)],
     )
     .await?;
     guard::require_assignable(&pool, &task_id, &person_id).await?;
     task_people::add_task_person(&pool, role, task_id, person_id).await
 }
 
-/// Takes a person out of `role` on a task.
-async fn remove_task_person<R: Runtime>(
+/// Takes a person out of `role` on a task, whether or not they still hold access to its project.
+#[tauri::command]
+pub async fn projects_remove_task_person<R: Runtime>(
     app: AppHandle<R>,
     db_url: String,
-    role: TaskPersonRole,
     task_id: String,
+    role: TaskPersonRole,
     person_id: String,
 ) -> Result<ProjectsMutationRows, String> {
     let pool = connect_sqlite(app, db_url).await?;
     guard::require(
         &pool,
-        &[SharedWrite::under(
-            people_table(role),
-            TASKS_TABLE,
-            &task_id,
-        )],
+        &[SharedWrite::under(TASK_PEOPLE_TABLE, TASKS_TABLE, &task_id)],
     )
     .await?;
     task_people::remove_task_person(&pool, role, task_id, person_id).await

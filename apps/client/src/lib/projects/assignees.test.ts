@@ -18,7 +18,7 @@ import {
   type OwnPerson,
   type OwnPersonRead,
 } from "./assignees";
-import type { ProjectTaskAssignee } from "./types";
+import type { ProjectTaskPerson } from "./types";
 
 const scope = { kind: "project", rootKey: "p1" } as const;
 const own: OwnPerson = { personId: "person:own", personKey: "key-own" };
@@ -61,8 +61,8 @@ function access(overrides: Partial<ScopeAccess> = {}): ScopeAccess {
   };
 }
 
-function assignee(personId: string): ProjectTaskAssignee {
-  return { taskId: "t1", personId, createdAt: "2026-11-27T10:00:00.000Z" };
+function assignee(personId: string): ProjectTaskPerson {
+  return { taskId: "t1", role: "assignee", personId, createdAt: "2026-11-27T10:00:00.000Z" };
 }
 
 const team = access({

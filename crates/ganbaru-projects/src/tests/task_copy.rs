@@ -108,12 +108,13 @@ async fn dress_source(pool: &SqlitePool, people: &[String]) {
             .await
             .unwrap_or_else(|error| panic!("dress source {what}: {error}"));
     }
-    for table in ["project_task_assignees", "project_task_reviewers"] {
+    for role in ["assignee", "reviewer"] {
         for person_id in people {
-            sqlx::query(sqlx::AssertSqlSafe(format!(
-                "INSERT INTO {table} (task_id, person_id, sync_key)
-                 VALUES ('task-a', ?1, '{table}-' || ?1)"
-            )))
+            sqlx::query(
+                "INSERT INTO project_task_people (task_id, role, person_id, sync_key)
+                 VALUES ('task-a', ?1, ?2, ?1 || '-' || ?2)",
+            )
+            .bind(role)
             .bind(person_id)
             .execute(pool)
             .await
@@ -221,19 +222,21 @@ fn copy_keeps_the_task_fields_and_maps_its_rows_to_the_destination() {
             vec!["tag-b".to_string()],
             "only tags the destination names"
         );
-        let people: Vec<String> =
-            sqlx::query_scalar("SELECT person_id FROM project_task_assignees WHERE task_id = ?")
-                .bind(&copy.task_id)
-                .fetch_all(&pool)
-                .await
-                .unwrap();
+        let people: Vec<String> = sqlx::query_scalar(
+            "SELECT person_id FROM project_task_people WHERE task_id = ? AND role = 'assignee'",
+        )
+        .bind(&copy.task_id)
+        .fetch_all(&pool)
+        .await
+        .unwrap();
         assert_eq!(people, vec![kept.clone()]);
-        let reviewers: Vec<String> =
-            sqlx::query_scalar("SELECT person_id FROM project_task_reviewers WHERE task_id = ?")
-                .bind(&copy.task_id)
-                .fetch_all(&pool)
-                .await
-                .unwrap();
+        let reviewers: Vec<String> = sqlx::query_scalar(
+            "SELECT person_id FROM project_task_people WHERE task_id = ? AND role = 'reviewer'",
+        )
+        .bind(&copy.task_id)
+        .fetch_all(&pool)
+        .await
+        .unwrap();
         assert_eq!(reviewers, vec![kept]);
 
         for (table, sql) in [

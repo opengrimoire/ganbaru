@@ -18,13 +18,13 @@ use crate::codec;
 use crate::hooks::{ChangeSink, HookFuture, Hooks, MaterializeHook};
 use crate::manifest::TableSpec;
 use crate::manifest::vault::projects::{
-    ADAPTER, ASSIGNEES_TABLE, CHANGE_EVENTS_TABLE, CHECKLIST_TABLE, DEPENDENCIES_TABLE, DOMAIN,
-    EMOJIS_TABLE, FIELDS_TABLE, FOLDERS_TABLE, GROUPS_TABLE, ICON_CLASS, OPTION_VALUES,
-    PRIORITIES_TABLE, PROJECTS_TABLE, REVIEWERS_TABLE, SECTIONS_TABLE, STATUSES_TABLE,
-    TAG_LINKS_TABLE, TASKS_TABLE, VALUES_TABLE, VIEW_PREFERENCES_TABLE, assignee_group,
-    change_event_group, dependency_group, emoji_group, field_group, folder_group, group_group,
-    priority_group, project_group, reviewer_group, section_group, status_group, tag_link_group,
-    task_group, value_group, view_preference_group,
+    ADAPTER, CHANGE_EVENTS_TABLE, CHECKLIST_TABLE, DEPENDENCIES_TABLE, DOMAIN, EMOJIS_TABLE,
+    FIELDS_TABLE, FOLDERS_TABLE, GROUPS_TABLE, ICON_CLASS, OPTION_VALUES, PRIORITIES_TABLE,
+    PROJECTS_TABLE, SECTIONS_TABLE, STATUSES_TABLE, TAG_LINKS_TABLE, TASK_PEOPLE_TABLE,
+    TASKS_TABLE, VALUES_TABLE, VIEW_PREFERENCES_TABLE, change_event_group, dependency_group,
+    emoji_group, field_group, folder_group, group_group, priority_group, project_group,
+    section_group, status_group, tag_link_group, task_group, task_person_group, value_group,
+    view_preference_group,
 };
 
 /// `kind` of a working folder the project owns.
@@ -185,6 +185,7 @@ mod allowed {
     pub const STATUS_CATEGORIES: &[&str] = &["not_started", "active", "blocked", "done"];
     pub const TASK_TYPES: &[&str] = &["task", "milestone", "bug", "habit"];
     pub const DEPENDENCY_TYPES: &[&str] = &["blocks"];
+    pub const TASK_PERSON_ROLES: &[&str] = &["assignee", "reviewer"];
     pub const FIELD_TYPES: &[&str] = &[
         "text",
         "number",
@@ -581,15 +582,14 @@ fn optional_person_id(field: &Field, what: &'static str) -> Result<(), AdapterEr
     }
 }
 
-/// The identity of a task assignee or reviewer names a task and a person id. `what` names the
-/// identity, its task, and its person in refusals.
-fn task_person_identity(value: &Value, what: [&'static str; 3]) -> Result<(), AdapterError> {
-    let [identity, task_what, person_what] = what;
-    let [task, person] = fields(value, identity)?;
-    required(task, task_what)?;
+/// The identity of a task person names a task, a known role, and a person id.
+fn task_person_identity(value: &Value) -> Result<(), AdapterError> {
+    let [task, role, person] = fields(value, "project task person")?;
+    required(task, "project task person task")?;
+    one_of(role, allowed::TASK_PERSON_ROLES, "project task person role")?;
     match person {
         Field::Text(id) if ganbaru_contacts::is_contact_id(id) => Ok(()),
-        _ => Err(AdapterError(person_what)),
+        _ => Err(AdapterError("project task person")),
     }
 }
 
@@ -767,22 +767,9 @@ impl DomainAdapter for ProjectsAdapter {
                 )?;
                 optional_person_id(actor, "project task change event actor")
             }
-            ASSIGNEES_TABLE if group == assignee_group::IDENTITY => task_person_identity(
-                value,
-                [
-                    "project task assignee",
-                    "project task assignee task",
-                    "project task assignee person",
-                ],
-            ),
-            REVIEWERS_TABLE if group == reviewer_group::IDENTITY => task_person_identity(
-                value,
-                [
-                    "project task reviewer",
-                    "project task reviewer task",
-                    "project task reviewer person",
-                ],
-            ),
+            TASK_PEOPLE_TABLE if group == task_person_group::IDENTITY => {
+                task_person_identity(value)
+            }
             VIEW_PREFERENCES_TABLE if group == view_preference_group::IDENTITY => {
                 required_identity(value, "project view preference identity")
             }
@@ -1267,28 +1254,45 @@ mod tests {
     const PERSON: &str = "person:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
 
     #[test]
-    fn task_assignees_and_reviewers_name_a_task_and_a_person_id() {
+    fn task_people_name_a_task_a_known_role_and_a_person_id() {
         let adapter = ProjectsAdapter;
-        let identity = |task: Field, person: Field| value(vec![task, person]);
-        for (table, group) in [
-            (ASSIGNEES_TABLE, assignee_group::IDENTITY),
-            (REVIEWERS_TABLE, reviewer_group::IDENTITY),
-        ] {
+        let (table, group) = (TASK_PEOPLE_TABLE, task_person_group::IDENTITY);
+        let identity = |task: Field, role: Field, person: Field| value(vec![task, role, person]);
+        for role in ["assignee", "reviewer"] {
             assert!(
                 adapter
-                    .validate(table, group, &identity(text("task-a"), text(PERSON)))
+                    .validate(
+                        table,
+                        group,
+                        &identity(text("task-a"), text(role), text(PERSON))
+                    )
                     .is_ok()
             );
             for bad in [text("not-a-person"), Field::Null] {
                 assert!(
                     adapter
-                        .validate(table, group, &identity(text("task-a"), bad))
+                        .validate(table, group, &identity(text("task-a"), text(role), bad))
                         .is_err()
                 );
             }
             assert!(
                 adapter
-                    .validate(table, group, &identity(Field::Null, text(PERSON)))
+                    .validate(
+                        table,
+                        group,
+                        &identity(Field::Null, text(role), text(PERSON))
+                    )
+                    .is_err()
+            );
+        }
+        for bad_role in [text("owner"), text(""), Field::Null] {
+            assert!(
+                adapter
+                    .validate(
+                        table,
+                        group,
+                        &identity(text("task-a"), bad_role, text(PERSON))
+                    )
                     .is_err()
             );
         }

@@ -20,8 +20,8 @@ import type {
   ProjectTaskChangeEvent,
   ProjectTaskDependency,
   ProjectTaskEventLink,
-  ProjectTaskAssignee,
-  ProjectTaskReviewer,
+  ProjectTaskPerson,
+  ProjectTaskPersonRole,
   ProjectTaskTagLink,
 } from "$lib/projects/types";
 
@@ -254,22 +254,14 @@ export function taskTagLinksForTask(
   return taskId ? copy(projectLoadedDataIndex(source).taskTagLinksByTask.get(taskId)) : [];
 }
 
-/** The people assigned to `taskId`, in the order they were assigned. */
-export function taskAssigneesForTask(
+/** The people in `role` on `taskId`, in the order they were added. */
+export function taskPeopleForTask(
   source: ProjectLoadedDataIndexSource,
   taskId: string | null | undefined,
-): ProjectTaskAssignee[] {
-  return taskId ? copy(projectLoadedDataIndex(source).taskAssigneesByTask.get(taskId)) : [];
+  role: ProjectTaskPersonRole,
+): ProjectTaskPerson[] {
+  return taskId ? copy(projectLoadedDataIndex(source).taskPeopleByTaskRole.get(projectPairKey(taskId, role))) : [];
 }
-
-/** The people reviewing `taskId`, in the order they were added. */
-export function taskReviewersForTask(
-  source: ProjectLoadedDataIndexSource,
-  taskId: string | null | undefined,
-): ProjectTaskReviewer[] {
-  return taskId ? copy(projectLoadedDataIndex(source).taskReviewersByTask.get(taskId)) : [];
-}
-
 export function tagsForTask(
   source: ProjectLoadedDataIndexSource,
   taskId: string | null | undefined,
@@ -388,8 +380,7 @@ function snapshotWithoutProjectData(source: ProjectsSnapshot, projectId: string)
     checklistItems: source.checklistItems.filter((item) => !taskIds.has(item.taskId)),
     tags: source.tags.filter((tag) => tag.projectId !== projectId),
     taskTagLinks: source.taskTagLinks.filter((link) => !taskIds.has(link.taskId) && !tagIds.has(link.tagId)),
-    taskAssignees: source.taskAssignees.filter((assignee) => !taskIds.has(assignee.taskId)),
-    taskReviewers: source.taskReviewers.filter((reviewer) => !taskIds.has(reviewer.taskId)),
+    taskPeople: source.taskPeople.filter((person) => !taskIds.has(person.taskId)),
     customFields: source.customFields.filter((field) => field.projectId !== projectId),
     customFieldOptions: source.customFieldOptions.filter((option) => !fieldIds.has(option.fieldId)),
     customFieldValues: source.customFieldValues.filter((value) =>
@@ -426,8 +417,7 @@ export function mergeProjectSnapshot(
     checklistItems: [...base.checklistItems, ...incoming.checklistItems],
     tags: [...base.tags, ...incoming.tags],
     taskTagLinks: [...base.taskTagLinks, ...incoming.taskTagLinks],
-    taskAssignees: [...base.taskAssignees, ...incoming.taskAssignees],
-    taskReviewers: [...base.taskReviewers, ...incoming.taskReviewers],
+    taskPeople: [...base.taskPeople, ...incoming.taskPeople],
     customFields: [...base.customFields, ...incoming.customFields],
     customFieldOptions: [...base.customFieldOptions, ...incoming.customFieldOptions],
     customFieldValues: [...base.customFieldValues, ...incoming.customFieldValues],

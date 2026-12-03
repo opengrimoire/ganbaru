@@ -10,7 +10,7 @@
 //! personal choices a shared project holds only empty.
 
 use serde::{Deserialize, Serialize};
-use sqlx::{AssertSqlSafe, Sqlite, SqlitePool, Transaction};
+use sqlx::{Sqlite, SqlitePool, Transaction};
 
 use super::history::{current_timestamp, insert_task_change_event, status_is_terminal};
 use super::keys::{new_row_id, task_tag_key};
@@ -198,10 +198,9 @@ impl Copier<'_> {
         insert_task_change_event(tx, &id, "created", None, None, None).await?;
         copy_checklist(tx, &source.id, &id).await?;
         self.copy_tags(tx, &source.id, &id).await?;
-        self.copy_people(tx, TaskPersonRole::Assignee, &source.id, &id)
-            .await?;
-        self.copy_people(tx, TaskPersonRole::Reviewer, &source.id, &id)
-            .await?;
+        for role in TaskPersonRole::ALL {
+            self.copy_people(tx, role, &source.id, &id).await?;
+        }
         Ok(id)
     }
 
@@ -266,12 +265,12 @@ impl Copier<'_> {
         source_id: &str,
         copy_id: &str,
     ) -> Result<(), String> {
-        let table = role.table();
-        let people: Vec<String> = sqlx::query_scalar(AssertSqlSafe(format!(
-            "SELECT person_id FROM {table} WHERE task_id = ?
-             ORDER BY created_at, person_id"
-        )))
+        let people: Vec<String> = sqlx::query_scalar(
+            "SELECT person_id FROM project_task_people WHERE task_id = ? AND role = ?
+             ORDER BY created_at, person_id",
+        )
         .bind(source_id)
+        .bind(role.as_str())
         .fetch_all(&mut **tx)
         .await
         .map_err(|e| format!("load project task {} to copy: {e}", role.history_field()))?;
@@ -280,10 +279,12 @@ impl Copier<'_> {
                 self.dropped(role).push(person_id);
                 continue;
             }
-            sqlx::query(AssertSqlSafe(format!(
-                "INSERT INTO {table} (task_id, person_id, sync_key) VALUES (?, ?, ?)"
-            )))
+            sqlx::query(
+                "INSERT INTO project_task_people (task_id, role, person_id, sync_key)
+                 VALUES (?, ?, ?, ?)",
+            )
             .bind(copy_id)
+            .bind(role.as_str())
             .bind(&person_id)
             .bind(role.row_key(copy_id, &person_id)?)
             .execute(&mut **tx)

@@ -16,9 +16,7 @@ import type {
   ProjectTaskChangeEvent,
   ProjectTaskDependency,
   ProjectTaskEventLink,
-  ProjectTaskAssignee,
   ProjectTaskPerson,
-  ProjectTaskReviewer,
   ProjectTaskTagLink,
   ProjectViewPreference,
 } from "$lib/projects/types";
@@ -68,10 +66,8 @@ export interface ProjectLoadedDataIndex {
   readonly taskTagLinksByTask: ReadonlyMap<string, readonly ProjectTaskTagLink[]>;
   readonly taskTagLinkByKey: ReadonlyMap<string, ProjectTaskTagLink>;
   readonly tagsByTask: ReadonlyMap<string, readonly ProjectTag[]>;
-  /** Assignees by task, in the order they were assigned. */
-  readonly taskAssigneesByTask: ReadonlyMap<string, readonly ProjectTaskAssignee[]>;
-  /** Reviewers by task, in the order they were added. */
-  readonly taskReviewersByTask: ReadonlyMap<string, readonly ProjectTaskReviewer[]>;
+  /** People by task and role, keyed by `projectPairKey` of the task id and role, oldest first. */
+  readonly taskPeopleByTaskRole: ReadonlyMap<string, readonly ProjectTaskPerson[]>;
   unlinkedTagsForTask(task: ProjectTask): readonly ProjectTag[];
   readonly customFieldById: ReadonlyMap<string, ProjectCustomField>;
   readonly customFieldsByProject: ReadonlyMap<string, readonly ProjectCustomField[]>;
@@ -261,8 +257,7 @@ export function buildProjectLoadedDataIndex(source: ProjectsSnapshot): ProjectLo
     taskTagLinkByKey.set(projectPairKey(link.taskId, link.tagId), link);
     append(taskTagLinksByTask, link.taskId, link);
   }
-  const taskAssigneesByTask = peopleByTask(source.taskAssignees);
-  const taskReviewersByTask = peopleByTask(source.taskReviewers);
+  const taskPeopleByTaskRole = peopleByTaskRole(source.taskPeople);
   const tagsByTask = new Map<string, ProjectTag[]>();
   for (const [taskId, links] of taskTagLinksByTask) {
     const tags = links.flatMap((link) => {
@@ -399,8 +394,7 @@ export function buildProjectLoadedDataIndex(source: ProjectsSnapshot): ProjectLo
     taskTagLinkByKey,
     tagsByTask,
     unlinkedTagsForTask: readUnlinkedTagsForTask,
-    taskAssigneesByTask,
-    taskReviewersByTask,
+    taskPeopleByTaskRole,
     customFieldById,
     customFieldsByProject,
     customFieldByProjectAndName,
@@ -462,10 +456,10 @@ export function projectLoadedDataIndex(
   return index;
 }
 
-/** People of one role grouped by task, each task's people in the order they were added. */
-function peopleByTask(people: readonly ProjectTaskPerson[]): Map<string, ProjectTaskPerson[]> {
+/** People grouped by task and role, each group in the order its people were added. */
+function peopleByTaskRole(people: readonly ProjectTaskPerson[]): Map<string, ProjectTaskPerson[]> {
   const byTask = new Map<string, ProjectTaskPerson[]>();
-  for (const person of people) append(byTask, person.taskId, person);
+  for (const person of people) append(byTask, projectPairKey(person.taskId, person.role), person);
   for (const rows of byTask.values()) {
     rows.sort((left, right) =>
       left.createdAt.localeCompare(right.createdAt) || left.personId.localeCompare(right.personId));

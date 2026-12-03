@@ -1,33 +1,67 @@
 /** The longest channel name, in characters, the backend accepts. */
 export const MAX_CHANNEL_NAME_LENGTH = 80;
 
-/** Leading whitespace and the `#` people type out of habit, which a name never starts with. */
-const LEADING_PREFIX = /^[\s#]+/u;
-/** A run of whitespace with the dashes around it, which becomes one dash. */
-const WHITESPACE_RUN = /-*\s[\s-]*/gu;
-/** Control characters and path separators, which a name never holds. */
-const UNSUPPORTED_CHARACTERS = /[\p{Cc}/\\]/gu;
-/** Dashes at either end of a finished name. */
-const EDGE_DASHES = /^-+|-+$/gu;
+/** Whitespace, which separates words. Matches the Unicode White_Space property the backend uses. */
+const WHITESPACE = /^\p{White_Space}$/u;
+/** Apostrophes, emoji variation selectors, and invisible characters, which a name drops. */
+const DROPPED = /^['‘’︀-️\u{E0100}-\u{E01EF}\p{C}]$/u;
+/** Letters, marks, numbers, and the underscore, which a name keeps. */
+const KEPT = /^[\p{L}\p{Mn}\p{Mc}\p{N}_]$/u;
+/** Dashes at the end of a draft. */
+const TRAILING_DASHES = /-+$/u;
+
+/** What a channel name does with one character of the lowercase text. */
+type NameCharacter = "kept" | "dash" | "separator" | "dropped";
+
+function nameCharacter(character: string): NameCharacter {
+  if (character === "-") return "dash";
+  if (WHITESPACE.test(character)) return "separator";
+  if (DROPPED.test(character)) return "dropped";
+  if (KEPT.test(character)) return "kept";
+  return "separator";
+}
 
 /**
- * A channel name as the person types it: lowercase, with each run of spaces turned into one dash and characters a
- * name cannot hold dropped. A trailing dash stays so the next word can follow it.
+ * A channel name as the person types it, under the backend's rule: lowercase in NFC and made of letters, marks,
+ * numbers, underscores, and dashes. Each run of whitespace, punctuation, or symbols (emoji included) and the dashes
+ * around it becomes one dash, and apostrophes and invisible characters are dropped. Agents read and write channel
+ * names, so they hold no symbols. Nothing leads the draft, and a trailing dash stays so the next word can follow it.
  *
  * @param value The text in the name field.
  */
 export function channelNameDraft(value: string): string {
-  return value.replace(LEADING_PREFIX, "").toLowerCase().replace(WHITESPACE_RUN, "-").replace(UNSUPPORTED_CHARACTERS, "");
+  let draft = "";
+  let dashes = "";
+  let separated = false;
+  for (const character of value.toLowerCase().normalize("NFC")) {
+    switch (nameCharacter(character)) {
+      case "kept":
+        if (draft) draft += separated ? "-" : dashes;
+        dashes = "";
+        separated = false;
+        draft += character;
+        break;
+      case "dash":
+        dashes += "-";
+        break;
+      case "separator":
+        separated = true;
+        break;
+      case "dropped":
+        break;
+    }
+  }
+  return draft ? draft + (separated ? "-" : dashes) : "";
 }
 
 /**
- * The channel name a draft saves as, which matches the name the backend stores: the draft without dashes at its ends.
+ * The channel name a draft saves as, which matches the name the backend stores: the draft without trailing dashes.
  * Empty when nothing nameable is left.
  *
  * @param value The text in the name field.
  */
 export function channelName(value: string): string {
-  return channelNameDraft(value).replace(EDGE_DASHES, "");
+  return channelNameDraft(value).replace(TRAILING_DASHES, "");
 }
 
 /**

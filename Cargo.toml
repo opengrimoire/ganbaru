@@ -103,6 +103,8 @@ hpke = { version = "=0.14.1", default-features = false, features = ["alloc", "ge
 hyper = { version = "1.10.1", default-features = false, features = ["http1", "server"] }
 hyper-util = { version = "0.1.20", default-features = false, features = ["service", "tokio"] }
 if-addrs = { version = "=0.15.0", features = ["link-local"] }
+icu_normalizer = { version = "2.2.0", default-features = false, features = ["compiled_data"] }
+icu_properties = { version = "2.2.0", default-features = false, features = ["compiled_data"] }
 jiff = { version = "0.2.37", default-features = false, features = [
   "std",
   "tz-system",

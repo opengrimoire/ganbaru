@@ -13,6 +13,9 @@ use ganbaru_chat_contracts::models::{
     ChatErrorCode, ChatResult, ChatWorkAssignmentState, UtcTimestamp,
 };
 use ganbaru_sync::manifest::scopes::Capability;
+use icu_normalizer::ComposingNormalizerBorrowed;
+use icu_properties::CodePointMapData;
+use icu_properties::props::{GeneralCategory, GeneralCategoryGroup};
 use serde::{Deserialize, Serialize};
 use sqlx::{AssertSqlSafe, Row, SqlitePool};
 use std::time::SystemTime;
@@ -1068,52 +1071,92 @@ async fn require_unique_name(
     Ok(())
 }
 
-/// The name a channel stores for `value`: lowercase, without a leading `#`, with each run of
-/// whitespace and the dashes around it turned into one dash, and without dashes at its ends. The
-/// client's name field applies the same rule as the person types. Refuses an empty or overlong
-/// name and one holding control characters or path separators.
+/// The name a channel stores for `value`: lowercase in NFC, made of letters, marks, numbers,
+/// underscores, and dashes. Each run of whitespace, punctuation, or symbols (emoji included) and
+/// the dashes around it becomes one dash; apostrophes, variation selectors, and invisible
+/// characters are dropped; and no dash starts or ends the name. Agents read and write channel
+/// names, so they hold no symbols. The client's name field applies the same rule as the person
+/// types. Refuses a name that ends up empty or longer than 80 characters.
 pub(crate) fn normalized_channel_name(value: &str) -> ChatResult<String> {
-    let lowered = value
-        .trim_start_matches(|character: char| character == '#' || character.is_whitespace())
-        .to_lowercase();
-    let normalized = dashed_whitespace(&lowered).trim_matches('-').to_string();
+    let normalized = channel_name_text(value);
     if normalized.is_empty() || normalized.chars().count() > MAX_CHANNEL_NAME_CHARS {
         return Err(ChatError::validation(
             "name",
             "Channel name must contain 1 to 80 characters",
         ));
     }
-    if normalized
-        .chars()
-        .any(|character| character.is_control() || matches!(character, '/' | '\\'))
-    {
-        return Err(ChatError::validation(
-            "name",
-            "Channel name cannot contain control characters or path separators",
-        ));
-    }
     Ok(normalized)
 }
 
-/// `value` with each run of whitespace and dashes that holds whitespace turned into one dash. A
-/// run of dashes alone stays as written.
-fn dashed_whitespace(value: &str) -> String {
-    let mut dashed = String::with_capacity(value.len());
-    let mut run = String::new();
-    let mut run_has_whitespace = false;
-    for character in value.chars() {
-        if character == '-' || character.is_whitespace() {
-            run.push(character);
-            run_has_whitespace |= character.is_whitespace();
-            continue;
-        }
-        dashed.push_str(if run_has_whitespace { "-" } else { &run });
-        run.clear();
-        run_has_whitespace = false;
-        dashed.push(character);
+/// What a channel name does with one character of the lowercase text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum NameCharacter {
+    /// A letter, mark, number, or underscore, which the name keeps.
+    Kept,
+    /// A dash, which stays as typed unless a separator joins its run.
+    Dash,
+    /// Whitespace, punctuation, or a symbol, which separates words.
+    Separator,
+    /// An apostrophe, variation selector, or invisible character, which the name drops.
+    Dropped,
+}
+
+fn name_character(character: char) -> NameCharacter {
+    if character == '-' {
+        return NameCharacter::Dash;
     }
-    dashed.push_str(if run_has_whitespace { "-" } else { &run });
-    dashed
+    if character == '_' {
+        return NameCharacter::Kept;
+    }
+    if character.is_whitespace() {
+        return NameCharacter::Separator;
+    }
+    if matches!(
+        character,
+        '\'' | '\u{2018}' | '\u{2019}' | '\u{FE00}'..='\u{FE0F}' | '\u{E0100}'..='\u{E01EF}'
+    ) {
+        return NameCharacter::Dropped;
+    }
+    let category = CodePointMapData::<GeneralCategory>::new().get(character);
+    let kept = [
+        GeneralCategoryGroup::Letter,
+        GeneralCategoryGroup::NonspacingMark,
+        GeneralCategoryGroup::SpacingMark,
+        GeneralCategoryGroup::Number,
+    ];
+    if kept.iter().any(|group| group.contains(category)) {
+        NameCharacter::Kept
+    } else if GeneralCategoryGroup::Other.contains(category) {
+        NameCharacter::Dropped
+    } else {
+        NameCharacter::Separator
+    }
+}
+
+/// `value` lowercased, in NFC, and reduced to the characters a channel name keeps, with each run
+/// of separators and dashes between them written as one dash or as the dashes typed alone.
+fn channel_name_text(value: &str) -> String {
+    let lowered = value.to_lowercase();
+    let composed = ComposingNormalizerBorrowed::new_nfc().normalize(&lowered);
+    let mut name = String::with_capacity(composed.len());
+    let mut dashes = String::new();
+    let mut separated = false;
+    for character in composed.chars() {
+        match name_character(character) {
+            NameCharacter::Kept => {
+                if !name.is_empty() {
+                    name.push_str(if separated { "-" } else { &dashes });
+                }
+                dashes.clear();
+                separated = false;
+                name.push(character);
+            }
+            NameCharacter::Dash => dashes.push('-'),
+            NameCharacter::Separator => separated = true,
+            NameCharacter::Dropped => {}
+        }
+    }
+    name
 }
 
 fn normalized_topic(value: &str) -> ChatResult<String> {

@@ -38,6 +38,8 @@ ganbaru-sync-contracts = { workspace = true }
 ganbaru-sync-replica = { workspace = true }
 ganbaru-themes = { workspace = true }
 ganbaru-working-folders = { workspace = true }
+icu_normalizer = { workspace = true }
+icu_properties = { workspace = true }
 jiff = { workspace = true }
 reqwest = { workspace = true }
 rustls = { workspace = true }

@@ -19,9 +19,35 @@ describe("Channel name drafts", () => {
     expect(channelNameDraft("a--b")).toBe("a--b");
   });
 
-  it("drops a leading hash, leading spaces, control characters, and path separators", () => {
+  it("drops a leading hash and leading spaces", () => {
     expect(channelNameDraft("  #Design")).toBe("design");
-    expect(channelNameDraft("a/b\\c\u0007d")).toBe("abcd");
+  });
+
+  it("turns punctuation and symbols, emoji included, into dashes", () => {
+    expect(channelNameDraft("v1.2")).toBe("v1-2");
+    expect(channelNameDraft("Q&A")).toBe("q-a");
+    expect(channelNameDraft("a/b\\c|d")).toBe("a-b-c-d");
+    expect(channelNameDraft("rocket 🚀 launch")).toBe("rocket-launch");
+    expect(channelNameDraft("🔊｜lounge")).toBe("lounge");
+    expect(channelNameDraft("design_review")).toBe("design_review");
+  });
+
+  it("drops apostrophes and invisible characters", () => {
+    expect(channelNameDraft("Don't panic")).toBe("dont-panic");
+    expect(channelNameDraft("team’s")).toBe("teams");
+    expect(channelNameDraft("a\u0007b​c")).toBe("abc");
+    expect(channelNameDraft("ok️")).toBe("ok");
+  });
+
+  it("keeps letters and marks of every script", () => {
+    expect(channelNameDraft("週次 計画")).toBe("週次-計画");
+    expect(channelNameDraft("ภาษาไทย")).toBe("ภาษาไทย");
+    expect(channelNameDraft("हिन्दी चैनल")).toBe("हिन्दी-चैनल");
+  });
+
+  it("composes accents typed either way into the same name", () => {
+    expect(channelNameDraft("café")).toBe(channelNameDraft("café"));
+    expect(channelNameDraft("café")).toHaveLength(4);
   });
 
   it("turns a pasted line break into a dash", () => {
@@ -41,6 +67,7 @@ describe("Channel names", () => {
 
   it("is empty when nothing nameable remains", () => {
     expect(channelName("  # - ")).toBe("");
+    expect(channelName("🚀 ✨")).toBe("");
   });
 });
 

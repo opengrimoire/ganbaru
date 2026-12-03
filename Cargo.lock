@@ -2294,6 +2294,8 @@ dependencies = [
  "gtk",
  "hyper",
  "hyper-util",
+ "icu_normalizer",
+ "icu_properties",
  "if-addrs",
  "jiff",
  "keyring",

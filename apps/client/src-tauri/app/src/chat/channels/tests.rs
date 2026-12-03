@@ -636,21 +636,78 @@ mod attention {
 fn channel_names_are_lowercase_with_dashes_for_spaces() {
     use super::normalized_channel_name;
     assert_eq!(normalized_channel_name("Test").unwrap(), "test");
-    assert_eq!(normalized_channel_name("Test channel").unwrap(), "test-channel");
-    assert_eq!(normalized_channel_name(" # Release - notes ").unwrap(), "release-notes");
-    assert_eq!(normalized_channel_name("first\n\tsecond").unwrap(), "first-second");
+    assert_eq!(
+        normalized_channel_name("Test channel").unwrap(),
+        "test-channel"
+    );
+    assert_eq!(
+        normalized_channel_name(" # Release - notes ").unwrap(),
+        "release-notes"
+    );
+    assert_eq!(
+        normalized_channel_name("first\n\tsecond").unwrap(),
+        "first-second"
+    );
     assert_eq!(normalized_channel_name("a--b").unwrap(), "a--b");
     assert_eq!(normalized_channel_name("-launch-").unwrap(), "launch");
-    assert_eq!(normalized_channel_name("Ñandú Équipe").unwrap(), "ñandú-équipe");
+    assert_eq!(
+        normalized_channel_name("Ñandú Équipe").unwrap(),
+        "ñandú-équipe"
+    );
 }
 
 #[test]
-fn channel_names_refuse_empty_overlong_and_unsafe_text() {
+fn channel_names_turn_punctuation_and_symbols_into_dashes() {
+    use super::normalized_channel_name;
+    assert_eq!(normalized_channel_name("v1.2").unwrap(), "v1-2");
+    assert_eq!(normalized_channel_name("Q&A").unwrap(), "q-a");
+    assert_eq!(normalized_channel_name("a/b\\c|d").unwrap(), "a-b-c-d");
+    assert_eq!(
+        normalized_channel_name("rocket 🚀 launch").unwrap(),
+        "rocket-launch"
+    );
+    assert_eq!(normalized_channel_name("🔊｜lounge").unwrap(), "lounge");
+    assert_eq!(
+        normalized_channel_name("design_review").unwrap(),
+        "design_review"
+    );
+}
+
+#[test]
+fn channel_names_drop_apostrophes_and_invisible_characters() {
+    use super::normalized_channel_name;
+    assert_eq!(
+        normalized_channel_name("Don't panic").unwrap(),
+        "dont-panic"
+    );
+    assert_eq!(normalized_channel_name("team’s").unwrap(), "teams");
+    assert_eq!(normalized_channel_name("a\u{7}b\u{200B}c").unwrap(), "abc");
+    assert_eq!(normalized_channel_name("ok\u{FE0F}").unwrap(), "ok");
+}
+
+#[test]
+fn channel_names_keep_letters_and_marks_of_every_script() {
+    use super::normalized_channel_name;
+    assert_eq!(normalized_channel_name("週次 計画").unwrap(), "週次-計画");
+    assert_eq!(normalized_channel_name("ภาษาไทย").unwrap(), "ภาษาไทย");
+    assert_eq!(normalized_channel_name("हिन्दी चैनल").unwrap(), "हिन्दी-चैनल");
+    assert_eq!(normalized_channel_name("ΣΟΦΙΑ").unwrap(), "σοφια");
+}
+
+#[test]
+fn channel_names_compose_accents_typed_either_way() {
+    use super::normalized_channel_name;
+    assert_eq!(
+        normalized_channel_name("cafe\u{301}").unwrap(),
+        normalized_channel_name("caf\u{E9}").unwrap()
+    );
+}
+
+#[test]
+fn channel_names_refuse_empty_and_overlong_text() {
     use super::normalized_channel_name;
     assert!(normalized_channel_name(" # - ").is_err());
+    assert!(normalized_channel_name("🚀 ✨").is_err());
     assert!(normalized_channel_name(&"a".repeat(81)).is_err());
     assert!(normalized_channel_name(&"a".repeat(80)).is_ok());
-    assert!(normalized_channel_name("a/b").is_err());
-    assert!(normalized_channel_name("a\\b").is_err());
-    assert!(normalized_channel_name("a\u{7}b").is_err());
 }

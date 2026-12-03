@@ -1,18 +1,16 @@
 <script lang="ts">
-  import {
-    listPrivateConversations,
-    normalizeCollaborationError,
-    type CollaborationErrorCode,
-    type ShareBlock,
-  } from "$lib/api/collaboration";
+  import type { CollaborationErrorCode, ShareBlock } from "$lib/api/collaboration";
   import { startsOnLinkedDesktop } from "$lib/chat/private-conversations";
   import Notice from "$lib/components/ui/Notice.svelte";
   import Switch from "$lib/components/ui/Switch.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
+  import { getPrivateConversations, privateConversationsView } from "$lib/stores/private-conversations.svelte";
 
   /**
    * The private choice of a new channel, turned off with the reason when the project is not shared or this device may
-   * not start a private channel in it. The channel dialog's People section picks who the channel admits.
+   * not start a private channel in it. The channel dialog's People section picks who the channel admits. It reads the
+   * project's private conversations from the store the Chat sidebar already fills, so the row shows with the rest of
+   * the dialog; before a first answer the switch stays off.
    */
   let {
     projectId,
@@ -28,49 +26,35 @@
   } = $props();
 
   const { t } = getLocalization();
+  const privateConversations = getPrivateConversations();
 
-  /**
-   * Whether this device may start a private channel in the project, and why not when it may not, keyed by a token so a
-   * late answer never lands on a newer read.
-   */
+  /** Whether this device may start a private channel in the project, and why not when it may not. */
   type Availability =
-    | { phase: "loading"; token: number }
+    | { phase: "pending" }
     | { phase: "open" }
     | { phase: "unavailable"; reason: { kind: "not_shared" } | { kind: "blocked"; block: ShareBlock } }
     | { phase: "failed"; code: CollaborationErrorCode };
 
-  let availability = $state.raw<Availability>({ phase: "loading", token: 0 });
-  let nextToken = 0;
-
-  function check(target: string): Promise<boolean> {
-    const token = ++nextToken;
-    availability = { phase: "loading", token };
-    return listPrivateConversations(target).then(
-      (view) => {
-        if (availability.phase === "loading" && availability.token === token) {
-          availability = !view.projectShared
-            ? { phase: "unavailable", reason: { kind: "not_shared" } }
-            : view.block !== null
-              ? { phase: "unavailable", reason: { kind: "blocked", block: view.block } }
-              : { phase: "open" };
-          viaLinkedDesktop = startsOnLinkedDesktop(view);
-        }
-        return true;
-      },
-      (error: unknown) => {
-        const code = normalizeCollaborationError(error).code;
-        if (availability.phase === "loading" && availability.token === token) {
-          availability = code === "desktop_only"
-            ? { phase: "unavailable", reason: { kind: "blocked", block: "desktop_only" } }
-            : { phase: "failed", code };
-        }
-        return false;
-      },
-    );
-  }
+  const read = $derived(privateConversations.read(projectId));
+  const view = $derived(privateConversationsView(read));
+  const availability = $derived.by((): Availability => {
+    if (view) {
+      if (!view.projectShared) return { phase: "unavailable", reason: { kind: "not_shared" } };
+      if (view.block !== null) return { phase: "unavailable", reason: { kind: "blocked", block: view.block } };
+      return { phase: "open" };
+    }
+    if (read.phase !== "failed") return { phase: "pending" };
+    return read.code === "desktop_only"
+      ? { phase: "unavailable", reason: { kind: "blocked", block: "desktop_only" } }
+      : { phase: "failed", code: read.code };
+  });
 
   $effect(() => {
-    void check(projectId);
+    privateConversations.ensure(projectId);
+  });
+
+  $effect(() => {
+    viaLinkedDesktop = view !== null && startsOnLinkedDesktop(view);
   });
 
   $effect(() => {
@@ -88,8 +72,8 @@
 </script>
 
 {#if availability.phase === "failed"}
-  <Notice class="text-panel-detail" title={t("collaboration.privateChat.privateOption")} message={t(`collaboration.share.error.${availability.code}`)} onRetry={() => check(projectId)} retryLabel={t("collaboration.privateChat.retry")} />
-{:else if availability.phase !== "loading"}
+  <Notice class="text-panel-detail" title={t("collaboration.privateChat.privateOption")} message={t(`collaboration.share.error.${availability.code}`)} onRetry={() => privateConversations.reload(projectId)} retryLabel={t("collaboration.privateChat.retry")} />
+{:else}
   <div class="private-option">
     <span class="grid min-w-0 gap-0.5">
       <span class="text-sm">{t("collaboration.privateChat.privateOption")}</span>

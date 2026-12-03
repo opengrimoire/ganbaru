@@ -31,13 +31,14 @@ const channelAccess = vi.hoisted(() => ({
 }));
 vi.mock("$lib/stores/channel-access.svelte", () => ({ getChannelAccess: () => channelAccess }));
 
-const api = vi.hoisted(() => ({
-  listPrivateConversations: vi.fn<(projectId: string) => Promise<PrivateConversations>>(),
+const privateReads = vi.hoisted(() => ({
+  read: vi.fn<(projectId: string) => unknown>(),
+  ensure: vi.fn<(projectId: string) => void>(),
+  reload: vi.fn<(projectId: string) => void>(),
 }));
-vi.mock("$lib/api/collaboration", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("$lib/api/collaboration")>()),
-  listPrivateConversations: api.listPrivateConversations,
-  onCollaborationChanged: () => Promise.resolve(() => undefined),
+vi.mock("$lib/stores/private-conversations.svelte", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("$lib/stores/private-conversations.svelte")>()),
+  getPrivateConversations: () => privateReads,
 }));
 
 const timestamp = "2026-11-12T12:00:00.000Z";
@@ -104,7 +105,9 @@ describe("ChatChannelSetupDialog", () => {
     channelAccess.read.mockReset().mockReturnValue({ phase: "idle" });
     channelAccess.ensure.mockReset();
     channelAccess.reload.mockReset();
-    api.listPrivateConversations.mockReset().mockResolvedValue({ ...openView, projectShared: false });
+    privateReads.read.mockReset().mockReturnValue({ phase: "loaded", view: { ...openView, projectShared: false } });
+    privateReads.ensure.mockReset();
+    privateReads.reload.mockReset();
   });
 
   afterEach(async () => {
@@ -276,8 +279,18 @@ describe("ChatChannelSetupDialog", () => {
     expect(document.querySelector("[data-member-full-list]")).toBeNull();
   });
 
+  it("shows the private choice turned off with the dialog while the project's private conversations are still read", async () => {
+    privateReads.read.mockReturnValue({ phase: "loading", token: 1, previous: null });
+    const host = await mountDialog();
+
+    const privateSwitch = host.querySelector<HTMLButtonElement>('[role="switch"]');
+    expect(privateSwitch).not.toBeNull();
+    expect(privateSwitch?.disabled).toBe(true);
+    expect(privateReads.ensure).toHaveBeenCalledWith("project:alpha");
+  });
+
   it("picks the people of a new private channel in the people picker and lists them with a remove button", async () => {
-    api.listPrivateConversations.mockResolvedValue(openView);
+    privateReads.read.mockReturnValue({ phase: "loaded", view: openView });
     people.read.mockReturnValue(loadedMembers([member("Me", { isSelf: true }), member("Bea"), member("Ana")]));
     const host = await mountDialog();
     host.querySelector<HTMLButtonElement>('[role="switch"]')?.click();

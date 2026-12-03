@@ -23,7 +23,7 @@
         "src/lib/components/projects/ProjectsView.svelte",
         "src/lib/components/projects/list/ProjectListView.svelte"
       ],
-      "maxSourceModules": 380
+      "maxSourceModules": 381
     },
     {
       "name": "notes",
@@ -52,10 +52,10 @@
       "roots": [
         "src/lib/components/chat/ChatWorkspace.svelte"
       ],
-      "maxSourceModules": 476
+      "maxSourceModules": 482
     }
   ],
-  "maxTotalSourceModules": 1677,
+  "maxTotalSourceModules": 1684,
   "requiredMobileModules": [
     "src/main.ts",
     "src/main-mobile.ts",

@@ -290,7 +290,7 @@ describe("ChatChannelSetupDialog", () => {
     expect(privateReads.ensure).toHaveBeenCalledWith("project:alpha");
   });
 
-  it("picks the people of a new private channel in the people picker and lists them with a remove button", async () => {
+  it("picks the people of a new private channel in the people picker, closes it on Add, and lists them with a remove button", async () => {
     privateReads.read.mockReturnValue({ phase: "loaded", view: openView });
     people.read.mockReturnValue(loadedMembers([member("Me", { isSelf: true }), member("Bea"), member("Ana")]));
     const host = await mountDialog();
@@ -306,8 +306,12 @@ describe("ChatChannelSetupDialog", () => {
     expect([...picker.querySelectorAll("[data-picker-person] span[dir=auto]")].map((name) => name.textContent)).toEqual(["Ana", "Bea"]);
     picker.querySelector<HTMLElement>('[data-picker-person="key:Bea"] input')?.click();
     flushSync();
-    [...picker.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent?.trim() === "Add 1")?.click();
+    const confirm = [...picker.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent?.trim() === "Add 1");
+    confirm?.focus();
+    confirm?.click();
     await settle();
+    expect(document.querySelector('[role="dialog"][aria-label="Add people"]')).toBeNull();
+    expect(document.activeElement).toBe(addPeople);
 
     const peopleSection = section(host, "People");
     expect(rowNames(peopleSection)).toEqual(["You", "Bea"]);

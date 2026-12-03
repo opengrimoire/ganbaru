@@ -5,7 +5,7 @@ import { anchoredPanelStyle } from "$lib/utils/anchored-panel";
 import { portal } from "$lib/utils/portal";
 
 export interface FloatPanelParams {
-  /** Control the panel opens from; the panel sits below or above it and returns focus to it on Escape. */
+  /** Control the panel opens from; the panel sits below or above it and returns focus to it when it closes holding focus. */
   anchor: HTMLElement;
   width: number;
   horizontalAlign?: "start" | "end";
@@ -108,12 +108,14 @@ export const floatPanel: Action<HTMLElement, FloatPanelParams> = (node, params) 
       place();
     },
     destroy() {
+      const hadFocus = node.contains(document.activeElement);
       observer?.disconnect();
       deactivateKeyboard();
       window.removeEventListener("pointerdown", handlePointerDown, true);
       window.removeEventListener("resize", place);
       window.removeEventListener("scroll", place, true);
       portaled.destroy();
+      if (hadFocus && current.anchor.isConnected) current.anchor.focus({ preventScroll: true });
     },
   };
 };

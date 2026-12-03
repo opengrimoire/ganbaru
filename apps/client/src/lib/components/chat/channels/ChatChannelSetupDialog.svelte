@@ -259,6 +259,7 @@
     const known = new Set(privateMembers.map((person) => person.personKey));
     const added = people.filter((person) => !known.has(person.personKey));
     privateMembers = [...privateMembers, ...added].slice(0, MAX_PRIVATE_CHANNEL_MEMBERS);
+    picker = null;
   }
 
   function dropPerson(personKey: string): void {
@@ -284,6 +285,7 @@
 
   function addAgents({ agents }: ParticipantSelection): void {
     selectedAgentIds = new Set([...selectedAgentIds, ...agents.map((agent) => agent.participant.id)]);
+    picker = null;
   }
 
   /**

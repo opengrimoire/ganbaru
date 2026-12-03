@@ -116,6 +116,8 @@
       await chat.channelAgentsChanged(channel.id);
     } catch (cause: unknown) {
       error = chatErrorMessage(cause, t("chatErrors.actions.membersAction"));
+    } finally {
+      pickerOpen = false;
     }
   }
 </script>

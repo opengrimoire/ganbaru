@@ -20,6 +20,8 @@ export interface ProjectTaskCopy {
   subtaskIds: string[];
   /** Person ids assigned on the original who may not be assigned in the destination, sorted. */
   droppedAssignees: string[];
+  /** Person ids reviewing the original who may not review in the destination, sorted. */
+  droppedReviewers: string[];
 }
 
 function readStringList(value: unknown, label: string): string[] {
@@ -40,6 +42,7 @@ export function parseProjectTaskCopy(value: unknown): ProjectTaskCopy {
     taskId: record.taskId,
     subtaskIds: readStringList(record.subtaskIds, "subtaskIds"),
     droppedAssignees: readStringList(record.droppedAssignees, "droppedAssignees"),
+    droppedReviewers: readStringList(record.droppedReviewers, "droppedReviewers"),
   };
 }
 

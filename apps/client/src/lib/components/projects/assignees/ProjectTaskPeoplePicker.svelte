@@ -1,8 +1,9 @@
 <!--
   @component
-  Who a task is assigned to, on a task detail row, a list cell, or a board card: an avatar stack that opens a picker of the people with access to the task's project, a
-  floating menu on desktop and a bottom sheet on phones. Only active members can be added, a former member stays
-  listed until taken off, and the picker says in one sentence why it cannot change anything when that is so.
+  Who a task is assigned to or reviewed by, on a task detail row, a list cell, or a board card: an avatar stack that
+  opens a picker of the people with access to the task's project, a floating menu on desktop and a bottom sheet on
+  phones. Both roles follow the same rules: only active members can be added, a former member stays listed until taken
+  off, and the picker says in one sentence why it cannot change anything when that is so.
 -->
 <script lang="ts">
   import { tick } from "svelte";
@@ -31,6 +32,7 @@
     type AssigneeChange,
     type AssigneeEntry,
   } from "$lib/projects/assignees";
+  import type { ProjectTaskPersonRole } from "$lib/projects/types";
   import { getProjectPeople } from "$lib/stores/project-people.svelte";
   import { useProjects } from "$lib/stores/projects.svelte";
   import { cn } from "$lib/utils";
@@ -41,12 +43,15 @@
   let {
     projectId,
     taskId,
+    role,
     appearance = "property",
     disabled = false,
   }: {
     projectId: string;
-    /** Null for a task draft, which can take assignees once it exists. */
+    /** Null for a task draft, which can take people once it exists. */
     taskId: string | null;
+    /** Whether the picker names who the task is assigned to or who reviews it. */
+    role: ProjectTaskPersonRole;
     /** `property` is a task detail row, `cell` fills a list cell, and `card` sits on a board card. */
     appearance?: "property" | "cell" | "card";
     disabled?: boolean;
@@ -74,30 +79,57 @@
   });
 
   const peopleView = $derived(assigneePeople(people.read(projectId), people.ownPerson()));
-  const assignees = $derived(taskId === null ? [] : projects.taskAssigneesForTask(taskId));
+  const roleText = $derived(
+    role === "assignee"
+      ? {
+          label: t("projects.assignees.label"),
+          none: t("projects.assignees.none"),
+          noneLabel: t("projects.assignees.noneLabel"),
+          changeFailed: t("projects.assignees.changeFailed"),
+          notAllowed: t("projects.assignees.notAssignable"),
+          loadingPeople: t("projects.assignees.loadingAssignees"),
+          peopleFailed: t("projects.assignees.assigneesFailed"),
+          noEditAccess: t("projects.assignees.noEditAccess"),
+          noIdentity: t("projects.assignees.noIdentity"),
+          saveFirst: t("projects.assignees.saveFirst"),
+        }
+      : {
+          label: t("projects.reviewers.label"),
+          none: t("projects.reviewers.none"),
+          noneLabel: t("projects.reviewers.noneLabel"),
+          changeFailed: t("projects.reviewers.changeFailed"),
+          notAllowed: t("projects.reviewers.notReviewable"),
+          loadingPeople: t("projects.reviewers.loadingReviewers"),
+          peopleFailed: t("projects.reviewers.reviewersFailed"),
+          noEditAccess: t("projects.reviewers.noEditAccess"),
+          noIdentity: t("projects.reviewers.noIdentity"),
+          saveFirst: t("projects.reviewers.saveFirst"),
+        },
+  );
+  const holders = $derived(taskId === null ? [] : role === "assignee" ? projects.taskAssigneesForTask(taskId) : projects.taskReviewersForTask(taskId));
   const candidates = $derived(peopleView.phase === "ready" ? peopleView.candidates : null);
-  const triggerView = $derived(assigneeTrigger(peopleView, assignees));
+  const triggerView = $derived(assigneeTrigger(peopleView, holders));
   const entries = $derived<AssigneeEntry[]>(triggerView.phase === "ready" ? triggerView.entries : []);
   const unreadCount = $derived(triggerView.phase === "ready" ? 0 : triggerView.count);
   const former = $derived(formerAssignees(entries));
   const stack = $derived(assigneeStack(entries));
   const unreadStack = $derived(assigneeStack(Array.from({ length: unreadCount }, (_, index) => index)));
   const taskChange = $derived(assigneeChangeFor(change, taskId));
-  const assignedIds = $derived(new Set(assignees.map((assignee) => assignee.personId)));
+  const holderIds = $derived(new Set(holders.map((holder) => holder.personId)));
   const blockMessage = $derived.by(() => {
-    if (taskId === null) return t("projects.assignees.saveFirst");
-    if (candidates?.block === "no_edit_access") return t("projects.assignees.noEditAccess");
-    if (candidates?.block === "no_identity") return t("projects.assignees.noIdentity");
+    if (taskId === null) return roleText.saveFirst;
+    if (candidates?.block === "no_edit_access") return roleText.noEditAccess;
+    if (candidates?.block === "no_identity") return roleText.noIdentity;
     return null;
   });
   const avatarSize = $derived(appearance === "cell" ? CELL_AVATAR_SIZE : appearance === "card" ? CARD_AVATAR_SIZE : PROPERTY_AVATAR_SIZE);
   const triggerName = $derived(entries.length === 1 ? entryName(entries[0]) : null);
   const triggerLabel = $derived.by(() => {
     if (unreadCount > 0) {
-      return triggerView.phase === "failed" ? t("projects.assignees.assigneesFailed") : t("projects.assignees.loadingAssignees");
+      return triggerView.phase === "failed" ? roleText.peopleFailed : roleText.loadingPeople;
     }
-    if (entries.length === 0) return t("projects.assignees.noneLabel");
-    return t("projects.assignees.assignedTo", formatList(localization.locale, entries.map(entryName)));
+    if (entries.length === 0) return roleText.noneLabel;
+    return holdersLabel(formatList(localization.locale, entries.map(entryName)));
   });
 
   function personName(person: AssignablePerson): string {
@@ -107,6 +139,19 @@
 
   function entryName(entry: AssigneeEntry): string {
     return entry.person === null ? t("projects.assignees.formerPerson") : personName(entry.person);
+  }
+
+  /** Names everyone holding the role on the task, as the trigger's accessible label. */
+  function holdersLabel(names: string): string {
+    return role === "assignee" ? t("projects.assignees.assignedTo", names) : t("projects.reviewers.reviewedBy", names);
+  }
+
+  /** Saves one change of the picker's role on task `target`. */
+  function writePerson(target: string, personId: string, action: AssigneeAction): Promise<void> {
+    if (role === "assignee") {
+      return action === "assign" ? projects.assignTaskPerson(target, personId) : projects.unassignTaskPerson(target, personId);
+    }
+    return action === "assign" ? projects.addTaskReviewer(target, personId) : projects.removeTaskReviewer(target, personId);
   }
 
   async function openPicker(): Promise<void> {
@@ -125,19 +170,18 @@
     else void openPicker();
   }
 
-  /** Runs one assignee change; resolves whether it landed, for the failure notice's retry feedback. */
+  /** Runs one change of the role; resolves whether it landed, for the failure notice's retry feedback. */
   async function run(personId: string, action: AssigneeAction): Promise<boolean> {
     if (taskId === null) return false;
     const target = taskId;
     const token = ++nextToken;
     change = { phase: "saving", taskId: target, personId, action, token };
     try {
-      if (action === "assign") await projects.assignTaskPerson(target, personId);
-      else await projects.unassignTaskPerson(target, personId);
+      await writePerson(target, personId, action);
       change = settleAssigneeChange(change, token, null);
       return true;
     } catch (error: unknown) {
-      console.error("Change task assignees failed", error);
+      console.error(`Change task ${role} people failed`, error);
       change = settleAssigneeChange(change, token, assigneeFailureReason(error));
       return false;
     }
@@ -145,7 +189,7 @@
 
   function toggle(personId: string): void {
     if (taskChange.phase === "saving") return;
-    void run(personId, assigneeToggle(assignees, personId));
+    void run(personId, assigneeToggle(holders, personId));
   }
 
   function retry(): Promise<boolean> {
@@ -213,7 +257,7 @@
 {/snippet}
 
 {#snippet personRow(entry: AssigneeEntry, detail: string | null)}
-  {@const checked = assignedIds.has(entry.personId)}
+  {@const checked = holderIds.has(entry.personId)}
   {@const saving = taskChange.phase === "saving" && taskChange.personId === entry.personId}
   <button
     type="button"
@@ -251,7 +295,7 @@
     {#if blockMessage}
       <p class="px-2 py-1 text-panel-detail text-muted-foreground" tabindex="-1" data-assignee-focus>{blockMessage}</p>
     {/if}
-    <div class="flex flex-col" role="menu" aria-label={t("projects.assignees.label")} tabindex="-1">
+    <div class="flex flex-col" role="menu" aria-label={roleText.label} tabindex="-1">
       {#each peopleView.candidates.people as person (person.personId)}
         {@render personRow({ personId: person.personId, person, assignable: true }, null)}
       {/each}
@@ -264,9 +308,9 @@
     </div>
     {#if taskChange.phase === "failed"}
       {#if taskChange.reason === "not_assignable"}
-        <Notice class="mt-1" message={t("projects.assignees.notAssignable")} />
+        <Notice class="mt-1" message={roleText.notAllowed} />
       {:else}
-        <Notice class="mt-1" message={t("projects.assignees.changeFailed")} onRetry={retry} />
+        <Notice class="mt-1" message={roleText.changeFailed} onRetry={retry} />
       {/if}
     {/if}
   {/if}
@@ -288,13 +332,13 @@
   aria-expanded={open}
   data-app-tooltip={appearance === "card" || (appearance === "cell" && (entries.length > 0 || unreadCount > 0)) ? triggerLabel : undefined}
   data-collection-cell-primary={appearance === "cell" ? true : undefined}
-  data-task-assignees
+  data-task-people={role}
   onclick={togglePicker}
 >
   {#if triggerView.phase === "failed" && unreadCount > 0}
     <CircleAlert class="size-3.5 shrink-0 text-destructive" aria-hidden="true" />
     {#if appearance === "property"}
-      <span class="min-w-0 truncate text-muted-foreground">{t("projects.assignees.assigneesFailed")}</span>
+      <span class="min-w-0 truncate text-muted-foreground">{roleText.peopleFailed}</span>
     {/if}
   {:else if unreadCount > 0}
     {@render unreadStackView(avatarSize)}
@@ -304,7 +348,7 @@
       <span class="min-w-0 truncate">{triggerName}</span>
     {/if}
   {:else if appearance === "property"}
-    <span class="min-w-0 truncate text-muted-foreground">{t("projects.assignees.none")}</span>
+    <span class="min-w-0 truncate text-muted-foreground">{roleText.none}</span>
   {:else if appearance === "card"}
     <UserRound class="size-3.5 shrink-0" aria-hidden="true" />
   {/if}
@@ -312,7 +356,7 @@
 
 {#if open}
   {#if mobileLayout}
-    <BottomSheet label={t("projects.assignees.label")} onClose={() => closePicker()} onKeydown={handlePanelKeydown}>
+    <BottomSheet label={roleText.label} onClose={() => closePicker()} onKeydown={handlePanelKeydown}>
       <div bind:this={panel} class="surface-floating-body flex min-h-0 flex-col overflow-y-auto outline-none" tabindex="-1" use:scrollEdgeFadeAction>
         {@render content()}
       </div>
@@ -324,7 +368,7 @@
       use:anchoredPopover={{ anchor: trigger ?? undefined, onOutside: () => closePicker(false) }}
       class="surface-floating fixed z-90 flex w-floating-sm flex-col overflow-hidden outline-none"
       role="dialog"
-      aria-label={t("projects.assignees.label")}
+      aria-label={roleText.label}
       tabindex="-1"
       data-app-floating-surface
       onkeydown={handlePanelKeydown}

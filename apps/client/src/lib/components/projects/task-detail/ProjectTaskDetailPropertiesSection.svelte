@@ -11,9 +11,8 @@
     ProjectTaskType,
   } from "$lib/projects/types";
   import type { Theme } from "$lib/themes";
-  import LocalPersonAvatar from "$lib/components/contacts/LocalPersonAvatar.svelte";
   import PriorityFlagIcon from "$lib/components/projects/PriorityFlagIcon.svelte";
-  import ProjectTaskAssigneePicker from "$lib/components/projects/assignees/ProjectTaskAssigneePicker.svelte";
+  import ProjectTaskPeoplePicker from "$lib/components/projects/assignees/ProjectTaskPeoplePicker.svelte";
 
   let {
     projectId,
@@ -52,18 +51,7 @@
   } = $props();
 
   const { t } = getLocalization();
-  const UNASSIGNED_VALUE = "unassigned";
-  const LOCAL_PERSON_VALUE = "you";
-  const PERSON_AVATAR_SIZE = 16;
-  const personOptions = $derived([
-    { value: UNASSIGNED_VALUE, label: t("projects.detail.unassigned") },
-    { value: LOCAL_PERSON_VALUE, label: t("contacts.you") },
-  ]);
 </script>
-
-{#snippet personLeading(value: string)}
-  {#if value === LOCAL_PERSON_VALUE}<LocalPersonAvatar size={PERSON_AVATAR_SIZE} />{/if}
-{/snippet}
 
 <div class="grid gap-1">
   <div class="task-property-row">
@@ -113,16 +101,11 @@
   {#if projectId}
     <div class="task-property-row">
       <span>{t("projects.assignees.label")}</span>
-      <ProjectTaskAssigneePicker {projectId} {taskId} disabled={archived} />
+      <ProjectTaskPeoplePicker {projectId} {taskId} role="assignee" disabled={archived} />
+    </div>
+    <div class="task-property-row">
+      <span>{t("projects.reviewers.label")}</span>
+      <ProjectTaskPeoplePicker {projectId} {taskId} role="reviewer" disabled={archived} />
     </div>
   {/if}
-  <div class="task-property-row">
-    <span>{t("projects.detail.reviewer")}</span>
-    <Select inline appearance="quiet" contentAlign="start" class="w-full" value={UNASSIGNED_VALUE}
-      ariaLabel={t("projects.detail.reviewer")}
-      options={personOptions}
-      unavailable
-      leading={personLeading}
-      onChange={() => {}} />
-  </div>
 </div>

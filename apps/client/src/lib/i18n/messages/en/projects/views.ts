@@ -161,7 +161,7 @@ export const views = {
     scheduled: "Scheduled",
     dependencies: "Links",
     assignee: "Assignees",
-    reviewer: "Reviewer",
+    reviewer: "Reviewers",
     customField: "Custom field",
     saveFailed: "Could not save visible columns.",
     resizeColumn: (column: string) => `Resize ${column} column`,

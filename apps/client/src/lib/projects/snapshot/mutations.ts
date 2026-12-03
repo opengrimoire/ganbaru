@@ -54,6 +54,7 @@ function removeProject(snapshot: ProjectsSnapshot, projectId: string): ProjectsS
       (link) => !taskIds.has(link.taskId) && !tagIds.has(link.tagId),
     ),
     taskAssignees: snapshot.taskAssignees.filter((assignee) => !taskIds.has(assignee.taskId)),
+    taskReviewers: snapshot.taskReviewers.filter((reviewer) => !taskIds.has(reviewer.taskId)),
     customFields: snapshot.customFields.filter((field) => !fieldIds.has(field.id)),
     customFieldOptions: snapshot.customFieldOptions.filter((option) => !fieldIds.has(option.fieldId)),
     customFieldValues: snapshot.customFieldValues.filter(
@@ -111,6 +112,13 @@ function applyRemoval(snapshot: ProjectsSnapshot, removal: ProjectMutationRemova
         ...snapshot,
         taskAssignees: snapshot.taskAssignees.filter(
           (assignee) => assignee.taskId !== removal.taskId || assignee.personId !== removal.personId,
+        ),
+      };
+    case "task_reviewer":
+      return {
+        ...snapshot,
+        taskReviewers: snapshot.taskReviewers.filter(
+          (reviewer) => reviewer.taskId !== removal.taskId || reviewer.personId !== removal.personId,
         ),
       };
     case "custom_field": {
@@ -198,6 +206,11 @@ export function applyProjectMutation(
       removed.taskAssignees,
       changed.taskAssignees,
       (assignee) => `${assignee.taskId}\u0000${assignee.personId}`,
+    ),
+    taskReviewers: upsertByKey(
+      removed.taskReviewers,
+      changed.taskReviewers,
+      (reviewer) => `${reviewer.taskId}\u0000${reviewer.personId}`,
     ),
     customFields: upsertRevisioned(removed.customFields, changed.customFields),
     customFieldOptions: upsertRevisioned(removed.customFieldOptions, changed.customFieldOptions),

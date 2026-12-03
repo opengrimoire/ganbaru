@@ -411,6 +411,7 @@ export interface ProjectTaskViewPage {
   matchedEventIds: string[];
   taskTagLinks: ProjectTaskTagLink[];
   taskAssignees: ProjectTaskAssignee[];
+  taskReviewers: ProjectTaskReviewer[];
   customFieldValues: ProjectCustomFieldValue[];
   customFieldOptionValues: ProjectCustomFieldOptionValue[];
   dependencies: ProjectTaskDependency[];
@@ -438,6 +439,7 @@ export interface ProjectTaskDetailData {
   tags: ProjectTag[];
   taskTagLinks: ProjectTaskTagLink[];
   taskAssignees: ProjectTaskAssignee[];
+  taskReviewers: ProjectTaskReviewer[];
   customFields: ProjectCustomField[];
   customFieldOptions: ProjectCustomFieldOption[];
   customFieldValues: ProjectCustomFieldValue[];
@@ -473,12 +475,21 @@ export interface ProjectTaskTagLink {
   createdAt: string;
 }
 
-/** A person assigned to a task, named by person id. */
-export interface ProjectTaskAssignee {
+/** A person who takes a part on a task, an assignee or a reviewer, named by person id. */
+export interface ProjectTaskPerson {
   taskId: string;
   personId: string;
   createdAt: string;
 }
+
+/** A person assigned to a task. */
+export type ProjectTaskAssignee = ProjectTaskPerson;
+
+/** A person who reviews a task. */
+export type ProjectTaskReviewer = ProjectTaskPerson;
+
+/** The part a person takes on a task: doing it or reviewing it. */
+export type ProjectTaskPersonRole = "assignee" | "reviewer";
 
 export interface ProjectCustomField {
   /** Canonical revision is available after native persistence. */
@@ -716,6 +727,7 @@ export interface ProjectsSnapshot {
   tags: ProjectTag[];
   taskTagLinks: ProjectTaskTagLink[];
   taskAssignees: ProjectTaskAssignee[];
+  taskReviewers: ProjectTaskReviewer[];
   customFields: ProjectCustomField[];
   customFieldOptions: ProjectCustomFieldOption[];
   customFieldValues: ProjectCustomFieldValue[];
@@ -737,6 +749,7 @@ export type ProjectMutationRemoval =
   | { kind: "tag"; id: string }
   | { kind: "task_tag_link"; taskId: string; tagId: string }
   | { kind: "task_assignee"; taskId: string; personId: string }
+  | { kind: "task_reviewer"; taskId: string; personId: string }
   | { kind: "custom_field"; id: string }
   | { kind: "custom_field_option"; id: string }
   | { kind: "custom_field_value"; taskId: string; fieldId: string }
@@ -771,6 +784,7 @@ export interface ProjectsOptionalData {
   tags: ProjectTag[];
   taskTagLinks: ProjectTaskTagLink[];
   taskAssignees: ProjectTaskAssignee[];
+  taskReviewers: ProjectTaskReviewer[];
   customFields: ProjectCustomField[];
   customFieldOptions: ProjectCustomFieldOption[];
   customFieldValues: ProjectCustomFieldValue[];

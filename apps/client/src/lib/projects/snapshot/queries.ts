@@ -21,6 +21,7 @@ import type {
   ProjectTaskDependency,
   ProjectTaskEventLink,
   ProjectTaskAssignee,
+  ProjectTaskReviewer,
   ProjectTaskTagLink,
 } from "$lib/projects/types";
 
@@ -261,6 +262,14 @@ export function taskAssigneesForTask(
   return taskId ? copy(projectLoadedDataIndex(source).taskAssigneesByTask.get(taskId)) : [];
 }
 
+/** The people reviewing `taskId`, in the order they were added. */
+export function taskReviewersForTask(
+  source: ProjectLoadedDataIndexSource,
+  taskId: string | null | undefined,
+): ProjectTaskReviewer[] {
+  return taskId ? copy(projectLoadedDataIndex(source).taskReviewersByTask.get(taskId)) : [];
+}
+
 export function tagsForTask(
   source: ProjectLoadedDataIndexSource,
   taskId: string | null | undefined,
@@ -380,6 +389,7 @@ function snapshotWithoutProjectData(source: ProjectsSnapshot, projectId: string)
     tags: source.tags.filter((tag) => tag.projectId !== projectId),
     taskTagLinks: source.taskTagLinks.filter((link) => !taskIds.has(link.taskId) && !tagIds.has(link.tagId)),
     taskAssignees: source.taskAssignees.filter((assignee) => !taskIds.has(assignee.taskId)),
+    taskReviewers: source.taskReviewers.filter((reviewer) => !taskIds.has(reviewer.taskId)),
     customFields: source.customFields.filter((field) => field.projectId !== projectId),
     customFieldOptions: source.customFieldOptions.filter((option) => !fieldIds.has(option.fieldId)),
     customFieldValues: source.customFieldValues.filter((value) =>
@@ -417,6 +427,7 @@ export function mergeProjectSnapshot(
     tags: [...base.tags, ...incoming.tags],
     taskTagLinks: [...base.taskTagLinks, ...incoming.taskTagLinks],
     taskAssignees: [...base.taskAssignees, ...incoming.taskAssignees],
+    taskReviewers: [...base.taskReviewers, ...incoming.taskReviewers],
     customFields: [...base.customFields, ...incoming.customFields],
     customFieldOptions: [...base.customFieldOptions, ...incoming.customFieldOptions],
     customFieldValues: [...base.customFieldValues, ...incoming.customFieldValues],

@@ -192,6 +192,7 @@ export function projectTaskHistoryFieldLabel(fieldName: string, t: Translate): s
   if (fieldName === "event_id") return t("projects.history.fields.event");
   if (fieldName === "blocking_task_id") return t("projects.history.fields.dependency");
   if (fieldName === "assignees") return t("projects.history.fields.assignees");
+  if (fieldName === "reviewers") return t("projects.history.fields.reviewers");
   return fieldName;
 }
 
@@ -218,8 +219,22 @@ function assigneeEventLabel(event: ProjectTaskChangeEvent, t: Translate, people:
   return null;
 }
 
+function reviewerEventLabel(event: ProjectTaskChangeEvent, t: Translate, people: PersonLabelLookup): string | null {
+  if (event.fieldName !== "reviewers") return null;
+  const added = event.newValue;
+  const removed = event.oldValue;
+  if (added) {
+    return people(added)?.isSelf ? t("projects.history.reviewerAddedSelf") : t("projects.history.reviewerAdded", historyPersonName(added, people, t));
+  }
+  if (removed) {
+    return people(removed)?.isSelf ? t("projects.history.reviewerRemovedSelf") : t("projects.history.reviewerRemoved", historyPersonName(removed, people, t));
+  }
+  return null;
+}
+
 /**
- * One sentence for a task change. Assignee changes name the person through `people`, and the viewer reads as you.
+ * One sentence for a task change. Assignee and reviewer changes name the person through `people`, and the viewer reads
+ * as you.
  */
 export function projectTaskHistoryEventLabel(
   event: ProjectTaskChangeEvent,
@@ -228,6 +243,8 @@ export function projectTaskHistoryEventLabel(
 ): string {
   const assignee = assigneeEventLabel(event, t, people);
   if (assignee !== null) return assignee;
+  const reviewer = reviewerEventLabel(event, t, people);
+  if (reviewer !== null) return reviewer;
   const field = event.fieldName ? projectTaskHistoryFieldLabel(event.fieldName, t) : "";
   const oldValue = event.oldValue ?? t("projects.history.emptyValue");
   const newValue = event.newValue ?? t("projects.history.emptyValue");

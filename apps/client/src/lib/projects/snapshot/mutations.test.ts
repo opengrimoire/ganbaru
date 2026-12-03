@@ -5,7 +5,7 @@ import type { ProjectCustomField, ProjectMutation, ProjectsSnapshot, ProjectTask
 function emptySnapshot(): ProjectsSnapshot {
   return {
     groups: [], projects: [], sections: [], statuses: [], priorities: [], tasks: [],
-    checklistItems: [], tags: [], taskTagLinks: [], taskAssignees: [], customFields: [], customFieldOptions: [],
+    checklistItems: [], tags: [], taskTagLinks: [], taskAssignees: [], taskReviewers: [], customFields: [], customFieldOptions: [],
     customFieldValues: [], customFieldOptionValues: [], dependencies: [], eventLinks: [],
     taskChangeEvents: [], viewPreferences: [], views: [], customEmojis: [],
   };
@@ -129,5 +129,20 @@ describe("applyProjectMutation", () => {
 
     expect(result.views).toEqual([view("view-b", "Backlog")]);
     expect(result.viewPreferences.map((entry) => entry.viewId)).toEqual(["view-b"]);
+  });
+
+  it("keeps reviewers apart from assignees when one role of the same person is added or removed", () => {
+    const person = (taskId: string, personId: string) => ({ taskId, personId, createdAt: "c" });
+    const initial = mutation({
+      taskAssignees: [person("task-1", "person:ana")],
+      taskReviewers: [person("task-1", "person:ana")],
+    }).changed;
+    const added = applyProjectMutation(initial, mutation({ taskReviewers: [person("task-1", "person:bo")] }));
+    expect(added.taskReviewers.map((row) => row.personId).sort()).toEqual(["person:ana", "person:bo"]);
+    expect(added.taskAssignees.map((row) => row.personId)).toEqual(["person:ana"]);
+
+    const removed = applyProjectMutation(added, mutation({}, [{ kind: "task_reviewer", taskId: "task-1", personId: "person:ana" }]));
+    expect(removed.taskReviewers.map((row) => row.personId)).toEqual(["person:bo"]);
+    expect(removed.taskAssignees.map((row) => row.personId)).toEqual(["person:ana"]);
   });
 });

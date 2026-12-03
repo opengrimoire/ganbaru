@@ -15,6 +15,7 @@ export const PROJECTS_SYNC_TABLES: ReadonlySet<string> = new Set([
   "project_task_dependencies",
   "project_task_tag_links",
   "project_task_assignees",
+  "project_task_reviewers",
   "project_custom_fields",
   "project_custom_field_options",
   "project_custom_field_values",

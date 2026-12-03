@@ -164,7 +164,7 @@ export const views = {
     scheduled: "Programada",
     dependencies: "Enlaces",
     assignee: "Responsables",
-    reviewer: "Revisor",
+    reviewer: "Revisores",
     customField: "Campo personalizado",
     saveFailed: "No se pudieron guardar las columnas visibles.",
     resizeColumn: (column: string) => `Cambiar ancho de ${column}`,

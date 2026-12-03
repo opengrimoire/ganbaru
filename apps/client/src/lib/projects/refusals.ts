@@ -24,7 +24,7 @@ const MAX_CAUSE_DEPTH = 4;
 
 /**
  * Messages for the refusals a person can act on whatever they tried. Codes mapped to null keep the caller's message
- * for the failed action, or a surface's own text (`not_assignable` has the assignee picker's).
+ * for the failed action, or a surface's own text (`not_assignable` has the task people picker's).
  */
 export const PROJECTS_REFUSAL_MESSAGE_KEYS: Readonly<Record<ProjectsRefusalCode, TranslationKey | null>> = {
   not_permitted: "projects.access.refusals.notPermitted",

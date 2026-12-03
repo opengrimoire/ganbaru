@@ -20,6 +20,7 @@ import type {
   ProjectTaskDependency,
   ProjectTaskEventLink,
   ProjectTaskAssignee,
+  ProjectTaskReviewer,
   ProjectTaskTagLink,
 } from "$lib/projects/types";
 
@@ -133,6 +134,10 @@ export function createProjectStoreSelectors(
     /** The people assigned to `taskId`, in the order they were assigned. */
     taskAssigneesForTask(taskId: string | null | undefined): ProjectTaskAssignee[] {
       return projectSnapshot.taskAssigneesForTask(readSnapshot(), taskId);
+    },
+    /** The people reviewing `taskId`, in the order they were added. */
+    taskReviewersForTask(taskId: string | null | undefined): ProjectTaskReviewer[] {
+      return projectSnapshot.taskReviewersForTask(readSnapshot(), taskId);
     },
     tagsForTask(taskId: string | null | undefined): ProjectTag[] {
       return projectSnapshot.tagsForTask(readSnapshot(), taskId);

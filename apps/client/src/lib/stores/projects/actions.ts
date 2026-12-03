@@ -30,6 +30,7 @@ import {
   deleteProjectTaskDependency,
   deleteProjectView,
   linkProjectTaskEvent,
+  addProjectTaskReviewer,
   assignProjectTaskPerson,
   linkProjectTaskTag,
   renameProjectView,
@@ -42,6 +43,7 @@ import {
   setProjectSectionLifecycle,
   unlinkProjectTaskEvent,
   unlinkProjectTaskTag,
+  removeProjectTaskReviewer,
   unassignProjectTaskPerson,
   updateProject as updateProjectBackend,
   updateProjectNotesSettings,
@@ -737,6 +739,16 @@ export function createProjectStoreActions(context: ProjectStoreActionContext) {
     await commitMutation(`task-assignee:${taskId}:${personId}`, () => unassignProjectTaskPerson(taskId, personId));
   }
 
+  /** Adds `personId` as a reviewer of the task; the native side refuses a person without project access. */
+  async function addTaskReviewer(taskId: string, personId: string): Promise<void> {
+    await commitMutation(`task-reviewer:${taskId}:${personId}`, () => addProjectTaskReviewer(taskId, personId));
+  }
+
+  /** Takes `personId` off the task's reviewers. */
+  async function removeTaskReviewer(taskId: string, personId: string): Promise<void> {
+    await commitMutation(`task-reviewer:${taskId}:${personId}`, () => removeProjectTaskReviewer(taskId, personId));
+  }
+
   async function addAndLinkTaskTag(task: ProjectTask, name: string): Promise<void> {
     const tag = await addTag(task.projectId, name);
     if (!tag) return;
@@ -1202,6 +1214,8 @@ export function createProjectStoreActions(context: ProjectStoreActionContext) {
     unlinkTaskTag,
     assignTaskPerson,
     unassignTaskPerson,
+    addTaskReviewer,
+    removeTaskReviewer,
     addAndLinkTaskTag,
     addCustomEmoji,
     removeCustomEmoji,

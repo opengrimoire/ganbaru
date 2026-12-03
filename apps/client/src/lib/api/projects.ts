@@ -67,7 +67,7 @@ import type {
   ProjectTaskEventLink,
   ProjectTaskEventLinkCreate,
   ProjectTaskTagLink,
-  ProjectTaskAssignee,
+  ProjectTaskPerson,
   ProjectTaskTagLinkCreate,
   ProjectTaskUpdate,
   ProjectDashboardDailyFlow,
@@ -231,7 +231,7 @@ interface ProjectTaskTagLinkRow {
   created_at: string;
 }
 
-interface ProjectTaskAssigneeRow {
+interface ProjectTaskPersonRow {
   task_id: string;
   person_id: string;
   created_at: string;
@@ -360,7 +360,8 @@ interface ProjectsSnapshotRows {
   checklist_items: ProjectChecklistItemRow[];
   tags: ProjectTagRow[];
   task_tag_links: ProjectTaskTagLinkRow[];
-  task_assignees: ProjectTaskAssigneeRow[];
+  task_assignees: ProjectTaskPersonRow[];
+  task_reviewers: ProjectTaskPersonRow[];
   custom_fields: ProjectCustomFieldRow[];
   custom_field_options: ProjectCustomFieldOptionRow[];
   custom_field_values: ProjectCustomFieldValueRow[];
@@ -411,7 +412,8 @@ interface ProjectTaskViewPageRows {
   };
   matched_event_ids: string[];
   task_tag_links: ProjectTaskTagLinkRow[];
-  task_assignees: ProjectTaskAssigneeRow[];
+  task_assignees: ProjectTaskPersonRow[];
+  task_reviewers: ProjectTaskPersonRow[];
   custom_field_values: ProjectCustomFieldValueRow[];
   custom_field_option_values: ProjectCustomFieldOptionValueRow[];
   dependencies: ProjectTaskDependencyRow[];
@@ -427,7 +429,8 @@ interface ProjectTaskDetailDataRows {
   checklist_items: ProjectChecklistItemRow[];
   tags: ProjectTagRow[];
   task_tag_links: ProjectTaskTagLinkRow[];
-  task_assignees: ProjectTaskAssigneeRow[];
+  task_assignees: ProjectTaskPersonRow[];
+  task_reviewers: ProjectTaskPersonRow[];
   custom_fields: ProjectCustomFieldRow[];
   custom_field_options: ProjectCustomFieldOptionRow[];
   custom_field_values: ProjectCustomFieldValueRow[];
@@ -443,7 +446,8 @@ interface ProjectsOptionalDataRows {
   checklist_items: ProjectChecklistItemRow[];
   tags: ProjectTagRow[];
   task_tag_links: ProjectTaskTagLinkRow[];
-  task_assignees: ProjectTaskAssigneeRow[];
+  task_assignees: ProjectTaskPersonRow[];
+  task_reviewers: ProjectTaskPersonRow[];
   custom_fields: ProjectCustomFieldRow[];
   custom_field_options: ProjectCustomFieldOptionRow[];
   custom_field_values: ProjectCustomFieldValueRow[];
@@ -464,6 +468,7 @@ type ProjectMutationRemovalRow =
   | { kind: "tag"; id: string }
   | { kind: "task_tag_link"; task_id: string; tag_id: string }
   | { kind: "task_assignee"; task_id: string; person_id: string }
+  | { kind: "task_reviewer"; task_id: string; person_id: string }
   | { kind: "custom_field"; id: string }
   | { kind: "custom_field_option"; id: string }
   | { kind: "custom_field_value"; task_id: string; field_id: string }
@@ -675,7 +680,7 @@ function mapTaskTagLink(row: ProjectTaskTagLinkRow): ProjectTaskTagLink {
   };
 }
 
-function mapTaskAssignee(row: ProjectTaskAssigneeRow): ProjectTaskAssignee {
+function mapTaskPerson(row: ProjectTaskPersonRow): ProjectTaskPerson {
   return {
     taskId: row.task_id,
     personId: row.person_id,
@@ -836,7 +841,8 @@ function mapSnapshot(rows: ProjectsSnapshotRows): ProjectsSnapshot {
     checklistItems: rows.checklist_items.map(mapChecklistItem),
     tags: rows.tags.map(mapTag),
     taskTagLinks: rows.task_tag_links.map(mapTaskTagLink),
-    taskAssignees: rows.task_assignees.map(mapTaskAssignee),
+    taskAssignees: rows.task_assignees.map(mapTaskPerson),
+    taskReviewers: rows.task_reviewers.map(mapTaskPerson),
     customFields: rows.custom_fields.map(mapCustomField),
     customFieldOptions: rows.custom_field_options.map(mapCustomFieldOption),
     customFieldValues: rows.custom_field_values.map(mapCustomFieldValue),
@@ -912,7 +918,8 @@ function mapTaskViewPage(rows: ProjectTaskViewPageRows): ProjectTaskViewPage {
     aggregates: rows.aggregates ? mapDashboardAggregates(rows.aggregates) : undefined,
     matchedEventIds: rows.matched_event_ids,
     taskTagLinks: rows.task_tag_links.map(mapTaskTagLink),
-    taskAssignees: rows.task_assignees.map(mapTaskAssignee),
+    taskAssignees: rows.task_assignees.map(mapTaskPerson),
+    taskReviewers: rows.task_reviewers.map(mapTaskPerson),
     customFieldValues: rows.custom_field_values.map(mapCustomFieldValue),
     customFieldOptionValues: rows.custom_field_option_values.map(mapCustomFieldOptionValue),
     dependencies: rows.dependencies.map(mapDependency),
@@ -930,7 +937,8 @@ function mapTaskDetailData(rows: ProjectTaskDetailDataRows): ProjectTaskDetailDa
     checklistItems: rows.checklist_items.map(mapChecklistItem),
     tags: rows.tags.map(mapTag),
     taskTagLinks: rows.task_tag_links.map(mapTaskTagLink),
-    taskAssignees: rows.task_assignees.map(mapTaskAssignee),
+    taskAssignees: rows.task_assignees.map(mapTaskPerson),
+    taskReviewers: rows.task_reviewers.map(mapTaskPerson),
     customFields: rows.custom_fields.map(mapCustomField),
     customFieldOptions: rows.custom_field_options.map(mapCustomFieldOption),
     customFieldValues: rows.custom_field_values.map(mapCustomFieldValue),
@@ -948,7 +956,8 @@ function mapOptionalData(rows: ProjectsOptionalDataRows): ProjectsOptionalData {
     checklistItems: rows.checklist_items.map(mapChecklistItem),
     tags: rows.tags.map(mapTag),
     taskTagLinks: rows.task_tag_links.map(mapTaskTagLink),
-    taskAssignees: rows.task_assignees.map(mapTaskAssignee),
+    taskAssignees: rows.task_assignees.map(mapTaskPerson),
+    taskReviewers: rows.task_reviewers.map(mapTaskPerson),
     customFields: rows.custom_fields.map(mapCustomField),
     customFieldOptions: rows.custom_field_options.map(mapCustomFieldOption),
     customFieldValues: rows.custom_field_values.map(mapCustomFieldValue),
@@ -966,6 +975,7 @@ function mapMutationRemoval(row: ProjectMutationRemovalRow): ProjectMutationRemo
     case "task_tag_link":
       return { kind: row.kind, taskId: row.task_id, tagId: row.tag_id };
     case "task_assignee":
+    case "task_reviewer":
       return { kind: row.kind, taskId: row.task_id, personId: row.person_id };
     case "custom_field_value":
       return { kind: row.kind, taskId: row.task_id, fieldId: row.field_id };
@@ -1229,6 +1239,21 @@ export async function unassignProjectTaskPerson(taskId: string, personId: string
   return invokeProjectMutation("projects_unassign_task_person", { dbUrl, taskId, personId });
 }
 
+/**
+ * Adds a person, named by person id, as a reviewer of a task. The native side refuses a person
+ * without access to the task's project, like an assignee.
+ */
+export async function addProjectTaskReviewer(taskId: string, personId: string): Promise<ProjectMutation> {
+  const dbUrl = await ensureDbUrl();
+  return invokeProjectMutation("projects_add_task_reviewer", { dbUrl, taskId, personId });
+}
+
+/** Takes a reviewer off a task. */
+export async function removeProjectTaskReviewer(taskId: string, personId: string): Promise<ProjectMutation> {
+  const dbUrl = await ensureDbUrl();
+  return invokeProjectMutation("projects_remove_task_reviewer", { dbUrl, taskId, personId });
+}
+
 export async function createProjectCustomField(field: ProjectCustomFieldCreate): Promise<ProjectMutation> {
   const dbUrl = await ensureDbUrl();
   return invokeProjectMutation("projects_create_custom_field", { dbUrl, field });
@@ -1449,7 +1474,7 @@ function parseCompoundProjectRows(
   }
   const emptyCollections: Omit<ProjectsMutationRows, "tasks" | "task_change_events" | "custom_fields" | "custom_field_options"> = {
     groups: [], projects: [], sections: [], statuses: [], priorities: [], checklist_items: [],
-    tags: [], task_tag_links: [], task_assignees: [], custom_field_values: [],
+    tags: [], task_tag_links: [], task_assignees: [], task_reviewers: [], custom_field_values: [],
     custom_field_option_values: [], dependencies: [], event_links: [], view_preferences: [], views: [], custom_emojis: [],
     removals: [], calendar_event_project_assignments: [],
   };

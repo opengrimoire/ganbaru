@@ -15,6 +15,7 @@ import {
   projectStatusBadgeStyle,
   projectTaskArchivedBadgeClass,
   projectTaskHistoryEventLabel,
+  projectTaskHistoryFieldLabel,
   projectTaskHistoryMeta,
   type PersonLabelLookup,
 } from "./display";
@@ -147,6 +148,16 @@ describe("task history people", () => {
     expect(projectTaskHistoryEventLabel(change({ oldValue: "person:own" }), t, people)).toBe("Took you off");
     expect(projectTaskHistoryEventLabel(change({ newValue: "person:stranger" }), t, people)).toBe("Assigned to someone");
     expect(projectTaskHistoryEventLabel(change({ newValue: "person:ana" }), t)).toBe("Assigned to someone");
+  });
+
+  it("names who was asked to review or taken off reviewers, apart from assignments", () => {
+    const review = (partial: Partial<ProjectTaskChangeEvent>) => change({ fieldName: "reviewers", ...partial });
+    expect(projectTaskHistoryEventLabel(review({ newValue: "person:ana" }), t, people)).toBe("Asked Ana to review");
+    expect(projectTaskHistoryEventLabel(review({ newValue: "person:own" }), t, people)).toBe("Asked you to review");
+    expect(projectTaskHistoryEventLabel(review({ oldValue: "person:ana" }), t, people)).toBe("Took Ana off reviewers");
+    expect(projectTaskHistoryEventLabel(review({ oldValue: "person:own" }), t, people)).toBe("Took you off reviewers");
+    expect(projectTaskHistoryEventLabel(review({ newValue: "person:stranger" }), t, people)).toBe("Asked someone to review");
+    expect(projectTaskHistoryFieldLabel("reviewers", t)).toBe("Reviewers");
   });
 
   it("adds the person who made a change after its time, and leaves an event without an actor as the time only", () => {

@@ -4,7 +4,7 @@ import type { ProjectTaskCopy } from "$lib/api/project-task-copy";
 import type { AccessRead } from "$lib/components/sharing/access-read";
 import {
   CLOSED_TASK_MOVE,
-  predictedDroppedAssignees,
+  predictedDroppedPeople,
   taskMoveAudience,
   taskMoveDestinations,
   taskMovePeople,
@@ -14,7 +14,7 @@ import {
 import type { Project } from "./types";
 
 const TARGET = { taskId: "task-1", sourceProjectId: "project-a" };
-const COPY: ProjectTaskCopy = { taskId: "task-2", subtaskIds: ["task-3"], droppedAssignees: ["person-z"] };
+const COPY: ProjectTaskCopy = { taskId: "task-2", subtaskIds: ["task-3"], droppedAssignees: ["person-z"], droppedReviewers: [] };
 const SCOPE: ScopeRef = { kind: "project", rootKey: "project-a" };
 
 function project(id: string, status: Project["status"] = "active"): Project {
@@ -203,12 +203,12 @@ describe("taskMoveAudience", () => {
   });
 });
 
-describe("predictedDroppedAssignees", () => {
+describe("predictedDroppedPeople", () => {
   it("lists assignees the destination cannot take, sorted and once each", () => {
-    expect(predictedDroppedAssignees(["person-c", "person-a", "person-c", "person-b"], ["person-b"])).toEqual(["person-a", "person-c"]);
+    expect(predictedDroppedPeople(["person-c", "person-a", "person-c", "person-b"], ["person-b"])).toEqual(["person-a", "person-c"]);
   });
 
   it("drops nobody when every assignee is assignable", () => {
-    expect(predictedDroppedAssignees(["person-a"], ["person-a", "person-b"])).toEqual([]);
+    expect(predictedDroppedPeople(["person-a"], ["person-a", "person-b"])).toEqual([]);
   });
 });

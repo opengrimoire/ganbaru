@@ -7,7 +7,7 @@ import { getContacts } from "./contacts.svelte";
 import { onActiveVaultIdentityChange } from "$lib/vault/active-vault";
 
 /**
- * The access read of each project whose people a task surface shows, so every assignee picker and list cell of a
+ * The access read of each project whose people a task surface shows, so every assignee and reviewer picker of a
  * project shares one read. A read stays in place across reloads, and a sharing change reloads every project read.
  */
 let reads = $state<Record<string, AccessRead>>({});

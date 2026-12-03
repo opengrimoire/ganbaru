@@ -1,5 +1,6 @@
-//! The device side of relay mailboxes: creating a mailbox, depositing a sealed message into
-//! someone else's mailbox, and the owner's poll, acknowledge, and remove.
+//! The device side of relay mailboxes: creating a mailbox with a setup token or as an admin of a
+//! space the relay holds, depositing a sealed message into someone else's mailbox, and the
+//! owner's poll, acknowledge, and remove.
 //!
 //! The relay is untrusted, so everything a poll returns is hostile input. Each entry is bounded
 //! before it is decoded, sequences must rise past the polled one, and a message reaches the
@@ -11,15 +12,15 @@
 //! after, so the inbox is the replay check of one running installation and the application's
 //! own store, keyed by the request id, stays the durable one.
 
-use super::connection::{RelayStream, dial, exchange};
+use super::connection::{Claimant, RelayStream, dial, exchange};
 use super::{RelayError, RelayProblem, RelayTarget, unexpected};
 use ganbaru_contacts::{PersonEncryptionKey, PersonKeyPair, PersonPublicKey};
 use ganbaru_handoff::dial::LoopbackPolicy;
 use ganbaru_handoff::protocol::relay::{
     MAX_RELAY_MAILBOX_PAGE_MESSAGES, MailboxBinding, RELAY_EXPORTER_BYTES,
-    RELAY_MAILBOX_AUTH_DOMAIN, RELAY_MAILBOX_CREATE_DOMAIN, RELAY_PROTOCOL_VERSION,
-    RelayDepositOutcome, RelayMailboxEntry, RelayRefusalCode, RelayRequest, RelayResponse,
-    RelaySetupToken, decode_relay_bytes, encode_relay_bytes,
+    RELAY_MAILBOX_AUTH_DOMAIN, RELAY_MAILBOX_CLAIM_DOMAIN, RELAY_MAILBOX_CREATE_DOMAIN,
+    RELAY_PROTOCOL_VERSION, RelayDepositOutcome, RelayMailboxEntry, RelayRefusalCode, RelayRequest,
+    RelayResponse, RelaySetupToken, decode_relay_bytes, encode_relay_bytes,
 };
 use ganbaru_sync_contracts::mailbox::{
     ContactRequestBody, ContactResponseBody, MAILBOX_MESSAGE_ID_BYTES, MAX_MAILBOX_MESSAGE_BYTES,
@@ -149,6 +150,34 @@ impl MailboxConnection {
         }
     }
 
+    /// Creates the mailbox without a setup token, owned by `owner`, on the authority of
+    /// `claimant`: its admin key, which the relay holds in the claimed space's admin set, signs
+    /// the mailbox, the claimant, and the owner key bound to this connection.
+    pub async fn create_authorized(
+        &mut self,
+        claimant: &Claimant<'_>,
+        owner: &MailboxOwnerKeyPair,
+    ) -> Result<(), RelayError> {
+        let binding = self.binding();
+        let owner_key = owner.public_key();
+        let claim = binding.claim_payload(&claimant.space, &owner_key);
+        let request = RelayRequest::MailboxCreateAuthorized {
+            claimant: claimant.space.to_hex(),
+            claimant_signer: encode_relay_bytes(claimant.admin.public_key().as_bytes()),
+            claimant_signature: encode_relay_bytes(
+                &claimant.admin.sign(RELAY_MAILBOX_CLAIM_DOMAIN, &claim),
+            ),
+            owner_key: encode_relay_bytes(owner_key.as_bytes()),
+            signature: encode_relay_bytes(
+                &owner.sign(RELAY_MAILBOX_CREATE_DOMAIN, &binding.payload()),
+            ),
+        };
+        match self.request(&request).await? {
+            RelayResponse::MailboxCreated => Ok(()),
+            other => Err(unexpected("MailboxCreated", &other)),
+        }
+    }
+
     /// Leaves `message` in the mailbox.
     pub async fn deposit(
         &mut self,
@@ -264,6 +293,19 @@ pub async fn create_mailbox(
 ) -> Result<(), RelayError> {
     let mut connection = MailboxConnection::open(target, mailbox, loopback).await?;
     connection.create(token, owner).await
+}
+
+/// Creates `mailbox` on the relay `target` names without a setup token, see
+/// [`MailboxConnection::create_authorized`].
+pub async fn create_mailbox_authorized(
+    target: &RelayTarget,
+    mailbox: MailboxId,
+    loopback: LoopbackPolicy,
+    claimant: &Claimant<'_>,
+    owner: &MailboxOwnerKeyPair,
+) -> Result<(), RelayError> {
+    let mut connection = MailboxConnection::open(target, mailbox, loopback).await?;
+    connection.create_authorized(claimant, owner).await
 }
 
 /// Leaves `message` in `mailbox` on the relay `target` names, see

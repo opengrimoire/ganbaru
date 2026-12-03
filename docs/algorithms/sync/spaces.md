@@ -7,7 +7,7 @@
 - **Space.** A replication unit with its own writers, operation log, and authorization log. A vault has one personal space; a shared space hangs from one scope root row and records the space it was carved out of as its parent.
 - **Home.** Every replicated row lives in exactly one space, recorded with its merge state. All spaces share the one vault database.
 - **Writer.** A writer key belongs to one space. A device that holds several spaces has one writer in each.
-- **Bind.** An entry of a space's authorization log that moves the rows under a scope root into another space. A child space entry also introduces the space by its charter digest; a member child entry does the same for a private Chat channel or conversation a member founds, signed by the member's device and naming it as founder, and the parent's anchor sequences it only for a live device of an active member of a shared space, with `manage_channels` for a channel; a scope bind entry names a space the replica already records.
+- **Bind.** An entry of a space's authorization log that moves the rows under a scope root into another space. A child space entry also introduces the space by its charter digest; a member child entry does the same for a private Chat channel or conversation a member founds, signed by the member's device and naming it as founder, and the parent's anchor sequences it only for a live device of an active member of a shared space, with `manage_channels` for a channel; a child anchor entry repoints a member child at the device that took its anchor, sequenced only with proof from the child's log that ends in a handover to that device at a higher epoch; a scope bind entry names a space the replica already records.
 
 ## Home resolution
 

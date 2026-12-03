@@ -86,6 +86,7 @@ Run NW1 and NW2 first, NW3 and NW4 after IN5, NW5 after CF1, and NW6 in place of
 | CH7 | In CH1's channel on A, type `@` and mention B, then mention B in CH4's direct message. | The `@` picker lists A, B, and the channel's agents in the channel and only A and B in the direct message, by contact name. B sees each mention highlighted and gets a notification; the channel post opens a reply thread, and neither starts agent work. | | |
 | CH8 | Same network, no relay. On B, start a direct message with A from Project 1's rail and send a message, then reply on A. | B's computer hosts the conversation: A receives it and B gets the reply over the local network alone, with no relay configured on either side. | | |
 | CH9 | Needs C. On B, create a private channel listing A and C. Try Leave channel on B, name C as the next admin, then on C remove A from the channel. | B cannot leave without naming C; after B leaves, C's dialog marks C as admin, C's computer hosts the channel, and A loses the channel. | | |
+| CH10 | Needs C. On B, create a private channel listing nobody, choose Leave channel, and name C. Create another listing nobody, choose Leave channel, then Delete channel and confirm. | C joins the first channel as its admin and its computer hosts it once B left; the second channel stops being shared and moves to B's archived channels. | | |
 
 ## Levels by kind
 

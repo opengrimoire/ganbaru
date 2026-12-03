@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from "svelte";
   import ConfirmDialog from "$lib/components/ui/ConfirmDialog.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import type { ProjectView } from "$lib/projects/types";
@@ -54,8 +55,11 @@
     if (projectId) settings = { phase: "open", projectId, dirty: false, discard: null };
   }
 
+  /** Records whether the draft holds unsaved changes, replacing the state only when that changes. */
   function setDirty(dirty: boolean): void {
-    if (settings.phase === "open") settings = { ...settings, dirty };
+    untrack(() => {
+      if (settings.phase === "open" && settings.dirty !== dirty) settings = { ...settings, dirty };
+    });
   }
 
   /** Opens a view once any unsaved settings are kept or discarded. */

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy, tick } from "svelte";
+  import { onDestroy, tick, untrack } from "svelte";
   import { getMusicContextAssignments, getMusicPlaylistSummaries } from "$lib/music/platform-library";
   import { FALLBACK_COLOR_INDEX, type EventColor } from "$lib/calendar/types";
   import { getLocalization } from "$lib/i18n/translator.svelte";
@@ -257,8 +257,10 @@
     session.synchronizeLockedIdentity(selectedProject);
   });
 
+  /** Reports the unsaved state without tracking what the parent reads while handling it, so its own state cannot loop back here. */
   $effect(() => {
-    onDirtyChange(settingsDirty);
+    const dirty = settingsDirty;
+    untrack(() => onDirtyChange(dirty));
   });
 
   onDestroy(() => {

@@ -43,11 +43,11 @@ describe("project list view helpers", () => {
     })).toBe(true);
     expect(projectTaskDataFiltersActive({
       ...PROJECT_TASK_FILTER_DEFAULTS,
-      groupBy: "status",
+      groupBy: "section",
     })).toBe(false);
     expect(projectTaskFiltersActive({
       ...PROJECT_TASK_FILTER_DEFAULTS,
-      groupBy: "status",
+      groupBy: "priority",
     })).toBe(true);
   });
 

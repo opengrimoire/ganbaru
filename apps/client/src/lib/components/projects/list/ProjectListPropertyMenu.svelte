@@ -29,6 +29,7 @@
   import { getPreferences } from "$lib/stores/preferences.svelte";
   import { useProjects } from "$lib/stores/projects.svelte";
   import { projectCustomFieldUsesOptions, uniqueProjectCustomFieldName } from "$lib/projects/custom-fields";
+  import { PROJECT_TASK_FILTER_DEFAULTS } from "$lib/projects/list/view";
   import { customFieldIdFromTaskListColumn } from "$lib/projects/tasks/list-columns";
   import {
     projectColumnCalculationOptions,
@@ -92,10 +93,11 @@
     query.sortDirection = direction;
   }
 
-  /** Group tasks by this column, or return to sections when it already drives the grouping. */
+  /** Group tasks by this column; when it already drives the grouping, return to the default, or to sections from the default. */
   function toggleGrouping(): void {
     if (!query || !groupMode) return;
-    query.groupBy = query.groupBy === groupMode ? "section" : groupMode;
+    if (query.groupBy !== groupMode) query.groupBy = groupMode;
+    else query.groupBy = groupMode === PROJECT_TASK_FILTER_DEFAULTS.groupBy ? "section" : PROJECT_TASK_FILTER_DEFAULTS.groupBy;
   }
 
   /** Rename the custom field; rejections are shown by the name field, which keeps the draft. */

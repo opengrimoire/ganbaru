@@ -229,15 +229,16 @@ describe("Projects property settings", () => {
     expect(() => button("Edit property", menu)).toThrow();
   });
 
-  it("groups tasks by a column and returns to sections from the same column", async () => {
+  it("leaves the default status grouping for sections and groups by status again", async () => {
     const instance = mount(ProjectListPropertyMenuHarness, {target: document.body, props: {initialField, column: "status"}});
     component = instance;
     await tick();
-    button("Group", await openMenu("status")).click();
     expect(instance.taskQuery().groupBy).toBe("status");
-    await vi.waitFor(() => expect(document.querySelector('[data-app-floating-surface][aria-label="status"]')).toBeNull());
     button("Remove grouping", await openMenu("status")).click();
     expect(instance.taskQuery().groupBy).toBe("section");
+    await vi.waitFor(() => expect(document.querySelector('[data-app-floating-surface][aria-label="status"]')).toBeNull());
+    button("Group", await openMenu("status")).click();
+    expect(instance.taskQuery().groupBy).toBe("status");
   });
 
   it("offers no grouping for a custom field", async () => {

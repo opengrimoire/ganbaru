@@ -56,7 +56,7 @@ Column calculations (count, filled, empty, and for numeric columns sum, average,
 
 Conditional row colors use ordered project-local status or priority rules; the first matching rule tints the row.
 
-Rows can group by section, status, priority, due-date bucket, or scheduled state. Computed groups are projections over the same tasks, and quick creation pre-fills a group value only when it maps safely to a canonical field.
+Rows can group by status (the default), section, priority, due-date bucket, or scheduled state. Computed groups are projections over the same tasks, and quick creation pre-fills a group value only when it maps safely to a canonical field.
 
 ## Kanban
 

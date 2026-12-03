@@ -118,7 +118,7 @@ export class ProjectTaskQueryController {
   dependencyFilter = $state<ProjectTaskDependencyFilter>("all");
   tagFilter = $state<ProjectTaskTagFilter>("all");
   customFieldFilters = $state<ProjectCustomFieldFilter[]>([]);
-  groupBy = $state<ProjectTaskGroupMode>("section");
+  groupBy = $state<ProjectTaskGroupMode>(PROJECT_TASK_FILTER_DEFAULTS.groupBy);
   sortMode = $state<ProjectTaskSortMode>("manual");
   sortDirection = $state<ProjectTaskSortDirection>("asc");
   listColumns = $state<ProjectTaskListColumn[]>([...DEFAULT_TASK_LIST_COLUMNS]);
@@ -390,7 +390,7 @@ export class ProjectTaskQueryController {
   }
 
   get groupingActive(): boolean {
-    return this.groupBy !== "section";
+    return this.groupBy !== PROJECT_TASK_FILTER_DEFAULTS.groupBy;
   }
 
   get customizeActive(): boolean {

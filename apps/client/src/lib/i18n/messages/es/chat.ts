@@ -108,7 +108,7 @@ export const chat = {
     sort: "Ordenar canales",
     name: "Nombre",
     nameTaken: "Ya existe un canal con este nombre",
-    namePlaceholder: "planeación-semanal",
+    namePlaceholder: "p. ej. planeación-semanal",
     topic: "Tema",
     topicPlaceholder: "Opcional",
     section: "Sección",

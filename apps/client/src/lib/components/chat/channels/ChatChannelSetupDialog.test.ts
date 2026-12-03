@@ -205,7 +205,7 @@ describe("ChatChannelSetupDialog", () => {
     const host = await mountDialog();
     const area = host.querySelector("[data-channel-name-area]");
     expect(area?.querySelector(".field-label")?.textContent).toBe("Name*");
-    expect(host.querySelector<HTMLInputElement>("input[aria-required]")?.placeholder).toBe("weekly-planning");
+    expect(host.querySelector<HTMLInputElement>("input[aria-required]")?.placeholder).toBe("e.g. weekly-planning");
   });
 
   it("flashes the Name area and focuses its field when Create is pressed without a name", async () => {

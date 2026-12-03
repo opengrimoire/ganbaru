@@ -7,6 +7,7 @@
   import SearchField from "$lib/components/ui/SearchField.svelte";
   import AppWindow from "@lucide/svelte/icons/app-window";
   import Archive from "@lucide/svelte/icons/archive";
+  import Ban from "@lucide/svelte/icons/ban";
   import Check from "@lucide/svelte/icons/check";
   import ChevronDown from "@lucide/svelte/icons/chevron-down";
   import ChevronRight from "@lucide/svelte/icons/chevron-right";
@@ -19,10 +20,12 @@
   import Hash from "@lucide/svelte/icons/hash";
   import Lock from "@lucide/svelte/icons/lock";
   import LoaderCircle from "@lucide/svelte/icons/loader-circle";
+  import MessageSquarePlus from "@lucide/svelte/icons/message-square-plus";
   import Pencil from "@lucide/svelte/icons/pencil";
   import Plus from "@lucide/svelte/icons/plus";
   import Star from "@lucide/svelte/icons/star";
   import Trash2 from "@lucide/svelte/icons/trash";
+  import UserRound from "@lucide/svelte/icons/user-round";
   import X from "@lucide/svelte/icons/x";
   import type { ChatChannelRead, ChatMessageSearchResultRead } from "$lib/chat/contracts";
   import { listsAmongProjectChannels, type PrivateSetupReport } from "$lib/chat/private-conversations";
@@ -56,7 +59,8 @@
   import Notice from "$lib/components/ui/Notice.svelte";
   import ExplorerRowStar from "$lib/components/ui/ExplorerRowStar.svelte";
   import ChatPrivateConversationsSection from "./ChatPrivateConversationsSection.svelte";
-  import type { PrivateChannelRowArgs } from "./ChatPrivateConversationsSection.svelte";
+  import type { PrivateChannelRowArgs, PrivateRowAction, PrivateRowArgs } from "./ChatPrivateConversationsSection.svelte";
+  import { getPrivateConversations, privateConversationsView } from "$lib/stores/private-conversations.svelte";
   import ChatReviewQueueSection from "./ChatReviewQueueSection.svelte";
   import MoveStepMenuItems from "$lib/components/ui/MoveStepMenuItems.svelte";
   import { placedNextTo, starredSiblingGroups, steppedBy, type SidebarDropPlacement } from "$lib/utils/sidebar-order";
@@ -64,9 +68,10 @@
   import { suppressClickAfterRelease } from "$lib/utils/click-suppression";
   import { TouchHoldArbiter } from "$lib/utils/touch-hold";
 
-  /** Which header opened the section menu: the default Channels group or a custom section. */
+  /** Which header opened the section menu: the default Channels group, Direct messages, or a custom section. */
   type SectionMenuTarget =
     | { kind: "channels" }
+    | { kind: "direct" }
     | { kind: "section"; section: ChatSidebarSection };
   type ChatChannelSetupDialogComponent = typeof import("./ChatChannelSetupDialog.svelte").default;
   /** A pending custom order drop: the dragged channel lands before or after `targetId`. */
@@ -130,8 +135,22 @@
   let moveMenuHoverTimer: ReturnType<typeof setTimeout> | null = null;
   let setupChannel = $state<ChatChannelRead | null | undefined>(undefined);
   let setupSectionId = $state<string | null>(null);
-  /** Who the last private channel created here left out, which the Private section names next to it. */
+  /** Who the last private channel created here left out, named next to its row among the channels. */
   let privateSetupReport = $state.raw<PrivateSetupReport | null>(null);
+  const privateConversations = getPrivateConversations();
+  let directCollapsed = $state(false);
+  /** Whether the Direct messages section shows its picker of people to start a direct conversation with. */
+  let directPickerOpen = $state(false);
+  const directUnavailableId = `direct-unavailable-${crypto.randomUUID()}`;
+  /** The actions menu of a direct conversation or pending start row, with the actions it offered when opened. */
+  let privateRowMenu = $state.raw<{ key: string; actions: PrivateRowAction[]; x: number; y: number } | null>(null);
+  let privateRowMenuElement = $state<HTMLElement | null>(null);
+  let privateRowMenuTrigger: HTMLButtonElement | null = null;
+  const directView = $derived(projects.selectedProjectId
+    ? privateConversationsView(privateConversations.read(projects.selectedProjectId))
+    : null);
+  /** Whether this device can start a direct conversation in the selected project. */
+  const canStartDirect = $derived(directView !== null && directView.projectShared && directView.block === null);
   let SetupDialog = $state<ChatChannelSetupDialogComponent | null>(null);
   let setupDialogLoad: Promise<void> | null = null;
   let sections = $state<ChatSidebarSection[]>([]);
@@ -368,6 +387,7 @@
       return;
     }
     closeChannelContextMenu();
+    closePrivateRowMenu();
     sectionMenuTrigger = trigger;
     const bounds = trigger.getBoundingClientRect();
     const initialX = bounds.left;
@@ -578,6 +598,7 @@
       return;
     }
     closeSectionContextMenu();
+    closePrivateRowMenu();
     hideMoveMenu();
     channelMenuTrigger = trigger;
     const triggerBounds = trigger?.getBoundingClientRect();
@@ -769,10 +790,58 @@
     if (panel) onCollapse();
   }
 
-  /** Moves the timeline off a conversation discarded from the Private section, whether a channel or direct. */
+  /** Moves the timeline off a discarded private conversation, whether a channel or direct. */
   function leaveDiscarded(conversationId: string, channelId: string | null): void {
     if (channelId !== null) void chat.leaveDiscardedChannel(channelId);
     else void chat.leaveDirectConversation(conversationId);
+  }
+
+  /** Opens the rail on the Direct messages picker of people to start a direct conversation with. */
+  function openNewDirect(): void {
+    onExpand();
+    closeSectionContextMenu();
+    query = "";
+    directCollapsed = false;
+    directPickerOpen = true;
+  }
+
+  function closePrivateRowMenu(): void {
+    privateRowMenu = null;
+  }
+
+  /** Opens or closes the actions menu of a direct conversation or pending start row, next to its trigger or pointer. */
+  async function openPrivateRowMenu(event: MouseEvent, key: string, actions: PrivateRowAction[]): Promise<void> {
+    event.preventDefault();
+    const trigger = event.currentTarget instanceof HTMLButtonElement && event.currentTarget.classList.contains("explorer-row-action")
+      ? event.currentTarget
+      : null;
+    if (trigger && privateRowMenu?.key === key) {
+      closePrivateRowMenu();
+      return;
+    }
+    if (actions.length === 0) return;
+    closeSectionContextMenu();
+    closeChannelContextMenu();
+    privateRowMenuTrigger = trigger;
+    const bounds = trigger?.getBoundingClientRect();
+    const initialX = bounds ? bounds.left : event.clientX;
+    const initialY = bounds ? bounds.bottom : event.clientY;
+    privateRowMenu = { key, actions, x: initialX, y: initialY };
+    await tick();
+    if (privateRowMenu?.key !== key || !privateRowMenuElement) return;
+    const menuBounds = privateRowMenuElement.getBoundingClientRect();
+    privateRowMenu = {
+      key,
+      actions,
+      x: Math.min(Math.max(menuViewportGap, initialX), Math.max(menuViewportGap, window.innerWidth - menuBounds.width - menuViewportGap)),
+      y: Math.min(Math.max(menuViewportGap, initialY), Math.max(menuViewportGap, window.innerHeight - menuBounds.height - menuViewportGap)),
+    };
+    (privateRowMenuElement.querySelector<HTMLButtonElement>("button:not(:disabled)") ?? privateRowMenuElement).focus();
+  }
+
+  function runPrivateRowAction(action: PrivateRowAction): void {
+    closePrivateRowMenu();
+    action.run();
   }
 
   function openChannelInNewTab(channel: ChatChannelRead, intent: OpenInNewTabIntent): void {
@@ -834,8 +903,12 @@
         && !(channelMenuTrigger?.classList.contains("explorer-row-action") && channelMenuTrigger.contains(target))) {
         closeChannelContextMenu();
       }
+      if (privateRowMenu && !privateRowMenuElement?.contains(target) && !privateRowMenuTrigger?.contains(target)) {
+        closePrivateRowMenu();
+      }
     };
     paneEvents.addEventListener("ganbaru:chat-new-channel", createChannel);
+    paneEvents.addEventListener("ganbaru:chat-new-direct-message", openNewDirect);
     paneEvents.addEventListener("ganbaru:chat-edit-channel", editChannelFromEvent);
     paneEvents.addEventListener("ganbaru:chat-focus-search", focusSearch);
     document.addEventListener("pointerdown", closeOpenMenus);
@@ -847,6 +920,7 @@
     });
     return () => {
       paneEvents.removeEventListener("ganbaru:chat-new-channel", createChannel);
+      paneEvents.removeEventListener("ganbaru:chat-new-direct-message", openNewDirect);
       paneEvents.removeEventListener("ganbaru:chat-edit-channel", editChannelFromEvent);
       paneEvents.removeEventListener("ganbaru:chat-focus-search", focusSearch);
       document.removeEventListener("pointerdown", closeOpenMenus);
@@ -957,11 +1031,10 @@
               {#if unsectionedChannels.length === 0 && query}<p class="px-2 py-1 text-xs text-muted-foreground">{t("chat.channels.noResults")}</p>{/if}
             {/if}
           {/if}
+          {#if projects.selectedProjectId && !query.trim() && !channelsCollapsed}
+            <ChatPrivateConversationsSection part="channels" projectId={projects.selectedProjectId} selectedChannelId={chat.channelArchiveOpen ? null : chat.selectedChannelId} setupReport={privateSetupReport} onSetupReportUsed={() => { privateSetupReport = null; }} channelRow={privateChannelRow} privateRow={PrivateRow} onOpenChannel={(channelId) => void selectChannel(channelId)} onOpenDirect={openDirect} onDiscarded={leaveDiscarded} />
+          {/if}
         </section>
-
-        {#if projects.selectedProjectId && !query.trim()}
-          <ChatPrivateConversationsSection projectId={projects.selectedProjectId} selectedChannelId={chat.channelArchiveOpen ? null : chat.selectedChannelId} selectedDirectConversationId={chat.directConversation?.conversationId ?? null} setupReport={privateSetupReport} onSetupReportUsed={() => { privateSetupReport = null; }} channelRow={privateChannelRow} onOpenChannel={(channelId) => void selectChannel(channelId)} onOpenDirect={openDirect} onDiscarded={leaveDiscarded} />
-        {/if}
 
         {#each orderedSections as section (section.id)}
           <section
@@ -1006,6 +1079,19 @@
             {/if}
           </section>
         {/each}
+        {#if projects.selectedProjectId && !query.trim()}
+          <section class="channel-section" aria-label={t("collaboration.privateChat.section")} data-chat-direct-section>
+            <div class="section-heading">
+              <button type="button" class="section-toggle" class:collapsed={directCollapsed} aria-label={sectionToggleLabel(t("collaboration.privateChat.section"), directCollapsed)} aria-expanded={!directCollapsed} onclick={() => { directCollapsed = !directCollapsed; }}>
+                <span use:overflowTooltip={t("collaboration.privateChat.section")}>{t("collaboration.privateChat.section")}</span>
+                {#if directCollapsed}<ChevronRight class="section-chevron" size={13} />{:else}<ChevronDown class="section-chevron" size={13} />{/if}
+              </button>
+              <button type="button" class="section-create-action" aria-label={t("collaboration.privateChat.openDirect")} aria-describedby={canStartDirect ? undefined : directUnavailableId} data-app-tooltip={t("collaboration.privateChat.openDirect")} aria-expanded={canStartDirect ? directPickerOpen : undefined} disabled={!canStartDirect} onclick={() => { if (directPickerOpen) directPickerOpen = false; else openNewDirect(); }}><Plus size={13} /></button>
+              <button type="button" class="explorer-icon explorer-row-action" aria-label={`${t("chat.moreActions")}: ${t("collaboration.privateChat.section")}`} data-app-tooltip-disabled="true" aria-haspopup="menu" aria-expanded={sectionContextMenu?.target.kind === "direct"} onclick={(event) => void toggleSectionContextMenu(event, { kind: "direct" })}><EllipsisVertical size={14} /></button>
+            </div>
+            <ChatPrivateConversationsSection part="direct" projectId={projects.selectedProjectId} selectedChannelId={chat.channelArchiveOpen ? null : chat.selectedChannelId} selectedDirectConversationId={chat.directConversation?.conversationId ?? null} collapsed={directCollapsed} bind:pickerOpen={directPickerOpen} unavailableId={directUnavailableId} privateRow={PrivateRow} onOpenChannel={(channelId) => void selectChannel(channelId)} onOpenDirect={openDirect} onDiscarded={leaveDiscarded} />
+          </section>
+        {/if}
         {#if !query}
           <SharedWithMeSection kinds={["chat_channel"]} isHere={(row) => chat.activeChannels.some((channel) => channel.id === row.rootKey)} onOpen={(row) => void selectChannel(row.rootKey)} />
         {/if}
@@ -1032,6 +1118,8 @@
   >
     {#if sectionContextMenu.target.kind === "channels"}
       <button type="button" role="menuitem" disabled={!projects.selectedProjectId} class="menu-item" onclick={createSectionFromContextMenu}><FolderPlus class="size-4" /><span>{t("chat.channels.newSection")}</span></button>
+    {:else if sectionContextMenu.target.kind === "direct"}
+      <button type="button" role="menuitem" disabled={!canStartDirect} class="menu-item" onclick={openNewDirect}><MessageSquarePlus class="size-4" /><span>{t("collaboration.privateChat.openDirect")}</span></button>
     {:else}
       {@const sectionStarred = sectionContextMenu.target.section.starred === true}
       <button type="button" role="menuitem" class="menu-item" onclick={renameSectionFromContextMenu}><Pencil class="size-4" /><span>{t("chat.rename")}</span></button>
@@ -1112,6 +1200,63 @@
     {#if !channelContextMenu.channel.isDefault}<button type="button" role="menuitem" class="menu-item menu-item-destructive" onclick={archiveChannelFromContextMenu}><Archive class="size-4" /><span>{t("chat.archive")}</span></button>{/if}
   </div>
 {/if}
+
+{#if privateRowMenu}
+  <div
+    bind:this={privateRowMenuElement}
+    class="private-row-menu surface-floating surface-floating-body fixed z-90 w-floating-sm"
+    class:explorer-touch={panel}
+    role="menu"
+    tabindex="-1"
+    style={`left:${privateRowMenu.x}px;top:${privateRowMenu.y}px`}
+    data-app-floating-surface
+    onkeydown={(event) => {
+      if (event.key === "Escape") {
+        event.stopPropagation();
+        closePrivateRowMenu();
+        privateRowMenuTrigger?.focus();
+      }
+    }}
+  >
+    {#each privateRowMenu.actions as action (action.kind)}
+      <button type="button" role="menuitem" class="menu-item" class:menu-item-destructive={action.kind === "discard"} onclick={() => runPrivateRowAction(action)}>
+        {#if action.kind === "block" || action.kind === "unblock"}<Ban class="size-4" />{:else if action.kind === "dismiss"}<X class="size-4" />{:else}<Trash2 class="size-4" />{/if}
+        <span>{action.label}</span>
+      </button>
+    {/each}
+  </div>
+{/if}
+{/snippet}
+
+{#snippet PrivateRow(row: PrivateRowArgs)}
+  {@const menuKey = row.conversationId ?? `start:${row.startId ?? ""}`}
+  <div class="channel-row-group explorer-row" class:explorer-selected={row.selected} role="group" aria-label={row.title} data-private-conversation-id={row.conversationId ?? undefined} data-private-start-id={row.startId ?? undefined}>
+    {#snippet rowContent()}
+      {#if row.kind === "channel"}
+        <Lock size={COMPACT_IDENTITY_ICON_SIZE} strokeWidth={COMPACT_IDENTITY_ICON_STROKE_WIDTH} class="explorer-row-icon" aria-label={t("collaboration.privateChat.kind.channel")} />
+      {:else}
+        <UserRound size={COMPACT_IDENTITY_ICON_SIZE} strokeWidth={COMPACT_IDENTITY_ICON_STROKE_WIDTH} class="explorer-row-icon" aria-label={t("collaboration.privateChat.kind.direct")} />
+      {/if}
+      <span class="min-w-0 flex-1 truncate" use:overflowTooltip={row.title}>{row.title}</span>
+      {#if row.blocked}
+        <span class="blocked-mark" title={t("collaboration.privateChat.blocked")} data-direct-blocked><Ban size={12} aria-label={t("collaboration.privateChat.blocked")} /></span>
+      {:else if row.unreadCount > 0}
+        <span class="unread-count" aria-label={t("chat.channels.unreadCount", row.unreadCount)} data-direct-unread>{row.unreadCount}</span>
+      {/if}
+    {/snippet}
+    {#if row.onOpen}
+      {@const open = row.onOpen}
+      <button type="button" class="channel-row explorer-row-label" aria-current={row.selected ? "page" : undefined} onclick={open} oncontextmenu={(event) => void openPrivateRowMenu(event, menuKey, row.actions)}>{@render rowContent()}</button>
+    {:else}
+      <span class="channel-row explorer-row-label">{@render rowContent()}</span>
+    {/if}
+    {#if row.extra}<span class="channel-row-extra">{@render row.extra()}</span>{/if}
+    {#if row.actions.length > 0}
+      <span class="explorer-row-trailing">
+        <button type="button" class="explorer-icon explorer-row-action" aria-label={`${row.kind === "channel" ? t("chat.channels.actions") : t("collaboration.privateChat.directActions")}: ${row.title}`} data-app-tooltip-disabled="true" aria-haspopup="menu" aria-expanded={privateRowMenu?.key === menuKey} onclick={(event) => void openPrivateRowMenu(event, menuKey, row.actions)}><EllipsisVertical size={14} /></button>
+      </span>
+    {/if}
+  </div>
 {/snippet}
 
 {#snippet ChannelRow({ channel, extra }: { channel: ChatChannelRead; extra?: Snippet })}
@@ -1195,4 +1340,5 @@
   .attention-marker { flex: 0 0 auto; width: 0.45rem; height: 0.45rem; border-radius: 999px; background: var(--primary); }
   .unread-count { flex: 0 0 auto; color: var(--muted-foreground); font-size: calc(0.68rem * var(--type-scale)); font-variant-numeric: tabular-nums; }
   .failure-marker { flex: 0 0 auto; width: 0.45rem; height: 0.45rem; border-radius: 999px; background: var(--destructive); }
+  .blocked-mark { display: flex; flex: 0 0 auto; color: var(--muted-foreground); }
 </style>

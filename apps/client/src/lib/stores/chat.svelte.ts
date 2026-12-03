@@ -110,7 +110,7 @@ export interface ChatDirectConversationTarget {
   projectId: string;
   /** The other person's name, which titles the conversation. */
   title: string;
-  /** Where its setup stands, once the Private section has read it, so the pane says when messages reach nobody yet. */
+  /** Where its setup stands, once the sidebar has read it, so the pane says when messages reach nobody yet. */
   standing: DirectConversationStanding | null;
 }
 

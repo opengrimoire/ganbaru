@@ -435,7 +435,7 @@ export const collaboration = {
     revoke: (person: string, agent: string) => `Dejar de permitir que ${person} le pida trabajo a ${agent}`,
   },
   privateChat: {
-    section: "Privado",
+    section: "Mensajes directos",
     kind: {
       channel: "Canal privado",
       direct: "Conversación directa",
@@ -464,7 +464,11 @@ export const collaboration = {
     noCandidates: "Aún no hay otros miembros del proyecto que puedan unirse",
     loadingMembers: "Cargando los miembros del proyecto",
     membersFailed: "No se pudieron cargar los miembros del proyecto",
-    openDirect: "Escribir a un miembro del proyecto",
+    openDirect: "Nuevo mensaje directo",
+    directActions: "Acciones del mensaje directo",
+    directSearch: "Buscar mensajes directos",
+    directNoResults: "Ningún mensaje directo coincide con tu búsqueda.",
+    directNone: "No hay mensajes directos en este proyecto.",
     notShared: "Comparte el proyecto primero para hablar en privado en él",
     notAdded: (count: number) =>
       pluralCategory("es", count) === "one" ? "1 persona sin agregar" : `${count} personas sin agregar`,

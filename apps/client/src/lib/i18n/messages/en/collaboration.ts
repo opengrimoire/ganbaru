@@ -434,7 +434,7 @@ export const collaboration = {
   },
   /** Private channels and direct conversations of a shared project. */
   privateChat: {
-    section: "Private",
+    section: "Direct messages",
     kind: {
       channel: "Private channel",
       direct: "Direct conversation",
@@ -463,7 +463,11 @@ export const collaboration = {
     noCandidates: "No other project members can join yet",
     loadingMembers: "Loading project members",
     membersFailed: "Couldn't load the project members",
-    openDirect: "Message a project member",
+    openDirect: "New direct message",
+    directActions: "Direct message actions",
+    directSearch: "Search direct messages",
+    directNoResults: "No direct messages match your search.",
+    directNone: "No direct messages in this project.",
     notShared: "Share the project first to talk privately in it",
     notAdded: (count: number) => (pluralCategory("en", count) === "one" ? "1 person not added" : `${count} people not added`),
     notAddedNames: (count: number, names: string) =>

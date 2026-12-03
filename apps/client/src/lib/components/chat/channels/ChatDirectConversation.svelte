@@ -276,7 +276,7 @@
       ? t(`contacts.list.error.${contactsMutationErrorKey(unblockStep.code)}`)
       : null,
   );
-  /** What the composer says in its place, from the reader's blocks, the newest page's posting, and the Private section's standing. */
+  /** What the composer says in its place, from the reader's blocks, the newest page's posting, and the sidebar's standing. */
   const closed = $derived.by((): Closed | null => {
     if (partnerLeft) return "partner_left";
     if (blockedPartner !== null) return "blocked";

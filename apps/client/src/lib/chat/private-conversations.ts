@@ -12,7 +12,7 @@ import type { ChatChannelRead, ChatDirectConversationPageRead, ChatMessageRead }
 
 /**
  * Whether a channel lists among its project's channels in navigation, pickers, and `#` references; a private or held
- * channel lists only in the Private section, so it appears once and never next to channels everyone in the project reads.
+ * channel lists after them with its setup state, never in personal sections or the order everyone in the project shares.
  */
 export function listsAmongProjectChannels(channel: Pick<ChatChannelRead, "audience">): boolean {
   return channel.audience === "project";
@@ -176,6 +176,21 @@ export function privateConversationRows(
       if (left.conversation.kind !== right.conversation.kind) return left.conversation.kind === "channel" ? -1 : 1;
       return collator.compare(left.title, right.title) || left.conversation.conversationId.localeCompare(right.conversation.conversationId);
     });
+}
+
+/**
+ * The direct conversations a switcher lists, ordered by title, keeping those whose title contains `query` in the
+ * reader's locale.
+ */
+export function directConversationRows(
+  view: PrivateConversations,
+  unknownName: string,
+  locale: string,
+  query = "",
+): PrivateConversationRow[] {
+  const needle = query.trim().toLocaleLowerCase(locale);
+  return privateConversationRows(view, unknownName, locale).filter((row) =>
+    row.conversation.kind === "direct" && (needle === "" || row.title.toLocaleLowerCase(locale).includes(needle)));
 }
 
 /** What the rail shows for one private conversation a linked computer has yet to found. */

@@ -1,5 +1,6 @@
 import type { chat as enChat } from "../en/chat";
 import type { MessageShape } from "../types";
+import { pluralCategory } from "$lib/i18n/formatters";
 
 export const chat = {
   title: "Chat",
@@ -519,6 +520,14 @@ export const chat = {
     people: "Personas",
     agents: "Agentes",
     addMembers: "Agregar miembros",
+    addPeople: "Agregar personas",
+    addAgents: "Agregar agentes",
+    everyoneInChannel: "Todas las personas del proyecto están en este canal",
+    privatePeopleFixed: "Un canal privado conserva a las personas con las que empezó",
+    summaryLead: (name: string) => `${name} y`,
+    otherMembers: (count: number) => (pluralCategory("es", count) === "one" ? "otro miembro" : `${count} miembros más`),
+    otherAgents: (count: number) => (pluralCategory("es", count) === "one" ? "otro agente" : `${count} agentes más`),
+    hiddenCount: (count: number) => `+${count}`,
     inviteSomeone: "Invitar a alguien",
     editChannel: "Editar canal",
     closeMembers: "Cerrar miembros",

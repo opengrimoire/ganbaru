@@ -1,3 +1,5 @@
+import { pluralCategory } from "$lib/i18n/formatters";
+
 export const chat = {
   title: "Chat",
   newChat: "New channel",
@@ -516,6 +518,14 @@ export const chat = {
     people: "People",
     agents: "Agents",
     addMembers: "Add members",
+    addPeople: "Add people",
+    addAgents: "Add agents",
+    everyoneInChannel: "Everyone in the project is in this channel",
+    privatePeopleFixed: "A private channel keeps the people it started with",
+    summaryLead: (name: string) => `${name} and`,
+    otherMembers: (count: number) => (pluralCategory("en", count) === "one" ? "another member" : `${count} other members`),
+    otherAgents: (count: number) => (pluralCategory("en", count) === "one" ? "another agent" : `${count} other agents`),
+    hiddenCount: (count: number) => `+${count}`,
     inviteSomeone: "Invite someone",
     editChannel: "Edit channel",
     closeMembers: "Close members",

@@ -223,6 +223,14 @@ export function directStartWaiting(view: Pick<PrivateConversations, "starts">, p
   return view.starts.some((start) => start.kind === "direct" && start.failure === null && start.people[0]?.personKey === personKey);
 }
 
+/** A project member a private conversation may list, with the hue of their avatar. */
+export interface PrivateCandidate {
+  personKey: string;
+  name: string;
+  /** Hue in degrees, 0 to 359. */
+  hue: number;
+}
+
 /**
  * The project members a private conversation may list: active members other than the reader and the people they
  * blocked, ordered by name.
@@ -234,11 +242,11 @@ export function privateCandidates(
   unknownName: string,
   locale: string,
   blockedKeys: ReadonlySet<string>,
-): PrivatePersonLabel[] {
+): PrivateCandidate[] {
   const collator = new Intl.Collator(locale, { sensitivity: "base" });
   return members
     .filter((member) => member.status === "active" && !member.isSelf && !blockedKeys.has(member.personKey))
-    .map((member) => ({ personKey: member.personKey, name: labelOf(member.name, unknownName), admitted: false }))
+    .map((member) => ({ personKey: member.personKey, name: labelOf(member.name, unknownName), hue: member.hue }))
     .sort((left, right) => collator.compare(left.name, right.name) || left.personKey.localeCompare(right.personKey));
 }
 

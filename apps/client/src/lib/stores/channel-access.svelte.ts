@@ -50,7 +50,7 @@ function startListening(): void {
   });
 }
 
-/** Channel access state: the access read per channel and the action that starts one. */
+/** Channel access state: the access read per channel and the actions that start or retry one. */
 export function getChannelAccess() {
   return {
     /** The read of `channelId`'s access; idle until a surface calls `ensure` for it. */
@@ -65,6 +65,13 @@ export function getChannelAccess() {
       untrack(() => {
         startListening();
         if (reads[channelId] === undefined) load(channelId);
+      });
+    },
+    /** Reads `channelId`'s access again, keeping the last answer or failure on screen meanwhile. */
+    reload(channelId: string): void {
+      untrack(() => {
+        startListening();
+        load(channelId);
       });
     },
   };

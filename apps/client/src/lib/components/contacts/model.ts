@@ -9,10 +9,35 @@ import type { Contact } from "$lib/api/contacts";
 import type { ChatAiAgentRead } from "$lib/chat/contracts";
 import { personMatchesQuery } from "$lib/contacts/names";
 
-/** What the participant picker confirms. Agents and contacts keep their own types, so neither can stand in for the other. */
+/** A project member the participant picker offers. */
+export interface PickablePerson {
+  personKey: string;
+  /** The name to show, already localized when no source names the person. */
+  name: string;
+  /** Hue of the person's avatar in degrees, 0 to 359. */
+  hue: number;
+}
+
+/** Where the picker's people source stands: its read running, failed with a retry, or answered. */
+export type PickablePeopleRead =
+  | { phase: "loading" }
+  | { phase: "failed"; retry: () => void }
+  | { phase: "loaded"; people: readonly PickablePerson[] };
+
+/**
+ * The pick of a single-choice picker: nothing running, the pick of one person running, or that pick failed with the
+ * message to show. The picker's owner holds it and moves it between phases.
+ */
+export type PersonPickState =
+  | { phase: "idle" }
+  | { phase: "running"; personKey: string }
+  | { phase: "failed"; person: PickablePerson; message: string };
+
+/** What the participant picker confirms. Each kind keeps its own type, so none can stand in for another. */
 export interface ParticipantSelection {
   agents: ChatAiAgentRead[];
   contacts: Contact[];
+  people: PickablePerson[];
 }
 
 /** How one kind of participant is identified and searched in the picker. */
@@ -32,6 +57,20 @@ export const CONTACT_PARTICIPANT: ParticipantKind<Contact> = {
   id: (contact) => contact.publicKey,
   matches: personMatchesQuery,
 };
+
+/** A project member is identified by their person key and found by the name the picker shows. */
+export const PERSON_PARTICIPANT: ParticipantKind<PickablePerson> = {
+  id: (person) => person.personKey,
+  matches: (person, query) => person.name.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()),
+};
+
+/**
+ * Whether the picker offers one kind of participant only, so the trigger that opened it already says what it adds and
+ * the panel needs neither a title nor group labels.
+ */
+export function pickerOffersOneKind(kinds: { contacts: boolean; agents: boolean; people: boolean }): boolean {
+  return Number(kinds.contacts) + Number(kinds.agents) + Number(kinds.people) === 1;
+}
 
 /** One group of the picker: why it offers nobody, or who it offers, with the selected entries in list order. */
 export interface ParticipantGroup<T> {

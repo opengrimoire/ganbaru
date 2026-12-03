@@ -6,6 +6,7 @@
   import X from "@lucide/svelte/icons/x";
   import * as chatApi from "$lib/api/chat";
   import type { ChatChannelRead } from "$lib/chat/contracts";
+  import { agentsInSettingsOrder } from "$lib/chat/agents/agent-order";
   import { summarizeChannelMembers } from "$lib/chat/agents/channel-members";
   import ChatParticipantAvatar from "$lib/components/chat/identity/ChatParticipantAvatar.svelte";
   import { floatPanel } from "$lib/components/contacts/float-panel";
@@ -57,13 +58,21 @@
   const paneEvents = useChatPaneEvents();
   const preferences = getPreferences();
   const settingsLauncher = getSettingsLauncher();
-  const { t } = getLocalization();
+  const localization = getLocalization();
+  const { t } = localization;
 
   let addButton = $state<HTMLButtonElement | null>(null);
   let pickerOpen = $state(untrack(() => initialPickerOpen));
   let error = $state<string | null>(null);
 
   const summary = $derived(summarizeChannelMembers(channel.memberships));
+  const orderedAgents = $derived(agentsInSettingsOrder(
+    chat.agents,
+    chat.settings?.providerFamilies ?? [],
+    chat.settings?.providerInstances ?? [],
+    Date.now(),
+    new Intl.Collator(localization.locale).compare,
+  ));
   const localName = $derived(preferences.profileDisplayName.trim() || t("contacts.you"));
   const localDetail = $derived(preferences.profileDisplayName.trim() ? t("contacts.you") : null);
 
@@ -178,8 +187,8 @@
 {#if pickerOpen}
   <ParticipantPicker
     anchor={addButton}
-    title={t("contacts.picker.title")}
-    agents={chat.agents}
+    title={t("chat.organization.addAgents")}
+    agents={orderedAgents}
     memberAgentIds={summary.agentIds}
     includeContacts={false}
     includeAgents

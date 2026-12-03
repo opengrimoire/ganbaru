@@ -4,10 +4,12 @@ import {
   CONTACT_CARD_MATRIX_SIZE,
   CONTACT_CARD_PLACEHOLDER_LENGTH,
   CONTACT_PARTICIPANT,
+  PERSON_PARTICIPANT,
   GRANTABLE_ACCESS_LEVELS,
   capabilitiesForLevel,
   levelForCapabilities,
   participantGroup,
+  pickerOffersOneKind,
   readGrantableLevel,
   contactCardPlaceholderCode,
   placeholderCardMatrix,
@@ -81,6 +83,36 @@ describe("participantGroup", () => {
     const namesake: Contact = { ...ada, id: "person:other", publicKey: "key-other" };
     expect(group([ada, namesake], none, new Set(["key-other"])).selected).toEqual([namesake]);
     expect(group([ada], none, new Set([ada.id])).selected).toEqual([]);
+  });
+});
+
+describe("project people in the picker", () => {
+  const ana = { personKey: "key:ana", name: "Ana María", hue: 10 };
+  const twin = { personKey: "key:twin", name: "Ana María", hue: 200 };
+  const none: ReadonlySet<string> = new Set();
+
+  it("finds a person by part of their name in any letter case", () => {
+    expect(participantGroup([ana], PERSON_PARTICIPANT, none, none, "  MARÍ ").matching).toEqual([ana]);
+    expect(participantGroup([ana], PERSON_PARTICIPANT, none, none, "bea").status).toBe("noMatches");
+  });
+
+  it("identifies a person by their key, so two people with one name stay separate", () => {
+    const group = participantGroup([ana, twin], PERSON_PARTICIPANT, new Set(["key:ana"]), new Set(["key:twin"]), "");
+    expect(group.matching).toEqual([twin]);
+    expect(group.selected).toEqual([twin]);
+  });
+
+  it("says every person is already added when only members remain", () => {
+    expect(participantGroup([ana], PERSON_PARTICIPANT, new Set(["key:ana"]), none, "").status).toBe("allAdded");
+  });
+});
+
+describe("pickerOffersOneKind", () => {
+  it("is true only when exactly one kind of participant is offered", () => {
+    expect(pickerOffersOneKind({ contacts: false, agents: true, people: false })).toBe(true);
+    expect(pickerOffersOneKind({ contacts: false, agents: false, people: true })).toBe(true);
+    expect(pickerOffersOneKind({ contacts: true, agents: true, people: false })).toBe(false);
+    expect(pickerOffersOneKind({ contacts: false, agents: false, people: false })).toBe(false);
   });
 });
 

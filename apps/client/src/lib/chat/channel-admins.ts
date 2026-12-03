@@ -1,4 +1,4 @@
-import type { ChannelSuccessor, ScopeAccess, ScopeMember, SoleAdminChannel } from "$lib/api/collaboration";
+import type { ChannelPerson, ChannelSuccessor, ScopeAccess, ScopeMember, SoleAdminChannel } from "$lib/api/collaboration";
 
 /** A person of a private channel as its dialog lists them. */
 export interface ChannelPersonRow {
@@ -72,7 +72,18 @@ export function channelAdminView(access: ScopeAccess): ChannelAdminView | null {
 export type SuccessorPicks = Readonly<Record<string, string>>;
 
 /**
- * The successors a project leave sends: one per blocking channel, each a person that channel lists.
+ * The people a blocking channel's last admin may name: its own people first, then the project members it does not list.
+ *
+ * @param blocker A private channel whose last admin is the viewer.
+ * @returns The people, in that order.
+ */
+export function successorOptions(blocker: SoleAdminChannel): ChannelPerson[] {
+  return [...blocker.people, ...blocker.candidates];
+}
+
+/**
+ * The successors a project leave sends: one per blocking channel, each a person that channel lists or a project member
+ * it may add.
  *
  * @param blockers The private channels whose last admin is the viewer.
  * @param picks The person picked per channel id.
@@ -82,18 +93,34 @@ export function successorsForLeave(blockers: readonly SoleAdminChannel[], picks:
   const successors: ChannelSuccessor[] = [];
   for (const blocker of blockers) {
     const personKey = picks[blocker.channelId];
-    if (personKey === undefined || !blocker.people.some((person) => person.personKey === personKey)) return null;
+    if (personKey === undefined || !successorOptions(blocker).some((person) => person.personKey === personKey)) return null;
     successors.push({ channelId: blocker.channelId, personKey });
   }
   return successors;
 }
 
 /**
- * Whether a project leave cannot go on at all: some channel the viewer is the last admin of has nobody else to name.
+ * Whether a project leave cannot go on at all: some channel the viewer is the last admin of has nobody to name, inside it or in the project.
  *
  * @param blockers The private channels whose last admin is the viewer.
  * @returns The channels with nobody to name.
  */
 export function channelsWithoutSuccessors(blockers: readonly SoleAdminChannel[]): SoleAdminChannel[] {
-  return blockers.filter((blocker) => blocker.people.length === 0);
+  return blockers.filter((blocker) => successorOptions(blocker).length === 0);
+}
+
+/**
+ * The project members a private channel's last admin may add as the next admin when nobody else is in the channel,
+ * mirroring the Rust rules: active people other than the viewer whose project access never ends, whom the channel does
+ * not list and the viewer has not blocked.
+ *
+ * @param project The members of the channel's project.
+ * @param listed The keys of the people the channel lists.
+ * @param blockedKeys The keys of the people the viewer blocked.
+ * @returns The candidates, in the order the project lists them.
+ */
+export function adminCandidates(project: readonly ScopeMember[], listed: ReadonlySet<string>, blockedKeys: ReadonlySet<string>): ChannelPerson[] {
+  return project
+    .filter((member) => isActive(member) && !member.isSelf && member.accessEndsAt === null && !listed.has(member.personKey) && !blockedKeys.has(member.personKey))
+    .map((member) => ({ personKey: member.personKey, name: member.name }));
 }

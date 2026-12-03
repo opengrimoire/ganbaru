@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ScopeAccess, ScopeMember, SoleAdminChannel } from "$lib/api/collaboration";
-import { channelAdminView, channelsWithoutSuccessors, successorsForLeave } from "./channel-admins";
+import { adminCandidates, channelAdminView, channelsWithoutSuccessors, successorsForLeave } from "./channel-admins";
 
 function member(personKey: string, overrides: Partial<ScopeMember> = {}): ScopeMember {
   return {
@@ -85,24 +85,47 @@ describe("channelAdminView", () => {
 
 describe("successorsForLeave", () => {
   const blockers: SoleAdminChannel[] = [
-    { channelId: "c1", name: "Design", people: [{ personKey: "bo", name: "Bo" }] },
-    { channelId: "c2", name: null, people: [{ personKey: "cy", name: null }, { personKey: "di", name: "Di" }] },
+    { channelId: "c1", name: "Design", people: [{ personKey: "bo", name: "Bo" }], candidates: [] },
+    { channelId: "c2", name: null, people: [{ personKey: "cy", name: null }, { personKey: "di", name: "Di" }], candidates: [] },
+    { channelId: "c3", name: "Solo", people: [], candidates: [{ personKey: "ed", name: "Ed" }] },
   ];
 
   it("sends one successor per channel once every channel has a pick", () => {
-    expect(successorsForLeave(blockers, { c1: "bo", c2: "di" })).toEqual([
+    expect(successorsForLeave(blockers, { c1: "bo", c2: "di", c3: "ed" })).toEqual([
       { channelId: "c1", personKey: "bo" },
       { channelId: "c2", personKey: "di" },
+      { channelId: "c3", personKey: "ed" },
     ]);
     expect(successorsForLeave([], {})).toEqual([]);
   });
 
-  it("waits while a channel has no pick or a pick it does not list", () => {
-    expect(successorsForLeave(blockers, { c1: "bo" })).toBeNull();
-    expect(successorsForLeave(blockers, { c1: "bo", c2: "bo" })).toBeNull();
+  it("waits while a channel has no pick or a pick it neither lists nor may add", () => {
+    expect(successorsForLeave(blockers, { c1: "bo", c2: "di" })).toBeNull();
+    expect(successorsForLeave(blockers, { c1: "bo", c2: "bo", c3: "ed" })).toBeNull();
+    expect(successorsForLeave(blockers, { c1: "ed", c2: "di", c3: "ed" })).toBeNull();
   });
 
-  it("names the channels with nobody else to succeed the viewer", () => {
-    expect(channelsWithoutSuccessors([...blockers, { channelId: "c3", name: "Solo", people: [] }]).map((blocker) => blocker.channelId)).toEqual(["c3"]);
+  it("names the channels with nobody to succeed the viewer, inside them or in the project", () => {
+    const empty = { channelId: "c4", name: "Alone", people: [], candidates: [] };
+    expect(channelsWithoutSuccessors([...blockers, empty]).map((blocker) => blocker.channelId)).toEqual(["c4"]);
+  });
+});
+
+describe("adminCandidates", () => {
+  it("offers active project members outside the channel whose access never ends and whom the viewer has not blocked", () => {
+    const project = [
+      member("me", { isSelf: true }),
+      member("bo"),
+      member("cy", { name: null }),
+      member("di", { accessEndsAt: "2027-01-01T00:00:00Z" }),
+      member("ed", { status: "removed" }),
+      member("fy"),
+      member("gu"),
+    ];
+    expect(adminCandidates(project, new Set(["bo"]), new Set(["gu"]))).toEqual([
+      { personKey: "cy", name: null },
+      { personKey: "fy", name: "fy" },
+    ]);
+    expect(adminCandidates([], new Set(), new Set())).toEqual([]);
   });
 });

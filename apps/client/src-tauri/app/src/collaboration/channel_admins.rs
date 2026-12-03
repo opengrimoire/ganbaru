@@ -13,11 +13,14 @@
 
 use super::CollaborationError;
 use super::scoped::{Caller, ScopeTarget};
-use ganbaru_collaboration::{GrantSource, Member, MemberStatus, PeopleSources, members_of_space};
+use ganbaru_collaboration::{
+    GrantSource, Member, MemberStatus, PeopleSources, PrivateAdmission, members_of_space,
+};
 use ganbaru_contacts::PersonPublicKey;
 use ganbaru_sync_contracts::{Capabilities, Entry, PersonAccess, PersonRemove, ScopeKind, SpaceId};
 use serde::{Deserialize, Serialize};
 use sqlx::{Row, SqlitePool};
+use std::collections::HashSet;
 
 #[cfg(desktop)]
 use super::emit_changed;
@@ -56,6 +59,81 @@ fn admin_grant(member: &Member) -> Entry {
         capabilities: member.capabilities.union(Capabilities::CHANNEL_ADMIN),
         expires_at_ms: None,
     })
+}
+
+/// The project members a channel's last admin may bring in as the next admin: active people of
+/// the project whose access never ends, other than `own`, whom the channel does not list as
+/// active and this vault does not block, in key order.
+pub(super) fn admin_candidates(
+    project: &[Member],
+    channel: &[Member],
+    own: &PersonPublicKey,
+    blocked: &HashSet<String>,
+) -> Vec<Member> {
+    let mut candidates: Vec<Member> = project
+        .iter()
+        .filter(|member| {
+            member.person != *own
+                && member.status == MemberStatus::Active
+                && member.access_end_ms.is_none()
+                && !blocked.contains(&member.person.to_text())
+                && !channel.iter().any(|listed| {
+                    listed.person == member.person && listed.status == MemberStatus::Active
+                })
+        })
+        .copied()
+        .collect();
+    candidates.sort_by_key(|member| member.person);
+    candidates
+}
+
+/// The admission that brings `candidate`, a project member from [`admin_candidates`], into the
+/// channel as an admin whose access never ends, commenting when the project lets them comment.
+pub(super) fn admin_admission(candidate: &Member) -> PrivateAdmission {
+    let base = if candidate.capabilities.grants(Capabilities::COMMENT) {
+        Capabilities::COMMENT
+    } else {
+        Capabilities::NONE
+    };
+    PrivateAdmission {
+        person: candidate.person,
+        capabilities: base.union(Capabilities::CHANNEL_ADMIN),
+        expires_at_ms: None,
+    }
+}
+
+/// How the person a leaving admin names becomes an admin of the channel.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum Succession {
+    /// A person of the channel, whose grant becomes an admin grant.
+    Grant(Box<Entry>),
+    /// A project member the channel does not list, admitted as an admin.
+    Admit(PrivateAdmission),
+}
+
+/// How `person` succeeds as admin: a grant for an active person of `channel`, an admission for
+/// one of `candidates`, refused for anyone else.
+fn succession(
+    channel: &[Member],
+    candidates: &[Member],
+    person: &PersonPublicKey,
+) -> Result<Succession, CollaborationError> {
+    if let Some(member) = channel
+        .iter()
+        .find(|member| member.person == *person && member.status == MemberStatus::Active)
+    {
+        return Ok(Succession::Grant(Box::new(admin_grant(member))));
+    }
+    candidates
+        .iter()
+        .find(|member| member.person == *person)
+        .map(|member| Succession::Admit(admin_admission(member)))
+        .ok_or_else(|| {
+            CollaborationError::Refused(
+                "the successor is neither in the channel nor a project member it may add"
+                    .to_string(),
+            )
+        })
 }
 
 /// The `PersonAccess` entry that makes `target` an admin of the channel or takes admin away,
@@ -250,6 +328,8 @@ pub struct SoleAdminChannelView {
     /// The channel name, `None` when this vault holds no channel row.
     name: Option<String>,
     people: Vec<ChannelPersonView>,
+    /// Project members the channel does not list whom the caller may add as the next admin.
+    candidates: Vec<ChannelPersonView>,
 }
 
 /// A private channel the caller would leave without an admin, with its space.
@@ -257,9 +337,19 @@ pub(super) struct SoleAdminChannel {
     pub space: SpaceId,
     pub view: SoleAdminChannelView,
     members: Vec<Member>,
+    candidates: Vec<Member>,
 }
 
-/// The private channels of `project` that `own` is the last admin of, in bind order.
+/// The view of `member` for a leaving admin, named as `channel`'s people name them.
+fn person_view(people: &PeopleSources, space: SpaceId, member: &Member) -> ChannelPersonView {
+    ChannelPersonView {
+        person_key: member.person.to_text(),
+        name: people.resolve_in(Some(space), &member.person).name,
+    }
+}
+
+/// The private channels of `project` that `own` is the last admin of, in bind order, each with
+/// the project members not in it whom `own` may add as the next admin.
 pub(super) async fn sole_admin_channels(
     pool: &SqlitePool,
     project: &SpaceId,
@@ -267,6 +357,12 @@ pub(super) async fn sole_admin_channels(
     people: &PeopleSources,
     now_ms: i64,
 ) -> Result<Vec<SoleAdminChannel>, CollaborationError> {
+    let project_members = members_of_space(pool, project, now_ms)
+        .await
+        .map_err(|error| CollaborationError::Failed(error.to_string()))?;
+    let blocked = crate::contacts::store::blocked_keys(pool)
+        .await
+        .map_err(CollaborationError::Failed)?;
     let mut found = Vec::new();
     for channel in bound_channels(pool, project).await? {
         let members = members_of_space(pool, &channel.space, now_ms)
@@ -295,6 +391,7 @@ pub(super) async fn sole_admin_channels(
                 .map_err(|error| {
                     CollaborationError::Failed(format!("read a channel name: {error}"))
                 })?;
+        let candidates = admin_candidates(&project_members, &caller.members, own, &blocked);
         let view = SoleAdminChannelView {
             channel_id: channel.channel_id,
             name,
@@ -302,28 +399,30 @@ pub(super) async fn sole_admin_channels(
                 .members
                 .iter()
                 .filter(|member| member.person != *own && member.status == MemberStatus::Active)
-                .map(|member| ChannelPersonView {
-                    person_key: member.person.to_text(),
-                    name: people.resolve_in(Some(channel.space), &member.person).name,
-                })
+                .map(|member| person_view(people, channel.space, member))
+                .collect(),
+            candidates: candidates
+                .iter()
+                .map(|member| person_view(people, *project, member))
                 .collect(),
         };
         found.push(SoleAdminChannel {
             space: channel.space,
             view,
             members: caller.members,
+            candidates,
         });
     }
     Ok(found)
 }
 
-/// The admin grant each channel `own` is the last admin of needs before `own` leaves the
+/// The succession each channel `own` is the last admin of needs before `own` leaves the
 /// project, one per channel from `successors`, refusing with
 /// [`CollaborationError::LastChannelAdmin`] when a channel has none.
 pub(super) fn plan_project_leave(
     channels: &[SoleAdminChannel],
     successors: &[ChannelSuccessor],
-) -> Result<Vec<(SpaceId, Entry)>, CollaborationError> {
+) -> Result<Vec<(SpaceId, Succession)>, CollaborationError> {
     channels
         .iter()
         .map(|channel| {
@@ -337,14 +436,10 @@ pub(super) fn plan_project_leave(
                     )
                 })?;
             let key = super::scoped::parse_person_key(&named.person_key)?;
-            let member = channel
-                .members
-                .iter()
-                .find(|member| member.person == key && member.status == MemberStatus::Active)
-                .ok_or_else(|| {
-                    CollaborationError::Refused("the successor is not a member".to_string())
-                })?;
-            Ok((channel.space, admin_grant(member)))
+            Ok((
+                channel.space,
+                succession(&channel.members, &channel.candidates, &key)?,
+            ))
         })
         .collect()
 }
@@ -448,14 +543,108 @@ pub async fn collaboration_leave_private_channel<R: Runtime>(
     leave_channel(&app, &caller, successor.as_ref()).await
 }
 
+/// The project space whose log binds the private channel `space`.
+async fn bound_project(pool: &SqlitePool, space: &SpaceId) -> Result<SpaceId, CollaborationError> {
+    let parent: Option<Vec<u8>> = sqlx::query_scalar(
+        "SELECT space_id FROM sync_binds
+         WHERE child_space_id = ? AND scope_kind = 'chat_channel' AND outcome <> 'void'
+         ORDER BY revision DESC LIMIT 1",
+    )
+    .bind(space.as_bytes().as_slice())
+    .fetch_optional(pool)
+    .await
+    .map_err(|error| CollaborationError::Failed(format!("read the channel's project: {error}")))?;
+    parent
+        .as_deref()
+        .and_then(SpaceId::from_slice)
+        .ok_or_else(|| {
+            CollaborationError::NotChildSpace("no project binds the channel".to_string())
+        })
+}
+
+/// Places `succession` in the private channel `space`: the admin grant this device signs, or the
+/// admission of a project member as an admin, which the device key of the channel's anchor signs.
+#[cfg(desktop)]
+async fn place_succession<R: Runtime>(
+    app: &AppHandle<R>,
+    pool: &SqlitePool,
+    space: SpaceId,
+    succession: Succession,
+) -> Result<(), CollaborationError> {
+    let runtime = app.state::<SyncRuntime>();
+    let proposal = match succession {
+        Succession::Grant(grant) => SpaceProposal::Sign(*grant),
+        Succession::Admit(admission) => {
+            let signer = super::private_chat::DeviceSigner::of(app).await?;
+            let (_, charter) =
+                super::scoped::space_authorization(pool, &signer.vault_id, space).await?;
+            SpaceProposal::Signed(signer.admit(
+                space,
+                charter.hash(),
+                &admission,
+                super::scoped::now_ms(),
+            )?)
+        }
+    };
+    super::scoped::place_proposal(
+        &runtime,
+        space,
+        proposal,
+        "make the successor an admin of the channel",
+        super::scoped::PASS_ANSWER_TIMEOUT,
+    )
+    .await
+}
+
 /// Carries out `caller` leaving a private channel, see
-/// [`collaboration_leave_private_channel`].
+/// [`collaboration_leave_private_channel`]. A successor the channel does not list is admitted
+/// as an admin first when they are a project member the caller may add.
 #[cfg(desktop)]
 pub(super) async fn leave_channel<R: Runtime>(
     app: &AppHandle<R>,
     caller: &Caller,
     successor: Option<&PersonPublicKey>,
 ) -> Result<(), CollaborationError> {
+    let admitted = match successor {
+        Some(person)
+            if caller
+                .member_of(person)
+                .is_none_or(|member| member.status != MemberStatus::Active) =>
+        {
+            if !administers(&caller.member) {
+                return Err(CollaborationError::NotPermitted(
+                    "only an admin of the channel names another".to_string(),
+                ));
+            }
+            let pool = crate::contacts::contacts_pool(app).await?;
+            let now_ms = super::scoped::now_ms();
+            let project = bound_project(&pool, &caller.space).await?;
+            let project_members = members_of_space(&pool, &project, now_ms)
+                .await
+                .map_err(|error| CollaborationError::Failed(error.to_string()))?;
+            let blocked = crate::contacts::store::blocked_keys(&pool)
+                .await
+                .map_err(CollaborationError::Failed)?;
+            let candidates = admin_candidates(
+                &project_members,
+                &caller.members,
+                &caller.member.person,
+                &blocked,
+            );
+            let admission = succession(&caller.members, &candidates, person)?;
+            place_succession(app, &pool, caller.space, admission).await?;
+            let members = members_of_space(&pool, &caller.space, super::scoped::now_ms())
+                .await
+                .map_err(|error| CollaborationError::Failed(error.to_string()))?;
+            Some(Caller {
+                space: caller.space,
+                member: caller.member,
+                members,
+            })
+        }
+        _ => None,
+    };
+    let caller = admitted.as_ref().unwrap_or(caller);
     let plan = plan_channel_leave(caller, successor)?;
     let runtime = app.state::<SyncRuntime>();
     if let Some(grant) = plan.grant {
@@ -485,8 +674,9 @@ pub(super) async fn leave_channel<R: Runtime>(
 }
 
 /// Hands each private channel of `project` that `own` is the last admin of to the successor
-/// `successors` names for it, before `own` leaves the project. Refuses with
-/// [`CollaborationError::LastChannelAdmin`] before placing anything when a channel has none.
+/// `successors` names for it, before `own` leaves the project, admitting a successor the
+/// channel does not list. Refuses with [`CollaborationError::LastChannelAdmin`] before placing
+/// anything when a channel has none.
 #[cfg(desktop)]
 pub(super) async fn hand_over_channels<R: Runtime>(
     app: &AppHandle<R>,
@@ -500,17 +690,8 @@ pub(super) async fn hand_over_channels<R: Runtime>(
         .await
         .map_err(CollaborationError::Failed)?;
     let channels = sole_admin_channels(pool, project, own, &people, now_ms).await?;
-    let grants = plan_project_leave(&channels, successors)?;
-    let runtime = app.state::<SyncRuntime>();
-    for (space, grant) in grants {
-        super::scoped::place_proposal(
-            &runtime,
-            space,
-            SpaceProposal::Sign(grant),
-            "make the successor an admin of the channel",
-            super::scoped::PASS_ANSWER_TIMEOUT,
-        )
-        .await?;
+    for (space, succession) in plan_project_leave(&channels, successors)? {
+        place_succession(app, pool, space, succession).await?;
     }
     Ok(())
 }

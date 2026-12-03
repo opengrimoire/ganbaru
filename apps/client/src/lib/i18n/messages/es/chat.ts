@@ -525,7 +525,11 @@ export const chat = {
     leaveMessage: "Necesitarás que un admin te vuelva a agregar para volver.",
     nextAdmin: "Siguiente admin",
     nextAdminHint: "Elige quién dirige este canal después de ti, ya que eres su último admin.",
-    noNextAdmin: "Primero agrega a alguien a este canal, ya que su último admin no puede dejarlo vacío.",
+    noNextAdmin: "Nadie más en el proyecto puede dirigir este canal, así que elimínalo para salir.",
+    addNextAdminHint: "La persona que elijas entra a este canal como su admin cuando salgas.",
+    deleteChannel: "Eliminar canal",
+    deleteChannelTitle: (name: string) => `¿Eliminar #${name}?`,
+    deleteChannelMessage: "El canal deja de compartirse y pasa a tus canales archivados.",
     channelFrozen: "Nadie puede ser agregado ni quitado porque este canal ya no tiene admin.",
   },
   delegation: {

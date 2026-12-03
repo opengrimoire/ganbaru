@@ -359,6 +359,8 @@ export interface SoleAdminChannel {
   /** Absent when this vault holds no channel row. */
   name: string | null;
   people: ChannelPerson[];
+  /** Project members the channel does not list whom the viewer may add as the next admin. */
+  candidates: ChannelPerson[];
 }
 
 function readChannelPerson(value: unknown, label: string): ChannelPerson {
@@ -375,6 +377,7 @@ function readSoleAdminChannel(value: unknown, label: string): SoleAdminChannel {
     channelId: readString(record.channelId, `${label}.channelId`),
     name: readNullable(record.name, `${label}.name`, readString),
     people: readArray(record.people, `${label}.people`, readChannelPerson),
+    candidates: readArray(record.candidates, `${label}.candidates`, readChannelPerson),
   };
 }
 
@@ -395,7 +398,7 @@ export function setChannelAdmin(channelId: string, personKey: string, admin: boo
   });
 }
 
-/** Leaves a private channel; the last admin names the person who succeeds them. */
+/** Leaves a private channel; the last admin names the person who succeeds them, a project member outside the channel included. */
 export function leavePrivateChannel(channelId: string, successorKey: string | null): Promise<void> {
   return invokeCollaborationChange("collaboration_leave_private_channel", () => undefined, {
     request: successorKey === null ? { channelId } : { channelId, successorKey },

@@ -634,7 +634,7 @@ pub(super) struct DeviceSigner {
 #[cfg(desktop)]
 impl DeviceSigner {
     /// The accepting device key of the active vault, the key its logs enroll.
-    async fn of<R: Runtime>(app: &AppHandle<R>) -> Result<Self, CollaborationError> {
+    pub(super) async fn of<R: Runtime>(app: &AppHandle<R>) -> Result<Self, CollaborationError> {
         let vault_id = crate::vault::active_vault_id(app)?;
         let (device, _) = crate::sync::accepting_device_keys(app, &vault_id).await?;
         let foundings = Foundings::of(app, &vault_id);
@@ -646,7 +646,7 @@ impl DeviceSigner {
     }
 
     /// Signs the admission of `admission` into `space` under its charter `charter`.
-    fn admit(
+    pub(super) fn admit(
         &self,
         space: SpaceId,
         charter: ganbaru_sync_contracts::Digest32,
@@ -1332,7 +1332,9 @@ impl Standing {
 }
 
 /// The public keys of the people this vault blocks.
-async fn blocked_people(pool: &SqlitePool) -> Result<HashSet<String>, CollaborationError> {
+pub(super) async fn blocked_people(
+    pool: &SqlitePool,
+) -> Result<HashSet<String>, CollaborationError> {
     crate::contacts::store::blocked_keys(pool)
         .await
         .map_err(CollaborationError::Failed)
@@ -1340,7 +1342,7 @@ async fn blocked_people(pool: &SqlitePool) -> Result<HashSet<String>, Collaborat
 
 /// Refuses a private conversation with anyone in `people` this vault blocks, so blocking a
 /// person also stops starting one with them.
-async fn refuse_blocked(
+pub(super) async fn refuse_blocked(
     pool: &SqlitePool,
     people: &[PersonPublicKey],
 ) -> Result<(), CollaborationError> {

@@ -28,8 +28,10 @@
   import { useProjects } from "$lib/stores/projects.svelte";
   import { getSettingsLauncher } from "$lib/stores/settings-launcher.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
-  import { CollaborationError, leavePrivateChannel, removeMember as removeScopeMember, setChannelAdmin, startPrivateChannel } from "$lib/api/collaboration";
-  import { channelAdminView, type ChannelPersonRow } from "$lib/chat/channel-admins";
+  import { CollaborationError, leavePrivateChannel, removeMember as removeScopeMember, setChannelAdmin, startPrivateChannel, stopSharingScope, type ChannelPerson } from "$lib/api/collaboration";
+  import { adminCandidates, channelAdminView, type ChannelPersonRow } from "$lib/chat/channel-admins";
+  import { getContacts } from "$lib/stores/contacts.svelte";
+  import { getProjectPeople } from "$lib/stores/project-people.svelte";
   import { activeConfirmation, requestConfirmation } from "$lib/components/ui/confirmation.svelte";
   import SharePersonAvatar from "$lib/components/sharing/SharePersonAvatar.svelte";
   import { getChannelAccess } from "$lib/stores/channel-access.svelte";
@@ -105,9 +107,30 @@
       : null;
     return access ? channelAdminView(access) : null;
   });
-  /** The leave in progress: picking the next admin, or the request running. */
-  let leaving = $state<{ phase: "idle" } | { phase: "picking"; successorKey: string | null } | { phase: "running" }>({ phase: "idle" });
+  /**
+   * The leave in progress: picking the next admin, with whether a delete already stopped sharing the channel, or the
+   * leave or delete request running.
+   */
+  let leaving = $state<
+    { phase: "idle" } | { phase: "picking"; successorKey: string | null; stopped: boolean } | { phase: "running" } | { phase: "deleting" }
+  >({ phase: "idle" });
   let peopleBusy = $state(false);
+
+  const projectPeople = getProjectPeople();
+  const contacts = getContacts();
+  /** Whether the viewer is the last admin and nobody else is in the channel, so the next admin comes from the project. */
+  const alone = $derived(admins !== null && admins.leaveNeedsSuccessor && admins.people.length === 0);
+  const projectPeopleRead = $derived(alone && leaving.phase !== "idle" ? projectPeople.read(projectId) : null);
+  /** The people the viewer may name as the next admin: the channel's people, or project members outside it when alone. */
+  const nextAdmins = $derived.by((): ChannelPerson[] => {
+    if (!admins?.leaveNeedsSuccessor) return [];
+    if (!alone) return admins.successors.map(({ personKey, name }) => ({ personKey, name }));
+    if (projectPeopleRead?.phase !== "loaded") return [];
+    const blocked = new Set(contacts.blocked.map((contact) => contact.publicKey));
+    return adminCandidates(projectPeopleRead.access.members, new Set(admins.people.map((person) => person.personKey)), blocked);
+  });
+  const pickedSuccessor = $derived(leaving.phase === "picking" ? (leaving.successorKey ?? nextAdmins[0]?.personKey ?? null) : null);
+  const leaveBusy = $derived(leaving.phase === "running" || leaving.phase === "deleting");
 
   $effect(() => {
     if (currentChannel) channelAccess.ensure(currentChannel.id);
@@ -290,23 +313,54 @@
   /** Opens the leave step: the last admin picks the next one there, and anyone else confirms. */
   function startLeave(): void {
     if (!admins || leaving.phase !== "idle") return;
-    leaving = { phase: "picking", successorKey: admins.leaveNeedsSuccessor ? (admins.successors[0]?.personKey ?? null) : null };
+    if (alone) projectPeople.ensure(projectId);
+    leaving = { phase: "picking", successorKey: null, stopped: false };
   }
 
   async function leave(): Promise<void> {
     const channelId = currentChannel?.id;
     const current = leaving;
+    const successorKey = pickedSuccessor;
     if (!channelId || !admins || current.phase !== "picking") return;
-    if (admins.leaveNeedsSuccessor && current.successorKey === null) return;
+    if (admins.leaveNeedsSuccessor && successorKey === null) return;
     leaving = { phase: "running" };
     error = null;
     try {
-      await leavePrivateChannel(channelId, admins.leaveNeedsSuccessor ? current.successorKey : null);
+      await leavePrivateChannel(channelId, admins.leaveNeedsSuccessor ? successorKey : null);
       leaving = { phase: "idle" };
       onCancel();
     } catch (cause: unknown) {
       error = peopleError(cause);
       leaving = current;
+    }
+  }
+
+  /** Deletes a channel nobody else is in once confirmed: it stops being shared and moves to the archive. */
+  async function deleteChannel(): Promise<void> {
+    const target = currentChannel;
+    if (!target || leaving.phase !== "picking") return;
+    const confirmed = await requestConfirmation({
+      title: t("chat.organization.deleteChannelTitle", target.name),
+      message: t("chat.organization.deleteChannelMessage"),
+      confirmLabel: t("chat.organization.deleteChannel"),
+      danger: true,
+    });
+    const current = leaving;
+    if (!confirmed || current.phase !== "picking") return;
+    leaving = { phase: "deleting" };
+    error = null;
+    let stopped = current.stopped;
+    try {
+      if (!stopped) {
+        await stopSharingScope({ kind: "chat_channel", rootKey: target.id });
+        stopped = true;
+      }
+      await chat.archiveChannel(target);
+      leaving = { phase: "idle" };
+      onCancel();
+    } catch (cause: unknown) {
+      error = peopleError(cause);
+      leaving = { ...current, stopped };
     }
   }
 
@@ -439,27 +493,34 @@
         <div class="grid gap-1.5">
           {#if !admins.leaveNeedsSuccessor}
             <p class="text-panel-detail text-muted-foreground">{t("chat.organization.leaveMessage")}</p>
-          {:else if admins.successors.length === 0}
+          {:else if projectPeopleRead?.phase === "failed"}
+            <Notice class="text-panel-detail" message={t("collaboration.privateChat.membersFailed")} onRetry={() => projectPeople.reload(projectId)} retryLabel={t("collaboration.privateChat.retry")} />
+          {:else if alone && projectPeopleRead?.phase !== "loaded"}
+            <LoaderCircle size={14} class="animate-spin text-muted-foreground" aria-label={t("common.loading")} />
+          {:else if nextAdmins.length === 0}
             <p class="text-panel-detail text-muted-foreground">{t("chat.organization.noNextAdmin")}</p>
           {:else}
             <span class="field-label">{t("chat.organization.nextAdmin")}</span>
             <Select
               inline
               class="w-full"
-              value={leaving.phase === "picking" ? (leaving.successorKey ?? "") : ""}
-              options={admins.successors.map((person) => ({ value: person.personKey, label: personName(person) }))}
+              value={pickedSuccessor ?? ""}
+              options={nextAdmins.map((person) => ({ value: person.personKey, label: person.name ?? t("chat.organization.unknownPerson") }))}
               ariaLabel={t("chat.organization.nextAdmin")}
-              disabled={leaving.phase === "running"}
-              onChange={(value) => { if (leaving.phase === "picking") leaving = { phase: "picking", successorKey: value }; }}
+              disabled={leaveBusy}
+              onChange={(value) => { if (leaving.phase === "picking") leaving = { ...leaving, successorKey: value }; }}
             />
-            <p class="text-panel-detail text-muted-foreground">{t("chat.organization.nextAdminHint")}</p>
+            <p class="text-panel-detail text-muted-foreground">{alone ? t("chat.organization.addNextAdminHint") : t("chat.organization.nextAdminHint")}</p>
           {/if}
           <div class="flex justify-end gap-2">
-            <button type="button" class="chat-secondary-button" disabled={leaving.phase === "running"} onclick={() => { leaving = { phase: "idle" }; }}>{t("common.cancel")}</button>
+            {#if alone}
+              <button type="button" class="chat-secondary-button mr-auto" disabled={leaveBusy} onclick={() => void deleteChannel()}>{#if leaving.phase === "deleting"}<LoaderCircle size={14} class="animate-spin" />{/if}{t("chat.organization.deleteChannel")}</button>
+            {/if}
+            <button type="button" class="chat-secondary-button" disabled={leaveBusy} onclick={() => { leaving = { phase: "idle" }; }}>{t("common.cancel")}</button>
             <button
               type="button"
               class="chat-secondary-button"
-              disabled={leaving.phase === "running" || (admins.leaveNeedsSuccessor && (leaving.phase !== "picking" || leaving.successorKey === null))}
+              disabled={leaveBusy || (admins.leaveNeedsSuccessor && pickedSuccessor === null)}
               onclick={() => void leave()}
             >{#if leaving.phase === "running"}<LoaderCircle size={14} class="animate-spin" />{/if}{t("chat.organization.leaveChannel")}</button>
           </div>

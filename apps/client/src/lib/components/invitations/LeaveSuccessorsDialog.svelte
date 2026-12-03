@@ -1,14 +1,14 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import type { ChannelSuccessor, SoleAdminChannel } from "$lib/api/collaboration";
-  import { channelsWithoutSuccessors, successorsForLeave, type SuccessorPicks } from "$lib/chat/channel-admins";
+  import { channelsWithoutSuccessors, successorOptions, successorsForLeave, type SuccessorPicks } from "$lib/chat/channel-admins";
   import ContactsDialog from "$lib/components/contacts/ContactsDialog.svelte";
   import Select from "$lib/components/ui/Select.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
 
   /**
    * Asks the person leaving a shared project to name the next admin of each private channel in it they are the last
-   * admin of. Leaving stays off while a channel has nobody else in it to name.
+   * admin of, a project member outside the channel included. Leaving stays off while a channel has nobody to name.
    */
   let {
     title,
@@ -24,7 +24,7 @@
   } = $props();
 
   const { t } = getLocalization();
-  let picks = $state<SuccessorPicks>(untrack(() => Object.fromEntries(blockers.flatMap((blocker) => blocker.people[0] ? [[blocker.channelId, blocker.people[0].personKey]] : []))));
+  let picks = $state<SuccessorPicks>(untrack(() => Object.fromEntries(blockers.flatMap((blocker) => { const first = successorOptions(blocker)[0]; return first ? [[blocker.channelId, first.personKey]] : []; }))));
   const successors = $derived(successorsForLeave(blockers, picks));
   const empty = $derived(new Set(channelsWithoutSuccessors(blockers).map((blocker) => blocker.channelId)));
 
@@ -57,7 +57,7 @@
             inline
             class="w-full"
             value={picks[blocker.channelId] ?? ""}
-            options={blocker.people.map((person) => ({ value: person.personKey, label: person.name ?? t("chat.organization.unknownPerson") }))}
+            options={successorOptions(blocker).map((person) => ({ value: person.personKey, label: person.name ?? t("chat.organization.unknownPerson") }))}
             ariaLabel={t("chat.organization.nextAdmin")}
             onChange={(value) => { picks = { ...picks, [blocker.channelId]: value }; }}
           />

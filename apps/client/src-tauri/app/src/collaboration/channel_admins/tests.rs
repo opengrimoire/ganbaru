@@ -2,6 +2,7 @@
 
 use super::*;
 use ganbaru_contacts::PersonKeyPair;
+use std::collections::HashSet;
 
 fn person(seed: u8) -> PersonPublicKey {
     PersonKeyPair::from_seed(&[seed; 32]).unwrap().public_key()
@@ -191,41 +192,103 @@ fn the_owner_steps_down_to_the_first_other_admin_in_key_order() {
     assert_eq!(leave.exit, ChannelExit::StepDown { successor: first });
 }
 
-#[test]
-fn a_project_leave_needs_a_named_successor_for_every_sole_admin_channel() {
-    let channels = vec![SoleAdminChannel {
+fn sole(members: Vec<Member>, candidates: Vec<Member>) -> SoleAdminChannel {
+    SoleAdminChannel {
         space: space(4),
         view: SoleAdminChannelView {
             channel_id: "channel-a".to_string(),
             name: None,
             people: Vec::new(),
+            candidates: Vec::new(),
         },
-        members: vec![owner(1), plain(3)],
-    }];
+        members,
+        candidates,
+    }
+}
+
+fn named(seed: u8) -> ChannelSuccessor {
+    ChannelSuccessor {
+        channel_id: "channel-a".to_string(),
+        person_key: person(seed).to_text(),
+    }
+}
+
+#[test]
+fn a_project_leave_needs_a_named_successor_for_every_sole_admin_channel() {
+    let channels = vec![sole(vec![owner(1), plain(3)], Vec::new())];
     assert_eq!(
         plan_project_leave(&channels, &[]).map_err(code),
         Err("last_channel_admin")
     );
-    let named = ChannelSuccessor {
-        channel_id: "channel-a".to_string(),
-        person_key: person(3).to_text(),
+    let planned = plan_project_leave(&channels, &[named(3)]).unwrap();
+    assert_eq!(planned.len(), 1);
+    assert_eq!(planned[0].0, space(4));
+    let Succession::Grant(grant) = planned[0].1.clone() else {
+        panic!("a person of the channel gets a grant");
     };
-    let grants = plan_project_leave(&channels, &[named]).unwrap();
-    assert_eq!(grants.len(), 1);
-    assert_eq!(grants[0].0, space(4));
     assert!(
-        access(grants[0].1.clone())
+        access(*grant)
             .capabilities
             .grants(Capabilities::CHANNEL_ADMIN)
     );
-
-    let stranger = ChannelSuccessor {
-        channel_id: "channel-a".to_string(),
-        person_key: person(8).to_text(),
-    };
     assert_eq!(
-        plan_project_leave(&channels, &[stranger]).map_err(code),
+        plan_project_leave(&channels, &[named(8)]).map_err(code),
         Err("refused")
     );
     assert!(plan_project_leave(&[], &[]).unwrap().is_empty());
+}
+
+#[test]
+fn a_project_leave_admits_a_project_member_as_the_next_admin() {
+    let channels = vec![sole(vec![owner(1)], vec![plain(5)])];
+    let planned = plan_project_leave(&channels, &[named(5)]).unwrap();
+    assert_eq!(
+        planned[0].1,
+        Succession::Admit(PrivateAdmission {
+            person: person(5),
+            capabilities: Capabilities::COMMENT.union(Capabilities::CHANNEL_ADMIN),
+            expires_at_ms: None,
+        })
+    );
+}
+
+#[test]
+fn admin_candidates_are_unblocked_project_members_outside_the_channel_whose_access_never_ends() {
+    let viewer = member(6, GrantSource::Direct, Capabilities::NONE, None);
+    let mut removed = plain(7);
+    removed.status = MemberStatus::Removed;
+    let project = vec![
+        owner(1),
+        plain(2),
+        plain(3),
+        member(4, GrantSource::Direct, Capabilities::COMMENT, Some(9)),
+        plain(5),
+        viewer,
+        removed,
+    ];
+    let channel = vec![owner(1), plain(2)];
+    let blocked = HashSet::from([person(5).to_text()]);
+    let candidates = admin_candidates(&project, &channel, &person(1), &blocked);
+    let mut expected = vec![person(3), person(6)];
+    expected.sort();
+    assert_eq!(
+        candidates
+            .iter()
+            .map(|member| member.person)
+            .collect::<Vec<_>>(),
+        expected
+    );
+    let view_only = candidates
+        .iter()
+        .find(|member| member.person == person(6))
+        .unwrap();
+    assert_eq!(
+        admin_admission(view_only).capabilities,
+        Capabilities::NONE.union(Capabilities::CHANNEL_ADMIN)
+    );
+
+    let mut left = plain(2);
+    left.status = MemberStatus::Removed;
+    let again = admin_candidates(&project, &[owner(1), left], &person(1), &blocked);
+    assert!(again.iter().any(|member| member.person == person(2)));
 }

@@ -44,14 +44,14 @@
 </script>
 
 <!-- Rows share one grid so every bar starts after the longest label, which is cut short only past two fifths of the width. -->
-<ul class="grid gap-x-2 {leading ? 'grid-cols-[auto_fit-content(40%)_minmax(0,1fr)_auto]' : 'grid-cols-[fit-content(40%)_minmax(0,1fr)_auto]'}">
+<ul class="grid gap-x-3 {leading ? 'grid-cols-[auto_fit-content(40%)_minmax(0,1fr)_auto]' : 'grid-cols-[fit-content(40%)_minmax(0,1fr)_auto]'}">
   {#each items as item (item.key)}
     {@const selected = selectedKey === item.key}
     {@const content = describe(item)}
     <li class="col-span-full grid grid-cols-subgrid">
       <button
         type="button"
-        class="menu-item col-span-full grid! grid-cols-subgrid items-center transition-opacity {selectedKey !== undefined && !selected ? 'opacity-45 hover:opacity-100' : ''} {selected ? 'bg-accent' : ''}"
+        class="menu-item col-span-full grid! grid-cols-subgrid items-center gap-x-3! transition-opacity {selectedKey !== undefined && !selected ? 'opacity-45 hover:opacity-100' : ''} {selected ? 'bg-accent' : ''}"
         aria-pressed={selected}
         aria-label={dashboardTooltipText(content)}
         {@attach tooltip.trigger(() => describe(item))}

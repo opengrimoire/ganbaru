@@ -167,8 +167,8 @@ describe("assignee trigger", () => {
 
 describe("assignee stack", () => {
   it("draws every avatar up to the limit and counts the rest past it", () => {
-    expect(assigneeStack([1, 2, 3])).toEqual({ shown: [1, 2, 3], more: 0 });
-    expect(assigneeStack([1, 2, 3, 4, 5])).toEqual({ shown: [1, 2], more: 3 });
+    expect(assigneeStack([1, 2, 3, 4])).toEqual({ shown: [1, 2, 3, 4], more: 0 });
+    expect(assigneeStack([1, 2, 3, 4, 5])).toEqual({ shown: [1, 2, 3], more: 2 });
     expect(assigneeStack([])).toEqual({ shown: [], more: 0 });
   });
 });

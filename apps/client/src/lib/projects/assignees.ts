@@ -157,8 +157,8 @@ export function assigneePeople(read: AccessRead, own: OwnPersonRead): AssigneePe
   return { phase: "loading" };
 }
 
-/** Most avatars a compact assignee stack draws before it counts the rest. */
-export const ASSIGNEE_STACK_LIMIT = 3;
+/** Most tiles a compact assignee stack draws; past it the last tile counts the people left out. */
+export const ASSIGNEE_STACK_LIMIT = 4;
 
 /** The avatars a compact stack draws, and how many it counts instead. */
 export function assigneeStack<T>(entries: readonly T[], limit = ASSIGNEE_STACK_LIMIT): { shown: T[]; more: number } {

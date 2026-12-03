@@ -17,6 +17,7 @@
   import Loading from "$lib/components/ui/Loading.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
   import PersonAvatar from "$lib/components/contacts/PersonAvatar.svelte";
+  import AvatarCountTile from "$lib/components/profile/AvatarCountTile.svelte";
   import SharePersonAvatar from "$lib/components/sharing/SharePersonAvatar.svelte";
   import type { EventColor } from "$lib/calendar/types";
   import { formatList, formatNumber } from "$lib/i18n/formatters";
@@ -299,22 +300,18 @@
 {/snippet}
 
 {#snippet stackView(size: number)}
-  <span class="flex shrink-0 items-center -space-x-1" aria-hidden={unreadCount > 0 ? "true" : undefined}>
+  <span class="flex shrink-0 items-center gap-0.5" aria-hidden={unreadCount > 0 ? "true" : undefined}>
     {#each stack.shown as item (item.key)}
       {#if item.kind === "member"}
-        <span class="rounded-[22%] ring-2 ring-background">{@render avatar(item.entry, size)}</span>
+        {@render avatar(item.entry, size)}
       {:else if item.kind === "outside"}
-        <span class="rounded-[22%] ring-2 ring-background"><PersonAvatar displayName={item.name} color={OUTSIDE_AVATAR_COLOR} {size} /></span>
+        <PersonAvatar displayName={item.name} color={OUTSIDE_AVATAR_COLOR} {size} />
       {:else}
-        <span class="block rounded-[22%] bg-muted ring-2 ring-background" style={`width:${size}px;height:${size}px`}></span>
+        <span class="block shrink-0 rounded-[22%] bg-muted" style={`width:${size}px;height:${size}px`}></span>
       {/if}
     {/each}
     {#if stack.more > 0}
-      <span
-        class="relative grid min-w-5 place-items-center rounded-full bg-muted px-1 text-[0.666667rem] text-muted-foreground ring-2 ring-background"
-        style={`height:${size}px`}
-        aria-hidden="true"
-      >{t("projects.assignees.more", formatNumber(localization.locale, stack.more))}</span>
+      <AvatarCountTile label={t("projects.assignees.more", formatNumber(localization.locale, stack.more))} {size} />
     {/if}
   </span>
 {/snippet}

@@ -1,6 +1,7 @@
 <script lang="ts" generics="Row">
   import { tick, type Snippet } from "svelte";
   import X from "@lucide/svelte/icons/x";
+  import AvatarCountTile from "$lib/components/profile/AvatarCountTile.svelte";
   import { splitMemberSection } from "$lib/chat/channel-people";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { activateModalFocus, activateModalKeyboardLayer, trapModalTabKey } from "$lib/modal-focus";
@@ -97,7 +98,7 @@
       {/each}
       {#if split.kind === "summarized"}
         <li class="member-summary" data-member-summary>
-          <span class="summary-badge" style:width="{avatarSize}px" style:height="{avatarSize}px" aria-hidden="true">{t("chat.organization.hiddenCount", split.hiddenCount)}</span>
+          <AvatarCountTile label={t("chat.organization.hiddenCount", split.hiddenCount)} size={avatarSize} />
           <span class="min-w-0 flex-1 truncate">
             <span dir="auto">{t("chat.organization.summaryLead", rowName(split.next))}</span>
             <button type="button" class="text-foreground underline underline-offset-2 hover:text-primary" aria-haspopup="dialog" onclick={() => { fullListOpen = true; }}>{others(split.hiddenCount - 1)}</button>
@@ -149,7 +150,6 @@
   .member-summary { display: flex; min-height: 2.25rem; min-width: 0; align-items: center; gap: 0.6rem; padding-inline: 0 0.375rem; }
   /* The section aligns its avatars with its heading and the dialog fields above it. */
   .member-list-flush :global(.member-row) { padding-inline-start: 0; }
-  .summary-badge { display: grid; flex: 0 0 auto; place-items: center; border-radius: 9999px; background: var(--muted); color: var(--muted-foreground); font-size: var(--panel-detail-font-size); font-weight: 600; }
   .full-list { max-height: min(32rem, 100%); }
   .full-list-close { display: grid; width: 1.75rem; height: 1.75rem; flex: 0 0 auto; place-items: center; border-radius: 0.375rem; color: var(--muted-foreground); }
   .full-list-close:hover { background: var(--accent); color: var(--foreground); }

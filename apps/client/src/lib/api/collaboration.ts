@@ -32,6 +32,7 @@ export const COLLABORATION_ERROR_CODES = [
   "not_shared",
   "not_permitted",
   "no_mailbox",
+  "no_vault_relay",
   "has_child_spaces",
   "not_child_space",
   "membership_fixed",
@@ -314,6 +315,16 @@ export function loadPersonMailbox(): Promise<PersonMailboxStatus | null> {
 /** Creates the person mailbox on the relay a setup code names. The code must not be the one a sync server was added with. */
 export function createPersonMailbox(code: string): Promise<void> {
   return invokeCollaborationChange("collaboration_create_mailbox", () => undefined, { code });
+}
+
+/** The relay the active vault syncs through when this desktop can create the person mailbox there without a setup code, or null. */
+export function loadVaultRelay(): Promise<PersonMailboxStatus | null> {
+  return invokeCollaboration("collaboration_vault_relay", parsePersonMailbox);
+}
+
+/** Creates the person mailbox on the relay the active vault syncs through, as an admin of the vault, with no setup code. */
+export function createPersonMailboxOnVaultRelay(): Promise<void> {
+  return invokeCollaborationChange("collaboration_create_mailbox_on_vault_relay", () => undefined);
 }
 
 /** Received invitations with the join each accepted one started. */

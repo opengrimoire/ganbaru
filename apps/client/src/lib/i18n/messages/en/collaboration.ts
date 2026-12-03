@@ -198,6 +198,7 @@ export const collaboration = {
       not_shared: "This item isn't shared",
       not_permitted: "You don't have permission to do this",
       no_mailbox: "Set up invitations in Contacts first",
+      no_vault_relay: "This vault doesn't sync through a relay",
       has_child_spaces: "Stop sharing the items inside it first",
       not_child_space: "Only an item inside a shared item can follow its people",
       child_spaces_closed: "This is already shared with everyone in the parent",

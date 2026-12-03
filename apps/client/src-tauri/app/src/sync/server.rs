@@ -261,6 +261,34 @@ pub(super) async fn admin_context<R: Runtime>(
     Ok((view, AdminContext { space, admin }))
 }
 
+/// The relay the active vault's space names, with the space and this desktop's admin key, which
+/// together answer for a mailbox the relay creates without a setup code.
+#[cfg(desktop)]
+pub(crate) struct VaultRelay {
+    /// The relay the selected server configuration names.
+    pub target: RelayTarget,
+    /// The vault's space, which the relay holds as a claimed space.
+    pub space: SpaceId,
+    /// This desktop's admin key of the space.
+    pub admin: AdminKeyPair,
+}
+
+/// The relay of the active vault with this desktop's admin key. Refuses with `NotSyncing` before
+/// the vault syncs, `NotAdmin` on a desktop that is not a live admin, and `NoServer` when the
+/// space names no server or an anchor server, which holds no mailboxes.
+#[cfg(desktop)]
+pub(crate) async fn vault_relay<R: Runtime>(
+    app: &AppHandle<R>,
+) -> Result<VaultRelay, SyncServerError> {
+    let (view, context) = admin_context(app).await?;
+    let target = RelayTarget::of(&view).ok_or(SyncServerError::NoServer)?;
+    Ok(VaultRelay {
+        target,
+        space: context.space,
+        admin: context.admin,
+    })
+}
+
 /// A connection to the active vault's database with its sync space.
 async fn space_connection<R: Runtime>(
     app: &AppHandle<R>,

@@ -563,6 +563,10 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             #[cfg(mobile)]
             crate::collaboration::mobile::collaboration_create_mailbox,
             #[cfg(mobile)]
+            crate::collaboration::mobile::collaboration_create_mailbox_on_vault_relay,
+            #[cfg(mobile)]
+            crate::collaboration::mobile::collaboration_vault_relay,
+            #[cfg(mobile)]
             crate::collaboration::mobile::collaboration_accept,
             #[cfg(mobile)]
             crate::collaboration::mobile::collaboration_leave,

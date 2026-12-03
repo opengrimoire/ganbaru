@@ -136,7 +136,7 @@ pub(super) fn inviter_trust(
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PersonMailboxView {
-    relay_address: String,
+    pub(super) relay_address: String,
 }
 
 /// Parses a lowercase hex invitation id. Anything else is refused before any record is read.

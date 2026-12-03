@@ -204,6 +204,7 @@ export const collaboration = {
       not_shared: "Este elemento no está compartido",
       not_permitted: "No tienes permiso para hacer esto",
       no_mailbox: "Primero configura las invitaciones en Contactos",
+      no_vault_relay: "Esta bóveda no se sincroniza a través de un relé",
       has_child_spaces: "Primero deja de compartir lo que está dentro",
       not_child_space: "Solo un elemento dentro de algo compartido puede seguir a sus personas",
       child_spaces_closed: "Esto ya está compartido con todos en el elemento superior",

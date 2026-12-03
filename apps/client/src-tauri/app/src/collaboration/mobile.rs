@@ -43,6 +43,11 @@ fn refusal(command: &str) -> CollaborationError {
 desktop_only!(
     /// Creating the person mailbox.
     collaboration_create_mailbox,
+    /// Creating the person mailbox on the vault's relay.
+    collaboration_create_mailbox_on_vault_relay,
+    /// Reading whether the vault's relay can hold the person mailbox, which only the desktop
+    /// mailbox setup asks.
+    collaboration_vault_relay,
     /// Accepting a received invitation.
     collaboration_accept,
     /// Leaving a joined space.

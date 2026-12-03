@@ -135,6 +135,26 @@ describe("collaboration client", () => {
     expect(notifyMock).toHaveBeenCalledTimes(1);
   });
 
+  it("reads the vault relay a mailbox can live on and creates the mailbox there without a code", async () => {
+    const { createPersonMailboxOnVaultRelay, loadVaultRelay } = await import("./collaboration");
+    invokeMock.mockResolvedValueOnce({ relayAddress: "relay.example.org:7443" });
+    expect(await loadVaultRelay()).toEqual({ relayAddress: "relay.example.org:7443" });
+    expect(invokeMock).toHaveBeenLastCalledWith("collaboration_vault_relay", undefined);
+    invokeMock.mockResolvedValueOnce(null);
+    expect(await loadVaultRelay()).toBeNull();
+    invokeMock.mockResolvedValueOnce({ relayAddress: 7 });
+    await expect(loadVaultRelay()).rejects.toMatchObject({ code: "failed" });
+    expect(notifyMock).not.toHaveBeenCalled();
+
+    invokeMock.mockRejectedValueOnce({ code: "no_vault_relay", message: "no relay" });
+    await expect(createPersonMailboxOnVaultRelay()).rejects.toMatchObject({ code: "no_vault_relay" });
+    expect(notifyMock).not.toHaveBeenCalled();
+    invokeMock.mockResolvedValueOnce(null);
+    await createPersonMailboxOnVaultRelay();
+    expect(invokeMock).toHaveBeenLastCalledWith("collaboration_create_mailbox_on_vault_relay", undefined);
+    expect(notifyMock).toHaveBeenCalledTimes(1);
+  });
+
   it("reports a malformed response as a failed collaboration error", async () => {
     invokeMock.mockResolvedValueOnce({ relayAddress: 7 });
     const { CollaborationError, loadPersonMailbox } = await import("./collaboration");

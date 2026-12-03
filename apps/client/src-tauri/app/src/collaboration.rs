@@ -93,6 +93,9 @@ pub enum CollaborationError {
     /// Invitations are issued only on the device that polls the person mailbox, and this device
     /// polls none.
     NoMailbox(String),
+    /// The active vault syncs through no relay a person mailbox can live on: it names no server,
+    /// or an anchor server, which holds no mailboxes.
+    NoVaultRelay(String),
     /// Other shared spaces hang from the space, so its owner cannot change.
     HasChildSpaces(String),
     /// The scope is not, and cannot become, a child space: it is a top-level shared space or
@@ -421,6 +424,23 @@ pub(crate) fn on_sync_changes<R: Runtime>(app: &AppHandle<R>, tables: &[String])
     });
 }
 
+/// What answers to the relay for a new person mailbox.
+#[cfg(desktop)]
+enum MailboxAuthority {
+    /// A one-time relay setup token of its own.
+    SetupToken(ganbaru_handoff::protocol::relay::RelaySetupToken),
+    /// The active vault's space on the relay and this desktop's admin key of it.
+    Vault(crate::sync::VaultRelay),
+}
+
+/// The first relay address of `endpoints` a contact card can carry.
+#[cfg(desktop)]
+fn card_relay_address(endpoints: &[String]) -> Option<ganbaru_contacts::RelayAddress> {
+    endpoints
+        .iter()
+        .find_map(|endpoint| ganbaru_contacts::RelayAddress::parse(endpoint).ok())
+}
+
 /// Creates the person mailbox on the relay a setup code names and stores it as the one this
 /// device polls and publishes in its card. The setup code must be its own: the code a sync
 /// server was added with is spent by claiming the vault's space.
@@ -432,32 +452,113 @@ pub async fn collaboration_create_mailbox<R: Runtime>(
     code: String,
 ) -> Result<(), CollaborationError> {
     use ganbaru_handoff::protocol::relay::RelaySetupCode;
-    use ganbaru_sync_contracts::mailbox::MailboxId;
-    use ganbaru_sync_replica::relay::mailbox::{create_mailbox, person_owner_key};
 
     let code = RelaySetupCode::from_text(code.trim())
         .map_err(|error| CollaborationError::InvalidCode(error.to_string()))?;
-    let relay = code
-        .endpoints
-        .iter()
-        .find_map(|endpoint| ganbaru_contacts::RelayAddress::parse(endpoint).ok())
-        .ok_or_else(|| {
-            CollaborationError::InvalidCode(
-                "the code names no relay address a card can carry".to_string(),
-            )
-        })?;
+    let relay = card_relay_address(&code.endpoints).ok_or_else(|| {
+        CollaborationError::InvalidCode(
+            "the code names no relay address a card can carry".to_string(),
+        )
+    })?;
+    create_person_mailbox(
+        &app,
+        &pass,
+        relay,
+        code.certificate_fingerprint,
+        MailboxAuthority::SetupToken(code.token),
+    )
+    .await
+}
+
+/// Creates the person mailbox on the relay the active vault syncs through, on the authority of
+/// this desktop's admin key of the vault, so no second setup code is needed. Refused with
+/// `no_vault_relay` when the vault names no relay a card can carry, and with `not_permitted` on
+/// a desktop that is not a live admin of the vault.
+#[cfg(desktop)]
+#[tauri::command]
+pub async fn collaboration_create_mailbox_on_vault_relay<R: Runtime>(
+    app: AppHandle<R>,
+    pass: State<'_, CollaborationPass>,
+) -> Result<(), CollaborationError> {
+    let vault = crate::sync::vault_relay(&app)
+        .await
+        .map_err(vault_relay_refusal)?;
+    let relay = card_relay_address(&vault.target.endpoints).ok_or_else(|| {
+        CollaborationError::NoVaultRelay(
+            "the vault's relay has no address a card can carry".to_string(),
+        )
+    })?;
+    let pin = vault.target.certificate_fingerprint;
+    create_person_mailbox(&app, &pass, relay, pin, MailboxAuthority::Vault(vault)).await
+}
+
+/// The relay address of the active vault's relay when this desktop can create the person
+/// mailbox there without a setup code, `None` otherwise. Reads only local state.
+#[cfg(desktop)]
+#[tauri::command]
+pub async fn collaboration_vault_relay<R: Runtime>(
+    app: AppHandle<R>,
+) -> Result<Option<commands::PersonMailboxView>, CollaborationError> {
+    use crate::sync::SyncServerError;
+    match crate::sync::vault_relay(&app).await {
+        Ok(vault) => Ok(card_relay_address(&vault.target.endpoints).map(|relay| {
+            commands::PersonMailboxView {
+                relay_address: relay.as_str().to_string(),
+            }
+        })),
+        Err(
+            SyncServerError::NotSyncing | SyncServerError::NotAdmin | SyncServerError::NoServer,
+        ) => Ok(None),
+        Err(error) => Err(CollaborationError::Failed(format!(
+            "read the vault's relay: {error:?}"
+        ))),
+    }
+}
+
+/// The collaboration refusal of a vault relay this desktop cannot create a mailbox on.
+#[cfg(desktop)]
+fn vault_relay_refusal(error: crate::sync::SyncServerError) -> CollaborationError {
+    use crate::sync::SyncServerError;
+    match error {
+        SyncServerError::NotSyncing | SyncServerError::NoServer => {
+            CollaborationError::NoVaultRelay("the vault syncs through no relay".to_string())
+        }
+        SyncServerError::NotAdmin => CollaborationError::NotPermitted(
+            "this device holds no admin key of the vault".to_string(),
+        ),
+        other => CollaborationError::Failed(format!("read the vault's relay: {other:?}")),
+    }
+}
+
+/// Creates the person mailbox on `relay`, pinned to `pin`, on the authority given, and stores it
+/// as the one this device polls and publishes in its card.
+#[cfg(desktop)]
+async fn create_person_mailbox<R: Runtime>(
+    app: &AppHandle<R>,
+    pass: &CollaborationPass,
+    relay: ganbaru_contacts::RelayAddress,
+    pin: [u8; 32],
+    authority: MailboxAuthority,
+) -> Result<(), CollaborationError> {
+    use ganbaru_sync_contracts::mailbox::MailboxId;
+    use ganbaru_sync_replica::relay::Claimant;
+    use ganbaru_sync_replica::relay::mailbox::{
+        create_mailbox, create_mailbox_authorized, person_owner_key,
+    };
+    use ganbaru_sync_replica::service::RELAY_LOOPBACK;
+
     let Ok(_creating) = pass.creating_mailbox.try_lock() else {
         return Err(CollaborationError::Refused(
             "a mailbox is already being created".to_string(),
         ));
     };
-    let pool = crate::contacts::contacts_pool(&app).await?;
+    let pool = crate::contacts::contacts_pool(app).await?;
     if mailbox::load(&pool).await?.is_some() {
         return Err(CollaborationError::MailboxExists(
             "this device already has a mailbox".to_string(),
         ));
     }
-    let identity = crate::contacts::identity::ensure_identity(&app, &pool)
+    let identity = crate::contacts::identity::ensure_identity(app, &pool)
         .await
         .map_err(|error| CollaborationError::Failed(error.into_message()))?;
     let key = identity
@@ -469,20 +570,24 @@ pub async fn collaboration_create_mailbox<R: Runtime>(
         .map_err(|error| CollaborationError::Failed(error.to_string()))?;
     let created = mailbox::PersonMailbox {
         relay,
-        relay_pin: code.certificate_fingerprint,
+        relay_pin: pin,
         id,
         read_through: 0,
         seen: Vec::new(),
     };
     let target = pass::relay_target(&created.relay, created.relay_pin);
-    create_mailbox(
-        &target,
-        id,
-        ganbaru_sync_replica::service::RELAY_LOOPBACK,
-        &code.token,
-        &owner,
-    )
-    .await
+    match &authority {
+        MailboxAuthority::SetupToken(token) => {
+            create_mailbox(&target, id, RELAY_LOOPBACK, token, &owner).await
+        }
+        MailboxAuthority::Vault(vault) => {
+            let claimant = Claimant {
+                space: vault.space,
+                admin: &vault.admin,
+            };
+            create_mailbox_authorized(&target, id, RELAY_LOOPBACK, &claimant, &owner).await
+        }
+    }
     .map_err(|error| CollaborationError::RelayUnavailable(error.to_string()))?;
     if !mailbox::insert(&pool, &created).await? {
         return Err(CollaborationError::MailboxExists(
@@ -490,7 +595,7 @@ pub async fn collaboration_create_mailbox<R: Runtime>(
         ));
     }
     pass.wake();
-    emit_changed(&app);
+    emit_changed(app);
     Ok(())
 }
 

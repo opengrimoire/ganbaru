@@ -1048,6 +1048,8 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             crate::sync::server::sync_server_status,
             crate::sync::commands::sync_remove_device,
             crate::collaboration::collaboration_create_mailbox,
+            crate::collaboration::collaboration_create_mailbox_on_vault_relay,
+            crate::collaboration::collaboration_vault_relay,
             crate::collaboration::commands::collaboration_mailbox,
             crate::collaboration::commands::collaboration_invitations,
             crate::collaboration::commands::collaboration_accept,

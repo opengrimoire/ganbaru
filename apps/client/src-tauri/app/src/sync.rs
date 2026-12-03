@@ -47,7 +47,7 @@ pub(crate) use host::{
 pub(crate) use host::{CharterTrust, pinned_trust, prepare_staged_copy, rebuild_staged_vault};
 pub(crate) use peers::reported_members;
 #[cfg(desktop)]
-pub(crate) use server::ensure_syncing;
+pub(crate) use server::{SyncServerError, VaultRelay, ensure_syncing, vault_relay};
 pub(crate) use service::{
     SyncRuntime, bootstrap_coordinator_allowed, bootstrap_members, ensure_device_key,
     member_admission_source, member_hub, peer_hints, quiesced_sync, read_peer_book,

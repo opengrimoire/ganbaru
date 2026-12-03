@@ -1,91 +1,206 @@
 import { Temporal } from "@js-temporal/polyfill";
-import type {
-  ProjectDashboardDailyFlow,
-  ProjectDashboardSectionCount,
-  ProjectSection,
-  ProjectStatus,
+import {
+  PROJECT_TASK_TYPES,
+  type ProjectDashboardBreakdownRow,
+  type ProjectDashboardDailyFlow,
+  type ProjectDashboardDimension,
+  type ProjectDashboardDueDay,
+  type ProjectDashboardSlices,
+  type ProjectTaskType,
 } from "./types";
 
-/** Most weeks the flow chart covers; the native read returns this many weeks of daily counts. */
-export const DASHBOARD_FLOW_MAX_WEEKS = 12;
+/** Spans the progress chart offers, shortest first. */
+export const DASHBOARD_RANGES = ["1m", "3m", "6m", "1y", "all"] as const;
+export type DashboardRange = (typeof DASHBOARD_RANGES)[number];
 
-/** Fewest weeks the flow chart draws, so a young project still reads as a trend rather than one bar. */
-export const DASHBOARD_FLOW_MIN_WEEKS = 4;
+const RANGE_DAYS: Record<Exclude<DashboardRange, "all">, number> = { "1m": 30, "3m": 91, "6m": 182, "1y": 365 };
 
-/** Created and completed task counts for the seven days from `start` through `end`. */
-export interface DashboardFlowWeek {
-  start: string;
-  end: string;
-  created: number;
-  completed: number;
+/** Fewest days the progress chart spans, so a young project still reads as a trend rather than one point. */
+export const DASHBOARD_MIN_SPAN_DAYS = 14;
+
+/** Most recent days the forecast measures the pace of work over. */
+export const DASHBOARD_FORECAST_WINDOW_DAYS = 28;
+
+/** Weeks the due calendar shows, starting with the current one. */
+export const DASHBOARD_CALENDAR_WEEKS = 5;
+
+function plainDate(date: string): Temporal.PlainDate {
+  return Temporal.PlainDate.from(date);
 }
 
-/**
- * How many weeks the flow chart covers on `today`: back to the week the first matching task was created, within the
- * chart's bounds, or none when no task matches.
- */
-export function dashboardFlowWeekCount(today: string, firstCreatedDate: string | undefined): number {
-  if (!firstCreatedDate) return 0;
-  const days = Temporal.PlainDate.from(firstCreatedDate).until(Temporal.PlainDate.from(today), { largestUnit: "days" }).days;
-  const weeks = Math.floor(Math.max(days, 0) / 7) + 1;
-  return Math.min(Math.max(weeks, DASHBOARD_FLOW_MIN_WEEKS), DASHBOARD_FLOW_MAX_WEEKS);
+/** Whole days from `today` to `date`, negative for a past date. */
+export function dashboardDaysFrom(today: string, date: string): number {
+  return plainDate(today).until(plainDate(date), { largestUnit: "days" }).days;
 }
 
-/** Sums daily counts into consecutive seven-day weeks that end on `today`, oldest first. */
-export function dashboardFlowWeeks(
+function shiftDate(date: string, days: number): string {
+  return plainDate(date).add({ days }).toString();
+}
+
+/** Percentage of `part` in `total`, rounded down so a project reads as fully done only when every task is. */
+export function dashboardPercent(part: number, total: number): number {
+  if (total <= 0) return 0;
+  return Math.floor((part / total) * 100);
+}
+
+/** Days from the first created or completed task through `today`, counting both ends, or zero without history. */
+export function dashboardHistoryDays(daily: readonly ProjectDashboardDailyFlow[], today: string): number {
+  const first = daily[0]?.date;
+  if (!first) return 0;
+  return Math.max(dashboardDaysFrom(first, today), 0) + 1;
+}
+
+/** The spans worth offering for a history: each fixed span the history outgrows, then the whole history. */
+export function dashboardRanges(historyDays: number): DashboardRange[] {
+  return DASHBOARD_RANGES.filter((range) => range === "all" || RANGE_DAYS[range] < historyDays);
+}
+
+/** The first date a span covers on `today`, never shorter than the minimum span. */
+export function dashboardRangeStart(range: DashboardRange, today: string, historyDays: number): string {
+  const days = range === "all" ? historyDays : RANGE_DAYS[range];
+  return shiftDate(today, -(Math.max(days, DASHBOARD_MIN_SPAN_DAYS) - 1));
+}
+
+/** Tasks created and completed up to the end of one date. */
+export interface DashboardBurnupPoint {
+  date: string;
+  /** Every matched task created by then. */
+  scope: number;
+  /** Matched tasks completed by then. */
+  done: number;
+}
+
+/** Days per point: daily for a few months, weekly for two years, and then roughly monthly. */
+export function dashboardBurnupStep(spanDays: number): number {
+  if (spanDays <= 120) return 1;
+  if (spanDays <= 730) return 7;
+  return 30;
+}
+
+/** Cumulative scope and done at the end of evenly spaced dates from `start` through `today`, oldest first. */
+export function dashboardBurnup(
+  daily: readonly ProjectDashboardDailyFlow[],
+  start: string,
+  today: string,
+): DashboardBurnupPoint[] {
+  const span = Math.max(dashboardDaysFrom(start, today), 0) + 1;
+  const step = dashboardBurnupStep(span);
+  const dates: string[] = [];
+  for (let offset = 0; offset < span; offset += step) dates.unshift(shiftDate(today, -offset));
+  const ordered = [...daily].sort((first, second) => first.date.localeCompare(second.date));
+  const points: DashboardBurnupPoint[] = [];
+  let index = 0;
+  let scope = 0;
+  let done = 0;
+  for (const date of dates) {
+    while (index < ordered.length && ordered[index].date <= date) {
+      scope += ordered[index].created;
+      done += ordered[index].completed;
+      index += 1;
+    }
+    points.push({ date, scope, done });
+  }
+  return points;
+}
+
+/** When open work runs out at the recent pace of completing and adding tasks. */
+export type DashboardForecast =
+  | { kind: "done" }
+  /** Nothing was completed over the window. */
+  | { kind: "idle" }
+  /** Tasks are added at least as fast as they are completed. */
+  | { kind: "growing"; completedPerDay: number; createdPerDay: number }
+  | { kind: "date"; date: string; days: number; completedPerDay: number; createdPerDay: number };
+
+/** Projects the open work's end from the pace over the last weeks, or the project's whole history when younger. */
+export function dashboardForecast(
   daily: readonly ProjectDashboardDailyFlow[],
   today: string,
-  firstCreatedDate: string | undefined,
-): DashboardFlowWeek[] {
-  const count = dashboardFlowWeekCount(today, firstCreatedDate);
-  const end = Temporal.PlainDate.from(today);
-  const weeks: DashboardFlowWeek[] = [];
-  for (let index = count - 1; index >= 0; index -= 1) {
-    const weekEnd = end.subtract({ days: index * 7 });
-    weeks.push({ start: weekEnd.subtract({ days: 6 }).toString(), end: weekEnd.toString(), created: 0, completed: 0 });
-  }
+  open: number,
+): DashboardForecast {
+  if (open <= 0) return { kind: "done" };
+  const windowDays = Math.min(DASHBOARD_FORECAST_WINDOW_DAYS, Math.max(dashboardHistoryDays(daily, today), 1));
+  const windowStart = shiftDate(today, -(windowDays - 1));
+  let completed = 0;
+  let created = 0;
   for (const day of daily) {
-    const week = weeks.find((entry) => entry.start <= day.date && day.date <= entry.end);
-    if (!week) continue;
-    week.created += day.created;
-    week.completed += day.completed;
+    if (day.date < windowStart || day.date > today) continue;
+    completed += day.completed;
+    created += day.created;
   }
-  return weeks;
+  if (completed === 0) return { kind: "idle" };
+  const completedPerDay = completed / windowDays;
+  const createdPerDay = created / windowDays;
+  const net = completedPerDay - createdPerDay;
+  if (net <= 0) return { kind: "growing", completedPerDay, createdPerDay };
+  const days = Math.ceil(open / net);
+  return { kind: "date", date: shiftDate(today, days), days, completedPerDay, createdPerDay };
 }
 
-/** One status's share of the matching tasks. */
-export interface DashboardStatusSegment {
-  status: ProjectStatus;
-  count: number;
+/** The value below which `fraction` of the values fall, interpolating between neighbors, or null without values. */
+export function dashboardPercentile(values: readonly number[], fraction: number): number | null {
+  if (values.length === 0) return null;
+  const sorted = [...values].sort((first, second) => first - second);
+  const position = Math.min(Math.max(fraction, 0), 1) * (sorted.length - 1);
+  const lower = Math.floor(position);
+  const upper = Math.ceil(position);
+  return sorted[lower] + (sorted[upper] - sorted[lower]) * (position - lower);
 }
 
-/** The statuses that hold matching tasks, in workflow order, including a deleted status that tasks still use. */
-export function dashboardStatusSegments(
-  statuses: readonly ProjectStatus[],
-  counts: Readonly<Record<string, number>>,
-): DashboardStatusSegment[] {
-  return statuses
-    .map((status) => ({ status, count: counts[status.id] ?? 0 }))
-    .filter((segment) => segment.count > 0);
+/** One seven-day week's total. */
+export interface DashboardWeekTotal {
+  start: string;
+  end: string;
+  value: number;
 }
 
-/** Open and completed matching tasks in one section. */
-export interface DashboardSectionRow {
-  section: ProjectSection;
+/** Sums dated values into `weeks` consecutive seven-day weeks that end on `today`, oldest first. */
+export function dashboardWeekTotals(
+  entries: readonly { date: string; value: number }[],
+  today: string,
+  weeks: number,
+): DashboardWeekTotal[] {
+  const totals: DashboardWeekTotal[] = [];
+  for (let index = weeks - 1; index >= 0; index -= 1) {
+    const end = shiftDate(today, -index * 7);
+    totals.push({ start: shiftDate(end, -6), end, value: 0 });
+  }
+  for (const entry of entries) {
+    const week = totals.find((total) => total.start <= entry.date && entry.date <= total.end);
+    if (week) week.value += entry.value;
+  }
+  return totals;
+}
+
+/** Weeks a weekly trend covers: the project's age in weeks, between four and eight. */
+export function dashboardTrendWeeks(historyDays: number): number {
+  return Math.min(Math.max(Math.ceil(historyDays / 7), 4), 8);
+}
+
+/** One date of the due calendar. */
+export interface DashboardCalendarDay {
+  date: string;
   open: number;
-  completed: number;
+  milestones: number;
+  past: boolean;
+  today: boolean;
 }
 
-/** Sections that hold matching tasks, in project order. */
-export function dashboardSectionRows(
-  sections: readonly ProjectSection[],
-  counts: readonly ProjectDashboardSectionCount[],
-): DashboardSectionRow[] {
-  const bySection = new Map(counts.map((count) => [count.sectionId, count]));
-  return sections.flatMap((section) => {
-    const count = bySection.get(section.id);
-    return count && count.open + count.completed > 0 ? [{ section, open: count.open, completed: count.completed }] : [];
-  });
+/** Monday-first weeks from the current one, each date carrying its open due tasks. */
+export function dashboardDueCalendar(
+  dueDays: readonly ProjectDashboardDueDay[],
+  today: string,
+  weeks = DASHBOARD_CALENDAR_WEEKS,
+): DashboardCalendarDay[][] {
+  const byDate = new Map(dueDays.map((day) => [day.date, day]));
+  const start = plainDate(today).subtract({ days: plainDate(today).dayOfWeek - 1 });
+  return Array.from({ length: weeks }, (_, week) =>
+    Array.from({ length: 7 }, (_, weekday) => {
+      const date = start.add({ days: week * 7 + weekday }).toString();
+      const due = byDate.get(date);
+      return { date, open: due?.open ?? 0, milestones: due?.milestones ?? 0, past: date < today, today: date === today };
+    }),
+  );
 }
 
 /** Tasks that share one due date. */
@@ -106,13 +221,76 @@ export function dashboardDueGroups<T extends { dueDate?: string }>(tasks: readon
   return groups;
 }
 
-/** Whole days from `today` to `date`, negative for a past date. */
-export function dashboardDaysFrom(today: string, date: string): number {
-  return Temporal.PlainDate.from(today).until(Temporal.PlainDate.from(date), { largestUnit: "days" }).days;
+/** One dimension's rows in `order`, values missing from it after, and the empty value (none) last. */
+export function dashboardBreakdownRows(
+  rows: readonly ProjectDashboardBreakdownRow[],
+  dimension: ProjectDashboardDimension,
+  order: readonly string[],
+): ProjectDashboardBreakdownRow[] {
+  const rank = (key: string): number => {
+    if (key === "") return order.length + 1;
+    const index = order.indexOf(key);
+    return index === -1 ? order.length : index;
+  };
+  return rows
+    .filter((row) => row.dimension === dimension)
+    .sort((first, second) => rank(first.key) - rank(second.key) || first.key.localeCompare(second.key));
 }
 
-/** Percentage of `part` in `total`, rounded down so a project reads as fully done only when every task is. */
-export function dashboardPercent(part: number, total: number): number {
-  if (total <= 0) return 0;
-  return Math.floor((part / total) * 100);
+/** The task types in their fixed order. */
+export const DASHBOARD_TYPE_ORDER: readonly string[] = PROJECT_TASK_TYPES;
+
+/** Whether a breakdown key names a known task type. */
+export function isDashboardTaskType(value: string): value is ProjectTaskType {
+  return (PROJECT_TASK_TYPES as readonly string[]).includes(value);
+}
+
+/** The slice value of one dimension, if the dashboard is narrowed by it. */
+export function dashboardSliceValue(
+  slices: ProjectDashboardSlices,
+  dimension: ProjectDashboardDimension,
+): string | undefined {
+  if (dimension === "status") return slices.statusId;
+  if (dimension === "priority") return slices.priority;
+  if (dimension === "assignee") return slices.assignee;
+  if (dimension === "tag") return slices.tagId;
+  return slices.taskType;
+}
+
+/** Slices with one dimension set to `key`, or cleared when `key` is undefined or already selected. */
+export function toggleDashboardSlice(
+  slices: ProjectDashboardSlices,
+  dimension: ProjectDashboardDimension,
+  key: string | undefined,
+): ProjectDashboardSlices {
+  const value = key === undefined || dashboardSliceValue(slices, dimension) === key ? undefined : key;
+  const next = { ...slices };
+  if (dimension === "status") next.statusId = value;
+  else if (dimension === "priority") next.priority = value;
+  else if (dimension === "assignee") next.assignee = value;
+  else if (dimension === "tag") next.tagId = value;
+  else next.taskType = value !== undefined && isDashboardTaskType(value) ? value : undefined;
+  return Object.fromEntries(Object.entries(next).filter(([, entry]) => entry !== undefined));
+}
+
+/** The dimensions the dashboard is narrowed by, in a stable order. */
+export function dashboardActiveSlices(
+  slices: ProjectDashboardSlices,
+): Array<{ dimension: ProjectDashboardDimension; key: string }> {
+  const dimensions: ProjectDashboardDimension[] = ["status", "priority", "assignee", "tag", "type"];
+  return dimensions.flatMap((dimension) => {
+    const key = dashboardSliceValue(slices, dimension);
+    return key === undefined ? [] : [{ dimension, key }];
+  });
+}
+
+/** Rounded maximum for a chart axis and its gridline values, at most `count` steps of 1, 2, or 5 times a power of ten. */
+export function dashboardAxisTicks(maximum: number, count = 4): number[] {
+  if (maximum <= 0) return [0, 1];
+  const rough = maximum / count;
+  const power = 10 ** Math.floor(Math.log10(rough));
+  const step = [1, 2, 5, 10].map((factor) => factor * power).find((candidate) => candidate >= rough) ?? 10 * power;
+  const wholeStep = Math.max(step, 1);
+  const top = Math.ceil(maximum / wholeStep) * wholeStep;
+  return Array.from({ length: Math.round(top / wholeStep) + 1 }, (_, index) => index * wholeStep);
 }

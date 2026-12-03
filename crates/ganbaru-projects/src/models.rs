@@ -734,6 +734,9 @@ pub struct ProjectTaskViewRequest {
     pub(crate) sort_mode: String,
     pub(crate) sort_direction: String,
     pub(crate) candidate_event_ids: Vec<String>,
+    /// Dashboard cross-filters; other views ignore them.
+    #[serde(default)]
+    pub(crate) dashboard_slices: ProjectDashboardSlices,
 }
 
 #[derive(Serialize)]
@@ -743,8 +746,33 @@ pub struct ProjectTaskColumnCount {
     pub(crate) next_cursor: Option<String>,
 }
 
-/// What the project dashboard shows for the tasks a view's filters match: counts over the complete result, bounded
-/// task lists whose rows the page carries, breakdowns by section and assignee, and the recent flow of work.
+/// Values the dashboard narrows its tasks to on top of the view's filters, one per dimension, so selecting a bar or
+/// a status cross-filters every other figure. They live only while the dashboard is open and never join a saved query.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ProjectDashboardSlices {
+    pub(crate) status_id: Option<String>,
+    pub(crate) priority: Option<String>,
+    /// A person id, or an empty string for tasks nobody is assigned to.
+    pub(crate) assignee: Option<String>,
+    /// A tag id, or an empty string for tasks without tags.
+    pub(crate) tag_id: Option<String>,
+    pub(crate) task_type: Option<String>,
+}
+
+/// A property the dashboard breaks tasks down by and can slice them on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProjectDashboardDimension {
+    Status,
+    Priority,
+    Assignee,
+    Tag,
+    Type,
+}
+
+/// What the project dashboard shows for the tasks a view's filters and the dashboard's slices match: counts over the
+/// complete result, breakdowns by dimension, bounded task lists whose rows the page carries, and the history of work.
 #[derive(Default, Serialize)]
 pub struct ProjectDashboardTaskAggregates {
     pub(crate) total: i64,
@@ -756,41 +784,53 @@ pub struct ProjectDashboardTaskAggregates {
     pub(crate) overdue: i64,
     /// Open tasks due from today through the request's week end.
     pub(crate) due_this_week: i64,
+    /// Open tasks with a due date and no scheduled Calendar event.
     pub(crate) unscheduled_due: i64,
     pub(crate) missing_estimate: i64,
     /// Open tasks nobody is assigned to.
     pub(crate) unassigned: i64,
-    pub(crate) status_counts: HashMap<String, i64>,
-    pub(crate) section_counts: Vec<ProjectDashboardSectionCount>,
-    pub(crate) assignee_counts: Vec<ProjectDashboardAssigneeCount>,
+    /// Open tasks in progress whose status has not changed for the stall threshold.
+    pub(crate) stalled: i64,
+    /// Open, completed, and overdue tasks per value of each dimension; a dimension's rows ignore its own slice.
+    pub(crate) breakdowns: Vec<ProjectDashboardBreakdownRow>,
     /// Overdue tasks, the most recently due first.
     pub(crate) overdue_task_ids: Vec<String>,
-    /// Open tasks due today or later, the soonest first.
-    pub(crate) upcoming_task_ids: Vec<String>,
     /// Blocked open tasks, the most recently updated first.
     pub(crate) blocked_task_ids: Vec<String>,
-    /// Tasks created and completed per local day over the flow window, only for days with any.
+    /// Stalled tasks, the longest unchanged first.
+    pub(crate) stalled_task_ids: Vec<String>,
+    /// Open tasks due without a scheduled Calendar event, the soonest due first.
+    pub(crate) unscheduled_task_ids: Vec<String>,
+    /// Open tasks due per local date over the due calendar window, only for dates with any.
+    pub(crate) due_days: Vec<ProjectDashboardDueDay>,
+    /// Open tasks due within the due calendar window, the soonest first.
+    pub(crate) due_task_ids: Vec<String>,
+    /// Tasks created and completed per local date over the whole history, only for dates with any.
     pub(crate) daily_flow: Vec<ProjectDashboardDailyFlow>,
-    /// Local date the earliest matched task was created, archived tasks included.
-    pub(crate) first_created_date: Option<String>,
-    /// The latest changes to matched tasks, archived tasks included, the newest first.
-    pub(crate) recent_events: Vec<ProjectTaskChangeEventRow>,
+    /// How long recently completed tasks took from creation to completion, the most recent first.
+    pub(crate) lead_times: Vec<ProjectDashboardLeadTime>,
+    /// Minutes of finished focus intervals on Calendar events linked to the tasks, per local date over the trend window.
+    pub(crate) focus_days: Vec<ProjectDashboardFocusDay>,
 }
 
-/// Open and completed task counts of one section.
-#[derive(Serialize, sqlx::FromRow)]
-pub struct ProjectDashboardSectionCount {
-    pub(crate) section_id: String,
+/// Open, completed, and overdue tasks with one value of a dimension.
+#[derive(Serialize)]
+pub struct ProjectDashboardBreakdownRow {
+    pub(crate) dimension: ProjectDashboardDimension,
+    /// The value: a status, person, or tag id, a priority, or a task type; empty for no assignee or no tag.
+    pub(crate) key: String,
     pub(crate) open: i64,
     pub(crate) completed: i64,
+    pub(crate) overdue: i64,
+    pub(crate) open_estimate_minutes: i64,
 }
 
-/// Open work assigned to one person: a planning signal, never a measure of the person.
+/// Open tasks due on one local date.
 #[derive(Serialize, sqlx::FromRow)]
-pub struct ProjectDashboardAssigneeCount {
-    pub(crate) person_id: String,
+pub struct ProjectDashboardDueDay {
+    pub(crate) date: String,
     pub(crate) open: i64,
-    pub(crate) open_estimate_minutes: i64,
+    pub(crate) milestones: i64,
 }
 
 /// Tasks created and completed on one local date.
@@ -799,6 +839,21 @@ pub struct ProjectDashboardDailyFlow {
     pub(crate) date: String,
     pub(crate) created: i64,
     pub(crate) completed: i64,
+}
+
+/// Time from creation to completion of one completed task.
+#[derive(Serialize, sqlx::FromRow)]
+pub struct ProjectDashboardLeadTime {
+    pub(crate) task_id: String,
+    pub(crate) completed_date: String,
+    pub(crate) days: f64,
+}
+
+/// Minutes of finished focus intervals on one local date.
+#[derive(Serialize, sqlx::FromRow)]
+pub struct ProjectDashboardFocusDay {
+    pub(crate) date: String,
+    pub(crate) minutes: i64,
 }
 
 #[derive(Serialize)]

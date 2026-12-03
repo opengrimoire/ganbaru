@@ -59,6 +59,7 @@ pub(super) fn list_task_view_request(page_size: i64) -> ProjectTaskViewRequest {
         sort_mode: "manual".to_string(),
         sort_direction: "asc".to_string(),
         candidate_event_ids: Vec::new(),
+        dashboard_slices: ProjectDashboardSlices::default(),
     }
 }
 
@@ -308,41 +309,75 @@ fn kanban_counts_columns_and_dashboard_names_no_tasks_without_signals() {
     });
 }
 
+/// The person assigned to task-a by `insert_dashboard_fixture`.
+fn dashboard_fixture_person() -> String {
+    format!("person:{}", "a".repeat(32))
+}
+
+/// Adds to the project graph fixture an overdue estimated task-a with an assignee, an archived task-d, a blocked
+/// task-e due within the week, and task-c completed five days after its creation.
+async fn insert_dashboard_fixture(pool: &sqlx::SqlitePool) {
+    insert_project_graph_fixture(pool).await;
+    sqlx::raw_sql(
+        "UPDATE project_tasks SET due_date = '2026-07-08', estimate_minutes = 30 WHERE id = 'task-a';
+         DELETE FROM project_tasks WHERE id = 'task-c';
+         INSERT INTO project_tasks
+           (id, project_id, section_id, status_id, title, section_order_key, status_order_key,
+            created_at, archived_at, due_date, blocker_reason)
+         VALUES ('task-d', 'project-a', 'section-a', 'status-a', 'Archived', 'a4', 'a4',
+                 '2026-07-01T10:00:00.000Z', '2026-07-02T10:00:00.000Z', '2026-07-01', ''),
+                ('task-e', 'project-a', 'section-a', 'status-a', 'Waiting', 'a5', 'a5',
+                 '2026-07-10T23:30:00.000Z', NULL, '2026-07-12', 'waiting'),
+                ('task-c', 'project-a', 'section-a', 'status-a', 'Shipped', 'a3', 'a3',
+                 '2026-07-04T12:00:00.000Z', NULL, NULL, '');",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO project_task_assignees (task_id, person_id, sync_key) VALUES ('task-a', ?, 'assignee-a')",
+    )
+    .bind(dashboard_fixture_person())
+    .execute(pool)
+    .await
+    .unwrap();
+    complete_fixture_task(pool, "task-c", "2026-07-09T12:00:00.000Z").await;
+}
+
+fn dashboard_request() -> ProjectTaskViewRequest {
+    let mut request = list_task_view_request(100);
+    request.view = ProjectViewId::Dashboard;
+    request.utc_offset_minutes = 60;
+    request
+}
+
+/// The breakdown rows of one dimension as (key, open, completed, overdue, open estimate).
+fn breakdown(
+    aggregates: &ProjectDashboardTaskAggregates,
+    dimension: ProjectDashboardDimension,
+) -> Vec<(String, i64, i64, i64, i64)> {
+    aggregates
+        .breakdowns
+        .iter()
+        .filter(|row| row.dimension == dimension)
+        .map(|row| {
+            (
+                row.key.clone(),
+                row.open,
+                row.completed,
+                row.overdue,
+                row.open_estimate_minutes,
+            )
+        })
+        .collect()
+}
+
 #[test]
-fn dashboard_counts_lists_and_flow_cover_the_whole_filtered_project() {
+fn dashboard_counts_lists_and_history_cover_the_whole_filtered_project() {
     block_on(async {
         let pool = migrated_memory_pool().await;
-        insert_project_graph_fixture(&pool).await;
-        let person = format!("person:{}", "a".repeat(32));
-        sqlx::raw_sql(
-            "UPDATE project_tasks SET due_date = '2026-07-08', estimate_minutes = 30 WHERE id = 'task-a';
-             INSERT INTO project_tasks
-               (id, project_id, section_id, status_id, title, section_order_key, status_order_key,
-                created_at, archived_at, due_date, blocker_reason)
-             VALUES ('task-d', 'project-a', 'section-a', 'status-a', 'Archived', 'a4', 'a4',
-                     '2026-07-01T10:00:00.000Z', '2026-07-02T10:00:00.000Z', '2026-07-01', ''),
-                    ('task-e', 'project-a', 'section-a', 'status-a', 'Waiting', 'a5', 'a5',
-                     '2026-07-10T23:30:00.000Z', NULL, '2026-07-12', 'waiting');
-             INSERT INTO project_task_change_events (id, task_id, event_type, occurred_at)
-             VALUES ('event-a', 'task-a', 'created', '2026-07-05T10:00:00.000Z'),
-                    ('event-d', 'task-d', 'archived', '2026-07-10T10:00:00.000Z');",
-        )
-        .execute(&pool)
-        .await
-        .unwrap();
-        sqlx::query(
-            "INSERT INTO project_task_assignees (task_id, person_id, sync_key) VALUES ('task-a', ?, 'assignee-a')",
-        )
-        .bind(&person)
-        .execute(&pool)
-        .await
-        .unwrap();
-        complete_fixture_task(&pool, "task-c", "2026-07-09T12:00:00.000Z").await;
-
-        let mut request = list_task_view_request(100);
-        request.view = ProjectViewId::Dashboard;
-        request.utc_offset_minutes = 60;
-        let page = load_task_view(&pool, request).await.unwrap();
+        insert_dashboard_fixture(&pool).await;
+        let page = load_task_view(&pool, dashboard_request()).await.unwrap();
         let aggregates = page.aggregates.as_ref().unwrap();
         assert_eq!(
             (
@@ -356,9 +391,10 @@ fn dashboard_counts_lists_and_flow_cover_the_whole_filtered_project() {
             (
                 aggregates.overdue,
                 aggregates.due_this_week,
-                aggregates.blocked
+                aggregates.blocked,
+                aggregates.stalled
             ),
-            (1, 1, 1)
+            (1, 1, 1, 0)
         );
         assert_eq!(
             (
@@ -369,20 +405,39 @@ fn dashboard_counts_lists_and_flow_cover_the_whole_filtered_project() {
             (2, 2, 2)
         );
         assert_eq!(aggregates.overdue_task_ids, ["task-a"]);
-        assert_eq!(aggregates.upcoming_task_ids, ["task-e"]);
         assert_eq!(aggregates.blocked_task_ids, ["task-e"]);
-        let sections: Vec<_> = aggregates
-            .section_counts
+        assert_eq!(aggregates.unscheduled_task_ids, ["task-a", "task-e"]);
+        assert_eq!(aggregates.due_task_ids, ["task-a", "task-e"]);
+        let due_days: Vec<_> = aggregates
+            .due_days
             .iter()
-            .map(|row| (row.section_id.as_str(), row.open, row.completed))
+            .map(|day| (day.date.as_str(), day.open, day.milestones))
             .collect();
-        assert_eq!(sections, [("section-a", 3, 1)]);
-        let people: Vec<_> = aggregates
-            .assignee_counts
-            .iter()
-            .map(|row| (row.person_id.as_str(), row.open, row.open_estimate_minutes))
-            .collect();
-        assert_eq!(people, [(person.as_str(), 1, 30)]);
+        assert_eq!(due_days, [("2026-07-08", 1, 0), ("2026-07-12", 1, 0)]);
+
+        let key = |value: &str| value.to_string();
+        assert_eq!(
+            breakdown(aggregates, ProjectDashboardDimension::Status),
+            [
+                (key("status-a"), 3, 0, 1, 30),
+                (key("status-done"), 0, 1, 0, 0)
+            ]
+        );
+        assert_eq!(
+            breakdown(aggregates, ProjectDashboardDimension::Assignee),
+            [
+                (key(""), 2, 1, 0, 0),
+                (dashboard_fixture_person(), 1, 0, 1, 30)
+            ]
+        );
+        assert_eq!(
+            breakdown(aggregates, ProjectDashboardDimension::Tag),
+            [(key(""), 3, 1, 1, 30)]
+        );
+        assert_eq!(
+            breakdown(aggregates, ProjectDashboardDimension::Type),
+            [(key("task"), 3, 1, 1, 30)]
+        );
 
         let flow: Vec<_> = aggregates
             .daily_flow
@@ -392,20 +447,156 @@ fn dashboard_counts_lists_and_flow_cover_the_whole_filtered_project() {
         assert_eq!(
             flow,
             [
-                ("2026-07-01", 1, 0),
+                ("2026-07-04", 1, 0),
                 ("2026-07-09", 0, 1),
                 ("2026-07-11", 1, 0)
             ]
         );
-        assert_eq!(aggregates.first_created_date.as_deref(), Some("2026-07-01"));
-        let events: Vec<_> = aggregates
-            .recent_events
+        let lead_times: Vec<_> = aggregates
+            .lead_times
             .iter()
-            .map(|event| event.id.as_str())
+            .map(|lead| {
+                (
+                    lead.task_id.as_str(),
+                    lead.completed_date.as_str(),
+                    lead.days,
+                )
+            })
             .collect();
-        assert_eq!(events, ["event-d", "event-a"]);
+        assert_eq!(lead_times, [("task-c", "2026-07-09", 5.0)]);
         let task_ids: HashSet<_> = page.tasks.iter().map(|task| task.id.as_str()).collect();
-        assert_eq!(task_ids, HashSet::from(["task-a", "task-d", "task-e"]));
+        assert_eq!(task_ids, HashSet::from(["task-a", "task-c", "task-e"]));
+    });
+}
+
+#[test]
+fn dashboard_slices_cross_filter_every_figure_but_their_own_breakdown() {
+    block_on(async {
+        let pool = migrated_memory_pool().await;
+        insert_dashboard_fixture(&pool).await;
+        let mut request = dashboard_request();
+        request.dashboard_slices.assignee = Some(dashboard_fixture_person());
+        let page = load_task_view(&pool, request).await.unwrap();
+        let aggregates = page.aggregates.as_ref().unwrap();
+        assert_eq!(
+            (aggregates.total, aggregates.overdue, aggregates.blocked),
+            (1, 1, 0)
+        );
+        assert_eq!(aggregates.due_task_ids, ["task-a"]);
+        let key = |value: &str| value.to_string();
+        assert_eq!(
+            breakdown(aggregates, ProjectDashboardDimension::Assignee),
+            [
+                (key(""), 2, 1, 0, 0),
+                (dashboard_fixture_person(), 1, 0, 1, 30)
+            ]
+        );
+        assert_eq!(
+            breakdown(aggregates, ProjectDashboardDimension::Status),
+            [(key("status-a"), 1, 0, 1, 30)]
+        );
+
+        let mut request = dashboard_request();
+        request.dashboard_slices.assignee = Some(String::new());
+        request.dashboard_slices.tag_id = Some(String::new());
+        request.dashboard_slices.status_id = Some("status-done".to_string());
+        let aggregates = load_task_view(&pool, request)
+            .await
+            .unwrap()
+            .aggregates
+            .unwrap();
+        assert_eq!((aggregates.total, aggregates.completed), (1, 1));
+        assert_eq!(
+            breakdown(&aggregates, ProjectDashboardDimension::Status),
+            [
+                (key("status-a"), 2, 0, 0, 0),
+                (key("status-done"), 0, 1, 0, 0)
+            ]
+        );
+        assert_eq!(aggregates.lead_times.len(), 1);
+
+        let mut request = dashboard_request();
+        request.dashboard_slices.task_type = Some("epic".to_string());
+        let error = load_task_view(&pool, request).await.err().unwrap();
+        assert!(error.contains("dashboard type slice"), "{error}");
+        let mut request = dashboard_request();
+        request.dashboard_slices.priority = Some(" ".to_string());
+        assert!(load_task_view(&pool, request).await.is_err());
+    });
+}
+
+#[test]
+fn dashboard_finds_stalled_work_and_sums_focus_on_linked_events_without_pauses() {
+    block_on(async {
+        let pool = migrated_memory_pool().await;
+        insert_dashboard_fixture(&pool).await;
+        sqlx::raw_sql(
+            "INSERT INTO project_statuses (id, project_id, name, category, order_key, terminal)
+             VALUES ('status-active', 'project-a', 'Doing', 'active', 'a2', 0);
+             UPDATE project_tasks SET status_id = 'status-active' WHERE id IN ('task-a', 'task-b');
+             INSERT INTO project_task_change_events (id, task_id, event_type, occurred_at)
+             VALUES ('change-a', 'task-a', 'status_changed', '2026-07-05T10:00:00.000Z'),
+                    ('change-b', 'task-b', 'status_changed', '2026-06-20T10:00:00.000Z');
+             INSERT INTO calendar_events (id, title, start_time, end_time)
+             VALUES ('event-linked', 'Linked', '2026-07-10T10:00:00.000Z', '2026-07-10T11:00:00.000Z'),
+                    ('event-other', 'Other', '2026-07-10T12:00:00.000Z', '2026-07-10T13:00:00.000Z');
+             INSERT INTO project_task_event_links (task_id, event_id, link_kind, sync_key)
+             VALUES ('task-a', 'event-linked', 'scheduled', 'link-a'),
+                    ('task-e', 'event-linked', 'reference', 'link-e');
+             INSERT INTO pomodoro_runs
+               (id, event_id, original_event_id, event_date, planned_start, planned_end, started_at,
+                rhythm_kind, rhythm_source, last_heartbeat)
+             VALUES ('run-a', 'event-linked', 'event-linked', '2026-07-10', '2026-07-10T10:00:00.000Z',
+                     '2026-07-10T11:00:00.000Z', '2026-07-10T10:00:00.000Z', 'count', 'preset',
+                     '2026-07-10T10:00:00.000Z');
+             INSERT INTO pomodoro_segments
+               (id, event_id, event_date, run_id, rhythm_position, phase, planned_start, planned_end,
+                actual_start, actual_end, status, end_reason)
+             VALUES ('seg-paused', 'event-linked', '2026-07-10', 'run-a', 1, 'focus',
+                     '2026-07-10T10:00:00.000Z', '2026-07-10T10:25:00.000Z',
+                     '2026-07-10T10:00:00.000Z', '2026-07-10T10:25:00.000Z', 'completed', 'completed'),
+                    ('seg-break', 'event-linked', '2026-07-10', 'run-a', 1, 'short_break',
+                     '2026-07-10T10:25:00.000Z', '2026-07-10T10:30:00.000Z',
+                     '2026-07-10T10:25:00.000Z', '2026-07-10T10:30:00.000Z', 'completed', 'completed'),
+                    ('seg-late', 'event-linked', '2026-07-10', 'run-a', 2, 'focus',
+                     '2026-07-10T23:30:00.000Z', '2026-07-10T23:55:00.000Z',
+                     '2026-07-10T23:30:00.000Z', '2026-07-10T23:55:00.000Z', 'interrupted', 'stopped'),
+                    ('seg-open', 'event-linked', '2026-07-10', 'run-a', 3, 'focus',
+                     '2026-07-11T08:00:00.000Z', '2026-07-11T08:25:00.000Z',
+                     '2026-07-11T08:00:00.000Z', NULL, 'active', NULL),
+                    ('seg-other', 'event-other', '2026-07-10', 'run-a', 1, 'focus',
+                     '2026-07-10T12:00:00.000Z', '2026-07-10T12:25:00.000Z',
+                     '2026-07-10T12:00:00.000Z', '2026-07-10T12:25:00.000Z', 'completed', 'completed');
+             INSERT INTO pomodoro_pauses (segment_id, ordinal, started_at, ended_at, reason)
+             VALUES ('seg-paused', 0, '2026-07-10T10:05:00.000Z', '2026-07-10T10:10:00.000Z', 'manual');",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let aggregates = load_task_view(&pool, dashboard_request())
+            .await
+            .unwrap()
+            .aggregates
+            .unwrap();
+        assert_eq!(aggregates.stalled, 1);
+        assert_eq!(aggregates.stalled_task_ids, ["task-b"]);
+        assert_eq!(aggregates.unscheduled_due, 1);
+        let focus: Vec<_> = aggregates
+            .focus_days
+            .iter()
+            .map(|day| (day.date.as_str(), day.minutes))
+            .collect();
+        assert_eq!(focus, [("2026-07-10", 20), ("2026-07-11", 25)]);
+
+        let mut request = dashboard_request();
+        request.dashboard_slices.status_id = Some("status-done".to_string());
+        let aggregates = load_task_view(&pool, request)
+            .await
+            .unwrap()
+            .aggregates
+            .unwrap();
+        assert!(aggregates.focus_days.is_empty());
     });
 }
 

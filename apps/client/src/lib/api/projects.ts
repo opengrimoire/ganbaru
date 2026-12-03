@@ -70,6 +70,10 @@ import type {
   ProjectTaskAssignee,
   ProjectTaskTagLinkCreate,
   ProjectTaskUpdate,
+  ProjectDashboardDailyFlow,
+  ProjectDashboardDimension,
+  ProjectDashboardDueDay,
+  ProjectDashboardFocusDay,
   ProjectDashboardTaskAggregates,
   ProjectTaskViewRequest,
   ProjectTaskViewPage,
@@ -395,15 +399,17 @@ interface ProjectTaskViewPageRows {
     unscheduled_due: number;
     missing_estimate: number;
     unassigned: number;
-    status_counts: Record<string, number>;
-    section_counts: Array<{ section_id: string; open: number; completed: number }>;
-    assignee_counts: Array<{ person_id: string; open: number; open_estimate_minutes: number }>;
+    stalled: number;
+    breakdowns: Array<{ dimension: ProjectDashboardDimension; key: string; open: number; completed: number; overdue: number; open_estimate_minutes: number }>;
     overdue_task_ids: string[];
-    upcoming_task_ids: string[];
     blocked_task_ids: string[];
-    daily_flow: Array<{ date: string; created: number; completed: number }>;
-    first_created_date: string | null;
-    recent_events: ProjectTaskChangeEventRow[];
+    stalled_task_ids: string[];
+    unscheduled_task_ids: string[];
+    due_days: ProjectDashboardDueDay[];
+    due_task_ids: string[];
+    daily_flow: ProjectDashboardDailyFlow[];
+    lead_times: Array<{ task_id: string; completed_date: string; days: number }>;
+    focus_days: ProjectDashboardFocusDay[];
   };
   matched_event_ids: string[];
   task_tag_links: ProjectTaskTagLinkRow[];
@@ -866,19 +872,24 @@ function mapDashboardAggregates(
     unscheduledDue: rows.unscheduled_due,
     missingEstimate: rows.missing_estimate,
     unassigned: rows.unassigned,
-    statusCounts: rows.status_counts,
-    sectionCounts: rows.section_counts.map((row) => ({ sectionId: row.section_id, open: row.open, completed: row.completed })),
-    assigneeCounts: rows.assignee_counts.map((row) => ({
-      personId: row.person_id,
+    stalled: rows.stalled,
+    breakdowns: rows.breakdowns.map((row) => ({
+      dimension: row.dimension,
+      key: row.key,
       open: row.open,
+      completed: row.completed,
+      overdue: row.overdue,
       openEstimateMinutes: row.open_estimate_minutes,
     })),
     overdueTaskIds: rows.overdue_task_ids,
-    upcomingTaskIds: rows.upcoming_task_ids,
     blockedTaskIds: rows.blocked_task_ids,
+    stalledTaskIds: rows.stalled_task_ids,
+    unscheduledTaskIds: rows.unscheduled_task_ids,
+    dueDays: rows.due_days,
+    dueTaskIds: rows.due_task_ids,
     dailyFlow: rows.daily_flow,
-    firstCreatedDate: optionalText(rows.first_created_date),
-    recentEvents: rows.recent_events.map(mapTaskChangeEvent),
+    leadTimes: rows.lead_times.map((row) => ({ taskId: row.task_id, completedDate: row.completed_date, days: row.days })),
+    focusDays: rows.focus_days,
   };
 }
 

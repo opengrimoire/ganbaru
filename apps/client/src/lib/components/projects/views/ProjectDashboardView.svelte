@@ -1,61 +1,107 @@
 <script lang="ts">
+  import type { Snippet } from "svelte";
   import CircleDashed from "@lucide/svelte/icons/circle-dashed";
   import Diamond from "@lucide/svelte/icons/diamond";
-  import { formatDateLabel, formatDateTime, formatNumber, formatRelativeDays } from "$lib/i18n/formatters";
+  import X from "@lucide/svelte/icons/x";
+  import { getEventColor } from "$lib/calendar/utils";
+  import { formatDateLabel, formatDateRange, formatDateTime, formatNumber, formatRelativeDays } from "$lib/i18n/formatters";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import type {
+    ProjectDashboardBreakdownRow,
+    ProjectDashboardDimension,
+    ProjectDashboardSlices,
     ProjectDashboardTaskAggregates,
-    ProjectSection,
+    ProjectPriorityConfig,
     ProjectStatus,
     ProjectTask,
-    ProjectTaskChangeEvent,
   } from "$lib/projects/types";
-  import { projectStatusBadgeDotStyle, projectTaskHistoryEventLabel, projectTaskHistoryMeta } from "$lib/projects/display";
   import {
+    projectPriorityDisplayColor,
+    projectPriorityDisplayLabel,
+    projectStatusBadgeDotStyle,
+    projectTaskTypeLabel,
+  } from "$lib/projects/display";
+  import {
+    DASHBOARD_TYPE_ORDER,
+    dashboardActiveSlices,
+    dashboardBreakdownRows,
+    dashboardBurnup,
     dashboardDaysFrom,
+    dashboardDueCalendar,
     dashboardDueGroups,
-    dashboardFlowWeeks,
+    dashboardForecast,
+    dashboardHistoryDays,
     dashboardPercent,
-    dashboardSectionRows,
-    dashboardStatusSegments,
+    dashboardPercentile,
+    dashboardRangeStart,
+    dashboardRanges,
+    dashboardSliceValue,
+    dashboardTrendWeeks,
+    dashboardWeekTotals,
+    isDashboardTaskType,
+    toggleDashboardSlice,
+    type DashboardCalendarDay,
+    type DashboardForecast,
+    type DashboardRange,
+    type DashboardWeekTotal,
   } from "$lib/projects/dashboard";
-  import { assigneePeople, type AssignablePerson } from "$lib/projects/assignees";
+  import { assigneePeople } from "$lib/projects/assignees";
   import { useProjects } from "$lib/stores/projects.svelte";
   import { getTheme } from "$lib/stores/theme.svelte";
   import { getProjectPeople } from "$lib/stores/project-people.svelte";
   import SharePersonAvatar from "$lib/components/sharing/SharePersonAvatar.svelte";
   import Loading from "$lib/components/ui/Loading.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
-  import DashboardFlowChart from "./dashboard/DashboardFlowChart.svelte";
+  import DashboardBreakdown, { type DashboardBreakdownItem } from "./dashboard/DashboardBreakdown.svelte";
+  import DashboardBurnup from "./dashboard/DashboardBurnup.svelte";
+  import DashboardDueCalendar from "./dashboard/DashboardDueCalendar.svelte";
+  import DashboardLeadTimes, { type DashboardLeadTimeDot } from "./dashboard/DashboardLeadTimes.svelte";
+  import DashboardMiniBars, { type DashboardMiniBar } from "./dashboard/DashboardMiniBars.svelte";
   import DashboardPanel from "./dashboard/DashboardPanel.svelte";
+  import DashboardSparkline from "./dashboard/DashboardSparkline.svelte";
 
   let {
     projectId,
     statuses,
-    sections,
+    priorities,
     todayDate,
     scheduledThisWeekMinutes,
     aggregates,
+    slices,
+    loading,
     filtersActive,
     loadError,
+    onSlicesChange,
     onRetry,
     onOpenTask,
     mobileLayout = false,
   }: {
     projectId: string | null;
     statuses: ProjectStatus[];
-    sections: ProjectSection[];
+    priorities: ProjectPriorityConfig[];
     todayDate: string;
     scheduledThisWeekMinutes: number;
-    /** Counts and lists for the current dashboard query; undefined until its first answer. */
+    /** Counts and series for the current dashboard query; undefined until its first answer. */
     aggregates?: ProjectDashboardTaskAggregates;
+    /** Values the dashboard is narrowed to by clicking its charts. */
+    slices: ProjectDashboardSlices;
+    /** Whether a newer answer is on its way, so the current one is shown dimmed. */
+    loading: boolean;
     /** Whether filters narrow the tasks, so an empty answer means no match rather than an empty project. */
     filtersActive: boolean;
     loadError: string | null;
+    onSlicesChange: (slices: ProjectDashboardSlices) => void;
     onRetry: () => unknown;
     onOpenTask: (task: ProjectTask) => void;
     mobileLayout?: boolean;
   } = $props();
+
+  /** Days the open work sparkline covers. */
+  const SPARKLINE_DAYS = 30;
+  /** Tasks the attention list shows per group before summarizing the rest. */
+  const ATTENTION_ROWS = 5;
+  /** Farthest back the completion scatter reaches, matching the year of completions the query returns. */
+  const LEAD_TIME_DAYS = 365;
 
   const projects = useProjects();
   const theme = getTheme();
@@ -79,37 +125,98 @@
   });
 
   const tasksById = $derived(new Map(projects.tasks.filter((task) => task.projectId === projectId).map((task) => [task.id, task])));
-  const overdueTasks = $derived(listedTasks(aggregates?.overdueTaskIds));
-  const blockedTasks = $derived(listedTasks(aggregates?.blockedTaskIds));
-  const upcomingGroups = $derived(dashboardDueGroups(listedTasks(aggregates?.upcomingTaskIds)));
-  const statusSegments = $derived(dashboardStatusSegments(statuses, aggregates?.statusCounts ?? {}));
-  const sectionRows = $derived(dashboardSectionRows(sections, aggregates?.sectionCounts ?? []));
-  const flowWeeks = $derived(aggregates ? dashboardFlowWeeks(aggregates.dailyFlow, todayDate, aggregates.firstCreatedDate) : []);
-  const flowTotals = $derived(flowWeeks.reduce(
-    (sum, week) => ({ created: sum.created + week.created, completed: sum.completed + week.completed }),
-    { created: 0, completed: 0 },
-  ));
-  const personRows = $derived(workRows());
+  const projectTags = $derived(
+    projects.tags.filter((tag) => tag.projectId === projectId).sort((first, second) => first.orderKey.localeCompare(second.orderKey)),
+  );
 
-  interface PersonWorkRow {
-    personId: string;
-    person: AssignablePerson | null;
-    name: string;
-    isSelf: boolean;
-    open: number;
-    openEstimateMinutes: number;
-  }
+  let chosenRange = $state<{ projectId: string | null; range: DashboardRange } | null>(null);
+  let chosenDimension = $state<ProjectDashboardDimension>("status");
+  let selectedDay = $state<{ projectId: string | null; date: string } | null>(null);
 
-  /** Open work per assignee, the viewer first and then by name, so the list never reads as a ranking. */
-  function workRows(): PersonWorkRow[] {
-    const rows = (aggregates?.assigneeCounts ?? []).map((count): PersonWorkRow => {
-      const person = knownPeople.find((entry) => entry.personId === count.personId) ?? null;
-      const label = labels?.(count.personId) ?? null;
-      const isSelf = label?.isSelf ?? person?.isSelf ?? false;
-      const name = isSelf ? t("contacts.you") : (label?.name ?? person?.name ?? t("projects.assignees.formerPerson"));
-      return { personId: count.personId, person, name, isSelf, open: count.open, openEstimateMinutes: count.openEstimateMinutes };
-    });
-    return rows.sort((a, b) => Number(b.isSelf) - Number(a.isSelf) || a.name.localeCompare(b.name, localization.locale));
+  const daily = $derived(aggregates?.dailyFlow ?? []);
+  const historyDays = $derived(dashboardHistoryDays(daily, todayDate));
+  const ranges = $derived(dashboardRanges(historyDays));
+  const range = $derived.by((): DashboardRange => {
+    const chosen = chosenRange?.projectId === projectId ? chosenRange.range : null;
+    if (chosen && ranges.includes(chosen)) return chosen;
+    return ranges.includes("3m") ? "3m" : "all";
+  });
+  const rangeStart = $derived(dashboardRangeStart(range, todayDate, historyDays));
+  const burnup = $derived(dashboardBurnup(daily, rangeStart, todayDate));
+  const open = $derived(aggregates ? aggregates.total - aggregates.completed : 0);
+  const forecast = $derived(dashboardForecast(daily, todayDate, open));
+
+  const recentOpen = $derived(
+    dashboardBurnup(daily, shiftDays(todayDate, -(SPARKLINE_DAYS - 1)), todayDate).map((point) => point.scope - point.done),
+  );
+  const openChange = $derived(recentOpen.length > 7 ? (recentOpen.at(-1) ?? 0) - (recentOpen.at(-8) ?? 0) : 0);
+  const trendWeeks = $derived(dashboardTrendWeeks(historyDays));
+  const doneWeeks = $derived(
+    dashboardWeekTotals(daily.map((day) => ({ date: day.date, value: day.completed })), todayDate, trendWeeks),
+  );
+  const doneAverage = $derived(doneWeeks.reduce((sum, week) => sum + week.value, 0) / Math.max(doneWeeks.length, 1));
+  const focusWeeks = $derived(
+    dashboardWeekTotals((aggregates?.focusDays ?? []).map((day) => ({ date: day.date, value: day.minutes })), todayDate, trendWeeks),
+  );
+  const dueAhead = $derived(
+    Array.from({ length: 7 }, (_, offset) => {
+      const date = shiftDays(todayDate, offset);
+      return { date, open: aggregates?.dueDays.find((day) => day.date === date)?.open ?? 0 };
+    }),
+  );
+
+  const allLeadTimes = $derived((aggregates?.leadTimes ?? []).map((entry) => entry.days));
+  const leadMedian = $derived(dashboardPercentile(allLeadTimes, 0.5));
+  const leadTypical = $derived(dashboardPercentile(allLeadTimes, 0.85));
+  const leadStart = $derived(rangeStart > shiftDays(todayDate, -(LEAD_TIME_DAYS - 1)) ? rangeStart : shiftDays(todayDate, -(LEAD_TIME_DAYS - 1)));
+  const leadDots = $derived(
+    (aggregates?.leadTimes ?? []).flatMap((entry): DashboardLeadTimeDot[] => {
+      const task = tasksById.get(entry.taskId);
+      if (!task || entry.completedDate < leadStart) return [];
+      return [{ taskId: entry.taskId, title: task.title, completedDate: entry.completedDate, days: entry.days }];
+    }),
+  );
+  const visibleLeadTimes = $derived(leadDots.map((dot) => dot.days));
+  const visibleMedian = $derived(dashboardPercentile(visibleLeadTimes, 0.5));
+  const visibleTypical = $derived(dashboardPercentile(visibleLeadTimes, 0.85));
+
+  const statusRows = $derived(
+    dashboardBreakdownRows(aggregates?.breakdowns ?? [], "status", statuses.map((status) => status.id)),
+  );
+  const dimensions = $derived.by((): ProjectDashboardDimension[] => {
+    const rows = aggregates?.breakdowns ?? [];
+    const keys = (dimension: ProjectDashboardDimension) => rows.filter((row) => row.dimension === dimension).map((row) => row.key);
+    const available: ProjectDashboardDimension[] = ["status", "priority"];
+    if (sharedProject || keys("assignee").some((key) => key !== "")) available.push("assignee");
+    if (keys("tag").some((key) => key !== "")) available.push("tag");
+    if (keys("type").length > 1) available.push("type");
+    return available;
+  });
+  const dimension = $derived(dimensions.includes(chosenDimension) ? chosenDimension : "status");
+  const breakdownItems = $derived(breakdownFor(dimension));
+  const activeSlices = $derived(dashboardActiveSlices(slices));
+
+  const dueWeeks = $derived(dashboardDueCalendar(aggregates?.dueDays ?? [], todayDate));
+  const dueTasks = $derived(listedTasks(aggregates?.dueTaskIds));
+  const day = $derived(selectedDay?.projectId === projectId ? selectedDay.date : null);
+  const dayTasks = $derived(day ? dueTasks.filter((task) => task.dueDate === day) : []);
+  const upcomingGroups = $derived(dashboardDueGroups(dueTasks.filter((task) => task.dueDate !== undefined && task.dueDate >= todayDate)));
+
+  const attentionGroups = $derived(
+    aggregates
+      ? [
+          { key: "overdue", label: t("projects.dashboard.overdue"), total: aggregates.overdue, tasks: listedTasks(aggregates.overdueTaskIds), tone: "text-destructive" },
+          { key: "blocked", label: t("projects.dashboard.blocked"), total: aggregates.blocked, tasks: listedTasks(aggregates.blockedTaskIds), tone: "text-muted-foreground" },
+          { key: "stalled", label: t("projects.dashboard.stalled"), total: aggregates.stalled, tasks: listedTasks(aggregates.stalledTaskIds), tone: "text-muted-foreground" },
+          { key: "unscheduled", label: t("projects.dashboard.unscheduled"), total: aggregates.unscheduledDue, tasks: listedTasks(aggregates.unscheduledTaskIds), tone: "text-muted-foreground" },
+        ].filter((group) => group.total > 0)
+      : [],
+  );
+
+  function shiftDays(date: string, days: number): string {
+    const shifted = new Date(`${date}T00:00:00Z`);
+    shifted.setUTCDate(shifted.getUTCDate() + days);
+    return shifted.toISOString().slice(0, 10);
   }
 
   function listedTasks(ids: readonly string[] | undefined): ProjectTask[] {
@@ -124,21 +231,114 @@
   }
 
   function duration(minutes: number): string {
-    if (minutes < 60) return t("projects.dashboard.minutes", count(minutes));
+    if (minutes < 60) return t("projects.dashboard.minutes", count(Math.round(minutes)));
     const hours = formatNumber(localization.locale, minutes / 60, { maximumFractionDigits: minutes < 600 ? 1 : 0 });
     return t("projects.dashboard.hours", hours);
+  }
+
+  function days(value: number): string {
+    return t("projects.dashboard.days", formatNumber(localization.locale, value, { maximumFractionDigits: value < 10 ? 1 : 0 }));
   }
 
   function utcDate(date: string): Date {
     return new Date(`${date}T00:00:00Z`);
   }
 
+  function shortDate(date: string): string {
+    const year = date.slice(0, 4) === todayDate.slice(0, 4) ? {} : { year: "numeric" as const };
+    return formatDateTime(localization.locale, utcDate(date), { month: "short", day: "numeric", ...year, timeZone: "UTC" });
+  }
+
+  function weekLabel(week: DashboardWeekTotal, value: string): string {
+    const span = formatDateRange(localization.locale, utcDate(week.start), utcDate(week.end), { month: "short", day: "numeric", timeZone: "UTC" });
+    return t("projects.dashboard.weekValue", span, value);
+  }
+
   function dueGroupLabel(date: string): string {
-    const days = dashboardDaysFrom(todayDate, date);
-    if (days === 0) return t("format.relativeDaysToday");
-    if (days === 1) return t("projects.dashboard.tomorrow");
+    const offset = dashboardDaysFrom(todayDate, date);
+    if (offset === 0) return t("format.relativeDaysToday");
+    if (offset === 1) return t("projects.dashboard.tomorrow");
     const year = date.slice(0, 4) === todayDate.slice(0, 4) ? {} : { year: "numeric" as const };
     return formatDateLabel(localization.locale, utcDate(date), { weekday: "short", month: "short", day: "numeric", ...year, timeZone: "UTC" });
+  }
+
+  function forecastText(value: DashboardForecast): string {
+    if (value.kind === "done") return t("projects.dashboard.forecastDone");
+    if (value.kind === "idle") return t("projects.dashboard.forecastIdle");
+    if (value.kind === "growing") return t("projects.dashboard.forecastGrowing");
+    return t("projects.dashboard.forecastDate", shortDate(value.date));
+  }
+
+  function personName(personId: string): string {
+    const label = labels?.(personId) ?? null;
+    const person = knownPeople.find((entry) => entry.personId === personId) ?? null;
+    if (label?.isSelf ?? person?.isSelf) return t("contacts.you");
+    return label?.name ?? person?.name ?? t("projects.assignees.formerPerson");
+  }
+
+  /** The name a breakdown value reads as, used by its row and by the slice chip it creates. */
+  function sliceLabel(target: ProjectDashboardDimension, key: string): string {
+    if (target === "status") return projects.statusById(key)?.name ?? key;
+    if (target === "priority") return projectPriorityDisplayLabel(key, priorities, t);
+    if (target === "assignee") return key === "" ? t("projects.dashboard.unassigned") : personName(key);
+    if (target === "tag") return key === "" ? t("projects.dashboard.noTags") : (projects.tagById(key)?.name ?? key);
+    return isDashboardTaskType(key) ? projectTaskTypeLabel(key, t) : key;
+  }
+
+  function breakdownOrder(target: ProjectDashboardDimension, rows: readonly ProjectDashboardBreakdownRow[]): string[] {
+    if (target === "status") return statuses.map((status) => status.id);
+    if (target === "priority") return priorities.map((priority) => priority.id);
+    if (target === "tag") return projectTags.map((tag) => tag.id);
+    if (target === "type") return [...DASHBOARD_TYPE_ORDER];
+    const own = rows.find((row) => row.key !== "" && (labels?.(row.key)?.isSelf ?? false));
+    const others = rows
+      .filter((row) => row.key !== "" && row !== own)
+      .map((row) => row.key)
+      .sort((first, second) => personName(first).localeCompare(personName(second), localization.locale));
+    return own ? [own.key, ...others] : others;
+  }
+
+  function breakdownFor(target: ProjectDashboardDimension): DashboardBreakdownItem[] {
+    const rows = (aggregates?.breakdowns ?? []).filter((row) => row.dimension === target);
+    return dashboardBreakdownRows(rows, target, breakdownOrder(target, rows)).map((row) => ({
+      key: row.key,
+      label: sliceLabel(target, row.key),
+      open: row.open,
+      completed: row.completed,
+      overdue: row.overdue,
+    }));
+  }
+
+  function describeBreakdown(item: DashboardBreakdownItem): string {
+    return t("projects.dashboard.breakdownRow", item.label, count(item.open), count(item.overdue), count(item.completed));
+  }
+
+  function describeDay(entry: DashboardCalendarDay): string {
+    return t("projects.dashboard.dueOnDay", dueGroupLabel(entry.date), count(entry.open));
+  }
+
+  function toggleSlice(target: ProjectDashboardDimension, key: string | undefined): void {
+    onSlicesChange(toggleDashboardSlice(slices, target, key));
+  }
+
+  function markerColor(target: ProjectDashboardDimension, key: string): string | null {
+    if (target === "priority") return getEventColor(projectPriorityDisplayColor(key, priorities), theme.current).bg;
+    if (target === "tag") {
+      const color = projects.tagById(key)?.color;
+      return color === undefined ? null : getEventColor(color, theme.current).bg;
+    }
+    return null;
+  }
+
+  function overdueLabel(task: ProjectTask): string {
+    return task.dueDate ? formatRelativeDays(t, dashboardDaysFrom(todayDate, task.dueDate)) : "";
+  }
+
+  function attentionMeta(key: string, task: ProjectTask): string {
+    if (key === "overdue") return overdueLabel(task);
+    if (key === "blocked") return task.blockerReason?.trim() ?? "";
+    if (key === "unscheduled" && task.dueDate) return dueGroupLabel(task.dueDate);
+    return "";
   }
 
   function dueTimeLabel(task: ProjectTask): string {
@@ -146,40 +346,23 @@
     return formatDateTime(localization.locale, new Date(`1970-01-01T${task.dueTime}Z`), { hour: "numeric", minute: "2-digit", timeZone: "UTC" });
   }
 
-  function overdueLabel(task: ProjectTask): string {
-    return task.dueDate ? formatRelativeDays(t, dashboardDaysFrom(todayDate, task.dueDate)) : "";
-  }
-
-  function localDateKey(date: Date): string {
-    const month = String(date.getMonth() + 1).padStart(2, "0");
-    const day = String(date.getDate()).padStart(2, "0");
-    return `${date.getFullYear()}-${month}-${day}`;
-  }
-
-  /** When a change happened, as a time today and a date before, and who made it in a shared project. */
-  function eventMeta(event: ProjectTaskChangeEvent): string {
-    const occurred = new Date(event.occurredAt);
-    const date = localDateKey(occurred);
-    const when = date === todayDate
-      ? formatDateTime(localization.locale, occurred, { hour: "numeric", minute: "2-digit" })
-      : formatDateTime(localization.locale, occurred, {
-          month: "short",
-          day: "numeric",
-          ...(date.slice(0, 4) === todayDate.slice(0, 4) ? {} : { year: "numeric" as const }),
-        });
-    return projectTaskHistoryMeta(event, when, t, labels);
-  }
-
   function statusDot(task: ProjectTask): string {
     return projectStatusBadgeDotStyle(projects.statusById(task.statusId), theme.current);
   }
+
+  function weekBars(weeks: DashboardWeekTotal[], format: (value: number) => string): DashboardMiniBar[] {
+    return weeks.map((week) => ({ key: week.end, value: week.value, label: weekLabel(week, format(week.value)) }));
+  }
 </script>
 
-{#snippet stat(label: string, value: string, detail: string, tone: string)}
-  <div class="min-w-0">
-    <p class="truncate text-panel-detail text-muted-foreground">{label}</p>
-    <p class="panel-heading tabular-nums {tone}">{value}</p>
-    {#if detail}<p class="truncate text-panel-detail text-muted-foreground">{detail}</p>{/if}
+{#snippet kpi(label: string, value: string, detail: string, tone: string, visual: Snippet | null)}
+  <div class="dashboard-kpi flex min-w-0 items-end gap-3 rounded-floating border border-border bg-card px-3 py-2.5">
+    <div class="min-w-0 flex-1">
+      <p class="truncate text-panel-detail text-muted-foreground">{label}</p>
+      <p class="truncate text-2xl leading-tight font-semibold {tone}">{value}</p>
+      <p class="truncate text-panel-detail text-muted-foreground">{detail}</p>
+    </div>
+    {#if visual}{@render visual()}{/if}
   </div>
 {/snippet}
 
@@ -199,14 +382,34 @@
   </div>
 {/snippet}
 
-{#snippet moreLine(total: number, shown: number)}
-  {#if total > shown}
-    <p class="px-2 py-1 text-panel-detail text-muted-foreground">{t("projects.dashboard.more", count(total - shown))}</p>
-  {/if}
-{/snippet}
-
 {#snippet emptyLine(message: string)}
   <p class="px-2 py-1.5 text-panel-detail text-muted-foreground">{message}</p>
+{/snippet}
+
+{#snippet legendItem(label: string, swatch: string)}
+  <span class="flex items-center gap-1.5 text-panel-detail text-muted-foreground">
+    <span class="shrink-0 {swatch}" aria-hidden="true"></span>{label}
+  </span>
+{/snippet}
+
+{#snippet breakdownMarker(item: DashboardBreakdownItem)}
+  {#if dimension === "status"}
+    <span class="size-2 shrink-0 rounded-full" style={projectStatusBadgeDotStyle(projects.statusById(item.key), theme.current)} aria-hidden="true"></span>
+  {:else if dimension === "assignee"}
+    {@const person = knownPeople.find((entry) => entry.personId === item.key)}
+    {#if person}
+      <SharePersonAvatar personKey={person.personKey} name={item.label} hue={person.hue} isSelf={person.isSelf} size={18} />
+    {:else}
+      <CircleDashed class="size-4.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+    {/if}
+  {:else}
+    {@const color = markerColor(dimension, item.key)}
+    <span
+      class="size-2 shrink-0 rounded-full {color ? '' : 'bg-muted-foreground/40'}"
+      style:background-color={color}
+      aria-hidden="true"
+    ></span>
+  {/if}
 {/snippet}
 
 <div class="project-dashboard h-full min-h-0 text-panel" class:mobile={mobileLayout}>
@@ -216,174 +419,278 @@
     {:else}
       <Loading layout="fill" />
     {/if}
-  {:else if aggregates.total === 0}
+  {:else if aggregates.total === 0 && activeSlices.length === 0}
     <div class="flex h-full flex-col items-center justify-center gap-1 p-6 text-center">
       <p class="panel-heading">{filtersActive ? t("projects.dashboard.noMatches") : t("projects.dashboard.emptyTitle")}</p>
       {#if !filtersActive}<p class="max-w-sm text-panel-detail text-muted-foreground">{t("projects.dashboard.emptyHint")}</p>{/if}
     </div>
   {:else}
     {@const percent = dashboardPercent(aggregates.completed, aggregates.total)}
-    <div class="dashboard-layout">
+    <div class="dashboard-layout transition-opacity" class:opacity-60={loading}>
       {#if loadError}
         <Notice class="shrink-0 text-sm" message={t("projects.dashboard.loadFailed")} copy={loadError} {onRetry} />
       {/if}
-      <section class="dashboard-summary rounded-floating border border-border bg-card px-3 py-2.5">
-        <div class="dashboard-progress min-w-0">
-          <div class="flex items-baseline gap-2">
-            <p class="panel-heading tabular-nums">{t("projects.dashboard.progress", count(aggregates.completed), count(aggregates.total))}</p>
-            <p class="text-panel-detail tabular-nums text-muted-foreground">
-              {formatNumber(localization.locale, percent / 100, { style: "percent" })}
-            </p>
-          </div>
-          <div class="mt-1.5 flex h-1.5 gap-px overflow-hidden rounded-full bg-muted" aria-hidden="true">
-            {#each statusSegments as segment (segment.status.id)}
-              <span class="h-full min-w-0.5 basis-0" style={projectStatusBadgeDotStyle(segment.status, theme.current)} style:flex-grow={segment.count}></span>
-            {/each}
-          </div>
-          <ul class="mt-1.5 flex flex-wrap gap-x-3 gap-y-0.5 text-panel-detail text-muted-foreground">
-            {#each statusSegments as segment (segment.status.id)}
-              <li class="flex min-w-0 items-center gap-1.5">
-                <span class="size-1.5 shrink-0 rounded-full" style={projectStatusBadgeDotStyle(segment.status, theme.current)} aria-hidden="true"></span>
-                <span class="truncate">{segment.status.name}</span>
-                <span class="tabular-nums text-foreground">{count(segment.count)}</span>
-              </li>
-            {/each}
-          </ul>
-        </div>
-        {@render stat(t("projects.dashboard.overdue"), count(aggregates.overdue), "", aggregates.overdue > 0 ? "text-destructive" : "")}
-        {@render stat(t("projects.dashboard.dueSoon"), count(aggregates.dueThisWeek), "", "")}
-        {@render stat(t("projects.dashboard.blocked"), count(aggregates.blocked), "", "")}
-        {@render stat(
-          t("projects.dashboard.openEstimate"),
-          duration(aggregates.openEstimateMinutes),
-          aggregates.missingEstimate > 0 ? t("projects.dashboard.withoutEstimate", count(aggregates.missingEstimate)) : "",
-          "",
-        )}
-        {@render stat(
-          t("projects.dashboard.scheduledThisWeek"),
-          duration(scheduledThisWeekMinutes),
-          aggregates.unscheduledDue > 0 ? t("projects.dashboard.dueNotScheduled", count(aggregates.unscheduledDue)) : "",
-          "",
-        )}
-      </section>
 
-      <div class="dashboard-row dashboard-lists">
-        <DashboardPanel title={t("projects.dashboard.needsAttention")}>
-          {#if aggregates.overdue === 0 && aggregates.blocked === 0}
-            {@render emptyLine(t("projects.dashboard.nothingNeedsAttention"))}
-          {/if}
-          {#if aggregates.overdue > 0}
-            {@render groupLabel(t("projects.dashboard.overdue"), aggregates.overdue)}
-            {#each overdueTasks as task (task.id)}
-              {@render taskRow(task, overdueLabel(task), "text-destructive")}
-            {/each}
-            {@render moreLine(aggregates.overdue, overdueTasks.length)}
-          {/if}
-          {#if aggregates.blocked > 0}
-            {@render groupLabel(t("projects.dashboard.blocked"), aggregates.blocked)}
-            {#each blockedTasks as task (task.id)}
-              {@render taskRow(task, task.blockerReason?.trim() ?? "", "text-muted-foreground")}
-            {/each}
-            {@render moreLine(aggregates.blocked, blockedTasks.length)}
-          {/if}
-        </DashboardPanel>
-
-        <DashboardPanel title={t("projects.dashboard.comingUp")}>
-          {#each upcomingGroups as group (group.date)}
-            {@render groupLabel(dueGroupLabel(group.date), null)}
-            {#each group.tasks as task (task.id)}
-              {@render taskRow(task, dueTimeLabel(task), "text-muted-foreground")}
-            {/each}
-          {:else}
-            {@render emptyLine(t("projects.dashboard.noUpcoming"))}
-          {/each}
-        </DashboardPanel>
-
-        <DashboardPanel title={t("projects.dashboard.recentActivity")}>
-          {#each aggregates.recentEvents as event (event.id)}
-            {@const task = tasksById.get(event.taskId)}
+      {#if activeSlices.length > 0}
+        <div class="flex shrink-0 flex-wrap items-center gap-1.5 text-panel-detail">
+          <span class="text-muted-foreground">{t("projects.dashboard.slicedBy")}</span>
+          {#each activeSlices as slice (slice.dimension)}
+            {@const label = sliceLabel(slice.dimension, slice.key)}
             <button
               type="button"
-              class="menu-item"
-              disabled={!task}
-              onclick={() => {
-                if (task) onOpenTask(task);
-              }}
+              class="flex h-6 items-center gap-1 rounded-full bg-accent pr-1 pl-2.5 hover:bg-accent/70"
+              aria-label={t("projects.dashboard.removeSlice", label)}
+              data-app-tooltip={t("projects.dashboard.removeSlice", label)}
+              onclick={() => toggleSlice(slice.dimension, undefined)}
             >
-              <span class="min-w-0 flex-1">
-                <span class="flex min-w-0 items-baseline gap-2">
-                  <span class="min-w-0 flex-1 truncate">{task?.title ?? t("projects.detail.missingHistoryTask")}</span>
-                  <span class="max-w-[50%] shrink-0 truncate text-panel-detail text-muted-foreground">{eventMeta(event)}</span>
-                </span>
-                <span class="block truncate text-panel-detail text-muted-foreground">{projectTaskHistoryEventLabel(event, t, labels)}</span>
-              </span>
+              <span class="text-muted-foreground">{t("projects.dashboard.dimension", slice.dimension)}:</span>
+              <span class="max-w-40 truncate">{label}</span>
+              <X class="size-3.5 text-muted-foreground" aria-hidden="true" />
             </button>
-          {:else}
-            {@render emptyLine(t("projects.dashboard.noActivity"))}
           {/each}
+          <button type="button" class="h-6 rounded-full px-2 text-muted-foreground hover:text-foreground" onclick={() => onSlicesChange({})}>
+            {t("projects.dashboard.clearSlices")}
+          </button>
+        </div>
+      {/if}
+
+      <div class="dashboard-kpis">
+        <div class="dashboard-kpi dashboard-progress flex min-w-0 flex-col justify-between gap-1 rounded-floating border border-border bg-card px-3 py-2.5">
+          <div class="flex min-w-0 items-baseline justify-between gap-2">
+            <p class="truncate text-panel-detail text-muted-foreground">{t("projects.dashboard.progress")}</p>
+            <p class="truncate text-panel-detail text-muted-foreground tabular-nums">
+              {t("projects.dashboard.progressDetail", count(aggregates.completed), count(aggregates.total))}
+            </p>
+          </div>
+          <p class="text-2xl leading-tight font-semibold">{formatNumber(localization.locale, percent / 100, { style: "percent" })}</p>
+          <div class="flex h-6 min-w-0 items-center gap-0.5">
+            {#each statusRows as row (row.key)}
+              {@const status = statuses.find((entry) => entry.id === row.key)}
+              {@const total = row.open + row.completed}
+              {@const selected = slices.statusId === row.key}
+              {@const label = `${status?.name ?? row.key}: ${count(total)}`}
+              {#if total > 0}
+                <button
+                  type="button"
+                  class="flex h-full min-w-1.5 items-center transition-opacity {slices.statusId !== undefined && !selected ? 'opacity-40 hover:opacity-100' : ''}"
+                  style:flex-grow={total}
+                  style:flex-basis="0"
+                  aria-pressed={selected}
+                  aria-label={label}
+                  data-app-tooltip={label}
+                  onclick={() => toggleSlice("status", row.key)}
+                >
+                  <span class="block h-2 w-full rounded-sm" style={projectStatusBadgeDotStyle(status, theme.current)}></span>
+                </button>
+              {/if}
+            {:else}
+              <span class="h-2 w-full rounded-sm bg-muted"></span>
+            {/each}
+          </div>
+        </div>
+
+        {#snippet openVisual()}
+          <DashboardSparkline values={recentOpen} label={t("projects.dashboard.openChange", count(openChange))} />
+        {/snippet}
+        {@render kpi(
+          t("projects.dashboard.open"),
+          count(open),
+          openChange === 0
+            ? t("projects.dashboard.openSteady")
+            : t("projects.dashboard.openChange", formatNumber(localization.locale, openChange, { signDisplay: "always" })),
+          "",
+          openVisual,
+        )}
+
+        {#snippet doneVisual()}
+          <DashboardMiniBars bars={weekBars(doneWeeks, count)} />
+        {/snippet}
+        {@render kpi(
+          t("projects.dashboard.doneThisWeek"),
+          count(doneWeeks.at(-1)?.value ?? 0),
+          t("projects.dashboard.weeklyAverage", formatNumber(localization.locale, doneAverage, { maximumFractionDigits: 1 })),
+          "",
+          doneVisual,
+        )}
+
+        {#snippet overdueVisual()}
+          <DashboardMiniBars
+            bars={dueAhead.map((entry) => ({ key: entry.date, value: entry.open, label: describeDay({ ...entry, milestones: 0, past: false, today: entry.date === todayDate }) }))}
+          />
+        {/snippet}
+        {@render kpi(
+          t("projects.dashboard.overdue"),
+          count(aggregates.overdue),
+          t("projects.dashboard.dueSoon", count(aggregates.dueThisWeek)),
+          aggregates.overdue > 0 ? "text-destructive" : "",
+          overdueVisual,
+        )}
+
+        {@render kpi(
+          t("projects.dashboard.timeToDone"),
+          leadMedian === null ? "-" : days(leadMedian),
+          leadTypical === null ? t("projects.dashboard.timeToDoneNone") : t("projects.dashboard.timeToDoneTypical", days(leadTypical)),
+          "",
+          null,
+        )}
+
+        {#snippet focusVisual()}
+          <DashboardMiniBars bars={weekBars(focusWeeks, duration)} />
+        {/snippet}
+        {@render kpi(
+          t("projects.dashboard.focused"),
+          duration(focusWeeks.at(-1)?.value ?? 0),
+          t("projects.dashboard.focusedScheduled", duration(scheduledThisWeekMinutes)),
+          "",
+          focusVisual,
+        )}
+      </div>
+
+      <div class="dashboard-row dashboard-main">
+        <DashboardPanel title={t("projects.dashboard.burnup")} subtitle={forecastText(forecast)} scroll={false} class="dashboard-burnup">
+          {#snippet aside()}
+            <div class="flex items-center gap-0.5" role="group" aria-label={t("projects.dashboard.rangeLabel")}>
+              {#each ranges as option (option)}
+                <button
+                  type="button"
+                  class="h-6 rounded-sm px-1.5 text-panel-detail {option === range ? 'bg-accent text-foreground' : 'text-muted-foreground hover:text-foreground'}"
+                  aria-pressed={option === range}
+                  onclick={() => (chosenRange = { projectId, range: option })}
+                >
+                  {t("projects.dashboard.range", option)}
+                </button>
+              {/each}
+            </div>
+          {/snippet}
+          <div class="flex size-full min-h-0 flex-col gap-1">
+            <div class="flex shrink-0 flex-wrap gap-x-3 gap-y-0.5">
+              {@render legendItem(t("projects.dashboard.done"), "size-2 rounded-sm bg-primary")}
+              {@render legendItem(t("projects.dashboard.openWork"), "size-2 rounded-sm bg-muted-foreground/25")}
+              {@render legendItem(t("projects.dashboard.scope"), "h-0.5 w-3 bg-muted-foreground")}
+              {#if forecast.kind === "date"}
+                {@render legendItem(t("projects.dashboard.forecast"), "h-0 w-3 border-t-2 border-dashed border-primary")}
+              {/if}
+            </div>
+            <div class="min-h-0 flex-1">
+              <DashboardBurnup
+                points={burnup}
+                {forecast}
+                summary={t("projects.dashboard.burnupSummary", count(aggregates.completed), count(open), forecastText(forecast))}
+              />
+            </div>
+          </div>
+        </DashboardPanel>
+
+        <DashboardPanel title={t("projects.dashboard.breakdown")} class="dashboard-breakdown">
+          {#snippet aside()}
+            {#if dimensions.length > 1}
+              <div class="flex flex-wrap items-center gap-0.5" role="group" aria-label={t("projects.dashboard.breakdownBy")}>
+                {#each dimensions as option (option)}
+                  <button
+                    type="button"
+                    class="h-6 rounded-sm px-1.5 text-panel-detail {option === dimension ? 'bg-accent text-foreground' : 'text-muted-foreground hover:text-foreground'}"
+                    aria-pressed={option === dimension}
+                    onclick={() => (chosenDimension = option)}
+                  >
+                    {t("projects.dashboard.dimension", option)}
+                  </button>
+                {/each}
+              </div>
+            {/if}
+          {/snippet}
+          <div class="flex flex-wrap gap-x-3 gap-y-0.5 px-2 pb-1">
+            {@render legendItem(t("projects.dashboard.done"), "size-2 rounded-sm bg-primary")}
+            {@render legendItem(t("projects.dashboard.openWork"), "size-2 rounded-sm bg-muted-foreground/40")}
+            {@render legendItem(t("projects.dashboard.overdue"), "size-2 rounded-sm bg-destructive")}
+          </div>
+          <DashboardBreakdown
+            items={breakdownItems}
+            selectedKey={dashboardSliceValue(slices, dimension)}
+            leading={breakdownMarker}
+            describe={describeBreakdown}
+            onToggle={(key) => toggleSlice(dimension, key)}
+          />
         </DashboardPanel>
       </div>
 
-      <div class="dashboard-row dashboard-trends" class:with-people={sharedProject}>
-        <DashboardPanel title={t("projects.dashboard.flow")} scroll={false}>
-          {#snippet aside()}
-            <span class="flex items-center gap-1.5 text-panel-detail text-muted-foreground">
-              <span class="size-2 rounded-sm bg-muted-foreground/30" aria-hidden="true"></span>
-              {t("projects.dashboard.flowCreated")}
-              <span class="tabular-nums text-foreground">{count(flowTotals.created)}</span>
-            </span>
-            <span class="flex items-center gap-1.5 text-panel-detail text-muted-foreground">
-              <span class="size-2 rounded-sm bg-primary" aria-hidden="true"></span>
-              {t("projects.dashboard.flowCompleted")}
-              <span class="tabular-nums text-foreground">{count(flowTotals.completed)}</span>
-            </span>
-          {/snippet}
-          <DashboardFlowChart weeks={flowWeeks} />
-        </DashboardPanel>
-
-        <DashboardPanel title={t("projects.dashboard.sections")}>
-          <ul>
-            {#each sectionRows as row (row.section.id)}
-              {@const total = row.open + row.completed}
-              <li class="flex min-h-(--panel-row-height) items-center gap-2 px-2">
-                <span class="min-w-0 flex-1 truncate">{row.section.name}</span>
-                <span class="h-1 w-14 shrink-0 overflow-hidden rounded-full bg-muted" aria-hidden="true">
-                  <span class="block h-full rounded-full bg-primary" style:width="{dashboardPercent(row.completed, total)}%"></span>
-                </span>
-                <span class="min-w-12 shrink-0 text-right text-panel-detail tabular-nums text-muted-foreground">
-                  {t("projects.dashboard.sectionProgress", count(row.completed), count(total))}
-                </span>
-              </li>
+      <div class="dashboard-row dashboard-bottom">
+        <DashboardPanel title={t("projects.dashboard.needsAttention")}>
+          {#each attentionGroups as group (group.key)}
+            {@render groupLabel(group.label, group.total)}
+            {#each group.tasks.slice(0, ATTENTION_ROWS) as task (task.id)}
+              {@render taskRow(task, attentionMeta(group.key, task), group.tone)}
             {/each}
-          </ul>
+            {#if group.total > Math.min(group.tasks.length, ATTENTION_ROWS)}
+              <p class="px-2 py-1 text-panel-detail text-muted-foreground">
+                {t("projects.dashboard.more", count(group.total - Math.min(group.tasks.length, ATTENTION_ROWS)))}
+              </p>
+            {/if}
+          {:else}
+            {@render emptyLine(t("projects.dashboard.nothingNeedsAttention"))}
+          {/each}
         </DashboardPanel>
 
-        {#if sharedProject}
-          <DashboardPanel title={t("projects.dashboard.people")}>
-            <ul>
-              {#each personRows as row (row.personId)}
-                <li class="flex min-h-(--panel-row-height) items-center gap-2 px-2">
-                  {#if row.person}
-                    <SharePersonAvatar personKey={row.person.personKey} name={row.name} hue={row.person.hue} isSelf={row.isSelf} size={18} />
-                  {:else}
-                    <CircleDashed class="size-4.5 shrink-0 text-muted-foreground" aria-hidden="true" />
-                  {/if}
-                  <span class="min-w-0 flex-1 truncate">{row.name}</span>
-                  <span class="shrink-0 text-panel-detail tabular-nums text-muted-foreground">
-                    {t("projects.dashboard.openTasks", count(row.open))}{#if row.openEstimateMinutes > 0}{" · "}{duration(row.openEstimateMinutes)}{/if}
-                  </span>
-                </li>
-              {/each}
-              {#if aggregates.unassigned > 0}
-                <li class="flex min-h-(--panel-row-height) items-center gap-2 px-2 text-muted-foreground">
-                  <CircleDashed class="size-4.5 shrink-0" aria-hidden="true" />
-                  <span class="min-w-0 flex-1 truncate">{t("projects.dashboard.unassigned")}</span>
-                  <span class="shrink-0 text-panel-detail tabular-nums">{t("projects.dashboard.openTasks", count(aggregates.unassigned))}</span>
-                </li>
+        <DashboardPanel title={t("projects.dashboard.dueCalendar")} scroll={false}>
+          <div class="dashboard-due flex size-full min-h-0 gap-3">
+            <div class="dashboard-due-grid min-h-0 min-w-0">
+              <DashboardDueCalendar
+                weeks={dueWeeks}
+                selected={day}
+                describe={describeDay}
+                onSelect={(date) => (selectedDay = date ? { projectId, date } : null)}
+              />
+            </div>
+            <div class="dashboard-due-list -mx-1.5 min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain">
+              {#if day}
+                {@render groupLabel(dueGroupLabel(day), dayTasks.length)}
+                {#each dayTasks as task (task.id)}
+                  {@render taskRow(task, dueTimeLabel(task), "text-muted-foreground")}
+                {:else}
+                  {@render emptyLine(t("projects.dashboard.nothingDueOnDay"))}
+                {/each}
+              {:else}
+                {#each upcomingGroups as group (group.date)}
+                  {@render groupLabel(dueGroupLabel(group.date), null)}
+                  {#each group.tasks as task (task.id)}
+                    {@render taskRow(task, dueTimeLabel(task), "text-muted-foreground")}
+                  {/each}
+                {:else}
+                  {@render emptyLine(t("projects.dashboard.noUpcoming"))}
+                {/each}
               {/if}
-            </ul>
-          </DashboardPanel>
-        {/if}
+            </div>
+          </div>
+        </DashboardPanel>
+
+        <DashboardPanel title={t("projects.dashboard.leadTimes")} scroll={false}>
+          {#snippet aside()}
+            {#if visibleMedian !== null}
+              {@render legendItem(`${t("projects.dashboard.median")} ${days(visibleMedian)}`, "h-px w-3 bg-foreground/50")}
+            {/if}
+            {#if visibleTypical !== null && visibleTypical !== visibleMedian}
+              {@render legendItem(`${t("projects.dashboard.typical")} ${days(visibleTypical)}`, "h-0 w-3 border-t border-dashed border-foreground/50")}
+            {/if}
+          {/snippet}
+          {#if leadDots.length === 0}
+            <div class="flex size-full items-center justify-center p-2 text-center text-panel-detail text-muted-foreground">
+              {t("projects.dashboard.leadTimesEmpty")}
+            </div>
+          {:else}
+            <DashboardLeadTimes
+              dots={leadDots}
+              start={leadStart}
+              today={todayDate}
+              median={visibleMedian}
+              typical={visibleTypical}
+              summary={`${t("projects.dashboard.leadTimes")}: ${t("projects.dashboard.timeToDoneMedian", days(visibleMedian ?? 0))}`}
+              formatDays={days}
+              onOpen={(taskId) => {
+                const task = tasksById.get(taskId);
+                if (task) onOpenTask(task);
+              }}
+            />
+          {/if}
+        </DashboardPanel>
       </div>
     </div>
   {/if}
@@ -404,15 +711,11 @@
     padding: 0.75rem;
   }
 
-  .dashboard-summary {
+  .dashboard-kpis {
     display: grid;
     flex-shrink: 0;
-    grid-template-columns: repeat(auto-fit, minmax(7.5rem, 1fr));
-    gap: 0.75rem 1.5rem;
-  }
-
-  .dashboard-progress {
-    grid-column: span 2;
+    grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr));
+    gap: 0.75rem;
   }
 
   .dashboard-row {
@@ -427,11 +730,35 @@
   }
 
   .dashboard-row :global(.dashboard-panel-chart) {
-    height: 9rem;
+    height: 13rem;
     flex: none;
   }
 
-  @container (min-width: 52rem) and (min-height: 30rem) {
+  .dashboard-main :global(.dashboard-burnup .dashboard-panel-chart) {
+    height: 16rem;
+  }
+
+  .dashboard-due-grid {
+    width: 58%;
+    flex-shrink: 0;
+  }
+
+  @container (max-width: 28rem) {
+    .dashboard-due {
+      flex-direction: column;
+    }
+
+    .dashboard-due-grid {
+      width: 100%;
+      height: 10rem;
+    }
+
+    .dashboard-row :global(.dashboard-panel-chart:has(.dashboard-due)) {
+      height: auto;
+    }
+  }
+
+  @container (min-width: 60rem) and (min-height: 36rem) {
     .project-dashboard:not(.mobile) .dashboard-layout {
       overflow: hidden;
     }
@@ -439,23 +766,19 @@
     .project-dashboard:not(.mobile) .dashboard-row {
       min-height: 0;
       flex-shrink: 1;
-      grid-template-columns: repeat(3, minmax(0, 1fr));
       grid-template-rows: minmax(0, 1fr);
     }
 
-    .project-dashboard:not(.mobile) .dashboard-lists {
-      flex: 5 1 0;
-      min-height: 10rem;
-    }
-
-    .project-dashboard:not(.mobile) .dashboard-trends {
-      flex: 3 1 0;
-      min-height: 9rem;
+    .project-dashboard:not(.mobile) .dashboard-main {
+      flex: 6 1 0;
+      min-height: 13rem;
       grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
     }
 
-    .project-dashboard:not(.mobile) .dashboard-trends.with-people {
-      grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) minmax(0, 1fr);
+    .project-dashboard:not(.mobile) .dashboard-bottom {
+      flex: 5 1 0;
+      min-height: 11rem;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr) minmax(0, 1fr);
     }
 
     .project-dashboard:not(.mobile) .dashboard-row :global(.dashboard-panel-body) {

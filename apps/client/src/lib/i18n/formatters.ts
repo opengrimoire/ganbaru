@@ -9,6 +9,16 @@ export function formatDateTime(
   return new Intl.DateTimeFormat(locale, options).format(value);
 }
 
+/** Formats a span between two instants the way the locale writes ranges, sharing the parts both ends have in common. */
+export function formatDateRange(
+  locale: AppLocale,
+  start: Date | number,
+  end: Date | number,
+  options: Intl.DateTimeFormatOptions,
+): string {
+  return new Intl.DateTimeFormat(locale, options).formatRange(start, end);
+}
+
 /**
  * Starts a label with a capital letter in the given locale. Some locales, such as Spanish, write day and month names
  * in lowercase; the app capitalizes them when they open a label, so "domingo 7" shows as "Domingo 7".

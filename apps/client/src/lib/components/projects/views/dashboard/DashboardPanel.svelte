@@ -4,6 +4,7 @@
 
   let {
     title,
+    subtitle,
     count,
     aside,
     children,
@@ -11,6 +12,8 @@
     class: className = "",
   }: {
     title: string;
+    /** One line under the title, such as what a chart concludes. */
+    subtitle?: string;
     /** Formatted number shown beside the title. */
     count?: string;
     /** Content at the end of the header, such as a legend. */
@@ -23,10 +26,13 @@
 </script>
 
 <section class="dashboard-panel flex min-h-0 min-w-0 flex-col rounded-floating border border-border bg-card {className}">
-  <header class="flex min-w-0 shrink-0 items-baseline gap-2 px-3 pt-2.5 pb-1">
-    <h2 class="panel-heading truncate">{title}</h2>
-    {#if count !== undefined}<span class="text-panel-detail tabular-nums text-muted-foreground">{count}</span>{/if}
-    {#if aside}<div class="ml-auto flex min-w-0 shrink items-baseline gap-3">{@render aside()}</div>{/if}
+  <header class="flex min-w-0 shrink-0 flex-wrap items-center gap-x-2 gap-y-1 px-3 pt-2.5 pb-1">
+    <div class="flex min-w-0 items-baseline gap-2">
+      <h2 class="panel-heading truncate">{title}</h2>
+      {#if count !== undefined}<span class="text-panel-detail tabular-nums text-muted-foreground">{count}</span>{/if}
+    </div>
+    {#if aside}<div class="ml-auto flex min-w-0 shrink items-center gap-3">{@render aside()}</div>{/if}
+    {#if subtitle}<p class="w-full truncate text-panel-detail text-muted-foreground">{subtitle}</p>{/if}
   </header>
   {#if scroll}
     <div use:scrollEdgeFadeAction class="dashboard-panel-body min-h-0 flex-1 overflow-y-auto overscroll-contain px-1.5 pb-1.5">

@@ -300,6 +300,8 @@ export interface ProjectTaskViewRequest {
   sortMode: ProjectTaskSortMode;
   sortDirection: ProjectTaskSortDirection;
   candidateEventIds: string[];
+  /** Dashboard cross-filters; other views leave them out. */
+  dashboardSlices?: ProjectDashboardSlices;
 }
 
 export interface ProjectTaskColumnCount {
@@ -308,18 +310,39 @@ export interface ProjectTaskColumnCount {
   nextCursor?: string;
 }
 
-/** Open and completed task counts of one section, as the dashboard breaks the project down. */
-export interface ProjectDashboardSectionCount {
-  sectionId: string;
-  open: number;
-  completed: number;
+/**
+ * Values the dashboard narrows its tasks to on top of the view's filters, one per dimension. They live only while the
+ * dashboard is open and never join a saved query.
+ */
+export interface ProjectDashboardSlices {
+  statusId?: string;
+  priority?: string;
+  /** A person id, or an empty string for tasks nobody is assigned to. */
+  assignee?: string;
+  /** A tag id, or an empty string for tasks without tags. */
+  tagId?: string;
+  taskType?: ProjectTaskType;
 }
 
-/** Open work assigned to one person: a planning signal, never a measure of the person. */
-export interface ProjectDashboardAssigneeCount {
-  personId: string;
+/** A property the dashboard breaks tasks down by and can slice on. */
+export type ProjectDashboardDimension = "status" | "priority" | "assignee" | "tag" | "type";
+
+/** Open, completed, and overdue tasks with one value of a dimension. */
+export interface ProjectDashboardBreakdownRow {
+  dimension: ProjectDashboardDimension;
+  /** A status, person, or tag id, a priority, or a task type; empty for no assignee or no tag. */
+  key: string;
   open: number;
+  completed: number;
+  overdue: number;
   openEstimateMinutes: number;
+}
+
+/** Open tasks due on one local date, and how many of them are milestones. */
+export interface ProjectDashboardDueDay {
+  date: string;
+  open: number;
+  milestones: number;
 }
 
 /** Tasks created and completed on one local date. */
@@ -329,9 +352,22 @@ export interface ProjectDashboardDailyFlow {
   completed: number;
 }
 
+/** Days from creation to completion of one recently completed task. */
+export interface ProjectDashboardLeadTime {
+  taskId: string;
+  completedDate: string;
+  days: number;
+}
+
+/** Focused minutes on one local date in runs of events linked to matched tasks. */
+export interface ProjectDashboardFocusDay {
+  date: string;
+  minutes: number;
+}
+
 /**
- * What the dashboard shows for the tasks a view's filters match: counts over the complete result, bounded task lists
- * whose tasks the page carries, breakdowns by section and assignee, and the recent flow of work.
+ * What the dashboard shows for the tasks a view's filters and slices match: counts over the complete result,
+ * breakdowns that each ignore their own slice, bounded task lists whose tasks the page carries, and history series.
  */
 export interface ProjectDashboardTaskAggregates {
   total: number;
@@ -347,21 +383,26 @@ export interface ProjectDashboardTaskAggregates {
   missingEstimate: number;
   /** Open tasks nobody is assigned to. */
   unassigned: number;
-  statusCounts: Record<string, number>;
-  sectionCounts: ProjectDashboardSectionCount[];
-  assigneeCounts: ProjectDashboardAssigneeCount[];
+  /** Active, unblocked tasks whose status has not changed for two weeks. */
+  stalled: number;
+  breakdowns: ProjectDashboardBreakdownRow[];
   /** Overdue tasks, the most recently due first. */
   overdueTaskIds: string[];
-  /** Open tasks due today or later, the soonest first. */
-  upcomingTaskIds: string[];
-  /** Blocked open tasks, the most recently updated first. */
   blockedTaskIds: string[];
-  /** Created and completed tasks per local date over the last weeks, only for dates with any. */
+  /** Stalled tasks, the longest untouched first. */
+  stalledTaskIds: string[];
+  /** Open tasks due within the week that no Calendar event schedules. */
+  unscheduledTaskIds: string[];
+  /** Open tasks per due date from six days before today through five weeks ahead. */
+  dueDays: ProjectDashboardDueDay[];
+  /** Open tasks due in the `dueDays` window, by due date. */
+  dueTaskIds: string[];
+  /** Created and completed tasks per local date over the whole history, only dates with any. */
   dailyFlow: ProjectDashboardDailyFlow[];
-  /** Local date the earliest matched task was created, archived tasks included. */
-  firstCreatedDate?: string;
-  /** The latest changes to matched tasks, archived tasks included, the newest first. */
-  recentEvents: ProjectTaskChangeEvent[];
+  /** Tasks completed over the last year, the most recent first. */
+  leadTimes: ProjectDashboardLeadTime[];
+  /** Focused minutes per local date over the last twelve weeks. */
+  focusDays: ProjectDashboardFocusDay[];
 }
 
 export interface ProjectTaskViewPage {

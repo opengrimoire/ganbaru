@@ -1,17 +1,14 @@
+mod dashboard;
+
 use super::custom_fields::SELECTED_OPTIONS_SQL;
 use super::models::*;
 use super::mutations::ensure_project_exists_in_pool;
 use super::task_completion::task_completed_at_sql;
 use super::validation::{require_non_empty, sql_like_contains_pattern, validate_enum};
+use dashboard::{dashboard_aggregates, dashboard_task_summaries};
 
 const LIST_PAGE_SIZE_MAX: i64 = 100;
 const KANBAN_COLUMN_PAGE_SIZE_MAX: i64 = 50;
-/// Most tasks each dashboard list names.
-const DASHBOARD_LIST_LIMIT: i64 = 20;
-/// Most recent task changes the dashboard carries.
-const DASHBOARD_RECENT_EVENT_LIMIT: i64 = 12;
-/// Days, today included, the dashboard's flow of created and completed tasks covers.
-const DASHBOARD_FLOW_DAYS: i64 = 84;
 /// Largest distance from UTC, in minutes, a local time can have.
 const UTC_OFFSET_MINUTES_MAX: i32 = 18 * 60;
 const GANTT_LAYOUT_TASK_LIMIT: i64 = 10_000;
@@ -127,6 +124,37 @@ fn validate_task_view_request(request: &ProjectTaskViewRequest) -> Result<(), St
     }
     if request.candidate_event_ids.len() > 2_000 {
         return Err("candidate_event_ids exceeds 2000 entries".to_string());
+    }
+    validate_dashboard_slices(&request.dashboard_slices)?;
+    Ok(())
+}
+
+fn validate_dashboard_slices(slices: &ProjectDashboardSlices) -> Result<(), String> {
+    let values = [
+        &slices.status_id,
+        &slices.priority,
+        &slices.assignee,
+        &slices.tag_id,
+        &slices.task_type,
+    ];
+    if values
+        .iter()
+        .any(|value| value.as_deref().is_some_and(|value| value.len() > 200))
+    {
+        return Err("dashboard slice exceeds 200 characters".to_string());
+    }
+    if let Some(status_id) = slices.status_id.as_deref() {
+        require_non_empty(status_id.trim(), "dashboard status slice")?;
+    }
+    if let Some(priority) = slices.priority.as_deref() {
+        require_non_empty(priority.trim(), "dashboard priority slice")?;
+    }
+    if let Some(task_type) = slices.task_type.as_deref() {
+        validate_enum(
+            task_type,
+            "dashboard type slice",
+            &["task", "milestone", "bug", "habit"],
+        )?;
     }
     Ok(())
 }
@@ -595,281 +623,6 @@ async fn attach_window_relationships(
     )
     .await?;
     Ok(())
-}
-
-/// SQL that is true when matched task `m`, joined to its status `s`, is blocked: by its status category, a blocker
-/// reason, or a dependency on another task.
-const DASHBOARD_BLOCKED_SQL: &str = "(s.category = 'blocked'
-    OR TRIM(COALESCE(m.blocker_reason, '')) <> ''
-    OR EXISTS(SELECT 1 FROM project_task_dependencies d WHERE d.blocked_task_id = m.id))";
-
-/// Counts over every open and completed task the dashboard's filters match.
-#[derive(sqlx::FromRow)]
-struct DashboardCountRow {
-    total: i64,
-    completed: i64,
-    open_estimate_minutes: i64,
-    blocked: i64,
-    overdue: i64,
-    due_this_week: i64,
-    unscheduled_due: i64,
-    missing_estimate: i64,
-    unassigned: i64,
-}
-
-/// The SQLite date modifier that moves a UTC timestamp to the viewer's local time.
-fn local_time_modifier(request: &ProjectTaskViewRequest) -> String {
-    format!("{:+} minutes", request.utc_offset_minutes)
-}
-
-async fn dashboard_aggregates(
-    pool: &sqlx::SqlitePool,
-    request: &ProjectTaskViewRequest,
-) -> Result<ProjectDashboardTaskAggregates, String> {
-    let counts = dashboard_counts(pool, request).await?;
-    let mut status_query = sqlx::QueryBuilder::<sqlx::Sqlite>::new("");
-    push_filtered_cte(&mut status_query, request, None);
-    status_query.push(" SELECT status_id, COUNT(*) FROM matched GROUP BY status_id");
-    let status_counts = status_query
-        .build_query_as::<(String, i64)>()
-        .fetch_all(pool)
-        .await
-        .map_err(|e| format!("load project dashboard status counts: {e}"))?
-        .into_iter()
-        .collect();
-    let mut section_query = sqlx::QueryBuilder::<sqlx::Sqlite>::new("");
-    push_filtered_cte(&mut section_query, request, None);
-    section_query.push(
-        " SELECT m.section_id,
-            COALESCE(SUM(s.terminal = 0), 0) AS open,
-            COALESCE(SUM(s.terminal <> 0), 0) AS completed
-          FROM matched m JOIN project_statuses s ON s.id = m.status_id
-          GROUP BY m.section_id",
-    );
-    let section_counts = section_query
-        .build_query_as::<ProjectDashboardSectionCount>()
-        .fetch_all(pool)
-        .await
-        .map_err(|e| format!("load project dashboard section counts: {e}"))?;
-    let mut assignee_query = sqlx::QueryBuilder::<sqlx::Sqlite>::new("");
-    push_filtered_cte(&mut assignee_query, request, None);
-    assignee_query.push(
-        " SELECT a.person_id, COUNT(*) AS open,
-            COALESCE(SUM(m.estimate_minutes), 0) AS open_estimate_minutes
-          FROM matched m
-          JOIN project_statuses s ON s.id = m.status_id
-          JOIN project_task_assignees a ON a.task_id = m.id
-          WHERE s.terminal = 0
-          GROUP BY a.person_id ORDER BY a.person_id",
-    );
-    let assignee_counts = assignee_query
-        .build_query_as::<ProjectDashboardAssigneeCount>()
-        .fetch_all(pool)
-        .await
-        .map_err(|e| format!("load project dashboard assignee counts: {e}"))?;
-    let overdue_task_ids = dashboard_task_ids(pool, request, DashboardList::Overdue).await?;
-    let upcoming_task_ids = dashboard_task_ids(pool, request, DashboardList::Upcoming).await?;
-    let blocked_task_ids = dashboard_task_ids(pool, request, DashboardList::Blocked).await?;
-    let mut history_request = request.clone();
-    history_request.show_archived = true;
-    Ok(ProjectDashboardTaskAggregates {
-        total: counts.total,
-        completed: counts.completed,
-        open_estimate_minutes: counts.open_estimate_minutes,
-        blocked: counts.blocked,
-        overdue: counts.overdue,
-        due_this_week: counts.due_this_week,
-        unscheduled_due: counts.unscheduled_due,
-        missing_estimate: counts.missing_estimate,
-        unassigned: counts.unassigned,
-        status_counts,
-        section_counts,
-        assignee_counts,
-        overdue_task_ids,
-        upcoming_task_ids,
-        blocked_task_ids,
-        daily_flow: dashboard_daily_flow(pool, &history_request).await?,
-        first_created_date: dashboard_first_created_date(pool, &history_request).await?,
-        recent_events: dashboard_recent_events(pool, &history_request).await?,
-    })
-}
-
-async fn dashboard_counts(
-    pool: &sqlx::SqlitePool,
-    request: &ProjectTaskViewRequest,
-) -> Result<DashboardCountRow, String> {
-    let mut query = sqlx::QueryBuilder::<sqlx::Sqlite>::new("");
-    push_filtered_cte(&mut query, request, None);
-    query.push(
-        " SELECT
-            COUNT(*) AS total,
-            COALESCE(SUM(s.terminal <> 0), 0) AS completed,
-            COALESCE(SUM(CASE WHEN s.terminal = 0 THEN COALESCE(m.estimate_minutes, 0) ELSE 0 END), 0) AS open_estimate_minutes,
-            COALESCE(SUM(s.terminal = 0 AND ",
-    );
-    query.push(DASHBOARD_BLOCKED_SQL);
-    query
-        .push("), 0) AS blocked, COALESCE(SUM(s.terminal = 0 AND m.due_date < ")
-        .push_bind(&request.today)
-        .push("), 0) AS overdue, COALESCE(SUM(s.terminal = 0 AND m.due_date >= ")
-        .push_bind(&request.today)
-        .push(" AND m.due_date <= ")
-        .push_bind(&request.week_end)
-        .push(
-            "), 0) AS due_this_week,
-            COALESCE(SUM(s.terminal = 0 AND m.due_date IS NOT NULL AND NOT EXISTS(SELECT 1 FROM project_task_event_links el WHERE el.task_id = m.id AND el.link_kind = 'scheduled')), 0) AS unscheduled_due,
-            COALESCE(SUM(s.terminal = 0 AND m.estimate_minutes IS NULL), 0) AS missing_estimate,
-            COALESCE(SUM(s.terminal = 0 AND NOT EXISTS(SELECT 1 FROM project_task_assignees a WHERE a.task_id = m.id)), 0) AS unassigned
-          FROM matched m JOIN project_statuses s ON s.id = m.status_id",
-        );
-    query
-        .build_query_as::<DashboardCountRow>()
-        .fetch_one(pool)
-        .await
-        .map_err(|e| format!("load project dashboard counts: {e}"))
-}
-
-/// A bounded list of open tasks the dashboard names.
-#[derive(Clone, Copy)]
-enum DashboardList {
-    Overdue,
-    Upcoming,
-    Blocked,
-}
-
-async fn dashboard_task_ids(
-    pool: &sqlx::SqlitePool,
-    request: &ProjectTaskViewRequest,
-    list: DashboardList,
-) -> Result<Vec<String>, String> {
-    let mut query = sqlx::QueryBuilder::<sqlx::Sqlite>::new("");
-    push_filtered_cte(&mut query, request, None);
-    query.push(
-        " SELECT m.id FROM matched m JOIN project_statuses s ON s.id = m.status_id
-          WHERE s.terminal = 0 AND ",
-    );
-    match list {
-        DashboardList::Overdue => query
-            .push("m.due_date < ")
-            .push_bind(&request.today)
-            .push(" ORDER BY m.due_date DESC, m.due_time IS NULL, m.due_time DESC, m.id"),
-        DashboardList::Upcoming => query
-            .push("m.due_date >= ")
-            .push_bind(&request.today)
-            .push(" ORDER BY m.due_date, m.due_time IS NULL, m.due_time, m.milestone DESC, m.id"),
-        DashboardList::Blocked => query
-            .push(DASHBOARD_BLOCKED_SQL)
-            .push(" ORDER BY m.updated_at DESC, m.id"),
-    };
-    query.push(" LIMIT ").push_bind(DASHBOARD_LIST_LIMIT);
-    query
-        .build_query_scalar::<String>()
-        .fetch_all(pool)
-        .await
-        .map_err(|e| format!("load project dashboard task list: {e}"))
-}
-
-async fn dashboard_daily_flow(
-    pool: &sqlx::SqlitePool,
-    request: &ProjectTaskViewRequest,
-) -> Result<Vec<ProjectDashboardDailyFlow>, String> {
-    let local = local_time_modifier(request);
-    let mut query = sqlx::QueryBuilder::<sqlx::Sqlite>::new("");
-    push_filtered_cte(&mut query, request, None);
-    query
-        .push(" SELECT day AS date, SUM(created) AS created, SUM(completed) AS completed FROM (SELECT date(m.created_at, ")
-        .push_bind(local.clone())
-        .push(") AS day, 1 AS created, 0 AS completed FROM matched m UNION ALL SELECT date(m.completed_at, ")
-        .push_bind(local)
-        .push(
-            "), 0, 1 FROM matched m JOIN project_statuses s ON s.id = m.status_id
-             WHERE s.terminal <> 0 AND m.completed_at IS NOT NULL)
-             WHERE day >= date(",
-        )
-        .push_bind(&request.today)
-        .push(", ")
-        .push_bind(format!("-{} days", DASHBOARD_FLOW_DAYS - 1))
-        .push(") AND day <= ")
-        .push_bind(&request.today)
-        .push(" GROUP BY day ORDER BY day");
-    query
-        .build_query_as::<ProjectDashboardDailyFlow>()
-        .fetch_all(pool)
-        .await
-        .map_err(|e| format!("load project dashboard flow: {e}"))
-}
-
-async fn dashboard_first_created_date(
-    pool: &sqlx::SqlitePool,
-    request: &ProjectTaskViewRequest,
-) -> Result<Option<String>, String> {
-    let mut query = sqlx::QueryBuilder::<sqlx::Sqlite>::new("");
-    push_filtered_cte(&mut query, request, None);
-    query
-        .push(" SELECT MIN(date(created_at, ")
-        .push_bind(local_time_modifier(request))
-        .push(")) FROM matched");
-    query
-        .build_query_scalar::<Option<String>>()
-        .fetch_one(pool)
-        .await
-        .map_err(|e| format!("load project dashboard first task date: {e}"))
-}
-
-async fn dashboard_recent_events(
-    pool: &sqlx::SqlitePool,
-    request: &ProjectTaskViewRequest,
-) -> Result<Vec<ProjectTaskChangeEventRow>, String> {
-    let mut query = sqlx::QueryBuilder::<sqlx::Sqlite>::new("");
-    push_filtered_cte(&mut query, request, None);
-    query
-        .push(
-            " SELECT e.* FROM project_task_change_events e JOIN matched m ON m.id = e.task_id
-              ORDER BY e.occurred_at DESC, e.id DESC LIMIT ",
-        )
-        .push_bind(DASHBOARD_RECENT_EVENT_LIMIT);
-    query
-        .build_query_as::<ProjectTaskChangeEventRow>()
-        .fetch_all(pool)
-        .await
-        .map_err(|e| format!("load project dashboard recent changes: {e}"))
-}
-
-/// The summaries of the tasks the dashboard names, in no particular order.
-async fn dashboard_task_summaries(
-    pool: &sqlx::SqlitePool,
-    project_id: &str,
-    aggregates: &ProjectDashboardTaskAggregates,
-) -> Result<Vec<ProjectTaskSummaryRow>, String> {
-    let mut task_ids = std::collections::BTreeSet::new();
-    task_ids.extend(aggregates.overdue_task_ids.iter().map(String::as_str));
-    task_ids.extend(aggregates.upcoming_task_ids.iter().map(String::as_str));
-    task_ids.extend(aggregates.blocked_task_ids.iter().map(String::as_str));
-    task_ids.extend(
-        aggregates
-            .recent_events
-            .iter()
-            .map(|event| event.task_id.as_str()),
-    );
-    if task_ids.is_empty() {
-        return Ok(Vec::new());
-    }
-    let mut query = sqlx::QueryBuilder::<sqlx::Sqlite>::new("SELECT ");
-    query
-        .push(SUMMARY_SELECT)
-        .push(" FROM project_tasks t WHERE t.project_id = ")
-        .push_bind(project_id)
-        .push(" AND t.id IN (");
-    let mut separated = query.separated(", ");
-    for task_id in task_ids {
-        separated.push_bind(task_id);
-    }
-    separated.push_unseparated(")");
-    query
-        .build_query_as::<ProjectTaskSummaryRow>()
-        .fetch_all(pool)
-        .await
-        .map_err(|e| format!("load project dashboard tasks: {e}"))
 }
 
 /// Complete-result counts and numeric reductions for built-in list columns.

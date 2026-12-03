@@ -1,139 +1,191 @@
 import { describe, expect, it } from "vitest";
 import {
+  dashboardActiveSlices,
+  dashboardAxisTicks,
+  dashboardBreakdownRows,
+  dashboardBurnup,
+  dashboardBurnupStep,
   dashboardDaysFrom,
+  dashboardDueCalendar,
   dashboardDueGroups,
-  dashboardFlowWeekCount,
-  dashboardFlowWeeks,
+  dashboardForecast,
+  dashboardHistoryDays,
   dashboardPercent,
-  dashboardSectionRows,
-  dashboardStatusSegments,
+  dashboardPercentile,
+  dashboardRangeStart,
+  dashboardRanges,
+  dashboardTrendWeeks,
+  dashboardWeekTotals,
+  toggleDashboardSlice,
 } from "./dashboard";
-import type { ProjectSection, ProjectStatus } from "./types";
+import type { ProjectDashboardBreakdownRow } from "./types";
 
-function status(id: string): ProjectStatus {
-  return {
-    id,
-    projectId: "project-1",
-    name: id,
-    category: "not_started",
-    color: 0,
-    orderKey: id,
-    terminal: false,
-    createdAt: "2026-01-01T00:00:00Z",
-    updatedAt: "2026-01-01T00:00:00Z",
-  };
+function row(dimension: ProjectDashboardBreakdownRow["dimension"], key: string): ProjectDashboardBreakdownRow {
+  return { dimension, key, open: 1, completed: 0, overdue: 0, openEstimateMinutes: 0 };
 }
 
-function section(id: string): ProjectSection {
-  return {
-    id,
-    projectId: "project-1",
-    name: id,
-    orderKey: id,
-    collapsed: false,
-    createdAt: "2026-01-01T00:00:00Z",
-    updatedAt: "2026-01-01T00:00:00Z",
-  };
-}
-
-describe("dashboardFlowWeekCount", () => {
-  it("draws no weeks when no task matches", () => {
-    expect(dashboardFlowWeekCount("2026-07-12", undefined)).toBe(0);
+describe("dashboard history ranges", () => {
+  it("offers only the fixed spans a history outgrows, then the whole history", () => {
+    expect(dashboardRanges(0)).toEqual(["all"]);
+    expect(dashboardRanges(30)).toEqual(["all"]);
+    expect(dashboardRanges(31)).toEqual(["1m", "all"]);
+    expect(dashboardRanges(400)).toEqual(["1m", "3m", "6m", "1y", "all"]);
   });
 
-  it("draws the minimum for a project started this week", () => {
-    expect(dashboardFlowWeekCount("2026-07-12", "2026-07-10")).toBe(4);
+  it("counts history days from the first activity through today", () => {
+    expect(dashboardHistoryDays([], "2026-07-10")).toBe(0);
+    expect(dashboardHistoryDays([{ date: "2026-07-10", created: 1, completed: 0 }], "2026-07-10")).toBe(1);
+    expect(dashboardHistoryDays([{ date: "2026-07-01", created: 1, completed: 0 }], "2026-07-10")).toBe(10);
   });
 
-  it("reaches back to the first task's week", () => {
-    expect(dashboardFlowWeekCount("2026-07-12", "2026-06-07")).toBe(6);
-    expect(dashboardFlowWeekCount("2026-07-12", "2026-06-06")).toBe(6);
-    expect(dashboardFlowWeekCount("2026-07-12", "2026-06-05")).toBe(6);
-  });
-
-  it("stops at the weeks the native read covers", () => {
-    expect(dashboardFlowWeekCount("2026-07-12", "2020-01-01")).toBe(12);
+  it("starts a span far enough back to read as a trend for a young project", () => {
+    expect(dashboardRangeStart("all", "2026-07-10", 3)).toBe("2026-06-27");
+    expect(dashboardRangeStart("all", "2026-07-10", 40)).toBe("2026-06-01");
+    expect(dashboardRangeStart("1m", "2026-07-10", 400)).toBe("2026-06-11");
   });
 });
 
-describe("dashboardFlowWeeks", () => {
-  it("sums days into weeks ending today, oldest first", () => {
-    const weeks = dashboardFlowWeeks(
+describe("dashboardBurnup", () => {
+  const daily = [
+    { date: "2026-06-01", created: 3, completed: 0 },
+    { date: "2026-07-02", created: 1, completed: 2 },
+    { date: "2026-07-04", created: 0, completed: 1 },
+  ];
+
+  it("carries activity before the span into its first point and accumulates daily", () => {
+    expect(dashboardBurnup(daily, "2026-07-01", "2026-07-04")).toEqual([
+      { date: "2026-07-01", scope: 3, done: 0 },
+      { date: "2026-07-02", scope: 4, done: 2 },
+      { date: "2026-07-03", scope: 4, done: 2 },
+      { date: "2026-07-04", scope: 4, done: 3 },
+    ]);
+  });
+
+  it("ends every coarser point on today so the latest value is exact", () => {
+    const points = dashboardBurnup(daily, "2025-07-01", "2026-07-04");
+    expect(dashboardBurnupStep(369)).toBe(7);
+    expect(points.at(-1)).toEqual({ date: "2026-07-04", scope: 4, done: 3 });
+    expect(points.at(-2)?.date).toBe("2026-06-27");
+    expect(points[0].date >= "2025-07-01").toBe(true);
+  });
+
+  it("accepts unordered daily rows", () => {
+    expect(dashboardBurnup([...daily].reverse(), "2026-07-04", "2026-07-04")).toEqual([{ date: "2026-07-04", scope: 4, done: 3 }]);
+  });
+});
+
+describe("dashboardForecast", () => {
+  it("projects the end of open work from the net pace", () => {
+    const daily = [
+      { date: "2026-06-13", created: 7, completed: 0 },
+      { date: "2026-06-20", created: 0, completed: 14 },
+    ];
+    const forecast = dashboardForecast(daily, "2026-07-10", 5);
+    expect(forecast).toMatchObject({ kind: "date", date: "2026-07-30", days: 20 });
+  });
+
+  it("measures a young project over its own age rather than the full window", () => {
+    const forecast = dashboardForecast([{ date: "2026-07-09", created: 0, completed: 2 }], "2026-07-10", 4);
+    expect(forecast).toMatchObject({ kind: "date", completedPerDay: 1, days: 4 });
+  });
+
+  it("reports finished, idle, and growing work instead of a date", () => {
+    expect(dashboardForecast([], "2026-07-10", 0)).toEqual({ kind: "done" });
+    expect(dashboardForecast([{ date: "2026-05-01", created: 2, completed: 2 }], "2026-07-10", 3).kind).toBe("idle");
+    expect(dashboardForecast([{ date: "2026-07-09", created: 4, completed: 2 }], "2026-07-10", 3).kind).toBe("growing");
+  });
+});
+
+describe("dashboardPercentile", () => {
+  it("interpolates between neighbors and handles small inputs", () => {
+    expect(dashboardPercentile([], 0.5)).toBeNull();
+    expect(dashboardPercentile([7], 0.85)).toBe(7);
+    expect(dashboardPercentile([4, 1, 3, 2], 0.5)).toBe(2.5);
+    expect(dashboardPercentile([0, 10], 0.85)).toBeCloseTo(8.5);
+  });
+});
+
+describe("dashboardWeekTotals", () => {
+  it("sums values into weeks ending today and drops older ones", () => {
+    const weeks = dashboardWeekTotals(
       [
-        { date: "2026-06-15", created: 2, completed: 0 },
-        { date: "2026-07-06", created: 1, completed: 1 },
-        { date: "2026-07-12", created: 0, completed: 3 },
+        { date: "2026-07-10", value: 2 },
+        { date: "2026-07-04", value: 3 },
+        { date: "2026-07-03", value: 5 },
+        { date: "2026-06-01", value: 9 },
       ],
-      "2026-07-12",
-      "2026-06-15",
+      "2026-07-10",
+      2,
     );
-    expect(weeks.map((week) => [week.start, week.end, week.created, week.completed])).toEqual([
-      ["2026-06-15", "2026-06-21", 2, 0],
-      ["2026-06-22", "2026-06-28", 0, 0],
-      ["2026-06-29", "2026-07-05", 0, 0],
-      ["2026-07-06", "2026-07-12", 1, 4],
+    expect(weeks).toEqual([
+      { start: "2026-06-27", end: "2026-07-03", value: 5 },
+      { start: "2026-07-04", end: "2026-07-10", value: 5 },
     ]);
   });
 
-  it("ignores days outside the drawn weeks", () => {
-    const weeks = dashboardFlowWeeks([{ date: "2026-01-01", created: 9, completed: 9 }], "2026-07-12", "2026-07-01");
-    expect(weeks.every((week) => week.created === 0 && week.completed === 0)).toBe(true);
-  });
-
-  it("crosses a year boundary", () => {
-    const weeks = dashboardFlowWeeks([{ date: "2025-12-31", created: 1, completed: 0 }], "2026-01-03", "2025-12-30");
-    expect(weeks.at(-1)).toEqual({ start: "2025-12-28", end: "2026-01-03", created: 1, completed: 0 });
+  it("covers the project's age in weeks within four and eight", () => {
+    expect(dashboardTrendWeeks(0)).toBe(4);
+    expect(dashboardTrendWeeks(36)).toBe(6);
+    expect(dashboardTrendWeeks(900)).toBe(8);
   });
 });
 
-describe("dashboardStatusSegments", () => {
-  it("keeps workflow order and drops empty statuses", () => {
-    const segments = dashboardStatusSegments([status("todo"), status("doing"), status("done")], { done: 3, todo: 1, gone: 2 });
-    expect(segments.map((segment) => [segment.status.id, segment.count])).toEqual([["todo", 1], ["done", 3]]);
+describe("dashboardDueCalendar", () => {
+  it("lays out Monday-first weeks from the current one and marks today and past dates", () => {
+    const weeks = dashboardDueCalendar([{ date: "2026-07-08", open: 2, milestones: 1 }], "2026-07-09", 2);
+    expect(weeks).toHaveLength(2);
+    expect(weeks[0][0]).toEqual({ date: "2026-07-06", open: 0, milestones: 0, past: true, today: false });
+    expect(weeks[0][2]).toMatchObject({ date: "2026-07-08", open: 2, milestones: 1, past: true });
+    expect(weeks[0][3]).toMatchObject({ date: "2026-07-09", today: true, past: false });
+    expect(weeks[1][6].date).toBe("2026-07-19");
+  });
+
+  it("starts on today when today is a Monday", () => {
+    expect(dashboardDueCalendar([], "2026-07-06", 1)[0][0]).toMatchObject({ date: "2026-07-06", today: true });
   });
 });
 
-describe("dashboardSectionRows", () => {
-  it("lists sections with tasks in project order", () => {
-    const rows = dashboardSectionRows(
-      [section("a"), section("b"), section("c")],
-      [
-        { sectionId: "c", open: 1, completed: 0 },
-        { sectionId: "b", open: 0, completed: 0 },
-        { sectionId: "a", open: 2, completed: 5 },
-      ],
-    );
-    expect(rows.map((row) => [row.section.id, row.open, row.completed])).toEqual([["a", 2, 5], ["c", 1, 0]]);
+describe("dashboard breakdown and slices", () => {
+  it("orders rows by the given order, unknown values after, and the empty value last", () => {
+    const rows = [row("tag", ""), row("tag", "b"), row("tag", "z"), row("tag", "a"), row("status", "s")];
+    expect(dashboardBreakdownRows(rows, "tag", ["a", "b"]).map((entry) => entry.key)).toEqual(["a", "b", "z", ""]);
   });
-});
 
-describe("dashboardDueGroups", () => {
-  it("groups consecutive tasks by date and skips undated ones", () => {
-    const groups = dashboardDueGroups([
-      { id: "1", dueDate: "2026-07-12" },
-      { id: "2", dueDate: "2026-07-12" },
-      { id: "3" },
-      { id: "4", dueDate: "2026-07-15" },
-    ]);
-    expect(groups.map((group) => [group.date, group.tasks.map((task) => task.id)])).toEqual([
-      ["2026-07-12", ["1", "2"]],
-      ["2026-07-15", ["4"]],
+  it("toggles one dimension without touching the others", () => {
+    const sliced = toggleDashboardSlice({ priority: "high" }, "assignee", "");
+    expect(sliced).toEqual({ priority: "high", assignee: "" });
+    expect(toggleDashboardSlice(sliced, "assignee", "")).toEqual({ priority: "high" });
+    expect(toggleDashboardSlice(sliced, "priority", undefined)).toEqual({ assignee: "" });
+    expect(dashboardActiveSlices(sliced)).toEqual([
+      { dimension: "priority", key: "high" },
+      { dimension: "assignee", key: "" },
     ]);
   });
-});
 
-describe("dashboardDaysFrom", () => {
-  it("counts signed whole days", () => {
-    expect(dashboardDaysFrom("2026-07-12", "2026-07-12")).toBe(0);
-    expect(dashboardDaysFrom("2026-07-12", "2026-07-09")).toBe(-3);
-    expect(dashboardDaysFrom("2026-02-27", "2026-03-02")).toBe(3);
+  it("accepts only known task types as a type slice", () => {
+    expect(toggleDashboardSlice({}, "type", "bug")).toEqual({ taskType: "bug" });
+    expect(toggleDashboardSlice({}, "type", "epic")).toEqual({});
   });
 });
 
-describe("dashboardPercent", () => {
-  it("rounds down so only a finished project reads 100", () => {
-    expect(dashboardPercent(199, 200)).toBe(99);
-    expect(dashboardPercent(2, 2)).toBe(100);
+describe("dashboardAxisTicks", () => {
+  it("rounds the axis to whole, readable steps", () => {
+    expect(dashboardAxisTicks(0)).toEqual([0, 1]);
+    expect(dashboardAxisTicks(3)).toEqual([0, 1, 2, 3]);
+    expect(dashboardAxisTicks(37)).toEqual([0, 10, 20, 30, 40]);
+    expect(dashboardAxisTicks(130)).toEqual([0, 50, 100, 150]);
+  });
+});
+
+describe("dashboard dates", () => {
+  it("groups ordered tasks by due date and skips undated ones", () => {
+    const groups = dashboardDueGroups([{ dueDate: "2026-07-10" }, { dueDate: "2026-07-10" }, {}, { dueDate: "2026-07-11" }]);
+    expect(groups.map((group) => [group.date, group.tasks.length])).toEqual([["2026-07-10", 2], ["2026-07-11", 1]]);
+  });
+
+  it("measures days and percentages", () => {
+    expect(dashboardDaysFrom("2026-07-10", "2026-07-07")).toBe(-3);
+    expect(dashboardPercent(1, 3)).toBe(33);
     expect(dashboardPercent(0, 0)).toBe(0);
   });
 });

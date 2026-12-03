@@ -22,6 +22,7 @@
     action,
     row,
     status = null,
+    empty = null,
   }: {
     heading: string;
     /** The rows in the order to show them. */
@@ -38,6 +39,8 @@
     row: Snippet<[Row]>;
     /** Shown in place of the rows while they load or after their read failed. */
     status?: Snippet | null;
+    /** Shown in place of the rows when the section has none, saying what that means for the channel. */
+    empty?: string | null;
   } = $props();
 
   const { t } = getLocalization();
@@ -85,6 +88,8 @@
   </div>
   {#if status}
     {@render status()}
+  {:else if rows.length === 0 && empty}
+    <p class="section-empty">{empty}</p>
   {:else}
     <ul class="member-list member-list-flush">
       {#each split.kind === "all" ? split.rows : split.shown as entry (key(entry))}
@@ -140,6 +145,7 @@
   .field-label { color: var(--muted-foreground); font-size: var(--panel-detail-font-size); font-weight: 500; line-height: 1.4; }
   .member-list { display: grid; }
   .member-list:empty { display: none; }
+  .section-empty { margin: 0; color: var(--muted-foreground); font-size: var(--panel-detail-font-size); line-height: 1.4; }
   .member-summary { display: flex; min-height: 2.25rem; min-width: 0; align-items: center; gap: 0.6rem; padding-inline: 0 0.375rem; }
   /* The section aligns its avatars with its heading and the dialog fields above it. */
   .member-list-flush :global(.member-row) { padding-inline-start: 0; }

@@ -520,6 +520,7 @@ export const chat = {
     addMembers: "Add members",
     addPeople: "Add people",
     addAgents: "Add agents",
+    noAgentsInChannel: "Agents can't read or answer in this channel",
     everyoneInChannel: "Everyone in the project is in this channel",
     privatePeopleFixed: "A private channel keeps the people it started with",
     summaryLead: (name: string) => `${name} and`,

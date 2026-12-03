@@ -180,6 +180,7 @@ describe("ChatChannelSetupDialog", () => {
     expect(section(host, "People").querySelector("[data-add-people]")?.textContent).toContain("Add people");
     const addAgents = section(host, "Agents").querySelector<HTMLButtonElement>("[data-add-agents]");
     expect(addAgents?.textContent).toContain("Add agents");
+    expect(section(host, "Agents").textContent).toContain("Agents can't read or answer in this channel");
 
     addAgents?.click();
     flushSync();

@@ -522,6 +522,7 @@ export const chat = {
     addMembers: "Agregar miembros",
     addPeople: "Agregar personas",
     addAgents: "Agregar agentes",
+    noAgentsInChannel: "Los agentes no pueden leer ni responder en este canal",
     everyoneInChannel: "Todas las personas del proyecto están en este canal",
     privatePeopleFixed: "Un canal privado conserva a las personas con las que empezó",
     summaryLead: (name: string) => `${name} y`,

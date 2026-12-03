@@ -617,6 +617,7 @@
           key={(agent) => agent.participant.id}
           rowName={(agent) => agent.participant.displayName}
           others={(count) => t("chat.organization.otherAgents", count)}
+          empty={t("chat.organization.noAgentsInChannel")}
           avatarSize={MEMBER_AVATAR_SIZE}
         >
           {#snippet action()}

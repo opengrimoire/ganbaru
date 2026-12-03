@@ -33,7 +33,7 @@
   import { useProjects } from "$lib/stores/projects.svelte";
   import { getSettingsLauncher } from "$lib/stores/settings-launcher.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
-  import { CollaborationError, MAX_PRIVATE_CHANNEL_MEMBERS, leavePrivateChannel, removeMember as removeScopeMember, setChannelAdmin, startPrivateChannel, stopSharingScope, type ChannelPerson } from "$lib/api/collaboration";
+  import { CollaborationError, MAX_PRIVATE_START_MEMBERS, leavePrivateChannel, removeMember as removeScopeMember, setChannelAdmin, startPrivateChannel, stopSharingScope, type ChannelPerson } from "$lib/api/collaboration";
   import { adminCandidates, channelAdminView, type ChannelPersonRow } from "$lib/chat/channel-admins";
   import { getContacts } from "$lib/stores/contacts.svelte";
   import { getProjectPeople } from "$lib/stores/project-people.svelte";
@@ -265,7 +265,7 @@
   function addPeople({ people }: ParticipantSelection): void {
     const known = new Set(privateMembers.map((person) => person.personKey));
     const added = people.filter((person) => !known.has(person.personKey));
-    privateMembers = [...privateMembers, ...added].slice(0, MAX_PRIVATE_CHANNEL_MEMBERS);
+    privateMembers = [...privateMembers, ...added];
     picker = null;
   }
 
@@ -717,8 +717,8 @@
     people={pickablePeople}
     memberPersonKeys={pickedKeys}
     includeContacts={false}
-    maxSelected={Math.max(0, MAX_PRIVATE_CHANNEL_MEMBERS - privateMembers.length)}
-    hint={t("collaboration.privateChat.membersHint", MAX_PRIVATE_CHANNEL_MEMBERS)}
+    maxSelected={startsElsewhere ? Math.max(0, MAX_PRIVATE_START_MEMBERS - privateMembers.length) : null}
+    hint={t("collaboration.privateChat.membersHint")}
     onConfirm={addPeople}
     onClose={() => { picker = null; }}
   />

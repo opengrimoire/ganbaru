@@ -14,9 +14,6 @@ use ganbaru_sync_contracts::Capabilities;
 
 use crate::{Member, MemberStatus};
 
-/// The most people a private channel lists besides its creator.
-pub const MAX_PRIVATE_CHANNEL_MEMBERS: usize = 64;
-
 /// What a private conversation is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PrivateConversationKind {
@@ -40,8 +37,6 @@ pub struct PrivateAdmission {
 /// Why the people picked for a private conversation are refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PrivateMembersError {
-    /// A private channel lists more people than [`MAX_PRIVATE_CHANNEL_MEMBERS`].
-    TooMany,
     /// A direct conversation is with exactly one other person.
     NotOnePerson,
     /// A picked person is not an active member of the project.
@@ -51,10 +46,6 @@ pub enum PrivateMembersError {
 impl fmt::Display for PrivateMembersError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::TooMany => write!(
-                formatter,
-                "a private channel lists at most {MAX_PRIVATE_CHANNEL_MEMBERS} people"
-            ),
             Self::NotOnePerson => {
                 formatter.write_str("a direct conversation is with exactly one other person")
             }
@@ -69,7 +60,8 @@ impl std::error::Error for PrivateMembersError {}
 
 /// The admissions for `picks`, made by `creator` among the members of the project's space
 /// `project`. Repeated picks count once and a pick of the creator is dropped. A private channel
-/// may list nobody else yet; a direct conversation needs exactly one other person.
+/// lists any number of project members, nobody else included; a direct conversation needs
+/// exactly one other person.
 ///
 /// # Errors
 ///
@@ -88,9 +80,6 @@ pub fn plan_private_members(
         .filter(|person| seen.insert(**person))
         .collect();
     match kind {
-        PrivateConversationKind::Channel if others.len() > MAX_PRIVATE_CHANNEL_MEMBERS => {
-            return Err(PrivateMembersError::TooMany);
-        }
         PrivateConversationKind::Direct if others.len() != 1 => {
             return Err(PrivateMembersError::NotOnePerson);
         }

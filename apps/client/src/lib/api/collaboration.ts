@@ -1280,8 +1280,11 @@ export type NotAddedReason = (typeof NOT_ADDED_REASONS)[number];
 
 /** Most private conversations one project list returns, matching the Rust bound. */
 export const MAX_LISTED_PRIVATE_CONVERSATIONS = 256;
-/** Most people a private channel lists besides its creator, matching the Rust bound. */
-export const MAX_PRIVATE_CHANNEL_MEMBERS = 64;
+/**
+ * Most people a phone start of a private channel lists besides the person, matching the Rust bound: as many as fit
+ * the one record that carries the start. A private channel created on a desktop lists any number of project members.
+ */
+export const MAX_PRIVATE_START_MEMBERS = 198;
 
 /** One person of a private conversation besides the reader. */
 export interface PrivatePerson {
@@ -1392,9 +1395,6 @@ function readPrivateConversation(value: unknown, label: string): PrivateConversa
   if ((conversation.kind === "channel") !== (conversation.channelId !== null)) {
     throw new Error(`${label}.channelId must be set exactly for a channel`);
   }
-  if (conversation.people.length > MAX_PRIVATE_CHANNEL_MEMBERS) {
-    throw new Error(`${label}.people lists at most ${MAX_PRIVATE_CHANNEL_MEMBERS} people`);
-  }
   return conversation;
 }
 
@@ -1420,8 +1420,8 @@ function readPrivateStart(value: unknown, label: string): PrivateStart {
   if ((start.kind === "channel") !== (start.name !== null)) throw new Error(`${label}.name must be set exactly for a channel`);
   if (start.founded && start.failure !== null) throw new Error(`${label}.failure must be null once founded`);
   if (start.kind === "direct" && start.people.length !== 1) throw new Error(`${label}.people must name the other person`);
-  if (start.people.length > MAX_PRIVATE_CHANNEL_MEMBERS) {
-    throw new Error(`${label}.people lists at most ${MAX_PRIVATE_CHANNEL_MEMBERS} people`);
+  if (start.people.length > MAX_PRIVATE_START_MEMBERS) {
+    throw new Error(`${label}.people lists at most ${MAX_PRIVATE_START_MEMBERS} people`);
   }
   return start;
 }
@@ -1453,9 +1453,6 @@ function readNotAdded(value: unknown, label: string): NotAdded {
 /** Reads where a private conversation's setup stands from the fields of `record`, naming them under `label`. */
 export function readPrivateSettled(record: Record<string, unknown>, label: string): PrivateSettled {
   const notAdded = readArray(record.notAdded, `${label}.notAdded`, readNotAdded);
-  if (notAdded.length > MAX_PRIVATE_CHANNEL_MEMBERS) {
-    throw new Error(`${label}.notAdded lists at most ${MAX_PRIVATE_CHANNEL_MEMBERS} people`);
-  }
   return {
     conversationId: readIdentifier(record.conversationId, `${label}.conversationId`),
     state: readEnum(record.state, PRIVATE_CONVERSATION_STATES, `${label}.state`),

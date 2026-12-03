@@ -2,10 +2,10 @@
 //! states, failover between desktops, pruning, and the choice of the desktop named first.
 
 use crate::{
-    CollaborationError, CollaborationRecords, FINISHED_START_RETENTION_MS,
-    MAX_PRIVATE_CHANNEL_MEMBERS, MAX_START_PASSED_DESKTOPS, MAX_START_STATE_RANK, PrivateStart,
-    PrivateStartId, PrivateStartRequest, PrivateStartState, RecordKind, START_CLAIM_LEASE_MS,
-    START_FAILOVER_MS, StartCandidate, StartFailure, StoredRecord, choose_start_actor, start_row,
+    CollaborationError, CollaborationRecords, FINISHED_START_RETENTION_MS, MAX_START_MEMBERS,
+    MAX_START_PASSED_DESKTOPS, MAX_START_STATE_RANK, PrivateStart, PrivateStartId,
+    PrivateStartRequest, PrivateStartState, RecordKind, START_CLAIM_LEASE_MS, START_FAILOVER_MS,
+    StartCandidate, StartFailure, StoredRecord, choose_start_actor, start_row,
 };
 use ganbaru_contacts::{PersonKeyPair, PersonPublicKey};
 
@@ -279,10 +279,17 @@ fn a_later_stage_outranks_an_earlier_one() {
 }
 
 #[test]
+fn starts_list_as_many_people_as_the_interface_offers() {
+    // The interface mirrors this bound as `MAX_PRIVATE_START_MEMBERS` in its collaboration API.
+    assert_eq!(MAX_START_MEMBERS, 198);
+    let full = (0..MAX_START_MEMBERS).map(|_| person()).collect();
+    let start = channel(full).expect("a full start");
+    assert_eq!(reload(&start), start);
+}
+
+#[test]
 fn starts_outside_their_bounds_are_refused_when_made_and_when_read() {
-    let too_many = (0..=MAX_PRIVATE_CHANNEL_MEMBERS)
-        .map(|_| person())
-        .collect();
+    let too_many = (0..=MAX_START_MEMBERS).map(|_| person()).collect();
     assert!(
         channel(too_many).is_err(),
         "more members than a channel lists"

@@ -56,9 +56,6 @@ use tauri::{AppHandle, Runtime};
 /// Most private conversations of one project a list returns.
 const MAX_LISTED_CONVERSATIONS: i64 = 256;
 
-/// Most waiting admissions one conversation keeps, the most people a private channel lists.
-const MAX_WAITING_ADMISSIONS: i64 = ganbaru_collaboration::MAX_PRIVATE_CHANNEL_MEMBERS as i64;
-
 /// The private conversations of a project and whether this device can start one.
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -1630,10 +1627,9 @@ async fn waiting_people(
 ) -> Result<Vec<PersonPublicKey>, CollaborationError> {
     let keys: Vec<String> = sqlx::query_scalar(
         "SELECT person_key FROM collaboration_private_admissions
-         WHERE conversation_id = ? ORDER BY created_at_ms, person_key LIMIT ?",
+         WHERE conversation_id = ? ORDER BY created_at_ms, person_key",
     )
     .bind(conversation_id)
-    .bind(MAX_WAITING_ADMISSIONS)
     .fetch_all(pool)
     .await
     .map_err(|error| failed("read the people to admit", error))?;
@@ -1706,14 +1702,8 @@ fn scope_root(kind: ScopeKind, key: &str) -> Result<ScopeRoot, CollaborationErro
     })
 }
 
-/// Parses picked person keys, at most one more than a private channel lists so the plan
-/// reports the limit.
+/// Parses picked person keys. The plan then keeps only active project members.
 fn parse_keys(keys: &[String]) -> Result<Vec<PersonPublicKey>, CollaborationError> {
-    if keys.len() > ganbaru_collaboration::MAX_PRIVATE_CHANNEL_MEMBERS + 1 {
-        return Err(CollaborationError::InvalidRequest(
-            "too many people are picked".to_string(),
-        ));
-    }
     keys.iter().map(|key| parse_person_key(key)).collect()
 }
 

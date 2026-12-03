@@ -357,10 +357,16 @@ pub(super) async fn start_channel(
         new_channel_details(starter.pool, &request.project_id, &name, &request.topic)
             .await
             .map_err(chat_refusal)?;
-    let members = picks
+    let members: Vec<PersonPublicKey> = picks
         .into_iter()
         .filter(|person| person != starter.own)
         .collect();
+    if members.len() > ganbaru_collaboration::MAX_START_MEMBERS {
+        return Err(CollaborationError::InvalidRequest(format!(
+            "a private channel started here lists at most {} people",
+            ganbaru_collaboration::MAX_START_MEMBERS
+        )));
+    }
     let records = load_records(starter.pool).await?;
     record_start(
         starter,

@@ -2,8 +2,7 @@
 
 use super::fixtures::person;
 use crate::channels::{
-    MAX_PRIVATE_CHANNEL_MEMBERS, PrivateAdmission, PrivateConversationKind, PrivateMembersError,
-    plan_private_members,
+    PrivateAdmission, PrivateConversationKind, PrivateMembersError, plan_private_members,
 };
 use crate::{GrantSource, Member, MemberStatus};
 use ganbaru_contacts::PersonPublicKey;
@@ -122,34 +121,23 @@ fn channels_may_start_with_only_their_creator() {
 }
 
 #[test]
-fn channels_bound_the_people_a_private_channel_lists() {
+fn channels_let_a_private_channel_list_every_project_member() {
     let creator = person().public_key();
-    let people: Vec<PersonPublicKey> = (0..=MAX_PRIVATE_CHANNEL_MEMBERS)
-        .map(|_| person().public_key())
-        .collect();
+    let people: Vec<PersonPublicKey> = (0..300).map(|_| person().public_key()).collect();
     let mut project = vec![owner(creator)];
     project.extend(
         people
             .iter()
             .map(|key| member(*key, MemberStatus::Active, Capabilities::COMMENT)),
     );
-    assert_eq!(
-        plan_private_members(
-            PrivateConversationKind::Channel,
-            &creator,
-            &people,
-            &project
-        ),
-        Err(PrivateMembersError::TooMany)
-    );
     let planned = plan_private_members(
         PrivateConversationKind::Channel,
         &creator,
-        &people[..MAX_PRIVATE_CHANNEL_MEMBERS],
+        &people,
         &project,
     )
     .unwrap();
-    assert_eq!(planned.len(), MAX_PRIVATE_CHANNEL_MEMBERS);
+    assert_eq!(planned.len(), people.len());
 }
 
 #[test]

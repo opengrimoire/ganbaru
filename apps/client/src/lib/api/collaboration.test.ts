@@ -879,14 +879,16 @@ describe("private conversations", () => {
   });
 
   it("refuses lists longer than the Rust bounds", async () => {
-    const { MAX_LISTED_PRIVATE_CONVERSATIONS, MAX_PRIVATE_CHANNEL_MEMBERS, parsePrivateConversations } =
-      await import("./collaboration");
+    const { MAX_LISTED_PRIVATE_CONVERSATIONS, parsePrivateConversations } = await import("./collaboration");
     const conversations = Array.from({ length: MAX_LISTED_PRIVATE_CONVERSATIONS + 1 }, () => privateChannel);
     expect(() => parsePrivateConversations({ projectShared: true, block: null, route: "here", starts: [], conversations })).toThrow();
-    const people = Array.from({ length: MAX_PRIVATE_CHANNEL_MEMBERS + 1 }, () => privateChannel.people[0]);
-    expect(() =>
-      parsePrivateConversations({ projectShared: true, block: null, route: "here", starts: [], conversations: [{ ...privateChannel, people }] }),
-    ).toThrow();
+  });
+
+  it("reads a private channel with any number of people", async () => {
+    const { parsePrivateConversations } = await import("./collaboration");
+    const people = Array.from({ length: 300 }, () => privateChannel.people[0]);
+    const view = parsePrivateConversations({ projectShared: true, block: null, route: "here", starts: [], conversations: [{ ...privateChannel, people }] });
+    expect(view.conversations[0]?.people).toHaveLength(300);
   });
 
   it("creates a private channel as a change and returns the people not added with their reasons", async () => {
@@ -966,7 +968,7 @@ describe("private conversations", () => {
   });
 
   it("reads a phone's starts and the computer that founds them", async () => {
-    const { parsePrivateConversations } = await import("./collaboration");
+    const { MAX_PRIVATE_START_MEMBERS, parsePrivateConversations } = await import("./collaboration");
     const startId = "ab".repeat(16);
     const waiting = { startId, kind: "direct", name: null, people: [{ personKey: bob, name: "Bob", admitted: false }], founded: false, failure: null };
     const failed = { ...waiting, kind: "channel", name: "design", failure: "key_unavailable" };
@@ -983,6 +985,10 @@ describe("private conversations", () => {
     expect(refused({ ...failed, name: null })).toThrow();
     expect(refused({ ...failed, founded: true })).toThrow();
     expect(refused({ ...waiting, founded: undefined })).toThrow();
+    const person = waiting.people[0];
+    const full = { ...failed, people: Array.from({ length: MAX_PRIVATE_START_MEMBERS }, () => person) };
+    expect(refused(full)).not.toThrow();
+    expect(refused({ ...full, people: [...full.people, person] })).toThrow();
     expect(() => parsePrivateConversations({ projectShared: true, block: null, route: "elsewhere", starts: [], conversations: [] })).toThrow();
     expect(() => parsePrivateConversations({ projectShared: true, block: null, conversations: [] })).toThrow();
   });

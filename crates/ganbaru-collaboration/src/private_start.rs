@@ -29,8 +29,6 @@ use ganbaru_sync_contracts::codec::{Reader, Writer};
 use ganbaru_sync_contracts::ids::{hex, parse_hex};
 use ganbaru_sync_contracts::{CodecError, validate_device_id};
 
-use crate::MAX_PRIVATE_CHANNEL_MEMBERS;
-
 /// Bytes of a start id.
 pub const PRIVATE_START_ID_BYTES: usize = 16;
 
@@ -49,9 +47,9 @@ pub const MAX_START_TOPIC_BYTES: usize = 4 * 250;
 /// Longest conversation id a founded start names, in bytes.
 pub const MAX_START_CONVERSATION_ID_BYTES: usize = 128;
 
-/// The largest start record: the version, the id, two device ids, the project id, the time,
-/// and the largest channel request.
-pub const MAX_START_RECORD_BYTES: usize = 1
+/// The largest start record before its members: the version, the id, two device ids, the
+/// project id, the time, and the largest channel name and topic with the member count.
+const MAX_START_FIXED_BYTES: usize = 1
     + PRIVATE_START_ID_BYTES
     + 2 * (1 + MAX_DEVICE_ID_BYTES)
     + 1
@@ -62,8 +60,20 @@ pub const MAX_START_RECORD_BYTES: usize = 1
     + MAX_START_NAME_BYTES
     + 2
     + MAX_START_TOPIC_BYTES
-    + 1
-    + MAX_PRIVATE_CHANNEL_MEMBERS * PUBLIC_KEY_BYTES;
+    + 1;
+
+/// The most people a private channel start lists besides the person: as many as fit one
+/// collaboration record beside its largest other fields. A start carries every first member in
+/// one record; a private channel founded on a desktop lists any number.
+pub const MAX_START_MEMBERS: usize = (ganbaru_sync_contracts::bounds::MAX_COLLABORATION_RECORD_BYTES
+    - MAX_START_FIXED_BYTES)
+    / PUBLIC_KEY_BYTES;
+
+/// The largest start record.
+pub const MAX_START_RECORD_BYTES: usize =
+    MAX_START_FIXED_BYTES + MAX_START_MEMBERS * PUBLIC_KEY_BYTES;
+
+const _: () = assert!(MAX_START_MEMBERS <= u8::MAX as usize);
 
 const _: () = assert!(
     MAX_START_RECORD_BYTES <= ganbaru_sync_contracts::bounds::MAX_COLLABORATION_RECORD_BYTES
@@ -132,7 +142,7 @@ pub enum PrivateStartRequest {
         name: String,
         /// The channel topic, empty when none.
         topic: String,
-        /// The people to admit besides the person, at most [`MAX_PRIVATE_CHANNEL_MEMBERS`].
+        /// The people to admit besides the person, at most [`MAX_START_MEMBERS`].
         members: Vec<PersonPublicKey>,
     },
 }
@@ -429,7 +439,7 @@ impl PrivateStart {
             if topic.len() > MAX_START_TOPIC_BYTES {
                 return Err(CodecError::Bounds("channel topic").into());
             }
-            if members.len() > MAX_PRIVATE_CHANNEL_MEMBERS {
+            if members.len() > MAX_START_MEMBERS {
                 return Err(CodecError::Bounds("channel members").into());
             }
             let mut seen = std::collections::BTreeSet::new();
@@ -521,7 +531,7 @@ impl PrivateStart {
                 let name = read_text_u16(&mut reader, MAX_START_NAME_BYTES, "channel name")?;
                 let topic = read_text_u16(&mut reader, MAX_START_TOPIC_BYTES, "channel topic")?;
                 let count = usize::from(reader.u8()?);
-                if count > MAX_PRIVATE_CHANNEL_MEMBERS {
+                if count > MAX_START_MEMBERS {
                     return Err(CodecError::Bounds("channel members").into());
                 }
                 let members = (0..count)

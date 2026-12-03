@@ -448,6 +448,8 @@ export const collaboration = {
     heldHint: "Solo en este dispositivo hasta que termine su configuración",
     starting: "Iniciando en tu computadora",
     startRequested: "Tu computadora inicia esta conversación en su próxima sincronización",
+    created: "Creada en tu computadora, esperando sincronización",
+    dismiss: "Ocultar",
     startFailure: {
       key_unavailable: "Tu computadora no puede iniciarla porque no tiene tu clave de identidad",
       not_permitted: "Ya no puedes iniciar conversaciones privadas en este proyecto",

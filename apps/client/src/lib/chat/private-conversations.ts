@@ -203,7 +203,7 @@ export function startsOnLinkedDesktop(view: Pick<PrivateConversations, "route">)
   return view.route === "linked_desktop";
 }
 
-/** Whether a start of the direct conversation with `personKey` waits for a linked computer, so asking again adds nothing. */
+/** Whether a start of the direct conversation with `personKey` waits for a linked computer or for its conversation to arrive, so asking again adds nothing. */
 export function directStartWaiting(view: Pick<PrivateConversations, "starts">, personKey: string): boolean {
   return view.starts.some((start) => start.kind === "direct" && start.failure === null && start.people[0]?.personKey === personKey);
 }

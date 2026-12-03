@@ -225,8 +225,8 @@ describe("ChatPrivateConversationsSection", () => {
       ...view,
       route: "linked_desktop",
       starts: [
-        { startId: waitingId, kind: "direct", name: null, people: [{ personKey: "carol", name: "Carol", admitted: false }], failure: null },
-        { startId: failedId, kind: "channel", name: "design", people: [], failure: "key_unavailable" },
+        { startId: waitingId, kind: "direct", name: null, people: [{ personKey: "carol", name: "Carol", admitted: false }], founded: false, failure: null },
+        { startId: failedId, kind: "channel", name: "design", people: [], founded: false, failure: "key_unavailable" },
       ],
     });
     api.retryPrivateStart.mockResolvedValue({ kind: "starting", startId: "ef".repeat(16) });
@@ -250,6 +250,34 @@ describe("ChatPrivateConversationsSection", () => {
     await tick();
     await Promise.resolve();
     expect(api.discardPrivateStart).toHaveBeenCalledWith("project:alpha", waitingId);
+  });
+
+  it("shows a founded start as created with Retry to sync and Dismiss", async () => {
+    const foundedId = "ef".repeat(16);
+    api.listPrivateConversations.mockResolvedValue({
+      ...view,
+      route: "linked_desktop",
+      starts: [{ startId: foundedId, kind: "channel", name: "design", people: [], founded: true, failure: null }],
+    });
+    api.retryPrivateStart.mockResolvedValue({ kind: "starting", startId: foundedId });
+    api.discardPrivateStart.mockResolvedValue();
+    await mountSection();
+
+    const founded = target.querySelector(`[data-private-start-id="${foundedId}"]`);
+    expect(founded?.textContent).toContain("Created on your computer, waiting to sync");
+    expect(founded?.querySelector('[aria-label^="Discard"]')).toBeNull();
+    expect(founded?.parentElement?.querySelector('[role="alert"]')).toBeNull();
+
+    founded?.querySelector<HTMLButtonElement>('[aria-label^="Try again"]')?.click();
+    await tick();
+    await Promise.resolve();
+    expect(api.retryPrivateStart).toHaveBeenCalledWith("project:alpha", foundedId);
+
+    flushSync();
+    founded?.querySelector<HTMLButtonElement>('[aria-label^="Dismiss"]')?.click();
+    await tick();
+    await Promise.resolve();
+    expect(api.discardPrivateStart).toHaveBeenCalledWith("project:alpha", foundedId);
   });
 
   it("names who the setup left out and why, and takes the report once so a later mount never shows it again", async () => {

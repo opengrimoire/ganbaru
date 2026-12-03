@@ -353,6 +353,7 @@ describe("private starts", () => {
       kind: "direct",
       name: null,
       people: [{ personKey: "bob", name: "Bob", admitted: false }],
+      founded: false,
       failure: null,
       ...overrides,
     };
@@ -380,14 +381,16 @@ describe("private starts", () => {
     expect(startsOnLinkedDesktop({ route: null })).toBe(false);
   });
 
-  it("finds a waiting direct start for one person, ignoring failed starts and channels", () => {
+  it("finds a waiting or founded direct start for one person, ignoring failed starts and channels", () => {
     const starts = [
       start(),
+      start({ startId: "4".repeat(32), people: [{ personKey: "ed", name: "Ed", admitted: false }], founded: true }),
       start({ startId: "1".repeat(32), people: [{ personKey: "cy", name: "Cy", admitted: false }], failure: "failed" }),
       start({ startId: "2".repeat(32), kind: "channel", name: "design", people: [{ personKey: "di", name: "Di", admitted: false }] }),
     ];
     expect(directStartWaiting({ starts }, "bob")).toBe(true);
     expect(directStartWaiting({ starts }, "cy")).toBe(false);
     expect(directStartWaiting({ starts }, "di")).toBe(false);
+    expect(directStartWaiting({ starts }, "ed")).toBe(true);
   });
 });

@@ -1316,7 +1316,9 @@ export interface PrivateStart {
   name: string | null;
   /** The people it admits besides the reader. */
   people: PrivatePerson[];
-  /** Why the linked computer did not found it, null while it is starting. */
+  /** Whether a linked computer created it and the conversation is on its way to this device. */
+  founded: boolean;
+  /** Why the linked computer did not found it, null while it is starting or once founded. */
   failure: PrivateStartFailure | null;
 }
 
@@ -1401,9 +1403,11 @@ function readPrivateStart(value: unknown, label: string): PrivateStart {
     kind: readEnum(record.kind, PRIVATE_CONVERSATION_KINDS, `${label}.kind`),
     name: readNullable(record.name, `${label}.name`, readString),
     people: readArray(record.people, `${label}.people`, readPrivatePerson),
+    founded: readBoolean(record.founded, `${label}.founded`),
     failure: readNullable(record.failure, `${label}.failure`, (item, itemLabel) => readEnum(item, PRIVATE_START_FAILURES, itemLabel)),
   };
   if ((start.kind === "channel") !== (start.name !== null)) throw new Error(`${label}.name must be set exactly for a channel`);
+  if (start.founded && start.failure !== null) throw new Error(`${label}.failure must be null once founded`);
   if (start.kind === "direct" && start.people.length !== 1) throw new Error(`${label}.people must name the other person`);
   if (start.people.length > MAX_PRIVATE_CHANNEL_MEMBERS) {
     throw new Error(`${label}.people lists at most ${MAX_PRIVATE_CHANNEL_MEMBERS} people`);

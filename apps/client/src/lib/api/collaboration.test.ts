@@ -948,11 +948,12 @@ describe("private conversations", () => {
   it("reads a phone's starts and the computer that founds them", async () => {
     const { parsePrivateConversations } = await import("./collaboration");
     const startId = "ab".repeat(16);
-    const waiting = { startId, kind: "direct", name: null, people: [{ personKey: bob, name: "Bob", admitted: false }], failure: null };
+    const waiting = { startId, kind: "direct", name: null, people: [{ personKey: bob, name: "Bob", admitted: false }], founded: false, failure: null };
     const failed = { ...waiting, kind: "channel", name: "design", failure: "key_unavailable" };
-    const view = parsePrivateConversations({ projectShared: true, block: null, route: "linked_desktop", starts: [waiting, failed], conversations: [] });
+    const founded = { ...waiting, founded: true };
+    const view = parsePrivateConversations({ projectShared: true, block: null, route: "linked_desktop", starts: [waiting, failed, founded], conversations: [] });
     expect(view.route).toBe("linked_desktop");
-    expect(view.starts.map((start) => [start.kind, start.failure])).toEqual([["direct", null], ["channel", "key_unavailable"]]);
+    expect(view.starts.map((start) => [start.kind, start.founded, start.failure])).toEqual([["direct", false, null], ["channel", false, "key_unavailable"], ["direct", true, null]]);
     const refused = (start: unknown) => () => parsePrivateConversations({ projectShared: true, block: null, route: "here", starts: [start], conversations: [] });
     expect(refused({ ...waiting, startId: "AB".repeat(16) })).toThrow();
     expect(refused({ ...waiting, startId: "ab" })).toThrow();
@@ -960,6 +961,8 @@ describe("private conversations", () => {
     expect(refused({ ...waiting, name: "design" })).toThrow();
     expect(refused({ ...waiting, people: [] })).toThrow();
     expect(refused({ ...failed, name: null })).toThrow();
+    expect(refused({ ...failed, founded: true })).toThrow();
+    expect(refused({ ...waiting, founded: undefined })).toThrow();
     expect(() => parsePrivateConversations({ projectShared: true, block: null, route: "elsewhere", starts: [], conversations: [] })).toThrow();
     expect(() => parsePrivateConversations({ projectShared: true, block: null, conversations: [] })).toThrow();
   });

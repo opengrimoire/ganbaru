@@ -447,6 +447,8 @@ export const collaboration = {
     heldHint: "Only on this device until its setup finishes",
     starting: "Starting on your computer",
     startRequested: "Your computer starts this conversation when it next syncs",
+    created: "Created on your computer, waiting to sync",
+    dismiss: "Dismiss",
     startFailure: {
       key_unavailable: "Your computer can't start this because it doesn't hold your identity key",
       not_permitted: "You can't start private conversations in this project anymore",

@@ -22,6 +22,7 @@
   import RotateCw from "@lucide/svelte/icons/rotate-cw";
   import Trash from "@lucide/svelte/icons/trash";
   import UserRound from "@lucide/svelte/icons/user-round";
+  import X from "@lucide/svelte/icons/x";
   import {
     discardPrivateConversation,
     discardPrivateStart,
@@ -483,13 +484,21 @@
                 <span class="min-w-0 flex-1 truncate">{row.title}</span>
               </span>
               <span class="explorer-row-trailing private-actions">
-                {#if row.start.failure === null}<span class="private-state">{t("collaboration.privateChat.starting")}</span>{/if}
-                {#if row.start.failure !== null}
+                {#if row.start.founded}
+                  <span class="private-state">{t("collaboration.privateChat.created")}</span>
+                {:else if row.start.failure === null}
+                  <span class="private-state">{t("collaboration.privateChat.starting")}</span>
+                {/if}
+                {#if row.start.founded || row.start.failure !== null}
                   <button type="button" class="explorer-icon" aria-label={`${t("collaboration.privateChat.retry")}: ${row.title}`} aria-busy={runningOn(retryTarget)} data-app-tooltip={t("collaboration.privateChat.retry")} disabled={step.phase === "running"} onclick={() => void run(retryTarget)}>
                     {#if runningOn(retryTarget)}<LoaderCircle size={14} class="animate-spin" />{:else}<RotateCw size={14} />{/if}
                   </button>
                 {/if}
-                <button type="button" class="explorer-icon" aria-label={`${t("collaboration.privateChat.discard")}: ${row.title}`} aria-busy={runningOn(discardTarget)} data-app-tooltip={t("collaboration.privateChat.discard")} disabled={step.phase === "running"} onclick={() => void run(discardTarget)}><Trash size={14} /></button>
+                {#if row.start.founded}
+                  <button type="button" class="explorer-icon" aria-label={`${t("collaboration.privateChat.dismiss")}: ${row.title}`} aria-busy={runningOn(discardTarget)} data-app-tooltip={t("collaboration.privateChat.dismiss")} disabled={step.phase === "running"} onclick={() => void run(discardTarget)}><X size={14} /></button>
+                {:else}
+                  <button type="button" class="explorer-icon" aria-label={`${t("collaboration.privateChat.discard")}: ${row.title}`} aria-busy={runningOn(discardTarget)} data-app-tooltip={t("collaboration.privateChat.discard")} disabled={step.phase === "running"} onclick={() => void run(discardTarget)}><Trash size={14} /></button>
+                {/if}
               </span>
             </div>
             {#if row.start.failure !== null}

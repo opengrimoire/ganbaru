@@ -1,11 +1,11 @@
 <script lang="ts">
   import ArrowUpDown from "@lucide/svelte/icons/arrow-up-down";
   import Check from "@lucide/svelte/icons/check";
-  import PanelLeft from "@lucide/svelte/icons/panel-left";
   import Columns3 from "@lucide/svelte/icons/columns-3";
   import Layers from "@lucide/svelte/icons/layers";
   import ListFilter from "@lucide/svelte/icons/list-filter";
   import MessageSquare from "@lucide/svelte/icons/message-square";
+  import Settings from "@lucide/svelte/icons/settings";
   import Settings2 from "@lucide/svelte/icons/settings-2";
   import SlidersHorizontal from "@lucide/svelte/icons/sliders-horizontal";
   import { getLocalization } from "$lib/i18n/translator.svelte";
@@ -38,6 +38,7 @@
   import Select from "$lib/components/ui/Select.svelte";
   import MobileContextSwitcher from "$lib/components/mobile/MobileContextSwitcher.svelte";
   import ProjectMobileViewSwitcher from "./ProjectMobileViewSwitcher.svelte";
+  import ProjectViewStrip from "./ProjectViewStrip.svelte";
 
   let {
     selectedProject,
@@ -52,8 +53,7 @@
     onProjectSelected,
     onToggleToolbarPanel,
     onCreateTask,
-    onOpenSidebar = undefined,
-    onSelectView = undefined,
+    onSelectView,
     mobileLayout = false,
     projectChat = null,
     viewControlsTarget = $bindable(null),
@@ -72,10 +72,8 @@
     onToggleToolbarPanel: (panel: ProjectToolbarPanel) => void;
     /** Null when the viewer cannot add tasks to the project, which hides the add button. */
     onCreateTask: (() => void) | null;
-    /** Opens the mobile Projects sidebar, where views are chosen and managed. */
-    onOpenSidebar?: () => void;
-    /** Opens a view of the selected project from the phone toolbar view switcher. */
-    onSelectView?: (view: ProjectView) => void;
+    /** Opens a view of the selected project from the header view strip or the phone view switcher. */
+    onSelectView: (view: ProjectView) => void;
     mobileLayout?: boolean;
     projectChat?: ProjectChatIntegration | null;
     /** The header slot where the active view may show its own controls, or null while they do not fit. */
@@ -150,8 +148,7 @@
     );
   }
 
-  const toolbarPanels = $derived(projects.activeTaskView ? projectToolbarPanelsForView(projects.activeTaskView) : (["settings"] as const));
-  const customizationPanels = $derived(toolbarPanels.filter((panel) => panel !== "settings"));
+  const toolbarPanels = $derived(projects.activeTaskView ? projectToolbarPanelsForView(projects.activeTaskView) : []);
 
   function panelIcon(panel: ProjectToolbarPanel) {
     if (panel === "filters") return ListFilter;
@@ -166,6 +163,7 @@
     if (panel === "sort") return t("projects.toolbar.sort");
     if (panel === "customize") return t("projects.toolbar.customize");
     if (panel === "group") return t("projects.toolbar.group");
+    if (panel === "taskSettings") return t("projects.header.taskSettings");
     return t("projects.header.projectSettings");
   }
 
@@ -297,12 +295,20 @@
     observer.observe(projectHeaderElement);
     observer.observe(viewControlsSlot);
     observer.observe(headerSpacerElement);
+    const viewNames = viewStripNames();
+    if (viewNames) observer.observe(viewNames);
     return () => observer.disconnect();
   });
 
+  /** The scrolling list of view names, which shrinks before the row overflows. */
+  function viewStripNames(): HTMLElement | null {
+    return projectHeaderElement?.querySelector<HTMLElement>("[data-project-view-strip] nav") ?? null;
+  }
+
   /**
-   * Keeps view controls in the header row only while the whole row fits. Shown controls leave as soon as the row
-   * overflows, and return once the free space can hold their last measured width.
+   * Keeps view controls in the header row only while the whole row fits with every view name in sight. Shown controls
+   * leave as soon as the row or the view names overflow, and return once the free space can hold their last measured
+   * width.
    */
   function refreshViewControlsFit(): void {
     if (!projectHeaderElement || !viewControlsSlot || !headerSpacerElement) return;
@@ -310,7 +316,9 @@
     viewControlsShown = slotWidth > 0;
     if (slotWidth > 0) {
       viewControlsWidth = slotWidth;
-      if (projectHeaderElement.scrollWidth > projectHeaderElement.clientWidth + 1) viewControlsFit = false;
+      const viewNames = viewStripNames();
+      const namesOverflow = viewNames !== null && viewNames.scrollWidth > viewNames.clientWidth + 1;
+      if (namesOverflow || projectHeaderElement.scrollWidth > projectHeaderElement.clientWidth + 1) viewControlsFit = false;
       return;
     }
     const gap = Number.parseFloat(getComputedStyle(projectHeaderElement).columnGap);
@@ -359,25 +367,7 @@
         {/snippet}
       </MobileContextSwitcher>
       <div class="flex h-12 min-w-0 items-center">
-        {#if onOpenSidebar}
-          <button
-            type="button"
-            class={toolbarIconButtonClass(false)}
-            aria-label={t("projects.sidebar.expand")}
-            title={t("projects.sidebar.expand")}
-            data-project-mobile-sidebar-button
-            onclick={() => {
-              closeMobileMenus();
-              projectNavigatorOpen = false;
-              onOpenSidebar();
-            }}
-          >
-            <PanelLeft size={16} strokeWidth={1.75} />
-          </button>
-        {/if}
-        {#if onSelectView}
-          <ProjectMobileViewSwitcher projectId={selectedProject.id} {onSelectView} />
-        {/if}
+        <ProjectMobileViewSwitcher projectId={selectedProject.id} {onSelectView} />
       </div>
     {:else}
     <div class="flex h-7 min-w-0 max-w-full items-center gap-0.5 text-identity font-medium">
@@ -501,11 +491,12 @@
   </div>
   {#if mobileLayout}
     <div class="flex shrink-0 items-center gap-0">
+      {#if toolbarPanels.length > 0}
       <div class="relative shrink-0">
         <button
           type="button"
           class={toolbarIconButtonClass(
-            customizationPanels.some(panelActive),
+            toolbarPanels.some(panelActive),
             mobileCustomizationMenuOpen,
           )}
           aria-label={t("projects.toolbar.customization")}
@@ -528,7 +519,7 @@
             role="menu"
             aria-label={t("projects.toolbar.customization")}
           >
-            {#each customizationPanels as panel (panel)}
+            {#each toolbarPanels as panel (panel)}
               {@const Icon = panelIcon(panel)}
               {@const label = panelLabel(panel)}
               {@const active = panelActive(panel) || projectToolbarPanel === panel}
@@ -546,6 +537,7 @@
           </div>
         {/if}
       </div>
+      {/if}
 
       <button
         type="button"
@@ -560,11 +552,19 @@
           onToggleToolbarPanel("settings");
         }}
       >
-        <Settings2 size={16} strokeWidth={1.75} />
+        <Settings size={16} strokeWidth={1.75} />
       </button>
     </div>
   {:else}
     <div bind:this={headerSpacerElement} class="flex-1"></div>
+    <ProjectViewStrip
+      projectId={selectedProject.id}
+      activeViewId={projects.activeViewId}
+      settingsOpen={projectToolbarPanel === "settings"}
+      {onSelectView}
+      onToggleSettings={() => onToggleToolbarPanel("settings")}
+    />
+    <div class="mx-1 h-4 w-px shrink-0 bg-border" aria-hidden="true" data-project-view-divider></div>
     <div class="flex shrink-0 items-center gap-1">
       <div bind:this={viewControlsSlot} class="flex shrink-0 items-center empty:hidden"></div>
       {#if projectChat}

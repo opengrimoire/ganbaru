@@ -5,6 +5,8 @@ export const configuration = {
   settings: {
     title: "Configuración del proyecto",
     close: "Cerrar configuración del proyecto",
+    taskTitle: "Configuración de tareas",
+    taskClose: "Cerrar configuración de tareas",
     save: "Guardar configuración",
     discard: "Descartar configuración",
     identity: "Identidad",

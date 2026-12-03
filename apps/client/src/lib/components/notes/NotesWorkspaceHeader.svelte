@@ -69,6 +69,7 @@
     onShowHome,
     onOpenExplorer = undefined,
     projectViewSwitcher = undefined,
+    projectViews = undefined,
     projectSettingsOpen,
     onToggleProjectSettings,
     pageActionsTarget = $bindable<HTMLElement | null>(null),
@@ -87,6 +88,8 @@
     onOpenExplorer?: () => void;
     /** Phone switcher between the views of the project that hosts Notes, kept in the action row on every surface. */
     projectViewSwitcher?: Snippet;
+    /** Desktop strip of the views of the project that hosts Notes, placed before the page actions. */
+    projectViews?: Snippet;
     projectSettingsOpen: boolean;
     onToggleProjectSettings: () => void;
     pageActionsTarget?: HTMLElement | null;
@@ -880,6 +883,10 @@
     {/if}
   </div>
   {#if !mobileLayout}<div class="flex-1"></div>{/if}
+  {#if projectViews && !mobileLayout}
+    {@render projectViews()}
+    <div class="mx-1 h-4 w-px shrink-0 bg-border" aria-hidden="true" data-project-view-divider></div>
+  {/if}
   <div class={cn("flex shrink-0 items-center", mobileLayout ? "gap-0" : "gap-1")}>
     <div bind:this={pageActionsTarget} class={cn("flex shrink-0 items-center", mobileLayout ? "gap-0" : "gap-1")} data-notes-page-actions-slot></div>
     {#if selectedProject && !mobileLayout}

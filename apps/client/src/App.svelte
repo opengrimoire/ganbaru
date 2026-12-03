@@ -85,7 +85,7 @@
   import MusicSoundscapeCoordinator from "$lib/components/music/soundscape/MusicSoundscapeCoordinator.svelte";
   import NotesView from "$lib/components/notes/NotesView.svelte";
   import ProjectsView from "$lib/components/projects/ProjectsView.svelte";
-  import ProjectsSidebar from "$lib/components/projects/sidebar/ProjectsSidebar.svelte";
+  import HostedProjectViewStrip from "$lib/components/projects/HostedProjectViewStrip.svelte";
   import ProjectDashboardView from "$lib/components/projects/views/ProjectDashboardView.svelte";
   import ProjectGanttView from "$lib/components/projects/views/ProjectGanttView.svelte";
   import ProjectKanbanView from "$lib/components/projects/views/ProjectKanbanView.svelte";
@@ -1265,11 +1265,8 @@
         bind:area={splitArea}
       >
         {#snippet content(pane)}
-          {#snippet hostedProjectSidebar(onProjectSelected: () => void)}
-            <ProjectsSidebar
-              onSelectView={(view) => projectsIn(pane.scope).selectView(view)}
-              {onProjectSelected}
-            />
+          {#snippet hostedProjectViews()}
+            <HostedProjectViewStrip onSelectView={(view) => projectsIn(pane.scope).selectView(view)} />
           {/snippet}
           {#if pane.view === "calendar"}
             <CalendarView />
@@ -1279,9 +1276,9 @@
               projectChat={projectChatIntegration}
             />
           {:else if pane.view === "notes"}
-            <NotesView projectSidebar={pane.hosted ? hostedProjectSidebar : undefined} />
+            <NotesView projectViews={pane.hosted ? hostedProjectViews : undefined} />
           {:else}
-            <ChatWorkspace projectSidebar={pane.hosted ? hostedProjectSidebar : undefined} />
+            <ChatWorkspace projectViews={pane.hosted ? hostedProjectViews : undefined} />
           {/if}
         {/snippet}
       </WorkspaceSplitView>

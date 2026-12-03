@@ -1,7 +1,6 @@
 <script lang="ts">
   import CollectionMenu from "$lib/components/collections/CollectionMenu.svelte";
   import CollectionMenuSeparator from "$lib/components/collections/CollectionMenuSeparator.svelte";
-  import CollectionPanel from "$lib/components/collections/CollectionPanel.svelte";
   import CollectionSettings from "$lib/components/collections/CollectionSettings.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
   import Archive from "@lucide/svelte/icons/archive";
@@ -29,8 +28,7 @@
     projectPriorityDisplayLabel,
   } from "$lib/projects/display";
   import {
-    PROJECT_SETTINGS_PANEL_MAX_HEIGHT,
-    projectToolbarPanelGeometry,
+    projectToolbarPanelSettingsScope,
     type ProjectListColumnControl,
     type ProjectToolbarPanel,
   } from "$lib/projects/toolbar";
@@ -60,15 +58,9 @@
   } from "$lib/projects/types";
   import { useProjects } from "$lib/stores/projects.svelte";
   import { getTheme } from "$lib/stores/theme.svelte";
-  import { getViewport } from "$lib/stores/viewport.svelte";
-  import {
-    APP_FLOATING_SURFACE_SELECTOR,
-    cn,
-    isAppFloatingSurfaceTarget,
-  } from "$lib/utils";
-  import { portal } from "$lib/utils/portal";
+  import { cn } from "$lib/utils";
   import PriorityFlagIcon from "./PriorityFlagIcon.svelte";
-  import ProjectSettingsPanel from "$lib/components/projects/settings/ProjectSettingsPanel.svelte";
+  import ProjectSettingsPopover from "$lib/components/projects/settings/ProjectSettingsPopover.svelte";
   import ProjectListPresentationControls from "$lib/components/projects/list/ProjectListPresentationControls.svelte";
   import type { ProjectTaskQueryController } from "./task-query-controller.svelte";
 
@@ -77,7 +69,6 @@
   const TASK_SCHEDULE_FILTERS: ProjectTaskScheduleFilter[] = ["all", "scheduled", "unscheduled"];
   const TASK_DEPENDENCY_FILTERS: ProjectTaskDependencyFilter[] = ["all", "linked", "blocked_by", "blocking", "none"];
   const TASK_SORT_MODES: ProjectTaskSortMode[] = [...PROJECT_TASK_SORT_MODES];
-  const PROJECT_SETTINGS_PANEL_WIDTH = 430;
 
   let {
     panel,
@@ -153,17 +144,12 @@
 
   const projects = useProjects();
   const theme = getTheme();
-  const viewport = getViewport();
   const localization = getLocalization();
   const { t } = localization;
-
-  let panelElement = $state<HTMLDivElement | null>(null);
-  let panelStyle = $state("");
-  let panelGeometryFrame: number | null = null;
+  const settingsScope = $derived(projectToolbarPanelSettingsScope(panel));
 
   /** Return the localized heading for a toolbar panel. */
   function panelTitle(currentPanel: ProjectToolbarPanel): string {
-    if (currentPanel === "settings") return t("projects.settings.title");
     if (currentPanel === "group") return t("projects.toolbar.group");
     if (currentPanel === "sort") return t("projects.toolbar.sort");
     if (currentPanel === "customize") return t("projects.toolbar.customize");
@@ -175,97 +161,6 @@
     if (!currentPanel) return null;
     return document.querySelector<HTMLElement>(`[data-project-toolbar-trigger="${currentPanel}"]`);
   }
-
-  /** Position the project settings draft editor beside its toolbar trigger, or inset fullscreen on mobile. */
-  function refreshPanelGeometry(): void {
-    panelGeometryFrame = null;
-    if (panel !== "settings") return;
-    if (mobileLayout) {
-      panelStyle = [
-        "left: calc(var(--safe-area-left) + 0.5rem)",
-        "right: calc(var(--safe-area-right) + 0.5rem)",
-        "top: calc(var(--safe-area-top) + var(--mobile-topbar-h) + 0.5rem)",
-        "bottom: calc(var(--safe-area-bottom) + 0.5rem)",
-        "width: auto",
-        "max-height: none",
-      ].join("; ");
-      return;
-    }
-    const trigger = panelTriggerElement(panel);
-    if (!trigger) return;
-    const rect = trigger.getBoundingClientRect();
-    const geometry = projectToolbarPanelGeometry({
-      anchorLeft: rect.left,
-      anchorRight: rect.right,
-      anchorTop: rect.top,
-      anchorBottom: rect.bottom,
-      viewportWidth: viewport.width,
-      viewportHeight: viewport.height,
-      preferredWidth: PROJECT_SETTINGS_PANEL_WIDTH,
-      preferredHeight: PROJECT_SETTINGS_PANEL_MAX_HEIGHT,
-    });
-    panelStyle = [
-      `left: ${Math.round(geometry.left)}px`,
-      `top: ${Math.round(geometry.top)}px`,
-      `width: ${Math.round(geometry.width)}px`,
-      `height: ${Math.round(geometry.maxHeight)}px`,
-      `max-height: ${Math.round(geometry.maxHeight)}px`,
-    ].join("; ");
-  }
-
-  /** Coalesce position updates while the project draft editor is open. */
-  function requestPanelGeometryRefresh(): void {
-    if (panelGeometryFrame !== null) cancelAnimationFrame(panelGeometryFrame);
-    panelGeometryFrame = requestAnimationFrame(refreshPanelGeometry);
-  }
-
-  /** Route outside closure through the project's unsaved-draft guard. */
-  function handlePanelPointerDown(event: PointerEvent): void {
-    if (panel !== "settings") return;
-    const target = event.target;
-    if (!(target instanceof Node)) return;
-    if (target instanceof Element && target.closest("[role='dialog'][aria-modal='true']")) return;
-    if (isAppFloatingSurfaceTarget(target)) return;
-    if (panelTriggerElement(panel)?.contains(target) || panelElement?.contains(target)) return;
-    onClose();
-  }
-
-  /** Let nested pickers dismiss before requesting closure of the project draft. */
-  function handlePanelKeydown(event: KeyboardEvent): void {
-    if (panel !== "settings" || event.defaultPrevented || event.key !== "Escape") return;
-    const floating = event.target instanceof Element
-      ? event.target.closest(APP_FLOATING_SURFACE_SELECTOR)
-      : null;
-    if (floating && floating !== panelElement) return;
-    if (panelElement?.querySelector(APP_FLOATING_SURFACE_SELECTOR)) return;
-    if (document.querySelector("[role='dialog'][aria-modal='true']")) return;
-    event.preventDefault();
-    event.stopPropagation();
-    onClose();
-  }
-
-  $effect(() => {
-    if (panel !== "settings") return;
-    const viewportWidth = viewport.width;
-    const viewportHeight = viewport.height;
-    void viewportWidth;
-    void viewportHeight;
-    requestPanelGeometryRefresh();
-  });
-
-  $effect(() => {
-    if (panel !== "settings") return;
-    window.addEventListener("scroll", requestPanelGeometryRefresh, true);
-    window.addEventListener("resize", requestPanelGeometryRefresh);
-    return () => {
-      window.removeEventListener("scroll", requestPanelGeometryRefresh, true);
-      window.removeEventListener("resize", requestPanelGeometryRefresh);
-      if (panelGeometryFrame !== null) {
-        cancelAnimationFrame(panelGeometryFrame);
-        panelGeometryFrame = null;
-      }
-    };
-  });
 
   /** Shared option row; touch layouts raise its height through the panel row token. */
   function optionClass(): string {
@@ -383,8 +278,6 @@
   }
 </script>
 
-<svelte:window onpointerdown={handlePanelPointerDown} onkeydown={handlePanelKeydown} />
-
 {#snippet optionRow(label: string, active: boolean, onSelect: () => void, disabled = false)}
   <button
     type="button"
@@ -460,19 +353,19 @@
   {/if}
 {/snippet}
 
-{#if panel === "settings" && projectId}
-  <div use:portal class="fixed z-80" style={panelStyle}>
-    <CollectionPanel bind:element={panelElement} class="h-full" label={panelTitle(panel)}>
-      <ProjectSettingsPanel
-        {projectId}
-        presentation="popover"
-        onClose={onClose}
-        onRevealInactive={onRevealInactive}
-        onDirtyChange={onProjectSettingsDirtyChange}
-      />
-    </CollectionPanel>
-  </div>
-{:else if panel && panel !== "settings"}
+{#if settingsScope !== null && projectId}
+  {#key `${projectId}:${settingsScope}`}
+    <ProjectSettingsPopover
+      {projectId}
+      scope={settingsScope}
+      {mobileLayout}
+      trigger={() => panelTriggerElement(panel)}
+      {onClose}
+      {onRevealInactive}
+      onDirtyChange={onProjectSettingsDirtyChange}
+    />
+  {/key}
+{:else if panel && settingsScope === null}
   {#key panel}
     <CollectionSettings label={panelTitle(panel)} anchor={panelTriggerElement(panel)} onClose={onClose}>
       {#if panel === "group"}

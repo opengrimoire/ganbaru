@@ -314,7 +314,6 @@ pub(crate) const REGISTRY: &[PreferenceSpec] = &[
     device("projects.activeProjectId", LABEL),
     device("projects.activeViewIds", LARGE_JSON),
     device("projects.sidebarCollapsed", BOOL),
-    device("projects.sidebarCollapsedProjectIds", IDS),
     device("projects.showInactiveProjects", BOOL),
     device("projects.iconPicker.recent", IDS),
     portable("notes.favoritePageIds", IDS),
@@ -510,7 +509,7 @@ mod tests {
             assert!(device_spec(key).is_some(), "{key}");
         }
         assert_eq!(specs(Scope::Portable).count(), 61);
-        assert_eq!(specs(Scope::Device).count(), 25);
+        assert_eq!(specs(Scope::Device).count(), 24);
     }
 
     #[test]

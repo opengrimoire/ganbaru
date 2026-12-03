@@ -31,7 +31,7 @@
   import Notice from "$lib/components/ui/Notice.svelte";
   import ProjectEmptyState from "./ProjectEmptyState.svelte";
   import ProjectWorkspaceHeader from "./ProjectWorkspaceHeader.svelte";
-  import ProjectsSidebar from "./sidebar/ProjectsSidebar.svelte";
+  import ProjectsSidebarDock from "./ProjectsSidebarDock.svelte";
   import { projectViewLabel } from "./sidebar/project-view-presentation";
   import ProjectTaskDetailPanel from "./task-detail/ProjectTaskDetailPanel.svelte";
   import type { ProjectViewComponents } from "./view-components";
@@ -74,12 +74,9 @@
   const selectedGroup = $derived(projects.selectedGroup);
   const selectedProjectId = $derived(selectedProject?.id ?? null);
   const sidebarDocked = $derived(!mobileLayout && Boolean(selectedProject));
-  /** The mobile shell shows the sidebar as a full surface that replaces the project while open. */
-  let mobileSidebarRequested = $state(false);
-  const mobileSidebarOpen = $derived(mobileLayout && mobileSidebarRequested && Boolean(selectedProject));
-  const sidebarViews = $derived(projects.viewsForProject(selectedProjectId));
-  /** Chat opens from the sidebar when the project has a Chat view, so the header keeps its shortcut only otherwise. */
-  const chatIsPlace = $derived(sidebarDocked && sidebarViews.some((view) => view.viewType === "chat"));
+  const selectedProjectViews = $derived(projects.viewsForProject(selectedProjectId));
+  /** Chat opens from the header views when the project has a Chat view, so the header keeps its shortcut only otherwise. */
+  const chatIsPlace = $derived(selectedProjectViews.some((view) => view.viewType === "chat"));
   const toolbarDataReady = $derived.by(() => {
     const projectId = selectedProjectId;
     return Boolean(
@@ -248,7 +245,7 @@
     const panel = routeUi.toolbarPanel;
     if (!panel) return;
     const view = projects.activeTaskView;
-    const available: readonly ProjectToolbarPanel[] = view ? projectToolbarPanelsForView(view) : ["settings"];
+    const available: readonly ProjectToolbarPanel[] = view ? [...projectToolbarPanelsForView(view), "settings"] : ["settings"];
     if (!available.includes(panel)) routeUi.closeToolbarImmediately();
   });
 
@@ -322,40 +319,16 @@
   /** Switches project views with the Ctrl and digit shortcut, even while typing; the app shell handles hosted views. */
   function handlePlaceShortcut(event: KeyboardEvent): void {
     if (event.defaultPrevented || !projects.selectedProject || !paneFocused()) return;
-    const view = projectPlaceShortcut(event, sidebarViews);
+    const view = projectPlaceShortcut(event, selectedProjectViews);
     if (!view) return;
     event.preventDefault();
     event.stopImmediatePropagation();
     selectView(view);
   }
 
-  function closeMobileSidebar(): void {
-    mobileSidebarRequested = false;
-  }
-
   function handleProjectSelected(): void {
     routeUi.closeTaskDetail();
     routeUi.closeToolbarImmediately();
-  }
-
-  /**
-   * Selects a project from its sidebar menu and opens its settings, asking first when other settings are unsaved. A
-   * newer selection that supersedes this one leaves the project the user moved to as it is.
-   */
-  function openProjectSettings(project: Project): void {
-    if (project.id === projects.selectedProjectId && routeUi.toolbarPanel === "settings") return;
-    routeUi.runAfterSettingsClose(() => {
-      void (async () => {
-        try {
-          if (project.id !== projects.selectedProjectId) await projects.selectProject(project.id);
-          if (project.id !== projects.selectedProjectId) return;
-          routeUi.closeTaskDetail();
-          routeUi.setToolbarPanel("settings");
-        } catch (error: unknown) {
-          console.error("Failed to open project settings from the sidebar", error);
-        }
-      })();
-    });
   }
 
   function clearTaskFilters(): void {
@@ -368,6 +341,7 @@
     if (panel === "filters") return t("projects.filters.title");
     if (panel === "sort") return t("projects.toolbar.sort");
     if (panel === "customize") return t("projects.toolbar.customize");
+    if (panel === "taskSettings") return t("projects.header.taskSettings");
     return t("projects.toolbar.group");
   }
 
@@ -411,25 +385,7 @@
   data-first-use-shell="projects"
 >
   {#if sidebarDocked}
-    <ProjectsSidebar
-      onSelectView={selectView}
-      onProjectSelected={handleProjectSelected}
-      onOpenProjectSettings={openProjectSettings}
-    />
-  {:else if mobileSidebarOpen}
-    <ProjectsSidebar
-      presentation="panel"
-      onSelectView={(view) => {
-        closeMobileSidebar();
-        selectView(view);
-      }}
-      onProjectSelected={handleProjectSelected}
-      onOpenProjectSettings={(project) => {
-        closeMobileSidebar();
-        openProjectSettings(project);
-      }}
-      onClose={closeMobileSidebar}
-    />
+    <ProjectsSidebarDock />
   {/if}
   <section
     class="flex min-w-0 flex-1 flex-col overflow-hidden"
@@ -456,8 +412,7 @@
           onProjectSelected={handleProjectSelected}
           onToggleToolbarPanel={(panel) => routeUi.toggleToolbarPanel(panel)}
           onCreateTask={selectedEditAccess.tasks ? () => { if (selectedProjectId) routeUi.openTaskDraft(selectedProjectId); } : null}
-          onOpenSidebar={mobileLayout ? () => { mobileSidebarRequested = true; } : undefined}
-          onSelectView={mobileLayout ? selectView : undefined}
+          onSelectView={selectView}
         />
         {#if selectedEditAccess.notice}
           <p class="px-3 pb-1 text-xs text-muted-foreground" data-project-edit-notice={selectedEditAccess.notice}>

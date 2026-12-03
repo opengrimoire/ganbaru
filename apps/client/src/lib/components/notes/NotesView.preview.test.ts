@@ -663,14 +663,14 @@ describe("Notes preview ownership", () => {
     expect(backend.open.mock.calls.filter(([id]) => id === other.page.id)).toHaveLength(1);
   });
 
-  it("opens the selected project's first note beside the Projects sidebar instead of following an earlier project's note", async () => {
+  it("opens the selected project's first note in a Projects place instead of following an earlier project's note", async () => {
     const { notes, other } = await setup();
     const { getProjects } = await import("$lib/stores/projects.svelte");
     await unmount(component!);
     getProjects().selectedProjectId = "other-project";
     const { default: NotesView } = await import("./NotesView.svelte");
-    const projectSidebar = createRawSnippet<[() => void]>(() => ({ render: () => "<aside></aside>" }));
-    component = mount(NotesView, { target: document.body, props: { projectSidebar } });
+    const projectViews = createRawSnippet(() => ({ render: () => "<nav></nav>" }));
+    component = mount(NotesView, { target: document.body, props: { projectViews } });
     await tick();
     document.querySelector(`[data-notes-pane="${notes.mainPaneId}"]`)?.dispatchEvent(new Event("pointerdown", { bubbles: true }));
     expect(getProjects().selectedProjectId).toBe("other-project");
@@ -681,13 +681,13 @@ describe("Notes preview ownership", () => {
     }));
   });
 
-  it("keeps a peek at another project's note open beside the Projects sidebar without changing the project", async () => {
+  it("keeps a peek at another project's note open in a Projects place without changing the project", async () => {
     const { notes, parent, other } = await setup();
     const { getProjects } = await import("$lib/stores/projects.svelte");
     await unmount(component!);
     const { default: NotesView } = await import("./NotesView.svelte");
-    const projectSidebar = createRawSnippet<[() => void]>(() => ({ render: () => "<aside></aside>" }));
-    component = mount(NotesView, { target: document.body, props: { projectSidebar } });
+    const projectViews = createRawSnippet(() => ({ render: () => "<nav></nav>" }));
+    component = mount(NotesView, { target: document.body, props: { projectViews } });
     await tick();
     const shellReads = backend.workspaceRequests.length;
     await notes.selectPage(other.page.id, { openMode: "side" });

@@ -115,6 +115,7 @@
     mobileLayout = false,
     initialMobileGroupId = null,
     onProjectDrilldown = undefined,
+    groupsFooter = undefined,
     onClose = undefined,
   }: {
     selectedProjectId?: string | null;
@@ -163,6 +164,8 @@
     mobileLayout?: boolean;
     initialMobileGroupId?: string | null;
     onProjectDrilldown?: (project: Project) => MaybePromise<void>;
+    /** Rows listed after the groups and the projects outside every group, such as projects shared with the person. */
+    groupsFooter?: Snippet;
     onClose?: () => void;
   } = $props();
 
@@ -1262,6 +1265,7 @@
             {/each}
           </div>
         {/if}
+        {#if groupsFooter && groupsPaneShown && !searchActive}{@render groupsFooter()}{/if}
       </div>
     </div>
     {#if !mobileLayout}

@@ -4,17 +4,33 @@ import type {
   ProjectViewId,
 } from "./types";
 
-export type ProjectToolbarPanel = "group" | "filters" | "sort" | "customize" | "settings";
+/**
+ * A header panel of the Projects tab. `settings` holds the project-wide settings (identity, members, working folders,
+ * and event defaults) and `taskSettings` the task structure the task views share (tags, custom fields, statuses, and
+ * priorities); the rest configure the open task view.
+ */
+export type ProjectToolbarPanel = "group" | "filters" | "sort" | "customize" | "taskSettings" | "settings";
+
+/** The two panels that edit the project draft, which ask before discarding unsaved changes. */
+export type ProjectSettingsPanelScope = "project" | "tasks";
+
+/** The settings draft a panel edits, or `null` for a panel that configures the open view. */
+export function projectToolbarPanelSettingsScope(panel: ProjectToolbarPanel | null): ProjectSettingsPanelScope | null {
+  if (panel === "settings") return "project";
+  if (panel === "taskSettings") return "tasks";
+  return null;
+}
 
 /**
  * Returns the toolbar panels that apply to a view, in toolbar order. Columns and grouping exist only in the list, and
  * sorting only where tasks keep the requested order: Gantt orders rows by date and Calendar and the dashboard by time.
+ * Task settings close the list; project settings live beside the view names instead.
  */
 export function projectToolbarPanelsForView(view: ProjectViewId): readonly ProjectToolbarPanel[] {
   const panels: ProjectToolbarPanel[] = ["filters"];
   if (view === "list" || view === "kanban") panels.push("sort");
   if (view === "list") panels.push("customize", "group");
-  panels.push("settings");
+  panels.push("taskSettings");
   return panels;
 }
 

@@ -168,10 +168,10 @@ describe("project toolbar", () => {
   });
 
   it("offers grouping, columns, and sorting only where the view honors them", () => {
-    expect(projectToolbarPanelsForView("list")).toEqual(["filters", "sort", "customize", "group", "settings"]);
-    expect(projectToolbarPanelsForView("kanban")).toEqual(["filters", "sort", "settings"]);
-    expect(projectToolbarPanelsForView("gantt")).toEqual(["filters", "settings"]);
-    expect(projectToolbarPanelsForView("calendar")).toEqual(["filters", "settings"]);
-    expect(projectToolbarPanelsForView("dashboard")).toEqual(["filters", "settings"]);
+    expect(projectToolbarPanelsForView("list")).toEqual(["filters", "sort", "customize", "group", "taskSettings"]);
+    expect(projectToolbarPanelsForView("kanban")).toEqual(["filters", "sort", "taskSettings"]);
+    expect(projectToolbarPanelsForView("gantt")).toEqual(["filters", "taskSettings"]);
+    expect(projectToolbarPanelsForView("calendar")).toEqual(["filters", "taskSettings"]);
+    expect(projectToolbarPanelsForView("dashboard")).toEqual(["filters", "taskSettings"]);
   });
 });

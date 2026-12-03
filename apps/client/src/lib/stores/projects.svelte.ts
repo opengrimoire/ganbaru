@@ -24,7 +24,6 @@ import { applyCalendarEventProjectAssignments } from "$lib/projects/calendar-ass
 import { configKeyChanged, onConfigChangedElsewhere } from "$lib/vault/config";
 import {
   loadSavedActiveProjectId,
-  loadSavedCollapsedSidebarProjectIds,
   loadSavedProjectActiveViewIds,
   loadSavedProjectSidebarCollapsed,
   loadSavedShowInactiveProjects,
@@ -34,7 +33,6 @@ import {
   STARRED_PROJECT_IDS_CONFIG_KEY,
   STARRED_VIEW_IDS_CONFIG_KEY,
   saveActiveProjectId,
-  saveCollapsedSidebarProjectIds,
   saveProjectActiveViewIds,
   saveProjectSidebarCollapsed,
   saveShowInactiveProjects,
@@ -110,7 +108,6 @@ let loaded = $state(false);
 let loading = $state(false);
 let loadError = $state<string | null>(null);
 let hostableViewTypes = $state<ProjectHostedViewType[]>([]);
-let collapsedSidebarProjectIds = $state<string[]>(loadSavedCollapsedSidebarProjectIds());
 let starredProjectIds = $state<string[]>(loadSavedStarredProjectIds());
 let starredViewIds = $state<string[]>(loadSavedStarredViewIds());
 let showInactiveProjects = $state(loadSavedShowInactiveProjects());
@@ -1018,20 +1015,6 @@ function createProjectsStore(pane: ProjectsPane) {
       if (pane.sidebarCollapsed === collapsed) return;
       pane.sidebarCollapsed = collapsed;
       if (pane.owner) saveProjectSidebarCollapsed(collapsed);
-    },
-    /** Whether a project's section in the Projects sidebar hides its views. Sections start expanded. */
-    isSidebarProjectCollapsed(projectId: string): boolean {
-      return collapsedSidebarProjectIds.includes(projectId);
-    },
-    /** Collapses or expands a project's sidebar section, forgetting sections of projects that no longer exist. */
-    setSidebarProjectCollapsed(projectId: string, collapsed: boolean): void {
-      if (collapsedSidebarProjectIds.includes(projectId) === collapsed) return;
-      const projectIds = new Set(snapshot.projects.map((project) => project.id));
-      collapsedSidebarProjectIds = (collapsed
-        ? [...collapsedSidebarProjectIds, projectId]
-        : collapsedSidebarProjectIds.filter((id) => id !== projectId))
-        .filter((id) => projectIds.has(id));
-      saveCollapsedSidebarProjectIds(collapsedSidebarProjectIds);
     },
     /** Whether a project is starred, which lists it first in its group. */
     isProjectStarred(projectId: string): boolean {

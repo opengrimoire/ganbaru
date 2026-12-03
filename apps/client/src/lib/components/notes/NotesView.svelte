@@ -46,21 +46,18 @@
 
   let {
     mobileLayout = false,
-    projectSidebar = undefined,
+    projectViews = undefined,
     projectViewSwitcher = undefined,
   }: {
     mobileLayout?: boolean;
-    /**
-     * Projects sidebar from a host that opens Notes as one place of a project. It replaces the Notes explorer, so the
-     * header breadcrumb carries page navigation. The snippet receives the handler for a project switch.
-     */
-    projectSidebar?: Snippet<[() => void]>;
+    /** Desktop strip of the views of the project that hosts Notes, shown at the end of the header. */
+    projectViews?: Snippet;
     /** Phone switcher between the views of the project that hosts Notes, shown in the mobile action row. */
     projectViewSwitcher?: Snippet;
   } = $props();
 
   /** Whether Notes opens as one view of the selected project, so the selected project leads what it shows. */
-  const projectHosted = $derived(projectSidebar !== undefined || projectViewSwitcher !== undefined);
+  const projectHosted = $derived(projectViews !== undefined || projectViewSwitcher !== undefined);
 
   const notes = useNotesWorkspace();
   const paneFocused = getWorkspacePaneFocus();
@@ -695,6 +692,7 @@
       onShowHome={showProjectHome}
       onOpenExplorer={mobileLayout ? () => { mobileExplorerPanelOpen = true; } : undefined}
       projectViewSwitcher={mobileLayout ? projectViewSwitcher : undefined}
+      projectViews={mobileLayout ? undefined : projectViews}
       {projectSettingsOpen}
       onToggleProjectSettings={toggleProjectSettings}
       bind:pageActionsTarget
@@ -787,9 +785,7 @@
     {/if}
   {/each}
   <div class="notes-view-layout relative flex min-h-0 flex-1 overflow-hidden" class:explorer-chrome={!mobileLayout}>
-    {#if projectSidebar && !mobileLayout}
-      {@render projectSidebar(handleProjectSelected)}
-    {:else if showProjectExplorer || showMobileExplorerPanel}
+    {#if showProjectExplorer || showMobileExplorerPanel}
       <NotesProjectHome
         {mobileLayout}
         panel={showMobileExplorerPanel}

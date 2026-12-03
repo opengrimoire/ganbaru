@@ -66,6 +66,8 @@
   import { projectListKey, UNGROUPED_PROJECT_LIST_KEY } from "$lib/projects/lists";
   import type { ProjectListOption } from "./ProjectSettingsIdentitySection.svelte";
   import ProjectSettingsPanelShell from "./ProjectSettingsPanelShell.svelte";
+  import ProjectSettingsActionsSection from "./ProjectSettingsActionsSection.svelte";
+  import type { ProjectSettingsPanelScope } from "$lib/projects/toolbar";
   import ProjectSettingsPrioritiesSection from "./ProjectSettingsPrioritiesSection.svelte";
   import ProjectSettingsStatusesSection from "./ProjectSettingsStatusesSection.svelte";
   import ProjectSettingsTagsSection from "./ProjectSettingsTagsSection.svelte";
@@ -73,12 +75,15 @@
   let {
     projectId,
     presentation = "side",
+    scope = "project",
     onClose,
     onRevealInactive,
     onDirtyChange,
   }: {
     projectId: string;
     presentation?: "side" | "popover";
+    /** Which half of the project draft the panel edits: the project itself, or the task structure its task views share. */
+    scope?: ProjectSettingsPanelScope;
     onClose: () => void;
     onRevealInactive: () => void;
     onDirtyChange: (dirty: boolean) => void;
@@ -833,15 +838,16 @@
   saving={sessionState.projectSettingsSaving}
   busy={settingsOperationsBusy()}
   error={sessionState.projectSettingsError}
-  title={t("projects.settings.title")}
+  title={scope === "project" ? t("projects.settings.title") : t("projects.settings.taskTitle")}
   discardLabel={t("projects.settings.discard")}
-  closeLabel={t("projects.settings.close")}
+  closeLabel={scope === "project" ? t("projects.settings.close") : t("projects.settings.taskClose")}
   saveLabel={t("projects.settings.save")}
   onDiscard={discardProjectSettings}
   onClose={closeProjectSettings}
   onSave={() => { void saveProjectSettings(); }}
   bind:scrollElement={settingsScrollElement}
 >
+        {#if scope === "project"}
           <ProjectSettingsIdentitySection
             projectId={selectedProject.id}
             bind:projectNameDraft={sessionState.projectDraft.name}
@@ -903,8 +909,8 @@
             onRetryMusicAssignments={() => (selectedProject ? loadMusicAssignments(selectedProject.id) : undefined)}
           />
 
-          <div class="h-px bg-border/70" aria-hidden="true"></div>
-
+          <ProjectSettingsActionsSection project={selectedProject} projectEditable={settingsAccess.structure} />
+        {:else}
           <fieldset class="contents" disabled={!settingsAccess.tasks}>
           <ProjectSettingsTagsSection
             theme={theme.current}
@@ -1023,6 +1029,7 @@
             {submitPriority}
           />
           </fieldset>
+        {/if}
 </ProjectSettingsPanelShell>
 {/if}
 

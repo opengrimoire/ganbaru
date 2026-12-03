@@ -11,6 +11,10 @@ const store = vi.hoisted(() => ({
   hostableViewTypes: [] as ProjectHostedViewType[],
   activeViewId: null as string | null,
   addView: vi.fn(),
+  renameView: vi.fn(),
+  reorderViews: vi.fn(),
+  removeView: vi.fn(),
+  starredViewIds: [] as string[],
 }));
 
 vi.mock("$lib/stores/projects.svelte", () => {
@@ -20,9 +24,20 @@ vi.mock("$lib/stores/projects.svelte", () => {
     get activeViewId() { return store.activeViewId; },
     viewsForProject: (projectId: string) => projectViewsFor(store.views, projectId, store.hostableViewTypes),
     addView: store.addView,
+    renameView: store.renameView,
+    reorderViews: store.reorderViews,
+    removeView: store.removeView,
+    isViewStarred: (viewId: string) => store.starredViewIds.includes(viewId),
+    setViewStarred: (viewId: string, starred: boolean) => {
+      store.starredViewIds = starred ? [...store.starredViewIds, viewId] : store.starredViewIds.filter((id) => id !== viewId);
+    },
   });
   return { getProjects, useProjects: getProjects };
 });
+
+vi.mock("$lib/stores/project-people.svelte", () => ({
+  getProjectPeople: () => ({ read: () => ({ phase: "idle" }), ensure: () => undefined }),
+}));
 
 const PROJECT_ID = "project-a";
 
@@ -61,6 +76,10 @@ beforeEach(() => {
   store.hostableViewTypes = ["notes", "chat"];
   store.activeViewId = "list";
   store.addView.mockReset();
+  store.renameView.mockReset().mockResolvedValue(undefined);
+  store.reorderViews.mockReset().mockResolvedValue(undefined);
+  store.removeView.mockReset().mockResolvedValue(undefined);
+  store.starredViewIds = [];
 });
 
 afterEach(async () => {
@@ -163,5 +182,66 @@ describe("ProjectMobileViewSwitcher", () => {
     expect(store.addView).toHaveBeenCalledWith(PROJECT_ID, "kanban");
     expect(onSelectView.mock.calls[0][0]).toMatchObject({ id: "added", viewType: "kanban" });
     expect(openMenu()).toBeNull();
+  });
+  it("turns the menu into a view's actions and goes back to the list", () => {
+    render();
+    switcher().click();
+    flushSync();
+    document.body.querySelector<HTMLButtonElement>('[data-project-mobile-view-actions="list"]')?.click();
+    flushSync();
+    const menu = document.body.querySelector<HTMLElement>('[data-project-mobile-view-menu="list"]');
+    expect(menu?.textContent).toContain("Backlog");
+    expect(menu?.querySelector('[role="menuitemradio"]')).toBeNull();
+
+    menu?.querySelector<HTMLButtonElement>("button")?.click();
+    flushSync();
+    expect(document.body.querySelector("[data-project-mobile-view-menu]")).toBeNull();
+    expect(openMenu()?.querySelectorAll('[role="menuitemradio"]')).toHaveLength(3);
+  });
+
+  it("renames a view in place and moves it only within the list", () => {
+    render();
+    switcher().click();
+    flushSync();
+    document.body.querySelector<HTMLButtonElement>('[data-project-mobile-view-actions="overview"]')?.click();
+    flushSync();
+    const buttons = () => [...(document.body.querySelector("[data-project-mobile-view-menu]")?.querySelectorAll<HTMLButtonElement>("button") ?? [])];
+    const byText = (text: string) => buttons().find((button) => button.textContent?.trim() === text);
+    expect(byText("Move up")?.getAttribute("aria-disabled")).toBe("true");
+    byText("Move up")?.click();
+    expect(store.reorderViews).not.toHaveBeenCalled();
+    byText("Move down")?.click();
+    expect(store.reorderViews).toHaveBeenCalledWith(PROJECT_ID, ["list", "overview", "notes"]);
+
+    byText("Rename view")?.click();
+    flushSync();
+    const input = document.body.querySelector<HTMLInputElement>("[data-project-mobile-view-menu] input");
+    expect(input?.value).toBe("Overview");
+    if (!input) throw new Error("No rename input");
+    input.value = "Summary";
+    input.dispatchEvent(new Event("input"));
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    flushSync();
+    expect(store.renameView).toHaveBeenCalledWith("overview", "Summary");
+    expect(document.body.querySelector("[data-project-mobile-view-menu] input")).toBeNull();
+  });
+
+  it("removes a view only after the confirmation", () => {
+    render();
+    switcher().click();
+    flushSync();
+    document.body.querySelector<HTMLButtonElement>('[data-project-mobile-view-actions="notes"]')?.click();
+    flushSync();
+    const remove = [...(document.body.querySelector("[data-project-mobile-view-menu]")?.querySelectorAll<HTMLButtonElement>("button") ?? [])]
+      .find((button) => button.textContent?.trim() === "Remove view");
+    remove?.click();
+    flushSync();
+    expect(openMenu()).toBeNull();
+    expect(store.removeView).not.toHaveBeenCalled();
+    const confirm = [...document.body.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')]
+      .find((button) => button.textContent?.trim().startsWith("Remove view"));
+    confirm?.click();
+    flushSync();
+    expect(store.removeView).toHaveBeenCalledWith("notes");
   });
 });

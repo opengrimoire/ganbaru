@@ -57,6 +57,7 @@
     railButtonElement = $bindable(null),
     trailingActions = undefined,
     projectViewSwitcher = undefined,
+    projectViews = undefined,
   }: {
     explorerExpanded: boolean;
     showRailButton: boolean;
@@ -70,6 +71,8 @@
     trailingActions?: Snippet;
     /** Phone switcher between the views of the project that hosts Chat, shown in the mobile action row. */
     projectViewSwitcher?: Snippet;
+    /** Desktop strip of the views of the project that hosts Chat, placed before the channel actions. */
+    projectViews?: Snippet;
   } = $props();
 
   const chat = useChat();
@@ -517,6 +520,10 @@
     {/if}
   </div>
   {#if !mobilePresentation}<div class="flex-1"></div>{/if}
+  {#if projectViews && !mobilePresentation}
+    {@render projectViews()}
+    <div class="mx-1 h-4 w-px shrink-0 bg-border" aria-hidden="true" data-project-view-divider></div>
+  {/if}
   {#if visibleActionError}<Notice class="header-action-error max-w-48 text-[0.666667rem]" message={visibleActionError} />{/if}
   <div class={cn("flex shrink-0 items-center", mobilePresentation ? "gap-0" : "gap-1")}>
     {#if selectedFolder?.bindingStatus === "available"}<button type="button" class={toolbarIconButtonClass} title={t("chat.openFolder")} aria-label={t("chat.openFolder")} onclick={() => openFolder(selectedFolder.workingFolder.id)}><FolderOpen size={mobilePresentation ? 16 : 14} strokeWidth={mobilePresentation ? 1.75 : undefined} /></button>{/if}

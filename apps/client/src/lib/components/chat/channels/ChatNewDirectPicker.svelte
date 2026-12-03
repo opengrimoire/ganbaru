@@ -129,6 +129,7 @@
   mode="single"
   pick={pickState}
   {horizontalAlign}
+  footerAction={{ label: t("collaboration.privateChat.newMember"), run: () => undefined }}
   onPick={(person) => void choose(person)}
   {onClose}
 />

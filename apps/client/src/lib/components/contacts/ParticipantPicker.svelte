@@ -2,6 +2,7 @@
   import { onMount, type Snippet } from "svelte";
   import Bot from "@lucide/svelte/icons/bot";
   import LoaderCircle from "@lucide/svelte/icons/loader-circle";
+  import Plus from "@lucide/svelte/icons/plus";
   import UserRoundPlus from "@lucide/svelte/icons/user-round-plus";
   import X from "@lucide/svelte/icons/x";
   import { agentNeedsSetupHere } from "$lib/chat/agents/agent-setup";
@@ -60,6 +61,7 @@
     onPick,
     onClose,
     onNewAgent,
+    footerAction = null,
   }: {
     /** Trigger the desktop panel anchors to; the mobile sheet ignores it. */
     anchor?: HTMLElement | null;
@@ -91,6 +93,8 @@
     onPick?: (person: PickablePerson) => void;
     onClose: () => void;
     onNewAgent?: () => void;
+    /** An entry below a divider at the foot of a single-choice list, the way breadcrumb panels end with a New entry. */
+    footerAction?: { label: string; run: () => void } | null;
   } = $props();
 
   const AVATAR_SIZE = 22;
@@ -303,6 +307,15 @@
       {:else}
         <button type="button" class="picker-button primary control-unavailable" aria-disabled="true">{confirmText}</button>
       {/if}
+    </div>
+  {/if}
+  {#if single && footerAction}
+    <div class={cn("relative z-10 shrink-0 bg-popover p-1.5", mobileLayout && "pb-3")}>
+      <div class="pointer-events-none absolute inset-x-1.5 top-0 border-t border-border/70" aria-hidden="true"></div>
+      <button type="button" class="menu-item justify-center" data-picker-footer-action onclick={footerAction.run}>
+        <Plus size={HEADING_ICON_SIZE} strokeWidth={HEADING_ICON_STROKE} class="shrink-0" aria-hidden="true" />
+        <span class="truncate">{footerAction.label}</span>
+      </button>
     </div>
   {/if}
 {/snippet}

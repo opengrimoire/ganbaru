@@ -8,14 +8,17 @@
 //! A desktop claims the start before founding and records the outcome in the row's state, which
 //! every device of the person then reads. When the named desktop stays silent past
 //! [`START_FAILOVER_MS`], or a claim lapses after [`START_CLAIM_LEASE_MS`], another live desktop
-//! of the person may claim it in turn.
+//! of the person may claim it in turn. A desktop that does not hold the person key hands the
+//! start on at once: it adds itself to the desktops that passed it, and every other live desktop
+//! may claim it right away. The start fails for lack of the key only once every live desktop
+//! passed it.
 //!
 //! Two desktops never found the same start twice: the conversation's root ids derive from the
 //! start id, and the project's authorization log binds a root at most once, so a second founding
 //! is refused before anything of it seals.
 //!
-//! The record is written once. The state leads with its merge rank: waiting, claimed, failed,
-//! discarded, then founded. A later stage always wins a concurrent write, so a discarded request
+//! The record is written once. The state leads with its merge rank: waiting, passed, claimed,
+//! failed, discarded, then founded. A later stage always wins a concurrent write, so a discarded request
 //! never reopens, while a founding that raced a discard still shows its conversation.
 
 use crate::error::CollaborationError;
@@ -72,6 +75,14 @@ const _: () = assert!(
 const _: () = assert!(
     3 + MAX_DEVICE_ID_BYTES + 8 <= ganbaru_sync_contracts::bounds::MAX_COLLABORATION_STATE_BYTES
 );
+const _: () = assert!(
+    3 + MAX_START_PASSED_DESKTOPS * (1 + MAX_DEVICE_ID_BYTES)
+        <= ganbaru_sync_contracts::bounds::MAX_COLLABORATION_STATE_BYTES
+);
+
+/// Most desktops a start records as having passed it. A start that would name more fails for
+/// lack of the person key.
+pub const MAX_START_PASSED_DESKTOPS: usize = 12;
 
 /// The random id of one start.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -183,6 +194,12 @@ pub const FINISHED_START_RETENTION_MS: i64 = 30 * 24 * 60 * 60 * 1000;
 pub enum PrivateStartState {
     /// No desktop has claimed it yet.
     Waiting,
+    /// Desktops without the person key handed it on; any other live desktop may claim it at
+    /// once.
+    Passed {
+        /// The desktops that passed it, at most [`MAX_START_PASSED_DESKTOPS`].
+        by: Vec<String>,
+    },
     /// A desktop is founding it.
     Claimed {
         /// The desktop founding it.
@@ -207,21 +224,34 @@ impl PrivateStartState {
     pub fn rank(&self) -> u8 {
         match self {
             Self::Waiting => 0,
-            Self::Claimed { .. } => 1,
-            Self::Failed(_) => 2,
-            Self::Discarded => 3,
-            Self::Founded { .. } => 4,
+            Self::Passed { .. } => 1,
+            Self::Claimed { .. } => 2,
+            Self::Failed(_) => 3,
+            Self::Discarded => 4,
+            Self::Founded { .. } => 5,
         }
     }
 
     /// Whether a desktop may still act on the start.
     pub fn pending(&self) -> bool {
-        matches!(self, Self::Waiting | Self::Claimed { .. })
+        matches!(
+            self,
+            Self::Waiting | Self::Passed { .. } | Self::Claimed { .. }
+        )
+    }
+
+    /// The desktops that passed the start for lack of the person key, empty unless it was
+    /// passed.
+    pub fn passed_by(&self) -> &[String] {
+        match self {
+            Self::Passed { by } => by,
+            _ => &[],
+        }
     }
 }
 
 /// Highest merge rank a start state carries.
-pub const MAX_START_STATE_RANK: u8 = 4;
+pub const MAX_START_STATE_RANK: u8 = 5;
 
 /// One start: who asked, which desktop acts, the request, and where it stands.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -308,6 +338,7 @@ impl PrivateStart {
     pub fn discard(&mut self) -> Result<(), CollaborationError> {
         match self.state {
             PrivateStartState::Waiting
+            | PrivateStartState::Passed { .. }
             | PrivateStartState::Claimed { .. }
             | PrivateStartState::Failed(_) => {
                 self.state = PrivateStartState::Discarded;
@@ -319,16 +350,46 @@ impl PrivateStart {
         }
     }
 
+    /// Records that the desktop `device_id`, which lacks the person key, hands the waiting or
+    /// passed start on. The start fails with [`StartFailure::KeyUnavailable`] once every desktop
+    /// in `live_desktops` passed it, or once no more desktops fit. Returns whether it failed.
+    pub fn pass(
+        &mut self,
+        device_id: &str,
+        live_desktops: &[&str],
+    ) -> Result<bool, CollaborationError> {
+        let mut by = match &self.state {
+            PrivateStartState::Waiting => Vec::new(),
+            PrivateStartState::Passed { by } => by.clone(),
+            _ => return Err(CollaborationError::NotPending),
+        };
+        validate_device_id(device_id).map_err(|_| CollaborationError::Endpoint)?;
+        if !by.iter().any(|passed| passed == device_id) {
+            by.push(device_id.to_string());
+        }
+        let exhausted = by.len() >= MAX_START_PASSED_DESKTOPS
+            || live_desktops
+                .iter()
+                .all(|desktop| by.iter().any(|passed| passed == desktop));
+        if exhausted {
+            self.state = PrivateStartState::Failed(StartFailure::KeyUnavailable);
+        } else {
+            self.state = PrivateStartState::Passed { by };
+        }
+        Ok(exhausted)
+    }
+
     /// Whether the live desktop `device_id` may claim this start at `now_ms`: the named desktop
-    /// at once, any other once the named one stayed silent past [`START_FAILOVER_MS`], the
-    /// claiming desktop again to resume, and any other once the claim lapsed after
-    /// [`START_CLAIM_LEASE_MS`].
+    /// at once, any other once the named one stayed silent past [`START_FAILOVER_MS`], any
+    /// desktop that did not pass a passed start at once, the claiming desktop again to resume,
+    /// and any other once the claim lapsed after [`START_CLAIM_LEASE_MS`].
     pub fn due_for(&self, device_id: &str, now_ms: i64) -> bool {
         match &self.state {
             PrivateStartState::Waiting => {
                 self.actor == device_id
                     || now_ms.saturating_sub(self.created_at_ms) >= START_FAILOVER_MS
             }
+            PrivateStartState::Passed { by } => !by.iter().any(|passed| passed == device_id),
             PrivateStartState::Claimed {
                 device_id: claimer,
                 at_ms,
@@ -343,7 +404,9 @@ impl PrivateStart {
     /// the requesting device is no longer `requester_live` in the personal log.
     pub fn prunable(&self, now_ms: i64, arrived: bool, requester_live: bool) -> bool {
         match self.state {
-            PrivateStartState::Waiting | PrivateStartState::Claimed { .. } => false,
+            PrivateStartState::Waiting
+            | PrivateStartState::Passed { .. }
+            | PrivateStartState::Claimed { .. } => false,
             PrivateStartState::Founded { .. } => arrived || !requester_live,
             PrivateStartState::Failed(_) | PrivateStartState::Discarded => {
                 !requester_live
@@ -428,6 +491,13 @@ impl PrivateStart {
                 state.bytes_u8(device_id.as_bytes());
                 state.i64(*at_ms);
             }
+            PrivateStartState::Passed { by } => {
+                state.u8(5);
+                state.u8(u8::try_from(by.len()).unwrap_or(u8::MAX));
+                for device_id in by {
+                    state.bytes_u8(device_id.as_bytes());
+                }
+            }
         }
         state.into_bytes()
     }
@@ -488,6 +558,22 @@ impl PrivateStart {
                     device_id,
                     at_ms: reader.i64()?,
                 }
+            }
+            5 => {
+                let count = usize::from(reader.u8()?);
+                if count == 0 || count > MAX_START_PASSED_DESKTOPS {
+                    return Err(CodecError::Bounds("passed desktops").into());
+                }
+                let mut by = Vec::with_capacity(count);
+                for _ in 0..count {
+                    let device_id = read_text_u8(&mut reader, MAX_DEVICE_ID_BYTES, "device id")?;
+                    validate_device_id(&device_id).map_err(|_| CollaborationError::Endpoint)?;
+                    if by.contains(&device_id) {
+                        return Err(malformed("repeated passed desktop"));
+                    }
+                    by.push(device_id);
+                }
+                PrivateStartState::Passed { by }
             }
             _ => return Err(malformed("start state")),
         };

@@ -3,9 +3,9 @@
 
 use crate::{
     CollaborationError, CollaborationRecords, FINISHED_START_RETENTION_MS,
-    MAX_PRIVATE_CHANNEL_MEMBERS, MAX_START_STATE_RANK, PrivateStart, PrivateStartId,
-    PrivateStartRequest, PrivateStartState, RecordKind, START_CLAIM_LEASE_MS, START_FAILOVER_MS,
-    StartCandidate, StartFailure, StoredRecord, choose_start_actor, start_row,
+    MAX_PRIVATE_CHANNEL_MEMBERS, MAX_START_PASSED_DESKTOPS, MAX_START_STATE_RANK, PrivateStart,
+    PrivateStartId, PrivateStartRequest, PrivateStartState, RecordKind, START_CLAIM_LEASE_MS,
+    START_FAILOVER_MS, StartCandidate, StartFailure, StoredRecord, choose_start_actor, start_row,
 };
 use ganbaru_contacts::{PersonKeyPair, PersonPublicKey};
 
@@ -190,6 +190,71 @@ fn every_state_round_trips_through_its_row() {
 }
 
 #[test]
+fn a_desktop_without_the_key_hands_the_start_on_until_every_live_desktop_passed_it() {
+    let live = ["desktop-1", "desktop-2", "desktop-3"];
+    let mut start = direct();
+    assert!(!start.pass("desktop-1", &live).expect("desktop-1 passes it"));
+    assert_eq!(
+        start.state,
+        PrivateStartState::Passed {
+            by: vec!["desktop-1".to_string()]
+        }
+    );
+    assert!(start.state.pending());
+    assert_eq!(reload(&start), start);
+    assert!(!start.due_for("desktop-1", NOW), "a passing desktop waits");
+    assert!(
+        start.due_for("desktop-2", NOW),
+        "another desktop acts at once, before the failover delay"
+    );
+    assert!(
+        !start
+            .pass("desktop-1", &live)
+            .expect("passing twice keeps one entry")
+    );
+    assert_eq!(start.state.passed_by(), ["desktop-1".to_string()]);
+    assert!(!start.pass("desktop-2", &live).expect("desktop-2 passes it"));
+    assert_eq!(reload(&start), start);
+
+    let mut claimed = start.clone();
+    claimed
+        .claim("desktop-3", NOW)
+        .expect("a desktop with the key claims it");
+    assert_eq!(
+        claimed.pass("desktop-3", &live),
+        Err(CollaborationError::NotPending),
+        "a claimed start is not passed"
+    );
+
+    assert!(
+        start
+            .pass("desktop-3", &live)
+            .expect("the last desktop passes it")
+    );
+    assert_eq!(
+        start.state,
+        PrivateStartState::Failed(StartFailure::KeyUnavailable)
+    );
+
+    let mut alone = direct();
+    assert!(
+        alone.pass("desktop-1", &["desktop-1"]).expect("pass it"),
+        "the only desktop fails it at once"
+    );
+
+    let mut crowded = direct();
+    let many: Vec<String> = (0..=MAX_START_PASSED_DESKTOPS)
+        .map(|index| format!("desktop-{index}"))
+        .collect();
+    let many: Vec<&str> = many.iter().map(String::as_str).collect();
+    let mut failed = false;
+    for desktop in &many[..MAX_START_PASSED_DESKTOPS] {
+        failed = crowded.pass(desktop, &many).expect("pass it");
+    }
+    assert!(failed, "a start that cannot name another desktop fails");
+}
+
+#[test]
 fn a_later_stage_outranks_an_earlier_one() {
     let waiting = direct();
     let mut claimed = waiting.clone();
@@ -200,8 +265,13 @@ fn a_later_stage_outranks_an_earlier_one() {
     discarded.discard().expect("discard it");
     let mut founded = waiting.clone();
     founded.found("conversation-1").expect("found it");
+    let mut passed = waiting.clone();
+    passed
+        .pass("desktop-1", &["desktop-1", "desktop-2"])
+        .expect("pass it");
     let rank = |start: &PrivateStart| start_row(start).state[..2].to_string();
-    assert!(rank(&waiting) < rank(&claimed));
+    assert!(rank(&waiting) < rank(&passed));
+    assert!(rank(&passed) < rank(&claimed));
     assert!(rank(&claimed) < rank(&failed));
     assert!(rank(&failed) < rank(&discarded));
     assert!(rank(&discarded) < rank(&founded));

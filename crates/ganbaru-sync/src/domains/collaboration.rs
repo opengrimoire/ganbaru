@@ -194,9 +194,9 @@ pub const MAX_PROVIDER_LABEL_CHARS: usize = 40;
 /// Largest `state` text.
 pub const MAX_STATE_CHARS: usize = 2 * MAX_COLLABORATION_STATE_BYTES;
 
-/// Highest merge rank a state carries: a private conversation start has five lifecycle stages,
+/// Highest merge rank a state carries: a private conversation start has six lifecycle stages,
 /// the most of any record.
-pub const MAX_STATE_RANK: u8 = 4;
+pub const MAX_STATE_RANK: u8 = 5;
 
 /// The merge rank a state text leads with, or `None` for a state that does not decode.
 pub fn state_rank(state: &str) -> Option<u8> {
@@ -461,7 +461,8 @@ mod tests {
         assert_eq!(state(text("00")), Ok(()));
         assert_eq!(state(text("0204")), Ok(()));
         assert_eq!(state(text("0403")), Ok(()));
-        assert!(state(text("05")).is_err(), "no record has a sixth stage");
+        assert_eq!(state(text("05")), Ok(()));
+        assert!(state(text("06")).is_err(), "no record has a seventh stage");
         assert!(state(text("")).is_err(), "no rank byte");
         assert!(state(Field::Integer(1)).is_err());
         let too_long = "00".repeat(MAX_COLLABORATION_STATE_BYTES + 1);

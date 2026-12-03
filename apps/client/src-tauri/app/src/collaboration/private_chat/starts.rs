@@ -11,7 +11,9 @@
 //! A desktop claims the start with a compare-and-set of its state, runs the same founding a
 //! create on that desktop runs, and records the outcome: founded with the conversation id, or
 //! failed with the reason. Another live desktop claims a start whose named desktop stayed silent,
-//! or whose claim lapsed. The conversation's ids derive from the start id, so a second founding
+//! or whose claim lapsed. A desktop without the person key passes the start on to the others at
+//! once, and the start fails for lack of the key only once every live desktop passed it. The
+//! conversation's ids derive from the start id, so a second founding
 //! of the same start names a root the project's log already bound and is refused there. A
 //! discard that lands before the claim stops the founding; a founding that placed its bind
 //! before it saw the discard records its conversation over the discard.
@@ -461,8 +463,8 @@ async fn record_start(
     })
 }
 
-/// The desktop a new start names: the personal log's live desktops, skipping each one whose
-/// start failed for lack of the person key while that failure stands.
+/// The desktop a new start names: the personal log's live desktops, skipping each one that
+/// reported lacking the person key, by passing a start or failing one, while that report stands.
 pub(super) fn start_actor(
     authorization: Option<&AuthorizationView>,
     records: &CollaborationRecords,
@@ -471,11 +473,21 @@ pub(super) fn start_actor(
     let refused: Vec<&str> = records
         .starts
         .values()
-        .filter(|start| start.state == PrivateStartState::Failed(StartFailure::KeyUnavailable))
-        .map(|start| start.actor.as_str())
+        .flat_map(|start| {
+            let failed = (start.state == PrivateStartState::Failed(StartFailure::KeyUnavailable))
+                .then_some(start.actor.as_str());
+            failed
+                .into_iter()
+                .chain(start.state.passed_by().iter().map(String::as_str))
+        })
         .collect();
-    let candidates: Vec<StartCandidate> = view
-        .devices
+    let candidates = start_candidates(view);
+    choose_start_actor(&view.anchor_device_id, &candidates, &refused).map(str::to_string)
+}
+
+/// The devices of the personal log as the choice of an acting desktop reads them.
+fn start_candidates(view: &AuthorizationView) -> Vec<StartCandidate> {
+    view.devices
         .iter()
         .map(|device| StartCandidate {
             device_id: device.device_id.clone(),
@@ -483,8 +495,22 @@ pub(super) fn start_actor(
             enrolled_revision: device.enrolled_revision,
             live: device.removed_revision.is_none() && !device.held,
         })
-        .collect();
-    choose_start_actor(&view.anchor_device_id, &candidates, &refused).map(str::to_string)
+        .collect()
+}
+
+/// The live desktops of the personal log, or only `device_id` when there is no personal log.
+pub(super) fn live_desktops(
+    authorization: Option<&AuthorizationView>,
+    device_id: &str,
+) -> Vec<String> {
+    match authorization {
+        Some(view) => start_candidates(view)
+            .into_iter()
+            .filter(|candidate| candidate.desktop && candidate.live)
+            .map(|candidate| candidate.device_id)
+            .collect(),
+        None => vec![device_id.to_string()],
+    }
 }
 
 /// The starts of `project_id` to list, oldest first: pending, failed, or founded, while the
@@ -744,6 +770,9 @@ pub(in crate::collaboration) async fn act_on_starts<R: Runtime>(
         return Ok(pruned);
     }
     let device_id = crate::vault::ensure_device_id(app)?;
+    let vault_id = crate::vault::active_vault_id(app)?;
+    let authorization = crate::sync::personal_authorization(&pool, &vault_id).await?;
+    let desktops = live_desktops(authorization.as_ref(), &device_id);
     let signer = super::DeviceSigner::of(app).await?;
     let runtime = app.state::<ganbaru_sync_replica::service::SyncRuntime>();
     let acted = act_on_starts_with(
@@ -754,6 +783,7 @@ pub(in crate::collaboration) async fn act_on_starts<R: Runtime>(
             own: &identity.public_key,
             device_id: &device_id,
             holds_person_key: identity.key.is_some(),
+            live_desktops: &desktops,
             scopes: &ShareableScopes::released(),
             child_spaces: ChildSpaces::released(),
         },
@@ -774,6 +804,9 @@ pub(super) struct Actor<'a> {
     pub(super) device_id: &'a str,
     /// Whether this desktop holds the person key a founding signs with.
     pub(super) holds_person_key: bool,
+    /// The live desktops of the personal log, which a start passes through before it fails for
+    /// lack of the person key.
+    pub(super) live_desktops: &'a [String],
     pub(super) scopes: &'a ShareableScopes,
     pub(super) child_spaces: ChildSpaces,
 }
@@ -804,8 +837,9 @@ pub(super) async fn act_on_starts_with(
 }
 
 /// Claims the due start `start`, founds its conversation, and records the outcome. A desktop
-/// without the person key claims nothing: the named one records that it cannot found while the
-/// start still waits, and any other leaves the start to a desktop that can.
+/// without the person key claims nothing: it passes a waiting or passed start on to the other
+/// live desktops, which fails it only once every one of them passed it, and leaves a lapsed
+/// claim to a desktop that can found.
 #[cfg(desktop)]
 async fn act_on_start(
     actor: &Actor<'_>,
@@ -813,14 +847,15 @@ async fn act_on_start(
     now_ms: i64,
 ) -> Result<bool, CollaborationError> {
     if !actor.holds_person_key {
-        if start.actor != actor.device_id || start.state != PrivateStartState::Waiting {
+        if matches!(start.state, PrivateStartState::Claimed { .. }) {
             return Ok(false);
         }
-        let mut failed = start.clone();
-        failed
-            .fail(StartFailure::KeyUnavailable)
+        let desktops: Vec<&str> = actor.live_desktops.iter().map(String::as_str).collect();
+        let mut passed = start.clone();
+        passed
+            .pass(actor.device_id, &desktops)
             .map_err(not_pending)?;
-        return move_start(actor.pool, &start.state, &failed).await;
+        return move_start(actor.pool, &start.state, &passed).await;
     }
     let Some(claimed) = claim_start(actor.pool, start, actor.device_id, now_ms).await? else {
         return Ok(false);

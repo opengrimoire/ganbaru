@@ -972,12 +972,28 @@ impl Anchor {
             .await
     }
 
-    /// Acts on the starts due on this desktop at `now_ms`, holding the person key.
+    /// Acts on the starts due on this desktop at `now_ms`, as one that holds the person key or
+    /// not, among the live desktops of the personal log.
     async fn act_at(&self, holds_person_key: bool, now_ms: i64) -> bool {
+        let device_id = self.device_id();
+        let authorization = self.authorization().await;
+        let desktops = super::starts::live_desktops(Some(&authorization), &device_id);
+        self.act_as(&device_id, holds_person_key, &desktops, now_ms)
+            .await
+    }
+
+    /// Acts on the starts due at `now_ms` as the desktop `device_id` of this vault, among the
+    /// live desktops `desktops`.
+    async fn act_as(
+        &self,
+        device_id: &str,
+        holds_person_key: bool,
+        desktops: &[String],
+        now_ms: i64,
+    ) -> bool {
         let records = crate::contacts::collaboration::load(&self.pool)
             .await
             .expect("load the records");
-        let device_id = self.device_id();
         let own = self.alice.public_key();
         let scopes = open_scopes();
         let actor = super::starts::Actor {
@@ -985,8 +1001,9 @@ impl Anchor {
             runtime: &self.runtime,
             signer: &self.signer,
             own: &own,
-            device_id: &device_id,
+            device_id,
             holds_person_key,
+            live_desktops: desktops,
             scopes: &scopes,
             child_spaces: ChildSpaces::released(),
         };
@@ -1012,6 +1029,7 @@ impl Anchor {
             own: &own,
             device_id: &device_id,
             holds_person_key: true,
+            live_desktops: std::slice::from_ref(&device_id),
             scopes: &scopes,
             child_spaces: ChildSpaces::released(),
         };
@@ -1123,9 +1141,20 @@ async fn a_phone_start_is_founded_by_the_desktop_and_admits_the_other_person() {
     let listed = anchor.listed().await;
     let starts = listed["starts"].as_array().expect("starts");
     assert_eq!(starts.len(), 2, "{listed}");
-    assert_eq!(starts[0]["kind"], "direct", "{listed}");
-    assert_eq!(starts[0]["failure"], serde_json::Value::Null, "{listed}");
-    assert_eq!(starts[1]["name"], "design", "{listed}");
+    // Both starts carry the same time, so their order follows their random ids.
+    let listed_start = |id: &str| {
+        starts
+            .iter()
+            .find(|start| start["startId"] == id)
+            .unwrap_or_else(|| panic!("start {id} is listed: {listed}"))
+    };
+    assert_eq!(listed_start(&direct_id)["kind"], "direct", "{listed}");
+    assert_eq!(
+        listed_start(&direct_id)["failure"],
+        serde_json::Value::Null,
+        "{listed}"
+    );
+    assert_eq!(listed_start(&channel_id)["name"], "design", "{listed}");
 
     assert!(anchor.act(true).await);
     let ganbaru_collaboration::PrivateStartState::Founded { conversation_id } =
@@ -1271,6 +1300,73 @@ async fn another_desktop_founds_a_start_once_its_named_desktop_stays_silent() {
         .settle(|| anchor.admits_only(&conversation_id, &bob))
         .await;
     assert_eq!(conversation_count(&anchor.pool).await, before + 1);
+}
+
+#[tokio::test]
+async fn a_named_desktop_without_the_key_hands_the_start_to_one_that_holds_it() {
+    let anchor = Anchor::sharing("private-start-handoff").await;
+    let bob = PersonKeyPair::generate().expect("bob").1.public_key();
+    anchor.invite(bob).await;
+    let before = conversation_count(&anchor.pool).await;
+    let created = super::super::scoped::now_ms();
+    let keyless = "desktop-keyless";
+    let start = anchor.start_naming(keyless, &bob, created).await;
+    let start_id = start.id.to_hex();
+    let desktops = vec![keyless.to_string(), anchor.device_id()];
+
+    assert!(anchor.act_as(keyless, false, &desktops, created).await);
+    assert_eq!(
+        anchor.start(&start_id).await.state,
+        ganbaru_collaboration::PrivateStartState::Passed {
+            by: vec![keyless.to_string()]
+        },
+        "the named desktop passes the start instead of failing it"
+    );
+    assert!(
+        !anchor.act_as(keyless, false, &desktops, created).await,
+        "a desktop that passed the start leaves it"
+    );
+    let records = crate::contacts::collaboration::load(&anchor.pool)
+        .await
+        .expect("load the records");
+    let authorization = anchor.authorization().await;
+    assert_eq!(
+        super::starts::start_actor(Some(&authorization), &records),
+        Some(anchor.device_id())
+    );
+
+    assert!(
+        anchor.act_at(true, created).await,
+        "a desktop holding the key founds it before the failover delay"
+    );
+    let conversation_id = founded_conversation(&anchor.start(&start_id).await);
+    anchor
+        .settle(|| anchor.admits_only(&conversation_id, &bob))
+        .await;
+    assert_eq!(conversation_count(&anchor.pool).await, before + 1);
+}
+
+#[tokio::test]
+async fn a_start_fails_for_lack_of_the_key_once_every_live_desktop_passed_it() {
+    let anchor = Anchor::sharing("private-start-all-keyless").await;
+    let bob = PersonKeyPair::generate().expect("bob").1.public_key();
+    anchor.invite(bob).await;
+    let before = conversation_count(&anchor.pool).await;
+    let created = super::super::scoped::now_ms();
+    let start = anchor.start_naming("desktop-a", &bob, created).await;
+    let start_id = start.id.to_hex();
+    let desktops = vec!["desktop-a".to_string(), "desktop-b".to_string()];
+
+    assert!(anchor.act_as("desktop-a", false, &desktops, created).await);
+    assert!(anchor.start(&start_id).await.state.pending());
+    assert!(anchor.act_as("desktop-b", false, &desktops, created).await);
+    assert_eq!(
+        anchor.start(&start_id).await.state,
+        ganbaru_collaboration::PrivateStartState::Failed(
+            ganbaru_collaboration::StartFailure::KeyUnavailable
+        )
+    );
+    assert_eq!(conversation_count(&anchor.pool).await, before);
 }
 
 #[tokio::test]

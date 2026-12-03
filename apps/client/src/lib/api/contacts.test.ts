@@ -143,6 +143,19 @@ describe("command wrappers", () => {
     });
   });
 
+  it("sends a member request by the person's key and the chosen trust", async () => {
+    invokeMock.mockResolvedValue({ identity, contacts: [], requests: [] });
+    const { sendMemberContactRequest } = await import("./contacts");
+    await expect(sendMemberContactRequest("key-b", { inviteTrust: "until_revoked", messageTrust: "once" })).resolves.toEqual({
+      identity,
+      contacts: [],
+      requests: [],
+    });
+    expect(invokeMock).toHaveBeenCalledWith("contacts_send_member_request", {
+      request: { publicKey: "key-b", inviteTrust: "until_revoked", messageTrust: "once" },
+    });
+  });
+
   it("sends camera frames as plain arrays and returns the decoded text", async () => {
     invokeMock.mockResolvedValue("GANB-decoded");
     const { decodeContactCardQr } = await import("./contacts");

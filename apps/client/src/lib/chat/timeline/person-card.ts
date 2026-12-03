@@ -1,4 +1,5 @@
 import type { ChatConversationPersonRead } from "$lib/chat/contracts";
+import type { ContactRequest } from "$lib/api/contacts";
 import { keyHue } from "$lib/components/sharing/person-color";
 import type { ChatMessageAuthorView } from "./organizational-message-model";
 
@@ -150,4 +151,39 @@ export type PersonBlockOffer = "block" | "unblock" | null;
 export function personBlockOffer(subject: ChatPersonCardSubject, blockedKeys: ReadonlySet<string>): PersonBlockOffer {
   if (subject.kind !== "person" || subject.personKey === null) return null;
   return blockedKeys.has(subject.personKey) ? "unblock" : "block";
+}
+
+/** What a card offers about adding the person as a contact, with the pending request it acts on. */
+export type PersonContactOffer =
+  | { kind: "add"; personKey: string }
+  | { kind: "sent"; request: ContactRequest }
+  | { kind: "received"; request: ContactRequest };
+
+/** The reader's contacts as a card weighs them. */
+export interface PersonContactsView {
+  /** The public keys of the reader's contacts. */
+  contactKeys: ReadonlySet<string>;
+  /** The public keys of the people the reader blocked. */
+  blockedKeys: ReadonlySet<string>;
+  /** The reader's pending requests, sent and received. */
+  pendingRequests: readonly ContactRequest[];
+}
+
+/**
+ * The contact action a card offers: answering a request the person sent, cancelling one the reader sent, or adding a
+ * current member whose key is known. A contact, a blocked person, and a published agent get none.
+ *
+ * @param subject The card subject.
+ * @param view The reader's contacts, blocks, and pending requests.
+ */
+export function personContactOffer(subject: ChatPersonCardSubject, view: PersonContactsView): PersonContactOffer | null {
+  if (subject.kind !== "person" || subject.personKey === null) return null;
+  const personKey = subject.personKey;
+  if (view.contactKeys.has(personKey) || view.blockedKeys.has(personKey)) return null;
+  const pending = view.pendingRequests.filter((request) => request.publicKey === personKey && request.state === "pending");
+  const received = pending.find((request) => request.direction === "received");
+  if (received) return { kind: "received", request: received };
+  const sent = pending.find((request) => request.direction === "sent");
+  if (sent) return { kind: "sent", request: sent };
+  return subject.standing === "member" ? { kind: "add", personKey } : null;
 }

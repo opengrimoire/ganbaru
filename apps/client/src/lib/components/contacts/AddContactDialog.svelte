@@ -5,6 +5,7 @@
   import MobilePairingScanner from "$lib/components/vault/handoff/MobilePairingScanner.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
+  import { describeContactSendError } from "$lib/contacts/presentation";
   import { trustKindForDuration } from "$lib/contacts/trust";
   import { BUILD_PLATFORM_PROFILE } from "$lib/platform";
   import { getContacts } from "$lib/stores/contacts.svelte";
@@ -69,7 +70,7 @@
     return null;
   });
   const message = $derived.by(() => {
-    if (sendError) return describeSendError(sendError);
+    if (sendError) return describeContactSendError(t, sendError);
     if (parseError) return t("contacts.addContact.invalid");
     if (scanFailed) return t("contacts.addContact.scanFailed");
     return blocker;
@@ -99,29 +100,6 @@
       parseTimer = null;
     };
   });
-
-  function describeSendError(error: ContactsErrorCode): string {
-    switch (error) {
-      case "invalid_card":
-        return t("contacts.addContact.invalid");
-      case "card_revoked":
-        return t("contacts.addContact.revoked");
-      case "recipient_unreachable":
-        return t("contacts.addContact.unreachable");
-      case "mailbox_full":
-        return t("contacts.addContact.mailboxFull");
-      case "own_mailbox_missing":
-        return t("contacts.addContact.ownMailboxMissing");
-      case "key_unavailable":
-        return t("contacts.card.keyPending");
-      case "identity_unavailable":
-        return t("contacts.addContact.identityPending");
-      case "profile_incomplete":
-        return t("contacts.card.profileIncomplete");
-      default:
-        return t("contacts.addContact.failed");
-    }
-  }
 
   /** Whether sending the same code again can succeed, and nothing else has to change first. */
   function canResend(error: ContactsErrorCode): boolean {

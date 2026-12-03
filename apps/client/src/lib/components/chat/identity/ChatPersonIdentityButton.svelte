@@ -1,6 +1,7 @@
 <script lang="ts">
   import Ban from "@lucide/svelte/icons/ban";
   import MessageCircle from "@lucide/svelte/icons/message-circle";
+  import UserPlus from "@lucide/svelte/icons/user-plus";
   import {
     listPrivateConversations,
     normalizeCollaborationError,
@@ -14,16 +15,19 @@
     differingPublishedName,
     personBlockOffer,
     personCardAvatar,
+    personContactOffer,
     type ChatPersonCardSubject,
   } from "$lib/chat/timeline/person-card";
-  import { normalizeContactsError, type ContactsErrorCode } from "$lib/api/contacts";
+  import { normalizeContactsError, type ContactsErrorCode, type ContactTrustChoice } from "$lib/api/contacts";
   import ConfirmDialog from "$lib/components/ui/ConfirmDialog.svelte";
   import { addedFullName } from "$lib/contacts/names";
-  import { contactsMutationErrorKey } from "$lib/contacts/presentation";
+  import { contactsMutationErrorKey, describeContactSendError } from "$lib/contacts/presentation";
+  import { trustKindForDuration } from "$lib/contacts/trust";
   import { isolateText } from "$lib/i18n/formatters";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { useChat } from "$lib/stores/chat.svelte";
   import { getContacts } from "$lib/stores/contacts.svelte";
+  import { getPreferences } from "$lib/stores/preferences.svelte";
   import ChatIdentityPopover, { type IdentityPresentation } from "./ChatIdentityPopover.svelte";
   import ChatSharedAuthorAvatar from "./ChatSharedAuthorAvatar.svelte";
 
@@ -47,6 +51,12 @@
     | { phase: "confirming"; personKey: string; name: string }
     | { phase: "saving"; personKey: string }
     | { phase: "failed"; personKey: string; code: ContactsErrorCode };
+
+  /** A contact request action of the card, keyed by the person it acts on so a failure shows on their card only. */
+  type ContactStep =
+    | { phase: "idle" }
+    | { phase: "saving"; personKey: string }
+    | { phase: "failed"; personKey: string; code: ContactsErrorCode; sending: boolean };
 
   /**
    * The identity card of another person or another person's published agent in a shared conversation, opened the same
@@ -78,6 +88,8 @@
   let action = $state<DirectMessageAction>({ phase: "hidden" });
   let actionRequest = 0;
   let blockStep = $state.raw<BlockStep>({ phase: "idle" });
+  let contactStep = $state.raw<ContactStep>({ phase: "idle" });
+  const preferences = getPreferences();
 
   const shown = $derived(loadedSubject ?? subject);
   const wanted = $derived(open || previewPending);
@@ -96,6 +108,28 @@
       ? t(`contacts.list.error.${contactsMutationErrorKey(blockStep.code)}`)
       : null,
   );
+  const contactOffer = $derived(contacts.loaded
+    ? personContactOffer(shown, {
+      contactKeys: new Set(contacts.activeContacts.map((contact) => contact.publicKey)),
+      blockedKeys,
+      pendingRequests: contacts.requests,
+    })
+    : null);
+  const contactSaving = $derived(contactStep.phase === "saving");
+  const contactFailure = $derived(
+    contactStep.phase === "failed" && shown.kind === "person" && shown.personKey === contactStep.personKey
+      ? describeContactFailure(contactStep.code, contactStep.sending)
+      : null,
+  );
+
+  /**
+   * Why a contact request action failed. A missing card means the person publishes none in a space the user shares,
+   * such as before their profile reached it.
+   */
+  function describeContactFailure(code: ContactsErrorCode, sending: boolean): string {
+    if (!sending) return t(`contacts.list.error.${contactsMutationErrorKey(code)}`);
+    return code === "invalid_card" ? t("chat.organization.contactCardMissing") : describeContactSendError(t, code);
+  }
 
   const projectId = $derived(chat.directConversation ? null : chat.selectedChannel?.projectId ?? null);
 
@@ -184,6 +218,44 @@
   }
 
   /**
+   * Runs a contact request action for `personKey`, the person the card showed when it started, with `sending` set when
+   * it sends a new request; a failure shows on that person's card.
+   */
+  async function runContactStep(personKey: string, sending: boolean, run: () => Promise<void>): Promise<void> {
+    contactStep = { phase: "saving", personKey };
+    try {
+      await run();
+      contactStep = { phase: "idle" };
+    } catch (error: unknown) {
+      contactStep = { phase: "failed", personKey, code: normalizeContactsError(error).code, sending };
+    }
+  }
+
+  /** The trust a request sent or accepted from a card grants, from the user's contact defaults. */
+  function defaultTrust(): ContactTrustChoice {
+    return {
+      inviteTrust: trustKindForDuration(preferences.contactsInviteTrustDefault),
+      messageTrust: trustKindForDuration(preferences.contactsMessageTrustDefault),
+    };
+  }
+
+  /** Sends, cancels, accepts, or declines the contact request the card offers. */
+  function actOnContact(choice: "add" | "cancel" | "accept" | "decline"): void {
+    const offer = contactOffer;
+    if (offer === null) return;
+    if (offer.kind === "add" && choice === "add") {
+      void runContactStep(offer.personKey, true, () => contacts.sendMemberRequest(offer.personKey, defaultTrust()));
+      return;
+    }
+    if (offer.kind === "add") return;
+    const row = { id: offer.request.id, expectedRevision: offer.request.revision };
+    const personKey = offer.request.publicKey;
+    if (offer.kind === "sent" && choice === "cancel") void runContactStep(personKey, false, () => contacts.cancel(row));
+    if (offer.kind === "received" && choice === "accept") void runContactStep(personKey, false, () => contacts.accept(row, defaultTrust()));
+    if (offer.kind === "received" && choice === "decline") void runContactStep(personKey, false, () => contacts.decline(row));
+  }
+
+  /**
    * Opens or creates the direct conversation with the person, then closes the card with `close`. Where a linked
    * computer starts it instead, the card stays open and says so until the conversation arrives.
    */
@@ -267,10 +339,32 @@
         <p class="identity-description person-card-error" role="alert">{t(`collaboration.share.error.${action.code}`)}</p>
       {/if}
       {#if blockFailure}<p class="identity-description person-card-error" role="alert">{blockFailure}</p>{/if}
+      {#if contactOffer?.kind === "sent"}
+        <p class="identity-description" role="status">{t("chat.organization.contactRequestSent")}</p>
+      {:else if contactOffer?.kind === "received"}
+        <p class="identity-description">{t("chat.organization.contactRequestReceived")}</p>
+      {/if}
+      {#if contactFailure}<p class="identity-description person-card-error" role="alert">{contactFailure}</p>{/if}
     </div>
 
-    {#if action.phase !== "hidden" || blockOffer !== null}
+    {#if action.phase !== "hidden" || blockOffer !== null || contactOffer !== null}
       <footer>
+        {#if contactOffer?.kind === "add"}
+          <button type="button" disabled={contactSaving} aria-busy={contactSaving || undefined} onclick={() => actOnContact("add")}>
+            <UserPlus size={13} />{t("chat.organization.addContact")}
+          </button>
+        {:else if contactOffer?.kind === "sent"}
+          <button type="button" disabled={contactSaving} aria-busy={contactSaving || undefined} onclick={() => actOnContact("cancel")}>
+            {t("chat.organization.cancelContactRequest")}
+          </button>
+        {:else if contactOffer?.kind === "received"}
+          <button type="button" disabled={contactSaving} aria-busy={contactSaving || undefined} onclick={() => actOnContact("accept")}>
+            <UserPlus size={13} />{t("contacts.invitations.accept")}
+          </button>
+          <button type="button" disabled={contactSaving} onclick={() => actOnContact("decline")}>
+            {t("contacts.invitations.decline")}
+          </button>
+        {/if}
         {#if action.phase !== "hidden"}
           <button type="button" disabled={action.phase === "opening" || action.phase === "requested"} aria-busy={action.phase === "opening" || undefined} onclick={() => void messagePerson(close)}>
             <MessageCircle size={13} />{action.phase === "failed" ? t("common.retry") : t("chat.organization.messagePerson")}

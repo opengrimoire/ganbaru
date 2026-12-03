@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ChatConversationPersonRead } from "$lib/chat/contracts";
+import type { ContactRequest } from "$lib/api/contacts";
 import { keyHue } from "$lib/components/sharing/person-color";
 import {
   authorPersonCardSubject,
@@ -8,6 +9,8 @@ import {
   differingPublishedName,
   mentionPersonCardSubject,
   personCardAvatar,
+  personContactOffer,
+  type PersonContactsView,
   type ChatPersonCardSubject,
 } from "./person-card";
 
@@ -119,5 +122,71 @@ describe("card avatars and actions", () => {
     expect(personBlockOffer({ ...member, personKey: null }, new Set())).toBeNull();
     expect(personBlockOffer({ kind: "published_agent", name: "Atlas", ownerName: "Bob", hue: 3, left: false }, new Set()))
       .toBeNull();
+  });
+});
+
+describe("contact offers", () => {
+  const member: ChatPersonCardSubject = {
+    kind: "person", name: "Ana", publishedName: null, fullName: null, personKey: "key-ana", hue: 210, standing: "member",
+  };
+  const request = (direction: ContactRequest["direction"], state: ContactRequest["state"] = "pending"): ContactRequest => ({
+    id: `request-${direction}`,
+    direction,
+    publicKey: "key-ana",
+    contactId: "contact-ana",
+    displayName: "Ana",
+    fullName: null,
+    color: 4,
+    verificationCode: "1234",
+    inviteTrust: "once",
+    messageTrust: "once",
+    state,
+    expiresAt: "2026-12-09T00:00:00Z",
+    lastAttemptAt: null,
+    lastErrorCode: null,
+    revision: 1,
+    createdAt: "2026-12-02T00:00:00Z",
+    updatedAt: "2026-12-02T00:00:00Z",
+  });
+  const view = (patch: Partial<PersonContactsView> = {}): PersonContactsView => ({
+    contactKeys: new Set(),
+    blockedKeys: new Set(),
+    pendingRequests: [],
+    ...patch,
+  });
+
+  it("offers to add a current member who is not yet a contact", () => {
+    expect(personContactOffer(member, view())).toEqual({ kind: "add", personKey: "key-ana" });
+  });
+
+  it("offers nothing for a contact, a blocked person, a published agent, or a person without a key", () => {
+    expect(personContactOffer(member, view({ contactKeys: new Set(["key-ana"]) }))).toBeNull();
+    expect(personContactOffer(member, view({ blockedKeys: new Set(["key-ana"]) }))).toBeNull();
+    expect(personContactOffer({ ...member, personKey: null }, view())).toBeNull();
+    expect(personContactOffer({ kind: "published_agent", name: "Atlas", ownerName: "Ana", hue: 3, left: false }, view()))
+      .toBeNull();
+  });
+
+  it("offers to add only a current member, yet answers their pending requests whatever their standing", () => {
+    expect(personContactOffer({ ...member, standing: "left" }, view())).toBeNull();
+    expect(personContactOffer({ ...member, standing: "unknown" }, view())).toBeNull();
+    const sent = request("sent");
+    expect(personContactOffer({ ...member, standing: "left" }, view({ pendingRequests: [sent] })))
+      .toEqual({ kind: "sent", request: sent });
+  });
+
+  it("shows a sent request as pending and lets a received one be answered first", () => {
+    const sent = request("sent");
+    const received = request("received");
+    expect(personContactOffer(member, view({ pendingRequests: [sent] }))).toEqual({ kind: "sent", request: sent });
+    expect(personContactOffer(member, view({ pendingRequests: [sent, received] })))
+      .toEqual({ kind: "received", request: received });
+  });
+
+  it("ignores finished requests and requests of other people", () => {
+    const declined = request("sent", "declined");
+    const other = { ...request("received"), publicKey: "key-bo" };
+    expect(personContactOffer(member, view({ pendingRequests: [declined, other] })))
+      .toEqual({ kind: "add", personKey: "key-ana" });
   });
 });

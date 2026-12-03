@@ -171,3 +171,4 @@ Run last, since it ends the contact.
 | Exceptions | None recorded |
 
 Do not mark this passed from a source-only run or from two vaults on one desktop.
+| BL3 | After BL2, with B unblocked and still in a project A shares, open B's identity card in that project's Chat on A and choose Add contact. On B, open A's identity card in the same project, then accept there. | A's card shows the request as sent with Cancel. B's card for A shows Accept and Decline, and the request also appears in B's Settings > Contacts. After accepting, both cards offer no contact action and each person is in the other's contact list with the trust defaults. | | |

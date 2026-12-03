@@ -9,6 +9,7 @@ import {
   regenerateLocalCard,
   removeContact,
   sendContactRequest,
+  sendMemberContactRequest,
   syncContactRequests,
   unblockPerson,
   updateContactTrust,
@@ -246,6 +247,10 @@ export function getContacts() {
     },
     sendRequest(cardText: string, trust: ContactTrustChoice): Promise<void> {
       return mutate(() => sendContactRequest(cardText, trust));
+    },
+    /** Sends a request to a person who shares a space with the user, from the card they publish there. */
+    sendMemberRequest(publicKey: string, trust: ContactTrustChoice): Promise<void> {
+      return mutate(() => sendMemberContactRequest(publicKey, trust));
     },
     accept(row: ContactsRowRevision, trust: ContactTrustChoice): Promise<void> {
       return mutate(() => acceptContactRequest(row, trust));

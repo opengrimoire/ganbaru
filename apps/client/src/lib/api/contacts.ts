@@ -316,6 +316,18 @@ export function sendContactRequest(cardText: string, trust: ContactTrustChoice):
   });
 }
 
+/**
+ * Sends a contact request to a person who shares a space with the user, from the signed card they publish there.
+ *
+ * @param publicKey The person's public key as text.
+ * @param trust The trust the person gets once they accept.
+ */
+export function sendMemberContactRequest(publicKey: string, trust: ContactTrustChoice): Promise<ContactsSnapshot> {
+  return invokeContacts("contacts_send_member_request", parseContactsSnapshot, {
+    request: { publicKey, inviteTrust: trust.inviteTrust, messageTrust: trust.messageTrust },
+  });
+}
+
 export function acceptContactRequest(row: ContactsRowRevision, trust: ContactTrustChoice): Promise<ContactsSnapshot> {
   return invokeContacts("contacts_accept_request", parseContactsSnapshot, {
     request: { ...row, inviteTrust: trust.inviteTrust, messageTrust: trust.messageTrust },

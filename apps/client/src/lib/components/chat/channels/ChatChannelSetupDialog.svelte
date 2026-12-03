@@ -718,7 +718,6 @@
     memberPersonKeys={pickedKeys}
     includeContacts={false}
     maxSelected={startsElsewhere ? Math.max(0, MAX_PRIVATE_START_MEMBERS - privateMembers.length) : null}
-    hint={t("collaboration.privateChat.membersHint")}
     onConfirm={addPeople}
     onClose={() => { picker = null; }}
   />

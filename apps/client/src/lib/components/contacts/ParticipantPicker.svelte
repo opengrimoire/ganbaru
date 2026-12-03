@@ -53,7 +53,6 @@
     includeAgents = false,
     mode = "multiple",
     maxSelected = null,
-    hint = null,
     pick = { phase: "idle" },
     horizontalAlign = "end",
     confirmLabel = null,
@@ -81,8 +80,6 @@
     mode?: "multiple" | "single";
     /** The most people the selection may hold, or null for no bound. */
     maxSelected?: number | null;
-    /** A short line above the list, such as the bound on the selection. */
-    hint?: string | null;
     /** The single-choice pick the owner runs: the row it runs for shows a spinner, and a failure shows with a retry. */
     pick?: PersonPickState;
     horizontalAlign?: "start" | "end";
@@ -227,7 +224,6 @@
   <div class={cn("shrink-0 px-2", mobileLayout ? "pt-2 pb-1" : oneKind ? "pt-2 pb-1" : "pb-1")}>
     <SearchField bind:value={query} inline label={searchLabel} clearLabel={t("contacts.picker.clearSearch")} focusOnMount={!mobileLayout} />
   </div>
-  {#if hint}<p class="picker-hint">{hint}</p>{/if}
   <!-- Group labels stay pinned while a long list scrolls, so each group keeps its action within reach. -->
   <div use:scrollEdgeFadeAction class={cn("min-h-0 flex-1 overflow-y-auto px-1.5 pb-1", mobileLayout ? "overscroll-contain" : "picker-list")}>
     {#if includeContacts}
@@ -339,7 +335,6 @@
   .picker-list { max-height: min(22rem, 55vh); }
   .picker-group-label { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; padding-block: 0.25rem; background: var(--popover); }
   .picker-empty { padding: 0.125rem 0.5rem 0.375rem; color: var(--muted-foreground); font-size: var(--panel-detail-font-size); }
-  .picker-hint { padding: 0 0.75rem 0.25rem; color: var(--muted-foreground); font-size: var(--panel-detail-font-size); }
   .picker-heading-action { display: inline-flex; min-height: 1.25rem; flex: 0 0 auto; align-items: center; gap: 0.3rem; border-radius: var(--floating-item-radius); padding-inline: 0.25rem; color: var(--muted-foreground); font-size: var(--panel-detail-font-size); font-weight: 500; white-space: nowrap; transition: color 120ms ease; }
   .picker-heading-action:hover { color: var(--foreground); }
   .picker-heading-action.mobile { min-height: 2.5rem; padding-inline: 0.5rem; font-size: 0.875rem; }

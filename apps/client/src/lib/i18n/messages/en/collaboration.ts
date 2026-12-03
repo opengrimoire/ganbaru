@@ -459,7 +459,6 @@ export const collaboration = {
     },
     privateOption: "Private channel",
     privateHint: "Only the project members you pick can read it",
-    membersHint: "Pick the project members who can read this channel",
     membersFailed: "Couldn't load the project members",
     openDirect: "New direct message",
     directActions: "Direct message actions",

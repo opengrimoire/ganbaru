@@ -460,7 +460,6 @@ export const collaboration = {
     },
     privateOption: "Canal privado",
     privateHint: "Solo los miembros del proyecto que elijas pueden leerlo",
-    membersHint: "Elige los miembros del proyecto que puedan leer este canal",
     membersFailed: "No se pudieron cargar los miembros del proyecto",
     openDirect: "Nuevo mensaje directo",
     directActions: "Acciones del mensaje directo",

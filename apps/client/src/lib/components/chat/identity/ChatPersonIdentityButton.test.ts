@@ -117,13 +117,13 @@ describe("ChatPersonIdentityButton", () => {
     return [...card.querySelectorAll("footer button")].map((button) => button.textContent?.trim() ?? "");
   }
 
-  it("offers to message and block a member, and blocks after confirming", async () => {
+  it("offers to add, message, and block a member, and blocks after confirming", async () => {
     vi.spyOn(contactsApi, "listContacts").mockResolvedValue(snapshot([]));
     const block = vi.spyOn(contactsApi, "blockPerson").mockResolvedValue(snapshot([blockedAna()]));
     await contacts.refresh();
 
     const card = await openCard();
-    await vi.waitFor(() => expect(footerLabels(card)).toEqual(["Message", "Block"]));
+    await vi.waitFor(() => expect(footerLabels(card)).toEqual(["Add contact", "Message", "Block"]));
     [...card.querySelectorAll<HTMLButtonElement>("footer button")].find((button) => button.textContent?.includes("Block"))?.click();
     await tick();
     const confirm = [...document.body.querySelectorAll<HTMLButtonElement>("button")]

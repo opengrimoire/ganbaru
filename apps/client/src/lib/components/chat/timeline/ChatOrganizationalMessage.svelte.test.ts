@@ -18,6 +18,8 @@ vi.mock("$lib/stores/contacts.svelte", () => ({
   getContacts: () => ({
     loaded: true,
     activeContacts: [{ publicKey: "key-bea" }],
+    blocked: [],
+    requests: [],
     ensureLoaded: async () => undefined,
   }),
 }));

@@ -23,6 +23,7 @@ import {
   type ContactsSnapshot,
   type ContactTrustChoice,
 } from "$lib/api/contacts";
+import { untrack } from "svelte";
 import { listenSyncApplied } from "$lib/api/sync";
 import { personMatchesQuery } from "$lib/contacts/names";
 import { onActiveVaultIdentityChange } from "$lib/vault/active-vault";
@@ -149,9 +150,13 @@ async function refresh(): Promise<void> {
   }
 }
 
+/**
+ * Starts the sync listener and loads the contacts once. The load state is read untracked, so an effect that calls this
+ * does not rerun, and retry in a loop, each time a load starts, fails, or finishes.
+ */
 async function ensureLoaded(): Promise<void> {
   startContactsReplicationListener();
-  if (loaded || loading) return;
+  if (untrack(() => loaded || loading)) return;
   await refresh();
 }
 

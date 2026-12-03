@@ -383,9 +383,7 @@
       </footer>
     {/if}
   {/snippet}
-</ChatIdentityPopover>
-
-{#if blockStep.phase === "confirming"}
+</ChatIdentityPopover>{#if blockStep.phase === "confirming"}
   {@const target = blockStep}
   <ConfirmDialog
     title={t("contacts.list.blockTitle")}

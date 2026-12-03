@@ -13,6 +13,7 @@
 #![cfg_attr(mobile, allow(dead_code, unused_imports))]
 
 use super::commands::{capability_names, invitation_id_text, parse_invitation_id, time_text};
+use super::member_cards::published_card_text;
 use super::{CollaborationError, emit_changed};
 use crate::contacts::collaboration as records_store;
 use crate::contacts::store as contact_store;
@@ -25,7 +26,7 @@ use ganbaru_collaboration::{
     ShareableScopes, SignedInvitation, earlier_shares_in_project, invitation_message,
     invitations_of_space, key_hue, members_of_space, space_of_scope,
 };
-use ganbaru_contacts::PersonPublicKey;
+use ganbaru_contacts::{PersonPublicKey, SignedCard};
 use ganbaru_sync::domains::collaboration::MAX_MEMBER_FULL_NAME_CHARS;
 use ganbaru_sync::manifest::vault::collaboration::MEMBER_KEY_PREFIX;
 use ganbaru_sync::{AuthorizationView, Engine, SpaceContext};
@@ -781,13 +782,15 @@ pub(super) fn member_full_name(full_name: &str) -> String {
 /// Writes this person's directory row in every active shared space where they hold access,
 /// and leaves an unchanged row untouched so no operation is sealed. The hue is the key's stable
 /// hue: the profile color is a theme palette slot, which has no hue other devices could show.
-/// The full name is shared with the members of those spaces, empty when the profile has none.
-/// Returns whether any row changed.
+/// The full name is shared with the members of those spaces, empty when the profile has none,
+/// and so is the signed contact card `card`, which only a device holding the person key can
+/// sign; without one, each row keeps the card it holds. Returns whether any row changed.
 pub(super) async fn publish_member_rows(
     pool: &SqlitePool,
     own: &PersonPublicKey,
     display_name: &str,
     full_name: &str,
+    card: Option<&SignedCard>,
     now_ms: i64,
 ) -> Result<bool, String> {
     let Some(name) = member_name(display_name) else {
@@ -796,17 +799,8 @@ pub(super) async fn publish_member_rows(
     let full_name = member_full_name(full_name);
     let hue = i64::from(key_hue(own));
     let person_id = own.contact_id();
-    let spaces: Vec<Vec<u8>> = sqlx::query_scalar(
-        "SELECT space_id FROM sync_spaces WHERE kind = 'shared' AND state = 'active'",
-    )
-    .fetch_all(pool)
-    .await
-    .map_err(|error| format!("read the shared spaces: {error}"))?;
     let mut changed = false;
-    for bytes in spaces {
-        let Some(space) = SpaceId::from_slice(&bytes) else {
-            continue;
-        };
+    for space in active_shared_spaces(pool).await? {
         let members = members_of_space(pool, &space, now_ms)
             .await
             .map_err(|error| error.to_string())?;
@@ -819,19 +813,30 @@ pub(super) async fn publish_member_rows(
         let space_hex = space.to_hex();
         let key = derived_key(MEMBER_KEY_PREFIX, &[&space_hex, &person_id])
             .map_err(|error| format!("derive the member row key: {error}"))?;
+        let stored: Option<String> = sqlx::query_scalar(
+            "SELECT card FROM collab_space_members WHERE space_id = ? AND person_id = ?",
+        )
+        .bind(&space_hex)
+        .bind(&person_id)
+        .fetch_optional(pool)
+        .await
+        .map_err(|error| format!("read the member row card: {error}"))?;
+        let card_text = published_card_text(stored.as_deref().unwrap_or_default(), own, card);
         let written = sqlx::query(
-            "INSERT INTO collab_space_members (space_id, person_id, name, hue, full_name, sync_key)
-             VALUES (?, ?, ?, ?, ?, ?)
+            "INSERT INTO collab_space_members
+                 (space_id, person_id, name, hue, full_name, card, sync_key)
+             VALUES (?, ?, ?, ?, ?, ?, ?)
              ON CONFLICT (space_id, person_id) DO UPDATE SET name = excluded.name,
-                 hue = excluded.hue, full_name = excluded.full_name
+                 hue = excluded.hue, full_name = excluded.full_name, card = excluded.card
              WHERE name IS NOT excluded.name OR hue IS NOT excluded.hue
-                 OR full_name IS NOT excluded.full_name",
+                 OR full_name IS NOT excluded.full_name OR card IS NOT excluded.card",
         )
         .bind(&space_hex)
         .bind(&person_id)
         .bind(&name)
         .bind(hue)
         .bind(&full_name)
+        .bind(&card_text)
         .bind(key.as_str())
         .execute(pool)
         .await
@@ -839,6 +844,20 @@ pub(super) async fn publish_member_rows(
         changed |= written.rows_affected() > 0;
     }
     Ok(changed)
+}
+
+/// The active shared spaces this device holds.
+async fn active_shared_spaces(pool: &SqlitePool) -> Result<Vec<SpaceId>, String> {
+    let spaces: Vec<Vec<u8>> = sqlx::query_scalar(
+        "SELECT space_id FROM sync_spaces WHERE kind = 'shared' AND state = 'active'",
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(|error| format!("read the shared spaces: {error}"))?;
+    Ok(spaces
+        .iter()
+        .filter_map(|bytes| SpaceId::from_slice(bytes))
+        .collect())
 }
 
 /// The caller's person key and profile name, refused without a person identity.
@@ -856,12 +875,16 @@ pub(super) async fn own_person<R: Runtime>(
     Ok((identity.public_key, name))
 }
 
-/// Publishes this person's member rows from the current profile. Without a vault, an
-/// identity, or a profile name there is nothing to publish.
+/// Publishes this person's member rows from the current profile and, on a device holding the
+/// person key, the current signed card. Without a vault, an identity, or a profile name there is
+/// nothing to publish, and without a shared space nothing is signed.
 pub(super) async fn reconcile_member_rows<R: Runtime>(app: &AppHandle<R>) -> Result<bool, String> {
     let Ok(pool) = crate::contacts::contacts_pool(app).await else {
         return Ok(false);
     };
+    if active_shared_spaces(&pool).await?.is_empty() {
+        return Ok(false);
+    }
     let Some(identity) = crate::contacts::identity::load_identity_row(&pool).await? else {
         return Ok(false);
     };
@@ -871,15 +894,40 @@ pub(super) async fn reconcile_member_rows<R: Runtime>(app: &AppHandle<R>) -> Res
     let Ok(profile) = crate::contacts::card::read_profile(app).await else {
         return Ok(false);
     };
+    let card = signed_member_card(app, &pool).await;
     let now_ms = crate::vault::now_utc().timestamp_millis();
     publish_member_rows(
         &pool,
         &own,
         &profile.display_name,
         &profile.full_name,
+        card.as_ref(),
         now_ms,
     )
     .await
+}
+
+/// The current card signed for the member rows, or `None` on a device without the person key.
+/// A key that cannot be read is logged, and the rows keep the card they hold.
+async fn signed_member_card<R: Runtime>(
+    app: &AppHandle<R>,
+    pool: &SqlitePool,
+) -> Option<SignedCard> {
+    let identity = match crate::contacts::identity::load_identity(app, pool).await {
+        Ok(Some(identity)) if identity.key.is_some() => identity,
+        Ok(_) => return None,
+        Err(error) => {
+            eprintln!("collaboration: read the person key for the member card: {error}");
+            return None;
+        }
+    };
+    match crate::contacts::card::sign_local_card(app, &identity).await {
+        Ok(card) => Some(card),
+        Err(error) => {
+            eprintln!("collaboration: sign the member card: {error:?}");
+            None
+        }
+    }
 }
 
 pub(super) fn now_ms() -> i64 {

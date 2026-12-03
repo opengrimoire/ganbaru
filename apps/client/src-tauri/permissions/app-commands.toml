@@ -320,6 +320,7 @@ commands.allow = [
   "contacts_regenerate_card",
   "contacts_remove",
   "contacts_save_card_image",
+  "contacts_send_member_request",
   "contacts_send_request",
   "contacts_sync_requests",
   "contacts_unblock",

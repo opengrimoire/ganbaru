@@ -16,7 +16,7 @@ use ganbaru_sync_contracts::chat_agents::{
 };
 use ganbaru_sync_contracts::{Field, GroupId, TableId, Value};
 
-use ganbaru_contacts::validate_display_text;
+use ganbaru_contacts::{CARD_TEXT_PREFIX, MAX_CARD_BYTES, validate_display_text};
 
 use crate::adapter::{AdapterError, DomainAdapter, Presentation};
 use crate::domains::enrollment::decode_hex;
@@ -27,21 +27,43 @@ use crate::manifest::vault::collaboration::{
 
 /// Checks a member directory row: the name, and the full name when the member shares one, must
 /// pass the display text checks every client applies before it shows another person's name, so a
-/// name that could not be shown never replicates.
+/// name that could not be shown never replicates. A published card must have the card text shape;
+/// readers verify its signature and its key, since this group carries no person to check it
+/// against.
 fn validate_member(group: GroupId, value: &Value) -> Result<(), AdapterError> {
     if group != member_group::PROFILE {
         return Ok(());
     }
-    let [Field::Text(name), Field::Integer(_), Field::Text(full_name)] = value.fields() else {
+    let [
+        Field::Text(name),
+        Field::Integer(_),
+        Field::Text(full_name),
+        Field::Text(card),
+    ] = value.fields()
+    else {
         return Err(AdapterError("member profile"));
     };
     validate_display_text(name, 4 * MAX_MEMBER_NAME_CHARS)
         .map_err(|_| AdapterError("member name is not displayable"))?;
+    if !card.is_empty() && !is_card_text_shape(card) {
+        return Err(AdapterError("member card is not card text"));
+    }
     if full_name.is_empty() {
         return Ok(());
     }
     validate_display_text(full_name, 4 * MAX_MEMBER_FULL_NAME_CHARS)
         .map_err(|_| AdapterError("member full name is not displayable"))
+}
+
+/// Whether `card` is the card text prefix followed by unpadded base64url within the card bound.
+fn is_card_text_shape(card: &str) -> bool {
+    card.len() <= MAX_MEMBER_CARD_CHARS
+        && card.strip_prefix(CARD_TEXT_PREFIX).is_some_and(|body| {
+            !body.is_empty()
+                && body
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
+        })
 }
 
 /// Checks a published agent row: the agent id is a published agent's id whose owner is the row's
@@ -181,6 +203,10 @@ pub const MAX_MEMBER_NAME_CHARS: usize = 40;
 /// when the member shares none.
 pub const MAX_MEMBER_FULL_NAME_CHARS: usize = 50;
 
+/// Most characters of the contact card a member publishes: the card text prefix and the
+/// unpadded base64url form of the largest card.
+pub const MAX_MEMBER_CARD_CHARS: usize = CARD_TEXT_PREFIX.len() + (MAX_CARD_BYTES * 4).div_ceil(3);
+
 /// Characters of a published agent id: `agent-of:`, the owner's 32 digest characters, `:`, and
 /// 32 hexadecimal digits.
 pub const MAX_PUBLISHED_AGENT_ID_CHARS: usize = PUBLISHED_AGENT_KEY_PREFIX.len()
@@ -303,7 +329,12 @@ mod tests {
             adapter.validate(
                 MEMBERS_TABLE,
                 member_group::PROFILE,
-                &value(vec![text(name), Field::Integer(10), text(full_name)]),
+                &value(vec![
+                    text(name),
+                    Field::Integer(10),
+                    text(full_name),
+                    text(""),
+                ]),
             )
         };
         assert_eq!(profile("Ana", ""), Ok(()));
@@ -316,11 +347,34 @@ mod tests {
                 .validate(
                     MEMBERS_TABLE,
                     member_group::PROFILE,
-                    &value(vec![text("Ana"), Field::Integer(10)]),
+                    &value(vec![text("Ana"), Field::Integer(10), text("")]),
                 )
                 .is_err(),
-            "a profile without its full name field"
+            "a profile without its card field"
         );
+    }
+
+    #[test]
+    fn a_member_profile_publishes_card_text_or_no_card() {
+        let adapter = CollaborationAdapter;
+        let profile = |card: &str| {
+            adapter.validate(
+                MEMBERS_TABLE,
+                member_group::PROFILE,
+                &value(vec![text("Ana"), Field::Integer(10), text(""), text(card)]),
+            )
+        };
+        assert_eq!(profile(""), Ok(()));
+        assert_eq!(profile("GANB-R0JDAw_abc-12"), Ok(()));
+        assert!(profile("GANB-").is_err(), "a prefix without a card");
+        assert!(profile("R0JDAw").is_err(), "no card text prefix");
+        assert!(profile("GANB-R0JD+w==").is_err(), "standard base64");
+        let longest = format!(
+            "{CARD_TEXT_PREFIX}{}",
+            "A".repeat(MAX_MEMBER_CARD_CHARS - CARD_TEXT_PREFIX.len())
+        );
+        assert_eq!(profile(&longest), Ok(()));
+        assert!(profile(&format!("{longest}A")).is_err(), "past the bound");
     }
 
     #[test]

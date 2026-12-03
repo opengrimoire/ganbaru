@@ -183,6 +183,15 @@ pub struct SendContactRequest {
     pub message_trust: TrustKind,
 }
 
+/// A contact request to a person this person shares a space with, by their person key.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SendMemberContactRequest {
+    pub public_key: String,
+    pub invite_trust: TrustKind,
+    pub message_trust: TrustKind,
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AcceptContactRequest {
@@ -377,6 +386,39 @@ pub async fn contacts_send_request<R: Runtime>(
         &pool,
         &identity,
         &request.card_text,
+        request.invite_trust,
+        request.message_trust,
+    )
+    .await?;
+    snapshot(&app, &pool).await
+}
+
+/// Sends a contact request to a person this person shares a space with, from the signed card
+/// they publish in that space's member directory. The request then follows the same path as one
+/// sent from a pasted card.
+#[tauri::command]
+pub async fn contacts_send_member_request<R: Runtime>(
+    app: AppHandle<R>,
+    request: SendMemberContactRequest,
+) -> Result<ContactsSnapshot, ContactsError> {
+    let person = ganbaru_contacts::PersonPublicKey::from_text(&request.public_key)
+        .map_err(|error| ContactsError::InvalidCard(format!("person key: {error}")))?;
+    ensure_card_endpoint(&app).await;
+    let pool = contacts_pool(&app).await?;
+    let identity = identity::ensure_identity(&app, &pool).await?;
+    let now_ms = crate::vault::now_utc().timestamp_millis();
+    let card = crate::collaboration::member_cards::member_card_of(&pool, &person, now_ms)
+        .await?
+        .ok_or_else(|| {
+            ContactsError::InvalidCard(
+                "this person publishes no contact card in a space you share".to_string(),
+            )
+        })?;
+    requests::send_request(
+        &app,
+        &pool,
+        &identity,
+        &card.text(),
         request.invite_trust,
         request.message_trust,
     )

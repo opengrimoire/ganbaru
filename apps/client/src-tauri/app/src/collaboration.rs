@@ -18,6 +18,7 @@ pub(crate) mod codes;
 pub(crate) mod commands;
 pub(crate) mod hidden;
 pub(crate) mod mailbox;
+pub(crate) mod member_cards;
 #[cfg(mobile)]
 pub(crate) mod mobile;
 pub(crate) mod notices;

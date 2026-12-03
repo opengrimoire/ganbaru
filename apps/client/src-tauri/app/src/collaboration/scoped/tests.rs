@@ -508,19 +508,19 @@ async fn member_rows_publish_once_per_active_space_and_follow_a_rename() {
     };
 
     assert!(
-        publish_member_rows(&pool, &person(3), "  Ana  ", "", NOW)
+        publish_member_rows(&pool, &person(3), "  Ana  ", "", None, NOW)
             .await
             .unwrap()
     );
     assert_eq!(names(pool.clone()).await, vec!["Ana".to_string()]);
     assert!(
-        !publish_member_rows(&pool, &person(3), "Ana", "", NOW)
+        !publish_member_rows(&pool, &person(3), "Ana", "", None, NOW)
             .await
             .unwrap(),
         "unchanged"
     );
     assert!(
-        publish_member_rows(&pool, &person(3), "Ana B", "", NOW)
+        publish_member_rows(&pool, &person(3), "Ana B", "", None, NOW)
             .await
             .unwrap()
     );
@@ -539,13 +539,13 @@ async fn member_rows_publish_once_per_active_space_and_follow_a_rename() {
     // Expired, removed, and unknown people publish nothing, and neither does a blank name.
     for seed in [4, 5, 9] {
         assert!(
-            !publish_member_rows(&pool, &person(seed), "Bo", "", NOW)
+            !publish_member_rows(&pool, &person(seed), "Bo", "", None, NOW)
                 .await
                 .unwrap()
         );
     }
     assert!(
-        !publish_member_rows(&pool, &person(2), "   ", "", NOW)
+        !publish_member_rows(&pool, &person(2), "   ", "", None, NOW)
             .await
             .unwrap()
     );
@@ -568,25 +568,25 @@ async fn member_rows_share_the_full_name_and_follow_its_changes() {
     };
 
     assert!(
-        publish_member_rows(&pool, &person(3), "Ana", "", NOW)
+        publish_member_rows(&pool, &person(3), "Ana", "", None, NOW)
             .await
             .unwrap()
     );
     assert_eq!(full_name(pool.clone()).await, "");
     assert!(
-        publish_member_rows(&pool, &person(3), "Ana", " Ana\u{202E} López ", NOW)
+        publish_member_rows(&pool, &person(3), "Ana", " Ana\u{202E} López ", None, NOW)
             .await
             .unwrap()
     );
     assert_eq!(full_name(pool.clone()).await, "Ana López");
     assert!(
-        !publish_member_rows(&pool, &person(3), "Ana", "Ana López", NOW)
+        !publish_member_rows(&pool, &person(3), "Ana", "Ana López", None, NOW)
             .await
             .unwrap(),
         "unchanged"
     );
     assert!(
-        publish_member_rows(&pool, &person(3), "Ana", "", NOW)
+        publish_member_rows(&pool, &person(3), "Ana", "", None, NOW)
             .await
             .unwrap(),
         "clearing the full name stops sharing it"
@@ -614,7 +614,7 @@ async fn the_access_view_resolves_people_and_shows_invitations_only_to_managers(
         .sharing,
         "private"
     );
-    publish_member_rows(&pool, &person(3), "Ana", "", NOW)
+    publish_member_rows(&pool, &person(3), "Ana", "", None, NOW)
         .await
         .unwrap();
     let people = people_sources(&pool, Some((person(1), "Owner".into())), Some(shared), NOW)
@@ -1023,4 +1023,229 @@ async fn a_personal_conversation_founds_no_space_of_its_own() {
         Some(ShareBlock::ParentAnchoredElsewhere),
         "a conversation in a shared project reaches the parent checks"
     );
+}
+
+fn person_key(seed: u8) -> PersonKeyPair {
+    PersonKeyPair::from_seed(&[seed; 32]).unwrap()
+}
+
+/// The card `seed`'s person signs with `nonce`, named `name`, at `issued_at_ms`.
+fn signed_card(seed: u8, name: &str, nonce: u8, issued_at_ms: i64) -> SignedCard {
+    let key = person_key(seed);
+    ganbaru_contacts::sign_card(
+        &ganbaru_contacts::ContactCard {
+            public_key: key.public_key(),
+            display_name: name.to_string(),
+            color: 4,
+            full_name: String::new(),
+            nonce: [nonce; 16],
+            endpoint_hint: String::new(),
+            coordinator_fingerprint: None,
+            encryption_key: key.encryption_key_pair().public_key(),
+            mailbox: None,
+            issued_at_ms,
+        },
+        &key,
+    )
+    .unwrap()
+}
+
+async fn stored_card(pool: &SqlitePool, seed: u8) -> String {
+    sqlx::query_scalar("SELECT card FROM collab_space_members WHERE person_id = ?")
+        .bind(person(seed).contact_id())
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+async fn store_card(pool: &SqlitePool, seed: u8, card: &str) {
+    sqlx::query("UPDATE collab_space_members SET card = ? WHERE person_id = ?")
+        .bind(card)
+        .bind(person(seed).contact_id())
+        .execute(pool)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn member_rows_publish_the_signed_card_and_skip_a_new_signing_time() {
+    let pool = migrated_memory_pool().await;
+    shared_project(&pool, true).await;
+    let first = signed_card(3, "Ana", 1, NOW);
+    assert!(
+        publish_member_rows(&pool, &person(3), "Ana", "", Some(&first), NOW)
+            .await
+            .unwrap()
+    );
+    assert_eq!(stored_card(&pool, 3).await, first.text());
+
+    let resigned = signed_card(3, "Ana", 1, NOW + 60_000);
+    assert!(
+        !publish_member_rows(&pool, &person(3), "Ana", "", Some(&resigned), NOW)
+            .await
+            .unwrap(),
+        "a card that differs only in its signing time seals nothing"
+    );
+    assert!(
+        !publish_member_rows(&pool, &person(3), "Ana", "", None, NOW)
+            .await
+            .unwrap(),
+        "a device without the person key keeps the published card"
+    );
+    assert_eq!(stored_card(&pool, 3).await, first.text());
+
+    let rotated = signed_card(3, "Ana", 2, NOW + 60_000);
+    assert!(
+        publish_member_rows(&pool, &person(3), "Ana", "", Some(&rotated), NOW)
+            .await
+            .unwrap(),
+        "a rotated nonce is republished, so requests echo the current one"
+    );
+    assert_eq!(stored_card(&pool, 3).await, rotated.text());
+
+    let stolen = signed_card(2, "Bo", 1, NOW);
+    store_card(&pool, 3, &stolen.text()).await;
+    assert!(
+        publish_member_rows(&pool, &person(3), "Ana", "", Some(&rotated), NOW)
+            .await
+            .unwrap(),
+        "a card of another key in the own row is replaced"
+    );
+    assert_eq!(stored_card(&pool, 3).await, rotated.text());
+}
+
+#[test]
+fn a_device_without_the_mailbox_keeps_a_card_that_names_it() {
+    let own = person(3);
+    let mut with_mailbox = signed_card(3, "Ana", 1, NOW).card;
+    with_mailbox.mailbox = Some(ganbaru_contacts::CardMailbox {
+        relay_address: RelayAddress::parse("relay.example.org:443").unwrap(),
+        relay_pin: [5; 32],
+        mailbox_id: [6; 16],
+    });
+    with_mailbox.endpoint_hint = "192.168.1.20:43821".to_string();
+    let stored = ganbaru_contacts::sign_card(&with_mailbox, &person_key(3))
+        .unwrap()
+        .text();
+    let fresh = signed_card(3, "Ana", 1, NOW + 1);
+    assert_eq!(
+        published_card_text(&stored, &own, Some(&fresh)),
+        stored,
+        "same nonce and profile"
+    );
+    let renamed = signed_card(3, "Ana B", 1, NOW + 1);
+    assert_eq!(
+        published_card_text(&stored, &own, Some(&renamed)),
+        renamed.text(),
+        "a profile change is republished"
+    );
+    assert_eq!(
+        published_card_text(
+            &fresh.text(),
+            &own,
+            Some(&ganbaru_contacts::decode_card_text(&stored).unwrap())
+        ),
+        stored,
+        "the device that polls the mailbox replaces a card without it"
+    );
+}
+
+#[tokio::test]
+async fn a_member_card_is_read_only_when_it_verifies_for_an_active_member() {
+    use crate::collaboration::member_cards::member_card_of;
+    let pool = migrated_memory_pool().await;
+    shared_project(&pool, true).await;
+    for seed in [3, 4] {
+        let card = signed_card(seed, "Ana", 1, NOW);
+        publish_member_rows(&pool, &person(seed), "Ana", "", Some(&card), NOW)
+            .await
+            .unwrap();
+    }
+    let read = |seed: u8| {
+        let pool = pool.clone();
+        async move { member_card_of(&pool, &person(seed), NOW).await.unwrap() }
+    };
+    assert_eq!(read(3).await, Some(signed_card(3, "Ana", 1, NOW)));
+    assert_eq!(read(4).await, None, "an expired member publishes nothing");
+    assert_eq!(read(2).await, None, "no row");
+
+    store_card(&pool, 3, &signed_card(2, "Bo", 1, NOW).text()).await;
+    assert_eq!(read(3).await, None, "a card for another key is ignored");
+
+    let mut tampered = signed_card(3, "Ana", 1, NOW).bytes;
+    let last = tampered.len() - 1;
+    tampered[last] ^= 1;
+    store_card(&pool, 3, &ganbaru_contacts::encode_card_text(&tampered)).await;
+    assert_eq!(
+        read(3).await,
+        None,
+        "a card with a bad signature is ignored"
+    );
+}
+
+#[tokio::test]
+async fn a_request_sent_from_a_member_card_reaches_its_person() {
+    use crate::collaboration::member_cards::member_card_of;
+    use crate::contacts::identity::LocalIdentity;
+    use crate::contacts::requests::{PeerReply, receive_request};
+    use base64::Engine;
+    use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+
+    let requester_vault = migrated_memory_pool().await;
+    shared_project(&requester_vault, true).await;
+    let published = signed_card(3, "Ana", 8, NOW);
+    publish_member_rows(
+        &requester_vault,
+        &person(3),
+        "Ana",
+        "",
+        Some(&published),
+        NOW,
+    )
+    .await
+    .unwrap();
+    let recipient_card = member_card_of(&requester_vault, &person(3), NOW)
+        .await
+        .unwrap()
+        .expect("the member card");
+
+    let requester = person_key(2);
+    let request_id = "contact-member";
+    let signature = requester.sign(&ganbaru_contacts::request_signature_payload(
+        &recipient_card.card.nonce,
+        request_id,
+    ));
+    let recipient_vault = migrated_memory_pool().await;
+    let recipient = LocalIdentity {
+        public_key: person(3),
+        card_nonce: Some([8; 16]),
+        card_revision: 1,
+        key: None,
+    };
+    let reply = receive_request(
+        &recipient_vault,
+        &recipient,
+        crate::contacts::store::now(),
+        &ganbaru_contacts::encode_nonce(&recipient_card.card.nonce),
+        &signed_card(2, "Bo", 1, NOW).text(),
+        request_id,
+        &URL_SAFE_NO_PAD.encode(signature),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        reply,
+        PeerReply::Received {
+            request_id: request_id.to_string()
+        }
+    );
+    let stored: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM contact_requests
+         WHERE direction = 'received' AND state = 'pending' AND public_key = ?",
+    )
+    .bind(requester.public_key().to_text())
+    .fetch_one(&recipient_vault)
+    .await
+    .unwrap();
+    assert_eq!(stored, 1, "the recipient holds the request to answer");
 }

@@ -534,6 +534,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             contacts::contacts_parse_card,
             contacts::contacts_decode_card_qr,
             contacts::contacts_send_request,
+            contacts::contacts_send_member_request,
             contacts::contacts_accept_request,
             contacts::contacts_decline_request,
             contacts::contacts_cancel_request,

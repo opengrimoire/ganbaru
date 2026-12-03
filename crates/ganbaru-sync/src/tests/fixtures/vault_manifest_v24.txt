@@ -1024,7 +1024,7 @@ table 449 collaboration_records replicated key key rule max_chars(41)
 table 450 collab_space_members replicated key sync_key rule any
   derived key exists 2 inputs space_id,person_id prefix space-member
   group 0 immutable space_id:text(..=32) person_id:text(..=39)
-  group 1 register name:trimmed_text(1..=40) hue:integer(0..=359) full_name:text(..=50)
+  group 1 register name:trimmed_text(1..=40) hue:integer(0..=359) full_name:text(..=50) card:text(..=944)
   group 2 register
   scope in space space_id
   write member author person_id

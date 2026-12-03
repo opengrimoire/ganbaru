@@ -522,6 +522,22 @@ fn a_member_row_is_written_only_by_its_member_whatever_their_access() {
         let report = seal(&mut replica).await;
         assert_eq!((report.changes, report.denied_changes), (1, 1));
 
+        // The published contact card follows the same rule: the member's own card seals, while a
+        // card written into another person's row is denied.
+        let third = guest(0x7c).public_key().contact_id();
+        replica
+            .exec(&format!(
+                "UPDATE collab_space_members SET card = 'GANB-b3du' WHERE person_id = {own};
+                 {other_row}
+                 UPDATE collab_space_members SET card = 'GANB-b3du' WHERE person_id = {third};",
+                own = quoted(&own),
+                third = quoted(&third),
+                other_row = member_row_sql(&space, &third, "Cai"),
+            ))
+            .await;
+        let report = seal(&mut replica).await;
+        assert_eq!((report.changes, report.denied_changes), (1, 1));
+
         // Only a person who was admitted passes the member check at all.
         let device = replica.device_id.clone();
         let target = replica.ctx.space;

@@ -9,9 +9,18 @@
 </script>
 
 <script lang="ts">
+  import { untrack } from "svelte";
   import { formatDateTime, formatNumber } from "$lib/i18n/formatters";
   import { getLocalization } from "$lib/i18n/translator.svelte";
-  import { dashboardAxisTicks, dashboardDaysFrom } from "$lib/projects/dashboard";
+  import { dashboardAxisTicks, dashboardDateTicks, dashboardDaysFrom } from "$lib/projects/dashboard";
+  import {
+    DASHBOARD_DATE_LABEL_SPACING,
+    DASHBOARD_PLOT_PAD,
+    DASHBOARD_Y_LABEL_GAP,
+    dashboardDateLabelAnchor,
+    measureLabelWidth,
+  } from "./axis";
+  import { getDashboardTooltip } from "./tooltip.svelte";
 
   let {
     dots,
@@ -37,37 +46,70 @@
 
   const localization = getLocalization();
   const { t } = localization;
+  const tooltip = getDashboardTooltip();
+  const owner = Symbol("lead-times");
 
-  const PAD = { top: 10, right: 14, bottom: 22, left: 34 };
+  /** Distance from a dot within which the pointer picks it. */
   const HIT_RADIUS = 14;
-  const TOOLTIP_HALF_WIDTH = 90;
 
   let width = $state(0);
   let height = $state(0);
   let hover = $state<number | null>(null);
+  let svg = $state<SVGSVGElement>();
+  let yLabels = $state<SVGGElement>();
+  let labelWidth = $state(0);
 
   const spanDays = $derived(Math.max(dashboardDaysFrom(start, today), 1));
   const ticks = $derived(dashboardAxisTicks(Math.max(0, ...dots.map((dot) => dot.days))));
   const top = $derived(ticks.at(-1) ?? 1);
-  const plotWidth = $derived(Math.max(width - PAD.left - PAD.right, 1));
-  const plotHeight = $derived(Math.max(height - PAD.top - PAD.bottom, 1));
+  const left = $derived(labelWidth + DASHBOARD_Y_LABEL_GAP);
+  const plotWidth = $derived(Math.max(width - left - DASHBOARD_PLOT_PAD.right, 1));
+  const plotHeight = $derived(Math.max(height - DASHBOARD_PLOT_PAD.top - DASHBOARD_PLOT_PAD.bottom, 1));
+  const dateTicks = $derived(dashboardDateTicks(start, today, today, plotWidth / DASHBOARD_DATE_LABEL_SPACING + 1));
   /** Dots in date order, so arrow keys walk through them in time. */
   const placed = $derived(
     [...dots]
       .sort((first, second) => first.completedDate.localeCompare(second.completedDate))
       .map((dot) => ({ dot, x: xAt(dot.completedDate), y: yAt(dot.days) })),
   );
-  const hovered = $derived(hover === null ? null : placed[hover] ?? null);
-  const tooltipLeft = $derived(
-    hovered ? Math.min(Math.max(hovered.x, TOOLTIP_HALF_WIDTH), Math.max(width - TOOLTIP_HALF_WIDTH, TOOLTIP_HALF_WIDTH)) : 0,
-  );
+  const hovered = $derived(hover === null ? null : (placed[hover] ?? null));
+
+  $effect(() => {
+    void ticks;
+    void height;
+    labelWidth = measureLabelWidth(yLabels);
+  });
+
+  $effect(() => {
+    const entry = hovered;
+    const bounds = svg?.getBoundingClientRect();
+    untrack(() => {
+      if (!entry || !bounds) {
+        tooltip.hide(owner);
+        return;
+      }
+      tooltip.show(
+        owner,
+        { x: bounds.left + entry.x, top: bounds.top + entry.y - 5, bottom: bounds.top + entry.y + 5 },
+        {
+          title: entry.dot.title,
+          rows: [
+            { label: t("projects.dashboard.timeToDone"), value: formatDays(entry.dot.days), color: "var(--dashboard-done)" },
+            { label: t("projects.dashboard.done"), value: dateLabel(entry.dot.completedDate) },
+          ],
+        },
+      );
+    });
+  });
+
+  $effect(() => () => tooltip.hide(owner));
 
   function xAt(date: string): number {
-    return PAD.left + (Math.max(dashboardDaysFrom(start, date), 0) / spanDays) * plotWidth;
+    return left + (Math.max(dashboardDaysFrom(start, date), 0) / spanDays) * plotWidth;
   }
 
   function yAt(days: number): number {
-    return PAD.top + plotHeight - (days / top) * plotHeight;
+    return DASHBOARD_PLOT_PAD.top + plotHeight - (days / top) * plotHeight;
   }
 
   function dateLabel(date: string): string {
@@ -127,6 +169,7 @@
 <div class="relative size-full min-h-0" bind:clientWidth={width} bind:clientHeight={height}>
   {#if width > 0 && height > 0}
     <svg
+      bind:this={svg}
       class="absolute inset-0 size-full outline-none {hovered ? 'cursor-pointer' : ''}"
       role="slider"
       aria-label={summary}
@@ -142,16 +185,20 @@
       onfocus={() => (hover = placed.length > 0 ? placed.length - 1 : null)}
       onblur={() => (hover = null)}
     >
+      <g bind:this={yLabels}>
+        {#each ticks as tick (tick)}
+          <text x={left - DASHBOARD_Y_LABEL_GAP} y={yAt(tick)} dy="0.32em" text-anchor="end" class="fill-muted-foreground text-panel-detail tabular-nums">{formatNumber(localization.locale, tick)}</text>
+        {/each}
+      </g>
       {#each ticks as tick (tick)}
-        <line x1={PAD.left} x2={width - PAD.right} y1={yAt(tick)} y2={yAt(tick)} class="stroke-border" stroke-width="1"></line>
-        <text x={PAD.left - 6} y={yAt(tick)} dy="0.32em" text-anchor="end" class="fill-muted-foreground text-panel-detail tabular-nums">{formatNumber(localization.locale, tick)}</text>
+        <line x1={left} x2={width - DASHBOARD_PLOT_PAD.right} y1={yAt(tick)} y2={yAt(tick)} class="stroke-border" stroke-width="1"></line>
       {/each}
 
       {#if median !== null}
-        <line x1={PAD.left} x2={width - PAD.right} y1={yAt(median)} y2={yAt(median)} class="stroke-foreground/50" stroke-width="1"></line>
+        <line x1={left} x2={width - DASHBOARD_PLOT_PAD.right} y1={yAt(median)} y2={yAt(median)} class="stroke-foreground/50" stroke-width="1"></line>
       {/if}
       {#if typical !== null && typical !== median}
-        <line x1={PAD.left} x2={width - PAD.right} y1={yAt(typical)} y2={yAt(typical)} class="stroke-foreground/50" stroke-width="1" stroke-dasharray="4 3"></line>
+        <line x1={left} x2={width - DASHBOARD_PLOT_PAD.right} y1={yAt(typical)} y2={yAt(typical)} class="stroke-foreground/50" stroke-width="1" stroke-dasharray="4 3"></line>
       {/if}
 
       {#each placed as entry, index (entry.dot.taskId)}
@@ -164,20 +211,10 @@
         ></circle>
       {/each}
 
-      <text x={PAD.left} y={height - 6} class="fill-muted-foreground text-panel-detail">{dateLabel(start)}</text>
-      <text x={width - PAD.right} y={height - 6} text-anchor="end" class="fill-muted-foreground text-panel-detail">{t("format.relativeDaysToday")}</text>
+      {#each dateTicks as date (date)}
+        {@const x = xAt(date)}
+        <text {x} y={height - 6} text-anchor={dashboardDateLabelAnchor(x, width)} class="fill-muted-foreground text-panel-detail">{dateLabel(date)}</text>
+      {/each}
     </svg>
-
-    {#if hovered}
-      <div
-        class="surface-floating pointer-events-none absolute z-10 max-w-44 -translate-x-1/2 px-2.5 py-1.5 text-panel-detail {hovered.y > 56 ? '-translate-y-full' : ''}"
-        style:left="{tooltipLeft}px"
-        style:top="{hovered.y > 56 ? hovered.y - 10 : hovered.y + 10}px"
-        aria-hidden="true"
-      >
-        <p class="truncate font-medium">{hovered.dot.title}</p>
-        <p class="text-muted-foreground">{formatDays(hovered.dot.days)} · {dateLabel(hovered.dot.completedDate)}</p>
-      </div>
-    {/if}
   {/if}
 </div>

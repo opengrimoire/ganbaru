@@ -59,7 +59,9 @@
   import DashboardLeadTimes, { type DashboardLeadTimeDot } from "./dashboard/DashboardLeadTimes.svelte";
   import DashboardMiniBars, { type DashboardMiniBar } from "./dashboard/DashboardMiniBars.svelte";
   import DashboardPanel from "./dashboard/DashboardPanel.svelte";
-  import DashboardSparkline from "./dashboard/DashboardSparkline.svelte";
+  import DashboardSparkline, { type DashboardSparkPoint } from "./dashboard/DashboardSparkline.svelte";
+  import DashboardTooltipLayer from "./dashboard/DashboardTooltipLayer.svelte";
+  import { dashboardTooltipText, setDashboardTooltip, type DashboardTooltipContent } from "./dashboard/tooltip.svelte";
 
   let {
     projectId,
@@ -107,6 +109,9 @@
   const localization = getLocalization();
   const { t } = localization;
   const projectPeople = getProjectPeople();
+  const tooltip = setDashboardTooltip();
+
+  let root = $state<HTMLDivElement>();
 
   $effect(() => {
     if (projectId) projectPeople.ensure(projectId);
@@ -146,9 +151,11 @@
   const forecast = $derived(dashboardForecast(daily, todayDate, open));
 
   const recentOpen = $derived(
-    dashboardBurnup(daily, shiftDays(todayDate, -(SPARKLINE_DAYS - 1)), todayDate).map((point) => point.scope - point.done),
+    dashboardBurnup(daily, shiftDays(todayDate, -(SPARKLINE_DAYS - 1)), todayDate).map(
+      (point): DashboardSparkPoint => ({ date: point.date, value: point.scope - point.done, label: shortDate(point.date) }),
+    ),
   );
-  const openChange = $derived(recentOpen.length > 7 ? (recentOpen.at(-1) ?? 0) - (recentOpen.at(-8) ?? 0) : 0);
+  const openChange = $derived(recentOpen.length > 7 ? (recentOpen.at(-1)?.value ?? 0) - (recentOpen.at(-8)?.value ?? 0) : 0);
   const trendWeeks = $derived(dashboardTrendWeeks(historyDays));
   const doneWeeks = $derived(
     dashboardWeekTotals(daily.map((day) => ({ date: day.date, value: day.completed })), todayDate, trendWeeks),
@@ -251,9 +258,8 @@
     return formatDateTime(localization.locale, utcDate(date), { month: "short", day: "numeric", ...year, timeZone: "UTC" });
   }
 
-  function weekLabel(week: DashboardWeekTotal, value: string): string {
-    const span = formatDateRange(localization.locale, utcDate(week.start), utcDate(week.end), { month: "short", day: "numeric", timeZone: "UTC" });
-    return t("projects.dashboard.weekValue", span, value);
+  function weekSpan(week: DashboardWeekTotal): string {
+    return formatDateRange(localization.locale, utcDate(week.start), utcDate(week.end), { month: "short", day: "numeric", timeZone: "UTC" });
   }
 
   function dueGroupLabel(date: string): string {
@@ -264,11 +270,9 @@
     return formatDateLabel(localization.locale, utcDate(date), { weekday: "short", month: "short", day: "numeric", ...year, timeZone: "UTC" });
   }
 
-  function forecastText(value: DashboardForecast): string {
-    if (value.kind === "done") return t("projects.dashboard.forecastDone");
-    if (value.kind === "idle") return t("projects.dashboard.forecastIdle");
-    if (value.kind === "growing") return t("projects.dashboard.forecastGrowing");
-    return t("projects.dashboard.forecastDate", shortDate(value.date));
+  /** When open work ends at the recent pace; nothing when it never would, since the chart already shows why. */
+  function forecastText(value: DashboardForecast): string | undefined {
+    return value.kind === "date" ? t("projects.dashboard.forecastDate", shortDate(value.date)) : undefined;
   }
 
   function personName(personId: string): string {
@@ -311,12 +315,21 @@
     }));
   }
 
-  function describeBreakdown(item: DashboardBreakdownItem): string {
-    return t("projects.dashboard.breakdownRow", item.label, count(item.open), count(item.overdue), count(item.completed));
+  function describeBreakdown(item: DashboardBreakdownItem): DashboardTooltipContent {
+    return {
+      title: item.label,
+      rows: [
+        { label: t("projects.dashboard.done"), value: count(item.completed), color: "var(--dashboard-done)" },
+        { label: t("projects.dashboard.openWork"), value: count(item.open - item.overdue), color: "color-mix(in oklab, var(--muted-foreground) 40%, transparent)" },
+        { label: t("projects.dashboard.overdue"), value: count(item.overdue), color: "var(--destructive)" },
+      ],
+    };
   }
 
-  function describeDay(entry: DashboardCalendarDay): string {
-    return t("projects.dashboard.dueOnDay", dueGroupLabel(entry.date), count(entry.open));
+  function describeDay(entry: Pick<DashboardCalendarDay, "date" | "open" | "milestones">): DashboardTooltipContent {
+    const rows = [{ label: t("projects.dashboard.due"), value: count(entry.open) }];
+    if (entry.milestones > 0) rows.push({ label: t("projects.dashboard.milestones"), value: count(entry.milestones) });
+    return { title: dueGroupLabel(entry.date), rows };
   }
 
   function toggleSlice(target: ProjectDashboardDimension, key: string | undefined): void {
@@ -343,24 +356,42 @@
     return projectStatusBadgeDotStyle(projects.statusById(task.statusId), theme.current);
   }
 
-  function weekBars(weeks: DashboardWeekTotal[], format: (value: number) => string): DashboardMiniBar[] {
-    return weeks.map((week) => ({ key: week.end, value: week.value, label: weekLabel(week, format(week.value)) }));
+  function doneWeekBars(weeks: DashboardWeekTotal[]): DashboardMiniBar[] {
+    return weeks.map((week) => ({
+      key: week.end,
+      value: week.value,
+      tooltip: { title: weekSpan(week), rows: [{ label: t("projects.dashboard.done"), value: count(week.value), color: "var(--dashboard-done)" }] },
+    }));
   }
 
-  function leadBucketLabel(bucket: DashboardLeadBucket): string {
-    const range =
-      bucket.to === null ? t("projects.dashboard.leadBucketOver", days(bucket.from))
-      : bucket.from === 0 ? t("projects.dashboard.leadBucketUnder", days(bucket.to))
-      : t("projects.dashboard.leadBucketBetween", count(bucket.from), days(bucket.to));
-    return t("projects.dashboard.leadBucket", range, count(bucket.count));
+  function dueAheadBars(entries: Array<{ date: string; open: number }>): DashboardMiniBar[] {
+    return entries.map((entry) => ({ key: entry.date, value: entry.open, tooltip: describeDay({ ...entry, milestones: 0 }) }));
+  }
+
+  function leadBucketBars(buckets: DashboardLeadBucket[]): DashboardMiniBar[] {
+    return buckets.map((bucket) => ({
+      key: String(bucket.from),
+      value: bucket.count,
+      tooltip: { title: leadBucketRange(bucket), rows: [{ label: t("projects.dashboard.tasks"), value: count(bucket.count), color: "var(--dashboard-done)" }] },
+    }));
+  }
+
+  function leadBucketRange(bucket: DashboardLeadBucket): string {
+    if (bucket.to === null) return t("projects.dashboard.leadBucketOver", days(bucket.from));
+    if (bucket.from === 0) return t("projects.dashboard.leadBucketUnder", days(bucket.to));
+    return t("projects.dashboard.leadBucketBetween", count(bucket.from), days(bucket.to));
+  }
+
+  function statusTooltip(status: ProjectStatus | undefined, key: string, total: number): DashboardTooltipContent {
+    return { title: status?.name ?? key, rows: [{ label: t("projects.dashboard.tasks"), value: count(total) }] };
   }
 </script>
 
 {#snippet kpi(label: string, value: string, detail: string, tone: string, visual: Snippet | null)}
   <div class="dashboard-kpi flex min-w-0 flex-col gap-0.5 rounded-floating border border-border bg-card px-3 py-2.5">
     <p class="truncate text-panel-detail text-muted-foreground">{label}</p>
-    <div class="flex min-w-0 items-end gap-3">
-      <div class="min-w-0 flex-1">
+    <div class="flex min-w-0 flex-1 items-end justify-between gap-3">
+      <div class="min-w-0 shrink">
         <p class="truncate text-2xl leading-tight font-semibold tabular-nums {tone}">{value}</p>
         <p class="truncate text-panel-detail text-muted-foreground">{detail}</p>
       </div>
@@ -404,7 +435,13 @@
   {/if}
 {/snippet}
 
-<div class="project-dashboard h-full min-h-0 text-panel" class:mobile={mobileLayout} style:--dashboard-done={doneColor}>
+<div
+  bind:this={root}
+  class="project-dashboard relative h-full min-h-0 text-panel"
+  class:mobile={mobileLayout}
+  style:--dashboard-done={doneColor}
+  onscrollcapture={() => tooltip.clear()}
+>
   {#if !aggregates}
     {#if loadError}
       <Notice layout="fill" class="text-sm" message={t("projects.dashboard.loadFailed")} copy={loadError} {onRetry} />
@@ -458,7 +495,7 @@
               {@const status = statuses.find((entry) => entry.id === row.key)}
               {@const total = row.open + row.completed}
               {@const selected = slices.statusId === row.key}
-              {@const label = `${status?.name ?? row.key}: ${count(total)}`}
+              {@const content = statusTooltip(status, row.key, total)}
               {#if total > 0}
                 <button
                   type="button"
@@ -466,8 +503,8 @@
                   style:flex-grow={total}
                   style:flex-basis="0"
                   aria-pressed={selected}
-                  aria-label={label}
-                  data-app-tooltip={label}
+                  aria-label={dashboardTooltipText(content)}
+                  {@attach tooltip.trigger(() => statusTooltip(status, row.key, total))}
                   onclick={() => toggleSlice("status", row.key)}
                 >
                   <span class="block h-2 w-full rounded-sm" style={projectStatusBadgeDotStyle(status, theme.current)}></span>
@@ -480,7 +517,7 @@
         </div>
 
         {#snippet openVisual()}
-          <DashboardSparkline values={recentOpen} label={t("projects.dashboard.openChange", count(openChange))} />
+          <DashboardSparkline points={recentOpen} valueLabel={t("projects.dashboard.open")} format={count} label={t("projects.dashboard.openChange", count(openChange))} />
         {/snippet}
         {@render kpi(
           t("projects.dashboard.open"),
@@ -493,7 +530,7 @@
         )}
 
         {#snippet doneVisual()}
-          <DashboardMiniBars bars={weekBars(doneWeeks, count)} color="var(--dashboard-done)" />
+          <DashboardMiniBars bars={doneWeekBars(doneWeeks)} color="var(--dashboard-done)" />
         {/snippet}
         {@render kpi(
           t("projects.dashboard.doneThisWeek"),
@@ -505,7 +542,7 @@
 
         {#snippet overdueVisual()}
           <DashboardMiniBars
-            bars={dueAhead.map((entry) => ({ key: entry.date, value: entry.open, label: describeDay({ ...entry, milestones: 0, past: false, today: entry.date === todayDate }) }))}
+            bars={dueAheadBars(dueAhead)}
             color="var(--muted-foreground)"
             emphasizeLast={false}
           />
@@ -520,7 +557,7 @@
 
         {#snippet leadVisual()}
           <DashboardMiniBars
-            bars={leadBuckets.map((bucket) => ({ key: String(bucket.from), value: bucket.count, label: leadBucketLabel(bucket) }))}
+            bars={leadBucketBars(leadBuckets)}
             color="var(--dashboard-done)"
             emphasizeLast={false}
           />
@@ -556,14 +593,14 @@
               {@render legendItem(t("projects.dashboard.openWork"), "size-2 rounded-sm bg-muted-foreground/25")}
               {@render legendItem(t("projects.dashboard.scope"), "h-0.5 w-3 bg-muted-foreground")}
               {#if forecast.kind === "date"}
-                {@render legendItem(t("projects.dashboard.forecast"), "h-0 w-3 border-t-2 border-dashed border-primary")}
+                {@render legendItem(t("projects.dashboard.forecast"), "h-0 w-3 border-t-2 border-dashed border-muted-foreground")}
               {/if}
             </div>
             <div class="min-h-0 flex-1">
               <DashboardBurnup
                 points={burnup}
                 {forecast}
-                summary={t("projects.dashboard.burnupSummary", count(aggregates.completed), count(open), forecastText(forecast))}
+                summary={t("projects.dashboard.burnupSummary", count(aggregates.completed), count(open), forecastText(forecast) ?? null)}
               />
             </div>
           </div>
@@ -687,6 +724,7 @@
       </div>
     </div>
   {/if}
+  <DashboardTooltipLayer {tooltip} {root} />
 </div>
 
 <style>

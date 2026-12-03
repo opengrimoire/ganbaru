@@ -96,12 +96,13 @@ export const views = {
     weeklyAverage: (average: string) => `Prom. ${average} por semana`,
     overdue: "Vencidas",
     dueSoon: (count: string) => `${count} vencen en 7 días`,
-    dueOnDay: (date: string, count: string) => `${date}: ${count} vencen`,
+    due: "Vencen",
+    milestones: "Hitos",
+    tasks: "Tareas",
     timeToDone: "Tiempo hasta terminar",
     timeToDoneMedian: (value: string) => `Mediana ${value}`,
     timeToDoneTypical: (value: string) => `85% en ${value} o menos`,
     timeToDoneNone: "Nada completado este año",
-    weekValue: (range: string, value: string) => `${range}: ${value}`,
     days: (days: string) => `${days} d`,
     burnup: "Progreso en el tiempo",
     done: "Hechas",
@@ -109,11 +110,8 @@ export const views = {
     scope: "Alcance",
     forecast: "Pronóstico",
     forecastDate: (date: string) => `Al ritmo reciente, el trabajo abierto termina alrededor del ${date}`,
-    forecastGrowing: "Se agrega trabajo tan rápido como se termina",
-    forecastIdle: "No se terminó nada en las últimas 4 semanas",
-    forecastDone: "Todo el trabajo que coincide está hecho",
     burnupPoint: (date: string, done: string, open: string) => `${date}: ${done} hechas, ${open} abiertas`,
-    burnupSummary: (done: string, open: string, forecast: string) => `${done} hechas y ${open} abiertas; ${forecast}`,
+    burnupSummary: (done: string, open: string, forecast: string | null) => `${done} hechas y ${open} abiertas${forecast ? `; ${forecast}` : ""}`,
     range: (range: string) => {
       const labels: Record<string, string> = { "1m": "1M", "3m": "3M", "6m": "6M", "1y": "1A", all: "Todo" };
       return labels[range] ?? range;
@@ -125,7 +123,6 @@ export const views = {
       const labels: Record<string, string> = { status: "Estado", priority: "Prioridad", assignee: "Personas", tag: "Etiquetas", type: "Tipo" };
       return labels[dimension] ?? dimension;
     },
-    breakdownRow: (label: string, open: string, overdue: string, done: string) => `${label}: ${open} abiertas, ${overdue} vencidas, ${done} hechas`,
     noTags: "Sin etiquetas",
     unassigned: "Sin asignar",
     slicedBy: "Mostrando solo",
@@ -144,7 +141,6 @@ export const views = {
     milestone: "Hito",
     leadTimes: "Tiempo hasta terminar por tarea",
     leadTimePoint: (title: string, days: string, date: string) => `${title}: ${days}, terminada el ${date}`,
-    leadBucket: (range: string, count: string) => `${range}: ${count} terminadas`,
     leadBucketUnder: (limit: string) => `Menos de ${limit}`,
     leadBucketBetween: (from: string, to: string) => `De ${from} a ${to}`,
     leadBucketOver: (limit: string) => `${limit} o más`,

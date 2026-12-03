@@ -93,12 +93,13 @@ export const views = {
     weeklyAverage: (average: string) => `Avg. ${average} a week`,
     overdue: "Overdue",
     dueSoon: (count: string) => `${count} due in 7 days`,
-    dueOnDay: (date: string, count: string) => `${date}: ${count} due`,
+    due: "Due",
+    milestones: "Milestones",
+    tasks: "Tasks",
     timeToDone: "Time to done",
     timeToDoneMedian: (value: string) => `Median ${value}`,
     timeToDoneTypical: (value: string) => `85% within ${value}`,
     timeToDoneNone: "Nothing completed this year",
-    weekValue: (range: string, value: string) => `${range}: ${value}`,
     days: (days: string) => `${days}d`,
     burnup: "Progress over time",
     done: "Done",
@@ -106,11 +107,8 @@ export const views = {
     scope: "Scope",
     forecast: "Forecast",
     forecastDate: (date: string) => `At the recent pace, open work ends around ${date}`,
-    forecastGrowing: "Work is being added as fast as it is finished",
-    forecastIdle: "Nothing was finished in the last 4 weeks",
-    forecastDone: "All matching work is done",
     burnupPoint: (date: string, done: string, open: string) => `${date}: ${done} done, ${open} open`,
-    burnupSummary: (done: string, open: string, forecast: string) => `${done} done and ${open} open; ${forecast}`,
+    burnupSummary: (done: string, open: string, forecast: string | null) => `${done} done and ${open} open${forecast ? `; ${forecast}` : ""}`,
     range: (range: string) => {
       const labels: Record<string, string> = { "1m": "1M", "3m": "3M", "6m": "6M", "1y": "1Y", all: "All" };
       return labels[range] ?? range;
@@ -122,7 +120,6 @@ export const views = {
       const labels: Record<string, string> = { status: "Status", priority: "Priority", assignee: "People", tag: "Tags", type: "Type" };
       return labels[dimension] ?? dimension;
     },
-    breakdownRow: (label: string, open: string, overdue: string, done: string) => `${label}: ${open} open, ${overdue} overdue, ${done} done`,
     noTags: "No tags",
     unassigned: "Unassigned",
     slicedBy: "Showing only",
@@ -141,7 +138,6 @@ export const views = {
     milestone: "Milestone",
     leadTimes: "Time to done per task",
     leadTimePoint: (title: string, days: string, date: string) => `${title}: ${days}, done ${date}`,
-    leadBucket: (range: string, count: string) => `${range}: ${count} done`,
     leadBucketUnder: (limit: string) => `Under ${limit}`,
     leadBucketBetween: (from: string, to: string) => `${from} to ${to}`,
     leadBucketOver: (limit: string) => `${limit} or more`,

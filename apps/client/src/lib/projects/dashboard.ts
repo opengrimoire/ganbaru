@@ -319,3 +319,25 @@ export function dashboardLeadBuckets(days: readonly number[]): DashboardLeadBuck
   }
   return buckets;
 }
+
+/** Day spacings a date axis may step by, from daily to yearly. */
+const DATE_TICK_STEPS = [1, 2, 3, 7, 14, 28, 56, 91, 182, 364];
+
+/**
+ * Dates for the ticks of a date axis from `start` to `end`, stepping from `anchor` in both directions so the
+ * anchor (usually today) always has a tick.
+ *
+ * @param maxTicks Most ticks that fit; the step grows through whole days, weeks, and months until they do.
+ * @returns Tick dates in order.
+ */
+export function dashboardDateTicks(start: string, end: string, anchor: string, maxTicks: number): string[] {
+  const before = Math.max(dashboardDaysFrom(start, anchor), 0);
+  const after = Math.max(dashboardDaysFrom(anchor, end), 0);
+  const limit = Math.max(Math.floor(maxTicks), 1);
+  const step =
+    DATE_TICK_STEPS.find((candidate) => Math.floor(before / candidate) + Math.floor(after / candidate) + 1 <= limit) ??
+    DATE_TICK_STEPS[DATE_TICK_STEPS.length - 1];
+  const ticks: string[] = [];
+  for (let offset = -Math.floor(before / step) * step; offset <= after; offset += step) ticks.push(shiftDate(anchor, offset));
+  return ticks;
+}

@@ -2,6 +2,7 @@
   import { formatDateTime, formatNumber } from "$lib/i18n/formatters";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import type { DashboardCalendarDay } from "$lib/projects/dashboard";
+  import { dashboardTooltipText, getDashboardTooltip, type DashboardTooltipContent } from "./tooltip.svelte";
 
   let {
     weeks,
@@ -11,8 +12,8 @@
   }: {
     weeks: DashboardCalendarDay[][];
     selected: string | null;
-    /** The day's date and due count, for its tooltip and accessible name. */
-    describe: (day: DashboardCalendarDay) => string;
+    /** The day's date and what falls due on it, for its tooltip and accessible name. */
+    describe: (day: DashboardCalendarDay) => DashboardTooltipContent;
     onSelect: (date: string | null) => void;
   } = $props();
 
@@ -20,6 +21,7 @@
   const MAX_DOTS = 3;
 
   const localization = getLocalization();
+  const tooltip = getDashboardTooltip();
 
   const weekdays = $derived(
     (weeks[0] ?? []).map((day) =>
@@ -45,13 +47,13 @@
     <span class="pb-0.5 text-center text-panel-detail text-muted-foreground" aria-hidden="true">{weekday}</span>
   {/each}
   {#each weeks.flat() as day (day.date)}
-    {@const label = describe(day)}
+    {@const content = describe(day)}
     <button
       type="button"
       class="group flex min-w-0 flex-col items-center justify-center gap-px rounded-md outline-none focus-visible:bg-accent"
       aria-pressed={selected === day.date}
-      aria-label={label}
-      data-app-tooltip={day.open > 0 || day.milestones > 0 ? label : undefined}
+      aria-label={dashboardTooltipText(content)}
+      {@attach tooltip.trigger(() => (day.open > 0 || day.milestones > 0 ? describe(day) : null))}
       onclick={() => onSelect(selected === day.date ? null : day.date)}
     >
       <span class="flex size-6 items-center justify-center rounded-md text-panel-detail tabular-nums transition-colors {dayTone(day)}">

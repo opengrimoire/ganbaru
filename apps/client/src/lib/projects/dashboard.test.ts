@@ -5,6 +5,7 @@ import {
   dashboardBreakdownRows,
   dashboardBurnup,
   dashboardBurnupStep,
+  dashboardDateTicks,
   dashboardDaysFrom,
   dashboardDueCalendar,
   dashboardDueGroups,
@@ -207,5 +208,32 @@ describe("dashboardLeadBuckets", () => {
   it("keeps every bucket when nothing was completed", () => {
     expect(dashboardLeadBuckets([]).every((bucket) => bucket.count === 0)).toBe(true);
     expect(dashboardLeadBuckets([])).toHaveLength(6);
+  });
+});
+
+describe("dashboardDateTicks", () => {
+  it("steps back from the anchor so it always has a tick", () => {
+    expect(dashboardDateTicks("2026-07-01", "2026-07-10", "2026-07-10", 10)).toEqual([
+      "2026-07-01", "2026-07-02", "2026-07-03", "2026-07-04", "2026-07-05",
+      "2026-07-06", "2026-07-07", "2026-07-08", "2026-07-09", "2026-07-10",
+    ]);
+    expect(dashboardDateTicks("2026-07-01", "2026-07-10", "2026-07-10", 4)).toEqual(["2026-07-01", "2026-07-04", "2026-07-07", "2026-07-10"]);
+  });
+
+  it("grows the step to weeks and months for long spans", () => {
+    expect(dashboardDateTicks("2026-06-01", "2026-07-10", "2026-07-10", 6)).toEqual(["2026-06-05", "2026-06-12", "2026-06-19", "2026-06-26", "2026-07-03", "2026-07-10"]);
+    expect(dashboardDateTicks("2025-07-10", "2026-07-10", "2026-07-10", 5)).toHaveLength(5);
+  });
+
+  it("continues past the anchor through a projected end", () => {
+    expect(dashboardDateTicks("2026-07-06", "2026-07-14", "2026-07-10", 9)).toEqual([
+      "2026-07-06", "2026-07-07", "2026-07-08", "2026-07-09", "2026-07-10", "2026-07-11", "2026-07-12", "2026-07-13", "2026-07-14",
+    ]);
+    expect(dashboardDateTicks("2026-07-06", "2026-07-14", "2026-07-10", 3)).toEqual(["2026-07-07", "2026-07-10", "2026-07-13"]);
+  });
+
+  it("keeps a single tick for a one-day span or no room", () => {
+    expect(dashboardDateTicks("2026-07-10", "2026-07-10", "2026-07-10", 5)).toEqual(["2026-07-10"]);
+    expect(dashboardDateTicks("2026-07-01", "2026-07-10", "2026-07-10", 0)).toEqual(["2026-07-10"]);
   });
 });

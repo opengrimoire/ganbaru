@@ -1,13 +1,17 @@
 <script lang="ts" module>
-  /** One bar of a compact trend, with the text its tooltip reads. */
+  import type { DashboardTooltipContent } from "./tooltip.svelte";
+
+  /** One bar of a compact trend, with what its tooltip reads. */
   export interface DashboardMiniBar {
     key: string;
     value: number;
-    label: string;
+    tooltip: DashboardTooltipContent;
   }
 </script>
 
 <script lang="ts">
+  import { dashboardTooltipText, getDashboardTooltip } from "./tooltip.svelte";
+
   let {
     bars,
     color,
@@ -20,6 +24,7 @@
     emphasizeLast?: boolean;
   } = $props();
 
+  const tooltip = getDashboardTooltip();
   const peak = $derived(Math.max(1, ...bars.map((bar) => bar.value)));
 
   function barColor(index: number): string {
@@ -28,9 +33,14 @@
   }
 </script>
 
-<div class="flex h-8 w-20 shrink-0 items-end gap-0.5" role="list">
+<div class="flex h-12 min-w-16 flex-1 items-end justify-end gap-1" role="list">
   {#each bars as bar, index (bar.key)}
-    <div class="flex h-full min-w-0 flex-1 items-end" role="listitem" data-app-tooltip={bar.label} aria-label={bar.label}>
+    <div
+      class="flex h-full max-w-6 min-w-0 flex-1 items-end"
+      role="listitem"
+      aria-label={dashboardTooltipText(bar.tooltip)}
+      {@attach tooltip.trigger(() => bar.tooltip)}
+    >
       {#if bar.value > 0}
         <span class="block w-full rounded-t-sm" style:background-color={barColor(index)} style:height="max(2px, {(bar.value / peak) * 100}%)"></span>
       {:else}

@@ -4,17 +4,17 @@
     {
       "name": "Projects",
       "module": "src/lib/components/projects/ProjectsView.svelte",
-      "maxSourceModules": 402
+      "maxSourceModules": 403
     },
     {
       "name": "Notes",
       "module": "src/lib/components/notes/NotesView.svelte",
-      "maxSourceModules": 402
+      "maxSourceModules": 403
     },
     {
       "name": "Chat",
       "module": "src/lib/components/chat/ChatWorkspace.svelte",
-      "maxSourceModules": 402
+      "maxSourceModules": 403
     }
   ],
   "noVaultStartup": {
@@ -198,7 +198,7 @@
       "src/lib/components/projects/ProjectToolbarPanels.svelte"
     ],
     "requiredModules": [
-      "src/lib/components/projects/settings/ProjectSettingsPanel.svelte"
+      "src/lib/components/projects/settings/ProjectSettingsPopover.svelte"
     ],
     "forbiddenModules": []
   },

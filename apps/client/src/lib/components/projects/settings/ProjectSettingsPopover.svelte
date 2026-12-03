@@ -9,7 +9,15 @@
   import { getViewport } from "$lib/stores/viewport.svelte";
   import { APP_FLOATING_SURFACE_SELECTOR, isAppFloatingSurfaceTarget } from "$lib/utils";
   import { portal } from "$lib/utils/portal";
-  import ProjectSettingsPanel from "./ProjectSettingsPanel.svelte";
+  import Loading from "$lib/components/ui/Loading.svelte";
+  import Notice from "$lib/components/ui/Notice.svelte";
+  import {
+    beginLazyComponentLoad,
+    rejectLazyComponentLoad,
+    resolveLazyComponentLoad,
+    type LazyComponentLoadState,
+  } from "$lib/lazy-component-loader";
+  import { loadProjectSettingsPanel, type ProjectSettingsPanelComponent } from "./settings-panel-loader";
 
   /**
    * A project settings draft editor floating beside the header button that opened it, or inset fullscreen on phones.
@@ -42,6 +50,26 @@
   let panelElement = $state<HTMLDivElement | null>(null);
   let panelStyle = $state("");
   let geometryFrame: number | null = null;
+  let panelLoad = $state.raw<LazyComponentLoadState<"panel", ProjectSettingsPanelComponent> | null>(null);
+
+  const title = $derived(scope === "project" ? t("projects.settings.title") : t("projects.settings.taskTitle"));
+
+  /** Loads the panel body, ignoring results of a request a retry has replaced. */
+  function loadPanel(): void {
+    const loading = beginLazyComponentLoad(panelLoad, "panel");
+    panelLoad = loading;
+    loadProjectSettingsPanel().then(
+      (component) => {
+        if (panelLoad) panelLoad = resolveLazyComponentLoad(panelLoad, "panel", loading.requestId, component);
+      },
+      (error: unknown) => {
+        console.error("load project settings panel failed", error);
+        if (panelLoad) panelLoad = rejectLazyComponentLoad(panelLoad, "panel", loading.requestId, error);
+      },
+    );
+  }
+
+  loadPanel();
 
   /** Position the panel beside its trigger, or inset fullscreen on mobile. */
   function refreshGeometry(): void {
@@ -134,15 +162,22 @@
   <CollectionPanel
     bind:element={panelElement}
     class="h-full"
-    label={scope === "project" ? t("projects.settings.title") : t("projects.settings.taskTitle")}
+    label={title}
   >
-    <ProjectSettingsPanel
-      {projectId}
-      {scope}
-      presentation="popover"
-      {onClose}
-      {onRevealInactive}
-      {onDirtyChange}
-    />
+    {#if panelLoad?.status === "ready"}
+      {@const ProjectSettingsPanel = panelLoad.component}
+      <ProjectSettingsPanel
+        {projectId}
+        {scope}
+        presentation="popover"
+        {onClose}
+        {onRevealInactive}
+        {onDirtyChange}
+      />
+    {:else if panelLoad?.status === "failed"}
+      <Notice layout="fill" message={t("common.viewLoadFailed", title)} onRetry={loadPanel} />
+    {:else}
+      <Loading label={title} />
+    {/if}
   </CollectionPanel>
 </div>

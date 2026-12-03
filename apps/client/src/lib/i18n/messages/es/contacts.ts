@@ -206,11 +206,9 @@ export const contacts = {
     retry: "Reintentar",
     addContact: "Agregar contacto",
     newAgent: "Nuevo agente",
-    selected: (count: number) => count === 1 ? "1 seleccionado" : `${count} seleccionados`,
     confirm: "Agregar",
     confirmCount: (count: number) => `Agregar ${count}`,
     cancel: "Cancelar",
     close: "Cerrar",
-    remove: (name: string) => `Quitar a ${name} de la selección`,
   },
 } as const satisfies MessageShape<typeof enContacts>;

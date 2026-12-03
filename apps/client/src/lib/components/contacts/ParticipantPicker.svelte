@@ -36,10 +36,10 @@
   import PersonNameLines from "./PersonNameLines.svelte";
 
   /**
-   * The one member picker: contacts, project people, and agents in one searchable list with multi-selection chips, the
-   * way messaging apps build a group, or a single-choice list of people where choosing a row is the action. A picker of
+   * The one member picker: contacts, project people, and agents in one searchable list with checkboxes, the way
+   * messaging apps build a group, or a single-choice list of people where choosing a row is the action. A picker of
    * one kind has no title or group labels, since its trigger says what it adds, and keeps a creation action as a quiet
-   * entry after the list. Desktop anchors it to its trigger; the mobile shell shows it as a sheet.
+   * entry beside Cancel and Add. Desktop anchors it to its trigger; the mobile shell shows it as a sheet.
    */
   let {
     anchor = null,
@@ -97,7 +97,6 @@
   } = $props();
 
   const AVATAR_SIZE = 22;
-  const CHIP_AVATAR_SIZE = 18;
   const HEADING_ICON_SIZE = 13;
   const HEADING_ICON_STROKE = 1.6;
   const { t } = getLocalization();
@@ -125,7 +124,7 @@
     if (includeAgents) return t("contacts.picker.searchAgents");
     return includePeople ? t("contacts.picker.searchPeople") : t("contacts.picker.searchContacts");
   });
-  /** The creation action a picker of one kind ends with, where its kind has one. */
+  /** The creation action a picker of one kind offers beside its buttons, where its kind has one. */
   const creation = $derived.by((): { label: string; icon: typeof Bot; run: () => void } | null => {
     if (!oneKind) return null;
     if (includeContacts) return { label: t("contacts.picker.addContact"), icon: UserRoundPlus, run: () => { addContactOpen = true; } };
@@ -187,14 +186,6 @@
   {/if}
 {/snippet}
 
-{#snippet chip(name: string, avatar: Snippet, onRemove: () => void)}
-  <span class="inline-flex max-w-full items-center gap-1 rounded-full border border-border py-0.5 pr-1 pl-0.5 text-panel-detail">
-    {@render avatar()}
-    <span class="min-w-0 truncate" dir="auto">{name}</span>
-    <button type="button" class="grid size-4 place-items-center rounded-full text-muted-foreground hover:bg-accent hover:text-foreground" aria-label={t("contacts.picker.remove", name)} onclick={onRemove}><X size={11} /></button>
-  </span>
-{/snippet}
-
 {#snippet personRow(person: PickablePerson, mobileLayout: boolean)}
   {#if single}
     {@const running = pick.phase === "running" && pick.personKey === person.personKey}
@@ -237,22 +228,6 @@
     <SearchField bind:value={query} inline label={searchLabel} clearLabel={t("contacts.picker.clearSearch")} focusOnMount={!mobileLayout} />
   </div>
   {#if hint}<p class="picker-hint">{hint}</p>{/if}
-  {#if !single && selectedCount > 0}
-    <div class="flex flex-wrap gap-1 px-2 pb-1">
-      {#each contactGroup.selected as contact (contact.publicKey)}
-        {#snippet avatar()}<PersonAvatar displayName={contact.displayName} color={contact.color} size={CHIP_AVATAR_SIZE} />{/snippet}
-        {@render chip(contact.displayName, avatar, () => setContactSelected(contact.publicKey, false))}
-      {/each}
-      {#each peopleGroup.selected as person (person.personKey)}
-        {#snippet avatar()}<SharePersonAvatar personKey={person.personKey} name={person.name} hue={person.hue} size={CHIP_AVATAR_SIZE} />{/snippet}
-        {@render chip(person.name, avatar, () => setPersonSelected(person.personKey, false))}
-      {/each}
-      {#each agentGroup.selected as agent (agent.participant.id)}
-        {#snippet avatar()}<ChatParticipantAvatar participant={agent.participant} {agent} size={CHIP_AVATAR_SIZE} />{/snippet}
-        {@render chip(agent.participant.displayName, avatar, () => setAgentSelected(agent.participant.id, false))}
-      {/each}
-    </div>
-  {/if}
   <!-- Group labels stay pinned while a long list scrolls, so each group keeps its action within reach. -->
   <div use:scrollEdgeFadeAction class={cn("min-h-0 flex-1 overflow-y-auto px-1.5 pb-1", mobileLayout ? "overscroll-contain" : "picker-list")}>
     {#if includeContacts}
@@ -316,21 +291,15 @@
       {/each}
     {/if}
   </div>
-  {#if creation}
-    {@const Icon = creation.icon}
-    <div class={cn("relative z-10 shrink-0 bg-popover", mobileLayout ? "p-2" : "p-1.5")}>
-      <div class="pointer-events-none absolute inset-x-1.5 top-0 border-t border-border/70" aria-hidden="true"></div>
-      <button type="button" class={cn("menu-item justify-center gap-1.5", mobileLayout && "min-h-12 rounded-xl text-sm active:bg-accent")} data-picker-create onclick={creation.run}>
-        <Icon size={HEADING_ICON_SIZE} strokeWidth={HEADING_ICON_STROKE} />
-        <span>{creation.label}</span>
-      </button>
-    </div>
-  {/if}
   {#if !single}
     <div class={cn("relative z-10 flex shrink-0 items-center justify-end gap-2 bg-popover px-3", mobileLayout ? "py-3" : "py-2")}>
       <div class="pointer-events-none absolute inset-x-1.5 top-0 border-t border-border/70" aria-hidden="true"></div>
-      {#if selectedCount > 0}
-        <span class="min-w-0 flex-1 truncate text-panel-detail text-muted-foreground">{t("contacts.picker.selected", selectedCount)}</span>
+      {#if creation}
+        {@const Icon = creation.icon}
+        <button type="button" class={cn("picker-heading-action mr-auto", mobileLayout && "mobile")} data-picker-create onclick={creation.run}>
+          <Icon size={HEADING_ICON_SIZE} strokeWidth={HEADING_ICON_STROKE} />
+          <span class="truncate">{creation.label}</span>
+        </button>
       {/if}
       <button type="button" class="picker-button" onclick={onClose}>{t("contacts.picker.cancel")}</button>
       {#if onConfirm}

@@ -174,7 +174,7 @@ describe("ChatChannelSetupDialog", () => {
     expect(onCancel).toHaveBeenCalledOnce();
   });
 
-  it("gives People and Agents their own heading and add button, and opens the agent picker without a title or group rows", async () => {
+  it("gives People and Agents their own heading and add button, and opens the agent picker without a title or group rows and with New agent beside its buttons", async () => {
     const host = await mountDialog();
     expect(host.textContent).not.toContain("Members");
     expect(section(host, "People").querySelector("[data-add-people]")?.textContent).toContain("Add people");
@@ -188,6 +188,7 @@ describe("ChatChannelSetupDialog", () => {
     expect(picker.querySelector("h2")).toBeNull();
     expect(picker.querySelector(".picker-group-label")).toBeNull();
     expect(picker.querySelector("[data-picker-create]")?.textContent).toContain("New agent");
+    expect(picker.querySelector("[data-picker-create]")?.parentElement?.textContent).toContain("Cancel");
   });
 
   it("keeps Add people visible but unavailable in a channel open to the whole project, and says why", async () => {

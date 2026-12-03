@@ -203,11 +203,9 @@ export const contacts = {
     retry: "Try again",
     addContact: "Add contact",
     newAgent: "New agent",
-    selected: (count: number) => count === 1 ? "1 selected" : `${count} selected`,
     confirm: "Add",
     confirmCount: (count: number) => `Add ${count}`,
     cancel: "Cancel",
     close: "Close",
-    remove: (name: string) => `Remove ${name} from the selection`,
   },
 } as const;

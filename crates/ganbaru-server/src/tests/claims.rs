@@ -1,15 +1,17 @@
-//! Authorized claims in the store: who may claim, the cap per claimant, and the quota a claimant
-//! shares with the spaces it claimed.
+//! Authorized claims in the store: who may claim, the cap per claimant that spaces and mailboxes
+//! share, and the quota a claimant shares with the spaces it claimed.
 
 use super::{
     DAY_MS, TempDir, access, admin, chunk, chunk_header, claim_with, claimed_store, code_of,
     header_of, record, space_id, writer_id,
 };
 use crate::store::{
-    AdminChange, ClaimAuthority, ClaimPolicy, ClaimRequest, RelayStore, RetentionPolicy, StoreError,
+    AdminChange, ClaimAuthority, ClaimPolicy, ClaimRequest, MailboxPolicy, RelayStore,
+    RetentionPolicy, StoreError,
 };
 use ganbaru_handoff::protocol::relay::{RelayRefusalCode, RelaySetupToken};
-use ganbaru_sync_contracts::{AdminKeyPair, SpaceId};
+use ganbaru_sync_contracts::mailbox::MailboxId;
+use ganbaru_sync_contracts::{AdminKeyPair, MailboxOwnerKeyPair, MailboxOwnerPublicKey, SpaceId};
 
 const FILL_BYTES: usize = 1000;
 const NO_AGE_LIMIT: i64 = 1;
@@ -481,4 +483,176 @@ async fn age_trims_each_space_of_a_claimant() {
     store.sweep(late).await.unwrap();
     assert_eq!(stored(&store, space_id(1)).await, 0);
     assert_eq!(stored(&store, space_id(2)).await, 0);
+}
+
+fn mailbox(byte: u8) -> MailboxId {
+    MailboxId::from_bytes([byte; 16])
+}
+
+fn mailbox_owner(byte: u8) -> MailboxOwnerPublicKey {
+    MailboxOwnerKeyPair::from_seed(&[byte; 32])
+        .unwrap()
+        .public_key()
+}
+
+/// Creates mailbox `byte` for owner `byte` on the authority of `signer`, an admin of `claimant`.
+async fn mailbox_under(
+    store: &RelayStore,
+    byte: u8,
+    claimant: SpaceId,
+    signer: &AdminKeyPair,
+) -> Result<(), StoreError> {
+    store
+        .create_mailbox_authorized(
+            &mailbox(byte),
+            &mailbox_owner(byte),
+            &claimant,
+            &signer.public_key(),
+            1,
+        )
+        .await
+}
+
+#[tokio::test]
+async fn an_admin_of_a_claimed_space_creates_mailboxes_without_a_token() {
+    let dir = TempDir::new();
+    let owner = admin();
+    let store = vault_store(&dir, RetentionPolicy::default(), space_id(1), &owner).await;
+    let token = RelaySetupToken::generate().unwrap();
+    store.add_setup_token(&token, i64::MAX).await.unwrap();
+
+    mailbox_under(&store, 1, space_id(1), &owner).await.unwrap();
+    assert_eq!(
+        store.mailbox_owner(&mailbox(1)).await.unwrap(),
+        mailbox_owner(1)
+    );
+    // The creation spent no setup token.
+    store
+        .create_mailbox(&mailbox(2), &mailbox_owner(2), &token, 1)
+        .await
+        .unwrap();
+    assert_eq!(
+        code_of(mailbox_under(&store, 1, space_id(1), &owner).await),
+        RelayRefusalCode::MailboxExists
+    );
+}
+
+#[tokio::test]
+async fn unknown_derived_and_foreign_mailbox_claimants_get_the_same_refusal() {
+    let dir = TempDir::new();
+    let owner = admin();
+    let store = vault_store(&dir, RetentionPolicy::default(), space_id(1), &owner).await;
+    let shared_owner = claim_under(&store, space_id(2), space_id(1), &owner)
+        .await
+        .unwrap();
+    mailbox_under(&store, 9, space_id(1), &owner).await.unwrap();
+
+    let refusals = [
+        // Unknown claimant.
+        mailbox_under(&store, 1, space_id(9), &owner).await,
+        // A key outside the claimant's admin set, the other space's admin included.
+        mailbox_under(&store, 1, space_id(1), &admin()).await,
+        mailbox_under(&store, 1, space_id(1), &shared_owner).await,
+        // A space claimed by another space creates no mailboxes.
+        mailbox_under(&store, 1, space_id(2), &shared_owner).await,
+        // A stranger does not learn that the mailbox exists.
+        mailbox_under(&store, 9, space_id(1), &admin()).await,
+    ];
+    let texts: Vec<String> = refusals
+        .into_iter()
+        .map(|refusal| refusal.unwrap_err().to_string())
+        .collect();
+    assert!(texts[0].contains("AdminSignature"));
+    assert!(texts.iter().all(|text| *text == texts[0]), "{texts:?}");
+    assert_eq!(store.mailbox_count().await.unwrap(), 1);
+}
+
+#[tokio::test]
+async fn mailboxes_and_spaces_share_the_claim_cap_and_removal_frees_a_place() {
+    let dir = TempDir::new();
+    let owner = admin();
+    let store = vault_store(&dir, RetentionPolicy::default(), space_id(1), &owner)
+        .await
+        .with_claim_policy(ClaimPolicy {
+            max_claims_per_claimant: 2,
+        });
+    claim_under(&store, space_id(2), space_id(1), &owner)
+        .await
+        .unwrap();
+    mailbox_under(&store, 1, space_id(1), &owner).await.unwrap();
+    assert_eq!(
+        code_of(mailbox_under(&store, 2, space_id(1), &owner).await),
+        RelayRefusalCode::ClaimLimit
+    );
+    assert_eq!(
+        code_of(claim_under(&store, space_id(3), space_id(1), &owner).await),
+        RelayRefusalCode::ClaimLimit
+    );
+    // Removing the mailbox frees its place.
+    store
+        .remove_mailbox(&mailbox(1), &mailbox_owner(1))
+        .await
+        .unwrap();
+    mailbox_under(&store, 2, space_id(1), &owner).await.unwrap();
+
+    // A mailbox outlives its claimant and keeps counting for it.
+    assert!(store.remove_space(&space_id(1)).await.unwrap());
+    assert_eq!(
+        store.mailbox_owner(&mailbox(2)).await.unwrap(),
+        mailbox_owner(2)
+    );
+    let again = RelaySetupToken::generate().unwrap();
+    store.add_setup_token(&again, i64::MAX).await.unwrap();
+    let key = access(&space_id(1), 1);
+    claim_with(&store, space_id(1), &again, &key, &owner)
+        .await
+        .unwrap();
+    assert_eq!(
+        code_of(mailbox_under(&store, 3, space_id(1), &owner).await),
+        RelayRefusalCode::ClaimLimit
+    );
+}
+
+#[tokio::test]
+async fn a_space_named_by_mailboxes_is_not_claimed_under_another_space() {
+    let dir = TempDir::new();
+    let (owner, other) = (admin(), admin());
+    let store = vault_store(&dir, RetentionPolicy::default(), space_id(1), &owner).await;
+    let token = RelaySetupToken::generate().unwrap();
+    store.add_setup_token(&token, i64::MAX).await.unwrap();
+    let key = access(&space_id(2), 1);
+    claim_with(&store, space_id(2), &token, &key, &other)
+        .await
+        .unwrap();
+    mailbox_under(&store, 1, space_id(2), &other).await.unwrap();
+    assert!(store.remove_space(&space_id(2)).await.unwrap());
+    assert_eq!(
+        code_of(claim_under(&store, space_id(2), space_id(1), &owner).await),
+        RelayRefusalCode::SpaceExists
+    );
+}
+
+#[tokio::test]
+async fn authorized_mailboxes_respect_the_global_cap_and_a_zero_claim_cap() {
+    let dir = TempDir::new();
+    let owner = admin();
+    let store = vault_store(&dir, RetentionPolicy::default(), space_id(1), &owner)
+        .await
+        .with_mailbox_policy(MailboxPolicy {
+            max_mailboxes: 1,
+            ..MailboxPolicy::default()
+        });
+    mailbox_under(&store, 1, space_id(1), &owner).await.unwrap();
+    assert_eq!(
+        code_of(mailbox_under(&store, 2, space_id(1), &owner).await),
+        RelayRefusalCode::MailboxFull
+    );
+    let off = store.with_claim_policy(ClaimPolicy {
+        max_claims_per_claimant: 0,
+    });
+    assert_eq!(
+        code_of(mailbox_under(&off, 2, space_id(1), &owner).await),
+        RelayRefusalCode::ClaimLimit
+    );
+    assert_eq!(off.mailbox_count().await.unwrap(), 1);
 }

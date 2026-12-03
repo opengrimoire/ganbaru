@@ -95,6 +95,9 @@ pub const MAX_RELAY_REFUSAL_MESSAGE_BYTES: usize = 256;
 pub const RELAY_MAILBOX_CREATE_DOMAIN: &[u8] = b"ganbaru-sync/relay-mailbox-create/v1";
 /// Signature domain of a mailbox owner credential.
 pub const RELAY_MAILBOX_AUTH_DOMAIN: &[u8] = b"ganbaru-sync/relay-mailbox-auth/v1";
+/// Signature domain of the authorization for a mailbox without a setup token, signed with an
+/// admin key of the claimed space that answers for it.
+pub const RELAY_MAILBOX_CLAIM_DOMAIN: &[u8] = b"ganbaru-sync/relay-mailbox-claim/v1";
 /// Messages in one mailbox poll page.
 pub const MAX_RELAY_MAILBOX_PAGE_MESSAGES: usize = 64;
 
@@ -487,6 +490,16 @@ impl MailboxBinding {
         payload.extend_from_slice(self.mailbox.as_bytes());
         payload
     }
+
+    /// Payload an admin of `claimant` signs under [`RELAY_MAILBOX_CLAIM_DOMAIN`] to create the
+    /// mailbox for `owner` without a setup token.
+    pub fn claim_payload(&self, claimant: &SpaceId, owner: &MailboxOwnerPublicKey) -> Vec<u8> {
+        let mut payload = self.payload();
+        payload.reserve(16 + PUBLIC_KEY_BYTES);
+        payload.extend_from_slice(claimant.as_bytes());
+        payload.extend_from_slice(owner.as_bytes());
+        payload
+    }
 }
 
 /// An admin command in the form its signature covers.
@@ -720,6 +733,16 @@ pub enum RelayRequest {
         owner_key: String,
         signature: String,
     },
+    /// Creates the mailbox without a setup token, on the authority of an admin of `claimant`, a
+    /// space claimed with one. The claimant's admin signs [`MailboxBinding::claim_payload`] under
+    /// [`RELAY_MAILBOX_CLAIM_DOMAIN`]; the owner signs as for [`Self::MailboxCreate`].
+    MailboxCreateAuthorized {
+        claimant: String,
+        claimant_signer: String,
+        claimant_signature: String,
+        owner_key: String,
+        signature: String,
+    },
     /// Leaves one sealed message in the mailbox. Anyone who knows the mailbox id may deposit.
     MailboxDeposit { message: String },
     /// Authenticates as the mailbox owner, signed under [`RELAY_MAILBOX_AUTH_DOMAIN`].
@@ -767,6 +790,7 @@ impl RelayRequest {
                 | Self::Admin { .. }
                 | Self::MailboxHello { .. }
                 | Self::MailboxCreate { .. }
+                | Self::MailboxCreateAuthorized { .. }
                 | Self::MailboxDeposit { .. }
                 | Self::MailboxAuth { .. }
                 | Self::CheckpointHello { .. }
@@ -926,6 +950,19 @@ impl Frame for RelayRequest {
                 check_fixed_text("relay mailbox owner key", owner_key, KEY_TEXT_LENGTH)?;
                 check_fixed_text("relay signature", signature, SIGNATURE_TEXT_LENGTH)
             }
+            Self::MailboxCreateAuthorized {
+                claimant,
+                claimant_signer,
+                claimant_signature,
+                owner_key,
+                signature,
+            } => {
+                check_hex("relay space", claimant, SPACE_TEXT_LENGTH)?;
+                check_fixed_text("relay admin key", claimant_signer, KEY_TEXT_LENGTH)?;
+                check_fixed_text("relay signature", claimant_signature, SIGNATURE_TEXT_LENGTH)?;
+                check_fixed_text("relay mailbox owner key", owner_key, KEY_TEXT_LENGTH)?;
+                check_fixed_text("relay signature", signature, SIGNATURE_TEXT_LENGTH)
+            }
             Self::MailboxDeposit { message } => check_bounded_text(
                 "relay mailbox message",
                 message,
@@ -1019,8 +1056,8 @@ pub enum RelayRefusalCode {
     UnknownCheckpoint,
     /// The relay, or the space's share of it, holds as many checkpoints or bytes as it may.
     CheckpointFull,
-    /// The claimant already claimed as many spaces as it may, or the relay takes no authorized
-    /// claims.
+    /// The claimant already claimed as many spaces and mailboxes as it may, or the relay takes
+    /// no authorized claims.
     ClaimLimit,
     /// The space's authorization record lane holds as many records or bytes as it may.
     AuthorizationFull,
@@ -2242,6 +2279,98 @@ mod tests {
         let space_signature = owner.sign(RELAY_AUTH_DOMAIN, &space_payload);
         assert!(!public.verify(RELAY_MAILBOX_AUTH_DOMAIN, &payload, &space_signature));
         assert!(!format!("{:?}", mailbox_binding()).contains("exporter"));
+    }
+
+    #[test]
+    fn mailbox_claims_bind_the_exporter_the_mailbox_the_claimant_and_the_owner() {
+        let (_, owner) = ganbaru_sync_contracts::MailboxOwnerKeyPair::generate().unwrap();
+        let (_, other_owner) = ganbaru_sync_contracts::MailboxOwnerKeyPair::generate().unwrap();
+        let (claimant, other_claimant) =
+            (SpaceId::from_bytes([9; 16]), SpaceId::from_bytes([4; 16]));
+        let payload = mailbox_binding().claim_payload(&claimant, &owner.public_key());
+        let changed = [
+            mailbox_binding().claim_payload(&other_claimant, &owner.public_key()),
+            mailbox_binding().claim_payload(&claimant, &other_owner.public_key()),
+            MailboxBinding {
+                exporter: [8; RELAY_EXPORTER_BYTES],
+                ..mailbox_binding()
+            }
+            .claim_payload(&claimant, &owner.public_key()),
+            MailboxBinding {
+                mailbox: MailboxId::from_bytes([6; MAILBOX_ID_BYTES]),
+                ..mailbox_binding()
+            }
+            .claim_payload(&claimant, &owner.public_key()),
+            mailbox_binding().payload(),
+        ];
+        for other in &changed {
+            assert_ne!(&payload, other);
+        }
+        let (_, signer) = AdminKeyPair::generate().unwrap();
+        let signature = signer.sign(RELAY_MAILBOX_CLAIM_DOMAIN, &payload);
+        assert!(
+            signer
+                .public_key()
+                .verify(RELAY_MAILBOX_CLAIM_DOMAIN, &payload, &signature)
+        );
+        for domain in [
+            RELAY_CLAIM_DOMAIN,
+            RELAY_CLAIM_ADMIN_DOMAIN,
+            RELAY_ADMIN_DOMAIN,
+            RELAY_MAILBOX_CREATE_DOMAIN,
+            RELAY_MAILBOX_AUTH_DOMAIN,
+        ] {
+            assert_ne!(domain, RELAY_MAILBOX_CLAIM_DOMAIN);
+            assert!(!signer.public_key().verify(domain, &payload, &signature));
+        }
+    }
+
+    #[test]
+    fn authorized_mailbox_creations_validate_every_field_and_fit_an_unauthenticated_frame() {
+        let key = || encode_relay_bytes(&[1; PUBLIC_KEY_BYTES]);
+        let signature = || encode_relay_bytes(&[2; SIGNATURE_BYTES]);
+        let valid = serde_json::to_value(RelayRequest::MailboxCreateAuthorized {
+            claimant: binding().space.to_hex(),
+            claimant_signer: key(),
+            claimant_signature: signature(),
+            owner_key: key(),
+            signature: signature(),
+        })
+        .unwrap();
+        let check = |value: serde_json::Value| {
+            serde_json::from_value::<RelayRequest>(value)
+                .map_err(|error| error.to_string())
+                .and_then(|request| request.validate())
+        };
+        assert!(check(valid.clone()).is_ok());
+        assert!(
+            serde_json::from_value::<RelayRequest>(valid.clone())
+                .unwrap()
+                .allowed_before_auth()
+        );
+        assert!(
+            serde_json::to_vec(&valid).unwrap().len()
+                <= super::super::MAX_UNAUTHENTICATED_CONTROL_BYTES
+        );
+        let bad = [
+            ("claimant", serde_json::json!("ZZ")),
+            (
+                "claimant",
+                serde_json::json!(format!("{}00", binding().space.to_hex())),
+            ),
+            ("claimant_signer", serde_json::json!("AAAA")),
+            (
+                "claimant_signature",
+                serde_json::json!(format!("{}A", signature())),
+            ),
+            ("owner_key", serde_json::json!("!".repeat(KEY_TEXT_LENGTH))),
+            ("signature", serde_json::json!("")),
+        ];
+        for (field, value) in bad {
+            let mut damaged = valid.clone();
+            damaged[field] = value;
+            assert!(check(damaged).is_err(), "{field}");
+        }
     }
 
     #[test]

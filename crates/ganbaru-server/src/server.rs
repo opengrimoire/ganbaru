@@ -1392,6 +1392,7 @@ impl Session {
             RelayRequest::Admin { .. } => return bad_request("admin is handled before"),
             RelayRequest::MailboxHello { .. }
             | RelayRequest::MailboxCreate { .. }
+            | RelayRequest::MailboxCreateAuthorized { .. }
             | RelayRequest::MailboxDeposit { .. }
             | RelayRequest::MailboxAuth { .. }
             | RelayRequest::MailboxPoll { .. }

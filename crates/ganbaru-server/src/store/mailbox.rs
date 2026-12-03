@@ -1,20 +1,23 @@
-//! Person mailboxes: creation with a setup token under a global cap, deposits bounded per
-//! mailbox and per source, owner polls in pages, acknowledgements, and retention.
+//! Person mailboxes: creation with a setup token or on the authority of a claimed space's admin
+//! under a global cap, deposits bounded per mailbox and per source, owner polls in pages,
+//! acknowledgements, and retention.
 //!
 //! The relay stores each sealed message as deposited with its SHA-256 digest. The digest keeps a
 //! replayed deposit from taking quota twice; it is not the recipient's replay defense, which
 //! checks the message id and lifetime inside the envelope.
 
-use super::{RelayStore, StoreError, StoreResult, from_sql, live_setup_token, refuse, to_sql};
+use super::{
+    RelayStore, StoreError, StoreResult, from_sql, live_setup_token, may_claim, refuse, to_sql,
+};
 use crate::limits::SourceKey;
 use ganbaru_handoff::protocol::relay::{
     MAX_RELAY_MAILBOX_PAGE_MESSAGES, RelayDepositOutcome, RelayRefusalCode, RelaySetupToken,
 };
-use ganbaru_sync_contracts::MailboxOwnerPublicKey;
 use ganbaru_sync_contracts::mailbox::{
     MAILBOX_CLOCK_TOLERANCE_MS, MAX_MAILBOX_MESSAGE_BYTES, MAX_MAILBOX_MESSAGE_LIFETIME_MS,
     MailboxId,
 };
+use ganbaru_sync_contracts::{AdminPublicKey, MailboxOwnerPublicKey, SpaceId};
 use sha2::{Digest, Sha256};
 use sqlx::sqlite::SqliteConnection;
 use sqlx::{Connection, Row};
@@ -66,6 +69,18 @@ pub struct MailboxPage {
     pub messages: Vec<(u64, Vec<u8>)>,
     /// Whether more messages were left out of the page.
     pub more: bool,
+}
+
+/// What allows a mailbox creation.
+#[derive(Clone, Copy)]
+enum MailboxAuthority<'a> {
+    /// A one-time setup token, which the creation consumes.
+    SetupToken(&'a RelaySetupToken),
+    /// An admin of a space claimed with a setup token, after its signature verified.
+    Claimant {
+        claimant: &'a SpaceId,
+        signer: &'a AdminPublicKey,
+    },
 }
 
 pub(super) fn source_bytes(source: SourceKey) -> Vec<u8> {
@@ -138,18 +153,68 @@ impl RelayStore {
         token: &RelaySetupToken,
         now_ms: i64,
     ) -> StoreResult<()> {
+        self.insert_mailbox(mailbox, owner, MailboxAuthority::SetupToken(token), now_ms)
+            .await
+    }
+
+    /// Creates `mailbox` for `owner` on the authority of `signer`, an admin of `claimant`, after
+    /// its signature verified. The claimant must have been claimed with a setup token, and the
+    /// mailbox counts toward the claimant's claim limit as well as the global cap. The claimant is
+    /// checked first, so only its admins learn whether the mailbox exists. The mailbox stays when
+    /// the claimant is removed.
+    pub async fn create_mailbox_authorized(
+        &self,
+        mailbox: &MailboxId,
+        owner: &MailboxOwnerPublicKey,
+        claimant: &SpaceId,
+        signer: &AdminPublicKey,
+        now_ms: i64,
+    ) -> StoreResult<()> {
+        self.insert_mailbox(
+            mailbox,
+            owner,
+            MailboxAuthority::Claimant { claimant, signer },
+            now_ms,
+        )
+        .await
+    }
+
+    async fn insert_mailbox(
+        &self,
+        mailbox: &MailboxId,
+        owner: &MailboxOwnerPublicKey,
+        authority: MailboxAuthority<'_>,
+        now_ms: i64,
+    ) -> StoreResult<()> {
         let mut connection = self.pool.acquire().await?;
         let mut transaction = connection.begin().await?;
-        let Some(matched) = live_setup_token(&mut transaction, token, now_ms).await? else {
-            transaction.commit().await?;
-            return refuse(
-                RelayRefusalCode::Token,
-                "setup token is unknown, expired, or used",
-            );
+        let (token, claimant) = match authority {
+            MailboxAuthority::SetupToken(token) => {
+                let Some(matched) = live_setup_token(&mut transaction, token, now_ms).await? else {
+                    transaction.commit().await?;
+                    return refuse(
+                        RelayRefusalCode::Token,
+                        "setup token is unknown, expired, or used",
+                    );
+                };
+                (Some(matched), None)
+            }
+            MailboxAuthority::Claimant { claimant, signer } => {
+                if !may_claim(&mut transaction, claimant, signer).await? {
+                    return refuse(
+                        RelayRefusalCode::AdminSignature,
+                        "signer is not an admin of a space that may claim",
+                    );
+                }
+                (None, Some(claimant))
+            }
         };
         if owner_key(&mut transaction, mailbox).await?.is_some() {
             transaction.commit().await?;
             return refuse(RelayRefusalCode::MailboxExists, "mailbox already exists");
+        }
+        if let Some(claimant) = claimant {
+            self.check_claim_limit(&mut transaction, claimant).await?;
         }
         let held: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM relay_mailboxes")
             .fetch_one(&mut *transaction)
@@ -161,16 +226,20 @@ impl RelayStore {
                 "relay holds its most mailboxes",
             );
         }
-        sqlx::query("DELETE FROM relay_setup_tokens WHERE token_hash = ?")
-            .bind(matched.as_slice())
-            .execute(&mut *transaction)
-            .await?;
+        if let Some(token) = token {
+            sqlx::query("DELETE FROM relay_setup_tokens WHERE token_hash = ?")
+                .bind(token.as_slice())
+                .execute(&mut *transaction)
+                .await?;
+        }
         sqlx::query(
-            "INSERT INTO relay_mailboxes (mailbox_id, owner_key, created_at_ms) VALUES (?, ?, ?)",
+            "INSERT INTO relay_mailboxes (mailbox_id, owner_key, created_at_ms, claimant_id) \
+             VALUES (?, ?, ?, ?)",
         )
         .bind(mailbox.as_bytes().as_slice())
         .bind(owner.as_bytes().as_slice())
         .bind(now_ms)
+        .bind(claimant.map(|claimant| claimant.as_bytes().as_slice()))
         .execute(&mut *transaction)
         .await?;
         transaction.commit().await?;

@@ -207,8 +207,8 @@ async fn live_setup_token(
 /// How many spaces the admins of one space may claim without a setup token.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ClaimPolicy {
-    /// Further spaces one space claimed with a setup token may claim. Zero turns authorized
-    /// claims off; spaces claimed earlier stay.
+    /// Further spaces and mailboxes one space claimed with a setup token may claim, together.
+    /// Zero turns authorized claims off; spaces and mailboxes claimed earlier stay.
     pub max_claims_per_claimant: u64,
 }
 
@@ -583,10 +583,8 @@ impl RelayStore {
                 (Some(matched), None)
             }
             ClaimAuthority::Claimant { space, signer } => {
-                let authorized = space != claim.space
-                    && space_row(&mut transaction, &space)
-                        .await?
-                        .is_some_and(|row| row.claimant.is_none() && row.admins.contains(&signer));
+                let authorized =
+                    space != claim.space && may_claim(&mut transaction, &space, &signer).await?;
                 if !authorized {
                     return refuse(
                         RelayRefusalCode::AdminSignature,
@@ -603,23 +601,13 @@ impl RelayStore {
         if let Some(claimant) = claimant {
             // A removed claimant comes back only with a setup token. Under another claimant it
             // would put the spaces it claimed one level deeper, with a quota of their own.
-            if has_claimed_spaces(&mut transaction, &claim.space).await? {
+            if claimed_count(&mut transaction, &claim.space).await? > 0 {
                 return refuse(
                     RelayRefusalCode::SpaceExists,
-                    "spaces on this relay name the space as their claimant",
+                    "spaces or mailboxes on this relay name the space as their claimant",
                 );
             }
-            let claimed: i64 =
-                sqlx::query_scalar("SELECT COUNT(*) FROM relay_spaces WHERE claimant_id = ?")
-                    .bind(claimant.as_bytes().as_slice())
-                    .fetch_one(&mut *transaction)
-                    .await?;
-            if from_sql(claimed) >= self.claims.max_claims_per_claimant {
-                return refuse(
-                    RelayRefusalCode::ClaimLimit,
-                    "the claimant holds as many spaces as it may",
-                );
-            }
+            self.check_claim_limit(&mut transaction, &claimant).await?;
         }
         if let Some(token) = token {
             sqlx::query("DELETE FROM relay_setup_tokens WHERE token_hash = ?")
@@ -1671,6 +1659,49 @@ impl QuotaPart {
         let largest: Vec<u8> = largest.try_get("space_id")?;
         Ok(Some((total, space_from_sql(&largest)?)))
     }
+}
+
+/// Spaces and mailboxes that name `claimant`, which need not exist itself. Both count toward
+/// one claim limit.
+async fn claimed_count(connection: &mut SqliteConnection, claimant: &SpaceId) -> StoreResult<u64> {
+    let claimed: i64 = sqlx::query_scalar(
+        "SELECT (SELECT COUNT(*) FROM relay_spaces WHERE claimant_id = ?1) + \
+         (SELECT COUNT(*) FROM relay_mailboxes WHERE claimant_id = ?1)",
+    )
+    .bind(claimant.as_bytes().as_slice())
+    .fetch_one(&mut *connection)
+    .await?;
+    Ok(from_sql(claimed))
+}
+
+impl RelayStore {
+    /// Refuses with [`RelayRefusalCode::ClaimLimit`] when `claimant` holds as many spaces and
+    /// mailboxes as it may.
+    async fn check_claim_limit(
+        &self,
+        connection: &mut SqliteConnection,
+        claimant: &SpaceId,
+    ) -> StoreResult<()> {
+        if claimed_count(connection, claimant).await? >= self.claims.max_claims_per_claimant {
+            return refuse(
+                RelayRefusalCode::ClaimLimit,
+                "the claimant holds as many spaces and mailboxes as it may",
+            );
+        }
+        Ok(())
+    }
+}
+
+/// Whether `signer` is an admin of `claimant` and `claimant` was claimed with a setup token,
+/// which is what lets it claim spaces and mailboxes without one.
+async fn may_claim(
+    connection: &mut SqliteConnection,
+    claimant: &SpaceId,
+    signer: &AdminPublicKey,
+) -> StoreResult<bool> {
+    Ok(space_row(connection, claimant)
+        .await?
+        .is_some_and(|row| row.claimant.is_none() && row.admins.contains(signer)))
 }
 
 /// Whether the relay holds a space that names `claimant`, which need not exist itself.

@@ -340,12 +340,12 @@ table 109 project_custom_field_options replicated key id rule any
 table 110 project_custom_field_values replicated key sync_key rule any
   derived key exists 3 inputs task_id,field_id prefix custom-field-value
   group 0 immutable task_id:row_key->104:cascade field_id:row_key->108:cascade
-  group 1 coupled text_value:optional_text(..=65536) number_value:optional_integer(-9223372036854775808..=9223372036854775807) date_value:optional_text(..=32) checkbox_value:optional_integer(0..=1) person_id:optional_text(..=128)
+  group 1 coupled text_value:optional_text(..=65536) number_value:optional_integer(-9223372036854775808..=9223372036854775807) date_value:optional_text(..=32) checkbox_value:optional_integer(0..=1)
     owned project_custom_field_option_values parent value_key ordinal ordinal rows 1000 codec generic option_id:row_key->109:cascade
+    owned project_custom_field_person_values parent value_key ordinal ordinal rows 100 codec generic person_id:optional_text(..=128) name:optional_text(..=200)
   group 2 max updated_at:timestamp
   group 3 register
   check text_value,number_value,date_value,checkbox_value within 1
-  check text_value,number_value,date_value,checkbox_value,person_id within 1
   scope under task_id
   write edit_tasks in space field_id->108
 table 111 project_task_change_events replicated key id rule any

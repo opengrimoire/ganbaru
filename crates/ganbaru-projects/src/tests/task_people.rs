@@ -4,6 +4,7 @@ use crate::keys::task_person_key;
 use crate::person::local_person_id;
 use crate::task_people::{TaskPersonRole, add_task_person, list_task_people, remove_task_person};
 use ganbaru_contacts::{PersonKeyPair, PersonPublicKey};
+use ganbaru_sync::domains::projects::{MAX_PERSON_ENTRIES, MAX_PERSON_NAME_CHARS};
 use sqlx::SqliteConnection;
 
 fn public_key(seed: u8) -> PersonPublicKey {
@@ -47,10 +48,22 @@ async fn person_field(pool: &SqlitePool) {
     .unwrap();
 }
 
+fn member(person_id: &str) -> ProjectCustomFieldPersonEntry {
+    ProjectCustomFieldPersonEntry::Member {
+        person_id: person_id.to_string(),
+    }
+}
+
+fn outside(name: &str) -> ProjectCustomFieldPersonEntry {
+    ProjectCustomFieldPersonEntry::Outside {
+        name: name.to_string(),
+    }
+}
+
 fn person_value(
     field_id: &str,
     text: Option<&str>,
-    person: Option<&str>,
+    entries: Vec<ProjectCustomFieldPersonEntry>,
 ) -> ProjectCustomFieldValueUpdate {
     ProjectCustomFieldValueUpdate {
         task_id: "task-a".to_string(),
@@ -59,9 +72,32 @@ fn person_value(
         number_value: None,
         date_value: None,
         checkbox_value: None,
-        person_id: person.map(str::to_string),
+        person_entries: entries,
         option_ids: Vec::new(),
     }
+}
+
+async fn set_person_value(
+    pool: &SqlitePool,
+    value: &ProjectCustomFieldValueUpdate,
+) -> Result<(), String> {
+    let mut tx = pool.begin().await.unwrap();
+    update_custom_field_value_with_history(&mut tx, value).await?;
+    tx.commit().await.unwrap();
+    Ok(())
+}
+
+async fn stored_entries(pool: &SqlitePool) -> Vec<(i64, Option<String>, Option<String>)> {
+    sqlx::query_as(
+        "SELECT entry.ordinal, entry.person_id, entry.name
+         FROM project_custom_field_person_values AS entry
+         JOIN project_custom_field_values AS value ON value.sync_key = entry.value_key
+         WHERE value.task_id = 'task-a' AND value.field_id = 'owner'
+         ORDER BY entry.ordinal",
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap()
 }
 
 #[test]
@@ -409,87 +445,132 @@ fn the_schema_refuses_an_assignee_that_is_not_a_person_id() {
 }
 
 #[test]
-fn a_person_field_stores_a_person_id_and_shows_it_as_its_label() {
+fn a_person_field_stores_members_and_outside_names_in_order() {
     block_on(async {
         let pool = migrated_memory_pool().await;
         insert_project_graph_fixture(&pool).await;
         person_field(&pool).await;
-        let person = person_of(2);
+        let (first, second) = (person_of(2), person_of(3));
 
-        let mut tx = pool.begin().await.unwrap();
-        update_custom_field_value_with_history(
-            &mut tx,
-            &person_value("owner", None, Some(&person)),
+        set_person_value(
+            &pool,
+            &person_value(
+                "owner",
+                None,
+                vec![
+                    member(&first),
+                    outside("  Dana  "),
+                    member(&second),
+                    member(&first),
+                    outside("Dana"),
+                ],
+            ),
         )
         .await
         .unwrap();
-        tx.commit().await.unwrap();
 
-        let stored: (Option<String>, Option<String>) = sqlx::query_as(
-            "SELECT person_id, text_value FROM project_custom_field_values
-             WHERE task_id = 'task-a' AND field_id = 'owner'",
+        assert_eq!(
+            stored_entries(&pool).await,
+            vec![
+                (0, Some(first.clone()), None),
+                (1, None, Some("Dana".to_string())),
+                (2, Some(second.clone()), None),
+            ]
+        );
+        let history: (Option<String>, Option<String>) = sqlx::query_as(
+            "SELECT old_value, new_value FROM project_task_change_events
+             WHERE task_id = 'task-a' AND field_name = 'custom_field:Owner'",
         )
         .fetch_one(&pool)
         .await
         .unwrap();
-        assert_eq!(stored, (Some(person), None));
+        assert_eq!(history, (None, Some(format!("{first}, Dana, {second}"))));
     });
 }
 
 #[test]
-fn a_person_field_keeps_plain_text_and_rejects_text_mixed_with_an_id() {
+fn a_person_value_reads_back_its_entries_and_clears_when_empty() {
     block_on(async {
         let pool = migrated_memory_pool().await;
         insert_project_graph_fixture(&pool).await;
         person_field(&pool).await;
         let person = person_of(2);
 
-        let mut tx = pool.begin().await.unwrap();
-        update_custom_field_value_with_history(&mut tx, &person_value("owner", Some("Ana"), None))
+        let rows = crate::custom_fields::update_custom_field_value(
+            &pool,
+            person_value("owner", None, vec![outside("Dana"), member(&person)]),
+        )
+        .await
+        .unwrap();
+        assert_eq!(rows.custom_field_values.len(), 1);
+        assert_eq!(
+            rows.custom_field_values[0].person_entries,
+            vec![outside("Dana"), member(&person)]
+        );
+
+        set_person_value(&pool, &person_value("owner", None, Vec::new()))
             .await
             .unwrap();
-        let mixed = update_custom_field_value_with_history(
-            &mut tx,
-            &person_value("owner", Some("Ana"), Some(&person)),
+        let values: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM project_custom_field_values WHERE field_id = 'owner'",
         )
-        .await;
-        assert!(mixed.is_err());
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(values, 0);
+        assert!(stored_entries(&pool).await.is_empty());
     });
 }
 
 #[test]
-fn a_person_id_is_refused_on_a_field_that_is_not_a_person_field() {
+fn a_person_field_refuses_text_and_other_fields_refuse_entries() {
     block_on(async {
         let pool = migrated_memory_pool().await;
         insert_project_graph_fixture(&pool).await;
         person_field(&pool).await;
 
-        let mut tx = pool.begin().await.unwrap();
-        let result = update_custom_field_value_with_history(
-            &mut tx,
-            &person_value("note", None, Some(&person_of(2))),
-        )
-        .await;
-
-        assert!(result.is_err());
+        assert!(
+            set_person_value(&pool, &person_value("owner", Some("Ana"), Vec::new()))
+                .await
+                .is_err()
+        );
+        assert!(
+            set_person_value(
+                &pool,
+                &person_value("note", None, vec![member(&person_of(2))])
+            )
+            .await
+            .is_err()
+        );
+        assert!(
+            set_person_value(&pool, &person_value("note", None, vec![outside("Dana")]))
+                .await
+                .is_err()
+        );
     });
 }
 
 #[test]
-fn a_person_field_refuses_a_malformed_person_id() {
-    block_on(async {
-        let pool = migrated_memory_pool().await;
-        insert_project_graph_fixture(&pool).await;
-        person_field(&pool).await;
+fn a_person_field_refuses_malformed_entries() {
+    let validate = |entries| {
+        crate::validation::validate_custom_field_value_update(&person_value("owner", None, entries))
+    };
 
-        let result = crate::validation::validate_custom_field_value_update(&person_value(
-            "owner",
-            None,
-            Some("Ana"),
-        ));
-
-        assert_eq!(result, Err("person_id must be a person id".to_string()));
-    });
+    assert_eq!(
+        validate(vec![member("Ana")]),
+        Err("person_id must be a person id".to_string())
+    );
+    assert!(validate(vec![outside("   ")]).is_err());
+    assert!(validate(vec![outside(&"n".repeat(MAX_PERSON_NAME_CHARS + 1))]).is_err());
+    assert!(validate(vec![outside(&"n".repeat(MAX_PERSON_NAME_CHARS))]).is_ok());
+    assert!(
+        validate(
+            (0..=MAX_PERSON_ENTRIES)
+                .map(|index| outside(&format!("Name {index}")))
+                .collect()
+        )
+        .is_err()
+    );
 }
 
 #[test]

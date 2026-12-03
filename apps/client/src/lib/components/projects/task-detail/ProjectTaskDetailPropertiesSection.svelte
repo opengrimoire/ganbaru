@@ -101,11 +101,11 @@
   {#if projectId}
     <div class="task-property-row">
       <span>{t("projects.assignees.label")}</span>
-      <ProjectTaskPeoplePicker {projectId} {taskId} role="assignee" disabled={archived} />
+      <ProjectTaskPeoplePicker {projectId} {taskId} target={{ kind: "role", role: "assignee" }} disabled={archived} />
     </div>
     <div class="task-property-row">
       <span>{t("projects.reviewers.label")}</span>
-      <ProjectTaskPeoplePicker {projectId} {taskId} role="reviewer" disabled={archived} />
+      <ProjectTaskPeoplePicker {projectId} {taskId} target={{ kind: "role", role: "reviewer" }} disabled={archived} />
     </div>
   {/if}
 </div>

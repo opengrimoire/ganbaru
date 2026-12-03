@@ -520,10 +520,15 @@ export interface ProjectCustomFieldValue {
   numberValue?: string;
   dateValue?: string;
   checkboxValue?: boolean;
-  /** Person id a person field holds; free text a person field held before stays in `textValue`. */
-  personId?: string;
+  /** Entries of a person field, in order; empty for every other field type. */
+  personEntries: ProjectCustomFieldPersonEntry[];
   updatedAt: string;
 }
+
+/** One entry of a person field: a project member by person id, or a person outside the project by name. */
+export type ProjectCustomFieldPersonEntry =
+  | { kind: "member"; personId: string }
+  | { kind: "outside"; name: string };
 
 export interface ProjectCustomFieldOptionValue {
   taskId: string;
@@ -707,8 +712,8 @@ export interface ProjectCustomFieldValueUpdate {
   numberValue: string | null;
   dateValue: string | null;
   checkboxValue: boolean | null;
-  /** Person id for a person field, which then carries no `textValue`. */
-  personId?: string | null;
+  /** Entries of a person field, which then carries no scalar; an empty list clears it. */
+  personEntries: ProjectCustomFieldPersonEntry[];
   optionIds: string[];
 }
 

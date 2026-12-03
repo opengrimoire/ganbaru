@@ -17,12 +17,14 @@
   } from "$lib/projects/types";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { cn, type MaybePromise } from "$lib/utils";
+  import ProjectTaskPeoplePicker from "$lib/components/projects/assignees/ProjectTaskPeoplePicker.svelte";
   import ProjectTaskDetailDateField from "./ProjectTaskDetailDateField.svelte";
   import ProjectSettingsSectionHeading from "$lib/components/projects/settings/ProjectSettingsSectionHeading.svelte";
 
 
   let {
     task,
+    draft = false,
     fields,
     textDrafts,
     numberDrafts,
@@ -46,6 +48,8 @@
     onCancelDatePicker,
   }: {
     task: ProjectTask;
+    /** Whether `task` is an unsaved draft, which can take person field entries once it exists. */
+    draft?: boolean;
     fields: ProjectCustomField[];
     textDrafts: Record<string, string>;
     numberDrafts: Record<string, string>;
@@ -84,18 +88,22 @@
               {projectCustomFieldTypeLabel(field.fieldType, t)}
             </div>
           </div>
-          <button
-            type="button"
-            class="flex min-h-7 shrink-0 items-center gap-1 rounded-md border border-border bg-card px-2 text-[0.733333rem] hover:bg-accent disabled:cursor-not-allowed disabled:opacity-50"
-            disabled={!customFieldValueDirty(task, field)}
-            onclick={() => { void onSaveField(task, field); }}
-          >
-            <Save size={13} strokeWidth={1.75} />
-            <span>{t("projects.customFields.saveValue")}</span>
-          </button>
+          {#if field.fieldType !== "person"}
+            <button
+              type="button"
+              class="flex min-h-7 shrink-0 items-center gap-1 rounded-md border border-border bg-card px-2 text-[0.733333rem] hover:bg-accent disabled:cursor-not-allowed disabled:opacity-50"
+              disabled={!customFieldValueDirty(task, field)}
+              onclick={() => { void onSaveField(task, field); }}
+            >
+              <Save size={13} strokeWidth={1.75} />
+              <span>{t("projects.customFields.saveValue")}</span>
+            </button>
+          {/if}
         </div>
 
-        {#if projectCustomFieldUsesTextValue(field.fieldType)}
+        {#if field.fieldType === "person"}
+          <ProjectTaskPeoplePicker projectId={task.projectId} taskId={draft ? null : task.id} target={{ kind: "field", field }} disabled={Boolean(task.archivedAt)} />
+        {:else if projectCustomFieldUsesTextValue(field.fieldType)}
           <input
             type={projectCustomFieldInputType(field.fieldType)}
             value={textDrafts[field.id] ?? ""}

@@ -358,6 +358,56 @@ fn select_values_own_their_options_through_the_value_sync_key() {
 }
 
 #[test]
+fn person_values_own_their_entries_through_the_value_sync_key() {
+    super::block_on(async {
+        let pool = migrated_memory_pool().await;
+        insert_project_with_task(&pool).await;
+        sqlx::raw_sql(
+            "INSERT INTO project_custom_fields (id, project_id, name, field_type, order_key)
+             VALUES ('field-person', 'project-1', 'Owner', 'person', 'a0');
+             INSERT INTO project_custom_field_values (task_id, field_id, sync_key)
+             VALUES ('task-1', 'field-person', 'pending:1');
+             INSERT INTO project_custom_field_person_values (value_key, ordinal, person_id, name)
+             VALUES ('pending:1', 0, NULL, 'Dana'), ('pending:1', 1, 'person:x', NULL);
+             UPDATE project_custom_field_values SET sync_key = 'value:final' WHERE sync_key = 'pending:1';",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let carried: Vec<(String, i64, Option<String>, Option<String>)> = sqlx::query_as(
+            "SELECT value_key, ordinal, person_id, name FROM project_custom_field_person_values
+             ORDER BY ordinal",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            carried,
+            vec![
+                ("value:final".to_string(), 0, None, Some("Dana".to_string())),
+                (
+                    "value:final".to_string(),
+                    1,
+                    Some("person:x".to_string()),
+                    None
+                ),
+            ]
+        );
+
+        sqlx::query("DELETE FROM project_custom_field_values WHERE sync_key = 'value:final'")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let owned: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM project_custom_field_person_values")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(owned, 0);
+    });
+}
+
+#[test]
 fn project_tables_store_order_keys_and_exact_numbers() {
     super::block_on(async {
         let pool = migrated_memory_pool().await;

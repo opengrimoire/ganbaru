@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { ScopeAccess, ScopeMember } from "$lib/api/collaboration";
 import type { AccessRead } from "$lib/components/sharing/access-read";
 import {
+  applyPeopleEdit,
   assigneeCandidates,
   assigneeChangeFor,
   assigneeEntries,
@@ -12,13 +13,18 @@ import {
   assigneeFailureReason,
   formerAssignees,
   IDLE_ASSIGNEE_CHANGE,
+  peopleEditTouchesMember,
+  personFieldMembers,
+  personFieldOutsideNames,
+  personFieldValueUpdate,
   personLabel,
   settleAssigneeChange,
   type AssigneeChange,
   type OwnPerson,
   type OwnPersonRead,
+  type PeopleEdit,
 } from "./assignees";
-import type { ProjectTaskPerson } from "./types";
+import type { ProjectCustomFieldPersonEntry, ProjectTaskPerson } from "./types";
 
 const scope = { kind: "project", rootKey: "p1" } as const;
 const own: OwnPerson = { personId: "person:own", personKey: "key-own" };
@@ -185,11 +191,12 @@ describe("person labels", () => {
 });
 
 describe("assignee change", () => {
-  const saving: AssigneeChange = { phase: "saving", taskId: "t1", personId: "person:ana", action: "assign", token: 2 };
+  const edit: PeopleEdit = { kind: "member", personId: "person:ana", action: "assign" };
+  const saving: AssigneeChange = { phase: "saving", taskId: "t1", edit, token: 2 };
 
   it("lands only the answer of the latest change and keeps a failure for its retry", () => {
     expect(settleAssigneeChange(saving, 2, null)).toBe(IDLE_ASSIGNEE_CHANGE);
-    expect(settleAssigneeChange(saving, 2, "failed")).toEqual({ phase: "failed", taskId: "t1", personId: "person:ana", action: "assign", reason: "failed" });
+    expect(settleAssigneeChange(saving, 2, "failed")).toEqual({ phase: "failed", taskId: "t1", edit, reason: "failed" });
     expect(settleAssigneeChange(saving, 1, "failed")).toBe(saving);
     expect(settleAssigneeChange(IDLE_ASSIGNEE_CHANGE, 2, "failed")).toBe(IDLE_ASSIGNEE_CHANGE);
   });
@@ -205,5 +212,51 @@ describe("assignee change", () => {
     expect(assigneeChangeFor(saving, "t1")).toBe(saving);
     expect(assigneeChangeFor(saving, "t2")).toBe(IDLE_ASSIGNEE_CHANGE);
     expect(assigneeChangeFor(saving, null)).toBe(IDLE_ASSIGNEE_CHANGE);
+  });
+});
+
+describe("person field entries", () => {
+  const ana: ProjectCustomFieldPersonEntry = { kind: "member", personId: "person:ana" };
+  const dana: ProjectCustomFieldPersonEntry = { kind: "outside", name: "Dana" };
+
+  it("splits members from outside names in order", () => {
+    const entries = [dana, ana, { kind: "outside", name: "Eli" } as const];
+    expect(personFieldMembers(entries)).toEqual([{ personId: "person:ana" }]);
+    expect(personFieldOutsideNames(entries)).toEqual(["Dana", "Eli"]);
+    expect(personFieldMembers([])).toEqual([]);
+  });
+
+  it("adds a person last and takes one off without touching the rest", () => {
+    expect(applyPeopleEdit([dana], { kind: "member", personId: "person:ana", action: "assign" })).toEqual([dana, ana]);
+    expect(applyPeopleEdit([dana, ana], { kind: "member", personId: "person:ana", action: "unassign" })).toEqual([dana]);
+    expect(applyPeopleEdit([dana, ana], { kind: "outside", name: "Dana", action: "unassign" })).toEqual([ana]);
+    expect(applyPeopleEdit([ana], { kind: "outside", name: "  Eli  ", action: "assign" })).toEqual([ana, { kind: "outside", name: "Eli" }]);
+  });
+
+  it("ignores a repeat, a blank name, and a name that only matches a member", () => {
+    expect(applyPeopleEdit([dana], { kind: "outside", name: " Dana ", action: "assign" })).toEqual([dana]);
+    expect(applyPeopleEdit([ana], { kind: "member", personId: "person:ana", action: "assign" })).toEqual([ana]);
+    expect(applyPeopleEdit([ana], { kind: "outside", name: "   ", action: "assign" })).toEqual([ana]);
+    expect(applyPeopleEdit([ana], { kind: "outside", name: "person:ana", action: "unassign" })).toEqual([ana]);
+  });
+
+  it("builds a value update that carries only the entries", () => {
+    expect(personFieldValueUpdate("t1", "f1", [ana])).toEqual({
+      taskId: "t1",
+      fieldId: "f1",
+      textValue: null,
+      numberValue: null,
+      dateValue: null,
+      checkboxValue: null,
+      personEntries: [ana],
+      optionIds: [],
+    });
+    expect(personFieldValueUpdate("t1", "f1", []).personEntries).toEqual([]);
+  });
+
+  it("marks only the member an edit changes", () => {
+    expect(peopleEditTouchesMember({ kind: "member", personId: "person:ana", action: "assign" }, "person:ana")).toBe(true);
+    expect(peopleEditTouchesMember({ kind: "member", personId: "person:ana", action: "assign" }, "person:own")).toBe(false);
+    expect(peopleEditTouchesMember({ kind: "outside", name: "person:ana", action: "assign" }, "person:ana")).toBe(false);
   });
 });

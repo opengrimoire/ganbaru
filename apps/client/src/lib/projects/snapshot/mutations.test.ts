@@ -60,7 +60,7 @@ describe("applyProjectMutation", () => {
         createdAt: "created", updatedAt: "updated",
       }],
       taskTagLinks: [{ taskId: "task-1", tagId: "tag-1", createdAt: "created" }],
-      customFieldValues: [{ taskId: "task-1", fieldId: "field-1", textValue: "value", updatedAt: "updated" }],
+      customFieldValues: [{ taskId: "task-1", fieldId: "field-1", textValue: "value", personEntries: [], updatedAt: "updated" }],
       eventLinks: [{ taskId: "task-1", eventId: "event-1", linkKind: "scheduled", createdAt: "created" }],
     }));
 
@@ -109,7 +109,7 @@ describe("applyProjectMutation", () => {
 
   it("clears scalar and option values before applying the authoritative replacement", () => {
     const initial = mutation({
-      customFieldValues: [{ taskId: "task-1", fieldId: "field-1", textValue: "old", updatedAt: "old" }],
+      customFieldValues: [{ taskId: "task-1", fieldId: "field-1", textValue: "old", personEntries: [], updatedAt: "old" }],
       customFieldOptionValues: [{ taskId: "task-1", fieldId: "field-1", optionId: "option-old" }],
     }).changed;
     const result = applyProjectMutation(initial, mutation({

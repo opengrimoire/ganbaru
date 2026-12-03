@@ -484,7 +484,8 @@ pub struct ProjectCustomFieldValueRow {
     pub(crate) number_value: Option<FixedPointNumber>,
     pub(crate) date_value: Option<String>,
     pub(crate) checkbox_value: Option<i64>,
-    pub(crate) person_id: Option<String>,
+    /// Entries of a person field, in order; empty for every other field type.
+    pub(crate) person_entries: Vec<ProjectCustomFieldPersonEntry>,
     pub(crate) updated_at: String,
 }
 impl<'r> sqlx::FromRow<'r, sqlx::sqlite::SqliteRow> for ProjectCustomFieldValueRow {
@@ -499,10 +500,45 @@ impl<'r> sqlx::FromRow<'r, sqlx::sqlite::SqliteRow> for ProjectCustomFieldValueR
                 .map(FixedPointNumber::from_millionths),
             date_value: row.try_get("date_value")?,
             checkbox_value: row.try_get("checkbox_value")?,
-            person_id: row.try_get("person_id")?,
+            person_entries: person_entries_from_json(&row.try_get::<String, _>("person_entries")?)?,
             updated_at: row.try_get("updated_at")?,
         })
     }
+}
+
+/// One entry of a person custom field value: a person by id, or a name of someone outside the
+/// project.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "snake_case",
+    rename_all_fields = "camelCase"
+)]
+pub enum ProjectCustomFieldPersonEntry {
+    /// A person by person id, whether or not they still hold access to the project.
+    Member { person_id: String },
+    /// A free-text name of someone without a person id.
+    Outside { name: String },
+}
+
+/// Reads the `person_entries` column: a JSON array of `[person_id, name]` pairs, in order.
+fn person_entries_from_json(json: &str) -> Result<Vec<ProjectCustomFieldPersonEntry>, sqlx::Error> {
+    let pairs: Vec<(Option<String>, Option<String>)> =
+        serde_json::from_str(json).map_err(|error| sqlx::Error::ColumnDecode {
+            index: "person_entries".to_string(),
+            source: Box::new(error),
+        })?;
+    pairs
+        .into_iter()
+        .map(|pair| match pair {
+            (Some(person_id), None) => Ok(ProjectCustomFieldPersonEntry::Member { person_id }),
+            (None, Some(name)) => Ok(ProjectCustomFieldPersonEntry::Outside { name }),
+            _ => Err(sqlx::Error::ColumnDecode {
+                index: "person_entries".to_string(),
+                source: "a person entry holds exactly one of a person id or a name".into(),
+            }),
+        })
+        .collect()
 }
 
 /// One selected option of a select value, in selection order. Read through the value row, so an option of another
@@ -1285,9 +1321,9 @@ pub struct ProjectCustomFieldValueUpdate {
     pub(crate) number_value: Option<FixedPointNumber>,
     pub(crate) date_value: Option<String>,
     pub(crate) checkbox_value: Option<bool>,
-    /// Person id held by a person field; free text stays in `text_value`.
+    /// Entries held by a person field, in order; empty for every other field type.
     #[serde(default)]
-    pub(crate) person_id: Option<String>,
+    pub(crate) person_entries: Vec<ProjectCustomFieldPersonEntry>,
     pub(crate) option_ids: Vec<String>,
 }
 

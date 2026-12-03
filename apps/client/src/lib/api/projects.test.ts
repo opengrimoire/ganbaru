@@ -1,6 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
-import { applyProjectTaskBulk, reorderProjectItem, type ProjectTaskBulkRequest, type ProjectReorderRequest } from "./projects";
+import {
+  applyProjectTaskBulk,
+  reorderProjectItem,
+  updateProjectCustomFieldValue,
+  type ProjectTaskBulkRequest,
+  type ProjectReorderRequest,
+} from "./projects";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("$lib/api/db", () => ({ ensureDbUrl: vi.fn(async () => "sqlite:test") }));
@@ -85,5 +91,36 @@ describe("reorderProjectItem", () => {
     await expect(reorderProjectItem(reorder)).rejects.toThrow();
     vi.mocked(invoke).mockResolvedValue({ ...result(), tasks: [], custom_field_options: [option, option] });
     await expect(reorderProjectItem(reorder)).rejects.toThrow("Duplicate");
+  });
+});
+
+describe("person field value entries", () => {
+  const personId = `person:${"a".repeat(32)}`;
+  const update = {
+    taskId: "task-1", fieldId: "field-1", textValue: null, numberValue: null, dateValue: null, checkboxValue: null,
+    personEntries: [], optionIds: [],
+  };
+  function valueRow(person_entries: unknown[]) {
+    return {
+      task_id: "task-1", field_id: "field-1", text_value: null, number_value: null, date_value: null,
+      checkbox_value: null, person_entries, updated_at: "updated",
+    };
+  }
+
+  beforeEach(() => vi.clearAllMocks());
+
+  it("maps members and outside names in their stored order", async () => {
+    const entries = [{ kind: "outside", name: "Dana" }, { kind: "member", personId }];
+    vi.mocked(invoke).mockResolvedValue({ ...result(), custom_field_values: [valueRow(entries)] });
+    const mutation = await updateProjectCustomFieldValue(update);
+    expect(mutation.changed.customFieldValues[0]?.personEntries).toEqual(entries);
+  });
+
+  it.each([
+    { kind: "member", personId: "person:short" }, { kind: "outside", name: "  " }, { kind: "outside" },
+    { kind: "role", name: "Dana" }, "Dana", null,
+  ])("rejects a malformed entry: %j", async (entry) => {
+    vi.mocked(invoke).mockResolvedValue({ ...result(), custom_field_values: [valueRow([entry])] });
+    await expect(updateProjectCustomFieldValue(update)).rejects.toThrow("person_entries[0]");
   });
 });

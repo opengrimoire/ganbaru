@@ -1,6 +1,7 @@
 use super::placement::{PROJECT_ROW_ORDER, PROJECT_ROW_SELECT};
 use sqlx::{AssertSqlSafe, SqlitePool};
 
+use super::custom_fields::CUSTOM_FIELD_VALUES_SQL;
 use super::models::*;
 pub use super::task_views::{load_task_detail, load_task_view};
 use super::views::load_all_views;
@@ -239,17 +240,17 @@ pub async fn load_optional_data(
             .fetch_all(pool)
             .await
             .map_err(|e| format!("load project custom field options: {e}"))?;
-            result.custom_field_values = sqlx::query_as::<_, ProjectCustomFieldValueRow>(
-                "SELECT project_custom_field_values.*
-                 FROM project_custom_field_values
-                 JOIN project_tasks ON project_tasks.id = project_custom_field_values.task_id
-                 WHERE project_tasks.project_id = ?
-                 ORDER BY project_custom_field_values.updated_at ASC, project_custom_field_values.sync_key ASC",
-            )
-            .bind(project_id)
-            .fetch_all(pool)
-            .await
-            .map_err(|e| format!("load project custom field values: {e}"))?;
+            result.custom_field_values =
+                sqlx::query_as::<_, ProjectCustomFieldValueRow>(sqlx::AssertSqlSafe(format!(
+                    "{CUSTOM_FIELD_VALUES_SQL}
+                     JOIN project_tasks ON project_tasks.id = value.task_id
+                     WHERE project_tasks.project_id = ?
+                     ORDER BY value.updated_at ASC, value.sync_key ASC"
+                )))
+                .bind(project_id)
+                .fetch_all(pool)
+                .await
+                .map_err(|e| format!("load project custom field values: {e}"))?;
             result.custom_field_option_values =
                 sqlx::query_as::<_, ProjectCustomFieldOptionValueRow>(
                     "SELECT value.task_id, value.field_id, selected.option_id

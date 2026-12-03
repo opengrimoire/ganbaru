@@ -19,12 +19,12 @@ use crate::hooks::{ChangeSink, HookFuture, Hooks, MaterializeHook};
 use crate::manifest::TableSpec;
 use crate::manifest::vault::projects::{
     ADAPTER, CHANGE_EVENTS_TABLE, CHECKLIST_TABLE, DEPENDENCIES_TABLE, DOMAIN, EMOJIS_TABLE,
-    FIELDS_TABLE, FOLDERS_TABLE, GROUPS_TABLE, ICON_CLASS, OPTION_VALUES, PRIORITIES_TABLE,
-    PROJECTS_TABLE, SECTIONS_TABLE, STATUSES_TABLE, TAG_LINKS_TABLE, TASK_PEOPLE_TABLE,
-    TASKS_TABLE, VALUES_TABLE, VIEW_PREFERENCES_TABLE, change_event_group, dependency_group,
-    emoji_group, field_group, folder_group, group_group, priority_group, project_group,
-    section_group, status_group, tag_link_group, task_group, task_person_group, value_group,
-    view_preference_group,
+    FIELDS_TABLE, FOLDERS_TABLE, GROUPS_TABLE, ICON_CLASS, OPTION_VALUES, PERSON_VALUES,
+    PRIORITIES_TABLE, PROJECTS_TABLE, SECTIONS_TABLE, STATUSES_TABLE, TAG_LINKS_TABLE,
+    TASK_PEOPLE_TABLE, TASKS_TABLE, VALUES_TABLE, VIEW_PREFERENCES_TABLE, change_event_group,
+    dependency_group, emoji_group, field_group, folder_group, group_group, priority_group,
+    project_group, section_group, status_group, tag_link_group, task_group, task_person_group,
+    value_group, view_preference_group,
 };
 
 /// `kind` of a working folder the project owns.
@@ -77,6 +77,12 @@ pub const MAX_ICON_BYTES: i64 = MAX_ICON_FILE_BYTES as i64;
 
 /// Selected options in one multi-select value.
 pub const MAX_SELECTED_OPTIONS: usize = 1_000;
+
+/// Entries in one person custom field value.
+pub const MAX_PERSON_ENTRIES: usize = 100;
+
+/// Characters in the outside name of a person custom field entry.
+pub const MAX_PERSON_NAME_CHARS: usize = 200;
 
 /// Prefix of a group or project icon that references a managed icon file.
 pub const ICON_REFERENCE_PREFIX: &str = "asset:";
@@ -593,7 +599,7 @@ fn task_person_identity(value: &Value) -> Result<(), AdapterError> {
     }
 }
 
-/// A custom field value holds at most one scalar kind.
+/// A custom field value holds at most one scalar kind, or person entries and no scalar.
 fn validate_field_value(group: GroupId, value: &Value) -> Result<(), AdapterError> {
     if group == value_group::IDENTITY {
         return required_identity(value, "project custom field value identity");
@@ -601,19 +607,24 @@ fn validate_field_value(group: GroupId, value: &Value) -> Result<(), AdapterErro
     if group != value_group::VALUE {
         return Ok(());
     }
-    let [text, number, date, checkbox, person, Field::Blob(options)] =
-        fields(value, "project custom field value")?
+    let [
+        text,
+        number,
+        date,
+        checkbox,
+        Field::Blob(options),
+        Field::Blob(people),
+    ] = fields(value, "project custom field value")?
     else {
         return Err(AdapterError("project custom field value"));
     };
-    let present = [text, number, date, checkbox, person]
+    let present = [text, number, date, checkbox]
         .iter()
         .filter(|field| !matches!(field, Field::Null))
         .count();
     if present > 1 {
         return Err(AdapterError("project custom field value"));
     }
-    optional_person_id(person, "project custom field person")?;
     match checkbox {
         Field::Null | Field::Integer(0 | 1) => {}
         _ => return Err(AdapterError("project custom field checkbox")),
@@ -624,9 +635,31 @@ fn validate_field_value(group: GroupId, value: &Value) -> Result<(), AdapterErro
         .iter()
         .all(|row| matches!(row.fields.as_slice(), [Field::Text(_)]))
     {
-        Ok(())
+        validate_person_entries(people, present)
     } else {
         Err(AdapterError("project custom field option"))
+    }
+}
+
+/// Person entries each name a person id or hold a non-blank outside name, and stand alone in a
+/// value that holds no scalar.
+fn validate_person_entries(people: &[u8], scalars: usize) -> Result<(), AdapterError> {
+    let rows = codec::decode(&PERSON_VALUES, people)
+        .map_err(|_| AdapterError("project custom field people"))?;
+    if !rows.is_empty() && scalars > 0 {
+        return Err(AdapterError("project custom field value"));
+    }
+    let valid = rows.iter().all(|row| match row.fields.as_slice() {
+        [Field::Text(id), Field::Null] => ganbaru_contacts::is_contact_id(id),
+        [Field::Null, Field::Text(name)] => {
+            !name.trim().is_empty() && name.chars().count() <= MAX_PERSON_NAME_CHARS
+        }
+        _ => false,
+    });
+    if valid {
+        Ok(())
+    } else {
+        Err(AdapterError("project custom field person"))
     }
 }
 
@@ -858,6 +891,7 @@ pub fn with_hooks(hooks: Hooks) -> Hooks {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::codec::OwnedRow;
 
     fn text(value: &str) -> Field {
         Field::Text(value.to_string())
@@ -1223,13 +1257,14 @@ mod tests {
     fn custom_field_values_hold_at_most_one_scalar() {
         let adapter = ProjectsAdapter;
         let blob = Field::Blob(codec::encode(&OPTION_VALUES, &[]).unwrap());
+        let no_people = Field::Blob(codec::encode(&PERSON_VALUES, &[]).unwrap());
         let single = value(vec![
             text("note"),
             Field::Null,
             Field::Null,
             Field::Null,
-            Field::Null,
             blob.clone(),
+            no_people.clone(),
         ]);
         assert!(
             adapter
@@ -1241,8 +1276,8 @@ mod tests {
             Field::Integer(3),
             Field::Null,
             Field::Null,
-            Field::Null,
             blob,
+            no_people,
         ]);
         assert!(
             adapter
@@ -1252,6 +1287,54 @@ mod tests {
     }
 
     const PERSON: &str = "person:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+
+    fn person_value(scalar: Field, entries: &[OwnedRow]) -> Value {
+        value(vec![
+            scalar,
+            Field::Null,
+            Field::Null,
+            Field::Null,
+            Field::Blob(codec::encode(&OPTION_VALUES, &[]).unwrap()),
+            Field::Blob(codec::encode(&PERSON_VALUES, entries).unwrap()),
+        ])
+    }
+
+    fn member(id: &str) -> OwnedRow {
+        OwnedRow::flat(vec![text(id), Field::Null])
+    }
+
+    fn outside(name: &str) -> OwnedRow {
+        OwnedRow::flat(vec![Field::Null, text(name)])
+    }
+
+    #[test]
+    fn person_values_hold_members_and_outside_names_alone() {
+        let adapter = ProjectsAdapter;
+        let check = |value: &Value| adapter.validate(VALUES_TABLE, value_group::VALUE, value);
+        assert!(
+            check(&person_value(
+                Field::Null,
+                &[member(PERSON), outside("Dana")]
+            ))
+            .is_ok()
+        );
+        assert!(
+            check(&person_value(
+                Field::Null,
+                &[outside(&"n".repeat(MAX_PERSON_NAME_CHARS))]
+            ))
+            .is_ok()
+        );
+        for bad in [
+            vec![member("not-a-person")],
+            vec![outside("  ")],
+            vec![OwnedRow::flat(vec![text(PERSON), text("Dana")])],
+            vec![OwnedRow::flat(vec![Field::Null, Field::Null])],
+        ] {
+            assert!(check(&person_value(Field::Null, &bad)).is_err());
+        }
+        assert!(check(&person_value(text("note"), &[member(PERSON)])).is_err());
+    }
 
     #[test]
     fn task_people_name_a_task_a_known_role_and_a_person_id() {

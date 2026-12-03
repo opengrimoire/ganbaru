@@ -349,6 +349,7 @@ fn assert_no_optional_project_queries(statements: &[String]) {
         "project_custom_field_options",
         "project_custom_field_values",
         "project_custom_field_option_values",
+        "project_custom_field_person_values",
         "project_task_dependencies",
         "project_task_event_links",
         "project_task_change_events",

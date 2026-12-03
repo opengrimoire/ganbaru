@@ -105,7 +105,7 @@ function nestedFixture(): ProjectsSnapshot {
       { id: "option-b", fieldId: "field-a", name: "B", orderKey: "2000", createdAt, updatedAt },
       { id: "option-a", fieldId: "field-a", name: "A", orderKey: "1000", createdAt, updatedAt },
     ],
-    customFieldValues: [{ taskId: "task-parent", fieldId: "field-b", textValue: "value", updatedAt }],
+    customFieldValues: [{ taskId: "task-parent", fieldId: "field-b", textValue: "value", personEntries: [], updatedAt }],
     customFieldOptionValues: [{ taskId: "task-parent", fieldId: "field-a", optionId: "option-b" }],
     dependencies: [{ id: "dependency-a", blockingTaskId: "task-child-a", blockedTaskId: "task-parent", dependencyType: "blocks", createdAt }],
     eventLinks: [{ taskId: "task-parent", eventId: "event-a", linkKind: "scheduled", createdAt }],

@@ -15,8 +15,8 @@ use crate::assets::AssetClass;
 use crate::domains::projects::{
     MAX_DATE_CHARS, MAX_ENUM_CHARS, MAX_FOLDER_ID_CHARS, MAX_FOLDER_NAME_CHARS, MAX_ICON_BYTES,
     MAX_ICON_CHARS, MAX_ICON_FILE_BYTES, MAX_ID_CHARS, MAX_LONG_TEXT_CHARS, MAX_NAME_CHARS,
-    MAX_PREFERENCE_CHARS, MAX_RELATIVE_PATH_CHARS, MAX_REPOSITORY_IDENTITY_CHARS,
-    MAX_SELECTED_OPTIONS, MAX_TIME_CHARS, MAX_TITLE_CHARS,
+    MAX_PERSON_ENTRIES, MAX_PERSON_NAME_CHARS, MAX_PREFERENCE_CHARS, MAX_RELATIVE_PATH_CHARS,
+    MAX_REPOSITORY_IDENTITY_CHARS, MAX_SELECTED_OPTIONS, MAX_TIME_CHARS, MAX_TITLE_CHARS,
 };
 use crate::manifest::AcyclicSpec;
 use crate::manifest::{
@@ -103,6 +103,9 @@ pub const CHANGE_EVENT_PUBLISHED: &str =
 
 /// Owned selected options of a custom field value.
 pub const OPTION_VALUES_OWNED: &str = "project_custom_field_option_values";
+
+/// Owned people entries of a person custom field value.
+pub const PERSON_VALUES_OWNED: &str = "project_custom_field_person_values";
 
 /// Project group field groups.
 pub mod group_group {
@@ -1474,6 +1477,24 @@ pub const OPTION_VALUES: OwnedTable = OwnedTable {
     bound: OwnedBound::Static,
 };
 
+/// The entries of a person custom field value, in order: each names a person by id or holds an
+/// outside name, never both.
+pub const PERSON_VALUES: OwnedTable = OwnedTable {
+    table: PERSON_VALUES_OWNED,
+    parent_column: "value_key",
+    order: OwnedOrder::Ordinal("ordinal"),
+    columns: &[
+        optional_text("person_id", MAX_ID_CHARS),
+        optional_text("name", MAX_PERSON_NAME_CHARS),
+    ],
+    references: &[],
+    unique: &[],
+    max_rows: MAX_PERSON_ENTRIES,
+    codec: OwnedCodec::Generic,
+    nested: &[],
+    bound: OwnedBound::Static,
+};
+
 /// `project_custom_field_values`. Clearing a value removes its row.
 pub const VALUES: TableSpec = TableSpec {
     id: VALUES_TABLE,
@@ -1499,9 +1520,8 @@ pub const VALUES: TableSpec = TableSpec {
                     optional_integer("number_value", i64::MIN, i64::MAX),
                     optional_text("date_value", MAX_DATE_CHARS),
                     optional_integer("checkbox_value", 0, 1),
-                    optional_text("person_id", MAX_ID_CHARS),
                 ],
-                tables: &[OPTION_VALUES],
+                tables: &[OPTION_VALUES, PERSON_VALUES],
             },
             references: &[],
             surfaced: false,
@@ -1511,24 +1531,10 @@ pub const VALUES: TableSpec = TableSpec {
         updated(value_group::UPDATED),
         exists(value_group::EXISTS),
     ],
-    // The original check spans four scalar columns; the person column added a second check
-    // over all five, and SQLite cannot widen the first.
-    resolutions: &[
-        within(
-            &["text_value", "number_value", "date_value", "checkbox_value"],
-            value_group::VALUE,
-        ),
-        within(
-            &[
-                "text_value",
-                "number_value",
-                "date_value",
-                "checkbox_value",
-                "person_id",
-            ],
-            value_group::VALUE,
-        ),
-    ],
+    resolutions: &[within(
+        &["text_value", "number_value", "date_value", "checkbox_value"],
+        value_group::VALUE,
+    )],
     derived_key: Some(DerivedKey {
         exists_group: value_group::EXISTS,
         prefix: Some(CUSTOM_FIELD_VALUE_KEY_PREFIX),

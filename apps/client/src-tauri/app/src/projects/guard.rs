@@ -182,6 +182,27 @@ pub(crate) async fn require_assignable(
     }
 }
 
+/// Refuses unless every person in `person_ids` may be assigned task `task_id`, by the rule of
+/// [`require_assignable`]. A person custom field names its new members this way.
+pub(crate) async fn require_all_assignable(
+    pool: &SqlitePool,
+    task_id: &str,
+    person_ids: &[&str],
+) -> Result<(), String> {
+    if person_ids.is_empty() {
+        return Ok(());
+    }
+    let assignable = assignable_people(pool, TASKS_TABLE, task_id.trim()).await?;
+    if person_ids
+        .iter()
+        .all(|person_id| assignable.iter().any(|known| known == person_id.trim()))
+    {
+        Ok(())
+    } else {
+        Err(NOT_ASSIGNABLE.to_string())
+    }
+}
+
 /// The contact ids of the people a task under project `project_id` may be assigned, by the
 /// rules of [`require_assignable`].
 pub(crate) async fn assignable_in_project(

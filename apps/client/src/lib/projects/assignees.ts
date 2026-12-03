@@ -1,7 +1,12 @@
 import type { CollaborationErrorCode, ScopeAccess } from "$lib/api/collaboration";
 import { projectsRefusalCode } from "./refusals";
 import type { AccessRead } from "$lib/components/sharing/access-read";
-import type { ProjectTaskPerson } from "$lib/projects/types";
+import type {
+  ProjectCustomField,
+  ProjectCustomFieldPersonEntry,
+  ProjectCustomFieldValueUpdate,
+  ProjectTaskPersonRole,
+} from "$lib/projects/types";
 
 /** A person a task in the project can be assigned to. */
 export interface AssignablePerson {
@@ -66,6 +71,11 @@ function selfFirst(people: AssignablePerson[]): AssignablePerson[] {
   return [...people.filter((person) => person.isSelf), ...people.filter((person) => !person.isSelf)];
 }
 
+/** A person a task names in a role or a person field, as a picker matches it to the project's people. */
+export interface PersonHolder {
+  personId: string;
+}
+
 /** One assignee of a task as the interface shows it. */
 export interface AssigneeEntry {
   personId: string;
@@ -77,7 +87,7 @@ export interface AssigneeEntry {
 
 /** The assignees of a task matched to the people its project's access names, in the order they were assigned. */
 export function assigneeEntries(
-  assignees: readonly ProjectTaskPerson[],
+  assignees: readonly PersonHolder[],
   candidates: AssigneeCandidates,
 ): AssigneeEntry[] {
   const known = new Map(candidates.known.map((person) => [person.personId, person]));
@@ -99,7 +109,7 @@ export type AssigneeTrigger =
   | { phase: "failed"; count: number };
 
 /** The trigger view of a task's assignees for the people read `people`. */
-export function assigneeTrigger(people: AssigneePeople, assignees: readonly ProjectTaskPerson[]): AssigneeTrigger {
+export function assigneeTrigger(people: AssigneePeople, assignees: readonly PersonHolder[]): AssigneeTrigger {
   if (people.phase === "ready") return { phase: "ready", entries: assigneeEntries(assignees, people.candidates) };
   return { phase: people.phase, count: assignees.length };
 }
@@ -111,7 +121,7 @@ export function formerAssignees(entries: readonly AssigneeEntry[]): AssigneeEntr
 
 /** The change toggling `personId` makes on a task whose assignees are `assignees`. */
 export function assigneeToggle(
-  assignees: readonly ProjectTaskPerson[],
+  assignees: readonly PersonHolder[],
   personId: string,
 ): "assign" | "unassign" {
   return assignees.some((assignee) => assignee.personId === personId) ? "unassign" : "assign";
@@ -184,25 +194,33 @@ export function personLabel(personId: string, sources: PersonLabelSources): Pers
   return member ? { name: null, isSelf: false } : null;
 }
 
-/** Assigning or unassigning one person. */
+/** Adding or taking off one person. */
 export type AssigneeAction = "assign" | "unassign";
 
 /**
- * The one assignee change a picker runs at a time, keyed by the task and a token so an answer that lands after a newer
+ * One change of who a picker names: a project member by person id, or, on a person custom field, a person outside the
+ * project by name.
+ */
+export type PeopleEdit =
+  | { kind: "member"; personId: string; action: AssigneeAction }
+  | { kind: "outside"; name: string; action: AssigneeAction };
+
+/**
+ * The one people change a picker runs at a time, keyed by the task and a token so an answer that lands after a newer
  * change is dropped. A failed change keeps what it tried, for a retry, and why it failed.
  */
 export type AssigneeChange =
   | { phase: "idle" }
-  | { phase: "saving"; taskId: string; personId: string; action: AssigneeAction; token: number }
-  | { phase: "failed"; taskId: string; personId: string; action: AssigneeAction; reason: AssigneeFailureReason };
+  | { phase: "saving"; taskId: string; edit: PeopleEdit; token: number }
+  | { phase: "failed"; taskId: string; edit: PeopleEdit; reason: AssigneeFailureReason };
 
 /**
- * Why an assignee change failed: `not_assignable` when the native guard refused a person without access to the
+ * Why a people change failed: `not_assignable` when the native guard refused a person without access to the
  * project, which a retry cannot change until the person's access does, and `failed` for anything else.
  */
 export type AssigneeFailureReason = "not_assignable" | "failed";
 
-/** The reason a rejected assignee change carries, from the Projects guard refusal code. */
+/** The reason a rejected people change carries, from the Projects guard refusal code. */
 export function assigneeFailureReason(error: unknown): AssigneeFailureReason {
   return projectsRefusalCode(error) === "not_assignable" ? "not_assignable" : "failed";
 }
@@ -217,10 +235,70 @@ export const IDLE_ASSIGNEE_CHANGE: AssigneeChange = { phase: "idle" };
 export function settleAssigneeChange(change: AssigneeChange, token: number, failure: AssigneeFailureReason | null): AssigneeChange {
   if (change.phase !== "saving" || change.token !== token) return change;
   if (failure === null) return IDLE_ASSIGNEE_CHANGE;
-  return { phase: "failed", taskId: change.taskId, personId: change.personId, action: change.action, reason: failure };
+  return { phase: "failed", taskId: change.taskId, edit: change.edit, reason: failure };
 }
 
 /** The change as task `taskId` sees it: a change made on another task reads as idle. */
 export function assigneeChangeFor(change: AssigneeChange, taskId: string | null): AssigneeChange {
   return change.phase !== "idle" && change.taskId === taskId ? change : IDLE_ASSIGNEE_CHANGE;
 }
+
+/** Whether `edit` changes the member `personId`, so the picker can mark that row while it saves. */
+export function peopleEditTouchesMember(edit: PeopleEdit, personId: string): boolean {
+  return edit.kind === "member" && edit.personId === personId;
+}
+
+/** The members a person field value names, in order, as the holders a picker checks. */
+export function personFieldMembers(entries: readonly ProjectCustomFieldPersonEntry[]): PersonHolder[] {
+  return entries.flatMap((entry) => (entry.kind === "member" ? [{ personId: entry.personId }] : []));
+}
+
+/** The outside names a person field value holds, in order. */
+export function personFieldOutsideNames(entries: readonly ProjectCustomFieldPersonEntry[]): string[] {
+  return entries.flatMap((entry) => (entry.kind === "outside" ? [entry.name] : []));
+}
+
+/**
+ * The entries of a person field value after `edit`: an added person goes last, and adding someone already listed or
+ * a blank name changes nothing, matching how the native side trims and drops repeats.
+ */
+export function applyPeopleEdit(
+  entries: readonly ProjectCustomFieldPersonEntry[],
+  edit: PeopleEdit,
+): ProjectCustomFieldPersonEntry[] {
+  const matches = (entry: ProjectCustomFieldPersonEntry): boolean =>
+    edit.kind === "member"
+      ? entry.kind === "member" && entry.personId === edit.personId
+      : entry.kind === "outside" && entry.name === edit.name.trim();
+  if (edit.action === "unassign") return entries.filter((entry) => !matches(entry));
+  if (entries.some(matches)) return [...entries];
+  if (edit.kind === "member") return [...entries, { kind: "member", personId: edit.personId }];
+  const name = edit.name.trim();
+  return name ? [...entries, { kind: "outside", name }] : [...entries];
+}
+
+/** The value update that sets a person field of task `taskId` to `entries`; an empty list clears it. */
+export function personFieldValueUpdate(
+  taskId: string,
+  fieldId: string,
+  entries: readonly ProjectCustomFieldPersonEntry[],
+): ProjectCustomFieldValueUpdate {
+  return {
+    taskId,
+    fieldId,
+    textValue: null,
+    numberValue: null,
+    dateValue: null,
+    checkboxValue: null,
+    personEntries: [...entries],
+    optionIds: [],
+  };
+}
+
+/** Longest outside name a person field keeps, in characters, matching the native limit. */
+export const PERSON_FIELD_NAME_MAX_CHARS = 200;
+
+/** What a people picker edits: a built-in task role, or a person custom field. */
+export type PeopleTarget =
+  | { kind: "role"; role: ProjectTaskPersonRole }
+  | { kind: "field"; field: Pick<ProjectCustomField, "id" | "name"> };

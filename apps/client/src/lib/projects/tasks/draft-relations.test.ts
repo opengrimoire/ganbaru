@@ -208,6 +208,7 @@ describe("applyProjectTaskDraftRelations", () => {
     numberValue: null,
     dateValue: null,
     checkboxValue: null,
+    personEntries: [],
     optionIds: [],
   }];
 

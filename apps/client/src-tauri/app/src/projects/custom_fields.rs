@@ -94,6 +94,9 @@ pub async fn projects_delete_custom_field_option<R: Runtime>(
     custom_fields::delete_custom_field_option(&pool, option_id).await
 }
 
+/// Sets a task's value for a custom field. A person field may name only people who hold access
+/// to the task's project, see [`guard::require_all_assignable`], apart from members it already
+/// names, so a former member stays until taken off.
 #[tauri::command]
 pub async fn projects_update_custom_field_value<R: Runtime>(
     app: AppHandle<R>,
@@ -102,5 +105,8 @@ pub async fn projects_update_custom_field_value<R: Runtime>(
 ) -> Result<ProjectsMutationRows, String> {
     let pool = connect_sqlite(app, db_url).await?;
     guard::require_request(&pool, &value).await?;
+    let added = custom_fields::added_person_entry_ids(&pool, &value).await?;
+    let added = added.iter().map(String::as_str).collect::<Vec<_>>();
+    guard::require_all_assignable(&pool, value.task_id(), &added).await?;
     custom_fields::update_custom_field_value(&pool, value).await
 }

@@ -215,6 +215,7 @@
       numberValue: null,
       dateValue: null,
       checkboxValue: null,
+      personEntries: [],
       optionIds: [],
     };
   }
@@ -604,9 +605,9 @@
       </span>
     {/if}
   {:else if column === "assignee"}
-    <ProjectTaskPeoplePicker projectId={task.projectId} taskId={task.id} role="assignee" appearance="cell" disabled={locked} />
+    <ProjectTaskPeoplePicker projectId={task.projectId} taskId={task.id} target={{ kind: "role", role: "assignee" }} appearance="cell" disabled={locked} />
   {:else if column === "reviewer"}
-    <ProjectTaskPeoplePicker projectId={task.projectId} taskId={task.id} role="reviewer" appearance="cell" disabled={locked} />
+    <ProjectTaskPeoplePicker projectId={task.projectId} taskId={task.id} target={{ kind: "role", role: "reviewer" }} appearance="cell" disabled={locked} />
   {:else if column === "start" || column === "due"}
     {@const dateValue = column === "start" ? task.startDate : task.dueDate}
     {@const timeValue = column === "start" ? task.startTime : task.dueTime}
@@ -781,7 +782,9 @@
     {#if customField}
       {@const customValue = customFieldValue(task, customField)}
       {@const customDisplayValue = customFieldDisplayValue(task, customField)}
-      {#if projectCustomFieldUsesTextValue(customField.fieldType)}
+      {#if customField.fieldType === "person"}
+        <ProjectTaskPeoplePicker projectId={task.projectId} taskId={task.id} target={{ kind: "field", field: customField }} appearance="cell" disabled={locked} />
+      {:else if projectCustomFieldUsesTextValue(customField.fieldType)}
         {@const FieldIcon = customFieldIcon(customField)}
         <div class="relative z-10 flex min-w-0 flex-1 items-center gap-1.5">
           {#if FieldIcon}

@@ -595,7 +595,11 @@ fn task_view_counts_a_person_only_value_as_filled() {
             .execute(&pool)
             .await
             .unwrap();
-        sqlx::query("INSERT INTO project_custom_field_values (task_id, field_id, sync_key, person_id) VALUES ('task-b', 'owner', 'value-b-owner', ?)")
+        sqlx::raw_sql("INSERT INTO project_custom_field_values (task_id, field_id, sync_key) VALUES ('task-b', 'owner', 'value-b-owner')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO project_custom_field_person_values (value_key, ordinal, person_id) VALUES ('value-b-owner', 0, ?)")
             .bind(&person)
             .execute(&pool)
             .await

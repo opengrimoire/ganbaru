@@ -2,9 +2,10 @@ use super::history::{bool_to_string, insert_task_field_change_event};
 use super::keys::custom_field_value_key;
 use super::models::{
     ProjectCustomFieldCreate, ProjectCustomFieldOptionCreate, ProjectCustomFieldOptionRow,
-    ProjectCustomFieldOptionUpdate, ProjectCustomFieldOptionValueRow, ProjectCustomFieldRow,
-    ProjectCustomFieldUpdate, ProjectCustomFieldValueRow, ProjectCustomFieldValueUpdate,
-    ProjectMutationRemoval, ProjectsMutationRows,
+    ProjectCustomFieldOptionUpdate, ProjectCustomFieldOptionValueRow,
+    ProjectCustomFieldPersonEntry, ProjectCustomFieldRow, ProjectCustomFieldUpdate,
+    ProjectCustomFieldValueRow, ProjectCustomFieldValueUpdate, ProjectMutationRemoval,
+    ProjectsMutationRows,
 };
 use super::mutations::{
     UniqueName, custom_field_mutation, custom_field_option_mutation, ensure_name_is_unique,
@@ -19,6 +20,17 @@ use super::validation::{
 };
 use sqlx::SqlitePool;
 use std::collections::HashSet;
+
+/// Custom field values with the entries of a person value as a JSON array of
+/// `[person_id, name]` pairs in `person_entries`. Callers append a `WHERE` clause over `value` and
+/// an order.
+pub(crate) const CUSTOM_FIELD_VALUES_SQL: &str =
+    "SELECT value.task_id, value.field_id, value.text_value, value.number_value,
+            value.date_value, value.checkbox_value, value.updated_at,
+            (SELECT json_group_array(json_array(entry.person_id, entry.name))
+             FROM (SELECT person_id, name FROM project_custom_field_person_values
+                   WHERE value_key = value.sync_key ORDER BY ordinal) AS entry) AS person_entries
+     FROM project_custom_field_values AS value";
 
 /// Selected options as `(task_id, field_id, option_id)`, read through their value row. An option whose field
 /// differs from the value's field is ignored. Callers append a `WHERE` clause over `value`, `selected`, or
@@ -149,10 +161,25 @@ async fn custom_field_value_label(
     field: &ProjectCustomFieldRow,
 ) -> Result<Option<String>, String> {
     match field.field_type.as_str() {
-        "text" | "url" | "phone" | "email" | "person" | "files" => sqlx::query_scalar::<_, String>(
-            "SELECT COALESCE(person_id, text_value)
+        "person" => {
+            let entries = sqlx::query_scalar::<_, String>(
+                "SELECT COALESCE(entry.person_id, entry.name)
+                 FROM project_custom_field_person_values AS entry
+                 JOIN project_custom_field_values AS value ON value.sync_key = entry.value_key
+                 WHERE value.task_id = ? AND value.field_id = ?
+                 ORDER BY entry.ordinal ASC",
+            )
+            .bind(task_id)
+            .bind(&field.id)
+            .fetch_all(&mut **tx)
+            .await
+            .map_err(|e| format!("load custom field person values: {e}"))?;
+            Ok((!entries.is_empty()).then(|| entries.join(", ")))
+        }
+        "text" | "url" | "phone" | "email" | "files" => sqlx::query_scalar::<_, String>(
+            "SELECT text_value
              FROM project_custom_field_values
-             WHERE task_id = ? AND field_id = ? AND COALESCE(person_id, text_value) IS NOT NULL",
+             WHERE task_id = ? AND field_id = ? AND text_value IS NOT NULL",
         )
         .bind(task_id)
         .bind(&field.id)
@@ -233,16 +260,23 @@ fn ensure_custom_field_value_payload_matches_type(
         .as_ref()
         .is_some_and(|date| !date.trim().is_empty());
     match field_type {
-        "text" | "url" | "phone" | "email" | "person" | "files" => {
+        "person" => {
+            if value.text_value.is_some()
+                || value.number_value.is_some()
+                || value.date_value.is_some()
+                || value.checkbox_value.is_some()
+                || !value.option_ids.is_empty()
+            {
+                return Err("person custom fields only accept person entries".to_string());
+            }
+        }
+        "text" | "url" | "phone" | "email" | "files" => {
             if value.number_value.is_some()
                 || value.date_value.is_some()
                 || value.checkbox_value.is_some()
                 || !value.option_ids.is_empty()
             {
                 return Err("text-backed custom fields only accept text values".to_string());
-            }
-            if field_type == "person" && has_text && value.person_id.is_some() {
-                return Err("a person field holds a person or a text label, not both".to_string());
             }
         }
         "number" => {
@@ -293,14 +327,10 @@ fn ensure_custom_field_value_payload_matches_type(
         }
         _ => return Err("unsupported custom field type".to_string()),
     }
-    if field_type != "person" && value.person_id.is_some() {
-        return Err("person_id is only valid for person custom fields".to_string());
+    if field_type != "person" && !value.person_entries.is_empty() {
+        return Err("person entries are only valid for person custom fields".to_string());
     }
-    if !matches!(
-        field_type,
-        "text" | "url" | "phone" | "email" | "person" | "files"
-    ) && has_text
-    {
+    if !matches!(field_type, "text" | "url" | "phone" | "email" | "files") && has_text {
         return Err("text_value is not valid for this custom field".to_string());
     }
     if field_type != "date" && has_date {
@@ -317,7 +347,7 @@ struct StoredValue<'a> {
     number: Option<FixedPointNumber>,
     date: Option<&'a str>,
     checkbox: Option<i64>,
-    person: Option<&'a str>,
+    people: Vec<ProjectCustomFieldPersonEntry>,
     option_ids: Vec<String>,
 }
 
@@ -327,7 +357,7 @@ impl StoredValue<'_> {
             && self.number.is_none()
             && self.date.is_none()
             && self.checkbox.is_none()
-            && self.person.is_none()
+            && self.people.is_empty()
             && self.option_ids.is_empty()
     }
 }
@@ -340,9 +370,12 @@ async fn stored_value<'a>(
     let non_empty =
         |text: Option<&'a String>| text.map(|text| text.trim()).filter(|text| !text.is_empty());
     Ok(match field.field_type.as_str() {
-        "text" | "url" | "phone" | "email" | "person" | "files" => StoredValue {
+        "person" => StoredValue {
+            people: distinct_person_entries(&value.person_entries),
+            ..StoredValue::default()
+        },
+        "text" | "url" | "phone" | "email" | "files" => StoredValue {
             text: non_empty(value.text_value.as_ref()),
-            person: non_empty(value.person_id.as_ref()),
             ..StoredValue::default()
         },
         "number" => StoredValue {
@@ -391,15 +424,14 @@ async fn write_stored_value(
     let sync_key = custom_field_value_key(task_id, field_id)?;
     sqlx::query(
         "INSERT INTO project_custom_field_values (
-            task_id, field_id, sync_key, text_value, number_value, date_value, checkbox_value, person_id
+            task_id, field_id, sync_key, text_value, number_value, date_value, checkbox_value
          )
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+         VALUES (?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(task_id, field_id) DO UPDATE SET
             text_value = excluded.text_value,
             number_value = excluded.number_value,
             date_value = excluded.date_value,
             checkbox_value = excluded.checkbox_value,
-            person_id = excluded.person_id,
             updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')",
     )
     .bind(task_id)
@@ -409,7 +441,6 @@ async fn write_stored_value(
     .bind(stored.number.map(FixedPointNumber::millionths))
     .bind(stored.date)
     .bind(stored.checkbox)
-    .bind(stored.person)
     .execute(&mut **tx)
     .await
     .map_err(|e| format!("update custom field value: {e}"))?;
@@ -440,7 +471,90 @@ async fn write_stored_value(
         .await
         .map_err(|e| format!("update custom field option value: {e}"))?;
     }
+    sqlx::query("DELETE FROM project_custom_field_person_values WHERE value_key = ?")
+        .bind(&value_key)
+        .execute(&mut **tx)
+        .await
+        .map_err(|e| format!("clear custom field person values: {e}"))?;
+    for (ordinal, entry) in stored.people.iter().enumerate() {
+        let ordinal = i64::try_from(ordinal).map_err(|_| "too many person entries".to_string())?;
+        let (person_id, name) = match entry {
+            ProjectCustomFieldPersonEntry::Member { person_id } => (Some(person_id.as_str()), None),
+            ProjectCustomFieldPersonEntry::Outside { name } => (None, Some(name.as_str())),
+        };
+        sqlx::query(
+            "INSERT INTO project_custom_field_person_values (value_key, ordinal, person_id, name)
+             VALUES (?, ?, ?, ?)",
+        )
+        .bind(&value_key)
+        .bind(ordinal)
+        .bind(person_id)
+        .bind(name)
+        .execute(&mut **tx)
+        .await
+        .map_err(|e| format!("update custom field person value: {e}"))?;
+    }
     Ok(())
+}
+
+/// The entries of a person value in their first order, trimmed, with repeats of a person id or of
+/// an outside name dropped.
+fn distinct_person_entries(
+    entries: &[ProjectCustomFieldPersonEntry],
+) -> Vec<ProjectCustomFieldPersonEntry> {
+    let mut seen = HashSet::new();
+    entries
+        .iter()
+        .map(|entry| match entry {
+            ProjectCustomFieldPersonEntry::Member { person_id } => {
+                ProjectCustomFieldPersonEntry::Member {
+                    person_id: person_id.trim().to_string(),
+                }
+            }
+            ProjectCustomFieldPersonEntry::Outside { name } => {
+                ProjectCustomFieldPersonEntry::Outside {
+                    name: name.trim().to_string(),
+                }
+            }
+        })
+        .filter(|entry| seen.insert(entry.clone()))
+        .collect()
+}
+
+/// The person ids a person value update names that the task's value does not hold yet, so a
+/// caller can check only the people it adds and a former member already listed can stay.
+pub async fn added_person_entry_ids(
+    pool: &SqlitePool,
+    value: &ProjectCustomFieldValueUpdate,
+) -> Result<Vec<String>, String> {
+    let stored = sqlx::query_scalar::<_, String>(
+        "SELECT entry.person_id
+         FROM project_custom_field_person_values AS entry
+         JOIN project_custom_field_values AS value ON value.sync_key = entry.value_key
+         WHERE value.task_id = ? AND value.field_id = ? AND entry.person_id IS NOT NULL",
+    )
+    .bind(value.task_id.trim())
+    .bind(value.field_id.trim())
+    .fetch_all(pool)
+    .await
+    .map_err(|e| format!("load custom field person values: {e}"))?;
+    Ok(value
+        .person_entries
+        .iter()
+        .filter_map(|entry| match entry {
+            ProjectCustomFieldPersonEntry::Member { person_id } => Some(person_id.trim()),
+            ProjectCustomFieldPersonEntry::Outside { .. } => None,
+        })
+        .filter(|person_id| !stored.iter().any(|kept| kept == person_id))
+        .map(str::to_string)
+        .collect())
+}
+
+impl ProjectCustomFieldValueUpdate {
+    /// The task whose value this update sets.
+    pub fn task_id(&self) -> &str {
+        self.task_id.trim()
+    }
 }
 
 pub(crate) async fn update_custom_field_value_with_history(
@@ -840,9 +954,9 @@ pub async fn update_custom_field_value(
             task_id: value.task_id.trim().to_string(),
             field_id: value.field_id.trim().to_string(),
         });
-    if let Some(row) = sqlx::query_as::<_, ProjectCustomFieldValueRow>(
-        "SELECT * FROM project_custom_field_values WHERE task_id = ? AND field_id = ?",
-    )
+    if let Some(row) = sqlx::query_as::<_, ProjectCustomFieldValueRow>(sqlx::AssertSqlSafe(
+        format!("{CUSTOM_FIELD_VALUES_SQL} WHERE value.task_id = ? AND value.field_id = ?"),
+    ))
     .bind(value.task_id.trim())
     .bind(value.field_id.trim())
     .fetch_optional(pool)

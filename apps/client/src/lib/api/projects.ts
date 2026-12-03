@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { ensureDbUrl } from "$lib/api/db";
+import { isPersonId } from "$lib/contacts/person-id";
 import { normalizeEventColor } from "$lib/calendar/utils";
 import { FALLBACK_COLOR_INDEX } from "$lib/calendar/types";
 import { getLocalTimezone } from "$lib/calendar/timezone-utils";
@@ -32,6 +33,7 @@ import type {
   ProjectCustomFieldOptionUpdate,
   ProjectCustomFieldOptionValue,
   ProjectCustomFieldUpdate,
+  ProjectCustomFieldPersonEntry,
   ProjectCustomFieldValue,
   ProjectCustomFieldValueUpdate,
   ProjectGroup,
@@ -268,7 +270,7 @@ interface ProjectCustomFieldValueRow {
   number_value: string | null;
   date_value: string | null;
   checkbox_value: number | null;
-  person_id: string | null;
+  person_entries: unknown[];
   updated_at: string;
 }
 
@@ -720,9 +722,26 @@ function mapCustomFieldValue(row: ProjectCustomFieldValueRow): ProjectCustomFiel
     numberValue: optionalText(row.number_value),
     dateValue: optionalText(row.date_value),
     checkboxValue: row.checkbox_value === null ? undefined : row.checkbox_value !== 0,
-    personId: optionalText(row.person_id),
+    personEntries: row.person_entries.map((entry, index) => readCustomFieldPersonEntry(entry, `person_entries[${index}]`)),
     updatedAt: row.updated_at,
   };
+}
+
+/**
+ * Reads one entry of a person field value: a project member by person id, or an outside name.
+ *
+ * @throws {Error} When the entry is neither shape.
+ */
+function readCustomFieldPersonEntry(entry: unknown, label: string): ProjectCustomFieldPersonEntry {
+  if (typeof entry === "object" && entry !== null && "kind" in entry) {
+    if (entry.kind === "member" && "personId" in entry && isPersonId(entry.personId)) {
+      return { kind: "member", personId: entry.personId };
+    }
+    if (entry.kind === "outside" && "name" in entry && typeof entry.name === "string" && entry.name.trim() !== "") {
+      return { kind: "outside", name: entry.name };
+    }
+  }
+  throw new Error(`${label} must be a member or an outside name`);
 }
 
 function mapCustomFieldOptionValue(row: ProjectCustomFieldOptionValueRow): ProjectCustomFieldOptionValue {

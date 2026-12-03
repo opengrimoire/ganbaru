@@ -1492,6 +1492,7 @@
                   {#if projectCustomFields.length > 0}
                     <ProjectTaskDetailCustomFieldsSection
                       task={sectionTask}
+                      draft={draftMode}
                       fields={projectCustomFields}
                       textDrafts={customFieldTextDrafts}
                       numberDrafts={customFieldNumberDrafts}

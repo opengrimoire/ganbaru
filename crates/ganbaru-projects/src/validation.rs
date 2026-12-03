@@ -1,4 +1,5 @@
 use super::models::*;
+use ganbaru_sync::domains::projects::{MAX_PERSON_ENTRIES, MAX_PERSON_NAME_CHARS};
 
 const PALETTE_SIZE: i64 = 32;
 const MAX_PROJECT_EVENT_DURATION_MINUTES: i64 = 24 * 60;
@@ -436,12 +437,25 @@ pub(super) fn validate_custom_field_value_update(
     if let Some(date_value) = &value.date_value {
         validate_date(date_value, "date_value")?;
     }
-    if let Some(person_id) = value
-        .person_id
-        .as_deref()
-        .filter(|id| !id.trim().is_empty())
-    {
-        crate::person::validate_person_id(person_id, "person_id")?;
+    if value.person_entries.len() > MAX_PERSON_ENTRIES {
+        return Err(format!(
+            "a person field holds at most {MAX_PERSON_ENTRIES} entries"
+        ));
+    }
+    for entry in &value.person_entries {
+        match entry {
+            ProjectCustomFieldPersonEntry::Member { person_id } => {
+                crate::person::validate_person_id(person_id, "person_id")?;
+            }
+            ProjectCustomFieldPersonEntry::Outside { name } => {
+                require_non_empty(name, "name")?;
+                if name.trim().chars().count() > MAX_PERSON_NAME_CHARS {
+                    return Err(format!(
+                        "an outside name holds at most {MAX_PERSON_NAME_CHARS} characters"
+                    ));
+                }
+            }
+        }
     }
     Ok(())
 }

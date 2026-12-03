@@ -149,7 +149,7 @@ fn custom_field_value_rejects_fields_from_another_project() {
             number_value: None,
             date_value: None,
             checkbox_value: None,
-            person_id: None,
+            person_entries: Vec::new(),
             option_ids: Vec::new(),
         };
         let mut tx = pool.begin().await.unwrap();
@@ -191,7 +191,7 @@ fn custom_field_value_rejects_options_from_another_field() {
             number_value: None,
             date_value: None,
             checkbox_value: None,
-            person_id: None,
+            person_entries: Vec::new(),
             option_ids: vec!["option-b".to_string()],
         };
         let mut tx = pool.begin().await.unwrap();
@@ -224,7 +224,7 @@ fn custom_field_value_records_task_history() {
             number_value: None,
             date_value: None,
             checkbox_value: None,
-            person_id: None,
+            person_entries: Vec::new(),
             option_ids: Vec::new(),
         };
         let mut tx = pool.begin().await.unwrap();

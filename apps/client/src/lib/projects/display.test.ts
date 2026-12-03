@@ -160,6 +160,20 @@ describe("task history people", () => {
     expect(projectTaskHistoryFieldLabel("reviewers", t)).toBe("Reviewers");
   });
 
+  it("names the members a person field lists and keeps its outside names and other fields as written", () => {
+    const ana = `person:${"a".repeat(32)}`;
+    const own = `person:${"o".repeat(32)}`;
+    const named: PersonLabelLookup = (personId) => {
+      if (personId === own) return { name: null, isSelf: true };
+      if (personId === ana) return { name: "Ana", isSelf: false };
+      return null;
+    };
+    const field = (partial: Partial<ProjectTaskChangeEvent>) => change({ fieldName: "custom_field:Owner", ...partial });
+    expect(projectTaskHistoryEventLabel(field({ newValue: `${ana}, Dana, ${own}` }), t, named)).toBe("Owner: empty to Ana, Dana, You");
+    expect(projectTaskHistoryEventLabel(field({ oldValue: `person:${"z".repeat(32)}`, newValue: "Dana" }), t, named)).toBe("Owner: someone to Dana");
+    expect(projectTaskHistoryEventLabel(change({ fieldName: "unmapped_field", oldValue: ana, newValue: "x" }), t, named)).toBe(`unmapped_field: ${ana} to x`);
+  });
+
   it("adds the person who made a change after its time, and leaves an event without an actor as the time only", () => {
     expect(projectTaskHistoryMeta(change({ actorPersonId: "person:ana" }), "Today", t, people)).toBe("Today, by Ana");
     expect(projectTaskHistoryMeta(change({ actorPersonId: "person:own" }), "Today", t, people)).toBe("Today, by you");

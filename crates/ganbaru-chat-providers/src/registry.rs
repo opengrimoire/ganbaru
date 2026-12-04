@@ -11,6 +11,15 @@ use serde_json::json;
 
 const DESKTOP_PLATFORMS: &[&str] = &["linux", "windows", "macos"];
 
+/// Family display names are the CLI product each family runs, not the company behind its
+/// models: a family is the program Ganbaru drives, and the model picker groups models by
+/// company on its own.
+pub(crate) const CODEX_DISPLAY_NAME: &str = "Codex CLI";
+pub(crate) const CLAUDE_DISPLAY_NAME: &str = "Claude Code";
+pub(crate) const CURSOR_DISPLAY_NAME: &str = "Cursor CLI";
+pub(crate) const GROK_DISPLAY_NAME: &str = "Grok Build";
+pub(crate) const OPENCODE_DISPLAY_NAME: &str = "OpenCode";
+
 const CODEX_CAPABILITIES: &[ProviderCapability] = &[
     ProviderCapability::NativeResume,
     ProviderCapability::NativeRollback,
@@ -160,7 +169,7 @@ impl ProviderMetadataDefinition {
 pub const PROVIDER_METADATA: [ProviderMetadataDefinition; 6] = [
     ProviderMetadataDefinition {
         family_id: "codex",
-        display_name: "OpenAI",
+        display_name: CODEX_DISPLAY_NAME,
         configuration_schema_version: 1,
         supported_platforms: DESKTOP_PLATFORMS,
         minimum_tested_cli_version: None,
@@ -169,7 +178,7 @@ pub const PROVIDER_METADATA: [ProviderMetadataDefinition; 6] = [
     },
     ProviderMetadataDefinition {
         family_id: "claude",
-        display_name: "Anthropic",
+        display_name: CLAUDE_DISPLAY_NAME,
         configuration_schema_version: 1,
         supported_platforms: DESKTOP_PLATFORMS,
         minimum_tested_cli_version: None,
@@ -178,7 +187,7 @@ pub const PROVIDER_METADATA: [ProviderMetadataDefinition; 6] = [
     },
     ProviderMetadataDefinition {
         family_id: "cursor",
-        display_name: "Cursor",
+        display_name: CURSOR_DISPLAY_NAME,
         configuration_schema_version: 1,
         supported_platforms: DESKTOP_PLATFORMS,
         minimum_tested_cli_version: None,
@@ -187,7 +196,7 @@ pub const PROVIDER_METADATA: [ProviderMetadataDefinition; 6] = [
     },
     ProviderMetadataDefinition {
         family_id: "grok",
-        display_name: "xAI",
+        display_name: GROK_DISPLAY_NAME,
         configuration_schema_version: 1,
         supported_platforms: DESKTOP_PLATFORMS,
         minimum_tested_cli_version: None,
@@ -196,7 +205,7 @@ pub const PROVIDER_METADATA: [ProviderMetadataDefinition; 6] = [
     },
     ProviderMetadataDefinition {
         family_id: "opencode",
-        display_name: "OpenCode",
+        display_name: OPENCODE_DISPLAY_NAME,
         configuration_schema_version: 1,
         supported_platforms: DESKTOP_PLATFORMS,
         minimum_tested_cli_version: None,

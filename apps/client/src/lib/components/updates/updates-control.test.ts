@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { ProviderInstanceRead, ProviderUpdateRead } from "$lib/chat/contracts";
 import {
   appUpdatePending,
+  cliUpdateName,
   cliUpdateEntries,
   offersUpdateAll,
   runCliUpdateSteps,
@@ -239,5 +240,20 @@ describe("other devices in the updates panel", () => {
     expect(newerPeerBuild(peers, "1.4.0")).toBeNull();
     expect(newerPeerBuild(peers, null)).toBeNull();
     expect(newerPeerBuild(builds([build("odd", "nightly")]), "1.3.0")).toBeNull();
+  });
+});
+
+describe("cliUpdateName", () => {
+  it("names the row by the CLI product when the label is blank or a default", () => {
+    expect(cliUpdateName("Claude Code", "", "Anthropic")).toEqual({ product: "Claude Code", instance: null });
+    expect(cliUpdateName("Claude Code", "  Claude code ", "Anthropic")).toEqual({ product: "Claude Code", instance: null });
+    expect(cliUpdateName("Codex CLI", "OpenAI", "OpenAI")).toEqual({ product: "Codex CLI", instance: null });
+    expect(cliUpdateName("Grok Build", "xai", "xAI")).toEqual({ product: "Grok Build", instance: null });
+  });
+
+  it("keeps a label the person wrote next to the product", () => {
+    expect(cliUpdateName("Claude Code", " Work account ", "Anthropic")).toEqual({ product: "Claude Code", instance: "Work account" });
+    expect(cliUpdateName("Cursor CLI", "Cursor", "Cursor")).toEqual({ product: "Cursor CLI", instance: null });
+    expect(cliUpdateName("OpenCode", "OpenCode local", "OpenCode")).toEqual({ product: "OpenCode", instance: "OpenCode local" });
   });
 });

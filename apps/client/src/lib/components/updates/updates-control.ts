@@ -40,6 +40,29 @@ export function cliUpdateEntries(
   });
 }
 
+/** How a CLI update row names its program: the CLI product, then the instance label when the person chose one. */
+export interface CliUpdateName {
+  /** The CLI product, such as `Claude Code`. */
+  product: string;
+  /** The instance label, or null when it only repeats the product or the company behind its models. */
+  instance: string | null;
+}
+
+/**
+ * Names a CLI update row by the program being updated. Default labels repeat the family name, or the company that
+ * older defaults used, so only a label the person wrote is shown next to the product.
+ *
+ * @param productName The family's display name, which names its CLI product.
+ * @param label The instance label the person can edit.
+ * @param companyName The company behind the family's models, such as `Anthropic` for Claude Code.
+ */
+export function cliUpdateName(productName: string, label: string, companyName: string): CliUpdateName {
+  const trimmed = label.trim();
+  const same = (other: string) => trimmed.localeCompare(other, undefined, { sensitivity: "accent" }) === 0;
+  const redundant = trimmed.length === 0 || same(productName) || same(companyName);
+  return { product: productName, instance: redundant ? null : trimmed };
+}
+
 /**
  * The provider instances whose CLI update Ganbaru can run itself, in panel order.
  *

@@ -6,6 +6,8 @@
   import { onDestroy, untrack } from "svelte";
   import { openUrl } from "@tauri-apps/plugin-opener";
   import type { ProviderInstanceId } from "$lib/chat/contracts";
+  import { integrationCompany } from "$lib/chat/composer/model-company";
+  import { providerFamilyDisplayName } from "$lib/chat/provider-setup";
   import ChatModelAvatar from "$lib/components/chat/identity/ChatModelAvatar.svelte";
   import { SETTINGS_PRIMARY_BUTTON_CLASS, SETTINGS_SECONDARY_BUTTON_CLASS, SETTINGS_ICON_BUTTON_CLASS } from "$lib/components/settings/action-buttons";
   import Notice from "$lib/components/ui/Notice.svelte";
@@ -22,6 +24,9 @@
   import {
     appUpdatePending,
     cliUpdateEntries,
+    cliUpdateName,
+    type CliUpdateEntry,
+    type CliUpdateName,
     newerPeerBuild,
     offersUpdateAll,
     otherDeviceUpdates,
@@ -101,6 +106,14 @@
   /** Names a device or, for `null`, the vault's relay. */
   function peerName(device: OtherDeviceUpdate["device"]): string {
     return device ? syncDeviceName(device, t("sync.recovery.thisDevice"), t("sync.recovery.otherDevice")) : t("updates.panel.relay");
+  }
+
+  /** Names a CLI update row by its product, keeping a label the person chose. */
+  function cliName(provider: CliUpdateEntry["provider"]): CliUpdateName {
+    const familyId = provider.configuration.familyId;
+    const family = chat.settings?.providerFamilies.find((entry) => entry.familyId === familyId);
+    const product = family ? providerFamilyDisplayName(family, t("chat.providers.acp.name")) : provider.configuration.label;
+    return cliUpdateName(product, provider.configuration.label, integrationCompany(familyId).name);
   }
 
   /** Says how long ago a stale version was seen. */
@@ -270,12 +283,14 @@
             <section class="flex flex-col gap-2">
               <h3 class="text-panel-detail font-semibold text-muted-foreground">{t("updates.panel.cliHeading")}</h3>
               {#each cliEntries as { provider, update } (update.instanceId)}
-                {@const label = provider.configuration.label}
+                {@const name = cliName(provider)}
                 <div class="flex flex-col gap-1.5">
                   <div class="flex items-center gap-2.5">
-                    <ChatModelAvatar familyId={provider.configuration.familyId} {label} size={24} />
+                    <ChatModelAvatar familyId={provider.configuration.familyId} label={name.product} size={24} />
                     <span class="min-w-0 flex-1">
-                      <span class="block truncate font-medium text-foreground">{label}</span>
+                      <span class="block truncate font-medium text-foreground">
+                        {name.product}{#if name.instance}<span class="font-normal text-muted-foreground"> · {name.instance}</span>{/if}
+                      </span>
                       <span class="block text-panel-detail text-muted-foreground">{t("updates.panel.versionChange", update.currentVersion, update.latestVersion)}</span>
                     </span>
                     {#if update.runsInApp}

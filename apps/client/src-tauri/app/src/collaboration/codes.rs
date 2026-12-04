@@ -35,7 +35,8 @@ use serde::{Deserialize, Serialize};
 use sqlx::{Row, SqlitePool};
 use tauri::{AppHandle, Manager, Runtime, State};
 
-/// How long an issued code can be redeemed: an invitation's lifetime.
+/// How long an issued code can be redeemed when the request names no expiry: an invitation's
+/// lifetime, which is also the longest a code may last.
 const CODE_LIFETIME_MS: i64 = MAX_INVITATION_LIFETIME_MS;
 
 /// A request to issue an invitation code for a scope.
@@ -47,6 +48,30 @@ pub struct CreateCodeRequest {
     title: String,
     capabilities: Vec<String>,
     access_ends_at: Option<String>,
+    /// When the code stops being redeemable, at most an invitation's lifetime away; absent
+    /// for that longest lifetime.
+    #[serde(default)]
+    expires_at: Option<String>,
+}
+
+/// A request to change the access an outstanding code offers. The access is kept on this
+/// device, not in the code, so the code itself stays the same.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SetCodeAccessRequest {
+    code_id: String,
+    capabilities: Vec<String>,
+}
+
+/// A request to replace an unused code with one that expires at another time. The expiry is
+/// signed into the code, so a new code takes the old one's offer and the old one is revoked.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ReissueCodeRequest {
+    code_id: String,
+    /// As in [`CreateCodeRequest::expires_at`].
+    #[serde(default)]
+    expires_at: Option<String>,
 }
 
 /// An issued code: its id and the pasteable text to hand over.
@@ -130,8 +155,7 @@ pub struct ScopeCodesRequest {
     scope: ScopeRequest,
 }
 
-/// One outstanding code this device issued for a scope. The pasteable text is never shown
-/// again: it carries the code's secret, which was handed over once at issue.
+/// One outstanding code this device issued for a scope, as the issuing person sees it.
 #[derive(Debug, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct ScopeCodeView {
@@ -144,6 +168,11 @@ pub struct ScopeCodeView {
     expires_at: String,
     /// The redeemer's card name once redeemed, when it is fit to show.
     redeemer_name: Option<String>,
+    /// The access an approval grants, as this device keeps it.
+    capabilities: Vec<&'static str>,
+    /// The pasteable text while the code waits for a redemption, so its issuer can copy it
+    /// again; absent once it was redeemed, when nobody else can use it.
+    text: Option<String>,
 }
 
 /// A request to revoke one code.
@@ -420,12 +449,18 @@ pub(super) async fn scope_codes(
         else {
             continue;
         };
+        let Some(offer) = load_offer(pool, &id, now_ms).await? else {
+            continue;
+        };
+        let text = matches!(record.state, CodeState::Issued).then(|| record.code.to_text());
         views.push(ScopeCodeView {
             id: code_id_text(&id),
             state,
             issued_at,
             expires_at,
             redeemer_name,
+            capabilities: capability_names(offer.capabilities),
+            text,
         });
     }
     Ok(views)
@@ -480,15 +515,16 @@ async fn save_code_state(
     Ok(())
 }
 
-/// Issues a code for `offer` carrying `own_card`, after the same checks an invitation gets: a
-/// mailbox on this device, the invite capability within the caller's own access, and this
-/// device anchoring the space.
+/// Issues a code for `offer` carrying `own_card`, redeemable for `lifetime_ms`, after the same
+/// checks an invitation gets: a mailbox on this device, the invite capability within the
+/// caller's own access, and this device anchoring the space.
 pub(super) async fn create_code(
     pool: &SqlitePool,
     person: &PersonKeyPair,
     own_card: &SignedCard,
     device_id: &str,
     offer: &CodeOffer,
+    lifetime_ms: i64,
     now_ms: i64,
 ) -> Result<InvitationCode, CollaborationError> {
     if super::mailbox::load(pool).await?.is_none() {
@@ -513,7 +549,7 @@ pub(super) async fn create_code(
     let mut records = records_store::load(pool).await?;
     let code = records
         .codes
-        .issue(own_card, person, CODE_LIFETIME_MS, now_ms)
+        .issue(own_card, person, lifetime_ms, now_ms)
         .map_err(|error| CollaborationError::Refused(error.to_string()))?;
     records.code_issuers.insert(code.id, device_id.to_string());
     // The offer comes first: a code whose records save fails leaves an offer that lapses, never
@@ -524,6 +560,129 @@ pub(super) async fn create_code(
     save_offer(pool, &code.id, offer, lapses_at_ms).await?;
     save_code_state(pool, &records, &code.id, device_id).await?;
     Ok(code)
+}
+
+/// How long a code asked to expire at `expires_at` lasts from `now_ms`: the longest lifetime
+/// when no expiry is named, refused when the expiry has passed or lies past that lifetime.
+pub(super) fn code_lifetime(
+    expires_at: Option<&str>,
+    now_ms: i64,
+) -> Result<i64, CollaborationError> {
+    let Some(text) = expires_at else {
+        return Ok(CODE_LIFETIME_MS);
+    };
+    let end = DateTime::parse_from_rfc3339(text)
+        .map_err(|_| CollaborationError::InvalidRequest("the code expiry is malformed".into()))?
+        .timestamp_millis();
+    let lifetime = end.saturating_sub(now_ms);
+    if lifetime <= 0 {
+        return Err(CollaborationError::InvalidRequest(
+            "the code expiry has passed".to_string(),
+        ));
+    }
+    if lifetime > CODE_LIFETIME_MS {
+        return Err(CollaborationError::InvalidRequest(
+            "a code expires within an invitation's lifetime".to_string(),
+        ));
+    }
+    Ok(lifetime)
+}
+
+/// The record of code `id` when this device issued it and it is still outstanding at
+/// `now_ms`, with the offer it keeps; refused otherwise.
+async fn outstanding_code<'a>(
+    pool: &SqlitePool,
+    records: &'a CollaborationRecords,
+    device_id: &str,
+    id: &CodeId,
+    now_ms: i64,
+) -> Result<(&'a ganbaru_collaboration::IssuedCode, CodeOffer), CollaborationError> {
+    if !records.issued_code_here(id, device_id) {
+        return Err(CollaborationError::Refused(
+            "the code is unknown or was issued on another device".to_string(),
+        ));
+    }
+    let record = records
+        .codes
+        .records()
+        .find(|record| record.code.id == *id && record.is_open(now_ms))
+        .ok_or_else(|| CollaborationError::Refused("the code is no longer outstanding".into()))?;
+    let offer = load_offer(pool, id, now_ms)
+        .await?
+        .ok_or_else(|| CollaborationError::Refused("the code is no longer outstanding".into()))?;
+    Ok((record, offer))
+}
+
+/// Changes the access the outstanding code `id` offers to `capabilities`, within the access
+/// `own` holds and while `own` may still invite. The code stays the same, since the access is
+/// kept on this device and checked again when a redemption is approved.
+pub(super) async fn set_code_access(
+    pool: &SqlitePool,
+    own: &PersonPublicKey,
+    device_id: &str,
+    id: &CodeId,
+    capabilities: Capabilities,
+    now_ms: i64,
+) -> Result<(), CollaborationError> {
+    let records = records_store::load(pool).await?;
+    let (_, offer) = outstanding_code(pool, &records, device_id, id, now_ms).await?;
+    let caller = require_capability(pool, &offer.target, own, Capabilities::INVITE, now_ms).await?;
+    if !caller.member.capabilities.grants(capabilities) {
+        return Err(CollaborationError::NotPermitted(
+            "a code cannot offer more than this person's own access".to_string(),
+        ));
+    }
+    sqlx::query("UPDATE collaboration_code_offers SET capabilities = ? WHERE code_id = ?")
+        .bind(i64::from(capabilities.bits()))
+        .bind(id.as_bytes().as_slice())
+        .execute(pool)
+        .await
+        .map_err(|error| CollaborationError::Failed(format!("change the code offer: {error}")))?;
+    Ok(())
+}
+
+/// A code issued in place of another, and the redeemer of the old code who must be told it
+/// was revoked when a redemption arrived in between.
+pub(super) struct Reissued {
+    pub(super) code: InvitationCode,
+    pub(super) late_redeemer: Option<SignedCard>,
+}
+
+/// Replaces the unused code `id` with a new one that offers the same access and is
+/// redeemable for `lifetime_ms`, then revokes `id`. The expiry is signed into a code, so it
+/// cannot change in place. The new code is issued first, so a failed issue leaves the old
+/// code working.
+pub(super) async fn reissue_code(
+    pool: &SqlitePool,
+    person: &PersonKeyPair,
+    own_card: &SignedCard,
+    device_id: &str,
+    id: &CodeId,
+    lifetime_ms: i64,
+    now_ms: i64,
+) -> Result<Reissued, CollaborationError> {
+    let records = records_store::load(pool).await?;
+    let (record, offer) = outstanding_code(pool, &records, device_id, id, now_ms).await?;
+    if !matches!(record.state, CodeState::Issued) {
+        return Err(CollaborationError::Refused(
+            "someone already used the code, so its expiry no longer changes".to_string(),
+        ));
+    }
+    let code = create_code(
+        pool,
+        person,
+        own_card,
+        device_id,
+        &offer,
+        lifetime_ms,
+        now_ms,
+    )
+    .await?;
+    let late_redeemer = revoke_code(pool, device_id, id, now_ms).await?;
+    Ok(Reissued {
+        code,
+        late_redeemer,
+    })
 }
 
 /// Makes the verified `card` an active contact unless it already is one, under the given
@@ -1044,7 +1203,17 @@ pub async fn collaboration_create_code<R: Runtime>(
         capabilities,
         access_end_ms,
     };
-    let code = create_code(&pool, person, &card, &device_id, &offer, now_ms).await?;
+    let lifetime_ms = code_lifetime(request.expires_at.as_deref(), now_ms)?;
+    let code = create_code(
+        &pool,
+        person,
+        &card,
+        &device_id,
+        &offer,
+        lifetime_ms,
+        now_ms,
+    )
+    .await?;
     emit_changed(&app);
     Ok(IssuedCodeView {
         id: code_id_text(&code.id),
@@ -1087,6 +1256,54 @@ pub async fn collaboration_revoke_code<R: Runtime>(
         pass.wake();
     }
     Ok(())
+}
+
+/// Changes the access an outstanding code this device issued offers, keeping the code.
+#[tauri::command]
+pub async fn collaboration_set_code_access<R: Runtime>(
+    app: AppHandle<R>,
+    request: SetCodeAccessRequest,
+) -> Result<(), CollaborationError> {
+    let id = parse_code_id(&request.code_id)?;
+    let capabilities = parse_capabilities(&request.capabilities)?;
+    let pool = crate::contacts::contacts_pool(&app).await?;
+    let identity = load_identity(&app, &pool).await?;
+    let own = person_key(&identity)?.public_key();
+    let device_id = own_device_id(&app)?;
+    let now_ms = Utc::now().timestamp_millis();
+    set_code_access(&pool, &own, &device_id, &id, capabilities, now_ms).await?;
+    emit_changed(&app);
+    Ok(())
+}
+
+/// Replaces an unused code this device issued with one that expires at another time, and
+/// revokes the old code.
+#[tauri::command]
+pub async fn collaboration_reissue_code<R: Runtime>(
+    app: AppHandle<R>,
+    pass: State<'_, CollaborationPass>,
+    request: ReissueCodeRequest,
+) -> Result<IssuedCodeView, CollaborationError> {
+    let id = parse_code_id(&request.code_id)?;
+    let now_ms = Utc::now().timestamp_millis();
+    let lifetime_ms = code_lifetime(request.expires_at.as_deref(), now_ms)?;
+    let pool = crate::contacts::contacts_pool(&app).await?;
+    let identity = load_identity(&app, &pool).await?;
+    let person = person_key(&identity)?;
+    let card = own_card(&app, &identity).await?;
+    let device_id = own_device_id(&app)?;
+    let reissued = reissue_code(&pool, person, &card, &device_id, &id, lifetime_ms, now_ms).await?;
+    emit_changed(&app);
+    if let Some(redeemer) = reissued.late_redeemer {
+        pass.code_refusals
+            .queue(id, &redeemer, refusal::RefusalCause::Revoked);
+        pass.wake();
+    }
+    Ok(IssuedCodeView {
+        id: code_id_text(&reissued.code.id),
+        text: reissued.code.to_text(),
+        expires_at: time_text(reissued.code.expires_at_ms),
+    })
 }
 
 /// Redeems a pasted invitation code and sends the redemption to its inviter's mailbox.

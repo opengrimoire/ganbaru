@@ -152,6 +152,7 @@ async fn issued_code() -> (SqlitePool, InvitationCode) {
         &card(&owner, "Ada"),
         DEVICE,
         &offer(Capabilities::COMMENT),
+        CODE_LIFETIME_MS,
         NOW,
     )
     .await
@@ -228,10 +229,18 @@ async fn issuing_a_code_needs_the_mailbox_the_invite_capability_and_the_anchor()
     shared_project(&pool, true).await;
     let issue = async |seed: u8, offered: CodeOffer| {
         let person = key(seed);
-        create_code(&pool, &person, &card(&person, "Ada"), DEVICE, &offered, NOW)
-            .await
-            .map(|_| ())
-            .map_err(code)
+        create_code(
+            &pool,
+            &person,
+            &card(&person, "Ada"),
+            DEVICE,
+            &offered,
+            CODE_LIFETIME_MS,
+            NOW,
+        )
+        .await
+        .map(|_| ())
+        .map_err(code)
     };
     let comment = || offer(Capabilities::COMMENT);
     assert_eq!(issue(1, comment()).await, Err("no_mailbox"));
@@ -275,6 +284,7 @@ async fn issuing_a_code_needs_the_mailbox_the_invite_capability_and_the_anchor()
         &card(&owner, "Ada"),
         DEVICE,
         &comment(),
+        CODE_LIFETIME_MS,
         NOW,
     )
     .await
@@ -879,6 +889,8 @@ async fn a_scope_lists_the_codes_this_device_issued_while_they_are_outstanding()
             "issuedAt": time_text(issued.issued_at_ms).unwrap(),
             "expiresAt": time_text(issued.expires_at_ms).unwrap(),
             "redeemerName": null,
+            "capabilities": ["comment"],
+            "text": issued.to_text(),
         })]
     );
     let other_scope = ScopeTarget {
@@ -915,6 +927,11 @@ async fn a_scope_lists_the_codes_this_device_issued_while_they_are_outstanding()
     );
     assert_eq!(views[0]["state"], "redeemed");
     assert_eq!(views[0]["redeemerName"], "Bo");
+    assert_eq!(
+        views[0]["text"],
+        serde_json::Value::Null,
+        "a redeemed code is no longer shown to copy"
+    );
     let records = records_store::load(&pool).await.unwrap();
     let CodeState::Redeemed { redeemed_at_ms, .. } = records.codes.records().next().unwrap().state
     else {
@@ -1153,4 +1170,168 @@ async fn a_routed_code_refusal_is_kept_only_for_a_code_waiting_from_its_sender()
     code_refusals.expect(Vec::new());
     assert!(!receive_code_refusal(&context, &genuine).unwrap());
     assert!(code_refusals.take().is_empty());
+}
+
+#[test]
+fn a_code_expiry_falls_within_an_invitations_lifetime() {
+    assert_eq!(code_lifetime(None, NOW).unwrap(), CODE_LIFETIME_MS);
+    let in_an_hour = time_text(NOW + 3_600_000).unwrap();
+    assert_eq!(code_lifetime(Some(&in_an_hour), NOW).unwrap(), 3_600_000);
+    let last = time_text(NOW + CODE_LIFETIME_MS).unwrap();
+    assert_eq!(code_lifetime(Some(&last), NOW).unwrap(), CODE_LIFETIME_MS);
+    let past = time_text(NOW).unwrap();
+    assert_eq!(
+        code_lifetime(Some(&past), NOW).map_err(code),
+        Err("invalid_request")
+    );
+    let too_late = time_text(NOW + CODE_LIFETIME_MS + 1_000).unwrap();
+    assert_eq!(
+        code_lifetime(Some(&too_late), NOW).map_err(code),
+        Err("invalid_request")
+    );
+    assert_eq!(
+        code_lifetime(Some("tomorrow"), NOW).map_err(code),
+        Err("invalid_request")
+    );
+}
+
+#[tokio::test]
+async fn a_codes_access_changes_in_place_within_the_callers_own_access() {
+    let (pool, issued) = issued_code().await;
+    let target = offer(Capabilities::COMMENT).target;
+    let edit = Capabilities::COMMENT.union(Capabilities::EDIT_NOTES);
+    set_code_access(
+        &pool,
+        &key(1).public_key(),
+        DEVICE,
+        &issued.id,
+        edit,
+        NOW + 10,
+    )
+    .await
+    .unwrap();
+    let views = listed(&scope_codes(&pool, &target, DEVICE, NOW + 20).await.unwrap());
+    assert_eq!(
+        views[0]["id"],
+        code_id_text(&issued.id),
+        "the code itself stays"
+    );
+    assert_eq!(
+        views[0]["capabilities"],
+        serde_json::json!(["comment", "edit_notes"])
+    );
+    assert_eq!(views[0]["text"], issued.to_text());
+
+    let wider = set_code_access(
+        &pool,
+        &key(2).public_key(),
+        DEVICE,
+        &issued.id,
+        edit,
+        NOW + 30,
+    )
+    .await;
+    assert_eq!(wider.map_err(code), Err("not_permitted"));
+    let no_invite = set_code_access(
+        &pool,
+        &key(3).public_key(),
+        DEVICE,
+        &issued.id,
+        Capabilities::COMMENT,
+        NOW + 30,
+    )
+    .await;
+    assert_eq!(no_invite.map_err(code), Err("not_permitted"));
+    let elsewhere = set_code_access(
+        &pool,
+        &key(1).public_key(),
+        "other.desktop",
+        &issued.id,
+        Capabilities::COMMENT,
+        NOW + 30,
+    )
+    .await;
+    assert_eq!(elsewhere.map_err(code), Err("refused"));
+
+    revoke_code(&pool, DEVICE, &issued.id, NOW + 40)
+        .await
+        .unwrap();
+    let revoked = set_code_access(
+        &pool,
+        &key(1).public_key(),
+        DEVICE,
+        &issued.id,
+        Capabilities::COMMENT,
+        NOW + 50,
+    )
+    .await;
+    assert_eq!(revoked.map_err(code), Err("refused"));
+}
+
+#[tokio::test]
+async fn reissuing_a_code_keeps_its_offer_under_a_new_expiry_and_revokes_the_old_one() {
+    let (pool, issued) = issued_code().await;
+    let target = offer(Capabilities::COMMENT).target;
+    let owner = key(1);
+    let edit = Capabilities::COMMENT.union(Capabilities::EDIT_NOTES);
+    set_code_access(
+        &pool,
+        &owner.public_key(),
+        DEVICE,
+        &issued.id,
+        edit,
+        NOW + 10,
+    )
+    .await
+    .unwrap();
+    let reissued = reissue_code(
+        &pool,
+        &owner,
+        &card(&owner, "Ada"),
+        DEVICE,
+        &issued.id,
+        3_600_000,
+        NOW + 20,
+    )
+    .await
+    .unwrap();
+    assert!(reissued.late_redeemer.is_none());
+    assert_ne!(reissued.code.id, issued.id);
+    assert_eq!(reissued.code.expires_at_ms, NOW + 20 + 3_600_000);
+    let views = listed(&scope_codes(&pool, &target, DEVICE, NOW + 30).await.unwrap());
+    assert_eq!(views.len(), 1, "the old code is revoked");
+    assert_eq!(views[0]["id"], code_id_text(&reissued.code.id));
+    assert_eq!(
+        views[0]["capabilities"],
+        serde_json::json!(["comment", "edit_notes"])
+    );
+    let again = reissue_code(
+        &pool,
+        &owner,
+        &card(&owner, "Ada"),
+        DEVICE,
+        &issued.id,
+        3_600_000,
+        NOW + 40,
+    )
+    .await;
+    assert_eq!(again.map(|_| ()).map_err(code), Err("refused"));
+
+    let message = redemption_by(&reissued.code, 4, NOW + 1_000);
+    assert!(receive_as(&pool, DEVICE, &message, NOW + 1_000).await);
+    let redeemed = reissue_code(
+        &pool,
+        &owner,
+        &card(&owner, "Ada"),
+        DEVICE,
+        &reissued.code.id,
+        3_600_000,
+        NOW + 2_000,
+    )
+    .await;
+    assert_eq!(
+        redeemed.map(|_| ()).map_err(code),
+        Err("refused"),
+        "a code someone used keeps its expiry"
+    );
 }

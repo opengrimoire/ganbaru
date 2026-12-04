@@ -480,7 +480,7 @@ describe("invitation codes", () => {
     const offer = { title: "Plans", capabilities: ["comment" as const], accessEndsAt: null };
     await expect(createInvitationCode(scope, offer)).resolves.toEqual(answer);
     expect(invokeMock).toHaveBeenLastCalledWith("collaboration_create_code", {
-      request: { scope, title: "Plans", capabilities: ["comment"], accessEndsAt: null },
+      request: { scope, title: "Plans", capabilities: ["comment"], accessEndsAt: null, expiresAt: null },
     });
   });
 
@@ -714,10 +714,13 @@ describe("scope codes", () => {
     issuedAt: "2026-11-25T10:00:00.000Z",
     expiresAt: "2026-12-02T10:00:00.000Z",
     redeemerName: null,
+    capabilities: ["comment"],
+    text: "GANBC-abc",
   };
+  const redeemed = { ...issued, id: "fedcba9876543210fedcba9876543210", state: "redeemed", redeemerName: "Ada", text: null };
 
   it("lists a scope's codes and revokes one", async () => {
-    invokeMock.mockResolvedValueOnce([issued, { ...issued, id: "fedcba9876543210fedcba9876543210", state: "redeemed", redeemerName: "Ada" }]);
+    invokeMock.mockResolvedValueOnce([issued, redeemed]);
     const { listScopeCodes, revokeInvitationCode } = await import("./collaboration");
     const codes = await listScopeCodes({ kind: "project", rootKey: "p1" });
     expect(invokeMock).toHaveBeenLastCalledWith("collaboration_scope_codes", { request: { scope: { kind: "project", rootKey: "p1" } } });
@@ -727,11 +730,25 @@ describe("scope codes", () => {
     expect(invokeMock).toHaveBeenLastCalledWith("collaboration_revoke_code", { request: { codeId: issued.id } });
   });
 
+  it("changes a code's access in place and reissues it with a new expiry", async () => {
+    const { reissueInvitationCode, setInvitationCodeAccess } = await import("./collaboration");
+    invokeMock.mockResolvedValueOnce(null);
+    await setInvitationCodeAccess(issued.id, ["comment", "edit_notes"]);
+    expect(invokeMock).toHaveBeenLastCalledWith("collaboration_set_code_access", { request: { codeId: issued.id, capabilities: ["comment", "edit_notes"] } });
+    const answer = { id: redeemed.id, text: "GANBC-def", expiresAt: "2026-11-26T10:00:00.000Z" };
+    invokeMock.mockResolvedValueOnce(answer);
+    await expect(reissueInvitationCode(issued.id, "2026-11-26T10:00:00.000Z")).resolves.toEqual(answer);
+    expect(invokeMock).toHaveBeenLastCalledWith("collaboration_reissue_code", { request: { codeId: issued.id, expiresAt: "2026-11-26T10:00:00.000Z" } });
+  });
+
   it.each([
     ["an unknown state", { ...issued, state: "approved" }],
     ["a redeemer on an unredeemed code", { ...issued, redeemerName: "Ada" }],
     ["a malformed id", { ...issued, id: "nope" }],
     ["a missing expiry", { ...issued, expiresAt: undefined }],
+    ["no text on an unused code", { ...issued, text: null }],
+    ["text on a redeemed code", { ...redeemed, text: "GANBC-abc" }],
+    ["an unknown capability", { ...issued, capabilities: ["fly"] }],
   ])("refuses a code with %s", async (_label, value) => {
     const { parseScopeCodes } = await import("./collaboration");
     expect(() => parseScopeCodes([value])).toThrow();

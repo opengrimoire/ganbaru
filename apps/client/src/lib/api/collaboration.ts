@@ -1085,14 +1085,19 @@ export function parsePendingApprovals(value: unknown): PendingApproval[] {
   return readArray(value, "pending approvals", readPendingApproval);
 }
 
-/** Issues an invitation code for the scope. Refused with `no_mailbox` on a device that polls no person mailbox, and issued only on the device that anchors the scope. */
-export function createInvitationCode(scope: ScopeRef, offer: InvitationOffer): Promise<IssuedCode> {
+/**
+ * Issues an invitation code for the scope, redeemable until `expiresAt`, or for the longest lifetime, one week, when it
+ * is null. Refused with `no_mailbox` on a device that polls no person mailbox, and issued only on the device that
+ * anchors the scope.
+ */
+export function createInvitationCode(scope: ScopeRef, offer: InvitationOffer, expiresAt: UtcTimestamp | null = null): Promise<IssuedCode> {
   return invokeCollaborationChange("collaboration_create_code", parseIssuedCode, {
     request: {
       scope: scopeArg(scope),
       title: offer.title,
       capabilities: offer.capabilities,
       accessEndsAt: offer.accessEndsAt,
+      expiresAt,
     },
   });
 }
@@ -1164,7 +1169,7 @@ export function answerCodeRedemption(codeId: string, approve: boolean): Promise<
 export const SCOPE_CODE_STATES = ["issued", "redeemed"] as const;
 export type ScopeCodeState = (typeof SCOPE_CODE_STATES)[number];
 
-/** An outstanding code this device issued for a scope. Its pasteable text is never shown again. */
+/** An outstanding code this device issued for a scope. */
 export interface ScopeCode {
   id: string;
   state: ScopeCodeState;
@@ -1173,6 +1178,10 @@ export interface ScopeCode {
   expiresAt: UtcTimestamp;
   /** The redeemer's name once redeemed, when it is fit to show. */
   redeemerName: string | null;
+  /** The access an approval grants, kept on this device, so it changes without a new code. */
+  capabilities: CollaborationCapability[];
+  /** The pasteable text while nobody used the code, so its issuer can copy it again. */
+  text: string | null;
 }
 
 function readScopeCode(value: unknown, label: string): ScopeCode {
@@ -1183,9 +1192,14 @@ function readScopeCode(value: unknown, label: string): ScopeCode {
     issuedAt: readUtcTimestamp(record.issuedAt, `${label}.issuedAt`),
     expiresAt: readUtcTimestamp(record.expiresAt, `${label}.expiresAt`),
     redeemerName: readNullable(record.redeemerName, `${label}.redeemerName`, readString),
+    capabilities: readCapabilities(record.capabilities, `${label}.capabilities`),
+    text: readNullable(record.text, `${label}.text`, readString),
   };
   if (code.state === "issued" && code.redeemerName !== null) {
     throw new Error(`${label}.redeemerName is only set on a redeemed code`);
+  }
+  if ((code.state === "issued") !== (code.text !== null)) {
+    throw new Error(`${label}.text must be set exactly while the code is unused`);
   }
   return code;
 }
@@ -1202,6 +1216,19 @@ export function listScopeCodes(scope: ScopeRef): Promise<ScopeCode[]> {
 /** Revokes an outstanding code this device issued. Refused with `refused` when it is unknown, issued elsewhere, or no longer outstanding. */
 export function revokeInvitationCode(codeId: string): Promise<void> {
   return invokeCollaborationChange("collaboration_revoke_code", () => undefined, { request: { codeId } });
+}
+
+/** Changes the access an outstanding code offers. The access is kept on this device, so the code stays the same. */
+export function setInvitationCodeAccess(codeId: string, capabilities: readonly CollaborationCapability[]): Promise<void> {
+  return invokeCollaborationChange("collaboration_set_code_access", () => undefined, { request: { codeId, capabilities: [...capabilities] } });
+}
+
+/**
+ * Replaces an unused code with a new one that offers the same access and expires at `expiresAt`, or after one week
+ * when null, and revokes the old code. The expiry is signed into a code, so it cannot change in place.
+ */
+export function reissueInvitationCode(codeId: string, expiresAt: UtcTimestamp | null): Promise<IssuedCode> {
+  return invokeCollaborationChange("collaboration_reissue_code", parseIssuedCode, { request: { codeId, expiresAt } });
 }
 
 export const TRANSFER_DIRECTIONS = ["sent", "received"] as const;

@@ -625,6 +625,10 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             #[cfg(mobile)]
             crate::collaboration::mobile::collaboration_revoke_code,
             #[cfg(mobile)]
+            crate::collaboration::mobile::collaboration_set_code_access,
+            #[cfg(mobile)]
+            crate::collaboration::mobile::collaboration_reissue_code,
+            #[cfg(mobile)]
             crate::collaboration::mobile::collaboration_withdraw_transfer,
             #[cfg(mobile)]
             crate::collaboration::mobile::collaboration_waiting_codes,

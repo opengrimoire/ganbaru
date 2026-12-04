@@ -4,7 +4,7 @@
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import type { ProjectView } from "$lib/projects/types";
   import { useProjects } from "$lib/stores/projects.svelte";
-  import ProjectSettingsPopover from "./settings/ProjectSettingsPopover.svelte";
+  import ProjectSettingsDialog from "./settings/ProjectSettingsDialog.svelte";
   import ProjectViewStrip from "./ProjectViewStrip.svelte";
 
   /**
@@ -26,7 +26,6 @@
   const { t } = getLocalization();
 
   let settings = $state.raw<SettingsState>({ phase: "closed" });
-  let settingsTrigger = $state<HTMLButtonElement | null>(null);
   const projectId = $derived(projects.selectedProjectId);
 
   $effect(() => {
@@ -70,7 +69,6 @@
 
 {#if projectId}
   <ProjectViewStrip
-    bind:settingsTrigger
     {projectId}
     activeViewId={projects.activeViewId}
     settingsOpen={settings.phase === "open"}
@@ -81,10 +79,9 @@
 
 {#if settings.phase === "open"}
   {#key settings.projectId}
-    <ProjectSettingsPopover
+    <ProjectSettingsDialog
       projectId={settings.projectId}
       scope="project"
-      trigger={() => settingsTrigger}
       onClose={requestClose}
       onRevealInactive={() => {
         projects.showInactiveProjects = true;

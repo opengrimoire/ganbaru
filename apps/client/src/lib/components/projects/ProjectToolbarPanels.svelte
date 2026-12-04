@@ -60,7 +60,7 @@
   import { getTheme } from "$lib/stores/theme.svelte";
   import { cn } from "$lib/utils";
   import PriorityFlagIcon from "./PriorityFlagIcon.svelte";
-  import ProjectSettingsPopover from "$lib/components/projects/settings/ProjectSettingsPopover.svelte";
+  import ProjectSettingsDialog from "$lib/components/projects/settings/ProjectSettingsDialog.svelte";
   import ProjectListPresentationControls from "$lib/components/projects/list/ProjectListPresentationControls.svelte";
   import type { ProjectTaskQueryController } from "./task-query-controller.svelte";
 
@@ -355,11 +355,10 @@
 
 {#if settingsScope !== null && projectId}
   {#key `${projectId}:${settingsScope}`}
-    <ProjectSettingsPopover
+    <ProjectSettingsDialog
       {projectId}
       scope={settingsScope}
       {mobileLayout}
-      trigger={() => panelTriggerElement(panel)}
       {onClose}
       {onRevealInactive}
       onDirtyChange={onProjectSettingsDirtyChange}

@@ -13,8 +13,8 @@ vi.mock("./ProjectViewStrip.svelte", async () => ({
   default: (await import("./HostedProjectViewStripStripMock.test.svelte")).default,
 }));
 
-vi.mock("./settings/ProjectSettingsPopover.svelte", async () => ({
-  default: (await import("./HostedProjectViewStripPopoverMock.test.svelte")).default,
+vi.mock("./settings/ProjectSettingsDialog.svelte", async () => ({
+  default: (await import("./HostedProjectViewStripDialogMock.test.svelte")).default,
 }));
 
 
@@ -44,11 +44,11 @@ describe("HostedProjectViewStrip", () => {
   it("opens project settings whose panel reports its unsaved state from an effect", () => {
     button("[data-strip-settings]").click();
     flushSync();
-    expect(document.body.querySelector("[data-settings-popover]")).not.toBeNull();
+    expect(document.body.querySelector("[data-settings-dialog]")).not.toBeNull();
 
     button("[data-make-dirty]").click();
     flushSync();
-    expect(document.body.querySelector("[data-settings-popover]")).not.toBeNull();
+    expect(document.body.querySelector("[data-settings-dialog]")).not.toBeNull();
   });
 
   it("asks before discarding unsaved settings and closes at once when nothing changed", () => {
@@ -56,7 +56,7 @@ describe("HostedProjectViewStrip", () => {
     flushSync();
     button("[data-strip-settings]").click();
     flushSync();
-    expect(document.body.querySelector("[data-settings-popover]")).toBeNull();
+    expect(document.body.querySelector("[data-settings-dialog]")).toBeNull();
 
     button("[data-strip-settings]").click();
     flushSync();
@@ -65,6 +65,6 @@ describe("HostedProjectViewStrip", () => {
     button("[data-strip-settings]").click();
     flushSync();
     expect(document.body.querySelector('[role="dialog"]')).not.toBeNull();
-    expect(document.body.querySelector("[data-settings-popover]")).not.toBeNull();
+    expect(document.body.querySelector("[data-settings-dialog]")).not.toBeNull();
   });
 });

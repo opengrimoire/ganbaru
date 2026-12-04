@@ -198,7 +198,7 @@
       "src/lib/components/projects/ProjectToolbarPanels.svelte"
     ],
     "requiredModules": [
-      "src/lib/components/projects/settings/ProjectSettingsPopover.svelte"
+      "src/lib/components/projects/settings/ProjectSettingsDialog.svelte"
     ],
     "forbiddenModules": []
   },

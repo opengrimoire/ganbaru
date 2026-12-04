@@ -5,6 +5,9 @@ const SETTINGS_ACTION_BUTTON_CLASS =
 /** Quiet Settings action, such as reload, export, or clear. */
 export const SETTINGS_SECONDARY_BUTTON_CLASS = `${SETTINGS_ACTION_BUTTON_CLASS} bg-card text-foreground hover:bg-accent dark:bg-transparent`;
 
+/** Square icon companion of {@link SETTINGS_SECONDARY_BUTTON_CLASS}, such as copy or open beside a text action. */
+export const SETTINGS_SECONDARY_ICON_BUTTON_CLASS = `${SETTINGS_SECONDARY_BUTTON_CLASS} w-(--control-height) px-0`;
+
 /** The one main action of a Settings block, such as saving an edited file. */
 export const SETTINGS_PRIMARY_BUTTON_CLASS = `${SETTINGS_ACTION_BUTTON_CLASS} border-primary bg-primary text-primary-foreground hover:bg-primary/90`;
 

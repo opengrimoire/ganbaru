@@ -10,7 +10,7 @@
   import { providerFamilyDisplayName } from "$lib/chat/provider-setup";
   import ChatModelAvatar from "$lib/components/chat/identity/ChatModelAvatar.svelte";
   import ServerUpdateDialog from "$lib/components/sync/ServerUpdateDialog.svelte";
-  import { SETTINGS_PRIMARY_BUTTON_CLASS, SETTINGS_SECONDARY_BUTTON_CLASS, SETTINGS_ICON_BUTTON_CLASS } from "$lib/components/settings/action-buttons";
+  import { SETTINGS_PRIMARY_BUTTON_CLASS, SETTINGS_SECONDARY_BUTTON_CLASS, SETTINGS_SECONDARY_ICON_BUTTON_CLASS } from "$lib/components/settings/action-buttons";
   import Notice from "$lib/components/ui/Notice.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { getChat } from "$lib/stores/chat.svelte";
@@ -321,7 +321,7 @@
                       >{providerUpdates.running === update.instanceId ? t("updates.panel.updating") : t("updates.panel.update")}</button>
                       <button
                         type="button"
-                        class={SETTINGS_ICON_BUTTON_CLASS}
+                        class={SETTINGS_SECONDARY_ICON_BUTTON_CLASS}
                         title={t("updates.panel.copyCommand")}
                         aria-label={t("updates.panel.copyCommand")}
                         onclick={() => void copy(update.instanceId, update.updateCommand)}
@@ -331,7 +331,7 @@
                       {@const changelogUrl = update.changelogUrl}
                       <button
                         type="button"
-                        class={SETTINGS_ICON_BUTTON_CLASS}
+                        class={SETTINGS_SECONDARY_ICON_BUTTON_CLASS}
                         title={t("updates.panel.changelog")}
                         aria-label={t("updates.panel.changelog")}
                         onclick={() => void openExternal(changelogUrl)}

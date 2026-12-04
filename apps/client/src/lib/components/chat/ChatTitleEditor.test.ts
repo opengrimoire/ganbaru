@@ -27,14 +27,14 @@ describe("ChatTitleEditor", () => {
     return input;
   }
 
-  it("commits a trimmed title with Enter", async () => {
+  it("commits the typed title as a lowercase dashed channel name with Enter", async () => {
     const onCommit = vi.fn(async () => undefined);
     const input = setup(onCommit);
     input.value = "  Updated title  ";
     input.dispatchEvent(new Event("input", { bubbles: true }));
     input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
     await tick();
-    expect(onCommit).toHaveBeenCalledWith("Updated title");
+    expect(onCommit).toHaveBeenCalledWith("updated-title");
   });
 
   it("preserves editing and announces an empty title", async () => {
@@ -65,6 +65,6 @@ describe("ChatTitleEditor", () => {
     input.dispatchEvent(new Event("input", { bubbles: true }));
     input.dispatchEvent(new FocusEvent("blur", { bubbles: true }));
     await tick();
-    expect(onCommit).toHaveBeenCalledWith("Blurred title");
+    expect(onCommit).toHaveBeenCalledWith("blurred-title");
   });
 });

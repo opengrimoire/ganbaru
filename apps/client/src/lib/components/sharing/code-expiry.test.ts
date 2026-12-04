@@ -49,32 +49,53 @@ describe("code expiry defaults", () => {
 });
 
 describe("expiry after a level change", () => {
+  const none = { picked: new Set<string>(), setByLevel: new Set<string>() };
+
   it("follows the level while the code keeps its default lifetime", () => {
-    expect(expiryFollowsLevel(code(MAX_CODE_LIFETIME_MS), "can_edit", new Set())).toBe(true);
-    expect(expiryFollowsLevel(code(DAY - 40), "full_access", new Set())).toBe(true);
-    expect(expiryFollowsLevel(code(3 * DAY), "can_edit", new Set())).toBe(false);
-    expect(expiryFollowsLevel(code(MAX_CODE_LIFETIME_MS), "can_edit", new Set(["a".repeat(32)]))).toBe(false);
+    expect(expiryFollowsLevel(code(MAX_CODE_LIFETIME_MS), "can_edit", none)).toBe(true);
+    expect(expiryFollowsLevel(code(DAY - 40), "full_access", none)).toBe(true);
+    expect(expiryFollowsLevel(code(3 * DAY), "can_edit", none)).toBe(false);
+    expect(expiryFollowsLevel(code(MAX_CODE_LIFETIME_MS), "can_edit", { ...none, picked: new Set(["a".repeat(32)]) })).toBe(false);
   });
 
-  it("shortens a default expiry to a day from the code's issue when the code moves to Full access", () => {
-    expect(expiryAfterLevelChange(code(MAX_CODE_LIFETIME_MS), "can_edit", "full_access", new Set())).toEqual({
+  it("follows the level when a level change set the expiry", () => {
+    const setByLevel = { ...none, setByLevel: new Set(["a".repeat(32)]) };
+    expect(expiryFollowsLevel(code(4 * DAY), "full_access", setByLevel)).toBe(true);
+    expect(expiryFollowsLevel(code(4 * DAY), "full_access", { ...setByLevel, picked: new Set(["a".repeat(32)]) })).toBe(false);
+  });
+
+  it("counts a day from now when the code moves to Full access, so an older code does not expire on the spot", () => {
+    expect(expiryAfterLevelChange(code(MAX_CODE_LIFETIME_MS), "can_edit", "full_access", none, NOW)).toEqual({
       kind: "set",
-      expiresAt: "2026-12-02T10:00:00.000Z",
+      expiresAt: "2026-12-05T10:00:00.000Z",
+    });
+  });
+
+  it("holds a day from now to the week the code was signed for", () => {
+    const lateNow = Date.parse("2026-12-07T22:00:00.000Z");
+    expect(expiryAfterLevelChange(code(MAX_CODE_LIFETIME_MS), "can_edit", "full_access", none, lateNow)).toEqual({
+      kind: "set",
+      expiresAt: "2026-12-08T10:00:00.000Z",
     });
   });
 
   it("gives a default Full access code back the week it was signed for when the level drops", () => {
-    expect(expiryAfterLevelChange(code(DAY), "full_access", "can_view", new Set())).toEqual({ kind: "set", expiresAt: "2026-12-08T10:00:00.000Z" });
+    expect(expiryAfterLevelChange(code(DAY), "full_access", "can_view", none, NOW)).toEqual({ kind: "set", expiresAt: "2026-12-08T10:00:00.000Z" });
+  });
+
+  it("gives the week back after a switch to Full access set the expiry", () => {
+    const setByLevel = { ...none, setByLevel: new Set(["a".repeat(32)]) };
+    expect(expiryAfterLevelChange(code(4 * DAY), "full_access", "can_edit", setByLevel, NOW)).toEqual({ kind: "set", expiresAt: "2026-12-08T10:00:00.000Z" });
   });
 
   it("keeps the expiry between levels that share a default", () => {
-    expect(expiryAfterLevelChange(code(MAX_CODE_LIFETIME_MS), "can_view", "can_edit", new Set())).toEqual({ kind: "keep" });
+    expect(expiryAfterLevelChange(code(MAX_CODE_LIFETIME_MS), "can_view", "can_edit", none, NOW)).toEqual({ kind: "keep" });
   });
 
   it("keeps an expiry the person picked", () => {
-    expect(expiryAfterLevelChange(code(3 * DAY), "can_edit", "full_access", new Set())).toEqual({ kind: "keep" });
-    const picked = new Set(["a".repeat(32)]);
-    expect(expiryAfterLevelChange(code(MAX_CODE_LIFETIME_MS), "can_edit", "full_access", picked)).toEqual({ kind: "keep" });
+    expect(expiryAfterLevelChange(code(3 * DAY), "can_edit", "full_access", none, NOW)).toEqual({ kind: "keep" });
+    const picked = { ...none, picked: new Set(["a".repeat(32)]) };
+    expect(expiryAfterLevelChange(code(MAX_CODE_LIFETIME_MS), "can_edit", "full_access", picked, NOW)).toEqual({ kind: "keep" });
   });
 });
 

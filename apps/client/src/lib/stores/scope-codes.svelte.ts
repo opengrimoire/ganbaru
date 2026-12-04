@@ -35,9 +35,13 @@ let nextToken = 0;
 let changeListener: Promise<UnlistenFn> | null = null;
 /** Codes whose expiry the person picked, which stays when their level changes. */
 const pickedExpiry = new Set<string>();
+/** Codes whose expiry a level change set, which keeps following their level. */
+const levelExpiry = new Set<string>();
+const expiryChoices = { picked: pickedExpiry, setByLevel: levelExpiry };
 
 onActiveVaultIdentityChange(() => {
   pickedExpiry.clear();
+  levelExpiry.clear();
   close();
 });
 
@@ -118,17 +122,19 @@ async function runChange(codeId: string, action: ScopeCodeAction): Promise<void>
       return;
     case "setAccess":
       await setInvitationCodeAccess(codeId, action.capabilities, action.expiresAt);
+      if (action.expiresAt !== null) levelExpiry.add(codeId);
       return;
     case "setExpiry":
       await setInvitationCodeExpiry(codeId, action.expiresAt);
       pickedExpiry.add(codeId);
+      levelExpiry.delete(codeId);
       return;
   }
 }
 
 /**
  * Changes the access a code gives. A code whose expiry still follows its level moves to the new level's default
- * expiry, counted from its issue; an expiry the person picked stays. The code itself stays the same.
+ * expiry, a day from now for Full access and the signed week otherwise; an expiry the person picked stays. The code itself stays the same.
  */
 function setAccess(codeId: string, capabilities: readonly CollaborationCapability[]): Promise<void> {
   const code = listedScopeCodes(state).find((entry) => entry.id === codeId);
@@ -136,7 +142,7 @@ function setAccess(codeId: string, capabilities: readonly CollaborationCapabilit
   const to = levelForCapabilities(capabilities);
   const expiry = code === undefined || from === null || to === null
     ? { kind: "keep" as const }
-    : expiryAfterLevelChange(code, from, to, pickedExpiry);
+    : expiryAfterLevelChange(code, from, to, expiryChoices, Date.now());
   return change(codeId, { kind: "setAccess", capabilities, expiresAt: expiry.kind === "set" ? expiry.expiresAt : null });
 }
 

@@ -11,6 +11,7 @@
   import ResetButton from "./ResetButton.svelte";
   import ShortcutDescription from "./ShortcutDescription.svelte";
   import {
+    measureNaturalWidth,
     pickSelectPopoverGeometry,
     type SelectPopoverGeometry,
     type SelectPopoverHorizontalAlign,
@@ -166,7 +167,7 @@
       triggerRect: toRect(triggerEl.getBoundingClientRect()),
       boundaryRect: getBoundaryRect(),
       contentHeight: popoverEl ? popoverEl.offsetHeight - (scrollEl?.clientHeight ?? 0) + (scrollEl?.scrollHeight ?? 0) : ESTIMATED_DROPDOWN_HEIGHT,
-      contentWidth: popoverEl?.scrollWidth,
+      contentWidth: popoverEl ? measureNaturalWidth(popoverEl) : undefined,
       horizontalAlign: popoverAlign,
     });
     popoverReady = true;

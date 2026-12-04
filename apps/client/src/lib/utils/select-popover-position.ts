@@ -92,3 +92,24 @@ export function pickSelectPopoverGeometry({
     placement,
   };
 }
+
+/**
+ * Measures the width a popover wants for its content, border included, regardless of the width,
+ * minimum, and maximum it was last given. Reading `scrollWidth` of a popover that already carries an
+ * explicit width returns that width minus its border, so feeding it back into the geometry on every
+ * recompute shrinks the popover a little each time.
+ *
+ * @param element The rendered popover.
+ * @returns The border-box width the content takes at its natural size.
+ */
+export function measureNaturalWidth(element: HTMLElement): number {
+  const { width, minWidth, maxWidth } = element.style;
+  element.style.width = "max-content";
+  element.style.minWidth = "0px";
+  element.style.maxWidth = "none";
+  const natural = element.getBoundingClientRect().width;
+  element.style.width = width;
+  element.style.minWidth = minWidth;
+  element.style.maxWidth = maxWidth;
+  return natural;
+}

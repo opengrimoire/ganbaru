@@ -1420,7 +1420,8 @@ fn a_person_device_removal_takes_the_device_out_of_the_shared_space() {
 /// The owner narrows a member's access and the member removes himself through requested space
 /// proposals: each device's own pass signs the entry with its key and places it in the
 /// outbox, the anchor's pass sequences Alice's at once, and Bob's travels with his next
-/// exchange. Entries other than an access change or a removal are refused up front.
+/// exchange. Setting the member back to a level he held before applies again. Entries other
+/// than an access change or a removal are refused up front.
 #[test]
 fn requested_person_entries_reach_the_anchor_from_the_owner_and_from_a_member() {
     block_on(|| async {
@@ -1459,6 +1460,12 @@ fn requested_person_entries_reach_the_anchor_from_the_owner_and_from_a_member() 
             )
             .expect("request the access change");
         alice.device.pass().await;
+        assert_eq!(alice.access(space, &bob_key).await.capabilities, commenting);
+
+        // Levels Bob held before apply again, though the outbox still holds their first entries.
+        set_access(alice, space, bob_key, editing).await;
+        assert_eq!(alice.access(space, &bob_key).await.capabilities, editing);
+        set_access(alice, space, bob_key, commenting).await;
         assert_eq!(alice.access(space, &bob_key).await.capabilities, commenting);
 
         bob.device

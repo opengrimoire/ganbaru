@@ -621,8 +621,8 @@ pub(super) async fn remove_dropped<H: SyncHost>(
 
 /// Places the person entries the collaboration commands requested for the space whose selected
 /// log is `view` in its outbox: an unsigned entry is signed with this device's key against the
-/// log's charter, and an entry the outbox already holds is not queued twice, unless the anchor
-/// rejected it, so a retry after a rejection is proposed again. A signed proposal
+/// log's charter, and a request the outbox already carries, as [`already_placed`] judges it, is
+/// not queued twice, so a retry after a rejection is proposed again. A signed proposal
 /// for another charter is dropped, since the anchor would refuse it. Returns the outcome of each
 /// request in order: placed or already queued, or why it was dropped.
 #[cfg(desktop)]
@@ -644,11 +644,7 @@ pub(super) async fn place_requested<H: SyncHost>(
         let mut outbox = Outbox::load(&path)?;
         let mut outcomes = Vec::with_capacity(requested.len());
         for request in requested {
-            if outbox
-                .entries()
-                .iter()
-                .any(|queued| !queued.ended() && queued.proposal.proposal.entry == *request.entry())
-            {
+            if already_placed(&outbox, &request) {
                 outcomes.push(Ok(()));
                 continue;
             }
@@ -680,6 +676,23 @@ pub(super) async fn place_requested<H: SyncHost>(
         Ok(outcomes)
     })
     .await
+}
+
+/// Whether `outbox` already carries what `request` asks for, so placing it again would add
+/// nothing. An entry to sign is a fresh change each time it is asked for: only an equal one
+/// still waiting for the anchor makes it a repeat, since an equal one the log already holds may
+/// have been overridden by a later change, as when a member is set back to an earlier level. A
+/// proposal signed elsewhere, such as an invitation's admission or a withdrawal's removal, is the
+/// same proposal on every request, so any equal one that did not end is enough.
+#[cfg(desktop)]
+fn already_placed(outbox: &Outbox, request: &crate::service::SpaceProposal) -> bool {
+    use crate::service::SpaceProposal;
+    let signs = matches!(request, SpaceProposal::Sign(_));
+    outbox.entries().iter().any(|queued| {
+        !queued.ended()
+            && (!signs || queued.held().is_none())
+            && queued.proposal.proposal.entry == *request.entry()
+    })
 }
 
 /// The devices of this person, live in the space as `live` lists them, that `personal` names as

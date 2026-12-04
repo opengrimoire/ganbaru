@@ -33,6 +33,7 @@
   import ShareInvitePanel from "./ShareInvitePanel.svelte";
   import ShareScopeCodes from "./ShareScopeCodes.svelte";
   import { codeRowKey, sameScope } from "./scope-codes";
+  import { requestedChangeOf } from "./requested-changes";
   import { earlierShareKey, requestPlace, samePlace, type FirstShare, type RequestPlace, type ShareRequest, type ShareTarget } from "./sharing-flow";
 
   /**
@@ -72,6 +73,8 @@
   let chosenLevel = $state<GrantableAccessLevel>(DEFAULT_INVITE_LEVEL);
   let invitePanel = $state<ReturnType<typeof ShareInvitePanel> | null>(null);
   let codesExpanded = $state(false);
+  /** Bumped each time a member change is asked for that waits for the anchor, so the line that says so flashes. */
+  let changesFlash = $state(0);
   /** Whether a code request was running at the last check, so its end reads the code list again. */
   let issuing = false;
 
@@ -179,12 +182,15 @@
   }
 
   async function submit(request: ShareRequest): Promise<boolean> {
+    const waits = view !== null && !view.anchoredHere && requestedChangeOf(request) !== null;
     const result = await sharing.submit(request);
     if (result === "left") {
       onClose();
       return true;
     }
-    return result === "done" && sharing.failure === null;
+    const done = result === "done" && sharing.failure === null;
+    if (done && waits) changesFlash += 1;
+    return done;
   }
 
   async function confirmThen(confirmation: Parameters<typeof requestConfirmation>[0], request: ShareRequest): Promise<void> {
@@ -485,7 +491,11 @@
     {#if showCode || showStop || showCodesAction || access.sharing === "shared"}
       <footer class={cn("flex flex-col gap-2 border-t border-border/70", mobile ? "px-4 py-3" : "px-3 py-2.5")}>
         {#if access.sharing === "shared"}<ConnectivityLine delivery={access.delivery} isOwner={access.isOwner} onRefresh={sharing.refresh} onBeforeOpen={onClose} />{/if}
-        {#if memberChangesWait(view)}<p class="text-panel-detail text-muted-foreground" role="status">{t("collaboration.share.changesWait")}</p>{/if}
+        {#if memberChangesWait(view)}
+          {#key changesFlash}
+            <p class={cn("-mx-1.5 self-start rounded-md px-1.5 py-0.5 text-panel-detail text-muted-foreground", changesFlash > 0 && "attention-flash")} role="status">{t("collaboration.share.changesWait")}</p>
+          {/key}
+        {/if}
         {#if showCode || showStop || showCodesAction}
           <div class="flex flex-wrap items-center justify-between gap-2">
             {#if showCode}

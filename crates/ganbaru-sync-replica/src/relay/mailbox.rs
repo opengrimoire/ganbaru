@@ -14,6 +14,7 @@
 
 use super::connection::{Claimant, RelayStream, dial, exchange};
 use super::{RelayError, RelayProblem, RelayTarget, unexpected};
+use ganbaru_collaboration::mailbox_body_is_newer;
 use ganbaru_contacts::{PersonEncryptionKey, PersonKeyPair, PersonPublicKey};
 use ganbaru_handoff::dial::LoopbackPolicy;
 use ganbaru_handoff::protocol::relay::{
@@ -24,8 +25,8 @@ use ganbaru_handoff::protocol::relay::{
 };
 use ganbaru_sync_contracts::mailbox::{
     ContactRequestBody, ContactResponseBody, MAILBOX_MESSAGE_ID_BYTES, MAX_MAILBOX_MESSAGE_BYTES,
-    MailboxError, MailboxId, MailboxMessage, MailboxMessageKind, SealedMailboxMessage,
-    mailbox_owner_key,
+    MailboxError, MailboxId, MailboxMessage, MailboxMessageKind, NewerMailboxMessage,
+    OpenedMailboxMessage, SealedMailboxMessage, mailbox_owner_key,
 };
 use ganbaru_sync_contracts::{EncryptionKeyPair, EncryptionPublicKey, MailboxOwnerKeyPair};
 use sha2::{Digest, Sha256};
@@ -332,11 +333,31 @@ pub async fn deposit_message(
     connection.deposit(message).await
 }
 
+/// A message the inbox admitted.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Admitted {
+    /// A message this build reads, for the application to route.
+    Message(MailboxMessage),
+    /// An authentic message this build cannot read yet, for the application to keep sealed
+    /// until an update reads it.
+    Newer(NewerMailboxMessage),
+}
+
+impl Admitted {
+    /// The message id, sender, and expiry the inbox's replay and share rules use.
+    fn identity(&self) -> ([u8; MAILBOX_MESSAGE_ID_BYTES], PersonPublicKey, i64) {
+        match self {
+            Self::Message(message) => (message.message_id, message.sender, message.expires_at_ms),
+            Self::Newer(newer) => (newer.message_id, newer.sender, newer.expires_at_ms),
+        }
+    }
+}
+
 /// Why the inbox refused a polled message.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InboxRefusal {
-    /// The message does not open for this recipient, its signature or lifetime does not hold,
-    /// or its kind is not readable.
+    /// The message does not open for this recipient, or its signature or lifetime does not
+    /// hold.
     Unreadable(MailboxError),
     /// The inbox already admitted this message id.
     Replayed,
@@ -402,9 +423,9 @@ impl MailboxInbox {
         }
     }
 
-    /// Opens `sealed` with `pair` at `now_ms` and admits it once. `known_sender` tells whether
-    /// the application already trusts a sender; such a sender is capped at
-    /// [`MAX_KNOWN_SENDER_MESSAGES`], and others at [`MAX_UNKNOWN_SENDER_MESSAGES`] each.
+    /// Admits a message as [`MailboxInbox::admit_or_defer`] does for an application with no room
+    /// to keep newer messages: such a message is refused as [`InboxRefusal::Saturated`] and
+    /// stays on the relay.
     pub fn admit(
         &mut self,
         sealed: &SealedMailboxMessage,
@@ -412,32 +433,75 @@ impl MailboxInbox {
         now_ms: i64,
         known_sender: impl Fn(&PersonPublicKey) -> bool,
     ) -> Result<MailboxMessage, InboxRefusal> {
+        match self.admit_or_defer(sealed, pair, now_ms, known_sender, false)? {
+            Admitted::Message(message) => Ok(message),
+            // Only a replayed acceptance skips the room check, and it is never newer.
+            Admitted::Newer(_) => Err(InboxRefusal::Saturated),
+        }
+    }
+
+    /// Opens `sealed` with `pair` at `now_ms` and admits it once. `known_sender` tells whether
+    /// the application already trusts a sender; such a sender is capped at
+    /// [`MAX_KNOWN_SENDER_MESSAGES`], and others at [`MAX_UNKNOWN_SENDER_MESSAGES`] each.
+    ///
+    /// An authentic message of a newer mailbox format or a newer collaboration body version is
+    /// admitted under the same replay and share rules as [`Admitted::Newer`], for the
+    /// application to keep until an update reads it. `defer_room` tells whether the application
+    /// has room to keep one; without it such a message is refused as
+    /// [`InboxRefusal::Saturated`] before it takes an id slot, so it stays on the relay.
+    pub fn admit_or_defer(
+        &mut self,
+        sealed: &SealedMailboxMessage,
+        pair: &EncryptionKeyPair,
+        now_ms: i64,
+        known_sender: impl Fn(&PersonPublicKey) -> bool,
+        defer_room: bool,
+    ) -> Result<Admitted, InboxRefusal> {
         self.lapse(now_ms);
-        let message = sealed
-            .open(&self.mailbox, pair, now_ms)
-            .map_err(InboxRefusal::Unreadable)?;
-        if self.seen.contains_key(&message.message_id) {
+        let admitted = match sealed
+            .open_any(&self.mailbox, pair, now_ms)
+            .map_err(InboxRefusal::Unreadable)?
+        {
+            OpenedMailboxMessage::Readable(message) if mailbox_body_is_newer(&message) => {
+                Admitted::Newer(NewerMailboxMessage {
+                    message_id: message.message_id,
+                    created_at_ms: message.created_at_ms,
+                    expires_at_ms: message.expires_at_ms,
+                    sender: message.sender,
+                })
+            }
+            OpenedMailboxMessage::Readable(message) => Admitted::Message(message),
+            OpenedMailboxMessage::Newer(newer) => Admitted::Newer(newer),
+        };
+        let (message_id, sender, expires_at_ms) = admitted.identity();
+        if self.seen.contains_key(&message_id) {
             return Err(InboxRefusal::Replayed);
         }
-        let acceptance = (message.kind == MailboxMessageKind::Acceptance)
-            .then(|| (message.sender, Sha256::digest(&message.body).into()));
+        let acceptance = match &admitted {
+            Admitted::Message(message) if message.kind == MailboxMessageKind::Acceptance => {
+                Some((message.sender, Sha256::digest(&message.body).into()))
+            }
+            _ => None,
+        };
         if acceptance
             .as_ref()
             .is_some_and(|key| self.acceptances.contains_key(key))
         {
-            return Ok(message);
+            return Ok(admitted);
         }
-        if self.seen.len() >= MAX_INBOX_SEEN_MESSAGES {
+        if self.seen.len() >= MAX_INBOX_SEEN_MESSAGES
+            || (matches!(admitted, Admitted::Newer(_)) && !defer_room)
+        {
             return Err(InboxRefusal::Saturated);
         }
-        if known_sender(&message.sender) {
-            let held = self.known.entry(message.sender).or_default();
+        if known_sender(&sender) {
+            let held = self.known.entry(sender).or_default();
             if held.len() >= MAX_KNOWN_SENDER_MESSAGES {
                 return Err(InboxRefusal::ContactOverQuota);
             }
-            held.push(message.expires_at_ms);
+            held.push(expires_at_ms);
         } else {
-            match self.unknown.get(&message.sender) {
+            match self.unknown.get(&sender) {
                 Some(held) if held.len() >= MAX_UNKNOWN_SENDER_MESSAGES => {
                     return Err(InboxRefusal::SenderOverQuota);
                 }
@@ -446,16 +510,13 @@ impl MailboxInbox {
                 }
                 _ => {}
             }
-            self.unknown
-                .entry(message.sender)
-                .or_default()
-                .push(message.expires_at_ms);
+            self.unknown.entry(sender).or_default().push(expires_at_ms);
         }
-        self.seen.insert(message.message_id, message.expires_at_ms);
+        self.seen.insert(message_id, expires_at_ms);
         if let Some(key) = acceptance {
-            self.acceptances.insert(key, message.expires_at_ms);
+            self.acceptances.insert(key, expires_at_ms);
         }
-        Ok(message)
+        Ok(admitted)
     }
 
     /// Forgets ids, acceptance digests, and sender counts whose messages expired by `now_ms`.

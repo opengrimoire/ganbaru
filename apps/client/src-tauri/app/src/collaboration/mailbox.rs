@@ -7,7 +7,10 @@
 //! its own regrant budget.
 
 use ganbaru_contacts::{CardMailbox, RELAY_PIN_BYTES, RelayAddress};
-use ganbaru_sync_contracts::mailbox::{MAILBOX_ID_BYTES, MailboxId};
+use ganbaru_sync_contracts::mailbox::{
+    MAILBOX_ID_BYTES, MAILBOX_MESSAGE_ID_BYTES, MailboxId, NewerMailboxMessage,
+    SealedMailboxMessage,
+};
 use sqlx::{Row, SqlitePool};
 
 /// The mailbox this device polls.
@@ -118,5 +121,120 @@ pub(crate) async fn acknowledged(
     .execute(pool)
     .await
     .map_err(|error| format!("store the mailbox sequence: {error}"))?;
+    Ok(())
+}
+
+/// Most messages this device keeps for an update in `collaboration_mailbox_deferred`. A poll
+/// that finds no room leaves newer messages unacknowledged on the relay, so they are delayed,
+/// never dropped.
+pub(crate) const MAX_DEFERRED_MESSAGES: usize = 256;
+
+/// A mailbox message kept sealed until an update reads it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct DeferredMessage {
+    /// The message id.
+    pub message_id: [u8; MAILBOX_MESSAGE_ID_BYTES],
+    /// The mailbox the message was sealed into.
+    pub mailbox: MailboxId,
+    /// The message as the relay served it.
+    pub sealed: Vec<u8>,
+    /// When the relay stored it.
+    pub received_at_ms: i64,
+}
+
+/// How many messages wait for an update.
+#[cfg(any(desktop, test))]
+pub(crate) async fn deferred_count(pool: &SqlitePool) -> Result<usize, String> {
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM collaboration_mailbox_deferred")
+        .fetch_one(pool)
+        .await
+        .map_err(|error| format!("count mailbox messages waiting for an update: {error}"))?;
+    Ok(usize::try_from(count).unwrap_or(0))
+}
+
+/// Keeps the sealed message `message` of `mailbox` for an update. A message already kept stays
+/// as it is.
+#[cfg(any(desktop, test))]
+pub(crate) async fn defer(
+    pool: &SqlitePool,
+    mailbox: &MailboxId,
+    message: &NewerMailboxMessage,
+    sealed: &SealedMailboxMessage,
+    received_at_ms: i64,
+) -> Result<(), String> {
+    sqlx::query(
+        "INSERT INTO collaboration_mailbox_deferred
+           (message_id, mailbox_id, sealed, received_at_ms, expires_at_ms)
+         VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT (message_id) DO NOTHING",
+    )
+    .bind(message.message_id.as_slice())
+    .bind(mailbox.as_bytes().as_slice())
+    .bind(sealed.encode())
+    .bind(received_at_ms)
+    .bind(message.expires_at_ms)
+    .execute(pool)
+    .await
+    .map_err(|error| format!("keep a mailbox message for an update: {error}"))?;
+    Ok(())
+}
+
+/// Removes the kept messages that expired by `now_ms` and returns the rest, oldest first. A
+/// row of another shape is removed, since this device wrote it.
+#[cfg(any(desktop, test))]
+pub(crate) async fn deferred(
+    pool: &SqlitePool,
+    now_ms: i64,
+) -> Result<Vec<DeferredMessage>, String> {
+    sqlx::query("DELETE FROM collaboration_mailbox_deferred WHERE expires_at_ms <= ?")
+        .bind(now_ms)
+        .execute(pool)
+        .await
+        .map_err(|error| format!("drop expired mailbox messages: {error}"))?;
+    let rows = sqlx::query(
+        "SELECT message_id, mailbox_id, sealed, received_at_ms
+         FROM collaboration_mailbox_deferred ORDER BY received_at_ms, message_id",
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(|error| format!("read mailbox messages waiting for an update: {error}"))?;
+    let mut kept = Vec::with_capacity(rows.len());
+    for row in rows {
+        let id: Vec<u8> = row.get("message_id");
+        let mailbox: Vec<u8> = row.get("mailbox_id");
+        let parsed = (
+            <[u8; MAILBOX_MESSAGE_ID_BYTES]>::try_from(id.as_slice()),
+            <[u8; MAILBOX_ID_BYTES]>::try_from(mailbox.as_slice()),
+        );
+        let (Ok(message_id), Ok(mailbox)) = parsed else {
+            remove_deferred_id(pool, &id).await?;
+            continue;
+        };
+        kept.push(DeferredMessage {
+            message_id,
+            mailbox: MailboxId::from_bytes(mailbox),
+            sealed: row.get("sealed"),
+            received_at_ms: row.get("received_at_ms"),
+        });
+    }
+    Ok(kept)
+}
+
+/// Removes the kept message `message_id`.
+#[cfg(any(desktop, test))]
+pub(crate) async fn remove_deferred(
+    pool: &SqlitePool,
+    message_id: &[u8; MAILBOX_MESSAGE_ID_BYTES],
+) -> Result<(), String> {
+    remove_deferred_id(pool, message_id).await
+}
+
+#[cfg(any(desktop, test))]
+async fn remove_deferred_id(pool: &SqlitePool, message_id: &[u8]) -> Result<(), String> {
+    sqlx::query("DELETE FROM collaboration_mailbox_deferred WHERE message_id = ?")
+        .bind(message_id)
+        .execute(pool)
+        .await
+        .map_err(|error| format!("remove a mailbox message kept for an update: {error}"))?;
     Ok(())
 }

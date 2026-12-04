@@ -29,7 +29,7 @@ use ganbaru_sync_contracts::ids::ID_BYTES;
 use ganbaru_sync_contracts::mailbox::{MailboxMessage, MailboxMessageKind};
 use ganbaru_sync_contracts::{AdminPublicKey, CodecError, SpaceId};
 
-const TRANSFER_VERSION: u8 = 1;
+pub(crate) const TRANSFER_VERSION: u8 = 1;
 /// Bytes of a transfer offer id.
 pub const TRANSFER_OFFER_ID_BYTES: usize = 16;
 /// Exact length of an encoded transfer offer.

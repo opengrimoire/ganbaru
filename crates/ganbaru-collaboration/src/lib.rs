@@ -85,8 +85,8 @@ pub use ledger::{
     Issued, IssuedInvitation, IssuedState, Revocation,
 };
 pub use message::{
-    acceptance_message, code_refusal_message, invitation_message, read_acceptance,
-    read_code_refusal, read_invitation, read_redemption, redemption_message,
+    acceptance_message, code_refusal_message, invitation_message, mailbox_body_is_newer,
+    read_acceptance, read_code_refusal, read_invitation, read_redemption, redemption_message,
 };
 pub use people::{
     COLOR_HUES, PeopleSources, PersonEntry, PersonSource, PersonView, key_hue, shows_name,

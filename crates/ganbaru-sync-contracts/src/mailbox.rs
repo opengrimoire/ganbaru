@@ -41,8 +41,18 @@ use zeroize::Zeroizing;
 
 /// Magic bytes that open every sealed mailbox message.
 pub const MAILBOX_MESSAGE_MAGIC: &[u8; 4] = b"GBMX";
-/// Sealed mailbox message format version.
+/// Version of the sealing in the clear header: the HPKE suite, info, and AAD. It is frozen; a
+/// different sealing would need a new magic, since a recipient that cannot open a message cannot
+/// tell an authentic newer one from noise.
+pub const MAILBOX_SEAL_VERSION: u8 = 1;
+/// Version of the signed plaintext inside the seal. Every version keeps the fixed prefix
+/// (version, kind code, message id, creation and expiry times, sender key) and ends with the
+/// sender's signature over everything before it, so an older build authenticates a newer message
+/// and keeps it for an update instead of dropping it. A plaintext is never shorter than
+/// [`MAILBOX_PLAINTEXT_OVERHEAD`], which relays check.
 pub const MAILBOX_MESSAGE_VERSION: u8 = 1;
+/// Length of the fixed plaintext prefix every message version shares.
+const MAILBOX_PLAINTEXT_PREFIX_BYTES: usize = 1 + 1 + MAILBOX_MESSAGE_ID_BYTES + 8 + 8 + 32;
 /// HPKE info prefix of a sealed mailbox message.
 pub const MAILBOX_MESSAGE_INFO: &[u8] = b"ganbaru-sync/mailbox-message/v1";
 /// Domain of the sender's person signature over a mailbox message.
@@ -95,6 +105,8 @@ pub enum MailboxError {
     Expired,
     /// The message kind is reserved for a format this build cannot read.
     UnsupportedKind(MailboxMessageKind),
+    /// The message is authentic but of a version or kind newer than this build reads.
+    Newer,
     /// The body is larger than a message can carry.
     BodyTooLarge,
     /// The random source failed.
@@ -112,6 +124,7 @@ impl fmt::Display for MailboxError {
             Self::UnsupportedKind(kind) => {
                 write!(formatter, "mailbox message kind {kind:?} is not readable")
             }
+            Self::Newer => formatter.write_str("mailbox message needs a newer version of Ganbaru"),
             Self::BodyTooLarge => formatter.write_str("mailbox message body is too large"),
             Self::Random => formatter.write_str("secure random source failed"),
         }
@@ -366,12 +379,7 @@ impl MailboxMessage {
     /// Whether the message is inside its lifetime at `now_ms`: created no later than the clock
     /// tolerance ahead, not yet expired, and claiming no longer than the longest lifetime.
     pub fn is_current(&self, now_ms: i64) -> bool {
-        self.created_at_ms <= now_ms.saturating_add(MAILBOX_CLOCK_TOLERANCE_MS)
-            && self.expires_at_ms > now_ms
-            && self
-                .expires_at_ms
-                .checked_sub(self.created_at_ms)
-                .is_some_and(|lifetime| lifetime > 0 && lifetime <= MAX_MAILBOX_MESSAGE_LIFETIME_MS)
+        lifetime_current(self.created_at_ms, self.expires_at_ms, now_ms)
     }
 
     /// Signs the message with `sender_key` and seals it into `mailbox` for `recipient`.
@@ -407,6 +415,46 @@ impl MailboxMessage {
     }
 }
 
+/// Whether a lifetime from `created_at_ms` to `expires_at_ms` holds at `now_ms`, see
+/// [`MailboxMessage::is_current`].
+fn lifetime_current(created_at_ms: i64, expires_at_ms: i64, now_ms: i64) -> bool {
+    created_at_ms <= now_ms.saturating_add(MAILBOX_CLOCK_TOLERANCE_MS)
+        && expires_at_ms > now_ms
+        && expires_at_ms
+            .checked_sub(created_at_ms)
+            .is_some_and(|lifetime| lifetime > 0 && lifetime <= MAX_MAILBOX_MESSAGE_LIFETIME_MS)
+}
+
+/// What opening a sealed mailbox message found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OpenedMailboxMessage {
+    /// A message of the current version and a kind this build reads.
+    Readable(MailboxMessage),
+    /// An authentic message of a newer version or a kind this build does not read yet.
+    Newer(NewerMailboxMessage),
+}
+
+/// The authenticated fixed prefix of a message newer than this build reads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NewerMailboxMessage {
+    /// The message id.
+    pub message_id: [u8; MAILBOX_MESSAGE_ID_BYTES],
+    /// Creation time in Unix milliseconds.
+    pub created_at_ms: i64,
+    /// Expiry time in Unix milliseconds.
+    pub expires_at_ms: i64,
+    /// The sender's person key.
+    pub sender: PersonPublicKey,
+}
+
+impl NewerMailboxMessage {
+    /// Whether the message is inside its lifetime at `now_ms`, see
+    /// [`MailboxMessage::is_current`].
+    pub fn is_current(&self, now_ms: i64) -> bool {
+        lifetime_current(self.created_at_ms, self.expires_at_ms, now_ms)
+    }
+}
+
 /// A sealed mailbox message: what a relay stores and serves.
 #[derive(Clone, PartialEq, Eq)]
 pub struct SealedMailboxMessage {
@@ -436,7 +484,7 @@ impl SealedMailboxMessage {
         if reader.take(4)? != MAILBOX_MESSAGE_MAGIC {
             return Err(CodecError::Malformed("mailbox message magic").into());
         }
-        if reader.u8()? != MAILBOX_MESSAGE_VERSION {
+        if reader.u8()? != MAILBOX_SEAL_VERSION {
             return Err(CodecError::Malformed("mailbox message version").into());
         }
         let encapsulated = reader.array()?;
@@ -452,14 +500,30 @@ impl SealedMailboxMessage {
         })
     }
 
-    /// Opens a message sealed into `mailbox` for `pair`, verifies the sender's signature, and
-    /// checks the lifetime at `now_ms`. The body stays undecoded; a reserved kind is refused.
+    /// Opens a readable message, see [`SealedMailboxMessage::open_any`]. An authentic message
+    /// this build cannot read yet is refused with [`MailboxError::Newer`].
     pub fn open(
         &self,
         mailbox: &MailboxId,
         pair: &EncryptionKeyPair,
         now_ms: i64,
     ) -> Result<MailboxMessage, MailboxError> {
+        match self.open_any(mailbox, pair, now_ms)? {
+            OpenedMailboxMessage::Readable(message) => Ok(message),
+            OpenedMailboxMessage::Newer(_) => Err(MailboxError::Newer),
+        }
+    }
+
+    /// Opens a message sealed into `mailbox` for `pair`, verifies the sender's signature, and
+    /// checks the lifetime at `now_ms`. The body stays undecoded. A message of a newer version,
+    /// a reserved kind, or a kind code this build does not know is authenticated and returned as
+    /// [`OpenedMailboxMessage::Newer`], so the recipient can keep it for an update.
+    pub fn open_any(
+        &self,
+        mailbox: &MailboxId,
+        pair: &EncryptionKeyPair,
+        now_ms: i64,
+    ) -> Result<OpenedMailboxMessage, MailboxError> {
         let recipient = pair.public_key();
         let key_id = recipient.key_id();
         let encapsulated = <X25519HkdfSha256 as Kem>::EncappedKey::from_bytes(&self.encapsulated)
@@ -475,14 +539,15 @@ impl SealedMailboxMessage {
             )
             .map_err(|_| CryptoError::Open)?,
         );
-        let message = decode_plaintext(&plaintext, mailbox, &recipient)?;
-        if !message.kind.is_readable() {
-            return Err(MailboxError::UnsupportedKind(message.kind));
-        }
-        if !message.is_current(now_ms) {
+        let opened = decode_plaintext(&plaintext, mailbox, &recipient)?;
+        let current = match &opened {
+            OpenedMailboxMessage::Readable(message) => message.is_current(now_ms),
+            OpenedMailboxMessage::Newer(newer) => newer.is_current(now_ms),
+        };
+        if !current {
             return Err(MailboxError::Expired);
         }
-        Ok(message)
+        Ok(opened)
     }
 }
 
@@ -498,7 +563,7 @@ impl fmt::Debug for SealedMailboxMessage {
 fn header_bytes() -> [u8; MAILBOX_HEADER_BYTES] {
     let mut header = [0u8; MAILBOX_HEADER_BYTES];
     header[..4].copy_from_slice(MAILBOX_MESSAGE_MAGIC);
-    header[4] = MAILBOX_MESSAGE_VERSION;
+    header[4] = MAILBOX_SEAL_VERSION;
     header
 }
 
@@ -515,42 +580,78 @@ fn signature_payload(
     domain_message(MAILBOX_SIGNATURE_DOMAIN, &payload)
 }
 
+/// Decodes and authenticates a plaintext. The fixed prefix and the trailing signature are read
+/// for every version, so a message of a newer version or an unknown kind code is authenticated
+/// before it is reported as [`OpenedMailboxMessage::Newer`]; only the current version's body is
+/// decoded.
 fn decode_plaintext(
     plaintext: &[u8],
     mailbox: &MailboxId,
     recipient: &EncryptionPublicKey,
-) -> Result<MailboxMessage, MailboxError> {
+) -> Result<OpenedMailboxMessage, MailboxError> {
     let mut reader = Reader::new(plaintext);
-    if reader.u8()? != MAILBOX_MESSAGE_VERSION {
+    let version = reader.u8()?;
+    if version == 0 || version < MAILBOX_MESSAGE_VERSION {
         return Err(CodecError::Malformed("mailbox plaintext version").into());
     }
-    let kind = MailboxMessageKind::from_code(reader.u8()?)
-        .ok_or(CodecError::Malformed("mailbox message kind"))?;
+    let kind_code = reader.u8()?;
     let message_id = reader.array()?;
     let created_at_ms = reader.i64()?;
     let expires_at_ms = reader.i64()?;
     let sender = PersonPublicKey::from_slice(reader.take(32)?)
         .map_err(|_| CodecError::Malformed("mailbox sender key"))?;
-    let body = reader
-        .bytes_u32(MAX_MAILBOX_BODY_BYTES, "mailbox message body")?
-        .to_vec();
-    let signed_length = reader.position();
-    let signature = reader.take(SIGNATURE_BYTES)?;
-    reader.finish()?;
-    ganbaru_contacts::verify(
-        &sender,
-        &signature_payload(mailbox, recipient, &plaintext[..signed_length]),
-        signature,
-    )
-    .map_err(|_| MailboxError::Signature)?;
-    Ok(MailboxMessage {
-        kind,
+    debug_assert_eq!(reader.position(), MAILBOX_PLAINTEXT_PREFIX_BYTES);
+    let newer = NewerMailboxMessage {
         message_id,
         created_at_ms,
         expires_at_ms,
         sender,
-        body,
-    })
+    };
+    if version > MAILBOX_MESSAGE_VERSION {
+        let signed_length = plaintext
+            .len()
+            .checked_sub(SIGNATURE_BYTES)
+            .filter(|length| *length >= MAILBOX_PLAINTEXT_PREFIX_BYTES)
+            .ok_or(CodecError::Truncated)?;
+        verify_sender(&sender, mailbox, recipient, plaintext, signed_length)?;
+        return Ok(OpenedMailboxMessage::Newer(newer));
+    }
+    let body = reader
+        .bytes_u32(MAX_MAILBOX_BODY_BYTES, "mailbox message body")?
+        .to_vec();
+    let signed_length = reader.position();
+    reader.take(SIGNATURE_BYTES)?;
+    reader.finish()?;
+    verify_sender(&sender, mailbox, recipient, plaintext, signed_length)?;
+    match MailboxMessageKind::from_code(kind_code) {
+        Some(kind) if kind.is_readable() => Ok(OpenedMailboxMessage::Readable(MailboxMessage {
+            kind,
+            message_id,
+            created_at_ms,
+            expires_at_ms,
+            sender,
+            body,
+        })),
+        // A reserved kind or a code this build does not know belongs to a newer format.
+        Some(_) | None => Ok(OpenedMailboxMessage::Newer(newer)),
+    }
+}
+
+/// Verifies the sender's signature, which closes `plaintext` after its first `signed_length`
+/// bytes.
+fn verify_sender(
+    sender: &PersonPublicKey,
+    mailbox: &MailboxId,
+    recipient: &EncryptionPublicKey,
+    plaintext: &[u8],
+    signed_length: usize,
+) -> Result<(), MailboxError> {
+    ganbaru_contacts::verify(
+        sender,
+        &signature_payload(mailbox, recipient, &plaintext[..signed_length]),
+        &plaintext[signed_length..],
+    )
+    .map_err(|_| MailboxError::Signature)
 }
 
 fn random_array<const N: usize>() -> Result<[u8; N], MailboxError> {

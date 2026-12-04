@@ -23,6 +23,7 @@
   import { useChatPaneEvents } from "$lib/chat/pane-events";
   import { useChat } from "$lib/stores/chat.svelte";
   import { getPreferences } from "$lib/stores/preferences.svelte";
+  import { getProjectRoster } from "$lib/stores/project-roster.svelte";
   import { getSettingsLauncher } from "$lib/stores/settings-launcher.svelte";
   import { cn } from "$lib/utils";
   import { scrollEdgeFadeAction } from "$lib/utils/scroll-edge-fade";
@@ -57,6 +58,7 @@
   const chat = useChat();
   const paneEvents = useChatPaneEvents();
   const preferences = getPreferences();
+  const projectRoster = getProjectRoster();
   const settingsLauncher = getSettingsLauncher();
   const localization = getLocalization();
   const { t } = localization;
@@ -73,6 +75,15 @@
     Date.now(),
     new Intl.Collator(localization.locale).compare,
   ));
+  /** The agents the picker offers: those on the channel's project roster, none until the roster is read. */
+  const offeredAgents = $derived.by(() => {
+    const ids = projectRoster.offeredIds(channel.projectId);
+    return ids === null ? [] : orderedAgents.filter((agent) => ids.has(agent.participant.id));
+  });
+
+  $effect(() => {
+    if (pickerOpen) projectRoster.refresh(channel.projectId);
+  });
   const localName = $derived(preferences.profileDisplayName.trim() || t("contacts.you"));
   const localDetail = $derived(preferences.profileDisplayName.trim() ? t("contacts.you") : null);
 
@@ -190,7 +201,7 @@
   <ParticipantPicker
     anchor={addButton}
     title={t("chat.organization.addAgents")}
-    agents={orderedAgents}
+    agents={offeredAgents}
     memberAgentIds={summary.agentIds}
     includeContacts={false}
     includeAgents

@@ -1,3 +1,4 @@
+import { pluralCategory } from "$lib/i18n/formatters";
 import type { configuration as enConfiguration } from "../../en/projects/configuration";
 import type { MessageShape } from "../../types";
 
@@ -28,6 +29,24 @@ export const configuration = {
         ended: "Acceso terminado",
         guests: "Invitados",
       },
+    },
+    agents: {
+      heading: "Agentes",
+      add: "Agregar agente",
+      noneToAdd: "Todos tus agentes están en este proyecto",
+      loading: "Cargando agentes",
+      readFailed: "No se pudieron cargar los agentes de este proyecto",
+      addFailed: "No se pudo agregar el agente",
+      removeFailed: "No se pudo quitar el agente",
+      unavailable: "No disponible",
+      unknownAgent: "Agente desconocido",
+      remove: (agent: string) => `Quitar a ${agent}`,
+      removeTitle: (agent: string) => `¿Quitar a ${agent} de este proyecto?`,
+      removeMessage: (channels: number) =>
+        channels === 0
+          ? "Seguirá nombrado en tareas y páginas como no disponible."
+          : `Saldrá de ${pluralCategory("es", channels) === "one" ? "1 canal" : `${channels} canales`} y seguirá nombrado en tareas y páginas como no disponible.`,
+      removeConfirm: "Quitar",
     },
     workingFolders: {
       title: "Carpetas de trabajo",

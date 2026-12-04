@@ -390,6 +390,13 @@ table 116 collab_placements replicated key id rule any
   group 4 register pinned:flag
   group 5 max updated_at:timestamp
   scope personal
+table 117 project_agents replicated key sync_key rule any
+  derived key exists 2 inputs project_id,agent_id prefix project-agent
+  group 0 immutable project_id:row_key->97:cascade agent_id:row_key
+  group 1 register added_by_person_id:optional_text(..=128) added_at:timestamp
+  group 2 register
+  scope under project_id
+  write edit_tasks author added_by_person_id participants agent_id
 table 160 calendars replicated key id rule any
   group 0 immutable created_at:timestamp
   group 1 register recoverable name:trimmed_text(1..=262144)

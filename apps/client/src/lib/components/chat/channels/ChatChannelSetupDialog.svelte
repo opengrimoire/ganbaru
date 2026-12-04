@@ -37,6 +37,7 @@
   import { adminCandidates, channelAdminView, type ChannelPersonRow } from "$lib/chat/channel-admins";
   import { getContacts } from "$lib/stores/contacts.svelte";
   import { getProjectPeople } from "$lib/stores/project-people.svelte";
+  import { getProjectRoster } from "$lib/stores/project-roster.svelte";
   import { activeConfirmation, requestConfirmation } from "$lib/components/ui/confirmation.svelte";
   import SharePersonAvatar from "$lib/components/sharing/SharePersonAvatar.svelte";
   import { getChannelAccess } from "$lib/stores/channel-access.svelte";
@@ -133,6 +134,7 @@
   let peopleBusy = $state(false);
 
   const projectPeople = getProjectPeople();
+  const projectRoster = getProjectRoster();
   const contacts = getContacts();
   /** Whether the viewer is the last admin and nobody else is in the channel, so the next admin comes from the project. */
   const alone = $derived(admins !== null && admins.leaveNeedsSuccessor && admins.people.length === 0);
@@ -162,6 +164,15 @@
     compareNames,
   ));
   const memberAgents = $derived(orderedAgents.filter((agent) => selectedAgentIds.has(agent.participant.id)));
+  /** The agents the picker offers: those on the project's roster, none until the roster is read. */
+  const offeredAgents = $derived.by(() => {
+    const ids = projectId ? projectRoster.offeredIds(projectId) : null;
+    return ids === null ? [] : orderedAgents.filter((agent) => ids.has(agent.participant.id));
+  });
+
+  $effect(() => {
+    if (picker === "agents" && projectId) projectRoster.refresh(projectId);
+  });
 
   /** Whether the channel admits only its own people: an existing private or held channel, or a new one made private. */
   const isPrivate = $derived(currentChannel ? currentChannel.audience !== "project" : privateChannel);
@@ -725,7 +736,7 @@
   <ParticipantPicker
     anchor={addAgentsButton}
     title={t("chat.organization.addAgents")}
-    agents={orderedAgents}
+    agents={offeredAgents}
     memberAgentIds={selectedAgentIds}
     includeContacts={false}
     includeAgents

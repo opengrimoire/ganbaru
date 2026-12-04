@@ -5,8 +5,8 @@
 //! that project: its active members, or this person for a personal project, and the agents the
 //! project can use. A database outside projects picks from the space it lives in: the active
 //! members and the agents published into it, or, on a personal page, this person and their
-//! agents that are not archived. Every surface reads agents through [`candidate_agents`], so a
-//! per project agent list can replace it in one place.
+//! agents that are not archived. A project offers only the agents added to it in its settings.
+//! Every surface reads agents through [`candidate_agents`].
 //!
 //! An edit may keep any entry the value already names, so a former member or an agent no longer
 //! offered stays until someone takes it off.
@@ -61,7 +61,7 @@ pub(crate) async fn candidate_agents(
     pool: &SqlitePool,
     home: &PeopleHome,
 ) -> Result<Vec<ProjectTaskAgent>, String> {
-    task_agents::candidate_agents(pool, home.space.as_ref()).await
+    task_agents::candidate_agents(pool, home.project_id.as_deref(), home.space.as_ref()).await
 }
 
 /// The contact ids of the people a People cell living in `home` may name: this person, and the

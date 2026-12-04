@@ -15,6 +15,8 @@ pub const DEPENDENCY_KEY_PREFIX: &str = "dependency";
 pub const TASK_TAG_KEY_PREFIX: &str = "task-tag";
 /// Prefix of task person keys, over the task, role, and person id.
 pub const TASK_PERSON_KEY_PREFIX: &str = "task-person";
+/// Prefix of project agent keys, over the project and agent participant id.
+pub const PROJECT_AGENT_KEY_PREFIX: &str = "project-agent";
 /// Prefix of custom field value keys, over the task and field.
 pub const CUSTOM_FIELD_VALUE_KEY_PREFIX: &str = "custom-field-value";
 /// Prefix of view preference keys, over the view and preference key.
@@ -69,6 +71,11 @@ pub fn task_tag_key(task_id: &str, tag_id: &str) -> Result<String, String> {
 /// Key of a participant, a person or an agent, in `role` on a task.
 pub fn task_person_key(task_id: &str, role: &str, participant_id: &str) -> Result<String, String> {
     key(TASK_PERSON_KEY_PREFIX, &[task_id, role, participant_id])
+}
+
+/// Key of an agent added to a project.
+pub fn project_agent_key(project_id: &str, agent_id: &str) -> Result<String, String> {
+    key(PROJECT_AGENT_KEY_PREFIX, &[project_id, agent_id])
 }
 
 /// Key of a custom field value.
@@ -146,6 +153,10 @@ mod tests {
         assert_eq!(
             super::TASK_PERSON_KEY_PREFIX,
             projects::TASK_PERSON_KEY_PREFIX
+        );
+        assert_eq!(
+            super::PROJECT_AGENT_KEY_PREFIX,
+            projects::PROJECT_AGENT_KEY_PREFIX
         );
         assert_eq!(
             super::CUSTOM_FIELD_VALUE_KEY_PREFIX,

@@ -147,6 +147,7 @@ mod custom_fields;
 mod dependency_cascade;
 mod emojis;
 mod placement;
+mod project_agents;
 mod project_lifecycle;
 mod project_working_folders;
 mod relationships;

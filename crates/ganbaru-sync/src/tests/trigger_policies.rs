@@ -494,6 +494,8 @@ const CLASSIFIED_TRIGGERS: &[(&str, TriggerClass)] = &[
     ("music_playlist_memberships_order_key_update", ORDER_KEY),
     ("music_playlists_order_key_insert", ORDER_KEY),
     ("music_playlists_order_key_update", ORDER_KEY),
+    ("project_agents_sync_key_insert", SYNC_KEY),
+    ("project_agents_sync_key_update", SYNC_KEY),
     ("project_checklist_items_order_key_insert", ORDER_KEY),
     ("project_checklist_items_order_key_update", ORDER_KEY),
     ("project_custom_emojis_asset_size_insert", EMOJI_SIZE),

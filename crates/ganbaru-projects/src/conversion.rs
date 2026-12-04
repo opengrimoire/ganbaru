@@ -1,6 +1,6 @@
 //! Projects conversion pass run at vault open, before sync captures are seeded.
 //!
-//! The order keys, Calendar replication, and task people migrations leave `'pending:' || rowid` placeholders in every `sync_key`
+//! The order keys, Calendar replication, task people, and project agents migrations leave `'pending:' || rowid` placeholders in every `sync_key`
 //! and dependency id, task event links included, and the order keys migration leaves
 //! icon references without the file size they now carry. This pass rewrites each placeholder to the key every device
 //! derives from the same row, and fills icon sizes from the vault files. It is idempotent, so a vault that is
@@ -16,8 +16,8 @@ use crate::icons::{
     inspect_project_icon, is_project_icon_path, project_icon_byte_size,
 };
 use crate::keys::{
-    custom_field_value_key, dependency_key, priority_key, task_event_key, task_person_key,
-    task_tag_key, view_preference_key,
+    custom_field_value_key, dependency_key, priority_key, project_agent_key, task_event_key,
+    task_person_key, task_tag_key, view_preference_key,
 };
 
 /// What one conversion pass changed.
@@ -53,7 +53,7 @@ fn pair(parts: &[String]) -> Result<(&str, &str), String> {
     }
 }
 
-const KEYED_TABLES: [KeyedTable; 7] = [
+const KEYED_TABLES: [KeyedTable; 8] = [
     KeyedTable {
         table: "project_priorities",
         parts: &["project_id", "id"],
@@ -82,6 +82,12 @@ const KEYED_TABLES: [KeyedTable; 7] = [
                 parts.len()
             )),
         },
+        id_is_key: false,
+    },
+    KeyedTable {
+        table: "project_agents",
+        parts: &["project_id", "agent_id"],
+        derive: |parts| pair(parts).and_then(|(a, b)| project_agent_key(a, b)),
         id_is_key: false,
     },
     KeyedTable {

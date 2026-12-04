@@ -2,12 +2,12 @@
 //!
 //! Project groups, projects, working folders, the primary folder of each project, sections,
 //! statuses, priorities, tags, tasks, checklist items, dependencies, tag links, custom fields,
-//! their options and values, the people of each task with their role, task change events, views,
-//! view preferences, and custom emojis replicate. Priorities, tag links, task people, values, and
-//! view preferences have a composite primary key and are keyed by `sync_key`; dependencies keep
+//! their options and values, the people of each task with their role, the agents added to each
+//! project, task change events, views, view preferences, and custom emojis replicate. Priorities,
+//! tag links, task people, project agents, values, and view preferences have a composite primary key and are keyed by `sync_key`; dependencies keep
 //! their derived key in `id`.
 //! Collapsed flags and revisions are `Local` columns, and the three command receipt tables stay on
-//! the device. Ids 117 to 159 are reserved.
+//! the device. Ids 118 to 159 are reserved.
 
 use ganbaru_sync_contracts::{GroupId, TableId};
 
@@ -80,6 +80,8 @@ pub const EMOJIS_TABLE: TableId = TableId(114);
 pub const TASK_PEOPLE_TABLE: TableId = TableId(115);
 /// `collab_placements`.
 pub const PLACEMENTS_TABLE: TableId = TableId(116);
+/// `project_agents`.
+pub const AGENTS_TABLE: TableId = TableId(117);
 
 /// Prefix of priority keys, over the project and priority id.
 pub const PRIORITY_KEY_PREFIX: &str = "project-priority";
@@ -89,6 +91,8 @@ pub const DEPENDENCY_KEY_PREFIX: &str = "dependency";
 pub const TASK_TAG_KEY_PREFIX: &str = "task-tag";
 /// Prefix of task person keys, over the task, the role, and the person id.
 pub const TASK_PERSON_KEY_PREFIX: &str = "task-person";
+/// Prefix of project agent keys, over the project and agent participant id.
+pub const PROJECT_AGENT_KEY_PREFIX: &str = "project-agent";
 /// Prefix of custom field value keys, over the task and field.
 pub const CUSTOM_FIELD_VALUE_KEY_PREFIX: &str = "custom-field-value";
 /// Prefix of view preference keys, over the view and preference key.
@@ -386,6 +390,18 @@ pub mod task_person_group {
     pub const IDENTITY: GroupId = group_id(0);
     /// `created_at`.
     pub const CREATED: GroupId = group_id(1);
+    /// Existence register.
+    pub const EXISTS: GroupId = group_id(2);
+}
+
+/// Project agent field groups.
+pub mod project_agent_group {
+    use super::{GroupId, group_id};
+
+    /// `project_id` and `agent_id`, the primary key.
+    pub const IDENTITY: GroupId = group_id(0);
+    /// `added_by_person_id` and `added_at`.
+    pub const ADDED: GroupId = group_id(1);
     /// Existence register.
     pub const EXISTS: GroupId = group_id(2);
 }
@@ -1395,6 +1411,40 @@ pub const TASK_PEOPLE: TableSpec = TableSpec {
     ..BASE
 };
 
+/// `project_agents`: one row per agent added to a project, which only then offers the agent.
+pub const AGENTS: TableSpec = TableSpec {
+    id: AGENTS_TABLE,
+    name: "project_agents",
+    key_column: SYNC_KEY_COLUMN,
+    groups: &[
+        immutable(
+            project_agent_group::IDENTITY,
+            "identity",
+            &[row_key("project_id"), row_key("agent_id")],
+            &[cascade("project_id", PROJECTS_TABLE)],
+        ),
+        register(
+            project_agent_group::ADDED,
+            "added",
+            &[
+                optional_text("added_by_person_id", MAX_ID_CHARS),
+                timestamp("added_at"),
+            ],
+        ),
+        exists(project_agent_group::EXISTS),
+    ],
+    triggers: &[
+        applier_visible("project_agents_sync_key_insert"),
+        applier_visible("project_agents_sync_key_update"),
+    ],
+    derived_key: Some(DerivedKey {
+        exists_group: project_agent_group::EXISTS,
+        prefix: Some(PROJECT_AGENT_KEY_PREFIX),
+        key_inputs: &["project_id", "agent_id"],
+    }),
+    ..BASE
+};
+
 /// `project_custom_fields`. The type is fixed at creation.
 pub const FIELDS: TableSpec = TableSpec {
     id: FIELDS_TABLE,
@@ -1711,6 +1761,7 @@ pub const DOMAIN: DomainManifest = DomainManifest {
         EMOJIS,
         TASK_PEOPLE,
         PLACEMENTS,
+        AGENTS,
     ],
     derived: &[],
     local: &[

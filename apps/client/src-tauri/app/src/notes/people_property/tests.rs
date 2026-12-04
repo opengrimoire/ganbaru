@@ -292,7 +292,7 @@ async fn a_shared_page_names_its_active_members_and_the_agents_published_to_it()
 }
 
 #[tokio::test]
-async fn a_page_inside_a_project_names_from_the_project() {
+async fn a_page_inside_a_project_names_from_the_project_and_its_agents() {
     let pool = migrated_memory_pool().await;
     insert_identity(&pool, 1).await;
     insert_local_agent(&pool, 1, false).await;
@@ -306,6 +306,14 @@ async fn a_page_inside_a_project_names_from_the_project() {
         .unwrap();
     people_database(&pool, Some(PROJECT)).await;
     insert_shared_space(&pool, "project", PROJECT).await;
+    sqlx::query(
+        "INSERT INTO project_agents (project_id, agent_id, sync_key) VALUES (?1, ?2, 'roster')",
+    )
+    .bind(PROJECT)
+    .bind(published_agent_id(2, 5))
+    .execute(&pool)
+    .await
+    .unwrap();
 
     let home = people_home(&pool, DS).await.unwrap();
     assert_eq!(
@@ -319,11 +327,19 @@ async fn a_page_inside_a_project_names_from_the_project() {
         offered_agents(&pool, DS).await,
         vec![published_agent_id(2, 5)]
     );
-    name(&pool, DS, &[person(2).contact_id()]).await.unwrap();
-    assert_eq!(
-        name(&pool, DS, &[local_agent_id(1)]).await,
-        Err(NOT_NAMEABLE.to_string())
-    );
+    name(
+        &pool,
+        DS,
+        &[person(2).contact_id(), published_agent_id(2, 5)],
+    )
+    .await
+    .unwrap();
+    for refused in [local_agent_id(1), published_agent_id(3, 5)] {
+        assert_eq!(
+            name(&pool, DS, &[refused]).await,
+            Err(NOT_NAMEABLE.to_string())
+        );
+    }
 }
 
 #[tokio::test]

@@ -544,3 +544,85 @@ fn primary_working_folders_only_reference_projects_and_create_no_chat_rows() {
         assert_eq!(primary_row(&pool, "project-replicated").await, None);
     });
 }
+
+/// The project agents migration starts each personal project with the agents of this vault that
+/// its channels hold or its tasks name, and leaves shared projects and unknown agents out.
+#[test]
+fn project_agents_start_with_the_agents_personal_projects_already_use() {
+    const BEFORE: i64 = 20261203230000;
+    const IN_CHANNEL: &str = "agent:00000000000000000000000000000001";
+    const ON_TASK: &str = "agent:00000000000000000000000000000002";
+    const UNKNOWN: &str = "agent:00000000000000000000000000000003";
+    const UNUSED: &str = "agent:00000000000000000000000000000004";
+    super::block_on(async {
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        sqlx::raw_sql("PRAGMA foreign_keys=ON")
+            .execute(&pool)
+            .await
+            .unwrap();
+        crate::MIGRATOR.run_to(BEFORE, &pool).await.unwrap();
+        let at = "2026-12-01T00:00:00.000Z";
+        sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+            "INSERT INTO project_groups (id, name, icon, order_key) VALUES ('group', 'G', 'lucide:folder', 'a0');
+             INSERT INTO projects (id, name, icon) VALUES ('solo', 'Solo', 'lucide:folder'), ('shared', 'Shared', 'lucide:folder');
+             INSERT INTO collab_placements (id, group_id, order_key) VALUES ('solo', 'group', 'a0'), ('shared', 'group', 'a1');
+             INSERT INTO project_sections (id, project_id, name, order_key) VALUES ('section', 'solo', 'S', 'a0'), ('section-shared', 'shared', 'S', 'a0');
+             INSERT INTO project_statuses (id, project_id, name, category, order_key) VALUES ('status', 'solo', 'To do', 'not_started', 'a0'), ('status-shared', 'shared', 'To do', 'not_started', 'a0');
+             INSERT INTO project_tasks (id, project_id, section_id, status_id, title, section_order_key, status_order_key)
+                 VALUES ('task', 'solo', 'section', 'status', 'T', 'a0', 'a0'), ('task-shared', 'shared', 'section-shared', 'status-shared', 'T', 'a0', 'a0');
+             INSERT INTO chat_participants (id, participant_kind, display_name, created_at, updated_at)
+                 VALUES ('{IN_CHANNEL}', 'ai_agent', 'One', '{at}', '{at}'), ('{ON_TASK}', 'ai_agent', 'Two', '{at}', '{at}'),
+                        ('{UNUSED}', 'ai_agent', 'Four', '{at}', '{at}');
+             INSERT INTO chat_agents (participant_id, provider_family_id, created_at, updated_at)
+                 VALUES ('{IN_CHANNEL}', 'codex', '{at}', '{at}'), ('{ON_TASK}', 'codex', '{at}', '{at}'), ('{UNUSED}', 'codex', '{at}', '{at}');
+             INSERT INTO chat_conversations (id, project_id, conversation_kind, last_activity_at, created_at, updated_at)
+                 VALUES ('conversation', 'solo', 'channel', '{at}', '{at}', '{at}');
+             INSERT INTO chat_channels (id, project_id, conversation_id, name, created_at, updated_at)
+                 VALUES ('channel', 'solo', 'conversation', 'general', '{at}', '{at}');
+             INSERT INTO chat_conversation_memberships (conversation_id, participant_id, sync_key, created_at, updated_at)
+                 VALUES ('conversation', '{IN_CHANNEL}', 'membership-key', '{at}', '{at}');
+             INSERT INTO project_task_people (task_id, role, participant_id, sync_key)
+                 VALUES ('task', 'assignee', '{ON_TASK}', 'pending:a:1'), ('task', 'reviewer', '{UNKNOWN}', 'pending:a:2'),
+                        ('task-shared', 'assignee', '{ON_TASK}', 'pending:a:3');
+             INSERT INTO sync_spaces (space_id, vault_id, created_at_ms) VALUES (zeroblob(16), 'vault', 0);
+             INSERT INTO sync_spaces (space_id, vault_id, kind, parent_space_id, created_at_ms)
+                 VALUES (X'00000000000000000000000000000001', 'vault', 'shared', zeroblob(16), 0);
+             INSERT INTO sync_scopes (scope_kind, root_key, space_id, state)
+                 VALUES ('project', 'shared', X'00000000000000000000000000000001', 'pending');"
+        )))
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        crate::MIGRATOR.run(&pool).await.unwrap();
+
+        let rows: Vec<(String, String, Option<String>)> = sqlx::query_as(
+            "SELECT project_id, agent_id, added_by_person_id FROM project_agents
+             ORDER BY project_id, agent_id",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            rows,
+            [
+                ("solo".to_string(), IN_CHANNEL.to_string(), None),
+                ("solo".to_string(), ON_TASK.to_string(), None),
+            ]
+        );
+        let keys: Vec<String> =
+            sqlx::query_scalar("SELECT sync_key FROM project_agents ORDER BY sync_key")
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+        assert!(
+            keys.iter()
+                .all(|key| key.starts_with("pending:project-agent:")),
+            "{keys:?}"
+        );
+    });
+}

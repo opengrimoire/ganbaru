@@ -165,8 +165,8 @@ pub(crate) async fn require_external_folder_allowed(
 ///
 /// A task of a personal project takes only this person. A task of a shared space takes a person
 /// whose entry there is active; a space this device is still binding takes only this person, as
-/// its members are not known yet. An agent must be one the project can use, see
-/// [`super::task_agents`]. Removing an assignee or a reviewer needs no such check, so a person
+/// its members are not known yet. An agent must be on the project's roster and one the project can
+/// use, see [`super::task_agents`]. Removing an assignee or a reviewer needs no such check, so a person
 /// who left the project or an agent it no longer offers can still be taken off its tasks.
 pub(crate) async fn require_assignable(
     pool: &SqlitePool,
@@ -249,12 +249,29 @@ async fn assignable_participants(
         Home::Unresolved(_) => return Err(UNRESOLVED.to_string()),
     };
     participants.extend(
-        super::task_agents::candidate_agents(pool, space.as_ref())
-            .await?
-            .into_iter()
-            .map(|agent| agent.participant_id),
+        super::task_agents::candidate_agents(
+            pool,
+            Some(owning_project(pool, table, key).await?.as_str()),
+            space.as_ref(),
+        )
+        .await?
+        .into_iter()
+        .map(|agent| agent.participant_id),
     );
     Ok(participants)
+}
+
+/// The project row `key` of `table` belongs to: the project itself or the project of a task.
+async fn owning_project(pool: &SqlitePool, table: TableId, key: &str) -> Result<String, String> {
+    if table == PROJECTS_TABLE {
+        return Ok(key.to_string());
+    }
+    sqlx::query_scalar("SELECT project_id FROM project_tasks WHERE id = ?")
+        .bind(key)
+        .fetch_optional(pool)
+        .await
+        .map_err(|error| format!("read a task's project: {error}"))?
+        .ok_or_else(|| UNRESOLVED.to_string())
 }
 
 /// This person's contact id, or nothing while the vault has no person identity.
@@ -372,6 +389,11 @@ async fn check_needs(
     Ok(())
 }
 
+/// This person's contact id, or `None` while the vault has no person identity.
+pub(crate) async fn own_person_id(pool: &SqlitePool) -> Result<Option<String>, String> {
+    Ok(own_person(pool).await?.map(|own| own.contact_id()))
+}
+
 async fn own_person(pool: &SqlitePool) -> Result<Option<PersonPublicKey>, String> {
     let key: Option<String> =
         sqlx::query_scalar("SELECT public_key FROM contacts_local_identity WHERE singleton = 1")
@@ -379,6 +401,20 @@ async fn own_person(pool: &SqlitePool) -> Result<Option<PersonPublicKey>, String
             .await
             .map_err(|error| format!("read person identity: {error}"))?;
     Ok(key.and_then(|key| PersonPublicKey::from_text(&key).ok()))
+}
+
+/// Whether this person holds an active entry granting `capability` in `space`.
+pub(crate) async fn holds(
+    pool: &SqlitePool,
+    space: &SpaceId,
+    capability: Capabilities,
+) -> Result<bool, String> {
+    let own = own_person(pool).await?;
+    match check_needs(pool, &[(*space, capability)], own.as_ref(), now_ms()).await {
+        Ok(()) => Ok(true),
+        Err(error) if error == NOT_PERMITTED || error == NO_IDENTITY => Ok(false),
+        Err(error) => Err(error),
+    }
 }
 
 fn now_ms() -> i64 {

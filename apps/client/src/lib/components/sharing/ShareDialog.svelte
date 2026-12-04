@@ -64,7 +64,7 @@
   /** Sharing changes and invite codes need a computer; a phone only reads who has access. */
   const desktopActions = __GANBARU_BUILD_PLATFORM__ !== "android";
   /** Items whose people can ask each other's agents for work, so the dialog offers agent grants. */
-  const AGENT_SCOPE_KINDS: ReadonlySet<ScopeRef["kind"]> = new Set(["project", "chat_channel", "chat_conversation"]);
+  const AGENT_SCOPE_KINDS: ReadonlySet<ScopeRef["kind"]> = new Set(["chat_channel", "chat_conversation"]);
 
   let editor = $state.raw<RowEditorState>(NO_ROW_EDITOR);
   let chosenLevel = $state<GrantableAccessLevel>(DEFAULT_INVITE_LEVEL);

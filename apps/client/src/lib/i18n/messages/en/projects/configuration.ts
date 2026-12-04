@@ -1,3 +1,5 @@
+import { pluralCategory } from "$lib/i18n/formatters";
+
 export const configuration = {
   settings: {
     title: "Project settings",
@@ -25,6 +27,24 @@ export const configuration = {
         ended: "Access ended",
         guests: "Guests",
       },
+    },
+    agents: {
+      heading: "Agents",
+      add: "Add agent",
+      noneToAdd: "All your agents are in this project",
+      loading: "Loading agents",
+      readFailed: "Couldn't load this project's agents",
+      addFailed: "Couldn't add the agent",
+      removeFailed: "Couldn't remove the agent",
+      unavailable: "Unavailable",
+      unknownAgent: "Unknown agent",
+      remove: (agent: string) => `Remove ${agent}`,
+      removeTitle: (agent: string) => `Remove ${agent} from this project?`,
+      removeMessage: (channels: number) =>
+        channels === 0
+          ? "It stays named on tasks and pages as unavailable."
+          : `It leaves ${pluralCategory("en", channels) === "one" ? "1 channel" : `${channels} channels`} and stays named on tasks and pages as unavailable.`,
+      removeConfirm: "Remove",
     },
     workingFolders: {
       title: "Working folders",

@@ -12,6 +12,7 @@ export const PROJECTS_REFUSAL_CODES = [
   "personal_value",
   "external_folder",
   "not_assignable",
+  "not_own_agent",
 ] as const;
 
 /** A refusal code of the Projects write guard. */
@@ -33,6 +34,7 @@ export const PROJECTS_REFUSAL_MESSAGE_KEYS: Readonly<Record<ProjectsRefusalCode,
   personal_value: "projects.access.refusals.personalValue",
   external_folder: "projects.access.refusals.externalFolder",
   not_assignable: null,
+  not_own_agent: null,
 };
 
 /**

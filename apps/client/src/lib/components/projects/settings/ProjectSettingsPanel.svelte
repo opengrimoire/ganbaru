@@ -60,6 +60,7 @@
   import ProjectSettingsDeleteDialogs from "./ProjectSettingsDeleteDialogs.svelte";
   import ProjectSettingsIdentitySection from "./ProjectSettingsIdentitySection.svelte";
   import { getProjectEditAccessContext } from "$lib/components/projects/edit-access-context";
+  import ProjectSettingsAgentsSection from "./ProjectSettingsAgentsSection.svelte";
   import ProjectSettingsMembersSection from "./ProjectSettingsMembersSection.svelte";
   import ProjectSettingsWorkingFoldersSection from "$lib/components/projects/settings/ProjectSettingsWorkingFoldersSection.svelte";
   import { projectHasLockedSystemIdentity } from "$lib/projects/system-defaults";
@@ -866,6 +867,10 @@
           <div class="h-px bg-border/70" aria-hidden="true"></div>
 
           <ProjectSettingsMembersSection projectId={selectedProject.id} projectName={selectedProject.name} />
+
+          <div class="h-px bg-border/70" aria-hidden="true"></div>
+
+          <ProjectSettingsAgentsSection projectId={selectedProject.id} canEdit={settingsAccess.tasks} />
 
           <div class="h-px bg-border/70" aria-hidden="true"></div>
 

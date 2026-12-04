@@ -34,6 +34,10 @@ Tags are project-local labeled colors with stable identity and order. A device r
 
 Projects support text, number, select, multi-select, status, date, person, files, checkbox, URL, phone, and email custom fields. Select-like fields own stable options. A person field holds several entries: members and Chat agents picked with the same rules and picker as assignees, and outside names typed for people without access to the project. Number values are exact decimals with at most six decimal places; input with more precision, exponents, or out-of-range values is rejected rather than rounded. Schema changes validate existing values, and deleting a field requires confirmation before its values are removed.
 
+## Agents
+
+A project offers Chat agents to its task people, person fields, the People cells of its pages, and its Chat channels only once someone adds them in Project settings, so a project names only the agents chosen for it. In a personal project the viewer adds their own agents that are not archived; in a shared project a member who can edit tasks adds their own agents, which publishes each one into the space with no grants, within the cap per person, and every member sees the agents everyone added. Each row of one's own agent in a shared project carries who else may ask it for work. The person who added an agent or its owner removes it, and a member who manages the project removes anyone's; removal confirms how many of the project's channels the agent leaves and takes it out of them, while tasks and People cells keep naming it, marked unavailable. Sharing a personal project drops the agents it had added, since other members could not name them. Current state: implemented.
+
 ## Project templates
 
 Planned: user-defined templates that carry sections, settings, tags, custom fields, and planning defaults. Applying a template produces independent canonical rows; there is no ongoing inheritance. There are no built-in templates, because differing only in starting sections did not justify a choice at creation.

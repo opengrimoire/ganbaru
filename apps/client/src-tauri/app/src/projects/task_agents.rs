@@ -1,10 +1,11 @@
 //! The Chat agents a task's people fields may name: assignees, reviewers, and person custom
 //! fields.
 //!
-//! A task names an agent the way Chat lets the project use one. A personal project offers this
-//! person's agents that are not archived. A shared project offers only the agents the space's
-//! active members published into it, within each person's publishing cap, so every member names
-//! the same agents; a space this device is still binding offers what it knows of them so far.
+//! A project offers the agents added to it in its settings, see [`super::agents`], that are still
+//! usable: in a personal project this person's agents that are not archived, and in a shared one
+//! the agents the space's active members published into it, within each person's publishing cap,
+//! so every member names the same agents; a space this device is still binding offers what it
+//! knows of them so far. A Notes page outside projects offers every usable agent of its home.
 //! The listing also carries the agents the project's tasks already name that are no longer
 //! offered, so they stay visible, marked as unavailable, until someone takes them off.
 
@@ -57,7 +58,7 @@ pub(crate) async fn task_agents(
     project_id: &str,
 ) -> Result<Vec<ProjectTaskAgent>, String> {
     let home = guard::project_home(pool, project_id).await?;
-    let mut agents = candidate_agents(pool, home.as_ref()).await?;
+    let mut agents = candidate_agents(pool, Some(project_id), home.as_ref()).await?;
     let offered = agents
         .iter()
         .map(|agent| agent.participant_id.clone())
@@ -80,18 +81,38 @@ pub(crate) async fn task_agents(
     Ok(agents)
 }
 
-/// The agents a task living in `space` may name, or in a personal project when `space` is
-/// `None`, by name.
+/// The agents a row living in `space`, or in the personal space when `space` is `None`, may
+/// name, by name. Within project `project_id` only the agents on its roster count.
 pub(crate) async fn candidate_agents(
     pool: &SqlitePool,
+    project_id: Option<&str>,
     space: Option<&SpaceId>,
 ) -> Result<Vec<ProjectTaskAgent>, String> {
     let mut agents = match space {
         None => local_agents(pool).await?,
         Some(space) => space_agents(pool, space).await?,
     };
+    if let Some(project_id) = project_id {
+        let roster = roster_ids(pool, project_id).await?;
+        agents.retain(|agent| roster.contains(&agent.participant_id));
+    }
     sort_by_name(&mut agents);
     Ok(agents)
+}
+
+/// The agent ids on the roster of project `project_id`.
+async fn roster_ids(pool: &SqlitePool, project_id: &str) -> Result<HashSet<String>, String> {
+    let mut connection = pool
+        .acquire()
+        .await
+        .map_err(|error| format!("open Projects agents: {error}"))?;
+    Ok(
+        ganbaru_projects::agents::list_project_agents(&mut connection, project_id)
+            .await?
+            .into_iter()
+            .map(|row| row.agent_id)
+            .collect(),
+    )
 }
 
 /// This person's agents that are not archived.

@@ -19,13 +19,13 @@ use crate::codec;
 use crate::hooks::{ChangeSink, HookFuture, Hooks, MaterializeHook};
 use crate::manifest::TableSpec;
 use crate::manifest::vault::projects::{
-    ADAPTER, CHANGE_EVENTS_TABLE, CHECKLIST_TABLE, DEPENDENCIES_TABLE, DOMAIN, EMOJIS_TABLE,
-    FIELDS_TABLE, FOLDERS_TABLE, GROUPS_TABLE, ICON_CLASS, OPTION_VALUES, PERSON_VALUES,
-    PRIORITIES_TABLE, PROJECTS_TABLE, SECTIONS_TABLE, STATUSES_TABLE, TAG_LINKS_TABLE,
-    TASK_PEOPLE_TABLE, TASKS_TABLE, VALUES_TABLE, VIEW_PREFERENCES_TABLE, change_event_group,
-    dependency_group, emoji_group, field_group, folder_group, group_group, priority_group,
-    project_group, section_group, status_group, tag_link_group, task_group, task_person_group,
-    value_group, view_preference_group,
+    ADAPTER, AGENTS_TABLE, CHANGE_EVENTS_TABLE, CHECKLIST_TABLE, DEPENDENCIES_TABLE, DOMAIN,
+    EMOJIS_TABLE, FIELDS_TABLE, FOLDERS_TABLE, GROUPS_TABLE, ICON_CLASS, OPTION_VALUES,
+    PERSON_VALUES, PRIORITIES_TABLE, PROJECTS_TABLE, SECTIONS_TABLE, STATUSES_TABLE,
+    TAG_LINKS_TABLE, TASK_PEOPLE_TABLE, TASKS_TABLE, VALUES_TABLE, VIEW_PREFERENCES_TABLE,
+    change_event_group, dependency_group, emoji_group, field_group, folder_group, group_group,
+    priority_group, project_agent_group, project_group, section_group, status_group,
+    tag_link_group, task_group, task_person_group, value_group, view_preference_group,
 };
 
 /// `kind` of a working folder the project owns.
@@ -603,6 +603,22 @@ fn task_person_identity(value: &Value) -> Result<(), AdapterError> {
     }
 }
 
+/// The identity of a project agent names a project and an agent participant id.
+fn project_agent_identity(value: &Value) -> Result<(), AdapterError> {
+    let [project, agent] = fields(value, "project agent")?;
+    required(project, "project agent project")?;
+    match agent {
+        Field::Text(id) if is_agent_participant_key(id) => Ok(()),
+        _ => Err(AdapterError("project agent")),
+    }
+}
+
+/// Who added a project agent is a contact id or no one.
+fn project_agent_added(value: &Value) -> Result<(), AdapterError> {
+    let [added_by, _] = fields(value, "project agent added")?;
+    optional_person_id(added_by, "project agent added by")
+}
+
 /// A custom field value holds at most one scalar kind, or person entries and no scalar.
 fn validate_field_value(group: GroupId, value: &Value) -> Result<(), AdapterError> {
     if group == value_group::IDENTITY {
@@ -808,6 +824,8 @@ impl DomainAdapter for ProjectsAdapter {
             TASK_PEOPLE_TABLE if group == task_person_group::IDENTITY => {
                 task_person_identity(value)
             }
+            AGENTS_TABLE if group == project_agent_group::IDENTITY => project_agent_identity(value),
+            AGENTS_TABLE if group == project_agent_group::ADDED => project_agent_added(value),
             VIEW_PREFERENCES_TABLE if group == view_preference_group::IDENTITY => {
                 required_identity(value, "project view preference identity")
             }
@@ -1353,6 +1371,27 @@ mod tests {
             assert!(check(&person_value(Field::Null, &bad)).is_err());
         }
         assert!(check(&person_value(text("note"), &[member(PERSON)])).is_err());
+    }
+
+    #[test]
+    fn project_agents_name_a_project_an_agent_and_who_added_it() {
+        let adapter = ProjectsAdapter;
+        let identity = |project: Field, agent: Field| value(vec![project, agent]);
+        let added = |person: Field| value(vec![person, text("2026-12-04T00:00:00.000Z")]);
+        let check_identity = |candidate: &Value| {
+            adapter.validate(AGENTS_TABLE, project_agent_group::IDENTITY, candidate)
+        };
+        let check_added = |candidate: &Value| {
+            adapter.validate(AGENTS_TABLE, project_agent_group::ADDED, candidate)
+        };
+        assert!(check_identity(&identity(text("project-a"), text(AGENT))).is_ok());
+        for bad in [text(PERSON), text("agent:short"), Field::Null] {
+            assert!(check_identity(&identity(text("project-a"), bad)).is_err());
+        }
+        assert!(check_identity(&identity(Field::Null, text(AGENT))).is_err());
+        assert!(check_added(&added(text(PERSON))).is_ok());
+        assert!(check_added(&added(Field::Null)).is_ok());
+        assert!(check_added(&added(text(AGENT))).is_err());
     }
 
     #[test]

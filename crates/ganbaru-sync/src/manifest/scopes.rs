@@ -587,7 +587,9 @@ pub const MUSIC: &[TableScope] = &[
 /// folder, a directory on one person's device, stays personal under any project. Changing the project
 /// itself, its structure, custom field definitions, and shared views needs `manage_space`;
 /// changing tasks and their checklists, assignees, reviewers, dependencies, tags, values, and
-/// history needs `edit_tasks`, and a history row names its writer. A shared project holds no Focus playlist,
+/// history needs `edit_tasks`, and a history row names its writer. Adding an agent to the project
+/// needs `edit_tasks` and names the writer and an agent the writer published; only that person,
+/// or a writer holding `manage_space`, removes it. A shared project holds no Focus playlist,
 /// work environment, or blocker rule reference and a shared task no date reminder, as those
 /// point into or belong to one person's own data. A task, dependency, tag link, or value names
 /// only rows of its own space.
@@ -644,6 +646,13 @@ pub const PROJECTS: &[TableScope] = &[
         projects::TASK_PEOPLE_TABLE,
         &[column("task_id")],
         EDIT_TASKS.mentions(&["participant_id"]),
+    ),
+    under(
+        projects::AGENTS_TABLE,
+        &[column("project_id")],
+        EDIT_TASKS
+            .author("added_by_person_id")
+            .participants(&["agent_id"]),
     ),
     under(
         projects::DEPENDENCIES_TABLE,

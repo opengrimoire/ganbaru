@@ -173,8 +173,9 @@ pub async fn adopt_unattributed_activity(
 ///
 /// A personal project names the person's own agents, which no other member can resolve; a space
 /// accepts only people and agents published into it, so the baseline would restate rows every
-/// member's replica refuses. Agents already published into a space stay. Each removal is
-/// recorded in the task's history, and the whole removal is one transaction.
+/// member's replica refuses. Agents already published into a space stay. The project's roster
+/// drops the same agents without counting them. Each removal is recorded in the task's
+/// history, and the whole removal is one transaction.
 ///
 /// # Errors
 ///
@@ -193,6 +194,7 @@ pub async fn drop_agents_outside_space(
     let task_people = crate::task_people::drop_task_agents(&mut tx, project_id, keep).await?;
     let field_entries =
         crate::custom_fields::drop_person_field_agents(&mut tx, project_id, keep).await?;
+    crate::agents::drop_project_agents(&mut tx, project_id, keep).await?;
     tx.commit()
         .await
         .map_err(|e| format!("commit removing project agents: {e}"))?;

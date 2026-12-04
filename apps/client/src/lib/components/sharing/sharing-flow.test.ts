@@ -238,11 +238,15 @@ describe("request places", () => {
     expect(requestPlace({ kind: "issueCode", level: "can_view", accessEndsAt: null, share: null, delivery: "copy" })).toEqual({ kind: "code" });
     expect(requestPlace({ kind: "stopSharing" })).toEqual({ kind: "stop" });
     expect(requestPlace({ kind: "reload" })).toEqual({ kind: "list" });
+    expect(requestPlace({ kind: "sendAgain", personKey: "k" })).toEqual({ kind: "lapsed", personKey: "k" });
   });
 
   it("compares rows by key", () => {
     expect(samePlace({ kind: "row", key: "a" }, { kind: "row", key: "a" })).toBe(true);
     expect(samePlace({ kind: "row", key: "a" }, { kind: "row", key: "b" })).toBe(false);
+    expect(samePlace({ kind: "lapsed", personKey: "a" }, { kind: "lapsed", personKey: "a" })).toBe(true);
+    expect(samePlace({ kind: "lapsed", personKey: "a" }, { kind: "lapsed", personKey: "b" })).toBe(false);
+    expect(samePlace({ kind: "lapsed", personKey: "a" }, { kind: "row", key: "a" })).toBe(false);
     expect(samePlace({ kind: "invite" }, { kind: "code" })).toBe(false);
   });
 });

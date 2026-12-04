@@ -1063,6 +1063,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             crate::collaboration::commands::collaboration_leave,
             crate::collaboration::scoped::collaboration_scope_access,
             crate::collaboration::scoped::collaboration_set_access,
+            crate::collaboration::scoped::delivery::collaboration_send_lapsed_again,
             crate::collaboration::scoped::collaboration_set_restricted,
             crate::collaboration::scoped::collaboration_remove_person,
             crate::collaboration::channel_admins::collaboration_set_channel_admin,

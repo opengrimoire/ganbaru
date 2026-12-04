@@ -295,6 +295,7 @@ commands.allow = [
   "collaboration_revoke_code",
   "collaboration_scope_access",
   "collaboration_scope_codes",
+  "collaboration_send_lapsed_again",
   "collaboration_set_access",
   "collaboration_set_agent_grant",
   "collaboration_set_channel_admin",

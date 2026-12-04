@@ -617,6 +617,8 @@ export interface ScopeLapsedChange {
   change: (typeof LAPSED_CHANGES)[number];
   personKey: string;
   name: string | null;
+  /** Whether the change still fits the scope, so it can be sent again in one action instead of made anew. */
+  resendable: boolean;
 }
 
 /** How the changes of a shared scope travel, with at most one lapsed change for each person, newest first. */
@@ -771,6 +773,7 @@ function readScopeLapsedChange(value: unknown, label: string): ScopeLapsedChange
     change: readEnum(record.change, LAPSED_CHANGES, `${label}.change`),
     personKey: readString(record.personKey, `${label}.personKey`),
     name: readNullable(record.name, `${label}.name`, readString),
+    resendable: readBoolean(record.resendable, `${label}.resendable`),
   };
 }
 
@@ -857,6 +860,13 @@ export function setScopeRestricted(scope: ScopeRef, restricted: boolean): Promis
 /** Proposes removing a person from the scope; a person may always remove themselves. */
 export function removeMember(scope: ScopeRef, personKey: string): Promise<void> {
   return invokeCollaborationChange("collaboration_remove_person", () => undefined, {
+    request: { scope: scopeArg(scope), personKey },
+  });
+}
+
+/** Makes again the lapsed people change of this device that names the person, after the native side checks it still fits the scope. */
+export function sendLapsedAgain(scope: ScopeRef, personKey: string): Promise<void> {
+  return invokeCollaborationChange("collaboration_send_lapsed_again", () => undefined, {
     request: { scope: scopeArg(scope), personKey },
   });
 }

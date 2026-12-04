@@ -7,13 +7,22 @@ use super::{
     Runtime, ScopeAccessView, ScopeMemberView, Serialize, SpaceId, SqlitePool, capability_names,
     space_authorization, time_text,
 };
+#[cfg(desktop)]
+use super::{
+    Capabilities, IssuedState, Member, MemberStatus, ScopePersonRequest, ScopeTarget, emit_changed,
+    invitations_of_space, now_ms, own_person, parse_person_key, records_store, remove_person,
+    require_capability, set_access,
+};
 use crate::sync::SyncRuntime;
 use ganbaru_sync_replica::outbox::{Outbox, OutboxEntry, OutboxState};
 use ganbaru_sync_replica::relay::{MAX_RELAYED_PROPOSAL_AGE_MS, RelayProblem, RelayTarget};
 #[cfg(desktop)]
 use ganbaru_sync_replica::service::RelayNamingProblem;
+#[cfg(desktop)]
+use ganbaru_sync_replica::service::SpaceProposal;
 use ganbaru_sync_replica::service::SpaceStatus;
 use ganbaru_sync_replica::service::status::RelayDeliveryView;
+use std::collections::BTreeSet;
 
 /// How long after it was made a lapsed change still shows, so the notice does not outlast the
 /// change it is about.
@@ -96,6 +105,47 @@ struct LapsedChangeView {
     change: LapsedChange,
     person_key: String,
     name: Option<String>,
+    /// Whether the change still applies to the space as it stands, so sending it again in one
+    /// action makes sense. An addition whose invitation is no longer pending, an access change
+    /// of a person no longer recorded, and an access end already past need a new change.
+    resendable: bool,
+}
+
+/// What sending a lapsed people change again would do, judged against the space now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Resend {
+    /// The space already shows what the change asks for, so nothing is sent.
+    InEffect,
+    /// The change no longer fits the space, so the person makes a new one.
+    Stale,
+    /// The same change is proposed again.
+    Send,
+}
+
+/// Where the person a lapsed change names stands now.
+#[derive(Debug, Clone, Copy)]
+struct Standing {
+    /// The space records the person and has not removed them.
+    recorded: bool,
+    /// The space already shows what the change asks for.
+    in_effect: bool,
+    /// The person holds a pending invitation to the space.
+    invited: bool,
+}
+
+/// Judges sending `entry` again at `now_ms` for a person whose standing is `standing`.
+fn judge_resend(entry: &Entry, standing: Standing, now_ms: i64) -> Resend {
+    if standing.in_effect {
+        return Resend::InEffect;
+    }
+    let ends_in_past = |expires_at_ms: Option<i64>| expires_at_ms.is_some_and(|end| end <= now_ms);
+    let fits = match entry {
+        Entry::PersonAdmit(admit) => standing.invited && !ends_in_past(admit.expires_at_ms),
+        Entry::PersonAccess(access) => standing.recorded && !ends_in_past(access.expires_at_ms),
+        Entry::PersonRemove(_) => return Resend::Send,
+        _ => false,
+    };
+    if fits { Resend::Send } else { Resend::Stale }
 }
 
 /// What a lapsed change would have done.
@@ -185,16 +235,8 @@ fn in_effect(entry: &Entry, member: Option<&ScopeMemberView>) -> bool {
     }
 }
 
-/// The lapsed people changes among `entries` that the person should still make again, newest
-/// first and at most one for each person: an older change of a person, one made again since,
-/// and one the access list already shows are left out.
-fn lapsed_changes(
-    entries: &[OutboxEntry],
-    members: &[ScopeMemberView],
-    people: &PeopleSources,
-    space: SpaceId,
-    now_ms: i64,
-) -> Vec<LapsedChangeView> {
+/// The newest people change among `entries` for each person, keyed by the person's key text.
+fn newest_people_changes(entries: &[OutboxEntry]) -> BTreeMap<String, &OutboxEntry> {
     let mut newest: BTreeMap<String, &OutboxEntry> = BTreeMap::new();
     for entry in entries {
         let Some((person, _)) = people_change(&entry.proposal.proposal.entry) else {
@@ -205,26 +247,50 @@ fn lapsed_changes(
             *kept = entry;
         }
     }
-    let mut lapsed: Vec<_> = newest
+    newest
+}
+
+/// Whether `entry`, the newest people change of its person, lapsed recently enough to show.
+fn shows_lapsed(entry: &OutboxEntry, now_ms: i64) -> bool {
+    matches!(entry.state, OutboxState::Lapsed)
+        && now_ms.saturating_sub(entry.proposal.proposal.created_at_ms) <= LAPSED_SHOWN_MS
+}
+
+/// The lapsed people changes among `entries` that the person should still make again, newest
+/// first and at most one for each person: an older change of a person, one made again since,
+/// and one the access list already shows are left out. `invited` holds the key text of every
+/// person with a pending invitation to the space.
+fn lapsed_changes(
+    entries: &[OutboxEntry],
+    members: &[ScopeMemberView],
+    invited: &BTreeSet<String>,
+    people: &PeopleSources,
+    space: SpaceId,
+    now_ms: i64,
+) -> Vec<LapsedChangeView> {
+    let mut lapsed: Vec<_> = newest_people_changes(entries)
         .into_iter()
-        .filter(|(person_key, entry)| {
-            let proposal = &entry.proposal.proposal;
-            matches!(entry.state, OutboxState::Lapsed)
-                && now_ms.saturating_sub(proposal.created_at_ms) <= LAPSED_SHOWN_MS
-                && !in_effect(
-                    &proposal.entry,
-                    members
-                        .iter()
-                        .find(|member| member.person_key == *person_key),
-                )
-        })
+        .filter(|(_, entry)| shows_lapsed(entry, now_ms))
         .filter_map(|(person_key, entry)| {
             let proposal = &entry.proposal.proposal;
+            let member = members
+                .iter()
+                .find(|member| member.person_key == person_key);
+            let standing = Standing {
+                recorded: member.is_some_and(|member| member.status != "removed"),
+                in_effect: in_effect(&proposal.entry, member),
+                invited: invited.contains(&person_key),
+            };
+            let resend = judge_resend(&proposal.entry, standing, now_ms);
+            if resend == Resend::InEffect {
+                return None;
+            }
             let (person, change) = people_change(&proposal.entry)?;
             let view = LapsedChangeView {
                 change,
-                person_key,
                 name: people.resolve_in(Some(space), person).name,
+                person_key,
+                resendable: resend == Resend::Send,
             };
             Some((proposal.created_at_ms, view))
         })
@@ -245,7 +311,13 @@ pub(super) async fn with_delivery<R: Runtime>(
     mut view: ScopeAccessView,
 ) -> ScopeAccessView {
     if let Some(space) = space.filter(|_| view.sharing == "shared") {
-        let read = read_delivery(app, pool, space, people, now_ms, &view.members).await;
+        let invited: BTreeSet<String> = view
+            .invitations
+            .iter()
+            .filter(|invitation| invitation.state == "pending")
+            .map(|invitation| invitation.invitee_key.clone())
+            .collect();
+        let read = read_delivery(app, pool, space, people, now_ms, &view.members, &invited).await;
         view.delivery = Some(delivery_or_unknown(read, space));
     }
     view
@@ -269,6 +341,7 @@ fn delivery_or_unknown(
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn read_delivery<R: Runtime>(
     app: &AppHandle<R>,
     pool: &SqlitePool,
@@ -276,6 +349,7 @@ async fn read_delivery<R: Runtime>(
     people: &PeopleSources,
     now_ms: i64,
     members: &[ScopeMemberView],
+    invited: &BTreeSet<String>,
 ) -> Result<ScopeDeliveryView, CollaborationError> {
     let vault_id = crate::vault::active_vault_id(app)?;
     let (log, _) = space_authorization(pool, &vault_id, space).await?;
@@ -287,14 +361,132 @@ async fn read_delivery<R: Runtime>(
         status.and_then(unnamed_reason),
         vault_has_server(pool, &vault_id).await?,
     );
-    let path = crate::sync::sync_files(app, &vault_id)?
+    let outbox = load_outbox(app, &vault_id, space).await?;
+    let lapsed = lapsed_changes(outbox.entries(), members, invited, people, space, now_ms);
+    Ok(ScopeDeliveryView { relay, lapsed })
+}
+
+/// The outbox of `space` in the vault `vault_id`.
+async fn load_outbox<R: Runtime>(
+    app: &AppHandle<R>,
+    vault_id: &str,
+    space: SpaceId,
+) -> Result<Outbox, CollaborationError> {
+    let path = crate::sync::sync_files(app, vault_id)?
         .space(&space)
         .outbox_path();
-    let outbox = tauri::async_runtime::spawn_blocking(move || Outbox::load(&path))
+    tauri::async_runtime::spawn_blocking(move || Outbox::load(&path))
         .await
-        .map_err(|error| CollaborationError::Failed(format!("read the outbox: {error}")))??;
-    let lapsed = lapsed_changes(outbox.entries(), members, people, space, now_ms);
-    Ok(ScopeDeliveryView { relay, lapsed })
+        .map_err(|error| CollaborationError::Failed(format!("read the outbox: {error}")))?
+        .map_err(Into::into)
+}
+
+/// Whether the space already shows what the people change `entry` asks for, judged on the
+/// space's own member entry of the person.
+#[cfg(desktop)]
+fn member_in_effect(entry: &Entry, member: Option<&Member>) -> bool {
+    let active = member.filter(|member| member.status == MemberStatus::Active);
+    let holds = |capabilities, expires_at_ms: Option<i64>| {
+        active.is_some_and(|member| {
+            member.capabilities == capabilities && member.access_end_ms == expires_at_ms
+        })
+    };
+    match entry {
+        Entry::PersonAdmit(admit) => holds(admit.capabilities, admit.expires_at_ms),
+        Entry::PersonAccess(access) => holds(access.capabilities, access.expires_at_ms),
+        Entry::PersonRemove(_) => {
+            member.is_none_or(|member| member.status == MemberStatus::Removed)
+        }
+        _ => false,
+    }
+}
+
+/// Makes again the lapsed people change of this device that names a person of a scope, after
+/// checking it against the space as it stands: a change the space already shows sends nothing,
+/// and one that no longer fits is refused so the person makes a new one. The change goes
+/// through the same checks as when it was first made.
+#[cfg(desktop)]
+#[tauri::command]
+pub async fn collaboration_send_lapsed_again<R: Runtime>(
+    app: AppHandle<R>,
+    request: ScopePersonRequest,
+) -> Result<(), CollaborationError> {
+    let target = ScopeTarget::parse(&request.scope)?;
+    let person = parse_person_key(&request.person_key)?;
+    let now_ms = now_ms();
+    let pool = crate::contacts::contacts_pool(&app).await?;
+    let (own, _) = own_person(&app, &pool).await?;
+    let caller = require_capability(&pool, &target, &own, Capabilities::NONE, now_ms).await?;
+    let vault_id = crate::vault::active_vault_id(&app)?;
+    let outbox = load_outbox(&app, &vault_id, caller.space).await?;
+    let newest = newest_people_changes(outbox.entries());
+    let Some(lapsed) = newest
+        .get(&person.to_text())
+        .filter(|entry| shows_lapsed(entry, now_ms))
+    else {
+        return Err(CollaborationError::Refused(
+            "no lapsed change names this person".to_string(),
+        ));
+    };
+    let entry = lapsed.proposal.proposal.entry.clone();
+    let records = records_store::load(&pool).await?;
+    let invited = invitations_of_space(
+        &caller.space,
+        &records.ledger,
+        &records.inbox,
+        records.joins.values(),
+    )
+    .issued
+    .iter()
+    .any(|issued| {
+        matches!(issued.state, IssuedState::Pending)
+            && issued.invitation.invitation.invitee == person
+    });
+    let member = caller.member_of(&person);
+    let standing = Standing {
+        recorded: member.is_some_and(|member| member.status != MemberStatus::Removed),
+        in_effect: member_in_effect(&entry, member),
+        invited,
+    };
+    match (judge_resend(&entry, standing, now_ms), entry) {
+        (Resend::InEffect, _) => {
+            emit_changed(&app);
+            Ok(())
+        }
+        (Resend::Stale, _) => Err(CollaborationError::Refused(
+            "the lapsed change no longer fits the space, so make a new one".to_string(),
+        )),
+        (Resend::Send, Entry::PersonAccess(access)) => {
+            set_access(
+                &app,
+                &target,
+                &person,
+                access.capabilities,
+                access.expires_at_ms,
+                now_ms,
+            )
+            .await
+        }
+        (Resend::Send, Entry::PersonRemove(_)) => {
+            remove_person(&app, &target, &person, now_ms).await
+        }
+        (Resend::Send, entry @ Entry::PersonAdmit(_)) => {
+            let grants = caller.member.capabilities;
+            if !grants.grants(Capabilities::INVITE) && !grants.grants(Capabilities::MANAGE_MEMBERS)
+            {
+                return Err(CollaborationError::NotPermitted(
+                    "adding a person needs the invite capability".to_string(),
+                ));
+            }
+            app.state::<SyncRuntime>()
+                .request_space_proposal(caller.space, SpaceProposal::Sign(entry))?;
+            emit_changed(&app);
+            Ok(())
+        }
+        (Resend::Send, _) => Err(CollaborationError::Refused(
+            "only people changes are sent again".to_string(),
+        )),
+    }
 }
 
 #[cfg(test)]
@@ -367,7 +559,14 @@ mod tests {
     }
 
     fn lapsed(entries: &[OutboxEntry], members: &[ScopeMemberView]) -> Vec<LapsedChangeView> {
-        lapsed_changes(entries, members, &PeopleSources::default(), space(), NOW)
+        lapsed_changes(
+            entries,
+            members,
+            &BTreeSet::new(),
+            &PeopleSources::default(),
+            space(),
+            NOW,
+        )
     }
 
     #[test]
@@ -465,7 +664,7 @@ mod tests {
             serde_json::to_value(view).expect("serialize the view"),
             serde_json::json!({
                 "relay": { "kind": "failing", "problem": "claimLimit", "passAtMs": 7 },
-                "lapsed": [{ "change": "access", "personKey": person(7).to_text(), "name": null }],
+                "lapsed": [{ "change": "access", "personKey": person(7).to_text(), "name": null, "resendable": false }],
             })
         );
         assert_eq!(
@@ -539,5 +738,72 @@ mod tests {
         };
         assert_eq!(shown(LAPSED_SHOWN_MS), 1);
         assert_eq!(shown(LAPSED_SHOWN_MS + 1), 0);
+    }
+
+    #[test]
+    fn scope_delivery_offers_to_send_again_only_a_change_that_still_fits_the_space() {
+        let admit = |expires_at_ms| {
+            Entry::PersonAdmit(ganbaru_sync_contracts::PersonAdmit {
+                person_key: person(5),
+                capabilities: Capabilities::COMMENT,
+                expires_at_ms,
+            })
+        };
+        let standing = |recorded, in_effect, invited| Standing {
+            recorded,
+            in_effect,
+            invited,
+        };
+        assert_eq!(
+            judge_resend(&admit(None), standing(false, false, true), NOW),
+            Resend::Send
+        );
+        assert_eq!(
+            judge_resend(&admit(None), standing(false, false, false), NOW),
+            Resend::Stale,
+            "an addition whose invitation is no longer pending needs a new invitation"
+        );
+        assert_eq!(
+            judge_resend(&admit(Some(NOW)), standing(false, false, true), NOW),
+            Resend::Stale,
+            "an access end already past is not sent again"
+        );
+        assert_eq!(
+            judge_resend(&access(5), standing(true, false, false), NOW),
+            Resend::Send
+        );
+        assert_eq!(
+            judge_resend(&access(5), standing(false, false, false), NOW),
+            Resend::Stale,
+            "a person no longer recorded gets no access change"
+        );
+        assert_eq!(
+            judge_resend(&remove(5), standing(true, false, false), NOW),
+            Resend::Send
+        );
+        for entry in [admit(None), access(5), remove(5)] {
+            assert_eq!(
+                judge_resend(&entry, standing(true, true, true), NOW),
+                Resend::InEffect
+            );
+        }
+    }
+
+    #[test]
+    fn scope_delivery_marks_which_lapsed_changes_can_be_sent_again() {
+        let entries = [
+            entry(access(5), NOW - 20, OutboxState::Lapsed),
+            entry(access(6), NOW - 10, OutboxState::Lapsed),
+        ];
+        let mut gone = member(6, Vec::new());
+        gone.status = "removed";
+        let shown: Vec<_> = lapsed(&entries, &[member(5, Vec::new()), gone])
+            .into_iter()
+            .map(|view| (view.person_key, view.resendable))
+            .collect();
+        assert_eq!(
+            shown,
+            [(person(6).to_text(), false), (person(5).to_text(), true)]
+        );
     }
 }

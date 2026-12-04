@@ -579,6 +579,8 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             #[cfg(mobile)]
             crate::collaboration::mobile::collaboration_set_access,
             #[cfg(mobile)]
+            crate::collaboration::mobile::collaboration_send_lapsed_again,
+            #[cfg(mobile)]
             crate::collaboration::mobile::collaboration_set_restricted,
             #[cfg(mobile)]
             crate::collaboration::mobile::collaboration_remove_person,

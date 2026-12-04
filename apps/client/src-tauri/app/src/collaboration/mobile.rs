@@ -52,6 +52,8 @@ desktop_only!(
     collaboration_accept,
     /// Leaving a joined space.
     collaboration_leave,
+    /// Sending a lapsed people change again.
+    collaboration_send_lapsed_again,
     /// Changing a member's access.
     collaboration_set_access,
     /// Founding a restricted child space.

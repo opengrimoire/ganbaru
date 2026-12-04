@@ -80,6 +80,8 @@ export type ShareRequest =
   | { kind: "stopSharing" }
   /** Asks again for an earlier share inside a shared project to join it, after the project share left it out. */
   | { kind: "adoptEarlier"; share: ScopeRef }
+  /** Makes again a people change of this device that waited too long to be accepted, when it still fits the scope. */
+  | { kind: "sendAgain"; personKey: string }
   /** Reads the list again after a command already succeeded; never repeats the command. */
   | { kind: "reload" }
   /** Asks sync to run now and reads the list again, after sharing took too long to finish. */
@@ -220,6 +222,7 @@ export type RequestPlace =
   | { kind: "code" }
   | { kind: "stop" }
   | { kind: "list" }
+  | { kind: "lapsed"; personKey: string }
   | { kind: "finish" };
 
 /**
@@ -238,6 +241,8 @@ export function requestPlace(request: ShareRequest): RequestPlace {
       return { kind: "list" };
     case "finishSharing":
       return { kind: "finish" };
+    case "sendAgain":
+      return { kind: "lapsed", personKey: request.personKey };
     case "withdraw":
       return { kind: "row", key: `invitation:${request.invitationId}` };
     case "adoptEarlier":
@@ -253,7 +258,9 @@ export function requestPlace(request: ShareRequest): RequestPlace {
 /** Whether two places are the same, so a component can ask whether a spinner or error is its own. */
 export function samePlace(left: RequestPlace, right: RequestPlace): boolean {
   if (left.kind !== right.kind) return false;
-  return left.kind !== "row" || (right.kind === "row" && left.key === right.key);
+  if (left.kind === "row") return right.kind === "row" && left.key === right.key;
+  if (left.kind === "lapsed") return right.kind === "lapsed" && left.personKey === right.personKey;
+  return true;
 }
 
 /** Whether a ready dialog shows the finishing spinner, which must end in success, a stall, or a failure of its own. */

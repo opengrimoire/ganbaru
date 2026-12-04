@@ -1176,14 +1176,27 @@ pub async fn collaboration_set_access<R: Runtime>(
     let capabilities = parse_capabilities(&request.capabilities)?;
     let now_ms = now_ms();
     let expires_at_ms = parse_access_end(request.access_ends_at.as_deref(), now_ms)?;
-    let pool = crate::contacts::contacts_pool(&app).await?;
-    let (own, _) = own_person(&app, &pool).await?;
+    set_access(&app, &target, &person, capabilities, expires_at_ms, now_ms).await
+}
+
+/// Proposes `capabilities` until `expires_at_ms` as the access of `person` in `target`.
+#[cfg(desktop)]
+pub(super) async fn set_access<R: Runtime>(
+    app: &AppHandle<R>,
+    target: &ScopeTarget,
+    person: &PersonPublicKey,
+    capabilities: Capabilities,
+    expires_at_ms: Option<i64>,
+    now_ms: i64,
+) -> Result<(), CollaborationError> {
+    let pool = crate::contacts::contacts_pool(app).await?;
+    let (own, _) = own_person(app, &pool).await?;
     let caller =
-        require_capability(&pool, &target, &own, Capabilities::MANAGE_MEMBERS, now_ms).await?;
-    let entry = plan_set_access(&caller, &person, capabilities, expires_at_ms)?;
+        require_capability(&pool, target, &own, Capabilities::MANAGE_MEMBERS, now_ms).await?;
+    let entry = plan_set_access(&caller, person, capabilities, expires_at_ms)?;
     app.state::<SyncRuntime>()
         .request_space_proposal(caller.space, SpaceProposal::Sign(entry))?;
-    emit_changed(&app);
+    emit_changed(app);
     Ok(())
 }
 
@@ -1196,23 +1209,34 @@ pub async fn collaboration_remove_person<R: Runtime>(
 ) -> Result<(), CollaborationError> {
     let target = ScopeTarget::parse(&request.scope)?;
     let person = parse_person_key(&request.person_key)?;
-    let now_ms = now_ms();
-    let pool = crate::contacts::contacts_pool(&app).await?;
-    let (own, _) = own_person(&app, &pool).await?;
-    let caller = require_capability(&pool, &target, &own, Capabilities::NONE, now_ms).await?;
-    if person == own {
+    remove_person(&app, &target, &person, now_ms()).await
+}
+
+/// Proposes removing `person` from `target`, handing over or leaving the caller's channels
+/// first when the caller removes themselves.
+#[cfg(desktop)]
+pub(super) async fn remove_person<R: Runtime>(
+    app: &AppHandle<R>,
+    target: &ScopeTarget,
+    person: &PersonPublicKey,
+    now_ms: i64,
+) -> Result<(), CollaborationError> {
+    let pool = crate::contacts::contacts_pool(app).await?;
+    let (own, _) = own_person(app, &pool).await?;
+    let caller = require_capability(&pool, target, &own, Capabilities::NONE, now_ms).await?;
+    if *person == own {
         if target.kind == ScopeKind::ChatChannel
             && space_standing(&pool, &caller.space).await?.child_membership
                 == Some(SpaceMembership::Explicit)
         {
-            return super::channel_admins::leave_channel(&app, &caller, None).await;
+            return super::channel_admins::leave_channel(app, &caller, None).await;
         }
-        super::channel_admins::hand_over_channels(&app, &pool, &caller.space, &own, &[]).await?;
+        super::channel_admins::hand_over_channels(app, &pool, &caller.space, &own, &[]).await?;
     }
-    let entry = plan_remove(&caller, &person)?;
+    let entry = plan_remove(&caller, person)?;
     app.state::<SyncRuntime>()
         .request_space_proposal(caller.space, SpaceProposal::Sign(entry))?;
-    emit_changed(&app);
+    emit_changed(app);
     Ok(())
 }
 
@@ -2650,6 +2674,6 @@ pub(super) async fn transfer_ownership(
     Ok(caller.space)
 }
 
-mod delivery;
+pub(crate) mod delivery;
 #[cfg(test)]
 mod tests;

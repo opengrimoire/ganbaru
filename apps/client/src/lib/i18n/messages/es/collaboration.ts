@@ -277,6 +277,12 @@ export const collaboration = {
       access: (name: string) => `El cambio de acceso de ${name} esperó demasiado, así que hazlo de nuevo`,
       remove: (name: string) => `Quitar a ${name} esperó demasiado, así que hazlo de nuevo`,
     },
+    lapsedResend: {
+      add: (name: string) => `Agregar a ${name} esperó demasiado a ser aceptado`,
+      access: (name: string) => `El cambio de acceso de ${name} esperó demasiado a ser aceptado`,
+      remove: (name: string) => `Quitar a ${name} esperó demasiado a ser aceptado`,
+    },
+    sendAgain: "Enviar de nuevo",
   },
   inbox: {
     loading: "Cargando invitaciones",

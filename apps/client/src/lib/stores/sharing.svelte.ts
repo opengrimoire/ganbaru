@@ -7,6 +7,7 @@ import {
   normalizeCollaborationError,
   onCollaborationChanged,
   removeMember,
+  sendLapsedAgain,
   setMemberAccess,
   setScopeRestricted,
   shareScope,
@@ -266,6 +267,9 @@ async function runCommand(target: ShareTarget, request: ShareRequest): Promise<C
       return null;
     case "remove":
       await removeMember(scope, request.personKey);
+      return null;
+    case "sendAgain":
+      await sendLapsedAgain(scope, request.personKey);
       return null;
     case "withdraw":
       await withdrawInvitation(scope, request.invitationId);

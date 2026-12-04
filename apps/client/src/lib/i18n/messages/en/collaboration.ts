@@ -271,6 +271,12 @@ export const collaboration = {
       access: (name: string) => `The access change for ${name} waited too long, so make it again`,
       remove: (name: string) => `Removing ${name} waited too long, so remove them again`,
     },
+    lapsedResend: {
+      add: (name: string) => `Adding ${name} waited too long to be accepted`,
+      access: (name: string) => `The access change for ${name} waited too long to be accepted`,
+      remove: (name: string) => `Removing ${name} waited too long to be accepted`,
+    },
+    sendAgain: "Send again",
   },
   inbox: {
     loading: "Loading invitations",

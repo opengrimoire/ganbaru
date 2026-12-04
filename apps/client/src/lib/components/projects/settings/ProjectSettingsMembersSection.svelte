@@ -2,7 +2,7 @@
   import { onMount, untrack } from "svelte";
   import Plus from "@lucide/svelte/icons/plus";
   import UserRoundPlus from "@lucide/svelte/icons/user-round-plus";
-  import { loadScopeAccess, type CollaborationErrorCode, type ScopeAccess, type ScopeCode, type ScopeRef } from "$lib/api/collaboration";
+  import { loadScopeAccess, type CollaborationErrorCode, type ScopeAccess, type ScopeCode, type ScopeLapsedChange, type ScopeRef } from "$lib/api/collaboration";
   import type { ParticipantSelection } from "$lib/components/contacts/model";
   import MemberList from "$lib/components/contacts/MemberList.svelte";
   import MemberRow from "$lib/components/contacts/MemberRow.svelte";
@@ -373,6 +373,21 @@
   }
 </script>
 
+{#snippet lapsedChange(lapsed: ScopeLapsedChange)}
+  {@const name = lapsed.name ?? t("collaboration.share.unknownPerson")}
+  {#if lapsed.resendable && desktopActions}
+    {@const place: RequestPlace = { kind: "lapsed", personKey: lapsed.personKey }}
+    <Notice tone="warning" role="status" copy={false} message={t(`collaboration.connectivity.lapsedResend.${lapsed.change}`, name)}>
+      {#snippet actions()}
+        <button type="button" class="notice-action-text" disabled={sharing.blocked} aria-busy={isAt(pendingPlace, place) || undefined} onclick={() => submit({ kind: "sendAgain", personKey: lapsed.personKey })}>{t("collaboration.connectivity.sendAgain")}</button>
+      {/snippet}
+    </Notice>
+    {@render placeFailure(place)}
+  {:else}
+    <Notice tone="warning" role="status" copy={false} message={t(`collaboration.connectivity.lapsed.${lapsed.change}`, name)} />
+  {/if}
+{/snippet}
+
 {#snippet placeFailure(wanted: RequestPlace)}
   {@const entry = failureAt(wanted)}
   {#if entry !== null}
@@ -447,7 +462,7 @@
     {@render placeFailure({ kind: "invite" })}
 
     {#each access.delivery?.lapsed ?? [] as lapsed (lapsed.personKey)}
-      <Notice tone="warning" role="status" copy={false} message={t(`collaboration.connectivity.lapsed.${lapsed.change}`, lapsed.name ?? t("collaboration.share.unknownPerson"))} />
+      {@render lapsedChange(lapsed)}
     {/each}
 
 

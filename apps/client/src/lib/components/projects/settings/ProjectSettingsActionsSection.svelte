@@ -88,7 +88,7 @@
     <span>{starred ? t("common.removeFromFavorites") : t("common.addToFavorites")}</span>
   </button>
   {#if canStop}
-    <button type="button" class="menu-item menu-item-destructive" disabled={sharing.busy} aria-busy={stopping} data-project-members-stop onclick={() => void stopSharing()}>
+    <button type="button" class="menu-item menu-item-destructive" disabled={sharing.blocked} aria-busy={stopping} data-project-members-stop onclick={() => void stopSharing()}>
       {#if stopping}<Loading layout="inline" delay={0} />{:else}<Link2Off />{/if}
       <span>{t("collaboration.share.stop.action")}</span>
     </button>

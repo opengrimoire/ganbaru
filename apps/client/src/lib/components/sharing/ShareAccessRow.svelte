@@ -48,11 +48,11 @@
     grantableLevels: readonly GrantableAccessLevel[];
     /** When the viewer's own access ends; an end date offered here never goes past it. */
     ownAccessEndsAt: UtcTimestamp | null;
-    /** Whether this device anchors the scope; ownership transfer needs it. */
+    /** Whether this device anchors the scope; ownership transfer needs it, and a change made elsewhere waits for the anchor. */
     anchoredHere: boolean;
     /** An ownership offer to this person is waiting for their answer. */
     ownershipOffered: boolean;
-    /** Another change is running, so the controls wait. */
+    /** Another change has been running long enough that the controls show as waiting. */
     disabled: boolean;
     /** This row's change is the one running. */
     pending: boolean;
@@ -80,6 +80,16 @@
     return timestamp === null ? null : formatShortTimestamp(timestamp, timeZone);
   }
 
+  /**
+   * Says that a change asked for here still waits: a removal always, since the row stays until it applies, and a new
+   * access only when another computer anchors the item and must be on to apply it.
+   */
+  function waitingNote(): string | null {
+    if (row.waiting === "remove") return t(anchoredHere ? "collaboration.share.status.removing" : "collaboration.share.status.removalWaits");
+    if (row.waiting === "access" && !anchoredHere) return t("collaboration.share.status.changeWaits");
+    return null;
+  }
+
   const caption = $derived.by(() => {
     const parts: string[] = [];
     if (row.kind === "pending") parts.push(t("collaboration.share.status.joining"));
@@ -94,6 +104,8 @@
     const ends = row.kind === "expired" ? null : momentText(row.accessEndsAt);
     if (ends !== null) parts.push(t("collaboration.share.status.endsOn", ends));
     if (ownershipOffered) parts.push(t("collaboration.share.status.ownershipOffered"));
+    const waiting = waitingNote();
+    if (waiting !== null) parts.push(waiting);
     return parts.length === 0 ? null : parts.join(" · ");
   });
   const levelLabel = $derived.by(() => {
@@ -159,7 +171,7 @@
 <MemberRow name={displayName} subtitle={addedFullName([displayName], fullName)} detail={caption} stacked>
   {#snippet avatar()}<SharePersonAvatar personKey={row.personKey} name={displayName} hue={row.hue} isSelf={row.isSelf} size={AVATAR_SIZE} />{/snippet}
   {#snippet trailing()}
-    {#if pending}<Loading layout="inline" delay={0} label={t("collaboration.share.loading")} />{/if}
+    {#if pending}<Loading layout="inline" label={t("collaboration.share.loading")} />{/if}
     {#if showLevelPicker && currentLevel !== null}
       <Select
         class="w-auto"

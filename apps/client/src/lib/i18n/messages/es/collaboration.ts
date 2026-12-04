@@ -92,6 +92,9 @@ export const collaboration = {
       custom: "Acceso personalizado",
       endsOn: (date: string) => `Hasta ${date}`,
       ownershipOffered: "Propiedad ofrecida",
+      changeWaits: "Se aplica cuando la computadora del propietario esté encendida",
+      removing: "Quitando",
+      removalWaits: "Se quita cuando la computadora del propietario esté encendida",
     },
     level: {
       can_view: "Puede ver",

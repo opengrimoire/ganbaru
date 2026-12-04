@@ -24,6 +24,7 @@ import type { UtcTimestamp } from "$lib/chat/contracts";
 import { capabilitiesForLevel } from "$lib/components/contacts/model";
 import { defaultCodeExpiry } from "$lib/components/sharing/code-expiry";
 import {
+  BUSY_REVEAL_DELAY_MS,
   CLOSED_SHARE_STATE,
   SHARE_FINISH_TIMEOUT_MS,
   canRetry,
@@ -54,6 +55,12 @@ import {
   type EarlierAnswers,
   type ShownEarlierShare,
 } from "$lib/components/sharing/sharing-flow";
+import {
+  NO_REQUESTED_CHANGES,
+  settleRequestedChanges,
+  withRequestedChange,
+  type RequestedChanges,
+} from "$lib/components/sharing/requested-changes";
 import { writeTextToClipboard } from "$lib/utils/clipboard";
 import { onActiveVaultIdentityChange } from "$lib/vault/active-vault";
 
@@ -87,6 +94,17 @@ let staleWhileBusy = false;
 /** Orders quiet refreshes against each other: only the latest one started may land. */
 let latestRefresh = 0;
 let changeListener: Promise<UnlistenFn> | null = null;
+/**
+ * The member changes this dialog asked for that the list does not show yet, for the scope it shows; each is dropped once
+ * a read reflects it, and all of them when the dialog opens another scope or closes.
+ */
+let requested = $state.raw<RequestedChanges>(NO_REQUESTED_CHANGES);
+/**
+ * The token of a load or change that ran past `BUSY_REVEAL_DELAY_MS`, so the controls it holds show as disabled; a
+ * change that ends sooner never dims the rows it does not touch.
+ */
+let slowToken = $state<number | null>(null);
+let slowTimer: { token: number; handle: ReturnType<typeof setTimeout> } | null = null;
 /**
  * The latest answer the share and ask-again commands gave for each earlier share, by project scope key, kept while the
  * app runs so a join still waiting for its anchor reads as waiting each time the dialog opens.
@@ -134,6 +152,27 @@ function syncFinishTimer(): void {
   };
 }
 
+/**
+ * Marks the running load or change as slow once it outlasts `BUSY_REVEAL_DELAY_MS`, and forgets the mark when the
+ * phase moves on.
+ */
+function syncSlowTimer(): void {
+  const current = state;
+  const token = current.phase === "loading" || current.phase === "submitting" ? current.token : null;
+  if (token !== null && (slowToken === token || slowTimer?.token === token)) return;
+  if (slowTimer !== null) clearTimeout(slowTimer.handle);
+  slowTimer = null;
+  slowToken = null;
+  if (token === null) return;
+  slowTimer = {
+    token,
+    handle: setTimeout(() => {
+      slowTimer = null;
+      slowToken = token;
+    }, BUSY_REVEAL_DELAY_MS),
+  };
+}
+
 onActiveVaultIdentityChange(() => {
   close();
   earlierAnswers = {};
@@ -152,6 +191,9 @@ function showToast(draft: ToastDraft): void {
 function dispatch(event: ShareEvent): void {
   state = transition(state, event);
   syncFinishTimer();
+  syncSlowTimer();
+  const access = shareAccess(state);
+  if (access !== null) requested = settleRequestedChanges(requested, access);
   if ((state.phase === "ready" || state.phase === "submitting") && state.summary.status === "loading" && state.summary.token !== startedSummary) {
     startedSummary = state.summary.token;
     void loadSummary(state.target, state.summary.token);
@@ -305,6 +347,7 @@ async function run(target: ShareTarget, token: number, request: ShareRequest, be
     dispatch({ type: "failed", token, error: failure, retry: withoutShare(request), access: after, earlier });
     return "done";
   }
+  if (!isSelfRemoval(before, request)) requested = withRequestedChange(requested, request);
   if (isSelfRemoval(before, request)) {
     if (state.phase === "submitting" && state.token === token) {
       close();
@@ -365,6 +408,7 @@ function stopListening(): void {
 function open(target: ShareTarget): void {
   const token = newToken();
   staleWhileBusy = false;
+  requested = NO_REQUESTED_CHANGES;
   dispatch({ type: "open", target, token });
   startListening();
   void load(target, token);
@@ -372,6 +416,7 @@ function open(target: ShareTarget): void {
 
 function close(): void {
   staleWhileBusy = false;
+  requested = NO_REQUESTED_CHANGES;
   dispatch({ type: "close" });
   stopListening();
 }
@@ -431,6 +476,17 @@ export function getSharing() {
     get state(): ShareState { return state; },
     get access(): ScopeAccess | null { return shareAccess(state); },
     get busy(): boolean { return isShareBusy(state); },
+    /**
+     * Whether the running load or change has lasted long enough that the controls it holds show as disabled. Until
+     * then they look as they were, and a change asked for meanwhile is ignored like any other while one runs.
+     */
+    get blocked(): boolean {
+      return state.phase === "loading" || (state.phase === "submitting" && slowToken === state.token);
+    },
+    /** The member changes to show as asked for: those the list does not reflect yet, and the one running now. */
+    get requested(): RequestedChanges {
+      return state.phase === "submitting" ? withRequestedChange(requested, state.request) : requested;
+    },
     get summary(): ShareSummary | null { return shareSummaryOf(state); },
     get membership(): ChildMembership { return shareMembership(state); },
     get keepSeparate(): readonly ScopeRef[] { return shareKeepSeparate(state); },

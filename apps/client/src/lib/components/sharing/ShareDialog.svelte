@@ -80,7 +80,7 @@
   const title = $derived(target.title);
   const flow = $derived(sharing.state);
   const access = $derived(sharing.access);
-  const view = $derived(access === null ? null : buildAccessView(access));
+  const view = $derived(access === null ? null : buildAccessView(access, sharing.requested));
   const choice = $derived(sharing.choice);
   const summaryRead = $derived(flow.phase === "ready" || flow.phase === "submitting" ? flow.summary : null);
   const isPrivate = $derived(access?.sharing === "private");
@@ -344,7 +344,7 @@
           {choice}
           membership={sharing.membership}
           kept={sharing.keepSeparate}
-          disabled={sharing.busy}
+          disabled={sharing.blocked}
           onChooseMembership={(membership) => sharing.chooseMembership(membership)}
           onKeepSeparate={(share, separate) => sharing.setKeepSeparate(share, separate)}
           onRetrySummary={() => sharing.retrySummary()}
@@ -370,7 +370,7 @@
           listedKeys={listedPersonKeys(view)}
           level={inviteLevel}
           grantableLevels={view.grantableLevels}
-          disabled={sharing.busy}
+          disabled={sharing.blocked}
           pending={isAt(pendingPlace, { kind: "invite" })}
           onLevelChange={(level) => { chosenLevel = level; }}
           onInvite={invite}
@@ -396,7 +396,7 @@
               ownAccessEndsAt={view.ownAccessEndsAt}
               anchoredHere={view.anchoredHere}
               ownershipOffered={sentOffers.has(row.personKey)}
-              disabled={sharing.busy}
+              disabled={sharing.blocked}
               pending={isAt(pendingPlace, { kind: "row", key: row.key })}
               failure={failureAt({ kind: "row", key: row.key })}
               editor={rowEditorFor(editor, row.key)}
@@ -405,7 +405,7 @@
             />
           {:else}
             <ShareAccessRow
-              row={{ key: "self", kind: "owner", personKey: "", name: localName, hue: 0, isSelf: true, level: "owner", capabilities: [], accessEndsAt: null, expiresAt: null, parentTitle: null, foundedPrivateChannels: 0, invitationId: null, actions: { setLevel: false, setEndDate: false, remove: false, withdraw: false, restore: false, transfer: "none" } }}
+              row={{ key: "self", kind: "owner", personKey: "", name: localName, hue: 0, isSelf: true, level: "owner", capabilities: [], accessEndsAt: null, expiresAt: null, parentTitle: null, foundedPrivateChannels: 0, invitationId: null, waiting: null, actions: { setLevel: false, setEndDate: false, remove: false, withdraw: false, restore: false, transfer: "none" } }}
               displayName={localName}
               fullName={ownFullName}
               grantableLevels={[]}
@@ -442,7 +442,7 @@
         <EarlierShareList
           shares={sharing.earlierShares}
           stillOut={sharing.earlierStillOut}
-          disabled={sharing.busy}
+          disabled={sharing.blocked}
           pendingKey={sharing.pending?.kind === "adoptEarlier" ? earlierShareKey(sharing.pending.share) : null}
           failureFor={(key) => failureAt({ kind: "row", key: `earlier:${key}` })}
           onAdopt={desktopActions && access.sharing === "shared" && view.anchoredHere ? adoptEarlier : undefined}
@@ -460,7 +460,7 @@
         <ShareScopeCodes
           state={codesState}
           heading={t("collaboration.share.codes.heading")}
-          disabled={sharing.busy}
+          disabled={sharing.blocked}
           onRevoke={(code) => void revokeCode(code)}
           grantableLevels={view?.grantableLevels ?? []}
           {editor}
@@ -488,7 +488,7 @@
         {#if showCode || showStop || showCodesAction}
           <div class="flex flex-wrap items-center justify-between gap-2">
             {#if showCode}
-              <button type="button" class="menu-item -mx-2 w-auto" disabled={sharing.busy} aria-busy={isAt(pendingPlace, { kind: "code" })} onclick={copyCode}>
+              <button type="button" class="menu-item -mx-2 w-auto" disabled={sharing.blocked} aria-busy={isAt(pendingPlace, { kind: "code" })} onclick={copyCode}>
                 {#if isAt(pendingPlace, { kind: "code" })}<Loading layout="inline" delay={0} />{:else}<Link size={14} aria-hidden="true" />{/if}
                 <span>{t("collaboration.share.invite.copyCode")}</span>
               </button>
@@ -500,7 +500,7 @@
               </button>
             {/if}
             {#if showStop}
-              <button type="button" class="menu-item menu-item-destructive -mx-2 ms-auto w-auto" disabled={sharing.busy} aria-busy={isAt(pendingPlace, { kind: "stop" })} onclick={stopSharing}>
+              <button type="button" class="menu-item menu-item-destructive -mx-2 ms-auto w-auto" disabled={sharing.blocked} aria-busy={isAt(pendingPlace, { kind: "stop" })} onclick={stopSharing}>
                 {#if isAt(pendingPlace, { kind: "stop" })}<Loading layout="inline" delay={0} />{/if}
                 <span>{t("collaboration.share.stop.action")}</span>
               </button>

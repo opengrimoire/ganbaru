@@ -86,6 +86,9 @@ export const collaboration = {
       custom: "Custom access",
       endsOn: (date: string) => `Until ${date}`,
       ownershipOffered: "Ownership offered",
+      changeWaits: "Applies once the owner's computer is on",
+      removing: "Removing",
+      removalWaits: "Removed once the owner's computer is on",
     },
     level: {
       can_view: "Can view",

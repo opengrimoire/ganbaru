@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ScopeAccess, ScopeInvitation, ScopeMember } from "$lib/api/collaboration";
+import { capabilitiesForLevel } from "$lib/components/contacts/model";
 import { buildAccessView, clampEndsAt, grantableLevelsFor, groupAccessRows, inviteLevelFor, projectGuests, readOnlyRow } from "./access-list";
 
 function member(partial: Partial<ScopeMember> & { personKey: string }): ScopeMember {
@@ -225,6 +226,27 @@ describe("buildAccessView", () => {
     expect(clampEndsAt(null, own)).toBe(own);
     expect(clampEndsAt("2027-01-01T00:00:00.000Z", own)).toBe(own);
     expect(clampEndsAt("2026-12-01T00:00:00.000Z", own)).toBe("2026-12-01T00:00:00.000Z");
+  });
+
+  it("shows an asked-for access as applied and says it waits until the list reflects it", () => {
+    const read = access({ members: [member({ personKey: "bob", level: "can_comment", capabilities: ["comment"] }), member({ personKey: "carol" })] });
+    const view = buildAccessView(read, { bob: { kind: "access", capabilities: capabilitiesForLevel("can_view"), accessEndsAt: null } });
+    expect(view.rows.find((row) => row.personKey === "bob")).toMatchObject({ level: "can_view", capabilities: [], waiting: "access" });
+    expect(view.rows.find((row) => row.personKey === "carol")).toMatchObject({ level: "can_edit", waiting: null });
+  });
+
+  it("shows a restored person active again and a person on the way out with no further change", () => {
+    const now = Date.parse("2026-12-04T12:00:00Z");
+    const read = access({ members: [member({ personKey: "bob", status: "expired" }), member({ personKey: "carol" })] });
+    const view = buildAccessView(read, {
+      bob: { kind: "access", capabilities: ["comment"], accessEndsAt: "2026-12-10T00:00:00Z" },
+      carol: { kind: "remove" },
+    }, now);
+    expect(view.rows.find((row) => row.personKey === "bob")).toMatchObject({ kind: "direct", waiting: "access" });
+    expect(view.rows.find((row) => row.personKey === "carol")).toMatchObject({
+      waiting: "remove",
+      actions: { setLevel: false, setEndDate: false, remove: false, withdraw: false, restore: false, transfer: "none" },
+    });
   });
 });
 

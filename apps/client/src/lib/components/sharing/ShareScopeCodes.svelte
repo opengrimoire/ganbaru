@@ -15,6 +15,7 @@
   import { rowEditorFor, withRowEditor, type RowEditorState } from "./row-editor";
   import { changeRenewsCode, codeRowKey, shownCodeAccess, type ScopeCodesState } from "./scope-codes";
   import ShareRowMenu from "./ShareRowMenu.svelte";
+  import { BUSY_REVEAL_DELAY_MS } from "./sharing-flow";
 
   /**
    * The invite codes this computer made for the item and nobody has finished joining with, as rows beside the people
@@ -63,6 +64,18 @@
   const headingId = $props.id();
   const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const busy = $derived(disabled || codes.change.kind === "running");
+  /** The token of a code change that ran past `BUSY_REVEAL_DELAY_MS`, so the other rows show it holds them. */
+  let slowChange = $state<number | null>(null);
+  /** What the controls show: disabled for the dialog's own wait, or for a code change only once it is slow. */
+  const blocked = $derived(disabled || (codes.change.kind === "running" && slowChange === codes.change.token));
+
+  $effect(() => {
+    const change = codes.change;
+    if (change.kind !== "running") return;
+    const timer = setTimeout(() => { slowChange = change.token; }, BUSY_REVEAL_DELAY_MS);
+    return () => clearTimeout(timer);
+  });
+
   const levelOptions = $derived(grantableLevels.map((level) => ({
     value: level,
     label: t(`collaboration.share.level.${level}`),
@@ -156,7 +169,7 @@
               />
             {/if}
             {#if running !== null && running.kind === "setAccess" && running.renew === null}
-              <Loading layout="inline" delay={0} label={t("collaboration.share.loading")} />
+              <Loading layout="inline" label={t("collaboration.share.loading")} />
             {/if}
             {#if level !== null}
               <Select
@@ -167,7 +180,7 @@
                 value={level}
                 options={levelOptions}
                 ariaLabel={t("collaboration.share.codes.level")}
-                disabled={busy}
+                disabled={blocked}
                 onChange={(value) => changeLevel(code, value)}
               />
             {/if}
@@ -175,13 +188,13 @@
               <ShareRowMenu
                 label={t("collaboration.share.codes.menu")}
                 open={rowEditorFor(editor, codeRowKey(code.id)).kind === "menu"}
-                disabled={busy}
+                disabled={blocked}
                 inside={[expiryPanel]}
                 onOpenChange={(open) => setMenu(code, open)}
               >
                 <CodeExpirySubmenu
                   expiresAt={code.expiresAt}
-                  disabled={busy}
+                  disabled={blocked}
                   bind:panel={expiryPanel}
                   onChoose={(expiresAt) => reissue(code, expiresAt)}
                   onCancel={() => setMenu(code, false)}
@@ -189,14 +202,14 @@
               </ShareRowMenu>
             {/if}
             {#if running !== null && running.kind === "revoke"}
-              <Loading layout="inline" delay={0} label={t("collaboration.share.loading")} />
+              <Loading layout="inline" label={t("collaboration.share.loading")} />
             {:else}
               <button
                 type="button"
                 class="code-icon"
                 aria-label={t("collaboration.share.codes.revoke")}
                 data-app-tooltip={t("collaboration.share.codes.revoke")}
-                disabled={busy}
+                disabled={blocked}
                 data-share-code-revoke
                 onclick={() => onRevoke(code)}
               ><X size={14} /></button>

@@ -85,6 +85,12 @@ export type ShareRequest =
   /** Asks sync to run now and reads the list again, after sharing took too long to finish. */
   | { kind: "finishSharing" };
 
+/**
+ * How long a load or change runs before the controls it holds show as disabled. A change that ends sooner, as most do,
+ * leaves the rows it does not touch as they were instead of dimming them all for a moment.
+ */
+export const BUSY_REVEAL_DELAY_MS = 300;
+
 /** How long a share may stay finishing before the dialog says it didn't finish and offers a retry. */
 export const SHARE_FINISH_TIMEOUT_MS = 30_000;
 

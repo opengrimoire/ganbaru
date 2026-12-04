@@ -75,7 +75,7 @@
   const scope = $derived<ScopeRef>({ kind: "project", rootKey: projectId });
   const flow = $derived(sharing.state);
   const access = $derived(sharing.access);
-  const view = $derived(access === null ? null : buildAccessView(access));
+  const view = $derived(access === null ? null : buildAccessView(access, sharing.requested));
   const choice = $derived(sharing.choice);
   const summaryRead = $derived(flow.phase === "ready" || flow.phase === "submitting" ? flow.summary : null);
   const isPrivate = $derived(access?.sharing === "private");
@@ -379,7 +379,7 @@
         aria-haspopup="dialog"
         aria-expanded={pickerOpen}
         aria-busy={inviting}
-        disabled={sharing.busy}
+        disabled={sharing.blocked}
         data-project-members-add
         onclick={() => { pickerOpen = !pickerOpen; }}
       >
@@ -403,7 +403,7 @@
         {choice}
         membership={sharing.membership}
         kept={sharing.keepSeparate}
-        disabled={sharing.busy}
+        disabled={sharing.blocked}
         onChooseMembership={(membership) => sharing.chooseMembership(membership)}
         onKeepSeparate={(share, separate) => sharing.setKeepSeparate(share, separate)}
         onRetrySummary={() => sharing.retrySummary()}
@@ -445,7 +445,7 @@
           ownAccessEndsAt={view.ownAccessEndsAt}
           anchoredHere={view.anchoredHere}
           ownershipOffered={sentOffers.has(row.personKey)}
-          disabled={sharing.busy}
+          disabled={sharing.blocked}
           pending={isAt(pendingPlace, { kind: "row", key: row.key })}
           failure={failureAt({ kind: "row", key: row.key })}
           editor={rowEditorFor(editor, row.key)}
@@ -464,7 +464,7 @@
       {#if showCodes && codesState !== null}
         <ShareScopeCodes
           state={codesState}
-          disabled={sharing.busy}
+          disabled={sharing.blocked}
           grantableLevels={view.grantableLevels}
           onRevoke={(code) => void revokeCode(code)}
           {editor}
@@ -482,7 +482,7 @@
           type="button"
           class="row-text-action members-generate self-start"
           aria-busy={generating}
-          disabled={sharing.busy}
+          disabled={sharing.blocked}
           data-project-members-generate-code
           onclick={generateCode}
         >
@@ -513,7 +513,7 @@
       <EarlierShareList
         shares={sharing.earlierShares}
         stillOut={sharing.earlierStillOut}
-        disabled={sharing.busy}
+        disabled={sharing.blocked}
         pendingKey={sharing.pending?.kind === "adoptEarlier" ? earlierShareKey(sharing.pending.share) : null}
         failureFor={(key) => failureAt({ kind: "row", key: `earlier:${key}` })}
         onAdopt={desktopActions && view.anchoredHere ? (share) => void submit({ kind: "adoptEarlier", share }) : undefined}

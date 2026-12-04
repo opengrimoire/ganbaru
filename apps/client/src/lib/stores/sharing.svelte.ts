@@ -22,6 +22,7 @@ import {
 import { syncNow } from "$lib/api/sync";
 import type { UtcTimestamp } from "$lib/chat/contracts";
 import { capabilitiesForLevel } from "$lib/components/contacts/model";
+import { defaultCodeExpiry } from "$lib/components/sharing/code-expiry";
 import {
   CLOSED_SHARE_STATE,
   SHARE_FINISH_TIMEOUT_MS,
@@ -212,7 +213,7 @@ async function runCommand(target: ShareTarget, request: ShareRequest): Promise<C
         title,
         capabilities: capabilitiesForLevel(request.level),
         accessEndsAt: request.accessEndsAt,
-      });
+      }, defaultCodeExpiry(request.level, Date.now()));
       return request.delivery === "copy" ? { kind: "code", text: code.text, expiresAt: code.expiresAt } : null;
     }
     case "setLevel":

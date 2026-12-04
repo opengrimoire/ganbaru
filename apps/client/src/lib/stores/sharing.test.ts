@@ -365,8 +365,13 @@ describe("sharing store", () => {
     store.open(projectOne);
     await settle();
     await store.submit({ kind: "issueCode", level: "can_edit", accessEndsAt: null, share: null, delivery: "list" });
-    expect(api.createInvitationCode).toHaveBeenCalled();
+    expect(api.createInvitationCode).toHaveBeenLastCalledWith(expect.anything(), expect.anything(), null);
     expect(clipboard.writeTextToClipboard).not.toHaveBeenCalled();
+    await store.submit({ kind: "issueCode", level: "full_access", accessEndsAt: null, share: null, delivery: "list" });
+    const fullAccessExpiry = api.createInvitationCode.mock.lastCall?.[2];
+    expect(typeof fullAccessExpiry).toBe("string");
+    expect(Date.parse(String(fullAccessExpiry)) - Date.now()).toBeGreaterThan(23 * 3_600_000);
+    expect(Date.parse(String(fullAccessExpiry)) - Date.now()).toBeLessThanOrEqual(24 * 3_600_000);
     expect(store.state).toMatchObject({ result: { kind: "none" } });
     store.close();
   });

@@ -55,7 +55,7 @@
       "maxSourceModules": 494
     }
   ],
-  "maxTotalSourceModules": 1715,
+  "maxTotalSourceModules": 1716,
   "requiredMobileModules": [
     "src/main.ts",
     "src/main-mobile.ts",

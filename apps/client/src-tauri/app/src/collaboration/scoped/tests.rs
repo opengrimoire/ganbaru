@@ -490,6 +490,11 @@ async fn transfer_refuses_a_space_with_child_spaces() {
     assert_eq!(transfer(2, 3).await, Err("not_permitted"));
     assert_eq!(transfer(1, 1).await, Err("refused"));
     assert_eq!(transfer(1, 4).await, Err("refused"), "expired candidate");
+    assert_eq!(
+        transfer(1, 9).await,
+        Err("refused"),
+        "someone outside the space"
+    );
     assert_eq!(transfer(1, 3).await, Ok(shared));
     insert_space(&pool, space(7), Some(shared), true).await;
     assert_eq!(transfer(1, 3).await, Err("has_child_spaces"));

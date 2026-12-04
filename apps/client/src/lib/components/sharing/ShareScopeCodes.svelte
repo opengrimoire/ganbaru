@@ -10,7 +10,7 @@
   import Select from "$lib/components/ui/Select.svelte";
   import { formatDateTime } from "$lib/i18n/formatters";
   import { getLocalization } from "$lib/i18n/translator.svelte";
-  import { shownCodeAccess, type ScopeCodesState } from "./scope-codes";
+  import { changeRenewsCode, shownCodeAccess, type ScopeCodesState } from "./scope-codes";
 
   /**
    * The invite codes this computer made for the item and nobody has finished joining with, as rows beside the people
@@ -113,7 +113,7 @@
             {#if code.state === "redeemed"}
               <button type="button" class="row-text-action row-text-action-primary" {disabled} onclick={onReview}>{t("collaboration.share.codes.review")}</button>
             {/if}
-            {#if running !== null && running.kind === "setAccess"}
+            {#if running !== null && running.kind === "setAccess" && running.renew === null}
               <Loading layout="inline" delay={0} label={t("collaboration.share.loading")} />
             {/if}
             {#if level !== null}
@@ -135,7 +135,7 @@
                 label={t("collaboration.share.codes.copy")}
                 copiedLabel={t("collaboration.share.codes.copied")}
                 failedLabel={t("collaboration.share.codes.copyFailed")}
-                spinning={running !== null && running.kind === "reissue"}
+                spinning={running !== null && changeRenewsCode(running)}
               />
             {/if}
             {#if running !== null && running.kind === "revoke"}

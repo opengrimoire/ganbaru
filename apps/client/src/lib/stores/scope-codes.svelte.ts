@@ -20,6 +20,8 @@ import {
   type ScopeCodesEvent,
   type ScopeCodesState,
 } from "$lib/components/sharing/scope-codes";
+import { expiryAfterLevelChange } from "$lib/components/sharing/code-expiry";
+import { levelForCapabilities } from "$lib/components/contacts/model";
 import { onActiveVaultIdentityChange } from "$lib/vault/active-vault";
 
 /**
@@ -31,8 +33,13 @@ import { onActiveVaultIdentityChange } from "$lib/vault/active-vault";
 let state = $state.raw<ScopeCodesState>(CLOSED_SCOPE_CODES);
 let nextToken = 0;
 let changeListener: Promise<UnlistenFn> | null = null;
+/** Codes made with an expiry the person picked, whose expiry stays when their level changes. */
+const pickedExpiry = new Set<string>();
 
-onActiveVaultIdentityChange(() => close());
+onActiveVaultIdentityChange(() => {
+  pickedExpiry.clear();
+  close();
+});
 
 function dispatch(event: ScopeCodesEvent): void {
   state = scopeCodesReducer(state, event);
@@ -111,10 +118,27 @@ async function runChange(codeId: string, action: ScopeCodeAction): Promise<strin
       return undefined;
     case "setAccess":
       await setInvitationCodeAccess(codeId, action.capabilities);
-      return undefined;
-    case "reissue":
-      return (await reissueInvitationCode(codeId, action.expiresAt)).id;
+      return action.renew === null ? undefined : (await reissueInvitationCode(codeId, action.renew.expiresAt)).id;
+    case "reissue": {
+      const renewed = (await reissueInvitationCode(codeId, action.expiresAt)).id;
+      pickedExpiry.add(renewed);
+      return renewed;
+    }
   }
+}
+
+/**
+ * Changes the access a code gives. A code whose expiry still follows its level moves to the new level's default
+ * expiry, which replaces the code; an expiry the person picked stays.
+ */
+function setAccess(codeId: string, capabilities: readonly CollaborationCapability[]): Promise<void> {
+  const code = listedScopeCodes(state).find((entry) => entry.id === codeId);
+  const from = code === undefined ? null : levelForCapabilities(code.capabilities);
+  const to = levelForCapabilities(capabilities);
+  const expiry = code === undefined || from === null || to === null
+    ? { kind: "keep" as const }
+    : expiryAfterLevelChange(code, from, to, pickedExpiry, Date.now());
+  return change(codeId, { kind: "setAccess", capabilities, renew: expiry.kind === "renew" ? { expiresAt: expiry.expiresAt } : null });
 }
 
 /** Runs the failed change again, without asking twice. */
@@ -132,7 +156,7 @@ export function getScopeCodes() {
     close,
     refresh,
     revoke: (codeId: string) => change(codeId, { kind: "revoke" }),
-    setAccess: (codeId: string, capabilities: readonly CollaborationCapability[]) => change(codeId, { kind: "setAccess", capabilities }),
+    setAccess,
     reissue: (codeId: string, expiresAt: UtcTimestamp | null) => change(codeId, { kind: "reissue", expiresAt }),
     retryChange,
     dismissChange: () => dispatch({ type: "dismissChange" }),

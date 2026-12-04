@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ScopeCode, ScopeRef } from "$lib/api/collaboration";
-import { CLOSED_SCOPE_CODES, listedScopeCodes, scopeCodesReducer, shownCodeAccess, type ScopeCodesEvent, type ScopeCodesState } from "./scope-codes";
+import { changeRenewsCode, CLOSED_SCOPE_CODES, listedScopeCodes, scopeCodesReducer, shownCodeAccess, type ScopeCodesEvent, type ScopeCodesState } from "./scope-codes";
 
 const PLAN: ScopeRef = { kind: "project", rootKey: "plan" };
 const NOTES: ScopeRef = { kind: "notes_page", rootKey: "notes" };
@@ -64,14 +64,14 @@ describe("scopeCodesReducer", () => {
     const used = { ...code("c"), state: "redeemed", redeemerName: "Ada", text: null } as ScopeCode;
     const listed = scopeCodesReducer(loaded, { type: "refresh", token: 2 });
     const withUsed = scopeCodesReducer(listed, { type: "listed", token: 2, codes: [used] });
-    const access = { kind: "setAccess", capabilities: ["comment", "edit_notes"] } as const;
+    const access = { kind: "setAccess", capabilities: ["comment", "edit_notes"], renew: null } as const;
     expect(scopeCodesReducer(withUsed, { type: "changeStarted", token: 3, codeId: used.id, action: access })).toBe(withUsed);
     expect(scopeCodesReducer(withUsed, { type: "changeStarted", token: 3, codeId: used.id, action: { kind: "reissue", expiresAt: null } })).toBe(withUsed);
     expect(scopeCodesReducer(withUsed, { type: "changeStarted", token: 3, codeId: used.id, action: revoke })).toMatchObject({ change: { kind: "running" } });
   });
 
   it("shows the asked access while it changes and keeps it once it lands", () => {
-    const access = { kind: "setAccess", capabilities: ["comment", "edit_notes"] } as const;
+    const access = { kind: "setAccess", capabilities: ["comment", "edit_notes"], renew: null } as const;
     const running = scopeCodesReducer(loaded, { type: "changeStarted", token: 2, codeId: code("a").id, action: access });
     if (running.phase !== "open") throw new Error("open");
     expect(shownCodeAccess(running, code("a"))).toEqual(["comment", "edit_notes"]);
@@ -89,6 +89,18 @@ describe("scopeCodesReducer", () => {
     expect(reissued).toMatchObject({ renewed: code("n").id });
     expect(listedScopeCodes(reissued).map((entry) => entry.id[0])).toEqual(["b"]);
     expect(scopeCodesReducer(reissued, { type: "changeStarted", token: 3, codeId: code("b").id, action: revoke })).toMatchObject({ renewed: null });
+  });
+
+  it("marks the code that replaced one whose new level brought a new default expiry", () => {
+    const action = { kind: "setAccess", capabilities: ["comment", "edit_notes"], renew: { expiresAt: "2026-11-21T10:00:00Z" } } as const;
+    expect(changeRenewsCode(action)).toBe(true);
+    expect(changeRenewsCode({ ...action, renew: null })).toBe(false);
+    const renewed = run([
+      { type: "changeStarted", token: 2, codeId: code("a").id, action },
+      { type: "changed", token: 2, renewedId: code("n").id },
+    ], loaded);
+    expect(renewed).toMatchObject({ renewed: code("n").id });
+    expect(listedScopeCodes(renewed).map((entry) => entry.id[0])).toEqual(["b"]);
   });
 
   it("puts a failed change on its row until it is dismissed", () => {

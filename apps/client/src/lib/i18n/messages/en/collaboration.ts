@@ -115,7 +115,7 @@ export const collaboration = {
       clearEndDate: "Remove end date",
       cancelEdit: "Cancel",
       transfer: "Transfer ownership",
-      transferHelp: "They become the owner once they accept your offer",
+      transferHelp: "Makes this member the owner once they accept, since ownership only goes to people who already joined",
       transferNeedsFull: "Give them Full access first; they become the owner once they accept your offer",
       transferElsewhere: "Offer it from the computer that shared this; they become the owner once they accept your offer",
     },

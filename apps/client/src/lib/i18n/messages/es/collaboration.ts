@@ -121,7 +121,7 @@ export const collaboration = {
       clearEndDate: "Quitar fecha límite",
       cancelEdit: "Cancelar",
       transfer: "Transferir la propiedad",
-      transferHelp: "Se vuelve propietario cuando acepte tu oferta",
+      transferHelp: "Hace propietario a este miembro cuando acepte, ya que la propiedad solo pasa a quien ya se unió",
       transferNeedsFull: "Primero dale acceso total; se vuelve propietario cuando acepte tu oferta",
       transferElsewhere: "Ofrécela desde la computadora que compartió esto; se vuelve propietario cuando acepte tu oferta",
     },

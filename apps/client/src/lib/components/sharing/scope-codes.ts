@@ -15,12 +15,18 @@ export type ScopeCodeList =
 
 /**
  * What a change does to one code: revoke it, change the access it offers in place, or replace it with a new code that
- * expires at another time, since the expiry is signed into the code.
+ * expires at another time, since the expiry is signed into the code. A change of access whose default expiry differs
+ * also replaces the code under `renew`.
  */
 export type ScopeCodeAction =
   | { kind: "revoke" }
-  | { kind: "setAccess"; capabilities: readonly CollaborationCapability[] }
+  | { kind: "setAccess"; capabilities: readonly CollaborationCapability[]; renew: { expiresAt: UtcTimestamp | null } | null }
   | { kind: "reissue"; expiresAt: UtcTimestamp | null };
+
+/** Whether a change replaces the code with a new one, so its text changes. */
+export function changeRenewsCode(action: ScopeCodeAction): boolean {
+  return action.kind === "reissue" || (action.kind === "setAccess" && action.renew !== null);
+}
 
 /** The change on one code: none, running, or failed on that code's row. */
 export type ScopeCodeChange =
@@ -89,6 +95,7 @@ function listAfterChange(list: ScopeCodeList, codeId: string, action: ScopeCodeA
     case "reissue":
       return { ...list, codes: list.codes.filter((code) => code.id !== codeId) };
     case "setAccess":
+      if (action.renew !== null) return { ...list, codes: list.codes.filter((code) => code.id !== codeId) };
       return { ...list, codes: list.codes.map((code) => (code.id === codeId ? { ...code, capabilities: [...action.capabilities] } : code)) };
   }
 }
@@ -112,7 +119,7 @@ function nextChange(state: Extract<ScopeCodesState, { phase: "open" }>, event: S
         ...state,
         list: listAfterChange(state.list, change.codeId, change.action),
         change: { kind: "idle" },
-        renewed: change.action.kind === "reissue" ? (event.renewedId ?? null) : state.renewed,
+        renewed: changeRenewsCode(change.action) ? (event.renewedId ?? null) : state.renewed,
       };
     case "changeFailed":
       if (change.kind !== "running" || change.token !== event.token) return state;

@@ -286,7 +286,7 @@
       <Notice message={change.message} onDismiss={() => { change = { phase: "idle" }; }} />
     {/if}
     {#if shownRead.roster.length === 0}
-      <p class="text-panel-detail text-muted-foreground">{t("projects.settings.agents.empty")}</p>
+      <p class="px-1 text-panel-detail text-muted-foreground">{t("projects.settings.agents.empty")}</p>
     {:else}
       <ul class="grid">
         {#each shownRead.roster as agent (agent.participantId)}

@@ -43,3 +43,23 @@ export function personMatchesQuery(person: NamedPerson, query: string): boolean 
   if (!needle) return true;
   return [person.displayName, person.fullName].some((name) => name?.toLocaleLowerCase().includes(needle) ?? false);
 }
+
+/** The localized words that mark the viewer's own row. */
+export interface OwnNameLabels {
+  /** The marker after the viewer's profile name, such as "(You)". */
+  suffix: string;
+  /** The name shown alone when the viewer has no profile name, such as "You". */
+  alone: string;
+}
+
+/**
+ * The name of the viewer's own row in a member list: their profile name marked as theirs, or the localized "You" alone
+ * without one.
+ *
+ * @param profileName The viewer's profile display name, possibly empty.
+ * @param labels The localized marker and the name used without a profile name.
+ */
+export function ownRowName(profileName: string, labels: OwnNameLabels): string {
+  const name = profileName.trim();
+  return name ? `${name} ${labels.suffix}` : labels.alone;
+}

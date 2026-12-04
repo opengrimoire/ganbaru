@@ -19,6 +19,7 @@
   import LocalPersonAvatar from "$lib/components/contacts/LocalPersonAvatar.svelte";
   import type { ParticipantSelection, PickablePeopleRead, PickablePerson } from "$lib/components/contacts/model";
   import ParticipantPicker from "$lib/components/contacts/ParticipantPicker.svelte";
+  import { ownRowName } from "$lib/contacts/names";
   import MemberRow from "$lib/components/contacts/MemberRow.svelte";
   import MemberRoleChip from "$lib/components/contacts/MemberRoleChip.svelte";
   import MemberRoleSelect from "$lib/components/contacts/MemberRoleSelect.svelte";
@@ -203,13 +204,12 @@
 
   /** The reader's own row: their profile name marked as theirs, or the localized "You" without one. */
   function selfRow(tier: PersonTier): PeopleRow {
-    const profileName = preferences.profileDisplayName.trim();
     return {
       kind: "self",
       tier,
       isSelf: true,
       personKey: contacts.identity?.publicKey ?? "",
-      name: profileName ? `${profileName} ${t("chat.organization.youSuffix")}` : t("contacts.you"),
+      name: ownRowName(preferences.profileDisplayName, { suffix: t("chat.organization.youSuffix"), alone: t("contacts.you") }),
     };
   }
 

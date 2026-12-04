@@ -115,8 +115,9 @@ export const collaboration = {
       clearEndDate: "Remove end date",
       cancelEdit: "Cancel",
       transfer: "Transfer ownership",
-      transferNeedsFull: "Give Full access first",
-      transferElsewhere: "Transfer from the computer that shared this",
+      transferHelp: "They become the owner once they accept your offer",
+      transferNeedsFull: "Give them Full access first; they become the owner once they accept your offer",
+      transferElsewhere: "Offer it from the computer that shared this; they become the owner once they accept your offer",
     },
     confirm: {
       remove: (name: string, item: string) => `Remove ${name} from ${item}?`,

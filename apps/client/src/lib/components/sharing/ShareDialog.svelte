@@ -16,6 +16,7 @@
   import { getContacts } from "$lib/stores/contacts.svelte";
   import { getInvitations } from "$lib/stores/invitations.svelte";
   import { getPreferences } from "$lib/stores/preferences.svelte";
+  import { addedFullName, ownRowName } from "$lib/contacts/names";
   import { getScopeCodes } from "$lib/stores/scope-codes.svelte";
   import { getSettingsLauncher } from "$lib/stores/settings-launcher.svelte";
   import { getSharing } from "$lib/stores/sharing.svelte";
@@ -84,7 +85,9 @@
   const isPrivate = $derived(access?.sharing === "private");
   /** Why a private item can't be shared from here; the dialog says it instead of offering the invite field. */
   const shareBlock = $derived(isPrivate ? (access?.shareBlock ?? null) : null);
-  const localName = $derived(preferences.profileDisplayName.trim() || t("collaboration.share.you"));
+  const localName = $derived(ownRowName(preferences.profileDisplayName, { suffix: t("chat.organization.youSuffix"), alone: t("collaboration.share.you") }));
+  /** The full name the viewer shares in their profile, when it adds to their display name. */
+  const ownFullName = $derived(addedFullName([preferences.profileDisplayName], preferences.profileFullName));
   const itemName = $derived(t(`collaboration.share.thisItem.${kind}`));
   const inviteLevel = $derived.by<GrantableAccessLevel>(() => {
     const levels = view?.grantableLevels ?? [];
@@ -162,9 +165,9 @@
     return row.name ?? t("collaboration.share.unknownPerson");
   }
 
-  /** The full name a person's contact card shares, `null` for the viewer and for people who are not contacts. */
+  /** The full name shown under a person: the viewer's own from their profile, a contact's from their card. */
   function rowFullName(row: AccessRow): string | null {
-    if (row.isSelf) return null;
+    if (row.isSelf) return ownFullName;
     return contacts.contacts.find((contact) => contact.publicKey === row.personKey)?.fullName ?? null;
   }
 
@@ -398,6 +401,7 @@
             <ShareAccessRow
               row={{ key: "self", kind: "owner", personKey: "", name: localName, hue: 0, isSelf: true, level: "owner", capabilities: [], accessEndsAt: null, expiresAt: null, parentTitle: null, foundedPrivateChannels: 0, invitationId: null, actions: { setLevel: false, setEndDate: false, remove: false, withdraw: false, restore: false, transfer: "none" } }}
               displayName={localName}
+              fullName={ownFullName}
               grantableLevels={[]}
               ownAccessEndsAt={null}
               anchoredHere={view.anchoredHere}

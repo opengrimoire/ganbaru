@@ -121,8 +121,9 @@ export const collaboration = {
       clearEndDate: "Quitar fecha límite",
       cancelEdit: "Cancelar",
       transfer: "Transferir la propiedad",
-      transferNeedsFull: "Primero da acceso total",
-      transferElsewhere: "Transfiere desde la computadora que compartió esto",
+      transferHelp: "Se vuelve propietario cuando acepte tu oferta",
+      transferNeedsFull: "Primero dale acceso total; se vuelve propietario cuando acepte tu oferta",
+      transferElsewhere: "Ofrécela desde la computadora que compartió esto; se vuelve propietario cuando acepte tu oferta",
     },
     confirm: {
       remove: (name: string, item: string) => `¿Quitar a ${name} de ${item}?`,

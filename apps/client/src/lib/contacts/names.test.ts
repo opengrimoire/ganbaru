@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addedFullName, personMatchesQuery, personSecondaryName } from "./names";
+import { addedFullName, ownRowName, personMatchesQuery, personSecondaryName } from "./names";
 
 describe("full names", () => {
   it("shows a shared full name only when the names already shown do not include it", () => {
@@ -29,5 +29,17 @@ describe("person search", () => {
   it("matches everyone on an empty search and never on a full name the person does not share", () => {
     expect(personMatchesQuery(bee, "   ")).toBe(true);
     expect(personMatchesQuery({ displayName: "Bee", fullName: null }, "ruiz")).toBe(false);
+  });
+});
+
+describe("own row name", () => {
+  const labels = { suffix: "(You)", alone: "You" };
+
+  it("marks the profile name as the viewer's own", () => {
+    expect(ownRowName("  Alice ", labels)).toBe("Alice (You)");
+  });
+
+  it("falls back to the localized name alone without a profile name", () => {
+    expect(ownRowName("   ", labels)).toBe("You");
   });
 });

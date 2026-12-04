@@ -5,6 +5,7 @@
   import { loadScopeAccess, type CollaborationErrorCode, type ScopeAccess, type ScopeCode, type ScopeRef } from "$lib/api/collaboration";
   import type { ParticipantSelection } from "$lib/components/contacts/model";
   import MemberRow from "$lib/components/contacts/MemberRow.svelte";
+  import { addedFullName, ownRowName } from "$lib/contacts/names";
   import ParticipantPicker from "$lib/components/contacts/ParticipantPicker.svelte";
   import ConnectivityLine from "$lib/components/invitations/ConnectivityLine.svelte";
   import { buildAccessView, clampEndsAt, groupAccessRows, inviteLevelFor, listedPersonKeys, projectGuests, readOnlyRow, type AccessRow, type GuestRow } from "$lib/components/sharing/access-list";
@@ -79,7 +80,9 @@
   const shareBlock = $derived(isPrivate ? (access?.shareBlock ?? null) : null);
   /** This device never shares, so the section hides instead of failing. */
   const hidden = $derived(flow.phase === "loadFailed" && flow.error.code === "desktop_only");
-  const localName = $derived(preferences.profileDisplayName.trim() || t("contacts.you"));
+  const localName = $derived(ownRowName(preferences.profileDisplayName, { suffix: t("chat.organization.youSuffix"), alone: t("contacts.you") }));
+  /** The full name the viewer shares in their profile, when it adds to their display name. */
+  const ownFullName = $derived(addedFullName([preferences.profileDisplayName], preferences.profileFullName));
   /** Invites offer the default level, capped by what the viewer may grant. */
   const inviteLevel = $derived(inviteLevelFor(view?.grantableLevels ?? []));
   const pendingPlace = $derived(sharing.pending === null ? null : requestPlace(sharing.pending));
@@ -213,9 +216,9 @@
     return row.name ?? t("collaboration.share.unknownPerson");
   }
 
-  /** The full name a person's contact card shares, `null` for the viewer and for people who are not contacts. */
+  /** The full name shown under a person: the viewer's own from their profile, a contact's from their card. */
   function rowFullName(row: AccessRow): string | null {
-    if (row.isSelf) return null;
+    if (row.isSelf) return ownFullName;
     return contacts.contacts.find((contact) => contact.publicKey === row.personKey)?.fullName ?? null;
   }
 
@@ -395,11 +398,11 @@
       {/if}
       {@render placeFailure({ kind: "finish" })}
     {:else if shareBlock !== null}
-      <p class="text-panel-detail text-muted-foreground">{t(`collaboration.share.block.${shareBlock}`)}</p>
+      <p class="px-1 text-panel-detail text-muted-foreground">{t(`collaboration.share.block.${shareBlock}`)}</p>
     {:else if !desktopActions && isPrivate}
-      <p class="text-panel-detail text-muted-foreground">{t("collaboration.share.desktopOnly")}</p>
+      <p class="px-1 text-panel-detail text-muted-foreground">{t("collaboration.share.desktopOnly")}</p>
     {:else if desktopActions && view.canInvite && !view.anchoredHere}
-      <p class="text-panel-detail text-muted-foreground">{t("collaboration.share.anchoredElsewhere")}</p>
+      <p class="px-1 text-panel-detail text-muted-foreground">{t("collaboration.share.anchoredElsewhere")}</p>
     {/if}
     {@render placeFailure({ kind: "invite" })}
     {@render placeFailure({ kind: "code" })}

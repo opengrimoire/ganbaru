@@ -1,5 +1,6 @@
 <script lang="ts">
   import { tick } from "svelte";
+  import CircleQuestionMark from "@lucide/svelte/icons/circle-question-mark";
   import Ellipsis from "@lucide/svelte/icons/ellipsis";
   import X from "@lucide/svelte/icons/x";
   import { levelForCapabilities, readGrantableLevel, type GrantableAccessLevel } from "$lib/components/contacts/model";
@@ -101,7 +102,6 @@
 
   const caption = $derived.by(() => {
     const parts: string[] = [];
-    if (row.isSelf) parts.push(t("collaboration.share.you"));
     if (row.kind === "pending") parts.push(t("collaboration.share.status.joining"));
     if (row.kind === "invited") {
       const expires = row.expiresAt === null ? null : formatDateLabel(localization.locale, Date.parse(row.expiresAt), { dateStyle: "medium" });
@@ -136,10 +136,13 @@
     if (!row.actions.remove) return null;
     return row.isSelf ? t("collaboration.share.row.leave") : t("collaboration.share.invite.removePerson", displayName);
   });
-  const transferReason =$derived.by(() => {
+  /** Ownership can't be offered from here until the person has Full access, or from another computer. */
+  const transferBlocked = $derived(row.actions.transfer === "needsFullAccess" || !anchoredHere);
+  /** The transfer item's help: the offer waits for the person's answer, and what to do first when it is blocked. */
+  const transferHelp = $derived.by(() => {
     if (row.actions.transfer === "needsFullAccess") return t("collaboration.share.row.transferNeedsFull");
     if (!anchoredHere) return t("collaboration.share.row.transferElsewhere");
-    return null;
+    return t("collaboration.share.row.transferHelp");
   });
   const draft = $derived(editor.kind === "endDate" ? editor.draft : "");
   const draftTimestamp = $derived(endDateToTimestamp(draft, timeZone));
@@ -237,10 +240,10 @@
               <button type="button" role="menuitem" class="menu-item" onclick={openEndDate}>{row.accessEndsAt === null ? t("collaboration.share.row.setEndDate") : t("collaboration.share.row.changeEndDate")}</button>
             {/if}
             {#if row.actions.transfer !== "none"}
-              <button type="button" role="menuitem" class="menu-item flex-col items-start gap-0" disabled={transferReason !== null} onclick={() => closeMenuThen(() => onAction({ kind: "transfer" }))}>
-                <span>{t("collaboration.share.row.transfer")}</span>
-                {#if transferReason !== null}<span class="text-panel-detail text-muted-foreground">{transferReason}</span>{/if}
-              </button>
+              <div class="flex items-center" role="none">
+                <button type="button" role="menuitem" class="menu-item min-w-0 flex-1" disabled={transferBlocked} aria-describedby={`transfer-help-${row.key}`} onclick={() => closeMenuThen(() => onAction({ kind: "transfer" }))}>{t("collaboration.share.row.transfer")}</button>
+                <span id={`transfer-help-${row.key}`} class="share-row-help" role="img" aria-label={transferHelp} data-app-tooltip={transferHelp}><CircleQuestionMark size={13} strokeWidth={1.8} aria-hidden="true" /></span>
+              </div>
             {/if}
           </div>
         </div>
@@ -292,6 +295,7 @@
   .share-row-icon { display: grid; width: 1.75rem; height: 1.75rem; flex: 0 0 auto; place-items: center; border-radius: var(--radius-floating-item); color: var(--muted-foreground); }
   .share-row-icon:hover:not(:disabled), .share-row-icon[aria-expanded="true"] { background: var(--accent); color: var(--foreground); }
   .share-row-icon:disabled { opacity: 0.4; }
+  .share-row-help { display: inline-grid; flex: 0 0 auto; place-items: center; padding-inline: 0.5rem; color: var(--muted-foreground); }
   .share-row-below { padding: 0 0.375rem 0.375rem calc(0.375rem + 26px + 0.6rem); }
   .share-row-editor { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
   .share-row-date { width: 100%; max-width: 16rem; }

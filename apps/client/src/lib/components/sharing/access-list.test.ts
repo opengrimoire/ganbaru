@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ScopeAccess, ScopeInvitation, ScopeMember } from "$lib/api/collaboration";
-import { buildAccessView, clampEndsAt, grantableLevelsFor, groupAccessRows, projectGuests, readOnlyRow } from "./access-list";
+import { buildAccessView, clampEndsAt, grantableLevelsFor, groupAccessRows, inviteLevelFor, projectGuests, readOnlyRow } from "./access-list";
 
 function member(partial: Partial<ScopeMember> & { personKey: string }): ScopeMember {
   return {
@@ -225,6 +225,22 @@ describe("buildAccessView", () => {
     expect(clampEndsAt(null, own)).toBe(own);
     expect(clampEndsAt("2027-01-01T00:00:00.000Z", own)).toBe(own);
     expect(clampEndsAt("2026-12-01T00:00:00.000Z", own)).toBe("2026-12-01T00:00:00.000Z");
+  });
+});
+
+describe("inviteLevelFor", () => {
+  it("invites at the default level when the viewer may grant it", () => {
+    expect(inviteLevelFor(["can_view", "can_comment", "can_edit", "full_access"])).toBe("can_edit");
+  });
+
+  it("caps the default at the highest level below it the viewer may grant", () => {
+    expect(inviteLevelFor(["can_view", "can_comment"])).toBe("can_comment");
+    expect(inviteLevelFor(["can_view"])).toBe("can_view");
+  });
+
+  it("falls back to the lowest grantable level when none is below the default, and to none without levels", () => {
+    expect(inviteLevelFor(["full_access"])).toBe("full_access");
+    expect(inviteLevelFor([])).toBeNull();
   });
 });
 

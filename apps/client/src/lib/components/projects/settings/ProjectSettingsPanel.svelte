@@ -886,7 +886,7 @@
 
           <div class="h-px bg-border/70" aria-hidden="true"></div>
 
-          <ProjectSettingsAgentsSection projectId={selectedProject.id} canEdit={settingsAccess.tasks} />
+          <ProjectSettingsAgentsSection projectId={selectedProject.id} canEdit={settingsAccess.tasks} onClose={closeProjectSettings} />
 
           <div class="h-px bg-border/70" aria-hidden="true"></div>
 

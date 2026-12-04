@@ -7,7 +7,7 @@ import type {
 } from "$lib/api/collaboration";
 import { Temporal } from "@js-temporal/polyfill";
 import type { UtcTimestamp } from "$lib/chat/contracts";
-import { GRANTABLE_ACCESS_LEVELS, capabilitiesForLevel, type GrantableAccessLevel } from "$lib/components/contacts/model";
+import { DEFAULT_INVITE_LEVEL, GRANTABLE_ACCESS_LEVELS, capabilitiesForLevel, type GrantableAccessLevel } from "$lib/components/contacts/model";
 
 /**
  * How a person appears in the access list, in display order: the owner, people added here, invitations waiting to be
@@ -111,6 +111,20 @@ export function grantableLevelsFor(access: ScopeAccess): GrantableAccessLevel[] 
   return GRANTABLE_ACCESS_LEVELS.filter(
     (level) => access.isOwner || capabilitiesForLevel(level).every((capability) => access.ownCapabilities.includes(capability)),
   );
+}
+
+/**
+ * The level an invite made without choosing one offers: the default level, or the highest level below it the viewer
+ * may grant, or the lowest level the viewer may grant when none is below it.
+ *
+ * @param grantable The levels the viewer may grant, lowest first.
+ * @returns The level to invite at, `null` when the viewer may grant none.
+ */
+export function inviteLevelFor(grantable: readonly GrantableAccessLevel[]): GrantableAccessLevel | null {
+  if (grantable.includes(DEFAULT_INVITE_LEVEL)) return DEFAULT_INVITE_LEVEL;
+  const ceiling = GRANTABLE_ACCESS_LEVELS.indexOf(DEFAULT_INVITE_LEVEL);
+  const below = grantable.filter((level) => GRANTABLE_ACCESS_LEVELS.indexOf(level) < ceiling);
+  return below.at(-1) ?? grantable[0] ?? null;
 }
 
 /**

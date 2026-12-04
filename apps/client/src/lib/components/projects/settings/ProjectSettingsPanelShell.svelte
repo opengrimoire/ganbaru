@@ -99,7 +99,7 @@
           use:scrollEdgeFadeAction
           class="hide-scrollbar h-full min-h-0 overflow-y-auto px-3 pb-3 pt-1"
         >
-          <fieldset disabled={saving} inert={saving} class="flex min-w-0 flex-col gap-3 border-0 p-0">
+          <fieldset disabled={saving} inert={saving} class="flex min-w-0 flex-col gap-3 border-0 p-0 text-panel">
             {@render children()}
           </fieldset>
         </div>

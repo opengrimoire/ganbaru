@@ -1,5 +1,6 @@
 <script lang="ts">
   import { untrack } from "svelte";
+  import Bot from "@lucide/svelte/icons/bot";
   import X from "@lucide/svelte/icons/x";
   import { loadAgentAccess, publishAgent } from "$lib/api/agent-grants";
   import { listChatAgents } from "$lib/api/chat/coordination";
@@ -12,42 +13,50 @@
     removeProjectAgent,
     type ProjectRosterAgent,
   } from "$lib/api/project-agents";
-  import type { ChatParticipantRead } from "$lib/chat/contracts";
+  import type { ChatAiAgentRead, ChatParticipantRead } from "$lib/chat/contracts";
+  import MemberRow from "$lib/components/contacts/MemberRow.svelte";
+  import type { ParticipantSelection } from "$lib/components/contacts/model";
+  import ParticipantPicker from "$lib/components/contacts/ParticipantPicker.svelte";
   import { loadChatParticipantAvatar, type ChatParticipantAvatarComponent } from "$lib/components/people/agent-avatar-loader";
   import AgentGrantsPanel from "$lib/components/sharing/AgentGrantsPanel.svelte";
   import { keyHue } from "$lib/components/sharing/person-color";
   import ConfirmDialog from "$lib/components/ui/ConfirmDialog.svelte";
   import Loading from "$lib/components/ui/Loading.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
-  import Select from "$lib/components/ui/Select.svelte";
   import { userErrorMessage } from "$lib/i18n/user-errors";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { getProjectPeople } from "$lib/stores/project-people.svelte";
   import { getProjectRoster } from "$lib/stores/project-roster.svelte";
+  import { getSettingsLauncher } from "$lib/stores/settings-launcher.svelte";
   import ProjectSettingsSectionHeading from "./ProjectSettingsSectionHeading.svelte";
 
   /**
    * The agents added to the project. Only these agents are offered to its tasks, person fields, the People cells of its
    * pages, and its Chat channels. A person adds their own agents, publishing them first in a shared project, and each
    * of their agents there carries who else may ask it for work. Removing one confirms how many of the project's channels
-   * it leaves.
+   * it leaves. Rows and Add agents read like a channel's member list.
    */
   let {
     projectId,
     canEdit,
+    onClose,
   }: {
     projectId: string;
     /** Whether this person may change the project's tasks, which adding an agent needs. */
     canEdit: boolean;
+    /** Closes the project settings before Settings opens to set up a new agent. */
+    onClose: () => void;
   } = $props();
 
-  const AVATAR_SIZE = 22;
+  const AVATAR_SIZE = 26;
 
   /** An agent of this person that can be added: not archived and not removed from Settings. */
   interface OwnAgent {
     agentId: string;
     name: string;
     providerLabel: string;
+    /** The agent as the picker lists it. */
+    read: ChatAiAgentRead;
   }
 
   /** The roster and this person's agents, read together for one project. */
@@ -74,14 +83,17 @@
   let removal = $state.raw<Removal>({ phase: "idle" });
   let request = 0;
   let agentAvatar = $state.raw<ChatParticipantAvatarComponent | null>(null);
+  let pickerOpen = $state(false);
+  let addButton = $state<HTMLButtonElement | null>(null);
+  const launcher = getSettingsLauncher();
 
   const shownRead = $derived<RosterRead>(read.projectId === projectId ? read : { phase: "loading", projectId });
   const labels = $derived(people.labels(projectId));
-  const addOptions = $derived.by(() => {
-    if (shownRead.phase !== "loaded") return [];
-    const onRoster = new Set(shownRead.roster.map((agent) => agent.localAgentId ?? agent.participantId));
-    return shownRead.own.filter((agent) => !onRoster.has(agent.agentId)).map((agent) => ({ value: agent.agentId, label: agent.name }));
-  });
+  /** This person's agents already on the roster, which the picker shows as added. */
+  const rosterAgentIds = $derived(
+    new Set(shownRead.phase === "loaded" ? shownRead.roster.flatMap((agent) => (agent.localAgentId === null ? [] : [agent.localAgentId])) : []),
+  );
+  const ownAgents = $derived(shownRead.phase === "loaded" ? shownRead.own.map((agent) => agent.read) : []);
 
   $effect(() => {
     loadChatParticipantAvatar().then(
@@ -126,6 +138,7 @@
         agentId: agent.participant.id,
         name: agent.participant.displayName,
         providerLabel: families.get(agent.providerFamilyId) ?? agent.providerFamilyId,
+        read: agent,
       }));
   }
 
@@ -153,11 +166,12 @@
     people.refreshAgents(target);
   }
 
-  async function add(agentId: string): Promise<void> {
-    if (shownRead.phase !== "loaded") return;
+  /** Adds one of this person's agents, publishing it first in a shared project; false when it failed. */
+  async function add(agentId: string): Promise<boolean> {
+    if (shownRead.phase !== "loaded") return false;
     const target = projectId;
     const agent = shownRead.own.find((entry) => entry.agentId === agentId);
-    if (agent === undefined) return;
+    if (agent === undefined) return false;
     change = { phase: "running", agentId };
     try {
       if (shownRead.shared) {
@@ -169,10 +183,28 @@
       }
       landRoster(target, await addProjectAgent(target, agentId));
       change = { phase: "idle" };
+      return true;
     } catch (error: unknown) {
       console.error("Add a project agent failed", error);
       change = { phase: "failed", message: userErrorMessage(error, t("projects.settings.agents.addFailed")) };
+      return false;
     }
+  }
+
+  /** Adds the agents chosen in the picker one at a time, stopping at the first failure or a change of project. */
+  async function addAgents(selection: ParticipantSelection): Promise<void> {
+    pickerOpen = false;
+    const target = projectId;
+    for (const agent of selection.agents) {
+      if (projectId !== target || !(await add(agent.participant.id))) return;
+    }
+  }
+
+  /** Leaves the project settings for Settings, where a new agent is set up. */
+  function newAgent(): void {
+    pickerOpen = false;
+    onClose();
+    launcher.open("agents", { agentsSubsection: "providers" });
   }
 
   async function askRemove(agent: ProjectRosterAgent): Promise<void> {
@@ -229,20 +261,20 @@
 <section class="flex flex-col gap-2">
   <div class="flex min-w-0 items-center gap-1">
     <div class="min-w-0 flex-1">
-      <ProjectSettingsSectionHeading label={t("projects.settings.agents.heading")} count={shownRead.phase === "loaded" ? shownRead.roster.length : null} />
+      <ProjectSettingsSectionHeading label={t("projects.settings.agents.heading")} />
     </div>
     {#if canEdit && shownRead.phase === "loaded"}
-      <Select
-        value=""
-        options={addOptions}
-        onChange={(agentId) => void add(agentId)}
-        triggerLabel={t("projects.settings.agents.add")}
-        ariaLabel={t("projects.settings.agents.add")}
-        emptyLabel={t("projects.settings.agents.noneToAdd")}
-        showActiveCheck={false}
-        appearance="quiet"
+      <button
+        bind:this={addButton}
+        type="button"
+        class="row-text-action"
+        aria-haspopup="dialog"
+        aria-expanded={pickerOpen}
+        aria-busy={change.phase === "running"}
         disabled={change.phase === "running"}
-      />
+        data-project-agents-add
+        onclick={() => { pickerOpen = !pickerOpen; }}
+      ><Bot size={13} /><span>{t("projects.settings.agents.add")}</span></button>
     {/if}
   </div>
   {#if shownRead.phase === "loading"}
@@ -251,56 +283,70 @@
     <Notice message={t("projects.settings.agents.readFailed")} onRetry={() => load(projectId)} />
   {:else}
     {#if change.phase === "failed"}
-      <Notice message={change.message} />
+      <Notice message={change.message} onDismiss={() => { change = { phase: "idle" }; }} />
     {/if}
-    {#if shownRead.roster.length > 0}
-      <ul class="flex flex-col gap-1">
+    {#if shownRead.roster.length === 0}
+      <p class="text-panel-detail text-muted-foreground">{t("projects.settings.agents.empty")}</p>
+    {:else}
+      <ul class="grid">
         {#each shownRead.roster as agent (agent.participantId)}
           {@const owner = ownerName(agent)}
-          <li class="flex min-w-0 flex-col">
-            <div class="flex min-h-(--control-height) min-w-0 items-center gap-2 px-1.5">
+          {@const name = agentName(agent)}
+          <MemberRow {name} detail={agent.available ? owner : t("projects.settings.agents.unavailable")}>
+            {#snippet avatar()}
               {#if agentAvatar}
                 {@const AgentAvatar = agentAvatar}
                 <AgentAvatar participant={participant(agent)} size={AVATAR_SIZE} />
               {:else}
-                <span class="grid size-5.5 shrink-0 place-items-center rounded-[22%] bg-muted text-muted-foreground" aria-hidden="true">
-                  {agentName(agent).slice(0, 1).toLocaleUpperCase()}
-                </span>
+                <span class="agent-avatar-fallback" style:width={`${AVATAR_SIZE}px`} style:height={`${AVATAR_SIZE}px`} aria-hidden="true">{name.slice(0, 1).toLocaleUpperCase()}</span>
               {/if}
-              <span class="min-w-0 flex-1 truncate text-[0.8rem]" class:text-muted-foreground={!agent.available} dir="auto">{agentName(agent)}</span>
-              {#if !agent.available}
-                <span class="shrink-0 text-panel-detail text-muted-foreground">{t("projects.settings.agents.unavailable")}</span>
-              {:else if owner !== null}
-                <span class="max-w-1/2 shrink-0 truncate text-panel-detail text-muted-foreground" title={owner}>{owner}</span>
+            {/snippet}
+            {#snippet trailing()}
+              {#if change.phase === "running" && change.agentId === agent.participantId}
+                <Loading layout="inline" delay={0} label={t("projects.settings.agents.loading")} />
               {/if}
               {#if agent.removable}
                 <button
                   type="button"
-                  class="grid size-(--control-height) shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-50"
-                  aria-label={t("projects.settings.agents.remove", agentName(agent))}
-                  title={t("projects.settings.agents.remove", agentName(agent))}
+                  class="agent-icon"
+                  aria-label={t("projects.settings.agents.remove", name)}
+                  data-app-tooltip={t("projects.settings.agents.remove", name)}
                   disabled={change.phase === "running"}
                   onclick={() => void askRemove(agent)}
-                >
-                  <X size={14} />
-                </button>
+                ><X size={14} /></button>
               {/if}
-            </div>
-            {#if shownRead.shared && agent.localAgentId !== null && agent.available}
-              <div class="pl-8">
-                <AgentGrantsPanel
-                  place={{ kind: "scope", scope: { kind: "project", rootKey: projectId } }}
-                  headingClass="menu-label"
-                  agentId={agent.localAgentId}
-                />
-              </div>
-            {/if}
-          </li>
+            {/snippet}
+            {#snippet below()}
+              {#if shownRead.shared && agent.localAgentId !== null && agent.available}
+                <div class="agent-below">
+                  <AgentGrantsPanel
+                    place={{ kind: "scope", scope: { kind: "project", rootKey: projectId } }}
+                    headingClass="menu-label"
+                    agentId={agent.localAgentId}
+                  />
+                </div>
+              {/if}
+            {/snippet}
+          </MemberRow>
         {/each}
       </ul>
     {/if}
   {/if}
 </section>
+
+{#if pickerOpen && addButton !== null && shownRead.phase === "loaded"}
+  <ParticipantPicker
+    anchor={addButton}
+    title={t("projects.settings.agents.add")}
+    agents={ownAgents}
+    memberAgentIds={rosterAgentIds}
+    includeContacts={false}
+    includeAgents
+    onConfirm={addAgents}
+    onClose={() => { pickerOpen = false; }}
+    onNewAgent={newAgent}
+  />
+{/if}
 
 {#if removal.phase === "confirming"}
   <ConfirmDialog
@@ -312,3 +358,12 @@
     onCancel={() => (removal = { phase: "idle" })}
   />
 {/if}
+
+<style>
+  .agent-avatar-fallback { display: grid; flex: 0 0 auto; place-items: center; border-radius: 22%; background: var(--muted); color: var(--muted-foreground); }
+  .agent-icon { display: grid; width: 1.75rem; height: 1.75rem; flex: 0 0 auto; place-items: center; border-radius: var(--radius-floating-item); color: var(--muted-foreground); }
+  .agent-icon:hover:not(:disabled) { background: var(--accent); color: var(--foreground); }
+  .agent-icon:disabled { opacity: 0.4; }
+  .agent-below { padding: 0 0.375rem 0.375rem calc(0.375rem + 26px + 0.6rem); }
+  @media (pointer: coarse) { .agent-icon { width: 2.5rem; height: 2.5rem; } }
+</style>

@@ -1,8 +1,10 @@
 <script lang="ts">
   import { tick } from "svelte";
   import Ellipsis from "@lucide/svelte/icons/ellipsis";
+  import X from "@lucide/svelte/icons/x";
   import { levelForCapabilities, readGrantableLevel, type GrantableAccessLevel } from "$lib/components/contacts/model";
   import MemberRow from "$lib/components/contacts/MemberRow.svelte";
+  import MemberRoleChip from "$lib/components/contacts/MemberRoleChip.svelte";
   import { addedFullName } from "$lib/contacts/names";
   import Loading from "$lib/components/ui/Loading.svelte";
   import MiniDatePicker from "$lib/components/ui/MiniDatePicker.svelte";
@@ -20,9 +22,9 @@
   import SharePersonAvatar from "./SharePersonAvatar.svelte";
 
   /**
-   * One person in the access list, laid out like a Google Docs share row: avatar, name with a one-line caption under
-   * it, the level as a quiet picker, and the rarer actions behind an ellipsis menu. The row shows its own change
-   * running and its own error, so a failure stays next to the person it is about.
+   * One person in the access list: avatar, name with a one-line caption under it, the level as a quiet picker with a
+   * help icon per level, the end date and ownership behind an ellipsis menu, and an X that removes, withdraws, or
+   * leaves. The row shows its own change running and its own error, so a failure stays next to the person it is about.
    */
   let {
     row,
@@ -63,7 +65,7 @@
     onAction: (action: RowAction) => void;
   } = $props();
 
-  const AVATAR_SIZE = 28;
+  const AVATAR_SIZE = 26;
   const localization = getLocalization();
   const { t } = localization;
   const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -122,13 +124,19 @@
   const levelOptions = $derived(grantableLevels.map((level) => ({
     value: level,
     label: t(`collaboration.share.level.${level}`),
-    summary: t(`collaboration.share.level.summary.${level}`),
+    help: t(`collaboration.share.level.summary.${level}`),
   })));
   const showLevelPicker = $derived(row.actions.setLevel && currentLevel !== null && grantableLevels.includes(currentLevel));
   const hasMenu = $derived(
-    row.actions.setEndDate || row.actions.restore || row.actions.transfer !== "none" || row.actions.withdraw || row.actions.remove,
+    row.actions.setEndDate || row.actions.restore || row.actions.transfer !== "none",
   );
-  const transferReason = $derived.by(() => {
+  /** Remove, withdraw, and leave take the row's X, as in a channel's member list; null when none applies. */
+  const removeLabel = $derived.by(() => {
+    if (row.actions.withdraw) return t("collaboration.share.row.withdraw");
+    if (!row.actions.remove) return null;
+    return row.isSelf ? t("collaboration.share.row.leave") : t("collaboration.share.invite.removePerson", displayName);
+  });
+  const transferReason =$derived.by(() => {
     if (row.actions.transfer === "needsFullAccess") return t("collaboration.share.row.transferNeedsFull");
     if (!anchoredHere) return t("collaboration.share.row.transferElsewhere");
     return null;
@@ -201,6 +209,8 @@
         {disabled}
         onChange={changeLevel}
       />
+    {:else if row.kind === "owner"}
+      <MemberRoleChip label={levelLabel} />
     {:else}
       <span class="share-row-level">{levelLabel}</span>
     {/if}
@@ -232,15 +242,12 @@
                 {#if transferReason !== null}<span class="text-panel-detail text-muted-foreground">{transferReason}</span>{/if}
               </button>
             {/if}
-            {#if row.actions.withdraw}
-              <button type="button" role="menuitem" class="menu-item menu-item-destructive" onclick={() => closeMenuThen(() => onAction({ kind: "withdraw" }))}>{t("collaboration.share.row.withdraw")}</button>
-            {/if}
-            {#if row.actions.remove}
-              <button type="button" role="menuitem" class="menu-item menu-item-destructive" onclick={() => closeMenuThen(() => onAction({ kind: "remove" }))}>{row.isSelf ? t("collaboration.share.row.leave") : t("collaboration.share.row.remove")}</button>
-            {/if}
           </div>
         </div>
       {/if}
+    {/if}
+    {#if removeLabel !== null}
+      <button type="button" class="share-row-icon" aria-label={removeLabel} data-app-tooltip={removeLabel} {disabled} onclick={() => onAction({ kind: row.actions.withdraw ? "withdraw" : "remove" })}><X size={14} /></button>
     {/if}
   {/snippet}
   {#snippet below()}
@@ -285,7 +292,7 @@
   .share-row-icon { display: grid; width: 1.75rem; height: 1.75rem; flex: 0 0 auto; place-items: center; border-radius: var(--radius-floating-item); color: var(--muted-foreground); }
   .share-row-icon:hover:not(:disabled), .share-row-icon[aria-expanded="true"] { background: var(--accent); color: var(--foreground); }
   .share-row-icon:disabled { opacity: 0.4; }
-  .share-row-below { padding: 0 0.375rem 0.375rem calc(0.375rem + 28px + 0.6rem); }
+  .share-row-below { padding: 0 0.375rem 0.375rem calc(0.375rem + 26px + 0.6rem); }
   .share-row-editor { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
   .share-row-date { width: 100%; max-width: 16rem; }
 </style>

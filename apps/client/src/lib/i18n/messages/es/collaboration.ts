@@ -85,7 +85,7 @@ export const collaboration = {
       owner: "Propietario",
       joining: "Uniéndose",
       invited: "Invitado",
-      invitedExpires: (date: string) => `Invitación vence el ${date}`,
+      invitedExpires: (date: string) => `Invitado hasta el ${date}`,
       expired: "Acceso terminado",
       inherited: "Heredado",
       inheritedFrom: (title: string) => `Desde ${title}`,
@@ -160,7 +160,8 @@ export const collaboration = {
     codes: {
       action: (count: number) => `Códigos de invitación (${count})`,
       heading: "Códigos de invitación que creaste",
-      unused: (date: string) => `Sin usar, funciona hasta el ${date}`,
+      name: "Código de invitación",
+      unused: (date: string) => `Sin usar, hasta el ${date}`,
       redeemed: (name: string) => `${name} lo usó y espera aprobación`,
       redeemedUnknown: "Alguien lo usó y espera aprobación",
       review: "Revisar",

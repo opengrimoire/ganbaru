@@ -1,14 +1,13 @@
 <script lang="ts">
   import { onMount, untrack } from "svelte";
   import Link from "@lucide/svelte/icons/link";
-  import Ticket from "@lucide/svelte/icons/ticket";
   import UserRoundPlus from "@lucide/svelte/icons/user-round-plus";
   import { loadScopeAccess, type CollaborationErrorCode, type ScopeAccess, type ScopeCode, type ScopeRef } from "$lib/api/collaboration";
-  import { DEFAULT_INVITE_LEVEL, readGrantableLevel, type GrantableAccessLevel, type ParticipantSelection } from "$lib/components/contacts/model";
+  import type { ParticipantSelection } from "$lib/components/contacts/model";
   import MemberRow from "$lib/components/contacts/MemberRow.svelte";
   import ParticipantPicker from "$lib/components/contacts/ParticipantPicker.svelte";
   import ConnectivityLine from "$lib/components/invitations/ConnectivityLine.svelte";
-  import { buildAccessView, clampEndsAt, groupAccessRows, listedPersonKeys, projectGuests, readOnlyRow, type AccessRow, type GuestRow } from "$lib/components/sharing/access-list";
+  import { buildAccessView, clampEndsAt, groupAccessRows, inviteLevelFor, listedPersonKeys, projectGuests, readOnlyRow, type AccessRow, type GuestRow } from "$lib/components/sharing/access-list";
   import EarlierShareList from "$lib/components/sharing/EarlierShareList.svelte";
   import { NO_ROW_EDITOR, reconcileRowEditor, rowEditorFor, withRowEditor, type RowAction, type RowEditorState } from "$lib/components/sharing/row-editor";
   import ShareAccessRow from "$lib/components/sharing/ShareAccessRow.svelte";
@@ -20,7 +19,6 @@
   import { requestConfirmation } from "$lib/components/ui/confirmation.svelte";
   import Loading from "$lib/components/ui/Loading.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
-  import Select from "$lib/components/ui/Select.svelte";
   import { formatList } from "$lib/i18n/formatters";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { getContacts } from "$lib/stores/contacts.svelte";
@@ -33,11 +31,12 @@
   import ProjectSettingsSectionHeading from "./ProjectSettingsSectionHeading.svelte";
 
   /**
-   * The project's members and every sharing change, in place: people grouped by whether they have access, were asked
-   * and have not joined yet, or lost access, each with its level, end date, and actions; contacts to add, the invite
-   * code and the codes still out, and Stop sharing. A private project offers the same controls, and its first invite
-   * shares it. Guests are people who reach only items inside the project that were shared on their own. A phone shows
-   * who has access without changes, and the section hides where this device never shares.
+   * The project's members and every sharing change, in place, laid out like a channel's member list: Add people beside
+   * the heading, whose picker also makes an invite code, then one row per person with access, still joining, invited,
+   * or whose access ended, each with its level and its X, then the guests, who reach only items inside the project that
+   * were shared on their own, and the invite codes still out as rows of their own. Stop sharing lives with the project
+   * actions. A private project offers the same controls, and its first invite shares it. A phone shows who has access
+   * without changes, and the section hides where this device never shares.
    */
   let {
     projectId,
@@ -50,7 +49,7 @@
     onClose: () => void;
   } = $props();
 
-  const AVATAR_SIZE = 22;
+  const AVATAR_SIZE = 26;
 
   const localization = getLocalization();
   const { t } = localization;
@@ -65,10 +64,8 @@
   const desktopActions = __GANBARU_BUILD_PLATFORM__ !== "android";
 
   let editor = $state.raw<RowEditorState>(NO_ROW_EDITOR);
-  let chosenLevel = $state<GrantableAccessLevel>(DEFAULT_INVITE_LEVEL);
   let pickerOpen = $state(false);
   let addButton = $state<HTMLButtonElement | null>(null);
-  let codesExpanded = $state(false);
   /** Whether a code request was running at the last check, so its end reads the code list again. */
   let issuing = false;
 
@@ -83,17 +80,8 @@
   /** This device never shares, so the section hides instead of failing. */
   const hidden = $derived(flow.phase === "loadFailed" && flow.error.code === "desktop_only");
   const localName = $derived(preferences.profileDisplayName.trim() || t("contacts.you"));
-  const inviteLevel = $derived.by<GrantableAccessLevel>(() => {
-    const levels = view?.grantableLevels ?? [];
-    if (levels.includes(chosenLevel)) return chosenLevel;
-    if (levels.includes(DEFAULT_INVITE_LEVEL)) return DEFAULT_INVITE_LEVEL;
-    return levels[0] ?? chosenLevel;
-  });
-  const levelOptions = $derived((view?.grantableLevels ?? []).map((level) => ({
-    value: level,
-    label: t(`collaboration.share.level.${level}`),
-    summary: t(`collaboration.share.level.summary.${level}`),
-  })));
+  /** Invites offer the default level, capped by what the viewer may grant. */
+  const inviteLevel = $derived(inviteLevelFor(view?.grantableLevels ?? []));
   const pendingPlace = $derived(sharing.pending === null ? null : requestPlace(sharing.pending));
   const failure = $derived(sharing.failure);
   const failurePlace = $derived(failure === null ? null : requestPlace(failure.request));
@@ -106,13 +94,14 @@
       .filter((offer) => offer.direction === "sent" && offer.state === "open" && offer.scopeKind === "project" && offer.rootKey === projectId)
       .map((offer) => offer.candidateKey),
   ));
-  const groups = $derived(view !== null && !isPrivate ? groupAccessRows(view.rows) : []);
-  const memberCount = $derived(groups.find((group) => group.kind === "active")?.rows.length ?? null);
-  const showStop = $derived(desktopActions && view !== null && view.canStopSharing && view.anchoredHere);
+  /** People with access first, then people still joining or invited, then ended access, in one list. */
+  const rows = $derived(view !== null && !isPrivate ? groupAccessRows(view.rows).flatMap((group) => group.rows) : []);
   const codesState = $derived(scopeCodes.state.phase === "open" ? scopeCodes.state : null);
   const codeCount = $derived(scopeCodes.codes.length);
-  /** The codes list shows while it is expanded and holds codes, or on its own when the list could not be read. */
-  const showCodes = $derived(codesState !== null && ((codesExpanded && codeCount > 0) || codesState.list.kind === "failed"));
+  /** The open codes show as rows below the people, and a failed read of them shows in the same place. */
+  const showCodes = $derived(codesState !== null && (codeCount > 0 || codesState.list.kind === "failed"));
+  /** An invite or a new invite code is running, both asked from Add people. */
+  const inviting = $derived(isAt(pendingPlace, { kind: "invite" }) || isAt(pendingPlace, { kind: "code" }));
 
   $effect(() => {
     const target: ScopeRef = { kind: "project", rootKey: projectId };
@@ -127,7 +116,6 @@
   $effect(() => {
     if (!desktopActions) return;
     const target: ScopeRef = { kind: "project", rootKey: projectId };
-    codesExpanded = false;
     untrack(() => scopeCodes.open(target));
     return () => scopeCodes.close();
   });
@@ -265,15 +253,20 @@
   /** Invites the chosen contacts one at a time, so the first invite of a private project shares it for the rest. */
   async function addPeople(selection: ParticipantSelection): Promise<void> {
     pickerOpen = false;
+    if (inviteLevel === null) return;
+    const level = inviteLevel;
     const target = scope;
     for (const contact of selection.contacts) {
       if (!stillShowing(target)) return;
-      const sent = await submit({ kind: "invite", personKey: contact.publicKey, level: inviteLevel, accessEndsAt: clampEndsAt(null, view?.ownAccessEndsAt ?? null), share: shareFor() });
+      const sent = await submit({ kind: "invite", personKey: contact.publicKey, level, accessEndsAt: clampEndsAt(null, view?.ownAccessEndsAt ?? null), share: shareFor() });
       if (!sent) return;
     }
   }
 
+  /** Makes an invite code at the invite level, asked from the foot of the Add people picker. */
   function copyCode(): void {
+    pickerOpen = false;
+    if (inviteLevel === null) return;
     void submit({ kind: "issueCode", level: inviteLevel, accessEndsAt: clampEndsAt(null, view?.ownAccessEndsAt ?? null), share: shareFor() });
   }
 
@@ -325,13 +318,6 @@
     void scopeCodes.revoke(code.id);
   }
 
-  function stopSharing(): void {
-    void confirmThen(
-      { title: t("collaboration.share.confirm.stop"), message: t("collaboration.share.confirm.stopMessageProject"), confirmLabel: t("collaboration.share.confirm.stopConfirm"), danger: true },
-      { kind: "stopSharing" },
-    );
-  }
-
   function openInvitations(): void {
     onClose();
     launcher.open("contacts", { contactsTab: "invitations" });
@@ -360,32 +346,21 @@
 <section class="flex flex-col gap-2" hidden={hidden} aria-busy={sharing.busy} data-project-members>
   <div class="flex min-w-0 items-center gap-1">
     <div class="min-w-0 flex-1">
-      <ProjectSettingsSectionHeading label={t("projects.settings.members.heading")} count={memberCount} />
+      <ProjectSettingsSectionHeading label={t("projects.settings.members.heading")} />
     </div>
     {#if canStartInvite && view !== null}
-      <Select
-        class="w-auto"
-        inline
-        appearance="quiet"
-        contentAlign="end"
-        value={inviteLevel}
-        options={levelOptions}
-        ariaLabel={t("projects.settings.members.inviteLevel")}
-        disabled={sharing.busy}
-        onChange={(value) => { const next = readGrantableLevel(value); if (next !== null) chosenLevel = next; }}
-      />
       <button
         bind:this={addButton}
         type="button"
-        class="flex min-h-(--control-height) shrink-0 items-center gap-1.5 rounded-md px-1.5 text-[0.733333rem] text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-50"
+        class="row-text-action"
         aria-haspopup="dialog"
         aria-expanded={pickerOpen}
-        aria-busy={isAt(pendingPlace, { kind: "invite" })}
+        aria-busy={inviting}
         disabled={sharing.busy}
         data-project-members-add
         onclick={() => { pickerOpen = !pickerOpen; }}
       >
-        {#if isAt(pendingPlace, { kind: "invite" })}<Loading layout="inline" delay={0} />{:else}<UserRoundPlus size={14} />{/if}
+        {#if inviting}<Loading layout="inline" delay={0} />{:else}<UserRoundPlus size={13} />{/if}
         <span>{t("projects.settings.members.addPeople")}</span>
       </button>
     {/if}
@@ -427,54 +402,69 @@
       <p class="text-panel-detail text-muted-foreground">{t("collaboration.share.anchoredElsewhere")}</p>
     {/if}
     {@render placeFailure({ kind: "invite" })}
+    {@render placeFailure({ kind: "code" })}
+    {#if codeShown !== null}
+      <div class="flex flex-col gap-1.5">
+        <label class="text-panel-detail text-muted-foreground" for="project-share-code-text">{t("collaboration.share.code.notCopied")}</label>
+        <textarea id="project-share-code-text" class="field min-h-20 font-mono text-panel-detail break-all" readonly value={codeShown.text} onfocus={(event) => event.currentTarget.select()}></textarea>
+        <button type="button" class="menu-item w-auto self-end" onclick={() => sharing.dismissResult()}>{t("collaboration.share.code.done")}</button>
+      </div>
+    {/if}
 
     {#each access.delivery?.lapsed ?? [] as lapsed (lapsed.personKey)}
       <Notice tone="warning" role="status" copy={false} message={t(`collaboration.connectivity.lapsed.${lapsed.change}`, lapsed.name ?? t("collaboration.share.unknownPerson"))} />
     {/each}
+    {#if access.sharing === "shared"}
+      <ConnectivityLine delivery={access.delivery} isOwner={access.isOwner} onRefresh={sharing.refresh} onBeforeOpen={onClose} />
+    {/if}
 
     {@render placeFailure({ kind: "list" })}
-    {#each groups as group (group.kind)}
-      <div class="flex flex-col gap-0.5">
-        {#if groups.length > 1}<h4 class="menu-label">{t(`projects.settings.members.groups.${group.kind}`)}</h4>{/if}
-        <ul class="grid">
-          {#each group.rows as row (row.key)}
-            <ShareAccessRow
-              row={desktopActions ? row : readOnlyRow(row)}
-              displayName={rowName(row)}
-              fullName={rowFullName(row)}
-              grantableLevels={view.grantableLevels}
-              ownAccessEndsAt={view.ownAccessEndsAt}
-              anchoredHere={view.anchoredHere}
-              ownershipOffered={sentOffers.has(row.personKey)}
-              disabled={sharing.busy}
-              pending={isAt(pendingPlace, { kind: "row", key: row.key })}
-              failure={failureAt({ kind: "row", key: row.key })}
-              editor={rowEditorFor(editor, row.key)}
-              onEditorChange={(next) => { editor = withRowEditor(row.key, next); }}
-              onAction={(action) => rowAction(row, action)}
-            />
+    <div class="flex flex-col">
+      <ul class="member-list">
+        {#each rows as row (row.key)}
+          <ShareAccessRow
+            row={desktopActions ? row : readOnlyRow(row)}
+            displayName={rowName(row)}
+            fullName={rowFullName(row)}
+            grantableLevels={view.grantableLevels}
+            ownAccessEndsAt={view.ownAccessEndsAt}
+            anchoredHere={view.anchoredHere}
+            ownershipOffered={sentOffers.has(row.personKey)}
+            disabled={sharing.busy}
+            pending={isAt(pendingPlace, { kind: "row", key: row.key })}
+            failure={failureAt({ kind: "row", key: row.key })}
+            editor={rowEditorFor(editor, row.key)}
+            onEditorChange={(next) => { editor = withRowEditor(row.key, next); }}
+            onAction={(action) => rowAction(row, action)}
+          />
+        {/each}
+        {#if access.sharing === "shared" && guests !== null}
+          {#each guests as guest (guest.personKey)}
+            {@const name = guestName(guest)}
+            <MemberRow {name} detail={t("projects.settings.members.guestItems", formatList(localization.locale, guest.items))} stacked>
+              {#snippet avatar()}<SharePersonAvatar personKey={guest.personKey} {name} hue={guest.hue} isSelf={guest.isSelf} size={AVATAR_SIZE} />{/snippet}
+            </MemberRow>
           {/each}
-        </ul>
-      </div>
-    {/each}
+        {/if}
+      </ul>
+      {#if showCodes && codesState !== null}
+        <ShareScopeCodes
+          state={codesState}
+          disabled={sharing.busy}
+          onRevoke={(code) => void revokeCode(code)}
+          onRetryRevoke={(codeId) => void scopeCodes.revoke(codeId)}
+          onRetryList={() => scopeCodes.refresh()}
+          onReview={reviewSent}
+          onDismissRevoke={() => scopeCodes.dismissRevoke()}
+        />
+      {/if}
+    </div>
 
     {#if access.sharing === "shared"}
       {#if shownGuestsRead.phase === "failed"}
-        <Notice message={t("projects.settings.members.guestsFailed")} onRetry={retryGuests} />
+        <Notice message={t("projects.settings.members.guestsFailed")} onRetry={retryGuests} retryLabel={t("collaboration.share.retry")} copy={false} />
       {:else if guests === null}
         <Loading layout="rows" rows={1} label={t("projects.settings.members.loadingGuests")} />
-      {:else if guests.length > 0}
-        <div class="flex flex-col gap-0.5">
-          <h4 class="menu-label">{t("projects.settings.members.groups.guests")}</h4>
-          <ul class="grid">
-            {#each guests as guest (guest.personKey)}
-              {@const name = guestName(guest)}
-              <MemberRow {name} detail={t("projects.settings.members.guestItems", formatList(localization.locale, guest.items))} stacked>
-                {#snippet avatar()}<SharePersonAvatar personKey={guest.personKey} {name} hue={guest.hue} isSelf={guest.isSelf} size={AVATAR_SIZE} />{/snippet}
-              </MemberRow>
-            {/each}
-          </ul>
-        </div>
       {/if}
 
       <EarlierShareList
@@ -486,53 +476,6 @@
         onAdopt={desktopActions && view.anchoredHere ? (share) => void submit({ kind: "adoptEarlier", share }) : undefined}
       />
     {/if}
-
-    {#if codeShown !== null}
-      <div class="flex flex-col gap-1.5">
-        <label class="text-panel-detail text-muted-foreground" for="project-share-code-text">{t("collaboration.share.code.notCopied")}</label>
-        <textarea id="project-share-code-text" class="field min-h-20 font-mono text-panel-detail break-all" readonly value={codeShown.text} onfocus={(event) => event.currentTarget.select()}></textarea>
-        <button type="button" class="menu-item w-auto self-end" onclick={() => sharing.dismissResult()}>{t("collaboration.share.code.done")}</button>
-      </div>
-    {/if}
-    {#if showCodes && codesState !== null}
-      <ShareScopeCodes
-        state={codesState}
-        disabled={sharing.busy}
-        onRevoke={(code) => void revokeCode(code)}
-        onRetryRevoke={(codeId) => void scopeCodes.revoke(codeId)}
-        onRetryList={() => scopeCodes.refresh()}
-        onReview={reviewSent}
-        onDismissRevoke={() => scopeCodes.dismissRevoke()}
-      />
-    {/if}
-    {@render placeFailure({ kind: "code" })}
-    {@render placeFailure({ kind: "stop" })}
-
-    {#if access.sharing === "shared"}
-      <ConnectivityLine delivery={access.delivery} isOwner={access.isOwner} onRefresh={sharing.refresh} onBeforeOpen={onClose} />
-    {/if}
-    {#if canStartInvite || showStop || (desktopActions && codeCount > 0)}
-      <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
-        {#if canStartInvite}
-          <button type="button" class="menu-item w-auto" disabled={sharing.busy} aria-busy={isAt(pendingPlace, { kind: "code" })} data-project-members-code onclick={copyCode}>
-            {#if isAt(pendingPlace, { kind: "code" })}<Loading layout="inline" delay={0} />{:else}<Link size={14} aria-hidden="true" />{/if}
-            <span>{t("collaboration.share.invite.copyCode")}</span>
-          </button>
-        {/if}
-        {#if desktopActions && codeCount > 0}
-          <button type="button" class="menu-item w-auto" aria-expanded={codesExpanded} onclick={() => { codesExpanded = !codesExpanded; }}>
-            <Ticket size={14} aria-hidden="true" />
-            <span>{t("collaboration.share.codes.action", codeCount)}</span>
-          </button>
-        {/if}
-        {#if showStop}
-          <button type="button" class="menu-item menu-item-destructive ms-auto w-auto" disabled={sharing.busy} aria-busy={isAt(pendingPlace, { kind: "stop" })} data-project-members-stop onclick={stopSharing}>
-            {#if isAt(pendingPlace, { kind: "stop" })}<Loading layout="inline" delay={0} />{/if}
-            <span>{t("collaboration.share.stop.action")}</span>
-          </button>
-        {/if}
-      </div>
-    {/if}
   {/if}
 </section>
 
@@ -541,7 +484,13 @@
     anchor={addButton}
     title={t("projects.settings.members.addPeople")}
     memberContactKeys={listedPersonKeys(view)}
+    footerAction={{ label: t("collaboration.share.invite.copyCode"), icon: Link, run: copyCode }}
     onConfirm={addPeople}
     onClose={() => { pickerOpen = false; }}
   />
 {/if}
+
+<style>
+  .member-list { display: grid; }
+  .member-list:empty { display: none; }
+</style>

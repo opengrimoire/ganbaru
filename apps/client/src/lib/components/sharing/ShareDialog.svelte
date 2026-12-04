@@ -449,6 +449,7 @@
       {#if showCodes && codesState !== null}
         <ShareScopeCodes
           state={codesState}
+          heading={t("collaboration.share.codes.heading")}
           disabled={sharing.busy}
           onRevoke={(code) => void revokeCode(code)}
           onRetryRevoke={(codeId) => void scopeCodes.revoke(codeId)}

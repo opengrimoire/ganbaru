@@ -93,8 +93,11 @@
     onPick?: (person: PickablePerson) => void;
     onClose: () => void;
     onNewAgent?: () => void;
-    /** An entry below a divider at the foot of a single-choice list, the way breadcrumb panels end with a New entry. */
-    footerAction?: { label: string; run: () => void } | null;
+    /**
+     * An entry below a divider at the foot of the list, the way breadcrumb panels end with a New entry; it shows a plus
+     * unless it names its own icon.
+     */
+    footerAction?: { label: string; run: () => void; icon?: typeof Plus } | null;
   } = $props();
 
   const AVATAR_SIZE = 22;
@@ -291,6 +294,16 @@
       {/each}
     {/if}
   </div>
+  {#if footerAction}
+    {@const FooterIcon = footerAction.icon ?? Plus}
+    <div class={cn("relative z-10 shrink-0 bg-popover p-1.5", single && mobileLayout && "pb-3")}>
+      <div class="pointer-events-none absolute inset-x-1.5 top-0 border-t border-border/70" aria-hidden="true"></div>
+      <button type="button" class={cn("menu-item", single && "justify-center")} data-picker-footer-action onclick={footerAction.run}>
+        <FooterIcon size={HEADING_ICON_SIZE} strokeWidth={HEADING_ICON_STROKE} class="shrink-0" aria-hidden="true" />
+        <span class="truncate">{footerAction.label}</span>
+      </button>
+    </div>
+  {/if}
   {#if !single}
     <div class={cn("relative z-10 flex shrink-0 items-center justify-end gap-2 bg-popover px-3", mobileLayout ? "py-3" : "py-2")}>
       <div class="pointer-events-none absolute inset-x-1.5 top-0 border-t border-border/70" aria-hidden="true"></div>
@@ -307,15 +320,6 @@
       {:else}
         <button type="button" class="picker-button primary control-unavailable" aria-disabled="true">{confirmText}</button>
       {/if}
-    </div>
-  {/if}
-  {#if single && footerAction}
-    <div class={cn("relative z-10 shrink-0 bg-popover p-1.5", mobileLayout && "pb-3")}>
-      <div class="pointer-events-none absolute inset-x-1.5 top-0 border-t border-border/70" aria-hidden="true"></div>
-      <button type="button" class="menu-item justify-center" data-picker-footer-action onclick={footerAction.run}>
-        <Plus size={HEADING_ICON_SIZE} strokeWidth={HEADING_ICON_STROKE} class="shrink-0" aria-hidden="true" />
-        <span class="truncate">{footerAction.label}</span>
-      </button>
     </div>
   {/if}
 {/snippet}

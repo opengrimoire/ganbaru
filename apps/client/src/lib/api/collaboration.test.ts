@@ -561,7 +561,7 @@ describe("waiting redemptions", () => {
   };
 
   it("reads the codes this device redeemed and forgets one by inviter", async () => {
-    invokeMock.mockResolvedValueOnce([entry, { ...entry, codeId: "f".repeat(32), state: "revoked" }]).mockResolvedValueOnce(null);
+    invokeMock.mockResolvedValueOnce([entry, { ...entry, codeId: "f".repeat(32), state: "revoked" }, { ...entry, codeId: "e".repeat(32), state: "expired" }]).mockResolvedValueOnce(null);
     const { forgetWaitingRedemption, listWaitingRedemptions } = await import("./collaboration");
     await expect(listWaitingRedemptions()).resolves.toEqual([
       {
@@ -575,6 +575,12 @@ describe("waiting redemptions", () => {
         result: { inviterKey: entry.inviterKey, inviterName: "Ada", verificationCode: "1234 5678" },
         knownInvitationIds: entry.knownInvitationIds,
         state: "revoked",
+      },
+      {
+        codeId: "e".repeat(32),
+        result: { inviterKey: entry.inviterKey, inviterName: "Ada", verificationCode: "1234 5678" },
+        knownInvitationIds: entry.knownInvitationIds,
+        state: "expired",
       },
     ]);
     await forgetWaitingRedemption(entry.inviterKey);

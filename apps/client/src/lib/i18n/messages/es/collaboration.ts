@@ -337,6 +337,7 @@ export const collaboration = {
       waitingVerification: (code: string) => `Código de verificación ${code}`,
       removeWaiting: "Quitar",
       revoked: "Este código fue revocado",
+      expired: "Este código de invitación expiró",
       revokedHint: (name: string) => `Pide a ${name} un código nuevo`,
     },
     approvals: {

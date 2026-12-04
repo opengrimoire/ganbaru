@@ -65,8 +65,9 @@ pub use child_enroll::{
 };
 pub use code::{
     CODE_ID_BYTES, CODE_REFUSAL_BYTES, CODE_SIGNATURE_DOMAIN, CODE_TEXT_PREFIX, CODE_TOKEN_BYTES,
-    CODE_VERSION, CodeBook, CodeId, CodeRefusal, CodeState, InvitationCode, IssuedCode,
-    MAX_CODE_BYTES, MAX_REDEMPTION_BYTES, PendingApproval, REDEMPTION_SIGNATURE_DOMAIN, Redemption,
+    CODE_VERSION, CodeBook, CodeId, CodeRefusal, CodeRefusalReason, CodeState, InvitationCode,
+    IssuedCode, MAX_CODE_BYTES, MAX_REDEMPTION_BYTES, PendingApproval, REDEMPTION_SIGNATURE_DOMAIN,
+    Redemption,
 };
 pub use contact_mail::{
     MailboxContactAnswer, MailboxContactRequest, MailboxContactResponse, read_contact_request,

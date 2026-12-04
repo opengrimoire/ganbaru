@@ -1022,6 +1022,7 @@ async fn revoking_a_code_closes_it_and_forgets_its_offer() {
     assert_eq!(sent.len(), 1);
     assert_eq!(sent[0].code_id, issued.id);
     assert_eq!(sent[0].redeemer.card.public_key, key(4).public_key());
+    assert_eq!(sent[0].reason, CodeRefusalReason::Revoked);
     assert!(!receive_with(&pool, DEVICE, &message, NOW + 1_002, &refusals).await);
     assert_eq!(
         refusals.queued_len(),
@@ -1066,14 +1067,24 @@ fn queued_refusals_are_capped_per_pass_and_never_answered_twice() {
     let redeemer = card(&key(4), "Bo");
     let code_id = |byte: u8| CodeId::from_bytes([byte; CODE_ID_BYTES]);
     for byte in 0..40 {
-        refusals.queue(code_id(byte), &redeemer, RefusalCause::LateRedemption);
+        refusals.queue(
+            code_id(byte),
+            &redeemer,
+            RefusalCause::LateRedemption,
+            CodeRefusalReason::Expired,
+        );
     }
     assert_eq!(
         refusals.queued_len(),
         16,
         "late redemptions beyond the queue are not answered"
     );
-    refusals.queue(code_id(0), &redeemer, RefusalCause::LateRedemption);
+    refusals.queue(
+        code_id(0),
+        &redeemer,
+        RefusalCause::LateRedemption,
+        CodeRefusalReason::Expired,
+    );
     assert_eq!(
         refusals.queued_len(),
         16,
@@ -1081,7 +1092,12 @@ fn queued_refusals_are_capped_per_pass_and_never_answered_twice() {
     );
 
     // A revocation goes first even when the queue is full.
-    refusals.queue(code_id(0xf0), &redeemer, RefusalCause::Revoked);
+    refusals.queue(
+        code_id(0xf0),
+        &redeemer,
+        RefusalCause::Revoked,
+        CodeRefusalReason::Revoked,
+    );
     assert_eq!(refusals.queued_len(), 16);
     let first = refusals.take_to_send();
     assert_eq!(first.len(), MAX_REFUSALS_SENT_PER_PASS);
@@ -1090,7 +1106,12 @@ fn queued_refusals_are_capped_per_pass_and_never_answered_twice() {
 
     // Taken refusals count as answered, so they are not queued again.
     for refusal in &first {
-        refusals.queue(refusal.code_id, &redeemer, RefusalCause::Revoked);
+        refusals.queue(
+            refusal.code_id,
+            &redeemer,
+            RefusalCause::Revoked,
+            CodeRefusalReason::Revoked,
+        );
     }
     assert_eq!(refusals.queued_len(), 16 - MAX_REFUSALS_SENT_PER_PASS);
     // The same code redeemed by someone else is a different answer.
@@ -1098,6 +1119,7 @@ fn queued_refusals_are_capped_per_pass_and_never_answered_twice() {
         code_id(0xf0),
         &card(&key(5), "Cy"),
         RefusalCause::LateRedemption,
+        CodeRefusalReason::Revoked,
     );
     assert_eq!(refusals.queued_len(), 16 - MAX_REFUSALS_SENT_PER_PASS + 1);
     let mut drained = 0;
@@ -1110,7 +1132,9 @@ fn queued_refusals_are_capped_per_pass_and_never_answered_twice() {
 #[tokio::test]
 async fn a_routed_code_refusal_is_kept_only_for_a_code_waiting_from_its_sender() {
     use ganbaru_collaboration::{CodeRefusal, code_refusal_message};
-    use refusal::{CodeRefusals, ReceivedRefusal, expected_refusals, receive_code_refusal};
+    use refusal::{
+        CodeRefusals, ExpectedRefusal, ReceivedRefusal, expected_refusals, receive_code_refusal,
+    };
 
     let pool = migrated_memory_pool().await;
     let redeemer = key(4);
@@ -1147,11 +1171,19 @@ async fn a_routed_code_refusal_is_kept_only_for_a_code_waiting_from_its_sender()
         waiting::entry_for(&records, &key(2).public_key(), None, NOW),
         NOW,
     );
-    assert!(ledger.mark_revoked(&code_id_text(&revoked_id), &key(2).public_key().to_text()));
+    assert!(ledger.mark_refused(
+        &code_id_text(&revoked_id),
+        &key(2).public_key().to_text(),
+        CodeRefusalReason::Revoked
+    ));
     code_refusals.expect(expected_refusals(&ledger));
 
     let refusal_from = |id: CodeId, sender: u8| {
-        code_refusal_message(&CodeRefusal { code_id: id }, key(sender).public_key(), NOW).unwrap()
+        let refusal = CodeRefusal {
+            code_id: id,
+            reason: CodeRefusalReason::Expired,
+        };
+        code_refusal_message(&refusal, key(sender).public_key(), NOW).unwrap()
     };
     let genuine = refusal_from(waiting_id, 1);
     for message in [
@@ -1171,13 +1203,25 @@ async fn a_routed_code_refusal_is_kept_only_for_a_code_waiting_from_its_sender()
     assert_eq!(
         kept,
         vec![ReceivedRefusal {
-            code_id: code_id_text(&waiting_id),
-            inviter_key: key(1).public_key().to_text(),
+            code: ExpectedRefusal {
+                code_id: code_id_text(&waiting_id),
+                inviter_key: key(1).public_key().to_text(),
+            },
+            reason: CodeRefusalReason::Expired,
         }],
-        "only the inviter's refusal of a code still waiting is kept, once"
+        "only the inviter's refusal of a code still waiting is kept, once, with its reason"
     );
     assert!(code_refusals.take().is_empty());
-    assert!(ledger.mark_revoked(&kept[0].code_id, &kept[0].inviter_key));
+    assert!(ledger.mark_refused(
+        &kept[0].code.code_id,
+        &kept[0].code.inviter_key,
+        kept[0].reason
+    ));
+    assert_eq!(
+        ledger.to_value()["codes"][code_id_text(&waiting_id)]["state"],
+        "expired",
+        "the refused code reads as expired"
+    );
     assert!(expected_refusals(&ledger).is_empty());
 
     // A new pass drops whatever an earlier pass left behind.
@@ -1321,10 +1365,17 @@ async fn every_code_is_signed_for_the_longest_lifetime_and_keeps_the_chosen_expi
 async fn a_use_at_or_after_the_kept_expiry_is_refused() {
     let (pool, _) = issued_code().await;
     let code = issue_more(&pool, HOUR_MS, NOW).await;
+    let refusals = refusal::CodeRefusals::default();
     let at_expiry = redemption_by(&code, 4, NOW + HOUR_MS);
-    assert!(!receive_as(&pool, DEVICE, &at_expiry, NOW + HOUR_MS).await);
-    let after = redemption_by(&code, 4, NOW + 2 * HOUR_MS);
-    assert!(!receive_as(&pool, DEVICE, &after, NOW + 2 * HOUR_MS).await);
+    assert!(!receive_with(&pool, DEVICE, &at_expiry, NOW + HOUR_MS, &refusals).await);
+    let after = redemption_by(&code, 5, NOW + 2 * HOUR_MS);
+    assert!(!receive_with(&pool, DEVICE, &after, NOW + 2 * HOUR_MS, &refusals).await);
+    let sent = refusals.take_to_send();
+    assert_eq!(sent.len(), 2, "each redeemer learns the code expired");
+    assert!(
+        sent.iter()
+            .all(|refusal| refusal.reason == CodeRefusalReason::Expired)
+    );
     let records = records_store::load(&pool).await.unwrap();
     let record = records
         .codes
@@ -1335,6 +1386,32 @@ async fn a_use_at_or_after_the_kept_expiry_is_refused() {
         record.state,
         CodeState::Issued,
         "a refused use leaves the code unused"
+    );
+}
+
+#[tokio::test]
+async fn a_late_use_of_a_code_revoked_at_the_open_limit_is_answered_as_expired() {
+    let (pool, _) = issued_code().await;
+    let code = issue_more(&pool, HOUR_MS, NOW).await;
+    // Making another code after the first expired revokes it, so it stops counting.
+    issue_more(&pool, HOUR_MS, NOW + 2 * HOUR_MS).await;
+    let records = records_store::load(&pool).await.unwrap();
+    let record = records
+        .codes
+        .records()
+        .find(|record| record.code.id == code.id)
+        .unwrap();
+    assert_eq!(record.state, CodeState::Revoked);
+
+    let refusals = refusal::CodeRefusals::default();
+    let late = redemption_by(&code, 4, NOW + 3 * HOUR_MS);
+    assert!(!receive_with(&pool, DEVICE, &late, NOW + 3 * HOUR_MS, &refusals).await);
+    let sent = refusals.take_to_send();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(
+        sent[0].reason,
+        CodeRefusalReason::Expired,
+        "the code was revoked because it expired"
     );
 }
 

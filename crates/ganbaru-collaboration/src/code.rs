@@ -55,8 +55,10 @@ pub const MAX_REDEMPTION_BYTES: usize =
 const _: () = assert!(MAX_REDEMPTION_BYTES <= MAX_MAILBOX_BODY_BYTES);
 /// Exact length of an encoded code refusal.
 pub const CODE_REFUSAL_BYTES: usize = 1 + CODE_ID_BYTES + 1;
-/// The refusal reason for a revoked code, the only one so far.
+/// The refusal reason for a revoked code.
 const REFUSAL_REVOKED: u8 = 1;
+/// The refusal reason for a code that expired before its redemption reached the inviter.
+const REFUSAL_EXPIRED: u8 = 2;
 
 /// The random id of one code.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -294,13 +296,41 @@ impl Redemption {
     }
 }
 
-/// The inviter's answer that a redeemed code will never be approved because the inviter revoked
-/// it. Its mailbox message's signature proves the inviter sent it; the redeemer accepts it only
+/// The inviter's answer that a redeemed code will never be approved, because the inviter revoked
+/// it or it had expired. Its mailbox message's signature proves the inviter sent it; the redeemer accepts it only
 /// for a code it redeemed from that inviter.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CodeRefusal {
-    /// The revoked code.
+    /// The refused code.
     pub code_id: CodeId,
+    /// Why the code will never be approved.
+    pub reason: CodeRefusalReason,
+}
+
+/// Why an inviter refused a redeemed code.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CodeRefusalReason {
+    /// The inviter revoked the code.
+    Revoked,
+    /// The code had expired when its redemption reached the inviter.
+    Expired,
+}
+
+impl CodeRefusalReason {
+    fn byte(self) -> u8 {
+        match self {
+            Self::Revoked => REFUSAL_REVOKED,
+            Self::Expired => REFUSAL_EXPIRED,
+        }
+    }
+
+    fn from_byte(byte: u8) -> Option<Self> {
+        match byte {
+            REFUSAL_REVOKED => Some(Self::Revoked),
+            REFUSAL_EXPIRED => Some(Self::Expired),
+            _ => None,
+        }
+    }
 }
 
 impl CodeRefusal {
@@ -309,7 +339,7 @@ impl CodeRefusal {
         let mut writer = Writer::with_capacity(CODE_REFUSAL_BYTES);
         writer.u8(CODE_VERSION);
         writer.raw(self.code_id.as_bytes());
-        writer.u8(REFUSAL_REVOKED);
+        writer.u8(self.reason.byte());
         writer.into_bytes()
     }
 
@@ -323,11 +353,10 @@ impl CodeRefusal {
             return Err(CollaborationError::Version);
         }
         let code_id = CodeId(reader.array()?);
-        if reader.u8()? != REFUSAL_REVOKED {
-            return Err(CodecError::Malformed("code refusal reason").into());
-        }
+        let reason = CodeRefusalReason::from_byte(reader.u8()?)
+            .ok_or(CodecError::Malformed("code refusal reason"))?;
         reader.finish()?;
-        Ok(Self { code_id })
+        Ok(Self { code_id, reason })
     }
 }
 
@@ -557,17 +586,22 @@ impl CodeBook {
         Ok(redeemer)
     }
 
-    /// Whether `redemption` is answered with a [`CodeRefusal`]: its code was revoked, and it
-    /// names this code's inviter, presents the code's token, and comes from someone else. Only a
-    /// holder of the code learns it was revoked; a guessed id or token is not answered.
+    /// Whether `redemption` is answered with a revoked [`CodeRefusal`]: its code was revoked,
+    /// and a holder of the code sent it, as [`Self::held_code`] decides.
     pub fn answers_revoked(&self, redemption: &Redemption) -> bool {
-        let Some(record) = self.codes.get(&redemption.code_id) else {
-            return false;
-        };
-        matches!(record.state, CodeState::Revoked)
-            && redemption.inviter == record.code.inviter()
+        self.held_code(redemption)
+            .is_some_and(|record| matches!(record.state, CodeState::Revoked))
+    }
+
+    /// The code `redemption` redeems, when it names this code's inviter, presents the code's
+    /// token, and comes from someone else. Only a holder of the code may learn why it is
+    /// refused; a guessed id or token finds nothing.
+    pub fn held_code(&self, redemption: &Redemption) -> Option<&IssuedCode> {
+        let record = self.codes.get(&redemption.code_id)?;
+        (redemption.inviter == record.code.inviter()
             && nonces_match(&redemption.token, &record.code.token)
-            && redemption.redeemer() != record.code.inviter()
+            && redemption.redeemer() != record.code.inviter())
+        .then_some(record)
     }
 }
 

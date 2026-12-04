@@ -387,10 +387,12 @@
               <MemberRow
                 name={entry.state === "revoked"
                   ? t("collaboration.inbox.redeem.revoked")
-                  : entry.inviterName === null
-                    ? t("collaboration.inbox.redeem.waitingUnknown")
-                    : t("collaboration.inbox.redeem.waiting", entry.inviterName)}
-                detail={entry.state === "revoked"
+                  : entry.state === "expired"
+                    ? t("collaboration.inbox.redeem.expired")
+                    : entry.inviterName === null
+                      ? t("collaboration.inbox.redeem.waitingUnknown")
+                      : t("collaboration.inbox.redeem.waiting", entry.inviterName)}
+                detail={entry.state !== "waiting"
                   ? t("collaboration.inbox.redeem.revokedHint", entry.inviterName ?? t("collaboration.inbox.redeem.unknownInviter"))
                   : t("collaboration.inbox.redeem.waitingVerification", entry.verificationCode)}
                 stacked

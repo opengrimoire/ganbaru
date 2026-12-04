@@ -23,9 +23,9 @@ use crate::contacts::store::{self as contact_store, ContactState, NewContact, Tr
 use chrono::{DateTime, Utc};
 use ganbaru_collaboration::limits::{MAX_INVITATION_LIFETIME_MS, MAX_TITLE_BYTES};
 use ganbaru_collaboration::{
-    CODE_ID_BYTES, CodeId, CodeState, CollaborationRecords, ContactAddress, INVITATION_ID_BYTES,
-    InvitationCode, InvitationId, Redemption, SenderStanding, ShareableScopes, SignedInvitation,
-    code_row, read_redemption, redemption_message, shows_name,
+    CODE_ID_BYTES, CodeId, CodeRefusalReason, CodeState, CollaborationRecords, ContactAddress,
+    INVITATION_ID_BYTES, InvitationCode, InvitationId, Redemption, SenderStanding, ShareableScopes,
+    SignedInvitation, code_row, read_redemption, redemption_message, shows_name,
 };
 use ganbaru_contacts::{PersonKeyPair, PersonPublicKey, SignedCard, TrustKind};
 use ganbaru_sync_contracts::mailbox::MailboxMessage;
@@ -935,12 +935,44 @@ pub(super) async fn redeem_code(
     })
 }
 
+/// Why a redemption that reached this person at `received_at_ms` is answered with a refusal,
+/// when it is: it presents the code's token and the code had expired by then, or it was revoked.
+/// A code revoked when it stopped counting toward the open code limit is answered as expired.
+async fn late_refusal_reason(
+    pool: &SqlitePool,
+    records: &CollaborationRecords,
+    redemption: &Redemption,
+    received_at_ms: i64,
+) -> Result<Option<CodeRefusalReason>, String> {
+    let Some(record) = records.codes.held_code(redemption) else {
+        return Ok(None);
+    };
+    let revoked = match record.state {
+        CodeState::Issued => false,
+        CodeState::Revoked => true,
+        _ => return Ok(None),
+    };
+    let signed_ms = record.code.expires_at_ms;
+    // An offer row that is gone lapsed after the code expired, so the signed expiry stands in.
+    let kept_ms = offer_expiry(pool, &record.code.id)
+        .await?
+        .unwrap_or(signed_ms);
+    if received_at_ms >= code_deadline(kept_ms, signed_ms) {
+        Ok(Some(CodeRefusalReason::Expired))
+    } else if revoked {
+        Ok(Some(CodeRefusalReason::Revoked))
+    } else {
+        Ok(None)
+    }
+}
+
 /// Takes a redemption of a code this device issued, which reached this person at
 /// `received_at_ms`, and holds it for the person's approval. The code's expiry is judged at
 /// that time, so a redemption the relay stored in time counts even when this device polls it
-/// later. A redemption of a code this device revoked is answered with a refusal when it presents
-/// the code's token. A redemption from a blocked sender, of a code issued elsewhere or with no
-/// kept offer, or one the code book refuses is logged and dropped.
+/// later. A redemption of a code this device revoked, or that had expired by then, is answered
+/// with a refusal saying which when it presents the code's token. A redemption from a blocked
+/// sender, of a code issued elsewhere or with no kept offer, or one the code book refuses is
+/// logged and dropped.
 pub(super) async fn receive_redemption(
     context: &PassContext<'_>,
     message: &MailboxMessage,
@@ -967,11 +999,14 @@ pub(super) async fn receive_redemption(
         eprintln!("collaboration: the redeemed code was not issued on this device");
         return Ok(false);
     }
-    if records.codes.answers_revoked(&redemption) {
+    if let Some(reason) =
+        late_refusal_reason(context.pool, &records, &redemption, received_at_ms).await?
+    {
         context.code_refusals.queue(
             id,
             &redemption.redeemer_card,
             refusal::RefusalCause::LateRedemption,
+            reason,
         );
         return Ok(false);
     }
@@ -1400,8 +1435,12 @@ pub async fn collaboration_revoke_code<R: Runtime>(
     if let Some(redeemer) = redeemer {
         // The next mailbox pass sends the refusal, so Revoke never waits on the redeemer's
         // relay.
-        pass.code_refusals
-            .queue(id, &redeemer, refusal::RefusalCause::Revoked);
+        pass.code_refusals.queue(
+            id,
+            &redeemer,
+            refusal::RefusalCause::Revoked,
+            CodeRefusalReason::Revoked,
+        );
         pass.wake();
     }
     Ok(())

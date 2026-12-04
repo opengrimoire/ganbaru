@@ -1111,8 +1111,8 @@ export function redeemInvitationCode(text: string): Promise<RedeemedCode> {
 const MAX_WAITING_CODES = 64;
 const MAX_KNOWN_INVITATIONS = 64;
 
-/** Where a redeemed code stands: still waiting, or revoked by its inviter so no approval follows. */
-export const WAITING_REDEMPTION_STATES = ["waiting", "revoked"] as const;
+/** Where a redeemed code stands: still waiting, or refused by its inviter as revoked or expired, so no approval follows. */
+export const WAITING_REDEMPTION_STATES = ["waiting", "revoked", "expired"] as const;
 export type WaitingRedemptionState = (typeof WAITING_REDEMPTION_STATES)[number];
 
 /** A code this device redeemed that waits for the inviter's approval, kept across restarts until it lapses or is removed. */

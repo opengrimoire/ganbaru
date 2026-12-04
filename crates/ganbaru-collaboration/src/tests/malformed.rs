@@ -11,7 +11,9 @@ use crate::child_enroll::{
     ChildCheckpointGrant, ChildEnrollRequest, child_checkpoint_grant_message,
     child_enroll_request_message, read_child_checkpoint_grant, read_child_enroll_request,
 };
-use crate::code::{CODE_TEXT_PREFIX, CodeBook, CodeRefusal, InvitationCode, Redemption};
+use crate::code::{
+    CODE_TEXT_PREFIX, CodeBook, CodeRefusal, CodeRefusalReason, InvitationCode, Redemption,
+};
 use crate::contact_mail::{read_contact_request, read_contact_response};
 use crate::invitation::{INVITATION_TEXT_PREFIX, SignedInvitation};
 use crate::message::{
@@ -275,7 +277,10 @@ fn codes_redemptions_and_their_text_forms_refuse_malformed_input() {
     let message = redemption_message(&redemption, NOW).unwrap();
     let read = |message: &MailboxMessage, now| read_redemption(message, now).is_ok();
     assert_reader_refused("read_redemption", &message, 0x8c, &read, &reencode);
-    let refusal = CodeRefusal { code_id: code.id };
+    let refusal = CodeRefusal {
+        code_id: code.id,
+        reason: CodeRefusalReason::Expired,
+    };
     let reencode = |bytes: &[u8]| CodeRefusal::decode(bytes).ok().map(|v| v.encode());
     assert_body_refused("code refusal", &refusal.encode(), 0x8d, &reencode);
     let message = code_refusal_message(&refusal, inviter.public_key(), NOW).unwrap();

@@ -1,9 +1,9 @@
-//! Telling the redeemer of a code that the inviter revoked it.
+//! Telling the redeemer of a code that the inviter revoked it or that it expired.
 //!
 //! When the inviter revokes a code someone redeemed, or a redemption arrives for a code the
-//! inviter already revoked, the issuing device queues a code refusal for the redeemer's
-//! mailbox, so the redeemer's Received list says the code was revoked instead of waiting for an
-//! approval that never comes. The refusal answers one signed redemption that carried the code's
+//! inviter already revoked or that had expired when the relay took it, the issuing device queues
+//! a code refusal for the redeemer's mailbox, so the redeemer's Received list says the code was
+//! revoked or expired instead of waiting for an approval that never comes. The refusal answers one signed redemption that carried the code's
 //! token, so a stranger who never held the code learns nothing.
 //!
 //! The redeemer's card names the relay a refusal goes to, and a leaked revoked code lets anyone
@@ -21,7 +21,7 @@ use super::code_id_text;
 use crate::collaboration::pass::{PassContext, deposit_to_address};
 use crate::collaboration::waiting::{self, WaitingLedger};
 use ganbaru_collaboration::{
-    CodeId, CodeRefusal, ContactAddress, code_refusal_message, read_code_refusal,
+    CodeId, CodeRefusal, CodeRefusalReason, ContactAddress, code_refusal_message, read_code_refusal,
 };
 use ganbaru_contacts::{PersonKeyPair, PersonPublicKey, SignedCard};
 use ganbaru_sync_contracts::mailbox::MailboxMessage;
@@ -38,17 +38,26 @@ const MAX_ANSWERED_REFUSALS: usize = 256;
 /// Most refusals one pass keeps; the waiting ledger holds no more codes than this.
 const MAX_RECEIVED_PER_PASS: usize = 64;
 
-/// One kept refusal: the code id and the sender's person key, both as text.
+/// A waiting code a refusal may name: the code id and its inviter's person key, both as text.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct ReceivedRefusal {
+pub(crate) struct ExpectedRefusal {
     pub(crate) code_id: String,
     pub(crate) inviter_key: String,
 }
 
-/// A refusal waiting to be sent: the revoked code and the card of the person who redeemed it.
+/// One kept refusal: the waiting code it names and why the inviter refused it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ReceivedRefusal {
+    pub(crate) code: ExpectedRefusal,
+    pub(crate) reason: CodeRefusalReason,
+}
+
+/// A refusal waiting to be sent: the refused code, why, and the card of the person who
+/// redeemed it.
 #[derive(Debug, Clone)]
 pub(crate) struct QueuedRefusal {
     pub(crate) code_id: CodeId,
+    pub(crate) reason: CodeRefusalReason,
     pub(crate) redeemer: SignedCard,
 }
 
@@ -57,14 +66,15 @@ pub(crate) struct QueuedRefusal {
 pub(crate) enum RefusalCause {
     /// The inviter revoked a code someone had redeemed: sent first, ahead of any other.
     Revoked,
-    /// A redemption arrived for a code already revoked: dropped when the queue is full.
+    /// A redemption arrived for a code already revoked or expired: dropped when the queue is
+    /// full.
     LateRedemption,
 }
 
 #[derive(Debug, Default)]
 struct RefusalBook {
     /// The waiting codes this device expects a refusal for, read when the pass started.
-    expected: Vec<ReceivedRefusal>,
+    expected: Vec<ExpectedRefusal>,
     received: Vec<ReceivedRefusal>,
     queued: VecDeque<QueuedRefusal>,
     answered: VecDeque<(CodeId, PersonPublicKey)>,
@@ -108,10 +118,16 @@ impl CodeRefusals {
         }
     }
 
-    /// Queues the refusal of code `code_id` for `redeemer`, unless that code and redeemer was
+    /// Queues the refusal of code `code_id` for `redeemer` with `reason`, unless that code and redeemer was
     /// already answered or queued. A refusal for a revocation goes first and pushes out the
     /// last queued one when the queue is full; one for a late redemption is dropped instead.
-    pub(crate) fn queue(&self, code_id: CodeId, redeemer: &SignedCard, cause: RefusalCause) {
+    pub(crate) fn queue(
+        &self,
+        code_id: CodeId,
+        redeemer: &SignedCard,
+        cause: RefusalCause,
+        reason: CodeRefusalReason,
+    ) {
         let Some(mut book) = self.book() else {
             return;
         };
@@ -120,6 +136,7 @@ impl CodeRefusals {
         }
         let refusal = QueuedRefusal {
             code_id,
+            reason,
             redeemer: redeemer.clone(),
         };
         match cause {
@@ -159,7 +176,7 @@ impl CodeRefusals {
 
     /// Starts a pass: the refusals it keeps must name one of the `expected` waiting codes and
     /// its inviter, and refusals a failed earlier pass left behind are dropped.
-    pub(crate) fn expect(&self, expected: Vec<ReceivedRefusal>) {
+    pub(crate) fn expect(&self, expected: Vec<ExpectedRefusal>) {
         if let Some(mut book) = self.book() {
             book.expected = expected;
             book.received.clear();
@@ -170,11 +187,13 @@ impl CodeRefusals {
         let Some(mut book) = self.book() else {
             return;
         };
-        if !book.expected.contains(&refusal) {
+        if !book.expected.contains(&refusal.code) {
             eprintln!("collaboration: code refusal ignored: no such code waits from its sender");
             return;
         }
-        if book.received.len() < MAX_RECEIVED_PER_PASS && !book.received.contains(&refusal) {
+        if book.received.len() < MAX_RECEIVED_PER_PASS
+            && !book.received.iter().any(|kept| kept.code == refusal.code)
+        {
             book.received.push(refusal);
         }
     }
@@ -187,11 +206,11 @@ impl CodeRefusals {
     }
 }
 
-/// The waiting codes in `ledger` a refusal may still mark revoked, each with its inviter.
-pub(crate) fn expected_refusals(ledger: &WaitingLedger) -> Vec<ReceivedRefusal> {
+/// The waiting codes in `ledger` a refusal may still mark refused, each with its inviter.
+pub(crate) fn expected_refusals(ledger: &WaitingLedger) -> Vec<ExpectedRefusal> {
     ledger
         .awaiting_refusal()
-        .map(|(code_id, inviter_key)| ReceivedRefusal {
+        .map(|(code_id, inviter_key)| ExpectedRefusal {
             code_id: code_id.to_string(),
             inviter_key: inviter_key.to_string(),
         })
@@ -203,10 +222,16 @@ pub(crate) fn expected_refusals(ledger: &WaitingLedger) -> Vec<ReceivedRefusal> 
 pub(crate) async fn send_queued_refusals(context: &PassContext<'_>) {
     let now_ms = context.now.timestamp_millis();
     for refusal in context.code_refusals.take_to_send() {
-        if let Err(error) =
-            send_refusal(context.key, &refusal.redeemer, &refusal.code_id, now_ms).await
+        if let Err(error) = send_refusal(
+            context.key,
+            &refusal.redeemer,
+            &refusal.code_id,
+            refusal.reason,
+            now_ms,
+        )
+        .await
         {
-            eprintln!("collaboration: telling the redeemer the code was revoked failed: {error}");
+            eprintln!("collaboration: telling the redeemer the code was refused failed: {error}");
         }
     }
 }
@@ -215,12 +240,20 @@ async fn send_refusal(
     key: &PersonKeyPair,
     redeemer: &SignedCard,
     id: &CodeId,
+    reason: CodeRefusalReason,
     now_ms: i64,
 ) -> Result<(), String> {
     let address = ContactAddress::from_card(redeemer, &redeemer.card.public_key, None)
         .map_err(|error| error.to_string())?;
-    let message = code_refusal_message(&CodeRefusal { code_id: *id }, key.public_key(), now_ms)
-        .map_err(|error| error.to_string())?;
+    let message = code_refusal_message(
+        &CodeRefusal {
+            code_id: *id,
+            reason,
+        },
+        key.public_key(),
+        now_ms,
+    )
+    .map_err(|error| error.to_string())?;
     deposit_to_address(key, &address, &message).await
 }
 
@@ -233,15 +266,18 @@ pub(crate) fn receive_code_refusal(
 ) -> Result<bool, String> {
     match read_code_refusal(message, context.now.timestamp_millis()) {
         Ok(refusal) => context.code_refusals.keep(ReceivedRefusal {
-            code_id: code_id_text(&refusal.code_id),
-            inviter_key: message.sender.to_text(),
+            code: ExpectedRefusal {
+                code_id: code_id_text(&refusal.code_id),
+                inviter_key: message.sender.to_text(),
+            },
+            reason: refusal.reason,
         }),
         Err(error) => eprintln!("collaboration: code refusal refused: {error}"),
     }
     Ok(false)
 }
 
-/// Marks the waiting codes the `refusals` name revoked. Returns whether any changed.
+/// Marks the waiting codes the `refusals` name revoked or expired. Returns whether any changed.
 pub(crate) fn apply_code_refusals<R: Runtime>(
     app: &AppHandle<R>,
     refusals: &[ReceivedRefusal],
@@ -253,7 +289,11 @@ pub(crate) fn apply_code_refusals<R: Runtime>(
     waiting::update(app, now_ms, |ledger| {
         let mut changed = false;
         for refusal in refusals {
-            changed |= ledger.mark_revoked(&refusal.code_id, &refusal.inviter_key);
+            changed |= ledger.mark_refused(
+                &refusal.code.code_id,
+                &refusal.code.inviter_key,
+                refusal.reason,
+            );
         }
         changed
     })

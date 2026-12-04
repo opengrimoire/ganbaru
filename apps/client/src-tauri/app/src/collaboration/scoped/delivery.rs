@@ -62,6 +62,8 @@ pub(super) enum RelayUnnamedReason {
     Unreachable,
     /// The relay asked to be left alone for a while.
     Busy,
+    /// The relay speaks another protocol version, so the relay or this app needs an update.
+    Incompatible,
     /// The relay holds as many shared spaces as it allows.
     ClaimLimit,
     /// The relay does not accept this computer as an admin of the vault.
@@ -76,6 +78,7 @@ impl RelayUnnamedReason {
         match problem {
             RelayNamingProblem::Fault(RelayProblem::Unreachable) => Self::Unreachable,
             RelayNamingProblem::Fault(RelayProblem::Busy) => Self::Busy,
+            RelayNamingProblem::Fault(RelayProblem::Incompatible) => Self::Incompatible,
             RelayNamingProblem::ClaimLimit => Self::ClaimLimit,
             RelayNamingProblem::NotClaimant => Self::NotAdmin,
             RelayNamingProblem::Fault(_)
@@ -416,6 +419,10 @@ mod tests {
                 Reason::Unreachable,
             ),
             (Naming::Fault(RelayProblem::Busy), Reason::Busy),
+            (
+                Naming::Fault(RelayProblem::Incompatible),
+                Reason::Incompatible,
+            ),
             (Naming::Fault(RelayProblem::NoKeys), Reason::Failed),
             (Naming::ClaimLimit, Reason::ClaimLimit),
             (Naming::NotClaimant, Reason::NotAdmin),

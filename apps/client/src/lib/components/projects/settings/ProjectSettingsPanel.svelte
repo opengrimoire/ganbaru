@@ -67,6 +67,10 @@
   import { projectListKey, UNGROUPED_PROJECT_LIST_KEY } from "$lib/projects/lists";
   import type { ProjectListOption } from "./ProjectSettingsIdentitySection.svelte";
   import ProjectSettingsPanelShell from "./ProjectSettingsPanelShell.svelte";
+  import ConnectivityLine from "$lib/components/invitations/ConnectivityLine.svelte";
+  import type { DeliverySubject } from "$lib/components/invitations/connectivity";
+  import { getSharing } from "$lib/stores/sharing.svelte";
+  import { cn } from "$lib/utils";
   import ProjectSettingsActionsSection from "./ProjectSettingsActionsSection.svelte";
   import type { ProjectSettingsPanelScope, ProjectSettingsSection } from "$lib/projects/toolbar";
   import ProjectSettingsPrioritiesSection from "./ProjectSettingsPrioritiesSection.svelte";
@@ -133,6 +137,9 @@
   let memberChangesWait = $state(false);
   /** Bumped by the members section when a member change waits for the anchor, which flashes the footer line. */
   let memberChangesFlash = $state(0);
+  /** How the project's changes travel, read by the members section, for the footer line that names a server problem. */
+  let memberDelivery = $state<DeliverySubject | null>(null);
+  const sharing = getSharing();
   let newStatusRowElement = $state<HTMLDivElement | undefined>();
   let newPriorityRowElement = $state<HTMLDivElement | undefined>();
   let newTagRowElement = $state<HTMLDivElement | undefined>();
@@ -863,13 +870,28 @@
   discardLabel={t("projects.settings.discard")}
   closeLabel={scope === "project" ? t("projects.settings.close") : t("projects.settings.taskClose")}
   saveLabel={t("projects.settings.save")}
-  note={scope === "project" && memberChangesWait ? t("collaboration.share.changesWait") : null}
-  noteFlash={memberChangesFlash}
   onDiscard={discardProjectSettings}
   onClose={closeProjectSettings}
   onSave={() => { void saveProjectSettings(); }}
   bind:scrollElement={settingsScrollElement}
 >
+  {#snippet status()}
+    {#if scope === "project"}
+      <!-- A server problem and the wait for the owner's computer share this line, and the problem comes first. -->
+      {#snippet waitLine()}
+        {#if memberChangesWait}
+          {#key memberChangesFlash}
+            <p class={cn("min-w-0 truncate rounded-md px-1.5 py-0.5 text-panel-detail text-muted-foreground", memberChangesFlash > 0 && "attention-flash")} role="status" title={t("collaboration.share.changesWait")}>{t("collaboration.share.changesWait")}</p>
+          {/key}
+        {/if}
+      {/snippet}
+      {#if memberDelivery !== null}
+        <ConnectivityLine class="min-w-0 text-panel-detail" delivery={memberDelivery.delivery} isOwner={memberDelivery.isOwner} onRefresh={sharing.refresh} onBeforeOpen={closeProjectSettings} fallback={waitLine} />
+      {:else}
+        {@render waitLine()}
+      {/if}
+    {/if}
+  {/snippet}
         {#if scope === "project"}
           <ProjectSettingsIdentitySection
             projectId={selectedProject.id}
@@ -887,7 +909,7 @@
           <div class="h-px bg-border/70" aria-hidden="true"></div>
 
           <div bind:this={membersSectionElement}>
-            <ProjectSettingsMembersSection projectId={selectedProject.id} projectName={selectedProject.name} onClose={closeProjectSettings} bind:changesWait={memberChangesWait} bind:changesFlash={memberChangesFlash} />
+            <ProjectSettingsMembersSection projectId={selectedProject.id} projectName={selectedProject.name} onClose={closeProjectSettings} bind:changesWait={memberChangesWait} bind:changesFlash={memberChangesFlash} bind:delivery={memberDelivery} />
           </div>
 
           <div class="h-px bg-border/70" aria-hidden="true"></div>

@@ -592,7 +592,7 @@ export interface ScopeAccess {
   channelFrozen: boolean;
 }
 
-export const RELAY_UNNAMED_REASONS = ["unreachable", "busy", "claimLimit", "notAdmin", "failed"] as const;
+export const RELAY_UNNAMED_REASONS = ["unreachable", "busy", "incompatible", "claimLimit", "notAdmin", "failed"] as const;
 /** Why a space could not name the sharer's relay and stays direct meanwhile. */
 export type RelayUnnamedReason = (typeof RELAY_UNNAMED_REASONS)[number];
 

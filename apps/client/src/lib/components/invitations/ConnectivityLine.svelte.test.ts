@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { flushSync, mount, unmount } from "svelte";
+import { createRawSnippet, flushSync, mount, unmount } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ScopeRelay } from "$lib/api/collaboration";
 import { OFF_SYNC_STATUS } from "$lib/api/sync";
@@ -37,12 +37,15 @@ describe("ConnectivityLine", () => {
   let found: ScopeRelay;
   const refresh = vi.fn<() => Promise<void>>();
 
+  const fallback = createRawSnippet(() => ({ render: () => "<p>Member changes wait</p>" }));
+
   function show(relay: ScopeRelay): void {
     found = relay;
     const props = $state({
       delivery: { relay, lapsed: [] },
       isOwner: true,
       onRefresh: refresh,
+      fallback,
     });
     refresh.mockImplementation(() => {
       props.delivery = { relay: found, lapsed: [] };
@@ -75,11 +78,26 @@ describe("ConnectivityLine", () => {
 
   it("clears a failure the next pass resolved without any status event", async () => {
     show(FAILING);
-    expect(document.body.textContent).toContain("isn't reachable");
+    expect(document.body.textContent).toContain("Server unreachable");
     found = { kind: "carried", passAtMs: 2 };
     await vi.advanceTimersByTimeAsync(DELIVERY_REFRESH_MS);
-    expect(document.body.textContent).not.toContain("isn't reachable");
+    expect(document.body.textContent).not.toContain("Server unreachable");
     expect(document.body.querySelector("[role='status']")).toBeNull();
+  });
+
+  it("shows the fallback line until a problem takes its place", async () => {
+    show({ kind: "carried", passAtMs: 1 });
+    expect(document.body.textContent).toContain("Member changes wait");
+    found = FAILING;
+    await vi.advanceTimersByTimeAsync(DELIVERY_REFRESH_MS);
+    expect(document.body.textContent).toContain("Server unreachable");
+    expect(document.body.textContent).not.toContain("Member changes wait");
+  });
+
+  it("names a server on another version without a retry that would fail the same way", () => {
+    show({ kind: "failing", problem: "incompatible", passAtMs: 1 });
+    expect(document.body.textContent).toContain("Server needs an update");
+    expect(document.querySelector("[data-notice-retry]")).toBeNull();
   });
 
   it("keeps a retry pending until a pass reports, then shows the failure that remains", async () => {
@@ -91,7 +109,7 @@ describe("ConnectivityLine", () => {
     found = { ...FAILING, passAtMs: 2 };
     await vi.advanceTimersByTimeAsync(RETRY_READ_MS);
     expect(retryState()).toBe("idle");
-    expect(document.body.textContent).toContain("isn't reachable");
+    expect(document.body.textContent).toContain("Server unreachable");
   });
 
   it("ends a retry no pass answered as failed", async () => {

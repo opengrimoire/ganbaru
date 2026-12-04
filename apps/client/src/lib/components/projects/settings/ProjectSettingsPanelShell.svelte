@@ -21,8 +21,7 @@
     discardLabel,
     closeLabel,
     saveLabel,
-    note = null,
-    noteFlash = 0,
+    status,
     onDiscard,
     onClose,
     onSave,
@@ -35,14 +34,15 @@
     saving: boolean;
     busy?: boolean;
     error: string | null;
-    /** Bumped to flash the note again, pointing at it when what it explains just happened. */
-    noteFlash?: number;
     title: string;
     discardLabel: string;
     closeLabel: string;
     saveLabel: string;
-    /** A short line beside Save about something that waits outside the settings draft, shown when no error is. */
-    note?: string | null;
+    /**
+     * One short line on the left of the footer, with Save on the right, about something outside the settings draft,
+     * such as a server problem or a change that waits. An error takes its place.
+     */
+    status?: Snippet;
     onDiscard: () => void;
     onClose: () => void;
     onSave: () => void;
@@ -120,14 +120,8 @@
       <footer class="flex shrink-0 items-center gap-2 px-3 pb-2 pt-1">
         {#if error}
           <Notice class="min-w-0 flex-1 text-panel-detail" message={error} />
-        {:else if note !== null}
-          <div class="flex min-w-0 flex-1 justify-end">
-            {#key noteFlash}
-              <p class={cn("min-w-0 truncate rounded-md px-1.5 py-0.5 text-panel-detail text-muted-foreground", noteFlash > 0 && "attention-flash")} role="status" title={note}>{note}</p>
-            {/key}
-          </div>
         {:else}
-          <div class="min-w-0 flex-1"></div>
+          <div class="flex min-w-0 flex-1 items-center">{@render status?.()}</div>
         {/if}
         <button
           type="button"

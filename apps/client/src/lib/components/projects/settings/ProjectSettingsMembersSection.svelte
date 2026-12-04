@@ -8,7 +8,7 @@
   import MemberRow from "$lib/components/contacts/MemberRow.svelte";
   import { addedFullName, ownRowName } from "$lib/contacts/names";
   import ParticipantPicker from "$lib/components/contacts/ParticipantPicker.svelte";
-  import ConnectivityLine from "$lib/components/invitations/ConnectivityLine.svelte";
+  import type { DeliverySubject } from "$lib/components/invitations/connectivity";
   import { buildAccessView, clampEndsAt, groupAccessRows, inviteLevelFor, listedPersonKeys, memberChangesWait, projectGuests, readOnlyRow, type AccessRow, type GuestRow } from "$lib/components/sharing/access-list";
   import EarlierShareList from "$lib/components/sharing/EarlierShareList.svelte";
   import { NO_ROW_EDITOR, reconcileRowEditor, rowEditorFor, withRowEditor, type RowAction, type RowEditorState } from "$lib/components/sharing/row-editor";
@@ -48,6 +48,7 @@
     onClose,
     changesWait = $bindable(false),
     changesFlash = $bindable(0),
+    delivery = $bindable(null),
   }: {
     projectId: string;
     projectName: string;
@@ -55,6 +56,8 @@
     changesWait?: boolean;
     /** Bumped each time a member change is asked for that waits for the anchor, so the line that says so flashes. */
     changesFlash?: number;
+    /** How the project's changes travel, for the footer line that names a server problem; null until read. */
+    delivery?: DeliverySubject | null;
     /** Closes the project settings, when a change takes the viewer out of the project or opens Settings. */
     onClose: () => void;
   } = $props();
@@ -86,6 +89,9 @@
 
   $effect(() => {
     changesWait = view !== null && memberChangesWait(view);
+  });
+  $effect(() => {
+    delivery = access === null || hidden ? null : { delivery: access.sharing === "shared" ? access.delivery : undefined, isOwner: access.isOwner };
   });
   const choice = $derived(sharing.choice);
   const summaryRead = $derived(flow.phase === "ready" || flow.phase === "submitting" ? flow.summary : null);
@@ -443,9 +449,7 @@
     {#each access.delivery?.lapsed ?? [] as lapsed (lapsed.personKey)}
       <Notice tone="warning" role="status" copy={false} message={t(`collaboration.connectivity.lapsed.${lapsed.change}`, lapsed.name ?? t("collaboration.share.unknownPerson"))} />
     {/each}
-    {#if access.sharing === "shared"}
-      <ConnectivityLine delivery={access.delivery} isOwner={access.isOwner} onRefresh={sharing.refresh} onBeforeOpen={onClose} />
-    {/if}
+
 
     {@render placeFailure({ kind: "list" })}
     {#snippet memberRow(entry: MemberListRow)}

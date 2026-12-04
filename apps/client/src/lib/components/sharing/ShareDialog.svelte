@@ -488,14 +488,25 @@
     {@const showCode = canStartInvite}
     {@const showStop = desktopActions && view.canStopSharing && view.anchoredHere}
     {@const showCodesAction = desktopActions && codeCount > 0}
-    {#if showCode || showStop || showCodesAction || access.sharing === "shared"}
+    {@const changesWait = memberChangesWait(view)}
+    {#if showCode || showStop || showCodesAction || access.sharing === "shared" || changesWait}
       <footer class={cn("flex flex-col gap-2 border-t border-border/70", mobile ? "px-4 py-3" : "px-3 py-2.5")}>
-        {#if access.sharing === "shared"}<ConnectivityLine delivery={access.delivery} isOwner={access.isOwner} onRefresh={sharing.refresh} onBeforeOpen={onClose} />{/if}
-        {#if memberChangesWait(view)}
-          {#key changesFlash}
-            <p class={cn("-mx-1.5 self-start rounded-md px-1.5 py-0.5 text-panel-detail text-muted-foreground", changesFlash > 0 && "attention-flash")} role="status">{t("collaboration.share.changesWait")}</p>
-          {/key}
-        {/if}
+        <!-- A server problem and the wait for the owner's computer share one line, and the problem comes first. -->
+        {#snippet waitLine()}
+          {#if changesWait}
+            {#key changesFlash}
+              <p class={cn("-mx-1.5 self-start rounded-md px-1.5 py-0.5 text-panel-detail text-muted-foreground", changesFlash > 0 && "attention-flash")} role="status">{t("collaboration.share.changesWait")}</p>
+            {/key}
+          {/if}
+        {/snippet}
+        <ConnectivityLine
+          class="text-panel-detail"
+          delivery={access.sharing === "shared" ? access.delivery : undefined}
+          isOwner={access.isOwner}
+          onRefresh={sharing.refresh}
+          onBeforeOpen={onClose}
+          fallback={waitLine}
+        />
         {#if showCode || showStop || showCodesAction}
           <div class="flex flex-wrap items-center justify-between gap-2">
             {#if showCode}

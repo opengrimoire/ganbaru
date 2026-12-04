@@ -234,30 +234,42 @@ export const collaboration = {
     },
   },
   connectivity: {
-    noServer: "Las personas en otros lugares no pueden acceder a esto hasta que configures un servidor",
+    noServer: "Sin servidor para personas en otros lugares",
     setUp: "Configurar",
-    paused: "La sincronización está en pausa, así que los cambios esperan hasta que la reanudes",
+    paused: "Sincronización en pausa",
     resume: "Reanudar sincronización",
     busy: {
-      own: "Tu servidor está ocupado, así que las personas en otros lugares recibirán los cambios después",
-      others: "El servidor del propietario está ocupado, así que las personas en otros lugares recibirán los cambios después",
+      own: "Servidor ocupado",
+      others: "Servidor del propietario ocupado",
     },
     partial: {
-      own: "Tu servidor reportó un problema, así que algunos cambios pueden llegar después a las personas en otros lugares",
-      others: "El servidor del propietario reportó un problema, así que algunos cambios pueden llegar después a las personas en otros lugares",
+      own: "El servidor retrasó algunos cambios",
+      others: "El servidor del propietario retrasó algunos cambios",
     },
     unreachable: {
-      own: "No se puede conectar con tu servidor, así que las personas en otros lugares recibirán los cambios después",
-      others: "No se puede conectar con el servidor del propietario, así que las personas en otros lugares recibirán los cambios después",
+      own: "Servidor inaccesible",
+      others: "Servidor del propietario inaccesible",
+    },
+    incompatible: {
+      own: "El servidor necesita una actualización",
+      others: "El servidor del propietario necesita una actualización",
+    },
+    accessRefused: {
+      own: "El servidor rechazó este dispositivo",
+      others: "El servidor del propietario rechazó este dispositivo",
+    },
+    notClaimed: {
+      own: "El servidor no tiene este elemento",
+      others: "El servidor del propietario no tiene este elemento",
     },
     stopped: {
-      own: "Se detuvo el intercambio con tu servidor, así que las personas en otros lugares recibirán los cambios después",
-      others: "Se detuvo el intercambio con el servidor del propietario, así que las personas en otros lugares recibirán los cambios después",
+      own: "Se detuvo el intercambio con el servidor",
+      others: "Se detuvo el intercambio con el servidor del propietario",
     },
     refused: {
-      claimLimit: "Tu servidor ya tiene todos los elementos compartidos que permite, así que las personas en otros lugares no pueden acceder a esto",
-      notAdmin: "Tu servidor no acepta esta computadora como administradora, así que las personas en otros lugares no pueden acceder a esto",
-      failed: "Tu servidor no pudo recibir este elemento, así que las personas en otros lugares no pueden acceder a él",
+      claimLimit: "El servidor está lleno",
+      notAdmin: "El servidor no acepta esta computadora como administradora",
+      failed: "El servidor no pudo recibir este elemento",
     },
     review: "Revisar servidor",
     lapsed: {

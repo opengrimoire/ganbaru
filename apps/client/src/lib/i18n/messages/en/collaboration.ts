@@ -228,30 +228,42 @@ export const collaboration = {
     },
   },
   connectivity: {
-    noServer: "People elsewhere can't reach this until you set up a server",
+    noServer: "No server for people elsewhere",
     setUp: "Set up",
-    paused: "Sync is paused, so changes wait until you resume it",
+    paused: "Sync paused",
     resume: "Resume sync",
     busy: {
-      own: "Your server is busy, so people elsewhere get changes later",
-      others: "The owner's server is busy, so people elsewhere get changes later",
+      own: "Server busy",
+      others: "Owner's server busy",
     },
     partial: {
-      own: "Your server reported a problem, so some changes may reach people elsewhere later",
-      others: "The owner's server reported a problem, so some changes may reach people elsewhere later",
+      own: "Server delayed some changes",
+      others: "Owner's server delayed some changes",
     },
     unreachable: {
-      own: "Your server isn't reachable, so people elsewhere get changes later",
-      others: "The owner's server isn't reachable, so people elsewhere get changes later",
+      own: "Server unreachable",
+      others: "Owner's server unreachable",
+    },
+    incompatible: {
+      own: "Server needs an update",
+      others: "Owner's server needs an update",
+    },
+    accessRefused: {
+      own: "Server refused this device",
+      others: "Owner's server refused this device",
+    },
+    notClaimed: {
+      own: "Server doesn't hold this item",
+      others: "Owner's server doesn't hold this item",
     },
     stopped: {
-      own: "Exchanging changes with your server stopped, so people elsewhere get them later",
-      others: "Exchanging changes with the owner's server stopped, so people elsewhere get them later",
+      own: "Server exchange stopped",
+      others: "Owner's server exchange stopped",
     },
     refused: {
-      claimLimit: "Your server holds as many shared items as it allows, so people elsewhere can't reach this",
-      notAdmin: "Your server doesn't accept this computer as an administrator, so people elsewhere can't reach this",
-      failed: "Your server couldn't take this item, so people elsewhere can't reach it",
+      claimLimit: "Server is full",
+      notAdmin: "Server doesn't accept this computer as admin",
+      failed: "Server couldn't take this item",
     },
     review: "Review server",
     lapsed: {

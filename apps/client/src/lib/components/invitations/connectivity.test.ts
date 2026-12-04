@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { RELAY_UNNAMED_REASONS, type ScopeRelay } from "$lib/api/collaboration";
 import { SYNC_RELAY_PROBLEMS, type SyncAuthorityDevice } from "$lib/api/sync";
-import { connectivityLine, retryOutcome, type ConnectivityViewer } from "./connectivity";
+import { connectivityLine, connectivityRetries, retryOutcome, type ConnectivityViewer } from "./connectivity";
 
 function authority(...devices: Pick<SyncAuthorityDevice, "kind" | "removedRevision">[]) {
   return { devices: devices as SyncAuthorityDevice[] };
@@ -66,11 +66,8 @@ describe("connectivityLine", () => {
       return shown?.kind === "stalled" && shown.problem === "stopped";
     });
     expect(stopped).toEqual([
-      "incompatible",
-      "notClaimed",
       "alreadyClaimed",
       "setupCodeRefused",
-      "accessRefused",
       "writerLimit",
       "claimLimit",
       "mailboxFull",
@@ -84,21 +81,38 @@ describe("connectivityLine", () => {
     expect(line({ kind: "failing", problem: "assetRefused", passAtMs: 1 }, { isOwner: false })).toEqual({ kind: "stalled", problem: "partial", own: false });
   });
 
-  it("tells a busy server from one that does not answer", () => {
-    for (const problem of ["busy", "unreachable"] as const) {
+  it("tells a busy server from one that does not answer or runs another version", () => {
+    for (const problem of ["busy", "unreachable", "incompatible"] as const) {
       expect(line({ kind: "failing", problem, passAtMs: 1 })).toEqual({ kind: "stalled", problem, own: true });
       expect(line({ kind: "unnamed", reason: problem })).toEqual({ kind: "stalled", problem, own: true });
+    }
+  });
+
+  it("names a server that refused this device or holds no such item", () => {
+    for (const problem of ["accessRefused", "notClaimed"] as const) {
+      expect(line({ kind: "failing", problem, passAtMs: 1 }, { isOwner: false })).toEqual({ kind: "stalled", problem, own: false });
     }
   });
 
   it("says why the owner's server did not take the item, with the review on a computer", () => {
     for (const reason of RELAY_UNNAMED_REASONS) {
       expect(line({ kind: "unnamed", reason }, { isOwner: false })).toBeNull();
-      if (reason === "unreachable" || reason === "busy") continue;
+      if (reason === "unreachable" || reason === "busy" || reason === "incompatible") continue;
       for (const desktop of [true, false]) {
         expect(line({ kind: "unnamed", reason }, { desktop })).toEqual({ kind: "refused", reason, canReview: desktop });
       }
     }
+  });
+});
+
+describe("connectivityRetries", () => {
+  it("offers a retry only where another pass can clear the problem", () => {
+    expect(connectivityRetries({ kind: "stalled", problem: "unreachable", own: true })).toBe(true);
+    expect(connectivityRetries({ kind: "stalled", problem: "accessRefused", own: false })).toBe(true);
+    expect(connectivityRetries({ kind: "refused", reason: "failed", canReview: true })).toBe(true);
+    expect(connectivityRetries({ kind: "stalled", problem: "incompatible", own: true })).toBe(false);
+    expect(connectivityRetries({ kind: "paused" })).toBe(false);
+    expect(connectivityRetries({ kind: "setUp" })).toBe(false);
   });
 });
 

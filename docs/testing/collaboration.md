@@ -46,7 +46,7 @@ Run NW1 and NW2 first, NW3 and NW4 after IN5, NW5 after CF1, and NW6 in place of
 | ID | Steps | Expected | Same network | Across networks |
 | --- | --- | --- | --- | --- |
 | NW1 | On development vaults, reset the vault and pairing state on A, A2, B, and P, then link A2 to A and P to B again. | Each link completes, and edits on one device of each pair reach the other. | | |
-| NW2 | Before A's vault has a server, open Share on a throwaway page on A and share it. Then add S to A's vault with the first setup code and open Share on it again. | The dialog first says changes travel over a direct connection and offers setting up a server. Once a pass used S, it says changes travel through the server. | | |
+| NW2 | Before A's vault has a server, open Share on a throwaway page on A and share it. Then add S to A's vault with the first setup code and open Share on it again. | The dialog first warns that people elsewhere can't reach the page and offers setting up a server. Once a pass used S, the warning is gone and no connectivity text shows. | | |
 | NW3 | Once B joined Project 1, edit one task on A and another on B, and add a page on each. | Both directions arrive with no direct connection, and the join itself confirmed while A was running. | | |
 | NW4 | On A, lower B to Can view in Project 1, check it on B, then restore Can edit. | Each access change reaches B through the relay. | | |
 | NW5 | Stop S and open Share on Project 1 on A. Press retry, start S again, and press retry. Then pause sync on A. | The dialog names the problem with a retry that stays pending until a pass reports, returns to travelling through the server, and says when sync is paused, with a way to resume it. | | |

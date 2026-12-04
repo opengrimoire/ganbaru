@@ -214,15 +214,7 @@ export const collaboration = {
     },
   },
   connectivity: {
-    server: {
-      own: "Changes travel through your server.",
-      others: "Changes travel through its owner's server.",
-    },
-    unknown: "How changes travel isn't known yet.",
-    direct: {
-      setUp: "Set up a server so people elsewhere can reach this.",
-      neutral: "Changes travel over a direct connection.",
-    },
+    noServer: "People elsewhere can't reach this until you set up a server",
     setUp: "Set up",
     paused: "Sync is paused, so changes wait until you resume it",
     resume: "Resume sync",

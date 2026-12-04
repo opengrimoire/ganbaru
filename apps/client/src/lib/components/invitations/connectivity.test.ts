@@ -25,28 +25,28 @@ describe("connectivityLine", () => {
     expect(connectivityLine(undefined, OWNER)).toBeNull();
   });
 
-  it("says changes travel through the server only after this run used it", () => {
-    expect(line(CARRIED)).toEqual({ kind: "server", own: true });
-    expect(line(CARRIED, { isOwner: false })).toEqual({ kind: "server", own: false });
-    expect(line({ kind: "unknown" })).toEqual({ kind: "unknown" });
-    expect(line(CARRIED, { paused: null })).toEqual({ kind: "unknown" });
+  it("stays hidden while changes travel or nothing says how they do", () => {
+    expect(line(CARRIED)).toBeNull();
+    expect(line(CARRIED, { isOwner: false })).toBeNull();
+    expect(line({ kind: "unknown" })).toBeNull();
+    expect(line(CARRIED, { paused: null })).toBeNull();
   });
 
   it("says sync is paused whatever the last pass found of the server", () => {
     const relays: ScopeRelay[] = [CARRIED, { kind: "unknown" }, failing(1), { kind: "unnamed", reason: "failed" }];
     for (const relay of relays) expect(line(relay, { paused: true })).toEqual({ kind: "paused" });
-    expect(line(NONE, { paused: true })).toEqual({ kind: "direct", canSetUp: true });
+    expect(line(NONE, { paused: true })).toEqual({ kind: "setUp" });
   });
 
-  it("offers the setup to an owner without a server, on a computer", () => {
-    expect(line(NONE)).toEqual({ kind: "direct", canSetUp: true });
-    expect(line(NONE, { isOwner: false })).toEqual({ kind: "direct", canSetUp: false });
-    expect(line(NONE, { desktop: false })).toEqual({ kind: "direct", canSetUp: false });
+  it("asks only an owner on a computer to set up a server", () => {
+    expect(line(NONE)).toEqual({ kind: "setUp" });
+    expect(line(NONE, { isOwner: false })).toBeNull();
+    expect(line(NONE, { desktop: false })).toBeNull();
   });
 
-  it("never offers the setup to an owner whose devices already use a server", () => {
+  it("never asks an owner whose devices already use a server", () => {
     for (const devices of [null, authority(DESKTOP)]) {
-      expect(line({ kind: "none", ownServer: true }, { authority: devices })).toEqual({ kind: "direct", canSetUp: false });
+      expect(line({ kind: "none", ownServer: true }, { authority: devices })).toBeNull();
     }
   });
 
@@ -56,8 +56,8 @@ describe("connectivityLine", () => {
   });
 
   it("ignores a removed server and the viewer's own server on another person's item", () => {
-    expect(line(NONE, { authority: authority(DESKTOP, { kind: "server", removedRevision: 7 }) })).toEqual({ kind: "direct", canSetUp: true });
-    expect(line(NONE, { isOwner: false, authority: authority(DESKTOP, SERVER) })).toEqual({ kind: "direct", canSetUp: false });
+    expect(line(NONE, { authority: authority(DESKTOP, { kind: "server", removedRevision: 7 }) })).toEqual({ kind: "setUp" });
+    expect(line(NONE, { isOwner: false, authority: authority(DESKTOP, SERVER) })).toBeNull();
   });
 
   it("says the exchange stopped only for a problem that always stops it", () => {
@@ -93,7 +93,7 @@ describe("connectivityLine", () => {
 
   it("says why the owner's server did not take the item, with the review on a computer", () => {
     for (const reason of RELAY_UNNAMED_REASONS) {
-      expect(line({ kind: "unnamed", reason }, { isOwner: false })).toEqual({ kind: "direct", canSetUp: false });
+      expect(line({ kind: "unnamed", reason }, { isOwner: false })).toBeNull();
       if (reason === "unreachable" || reason === "busy") continue;
       for (const desktop of [true, false]) {
         expect(line({ kind: "unnamed", reason }, { desktop })).toEqual({ kind: "refused", reason, canReview: desktop });

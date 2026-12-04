@@ -4,16 +4,15 @@ import type { SyncAuthorityView, SyncRelayProblem } from "$lib/api/sync";
 /** How a server that carries an item falls short, by what the sentence can claim. */
 export type ServerProblem = "unreachable" | "busy" | "partial" | "stopped";
 
-/** What the connectivity line of the Share dialog says, with the action the viewer can take. */
+/**
+ * A connectivity problem of a shared item that asks the viewer for something. Delivery that works, or that the viewer
+ * cannot change, shows nothing.
+ */
 export type ConnectivityLine =
-  /** Changes travel through the server: the viewer's own, or the one the item is shared through. */
-  | { kind: "server"; own: boolean }
-  /** Nothing observed in this app run says how changes travel. */
-  | { kind: "unknown" }
   /** Sync is paused, so nothing travels through the server until it resumes. */
   | { kind: "paused" }
-  /** No server carries the item; `canSetUp` when its owner can set one up here. */
-  | { kind: "direct"; canSetUp: boolean }
+  /** No server carries the item and its owner can set one up here, so people elsewhere cannot reach it. */
+  | { kind: "setUp" }
   | { kind: "stalled"; problem: ServerProblem; own: boolean }
   /** The owner's server did not take the item, which stays direct meanwhile. */
   | { kind: "refused"; reason: Exclude<RelayUnnamedReason, "unreachable" | "busy">; canReview: boolean };
@@ -51,13 +50,13 @@ function serverProblem(problem: SyncRelayProblem): ServerProblem {
 }
 
 /**
- * What the Share dialog says about how a shared item's changes travel.
+ * What a shared item's sharing surfaces say about how its changes travel: only a problem the viewer can act on.
  *
- * An item with no relay needs nothing more when its owner enrolled an always-on server device, so the line stays
+ * An item with no relay needs nothing more when its owner enrolled an always-on server device, so the notice stays
  * hidden then. It also stays hidden while that is unknown, so the setup never flashes for a vault that has a server.
  *
  * @param delivery How the item's changes travel; undefined for an item that is not shared.
- * @returns The line, or null when the dialog shows none.
+ * @returns The problem, or null when delivery needs nothing from the viewer.
  */
 export function connectivityLine(
   delivery: ScopeDelivery | undefined,
@@ -66,18 +65,15 @@ export function connectivityLine(
   if (delivery === undefined) return null;
   const { relay } = delivery;
   if (relay.kind === "none") {
-    if (!isOwner) return { kind: "direct", canSetUp: false };
-    if (authority !== null && hasAlwaysOnServer(authority)) return null;
-    if (relay.ownServer || !desktop) return { kind: "direct", canSetUp: false };
-    return authority === null ? null : { kind: "direct", canSetUp: true };
+    if (!isOwner || relay.ownServer || !desktop || authority === null || hasAlwaysOnServer(authority)) return null;
+    return { kind: "setUp" };
   }
-  if (relay.kind === "unnamed" && !isOwner) return { kind: "direct", canSetUp: false };
+  if (relay.kind === "unnamed" && !isOwner) return null;
   if (paused === true) return { kind: "paused" };
   switch (relay.kind) {
     case "carried":
-      return paused === null ? { kind: "unknown" } : { kind: "server", own: isOwner };
     case "unknown":
-      return { kind: "unknown" };
+      return null;
     case "failing":
       return { kind: "stalled", problem: serverProblem(relay.problem), own: isOwner };
     case "unnamed":

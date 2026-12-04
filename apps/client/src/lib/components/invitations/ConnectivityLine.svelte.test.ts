@@ -78,7 +78,8 @@ describe("ConnectivityLine", () => {
     expect(document.body.textContent).toContain("isn't reachable");
     found = { kind: "carried", passAtMs: 2 };
     await vi.advanceTimersByTimeAsync(DELIVERY_REFRESH_MS);
-    expect(document.body.textContent).toContain("Changes travel through your server.");
+    expect(document.body.textContent).not.toContain("isn't reachable");
+    expect(document.body.querySelector("[role='status']")).toBeNull();
   });
 
   it("keeps a retry pending until a pass reports, then shows the failure that remains", async () => {

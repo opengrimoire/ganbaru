@@ -220,15 +220,7 @@ export const collaboration = {
     },
   },
   connectivity: {
-    server: {
-      own: "Los cambios viajan por tu servidor.",
-      others: "Los cambios viajan por el servidor de su propietario.",
-    },
-    unknown: "Aún no se sabe cómo viajan los cambios.",
-    direct: {
-      setUp: "Configura un servidor para que personas en otros lugares puedan acceder a esto.",
-      neutral: "Los cambios viajan por una conexión directa.",
-    },
+    noServer: "Las personas en otros lugares no pueden acceder a esto hasta que configures un servidor",
     setUp: "Configurar",
     paused: "La sincronización está en pausa, así que los cambios esperan hasta que la reanudes",
     resume: "Reanudar sincronización",

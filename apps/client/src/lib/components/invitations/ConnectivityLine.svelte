@@ -1,6 +1,5 @@
 <script lang="ts">
   import { onMount, untrack } from "svelte";
-  import Wifi from "@lucide/svelte/icons/wifi";
   import type { ScopeDelivery } from "$lib/api/collaboration";
   import Notice from "$lib/components/ui/Notice.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
@@ -11,9 +10,8 @@
   import { connectivityLine, DELIVERY_REFRESH_MS, RETRY_READ_MS, RETRY_WAIT_MS, retryOutcome } from "./connectivity";
 
   /**
-   * Says in one sentence how a shared item's changes travel: through a server, directly with a link to the Settings
-   * section that sets a server up when the owner has none, or through a server that has a problem, with a retry in
-   * place.
+   * Warns when a shared item's delivery needs the viewer: a server to set up, a paused sync, or a server with a
+   * problem, with a retry or a Settings link in place. Delivery that works shows nothing.
    */
   let {
     delivery,
@@ -83,24 +81,16 @@
   }
 </script>
 
-{#snippet settled(text: string, canSetUp: boolean)}
-  <div class="flex items-start gap-2 text-panel-detail text-muted-foreground">
-    <Wifi size={14} class="mt-0.5 shrink-0" aria-hidden="true" />
-    <p class="min-w-0 flex-1" role="status">
-      <span>{text}</span>
-      {#if canSetUp}
-        <button type="button" class="font-medium text-foreground underline-offset-2 hover:underline" onclick={openSettings}>{t("collaboration.connectivity.setUp")}</button>
-      {/if}
-    </p>
-  </div>
+{#snippet review()}
+  <button type="button" class="notice-action-text" onclick={openSettings}>{t("collaboration.connectivity.review")}</button>
+{/snippet}
+
+{#snippet setUp()}
+  <button type="button" class="notice-action-text" onclick={openSettings}>{t("collaboration.connectivity.setUp")}</button>
 {/snippet}
 
 {#if line !== null}
-  {#if line.kind === "server"}
-    {@render settled(line.own ? t("collaboration.connectivity.server.own") : t("collaboration.connectivity.server.others"), false)}
-  {:else if line.kind === "unknown"}
-    {@render settled(t("collaboration.connectivity.unknown"), false)}
-  {:else if line.kind === "paused"}
+  {#if line.kind === "paused"}
     <Notice
       tone="warning"
       role="status"
@@ -109,8 +99,8 @@
       onRetry={() => sync.setPaused(false)}
       retryLabel={t("collaboration.connectivity.resume")}
     />
-  {:else if line.kind === "direct"}
-    {@render settled(line.canSetUp ? t("collaboration.connectivity.direct.setUp") : t("collaboration.connectivity.direct.neutral"), line.canSetUp)}
+  {:else if line.kind === "setUp"}
+    <Notice tone="warning" role="status" copy={false} message={t("collaboration.connectivity.noServer")} actions={setUp} />
   {:else if line.kind === "stalled"}
     <Notice
       tone="warning"
@@ -121,9 +111,6 @@
       retryLabel={t("collaboration.share.retry")}
     />
   {:else}
-    {#snippet review()}
-      <button type="button" class="notice-action-text" onclick={openSettings}>{t("collaboration.connectivity.review")}</button>
-    {/snippet}
     <Notice
       tone="warning"
       role="status"

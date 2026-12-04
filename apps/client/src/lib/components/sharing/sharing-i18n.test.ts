@@ -72,8 +72,8 @@ describe("share dialog text", () => {
   });
 
   it.each(catalogs)("says each connectivity state and lapsed change in one sentence in %s", (_language, collaboration) => {
-    const { server, unknown, direct, paused, resume, unreachable, busy, partial, stopped, refused, lapsed, setUp, review } = collaboration.connectivity;
-    for (const text of [...Object.values(server), unknown, ...Object.values(direct)]) expectOneSentence(text);
+    const { noServer, paused, resume, unreachable, busy, partial, stopped, refused, lapsed, setUp, review } = collaboration.connectivity;
+    expectPhrase(noServer);
     const problems = [unreachable, busy, partial, stopped, refused].flatMap((texts) => Object.values(texts));
     for (const text of [...problems, paused, resume, setUp, review]) expectPhrase(text);
     for (const change of LAPSED_CHANGES) {

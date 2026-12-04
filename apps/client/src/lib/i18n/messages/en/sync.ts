@@ -35,6 +35,7 @@ export const sync = {
   pauseFailed: "The sync setting could not be changed",
   errorDetail: "Sync stopped because of an error.",
   writerLimit: "This device created more sync identities than a device may have, so the coordinator refuses its new changes. They stay on this device.",
+  deviceNeedsUpdate: "This device needs an update to keep syncing with the anchor server.",
   forkClaimUnproven: "The computer this device is linked to says this device's changes conflict with another copy, but it shows no proof. This device keeps its changes and still syncs with your other devices. If this keeps happening, check that computer.",
   clockAhead: (device: string) =>
     `The clock on ${device} is ahead of this device. Its edits win conflicting changes until the clocks agree, so check its date and time.`,

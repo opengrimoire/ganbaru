@@ -247,6 +247,7 @@ export const SYNC_ERROR_MESSAGE_KEYS = {
   bootstrapRequired: "sync.bootstrapRequired",
   coordinatorRemoved: "sync.coordinatorRemoved",
   serverNeedsUpdate: "sync.server.errors.serverNeedsUpdate",
+  deviceNeedsUpdate: "sync.deviceNeedsUpdate",
   forkClaimUnproven: "sync.forkClaimUnproven",
 } as const satisfies Record<SyncErrorCode, TranslationKey>;
 

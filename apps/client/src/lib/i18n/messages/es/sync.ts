@@ -40,6 +40,7 @@ export const sync = {
   pauseFailed: "No se pudo cambiar el ajuste de sincronización",
   errorDetail: "La sincronización se detuvo por un error.",
   writerLimit: "Este dispositivo creó más identidades de sincronización de las permitidas, así que el coordinador rechaza sus cambios nuevos. Se quedan en este dispositivo.",
+  deviceNeedsUpdate: "Este dispositivo necesita una actualización para seguir sincronizando con el servidor ancla.",
   forkClaimUnproven: "La computadora a la que está vinculado este dispositivo dice que sus cambios chocan con otra copia, pero no muestra pruebas. Este dispositivo conserva sus cambios y sigue sincronizándose con tus otros dispositivos. Si sigue pasando, revisa esa computadora.",
   clockAhead: (device: string) =>
     `El reloj de ${device} va adelantado respecto a este dispositivo. Sus ediciones ganan los cambios en conflicto hasta que los relojes coincidan, así que revisa su fecha y hora.`,

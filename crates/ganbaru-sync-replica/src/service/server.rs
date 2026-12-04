@@ -125,7 +125,13 @@ impl ServiceState {
                     ));
                     return Ok(None);
                 }
-                Some(_) => return Err("this device needs an update".to_string()),
+                Some(_) => {
+                    view.set_phase(SyncPhase::error(
+                        "this device needs an update",
+                        Some(SyncErrorCode::DeviceNeedsUpdate),
+                    ));
+                    return Ok(None);
+                }
                 None => self.server_version_checked = true,
             }
         }

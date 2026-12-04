@@ -203,6 +203,11 @@ describe("sync API boundary", () => {
       .toBe("coordinatorRemoved");
   });
 
+  it("accepts the device needs update error code", () => {
+    expect(mapSyncStatus({ ...validStatus(), state: "error", lastErrorCode: "deviceNeedsUpdate" }).lastErrorCode)
+      .toBe("deviceNeedsUpdate");
+  });
+
   it("accepts the fork claim unproven error code", () => {
     expect(mapSyncStatus({ ...validStatus(), state: "error", lastErrorCode: "forkClaimUnproven" }).lastErrorCode)
       .toBe("forkClaimUnproven");

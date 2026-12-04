@@ -22,6 +22,7 @@ export const SYNC_ERROR_CODES = [
   "bootstrapRequired",
   "coordinatorRemoved",
   "serverNeedsUpdate",
+  "deviceNeedsUpdate",
   "forkClaimUnproven",
 ] as const;
 export type SyncErrorCode = (typeof SYNC_ERROR_CODES)[number];

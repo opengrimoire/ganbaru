@@ -191,6 +191,9 @@ pub enum SyncErrorCode {
     CoordinatorRemoved,
     /// The anchor server speaks an older protocol, so it stopped answering this device.
     ServerNeedsUpdate,
+    /// The anchor server speaks a newer protocol than this build reads, so this device needs an
+    /// update before it exchanges with it again.
+    DeviceNeedsUpdate,
     /// The coordinator claims a fork of this device's writer and shows no signed operation
     /// for it, so the writer stays in place and the device exchanges with the other members.
     ForkClaimUnproven,
@@ -558,6 +561,7 @@ mod tests {
             SyncErrorCode::BootstrapRequired,
             SyncErrorCode::CoordinatorRemoved,
             SyncErrorCode::ServerNeedsUpdate,
+            SyncErrorCode::DeviceNeedsUpdate,
             SyncErrorCode::ForkClaimUnproven,
         ] {
             phases.push(SyncPhase::error("failed", Some(code)));

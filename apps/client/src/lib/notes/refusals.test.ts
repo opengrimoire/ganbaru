@@ -33,5 +33,6 @@ describe("notesFailureRetryable", () => {
     expect(notesFailureRetryable(refusal("not_permitted"))).toBe(false);
     expect(notesFailureRetryable(refusal("across_spaces"))).toBe(false);
     expect(notesFailureRetryable(refusal("shared_subpages"))).toBe(false);
+    expect(notesFailureRetryable(refusal("not_nameable"))).toBe(false);
   });
 });

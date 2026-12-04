@@ -419,6 +419,7 @@ async fn load_database_views(
                 database_id: database_id.clone(),
                 view_id: view_id.clone(),
                 scope: Some("view".to_string()),
+                people_names: Default::default(),
             },
         )
         .await

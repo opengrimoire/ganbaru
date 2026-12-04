@@ -251,6 +251,12 @@ impl Aggregate {
     }
 }
 
+/// What a table view aggregates: its calculations, and the property whose groups get their own totals.
+pub(crate) struct CalculationLayout<'a> {
+    pub presentation: &'a TablePresentation,
+    pub group_property: Option<&'a TableProperty>,
+}
+
 /// Stream the complete filtered source, hydrate computed values, and aggregate each group.
 pub(crate) async fn calculations_tx(
     tx: &mut Transaction<'_, Sqlite>,
@@ -258,9 +264,13 @@ pub(crate) async fn calculations_tx(
     schema: &[TableProperty],
     schema_properties: &Value,
     filters: &[NoteDataSourceTableFilter],
-    presentation: &TablePresentation,
-    group_property: Option<&TableProperty>,
+    layout: CalculationLayout<'_>,
+    people_names: &crate::data_sources::people::PeopleNames,
 ) -> Result<Value, String> {
+    let CalculationLayout {
+        presentation,
+        group_property,
+    } = layout;
     let selected: Vec<_> = schema
         .iter()
         .filter_map(|property| {
@@ -288,6 +298,7 @@ pub(crate) async fn calculations_tx(
         let request = NoteDataSourceViewWindowRequest {
             start_cursor: cursor,
             page_size: Some(data_sources::window::MAX_WINDOW_SIZE),
+            people_names: people_names.clone(),
             ..Default::default()
         };
         let mut window = data_sources::window::load_row_page_tx(
@@ -449,7 +460,25 @@ fn row_group_ids(row: &NotePageRow, property: &TableProperty) -> Result<Vec<Stri
             .and_then(Value::as_str)
             .map(|id| vec![id.to_string()])
             .unwrap_or_default(),
-        "multi_select" | "people" | "relation" => payload
+        "people" => payload
+            .as_array()
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(|item| {
+                        item.get("id")
+                            .and_then(Value::as_str)
+                            .map(str::to_string)
+                            .or_else(|| {
+                                item.get("name")
+                                    .and_then(Value::as_str)
+                                    .map(|name| format!("name:{name}"))
+                            })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default(),
+        "multi_select" | "relation" => payload
             .as_array()
             .map(|items| {
                 items

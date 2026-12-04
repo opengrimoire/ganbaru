@@ -98,8 +98,9 @@ pub(super) async fn pick_and_write_csv<R: Runtime>(
     app: &AppHandle<R>,
     pool: &SqlitePool,
     data_source_id: &str,
-    request: NoteDataSourceCsvExportRequest,
+    mut request: NoteDataSourceCsvExportRequest,
 ) -> Result<NoteDataSourceCsvExportSaveDto, String> {
+    request.people_names = super::people_property::people_names(app, pool, data_source_id).await?;
     let export = csv_export::export_spreadsheet_csv(pool, data_source_id, request).await?;
     let target = SaveTarget {
         title: "Export Notes database CSV",

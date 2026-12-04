@@ -535,7 +535,7 @@ async fn name_resolution_groups_pages_by_the_engine_space() {
 }
 
 /// Every Notes command source, by file, for the guard coverage check.
-const COMMAND_SOURCES: [(&str, &str); 14] = [
+const COMMAND_SOURCES: [(&str, &str); 15] = [
     (
         "notes.rs",
         include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/notes.rs")),
@@ -608,6 +608,13 @@ const COMMAND_SOURCES: [(&str, &str); 14] = [
         include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/src/notes/page_icon_assets.rs"
+        )),
+    ),
+    (
+        "people_property.rs",
+        include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/src/notes/people_property.rs"
         )),
     ),
     (
@@ -693,6 +700,7 @@ const UNGUARDED: &[&str] = &[
     "notes_data_source_list_view",
     "notes_data_source_calendar_view",
     "notes_data_source_timeline_view",
+    "notes_people_candidates",
     "notes_get_data_source_row_page_context",
     "notes_open_external_url",
     "notes_pick_file_asset",
@@ -1113,6 +1121,7 @@ fn every_refusal_carries_a_code_the_interface_reads() {
         NO_IDENTITY,
         ACROSS_SPACES,
         SHARED_SUBPAGES,
+        crate::notes::people_property::NOT_NAMEABLE,
     ] {
         let code = refusal
             .strip_prefix("Notes refused (")

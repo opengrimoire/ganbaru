@@ -42,7 +42,7 @@
   const pickerId = $props.id();
   const kind = $derived(notesPropertyKind(column.type));
   const shared = $derived(notesDatabaseBulkValue(rows, column));
-  const listValue = $derived(Array.isArray(shared.value) ? shared.value : []);
+  const listValue = $derived(Array.isArray(shared.value) ? shared.value.filter((item): item is string => typeof item === "string") : []);
   const hasValue = $derived(shared.mixed || (Array.isArray(shared.value) ? shared.value.length > 0 : shared.value !== "" && shared.value !== null && shared.value !== false));
   const textValue = $derived(typeof shared.value === "string" ? shared.value : "");
   const clearValue = $derived<NotesDatabaseTableEditValue>(column.type === "multi_select" || column.type === "relation" ? [] : column.type === "rich_text" ? "" : null);

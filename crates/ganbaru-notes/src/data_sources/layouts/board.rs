@@ -15,7 +15,7 @@ use crate::{
 };
 use serde_json::{Value, json};
 use sqlx::{Sqlite, SqlitePool, Transaction};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 const DEFAULT_BOARD_VIEW_NAME: &str = "Board";
 const MAX_BOARD_CONFIGURATION_BYTES: usize = 50 * 1024;
@@ -111,7 +111,10 @@ pub async fn update_data_source_board_view(
         data_source_id,
         database_id,
         Some(&view.id),
-        &NoteDataSourceViewWindowRequest::default(),
+        &NoteDataSourceViewWindowRequest {
+            people_names: update.people_names.clone(),
+            ..Default::default()
+        },
     )
     .await?;
     tx.commit()
@@ -223,7 +226,12 @@ async fn load_board_view_tx(
     .await?;
     data_sources::formulas::hydrate_formulas(&schema_properties, &mut window.rows)?;
     data_sources::buttons::hydrate_buttons(&schema_properties, &mut window.rows)?;
-    let groups = board_groups(&schema, &configuration, std::mem::take(&mut window.rows))?;
+    let groups = board_groups(
+        &schema,
+        &configuration,
+        std::mem::take(&mut window.rows),
+        &window_request.people_names,
+    )?;
     NoteDataSourceBoardViewDto::new(data_source, database, view, groups, window)
 }
 
@@ -417,19 +425,24 @@ fn board_groups(
     schema: &[BoardProperty],
     configuration: &BoardConfiguration,
     rows: Vec<NotePageRow>,
+    people_names: &data_sources::people::PeopleNames,
 ) -> Result<Vec<NoteDataSourceBoardGroupDto>, String> {
     let group_property = configuration
         .group_property_id
         .as_deref()
         .and_then(|id| schema.iter().find(|property| property.id == id));
     let mut groups = initial_groups(group_property, configuration);
+    let people_labels = group_property
+        .filter(|property| property.property_type == "people")
+        .map(|property| people_group_labels(&rows, property, people_names))
+        .unwrap_or_default();
     for row in rows {
         let group_ids = group_property
             .map(|property| row_group_ids(&row, property))
             .unwrap_or_else(|| vec![BOARD_UNGROUPED_ID.to_string()]);
         for group_id in group_ids {
             if !groups.contains_key(&group_id) {
-                let (name, color) = dynamic_group_label(&group_id, group_property);
+                let (name, color) = dynamic_group_label(&group_id, group_property, &people_labels);
                 groups.insert(
                     group_id.clone(),
                     BoardGroupDraft {
@@ -601,7 +614,20 @@ fn row_group_ids(row: &NotePageRow, property: &BoardProperty) -> Vec<String> {
             .filter(|date| !date.trim().is_empty())
             .map(|date| vec![date])
             .unwrap_or_else(|| vec![BOARD_EMPTY_GROUP_ID.to_string()]),
-        "people" | "relation" => {
+        "people" => {
+            let keys: Vec<String> = row_property_payload(row, property)
+                .and_then(|payload| payload.as_array().cloned())
+                .unwrap_or_default()
+                .iter()
+                .filter_map(people_group_key)
+                .collect();
+            if keys.is_empty() {
+                vec![BOARD_EMPTY_GROUP_ID.to_string()]
+            } else {
+                keys
+            }
+        }
+        "relation" => {
             let ids: Vec<String> = row_property_payload(row, property)
                 .and_then(|payload| payload.as_array().cloned())
                 .unwrap_or_default()
@@ -618,7 +644,11 @@ fn row_group_ids(row: &NotePageRow, property: &BoardProperty) -> Vec<String> {
     }
 }
 
-fn dynamic_group_label(group_id: &str, group_property: Option<&BoardProperty>) -> (String, String) {
+fn dynamic_group_label(
+    group_id: &str,
+    group_property: Option<&BoardProperty>,
+    people_labels: &HashMap<String, String>,
+) -> (String, String) {
     if group_id == BOARD_EMPTY_GROUP_ID {
         return ("No value".to_string(), "default".to_string());
     }
@@ -627,7 +657,11 @@ fn dynamic_group_label(group_id: &str, group_property: Option<&BoardProperty>) -
             return (group_id.to_string(), "blue".to_string());
         }
         if property.property_type == "people" {
-            return (format!("Person {group_id}"), "purple".to_string());
+            let label = people_labels
+                .get(group_id)
+                .cloned()
+                .unwrap_or_else(|| group_id.to_string());
+            return (label, "purple".to_string());
         }
         if property.property_type == "relation" {
             return (format!("Related {group_id}"), "default".to_string());
@@ -732,4 +766,39 @@ fn string_array(value: Option<&Value>) -> Result<Vec<String>, String> {
                 .ok_or_else(|| "board configuration list item must be text".to_string())
         })
         .collect()
+}
+
+/// The board group a People entry falls in: its id, or `name:` and the name of an outside
+/// entry.
+fn people_group_key(entry: &Value) -> Option<String> {
+    entry
+        .get("id")
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .or_else(|| {
+            entry
+                .get("name")
+                .and_then(Value::as_str)
+                .map(|name| format!("name:{name}"))
+        })
+}
+
+/// The label of every People group the rows fall in, with names resolved through `names`.
+fn people_group_labels(
+    rows: &[NotePageRow],
+    property: &BoardProperty,
+    names: &data_sources::people::PeopleNames,
+) -> HashMap<String, String> {
+    let mut labels = HashMap::new();
+    for row in rows {
+        let entries = row_property_payload(row, property)
+            .and_then(|payload| payload.as_array().cloned())
+            .unwrap_or_default();
+        for entry in &entries {
+            if let Some(key) = people_group_key(entry) {
+                labels.entry(key).or_insert_with(|| names.entry_text(entry));
+            }
+        }
+    }
+    labels
 }

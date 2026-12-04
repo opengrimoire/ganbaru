@@ -297,6 +297,29 @@ pub async fn page_project_id(pool: &SqlitePool, page_id: &str) -> Result<Option<
     project.ok_or_else(|| "notes page not found".to_string())
 }
 
+/// Read the project the page holding data source `data_source_id` belongs to, or `None` when
+/// that page is outside every project. A missing data source is an error.
+pub async fn data_source_project_id(
+    pool: &SqlitePool,
+    data_source_id: &str,
+) -> Result<Option<String>, String> {
+    let page_id: Option<Option<String>> = sqlx::query_scalar(
+        "SELECT COALESCE(database.parent_page_id, database_block.page_id)
+         FROM notes_data_sources AS data_source
+         JOIN notes_databases AS database ON database.id = data_source.database_id
+         LEFT JOIN notes_blocks AS database_block ON database_block.id = database.id
+         WHERE data_source.id = ?",
+    )
+    .bind(data_source_id.trim())
+    .fetch_optional(pool)
+    .await
+    .map_err(|e| format!("load notes data source page: {e}"))?;
+    match page_id.ok_or_else(|| "notes data source not found".to_string())? {
+        Some(page_id) => page_project_id(pool, &page_id).await,
+        None => Ok(None),
+    }
+}
+
 /// Read the projects that share a project group with the project an active page belongs to: the page's own project
 /// and the active projects beside it. A project outside every group shares no group, so it lists only itself, and a
 /// page outside every project has none.

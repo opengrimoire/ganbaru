@@ -21,6 +21,7 @@ import {
   personFieldOutsideNames,
   personFieldValueUpdate,
   personLabel,
+  ownPeople,
   settleAssigneeChange,
   type AssigneeChange,
   type OwnPerson,
@@ -283,6 +284,22 @@ describe("agents beside people", () => {
     const reloading = beginAgentsRead(agentsLoaded, 3);
     expect(assigneePeople(loaded, ownRead, reloading)).toMatchObject({ phase: "ready", candidates: { agents: [builder, retired] } });
     expect(assigneePeople({ phase: "idle" }, ownRead, agentsLoaded)).toEqual({ phase: "loading" });
+  });
+
+  it("offers only the viewer and their agents on a page nobody shares", () => {
+    expect(ownPeople({ phase: "loading" }, agentsLoaded)).toEqual({ phase: "loading" });
+    expect(ownPeople({ phase: "failed" }, agentsLoaded)).toEqual({ phase: "failed", failure: { source: "identity" } });
+    expect(ownPeople(ownRead, { phase: "failed" })).toEqual({ phase: "failed", failure: { source: "agents" } });
+    expect(ownPeople({ phase: "ready", person: null }, agentsLoaded)).toMatchObject({ phase: "ready", candidates: { block: "no_identity", people: [] } });
+    const ready = ownPeople(ownRead, agentsLoaded);
+    expect(ready).toMatchObject({ phase: "ready", candidates: { block: null, agents: [builder, retired] } });
+    expect(ready.phase === "ready" ? ready.candidates.people.map((person) => [person.personId, person.isSelf]) : []).toEqual([[own.personId, true]]);
+  });
+
+  it("names whoever holds the edit capability the surface asks for", () => {
+    expect(assigneeCandidates(team, own, [], "edit_notes").block).toBe("no_edit_access");
+    expect(assigneeCandidates(access({ ownCapabilities: ["edit_notes"] }), own, [], "edit_notes").block).toBeNull();
+    expect(assigneePeople(loaded, ownRead, agentsLoaded, "edit_notes")).toMatchObject({ phase: "ready", candidates: { block: "no_edit_access" } });
   });
 
   it("lands only the latest agent read", () => {

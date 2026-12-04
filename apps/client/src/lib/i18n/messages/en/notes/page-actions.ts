@@ -71,6 +71,7 @@ export const pageActions = {
   refusedNoIdentity: "Your person identity is not ready yet, so shared notes cannot change.",
   refusedAcrossSpaces: "Moving this would change who can see it, so it stays where it is.",
   refusedSharedSubpages: "A page inside is shared on its own, so this cannot go to another space.",
+  refusedNotNameable: "Only people with access to this page and agents it can use can be added.",
   restorePage: (title: string) => `Restore ${title}`,
   restoreMovesToWorkspace: "Restores to Workspace because its parent is in Trash.",
   deleteForever: "Delete forever",

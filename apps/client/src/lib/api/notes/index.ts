@@ -8,3 +8,4 @@ export * from "./row-hierarchy";
 export * from "./content";
 export * from "./compound-edits";
 export * from "./working-markdown";
+export * from "./people";

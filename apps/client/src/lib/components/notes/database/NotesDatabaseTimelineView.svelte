@@ -51,6 +51,7 @@
   import type { NotesDatabaseTableColumn } from "$lib/notes/database/table";
   import { mergeNotesDatabaseRows } from "$lib/notes/database/view-window";
   import NotesDatabaseWindowSentinel from "./NotesDatabaseWindowSentinel.svelte";
+  import NotesDatabasePeopleCell from "./NotesDatabasePeopleCell.svelte";
   import type {
     NotesDatabaseTableFilter,
     NotesDatabaseTableSort,
@@ -589,7 +590,12 @@
                         <div class="grid gap-0.5">
                           {#each visibleColumns as column (column.id)}
                             {@const value = notesDatabaseTimelineRowText(item.row, column)}
-                            {#if value}
+                            {#if column.type === "people"}
+                              <div class="flex min-w-0 items-center gap-1 text-[0.733333rem] text-muted-foreground">
+                                <span class="min-w-0 truncate">{column.name}:</span>
+                                <NotesDatabasePeopleCell row={item.row} {column} appearance="card" disabled={rowsReadOnly || mutating} onSaved={async () => { await loadTimeline(); }} />
+                              </div>
+                            {:else if value}
                               <div class="min-w-0 truncate text-[0.733333rem] text-muted-foreground">
                                 {column.name}: {value}
                               </div>
@@ -691,7 +697,12 @@
       <div class="grid gap-1 text-[0.8rem] text-muted-foreground">
         {#each columns.filter((column) => column.type !== "title") as column (column.id)}
           {@const value = notesDatabaseTimelineRowText(selectedPanelRow, column)}
-          {#if value}
+          {#if column.type === "people"}
+            <div class="grid grid-cols-[8rem_minmax(0,1fr)] items-center gap-2">
+              <span class="truncate">{column.name}</span>
+              <div class="min-w-0 text-foreground"><NotesDatabasePeopleCell row={selectedPanelRow} {column} appearance="property" disabled={rowsReadOnly || mutating} onSaved={async () => { await loadTimeline(); }} /></div>
+            </div>
+          {:else if value}
             <div class="grid grid-cols-[8rem_minmax(0,1fr)] gap-2">
               <span class="truncate">{column.name}</span>
               <span class="min-w-0 truncate text-foreground">{value}</span>

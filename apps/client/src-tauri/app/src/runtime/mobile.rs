@@ -324,6 +324,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             projects::relationship_commands::projects_search_linkable_events,
             projects::conflicts::projects_conflicts,
             projects::conflicts::projects_resolve_conflict,
+            notes::people_property::notes_people_candidates,
             notes::conflicts::notes_conflicts,
             notes::conflicts::notes_resolve_conflict,
             notes::conflicts::notes_change_block_text,

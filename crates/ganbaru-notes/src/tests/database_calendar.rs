@@ -162,6 +162,7 @@ fn calendar_database_view_uses_date_ranges_filters_sorts_and_configuration() {
                 None,
                 None,
                 NoteDataSourceCalendarViewUpdate {
+                    people_names: Default::default(),
                     filter: vec![],
                     sorts: vec![],
                     configuration: NoteDataSourceCalendarConfigurationUpdate {
@@ -185,6 +186,7 @@ fn calendar_database_view_uses_date_ranges_filters_sorts_and_configuration() {
             None,
             None,
             NoteDataSourceCalendarViewUpdate {
+                people_names: Default::default(),
                 filter: vec![
                     serde_json::from_value::<NoteDataSourceTableFilter>(json!({
                         "property_id": "title", "condition": "contains", "value": "a"
@@ -238,6 +240,7 @@ fn calendar_database_view_uses_date_ranges_filters_sorts_and_configuration() {
             None,
             None,
             NoteDataSourceCalendarViewUpdate {
+                people_names: Default::default(),
                 filter: vec![],
                 sorts: vec![],
                 configuration: NoteDataSourceCalendarConfigurationUpdate {

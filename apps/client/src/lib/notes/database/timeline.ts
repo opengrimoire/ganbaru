@@ -2,6 +2,7 @@ import { Temporal } from "@js-temporal/polyfill";
 import { notesDateMentionValueWithDates } from "$lib/notes/rich-text/date-mention-edit";
 import { notesDatabaseDateValue } from "./date";
 import { notesDatabaseSerializeFilters } from "./filters";
+import { notesPeopleGroupKeys, notesPeopleGroupLabel } from "./people-names.svelte";
 import {
   notesDatabaseMatchingPayload,
   notesDatabaseTableCellText,
@@ -192,7 +193,7 @@ export function notesDatabaseTimelineGroups(
   }
   for (const row of rows) {
     for (const groupId of rowGroupIds(row, groupColumn)) {
-      const group = groups.get(groupId) ?? dynamicGroup(groupId, groupColumn);
+      const group = groups.get(groupId) ?? dynamicGroup(groupId, groupColumn, rowPropertyPayload(row, groupColumn));
       group.rows.push(row);
       groups.set(groupId, group);
     }
@@ -398,11 +399,7 @@ function rowGroupIds(row: NotesPage, groupColumn: NotesDatabaseTableColumn): str
         ? [payload.start]
         : [TIMELINE_EMPTY_GROUP_ID];
     case "people":
-      if (!Array.isArray(payload)) return [TIMELINE_EMPTY_GROUP_ID];
-      return nonEmptyGroupIds(payload
-        .filter(isRecord)
-        .map((item) => item.id)
-        .filter((id): id is string => typeof id === "string" && id.length > 0));
+      return nonEmptyGroupIds(notesPeopleGroupKeys(payload));
     default:
       return [TIMELINE_UNGROUPED_ID];
   }
@@ -415,6 +412,7 @@ function nonEmptyGroupIds(groupIds: string[]): string[] {
 function dynamicGroup(
   groupId: string,
   groupColumn: NotesDatabaseTableColumn,
+  payload: unknown,
 ): NotesDataSourceTimelineGroup {
   if (groupId === TIMELINE_EMPTY_GROUP_ID) {
     return { id: groupId, name: "No value", color: "default", hidden: false, rows: [] };
@@ -423,7 +421,7 @@ function dynamicGroup(
     return { id: groupId, name: groupId, color: "blue", hidden: false, rows: [] };
   }
   if (groupColumn.type === "people") {
-    return { id: groupId, name: `Person ${groupId}`, color: "purple", hidden: false, rows: [] };
+    return { id: groupId, name: notesPeopleGroupLabel(groupId, [payload]), color: "purple", hidden: false, rows: [] };
   }
   return { id: groupId, name: groupId, color: "default", hidden: false, rows: [] };
 }

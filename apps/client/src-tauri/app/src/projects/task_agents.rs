@@ -184,7 +184,7 @@ async fn named_agents(pool: &SqlitePool, project_id: &str) -> Result<Vec<String>
 
 /// The name, and the hue of a published agent, this device knows `participant_id` by, from
 /// Chat or from any space the agent was published into.
-async fn known_agent_name(
+pub(crate) async fn known_agent_name(
     pool: &SqlitePool,
     participant_id: &str,
 ) -> Result<Option<(String, Option<u16>)>, String> {

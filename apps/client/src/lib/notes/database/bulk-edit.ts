@@ -86,7 +86,12 @@ function emptyValue(column: NotesDatabaseTableColumn): NotesDatabaseTableEditVal
 
 function sameValue(left: NotesDatabaseTableEditValue, right: NotesDatabaseTableEditValue): boolean {
   if (Array.isArray(left) && Array.isArray(right)) {
-    return notesDatabaseTableEditValuesEqual([...left].sort(), [...right].sort());
+    return notesDatabaseTableEditValuesEqual(bulkItems(left).sort(), bulkItems(right).sort());
   }
   return notesDatabaseTableEditValuesEqual(left, right);
+}
+
+/** The item ids of a list value bulk edits set; People values, which hold entries, are not bulk editable. */
+function bulkItems(value: readonly unknown[]): string[] {
+  return value.filter((item): item is string => typeof item === "string");
 }

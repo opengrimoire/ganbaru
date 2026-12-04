@@ -38,6 +38,7 @@ pub(crate) mod notion_api_import;
 mod page_cover_assets;
 mod page_icon_assets;
 pub(crate) mod people;
+pub(crate) mod people_property;
 pub(crate) mod project_history;
 #[cfg(desktop)]
 pub mod working_markdown;
@@ -1240,6 +1241,8 @@ pub async fn notes_create_data_source_row_page<R: Runtime>(
     let pool = connect_notes(app, db_url).await?;
     let source = [Item::data_source(&data_source_id)];
     guard::require(&pool, &source, NoteWrite::Content).await?;
+    people_property::require_nameable_new_row(&pool, &data_source_id, request.properties.as_ref())
+        .await?;
     let value =
         data_sources::rows::create_data_source_row_page(&pool, &data_source_id, request).await?;
     project_history::mutation_result(&pool, value).await

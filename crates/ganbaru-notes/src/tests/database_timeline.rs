@@ -176,6 +176,7 @@ fn timeline_database_view_uses_date_ranges_grouping_filters_sorts_and_configurat
             None,
             None,
             NoteDataSourceTimelineViewUpdate {
+                people_names: Default::default(),
                 filter: vec![],
                 sorts: vec![],
                 configuration: NoteDataSourceTimelineConfigurationUpdate {
@@ -202,6 +203,7 @@ fn timeline_database_view_uses_date_ranges_grouping_filters_sorts_and_configurat
             None,
             None,
             NoteDataSourceTimelineViewUpdate {
+                people_names: Default::default(),
                 filter: vec![
                     serde_json::from_value::<NoteDataSourceTableFilter>(json!({
                         "property_id": "title", "condition": "contains", "value": "a"
@@ -258,6 +260,7 @@ fn timeline_database_view_uses_date_ranges_grouping_filters_sorts_and_configurat
             None,
             None,
             NoteDataSourceTimelineViewUpdate {
+                people_names: Default::default(),
                 filter: vec![],
                 sorts: vec![],
                 configuration: NoteDataSourceTimelineConfigurationUpdate {

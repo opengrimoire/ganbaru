@@ -6,6 +6,7 @@
   import { notesFailure, type NotesFailure } from "$lib/notes/failure";
   import { untrack, type Snippet } from "svelte";
   import { databaseResource, notesDatabaseSession } from "$lib/notes/database/session.svelte";
+  import NotesDatabasePeopleCell from "./NotesDatabasePeopleCell.svelte";
   import NotesDatabasePropertyValue from "./NotesDatabasePropertyValue.svelte";
   import CollectionSettings from "$lib/components/collections/CollectionSettings.svelte";
   import { COLLECTION_VIEW_SETTINGS_PANEL_WIDTH } from "$lib/components/collections/collection-panel-width";
@@ -443,9 +444,13 @@
                   {#each visibleColumns as column (column.id)}
                     <div class="min-w-0">
                       <dt class="truncate text-[0.666667rem] text-muted-foreground">{column.name}</dt>
-                      <dd class="truncate text-[0.8rem] text-foreground">
-                        <NotesDatabasePropertyValue {row} {column} />
-                      </dd>
+                      {#if column.type === "people"}
+                        <dd class="flex min-w-0"><NotesDatabasePeopleCell {row} {column} appearance="card" disabled={rowsReadOnly || mutating} onSaved={async () => { await loadGallery(); }} /></dd>
+                      {:else}
+                        <dd class="truncate text-[0.8rem] text-foreground">
+                          <NotesDatabasePropertyValue {row} {column} />
+                        </dd>
+                      {/if}
                     </div>
                   {/each}
                 </dl>

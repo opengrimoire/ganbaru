@@ -26,6 +26,7 @@ mod database_filters;
 mod database_gallery;
 mod database_list;
 mod database_management;
+mod database_people;
 mod database_relations;
 mod database_rollups_formulas;
 mod database_row_hierarchy;

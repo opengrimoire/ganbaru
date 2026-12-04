@@ -1,4 +1,4 @@
-import type { CollaborationErrorCode, ScopeAccess } from "$lib/api/collaboration";
+import type { CollaborationCapability, CollaborationErrorCode, ScopeAccess } from "$lib/api/collaboration";
 import { projectsRefusalCode } from "./refusals";
 import type { AccessRead } from "$lib/components/sharing/access-read";
 import type {
@@ -77,13 +77,15 @@ export function settleAgentsRead(current: ProjectAgentsRead, token: number, sett
 /**
  * The people a task of a project with access `access` can be assigned to, as the native guard checks them: in a
  * shared project every active member, and otherwise only the viewer, who needs a person identity first (`own` is
- * null before one exists). Changing assignees in a shared project needs the task editing capability. `agents` is the
- * project's agent listing, which the native side already narrows to the agents the project can use.
+ * null before one exists). Changing assignees in a shared project needs `editCapability`, the task editing
+ * capability unless another surface names its own. `agents` is the project's agent listing, which the native side
+ * already narrows to the agents the project can use.
  */
 export function assigneeCandidates(
   access: ScopeAccess,
   own: OwnPerson | null,
   agents: readonly ProjectTaskAgent[] = [],
+  editCapability: CollaborationCapability = "edit_tasks",
 ): AssigneeCandidates {
   if (access.sharing === "shared") {
     const known = access.members.map((member): AssignablePerson => ({
@@ -95,8 +97,16 @@ export function assigneeCandidates(
     }));
     const active = new Set(access.members.filter((member) => member.status === "active").map((member) => member.personId));
     const people = selfFirst(known.filter((person) => active.has(person.personId)));
-    return { people, known, agents, block: access.ownCapabilities.includes("edit_tasks") ? null : "no_edit_access" };
+    return { people, known, agents, block: access.ownCapabilities.includes(editCapability) ? null : "no_edit_access" };
   }
+  return ownCandidates(own, agents);
+}
+
+/**
+ * The people a record outside any shared space can name: only the viewer, who needs a person identity first (`own`
+ * is null before one exists), and `agents`.
+ */
+export function ownCandidates(own: OwnPerson | null, agents: readonly ProjectTaskAgent[] = []): AssigneeCandidates {
   if (own === null) return { people: [], known: [], agents, block: "no_identity" };
   const self: AssignablePerson = { personId: own.personId, personKey: own.personKey, name: null, hue: OWN_HUE, isSelf: true };
   return { people: [self], known: [self], agents, block: null };
@@ -205,8 +215,22 @@ export function assigneePeople(
   read: AccessRead,
   own: OwnPersonRead,
   agentsRead: ProjectAgentsRead = { phase: "loaded", agents: [] },
+  editCapability: CollaborationCapability = "edit_tasks",
 ): AssigneePeople {
-  const people = accessPeople(read, own);
+  return withAgents(accessPeople(read, own, editCapability), agentsRead);
+}
+
+/**
+ * Presents the viewer's own identity read and an agent read for a record outside any shared space, which names only
+ * the viewer and the agents; it waits for, and fails with, the identity read.
+ */
+export function ownPeople(own: OwnPersonRead, agentsRead: ProjectAgentsRead): AssigneePeople {
+  if (own.phase === "loading") return { phase: "loading" };
+  if (own.phase === "failed") return { phase: "failed", failure: { source: "identity" } };
+  return withAgents({ phase: "ready", candidates: ownCandidates(own.person) }, agentsRead);
+}
+
+function withAgents(people: AssigneePeople, agentsRead: ProjectAgentsRead): AssigneePeople {
   if (people.phase !== "ready") return people;
   const agents = agentsRead.phase === "loading" ? agentsRead.previous : agentsRead.phase === "idle" ? null : agentsRead;
   if (agents === null) return { phase: "loading" };
@@ -214,14 +238,14 @@ export function assigneePeople(
   return { phase: "ready", candidates: { ...people.candidates, agents: agents.agents } };
 }
 
-function accessPeople(read: AccessRead, own: OwnPersonRead): AssigneePeople {
+function accessPeople(read: AccessRead, own: OwnPersonRead, editCapability: CollaborationCapability): AssigneePeople {
   const access = read.phase === "loaded" ? read.access : read.phase === "loading" && read.previous?.kind === "access" ? read.previous.access : null;
   if (access !== null) {
     const person = own.phase === "ready" ? own.person : null;
-    if (access.sharing === "shared") return { phase: "ready", candidates: assigneeCandidates(access, person) };
+    if (access.sharing === "shared") return { phase: "ready", candidates: assigneeCandidates(access, person, [], editCapability) };
     if (own.phase === "loading") return { phase: "loading" };
     if (own.phase === "failed") return { phase: "failed", failure: { source: "identity" } };
-    return { phase: "ready", candidates: assigneeCandidates(access, person) };
+    return { phase: "ready", candidates: assigneeCandidates(access, person, [], editCapability) };
   }
   if (read.phase === "failed") return { phase: "failed", failure: { source: "access", code: read.code } };
   if (read.phase === "loading" && read.previous?.kind === "failure") {

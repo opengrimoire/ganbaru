@@ -6,6 +6,7 @@
   import { notesFailure, type NotesFailure } from "$lib/notes/failure";
   import { untrack, type Snippet } from "svelte";
   import { databaseResource, notesDatabaseSession, rememberDatabaseScroll } from "$lib/notes/database/session.svelte";
+  import NotesDatabasePeopleCell from "./NotesDatabasePeopleCell.svelte";
   import NotesDatabasePropertyValue from "./NotesDatabasePropertyValue.svelte";
   import CollectionQuickAdd from "$lib/components/collections/CollectionQuickAdd.svelte";
   import CollectionCard from "$lib/components/collections/CollectionCard.svelte";
@@ -505,7 +506,8 @@
                     {/snippet}
                     {#each visibleColumns as column (column.id)}
                       {@const value = notesDatabaseCalendarRowText(row, column)}
-                      {#if value}<div class="min-w-0 text-[0.733333rem] text-muted-foreground" title={column.name}><NotesDatabasePropertyValue {row} {column} /></div>{/if}
+                      {#if column.type === "people"}<div class="flex min-w-0"><NotesDatabasePeopleCell {row} {column} appearance="card" disabled={rowsReadOnly || mutating} onSaved={async () => { await loadCalendar(); }} /></div>
+                      {:else if value}<div class="min-w-0 text-[0.733333rem] text-muted-foreground" title={column.name}><NotesDatabasePropertyValue {row} {column} /></div>{/if}
                     {/each}
                   </CollectionCard>
                 {/each}

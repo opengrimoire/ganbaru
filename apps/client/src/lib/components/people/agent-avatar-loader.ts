@@ -2,7 +2,7 @@ import { createLazyComponentLoader } from "$lib/lazy-component-loader";
 
 export type ChatParticipantAvatarComponent = typeof import("$lib/components/chat/identity/ChatParticipantAvatar.svelte").default;
 
-/** Keeps the Chat avatar, and the Chat store it reads model icons from, out of the shells that host the task views. */
+/** Keeps the Chat avatar, and the Chat store it reads model icons from, out of the shells that host people pickers. */
 const loader = createLazyComponentLoader<"avatar", ChatParticipantAvatarComponent>({
   avatar: () => import("$lib/components/chat/identity/ChatParticipantAvatar.svelte"),
 });

@@ -169,3 +169,8 @@ export function shownCodeAccess(state: Extract<ScopeCodesState, { phase: "open" 
   if (change.kind === "running" && change.codeId === code.id && change.action.kind === "setAccess") return change.action.capabilities;
   return code.capabilities;
 }
+
+/** The row key a code's menu uses in a sharing surface's row editor state, apart from every person's row key. */
+export function codeRowKey(codeId: string): string {
+  return `code:${codeId}`;
+}

@@ -16,7 +16,7 @@
   import ShareFirstShare from "$lib/components/sharing/ShareFirstShare.svelte";
   import SharePersonAvatar from "$lib/components/sharing/SharePersonAvatar.svelte";
   import ShareScopeCodes from "$lib/components/sharing/ShareScopeCodes.svelte";
-  import { sameScope } from "$lib/components/sharing/scope-codes";
+  import { codeRowKey, sameScope } from "$lib/components/sharing/scope-codes";
   import { earlierShareKey, requestPlace, samePlace, type FirstShare, type RequestPlace, type ShareRequest } from "$lib/components/sharing/sharing-flow";
   import { requestConfirmation } from "$lib/components/ui/confirmation.svelte";
   import Loading from "$lib/components/ui/Loading.svelte";
@@ -125,7 +125,7 @@
   });
 
   $effect(() => {
-    const keys = new Set(view?.rows.map((row) => row.key) ?? []);
+    const keys = new Set([...(view?.rows.map((row) => row.key) ?? []), ...scopeCodes.codes.map((code) => codeRowKey(code.id))]);
     const next = reconcileRowEditor(untrack(() => editor), keys);
     if (next !== untrack(() => editor)) editor = next;
   });
@@ -467,7 +467,10 @@
           disabled={sharing.busy}
           grantableLevels={view.grantableLevels}
           onRevoke={(code) => void revokeCode(code)}
+          {editor}
+          onEditorChange={(next) => { editor = next; }}
           onSetAccess={(code, capabilities) => void scopeCodes.setAccess(code.id, capabilities)}
+          onReissue={(code, expiresAt) => void scopeCodes.reissue(code.id, expiresAt)}
           onRetryChange={() => scopeCodes.retryChange()}
           onRetryList={() => scopeCodes.refresh()}
           onReview={reviewSent}

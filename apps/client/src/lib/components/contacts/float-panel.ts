@@ -3,6 +3,7 @@ import type { Action } from "svelte/action";
 import { activateModalKeyboardLayer, trapModalTabKey } from "$lib/modal-focus";
 import { anchoredPanelStyle } from "$lib/utils/anchored-panel";
 import { portal } from "$lib/utils/portal";
+import { PARENT_ROUTED_KEYS_SELECTOR } from "$lib/utils/menu-submenu";
 
 export interface FloatPanelParams {
   /** Control the panel opens from; the panel sits below or above it and returns focus to it when it closes holding focus. */
@@ -70,7 +71,7 @@ export const floatPanel: Action<HTMLElement, FloatPanelParams> = (node, params) 
     if (current.dismissEnabled === false) return;
     const target = event.target;
     if (target instanceof Node && !node.contains(target)) return;
-    if (node.querySelector("[data-app-floating-surface]")) return;
+    if (node.querySelector(`[data-app-floating-surface]:not(${PARENT_ROUTED_KEYS_SELECTOR})`)) return;
     if (current.onEscape?.()) {
       event.preventDefault();
       return;

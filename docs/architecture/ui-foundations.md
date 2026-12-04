@@ -98,7 +98,7 @@ Panels were restyled one at a time, so radii, shadows, text sizes, input styles,
 - Settings flyouts keep their side panel open until dismissed and switch rows with the same aim rule.
 - Breadcrumb triggers that open a navigator on hover wait `SUBMENU_OPEN_DELAY_MS`, switch between sibling triggers at once while open, and close `SUBMENU_CLOSE_DELAY_MS` after the pointer leaves both the triggers and the panel. A click on a trigger, or a press or keystroke inside the panel, pins it until dismissed. Touch pointers never open on hover.
 - The parent row keeps `aria-expanded="true"` and its highlight while the submenu is open. Opening one submenu closes its siblings.
-- ArrowRight or Enter opens a submenu from the keyboard, and ArrowLeft or Escape returns to the parent row.
+- ArrowRight or Enter opens a submenu from the keyboard, and ArrowLeft or Escape returns to the parent row. `MenuSubmenu` (in `components/ui/`) implements these rules for a menu row; a press inside its panel pins it, it holds pickers as well as rows, and a surface whose keyboard layer stops keys before they reach elements forwards them to it through `utils/menu-submenu.ts`.
 
 ## Sortable lists
 

@@ -1,31 +1,29 @@
 <script lang="ts">
-  import { tick } from "svelte";
   import CircleQuestionMark from "@lucide/svelte/icons/circle-question-mark";
-  import Ellipsis from "@lucide/svelte/icons/ellipsis";
   import X from "@lucide/svelte/icons/x";
   import { levelForCapabilities, readGrantableLevel, type GrantableAccessLevel } from "$lib/components/contacts/model";
   import MemberRow from "$lib/components/contacts/MemberRow.svelte";
   import MemberRoleChip from "$lib/components/contacts/MemberRoleChip.svelte";
   import { addedFullName } from "$lib/contacts/names";
   import Loading from "$lib/components/ui/Loading.svelte";
-  import MiniDatePicker from "$lib/components/ui/MiniDatePicker.svelte";
+  import MenuSubmenu from "$lib/components/ui/MenuSubmenu.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
   import Select from "$lib/components/ui/Select.svelte";
-  import { formatDateLabel } from "$lib/i18n/formatters";
+  import { formatDateLabel, formatDateTime } from "$lib/i18n/formatters";
   import { getLocalization } from "$lib/i18n/translator.svelte";
-  import { anchoredPopover } from "$lib/utils/anchored-popover";
-  import { focusFirstMenuItem, moveMenuFocus } from "$lib/utils/menu-keyboard";
-  import { portal } from "$lib/utils/portal";
   import type { UtcTimestamp } from "$lib/chat/contracts";
   import { clampEndsAt, type AccessRow } from "./access-list";
-  import { earliestEndDate, endDateToDisplayMs, endDateToTimestamp, timestampToEndDate } from "./end-date";
+  import DateTimeChooser from "./DateTimeChooser.svelte";
+  import { earliestPickableDate, suggestedDateTime, timestampToDateTime } from "./end-date";
   import type { RowAction, RowEditor } from "./row-editor";
   import SharePersonAvatar from "./SharePersonAvatar.svelte";
+  import ShareRowMenu from "./ShareRowMenu.svelte";
 
   /**
    * One person in the access list: avatar, name with a one-line caption under it, the level as a quiet picker with a
    * help icon per level, the end date and ownership behind an ellipsis menu, and an X that removes, withdraws, or
-   * leaves. The row shows its own change running and its own error, so a failure stays next to the person it is about.
+   * leaves. The end date opens as a submenu with a date and time. The row shows its own change running and its own
+   * error, so a failure stays next to the person it is about.
    */
   let {
     row,
@@ -67,37 +65,22 @@
   } = $props();
 
   const AVATAR_SIZE = 26;
+  /** How far ahead a new end date starts. */
+  const SUGGESTED_END_DAYS = 7;
   const localization = getLocalization();
   const { t } = localization;
   const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
 
-  let menuButton = $state<HTMLButtonElement | null>(null);
-  let menuElement = $state<HTMLDivElement | null>(null);
-
-  /** An opened menu takes the keyboard on its first row; the Share dialog routes arrows, Home, End, and Escape to it. */
-  $effect(() => {
-    const menu = menuElement;
-    if (menu === null) return;
-    focusFirstMenuItem(menu);
-    return () => {
-      // A menu closed by Escape or a row action leaves focus nowhere; hand it back to the row's button.
-      const active = document.activeElement;
-      if (active === null || active === document.body || menu.contains(active)) {
-        if (menuButton?.isConnected) menuButton.focus({ preventScroll: true });
-      }
-    };
-  });
+  let endDatePanel = $state<HTMLDivElement | undefined>();
 
   const currentLevel = $derived<GrantableAccessLevel | null>(
     row.level === null ? levelForCapabilities(row.capabilities) : readGrantableLevel(row.level),
   );
-  const endDate = $derived(row.accessEndsAt === null ? null : timestampToEndDate(row.accessEndsAt, timeZone));
-  const earliest = $derived(earliestEndDate(Date.now(), timeZone));
 
-  function dateText(dateOnly: string | null): string | null {
-    if (dateOnly === null) return null;
-    const ms = endDateToDisplayMs(dateOnly, timeZone);
-    return ms === null ? null : formatDateLabel(localization.locale, ms, { dateStyle: "medium", timeZone });
+  function momentText(timestamp: UtcTimestamp | null): string | null {
+    if (timestamp === null) return null;
+    const ms = Date.parse(timestamp);
+    return Number.isNaN(ms) ? null : formatDateTime(localization.locale, ms, { dateStyle: "medium", timeStyle: "short", timeZone });
   }
 
   const caption = $derived.by(() => {
@@ -111,7 +94,7 @@
     if (row.kind === "inherited") {
       parts.push(row.parentTitle === null ? t("collaboration.share.status.inherited") : t("collaboration.share.status.inheritedFrom", row.parentTitle));
     }
-    const ends = row.kind === "expired" ? null : dateText(endDate);
+    const ends = row.kind === "expired" ? null : momentText(row.accessEndsAt);
     if (ends !== null) parts.push(t("collaboration.share.status.endsOn", ends));
     if (ownershipOffered) parts.push(t("collaboration.share.status.ownershipOffered"));
     return parts.length === 0 ? null : parts.join(" · ");
@@ -144,49 +127,29 @@
     if (!anchoredHere) return t("collaboration.share.row.transferElsewhere");
     return t("collaboration.share.row.transferHelp");
   });
-  const draft = $derived(editor.kind === "endDate" ? editor.draft : "");
-  const draftTimestamp = $derived(endDateToTimestamp(draft, timeZone));
-  const draftAllowed = $derived(draftTimestamp !== null && (ownAccessEndsAt === null || clampEndsAt(draftTimestamp, ownAccessEndsAt) === draftTimestamp));
+  const endDateLabel = $derived.by(() => {
+    if (row.actions.restore) return t("collaboration.share.row.restore");
+    return row.accessEndsAt === null ? t("collaboration.share.row.setEndDate") : t("collaboration.share.row.changeEndDate");
+  });
   const canClearEndDate = $derived(ownAccessEndsAt === null && (row.accessEndsAt !== null || row.actions.restore));
+
+  /** Where the end date chooser starts: the current end while it is still ahead, otherwise a week from now. */
+  function initialEnd(): { date: string; time: string } {
+    const now = Date.now();
+    const current = row.accessEndsAt !== null && Date.parse(row.accessEndsAt) > now ? timestampToDateTime(row.accessEndsAt, timeZone) : null;
+    return current ?? suggestedDateTime(now, timeZone, SUGGESTED_END_DAYS);
+  }
+
+  /** Why an end can't be used: it already passed, or it outlasts the viewer's own access. */
+  function validateEnd(timestamp: UtcTimestamp): string | null {
+    if (Date.parse(timestamp) <= Date.now()) return t("collaboration.share.row.endDatePassed");
+    if (clampEndsAt(timestamp, ownAccessEndsAt) !== timestamp) return t("collaboration.share.row.endDateTooLate");
+    return null;
+  }
 
   function closeMenuThen(action: () => void): void {
     onEditorChange({ kind: "none" });
     action();
-  }
-
-  /**
-   * Moves through the menu and closes it on Escape where the surrounding surface lets keys reach its controls, such as
-   * the project settings dialog. The Share dialog routes these keys itself, so they never arrive here.
-   */
-  function handleMenuKeydown(event: KeyboardEvent): void {
-    if (event.key === "Escape") {
-      event.preventDefault();
-      event.stopPropagation();
-      onEditorChange({ kind: "none" });
-      return;
-    }
-    if (menuElement !== null && moveMenuFocus(menuElement, event.key)) event.preventDefault();
-  }
-
-  function toggleMenu(): void {
-    onEditorChange(editor.kind === "menu" ? { kind: "none" } : { kind: "menu" });
-  }
-
-  function openEndDate(): void {
-    onEditorChange({ kind: "endDate", draft: endDate ?? earliest });
-  }
-
-  async function closeEditor(): Promise<void> {
-    onEditorChange({ kind: "none" });
-    await tick();
-    menuButton?.focus();
-  }
-
-  function applyEndDate(event: SubmitEvent): void {
-    event.preventDefault();
-    if (!draftAllowed || disabled || draftTimestamp === null) return;
-    onEditorChange({ kind: "none" });
-    onAction({ kind: "setEndDate", accessEndsAt: draftTimestamp });
   }
 
   function changeLevel(value: string): void {
@@ -218,70 +181,50 @@
       <span class="share-row-level">{levelLabel}</span>
     {/if}
     {#if hasMenu}
-      <button bind:this={menuButton} type="button" class="share-row-icon" aria-label={t("collaboration.share.row.actions", displayName)} aria-haspopup="menu" aria-expanded={editor.kind === "menu"} data-share-row-menu-trigger {disabled} onclick={toggleMenu}><Ellipsis size={16} /></button>
-      {#if editor.kind === "menu" && menuButton !== null}
-        <div
-          bind:this={menuElement}
-          use:portal={menuButton.closest<HTMLElement>("[data-floating-root]") ?? "body"}
-          use:anchoredPopover={{ anchor: menuButton, horizontalAlign: "end", onOutside: () => onEditorChange({ kind: "none" }) }}
-          class="surface-floating fixed z-90 flex w-floating-sm flex-col overflow-hidden"
-          role="menu"
-          tabindex="-1"
-          aria-label={t("collaboration.share.row.actions", displayName)}
-          data-share-row-menu
-          data-app-floating-surface
-          onkeydown={handleMenuKeydown}
-        >
-          <div class="surface-floating-body flex min-h-0 flex-col overflow-y-auto">
-            {#if row.actions.restore}
-              <button type="button" role="menuitem" class="menu-item" onclick={openEndDate}>{t("collaboration.share.row.restore")}</button>
+      <ShareRowMenu
+        label={t("collaboration.share.row.actions", displayName)}
+        open={editor.kind === "menu"}
+        {disabled}
+        inside={[endDatePanel]}
+        onOpenChange={(open) => onEditorChange(open ? { kind: "menu" } : { kind: "none" })}
+      >
+        {#if row.actions.restore || row.actions.setEndDate}
+          <MenuSubmenu
+            label={endDateLabel}
+            detail={row.actions.restore ? null : momentText(row.accessEndsAt)}
+            role="dialog"
+            zClass="z-100"
+            bind:panel={endDatePanel}
+          >
+            <DateTimeChooser
+              label={t("collaboration.share.row.endDateLabel")}
+              initial={initialEnd()}
+              minDate={earliestPickableDate(Date.now(), timeZone)}
+              {timeZone}
+              applyLabel={t("collaboration.share.row.applyEndDate")}
+              {disabled}
+              validate={validateEnd}
+              onApply={(accessEndsAt) => closeMenuThen(() => onAction({ kind: "setEndDate", accessEndsAt }))}
+              onCancel={() => onEditorChange({ kind: "none" })}
+            />
+            {#if canClearEndDate}
+              <button type="button" class="menu-item" {disabled} onclick={() => closeMenuThen(() => onAction({ kind: "setEndDate", accessEndsAt: null }))}>{t("collaboration.share.row.clearEndDate")}</button>
             {/if}
-            {#if row.actions.setEndDate}
-              <button type="button" role="menuitem" class="menu-item" onclick={openEndDate}>{row.accessEndsAt === null ? t("collaboration.share.row.setEndDate") : t("collaboration.share.row.changeEndDate")}</button>
-            {/if}
-            {#if row.actions.transfer !== "none"}
-              <div class="flex items-center" role="none">
-                <button type="button" role="menuitem" class="menu-item min-w-0 flex-1" disabled={transferBlocked} aria-describedby={`transfer-help-${row.key}`} onclick={() => closeMenuThen(() => onAction({ kind: "transfer" }))}>{t("collaboration.share.row.transfer")}</button>
-                <span id={`transfer-help-${row.key}`} class="share-row-help" role="img" aria-label={transferHelp} data-app-tooltip={transferHelp}><CircleQuestionMark size={13} strokeWidth={1.8} aria-hidden="true" /></span>
-              </div>
-            {/if}
+          </MenuSubmenu>
+        {/if}
+        {#if row.actions.transfer !== "none"}
+          <div class="flex items-center" role="none">
+            <button type="button" role="menuitem" class="menu-item min-w-0 flex-1" disabled={transferBlocked} aria-describedby={`transfer-help-${row.key}`} onclick={() => closeMenuThen(() => onAction({ kind: "transfer" }))}>{t("collaboration.share.row.transfer")}</button>
+            <span id={`transfer-help-${row.key}`} class="share-row-help" role="img" aria-label={transferHelp} data-app-tooltip={transferHelp}><CircleQuestionMark size={13} strokeWidth={1.8} aria-hidden="true" /></span>
           </div>
-        </div>
-      {/if}
+        {/if}
+      </ShareRowMenu>
     {/if}
     {#if removeLabel !== null}
       <button type="button" class="share-row-icon" aria-label={removeLabel} data-app-tooltip={removeLabel} {disabled} onclick={() => onAction({ kind: row.actions.withdraw ? "withdraw" : "remove" })}><X size={14} /></button>
     {/if}
   {/snippet}
   {#snippet below()}
-    {#if editor.kind === "endDate"}
-      <form class="share-row-below share-row-editor" onsubmit={applyEndDate}>
-        <span id={`end-date-${row.key}`} class="text-panel-detail text-muted-foreground">
-          {t("collaboration.share.row.endDateLabel")}{#if dateText(draft) !== null}: <span class="text-foreground">{dateText(draft)}</span>{/if}
-        </span>
-        <div class="share-row-date" role="group" aria-labelledby={`end-date-${row.key}`}>
-          <MiniDatePicker
-            selectedDate={draft === "" ? earliest : draft}
-            minDate={earliest}
-            small
-            highlightToday={false}
-            activeHighlight="primary"
-            onSelect={(dateStr) => onEditorChange({ kind: "endDate", draft: dateStr })}
-            onCancel={() => void closeEditor()}
-          />
-        </div>
-        {#if draft !== "" && !draftAllowed}
-          <span class="text-panel-detail text-destructive" role="status">{t("collaboration.share.row.endDateTooLate")}</span>
-        {/if}
-        <span class="flex items-center gap-1">
-          <button type="submit" class="menu-item w-auto" disabled={!draftAllowed || disabled}>{t("collaboration.share.row.applyEndDate")}</button>
-          {#if canClearEndDate}
-            <button type="button" class="menu-item w-auto" {disabled} onclick={() => { onEditorChange({ kind: "none" }); onAction({ kind: "setEndDate", accessEndsAt: null }); }}>{t("collaboration.share.row.clearEndDate")}</button>
-          {/if}
-          <button type="button" class="menu-item w-auto" onclick={() => void closeEditor()}>{t("collaboration.share.row.cancelEdit")}</button>
-        </span>
-      </form>
-    {/if}
     {#if failure !== null}
       <div class="share-row-below">
         <Notice message={failure.message} onRetry={failure.onRetry} retryLabel={t("collaboration.share.retry")} onDismiss={failure.onDismiss} copy={false} />
@@ -293,10 +236,8 @@
 <style>
   .share-row-level { flex: 0 0 auto; padding-inline: 0.5rem; color: var(--muted-foreground); font-size: var(--panel-detail-font-size); white-space: nowrap; }
   .share-row-icon { display: grid; width: 1.75rem; height: 1.75rem; flex: 0 0 auto; place-items: center; border-radius: var(--radius-floating-item); color: var(--muted-foreground); }
-  .share-row-icon:hover:not(:disabled), .share-row-icon[aria-expanded="true"] { background: var(--accent); color: var(--foreground); }
+  .share-row-icon:hover:not(:disabled) { background: var(--accent); color: var(--foreground); }
   .share-row-icon:disabled { opacity: 0.4; }
   .share-row-help { display: inline-grid; flex: 0 0 auto; place-items: center; padding-inline: 0.5rem; color: var(--muted-foreground); }
   .share-row-below { padding: 0 0.375rem 0.375rem calc(0.375rem + 26px + 0.6rem); }
-  .share-row-editor { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
-  .share-row-date { width: 100%; max-width: 16rem; }
 </style>

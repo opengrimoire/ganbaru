@@ -11,9 +11,10 @@ import type { GrantableAccessLevel } from "$lib/components/contacts/model";
 
 const HOUR_MS = 3_600_000;
 const DAY_MS = 24 * HOUR_MS;
-
-/** The longest a code works, matching the native limit on an invitation's lifetime. */
-export const MAX_CODE_LIFETIME_MS = 7 * DAY_MS;
+/** The longest a code works, in days, matching the native limit on an invitation's lifetime. */
+export const MAX_CODE_LIFETIME_DAYS = 7;
+/** The longest a code works, in milliseconds. */
+export const MAX_CODE_LIFETIME_MS = MAX_CODE_LIFETIME_DAYS * DAY_MS;
 
 /** The expiry presets a code's menu offers, shortest first. */
 export const CODE_EXPIRY_PRESETS = ["hour", "day", "threeDays", "week"] as const;

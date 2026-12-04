@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ScopeCode, ScopeRef } from "$lib/api/collaboration";
-import { changeRenewsCode, CLOSED_SCOPE_CODES, listedScopeCodes, scopeCodesReducer, shownCodeAccess, type ScopeCodesEvent, type ScopeCodesState } from "./scope-codes";
+import { changeRenewsCode, CLOSED_SCOPE_CODES, codeRowKey, listedScopeCodes, scopeCodesReducer, shownCodeAccess, type ScopeCodesEvent, type ScopeCodesState } from "./scope-codes";
 
 const PLAN: ScopeRef = { kind: "project", rootKey: "plan" };
 const NOTES: ScopeRef = { kind: "notes_page", rootKey: "notes" };
@@ -124,5 +124,13 @@ describe("scopeCodesReducer", () => {
   it("drops everything on close", () => {
     expect(scopeCodesReducer(loaded, { type: "close" })).toBe(CLOSED_SCOPE_CODES);
     expect(scopeCodesReducer(CLOSED_SCOPE_CODES, { type: "listed", token: 1, codes: [code("a")] })).toBe(CLOSED_SCOPE_CODES);
+  });
+});
+
+describe("codeRowKey", () => {
+  it("keeps code menus apart from people rows and from each other", () => {
+    expect(codeRowKey("a")).not.toBe(codeRowKey("b"));
+    expect(codeRowKey("a")).not.toBe("member:a");
+    expect(codeRowKey("a")).not.toBe("invitation:a");
   });
 });

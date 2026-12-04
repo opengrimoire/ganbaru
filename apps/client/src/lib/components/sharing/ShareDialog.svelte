@@ -22,6 +22,7 @@
   import { getSharing } from "$lib/stores/sharing.svelte";
   import { cn } from "$lib/utils";
   import { moveMenuFocus } from "$lib/utils/menu-keyboard";
+  import { escapeMenuSubmenu, forwardMenuSubmenuKey } from "$lib/utils/menu-submenu";
   import { scrollEdgeFadeAction } from "$lib/utils/scroll-edge-fade";
   import { buildAccessView, clampEndsAt, listedPersonKeys, readOnlyRow, type AccessRow } from "./access-list";
   import { NO_ROW_EDITOR, reconcileRowEditor, rowEditorFor, withRowEditor, type RowAction, type RowEditorState } from "./row-editor";
@@ -31,7 +32,7 @@
   import ShareFirstShare from "./ShareFirstShare.svelte";
   import ShareInvitePanel from "./ShareInvitePanel.svelte";
   import ShareScopeCodes from "./ShareScopeCodes.svelte";
-  import { sameScope } from "./scope-codes";
+  import { codeRowKey, sameScope } from "./scope-codes";
   import { earlierShareKey, requestPlace, samePlace, type FirstShare, type RequestPlace, type ShareRequest, type ShareTarget } from "./sharing-flow";
 
   /**
@@ -117,7 +118,7 @@
   });
 
   $effect(() => {
-    const keys = new Set(view?.rows.map((row) => row.key) ?? []);
+    const keys = new Set([...(view?.rows.map((row) => row.key) ?? []), ...scopeCodes.codes.map((code) => codeRowKey(code.id))]);
     const next = reconcileRowEditor(untrack(() => editor), keys);
     if (next !== untrack(() => editor)) editor = next;
   });
@@ -280,16 +281,21 @@
     openInvitations();
   }
 
-  /** Closes a row's menu or editor before Escape reaches the dialog. */
+  /** Closes an open submenu, then a row's menu, before Escape reaches the dialog. */
   function handleEscape(): boolean {
+    if (escapeMenuSubmenu(document.activeElement)) return true;
     if (editor.kind === "none") return false;
     editor = NO_ROW_EDITOR;
     return true;
   }
 
-  /** The dialog's keyboard layer stops keys before they reach elements, so an open row menu takes its keys here. */
+  /**
+   * The dialog's keyboard layer stops keys before they reach elements, so a submenu and an open row menu take their
+   * keys here.
+   */
   function handleKeydown(event: KeyboardEvent): void {
     if (editor.kind === "menu") {
+      if (forwardMenuSubmenuKey(event)) return;
       const menu = document.querySelector<HTMLElement>("[data-share-row-menu]");
       if (menu !== null && moveMenuFocus(menu, event.key)) event.preventDefault();
       return;
@@ -457,7 +463,10 @@
           disabled={sharing.busy}
           onRevoke={(code) => void revokeCode(code)}
           grantableLevels={view?.grantableLevels ?? []}
+          {editor}
+          onEditorChange={(next) => { editor = next; }}
           onSetAccess={(code, capabilities) => void scopeCodes.setAccess(code.id, capabilities)}
+          onReissue={(code, expiresAt) => void scopeCodes.reissue(code.id, expiresAt)}
           onRetryChange={() => scopeCodes.retryChange()}
           onRetryList={() => scopeCodes.refresh()}
           onReview={reviewSent}

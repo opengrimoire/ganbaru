@@ -8,17 +8,17 @@
   import Loading from "$lib/components/ui/Loading.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
   import Select from "$lib/components/ui/Select.svelte";
-  import { formatDateTime } from "$lib/i18n/formatters";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import type { UtcTimestamp } from "$lib/chat/contracts";
   import CodeExpirySubmenu from "./CodeExpirySubmenu.svelte";
+  import { formatShortTimestamp } from "./end-date";
   import { rowEditorFor, withRowEditor, type RowEditorState } from "./row-editor";
   import { changeRenewsCode, codeRowKey, shownCodeAccess, type ScopeCodesState } from "./scope-codes";
   import ShareRowMenu from "./ShareRowMenu.svelte";
 
   /**
    * The invite codes this computer made for the item and nobody has finished joining with, as rows beside the people
-   * with access. An unused code shows the access it gives as a level picker that changes it in place, a copy button,
+   * with access. An unused code shows a copy button, the access it gives as a level picker that changes it in place,
    * and when it expires, with an ellipsis menu whose Expires submenu reissues it with another expiry; a code that waits
    * offers Review. The row's X revokes it, which the parent confirms first. A refused change offers no retry, since the
    * fresh list already shows what became of that code. `heading`, when given, titles the rows. The parent owns which
@@ -59,9 +59,9 @@
   } = $props();
 
   const AVATAR_SIZE = 26;
-  const localization = getLocalization();
-  const { t } = localization;
+  const { t } = getLocalization();
   const headingId = $props.id();
+  const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const busy = $derived(disabled || codes.change.kind === "running");
   const levelOptions = $derived(grantableLevels.map((level) => ({
     value: level,
@@ -70,18 +70,28 @@
   })));
 
   /**
-   * Says what became of one code: who used it, or until when it still works, after a note when a reissue just made it.
+   * Names one code with what became of it in parentheses: not used yet, newly made by a reissue, or waiting for review.
    *
    * @param code The code the row stands for.
-   * @returns The row's muted detail.
+   * @returns The row's title.
    */
-  function caption(code: ScopeCode): string {
+  function title(code: ScopeCode): string {
+    const status = code.state === "redeemed" ? "waiting" : codes.renewed === code.id ? "renewed" : "unused";
+    return t("collaboration.share.codes.named", t(`collaboration.share.codes.status.${status}`));
+  }
+
+  /**
+   * Says who used a code that waits for review, or until when an unused one still works.
+   *
+   * @param code The code the row stands for.
+   * @returns The row's muted detail, or null when the expiry can't be read.
+   */
+  function caption(code: ScopeCode): string | null {
     if (code.state === "redeemed") {
       return code.redeemerName === null ? t("collaboration.share.codes.redeemedUnknown") : t("collaboration.share.codes.redeemed", code.redeemerName);
     }
-    const date = formatDateTime(localization.locale, Date.parse(code.expiresAt), { dateStyle: "medium", timeStyle: "short" });
-    const unused = t("collaboration.share.codes.unused", date);
-    return codes.renewed === code.id ? `${t("collaboration.share.codes.renewed")} · ${unused}` : unused;
+    const date = formatShortTimestamp(code.expiresAt, timeZone);
+    return date === null ? null : t("collaboration.share.codes.expiresOn", date);
   }
 
   /** The level an unused code's picker shows, or null when it offers a set no level names or the viewer can't grant. */
@@ -128,13 +138,22 @@
         {@const running = codes.change.kind === "running" && codes.change.codeId === code.id ? codes.change.action : null}
         {@const failure = codes.change.kind === "failed" && codes.change.codeId === code.id ? codes.change.error : null}
         {@const level = pickerLevel(code)}
-        <MemberRow name={t("collaboration.share.codes.name")} detail={caption(code)} stacked>
+        <MemberRow name={title(code)} detail={caption(code)} stacked>
           {#snippet avatar()}
             <span class="code-tile" style:width={`${AVATAR_SIZE}px`} style:height={`${AVATAR_SIZE}px`} aria-hidden="true"><Ticket size={14} /></span>
           {/snippet}
           {#snippet trailing()}
             {#if code.state === "redeemed"}
               <button type="button" class="row-text-action row-text-action-primary" {disabled} onclick={onReview}>{t("collaboration.share.codes.review")}</button>
+            {/if}
+            {#if code.text !== null}
+              <CopyButton
+                text={code.text}
+                label={t("collaboration.share.codes.copy")}
+                copiedLabel={t("collaboration.share.codes.copied")}
+                failedLabel={t("collaboration.share.codes.copyFailed")}
+                spinning={running !== null && changeRenewsCode(running)}
+              />
             {/if}
             {#if running !== null && running.kind === "setAccess" && running.renew === null}
               <Loading layout="inline" delay={0} label={t("collaboration.share.loading")} />
@@ -150,15 +169,6 @@
                 ariaLabel={t("collaboration.share.codes.level")}
                 disabled={busy}
                 onChange={(value) => changeLevel(code, value)}
-              />
-            {/if}
-            {#if code.text !== null}
-              <CopyButton
-                text={code.text}
-                label={t("collaboration.share.codes.copy")}
-                copiedLabel={t("collaboration.share.codes.copied")}
-                failedLabel={t("collaboration.share.codes.copyFailed")}
-                spinning={running !== null && changeRenewsCode(running)}
               />
             {/if}
             {#if code.state === "issued"}

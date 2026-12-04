@@ -59,3 +59,16 @@ export function suggestedDateTime(nowMs: number, timeZone: string, days: number)
 export function earliestPickableDate(nowMs: number, timeZone: string): string {
   return Temporal.Instant.fromEpochMilliseconds(nowMs).toZonedDateTimeISO(timeZone).toPlainDate().toString();
 }
+
+/**
+ * Writes a moment as `YYYY-MM-DD HH:MM` in 24-hour time in `timeZone`, the same in every locale, so sharing dates
+ * read like the values the date and time pickers take.
+ *
+ * @param value The moment as an ISO 8601 UTC timestamp.
+ * @param timeZone The viewer's time zone.
+ * @returns The written moment, or null when `value` or `timeZone` is not valid.
+ */
+export function formatShortTimestamp(value: UtcTimestamp, timeZone: string): string | null {
+  const local = timestampToDateTime(value, timeZone);
+  return local === null ? null : `${local.date} ${local.time}`;
+}

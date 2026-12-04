@@ -2,11 +2,10 @@
   import { tick } from "svelte";
   import type { UtcTimestamp } from "$lib/chat/contracts";
   import MenuSubmenu from "$lib/components/ui/MenuSubmenu.svelte";
-  import { formatDateTime } from "$lib/i18n/formatters";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { CODE_EXPIRY_PRESETS, MAX_CODE_LIFETIME_DAYS, isAllowedCodeExpiry, presetExpiry } from "./code-expiry";
   import DateTimeChooser from "./DateTimeChooser.svelte";
-  import { earliestPickableDate, suggestedDateTime, timestampToDateTime } from "./end-date";
+  import { earliestPickableDate, formatShortTimestamp, suggestedDateTime, timestampToDateTime } from "./end-date";
 
   /**
    * The Expires row of an invite code's menu: a submenu with lifetimes from now and a custom date and time up to the
@@ -30,13 +29,12 @@
 
   /** How far ahead the custom chooser starts when the code's own expiry can't be used. */
   const SUGGESTED_DAYS = 1;
-  const localization = getLocalization();
-  const { t } = localization;
+  const { t } = getLocalization();
   const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
 
   let custom = $state(false);
 
-  const expiresText = $derived(formatDateTime(localization.locale, Date.parse(expiresAt), { dateStyle: "medium", timeStyle: "short", timeZone }));
+  const expiresText = $derived(formatShortTimestamp(expiresAt, timeZone));
 
   /** Starts on the code's own expiry while it is still ahead, otherwise a day from now. */
   function initial(): { date: string; time: string } {

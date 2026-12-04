@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { dateTimeToTimestamp, earliestPickableDate, suggestedDateTime, timestampToDateTime } from "./end-date";
+import { dateTimeToTimestamp, earliestPickableDate, formatShortTimestamp, suggestedDateTime, timestampToDateTime } from "./end-date";
 
 describe("picked end dates and times", () => {
   it("reads the date and time in the given zone", () => {
@@ -40,5 +40,19 @@ describe("picked end dates and times", () => {
     const instant = Date.UTC(2026, 11, 1, 3, 0, 0);
     expect(earliestPickableDate(instant, "UTC")).toBe("2026-12-01");
     expect(earliestPickableDate(instant, "America/Mexico_City")).toBe("2026-11-30");
+  });
+});
+
+describe("short sharing timestamps", () => {
+  it("writes the moment in 24-hour time in the viewer's zone", () => {
+    expect(formatShortTimestamp("2026-12-11T06:23:45.000Z", "UTC")).toBe("2026-12-11 06:23");
+    expect(formatShortTimestamp("2026-12-11T18:05:00.000Z", "UTC")).toBe("2026-12-11 18:05");
+    expect(formatShortTimestamp("2026-12-11T03:00:00.000Z", "America/Mexico_City")).toBe("2026-12-10 21:00");
+    expect(formatShortTimestamp("2026-12-31T23:30:00.000Z", "Asia/Tokyo")).toBe("2027-01-01 08:30");
+  });
+
+  it("writes nothing for a value or zone that is not valid", () => {
+    expect(formatShortTimestamp("soon", "UTC")).toBeNull();
+    expect(formatShortTimestamp("2026-12-11T06:23:00.000Z", "Not/AZone")).toBeNull();
   });
 });

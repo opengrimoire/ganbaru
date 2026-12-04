@@ -9,12 +9,11 @@
   import MenuSubmenu from "$lib/components/ui/MenuSubmenu.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
   import Select from "$lib/components/ui/Select.svelte";
-  import { formatDateLabel, formatDateTime } from "$lib/i18n/formatters";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import type { UtcTimestamp } from "$lib/chat/contracts";
   import { clampEndsAt, type AccessRow } from "./access-list";
   import DateTimeChooser from "./DateTimeChooser.svelte";
-  import { earliestPickableDate, suggestedDateTime, timestampToDateTime } from "./end-date";
+  import { earliestPickableDate, formatShortTimestamp, suggestedDateTime, timestampToDateTime } from "./end-date";
   import type { RowAction, RowEditor } from "./row-editor";
   import SharePersonAvatar from "./SharePersonAvatar.svelte";
   import ShareRowMenu from "./ShareRowMenu.svelte";
@@ -67,8 +66,7 @@
   const AVATAR_SIZE = 26;
   /** How far ahead a new end date starts. */
   const SUGGESTED_END_DAYS = 7;
-  const localization = getLocalization();
-  const { t } = localization;
+  const { t } = getLocalization();
   const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
 
   let endDatePanel = $state<HTMLDivElement | undefined>();
@@ -77,17 +75,16 @@
     row.level === null ? levelForCapabilities(row.capabilities) : readGrantableLevel(row.level),
   );
 
+  /** Writes an end or expiry moment the way every sharing date reads, or null when there is none to show. */
   function momentText(timestamp: UtcTimestamp | null): string | null {
-    if (timestamp === null) return null;
-    const ms = Date.parse(timestamp);
-    return Number.isNaN(ms) ? null : formatDateTime(localization.locale, ms, { dateStyle: "medium", timeStyle: "short", timeZone });
+    return timestamp === null ? null : formatShortTimestamp(timestamp, timeZone);
   }
 
   const caption = $derived.by(() => {
     const parts: string[] = [];
     if (row.kind === "pending") parts.push(t("collaboration.share.status.joining"));
     if (row.kind === "invited") {
-      const expires = row.expiresAt === null ? null : formatDateLabel(localization.locale, Date.parse(row.expiresAt), { dateStyle: "medium" });
+      const expires = momentText(row.expiresAt);
       parts.push(expires === null ? t("collaboration.share.status.invited") : t("collaboration.share.status.invitedExpires", expires));
     }
     if (row.kind === "expired") parts.push(t("collaboration.share.status.expired"));

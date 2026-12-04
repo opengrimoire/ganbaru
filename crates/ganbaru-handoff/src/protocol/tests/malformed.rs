@@ -495,6 +495,7 @@ fn relay_responses() -> Vec<relay::RelayResponse> {
             messages: vec![RelayMailboxEntry {
                 seq: 1,
                 message: "AAEC".to_string(),
+                stored_at_ms: 0,
             }],
             more: true,
         },

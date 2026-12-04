@@ -162,7 +162,12 @@ async fn an_owner_creates_receives_acknowledges_and_removes_a_mailbox_over_tls()
         panic!("expected mailbox messages");
     };
     assert!(!more);
-    let [RelayMailboxEntry { seq, message: text }] = messages.as_slice() else {
+    let [
+        RelayMailboxEntry {
+            seq, message: text, ..
+        },
+    ] = messages.as_slice()
+    else {
         panic!("expected one message");
     };
     let served = decode_relay_bytes("message", text, MAX_MAILBOX_MESSAGE_BYTES).unwrap();

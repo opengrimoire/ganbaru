@@ -212,9 +212,15 @@ async fn deposits_are_bounded_per_mailbox_and_per_source_and_deduplicated() {
     let bodies: Vec<&[u8]> = page
         .messages
         .iter()
-        .map(|(_, bytes)| bytes.as_slice())
+        .map(|stored| stored.message.as_slice())
         .collect();
     assert_eq!(bodies, [&b"one"[..], b"two", b"three"]);
+    // Each message carries the time the relay stored it, which judges a code's expiry.
+    assert!(
+        page.messages
+            .iter()
+            .all(|stored| u64::try_from(NOW_MS).ok() == Some(stored.stored_at_ms))
+    );
     assert!(!page.more);
 }
 
@@ -279,11 +285,11 @@ async fn polls_page_and_acknowledged_digests_still_refuse_a_replay() {
     let first = store.poll_mailbox(&id, &owner(1), 0).await.unwrap();
     assert_eq!(first.messages.len(), MAX_RELAY_MAILBOX_PAGE_MESSAGES);
     assert!(first.more);
-    let last = first.messages.last().unwrap().0;
+    let last = first.messages.last().unwrap().seq;
     let second = store.poll_mailbox(&id, &owner(1), last).await.unwrap();
     assert_eq!(second.messages.len(), 3);
     assert!(!second.more);
-    assert!(second.messages.iter().all(|(seq, _)| *seq > last));
+    assert!(second.messages.iter().all(|stored| stored.seq > last));
 
     store
         .acknowledge_mailbox(&id, &owner(1), last)
@@ -330,7 +336,7 @@ async fn acknowledged_digests_are_capped_per_mailbox_and_the_oldest_go_first() {
             );
         }
         let page = store.poll_mailbox(&id, &owner(1), 0).await.unwrap();
-        let last = page.messages.last().unwrap().0;
+        let last = page.messages.last().unwrap().seq;
         store
             .acknowledge_mailbox(&id, &owner(1), last)
             .await
@@ -380,7 +386,7 @@ async fn the_sweep_drops_messages_and_digests_past_the_longest_lifetime() {
         .await
         .unwrap()
         .messages[1]
-        .0;
+        .seq;
     store
         .deposit(&id, b"later", source(1), NOW_MS + DAY_MS)
         .await
@@ -405,7 +411,7 @@ async fn the_sweep_drops_messages_and_digests_past_the_longest_lifetime() {
     let bodies: Vec<&[u8]> = page
         .messages
         .iter()
-        .map(|(_, bytes)| bytes.as_slice())
+        .map(|stored| stored.message.as_slice())
         .collect();
     assert_eq!(bodies, [&b"later"[..]]);
     // The mailbox itself stays; the global cap bounds idle mailboxes.

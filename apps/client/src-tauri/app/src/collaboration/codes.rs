@@ -935,13 +935,16 @@ pub(super) async fn redeem_code(
     })
 }
 
-/// Takes a redemption of a code this device issued and holds it for the person's approval. A
-/// redemption of a code this device revoked is answered with a refusal when it presents the
-/// code's token. A redemption from a blocked sender, of a code issued elsewhere or with no kept
-/// offer, or one the code book refuses is logged and dropped.
+/// Takes a redemption of a code this device issued, which reached this person at
+/// `received_at_ms`, and holds it for the person's approval. The code's expiry is judged at
+/// that time, so a redemption the relay stored in time counts even when this device polls it
+/// later. A redemption of a code this device revoked is answered with a refusal when it presents
+/// the code's token. A redemption from a blocked sender, of a code issued elsewhere or with no
+/// kept offer, or one the code book refuses is logged and dropped.
 pub(super) async fn receive_redemption(
     context: &PassContext<'_>,
     message: &MailboxMessage,
+    received_at_ms: i64,
 ) -> Result<bool, String> {
     let now_ms = context.now.timestamp_millis();
     let redemption = match read_redemption(message, now_ms) {
@@ -980,20 +983,22 @@ pub(super) async fn receive_redemption(
         eprintln!("collaboration: the redeemed code has no offer on this device");
         return Ok(false);
     };
-    // The kept expiry is judged by this device's clock when the redemption reaches it: the
-    // relay does not say when it took the message, and the redeemer's clock is not trusted.
+    // The redeemer's clock is not trusted, so expiry is judged by when the relay stored the
+    // redemption, which is never later than this device's clock and never past the signed
+    // expiry.
     let expired = records
         .codes
         .records()
         .find(|record| record.code.id == id)
         .is_some_and(|record| {
-            matches!(record.state, CodeState::Issued) && !code_redeemable(record, kept_ms, now_ms)
+            matches!(record.state, CodeState::Issued)
+                && !code_redeemable(record, kept_ms, received_at_ms)
         });
     if expired {
         eprintln!("collaboration: the redeemed code expired");
         return Ok(false);
     }
-    if let Err(error) = records.codes.redeem(&redemption, now_ms) {
+    if let Err(error) = records.codes.redeem(&redemption, received_at_ms) {
         eprintln!("collaboration: redemption refused: {error}");
         return Ok(false);
     }

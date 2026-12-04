@@ -205,7 +205,11 @@ async fn poll(
             if let Ok(sealed) = &polled.sealed {
                 let inbox = memory.for_mailbox(mailbox, now_ms);
                 match inbox.admit(sealed, &pair, now_ms, |sender| known.contains(sender)) {
-                    Ok(message) => changed |= handle(context, &message, child_requests).await?,
+                    Ok(message) => {
+                        let received_at_ms = polled.received_at_ms(now_ms);
+                        changed |=
+                            handle(context, &message, received_at_ms, child_requests).await?;
+                    }
                     Err(InboxRefusal::Saturated) => {
                         // The entry and those after it stay on the relay until tracked ids
                         // lapse, so a full inbox delays mail but never drops it. Each sender
@@ -257,15 +261,17 @@ pub(crate) async fn known_senders(
         .collect())
 }
 
-/// Handles one admitted message: a child enrollment request that opens is kept in
-/// `child_requests`, and every other message is routed at once.
+/// Handles one admitted message that reached this person at `received_at_ms`: a child
+/// enrollment request that opens is kept in `child_requests`, and every other message is routed
+/// at once.
 pub(super) async fn handle(
     context: &PassContext<'_>,
     message: &MailboxMessage,
+    received_at_ms: i64,
     child_requests: &mut ChildRequests,
 ) -> Result<bool, String> {
     if message.kind != MailboxMessageKind::ChildEnrollRequest {
-        return route(context, message).await;
+        return route(context, message, received_at_ms).await;
     }
     match read_child_enroll_request(message, context.now.timestamp_millis()) {
         Ok(request) => child_requests.keep(message.sender, request),
@@ -274,11 +280,14 @@ pub(super) async fn handle(
     Ok(false)
 }
 
-/// Routes one admitted message by its kind. A message that does not verify for its route is
-/// logged and dropped; only store failures end the pass.
+/// Routes one admitted message by its kind. `received_at_ms` is when the message reached this
+/// person: the relay's storage time, bounded by this device's clock, for a message polled from
+/// the mailbox. A message that does not verify for its route is logged and dropped; only store
+/// failures end the pass.
 pub(super) async fn route(
     context: &PassContext<'_>,
     message: &MailboxMessage,
+    received_at_ms: i64,
 ) -> Result<bool, String> {
     match message.kind {
         MailboxMessageKind::ContactRequest => {
@@ -295,7 +304,7 @@ pub(super) async fn route(
         MailboxMessageKind::Invitation => receive_invitation(context, message).await,
         MailboxMessageKind::Acceptance => answer_acceptance(context, message).await,
         MailboxMessageKind::CodeRedemption => {
-            super::codes::receive_redemption(context, message).await
+            super::codes::receive_redemption(context, message, received_at_ms).await
         }
         MailboxMessageKind::CodeRefusal => {
             super::codes::refusal::receive_code_refusal(context, message)

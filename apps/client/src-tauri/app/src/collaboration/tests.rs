@@ -424,7 +424,9 @@ async fn route_as(
             .single()
             .unwrap(),
     };
-    route(&context, message).await.unwrap()
+    route(&context, message, NOW_MS + DAY_MS / 12)
+        .await
+        .unwrap()
 }
 
 #[tokio::test]
@@ -552,8 +554,14 @@ async fn a_child_request_from_a_non_member_does_not_delay_a_following_invitation
     // No sync service runs here, so a request that reached it would wait out the whole upload
     // wait; the poll keeps it instead and the invitation behind it is routed at once.
     let handled = tokio::time::timeout(std::time::Duration::from_secs(5), async {
-        assert!(!handle(&context, &request, &mut kept).await.unwrap());
-        handle(&context, &message, &mut kept).await.unwrap()
+        assert!(
+            !handle(&context, &request, NOW_MS + DAY_MS / 12, &mut kept)
+                .await
+                .unwrap()
+        );
+        handle(&context, &message, NOW_MS + DAY_MS / 12, &mut kept)
+            .await
+            .unwrap()
     })
     .await
     .expect("the poll does not wait for the child request");

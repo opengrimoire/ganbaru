@@ -278,9 +278,10 @@ impl Session {
                     messages: page
                         .messages
                         .into_iter()
-                        .map(|(seq, message)| RelayMailboxEntry {
-                            seq,
-                            message: encode_relay_bytes(&message),
+                        .map(|stored| RelayMailboxEntry {
+                            seq: stored.seq,
+                            message: encode_relay_bytes(&stored.message),
+                            stored_at_ms: stored.stored_at_ms,
                         })
                         .collect(),
                     more: page.more,

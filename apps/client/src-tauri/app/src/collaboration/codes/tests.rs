@@ -184,6 +184,18 @@ async fn receive_with(
     now_ms: i64,
     code_refusals: &refusal::CodeRefusals,
 ) -> bool {
+    receive_stored(pool, device_id, message, now_ms, now_ms, code_refusals).await
+}
+
+/// Routes a redemption the relay stored at `received_at_ms` as the inviter at `now_ms`.
+async fn receive_stored(
+    pool: &SqlitePool,
+    device_id: &str,
+    message: &MailboxMessage,
+    received_at_ms: i64,
+    now_ms: i64,
+    code_refusals: &refusal::CodeRefusals,
+) -> bool {
     let owner = key(1);
     let identity = LocalIdentity {
         public_key: owner.public_key(),
@@ -203,7 +215,9 @@ async fn receive_with(
         code_refusals,
         now: at(now_ms),
     };
-    receive_redemption(&context, message).await.unwrap()
+    receive_redemption(&context, message, received_at_ms)
+        .await
+        .unwrap()
 }
 
 #[test]
@@ -1330,6 +1344,46 @@ async fn a_use_within_the_kept_expiry_is_taken() {
     let code = issue_more(&pool, HOUR_MS, NOW).await;
     let within = redemption_by(&code, 4, NOW + HOUR_MS - 1);
     assert!(receive_as(&pool, DEVICE, &within, NOW + HOUR_MS - 1).await);
+}
+
+#[tokio::test]
+async fn a_use_the_relay_stored_in_time_is_taken_when_polled_later() {
+    let (pool, _) = issued_code().await;
+    let code = issue_more(&pool, HOUR_MS, NOW).await;
+    let sent = redemption_by(&code, 4, NOW + HOUR_MS - 1);
+    let refusals = refusal::CodeRefusals::default();
+    assert!(
+        receive_stored(
+            &pool,
+            DEVICE,
+            &sent,
+            NOW + HOUR_MS - 1,
+            NOW + HOUR_MS + 10,
+            &refusals
+        )
+        .await,
+        "the relay's storage time, not the poll, decides the kept expiry"
+    );
+}
+
+#[tokio::test]
+async fn a_use_the_relay_stored_at_the_kept_expiry_is_refused() {
+    let (pool, _) = issued_code().await;
+    let code = issue_more(&pool, HOUR_MS, NOW).await;
+    let sent = redemption_by(&code, 4, NOW + HOUR_MS - 1);
+    let refusals = refusal::CodeRefusals::default();
+    assert!(
+        !receive_stored(
+            &pool,
+            DEVICE,
+            &sent,
+            NOW + HOUR_MS,
+            NOW + HOUR_MS + 10,
+            &refusals
+        )
+        .await,
+        "a redemption stored at the kept expiry is refused"
+    );
 }
 
 #[tokio::test]

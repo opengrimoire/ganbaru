@@ -28,7 +28,7 @@ pub use checkpoint::{
 
 pub use mailbox::{
     DEFAULT_MAX_MAILBOX_MESSAGES, DEFAULT_MAX_MAILBOX_MESSAGES_PER_SOURCE, DEFAULT_MAX_MAILBOXES,
-    MailboxPage, MailboxPolicy,
+    MailboxPage, MailboxPolicy, StoredMailboxMessage,
 };
 
 use ganbaru_handoff::protocol::relay::{

@@ -51,7 +51,7 @@ pub use proposal::{
 };
 
 /// Version of the relay exchange; a relay refuses any other version.
-pub const RELAY_PROTOCOL_VERSION: u16 = 5;
+pub const RELAY_PROTOCOL_VERSION: u16 = 6;
 /// Default TCP port of a relay server.
 pub const RELAY_PORT: u16 = 43_823;
 /// Signature domain of a relay access credential.
@@ -1110,6 +1110,9 @@ pub struct RelayMailboxEntry {
     pub seq: u64,
     /// The sealed message as deposited.
     pub message: String,
+    /// When the relay stored the message, by its own clock. The mailbox owner bounds it by its
+    /// own clock before judging anything by it.
+    pub stored_at_ms: u64,
 }
 
 /// The stored sequence range of one writer: records `floor` up to `next - 1`.
@@ -2095,6 +2098,7 @@ mod tests {
         let entry = RelayMailboxEntry {
             seq: u64::MAX,
             message: encode_relay_bytes(&vec![9; MAX_MAILBOX_MESSAGE_BYTES]),
+            stored_at_ms: u64::MAX,
         };
         let full = RelayResponse::MailboxMessages {
             messages: vec![entry.clone(); MAX_RELAY_MAILBOX_PAGE_MESSAGES],
@@ -2111,6 +2115,7 @@ mod tests {
             messages: vec![RelayMailboxEntry {
                 seq: 1,
                 message: encode_relay_bytes(&vec![9; MAX_MAILBOX_MESSAGE_BYTES + 1]),
+                stored_at_ms: 0,
             }],
             more: false,
         };

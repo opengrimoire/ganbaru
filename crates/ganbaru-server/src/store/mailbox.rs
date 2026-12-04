@@ -62,11 +62,22 @@ impl Default for MailboxPolicy {
     }
 }
 
+/// One stored mailbox message.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StoredMailboxMessage {
+    /// The relay's sequence of the message in the mailbox.
+    pub seq: u64,
+    /// The sealed message as deposited.
+    pub message: Vec<u8>,
+    /// When the relay stored the message, by its own clock.
+    pub stored_at_ms: u64,
+}
+
 /// One page of mailbox messages.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct MailboxPage {
-    /// Sequence and bytes of each message, oldest first.
-    pub messages: Vec<(u64, Vec<u8>)>,
+    /// The messages, oldest first.
+    pub messages: Vec<StoredMailboxMessage>,
     /// Whether more messages were left out of the page.
     pub more: bool,
 }
@@ -340,7 +351,8 @@ impl RelayStore {
         let mut transaction = connection.begin().await?;
         check_owner(&mut transaction, mailbox, owner).await?;
         let rows = sqlx::query(
-            "SELECT seq, message FROM relay_mailbox_messages WHERE mailbox_id = ? AND seq > ? \
+            "SELECT seq, message, stored_at_ms FROM relay_mailbox_messages \
+             WHERE mailbox_id = ? AND seq > ? \
              ORDER BY seq LIMIT ?",
         )
         .bind(mailbox.as_bytes().as_slice())
@@ -355,8 +367,11 @@ impl RelayStore {
                 page.more = true;
                 break;
             }
-            page.messages
-                .push((from_sql(row.try_get(0)?), row.try_get::<Vec<u8>, _>(1)?));
+            page.messages.push(StoredMailboxMessage {
+                seq: from_sql(row.try_get(0)?),
+                message: row.try_get(1)?,
+                stored_at_ms: from_sql(row.try_get(2)?),
+            });
         }
         Ok(page)
     }

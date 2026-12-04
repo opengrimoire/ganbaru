@@ -89,8 +89,19 @@ impl MailboxPage {
 pub struct PolledMessage {
     /// The relay's sequence of the entry.
     pub seq: u64,
+    /// When the relay says it stored the entry, by the relay's clock.
+    pub stored_at_ms: u64,
     /// The sealed message, or why its framing was refused.
     pub sealed: Result<SealedMailboxMessage, String>,
+}
+
+impl PolledMessage {
+    /// When the entry reached the relay, as the owner may rely on it at `now_ms`: the relay's
+    /// storage time, never later than the owner's own clock, so a relay clock that runs ahead
+    /// cannot stretch anything judged by it.
+    pub fn received_at_ms(&self, now_ms: i64) -> i64 {
+        i64::try_from(self.stored_at_ms).map_or(now_ms, |stored| stored.min(now_ms))
+    }
 }
 
 impl MailboxConnection {
@@ -271,6 +282,7 @@ fn page_of(
         });
         entries.push(PolledMessage {
             seq: entry.seq,
+            stored_at_ms: entry.stored_at_ms,
             sealed,
         });
     }

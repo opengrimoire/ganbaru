@@ -189,6 +189,7 @@ fn entry(seq: u64, message: &[u8]) -> RelayMailboxEntry {
     RelayMailboxEntry {
         seq,
         message: encode_relay_bytes(message),
+        stored_at_ms: seq * 1_000,
     }
 }
 
@@ -212,6 +213,7 @@ fn poll_pages_keep_undecodable_entries_and_refuse_disorder_and_overflow() {
     assert_eq!(page.last_seq(), Some(9));
     assert!(page.entries[0].sealed.is_err());
     assert_eq!(page.entries[1].sealed.as_ref().unwrap(), &sealed);
+    assert_eq!(page.entries[1].stored_at_ms, 9_000);
 
     let oversized = entry(5, &vec![0; MAX_MAILBOX_MESSAGE_BYTES + 1]);
     assert!(
@@ -474,4 +476,17 @@ fn a_saturated_inbox_refuses_even_known_senders_until_ids_lapse() {
     // The same message is admitted once the remembered ids lapse.
     inbox.admit(&sealed, &recipient, expires, known).unwrap();
     assert_eq!(inbox.tracked(), 1);
+}
+
+#[test]
+fn a_relay_storage_time_never_runs_past_the_owners_clock() {
+    let polled = |stored_at_ms: u64| PolledMessage {
+        seq: 1,
+        stored_at_ms,
+        sealed: Err("unread".to_string()),
+    };
+    assert_eq!(polled(5_000).received_at_ms(9_000), 5_000);
+    assert_eq!(polled(9_000).received_at_ms(9_000), 9_000);
+    assert_eq!(polled(12_000).received_at_ms(9_000), 9_000);
+    assert_eq!(polled(u64::MAX).received_at_ms(9_000), 9_000);
 }

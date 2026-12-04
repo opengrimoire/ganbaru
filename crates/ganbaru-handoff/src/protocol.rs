@@ -16,8 +16,8 @@ pub use sync::{
     SYNC_PAGE_BYTES, SyncAsset, SyncAssetKey, SyncProbe, SyncRefusal, SyncRefusalCode, SyncSeq,
     SyncSettledProposal, decode_sync_admin_key, decode_sync_charter, decode_sync_device_key,
     decode_sync_proposal, encode_sync_admin_key, encode_sync_charter, encode_sync_device_key,
-    encode_sync_proposal, validate_coordinator_endpoint, validate_coordinator_endpoints,
-    validate_member_endpoints,
+    encode_sync_proposal, sync_proposal_is_newer, validate_coordinator_endpoint,
+    validate_coordinator_endpoints, validate_member_endpoints,
 };
 pub use sync::{MAX_MEMBER_ENDPOINTS, MAX_SYNC_RECORDS, MemberEndpoint, SYNC_RECORD_CLASSES};
 pub use sync::{
@@ -1233,8 +1233,11 @@ impl ControlMessage {
                 space_id,
                 device_id,
                 proposal,
+            } => {
+                validate_sync_peer(*protocol_version, space_id, device_id)?;
+                sync::validate_proposal_or_newer(proposal)?;
             }
-            | Self::SyncChildEnroll {
+            Self::SyncChildEnroll {
                 protocol_version,
                 space_id,
                 device_id,

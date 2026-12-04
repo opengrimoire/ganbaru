@@ -316,6 +316,7 @@ export function syncOutboxChangeLabel(t: Translate, entry: SyncOutboxEntry): str
 function outboxStateLabel(t: Translate, state: SyncOutboxState): string {
   switch (state) {
     case "pending": return t("sync.outbox.state.pending");
+    case "awaitingUpdate": return t("sync.outbox.state.awaitingUpdate");
     case "held": return t("sync.outbox.state.held");
     case "rejected": return t("sync.outbox.state.rejected");
     case "lapsed": return t("sync.outbox.state.lapsed");
@@ -345,6 +346,19 @@ export function syncRejectionLabel(t: Translate, rejection: SyncProposalRejectio
     case "anchor_only": return t("sync.outbox.rejection.anchor_only");
     case "rotation_pending": return t("sync.outbox.rejection.rotation_pending");
     case "scope_taken": return t("sync.outbox.rejection.scope_taken");
+    case "unknown_person": return t("sync.outbox.rejection.unknown_person");
+    case "person_admitted": return t("sync.outbox.rejection.person_admitted");
+    case "not_permitted": return t("sync.outbox.rejection.not_permitted");
+    case "above_own_access": return t("sync.outbox.rejection.above_own_access");
+    case "names_owner": return t("sync.outbox.rejection.names_owner");
+    case "space_closed": return t("sync.outbox.rejection.space_closed");
+    case "people_remain": return t("sync.outbox.rejection.people_remain");
+    case "not_parent_member": return t("sync.outbox.rejection.not_parent_member");
+    case "not_own_device": return t("sync.outbox.rejection.not_own_device");
+    case "author_not_device": return t("sync.outbox.rejection.author_not_device");
+    case "child_not_bound": return t("sync.outbox.rejection.child_not_bound");
+    case "not_listed": return t("sync.outbox.rejection.not_listed");
+    case "newer_entry": return t("sync.outbox.rejection.newer_entry");
   }
 }
 

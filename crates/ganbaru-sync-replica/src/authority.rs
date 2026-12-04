@@ -10,7 +10,7 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use super::keys::KitKeys;
-use super::outbox::{Outbox, OutboxEntry, is_final};
+use super::outbox::{Outbox, is_final};
 use super::writer::{
     SelectedHead, SequencedCheck, SyncKey, SyncKeyStore, WriterRecord, ensure_device_key,
     sequenced_check,
@@ -528,9 +528,10 @@ pub async fn sequence_outbox(
 const FORWARD_BUDGET_BYTES: usize = 768 * 1024;
 
 /// On a hub that is not the anchor, answers a proposal a linked device sent: the revision when
-/// the selected chain holds it, the final rejection the anchor gave it, or `NotAnchor` after
-/// keeping it in the outbox for the anchor to collect. A full outbox keeps nothing, and the
-/// sender keeps the proposal in its own outbox either way.
+/// the selected chain holds it, the final rejection the anchor gave it, `NewerEntry` while the
+/// anchor's Ganbaru is older than it, or `NotAnchor` after keeping it in the outbox for the
+/// anchor to collect. A full outbox keeps nothing, and the sender keeps the proposal in its own
+/// outbox either way.
 pub async fn hold_for_anchor(
     engine: &Engine,
     conn: &mut SqliteConnection,
@@ -546,11 +547,13 @@ pub async fn hold_for_anchor(
     {
         return Ok(Ok(revision));
     }
-    if let Some(rejection) = outbox
-        .get(&proposal.hash())
-        .and_then(OutboxEntry::rejection)
-    {
-        return Ok(Err(rejection));
+    if let Some(entry) = outbox.get(&proposal.hash()) {
+        if let Some(rejection) = entry.rejection() {
+            return Ok(Err(rejection));
+        }
+        if entry.awaits_anchor_update() {
+            return Ok(Err(ProposalRejection::NewerEntry));
+        }
     }
     if outbox.has_room() {
         outbox.add(proposal)?;
@@ -599,7 +602,8 @@ pub async fn collect_forwards(
 }
 
 /// Sequences the proposals a hub forwarded through the anchor's writer and returns the final
-/// rejections, which the next forward reports so the hub stops holding them. Accepted
+/// rejections, which the next forward reports so the hub stops holding them, and the
+/// `NewerEntry` answers, which mark them waiting for this anchor's update there. Accepted
 /// proposals need no report: the hub finds them in the chain once it applies the entries.
 /// Removal cutoffs cover at least `covered`, the hub's stored vector, and device key entries of
 /// devices in `quarantined` are refused, as in [`sequence_covering`].
@@ -627,7 +631,7 @@ pub async fn sequence_forwarded(
             now_ms,
         )
         .await?
-            && is_final(rejection)
+            && (is_final(rejection) || rejection == ProposalRejection::NewerEntry)
         {
             rejected.push((proposal.hash(), rejection));
         }

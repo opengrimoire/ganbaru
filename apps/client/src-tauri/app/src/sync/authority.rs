@@ -101,6 +101,8 @@ pub(crate) enum ProposalChangeView {
 pub(crate) enum OutboxStateView {
     /// Waits for the anchor.
     Pending,
+    /// The anchor's Ganbaru is older than the change, so it waits for the anchor to update.
+    AwaitingUpdate,
     /// The local log holds it.
     Held,
     /// The anchor refused it for good.
@@ -375,6 +377,7 @@ fn outbox_views(entries: &[OutboxEntry], names: &DeviceNames) -> Vec<OutboxEntry
             };
             let state = match entry.state {
                 OutboxState::Gated { .. } | OutboxState::Pending { .. } => OutboxStateView::Pending,
+                OutboxState::AwaitingAnchorUpdate { .. } => OutboxStateView::AwaitingUpdate,
                 OutboxState::Held { .. } => OutboxStateView::Held,
                 OutboxState::Rejected { .. } => OutboxStateView::Rejected,
                 OutboxState::Lapsed => OutboxStateView::Lapsed,

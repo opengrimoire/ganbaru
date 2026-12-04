@@ -1518,6 +1518,15 @@ impl SignedProposal {
         })
     }
 
+    /// Whether `bytes` start with a proposal encoding version newer than this build reads, which
+    /// an anchor answers with [`ProposalRejection::NewerEntry`] instead of refusing it as
+    /// malformed.
+    pub fn encoding_is_newer(bytes: &[u8]) -> bool {
+        bytes
+            .first()
+            .is_some_and(|version| *version > PROPOSAL_VERSION)
+    }
+
     /// Decodes a complete proposal encoding and verifies its signature.
     pub fn decode(bytes: &[u8]) -> Result<Self, AuthorizationError> {
         let mut reader = Reader::new(bytes);
@@ -2031,7 +2040,8 @@ pub enum ProposalRejection {
     NotAdmin,
     /// The proposal or its entry does not decode or verify.
     Malformed,
-    /// The entry kind is unknown to the anchor.
+    /// The entry kind is not one the anchor takes in this position, such as a handover where the
+    /// log orders an ordinary entry. Final.
     UnsupportedEntry,
     /// The enrolled device id is already enrolled.
     AlreadyEnrolled,
@@ -2097,11 +2107,14 @@ pub enum ProposalRejection {
     ChildNotBound,
     /// A child enrollment comes from a person a child with its own member list does not admit.
     NotListed,
+    /// The entry kind or the proposal encoding is newer than the anchor understands. The proposal
+    /// waits for the anchor's Ganbaru to update and is never final.
+    NewerEntry,
 }
 
 impl ProposalRejection {
     /// Every reason, in wire order.
-    pub const ALL: [Self; 32] = [
+    pub const ALL: [Self; 33] = [
         Self::NotAnchor,
         Self::WrongSpace,
         Self::NotAdmin,
@@ -2134,6 +2147,7 @@ impl ProposalRejection {
         Self::AuthorNotDevice,
         Self::ChildNotBound,
         Self::NotListed,
+        Self::NewerEntry,
     ];
 
     /// Wire value.
@@ -2171,6 +2185,7 @@ impl ProposalRejection {
             Self::AuthorNotDevice => 29,
             Self::ChildNotBound => 30,
             Self::NotListed => 31,
+            Self::NewerEntry => 32,
         }
     }
 
@@ -2214,6 +2229,7 @@ impl ProposalRejection {
             Self::AuthorNotDevice => "author_not_device",
             Self::ChildNotBound => "child_not_bound",
             Self::NotListed => "not_listed",
+            Self::NewerEntry => "newer_entry",
         }
     }
 }

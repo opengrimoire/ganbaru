@@ -642,6 +642,27 @@ fn the_named_admin_desktop_seals_a_handover_from_the_head_it_continues() {
 }
 
 #[test]
+fn an_entry_kind_newer_than_the_anchor_waits_for_its_update_instead_of_ending() {
+    block_on(async {
+        let mut hub = Replica::anchor(0, 44).await;
+        let newer = hub
+            .sequence(Entry::Unknown {
+                kind: 200,
+                bytes: vec![1, 2, 3],
+            })
+            .await
+            .unwrap();
+        assert_eq!(newer, Err(ProposalRejection::NewerEntry));
+        assert_ne!(
+            ProposalRejection::NewerEntry.as_u8(),
+            ProposalRejection::Malformed.as_u8()
+        );
+        // Nothing was sealed, so the next entry continues from the same head.
+        hub.sequence(admin_entry(20)).await.unwrap().unwrap();
+    });
+}
+
+#[test]
 fn two_takes_from_one_head_freeze_it_and_refuse_a_third_until_the_kit_recovers() {
     block_on(async {
         let mut hub = Replica::anchor(0, 44).await;

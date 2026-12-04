@@ -7,8 +7,9 @@
 //! own proposals take the same path.
 //!
 //! Each entry is in one [`OutboxState`]: gated on a handover the chain does not hold yet,
-//! pending, held by a selected entry, finally rejected, or lapsed by age. [`OutboxState::transition`] owns
-//! every move, and loading refuses a file whose entry combines states.
+//! pending, waiting for the anchor's update, held by a selected entry, finally rejected, or lapsed
+//! by age. [`OutboxState::transition`] owns every move, and loading refuses a file whose entry
+//! combines states.
 
 use std::path::{Path, PathBuf};
 
@@ -35,12 +36,14 @@ pub const MAX_OUTBOX_BYTES: usize = 4 * 1024 * 1024;
 /// Whether the anchor's rejection ends a proposal. A proposal waits while the receiver is not
 /// the anchor of the selected chain, while its epoch is frozen, after a handover won, while a
 /// new anchor waits for writers the old one stored, while the anchor holds the signer apart,
-/// while the anchor cannot open the current key epoch, or while a key rotation is pending,
-/// because each of these settles once the chain or the anchor moves on.
+/// while the anchor cannot open the current key epoch, while a key rotation is pending, or while
+/// the anchor's Ganbaru is older than the proposal, because each of these settles once the chain
+/// or the anchor moves on.
 pub fn is_final(rejection: ProposalRejection) -> bool {
     !matches!(
         rejection,
         ProposalRejection::NotAnchor
+            | ProposalRejection::NewerEntry
             | ProposalRejection::EpochFrozen
             | ProposalRejection::HandoverConflict
             | ProposalRejection::CatchingUp
@@ -63,6 +66,13 @@ pub enum OutboxState {
     },
     /// Waits for an anchor to sequence it.
     Pending {
+        /// The handover that released the proposal, if it was gated.
+        released_from: Option<Digest32>,
+    },
+    /// The anchor answered that the proposal is newer than its Ganbaru understands. It is sent
+    /// again on every pass like a waiting proposal, never ends by age or as final, and leaves
+    /// this state when an anchor sequences it or rejects it for a final reason.
+    AwaitingAnchorUpdate {
         /// The handover that released the proposal, if it was gated.
         released_from: Option<Digest32>,
     },
@@ -93,6 +103,8 @@ pub enum OutboxState {
 pub enum OutboxEvent {
     /// The anchor refused the proposal with this final rejection.
     Rejected(ProposalRejection),
+    /// The anchor answered that its Ganbaru is older than the proposal.
+    AnchorOutdated,
     /// The local replica's selected chain moved, see [`ChainFacts`].
     Followed(ChainFacts),
     /// The proposal is too old to travel over the relay.
@@ -142,11 +154,13 @@ impl OutboxState {
     ///
     /// - A final rejection rejects a waiting or held proposal and replaces the reason of a
     ///   rejected one; it is refused for a gated proposal and for a reason that is not final.
+    /// - An outdated anchor moves a waiting or lapsed proposal to wait for the anchor's update
+    ///   and keeps any other; it is refused for a gated proposal.
     /// - Following the chain keeps a rejected proposal and a gated one whose handover the chain
     ///   does not hold yet. Any other proposal is held at the epoch of the entry that holds it,
-    ///   dropped once the chain is in a later epoch, and waits while no entry holds it; a
-    ///   released gate becomes its `released_from`. A lapsed proposal no entry holds stays
-    ///   lapsed.
+    ///   dropped once the chain is in a later epoch, and waits while no entry holds it, still for
+    ///   the anchor's update when it did; a released gate becomes its `released_from`. A lapsed
+    ///   proposal no entry holds stays lapsed.
     /// - A lapse ends a waiting proposal no handover released and keeps every other one, so a
     ///   handover's follow-ups are never lost to age.
     pub fn transition(self, event: OutboxEvent) -> Result<Option<Self>, IllegalOutboxMove> {
@@ -158,6 +172,7 @@ impl OutboxState {
                 match self {
                     Self::Gated { .. } => Err(IllegalOutboxMove::RejectedWhileGated),
                     Self::Pending { released_from }
+                    | Self::AwaitingAnchorUpdate { released_from }
                     | Self::Held { released_from, .. }
                     | Self::Rejected { released_from, .. } => Ok(Some(Self::Rejected {
                         rejection,
@@ -169,6 +184,16 @@ impl OutboxState {
                     })),
                 }
             }
+            OutboxEvent::AnchorOutdated => match self {
+                Self::Gated { .. } => Err(IllegalOutboxMove::RejectedWhileGated),
+                Self::Pending { released_from } => {
+                    Ok(Some(Self::AwaitingAnchorUpdate { released_from }))
+                }
+                Self::Lapsed => Ok(Some(Self::AwaitingAnchorUpdate {
+                    released_from: None,
+                })),
+                kept => Ok(Some(kept)),
+            },
             OutboxEvent::Followed(facts) => Ok(self.follow(facts)),
             OutboxEvent::Lapsed => Ok(Some(match self {
                 Self::Pending {
@@ -186,7 +211,9 @@ impl OutboxState {
             Self::Lapsed => None,
             Self::Gated { .. } if !facts.gate_sealed => return Some(self),
             Self::Gated { after } => Some(after),
-            Self::Pending { released_from } | Self::Held { released_from, .. } => released_from,
+            Self::Pending { released_from }
+            | Self::AwaitingAnchorUpdate { released_from }
+            | Self::Held { released_from, .. } => released_from,
         };
         match facts.held_at {
             Some(held_at) if facts.epoch.is_some_and(|epoch| epoch > held_at) => None,
@@ -194,6 +221,9 @@ impl OutboxState {
                 epoch,
                 released_from,
             }),
+            None if matches!(self, Self::AwaitingAnchorUpdate { .. }) => {
+                Some(Self::AwaitingAnchorUpdate { released_from })
+            }
             None => Some(Self::Pending { released_from }),
         }
     }
@@ -209,9 +239,18 @@ pub struct OutboxEntry {
 }
 
 impl OutboxEntry {
-    /// Whether the proposal still waits for an anchor and is not gated on a handover.
+    /// Whether the proposal still waits for an anchor and is not gated on a handover, including
+    /// while it waits for the anchor's update.
     pub fn pending(&self) -> bool {
-        matches!(self.state, OutboxState::Pending { .. })
+        matches!(
+            self.state,
+            OutboxState::Pending { .. } | OutboxState::AwaitingAnchorUpdate { .. }
+        )
+    }
+
+    /// Whether the anchor answered that its Ganbaru is older than the proposal.
+    pub fn awaits_anchor_update(&self) -> bool {
+        matches!(self.state, OutboxState::AwaitingAnchorUpdate { .. })
     }
 
     /// The final rejection the anchor gave, when it rejected the proposal.
@@ -243,6 +282,7 @@ impl OutboxEntry {
         match self.state {
             OutboxState::Gated { .. } | OutboxState::Lapsed => None,
             OutboxState::Pending { released_from }
+            | OutboxState::AwaitingAnchorUpdate { released_from }
             | OutboxState::Held { released_from, .. }
             | OutboxState::Rejected { released_from, .. } => released_from,
         }
@@ -269,7 +309,10 @@ impl OutboxEntry {
     fn incomplete_after(&self, handover: &Digest32) -> bool {
         match self.state {
             OutboxState::Gated { after } => after == *handover,
-            OutboxState::Pending { released_from } => released_from.as_ref() == Some(handover),
+            OutboxState::Pending { released_from }
+            | OutboxState::AwaitingAnchorUpdate { released_from } => {
+                released_from.as_ref() == Some(handover)
+            }
             OutboxState::Held { .. } | OutboxState::Lapsed => false,
             OutboxState::Rejected {
                 rejection,
@@ -306,6 +349,8 @@ struct StoredProposal {
     released_from: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     lapsed: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    awaits_anchor_update: bool,
 }
 
 /// The outbox file of one vault with the proposals it holds.
@@ -486,7 +531,8 @@ impl Outbox {
 
     /// Records the anchor's answer to a proposal. A final rejection marks a waiting or held
     /// proposal rejected, so it is never proposed again; a revision or a rejection that is not
-    /// final leaves it waiting until [`Self::prune`] finds it in the selected chain. A rejection
+    /// final leaves it waiting until [`Self::prune`] finds it in the selected chain, and
+    /// [`ProposalRejection::NewerEntry`] marks it waiting for the anchor's update. A rejection
     /// of a gated proposal answers nothing this outbox sent, so it changes nothing.
     pub fn settle(
         &mut self,
@@ -500,7 +546,12 @@ impl Outbox {
             return Ok(());
         };
         let current = self.entries[index].state;
-        let Ok(Some(state)) = current.transition(OutboxEvent::Rejected(rejection)) else {
+        let event = if rejection == ProposalRejection::NewerEntry {
+            OutboxEvent::AnchorOutdated
+        } else {
+            OutboxEvent::Rejected(rejection)
+        };
+        let Ok(Some(state)) = current.transition(event) else {
             return Ok(());
         };
         if state == current {
@@ -630,7 +681,10 @@ async fn chain_facts(
                 return Ok(facts);
             }
         }
-        OutboxState::Pending { .. } | OutboxState::Held { .. } | OutboxState::Lapsed => {}
+        OutboxState::Pending { .. }
+        | OutboxState::AwaitingAnchorUpdate { .. }
+        | OutboxState::Held { .. }
+        | OutboxState::Lapsed => {}
     }
     facts.held_at = position_epoch(engine, conn, ctx, &entry.proposal.sequenced().hash()).await?;
     Ok(facts)
@@ -660,18 +714,22 @@ fn encode_entry(entry: &OutboxEntry) -> StoredProposal {
             .released_from()
             .map(|hash| URL_SAFE_NO_PAD.encode(hash)),
         lapsed: matches!(entry.state, OutboxState::Lapsed),
+        awaits_anchor_update: entry.awaits_anchor_update(),
     };
     match entry.state {
         OutboxState::Gated { after } => stored.after = Some(URL_SAFE_NO_PAD.encode(after)),
-        OutboxState::Pending { .. } | OutboxState::Lapsed => {}
+        OutboxState::Pending { .. }
+        | OutboxState::AwaitingAnchorUpdate { .. }
+        | OutboxState::Lapsed => {}
         OutboxState::Held { epoch, .. } => stored.held = Some(epoch),
         OutboxState::Rejected { rejection, .. } => stored.rejection = Some(rejection.as_u8()),
     }
     stored
 }
 
-/// Decodes one stored entry. At most one of `after`, `held`, `rejection`, and `lapsed` is set,
-/// and a gated or lapsed entry names no releasing handover, so a file that combines them is refused.
+/// Decodes one stored entry. At most one of `after`, `held`, `rejection`, `lapsed`, and
+/// `awaitsAnchorUpdate` is set, and a gated or lapsed entry names no releasing handover, so a file
+/// that combines them is refused.
 fn decode_entry(stored: StoredProposal) -> Result<OutboxEntry, String> {
     let bytes = URL_SAFE_NO_PAD
         .decode(stored.proposal.as_bytes())
@@ -695,6 +753,12 @@ fn decode_entry(stored: StoredProposal) -> Result<OutboxEntry, String> {
     let state = match (after, stored.held, rejection, released_from) {
         (None, None, None, None) if stored.lapsed => OutboxState::Lapsed,
         _ if stored.lapsed => {
+            return Err("sync proposal outbox holds a contradictory entry".to_string());
+        }
+        (None, None, None, released_from) if stored.awaits_anchor_update => {
+            OutboxState::AwaitingAnchorUpdate { released_from }
+        }
+        _ if stored.awaits_anchor_update => {
             return Err("sync proposal outbox holds a contradictory entry".to_string());
         }
         (Some(after), None, None, None) => OutboxState::Gated { after },

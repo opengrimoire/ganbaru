@@ -284,8 +284,8 @@ export const SYNC_PROPOSAL_CHANGES = [
 ] as const;
 export type SyncProposalChange = (typeof SYNC_PROPOSAL_CHANGES)[number];
 
-export const SYNC_OUTBOX_STATES = ["pending", "held", "rejected", "lapsed"] as const;
-export type SyncOutboxState= (typeof SYNC_OUTBOX_STATES)[number];
+export const SYNC_OUTBOX_STATES = ["pending", "awaitingUpdate", "held", "rejected", "lapsed"] as const;
+export type SyncOutboxState = (typeof SYNC_OUTBOX_STATES)[number];
 
 /** Why the anchor refused a proposal, by the stable names the native side reports. */
 export const SYNC_PROPOSAL_REJECTIONS = [
@@ -309,6 +309,19 @@ export const SYNC_PROPOSAL_REJECTIONS = [
   "anchor_only",
   "rotation_pending",
   "scope_taken",
+  "unknown_person",
+  "person_admitted",
+  "not_permitted",
+  "above_own_access",
+  "names_owner",
+  "space_closed",
+  "people_remain",
+  "not_parent_member",
+  "not_own_device",
+  "author_not_device",
+  "child_not_bound",
+  "not_listed",
+  "newer_entry",
 ] as const;
 export type SyncProposalRejection = (typeof SYNC_PROPOSAL_REJECTIONS)[number];
 

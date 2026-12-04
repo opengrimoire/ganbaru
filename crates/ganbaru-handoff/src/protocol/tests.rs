@@ -983,6 +983,19 @@ fn proposals_round_trip_verified_and_answers_name_one_outcome() {
     for invalid in [String::new(), forged.clone(), "not base64!".to_string()] {
         assert!(propose(invalid.clone()).validate().is_err(), "{invalid:?}");
     }
+    // A proposal a newer build encoded passes, so the anchor can answer that it waits for an
+    // update, while one of an unknown older version stays invalid.
+    let mut bytes =
+        base64::Engine::decode(&base64::engine::general_purpose::URL_SAFE_NO_PAD, &text)
+            .expect("proposal bytes");
+    bytes[0] = u8::MAX;
+    let newer = base64::Engine::encode(&base64::engine::general_purpose::URL_SAFE_NO_PAD, &bytes);
+    assert!(sync_proposal_is_newer(&newer) && !sync_proposal_is_newer(&text));
+    assert_eq!(propose(newer).validate(), Ok(()));
+    bytes[0] = 0;
+    let older = base64::Engine::encode(&base64::engine::general_purpose::URL_SAFE_NO_PAD, &bytes);
+    assert!(!sync_proposal_is_newer(&older));
+    assert!(propose(older).validate().is_err());
 
     let enroll = |version: u16, space: &str, proposal: String| ControlMessage::SyncChildEnroll {
         protocol_version: version,

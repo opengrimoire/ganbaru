@@ -316,6 +316,16 @@ pub fn decode_sync_proposal(text: &str) -> Result<ganbaru_sync_contracts::Signed
         .map_err(|error| format!("sync proposal is invalid: {error}"))
 }
 
+/// Whether `text` is a bounded, well-formed base64url proposal whose encoding version is newer
+/// than this build reads, so it cannot be verified yet.
+pub fn sync_proposal_is_newer(text: &str) -> bool {
+    if text.is_empty() || text.len() > MAX_OPERATION_TEXT_BYTES || !is_base64url(text) {
+        return false;
+    }
+    base64::Engine::decode(&base64::engine::general_purpose::URL_SAFE_NO_PAD, text)
+        .is_ok_and(|bytes| ganbaru_sync_contracts::SignedProposal::encoding_is_newer(&bytes))
+}
+
 /// The unpadded base64url form of a sync admin public key, as a desktop's enrollment carries it.
 pub fn encode_sync_admin_key(key: &ganbaru_sync_contracts::AdminPublicKey) -> String {
     base64::Engine::encode(
@@ -368,9 +378,18 @@ pub(super) fn validate_forwarded(proposals: &[String]) -> Result<(), String> {
         return Err("sync forward carries too many proposals".to_string());
     }
     for proposal in proposals {
-        decode_sync_proposal(proposal)?;
+        validate_proposal_or_newer(proposal)?;
     }
     Ok(())
+}
+
+/// Checks a proposal that is either verified or of a newer encoding than this build reads, which
+/// the anchor answers with `NewerEntry` instead of refusing the whole message.
+pub(super) fn validate_proposal_or_newer(proposal: &str) -> Result<(), String> {
+    if sync_proposal_is_newer(proposal) {
+        return Ok(());
+    }
+    decode_sync_proposal(proposal).map(drop)
 }
 
 /// Checks the anchor's answer to a proposal: exactly one of a revision or a known rejection.

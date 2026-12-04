@@ -12,6 +12,7 @@ use super::wire::{
 use ganbaru_handoff::protocol::{
     ControlMessage, MAX_SYNC_HASHES, MemberEndpoint, PROTOCOL_VERSION, SYNC_PAGE_BYTES, SyncProbe,
     SyncRefusal, SyncRefusalCode, SyncSettledProposal, decode_sync_proposal, encode_sync_proposal,
+    sync_proposal_is_newer,
 };
 use ganbaru_sync::{
     Engine, EvidenceOutcome, EvidenceRefusal, SpaceContext, StoreOutcome, StoreRefusal, SyncError,
@@ -983,7 +984,8 @@ pub async fn replay_outbox<T: SyncTransport>(
     for proposal in outbox.pending() {
         let outcome = propose(transport, ids, &proposal).await?;
         sequenced += usize::from(outcome.is_ok());
-        if answered_by_anchor {
+        // Waiting for an update never ends a proposal, so a hub may report it.
+        if answered_by_anchor || outcome == Err(ProposalRejection::NewerEntry) {
             outbox.settle(&proposal.hash(), outcome)?;
         }
     }
@@ -1050,8 +1052,10 @@ pub async fn forward<T: SyncTransport>(
             _ => None,
         },
     )?;
+    // A proposal a newer build encoded waits on the hub until this anchor updates.
     proposals
         .iter()
+        .filter(|proposal| !sync_proposal_is_newer(proposal))
         .map(|proposal| decode_sync_proposal(proposal))
         .collect()
 }

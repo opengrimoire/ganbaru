@@ -6,7 +6,8 @@ use super::{
 };
 use crate::authority::{self, Enrollment, enroll_entry, propose, remove_entry};
 use crate::outbox::{
-    ChainFacts, IllegalOutboxMove, MAX_OUTBOX_PROPOSALS, Outbox, OutboxEvent, OutboxState, is_final,
+    ChainFacts, IllegalOutboxMove, MAX_OUTBOX_PROPOSALS, Outbox, OutboxEntry, OutboxEvent,
+    OutboxState, is_final,
 };
 use crate::writer::{
     MemoryKeyStore, RestorePhase, SelectedHead, SequencedCheck, SequencedEntry, SuccessorPlan,
@@ -134,6 +135,12 @@ fn the_outbox_refuses_files_it_did_not_write() {
         format!(
             r#"{{"schemaVersion":1,"proposals":[{{"proposal":"{proposal}","after":"{handover}","releasedFrom":"{handover}"}}]}}"#
         ),
+        format!(
+            r#"{{"schemaVersion":1,"proposals":[{{"proposal":"{proposal}","awaitsAnchorUpdate":true,"rejection":5}}]}}"#
+        ),
+        format!(
+            r#"{{"schemaVersion":1,"proposals":[{{"proposal":"{proposal}","awaitsAnchorUpdate":true,"held":1}}]}}"#
+        ),
     ];
     for case in cases {
         std::fs::write(&path, &case).expect("write outbox");
@@ -153,6 +160,8 @@ fn the_outbox_refuses_files_it_did_not_write() {
         format!(r#","held":1,"releasedFrom":"{handover}""#),
         r#","rejection":5"#.to_string(),
         format!(r#","rejection":5,"releasedFrom":"{handover}""#),
+        r#","awaitsAnchorUpdate":true"#.to_string(),
+        format!(r#","awaitsAnchorUpdate":true,"releasedFrom":"{handover}""#),
     ] {
         let case =
             format!(r#"{{"schemaVersion":1,"proposals":[{{"proposal":"{proposal}"{fields}}}]}}"#);
@@ -364,6 +373,7 @@ fn only_a_moved_chain_ends_a_waiting_proposal() {
         ProposalRejection::DeviceQuarantined,
         ProposalRejection::KeyUnavailable,
         ProposalRejection::RotationPending,
+        ProposalRejection::NewerEntry,
     ];
     for rejection in ProposalRejection::ALL {
         assert_eq!(
@@ -1036,6 +1046,7 @@ fn outbox_states() -> Vec<OutboxState> {
     let mut states = vec![OutboxState::Gated { after: [9; 32] }, OutboxState::Lapsed];
     for released_from in released {
         states.push(OutboxState::Pending { released_from });
+        states.push(OutboxState::AwaitingAnchorUpdate { released_from });
         states.push(OutboxState::Held {
             epoch: 2,
             released_from,
@@ -1052,9 +1063,64 @@ fn released_from(state: OutboxState) -> Option<Digest32> {
     match state {
         OutboxState::Gated { .. } | OutboxState::Lapsed => None,
         OutboxState::Pending { released_from }
+        | OutboxState::AwaitingAnchorUpdate { released_from }
         | OutboxState::Held { released_from, .. }
         | OutboxState::Rejected { released_from, .. } => released_from,
     }
+}
+
+#[test]
+fn an_outdated_anchor_makes_a_sent_proposal_wait_for_its_update_and_never_ends_it() {
+    for state in outbox_states() {
+        let expected = match state {
+            OutboxState::Gated { .. } => Err(IllegalOutboxMove::RejectedWhileGated),
+            OutboxState::Pending { released_from } => {
+                Ok(Some(OutboxState::AwaitingAnchorUpdate { released_from }))
+            }
+            OutboxState::Lapsed => Ok(Some(OutboxState::AwaitingAnchorUpdate {
+                released_from: None,
+            })),
+            kept => Ok(Some(kept)),
+        };
+        assert_eq!(
+            state.transition(OutboxEvent::AnchorOutdated),
+            expected,
+            "{state:?}"
+        );
+    }
+    assert!(!is_final(ProposalRejection::NewerEntry));
+    assert!(is_final(ProposalRejection::UnsupportedEntry));
+    assert!(is_final(ProposalRejection::Malformed));
+}
+
+#[test]
+fn a_proposal_waiting_for_the_anchors_update_is_sent_again_and_settles_like_any_other() {
+    let directory = TestDirectory::new("outbox-newer");
+    let path = directory.files().outbox_path();
+    let mut outbox = Outbox::load(&path).expect("load");
+    let proposal = enroll_proposal(WATCH, 32, NOW_MS);
+    outbox.add(proposal.clone()).expect("add");
+    outbox
+        .settle(&proposal.hash(), Err(ProposalRejection::NewerEntry))
+        .expect("settle newer");
+    let entry = outbox.get(&proposal.hash()).expect("kept");
+    assert!(entry.awaits_anchor_update() && entry.pending() && !entry.ended());
+    assert_eq!(outbox.pending(), vec![proposal.clone()], "sent again");
+    // Age never ends it, and the state survives a reload.
+    outbox.lapse(|_| false).expect("lapse");
+    let reloaded = Outbox::load(&path).expect("reload");
+    assert_eq!(reloaded.entries(), outbox.entries());
+    assert!(reloaded.entries()[0].awaits_anchor_update());
+    // An updated anchor that refuses it for a final reason ends it.
+    outbox
+        .settle(&proposal.hash(), Err(ProposalRejection::AlreadyEnrolled))
+        .expect("settle final");
+    assert_eq!(
+        outbox
+            .get(&proposal.hash())
+            .and_then(OutboxEntry::rejection),
+        Some(ProposalRejection::AlreadyEnrolled)
+    );
 }
 
 #[test]
@@ -1093,6 +1159,7 @@ fn following_the_chain_holds_drops_or_waits_and_keeps_rejections_and_closed_gate
                         .transition(OutboxEvent::Followed(facts))
                         .expect("following never fails");
                     let gate_closed = matches!(state, OutboxState::Gated { .. }) && !gate_sealed;
+                    let awaiting = matches!(state, OutboxState::AwaitingAnchorUpdate { .. });
                     let lapsed = matches!(state, OutboxState::Lapsed) && held_at.is_none();
                     let rejected = matches!(state, OutboxState::Rejected { .. });
                     let expected = if rejected || lapsed || gate_closed {
@@ -1108,6 +1175,9 @@ fn following_the_chain_holds_drops_or_waits_and_keeps_rejections_and_closed_gate
                                 epoch,
                                 released_from,
                             }),
+                            None if awaiting => {
+                                Some(OutboxState::AwaitingAnchorUpdate { released_from })
+                            }
                             None => Some(OutboxState::Pending { released_from }),
                         }
                     };

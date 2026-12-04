@@ -21,7 +21,7 @@ use super::wire::{
 use ganbaru_handoff::protocol::{
     ControlMessage, MemberEndpoint, SYNC_ASSET_CHUNK_BYTES, SyncAssetKey, SyncRefusal,
     SyncRefusalCode, SyncSpaceHead, decode_sync_proposal, encode_sync_proposal,
-    validate_member_endpoints,
+    sync_proposal_is_newer, validate_member_endpoints,
 };
 use ganbaru_sync::assets::AssetRef;
 use ganbaru_sync::{
@@ -943,6 +943,10 @@ impl SyncHub {
                 hub.writer_head(writer).await
             }
             ControlMessage::SyncPropose { proposal, .. } => {
+                // A proposal encoded by a newer build waits for this one to update.
+                if sync_proposal_is_newer(&proposal) {
+                    return Ok(proposed_to_wire(Err(ProposalRejection::NewerEntry)));
+                }
                 let proposal = decode_sync_proposal(&proposal).map_err(invalid)?;
                 // The pass sequences a proposal in the space it names, so it must be the space
                 // the request was checked against.

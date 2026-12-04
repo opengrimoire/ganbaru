@@ -1398,9 +1398,9 @@ impl Engine {
                         }
                         Sequencing::Empty
                     }
-                    Entry::Handover(_) | Entry::Unknown { .. } => {
-                        return Ok(Err(ProposalRejection::UnsupportedEntry));
-                    }
+                    Entry::Handover(_) => return Ok(Err(ProposalRejection::UnsupportedEntry)),
+                    // A kind a newer build added waits for this anchor to update.
+                    Entry::Unknown { .. } => return Ok(Err(ProposalRejection::NewerEntry)),
                 };
                 AuthorizationRecord {
                     epoch: state.epoch,

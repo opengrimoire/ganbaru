@@ -19,6 +19,7 @@
 //! decoders, which bound every field and refuse trailing bytes.
 
 use crate::codec::{CodecError, Reader, Writer};
+use crate::compatibility::{OlderSide, VersionWindow};
 use crate::crypto::{
     CryptoError, ENCAPSULATED_KEY_BYTES, ENCRYPTION_PUBLIC_KEY_BYTES, EncryptionKeyPair,
     EncryptionPublicKey, KEY_ID_BYTES, KeyId, TAG_BYTES,
@@ -51,6 +52,8 @@ pub const MAILBOX_SEAL_VERSION: u8 = 1;
 /// and keeps it for an update instead of dropping it. A plaintext is never shorter than
 /// [`MAILBOX_PLAINTEXT_OVERHEAD`], which relays check.
 pub const MAILBOX_MESSAGE_VERSION: u8 = 1;
+/// The plaintext versions this build opens in full; a newer one is kept for an update.
+pub const MAILBOX_MESSAGE: VersionWindow = VersionWindow::exact(MAILBOX_MESSAGE_VERSION as u16);
 /// Length of the fixed plaintext prefix every message version shares.
 const MAILBOX_PLAINTEXT_PREFIX_BYTES: usize = 1 + 1 + MAILBOX_MESSAGE_ID_BYTES + 8 + 8 + 32;
 /// HPKE info prefix of a sealed mailbox message.
@@ -260,6 +263,11 @@ pub enum MailboxMessageKind {
     /// the collaboration crate.
     CodeRefusal,
 }
+
+/// Wire numbers of mailbox kinds that were removed. A retired number is never assigned again,
+/// and a message that carries one is dropped instead of kept for an update, since no later build
+/// reads it.
+pub const RETIRED_MAILBOX_KINDS: &[u8] = &[];
 
 impl MailboxMessageKind {
     /// The wire number of the kind.
@@ -589,11 +597,23 @@ fn decode_plaintext(
     mailbox: &MailboxId,
     recipient: &EncryptionPublicKey,
 ) -> Result<OpenedMailboxMessage, MailboxError> {
+    decode_plaintext_retiring(plaintext, mailbox, recipient, RETIRED_MAILBOX_KINDS)
+}
+
+/// [`decode_plaintext`] with the kind numbers in `retired` dropped.
+pub(crate) fn decode_plaintext_retiring(
+    plaintext: &[u8],
+    mailbox: &MailboxId,
+    recipient: &EncryptionPublicKey,
+    retired: &[u8],
+) -> Result<OpenedMailboxMessage, MailboxError> {
     let mut reader = Reader::new(plaintext);
     let version = reader.u8()?;
-    if version == 0 || version < MAILBOX_MESSAGE_VERSION {
-        return Err(CodecError::Malformed("mailbox plaintext version").into());
-    }
+    let newer = match MAILBOX_MESSAGE.check("mailbox message", u16::from(version)) {
+        Ok(()) => false,
+        Err(gap) if gap.older() == OlderSide::Local => true,
+        Err(_) => return Err(CodecError::Malformed("mailbox plaintext version").into()),
+    };
     let kind_code = reader.u8()?;
     let message_id = reader.array()?;
     let created_at_ms = reader.i64()?;
@@ -601,20 +621,20 @@ fn decode_plaintext(
     let sender = PersonPublicKey::from_slice(reader.take(32)?)
         .map_err(|_| CodecError::Malformed("mailbox sender key"))?;
     debug_assert_eq!(reader.position(), MAILBOX_PLAINTEXT_PREFIX_BYTES);
-    let newer = NewerMailboxMessage {
+    let newer_message = NewerMailboxMessage {
         message_id,
         created_at_ms,
         expires_at_ms,
         sender,
     };
-    if version > MAILBOX_MESSAGE_VERSION {
+    if newer {
         let signed_length = plaintext
             .len()
             .checked_sub(SIGNATURE_BYTES)
             .filter(|length| *length >= MAILBOX_PLAINTEXT_PREFIX_BYTES)
             .ok_or(CodecError::Truncated)?;
         verify_sender(&sender, mailbox, recipient, plaintext, signed_length)?;
-        return Ok(OpenedMailboxMessage::Newer(newer));
+        return Ok(OpenedMailboxMessage::Newer(newer_message));
     }
     let body = reader
         .bytes_u32(MAX_MAILBOX_BODY_BYTES, "mailbox message body")?
@@ -623,6 +643,9 @@ fn decode_plaintext(
     reader.take(SIGNATURE_BYTES)?;
     reader.finish()?;
     verify_sender(&sender, mailbox, recipient, plaintext, signed_length)?;
+    if retired.contains(&kind_code) {
+        return Err(CodecError::Malformed("retired mailbox message kind").into());
+    }
     match MailboxMessageKind::from_code(kind_code) {
         Some(kind) if kind.is_readable() => Ok(OpenedMailboxMessage::Readable(MailboxMessage {
             kind,
@@ -633,7 +656,7 @@ fn decode_plaintext(
             body,
         })),
         // A reserved kind or a code this build does not know belongs to a newer format.
-        Some(_) | None => Ok(OpenedMailboxMessage::Newer(newer)),
+        Some(_) | None => Ok(OpenedMailboxMessage::Newer(newer_message)),
     }
 }
 

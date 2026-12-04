@@ -15,6 +15,7 @@ use crate::bounds::{
     RELAY_ASSET_CHUNK_BYTES,
 };
 use crate::codec::{CodecError, Writer};
+use crate::compatibility::OlderSide;
 use crate::crypto::{CryptoError, SPACE_KEY_BYTES, SpaceKey};
 use crate::ids::{SpaceId, hex};
 use crate::relay::{
@@ -303,10 +304,10 @@ fn relay_record_bounds_and_versions_are_typed_rejections() {
     let bytes = record(&key).encode();
     let mut newer = bytes.clone();
     newer[4] = 2;
-    assert_eq!(
+    assert!(matches!(
         RelayRecord::decode(&newer).unwrap_err(),
-        RelayError::Version(2)
-    );
+        RelayError::Version(gap) if gap.remote == 2 && gap.older() == OlderSide::Local
+    ));
     let mut zero = bytes.clone();
     zero[4] = 0;
     assert_eq!(
@@ -529,10 +530,10 @@ fn relay_asset_chunk_lengths_and_counts_are_bounded() {
     let bytes = seal(1, 2, &[1]).unwrap().encode();
     let mut newer = bytes.clone();
     newer[4] = 2;
-    assert_eq!(
+    assert!(matches!(
         RelayAssetChunk::decode(&newer).unwrap_err(),
-        RelayError::Version(2)
-    );
+        RelayError::Version(gap) if gap.remote == 2 && gap.older() == OlderSide::Local
+    ));
     assert_eq!(
         RelayAssetChunk::decode(&bytes[..RELAY_ASSET_HEADER_BYTES + RELAY_NONCE_BYTES + 16])
             .unwrap_err(),

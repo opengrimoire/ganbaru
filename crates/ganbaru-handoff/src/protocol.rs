@@ -309,6 +309,11 @@ impl BundleMetadata {
     }
 }
 
+/// `kind` names of control messages that were removed. A retired name is never given to a new
+/// message, so a frame from a peer that still sends it fails to decode instead of being read
+/// with another meaning.
+pub const RETIRED_CONTROL_KINDS: &[&str] = &[];
+
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase", tag = "kind")]
 pub enum ControlMessage {

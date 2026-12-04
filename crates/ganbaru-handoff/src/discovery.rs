@@ -10,6 +10,7 @@
 
 use crate::dial::{reportable_address, validate_dial_endpoint};
 use crate::protocol::DISCOVERY_KEY_BYTES;
+use ganbaru_sync_contracts::VersionWindow;
 use ring::hmac;
 use ring::rand::{SecureRandom, SystemRandom};
 use std::collections::BTreeMap;
@@ -24,6 +25,15 @@ pub const SERVICE_TYPE: &str = "_ganbaru._tcp.local.";
 pub const TXT_VERSION_KEY: &str = "v";
 /// Record format version this build advertises and accepts.
 pub const TXT_VERSION: &str = "1";
+/// The record versions this build reads; [`TXT_VERSION`] spells its current one.
+pub const DISCOVERY_RECORD: VersionWindow = VersionWindow::exact(1);
+
+/// Whether this build reads a record of `version`, which a record without one never is.
+pub fn reads_record_version(version: Option<&str>) -> bool {
+    version
+        .and_then(|version| version.parse::<u16>().ok())
+        .is_some_and(|version| DISCOVERY_RECORD.accepts(version))
+}
 /// Most endpoints one discovery returns.
 pub const MAX_DISCOVERED_ENDPOINTS: usize = 8;
 /// Most addresses one advertisement carries.
@@ -202,7 +212,9 @@ pub fn unread_versions(records: &[DiscoveredRecord]) -> Vec<String> {
     let mut versions: Vec<String> = Vec::new();
     for record in records {
         let version = record.version.as_deref().unwrap_or("none");
-        if version != TXT_VERSION && !versions.iter().any(|seen| seen == version) {
+        if !reads_record_version(record.version.as_deref())
+            && !versions.iter().any(|seen| seen == version)
+        {
             versions.push(version.to_string());
         }
     }
@@ -217,7 +229,7 @@ pub fn match_candidates(expected: &[String], records: &[DiscoveredRecord]) -> Ve
     let mut endpoints = Vec::new();
     for record in records {
         if !expected.contains(&record.instance_name)
-            || record.version.as_deref() != Some(TXT_VERSION)
+            || !reads_record_version(record.version.as_deref())
         {
             continue;
         }

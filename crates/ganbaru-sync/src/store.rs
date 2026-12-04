@@ -7,7 +7,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use ganbaru_sync_contracts::bounds::{MAX_WRITERS_PER_DEVICE, MAX_WRITERS_PER_SPACE};
-use ganbaru_sync_contracts::op::FORMAT_VERSION;
+use ganbaru_sync_contracts::compatibility::OlderSide;
+use ganbaru_sync_contracts::op::OPERATION_FORMAT;
 use ganbaru_sync_contracts::{
     Change, Content, Envelope, Hlc, Operation, OperationError, OperationKind, PayloadError, Seq,
     SignedCertificate, SpaceId, VersionVector, WriterId,
@@ -227,15 +228,15 @@ fn classify_operation(engine: &Engine, operation: Operation, writer_device: &str
     }
     let reason = match &operation.content {
         Content::Changes(changes) => {
-            let version = operation.header.manifest_version;
-            if version == 0 {
-                Some(HoldReason::Invalid)
-            } else if version > u32::from(engine.manifest().version) {
-                Some(HoldReason::NewerManifest)
-            } else if !changes_admitted(engine, changes, writer_device) {
-                Some(HoldReason::Invalid)
-            } else {
-                None
+            // A version past `u16` is newer than any manifest this build could know.
+            let version = u16::try_from(operation.header.manifest_version).unwrap_or(u16::MAX);
+            match engine.manifest().window().check("manifest", version) {
+                Err(gap) if gap.older() == OlderSide::Local => Some(HoldReason::NewerManifest),
+                Err(_) => Some(HoldReason::Invalid),
+                Ok(()) if !changes_admitted(engine, changes, writer_device) => {
+                    Some(HoldReason::Invalid)
+                }
+                Ok(()) => None,
             }
         }
         Content::Genesis(_) | Content::Acknowledgement | Content::Authorization(_) => None,
@@ -343,7 +344,9 @@ async fn store_genesis(
     if envelope.seq != 1 {
         return Ok(StoreOutcome::Refused(StoreRefusal::UnknownWriter));
     }
-    if envelope.format_version > FORMAT_VERSION {
+    if let Err(gap) = OPERATION_FORMAT.check("operation format", u16::from(envelope.format_version))
+        && gap.older() == OlderSide::Local
+    {
         return Ok(StoreOutcome::Refused(StoreRefusal::NewerFormatGenesis));
     }
     let (operation, certificate) = match envelope.genesis() {

@@ -44,7 +44,10 @@ fn space_handshake_round_trips_and_names_its_device_without_a_space() {
     }
     assert_eq!(
         previous.validate(),
-        Err("handoff protocol version is unsupported".to_string())
+        Err(format!(
+            "handoff protocol version {} is not {PROTOCOL_VERSION}; the other side needs an update",
+            PROTOCOL_VERSION - 1
+        ))
     );
 }
 

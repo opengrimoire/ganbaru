@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::SignedProposal;
+use crate::compatibility::OlderSide;
 use crate::relay::{
     MAX_RELAY_PROPOSAL_BYTES, MAX_RELAY_PROPOSAL_PLAINTEXT_BYTES, RELAY_PROPOSAL_HEADER_BYTES,
     RelayProposalBody, RelayProposalId, RelayProposalRecord,
@@ -184,10 +185,10 @@ fn proposal_record_bounds_and_versions_are_typed_rejections() {
     );
     let mut newer = bytes.clone();
     newer[4] = 3;
-    assert_eq!(
+    assert!(matches!(
         RelayProposalRecord::decode(&newer).unwrap_err(),
-        RelayError::Version(3)
-    );
+        RelayError::Version(gap) if gap.remote == 3 && gap.older() == OlderSide::Local
+    ));
     let mut no_epoch = bytes.clone();
     no_epoch[RELAY_PROPOSAL_HEADER_BYTES - 4..RELAY_PROPOSAL_HEADER_BYTES].fill(0);
     assert_eq!(

@@ -33,7 +33,7 @@ const _: () = assert!(MAX_RELAY_PROPOSAL_PAGE <= super::MAX_RELAY_PAGE_RECORDS /
 
 /// An admin key and its signature over the payload of the request that carries it.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct RelayAdminProof {
     /// Admin public key.
     pub signer: String,
@@ -50,7 +50,7 @@ impl RelayAdminProof {
 
 /// One proposal of a page.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct RelayProposalEntry {
     /// Arrival position, which the relay never reuses.
     pub position: u64,
@@ -60,7 +60,7 @@ pub struct RelayProposalEntry {
 
 /// One page of the lane.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct RelayProposalPage {
     /// Proposals after the asked position, in arrival order.
     pub proposals: Vec<RelayProposalEntry>,
@@ -310,19 +310,25 @@ mod tests {
     }
 
     #[test]
-    fn proposal_frames_refuse_unknown_fields_and_trailing_bytes() {
-        let text = serde_json::to_string(&answer(vec![entry(1)], 1, false)).unwrap();
+    fn proposal_frames_ignore_unknown_fields_and_refuse_trailing_bytes() {
+        let original = answer(vec![entry(1)], 1, false);
+        let text = serde_json::to_string(&original).unwrap();
         assert!(serde_json::from_str::<RelayResponse>(&text).is_ok());
         assert!(serde_json::from_str::<RelayResponse>(&format!("{text}0")).is_err());
+        // A newer relay may add an optional field without a protocol bump; see docs/data/version-policy.md.
         for (from, to) in [
             ("\"count\":1", "\"count\":1,\"extra\":1"),
-            ("\"count\":1", "\"count\":-1"),
             ("\"position\":1", "\"position\":1,\"extra\":1"),
         ] {
             let changed = text.replace(from, to);
             assert_ne!(changed, text);
-            assert!(serde_json::from_str::<RelayResponse>(&changed).is_err());
+            assert_eq!(
+                serde_json::from_str::<RelayResponse>(&changed).unwrap(),
+                original
+            );
         }
+        let negative = text.replace("\"count\":1", "\"count\":-1");
+        assert!(serde_json::from_str::<RelayResponse>(&negative).is_err());
     }
 
     #[test]

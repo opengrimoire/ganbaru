@@ -30,7 +30,7 @@ const _: () = assert!(MAX_RELAY_AUTHORIZATION_PAGE <= super::MAX_RELAY_PAGE_RECO
 
 /// One page of the lane, as a connection of some epoch may read it.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct RelayAuthorizationPage {
     /// Sealed records after the asked position, in arrival order.
     pub records: Vec<String>,
@@ -232,13 +232,18 @@ mod tests {
     }
 
     #[test]
-    fn lane_frames_refuse_unknown_fields_and_trailing_bytes() {
-        let text = serde_json::to_string(&answer(page(Vec::new()))).unwrap();
+    fn lane_frames_ignore_unknown_fields_and_refuse_trailing_bytes() {
+        let original = answer(page(Vec::new()));
+        let text = serde_json::to_string(&original).unwrap();
         assert!(serde_json::from_str::<RelayResponse>(&text).is_ok());
         assert!(serde_json::from_str::<RelayResponse>(&format!("{text}0")).is_err());
         let extended = text.replace("\"count\":4", "\"count\":4,\"extra\":1");
         assert_ne!(extended, text);
-        assert!(serde_json::from_str::<RelayResponse>(&extended).is_err());
+        // A newer relay may add an optional field without a protocol bump; see docs/data/version-policy.md.
+        assert_eq!(
+            serde_json::from_str::<RelayResponse>(&extended).unwrap(),
+            original
+        );
         let negative = text.replace("\"count\":4", "\"count\":-4");
         assert!(serde_json::from_str::<RelayResponse>(&negative).is_err());
     }

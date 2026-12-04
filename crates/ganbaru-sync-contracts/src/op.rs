@@ -43,6 +43,7 @@ use crate::bounds::{
 };
 use crate::certificate::{CertificateError, SignedCertificate};
 use crate::codec::{CodecError, Reader, Writer};
+use crate::compatibility::{OlderSide, VersionWindow};
 use crate::hlc::Hlc;
 use crate::ids::{GroupId, GroupMask, ID_BYTES, OpId, RowKey, Seq, SpaceId, TableId, WriterId};
 use crate::signing::{
@@ -65,6 +66,11 @@ pub const CAUSE_FORMAT_VERSION: u8 = 2;
 pub const AUTHORIZATION_FORMAT_VERSION: u8 = 3;
 /// First format with header flags, which mark an operation whose apply group continues.
 pub const GROUP_FORMAT_VERSION: u8 = 4;
+/// The operation formats this build reads, from [`BASE_FORMAT_VERSION`] to [`FORMAT_VERSION`].
+pub const OPERATION_FORMAT: VersionWindow = VersionWindow {
+    minimum: BASE_FORMAT_VERSION as u16,
+    current: FORMAT_VERSION as u16,
+};
 /// Previous hash of a writer genesis.
 pub const GENESIS_PREVIOUS_HASH: Digest32 = [0u8; DIGEST_BYTES];
 
@@ -93,6 +99,11 @@ pub enum OperationKind {
     Authorization,
 }
 
+/// Wire values of operation kinds that were removed. A retired value is never assigned again,
+/// so a stored operation of that kind stays unknown instead of being read with a new meaning.
+/// Value 2 was the hub revocation.
+pub const RETIRED_OPERATION_KINDS: &[u8] = &[2];
+
 impl OperationKind {
     /// Wire value.
     pub const fn as_u8(self) -> u8 {
@@ -104,7 +115,8 @@ impl OperationKind {
         }
     }
 
-    /// Kind for a wire value known to this build. Value 2 is unassigned.
+    /// Kind for a wire value known to this build. A value in [`RETIRED_OPERATION_KINDS`] is
+    /// never a kind.
     pub const fn from_u8(value: u8) -> Option<Self> {
         match value {
             0 => Some(Self::Changes),
@@ -970,7 +982,9 @@ impl<'a> Envelope<'a> {
     /// Decodes the signed header into its shared fields and its kind payload, before the body
     /// is read.
     fn decode_header(&self) -> Result<(Header, HeaderPayload), PayloadError> {
-        if self.format_version > FORMAT_VERSION {
+        if let Err(gap) = OPERATION_FORMAT.check("operation format", u16::from(self.format_version))
+            && gap.older() == OlderSide::Local
+        {
             return Err(PayloadError::NewerFormat);
         }
         let kind = OperationKind::from_u8(self.kind)

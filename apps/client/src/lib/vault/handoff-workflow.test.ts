@@ -81,7 +81,7 @@ describe("formatHandoffError", () => {
       t,
     )).toBe("vaultHandoff.incompatibleVersions");
     expect(formatHandoffError(
-      "handoff protocol version is unsupported",
+      "handoff protocol version 22 is not 23; the other side needs an update",
       t,
     )).toBe("vaultHandoff.incompatibleVersions");
   });

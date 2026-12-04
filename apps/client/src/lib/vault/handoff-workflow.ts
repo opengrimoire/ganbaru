@@ -120,7 +120,7 @@ export function formatHandoffError(cause: unknown, t: Translate): string {
   if (lower.includes("server_needs_update")) return t("vaultHandoff.otherDeviceNeedsUpdate");
   if (
     lower.includes("handoff compatibility mismatch") ||
-    lower.includes("handoff protocol version is unsupported")
+    lower.includes("handoff protocol version")
   ) {
     return t("vaultHandoff.incompatibleVersions");
   }

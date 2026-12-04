@@ -19,7 +19,7 @@ use ganbaru_sync_contracts::bounds::MAX_BLOB_FIELD_BYTES;
 use ganbaru_sync_contracts::bounds::{
     MAX_ORDER_KEY_BYTES, MAX_ROW_KEY_BYTES, MAX_TEXT_FIELD_BYTES,
 };
-use ganbaru_sync_contracts::{GroupId, GroupMask, TableId};
+use ganbaru_sync_contracts::{GroupId, GroupMask, TableId, VersionWindow};
 
 use crate::assets::{AssetClass, LocalAssetColumn};
 use crate::domains::themes::is_theme_id;
@@ -1120,6 +1120,15 @@ pub struct Manifest {
 }
 
 impl Manifest {
+    /// The manifest versions this build applies: every version from 1 to its own, since a
+    /// manifest only adds tables and fields, and an older operation names a subset of them.
+    pub const fn window(&self) -> VersionWindow {
+        VersionWindow {
+            minimum: 1,
+            current: self.version,
+        }
+    }
+
     /// The manifest of a domain list. The flattened lists are allocated once and live for the
     /// rest of the process, so this belongs in a `LazyLock` static.
     pub fn from_domains(version: u16, domains: &'static [&'static DomainManifest]) -> Self {

@@ -2,15 +2,18 @@
 //! signature, lifetimes, reserved kinds, framing bounds, and the contact body decoders.
 
 use super::fixtures::XorShift;
+use super::golden::assert_vector;
 use super::mutation::mutate;
 use crate::codec::CodecError;
 use crate::crypto::{CryptoError, EncryptionKeyPair, SPACE_KEY_BYTES, TAG_BYTES};
+use crate::ids::hex;
 use crate::mailbox::{
     ContactRequestBody, ContactResponseBody, ContactResponseOutcome, MAILBOX_CLOCK_TOLERANCE_MS,
     MAILBOX_HEADER_BYTES, MAILBOX_MESSAGE_VERSION, MAILBOX_SEAL_VERSION, MAILBOX_SIGNATURE_DOMAIN,
     MAX_MAILBOX_BODY_BYTES, MAX_MAILBOX_MESSAGE_BYTES, MAX_MAILBOX_MESSAGE_LIFETIME_MS,
     MailboxError, MailboxId, MailboxMessage, MailboxMessageKind, NewerMailboxMessage,
-    OpenedMailboxMessage, SealedMailboxMessage, mailbox_message_info, mailbox_owner_key,
+    OpenedMailboxMessage, RETIRED_MAILBOX_KINDS, SealedMailboxMessage, decode_plaintext_retiring,
+    mailbox_message_info, mailbox_owner_key,
 };
 use crate::signing::domain_message;
 use ganbaru_contacts::{MAX_CARD_BYTES, PersonKeyPair};
@@ -463,6 +466,49 @@ fn an_authentic_message_of_an_unknown_kind_opens_as_newer() {
     assert_eq!(
         sealed.open(&mailbox(1), &recipient, NOW_MS),
         Err(MailboxError::Newer)
+    );
+}
+
+#[test]
+fn the_signed_plaintext_matches_its_golden_vector_and_opens() {
+    let sender = person(1);
+    let recipient = encryption(2);
+    let original = MailboxMessage {
+        message_id: [5; 16],
+        ..message(&sender)
+    };
+    let plaintext = signed_plaintext(&original, &sender, &mailbox(1), &recipient);
+    assert_vector("mailbox-plaintext", &hex(&plaintext));
+    assert_eq!(
+        decode_plaintext_retiring(&plaintext, &mailbox(1), &recipient.public_key(), &[]),
+        Ok(OpenedMailboxMessage::Readable(original))
+    );
+}
+
+#[test]
+fn retired_kind_numbers_are_never_assigned_and_their_messages_are_dropped() {
+    for code in RETIRED_MAILBOX_KINDS {
+        assert_eq!(MailboxMessageKind::from_code(*code), None, "{code}");
+    }
+    let sender = person(1);
+    let recipient = encryption(2);
+    let original = message(&sender);
+    let mut signed = signed_plaintext(&original, &sender, &mailbox(1), &recipient);
+    signed.truncate(signed.len() - 64);
+    signed[1] = 200;
+    let plaintext = sign_plaintext(signed, &sender, &mailbox(1), &recipient);
+    let decode = |retired: &[u8]| {
+        decode_plaintext_retiring(&plaintext, &mailbox(1), &recipient.public_key(), retired)
+    };
+    assert_eq!(
+        decode(&[]),
+        Ok(OpenedMailboxMessage::Newer(newer_of(&original)))
+    );
+    assert_eq!(
+        decode(&[200]),
+        Err(MailboxError::Codec(CodecError::Malformed(
+            "retired mailbox message kind"
+        )))
     );
 }
 

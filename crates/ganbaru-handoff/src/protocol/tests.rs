@@ -1,5 +1,6 @@
 use super::*;
 
+mod golden;
 mod malformed;
 mod spaces;
 
@@ -1198,7 +1199,10 @@ fn sync_requests_of_the_previous_protocol_ask_for_an_update() {
     assert_eq!(hello(PROTOCOL_VERSION).validate(), Ok(()));
     assert_eq!(
         hello(PROTOCOL_VERSION - 1).validate(),
-        Err("handoff protocol version is unsupported".to_string())
+        Err(format!(
+            "handoff protocol version {} is not {PROTOCOL_VERSION}; the other side needs an update",
+            PROTOCOL_VERSION - 1
+        ))
     );
 }
 

@@ -11,7 +11,7 @@ use crate::codec::{CodecError, Reader, Writer};
 use crate::ids::hex;
 use crate::op::{
     BASE_FORMAT_VERSION, CAUSE_FORMAT_VERSION, ENVELOPE_OVERHEAD, FORMAT_VERSION,
-    GROUP_FORMAT_VERSION, OPERATION_MAGIC,
+    GROUP_FORMAT_VERSION, OPERATION_MAGIC, RETIRED_OPERATION_KINDS,
 };
 use crate::signing::WriterPublicKey;
 use crate::{
@@ -21,8 +21,6 @@ use crate::{
 use std::path::PathBuf;
 
 const VECTOR_NAMES: [&str; 3] = ["genesis", "changes", "acknowledgement"];
-/// Wire kind of the retired hub revocation, unassigned in every format.
-const UNASSIGNED_KIND: u8 = 2;
 /// The version 2 vector: a tombstone naming its cause.
 const CAUSE_VECTOR: &str = "changes-cause";
 /// The version 4 vector: the cause operation marked as continuing its apply group.
@@ -245,13 +243,20 @@ fn newer_formats_and_unknown_kinds_verify_but_are_held() {
 }
 
 #[test]
-fn the_unassigned_kind_decodes_as_unknown_in_every_format() {
-    assert_eq!(OperationKind::from_u8(UNASSIGNED_KIND), None);
-    for format_version in BASE_FORMAT_VERSION..=FORMAT_VERSION {
-        let bytes = signed_envelope(format_version, UNASSIGNED_KIND, b"revocation", b"");
-        let envelope = Envelope::decode(&bytes).unwrap();
-        assert!(envelope.verify(&writer_key().public_key()));
-        assert_eq!(envelope.operation(), Err(PayloadError::UnknownKind));
+fn retired_kinds_decode_as_unknown_in_every_format() {
+    for &kind in RETIRED_OPERATION_KINDS {
+        assert_eq!(OperationKind::from_u8(kind), None);
+        for format_version in BASE_FORMAT_VERSION..=FORMAT_VERSION {
+            let bytes = signed_envelope(format_version, kind, b"retired", b"");
+            let envelope = Envelope::decode(&bytes).unwrap();
+            assert!(envelope.verify(&writer_key().public_key()));
+            assert_eq!(envelope.operation(), Err(PayloadError::UnknownKind));
+        }
+    }
+    for value in 0..=u8::MAX {
+        if let Some(kind) = OperationKind::from_u8(value) {
+            assert!(!RETIRED_OPERATION_KINDS.contains(&kind.as_u8()), "{kind:?}");
+        }
     }
 }
 

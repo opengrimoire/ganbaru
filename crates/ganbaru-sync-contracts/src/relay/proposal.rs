@@ -8,8 +8,8 @@
 
 use super::head::SignedHeadRequest;
 use super::{
-    RELAY_NONCE_BYTES, RelayError, check_epoch, open_payload, random_nonce, read_version,
-    seal_payload,
+    RELAY_NONCE_BYTES, RelayError, byte_window, check_epoch, open_payload, random_nonce,
+    read_version, seal_payload,
 };
 use crate::authorization::SignedProposal;
 use crate::codec::{CodecError, Reader, Writer};
@@ -104,7 +104,11 @@ impl RelayProposalHeader {
         if reader.take(RELAY_PROPOSAL_MAGIC.len())? != RELAY_PROPOSAL_MAGIC {
             return Err(CodecError::Malformed("relay proposal magic").into());
         }
-        read_version(reader, RELAY_PROPOSAL_VERSION)?;
+        read_version(
+            reader,
+            "relay proposal",
+            byte_window(RELAY_PROPOSAL_VERSION),
+        )?;
         let space = SpaceId::from_bytes(reader.array()?);
         let id = RelayProposalId(reader.array()?);
         let epoch = reader.u32()?;

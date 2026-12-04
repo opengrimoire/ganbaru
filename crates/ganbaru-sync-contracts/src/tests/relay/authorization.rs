@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::bounds::MAX_OPERATION_BYTES;
+use crate::compatibility::OlderSide;
 use crate::relay::{
     MAX_RELAY_AUTHORIZATION_BYTES, RELAY_AUTHORIZATION_HEADER_BYTES, RelayAuthorizationId,
     RelayAuthorizationRecord,
@@ -165,10 +166,10 @@ fn authorization_record_bounds_and_versions_are_typed_rejections() {
     );
     let mut newer = bytes.clone();
     newer[4] = 2;
-    assert_eq!(
+    assert!(matches!(
         RelayAuthorizationRecord::decode(&newer).unwrap_err(),
-        RelayError::Version(2)
-    );
+        RelayError::Version(gap) if gap.remote == 2 && gap.older() == OlderSide::Local
+    ));
     let mut unversioned = bytes.clone();
     unversioned[4] = 0;
     assert_eq!(

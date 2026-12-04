@@ -9,8 +9,8 @@
 //! and one meant for another device prove nothing.
 
 use super::{
-    RELAY_NONCE_BYTES, RelayError, check_epoch, open_payload, random_nonce, read_version,
-    seal_payload,
+    RELAY_NONCE_BYTES, RelayError, byte_window, check_epoch, open_payload, random_nonce,
+    read_version, seal_payload,
 };
 use crate::bounds::MAX_DEVICE_ID_BYTES;
 use crate::certificate::{read_device_id, validate_device_id};
@@ -140,7 +140,7 @@ impl SignedHeadRequest {
 
     pub(super) fn decode(bytes: &[u8]) -> Result<Self, RelayError> {
         let mut reader = Reader::new(bytes);
-        read_version(&mut reader, HEAD_VERSION)?;
+        read_version(&mut reader, "relay log head", byte_window(HEAD_VERSION))?;
         let request = HeadRequest {
             space: SpaceId::from_bytes(reader.array()?),
             charter: reader.array()?,
@@ -227,7 +227,7 @@ impl SignedLogHead {
 
     fn decode(bytes: &[u8]) -> Result<Self, RelayError> {
         let mut reader = Reader::new(bytes);
-        read_version(&mut reader, HEAD_VERSION)?;
+        read_version(&mut reader, "relay log head", byte_window(HEAD_VERSION))?;
         let head = LogHead {
             space: SpaceId::from_bytes(reader.array()?),
             charter: reader.array()?,
@@ -331,7 +331,7 @@ impl RelayHeadHeader {
         if reader.take(RELAY_HEAD_MAGIC.len())? != RELAY_HEAD_MAGIC {
             return Err(CodecError::Malformed("relay head magic").into());
         }
-        read_version(reader, RELAY_HEAD_VERSION)?;
+        read_version(reader, "relay head record", byte_window(RELAY_HEAD_VERSION))?;
         let space = SpaceId::from_bytes(reader.array()?);
         let id = RelayHeadId(reader.array()?);
         let epoch = reader.u32()?;

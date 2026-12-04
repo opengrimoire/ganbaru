@@ -60,9 +60,14 @@
   }
 
   function rollbackOriginLabel(rollback: DatabaseRollback): string {
-    return rollback.origin === "replacement"
-      ? t("settings.data.rollbackOriginReplacement")
-      : t("settings.data.rollbackOriginReset");
+    switch (rollback.origin) {
+      case "replacement":
+        return t("settings.data.rollbackOriginReplacement");
+      case "upgrade":
+        return t("settings.data.rollbackOriginUpgrade");
+      case "reset":
+        return t("settings.data.rollbackOriginReset");
+    }
   }
 
   async function restoreRollback(rollback: DatabaseRollback): Promise<void> {

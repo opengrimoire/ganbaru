@@ -313,6 +313,7 @@ export const general = {
     rollbacksDescription: "Copies kept when your data was replaced",
     rollbackOriginReset: "Kept by a reset or restore",
     rollbackOriginReplacement: "Kept when another device replaced the vault",
+    rollbackOriginUpgrade: "Kept before an update changed the vault",
     rollbackUnreadable: "This copy can't be read, so it stays here untouched",
     rollbackFlagged: (copy: string) => `The vault received from another device holds much less data than the copy from ${copy}. Restore that copy if the data was removed by mistake.`,
     rollbackFlaggedToast: "A handoff removed most of this vault's data",

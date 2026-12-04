@@ -237,8 +237,8 @@ fn history_that_is_not_a_prefix_of_the_embedded_migrations_is_rejected() {
             (
                 "INSERT INTO _sqlx_migrations
                     (version, description, success, checksum, execution_time)
-                 SELECT version + 1, 'later', 1, X'00', 0 FROM _sqlx_migrations",
-                "does not match the current migration set",
+                 SELECT MAX(version) + 1, 'later', 1, X'00', 0 FROM _sqlx_migrations",
+                crate::NEWER_DATABASE_ERROR,
             ),
             (
                 "UPDATE _sqlx_migrations SET version = version - 1",

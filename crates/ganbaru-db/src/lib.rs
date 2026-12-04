@@ -54,6 +54,19 @@ pub type MigratedHookFuture = Pin<Box<dyn Future<Output = Result<(), String>> + 
 /// nothing to convert.
 pub type MigratedHook = Arc<dyn Fn(SqlitePool) -> MigratedHookFuture + Send + Sync>;
 
+/// Setup that runs on a read-write open of an existing database whose migration history is a
+/// strict prefix of the embedded chain, after its catalog validated and before any pending
+/// migration runs. It receives the pool and the database path.
+///
+/// Keeping a copy of the database before it moves to a schema older builds cannot read belongs
+/// here. An error refuses the open, so no migration runs without the setup.
+pub type PendingMigrationsHook =
+    Arc<dyn Fn(SqlitePool, PathBuf) -> MigratedHookFuture + Send + Sync>;
+
+/// Error of a database whose migration history holds migrations this build does not embed
+/// after every one it does, so a newer build wrote it.
+pub const NEWER_DATABASE_ERROR: &str = "the database was written by a newer version of Ganbaru";
+
 struct RegisteredPool {
     access: DatabaseAccessMode,
     pool: SqlitePool,
@@ -68,9 +81,27 @@ pub struct DatabasePoolRegistry {
     pools: Arc<Mutex<HashMap<PathBuf, RegisteredPool>>>,
     hook: Arc<std::sync::RwLock<Option<ConnectionHook>>>,
     migrated_hook: Arc<std::sync::RwLock<Option<MigratedHook>>>,
+    pending_hook: Arc<std::sync::RwLock<Option<PendingMigrationsHook>>>,
 }
 
 impl DatabasePoolRegistry {
+    /// Sets the hook that later read-write opens of a database with pending migrations run
+    /// before those migrations.
+    pub fn set_pending_migrations_hook(&self, hook: Option<PendingMigrationsHook>) {
+        let mut slot = self
+            .pending_hook
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *slot = hook;
+    }
+
+    fn pending_migrations_hook(&self) -> Option<PendingMigrationsHook> {
+        self.pending_hook
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
     /// Sets the hook that later read-write opens run after their migrations.
     pub fn set_migrated_hook(&self, hook: Option<MigratedHook>) {
         let mut slot = self
@@ -197,7 +228,13 @@ impl DatabasePoolRegistry {
                 DatabaseAccessMode::ReadWrite => {
                     // An opened or imported vault folder can come from another device, so its
                     // catalog is checked before migration writes can reach its triggers.
-                    validate_schema_catalog(&pool).await?;
+                    let applied = validate_schema_catalog(&pool).await?;
+                    if applied > 0
+                        && applied < up_migrations().count()
+                        && let Some(hook) = self.pending_migrations_hook()
+                    {
+                        hook(pool.clone(), path.to_path_buf()).await?;
+                    }
                     run_migrations(&pool).await?;
                     if let Some(hook) = self.migrated_hook() {
                         hook(pool.clone()).await?;
@@ -414,11 +451,12 @@ async fn validate_migration_prefix(pool: &SqlitePool) -> Result<Vec<i64>, String
             .await
             .map_err(|error| format!("read database migration history: {error}"))?;
     let expected = up_migrations().collect::<Vec<_>>();
-    if rows.len() > expected.len() {
-        return Err("database schema does not match the current migration set".to_string());
-    }
     let mut versions = Vec::with_capacity(rows.len());
-    for (row, migration) in rows.iter().zip(expected) {
+    for (index, row) in rows.iter().enumerate() {
+        let Some(migration) = expected.get(index) else {
+            // Every embedded migration matched, so the rest came from a newer build.
+            return Err(NEWER_DATABASE_ERROR.to_string());
+        };
         let version: i64 = row
             .try_get("version")
             .map_err(|error| format!("read migration version: {error}"))?;

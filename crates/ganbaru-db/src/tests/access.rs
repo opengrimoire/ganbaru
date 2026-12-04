@@ -7,7 +7,8 @@ use sqlx::SqlitePool;
 
 use super::{block_on, registry_test_directory};
 use crate::{
-    ConnectionHook, DatabaseAccessMode, DatabasePoolRegistry, MigratedHook, connection_hook,
+    ConnectionHook, DatabaseAccessMode, DatabasePoolRegistry, MigratedHook, PendingMigrationsHook,
+    connection_hook,
 };
 
 /// A hook that counts the connections it set up.
@@ -176,6 +177,121 @@ fn migrated_hook_runs_after_migrations_on_read_write_opens_only() {
                 .contains("conversion failed")
         );
         assert_eq!(registry.access(&path).await, None);
+        std::fs::remove_dir_all(directory).unwrap();
+    });
+}
+
+/// A vault database migrated through every embedded migration but the last.
+async fn outdated_vault(directory: &Path) -> PathBuf {
+    let path = directory.join("ganbaru.sqlite");
+    let migrations: Vec<i64> = crate::up_migrations()
+        .map(|migration| migration.version)
+        .collect();
+    let before_last = migrations[migrations.len() - 2];
+    let pool = sqlx::sqlite::SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect_with(
+            sqlx::sqlite::SqliteConnectOptions::new()
+                .filename(&path)
+                .create_if_missing(true)
+                .foreign_keys(true),
+        )
+        .await
+        .unwrap();
+    crate::MIGRATOR.run_to(before_last, &pool).await.unwrap();
+    pool.close().await;
+    path
+}
+
+/// A hook that records how many migrations each database it saw had applied.
+fn recording_pending_hook(seen: Arc<Mutex<Vec<(i64, PathBuf)>>>) -> PendingMigrationsHook {
+    Arc::new(move |pool: SqlitePool, path: PathBuf| {
+        let seen = seen.clone();
+        Box::pin(async move {
+            let applied: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM _sqlx_migrations")
+                .fetch_one(&pool)
+                .await
+                .map_err(|error| error.to_string())?;
+            seen.lock().unwrap().push((applied, path));
+            Ok(())
+        })
+    })
+}
+
+#[test]
+fn pending_migrations_hook_runs_before_migrations_on_an_outdated_database_only() {
+    block_on(async {
+        let total = crate::up_migrations().count() as i64;
+        let directory = registry_test_directory("pending-hook");
+        let outdated = outdated_vault(&directory).await;
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let registry = DatabasePoolRegistry::default();
+        registry.set_pending_migrations_hook(Some(recording_pending_hook(seen.clone())));
+
+        registry.connect_path(&outdated).await.unwrap();
+        registry.close_all().await.unwrap();
+        assert_eq!(*seen.lock().unwrap(), vec![(total - 1, outdated.clone())]);
+        // The database is current now, so a later open runs no hook.
+        registry.connect_path(&outdated).await.unwrap();
+        registry.close_all().await.unwrap();
+        // A new database starts empty, so it has nothing worth keeping.
+        let fresh = directory.join("fresh.sqlite");
+        registry.connect_path(&fresh).await.unwrap();
+        registry.close_all().await.unwrap();
+        assert_eq!(seen.lock().unwrap().len(), 1);
+        std::fs::remove_dir_all(directory).unwrap();
+    });
+}
+
+#[test]
+fn a_failed_pending_migrations_hook_refuses_the_open_before_any_migration() {
+    block_on(async {
+        let total = crate::up_migrations().count() as i64;
+        let directory = registry_test_directory("pending-hook-fails");
+        let outdated = outdated_vault(&directory).await;
+        let registry = DatabasePoolRegistry::default();
+        registry.set_pending_migrations_hook(Some(Arc::new(|_, _| {
+            Box::pin(async { Err("keep copy failed".to_string()) })
+        })));
+
+        let error = registry.connect_path(&outdated).await.unwrap_err();
+        assert!(error.contains("keep copy failed"), "{error}");
+        assert_eq!(registry.access(&outdated).await, None);
+        registry.set_pending_migrations_hook(None);
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        registry.set_pending_migrations_hook(Some(recording_pending_hook(seen.clone())));
+        registry.connect_path(&outdated).await.unwrap();
+        registry.close_all().await.unwrap();
+        assert_eq!(*seen.lock().unwrap(), vec![(total - 1, outdated)]);
+        std::fs::remove_dir_all(directory).unwrap();
+    });
+}
+
+#[test]
+fn a_database_from_a_newer_build_is_refused_as_newer() {
+    block_on(async {
+        let directory = registry_test_directory("newer-database");
+        let path = seeded_vault(&directory).await;
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect_with(sqlx::sqlite::SqliteConnectOptions::new().filename(&path))
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO _sqlx_migrations (version, description, success, checksum, execution_time)
+             SELECT MAX(version) + 1, 'later', 1, X'00', 0 FROM _sqlx_migrations",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        pool.close().await;
+
+        let registry = DatabasePoolRegistry::default();
+        let error = registry.connect_path(&path).await.unwrap_err();
+        assert_eq!(error, crate::NEWER_DATABASE_ERROR);
+        let error = registry.connect_path_read_only(&path).await;
+        assert!(error.is_ok(), "a read-only open checks no history");
+        registry.close_all().await.unwrap();
         std::fs::remove_dir_all(directory).unwrap();
     });
 }

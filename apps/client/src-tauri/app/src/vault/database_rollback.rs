@@ -8,6 +8,9 @@
 //!
 //! A restore of another vault into the folder, as an Android backup restore does,
 //! keeps the whole replaced vault. Its own copies stay hidden until it is restored.
+//!
+//! Before an update applies pending migrations to an existing database, a copy of it is kept,
+//! so the data from before the update stays restorable after the schema moves forward.
 
 use super::backup::holds_vault;
 use super::{APP_SQLITE_FILE, VAULT_MANIFEST_FILE, active_writable_vault_path};
@@ -43,6 +46,9 @@ pub(crate) const MAX_REPLACEMENT_ROLLBACKS: usize = 3;
 /// has not dismissed are kept first, so a later replacement never evicts the copy
 /// from before an unwanted one.
 pub(crate) const MAX_FLAGGED_REPLACEMENTS: usize = 2;
+/// Most copies kept before an update migrated the database, counted apart so updates never
+/// evict a reset copy.
+pub(crate) const MAX_UPGRADE_ROLLBACKS: usize = 2;
 /// Most whole copies of another vault that a restore replaced, counted apart so a routine
 /// copy never evicts one.
 pub(crate) const MAX_OTHER_VAULT_ROLLBACKS: usize = 2;
@@ -69,6 +75,8 @@ pub enum RollbackOrigin {
     Reset,
     /// A handoff or backup replacement of the same vault.
     Replacement,
+    /// An update that migrated the database to a newer schema.
+    Upgrade,
 }
 
 /// Why a rollback copy was kept and what it holds, decoded strictly from [`RETENTION_FILE`].
@@ -81,6 +89,8 @@ pub(crate) enum Retention {
     Reset { full: bool, owner: Option<String> },
     /// The database a replacement of the same vault replaced.
     Replacement { owner: Option<String> },
+    /// The database as it was before an update applied pending migrations.
+    Upgrade { owner: Option<String> },
     /// The whole layout a replacement of the same vault replaced while holding drastically less
     /// data, shown for review until the user dismisses it.
     Flagged {
@@ -125,6 +135,7 @@ impl Retention {
     pub(crate) fn origin(&self) -> RollbackOrigin {
         match self {
             Self::Reset { .. } => RollbackOrigin::Reset,
+            Self::Upgrade { .. } => RollbackOrigin::Upgrade,
             Self::Replacement { .. } | Self::Flagged { .. } | Self::OtherVault { .. } => {
                 RollbackOrigin::Replacement
             }
@@ -153,7 +164,7 @@ impl Retention {
     fn full(&self) -> bool {
         match self {
             Self::Reset { full, .. } => *full,
-            Self::Replacement { .. } => false,
+            Self::Replacement { .. } | Self::Upgrade { .. } => false,
             Self::Flagged { .. } | Self::OtherVault { .. } => true,
         }
     }
@@ -163,6 +174,7 @@ impl Retention {
         match self {
             Self::Reset { owner, .. }
             | Self::Replacement { owner }
+            | Self::Upgrade { owner }
             | Self::Flagged { owner, .. } => owner.as_deref(),
             Self::OtherVault { vault } => Some(vault),
         }
@@ -175,6 +187,7 @@ impl Retention {
         match self {
             Self::Reset { full, .. } => Self::Reset { full, owner },
             Self::Replacement { .. } => Self::Replacement { owner },
+            Self::Upgrade { .. } => Self::Upgrade { owner },
             Self::Flagged { dismissed, .. } => Self::Flagged { dismissed, owner },
             other @ Self::OtherVault { .. } => other,
         }
@@ -246,6 +259,13 @@ impl TryFrom<StoredRetention> for Retention {
             (_, true, _) => inconsistent("a whole other vault is a plain replacement"),
             (RollbackOrigin::Reset, false, false) => Ok(Self::Reset { full, owner: vault }),
             (RollbackOrigin::Reset, false, true) => inconsistent("a reset copy is never flagged"),
+            (RollbackOrigin::Upgrade, false, true) => {
+                inconsistent("a copy kept before an update is never flagged")
+            }
+            (RollbackOrigin::Upgrade, false, false) if full => {
+                inconsistent("a copy kept before an update keeps only the database")
+            }
+            (RollbackOrigin::Upgrade, false, false) => Ok(Self::Upgrade { owner: vault }),
             (RollbackOrigin::Replacement, false, false) if full => {
                 inconsistent("an unflagged replacement keeps only the database")
             }
@@ -570,6 +590,7 @@ fn stale_rollbacks(rollbacks: &[DatabaseRollback], now: DateTime<Utc>) -> Vec<St
     let mut stale = Vec::new();
     let mut resets = 0;
     let mut replacements = 0;
+    let mut upgrades = 0;
     let mut other_vaults = 0;
     let mut flagged: Vec<(&DatabaseRollback, bool)> = Vec::new();
     for rollback in rollbacks {
@@ -577,6 +598,7 @@ fn stale_rollbacks(rollbacks: &[DatabaseRollback], now: DateTime<Utc>) -> Vec<St
             Retention::OtherVault { .. } => (&mut other_vaults, MAX_OTHER_VAULT_ROLLBACKS),
             Retention::Reset { .. } => (&mut resets, MAX_DATABASE_ROLLBACKS),
             Retention::Replacement { .. } => (&mut replacements, MAX_REPLACEMENT_ROLLBACKS),
+            Retention::Upgrade { .. } => (&mut upgrades, MAX_UPGRADE_ROLLBACKS),
             Retention::Flagged { dismissed, .. } => {
                 let expired = *dismissed
                     && parse_rollback_id(&rollback.id)
@@ -700,6 +722,65 @@ pub(crate) fn retain_other_vault(replaced: &Path, at: DateTime<Utc>) -> Result<S
 /// Applies retention limits to the vault at `vault` after a replacement.
 pub(crate) fn prune_after_replacement(vault: &Path, at: DateTime<Utc>) -> Result<(), String> {
     prune_rollbacks(vault, at)
+}
+
+/// Name the copy kept before an update is written under until it is complete, so a crash
+/// mid-copy never leaves a database file a restore would offer.
+const PARTIAL_UPGRADE_COPY: &str = "ganbaru.sqlite.partial";
+
+/// Keeps a copy of the vault database at `database`, which `pool` holds open, before pending
+/// migrations move it to a schema older builds cannot read, and applies retention limits. Any
+/// other database file, such as the benchmark database, keeps no copy.
+///
+/// The copy is a consistent snapshot through `VACUUM INTO`, written under a partial name and
+/// renamed once complete. A failure removes the copy and is returned, so the open is refused
+/// rather than migrating with no way back.
+pub(crate) async fn keep_before_upgrade(
+    pool: sqlx::SqlitePool,
+    database: PathBuf,
+    at: DateTime<Utc>,
+) -> Result<(), String> {
+    if database.file_name() != Some(std::ffi::OsStr::new(APP_SQLITE_FILE)) {
+        return Ok(());
+    }
+    let Some(vault) = database.parent() else {
+        return Ok(());
+    };
+    restore_journal::refuse_pending(vault)?;
+    let (directory, id) = create_rollback_directory(vault, at)?;
+    let partial = directory.join(PARTIAL_UPGRADE_COPY);
+    let kept = async {
+        write_retention(&directory, &Retention::Upgrade { owner: None })?;
+        ganbaru_atomic_files::create_private_file(&partial)
+            .map_err(|error| format!("create the copy kept before the update: {error}"))?;
+        let target = partial
+            .to_str()
+            .ok_or_else(|| "the vault path is not valid UTF-8".to_string())?
+            .to_string();
+        sqlx::query("VACUUM INTO ?")
+            .bind(target)
+            .execute(&pool)
+            .await
+            .map_err(|error| format!("copy the database before the update: {error}"))?;
+        fs::rename(&partial, database_file(&directory, ""))
+            .map_err(|error| format!("finish the copy kept before the update: {error}"))?;
+        [directory.as_path(), rollback_root(vault).as_path()]
+            .into_iter()
+            .try_for_each(ganbaru_atomic_files::sync_directory_entries)
+            .map_err(|error| format!("flush the copy kept before the update: {error}"))
+    }
+    .await;
+    if let Err(error) = kept {
+        return Err(match fs::remove_dir_all(&directory) {
+            Ok(()) => error,
+            Err(cleanup) => format!("{error}; remove copy {id}: {cleanup}"),
+        });
+    }
+    // The copy is in place, so retention trouble only leaves an extra copy for the next prune.
+    if let Err(error) = prune_rollbacks(vault, at) {
+        eprintln!("Rollback retention after the update copy: {error}");
+    }
+    Ok(())
 }
 
 /// Whether the vault folder at `vault` holds the rollback copy `id`.
@@ -1202,6 +1283,9 @@ mod tests {
                     owner: owner.clone(),
                 });
             }
+            all.push(Retention::Upgrade {
+                owner: owner.clone(),
+            });
             all.push(Retention::Replacement { owner });
         }
         all
@@ -1239,6 +1323,13 @@ mod tests {
                 ..
             } => Some(Retention::Replacement { owner }),
             StoredRetention {
+                origin: RollbackOrigin::Upgrade,
+                flagged: false,
+                dismissed: false,
+                full: false,
+                ..
+            } => Some(Retention::Upgrade { owner }),
+            StoredRetention {
                 origin: RollbackOrigin::Replacement,
                 flagged: true,
                 dismissed,
@@ -1255,7 +1346,11 @@ mod tests {
     #[test]
     fn every_stored_combination_decodes_only_to_a_retention_it_can_hold() {
         let mut decoded = 0;
-        for origin in [RollbackOrigin::Reset, RollbackOrigin::Replacement] {
+        for origin in [
+            RollbackOrigin::Reset,
+            RollbackOrigin::Replacement,
+            RollbackOrigin::Upgrade,
+        ] {
             for bits in 0..16u8 {
                 for vault in [None, Some("vault-a".to_string())] {
                     let stored = StoredRetention {
@@ -1318,6 +1413,54 @@ mod tests {
             assert_eq!(dismissed.vault(), retention.vault());
             assert_eq!(dismissed.dismissed(), retention.flagged(), "{retention:?}");
         }
+    }
+
+    #[tokio::test]
+    async fn a_copy_kept_before_an_update_restores_the_database_as_it_was() {
+        let vault = test_vault("upgrade-copy");
+        create_database(&vault, BEFORE_RESET).await;
+        let registry = ganbaru_db::DatabasePoolRegistry::default();
+        let path = database_file(&vault, "");
+        for second in 0..(MAX_UPGRADE_ROLLBACKS as u32 + 1) {
+            let pool = registry.connect_path(&path).await.unwrap();
+            keep_before_upgrade(pool, path.clone(), at(second))
+                .await
+                .unwrap();
+        }
+        let pool = registry.connect_path(&path).await.unwrap();
+        sqlx::query(AFTER_RESET).execute(&pool).await.unwrap();
+        registry.close_all().await.unwrap();
+
+        let kept = list_rollbacks(&vault).unwrap();
+        assert_eq!(
+            ids(&kept),
+            vec![rollback_id(at(2)), rollback_id(at(1))],
+            "retention keeps the newest copies"
+        );
+        assert!(
+            kept.iter()
+                .all(|copy| copy.retention == Retention::Upgrade { owner: None })
+        );
+        let directory = rollback_root(&vault).join(rollback_id(at(2)));
+        assert!(!directory.join(PARTIAL_UPGRADE_COPY).exists());
+        assert_eq!(marker(&vault).await, 2);
+        restore_rollback(&vault, &rollback_id(at(2)), at(10))
+            .await
+            .unwrap();
+        assert_eq!(marker(&vault).await, 1);
+        fs::remove_dir_all(vault).unwrap();
+    }
+
+    #[tokio::test]
+    async fn only_the_vault_database_keeps_a_copy_before_an_update() {
+        let vault = test_vault("upgrade-copy-other-file");
+        let path = vault.join("benchmark.sqlite");
+        let registry = ganbaru_db::DatabasePoolRegistry::default();
+        let pool = registry.connect_path(&path).await.unwrap();
+        keep_before_upgrade(pool, path, at(0)).await.unwrap();
+        registry.close_all().await.unwrap();
+        assert!(!rollback_root(&vault).exists());
+        fs::remove_dir_all(vault).unwrap();
     }
 
     #[tokio::test]

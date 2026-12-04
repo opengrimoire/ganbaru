@@ -24,6 +24,13 @@ static VAULT_POOLS: LazyLock<DatabaseState> = LazyLock::new(|| {
         vault_commits().clone(),
     )));
     registry.set_migrated_hook(Some(Arc::new(|pool| Box::pin(settle_migrated_vault(pool)))));
+    registry.set_pending_migrations_hook(Some(Arc::new(|pool, path| {
+        Box::pin(vault::database_rollback::keep_before_upgrade(
+            pool,
+            path,
+            vault::now_utc(),
+        ))
+    })));
     registry
 });
 

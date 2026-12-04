@@ -318,6 +318,7 @@ export const general = {
     rollbacksDescription: "Copias guardadas cuando se reemplazaron tus datos",
     rollbackOriginReset: "Guardada al reiniciar o restaurar",
     rollbackOriginReplacement: "Guardada cuando otro dispositivo reemplazó la bóveda",
+    rollbackOriginUpgrade: "Guardada antes de que una actualización cambiara la bóveda",
     rollbackUnreadable: "Esta copia no se puede leer, así que se conserva sin cambios",
     rollbackFlagged: (copy: string) => `La bóveda recibida de otro dispositivo tiene muchos menos datos que la copia del ${copy}. Restaura esa copia si los datos se eliminaron por error.`,
     rollbackFlaggedToast: "Una transferencia eliminó la mayoría de los datos de la bóveda",

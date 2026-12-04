@@ -254,7 +254,7 @@ export function formatVaultError(
     return t("dataFolderError.damagedMarker");
   }
 
-  if (lower.includes("unsupported ganbaru folder schema version")) {
+  if (containsAny(lower, ["unsupported ganbaru folder schema version", "written by a newer version of ganbaru"])) {
     return t("dataFolderError.newerSchema");
   }
 
@@ -317,7 +317,7 @@ export async function revealActiveVault(): Promise<void> {
 }
 
 /** Why a rollback was kept: a data reset or restore, or a handoff that replaced the vault. */
-export type DatabaseRollbackOrigin = "reset" | "replacement";
+export type DatabaseRollbackOrigin = "reset" | "replacement" | "upgrade";
 
 /** A device-local copy of earlier vault data that can be restored. */
 export interface DatabaseRollback {
@@ -345,7 +345,7 @@ export interface DatabaseRollbackListing {
 }
 
 function readRollbackOrigin(value: unknown): DatabaseRollbackOrigin | null {
-  return value === "reset" || value === "replacement" ? value : null;
+  return value === "reset" || value === "replacement" || value === "upgrade" ? value : null;
 }
 
 function readUnreadableRollback(entry: unknown): UnreadableDatabaseRollback {

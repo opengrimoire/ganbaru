@@ -46,6 +46,9 @@ describe("vault state api", () => {
     expect(formatVaultError("parse Ganbaru folder marker: expected value", "import")).toBe(
       "This folder's information is damaged. Restore a backup or choose another.",
     );
+    expect(formatVaultError("the database was written by a newer version of Ganbaru")).toBe(
+      "This folder needs a newer app version. Update Ganbaru.",
+    );
   });
 
   it("formats permission and database errors without raw backend text", async () => {
@@ -260,6 +263,7 @@ describe("database rollbacks", () => {
     expect(restorable({ ...rollback, sizeBytes: -1 })).toThrow("incomplete");
     expect(restorable({ ...rollback, sizeBytes: 1.5 })).toThrow("incomplete");
     expect(restorable({ ...rollback, origin: "handoff" })).toThrow("incomplete");
+    expect(parseDatabaseRollbacks(listing([{ ...rollback, origin: "upgrade" }])).restorable[0]?.origin).toBe("upgrade");
     expect(restorable({ ...rollback, flagged: "yes" })).toThrow("incomplete");
     const { dismissed: _omitted, ...withoutDismissed } = rollback;
     expect(restorable(withoutDismissed)).toThrow("incomplete");

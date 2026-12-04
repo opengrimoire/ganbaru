@@ -3,7 +3,7 @@
   import Copy from "@lucide/svelte/icons/copy";
   import Download from "@lucide/svelte/icons/download";
   import ExternalLink from "@lucide/svelte/icons/external-link";
-  import { onDestroy } from "svelte";
+  import { onDestroy, untrack } from "svelte";
   import { openUrl } from "@tauri-apps/plugin-opener";
   import type { ProviderInstanceId } from "$lib/chat/contracts";
   import ChatModelAvatar from "$lib/components/chat/identity/ChatModelAvatar.svelte";
@@ -12,11 +12,22 @@
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { getChat } from "$lib/stores/chat.svelte";
   import { getProviderUpdates } from "$lib/stores/chat/provider-updates.svelte";
+  import { getSync } from "$lib/stores/sync.svelte";
   import { getUpdateManager } from "$lib/stores/updates.svelte";
+  import { syncVersionHeadline, syncVersionLines } from "$lib/sync/status";
   import { cn } from "$lib/utils";
   import { writeTextToClipboard } from "$lib/utils/clipboard";
   import { scrollEdgeFadeAction } from "$lib/utils/scroll-edge-fade";
-  import { appUpdatePending, cliUpdateEntries, offersUpdateAll, runCliUpdateSteps, runnableCliUpdates } from "./updates-control";
+  import {
+    appUpdatePending,
+    cliUpdateEntries,
+    offersUpdateAll,
+    runCliUpdateSteps,
+    runnableCliUpdates,
+    syncGapStartsUpdateCheck,
+    syncUpdateNeed,
+    type SyncUpdateNeed,
+  } from "./updates-control";
 
   /**
    * Title bar indicator that appears while Ganbaru or a configured agent CLI has an update, and
@@ -35,6 +46,7 @@
   const updates = getUpdateManager();
   const providerUpdates = getProviderUpdates();
   const chat = getChat();
+  const sync = getSync();
 
   let open = $state(false);
   /** The copy button that just succeeded, keyed by provider instance or `app`. */
@@ -48,13 +60,28 @@
   const cliEntries = $derived(
     cliUpdateEntries(providerUpdates.updates, chat.settings?.providerInstances ?? [], Date.now()),
   );
-  const visible = $derived(showApp || cliEntries.length > 0);
+  const syncNeed = $derived(syncUpdateNeed(sync.status.versions));
+  const syncHeadline = $derived(syncVersionHeadline(t, sync.status));
+  const syncLines = $derived(syncVersionLines(t, sync.status));
+  const visible = $derived(showApp || cliEntries.length > 0 || syncNeed !== "none");
+  const triggerLabel = $derived(showApp || cliEntries.length > 0 ? t("updates.panel.trigger") : (syncHeadline ?? t("updates.panel.trigger")));
+  let seenSyncNeed: SyncUpdateNeed = "none";
   const appSelfUpdate = $derived(updates.status === "available" && updates.primaryAction === "self-updater");
   const runnableCli = $derived(runnableCliUpdates(cliEntries));
   const showUpdateAll = $derived(offersUpdateAll(appSelfUpdate, runnableCli.length));
 
   $effect(() => {
     if (!visible) open = false;
+  });
+
+  $effect(() => sync.subscribe());
+
+  // A sync peer that runs a newer version is the first sign of a release, so look for it right away.
+  $effect(() => {
+    const next = syncNeed;
+    const startsCheck = untrack(() => syncGapStartsUpdateCheck(seenSyncNeed, next, updates.status));
+    if (startsCheck) void untrack(() => updates.checkForUpdates());
+    seenSyncNeed = next;
   });
 
   function toggle(): void {
@@ -138,8 +165,8 @@
         "flex size-7 items-center justify-center rounded-lg transition-colors",
         open ? "bg-sidebar-accent" : "hover:bg-sidebar-accent",
       )}
-      title={t("updates.panel.trigger")}
-      aria-label={t("updates.panel.trigger")}
+      title={triggerLabel}
+      aria-label={triggerLabel}
       aria-haspopup="dialog"
       aria-expanded={open}
       onclick={toggle}
@@ -160,7 +187,7 @@
       ></div>
       <div
         role="dialog"
-        aria-label={t("updates.panel.trigger")}
+        aria-label={triggerLabel}
         class="surface-floating absolute right-0 top-9 z-50 flex max-h-[calc(100vh-3rem)] w-floating-lg max-w-[calc(100vw-1rem)] flex-col overflow-hidden"
       >
         <div use:scrollEdgeFadeAction class="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-3 text-panel">
@@ -256,6 +283,30 @@
                   {/if}
                 </div>
               {/each}
+            </section>
+          {/if}
+
+          {#if syncNeed !== "none"}
+            {#if showApp || cliEntries.length > 0}
+              <div class="h-px shrink-0 bg-border/50" aria-hidden="true"></div>
+            {/if}
+            <section class="flex flex-col gap-2">
+              <h3 class="text-panel-detail font-semibold text-muted-foreground">{t("updates.panel.syncHeading")}</h3>
+              {#if syncHeadline}
+                <span class="font-medium text-foreground">{syncHeadline}</span>
+              {/if}
+              {#each syncLines as line (line)}
+                <p class="text-panel-detail text-muted-foreground">{line}</p>
+              {/each}
+              {#if syncNeed === "this-device" && !showApp}
+                <div class="text-panel-detail text-muted-foreground">{updates.statusCopy}</div>
+                <button
+                  type="button"
+                  class={cn(SETTINGS_SECONDARY_BUTTON_CLASS, "self-start")}
+                  disabled={updates.status === "checking"}
+                  onclick={() => void updates.checkForUpdates()}
+                >{t("sync.versions.checkUpdates")}</button>
+              {/if}
             </section>
           {/if}
 

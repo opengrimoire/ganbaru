@@ -198,7 +198,7 @@ The app updates itself, and a server that falls behind stops working with it onc
 
 To choose when you update, use `:<version>` or `@sha256:<digest>` (from the release job summary) in place of `:latest`.
 
-Each start upgrades the data folder in one transaction per step, so a failed upgrade leaves it as it was. After a newer version has run, an older one cannot use the folder. Do not restore an old copy of an anchor's folder over one your devices used: it signs with the same keys, and devices treat that as a fork. To recover from a bad release, update to the fixed one.
+Each start upgrades the data folder in one transaction per step, so a failed upgrade leaves it as it was. After a newer version has run, an older one cannot use the folder. Do not restore an old copy of an anchor's folder over one your devices used: it signs with the same keys, and devices treat that as a fork. To recover from a bad release, update to the fixed one. When the server and a device run versions that cannot talk, Sync on the device says which one needs an update.
 
 ## Stopped commands
 

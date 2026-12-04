@@ -33,5 +33,6 @@ export const updates = {
     updateFailed: "La actualización no terminó, así que ejecuta el comando en una terminal para ver por qué.",
     copyCommand: "Copiar el comando de actualización",
     updateAll: "Actualizar todo",
+    syncHeading: "Sincronización",
   },
 } as const satisfies MessageShape<typeof enUpdates>;

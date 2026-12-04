@@ -1,6 +1,15 @@
 import { describe, expect, it } from "vitest";
 import type { ProviderInstanceRead, ProviderUpdateRead } from "$lib/chat/contracts";
-import { appUpdatePending, cliUpdateEntries, offersUpdateAll, runCliUpdateSteps, runnableCliUpdates } from "./updates-control";
+import {
+  appUpdatePending,
+  cliUpdateEntries,
+  offersUpdateAll,
+  runCliUpdateSteps,
+  runnableCliUpdates,
+  syncGapStartsUpdateCheck,
+  syncUpdateNeed,
+} from "./updates-control";
+import { NO_SYNC_VERSION_PROBLEMS } from "$lib/api/sync";
 import type { UpdateStatus } from "$lib/stores/updates.svelte";
 
 const NOW_MS = Date.parse("2026-11-17T12:00:00Z");
@@ -122,5 +131,30 @@ describe("runCliUpdateSteps", () => {
   it("reports an update failure without output when the command cannot start", async () => {
     const outcome = await runCliUpdateSteps(async () => { throw new Error("not found"); }, async () => {});
     expect(outcome).toEqual({ phase: "update-failed", output: null });
+  });
+});
+
+describe("sync version gaps in the updates panel", () => {
+  const desk = { deviceId: "d", deviceLabel: "Desk", ownDevice: false } as const;
+
+  it("asks this device to update before naming any other side", () => {
+    expect(syncUpdateNeed(NO_SYNC_VERSION_PROBLEMS)).toBe("none");
+    expect(syncUpdateNeed({ ...NO_SYNC_VERSION_PROBLEMS, thisDevice: ["relay"], olderDevices: [desk] })).toBe("this-device");
+    expect(syncUpdateNeed({ ...NO_SYNC_VERSION_PROBLEMS, olderDevices: [desk] })).toBe("elsewhere");
+    expect(syncUpdateNeed({ ...NO_SYNC_VERSION_PROBLEMS, serverNeedsUpdate: true })).toBe("elsewhere");
+    expect(syncUpdateNeed({ ...NO_SYNC_VERSION_PROBLEMS, relayNeedsUpdate: true })).toBe("elsewhere");
+  });
+
+  it("starts one update check when this device starts needing an update", () => {
+    expect(syncGapStartsUpdateCheck("none", "this-device", "idle")).toBe(true);
+    expect(syncGapStartsUpdateCheck("elsewhere", "this-device", "current")).toBe(true);
+    expect(syncGapStartsUpdateCheck("none", "this-device", "error")).toBe(true);
+    expect(syncGapStartsUpdateCheck("this-device", "this-device", "idle")).toBe(false);
+    expect(syncGapStartsUpdateCheck("none", "elsewhere", "idle")).toBe(false);
+  });
+
+  it("leaves a check, download, or found release alone", () => {
+    const busy: UpdateStatus[] = ["checking", "available", "downloading", "installed"];
+    for (const status of busy) expect(syncGapStartsUpdateCheck("none", "this-device", status)).toBe(false);
   });
 });

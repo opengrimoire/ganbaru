@@ -1,5 +1,6 @@
 <script lang="ts">
   import RefreshCw from "@lucide/svelte/icons/refresh-cw";
+  import TriangleAlert from "@lucide/svelte/icons/triangle-alert";
   import { onMount, type Component } from "svelte";
   import {
     readPairingStatus,
@@ -19,6 +20,8 @@
   import { mobileTopBarPanelGeometry } from "$lib/mobile/layout";
   import { getMobileBackStack } from "$lib/stores/mobile-back-stack.svelte";
   import { getSettingsLauncher } from "$lib/stores/settings-launcher.svelte";
+  import { getSync } from "$lib/stores/sync.svelte";
+  import { syncHasVersionProblem, syncVersionHeadline } from "$lib/sync/status";
   import { cn } from "$lib/utils";
   import { scrollEdgeFadeAction } from "$lib/utils/scroll-edge-fade";
 
@@ -50,6 +53,9 @@
   const { t } = getLocalization();
   const mobileBackStack = getMobileBackStack();
   const settingsLauncher = getSettingsLauncher();
+  const sync = getSync();
+  const versionProblem = $derived(syncHasVersionProblem(sync.status));
+  const triggerLabel = $derived(syncVersionHeadline(t, sync.status) ?? t("vaultHandoff.heading"));
   let status = $state<PairingStatus | null>(null);
   let open = $state(false);
   let panelLoad = $state.raw<LazyComponentLoadState<"panel", Component<HandoffPanelProps>> | null>(null);
@@ -184,6 +190,8 @@
     settingsLauncher.open("data");
   }
 
+  $effect(() => sync.subscribe());
+
   onMount(() => {
     void refreshStatus();
     const timer = window.setInterval(() => {
@@ -231,8 +239,8 @@
         : "h-full w-full min-w-0",
       open && (presentation === "desktop" ? "bg-sidebar-accent text-foreground" : "text-foreground"),
     )}
-    title={t("vaultHandoff.heading")}
-    aria-label={t("vaultHandoff.heading")}
+    title={triggerLabel}
+    aria-label={triggerLabel}
     aria-haspopup="dialog"
     aria-expanded={open}
     onclick={() => { if (open) closePanel(); else openPanel(); }}
@@ -249,6 +257,14 @@
         aria-hidden="true"
       />
     </span>
+    {#if versionProblem}
+      <TriangleAlert
+        size={presentation === "desktop" ? 9 : 11}
+        strokeWidth={2.4}
+        class="pointer-events-none absolute right-0.5 top-0.5 rounded-full bg-sidebar text-warning"
+        aria-hidden="true"
+      />
+    {/if}
   </button>
 
   {#if mobileLinking}

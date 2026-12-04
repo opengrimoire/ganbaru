@@ -1,4 +1,5 @@
 import type { ProviderInstanceId, ProviderInstanceRead, ProviderUpdateRead, ProviderUpdateRunRead } from "$lib/chat/contracts";
+import type { SyncVersionProblems } from "$lib/api/sync";
 import { providersInPickerOrder } from "$lib/chat/composer/model-picker-model";
 import type { UpdateStatus } from "$lib/stores/updates.svelte";
 
@@ -93,4 +94,31 @@ export async function runCliUpdateSteps(
  */
 export function offersUpdateAll(appSelfUpdate: boolean, runnableCliCount: number): boolean {
   return runnableCliCount + (appSelfUpdate ? 1 : 0) >= 2;
+}
+
+/** Who a sync version gap asks to update: nobody, this device, or only another side such as a device or server. */
+export type SyncUpdateNeed = "none" | "this-device" | "elsewhere";
+
+/**
+ * Reads who needs an update from the sync version projection, this device first since only its update is in reach.
+ *
+ * @param versions The version problems the sync service reported.
+ */
+export function syncUpdateNeed(versions: SyncVersionProblems): SyncUpdateNeed {
+  if (versions.thisDevice.length > 0) return "this-device";
+  const elsewhere = versions.olderDevices.length > 0 || versions.serverNeedsUpdate || versions.relayNeedsUpdate;
+  return elsewhere ? "elsewhere" : "none";
+}
+
+/**
+ * Whether a sync version gap should start an update check: once when this device starts needing an update, and only
+ * while no check or install is under way or already found a release.
+ *
+ * @param previous The need seen before this change.
+ * @param next The current need.
+ * @param status The app updater's current state.
+ */
+export function syncGapStartsUpdateCheck(previous: SyncUpdateNeed, next: SyncUpdateNeed, status: UpdateStatus): boolean {
+  if (next !== "this-device" || previous === "this-device") return false;
+  return status === "idle" || status === "current" || status === "error";
 }

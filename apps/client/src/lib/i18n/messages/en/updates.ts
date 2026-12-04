@@ -30,5 +30,6 @@ export const updates = {
     updateFailed: "The update did not finish, so run the command in a terminal to see why.",
     copyCommand: "Copy the update command",
     updateAll: "Update everything",
+    syncHeading: "Sync",
   },
 } as const;

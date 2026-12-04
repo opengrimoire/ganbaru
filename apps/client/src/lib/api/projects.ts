@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { ensureDbUrl } from "$lib/api/db";
 import { isPersonId } from "$lib/contacts/person-id";
+import { isAgentParticipantId } from "$lib/chat/agents/agent-participant-id";
 import { normalizeEventColor } from "$lib/calendar/utils";
 import { FALLBACK_COLOR_INDEX } from "$lib/calendar/types";
 import { getLocalTimezone } from "$lib/calendar/timezone-utils";
@@ -34,6 +35,7 @@ import type {
   ProjectCustomFieldOptionValue,
   ProjectCustomFieldUpdate,
   ProjectCustomFieldPersonEntry,
+  ProjectParticipantKind,
   ProjectCustomFieldValue,
   ProjectCustomFieldValueUpdate,
   ProjectGroup,
@@ -70,6 +72,7 @@ import type {
   ProjectTaskEventLinkCreate,
   ProjectTaskTagLink,
   ProjectTaskPerson,
+  ProjectTaskAgent,
   ProjectTaskPersonRole,
   ProjectTaskTagLinkCreate,
   ProjectTaskUpdate,
@@ -237,7 +240,8 @@ interface ProjectTaskTagLinkRow {
 interface ProjectTaskPersonRow {
   task_id: string;
   role: ProjectTaskPersonRole;
-  person_id: string;
+  kind: ProjectParticipantKind;
+  participant_id: string;
   created_at: string;
 }
 
@@ -467,7 +471,7 @@ type ProjectMutationRemovalRow =
   | { kind: "checklist_item"; id: string }
   | { kind: "tag"; id: string }
   | { kind: "task_tag_link"; task_id: string; tag_id: string }
-  | { kind: "task_person"; task_id: string; role: ProjectTaskPersonRole; person_id: string }
+  | { kind: "task_person"; task_id: string; role: ProjectTaskPersonRole; participant_id: string }
   | { kind: "custom_field"; id: string }
   | { kind: "custom_field_option"; id: string }
   | { kind: "custom_field_value"; task_id: string; field_id: string }
@@ -683,7 +687,8 @@ function mapTaskPerson(row: ProjectTaskPersonRow): ProjectTaskPerson {
   return {
     taskId: row.task_id,
     role: row.role,
-    personId: row.person_id,
+    kind: row.kind,
+    participantId: row.participant_id,
     createdAt: row.created_at,
   };
 }
@@ -728,20 +733,24 @@ function mapCustomFieldValue(row: ProjectCustomFieldValueRow): ProjectCustomFiel
 }
 
 /**
- * Reads one entry of a person field value: a project member by person id, or an outside name.
+ * Reads one entry of a person field value: a project member by person id, a Chat agent by participant id, or an
+ * outside name.
  *
- * @throws {Error} When the entry is neither shape.
+ * @throws {Error} When the entry is none of these shapes.
  */
 function readCustomFieldPersonEntry(entry: unknown, label: string): ProjectCustomFieldPersonEntry {
   if (typeof entry === "object" && entry !== null && "kind" in entry) {
     if (entry.kind === "member" && "personId" in entry && isPersonId(entry.personId)) {
       return { kind: "member", personId: entry.personId };
     }
+    if (entry.kind === "agent" && "agentId" in entry && isAgentParticipantId(entry.agentId)) {
+      return { kind: "agent", agentId: entry.agentId };
+    }
     if (entry.kind === "outside" && "name" in entry && typeof entry.name === "string" && entry.name.trim() !== "") {
       return { kind: "outside", name: entry.name };
     }
   }
-  throw new Error(`${label} must be a member or an outside name`);
+  throw new Error(`${label} must be a member, an agent, or an outside name`);
 }
 
 function mapCustomFieldOptionValue(row: ProjectCustomFieldOptionValueRow): ProjectCustomFieldOptionValue {
@@ -988,7 +997,7 @@ function mapMutationRemoval(row: ProjectMutationRemovalRow): ProjectMutationRemo
     case "task_tag_link":
       return { kind: row.kind, taskId: row.task_id, tagId: row.tag_id };
     case "task_person":
-      return { kind: row.kind, taskId: row.task_id, role: row.role, personId: row.person_id };
+      return { kind: row.kind, taskId: row.task_id, role: row.role, participantId: row.participant_id };
     case "custom_field_value":
       return { kind: row.kind, taskId: row.task_id, fieldId: row.field_id };
     case "event_link":
@@ -1237,26 +1246,72 @@ export async function unlinkProjectTaskTag(taskId: string, tagId: string): Promi
 }
 
 /**
- * Adds a person, named by person id, to a task in `role`. The native side refuses a person
- * without access to the task's project.
+ * Names a person, by person id, or a Chat agent, by participant id, on a task in `role`. The native side refuses a
+ * person without access to the task's project and an agent the project cannot use.
  */
 export async function addProjectTaskPerson(
   taskId: string,
   role: ProjectTaskPersonRole,
-  personId: string,
+  participantId: string,
 ): Promise<ProjectMutation> {
   const dbUrl = await ensureDbUrl();
-  return invokeProjectMutation("projects_add_task_person", { dbUrl, taskId, role, personId });
+  return invokeProjectMutation("projects_add_task_person", { dbUrl, taskId, role, participantId });
 }
 
-/** Takes a person out of `role` on a task. */
+/** Takes a person or an agent out of `role` on a task. */
 export async function removeProjectTaskPerson(
   taskId: string,
   role: ProjectTaskPersonRole,
-  personId: string,
+  participantId: string,
 ): Promise<ProjectMutation> {
   const dbUrl = await ensureDbUrl();
-  return invokeProjectMutation("projects_remove_task_person", { dbUrl, taskId, role, personId });
+  return invokeProjectMutation("projects_remove_task_person", { dbUrl, taskId, role, participantId });
+}
+
+/**
+ * The Chat agents a task of project `projectId` can name, then the agents its tasks name that it no longer offers.
+ *
+ * @throws {Error} When the native answer is not a list of agents.
+ */
+export async function loadProjectTaskAgents(projectId: string): Promise<ProjectTaskAgent[]> {
+  const dbUrl = await ensureDbUrl();
+  const rows = await invoke<unknown>("projects_task_agents", { dbUrl, projectId });
+  if (!Array.isArray(rows)) throw new Error("projects_task_agents must answer a list");
+  return rows.map((row, index) => readProjectTaskAgent(row, `projects_task_agents[${index}]`));
+}
+
+/**
+ * Reads one agent of the project agent listing.
+ *
+ * @throws {Error} When the row does not have the shape of a listed agent.
+ */
+export function readProjectTaskAgent(row: unknown, label: string): ProjectTaskAgent {
+  if (typeof row !== "object" || row === null) throw new Error(`${label} must be an object`);
+  const record = row as Record<string, unknown>;
+  if (!isAgentParticipantId(record.participantId)) throw new Error(`${label}.participantId must be an agent id`);
+  return {
+    participantId: record.participantId,
+    name: readAgentName(record.name, label),
+    hue: readAgentHue(record.hue, label),
+    assignable: readAgentAssignable(record.assignable, label),
+  };
+}
+
+function readAgentName(value: unknown, label: string): string | null {
+  if (value === null) return null;
+  if (typeof value === "string" && value.trim() !== "") return value;
+  throw new Error(`${label}.name must be a name or null`);
+}
+
+function readAgentHue(value: unknown, label: string): number | null {
+  if (value === null) return null;
+  if (typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= 359) return value;
+  throw new Error(`${label}.hue must be a hue or null`);
+}
+
+function readAgentAssignable(value: unknown, label: string): boolean {
+  if (typeof value === "boolean") return value;
+  throw new Error(`${label}.assignable must be a boolean`);
 }
 
 export async function createProjectCustomField(field: ProjectCustomFieldCreate): Promise<ProjectMutation> {

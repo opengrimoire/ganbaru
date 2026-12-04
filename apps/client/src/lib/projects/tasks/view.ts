@@ -361,7 +361,9 @@ function customFieldSortText(
     // The first entry orders the task, as the native task view sorts it.
     const first = value.personEntries[0];
     if (first === undefined) return undefined;
-    return (first.kind === "member" ? first.personId : first.name).toLowerCase();
+    if (first.kind === "member") return first.personId.toLowerCase();
+    if (first.kind === "agent") return first.agentId.toLowerCase();
+    return first.name.toLowerCase();
   }
   return value.textValue?.trim() || undefined;
 }

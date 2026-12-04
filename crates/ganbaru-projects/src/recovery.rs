@@ -495,7 +495,7 @@ fn new_key(row: &mut RestoredRow) -> Result<String, String> {
         TASK_PEOPLE_TABLE => Some(keys::task_person_key(
             &row.required_text("task_id")?,
             &row.required_text("role")?,
-            &row.required_text("person_id")?,
+            &row.required_text("participant_id")?,
         )?),
         VALUES_TABLE => Some(keys::custom_field_value_key(
             &row.required_text("task_id")?,

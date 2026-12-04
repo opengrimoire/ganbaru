@@ -139,10 +139,10 @@ describe("applyProjectMutation", () => {
   });
 
   it("keeps reviewers apart from assignees when one role of the same person is added or removed", () => {
-    const person = (taskId: string, role: ProjectTaskPersonRole, personId: string): ProjectTaskPerson =>
-      ({ taskId, role, personId, createdAt: "c" });
+    const person = (taskId: string, role: ProjectTaskPersonRole, participantId: string): ProjectTaskPerson =>
+      ({ taskId, role, kind: "person", participantId, createdAt: "c" });
     const roles = (snapshot: ProjectsSnapshot, role: ProjectTaskPersonRole) =>
-      snapshot.taskPeople.filter((row) => row.role === role).map((row) => row.personId).sort();
+      snapshot.taskPeople.filter((row) => row.role === role).map((row) => row.participantId).sort();
     const initial = mutation({
       taskPeople: [person("task-1", "assignee", "person:ana"), person("task-1", "reviewer", "person:ana")],
     }).changed;
@@ -151,7 +151,7 @@ describe("applyProjectMutation", () => {
     expect(roles(added, "assignee")).toEqual(["person:ana"]);
 
     const removed = applyProjectMutation(added, mutation({}, [
-      { kind: "task_person", taskId: "task-1", role: "reviewer", personId: "person:ana" },
+      { kind: "task_person", taskId: "task-1", role: "reviewer", participantId: "person:ana" },
     ]));
     expect(roles(removed, "reviewer")).toEqual(["person:bo"]);
     expect(roles(removed, "assignee")).toEqual(["person:ana"]);

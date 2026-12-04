@@ -1362,8 +1362,9 @@ pub const PLACEMENTS: TableSpec = TableSpec {
     ..BASE
 };
 
-/// `project_task_people`: one row per task, role, and person, so the people of each role form a
-/// set that concurrent adds of different people both join.
+/// `project_task_people`: one row per task, role, and participant, a person or a Chat agent, so the
+/// people of each role form a set that concurrent adds of different participants both join. The
+/// participant id alone tells a person from an agent, so the row stores no kind.
 pub const TASK_PEOPLE: TableSpec = TableSpec {
     id: TASK_PEOPLE_TABLE,
     name: "project_task_people",
@@ -1375,7 +1376,7 @@ pub const TASK_PEOPLE: TableSpec = TableSpec {
             &[
                 row_key("task_id"),
                 text("role", MAX_ENUM_CHARS),
-                row_key("person_id"),
+                row_key("participant_id"),
             ],
             &[cascade("task_id", TASKS_TABLE)],
         ),
@@ -1389,7 +1390,7 @@ pub const TASK_PEOPLE: TableSpec = TableSpec {
     derived_key: Some(DerivedKey {
         exists_group: task_person_group::EXISTS,
         prefix: Some(TASK_PERSON_KEY_PREFIX),
-        key_inputs: &["task_id", "role", "person_id"],
+        key_inputs: &["task_id", "role", "participant_id"],
     }),
     ..BASE
 };
@@ -1477,14 +1478,15 @@ pub const OPTION_VALUES: OwnedTable = OwnedTable {
     bound: OwnedBound::Static,
 };
 
-/// The entries of a person custom field value, in order: each names a person by id or holds an
-/// outside name, never both.
+/// The entries of a person custom field value, in order: each names a person or a Chat agent by
+/// id or holds an outside name, exactly one of the three.
 pub const PERSON_VALUES: OwnedTable = OwnedTable {
     table: PERSON_VALUES_OWNED,
     parent_column: "value_key",
     order: OwnedOrder::Ordinal("ordinal"),
     columns: &[
         optional_text("person_id", MAX_ID_CHARS),
+        optional_text("agent_id", MAX_ID_CHARS),
         optional_text("name", MAX_PERSON_NAME_CHARS),
     ],
     references: &[],

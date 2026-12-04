@@ -29,7 +29,7 @@ async fn insert_placeholder_rows(pool: &SqlitePool) {
          INSERT INTO calendar_events (id, title, start_time, end_time, project_id)
              VALUES ('event-a', 'Scheduled', '2026-06-11T09:00:00Z', '2026-06-11T10:00:00Z', 'project-a');
          INSERT INTO project_task_event_links (task_id, event_id, sync_key) VALUES ('task-a', 'event-a', 'pending:3');
-         INSERT INTO project_task_people (task_id, role, person_id, sync_key)
+         INSERT INTO project_task_people (task_id, role, participant_id, sync_key)
              VALUES ('task-a', 'assignee', 'person:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 'pending:assignee:1'),
                     ('task-a', 'reviewer', 'person:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 'pending:reviewer:1');
          UPDATE project_groups SET icon = 'asset:project-icons/cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.png', icon_byte_size = NULL WHERE id = 'group-a';
@@ -80,7 +80,7 @@ fn conversion_rewrites_placeholder_keys_and_icon_sizes_and_a_second_pass_changes
                 .unwrap();
         assert_eq!(event_link, task_event_key("task-a", "event-a").unwrap());
         let people: Vec<(String, String, String)> = sqlx::query_as(
-            "SELECT role, person_id, sync_key FROM project_task_people ORDER BY role",
+            "SELECT role, participant_id, sync_key FROM project_task_people ORDER BY role",
         )
         .fetch_all(&pool)
         .await

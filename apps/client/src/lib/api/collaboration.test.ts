@@ -356,19 +356,32 @@ describe("scoped collaboration client", () => {
   });
 
   it("shares a project keeping the named items separate and reads what it did to each", async () => {
-    const outcome = [
-      { kind: "notes_page", rootKey: "page-1", title: "Guest notes", others: 1, effect: "joins" },
-      { kind: "chat_channel", rootKey: "channel-1", title: "design", others: 2, effect: "kept_separate" },
-    ];
+    const outcome = {
+      earlierShares: [
+        { kind: "notes_page", rootKey: "page-1", title: "Guest notes", others: 1, effect: "joins" },
+        { kind: "chat_channel", rootKey: "channel-1", title: "design", others: 2, effect: "kept_separate" },
+      ],
+      removedAgents: 2,
+    };
     invokeMock.mockResolvedValue(outcome);
     const { shareScope } = await import("./collaboration");
     const project = { kind: "project" as const, rootKey: "project-1" };
     const channel = { kind: "chat_channel" as const, rootKey: "channel-1" };
     await expect(shareScope(project, [channel])).resolves.toEqual(outcome);
     expect(invokeMock).toHaveBeenLastCalledWith("collaboration_share", { scope: project, keepSeparate: [channel] });
-    invokeMock.mockResolvedValue([]);
-    await expect(shareScope(scope)).resolves.toEqual([]);
+    invokeMock.mockResolvedValue({ earlierShares: [], removedAgents: 0 });
+    await expect(shareScope(scope)).resolves.toEqual({ earlierShares: [], removedAgents: 0 });
     expect(invokeMock).toHaveBeenLastCalledWith("collaboration_share", { scope, keepSeparate: [] });
+  });
+
+  it.each([
+    ["a bare list", []],
+    ["a negative agent count", { earlierShares: [], removedAgents: -1 }],
+    ["a fractional agent count", { earlierShares: [], removedAgents: 1.5 }],
+    ["no agent count", { earlierShares: [] }],
+  ])("refuses a share outcome with %s", async (_label, value) => {
+    const { parseShareOutcome } = await import("./collaboration");
+    expect(() => parseShareOutcome(value)).toThrow();
   });
 
   it.each([

@@ -1582,6 +1582,65 @@ fn baseline_leaves_out_rows_of_other_people_and_agents_and_names_them_before_the
     });
 }
 
+/// A task person naming an agent only its person resolves refuses the share while it is set,
+/// and once removed, though never tombstoned, it holds nothing anyone sees: the check before the
+/// share passes, and the bound space keeps it out without a recovery entry naming it.
+#[test]
+fn a_removed_task_agent_neither_refuses_the_share_nor_reaches_the_space() {
+    block_on(async {
+        let (mut anchor, _) = vault(239, 0).await;
+        let agent = "agent:0123456789abcdef0123456789abcdef";
+        let key = ganbaru_projects::keys::task_person_key(TASK, "assignee", agent).unwrap();
+        anchor
+            .exec(&format!(
+                "INSERT INTO project_task_people (task_id, role, participant_id, sync_key)
+                 VALUES ('{TASK}', 'assignee', '{agent}', '{key}')"
+            ))
+            .await;
+        assert!(anchor.seal().await.unwrap().invalid_rows.is_empty());
+        let named = unrestatable(&mut anchor).await;
+        assert_eq!(named.len(), 1, "{named:?}");
+        assert_eq!(named[0].0, projects::TASK_PEOPLE_TABLE);
+        anchor.exec("DELETE FROM project_task_people").await;
+        assert_eq!(anchor.seal().await.unwrap().changes, 1);
+        assert!(unrestatable(&mut anchor).await.is_empty());
+        let parent = anchor.ctx.space;
+        anchor
+            .engine
+            .check_shareable(
+                &mut anchor.conn,
+                parent,
+                &root(PROJECT),
+                &person().public_key(),
+            )
+            .await
+            .unwrap();
+
+        let mut shared = Shared::found(&mut anchor, PROJECT, 239).await;
+        anchor
+            .sequence(child_entry(&shared))
+            .await
+            .unwrap()
+            .unwrap();
+        anchor.apply_all().await.unwrap();
+        let restated = shared.seal(&mut anchor).await;
+        assert!(restated.invalid_rows.is_empty(), "{restated:?}");
+        let recoveries = anchor
+            .engine
+            .space_recoveries(&mut anchor.conn)
+            .await
+            .unwrap();
+        assert!(recoveries.is_empty(), "{recoveries:?}");
+        try_build(&mut anchor, &shared).await.unwrap();
+        assert_eq!(
+            anchor
+                .count("SELECT count(*) FROM project_task_people")
+                .await,
+            0
+        );
+    });
+}
+
 /// Enrolls the anchor's device `index`, which pulled the personal space, in `shared` as an
 /// admin, holds the space there, and returns the replica in the space.
 async fn admin_member(anchor: &mut Replica, shared: &mut Shared, member: &mut Replica, seed: u8) {

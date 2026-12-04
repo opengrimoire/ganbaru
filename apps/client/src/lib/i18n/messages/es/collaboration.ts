@@ -189,6 +189,10 @@ export const collaboration = {
       codeCopied: (date: string) => `Código copiado. Sirve una vez y vence el ${date}.`,
       codeCopiedNoExpiry: "Código copiado. Sirve una vez.",
       ownershipOffered: (name: string) => `Oferta de propiedad enviada a ${name}`,
+      agentsRemoved: (count: number) =>
+        pluralCategory("es", count) === "one"
+          ? "Compartido: se quitó 1 agente local de sus tareas porque los miembros no pueden usarlo"
+          : `Compartido: se quitaron ${count} agentes locales de sus tareas porque los miembros no pueden usarlos`,
     },
     error: {
       invalid_code: "Ese código de invitación no es válido",

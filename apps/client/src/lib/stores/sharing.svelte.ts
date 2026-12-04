@@ -66,7 +66,8 @@ import { onActiveVaultIdentityChange } from "$lib/vault/active-vault";
 export type ShareToast =
   | { id: number; kind: "left"; title: string }
   | { id: number; kind: "codeCopied"; expiresAt: UtcTimestamp | null }
-  | { id: number; kind: "ownershipOffered"; personKey: string; name: string | null };
+  | { id: number; kind: "ownershipOffered"; personKey: string; name: string | null }
+  | { id: number; kind: "agentsRemoved"; count: number };
 
 /** How a submitted change ended for the dialog that asked for it. */
 export type SubmitResult = "ignored" | "done" | "left";
@@ -178,16 +179,18 @@ async function loadSummary(target: ShareTarget, token: number): Promise<void> {
 
 /**
  * Shares a private scope: a restricted child is founded through the restricted command, everything else through share,
- * which for a project keeps out the earlier shares the viewer chose and answers what it did to each of the others.
+ * which for a project keeps out the earlier shares the viewer chose and answers what it did to each of the others. A
+ * share that took local Chat agents off the project's tasks says how many.
  */
 async function shareFirst(target: ShareTarget, share: FirstShare): Promise<readonly EarlierShare[]> {
   if (share.membership === "restricted") {
     await setScopeRestricted(target.scope, true);
     return [];
   }
-  const earlier = await shareScope(target.scope, share.keepSeparate);
-  recordEarlierAnswers(target.scope, earlier);
-  return earlier;
+  const { earlierShares, removedAgents } = await shareScope(target.scope, share.keepSeparate);
+  recordEarlierAnswers(target.scope, earlierShares);
+  if (removedAgents > 0) showToast({ kind: "agentsRemoved", count: removedAgents });
+  return earlierShares;
 }
 
 /** What a command hands back: a code to copy, or nothing. */

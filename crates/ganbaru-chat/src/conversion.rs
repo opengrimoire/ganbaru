@@ -14,10 +14,9 @@ use sqlx::{AssertSqlSafe, SqliteConnection, SqlitePool};
 pub const MEMBERSHIP_KEY_PREFIX: &str = "conversation-membership";
 /// Prefix of AI channel membership keys, over the conversation and agent.
 pub const CHANNEL_MEMBERSHIP_KEY_PREFIX: &str = "ai-channel-membership";
-/// Prefix of the participant id of a built-in model line agent, over the family id and line.
-pub const LINE_AGENT_KEY_PREFIX: &str = "agent-model";
-/// Prefix of the participant id of the agent of one catalog model, over the family and model ids.
-pub const CATALOG_AGENT_KEY_PREFIX: &str = "agent-catalog";
+/// Prefixes of the participant ids of built-in model line agents, over the family id and line,
+/// and of the agent of one catalog model, over the family and model ids.
+pub use ganbaru_sync_contracts::chat_agents::{CATALOG_AGENT_KEY_PREFIX, LINE_AGENT_KEY_PREFIX};
 /// Prefix of conversation read cursor keys, over the conversation and participant.
 pub const CONVERSATION_CURSOR_KEY_PREFIX: &str = "conversation-read-cursor";
 /// Prefix of reply thread read cursor keys, over the reply thread and participant.

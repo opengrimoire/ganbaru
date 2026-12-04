@@ -66,9 +66,9 @@ pub fn task_tag_key(task_id: &str, tag_id: &str) -> Result<String, String> {
     key(TASK_TAG_KEY_PREFIX, &[task_id, tag_id])
 }
 
-/// Key of a person in `role` on a task.
-pub fn task_person_key(task_id: &str, role: &str, person_id: &str) -> Result<String, String> {
-    key(TASK_PERSON_KEY_PREFIX, &[task_id, role, person_id])
+/// Key of a participant, a person or an agent, in `role` on a task.
+pub fn task_person_key(task_id: &str, role: &str, participant_id: &str) -> Result<String, String> {
+    key(TASK_PERSON_KEY_PREFIX, &[task_id, role, participant_id])
 }
 
 /// Key of a custom field value.

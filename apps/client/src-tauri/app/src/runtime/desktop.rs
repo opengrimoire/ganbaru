@@ -802,6 +802,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             projects::relationship_commands::projects_link_task_tag,
             projects::relationship_commands::projects_unlink_task_tag,
             projects::relationship_commands::projects_add_task_person,
+            projects::task_agents::projects_task_agents,
             projects::relationship_commands::projects_remove_task_person,
             projects::custom_fields::projects_create_custom_field,
             projects::custom_fields::projects_update_custom_field,

@@ -111,7 +111,7 @@ function applyRemoval(snapshot: ProjectsSnapshot, removal: ProjectMutationRemova
         ...snapshot,
         taskPeople: snapshot.taskPeople.filter(
           (person) =>
-            person.taskId !== removal.taskId || person.role !== removal.role || person.personId !== removal.personId,
+            person.taskId !== removal.taskId || person.role !== removal.role || person.participantId !== removal.participantId,
         ),
       };
     case "custom_field": {
@@ -198,7 +198,7 @@ export function applyProjectMutation(
     taskPeople: upsertByKey(
       removed.taskPeople,
       changed.taskPeople,
-      (person) => `${person.taskId}\u0000${person.role}\u0000${person.personId}`,
+      (person) => `${person.taskId}\u0000${person.role}\u0000${person.participantId}`,
     ),
     customFields: upsertRevisioned(removed.customFields, changed.customFields),
     customFieldOptions: upsertRevisioned(removed.customFieldOptions, changed.customFieldOptions),

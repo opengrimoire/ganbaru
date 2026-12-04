@@ -2,6 +2,7 @@
   import { onMount, tick, untrack } from "svelte";
   import type { ScopeMember } from "$lib/api/collaboration";
   import { copyProjectTask } from "$lib/api/project-task-copy";
+  import { isAgentParticipantId } from "$lib/chat/agents/agent-participant-id";
   import Notice from "$lib/components/ui/Notice.svelte";
   import Select from "$lib/components/ui/Select.svelte";
   import { formatList } from "$lib/i18n/formatters";
@@ -63,14 +64,17 @@
   const predictedDropped = $derived.by(() => {
     const none: { assignees: string[]; reviewers: string[] } = { assignees: [], reviewers: [] };
     if (destinationId === null) return none;
-    const assignable = assigneePeople(projectPeople.read(destinationId), projectPeople.ownPerson());
+    const assignable = assigneePeople(projectPeople.read(destinationId), projectPeople.ownPerson(), projectPeople.agents(destinationId));
     if (assignable.phase !== "ready") return none;
     const copied = [target.taskId, ...projects.tasks
       .filter((candidate) => candidate.parentTaskId === target.taskId && !candidate.archivedAt)
       .map((candidate) => candidate.id)];
-    const assignableIds = assignable.candidates.people.map((person) => person.personId);
-    const assignees = copied.flatMap((taskId) => projects.taskPeopleForTask(taskId, "assignee").map((row) => row.personId));
-    const reviewers = copied.flatMap((taskId) => projects.taskPeopleForTask(taskId, "reviewer").map((row) => row.personId));
+    const assignableIds = [
+      ...assignable.candidates.people.map((person) => person.personId),
+      ...assignable.candidates.agents.filter((agent) => agent.assignable).map((agent) => agent.participantId),
+    ];
+    const assignees = copied.flatMap((taskId) => projects.taskPeopleForTask(taskId, "assignee").map((row) => row.participantId));
+    const reviewers = copied.flatMap((taskId) => projects.taskPeopleForTask(taskId, "reviewer").map((row) => row.participantId));
     return {
       assignees: predictedDroppedPeople(assignees, assignableIds),
       reviewers: predictedDroppedPeople(reviewers, assignableIds),
@@ -83,8 +87,8 @@
   const canConfirm = $derived(move.phase === "choosing" && destinationId !== null && people?.phase === "ready" && destinationAcceptsTasks);
 
   $effect(() => {
-    projectPeople.ensure(sourceProjectId);
-    if (destinationId !== null) projectPeople.ensure(destinationId);
+    projectPeople.ensureAgents(sourceProjectId);
+    if (destinationId !== null) projectPeople.ensureAgents(destinationId);
   });
 
   function apply(event: TaskMoveEvent): void {
@@ -95,7 +99,8 @@
   function personName(personId: string): string {
     const label = projectPeople.labels(destinationId ?? sourceProjectId)(personId) ?? projectPeople.labels(sourceProjectId)(personId);
     if (label?.isSelf && label.name === null) return t("collaboration.share.you");
-    return label?.name ?? t("collaboration.share.unknownPerson");
+    if (label?.name) return label.name;
+    return isAgentParticipantId(personId) ? t("projects.assignees.removedAgent") : t("collaboration.share.unknownPerson");
   }
 
   function memberNames(members: readonly ScopeMember[]): string {

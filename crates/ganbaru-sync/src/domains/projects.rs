@@ -8,6 +8,7 @@
 
 use std::fmt;
 
+use ganbaru_sync_contracts::chat_agents::is_agent_participant_key;
 use ganbaru_sync_contracts::{Field, GroupId, GroupValue, RowKey, TableId, Value};
 use ganbaru_working_folders::{UtcTimestamp, managed_folder_name, managed_folder_project};
 use sqlx::SqliteConnection;
@@ -588,13 +589,16 @@ fn optional_person_id(field: &Field, what: &'static str) -> Result<(), AdapterEr
     }
 }
 
-/// The identity of a task person names a task, a known role, and a person id.
+/// The identity of a task person names a task, a known role, and a participant: a contact id for a
+/// person or an agent participant id for an agent, the id alone telling which.
 fn task_person_identity(value: &Value) -> Result<(), AdapterError> {
-    let [task, role, person] = fields(value, "project task person")?;
+    let [task, role, participant] = fields(value, "project task person")?;
     required(task, "project task person task")?;
     one_of(role, allowed::TASK_PERSON_ROLES, "project task person role")?;
-    match person {
-        Field::Text(id) if ganbaru_contacts::is_contact_id(id) => Ok(()),
+    match participant {
+        Field::Text(id) if ganbaru_contacts::is_contact_id(id) || is_agent_participant_key(id) => {
+            Ok(())
+        }
         _ => Err(AdapterError("project task person")),
     }
 }
@@ -641,8 +645,8 @@ fn validate_field_value(group: GroupId, value: &Value) -> Result<(), AdapterErro
     }
 }
 
-/// Person entries each name a person id or hold a non-blank outside name, and stand alone in a
-/// value that holds no scalar.
+/// Person entries each name a person id or an agent participant id or hold a non-blank outside
+/// name, and stand alone in a value that holds no scalar.
 fn validate_person_entries(people: &[u8], scalars: usize) -> Result<(), AdapterError> {
     let rows = codec::decode(&PERSON_VALUES, people)
         .map_err(|_| AdapterError("project custom field people"))?;
@@ -650,8 +654,9 @@ fn validate_person_entries(people: &[u8], scalars: usize) -> Result<(), AdapterE
         return Err(AdapterError("project custom field value"));
     }
     let valid = rows.iter().all(|row| match row.fields.as_slice() {
-        [Field::Text(id), Field::Null] => ganbaru_contacts::is_contact_id(id),
-        [Field::Null, Field::Text(name)] => {
+        [Field::Text(id), Field::Null, Field::Null] => ganbaru_contacts::is_contact_id(id),
+        [Field::Null, Field::Text(id), Field::Null] => is_agent_participant_key(id),
+        [Field::Null, Field::Null, Field::Text(name)] => {
             !name.trim().is_empty() && name.chars().count() <= MAX_PERSON_NAME_CHARS
         }
         _ => false,
@@ -1299,22 +1304,28 @@ mod tests {
         ])
     }
 
+    const AGENT: &str = "agent:0123456789abcdef0123456789abcdef";
+
     fn member(id: &str) -> OwnedRow {
-        OwnedRow::flat(vec![text(id), Field::Null])
+        OwnedRow::flat(vec![text(id), Field::Null, Field::Null])
+    }
+
+    fn agent(id: &str) -> OwnedRow {
+        OwnedRow::flat(vec![Field::Null, text(id), Field::Null])
     }
 
     fn outside(name: &str) -> OwnedRow {
-        OwnedRow::flat(vec![Field::Null, text(name)])
+        OwnedRow::flat(vec![Field::Null, Field::Null, text(name)])
     }
 
     #[test]
-    fn person_values_hold_members_and_outside_names_alone() {
+    fn person_values_hold_members_agents_and_outside_names_alone() {
         let adapter = ProjectsAdapter;
         let check = |value: &Value| adapter.validate(VALUES_TABLE, value_group::VALUE, value);
         assert!(
             check(&person_value(
                 Field::Null,
-                &[member(PERSON), outside("Dana")]
+                &[member(PERSON), agent(AGENT), outside("Dana")]
             ))
             .is_ok()
         );
@@ -1327,9 +1338,17 @@ mod tests {
         );
         for bad in [
             vec![member("not-a-person")],
+            vec![member(AGENT)],
+            vec![agent(PERSON)],
+            vec![agent("agent:short")],
             vec![outside("  ")],
-            vec![OwnedRow::flat(vec![text(PERSON), text("Dana")])],
-            vec![OwnedRow::flat(vec![Field::Null, Field::Null])],
+            vec![OwnedRow::flat(vec![
+                text(PERSON),
+                Field::Null,
+                text("Dana"),
+            ])],
+            vec![OwnedRow::flat(vec![text(PERSON), text(AGENT), Field::Null])],
+            vec![OwnedRow::flat(vec![Field::Null, Field::Null, Field::Null])],
         ] {
             assert!(check(&person_value(Field::Null, &bad)).is_err());
         }
@@ -1337,21 +1356,24 @@ mod tests {
     }
 
     #[test]
-    fn task_people_name_a_task_a_known_role_and_a_person_id() {
+    fn task_people_name_a_task_a_known_role_and_a_person_or_an_agent() {
         let adapter = ProjectsAdapter;
         let (table, group) = (TASK_PEOPLE_TABLE, task_person_group::IDENTITY);
-        let identity = |task: Field, role: Field, person: Field| value(vec![task, role, person]);
+        let identity =
+            |task: Field, role: Field, participant: Field| value(vec![task, role, participant]);
         for role in ["assignee", "reviewer"] {
-            assert!(
-                adapter
-                    .validate(
-                        table,
-                        group,
-                        &identity(text("task-a"), text(role), text(PERSON))
-                    )
-                    .is_ok()
-            );
-            for bad in [text("not-a-person"), Field::Null] {
+            for participant in [PERSON, AGENT] {
+                assert!(
+                    adapter
+                        .validate(
+                            table,
+                            group,
+                            &identity(text("task-a"), text(role), text(participant))
+                        )
+                        .is_ok()
+                );
+            }
+            for bad in [text("not-a-person"), text("agent:short"), Field::Null] {
                 assert!(
                     adapter
                         .validate(table, group, &identity(text("task-a"), text(role), bad))

@@ -1,7 +1,7 @@
 use super::*;
 use crate::custom_fields::update_custom_field_value_with_history;
 use crate::keys::task_person_key;
-use crate::person::local_person_id;
+use crate::person::{ParticipantKind, local_person_id};
 use crate::task_people::{TaskPersonRole, add_task_person, list_task_people, remove_task_person};
 use ganbaru_contacts::{PersonKeyPair, PersonPublicKey};
 use ganbaru_sync::domains::projects::{MAX_PERSON_ENTRIES, MAX_PERSON_NAME_CHARS};
@@ -118,7 +118,7 @@ fn assigning_a_person_lists_them_and_records_the_actor() {
         .unwrap();
 
         assert_eq!(mutation.task_people.len(), 1);
-        assert_eq!(mutation.task_people[0].person_id, person);
+        assert_eq!(mutation.task_people[0].participant_id, person);
         let listed = list_task_people(&pool, TaskPersonRole::Assignee, "task-a")
             .await
             .unwrap();
@@ -406,7 +406,7 @@ fn assigning_refuses_a_malformed_person_id_and_a_missing_task() {
             .await;
             assert_eq!(
                 result.err().as_deref(),
-                Some("person_id must be a person id"),
+                Some("participant_id must be a person id or an agent id"),
                 "{bad}"
             );
         }
@@ -434,7 +434,7 @@ fn the_schema_refuses_an_assignee_that_is_not_a_person_id() {
         insert_project_graph_fixture(&pool).await;
 
         let result = sqlx::query(
-            "INSERT INTO project_task_people (task_id, role, person_id, sync_key)
+            "INSERT INTO project_task_people (task_id, role, participant_id, sync_key)
              VALUES ('task-a', 'assignee', 'participant:not-a-person', 'k')",
         )
         .execute(&pool)
@@ -592,7 +592,7 @@ fn task_reads_carry_assignees_and_count_assigned_tasks() {
             .await
             .unwrap();
         assert_eq!(detail.task_people.len(), 1);
-        assert_eq!(detail.task_people[0].person_id, person);
+        assert_eq!(detail.task_people[0].participant_id, person);
         let other = crate::task_views::load_task_detail(&pool, "task-b")
             .await
             .unwrap();
@@ -642,7 +642,7 @@ fn reviewers_are_kept_apart_from_assignees_with_their_own_key_and_history() {
 
         assert_eq!(added.task_people.len(), 1);
         assert_eq!(added.task_people[0].role, "reviewer");
-        assert_eq!(added.task_people[0].person_id, person);
+        assert_eq!(added.task_people[0].participant_id, person);
         assert!(
             list_task_people(&pool, TaskPersonRole::Assignee, "task-a")
                 .await
@@ -690,7 +690,7 @@ fn reviewers_are_kept_apart_from_assignees_with_their_own_key_and_history() {
         .unwrap();
         assert!(matches!(
             removed.removals.as_slice(),
-            [ProjectMutationRemoval::TaskPerson { task_id, role: TaskPersonRole::Reviewer, person_id }]
+            [ProjectMutationRemoval::TaskPerson { task_id, role: TaskPersonRole::Reviewer, participant_id: person_id }]
                 if task_id == "task-a" && *person_id == person
         ));
         assert!(
@@ -724,7 +724,7 @@ fn reviewing_refuses_a_malformed_person_id_and_the_schema_refuses_one_too() {
         .await;
         assert_eq!(
             result.err().as_deref(),
-            Some("person_id must be a person id")
+            Some("participant_id must be a person id or an agent id")
         );
         let missing = add_task_person(
             &pool,
@@ -735,7 +735,7 @@ fn reviewing_refuses_a_malformed_person_id_and_the_schema_refuses_one_too() {
         .await;
         assert_eq!(missing.err().as_deref(), Some("project task not found"));
         let raw = sqlx::query(
-            "INSERT INTO project_task_people (task_id, role, person_id, sync_key)
+            "INSERT INTO project_task_people (task_id, role, participant_id, sync_key)
              VALUES ('task-a', 'reviewer', 'participant:not-a-person', 'k')",
         )
         .execute(&pool)
@@ -790,7 +790,7 @@ fn task_reads_carry_reviewers_and_count_reviewed_tasks() {
             .await
             .unwrap();
         assert_eq!(detail.task_people.len(), 1);
-        assert_eq!(detail.task_people[0].person_id, person);
+        assert_eq!(detail.task_people[0].participant_id, person);
         assert_eq!(detail.task_people[0].role, "reviewer");
 
         let relationships = crate::workspace::load_optional_data(
@@ -815,5 +815,275 @@ fn task_reads_carry_reviewers_and_count_reviewed_tasks() {
             .unwrap();
         assert_eq!(reviewer.filled, 1);
         assert!(reviewer.total > 1);
+    });
+}
+
+const NAMED_AGENT: &str = "agent:0123456789abcdef0123456789abcdef";
+const LINE_AGENT: &str = "agent-model:0123456789abcdef0123456789abcdef";
+
+#[test]
+fn an_agent_is_named_as_an_assignee_and_a_reviewer_by_its_participant_id() {
+    block_on(async {
+        let pool = migrated_memory_pool().await;
+        insert_project_graph_fixture(&pool).await;
+        let person = person_of(2);
+
+        for (role, agent) in [
+            (TaskPersonRole::Assignee, NAMED_AGENT),
+            (TaskPersonRole::Reviewer, LINE_AGENT),
+        ] {
+            let added = add_task_person(&pool, role, "task-a".to_string(), agent.to_string())
+                .await
+                .unwrap();
+            assert_eq!(added.task_people[0].kind, ParticipantKind::Agent);
+            assert_eq!(added.task_people[0].participant_id, agent);
+            let key: String = sqlx::query_scalar(
+                "SELECT sync_key FROM project_task_people WHERE participant_id = ?",
+            )
+            .bind(agent)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            assert_eq!(
+                key,
+                task_person_key("task-a", role.as_str(), agent).unwrap()
+            );
+        }
+        add_task_person(
+            &pool,
+            TaskPersonRole::Assignee,
+            "task-a".to_string(),
+            person.clone(),
+        )
+        .await
+        .unwrap();
+        let assignees = list_task_people(&pool, TaskPersonRole::Assignee, "task-a")
+            .await
+            .unwrap();
+        let kinds: Vec<(ParticipantKind, &str)> = assignees
+            .iter()
+            .map(|row| (row.kind, row.participant_id.as_str()))
+            .collect();
+        assert_eq!(
+            kinds,
+            vec![
+                (ParticipantKind::Agent, NAMED_AGENT),
+                (ParticipantKind::Person, person.as_str())
+            ]
+        );
+
+        let removed = remove_task_person(
+            &pool,
+            TaskPersonRole::Assignee,
+            "task-a".to_string(),
+            NAMED_AGENT.to_string(),
+        )
+        .await
+        .unwrap();
+        assert!(matches!(
+            removed.removals.as_slice(),
+            [ProjectMutationRemoval::TaskPerson { participant_id, .. }] if participant_id == NAMED_AGENT
+        ));
+        let history: Vec<(Option<String>, Option<String>)> = sqlx::query_as(
+            "SELECT old_value, new_value FROM project_task_change_events
+             WHERE task_id = 'task-a' AND field_name = 'assignees' ORDER BY rowid",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert_eq!(history[0], (None, Some(NAMED_AGENT.to_string())));
+        assert_eq!(history[2], (Some(NAMED_AGENT.to_string()), None));
+    });
+}
+
+#[test]
+fn the_schema_refuses_a_participant_id_of_neither_a_person_nor_an_agent() {
+    block_on(async {
+        let pool = migrated_memory_pool().await;
+        insert_project_graph_fixture(&pool).await;
+
+        for participant in [
+            "agent:0123",
+            "agent-model:0123456789ABCDEF0123456789ABCDEF",
+            "agent-catalog:0123456789abcdef0123456789abcdeg",
+            "robot:0123456789abcdef0123456789abcdef",
+        ] {
+            let result = sqlx::query(
+                "INSERT INTO project_task_people (task_id, role, participant_id, sync_key)
+                 VALUES ('task-a', 'assignee', ?, 'k')",
+            )
+            .bind(participant)
+            .execute(&pool)
+            .await;
+            assert!(result.is_err(), "{participant}");
+        }
+    });
+}
+
+#[test]
+fn a_person_field_stores_agents_beside_members_and_outside_names() {
+    block_on(async {
+        let pool = migrated_memory_pool().await;
+        insert_project_graph_fixture(&pool).await;
+        person_field(&pool).await;
+        let person = person_of(2);
+        let agent = |id: &str| ProjectCustomFieldPersonEntry::Agent {
+            agent_id: id.to_string(),
+        };
+
+        let rows = crate::custom_fields::update_custom_field_value(
+            &pool,
+            person_value(
+                "owner",
+                None,
+                vec![
+                    agent(NAMED_AGENT),
+                    member(&person),
+                    agent(NAMED_AGENT),
+                    outside("Dana"),
+                ],
+            ),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            rows.custom_field_values[0].person_entries,
+            vec![agent(NAMED_AGENT), member(&person), outside("Dana")]
+        );
+        let stored: Vec<Option<String>> = sqlx::query_scalar(
+            "SELECT agent_id FROM project_custom_field_person_values ORDER BY ordinal",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert_eq!(stored, vec![Some(NAMED_AGENT.to_string()), None, None]);
+
+        let added = crate::custom_fields::added_person_entry_ids(
+            &pool,
+            &person_value(
+                "owner",
+                None,
+                vec![agent(NAMED_AGENT), agent(LINE_AGENT), member(&person)],
+            ),
+        )
+        .await
+        .unwrap();
+        assert_eq!(added, vec![LINE_AGENT.to_string()]);
+        let bad = crate::custom_fields::update_custom_field_value(
+            &pool,
+            person_value("owner", None, vec![agent(&person)]),
+        )
+        .await;
+        assert_eq!(bad.err().as_deref(), Some("agent_id must be an agent id"));
+    });
+}
+
+#[test]
+fn sharing_takes_off_the_agents_a_space_cannot_resolve_and_records_each_removal() {
+    block_on(async {
+        let pool = migrated_memory_pool().await;
+        insert_project_graph_fixture(&pool).await;
+        person_field(&pool).await;
+        insert_identity(&pool, 2).await;
+        let person = person_of(2);
+        let published =
+            ganbaru_sync_contracts::chat_agents::published_agent_key(&person, NAMED_AGENT).unwrap();
+        let agent = |id: &str| ProjectCustomFieldPersonEntry::Agent {
+            agent_id: id.to_string(),
+        };
+        for (role, participant) in [
+            (TaskPersonRole::Assignee, NAMED_AGENT),
+            (TaskPersonRole::Assignee, person.as_str()),
+            (TaskPersonRole::Assignee, published.as_str()),
+            (TaskPersonRole::Reviewer, LINE_AGENT),
+        ] {
+            add_task_person(&pool, role, "task-a".to_string(), participant.to_string())
+                .await
+                .unwrap();
+        }
+        let entries = vec![
+            agent(LINE_AGENT),
+            member(&person),
+            agent(&published),
+            outside("Dana"),
+        ];
+        set_person_value(&pool, &person_value("owner", None, entries))
+            .await
+            .unwrap();
+
+        let mut conn = pool.acquire().await.unwrap();
+        let removed = crate::drop_agents_outside_space(&mut conn, "project-a")
+            .await
+            .unwrap();
+        assert_eq!(removed, 3);
+
+        let left: Vec<(String, String)> = sqlx::query_as(
+            "SELECT role, participant_id FROM project_task_people ORDER BY role, participant_id",
+        )
+        .fetch_all(&mut *conn)
+        .await
+        .unwrap();
+        assert_eq!(
+            left,
+            vec![
+                ("assignee".to_string(), published.clone()),
+                ("assignee".to_string(), person.clone()),
+            ]
+        );
+        let kept: Vec<(i64, Option<String>, Option<String>, Option<String>)> = sqlx::query_as(
+            "SELECT ordinal, person_id, agent_id, name FROM project_custom_field_person_values
+             ORDER BY ordinal",
+        )
+        .fetch_all(&mut *conn)
+        .await
+        .unwrap();
+        assert_eq!(
+            kept,
+            vec![
+                (0, Some(person.clone()), None, None),
+                (1, None, Some(published.clone()), None),
+                (2, None, None, Some("Dana".to_string())),
+            ]
+        );
+        let history: Vec<(String, Option<String>, Option<String>, Option<String>)> =
+            sqlx::query_as(
+                "SELECT field_name, old_value, new_value, actor_person_id
+                 FROM project_task_change_events
+                 WHERE task_id = 'task-a' AND new_value IS NULL
+                    OR (field_name = 'custom_field:Owner' AND old_value IS NOT NULL)
+                 ORDER BY rowid",
+            )
+            .fetch_all(&mut *conn)
+            .await
+            .unwrap();
+        assert_eq!(
+            history,
+            vec![
+                (
+                    "assignees".to_string(),
+                    Some(NAMED_AGENT.to_string()),
+                    None,
+                    Some(person.clone())
+                ),
+                (
+                    "reviewers".to_string(),
+                    Some(LINE_AGENT.to_string()),
+                    None,
+                    Some(person.clone())
+                ),
+                (
+                    "custom_field:Owner".to_string(),
+                    Some(format!("{LINE_AGENT}, {person}, {published}, Dana")),
+                    Some(format!("{person}, {published}, Dana")),
+                    Some(person.clone())
+                ),
+            ]
+        );
+        assert_eq!(
+            crate::drop_agents_outside_space(&mut conn, "project-a")
+                .await
+                .unwrap(),
+            0
+        );
     });
 }

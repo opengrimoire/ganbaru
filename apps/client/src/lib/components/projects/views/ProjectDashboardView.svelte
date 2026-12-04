@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
+  import Bot from "@lucide/svelte/icons/bot";
   import CircleDashed from "@lucide/svelte/icons/circle-dashed";
   import Diamond from "@lucide/svelte/icons/diamond";
   import X from "@lucide/svelte/icons/x";
@@ -46,6 +47,7 @@
     type DashboardRange,
     type DashboardWeekTotal,
   } from "$lib/projects/dashboard";
+  import { isAgentParticipantId } from "$lib/chat/agents/agent-participant-id";
   import { assigneePeople } from "$lib/projects/assignees";
   import { useProjects } from "$lib/stores/projects.svelte";
   import { getTheme } from "$lib/stores/theme.svelte";
@@ -114,7 +116,7 @@
   let root = $state<HTMLDivElement>();
 
   $effect(() => {
-    if (projectId) projectPeople.ensure(projectId);
+    if (projectId) projectPeople.ensureAgents(projectId);
   });
 
   const labels = $derived(projectId ? projectPeople.labels(projectId) : undefined);
@@ -279,6 +281,7 @@
     const label = labels?.(personId) ?? null;
     const person = knownPeople.find((entry) => entry.personId === personId) ?? null;
     if (label?.isSelf ?? person?.isSelf) return t("contacts.you");
+    if (isAgentParticipantId(personId)) return label?.name ?? t("projects.assignees.removedAgent");
     return label?.name ?? person?.name ?? t("projects.assignees.formerPerson");
   }
 
@@ -430,6 +433,8 @@
   {@const person = knownPeople.find((entry) => entry.personId === item.key)}
   {#if person}
     <SharePersonAvatar personKey={person.personKey} name={item.label} hue={person.hue} isSelf={person.isSelf} size={18} />
+  {:else if isAgentParticipantId(item.key)}
+    <Bot class="size-4.5 shrink-0 text-muted-foreground" aria-hidden="true" />
   {:else}
     <CircleDashed class="size-4.5 shrink-0 text-muted-foreground" aria-hidden="true" />
   {/if}

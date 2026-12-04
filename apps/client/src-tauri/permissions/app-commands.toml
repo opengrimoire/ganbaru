@@ -716,6 +716,7 @@ commands.allow = [
   "projects_search_linkable_events",
   "projects_set_group_collapsed",
   "projects_set_project_lifecycle",
+  "projects_task_agents",
   "projects_unbind_working_folder",
   "projects_unlink_task_event",
   "projects_unlink_task_tag",

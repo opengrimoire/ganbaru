@@ -753,6 +753,11 @@ impl Judge {
                 Some(_) => return Ok(Some(PARTICIPANT)),
             }
         }
+        for (owned, column) in rule.owned_mentions {
+            if !owned_rows_name_participants(table, change, owned, column) {
+                return Ok(Some(PARTICIPANT));
+            }
+        }
         // An attribution names the writer, or keeps what the row held, as clearing the source
         // item of a note keeps its proposer.
         for column in rule.attributed {
@@ -1320,6 +1325,44 @@ fn written<'c>(table: &TableSpec, change: &'c Change, column: &str) -> Option<&'
         .iter()
         .find(|value| value.group == group.id)
         .and_then(|value| value.value.fields().get(index))
+}
+
+/// Whether every row of owned table `owned` that `change` writes holds null or a participant any
+/// person may point at in `column`: a person, or an agent published by anyone. A blob that does
+/// not decode names no one.
+fn owned_rows_name_participants(
+    table: &TableSpec,
+    change: &Change,
+    owned: &str,
+    column: &str,
+) -> bool {
+    table.groups.iter().all(|group| {
+        let Some((index, spec)) = group
+            .owned_tables()
+            .iter()
+            .enumerate()
+            .find(|(_, spec)| spec.table == owned)
+        else {
+            return true;
+        };
+        let Some(position) = spec.columns.iter().position(|spec| spec.name == column) else {
+            return true;
+        };
+        let Some(value) = change.groups.iter().find(|value| value.group == group.id) else {
+            return true;
+        };
+        match value.value.fields().get(group.columns().len() + index) {
+            None | Some(Field::Null) => true,
+            Some(Field::Blob(bytes)) => crate::codec::decode(spec, bytes).is_ok_and(|rows| {
+                rows.iter().all(|row| match row.fields.get(position) {
+                    None | Some(Field::Null) => true,
+                    Some(Field::Text(text)) => participant_person(text).is_some(),
+                    Some(_) => false,
+                })
+            }),
+            Some(_) => false,
+        }
+    })
 }
 
 /// Whether a field names the person with contact id `person_id`, or with `on_behalf` an agent

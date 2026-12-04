@@ -440,7 +440,7 @@ fn push_order(
 
 /// Preserve numeric ordering and use option names when sorting a custom property.
 fn push_custom_column_sort(query: &mut sqlx::QueryBuilder<sqlx::Sqlite>, field_id: &str) {
-    query.push("COALESCE((SELECT COALESCE(fv.number_value, fv.checkbox_value, NULLIF(fv.date_value, ''), NULLIF(LOWER(fv.text_value), ''), (SELECT LOWER(COALESCE(pv.name, pv.person_id)) FROM project_custom_field_person_values pv WHERE pv.value_key = fv.sync_key ORDER BY pv.ordinal LIMIT 1)) FROM project_custom_field_values fv WHERE fv.task_id = t.id AND fv.field_id = ")
+    query.push("COALESCE((SELECT COALESCE(fv.number_value, fv.checkbox_value, NULLIF(fv.date_value, ''), NULLIF(LOWER(fv.text_value), ''), (SELECT LOWER(COALESCE(pv.name, pv.person_id, pv.agent_id)) FROM project_custom_field_person_values pv WHERE pv.value_key = fv.sync_key ORDER BY pv.ordinal LIMIT 1)) FROM project_custom_field_values fv WHERE fv.task_id = t.id AND fv.field_id = ")
         .push_bind(field_id)
         .push(" LIMIT 1), (SELECT GROUP_CONCAT(name, ', ') FROM (SELECT LOWER(o.name) AS name FROM project_custom_field_values ov JOIN project_custom_field_option_values sel ON sel.value_key = ov.sync_key JOIN project_custom_field_options o ON o.id = sel.option_id AND o.field_id = ov.field_id WHERE ov.task_id = t.id AND ov.field_id = ")
         .push_bind(field_id).push(" ORDER BY o.order_key, o.id)))");
@@ -530,13 +530,13 @@ async fn load_people_for_task_ids(
         return Ok(Vec::new());
     }
     let mut query = sqlx::QueryBuilder::<sqlx::Sqlite>::new(
-        "SELECT task_id, role, person_id, created_at FROM project_task_people WHERE task_id IN (",
+        "SELECT task_id, role, participant_id, created_at FROM project_task_people WHERE task_id IN (",
     );
     let mut separated = query.separated(", ");
     for task_id in task_ids {
         separated.push_bind(task_id);
     }
-    separated.push_unseparated(") ORDER BY task_id, created_at, role, person_id");
+    separated.push_unseparated(") ORDER BY task_id, created_at, role, participant_id");
     query
         .build_query_as::<ProjectTaskPersonRow>()
         .fetch_all(pool)

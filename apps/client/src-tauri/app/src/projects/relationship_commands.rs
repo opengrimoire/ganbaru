@@ -62,15 +62,15 @@ pub async fn projects_unlink_task_tag<R: Runtime>(
     relationship_commands::unlink_task_tag(&pool, task_id, tag_id).await
 }
 
-/// Adds a person to a task in `role`. The person must hold access to the task's project, see
-/// [`guard::require_assignable`].
+/// Names a person or an agent on a task in `role`. A person must hold access to the task's project
+/// and an agent must be one it can use, see [`guard::require_assignable`].
 #[tauri::command]
 pub async fn projects_add_task_person<R: Runtime>(
     app: AppHandle<R>,
     db_url: String,
     task_id: String,
     role: TaskPersonRole,
-    person_id: String,
+    participant_id: String,
 ) -> Result<ProjectsMutationRows, String> {
     let pool = connect_sqlite(app, db_url).await?;
     guard::require(
@@ -78,18 +78,18 @@ pub async fn projects_add_task_person<R: Runtime>(
         &[SharedWrite::under(TASK_PEOPLE_TABLE, TASKS_TABLE, &task_id)],
     )
     .await?;
-    guard::require_assignable(&pool, &task_id, &person_id).await?;
-    task_people::add_task_person(&pool, role, task_id, person_id).await
+    guard::require_assignable(&pool, &task_id, &participant_id).await?;
+    task_people::add_task_person(&pool, role, task_id, participant_id).await
 }
 
-/// Takes a person out of `role` on a task, whether or not they still hold access to its project.
+/// Takes a person or an agent out of `role` on a task, whether or not the project still offers them.
 #[tauri::command]
 pub async fn projects_remove_task_person<R: Runtime>(
     app: AppHandle<R>,
     db_url: String,
     task_id: String,
     role: TaskPersonRole,
-    person_id: String,
+    participant_id: String,
 ) -> Result<ProjectsMutationRows, String> {
     let pool = connect_sqlite(app, db_url).await?;
     guard::require(
@@ -97,7 +97,7 @@ pub async fn projects_remove_task_person<R: Runtime>(
         &[SharedWrite::under(TASK_PEOPLE_TABLE, TASKS_TABLE, &task_id)],
     )
     .await?;
-    task_people::remove_task_person(&pool, role, task_id, person_id).await
+    task_people::remove_task_person(&pool, role, task_id, participant_id).await
 }
 
 /// Links a task to a Calendar event. The link and the event's project live in Calendar tables,

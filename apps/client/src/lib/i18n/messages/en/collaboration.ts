@@ -183,6 +183,10 @@ export const collaboration = {
       codeCopied: (date: string) => `Code copied. It works once and expires ${date}.`,
       codeCopiedNoExpiry: "Code copied. It works once.",
       ownershipOffered: (name: string) => `Ownership offer sent to ${name}`,
+      agentsRemoved: (count: number) =>
+        pluralCategory("en", count) === "one"
+          ? "Shared, with 1 local agent taken off its tasks since members can't use it"
+          : `Shared, with ${count} local agents taken off its tasks since members can't use them`,
     },
     error: {
       invalid_code: "That invitation code isn't valid",

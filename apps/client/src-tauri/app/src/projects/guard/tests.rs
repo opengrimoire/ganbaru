@@ -392,7 +392,7 @@ async fn copy_into_shared(who: u8) -> Result<ProjectTaskCopy, String> {
     for role in ["assignee", "reviewer"] {
         for person_id in [4, 9] {
             sqlx::query(
-                "INSERT INTO project_task_people (task_id, role, person_id, sync_key)
+                "INSERT INTO project_task_people (task_id, role, participant_id, sync_key)
                  VALUES (?1, ?2, ?3, ?2 || '-' || ?3)",
             )
             .bind(format!("{PRIVATE}-task"))
@@ -424,4 +424,192 @@ async fn a_copy_needs_edit_tasks_under_the_destination_and_keeps_its_members_onl
     let copy = copy_into_shared(3).await.expect("an editor copies");
     assert_eq!(copy.dropped_assignees, vec![person(9).contact_id()]);
     assert_eq!(copy.dropped_reviewers, vec![person(9).contact_id()]);
+}
+
+/// The participant id of a local agent numbered `seed`.
+fn local_agent_id(seed: u8) -> String {
+    format!("agent:{}", format!("{seed:02x}").repeat(16))
+}
+
+/// The id person `owner` publishes its agent `seed` under.
+fn published_agent_id(owner: u8, seed: u8) -> String {
+    ganbaru_sync_contracts::chat_agents::published_agent_key(
+        &person(owner).contact_id(),
+        &local_agent_id(seed),
+    )
+    .unwrap()
+}
+
+async fn insert_local_agent(pool: &SqlitePool, seed: u8, name: &str, archived: bool) {
+    sqlx::query(
+        "INSERT INTO chat_participants
+            (id, participant_kind, display_name, archived_at, created_at, updated_at)
+         VALUES (?, 'ai_agent', ?, ?, ?, ?)",
+    )
+    .bind(local_agent_id(seed))
+    .bind(name)
+    .bind(archived.then_some(CREATED))
+    .bind(CREATED)
+    .bind(CREATED)
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO chat_agents (participant_id, provider_family_id, created_at, updated_at)
+         VALUES (?, 'codex', ?, ?)",
+    )
+    .bind(local_agent_id(seed))
+    .bind(CREATED)
+    .bind(CREATED)
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+async fn publish_agent(pool: &SqlitePool, id: SpaceId, owner: u8, seed: u8, name: &str) {
+    sqlx::query(
+        "INSERT INTO collab_space_agents
+           (space_id, person_id, agent_id, name, hue, provider_label, sync_key)
+         VALUES (?, ?, ?, ?, 120, 'Codex', ?)",
+    )
+    .bind(id.to_hex())
+    .bind(person(owner).contact_id())
+    .bind(published_agent_id(owner, seed))
+    .bind(name)
+    .bind(format!("space-agent:{owner}:{seed}"))
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+async fn name_on_task(pool: &SqlitePool, task: &str, participant_id: &str) {
+    sqlx::query(
+        "INSERT INTO project_task_people (task_id, role, participant_id, sync_key)
+         VALUES (?1, 'assignee', ?2, ?1 || '-' || ?2)",
+    )
+    .bind(task)
+    .bind(participant_id)
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn a_personal_task_takes_this_persons_agents_that_are_not_archived() {
+    let pool = migrated_memory_pool().await;
+    shared_project(&pool, "active").await;
+    insert_local_agent(&pool, 1, "Builder", false).await;
+    insert_local_agent(&pool, 2, "Retired", true).await;
+    publish_agent(&pool, space(2), 4, 3, "Shared helper").await;
+    let task = format!("{PRIVATE}-task");
+    assert_eq!(
+        require_assignable(&pool, &task, &local_agent_id(1)).await,
+        Ok(())
+    );
+    for refused in [
+        local_agent_id(2),
+        published_agent_id(4, 3),
+        local_agent_id(9),
+    ] {
+        assert_eq!(
+            require_assignable(&pool, &task, &refused).await,
+            Err(NOT_ASSIGNABLE.into()),
+            "{refused}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_shared_task_takes_only_the_agents_its_active_members_published() {
+    for state in ["active", "pending"] {
+        let pool = migrated_memory_pool().await;
+        let id = shared_project(&pool, state).await;
+        insert_identity(&pool, 3).await;
+        insert_local_agent(&pool, 1, "Builder", false).await;
+        publish_agent(&pool, id, 4, 3, "Shared helper").await;
+        publish_agent(&pool, id, 2, 5, "Former helper").await;
+        sqlx::query(
+            "UPDATE sync_people SET removed_revision = 2 WHERE space_id = ? AND person_key = ?",
+        )
+        .bind(id.as_bytes().as_slice())
+        .bind(person(2).as_bytes().as_slice())
+        .execute(&pool)
+        .await
+        .unwrap();
+        let task = format!("{SHARED}-task");
+        assert_eq!(
+            require_all_assignable(&pool, &task, &[&published_agent_id(4, 3)]).await,
+            Ok(()),
+            "{state}"
+        );
+        for refused in [local_agent_id(1), published_agent_id(2, 5)] {
+            assert_eq!(
+                require_assignable(&pool, &task, &refused).await,
+                Err(NOT_ASSIGNABLE.into()),
+                "{state} {refused}"
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn the_agent_listing_offers_candidates_then_named_agents_the_project_no_longer_offers() {
+    let pool = migrated_memory_pool().await;
+    let id = shared_project(&pool, "active").await;
+    insert_identity(&pool, 3).await;
+    insert_local_agent(&pool, 1, "Builder", false).await;
+    insert_local_agent(&pool, 2, "Retired", true).await;
+    publish_agent(&pool, id, 4, 3, "Shared helper").await;
+    name_on_task(&pool, &format!("{PRIVATE}-task"), &local_agent_id(2)).await;
+    name_on_task(&pool, &format!("{SHARED}-task"), &local_agent_id(1)).await;
+    name_on_task(&pool, &format!("{SHARED}-task"), &local_agent_id(7)).await;
+
+    let personal = crate::projects::task_agents::task_agents(&pool, PRIVATE)
+        .await
+        .unwrap();
+    let listed = personal
+        .iter()
+        .map(|agent| {
+            (
+                agent.participant_id.clone(),
+                agent.name.clone(),
+                agent.assignable,
+            )
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        listed,
+        vec![
+            (local_agent_id(1), Some("Builder".into()), true),
+            (local_agent_id(2), Some("Retired".into()), false),
+        ]
+    );
+
+    let shared = crate::projects::task_agents::task_agents(&pool, SHARED)
+        .await
+        .unwrap();
+    let listed = shared
+        .iter()
+        .map(|agent| {
+            (
+                agent.participant_id.clone(),
+                agent.name.clone(),
+                agent.hue,
+                agent.assignable,
+            )
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        listed,
+        vec![
+            (
+                published_agent_id(4, 3),
+                Some("Shared helper".into()),
+                Some(120),
+                true
+            ),
+            (local_agent_id(7), None, None, false),
+            (local_agent_id(1), Some("Builder".into()), None, false),
+        ]
+    );
 }

@@ -294,14 +294,14 @@ describe("ProjectLoadedDataIndex", () => {
   it("lists a task's people per role, oldest first, apart from the other role", () => {
     const snapshot = nestedFixture();
     snapshot.taskPeople = [
-      { taskId: "task-a", role: "reviewer", personId: "person:cy", createdAt: "2026-07-11T00:00:03.000Z" },
-      { taskId: "task-a", role: "assignee", personId: "person:bo", createdAt: "2026-07-11T00:00:02.000Z" },
-      { taskId: "task-a", role: "assignee", personId: "person:ana", createdAt: "2026-07-11T00:00:01.000Z" },
-      { taskId: "task-a", role: "reviewer", personId: "person:ana", createdAt: "2026-07-11T00:00:04.000Z" },
-      { taskId: "task-b", role: "assignee", personId: "person:dee", createdAt },
+      { taskId: "task-a", role: "reviewer", kind: "person", participantId: "person:cy", createdAt: "2026-07-11T00:00:03.000Z" },
+      { taskId: "task-a", role: "assignee", kind: "person", participantId: "person:bo", createdAt: "2026-07-11T00:00:02.000Z" },
+      { taskId: "task-a", role: "assignee", kind: "person", participantId: "person:ana", createdAt: "2026-07-11T00:00:01.000Z" },
+      { taskId: "task-a", role: "reviewer", kind: "person", participantId: "person:ana", createdAt: "2026-07-11T00:00:04.000Z" },
+      { taskId: "task-b", role: "assignee", kind: "person", participantId: "person:dee", createdAt },
     ];
     const people = (taskId: string, role: ProjectTaskPersonRole) =>
-      indexed.taskPeopleForTask(snapshot, taskId, role).map((row) => row.personId);
+      indexed.taskPeopleForTask(snapshot, taskId, role).map((row) => row.participantId);
 
     expect(people("task-a", "assignee")).toEqual(["person:ana", "person:bo"]);
     expect(people("task-a", "reviewer")).toEqual(["person:cy", "person:ana"]);

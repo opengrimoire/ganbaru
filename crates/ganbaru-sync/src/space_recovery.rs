@@ -157,8 +157,10 @@ impl Engine {
         }
         let rows = sqlx::query(
             "SELECT space_id, table_id, row_key, reason FROM sync_baseline_verdicts
-             WHERE reason IS NOT NULL ORDER BY space_id, table_id, row_key",
+             WHERE reason IS NOT NULL AND reason <> ?
+             ORDER BY space_id, table_id, row_key",
         )
+        .bind(crate::seal::baseline::REMOVED_MEMBER)
         .fetch_all(&mut *conn)
         .await?;
         for row in rows {

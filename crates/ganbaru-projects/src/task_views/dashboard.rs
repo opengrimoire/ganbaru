@@ -140,10 +140,10 @@ fn push_slices(
                 " AND NOT EXISTS(SELECT 1 FROM project_task_people a WHERE a.task_id = t.id AND a.role = 'assignee')",
             );
         }
-        Some(person_id) => {
+        Some(participant_id) => {
             query
-                .push(" AND EXISTS(SELECT 1 FROM project_task_people a WHERE a.task_id = t.id AND a.role = 'assignee' AND a.person_id = ")
-                .push_bind(person_id)
+                .push(" AND EXISTS(SELECT 1 FROM project_task_people a WHERE a.task_id = t.id AND a.role = 'assignee' AND a.participant_id = ")
+                .push_bind(participant_id)
                 .push(")");
         }
         None => {}
@@ -266,7 +266,7 @@ async fn dashboard_breakdown(
         ProjectDashboardDimension::Priority => ("m.priority", ""),
         ProjectDashboardDimension::Type => ("m.task_type", ""),
         ProjectDashboardDimension::Assignee => (
-            "COALESCE(a.person_id, '')",
+            "COALESCE(a.participant_id, '')",
             " LEFT JOIN project_task_people a ON a.task_id = m.id AND a.role = 'assignee'",
         ),
         ProjectDashboardDimension::Tag => (

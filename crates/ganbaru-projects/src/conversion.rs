@@ -74,9 +74,9 @@ const KEYED_TABLES: [KeyedTable; 7] = [
     },
     KeyedTable {
         table: "project_task_people",
-        parts: &["task_id", "role", "person_id"],
+        parts: &["task_id", "role", "participant_id"],
         derive: |parts| match parts {
-            [task, role, person] => task_person_key(task, role, person),
+            [task, role, participant] => task_person_key(task, role, participant),
             _ => Err(format!(
                 "expected three task person key columns, found {}",
                 parts.len()

@@ -1,11 +1,11 @@
 <!--
   @component
   The people a task names, on a task detail row, a list cell, or a board card: an avatar stack that opens a picker of
-  the people with access to the task's project, a floating menu on desktop and a bottom sheet on phones. It edits a
-  built-in role (assignees or reviewers) or a person custom field. Every target follows the same rules: only active
-  members can be added, a former member stays listed until taken off, and the picker says in one sentence why it
-  cannot change anything when that is so. A person field also lists people outside the project by name, which can be
-  added and removed there.
+  the people with access to the task's project and the Chat agents it can use, a floating menu on desktop and a bottom
+  sheet on phones. It edits a built-in role (assignees or reviewers) or a person custom field. Every target follows the
+  same rules: only active members and the agents the project can use can be added, a former member or an agent that is
+  no longer available stays listed until taken off, and the picker says in one sentence why it cannot change anything
+  when that is so. A person field also lists people outside the project by name, which can be added and removed there.
 -->
 <script lang="ts">
   import { tick } from "svelte";
@@ -19,6 +19,8 @@
   import PersonAvatar from "$lib/components/contacts/PersonAvatar.svelte";
   import AvatarCountTile from "$lib/components/profile/AvatarCountTile.svelte";
   import SharePersonAvatar from "$lib/components/sharing/SharePersonAvatar.svelte";
+  import type { ChatParticipantRead } from "$lib/chat/contracts";
+  import { loadChatParticipantAvatar, type ChatParticipantAvatarComponent } from "./agent-avatar-loader";
   import type { EventColor } from "$lib/calendar/types";
   import { formatList, formatNumber } from "$lib/i18n/formatters";
   import { getLocalization } from "$lib/i18n/translator.svelte";
@@ -46,6 +48,7 @@
     type PeopleTarget,
     type PersonHolder,
   } from "$lib/projects/assignees";
+  import type { ProjectTaskAgent } from "$lib/projects/types";
   import { getProjectPeople } from "$lib/stores/project-people.svelte";
   import { useProjects } from "$lib/stores/projects.svelte";
   import { cn } from "$lib/utils";
@@ -96,11 +99,26 @@
   let outsideDraft = $state("");
   let nextToken = 0;
 
+  /** The Chat avatar agents draw once it loads; until then, or if it fails, an agent shows its initial. */
+  let agentAvatar = $state.raw<ChatParticipantAvatarComponent | null>(null);
+
   $effect(() => {
-    people.ensure(projectId);
+    people.ensureAgents(projectId);
   });
 
-  const peopleView = $derived(assigneePeople(people.read(projectId), people.ownPerson()));
+  $effect(() => {
+    if (agentAvatar !== null || !showsAgents) return;
+    loadChatParticipantAvatar().then(
+      (component) => {
+        agentAvatar = component;
+      },
+      (error: unknown) => {
+        console.error("load Chat participant avatar failed", error);
+      },
+    );
+  });
+
+  const peopleView = $derived(assigneePeople(people.read(projectId), people.ownPerson(), people.agents(projectId)));
   const targetText = $derived.by(() => {
     if (target.kind === "field") {
       return {
@@ -154,21 +172,25 @@
   const entries = $derived<AssigneeEntry[]>(triggerView.phase === "ready" ? triggerView.entries : []);
   const unreadCount = $derived(triggerView.phase === "ready" ? 0 : triggerView.count);
   const former = $derived(formerAssignees(entries));
+  const formerPeople = $derived(former.filter((entry) => entry.kind === "person"));
+  const formerAgents = $derived(former.filter((entry) => entry.kind === "agent"));
+  const offeredAgents = $derived(candidates?.agents.filter((agent) => agent.assignable) ?? []);
+  const showsAgents = $derived(entries.some((entry) => entry.kind === "agent") || (open && offeredAgents.length > 0));
   const stackItems = $derived<StackItem[]>([
-    ...entries.map((entry): StackItem => ({ key: `member:${entry.personId}`, kind: "member", entry })),
+    ...entries.map((entry): StackItem => ({ key: `${entry.kind}:${entry.participantId}`, kind: "member", entry })),
     ...Array.from({ length: unreadCount }, (_, index): StackItem => ({ key: `unread:${index}`, kind: "unread" })),
     ...outsideNames.map((name): StackItem => ({ key: `outside:${name}`, kind: "outside", name })),
   ]);
   const stack = $derived(assigneeStack(stackItems));
   const taskChange = $derived(assigneeChangeFor(change, taskId));
-  const holderIds = $derived(new Set(holders.map((holder) => holder.personId)));
+  const holderIds = $derived(new Set(holders.map((holder) => holder.participantId)));
   const blockMessage = $derived.by(() => {
     if (taskId === null) return targetText.saveFirst;
     if (candidates?.block === "no_edit_access") return targetText.noEditAccess;
     if (candidates?.block === "no_identity") return targetText.noIdentity;
     return null;
   });
-  /** Outside names need no identity, only a saved task and the right to edit it. */
+  /** Agents and outside names need no identity, only a saved task and the right to edit it. */
   const outsideBlocked = $derived(disabled || taskId === null || candidates?.block === "no_edit_access");
   const avatarSize = $derived(appearance === "cell" ? CELL_AVATAR_SIZE : appearance === "card" ? CARD_AVATAR_SIZE : PROPERTY_AVATAR_SIZE);
   const triggerName = $derived(unreadCount === 0 && stackItems.length === 1 ? stackItemName(stackItems[0]) : null);
@@ -186,7 +208,25 @@
   }
 
   function entryName(entry: AssigneeEntry): string {
+    if (entry.kind === "agent") return entry.agent?.name ?? t("projects.assignees.removedAgent");
     return entry.person === null ? t("projects.assignees.formerPerson") : personName(entry.person);
+  }
+
+  /** The Chat participant an agent entry's avatar draws, which resolves its model icon from the Chat agents. */
+  function agentParticipant(entry: AssigneeEntry & { kind: "agent" }): ChatParticipantRead {
+    return {
+      id: entry.participantId,
+      kind: "ai_agent",
+      displayName: entryName(entry),
+      avatar: { schemaVersion: 1, value: {} },
+      revision: 0,
+      archivedAt: null,
+    };
+  }
+
+  /** The entry an offered agent's picker row stands for. */
+  function agentEntry(agent: ProjectTaskAgent): AssigneeEntry {
+    return { kind: "agent", participantId: agent.participantId, agent, assignable: agent.assignable };
   }
 
   function stackItemName(item: StackItem): string {
@@ -207,13 +247,15 @@
       const current = projects.customFieldValueForTask(task, target.field.id)?.personEntries ?? [];
       return projects.saveCustomFieldValue(personFieldValueUpdate(task, target.field.id, applyPeopleEdit(current, edit)));
     }
-    if (edit.kind !== "member") return Promise.resolve();
+    if (edit.kind === "outside") return Promise.resolve();
+    const participantId = edit.kind === "member" ? edit.personId : edit.agentId;
     return edit.action === "assign"
-      ? projects.addTaskPerson(task, target.role, edit.personId)
-      : projects.removeTaskPerson(task, target.role, edit.personId);
+      ? projects.addTaskPerson(task, target.role, participantId)
+      : projects.removeTaskPerson(task, target.role, participantId);
   }
 
   async function openPicker(): Promise<void> {
+    people.refreshAgents(projectId);
     open = true;
     await tick();
     (panel?.querySelector<HTMLElement>("[data-assignee-row]:not(:disabled), [data-assignee-focus]") ?? panel)?.focus();
@@ -246,9 +288,10 @@
     }
   }
 
-  function toggle(personId: string): void {
+  function toggle(entry: AssigneeEntry): void {
     if (taskChange.phase === "saving") return;
-    void run({ kind: "member", personId, action: assigneeToggle(holders, personId) });
+    const action = assigneeToggle(holders, entry.participantId);
+    void run(entry.kind === "agent" ? { kind: "agent", agentId: entry.participantId, action } : { kind: "member", personId: entry.participantId, action });
   }
 
   function removeOutside(name: string): void {
@@ -268,8 +311,12 @@
     return run(taskChange.edit);
   }
 
-  /** Whether no member can change; a running change only holds the rows, so focus stays where it is. */
-  function rowsBlocked(): boolean {
+  /**
+   * Whether an entry of `kind` cannot change; a running change only holds the rows, so focus stays where it is. Agents
+   * need no person identity, so only a missing edit right holds them.
+   */
+  function rowsBlocked(kind: AssigneeEntry["kind"]): boolean {
+    if (kind === "agent") return outsideBlocked;
     return disabled || blockMessage !== null;
   }
 
@@ -290,7 +337,16 @@
 </script>
 
 {#snippet avatar(entry: AssigneeEntry, size: number)}
-  {#if entry.person === null}
+  {#if entry.kind === "agent"}
+    {#if agentAvatar}
+      {@const AgentAvatar = agentAvatar}
+      <AgentAvatar participant={agentParticipant(entry)} {size} />
+    {:else}
+      <span class="grid shrink-0 place-items-center rounded-[22%] bg-muted text-muted-foreground" style={`width:${size}px;height:${size}px`} aria-hidden="true">
+        {entryName(entry).slice(0, 1).toLocaleUpperCase()}
+      </span>
+    {/if}
+  {:else if entry.person === null}
     <span class="grid shrink-0 place-items-center rounded-[22%] bg-muted text-muted-foreground" style={`width:${size}px;height:${size}px`} aria-hidden="true">
       <UserRound size={Math.round(size * 0.65)} strokeWidth={1.75} />
     </span>
@@ -317,18 +373,18 @@
 {/snippet}
 
 {#snippet personRow(entry: AssigneeEntry, detail: string | null)}
-  {@const checked = holderIds.has(entry.personId)}
-  {@const saving = taskChange.phase === "saving" && peopleEditTouchesMember(taskChange.edit, entry.personId)}
+  {@const checked = holderIds.has(entry.participantId)}
+  {@const saving = taskChange.phase === "saving" && peopleEditTouchesMember(taskChange.edit, entry.participantId)}
   <button
     type="button"
     role="menuitemcheckbox"
     aria-checked={checked}
     class="menu-item"
-    disabled={rowsBlocked()}
+    disabled={rowsBlocked(entry.kind)}
     aria-disabled={taskChange.phase === "saving"}
     aria-busy={saving}
-    data-assignee-row={entry.personId}
-    onclick={() => toggle(entry.personId)}
+    data-assignee-row={entry.participantId}
+    onclick={() => toggle(entry)}
   >
     {@render avatar(entry, MENU_AVATAR_SIZE)}
     <span class="grid min-w-0 flex-1">
@@ -390,7 +446,7 @@
     <Loading layout="rows" rows={2} label={t("projects.assignees.loading")} />
   {:else if peopleView.phase === "failed"}
     <Notice
-      message={peopleView.failure.source === "identity" ? t("projects.assignees.identityFailed") : t("projects.assignees.readFailed")}
+      message={peopleView.failure.source === "identity" ? t("projects.assignees.identityFailed") : peopleView.failure.source === "agents" ? t("projects.assignees.agentsFailed") : t("projects.assignees.readFailed")}
       onRetry={() => people.reload(projectId)}
     />
   {:else}
@@ -399,12 +455,22 @@
     {/if}
     <div class="flex flex-col" role="menu" aria-label={targetText.label} tabindex="-1">
       {#each peopleView.candidates.people as person (person.personId)}
-        {@render personRow({ personId: person.personId, person, assignable: true }, null)}
+        {@render personRow({ kind: "person", participantId: person.personId, person, assignable: true }, null)}
       {/each}
-      {#if former.length > 0}
+      {#if formerPeople.length > 0}
         <div role="separator" class="menu-separator"></div>
-        {#each former as entry (entry.personId)}
+        {#each formerPeople as entry (entry.participantId)}
           {@render personRow(entry, t("projects.assignees.former"))}
+        {/each}
+      {/if}
+      {#if offeredAgents.length > 0 || formerAgents.length > 0}
+        <div role="separator" class="menu-separator"></div>
+        <div class="menu-label" role="presentation">{t("projects.assignees.agents")}</div>
+        {#each offeredAgents as agent (agent.participantId)}
+          {@render personRow(agentEntry(agent), null)}
+        {/each}
+        {#each formerAgents as entry (entry.participantId)}
+          {@render personRow(entry, t("projects.assignees.agentUnavailable"))}
         {/each}
       {/if}
     </div>

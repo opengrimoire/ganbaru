@@ -728,14 +728,14 @@ export function createProjectStoreActions(context: ProjectStoreActionContext) {
     await commitMutation(`task-tag:${taskId}:${tagId}`, () => unlinkProjectTaskTag(taskId, tagId));
   }
 
-  /** Adds `personId` to the task in `role`; the native side refuses a person without project access. */
-  async function addTaskPerson(taskId: string, role: ProjectTaskPersonRole, personId: string): Promise<void> {
-    await commitMutation(`task-person:${taskId}:${role}:${personId}`, () => addProjectTaskPerson(taskId, role, personId));
+  /** Adds person or agent `participantId` to the task in `role`; the native side refuses one the project cannot name. */
+  async function addTaskPerson(taskId: string, role: ProjectTaskPersonRole, participantId: string): Promise<void> {
+    await commitMutation(`task-person:${taskId}:${role}:${participantId}`, () => addProjectTaskPerson(taskId, role, participantId));
   }
 
-  /** Takes `personId` out of `role` on the task. */
-  async function removeTaskPerson(taskId: string, role: ProjectTaskPersonRole, personId: string): Promise<void> {
-    await commitMutation(`task-person:${taskId}:${role}:${personId}`, () => removeProjectTaskPerson(taskId, role, personId));
+  /** Takes `participantId` out of `role` on the task. */
+  async function removeTaskPerson(taskId: string, role: ProjectTaskPersonRole, participantId: string): Promise<void> {
+    await commitMutation(`task-person:${taskId}:${role}:${participantId}`, () => removeProjectTaskPerson(taskId, role, participantId));
   }
 
   async function addAndLinkTaskTag(task: ProjectTask, name: string): Promise<void> {

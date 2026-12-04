@@ -111,7 +111,7 @@ async fn dress_source(pool: &SqlitePool, people: &[String]) {
     for role in ["assignee", "reviewer"] {
         for person_id in people {
             sqlx::query(
-                "INSERT INTO project_task_people (task_id, role, person_id, sync_key)
+                "INSERT INTO project_task_people (task_id, role, participant_id, sync_key)
                  VALUES ('task-a', ?1, ?2, ?1 || '-' || ?2)",
             )
             .bind(role)
@@ -223,7 +223,7 @@ fn copy_keeps_the_task_fields_and_maps_its_rows_to_the_destination() {
             "only tags the destination names"
         );
         let people: Vec<String> = sqlx::query_scalar(
-            "SELECT person_id FROM project_task_people WHERE task_id = ? AND role = 'assignee'",
+            "SELECT participant_id FROM project_task_people WHERE task_id = ? AND role = 'assignee'",
         )
         .bind(&copy.task_id)
         .fetch_all(&pool)
@@ -231,7 +231,7 @@ fn copy_keeps_the_task_fields_and_maps_its_rows_to_the_destination() {
         .unwrap();
         assert_eq!(people, vec![kept.clone()]);
         let reviewers: Vec<String> = sqlx::query_scalar(
-            "SELECT person_id FROM project_task_people WHERE task_id = ? AND role = 'reviewer'",
+            "SELECT participant_id FROM project_task_people WHERE task_id = ? AND role = 'reviewer'",
         )
         .bind(&copy.task_id)
         .fetch_all(&pool)

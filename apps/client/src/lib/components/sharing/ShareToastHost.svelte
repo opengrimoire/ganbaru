@@ -25,6 +25,8 @@
           : t("collaboration.share.toast.codeCopied", formatDateLabel(localization.locale, Date.parse(entry.expiresAt), { dateStyle: "medium", timeStyle: "short" }));
       case "ownershipOffered":
         return t("collaboration.share.toast.ownershipOffered", entry.name ?? t("collaboration.share.unknownPerson"));
+      case "agentsRemoved":
+        return t("collaboration.share.toast.agentsRemoved", entry.count);
     }
   }
 

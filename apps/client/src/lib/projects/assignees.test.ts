@@ -11,6 +11,9 @@ import {
   assigneeToggle,
   assigneeTrigger,
   assigneeFailureReason,
+  beginAgentsRead,
+  IDLE_AGENTS_READ,
+  settleAgentsRead,
   formerAssignees,
   IDLE_ASSIGNEE_CHANGE,
   peopleEditTouchesMember,
@@ -23,8 +26,9 @@ import {
   type OwnPerson,
   type OwnPersonRead,
   type PeopleEdit,
+  type ProjectAgentsRead,
 } from "./assignees";
-import type { ProjectCustomFieldPersonEntry, ProjectTaskPerson } from "./types";
+import type { ProjectCustomFieldPersonEntry, ProjectTaskAgent, ProjectTaskPerson } from "./types";
 
 const scope = { kind: "project", rootKey: "p1" } as const;
 const own: OwnPerson = { personId: "person:own", personKey: "key-own" };
@@ -68,7 +72,7 @@ function access(overrides: Partial<ScopeAccess> = {}): ScopeAccess {
 }
 
 function assignee(personId: string): ProjectTaskPerson {
-  return { taskId: "t1", role: "assignee", personId, createdAt: "2026-11-27T10:00:00.000Z" };
+  return { taskId: "t1", role: "assignee", kind: "person", participantId: personId, createdAt: "2026-11-27T10:00:00.000Z" };
 }
 
 const team = access({
@@ -94,7 +98,7 @@ describe("assignee candidates", () => {
   it("offers only the viewer in a project that is not shared, and nobody before an identity exists", () => {
     const privateAccess = access({ sharing: "private", members: [] });
     expect(assigneeCandidates(privateAccess, own)).toMatchObject({ people: [{ personId: "person:own", isSelf: true, name: null }], block: null });
-    expect(assigneeCandidates(privateAccess, null)).toEqual({ people: [], known: [], block: "no_identity" });
+    expect(assigneeCandidates(privateAccess, null)).toEqual({ people: [], known: [], agents: [], block: "no_identity" });
   });
 });
 
@@ -103,12 +107,12 @@ describe("assignee entries", () => {
 
   it("matches assignees to people and marks who can no longer be assigned", () => {
     const entries = assigneeEntries([assignee("person:ana"), assignee("person:gone"), assignee("person:stranger")], candidates);
-    expect(entries.map((entry) => [entry.personId, entry.person?.name ?? null, entry.assignable])).toEqual([
+    expect(entries.map((entry) => [entry.participantId, entry.kind === "person" ? (entry.person?.name ?? null) : null, entry.assignable])).toEqual([
       ["person:ana", "person:ana", true],
       ["person:gone", "person:gone", false],
       ["person:stranger", null, false],
     ]);
-    expect(formerAssignees(entries).map((entry) => entry.personId)).toEqual(["person:gone", "person:stranger"]);
+    expect(formerAssignees(entries).map((entry) => entry.participantId)).toEqual(["person:gone", "person:stranger"]);
   });
 
   it("toggles to unassign only someone already assigned", () => {
@@ -158,7 +162,7 @@ describe("assignee trigger", () => {
 
   it("names the assignees once the people are read", () => {
     const trigger = assigneeTrigger({ phase: "ready", candidates: assigneeCandidates(team, own) }, assignees);
-    expect(trigger.phase === "ready" && trigger.entries.map((entry) => [entry.personId, entry.person?.name ?? null, entry.assignable])).toEqual([
+    expect(trigger.phase === "ready" && trigger.entries.map((entry) => [entry.participantId, entry.kind === "person" ? (entry.person?.name ?? null) : null, entry.assignable])).toEqual([
       ["person:ana", "person:ana", true],
       ["person:gone", "person:gone", false],
     ]);
@@ -221,7 +225,7 @@ describe("person field entries", () => {
 
   it("splits members from outside names in order", () => {
     const entries = [dana, ana, { kind: "outside", name: "Eli" } as const];
-    expect(personFieldMembers(entries)).toEqual([{ personId: "person:ana" }]);
+    expect(personFieldMembers(entries)).toEqual([{ kind: "person", participantId: "person:ana" }]);
     expect(personFieldOutsideNames(entries)).toEqual(["Dana", "Eli"]);
     expect(personFieldMembers([])).toEqual([]);
   });
@@ -258,5 +262,74 @@ describe("person field entries", () => {
     expect(peopleEditTouchesMember({ kind: "member", personId: "person:ana", action: "assign" }, "person:ana")).toBe(true);
     expect(peopleEditTouchesMember({ kind: "member", personId: "person:ana", action: "assign" }, "person:own")).toBe(false);
     expect(peopleEditTouchesMember({ kind: "outside", name: "person:ana", action: "assign" }, "person:ana")).toBe(false);
+  });
+});
+
+describe("agents beside people", () => {
+  const builderId = `agent:${"0b".repeat(16)}`;
+  const retiredId = `agent:${"0c".repeat(16)}`;
+  const builder: ProjectTaskAgent = { participantId: builderId, name: "Builder", hue: null, assignable: true };
+  const retired: ProjectTaskAgent = { participantId: retiredId, name: null, hue: null, assignable: false };
+  const ownRead: OwnPersonRead = { phase: "ready", person: own };
+  const loaded: AccessRead = { phase: "loaded", scope, access: team };
+  const agentsLoaded: ProjectAgentsRead = { phase: "loaded", agents: [builder, retired] };
+  const agentHolder = (participantId: string): ProjectTaskPerson => ({
+    taskId: "t1", role: "reviewer", kind: "agent", participantId, createdAt: "2026-12-03T10:00:00.000Z",
+  });
+
+  it("waits for the agent read, fails with it, and keeps its last answer through a reload", () => {
+    expect(assigneePeople(loaded, ownRead, IDLE_AGENTS_READ)).toEqual({ phase: "loading" });
+    expect(assigneePeople(loaded, ownRead, { phase: "failed" })).toEqual({ phase: "failed", failure: { source: "agents" } });
+    const reloading = beginAgentsRead(agentsLoaded, 3);
+    expect(assigneePeople(loaded, ownRead, reloading)).toMatchObject({ phase: "ready", candidates: { agents: [builder, retired] } });
+    expect(assigneePeople({ phase: "idle" }, ownRead, agentsLoaded)).toEqual({ phase: "loading" });
+  });
+
+  it("lands only the latest agent read", () => {
+    const first = beginAgentsRead(IDLE_AGENTS_READ, 1);
+    const second = beginAgentsRead(first, 2);
+    expect(settleAgentsRead(second, 1, { phase: "failed" })).toBe(second);
+    expect(settleAgentsRead(second, 2, agentsLoaded)).toBe(agentsLoaded);
+  });
+
+  it("matches agents in stored order beside people and keeps an unavailable agent until it is taken off", () => {
+    const candidates = assigneeCandidates(team, own, [builder, retired]);
+    const entries = assigneeEntries([agentHolder(builderId), assignee("person:ana"), agentHolder(retiredId), agentHolder(`agent:${"0d".repeat(16)}`)], candidates);
+    expect(entries.map((entry) => [entry.kind, entry.participantId, entry.assignable])).toEqual([
+      ["agent", builderId, true],
+      ["person", "person:ana", true],
+      ["agent", retiredId, false],
+      ["agent", `agent:${"0d".repeat(16)}`, false],
+    ]);
+    expect(entries[3]).toMatchObject({ agent: null });
+    expect(formerAssignees(entries).map((entry) => entry.participantId)).toEqual([retiredId, `agent:${"0d".repeat(16)}`]);
+    expect(assigneeToggle([agentHolder(builderId)], builderId)).toBe("unassign");
+  });
+
+  it("offers agents in a project that is not shared even before the viewer has an identity", () => {
+    const privateAccess = access({ sharing: "private", members: [] });
+    expect(assigneeCandidates(privateAccess, null, [builder])).toEqual({ people: [], known: [], agents: [builder], block: "no_identity" });
+  });
+
+  it("names an agent from the agent listing", () => {
+    const sources = { ownPersonId: "person:own", known: [], contacts: [], agents: [builder, retired] };
+    expect(personLabel(builderId, sources)).toEqual({ name: "Builder", isSelf: false });
+    expect(personLabel(retiredId, sources)).toEqual({ name: null, isSelf: false });
+    expect(personLabel(`agent:${"0d".repeat(16)}`, sources)).toBeNull();
+  });
+
+  it("adds, repeats, and takes off agents in a person field without touching members or outside names", () => {
+    const ana: ProjectCustomFieldPersonEntry = { kind: "member", personId: "person:ana" };
+    const agent: ProjectCustomFieldPersonEntry = { kind: "agent", agentId: builderId };
+    const dana: ProjectCustomFieldPersonEntry = { kind: "outside", name: "Dana" };
+    expect(applyPeopleEdit([ana, dana], { kind: "agent", agentId: builderId, action: "assign" })).toEqual([ana, dana, agent]);
+    expect(applyPeopleEdit([agent], { kind: "agent", agentId: builderId, action: "assign" })).toEqual([agent]);
+    expect(applyPeopleEdit([ana, agent, dana], { kind: "agent", agentId: builderId, action: "unassign" })).toEqual([ana, dana]);
+    expect(personFieldMembers([agent, dana, ana])).toEqual([
+      { kind: "agent", participantId: builderId },
+      { kind: "person", participantId: "person:ana" },
+    ]);
+    expect(peopleEditTouchesMember({ kind: "agent", agentId: builderId, action: "assign" }, builderId)).toBe(true);
+    expect(peopleEditTouchesMember({ kind: "agent", agentId: builderId, action: "assign" }, "person:ana")).toBe(false);
   });
 });

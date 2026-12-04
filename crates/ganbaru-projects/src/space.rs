@@ -166,6 +166,39 @@ pub async fn adopt_unattributed_activity(
     Ok(rows.len() as u64)
 }
 
+/// Takes the Chat agents a shared space of project `project_id` could not resolve off its tasks
+/// and out of its person values, and returns how many entries it removed. Sharing a project calls
+/// it before the share is asked, as a copy into another project leaves behind the agents the
+/// destination cannot use.
+///
+/// A personal project names the person's own agents, which no other member can resolve; a space
+/// accepts only people and agents published into it, so the baseline would restate rows every
+/// member's replica refuses. Agents already published into a space stay. Each removal is
+/// recorded in the task's history, and the whole removal is one transaction.
+///
+/// # Errors
+///
+/// Returns a message when a read or write fails; nothing is removed then.
+pub async fn drop_agents_outside_space(
+    conn: &mut SqliteConnection,
+    project_id: &str,
+) -> Result<u64, String> {
+    let keep = |agent_id: &str| {
+        ganbaru_sync_contracts::chat_agents::published_agent_owner(agent_id).is_some()
+    };
+    let mut tx = conn
+        .begin()
+        .await
+        .map_err(|e| format!("begin removing project agents: {e}"))?;
+    let task_people = crate::task_people::drop_task_agents(&mut tx, project_id, keep).await?;
+    let field_entries =
+        crate::custom_fields::drop_person_field_agents(&mut tx, project_id, keep).await?;
+    tx.commit()
+        .await
+        .map_err(|e| format!("commit removing project agents: {e}"))?;
+    Ok(task_people + field_entries)
+}
+
 /// A task change event [`adopt_unattributed_activity`] may adopt.
 #[derive(sqlx::FromRow)]
 struct UnattributedEvent {

@@ -447,6 +447,9 @@ pub(super) fn validate_custom_field_value_update(
             ProjectCustomFieldPersonEntry::Member { person_id } => {
                 crate::person::validate_person_id(person_id, "person_id")?;
             }
+            ProjectCustomFieldPersonEntry::Agent { agent_id } => {
+                crate::person::validate_agent_id(agent_id, "agent_id")?;
+            }
             ProjectCustomFieldPersonEntry::Outside { name } => {
                 require_non_empty(name, "name")?;
                 if name.trim().chars().count() > MAX_PERSON_NAME_CHARS {

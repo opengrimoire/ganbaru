@@ -21,7 +21,7 @@
   const people = $derived(projectPeople.labels(projectId));
 
   $effect(() => {
-    projectPeople.ensure(projectId);
+    projectPeople.ensureAgents(projectId);
   });
 </script>
 

@@ -40,9 +40,8 @@ pub(crate) const PERSONAL_VALUE: &str = "Projects refused (personal_value): remi
 #[cfg_attr(mobile, allow(dead_code))]
 pub(crate) const EXTERNAL_FOLDER: &str =
     "Projects refused (external_folder): a shared project cannot hold a folder of this device";
-/// Refusal for an assignee who holds no access to the project.
-pub(crate) const NOT_ASSIGNABLE: &str =
-    "Projects refused (not_assignable): only a person with access to this project can be assigned";
+/// Refusal for a person without access to the project, or an agent it cannot use.
+pub(crate) const NOT_ASSIGNABLE: &str = "Projects refused (not_assignable): only a person with access to this project or an agent it can use can be named";
 
 /// Refuses unless this person may make every change of `request`, and the request sets no
 /// value a shared project holds only empty. A request that resends the value the row already
@@ -161,41 +160,36 @@ pub(crate) async fn require_external_folder_allowed(
     Ok(())
 }
 
-/// Refuses unless person `person_id` may be assigned task `task_id`, or review it, which follows
-/// the same rule.
+/// Refuses unless `participant_id` may be assigned task `task_id`, or review it, which follows
+/// the same rule. The participant is a person or a Chat agent.
 ///
 /// A task of a personal project takes only this person. A task of a shared space takes a person
 /// whose entry there is active; a space this device is still binding takes only this person, as
-/// its members are not known yet. Removing an assignee or a reviewer needs no such check, so a
-/// person who left the project can still be taken off its tasks.
+/// its members are not known yet. An agent must be one the project can use, see
+/// [`super::task_agents`]. Removing an assignee or a reviewer needs no such check, so a person
+/// who left the project or an agent it no longer offers can still be taken off its tasks.
 pub(crate) async fn require_assignable(
     pool: &SqlitePool,
     task_id: &str,
-    person_id: &str,
+    participant_id: &str,
 ) -> Result<(), String> {
-    let person_id = person_id.trim();
-    let assignable = assignable_people(pool, TASKS_TABLE, task_id.trim()).await?;
-    if assignable.iter().any(|assignable| assignable == person_id) {
-        Ok(())
-    } else {
-        Err(NOT_ASSIGNABLE.to_string())
-    }
+    require_all_assignable(pool, task_id, &[participant_id]).await
 }
 
-/// Refuses unless every person in `person_ids` may be assigned task `task_id`, by the rule of
-/// [`require_assignable`]. A person custom field names its new members this way.
+/// Refuses unless every person or agent in `participant_ids` may be assigned task `task_id`, by
+/// the rule of [`require_assignable`]. A person custom field names its new entries this way.
 pub(crate) async fn require_all_assignable(
     pool: &SqlitePool,
     task_id: &str,
-    person_ids: &[&str],
+    participant_ids: &[&str],
 ) -> Result<(), String> {
-    if person_ids.is_empty() {
+    if participant_ids.is_empty() {
         return Ok(());
     }
-    let assignable = assignable_people(pool, TASKS_TABLE, task_id.trim()).await?;
-    if person_ids
+    let assignable = assignable_participants(pool, TASKS_TABLE, task_id.trim()).await?;
+    if participant_ids
         .iter()
-        .all(|person_id| assignable.iter().any(|known| known == person_id.trim()))
+        .all(|id| assignable.iter().any(|known| known == id.trim()))
     {
         Ok(())
     } else {
@@ -203,18 +197,28 @@ pub(crate) async fn require_all_assignable(
     }
 }
 
-/// The contact ids of the people a task under project `project_id` may be assigned, by the
-/// rules of [`require_assignable`].
+/// The contact ids of the people and the participant ids of the agents a task under project
+/// `project_id` may name, by the rules of [`require_assignable`].
 pub(crate) async fn assignable_in_project(
     pool: &SqlitePool,
     project_id: &str,
 ) -> Result<Vec<String>, String> {
-    assignable_people(pool, PROJECTS_TABLE, project_id.trim()).await
+    assignable_participants(pool, PROJECTS_TABLE, project_id.trim()).await
 }
 
-/// The contact ids of the people a task living with row `key` of `table` may be assigned: this
-/// person for a personal row or a space still binding, the active members for a shared one.
-async fn assignable_people(
+/// The shared space project `project_id` lives in, a space still binding included, or `None`
+/// for a personal project. Refuses a project whose home cannot be confirmed.
+pub(crate) async fn project_home(
+    pool: &SqlitePool,
+    project_id: &str,
+) -> Result<Option<SpaceId>, String> {
+    shared_space(pool, PROJECTS_TABLE, project_id).await
+}
+
+/// The people and agents a task living with row `key` of `table` may name: this person for a
+/// personal row or a space still binding, the active members for a shared one, and the agents
+/// of [`super::task_agents::candidate_agents`].
+async fn assignable_participants(
     pool: &SqlitePool,
     table: TableId,
     key: &str,
@@ -229,21 +233,37 @@ async fn assignable_people(
         .await
         .map_err(|error| format!("resolve Projects space: {error}"))?;
     drop(conn);
-    match home {
-        Home::Personal | Home::Pending(_) => Ok(own_person(pool)
+    let (mut participants, space) = match home {
+        Home::Personal => (own_contact_id(pool).await?, None),
+        Home::Pending(space) => (own_contact_id(pool).await?, Some(space)),
+        Home::Space(space) => (
+            members_of_space(pool, &space, now_ms())
+                .await
+                .map_err(|error| format!("read Projects space access: {error}"))?
+                .iter()
+                .filter(|member| member.status == MemberStatus::Active)
+                .map(|member| member.person.contact_id())
+                .collect(),
+            Some(space),
+        ),
+        Home::Unresolved(_) => return Err(UNRESOLVED.to_string()),
+    };
+    participants.extend(
+        super::task_agents::candidate_agents(pool, space.as_ref())
             .await?
-            .map(|own| own.contact_id())
             .into_iter()
-            .collect()),
-        Home::Space(space) => Ok(members_of_space(pool, &space, now_ms())
-            .await
-            .map_err(|error| format!("read Projects space access: {error}"))?
-            .iter()
-            .filter(|member| member.status == MemberStatus::Active)
-            .map(|member| member.person.contact_id())
-            .collect()),
-        Home::Unresolved(_) => Err(UNRESOLVED.to_string()),
-    }
+            .map(|agent| agent.participant_id),
+    );
+    Ok(participants)
+}
+
+/// This person's contact id, or nothing while the vault has no person identity.
+async fn own_contact_id(pool: &SqlitePool) -> Result<Vec<String>, String> {
+    Ok(own_person(pool)
+        .await?
+        .map(|own| own.contact_id())
+        .into_iter()
+        .collect())
 }
 
 /// Refuses unless this person may change working folder row `folder_id`.

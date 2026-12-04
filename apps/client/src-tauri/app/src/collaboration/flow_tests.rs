@@ -32,6 +32,8 @@ use std::time::Duration;
 pub(super) const VAULT_ID: &str = "vault-flow";
 const DEVICE_ID: &str = "device-flow-desktop";
 const TIMESTAMP: &str = "2027-01-01T00:00:00.000Z";
+/// A local Chat agent no member of a shared space can resolve.
+const LOCAL_AGENT: &str = "agent:0123456789abcdef0123456789abcdef";
 /// Most passes a command waits through before the test fails.
 pub(super) const MAX_PASSES: usize = 20;
 
@@ -997,6 +999,14 @@ async fn a_project_share_brings_in_earlier_shares_and_a_removal_takes_its_people
             .any(|(key, actor)| key == "activity-date" && actor.is_none()),
         "a refused share adopts nothing"
     );
+    ganbaru_projects::task_people::add_task_person(
+        &pool,
+        ganbaru_projects::task_people::TaskPersonRole::Assignee,
+        "task-planned".to_string(),
+        LOCAL_AGENT.to_string(),
+    )
+    .await
+    .expect("assign a local agent");
     let folder = |key: &str| ScopeTarget {
         kind: ScopeKind::NotesFolder,
         root_key: key.to_string(),
@@ -1062,26 +1072,43 @@ async fn a_project_share_brings_in_earlier_shares_and_a_removal_takes_its_people
     )
     .await
     .expect("share the project");
-    let effects = serde_json::to_value(&outcome).expect("serialize the outcome");
+    let outcome = serde_json::to_value(&outcome).expect("serialize the outcome");
+    let effects = &outcome["earlierShares"];
     assert_eq!(
         effects[0]["effect"], "joined",
         "the anchor sequenced the link before the command answered: {effects}"
     );
     assert_eq!(effects[1]["effect"], "kept_separate", "{effects}");
     assert_eq!(
+        outcome["removedAgents"], 1,
+        "the share takes off the local agent no member can resolve: {outcome}"
+    );
+    let assigned: Vec<String> =
+        sqlx::query_scalar("SELECT participant_id FROM project_task_people")
+            .fetch_all(&pool)
+            .await
+            .expect("read the task people");
+    assert!(assigned.is_empty(), "{assigned:?}");
+    assert_eq!(
         task_activity(&pool).await,
-        ["updated:start_date"],
-        "the share forgets the personal event activity and keeps the task's dates"
+        [
+            "updated:assignees",
+            "updated:assignees",
+            "updated:start_date"
+        ],
+        "the share forgets the personal event activity, keeps the task's dates, and records the \
+         agent it took off"
     );
-    let adopted = task_activity_actors(&pool).await;
-    assert_eq!(adopted.len(), 1);
-    let (key, actor) = &adopted[0];
-    assert_eq!(actor.as_deref(), Some(own.contact_id().as_str()));
-    assert!(
-        ganbaru_sync_contracts::key_commits_to(key, &own.contact_id()),
-        "the share records the sharer as the actor of history with none, under the sharer's key: \
-         {key}"
-    );
+    let history = task_activity_actors(&pool).await;
+    assert_eq!(history.len(), 3);
+    for (key, actor) in &history {
+        assert_eq!(actor.as_deref(), Some(own.contact_id().as_str()));
+        assert!(
+            ganbaru_sync_contracts::key_commits_to(key, &own.contact_id()),
+            "the share records the sharer as the actor of history with none, under the \
+             sharer's key: {key}"
+        );
+    }
     let shared_view = access_after_passes(&host, &runtime, &pool, &project, &alice, |view| {
         view["sharing"] == "shared"
     })

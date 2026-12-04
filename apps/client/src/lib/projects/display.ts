@@ -6,6 +6,7 @@ import {
   pickReadableForeground,
   relativeLuminance,
 } from "$lib/color/math";
+import { isAgentParticipantId } from "$lib/chat/agents/agent-participant-id";
 import { isPersonId } from "$lib/contacts/person-id";
 import type { Translate } from "$lib/i18n/translator.svelte";
 import { resolveAppTokens, type Theme } from "$lib/themes";
@@ -197,25 +198,31 @@ export function projectTaskHistoryFieldLabel(fieldName: string, t: Translate): s
   return fieldName;
 }
 
-/** Resolves a person id from task history to how the interface names them; null when no source names them. */
+/** Resolves a person or agent id from task history to how the interface names them; null when no source names them. */
 export type PersonLabelLookup = (personId: string) => PersonLabel | null;
 
 const NO_PERSON_LABELS: PersonLabelLookup = () => null;
 
-/** The name of person `personId` inside a history sentence, or the localized fallback when nothing names them. */
-function historyPersonName(personId: string, people: PersonLabelLookup, t: Translate): string {
-  return people(personId)?.name ?? t("projects.history.someone");
+/**
+ * The name of person or agent `participantId` inside a history sentence, or the localized fallback when nothing names
+ * them.
+ */
+function historyPersonName(participantId: string, people: PersonLabelLookup, t: Translate): string {
+  const name = people(participantId)?.name;
+  if (name) return name;
+  return isAgentParticipantId(participantId) ? t("projects.history.removedAgent") : t("projects.history.someone");
 }
 
 /**
- * A custom field value inside a history sentence. A person field records its entries as a list of person ids and
- * outside names, so each person id reads as that person's name, or as you.
+ * A custom field value inside a history sentence. A person field records its entries as a list of person ids, agent
+ * ids, and outside names, so each person id reads as that person's name, or as you, and each agent id as the agent's
+ * name.
  */
 function historyCustomFieldValue(value: string, people: PersonLabelLookup, t: Translate): string {
   return value
     .split(", ")
     .map((part) => {
-      if (!isPersonId(part)) return part;
+      if (!isPersonId(part) && !isAgentParticipantId(part)) return part;
       return people(part)?.isSelf ? t("contacts.you") : historyPersonName(part, people, t);
     })
     .join(", ");

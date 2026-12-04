@@ -32,7 +32,7 @@ Tags are project-local labeled colors with stable identity and order. A device r
 
 ## Custom fields
 
-Projects support text, number, select, multi-select, status, date, person, files, checkbox, URL, phone, and email custom fields. Select-like fields own stable options. A person field holds several people: members picked with the same rules and picker as assignees, and outside names typed for people without access to the project. Number values are exact decimals with at most six decimal places; input with more precision, exponents, or out-of-range values is rejected rather than rounded. Schema changes validate existing values, and deleting a field requires confirmation before its values are removed.
+Projects support text, number, select, multi-select, status, date, person, files, checkbox, URL, phone, and email custom fields. Select-like fields own stable options. A person field holds several entries: members and Chat agents picked with the same rules and picker as assignees, and outside names typed for people without access to the project. Number values are exact decimals with at most six decimal places; input with more precision, exponents, or out-of-range values is rejected rather than rounded. Schema changes validate existing values, and deleting a field requires confirmation before its values are removed.
 
 ## Project templates
 

@@ -342,12 +342,12 @@ table 110 project_custom_field_values replicated key sync_key rule any
   group 0 immutable task_id:row_key->104:cascade field_id:row_key->108:cascade
   group 1 coupled text_value:optional_text(..=65536) number_value:optional_integer(-9223372036854775808..=9223372036854775807) date_value:optional_text(..=32) checkbox_value:optional_integer(0..=1)
     owned project_custom_field_option_values parent value_key ordinal ordinal rows 1000 codec generic option_id:row_key->109:cascade
-    owned project_custom_field_person_values parent value_key ordinal ordinal rows 100 codec generic person_id:optional_text(..=128) name:optional_text(..=200)
+    owned project_custom_field_person_values parent value_key ordinal ordinal rows 100 codec generic person_id:optional_text(..=128) agent_id:optional_text(..=128) name:optional_text(..=200)
   group 2 max updated_at:timestamp
   group 3 register
   check text_value,number_value,date_value,checkbox_value within 1
   scope under task_id
-  write edit_tasks in space field_id->108
+  write edit_tasks owned mentions project_custom_field_person_values.agent_id in space field_id->108
 table 111 project_task_change_events replicated key id rule any
   creator bound key
   publish when NOT (event_type IN ('scheduled', 'event_unlinked') AND field_name IS 'event_id')
@@ -376,12 +376,12 @@ table 114 project_custom_emojis replicated key id rule any
   group 4 max updated_at:timestamp
   scope personal
 table 115 project_task_people replicated key sync_key rule any
-  derived key exists 2 inputs task_id,role,person_id prefix task-person
-  group 0 immutable task_id:row_key->104:cascade role:text(..=32) person_id:row_key
+  derived key exists 2 inputs task_id,role,participant_id prefix task-person
+  group 0 immutable task_id:row_key->104:cascade role:text(..=32) participant_id:row_key
   group 1 register created_at:timestamp
   group 2 register
   scope under task_id
-  write edit_tasks
+  write edit_tasks mentions participant_id
 table 116 collab_placements replicated key id rule any
   group 0 immutable created_at:timestamp
   group 1 reference 96 set_null group_id:optional_row_key

@@ -174,6 +174,16 @@ describe("task history people", () => {
     expect(projectTaskHistoryEventLabel(change({ fieldName: "unmapped_field", oldValue: ana, newValue: "x" }), t, named)).toBe(`unmapped_field: ${ana} to x`);
   });
 
+  it("names agents a task or a person field names, and a removed agent when nothing names it", () => {
+    const builder = `agent:${"0b".repeat(16)}`;
+    const removed = `agent:${"0c".repeat(16)}`;
+    const named: PersonLabelLookup = (participantId) => (participantId === builder ? { name: "Builder", isSelf: false } : null);
+    expect(projectTaskHistoryEventLabel(change({ newValue: builder }), t, named)).toBe("Assigned to Builder");
+    expect(projectTaskHistoryEventLabel(change({ fieldName: "reviewers", oldValue: removed }), t, named)).toBe("Took a removed agent off reviewers");
+    const field = change({ fieldName: "custom_field:Owner", newValue: `${builder}, Dana, ${removed}` });
+    expect(projectTaskHistoryEventLabel(field, t, named)).toBe("Owner: empty to Builder, Dana, a removed agent");
+  });
+
   it("adds the person who made a change after its time, and leaves an event without an actor as the time only", () => {
     expect(projectTaskHistoryMeta(change({ actorPersonId: "person:ana" }), "Today", t, people)).toBe("Today, by Ana");
     expect(projectTaskHistoryMeta(change({ actorPersonId: "person:own" }), "Today", t, people)).toBe("Today, by you");

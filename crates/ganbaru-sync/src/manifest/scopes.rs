@@ -178,6 +178,10 @@ pub struct WriteRule {
     /// Columns that name a Chat participant someone points at: any person or any published
     /// agent, whoever owns it.
     pub mentions: &'static [&'static str],
+    /// Columns of owned child tables, by owned table and column, whose rows name any person or
+    /// any published agent, like [`Self::mentions`]. Every row of the owned table in a written
+    /// group value is checked.
+    pub owned_mentions: &'static [(&'static str, &'static str)],
     /// Columns that attribute the row to a participant: a create names the writer's person, an
     /// agent the writer published, or no one, and a later write keeps the value it saw or
     /// clears it.
@@ -232,6 +236,7 @@ impl WriteRule {
             on_behalf: false,
             participants: &[],
             mentions: &[],
+            owned_mentions: &[],
             attributed: &[],
             parent_author: false,
             parent_creator: false,
@@ -349,6 +354,15 @@ impl WriteRule {
     pub const fn mentions(self, columns: &'static [&'static str]) -> Self {
         Self {
             mentions: columns,
+            ..self
+        }
+    }
+
+    /// The same rule, with the rows of owned tables naming any person or published agent in
+    /// the paired columns, by owned table and column.
+    pub const fn owned_mentions(self, columns: &'static [(&'static str, &'static str)]) -> Self {
+        Self {
+            owned_mentions: columns,
             ..self
         }
     }
@@ -629,7 +643,7 @@ pub const PROJECTS: &[TableScope] = &[
     under(
         projects::TASK_PEOPLE_TABLE,
         &[column("task_id")],
-        EDIT_TASKS,
+        EDIT_TASKS.mentions(&["participant_id"]),
     ),
     under(
         projects::DEPENDENCIES_TABLE,
@@ -650,7 +664,9 @@ pub const PROJECTS: &[TableScope] = &[
     under(
         projects::VALUES_TABLE,
         &[column("task_id")],
-        EDIT_TASKS.in_space(&[("field_id", projects::FIELDS_TABLE)]),
+        EDIT_TASKS
+            .in_space(&[("field_id", projects::FIELDS_TABLE)])
+            .owned_mentions(&[(projects::PERSON_VALUES_OWNED, "agent_id")]),
     ),
     under(
         projects::CHANGE_EVENTS_TABLE,
@@ -1319,6 +1335,14 @@ impl Manifest {
             if !write.mentions.is_empty() {
                 let _ = write!(line, " mentions {}", write.mentions.join(","));
             }
+            if !write.owned_mentions.is_empty() {
+                let columns: Vec<String> = write
+                    .owned_mentions
+                    .iter()
+                    .map(|(owned, column)| format!("{owned}.{column}"))
+                    .collect();
+                let _ = write!(line, " owned mentions {}", columns.join(","));
+            }
             if !write.attributed.is_empty() {
                 let _ = write!(line, " attributed {}", write.attributed.join(","));
             }
@@ -1420,6 +1444,22 @@ fn write_problems(table: &TableSpec, rule: ScopeRule, write: WriteRule) -> Vec<S
     {
         if !has_column(column) {
             problems.push(format!("participant column {column} is not a column"));
+        }
+    }
+    for (owned, column) in write.owned_mentions {
+        let found = table
+            .groups
+            .iter()
+            .flat_map(|group| group.owned_tables())
+            .find(|spec| spec.table == *owned);
+        match found {
+            None => problems.push(format!("owned mention table {owned} is not owned")),
+            Some(spec) if !spec.columns.iter().any(|spec| spec.name == *column) => {
+                problems.push(format!(
+                    "owned mention column {owned}.{column} is not a column"
+                ));
+            }
+            Some(_) => {}
         }
     }
     let columns = write

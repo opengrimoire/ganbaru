@@ -22,13 +22,13 @@ use sqlx::SqlitePool;
 use std::collections::HashSet;
 
 /// Custom field values with the entries of a person value as a JSON array of
-/// `[person_id, name]` pairs in `person_entries`. Callers append a `WHERE` clause over `value` and
-/// an order.
+/// `[person_id, agent_id, name]` triples in `person_entries`. Callers append a `WHERE` clause over
+/// `value` and an order.
 pub(crate) const CUSTOM_FIELD_VALUES_SQL: &str =
     "SELECT value.task_id, value.field_id, value.text_value, value.number_value,
             value.date_value, value.checkbox_value, value.updated_at,
-            (SELECT json_group_array(json_array(entry.person_id, entry.name))
-             FROM (SELECT person_id, name FROM project_custom_field_person_values
+            (SELECT json_group_array(json_array(entry.person_id, entry.agent_id, entry.name))
+             FROM (SELECT person_id, agent_id, name FROM project_custom_field_person_values
                    WHERE value_key = value.sync_key ORDER BY ordinal) AS entry) AS person_entries
      FROM project_custom_field_values AS value";
 
@@ -163,7 +163,7 @@ async fn custom_field_value_label(
     match field.field_type.as_str() {
         "person" => {
             let entries = sqlx::query_scalar::<_, String>(
-                "SELECT COALESCE(entry.person_id, entry.name)
+                "SELECT COALESCE(entry.person_id, entry.agent_id, entry.name)
                  FROM project_custom_field_person_values AS entry
                  JOIN project_custom_field_values AS value ON value.sync_key = entry.value_key
                  WHERE value.task_id = ? AND value.field_id = ?
@@ -478,17 +478,24 @@ async fn write_stored_value(
         .map_err(|e| format!("clear custom field person values: {e}"))?;
     for (ordinal, entry) in stored.people.iter().enumerate() {
         let ordinal = i64::try_from(ordinal).map_err(|_| "too many person entries".to_string())?;
-        let (person_id, name) = match entry {
-            ProjectCustomFieldPersonEntry::Member { person_id } => (Some(person_id.as_str()), None),
-            ProjectCustomFieldPersonEntry::Outside { name } => (None, Some(name.as_str())),
+        let (person_id, agent_id, name) = match entry {
+            ProjectCustomFieldPersonEntry::Member { person_id } => {
+                (Some(person_id.as_str()), None, None)
+            }
+            ProjectCustomFieldPersonEntry::Agent { agent_id } => {
+                (None, Some(agent_id.as_str()), None)
+            }
+            ProjectCustomFieldPersonEntry::Outside { name } => (None, None, Some(name.as_str())),
         };
         sqlx::query(
-            "INSERT INTO project_custom_field_person_values (value_key, ordinal, person_id, name)
-             VALUES (?, ?, ?, ?)",
+            "INSERT INTO project_custom_field_person_values
+                (value_key, ordinal, person_id, agent_id, name)
+             VALUES (?, ?, ?, ?, ?)",
         )
         .bind(&value_key)
         .bind(ordinal)
         .bind(person_id)
+        .bind(agent_id)
         .bind(name)
         .execute(&mut **tx)
         .await
@@ -497,8 +504,8 @@ async fn write_stored_value(
     Ok(())
 }
 
-/// The entries of a person value in their first order, trimmed, with repeats of a person id or of
-/// an outside name dropped.
+/// The entries of a person value in their first order, trimmed, with repeats of a person id, an
+/// agent id, or an outside name dropped.
 fn distinct_person_entries(
     entries: &[ProjectCustomFieldPersonEntry],
 ) -> Vec<ProjectCustomFieldPersonEntry> {
@@ -511,6 +518,11 @@ fn distinct_person_entries(
                     person_id: person_id.trim().to_string(),
                 }
             }
+            ProjectCustomFieldPersonEntry::Agent { agent_id } => {
+                ProjectCustomFieldPersonEntry::Agent {
+                    agent_id: agent_id.trim().to_string(),
+                }
+            }
             ProjectCustomFieldPersonEntry::Outside { name } => {
                 ProjectCustomFieldPersonEntry::Outside {
                     name: name.trim().to_string(),
@@ -521,17 +533,19 @@ fn distinct_person_entries(
         .collect()
 }
 
-/// The person ids a person value update names that the task's value does not hold yet, so a
-/// caller can check only the people it adds and a former member already listed can stay.
+/// The person and agent ids a person value update names that the task's value does not hold yet,
+/// so a caller can check only the participants it adds and a former member or a removed agent
+/// already listed can stay.
 pub async fn added_person_entry_ids(
     pool: &SqlitePool,
     value: &ProjectCustomFieldValueUpdate,
 ) -> Result<Vec<String>, String> {
     let stored = sqlx::query_scalar::<_, String>(
-        "SELECT entry.person_id
+        "SELECT COALESCE(entry.person_id, entry.agent_id)
          FROM project_custom_field_person_values AS entry
          JOIN project_custom_field_values AS value ON value.sync_key = entry.value_key
-         WHERE value.task_id = ? AND value.field_id = ? AND entry.person_id IS NOT NULL",
+         WHERE value.task_id = ? AND value.field_id = ?
+           AND COALESCE(entry.person_id, entry.agent_id) IS NOT NULL",
     )
     .bind(value.task_id.trim())
     .bind(value.field_id.trim())
@@ -543,9 +557,10 @@ pub async fn added_person_entry_ids(
         .iter()
         .filter_map(|entry| match entry {
             ProjectCustomFieldPersonEntry::Member { person_id } => Some(person_id.trim()),
+            ProjectCustomFieldPersonEntry::Agent { agent_id } => Some(agent_id.trim()),
             ProjectCustomFieldPersonEntry::Outside { .. } => None,
         })
-        .filter(|person_id| !stored.iter().any(|kept| kept == person_id))
+        .filter(|id| !stored.iter().any(|kept| kept == id))
         .map(str::to_string)
         .collect())
 }
@@ -977,4 +992,63 @@ pub async fn update_custom_field_value(
     .map_err(|e| format!("load custom field option value mutation result: {e}"))?;
     mutation.task_change_events = latest_task_change_events(pool, value.task_id.trim()).await?;
     Ok(mutation)
+}
+
+/// Takes every agent entry that `keep` refuses out of the person values of project
+/// `project_id`, keeping the other entries in order and recording each changed value in its
+/// task's history, and returns the number of entries removed. A value left with no entry is
+/// cleared.
+pub(crate) async fn drop_person_field_agents(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    project_id: &str,
+    keep: impl Fn(&str) -> bool,
+) -> Result<u64, String> {
+    let values = sqlx::query_as::<_, ProjectCustomFieldValueRow>(sqlx::AssertSqlSafe(format!(
+        "{CUSTOM_FIELD_VALUES_SQL}
+         JOIN project_custom_fields AS field ON field.id = value.field_id
+         WHERE field.project_id = ? AND field.field_type = 'person'
+           AND EXISTS (SELECT 1 FROM project_custom_field_person_values AS entry
+                       WHERE entry.value_key = value.sync_key AND entry.agent_id IS NOT NULL)
+         ORDER BY value.task_id, value.field_id"
+    )))
+    .bind(project_id)
+    .fetch_all(&mut **tx)
+    .await
+    .map_err(|e| format!("load project person values: {e}"))?;
+    let mut removed = 0;
+    for value in values {
+        let kept: Vec<ProjectCustomFieldPersonEntry> = value
+            .person_entries
+            .iter()
+            .filter(|entry| match entry {
+                ProjectCustomFieldPersonEntry::Agent { agent_id } => keep(agent_id),
+                _ => true,
+            })
+            .cloned()
+            .collect();
+        let dropped = value.person_entries.len() - kept.len();
+        if dropped == 0 {
+            continue;
+        }
+        let field = custom_field_by_id(tx, &value.field_id).await?;
+        let old_value = custom_field_value_label(tx, &value.task_id, &field).await?;
+        let stored = StoredValue {
+            people: kept,
+            ..StoredValue::default()
+        };
+        write_stored_value(tx, &value.task_id, &field.id, &stored).await?;
+        let new_value = custom_field_value_label(tx, &value.task_id, &field).await?;
+        insert_task_field_change_event(
+            tx,
+            &value.task_id,
+            "updated",
+            &custom_field_history_name(&field),
+            old_value,
+            new_value,
+            None,
+        )
+        .await?;
+        removed += dropped as u64;
+    }
+    Ok(removed)
 }

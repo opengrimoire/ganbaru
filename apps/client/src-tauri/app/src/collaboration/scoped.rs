@@ -989,6 +989,17 @@ pub struct ShareSummaryView {
     earlier_shares: Vec<EarlierShareView>,
 }
 
+/// What a share did: to each share made earlier inside a project, and how many Chat agents it
+/// took off the project's tasks and person fields because the new space could not resolve them.
+#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ShareOutcomeView {
+    /// The shares made earlier inside the project and what the share did to each.
+    pub(super) earlier_shares: Vec<EarlierShareView>,
+    /// How many agent entries the share removed from the project's tasks and person values.
+    pub(super) removed_agents: u64,
+}
+
 /// One share made earlier inside a project, as the share summary and the share command name it.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -1293,14 +1304,14 @@ pub(super) fn plan_withdraw(
 /// may be on by then. A scope whose root lives in a shared space becomes a child space of it when the
 /// [`ChildSpaces`] switch is open, as the released one is. Sharing a project brings in the
 /// shares made earlier inside it, except those named in `keep_separate`, and returns what it did
-/// to each.
+/// to each and how many Chat agents it took off the project because the space cannot resolve them.
 #[cfg(desktop)]
 #[tauri::command]
 pub async fn collaboration_share<R: Runtime>(
     app: AppHandle<R>,
     scope: ScopeRequest,
     keep_separate: Option<Vec<ScopeRequest>>,
-) -> Result<Vec<EarlierShareView>, CollaborationError> {
+) -> Result<ShareOutcomeView, CollaborationError> {
     let target = ScopeTarget::parse(&scope)?;
     let keep_separate = parse_keep_separate(keep_separate.as_deref().unwrap_or_default())?;
     let pool = crate::contacts::contacts_pool(&app).await?;
@@ -1346,7 +1357,9 @@ pub(super) async fn share(
     scopes: &ShareableScopes,
     child_spaces: ChildSpaces,
 ) -> Result<Vec<EarlierShareView>, CollaborationError> {
-    share_keeping_separate(pool, runtime, target, caller, scopes, child_spaces, &[]).await
+    share_keeping_separate(pool, runtime, target, caller, scopes, child_spaces, &[])
+        .await
+        .map(|outcome| outcome.earlier_shares)
 }
 
 /// The share: a kind the build does not open is not shareable and a scope that already belongs
@@ -1355,10 +1368,12 @@ pub(super) async fn share(
 /// `child_spaces` is open, see [`found_child`]. The coordinator's sync pass founds the space,
 /// refusing a root whose rows its baseline cannot restate.
 ///
-/// A project forgets its Calendar event activity and adopts its task history that names no actor
-/// before the pass is asked, see [`forget_event_activity`] and [`adopt_unattributed_activity`],
+/// A project takes off the Chat agents the space cannot resolve, forgets its Calendar event
+/// activity, and adopts its task history that names no actor before the pass is asked, see
+/// [`drop_agents_outside_space`], [`forget_event_activity`], and [`adopt_unattributed_activity`],
 /// and once founded asks each earlier share inside it to follow it, see [`adopt_earlier_shares`].
-/// A founding the pass refuses afterwards leaves the activity forgotten and the history adopted.
+/// A founding the pass refuses afterwards leaves the agents removed, the activity forgotten, and
+/// the history adopted.
 #[cfg(desktop)]
 pub(super) async fn share_keeping_separate(
     pool: &SqlitePool,
@@ -1368,13 +1383,15 @@ pub(super) async fn share_keeping_separate(
     scopes: &ShareableScopes,
     child_spaces: ChildSpaces,
     keep_separate: &[(ScopeKind, String)],
-) -> Result<Vec<EarlierShareView>, CollaborationError> {
+) -> Result<ShareOutcomeView, CollaborationError> {
     let root = unshared_root(pool, target, scopes).await?;
     match founding(pool, &root, caller, child_spaces, now_ms()).await? {
         Err(block) => Err(block.refusal()),
         Ok(None) => {
             let project = (target.kind == ScopeKind::Project).then_some(target.root_key.as_str());
+            let mut removed_agents = 0;
             if let Some(project) = project {
+                removed_agents = drop_agents_outside_space(pool, project).await?;
                 forget_event_activity(pool, project).await?;
                 adopt_unattributed_activity(pool, project, caller).await?;
             }
@@ -1383,9 +1400,9 @@ pub(super) async fn share_keeping_separate(
             publish_context(pool, &charter).await;
             await_bound(pool, target).await?;
             let Some(project) = project else {
-                return Ok(Vec::new());
+                return Ok(ShareOutcomeView::default());
             };
-            adopt_earlier_shares(
+            let earlier_shares = adopt_earlier_shares(
                 pool,
                 runtime,
                 charter.charter.space,
@@ -1393,7 +1410,11 @@ pub(super) async fn share_keeping_separate(
                 caller,
                 keep_separate,
             )
-            .await
+            .await?;
+            Ok(ShareOutcomeView {
+                earlier_shares,
+                removed_agents,
+            })
         }
         Ok(Some(parent)) => {
             found_child(
@@ -1406,9 +1427,27 @@ pub(super) async fn share_keeping_separate(
             )
             .await?;
             await_bound(pool, target).await?;
-            Ok(Vec::new())
+            Ok(ShareOutcomeView::default())
         }
     }
+}
+
+/// Takes off the tasks and person values of project `project_id` the Chat agents a shared space
+/// cannot resolve, recording each removal in task history, and returns how many it removed.
+#[cfg(desktop)]
+async fn drop_agents_outside_space(
+    pool: &SqlitePool,
+    project_id: &str,
+) -> Result<u64, CollaborationError> {
+    let mut conn = pool
+        .acquire()
+        .await
+        .map_err(|error| CollaborationError::Failed(format!("acquire a connection: {error}")))?;
+    ganbaru_projects::drop_agents_outside_space(&mut conn, project_id)
+        .await
+        .map_err(|error| {
+            CollaborationError::Failed(format!("remove agents the space cannot resolve: {error}"))
+        })
 }
 
 /// Forgets the Calendar event activity of the tasks of project `project_id`, which names

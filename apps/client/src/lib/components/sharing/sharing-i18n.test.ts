@@ -67,6 +67,8 @@ describe("share dialog text", () => {
     expect(toast.left("Garden")).toContain("Garden");
     expect(toast.ownershipOffered("Ana")).toContain("Ana");
     expect(toast.codeCopied("Dec 5")).toContain("Dec 5");
+    expect(toast.agentsRemoved(3)).toContain("3");
+    expect(toast.agentsRemoved(1)).not.toBe(toast.agentsRemoved(2));
   });
 
   it.each(catalogs)("says each connectivity state and lapsed change in one sentence in %s", (_language, collaboration) => {

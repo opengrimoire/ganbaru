@@ -56,6 +56,11 @@ impl Spaces {
     /// Resumes the foundings a failure or crash cut short, see [`Self::resume_foundings`], then
     /// founds the requested shared spaces under the personal space and answers each request
     /// with the charter of its space. Returns whether a request founded one.
+    ///
+    /// The personal captures still pending are sealed first, so the check of what a share
+    /// moves reads every local change written before the request, such as the rows a share
+    /// command takes off a scope just before asking; the pass's own seal may have run before
+    /// that command committed.
     pub(in crate::service) async fn found_requested<H: SyncHost>(
         &mut self,
         personal: &Session<'_, H>,
@@ -64,6 +69,11 @@ impl Spaces {
         records: &RecordExchange,
         requests: Vec<SharedSpaceRequest>,
     ) -> bool {
+        if !requests.is_empty()
+            && let Err(error) = personal.seal_pending(writer, &mut None).await
+        {
+            eprintln!("sync: seal before founding: {error}");
+        }
         self.resume_foundings(personal, manager, records).await;
         let mut founded = false;
         for request in requests {

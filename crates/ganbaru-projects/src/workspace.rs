@@ -338,11 +338,11 @@ async fn load_project_task_people(
     project_id: &str,
 ) -> Result<Vec<ProjectTaskPersonRow>, String> {
     sqlx::query_as::<_, ProjectTaskPersonRow>(
-        "SELECT people.task_id, people.role, people.person_id, people.created_at
+        "SELECT people.task_id, people.role, people.participant_id, people.created_at
          FROM project_task_people AS people
          JOIN project_tasks ON project_tasks.id = people.task_id
          WHERE project_tasks.project_id = ?
-         ORDER BY people.created_at ASC, people.role ASC, people.person_id ASC",
+         ORDER BY people.created_at ASC, people.role ASC, people.participant_id ASC",
     )
     .bind(project_id)
     .fetch_all(pool)

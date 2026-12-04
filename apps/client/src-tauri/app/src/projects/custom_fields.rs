@@ -95,8 +95,8 @@ pub async fn projects_delete_custom_field_option<R: Runtime>(
 }
 
 /// Sets a task's value for a custom field. A person field may name only people who hold access
-/// to the task's project, see [`guard::require_all_assignable`], apart from members it already
-/// names, so a former member stays until taken off.
+/// to the task's project and agents it can use, see [`guard::require_all_assignable`], apart
+/// from entries it already names, so a former member or a removed agent stays until taken off.
 #[tauri::command]
 pub async fn projects_update_custom_field_value<R: Runtime>(
     app: AppHandle<R>,

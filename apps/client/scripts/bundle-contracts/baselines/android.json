@@ -15,7 +15,7 @@
       "roots": [
         "src/lib/components/calendar/CalendarView.svelte"
       ],
-      "maxSourceModules": 256
+      "maxSourceModules": 257
     },
     {
       "name": "projects",
@@ -30,7 +30,7 @@
       "roots": [
         "src/lib/components/notes/NotesView.svelte"
       ],
-      "maxSourceModules": 519
+      "maxSourceModules": 520
     },
     {
       "name": "quick-notes",
@@ -45,17 +45,17 @@
         "src/lib/components/music/MusicPanel.svelte",
         "src/lib/components/music/MusicPlaybackHost.svelte"
       ],
-      "maxSourceModules": 244
+      "maxSourceModules": 245
     },
     {
       "name": "chat",
       "roots": [
         "src/lib/components/chat/ChatWorkspace.svelte"
       ],
-      "maxSourceModules": 493
+      "maxSourceModules": 494
     }
   ],
-  "maxTotalSourceModules": 1700,
+  "maxTotalSourceModules": 1703,
   "requiredMobileModules": [
     "src/main.ts",
     "src/main-mobile.ts",

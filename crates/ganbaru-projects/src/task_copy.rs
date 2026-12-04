@@ -4,10 +4,10 @@
 //! a row. The interface copies it instead and archives the original once the copy commits. The
 //! copy takes fresh ids and keeps only what the destination can hold: title, description, type,
 //! estimate, dates, blocker reason, the milestone mark, the checklist, and the subtasks. Section,
-//! status, priority, and tags map to the destination's own rows; assignees and reviewers stay only
-//! when they may be assigned there. Custom field values, dependencies, Calendar links, and history stay
-//! with the original, and reminders stay behind when the destination is shared, as they are
-//! personal choices a shared project holds only empty.
+//! status, priority, and tags map to the destination's own rows; assignees and reviewers, people
+//! and agents alike, stay only when they may be named there. Custom field values, dependencies,
+//! Calendar links, and history stay with the original, and reminders stay behind when the
+//! destination is shared, as they are personal choices a shared project holds only empty.
 
 use serde::{Deserialize, Serialize};
 use sqlx::{Sqlite, SqlitePool, Transaction};
@@ -52,9 +52,10 @@ pub struct ProjectTaskCopy {
     pub task_id: String,
     /// The ids of the copied subtasks, in the original's section order.
     pub subtask_ids: Vec<String>,
-    /// Person ids assigned on the original who may not be assigned in the destination, sorted.
+    /// Person and agent ids assigned on the original who may not be assigned in the destination,
+    /// sorted.
     pub dropped_assignees: Vec<String>,
-    /// Person ids reviewing the original who may not review in the destination, sorted.
+    /// Person and agent ids reviewing the original who may not review in the destination, sorted.
     pub dropped_reviewers: Vec<String>,
 }
 
@@ -62,7 +63,7 @@ pub struct ProjectTaskCopy {
 /// transaction, keeping only the assignees and reviewers `assignable` names.
 ///
 /// The caller judges access: it confirms the person may add tasks to the destination and
-/// passes the people who may be assigned there.
+/// passes the people and agents who may be named there.
 ///
 /// # Errors
 ///
@@ -266,27 +267,27 @@ impl Copier<'_> {
         copy_id: &str,
     ) -> Result<(), String> {
         let people: Vec<String> = sqlx::query_scalar(
-            "SELECT person_id FROM project_task_people WHERE task_id = ? AND role = ?
-             ORDER BY created_at, person_id",
+            "SELECT participant_id FROM project_task_people WHERE task_id = ? AND role = ?
+             ORDER BY created_at, participant_id",
         )
         .bind(source_id)
         .bind(role.as_str())
         .fetch_all(&mut **tx)
         .await
         .map_err(|e| format!("load project task {} to copy: {e}", role.history_field()))?;
-        for person_id in people {
-            if !self.assignable.contains(&person_id) {
-                self.dropped(role).push(person_id);
+        for participant_id in people {
+            if !self.assignable.contains(&participant_id) {
+                self.dropped(role).push(participant_id);
                 continue;
             }
             sqlx::query(
-                "INSERT INTO project_task_people (task_id, role, person_id, sync_key)
+                "INSERT INTO project_task_people (task_id, role, participant_id, sync_key)
                  VALUES (?, ?, ?, ?)",
             )
             .bind(copy_id)
             .bind(role.as_str())
-            .bind(&person_id)
-            .bind(role.row_key(copy_id, &person_id)?)
+            .bind(&participant_id)
+            .bind(role.row_key(copy_id, &participant_id)?)
             .execute(&mut **tx)
             .await
             .map_err(|e| format!("copy project task {}: {e}", role.history_field()))?;

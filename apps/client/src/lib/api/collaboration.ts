@@ -677,6 +677,23 @@ export function parseEarlierShares(value: unknown, label = "earlier shares"): Ea
   return shares;
 }
 
+/** What a share did: to each share made earlier inside a project, and to the Chat agents its tasks named. */
+export interface ShareOutcome {
+  /** The shares made earlier inside the project and what the share did to each. */
+  earlierShares: EarlierShare[];
+  /** How many agent entries the share took off the project's tasks and person fields, since the space cannot resolve them. */
+  removedAgents: number;
+}
+
+/** Reads what a share did. */
+export function parseShareOutcome(value: unknown, label = "share outcome"): ShareOutcome {
+  const record = readRecord(value, label);
+  return {
+    earlierShares: parseEarlierShares(record.earlierShares, `${label}.earlierShares`),
+    removedAgents: readNonNegativeSafeInteger(record.removedAgents, `${label}.removedAgents`),
+  };
+}
+
 const MAX_HUE = 359;
 
 function readHue(value: unknown, label: string): number {
@@ -898,10 +915,11 @@ export function listSharedScopes(): Promise<SharedScope[]> {
 
 /**
  * Shares the scope as a new space. A kind the build does not open is refused with `not_shareable`. Sharing a project
- * brings in the items shared on their own inside it, except those in `keepSeparate`, and returns what it did to each.
+ * brings in the items shared on their own inside it, except those in `keepSeparate`, and returns what it did to each,
+ * along with how many Chat agents it took off the project's tasks because the space cannot resolve them.
  */
-export function shareScope(scope: ScopeRef, keepSeparate: readonly ScopeRef[] = []): Promise<EarlierShare[]> {
-  return invokeCollaborationChange("collaboration_share", (value) => parseEarlierShares(value), {
+export function shareScope(scope: ScopeRef, keepSeparate: readonly ScopeRef[] = []): Promise<ShareOutcome> {
+  return invokeCollaborationChange("collaboration_share", (value) => parseShareOutcome(value), {
     scope: scopeArg(scope),
     keepSeparate: keepSeparate.map(scopeArg),
   });

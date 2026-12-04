@@ -479,12 +479,28 @@ export type ProjectTaskPersonRole = "assignee" | "reviewer";
 /** Every task person role, in display order. */
 export const PROJECT_TASK_PERSON_ROLES: readonly ProjectTaskPersonRole[] = ["assignee", "reviewer"];
 
-/** A person who takes a part on a task in one role, named by person id. */
+/** What a task person or a person field entry names: a person by person id, or a Chat agent by participant id. */
+export type ProjectParticipantKind = "person" | "agent";
+
+/** A person or a Chat agent who takes a part on a task in one role. Naming an agent starts nothing. */
 export interface ProjectTaskPerson {
   taskId: string;
   role: ProjectTaskPersonRole;
-  personId: string;
+  kind: ProjectParticipantKind;
+  /** A person id for a person, the agent's Chat participant id for an agent. */
+  participantId: string;
   createdAt: string;
+}
+
+/** A Chat agent a project's people fields can show, from the native agent listing of the project. */
+export interface ProjectTaskAgent {
+  participantId: string;
+  /** Null when this device no longer knows the agent. */
+  name: string | null;
+  /** Hue in degrees of an agent published into a shared project; null for the viewer's own agents. */
+  hue: number | null;
+  /** Whether a task of the project may name the agent now; an agent it no longer offers can only be taken off. */
+  assignable: boolean;
 }
 
 export interface ProjectCustomField {
@@ -525,9 +541,10 @@ export interface ProjectCustomFieldValue {
   updatedAt: string;
 }
 
-/** One entry of a person field: a project member by person id, or a person outside the project by name. */
+/** One entry of a person field: a project member by person id, a Chat agent by participant id, or a person outside the project by name. */
 export type ProjectCustomFieldPersonEntry =
   | { kind: "member"; personId: string }
+  | { kind: "agent"; agentId: string }
   | { kind: "outside"; name: string };
 
 export interface ProjectCustomFieldOptionValue {
@@ -748,7 +765,7 @@ export type ProjectMutationRemoval =
   | { kind: "checklist_item"; id: string }
   | { kind: "tag"; id: string }
   | { kind: "task_tag_link"; taskId: string; tagId: string }
-  | { kind: "task_person"; taskId: string; role: ProjectTaskPersonRole; personId: string }
+  | { kind: "task_person"; taskId: string; role: ProjectTaskPersonRole; participantId: string }
   | { kind: "custom_field"; id: string }
   | { kind: "custom_field_option"; id: string }
   | { kind: "custom_field_value"; taskId: string; fieldId: string }

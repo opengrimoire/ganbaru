@@ -1,5 +1,6 @@
 use crate::number::FixedPointNumber;
 use crate::order::OrderPlacement;
+use crate::person::ParticipantKind;
 use crate::task_people::TaskPersonRole;
 use ganbaru_db::impl_sqlite_from_row;
 use serde::{Deserialize, Serialize};
@@ -59,7 +60,7 @@ pub enum ProjectMutationRemoval {
     TaskPerson {
         task_id: String,
         role: TaskPersonRole,
-        person_id: String,
+        participant_id: String,
     },
     CustomField {
         id: String,
@@ -415,21 +416,37 @@ impl_sqlite_from_row!(ProjectTaskTagLinkRow {
     created_at,
 });
 
-/// A person who takes a part on a task, an assignee or a reviewer, named by person id.
+/// A participant who takes a part on a task, an assignee or a reviewer: a person by person id or
+/// a Chat agent by participant id.
 #[derive(Serialize)]
 pub struct ProjectTaskPersonRow {
     pub(crate) task_id: String,
     /// The stored role, `assignee` or `reviewer`.
     pub(crate) role: String,
-    pub(crate) person_id: String,
+    /// Whether the participant is a person or an agent, read from the participant id's form.
+    pub(crate) kind: ParticipantKind,
+    pub(crate) participant_id: String,
     pub(crate) created_at: String,
 }
-impl_sqlite_from_row!(ProjectTaskPersonRow {
-    task_id,
-    role,
-    person_id,
-    created_at,
-});
+
+impl<'r> sqlx::FromRow<'r, sqlx::sqlite::SqliteRow> for ProjectTaskPersonRow {
+    fn from_row(row: &'r sqlx::sqlite::SqliteRow) -> Result<Self, sqlx::Error> {
+        use sqlx::Row as _;
+        let participant_id: String = row.try_get("participant_id")?;
+        let kind =
+            ParticipantKind::of(&participant_id).ok_or_else(|| sqlx::Error::ColumnDecode {
+                index: "participant_id".to_string(),
+                source: "stored task participant id is neither a person id nor an agent id".into(),
+            })?;
+        Ok(Self {
+            task_id: row.try_get("task_id")?,
+            role: row.try_get("role")?,
+            kind,
+            participant_id,
+            created_at: row.try_get("created_at")?,
+        })
+    }
+}
 
 #[derive(Deserialize, Serialize)]
 pub struct ProjectCustomFieldRow {
@@ -506,8 +523,8 @@ impl<'r> sqlx::FromRow<'r, sqlx::sqlite::SqliteRow> for ProjectCustomFieldValueR
     }
 }
 
-/// One entry of a person custom field value: a person by id, or a name of someone outside the
-/// project.
+/// One entry of a person custom field value: a person by id, a Chat agent by participant id, or a
+/// name of someone outside the project.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(
     tag = "kind",
@@ -517,25 +534,33 @@ impl<'r> sqlx::FromRow<'r, sqlx::sqlite::SqliteRow> for ProjectCustomFieldValueR
 pub enum ProjectCustomFieldPersonEntry {
     /// A person by person id, whether or not they still hold access to the project.
     Member { person_id: String },
+    /// A Chat agent by participant id, whether or not the project can still use it. Naming an
+    /// agent starts nothing.
+    Agent { agent_id: String },
     /// A free-text name of someone without a person id.
     Outside { name: String },
 }
 
-/// Reads the `person_entries` column: a JSON array of `[person_id, name]` pairs, in order.
+/// Reads the `person_entries` column: a JSON array of `[person_id, agent_id, name]` triples, in
+/// order.
 fn person_entries_from_json(json: &str) -> Result<Vec<ProjectCustomFieldPersonEntry>, sqlx::Error> {
-    let pairs: Vec<(Option<String>, Option<String>)> =
-        serde_json::from_str(json).map_err(|error| sqlx::Error::ColumnDecode {
+    let triples: Vec<(Option<String>, Option<String>, Option<String>)> = serde_json::from_str(json)
+        .map_err(|error| sqlx::Error::ColumnDecode {
             index: "person_entries".to_string(),
             source: Box::new(error),
         })?;
-    pairs
+    triples
         .into_iter()
-        .map(|pair| match pair {
-            (Some(person_id), None) => Ok(ProjectCustomFieldPersonEntry::Member { person_id }),
-            (None, Some(name)) => Ok(ProjectCustomFieldPersonEntry::Outside { name }),
+        .map(|triple| match triple {
+            (Some(person_id), None, None) => {
+                Ok(ProjectCustomFieldPersonEntry::Member { person_id })
+            }
+            (None, Some(agent_id), None) => Ok(ProjectCustomFieldPersonEntry::Agent { agent_id }),
+            (None, None, Some(name)) => Ok(ProjectCustomFieldPersonEntry::Outside { name }),
             _ => Err(sqlx::Error::ColumnDecode {
                 index: "person_entries".to_string(),
-                source: "a person entry holds exactly one of a person id or a name".into(),
+                source: "a person entry holds exactly one of a person id, an agent id, or a name"
+                    .into(),
             }),
         })
         .collect()

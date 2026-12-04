@@ -462,7 +462,7 @@ function peopleByTaskRole(people: readonly ProjectTaskPerson[]): Map<string, Pro
   for (const person of people) append(byTask, projectPairKey(person.taskId, person.role), person);
   for (const rows of byTask.values()) {
     rows.sort((left, right) =>
-      left.createdAt.localeCompare(right.createdAt) || left.personId.localeCompare(right.personId));
+      left.createdAt.localeCompare(right.createdAt) || left.participantId.localeCompare(right.participantId));
   }
   return byTask;
 }

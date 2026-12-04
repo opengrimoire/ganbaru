@@ -68,7 +68,7 @@ function provider(instanceId: string, familyId: string, lastUsedAt: string | nul
 }
 
 function update(instanceId: string): ProviderUpdateRead {
-  return { instanceId, currentVersion: "1.0.0", latestVersion: "1.1.0", updateCommand: "cli update", runsInApp: true };
+  return { instanceId, currentVersion: "1.0.0", latestVersion: "1.1.0", updateCommand: "cli update", runsInApp: true, changelogUrl: null };
 }
 
 describe("updates control", () => {

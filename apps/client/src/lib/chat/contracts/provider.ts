@@ -91,6 +91,8 @@ export interface ProviderUpdateRead {
   updateCommand: string;
   /** Whether Ganbaru can run the update; `false` when a package manager or the system owns the install. */
   runsInApp: boolean;
+  /** The provider's notes for the new release, or its changelog page; null when it publishes no changelog for the CLI. */
+  changelogUrl: string | null;
 }
 
 /** How running a provider's update command ended. */

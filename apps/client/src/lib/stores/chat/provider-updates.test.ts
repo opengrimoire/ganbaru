@@ -11,6 +11,7 @@ const claude: ProviderUpdateRead = {
   latestVersion: "2.1.326",
   updateCommand: "claude update",
   runsInApp: true,
+  changelogUrl: "https://code.claude.com/docs/en/changelog#2-1-326",
 };
 
 function api(overrides: Partial<ProviderUpdatesApi> = {}): ProviderUpdatesApi {

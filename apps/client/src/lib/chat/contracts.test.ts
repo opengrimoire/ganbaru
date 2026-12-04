@@ -733,9 +733,11 @@ describe("Chat provider contracts", () => {
   });
 
   it("reads provider updates and their run results", () => {
-    const update = { instanceId: "codex", currentVersion: "0.167.1", latestVersion: "0.169.0", updateCommand: "codex update", runsInApp: false };
+    const update = { instanceId: "codex", currentVersion: "0.167.1", latestVersion: "0.169.0", updateCommand: "codex update", runsInApp: false, changelogUrl: "https://github.com/openai/codex/releases/tag/rust-v0.169.0" };
     expect(parseProviderUpdates([update])).toEqual([update]);
     expect(() => parseProviderUpdates([{ ...update, runsInApp: "yes" }])).toThrow("runsInApp must be a boolean");
+    expect(parseProviderUpdates([{ ...update, changelogUrl: null }])).toEqual([{ ...update, changelogUrl: null }]);
+    expect(() => parseProviderUpdates([{ ...update, changelogUrl: "http://example.com/notes" }])).toThrow("changelogUrl must use https");
     expect(() => parseProviderUpdates({})).toThrow();
     expect(parseProviderUpdateRunRead({ successful: false, output: "denied" })).toEqual({ successful: false, output: "denied" });
     expect(() => parseProviderUpdateRunRead({ successful: true })).toThrow("output");

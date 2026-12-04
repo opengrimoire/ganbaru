@@ -32,6 +32,7 @@ export const updates = {
     managed: "Actualízalo con el gestor de paquetes que lo instaló.",
     updateFailed: "La actualización no terminó, así que ejecuta el comando en una terminal para ver por qué.",
     copyCommand: "Copiar el comando de actualización",
+    changelog: "Abrir el registro de cambios",
     updateAll: "Actualizar todo",
     syncHeading: "Sincronización",
     otherDevicesHeading: "Otros dispositivos",

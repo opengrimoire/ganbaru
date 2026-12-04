@@ -140,14 +140,18 @@
     }
   }
 
-  async function openReleasePage(): Promise<void> {
-    const url = updates.releasePageUrl;
-    if (!url) return;
+  /** Opens a release notes page in the default browser. */
+  async function openExternal(url: string): Promise<void> {
     try {
       await openUrl(url);
     } catch (error: unknown) {
-      console.error("Failed to open release page:", error);
+      console.error("Failed to open the release notes:", error);
     }
+  }
+
+  async function openReleasePage(): Promise<void> {
+    const url = updates.releasePageUrl;
+    if (url) await openExternal(url);
   }
 
   function setFailure(instanceId: ProviderInstanceId, output: string | null | undefined): void {
@@ -307,6 +311,16 @@
                         aria-label={t("updates.panel.copyCommand")}
                         onclick={() => void copy(update.instanceId, update.updateCommand)}
                       >{#if copiedKey === update.instanceId}<Check size={14} aria-hidden="true" />{:else}<Copy size={14} aria-hidden="true" />{/if}</button>
+                    {/if}
+                    {#if update.changelogUrl}
+                      {@const changelogUrl = update.changelogUrl}
+                      <button
+                        type="button"
+                        class={SETTINGS_ICON_BUTTON_CLASS}
+                        title={t("updates.panel.changelog")}
+                        aria-label={t("updates.panel.changelog")}
+                        onclick={() => void openExternal(changelogUrl)}
+                      ><ExternalLink size={14} aria-hidden="true" /></button>
                     {/if}
                   </div>
                   {#if !update.runsInApp}

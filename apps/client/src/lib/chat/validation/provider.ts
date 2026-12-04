@@ -88,8 +88,7 @@ function parseProviderInstallRequirement(value: unknown, label: string): Provide
 /** Reads an install guide, refusing a documentation link that is not `https`. */
 function parseProviderInstallGuide(value: unknown, label: string): ProviderInstallGuide {
   const record = readRecord(value, label);
-  const docsUrl = readString(record.docsUrl, `${label}.docsUrl`);
-  if (!docsUrl.startsWith("https://")) throw new Error(`${label}.docsUrl must use https`);
+  const docsUrl = readHttpsUrl(record.docsUrl, `${label}.docsUrl`);
   return {
     shell: readEnum(record.shell, PROVIDER_INSTALL_SHELLS, `${label}.shell`),
     command: readString(record.command, `${label}.command`),
@@ -170,6 +169,13 @@ export function parseProviderProbeResult(value: unknown, label = "provider probe
   };
 }
 
+/** Reads a link to a provider's own page, refusing one that is not `https`. */
+function readHttpsUrl(value: unknown, label: string): string {
+  const url = readString(value, label);
+  if (!url.startsWith("https://")) throw new Error(`${label} must use https`);
+  return url;
+}
+
 export function parseProviderUpdateRead(value: unknown, label = "provider update"): ProviderUpdateRead {
   const record = readRecord(value, label);
   return {
@@ -178,6 +184,7 @@ export function parseProviderUpdateRead(value: unknown, label = "provider update
     latestVersion: readString(record.latestVersion, `${label}.latestVersion`),
     updateCommand: readString(record.updateCommand, `${label}.updateCommand`),
     runsInApp: readBoolean(record.runsInApp, `${label}.runsInApp`),
+    changelogUrl: readNullable(record.changelogUrl, `${label}.changelogUrl`, readHttpsUrl),
   };
 }
 

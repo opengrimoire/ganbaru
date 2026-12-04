@@ -364,7 +364,7 @@ describe("ChatChannelRail", () => {
     await tick();
     expect(target.querySelector(".section-context-menu")).toBeNull();
     expect(trigger?.getAttribute("aria-expanded")).toBe("false");
-    expect(target.textContent).toContain("Delete section");
+    expect(document.body.textContent).toContain("Delete section");
   });
 
   it("stars a section from its menu, shows the heading star, and keeps it after reload", async () => {

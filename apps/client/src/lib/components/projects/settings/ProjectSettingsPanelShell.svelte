@@ -22,6 +22,7 @@
     closeLabel,
     saveLabel,
     note = null,
+    noteFlash = 0,
     onDiscard,
     onClose,
     onSave,
@@ -34,6 +35,8 @@
     saving: boolean;
     busy?: boolean;
     error: string | null;
+    /** Bumped to flash the note again, pointing at it when what it explains just happened. */
+    noteFlash?: number;
     title: string;
     discardLabel: string;
     closeLabel: string;
@@ -118,7 +121,11 @@
         {#if error}
           <Notice class="min-w-0 flex-1 text-panel-detail" message={error} />
         {:else if note !== null}
-          <p class="min-w-0 flex-1 truncate text-right text-panel-detail text-muted-foreground" role="status" title={note}>{note}</p>
+          <div class="flex min-w-0 flex-1 justify-end">
+            {#key noteFlash}
+              <p class={cn("min-w-0 truncate rounded-md px-1.5 py-0.5 text-panel-detail text-muted-foreground", noteFlash > 0 && "attention-flash")} role="status" title={note}>{note}</p>
+            {/key}
+          </div>
         {:else}
           <div class="min-w-0 flex-1"></div>
         {/if}

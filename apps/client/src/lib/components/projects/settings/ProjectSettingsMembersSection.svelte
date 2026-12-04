@@ -18,6 +18,7 @@
   import ShareScopeCodes from "$lib/components/sharing/ShareScopeCodes.svelte";
   import { codeRowKey, sameScope } from "$lib/components/sharing/scope-codes";
   import { earlierShareKey, requestPlace, samePlace, type FirstShare, type RequestPlace, type ShareRequest } from "$lib/components/sharing/sharing-flow";
+  import { requestedChangeOf } from "$lib/components/sharing/requested-changes";
   import { requestConfirmation } from "$lib/components/ui/confirmation.svelte";
   import Loading from "$lib/components/ui/Loading.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
@@ -46,11 +47,14 @@
     projectName,
     onClose,
     changesWait = $bindable(false),
+    changesFlash = $bindable(0),
   }: {
     projectId: string;
     projectName: string;
     /** Set while a member change asked for here waits for the project's anchor on another computer. */
     changesWait?: boolean;
+    /** Bumped each time a member change is asked for that waits for the anchor, so the line that says so flashes. */
+    changesFlash?: number;
     /** Closes the project settings, when a change takes the viewer out of the project or opens Settings. */
     onClose: () => void;
   } = $props();
@@ -259,12 +263,15 @@
   }
 
   async function submit(request: ShareRequest): Promise<boolean> {
+    const waits = view !== null && !view.anchoredHere && requestedChangeOf(request) !== null;
     const result = await sharing.submit(request);
     if (result === "left") {
       onClose();
       return true;
     }
-    return result === "done" && sharing.failure === null;
+    const done = result === "done" && sharing.failure === null;
+    if (done && waits) changesFlash += 1;
+    return done;
   }
 
   async function confirmThen(confirmation: Parameters<typeof requestConfirmation>[0], request: ShareRequest): Promise<void> {

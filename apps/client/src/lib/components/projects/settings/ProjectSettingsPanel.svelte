@@ -131,6 +131,8 @@
   let settingsScrollElement = $state<HTMLElement | undefined>();
   /** Whether a member change asked for in the members section waits for the anchor on another computer. */
   let memberChangesWait = $state(false);
+  /** Bumped by the members section when a member change waits for the anchor, which flashes the footer line. */
+  let memberChangesFlash = $state(0);
   let newStatusRowElement = $state<HTMLDivElement | undefined>();
   let newPriorityRowElement = $state<HTMLDivElement | undefined>();
   let newTagRowElement = $state<HTMLDivElement | undefined>();
@@ -862,6 +864,7 @@
   closeLabel={scope === "project" ? t("projects.settings.close") : t("projects.settings.taskClose")}
   saveLabel={t("projects.settings.save")}
   note={scope === "project" && memberChangesWait ? t("collaboration.share.changesWait") : null}
+  noteFlash={memberChangesFlash}
   onDiscard={discardProjectSettings}
   onClose={closeProjectSettings}
   onSave={() => { void saveProjectSettings(); }}
@@ -884,7 +887,7 @@
           <div class="h-px bg-border/70" aria-hidden="true"></div>
 
           <div bind:this={membersSectionElement}>
-            <ProjectSettingsMembersSection projectId={selectedProject.id} projectName={selectedProject.name} onClose={closeProjectSettings} bind:changesWait={memberChangesWait} />
+            <ProjectSettingsMembersSection projectId={selectedProject.id} projectName={selectedProject.name} onClose={closeProjectSettings} bind:changesWait={memberChangesWait} bind:changesFlash={memberChangesFlash} />
           </div>
 
           <div class="h-px bg-border/70" aria-hidden="true"></div>

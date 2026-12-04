@@ -2,18 +2,12 @@ import { BUILD_REF, GITHUB_REPOSITORY } from "$lib/build-info";
 import { getLocalization } from "$lib/i18n/translator.svelte";
 import { LocalizedError, userErrorMessage } from "$lib/i18n/user-errors";
 import { latestReleasePageUrl } from "./update-policy";
+import { compareVersions, parseVersion } from "$lib/utils/semver";
+
+export { compareVersions, parseVersion, type ParsedSemVer } from "$lib/utils/semver";
 
 const GITHUB_REPOSITORY_PATTERN = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u;
-const SEMVER_PATTERN =
-  /^(?<major>\d+)\.(?<minor>\d+)\.(?<patch>\d+)(?:-(?<prerelease>[0-9A-Za-z.-]+))?(?:\+(?<build>[0-9A-Za-z.-]+))?$/u;
 const RELEASE_TAG_PREFIX = "app-v";
-
-export interface ParsedSemVer {
-  readonly major: number;
-  readonly minor: number;
-  readonly patch: number;
-  readonly prerelease: readonly string[];
-}
 
 export interface LatestRelease {
   readonly version: string;
@@ -36,78 +30,6 @@ function isRecord(value: unknown): value is RawReleasePayload {
 
 function isNonBlankString(value: unknown): value is string {
   return typeof value === "string" && value.trim().length > 0;
-}
-
-export function parseVersion(version: string): ParsedSemVer | null {
-  const normalized = version.trim();
-  const match = SEMVER_PATTERN.exec(normalized);
-  if (!match?.groups) return null;
-
-  const major = Number.parseInt(match.groups.major, 10);
-  const minor = Number.parseInt(match.groups.minor, 10);
-  const patch = Number.parseInt(match.groups.patch, 10);
-  if (!Number.isFinite(major) || !Number.isFinite(minor) || !Number.isFinite(patch)) return null;
-
-  const prerelease = match.groups.prerelease
-    ?.trim()
-    .split(".")
-    .map((value) => value.trim())
-    .filter((value) => value.length > 0) ?? [];
-
-  return {
-    major,
-    minor,
-    patch,
-    prerelease,
-  };
-}
-
-function comparePrerelease(left: readonly string[], right: readonly string[]): number {
-  const sharedCount = Math.min(left.length, right.length);
-
-  for (let index = 0; index < sharedCount; index += 1) {
-    const leftPart = left[index];
-    const rightPart = right[index];
-    if (leftPart === rightPart) continue;
-
-    const leftIsNumeric = /^\d+$/u.test(leftPart);
-    const rightIsNumeric = /^\d+$/u.test(rightPart);
-    if (leftIsNumeric && rightIsNumeric) {
-      const leftNumber = Number.parseInt(leftPart, 10);
-      const rightNumber = Number.parseInt(rightPart, 10);
-      if (Number.isFinite(leftNumber) && Number.isFinite(rightNumber)) {
-        if (leftNumber > rightNumber) return 1;
-        return -1;
-      }
-    }
-
-    if (leftIsNumeric) return -1;
-    if (rightIsNumeric) return 1;
-
-    return leftPart > rightPart ? 1 : -1;
-  }
-
-  if (left.length === right.length) return 0;
-  return left.length > right.length ? 1 : -1;
-}
-
-export function compareVersions(leftVersion: string, rightVersion: string): number {
-  const left = parseVersion(leftVersion);
-  const right = parseVersion(rightVersion);
-  if (!left || !right) return 0;
-
-  if (left.major !== right.major) return left.major > right.major ? 1 : -1;
-  if (left.minor !== right.minor) return left.minor > right.minor ? 1 : -1;
-  if (left.patch !== right.patch) return left.patch > right.patch ? 1 : -1;
-
-  const leftPrerelease = left.prerelease;
-  const rightPrerelease = right.prerelease;
-
-  if (leftPrerelease.length === 0 && rightPrerelease.length === 0) return 0;
-  if (leftPrerelease.length === 0) return 1;
-  if (rightPrerelease.length === 0) return -1;
-
-  return comparePrerelease(leftPrerelease, rightPrerelease);
 }
 
 export function parseInstalledVersion(buildRef: string): string | null {

@@ -14,19 +14,23 @@
   import { getProviderUpdates } from "$lib/stores/chat/provider-updates.svelte";
   import { getSync } from "$lib/stores/sync.svelte";
   import { getUpdateManager } from "$lib/stores/updates.svelte";
-  import { syncVersionHeadline, syncVersionLines } from "$lib/sync/status";
+  import { formatRelativeDays } from "$lib/i18n/formatters";
+  import { syncDeviceName, syncVersionHeadline, syncVersionLines } from "$lib/sync/status";
   import { cn } from "$lib/utils";
   import { writeTextToClipboard } from "$lib/utils/clipboard";
   import { scrollEdgeFadeAction } from "$lib/utils/scroll-edge-fade";
   import {
     appUpdatePending,
     cliUpdateEntries,
+    newerPeerBuild,
     offersUpdateAll,
+    otherDeviceUpdates,
     runCliUpdateSteps,
     runnableCliUpdates,
     syncGapStartsUpdateCheck,
     syncUpdateNeed,
     type SyncUpdateNeed,
+    type OtherDeviceUpdate,
   } from "./updates-control";
 
   /**
@@ -60,10 +64,20 @@
   const cliEntries = $derived(
     cliUpdateEntries(providerUpdates.updates, chat.settings?.providerInstances ?? [], Date.now()),
   );
-  const syncNeed = $derived(syncUpdateNeed(sync.status.versions));
-  const syncHeadline = $derived(syncVersionHeadline(t, sync.status));
-  const syncLines = $derived(syncVersionLines(t, sync.status));
-  const visible = $derived(showApp || cliEntries.length > 0 || syncNeed !== "none");
+  const ownVersion = $derived(sync.status.builds.thisDevice?.appVersion ?? updates.currentVersion);
+  const newerPeer = $derived(newerPeerBuild(sync.status.builds, ownVersion));
+  const syncNeed = $derived(syncUpdateNeed(sync.status.versions, newerPeer !== null));
+  const syncHeadline = $derived(newerPeer ? t("sync.versions.thisDevice") : syncVersionHeadline(t, sync.status));
+  const syncLines = $derived([
+    ...syncVersionLines(t, sync.status),
+    ...(newerPeer && sync.status.versions.thisDevice.length === 0
+      ? [t("updates.panel.newerPeer", peerName(newerPeer.device), newerPeer.version)]
+      : []),
+  ]);
+  const otherDevices = $derived(
+    otherDeviceUpdates(sync.status.builds, sync.status.versions, ownVersion, updates.latestVersion, Date.now()),
+  );
+  const visible = $derived(showApp || cliEntries.length > 0 || syncNeed !== "none" || otherDevices.length > 0);
   const triggerLabel = $derived(showApp || cliEntries.length > 0 ? t("updates.panel.trigger") : (syncHeadline ?? t("updates.panel.trigger")));
   let seenSyncNeed: SyncUpdateNeed = "none";
   const appSelfUpdate = $derived(updates.status === "available" && updates.primaryAction === "self-updater");
@@ -83,6 +97,17 @@
     if (startsCheck) void untrack(() => updates.checkForUpdates());
     seenSyncNeed = next;
   });
+
+  /** Names a device or, for `null`, the vault's relay. */
+  function peerName(device: OtherDeviceUpdate["device"]): string {
+    return device ? syncDeviceName(device, t("sync.recovery.thisDevice"), t("sync.recovery.otherDevice")) : t("updates.panel.relay");
+  }
+
+  /** Says how long ago a stale version was seen. */
+  function lastSeen(entry: OtherDeviceUpdate): string {
+    const days = (entry.observedAtMs - Date.now()) / 86_400_000;
+    return t("updates.panel.lastSeen", formatRelativeDays(t, days));
+  }
 
   function toggle(): void {
     open = !open;
@@ -307,6 +332,23 @@
                   onclick={() => void updates.checkForUpdates()}
                 >{t("sync.versions.checkUpdates")}</button>
               {/if}
+            </section>
+          {/if}
+
+          {#if otherDevices.length > 0}
+            {#if showApp || cliEntries.length > 0 || syncNeed !== "none"}
+              <div class="h-px shrink-0 bg-border/50" aria-hidden="true"></div>
+            {/if}
+            <section class="flex flex-col gap-2">
+              <h3 class="text-panel-detail font-semibold text-muted-foreground">{t("updates.panel.otherDevicesHeading")}</h3>
+              {#each otherDevices as entry (entry.key)}
+                <div class="flex flex-col">
+                  <span class="wrap-break-word text-foreground">{t("updates.panel.deviceVersionChange", peerName(entry.device), entry.currentVersion, entry.targetVersion)}</span>
+                  {#if entry.stale}
+                    <span class="text-panel-detail text-muted-foreground">{lastSeen(entry)}</span>
+                  {/if}
+                </div>
+              {/each}
             </section>
           {/if}
 

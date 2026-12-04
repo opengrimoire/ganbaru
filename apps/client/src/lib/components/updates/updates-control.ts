@@ -1,7 +1,8 @@
 import type { ProviderInstanceId, ProviderInstanceRead, ProviderUpdateRead, ProviderUpdateRunRead } from "$lib/chat/contracts";
-import type { SyncVersionProblems } from "$lib/api/sync";
+import type { SyncBuildPlatform, SyncDeviceRef, SyncPeerBuilds, SyncVersionProblems } from "$lib/api/sync";
 import { providersInPickerOrder } from "$lib/chat/composer/model-picker-model";
 import type { UpdateStatus } from "$lib/stores/updates.svelte";
+import { compareVersions, parseVersion } from "$lib/utils/semver";
 
 /** A provider CLI update paired with the configuration it belongs to. */
 export interface CliUpdateEntry {
@@ -101,11 +102,14 @@ export type SyncUpdateNeed = "none" | "this-device" | "elsewhere";
 
 /**
  * Reads who needs an update from the sync version projection, this device first since only its update is in reach.
+ * A linked device or server that runs a newer build also means this device needs an update, even while both still
+ * sync.
  *
  * @param versions The version problems the sync service reported.
+ * @param newerPeer Whether one of the user's own devices or servers runs a newer build than this device.
  */
-export function syncUpdateNeed(versions: SyncVersionProblems): SyncUpdateNeed {
-  if (versions.thisDevice.length > 0) return "this-device";
+export function syncUpdateNeed(versions: SyncVersionProblems, newerPeer = false): SyncUpdateNeed {
+  if (versions.thisDevice.length > 0 || newerPeer) return "this-device";
   const elsewhere = versions.olderDevices.length > 0 || versions.serverNeedsUpdate || versions.relayNeedsUpdate;
   return elsewhere ? "elsewhere" : "none";
 }
@@ -121,4 +125,152 @@ export function syncUpdateNeed(versions: SyncVersionProblems): SyncUpdateNeed {
 export function syncGapStartsUpdateCheck(previous: SyncUpdateNeed, next: SyncUpdateNeed, status: UpdateStatus): boolean {
   if (next !== "this-device" || previous === "this-device") return false;
   return status === "idle" || status === "current" || status === "error";
+}
+
+/** How long a device can go unseen before the panel says when it last saw the device's version. */
+export const STALE_BUILD_AFTER_MS = 14 * 24 * 60 * 60 * 1_000;
+
+/** Platforms whose builds ship in the same releases as this app, so their update is in reach. */
+const RELEASED_PLATFORMS: readonly SyncBuildPlatform[] = ["desktop", "android", "server"];
+
+/** One of the user's own devices or servers that runs an older build than the newest one known. */
+export interface OtherDeviceUpdate {
+  /** Stable key for the panel list. */
+  key: string;
+  /** The device, or null for the vault's relay. */
+  device: SyncDeviceRef | null;
+  currentVersion: string;
+  targetVersion: string;
+  /** When this device last saw the version, in Unix milliseconds. */
+  observedAtMs: number;
+  /** Whether the version was seen long enough ago that it may have changed since. */
+  stale: boolean;
+}
+
+/** A semantic version that parsed, kept with its text. */
+interface KnownVersion {
+  text: string;
+  prerelease: boolean;
+}
+
+function knownVersion(version: string | null | undefined): KnownVersion | null {
+  if (!version) return null;
+  const parsed = parseVersion(version);
+  return parsed ? { text: version.trim(), prerelease: parsed.prerelease.length > 0 } : null;
+}
+
+function newest(versions: readonly KnownVersion[]): KnownVersion | null {
+  return versions.reduce<KnownVersion | null>(
+    (best, version) => (best === null || compareVersions(version.text, best.text) > 0 ? version : best),
+    null,
+  );
+}
+
+/**
+ * The version each other device is measured against: the newest of this device's version and the release the updater
+ * found. A device on a stable release is measured against the newest stable version only, since its updater never
+ * offers a prerelease.
+ */
+interface UpdateTargets {
+  any: KnownVersion | null;
+  stable: KnownVersion | null;
+}
+
+function updateTargets(ownVersion: string | null, latestRelease: string | null): UpdateTargets {
+  const candidates = [knownVersion(ownVersion), knownVersion(latestRelease)].filter(
+    (version): version is KnownVersion => version !== null,
+  );
+  return { any: newest(candidates), stable: newest(candidates.filter((version) => !version.prerelease)) };
+}
+
+function targetFor(targets: UpdateTargets, version: KnownVersion): KnownVersion | null {
+  const target = version.prerelease ? targets.any : targets.stable;
+  return target && compareVersions(version.text, target.text) < 0 ? target : null;
+}
+
+/**
+ * Lists the user's own linked devices, servers, and relay that run an older build than the newest version known, even
+ * while they still sync. A device that already refuses to sync is left to the sync section, which explains it, and a
+ * device or relay whose version is unknown or unparsable is left out, as is a platform outside the app's releases.
+ *
+ * @param builds The builds the sync service last observed.
+ * @param versions The version problems the sync service reported.
+ * @param ownVersion This device's version, from the sync service or the updater.
+ * @param latestRelease The release the desktop updater found, if any.
+ * @param nowMs Current instant, which decides which observations are stale.
+ */
+export function otherDeviceUpdates(
+  builds: SyncPeerBuilds,
+  versions: SyncVersionProblems,
+  ownVersion: string | null,
+  latestRelease: string | null,
+  nowMs: number,
+): OtherDeviceUpdate[] {
+  const targets = updateTargets(ownVersion, latestRelease);
+  const refused = new Set(versions.olderDevices.map((device) => device.deviceId));
+  const stale = (observedAtMs: number) => nowMs - observedAtMs >= STALE_BUILD_AFTER_MS;
+  const entries: OtherDeviceUpdate[] = [];
+  for (const build of builds.devices) {
+    if (build.device.ownDevice || refused.has(build.device.deviceId)) continue;
+    if (build.platform === "server" && versions.serverNeedsUpdate) continue;
+    if (!RELEASED_PLATFORMS.includes(build.platform)) continue;
+    const version = knownVersion(build.appVersion);
+    const target = version && targetFor(targets, version);
+    if (!version || !target) continue;
+    entries.push({
+      key: `device:${build.device.deviceId}`,
+      device: build.device,
+      currentVersion: version.text,
+      targetVersion: target.text,
+      observedAtMs: build.observedAtMs,
+      stale: stale(build.observedAtMs),
+    });
+  }
+  const relay = builds.relay;
+  const relayVersion = relay && !versions.relayNeedsUpdate ? knownVersion(relay.version) : null;
+  const relayTarget = relayVersion && targetFor(targets, relayVersion);
+  if (relay && relayVersion && relayTarget) {
+    entries.push({
+      key: "relay",
+      device: null,
+      currentVersion: relayVersion.text,
+      targetVersion: relayTarget.text,
+      observedAtMs: relay.observedAtMs,
+      stale: stale(relay.observedAtMs),
+    });
+  }
+  return entries;
+}
+
+/** One of the user's own devices or servers that runs a newer build than this device. */
+export interface NewerPeerBuild {
+  /** The device, or null for the vault's relay. */
+  device: SyncDeviceRef | null;
+  version: string;
+}
+
+/**
+ * Finds the newest build among the user's own devices, servers, and relay when it is newer than this device's, which
+ * means this device needs an update even while both still sync.
+ *
+ * @param builds The builds the sync service last observed.
+ * @param ownVersion This device's version; without one, no peer counts as newer.
+ */
+export function newerPeerBuild(builds: SyncPeerBuilds, ownVersion: string | null): NewerPeerBuild | null {
+  const own = knownVersion(ownVersion);
+  if (!own) return null;
+  let found: NewerPeerBuild | null = null;
+  let foundVersion = own;
+  const consider = (device: SyncDeviceRef | null, text: string) => {
+    const version = knownVersion(text);
+    if (version && compareVersions(version.text, foundVersion.text) > 0) {
+      found = { device, version: version.text };
+      foundVersion = version;
+    }
+  };
+  for (const build of builds.devices) {
+    if (!build.device.ownDevice) consider(build.device, build.appVersion);
+  }
+  if (builds.relay) consider(null, builds.relay.version);
+  return found;
 }

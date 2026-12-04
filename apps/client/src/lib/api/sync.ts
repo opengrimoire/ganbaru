@@ -179,6 +179,8 @@ export interface SyncStatusView {
   relay: SyncRelayDelivery | null;
   /** Who needs an update because two sides speak versions the other does not read. */
   versions: SyncVersionProblems;
+  /** The builds of the user's own devices and relay, for the updates panel. */
+  builds: SyncPeerBuilds;
 }
 
 /** What reached this device in a version newer than it reads, so this device needs an update. */
@@ -201,6 +203,46 @@ export const NO_SYNC_VERSION_PROBLEMS: SyncVersionProblems = {
   olderDevices: [],
   serverNeedsUpdate: false,
   relayNeedsUpdate: false,
+};
+
+/** The platform a build runs on; `other` is a platform this build does not know. */
+export const SYNC_BUILD_PLATFORMS = ["desktop", "android", "server", "other"] as const;
+export type SyncBuildPlatform = (typeof SYNC_BUILD_PLATFORMS)[number];
+
+/** An application version and the platform it runs on. */
+export interface SyncBuild {
+  appVersion: string;
+  platform: SyncBuildPlatform;
+}
+
+/** The build a linked device of the own vault last reported. */
+export interface SyncDeviceBuild extends SyncBuild {
+  device: SyncDeviceRef;
+  /** When this device last saw the build, in Unix milliseconds. */
+  observedAtMs: number;
+}
+
+/** The release version the vault's relay last reported. */
+export interface SyncRelayBuild {
+  version: string;
+  /** When this device last saw the version, in Unix milliseconds. */
+  observedAtMs: number;
+}
+
+/** The builds the user's own devices and relay last reported, settled at the end of each pass. */
+export interface SyncPeerBuilds {
+  /** The build this device runs, or null when the native side reports none. */
+  thisDevice: SyncBuild | null;
+  /** Linked devices the vault still holds whose build this device saw; a device never seen is absent. */
+  devices: SyncDeviceBuild[];
+  relay: SyncRelayBuild | null;
+}
+
+/** A projection without observed builds. */
+export const NO_SYNC_PEER_BUILDS: SyncPeerBuilds = {
+  thisDevice: null,
+  devices: [],
+  relay: null,
 };
 
 export interface SyncDeviceRef {
@@ -264,6 +306,7 @@ export const OFF_SYNC_STATUS: SyncStatusView = {
   anchorUnreachableSinceMs: null,
   relay: null,
   versions: NO_SYNC_VERSION_PROBLEMS,
+  builds: NO_SYNC_PEER_BUILDS,
 };
 
 export const SYNC_DEVICE_KINDS = ["desktop", "mobile", "server"] as const;
@@ -609,6 +652,40 @@ function readVersionProblems(value: unknown, label: string): SyncVersionProblems
   };
 }
 
+function readBuild(value: unknown, label: string): SyncBuild {
+  const row = readRecord(value, label);
+  return {
+    appVersion: readString(row.appVersion, `${label}.appVersion`),
+    platform: readEnum(row.platform, SYNC_BUILD_PLATFORMS, `${label}.platform`),
+  };
+}
+
+function readDeviceBuild(value: unknown, label: string): SyncDeviceBuild {
+  const row = readRecord(value, label);
+  return {
+    ...readBuild(row, label),
+    device: mapSyncDeviceRef(row.device, `${label}.device`),
+    observedAtMs: readNonNegativeSafeInteger(row.observedAtMs, `${label}.observedAtMs`),
+  };
+}
+
+function readRelayBuild(value: unknown, label: string): SyncRelayBuild {
+  const row = readRecord(value, label);
+  return {
+    version: readString(row.version, `${label}.version`),
+    observedAtMs: readNonNegativeSafeInteger(row.observedAtMs, `${label}.observedAtMs`),
+  };
+}
+
+function readPeerBuilds(value: unknown, label: string): SyncPeerBuilds {
+  const row = readRecord(value, label);
+  return {
+    thisDevice: readNullable(row.thisDevice, `${label}.thisDevice`, readBuild),
+    devices: readArray(row.devices, `${label}.devices`, readDeviceBuild),
+    relay: readNullable(row.relay, `${label}.relay`, readRelayBuild),
+  };
+}
+
 function readUncountedDevice(value: unknown, label: string): SyncUncountedDevice {
   const row = readRecord(value, label);
   return {
@@ -661,6 +738,7 @@ export function mapSyncStatus(value: unknown): SyncStatusView {
     ),
     relay: readNullable(row.relay, "sync status.relay", readRelayDelivery),
     versions: readVersionProblems(row.versions, "sync status.versions"),
+    builds: readPeerBuilds(row.builds, "sync status.builds"),
   };
 }
 

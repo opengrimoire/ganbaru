@@ -29,6 +29,7 @@ import {
   mapSyncServerView,
   mapSyncStatus,
   objectSyncContest,
+  NO_SYNC_PEER_BUILDS,
   OFF_SYNC_STATUS,
   regenerateSyncRecoveryKit,
   removeSyncDevice,
@@ -78,6 +79,7 @@ function validStatus(): Record<string, unknown> {
     anchorUnreachableSinceMs: 700,
     relay: validRelay(),
     versions: validVersions(),
+    builds: validBuilds(),
   };
 }
 
@@ -87,6 +89,14 @@ function validVersions(): Record<string, unknown> {
     olderDevices: [{ deviceId: "device-d", deviceLabel: "Desk", ownDevice: false }],
     serverNeedsUpdate: true,
     relayNeedsUpdate: false,
+  };
+}
+
+function validBuilds(): Record<string, unknown> {
+  return {
+    thisDevice: { appVersion: "1.3.0", platform: "desktop" },
+    devices: [{ device: { deviceId: "device-e", deviceLabel: "Phone", ownDevice: false }, appVersion: "1.2.0", platform: "android", observedAtMs: 800 }],
+    relay: { version: "1.2.5", observedAtMs: 850 },
   };
 }
 
@@ -131,6 +141,7 @@ describe("sync API boundary", () => {
       anchorUnreachableSinceMs: 700,
       relay: validRelay(),
       versions: validVersions(),
+      builds: validBuilds(),
     });
   });
 
@@ -212,6 +223,14 @@ describe("sync API boundary", () => {
     expect(() => mapSyncStatus({ ...validStatus(), versions: { ...validVersions(), thisDevice: ["calendar"] } })).toThrow();
     expect(() => mapSyncStatus({ ...validStatus(), versions: { ...validVersions(), olderDevices: [{}] } })).toThrow();
     expect(() => mapSyncStatus({ ...validStatus(), versions: { ...validVersions(), serverNeedsUpdate: "yes" } })).toThrow();
+  });
+
+  it("maps devices with no reported build and refuses malformed builds", () => {
+    expect(mapSyncStatus({ ...validStatus(), builds: { thisDevice: null, devices: [], relay: null } }).builds).toEqual(NO_SYNC_PEER_BUILDS);
+    expect(() => mapSyncStatus({ ...validStatus(), builds: undefined })).toThrow();
+    expect(() => mapSyncStatus({ ...validStatus(), builds: { ...validBuilds(), thisDevice: { appVersion: "1.3.0", platform: "watch" } } })).toThrow();
+    expect(() => mapSyncStatus({ ...validStatus(), builds: { ...validBuilds(), devices: [{ appVersion: "1.0.0", platform: "desktop", observedAtMs: 1 }] } })).toThrow();
+    expect(() => mapSyncStatus({ ...validStatus(), builds: { ...validBuilds(), relay: { version: "1.0.0", observedAtMs: -1 } } })).toThrow();
   });
 
   it("maps a known error code", () => {

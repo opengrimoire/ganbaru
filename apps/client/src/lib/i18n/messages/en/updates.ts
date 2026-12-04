@@ -31,5 +31,10 @@ export const updates = {
     copyCommand: "Copy the update command",
     updateAll: "Update everything",
     syncHeading: "Sync",
+    otherDevicesHeading: "Other devices",
+    relay: "Your relay",
+    deviceVersionChange: (device: string, current: string, latest: string) => `${device}: ${current} → ${latest}`,
+    lastSeen: (when: string) => `Version seen ${when}`,
+    newerPeer: (device: string, version: string) => `${device} runs ${version}, which is newer than this device.`,
   },
 } as const;

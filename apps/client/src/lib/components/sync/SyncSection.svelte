@@ -34,6 +34,8 @@
   import SyncOutboxList from "./SyncOutboxList.svelte";
   import SyncRecoveryKit from "./SyncRecoveryKit.svelte";
   import SyncContestCard from "./SyncContestCard.svelte";
+  import ServerUpdateDialog from "./ServerUpdateDialog.svelte";
+  import type { ServerRole } from "$lib/sync/server-update";
   import { syncKitContested, syncStorageAlertLines } from "$lib/sync/contests";
   import ConfirmDialog from "$lib/components/ui/ConfirmDialog.svelte";
   import { formatHandoffError } from "$lib/vault/handoff-workflow";
@@ -98,6 +100,8 @@
   const recoveryTotal = $derived(syncRecoveryTotal(status));
   const stateLabel = $derived(syncHeadline(t, status));
   const versionLines = $derived(syncVersionLines(t, status));
+  /** The server whose update steps are open. */
+  let serverUpdate = $state<ServerRole | null>(null);
   const connectionLabel = $derived(syncConnectionLabel(t, status));
   const relayLines = $derived(syncRelayLines(t, localization.locale, status, now));
   const deliveryLines = $derived(syncDeliveryLines(t, status));
@@ -263,8 +267,19 @@
       {:else if status.state === "error" && status.lastError && !isSyncVersionErrorCode(status.lastErrorCode)}
         <Notice message={syncErrorMessage(t, status.lastErrorCode)} copy={status.lastError} />
       {/if}
-      {#each versionLines as line (line)}
-        <Notice tone="warning" role="status" copy={false} message={line} />
+      {#each versionLines as line (line.text)}
+        {#if line.server}
+          {@const role = line.server}
+          <Notice tone="warning" role="status" copy={false} message={line.text}>
+            {#snippet actions()}
+              <button type="button" class="notice-action-text" onclick={() => { serverUpdate = role; }}>
+                {t("sync.serverUpdate.open")}
+              </button>
+            {/snippet}
+          </Notice>
+        {:else}
+          <Notice tone="warning" role="status" copy={false} message={line.text} />
+        {/if}
       {/each}
       {#each degradedRows as row (row.reason)}
         {#if row.action && canRunDegradedAction(row.action)}
@@ -427,5 +442,13 @@
     cancelLabel={t("common.cancel")}
     onConfirm={() => void resetSync()}
     onCancel={() => { resetConfirming = false; }}
+  />
+{/if}
+
+{#if serverUpdate}
+  <ServerUpdateDialog
+    role={serverUpdate}
+    version={status.builds.thisDevice?.appVersion ?? null}
+    onClose={() => { serverUpdate = null; }}
   />
 {/if}

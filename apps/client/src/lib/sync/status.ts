@@ -11,6 +11,7 @@ import type { AppLocale } from "$lib/i18n/locales";
 import { formatDateTime, formatNumber, formatRelativeMinutes } from "$lib/i18n/formatters";
 import type { Translate, TranslationKey } from "$lib/i18n/translator.svelte";
 import type { SyncPresentationRegistry } from "./presentation-registry";
+import type { ServerRole } from "./server-update";
 
 const MINUTE_MS = 60_000;
 const RELATIVE_LIMIT_MINUTES = 60;
@@ -179,21 +180,31 @@ export function syncVersionHeadline(t: Translate, status: SyncStatusView): strin
   return null;
 }
 
+/** One version problem in a sentence, naming the self-hosted server it asks to update, if any. */
+export interface SyncVersionLine {
+  text: string;
+  /** The server that needs an update, whose steps can be shown, or null when a device does. */
+  server: ServerRole | null;
+}
+
 /**
  * Explains each version problem in one sentence. Held operations are left to {@link syncHeldLines}, which counts them.
  */
-export function syncVersionLines(t: Translate, status: SyncStatusView): string[] {
+export function syncVersionLines(t: Translate, status: SyncStatusView): SyncVersionLine[] {
   const versions = status.versions;
+  const deviceLine = (text: string): SyncVersionLine => ({ text, server: null });
   const lines = versions.thisDevice
     .filter((source) => source !== "heldOperations")
-    .map((source) => t(`sync.versions.newer.${source}`));
+    .map((source) => deviceLine(t(`sync.versions.newer.${source}`)));
   for (const device of versions.olderDevices) {
     lines.push(
-      t("sync.versions.olderDevice", syncDeviceName(device, t("sync.recovery.thisDevice"), t("sync.recovery.otherDevice"))),
+      deviceLine(
+        t("sync.versions.olderDevice", syncDeviceName(device, t("sync.recovery.thisDevice"), t("sync.recovery.otherDevice"))),
+      ),
     );
   }
-  if (versions.serverNeedsUpdate) lines.push(t("sync.versions.olderServer"));
-  if (versions.relayNeedsUpdate) lines.push(t("sync.versions.olderRelay"));
+  if (versions.serverNeedsUpdate) lines.push({ text: t("sync.versions.olderServer"), server: "anchor" });
+  if (versions.relayNeedsUpdate) lines.push({ text: t("sync.versions.olderRelay"), server: "relay" });
   return lines;
 }
 

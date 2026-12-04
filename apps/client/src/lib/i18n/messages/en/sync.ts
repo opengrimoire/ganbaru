@@ -39,6 +39,31 @@ export const sync = {
     olderRelay: "Your relay needs an update to sync with this device.",
     checkUpdates: "Check for updates",
   },
+  serverUpdate: {
+    open: "How to update",
+    titleAnchor: "Update your anchor server installed with",
+    titleRelay: "Update your relay installed with",
+    kinds: {
+      podman: "Podman",
+      docker: "Docker",
+      binary: "binary",
+      binaryLead: "the",
+    },
+    architectures: {
+      x86_64: "x86_64",
+      aarch64: "64-bit ARM",
+    },
+    steps: {
+      podmanUpdate: "Run this on the server to update it now instead of at the daily check.",
+      dockerPull: "On the server, download the new image.",
+      dockerRemove: "Stop and remove the old container, which keeps your data.",
+      dockerRun: "Start the server again with your usual docker run command, such as this one.",
+      binaryDownload: "On the server, download and check the release for",
+      binaryInstall: "Install the new binary.",
+      binaryRestart: "Restart the service.",
+      checkVersion: "Ganbaru shows the new version the next time it reaches the server.",
+    },
+  },
   heldInvalid: (count: number) =>
     `${count} ${count === 1 ? "change was" : "changes were"} rejected because ${count === 1 ? "it was" : "they were"} invalid`,
   conflicts: (count: number) =>

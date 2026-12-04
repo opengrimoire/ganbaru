@@ -9,6 +9,7 @@
   import { integrationCompany } from "$lib/chat/composer/model-company";
   import { providerFamilyDisplayName } from "$lib/chat/provider-setup";
   import ChatModelAvatar from "$lib/components/chat/identity/ChatModelAvatar.svelte";
+  import ServerUpdateDialog from "$lib/components/sync/ServerUpdateDialog.svelte";
   import { SETTINGS_PRIMARY_BUTTON_CLASS, SETTINGS_SECONDARY_BUTTON_CLASS, SETTINGS_ICON_BUTTON_CLASS } from "$lib/components/settings/action-buttons";
   import Notice from "$lib/components/ui/Notice.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
@@ -18,6 +19,7 @@
   import { getUpdateManager } from "$lib/stores/updates.svelte";
   import { formatRelativeDays } from "$lib/i18n/formatters";
   import { syncDeviceName, syncVersionHeadline, syncVersionLines } from "$lib/sync/status";
+  import type { ServerRole } from "$lib/sync/server-update";
   import { cn } from "$lib/utils";
   import { writeTextToClipboard } from "$lib/utils/clipboard";
   import { scrollEdgeFadeAction } from "$lib/utils/scroll-edge-fade";
@@ -76,7 +78,7 @@
   const syncLines = $derived([
     ...syncVersionLines(t, sync.status),
     ...(newerPeer && sync.status.versions.thisDevice.length === 0
-      ? [t("updates.panel.newerPeer", peerName(newerPeer.device), newerPeer.version)]
+      ? [{ text: t("updates.panel.newerPeer", peerName(newerPeer.device), newerPeer.version), server: null }]
       : []),
   ]);
   const otherDevices = $derived(
@@ -84,6 +86,8 @@
   );
   const visible = $derived(showApp || cliEntries.length > 0 || syncNeed !== "none" || otherDevices.length > 0);
   const triggerLabel = $derived(showApp || cliEntries.length > 0 ? t("updates.panel.trigger") : (syncHeadline ?? t("updates.panel.trigger")));
+  /** The server whose update steps are open, with the release it should run. */
+  let serverUpdate = $state<{ role: ServerRole; version: string | null } | null>(null);
   let seenSyncNeed: SyncUpdateNeed = "none";
   const appSelfUpdate = $derived(updates.status === "available" && updates.primaryAction === "self-updater");
   const runnableCli = $derived(runnableCliUpdates(cliEntries));
@@ -120,6 +124,17 @@
   function lastSeen(entry: OtherDeviceUpdate): string {
     const days = (entry.observedAtMs - Date.now()) / 86_400_000;
     return t("updates.panel.lastSeen", formatRelativeDays(t, days));
+  }
+
+  /**
+   * Closes the panel and shows how to update a self-hosted server.
+   *
+   * @param role The server to update.
+   * @param version The release it should run, or null when none is known.
+   */
+  function showServerUpdate(role: ServerRole, version: string | null): void {
+    open = false;
+    serverUpdate = { role, version };
   }
 
   function toggle(): void {
@@ -349,8 +364,16 @@
               {#if syncHeadline}
                 <span class="font-medium text-foreground">{syncHeadline}</span>
               {/if}
-              {#each syncLines as line (line)}
-                <p class="text-panel-detail text-muted-foreground">{line}</p>
+              {#each syncLines as line (line.text)}
+                <p class="text-panel-detail text-muted-foreground">{line.text}</p>
+                {#if line.server}
+                  {@const role = line.server}
+                  <button
+                    type="button"
+                    class={cn(SETTINGS_SECONDARY_BUTTON_CLASS, "self-start")}
+                    onclick={() => showServerUpdate(role, updates.latestVersion ?? ownVersion)}
+                  >{t("sync.serverUpdate.open")}</button>
+                {/if}
               {/each}
               {#if syncNeed === "this-device" && !showApp}
                 <div class="text-panel-detail text-muted-foreground">{updates.statusCopy}</div>
@@ -371,10 +394,20 @@
             <section class="flex flex-col gap-2">
               <h3 class="text-panel-detail font-semibold text-muted-foreground">{t("updates.panel.otherDevicesHeading")}</h3>
               {#each otherDevices as entry (entry.key)}
-                <div class="flex flex-col">
-                  <span class="wrap-break-word text-foreground">{t("updates.panel.deviceVersionChange", peerName(entry.device), entry.currentVersion, entry.targetVersion)}</span>
-                  {#if entry.stale}
-                    <span class="text-panel-detail text-muted-foreground">{lastSeen(entry)}</span>
+                <div class="flex items-center gap-3">
+                  <div class="flex min-w-0 flex-1 flex-col">
+                    <span class="wrap-break-word text-foreground">{t("updates.panel.deviceVersionChange", peerName(entry.device), entry.currentVersion, entry.targetVersion)}</span>
+                    {#if entry.stale}
+                      <span class="text-panel-detail text-muted-foreground">{lastSeen(entry)}</span>
+                    {/if}
+                  </div>
+                  {#if entry.server}
+                    {@const role = entry.server}
+                    <button
+                      type="button"
+                      class={cn(SETTINGS_SECONDARY_BUTTON_CLASS, "shrink-0")}
+                      onclick={() => showServerUpdate(role, entry.targetVersion)}
+                    >{t("sync.serverUpdate.open")}</button>
                   {/if}
                 </div>
               {/each}
@@ -396,4 +429,8 @@
       </div>
     {/if}
   </div>
+{/if}
+
+{#if serverUpdate}
+  <ServerUpdateDialog role={serverUpdate.role} version={serverUpdate.version} onClose={() => { serverUpdate = null; }} />
 {/if}

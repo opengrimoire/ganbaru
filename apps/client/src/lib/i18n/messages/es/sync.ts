@@ -44,6 +44,31 @@ export const sync = {
     olderRelay: "Tu relé necesita una actualización para sincronizar con este dispositivo.",
     checkUpdates: "Buscar actualizaciones",
   },
+  serverUpdate: {
+    open: "Cómo actualizar",
+    titleAnchor: "Actualiza tu servidor ancla instalado con",
+    titleRelay: "Actualiza tu relé instalado con",
+    kinds: {
+      podman: "Podman",
+      docker: "Docker",
+      binary: "binario",
+      binaryLead: "el",
+    },
+    architectures: {
+      x86_64: "x86_64",
+      aarch64: "ARM de 64 bits",
+    },
+    steps: {
+      podmanUpdate: "Ejecuta esto en el servidor para actualizarlo ahora en lugar de esperar la revisión diaria.",
+      dockerPull: "En el servidor, descarga la nueva imagen.",
+      dockerRemove: "Detén y elimina el contenedor anterior, lo que conserva tus datos.",
+      dockerRun: "Inicia el servidor de nuevo con tu comando docker run habitual, como este.",
+      binaryDownload: "En el servidor, descarga y verifica la versión para",
+      binaryInstall: "Instala el nuevo binario.",
+      binaryRestart: "Reinicia el servicio.",
+      checkVersion: "Ganbaru muestra la nueva versión la próxima vez que llega al servidor.",
+    },
+  },
   heldInvalid: (count: number) =>
     `${count} ${count === 1 ? "cambio se rechazó por no ser válido" : "cambios se rechazaron por no ser válidos"}`,
   conflicts: (count: number) =>

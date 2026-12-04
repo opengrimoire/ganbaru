@@ -194,6 +194,8 @@ describe("other devices in the updates panel", () => {
       "device:desk 1.3.0>1.3.1",
       "relay 1.2.5>1.3.1",
     ]);
+    expect(otherDeviceUpdates(peers, NO_SYNC_VERSION_PROBLEMS, "1.3.0", null, NOW_MS).map((entry) => entry.server))
+      .toEqual([null, "anchor", "relay"]);
   });
 
   it("orders prereleases below their release and by identifier", () => {

@@ -3,6 +3,7 @@ import type { SyncBuildPlatform, SyncDeviceRef, SyncPeerBuilds, SyncVersionProbl
 import { providersInPickerOrder } from "$lib/chat/composer/model-picker-model";
 import type { UpdateStatus } from "$lib/stores/updates.svelte";
 import { compareVersions, parseVersion } from "$lib/utils/semver";
+import type { ServerRole } from "$lib/sync/server-update";
 
 /** A provider CLI update paired with the configuration it belongs to. */
 export interface CliUpdateEntry {
@@ -166,6 +167,8 @@ export interface OtherDeviceUpdate {
   targetVersion: string;
   /** When this device last saw the version, in Unix milliseconds. */
   observedAtMs: number;
+  /** The self-hosted server role, whose update steps the panel can show, or null for a desktop or phone. */
+  server: ServerRole | null;
   /** Whether the version was seen long enough ago that it may have changed since. */
   stale: boolean;
 }
@@ -243,6 +246,7 @@ export function otherDeviceUpdates(
     entries.push({
       key: `device:${build.device.deviceId}`,
       device: build.device,
+      server: build.platform === "server" ? "anchor" : null,
       currentVersion: version.text,
       targetVersion: target.text,
       observedAtMs: build.observedAtMs,
@@ -256,6 +260,7 @@ export function otherDeviceUpdates(
     entries.push({
       key: "relay",
       device: null,
+      server: "relay",
       currentVersion: relayVersion.text,
       targetVersion: relayTarget.text,
       observedAtMs: relay.observedAtMs,

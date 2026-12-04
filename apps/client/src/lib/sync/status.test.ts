@@ -360,10 +360,11 @@ describe("sync version problems", () => {
     });
     expect(syncHasVersionProblem(view)).toBe(true);
     expect(syncHeadline(t, view)).toBe("This device needs an update");
-    expect(syncVersionLines(t, view)).toEqual([
+    expect(syncVersionLines(t, view).map((line) => line.text)).toEqual([
       "This device needs an update to sync with your anchor server.",
       "Desk needs an update to sync with this device.",
     ]);
+    expect(syncVersionLines(t, view).map((line) => line.server)).toEqual([null, null]);
   });
 
   it("names one older device, or several at once, instead of a bare offline", () => {
@@ -386,8 +387,8 @@ describe("sync version problems", () => {
     });
     expect(syncHeadline(t, server)).toBe("Your server needs an update");
     expect(syncVersionLines(t, server)).toEqual([
-      "Your anchor server needs an update to sync with this device.",
-      "Your relay needs an update to sync with this device.",
+      { text: "Your anchor server needs an update to sync with this device.", server: "anchor" },
+      { text: "Your relay needs an update to sync with this device.", server: "relay" },
     ]);
   });
 
@@ -416,8 +417,8 @@ describe("sync version problems", () => {
       const view = status({
         versions: { thisDevice: [source], olderDevices: [], serverNeedsUpdate: false, relayNeedsUpdate: false },
       });
-      const [english] = syncVersionLines(t, view);
-      const [translated] = syncVersionLines(spanish, view);
+      const [{ text: english }] = syncVersionLines(t, view);
+      const [{ text: translated }] = syncVersionLines(spanish, view);
       expect(english).toMatch(/^This device needs an update/);
       expect(translated).toMatch(/^Este dispositivo necesita una actualización/);
     }

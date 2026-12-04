@@ -192,9 +192,11 @@ The code alone is enough because printing it takes a shell on the server, which 
 
 The app updates itself, and a server that falls behind stops working with it once the sync format changes, so keep the server updating too:
 
-- **Podman** with the file above checks `latest` every day, and returns to the previous image if the new one does not start.
-- **Docker:** `sudo docker pull ghcr.io/opengrimoire/ganbaru-server:latest`, then `docker stop`, `docker rm`, and the same `docker run`.
-- **Binary:** replace it as in [Run the binary with systemd](#run-the-binary-with-systemd) and `sudo systemctl restart ganbaru-server`.
+- **Podman** with the file above checks `latest` every day, and returns to the previous image if the new one does not start. To update at once, run `podman auto-update`.
+- **Docker:** `sudo docker pull ghcr.io/opengrimoire/ganbaru-server:latest`, then `sudo docker stop ganbaru-server`, `sudo docker rm ganbaru-server`, and the same `docker run`.
+- **Binary:** download, check, and install the new release with the first four commands of [Run the binary with systemd](#run-the-binary-with-systemd), then `sudo systemctl restart ganbaru-server`.
+
+When the server needs an update, the app shows these steps with the commands filled in for your server.
 
 To choose when you update, use `:<version>` or `@sha256:<digest>` (from the release job summary) in place of `:latest`.
 

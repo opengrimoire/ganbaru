@@ -22,6 +22,7 @@ export const collaboration = {
     finishing: "Terminando de compartir",
     finishStalled: "No se terminó de compartir",
     anchoredElsewhere: "Invita personas desde la computadora que compartió esto",
+    changesWait: "Los cambios de miembros se aplican al encender la computadora del propietario",
     setUpInvitations: "Configurar invitaciones",
     thisItem: {
       project: "este proyecto",
@@ -92,9 +93,6 @@ export const collaboration = {
       custom: "Acceso personalizado",
       endsOn: (date: string) => `Hasta ${date}`,
       ownershipOffered: "Propiedad ofrecida",
-      changeWaits: "Se aplica cuando la computadora del propietario esté encendida",
-      removing: "Quitando",
-      removalWaits: "Se quita cuando la computadora del propietario esté encendida",
     },
     level: {
       can_view: "Puede ver",

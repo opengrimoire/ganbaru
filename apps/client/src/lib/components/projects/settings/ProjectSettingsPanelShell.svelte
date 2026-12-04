@@ -21,6 +21,7 @@
     discardLabel,
     closeLabel,
     saveLabel,
+    note = null,
     onDiscard,
     onClose,
     onSave,
@@ -37,6 +38,8 @@
     discardLabel: string;
     closeLabel: string;
     saveLabel: string;
+    /** A short line beside Save about something that waits outside the settings draft, shown when no error is. */
+    note?: string | null;
     onDiscard: () => void;
     onClose: () => void;
     onSave: () => void;
@@ -114,6 +117,8 @@
       <footer class="flex shrink-0 items-center gap-2 px-3 pb-2 pt-1">
         {#if error}
           <Notice class="min-w-0 flex-1 text-panel-detail" message={error} />
+        {:else if note !== null}
+          <p class="min-w-0 flex-1 truncate text-right text-panel-detail text-muted-foreground" role="status" title={note}>{note}</p>
         {:else}
           <div class="min-w-0 flex-1"></div>
         {/if}

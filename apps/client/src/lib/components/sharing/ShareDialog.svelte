@@ -24,7 +24,7 @@
   import { moveMenuFocus } from "$lib/utils/menu-keyboard";
   import { escapeMenuSubmenu, forwardMenuSubmenuKey } from "$lib/utils/menu-submenu";
   import { scrollEdgeFadeAction } from "$lib/utils/scroll-edge-fade";
-  import { buildAccessView, clampEndsAt, listedPersonKeys, readOnlyRow, type AccessRow } from "./access-list";
+  import { buildAccessView, clampEndsAt, listedPersonKeys, memberChangesWait, readOnlyRow, type AccessRow } from "./access-list";
   import { NO_ROW_EDITOR, reconcileRowEditor, rowEditorFor, withRowEditor, type RowAction, type RowEditorState } from "./row-editor";
   import AgentGrantsPanel from "./AgentGrantsPanel.svelte";
   import ShareAccessRow from "./ShareAccessRow.svelte";
@@ -485,6 +485,7 @@
     {#if showCode || showStop || showCodesAction || access.sharing === "shared"}
       <footer class={cn("flex flex-col gap-2 border-t border-border/70", mobile ? "px-4 py-3" : "px-3 py-2.5")}>
         {#if access.sharing === "shared"}<ConnectivityLine delivery={access.delivery} isOwner={access.isOwner} onRefresh={sharing.refresh} onBeforeOpen={onClose} />{/if}
+        {#if memberChangesWait(view)}<p class="text-panel-detail text-muted-foreground" role="status">{t("collaboration.share.changesWait")}</p>{/if}
         {#if showCode || showStop || showCodesAction}
           <div class="flex flex-wrap items-center justify-between gap-2">
             {#if showCode}

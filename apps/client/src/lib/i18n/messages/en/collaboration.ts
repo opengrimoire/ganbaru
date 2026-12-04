@@ -15,6 +15,7 @@ export const collaboration = {
     finishing: "Finishing sharing",
     finishStalled: "Sharing didn't finish",
     anchoredElsewhere: "Invite people from the computer that shared this",
+    changesWait: "Member changes apply once the owner's computer is on",
     setUpInvitations: "Set up invitations",
     /** The item the dialog shares, as a confirmation names it. */
     thisItem: {
@@ -86,9 +87,6 @@ export const collaboration = {
       custom: "Custom access",
       endsOn: (date: string) => `Until ${date}`,
       ownershipOffered: "Ownership offered",
-      changeWaits: "Applies once the owner's computer is on",
-      removing: "Removing",
-      removalWaits: "Removed once the owner's computer is on",
     },
     level: {
       can_view: "Can view",

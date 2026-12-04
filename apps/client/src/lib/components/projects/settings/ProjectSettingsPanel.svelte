@@ -129,6 +129,8 @@
   let pendingDeletePriorityId = $state<string | null>(null);
   let pendingDeleteTagId = $state<string | null>(null);
   let settingsScrollElement = $state<HTMLElement | undefined>();
+  /** Whether a member change asked for in the members section waits for the anchor on another computer. */
+  let memberChangesWait = $state(false);
   let newStatusRowElement = $state<HTMLDivElement | undefined>();
   let newPriorityRowElement = $state<HTMLDivElement | undefined>();
   let newTagRowElement = $state<HTMLDivElement | undefined>();
@@ -859,6 +861,7 @@
   discardLabel={t("projects.settings.discard")}
   closeLabel={scope === "project" ? t("projects.settings.close") : t("projects.settings.taskClose")}
   saveLabel={t("projects.settings.save")}
+  note={scope === "project" && memberChangesWait ? t("collaboration.share.changesWait") : null}
   onDiscard={discardProjectSettings}
   onClose={closeProjectSettings}
   onSave={() => { void saveProjectSettings(); }}
@@ -881,7 +884,7 @@
           <div class="h-px bg-border/70" aria-hidden="true"></div>
 
           <div bind:this={membersSectionElement}>
-            <ProjectSettingsMembersSection projectId={selectedProject.id} projectName={selectedProject.name} onClose={closeProjectSettings} />
+            <ProjectSettingsMembersSection projectId={selectedProject.id} projectName={selectedProject.name} onClose={closeProjectSettings} bind:changesWait={memberChangesWait} />
           </div>
 
           <div class="h-px bg-border/70" aria-hidden="true"></div>

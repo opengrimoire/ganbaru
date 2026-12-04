@@ -9,7 +9,7 @@
   import { addedFullName, ownRowName } from "$lib/contacts/names";
   import ParticipantPicker from "$lib/components/contacts/ParticipantPicker.svelte";
   import ConnectivityLine from "$lib/components/invitations/ConnectivityLine.svelte";
-  import { buildAccessView, clampEndsAt, groupAccessRows, inviteLevelFor, listedPersonKeys, projectGuests, readOnlyRow, type AccessRow, type GuestRow } from "$lib/components/sharing/access-list";
+  import { buildAccessView, clampEndsAt, groupAccessRows, inviteLevelFor, listedPersonKeys, memberChangesWait, projectGuests, readOnlyRow, type AccessRow, type GuestRow } from "$lib/components/sharing/access-list";
   import EarlierShareList from "$lib/components/sharing/EarlierShareList.svelte";
   import { NO_ROW_EDITOR, reconcileRowEditor, rowEditorFor, withRowEditor, type RowAction, type RowEditorState } from "$lib/components/sharing/row-editor";
   import ShareAccessRow from "$lib/components/sharing/ShareAccessRow.svelte";
@@ -45,9 +45,12 @@
     projectId,
     projectName,
     onClose,
+    changesWait = $bindable(false),
   }: {
     projectId: string;
     projectName: string;
+    /** Set while a member change asked for here waits for the project's anchor on another computer. */
+    changesWait?: boolean;
     /** Closes the project settings, when a change takes the viewer out of the project or opens Settings. */
     onClose: () => void;
   } = $props();
@@ -76,6 +79,10 @@
   const flow = $derived(sharing.state);
   const access = $derived(sharing.access);
   const view = $derived(access === null ? null : buildAccessView(access, sharing.requested));
+
+  $effect(() => {
+    changesWait = view !== null && memberChangesWait(view);
+  });
   const choice = $derived(sharing.choice);
   const summaryRead = $derived(flow.phase === "ready" || flow.phase === "submitting" ? flow.summary : null);
   const isPrivate = $derived(access?.sharing === "private");

@@ -102,6 +102,17 @@ const NO_ACTIONS: AccessRowActions = {
 };
 
 /**
+ * Whether a member change asked for here still waits for another computer: the scope's anchor applies it, so it waits
+ * while that computer is off. On the anchor itself a change applies within the pass and needs no word.
+ *
+ * @param view The access view, built with the changes asked for.
+ * @returns True while some row shows a change the anchor elsewhere has not applied.
+ */
+export function memberChangesWait(view: AccessView): boolean {
+  return !view.anchoredHere && view.rows.some((row) => row.waiting !== null);
+}
+
+/**
  * The row without any change it could offer, for a platform that only shows who has access.
  *
  * @param row The row to show.

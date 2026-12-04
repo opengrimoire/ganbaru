@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ScopeAccess, ScopeInvitation, ScopeMember } from "$lib/api/collaboration";
 import { capabilitiesForLevel } from "$lib/components/contacts/model";
-import { buildAccessView, clampEndsAt, grantableLevelsFor, groupAccessRows, inviteLevelFor, projectGuests, readOnlyRow } from "./access-list";
+import { buildAccessView, clampEndsAt, memberChangesWait, grantableLevelsFor, groupAccessRows, inviteLevelFor, projectGuests, readOnlyRow } from "./access-list";
 
 function member(partial: Partial<ScopeMember> & { personKey: string }): ScopeMember {
   return {
@@ -329,5 +329,20 @@ describe("projectGuests", () => {
     ]);
     expect(guests).toEqual([]);
     expect(projectGuests(project, [])).toEqual([]);
+  });
+});
+
+describe("memberChangesWait", () => {
+  const waiting = { bob: { kind: "access", capabilities: ["comment"], accessEndsAt: null } } as const;
+
+  it("is true while a change waits for an anchor on another computer", () => {
+    const read = access({ anchoredHere: false, members: [member({ personKey: "bob" })] });
+    expect(memberChangesWait(buildAccessView(read, waiting))).toBe(true);
+    expect(memberChangesWait(buildAccessView(read, { bob: { kind: "remove" } }))).toBe(true);
+  });
+
+  it("is false when nothing waits or this computer anchors the scope", () => {
+    expect(memberChangesWait(buildAccessView(access({ anchoredHere: false, members: [member({ personKey: "bob" })] })))).toBe(false);
+    expect(memberChangesWait(buildAccessView(access({ anchoredHere: true, members: [member({ personKey: "bob" })] }), waiting))).toBe(false);
   });
 });

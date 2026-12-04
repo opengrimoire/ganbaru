@@ -48,7 +48,7 @@
     grantableLevels: readonly GrantableAccessLevel[];
     /** When the viewer's own access ends; an end date offered here never goes past it. */
     ownAccessEndsAt: UtcTimestamp | null;
-    /** Whether this device anchors the scope; ownership transfer needs it, and a change made elsewhere waits for the anchor. */
+    /** Whether this device anchors the scope; ownership transfer needs it. */
     anchoredHere: boolean;
     /** An ownership offer to this person is waiting for their answer. */
     ownershipOffered: boolean;
@@ -80,16 +80,6 @@
     return timestamp === null ? null : formatShortTimestamp(timestamp, timeZone);
   }
 
-  /**
-   * Says that a change asked for here still waits: a removal always, since the row stays until it applies, and a new
-   * access only when another computer anchors the item and must be on to apply it.
-   */
-  function waitingNote(): string | null {
-    if (row.waiting === "remove") return t(anchoredHere ? "collaboration.share.status.removing" : "collaboration.share.status.removalWaits");
-    if (row.waiting === "access" && !anchoredHere) return t("collaboration.share.status.changeWaits");
-    return null;
-  }
-
   const caption = $derived.by(() => {
     const parts: string[] = [];
     if (row.kind === "pending") parts.push(t("collaboration.share.status.joining"));
@@ -104,8 +94,6 @@
     const ends = row.kind === "expired" ? null : momentText(row.accessEndsAt);
     if (ends !== null) parts.push(t("collaboration.share.status.endsOn", ends));
     if (ownershipOffered) parts.push(t("collaboration.share.status.ownershipOffered"));
-    const waiting = waitingNote();
-    if (waiting !== null) parts.push(waiting);
     return parts.length === 0 ? null : parts.join(" · ");
   });
   const levelLabel = $derived.by(() => {
@@ -172,23 +160,25 @@
   {#snippet avatar()}<SharePersonAvatar personKey={row.personKey} name={displayName} hue={row.hue} isSelf={row.isSelf} size={AVATAR_SIZE} />{/snippet}
   {#snippet trailing()}
     {#if pending}<Loading layout="inline" label={t("collaboration.share.loading")} />{/if}
-    {#if showLevelPicker && currentLevel !== null}
-      <Select
-        class="w-auto"
-        inline
-        appearance="quiet"
-        contentAlign="end"
-        value={currentLevel}
-        options={levelOptions}
-        ariaLabel={t("collaboration.share.row.level", displayName)}
-        {disabled}
-        onChange={changeLevel}
-      />
-    {:else if row.kind === "owner"}
-      <MemberRoleChip label={levelLabel} />
-    {:else}
-      <span class="share-row-level">{levelLabel}</span>
-    {/if}
+    <span class="share-row-level-slot" class:share-row-waiting={row.waiting !== null}>
+      {#if showLevelPicker && currentLevel !== null}
+        <Select
+          class="w-auto"
+          inline
+          appearance="quiet"
+          contentAlign="end"
+          value={currentLevel}
+          options={levelOptions}
+          ariaLabel={t("collaboration.share.row.level", displayName)}
+          {disabled}
+          onChange={changeLevel}
+        />
+      {:else if row.kind === "owner"}
+        <MemberRoleChip label={levelLabel} />
+      {:else}
+        <span class="share-row-level">{levelLabel}</span>
+      {/if}
+    </span>
     {#if hasMenu}
       <ShareRowMenu
         label={t("collaboration.share.row.actions", displayName)}
@@ -243,6 +233,9 @@
 </MemberRow>
 
 <style>
+  /* A change the anchor has not applied yet shows its new level muted until it does. */
+  .share-row-level-slot { display: flex; flex: 0 0 auto; align-items: center; transition: opacity 150ms ease; }
+  .share-row-waiting { opacity: 0.6; }
   .share-row-level { flex: 0 0 auto; padding-inline: 0.5rem; color: var(--muted-foreground); font-size: var(--panel-detail-font-size); white-space: nowrap; }
   .share-row-icon { display: grid; width: 1.75rem; height: 1.75rem; flex: 0 0 auto; place-items: center; border-radius: var(--radius-floating-item); color: var(--muted-foreground); }
   .share-row-icon:hover:not(:disabled) { background: var(--accent); color: var(--foreground); }

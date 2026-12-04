@@ -11,8 +11,8 @@ use crate::now_ms;
 use crate::quarantine::Quarantine;
 use crate::records::RecordExchange;
 use crate::relay::{
-    METERED_MAX_ASSET_BYTES, ProposalRole, RelayError, RelayLimits, RelayPass, RelayProblem,
-    RelaySession, RelayTarget, RelayedProposal, UNMETERED_MAX_ASSET_BYTES,
+    METERED_MAX_ASSET_BYTES, ProposalRole, RelayError, RelayHold, RelayLimits, RelayPass,
+    RelayProblem, RelaySession, RelayTarget, RelayedProposal, UNMETERED_MAX_ASSET_BYTES,
 };
 use crate::writer::ActiveWriter;
 use std::sync::Arc;
@@ -29,26 +29,21 @@ fn relay_asset_bound<H: SyncHost>(host: &H) -> u32 {
 
 /// The relay status a pass `outcome` leaves. A failure stays a present relay status, which
 /// keeps the Android relay worker scheduled while the space names a relay. `previous` is the
-/// status of the pass before this one.
+/// status of the pass before this one. Returns the status and the log text behind its problem.
 fn relay_outcome(
     outcome: Result<RelayPass, RelayError>,
     previous: Option<&RelayDeliveryView>,
-) -> RelayDeliveryView {
+) -> (RelayDeliveryView, Option<String>) {
     let (now, clock) = match now_ms() {
         Ok(now) => (now, None),
         Err(error) => (0, Some(RelayError::from(error))),
     };
     match (outcome, clock) {
-        (Ok(pass), None) => {
-            if let Some(detail) = &pass.detail {
-                eprintln!("sync relay: {detail}");
-            }
-            RelayDeliveryView::of(&pass, now, previous)
-        }
-        (Err(error), _) | (Ok(_), Some(error)) => {
-            eprintln!("sync relay: {}", error.detail);
-            RelayDeliveryView::failed(error.problem, now, previous)
-        }
+        (Ok(pass), None) => (RelayDeliveryView::of(&pass, now, previous), pass.detail),
+        (Err(error), _) | (Ok(_), Some(error)) => (
+            RelayDeliveryView::failed(error.problem, now, previous),
+            Some(error.detail),
+        ),
     }
 }
 
@@ -67,12 +62,14 @@ pub(super) struct RelayStep {
 /// with `writer`, the active writer of that space. Every relay fault, local or remote, is
 /// reported in the returned status rather than failing the pass, so LAN exchange continues and
 /// the relay status stays present while a relay is configured. `previous` is the status of the
-/// pass before this one.
+/// pass before this one. While `hold` holds the relay, the step leaves it alone and keeps
+/// `previous`.
 pub(super) async fn relay_step<H: SyncHost>(
     session: &Session<'_, H>,
     records: &RecordExchange,
     writer: &Option<ActiveWriter>,
     previous: Option<&RelayDeliveryView>,
+    hold: &mut RelayHold,
     proposals: ProposalRole,
 ) -> RelayStep {
     let target = match relay_target(session).await {
@@ -85,19 +82,39 @@ pub(super) async fn relay_step<H: SyncHost>(
             };
         }
         Err(error) => {
+            let (status, detail) = relay_outcome(Err(error.into()), previous);
+            if let Some(detail) = detail {
+                eprintln!("sync relay: {detail}");
+            }
             return RelayStep {
-                status: Some(relay_outcome(Err(error.into()), previous)),
+                status: Some(status),
                 more: false,
                 proposals: Vec::new(),
             };
         }
     };
+    if let Some(previous) = previous
+        && hold.holds(&target, now_ms().unwrap_or(0))
+    {
+        return RelayStep {
+            status: Some(previous.clone()),
+            more: false,
+            proposals: Vec::new(),
+        };
+    }
     let mut pass = RelayPass::default();
     let outcome = run_relay(session, records, writer, &target, proposals, &mut pass).await;
     let proposals = std::mem::take(&mut pass.proposals);
     let more = outcome.is_ok() && pass.more;
+    let (status, detail) = relay_outcome(outcome.map(|()| pass), previous);
+    // A relay that keeps answering with the same problem is logged once.
+    if hold.record(&target, status.problem, status.last_pass_at_ms)
+        && let Some(detail) = detail
+    {
+        eprintln!("sync relay: {detail}");
+    }
     RelayStep {
-        status: Some(relay_outcome(outcome.map(|()| pass), previous)),
+        status: Some(status),
         more,
         proposals,
     }
@@ -107,7 +124,7 @@ impl ServiceState {
     /// Runs the relay step of the personal space and records what it moved in `view`. Returns
     /// whether the relay holds more to move.
     pub(super) async fn relay_pass<H: SyncHost>(
-        &self,
+        &mut self,
         session: &Session<'_, H>,
         view: &mut SyncStatusView,
     ) -> bool {
@@ -118,6 +135,7 @@ impl ServiceState {
             &self.records,
             &self.writer,
             previous,
+            &mut self.relay_hold,
             ProposalRole::Idle,
         )
         .await;

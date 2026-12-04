@@ -14,6 +14,7 @@ mod checkpoint;
 mod connection;
 pub(crate) mod epoch;
 pub mod head;
+mod hold;
 pub mod mailbox;
 pub(crate) mod proposal;
 mod settle;
@@ -24,6 +25,7 @@ pub use checkpoint::{RelayCheckpoint, fetch_relay_checkpoint};
 pub use connection::{
     Claimant, Connection, claim_space, claim_space_authorized, probe, remove_space,
 };
+pub use hold::{INCOMPATIBLE_HOLD_MS, RelayHold};
 
 use self::epoch::{CatchUpRead, CaughtUp, Registrable, RelayAdmins};
 use self::settle::{Settled, Unexplained};

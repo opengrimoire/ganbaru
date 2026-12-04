@@ -35,7 +35,7 @@ use ganbaru_sync_replica::relay::mailbox::{
     InboxRefusal, MailboxConnection, MailboxInbox, person_inbox_key, person_owner_key,
     seal_for_contact,
 };
-use ganbaru_sync_replica::relay::{RelayError, RelayProblem, RelayTarget};
+use ganbaru_sync_replica::relay::{RelayError, RelayHold, RelayProblem, RelayTarget};
 #[cfg(desktop)]
 use ganbaru_sync_replica::service::{ProposalOrigin, anchors_parent_member};
 use ganbaru_sync_replica::service::{RELAY_LOOPBACK, SyncRuntime, resends};
@@ -72,6 +72,8 @@ pub(crate) struct PassContext<'a> {
 pub(crate) struct InboxMemory {
     inbox: Option<MailboxInbox>,
     mailbox: Option<MailboxId>,
+    /// The mailbox relay while polls leave it alone, and the problem its last poll reported.
+    hold: RelayHold,
 }
 
 impl InboxMemory {
@@ -98,12 +100,23 @@ pub(crate) async fn run(
     let mut changed = false;
     let mut child_requests = ChildRequests::default();
     if let Some(mailbox) = mailbox_store::load(context.pool).await? {
-        match poll(context, &mailbox, memory, &mut child_requests).await {
-            Ok(polled) => changed |= polled,
-            Err(error) => {
-                // Admitted ids that were never acknowledged must open again on the next poll.
-                memory.forget();
-                eprintln!("collaboration: poll the person mailbox: {error}");
+        let target = relay_target(&mailbox.relay, mailbox.relay_pin);
+        let now_ms = u64::try_from(context.now.timestamp_millis()).unwrap_or(0);
+        if !memory.hold.holds(&target, now_ms) {
+            match poll(context, &mailbox, &target, memory, &mut child_requests).await {
+                Ok(polled) => {
+                    memory.hold.record(&target, None, now_ms);
+                    changed |= polled;
+                }
+                Err(failure) => {
+                    // Admitted ids that were never acknowledged must open again on the next poll.
+                    memory.forget();
+                    // A relay that keeps answering with the same problem is logged once.
+                    let new_problem = memory.hold.record(&target, failure.problem, now_ms);
+                    if new_problem || failure.problem.is_none() {
+                        eprintln!("collaboration: poll the person mailbox: {}", failure.detail);
+                    }
+                }
             }
         }
     }
@@ -167,7 +180,33 @@ pub(crate) fn relay_target(relay: &ganbaru_contacts::RelayAddress, pin: [u8; 32]
     }
 }
 
-/// Polls `mailbox` page by page, routes each admitted message, and acknowledges each page
+/// Why a mailbox poll failed: the relay problem behind it when the relay reported one, and the
+/// text the log keeps.
+struct PollFailure {
+    problem: Option<RelayProblem>,
+    detail: String,
+}
+
+impl PollFailure {
+    /// A relay fault during `step`.
+    fn relay(step: &str, error: RelayError) -> Self {
+        Self {
+            problem: Some(error.problem),
+            detail: format!("{step}: {error}"),
+        }
+    }
+}
+
+impl From<String> for PollFailure {
+    fn from(detail: String) -> Self {
+        Self {
+            problem: None,
+            detail,
+        }
+    }
+}
+
+/// Polls `mailbox` at `target` page by page, routes each admitted message, and acknowledges each page
 /// through the last entry it handled, refused entries included, so a hostile entry is never
 /// served again. An entry refused because the inbox is saturated ends the poll unacknowledged,
 /// with every entry after it. Child enrollment requests are kept in `child_requests` for the
@@ -175,21 +214,21 @@ pub(crate) fn relay_target(relay: &ganbaru_contacts::RelayAddress, pin: [u8; 32]
 async fn poll(
     context: &PassContext<'_>,
     mailbox: &PersonMailbox,
+    target: &RelayTarget,
     memory: &mut InboxMemory,
     child_requests: &mut ChildRequests,
-) -> Result<bool, String> {
+) -> Result<bool, PollFailure> {
     let owner = person_owner_key(context.key, &mailbox.id)
         .map_err(|error| format!("derive the mailbox owner key: {error}"))?;
     let pair = person_inbox_key(context.key)
         .map_err(|error| format!("derive the mailbox key: {error}"))?;
-    let target = relay_target(&mailbox.relay, mailbox.relay_pin);
-    let mut connection = MailboxConnection::open(&target, mailbox.id, RELAY_LOOPBACK)
+    let mut connection = MailboxConnection::open(target, mailbox.id, RELAY_LOOPBACK)
         .await
-        .map_err(|error| format!("open the mailbox: {error}"))?;
+        .map_err(|error| PollFailure::relay("open the mailbox", error))?;
     connection
         .authenticate(&owner)
         .await
-        .map_err(|error| format!("authenticate to the mailbox: {error}"))?;
+        .map_err(|error| PollFailure::relay("authenticate to the mailbox", error))?;
     let known = known_senders(context.pool, context.now).await?;
     let now_ms = context.now.timestamp_millis();
     let mut after = mailbox.read_through;
@@ -198,7 +237,7 @@ async fn poll(
         let page = connection
             .poll(after)
             .await
-            .map_err(|error| format!("poll the mailbox: {error}"))?;
+            .map_err(|error| PollFailure::relay("poll the mailbox", error))?;
         let mut handled = None;
         let mut saturated = false;
         for polled in &page.entries {
@@ -228,7 +267,7 @@ async fn poll(
         connection
             .acknowledge(last)
             .await
-            .map_err(|error| format!("acknowledge the mailbox: {error}"))?;
+            .map_err(|error| PollFailure::relay("acknowledge the mailbox", error))?;
         let seen = memory.for_mailbox(mailbox, now_ms).seen_bytes();
         mailbox_store::acknowledged(context.pool, &mailbox.id, last, &seen).await?;
         after = last;

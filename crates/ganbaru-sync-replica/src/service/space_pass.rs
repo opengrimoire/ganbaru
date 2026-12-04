@@ -189,6 +189,8 @@ struct SpaceState {
     /// Where naming the sharer's relay on the space stands.
     #[cfg(desktop)]
     naming: name_relay::RelayNaming,
+    /// The space's relay while passes leave it alone.
+    relay_hold: crate::relay::RelayHold,
     status: SpaceStatus,
 }
 
@@ -205,6 +207,7 @@ impl SpaceState {
             status_mark: None,
             #[cfg(desktop)]
             naming: name_relay::RelayNaming::default(),
+            relay_hold: crate::relay::RelayHold::default(),
             status: SpaceStatus::new(space),
         }
     }
@@ -1246,7 +1249,15 @@ impl<H: SyncHost> SpacePass<'_, '_, H> {
                 }
             };
             let previous = state.status.relay.as_ref();
-            let step = relay_step(session, &state.records, &state.writer, previous, role).await;
+            let step = relay_step(
+                session,
+                &state.records,
+                &state.writer,
+                previous,
+                &mut state.relay_hold,
+                role,
+            )
+            .await;
             #[cfg(desktop)]
             relayed.extend(step.proposals);
             exchanged |= step.status.is_some();

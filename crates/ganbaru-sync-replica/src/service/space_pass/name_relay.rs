@@ -60,7 +60,7 @@ impl RelayNamingProblem {
 
     fn wait(self) -> Duration {
         match self {
-            Self::Fault(_) => FAULT_WAIT,
+            Self::Fault(problem) => problem.hold_ms().map_or(FAULT_WAIT, Duration::from_millis),
             Self::ClaimLimit
             | Self::NotClaimant
             | Self::TakenByOther

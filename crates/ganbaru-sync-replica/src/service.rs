@@ -1478,6 +1478,8 @@ struct ServiceState {
     #[cfg(desktop)]
     hub_reported: VersionVector,
     view: SyncStatusView,
+    /// The personal space's relay while passes leave it alone.
+    relay_hold: crate::relay::RelayHold,
     /// Record exchange state shared with this device's hubs.
     records: RecordExchange,
     /// The shared spaces of the vault, which the pass runs after the personal space.

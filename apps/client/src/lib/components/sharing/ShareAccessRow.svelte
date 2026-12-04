@@ -11,7 +11,7 @@
   import { formatDateLabel } from "$lib/i18n/formatters";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { anchoredPopover } from "$lib/utils/anchored-popover";
-  import { focusFirstMenuItem } from "$lib/utils/menu-keyboard";
+  import { focusFirstMenuItem, moveMenuFocus } from "$lib/utils/menu-keyboard";
   import { portal } from "$lib/utils/portal";
   import type { UtcTimestamp } from "$lib/chat/contracts";
   import { clampEndsAt, type AccessRow } from "./access-list";
@@ -143,6 +143,20 @@
     action();
   }
 
+  /**
+   * Moves through the menu and closes it on Escape where the surrounding surface lets keys reach its controls, such as
+   * the project settings dialog. The Share dialog routes these keys itself, so they never arrive here.
+   */
+  function handleMenuKeydown(event: KeyboardEvent): void {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      onEditorChange({ kind: "none" });
+      return;
+    }
+    if (menuElement !== null && moveMenuFocus(menuElement, event.key)) event.preventDefault();
+  }
+
   function toggleMenu(): void {
     onEditorChange(editor.kind === "menu" ? { kind: "none" } : { kind: "menu" });
   }
@@ -202,6 +216,8 @@
           tabindex="-1"
           aria-label={t("collaboration.share.row.actions", displayName)}
           data-share-row-menu
+          data-app-floating-surface
+          onkeydown={handleMenuKeydown}
         >
           <div class="surface-floating-body flex min-h-0 flex-col overflow-y-auto">
             {#if row.actions.restore}

@@ -29,6 +29,7 @@
   } from "$lib/projects/display";
   import {
     projectToolbarPanelSettingsScope,
+    projectToolbarPanelSettingsSection,
     type ProjectListColumnControl,
     type ProjectToolbarPanel,
   } from "$lib/projects/toolbar";
@@ -358,6 +359,7 @@
     <ProjectSettingsDialog
       {projectId}
       scope={settingsScope}
+      initialSection={projectToolbarPanelSettingsSection(panel)}
       {mobileLayout}
       {onClose}
       {onRevealInactive}

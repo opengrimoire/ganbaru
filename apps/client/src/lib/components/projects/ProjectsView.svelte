@@ -244,7 +244,7 @@
     const panel = routeUi.toolbarPanel;
     if (!panel) return;
     const view = projects.activeTaskView;
-    const available: readonly ProjectToolbarPanel[] = view ? [...projectToolbarPanelsForView(view), "settings"] : ["settings"];
+    const available: readonly ProjectToolbarPanel[] = view ? [...projectToolbarPanelsForView(view), "settings", "members"] : ["settings", "members"];
     if (!available.includes(panel)) routeUi.closeToolbarImmediately();
   });
 
@@ -336,7 +336,7 @@
 
   /** Return the localized name of a toolbar panel, used when the panel cannot open. */
   function toolbarPanelLabel(panel: ProjectToolbarPanel): string {
-    if (panel === "settings") return t("projects.header.projectSettings");
+    if (panel === "settings" || panel === "members") return t("projects.header.projectSettings");
     if (panel === "filters") return t("projects.filters.title");
     if (panel === "sort") return t("projects.toolbar.sort");
     if (panel === "customize") return t("projects.toolbar.customize");

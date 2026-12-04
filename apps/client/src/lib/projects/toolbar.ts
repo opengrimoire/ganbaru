@@ -6,19 +6,28 @@ import type {
 
 /**
  * A header panel of the Projects tab. `settings` holds the project-wide settings (identity, members, working folders,
- * and event defaults) and `taskSettings` the task structure the task views share (tags, custom fields, statuses, and
- * priorities); the rest configure the open task view.
+ * and event defaults), and `members` opens the same settings at the members, as the Share button does; `taskSettings`
+ * holds the task structure the task views share (tags, custom fields, statuses, and priorities); the rest configure the
+ * open task view.
  */
-export type ProjectToolbarPanel = "group" | "filters" | "sort" | "customize" | "taskSettings" | "settings";
+export type ProjectToolbarPanel = "group" | "filters" | "sort" | "customize" | "taskSettings" | "settings" | "members";
 
 /** The two panels that edit the project draft, which ask before discarding unsaved changes. */
 export type ProjectSettingsPanelScope = "project" | "tasks";
 
+/** A settings section a panel opens at, scrolled into view. */
+export type ProjectSettingsSection = "members";
+
 /** The settings draft a panel edits, or `null` for a panel that configures the open view. */
 export function projectToolbarPanelSettingsScope(panel: ProjectToolbarPanel | null): ProjectSettingsPanelScope | null {
-  if (panel === "settings") return "project";
+  if (panel === "settings" || panel === "members") return "project";
   if (panel === "taskSettings") return "tasks";
   return null;
+}
+
+/** The settings section a panel opens at, or `null` to open at the top. */
+export function projectToolbarPanelSettingsSection(panel: ProjectToolbarPanel | null): ProjectSettingsSection | null {
+  return panel === "members" ? "members" : null;
 }
 
 /**

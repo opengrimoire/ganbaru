@@ -2,7 +2,7 @@
   import { onMount, tick } from "svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { activateIsolatingKeyboardLayer, activateModalFocus, trapModalTabKey } from "$lib/modal-focus";
-  import type { ProjectSettingsPanelScope } from "$lib/projects/toolbar";
+  import type { ProjectSettingsPanelScope, ProjectSettingsSection } from "$lib/projects/toolbar";
   import { APP_FLOATING_SURFACE_SELECTOR } from "$lib/utils";
   import { portal } from "$lib/utils/portal";
   import Loading from "$lib/components/ui/Loading.svelte";
@@ -22,6 +22,7 @@
   let {
     projectId,
     scope,
+    initialSection = null,
     mobileLayout = false,
     onClose,
     onRevealInactive,
@@ -29,6 +30,8 @@
   }: {
     projectId: string;
     scope: ProjectSettingsPanelScope;
+    /** The section to open at, scrolled into view, or null to open at the top. */
+    initialSection?: ProjectSettingsSection | null;
     mobileLayout?: boolean;
     onClose: () => void;
     onRevealInactive: () => void;
@@ -124,6 +127,7 @@
       <ProjectSettingsPanel
         {projectId}
         {scope}
+        {initialSection}
         presentation="popover"
         {onClose}
         {onRevealInactive}

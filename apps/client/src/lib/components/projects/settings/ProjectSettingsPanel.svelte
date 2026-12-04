@@ -68,7 +68,7 @@
   import type { ProjectListOption } from "./ProjectSettingsIdentitySection.svelte";
   import ProjectSettingsPanelShell from "./ProjectSettingsPanelShell.svelte";
   import ProjectSettingsActionsSection from "./ProjectSettingsActionsSection.svelte";
-  import type { ProjectSettingsPanelScope } from "$lib/projects/toolbar";
+  import type { ProjectSettingsPanelScope, ProjectSettingsSection } from "$lib/projects/toolbar";
   import ProjectSettingsPrioritiesSection from "./ProjectSettingsPrioritiesSection.svelte";
   import ProjectSettingsStatusesSection from "./ProjectSettingsStatusesSection.svelte";
   import ProjectSettingsTagsSection from "./ProjectSettingsTagsSection.svelte";
@@ -77,6 +77,7 @@
     projectId,
     presentation = "side",
     scope = "project",
+    initialSection = null,
     onClose,
     onRevealInactive,
     onDirtyChange,
@@ -85,6 +86,8 @@
     presentation?: "side" | "popover";
     /** Which half of the project draft the panel edits: the project itself, or the task structure its task views share. */
     scope?: ProjectSettingsPanelScope;
+    /** The section to open at, scrolled into view once, or null to open at the top. */
+    initialSection?: ProjectSettingsSection | null;
     onClose: () => void;
     onRevealInactive: () => void;
     onDirtyChange: (dirty: boolean) => void;
@@ -442,6 +445,17 @@
     });
     scrollProjectSettingsRowIntoView(settingsScrollElement, rowElement);
   }
+
+  let membersSectionElement = $state<HTMLDivElement | undefined>();
+  /** Whether the panel already opened at `initialSection`, so later renders leave the scroll to the person. */
+  let openedAtSection = false;
+
+  $effect(() => {
+    const section = membersSectionElement;
+    if (openedAtSection || initialSection !== "members" || !section || !settingsScrollElement) return;
+    openedAtSection = true;
+    void tick().then(() => section.scrollIntoView({ block: "start" }));
+  });
 
   async function scrollToNewStatusRow(): Promise<void> {
     await scrollToSettingsRow(newStatusRowElement);
@@ -866,7 +880,9 @@
 
           <div class="h-px bg-border/70" aria-hidden="true"></div>
 
-          <ProjectSettingsMembersSection projectId={selectedProject.id} projectName={selectedProject.name} />
+          <div bind:this={membersSectionElement}>
+            <ProjectSettingsMembersSection projectId={selectedProject.id} projectName={selectedProject.name} onClose={closeProjectSettings} />
+          </div>
 
           <div class="h-px bg-border/70" aria-hidden="true"></div>
 

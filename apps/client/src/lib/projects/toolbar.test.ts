@@ -6,6 +6,8 @@ import {
   projectNavigatorPanelGeometry,
   projectToolbarPanelGeometry,
   projectToolbarPanelsForView,
+  projectToolbarPanelSettingsScope,
+  projectToolbarPanelSettingsSection,
   toggleProjectListColumn,
 } from "./toolbar";
 import type { ProjectCustomFieldFilter, ProjectTaskListColumn } from "./types";
@@ -173,5 +175,16 @@ describe("project toolbar", () => {
     expect(projectToolbarPanelsForView("gantt")).toEqual(["filters", "taskSettings"]);
     expect(projectToolbarPanelsForView("calendar")).toEqual(["filters", "taskSettings"]);
     expect(projectToolbarPanelsForView("dashboard")).toEqual(["filters", "taskSettings"]);
+  });
+
+  it("opens the project settings draft at the members from the Share button", () => {
+    expect(projectToolbarPanelSettingsScope("members")).toBe("project");
+    expect(projectToolbarPanelSettingsSection("members")).toBe("members");
+    expect(projectToolbarPanelSettingsScope("settings")).toBe("project");
+    expect(projectToolbarPanelSettingsSection("settings")).toBeNull();
+    expect(projectToolbarPanelSettingsScope("taskSettings")).toBe("tasks");
+    expect(projectToolbarPanelSettingsSection("taskSettings")).toBeNull();
+    expect(projectToolbarPanelSettingsScope("filters")).toBeNull();
+    expect(projectToolbarPanelSettingsSection(null)).toBeNull();
   });
 });

@@ -39,6 +39,7 @@
   import MobileContextSwitcher from "$lib/components/mobile/MobileContextSwitcher.svelte";
   import ProjectMobileViewSwitcher from "./ProjectMobileViewSwitcher.svelte";
   import ProjectViewStrip from "./ProjectViewStrip.svelte";
+  import ProjectShareButton from "./ProjectShareButton.svelte";
 
   let {
     selectedProject,
@@ -539,6 +540,18 @@
       </div>
       {/if}
 
+      <ProjectShareButton
+        projectId={selectedProject.id}
+        open={projectToolbarPanel === "members"}
+        avatars={false}
+        buttonClass={(open) => toolbarIconButtonClass(false, open)}
+        iconSize={16}
+        onOpen={() => {
+          closeMobileMenus();
+          projectNavigatorOpen = false;
+          onToggleToolbarPanel("members");
+        }}
+      />
       <button
         type="button"
         data-project-toolbar-trigger="settings"
@@ -567,6 +580,12 @@
     <div class="mx-1 h-4 w-px shrink-0 bg-border" aria-hidden="true" data-project-view-divider></div>
     <div class="flex shrink-0 items-center gap-1">
       <div bind:this={viewControlsSlot} class="flex shrink-0 items-center empty:hidden"></div>
+      <ProjectShareButton
+        projectId={selectedProject.id}
+        open={projectToolbarPanel === "members"}
+        buttonClass={(open) => toolbarIconButtonClass(false, open)}
+        onOpen={() => onToggleToolbarPanel("members")}
+      />
       {#if projectChat}
         <button
           type="button"

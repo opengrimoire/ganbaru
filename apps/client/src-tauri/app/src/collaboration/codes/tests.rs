@@ -1206,6 +1206,7 @@ async fn a_codes_access_changes_in_place_within_the_callers_own_access() {
         DEVICE,
         &issued.id,
         edit,
+        None,
         NOW + 10,
     )
     .await
@@ -1228,6 +1229,7 @@ async fn a_codes_access_changes_in_place_within_the_callers_own_access() {
         DEVICE,
         &issued.id,
         edit,
+        None,
         NOW + 30,
     )
     .await;
@@ -1238,6 +1240,7 @@ async fn a_codes_access_changes_in_place_within_the_callers_own_access() {
         DEVICE,
         &issued.id,
         Capabilities::COMMENT,
+        None,
         NOW + 30,
     )
     .await;
@@ -1248,6 +1251,7 @@ async fn a_codes_access_changes_in_place_within_the_callers_own_access() {
         "other.desktop",
         &issued.id,
         Capabilities::COMMENT,
+        None,
         NOW + 30,
     )
     .await;
@@ -1262,76 +1266,190 @@ async fn a_codes_access_changes_in_place_within_the_callers_own_access() {
         DEVICE,
         &issued.id,
         Capabilities::COMMENT,
+        None,
         NOW + 50,
     )
     .await;
     assert_eq!(revoked.map_err(code), Err("refused"));
 }
 
-#[tokio::test]
-async fn reissuing_a_code_keeps_its_offer_under_a_new_expiry_and_revokes_the_old_one() {
-    let (pool, issued) = issued_code().await;
-    let target = offer(Capabilities::COMMENT).target;
+const HOUR_MS: i64 = 3_600_000;
+
+/// Issues one more code for the comment offer on `pool`, kept to expire `lifetime_ms` from
+/// `now_ms`.
+async fn issue_more(pool: &SqlitePool, lifetime_ms: i64, now_ms: i64) -> InvitationCode {
     let owner = key(1);
-    let edit = Capabilities::COMMENT.union(Capabilities::EDIT_NOTES);
-    set_code_access(
-        &pool,
-        &owner.public_key(),
-        DEVICE,
-        &issued.id,
-        edit,
-        NOW + 10,
-    )
-    .await
-    .unwrap();
-    let reissued = reissue_code(
-        &pool,
+    create_code(
+        pool,
         &owner,
         &card(&owner, "Ada"),
         DEVICE,
+        &offer(Capabilities::COMMENT),
+        lifetime_ms,
+        now_ms,
+    )
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn every_code_is_signed_for_the_longest_lifetime_and_keeps_the_chosen_expiry() {
+    let (pool, _) = issued_code().await;
+    let code = issue_more(&pool, HOUR_MS, NOW).await;
+    assert_eq!(code.expires_at_ms, NOW + CODE_LIFETIME_MS);
+    assert_eq!(
+        offer_expiry(&pool, &code.id).await.unwrap(),
+        Some(NOW + HOUR_MS)
+    );
+}
+
+#[tokio::test]
+async fn a_use_at_or_after_the_kept_expiry_is_refused() {
+    let (pool, _) = issued_code().await;
+    let code = issue_more(&pool, HOUR_MS, NOW).await;
+    let at_expiry = redemption_by(&code, 4, NOW + HOUR_MS);
+    assert!(!receive_as(&pool, DEVICE, &at_expiry, NOW + HOUR_MS).await);
+    let after = redemption_by(&code, 4, NOW + 2 * HOUR_MS);
+    assert!(!receive_as(&pool, DEVICE, &after, NOW + 2 * HOUR_MS).await);
+    let records = records_store::load(&pool).await.unwrap();
+    let record = records
+        .codes
+        .records()
+        .find(|record| record.code.id == code.id)
+        .unwrap();
+    assert_eq!(
+        record.state,
+        CodeState::Issued,
+        "a refused use leaves the code unused"
+    );
+}
+
+#[tokio::test]
+async fn a_use_within_the_kept_expiry_is_taken() {
+    let (pool, _) = issued_code().await;
+    let code = issue_more(&pool, HOUR_MS, NOW).await;
+    let within = redemption_by(&code, 4, NOW + HOUR_MS - 1);
+    assert!(receive_as(&pool, DEVICE, &within, NOW + HOUR_MS - 1).await);
+}
+
+#[tokio::test]
+async fn the_signed_expiry_still_bounds_a_later_kept_expiry() {
+    let (pool, issued) = issued_code().await;
+    let later = issued.expires_at_ms + HOUR_MS;
+    set_code_expiry(&pool, DEVICE, &issued.id, later, NOW + 10)
+        .await
+        .unwrap();
+    assert_eq!(
+        offer_expiry(&pool, &issued.id).await.unwrap(),
+        Some(issued.expires_at_ms),
+        "a later expiry is held to the signed one"
+    );
+    // A kept expiry past the signed one, however it got there, still ends at the signed one.
+    store_offer_expiry(&pool, &issued.id, later).await.unwrap();
+    let late = redemption_by(&issued, 4, issued.expires_at_ms - 1);
+    assert!(!receive_as(&pool, DEVICE, &late, issued.expires_at_ms).await);
+    let target = offer(Capabilities::COMMENT).target;
+    assert!(
+        scope_codes(&pool, &target, DEVICE, issued.expires_at_ms)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[tokio::test]
+async fn a_kept_expiry_can_be_shortened_without_changing_the_code() {
+    let (pool, issued) = issued_code().await;
+    let target = offer(Capabilities::COMMENT).target;
+    set_code_expiry(&pool, DEVICE, &issued.id, NOW + HOUR_MS, NOW + 10)
+        .await
+        .unwrap();
+    let views = listed(&scope_codes(&pool, &target, DEVICE, NOW + 20).await.unwrap());
+    assert_eq!(views.len(), 1);
+    assert_eq!(views[0]["id"], code_id_text(&issued.id));
+    assert_eq!(views[0]["text"], issued.to_text());
+    assert_eq!(views[0]["expiresAt"], time_text(NOW + HOUR_MS).unwrap());
+
+    let past_issue = set_code_expiry(&pool, DEVICE, &issued.id, issued.issued_at_ms, NOW + 30);
+    assert_eq!(past_issue.await.map_err(code), Err("invalid_request"));
+    let elsewhere = set_code_expiry(&pool, "other.desktop", &issued.id, NOW + 1_000, NOW + 30);
+    assert_eq!(elsewhere.await.map_err(code), Err("refused"));
+
+    let late = redemption_by(&issued, 4, NOW + HOUR_MS);
+    assert!(!receive_as(&pool, DEVICE, &late, NOW + HOUR_MS).await);
+    assert!(
+        scope_codes(&pool, &target, DEVICE, NOW + HOUR_MS)
+            .await
+            .unwrap()
+            .is_empty(),
+        "a code past its kept expiry is no longer outstanding"
+    );
+    let expired = set_code_expiry(&pool, DEVICE, &issued.id, NOW + 2 * HOUR_MS, NOW + HOUR_MS);
+    assert_eq!(
+        expired.await.map_err(code),
+        Err("refused"),
+        "an expired code does not come back"
+    );
+}
+
+#[tokio::test]
+async fn a_level_change_can_move_the_kept_expiry_but_a_used_code_keeps_it() {
+    let (pool, issued) = issued_code().await;
+    let owner = key(1).public_key();
+    let full = Capabilities::COMMENT.union(Capabilities::EDIT_NOTES);
+    let day = issued.issued_at_ms + 24 * HOUR_MS;
+    set_code_access(&pool, &owner, DEVICE, &issued.id, full, Some(day), NOW + 10)
+        .await
+        .unwrap();
+    assert_eq!(offer_expiry(&pool, &issued.id).await.unwrap(), Some(day));
+    set_code_access(
+        &pool,
+        &owner,
+        DEVICE,
         &issued.id,
-        3_600_000,
+        Capabilities::COMMENT,
+        Some(issued.issued_at_ms + 2 * CODE_LIFETIME_MS),
         NOW + 20,
     )
     .await
     .unwrap();
-    assert!(reissued.late_redeemer.is_none());
-    assert_ne!(reissued.code.id, issued.id);
-    assert_eq!(reissued.code.expires_at_ms, NOW + 20 + 3_600_000);
-    let views = listed(&scope_codes(&pool, &target, DEVICE, NOW + 30).await.unwrap());
-    assert_eq!(views.len(), 1, "the old code is revoked");
-    assert_eq!(views[0]["id"], code_id_text(&reissued.code.id));
     assert_eq!(
-        views[0]["capabilities"],
-        serde_json::json!(["comment", "edit_notes"])
+        offer_expiry(&pool, &issued.id).await.unwrap(),
+        Some(issued.expires_at_ms)
     );
-    let again = reissue_code(
+
+    let message = redemption_by(&issued, 4, NOW + 1_000);
+    assert!(receive_as(&pool, DEVICE, &message, NOW + 1_000).await);
+    let used = set_code_access(
         &pool,
         &owner,
-        &card(&owner, "Ada"),
         DEVICE,
         &issued.id,
-        3_600_000,
-        NOW + 40,
-    )
-    .await;
-    assert_eq!(again.map(|_| ()).map_err(code), Err("refused"));
-
-    let message = redemption_by(&reissued.code, 4, NOW + 1_000);
-    assert!(receive_as(&pool, DEVICE, &message, NOW + 1_000).await);
-    let redeemed = reissue_code(
-        &pool,
-        &owner,
-        &card(&owner, "Ada"),
-        DEVICE,
-        &reissued.code.id,
-        3_600_000,
+        Capabilities::COMMENT,
+        Some(day),
         NOW + 2_000,
-    )
-    .await;
+    );
+    assert_eq!(used.await.map_err(code), Err("refused"));
+    let used = set_code_expiry(&pool, DEVICE, &issued.id, NOW + HOUR_MS, NOW + 2_000);
     assert_eq!(
-        redeemed.map(|_| ()).map_err(code),
+        used.await.map_err(code),
         Err("refused"),
         "a code someone used keeps its expiry"
     );
+}
+
+#[tokio::test]
+async fn a_code_past_its_kept_expiry_stops_counting_toward_the_open_limit() {
+    let (pool, issued) = issued_code().await;
+    set_code_expiry(&pool, DEVICE, &issued.id, NOW + HOUR_MS, NOW + 10)
+        .await
+        .unwrap();
+    issue_more(&pool, CODE_LIFETIME_MS, NOW + HOUR_MS).await;
+    let records = records_store::load(&pool).await.unwrap();
+    let record = records
+        .codes
+        .records()
+        .find(|record| record.code.id == issued.id)
+        .unwrap();
+    assert_eq!(record.state, CodeState::Revoked);
 }

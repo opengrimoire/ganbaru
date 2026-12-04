@@ -730,15 +730,17 @@ describe("scope codes", () => {
     expect(invokeMock).toHaveBeenLastCalledWith("collaboration_revoke_code", { request: { codeId: issued.id } });
   });
 
-  it("changes a code's access in place and reissues it with a new expiry", async () => {
-    const { reissueInvitationCode, setInvitationCodeAccess } = await import("./collaboration");
+  it("changes a code's access and expiry in place", async () => {
+    const { setInvitationCodeAccess, setInvitationCodeExpiry } = await import("./collaboration");
     invokeMock.mockResolvedValueOnce(null);
     await setInvitationCodeAccess(issued.id, ["comment", "edit_notes"]);
     expect(invokeMock).toHaveBeenLastCalledWith("collaboration_set_code_access", { request: { codeId: issued.id, capabilities: ["comment", "edit_notes"] } });
-    const answer = { id: redeemed.id, text: "GANBC-def", expiresAt: "2026-11-26T10:00:00.000Z" };
-    invokeMock.mockResolvedValueOnce(answer);
-    await expect(reissueInvitationCode(issued.id, "2026-11-26T10:00:00.000Z")).resolves.toEqual(answer);
-    expect(invokeMock).toHaveBeenLastCalledWith("collaboration_reissue_code", { request: { codeId: issued.id, expiresAt: "2026-11-26T10:00:00.000Z" } });
+    invokeMock.mockResolvedValueOnce(null);
+    await setInvitationCodeAccess(issued.id, ["comment"], "2026-11-26T10:00:00.000Z");
+    expect(invokeMock).toHaveBeenLastCalledWith("collaboration_set_code_access", { request: { codeId: issued.id, capabilities: ["comment"], expiresAt: "2026-11-26T10:00:00.000Z" } });
+    invokeMock.mockResolvedValueOnce(null);
+    await expect(setInvitationCodeExpiry(issued.id, "2026-11-26T10:00:00.000Z")).resolves.toBeUndefined();
+    expect(invokeMock).toHaveBeenLastCalledWith("collaboration_set_code_expiry", { request: { codeId: issued.id, expiresAt: "2026-11-26T10:00:00.000Z" } });
   });
 
   it.each([

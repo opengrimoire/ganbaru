@@ -103,8 +103,8 @@ desktop_only!(
     collaboration_revoke_code,
     /// Changing what a code offers, which only the issuing desktop keeps.
     collaboration_set_code_access,
-    /// Replacing a code with one that expires at another time, which only the issuing desktop may do.
-    collaboration_reissue_code,
+    /// Changing when a code stops working, which only the issuing desktop keeps.
+    collaboration_set_code_expiry,
     /// Withdrawing an ownership offer, which only a desktop sends.
     collaboration_withdraw_transfer,
     /// Listing redeemed codes that wait, which only a desktop redeems.

@@ -1218,17 +1218,21 @@ export function revokeInvitationCode(codeId: string): Promise<void> {
   return invokeCollaborationChange("collaboration_revoke_code", () => undefined, { request: { codeId } });
 }
 
-/** Changes the access an outstanding code offers. The access is kept on this device, so the code stays the same. */
-export function setInvitationCodeAccess(codeId: string, capabilities: readonly CollaborationCapability[]): Promise<void> {
-  return invokeCollaborationChange("collaboration_set_code_access", () => undefined, { request: { codeId, capabilities: [...capabilities] } });
+/**
+ * Changes the access an outstanding code offers, and its expiry to `expiresAt` when given, as when the code follows its
+ * level's default expiry. Both are kept on this device, so the code stays the same.
+ */
+export function setInvitationCodeAccess(codeId: string, capabilities: readonly CollaborationCapability[], expiresAt: UtcTimestamp | null = null): Promise<void> {
+  const request = expiresAt === null ? { codeId, capabilities: [...capabilities] } : { codeId, capabilities: [...capabilities], expiresAt };
+  return invokeCollaborationChange("collaboration_set_code_access", () => undefined, { request });
 }
 
 /**
- * Replaces an unused code with a new one that offers the same access and expires at `expiresAt`, or after one week
- * when null, and revokes the old code. The expiry is signed into a code, so it cannot change in place.
+ * Changes when an unused code stops working to `expiresAt`, or one week from now when null, held within the week the
+ * code was signed for. The expiry is kept on this device, so the code stays the same.
  */
-export function reissueInvitationCode(codeId: string, expiresAt: UtcTimestamp | null): Promise<IssuedCode> {
-  return invokeCollaborationChange("collaboration_reissue_code", parseIssuedCode, { request: { codeId, expiresAt } });
+export function setInvitationCodeExpiry(codeId: string, expiresAt: UtcTimestamp | null): Promise<void> {
+  return invokeCollaborationChange("collaboration_set_code_expiry", () => undefined, { request: { codeId, expiresAt } });
 }
 
 export const TRANSFER_DIRECTIONS = ["sent", "received"] as const;

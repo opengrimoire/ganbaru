@@ -1,5 +1,6 @@
 import type { UtcTimestamp } from "$lib/chat/contracts";
 import type { CollaborationCapability, CollaborationErrorCode, ScopeCode, ScopeRef } from "$lib/api/collaboration";
+import { keptCodeExpiry } from "./code-expiry";
 
 /**
  * The outstanding invitation codes this device issued for the item a sharing surface shows, and the one change that
@@ -14,19 +15,14 @@ export type ScopeCodeList =
   | { kind: "failed"; error: CollaborationErrorCode };
 
 /**
- * What a change does to one code: revoke it, change the access it offers in place, or replace it with a new code that
- * expires at another time, since the expiry is signed into the code. A change of access whose default expiry differs
- * also replaces the code under `renew`.
+ * What a change does to one code: revoke it, or change the access it offers or when it expires. Both are kept on the
+ * issuing device, so the code stays the same. A change of access names the expiry that follows the new level when the
+ * code still has its old level's default, and null when its expiry stays.
  */
 export type ScopeCodeAction =
   | { kind: "revoke" }
-  | { kind: "setAccess"; capabilities: readonly CollaborationCapability[]; renew: { expiresAt: UtcTimestamp | null } | null }
-  | { kind: "reissue"; expiresAt: UtcTimestamp | null };
-
-/** Whether a change replaces the code with a new one, so its text changes. */
-export function changeRenewsCode(action: ScopeCodeAction): boolean {
-  return action.kind === "reissue" || (action.kind === "setAccess" && action.renew !== null);
-}
+  | { kind: "setAccess"; capabilities: readonly CollaborationCapability[]; expiresAt: UtcTimestamp | null }
+  | { kind: "setExpiry"; expiresAt: UtcTimestamp | null };
 
 /** The change on one code: none, running, or failed on that code's row. */
 export type ScopeCodeChange =
@@ -41,8 +37,6 @@ export type ScopeCodesState =
     scope: ScopeRef;
     list: ScopeCodeList;
     change: ScopeCodeChange;
-    /** The code a reissue just made, so its row says the text changed; cleared when another change starts. */
-    renewed: string | null;
   };
 
 export const CLOSED_SCOPE_CODES: ScopeCodesState = { phase: "closed" };
@@ -54,8 +48,7 @@ export type ScopeCodesEvent =
   | { type: "listed"; token: number; codes: readonly ScopeCode[] }
   | { type: "listFailed"; token: number; error: CollaborationErrorCode }
   | { type: "changeStarted"; token: number; codeId: string; action: ScopeCodeAction }
-  /** A reissue names the code that replaced the old one. */
-  | { type: "changed"; token: number; renewedId?: string }
+  | { type: "changed"; token: number }
   | { type: "changeFailed"; token: number; error: CollaborationErrorCode }
   | { type: "dismissChange" };
 
@@ -92,11 +85,18 @@ function listAfterChange(list: ScopeCodeList, codeId: string, action: ScopeCodeA
   if (list.kind !== "loaded") return list;
   switch (action.kind) {
     case "revoke":
-    case "reissue":
       return { ...list, codes: list.codes.filter((code) => code.id !== codeId) };
     case "setAccess":
-      if (action.renew !== null) return { ...list, codes: list.codes.filter((code) => code.id !== codeId) };
-      return { ...list, codes: list.codes.map((code) => (code.id === codeId ? { ...code, capabilities: [...action.capabilities] } : code)) };
+      return {
+        ...list,
+        codes: list.codes.map((code) => {
+          if (code.id !== codeId) return code;
+          const changed = { ...code, capabilities: [...action.capabilities] };
+          return action.expiresAt === null ? changed : { ...changed, expiresAt: keptCodeExpiry(code, action.expiresAt) };
+        }),
+      };
+    case "setExpiry":
+      return { ...list, codes: list.codes.map((code) => (code.id === codeId ? { ...code, expiresAt: keptCodeExpiry(code, action.expiresAt) } : code)) };
   }
 }
 
@@ -105,7 +105,7 @@ function startChange(state: Extract<ScopeCodesState, { phase: "open" }>, event: 
   const code = state.list.codes.find((entry) => entry.id === event.codeId);
   // Only an unused code changes its access or expiry; a code someone used can still be revoked.
   if (code === undefined || (event.action.kind !== "revoke" && code.state !== "issued")) return state;
-  return { ...state, change: { kind: "running", token: event.token, codeId: event.codeId, action: event.action }, renewed: null };
+  return { ...state, change: { kind: "running", token: event.token, codeId: event.codeId, action: event.action } };
 }
 
 function nextChange(state: Extract<ScopeCodesState, { phase: "open" }>, event: ScopeCodesEvent): ScopeCodesState {
@@ -119,7 +119,6 @@ function nextChange(state: Extract<ScopeCodesState, { phase: "open" }>, event: S
         ...state,
         list: listAfterChange(state.list, change.codeId, change.action),
         change: { kind: "idle" },
-        renewed: changeRenewsCode(change.action) ? (event.renewedId ?? null) : state.renewed,
       };
     case "changeFailed":
       if (change.kind !== "running" || change.token !== event.token) return state;
@@ -142,7 +141,7 @@ function nextChange(state: Extract<ScopeCodesState, { phase: "open" }>, event: S
 export function scopeCodesReducer(state: ScopeCodesState, event: ScopeCodesEvent): ScopeCodesState {
   if (event.type === "open") {
     if (state.phase === "open" && sameScope(state.scope, event.scope)) return state;
-    return { phase: "open", scope: event.scope, list: { kind: "loading", token: event.token }, change: { kind: "idle" }, renewed: null };
+    return { phase: "open", scope: event.scope, list: { kind: "loading", token: event.token }, change: { kind: "idle" } };
   }
   if (event.type === "close") return CLOSED_SCOPE_CODES;
   if (state.phase !== "open") return state;

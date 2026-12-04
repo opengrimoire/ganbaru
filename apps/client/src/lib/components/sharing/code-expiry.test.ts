@@ -6,6 +6,7 @@ import {
   expiryAfterLevelChange,
   expiryFollowsLevel,
   isAllowedCodeExpiry,
+  keptCodeExpiry,
   MAX_CODE_LIFETIME_MS,
   presetExpiry,
 } from "./code-expiry";
@@ -55,24 +56,32 @@ describe("expiry after a level change", () => {
     expect(expiryFollowsLevel(code(MAX_CODE_LIFETIME_MS), "can_edit", new Set(["a".repeat(32)]))).toBe(false);
   });
 
-  it("shortens a default expiry to a day when the code moves to Full access", () => {
-    expect(expiryAfterLevelChange(code(MAX_CODE_LIFETIME_MS), "can_edit", "full_access", new Set(), NOW)).toEqual({
-      kind: "renew",
-      expiresAt: "2026-12-05T10:00:00.000Z",
+  it("shortens a default expiry to a day from the code's issue when the code moves to Full access", () => {
+    expect(expiryAfterLevelChange(code(MAX_CODE_LIFETIME_MS), "can_edit", "full_access", new Set())).toEqual({
+      kind: "set",
+      expiresAt: "2026-12-02T10:00:00.000Z",
     });
   });
 
-  it("gives a default Full access code back its week when the level drops", () => {
-    expect(expiryAfterLevelChange(code(DAY), "full_access", "can_view", new Set(), NOW)).toEqual({ kind: "renew", expiresAt: null });
+  it("gives a default Full access code back the week it was signed for when the level drops", () => {
+    expect(expiryAfterLevelChange(code(DAY), "full_access", "can_view", new Set())).toEqual({ kind: "set", expiresAt: "2026-12-08T10:00:00.000Z" });
   });
 
   it("keeps the expiry between levels that share a default", () => {
-    expect(expiryAfterLevelChange(code(MAX_CODE_LIFETIME_MS), "can_view", "can_edit", new Set(), NOW)).toEqual({ kind: "keep" });
+    expect(expiryAfterLevelChange(code(MAX_CODE_LIFETIME_MS), "can_view", "can_edit", new Set())).toEqual({ kind: "keep" });
   });
 
   it("keeps an expiry the person picked", () => {
-    expect(expiryAfterLevelChange(code(3 * DAY), "can_edit", "full_access", new Set(), NOW)).toEqual({ kind: "keep" });
+    expect(expiryAfterLevelChange(code(3 * DAY), "can_edit", "full_access", new Set())).toEqual({ kind: "keep" });
     const picked = new Set(["a".repeat(32)]);
-    expect(expiryAfterLevelChange(code(MAX_CODE_LIFETIME_MS), "can_edit", "full_access", picked, NOW)).toEqual({ kind: "keep" });
+    expect(expiryAfterLevelChange(code(MAX_CODE_LIFETIME_MS), "can_edit", "full_access", picked)).toEqual({ kind: "keep" });
+  });
+});
+
+describe("kept code expiry", () => {
+  it("keeps an earlier expiry and holds a later one to the week the code was signed for", () => {
+    expect(keptCodeExpiry(code(DAY), "2026-12-01T11:00:00.000Z")).toBe("2026-12-01T11:00:00.000Z");
+    expect(keptCodeExpiry(code(DAY), "2026-12-10T10:00:00.000Z")).toBe("2026-12-08T10:00:00.000Z");
+    expect(keptCodeExpiry(code(DAY), null)).toBe("2026-12-08T10:00:00.000Z");
   });
 });

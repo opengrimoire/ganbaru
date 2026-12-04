@@ -484,7 +484,7 @@
           {editor}
           onEditorChange={(next) => { editor = next; }}
           onSetAccess={(code, capabilities) => void scopeCodes.setAccess(code.id, capabilities)}
-          onReissue={(code, expiresAt) => void scopeCodes.reissue(code.id, expiresAt)}
+          onSetExpiry={(code, expiresAt) => void scopeCodes.setExpiry(code.id, expiresAt)}
           onRetryChange={() => scopeCodes.retryChange()}
           onRetryList={() => scopeCodes.refresh()}
           onReview={reviewSent}

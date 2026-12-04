@@ -13,14 +13,14 @@
   import CodeExpirySubmenu from "./CodeExpirySubmenu.svelte";
   import { formatShortTimestamp } from "./end-date";
   import { rowEditorFor, withRowEditor, type RowEditorState } from "./row-editor";
-  import { changeRenewsCode, codeRowKey, shownCodeAccess, type ScopeCodesState } from "./scope-codes";
+  import { codeRowKey, shownCodeAccess, type ScopeCodesState } from "./scope-codes";
   import ShareRowMenu from "./ShareRowMenu.svelte";
   import { BUSY_REVEAL_DELAY_MS } from "./sharing-flow";
 
   /**
    * The invite codes this computer made for the item and nobody has finished joining with, as rows beside the people
    * with access. An unused code shows a copy button, the access it gives as a level picker that changes it in place,
-   * and when it expires, with an ellipsis menu whose Expires submenu reissues it with another expiry; a code that waits
+   * and when it expires, with an ellipsis menu whose Expires submenu changes when it stops working, keeping the code; a code that waits
    * offers Review. The row's X revokes it, which the parent confirms first. A refused change offers no retry, since the
    * fresh list already shows what became of that code. `heading`, when given, titles the rows. The parent owns which
    * row menu is open, shared with the people rows, so one menu shows at a time.
@@ -34,7 +34,7 @@
     onEditorChange,
     onRevoke,
     onSetAccess,
-    onReissue,
+    onSetExpiry,
     onRetryChange,
     onRetryList,
     onDismissChange,
@@ -49,8 +49,8 @@
     onEditorChange: (editor: RowEditorState) => void;
     onRevoke: (code: ScopeCode) => void;
     onSetAccess: (code: ScopeCode, capabilities: readonly CollaborationCapability[]) => void;
-    /** Replaces the code with one that expires at `expiresAt`, or after the longest lifetime when null. */
-    onReissue: (code: ScopeCode, expiresAt: UtcTimestamp | null) => void;
+    /** Makes the code stop working at `expiresAt`, or after the longest lifetime when null, keeping the same code. */
+    onSetExpiry: (code: ScopeCode, expiresAt: UtcTimestamp | null) => void;
     /** Runs a failed change again without asking twice. */
     onRetryChange: () => void;
     onRetryList: () => void;
@@ -83,13 +83,13 @@
   })));
 
   /**
-   * Names one code with what became of it in parentheses: not used yet, newly made by a reissue, or waiting for review.
+   * Names one code with what became of it in parentheses: not used yet or waiting for review.
    *
    * @param code The code the row stands for.
    * @returns The row's title.
    */
   function title(code: ScopeCode): string {
-    const status = code.state === "redeemed" ? "waiting" : codes.renewed === code.id ? "renewed" : "unused";
+    const status = code.state === "redeemed" ? "waiting" : "unused";
     return t("collaboration.share.codes.named", t(`collaboration.share.codes.status.${status}`));
   }
 
@@ -120,9 +120,9 @@
     onEditorChange(withRowEditor(codeRowKey(code.id), open ? { kind: "menu" } : { kind: "none" }));
   }
 
-  function reissue(code: ScopeCode, expiresAt: UtcTimestamp | null): void {
+  function setExpiry(code: ScopeCode, expiresAt: UtcTimestamp | null): void {
     setMenu(code, false);
-    if (!busy) onReissue(code, expiresAt);
+    if (!busy) onSetExpiry(code, expiresAt);
   }
 
   function changeLevel(code: ScopeCode, value: string): void {
@@ -165,10 +165,9 @@
                 label={t("collaboration.share.codes.copy")}
                 copiedLabel={t("collaboration.share.codes.copied")}
                 failedLabel={t("collaboration.share.codes.copyFailed")}
-                spinning={running !== null && changeRenewsCode(running)}
               />
             {/if}
-            {#if running !== null && running.kind === "setAccess" && running.renew === null}
+            {#if running !== null && (running.kind === "setAccess" || running.kind === "setExpiry")}
               <Loading layout="inline" label={t("collaboration.share.loading")} />
             {/if}
             {#if level !== null}
@@ -196,7 +195,7 @@
                   expiresAt={code.expiresAt}
                   disabled={blocked}
                   bind:panel={expiryPanel}
-                  onChoose={(expiresAt) => reissue(code, expiresAt)}
+                  onChoose={(expiresAt) => setExpiry(code, expiresAt)}
                   onCancel={() => setMenu(code, false)}
                 />
               </ShareRowMenu>

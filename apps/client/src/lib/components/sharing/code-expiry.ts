@@ -5,8 +5,9 @@ import type { GrantableAccessLevel } from "$lib/components/contacts/model";
 
 /**
  * When an invite code stops working. A code that gives Full access works for one day by default and any other code
- * for one week, the longest a code may live. The default follows the code's level until the person picks an expiry;
- * a picked expiry stays when the level changes.
+ * for one week, the longest a code may live and the lifetime every code is signed for. The issuing computer keeps the
+ * expiry within that week, so changing it keeps the code. The default follows the code's level until the person picks
+ * an expiry; a picked expiry stays when the level changes.
  */
 
 const HOUR_MS = 3_600_000;
@@ -99,24 +100,37 @@ export function expiryFollowsLevel(code: ScopeCode, level: GrantableAccessLevel,
 }
 
 /**
- * The expiry a code needs after its level changes: none when the person picked one or both levels share a default,
- * or the new level's default counted from now, which makes a new code since the expiry is signed into it.
+ * The expiry a code keeps when `expiresAt` is asked for: that time, or the longest lifetime when null, never past the
+ * week the code was signed for from its issue.
+ *
+ * @param code The listed code.
+ * @param expiresAt The asked-for expiry, null for the longest lifetime.
+ * @returns The expiry the issuing device keeps.
+ */
+export function keptCodeExpiry(code: ScopeCode, expiresAt: UtcTimestamp | null): UtcTimestamp {
+  const signedMs = Date.parse(code.issuedAt) + MAX_CODE_LIFETIME_MS;
+  if (expiresAt === null) return timestampAt(signedMs);
+  return timestampAt(Math.min(Date.parse(expiresAt), signedMs));
+}
+
+/**
+ * The expiry a code needs after its level changes: none when the person picked one or both levels share a default, or
+ * the new level's default counted from the code's issue. The code stays the same, since its issuing device keeps the
+ * expiry within the week the code was signed for.
  *
  * @param code The listed code.
  * @param from The level the code gives now.
  * @param to The level it changes to.
  * @param picked Codes whose expiry the person picked in this session.
- * @param nowMs The current time in Unix milliseconds.
- * @returns `{ kind: "keep" }`, or the expiry of the code that replaces it.
+ * @returns `{ kind: "keep" }`, or the expiry to keep from now on.
  */
 export function expiryAfterLevelChange(
   code: ScopeCode,
   from: GrantableAccessLevel,
   to: GrantableAccessLevel,
   picked: ReadonlySet<string>,
-  nowMs: number,
-): { kind: "keep" } | { kind: "renew"; expiresAt: UtcTimestamp | null } {
+): { kind: "keep" } | { kind: "set"; expiresAt: UtcTimestamp } {
   if (!expiryFollowsLevel(code, from, picked)) return { kind: "keep" };
   if (defaultCodeLifetimeMs(from) === defaultCodeLifetimeMs(to)) return { kind: "keep" };
-  return { kind: "renew", expiresAt: defaultCodeExpiry(to, nowMs) };
+  return { kind: "set", expiresAt: timestampAt(Date.parse(code.issuedAt) + defaultCodeLifetimeMs(to)) };
 }

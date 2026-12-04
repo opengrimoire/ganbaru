@@ -9,7 +9,8 @@
 
   /**
    * The Expires row of an invite code's menu: a submenu with lifetimes from now and a custom date and time up to the
-   * longest lifetime. The expiry is signed into the code, so any choice makes a new code that replaces it.
+   * longest lifetime. The issuing computer keeps the choice within the week the code was signed for, so the code stays
+   * the same.
    */
   let {
     expiresAt,
@@ -22,7 +23,7 @@
     expiresAt: UtcTimestamp;
     disabled: boolean;
     panel?: HTMLDivElement | undefined;
-    /** Reissues the code with this expiry; null asks for the longest lifetime. */
+    /** Makes the code stop working at this time; null asks for the longest lifetime. */
     onChoose: (expiresAt: UtcTimestamp | null) => void;
     onCancel: () => void;
   } = $props();

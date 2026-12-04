@@ -4,9 +4,9 @@ import {
   listScopeCodes,
   normalizeCollaborationError,
   onCollaborationChanged,
-  reissueInvitationCode,
   revokeInvitationCode,
   setInvitationCodeAccess,
+  setInvitationCodeExpiry,
   type CollaborationCapability,
   type ScopeCode,
   type ScopeRef,
@@ -33,7 +33,7 @@ import { onActiveVaultIdentityChange } from "$lib/vault/active-vault";
 let state = $state.raw<ScopeCodesState>(CLOSED_SCOPE_CODES);
 let nextToken = 0;
 let changeListener: Promise<UnlistenFn> | null = null;
-/** Codes made with an expiry the person picked, whose expiry stays when their level changes. */
+/** Codes whose expiry the person picked, which stays when their level changes. */
 const pickedExpiry = new Set<string>();
 
 onActiveVaultIdentityChange(() => {
@@ -102,34 +102,33 @@ async function change(codeId: string, action: ScopeCodeAction): Promise<void> {
   dispatch({ type: "changeStarted", token: changeToken, codeId, action });
   if (state.phase !== "open" || state.change.kind !== "running" || state.change.token !== changeToken) return;
   try {
-    const renewedId = await runChange(codeId, action);
-    dispatch({ type: "changed", token: changeToken, renewedId });
+    await runChange(codeId, action);
+    dispatch({ type: "changed", token: changeToken });
   } catch (error) {
     dispatch({ type: "changeFailed", token: changeToken, error: normalizeCollaborationError(error).code });
   }
   refresh();
 }
 
-/** Runs the command of one change; a reissue returns the id of the code that replaced the old one. */
-async function runChange(codeId: string, action: ScopeCodeAction): Promise<string | undefined> {
+/** Runs the command of one change. */
+async function runChange(codeId: string, action: ScopeCodeAction): Promise<void> {
   switch (action.kind) {
     case "revoke":
       await revokeInvitationCode(codeId);
-      return undefined;
+      return;
     case "setAccess":
-      await setInvitationCodeAccess(codeId, action.capabilities);
-      return action.renew === null ? undefined : (await reissueInvitationCode(codeId, action.renew.expiresAt)).id;
-    case "reissue": {
-      const renewed = (await reissueInvitationCode(codeId, action.expiresAt)).id;
-      pickedExpiry.add(renewed);
-      return renewed;
-    }
+      await setInvitationCodeAccess(codeId, action.capabilities, action.expiresAt);
+      return;
+    case "setExpiry":
+      await setInvitationCodeExpiry(codeId, action.expiresAt);
+      pickedExpiry.add(codeId);
+      return;
   }
 }
 
 /**
  * Changes the access a code gives. A code whose expiry still follows its level moves to the new level's default
- * expiry, which replaces the code; an expiry the person picked stays.
+ * expiry, counted from its issue; an expiry the person picked stays. The code itself stays the same.
  */
 function setAccess(codeId: string, capabilities: readonly CollaborationCapability[]): Promise<void> {
   const code = listedScopeCodes(state).find((entry) => entry.id === codeId);
@@ -137,8 +136,8 @@ function setAccess(codeId: string, capabilities: readonly CollaborationCapabilit
   const to = levelForCapabilities(capabilities);
   const expiry = code === undefined || from === null || to === null
     ? { kind: "keep" as const }
-    : expiryAfterLevelChange(code, from, to, pickedExpiry, Date.now());
-  return change(codeId, { kind: "setAccess", capabilities, renew: expiry.kind === "renew" ? { expiresAt: expiry.expiresAt } : null });
+    : expiryAfterLevelChange(code, from, to, pickedExpiry);
+  return change(codeId, { kind: "setAccess", capabilities, expiresAt: expiry.kind === "set" ? expiry.expiresAt : null });
 }
 
 /** Runs the failed change again, without asking twice. */
@@ -157,7 +156,7 @@ export function getScopeCodes() {
     refresh,
     revoke: (codeId: string) => change(codeId, { kind: "revoke" }),
     setAccess,
-    reissue: (codeId: string, expiresAt: UtcTimestamp | null) => change(codeId, { kind: "reissue", expiresAt }),
+    setExpiry: (codeId: string, expiresAt: UtcTimestamp | null) => change(codeId, { kind: "setExpiry", expiresAt }),
     retryChange,
     dismissChange: () => dispatch({ type: "dismissChange" }),
   };

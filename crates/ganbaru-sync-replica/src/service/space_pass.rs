@@ -1949,6 +1949,8 @@ impl<H: SyncHost> SpacePass<'_, '_, H> {
                 state: &state.records,
                 peer: &link.device_id,
             }),
+            // A shared space reaches other people's devices, which learn nothing of this build.
+            build: None,
         }
     }
 
@@ -2007,7 +2009,7 @@ impl<H: SyncHost> SpacePass<'_, '_, H> {
                 Exchange::Done(done) => {
                     state.peer(&link.device_id).record_exchange =
                         Some((self.record_total().await?, Instant::now()));
-                    return self.finish_exchange(state, link, done).await;
+                    return self.finish_exchange(state, link, *done).await;
                 }
                 Exchange::UnprovenFork(fork) => {
                     return Err(format!(

@@ -182,6 +182,12 @@ pub trait SyncHost: Clone + Send + Sync + 'static {
         async { Ok(()) }
     }
 
+    /// The application version and platform this host runs, reported to the own vault's
+    /// linked devices during sync. A host without a release version reports none.
+    fn build(&self) -> Option<ganbaru_handoff::protocol::PeerBuild> {
+        None
+    }
+
     /// Whether a relay pass runs on a metered network, which keeps it to small asset files.
     /// A host that cannot be on a metered network reports `false`.
     fn relay_metered(&self) -> bool {

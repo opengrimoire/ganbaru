@@ -161,6 +161,8 @@ pub struct RelayPass {
     pub problem: Option<RelayProblem>,
     /// The log text behind [`Self::problem`].
     pub detail: Option<String>,
+    /// The release version the relay reported when it accepted this pass, when it reported one.
+    pub server_version: Option<String>,
 }
 
 impl RelayPass {
@@ -463,6 +465,7 @@ impl RelaySession<'_> {
             }
         };
         pass.epoch = current;
+        pass.server_version = connection.server_version().map(str::to_string);
         self.pull_authorization(&mut connection, &keys, &relay, pass)
             .await?;
         // A removed device still holds the current credential until the rotation, so nothing new
@@ -1122,11 +1125,15 @@ async fn authenticate(
         RelayResponse::Authenticated {
             epoch: accepted,
             current_epoch,
+            server_version,
             ..
-        } if accepted == epoch => Ok(Authenticated::Session {
-            connection: Box::new(connection),
-            current: current_epoch,
-        }),
+        } if accepted == epoch => {
+            connection.server_version = server_version;
+            Ok(Authenticated::Session {
+                connection: Box::new(connection),
+                current: current_epoch,
+            })
+        }
         RelayResponse::Refused {
             code: RelayRefusalCode::UnknownEpoch,
             ..

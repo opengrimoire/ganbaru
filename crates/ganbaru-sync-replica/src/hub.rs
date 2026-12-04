@@ -19,8 +19,9 @@ use super::wire::{
     hash_to_wire, ops_from_wire, ops_to_wire, proposed_to_wire, vector_from_wire, vector_to_wire,
     writer_from_wire,
 };
+use crate::peer_builds::HubBuildNotes;
 use ganbaru_handoff::protocol::{
-    ControlMessage, MemberEndpoint, SYNC_ASSET_CHUNK_BYTES, SyncAssetKey, SyncRefusal,
+    ControlMessage, MemberEndpoint, PeerBuild, SYNC_ASSET_CHUNK_BYTES, SyncAssetKey, SyncRefusal,
     SyncRefusalCode, SyncSpaceHead, decode_sync_proposal, encode_sync_proposal,
     sync_proposal_is_newer, validate_member_endpoints,
 };
@@ -390,6 +391,10 @@ pub struct SyncHub {
     checkpoints: Option<HubCheckpoints>,
     /// Version gaps of linked devices that dialed this hub's listener, for the sync status.
     version_gaps: ServedVersionGaps,
+    /// The build this device runs, answered to the own vault's linked devices.
+    own_build: Option<PeerBuild>,
+    /// Where the builds the own vault's linked devices report in their hellos go.
+    build_notes: HubBuildNotes,
 }
 
 /// The received prefix of an upload, staged in a temporary file beside its final path.
@@ -418,6 +423,8 @@ impl SyncHub {
             records: RecordExchange::default(),
             checkpoints: None,
             version_gaps: ServedVersionGaps::default(),
+            own_build: None,
+            build_notes: HubBuildNotes::default(),
         }
     }
 
@@ -425,6 +432,14 @@ impl SyncHub {
     /// sync pass.
     pub fn with_version_gaps(mut self, gaps: ServedVersionGaps) -> Self {
         self.version_gaps = gaps;
+        self
+    }
+
+    /// Answers `own` to the own vault's linked devices and records the builds they report in
+    /// `notes`, for the sync pass.
+    pub fn with_builds(mut self, own: Option<PeerBuild>, notes: HubBuildNotes) -> Self {
+        self.own_build = own;
+        self.build_notes = notes;
         self
     }
 
@@ -906,10 +921,15 @@ impl SyncHub {
                 probe,
                 stored,
                 listening,
+                build,
                 ..
             } => {
                 if !shared && let Some(hints) = self.peer_hints.as_ref() {
                     hints(&vault_id, &device_id, &listening);
+                }
+                if !shared && let Some(build) = build {
+                    let received_ms = crate::now_ms().map_err(HubError::failed)?;
+                    self.build_notes.note(&device_id, build, received_ms);
                 }
                 if shared && hub.held.is_none() {
                     let received_ms = crate::now_ms().map_err(HubError::failed)?;
@@ -928,7 +948,11 @@ impl SyncHub {
                 let peer = vector_from_wire(&stored).map_err(invalid)?;
                 let requester = hub.held.is_none().then_some(device_id.as_str());
                 let report = self.report(&vault_id, &space, requester)?;
-                hub.state(&peer, probe, report).await
+                let mut state = hub.state(&peer, probe, report).await?;
+                if !shared && let ControlMessage::SyncState { build, .. } = &mut state {
+                    build.clone_from(&self.own_build);
+                }
+                Ok(state)
             }
             ControlMessage::SyncPush { ops, .. } => {
                 let ops = ops_from_wire(&ops).map_err(invalid)?;
@@ -1515,6 +1539,7 @@ impl HubSession {
             stable: vector_to_wire(&stable),
             bootstrap_required: bootstrap_required && !held,
             forked: forked_to_wire(&forked),
+            build: None,
         })
     }
 

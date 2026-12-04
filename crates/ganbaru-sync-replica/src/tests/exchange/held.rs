@@ -82,6 +82,7 @@ fn hello(
             hash: hash_to_wire(&[0; 32]),
         }),
         listening: Vec::new(),
+        build: None,
     }
 }
 

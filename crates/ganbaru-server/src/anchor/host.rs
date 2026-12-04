@@ -179,6 +179,13 @@ impl SyncHost for AnchorHost {
         true
     }
 
+    fn build(&self) -> Option<ganbaru_handoff::protocol::PeerBuild> {
+        crate::config::RELEASE_VERSION.map(|version| ganbaru_handoff::protocol::PeerBuild {
+            app_version: version.to_string(),
+            platform: ganbaru_handoff::protocol::BuildPlatform::Server,
+        })
+    }
+
     fn wants_anchor(&self) -> Result<bool, String> {
         Ok(self.activation()?.is_some_and(|active| active.take_anchor))
     }

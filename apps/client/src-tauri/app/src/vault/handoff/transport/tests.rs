@@ -1340,6 +1340,7 @@ async fn sync_requests_reach_the_hub_only_from_enrolled_devices() {
         stored: Vec::new(),
         probe: None,
         listening: Vec::new(),
+        build: None,
     };
     let unauthenticated = unauthenticated_exchange(
         &pair.invitation.endpoint,

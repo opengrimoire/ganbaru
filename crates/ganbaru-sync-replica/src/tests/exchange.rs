@@ -373,6 +373,7 @@ impl Replica {
             pull_skips: None,
             max_bytes,
             listening: &[],
+            build: None,
             records: None,
         }
         .exchange()
@@ -402,6 +403,7 @@ impl Replica {
             pull_skips: Some(skips),
             max_bytes: MAX_EXCHANGE_BYTES,
             listening: &[],
+            build: None,
             records: None,
         }
         .exchange()
@@ -593,7 +595,7 @@ fn contact_source(contact: HubContact) -> HubContactSource {
 
 fn done(exchange: Exchange) -> Exchanged {
     match exchange {
-        Exchange::Done(done) => done,
+        Exchange::Done(done) => *done,
         Exchange::Fork(fork) | Exchange::UnprovenFork(fork) => panic!("unexpected fork: {fork:?}"),
     }
 }
@@ -847,6 +849,63 @@ fn wait_returns_once_the_hub_stores_new_operations() {
 }
 
 #[test]
+fn own_vault_hubs_answer_their_build_and_record_the_build_a_hello_reports() {
+    use crate::peer_builds::HubBuildNotes;
+    use ganbaru_handoff::protocol::{BuildPlatform, PeerBuild};
+    block_on(async {
+        let mut hub_replica = Replica::new("hub-builds", HUB_DEVICE).await;
+        hub_replica.seal_note("note-hub").await;
+        let phone_build = PeerBuild {
+            app_version: "1.2.0".to_string(),
+            platform: BuildPlatform::Android,
+        };
+        let hub_build = PeerBuild {
+            app_version: "1.3.0-beta.2".to_string(),
+            platform: BuildPlatform::Desktop,
+        };
+        let hello = |build: Option<PeerBuild>| ControlMessage::SyncHello {
+            protocol_version: PROTOCOL_VERSION,
+            space_id: space_hex(),
+            device_id: PHONE_DEVICE.to_string(),
+            manifest_version: Engine::vault().manifest().version,
+            stored: Vec::new(),
+            probe: None,
+            listening: Vec::new(),
+            build,
+        };
+        let notes = HubBuildNotes::default();
+        let hub = SyncHub::new(open_hub(&hub_replica), watch::Sender::new(0))
+            .with_contact(contact_source(test_contact()))
+            .with_builds(Some(hub_build.clone()), notes.clone());
+        match hub.respond(hello(Some(phone_build.clone()))).await {
+            ControlMessage::SyncState { build, .. } => assert_eq!(build, Some(hub_build.clone())),
+            other => panic!("expected a sync state, got {other:?}"),
+        }
+        let noted = notes.take();
+        assert_eq!(noted.len(), 1);
+        assert_eq!(noted[PHONE_DEVICE].0, phone_build);
+        assert!(notes.take().is_empty(), "taking the notes spends them");
+
+        match hub.respond(hello(None)).await {
+            ControlMessage::SyncState { build, .. } => assert_eq!(build, Some(hub_build)),
+            other => panic!("expected a sync state, got {other:?}"),
+        }
+        assert!(
+            notes.take().is_empty(),
+            "a hello without a build records nothing"
+        );
+
+        let quiet = SyncHub::new(open_hub(&hub_replica), watch::Sender::new(0))
+            .with_contact(contact_source(test_contact()));
+        match quiet.respond(hello(Some(phone_build))).await {
+            ControlMessage::SyncState { build, .. } => assert_eq!(build, None),
+            other => panic!("expected a sync state, got {other:?}"),
+        }
+        hub_replica.close().await;
+    });
+}
+
+#[test]
 fn sync_states_carry_the_coordinator_contact_from_its_source() {
     block_on(async {
         let mut hub_replica = Replica::new("hub-contact", HUB_DEVICE).await;
@@ -860,6 +919,7 @@ fn sync_states_carry_the_coordinator_contact_from_its_source() {
             stored: Vec::new(),
             probe: None,
             listening: vec!["192.168.1.40:43821".to_string()],
+            build: None,
         };
         let wait = ControlMessage::SyncWait {
             protocol_version: PROTOCOL_VERSION,

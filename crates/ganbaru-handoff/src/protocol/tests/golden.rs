@@ -32,6 +32,7 @@ fn golden_messages() -> Vec<ControlMessage> {
             stored: vec![seq(4)],
             probe: None,
             listening: vec!["192.168.1.20:47100".to_string()],
+            build: None,
         },
         ControlMessage::SyncPull {
             protocol_version: PROTOCOL_VERSION,

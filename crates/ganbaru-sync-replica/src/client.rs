@@ -10,9 +10,9 @@ use super::wire::{
     vector_from_wire, vector_to_wire, writer_from_wire,
 };
 use ganbaru_handoff::protocol::{
-    ControlMessage, MAX_SYNC_HASHES, MemberEndpoint, PROTOCOL_VERSION, SYNC_PAGE_BYTES, SyncProbe,
-    SyncRefusal, SyncRefusalCode, SyncSettledProposal, decode_sync_proposal, encode_sync_proposal,
-    sync_proposal_is_newer,
+    ControlMessage, MAX_SYNC_HASHES, MemberEndpoint, PROTOCOL_VERSION, PeerBuild, SYNC_PAGE_BYTES,
+    SyncProbe, SyncRefusal, SyncRefusalCode, SyncSettledProposal, decode_sync_proposal,
+    encode_sync_proposal, sync_proposal_is_newer,
 };
 use ganbaru_sync::{
     Engine, EvidenceOutcome, EvidenceRefusal, SpaceContext, StoreOutcome, StoreRefusal, SyncError,
@@ -89,11 +89,13 @@ pub struct Exchanged {
     pub members: Vec<MemberEndpoint>,
     /// What record exchange moved ahead of the operation lanes, when it ran.
     pub records: Option<RecordsExchanged>,
+    /// The build the hub reported running, when it reported one.
+    pub peer_build: Option<PeerBuild>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Exchange {
-    Done(Exchanged),
+    Done(Box<Exchanged>),
     /// A fork of this installation's writer that the hub showed signed proof of.
     Fork(ForkPoint),
     /// The hub claims a fork of this device's writer and shows no signed operation for it.
@@ -123,6 +125,8 @@ pub struct ClientSession<'a, T: SyncTransport> {
     /// The record exchange with this peer that runs ahead of the operation lanes; without it
     /// only the operation lanes run.
     pub records: Option<RecordLink<'a>>,
+    /// The build this device runs, reported in the hello on the own vault only.
+    pub build: Option<&'a PeerBuild>,
 }
 
 impl<T: SyncTransport> ClientSession<'_, T> {
@@ -172,12 +176,12 @@ impl<T: SyncTransport> ClientSession<'_, T> {
             .as_ref()
             .is_some_and(|records| records.backstop.is_some())
         {
-            return Ok(Exchange::Done(Exchanged {
+            return Ok(Exchange::Done(Box::new(Exchanged {
                 known: self.stored().await?,
                 problem: Some(SyncError::AuthorizationStorageFull.to_string()),
                 records,
                 ..Exchanged::default()
-            }));
+            })));
         }
         let mut exchanged = match self.exchange_ops().await? {
             Exchange::Done(exchanged) => exchanged,
@@ -235,8 +239,9 @@ impl<T: SyncTransport> ClientSession<'_, T> {
                 .take(ganbaru_handoff::protocol::MAX_COORDINATOR_ENDPOINTS)
                 .cloned()
                 .collect(),
+            build: self.build.cloned(),
         };
-        let (stored, probe_hash, stable, bootstrap_required, forked, members) = answer(
+        let (stored, probe_hash, stable, bootstrap_required, forked, members, peer_build) = answer(
             self.transport.request(hello).await?,
             "SyncState",
             |response| match response {
@@ -247,6 +252,7 @@ impl<T: SyncTransport> ClientSession<'_, T> {
                     bootstrap_required,
                     forked,
                     members,
+                    build,
                     ..
                 } => Some((
                     stored,
@@ -255,6 +261,7 @@ impl<T: SyncTransport> ClientSession<'_, T> {
                     bootstrap_required,
                     forked,
                     members,
+                    build,
                 )),
                 _ => None,
             },
@@ -284,6 +291,7 @@ impl<T: SyncTransport> ClientSession<'_, T> {
             bootstrap_required,
             confirmed,
             members,
+            peer_build,
             ..Exchanged::default()
         };
         let pushed = self.push(&mut hub, &mut exchanged).await?;
@@ -298,7 +306,7 @@ impl<T: SyncTransport> ClientSession<'_, T> {
         }
         self.share_evidence(&hub_forked, &mut exchanged).await?;
         exchanged.known = self.stored().await?;
-        Ok(Exchange::Done(exchanged))
+        Ok(Exchange::Done(Box::new(exchanged)))
     }
 
     async fn push(

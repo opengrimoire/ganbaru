@@ -159,6 +159,7 @@ impl ServiceState {
             .as_ref()
             .map(ActiveWriter::own_writers)
             .unwrap_or_default();
+        let own_build = session.host.build();
         let client = ClientSession {
             transport: &transport,
             ids: &ids,
@@ -175,6 +176,7 @@ impl ServiceState {
                 state: &self.records,
                 peer: &device_id,
             }),
+            build: own_build.as_ref(),
         };
         let done = match client.exchange().await? {
             Exchange::Done(done) => done,
@@ -194,6 +196,9 @@ impl ServiceState {
                 ));
             }
         };
+        if let Some(build) = &done.peer_build {
+            view.version_notes.note_build(&device_id, build.clone());
+        }
         if let Some(problem) = &done.problem {
             eprintln!("sync: the anchor server refused part of an exchange: {problem}");
         }

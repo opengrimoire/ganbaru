@@ -1153,6 +1153,9 @@ pub enum RelayResponse {
         epoch: u32,
         current_epoch: u32,
         stale: bool,
+        /// The release version the relay binary runs, absent from builds made outside a release.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        server_version: Option<String>,
     },
     /// The space was created.
     Claimed { epoch: u32 },
@@ -1344,8 +1347,10 @@ impl Frame for RelayResponse {
 
     fn validate(&self) -> Result<(), String> {
         match self {
+            Self::Authenticated { server_version, .. } => server_version
+                .as_deref()
+                .map_or(Ok(()), super::validate_app_version),
             Self::Welcome { .. }
-            | Self::Authenticated { .. }
             | Self::Claimed { .. }
             | Self::AdminApplied { .. }
             | Self::Waited { .. }

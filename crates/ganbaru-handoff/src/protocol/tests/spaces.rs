@@ -117,6 +117,7 @@ fn sync_requests_refuse_a_space_that_is_not_a_space_id() {
         stored: Vec::new(),
         probe: None,
         listening: Vec::new(),
+        build: None,
     };
     assert_eq!(hello(SPACE).validate(), Ok(()));
     assert_eq!(hello(SPACE).sync_peer(), Some((SPACE, "device-phone")));

@@ -35,6 +35,7 @@ pub fn sync_hub<H: SyncHost>(host: &H, runtime: &SyncRuntime) -> SyncHub {
         .with_records(runtime.records.clone())
         .with_child_anchors(runtime.child_anchors.clone())
         .with_version_gaps(runtime.version_gaps.clone())
+        .with_builds(host.build(), runtime.hub_builds.clone())
         .with_checkpoints(hub_checkpoints(host))
         .with_stability(runtime.stability.clone())
         .with_proposals(hub_proposals(runtime))
@@ -94,6 +95,7 @@ pub fn member_hub<H: SyncHost>(host: &H, runtime: &SyncRuntime) -> SyncHub {
             .with_records(runtime.records.clone())
             .with_child_anchors(runtime.child_anchors.clone())
             .with_version_gaps(runtime.version_gaps.clone())
+            .with_builds(host.build(), runtime.hub_builds.clone())
             .with_checkpoints(hub_checkpoints(host)),
         runtime,
     )

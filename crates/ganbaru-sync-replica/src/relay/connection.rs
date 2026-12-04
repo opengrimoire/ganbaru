@@ -42,6 +42,8 @@ pub struct Connection {
     stream: TlsStream<TcpStream>,
     exporter: Zeroizing<[u8; RELAY_EXPORTER_BYTES]>,
     space: SpaceId,
+    /// The release version the relay reported when it accepted the credential.
+    pub(super) server_version: Option<String>,
 }
 
 impl std::fmt::Debug for Connection {
@@ -66,6 +68,7 @@ impl Connection {
             stream,
             exporter,
             space,
+            server_version: None,
         })
     }
 
@@ -75,6 +78,12 @@ impl Connection {
             exporter: *self.exporter,
             space: self.space,
         }
+    }
+
+    /// The release version the relay reported when it accepted the credential, when it
+    /// reported one.
+    pub fn server_version(&self) -> Option<&str> {
+        self.server_version.as_deref()
     }
 
     /// Sends one request and reads its answer.

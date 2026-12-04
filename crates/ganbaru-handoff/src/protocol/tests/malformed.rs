@@ -84,6 +84,7 @@ fn sync_messages() -> Vec<ControlMessage> {
                 hash: hash(),
             }),
             listening: vec!["192.168.1.20:43821".to_string()],
+            build: None,
         },
         ControlMessage::SyncPush {
             protocol_version: PROTOCOL_VERSION,
@@ -432,6 +433,7 @@ fn relay_responses() -> Vec<relay::RelayResponse> {
             epoch: 1,
             current_epoch: 2,
             stale: true,
+            server_version: Some("1.4.0-beta.2".to_string()),
         },
         RelayResponse::Claimed { epoch: 1 },
         RelayResponse::AdminApplied { counter: 2 },

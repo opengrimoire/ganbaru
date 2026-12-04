@@ -592,6 +592,11 @@ impl SyncFiles {
         self.vault_directory().join("quarantine.json")
     }
 
+    /// The builds the vault's linked devices and relay last reported.
+    pub fn builds_path(&self) -> PathBuf {
+        self.vault_directory().join("builds.json")
+    }
+
     /// Where the other members of the vault last listened.
     pub fn peers_path(&self) -> PathBuf {
         self.vault_directory().join("peers.json")

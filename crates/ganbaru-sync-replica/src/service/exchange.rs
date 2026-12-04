@@ -48,6 +48,7 @@ impl ServiceState {
         let quarantine = blocking(move || Quarantine::load(&path)).await?;
         let listening = session.host.serve_members().await;
         self.anchor_link = None;
+        let own_build = session.host.build();
         // The coordinator's device id names it for record exchange windows and cursors.
         let coordinator = wait
             .transport
@@ -76,6 +77,7 @@ impl ServiceState {
                     state: &self.records,
                     peer,
                 }),
+                build: own_build.as_ref(),
             };
             match client.exchange().await {
                 Err(error) => {
@@ -92,6 +94,9 @@ impl ServiceState {
                 }
                 Ok(Exchange::Done(done)) => {
                     view.last_exchange_at_ms = Some(now_ms()?);
+                    if let (Some(build), Some(peer)) = (&done.peer_build, coordinator.as_deref()) {
+                        view.version_notes.note_build(peer, build.clone());
+                    }
                     if let Err(error) = peers::record_reported_peers(
                         session.files.peers_path(),
                         &session.engine,
@@ -289,6 +294,7 @@ impl ServiceState {
                 state: &self.records,
                 peer,
             }),
+            build: None,
         }
         .exchange_records_only()
         .await;
@@ -399,9 +405,13 @@ impl ServiceState {
     }
 }
 
-/// Notes the members that refused an exchange over a protocol version.
+/// Notes the members that refused an exchange over a protocol version, and the builds
+/// the ones that answered reported.
 fn note_member_gaps(view: &mut SyncStatusView, members: &peers::MemberPassOutcome) {
     for (device_id, side) in &members.version_gaps {
         view.version_notes.note_device(device_id, *side);
+    }
+    for (device_id, build) in &members.builds {
+        view.version_notes.note_build(device_id, build.clone());
     }
 }

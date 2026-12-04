@@ -111,6 +111,46 @@ pub enum DeviceKind {
     Unknown,
 }
 
+/// The platform family of a build that reports its version during sync.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum BuildPlatform {
+    Desktop,
+    Android,
+    Server,
+    /// A platform a newer build names that this build does not know.
+    #[serde(other)]
+    Other,
+}
+
+/// The application version and platform one side of an own vault sync exchange runs, so the
+/// other side can say which of the user's devices run an older release.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PeerBuild {
+    pub app_version: String,
+    pub platform: BuildPlatform,
+}
+
+impl PeerBuild {
+    /// Accepts a version with the bounds a linking compatibility check applies.
+    pub fn validate(&self) -> Result<(), String> {
+        validate_app_version(&self.app_version)
+    }
+}
+
+/// Accepts a non-empty application version of at most [`MAX_APP_VERSION_BYTES`] bytes without
+/// control characters.
+pub fn validate_app_version(version: &str) -> Result<(), String> {
+    if version.trim().is_empty()
+        || version.len() > MAX_APP_VERSION_BYTES
+        || version.chars().any(char::is_control)
+    {
+        return Err("application version is invalid".to_string());
+    }
+    Ok(())
+}
+
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HandoffCompatibility {
@@ -120,12 +160,7 @@ pub struct HandoffCompatibility {
 
 impl HandoffCompatibility {
     pub fn validate(&self) -> Result<(), String> {
-        if self.app_version.trim().is_empty()
-            || self.app_version.len() > MAX_APP_VERSION_BYTES
-            || self.app_version.chars().any(char::is_control)
-        {
-            return Err("application version is invalid".to_string());
-        }
+        validate_app_version(&self.app_version)?;
         validate_sha256(&self.database_schema_sha256)
             .map_err(|_| "database compatibility fingerprint is invalid".to_string())
     }
@@ -189,31 +224,56 @@ fn check_compatible(
     )
 }
 
-/// Orders two application versions of the form `major.minor.patch`, where a prerelease (`-suffix`) comes before its
-/// release and build metadata (`+suffix`) is ignored. Versions that do not parse, or that differ only by prerelease
-/// text, have no order.
+/// Orders two application versions of the form `major.minor.patch` by semantic version
+/// precedence: a prerelease (`-suffix`) comes before its release, prerelease identifiers compare
+/// numerically when both are numbers and by text otherwise with numbers first, and build metadata
+/// (`+suffix`) is ignored. Versions that do not parse have no order.
 pub fn compare_app_versions(left: &str, right: &str) -> Option<std::cmp::Ordering> {
-    fn parse(version: &str) -> Option<([u64; 3], bool)> {
+    use std::cmp::Ordering;
+    fn parse(version: &str) -> Option<([u64; 3], Vec<&str>)> {
         let version = version.trim().trim_start_matches('v');
         let version = version.split('+').next()?;
         let (core, prerelease) = match version.split_once('-') {
-            Some((core, _)) => (core, true),
-            None => (version, false),
+            Some((core, prerelease)) => {
+                let identifiers: Vec<&str> = prerelease.split('.').collect();
+                if identifiers.iter().any(|identifier| identifier.is_empty()) {
+                    return None;
+                }
+                (core, identifiers)
+            }
+            None => (version, Vec::new()),
         };
         let mut parts = core.split('.').map(|part| part.parse::<u64>().ok());
         let numbers = [parts.next()??, parts.next()??, parts.next()??];
         parts.next().is_none().then_some((numbers, prerelease))
     }
+    fn identifier(left: &str, right: &str) -> Ordering {
+        match (left.parse::<u64>(), right.parse::<u64>()) {
+            (Ok(left), Ok(right)) => left.cmp(&right),
+            (Ok(_), Err(_)) => Ordering::Less,
+            (Err(_), Ok(_)) => Ordering::Greater,
+            (Err(_), Err(_)) => left.cmp(right),
+        }
+    }
     let (left_numbers, left_prerelease) = parse(left)?;
     let (right_numbers, right_prerelease) = parse(right)?;
-    match left_numbers.cmp(&right_numbers) {
-        std::cmp::Ordering::Equal => match (left_prerelease, right_prerelease) {
-            (true, false) => Some(std::cmp::Ordering::Less),
-            (false, true) => Some(std::cmp::Ordering::Greater),
-            _ => None,
-        },
-        order => Some(order),
+    let order = left_numbers.cmp(&right_numbers);
+    if order != Ordering::Equal {
+        return Some(order);
     }
+    Some(
+        match (left_prerelease.is_empty(), right_prerelease.is_empty()) {
+            (true, true) => Ordering::Equal,
+            (false, true) => Ordering::Less,
+            (true, false) => Ordering::Greater,
+            (false, false) => left_prerelease
+                .iter()
+                .zip(&right_prerelease)
+                .map(|(left, right)| identifier(left, right))
+                .find(|order| *order != Ordering::Equal)
+                .unwrap_or_else(|| left_prerelease.len().cmp(&right_prerelease.len())),
+        },
+    )
 }
 
 /// A pairing invitation secret. It serializes as the plain string, and `Debug` never prints it.
@@ -463,6 +523,9 @@ pub enum ControlMessage {
         stored: Vec<SyncSeq>,
         probe: Option<SyncProbe>,
         listening: Vec<String>,
+        /// The build this device runs, sent on the own vault only.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        build: Option<PeerBuild>,
     },
     /// The hub's stored operations and its hash at the probed sequence, when it holds it, plus
     /// the member listener endpoints the hub knows, its own first, so a linked device follows
@@ -478,6 +541,9 @@ pub enum ControlMessage {
         stable: Vec<SyncSeq>,
         bootstrap_required: bool,
         forked: Vec<SyncSeq>,
+        /// The build the hub runs, answered on the own vault only.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        build: Option<PeerBuild>,
     },
     /// Authenticated: operations the hub lacks, in an order that keeps chains contiguous.
     SyncPush {
@@ -1166,6 +1232,7 @@ impl ControlMessage {
                 stored,
                 probe,
                 listening,
+                build,
             } => {
                 validate_sync_peer(*protocol_version, space_id, device_id)?;
                 sync::validate_vector(stored)?;
@@ -1173,6 +1240,9 @@ impl ControlMessage {
                     sync::validate_probe(probe)?;
                 }
                 sync::validate_coordinator_endpoints(listening)?;
+                if let Some(build) = build {
+                    build.validate()?;
+                }
             }
             Self::SyncState {
                 manifest_version: _,
@@ -1182,10 +1252,14 @@ impl ControlMessage {
                 stable,
                 bootstrap_required: _,
                 forked,
+                build,
             } => {
                 sync::validate_vector(stored)?;
                 sync::validate_vector(stable)?;
                 sync::validate_vector(forked)?;
+                if let Some(build) = build {
+                    build.validate()?;
+                }
                 if let Some(hash) = probe_hash {
                     sync::validate_hashes(std::slice::from_ref(hash))?;
                 }

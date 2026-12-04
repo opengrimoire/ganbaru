@@ -1009,6 +1009,7 @@ fn an_activated_server_answers_a_sync_hello_with_its_state() {
                 stored: Vec::new(),
                 probe: None,
                 listening: Vec::new(),
+                build: None,
             };
             let answer = hub.respond(hello).await;
             assert!(
@@ -1031,6 +1032,7 @@ fn hello(space: ganbaru_sync_contracts::SpaceId) -> protocol::ControlMessage {
         stored: Vec::new(),
         probe: None,
         listening: Vec::new(),
+        build: None,
     }
 }
 

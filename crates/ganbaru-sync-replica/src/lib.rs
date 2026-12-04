@@ -19,6 +19,7 @@ pub mod client;
 pub mod hub;
 pub mod keys;
 pub mod outbox;
+pub mod peer_builds;
 pub mod peers;
 pub mod quarantine;
 pub mod records;

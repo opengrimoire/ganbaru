@@ -484,6 +484,17 @@ async fn recover_if_key_protection_lost<H: SyncHost>(host: &H, protection: Arc<K
     }
 }
 
+/// The application version and platform this build reports to the own vault's linked devices.
+fn app_build() -> ganbaru_handoff::protocol::PeerBuild {
+    ganbaru_handoff::protocol::PeerBuild {
+        app_version: env!("GANBARU_APP_VERSION").to_string(),
+        #[cfg(target_os = "android")]
+        platform: ganbaru_handoff::protocol::BuildPlatform::Android,
+        #[cfg(not(target_os = "android"))]
+        platform: ganbaru_handoff::protocol::BuildPlatform::Desktop,
+    }
+}
+
 /// The Tauri app as a sync host. It derefs to the app handle, so managed state reads as on the
 /// handle.
 pub(crate) struct AppHost<R: Runtime>(pub(crate) AppHandle<R>);
@@ -511,6 +522,10 @@ impl<R: Runtime> Deref for AppHost<R> {
 
 impl<R: Runtime> SyncHost for AppHost<R> {
     type WritablePath = WritableVaultPath;
+
+    fn build(&self) -> Option<ganbaru_handoff::protocol::PeerBuild> {
+        Some(app_build())
+    }
 
     fn config_dir(&self) -> Result<PathBuf, String> {
         self.path()
@@ -786,6 +801,10 @@ impl HeadlessHost {
 #[cfg(any(mobile, test))]
 impl SyncHost for HeadlessHost {
     type WritablePath = WritableVaultPath;
+
+    fn build(&self) -> Option<ganbaru_handoff::protocol::PeerBuild> {
+        Some(app_build())
+    }
 
     fn config_dir(&self) -> Result<PathBuf, String> {
         Ok(self.0.config_dir.clone())

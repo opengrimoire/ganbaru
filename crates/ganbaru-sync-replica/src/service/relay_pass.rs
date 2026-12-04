@@ -8,6 +8,7 @@ use super::status::{RelayDeliveryView, SyncStatusView};
 use super::{RELAY_LOOPBACK, ServiceState, Session, acquire, blocking};
 use crate::assets::AssetStore;
 use crate::now_ms;
+use crate::peer_builds::RelayBuildNote;
 use crate::quarantine::Quarantine;
 use crate::records::RecordExchange;
 use crate::relay::{
@@ -56,6 +57,8 @@ pub(super) struct RelayStep {
     /// The proposals the relay served this device as the anchor.
     #[cfg_attr(mobile, allow(dead_code))]
     pub(super) proposals: Vec<RelayedProposal>,
+    /// What the pass learned about the relay build.
+    pub(super) build: RelayBuildNote,
 }
 
 /// Runs one relay pass of the session's space while its server configuration names a relay,
@@ -79,6 +82,7 @@ pub(super) async fn relay_step<H: SyncHost>(
                 status: None,
                 more: false,
                 proposals: Vec::new(),
+                build: RelayBuildNote::Unconfigured,
             };
         }
         Err(error) => {
@@ -90,6 +94,7 @@ pub(super) async fn relay_step<H: SyncHost>(
                 status: Some(status),
                 more: false,
                 proposals: Vec::new(),
+                build: RelayBuildNote::Unknown,
             };
         }
     };
@@ -100,12 +105,26 @@ pub(super) async fn relay_step<H: SyncHost>(
             status: Some(previous.clone()),
             more: false,
             proposals: Vec::new(),
+            build: RelayBuildNote::Unknown,
         };
     }
     let mut pass = RelayPass::default();
     let outcome = run_relay(session, records, writer, &target, proposals, &mut pass).await;
     let proposals = std::mem::take(&mut pass.proposals);
     let more = outcome.is_ok() && pass.more;
+    // A relay that authenticated reports its version even when the pass failed later; one
+    // that completed without a version runs a build that has none.
+    let build = match pass.server_version.clone() {
+        Some(version) => RelayBuildNote::Reached {
+            fingerprint: target.certificate_fingerprint,
+            version: Some(version),
+        },
+        None if outcome.is_ok() => RelayBuildNote::Reached {
+            fingerprint: target.certificate_fingerprint,
+            version: None,
+        },
+        None => RelayBuildNote::Unknown,
+    };
     let (status, detail) = relay_outcome(outcome.map(|()| pass), previous);
     // A relay that keeps answering with the same problem is logged once.
     if hold.record(&target, status.problem, status.last_pass_at_ms)
@@ -117,6 +136,7 @@ pub(super) async fn relay_step<H: SyncHost>(
         status: Some(status),
         more,
         proposals,
+        build,
     }
 }
 
@@ -140,6 +160,7 @@ impl ServiceState {
         )
         .await;
         view.relay = step.status;
+        view.version_notes.note_relay_build(step.build);
         step.more
     }
 }

@@ -127,6 +127,7 @@ impl Replica {
                 pull_skips: None,
                 max_bytes: MAX_EXCHANGE_BYTES,
                 listening: &[],
+                build: None,
                 records: Some(records::RecordLink { state, peer }),
             }
             .exchange()

@@ -297,7 +297,8 @@ async fn a_credential_catching_up_reads_the_next_entry_alone_and_repeats_only_it
         RelayResponse::Authenticated {
             epoch: 1,
             current_epoch: 2,
-            stale: true
+            stale: true,
+            server_version: crate::config::RELEASE_VERSION.map(str::to_string),
         }
     );
     let RelayResponse::Epochs {

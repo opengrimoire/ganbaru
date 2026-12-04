@@ -322,6 +322,8 @@ pub struct MemberPassOutcome {
     pub anchor_known: Option<VersionVector>,
     /// Members that refused the exchange over a protocol version, with the older side.
     pub version_gaps: Vec<(String, OlderSide)>,
+    /// Builds the members that answered reported running, by device id.
+    pub builds: Vec<(String, ganbaru_handoff::protocol::PeerBuild)>,
 }
 
 /// Exchanges with the members the pass plan picks, at most the device kind's limit at once.
@@ -416,6 +418,8 @@ pub async fn exchange_with_members<H: SyncHost>(
             Some((peer, fingerprint))
         })
         .collect();
+    let own_build = pass.host.build();
+    let own_build = own_build.as_ref();
     let dialer = pass.host.dialer();
     let transport = |peer: &PlannedPeer, fingerprint: &str| MemberTransport {
         manager: pass.manager.clone(),
@@ -444,6 +448,7 @@ pub async fn exchange_with_members<H: SyncHost>(
                     state: pass.records,
                     peer: &peer.device_id,
                 }),
+                build: own_build,
             };
             (peer.device_id.clone(), session.exchange().await)
         }
@@ -455,6 +460,9 @@ pub async fn exchange_with_members<H: SyncHost>(
         match result {
             Ok(Exchange::Done(done)) => {
                 outcome.pulled += done.pulled;
+                if let Some(build) = &done.peer_build {
+                    outcome.builds.push((device_id.clone(), build.clone()));
+                }
                 if device_id == view.anchor_device_id {
                     anchor_answered = true;
                     record_direct_anchor_marks(

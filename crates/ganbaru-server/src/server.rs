@@ -879,6 +879,7 @@ impl Session {
                 epoch,
                 current_epoch,
                 stale: epoch < current_epoch,
+                server_version: crate::config::RELEASE_VERSION.map(str::to_string),
             },
             Next::Continue,
         )

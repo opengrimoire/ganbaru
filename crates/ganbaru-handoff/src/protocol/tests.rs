@@ -601,8 +601,27 @@ fn app_versions_order_by_release_and_put_a_prerelease_first() {
         compare_app_versions("1.0.0", "1.0.0-beta.2"),
         Some(Ordering::Greater)
     );
-    assert_eq!(compare_app_versions("v1.2.3+build.7", "1.2.3"), None);
-    assert_eq!(compare_app_versions("1.0.0-alpha", "1.0.0-beta"), None);
+    assert_eq!(
+        compare_app_versions("v1.2.3+build.7", "1.2.3"),
+        Some(Ordering::Equal)
+    );
+    assert_eq!(
+        compare_app_versions("1.0.0-alpha", "1.0.0-beta"),
+        Some(Ordering::Less)
+    );
+    assert_eq!(
+        compare_app_versions("1.0.0-beta.11", "1.0.0-beta.2"),
+        Some(Ordering::Greater)
+    );
+    assert_eq!(
+        compare_app_versions("1.0.0-alpha.1", "1.0.0-alpha"),
+        Some(Ordering::Greater)
+    );
+    assert_eq!(
+        compare_app_versions("1.0.0-1", "1.0.0-alpha"),
+        Some(Ordering::Less)
+    );
+    assert_eq!(compare_app_versions("1.0.0-", "1.0.0"), None);
     assert_eq!(compare_app_versions("test", "1.0.0"), None);
     assert_eq!(compare_app_versions("1.0", "1.0.1"), None);
 }
@@ -670,6 +689,7 @@ fn sync_state_with(members: Vec<MemberEndpoint>) -> ControlMessage {
             writer: "b".repeat(32),
             seq: 3,
         }],
+        build: None,
     }
 }
 
@@ -722,12 +742,51 @@ fn member_endpoints_keep_their_wire_shape() {
         stored: Vec::new(),
         probe: None,
         listening: vec!["192.168.1.20:43821".to_string()],
+        build: None,
     };
     let wire = serde_json::to_value(&hello).expect("serialize sync hello");
     assert_eq!(wire["listening"], serde_json::json!(["192.168.1.20:43821"]));
     assert_eq!(wire["protocol_version"], serde_json::json!(23));
     assert_eq!(wire["space_id"], serde_json::json!(SPACE));
     assert_eq!(frame_round_trip(&hello), Ok(hello));
+}
+
+#[test]
+fn sync_builds_are_optional_and_validated() {
+    let build = |app_version: &str| PeerBuild {
+        app_version: app_version.to_string(),
+        platform: BuildPlatform::Android,
+    };
+    let hello = |build: Option<PeerBuild>| ControlMessage::SyncHello {
+        protocol_version: PROTOCOL_VERSION,
+        space_id: SPACE.to_string(),
+        device_id: "device-laptop".to_string(),
+        manifest_version: 1,
+        stored: Vec::new(),
+        probe: None,
+        listening: Vec::new(),
+        build,
+    };
+    let without = serde_json::to_value(hello(None)).expect("serialize sync hello");
+    assert!(without.get("build").is_none());
+    let with = hello(Some(build("1.4.0-beta.2")));
+    assert_eq!(
+        serde_json::to_value(&with).expect("serialize sync hello")["build"],
+        serde_json::json!({ "appVersion": "1.4.0-beta.2", "platform": "android" })
+    );
+    assert_eq!(frame_round_trip(&with), Ok(with));
+    assert!(hello(Some(build(""))).validate().is_err());
+    assert!(hello(Some(build(&"9".repeat(65)))).validate().is_err());
+    assert!(hello(Some(build("1.0.0\n"))).validate().is_err());
+    let unknown: PeerBuild =
+        serde_json::from_value(serde_json::json!({ "appVersion": "2.0.0", "platform": "watch" }))
+            .expect("read a build of an unknown platform");
+    assert_eq!(unknown.platform, BuildPlatform::Other);
+    let mut state = sync_state_with(Vec::new());
+    if let ControlMessage::SyncState { build: field, .. } = &mut state {
+        *field = Some(build("\u{7}"));
+    }
+    assert!(state.validate().is_err());
 }
 
 #[test]
@@ -740,6 +799,7 @@ fn sync_hello_refuses_too_many_or_unreportable_listening_endpoints() {
         stored: Vec::new(),
         probe: None,
         listening: listening.into_iter().map(ToString::to_string).collect(),
+        build: None,
     };
     assert_eq!(hello(Vec::new()).validate(), Ok(()));
     assert_eq!(
@@ -1195,6 +1255,7 @@ fn sync_requests_of_the_previous_protocol_ask_for_an_update() {
         stored: Vec::new(),
         probe: None,
         listening: Vec::new(),
+        build: None,
     };
     assert_eq!(hello(PROTOCOL_VERSION).validate(), Ok(()));
     assert_eq!(

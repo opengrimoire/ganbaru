@@ -1,8 +1,10 @@
 //! The sync status a device reports: its state, role, counts, connection, and degraded reasons,
 //! in the wire names the frontend reads.
 
+use crate::peer_builds::{BuildBook, RelayBuildNote};
 pub use crate::relay::RelayProblem;
 use ganbaru_handoff::dial::{DialAddressClass, validate_dial_endpoint};
+use ganbaru_handoff::protocol::{BuildPlatform, PeerBuild};
 use ganbaru_sync::stability::{DeviceAcknowledgement, DeviceStanding};
 use ganbaru_sync::{ClockWarning, DeviceNames, DeviceRef, SyncStatus};
 use ganbaru_sync_contracts::OlderSide;
@@ -419,12 +421,85 @@ impl VersionProblemsView {
     }
 }
 
+/// The builds the user's own devices and relay last reported, so the updates panel can name the
+/// ones that run an older release even while they still sync.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PeerBuildsView {
+    /// The build this device runs, when the host reports one.
+    pub this_device: Option<BuildView>,
+    /// Linked devices the selected log still holds whose build this device saw, in device id
+    /// order. A device never seen is absent.
+    pub devices: Vec<DeviceBuildView>,
+    /// The vault's relay, when it reported a release version.
+    pub relay: Option<RelayBuildView>,
+}
+
+/// An application version and the platform it runs on.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BuildView {
+    pub app_version: String,
+    pub platform: BuildPlatform,
+}
+
+/// The build a linked device last reported.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeviceBuildView {
+    pub device: DeviceRef,
+    pub app_version: String,
+    pub platform: BuildPlatform,
+    /// When this device last saw the build, in Unix milliseconds.
+    pub observed_at_ms: u64,
+}
+
+/// The release version the relay last reported.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RelayBuildView {
+    pub version: String,
+    /// When this device last saw the version, in Unix milliseconds.
+    pub observed_at_ms: u64,
+}
+
+impl PeerBuildsView {
+    /// The view of `book`, naming devices through `names`, with `this_device` the build this
+    /// device runs.
+    pub fn of(book: &BuildBook, names: &DeviceNames, this_device: Option<&PeerBuild>) -> Self {
+        Self {
+            this_device: this_device.map(|build| BuildView {
+                app_version: build.app_version.clone(),
+                platform: build.platform,
+            }),
+            devices: book
+                .devices
+                .iter()
+                .map(|(device_id, build)| DeviceBuildView {
+                    device: names.describe(device_id),
+                    app_version: build.app_version.clone(),
+                    platform: build.platform,
+                    observed_at_ms: build.observed_ms,
+                })
+                .collect(),
+            relay: book.relay.as_ref().map(|relay| RelayBuildView {
+                version: relay.version.clone(),
+                observed_at_ms: relay.observed_ms,
+            }),
+        }
+    }
+}
+
 /// The version gaps a pass met with linked devices and the anchor server, by device id, until
 /// [`SyncStatusView::settle_versions`] names them.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct VersionNotes {
     devices: BTreeMap<String, OlderSide>,
     server: Option<OlderSide>,
+    /// Builds hubs of the own vault answered this pass, by device id.
+    builds: BTreeMap<String, PeerBuild>,
+    /// What the relay pass of the own vault learned about the relay build.
+    relay_build: RelayBuildNote,
 }
 
 impl VersionNotes {
@@ -437,6 +512,24 @@ impl VersionNotes {
     /// Records a gap with the anchor server.
     pub fn note_server(&mut self, side: OlderSide) {
         self.server = Some(side);
+    }
+
+    /// Records that the own vault hub `device_id` answered running `build`.
+    pub fn note_build(&mut self, device_id: &str, build: PeerBuild) {
+        self.builds.insert(device_id.to_string(), build);
+    }
+
+    /// Records what the relay pass of the own vault learned about the relay build.
+    pub fn note_relay_build(&mut self, note: RelayBuildNote) {
+        self.relay_build = note;
+    }
+
+    /// The builds noted this pass, which the notes no longer hold afterwards.
+    pub fn take_builds(&mut self) -> (BTreeMap<String, PeerBuild>, RelayBuildNote) {
+        (
+            std::mem::take(&mut self.builds),
+            std::mem::take(&mut self.relay_build),
+        )
     }
 }
 
@@ -488,6 +581,8 @@ pub struct SyncStatusView {
     pub relay: Option<RelayDeliveryView>,
     /// Who needs an update, settled at the end of each pass.
     pub versions: VersionProblemsView,
+    /// The builds of the user's own devices and relay, settled at the end of each pass.
+    pub builds: PeerBuildsView,
     /// The gaps the pass met so far, which [`Self::settle_versions`] turns into `versions`.
     #[serde(skip)]
     pub version_notes: VersionNotes,
@@ -842,6 +937,65 @@ mod tests {
         view.settle_versions(&devices, false);
         assert_eq!(view.versions.this_device, vec![NewerSource::AnchorServer]);
         assert!(view.versions.relay_needs_update && !view.versions.server_needs_update);
+    }
+
+    #[test]
+    fn builds_reach_the_frontend_in_their_wire_names_and_spend_their_notes() {
+        use crate::peer_builds::{BuildBook, ObservedBuild, ObservedRelay};
+        let devices = DeviceNames::new(
+            "phone",
+            HashMap::from([("laptop".to_string(), "Work laptop".to_string())]),
+        );
+        let mut book = BuildBook::default();
+        book.devices.insert(
+            "laptop".to_string(),
+            ObservedBuild {
+                app_version: "1.2.0".to_string(),
+                platform: BuildPlatform::Desktop,
+                observed_ms: 700,
+            },
+        );
+        book.relay = Some(ObservedRelay {
+            fingerprint: "ab".repeat(32),
+            version: "1.3.0-beta.1".to_string(),
+            observed_ms: 800,
+        });
+        let own = PeerBuild {
+            app_version: "1.3.0".to_string(),
+            platform: BuildPlatform::Android,
+        };
+        let view = SyncStatusView {
+            builds: PeerBuildsView::of(&book, &devices, Some(&own)),
+            ..SyncStatusView::default()
+        };
+        let wire = serde_json::to_value(&view).expect("serialize status");
+        assert_eq!(
+            wire["builds"],
+            serde_json::json!({
+                "thisDevice": { "appVersion": "1.3.0", "platform": "android" },
+                "devices": [{
+                    "device": {
+                        "deviceId": "laptop",
+                        "deviceLabel": "Work laptop",
+                        "ownDevice": false
+                    },
+                    "appVersion": "1.2.0",
+                    "platform": "desktop",
+                    "observedAtMs": 700
+                }],
+                "relay": { "version": "1.3.0-beta.1", "observedAtMs": 800 }
+            })
+        );
+
+        let mut notes = VersionNotes::default();
+        notes.note_build("laptop", own.clone());
+        notes.note_relay_build(RelayBuildNote::Unconfigured);
+        let (builds, relay) = notes.take_builds();
+        assert_eq!(builds.get("laptop"), Some(&own));
+        assert_eq!(relay, RelayBuildNote::Unconfigured);
+        let (builds, relay) = notes.take_builds();
+        assert!(builds.is_empty());
+        assert_eq!(relay, RelayBuildNote::Unknown);
     }
 
     #[test]

@@ -52,7 +52,7 @@ pub use hubs::{member_admission_source, member_hub};
 pub use space_pass::RelayNamingProblem;
 pub use space_pass::SpaceStatus;
 pub use space_pass::{MAX_TRANSFER_ENDPOINTS, TAKE_GRACE_MS, TransferProgress, TransferRequest};
-use status::{DegradedReasons, SyncPhase, SyncRole, SyncState, SyncStatusView};
+use status::{DegradedReasons, PeerBuildsView, SyncPhase, SyncRole, SyncState, SyncStatusView};
 use transport::PairedTransport;
 
 use crate::assets::{AssetMemory, AssetStore, AssetTransfer};
@@ -64,6 +64,7 @@ use crate::client::{PeerIds, SyncTransport};
 use crate::hub::HubStability;
 use crate::now_ms;
 use crate::outbox::Outbox;
+use crate::peer_builds::{BuildBook, update_build_book};
 use crate::quarantine::{PullSkips, Quarantine};
 use crate::records::{FreeSpace, RecordExchange};
 use crate::recovery::RecoveryChoice;
@@ -184,6 +185,8 @@ pub struct RuntimeState {
     child_anchors: crate::hub::child_anchors::ChildAnchors,
     /// Version gaps of linked devices that dialed this device's listeners.
     version_gaps: crate::version_gaps::ServedVersionGaps,
+    /// Builds the own vault's linked devices reported to this device's hubs.
+    hub_builds: crate::peer_builds::HubBuildNotes,
     /// The root of the vault the service last ran for, whose volume the record backstop reads
     /// free space from.
     vault_root: Arc<Mutex<Option<PathBuf>>>,
@@ -278,6 +281,7 @@ impl Default for RuntimeState {
             records: RecordExchange::default().with_free_space(free_space),
             child_anchors: crate::hub::child_anchors::ChildAnchors::default(),
             version_gaps: crate::version_gaps::ServedVersionGaps::default(),
+            hub_builds: crate::peer_builds::HubBuildNotes::default(),
             vault_root,
             #[cfg(desktop)]
             stability: HubStability::default(),
@@ -1736,8 +1740,10 @@ impl ServiceState {
         set_connectivity(host, &mut view).await;
         if succeeded {
             settle_versions(host, runtime, &mut view).await;
+            settle_builds(host, runtime, &self.view.builds, &mut view).await;
         } else {
             view.versions = self.view.versions.clone();
+            view.builds = self.view.builds.clone();
         }
         for request in recovery {
             let _ = request
@@ -2719,6 +2725,82 @@ async fn settle_versions<H: SyncHost>(host: &H, runtime: &RuntimeState, view: &m
     let manager = host.pairing();
     let names = devices::read_with(host.device_id().unwrap_or_default(), &manager);
     view.settle_versions(&names, host.mailbox_awaits_update().await);
+}
+
+/// Records the builds the pass and this device's hubs saw in the vault's build book, drops
+/// devices the selected log no longer holds, and shows the book in `view`. Builds are recorded
+/// only for the own vault, so other people's devices never appear. When the book cannot be
+/// read, `view` keeps `previous`.
+async fn settle_builds<H: SyncHost>(
+    host: &H,
+    runtime: &RuntimeState,
+    previous: &PeerBuildsView,
+    view: &mut SyncStatusView,
+) {
+    let (passed, relay) = view.version_notes.take_builds();
+    let served = runtime.hub_builds.take();
+    let own_build = host.build();
+    let own_device_id = host.device_id().unwrap_or_default();
+    let (vault_id, authorization) = match peers::selected_authorization(host).await {
+        Ok(Some(selected)) => selected,
+        Ok(None) => {
+            view.builds = PeerBuildsView::of(
+                &BuildBook::default(),
+                &devices::read_with(own_device_id, &host.pairing()),
+                own_build.as_ref(),
+            );
+            return;
+        }
+        Err(error) => {
+            eprintln!("sync: read members for builds: {error}");
+            view.builds = previous.clone();
+            return;
+        }
+    };
+    let files = match host.sync_files(&vault_id) {
+        Ok(files) => files,
+        Err(error) => {
+            eprintln!("sync: {error}");
+            view.builds = previous.clone();
+            return;
+        }
+    };
+    let quarantine_path = files.quarantine_path();
+    let book_path = files.builds_path();
+    let enrolled: Vec<(String, String)> = authorization
+        .devices
+        .iter()
+        .filter_map(|device| Some((device.device_id.clone(), device.label.clone()?)))
+        .collect();
+    let now = now_ms().unwrap_or(0);
+    let own = own_device_id.clone();
+    let book = blocking(move || {
+        let quarantine = Quarantine::load(&quarantine_path)?;
+        let members = peers::live_members(&authorization, quarantine.devices());
+        update_build_book(&book_path, |book| {
+            let mut changed = false;
+            for (device_id, (build, received_ms)) in &served {
+                changed |= book.observe(device_id, build, *received_ms);
+            }
+            for (device_id, build) in &passed {
+                changed |= book.observe(device_id, build, now);
+            }
+            changed |= book.observe_relay(&relay, now);
+            changed |= book.retain_members(&members, &own);
+            changed
+        })
+    })
+    .await;
+    match book {
+        Ok(book) => {
+            let names = devices::read_with_enrolled(own_device_id, &host.pairing(), enrolled);
+            view.builds = PeerBuildsView::of(&book, &names, own_build.as_ref());
+        }
+        Err(error) => {
+            eprintln!("sync: {error}");
+            view.builds = previous.clone();
+        }
+    }
 }
 
 /// Sets how the device reached its coordinator and why connectivity is degraded, from the

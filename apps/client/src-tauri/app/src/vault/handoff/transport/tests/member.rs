@@ -255,6 +255,7 @@ fn hello(device_id: &str) -> ControlMessage {
         stored: Vec::new(),
         probe: None,
         listening: Vec::new(),
+        build: None,
     }
 }
 

@@ -340,7 +340,8 @@ async fn devices_claim_authenticate_push_pull_and_rotate_over_tls() {
         RelayResponse::Authenticated {
             epoch: 1,
             current_epoch: 1,
-            stale: false
+            stale: false,
+            server_version: crate::config::RELEASE_VERSION.map(str::to_string),
         }
     );
     let writer = writer_id(8);
@@ -435,7 +436,8 @@ async fn devices_claim_authenticate_push_pull_and_rotate_over_tls() {
         RelayResponse::Authenticated {
             epoch: 2,
             current_epoch: 2,
-            stale: false
+            stale: false,
+            server_version: crate::config::RELEASE_VERSION.map(str::to_string),
         }
     );
     let after = record(space, writer, 2, 2, 6, 40);
@@ -452,7 +454,8 @@ async fn devices_claim_authenticate_push_pull_and_rotate_over_tls() {
         RelayResponse::Authenticated {
             epoch: 1,
             current_epoch: 2,
-            stale: true
+            stale: true,
+            server_version: crate::config::RELEASE_VERSION.map(str::to_string),
         }
     );
     assert_eq!(
@@ -753,7 +756,8 @@ async fn an_admin_repairs_a_hijacked_epoch_registration_over_tls() {
         RelayResponse::Authenticated {
             epoch: 2,
             current_epoch: 2,
-            stale: false
+            stale: false,
+            server_version: crate::config::RELEASE_VERSION.map(str::to_string),
         }
     );
     assert_eq!(
@@ -986,7 +990,8 @@ async fn a_stale_session_gets_no_state() {
         RelayResponse::Authenticated {
             epoch: 1,
             current_epoch: 2,
-            stale: true
+            stale: true,
+            server_version: crate::config::RELEASE_VERSION.map(str::to_string),
         }
     );
     assert_eq!(

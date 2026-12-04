@@ -917,6 +917,7 @@ async fn a_member_gives_a_coordinator_its_log_removed_record_exchange_only() {
             stored: Vec::new(),
             probe: None,
             listening: Vec::new(),
+            build: None,
         })
         .await;
     assert!(

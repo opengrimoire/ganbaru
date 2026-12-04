@@ -166,7 +166,7 @@ mod tests {
         }
         for key in [
             PERSON,
-            "participant:local-owner",
+            "participant:someone",
             "agent-model:codex",
             "agent-model:0123456789ABCDEF0123456789ABCDEF",
             "agent-catalog:0123456789abcdef0123456789abcde",

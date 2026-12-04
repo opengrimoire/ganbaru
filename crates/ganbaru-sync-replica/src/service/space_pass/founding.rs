@@ -643,6 +643,9 @@ impl Spaces {
         if committed {
             session.record_commit(shared).await?;
         }
+        if let Err(error) = personal.host.space_founded(&personal.pool, charter).await {
+            eprintln!("sync: prepare the founded shared space: {error}");
+        }
         let files = personal.files.space(&ctx.space);
         blocking(move || files.remove_founding()).await
     }

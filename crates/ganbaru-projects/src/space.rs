@@ -10,7 +10,11 @@
 //! activity, which every member of the space reads. For the same reason the personal links never
 //! protect a shared task from a dependency cascade.
 
+use std::collections::HashMap;
+
 use sqlx::{Connection, SqliteConnection};
+
+use crate::agents::AgentCarry;
 
 /// Whether project `project_id` roots a shared space, binding or bound. A missing project reads
 /// as not shared, so the caller's own lookup reports it.
@@ -166,38 +170,59 @@ pub async fn adopt_unattributed_activity(
     Ok(rows.len() as u64)
 }
 
-/// Takes the Chat agents a shared space of project `project_id` could not resolve off its tasks
-/// and out of its person values, and returns how many entries it removed. Sharing a project calls
-/// it before the share is asked, as a copy into another project leaves behind the agents the
-/// destination cannot use.
+/// Carries the Chat agents of project `project_id` into the space a share founds, and returns how
+/// many task people and person value entries it took off. Sharing a project calls it before the
+/// share is asked, once person `sharer` has chosen which of their own agents to publish.
 ///
 /// A personal project names the person's own agents, which no other member can resolve; a space
 /// accepts only people and agents published into it, so the baseline would restate rows every
-/// member's replica refuses. Agents already published into a space stay. The project's roster
-/// drops the same agents without counting them. Each removal is recorded in the task's
-/// history, and the whole removal is one transaction.
+/// member's replica refuses. Each local agent in `published` is renamed, on the roster, the task
+/// people, and the person values, to the id under which `sharer` publishes it, so the project
+/// keeps naming it; the caller publishes those agents into the space before its baseline is
+/// sealed. Agents already published into a space stay. Every other agent is taken off: each
+/// task person and person value entry removed is recorded in the task's history and counted,
+/// and the roster drops the agent without counting it. Roster rows left without a person who
+/// added them record `sharer`. The whole carry is one transaction.
 ///
 /// # Errors
 ///
-/// Returns a message when a read or write fails; nothing is removed then.
-pub async fn drop_agents_outside_space(
+/// Returns a message when `sharer` is not a person id, an agent in `published` has no published
+/// id, or a read or write fails; nothing changes then.
+pub async fn carry_agents_into_space(
     conn: &mut SqliteConnection,
     project_id: &str,
+    sharer: &str,
+    published: &[String],
 ) -> Result<u64, String> {
-    let keep = |agent_id: &str| {
-        ganbaru_sync_contracts::chat_agents::published_agent_owner(agent_id).is_some()
+    let sharer = crate::person::validate_person_id(sharer, "sharer")?;
+    let renamed = published
+        .iter()
+        .map(|local| {
+            ganbaru_sync_contracts::chat_agents::published_agent_key(sharer, local)
+                .map(|published| (local.as_str(), published))
+                .ok_or_else(|| format!("agent {local} has no published id"))
+        })
+        .collect::<Result<HashMap<&str, String>, String>>()?;
+    let carry = |agent_id: &str| {
+        if ganbaru_sync_contracts::chat_agents::published_agent_owner(agent_id).is_some() {
+            AgentCarry::Keep
+        } else if let Some(published) = renamed.get(agent_id) {
+            AgentCarry::Publish(published.clone())
+        } else {
+            AgentCarry::Drop
+        }
     };
     let mut tx = conn
         .begin()
         .await
-        .map_err(|e| format!("begin removing project agents: {e}"))?;
-    let task_people = crate::task_people::drop_task_agents(&mut tx, project_id, keep).await?;
+        .map_err(|e| format!("begin carrying project agents: {e}"))?;
+    let task_people = crate::task_people::carry_task_agents(&mut tx, project_id, carry).await?;
     let field_entries =
-        crate::custom_fields::drop_person_field_agents(&mut tx, project_id, keep).await?;
-    crate::agents::drop_project_agents(&mut tx, project_id, keep).await?;
+        crate::custom_fields::carry_person_field_agents(&mut tx, project_id, carry).await?;
+    crate::agents::carry_project_agents(&mut tx, project_id, sharer, carry).await?;
     tx.commit()
         .await
-        .map_err(|e| format!("commit removing project agents: {e}"))?;
+        .map_err(|e| format!("commit carrying project agents: {e}"))?;
     Ok(task_people + field_entries)
 }
 

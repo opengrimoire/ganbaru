@@ -1,3 +1,4 @@
+use super::agents::AgentCarry;
 use super::history::{bool_to_string, insert_task_field_change_event};
 use super::keys::custom_field_value_key;
 use super::models::{
@@ -994,14 +995,16 @@ pub async fn update_custom_field_value(
     Ok(mutation)
 }
 
-/// Takes every agent entry that `keep` refuses out of the person values of project
-/// `project_id`, keeping the other entries in order and recording each changed value in its
-/// task's history, and returns the number of entries removed. A value left with no entry is
-/// cleared.
-pub(crate) async fn drop_person_field_agents(
+/// Carries the agent entries of the person values of project `project_id` into a space: each
+/// agent `carry` publishes is renamed in place to its published id, recording nothing, since the
+/// value still names the same agent, and each it drops is taken out, recording the changed value
+/// in its task's history, written with the published ids. Other entries keep their order, a renamed entry that repeats an earlier
+/// one is folded into it, and a value left with no entry is cleared. Returns the number of
+/// entries taken out.
+pub(crate) async fn carry_person_field_agents(
     tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
     project_id: &str,
-    keep: impl Fn(&str) -> bool,
+    carry: impl Fn(&str) -> AgentCarry,
 ) -> Result<u64, String> {
     let values = sqlx::query_as::<_, ProjectCustomFieldValueRow>(sqlx::AssertSqlSafe(format!(
         "{CUSTOM_FIELD_VALUES_SQL}
@@ -1017,23 +1020,47 @@ pub(crate) async fn drop_person_field_agents(
     .map_err(|e| format!("load project person values: {e}"))?;
     let mut removed = 0;
     for value in values {
-        let kept: Vec<ProjectCustomFieldPersonEntry> = value
-            .person_entries
-            .iter()
-            .filter(|entry| match entry {
-                ProjectCustomFieldPersonEntry::Agent { agent_id } => keep(agent_id),
-                _ => true,
-            })
-            .cloned()
-            .collect();
-        let dropped = value.person_entries.len() - kept.len();
+        let mut renamed: Vec<ProjectCustomFieldPersonEntry> = Vec::new();
+        let mut carried: Vec<ProjectCustomFieldPersonEntry> = Vec::new();
+        let mut dropped = 0_u64;
+        for entry in &value.person_entries {
+            let (entry, keep) = match entry {
+                ProjectCustomFieldPersonEntry::Agent { agent_id } => match carry(agent_id) {
+                    AgentCarry::Keep => (entry.clone(), true),
+                    AgentCarry::Publish(published) => (
+                        ProjectCustomFieldPersonEntry::Agent {
+                            agent_id: published,
+                        },
+                        true,
+                    ),
+                    AgentCarry::Drop => (entry.clone(), false),
+                },
+                _ => (entry.clone(), true),
+            };
+            if renamed.contains(&entry) {
+                continue;
+            }
+            renamed.push(entry.clone());
+            if keep {
+                carried.push(entry);
+            } else {
+                dropped += 1;
+            }
+        }
+        let field = custom_field_by_id(tx, &value.field_id).await?;
+        if renamed != value.person_entries {
+            let stored = StoredValue {
+                people: renamed,
+                ..StoredValue::default()
+            };
+            write_stored_value(tx, &value.task_id, &field.id, &stored).await?;
+        }
         if dropped == 0 {
             continue;
         }
-        let field = custom_field_by_id(tx, &value.field_id).await?;
         let old_value = custom_field_value_label(tx, &value.task_id, &field).await?;
         let stored = StoredValue {
-            people: kept,
+            people: carried,
             ..StoredValue::default()
         };
         write_stored_value(tx, &value.task_id, &field.id, &stored).await?;
@@ -1048,7 +1075,7 @@ pub(crate) async fn drop_person_field_agents(
             None,
         )
         .await?;
-        removed += dropped as u64;
+        removed += dropped;
     }
     Ok(removed)
 }

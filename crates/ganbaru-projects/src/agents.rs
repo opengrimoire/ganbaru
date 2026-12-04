@@ -119,26 +119,84 @@ pub async fn remove_project_agent(
     Ok(result.rows_affected() > 0)
 }
 
-/// Removes the agents of project `project_id` that `keep` refuses, returning their ids. A
-/// project shared into a space keeps only published agents, which every member can name.
-pub async fn drop_project_agents(
+/// What sharing a project does with one agent the project names.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AgentCarry {
+    /// The agent stays as it is: it is already published, so every member can name it.
+    Keep,
+    /// The agent is renamed to the published id it carries, which its owner publishes into the
+    /// space.
+    Publish(String),
+    /// The agent is taken off, since no member of the space could name it.
+    Drop,
+}
+
+/// Carries the roster of project `project_id` into a space: each agent `carry` keeps stays, each
+/// it publishes is renamed to its published id, keeping when it was added, and each it drops is
+/// removed. Every row left without a person who added it records `sharer`, the person sharing the
+/// project. Returns the ids of the dropped agents.
+///
+/// Rows are immutable apart from who added them, so a rename deletes the row and inserts the
+/// published one under its own key.
+///
+/// # Errors
+///
+/// Returns a message when `sharer` is not a person id or a read or write fails.
+pub async fn carry_project_agents(
     connection: &mut SqliteConnection,
     project_id: &str,
-    keep: impl Fn(&str) -> bool,
+    sharer: &str,
+    carry: impl Fn(&str) -> AgentCarry,
 ) -> Result<Vec<String>, String> {
-    let agents: Vec<String> =
-        sqlx::query_scalar("SELECT agent_id FROM project_agents WHERE project_id = ?")
-            .bind(project_id)
-            .fetch_all(&mut *connection)
-            .await
-            .map_err(|e| format!("load project agents to drop: {e}"))?;
+    let sharer = validate_person_id(sharer, "project sharer")?;
+    let agents = sqlx::query_as::<_, ProjectAgentRow>(
+        "SELECT agent_id, added_by_person_id, added_at FROM project_agents
+         WHERE project_id = ? ORDER BY added_at, agent_id",
+    )
+    .bind(project_id)
+    .fetch_all(&mut *connection)
+    .await
+    .map_err(|e| format!("load project agents to carry: {e}"))?;
     let mut dropped = Vec::new();
-    for agent_id in agents {
-        if keep(&agent_id) {
-            continue;
+    for agent in agents {
+        match carry(&agent.agent_id) {
+            AgentCarry::Keep => {
+                if agent.added_by_person_id.is_none() {
+                    sqlx::query(
+                        "UPDATE project_agents SET added_by_person_id = ?
+                         WHERE project_id = ? AND agent_id = ?",
+                    )
+                    .bind(sharer)
+                    .bind(project_id)
+                    .bind(&agent.agent_id)
+                    .execute(&mut *connection)
+                    .await
+                    .map_err(|e| format!("record who added a project agent: {e}"))?;
+                }
+            }
+            AgentCarry::Publish(published) => {
+                let published = validate_agent_id(&published, "published project agent")?;
+                remove_project_agent(connection, project_id, &agent.agent_id).await?;
+                sqlx::query(
+                    "INSERT INTO project_agents
+                         (project_id, agent_id, added_by_person_id, added_at, sync_key)
+                     VALUES (?, ?, ?, ?, ?)
+                     ON CONFLICT DO NOTHING",
+                )
+                .bind(project_id)
+                .bind(published)
+                .bind(agent.added_by_person_id.as_deref().unwrap_or(sharer))
+                .bind(&agent.added_at)
+                .bind(project_agent_key(project_id, published)?)
+                .execute(&mut *connection)
+                .await
+                .map_err(|e| format!("publish a project agent: {e}"))?;
+            }
+            AgentCarry::Drop => {
+                remove_project_agent(connection, project_id, &agent.agent_id).await?;
+                dropped.push(agent.agent_id);
+            }
         }
-        remove_project_agent(connection, project_id, &agent_id).await?;
-        dropped.push(agent_id);
     }
     Ok(dropped)
 }

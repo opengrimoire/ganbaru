@@ -56,7 +56,7 @@ pub use order::OrderPlacement;
 use routine::BUILT_IN_ROUTINE_PROJECTS;
 #[cfg(test)]
 use routine::ROUTINE_GROUP_ID;
-pub use space::{adopt_unattributed_activity, drop_agents_outside_space, forget_event_activity};
+pub use space::{adopt_unattributed_activity, carry_agents_into_space, forget_event_activity};
 #[cfg(test)]
 use task_views::{load_task_detail, load_task_view};
 #[cfg(test)]

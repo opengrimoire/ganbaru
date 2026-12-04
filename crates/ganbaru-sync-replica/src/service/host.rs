@@ -10,6 +10,7 @@ use crate::writer::{SyncFiles, SyncKeyStore};
 use ganbaru_contacts::{PersonKeyPair, PersonPublicKey};
 use ganbaru_handoff::pairing::PairingManager;
 use ganbaru_sync::{ChangeNotice, Engine};
+use ganbaru_sync_contracts::SignedCharter;
 use sqlx::SqlitePool;
 use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
@@ -160,6 +161,19 @@ pub trait SyncHost: Clone + Send + Sync + 'static {
     /// the operating system keyring has nothing to recover.
     fn recover_lost_keys(&self) -> impl Future<Output = ()> + Send {
         async {}
+    }
+
+    /// Writes the rows the shared space `charter` founds starts with, in the vault behind
+    /// `pool`, once its charter is installed and before its baseline is sealed, so the rows
+    /// travel with the baseline. Finishing a founding calls it, and a founding resumed after a
+    /// crash calls it again, so it must be idempotent. A failure is logged and leaves the
+    /// founding standing. A host that writes nothing does nothing.
+    fn space_founded(
+        &self,
+        _pool: &SqlitePool,
+        _charter: &SignedCharter,
+    ) -> impl Future<Output = Result<(), String>> + Send {
+        async { Ok(()) }
     }
 
     /// Whether a relay pass runs on a metered network, which keeps it to small asset files.

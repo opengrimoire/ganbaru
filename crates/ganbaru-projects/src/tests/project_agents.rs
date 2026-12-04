@@ -1,6 +1,6 @@
 use super::*;
 use crate::agents::{
-    add_project_agent, drop_project_agents, list_project_agents, project_has_agent,
+    AgentCarry, add_project_agent, carry_project_agents, list_project_agents, project_has_agent,
     remove_project_agent,
 };
 use crate::keys::project_agent_key;
@@ -112,29 +112,68 @@ fn removing_an_agent_reports_whether_it_was_on_the_roster() {
 }
 
 #[test]
-fn dropping_keeps_only_the_agents_the_rule_accepts() {
+fn carrying_keeps_publishes_and_drops_agents_as_the_rule_says() {
     block_on(async {
         let pool = migrated_memory_pool().await;
         insert_project_graph_fixture(&pool).await;
-        for agent in [AGENT, OTHER_AGENT, PUBLISHED] {
+        let other_person = "person:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+        add_project_agent(&pool, "project-a", AGENT, Some(other_person))
+            .await
+            .unwrap();
+        for agent in [OTHER_AGENT, PUBLISHED] {
             add_project_agent(&pool, "project-a", agent, None)
                 .await
                 .unwrap();
         }
-
         let mut connection = pool.acquire().await.unwrap();
-        let mut dropped = drop_project_agents(&mut connection, "project-a", |agent| {
-            agent.starts_with("agent-of:")
+        let added_at = list_project_agents(&mut connection, "project-a")
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|row| row.agent_id == AGENT)
+            .unwrap()
+            .added_at;
+        let renamed =
+            ganbaru_sync_contracts::chat_agents::published_agent_key(PERSON, AGENT).unwrap();
+
+        let dropped = carry_project_agents(&mut connection, "project-a", PERSON, |agent| {
+            if agent.starts_with("agent-of:") {
+                AgentCarry::Keep
+            } else if agent == AGENT {
+                AgentCarry::Publish(renamed.clone())
+            } else {
+                AgentCarry::Drop
+            }
         })
         .await
         .unwrap();
-        dropped.sort();
-        assert_eq!(dropped, [OTHER_AGENT, AGENT]);
-        let roster = list_project_agents(&mut connection, "project-a")
+
+        assert_eq!(dropped, [OTHER_AGENT]);
+        let mut roster = list_project_agents(&mut connection, "project-a")
             .await
             .unwrap();
-        assert_eq!(roster.len(), 1);
+        roster.sort_by(|a, b| a.agent_id.cmp(&b.agent_id));
+        assert_eq!(roster.len(), 2);
         assert_eq!(roster[0].agent_id, PUBLISHED);
+        assert_eq!(
+            roster[0].added_by_person_id.as_deref(),
+            Some(PERSON),
+            "a row nobody was recorded adding takes the sharer"
+        );
+        assert_eq!(roster[1].agent_id, renamed);
+        assert_eq!(roster[1].added_by_person_id.as_deref(), Some(other_person));
+        assert_eq!(
+            roster[1].added_at, added_at,
+            "the rename keeps when it was added"
+        );
+        let key: String = sqlx::query_scalar(
+            "SELECT sync_key FROM project_agents WHERE project_id = 'project-a' AND agent_id = ?",
+        )
+        .bind(&renamed)
+        .fetch_one(&mut *connection)
+        .await
+        .unwrap();
+        assert_eq!(key, project_agent_key("project-a", &renamed).unwrap());
     });
 }
 

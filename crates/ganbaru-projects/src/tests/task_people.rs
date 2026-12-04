@@ -1012,7 +1012,7 @@ fn sharing_takes_off_the_agents_a_space_cannot_resolve_and_records_each_removal(
             .unwrap();
 
         let mut conn = pool.acquire().await.unwrap();
-        let removed = crate::drop_agents_outside_space(&mut conn, "project-a")
+        let removed = crate::carry_agents_into_space(&mut conn, "project-a", &person, &[])
             .await
             .unwrap();
         assert_eq!(removed, 3);
@@ -1080,9 +1080,131 @@ fn sharing_takes_off_the_agents_a_space_cannot_resolve_and_records_each_removal(
             ]
         );
         assert_eq!(
-            crate::drop_agents_outside_space(&mut conn, "project-a")
+            crate::carry_agents_into_space(&mut conn, "project-a", &person, &[])
                 .await
                 .unwrap(),
+            0
+        );
+    });
+}
+
+#[test]
+fn sharing_publishes_the_chosen_agents_and_keeps_every_entry_naming_them() {
+    block_on(async {
+        let pool = migrated_memory_pool().await;
+        insert_project_graph_fixture(&pool).await;
+        person_field(&pool).await;
+        insert_identity(&pool, 2).await;
+        let person = person_of(2);
+        let published =
+            ganbaru_sync_contracts::chat_agents::published_agent_key(&person, NAMED_AGENT).unwrap();
+        let agent = |id: &str| ProjectCustomFieldPersonEntry::Agent {
+            agent_id: id.to_string(),
+        };
+        for (role, participant) in [
+            (TaskPersonRole::Assignee, NAMED_AGENT),
+            (TaskPersonRole::Reviewer, NAMED_AGENT),
+            (TaskPersonRole::Reviewer, LINE_AGENT),
+        ] {
+            add_task_person(&pool, role, "task-a".to_string(), participant.to_string())
+                .await
+                .unwrap();
+        }
+        let named_at: String = sqlx::query_scalar(
+            "SELECT created_at FROM project_task_people
+             WHERE role = 'assignee' AND participant_id = ?",
+        )
+        .bind(NAMED_AGENT)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        let entries = vec![agent(NAMED_AGENT), outside("Dana"), agent(LINE_AGENT)];
+        set_person_value(&pool, &person_value("owner", None, entries))
+            .await
+            .unwrap();
+        let history_before: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM project_task_change_events")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+
+        let mut conn = pool.acquire().await.unwrap();
+        let removed = crate::carry_agents_into_space(
+            &mut conn,
+            "project-a",
+            &person,
+            &[NAMED_AGENT.to_string()],
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            removed, 2,
+            "only the agent left out is taken off, once per entry"
+        );
+
+        let left: Vec<(String, String, String, String)> = sqlx::query_as(
+            "SELECT role, participant_id, created_at, sync_key FROM project_task_people
+             ORDER BY role, participant_id",
+        )
+        .fetch_all(&mut *conn)
+        .await
+        .unwrap();
+        assert_eq!(left.len(), 2, "{left:?}");
+        for (role, participant, _, key) in &left {
+            assert_eq!(participant, &published);
+            assert_eq!(
+                key,
+                &crate::keys::task_person_key("task-a", role, &published).unwrap()
+            );
+        }
+        assert_eq!(left[0].0, "assignee");
+        assert_eq!(
+            left[0].2, named_at,
+            "the rename keeps when the agent was named"
+        );
+        let kept: Vec<(i64, Option<String>, Option<String>)> = sqlx::query_as(
+            "SELECT ordinal, agent_id, name FROM project_custom_field_person_values
+             ORDER BY ordinal",
+        )
+        .fetch_all(&mut *conn)
+        .await
+        .unwrap();
+        assert_eq!(
+            kept,
+            vec![
+                (0, Some(published.clone()), None),
+                (1, None, Some("Dana".to_string())),
+            ]
+        );
+        let history: Vec<(String, Option<String>, Option<String>)> = sqlx::query_as(
+            "SELECT field_name, old_value, new_value FROM project_task_change_events
+             ORDER BY rowid LIMIT -1 OFFSET ?",
+        )
+        .bind(history_before)
+        .fetch_all(&mut *conn)
+        .await
+        .unwrap();
+        assert_eq!(
+            history,
+            vec![
+                ("reviewers".to_string(), Some(LINE_AGENT.to_string()), None),
+                (
+                    "custom_field:Owner".to_string(),
+                    Some(format!("{published}, Dana, {LINE_AGENT}")),
+                    Some(format!("{published}, Dana")),
+                ),
+            ],
+            "a published agent records nothing, since the task still names it"
+        );
+        assert_eq!(
+            crate::carry_agents_into_space(
+                &mut conn,
+                "project-a",
+                &person,
+                &[NAMED_AGENT.to_string()]
+            )
+            .await
+            .unwrap(),
             0
         );
     });

@@ -21,7 +21,7 @@ use ganbaru_handoff::protocol::decode_sync_charter;
 use ganbaru_sync::manifest::vault::VAULT_MANIFEST;
 use ganbaru_sync::{ChangeNotice, Engine, Hooks, SpaceContext};
 use ganbaru_sync_contracts::{AdminPublicKey, DevicePublicKey, DeviceRole, RecoveryPublicKeys};
-use ganbaru_sync_contracts::{SignedCharter, SpaceId};
+use ganbaru_sync_contracts::{ScopeKind, SignedCharter, SpaceId, SpaceKind};
 use ganbaru_sync_replica::assets::AssetStore;
 use ganbaru_sync_replica::recovery::RecoveryRestorers;
 use ganbaru_sync_replica::service::transport::SyncDialer;
@@ -646,6 +646,14 @@ impl<R: Runtime> SyncHost for AppHost<R> {
         discover_members(vault_id, fingerprints).await
     }
 
+    async fn space_founded(
+        &self,
+        pool: &SqlitePool,
+        charter: &SignedCharter,
+    ) -> Result<(), String> {
+        prepare_founded_space(pool, charter).await
+    }
+
     #[cfg(mobile)]
     async fn recover_lost_keys(&self) {
         recover_if_key_protection_lost(
@@ -852,6 +860,14 @@ impl SyncHost for HeadlessHost {
         discover_members(vault_id, fingerprints).await
     }
 
+    async fn space_founded(
+        &self,
+        pool: &SqlitePool,
+        charter: &SignedCharter,
+    ) -> Result<(), String> {
+        prepare_founded_space(pool, charter).await
+    }
+
     async fn recover_lost_keys(&self) {
         recover_if_key_protection_lost(self, self.0.key_protection.clone()).await;
     }
@@ -884,4 +900,26 @@ impl SyncHost for HeadlessHost {
     fn replicated_asset_path(&self) -> Result<WritableVaultPath, String> {
         crate::vault::writable_vault_path_in(&self.0.config_dir, &self.0.write_fence)
     }
+}
+
+/// Writes the rows a shared space this vault's person just founded starts with: for a project,
+/// the founder's agents its roster names, published into the space so its baseline carries
+/// them, see [`crate::collaboration::agent_grants::publish_founded_project_agents`]. Other
+/// spaces start with nothing.
+async fn prepare_founded_space(pool: &SqlitePool, charter: &SignedCharter) -> Result<(), String> {
+    let SpaceKind::Shared { root, .. } = &charter.charter.kind else {
+        return Ok(());
+    };
+    if root.kind != ScopeKind::Project {
+        return Ok(());
+    }
+    crate::collaboration::agent_grants::publish_founded_project_agents(
+        pool,
+        &charter.charter.space,
+        &charter.charter.founder,
+        root.key.as_str(),
+    )
+    .await
+    .map(|_| ())
+    .map_err(|error| format!("publish the founded project's agents: {error:?}"))
 }

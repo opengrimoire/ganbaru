@@ -10,11 +10,12 @@
 use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
 
+use super::agents::AgentCarry;
 use super::history::insert_task_change_event;
 use super::keys::task_person_key;
 use super::models::{ProjectMutationRemoval, ProjectTaskPersonRow, ProjectsMutationRows};
 use super::mutations::latest_task_change_events;
-use super::person::{ParticipantKind, validate_participant_id};
+use super::person::{ParticipantKind, validate_agent_id, validate_participant_id};
 use super::validation::require_non_empty;
 
 /// The part a person takes on a task. The serialized name is the stored `role` value.
@@ -186,16 +187,18 @@ pub async fn remove_task_person(
     })
 }
 
-/// Takes every agent that `keep` refuses off the tasks of project `project_id` in every role,
-/// recording each removal in the task's history, and returns the number of rows removed. People
-/// and the agents `keep` accepts stay.
-pub(crate) async fn drop_task_agents(
+/// Carries the agents on the tasks of project `project_id` into a space, in every role: each
+/// agent `carry` publishes is renamed to its published id, keeping when it was named and
+/// recording nothing, since the task still names the same agent, and each it drops is taken off
+/// and the removal recorded in the task's history. People and the agents `carry` keeps stay.
+/// Returns the number of rows taken off.
+pub(crate) async fn carry_task_agents(
     tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
     project_id: &str,
-    keep: impl Fn(&str) -> bool,
+    carry: impl Fn(&str) -> AgentCarry,
 ) -> Result<u64, String> {
-    let rows: Vec<(String, String, String)> = sqlx::query_as(
-        "SELECT person.task_id, person.role, person.participant_id
+    let rows: Vec<(String, String, String, String)> = sqlx::query_as(
+        "SELECT person.task_id, person.role, person.participant_id, person.created_at
          FROM project_task_people AS person
          JOIN project_tasks AS task ON task.id = person.task_id
          WHERE task.project_id = ?
@@ -206,12 +209,15 @@ pub(crate) async fn drop_task_agents(
     .await
     .map_err(|e| format!("load project task people: {e}"))?;
     let mut removed = 0;
-    for (task_id, role, participant_id) in rows {
-        if ParticipantKind::of(&participant_id) != Some(ParticipantKind::Agent)
-            || keep(&participant_id)
-        {
+    for (task_id, role, participant_id, created_at) in rows {
+        if ParticipantKind::of(&participant_id) != Some(ParticipantKind::Agent) {
             continue;
         }
+        let published = match carry(&participant_id) {
+            AgentCarry::Keep => continue,
+            AgentCarry::Publish(published) => Some(published),
+            AgentCarry::Drop => None,
+        };
         let role = match role.as_str() {
             "assignee" => TaskPersonRole::Assignee,
             "reviewer" => TaskPersonRole::Reviewer,
@@ -226,6 +232,23 @@ pub(crate) async fn drop_task_agents(
         .execute(&mut **tx)
         .await
         .map_err(|e| format!("remove project task {}: {e}", role.as_str()))?;
+        if let Some(published) = published {
+            let published = validate_agent_id(&published, "published task agent")?;
+            sqlx::query(
+                "INSERT INTO project_task_people (task_id, role, participant_id, created_at, sync_key)
+                 VALUES (?, ?, ?, ?, ?)
+                 ON CONFLICT DO NOTHING",
+            )
+            .bind(&task_id)
+            .bind(role.as_str())
+            .bind(published)
+            .bind(&created_at)
+            .bind(role.row_key(&task_id, published)?)
+            .execute(&mut **tx)
+            .await
+            .map_err(|e| format!("publish project task {}: {e}", role.as_str()))?;
+            continue;
+        }
         insert_task_change_event(
             tx,
             &task_id,

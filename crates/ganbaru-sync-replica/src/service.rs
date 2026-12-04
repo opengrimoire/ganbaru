@@ -2877,6 +2877,7 @@ impl<'a, H: SyncHost> Session<'a, H> {
             )
             .await?
         };
+        self.release_held().await?;
         if !self.ensure_writer(writer).await? {
             return Ok(());
         }
@@ -2886,6 +2887,17 @@ impl<'a, H: SyncHost> Session<'a, H> {
         }
         self.repair_notes().await;
         Ok(())
+    }
+
+    /// Classifies operations held for a newer format or manifest again, once per service run of
+    /// the space, so an update releases what this build now reads and resumes their writers'
+    /// lanes. Returns how many became waiting.
+    async fn release_held(&self) -> Result<usize, String> {
+        let mut conn = acquire(&self.pool).await?;
+        self.engine
+            .reevaluate_held(&mut conn, &self.ctx)
+            .await
+            .map_err(|error| format!("release held sync operations: {error}"))
     }
 
     /// Repairs the Notes structure around the Notes rows that applies changed. The changed keys

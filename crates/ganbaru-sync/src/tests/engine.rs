@@ -19,12 +19,14 @@ use super::replica::{
     Replica, START_MS, VAULT_ID, converge, device_id, forge_change, mint_writers, pair, person,
     rank, spread_devices,
 };
+use crate::domains::{vault_adapters, vault_hooks};
 use crate::error::failpoints;
+use crate::manifest::Manifest;
 use crate::manifest::group_id;
 use crate::manifest::vault::chat::{CONVERSATIONS_TABLE, conversation_group};
 use crate::manifest::vault::quick_notes::{NOTES_TABLE, TAGS_TABLE, note_group};
 use crate::provenance::row_creating_devices;
-use crate::{ConflictRow, HoldReason, StoreOutcome, StoreRefusal, SyncError, SyncResult};
+use crate::{ConflictRow, Engine, HoldReason, StoreOutcome, StoreRefusal, SyncError, SyncResult};
 
 const STORED: StoreOutcome = StoreOutcome::Stored { held: None };
 
@@ -752,17 +754,25 @@ fn a_reseal_past_operations_another_writer_saw_keeps_that_writers_operations() {
 fn operations_with_a_newer_manifest_are_held_until_an_update_can_read_them() {
     block_on(async {
         let mut replicas = replicas(2).await;
+        // The first replica runs a build one manifest version ahead.
+        replicas[0].engine = upgraded_engine();
         seed_note(&mut replicas[0]).await;
         replicas[0].seal().await.unwrap();
         let (a, b) = replicas.split_at_mut(1);
         let (a, b) = (&mut a[0], &mut b[0]);
         let ops = a.own_ops().await;
-        let mut newer = Envelope::decode(&ops[1]).unwrap().operation().unwrap();
-        newer.header.manifest_version += 1;
-        let newer = newer.seal(&a.identity.key).unwrap().into_bytes();
+        assert_eq!(
+            Envelope::decode(&ops[1])
+                .unwrap()
+                .operation()
+                .unwrap()
+                .header
+                .manifest_version,
+            u32::from(Engine::vault().manifest().version) + 1
+        );
         assert_eq!(b.receive(&ops[..1]).await, vec![STORED]);
         assert_eq!(
-            b.receive(&[newer]).await,
+            b.receive(&ops[1..2]).await,
             vec![StoreOutcome::Stored {
                 held: Some(HoldReason::NewerManifest)
             }]
@@ -781,7 +791,51 @@ fn operations_with_a_newer_manifest_are_held_until_an_update_can_read_them() {
         );
         assert_eq!(b.count("SELECT count(*) FROM quick_notes").await, 0);
         assert_eq!(b.applied_vector().await.get(&a.writer()), 1);
+
+        // The writer's later operation, sealed under the current manifest, waits behind the
+        // held one.
+        a.engine = Engine::vault();
+        a.exec("UPDATE quick_notes SET title = 'Later' WHERE id = 'note-1'")
+            .await;
+        a.seal().await.unwrap();
+        let later = a.own_ops().await;
+        assert_eq!(b.receive(&later[2..]).await, vec![STORED]);
+        b.apply_all().await.unwrap();
+        assert_eq!(b.applied_vector().await.get(&a.writer()), 1);
+
+        // An updated build reads the newer manifest, releases the operation, and resumes the
+        // writer's lane.
+        b.engine = upgraded_engine();
+        assert_eq!(
+            b.engine.reevaluate_held(&mut b.conn, &b.ctx).await.unwrap(),
+            1
+        );
+        b.apply_all().await.unwrap();
+        let status = b.engine.status(&mut b.conn, &b.ctx).await.unwrap();
+        assert_eq!(status.held.total(), 0);
+        assert_eq!(b.applied_vector().await.get(&a.writer()), 3);
+        assert_eq!(
+            b.count("SELECT count(*) FROM quick_notes WHERE title = 'Later'")
+                .await,
+            1
+        );
+        assert_eq!(
+            b.engine.reevaluate_held(&mut b.conn, &b.ctx).await.unwrap(),
+            0,
+            "a second release finds nothing"
+        );
+        b.check_invariants().await;
     });
+}
+
+/// The vault engine of a build one manifest version ahead of this one.
+fn upgraded_engine() -> Engine {
+    let current = *Engine::vault().manifest();
+    let upgraded: &'static Manifest = Box::leak(Box::new(Manifest {
+        version: current.version + 1,
+        ..current
+    }));
+    Engine::with(upgraded, vault_adapters(), vault_hooks()).unwrap()
 }
 
 /// Arms `name`, checks that `call` fails at it without changing the database, then checks

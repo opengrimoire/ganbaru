@@ -191,6 +191,8 @@ struct SpaceState {
     naming: name_relay::RelayNaming,
     /// The space's relay while passes leave it alone.
     relay_hold: crate::relay::RelayHold,
+    /// Whether this run classified the space's operations held for a newer version again.
+    held_released: bool,
     status: SpaceStatus,
 }
 
@@ -208,6 +210,7 @@ impl SpaceState {
             #[cfg(desktop)]
             naming: name_relay::RelayNaming::default(),
             relay_hold: crate::relay::RelayHold::default(),
+            held_released: false,
             status: SpaceStatus::new(space),
         }
     }
@@ -1140,6 +1143,12 @@ impl<H: SyncHost> SpacePass<'_, '_, H> {
         let mut outcome = SpaceOutcome::default();
         let head = read_head(session).await?;
         let records_before = head.records;
+        if !state.held_released {
+            match session.release_held().await {
+                Ok(_) => state.held_released = true,
+                Err(error) => state.status.report(error),
+            }
+        }
         state.status.removed = self.removed(&head);
         // A closure the records brought counts before an apply writes it to the derived state.
         state.status.closed = self.closed().await?

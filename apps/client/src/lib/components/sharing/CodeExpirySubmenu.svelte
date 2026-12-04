@@ -3,46 +3,46 @@
   import type { UtcTimestamp } from "$lib/chat/contracts";
   import MenuSubmenu from "$lib/components/ui/MenuSubmenu.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
-  import { CODE_EXPIRY_PRESETS, MAX_CODE_LIFETIME_DAYS, isAllowedCodeExpiry, presetExpiry } from "./code-expiry";
-  import DateTimeChooser from "./DateTimeChooser.svelte";
-  import { earliestPickableDate, formatShortTimestamp, suggestedDateTime, timestampToDateTime } from "./end-date";
+  import { CODE_EXPIRY_PRESETS, MAX_CODE_LIFETIME_DAYS, MAX_CODE_LIFETIME_MS, isAllowedCodeExpiry, presetExpiry } from "./code-expiry";
+  import EndMomentEditor from "./EndMomentEditor.svelte";
+  import { earliestPickableDate, suggestedDateTime } from "./end-date";
 
   /**
    * The Expires row of an invite code's menu: a submenu with lifetimes from now and a custom date and time up to the
-   * longest lifetime. The issuing computer keeps the choice within the week the code was signed for, so the code stays
-   * the same.
+   * longest lifetime, in the shared date editor. The issuing computer keeps the choice within the week the code was
+   * signed for, so the code stays the same.
    */
   let {
     expiresAt,
     disabled,
     panel = $bindable(),
+    timePanel = $bindable(),
     onChoose,
+    onPick,
     onCancel,
   }: {
     /** When the code stops working now. */
     expiresAt: UtcTimestamp;
     disabled: boolean;
     panel?: HTMLDivElement | undefined;
-    /** Makes the code stop working at this time; null asks for the longest lifetime. */
+    /** The custom editor's open time list, which the menu counts as inside. */
+    timePanel?: HTMLDivElement | undefined;
+    /** Makes the code stop working at a preset time and closes the menu; null asks for the longest lifetime. */
     onChoose: (expiresAt: UtcTimestamp | null) => void;
+    /** Makes the code stop working at a custom time, keeping the editor open for another pick. */
+    onPick: (expiresAt: UtcTimestamp) => void;
     onCancel: () => void;
   } = $props();
 
-  /** How far ahead the custom chooser starts when the code's own expiry can't be used. */
+  /** How far ahead a custom expiry starts when the code has none ahead to keep. */
   const SUGGESTED_DAYS = 1;
   const { t } = getLocalization();
   const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
 
   let custom = $state(false);
 
-  const expiresText = $derived(formatShortTimestamp(expiresAt, timeZone));
-
-  /** Starts on the code's own expiry while it is still ahead, otherwise a day from now. */
-  function initial(): { date: string; time: string } {
-    const now = Date.now();
-    const own = Date.parse(expiresAt) > now ? timestampToDateTime(expiresAt, timeZone) : null;
-    return own ?? suggestedDateTime(now, timeZone, SUGGESTED_DAYS);
-  }
+  /** The code's own expiry while it is still ahead. */
+  const editableExpiry = $derived(Date.parse(expiresAt) > Date.now() ? expiresAt : null);
 
   /** Swaps the lifetimes for the date and time chooser, keeping focus inside the submenu. */
   function showCustom(): void {
@@ -59,17 +59,19 @@
   }
 </script>
 
-<MenuSubmenu label={t("collaboration.share.codes.expires")} detail={expiresText} role="dialog" zClass="z-100" bind:panel>
+<MenuSubmenu label={t("collaboration.share.codes.expires")} role="dialog" zClass="z-100" bind:panel>
   {#if custom}
-    <DateTimeChooser
-      label={t("collaboration.share.codes.expires")}
-      initial={initial()}
-      minDate={earliestPickableDate(Date.now(), timeZone)}
+    <EndMomentEditor
+      value={editableExpiry}
+      suggested={suggestedDateTime(Date.now(), timeZone, SUGGESTED_DAYS)}
       {timeZone}
-      applyLabel={t("collaboration.share.codes.applyExpiry")}
+      timeLabel={t("collaboration.share.codes.expires")}
+      minDate={earliestPickableDate(Date.now(), timeZone)}
+      maxDate={earliestPickableDate(Date.now() + MAX_CODE_LIFETIME_MS, timeZone)}
       {disabled}
+      bind:timePanel
       {validate}
-      onApply={onChoose}
+      {onPick}
       {onCancel}
     />
   {:else}

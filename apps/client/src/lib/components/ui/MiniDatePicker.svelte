@@ -28,6 +28,7 @@
   let {
     selectedDate,
     minDate,
+    maxDate,
     rangeStartDate,
     rangeEndDate,
     small = false,
@@ -40,6 +41,8 @@
   }: {
     selectedDate: string;
     minDate?: string;
+    /** The latest date the calendar offers, as `YYYY-MM-DD`; later days show disabled. */
+    maxDate?: string;
     rangeStartDate?: string;
     rangeEndDate?: string;
     small?: boolean;
@@ -401,6 +404,7 @@
       e.preventDefault();
       e.stopPropagation();
       if (pickerMode === "days") {
+        if (outOfRange(activeDateStr)) return;
         onSelect(activeDateStr, "keyboard");
       } else if (pickerMode === "months") {
         pickerMode = "days";
@@ -494,8 +498,13 @@
     return `color: var(--foreground); ${todayWeight}`;
   }
 
+  /** Whether a day falls before `minDate` or after `maxDate`, so it can't be picked. */
+  function outOfRange(dateStr: string): boolean {
+    return (!!minDate && dateStr < minDate) || (!!maxDate && dateStr > maxDate);
+  }
+
   function selectDay(day: DatePickerDay) {
-    if (minDate && day.dateStr < minDate) return;
+    if (outOfRange(day.dateStr)) return;
     activeDateStr = day.dateStr;
     onSelect(day.dateStr, "pointer");
     const [y, m] = day.dateStr.split("-").map(Number);
@@ -607,7 +616,7 @@
     </div>
     <div class="grid grid-cols-7 gap-x-0 text-center">
       {#each days as day}
-        {@const belowMin = !!minDate && day.dateStr < minDate}
+        {@const belowMin = outOfRange(day.dateStr)}
         <button
           data-date={day.dateStr}
           tabindex={!belowMin && day.dateStr === activeDateStr ? 0 : -1}

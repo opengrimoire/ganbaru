@@ -115,6 +115,7 @@
   }
 
   let expiryPanel = $state<HTMLDivElement | undefined>();
+  let expiryTimePanel = $state<HTMLDivElement | undefined>();
 
   function setMenu(code: ScopeCode, open: boolean): void {
     onEditorChange(withRowEditor(codeRowKey(code.id), open ? { kind: "menu" } : { kind: "none" }));
@@ -188,14 +189,16 @@
                 label={t("collaboration.share.codes.menu")}
                 open={rowEditorFor(editor, codeRowKey(code.id)).kind === "menu"}
                 disabled={blocked}
-                inside={[expiryPanel]}
+                inside={[expiryPanel, expiryTimePanel]}
                 onOpenChange={(open) => setMenu(code, open)}
               >
                 <CodeExpirySubmenu
                   expiresAt={code.expiresAt}
                   disabled={blocked}
                   bind:panel={expiryPanel}
+                  bind:timePanel={expiryTimePanel}
                   onChoose={(expiresAt) => setExpiry(code, expiresAt)}
+                  onPick={(expiresAt) => { if (!busy) onSetExpiry(code, expiresAt); }}
                   onCancel={() => setMenu(code, false)}
                 />
               </ShareRowMenu>

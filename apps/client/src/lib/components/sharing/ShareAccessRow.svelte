@@ -12,17 +12,18 @@
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import type { UtcTimestamp } from "$lib/chat/contracts";
   import { clampEndsAt, type AccessRow } from "./access-list";
-  import DateTimeChooser from "./DateTimeChooser.svelte";
+  import EndMomentEditor from "./EndMomentEditor.svelte";
   import { earliestPickableDate, formatShortTimestamp, suggestedDateTime, timestampToDateTime } from "./end-date";
   import type { RowAction, RowEditor } from "./row-editor";
   import SharePersonAvatar from "./SharePersonAvatar.svelte";
   import ShareRowMenu from "./ShareRowMenu.svelte";
 
   /**
-   * One person in the access list: avatar, name with a one-line caption under it, the level as a quiet picker with a
-   * help icon per level, the end date and ownership behind an ellipsis menu, and an X that removes, withdraws, or
-   * leaves. The end date opens as a submenu with a date and time. The row shows its own change running and its own
-   * error, so a failure stays next to the person it is about.
+   * One person in the access list: avatar, name with the end of their access (or their full name) and a one-line
+   * caption under it, the level as a quiet picker with a help icon per level, the end date and ownership behind an
+   * ellipsis menu, and an X that removes, withdraws, or leaves. The end date opens as a submenu with the shared date
+   * editor, which saves each pick. The row shows its own change running and its own error, so a failure stays next to
+   * the person it is about.
    */
   let {
     row,
@@ -42,7 +43,7 @@
     row: AccessRow;
     /** The name to show, already resolved for the viewer's own row and for people no source names. */
     displayName: string;
-    /** The full name the person shares, shown under the name when it differs. */
+    /** The full name the person shares, shown under the name when it differs and no end of access takes the line. */
     fullName?: string | null;
     /** Levels the viewer may grant, never above their own access. */
     grantableLevels: readonly GrantableAccessLevel[];
@@ -70,6 +71,7 @@
   const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
 
   let endDatePanel = $state<HTMLDivElement | undefined>();
+  let endTimePanel = $state<HTMLDivElement | undefined>();
 
   const currentLevel = $derived<GrantableAccessLevel | null>(
     row.level === null ? levelForCapabilities(row.capabilities) : readGrantableLevel(row.level),
@@ -91,10 +93,13 @@
     if (row.kind === "inherited") {
       parts.push(row.parentTitle === null ? t("collaboration.share.status.inherited") : t("collaboration.share.status.inheritedFrom", row.parentTitle));
     }
-    const ends = row.kind === "expired" ? null : momentText(row.accessEndsAt);
-    if (ends !== null) parts.push(t("collaboration.share.status.endsOn", ends));
     if (ownershipOffered) parts.push(t("collaboration.share.status.ownershipOffered"));
     return parts.length === 0 ? null : parts.join(" · ");
+  });
+  /** The line under the name: when access ends, in place of the full name, or the full name when it adds one. */
+  const subtitle = $derived.by(() => {
+    const ends = row.kind === "expired" ? null : momentText(row.accessEndsAt);
+    return ends === null ? addedFullName([displayName], fullName) : t("collaboration.share.status.endsOn", ends);
   });
   const levelLabel = $derived.by(() => {
     if (row.kind === "owner") return t("collaboration.share.status.owner");
@@ -130,12 +135,10 @@
   });
   const canClearEndDate = $derived(ownAccessEndsAt === null && (row.accessEndsAt !== null || row.actions.restore));
 
-  /** Where the end date chooser starts: the current end while it is still ahead, otherwise a week from now. */
-  function initialEnd(): { date: string; time: string } {
-    const now = Date.now();
-    const current = row.accessEndsAt !== null && Date.parse(row.accessEndsAt) > now ? timestampToDateTime(row.accessEndsAt, timeZone) : null;
-    return current ?? suggestedDateTime(now, timeZone, SUGGESTED_END_DAYS);
-  }
+  /** The end the editor shows: the current one while it is still ahead, so restoring ended access starts empty. */
+  const editableEnd = $derived(row.accessEndsAt !== null && Date.parse(row.accessEndsAt) > Date.now() ? row.accessEndsAt : null);
+  /** The last day the editor offers: the day the viewer's own access ends, when it does. */
+  const latestEndDate = $derived(ownAccessEndsAt === null ? undefined : timestampToDateTime(ownAccessEndsAt, timeZone)?.date);
 
   /** Why an end can't be used: it already passed, or it outlasts the viewer's own access. */
   function validateEnd(timestamp: UtcTimestamp): string | null {
@@ -156,7 +159,7 @@
   }
 </script>
 
-<MemberRow name={displayName} subtitle={addedFullName([displayName], fullName)} detail={caption} stacked>
+<MemberRow name={displayName} {subtitle} detail={caption} stacked>
   {#snippet avatar()}<SharePersonAvatar personKey={row.personKey} name={displayName} hue={row.hue} isSelf={row.isSelf} size={AVATAR_SIZE} />{/snippet}
   {#snippet trailing()}
     {#if pending}<Loading layout="inline" label={t("collaboration.share.loading")} />{/if}
@@ -184,31 +187,31 @@
         label={t("collaboration.share.row.actions", displayName)}
         open={editor.kind === "menu"}
         {disabled}
-        inside={[endDatePanel]}
+        inside={[endDatePanel, endTimePanel]}
         onOpenChange={(open) => onEditorChange(open ? { kind: "menu" } : { kind: "none" })}
       >
         {#if row.actions.restore || row.actions.setEndDate}
           <MenuSubmenu
             label={endDateLabel}
-            detail={row.actions.restore ? null : momentText(row.accessEndsAt)}
             role="dialog"
             zClass="z-100"
             bind:panel={endDatePanel}
           >
-            <DateTimeChooser
-              label={t("collaboration.share.row.endDateLabel")}
-              initial={initialEnd()}
-              minDate={earliestPickableDate(Date.now(), timeZone)}
+            <EndMomentEditor
+              value={editableEnd}
+              suggested={suggestedDateTime(Date.now(), timeZone, SUGGESTED_END_DAYS)}
               {timeZone}
-              applyLabel={t("collaboration.share.row.applyEndDate")}
+              timeLabel={t("collaboration.share.row.endDateLabel")}
+              minDate={earliestPickableDate(Date.now(), timeZone)}
+              maxDate={latestEndDate}
+              clearLabel={t("collaboration.share.row.clearEndDate")}
               {disabled}
+              bind:timePanel={endTimePanel}
               validate={validateEnd}
-              onApply={(accessEndsAt) => closeMenuThen(() => onAction({ kind: "setEndDate", accessEndsAt }))}
+              onPick={(accessEndsAt) => onAction({ kind: "setEndDate", accessEndsAt })}
+              onClear={canClearEndDate ? () => closeMenuThen(() => onAction({ kind: "setEndDate", accessEndsAt: null })) : undefined}
               onCancel={() => onEditorChange({ kind: "none" })}
             />
-            {#if canClearEndDate}
-              <button type="button" class="menu-item" {disabled} onclick={() => closeMenuThen(() => onAction({ kind: "setEndDate", accessEndsAt: null }))}>{t("collaboration.share.row.clearEndDate")}</button>
-            {/if}
           </MenuSubmenu>
         {/if}
         {#if row.actions.transfer !== "none"}

@@ -2,6 +2,7 @@
   import { flushSync, tick, type Snippet } from "svelte";
   import ChevronDown from "@lucide/svelte/icons/chevron-down";
   import Check from "@lucide/svelte/icons/check";
+  import CircleQuestionMark from "@lucide/svelte/icons/circle-question-mark";
   import type { HTMLButtonAttributes } from "svelte/elements";
   import { cn } from "$lib/utils";
   import { getLocalization } from "$lib/i18n/translator.svelte";
@@ -23,6 +24,8 @@
     value: string;
     label: string;
     summary?: string;
+    /** Explains the option in a tooltip on a small help icon after its label, for a choice whose name alone is not enough. */
+    help?: string;
     /** Keep unavailable choices visible without allowing selection. */
     disabled?: boolean;
     /** Optional inline style applied to the option label (e.g. for font previews). */
@@ -375,7 +378,7 @@
               )}
             >
               {#if leading}{@render leading(option.value)}{/if}
-              <span class="truncate" style={option.style}>{option.label}</span>
+              <span class="truncate" style={option.style}>{option.label}</span>{#if option.help}<span class="inline-flex shrink-0 text-muted-foreground" role="img" aria-label={option.help} data-app-tooltip={option.help}><CircleQuestionMark size={13} strokeWidth={1.8} aria-hidden="true" /></span>{/if}
               {#if option.summary}
                 <span class="max-w-72 truncate justify-self-end text-panel-detail text-muted-foreground" title={option.summary}>{option.summary}</span>
               {/if}

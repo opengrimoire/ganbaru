@@ -8,7 +8,7 @@
         "src/main-mobile.ts",
         "src/MobileApp.svelte"
       ],
-      "maxSourceModules": 172
+      "maxSourceModules": 173
     },
     {
       "name": "calendar",

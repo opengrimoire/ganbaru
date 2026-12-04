@@ -13,12 +13,12 @@
 use super::limits::{AuthenticatedPermit, ConnectionLimits, PendingPermit, SetupPermit};
 use super::member::{HandshakeAdmission, MemberAdmissionSource, MemberConfigCache, refuse};
 use super::{
-    COORDINATOR_BUSY_CODE, CoordinatorListener, Peer, Routes, accept_connections, send_error,
-    timeout_control,
+    COORDINATOR_BUSY_CODE, CoordinatorListener, Peer, Routes, accept_connections, refuse_unread,
+    send_error, timeout_control,
 };
 use crate::hub::SyncHub;
 use ganbaru_handoff::pairing::{PairingManager, certificate_fingerprint};
-use ganbaru_handoff::protocol::{self, ControlMessage, read_control_limited, write_control};
+use ganbaru_handoff::protocol::{self, ControlMessage, read_served_control, write_control};
 use std::collections::BTreeSet;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -241,7 +241,7 @@ async fn serve_connection<R: Routes>(
         )
         .await;
     };
-    let request = match timeout_control(read_control_limited(
+    let request = match timeout_control(read_served_control(
         &mut stream,
         protocol::MAX_CONTROL_BYTES,
     ))
@@ -249,7 +249,9 @@ async fn serve_connection<R: Routes>(
     {
         Ok(request) => request,
         Err(error) => {
-            return send_error(&mut stream, "malformed_control", &error, false).await;
+            let device_id = admission.certificate(&fingerprint).ok();
+            let hub = Some(&connection.services.hub);
+            return refuse_unread(&mut stream, &error, hub, device_id).await;
         }
     };
     if connection.services.routes.handles(&request) {
@@ -281,14 +283,14 @@ async fn serve_setup<R: Routes>(
     connection: &ServerConnection<'_, R>,
     gate: &PreAuthGate,
 ) -> Result<(), String> {
-    let request = match timeout_control(read_control_limited(
+    let request = match timeout_control(read_served_control(
         stream,
         protocol::MAX_UNAUTHENTICATED_CONTROL_BYTES,
     ))
     .await
     {
         Ok(request) => request,
-        Err(error) => return send_error(stream, "malformed_control", &error, false).await,
+        Err(error) => return refuse_unread(stream, &error, None, None).await,
     };
     if !is_setup_request(&request) || !connection.services.routes.handles(&request) {
         return send_error(

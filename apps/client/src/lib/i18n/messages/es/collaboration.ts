@@ -250,9 +250,13 @@ export const collaboration = {
       own: "Servidor inaccesible",
       others: "Servidor del propietario inaccesible",
     },
-    incompatible: {
-      own: "El servidor necesita una actualización",
+    relayNeedsUpdate: {
+      own: "Tu servidor necesita una actualización",
       others: "El servidor del propietario necesita una actualización",
+    },
+    deviceNeedsUpdate: {
+      own: "Este dispositivo necesita una actualización para llegar a tu servidor",
+      others: "Este dispositivo necesita una actualización para llegar al servidor del propietario",
     },
     accessRefused: {
       own: "El servidor rechazó este dispositivo",

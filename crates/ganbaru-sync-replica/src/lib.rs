@@ -28,6 +28,7 @@ pub mod reset;
 pub mod serve;
 pub mod service;
 pub mod spaces;
+pub mod version_gaps;
 mod wire;
 pub mod writer;
 

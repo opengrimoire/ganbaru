@@ -196,6 +196,19 @@ pub fn instance_name_of(fullname: &str) -> Option<&str> {
     (!instance.is_empty()).then_some(instance)
 }
 
+/// The record versions in `records` that this build does not read, deduplicated, so a browse can log why a device
+/// it found was left out. A record without a version reads as `none`.
+pub fn unread_versions(records: &[DiscoveredRecord]) -> Vec<String> {
+    let mut versions: Vec<String> = Vec::new();
+    for record in records {
+        let version = record.version.as_deref().unwrap_or("none");
+        if version != TXT_VERSION && !versions.iter().any(|seen| seen == version) {
+            versions.push(version.to_string());
+        }
+    }
+    versions
+}
+
 /// The endpoints worth dialing from `records`: only records whose instance name is in
 /// `expected` and whose version this build reads, and only addresses a coordinator may report
 /// about itself, deduplicated, IPv4 first, at most [`MAX_DISCOVERED_ENDPOINTS`]. The dialer still
@@ -543,6 +556,10 @@ mod tests {
             endpoints(&["192.168.1.20:43821", "10.0.0.5:43822"])
         );
         assert!(match_candidates(&[], &records).is_empty());
+        assert_eq!(
+            unread_versions(&records),
+            vec!["2".to_string(), "none".to_string()]
+        );
     }
 
     #[test]

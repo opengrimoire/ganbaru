@@ -13,6 +13,7 @@ use super::checkpoint::{
     JoinerCheckpointRefusal, joiner_checkpoint,
 };
 use super::records::{self, RecordExchange};
+use super::version_gaps::ServedVersionGaps;
 use super::wire::{
     asset_from_wire, asset_key, bytes_from_wire, bytes_to_wire, forked_to_wire, hash_from_wire,
     hash_to_wire, ops_from_wire, ops_to_wire, proposed_to_wire, vector_from_wire, vector_to_wire,
@@ -29,7 +30,8 @@ use ganbaru_sync::{
     local,
 };
 use ganbaru_sync_contracts::{
-    Digest32, Envelope, ProposalRejection, Seq, SignedProposal, SpaceId, VersionVector, WriterId,
+    Digest32, Envelope, OlderSide, ProposalRejection, Seq, SignedProposal, SpaceId, VersionVector,
+    WriterId,
 };
 use sqlx::SqlitePool;
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
@@ -386,6 +388,8 @@ pub struct SyncHub {
     records: RecordExchange,
     /// The checkpoints the hub builds for joining devices; without it the hub builds none.
     checkpoints: Option<HubCheckpoints>,
+    /// Version gaps of linked devices that dialed this hub's listener, for the sync status.
+    version_gaps: ServedVersionGaps,
 }
 
 /// The received prefix of an upload, staged in a temporary file beside its final path.
@@ -413,6 +417,23 @@ impl SyncHub {
             relay_geneses: false,
             records: RecordExchange::default(),
             checkpoints: None,
+            version_gaps: ServedVersionGaps::default(),
+        }
+    }
+
+    /// Shares where the hub's listener records the version gaps of linked devices with the
+    /// sync pass.
+    pub fn with_version_gaps(mut self, gaps: ServedVersionGaps) -> Self {
+        self.version_gaps = gaps;
+        self
+    }
+
+    /// Records that linked device `device_id` dialed with a version gap whose older side is
+    /// `side`, from this device's view.
+    pub fn note_version_gap(&self, device_id: &str, side: OlderSide) {
+        match crate::now_ms() {
+            Ok(now_ms) => self.version_gaps.note(device_id, side, now_ms),
+            Err(error) => eprintln!("sync: record the version gap of {device_id}: {error}"),
         }
     }
 

@@ -9,8 +9,9 @@ use super::{Next, Phase, Session, bad_request, refused, store_failure, unix_time
 use ganbaru_handoff::protocol::relay::{
     MailboxBinding, RELAY_MAILBOX_AUTH_DOMAIN, RELAY_MAILBOX_CLAIM_DOMAIN,
     RELAY_MAILBOX_CREATE_DOMAIN, RELAY_PROTOCOL_VERSION, RelayMailboxEntry, RelayRefusalCode,
-    RelayRequest, RelayResponse, decode_relay_admin_key, decode_relay_bytes, decode_relay_mailbox,
-    decode_relay_mailbox_owner_key, decode_relay_signature, decode_relay_space, encode_relay_bytes,
+    RelayRequest, RelayResponse, check_relay_version, decode_relay_admin_key, decode_relay_bytes,
+    decode_relay_mailbox, decode_relay_mailbox_owner_key, decode_relay_signature,
+    decode_relay_space, encode_relay_bytes,
 };
 use ganbaru_sync_contracts::MailboxOwnerPublicKey;
 use ganbaru_sync_contracts::mailbox::{MAX_MAILBOX_MESSAGE_BYTES, MailboxId, SealedMailboxMessage};
@@ -44,8 +45,8 @@ impl Session {
         protocol_version: u16,
         mailbox: &str,
     ) -> (RelayResponse, Next) {
-        if protocol_version != RELAY_PROTOCOL_VERSION {
-            return refused(RelayRefusalCode::Version, "unsupported relay protocol");
+        if let Err(gap) = check_relay_version(protocol_version) {
+            return (RelayResponse::version_refused(&gap), Next::Close);
         }
         // A relay with no mailbox capacity serves no mailbox, including ones created before the
         // operator turned mailboxes off.

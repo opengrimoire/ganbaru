@@ -71,7 +71,8 @@ export interface SyncConnectionView {
 /** Why a relay pass, a relay probe, or a relay command stopped; the interface explains each. */
 export const SYNC_RELAY_PROBLEMS = [
   "unreachable",
-  "incompatible",
+  "relayNeedsUpdate",
+  "deviceNeedsUpdate",
   "notClaimed",
   "alreadyClaimed",
   "setupCodeRefused",
@@ -176,7 +177,31 @@ export interface SyncStatusView {
   anchorUnreachableSinceMs: number | null;
   /** The last relay pass of this app run, or null when the vault syncs without a relay or none ran yet. */
   relay: SyncRelayDelivery | null;
+  /** Who needs an update because two sides speak versions the other does not read. */
+  versions: SyncVersionProblems;
 }
+
+/** What reached this device in a version newer than it reads, so this device needs an update. */
+export const SYNC_NEWER_SOURCES = ["linkedDevice", "anchorServer", "relay", "heldOperations", "mailboxMessages"] as const;
+export type SyncNewerSource = (typeof SYNC_NEWER_SOURCES)[number];
+
+/** Who needs an update, projected by the native sync service at the end of each pass. */
+export interface SyncVersionProblems {
+  /** What this device met in a newer version; any entry means this device needs an update. */
+  thisDevice: SyncNewerSource[];
+  /** Linked devices older than this one, in device id order. */
+  olderDevices: SyncDeviceRef[];
+  serverNeedsUpdate: boolean;
+  relayNeedsUpdate: boolean;
+}
+
+/** A projection without version problems. */
+export const NO_SYNC_VERSION_PROBLEMS: SyncVersionProblems = {
+  thisDevice: [],
+  olderDevices: [],
+  serverNeedsUpdate: false,
+  relayNeedsUpdate: false,
+};
 
 export interface SyncDeviceRef {
   deviceId: string;
@@ -238,6 +263,7 @@ export const OFF_SYNC_STATUS: SyncStatusView = {
   displacedVersions: 0,
   anchorUnreachableSinceMs: null,
   relay: null,
+  versions: NO_SYNC_VERSION_PROBLEMS,
 };
 
 export const SYNC_DEVICE_KINDS = ["desktop", "mobile", "server"] as const;
@@ -571,6 +597,18 @@ function readRelayProblem(value: unknown, label: string): SyncRelayProblem {
   return readEnum(value, SYNC_RELAY_PROBLEMS, label);
 }
 
+function readVersionProblems(value: unknown, label: string): SyncVersionProblems {
+  const row = readRecord(value, label);
+  return {
+    thisDevice: readArray(row.thisDevice, `${label}.thisDevice`, (source, sourceLabel) =>
+      readEnum(source, SYNC_NEWER_SOURCES, sourceLabel),
+    ),
+    olderDevices: readArray(row.olderDevices, `${label}.olderDevices`, mapSyncDeviceRef),
+    serverNeedsUpdate: readBoolean(row.serverNeedsUpdate, `${label}.serverNeedsUpdate`),
+    relayNeedsUpdate: readBoolean(row.relayNeedsUpdate, `${label}.relayNeedsUpdate`),
+  };
+}
+
 function readUncountedDevice(value: unknown, label: string): SyncUncountedDevice {
   const row = readRecord(value, label);
   return {
@@ -622,6 +660,7 @@ export function mapSyncStatus(value: unknown): SyncStatusView {
       readNonNegativeSafeInteger,
     ),
     relay: readNullable(row.relay, "sync status.relay", readRelayDelivery),
+    versions: readVersionProblems(row.versions, "sync status.versions"),
   };
 }
 

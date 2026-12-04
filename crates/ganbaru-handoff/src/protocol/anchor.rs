@@ -19,9 +19,10 @@ const ANCHOR_PROOF_BYTES: usize = 32;
 pub const ANCHOR_SETUP_TEXT_PREFIX: &str = "ganbaru-anchor:";
 /// Bytes of the random nonce each side contributes to a proof.
 pub const ANCHOR_NONCE_BYTES: usize = 32;
-/// Error code for a server older than the device that dialed it.
+/// Error code for an answering side older than the device that dialed it: an anchor server
+/// during setup, or any listener that read a control frame of a newer protocol version.
 pub const SERVER_NEEDS_UPDATE_CODE: &str = "server_needs_update";
-/// Error code for a device older than the server it dialed.
+/// Error code for a dialing device older than the side that answered it.
 pub const DEVICE_NEEDS_UPDATE_CODE: &str = "device_needs_update";
 /// Error code for a setup secret that is wrong, used, or expired.
 pub const SETUP_REFUSED_CODE: &str = "setup_refused";

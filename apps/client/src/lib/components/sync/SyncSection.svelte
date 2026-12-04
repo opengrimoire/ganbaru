@@ -20,8 +20,10 @@
     syncErrorMessage,
     syncRelayLines,
     syncRoleLabel,
-    syncStateLabel,
+    isSyncVersionErrorCode,
+    syncHeadline,
     syncUncountedDeviceLines,
+    syncVersionLines,
   } from "$lib/sync/status";
   import { syncPresentations } from "$lib/sync/presentations";
   import { openMobileBackgroundExecutionSettings } from "$lib/scheduling/mobile-background-execution";
@@ -94,7 +96,8 @@
   const acknowledgementLines = $derived(syncDeviceAcknowledgementLines(t, localization.locale, status, now));
   const conflictLines = $derived(syncConflictLines(t, syncPresentations, status));
   const recoveryTotal = $derived(syncRecoveryTotal(status));
-  const stateLabel = $derived(syncStateLabel(t, status.state));
+  const stateLabel = $derived(syncHeadline(t, status));
+  const versionLines = $derived(syncVersionLines(t, status));
   const connectionLabel = $derived(syncConnectionLabel(t, status));
   const relayLines = $derived(syncRelayLines(t, localization.locale, status, now));
   const deliveryLines = $derived(syncDeliveryLines(t, status));
@@ -257,9 +260,12 @@
         </Notice>
       {:else if status.lastErrorCode === "coordinatorRemoved"}
         <Notice tone="warning" role="status" copy={false} message={t("sync.coordinatorRemoved")} />
-      {:else if status.state === "error" && status.lastError}
+      {:else if status.state === "error" && status.lastError && !isSyncVersionErrorCode(status.lastErrorCode)}
         <Notice message={syncErrorMessage(t, status.lastErrorCode)} copy={status.lastError} />
       {/if}
+      {#each versionLines as line (line)}
+        <Notice tone="warning" role="status" copy={false} message={line} />
+      {/each}
       {#each degradedRows as row (row.reason)}
         {#if row.action && canRunDegradedAction(row.action)}
           {@const action = row.action}

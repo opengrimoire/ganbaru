@@ -15,7 +15,7 @@ use crate::quarantine::Quarantine;
 use crate::records::RecordLink;
 use ganbaru_handoff::pairing::PairingManager;
 use ganbaru_handoff::protocol::anchor::SERVER_NEEDS_UPDATE_CODE;
-use ganbaru_sync_contracts::VersionVector;
+use ganbaru_sync_contracts::{OlderSide, VersionVector};
 use std::sync::Arc;
 
 /// The version this build reports when it asks a server which protocol it speaks.
@@ -123,6 +123,7 @@ impl ServiceState {
                         "the anchor server needs an update",
                         Some(SyncErrorCode::ServerNeedsUpdate),
                     ));
+                    view.version_notes.note_server(OlderSide::Remote);
                     return Ok(None);
                 }
                 Some(_) => {
@@ -130,6 +131,7 @@ impl ServiceState {
                         "this device needs an update",
                         Some(SyncErrorCode::DeviceNeedsUpdate),
                     ));
+                    view.version_notes.note_server(OlderSide::Local);
                     return Ok(None);
                 }
                 None => self.server_version_checked = true,

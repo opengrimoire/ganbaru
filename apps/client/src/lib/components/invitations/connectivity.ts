@@ -2,11 +2,19 @@ import type { RelayUnnamedReason, ScopeDelivery, ScopeRelay } from "$lib/api/col
 import type { SyncAuthorityView, SyncRelayProblem } from "$lib/api/sync";
 
 /**
- * How a server that carries an item falls short, by what the line can claim: `incompatible` when the server and this app
- * speak other protocol versions, `accessRefused` when the server turned this device's key away, `notClaimed` when it
+ * How a server that carries an item falls short, by what the line can claim: `relayNeedsUpdate` or `deviceNeedsUpdate` when the server and
+ * this app speak other protocol versions, naming the older side, `accessRefused` when the server turned this device's key away, `notClaimed` when it
  * holds no such item, `partial` when it delayed some changes, and `stopped` for any other stop.
  */
-export type ServerProblem = "unreachable" | "busy" | "incompatible" | "accessRefused" | "notClaimed" | "partial" | "stopped";
+export type ServerProblem =
+  | "unreachable"
+  | "busy"
+  | "relayNeedsUpdate"
+  | "deviceNeedsUpdate"
+  | "accessRefused"
+  | "notClaimed"
+  | "partial"
+  | "stopped";
 
 /**
  * A connectivity problem of a shared item that asks the viewer for something. Delivery that works, or that the viewer
@@ -22,9 +30,14 @@ export type ConnectivityLine =
   | { kind: "refused"; reason: Exclude<RelayUnnamedReason, StalledReason>; canReview: boolean };
 
 /** Reasons a space could not name the owner's server that read like the same problem of a server that carries it. */
-type StalledReason = Extract<RelayUnnamedReason, "unreachable" | "busy" | "incompatible">;
+type StalledReason = Extract<RelayUnnamedReason, "unreachable" | "busy" | "relayNeedsUpdate" | "deviceNeedsUpdate">;
 
-const STALLED_REASONS: ReadonlySet<RelayUnnamedReason> = new Set<StalledReason>(["unreachable", "busy", "incompatible"]);
+const STALLED_REASONS: ReadonlySet<RelayUnnamedReason> = new Set<StalledReason>([
+  "unreachable",
+  "busy",
+  "relayNeedsUpdate",
+  "deviceNeedsUpdate",
+]);
 
 function isStalledReason(reason: RelayUnnamedReason): reason is StalledReason {
   return STALLED_REASONS.has(reason);
@@ -68,7 +81,8 @@ function serverProblem(problem: SyncRelayProblem): ServerProblem {
   switch (problem) {
     case "unreachable":
     case "busy":
-    case "incompatible":
+    case "relayNeedsUpdate":
+    case "deviceNeedsUpdate":
     case "accessRefused":
     case "notClaimed":
       return problem;
@@ -124,7 +138,7 @@ export function connectivityRetries(line: ConnectivityLine): boolean {
     case "setUp":
       return false;
     case "stalled":
-      return line.problem !== "incompatible";
+      return line.problem !== "relayNeedsUpdate" && line.problem !== "deviceNeedsUpdate";
     case "refused":
       return true;
   }

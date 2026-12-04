@@ -397,6 +397,8 @@ export const vaultHandoff = {
   blockerTerminal: "Close running Chat terminals before moving the vault.",
   blockerFocus: "Finish or stop the active Pomodoro session before moving the vault.",
   blockerTransfer: "Finish or retry the current vault transfer first.",
+  thisDeviceNeedsUpdate: "This device needs an update before it can link with a newer version of Ganbaru.",
+  otherDeviceNeedsUpdate: "The device or server you are linking with needs an update to work with this version of Ganbaru.",
   incompatibleVersions:
     "Update Ganbaru on both devices before linking or transferring data. Their data formats are different.",
   differentCoordinator:

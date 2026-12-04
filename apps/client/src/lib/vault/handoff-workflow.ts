@@ -116,6 +116,8 @@ export function formatHandoffError(cause: unknown, t: Translate): string {
   if (lower.includes("transfer") && (lower.includes("finish") || lower.includes("active"))) {
     return t("vaultHandoff.blockerTransfer");
   }
+  if (lower.includes("device_needs_update")) return t("vaultHandoff.thisDeviceNeedsUpdate");
+  if (lower.includes("server_needs_update")) return t("vaultHandoff.otherDeviceNeedsUpdate");
   if (
     lower.includes("handoff compatibility mismatch") ||
     lower.includes("handoff protocol version is unsupported")

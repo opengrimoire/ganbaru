@@ -1,5 +1,6 @@
 //! Bounded wire contracts for the local vault handoff service.
 
+use ganbaru_sync_contracts::{OlderSide, VersionGap, VersionWindow};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
 use std::io::Read;
@@ -25,7 +26,15 @@ pub use sync::{
     SyncAdoptedChild, SyncSpaceHead,
 };
 
+/// Version of the handoff control protocol this build writes.
 pub const PROTOCOL_VERSION: u16 = 23;
+/// Versions of the handoff control protocol this build reads.
+pub const HANDOFF_PROTOCOL: VersionWindow = VersionWindow::exact(PROTOCOL_VERSION);
+/// Name of the handoff control protocol in version refusals.
+pub const HANDOFF_PROTOCOL_FAMILY: &str = "handoff protocol";
+/// Error code for a control frame that failed to decode or validate for a reason other than
+/// its version.
+pub const MALFORMED_CONTROL_CODE: &str = "malformed_control";
 pub const MAX_CONTROL_BYTES: usize = 1024 * 1024;
 /// Frame bound before the peer presents a linked certificate. Enrollment (with its 8 KiB
 /// certificate) and contact requests fit well inside it.
@@ -122,19 +131,89 @@ impl HandoffCompatibility {
     }
 }
 
+/// Checks that this device (`local`) and the one it reached or read (`remote`) share the database migration set.
+///
+/// A mismatch names Ganbaru on both sides and, when their application versions order, ends with the code of the side
+/// that needs an update as [`version_refusal`] reads it from this device's view.
 pub fn ensure_compatible(
     local: &HandoffCompatibility,
     remote: &HandoffCompatibility,
 ) -> Result<(), String> {
+    check_compatible(
+        local,
+        remote,
+        [
+            anchor::DEVICE_NEEDS_UPDATE_CODE,
+            anchor::SERVER_NEEDS_UPDATE_CODE,
+        ],
+    )
+}
+
+/// Checks compatibility on the answering side of a connection, whose error travels to the dialer: the code names the
+/// older side as the dialer reads it, so an older answering side reports [`anchor::SERVER_NEEDS_UPDATE_CODE`].
+pub fn ensure_compatible_served(
+    local: &HandoffCompatibility,
+    remote: &HandoffCompatibility,
+) -> Result<(), String> {
+    check_compatible(
+        local,
+        remote,
+        [
+            anchor::SERVER_NEEDS_UPDATE_CODE,
+            anchor::DEVICE_NEEDS_UPDATE_CODE,
+        ],
+    )
+}
+
+/// Compares migration sets; `codes` holds the code for an older `local`, then the one for an older `remote`.
+fn check_compatible(
+    local: &HandoffCompatibility,
+    remote: &HandoffCompatibility,
+    codes: [&'static str; 2],
+) -> Result<(), String> {
     local.validate()?;
     remote.validate()?;
-    if local.database_schema_sha256 != remote.database_schema_sha256 {
-        return Err(format!(
-            "handoff compatibility mismatch between Ganbaru {} and {}; update Ganbaru on both devices",
-            local.app_version, remote.app_version
-        ));
+    if local.database_schema_sha256 == remote.database_schema_sha256 {
+        return Ok(());
     }
-    Ok(())
+    let mismatch = format!(
+        "handoff compatibility mismatch between Ganbaru {} and {}",
+        local.app_version, remote.app_version
+    );
+    Err(
+        match compare_app_versions(&local.app_version, &remote.app_version) {
+            Some(std::cmp::Ordering::Less) => format!("{mismatch}: {}", codes[0]),
+            Some(std::cmp::Ordering::Greater) => format!("{mismatch}: {}", codes[1]),
+            _ => format!("{mismatch}; update Ganbaru on both devices"),
+        },
+    )
+}
+
+/// Orders two application versions of the form `major.minor.patch`, where a prerelease (`-suffix`) comes before its
+/// release and build metadata (`+suffix`) is ignored. Versions that do not parse, or that differ only by prerelease
+/// text, have no order.
+pub fn compare_app_versions(left: &str, right: &str) -> Option<std::cmp::Ordering> {
+    fn parse(version: &str) -> Option<([u64; 3], bool)> {
+        let version = version.trim().trim_start_matches('v');
+        let version = version.split('+').next()?;
+        let (core, prerelease) = match version.split_once('-') {
+            Some((core, _)) => (core, true),
+            None => (version, false),
+        };
+        let mut parts = core.split('.').map(|part| part.parse::<u64>().ok());
+        let numbers = [parts.next()??, parts.next()??, parts.next()??];
+        parts.next().is_none().then_some((numbers, prerelease))
+    }
+    let (left_numbers, left_prerelease) = parse(left)?;
+    let (right_numbers, right_prerelease) = parse(right)?;
+    match left_numbers.cmp(&right_numbers) {
+        std::cmp::Ordering::Equal => match (left_prerelease, right_prerelease) {
+            (true, false) => Some(std::cmp::Ordering::Less),
+            (false, true) => Some(std::cmp::Ordering::Greater),
+            _ => None,
+        },
+        order => Some(order),
+    }
 }
 
 /// A pairing invitation secret. It serializes as the plain string, and `Debug` never prints it.
@@ -1548,6 +1627,104 @@ where
     read_frame(reader, max_bytes).await
 }
 
+/// Why the first control frame of a served connection was turned away.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ControlReadError {
+    /// The frame names a protocol version outside [`HANDOFF_PROTOCOL`].
+    Version(VersionGap),
+    /// The frame could not be read, decoded, or validated for another reason.
+    Invalid(String),
+}
+
+impl ControlReadError {
+    /// The error code the answering side sends: which side needs an update for a version gap,
+    /// and [`MALFORMED_CONTROL_CODE`] otherwise.
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::Version(gap) => match gap.older() {
+                OlderSide::Local => anchor::SERVER_NEEDS_UPDATE_CODE,
+                OlderSide::Remote => anchor::DEVICE_NEEDS_UPDATE_CODE,
+            },
+            Self::Invalid(_) => MALFORMED_CONTROL_CODE,
+        }
+    }
+}
+
+impl From<String> for ControlReadError {
+    fn from(error: String) -> Self {
+        Self::Invalid(error)
+    }
+}
+
+impl std::fmt::Display for ControlReadError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Version(gap) => gap.fmt(formatter),
+            Self::Invalid(error) => formatter.write_str(error),
+        }
+    }
+}
+
+impl From<ControlReadError> for String {
+    fn from(error: ControlReadError) -> Self {
+        error.to_string()
+    }
+}
+
+/// Reads the first control frame of a served connection like [`read_control_limited`], and
+/// tells a frame of another protocol version apart from a malformed one, so the answer names
+/// the side that needs an update. A frame that fails to decode, such as a kind this build does
+/// not know, is a version gap when its `protocol_version` lies outside the window.
+pub async fn read_served_control<R>(
+    reader: &mut R,
+    max_bytes: usize,
+) -> Result<ControlMessage, ControlReadError>
+where
+    R: AsyncRead + Unpin,
+{
+    let length = read_frame_length::<R, ControlMessage>(reader, max_bytes).await?;
+    let label = ControlMessage::LABEL;
+    let mut encoded = vec![0_u8; length];
+    reader
+        .read_exact(&mut encoded)
+        .await
+        .map_err(|error| format!("read {label}: {error}"))?;
+    let read = decode_bounded_json::<ControlMessage>(&encoded, label)
+        .and_then(|message| message.validate().map(|()| message));
+    read.map_err(|error| match control_version_gap(&encoded) {
+        Some(gap) => ControlReadError::Version(gap),
+        None => ControlReadError::Invalid(error),
+    })
+}
+
+/// The version gap of an encoded control frame whose `protocol_version` this build does not
+/// read, `None` when the field is missing or inside the window.
+fn control_version_gap(encoded: &[u8]) -> Option<VersionGap> {
+    #[derive(Deserialize)]
+    struct VersionProbe {
+        #[serde(alias = "protocolVersion")]
+        protocol_version: Option<u16>,
+    }
+    let probe: VersionProbe = serde_json::from_slice(encoded).ok()?;
+    HANDOFF_PROTOCOL
+        .check(HANDOFF_PROTOCOL_FAMILY, probe.protocol_version?)
+        .err()
+}
+
+/// Which side needs an update when an answer refused this device's request for its version,
+/// read from the `code: message` text of an error answer, which callers may prefix with
+/// context. `Local` is this device, the side that asked; `Remote` is the side that answered.
+pub fn version_refusal(error: &str) -> Option<OlderSide> {
+    let names = |code: &str| error.split(": ").any(|part| part.trim() == code);
+    if names(anchor::DEVICE_NEEDS_UPDATE_CODE) {
+        Some(OlderSide::Local)
+    } else if names(anchor::SERVER_NEEDS_UPDATE_CODE) {
+        Some(OlderSide::Remote)
+    } else {
+        None
+    }
+}
+
 fn decode_bounded_json<T: DeserializeOwned>(encoded: &[u8], label: &str) -> Result<T, String> {
     serde_json::from_slice(encoded).map_err(|error| format!("decode {label}: {error}"))
 }
@@ -1871,10 +2048,9 @@ pub fn chat_live_payload_bytes(payload: &str) -> usize {
 }
 
 fn validate_protocol(version: u16) -> Result<(), String> {
-    if version != PROTOCOL_VERSION {
-        return Err("handoff protocol version is unsupported".to_string());
-    }
-    Ok(())
+    HANDOFF_PROTOCOL
+        .check(HANDOFF_PROTOCOL_FAMILY, version)
+        .map_err(|gap| gap.to_string())
 }
 
 fn validate_sync_peer(version: u16, space_id: &str, device_id: &str) -> Result<(), String> {

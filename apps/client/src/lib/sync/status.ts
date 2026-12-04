@@ -143,6 +143,72 @@ export function syncDeviceAcknowledgementLines(
   });
 }
 
+/** The status error codes a version gap reports, which the version lines already explain. */
+const VERSION_ERROR_CODES: readonly SyncErrorCode[] = ["serverNeedsUpdate", "deviceNeedsUpdate"];
+
+/** Whether `code` reports a version gap that {@link syncVersionLines} explains. */
+export function isSyncVersionErrorCode(code: SyncErrorCode | null): boolean {
+  return code !== null && VERSION_ERROR_CODES.includes(code);
+}
+
+/** Whether any side of sync needs an update, which the sync button marks with a warning. */
+export function syncHasVersionProblem(status: SyncStatusView): boolean {
+  const versions = status.versions;
+  return (
+    versions.thisDevice.length > 0 ||
+    versions.olderDevices.length > 0 ||
+    versions.serverNeedsUpdate ||
+    versions.relayNeedsUpdate
+  );
+}
+
+/**
+ * Names who needs an update in one short headline, this device first, or `null` without a version problem.
+ */
+export function syncVersionHeadline(t: Translate, status: SyncStatusView): string | null {
+  const versions = status.versions;
+  if (versions.thisDevice.length > 0) return t("sync.versions.thisDevice");
+  const [device, ...others] = versions.olderDevices;
+  if (device !== undefined) {
+    return others.length > 0
+      ? t("sync.versions.devices")
+      : t("sync.versions.device", syncDeviceName(device, t("sync.recovery.thisDevice"), t("sync.recovery.otherDevice")));
+  }
+  if (versions.serverNeedsUpdate) return t("sync.versions.server");
+  if (versions.relayNeedsUpdate) return t("sync.versions.relay");
+  return null;
+}
+
+/**
+ * Explains each version problem in one sentence. Held operations are left to {@link syncHeldLines}, which counts them.
+ */
+export function syncVersionLines(t: Translate, status: SyncStatusView): string[] {
+  const versions = status.versions;
+  const lines = versions.thisDevice
+    .filter((source) => source !== "heldOperations")
+    .map((source) => t(`sync.versions.newer.${source}`));
+  for (const device of versions.olderDevices) {
+    lines.push(
+      t("sync.versions.olderDevice", syncDeviceName(device, t("sync.recovery.thisDevice"), t("sync.recovery.otherDevice"))),
+    );
+  }
+  if (versions.serverNeedsUpdate) lines.push(t("sync.versions.olderServer"));
+  if (versions.relayNeedsUpdate) lines.push(t("sync.versions.olderRelay"));
+  return lines;
+}
+
+/**
+ * Labels the service state, naming who needs an update instead of a bare offline or error when a version gap is
+ * the cause.
+ */
+export function syncHeadline(t: Translate, status: SyncStatusView): string {
+  if (status.state === "offline" || status.state === "error") {
+    const headline = syncVersionHeadline(t, status);
+    if (headline !== null) return headline;
+  }
+  return syncStateLabel(t, status.state);
+}
+
 /** Labels the service state. */
 export function syncStateLabel(t: Translate, state: SyncState): string {
   switch (state) {

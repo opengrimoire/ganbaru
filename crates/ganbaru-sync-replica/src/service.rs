@@ -81,7 +81,7 @@ use ganbaru_handoff::pairing::PinnedCharter;
 use ganbaru_sync::{
     ChangeNotice, DomainChanges, Engine, SealReport, SpaceContext, compaction_limit, hold, local,
 };
-use ganbaru_sync_contracts::{DevicePublicKey, Seq, SpaceId, VersionVector, WriterId};
+use ganbaru_sync_contracts::{DevicePublicKey, OlderSide, Seq, SpaceId, VersionVector, WriterId};
 #[cfg(desktop)]
 use ganbaru_sync_contracts::{Digest32, ProposalRejection, SignedProposal};
 use sqlx::SqlitePool;
@@ -182,6 +182,8 @@ pub struct RuntimeState {
     /// Where the desktops that anchor member-founded child spaces listen, as this device's hubs
     /// heard them in hellos of the parent spaces.
     child_anchors: crate::hub::child_anchors::ChildAnchors,
+    /// Version gaps of linked devices that dialed this device's listeners.
+    version_gaps: crate::version_gaps::ServedVersionGaps,
     /// The root of the vault the service last ran for, whose volume the record backstop reads
     /// free space from.
     vault_root: Arc<Mutex<Option<PathBuf>>>,
@@ -275,6 +277,7 @@ impl Default for RuntimeState {
             changes: watch::Sender::new(0),
             records: RecordExchange::default().with_free_space(free_space),
             child_anchors: crate::hub::child_anchors::ChildAnchors::default(),
+            version_gaps: crate::version_gaps::ServedVersionGaps::default(),
             vault_root,
             #[cfg(desktop)]
             stability: HubStability::default(),
@@ -1731,6 +1734,11 @@ impl ServiceState {
             }
         };
         set_connectivity(host, &mut view).await;
+        if succeeded {
+            settle_versions(host, runtime, &mut view).await;
+        } else {
+            view.versions = self.view.versions.clone();
+        }
         for request in recovery {
             let _ = request
                 .reply
@@ -2336,6 +2344,9 @@ impl ServiceState {
             (status, clock_warnings)
         };
         view.set_counts(&status);
+        if let Err(error) = session.note_anchor_awaiting_update(view).await {
+            eprintln!("sync: read proposals waiting for the anchor: {error}");
+        }
         if clock_warnings.is_empty() {
             view.clock_ahead_devices.clear();
         } else {
@@ -2697,6 +2708,19 @@ impl ServiceState {
     }
 }
 
+/// Names who needs an update: the gaps the pass met, those this device's listeners met
+/// recently, and contact mailbox messages that wait for an update.
+async fn settle_versions<H: SyncHost>(host: &H, runtime: &RuntimeState, view: &mut SyncStatusView) {
+    if let Ok(now) = now_ms() {
+        for (device_id, side) in runtime.version_gaps.recent(now) {
+            view.version_notes.note_device(&device_id, side);
+        }
+    }
+    let manager = host.pairing();
+    let names = devices::read_with(host.device_id().unwrap_or_default(), &manager);
+    view.settle_versions(&names, host.mailbox_awaits_update().await);
+}
+
 /// Sets how the device reached its coordinator and why connectivity is degraded, from the
 /// latest coordinator dial and the host's platform probes. A device without a role syncs with
 /// nobody, so it reports neither.
@@ -2925,6 +2949,36 @@ impl<'a, H: SyncHost> Session<'a, H> {
         if let Err(error) = self.replay_outbox_inner(transport, ids, answering).await {
             eprintln!("sync: send waiting proposals: {error}");
         }
+    }
+
+    /// Notes the anchor as older than this device while a waiting proposal of a newer entry
+    /// kind waits for its update: the anchor server when one anchors, otherwise its device.
+    async fn note_anchor_awaiting_update(&self, view: &mut SyncStatusView) -> Result<(), String> {
+        let path = self.space_files.outbox_path();
+        let outbox = blocking(move || Outbox::load(&path)).await?;
+        if !outbox
+            .entries()
+            .iter()
+            .any(crate::outbox::OutboxEntry::awaits_anchor_update)
+        {
+            return Ok(());
+        }
+        let mut conn = acquire(&self.pool).await?;
+        let Some(authorization) = self
+            .engine
+            .authorization(&mut conn, &self.ctx)
+            .await
+            .map_err(|error| format!("read sync authorization: {error}"))?
+        else {
+            return Ok(());
+        };
+        if crate::anchor_link::ServerTarget::of(&authorization).is_some() {
+            view.version_notes.note_server(OlderSide::Remote);
+        } else {
+            view.version_notes
+                .note_device(&authorization.anchor_device_id, OlderSide::Remote);
+        }
+        Ok(())
     }
 
     async fn replay_outbox_inner<T: SyncTransport>(

@@ -33,9 +33,9 @@ use ganbaru_handoff::protocol::relay::{
     RELAY_EXPORTER_LABEL, RELAY_PROTOCOL_VERSION, RELAY_WAIT_TIMEOUT, RelayAdminAction,
     RelayAdminCommand, RelayAuthorizedClaim, RelayBinding, RelayCheckpointLocator, RelayEpochEntry,
     RelayEpochHolder, RelayRefusalCode, RelayRequest, RelayResponse, RelaySetupToken,
-    RelayWriterRange, decode_relay_access_key, decode_relay_admin_key, decode_relay_asset,
-    decode_relay_bytes, decode_relay_signature, decode_relay_space, decode_relay_writer,
-    encode_relay_asset, encode_relay_bytes,
+    RelayWriterRange, check_relay_version, decode_relay_access_key, decode_relay_admin_key,
+    decode_relay_asset, decode_relay_bytes, decode_relay_signature, decode_relay_space,
+    decode_relay_writer, encode_relay_asset, encode_relay_bytes,
 };
 use ganbaru_handoff::protocol::{
     MAX_CONTROL_BYTES, MAX_UNAUTHENTICATED_CONTROL_BYTES, SyncSeq, read_frame, read_frame_body,
@@ -663,8 +663,8 @@ impl Session {
                     space,
                 },
             ) => {
-                if protocol_version != RELAY_PROTOCOL_VERSION {
-                    return refused(RelayRefusalCode::Version, "unsupported relay protocol");
+                if let Err(gap) = check_relay_version(protocol_version) {
+                    return (RelayResponse::version_refused(&gap), Next::Close);
                 }
                 match decode_relay_space(&space) {
                     Ok(space) => {

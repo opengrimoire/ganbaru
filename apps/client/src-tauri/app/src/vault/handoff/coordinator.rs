@@ -102,7 +102,7 @@ impl<R: Runtime> CoordinatorState<R> {
                 vault_id,
                 device_id,
             } => {
-                super::protocol::ensure_compatible(
+                super::protocol::ensure_compatible_served(
                     &super::current_compatibility(&self.app),
                     &compatibility,
                 )?;

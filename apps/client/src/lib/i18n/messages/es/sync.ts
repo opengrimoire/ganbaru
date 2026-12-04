@@ -26,6 +26,24 @@ export const sync = {
     `${count} ${count === 1 ? "cambio necesita" : "cambios necesitan"} una versión más reciente de Ganbaru`,
   heldNewerManifest: (count: number) =>
     `${count} ${count === 1 ? "cambio viene" : "cambios vienen"} de una estructura de datos más reciente. Actualiza Ganbaru en este dispositivo.`,
+  versions: {
+    thisDevice: "Este dispositivo necesita una actualización",
+    device: (device: string) => `${device} necesita una actualización`,
+    devices: "Algunos dispositivos vinculados necesitan una actualización",
+    server: "Tu servidor necesita una actualización",
+    relay: "Tu relé necesita una actualización",
+    newer: {
+      linkedDevice: "Este dispositivo necesita una actualización para sincronizar con un dispositivo vinculado que usa una versión más reciente.",
+      anchorServer: "Este dispositivo necesita una actualización para sincronizar con tu servidor ancla.",
+      relay: "Este dispositivo necesita una actualización para sincronizar con tu relé.",
+      heldOperations: "Este dispositivo necesita una actualización para aplicar cambios hechos en una versión más reciente.",
+      mailboxMessages: "Este dispositivo necesita una actualización para leer algunos mensajes de tus contactos.",
+    },
+    olderDevice: (device: string) => `${device} necesita una actualización para sincronizar con este dispositivo.`,
+    olderServer: "Tu servidor ancla necesita una actualización para sincronizar con este dispositivo.",
+    olderRelay: "Tu relé necesita una actualización para sincronizar con este dispositivo.",
+    checkUpdates: "Buscar actualizaciones",
+  },
   heldInvalid: (count: number) =>
     `${count} ${count === 1 ? "cambio se rechazó por no ser válido" : "cambios se rechazaron por no ser válidos"}`,
   conflicts: (count: number) =>
@@ -104,10 +122,8 @@ export const sync = {
     endpoints: (addresses: string) => `Dirección: ${addresses}`,
     fingerprint: (fingerprint: string) => `Certificado: ${fingerprint}`,
     reachable: (version: number) => `Disponible, versión de protocolo ${version}`,
-    incompatible: (version: number) => `Disponible, pero usa la versión de protocolo ${version}. Actualiza Ganbaru o el relé.`,
     unreachable: "No disponible en este momento",
     connected: (kind: string) => `${kind}, con conexión`,
-    needsUpdate: "Necesita actualizarse para coincidir con esta versión de Ganbaru",
     changing: "Trabajando en el servidor…",
     waiting: "En espera de que el ancla lo confirme",
     checking: "Revisando el servidor…",
@@ -136,7 +152,8 @@ export const sync = {
     },
     problems: {
       unreachable: "No se pudo llegar al relé, o su certificado no coincidió. Si tiene un cortafuegos, permite su puerto (43823 por defecto).",
-      incompatible: "El relé usa otra versión de protocolo. Actualiza Ganbaru o el relé.",
+      relayNeedsUpdate: "Tu servidor necesita una actualización para sincronizar con esta versión de Ganbaru.",
+      deviceNeedsUpdate: "Este dispositivo necesita una actualización para sincronizar con tu servidor.",
       notClaimed: "El relé no guarda esta bóveda. Quizá un administrador lo quitó del relé.",
       alreadyClaimed: "El relé ya guarda esta bóveda.",
       setupCodeRefused: "El relé rechazó el código de configuración. Puede haber caducado o ya se usó; pide uno nuevo al relé.",

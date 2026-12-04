@@ -5,8 +5,9 @@ pub use crate::relay::RelayProblem;
 use ganbaru_handoff::dial::{DialAddressClass, validate_dial_endpoint};
 use ganbaru_sync::stability::{DeviceAcknowledgement, DeviceStanding};
 use ganbaru_sync::{ClockWarning, DeviceNames, DeviceRef, SyncStatus};
+use ganbaru_sync_contracts::OlderSide;
 use serde::Serialize;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::net::SocketAddr;
 
 /// The wire name of a [`SyncPhase`].
@@ -376,6 +377,69 @@ impl DegradedReasons {
     }
 }
 
+/// What reached this device in a version newer than it reads, so this device needs an update.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum NewerSource {
+    /// A linked device speaks a newer protocol.
+    LinkedDevice,
+    /// The anchor server speaks a newer protocol.
+    AnchorServer,
+    /// The relay speaks a newer protocol.
+    Relay,
+    /// Stored operations in a newer format or of a newer vault schema wait for an update.
+    HeldOperations,
+    /// Contact mailbox messages of a newer version wait for an update.
+    MailboxMessages,
+}
+
+/// Who needs an update because the two sides of an exchange speak versions the other does not
+/// read. One projection serves the sync section, the sync button, and the updates button.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VersionProblemsView {
+    /// What this device met in a newer version, in a fixed order; any entry means this device
+    /// needs an update.
+    pub this_device: Vec<NewerSource>,
+    /// Linked devices older than this one, in device id order.
+    pub older_devices: Vec<DeviceRef>,
+    /// Whether the anchor server is older than this device.
+    pub server_needs_update: bool,
+    /// Whether the relay is older than this device.
+    pub relay_needs_update: bool,
+}
+
+impl VersionProblemsView {
+    /// Whether any side needs an update.
+    pub fn any(&self) -> bool {
+        !self.this_device.is_empty()
+            || !self.older_devices.is_empty()
+            || self.server_needs_update
+            || self.relay_needs_update
+    }
+}
+
+/// The version gaps a pass met with linked devices and the anchor server, by device id, until
+/// [`SyncStatusView::settle_versions`] names them.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct VersionNotes {
+    devices: BTreeMap<String, OlderSide>,
+    server: Option<OlderSide>,
+}
+
+impl VersionNotes {
+    /// Records a gap with linked device `device_id`, where `side` is the older side from this
+    /// device's view.
+    pub fn note_device(&mut self, device_id: &str, side: OlderSide) {
+        self.devices.insert(device_id.to_string(), side);
+    }
+
+    /// Records a gap with the anchor server.
+    pub fn note_server(&mut self, side: OlderSide) {
+        self.server = Some(side);
+    }
+}
+
 /// The sync status of the active vault.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -422,6 +486,11 @@ pub struct SyncStatusView {
     pub degraded: Vec<SyncDegradedReason>,
     /// The last relay pass of this app run, while the sync space uses a relay.
     pub relay: Option<RelayDeliveryView>,
+    /// Who needs an update, settled at the end of each pass.
+    pub versions: VersionProblemsView,
+    /// The gaps the pass met so far, which [`Self::settle_versions`] turns into `versions`.
+    #[serde(skip)]
+    pub version_notes: VersionNotes,
 }
 
 impl SyncStatusView {
@@ -536,6 +605,46 @@ impl SyncStatusView {
             .into_iter()
             .map(|device_id| devices.describe(device_id))
             .collect();
+    }
+
+    /// Turns the gaps noted during the pass, the relay problem, held operations, and whether
+    /// contact mailbox messages wait for an update into `versions`, naming older devices
+    /// through `devices`.
+    pub fn settle_versions(&mut self, devices: &DeviceNames, mailbox_waiting: bool) {
+        let notes = std::mem::take(&mut self.version_notes);
+        let mut this_device = BTreeSet::new();
+        let mut older_devices = Vec::new();
+        for (device_id, side) in &notes.devices {
+            match side {
+                OlderSide::Local => {
+                    this_device.insert(NewerSource::LinkedDevice);
+                }
+                OlderSide::Remote => older_devices.push(devices.describe(device_id)),
+            }
+        }
+        if notes.server == Some(OlderSide::Local) {
+            this_device.insert(NewerSource::AnchorServer);
+        }
+        let relay_side = self
+            .relay
+            .as_ref()
+            .and_then(|relay| relay.problem)
+            .and_then(|problem| problem.older_side());
+        if relay_side == Some(OlderSide::Local) {
+            this_device.insert(NewerSource::Relay);
+        }
+        if self.held.newer_format > 0 || self.held.newer_manifest > 0 {
+            this_device.insert(NewerSource::HeldOperations);
+        }
+        if mailbox_waiting {
+            this_device.insert(NewerSource::MailboxMessages);
+        }
+        self.versions = VersionProblemsView {
+            this_device: this_device.into_iter().collect(),
+            older_devices,
+            server_needs_update: notes.server == Some(OlderSide::Remote),
+            relay_needs_update: relay_side == Some(OlderSide::Remote),
+        };
     }
 }
 
@@ -679,6 +788,60 @@ mod tests {
 
         view.set_clock_ahead(&status, &[], &devices);
         assert!(view.clock_ahead_devices.is_empty());
+    }
+
+    #[test]
+    fn version_gaps_name_who_needs_an_update_and_reach_the_frontend_in_its_wire_names() {
+        let devices = DeviceNames::new(
+            "phone",
+            HashMap::from([("laptop".to_string(), "Work laptop".to_string())]),
+        );
+        let mut view = SyncStatusView::default();
+        view.settle_versions(&devices, false);
+        assert!(!view.versions.any());
+
+        view.version_notes.note_device("tablet", OlderSide::Local);
+        view.version_notes.note_device("laptop", OlderSide::Remote);
+        view.version_notes.note_device("desktop", OlderSide::Local);
+        view.version_notes.note_server(OlderSide::Remote);
+        view.relay = Some(RelayDeliveryView::failed(
+            RelayProblem::DeviceNeedsUpdate,
+            1,
+            None,
+        ));
+        view.held.newer_manifest = 2;
+        view.settle_versions(&devices, true);
+        let wire = serde_json::to_value(&view).expect("serialize status");
+        assert!(wire.get("versionNotes").is_none());
+        assert_eq!(
+            wire["versions"],
+            serde_json::json!({
+                "thisDevice": ["linkedDevice", "relay", "heldOperations", "mailboxMessages"],
+                "olderDevices": [{
+                    "deviceId": "laptop",
+                    "deviceLabel": "Work laptop",
+                    "ownDevice": false
+                }],
+                "serverNeedsUpdate": true,
+                "relayNeedsUpdate": false
+            })
+        );
+
+        // The notes are spent, so a pass that meets no gap clears the problems it named.
+        view.relay = None;
+        view.held.newer_manifest = 0;
+        view.settle_versions(&devices, false);
+        assert_eq!(view.versions, VersionProblemsView::default());
+
+        view.version_notes.note_server(OlderSide::Local);
+        view.relay = Some(RelayDeliveryView::failed(
+            RelayProblem::RelayNeedsUpdate,
+            1,
+            None,
+        ));
+        view.settle_versions(&devices, false);
+        assert_eq!(view.versions.this_device, vec![NewerSource::AnchorServer]);
+        assert!(view.versions.relay_needs_update && !view.versions.server_needs_update);
     }
 
     #[test]

@@ -21,7 +21,8 @@ use ganbaru_sync_contracts::relay::{
     MAX_RELAY_ASSET_CHUNK_BYTES, MAX_RELAY_RECORD_BYTES, RELAY_ASSET_ID_BYTES,
 };
 use ganbaru_sync_contracts::{
-    AdminPublicKey, MailboxOwnerPublicKey, RelayAccessPublicKey, SpaceId, WriterId,
+    AdminPublicKey, MailboxOwnerPublicKey, OlderSide, RelayAccessPublicKey, SpaceId, VersionGap,
+    VersionWindow, WriterId,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -50,8 +51,13 @@ pub use proposal::{
     RelayProposalPage,
 };
 
-/// Version of the relay exchange; a relay refuses any other version.
+/// Version of the relay exchange this build speaks.
 pub const RELAY_PROTOCOL_VERSION: u16 = 6;
+/// Versions of the relay exchange this build reads; a relay refuses any other version and names
+/// its own window in the refusal.
+pub const RELAY_PROTOCOL: VersionWindow = VersionWindow::exact(RELAY_PROTOCOL_VERSION);
+/// Name of the relay exchange in version refusals.
+pub const RELAY_PROTOCOL_FAMILY: &str = "relay protocol";
 /// Default TCP port of a relay server.
 pub const RELAY_PORT: u16 = 43_823;
 /// Signature domain of a relay access credential.
@@ -1242,20 +1248,63 @@ pub enum RelayResponse {
         /// an admin that lost track can sign again. It is replay state, not a secret.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         next_counter: Option<u64>,
+        /// For [`RelayRefusalCode::Version`], the versions the relay reads, so the device can tell
+        /// which side needs an update.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        supported: Option<RelayVersions>,
     },
+}
+
+/// The window of relay protocol versions one side reads.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RelayVersions {
+    pub minimum: u16,
+    pub current: u16,
+}
+
+impl From<VersionWindow> for RelayVersions {
+    fn from(window: VersionWindow) -> Self {
+        Self {
+            minimum: window.minimum,
+            current: window.current,
+        }
+    }
+}
+
+/// Checks a relay protocol version against [`RELAY_PROTOCOL`].
+pub fn check_relay_version(version: u16) -> Result<(), VersionGap> {
+    RELAY_PROTOCOL.check(RELAY_PROTOCOL_FAMILY, version)
+}
+
+/// Which side needs an update when a relay that reads `relay` refused this build's version.
+/// A relay that names no window predates the field, so it is the older side.
+pub fn relay_refusal_side(relay: Option<RelayVersions>) -> OlderSide {
+    match relay {
+        Some(relay) if RELAY_PROTOCOL.current < relay.minimum => OlderSide::Local,
+        _ => OlderSide::Remote,
+    }
 }
 
 impl RelayResponse {
     /// A refusal with a message cut to its bound.
     pub fn refused(code: RelayRefusalCode, message: &str) -> Self {
-        let mut end = message.len().min(MAX_RELAY_REFUSAL_MESSAGE_BYTES);
-        while !message.is_char_boundary(end) {
-            end -= 1;
-        }
         Self::Refused {
             code,
-            message: message[..end].to_string(),
+            message: bounded_refusal_message(message),
             next_counter: None,
+            supported: None,
+        }
+    }
+
+    /// The refusal of a version outside [`RELAY_PROTOCOL`], naming both versions and the
+    /// relay's window.
+    pub fn version_refused(gap: &VersionGap) -> Self {
+        Self::Refused {
+            code: RelayRefusalCode::Version,
+            message: bounded_refusal_message(&gap.to_string()),
+            next_counter: None,
+            supported: Some(RELAY_PROTOCOL.into()),
         }
     }
 
@@ -1266,8 +1315,18 @@ impl RelayResponse {
             code: RelayRefusalCode::AdminCounter,
             message: "admin counter was already used".to_string(),
             next_counter: Some(last_counter.saturating_add(1)),
+            supported: None,
         }
     }
+}
+
+/// `message` cut to [`MAX_RELAY_REFUSAL_MESSAGE_BYTES`] on a character boundary.
+fn bounded_refusal_message(message: &str) -> String {
+    let mut end = message.len().min(MAX_RELAY_REFUSAL_MESSAGE_BYTES);
+    while !message.is_char_boundary(end) {
+        end -= 1;
+    }
+    message[..end].to_string()
 }
 
 fn check_admin_state(admins: &[String], holder: Option<&RelayEpochHolder>) -> Result<(), String> {

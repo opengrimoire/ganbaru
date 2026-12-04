@@ -19,7 +19,7 @@ use ganbaru_handoff::protocol::MemberEndpoint;
 use ganbaru_handoff::protocol::{MAX_COORDINATOR_ENDPOINTS, MAX_MEMBER_ENDPOINTS};
 use ganbaru_sync::local;
 use ganbaru_sync::{AuthorizationView, Engine, SpaceContext};
-use ganbaru_sync_contracts::{DeviceKind, SpaceId, VersionVector, WriterId};
+use ganbaru_sync_contracts::{DeviceKind, OlderSide, SpaceId, VersionVector, WriterId};
 use sqlx::SqlitePool;
 use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
@@ -320,6 +320,8 @@ pub struct MemberPassOutcome {
     /// What this device knows after a complete exchange with that anchor, which a long poll to
     /// it starts from while the coordinator is away.
     pub anchor_known: Option<VersionVector>,
+    /// Members that refused the exchange over a protocol version, with the older side.
+    pub version_gaps: Vec<(String, OlderSide)>,
 }
 
 /// Exchanges with the members the pass plan picks, at most the device kind's limit at once.
@@ -485,7 +487,12 @@ pub async fn exchange_with_members<H: SyncHost>(
                 fork.writer.to_hex(),
                 fork.keep_through
             ),
-            Err(error) => eprintln!("sync: exchange with member {device_id}: {error}"),
+            Err(error) => {
+                if let Some(side) = ganbaru_handoff::protocol::version_refusal(&error) {
+                    outcome.version_gaps.push((device_id.clone(), side));
+                }
+                eprintln!("sync: exchange with member {device_id}: {error}");
+            }
         }
     }
     if anchor_answered {

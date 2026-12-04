@@ -36,7 +36,8 @@ use ganbaru_handoff::protocol::SyncSeq;
 use ganbaru_handoff::protocol::relay::{
     MAX_RELAY_ADMIN_KEYS, MAX_RELAY_EPOCH_ENTRY_BYTES, MAX_RELAY_PAGE_RECORDS, RELAY_AUTH_DOMAIN,
     RELAY_EPOCH_DOMAIN, RELAY_PAGE_BYTES, RelayAdminCommand, RelayPushOutcome, RelayRefusalCode,
-    RelayRequest, RelayResponse, RelayWriterRange, decode_relay_bytes, encode_relay_bytes,
+    RelayRequest, RelayResponse, RelayVersions, RelayWriterRange, check_relay_version,
+    decode_relay_bytes, encode_relay_bytes, relay_refusal_side,
 };
 use ganbaru_sync::assets::AssetRef;
 use ganbaru_sync::{
@@ -47,8 +48,8 @@ use ganbaru_sync_contracts::bounds::MAX_RELAY_ASSET_BYTES;
 use ganbaru_sync_contracts::ids::parse_hex;
 use ganbaru_sync_contracts::relay::MAX_RELAY_RECORD_BYTES;
 use ganbaru_sync_contracts::{
-    AdminKeyPair, AdminPublicKey, DeviceRole, Envelope, RelayAccessKeyPair, RelayAssetId,
-    ServerMode, SignedCertificate, SpaceId, VersionVector, WriterId,
+    AdminKeyPair, AdminPublicKey, DeviceRole, Envelope, OlderSide, RelayAccessKeyPair,
+    RelayAssetId, ServerMode, SignedCertificate, SpaceId, VersionVector, WriterId,
 };
 use serde::Serialize;
 use sqlx::{Connection as _, SqliteConnection, SqlitePool};
@@ -179,8 +180,12 @@ pub enum RelayProblem {
     /// No relay address answered, the pinned certificate did not match, or the relay did not
     /// answer in time.
     Unreachable,
-    /// The relay speaks another protocol version; one side needs an update.
-    Incompatible,
+    /// The relay speaks an older protocol version than this build reads, so the relay needs an
+    /// update.
+    RelayNeedsUpdate,
+    /// The relay speaks a newer protocol version than this build reads, so this device needs an
+    /// update.
+    DeviceNeedsUpdate,
     /// The relay holds no space or mailbox with this id: it was never claimed or created, or it
     /// was removed.
     NotClaimed,
@@ -234,10 +239,11 @@ pub enum RelayProblem {
 }
 
 impl RelayProblem {
-    /// The problem a relay refusal reports.
+    /// The problem a relay refusal reports. A version refusal that names no window is read as
+    /// one from a relay older than the window field, see [`relay_refusal_side`].
     fn of_refusal(code: RelayRefusalCode) -> Self {
         match code {
-            RelayRefusalCode::Version => Self::Incompatible,
+            RelayRefusalCode::Version => Self::of_version_refusal(None),
             RelayRefusalCode::UnknownSpace | RelayRefusalCode::UnknownMailbox => Self::NotClaimed,
             RelayRefusalCode::SpaceExists | RelayRefusalCode::MailboxExists => Self::AlreadyClaimed,
             RelayRefusalCode::Token => Self::SetupCodeRefused,
@@ -263,12 +269,40 @@ impl RelayProblem {
         }
     }
 
+    /// The problem of a version refusal from a relay that reads `supported`.
+    pub fn of_version_refusal(supported: Option<RelayVersions>) -> Self {
+        match relay_refusal_side(supported) {
+            OlderSide::Local => Self::DeviceNeedsUpdate,
+            OlderSide::Remote => Self::RelayNeedsUpdate,
+        }
+    }
+
+    /// The problem of a relay that answered with `version`, `None` when this build reads it.
+    pub fn of_answered_version(version: u16) -> Option<Self> {
+        check_relay_version(version)
+            .err()
+            .map(|gap| match gap.older() {
+                OlderSide::Local => Self::DeviceNeedsUpdate,
+                OlderSide::Remote => Self::RelayNeedsUpdate,
+            })
+    }
+
+    /// Which side a version problem asks to update, `None` for any other problem.
+    pub fn older_side(self) -> Option<OlderSide> {
+        match self {
+            Self::DeviceNeedsUpdate => Some(OlderSide::Local),
+            Self::RelayNeedsUpdate => Some(OlderSide::Remote),
+            _ => None,
+        }
+    }
+
     /// Whether a fault reporting this problem means the relay answered, so it counts as
     /// contact with the relay.
     pub fn relay_answered(self) -> bool {
         matches!(
             self,
-            Self::Incompatible
+            Self::RelayNeedsUpdate
+                | Self::DeviceNeedsUpdate
                 | Self::NotClaimed
                 | Self::AlreadyClaimed
                 | Self::SetupCodeRefused
@@ -1227,6 +1261,15 @@ fn vector_to_relay(vector: &VersionVector) -> Vec<SyncSeq> {
 
 fn unexpected(expected: &str, response: &RelayResponse) -> RelayError {
     match response {
+        RelayResponse::Refused {
+            code: RelayRefusalCode::Version,
+            message,
+            supported,
+            ..
+        } => RelayError::new(
+            RelayProblem::of_version_refusal(*supported),
+            format!("the relay refused this build's protocol version: {message}"),
+        ),
         RelayResponse::Refused { code, message, .. } => RelayError::new(
             RelayProblem::of_refusal(*code),
             format!("the relay refused the request ({code:?}): {message}"),
@@ -1287,6 +1330,7 @@ async fn begin(
 #[cfg(test)]
 mod unit_tests {
     use super::*;
+    use ganbaru_handoff::protocol::relay::RELAY_PROTOCOL_VERSION;
 
     fn writer(byte: u8) -> WriterId {
         WriterId::from_bytes([byte; ganbaru_sync_contracts::ids::ID_BYTES])
@@ -1326,7 +1370,31 @@ mod unit_tests {
     fn relay_refusals_map_to_problems_and_count_as_contact() {
         assert_eq!(
             RelayProblem::of_refusal(RelayRefusalCode::Version),
-            RelayProblem::Incompatible
+            RelayProblem::RelayNeedsUpdate
+        );
+        let newer_relay = RelayVersions {
+            minimum: RELAY_PROTOCOL_VERSION + 1,
+            current: RELAY_PROTOCOL_VERSION + 1,
+        };
+        assert_eq!(
+            RelayProblem::of_version_refusal(Some(newer_relay)),
+            RelayProblem::DeviceNeedsUpdate
+        );
+        let older_relay = RelayVersions {
+            minimum: RELAY_PROTOCOL_VERSION - 1,
+            current: RELAY_PROTOCOL_VERSION - 1,
+        };
+        assert_eq!(
+            RelayProblem::of_version_refusal(Some(older_relay)),
+            RelayProblem::RelayNeedsUpdate
+        );
+        assert_eq!(
+            RelayProblem::of_answered_version(RELAY_PROTOCOL_VERSION + 1),
+            Some(RelayProblem::DeviceNeedsUpdate)
+        );
+        assert_eq!(
+            RelayProblem::of_answered_version(RELAY_PROTOCOL_VERSION),
+            None
         );
         assert_eq!(
             RelayProblem::of_refusal(RelayRefusalCode::Token),

@@ -405,6 +405,8 @@ export const vaultHandoff = {
   blockerTerminal: "Cierra las terminales de Chat en ejecución antes de mover la bóveda.",
   blockerFocus: "Termina o detén la sesión activa de Pomodoro antes de mover la bóveda.",
   blockerTransfer: "Termina o reintenta primero la transferencia actual de la bóveda.",
+  thisDeviceNeedsUpdate: "Este dispositivo necesita una actualización antes de vincularse con una versión más reciente de Ganbaru.",
+  otherDeviceNeedsUpdate: "El dispositivo o servidor con el que vinculas necesita una actualización para funcionar con esta versión de Ganbaru.",
   incompatibleVersions:
     "Actualiza Ganbaru en ambos dispositivos antes de vincular o transferir datos. Sus formatos de datos son diferentes.",
   differentCoordinator:

@@ -89,10 +89,14 @@ impl Connection {
             space: self.space.to_hex(),
         };
         match self.request(&request).await? {
-            RelayResponse::Welcome { protocol_version }
-                if protocol_version == RELAY_PROTOCOL_VERSION =>
-            {
-                Ok(())
+            RelayResponse::Welcome { protocol_version } => {
+                match RelayProblem::of_answered_version(protocol_version) {
+                    None => Ok(()),
+                    Some(problem) => Err(RelayError::new(
+                        problem,
+                        format!("the relay answered with protocol version {protocol_version}"),
+                    )),
+                }
             }
             other => Err(unexpected("Welcome", &other)),
         }

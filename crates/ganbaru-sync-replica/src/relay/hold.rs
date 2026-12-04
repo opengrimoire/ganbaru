@@ -15,7 +15,7 @@ impl RelayProblem {
     /// next pass asks again.
     pub fn hold_ms(self) -> Option<u64> {
         match self {
-            Self::Incompatible => Some(INCOMPATIBLE_HOLD_MS),
+            Self::RelayNeedsUpdate | Self::DeviceNeedsUpdate => Some(INCOMPATIBLE_HOLD_MS),
             _ => None,
         }
     }
@@ -80,7 +80,7 @@ mod tests {
     fn a_version_refusal_holds_the_same_relay_until_the_hold_ends() {
         let relay = target(4433);
         let mut hold = RelayHold::default();
-        hold.record(&relay, Some(RelayProblem::Incompatible), 1_000);
+        hold.record(&relay, Some(RelayProblem::RelayNeedsUpdate), 1_000);
         assert!(hold.holds(&relay, 1_000));
         assert!(hold.holds(&relay, 1_000 + INCOMPATIBLE_HOLD_MS - 1));
         assert!(!hold.holds(&relay, 1_000 + INCOMPATIBLE_HOLD_MS));
@@ -89,7 +89,7 @@ mod tests {
     #[test]
     fn another_relay_in_the_settings_is_asked_at_once() {
         let mut hold = RelayHold::default();
-        hold.record(&target(4433), Some(RelayProblem::Incompatible), 1_000);
+        hold.record(&target(4433), Some(RelayProblem::RelayNeedsUpdate), 1_000);
         assert!(!hold.holds(&target(4434), 1_001));
         let mut other_pin = target(4433);
         other_pin.certificate_fingerprint = [8; 32];
@@ -100,7 +100,7 @@ mod tests {
     fn problems_a_retry_can_change_and_answered_attempts_hold_nothing() {
         let relay = target(4433);
         let mut hold = RelayHold::default();
-        hold.record(&relay, Some(RelayProblem::Incompatible), 1_000);
+        hold.record(&relay, Some(RelayProblem::RelayNeedsUpdate), 1_000);
         hold.record(&relay, None, 2_000);
         assert!(!hold.holds(&relay, 2_001));
         for problem in [
@@ -118,8 +118,8 @@ mod tests {
     fn a_problem_is_logged_once_until_it_changes() {
         let relay = target(4433);
         let mut hold = RelayHold::default();
-        assert!(hold.record(&relay, Some(RelayProblem::Incompatible), 1));
-        assert!(!hold.record(&relay, Some(RelayProblem::Incompatible), 2));
+        assert!(hold.record(&relay, Some(RelayProblem::RelayNeedsUpdate), 1));
+        assert!(!hold.record(&relay, Some(RelayProblem::RelayNeedsUpdate), 2));
         assert!(hold.record(&relay, Some(RelayProblem::Unreachable), 3));
         assert!(!hold.record(&relay, None, 4));
         assert!(hold.record(&relay, Some(RelayProblem::Unreachable), 5));

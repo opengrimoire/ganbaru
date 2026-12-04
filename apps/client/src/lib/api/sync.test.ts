@@ -77,6 +77,16 @@ function validStatus(): Record<string, unknown> {
     displacedVersions: 4,
     anchorUnreachableSinceMs: 700,
     relay: validRelay(),
+    versions: validVersions(),
+  };
+}
+
+function validVersions(): Record<string, unknown> {
+  return {
+    thisDevice: ["linkedDevice", "heldOperations"],
+    olderDevices: [{ deviceId: "device-d", deviceLabel: "Desk", ownDevice: false }],
+    serverNeedsUpdate: true,
+    relayNeedsUpdate: false,
   };
 }
 
@@ -120,6 +130,7 @@ describe("sync API boundary", () => {
       displacedVersions: 4,
       anchorUnreachableSinceMs: 700,
       relay: validRelay(),
+      versions: validVersions(),
     });
   });
 
@@ -194,6 +205,13 @@ describe("sync API boundary", () => {
 
   it("maps the off status of an unlinked vault", () => {
     expect(mapSyncStatus({ ...OFF_SYNC_STATUS, held: { ...OFF_SYNC_STATUS.held } })).toEqual(OFF_SYNC_STATUS);
+  });
+
+  it("refuses version problems that are missing or name an unknown source", () => {
+    expect(() => mapSyncStatus({ ...validStatus(), versions: undefined })).toThrow();
+    expect(() => mapSyncStatus({ ...validStatus(), versions: { ...validVersions(), thisDevice: ["calendar"] } })).toThrow();
+    expect(() => mapSyncStatus({ ...validStatus(), versions: { ...validVersions(), olderDevices: [{}] } })).toThrow();
+    expect(() => mapSyncStatus({ ...validStatus(), versions: { ...validVersions(), serverNeedsUpdate: "yes" } })).toThrow();
   });
 
   it("maps a known error code", () => {

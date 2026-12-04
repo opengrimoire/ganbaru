@@ -200,7 +200,8 @@ impl DepositError {
                 RelayProblem::MailboxFull
                     | RelayProblem::NotClaimed
                     | RelayProblem::Busy
-                    | RelayProblem::Incompatible
+                    | RelayProblem::RelayNeedsUpdate
+                    | RelayProblem::DeviceNeedsUpdate
             )
     }
 }
@@ -209,7 +210,8 @@ fn request_error(error: RelayError) -> ContactsError {
     match error.problem {
         RelayProblem::MailboxFull => ContactsError::MailboxFull(error.detail),
         RelayProblem::Unreachable
-        | RelayProblem::Incompatible
+        | RelayProblem::RelayNeedsUpdate
+        | RelayProblem::DeviceNeedsUpdate
         | RelayProblem::NotClaimed
         | RelayProblem::Busy => ContactsError::RecipientUnreachable(error.detail),
         _ => ContactsError::Failed(error.detail),

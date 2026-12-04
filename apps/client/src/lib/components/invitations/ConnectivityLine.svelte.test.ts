@@ -95,8 +95,8 @@ describe("ConnectivityLine", () => {
   });
 
   it("names a server on another version without a retry that would fail the same way", () => {
-    show({ kind: "failing", problem: "incompatible", passAtMs: 1 });
-    expect(document.body.textContent).toContain("Server needs an update");
+    show({ kind: "failing", problem: "relayNeedsUpdate", passAtMs: 1 });
+    expect(document.body.textContent).toContain("Your server needs an update");
     expect(document.querySelector("[data-notice-retry]")).toBeNull();
   });
 

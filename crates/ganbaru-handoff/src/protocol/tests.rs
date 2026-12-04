@@ -566,6 +566,44 @@ fn compatibility_requires_the_same_database_migration_set() {
     assert!(error.contains("compatibility mismatch"));
     assert!(error.contains("test"));
     assert!(error.contains("newer"));
+    assert!(error.contains("update Ganbaru on both devices"));
+}
+
+#[test]
+fn a_migration_mismatch_names_the_side_with_the_older_release() {
+    let mut local = test_compatibility();
+    local.app_version = "0.4.2".to_string();
+    let mut remote = local.clone();
+    remote.app_version = "0.5.0".to_string();
+    remote.database_schema_sha256 = "b".repeat(64);
+
+    let dialing = ensure_compatible(&local, &remote).unwrap_err();
+    assert_eq!(version_refusal(&dialing), Some(OlderSide::Local));
+    assert_eq!(
+        version_refusal(&ensure_compatible(&remote, &local).unwrap_err()),
+        Some(OlderSide::Remote)
+    );
+    // The answering side words its error for the dialer, which is the newer side here.
+    let served = ensure_compatible_served(&local, &remote).unwrap_err();
+    assert_eq!(version_refusal(&served), Some(OlderSide::Remote));
+    assert!(served.contains("0.4.2") && served.contains("0.5.0"));
+}
+
+#[test]
+fn app_versions_order_by_release_and_put_a_prerelease_first() {
+    use std::cmp::Ordering;
+    assert_eq!(
+        compare_app_versions("0.4.2", "0.10.0"),
+        Some(Ordering::Less)
+    );
+    assert_eq!(
+        compare_app_versions("1.0.0", "1.0.0-beta.2"),
+        Some(Ordering::Greater)
+    );
+    assert_eq!(compare_app_versions("v1.2.3+build.7", "1.2.3"), None);
+    assert_eq!(compare_app_versions("1.0.0-alpha", "1.0.0-beta"), None);
+    assert_eq!(compare_app_versions("test", "1.0.0"), None);
+    assert_eq!(compare_app_versions("1.0", "1.0.1"), None);
 }
 
 #[test]

@@ -400,7 +400,7 @@ impl SetupRoute {
         let local = local_compatibility(self.version);
         let admissible = metadata
             .validate()
-            .and_then(|()| protocol::ensure_compatible(&local, &metadata.compatibility))
+            .and_then(|()| protocol::ensure_compatible_served(&local, &metadata.compatibility))
             .and_then(|()| {
                 if metadata.vault_id != vault_id {
                     return Err("the snapshot belongs to another vault".to_string());

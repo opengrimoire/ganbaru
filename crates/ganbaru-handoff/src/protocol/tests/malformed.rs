@@ -823,3 +823,74 @@ fn mutated_frames_never_panic_and_never_skip_validation() {
     check_mutations(relay_requests(), &mut XorShift::new(0x4a0d_0002));
     check_mutations(relay_responses(), &mut XorShift::new(0x4a0d_0003));
 }
+
+#[test]
+fn a_served_frame_of_another_version_names_the_side_that_needs_an_update() {
+    let message = sync_messages()
+        .into_iter()
+        .find(|message| object_of(message).contains_key("protocol_version"))
+        .expect("a sync message with a protocol version");
+    let read = |object: &serde_json::Map<String, Value>| {
+        let body = serde_json::to_vec(object).unwrap();
+        let mut frame = (body.len() as u32).to_be_bytes().to_vec();
+        frame.extend_from_slice(&body);
+        RUNTIME.with(|runtime| {
+            runtime.block_on(read_served_control(&mut &frame[..], MAX_CONTROL_BYTES))
+        })
+    };
+    assert_eq!(read(&object_of(&message)), Ok(message.clone()));
+
+    // A newer device may send a kind this build does not know; its version still tells.
+    let mut newer = object_of(&message);
+    newer.insert(
+        "protocol_version".to_string(),
+        Value::from(PROTOCOL_VERSION + 1),
+    );
+    newer.insert("kind".to_string(), Value::from("ArrivesInALaterVersion"));
+    let error = read(&newer).unwrap_err();
+    assert!(matches!(error, ControlReadError::Version(_)), "{error}");
+    assert_eq!(
+        error.code(),
+        crate::protocol::anchor::SERVER_NEEDS_UPDATE_CODE
+    );
+
+    let mut older = object_of(&message);
+    older.insert(
+        "protocol_version".to_string(),
+        Value::from(PROTOCOL_VERSION - 1),
+    );
+    let error = read(&older).unwrap_err();
+    assert_eq!(
+        error.code(),
+        crate::protocol::anchor::DEVICE_NEEDS_UPDATE_CODE
+    );
+    assert!(
+        error
+            .to_string()
+            .contains(&format!("{}", PROTOCOL_VERSION - 1))
+    );
+
+    let mut unknown = object_of(&message);
+    unknown.insert("kind".to_string(), Value::from("ArrivesInALaterVersion"));
+    assert_eq!(read(&unknown).unwrap_err().code(), MALFORMED_CONTROL_CODE);
+}
+
+#[test]
+fn a_version_refusal_is_read_from_the_error_text_of_the_answer() {
+    use crate::protocol::anchor::{DEVICE_NEEDS_UPDATE_CODE, SERVER_NEEDS_UPDATE_CODE};
+    use ganbaru_sync_contracts::OlderSide;
+    assert_eq!(
+        version_refusal(&format!("sync hello: {DEVICE_NEEDS_UPDATE_CODE}: too old")),
+        Some(OlderSide::Local)
+    );
+    assert_eq!(
+        version_refusal(&format!("{SERVER_NEEDS_UPDATE_CODE}: too old")),
+        Some(OlderSide::Remote)
+    );
+    assert_eq!(
+        version_refusal(&format!(
+            "{MALFORMED_CONTROL_CODE}: device_needs_update later"
+        )),
+        None
+    );
+}

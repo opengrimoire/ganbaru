@@ -244,9 +244,13 @@ export const collaboration = {
       own: "Server unreachable",
       others: "Owner's server unreachable",
     },
-    incompatible: {
-      own: "Server needs an update",
+    relayNeedsUpdate: {
+      own: "Your server needs an update",
       others: "Owner's server needs an update",
+    },
+    deviceNeedsUpdate: {
+      own: "This device needs an update to reach your server",
+      others: "This device needs an update to reach the owner's server",
     },
     accessRefused: {
       own: "Server refused this device",

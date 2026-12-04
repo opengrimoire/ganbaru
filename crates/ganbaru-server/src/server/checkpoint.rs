@@ -7,9 +7,9 @@
 use super::{Next, Phase, Session, bad_request, refused, store_failure, unix_time_ms};
 use crate::store::CheckpointOffer;
 use ganbaru_handoff::protocol::relay::{
-    RELAY_CHECKPOINT_CHUNK_BYTES, RELAY_PROTOCOL_VERSION, RelayCheckpointLocator,
-    RelayCheckpointSecret, RelayRefusalCode, RelayRequest, RelayResponse, decode_relay_bytes,
-    decode_relay_fixed, encode_relay_bytes,
+    RELAY_CHECKPOINT_CHUNK_BYTES, RelayCheckpointLocator, RelayCheckpointSecret, RelayRefusalCode,
+    RelayRequest, RelayResponse, check_relay_version, decode_relay_bytes, decode_relay_fixed,
+    encode_relay_bytes,
 };
 use ganbaru_sync_contracts::SpaceId;
 
@@ -81,8 +81,8 @@ impl Session {
         locator: &str,
         secret: &str,
     ) -> (RelayResponse, Next) {
-        if protocol_version != RELAY_PROTOCOL_VERSION {
-            return refused(RelayRefusalCode::Version, "unsupported relay protocol");
+        if let Err(gap) = check_relay_version(protocol_version) {
+            return (RelayResponse::version_refused(&gap), Next::Close);
         }
         if !self
             .shared

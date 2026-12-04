@@ -61,7 +61,9 @@
     const mode = server.mode === "relay" ? t("sync.server.relay") : t("sync.server.anchor");
     if (!server.probe) return mode;
     if (server.probe.compatible) return t("sync.server.connected", mode);
-    return server.probe.protocolVersion === null && server.probe.problem !== "incompatible" ? t("sync.server.unreachable") : t("sync.server.needsUpdate");
+    if (server.probe.problem === "deviceNeedsUpdate") return t("sync.versions.thisDevice");
+    if (server.probe.problem === "relayNeedsUpdate") return t("sync.versions.server");
+    return server.probe.protocolVersion === null ? t("sync.server.unreachable") : t("sync.versions.server");
   });
 
   /** Counts status reads, so only the newest one settles the view and ends the loading state. */

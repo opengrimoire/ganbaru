@@ -53,7 +53,9 @@ impl RelayNamingProblem {
             RelayProblem::AdminRefused => Self::NotClaimant,
             // The relay holds the space without accepting a key of it.
             RelayProblem::AccessRefused | RelayProblem::AlreadyClaimed => Self::TakenByOther,
-            RelayProblem::Refused | RelayProblem::Incompatible => Self::Refused,
+            RelayProblem::Refused
+            | RelayProblem::RelayNeedsUpdate
+            | RelayProblem::DeviceNeedsUpdate => Self::Refused,
             other => Self::Fault(other),
         }
     }

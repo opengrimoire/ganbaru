@@ -9,13 +9,13 @@ use super::member::{HandshakeAdmission, refuse};
 use super::{
     COORDINATOR_BUSY_CODE, CoordinatorListener, LanAdmission, MEMBERSHIP_REVOKED_CODE,
     MemberAdmissionSource, Peer, Routes, TLS_HANDSHAKE_TIMEOUT, accept_connections, accept_tls,
-    admitted_local_address, load_tls_identity, send_error, timeout_control,
+    admitted_local_address, load_tls_identity, refuse_unread, send_error, timeout_control,
 };
 use crate::hub::SyncHub;
 use crate::peers::admission::{MemberAdmission, MemberRefusal};
 use ganbaru_handoff::dial::LoopbackPolicy;
 use ganbaru_handoff::pairing::{PairingManager, TlsIdentity, certificate_fingerprint};
-use ganbaru_handoff::protocol::{self, ControlMessage, read_control_limited, write_control};
+use ganbaru_handoff::protocol::{self, ControlMessage, read_served_control, write_control};
 use ganbaru_handoff::tls::PinnedClientVerifier;
 use rustls::pki_types::CertificateDer;
 use std::collections::BTreeSet;
@@ -224,10 +224,15 @@ async fn handle_connection<R: Routes>(
     } else {
         protocol::MAX_UNAUTHENTICATED_CONTROL_BYTES
     };
-    let request = match timeout_control(read_control_limited(&mut stream, control_limit)).await {
+    let request = match timeout_control(read_served_control(&mut stream, control_limit)).await {
         Ok(request) => request,
         Err(error) => {
-            return send_error(&mut stream, "malformed_control", &error, false).await;
+            let peer = authenticated
+                .is_some()
+                .then(|| manager.authenticated_peer(peer_certificate.as_ref()).ok())
+                .flatten();
+            let device_id = peer.as_ref().map(|peer| peer.device_id.as_str());
+            return refuse_unread(&mut stream, &error, hub.as_ref(), device_id).await;
         }
     };
 

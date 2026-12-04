@@ -86,6 +86,17 @@ describe("formatHandoffError", () => {
     )).toBe("vaultHandoff.incompatibleVersions");
   });
 
+  it("names the side that needs an update when the versions order", () => {
+    expect(formatHandoffError(
+      "handoff compatibility mismatch between Ganbaru 0.4.2 and 0.5.0: device_needs_update",
+      t,
+    )).toBe("vaultHandoff.thisDeviceNeedsUpdate");
+    expect(formatHandoffError(
+      "handoff compatibility mismatch between Ganbaru 0.5.0 and 0.4.2: server_needs_update",
+      t,
+    )).toBe("vaultHandoff.otherDeviceNeedsUpdate");
+  });
+
   it("explains that another coordinator must be unlinked first", () => {
     expect(formatHandoffError(
       "this device is already linked to another coordinator",

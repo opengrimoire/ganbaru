@@ -191,6 +191,19 @@ fn discovered_record(service: &ResolvedService, expected: &[String]) -> Option<D
     })
 }
 
+/// Logs the record versions a browse found but this build does not read, so a device left out of discovery by a
+/// version gap is told apart from one that is not on the network.
+fn log_unread_versions(role: &str, records: &[DiscoveredRecord]) {
+    let versions = discovery::unread_versions(records);
+    if !versions.is_empty() {
+        eprintln!(
+            "{role} discovery: skipped records of version {} (this build reads {})",
+            versions.join(", "),
+            discovery::TXT_VERSION
+        );
+    }
+}
+
 fn since_epoch(now: SystemTime) -> Duration {
     now.duration_since(SystemTime::UNIX_EPOCH)
         .unwrap_or_default()
@@ -534,6 +547,7 @@ pub(crate) async fn discover_coordinator(pin: &CoordinatorPin) -> Vec<SocketAddr
             Vec::new()
         }
     };
+    log_unread_versions("coordinator", &records);
     state.record(
         discovery::match_candidates(&expected, &records),
         Instant::now(),
@@ -641,6 +655,7 @@ pub(crate) async fn discover_members(
             Vec::new()
         }
     };
+    log_unread_versions("member", &records);
     state.record(
         discovery::attribute_candidates(&keys, members, &records, now_since_epoch.as_secs()),
         Instant::now(),

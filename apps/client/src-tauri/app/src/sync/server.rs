@@ -3,7 +3,6 @@
 //! through the replica relay API; the server configuration entry runs through the service as an
 //! authority action, and an anchor server is set up in `anchor_server`.
 
-use ganbaru_handoff::protocol::relay::RELAY_PROTOCOL_VERSION;
 use ganbaru_sync::local;
 use ganbaru_sync_contracts::ServerMode;
 use ganbaru_sync_contracts::ids::hex;
@@ -142,7 +141,8 @@ pub struct SyncServerProbe {
     pub protocol_version: Option<u16>,
     /// Whether this build speaks that protocol version.
     pub compatible: bool,
-    /// Why the probe failed, `None` when the relay answered.
+    /// Why the probe failed, or which side needs an update when the relay answered with a
+    /// version this build does not speak; `None` when it answered in a version this build speaks.
     pub problem: Option<RelayProblem>,
 }
 
@@ -150,11 +150,14 @@ impl SyncServerProbe {
     /// The probe result of `outcome`.
     fn of(outcome: Result<u16, RelayError>) -> Self {
         match outcome {
-            Ok(version) => Self {
-                protocol_version: Some(version),
-                compatible: version == RELAY_PROTOCOL_VERSION,
-                problem: None,
-            },
+            Ok(version) => {
+                let problem = RelayProblem::of_answered_version(version);
+                Self {
+                    protocol_version: Some(version),
+                    compatible: problem.is_none(),
+                    problem,
+                }
+            }
             Err(error) => {
                 eprintln!("sync server probe: {}", error.detail);
                 Self {
@@ -573,6 +576,7 @@ pub async fn sync_server_status<R: Runtime>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ganbaru_handoff::protocol::relay::RELAY_PROTOCOL_VERSION;
     #[cfg(desktop)]
     use ganbaru_handoff::protocol::relay::{RELAY_SETUP_TOKEN_BYTES, RelaySetupToken};
 
@@ -598,6 +602,9 @@ mod tests {
         assert_eq!(answered.problem, None);
         let newer = SyncServerProbe::of(Ok(RELAY_PROTOCOL_VERSION + 1));
         assert!(!newer.compatible);
+        assert_eq!(newer.problem, Some(RelayProblem::DeviceNeedsUpdate));
+        let older = SyncServerProbe::of(Ok(RELAY_PROTOCOL_VERSION - 1));
+        assert_eq!(older.problem, Some(RelayProblem::RelayNeedsUpdate));
         let silent = SyncServerProbe::of(Err(RelayError::new(
             RelayProblem::Unreachable,
             "no address answered",

@@ -6,7 +6,7 @@
 
 use ganbaru_handoff::dial::{LoopbackPolicy, admit_inbound_peer};
 use ganbaru_handoff::pairing::{PairingManager, TlsIdentity};
-use ganbaru_handoff::protocol::{ControlMessage, write_control};
+use ganbaru_handoff::protocol::{ControlMessage, ControlReadError, write_control};
 use rustls::pki_types::CertificateDer;
 use std::future::Future;
 use std::net::{IpAddr, SocketAddr};
@@ -32,6 +32,7 @@ pub use listener::CoordinatorListener;
 pub use member::{MemberAdmissionSource, MemberServices, serve_member};
 pub use server::{PreAuthGate, PreAuthPolicy, ServerServices, serve_server};
 
+use crate::hub::SyncHub;
 use crate::peers::admission::MemberAdmission;
 use limits::ConnectionLimits;
 
@@ -188,12 +189,12 @@ impl<A: Routes, B: Routes> Routes for (A, B) {
     }
 }
 /// Runs one control frame read or write within [`CONTROL_TIMEOUT`].
-pub async fn timeout_control<T>(
-    future: impl Future<Output = Result<T, String>>,
-) -> Result<T, String> {
+pub async fn timeout_control<T, E: From<String>>(
+    future: impl Future<Output = Result<T, E>>,
+) -> Result<T, E> {
     tokio::time::timeout(CONTROL_TIMEOUT, future)
         .await
-        .map_err(|_| "handoff control message timed out".to_string())?
+        .map_err(|_| E::from("handoff control message timed out".to_string()))?
 }
 
 /// Completes the server side of a TLS handshake on `socket` within `timeout`.
@@ -301,6 +302,24 @@ where
         },
     ))
     .await
+}
+
+/// Answers a first control frame that could not be read. A version gap answers with the code
+/// that names the side needing an update and, for linked device `device_id`, is recorded on
+/// `hub` so this device's sync status names it too; anything else is a malformed frame.
+pub async fn refuse_unread<W>(
+    writer: &mut W,
+    error: &ControlReadError,
+    hub: Option<&SyncHub>,
+    device_id: Option<&str>,
+) -> Result<(), String>
+where
+    W: tokio::io::AsyncWrite + Unpin,
+{
+    if let (ControlReadError::Version(gap), Some(hub), Some(device_id)) = (error, hub, device_id) {
+        hub.note_version_gap(device_id, gap.older());
+    }
+    send_error(writer, error.code(), &error.to_string(), false).await
 }
 
 #[cfg(test)]

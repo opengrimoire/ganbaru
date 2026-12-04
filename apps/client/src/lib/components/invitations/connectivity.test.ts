@@ -82,7 +82,7 @@ describe("connectivityLine", () => {
   });
 
   it("tells a busy server from one that does not answer or runs another version", () => {
-    for (const problem of ["busy", "unreachable", "incompatible"] as const) {
+    for (const problem of ["busy", "unreachable", "relayNeedsUpdate", "deviceNeedsUpdate"] as const) {
       expect(line({ kind: "failing", problem, passAtMs: 1 })).toEqual({ kind: "stalled", problem, own: true });
       expect(line({ kind: "unnamed", reason: problem })).toEqual({ kind: "stalled", problem, own: true });
     }
@@ -97,7 +97,7 @@ describe("connectivityLine", () => {
   it("says why the owner's server did not take the item, with the review on a computer", () => {
     for (const reason of RELAY_UNNAMED_REASONS) {
       expect(line({ kind: "unnamed", reason }, { isOwner: false })).toBeNull();
-      if (reason === "unreachable" || reason === "busy" || reason === "incompatible") continue;
+      if (["unreachable", "busy", "relayNeedsUpdate", "deviceNeedsUpdate"].includes(reason)) continue;
       for (const desktop of [true, false]) {
         expect(line({ kind: "unnamed", reason }, { desktop })).toEqual({ kind: "refused", reason, canReview: desktop });
       }
@@ -110,7 +110,8 @@ describe("connectivityRetries", () => {
     expect(connectivityRetries({ kind: "stalled", problem: "unreachable", own: true })).toBe(true);
     expect(connectivityRetries({ kind: "stalled", problem: "accessRefused", own: false })).toBe(true);
     expect(connectivityRetries({ kind: "refused", reason: "failed", canReview: true })).toBe(true);
-    expect(connectivityRetries({ kind: "stalled", problem: "incompatible", own: true })).toBe(false);
+    expect(connectivityRetries({ kind: "stalled", problem: "relayNeedsUpdate", own: true })).toBe(false);
+    expect(connectivityRetries({ kind: "stalled", problem: "deviceNeedsUpdate", own: false })).toBe(false);
     expect(connectivityRetries({ kind: "paused" })).toBe(false);
     expect(connectivityRetries({ kind: "setUp" })).toBe(false);
   });

@@ -117,6 +117,12 @@ pub trait SyncHost: Clone + Send + Sync + 'static {
         async {}
     }
 
+    /// Whether contact mailbox messages of a newer version wait in the vault for an update of
+    /// this device. A host without a contact mailbox has none.
+    fn mailbox_awaits_update(&self) -> impl Future<Output = bool> + Send {
+        async { false }
+    }
+
     /// Whether this host is a headless always-on server, which links no device on its own: it
     /// keeps enrolled devices it has no link to, and its log does not wait for members to return.
     fn is_server(&self) -> bool {

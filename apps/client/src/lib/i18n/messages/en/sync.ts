@@ -21,6 +21,24 @@ export const sync = {
     `${count} ${count === 1 ? "change needs" : "changes need"} a newer version of Ganbaru`,
   heldNewerManifest: (count: number) =>
     `${count} ${count === 1 ? "change comes" : "changes come"} from a newer data layout. Update Ganbaru on this device.`,
+  versions: {
+    thisDevice: "This device needs an update",
+    device: (device: string) => `${device} needs an update`,
+    devices: "Some linked devices need an update",
+    server: "Your server needs an update",
+    relay: "Your relay needs an update",
+    newer: {
+      linkedDevice: "This device needs an update to sync with a linked device that runs a newer version.",
+      anchorServer: "This device needs an update to sync with your anchor server.",
+      relay: "This device needs an update to sync with your relay.",
+      heldOperations: "This device needs an update to apply changes made in a newer version.",
+      mailboxMessages: "This device needs an update to read some messages from your contacts.",
+    },
+    olderDevice: (device: string) => `${device} needs an update to sync with this device.`,
+    olderServer: "Your anchor server needs an update to sync with this device.",
+    olderRelay: "Your relay needs an update to sync with this device.",
+    checkUpdates: "Check for updates",
+  },
   heldInvalid: (count: number) =>
     `${count} ${count === 1 ? "change was" : "changes were"} rejected because ${count === 1 ? "it was" : "they were"} invalid`,
   conflicts: (count: number) =>
@@ -99,10 +117,8 @@ export const sync = {
     endpoints: (addresses: string) => `Address: ${addresses}`,
     fingerprint: (fingerprint: string) => `Certificate: ${fingerprint}`,
     reachable: (version: number) => `Reachable, protocol version ${version}`,
-    incompatible: (version: number) => `Reachable, but it uses protocol version ${version}. Update Ganbaru or the relay.`,
     unreachable: "Not reachable right now",
     connected: (kind: string) => `${kind}, connected`,
-    needsUpdate: "Needs an update to match this version of Ganbaru",
     changing: "Working on the server…",
     waiting: "Waiting for the anchor to confirm it",
     checking: "Checking the server…",
@@ -131,7 +147,8 @@ export const sync = {
     },
     problems: {
       unreachable: "The relay could not be reached, or its certificate did not match. If it has a firewall, allow its port (43823 by default).",
-      incompatible: "The relay uses another protocol version. Update Ganbaru or the relay.",
+      relayNeedsUpdate: "Your server needs an update to sync with this version of Ganbaru.",
+      deviceNeedsUpdate: "This device needs an update to sync with your server.",
       notClaimed: "The relay does not hold this vault. An admin may have removed it from the relay.",
       alreadyClaimed: "The relay already holds this vault.",
       setupCodeRefused: "The relay refused the setup code. It may have expired or been used already; ask the relay for a new one.",

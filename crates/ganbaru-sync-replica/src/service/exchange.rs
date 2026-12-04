@@ -18,7 +18,7 @@ use crate::quarantine::Quarantine;
 use crate::records::RecordLink;
 use crate::writer::ActiveWriter;
 use ganbaru_handoff::pairing::PairingManager;
-use ganbaru_handoff::protocol::SyncRefusalCode;
+use ganbaru_handoff::protocol::{self, SyncRefusalCode};
 use ganbaru_sync_contracts::VersionVector;
 use std::collections::BTreeSet;
 
@@ -162,6 +162,7 @@ impl ServiceState {
                     let members = self
                         .exchange_members(session, &wait, quarantine.devices(), &listening, true)
                         .await;
+                    note_member_gaps(view, &members);
                     self.anchor_link = members.anchor;
                     if members.pulled > 0 {
                         // Apply what members brought, then exchange it with the coordinator.
@@ -223,6 +224,12 @@ impl ServiceState {
         let members = self
             .exchange_members(session, &wait, quarantined, listening, false)
             .await;
+        note_member_gaps(view, &members);
+        if let Some(side) = protocol::version_refusal(&error)
+            && let Ok(Some(pin)) = wait.transport.manager.coordinator_pin()
+        {
+            view.version_notes.note_device(&pin.device_id, side);
+        }
         view.set_phase(SyncPhase::offline(error));
         self.anchor_link = members.anchor;
         let (Some(anchor), Some(known)) = (self.anchor_link.as_ref(), members.anchor_known) else {
@@ -389,5 +396,12 @@ impl ServiceState {
             Next::Online(_) if transfer.more => Next::Continue,
             next => next,
         }
+    }
+}
+
+/// Notes the members that refused an exchange over a protocol version.
+fn note_member_gaps(view: &mut SyncStatusView, members: &peers::MemberPassOutcome) {
+    for (device_id, side) in &members.version_gaps {
+        view.version_notes.note_device(device_id, *side);
     }
 }

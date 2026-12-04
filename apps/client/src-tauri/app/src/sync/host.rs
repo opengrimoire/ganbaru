@@ -685,6 +685,20 @@ impl<R: Runtime> SyncHost for AppHost<R> {
         let _ = (role, dial, reasons);
     }
 
+    #[cfg(desktop)]
+    async fn mailbox_awaits_update(&self) -> bool {
+        let Ok(pool) = self.connect_for_sync().await else {
+            return false;
+        };
+        match crate::collaboration::mailbox::deferred_count(&pool).await {
+            Ok(count) => count > 0,
+            Err(error) => {
+                eprintln!("sync: {error}");
+                false
+            }
+        }
+    }
+
     fn device_id(&self) -> Result<String, String> {
         crate::vault::ensure_device_id_in(&self.config_dir()?)
     }

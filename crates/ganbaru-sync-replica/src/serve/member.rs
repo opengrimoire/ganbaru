@@ -10,14 +10,14 @@
 use super::limits::ConnectionLimits;
 use super::{
     COORDINATOR_BUSY_CODE, CoordinatorListener, LanAdmission, Peer, Routes, TLS_HANDSHAKE_TIMEOUT,
-    accept_connections, accept_tls, admitted_local_address, load_tls_identity, send_error,
-    timeout_control,
+    accept_connections, accept_tls, admitted_local_address, load_tls_identity, refuse_unread,
+    send_error, timeout_control,
 };
 use crate::hub::SyncHub;
 use crate::peers::admission::{MemberAdmission, MemberRefusal};
 use ganbaru_handoff::dial::LoopbackPolicy;
 use ganbaru_handoff::pairing::{PairingManager, certificate_fingerprint};
-use ganbaru_handoff::protocol::{self, read_control_limited, write_control};
+use ganbaru_handoff::protocol::{self, read_served_control, write_control};
 use ganbaru_handoff::tls::PinnedClientVerifier;
 use std::collections::BTreeSet;
 use std::future::Future;
@@ -225,7 +225,7 @@ async fn handle_member_connection<R: Routes>(
         )
         .await;
     };
-    let request = match timeout_control(read_control_limited(
+    let request = match timeout_control(read_served_control(
         &mut stream,
         protocol::MAX_CONTROL_BYTES,
     ))
@@ -233,7 +233,9 @@ async fn handle_member_connection<R: Routes>(
     {
         Ok(request) => request,
         Err(error) => {
-            return send_error(&mut stream, "malformed_control", &error, false).await;
+            let device_id = admission.certificate(&fingerprint).ok();
+            let hub = Some(&connection.services.hub);
+            return refuse_unread(&mut stream, &error, hub, device_id).await;
         }
     };
     if connection.services.routes.handles(&request) {

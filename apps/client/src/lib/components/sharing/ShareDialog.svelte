@@ -206,7 +206,7 @@
   }
 
   function copyCode(): void {
-    void submit({ kind: "issueCode", level: inviteLevel, accessEndsAt: clampEndsAt(null, view?.ownAccessEndsAt ?? null), share: shareFor() });
+    void submit({ kind: "issueCode", level: inviteLevel, accessEndsAt: clampEndsAt(null, view?.ownAccessEndsAt ?? null), share: shareFor(), delivery: "copy" });
   }
 
   function rowAction(row: AccessRow, action: RowAction): void {
@@ -456,10 +456,12 @@
           heading={t("collaboration.share.codes.heading")}
           disabled={sharing.busy}
           onRevoke={(code) => void revokeCode(code)}
-          onRetryRevoke={(codeId) => void scopeCodes.revoke(codeId)}
+          grantableLevels={view?.grantableLevels ?? []}
+          onSetAccess={(code, capabilities) => void scopeCodes.setAccess(code.id, capabilities)}
+          onRetryChange={() => scopeCodes.retryChange()}
           onRetryList={() => scopeCodes.refresh()}
           onReview={reviewSent}
-          onDismissRevoke={() => scopeCodes.dismissRevoke()}
+          onDismissChange={() => scopeCodes.dismissChange()}
         />
       {/if}
       {@render placeFailure({ kind: "code" })}

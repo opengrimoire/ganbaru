@@ -193,7 +193,7 @@ async function shareFirst(target: ShareTarget, share: FirstShare): Promise<reado
   return earlierShares;
 }
 
-/** What a command hands back: a code to copy, or nothing. */
+/** What a command hands back: a code to copy, or nothing. A code left to the list of codes hands back nothing. */
 type CommandOutcome = { kind: "code"; text: string; expiresAt: UtcTimestamp | null } | null;
 
 /** Runs the command of one request after any first share. */
@@ -213,7 +213,7 @@ async function runCommand(target: ShareTarget, request: ShareRequest): Promise<C
         capabilities: capabilitiesForLevel(request.level),
         accessEndsAt: request.accessEndsAt,
       });
-      return { kind: "code", text: code.text, expiresAt: code.expiresAt };
+      return request.delivery === "copy" ? { kind: "code", text: code.text, expiresAt: code.expiresAt } : null;
     }
     case "setLevel":
       await setMemberAccess(scope, request.personKey, capabilitiesForLevel(request.level), request.accessEndsAt);

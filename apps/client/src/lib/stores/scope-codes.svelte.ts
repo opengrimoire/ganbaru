@@ -1,9 +1,13 @@
 import type { UnlistenFn } from "@tauri-apps/api/event";
+import type { UtcTimestamp } from "$lib/chat/contracts";
 import {
   listScopeCodes,
   normalizeCollaborationError,
   onCollaborationChanged,
+  reissueInvitationCode,
   revokeInvitationCode,
+  setInvitationCodeAccess,
+  type CollaborationCapability,
   type ScopeCode,
   type ScopeRef,
 } from "$lib/api/collaboration";
@@ -12,14 +16,15 @@ import {
   listedScopeCodes,
   sameScope,
   scopeCodesReducer,
+  type ScopeCodeAction,
   type ScopeCodesEvent,
   type ScopeCodesState,
 } from "$lib/components/sharing/scope-codes";
 import { onActiveVaultIdentityChange } from "$lib/vault/active-vault";
 
 /**
- * The outstanding invitation codes of the item the Share dialog shows. The dialog opens it for one item and closes it
- * when it closes; a collaboration change, a newly issued code, and every revoke read the list again. Codes exist only
+ * The outstanding invitation codes of the item a sharing surface shows. The surface opens it for one item and closes it
+ * when it closes; a collaboration change, a newly issued code, and every change to a code read the list again. Codes exist only
  * on a computer, so a phone never opens this store.
  */
 
@@ -81,21 +86,41 @@ function close(): void {
 }
 
 /**
- * Revokes one listed code, then reads the list again. A refusal means the code is no longer outstanding, so the
- * fresh list shows what happened to it.
+ * Runs one change on a listed code, then reads the list again. A refusal means the code is no longer outstanding, so
+ * the fresh list shows what happened to it.
  */
-async function revoke(codeId: string): Promise<void> {
+async function change(codeId: string, action: ScopeCodeAction): Promise<void> {
   if (state.phase !== "open") return;
-  const revokeToken = token();
-  dispatch({ type: "revokeStarted", token: revokeToken, codeId });
-  if (state.phase !== "open" || state.revoke.kind !== "revoking" || state.revoke.token !== revokeToken) return;
+  const changeToken = token();
+  dispatch({ type: "changeStarted", token: changeToken, codeId, action });
+  if (state.phase !== "open" || state.change.kind !== "running" || state.change.token !== changeToken) return;
   try {
-    await revokeInvitationCode(codeId);
-    dispatch({ type: "revoked", token: revokeToken });
+    const renewedId = await runChange(codeId, action);
+    dispatch({ type: "changed", token: changeToken, renewedId });
   } catch (error) {
-    dispatch({ type: "revokeFailed", token: revokeToken, error: normalizeCollaborationError(error).code });
+    dispatch({ type: "changeFailed", token: changeToken, error: normalizeCollaborationError(error).code });
   }
   refresh();
+}
+
+/** Runs the command of one change; a reissue returns the id of the code that replaced the old one. */
+async function runChange(codeId: string, action: ScopeCodeAction): Promise<string | undefined> {
+  switch (action.kind) {
+    case "revoke":
+      await revokeInvitationCode(codeId);
+      return undefined;
+    case "setAccess":
+      await setInvitationCodeAccess(codeId, action.capabilities);
+      return undefined;
+    case "reissue":
+      return (await reissueInvitationCode(codeId, action.expiresAt)).id;
+  }
+}
+
+/** Runs the failed change again, without asking twice. */
+function retryChange(): void {
+  if (state.phase !== "open" || state.change.kind !== "failed") return;
+  void change(state.change.codeId, state.change.action);
 }
 
 /** The open item's code list and its actions. */
@@ -106,7 +131,10 @@ export function getScopeCodes() {
     open,
     close,
     refresh,
-    revoke,
-    dismissRevoke: () => dispatch({ type: "dismissRevoke" }),
+    revoke: (codeId: string) => change(codeId, { kind: "revoke" }),
+    setAccess: (codeId: string, capabilities: readonly CollaborationCapability[]) => change(codeId, { kind: "setAccess", capabilities }),
+    reissue: (codeId: string, expiresAt: UtcTimestamp | null) => change(codeId, { kind: "reissue", expiresAt }),
+    retryChange,
+    dismissChange: () => dispatch({ type: "dismissChange" }),
   };
 }

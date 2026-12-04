@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
 import type { ScopeCode, ScopeRef } from "$lib/api/collaboration";
-import { CLOSED_SCOPE_CODES, listedScopeCodes, scopeCodesReducer, type ScopeCodesEvent, type ScopeCodesState } from "./scope-codes";
+import { CLOSED_SCOPE_CODES, listedScopeCodes, scopeCodesReducer, shownCodeAccess, type ScopeCodesEvent, type ScopeCodesState } from "./scope-codes";
 
 const PLAN: ScopeRef = { kind: "project", rootKey: "plan" };
 const NOTES: ScopeRef = { kind: "notes_page", rootKey: "notes" };
 
 function code(id: string): ScopeCode {
-  return { id: id.repeat(32), state: "issued", issuedAt: "2026-11-20T10:00:00Z", expiresAt: "2026-11-27T10:00:00Z", redeemerName: null } as ScopeCode;
+  return { id: id.repeat(32), state: "issued", issuedAt: "2026-11-20T10:00:00Z", expiresAt: "2026-11-27T10:00:00Z", redeemerName: null, capabilities: ["comment"], text: "GANBC-x" } as ScopeCode;
 }
 
 function run(events: readonly ScopeCodesEvent[], from: ScopeCodesState = CLOSED_SCOPE_CODES): ScopeCodesState {
@@ -51,29 +51,62 @@ describe("scopeCodesReducer", () => {
     expect(scopeCodesReducer(failed, { type: "refresh", token: 2 })).toMatchObject({ list: { kind: "loading", token: 2 } });
   });
 
-  it("runs one revoke at a time and only on a listed code", () => {
-    const revoking = scopeCodesReducer(loaded, { type: "revokeStarted", token: 2, codeId: code("a").id });
-    expect(revoking).toMatchObject({ revoke: { kind: "revoking", codeId: code("a").id } });
-    expect(scopeCodesReducer(revoking, { type: "revokeStarted", token: 3, codeId: code("b").id })).toBe(revoking);
-    expect(scopeCodesReducer(loaded, { type: "revokeStarted", token: 2, codeId: code("z").id })).toBe(loaded);
+  const revoke = { kind: "revoke" } as const;
+
+  it("runs one change at a time and only on a listed code", () => {
+    const revoking = scopeCodesReducer(loaded, { type: "changeStarted", token: 2, codeId: code("a").id, action: revoke });
+    expect(revoking).toMatchObject({ change: { kind: "running", codeId: code("a").id, action: revoke } });
+    expect(scopeCodesReducer(revoking, { type: "changeStarted", token: 3, codeId: code("b").id, action: revoke })).toBe(revoking);
+    expect(scopeCodesReducer(loaded, { type: "changeStarted", token: 2, codeId: code("z").id, action: revoke })).toBe(loaded);
   });
 
-  it("puts a failed revoke on its row until it is dismissed", () => {
+  it("changes only an unused code's access or expiry, but revokes a used one", () => {
+    const used = { ...code("c"), state: "redeemed", redeemerName: "Ada", text: null } as ScopeCode;
+    const listed = scopeCodesReducer(loaded, { type: "refresh", token: 2 });
+    const withUsed = scopeCodesReducer(listed, { type: "listed", token: 2, codes: [used] });
+    const access = { kind: "setAccess", capabilities: ["comment", "edit_notes"] } as const;
+    expect(scopeCodesReducer(withUsed, { type: "changeStarted", token: 3, codeId: used.id, action: access })).toBe(withUsed);
+    expect(scopeCodesReducer(withUsed, { type: "changeStarted", token: 3, codeId: used.id, action: { kind: "reissue", expiresAt: null } })).toBe(withUsed);
+    expect(scopeCodesReducer(withUsed, { type: "changeStarted", token: 3, codeId: used.id, action: revoke })).toMatchObject({ change: { kind: "running" } });
+  });
+
+  it("shows the asked access while it changes and keeps it once it lands", () => {
+    const access = { kind: "setAccess", capabilities: ["comment", "edit_notes"] } as const;
+    const running = scopeCodesReducer(loaded, { type: "changeStarted", token: 2, codeId: code("a").id, action: access });
+    if (running.phase !== "open") throw new Error("open");
+    expect(shownCodeAccess(running, code("a"))).toEqual(["comment", "edit_notes"]);
+    expect(shownCodeAccess(running, code("b"))).toEqual(["comment"]);
+    const changed = scopeCodesReducer(running, { type: "changed", token: 2 });
+    expect(listedScopeCodes(changed).find((entry) => entry.id === code("a").id)?.capabilities).toEqual(["comment", "edit_notes"]);
+    expect(changed).toMatchObject({ change: { kind: "idle" }, renewed: null });
+  });
+
+  it("marks the code a reissue made until another change starts", () => {
+    const reissued = run([
+      { type: "changeStarted", token: 2, codeId: code("a").id, action: { kind: "reissue", expiresAt: "2026-11-21T10:00:00Z" } },
+      { type: "changed", token: 2, renewedId: code("n").id },
+    ], loaded);
+    expect(reissued).toMatchObject({ renewed: code("n").id });
+    expect(listedScopeCodes(reissued).map((entry) => entry.id[0])).toEqual(["b"]);
+    expect(scopeCodesReducer(reissued, { type: "changeStarted", token: 3, codeId: code("b").id, action: revoke })).toMatchObject({ renewed: null });
+  });
+
+  it("puts a failed change on its row until it is dismissed", () => {
     const failed = run([
-      { type: "revokeStarted", token: 2, codeId: code("a").id },
-      { type: "revokeFailed", token: 2, error: "refused" },
+      { type: "changeStarted", token: 2, codeId: code("a").id, action: revoke },
+      { type: "changeFailed", token: 2, error: "refused" },
     ], loaded);
-    expect(failed).toMatchObject({ revoke: { kind: "failed", codeId: code("a").id, error: "refused" } });
-    expect(scopeCodesReducer(failed, { type: "dismissRevoke" })).toMatchObject({ revoke: { kind: "idle" } });
+    expect(failed).toMatchObject({ change: { kind: "failed", codeId: code("a").id, action: revoke, error: "refused" } });
+    expect(scopeCodesReducer(failed, { type: "dismissChange" })).toMatchObject({ change: { kind: "idle" } });
   });
 
-  it("ignores a revoke answer from before the item changed", () => {
+  it("ignores a change answer from before the item changed", () => {
     const state = run([
-      { type: "revokeStarted", token: 2, codeId: code("a").id },
+      { type: "changeStarted", token: 2, codeId: code("a").id, action: revoke },
       { type: "open", scope: NOTES, token: 3 },
-      { type: "revokeFailed", token: 2, error: "failed" },
+      { type: "changeFailed", token: 2, error: "failed" },
     ], loaded);
-    expect(state).toMatchObject({ scope: NOTES, revoke: { kind: "idle" } });
+    expect(state).toMatchObject({ scope: NOTES, change: { kind: "idle" } });
   });
 
   it("drops everything on close", () => {

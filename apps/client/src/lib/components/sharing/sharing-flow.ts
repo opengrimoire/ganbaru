@@ -56,6 +56,9 @@ export interface ShareParent {
   foundable: boolean;
 }
 
+/** Where a new invite code goes: to the clipboard, or only into the list of codes, whose row copies it. */
+export type CodeDelivery = "copy" | "list";
+
 /**
  * A change the dialog asks for. Each is one command, or two for a first share, followed by a reload of the access
  * list. `share` on an invite or a code is the membership to found the scope with when it is not shared yet, and null
@@ -63,8 +66,11 @@ export interface ShareParent {
  */
 export type ShareRequest =
   | { kind: "invite"; personKey: string; level: GrantableAccessLevel; accessEndsAt: UtcTimestamp | null; share: FirstShare | null }
-  /** Issues a one-time invitation code at the level chosen in the invite row. */
-  | { kind: "issueCode"; level: GrantableAccessLevel; accessEndsAt: UtcTimestamp | null; share: FirstShare | null }
+  /**
+   * Issues a one-time invitation code at the level chosen in the invite row. `delivery` copies it to the clipboard, or
+   * leaves it to the list of codes, where its row offers the copy.
+   */
+  | { kind: "issueCode"; level: GrantableAccessLevel; accessEndsAt: UtcTimestamp | null; share: FirstShare | null; delivery: CodeDelivery }
   | { kind: "setLevel"; personKey: string; level: GrantableAccessLevel; accessEndsAt: UtcTimestamp | null }
   /** Carries the capabilities the person holds now, so a custom set is never rewritten to a preset. */
   | { kind: "setEndDate"; personKey: string; capabilities: readonly CollaborationCapability[]; accessEndsAt: UtcTimestamp | null }

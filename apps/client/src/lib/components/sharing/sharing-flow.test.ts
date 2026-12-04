@@ -151,7 +151,7 @@ describe("share dialog transitions", () => {
       const blocked = privateReady(target, shared({ sharing: "private", shareBlock }));
       expect(blocked).toMatchObject({ phase: "ready", summary: { status: "none" } });
       expect(transition(blocked, { type: "submit", token: 2, request: invite("inherit") })).toBe(blocked);
-      expect(transition(blocked, { type: "submit", token: 2, request: { kind: "issueCode", level: "can_edit", accessEndsAt: null, share: { membership: "inherit", keepSeparate: [] } } })).toBe(blocked);
+      expect(transition(blocked, { type: "submit", token: 2, request: { kind: "issueCode", level: "can_edit", accessEndsAt: null, share: { membership: "inherit", keepSeparate: [] }, delivery: "copy" } })).toBe(blocked);
     }
     expect(transition(privateReady(), { type: "submit", token: 2, request: invite("inherit") }).phase).toBe("submitting");
   });
@@ -219,7 +219,7 @@ describe("share dialog transitions", () => {
   });
 
   it("keeps a code that could not reach the clipboard on screen until dismissed", () => {
-    const submitting = transition(opened(target, shared()), { type: "submit", token: 2, request: { kind: "issueCode", level: "can_view", accessEndsAt: null, share: null } });
+    const submitting = transition(opened(target, shared()), { type: "submit", token: 2, request: { kind: "issueCode", level: "can_view", accessEndsAt: null, share: null, delivery: "copy" } });
     const shown = transition(submitting, { type: "submitted", token: 2, access: shared(), outcome: { kind: "codeShown", text: "code", expiresAt: null } });
     expect(shown).toMatchObject({ result: { kind: "codeShown", text: "code" } });
     expect(transition(shown, { type: "dismissResult" })).toMatchObject({ result: { kind: "none" } });
@@ -235,7 +235,7 @@ describe("request places", () => {
     expect(requestPlace(remove)).toEqual({ kind: "row", key: "member:k" });
     expect(requestPlace({ kind: "withdraw", invitationId: "i" })).toEqual({ kind: "row", key: "invitation:i" });
     expect(requestPlace(invite(null))).toEqual({ kind: "invite" });
-    expect(requestPlace({ kind: "issueCode", level: "can_view", accessEndsAt: null, share: null })).toEqual({ kind: "code" });
+    expect(requestPlace({ kind: "issueCode", level: "can_view", accessEndsAt: null, share: null, delivery: "copy" })).toEqual({ kind: "code" });
     expect(requestPlace({ kind: "stopSharing" })).toEqual({ kind: "stop" });
     expect(requestPlace({ kind: "reload" })).toEqual({ kind: "list" });
   });

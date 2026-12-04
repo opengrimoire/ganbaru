@@ -1,38 +1,47 @@
 <script lang="ts">
   import Ticket from "@lucide/svelte/icons/ticket";
   import X from "@lucide/svelte/icons/x";
-  import { isRetryableCollaborationError, type ScopeCode } from "$lib/api/collaboration";
+  import { isRetryableCollaborationError, type CollaborationCapability, type ScopeCode } from "$lib/api/collaboration";
+  import { capabilitiesForLevel, levelForCapabilities, readGrantableLevel, type GrantableAccessLevel } from "$lib/components/contacts/model";
   import MemberRow from "$lib/components/contacts/MemberRow.svelte";
+  import CopyButton from "$lib/components/ui/CopyButton.svelte";
   import Loading from "$lib/components/ui/Loading.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
+  import Select from "$lib/components/ui/Select.svelte";
   import { formatDateTime } from "$lib/i18n/formatters";
   import { getLocalization } from "$lib/i18n/translator.svelte";
-  import type { ScopeCodesState } from "./scope-codes";
+  import { shownCodeAccess, type ScopeCodesState } from "./scope-codes";
 
   /**
    * The invite codes this computer made for the item and nobody has finished joining with, as rows beside the people
-   * with access: each says whether it is still unused or waits for approval, a code that waits offers Review, and the
-   * row's X revokes it. The parent confirms a revoke before calling it. A refused revoke offers no retry, since the
-   * fresh list already shows what became of that code. `heading`, when given, titles the rows.
+   * with access. An unused code shows the access it gives as a level picker that changes it in place, a copy button,
+   * and when it expires; a code that waits offers Review. The row's X revokes it, which the parent confirms first. A
+   * refused change offers no retry, since the fresh list already shows what became of that code. `heading`, when
+   * given, titles the rows.
    */
   let {
     state,
     disabled,
+    grantableLevels,
     heading = null,
     onRevoke,
-    onRetryRevoke,
+    onSetAccess,
+    onRetryChange,
     onRetryList,
-    onDismissRevoke,
+    onDismissChange,
     onReview,
   }: {
     state: Extract<ScopeCodesState, { phase: "open" }>;
     disabled: boolean;
+    /** Levels the viewer may grant, never above their own access. */
+    grantableLevels: readonly GrantableAccessLevel[];
     heading?: string | null;
     onRevoke: (code: ScopeCode) => void;
-    /** Runs a failed revoke again without asking twice. */
-    onRetryRevoke: (codeId: string) => void;
+    onSetAccess: (code: ScopeCode, capabilities: readonly CollaborationCapability[]) => void;
+    /** Runs a failed change again without asking twice. */
+    onRetryChange: () => void;
     onRetryList: () => void;
-    onDismissRevoke: () => void;
+    onDismissChange: () => void;
     /** Opens the Sent invitations, where a code that waits for approval is answered. */
     onReview: () => void;
   } = $props();
@@ -41,9 +50,15 @@
   const localization = getLocalization();
   const { t } = localization;
   const headingId = $props.id();
+  const busy = $derived(disabled || state.change.kind === "running");
+  const levelOptions = $derived(grantableLevels.map((level) => ({
+    value: level,
+    label: t(`collaboration.share.level.${level}`),
+    help: t(`collaboration.share.level.summary.${level}`),
+  })));
 
   /**
-   * Says what became of one code: who used it, or until when it still works.
+   * Says what became of one code: who used it, or until when it still works, after a note when a reissue just made it.
    *
    * @param code The code the row stands for.
    * @returns The row's muted detail.
@@ -53,7 +68,21 @@
       return code.redeemerName === null ? t("collaboration.share.codes.redeemedUnknown") : t("collaboration.share.codes.redeemed", code.redeemerName);
     }
     const date = formatDateTime(localization.locale, Date.parse(code.expiresAt), { dateStyle: "medium", timeStyle: "short" });
-    return t("collaboration.share.codes.unused", date);
+    const unused = t("collaboration.share.codes.unused", date);
+    return state.renewed === code.id ? `${t("collaboration.share.codes.renewed")} · ${unused}` : unused;
+  }
+
+  /** The level an unused code's picker shows, or null when it offers a set no level names or the viewer can't grant. */
+  function pickerLevel(code: ScopeCode): GrantableAccessLevel | null {
+    if (code.state !== "issued") return null;
+    const level = levelForCapabilities(shownCodeAccess(state, code));
+    return level !== null && grantableLevels.includes(level) ? level : null;
+  }
+
+  function changeLevel(code: ScopeCode, value: string): void {
+    const level = readGrantableLevel(value);
+    if (level === null || level === pickerLevel(code) || busy) return;
+    onSetAccess(code, capabilitiesForLevel(level));
   }
 </script>
 
@@ -73,8 +102,9 @@
   {:else}
     <ul class="codes-list grid">
       {#each state.list.codes as code (code.id)}
-        {@const revoking = state.revoke.kind === "revoking" && state.revoke.codeId === code.id}
-        {@const failure = state.revoke.kind === "failed" && state.revoke.codeId === code.id ? state.revoke.error : null}
+        {@const running = state.change.kind === "running" && state.change.codeId === code.id ? state.change.action : null}
+        {@const failure = state.change.kind === "failed" && state.change.codeId === code.id ? state.change.error : null}
+        {@const level = pickerLevel(code)}
         <MemberRow name={t("collaboration.share.codes.name")} detail={caption(code)} stacked>
           {#snippet avatar()}
             <span class="code-tile" style:width={`${AVATAR_SIZE}px`} style:height={`${AVATAR_SIZE}px`} aria-hidden="true"><Ticket size={14} /></span>
@@ -83,7 +113,32 @@
             {#if code.state === "redeemed"}
               <button type="button" class="row-text-action row-text-action-primary" {disabled} onclick={onReview}>{t("collaboration.share.codes.review")}</button>
             {/if}
-            {#if revoking}
+            {#if running !== null && running.kind === "setAccess"}
+              <Loading layout="inline" delay={0} label={t("collaboration.share.loading")} />
+            {/if}
+            {#if level !== null}
+              <Select
+                class="w-auto"
+                inline
+                appearance="quiet"
+                contentAlign="end"
+                value={level}
+                options={levelOptions}
+                ariaLabel={t("collaboration.share.codes.level")}
+                disabled={busy}
+                onChange={(value) => changeLevel(code, value)}
+              />
+            {/if}
+            {#if code.text !== null}
+              <CopyButton
+                text={code.text}
+                label={t("collaboration.share.codes.copy")}
+                copiedLabel={t("collaboration.share.codes.copied")}
+                failedLabel={t("collaboration.share.codes.copyFailed")}
+                spinning={running !== null && running.kind === "reissue"}
+              />
+            {/if}
+            {#if running !== null && running.kind === "revoke"}
               <Loading layout="inline" delay={0} label={t("collaboration.share.loading")} />
             {:else}
               <button
@@ -91,7 +146,7 @@
                 class="code-icon"
                 aria-label={t("collaboration.share.codes.revoke")}
                 data-app-tooltip={t("collaboration.share.codes.revoke")}
-                disabled={disabled || state.revoke.kind === "revoking"}
+                disabled={busy}
                 data-share-code-revoke
                 onclick={() => onRevoke(code)}
               ><X size={14} /></button>
@@ -102,9 +157,9 @@
               <div class="code-below">
                 <Notice
                   message={t(`collaboration.share.error.${failure}`)}
-                  onRetry={isRetryableCollaborationError(failure) ? () => onRetryRevoke(code.id) : undefined}
+                  onRetry={isRetryableCollaborationError(failure) ? onRetryChange : undefined}
                   retryLabel={t("collaboration.share.retry")}
-                  onDismiss={onDismissRevoke}
+                  onDismiss={onDismissChange}
                   copy={false}
                 />
               </div>

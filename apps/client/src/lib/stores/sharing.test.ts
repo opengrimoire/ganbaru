@@ -339,7 +339,7 @@ describe("sharing store", () => {
     const store = await sharing();
     store.open(projectOne);
     await settle();
-    await store.submit({ kind: "issueCode", level: "can_view", accessEndsAt: null, share: null });
+    await store.submit({ kind: "issueCode", level: "can_view", accessEndsAt: null, share: null, delivery: "copy" });
     expect(clipboard.writeTextToClipboard).toHaveBeenCalledWith("secret");
     expect(store.toast).toMatchObject({ kind: "codeCopied" });
     expect(store.state).toMatchObject({ result: { kind: "none" } });
@@ -353,8 +353,21 @@ describe("sharing store", () => {
     const store = await sharing();
     store.open(projectOne);
     await settle();
-    await store.submit({ kind: "issueCode", level: "can_view", accessEndsAt: null, share: null });
+    await store.submit({ kind: "issueCode", level: "can_view", accessEndsAt: null, share: null, delivery: "copy" });
     expect(store.state).toMatchObject({ result: { kind: "codeShown", text: "secret" } });
+    store.close();
+  });
+
+  it("leaves a code made for the list of codes off the clipboard", async () => {
+    api.loadScopeAccess.mockResolvedValue(access());
+    api.createInvitationCode.mockResolvedValue({ text: "secret", expiresAt: null });
+    const store = await sharing();
+    store.open(projectOne);
+    await settle();
+    await store.submit({ kind: "issueCode", level: "can_edit", accessEndsAt: null, share: null, delivery: "list" });
+    expect(api.createInvitationCode).toHaveBeenCalled();
+    expect(clipboard.writeTextToClipboard).not.toHaveBeenCalled();
+    expect(store.state).toMatchObject({ result: { kind: "none" } });
     store.close();
   });
 

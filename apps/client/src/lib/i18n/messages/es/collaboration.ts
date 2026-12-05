@@ -135,7 +135,7 @@ export const collaboration = {
       withdrawMessage: "La invitación deja de funcionar de inmediato.",
       keepInvitation: "Conservarla",
       transfer: (name: string) => `¿Ofrecer la propiedad a ${name}?`,
-      transferMessage: (name: string) => `${name} será propietario cuando acepte.`,
+      transferMessage: (name: string) => `Al aceptar, ${name} será la única persona que no se puede quitar, y los cambios pasarán por la computadora de ${name} en lugar de la tuya. Conservarás el acceso total.`,
       transferConfirm: "Enviar oferta",
       fullAccess: (name: string) => `¿Dar acceso total a ${name}?`,
       fullAccessMessage: (name: string) => `${name} podrá agregar y quitar personas, cambiar su acceso y editar todo, incluida la configuración.`,

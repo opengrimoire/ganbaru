@@ -8,6 +8,7 @@
   import Notice from "$lib/components/ui/Notice.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { getSyncAuthorityState } from "$lib/stores/sync-authority.svelte";
+  import { getSync } from "$lib/stores/sync.svelte";
   import {
     canForceSyncAnchor,
     canTakeSyncAnchor,
@@ -47,6 +48,7 @@
 
   const { t } = getLocalization();
   const authorityState = getSyncAuthorityState();
+  const sync = getSync();
   let actions = $state.raw<SyncActionState<"device">>(IDLE_SYNC_ACTIONS);
   const actionAccess: SyncActionAccess<"device"> = { read: () => actions, write: (next) => { actions = next; } };
   const busy = $derived(actions.running.length > 0);
@@ -135,15 +137,18 @@
   }
 
   /**
-   * The row's short line: this device's own name, what kind of device it is, and whether it was removed or
-   * quarantined.
+   * The row's short line: this device's own name, the version it runs or else what kind of device it is, and whether
+   * it was removed or quarantined.
    */
   function stateLine(entry: SyncAuthorityDevice): string {
     const states = syncDeviceBadges(entry).filter((badge) => badge === "removed" || badge === "quarantined");
     const ownName = entry.device.ownDevice ? syncDeviceGivenName(entry.device) : null;
+    const version = entry.device.ownDevice
+      ? sync.status.builds.thisDevice?.appVersion
+      : sync.status.builds.devices.find((build) => build.device.deviceId === entry.device.deviceId)?.appVersion;
     return [
       ...(ownName ? [ownName] : []),
-      t(`sync.authority.kind.${entry.kind}`),
+      version ? t("vaultHandoff.versionDetail", version) : t(`sync.authority.kind.${entry.kind}`),
       ...states.map((badge) => syncDeviceBadgeLabel(t, badge)),
     ].join(", ");
   }

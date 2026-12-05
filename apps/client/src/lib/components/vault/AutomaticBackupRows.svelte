@@ -1,5 +1,4 @@
 <script lang="ts">
-  import CircleQuestionMark from "@lucide/svelte/icons/circle-question-mark";
   import FolderOpen from "@lucide/svelte/icons/folder-open";
   import LoaderCircle from "@lucide/svelte/icons/loader-circle";
   import RotateCcw from "@lucide/svelte/icons/rotate-ccw";
@@ -197,14 +196,11 @@
 
     {#if status.enabled}
       <div class="flex items-center justify-between gap-4 px-1 py-1 max-[480px]:flex-col max-[480px]:items-stretch max-[480px]:gap-2">
-        <div class="flex min-w-0 flex-1 items-center gap-1.5">
-          <span class="text-[0.866667rem] text-foreground">{t("settings.data.automaticBackupFrequency")}</span>
-          <span
-            class="inline-flex text-muted-foreground"
-            role="img"
-            aria-label={t("settings.data.automaticBackupFrequencyTooltip")}
-            data-app-tooltip={t("settings.data.automaticBackupFrequencyTooltip")}
-          ><CircleQuestionMark size={14} strokeWidth={1.8} aria-hidden="true" /></span>
+        <div class="min-w-0 flex-1">
+          <div class="text-[0.866667rem] text-foreground">{t("settings.data.automaticBackupFrequency")}</div>
+          <div class="mt-0.5 text-[0.8rem] leading-5 text-muted-foreground">
+            {t("settings.data.automaticBackupFrequencyDescription")}
+          </div>
         </div>
         <Select
           inline

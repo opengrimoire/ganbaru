@@ -233,7 +233,7 @@ export const general = {
     automaticBackup: "Automatic backups",
     automaticBackupDescription: "Keep the five newest encrypted copies",
     automaticBackupFrequency: "Frequency",
-    automaticBackupFrequencyTooltip: "A backup missed while Ganbaru was closed is saved shortly after it opens",
+    automaticBackupFrequencyDescription: "Missed backups are saved soon after Ganbaru opens",
     automaticBackupInterval: {
       sixHours: "Every 6 hours",
       daily: "Daily",

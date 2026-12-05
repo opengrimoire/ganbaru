@@ -5,6 +5,7 @@
   import Pencil from "@lucide/svelte/icons/pencil";
   import { deleteProfileImageFile } from "$lib/api/profile-image";
   import { pickProfileImageFile } from "$lib/api/profile-image-picker";
+  import ContactCodeSettings from "$lib/components/settings/contacts/ContactCodeSettings.svelte";
   import ProfileAvatar from "$lib/components/profile/ProfileAvatar.svelte";
   import ProfileAvatarPanel from "$lib/components/profile/ProfileAvatarPanel.svelte";
   import ProfileImageCropDialog from "$lib/components/profile/ProfileImageCropDialog.svelte";
@@ -35,9 +36,12 @@
 
   let {
     onDraftStateChange = () => {},
+    notificationsAvailable = true,
   }: {
     /** Reports whether the section holds unsaved identity or picture changes. */
     onDraftStateChange?: (draft: SettingsDraftKind | null) => void;
+    /** Whether this platform shows invitation notifications, so their settings appear. */
+    notificationsAvailable?: boolean;
   } = $props();
 
   const notes = getNotes();
@@ -297,130 +301,134 @@
 </script>
 
 <div class="flex min-h-full flex-col">
-  <section class="flex flex-1 flex-col gap-4 pb-6">
-    <h2 class="px-1 text-[0.866667rem] font-semibold text-foreground">{t("settings.profileIdentity.heading")}</h2>
+  <div class="flex flex-1 flex-col gap-6 pb-6">
+    <section class="flex flex-col gap-4">
+      <h2 class="px-1 text-[0.866667rem] font-semibold text-foreground">{t("settings.profileIdentity.heading")}</h2>
 
-    <div class="flex flex-col gap-3">
-      <div class="flex items-center justify-between gap-4 px-1 py-1 max-[480px]:flex-col max-[480px]:items-stretch max-[480px]:gap-2">
-        <div class="min-w-0 flex-1">
-          <label for="profile-display-name" class="text-[0.866667rem] text-foreground">
-            {t("settings.profileIdentity.displayName")}
-          </label>
-          <div class="mt-0.5 text-[0.8rem] text-muted-foreground">
-            {t("settings.profileIdentity.description")}
+      <div class="flex flex-col gap-3">
+        <div class="flex items-center justify-between gap-4 px-1 py-1 max-[480px]:flex-col max-[480px]:items-stretch max-[480px]:gap-2">
+          <div class="min-w-0 flex-1">
+            <label for="profile-display-name" class="text-[0.866667rem] text-foreground">
+              {t("settings.profileIdentity.displayName")}
+            </label>
+            <div class="mt-0.5 text-[0.8rem] text-muted-foreground">
+              {t("settings.profileIdentity.description")}
+            </div>
           </div>
-        </div>
 
-        <input
-          id="profile-display-name"
-          class="field w-44 min-w-0 px-2.5 text-left text-[0.8rem] font-medium text-foreground max-[480px]:w-full"
-          value={draftDisplayName}
-          maxlength={PROFILE_DISPLAY_NAME_MAX_CHARS}
-          disabled={saving}
-          onpointerdown={moveTextInputCaretToPointer}
-          onkeydown={handleIdentityKeydown}
-          oninput={(event) => {
-            draftDisplayName = event.currentTarget.value;
-            saveError = null;
-          }}
-        />
-      </div>
-      <div class="flex items-center justify-between gap-4 px-1 py-1 max-[480px]:flex-col max-[480px]:items-stretch max-[480px]:gap-2">
-        <div class="min-w-0 flex-1">
-          <label for="profile-full-name" class="text-[0.866667rem] text-foreground">
-            {t("settings.profileIdentity.fullName")}
-          </label>
-          <div class="mt-0.5 text-[0.8rem] text-muted-foreground">
-            {t("settings.profileIdentity.fullNameDescription")}
-          </div>
-        </div>
-
-        <input
-          id="profile-full-name"
-          class="field w-44 min-w-0 px-2.5 text-left text-[0.8rem] font-medium text-foreground max-[480px]:w-full"
-          value={draftFullName}
-          maxlength={PROFILE_FULL_NAME_MAX_CHARS}
-          disabled={saving}
-          onpointerdown={moveTextInputCaretToPointer}
-          onkeydown={handleIdentityKeydown}
-          oninput={(event) => {
-            draftFullName = event.currentTarget.value;
-            saveError = null;
-          }}
-        />
-      </div>
-      <div class="flex items-center justify-between gap-4 px-1 py-1">
-        <div class="min-w-0 flex-1">
-          <div class="text-[0.866667rem] text-foreground">{t("settings.profileIdentity.picture")}</div>
-          <div class="mt-0.5 text-[0.8rem] text-muted-foreground">
-            {t("settings.profileIdentity.pictureDescription")}
-          </div>
-        </div>
-        <button
-          bind:this={avatarTrigger}
-          type="button"
-          class="group relative flex shrink-0 rounded-lg focus:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-          aria-label={t("settings.profileIdentity.editPicture")}
-          aria-haspopup="dialog"
-          aria-expanded={avatarPanelOpen}
-          data-app-tooltip-disabled="true"
-          onclick={() => (avatarPanelOpen = !avatarPanelOpen)}
-        >
-          <ProfileAvatar
-            displayName={draftDisplayName || PROFILE_DISPLAY_NAME_FALLBACK}
-            imagePath={draftUseImage ? draftImagePath : null}
-            crop={draftImageCrop}
-            color={draftColor}
-            size={PROFILE_AVATAR_SIZE}
+          <input
+            id="profile-display-name"
+            class="field w-44 min-w-0 px-2.5 text-left text-[0.8rem] font-medium text-foreground max-[480px]:w-full"
+            value={draftDisplayName}
+            maxlength={PROFILE_DISPLAY_NAME_MAX_CHARS}
+            disabled={saving}
+            onpointerdown={moveTextInputCaretToPointer}
+            onkeydown={handleIdentityKeydown}
+            oninput={(event) => {
+              draftDisplayName = event.currentTarget.value;
+              saveError = null;
+            }}
           />
-          <span
-            class={cn(
-              "absolute -right-1 -bottom-1 flex size-5 items-center justify-center rounded-full border border-border bg-card text-foreground transition-colors group-hover:bg-accent group-active:bg-accent",
-              avatarPanelOpen && "bg-accent",
-            )}
-            aria-hidden="true"
+        </div>
+        <div class="flex items-center justify-between gap-4 px-1 py-1 max-[480px]:flex-col max-[480px]:items-stretch max-[480px]:gap-2">
+          <div class="min-w-0 flex-1">
+            <label for="profile-full-name" class="text-[0.866667rem] text-foreground">
+              {t("settings.profileIdentity.fullName")}
+            </label>
+            <div class="mt-0.5 text-[0.8rem] text-muted-foreground">
+              {t("settings.profileIdentity.fullNameDescription")}
+            </div>
+          </div>
+
+          <input
+            id="profile-full-name"
+            class="field w-44 min-w-0 px-2.5 text-left text-[0.8rem] font-medium text-foreground max-[480px]:w-full"
+            value={draftFullName}
+            maxlength={PROFILE_FULL_NAME_MAX_CHARS}
+            disabled={saving}
+            onpointerdown={moveTextInputCaretToPointer}
+            onkeydown={handleIdentityKeydown}
+            oninput={(event) => {
+              draftFullName = event.currentTarget.value;
+              saveError = null;
+            }}
+          />
+        </div>
+        <div class="flex items-center justify-between gap-4 px-1 py-1">
+          <div class="min-w-0 flex-1">
+            <div class="text-[0.866667rem] text-foreground">{t("settings.profileIdentity.picture")}</div>
+            <div class="mt-0.5 text-[0.8rem] text-muted-foreground">
+              {t("settings.profileIdentity.pictureDescription")}
+            </div>
+          </div>
+          <button
+            bind:this={avatarTrigger}
+            type="button"
+            class="group relative flex shrink-0 rounded-lg focus:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+            aria-label={t("settings.profileIdentity.editPicture")}
+            aria-haspopup="dialog"
+            aria-expanded={avatarPanelOpen}
+            data-app-tooltip-disabled="true"
+            onclick={() => (avatarPanelOpen = !avatarPanelOpen)}
           >
-            {#if savingImage}
-              <LoaderCircle size={11} strokeWidth={2} class="animate-spin motion-reduce:animate-none" />
-            {:else}
-              <Pencil size={10} strokeWidth={2} />
-            {/if}
-          </span>
-        </button>
-      </div>
-      {#if avatarPanelOpen && avatarTrigger}
-        <ProfileAvatarPanel
-          anchor={avatarTrigger}
-          hasImage={draftImagePath !== null}
-          useImage={draftUseImage}
-          color={draftColor}
-          busy={savingImage || saving}
-          onUpload={() => void chooseProfileImage()}
-          onAdjust={adjustProfileImage}
-          onRemove={removeProfileImage}
-          onUseImageChange={(useImage) => {
-            draftUseImage = useImage;
-            markPictureEdited();
-          }}
-          onColorChange={(color) => {
-            draftColor = color;
-            markPictureEdited();
-          }}
-          onClose={() => (avatarPanelOpen = false)}
-        />
-      {/if}
-      {#if cropEditor}
-        {#key cropEditor.image.path}
-          <ProfileImageCropDialog
-            imagePath={cropEditor.image.path}
-            initialCrop={cropEditor.crop}
-            onApply={applyProfileImageCrop}
-            onCancel={cancelProfileImageCrop}
+            <ProfileAvatar
+              displayName={draftDisplayName || PROFILE_DISPLAY_NAME_FALLBACK}
+              imagePath={draftUseImage ? draftImagePath : null}
+              crop={draftImageCrop}
+              color={draftColor}
+              size={PROFILE_AVATAR_SIZE}
+            />
+            <span
+              class={cn(
+                "absolute -right-1 -bottom-1 flex size-5 items-center justify-center rounded-full border border-border bg-card text-foreground transition-colors group-hover:bg-accent group-active:bg-accent",
+                avatarPanelOpen && "bg-accent",
+              )}
+              aria-hidden="true"
+            >
+              {#if savingImage}
+                <LoaderCircle size={11} strokeWidth={2} class="animate-spin motion-reduce:animate-none" />
+              {:else}
+                <Pencil size={10} strokeWidth={2} />
+              {/if}
+            </span>
+          </button>
+        </div>
+        {#if avatarPanelOpen && avatarTrigger}
+          <ProfileAvatarPanel
+            anchor={avatarTrigger}
+            hasImage={draftImagePath !== null}
+            useImage={draftUseImage}
+            color={draftColor}
+            busy={savingImage || saving}
+            onUpload={() => void chooseProfileImage()}
+            onAdjust={adjustProfileImage}
+            onRemove={removeProfileImage}
+            onUseImageChange={(useImage) => {
+              draftUseImage = useImage;
+              markPictureEdited();
+            }}
+            onColorChange={(color) => {
+              draftColor = color;
+              markPictureEdited();
+            }}
+            onClose={() => (avatarPanelOpen = false)}
           />
-        {/key}
-      {/if}
-    </div>
-  </section>
+        {/if}
+        {#if cropEditor}
+          {#key cropEditor.image.path}
+            <ProfileImageCropDialog
+              imagePath={cropEditor.image.path}
+              initialCrop={cropEditor.crop}
+              onApply={applyProfileImageCrop}
+              onCancel={cancelProfileImageCrop}
+            />
+          {/key}
+        {/if}
+      </div>
+    </section>
+
+    <ContactCodeSettings {notificationsAvailable} />
+  </div>
 
   <footer class="sticky bottom-0 shrink-0 pt-3">
     <div class="flex flex-wrap items-center justify-between gap-2 border-t border-border/70 pt-3">

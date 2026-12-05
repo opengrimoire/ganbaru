@@ -78,10 +78,11 @@
     .loading-rows { display: flex; width: 100%; flex-direction: column; }
     .loading-row { display: flex; min-height: var(--panel-row-height); align-items: center; padding: 0.25rem 0.5rem; }
     .loading-bar { height: 0.625em; border-radius: 999px; background: color-mix(in srgb, var(--muted-foreground) 12%, transparent); }
-    .loading-spinner { display: inline-flex; animation: loading-spin 900ms linear infinite; }
+    .loading-spinner { display: inline-flex; flex: none; }
+    .loading-spinner :global(svg) { display: block; animation: loading-spin 900ms linear infinite; }
     .loading[data-revealed] .loading-bar { animation: loading-pulse 1600ms ease-in-out infinite; }
     @media (prefers-reduced-motion: reduce) {
-      .loading-spinner, .loading[data-revealed] .loading-bar { animation: none; }
+      .loading-spinner :global(svg), .loading[data-revealed] .loading-bar { animation: none; }
     }
   }
   @keyframes loading-spin {

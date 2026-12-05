@@ -4,12 +4,17 @@ import {
   OFF_SYNC_STATUS,
   setSyncPaused,
   syncNow,
+  type SyncState,
   type SyncStatusView,
 } from "$lib/api/sync";
+import { createPassWaiters } from "$lib/sync/pass-waiter";
 import { createSettledSyncStatus } from "$lib/sync/settled-status";
 import { onActiveVaultIdentityChange } from "$lib/vault/active-vault";
 
 let status = $state<SyncStatusView>(OFF_SYNC_STATUS);
+/** The latest native status, before the presentation delay. */
+let latest: SyncStatusView = OFF_SYNC_STATUS;
+const passWaiters = createPassWaiters();
 let loaded = $state(false);
 const settled = createSettledSyncStatus((next) => {
   status = next;
@@ -18,6 +23,8 @@ const settled = createSettledSyncStatus((next) => {
 
 /** Shows a native status, holding back the start of a pass until it outlasts a short delay. */
 function receive(next: SyncStatusView): void {
+  latest = next;
+  passWaiters.observe(next.state);
   settled.receive(next, loaded ? status : null);
 }
 
@@ -31,6 +38,8 @@ onActiveVaultIdentityChange(() => {
   generation += 1;
   observed += 1;
   settled.cancel();
+  latest = OFF_SYNC_STATUS;
+  passWaiters.settleAll("off");
   status = OFF_SYNC_STATUS;
   loaded = false;
   if (subscribers > 0) void refresh();
@@ -91,8 +100,20 @@ export function getSync() {
     get loaded(): boolean { return loaded; },
     subscribe,
     refresh,
-    async requestSync(): Promise<void> {
-      await syncNow();
+    /**
+     * Asks for a pass now.
+     *
+     * @returns The state the requested pass ended in.
+     */
+    async requestSync(): Promise<SyncState> {
+      const ended = passWaiters.wait(() => latest.state);
+      try {
+        await syncNow();
+      } catch (cause: unknown) {
+        passWaiters.settleAll(latest.state);
+        throw cause;
+      }
+      return ended;
     },
     async setPaused(paused: boolean): Promise<void> {
       const expected = generation;

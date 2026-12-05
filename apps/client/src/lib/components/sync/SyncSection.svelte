@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Check from "@lucide/svelte/icons/check";
   import Info from "@lucide/svelte/icons/info";
   import RefreshCw from "@lucide/svelte/icons/refresh-cw";
   import RotateCcw from "@lucide/svelte/icons/rotate-ccw";
@@ -92,6 +93,16 @@
   const actionAccess: SyncActionAccess<SyncSectionAction> = { read: () => actions, write: (next) => { actions = next; } };
   const requesting = $derived(syncActionRunning(actions, "syncNow"));
   const pausing = $derived(syncActionRunning(actions, "pause"));
+  /** The least time a requested sync spins, so a pass that ends at once still shows it ran. */
+  const SYNC_NOW_MIN_SPIN_MS = 800;
+  /** How long the check mark stays after a requested sync ends up to date. */
+  const SYNC_NOW_DONE_MS = 2_000;
+  let syncNowDone = $state(false);
+  let syncNowDoneTimer: ReturnType<typeof setTimeout> | null = null;
+
+  $effect(() => () => {
+    if (syncNowDoneTimer !== null) clearTimeout(syncNowDoneTimer);
+  });
 
   const status = $derived(sync.status);
   const held = $derived(syncHeldLines(t, status));
@@ -203,12 +214,24 @@
   }
 
   async function requestSync(): Promise<void> {
-    await runSyncAction(actionAccess, "syncNow", () => sync.requestSync(), {
+    if (syncNowDoneTimer !== null) clearTimeout(syncNowDoneTimer);
+    syncNowDone = false;
+    const minimumSpin = new Promise<void>((resolve) => { setTimeout(resolve, SYNC_NOW_MIN_SPIN_MS); });
+    const outcome = await runSyncAction(actionAccess, "syncNow", async () => {
+      const [ended] = await Promise.all([sync.requestSync(), minimumSpin]);
+      return ended;
+    }, {
       failure: (cause) => {
         console.warn("sync request failed", cause);
         return t("sync.syncNowFailed");
       },
     });
+    if (!outcome.ok || outcome.result !== "idle") return;
+    syncNowDone = true;
+    syncNowDoneTimer = setTimeout(() => {
+      syncNowDone = false;
+      syncNowDoneTimer = null;
+    }, SYNC_NOW_DONE_MS);
   }
 
   async function setPaused(paused: boolean): Promise<void> {
@@ -408,7 +431,11 @@
     disabled={requesting || !canRequestSync(status)}
     onclick={() => void requestSync()}
   >
-    <RefreshCw size={14} strokeWidth={1.8} class={status.state === "syncing" ? "animate-spin" : ""} aria-hidden="true" />
+    {#if syncNowDone}
+      <Check size={14} strokeWidth={1.9} aria-hidden="true" />
+    {:else}
+      <RefreshCw size={14} strokeWidth={1.8} class={requesting || status.state === "syncing" ? "animate-spin" : ""} aria-hidden="true" />
+    {/if}
     {t("sync.syncNow")}
   </button>
 {/snippet}

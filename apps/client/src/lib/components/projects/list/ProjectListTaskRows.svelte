@@ -45,7 +45,6 @@
     blockedByDependencies,
     blocksDependencies,
     taskSelected,
-    sectionNameForTask,
     estimateLabel,
     customFieldDisplayValue,
     customFieldOptions,
@@ -107,7 +106,6 @@
     blockedByDependencies: (task: ProjectTask) => ProjectTaskDependency[];
     blocksDependencies: (task: ProjectTask) => ProjectTaskDependency[];
     taskSelected: (task: ProjectTask) => boolean;
-    sectionNameForTask?: (task: ProjectTask) => string | undefined;
     estimateLabel: (minutes: number) => string;
     customFieldDisplayValue: (task: ProjectTask, field: ProjectCustomField) => string | undefined;
     customFieldOptions: (field: ProjectCustomField) => ProjectCustomFieldOption[];
@@ -180,7 +178,6 @@
     taskSelected={taskSelected(task)}
     {gridTemplate}
     {gridMinWidth}
-    sectionName={topLevel ? sectionNameForTask?.(task) : undefined}
     draggable={topLevel && (canStartTaskDrag?.(task) ?? false)}
     dragging={draggingTaskId === task.id}
     dropPending={dropPendingTaskId === task.id}

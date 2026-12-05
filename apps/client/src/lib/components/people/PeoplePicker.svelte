@@ -26,6 +26,8 @@
   import type { EventColor } from "$lib/calendar/types";
   import { formatList, formatNumber } from "$lib/i18n/formatters";
   import { getLocalization } from "$lib/i18n/translator.svelte";
+  import { ownRowName } from "$lib/contacts/names";
+  import { getPreferences } from "$lib/stores/preferences.svelte";
   import { BUILD_PLATFORM_PROFILE } from "$lib/platform";
   import {
     assigneeChangeFor,
@@ -112,6 +114,7 @@
 
   const localization = getLocalization();
   const { t } = localization;
+  const preferences = getPreferences();
   const mobileLayout = BUILD_PLATFORM_PROFILE.shell === "mobile";
 
   let open = $state(false);
@@ -172,7 +175,7 @@
   });
 
   function personName(person: AssignablePerson): string {
-    if (person.isSelf) return t("contacts.you");
+    if (person.isSelf) return ownRowName(preferences.profileDisplayName, { suffix: t("chat.organization.youSuffix"), alone: t("contacts.you") });
     return person.name ?? t("collaboration.share.unknownPerson");
   }
 
@@ -459,6 +462,7 @@
   aria-haspopup="dialog"
   aria-expanded={open}
   data-app-tooltip={appearance === "card" || (appearance === "cell" && stackItems.length > 0) ? triggerLabel : undefined}
+  data-app-tooltip-disabled={appearance === "cell" && stackItems.length === 0 ? "true" : undefined}
   data-collection-cell-primary={appearance === "cell" ? true : undefined}
   data-people-picker={marker}
   onclick={togglePicker}

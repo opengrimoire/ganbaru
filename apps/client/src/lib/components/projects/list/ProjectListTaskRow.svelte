@@ -50,7 +50,6 @@
     taskSelected,
     gridTemplate,
     gridMinWidth,
-    sectionName,
     draggable,
     dragging,
     dropPending,
@@ -114,7 +113,6 @@
     taskSelected: boolean;
     gridTemplate: string;
     gridMinWidth: string;
-    sectionName?: string;
     draggable: boolean;
     dragging: boolean;
     dropPending: boolean;
@@ -217,19 +215,19 @@
     ondrop={(event) => onDrop?.(event)}
   >
     <div class={`flex h-full items-center justify-center ${context?.cellClass("selection") ?? ""}`} style={context?.cellStyle("selection")}>
-      <CollectionSelectionCheckbox checked={taskSelected}
+      <CollectionSelectionCheckbox checked={taskSelected} alwaysVisible
         label={taskSelected ? t("projects.actions.unselectTask", task.title) : t("projects.actions.selectTask", task.title)}
         onToggle={() => onToggleTaskSelection(task)} />
     </div>
     <div class={`flex h-full items-center justify-center ${context?.cellClass("expand") ?? ""}`} style={context?.cellStyle("expand")}>
       {#if expandable}
-        <CollectionExpandToggle {expanded} hasChildren={subtaskCount > 0}
+        <CollectionExpandToggle {expanded} hasChildren={subtaskCount > 0} alwaysVisible
           label={expanded ? t("collections.selection.collapse", task.title) : t("collections.selection.expand", task.title)}
           onToggle={onToggleExpanded} />
       {/if}
     </div>
     <CollectionCell class={context?.cellClass("name")} style={context?.cellStyle("name")}>
-    <!-- Section, tags, and the archived badge share the title line so every row keeps the shared row height. -->
+    <!-- Tags and the archived badge share the title line so every row keeps the shared row height. -->
     <div class="peer flex w-full min-w-0 items-center gap-1.5" style={depth > 0 ? `padding-left: ${collectionRowIndent(depth)};` : undefined}>
       <input
         data-collection-cell-primary
@@ -241,11 +239,8 @@
         onblur={commitTitle}
         onkeydown={handleTitleKeydown}
       />
-      {#if sectionName || taskTags.length > 0 || task.archivedAt}
+      {#if taskTags.length > 0 || task.archivedAt}
         <div class="flex max-w-1/2 min-w-0 shrink-0 items-center gap-1 overflow-hidden text-[0.666667rem] text-muted-foreground">
-          {#if sectionName}
-            <span class="min-w-0 truncate">{sectionName}</span>
-          {/if}
           {#each taskTags as tag (tag.id)}
             <span class="inline-flex min-w-0 items-center gap-1 rounded border border-border bg-muted/50 px-1.5 py-0.5">
               <span

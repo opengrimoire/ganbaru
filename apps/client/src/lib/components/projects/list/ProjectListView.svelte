@@ -8,6 +8,7 @@
   import { useProjects } from "$lib/stores/projects.svelte";
   import { getTheme } from "$lib/stores/theme.svelte";
   import { getEventColor } from "$lib/calendar/utils";
+  import { cn } from "$lib/utils";
   import { collectionRowContentStart } from "$lib/components/collections/row-expansion";
   import {
     projectListDateLabel,
@@ -461,10 +462,6 @@
     });
   }
 
-  function sectionForTask(task: ProjectTask): ProjectSection | undefined {
-    return sections.find((section) => section.id === task.sectionId);
-  }
-
   async function setTaskStatusFromList(task: ProjectTask, status: ProjectStatus): Promise<void> {
     if (task.archivedAt || task.statusId === status.id) {
       interaction.statusMenuTaskId = null;
@@ -629,7 +626,8 @@
   data-mobile-layout={mobileLayout}
   onscroll={handleScroll}
 >
-  <div class="flex min-h-full flex-col gap-5 p-3">
+  <!-- While tasks are selected the bottom padding clears the floating selection toolbar so the last row stays reachable. -->
+  <div class={cn("flex min-h-full flex-col gap-5 p-3", selectedTaskIds.length > 0 && "pb-16")}>
     {#if viewport.resizeError}
       <Notice class="text-sm" message={t("projects.columns.widthSaveFailed")} copy={viewport.resizeError} />
     {/if}
@@ -814,8 +812,11 @@
             taskCount={group.tasks.length}
             allSelected={interaction.allTasksSelected(group.tasks)}
             partiallySelected={interaction.someTasksSelected(group.tasks) && !interaction.allTasksSelected(group.tasks)}
+            expanded={interaction.groupExpanded(groupKey)}
             onToggleSelection={() => interaction.toggleTaskGroupSelection(group.tasks)}
+            onToggleExpanded={() => interaction.toggleGroupExpanded(groupKey)}
           />
+          {#if interaction.groupExpanded(groupKey)}
           <ProjectListColumnHeaders
             mode="group"
             rowKey={`group:${groupKey}`}
@@ -849,7 +850,6 @@
             {blockedByDependencies}
             {blocksDependencies}
             taskSelected={(task) => interaction.taskSelected(task)}
-            sectionNameForTask={(task) => sectionForTask(task)?.name}
             {estimateLabel}
             {customFieldDisplayValue}
             {customFieldOptions}
@@ -906,6 +906,7 @@
                 onSubmit={() => quickAdd.submitGroupTask(group)}
               />
             {/if}
+          {/if}
         </section>
       {/each}
     {/if}

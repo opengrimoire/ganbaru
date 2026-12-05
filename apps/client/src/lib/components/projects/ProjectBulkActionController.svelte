@@ -31,6 +31,7 @@
     statuses,
     selectedTaskIds = $bindable<string[]>(),
     showArchivedTasks = $bindable<boolean>(),
+    placement = "top",
   }: {
     selectedProject: Project;
     priorities: ProjectPriorityConfig[];
@@ -41,6 +42,8 @@
     statuses: ProjectStatus[];
     selectedTaskIds: string[];
     showArchivedTasks: boolean;
+    /** Where the toolbar floats: over the bottom of the header, or centered over the bottom of the view. Notices open toward the view. */
+    placement?: "top" | "bottom";
   } = $props();
 
   const projects = useProjects();
@@ -270,9 +273,11 @@
   />
 {/if}
 
-<!-- Notices float below the toolbar, over the top of the view, so the toolbar stays one row tall inside the header. -->
+<!-- Notices float on the view side of the toolbar so the toolbar stays one row tall. -->
 {#if scheduleRecovery || (bulkTaskError && !bulkScheduleOpen)}
-  <div class="absolute top-full left-0 mt-3 flex max-w-full flex-col items-start gap-1">
+  <div class={placement === "top"
+    ? "absolute top-full left-0 mt-3 flex max-w-full flex-col items-start gap-1"
+    : "absolute inset-x-0 bottom-full mb-3 flex flex-col items-center gap-1"}>
     {#if scheduleRecovery}
       <Notice
         class="surface-floating px-2.5 py-1.5"

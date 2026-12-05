@@ -39,6 +39,7 @@
   import { getProjectPeople } from "$lib/stores/project-people.svelte";
   import { projectEditAccess } from "$lib/projects/edit-access";
   import { setProjectEditAccessContext } from "./edit-access-context";
+  import { cn } from "$lib/utils";
 
   let {
     mobileLayout = false,
@@ -65,6 +66,8 @@
 
   const toolbarLoadState = $derived(routeLoad.optionalState("toolbar"));
   const bulkActionsLoadState = $derived(routeLoad.optionalState("bulk-actions"));
+  /** List keeps its column headers in place, so its selection toolbar floats over the bottom of the view instead. */
+  const selectionBarPlacement = $derived<"top" | "bottom">(projects.activeTaskView === "list" ? "bottom" : "top");
   const taskFinderLoadState = $derived(routeLoad.optionalState("task-finder"));
 
   const selectedProject = $derived(projects.selectedProject);
@@ -497,8 +500,11 @@
     >
       {#if selectedProject}
         {#if routeUi.selectedTaskIds.length > 0}
-          <!-- The selection toolbar floats over the bottom of the header so selecting tasks never shifts them. -->
-          <div class="pointer-events-none absolute right-3 bottom-full left-3 z-30 mb-1.5 flex flex-col items-start gap-1 *:pointer-events-auto">
+          <!-- The selection toolbar floats so selecting tasks never shifts them: centered over the bottom of List, over the bottom of the header elsewhere. -->
+          <div class={cn(
+            "pointer-events-none absolute right-3 left-3 z-30 flex flex-col gap-1 *:pointer-events-auto",
+            selectionBarPlacement === "bottom" ? "bottom-4 items-center" : "bottom-full mb-1.5 items-start",
+          )}>
           {#if bulkActionsLoadState?.status === "ready" && bulkActionsLoadState.component.kind === "bulk-actions"}
             {@const ProjectBulkActionController = bulkActionsLoadState.component.component}
             <ProjectBulkActionController
@@ -511,6 +517,7 @@
               {selectedArchivedTaskCount}
               bind:selectedTaskIds={routeUi.selectedTaskIds}
               bind:showArchivedTasks={taskQuery.showArchivedTasks}
+              placement={selectionBarPlacement}
             />
           {:else if bulkActionsLoadState?.status === "failed"}
             <Notice

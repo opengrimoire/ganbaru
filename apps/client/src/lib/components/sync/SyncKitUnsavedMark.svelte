@@ -10,6 +10,6 @@
   const label = $derived(t("sync.kit.unsaved"));
 </script>
 
-<span class="inline-flex shrink-0 text-status-tentative" role="img" aria-label={label} data-app-tooltip={label}>
-  <CircleAlert size={14} strokeWidth={1.9} aria-hidden="true" />
+<span class="inline-flex shrink-0 text-muted-foreground" role="img" aria-label={label} data-app-tooltip={label}>
+  <CircleAlert size={14} strokeWidth={1.8} aria-hidden="true" />
 </span>

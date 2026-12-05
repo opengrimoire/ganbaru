@@ -11,6 +11,10 @@
   import ChatModelAvatar from "$lib/components/chat/identity/ChatModelAvatar.svelte";
   import ServerUpdateDialog from "$lib/components/sync/ServerUpdateDialog.svelte";
   import DeviceAvatar from "./DeviceAvatar.svelte";
+  import DeviceUpdateDialog from "./DeviceUpdateDialog.svelte";
+  import type { DeviceUpdateKind } from "./device-update";
+  import { GITHUB_REPOSITORY } from "$lib/build-info";
+  import { releasePageUrl } from "$lib/stores/update-policy";
   import { SETTINGS_PRIMARY_BUTTON_CLASS, SETTINGS_SECONDARY_BUTTON_CLASS, SETTINGS_SECONDARY_ICON_BUTTON_CLASS } from "$lib/components/settings/action-buttons";
   import Notice from "$lib/components/ui/Notice.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
@@ -98,6 +102,8 @@
   const triggerLabel = $derived(showApp || cliEntries.length > 0 ? t("updates.panel.trigger") : (syncHeadline ?? t("updates.panel.trigger")));
   /** The server whose update steps are open, with the release it should run. */
   let serverUpdate = $state<{ role: ServerRole; version: string | null } | null>(null);
+  /** The desktop or phone whose update steps are open, with the page of the release it should run. */
+  let deviceUpdate = $state<{ kind: DeviceUpdateKind; name: string; releaseUrl: string | null } | null>(null);
   let seenSyncNeed: SyncUpdateNeed = "none";
   const appSelfUpdate = $derived(updates.status === "available" && updates.canInstallUpdate);
   const runnableCli = $derived(runnableCliUpdates(cliEntries));
@@ -139,6 +145,18 @@
   function showServerUpdate(role: ServerRole, version: string | null): void {
     open = false;
     serverUpdate = { role, version };
+  }
+
+  /**
+   * Closes the panel and shows how to update another desktop or phone.
+   *
+   * @param kind The kind of device.
+   * @param name The device name.
+   * @param version The release it should run.
+   */
+  function showDeviceUpdate(kind: DeviceUpdateKind, name: string, version: string): void {
+    open = false;
+    deviceUpdate = { kind, name, releaseUrl: releasePageUrl(GITHUB_REPOSITORY, version) };
   }
 
   function toggle(): void {
@@ -327,6 +345,13 @@
                       class={cn(SETTINGS_SECONDARY_BUTTON_CLASS, "shrink-0")}
                       onclick={() => showServerUpdate(role, entry.targetVersion)}
                     >{t("sync.serverUpdate.open")}</button>
+                  {:else if entry.kind === "desktop" || entry.kind === "phone"}
+                    {@const kind = entry.kind}
+                    <button
+                      type="button"
+                      class={cn(SETTINGS_SECONDARY_BUTTON_CLASS, "shrink-0")}
+                      onclick={() => showDeviceUpdate(kind, name, entry.targetVersion)}
+                    >{t("sync.serverUpdate.open")}</button>
                   {/if}
                 </div>
               {/each}
@@ -445,4 +470,8 @@
 
 {#if serverUpdate}
   <ServerUpdateDialog role={serverUpdate.role} version={serverUpdate.version} onClose={() => { serverUpdate = null; }} />
+{/if}
+
+{#if deviceUpdate}
+  <DeviceUpdateDialog kind={deviceUpdate.kind} deviceName={deviceUpdate.name} releaseUrl={deviceUpdate.releaseUrl} onClose={() => { deviceUpdate = null; }} />
 {/if}

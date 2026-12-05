@@ -39,4 +39,21 @@ export const updates = {
     relay: "Your relay",
     newerPeer: (device: string, version: string) => `${device} runs ${version}, which is newer than this device.`,
   },
+  deviceUpdate: {
+    title: (device: string) => `Update ${device}`,
+    managers: {
+      apt: "apt",
+      dnf: "dnf",
+      zypper: "zypper",
+      "aur-yay": "yay",
+      "aur-paru": "paru",
+    },
+    steps: {
+      openPanel: "Open Ganbaru on that device and choose Update in its Updates panel.",
+      packageCommand: "On Linux, this terminal command also updates an install from",
+      downloadApk: "If the button is missing, download the APK from the release page and open it on the phone.",
+      checkVersion: "Ganbaru shows the new version the next time that device syncs.",
+    },
+    openRelease: "Open the release page",
+  },
 } as const;

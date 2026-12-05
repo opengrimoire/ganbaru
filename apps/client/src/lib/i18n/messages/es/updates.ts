@@ -42,4 +42,21 @@ export const updates = {
     relay: "Tu relé",
     newerPeer: (device: string, version: string) => `${device} usa la versión ${version}, más reciente que la de este dispositivo.`,
   },
+  deviceUpdate: {
+    title: (device: string) => `Actualizar ${device}`,
+    managers: {
+      apt: "apt",
+      dnf: "dnf",
+      zypper: "zypper",
+      "aur-yay": "yay",
+      "aur-paru": "paru",
+    },
+    steps: {
+      openPanel: "Abre Ganbaru en ese dispositivo y elige Actualizar en su panel de actualizaciones.",
+      packageCommand: "En Linux, este comando de terminal también actualiza una instalación con",
+      downloadApk: "Si el botón no aparece, descarga el APK desde la página de la versión y ábrelo en el teléfono.",
+      checkVersion: "Ganbaru muestra la nueva versión la próxima vez que ese dispositivo se sincronice.",
+    },
+    openRelease: "Abrir la página de la versión",
+  },
 } as const satisfies MessageShape<typeof enUpdates>;

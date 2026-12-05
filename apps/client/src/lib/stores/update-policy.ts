@@ -48,10 +48,25 @@ export function parseStoredUpdateCheckAt(value: unknown): string | null {
 }
 
 /**
+ * Format a check time as `YYYY-MM-DD HH:MM` on a 24-hour clock in local time.
+ *
+ * @param value ISO timestamp of the check.
+ * @returns The formatted time, or null when the timestamp is unusable.
+ */
+export function formatUpdateCheckTime(value: string): string | null {
+  const timestamp = Date.parse(value);
+  if (!Number.isFinite(timestamp)) return null;
+  const date = new Date(timestamp);
+  const pad = (part: number): string => String(part).padStart(2, "0");
+  const day = `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+  return `${day} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+/**
  * Decide whether the automatic update check can run.
  *
  * @param enabled User preference for automatic update notifications.
- * @param lastCheckAt Last attempted automatic check timestamp.
+ * @param lastCheckAt Last attempted check timestamp, automatic or on request.
  * @param nowMs Current wall-clock timestamp.
  * @param kind Startup checks run once per app launch. Periodic checks use the
  * daily timestamp gate for long-running sessions.

@@ -9,23 +9,17 @@
   import SwitchField from "$lib/components/ui/SwitchField.svelte";
   import { SETTINGS_PRIMARY_BUTTON_CLASS, SETTINGS_SECONDARY_BUTTON_CLASS } from "$lib/components/settings/action-buttons";
   import { BUILD_REF } from "$lib/build-info";
-  import { formatDateTime } from "$lib/i18n/formatters";
   import { getLocalization } from "$lib/i18n/translator.svelte";
+  import { formatUpdateCheckTime } from "$lib/stores/update-policy";
   import { getUpdateManager, updateInProgress } from "$lib/stores/updates.svelte";
   import { cn } from "$lib/utils";
 
+  /** Settings > About > Build on desktop: the installed build, update notifications, update checks, and an offered update. */
   const updates = getUpdateManager();
-  const localization = getLocalization();
-  const { t } = localization;
+  const { t } = getLocalization();
   let commandCopied = $state(false);
   let commandCopyTimer: ReturnType<typeof setTimeout> | undefined;
-
-  function formatLastAutomaticCheck(value: string): string {
-    return formatDateTime(localization.locale, new Date(value), {
-      dateStyle: "medium",
-      timeStyle: "short",
-    });
-  }
+  const lastCheck = $derived(updates.lastCheckAt ? formatUpdateCheckTime(updates.lastCheckAt) : null);
 
   async function openReleasePage(): Promise<void> {
     const url = updates.releasePageUrl;
@@ -59,19 +53,6 @@
 
 <div class="flex flex-col gap-6">
   <section class="flex flex-col gap-4">
-    <h2 class="px-1 text-[0.866667rem] font-semibold text-foreground">{t("settings.updates.notificationsHeading")}</h2>
-
-    <SwitchField
-      label={t("settings.updates.updateNotifications")}
-      description={t("settings.updates.updateNotificationsDescription")}
-      checked={updates.autoNotifications}
-      onChange={(checked) => updates.setAutoNotifications(checked)}
-    />
-  </section>
-
-  <div class="h-px shrink-0 bg-border/50" aria-hidden="true"></div>
-
-  <section class="flex flex-col gap-4">
     <h2 class="px-1 text-[0.866667rem] font-semibold text-foreground">{t("settings.updates.buildHeading")}</h2>
 
     <div class="flex flex-col gap-3">
@@ -84,14 +65,6 @@
           {#if updates.currentVersion}
             <div class="mt-1 text-[0.8rem] leading-5 text-muted-foreground">
               {t("settings.updates.currentReleaseVersion", updates.currentVersion)}
-            </div>
-          {/if}
-          {#if updates.lastAutoCheckAt}
-            <div class="mt-1 text-[0.8rem] leading-5 text-muted-foreground">
-              {t(
-                "settings.updates.lastAutomaticCheck",
-                formatLastAutomaticCheck(updates.lastAutoCheckAt),
-              )}
             </div>
           {/if}
         </div>
@@ -113,16 +86,32 @@
         </button>
       </div>
 
+      <SwitchField
+        label={t("settings.updates.updateNotifications")}
+        description={t("settings.updates.updateNotificationsDescription")}
+        checked={updates.autoNotifications}
+        onChange={(checked) => updates.setAutoNotifications(checked)}
+      />
+
       {#if updates.status !== "available"}
         <div class="px-1 py-1">
-          <div class="text-[0.866667rem] text-foreground">{t("settings.updates.updateStatus")}</div>
-          <div
-            class={cn(
-              "mt-0.5 text-[0.8rem] leading-5",
-              updates.status === "error" ? "text-destructive" : "text-muted-foreground",
-            )}
-          >
-            {updates.statusCopy}
+          <div class="flex items-start justify-between gap-4 max-[480px]:flex-col max-[480px]:gap-1">
+            <div class="min-w-0 flex-1">
+              <div class="text-[0.866667rem] text-foreground">{t("settings.updates.updateStatus")}</div>
+              <div
+                class={cn(
+                  "mt-0.5 text-[0.8rem] leading-5",
+                  updates.status === "error" ? "text-destructive" : "text-muted-foreground",
+                )}
+              >
+                {updates.statusCopy}
+              </div>
+            </div>
+            {#if lastCheck}
+              <div class="shrink-0 text-[0.8rem] leading-5 text-muted-foreground tabular-nums">
+                {t("settings.updates.lastCheck", lastCheck)}
+              </div>
+            {/if}
           </div>
 
           {#if updates.status === "downloading"}

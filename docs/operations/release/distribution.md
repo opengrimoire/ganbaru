@@ -8,7 +8,7 @@ Release builds generate an ignored `src-tauri/tauri.release.conf.json` that embe
 
 The desktop build produces installers with the public updater configuration. A protected job signs updater artifacts and writes `latest.json` with tag-specific asset URLs. Android does not consume this feed.
 
-Automatic checks run at most once per day by default and can be disabled. They never download or install without an explicit user action.
+Automatic checks run at most once per day by default and can be disabled in Settings > About > Build; a check on request also resets that day. They never download or install without an explicit user action.
 
 Rust owns the update check, download, and install; webviews have no updater plugin access and can only ask Rust to check or to install the update it already offered. Before installing, Rust requires the verified signature's trusted comment to name an asset file carrying the offered version (`_<version>_`), so a validly signed older asset cannot be served under a newer version in `latest.json`.
 

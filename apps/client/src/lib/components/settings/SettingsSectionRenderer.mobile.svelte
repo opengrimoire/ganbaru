@@ -58,11 +58,13 @@
   />
 {:else if activeSection === "data"}
   <MobileDataSection />
-{:else if activeSection === "updates"}
-  {#await import("$lib/components/settings/mobile/MobileUpdatesSection.svelte") then module}
-    {@const MobileUpdatesSection = module.default}
-    <MobileUpdatesSection />
-  {/await}
 {:else if activeSection === "about"}
-  <AboutSection />
+  <AboutSection>
+    {#snippet build()}
+      {#await import("$lib/components/settings/mobile/MobileAboutBuildSection.svelte") then module}
+        {@const MobileAboutBuildSection = module.default}
+        <MobileAboutBuildSection />
+      {/await}
+    {/snippet}
+  </AboutSection>
 {/if}

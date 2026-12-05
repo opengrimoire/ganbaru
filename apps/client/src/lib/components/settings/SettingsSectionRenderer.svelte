@@ -12,7 +12,7 @@
   import FocusSection from "$lib/components/settings/sections/FocusSection.svelte";
   import MusicSection from "$lib/components/settings/sections/MusicSection.svelte";
   import DistractionsSection from "$lib/components/settings/distractions/DistractionsSection.svelte";
-  import UpdatesSection from "$lib/components/settings/sections/UpdatesSection.svelte";
+  import AboutBuildSection from "$lib/components/settings/sections/AboutBuildSection.svelte";
   import ShortcutsSection from "$lib/components/settings/sections/ShortcutsSection.svelte";
   import AboutSection from "$lib/components/settings/sections/AboutSection.svelte";
   import Loading from "$lib/components/ui/Loading.svelte";
@@ -64,9 +64,7 @@
     projects: ProjectsSection,
     focus: FocusSection,
     music: MusicSection,
-    updates: UpdatesSection,
     shortcuts: ShortcutsSection,
-    about: AboutSection,
   };
 
   const activeBasicSection = $derived(BASIC_SECTION_COMPONENTS[activeSection]);
@@ -74,6 +72,12 @@
 
 {#if activeSection === "profile"}
   <ProfileSection />
+{:else if activeSection === "about"}
+  <AboutSection>
+    {#snippet build()}
+      <AboutBuildSection />
+    {/snippet}
+  </AboutSection>
 {:else if activeSection === "contacts"}
   <ContactsSection initialTab={initialContactsTab} />
 {:else if activeSection === "notes"}

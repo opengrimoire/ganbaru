@@ -16,7 +16,6 @@ export const SETTINGS_SECTION_IDS = [
   "music",
   "distractions",
   "data",
-  "updates",
   "shortcuts",
   "about",
 ] as const;

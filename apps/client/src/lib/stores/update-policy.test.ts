@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  formatUpdateCheckTime,
   parseAvailableUpdate,
   parseUpdateDownloadEvent,
   parseUpdateInstallContext,
@@ -11,6 +12,20 @@ import {
   packageAuthorizationDismissed,
   updatePrimaryAction,
 } from "./update-policy";
+
+describe("formatUpdateCheckTime", () => {
+  it("shows the local date and a padded 24-hour time", () => {
+    const afternoon = new Date(2026, 2, 7, 15, 4).toISOString();
+    const earlyMorning = new Date(2026, 10, 30, 0, 9).toISOString();
+
+    expect(formatUpdateCheckTime(afternoon)).toBe("2026-03-07 15:04");
+    expect(formatUpdateCheckTime(earlyMorning)).toBe("2026-11-30 00:09");
+  });
+
+  it("rejects an unusable timestamp", () => {
+    expect(formatUpdateCheckTime("not a date")).toBeNull();
+  });
+});
 
 describe("automatic update checks", () => {
   it("runs a startup check when enabled even if a previous check exists", () => {

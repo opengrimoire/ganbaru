@@ -39,7 +39,7 @@
       await openUrl(url);
     } catch (error: unknown) {
       console.error("Failed to open release page:", error);
-      settingsLauncher.open("updates");
+      settingsLauncher.open("about");
     }
   }
 
@@ -55,7 +55,7 @@
       }, 1600);
     } catch (error: unknown) {
       console.error("Failed to copy update command:", error);
-      settingsLauncher.open("updates");
+      settingsLauncher.open("about");
     }
   }
 

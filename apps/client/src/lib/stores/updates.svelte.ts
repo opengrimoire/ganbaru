@@ -27,7 +27,8 @@ import { requestConfirmation } from "$lib/components/ui/confirmation.svelte";
 export { updateInProgress, type UpdateStatus } from "./update-policy";
 
 const AUTO_UPDATE_NOTIFICATIONS_CONFIG_KEY = "updates.autoNotifications";
-const LAST_AUTO_UPDATE_CHECK_AT_CONFIG_KEY = "updates.lastAutoCheckAt";
+/** Persisted name kept from when only automatic checks were recorded. */
+const LAST_UPDATE_CHECK_AT_CONFIG_KEY = "updates.lastAutoCheckAt";
 
 interface CheckForUpdatesOptions {
   automatic?: boolean;
@@ -45,9 +46,9 @@ function loadAutoUpdateNotifications(): boolean {
   return typeof saved === "boolean" ? saved : DEFAULT_AUTO_UPDATE_NOTIFICATIONS;
 }
 
-function loadLastAutoCheckAt(): string | null {
+function loadLastCheckAt(): string | null {
   return parseStoredUpdateCheckAt(
-    getConfigKey<unknown>(LAST_AUTO_UPDATE_CHECK_AT_CONFIG_KEY, undefined),
+    getConfigKey<unknown>(LAST_UPDATE_CHECK_AT_CONFIG_KEY, undefined),
   );
 }
 
@@ -62,7 +63,8 @@ class UpdateManagerStore {
   downloadedBytes = $state(0);
   contentLength = $state<number | null>(null);
   autoNotifications = $state(loadAutoUpdateNotifications());
-  lastAutoCheckAt = $state<string | null>(loadLastAutoCheckAt());
+  /** When this device last checked for updates, automatically or on request. */
+  lastCheckAt = $state<string | null>(loadLastCheckAt());
   promptDismissed = $state(false);
   installContext = $state<UpdateInstallContext | null>(null);
   private automaticCheckPromise: Promise<void> | null = null;
@@ -162,7 +164,7 @@ class UpdateManagerStore {
     if (
       !shouldRunAutomaticUpdateCheck(
         this.autoNotifications,
-        this.lastAutoCheckAt,
+        this.lastCheckAt,
         Date.now(),
         options.kind ?? "startup",
       )
@@ -182,11 +184,10 @@ class UpdateManagerStore {
     const automatic = options.automatic === true;
     if (automatic && !this.autoNotifications) return;
 
-    if (automatic) {
-      const checkedAt = new Date().toISOString();
-      this.lastAutoCheckAt = checkedAt;
-      setConfigKey(LAST_AUTO_UPDATE_CHECK_AT_CONFIG_KEY, checkedAt);
-    }
+    // A check on request also counts, so the daily automatic check waits a full interval after it.
+    const checkedAt = new Date().toISOString();
+    this.lastCheckAt = checkedAt;
+    setConfigKey(LAST_UPDATE_CHECK_AT_CONFIG_KEY, checkedAt);
 
     this.resetUpdateState();
     this.status = "checking";

@@ -9,7 +9,12 @@
     type SyncServerRemoval,
     type SyncServerView,
   } from "$lib/api/sync";
+  import CircleMinus from "@lucide/svelte/icons/circle-minus";
+  import Info from "@lucide/svelte/icons/info";
   import LoaderCircle from "@lucide/svelte/icons/loader-circle";
+  import Plus from "@lucide/svelte/icons/plus";
+  import RefreshCw from "@lucide/svelte/icons/refresh-cw";
+  import Settings2 from "@lucide/svelte/icons/settings-2";
   import SettingsActionRow from "$lib/components/settings/SettingsActionRow.svelte";
   import SettingsDialog from "$lib/components/settings/SettingsDialog.svelte";
   import Checkbox from "$lib/components/ui/Checkbox.svelte";
@@ -161,7 +166,13 @@
 {#snippet serverButton()}
   <button type="button" class={buttonClass} disabled={!open && !server && !resuming && !busy && (loading || loadFailed)} onclick={() => { open = true; }}>
     {#if busy}
-      <LoaderCircle size={14} strokeWidth={2.1} class="animate-spin" aria-hidden="true" />
+      <LoaderCircle size={14} strokeWidth={2.1} class="shrink-0 animate-spin" aria-hidden="true" />
+    {:else if server && !resuming}
+      <Settings2 size={14} strokeWidth={1.9} class="shrink-0" aria-hidden="true" />
+    {:else if canManage}
+      <Plus size={14} strokeWidth={1.9} class="shrink-0" aria-hidden="true" />
+    {:else}
+      <Info size={14} strokeWidth={1.9} class="shrink-0" aria-hidden="true" />
     {/if}
     {server && !resuming ? t("sync.manage") : canManage ? t("sync.server.add") : t("sync.details")}
   </button>
@@ -191,10 +202,12 @@
     </div>
     <div class="flex flex-wrap gap-2">
       <button type="button" class={buttonClass} disabled={loading || busy} onclick={() => void refresh()}>
+        <RefreshCw size={14} strokeWidth={1.9} class="shrink-0" aria-hidden="true" />
         {t("sync.server.check")}
       </button>
       {#if canManage && server.canManage}
         <button type="button" class={buttonClass} disabled={busy} onclick={() => { removeConfirming = true; }}>
+          <CircleMinus size={14} strokeWidth={1.9} class="shrink-0" aria-hidden="true" />
           {t("sync.server.remove")}
         </button>
       {/if}
@@ -224,6 +237,7 @@
         {/if}
         <div class="flex flex-wrap gap-2">
           <button type="submit" class={buttonClass} disabled={busy || code.trim().length === 0}>
+            {#if busy}<LoaderCircle size={14} strokeWidth={2.1} class="shrink-0 animate-spin" aria-hidden="true" />{:else}<Plus size={14} strokeWidth={1.9} class="shrink-0" aria-hidden="true" />{/if}
             {busy ? t("sync.server.adding") : t("sync.server.add")}
           </button>
         </div>

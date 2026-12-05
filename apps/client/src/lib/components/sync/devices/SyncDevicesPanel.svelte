@@ -1,6 +1,13 @@
 <script lang="ts">
+  import ArchiveRestore from "@lucide/svelte/icons/archive-restore";
   import ArrowRight from "@lucide/svelte/icons/arrow-right";
+  import CircleMinus from "@lucide/svelte/icons/circle-minus";
+  import FolderOpen from "@lucide/svelte/icons/folder-open";
+  import Keyboard from "@lucide/svelte/icons/keyboard";
   import LoaderCircle from "@lucide/svelte/icons/loader-circle";
+  import Network from "@lucide/svelte/icons/network";
+  import Plus from "@lucide/svelte/icons/plus";
+  import RotateCcw from "@lucide/svelte/icons/rotate-ccw";
   import Settings from "@lucide/svelte/icons/settings";
   import { onMount, untrack } from "svelte";
   import { getSyncServerStatus, resetSyncState, type SyncServerView } from "$lib/api/sync";
@@ -764,7 +771,7 @@
                     disabled={busy !== null}
                     onclick={() => { confirmation = { kind: "network" }; }}
                   >
-                    {#if busy === "network"}<LoaderCircle size={14} class="animate-spin" />{/if}
+                    {#if busy === "network"}<LoaderCircle size={14} strokeWidth={2.1} class="shrink-0 animate-spin" aria-hidden="true" />{:else}<Network size={14} strokeWidth={1.9} class="shrink-0" aria-hidden="true" />{/if}
                     {t("syncDevices.allowNetworkAccess")}
                   </button>
                 {:else if networkAccess?.state === "granted" || networkAccess?.state === "notRequired"}
@@ -953,6 +960,7 @@
                 disabled={controlsBusy}
                 onclick={() => { confirmation = { kind: "remove", deviceId: device.deviceId }; }}
               >
+                <CircleMinus size={14} strokeWidth={1.9} class="shrink-0" aria-hidden="true" />
                 {t("syncDevices.remove")}
               </button>
             {/snippet}
@@ -970,6 +978,7 @@
       >
         {#snippet actions()}
           <button type="button" class={buttonClass} disabled={controlsBusy} onclick={openInvitationDialog}>
+            <Plus size={14} strokeWidth={1.9} class="shrink-0" aria-hidden="true" />
             {t("syncDevices.addDeviceAction")}
           </button>
         {/snippet}
@@ -978,6 +987,7 @@
         <SettingsActionRow label={t("syncDevices.enterCode")} description={t("syncDevices.enterCodeDescription")}>
           {#snippet actions()}
             <button type="button" class={buttonClass} disabled={busy !== null} onclick={() => { codeDialogVisible = true; error = null; codeError = null; }}>
+              <Keyboard size={14} strokeWidth={1.9} class="shrink-0" aria-hidden="true" />
               {t("syncDevices.enterCodeAction")}
             </button>
           {/snippet}
@@ -1038,10 +1048,12 @@
             <div class="flex shrink-0 gap-2">
               {#if joinFolder !== null}
                 <button type="button" class={buttonClass} disabled={busy !== null} onclick={() => void useDefaultJoinFolder()}>
+                  <RotateCcw size={14} strokeWidth={1.9} class="shrink-0" aria-hidden="true" />
                   {t("syncDevices.useDefaultJoinFolder")}
                 </button>
               {/if}
               <button type="button" class={buttonClass} disabled={busy !== null} onclick={() => void chooseJoinFolder()}>
+                <FolderOpen size={14} strokeWidth={1.9} class="shrink-0" aria-hidden="true" />
                 {t("syncDevices.chooseJoinFolder")}
               </button>
             </div>
@@ -1075,6 +1087,7 @@
         {/if}
         {#if presentation === "settings" && recoverAvailable}
           <button type="button" class={buttonClass} disabled={busy !== null} onclick={() => { confirmation = { kind: "recover" }; }}>
+            <ArchiveRestore size={14} strokeWidth={1.9} class="shrink-0" aria-hidden="true" />
             {t("syncDevices.recover")}
           </button>
         {/if}
@@ -1100,6 +1113,7 @@
         <Notice class="text-[0.8rem] leading-5" message={t("syncDevices.deviceKeyMissing")} />
         {#if !status.enrolled}
           <button type="button" class={buttonClass} disabled={busy !== null} onclick={() => { confirmation = { kind: "resetSync" }; }}>
+            <RotateCcw size={14} strokeWidth={1.9} class="shrink-0" aria-hidden="true" />
             {t("sync.reset.action")}
           </button>
         {/if}

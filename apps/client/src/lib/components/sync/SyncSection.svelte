@@ -1,5 +1,7 @@
 <script lang="ts">
+  import Info from "@lucide/svelte/icons/info";
   import RefreshCw from "@lucide/svelte/icons/refresh-cw";
+  import RotateCcw from "@lucide/svelte/icons/rotate-ccw";
   import SwitchField from "$lib/components/ui/SwitchField.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
@@ -393,7 +395,10 @@
 </div>
 
 {#snippet statusButtons()}
-  <button type="button" class={actionClass} onclick={() => { detailsOpen = true; }}>{t("sync.details")}</button>
+  <button type="button" class={actionClass} onclick={() => { detailsOpen = true; }}>
+    <Info size={14} strokeWidth={1.9} class="shrink-0" aria-hidden="true" />
+    {t("sync.details")}
+  </button>
   <button
     type="button"
     class={actionClass}
@@ -416,6 +421,7 @@
     {#if canReset}
       <div class="flex flex-wrap gap-2 px-1">
         <button type="button" class={actionClass} disabled={resetting} onclick={() => { detailsOpen = false; resetConfirming = true; }}>
+          <RotateCcw size={14} strokeWidth={1.9} class="shrink-0" aria-hidden="true" />
           {t("sync.reset.action")}
         </button>
       </div>

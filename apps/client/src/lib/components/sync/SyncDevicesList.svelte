@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Settings2 from "@lucide/svelte/icons/settings-2";
   import type { SyncAuthorityDevice } from "$lib/api/sync";
   import DeviceAvatar, { SETTINGS_ROW_AVATAR_SIZE } from "$lib/components/updates/DeviceAvatar.svelte";
   import SettingsActionRow from "$lib/components/settings/SettingsActionRow.svelte";
@@ -199,6 +200,7 @@
       {/snippet}
       {#snippet actions()}
         <button type="button" class={actionClass} onclick={() => openDeviceDialog(entry)}>
+          <Settings2 size={14} strokeWidth={1.9} class="shrink-0" aria-hidden="true" />
           {t("sync.manage")}
         </button>
       {/snippet}

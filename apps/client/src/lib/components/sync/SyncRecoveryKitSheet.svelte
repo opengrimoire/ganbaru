@@ -1,20 +1,28 @@
 <script lang="ts">
   import { onDestroy, onMount, tick } from "svelte";
+  import Check from "@lucide/svelte/icons/check";
+  import CircleAlert from "@lucide/svelte/icons/circle-alert";
+  import Eye from "@lucide/svelte/icons/eye";
+  import EyeOff from "@lucide/svelte/icons/eye-off";
+  import FileDown from "@lucide/svelte/icons/file-down";
+  import Printer from "@lucide/svelte/icons/printer";
   import { saveSyncRecoveryKitFile, type SyncPendingRecoveryKit } from "$lib/api/sync";
   import Notice from "$lib/components/ui/Notice.svelte";
   import { formatDateTime } from "$lib/i18n/formatters";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { acquireSecureWindow, type SecureWindowRelease } from "$lib/mobile/secure-window";
   import { BUILD_PLATFORM } from "$lib/platform";
-  import { syncKitCodeLines, syncKitFileName, syncKitFileText } from "$lib/sync/authority";
+  import { syncKitCodeLines, syncKitFileName, syncKitFileText, syncKitPlaceholderCode } from "$lib/sync/authority";
+  import { cn } from "$lib/utils";
   import { portal } from "$lib/utils/portal";
   import { IDLE_SYNC_ACTIONS, runSyncAction, type SyncActionAccess, type SyncActionState } from "./sync-action-state";
 
   /**
    * Shows a recovery kit that waits to be saved: its code, a printable page with its QR code, a
-   * text file export, and the confirmation that asks for the code's last group. The code reaches
-   * paper, a file, or the clipboard only when the user chooses to. On Android the code shows
-   * only once the window is kept out of screenshots, recents, and screen capture.
+   * text file export, and the confirmation that asks for the code's last group. The code starts
+   * blurred over a placeholder until a press reveals it, and reaches paper, a file, or the
+   * clipboard only when the user chooses to. On Android the code shows only once the window is
+   * kept out of screenshots, recents, and screen capture.
    */
   let {
     kit,
@@ -33,6 +41,8 @@
   /** Class on the root element while the kit page prints, so the print rules show only it. */
   const PRINTING_CLASS = "sync-kit-printing";
   const QUIET_ZONE_MODULES = 4;
+  const ACTION_ICON_SIZE = 13;
+  const BUTTON_ICON_SIZE = 14;
 
   const localization = getLocalization();
   const { t } = localization;
@@ -44,8 +54,17 @@
   /** Whether the code may show: at once off Android, and on Android once the window is secure. */
   let shielded = $state(BUILD_PLATFORM !== "android");
 
+  /** Whether the user pressed to see the code, which starts blurred so a shared screen shows nothing. */
+  let revealed = $state(false);
+
   const codeLines = $derived(syncKitCodeLines(kit.code));
+  const ready = $derived(revealed && shielded);
+  const shownLines = $derived(ready ? codeLines : syncKitCodeLines(syncKitPlaceholderCode(kit.code)));
   const qrSide = $derived(kit.qr.width + QUIET_ZONE_MODULES * 2);
+
+  function toggleReveal(): void {
+    revealed = !revealed;
+  }
 
   function stopPrinting(): void {
     document.documentElement.classList.remove(PRINTING_CLASS);
@@ -123,51 +142,77 @@
   }
 </script>
 
-<div class="flex min-w-0 flex-col gap-2">
-  <Notice tone="warning" role="status" copy={false} class="px-1 text-[0.8rem] leading-5" message={t("sync.kit.pending")} />
-  <div class="px-1" aria-label={t("sync.kit.code")}>
-    {#if shielded}
-      {#each codeLines as line, index (index)}
-        <p class="font-mono text-[0.933333rem] font-semibold tracking-wider text-foreground select-all" dir="ltr">{line}</p>
-      {/each}
-    {/if}
-  </div>
-  {#if !kit.active}
-    <p class="px-1 text-[0.8rem] leading-5 text-muted-foreground">{t("sync.kit.inactive")}</p>
-  {/if}
-  <div class="flex flex-wrap gap-2">
-    {#if printable}
-      <button type="button" class={buttonClass} disabled={busy || printedAtMs !== null} onclick={() => void print()}>
-        {t("sync.kit.print")}
+<div class="flex min-w-0 flex-col gap-5 px-1">
+  <p class="text-[0.8rem] leading-5 text-muted-foreground">{t("sync.kit.intro")}</p>
+
+  <div class="flex min-w-0 flex-col gap-3">
+    <div class="flex items-center gap-1">
+      <span class="text-[0.866667rem] text-foreground">{t("sync.kit.codeLabel")}</span>
+      <button type="button" class="sync-kit-toggle" aria-pressed={revealed} aria-label={revealed ? t("sync.kit.hide") : t("sync.kit.reveal")} onclick={toggleReveal}>
+        {#if revealed}<EyeOff size={ACTION_ICON_SIZE} />{:else}<Eye size={ACTION_ICON_SIZE} />{/if}
       </button>
+    </div>
+    <div class="relative">
+      <div
+        class={cn("rounded-md border border-border px-3 py-2 font-mono text-[0.866667rem] font-semibold tracking-wider text-foreground", ready ? "select-all" : "select-none")}
+        role={ready ? "group" : undefined}
+        aria-label={ready ? t("sync.kit.code") : undefined}
+        aria-hidden={!ready}
+        dir="ltr"
+      >
+        <div class={cn(!ready && "blur-[3px]")}>
+          {#each shownLines as line, index (index)}
+            <p>{line}</p>
+          {/each}
+        </div>
+      </div>
+      {#if !ready}
+        <button type="button" class="absolute inset-0 cursor-pointer rounded-md" aria-label={t("sync.kit.reveal")} onclick={toggleReveal}></button>
+      {/if}
+    </div>
+    <p class="flex items-start gap-1.5 text-[0.8rem] leading-5 text-foreground" role="status">
+      <span class="flex h-lh shrink-0 items-center text-status-tentative"><CircleAlert size={ACTION_ICON_SIZE} /></span>
+      {t("sync.kit.pending")}
+    </p>
+    {#if !kit.active}
+      <p class="text-[0.8rem] leading-5 text-muted-foreground">{t("sync.kit.inactive")}</p>
     {/if}
-    <button type="button" class={buttonClass} disabled={busy} onclick={() => void saveFile()}>
-      {t("sync.kit.saveFile")}
-    </button>
-  </div>
-  <form class="flex min-w-0 flex-col gap-2 px-1" onsubmit={(event) => void confirm(event)}>
-    <div class="text-[0.8rem] text-foreground">{t("sync.kit.confirmSavedTitle")}</div>
-    <div class="text-[0.75rem] text-muted-foreground">{t("sync.kit.confirmSavedMessage")}</div>
-    <label class="text-[0.8rem] text-muted-foreground" for="sync-recovery-kit-last-group">{t("sync.kit.confirmLabel")}</label>
-    <input
-      id="sync-recovery-kit-last-group"
-      class="field w-full max-w-48 px-3 font-mono text-sm"
-      dir="ltr"
-      autocomplete="off"
-      autocapitalize="characters"
-      spellcheck="false"
-      bind:value={typed}
-      disabled={busy}
-    />
     <div class="flex flex-wrap gap-2">
+      {#if printable}
+        <button type="button" class={buttonClass} disabled={busy || printedAtMs !== null} onclick={() => void print()}>
+          <Printer size={BUTTON_ICON_SIZE} strokeWidth={1.9} class="shrink-0" aria-hidden="true" />
+          {t("sync.kit.print")}
+        </button>
+      {/if}
+      <button type="button" class={buttonClass} disabled={busy} onclick={() => void saveFile()}>
+        <FileDown size={BUTTON_ICON_SIZE} strokeWidth={1.9} class="shrink-0" aria-hidden="true" />
+        {t("sync.kit.saveFile")}
+      </button>
+    </div>
+  </div>
+
+  <form class="flex min-w-0 flex-col gap-2" onsubmit={(event) => void confirm(event)}>
+    <label class="text-[0.866667rem] text-foreground" for="sync-recovery-kit-last-group">{t("sync.kit.confirmLabel")}</label>
+    <div class="flex flex-wrap gap-2">
+      <input
+        id="sync-recovery-kit-last-group"
+        class="field w-full max-w-40 px-3 font-mono text-sm"
+        dir="ltr"
+        autocomplete="off"
+        autocapitalize="characters"
+        spellcheck="false"
+        bind:value={typed}
+        disabled={busy}
+      />
       <button type="submit" class={buttonClass} disabled={busy || typed.trim().length === 0}>
+        <Check size={BUTTON_ICON_SIZE} strokeWidth={1.9} class="shrink-0" aria-hidden="true" />
         {t("sync.kit.confirmSaved")}
       </button>
     </div>
+    {#if actions.feedback.kind === "failed"}
+      <Notice class="text-[0.8rem] leading-5" message={actions.feedback.message} copy={false} />
+    {/if}
   </form>
-  {#if actions.feedback.kind === "failed"}
-    <Notice class="px-1 text-[0.8rem] leading-5" message={actions.feedback.message} copy={false} />
-  {/if}
 </div>
 
 {#if printedAtMs !== null && shielded}
@@ -203,6 +248,9 @@
       display: none;
     }
   }
+
+  .sync-kit-toggle { display: grid; width: 1.25rem; height: 1.25rem; flex: 0 0 auto; place-items: center; border-radius: var(--floating-item-radius); color: var(--muted-foreground); }
+  .sync-kit-toggle:hover { background: var(--accent); color: var(--foreground); }
 
   @media print {
     :global(html.sync-kit-printing body > :not(.sync-kit-print)) {

@@ -6,7 +6,9 @@
     getSyncRecoveryKitState,
     type SyncRecoveryKitState,
   } from "$lib/api/sync";
-  import { SETTINGS_PRIMARY_BUTTON_CLASS } from "$lib/components/settings/action-buttons";
+  import KeyRound from "@lucide/svelte/icons/key-round";
+  import LoaderCircle from "@lucide/svelte/icons/loader-circle";
+  import RotateCcw from "@lucide/svelte/icons/rotate-ccw";
   import SettingsActionRow from "$lib/components/settings/SettingsActionRow.svelte";
   import SettingsDialog from "$lib/components/settings/SettingsDialog.svelte";
   import ConfirmDialog from "$lib/components/ui/ConfirmDialog.svelte";
@@ -106,7 +108,8 @@
     >
       {#snippet actions()}
         {#if kit.pending}
-          <button type="button" class={SETTINGS_PRIMARY_BUTTON_CLASS} onclick={() => { open = true; }}>
+          <button type="button" class={buttonClass} onclick={() => { open = true; }}>
+            <KeyRound size={14} strokeWidth={1.9} class="shrink-0" aria-hidden="true" />
             {t("sync.kit.save")}
           </button>
         {:else}
@@ -116,6 +119,13 @@
             disabled={busy}
             onclick={() => { if (kit.stored) replacing = true; else void create(); }}
           >
+            {#if busy}
+              <LoaderCircle size={14} strokeWidth={2.1} class="shrink-0 animate-spin" aria-hidden="true" />
+            {:else if kit.stored}
+              <RotateCcw size={14} strokeWidth={1.9} class="shrink-0" aria-hidden="true" />
+            {:else}
+              <KeyRound size={14} strokeWidth={1.9} class="shrink-0" aria-hidden="true" />
+            {/if}
             {kit.stored ? t("sync.kit.replaceShort") : t("sync.kit.createShort")}
           </button>
         {/if}

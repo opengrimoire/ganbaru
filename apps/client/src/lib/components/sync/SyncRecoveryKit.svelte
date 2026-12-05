@@ -1,6 +1,8 @@
 <script lang="ts">
   import type { SyncAuthorityDevice, SyncContests, SyncPendingRecoveryKit } from "$lib/api/sync";
-  import { SETTINGS_PRIMARY_BUTTON_CLASS } from "$lib/components/settings/action-buttons";
+  import KeyRound from "@lucide/svelte/icons/key-round";
+  import RotateCcw from "@lucide/svelte/icons/rotate-ccw";
+  import Settings2 from "@lucide/svelte/icons/settings-2";
   import SettingsActionRow from "$lib/components/settings/SettingsActionRow.svelte";
   import SettingsDialog from "$lib/components/settings/SettingsDialog.svelte";
   import Checkbox from "$lib/components/ui/Checkbox.svelte";
@@ -172,11 +174,12 @@
 
 {#snippet kitButton()}
   {#if unsaved || canInstallKey || canRotate || use}
-    <button
-      type="button"
-      class={unsaved ? SETTINGS_PRIMARY_BUTTON_CLASS : buttonClass}
-      onclick={() => { open = true; }}
-    >
+    <button type="button" class={buttonClass} onclick={() => { open = true; }}>
+      {#if unsaved || use}
+        <KeyRound size={14} strokeWidth={1.9} class="shrink-0" aria-hidden="true" />
+      {:else}
+        <Settings2 size={14} strokeWidth={1.9} class="shrink-0" aria-hidden="true" />
+      {/if}
       {unsaved ? t("sync.kit.save") : use ? t("sync.kit.useAction") : t("sync.manage")}
     </button>
   {/if}
@@ -214,6 +217,7 @@
         />
         <div class="flex flex-wrap gap-2">
           <button type="submit" class={buttonClass} disabled={busy || rotateCode.trim().length === 0}>
+            <RotateCcw size={14} strokeWidth={1.9} class="shrink-0" aria-hidden="true" />
             {t("sync.kit.rotateSubmit")}
           </button>
           <button type="button" class={buttonClass} disabled={busy} onclick={() => { rotating = false; rotateCode = ""; }}>
@@ -225,11 +229,13 @@
       <div class="flex flex-wrap gap-2">
         {#if canInstallKey}
           <button type="button" class={buttonClass} disabled={busy} onclick={() => { confirmation = "regenerate"; }}>
+            <KeyRound size={14} strokeWidth={1.9} class="shrink-0" aria-hidden="true" />
             {t("sync.kit.regenerate")}
           </button>
         {/if}
         {#if canRotate}
           <button type="button" class={buttonClass} disabled={busy} onclick={() => { rotating = true; }}>
+            <RotateCcw size={14} strokeWidth={1.9} class="shrink-0" aria-hidden="true" />
             {t("sync.kit.rotateAction")}
           </button>
         {/if}
@@ -296,6 +302,7 @@
       {/if}
       <div class="flex flex-wrap gap-2">
         <button type="submit" class={buttonClass} disabled={busy || code.trim().length === 0}>
+          <KeyRound size={14} strokeWidth={1.9} class="shrink-0" aria-hidden="true" />
           {use === "force" ? t("sync.kit.forceSubmit") : t("sync.kit.useSubmit")}
         </button>
       </div>

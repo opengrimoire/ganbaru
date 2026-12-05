@@ -1,4 +1,7 @@
 <script lang="ts">
+  import Copy from "@lucide/svelte/icons/copy";
+  import Undo2 from "@lucide/svelte/icons/undo-2";
+  import X from "@lucide/svelte/icons/x";
   import {
     discardSyncRecovery,
     listSyncRecovery,
@@ -146,6 +149,7 @@
                   {#if text.preview}<div class="line-clamp-4">{text.preview}</div>{/if}
                 </div>
                 <button type="button" class={actionClass} onclick={() => void copyUnseen(text)}>
+                  <Copy size={14} strokeWidth={1.9} class="shrink-0" aria-hidden="true" />
                   {t("sync.recovery.copy")}
                 </button>
               </li>
@@ -161,10 +165,12 @@
       <div class="flex shrink-0 gap-2">
         {#if syncPresentations.recoveryRestorable(entry.table)}
           <button type="button" class={actionClass} disabled={busyKey !== null} onclick={() => void act(entry, true)}>
+            <Undo2 size={14} strokeWidth={1.9} class="shrink-0" aria-hidden="true" />
             {t("sync.recovery.restore")}
           </button>
         {/if}
         <button type="button" class={actionClass} disabled={busyKey !== null} onclick={() => void act(entry, false)}>
+          <X size={14} strokeWidth={1.9} class="shrink-0" aria-hidden="true" />
           {t("sync.recovery.discard")}
         </button>
       </div>

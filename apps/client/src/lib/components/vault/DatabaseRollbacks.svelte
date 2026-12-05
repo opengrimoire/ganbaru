@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Check from "@lucide/svelte/icons/check";
   import LoaderCircle from "@lucide/svelte/icons/loader-circle";
   import RotateCcw from "@lucide/svelte/icons/rotate-ccw";
   import TriangleAlert from "@lucide/svelte/icons/triangle-alert";
@@ -122,6 +123,7 @@
             disabled={busy !== null}
             class={buttonClass}
           >
+            <Check size={14} strokeWidth={1.9} class="shrink-0" aria-hidden="true" />
             {t("settings.data.rollbackKeepCurrent")}
           </button>
           <button

@@ -23,6 +23,7 @@ import {
   syncKitCodeLines,
   syncKitFileName,
   syncKitFileText,
+  syncKitPlaceholderCode,
   syncLateChangeKey,
   syncLateChangeOrigin,
   syncOutboxChangeLabel,
@@ -251,6 +252,15 @@ describe("sync recovery kit format", () => {
     expect(syncKitCodeLines(` ${CODE} `, 7)).toHaveLength(2);
     expect(syncKitCodeLines("")).toEqual([]);
     expect(() => syncKitCodeLines(CODE, 0)).toThrow();
+  });
+
+  it("hides a kit code behind a placeholder of the same groups that does not depend on it", () => {
+    const placeholder = syncKitPlaceholderCode(CODE);
+    expect(placeholder).toHaveLength(CODE.length);
+    expect(placeholder.split("-").map((group) => group.length)).toEqual(CODE.split("-").map((group) => group.length));
+    expect(placeholder).not.toBe(CODE);
+    expect(syncKitPlaceholderCode(CODE.replace(/[0-9]/g, "Z"))).toBe(placeholder);
+    expect(placeholder).toMatch(/^[0-9A-HJKMNP-TV-Z-]+$/);
   });
 
   it("composes a text file with the warning and every code line", () => {

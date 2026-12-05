@@ -271,6 +271,24 @@ export function syncKitCodeLines(code: string, groupsPerLine = SYNC_KIT_GROUPS_P
   return lines;
 }
 
+/** Crockford base32 alphabet of kit codes, which the blurred placeholder draws from. */
+const KIT_PLACEHOLDER_ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+/** Stride through the alphabet, coprime with its length, so neighboring placeholder characters differ. */
+const KIT_PLACEHOLDER_STRIDE = 7;
+
+/**
+ * Code shown blurred in place of a kit code until the user reveals it: the same groups and length,
+ * with characters that depend only on their position, so undoing the blur leaks nothing.
+ */
+export function syncKitPlaceholderCode(code: string): string {
+  let position = 0;
+  return code.trim().replace(/[^-]/g, () => {
+    const character = KIT_PLACEHOLDER_ALPHABET[(position * KIT_PLACEHOLDER_STRIDE + 3) % KIT_PLACEHOLDER_ALPHABET.length];
+    position += 1;
+    return character;
+  });
+}
+
 /** Default file name of a saved recovery kit. */
 export function syncKitFileName(t: Translate): string {
   return `${t("sync.kit.fileName")}.txt`;

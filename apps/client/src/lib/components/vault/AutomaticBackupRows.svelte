@@ -1,6 +1,8 @@
 <script lang="ts">
   import CircleQuestionMark from "@lucide/svelte/icons/circle-question-mark";
+  import FolderOpen from "@lucide/svelte/icons/folder-open";
   import LoaderCircle from "@lucide/svelte/icons/loader-circle";
+  import RotateCcw from "@lucide/svelte/icons/rotate-ccw";
   import Notice from "$lib/components/ui/Notice.svelte";
   import Select from "$lib/components/ui/Select.svelte";
   import SwitchField from "$lib/components/ui/SwitchField.svelte";
@@ -227,18 +229,20 @@
           {#if status.folder.custom}
             <button type="button" class={buttonClass} disabled={busy !== null} onclick={useDefaultFolder}>
               {#if busy === "reset"}
-                <LoaderCircle size={14} strokeWidth={2.1} class="animate-spin" aria-hidden="true" />
+                <LoaderCircle size={14} strokeWidth={2.1} class="shrink-0 animate-spin" aria-hidden="true" />
               {:else}
-                {t("settings.data.automaticBackupUseDefaultFolder")}
+                <RotateCcw size={14} strokeWidth={1.9} class="shrink-0" aria-hidden="true" />
               {/if}
+              {t("settings.data.automaticBackupUseDefaultFolder")}
             </button>
           {/if}
           <button type="button" class={buttonClass} disabled={busy !== null} onclick={chooseFolder}>
             {#if busy === "folder"}
-              <LoaderCircle size={14} strokeWidth={2.1} class="animate-spin" aria-hidden="true" />
+              <LoaderCircle size={14} strokeWidth={2.1} class="shrink-0 animate-spin" aria-hidden="true" />
             {:else}
-              {t("settings.data.automaticBackupChangeFolder")}
+              <FolderOpen size={14} strokeWidth={1.9} class="shrink-0" aria-hidden="true" />
             {/if}
+            {t("settings.data.automaticBackupChangeFolder")}
           </button>
         </div>
       </div>

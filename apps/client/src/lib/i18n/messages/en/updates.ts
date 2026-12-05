@@ -5,6 +5,7 @@ export const updates = {
   updateAvailable: "An update is available",
   downloadingBytes: (bytes: string) => `Downloading ${bytes}`,
   downloadingPercent: (percent: number) => `Downloading ${percent}%`,
+  installingPackage: "Installing with the system package manager",
   installedRestarting: "Update installed. Restarting Ganbaru",
   checkFailed: "Update check failed",
   installFailed: "The update could not be installed.",
@@ -21,7 +22,7 @@ export const updates = {
   feedNotConfigured: "This build does not have a release update feed configured",
   panel: {
     trigger: "Updates available",
-    appHeading: "Ganbaru",
+    appName: "Ganbaru app",
     cliHeading: "Agent CLIs",
     versionChange: (current: string, latest: string) => `${current} → ${latest}`,
     update: "Update",
@@ -32,9 +33,8 @@ export const updates = {
     changelog: "Open the changelog",
     updateAll: "Update everything",
     syncHeading: "Sync",
-    otherDevicesHeading: "Other devices",
+    devicesHeading: "Devices",
     relay: "Your relay",
-    lastSeen: (when: string) => `last seen ${when}`,
     newerPeer: (device: string, version: string) => `${device} runs ${version}, which is newer than this device.`,
   },
 } as const;

@@ -10,7 +10,7 @@
   import { providerFamilyDisplayName } from "$lib/chat/provider-setup";
   import ChatModelAvatar from "$lib/components/chat/identity/ChatModelAvatar.svelte";
   import ServerUpdateDialog from "$lib/components/sync/ServerUpdateDialog.svelte";
-  import OtherDeviceAvatar from "./OtherDeviceAvatar.svelte";
+  import DeviceAvatar from "./DeviceAvatar.svelte";
   import { SETTINGS_PRIMARY_BUTTON_CLASS, SETTINGS_SECONDARY_BUTTON_CLASS, SETTINGS_SECONDARY_ICON_BUTTON_CLASS } from "$lib/components/settings/action-buttons";
   import Notice from "$lib/components/ui/Notice.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
@@ -18,7 +18,6 @@
   import { getProviderUpdates } from "$lib/stores/chat/provider-updates.svelte";
   import { getSync } from "$lib/stores/sync.svelte";
   import { getUpdateManager } from "$lib/stores/updates.svelte";
-  import { formatRelativeDays } from "$lib/i18n/formatters";
   import { syncDeviceName, syncVersionHeadline, syncVersionLines } from "$lib/sync/status";
   import type { ServerRole } from "$lib/sync/server-update";
   import { cn } from "$lib/utils";
@@ -28,6 +27,7 @@
     appUpdatePending,
     cliUpdateEntries,
     cliUpdateName,
+    deviceKind,
     type CliUpdateEntry,
     type CliUpdateName,
     newerPeerBuild,
@@ -72,6 +72,7 @@
   const cliEntries = $derived(
     cliUpdateEntries(providerUpdates.updates, chat.settings?.providerInstances ?? [], Date.now()),
   );
+  const ownKind = $derived(deviceKind(sync.status.builds.thisDevice?.platform ?? "desktop"));
   const ownVersion = $derived(sync.status.builds.thisDevice?.appVersion ?? updates.currentVersion);
   const newerPeer = $derived(newerPeerBuild(sync.status.builds, ownVersion));
   const syncNeed = $derived(syncUpdateNeed(sync.status.versions, newerPeer !== null));
@@ -84,13 +85,13 @@
   ]);
   // TEMPORARY PREVIEW: sample entries so the other devices list and server update steps can be reviewed. Remove after review.
   const PREVIEW_OTHER_DEVICES: OtherDeviceUpdate[] = [
-    { key: "preview-anchor", device: { deviceId: "preview-anchor", deviceLabel: "Home server", ownDevice: false }, kind: "server", currentVersion: "1.2.0", targetVersion: "1.3.0", observedAtMs: Date.now(), server: "anchor", stale: false },
-    { key: "preview-relay", device: null, kind: "relay", currentVersion: "1.2.0", targetVersion: "1.3.0", observedAtMs: Date.now(), server: "relay", stale: false },
-    { key: "preview-phone", device: { deviceId: "preview-phone", deviceLabel: "Phone", ownDevice: false }, kind: "phone", currentVersion: "1.1.4", targetVersion: "1.3.0", observedAtMs: Date.now() - 20 * 86_400_000, server: null, stale: true },
-    { key: "preview-desktop", device: { deviceId: "preview-desktop", deviceLabel: "Laptop", ownDevice: false }, kind: "desktop", currentVersion: "1.2.0", targetVersion: "1.3.0", observedAtMs: Date.now(), server: null, stale: false },
+    { key: "preview-anchor", device: { deviceId: "preview-anchor", deviceLabel: "Home server", ownDevice: false }, kind: "server", currentVersion: "1.2.0", targetVersion: "1.3.0", server: "anchor" },
+    { key: "preview-relay", device: null, kind: "relay", currentVersion: "1.2.0", targetVersion: "1.3.0", server: "relay" },
+    { key: "preview-phone", device: { deviceId: "preview-phone", deviceLabel: "Phone", ownDevice: false }, kind: "phone", currentVersion: "1.1.4", targetVersion: "1.3.0", server: null },
+    { key: "preview-desktop", device: { deviceId: "preview-desktop", deviceLabel: "Laptop", ownDevice: false }, kind: "desktop", currentVersion: "1.2.0", targetVersion: "1.3.0", server: null },
   ];
   const otherDevices = $derived([
-    ...otherDeviceUpdates(sync.status.builds, sync.status.versions, ownVersion, updates.latestVersion, Date.now()),
+    ...otherDeviceUpdates(sync.status.builds, sync.status.versions, ownVersion, updates.latestVersion),
     ...PREVIEW_OTHER_DEVICES,
   ]);
   const visible = $derived(showApp || cliEntries.length > 0 || syncNeed !== "none" || otherDevices.length > 0);
@@ -98,7 +99,7 @@
   /** The server whose update steps are open, with the release it should run. */
   let serverUpdate = $state<{ role: ServerRole; version: string | null } | null>(null);
   let seenSyncNeed: SyncUpdateNeed = "none";
-  const appSelfUpdate = $derived(updates.status === "available" && updates.primaryAction === "self-updater");
+  const appSelfUpdate = $derived(updates.status === "available" && updates.canInstallUpdate);
   const runnableCli = $derived(runnableCliUpdates(cliEntries));
   const showUpdateAll = $derived(offersUpdateAll(appSelfUpdate, runnableCli.length));
 
@@ -127,12 +128,6 @@
     const family = chat.settings?.providerFamilies.find((entry) => entry.familyId === familyId);
     const product = family ? providerFamilyDisplayName(family, t("chat.providers.acp.name")) : provider.configuration.label;
     return cliUpdateName(product, provider.configuration.label, integrationCompany(familyId).name);
-  }
-
-  /** Says how long ago a stale version was seen. */
-  function lastSeen(entry: OtherDeviceUpdate): string {
-    const days = (entry.observedAtMs - Date.now()) / 86_400_000;
-    return t("updates.panel.lastSeen", formatRelativeDays(t, days));
   }
 
   /**
@@ -212,7 +207,7 @@
       for (const instanceId of runnableCli) {
         if (!(await runCliUpdate(instanceId))) allFinished = false;
       }
-      if (allFinished && appSelfUpdate) await updates.installUpdate();
+      if (allFinished && appSelfUpdate) await updates.installOffered();
     } finally {
       updatingAll = false;
     }
@@ -257,53 +252,85 @@
         class="surface-floating absolute right-0 top-9 z-50 flex max-h-[calc(100vh-3rem)] w-floating-lg max-w-[calc(100vw-1rem)] flex-col overflow-hidden"
       >
         <div use:scrollEdgeFadeAction class="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-3 text-panel">
-          {#if showApp}
+          {#if showApp || otherDevices.length > 0}
             <section class="flex flex-col gap-2">
-              <h3 class="text-panel-detail font-semibold text-muted-foreground">{t("updates.panel.appHeading")}</h3>
-              <div class="flex items-center gap-2.5">
-                <span class="min-w-0 flex-1 font-medium text-foreground">
-                  {updates.currentVersion && updates.latestVersion
-                    ? t("updates.panel.versionChange", updates.currentVersion, updates.latestVersion)
-                    : t("updates.versionAvailable", updates.latestVersion ?? "unknown")}
-                </span>
-                {#if updates.status === "available"}
-                  {#if updates.primaryAction === "self-updater"}
-                    <button type="button" class={SETTINGS_PRIMARY_BUTTON_CLASS} onclick={() => void updates.installUpdate()}>
-                      <Download size={14} strokeWidth={1.9} class="shrink-0" aria-hidden="true" />
-                      <span>{t("updates.updateAndRestart")}</span>
-                    </button>
-                  {:else if updates.primaryAction === "copy-command" && updates.copyCommand}
-                    {@const command = updates.copyCommand}
-                    <button type="button" class={SETTINGS_PRIMARY_BUTTON_CLASS} onclick={() => void copy("app", command)}>
-                      <Copy size={14} strokeWidth={1.9} class="shrink-0" aria-hidden="true" />
-                      <span>{copiedKey === "app" ? t("updates.commandCopied") : t("updates.copyCommand")}</span>
-                    </button>
+              <h3 class="text-panel-detail font-semibold text-muted-foreground">{t("updates.panel.devicesHeading")}</h3>
+              {#if showApp}
+                <div class="flex flex-col gap-1.5">
+                  <div class="flex items-center gap-2.5">
+                    <DeviceAvatar kind={ownKind} label={t("updates.panel.appName")} />
+                    <span class="min-w-0 flex-1">
+                      <span class="block truncate font-medium text-foreground">{t("updates.panel.appName")}</span>
+                      <span class="block text-panel-detail text-muted-foreground">
+                        {updates.currentVersion && updates.latestVersion
+                          ? t("updates.panel.versionChange", updates.currentVersion, updates.latestVersion)
+                          : (updates.latestVersion ?? "")}
+                      </span>
+                    </span>
+                    {#if updates.status === "available"}
+                      {#if updates.canInstallUpdate}
+                        <button
+                          type="button"
+                          class={SETTINGS_SECONDARY_BUTTON_CLASS}
+                          disabled={updatingAll}
+                          onclick={() => void updates.installOffered()}
+                        >{t("updates.updateAndRestart")}</button>
+                      {/if}
+                      {#if updates.copyCommand}
+                        {@const command = updates.copyCommand}
+                        <button
+                          type="button"
+                          class={SETTINGS_SECONDARY_ICON_BUTTON_CLASS}
+                          title={t("updates.panel.copyCommand")}
+                          aria-label={t("updates.panel.copyCommand")}
+                          onclick={() => void copy("app", command)}
+                        >{#if copiedKey === "app"}<Check size={13} aria-hidden="true" />{:else}<Copy size={13} aria-hidden="true" />{/if}</button>
+                      {/if}
+                    {/if}
+                    {#if updates.releasePageUrl}
+                      <button
+                        type="button"
+                        class={SETTINGS_SECONDARY_ICON_BUTTON_CLASS}
+                        title={t("updates.releaseNotes")}
+                        aria-label={t("updates.releaseNotes")}
+                        onclick={() => void openReleasePage()}
+                      ><ExternalLink size={13} aria-hidden="true" /></button>
+                    {/if}
+                  </div>
+                  {#if updates.status === "downloading"}
+                    <div class="text-panel-detail text-muted-foreground">{updates.statusCopy}</div>
+                    <div class="h-1.5 overflow-hidden rounded-full bg-muted">
+                      <div class="h-full rounded-full bg-primary transition-[width]" style={`width: ${updates.progressPercent ?? 18}%;`}></div>
+                    </div>
+                  {:else if updates.status === "installing" || updates.status === "installed"}
+                    <div class="text-panel-detail text-muted-foreground">{updates.statusCopy}</div>
+                  {:else if updates.errorMessage}
+                    <p class="text-panel-detail text-destructive">{updates.errorMessage}</p>
                   {/if}
-                {/if}
-              </div>
-              {#if updates.status === "downloading"}
-                <div class="text-panel-detail text-muted-foreground">{updates.statusCopy}</div>
-                <div class="h-1.5 overflow-hidden rounded-full bg-muted">
-                  <div class="h-full rounded-full bg-primary transition-[width]" style={`width: ${updates.progressPercent ?? 18}%;`}></div>
-                </div>
-              {:else if updates.status === "installed"}
-                <div class="text-panel-detail text-muted-foreground">{t("updates.installedRestarting")}</div>
-              {/if}
-              {#if updates.releaseNotes}
-                <div class="max-h-48 overflow-y-auto whitespace-pre-line wrap-break-word rounded-md border border-border bg-background/60 px-2.5 py-2 text-panel-detail text-muted-foreground">
-                  {updates.releaseNotes}
                 </div>
               {/if}
-              {#if updates.releasePageUrl}
-                <button type="button" class={cn(SETTINGS_SECONDARY_BUTTON_CLASS, "self-start")} onclick={() => void openReleasePage()}>
-                  <ExternalLink size={14} strokeWidth={1.9} class="shrink-0" aria-hidden="true" />
-                  <span>{t("updates.releaseNotes")}</span>
-                </button>
-              {/if}
+              {#each otherDevices as entry (entry.key)}
+                {@const name = peerName(entry.device)}
+                <div class="flex items-center gap-2.5">
+                  <DeviceAvatar kind={entry.kind} label={name} />
+                  <span class="min-w-0 flex-1">
+                    <span class="block truncate font-medium text-foreground">{name}</span>
+                    <span class="block text-panel-detail text-muted-foreground">{t("updates.panel.versionChange", entry.currentVersion, entry.targetVersion)}</span>
+                  </span>
+                  {#if entry.server}
+                    {@const role = entry.server}
+                    <button
+                      type="button"
+                      class={cn(SETTINGS_SECONDARY_BUTTON_CLASS, "shrink-0")}
+                      onclick={() => showServerUpdate(role, entry.targetVersion)}
+                    >{t("sync.serverUpdate.open")}</button>
+                  {/if}
+                </div>
+              {/each}
             </section>
           {/if}
 
-          {#if showApp && cliEntries.length > 0}
+          {#if (showApp || otherDevices.length > 0) && cliEntries.length > 0}
             <div class="h-px shrink-0 bg-border/50" aria-hidden="true"></div>
           {/if}
 
@@ -365,7 +392,7 @@
           {/if}
 
           {#if syncNeed !== "none"}
-            {#if showApp || cliEntries.length > 0}
+            {#if showApp || otherDevices.length > 0 || cliEntries.length > 0}
               <div class="h-px shrink-0 bg-border/50" aria-hidden="true"></div>
             {/if}
             <section class="flex flex-col gap-2">
@@ -393,35 +420,6 @@
                   onclick={() => void updates.checkForUpdates()}
                 >{t("sync.versions.checkUpdates")}</button>
               {/if}
-            </section>
-          {/if}
-
-          {#if otherDevices.length > 0}
-            {#if showApp || cliEntries.length > 0 || syncNeed !== "none"}
-              <div class="h-px shrink-0 bg-border/50" aria-hidden="true"></div>
-            {/if}
-            <section class="flex flex-col gap-2">
-              <h3 class="text-panel-detail font-semibold text-muted-foreground">{t("updates.panel.otherDevicesHeading")}</h3>
-              {#each otherDevices as entry (entry.key)}
-                {@const name = peerName(entry.device)}
-                <div class="flex items-center gap-2.5">
-                  <OtherDeviceAvatar kind={entry.kind} label={name} />
-                  <span class="min-w-0 flex-1">
-                    <span class="block truncate font-medium text-foreground">{name}</span>
-                    <span class="block text-panel-detail text-muted-foreground">
-                      {t("updates.panel.versionChange", entry.currentVersion, entry.targetVersion)}{#if entry.stale} · {lastSeen(entry)}{/if}
-                    </span>
-                  </span>
-                  {#if entry.server}
-                    {@const role = entry.server}
-                    <button
-                      type="button"
-                      class={cn(SETTINGS_SECONDARY_BUTTON_CLASS, "shrink-0")}
-                      onclick={() => showServerUpdate(role, entry.targetVersion)}
-                    >{t("sync.serverUpdate.open")}</button>
-                  {/if}
-                </div>
-              {/each}
             </section>
           {/if}
 

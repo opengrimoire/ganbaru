@@ -9,6 +9,7 @@ import {
   type AvailableUpdate,
   type UpdateDownloadEvent,
   type UpdateInstallContext,
+  type UpdateStatus,
   parseAvailableUpdate,
   parseStoredUpdateCheckAt,
   parseUpdateDownloadEvent,
@@ -17,17 +18,11 @@ import {
   shouldRunAutomaticUpdateCheck,
   updatePrimaryAction,
   updateCheckErrorMessage,
+  updateInProgress,
 } from "./update-policy";
 import { GITHUB_REPOSITORY } from "$lib/build-info";
 
-export type UpdateStatus =
-  | "idle"
-  | "checking"
-  | "current"
-  | "available"
-  | "downloading"
-  | "installed"
-  | "error";
+export { updateInProgress, type UpdateStatus } from "./update-policy";
 
 const AUTO_UPDATE_NOTIFICATIONS_CONFIG_KEY = "updates.autoNotifications";
 const LAST_AUTO_UPDATE_CHECK_AT_CONFIG_KEY = "updates.lastAutoCheckAt";
@@ -99,6 +94,8 @@ class UpdateManagerStore {
         return this.progressPercent === null
           ? t("updates.downloadingBytes", this.formatBytes(this.downloadedBytes))
           : t("updates.downloadingPercent", this.progressPercent);
+      case "installing":
+        return t("updates.installingPackage");
       case "installed":
         return t("updates.installedRestarting");
       case "error":
@@ -110,9 +107,7 @@ class UpdateManagerStore {
 
   showPrompt = $derived(
     !this.promptDismissed
-      && (this.status === "available"
-        || this.status === "downloading"
-        || this.status === "installed"),
+      && (this.status === "available" || updateInProgress(this.status)),
   );
 
   releasePageUrl = $derived(
@@ -123,7 +118,7 @@ class UpdateManagerStore {
 
   primaryAction = $derived(updatePrimaryAction(this.installContext));
 
-  canInstallUpdate = $derived(this.primaryAction === "self-updater");
+  canInstallUpdate = $derived(this.primaryAction === "self-updater" || this.primaryAction === "package-update");
 
   copyCommand = $derived(this.installContext?.copyCommand ?? null);
 
@@ -166,13 +161,7 @@ class UpdateManagerStore {
 
   async checkAutomatically(options: CheckAutomaticallyOptions = {}): Promise<void> {
     if (import.meta.env.DEV || this.automaticCheckPromise) return;
-    if (
-      this.status === "available"
-      || this.status === "downloading"
-      || this.status === "installed"
-    ) {
-      return;
-    }
+    if (this.status === "available" || updateInProgress(this.status)) return;
     if (
       !shouldRunAutomaticUpdateCheck(
         this.autoNotifications,
@@ -193,13 +182,7 @@ class UpdateManagerStore {
   async checkForUpdates(options: CheckForUpdatesOptions = {}): Promise<void> {
     // TEMPORARY PREVIEW: keep the sample update in place. Remove after review.
     if (this.latestVersion === "1.3.0") return;
-    if (
-      this.status === "checking"
-      || this.status === "downloading"
-      || this.status === "installed"
-    ) {
-      return;
-    }
+    if (this.status === "checking" || updateInProgress(this.status)) return;
 
     const automatic = options.automatic === true;
     if (automatic && !this.autoNotifications) return;
@@ -263,6 +246,29 @@ class UpdateManagerStore {
     } catch (error: unknown) {
       this.status = "error";
       console.warn("Update install failed:", error);
+      this.errorMessage = userErrorMessage(error, this.localization.t("updates.installFailed"));
+    }
+  }
+
+  /** Runs the in-app install this build offers, either the self-updater or the system package upgrade. */
+  async installOffered(): Promise<void> {
+    if (this.primaryAction === "package-update") await this.installPackageUpdate();
+    else if (this.primaryAction === "self-updater") await this.installUpdate();
+  }
+
+  /** Upgrades a system package install through the system password prompt, then restarts into the new version. */
+  async installPackageUpdate(): Promise<void> {
+    if (this.status !== "available" || this.primaryAction !== "package-update") return;
+    this.status = "installing";
+    this.errorMessage = null;
+    try {
+      await invoke<void>("updates_install_package");
+      this.status = "installed";
+      void invoke("restart_app");
+    } catch (error: unknown) {
+      // The offer stays, so a dismissed password prompt or a failed upgrade can be retried from the same row.
+      this.status = "available";
+      console.warn("Package update failed:", error);
       this.errorMessage = userErrorMessage(error, this.localization.t("updates.installFailed"));
     }
   }

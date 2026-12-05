@@ -11,7 +11,7 @@
   import { BUILD_REF } from "$lib/build-info";
   import { formatDateTime } from "$lib/i18n/formatters";
   import { getLocalization } from "$lib/i18n/translator.svelte";
-  import { getUpdateManager } from "$lib/stores/updates.svelte";
+  import { getUpdateManager, updateInProgress } from "$lib/stores/updates.svelte";
   import { cn } from "$lib/utils";
 
   const updates = getUpdateManager();
@@ -99,7 +99,7 @@
         <button
           type="button"
           class={SETTINGS_SECONDARY_BUTTON_CLASS}
-          disabled={updates.status === "checking" || updates.status === "downloading" || updates.status === "installed"}
+          disabled={updates.status === "checking" || updateInProgress(updates.status)}
           onclick={() => {
             void updates.checkForUpdates();
           }}
@@ -175,21 +175,22 @@
             </div>
           </div>
           <div class="flex shrink-0 flex-wrap gap-1.5 max-[480px]:w-full">
-            {#if updates.primaryAction === "self-updater"}
+            {#if updates.canInstallUpdate}
               <button
                 type="button"
                 class={SETTINGS_PRIMARY_BUTTON_CLASS}
                 onclick={() => {
-                  void updates.installUpdate();
+                  void updates.installOffered();
                 }}
               >
                 <Download size={15} strokeWidth={1.9} class="shrink-0" />
                 <span>{t("settings.updates.updateAndRestart")}</span>
               </button>
-            {:else if updates.primaryAction === "copy-command" && updates.copyCommand}
+            {/if}
+            {#if updates.copyCommand}
               <button
                 type="button"
-                class={SETTINGS_PRIMARY_BUTTON_CLASS}
+                class={updates.canInstallUpdate ? SETTINGS_SECONDARY_BUTTON_CLASS : SETTINGS_PRIMARY_BUTTON_CLASS}
                 onclick={() => {
                   void copyUpdateCommand();
                 }}

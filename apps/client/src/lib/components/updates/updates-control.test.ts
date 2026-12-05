@@ -11,10 +11,9 @@ import {
   syncUpdateNeed,
   newerPeerBuild,
   otherDeviceUpdates,
-  STALE_BUILD_AFTER_MS,
 } from "./updates-control";
 import { NO_SYNC_PEER_BUILDS, NO_SYNC_VERSION_PROBLEMS, type SyncBuildPlatform, type SyncDeviceBuild, type SyncPeerBuilds } from "$lib/api/sync";
-import type { UpdateStatus } from "$lib/stores/updates.svelte";
+import type { UpdateStatus } from "$lib/stores/update-policy";
 
 const NOW_MS = Date.parse("2026-11-17T12:00:00Z");
 
@@ -177,8 +176,8 @@ describe("other devices in the updates panel", () => {
   }
 
   function lines(peers: SyncPeerBuilds, ownVersion: string | null, latest: string | null = null, versions = NO_SYNC_VERSION_PROBLEMS) {
-    return otherDeviceUpdates(peers, versions, ownVersion, latest, NOW_MS).map(
-      (entry) => `${entry.key} ${entry.currentVersion}>${entry.targetVersion}${entry.stale ? " stale" : ""}`,
+    return otherDeviceUpdates(peers, versions, ownVersion, latest).map(
+      (entry) => `${entry.key} ${entry.currentVersion}>${entry.targetVersion}`,
     );
   }
 
@@ -194,9 +193,9 @@ describe("other devices in the updates panel", () => {
       "device:desk 1.3.0>1.3.1",
       "relay 1.2.5>1.3.1",
     ]);
-    expect(otherDeviceUpdates(peers, NO_SYNC_VERSION_PROBLEMS, "1.3.0", null, NOW_MS).map((entry) => entry.server))
+    expect(otherDeviceUpdates(peers, NO_SYNC_VERSION_PROBLEMS, "1.3.0", null).map((entry) => entry.server))
       .toEqual([null, "anchor", "relay"]);
-    expect(otherDeviceUpdates(peers, NO_SYNC_VERSION_PROBLEMS, "1.3.0", "1.3.1", NOW_MS).map((entry) => entry.kind))
+    expect(otherDeviceUpdates(peers, NO_SYNC_VERSION_PROBLEMS, "1.3.0", "1.3.1").map((entry) => entry.kind))
       .toEqual(["phone", "server", "desktop", "relay"]);
   });
 
@@ -228,12 +227,6 @@ describe("other devices in the updates panel", () => {
       relayNeedsUpdate: true,
     };
     expect(lines(peers, "1.3.0", null, versions)).toEqual([]);
-  });
-
-  it("notes when a version was seen long ago", () => {
-    const old = NOW_MS - STALE_BUILD_AFTER_MS;
-    const peers = builds([build("phone", "1.0.0", "android", old), build("desk", "1.0.0", "desktop", old + 1)]);
-    expect(lines(peers, "1.3.0")).toEqual(["device:phone 1.0.0>1.3.0 stale", "device:desk 1.0.0>1.3.0"]);
   });
 
   it("never lists a newer peer and names the newest one as a reason to update this device", () => {

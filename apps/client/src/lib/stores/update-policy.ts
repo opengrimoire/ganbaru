@@ -24,12 +24,14 @@ export type UpdatePackageManager =
 
 export interface UpdateInstallContext {
   selfUpdater: boolean;
+  /** Whether the system package manager can upgrade the app from an in-app button after the system password prompt. */
+  packageUpdate: boolean;
   packageManager: UpdatePackageManager | null;
   copyCommand: string | null;
   releasePageUrl: string;
 }
 
-export type UpdatePrimaryAction = "self-updater" | "copy-command" | "release-page";
+export type UpdatePrimaryAction = "self-updater" | "package-update" | "copy-command" | "release-page";
 export type AutomaticUpdateCheckKind = "startup" | "periodic";
 
 /**
@@ -118,6 +120,7 @@ export function parseUpdateInstallContext(
   if (!isRecord(value)) return fallback;
 
   const selfUpdater = value.selfUpdater === true;
+  const packageUpdate = !selfUpdater && value.packageUpdate === true;
   const packageManager = parsePackageManager(value.packageManager);
   const copyCommand =
     typeof value.copyCommand === "string" && value.copyCommand.trim().length > 0
@@ -128,6 +131,7 @@ export function parseUpdateInstallContext(
 
   return {
     selfUpdater,
+    packageUpdate,
     packageManager,
     copyCommand: selfUpdater ? null : copyCommand,
     releasePageUrl: releasePage,
@@ -144,6 +148,7 @@ export function updatePrimaryAction(
   context: UpdateInstallContext | null,
 ): UpdatePrimaryAction {
   if (context?.selfUpdater) return "self-updater";
+  if (context?.packageUpdate) return "package-update";
   if (context?.copyCommand) return "copy-command";
   return "release-page";
 }
@@ -151,6 +156,7 @@ export function updatePrimaryAction(
 function fallbackUpdateInstallContext(repository: string): UpdateInstallContext {
   return {
     selfUpdater: false,
+    packageUpdate: false,
     packageManager: "fallback",
     copyCommand: null,
     releasePageUrl: latestReleasePageUrl(repository)
@@ -250,4 +256,19 @@ export function parseUpdateDownloadEvent(value: unknown): UpdateDownloadEvent | 
 
 function isByteCount(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+
+export type UpdateStatus =
+  | "idle"
+  | "checking"
+  | "current"
+  | "available"
+  | "downloading"
+  | "installing"
+  | "installed"
+  | "error";
+
+/** Whether an update is being downloaded, installed, or applied, which no new check or install may interrupt. */
+export function updateInProgress(status: UpdateStatus): boolean {
+  return status === "downloading" || status === "installing" || status === "installed";
 }

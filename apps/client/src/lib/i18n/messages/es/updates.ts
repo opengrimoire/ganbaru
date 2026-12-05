@@ -8,6 +8,7 @@ export const updates = {
   updateAvailable: "Hay una actualización disponible",
   downloadingBytes: (bytes: string) => `Descargando ${bytes}`,
   downloadingPercent: (percent: number) => `Descargando ${percent}%`,
+  installingPackage: "Instalando con el gestor de paquetes del sistema",
   installedRestarting: "Actualización instalada. Reiniciando Ganbaru",
   checkFailed: "Falló la revisión de actualizaciones",
   installFailed: "No se pudo instalar la actualización.",
@@ -24,7 +25,7 @@ export const updates = {
   feedNotConfigured: "Esta compilación no tiene configurado un feed de actualizaciones",
   panel: {
     trigger: "Actualizaciones disponibles",
-    appHeading: "Ganbaru",
+    appName: "App de Ganbaru",
     cliHeading: "CLI de agentes",
     versionChange: (current: string, latest: string) => `${current} → ${latest}`,
     update: "Actualizar",
@@ -35,9 +36,8 @@ export const updates = {
     changelog: "Abrir el registro de cambios",
     updateAll: "Actualizar todo",
     syncHeading: "Sincronización",
-    otherDevicesHeading: "Otros dispositivos",
+    devicesHeading: "Dispositivos",
     relay: "Tu relé",
-    lastSeen: (when: string) => `visto por última vez ${when}`,
     newerPeer: (device: string, version: string) => `${device} usa la versión ${version}, más reciente que la de este dispositivo.`,
   },
 } as const satisfies MessageShape<typeof enUpdates>;

@@ -1,7 +1,7 @@
 import type { ProviderInstanceId, ProviderInstanceRead, ProviderUpdateRead, ProviderUpdateRunRead } from "$lib/chat/contracts";
 import type { SyncBuildPlatform, SyncDeviceRef, SyncPeerBuilds, SyncVersionProblems } from "$lib/api/sync";
 import { providersInPickerOrder } from "$lib/chat/composer/model-picker-model";
-import type { UpdateStatus } from "$lib/stores/updates.svelte";
+import { updateInProgress, type UpdateStatus } from "$lib/stores/update-policy";
 import { compareVersions, parseVersion } from "$lib/utils/semver";
 import type { ServerRole } from "$lib/sync/server-update";
 
@@ -18,7 +18,7 @@ export interface CliUpdateEntry {
  * @param status The app updater's current state.
  */
 export function appUpdatePending(status: UpdateStatus): boolean {
-  return status === "available" || status === "downloading" || status === "installed";
+  return status === "available" || updateInProgress(status);
 }
 
 /**
@@ -151,11 +151,8 @@ export function syncGapStartsUpdateCheck(previous: SyncUpdateNeed, next: SyncUpd
   return status === "idle" || status === "current" || status === "error";
 }
 
-/** How long a device can go unseen before the panel says when it last saw the device's version. */
-export const STALE_BUILD_AFTER_MS = 14 * 24 * 60 * 60 * 1_000;
-
 /** The icon kind of a released platform. */
-function deviceKind(platform: SyncBuildPlatform): OtherDeviceKind {
+export function deviceKind(platform: SyncBuildPlatform): OtherDeviceKind {
   if (platform === "android") return "phone";
   if (platform === "server") return "server";
   return "desktop";
@@ -164,10 +161,10 @@ function deviceKind(platform: SyncBuildPlatform): OtherDeviceKind {
 /** Platforms whose builds ship in the same releases as this app, so their update is in reach. */
 const RELEASED_PLATFORMS: readonly SyncBuildPlatform[] = ["desktop", "android", "server"];
 
-/** One of the user's own devices or servers that runs an older build than the newest one known. */
-/** What kind of machine an entry in the other devices list is, which picks its icon. */
+/** What kind of machine an entry in the devices list is, which picks its icon. */
 export type OtherDeviceKind = "desktop" | "phone" | "server" | "relay";
 
+/** One of the user's own devices or servers that runs an older build than the newest one known. */
 export interface OtherDeviceUpdate {
   /** Stable key for the panel list. */
   key: string;
@@ -176,12 +173,8 @@ export interface OtherDeviceUpdate {
   kind: OtherDeviceKind;
   currentVersion: string;
   targetVersion: string;
-  /** When this device last saw the version, in Unix milliseconds. */
-  observedAtMs: number;
   /** The self-hosted server role, whose update steps the panel can show, or null for a desktop or phone. */
   server: ServerRole | null;
-  /** Whether the version was seen long enough ago that it may have changed since. */
-  stale: boolean;
 }
 
 /** A semantic version that parsed, kept with its text. */
@@ -234,18 +227,15 @@ function targetFor(targets: UpdateTargets, version: KnownVersion): KnownVersion 
  * @param versions The version problems the sync service reported.
  * @param ownVersion This device's version, from the sync service or the updater.
  * @param latestRelease The release the desktop updater found, if any.
- * @param nowMs Current instant, which decides which observations are stale.
  */
 export function otherDeviceUpdates(
   builds: SyncPeerBuilds,
   versions: SyncVersionProblems,
   ownVersion: string | null,
   latestRelease: string | null,
-  nowMs: number,
 ): OtherDeviceUpdate[] {
   const targets = updateTargets(ownVersion, latestRelease);
   const refused = new Set(versions.olderDevices.map((device) => device.deviceId));
-  const stale = (observedAtMs: number) => nowMs - observedAtMs >= STALE_BUILD_AFTER_MS;
   const entries: OtherDeviceUpdate[] = [];
   for (const build of builds.devices) {
     if (build.device.ownDevice || refused.has(build.device.deviceId)) continue;
@@ -261,8 +251,6 @@ export function otherDeviceUpdates(
       server: build.platform === "server" ? "anchor" : null,
       currentVersion: version.text,
       targetVersion: target.text,
-      observedAtMs: build.observedAtMs,
-      stale: stale(build.observedAtMs),
     });
   }
   const relay = builds.relay;
@@ -276,8 +264,6 @@ export function otherDeviceUpdates(
       server: "relay",
       currentVersion: relayVersion.text,
       targetVersion: relayTarget.text,
-      observedAtMs: relay.observedAtMs,
-      stale: stale(relay.observedAtMs),
     });
   }
   return entries;

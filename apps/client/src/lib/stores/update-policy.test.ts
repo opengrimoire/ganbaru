@@ -100,7 +100,35 @@ describe("update helpers", () => {
 
     expect(context.packageManager).toBe("apt");
     expect(context.copyCommand).toBe("sudo apt update && sudo apt install ganbaru");
+    expect(context.packageUpdate).toBe(false);
     expect(updatePrimaryAction(context)).toBe("copy-command");
+  });
+
+  it("offers the in-app package update and keeps the command to copy", () => {
+    const context = parseUpdateInstallContext(
+      {
+        selfUpdater: false,
+        packageManager: "dnf",
+        packageUpdate: true,
+        copyCommand: "sudo dnf upgrade --refresh ganbaru",
+        releasePageUrl: "https://github.com/opengrimoire/ganbaru/releases/latest",
+      },
+      "opengrimoire/ganbaru",
+    );
+
+    expect(context.packageUpdate).toBe(true);
+    expect(context.copyCommand).toBe("sudo dnf upgrade --refresh ganbaru");
+    expect(updatePrimaryAction(context)).toBe("package-update");
+  });
+
+  it("never offers a package update beside the self-updater", () => {
+    const context = parseUpdateInstallContext(
+      { selfUpdater: true, packageManager: null, packageUpdate: true, copyCommand: null, releasePageUrl: null },
+      "opengrimoire/ganbaru",
+    );
+
+    expect(context.packageUpdate).toBe(false);
+    expect(updatePrimaryAction(context)).toBe("self-updater");
   });
 
   it("falls back to the release page when install context is unusable", () => {

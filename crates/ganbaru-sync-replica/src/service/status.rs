@@ -723,12 +723,13 @@ impl SyncStatusView {
 
     /// Turns the gaps noted during the pass, the relay problem, held operations, and whether
     /// contact mailbox messages wait for an update into `versions`, naming older devices
-    /// through `devices`.
+    /// through `devices`. The builds noted during the pass stay for the build book.
     pub fn settle_versions(&mut self, devices: &DeviceNames, mailbox_waiting: bool) {
-        let notes = std::mem::take(&mut self.version_notes);
+        let gaps = std::mem::take(&mut self.version_notes.devices);
+        let server = self.version_notes.server.take();
         let mut this_device = BTreeSet::new();
         let mut older_devices = Vec::new();
-        for (device_id, side) in &notes.devices {
+        for (device_id, side) in &gaps {
             match side {
                 OlderSide::Local => {
                     this_device.insert(NewerSource::EnrolledDevice);
@@ -736,7 +737,7 @@ impl SyncStatusView {
                 OlderSide::Remote => older_devices.push(devices.describe(device_id)),
             }
         }
-        if notes.server == Some(OlderSide::Local) {
+        if server == Some(OlderSide::Local) {
             this_device.insert(NewerSource::AnchorServer);
         }
         let relay_side = self
@@ -756,7 +757,7 @@ impl SyncStatusView {
         self.versions = VersionProblemsView {
             this_device: this_device.into_iter().collect(),
             older_devices,
-            server_needs_update: notes.server == Some(OlderSide::Remote),
+            server_needs_update: server == Some(OlderSide::Remote),
             relay_needs_update: relay_side == Some(OlderSide::Remote),
         };
     }
@@ -1015,6 +1016,22 @@ mod tests {
         let (builds, relay) = notes.take_builds();
         assert!(builds.is_empty());
         assert_eq!(relay, RelayBuildNote::Unknown);
+    }
+
+    #[test]
+    fn settling_versions_keeps_the_builds_hubs_answered() {
+        let build = PeerBuild {
+            app_version: "1.2.0".to_string(),
+            platform: BuildPlatform::Desktop,
+        };
+        let mut view = SyncStatusView::default();
+        view.version_notes.note_device("laptop", OlderSide::Remote);
+        view.version_notes.note_build("laptop", build.clone());
+        view.settle_versions(&DeviceNames::new("phone", HashMap::new()), false);
+
+        assert_eq!(view.versions.older_devices.len(), 1);
+        let (builds, _) = view.version_notes.take_builds();
+        assert_eq!(builds.get("laptop"), Some(&build));
     }
 
     #[test]

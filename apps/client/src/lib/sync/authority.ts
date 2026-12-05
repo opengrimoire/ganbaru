@@ -277,16 +277,24 @@ const KIT_PLACEHOLDER_ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 const KIT_PLACEHOLDER_STRIDE = 7;
 
 /**
- * Code shown blurred in place of a kit code until the user reveals it: the same groups and length,
- * with characters that depend only on their position, so undoing the blur leaks nothing.
+ * Code shown blurred in place of a kit code until the user reveals it. It has one line of groups fewer than the
+ * code, so the reveal visibly changes its length, and characters that depend only on their position, so undoing
+ * the blur leaks nothing.
  */
-export function syncKitPlaceholderCode(code: string): string {
+export function syncKitPlaceholderCode(code: string, groupsPerLine = SYNC_KIT_GROUPS_PER_LINE): string {
+  const groups = code.trim().split(KIT_GROUP_SEPARATOR).filter((group) => group.length > 0);
+  const lastFullLineStart = Math.floor((groups.length - 1) / groupsPerLine - 1) * groupsPerLine;
+  const kept = lastFullLineStart >= 0
+    ? [...groups.slice(0, lastFullLineStart), ...groups.slice(lastFullLineStart + groupsPerLine)]
+    : groups;
   let position = 0;
-  return code.trim().replace(/[^-]/g, () => {
-    const character = KIT_PLACEHOLDER_ALPHABET[(position * KIT_PLACEHOLDER_STRIDE + 3) % KIT_PLACEHOLDER_ALPHABET.length];
-    position += 1;
-    return character;
-  });
+  return kept
+    .map((group) => group.replace(/./g, () => {
+      const character = KIT_PLACEHOLDER_ALPHABET[(position * KIT_PLACEHOLDER_STRIDE + 3) % KIT_PLACEHOLDER_ALPHABET.length];
+      position += 1;
+      return character;
+    }))
+    .join(KIT_GROUP_SEPARATOR);
 }
 
 /** Default file name of a saved recovery kit. */

@@ -322,7 +322,7 @@ export const sync = {
     confirmFailed: "No se pudo confirmar el kit de recuperación",
     confirmHeading: "Confirmación",
     confirmLabel: "Escribe el último grupo del código para confirmar que lo guardaste, ya que este dispositivo nunca volverá a mostrarlo",
-    confirmMismatch: "Ese no es el último grupo de este código. Revisa tu copia e inténtalo de nuevo.",
+    confirmMismatch: "Ese no es el último grupo de este código",
     print: "Imprimir",
     qrLabel: "Código QR del código del kit de recuperación",
     replace: "Reemplazar kit de recuperación",

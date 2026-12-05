@@ -58,6 +58,7 @@
 
   const codeLines = $derived(syncKitCodeLines(kit.code));
   const ready = $derived(revealed && shielded);
+  const lastGroupPlaceholder = $derived("X".repeat(kit.code.trim().split("-").at(-1)?.length ?? 0));
   const shownLines = $derived(ready ? codeLines : syncKitCodeLines(syncKitPlaceholderCode(kit.code)));
   const qrSide = $derived(kit.qr.width + QUIET_ZONE_MODULES * 2);
 
@@ -200,6 +201,7 @@
         dir="ltr"
         autocomplete="off"
         autocapitalize="characters"
+        placeholder={lastGroupPlaceholder}
         spellcheck="false"
         bind:value={typed}
         disabled={busy}

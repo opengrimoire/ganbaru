@@ -254,13 +254,15 @@ describe("sync recovery kit format", () => {
     expect(() => syncKitCodeLines(CODE, 0)).toThrow();
   });
 
-  it("hides a kit code behind a placeholder of the same groups that does not depend on it", () => {
+  it("hides a kit code behind a shorter placeholder that does not depend on it", () => {
     const placeholder = syncKitPlaceholderCode(CODE);
-    expect(placeholder).toHaveLength(CODE.length);
-    expect(placeholder.split("-").map((group) => group.length)).toEqual(CODE.split("-").map((group) => group.length));
-    expect(placeholder).not.toBe(CODE);
+    const groups = placeholder.split("-");
+    expect(groups).toHaveLength(CODE.split("-").length - 4);
+    expect(groups.every((group) => group.length === 4)).toBe(true);
+    expect(syncKitCodeLines(placeholder).map((line) => line.split("-").length)).toEqual([4, 4, 2]);
     expect(syncKitPlaceholderCode(CODE.replace(/[0-9]/g, "Z"))).toBe(placeholder);
     expect(placeholder).toMatch(/^[0-9A-HJKMNP-TV-Z-]+$/);
+    expect(syncKitPlaceholderCode("ABCD-EFGH")).toMatch(/^[0-9A-Z]{4}-[0-9A-Z]{4}$/);
   });
 
   it("composes a text file with the warning and every code line", () => {

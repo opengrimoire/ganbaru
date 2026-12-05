@@ -219,9 +219,18 @@
   function rowAction(row: AccessRow, action: RowAction): void {
     const name = rowName(row);
     switch (action.kind) {
-      case "setLevel":
-        void submit({ kind: "setLevel", personKey: row.personKey, level: action.level, accessEndsAt: clampEndsAt(row.accessEndsAt, view?.ownAccessEndsAt ?? null) });
+      case "setLevel": {
+        const request: ShareRequest = { kind: "setLevel", personKey: row.personKey, level: action.level, accessEndsAt: clampEndsAt(row.accessEndsAt, view?.ownAccessEndsAt ?? null) };
+        if (action.level === "full_access") {
+          void confirmThen(
+            { title: t("collaboration.share.confirm.fullAccess", name), message: t("collaboration.share.confirm.fullAccessMessage", name), confirmLabel: t("collaboration.share.confirm.fullAccessConfirm") },
+            request,
+          );
+        } else {
+          void submit(request);
+        }
         return;
+      }
       case "setEndDate":
         void submit({ kind: "setEndDate", personKey: row.personKey, capabilities: row.capabilities, accessEndsAt: clampEndsAt(action.accessEndsAt, view?.ownAccessEndsAt ?? null) });
         return;

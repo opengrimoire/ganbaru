@@ -70,11 +70,6 @@ class UpdateManagerStore {
 
   constructor() {
     void this.loadInstallContext();
-    // TEMPORARY PREVIEW: a sample app update so the panel and toast can be reviewed. Remove after review.
-    this.currentVersion = "1.2.0";
-    this.latestVersion = "1.3.0";
-    this.releaseNotes = "Sample release notes for review.";
-    this.status = "available";
   }
 
   progressPercent = $derived(
@@ -182,8 +177,6 @@ class UpdateManagerStore {
   }
 
   async checkForUpdates(options: CheckForUpdatesOptions = {}): Promise<void> {
-    // TEMPORARY PREVIEW: keep the sample update in place. Remove after review.
-    if (this.latestVersion === "1.3.0") return;
     if (this.status === "checking" || updateInProgress(this.status)) return;
 
     const automatic = options.automatic === true;
@@ -314,9 +307,7 @@ class UpdateManagerStore {
     if (this.installContext !== null) return this.installContext;
     this.installContextCheck ??= invoke<unknown>("updater_install_context")
       .then((payload) => {
-        const parsed = parseUpdateInstallContext(payload, GITHUB_REPOSITORY);
-        // TEMPORARY PREVIEW: offer the in-app package update on a development build. Remove after review.
-        const context = parsed.selfUpdater ? parsed : { ...parsed, packageUpdate: true };
+        const context = parseUpdateInstallContext(payload, GITHUB_REPOSITORY);
         this.installContext = context;
         return context;
       })

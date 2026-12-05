@@ -87,17 +87,7 @@
       ? [{ text: t("updates.panel.newerPeer", peerName(newerPeer.device), newerPeer.version), server: null }]
       : []),
   ]);
-  // TEMPORARY PREVIEW: sample entries so the other devices list and server update steps can be reviewed. Remove after review.
-  const PREVIEW_OTHER_DEVICES: OtherDeviceUpdate[] = [
-    { key: "preview-anchor", device: { deviceId: "preview-anchor", deviceLabel: "Home server", ownDevice: false }, kind: "server", currentVersion: "1.2.0", targetVersion: "1.3.0", server: "anchor" },
-    { key: "preview-relay", device: null, kind: "relay", currentVersion: "1.2.0", targetVersion: "1.3.0", server: "relay" },
-    { key: "preview-phone", device: { deviceId: "preview-phone", deviceLabel: "Phone", ownDevice: false }, kind: "phone", currentVersion: "1.1.4", targetVersion: "1.3.0", server: null },
-    { key: "preview-desktop", device: { deviceId: "preview-desktop", deviceLabel: "Laptop", ownDevice: false }, kind: "desktop", currentVersion: "1.2.0", targetVersion: "1.3.0", server: null },
-  ];
-  const otherDevices = $derived([
-    ...otherDeviceUpdates(sync.status.builds, sync.status.versions, ownVersion, updates.latestVersion),
-    ...PREVIEW_OTHER_DEVICES,
-  ]);
+  const otherDevices = $derived(otherDeviceUpdates(sync.status.builds, sync.status.versions, ownVersion, updates.latestVersion));
   const visible = $derived(showApp || cliEntries.length > 0 || syncNeed !== "none" || otherDevices.length > 0);
   const triggerLabel = $derived(showApp || cliEntries.length > 0 ? t("updates.panel.trigger") : (syncHeadline ?? t("updates.panel.trigger")));
   /** The server whose update steps are open, with the release it should run. */

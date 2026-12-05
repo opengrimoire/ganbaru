@@ -115,9 +115,9 @@ export const collaboration = {
       endDatePassed: "Pick a time that hasn't passed yet",
       clearEndDate: "Remove end date",
       transfer: "Transfer ownership",
-      transferHelp: "Makes this member the owner once they accept, since ownership only goes to people who already joined",
-      transferNeedsFull: "Give them Full access first; they become the owner once they accept your offer",
-      transferElsewhere: "Offer it from the computer that shared this; they become the owner once they accept your offer",
+      transferHelp: "Ownership passes once the offer is accepted",
+      transferNeedsFull: "Give Full access first",
+      transferElsewhere: "Offer it from the computer that shared this",
     },
     confirm: {
       remove: (name: string, item: string) => `Remove ${name} from ${item}?`,

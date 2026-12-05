@@ -121,9 +121,9 @@ export const collaboration = {
       endDatePassed: "Elige un momento que aún no haya pasado",
       clearEndDate: "Quitar fecha límite",
       transfer: "Transferir la propiedad",
-      transferHelp: "Hace propietario a este miembro cuando acepte, ya que la propiedad solo pasa a quien ya se unió",
-      transferNeedsFull: "Primero dale acceso total; se vuelve propietario cuando acepte tu oferta",
-      transferElsewhere: "Ofrécela desde la computadora que compartió esto; se vuelve propietario cuando acepte tu oferta",
+      transferHelp: "La propiedad pasa cuando se acepte la oferta",
+      transferNeedsFull: "Primero da acceso total",
+      transferElsewhere: "Ofrécela desde la computadora que compartió esto",
     },
     confirm: {
       remove: (name: string, item: string) => `¿Quitar a ${name} de ${item}?`,

@@ -138,7 +138,7 @@ export const collaboration = {
       transferMessage: (name: string) => `${name} será propietario cuando acepte.`,
       transferConfirm: "Enviar oferta",
       fullAccess: (name: string) => `¿Dar acceso total a ${name}?`,
-      fullAccessMessage: (name: string) => `${name} podrá editar y compartirlo con otros.`,
+      fullAccessMessage: (name: string) => `${name} podrá agregar y quitar personas, cambiar su acceso y editar todo, incluida la configuración.`,
       fullAccessConfirm: "Dar acceso total",
       stop: "¿Dejar de compartir?",
       stopMessage: "Los demás pierden el acceso.",

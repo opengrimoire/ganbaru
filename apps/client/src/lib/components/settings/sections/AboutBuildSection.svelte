@@ -95,22 +95,15 @@
 
       {#if updates.status !== "available"}
         <div class="px-1 py-1">
-          <div class="flex items-start justify-between gap-4 max-[480px]:flex-col max-[480px]:gap-1">
-            <div class="min-w-0 flex-1">
-              <div class="text-[0.866667rem] text-foreground">{t("settings.updates.updateStatus")}</div>
-              <div
-                class={cn(
-                  "mt-0.5 text-[0.8rem] leading-5",
-                  updates.status === "error" ? "text-destructive" : "text-muted-foreground",
-                )}
-              >
-                {updates.statusCopy}
-              </div>
-            </div>
+          <div class="text-[0.866667rem] text-foreground">{t("settings.updates.updateStatus")}</div>
+          <div class="mt-0.5 flex flex-wrap items-baseline gap-x-3 text-[0.8rem] leading-5">
+            <span class={updates.status === "error" ? "text-destructive" : "text-muted-foreground"}>
+              {updates.statusCopy}
+            </span>
             {#if lastCheck}
-              <div class="shrink-0 text-[0.8rem] leading-5 text-muted-foreground tabular-nums">
+              <span class="text-muted-foreground tabular-nums">
                 {t("settings.updates.lastCheck", lastCheck)}
-              </div>
+              </span>
             {/if}
           </div>
 

@@ -11,14 +11,11 @@ use serde_json::json;
 
 const DESKTOP_PLATFORMS: &[&str] = &["linux", "windows", "macos"];
 
-/// Family display names are the CLI product each family runs, not the company behind its
-/// models: a family is the program Ganbaru drives, and the model picker groups models by
-/// company on its own.
-pub(crate) const CODEX_DISPLAY_NAME: &str = "Codex CLI";
-pub(crate) const CLAUDE_DISPLAY_NAME: &str = "Claude Code";
-pub(crate) const CURSOR_DISPLAY_NAME: &str = "Cursor CLI";
-pub(crate) const GROK_DISPLAY_NAME: &str = "Grok Build";
-pub(crate) const OPENCODE_DISPLAY_NAME: &str = "OpenCode";
+pub(crate) use ganbaru_chat_contracts::provider_names::CLAUDE_DISPLAY_NAME;
+pub(crate) use ganbaru_chat_contracts::provider_names::CODEX_DISPLAY_NAME;
+pub(crate) use ganbaru_chat_contracts::provider_names::CURSOR_DISPLAY_NAME;
+pub(crate) use ganbaru_chat_contracts::provider_names::GROK_DISPLAY_NAME;
+pub(crate) use ganbaru_chat_contracts::provider_names::OPENCODE_DISPLAY_NAME;
 
 const CODEX_CAPABILITIES: &[ProviderCapability] = &[
     ProviderCapability::NativeResume,
@@ -214,7 +211,7 @@ pub const PROVIDER_METADATA: [ProviderMetadataDefinition; 6] = [
     },
     ProviderMetadataDefinition {
         family_id: "acp",
-        display_name: "ACP agent",
+        display_name: ganbaru_chat_contracts::provider_names::ACP_DISPLAY_NAME,
         configuration_schema_version: 1,
         supported_platforms: DESKTOP_PLATFORMS,
         minimum_tested_cli_version: None,

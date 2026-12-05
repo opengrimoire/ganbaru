@@ -7,9 +7,10 @@
 //! its own regrant budget.
 
 use ganbaru_contacts::{CardMailbox, RELAY_PIN_BYTES, RelayAddress};
+use ganbaru_sync_contracts::mailbox::{MAILBOX_ID_BYTES, MailboxId};
+#[cfg(any(desktop, test))]
 use ganbaru_sync_contracts::mailbox::{
-    MAILBOX_ID_BYTES, MAILBOX_MESSAGE_ID_BYTES, MailboxId, NewerMailboxMessage,
-    SealedMailboxMessage,
+    MAILBOX_MESSAGE_ID_BYTES, NewerMailboxMessage, SealedMailboxMessage,
 };
 use sqlx::{Row, SqlitePool};
 
@@ -127,9 +128,11 @@ pub(crate) async fn acknowledged(
 /// Most messages this device keeps for an update in `collaboration_mailbox_deferred`. A poll
 /// that finds no room leaves newer messages unacknowledged on the relay, so they are delayed,
 /// never dropped.
+#[cfg(any(desktop, test))]
 pub(crate) const MAX_DEFERRED_MESSAGES: usize = 256;
 
 /// A mailbox message kept sealed until an update reads it.
+#[cfg(any(desktop, test))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct DeferredMessage {
     /// The message id.

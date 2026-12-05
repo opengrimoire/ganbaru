@@ -10,7 +10,8 @@
 use super::CollaborationError;
 use super::scoped::{ScopeRequest, ScopeTarget, parse_person_key};
 use crate::chat::sync::RevocationWake;
-use ganbaru_chat_contracts::models::{ChatErrorCode, ProviderFamilyId};
+use ganbaru_chat_contracts::models::ChatErrorCode;
+use ganbaru_chat_contracts::provider_names::provider_family_display_name;
 use ganbaru_collaboration::{
     MemberStatus, PeopleSources, ScopeState, members_of_space, space_of_scope,
 };
@@ -321,6 +322,7 @@ async fn local_agents(conn: &mut SqliteConnection) -> Result<Vec<LocalAgent>, Co
 /// oldest on the roster first: the person's agents on the roster that are not archived, as many
 /// as [`MAX_PUBLISHED_AGENTS_PER_PERSON`] allows besides the agents of theirs the roster already
 /// names by a published id. Every other local agent on the roster is taken off by the share.
+#[cfg(any(desktop, test))]
 pub(crate) async fn roster_agents_to_publish(
     pool: &SqlitePool,
     own: &PersonPublicKey,
@@ -388,7 +390,6 @@ pub(crate) async fn publish_founded_project_agents(
     .map_err(read_error)?
     .into_iter()
     .collect();
-    let registry = ganbaru_chat_providers::ProviderDriverRegistry;
     let mut published = 0;
     for agent in local_agents(&mut transaction).await? {
         let Some(published_id) = published_agent_key(&person_id, &agent.id) else {
@@ -408,9 +409,8 @@ pub(crate) async fn publish_founded_project_agents(
             .chars()
             .take(MAX_MEMBER_NAME_CHARS)
             .collect();
-        let provider_label = ProviderFamilyId::new(agent.provider_family_id.as_str())
-            .map(|family| registry.metadata(&family).display_name)
-            .unwrap_or_else(|_| agent.provider_family_id.clone());
+        let provider_label = provider_family_display_name(agent.provider_family_id.as_str())
+            .map_or_else(|| agent.provider_family_id.clone(), str::to_string);
         let provider_label: String = provider_label
             .trim()
             .chars()

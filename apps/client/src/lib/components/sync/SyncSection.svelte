@@ -347,6 +347,7 @@
 
     <SwitchField
       label={t("sync.pause")}
+      description={t("sync.pauseDescription")}
       checked={status.paused}
       disabled={pausing}
       onChange={(paused) => void setPaused(paused)}

@@ -80,6 +80,7 @@ export const sync = {
   syncNow: "Sincronizar ahora",
   syncNowFailed: "No se pudo iniciar la sincronización",
   pause: "Pausar sincronización",
+  pauseDescription: "Tus cambios se quedan en este dispositivo y se envían al reanudar",
   pauseFailed: "No se pudo cambiar el ajuste de sincronización",
   errorDetail: "La sincronización se detuvo por un error.",
   writerLimit: "Este dispositivo creó más identidades de sincronización de las permitidas, así que el coordinador rechaza sus cambios nuevos. Se quedan en este dispositivo.",

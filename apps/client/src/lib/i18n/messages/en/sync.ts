@@ -75,6 +75,7 @@ export const sync = {
   syncNow: "Sync now",
   syncNowFailed: "Sync could not start",
   pause: "Pause sync",
+  pauseDescription: "Your changes stay on this device and are sent when you resume",
   pauseFailed: "The sync setting could not be changed",
   errorDetail: "Sync stopped because of an error.",
   writerLimit: "This device created more sync identities than a device may have, so the coordinator refuses its new changes. They stay on this device.",

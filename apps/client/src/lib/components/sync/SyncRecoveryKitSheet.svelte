@@ -91,8 +91,12 @@
     };
   });
 
+  /**
+   * Prints the kit page. A print still marked as open is ended first, since WebKitGTK sends no afterprint when the
+   * dialog is canceled.
+   */
   async function print(): Promise<void> {
-    if (printedAtMs !== null) return;
+    if (printedAtMs !== null) stopPrinting();
     printedAtMs = Date.now();
     await tick();
     document.documentElement.classList.add(PRINTING_CLASS);
@@ -176,7 +180,7 @@
     {/if}
     <div class="flex flex-wrap gap-2">
       {#if printable}
-        <button type="button" class={buttonClass} disabled={busy || printedAtMs !== null} onclick={() => void print()}>
+        <button type="button" class={buttonClass} disabled={busy} onclick={() => void print()}>
           <Printer size={BUTTON_ICON_SIZE} strokeWidth={1.9} class="shrink-0" aria-hidden="true" />
           {t("sync.kit.print")}
         </button>

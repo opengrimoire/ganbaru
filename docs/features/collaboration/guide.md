@@ -35,7 +35,7 @@ If your vault already syncs through a relay and this computer manages the vault,
 2. Print a setup code for the mailbox with `relay setup`. Use a new code, not the one your vault used to add the server.
 3. On your desktop, open **Settings > Contacts > Invitations**, paste the code under **Mailbox for invitations**, and choose **Create mailbox**. Then share your contact code again, so contacts who saved your older card can reach your mailbox.
 
-The other person's devices must reach the relay's address, so give it one that works from outside your network ([Reach it from other places](../../platforms/server/README.md#reach-it-from-other-places)). An anchor server holds no mailboxes. A mailbox carries only messages between people. To also carry shared items, the sharer adds the relay to the vault in Settings > Data & sync; each shared item names it in a later sync pass, and the Share dialog warns when the server has a problem with it.
+The other person's devices must reach the relay's address, so give it one that works from outside your network ([Reach it from other places](../../platforms/server/README.md#reach-it-from-other-places)). An anchor server holds no mailboxes. A mailbox carries only messages between people. To also carry shared items, the sharer adds the relay to the vault in Settings > Data & Sync; each shared item names it in a later sync pass, and the Share dialog warns when the server has a problem with it.
 
 ## What others can see
 

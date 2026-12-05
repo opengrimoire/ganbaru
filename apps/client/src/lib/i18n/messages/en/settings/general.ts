@@ -13,7 +13,7 @@ export const general = {
     focus: "Focus",
     music: "Music",
     distractions: "Distractions",
-    data: "Data & sync",
+    data: "Data & Sync",
     shortcuts: "Shortcuts",
     about: "About",
   },

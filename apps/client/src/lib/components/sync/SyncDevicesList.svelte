@@ -23,7 +23,7 @@
     syncSortedDevices,
   } from "$lib/sync/authority";
   import { type DeviceNameInput, deviceNames, normalizeDeviceName, setDeviceName } from "$lib/sync/device-names.svelte";
-  import { syncDeviceGivenName } from "$lib/sync/status";
+  import { syncDeviceGivenName, syncDeviceVersion } from "$lib/sync/status";
   import { moveTextInputCaretToPointer } from "$lib/utils/text-input-caret";
   import { IDLE_SYNC_ACTIONS, runSyncAction, type SyncActionAccess, type SyncActionState } from "./sync-action-state";
 
@@ -148,9 +148,7 @@
    */
   function stateLine(entry: SyncAuthorityDevice): string {
     const states = syncDeviceBadges(entry).filter((badge) => badge === "removed" || badge === "quarantined");
-    const version = entry.device.ownDevice
-      ? sync.status.builds.thisDevice?.appVersion
-      : sync.status.builds.devices.find((build) => build.device.deviceId === entry.device.deviceId)?.appVersion;
+    const version = syncDeviceVersion(sync.status, entry.device);
     return [
       ...(version ? [t("syncDevices.versionDetail", version)] : []),
       ...states.map((badge) => syncDeviceBadgeLabel(t, badge)),

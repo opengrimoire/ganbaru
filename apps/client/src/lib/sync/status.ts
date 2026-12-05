@@ -117,6 +117,17 @@ export function syncDeviceGivenName(device: SyncDeviceRef, names: DeviceNames = 
 }
 
 /**
+ * The app version a device last reported: this device's own build, else the build the device reported to this one.
+ *
+ * @param status The sync status with the builds this device saw.
+ * @param device The device reference from the native side.
+ */
+export function syncDeviceVersion(status: SyncStatusView, device: SyncDeviceRef): string | null {
+  if (device.ownDevice) return status.builds.thisDevice?.appVersion ?? null;
+  return status.builds.devices.find((build) => build.device.deviceId === device.deviceId)?.appVersion ?? null;
+}
+
+/**
  * Describes devices whose edits carry clocks far ahead of this device, without repeated lines.
  * Those edits win concurrent changes until the clocks agree.
  */

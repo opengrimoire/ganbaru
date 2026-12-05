@@ -10,7 +10,7 @@
   import RotateCcw from "@lucide/svelte/icons/rotate-ccw";
   import Settings from "@lucide/svelte/icons/settings";
   import { onMount, untrack } from "svelte";
-  import { getSyncServerStatus, resetSyncState, type SyncServerView } from "$lib/api/sync";
+  import { getSyncServerStatus, resetSyncState, type SyncAuthorityDevice, type SyncServerView } from "$lib/api/sync";
   import ConfirmDialog from "$lib/components/ui/ConfirmDialog.svelte";
   import Loading from "$lib/components/ui/Loading.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
@@ -47,7 +47,8 @@
   import { SETTINGS_PRIMARY_BUTTON_CLASS, SETTINGS_SECONDARY_BUTTON_CLASS } from "$lib/components/settings/action-buttons";
   import { getSync } from "$lib/stores/sync.svelte";
   import { getSyncAuthorityState } from "$lib/stores/sync-authority.svelte";
-  import type { SyncAuthorityContext } from "$lib/sync/authority";
+  import { type SyncAuthorityContext, syncAuthorityDeviceName, syncSortedDevices } from "$lib/sync/authority";
+  import { syncDeviceVersion } from "$lib/sync/status";
   import SyncServer from "$lib/components/sync/SyncServer.svelte";
   import SyncSection from "$lib/components/sync/SyncSection.svelte";
   import {
@@ -96,7 +97,8 @@
     onOpenDataSettings?: () => void;
   } = $props();
 
-  const { t } = getLocalization();
+  const localization = getLocalization();
+  const { t } = localization;
   const desktopQrAvailable = __GANBARU_BUILD_PLATFORM__ !== "android";
   /** The QR code view, loaded with the onboarding so the code arrives with its panel instead of after it. */
   let PairingQrCode = $state<typeof import("./PairingQrCode.svelte").default | null>(null);
@@ -200,6 +202,10 @@
   let networkFlash = $state(0);
   const sync = getSync();
   const authorityState = getSyncAuthorityState();
+  // The title bar control names the enrolled devices as Settings does, so it keeps their state current while it shows.
+  $effect(() => {
+    if (presentation === "control" && syncing) return authorityState.subscribe();
+  });
   /** The enrolled devices and what this one may do with them, once the vault syncs and they loaded. */
   const authorityContext = $derived<SyncAuthorityContext | null>(
     syncing && sync.status.state !== "off" && authorityState.authority
@@ -245,6 +251,66 @@
       ? sync.status.builds.devices.find((entry) => entry.platform === "server")?.appVersion
       : sync.status.builds.relay?.version;
     return version ? t("syncDevices.versionDetail", version) : t("syncDevices.syncedDetail");
+  });
+
+  /** A device as the title bar control lists it. */
+  interface ListedDevice {
+    id: string;
+    kind: OtherDeviceKind;
+    name: string;
+    detail: string;
+  }
+
+  /** Lists an enrolled device the way the authority list in Settings names it. */
+  function authorityListedDevice(entry: SyncAuthorityDevice): ListedDevice {
+    const version = syncDeviceVersion(sync.status, entry.device);
+    return {
+      id: entry.device.deviceId,
+      kind: entry.kind === "server" ? "server" : entry.kind === "mobile" ? "phone" : "desktop",
+      name: syncAuthorityDeviceName(t, entry),
+      detail: version ? t("syncDevices.versionDetail", version) : "",
+    };
+  }
+
+  /**
+   * Every device of the vault for the title bar control, this one included, in the order Settings lists them:
+   * computers, then phones, then servers. Before the enrolled devices load it falls back to the pairing status.
+   */
+  const controlDevices = $derived.by<ListedDevice[]>(() => {
+    if (presentation !== "control" || !status) return [];
+    const relay: ListedDevice[] = server?.mode === "relay"
+      ? [{ id: "relay", kind: "relay", name: t("syncDevices.relayServer"), detail: serverDetail }]
+      : [];
+    if (authorityContext) {
+      const live = authorityContext.authority.devices.filter((entry) => entry.removedRevision === null);
+      const listed = syncSortedDevices(live, (entry) => syncAuthorityDeviceName(t, entry), localization.locale)
+        .map(authorityListedDevice);
+      const anchor: ListedDevice[] = server?.mode === "anchor" && !live.some((entry) => entry.kind === "server")
+        ? [{ id: "anchor", kind: "server", name: t("syncDevices.anchorServer"), detail: serverDetail }]
+        : [];
+      return [...listed, ...anchor, ...relay];
+    }
+    const ownGiven = deviceNames()[status.deviceId];
+    const ownVersion = sync.status.builds.thisDevice?.appVersion;
+    const own: ListedDevice = {
+      id: status.deviceId,
+      kind: platform === "android" ? "phone" : "desktop",
+      name: ownGiven ? t("sync.authority.ownDeviceName", ownGiven) : t("sync.authority.thisDevice"),
+      detail: ownVersion ? t("syncDevices.versionDetail", ownVersion) : "",
+    };
+    const others = shownDevices
+      .filter((device) => device.deviceId !== status?.deviceId)
+      .map((device): ListedDevice => ({
+        id: device.deviceId,
+        kind: enrolledDeviceAvatarKind(device),
+        name: enrolledDeviceName(device),
+        detail: enrolledDeviceDetail(device),
+      }));
+    const ordered = [own, ...others].sort((left, right) => Number(left.kind === "phone") - Number(right.kind === "phone"));
+    const anchor: ListedDevice[] = server?.mode === "anchor"
+      ? [{ id: "anchor", kind: "server", name: t("syncDevices.anchorServer"), detail: serverDetail }]
+      : [];
+    return [...ordered, ...anchor, ...relay];
   });
   const pairingDisabled = $derived(
     presentation === "settings" && status !== null && status.enrolled && status.canInvite && !networkAccessEnabled,
@@ -929,14 +995,10 @@
       {#if presentation === "control"}
         <div class="flex flex-col gap-2 px-2 py-1.5">
           <h3 class="text-panel-detail font-semibold text-muted-foreground">{t("syncDevices.heading")}</h3>
-          {#if server}
-            {@const name = server.mode === "anchor" ? t("syncDevices.anchorServer") : t("syncDevices.relayServer")}
-            {@render deviceIdentity(server.mode === "anchor" ? "server" : "relay", name, serverDetail)}
-          {/if}
-          {#each shownDevices as device (device.deviceId)}
-            {@render deviceIdentity(enrolledDeviceAvatarKind(device), enrolledDeviceName(device), enrolledDeviceDetail(device))}
+          {#each controlDevices as device (device.id)}
+            {@render deviceIdentity(device.kind, device.name, device.detail)}
           {/each}
-          {#if !server && shownDevices.length === 0}
+          {#if controlDevices.length <= 1}
             <p class={cn("text-muted-foreground", platform === "android" && "flex min-h-12 items-center")}>{t("syncDevices.noDevices")}</p>
           {/if}
         </div>

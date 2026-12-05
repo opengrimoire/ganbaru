@@ -15,6 +15,7 @@ import {
   syncDeviceAcknowledgementLines,
   syncDeviceGivenName,
   syncDeviceName,
+  syncDeviceVersion,
   syncHeldLines,
   syncLastExchangeLabel,
   syncRecoveryTotal,
@@ -161,6 +162,19 @@ describe("sync status presentation", () => {
       .toBe("This device");
     expect(syncDeviceGivenName({ deviceId: "a", deviceLabel: "Laptop", ownDevice: true }, names)).toBe("Desk");
     expect(syncDeviceGivenName({ deviceId: "d", deviceLabel: "Laptop", ownDevice: false }, names)).toBe("Laptop");
+  });
+
+  it("reads the version a device last reported, and this device's own build", () => {
+    const view = status({
+      builds: {
+        thisDevice: { appVersion: "1.4.0", platform: "desktop" },
+        devices: [{ device: { deviceId: "b", deviceLabel: "Phone", ownDevice: false }, appVersion: "1.3.2", platform: "android", observedAtMs: 1 }],
+        relay: null,
+      },
+    });
+    expect(syncDeviceVersion(view, { deviceId: "a", deviceLabel: "Laptop", ownDevice: true })).toBe("1.4.0");
+    expect(syncDeviceVersion(view, { deviceId: "b", deviceLabel: "Phone", ownDevice: false })).toBe("1.3.2");
+    expect(syncDeviceVersion(view, { deviceId: "c", deviceLabel: null, ownDevice: false })).toBeNull();
   });
 });
 

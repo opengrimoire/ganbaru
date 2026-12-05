@@ -390,6 +390,9 @@
           {contests}
         />
       {/if}
+    {:else if !authorityState.loadFailed && !mobileLayout}
+      <!-- The kit row holds its place while the authority state loads, so the rows below it do not move. -->
+      <SettingsActionRow label={t("sync.kit.heading")} description={t("sync.kit.description")} />
     {/if}
   {/if}
 </div>

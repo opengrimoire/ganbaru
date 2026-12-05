@@ -100,51 +100,57 @@
   }
 </script>
 
-{#if kitState}
+<!-- The row shows while the kit state loads, with its action once known, so the rows below it keep their place. -->
+{#if kitState || !failure}
   {@const kit = kitState}
   <div class="flex min-w-0 flex-col gap-2">
     <SettingsActionRow
       label={t("sync.kit.heading")}
       description={t("sync.kit.description")}
+      actions={kit ? kitActions : undefined}
     >
-      {#snippet labelAdornment()}{#if kit.pending}<SyncKitUnsavedMark />{/if}{/snippet}
-      {#snippet actions()}
-        {#if kit.pending}
-          <button type="button" class={buttonClass} onclick={() => { open = true; }}>
-            <KeyRound size={14} strokeWidth={1.9} class="shrink-0" aria-hidden="true" />
-            {t("sync.kit.save")}
-          </button>
-        {:else}
-          <button
-            type="button"
-            class={buttonClass}
-            disabled={busy}
-            onclick={() => { if (kit.stored) replacing = true; else void create(); }}
-          >
-            {#if busy}
-              <LoaderCircle size={14} strokeWidth={2.1} class="shrink-0 animate-spin" aria-hidden="true" />
-            {:else if kit.stored}
-              <RotateCcw size={14} strokeWidth={1.9} class="shrink-0" aria-hidden="true" />
-            {:else}
-              <KeyRound size={14} strokeWidth={1.9} class="shrink-0" aria-hidden="true" />
-            {/if}
-            {kit.stored ? t("sync.kit.replaceShort") : t("sync.kit.createShort")}
-          </button>
-        {/if}
-      {/snippet}
+      {#snippet labelAdornment()}{#if kit?.pending}<SyncKitUnsavedMark />{/if}{/snippet}
     </SettingsActionRow>
     {#if failure}
       <Notice class="px-1 text-[0.8rem] leading-5" message={failure} copy={false} />
     {/if}
   </div>
-  {#if open && kit.pending}
+  {#if open && kit?.pending}
     <SettingsDialog title={t("sync.kit.heading")} onClose={() => { open = false; }}>
       <SyncRecoveryKitSheet kit={kit.pending} {buttonClass} {printable} onConfirm={confirmSaved} />
     </SettingsDialog>
   {/if}
-{:else if failure}
+{:else}
   <Notice class="px-1 text-[0.8rem] leading-5" message={failure} copy={false} onRetry={retryLoad} />
 {/if}
+
+{#snippet kitActions()}
+  {#if kitState}
+    {@const kit = kitState}
+    {#if kit.pending}
+      <button type="button" class={buttonClass} onclick={() => { open = true; }}>
+        <KeyRound size={14} strokeWidth={1.9} class="shrink-0" aria-hidden="true" />
+        {t("sync.kit.save")}
+      </button>
+    {:else}
+      <button
+        type="button"
+        class={buttonClass}
+        disabled={busy}
+        onclick={() => { if (kit.stored) replacing = true; else void create(); }}
+      >
+        {#if busy}
+          <LoaderCircle size={14} strokeWidth={2.1} class="shrink-0 animate-spin" aria-hidden="true" />
+        {:else if kit.stored}
+          <RotateCcw size={14} strokeWidth={1.9} class="shrink-0" aria-hidden="true" />
+        {:else}
+          <KeyRound size={14} strokeWidth={1.9} class="shrink-0" aria-hidden="true" />
+        {/if}
+        {kit.stored ? t("sync.kit.replaceShort") : t("sync.kit.createShort")}
+      </button>
+    {/if}
+  {/if}
+{/snippet}
 
 {#if replacing}
   <ConfirmDialog

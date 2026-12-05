@@ -325,7 +325,7 @@ export const general = {
     licenseHeading: "License",
     licenseName: "AGPL 3.0",
     licenseDescription: "Ganbaru is licensed under AGPL 3.0.",
-    viewLicense: "View LICENSE",
+    readFullLicense: "Read the full license",
     summaryHeading: "TL;DR",
     summaryLead: "Free and open source.",
     summaryDetails:

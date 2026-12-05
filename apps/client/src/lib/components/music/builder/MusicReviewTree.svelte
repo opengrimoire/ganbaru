@@ -215,7 +215,7 @@
 
   {#if issueCount > 0}
     <button type="button" onclick={onOpenIssues} class="mx-2 mb-1 flex h-7 shrink-0 items-center gap-2 rounded-lg px-2 text-left hover:bg-accent/55" aria-label={t("music.builder.reviewIssuesCount", issueCount)}>
-      <TriangleAlert size={12} class="shrink-0 text-destructive" />
+      <TriangleAlert size={12} class="shrink-0 text-muted-foreground" />
       <span class="min-w-0 flex-1 truncate text-[0.66rem] font-medium">{t("music.builder.sourceIssues")}</span>
       <span class="text-[0.6rem] tabular-nums text-destructive">{issueCount}</span>
       <ChevronRight size={11} class="shrink-0 text-muted-foreground" />
@@ -253,7 +253,7 @@
             {#if row.item.reviewState === "ignored"}
               <span class="ml-2 grid h-5 w-5 shrink-0 place-items-center text-muted-foreground" data-review-state="ignored" aria-hidden="true"><Eye size={12} /></span>
             {:else if issueItemIds.has(row.item.id)}
-              <span class="ml-2 grid h-5 w-5 shrink-0 place-items-center text-destructive" aria-label={t("music.builder.trackNeedsAttention", row.item.title)}><TriangleAlert size={12} /></span>
+              <span class="ml-2 grid h-5 w-5 shrink-0 place-items-center text-muted-foreground" aria-label={t("music.builder.trackNeedsAttention", row.item.title)}><TriangleAlert size={12} /></span>
             {:else if row.item.reviewState === "reviewed"}
               <span class="ml-2 grid h-5 w-5 shrink-0 place-items-center text-primary" aria-hidden="true"><Check size={12} strokeWidth={2.5} /></span>
             {/if}

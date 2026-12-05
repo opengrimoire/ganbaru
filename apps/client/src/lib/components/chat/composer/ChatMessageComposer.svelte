@@ -2119,7 +2119,7 @@
         {#if postingLockReason}<Notice class="composer-error" role="status" tone="neutral" icon={Lock} message={postingLockReason} copy={false} />{/if}
         {#if validation || disclosureBlocker || providerBlockers.length || messageTooLarge}
           <div bind:this={blockerElement} class="composer-blocker" tabindex="-1" role="alert">
-            <CircleAlert size={13} />
+            <CircleAlert size={13} class="shrink-0 text-muted-foreground" />
             <div>
               {#if validation}<p>{validation}</p>{/if}
               {#if disclosureBlocker}<p>{disclosureBlocker.message}</p><span><button type="button" onclick={removeBlockedReference}>{t("chat.organization.removeReference")}</button><button type="button" onclick={manageBlockedSourceAccess}>{t("chat.organization.manageSourceAccess")}</button></span>{/if}

@@ -215,7 +215,7 @@
       />
       {#if historyRetention === 365}
         <div class="flex items-center gap-1.5 px-1 text-[0.733333rem] text-warning">
-          <TriangleAlert class="size-3.5 shrink-0" />
+          <TriangleAlert class="size-3.5 shrink-0 text-muted-foreground" />
           <span>{t("settings.notesGeneral.historyRetention365Warning")}</span>
         </div>
       {/if}

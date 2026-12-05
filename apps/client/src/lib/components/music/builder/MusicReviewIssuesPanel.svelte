@@ -88,7 +88,7 @@
           {@const title = issueTitle(issue)}
           <article class={cn("rounded-lg px-2 py-2", issue.itemId === activeItemId ? "bg-primary/10" : "hover:bg-accent/45")}>
             <div class="flex min-w-0 items-start gap-2">
-              <span class={cn("mt-0.5 shrink-0", issue.actionRequired ? "text-destructive" : "text-muted-foreground")}>{#if issue.actionRequired}<TriangleAlert size={13} />{:else}<Info size={13} />{/if}</span>
+              <span class="mt-0.5 shrink-0 text-muted-foreground">{#if issue.actionRequired}<TriangleAlert size={13} />{:else}<Info size={13} />{/if}</span>
               {#if issue.itemId}
                 <button type="button" onclick={() => onSelectIssue(issue)} class="min-w-0 flex-1 rounded-sm text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
                   <strong class="block truncate text-[0.68rem] font-medium">{title}</strong>

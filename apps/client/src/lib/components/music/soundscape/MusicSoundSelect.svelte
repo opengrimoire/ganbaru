@@ -187,7 +187,7 @@
       missing && "text-warning-foreground ring-1 ring-warning/55",
     )}
   >
-    {#if missing}<AlertTriangle size={14} class="shrink-0 text-warning" />
+    {#if missing}<AlertTriangle size={14} class="shrink-0 text-muted-foreground" />
     {:else if selectedPreset}<span class="grid size-3.5 shrink-0 place-items-center text-muted-foreground"><MusicSoundscapeIcon icon={selectedPreset.icon} size={14} /></span>
     {:else}<AudioLinesXIcon size={14} strokeWidth={1.5} class="shrink-0 text-muted-foreground" />{/if}
     <span class="min-w-0 flex-1 truncate">

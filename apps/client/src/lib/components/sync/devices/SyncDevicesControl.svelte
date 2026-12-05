@@ -261,7 +261,7 @@
       <TriangleAlert
         size={presentation === "desktop" ? 9 : 11}
         strokeWidth={2.4}
-        class="pointer-events-none absolute right-0.5 top-0.5 rounded-full bg-sidebar text-warning"
+        class="pointer-events-none absolute right-0.5 top-0.5 rounded-full bg-sidebar text-muted-foreground"
         aria-hidden="true"
       />
     {/if}

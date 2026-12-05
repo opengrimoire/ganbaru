@@ -927,7 +927,7 @@
   .environment-warning { display:flex; flex-wrap:wrap; grid-column:1/-1; align-items:center; gap:0.4rem; color:var(--muted-foreground); font-size:calc(0.68rem * var(--type-scale)); }
   .environment-warning button { color:var(--foreground); text-decoration:underline; }
   .test-result { display:flex; min-width:0; align-items:flex-start; gap:0.5em; color:var(--foreground); line-height:1.45; }
-  .test-result-icon { display:flex; height:1lh; flex:0 0 auto; align-items:center; color:var(--status-tentative); }
+  .test-result-icon { display:flex; height:1lh; flex:0 0 auto; align-items:center; color:var(--muted-foreground); }
   .test-result[data-state="success"] .test-result-icon { color:var(--action-confirm-signal); }
   .test-result-icon :global(svg) { width:1.1em; height:1.1em; }
   .test-result-text { display:flex; min-width:0; flex-direction:column; overflow-wrap:anywhere; }

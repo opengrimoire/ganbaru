@@ -468,7 +468,7 @@
   onclick={togglePicker}
 >
   {#if triggerView.phase === "failed" && unreadCount > 0}
-    <CircleAlert class="size-3.5 shrink-0 text-destructive" aria-hidden="true" />
+    <CircleAlert class="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
     {#if appearance === "property"}
       <span class="min-w-0 truncate text-muted-foreground">{text.peopleFailed}</span>
     {/if}

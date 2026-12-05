@@ -221,7 +221,6 @@
   .queued-copy { display: flex; min-width: 0; min-height: 1.85rem; flex: 1 1 0%; align-items: center; gap: 0.45rem; }
   .queued-copy.reorderable { cursor: grab; touch-action: pan-y; }
   .queued-icon { display: inline-flex; flex: 0 0 auto; color: var(--muted-foreground); }
-  li[data-input-status="failed"] .queued-icon { color: var(--destructive); }
   .queued-preview { overflow: hidden; color: var(--foreground); text-overflow: ellipsis; white-space: nowrap; font-size: calc(0.75rem * var(--type-scale)); }
   li[data-input-held] .queued-preview, li[data-input-status="failed"] .queued-preview, li[data-input-status="editedAfterDelivery"] .queued-preview { color: var(--muted-foreground); }
   .queued-actions { display: flex; flex: 0 0 auto; align-items: center; gap: 0.1rem; }

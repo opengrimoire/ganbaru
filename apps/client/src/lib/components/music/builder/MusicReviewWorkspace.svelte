@@ -634,7 +634,7 @@
             <p class="mt-0.5 truncate text-xs text-muted-foreground">{previewArtist}</p>
             {#if detail && (unboundRootId || detail.item.availability !== "available" || issue)}
               <div class="mt-1 flex min-w-0 items-center gap-1.5 text-[0.65rem]">
-                <TriangleAlert size={12} class="shrink-0 text-destructive" />
+                <TriangleAlert size={12} class="shrink-0 text-muted-foreground" />
                 <span class="min-w-0 truncate text-muted-foreground">{attentionLabel()}</span>
                 {#if unboundRootId}<button type="button" onclick={() => onChooseFolder(unboundRootId)} class="shrink-0 font-semibold text-primary hover:underline">{t("music.builder.chooseFolder")}</button>{:else if issue?.actionRequired && repairAvailable}<button type="button" onclick={() => onRepairIssue(issue)} class="shrink-0 font-semibold text-primary hover:underline">{t("music.builder.repair")}</button>{/if}
               </div>

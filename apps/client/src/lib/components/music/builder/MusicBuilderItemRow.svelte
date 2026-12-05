@@ -143,7 +143,7 @@
   .music-builder-play-overlay.playing { opacity: 1; }
   .music-builder-row:hover .music-builder-play-overlay, .music-builder-row:focus-within .music-builder-play-overlay { opacity: 1; }
   .row-status { display: inline-flex; color: var(--muted-foreground); }
-  .row-status-danger { color: var(--destructive); }
-  .row-status-warning { color: color-mix(in srgb, var(--destructive) 65%, var(--foreground)); }
+  .row-status-danger { color: var(--muted-foreground); }
+  .row-status-warning { color: var(--muted-foreground); }
   @media (prefers-reduced-motion: reduce) { .music-builder-row, .music-builder-play-overlay { transition: none; } }
 </style>

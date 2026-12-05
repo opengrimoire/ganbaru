@@ -113,7 +113,7 @@
     {#each flagged as rollback (rollback.id)}
       <div role="status" class="flex flex-col gap-2 px-1">
         <div class="flex items-start gap-2 text-[0.8rem] leading-5 text-foreground">
-          <TriangleAlert size={14} strokeWidth={1.9} class="mt-0.5 shrink-0 text-destructive" aria-hidden="true" />
+          <TriangleAlert size={14} strokeWidth={1.9} class="mt-0.5 shrink-0 text-muted-foreground" aria-hidden="true" />
           <span>{t("settings.data.rollbackFlagged", formatRollbackLabel(rollback))}</span>
         </div>
         <div class="flex flex-wrap justify-end gap-2">

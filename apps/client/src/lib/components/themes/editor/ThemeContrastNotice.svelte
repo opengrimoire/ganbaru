@@ -24,7 +24,7 @@
     <AlertTriangle
       size={13}
       strokeWidth={2.25}
-      class="shrink-0 text-amber-500"
+      class="shrink-0 text-muted-foreground"
     />
     <span class="font-medium">
       {t("settings.theme.editor.contrastIssue", count)}

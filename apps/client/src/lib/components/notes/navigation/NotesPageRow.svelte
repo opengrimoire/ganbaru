@@ -596,7 +596,7 @@
         <SharedBadge scope={{ kind: "notes_page", rootKey: page.id }} />
         {#if parentStatus}
           <TriangleAlert
-            class="size-3.5 shrink-0 text-destructive"
+            class="size-3.5 shrink-0 text-muted-foreground"
             aria-label={parentStatusLabel(parentStatus)}
             data-app-tooltip={parentStatusLabel(parentStatus)}
           />

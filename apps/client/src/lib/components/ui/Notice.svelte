@@ -177,7 +177,6 @@
   .notice-floating { position: fixed; inset: 0; z-index: 100; width: fit-content; max-width: min(26rem, calc(100vw - 2rem)); height: fit-content; margin: auto; padding: 0.5rem 0.625rem; color: var(--popover-foreground); }
   .notice-icon { display: flex; height: 1lh; flex: 0 0 auto; align-items: center; color: var(--muted-foreground); }
   .notice-icon :global(svg) { width: 1.1em; height: 1.1em; }
-  .notice[data-notice-tone="warning"] .notice-icon { color: var(--status-tentative); }
   .notice-message { min-width: 0; flex: 1 1 auto; overflow-wrap: anywhere; }
   .notice-actions { display: flex; min-height: 1lh; flex: 0 0 auto; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 0.125em; margin-block: -0.125em; }
   .notice-action-icon { display: grid; width: 1.625em; height: 1.625em; flex: 0 0 auto; place-items: center; border-radius: var(--floating-item-radius); color: var(--muted-foreground); transition: background-color 120ms ease, color 120ms ease; }

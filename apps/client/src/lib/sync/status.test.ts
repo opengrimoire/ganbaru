@@ -53,7 +53,7 @@ describe("sync status presentation", () => {
   it("labels a vault that never exchanged", () => {
     expect(syncLastExchangeLabel(t, "en", status({ state: "idle" }), NOW)).toBe("Not synced yet");
     expect(syncLastExchangeLabel(t, "en", status({ state: "idle", lastExchangeAtMs: NOW - 60_000 }), NOW))
-      .toBe("Last synced 1 min ago");
+      .toBe("Last synced: 1 min ago");
   });
 
   it("lists only nonzero held reasons with plural wording", () => {

@@ -27,9 +27,6 @@ export type DistractionsSettingsTab = "limits" | "browser" | "mobile" | "desktop
 export type AgentsSettingsSubsection = "providers" | "files";
 export type ContactsSettingsTab = "contacts" | "invitations" | "blocked";
 
-/** Unsaved Settings edit that must be confirmed before leaving its section or closing Settings. */
-export type SettingsDraftKind = "profile";
-
 export type DistractionsLimitEditorTarget =
   | { mode: "create" }
   | { mode: "edit"; limitId: string };

@@ -40,11 +40,9 @@
     AgentsSettingsSubsection,
     SectionId,
     SettingsDetailKind,
-    SettingsDraftKind,
   } from "$lib/settings/types";
   import { settingsSectionsForShell } from "./section-catalog";
   import SettingsSectionRenderer from "$lib/components/settings/SettingsSectionRenderer.svelte";
-  import ConfirmDialog from "$lib/components/ui/ConfirmDialog.svelte";
   import Loading from "$lib/components/ui/Loading.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
   import { captureFocusReturn } from "$lib/modal-focus";
@@ -86,7 +84,7 @@
   // Close Settings while a theme is open in the floating editor so the modal
   // backdrop does not block interaction with the app.
   $effect(() => {
-    if (!mobilePresentation && themeEditor.editingId) requestSettingsClose();
+    if (!mobilePresentation && themeEditor.editingId) onClose();
   });
 
   const sections = $derived(settingsSectionsForShell(mobilePresentation ? "mobile" : "desktop"));
@@ -100,8 +98,6 @@
   let activeSection = $state<SectionId>(initialActiveSection);
   let mobileSectionOpen = $state(initialMobileSectionOpen);
   let activeAgentsSubsection = $state<AgentsSettingsSubsection>(initialActiveAgentsSubsection);
-  let openDraft = $state<SettingsDraftKind | null>(null);
-  let pendingDraftNavigation = $state<(() => void) | null>(null);
   let detailView = $state<SettingsDetailView | null>(null);
   let detailLoadState = $state<LazyComponentLoadState<
     SettingsDetailKind,
@@ -134,7 +130,7 @@
   $effect(() => {
     if (!mobilePresentation || !mobileSectionOpen) return;
     return mobileBackStack.activate({
-      handle: detailView ? closeDetailView : requestMobileSectionClose,
+      handle: detailView ? closeDetailView : closeMobileSection,
     });
   });
 
@@ -176,34 +172,6 @@
   async function cancelUnloadedThemeEditor(): Promise<void> {
     if (mobileThemeEditorLoad?.status === "failed") mobileThemeEditorLoad = null;
     await themeEditor.cancel();
-  }
-
-  function requestSettingsNavigation(navigate: () => void): void {
-    if (!openDraft) {
-      navigate();
-      return;
-    }
-    pendingDraftNavigation = navigate;
-  }
-
-  function requestSettingsClose(): void {
-    requestSettingsNavigation(onClose);
-  }
-
-  function cancelDraftNavigation(): void {
-    pendingDraftNavigation = null;
-  }
-
-  function discardDraftAndContinue(): void {
-    const navigate = pendingDraftNavigation;
-    pendingDraftNavigation = null;
-    openDraft = null;
-    navigate?.();
-  }
-
-  function updateDraftState(draft: SettingsDraftKind | null): void {
-    openDraft = draft;
-    if (!draft) pendingDraftNavigation = null;
   }
 
   /** Loads a Settings detail component and resolves once the load state settles; failures land in the load state. */
@@ -297,19 +265,13 @@
       return;
     }
     if (section === activeSection && !detailView) return;
-    requestSettingsNavigation(() => {
-      activeSection = section;
-      detailView = null;
-      detailLoadState = null;
-      detailScrollEl = undefined;
-      detailScrollbarInsetTop = 0;
-      detailScrollbarInsetBottom = 0;
-      scrollSettingsToTop();
-    });
-  }
-
-  function requestMobileSectionClose(): void {
-    requestSettingsNavigation(closeMobileSection);
+    activeSection = section;
+    detailView = null;
+    detailLoadState = null;
+    detailScrollEl = undefined;
+    detailScrollbarInsetTop = 0;
+    detailScrollbarInsetBottom = 0;
+    scrollSettingsToTop();
   }
 
   function closeMobileSection(): void {
@@ -366,12 +328,11 @@
       (first ?? modalPanel)?.focus();
     });
     function handleKeydown(e: KeyboardEvent) {
-      if (pendingDraftNavigation) return;
       trapModalFocus(e);
       if (!mobilePresentation && hasOnlyShortcutModifier(e) && e.key === ",") {
         e.preventDefault();
         e.stopPropagation();
-        requestSettingsClose();
+        onClose();
         return;
       }
       if (!mobilePresentation && activeSection === "shortcuts" && hasOnlyShortcutModifier(e) && e.key.toLowerCase() === "f") {
@@ -394,10 +355,10 @@
           return;
         }
         if (mobilePresentation && mobileSectionOpen) {
-          requestMobileSectionClose();
+          closeMobileSection();
           return;
         }
-        requestSettingsClose();
+        onClose();
         return;
       }
       // Keep the modal from leaking shortcuts to underlying panels.
@@ -444,7 +405,7 @@
       <header class="flex min-h-14 shrink-0 items-center gap-1 border-b border-border pl-1 pr-3">
         <button
           type="button"
-          onclick={detailView ? closeDetailView : requestMobileSectionClose}
+          onclick={detailView ? closeDetailView : closeMobileSection}
           aria-label={detailView
             ? t("mobile.settings.backToSection")
             : t("mobile.settings.backToCategories")}
@@ -504,8 +465,6 @@
                 activeAgentsSubsection = subsection;
                 scrollSettingsToTop();
               }}
-              onRequestNavigation={requestSettingsNavigation}
-              onDraftStateChange={updateDraftState}
             />
           </div>
         {/if}
@@ -522,7 +481,7 @@
           </h2>
           <button
             type="button"
-            onclick={requestSettingsClose}
+            onclick={onClose}
             aria-label={t("settings.close")}
             class="flex shrink-0 items-center justify-center rounded-xl active:bg-accent"
             style:width={`calc(2 * 0.75rem + ${MOBILE_CATEGORY_ICON_SIZE}px)`}
@@ -568,7 +527,7 @@
   )}
   onclick={(e) => {
     e.stopPropagation();
-    requestSettingsClose();
+    onClose();
   }}
 >
   <div class="surface-backdrop absolute inset-0"></div>
@@ -614,7 +573,7 @@
         </nav>
         <button
           type="button"
-          onclick={requestSettingsClose}
+          onclick={onClose}
           aria-label={t("settings.close")}
           data-app-tooltip-disabled="true"
           class="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
@@ -638,7 +597,7 @@
           {/if}
           <button
             type="button"
-            onclick={requestSettingsClose}
+            onclick={onClose}
             aria-label={t("settings.close")}
             data-app-tooltip-disabled="true"
             class="flex size-(--control-height) items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
@@ -767,8 +726,6 @@
               activeAgentsSubsection = subsection;
               scrollSettingsToTop();
             }}
-            onRequestNavigation={requestSettingsNavigation}
-            onDraftStateChange={updateDraftState}
           />
         {/if}
       </section>
@@ -791,16 +748,6 @@
   </div>
 </div>
 
-{#if pendingDraftNavigation}
-  <ConfirmDialog
-    title={t("settings.profileIdentity.discardChangesTitle")}
-    message={t("settings.profileIdentity.discardChangesMessage")}
-    confirmLabel={t("settings.profileIdentity.discardChanges")}
-    cancelLabel={t("settings.profileIdentity.keepEditing")}
-    onConfirm={discardDraftAndContinue}
-    onCancel={cancelDraftNavigation}
-  />
-{/if}
 
 {/if}
 

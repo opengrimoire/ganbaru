@@ -16,7 +16,6 @@
     initialDistractionsTab,
     initialContactsTab,
     onOpenDistractionsLimitEditor,
-    onDraftStateChange,
   }: SettingsSectionRendererProps = $props();
 
 </script>
@@ -24,7 +23,7 @@
 {#if activeSection === "appearance"}
   <AppearanceSection />
 {:else if activeSection === "profile"}
-  <ProfileSection {onDraftStateChange} notificationsAvailable={false} />
+  <ProfileSection notificationsAvailable={false} />
 {:else if activeSection === "contacts"}
   <ContactsSection initialTab={initialContactsTab} />
 {:else if activeSection === "calendars"}

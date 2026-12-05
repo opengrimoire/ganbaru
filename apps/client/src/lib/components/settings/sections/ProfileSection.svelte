@@ -1,6 +1,5 @@
 <script lang="ts">
   import { onDestroy } from "svelte";
-  import Save from "@lucide/svelte/icons/save";
   import LoaderCircle from "@lucide/svelte/icons/loader-circle";
   import Pencil from "@lucide/svelte/icons/pencil";
   import { deleteProfileImageFile } from "$lib/api/profile-image";
@@ -18,7 +17,6 @@
     profileImageCropsEqual,
     type ProfileImageCrop,
   } from "$lib/profile/identity";
-  import type { SettingsDraftKind } from "$lib/settings/types";
   import {
     PROFILE_DISPLAY_NAME_FALLBACK,
     PROFILE_DISPLAY_NAME_MAX_CHARS,
@@ -34,12 +32,10 @@
   import { flushConfig } from "$lib/vault/config";
   import { moveTextInputCaretToPointer } from "$lib/utils/text-input-caret";
 
+  /** Settings > Profile: names and picture save as soon as they change, followed by the contact code settings. */
   let {
-    onDraftStateChange = () => {},
     notificationsAvailable = true,
   }: {
-    /** Reports whether the section holds unsaved identity or picture changes. */
-    onDraftStateChange?: (draft: SettingsDraftKind | null) => void;
     /** Whether this platform shows invitation notifications, so their settings appear. */
     notificationsAvailable?: boolean;
   } = $props();
@@ -66,11 +62,10 @@
   let draftImageCrop = $state<ProfileImageCrop>({ ...preferences.profileImageCrop });
   let draftUseImage = $state(preferences.profileUseImage);
   let draftColor = $state<EventColor>(preferences.profileColor);
-  /** Picked copy in `assets/profile/` that no saved preference references yet; discarding the draft deletes it. */
+  /** Picked copy in `assets/profile/` that no saved preference references yet; leaving the section deletes it. */
   let pendingImagePath: string | null = null;
   let initializedDisplayName = $state<string | null>(null);
   let initializedFullName = $state<string | null>(null);
-  let saving = $state(false);
   let savingImage = $state(false);
   let saveError = $state<string | null>(null);
 
@@ -87,28 +82,15 @@
     if (!normalizedFullName.ok) return t("settings.profileIdentity.invalidFullName");
     return null;
   });
-  const namesValid = $derived(normalizedDisplayName.ok && normalizedFullName.ok);
-  const namesChanged = $derived(
-    !normalizedDisplayName.ok
-      || !normalizedFullName.ok
-      || normalizedDisplayName.value !== preferences.profileDisplayName
-      || normalizedFullName.value !== preferences.profileFullName,
-  );
   const pictureChanged = $derived(
     draftImagePath !== preferences.profileImagePath
       || draftUseImage !== preferences.profileUseImage
       || draftColor !== preferences.profileColor
       || !profileImageCropsEqual(draftImageCrop, preferences.profileImageCrop),
   );
-  const hasSaveableChange = $derived(namesValid && (namesChanged || pictureChanged));
-  const canSave = $derived(hasSaveableChange && !saving);
-
-  $effect(() => {
-    onDraftStateChange(namesChanged || pictureChanged ? "profile" : null);
-    return () => onDraftStateChange(null);
-  });
 
   onDestroy(() => {
+    void saveNames();
     const pending = pendingImagePath;
     if (!pending) return;
     void deleteProfileImageFile(pending).catch((error: unknown) => {
@@ -130,46 +112,49 @@
     draftFullName = current;
   });
 
-  async function saveIdentity(): Promise<void> {
-    saveError = null;
+  /** Save both names when they are valid and differ from the stored ones; invalid names stay in the fields with their message. */
+  async function saveNames(): Promise<void> {
     const displayName = normalizeProfileDisplayName(draftDisplayName);
-    if (!displayName.ok) {
-      saveError = displayName.reason === "too_long"
-        ? t("settings.profileIdentity.nameTooLong", PROFILE_DISPLAY_NAME_MAX_CHARS)
-        : t("settings.profileIdentity.invalidName");
-      return;
-    }
     const fullName = normalizeProfileFullName(draftFullName);
-    if (!fullName.ok) {
-      saveError = fullName.reason === "too_long"
-        ? t("settings.profileIdentity.fullNameTooLong", PROFILE_FULL_NAME_MAX_CHARS)
-        : t("settings.profileIdentity.invalidFullName");
-      return;
-    }
-
+    if (!displayName.ok || !fullName.ok) return;
     const displayNameChanged = displayName.value !== preferences.profileDisplayName;
-    saving = true;
+    const fullNameChanged = fullName.value !== preferences.profileFullName;
+    if (!displayNameChanged && !fullNameChanged) return;
+
+    saveError = null;
     try {
-      if (!preferences.setProfileDisplayName(displayName.value)) {
-        saveError = t("settings.profileIdentity.invalidName");
-        return;
-      }
       if (displayNameChanged) {
+        if (!preferences.setProfileDisplayName(displayName.value)) {
+          saveError = t("settings.profileIdentity.invalidName");
+          return;
+        }
+        draftDisplayName = displayName.value;
         await flushConfig();
         await notes.refreshLocalAuthor();
       }
-      if (!preferences.setProfileFullName(fullName.value)) {
-        saveError = t("settings.profileIdentity.invalidFullName");
-        return;
+      if (fullNameChanged) {
+        if (!preferences.setProfileFullName(fullName.value)) {
+          saveError = t("settings.profileIdentity.invalidFullName");
+          return;
+        }
+        draftFullName = fullName.value;
       }
-      draftDisplayName = displayName.value;
-      draftFullName = fullName.value;
-      if (pictureChanged) await savePicture();
     } catch (error) {
       console.warn("Profile could not be saved:", error);
       saveError = userErrorMessage(error, t("settings.profileIdentity.saveFailed"));
+    }
+  }
+
+  /** Save the picture draft right after it changes. */
+  async function persistPicture(): Promise<void> {
+    if (!pictureChanged) return;
+    savingImage = true;
+    try {
+      await savePicture();
+    } catch (error) {
+      reportImageError(error);
     } finally {
-      saving = false;
+      savingImage = false;
     }
   }
 
@@ -212,7 +197,7 @@
 
   /** Pick a picture, then crop it before it enters the draft. */
   async function chooseProfileImage(): Promise<void> {
-    if (savingImage || saving) return;
+    if (savingImage) return;
     markPictureEdited();
     savingImage = true;
     try {
@@ -265,6 +250,7 @@
     if (editor.fromUpload) draftUseImage = true;
     pendingImagePath = editor.image.path === preferences.profileImagePath ? null : editor.image.path;
     if (replacedPending) void discardImageFile(replacedPending);
+    void persistPicture();
   }
 
   /** Close the crop editor; a newly picked copy that never entered the draft is deleted. */
@@ -283,12 +269,13 @@
     draftImageCrop = { ...PROFILE_IMAGE_DEFAULT_CROP };
     pendingImagePath = null;
     if (pending) void discardImageFile(pending);
+    void persistPicture();
   }
 
   function handleIdentityKeydown(event: KeyboardEvent): void {
     if (event.key === "Enter") {
       event.preventDefault();
-      if (canSave) void saveIdentity();
+      void saveNames();
       return;
     }
     if (event.key === "Escape") {
@@ -321,7 +308,7 @@
             class="field w-44 min-w-0 px-2.5 text-left text-[0.8rem] font-medium text-foreground max-[480px]:w-full"
             value={draftDisplayName}
             maxlength={PROFILE_DISPLAY_NAME_MAX_CHARS}
-            disabled={saving}
+            onchange={() => void saveNames()}
             onpointerdown={moveTextInputCaretToPointer}
             onkeydown={handleIdentityKeydown}
             oninput={(event) => {
@@ -345,7 +332,7 @@
             class="field w-44 min-w-0 px-2.5 text-left text-[0.8rem] font-medium text-foreground max-[480px]:w-full"
             value={draftFullName}
             maxlength={PROFILE_FULL_NAME_MAX_CHARS}
-            disabled={saving}
+            onchange={() => void saveNames()}
             onpointerdown={moveTextInputCaretToPointer}
             onkeydown={handleIdentityKeydown}
             oninput={(event) => {
@@ -399,17 +386,19 @@
             hasImage={draftImagePath !== null}
             useImage={draftUseImage}
             color={draftColor}
-            busy={savingImage || saving}
+            busy={savingImage}
             onUpload={() => void chooseProfileImage()}
             onAdjust={adjustProfileImage}
             onRemove={removeProfileImage}
             onUseImageChange={(useImage) => {
               draftUseImage = useImage;
               markPictureEdited();
+              void persistPicture();
             }}
             onColorChange={(color) => {
               draftColor = color;
               markPictureEdited();
+              void persistPicture();
             }}
             onClose={() => (avatarPanelOpen = false)}
           />
@@ -426,29 +415,15 @@
         {/if}
       </div>
 
-      <div class="flex flex-wrap items-center justify-between gap-2">
-        <div class="min-w-0 flex-1 px-1 text-[0.8rem] leading-5">
-          {#if saveError}
-            <Notice message={saveError} />
-          {:else if validationMessage}
-            <span role="alert" class="text-destructive">
-              {validationMessage}
-            </span>
-          {/if}
+      {#if saveError}
+        <div class="px-1 text-[0.8rem] leading-5">
+          <Notice message={saveError} />
         </div>
-        <button
-          type="button"
-          onclick={() => void saveIdentity()}
-          disabled={!hasSaveableChange || saving}
-          class={cn(
-            "flex h-8 min-h-(--control-height) shrink-0 items-center justify-center gap-1.5 rounded-md bg-primary px-3 text-[0.8rem] font-medium text-primary-foreground transition-colors disabled:pointer-events-none",
-            hasSaveableChange || saving ? "hover:bg-primary/90" : "opacity-55",
-          )}
-        >
-          <Save size={13} strokeWidth={2.25} class="shrink-0" />
-          <span>{t("settings.profileIdentity.save")}</span>
-        </button>
-      </div>
+      {:else if validationMessage}
+        <span role="alert" class="px-1 text-[0.8rem] leading-5 text-destructive">
+          {validationMessage}
+        </span>
+      {/if}
     </section>
 
     <ContactCodeSettings {notificationsAvailable} />

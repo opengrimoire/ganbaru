@@ -33,8 +33,6 @@
     onOpenNotesTransferPanel,
     onOpenChatProviderSetup,
     onAgentsSubsectionChange,
-    onRequestNavigation,
-    onDraftStateChange,
   }: SettingsSectionRendererProps = $props();
 
   const { t } = getLocalization();
@@ -75,7 +73,7 @@
 </script>
 
 {#if activeSection === "profile"}
-  <ProfileSection {onDraftStateChange} />
+  <ProfileSection />
 {:else if activeSection === "contacts"}
   <ContactsSection initialTab={initialContactsTab} />
 {:else if activeSection === "notes"}
@@ -92,7 +90,6 @@
     initialSubsection={activeAgentsSubsection}
     onOpenProviderSetup={onOpenChatProviderSetup}
     onSubsectionChange={onAgentsSubsectionChange}
-    {onRequestNavigation}
   />
 {:else if activeSection === "data"}
   {#if DataSection}

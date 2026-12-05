@@ -6,7 +6,6 @@ import type {
   NotesTransferOperation,
   ContactsSettingsTab,
   SectionId,
-  SettingsDraftKind,
 } from "$lib/settings/types";
 
 /** Props shared by the compile-time desktop and mobile settings renderers. */
@@ -19,6 +18,4 @@ export interface SettingsSectionRendererProps {
   readonly onOpenNotesTransferPanel: (operation: NotesTransferOperation) => void;
   readonly onOpenChatProviderSetup: (target: ChatProviderSetupTarget) => void;
   readonly onAgentsSubsectionChange: (subsection: AgentsSettingsSubsection) => void;
-  readonly onRequestNavigation: (navigate: () => void) => void;
-  readonly onDraftStateChange: (draft: SettingsDraftKind | null) => void;
 }

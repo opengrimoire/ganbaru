@@ -269,6 +269,8 @@ export const syncDevices = {
   syncSettings: "Ajustes de sincronización",
   desktopDevice: "Computadora",
   androidDevice: "Teléfono",
+  syncedDevices: "Dispositivos sincronizados",
+  syncedDevicesDescription: "Dispositivos que mantienen al día una copia de esta bóveda",
   addDevice: "Añadir dispositivo",
   joinComputer: "¿Ya usas Ganbaru en otra computadora? Escribe su código",
   joinServer: "¿Ya tienes tu bóveda en un servidor? Escribe su código de configuración",

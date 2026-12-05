@@ -1065,7 +1065,19 @@
       aria-disabled={halted}
       class={halted ? "m-0 flex min-w-0 flex-col gap-4 border-0 p-0 opacity-50 transition-opacity" : "contents"}
     >
-    {#if presentation === "settings" && authorityContext}
+    {#if presentation === "settings" && (authorityContext || platform === "desktop" || syncing)}
+      <div class="flex min-w-0 flex-col gap-2">
+      <SettingsActionRow label={t("syncDevices.syncedDevices")} description={t("syncDevices.syncedDevicesDescription")}>
+        {#snippet actions()}
+          {#if platform === "desktop" && addSources.length > 0}
+            <button type="button" class={buttonClass} disabled={busy !== null && busy !== "invite"} onclick={openAddDialog}>
+              <Plus size={14} strokeWidth={1.9} class="shrink-0" aria-hidden="true" />
+              {t("syncDevices.addDevice")}
+            </button>
+          {/if}
+        {/snippet}
+      </SettingsActionRow>
+    {#if authorityContext}
       <SyncDevicesList
         {buttonClass}
         context={authorityContext}
@@ -1079,17 +1091,12 @@
         {/snippet}
         {#if !serverListed}{@render serverControls("device")}{/if}
       </SyncDevicesList>
-    {:else if presentation === "settings" && (platform === "desktop" || syncing)}
+    {:else}
       {@render serverControls("device")}
     {/if}
-    {#if platform === "desktop" && presentation === "settings" && addSources.length > 0}
-      <div class="flex px-1">
-        <button type="button" class={buttonClass} disabled={busy !== null && busy !== "invite"} onclick={openAddDialog}>
-          <Plus size={14} strokeWidth={1.9} class="shrink-0" aria-hidden="true" />
-          {t("syncDevices.addDevice")}
-        </button>
       </div>
-    {:else if platform === "android" && presentation === "settings" && syncing && server === null && canManageServer}
+    {/if}
+    {#if platform === "android" && presentation === "settings" && syncing && server === null && canManageServer}
       {@render serverControls("row")}
     {/if}
     <fieldset

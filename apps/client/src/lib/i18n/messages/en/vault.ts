@@ -261,6 +261,8 @@ export const syncDevices = {
   syncSettings: "Sync settings",
   desktopDevice: "Desktop",
   androidDevice: "Phone",
+  syncedDevices: "Synced devices",
+  syncedDevicesDescription: "Devices that keep a copy of this vault up to date",
   addDevice: "Add device",
   joinComputer: "Already use Ganbaru on another computer? Enter its code",
   joinServer: "Already have your vault on a server? Enter its setup code",

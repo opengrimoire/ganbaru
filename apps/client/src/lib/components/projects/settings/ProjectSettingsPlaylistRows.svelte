@@ -95,8 +95,9 @@
     display: grid;
     grid-template-columns: minmax(0, 1fr) 11rem;
     align-items: center;
-    gap: 0.5rem 1rem;
-    padding-inline: 0.25rem;
+    /* Rows sit as far apart as the neighboring settings rows: their vertical padding plus the list gap. */
+    gap: 0.875rem 1rem;
+    padding: 0.25rem;
   }
 
   .phase-music-grid.with-sounds {
@@ -105,7 +106,7 @@
   }
 
   @container (width < 32rem) {
-    .phase-music-grid.with-sounds { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .phase-music-grid.with-sounds { grid-template-columns: repeat(2, minmax(0, 1fr)); row-gap: 0.5rem; }
     .with-sounds .phase-music-label { grid-column: 1 / -1; margin-top: 0.25rem; }
   }
 

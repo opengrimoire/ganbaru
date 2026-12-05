@@ -40,6 +40,8 @@
     type FocusIdleThresholdMinutes,
   } from "$lib/stores/preference-options";
   import type { Theme } from "$lib/themes";
+  import { getPreferences } from "$lib/stores/preferences.svelte";
+  import { cn } from "$lib/utils";
   import ProjectSettingsSectionHeading from "./ProjectSettingsSectionHeading.svelte";
   import ProjectSettingsPlaylistRows from "./ProjectSettingsPlaylistRows.svelte";
   import type { MusicPlaylistSummary } from "$lib/music/library/contracts";
@@ -105,6 +107,12 @@
   } = $props();
 
   const { t } = getLocalization();
+  const preferences = getPreferences();
+
+  const usesGlobalIdleSettings = $derived(projectIdleSettingsSourceDraft === "global");
+  /** The idle values the project follows: the global Focus settings, or its own. */
+  const shownIdlePauseEnabled = $derived(usesGlobalIdleSettings ? preferences.focusIdlePauseOnEventCreate : projectIdlePauseEnabledDraft);
+  const shownIdleThresholdMinutes = $derived(usesGlobalIdleSettings ? preferences.focusIdleThresholdMinutes : projectIdleThresholdMinutesDraft);
 
   type SelectOption = { value: string; label: string; summary?: string };
   type PomodoroSelectValue = "none" | PomodoroPresetKey | "custom";
@@ -571,23 +579,28 @@
       onChange={setUseGlobalIdleSettings}
     />
 
-    {#if projectIdleSettingsSourceDraft === "custom"}
+    <!-- Global idle settings stay visible but off, so the person can see what the project follows. -->
+    <div class={cn("flex flex-col gap-1.5", usesGlobalIdleSettings && "cursor-not-allowed opacity-50")}>
       <SwitchField
         label={t("projects.settings.idlePauseDefault")}
-        checked={projectIdlePauseEnabledDraft}
+        checked={shownIdlePauseEnabled}
+        disabled={usesGlobalIdleSettings}
         onChange={(checked) => {
           projectIdlePauseEnabledDraft = checked;
         }}
       />
 
-      <Select
-        label={t("projects.settings.idleThreshold")}
-        value={String(projectIdleThresholdMinutesDraft)}
-        options={idleThresholdOptions}
-        onChange={setIdleThresholdMinutes}
-        class="w-44"
-      />
-    {/if}
+      <div class={cn("flex flex-col", !usesGlobalIdleSettings && !shownIdlePauseEnabled && "cursor-not-allowed opacity-50")}>
+        <Select
+          label={t("projects.settings.idleThreshold")}
+          value={String(shownIdleThresholdMinutes)}
+          options={idleThresholdOptions}
+          disabled={usesGlobalIdleSettings || !shownIdlePauseEnabled}
+          onChange={setIdleThresholdMinutes}
+          class="w-44"
+        />
+      </div>
+    </div>
     {/if}
     </fieldset>
 

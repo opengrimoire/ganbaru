@@ -1,6 +1,5 @@
 <script lang="ts">
   import Link2Off from "@lucide/svelte/icons/link-2-off";
-  import Star from "@lucide/svelte/icons/star";
   import Trash2 from "@lucide/svelte/icons/trash";
   import { buildAccessView } from "$lib/components/sharing/access-list";
   import { sameScope } from "$lib/components/sharing/scope-codes";
@@ -16,10 +15,10 @@
   import { getSharing } from "$lib/stores/sharing.svelte";
 
   /**
-   * The actions on the whole project that take effect at once rather than through the settings draft: marking it a
-   * favorite, which lists it first and is personal; stopping sharing, which its owner may do from the computer that
-   * holds its sharing; and deleting it, which only its managers may do. Stop sharing reads the sharing the Members
-   * section opened for this project, and shows its spinner and its error here.
+   * The actions on the whole project that take effect at once rather than through the settings draft: stopping
+   * sharing, which its owner may do from the computer that holds its sharing; and deleting it, which only its managers
+   * may do. Stop sharing reads the sharing the Members section opened for this project, and shows its spinner and its
+   * error here.
    */
   let {
     project,
@@ -38,7 +37,6 @@
 
   let confirmingDelete = $state(false);
 
-  const starred = $derived(projects.isProjectStarred(project.id));
   const deletable = $derived(projectEditable && !projectHasLockedSystemIdentity(project));
   /** The sharing read open for this project, `null` while it shows another item or none. */
   const sharingHere = $derived.by(() => {
@@ -76,17 +74,9 @@
   }
 </script>
 
+{#if canStop || stopFailure !== null || deletable}
 <section class="flex flex-col gap-0.5" data-project-settings-actions>
   <div class="mb-1.5 h-px bg-border/70" aria-hidden="true"></div>
-  <button
-    type="button"
-    class="menu-item"
-    aria-pressed={starred}
-    onclick={() => projects.setProjectStarred(project.id, !starred)}
-  >
-    <Star class={starred ? "fill-current text-primary" : undefined} />
-    <span>{starred ? t("common.removeFromFavorites") : t("common.addToFavorites")}</span>
-  </button>
   {#if canStop}
     <button type="button" class="menu-item menu-item-destructive" disabled={sharing.blocked} aria-busy={stopping} data-project-members-stop onclick={() => void stopSharing()}>
       {#if stopping}<Loading layout="inline" delay={0} />{:else}<Link2Off />{/if}
@@ -109,6 +99,7 @@
     </button>
   {/if}
 </section>
+{/if}
 
 {#if confirmingDelete}
   <ConfirmDialog

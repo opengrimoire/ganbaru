@@ -14,7 +14,7 @@ export const configuration = {
     name: "Nombre del proyecto",
     group: "Grupo",
     lifecycle: "Ciclo de vida",
-    icon: "Icono",
+    icon: "Icono del proyecto",
     members: {
       heading: "Miembros",
       invite: "Invitar",

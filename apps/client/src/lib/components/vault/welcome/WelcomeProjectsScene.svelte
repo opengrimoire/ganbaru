@@ -1545,9 +1545,9 @@
                 </div>
                 <div class="flex flex-col gap-1.5">
                   {@render settingsRow(t("projects.settings.name"), nameControl)}
+                  {@render settingsRow(t("projects.settings.icon"), iconControl)}
                   {@render settingsRow(t("projects.settings.group"), groupControl)}
                   {@render settingsRow(t("projects.settings.lifecycle"), lifecycleControl)}
-                  {@render settingsRow(t("projects.settings.icon"), iconControl)}
                 </div>
               </section>
 

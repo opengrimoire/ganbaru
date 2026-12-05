@@ -12,7 +12,7 @@ export const configuration = {
     name: "Project name",
     group: "Group",
     lifecycle: "Lifecycle",
-    icon: "Icon",
+    icon: "Project icon",
     members: {
       heading: "Members",
       invite: "Invite",

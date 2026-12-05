@@ -143,14 +143,15 @@
 </script>
 
 <div class="flex min-w-0 flex-col gap-5 px-1">
-  <p class="text-[0.8rem] leading-5 text-muted-foreground">{t("sync.kit.intro")}</p>
-
   <div class="flex min-w-0 flex-col gap-3">
-    <div class="flex items-center gap-1">
-      <span class="text-[0.866667rem] text-foreground">{t("sync.kit.codeLabel")}</span>
-      <button type="button" class="sync-kit-toggle" aria-pressed={revealed} aria-label={revealed ? t("sync.kit.hide") : t("sync.kit.reveal")} onclick={toggleReveal}>
-        {#if revealed}<EyeOff size={ACTION_ICON_SIZE} />{:else}<Eye size={ACTION_ICON_SIZE} />{/if}
-      </button>
+    <div class="min-w-0">
+      <div class="flex items-center gap-1">
+        <span class="text-[0.866667rem] text-foreground">{t("sync.kit.codeLabel")}</span>
+        <button type="button" class="sync-kit-toggle" aria-pressed={revealed} aria-label={revealed ? t("sync.kit.hide") : t("sync.kit.reveal")} onclick={toggleReveal}>
+          {#if revealed}<EyeOff size={ACTION_ICON_SIZE} />{:else}<Eye size={ACTION_ICON_SIZE} />{/if}
+        </button>
+      </div>
+      <div class="mt-0.5 text-[0.8rem] text-muted-foreground">{t("sync.kit.intro")}</div>
     </div>
     <div class="relative">
       <div

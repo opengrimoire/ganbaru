@@ -293,7 +293,7 @@ export const sync = {
   kit: {
     heading: "Recovery kit",
     description: "A code that opens your backups and gets your vault back if you lose your devices",
-    intro: "Keep it offline and private, since anyone with this code can open your backups and control your vault.",
+    intro: "Keep it offline and private, since anyone with this code can open your backups and control your vault",
     codeLabel: "Code",
     reveal: "Show code",
     hide: "Hide code",

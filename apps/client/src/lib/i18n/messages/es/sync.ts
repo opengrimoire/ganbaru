@@ -305,7 +305,7 @@ export const sync = {
   kit: {
     heading: "Kit de recuperación",
     description: "Un código que abre tus copias y recupera tu bóveda si pierdes tus dispositivos",
-    intro: "Guárdalo sin conexión y en privado, ya que cualquiera con este código puede abrir tus copias y controlar tu bóveda.",
+    intro: "Guárdalo sin conexión y en privado, ya que cualquiera con este código puede abrir tus copias y controlar tu bóveda",
     codeLabel: "Código",
     reveal: "Mostrar código",
     hide: "Ocultar código",

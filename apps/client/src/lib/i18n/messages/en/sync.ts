@@ -12,7 +12,7 @@ export const sync = {
     hub: "Your other devices sync through this device",
     client: "This device syncs through your main device",
   },
-  lastExchange: (time: string) => `Last synced ${time}`,
+  lastExchange: (time: string) => `Last synced: ${time}`,
   neverExchanged: "Not synced yet",
   pending: (count: number) => `${count} ${count === 1 ? "change" : "changes"} waiting to sync`,
   waiting: (count: number) => `${count} received ${count === 1 ? "change" : "changes"} waiting to apply`,

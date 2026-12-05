@@ -137,7 +137,7 @@
       anchorLeft: triggerRect.left,
       anchorWidth: triggerRect.width,
       anchorBottom: triggerRect.bottom,
-      desiredWidth: FLOATING_WIDTH.sm,
+      desiredWidth: FLOATING_WIDTH.lg,
       desiredHeight: viewportHeight,
       viewportLeft: viewportOffsetLeft + safeAreaLeft,
       viewportWidth: Math.max(0, viewportWidth - safeAreaLeft - safeAreaRight),
@@ -317,12 +317,12 @@
         "z-50 flex flex-col overflow-hidden",
         (HandoffPanel || panelLoadError) && "surface-floating",
         presentation === "desktop"
-          ? "absolute right-0 top-9 max-h-[calc(100vh-3rem)] w-floating-sm"
+          ? "absolute right-0 top-9 max-h-[calc(100vh-3rem)] w-floating-lg max-w-[calc(100vw-1rem)]"
           : "fixed",
       )}
       style={presentation === "mobile" ? mobilePanelStyle : undefined}
     >
-      <div use:scrollEdgeFadeAction class="min-h-0 flex-1 overflow-x-hidden overflow-y-auto py-1">
+      <div use:scrollEdgeFadeAction class="min-h-0 flex-1 overflow-x-hidden overflow-y-auto surface-floating-body text-panel">
         {#if HandoffPanel}
           <HandoffPanel
             {platform}
@@ -334,7 +334,7 @@
           />
         {:else if panelLoadError}
           <Notice
-            class="px-3 py-2 text-panel-detail"
+            class="px-2 py-1.5 text-panel-detail"
             message={panelLoadError}
             retryLabel={t("vaultHandoff.retry")}
             onRetry={loadPanel}

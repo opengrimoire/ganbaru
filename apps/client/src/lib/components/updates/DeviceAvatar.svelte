@@ -12,7 +12,7 @@
   /** The 20th event color, shared by every device avatar so they read as one group beside the CLI logos. */
   const DEVICE_AVATAR_COLOR: EventColor = 19;
 
-  /** Profile-picture-like tile with the icon of this or another device, server, or relay in the updates panel. */
+  /** Profile-picture-like tile with the icon of a device, server, or relay, shown wherever devices are listed. */
   let { kind, label, size = 24 }: { kind: OtherDeviceKind; label: string; size?: number } = $props();
 
   const theme = getTheme();

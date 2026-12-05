@@ -1,8 +1,6 @@
 <script lang="ts">
   import type { SyncAuthorityDevice } from "$lib/api/sync";
-  import Monitor from "@lucide/svelte/icons/monitor";
-  import Server from "@lucide/svelte/icons/server";
-  import Smartphone from "@lucide/svelte/icons/smartphone";
+  import DeviceAvatar from "$lib/components/updates/DeviceAvatar.svelte";
   import SettingsActionRow from "$lib/components/settings/SettingsActionRow.svelte";
   import SettingsDialog from "$lib/components/settings/SettingsDialog.svelte";
   import Checkbox from "$lib/components/ui/Checkbox.svelte";
@@ -188,8 +186,10 @@
   {#each context.authority.devices as entry (entry.device.deviceId)}
     <SettingsActionRow label={syncAuthorityDeviceName(t, entry)} description={stateLine(entry)}>
       {#snippet icon()}
-        {@const Icon = entry.kind === "server" ? Server : entry.kind === "mobile" ? Smartphone : Monitor}
-        <Icon size={17} strokeWidth={1.8} class="shrink-0 opacity-70" aria-hidden="true" />
+        <DeviceAvatar
+          kind={entry.kind === "server" ? "server" : entry.kind === "mobile" ? "phone" : "desktop"}
+          label={syncAuthorityDeviceName(t, entry)}
+        />
       {/snippet}
       {#snippet actions()}
         <button type="button" class={actionClass} onclick={() => openDeviceDialog(entry)}>

@@ -23,14 +23,14 @@
 </script>
 
 <div class="flex items-center justify-between gap-4 px-1 py-1 max-[520px]:flex-col max-[520px]:items-stretch max-[520px]:gap-2">
-  <div class="min-w-0 flex-1" {role}>
-    <div class="flex min-w-0 items-center gap-2 text-[0.866667rem] text-foreground">
-      {@render icon?.()}
-      <span class="min-w-0 wrap-anywhere">{label}</span>
+  <div class="flex min-w-0 flex-1 items-center gap-2.5" {role}>
+    {@render icon?.()}
+    <div class="min-w-0 flex-1">
+      <div class="text-[0.866667rem] wrap-anywhere text-foreground">{label}</div>
+      {#if description}
+        <div class="mt-0.5 text-[0.8rem] leading-5 wrap-anywhere text-muted-foreground">{description}</div>
+      {/if}
     </div>
-    {#if description}
-      <div class="mt-0.5 text-[0.8rem] leading-5 wrap-anywhere text-muted-foreground">{description}</div>
-    {/if}
   </div>
   {#if actions}
     <div class="flex shrink-0 flex-wrap gap-2 max-[520px]:flex-col">{@render actions()}</div>

@@ -385,7 +385,7 @@ export const vaultHandoff = {
   workingCopy: "Copying the linked vault to this device...",
   linkedTitle: (device: string) => `${device} is linked`,
   linkedDescription: "Your devices now sync with each other",
-  linkedLabel: "linked",
+  linkedDetail: "Linked",
   unlinked: "Device unlinked.",
   revokedByCoordinator:
     "This device was unlinked by the coordinating computer. Its copy of the vault stays on this device but no longer syncs.",

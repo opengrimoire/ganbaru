@@ -1,10 +1,7 @@
 <script lang="ts">
   import ArrowRight from "@lucide/svelte/icons/arrow-right";
   import LoaderCircle from "@lucide/svelte/icons/loader-circle";
-  import Monitor from "@lucide/svelte/icons/monitor";
-  import Server from "@lucide/svelte/icons/server";
   import Settings from "@lucide/svelte/icons/settings";
-  import Smartphone from "@lucide/svelte/icons/smartphone";
   import { onMount, untrack } from "svelte";
   import { getSyncServerStatus, resetSyncState, type SyncServerView } from "$lib/api/sync";
   import ConfirmDialog from "$lib/components/ui/ConfirmDialog.svelte";
@@ -30,7 +27,11 @@
     type PairingInvitation,
     type PairingStatus,
     type DesktopNetworkAccess,
+    type LinkedDevice,
   } from "$lib/api/vault-handoff";
+  import DeviceAvatar from "$lib/components/updates/DeviceAvatar.svelte";
+  import type { OtherDeviceKind } from "$lib/components/updates/updates-control";
+  import { deviceNames } from "$lib/sync/device-names.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import SwitchField from "$lib/components/ui/SwitchField.svelte";
   import SyncRecoveryKitSetup from "$lib/components/sync/SyncRecoveryKitSetup.svelte";
@@ -151,8 +152,9 @@
   const buttonClass =
     "inline-flex min-h-[max(2rem,var(--control-height))] items-center justify-center gap-1.5 rounded-md border border-border px-3 text-[0.8rem] font-medium transition-colors hover:bg-accent disabled:pointer-events-none disabled:opacity-55";
   const primaryButtonClass = `${buttonClass} border-primary bg-primary text-primary-foreground hover:bg-primary/90`;
+  /** A row action of the title bar panel, highlighted inside the panel padding like the Focus menu rows. */
   const controlButtonClass = $derived(
-    `flex min-w-0 w-full items-center justify-between gap-4 overflow-hidden px-3 text-left text-sm transition-colors ${platform === "android" ? "min-h-12 active:bg-accent" : "py-1.5 hover:bg-accent"} disabled:cursor-not-allowed disabled:text-muted-foreground/50`,
+    cn("menu-item min-w-0 justify-between gap-4 overflow-hidden", platform === "android" && "min-h-12"),
   );
   const onboardingSources = $derived<{ id: "phone" | ConnectSource; label: string; lead?: string }[]>(
     platform === "android"
@@ -208,6 +210,28 @@
       presentation !== "settings"
       || !authorityContext?.authority.devices.some((entry) => entry.device.deviceId === device.deviceId)),
   );
+
+  /** The avatar of a linked device; a device of unknown kind shows as a computer. */
+  function linkedDeviceAvatarKind(device: LinkedDevice): OtherDeviceKind {
+    return device.kind === "phone" ? "phone" : "desktop";
+  }
+
+  /** The kind of a linked device in words. */
+  function linkedDeviceKindLabel(device: LinkedDevice): string {
+    return device.kind === "phone" ? t("vaultHandoff.androidDevice") : t("vaultHandoff.desktopDevice");
+  }
+
+  /** The name the user gave a linked device, else its enrolled label, else its kind. */
+  function linkedDeviceName(device: LinkedDevice): string {
+    return deviceNames()[device.deviceId] ?? device.label ?? linkedDeviceKindLabel(device);
+  }
+
+  /** The line under a linked device name: its kind, or that it is linked when the kind already names it. */
+  function linkedDeviceDetail(device: LinkedDevice): string {
+    return linkedDeviceName(device) === linkedDeviceKindLabel(device)
+      ? t("vaultHandoff.linkedDetail")
+      : linkedDeviceKindLabel(device);
+  }
   const linkingDisabled = $derived(
     presentation === "settings" && status !== null && status.linked && status.canInvite && !networkAccessEnabled,
   );
@@ -682,6 +706,16 @@
   });
 </script>
 
+{#snippet deviceIdentity(kind: OtherDeviceKind, name: string, detail: string)}
+  <div class={cn("flex items-center gap-2.5", platform === "android" && "min-h-12")}>
+    <DeviceAvatar {kind} label={name} />
+    <span class="min-w-0 flex-1">
+      <span class="block truncate font-medium text-foreground">{name}</span>
+      <span class="block truncate text-panel-detail text-muted-foreground">{detail}</span>
+    </span>
+  </div>
+{/snippet}
+
 {#snippet onboardingLoader()}
   <div
     class="grid min-h-56 place-items-center"
@@ -878,34 +912,28 @@
         />
       {/if}
     {:else}
-      {#if presentation === "control" && server}
-        <div class={`flex w-full min-w-0 items-center gap-2 px-3 ${platform === "android" ? "min-h-12" : "py-1.5"}`}>
-          <Server size={14} strokeWidth={1.8} class="shrink-0 opacity-70" aria-hidden="true" />
-          <div class="flex min-w-0 flex-1 items-baseline gap-1 overflow-hidden whitespace-nowrap">
-            <div class="min-w-0 truncate text-sm text-foreground">
-              {server.mode === "anchor" ? t("vaultHandoff.anchorServer") : t("vaultHandoff.relayServer")}
-            </div>
-            <span class="shrink-0 text-sm text-foreground">{t("vaultHandoff.linkedLabel")}</span>
-          </div>
+      {#if presentation === "control"}
+        <div class="flex flex-col gap-2 px-2 py-1.5">
+          <h3 class="text-panel-detail font-semibold text-muted-foreground">{t("vaultHandoff.heading")}</h3>
+          {#if server}
+            {@const name = server.mode === "anchor" ? t("vaultHandoff.anchorServer") : t("vaultHandoff.relayServer")}
+            {@render deviceIdentity(server.mode === "anchor" ? "server" : "relay", name, t("vaultHandoff.linkedDetail"))}
+          {/if}
+          {#each shownDevices as device (device.deviceId)}
+            {@render deviceIdentity(linkedDeviceAvatarKind(device), linkedDeviceName(device), linkedDeviceDetail(device))}
+          {/each}
+          {#if !server && shownDevices.length === 0}
+            <p class={cn("text-muted-foreground", platform === "android" && "flex min-h-12 items-center")}>{t("vaultHandoff.notLinked")}</p>
+          {/if}
         </div>
-      {/if}
-      {#if shownDevices.length > 0 && presentation !== "onboarding"}
+      {:else if shownDevices.length > 0 && presentation !== "onboarding"}
         {#each shownDevices as device (device.deviceId)}
-          <div class={presentation === "control"
-            ? `flex w-full min-w-0 items-center gap-2 px-3 ${platform === "android" ? "min-h-12" : "py-1.5"}`
-            : "flex min-w-0 items-center gap-2 px-1 py-1"}>
-            {#if device.kind === "computer"}
-              <Monitor size={presentation === "control" ? 14 : 17} strokeWidth={1.8} class="shrink-0 opacity-70" aria-hidden="true" />
-            {:else}
-              <Smartphone size={presentation === "control" ? 14 : 17} strokeWidth={1.8} class="shrink-0 opacity-70" aria-hidden="true" />
-            {/if}
-            <div class="flex min-w-0 flex-1 items-baseline gap-1 overflow-hidden whitespace-nowrap">
-              <div class={presentation === "control" ? "min-w-0 truncate text-sm text-foreground" : "min-w-0 truncate text-[0.866667rem] font-medium text-foreground"}>
-                {device.label ?? (device.kind === "computer" ? t("vaultHandoff.desktopDevice") : t("vaultHandoff.androidDevice"))}
-              </div>
-              <span class={presentation === "control" ? "shrink-0 text-sm text-foreground" : "shrink-0 text-[0.866667rem] font-medium text-foreground"}>{t("vaultHandoff.linkedLabel")}</span>
-            </div>
-            {#if presentation === "settings"}
+          {@const name = linkedDeviceName(device)}
+          <SettingsActionRow label={name} description={linkedDeviceDetail(device)}>
+            {#snippet icon()}
+              <DeviceAvatar kind={linkedDeviceAvatarKind(device)} label={name} />
+            {/snippet}
+            {#snippet actions()}
               <button
                 type="button"
                 class={buttonClass}
@@ -914,19 +942,11 @@
               >
                 {t("vaultHandoff.unlink")}
               </button>
-            {/if}
-          </div>
+            {/snippet}
+          </SettingsActionRow>
         {/each}
-      {:else}
-        {#if presentation === "control"}
-          {#if !server}
-            <div class={`flex w-full min-w-0 items-center px-3 text-sm text-muted-foreground ${platform === "android" ? "min-h-12" : "h-8"}`}>
-              <span class="min-w-0 truncate">{t("vaultHandoff.notLinked")}</span>
-            </div>
-          {/if}
-        {:else if presentation !== "onboarding" && !authorityContext && platform === "android"}
-          <p class="px-1 py-1 text-[0.866667rem] text-muted-foreground">{t("vaultHandoff.notLinked")}</p>
-        {/if}
+      {:else if presentation !== "onboarding" && !authorityContext && platform === "android"}
+        <p class="px-1 py-1 text-[0.866667rem] text-muted-foreground">{t("vaultHandoff.notLinked")}</p>
       {/if}
     {/if}
 
@@ -1020,7 +1040,7 @@
         ? "flex flex-col"
         : "flex flex-wrap gap-2"}>
         {#if firstCopyPending}
-          {#if presentation === "control"}<div class="mx-3 my-1.5 border-t border-border"></div>{/if}
+          {#if presentation === "control"}<div role="separator" class="menu-separator"></div>{/if}
           <button
             type="button"
             class={presentation === "control" ? controlButtonClass : primaryButtonClass}
@@ -1056,8 +1076,8 @@
 
     </fieldset>
     {#if presentation === "control" && onOpenDataSettings}
-      <div class="mx-3 my-1.5 border-t border-border"></div>
-      <button type="button" class={`${controlButtonClass} text-muted-foreground hover:text-foreground`} onclick={onOpenDataSettings}>
+      <div role="separator" class="menu-separator"></div>
+      <button type="button" class={controlButtonClass} onclick={onOpenDataSettings}>
         <span class="min-w-0 truncate">{t("vaultHandoff.syncSettings")}</span>
         <Settings size={14} strokeWidth={1.8} class="shrink-0 opacity-70" aria-hidden="true" />
       </button>

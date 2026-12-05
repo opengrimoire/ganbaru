@@ -224,8 +224,9 @@
         {#if row.actions.transfer !== "none"}
           <!-- Blocked through aria-disabled, so pointing at the help icon inside still shows its tooltip. -->
           <button type="button" role="menuitem" class="menu-item" aria-disabled={transferBlocked} aria-describedby={`transfer-help-${row.key}`} onclick={transferFromMenu}>
-            <span class="min-w-0 truncate">{t("collaboration.share.row.transfer")}</span>
-            <span id={`transfer-help-${row.key}`} class="share-row-help" role="img" aria-label={transferHelp} data-app-tooltip={transferHelp} data-share-row-help><CircleQuestionMark size={13} strokeWidth={1.8} aria-hidden="true" /></span>
+            <span class="flex min-w-0 flex-1 items-center gap-1.5">
+              <span class="truncate">{t("collaboration.share.row.transfer")}</span><span id={`transfer-help-${row.key}`} class="inline-flex shrink-0 text-muted-foreground" role="img" aria-label={transferHelp} data-app-tooltip={transferHelp} data-share-row-help><CircleQuestionMark size={13} strokeWidth={1.8} aria-hidden="true" /></span>
+            </span>
           </button>
         {/if}
       </ShareRowMenu>
@@ -251,6 +252,5 @@
   .share-row-icon { display: grid; width: 1.75rem; height: 1.75rem; flex: 0 0 auto; place-items: center; border-radius: var(--radius-floating-item); color: var(--muted-foreground); }
   .share-row-icon:hover:not(:disabled) { background: var(--accent); color: var(--foreground); }
   .share-row-icon:disabled { opacity: 0.4; }
-  .share-row-help { display: inline-grid; flex: 0 0 auto; place-items: center; color: var(--muted-foreground); cursor: help; }
   .share-row-below { padding: 0 0.375rem 0.375rem calc(0.375rem + 26px + 0.6rem); }
 </style>

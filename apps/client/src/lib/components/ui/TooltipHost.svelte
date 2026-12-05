@@ -6,6 +6,7 @@
     calculateTooltipContentWidth,
     calculateTooltipPosition,
     deriveTooltipPalette,
+    focusLeavesTooltipAnchor,
     isPointInHorizontalScrollbar,
     tooltipSurfaceColorFor,
     type TooltipPalette,
@@ -473,7 +474,9 @@
     };
 
     const handleFocusOut = (event: FocusEvent) => {
-      if (isStillInsideAnchor(event)) return;
+      if (!anchor || !(event.target instanceof Node)) return;
+      const relatedTarget = event.relatedTarget instanceof Node ? event.relatedTarget : null;
+      if (!focusLeavesTooltipAnchor(anchor, event.target, relatedTarget)) return;
       hideTooltip();
     };
 

@@ -2,6 +2,7 @@ use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use base64::Engine as _;
+use ganbaru_package_update::PackageManager;
 use serde::Serialize;
 use tauri::ipc::Channel;
 use tauri_plugin_updater::{Update, UpdaterExt};
@@ -168,6 +169,11 @@ enum UpdateInstallError {
     SignatureEncoding,
     MissingSignedFile,
     VersionNotSigned { version: String, file: String },
+    PackageUpdateUnavailable,
+    PackageAuthorizationNotStarted(String),
+    PackageAuthorizationDismissed,
+    PackageUpdateStopped(String),
+    PackageUpdateFailed(String),
 }
 
 impl std::fmt::Display for UpdateInstallError {
@@ -186,6 +192,25 @@ impl std::fmt::Display for UpdateInstallError {
                 formatter,
                 "the update signature is for {file}, not version {version}"
             ),
+            Self::PackageUpdateUnavailable => {
+                formatter.write_str("this installation cannot update its package from the app")
+            }
+            Self::PackageAuthorizationNotStarted(error) => write!(
+                formatter,
+                "could not ask for administrator authentication: {error}"
+            ),
+            Self::PackageAuthorizationDismissed => {
+                formatter.write_str("administrator authentication was cancelled or denied")
+            }
+            Self::PackageUpdateStopped(error) => {
+                write!(
+                    formatter,
+                    "the package update stopped unexpectedly: {error}"
+                )
+            }
+            Self::PackageUpdateFailed(detail) => {
+                write!(formatter, "the package update failed: {detail}")
+            }
         }
     }
 }
@@ -294,6 +319,147 @@ pub async fn updates_install(
     Ok(())
 }
 
+/// Upgrade the installed apt, dnf, or zypper package to the update found by the last check.
+/// The operating system authorization agent asks for the administrator password, and the root
+/// helper named by the polkit policy runs fixed package manager commands; the webview chooses
+/// nothing but whether to start. The running app keeps its old files in memory, so the caller
+/// restarts it afterwards. A failed or dismissed upgrade leaves the update offered.
+#[tauri::command]
+pub async fn updates_install_package(
+    pending: tauri::State<'_, PendingUpdate>,
+) -> Result<(), String> {
+    let context = updater_install_context();
+    let manager = context
+        .package_update
+        .then_some(context.package_manager)
+        .flatten()
+        .and_then(helper_package_manager)
+        .ok_or_else(|| UpdateInstallError::PackageUpdateUnavailable.to_string())?;
+    let claim = pending
+        .0
+        .begin_install()
+        .map_err(|error| error.to_string())?;
+    tauri::async_runtime::spawn_blocking(move || package_update::run(manager))
+        .await
+        .map_err(|error| UpdateInstallError::PackageUpdateStopped(error.to_string()).to_string())?
+        .map_err(|error| error.to_string())?;
+    claim.complete();
+    Ok(())
+}
+
+/// The helper's name for a package manager it can upgrade with, if any.
+fn helper_package_manager(manager: UpdatePackageManager) -> Option<PackageManager> {
+    match manager {
+        UpdatePackageManager::Apt => Some(PackageManager::Apt),
+        UpdatePackageManager::Dnf => Some(PackageManager::Dnf),
+        UpdatePackageManager::Zypper => Some(PackageManager::Zypper),
+        UpdatePackageManager::AurYay
+        | UpdatePackageManager::AurParu
+        | UpdatePackageManager::Fallback => None,
+    }
+}
+
+/// Maps how `pkexec` and the helper ended to the command result. `pkexec` exits with 126 when
+/// the authentication dialog is dismissed or authorization is refused and with 127 when
+/// authentication fails; the helper never uses either status.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn package_update_result(status: Option<i32>, stderr: &[u8]) -> Result<(), UpdateInstallError> {
+    match status {
+        Some(0) => Ok(()),
+        Some(126 | 127) => Err(UpdateInstallError::PackageAuthorizationDismissed),
+        _ => {
+            let message = String::from_utf8_lossy(stderr).trim().to_string();
+            Err(UpdateInstallError::PackageUpdateFailed(
+                if message.is_empty() {
+                    match status {
+                        Some(code) => format!("the update helper exited with status {code}"),
+                        None => "the update helper was stopped by a signal".to_string(),
+                    }
+                } else {
+                    message
+                },
+            ))
+        }
+    }
+}
+
+/// Probing and running the root package update helper. Only installed Linux packages have it.
+#[cfg(target_os = "linux")]
+mod package_update {
+    use std::fs;
+    use std::os::unix::fs::MetadataExt;
+    use std::path::Path;
+    use std::process::{Command, Stdio};
+
+    use ganbaru_package_update::{HELPER_ARGUMENT, HELPER_PATH, PackageManager};
+
+    use super::{UpdateInstallError, package_update_result};
+
+    /// Installed path of the packaged app, the only build that offers the package update.
+    const PACKAGED_APP_PATH: &str = "/usr/bin/ganbaru";
+    /// Fixed location of `pkexec`.
+    const PKEXEC_PATH: &str = "/usr/bin/pkexec";
+
+    /// Whether this process is the packaged app and both `pkexec` and the helper are regular
+    /// files in folders that only root can change.
+    pub(super) fn available() -> bool {
+        is_packaged_app() && root_controlled_file(HELPER_PATH) && root_controlled_file(PKEXEC_PATH)
+    }
+
+    /// Runs the helper through `pkexec` with fixed paths and arguments and no shell.
+    pub(super) fn run(manager: PackageManager) -> Result<(), UpdateInstallError> {
+        if !available() {
+            return Err(UpdateInstallError::PackageUpdateUnavailable);
+        }
+        let output = Command::new(PKEXEC_PATH)
+            .arg(HELPER_PATH)
+            .arg(HELPER_ARGUMENT)
+            .arg(manager.argument())
+            .stdin(Stdio::null())
+            .output()
+            .map_err(|error| {
+                UpdateInstallError::PackageAuthorizationNotStarted(error.to_string())
+            })?;
+        package_update_result(output.status.code(), &output.stderr)
+    }
+
+    fn is_packaged_app() -> bool {
+        let current = std::env::current_exe().and_then(|path| path.canonicalize());
+        let packaged = Path::new(PACKAGED_APP_PATH).canonicalize();
+        matches!((current, packaged), (Ok(current), Ok(packaged)) if current == packaged)
+    }
+
+    fn root_controlled_file(path: &str) -> bool {
+        let path = Path::new(path);
+        let (Ok(file), Some(Ok(folder))) = (
+            path.symlink_metadata(),
+            path.parent().map(Path::symlink_metadata),
+        ) else {
+            return false;
+        };
+        file.is_file() && root_controlled(&file) && folder.is_dir() && root_controlled(&folder)
+    }
+
+    fn root_controlled(metadata: &fs::Metadata) -> bool {
+        metadata.uid() == 0 && metadata.mode() & 0o022 == 0
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+mod package_update {
+    use ganbaru_package_update::PackageManager;
+
+    use super::UpdateInstallError;
+
+    pub(super) fn available() -> bool {
+        false
+    }
+
+    pub(super) fn run(_manager: PackageManager) -> Result<(), UpdateInstallError> {
+        Err(UpdateInstallError::PackageUpdateUnavailable)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum RuntimePlatform {
     Linux,
@@ -329,6 +495,8 @@ pub enum UpdatePackageManager {
 pub struct UpdateInstallContext {
     self_updater: bool,
     package_manager: Option<UpdatePackageManager>,
+    /// Whether `updates_install_package` can upgrade the installed apt, dnf, or zypper package.
+    package_update: bool,
     copy_command: Option<String>,
     release_page_url: String,
 }
@@ -338,6 +506,8 @@ struct InstallDetectionInput<'a> {
     appimage_present: bool,
     os_release: Option<&'a str>,
     available_commands: &'a [&'a str],
+    /// Whether this is the packaged app and the package update helper and `pkexec` are installed.
+    package_update_helper: bool,
 }
 
 #[tauri::command]
@@ -359,6 +529,7 @@ pub fn updater_install_context() -> UpdateInstallContext {
         appimage_present: std::env::var_os("APPIMAGE").is_some(),
         os_release: os_release.as_deref(),
         available_commands: &available_commands,
+        package_update_helper: platform == RuntimePlatform::Linux && package_update::available(),
     })
 }
 
@@ -369,6 +540,7 @@ fn detect_update_install_context(input: InstallDetectionInput<'_>) -> UpdateInst
         return UpdateInstallContext {
             self_updater: true,
             package_manager: None,
+            package_update: false,
             copy_command: None,
             release_page_url: RELEASE_PAGE_URL.to_string(),
         };
@@ -380,10 +552,13 @@ fn detect_update_install_context(input: InstallDetectionInput<'_>) -> UpdateInst
         UpdatePackageManager::Fallback
     };
     let copy_command = copy_command_for_package_manager(package_manager).map(str::to_string);
+    let package_update =
+        input.package_update_helper && helper_package_manager(package_manager).is_some();
 
     UpdateInstallContext {
         self_updater: false,
         package_manager: Some(package_manager),
+        package_update,
         copy_command,
         release_page_url: RELEASE_PAGE_URL.to_string(),
     }
@@ -538,8 +713,8 @@ mod tests {
     use super::{
         InstallDetectionInput, OsRelease, RuntimePlatform, UpdateDownloadEvent, UpdateInstallError,
         UpdatePackageManager, UpdatePhase, UpdateSlot, copy_command_for_package_manager,
-        detect_update_install_context, linux_package_manager, parse_os_release,
-        verify_signed_version,
+        detect_update_install_context, linux_package_manager, package_update_result,
+        parse_os_release, verify_signed_version,
     };
     use base64::Engine as _;
 
@@ -608,6 +783,7 @@ mod tests {
             appimage_present: true,
             os_release: Some("ID=ubuntu\nID_LIKE=debian\n"),
             available_commands: &[],
+            package_update_helper: false,
         });
 
         assert!(context.self_updater);
@@ -622,6 +798,7 @@ mod tests {
             appimage_present: false,
             os_release: None,
             available_commands: &[],
+            package_update_helper: false,
         });
 
         assert!(context.self_updater);
@@ -695,6 +872,7 @@ mod tests {
             appimage_present: false,
             os_release: Some("ID=void\n"),
             available_commands: &[],
+            package_update_helper: false,
         });
 
         assert!(!context.self_updater);
@@ -703,6 +881,98 @@ mod tests {
             Some(UpdatePackageManager::Fallback)
         );
         assert_eq!(context.copy_command, None);
+        assert!(!context.package_update);
+    }
+
+    fn linux_context(
+        os_release: &str,
+        available_commands: &[&str],
+        helper: bool,
+    ) -> super::UpdateInstallContext {
+        detect_update_install_context(InstallDetectionInput {
+            platform: RuntimePlatform::Linux,
+            appimage_present: false,
+            os_release: Some(os_release),
+            available_commands,
+            package_update_helper: helper,
+        })
+    }
+
+    #[test]
+    fn system_packages_update_in_the_app_only_when_the_helper_is_installed() {
+        for os_release in [
+            "ID=ubuntu\nID_LIKE=debian\n",
+            "ID=fedora\n",
+            "ID=opensuse-leap\nID_LIKE=\"suse opensuse\"\n",
+        ] {
+            let with_helper = linux_context(os_release, &[], true);
+            assert!(with_helper.package_update, "{os_release}");
+            assert!(!with_helper.self_updater);
+            assert!(with_helper.copy_command.is_some());
+
+            assert!(!linux_context(os_release, &[], false).package_update);
+        }
+    }
+
+    #[test]
+    fn aur_and_unknown_systems_keep_the_copy_command_only() {
+        for (os_release, commands) in [
+            ("ID=arch\n", &["paru"][..]),
+            ("ID=manjaro\nID_LIKE=arch\n", &[][..]),
+            ("ID=void\n", &[][..]),
+        ] {
+            assert!(!linux_context(os_release, commands, true).package_update);
+        }
+        let appimage = detect_update_install_context(InstallDetectionInput {
+            platform: RuntimePlatform::Linux,
+            appimage_present: true,
+            os_release: Some("ID=debian\n"),
+            available_commands: &[],
+            package_update_helper: true,
+        });
+        assert!(appimage.self_updater);
+        assert!(!appimage.package_update);
+    }
+
+    #[test]
+    fn install_context_serializes_the_package_update_flag_in_camel_case() {
+        let value = serde_json::to_value(linux_context("ID=debian\n", &[], true)).unwrap();
+        assert_eq!(value["packageUpdate"], serde_json::json!(true));
+        assert_eq!(value["packageManager"], serde_json::json!("apt"));
+        assert_eq!(
+            value["copyCommand"],
+            serde_json::json!("sudo apt update && sudo apt install ganbaru")
+        );
+    }
+
+    #[test]
+    fn package_update_separates_dismissed_authentication_from_package_failures() {
+        assert_eq!(package_update_result(Some(0), b""), Ok(()));
+        for status in [126, 127] {
+            let error = package_update_result(Some(status), b"Request dismissed").unwrap_err();
+            assert_eq!(error, UpdateInstallError::PackageAuthorizationDismissed);
+            assert_eq!(
+                error.to_string(),
+                "administrator authentication was cancelled or denied"
+            );
+        }
+        assert_eq!(
+            package_update_result(
+                Some(6),
+                b"dnf upgrade failed with exit status 1: No match\n"
+            )
+            .unwrap_err()
+            .to_string(),
+            "the package update failed: dnf upgrade failed with exit status 1: No match"
+        );
+        assert_eq!(
+            package_update_result(Some(4), b"").unwrap_err().to_string(),
+            "the package update failed: the update helper exited with status 4"
+        );
+        assert_eq!(
+            package_update_result(None, b"").unwrap_err().to_string(),
+            "the package update failed: the update helper was stopped by a signal"
+        );
     }
 
     #[test]

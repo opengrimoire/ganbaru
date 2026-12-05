@@ -26,6 +26,10 @@ const LINKING_FIREWALL_HELPER_INSTALL_PATH =
   "/usr/lib/ganbaru/ganbaru-linking-firewall";
 const SANDBOX_HELPER_BUNDLE_SOURCE = "../../../target/release/ganbaru-sandbox";
 const SANDBOX_HELPER_INSTALL_PATH = "/usr/lib/ganbaru/ganbaru-sandbox";
+const PACKAGE_UPDATE_HELPER_BUNDLE_SOURCE =
+  "../../../target/release/ganbaru-package-update";
+const PACKAGE_UPDATE_HELPER_INSTALL_PATH =
+  "/usr/lib/ganbaru/ganbaru-package-update";
 const GITHUB_REPOSITORY_PATTERN = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u;
 
 /**
@@ -67,6 +71,7 @@ const config = {
           [POLKIT_POLICY_INSTALL_PATH]: POLKIT_POLICY_BUNDLE_SOURCE,
           [LINKING_FIREWALL_HELPER_INSTALL_PATH]: LINKING_FIREWALL_HELPER_BUNDLE_SOURCE,
           [SANDBOX_HELPER_INSTALL_PATH]: SANDBOX_HELPER_BUNDLE_SOURCE,
+          [PACKAGE_UPDATE_HELPER_INSTALL_PATH]: PACKAGE_UPDATE_HELPER_BUNDLE_SOURCE,
         },
         postInstallScript: "packaging/deb/postinst",
         preRemoveScript: "packaging/deb/prerm",
@@ -78,6 +83,7 @@ const config = {
           [POLKIT_POLICY_INSTALL_PATH]: POLKIT_POLICY_BUNDLE_SOURCE,
           [LINKING_FIREWALL_HELPER_INSTALL_PATH]: LINKING_FIREWALL_HELPER_BUNDLE_SOURCE,
           [SANDBOX_HELPER_INSTALL_PATH]: SANDBOX_HELPER_BUNDLE_SOURCE,
+          [PACKAGE_UPDATE_HELPER_INSTALL_PATH]: PACKAGE_UPDATE_HELPER_BUNDLE_SOURCE,
         },
         postInstallScript: "packaging/rpm/postinstall.sh",
         preRemoveScript: "packaging/rpm/preremove.sh",

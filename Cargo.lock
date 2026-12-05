@@ -2110,6 +2110,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "ganbaru-package-update"
+version = "0.1.0"
+
+[[package]]
 name = "ganbaru-pomodoro"
 version = "0.1.5"
 dependencies = [
@@ -2283,6 +2287,7 @@ dependencies = [
  "ganbaru-music-library",
  "ganbaru-music-player",
  "ganbaru-notes",
+ "ganbaru-package-update",
  "ganbaru-pomodoro",
  "ganbaru-projects",
  "ganbaru-quick-notes",

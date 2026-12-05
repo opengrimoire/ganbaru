@@ -26,6 +26,7 @@ members = [
   "crates/ganbaru-music-player",
   "crates/ganbaru-native-messaging",
   "crates/ganbaru-notes",
+  "crates/ganbaru-package-update",
   "crates/ganbaru-contacts",
   "crates/ganbaru-pomodoro",
   "crates/ganbaru-projects",
@@ -84,6 +85,7 @@ ganbaru-music = { path = "crates/ganbaru-music" }
 ganbaru-music-library = { path = "crates/ganbaru-music-library" }
 ganbaru-music-player = { path = "crates/ganbaru-music-player" }
 ganbaru-notes = { path = "crates/ganbaru-notes" }
+ganbaru-package-update = { path = "crates/ganbaru-package-update" }
 # The app depends on ganbaru-collaboration without features: `test-shareable-scopes` is for
 # dev-dependencies only, and the crate refuses to compile it in a release build.
 ganbaru-collaboration = { path = "crates/ganbaru-collaboration" }

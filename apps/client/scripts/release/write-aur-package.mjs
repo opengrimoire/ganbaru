@@ -125,6 +125,7 @@ function writeAurFiles(version, checksum) {
       '  bsdtar -xf data.tar.* -C "$pkgdir"',
       "",
       '  rm -rf "$pkgdir/usr/lib/ganbaru/package-repo"',
+      '  rm -f "$pkgdir/usr/lib/ganbaru/ganbaru-package-update"',
       '  rmdir "$pkgdir/usr/lib/ganbaru" 2>/dev/null || true',
       '  rmdir "$pkgdir/usr/lib" 2>/dev/null || true',
       "}",

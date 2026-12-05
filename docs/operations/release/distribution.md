@@ -12,7 +12,7 @@ Automatic checks run at most once per day by default and can be disabled. They n
 
 Rust owns the update check, download, and install; webviews have no updater plugin access and can only ask Rust to check or to install the update it already offered. Before installing, Rust requires the verified signature's trusted comment to name an asset file carrying the offered version (`_<version>_`), so a validly signed older asset cannot be served under a newer version in `latest.json`.
 
-AppImage and Windows installations can use Tauri's signed update path. Package-manager installations show the appropriate update command instead of trying to install an AppImage. Ganbaru copies, but never executes, privileged apt, dnf, zypper, yay, or paru commands.
+AppImage and Windows installations can use Tauri's signed update path. Package-manager installations show the appropriate update command instead of trying to install an AppImage. Installed apt, dnf, and zypper packages can also update from the app: after an explicit action, the operating system asks for the administrator password and the root `ganbaru-package-update` helper upgrades only the `ganbaru` package from the configured repositories, so package signature checks stay with the package manager (see [Application security boundaries](../../data/security/application-boundaries.md#privileged-linux-helpers)). The app then restarts to run the new version. A dismissed password prompt is reported apart from a package manager failure. Ganbaru copies, but never executes, yay or paru commands.
 
 ## Linux package repositories
 

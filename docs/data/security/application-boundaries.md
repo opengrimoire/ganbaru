@@ -90,6 +90,10 @@ The server accepts a small allowlisted HTTP subset with bounded headers, deadlin
 
 Local media registrations use generation and retention rules so a stale frontend load cannot remove the source used by current playback.
 
+## Privileged Linux helpers
+
+Linux packages install root-run helpers under `/usr/lib/ganbaru/`: `ganbaru-linking-firewall` for device linking firewall rules (see [Sync](../sync.md)) and `ganbaru-package-update` for in-app package updates. Each is a separate binary with no GUI library, named with its fixed first argument by its own action in the PolicyKit policy, which asks for the administrator password on every run and never keeps an authorization. The app runs a helper only through `/usr/bin/pkexec` with fixed paths and no shell, and only when the app is the packaged `/usr/bin/ganbaru` and the helper is a root-owned file in a root-owned folder. The package update helper takes only the name of apt, dnf, or zypper, checks that the manager's database lists the installed `ganbaru` package, and runs fixed non-interactive commands from root-owned system paths with a cleared environment; it never installs a missing package, imports keys, or accepts other arguments. The AUR package ships no package update helper.
+
 ## URL and network adapters
 
 Each network-capable feature uses its own adapter and allowlist. Do not add a shared open-any-URL or fetch-any-host command. Where an adapter can reach user-controlled destinations, it considers redirects, DNS resolution, IP literals, loopback, link-local and private ranges, credential-bearing URLs, and response-size limits. Current flows are listed in [Network and privacy](network-and-privacy.md).

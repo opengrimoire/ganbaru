@@ -688,6 +688,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             updates::updater_install_context,
             updates::updates_check,
             updates::updates_install,
+            updates::updates_install_package,
             restart_app_after_delay,
             toggle_devtools,
             benchmark::memory::memory_report,

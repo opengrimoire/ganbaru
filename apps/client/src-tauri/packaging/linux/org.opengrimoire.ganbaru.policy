@@ -18,4 +18,17 @@
     <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/ganbaru/ganbaru-linking-firewall</annotate>
     <annotate key="org.freedesktop.policykit.exec.argv1">--manage-linking-firewall</annotate>
   </action>
+  <action id="org.opengrimoire.ganbaru.upgrade-package">
+    <description>Update Ganbaru</description>
+    <description xml:lang="es">Actualizar Ganbaru</description>
+    <message>Authentication is required to update Ganbaru with the system package manager</message>
+    <message xml:lang="es">Se requiere autenticación para actualizar Ganbaru con el gestor de paquetes del sistema</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/ganbaru/ganbaru-package-update</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">--upgrade-ganbaru-package</annotate>
+  </action>
 </policyconfig>

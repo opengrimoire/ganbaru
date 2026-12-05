@@ -10,9 +10,21 @@ const POLICY: &str = include_str!(concat!(
     "/../../apps/client/src-tauri/packaging/linux/org.opengrimoire.ganbaru.policy"
 ));
 
+/// The text of the policy action with `id`, from its opening tag to its closing tag.
+fn action(id: &str) -> &'static str {
+    let start = POLICY
+        .find(&format!(r#"<action id="{id}">"#))
+        .expect("the policy declares the action");
+    let length = POLICY[start..]
+        .find("</action>")
+        .expect("the action is closed");
+    &POLICY[start..start + length]
+}
+
 #[test]
 fn the_policy_asks_for_the_administrator_password_on_every_run() {
-    let defaults: Vec<&str> = POLICY
+    let action = action("org.opengrimoire.ganbaru.manage-linking-firewall");
+    let defaults: Vec<&str> = action
         .lines()
         .map(str::trim)
         .filter(|line| line.starts_with("<allow_"))
@@ -26,10 +38,10 @@ fn the_policy_asks_for_the_administrator_password_on_every_run() {
         ]
     );
     assert!(!POLICY.contains("_keep"));
-    assert!(POLICY.contains(
+    assert!(action.contains(
         r#"<annotate key="org.freedesktop.policykit.exec.path">/usr/lib/ganbaru/ganbaru-linking-firewall</annotate>"#
     ));
-    assert!(POLICY.contains(
+    assert!(action.contains(
         r#"<annotate key="org.freedesktop.policykit.exec.argv1">--manage-linking-firewall</annotate>"#
     ));
 }

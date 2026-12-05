@@ -89,7 +89,7 @@ jobs:
 
       - name: build Linux helpers
         if: matrix.runner == 'ubuntu-22.04'
-        run: cargo build --release --locked -p ganbaru-linking-firewall -p ganbaru-sandbox
+        run: cargo build --release --locked -p ganbaru-linking-firewall -p ganbaru-sandbox -p ganbaru-package-update
 
       - name: build release bundle
         run: pnpm --dir apps/client tauri build --config src-tauri/tauri.release.conf.json -- --locked

@@ -1,16 +1,24 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import Download from "@lucide/svelte/icons/download";
   import ExternalLink from "@lucide/svelte/icons/external-link";
   import RefreshCw from "@lucide/svelte/icons/refresh-cw";
   import { openUrl } from "@tauri-apps/plugin-opener";
   import { BUILD_REF, GITHUB_REPOSITORY } from "$lib/build-info";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { userErrorMessage } from "$lib/i18n/user-errors";
-  import { formatDateTime } from "$lib/i18n/formatters";
+  import { formatDateTime, formatNumber } from "$lib/i18n/formatters";
   import { latestReleasePageUrl } from "$lib/stores/update-policy";
   import { getMobileUpdateManager } from "$lib/stores/mobile-updates.svelte";
+  import {
+    mobileUpdateDownloadFraction,
+    type MobileUpdateInstallState,
+  } from "$lib/stores/mobile-update-install-flow";
   import { cn } from "$lib/utils";
+  import { requestConfirmation } from "$lib/components/ui/confirmation.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
+
+  const BYTES_PER_MEGABYTE = 1_000_000;
 
   const { t, locale } = getLocalization();
   const releasePageUrl = latestReleasePageUrl(GITHUB_REPOSITORY);
@@ -54,8 +62,46 @@
     });
   }
 
+  async function confirmAndInstall(): Promise<void> {
+    const confirmed = await requestConfirmation({
+      title: t("updates.restartConfirmTitle"),
+      message: t("mobile.settings.installConfirmMessage"),
+      confirmLabel: t("updates.restartConfirmAction"),
+    });
+    if (confirmed) await updates.installLatest();
+  }
+
+  function installProgressCopy(state: MobileUpdateInstallState): string | null {
+    switch (state.phase) {
+      case "preparing":
+        return t("mobile.settings.installPreparing");
+      case "permission":
+        return t("mobile.settings.installPermission");
+      case "downloading": {
+        const fraction = mobileUpdateDownloadFraction(state);
+        const progress = fraction === null
+          ? formatNumber(locale, state.receivedBytes / BYTES_PER_MEGABYTE, {
+            style: "unit",
+            unit: "megabyte",
+            maximumFractionDigits: 0,
+          })
+          : formatNumber(locale, fraction, { style: "percent", maximumFractionDigits: 0 });
+        return t("mobile.settings.installDownloading", progress);
+      }
+      case "verifying":
+        return t("mobile.settings.installVerifying");
+      case "installing":
+        return t("mobile.settings.installInstalling");
+      default:
+        return null;
+    }
+  }
+
+  const installProgress = $derived(installProgressCopy(updates.install));
+
   onMount(() => {
     void updates.checkForUpdates();
+    void updates.loadInstallAvailability();
   });
 </script>
 
@@ -92,7 +138,7 @@
         <button
           type="button"
           class={primaryButtonClass}
-          disabled={updates.status === "checking"}
+          disabled={updates.status === "checking" || updates.installInFlight}
           onclick={() => {
             void updates.checkForUpdates({ force: true });
           }}
@@ -123,29 +169,76 @@
               {t("settings.updates.version", updates.latestVersion ?? "unknown")}
             </div>
             <div class="mt-0.5 text-[0.8rem] leading-5 text-muted-foreground">
-              {t("settings.updates.manualInstallUpdateDescriptionMobile")}
+              {updates.installAvailable
+                ? t("mobile.settings.installUpdateDescription")
+                : t("settings.updates.manualInstallUpdateDescriptionMobile")}
             </div>
+            {#if installProgress}
+              <div class="mt-1 text-[0.8rem] leading-5 text-muted-foreground" role="status">
+                {installProgress}
+              </div>
+            {/if}
           </div>
-          <button
-            type="button"
-            class={primaryButtonClass}
-            disabled={!updates.latestApkUrl && !updates.latestReleaseUrl && !releasePageUrl}
-            onclick={() => {
-              if (updates.latestApkUrl) {
-                void downloadApk();
-              } else {
-                void openReleasePage();
-              }
-            }}
-          >
-            <ExternalLink size={14} strokeWidth={1.9} class="shrink-0" />
-            <span>
-              {updates.latestApkUrl
-                ? t("mobile.settings.downloadApk")
-                : t("mobile.settings.viewReleases")}
-            </span>
-          </button>
+          {#if updates.installAvailable}
+            <div class="flex shrink-0 flex-wrap justify-end gap-2">
+              <button
+                type="button"
+                class={actionButtonClass}
+                disabled={!updates.latestReleaseUrl && !releasePageUrl}
+                onclick={() => {
+                  void openReleasePage();
+                }}
+              >
+                <ExternalLink size={14} strokeWidth={1.9} class="shrink-0" />
+                <span>{t("mobile.settings.viewReleases")}</span>
+              </button>
+              <button
+                type="button"
+                class={primaryButtonClass}
+                disabled={updates.installInFlight}
+                onclick={() => {
+                  void confirmAndInstall();
+                }}
+              >
+                <Download size={14} strokeWidth={1.9} class="shrink-0" />
+                <span>{t("mobile.settings.installUpdate")}</span>
+              </button>
+            </div>
+          {:else}
+            <button
+              type="button"
+              class={primaryButtonClass}
+              disabled={!updates.latestApkUrl && !updates.latestReleaseUrl && !releasePageUrl}
+              onclick={() => {
+                if (updates.latestApkUrl) {
+                  void downloadApk();
+                } else {
+                  void openReleasePage();
+                }
+              }}
+            >
+              <ExternalLink size={14} strokeWidth={1.9} class="shrink-0" />
+              <span>
+                {updates.latestApkUrl
+                  ? t("mobile.settings.downloadApk")
+                  : t("mobile.settings.viewReleases")}
+              </span>
+            </button>
+          {/if}
         </div>
+
+        {#if updates.install.phase === "failed"}
+          <Notice
+            class="px-1 text-[0.8rem]"
+            message={t(`mobile.settings.installFailed.${updates.install.code}`)}
+            onRetry={() => {
+              void updates.installLatest();
+            }}
+            onDismiss={() => {
+              updates.dismissInstallFailure();
+            }}
+          />
+        {/if}
       </div>
     </section>
   {/if}

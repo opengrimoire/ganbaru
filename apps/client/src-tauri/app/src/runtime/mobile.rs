@@ -18,6 +18,8 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
         .plugin(ganbaru_mobile_media::init())
         .plugin(ganbaru_mobile_notifications::init())
         .plugin(ganbaru_mobile_sync::init());
+    #[cfg(all(target_os = "android", feature = "direct-apk-updates"))]
+    let builder = builder.plugin(ganbaru_mobile_updates::init());
     #[cfg(target_os = "ios")]
     let builder = builder
         .plugin(tauri_plugin_dialog::init())
@@ -240,6 +242,8 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             notifications::android::mobile_notification_open_background_execution_settings,
             notifications::android::mobile_notification_open_exact_alarm_settings,
             notifications::android::mobile_notification_open_settings,
+            crate::mobile_updates::mobile_update_availability,
+            crate::mobile_updates::mobile_update_install,
             calendar::reads::calendar_load_panel_event,
             calendar::reads::calendar_load_full_event,
             calendar::reads::calendar_load_export_snapshot,

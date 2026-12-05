@@ -6,7 +6,7 @@ Ganbaru has no analytics, advertising, telemetry, crash-reporting, or behavioral
 
 Current code uses the network only for these feature-owned purposes:
 
-- Update checks: the desktop updater and, on Android, the GitHub releases API.
+- Update checks: the desktop updater and, on Android, the GitHub releases API. A direct APK update the user starts downloads that release's `SHA256SUMS`, its signature, and the universal APK from GitHub release downloads.
 - User-selected coding-agent providers, whose native processes contact their configured service.
 - Chat hosted source control: GitHub, GitLab, and Azure DevOps through their user-installed CLIs, and Bitbucket through its API with a stored credential.
 - YouTube playback, metadata, and thumbnails for the Music player. Metadata and thumbnail lookups share one client per purpose, refuse redirects, time out, run under a global concurrency bound, and abandon a response body as soon as it exceeds its size cap instead of buffering it.

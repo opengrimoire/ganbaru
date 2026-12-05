@@ -3,6 +3,18 @@ import { getLocalization } from "$lib/i18n/translator.svelte";
 import { LocalizedError, userErrorMessage } from "$lib/i18n/user-errors";
 import { latestReleasePageUrl } from "./update-policy";
 import { compareVersions, parseVersion } from "$lib/utils/semver";
+import {
+  installMobileUpdate,
+  loadMobileUpdateAvailability,
+  toMobileUpdateError,
+} from "$lib/api/mobile-updates";
+import {
+  IDLE_MOBILE_UPDATE_INSTALL,
+  isMobileUpdateInFlight,
+  transitionMobileUpdateInstall,
+  type MobileUpdateInstallEvent,
+  type MobileUpdateInstallState,
+} from "./mobile-update-install-flow";
 
 export { compareVersions, parseVersion, type ParsedSemVer } from "$lib/utils/semver";
 
@@ -123,6 +135,54 @@ class MobileUpdateStore {
   latestApkUrl = $state<string | null>(null);
   publishedAt = $state<string | null>(null);
   errorMessage = $state<string | null>(null);
+  /** Whether this build can install updates in the app; false until the backend answers. */
+  installAvailable = $state(false);
+  /** The in-app install lifecycle; `applyInstallEvent` is its only writer. */
+  install = $state<MobileUpdateInstallState>(IDLE_MOBILE_UPDATE_INSTALL);
+  installInFlight = $derived(isMobileUpdateInFlight(this.install));
+  private nextInstallToken = 1;
+  private availabilityPromise: Promise<void> | null = null;
+
+  /** Ask the backend once whether this build updates itself in the app. */
+  loadInstallAvailability(): Promise<void> {
+    this.availabilityPromise ??= loadMobileUpdateAvailability().then(
+      (available) => {
+        this.installAvailable = available;
+      },
+      (error: unknown) => {
+        console.warn("In-app update availability is unknown:", error);
+        this.installAvailable = false;
+      },
+    );
+    return this.availabilityPromise;
+  }
+
+  /** Download, verify, and install the latest release found by the last check. */
+  async installLatest(): Promise<void> {
+    const version = this.latestVersion;
+    if (!this.installAvailable || this.status !== "available" || !version || this.installInFlight) return;
+    const token = this.nextInstallToken++;
+    this.applyInstallEvent({ type: "start", token, version });
+    try {
+      const outcome = await installMobileUpdate(version, (event) => {
+        this.applyInstallEvent({ type: "progress", token, event });
+      });
+      this.applyInstallEvent({ type: "finished", token, outcome });
+    } catch (cause: unknown) {
+      const error = toMobileUpdateError(cause);
+      console.warn("In-app update failed:", error.code, error.message);
+      this.applyInstallEvent({ type: "failed", token, code: error.code });
+    }
+  }
+
+  /** Clear a failed install so the regular update actions show again. */
+  dismissInstallFailure(): void {
+    this.applyInstallEvent({ type: "dismiss" });
+  }
+
+  private applyInstallEvent(event: MobileUpdateInstallEvent): void {
+    this.install = transitionMobileUpdateInstall(this.install, event);
+  }
 
   statusCopy = $derived.by(() => {
     const { t } = this.localization;

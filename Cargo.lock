@@ -1783,6 +1783,7 @@ dependencies = [
  "ganbaru-mobile-media",
  "ganbaru-mobile-notifications",
  "ganbaru-mobile-sync",
+ "ganbaru-mobile-updates",
  "ganbaru-tauri-app",
  "serde_json",
  "tauri",
@@ -2027,6 +2028,19 @@ dependencies = [
  "serde",
  "tauri",
  "tauri-plugin",
+]
+
+[[package]]
+name = "ganbaru-mobile-updates"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "ring",
+ "serde",
+ "serde_json",
+ "tauri",
+ "tauri-plugin",
+ "url",
 ]
 
 [[package]]
@@ -2283,6 +2297,7 @@ dependencies = [
  "ganbaru-mobile-media",
  "ganbaru-mobile-notifications",
  "ganbaru-mobile-sync",
+ "ganbaru-mobile-updates",
  "ganbaru-music",
  "ganbaru-music-library",
  "ganbaru-music-player",

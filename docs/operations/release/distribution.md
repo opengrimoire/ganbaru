@@ -37,7 +37,7 @@ The app can suggest `yay -Syu ganbaru-bin` or `paru -Syu ganbaru-bin` based on t
 
 ## Android
 
-The release workflow builds a signed universal APK for direct installation and a signed AAB for future store submission. Direct APK updates require the same package identifier and signing certificate. A future store channel follows that store's signing and update policy.
+The release workflow builds a signed universal APK for direct installation and a signed AAB for future store submission. Direct APK updates require the same package identifier and signing certificate. The direct APK updates itself in the app from the release's universal APK, which it installs only after verifying the signed `SHA256SUMS` against the committed package repository key; the `SHA256SUMS`, `SHA256SUMS.asc`, and `Ganbaru_<version>_android_universal.apk` asset names are part of that contract. A future store channel follows that store's signing and update policy: store builds disable the `direct-apk-updates` Cargo feature, which removes the in-app updater and its install permission, because Google Play forbids self-updates (see [Android validation and release](../../platforms/android/validation-and-release.md#distribution-and-updates)).
 
 Android release acceptance must verify signature, application identity, coexistence with the `.dev` build, offline startup, data behavior, and the supported ABI set.
 

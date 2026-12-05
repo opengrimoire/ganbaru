@@ -379,6 +379,8 @@ commands.allow = [
   "mobile_notification_open_background_execution_settings",
   "mobile_notification_open_exact_alarm_settings",
   "mobile_notification_open_settings",
+  "mobile_update_availability",
+  "mobile_update_install",
   "music_artwork_asset_data_url",
   "music_artwork_data_url",
   "music_clear_local_root_binding",

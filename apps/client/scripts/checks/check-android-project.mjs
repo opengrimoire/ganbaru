@@ -94,6 +94,9 @@ const [
   mobileSyncWorker,
   mobileSyncNative,
   clientCargo,
+  mobileUpdatesBuild,
+  mobileUpdatesManifest,
+  mobileUpdatesPlugin,
 ] =
   await Promise.all([
     readAndroidFile("build.gradle.kts"),
@@ -153,6 +156,11 @@ const [
       "../../crates/ganbaru-mobile-sync/android/src/main/java/org/opengrimoire/ganbaru/mobile/sync/SyncNative.kt",
     ),
     readClientFile("src-tauri/Cargo.toml"),
+    readClientFile("../../crates/ganbaru-mobile-updates/android/build.gradle.kts"),
+    readClientFile("../../crates/ganbaru-mobile-updates/android/src/main/AndroidManifest.xml"),
+    readClientFile(
+      "../../crates/ganbaru-mobile-updates/android/src/main/java/org/opengrimoire/ganbaru/mobile/updates/MobileUpdatesPlugin.kt",
+    ),
   ]);
 
 const failures = [];
@@ -335,6 +343,7 @@ for (const [source, label] of [
   [mobileMediaBuild, "mobile media Kotlin compiler"],
   [mobileNotificationsBuild, "mobile notifications Kotlin compiler"],
   [mobileSyncBuild, "mobile sync Kotlin compiler"],
+  [mobileUpdatesBuild, "mobile updates Kotlin compiler"],
 ]) {
   requireText(source, "import org.jetbrains.kotlin.gradle.dsl.JvmTarget", label, failures);
   requireText(source, "jvmTarget = JvmTarget.JVM_17", label, failures);
@@ -524,6 +533,37 @@ for (const [source, label] of [
   rejectText(source, "captureAction(", label, failures);
   rejectText(source, "DistractionsNotificationActionStore.capture(", label, failures);
 }
+
+// The APK updater is the only source of the install permission, and only the direct APK
+// channel includes it; it must keep its receiver private and redirects under Rust's control.
+requireText(
+  mobileUpdatesManifest,
+  '<uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />',
+  "mobile updates manifest",
+  failures,
+);
+if (countText(mobileUpdatesManifest, "<uses-permission ") !== 1) {
+  failures.push("mobile updates manifest must declare only the REQUEST_INSTALL_PACKAGES permission");
+}
+for (const forbidden of ["<receiver", "<activity", "<service", "<provider", 'android:exported="true"']) {
+  rejectText(mobileUpdatesManifest, forbidden, "mobile updates manifest", failures);
+}
+for (const expected of [
+  "ContextCompat.RECEIVER_NOT_EXPORTED",
+  "instanceFollowRedirects = false",
+  "PackageInstaller.SessionParams.MODE_FULL_INSTALL",
+]) {
+  requireText(mobileUpdatesPlugin, expected, "mobile updates plugin", failures);
+}
+for (const forbidden of ["ACTION_INSTALL_PACKAGE", "ACTION_VIEW"]) {
+  rejectText(mobileUpdatesPlugin, forbidden, "mobile updates plugin", failures);
+}
+requireText(
+  clientCargo,
+  'ganbaru-mobile-updates = { workspace = true, optional = true }',
+  "client Cargo manifest",
+  failures,
+);
 
 if (failures.length > 0) {
   console.error("Android generated-project contract failed:");

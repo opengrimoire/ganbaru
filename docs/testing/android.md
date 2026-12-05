@@ -116,12 +116,13 @@ Runtime cases without the WebView are in [Distraction blocker runtime acceptance
 
 ## Security and artifact checks
 
-- No broad storage, package, overlay, capture, contact, microphone, or location permission. Camera access is limited to user-initiated QR pairing.
+- No broad storage, package visibility, overlay, capture, contact, microphone, or location permission. Camera access is limited to user-initiated QR pairing, and package installation to the direct APK channel's user-confirmed self-update.
 - Native components have intended exported state and internal broadcasts require signature authority.
 - Production content policy and WebView bridge reject unapproved remote or generic commands.
 - Minification preserves required command serialization without widening capabilities.
 - Android artifact excludes desktop provider processes, PTYs, Git, Rodio, tray, benchmarks, native messaging, and desktop blocker code.
 - Backup and device transfer exclude the unencrypted live vault.
+- In-app APK update from the previous signed release: the install-unknown-apps prompt and return, download progress, the system confirmation, cancelling it, a successful upgrade that keeps vault data, and a tampered or wrongly signed APK refused before installation.
 
 ## Release acceptance
 

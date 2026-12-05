@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-openInstallPermissionSettings"
+description = "Enables the openInstallPermissionSettings command without any pre-configured scope."
+commands.allow = ["openInstallPermissionSettings"]
+
+[[permission]]
+identifier = "deny-openInstallPermissionSettings"
+description = "Denies the openInstallPermissionSettings command without any pre-configured scope."
+commands.deny = ["openInstallPermissionSettings"]

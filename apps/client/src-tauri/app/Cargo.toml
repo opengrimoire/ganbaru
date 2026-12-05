@@ -13,6 +13,11 @@ doctest = false
 [lints]
 workspace = true
 
+[features]
+default = ["direct-apk-updates"]
+# In-app updates of the direct GitHub APK; store builds leave them out.
+direct-apk-updates = ["dep:ganbaru-mobile-updates"]
+
 [dependencies]
 base64 = { workspace = true }
 chrono = { workspace = true }
@@ -84,6 +89,7 @@ ganbaru-mobile-distractions = { workspace = true }
 ganbaru-mobile-media = { workspace = true }
 ganbaru-mobile-notifications = { workspace = true }
 ganbaru-mobile-sync = { workspace = true }
+ganbaru-mobile-updates = { workspace = true, optional = true }
 rustix = { workspace = true }
 tauri-plugin-notification = { workspace = true }
 

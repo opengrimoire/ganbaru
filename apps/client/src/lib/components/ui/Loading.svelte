@@ -72,8 +72,10 @@
     .loading-fill:has(.loading-label) { place-content: center; gap: 0.5rem; text-align: center; }
     .loading-inline { display: inline-flex; height: 1lh; vertical-align: top; align-items: center; }
     .loading-inline .loading-spinner :global(svg) { width: 1em; height: 1em; }
-    .loading-inline:has(.loading-label) { display: flex; height: auto; min-height: 1lh; align-items: flex-start; gap: 0.5em; }
-    .loading-inline:has(.loading-label) .loading-spinner { height: 1lh; align-items: center; }
+    .loading-inline:has(.loading-label) { display: flex; height: auto; min-height: 1lh; align-items: baseline; gap: 0.5em; }
+    /* The label line sets the baseline, and the icon drops below it by the share that centers it on lowercase text, since the line box center sits lower than the text in fonts with tall ascenders. */
+    .loading-inline:has(.loading-label) .loading-spinner { display: inline-block; }
+    .loading-inline:has(.loading-label) .loading-spinner :global(svg) { display: inline-block; vertical-align: -0.15em; }
     .loading-label { min-width: 0; overflow-wrap: anywhere; }
     .loading-rows { display: flex; width: 100%; flex-direction: column; }
     .loading-row { display: flex; min-height: var(--panel-row-height); align-items: center; padding: 0.25rem 0.5rem; }

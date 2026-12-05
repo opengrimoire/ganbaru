@@ -325,7 +325,7 @@
                         title={t("updates.panel.copyCommand")}
                         aria-label={t("updates.panel.copyCommand")}
                         onclick={() => void copy(update.instanceId, update.updateCommand)}
-                      >{#if copiedKey === update.instanceId}<Check size={14} aria-hidden="true" />{:else}<Copy size={14} aria-hidden="true" />{/if}</button>
+                      >{#if copiedKey === update.instanceId}<Check size={13} aria-hidden="true" />{:else}<Copy size={13} aria-hidden="true" />{/if}</button>
                     {/if}
                     {#if update.changelogUrl}
                       {@const changelogUrl = update.changelogUrl}
@@ -335,7 +335,7 @@
                         title={t("updates.panel.changelog")}
                         aria-label={t("updates.panel.changelog")}
                         onclick={() => void openExternal(changelogUrl)}
-                      ><ExternalLink size={14} aria-hidden="true" /></button>
+                      ><ExternalLink size={13} aria-hidden="true" /></button>
                     {/if}
                   </div>
                   {#if !update.runsInApp}

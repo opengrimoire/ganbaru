@@ -106,7 +106,7 @@
               }}
             >
               <Download size={14} strokeWidth={2} aria-hidden="true" />
-              <span>{t("updates.updateAndRestart")}</span>
+              <span>{t("updates.panel.update")}</span>
             </button>
           {:else if updates.primaryAction === "copy-command" && updates.copyCommand}
             <button

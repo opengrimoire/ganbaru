@@ -22,6 +22,7 @@ import {
   packageAuthorizationDismissed,
 } from "./update-policy";
 import { GITHUB_REPOSITORY } from "$lib/build-info";
+import { requestConfirmation } from "$lib/components/ui/confirmation.svelte";
 
 export { updateInProgress, type UpdateStatus } from "./update-policy";
 
@@ -251,8 +252,25 @@ class UpdateManagerStore {
     }
   }
 
-  /** Runs the in-app install this build offers, either the self-updater or the system package upgrade. */
-  async installOffered(): Promise<void> {
+  /** Asks whether the app may close and restart to install its update. */
+  async confirmRestart(): Promise<boolean> {
+    const { t } = this.localization;
+    return requestConfirmation({
+      title: t("updates.restartConfirmTitle"),
+      message: t("updates.restartConfirmMessage"),
+      confirmLabel: t("updates.restartConfirmAction"),
+    });
+  }
+
+  /**
+   * Runs the in-app install this build offers, either the self-updater or the system package upgrade, after the person
+   * agrees to the restart.
+   *
+   * @param confirmed Whether the restart was already confirmed, as by an action that updates everything.
+   */
+  async installOffered(confirmed = false): Promise<void> {
+    if (!this.canInstallUpdate || this.status !== "available") return;
+    if (!confirmed && !(await this.confirmRestart())) return;
     if (this.primaryAction === "package-update") await this.installPackageUpdate();
     else if (this.primaryAction === "self-updater") await this.installUpdate();
   }

@@ -184,7 +184,7 @@
                 }}
               >
                 <Download size={15} strokeWidth={1.9} class="shrink-0" />
-                <span>{t("settings.updates.updateAndRestart")}</span>
+                <span>{t("updates.panel.update")}</span>
               </button>
             {/if}
             {#if updates.copyCommand}

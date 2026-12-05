@@ -223,7 +223,6 @@ export const general = {
       "Use your package manager to install the available Ganbaru update.",
     manualInstallUpdateDescriptionMobile:
       "Use the release page to download and install the APK for this update.",
-    updateAndRestart: "Update and restart",
     copyCommand: "Copy command",
     commandCopied: "Copied",
     updateCommand: "Update command",

@@ -201,13 +201,16 @@
    * waits when a CLI update fails, so its notice stays visible.
    */
   async function updateEverything(): Promise<void> {
+    // The restart is confirmed before anything runs, so the CLI updates never start for an update someone declines.
+    const includesApp = appSelfUpdate;
+    if (includesApp && !(await updates.confirmRestart())) return;
     updatingAll = true;
     try {
       let allFinished = true;
       for (const instanceId of runnableCli) {
         if (!(await runCliUpdate(instanceId))) allFinished = false;
       }
-      if (allFinished && appSelfUpdate) await updates.installOffered();
+      if (allFinished && includesApp) await updates.installOffered(true);
     } finally {
       updatingAll = false;
     }
@@ -274,7 +277,7 @@
                           class={SETTINGS_SECONDARY_BUTTON_CLASS}
                           disabled={updatingAll}
                           onclick={() => void updates.installOffered()}
-                        >{t("updates.updateAndRestart")}</button>
+                        >{t("updates.panel.update")}</button>
                       {/if}
                       {#if updates.copyCommand}
                         {@const command = updates.copyCommand}

@@ -128,7 +128,7 @@ export const collaboration = {
       withdraw: (name: string) => `Cancel the invitation for ${name}?`,
       withdrawMessage: "The invite stops working at once.",
       keepInvitation: "Keep it",
-      transfer: (name: string) => `Offer ownership to ${name}?`,
+      transfer: (name: string) => `Transfer ownership to ${name}?`,
       transferMessage: (name: string) => `After accepting, ${name} will become the only person who can't be removed, and changes go through ${name}'s computer instead of yours. You will keep Full access.`,
       transferConfirm: "Send offer",
       fullAccess: (name: string) => `Give ${name} Full access?`,

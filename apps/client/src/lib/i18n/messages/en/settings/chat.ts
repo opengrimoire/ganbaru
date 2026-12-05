@@ -103,7 +103,6 @@ export const chatSettings = {
     stopped: (providers: string, terminals: string) => `Stopped ${providers} provider processes and ${terminals} terminals.`,
     rebuilt: (threads: string) => `Rebuilt projections for ${threads} threads.`,
     processList: "Running Chat processes",
-    processesDescription: "Sessions, servers, checks, and terminals started on this device",
     processesEmpty: "No Chat processes are running.",
     refreshProcesses: "Refresh processes",
     stopProcess: "Stop",
@@ -119,7 +118,6 @@ export const chatSettings = {
     processResourceScoped: "Resource limited",
     processDescendantsOmitted: (count: string) => `${count} more child processes are not shown.`,
     reclaimTitle: "Reclaimable private scratch",
-    reclaimDescription: (days: string) => `Archived, failed, quarantined, or idle for ${days} days, and removed only after you review it`,
     reclaimRefresh: "Refresh scratch report",
     reclaimEmpty: "No private scratch is ready to reclaim.",
     reclaimTotal: (bytes: string) => `${bytes} bytes can be reclaimed on this device.`,
@@ -136,7 +134,6 @@ export const chatSettings = {
   },
   quietPeriods: {
     heading: "Quiet periods",
-    description: "Repeating messages and notifications wait while a quiet period or timer work phase runs",
     empty: "No quiet periods on this device.",
     add: "Add quiet period",
     remove: "Remove quiet period",

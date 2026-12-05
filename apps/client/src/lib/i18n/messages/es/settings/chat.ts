@@ -106,7 +106,6 @@ export const chatSettings = {
     stopped: (providers: string, terminals: string) => `Se detuvieron ${providers} procesos de proveedor y ${terminals} terminales.`,
     rebuilt: (threads: string) => `Se reconstruyeron las proyecciones de ${threads} conversaciones.`,
     processList: "Procesos de Chat en ejecución",
-    processesDescription: "Sesiones, servidores, comprobaciones y terminales iniciados en este dispositivo",
     processesEmpty: "No hay procesos de Chat en ejecución.",
     refreshProcesses: "Actualizar procesos",
     stopProcess: "Detener",
@@ -122,7 +121,6 @@ export const chatSettings = {
     processResourceScoped: "Recursos limitados",
     processDescendantsOmitted: (count: string) => `No se muestran ${count} procesos hijos más.`,
     reclaimTitle: "Almacenamiento privado recuperable",
-    reclaimDescription: (days: string) => `Archivado, con limpieza fallida, en cuarentena o inactivo durante ${days} días, y solo se elimina tras revisarlo`,
     reclaimRefresh: "Actualizar informe de almacenamiento privado",
     reclaimEmpty: "No hay almacenamiento privado listo para recuperar.",
     reclaimTotal: (bytes: string) => `Se pueden recuperar ${bytes} bytes en este dispositivo.`,
@@ -139,7 +137,6 @@ export const chatSettings = {
   },
   quietPeriods: {
     heading: "Periodos de silencio",
-    description: "Los mensajes que se repiten y las notificaciones esperan mientras dura un periodo de silencio o una fase de trabajo",
     empty: "No hay periodos de silencio en este dispositivo.",
     add: "Agregar periodo de silencio",
     remove: "Quitar periodo de silencio",

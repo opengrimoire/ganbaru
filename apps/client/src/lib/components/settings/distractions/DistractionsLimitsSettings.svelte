@@ -237,9 +237,6 @@
     <div class="flex min-w-0 flex-wrap items-center justify-between gap-2 px-1">
       <div class="min-w-0">
         <h2 class="text-[0.866667rem] font-semibold text-foreground">{t("settings.distractions.limits.usageLimitsHeading")}</h2>
-        <div class="mt-0.5 text-[0.8rem] text-muted-foreground">
-          {t("settings.distractions.limits.usageLimitsDescription")}
-        </div>
       </div>
       <button
         type="button"

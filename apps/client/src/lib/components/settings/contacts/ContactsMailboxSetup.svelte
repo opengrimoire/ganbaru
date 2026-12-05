@@ -201,9 +201,6 @@
 <section class="flex flex-col gap-3" data-mailbox-setup aria-busy={busy}>
   <div class="px-1">
     <h2 class="panel-heading">{t("contacts.mailbox.heading")}</h2>
-    {#if setup.phase !== "exists"}
-      <p class="mt-0.5 text-[0.8rem] leading-5 text-muted-foreground">{t("contacts.mailbox.description")}</p>
-    {/if}
   </div>
 
   {#if setup.phase === "loading"}

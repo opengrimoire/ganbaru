@@ -111,8 +111,6 @@ export const distractions = {
     today: "hoy",
     linkedSource: "Fuente vinculada",
     usageLimitsHeading: "Límites de uso",
-    usageLimitsDescription:
-      "Cada límite puede vincular uno o muchos sitios web, apps móviles y apps de escritorio",
     addLimit: "Agregar límite",
     disabledLabel: (name: string) => `${name} desactivado`,
     usedOfLimit: (used: string, limit: string, period: string) =>
@@ -158,8 +156,6 @@ export const distractions = {
       customWeeklyHoursDescription:
         "Usa horas de 0.1 a 168, con un decimal como máximo",
       linkedSources: "Fuentes vinculadas",
-      linkedSourcesDescription:
-        "Cada fuente puede conectar el mismo producto en navegador, móvil y escritorio.",
       sourceName: "Nombre de la fuente",
       sourceNamePlaceholder: "Nombre...",
       sourceColor: "Color de la fuente",

@@ -104,7 +104,6 @@
 <section class="flex flex-col gap-4">
   <div class="px-1">
     <h2 class="text-[0.866667rem] font-semibold text-foreground">{t("settings.chat.quietPeriods.heading")}</h2>
-    <p class="mt-0.5 text-[0.8rem] text-muted-foreground">{t("settings.chat.quietPeriods.description")}</p>
   </div>
   {#if error}<Notice class="text-sm" message={error} onRetry={windows ? undefined : () => void load()} />{/if}
   {#if quietStateLabel}<p role="status" class="px-1 text-[0.8rem] text-muted-foreground">{quietStateLabel}</p>{/if}

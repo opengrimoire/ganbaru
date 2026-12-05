@@ -101,7 +101,6 @@
   <div class="flex items-center justify-between gap-4 px-1">
     <div class="min-w-0 flex-1">
       <h2 class="text-[0.866667rem] font-semibold text-foreground">{t("settings.chat.behavior.reclaimTitle")}</h2>
-      {#if report}<p class="mt-0.5 text-[0.8rem] text-muted-foreground">{t("settings.chat.behavior.reclaimDescription", formatNumber(localization.locale, report.idleDays))}</p>{/if}
     </div>
     <button type="button" class={SETTINGS_ICON_BUTTON_CLASS} disabled={busy} aria-label={t("settings.chat.behavior.reclaimRefresh")} title={t("settings.chat.behavior.reclaimRefresh")} onclick={() => void refresh()}><RotateCw size={13} aria-hidden="true" /></button>
   </div>

@@ -123,7 +123,6 @@
   <section class="flex flex-col gap-4">
     <div class="px-1">
       <h2 class="text-[0.866667rem] font-semibold text-foreground">{t("settings.data.replacedVaultsHeading")}</h2>
-      <p class="mt-0.5 text-[0.8rem] leading-5 text-muted-foreground">{t("settings.data.replacedVaultsDescription")}</p>
     </div>
 
     <div class="flex flex-col gap-3">

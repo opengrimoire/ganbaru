@@ -127,7 +127,6 @@ export const contacts = {
   },
   mailbox: {
     heading: "Buzón para invitaciones",
-    description: "Un buzón en un relé de Ganbaru, administrado por ti o por alguien de confianza, te permite invitar a otras personas y recibir sus invitaciones.",
     loading: "Revisando tu buzón",
     loadFailed: "No se pudo revisar si esta computadora tiene un buzón",
     useVaultRelay: "Usar el servidor de esta bóveda",

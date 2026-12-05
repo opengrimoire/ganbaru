@@ -124,7 +124,6 @@ export const contacts = {
   },
   mailbox: {
     heading: "Mailbox for invitations",
-    description: "A mailbox on a Ganbaru relay, run by you or someone you trust, lets you invite people and lets them send you invitations.",
     loading: "Checking your mailbox",
     loadFailed: "Couldn't check whether this computer has a mailbox",
     useVaultRelay: "Use this vault's server",

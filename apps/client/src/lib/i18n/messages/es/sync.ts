@@ -15,6 +15,10 @@ export const sync = {
     hub: "Tus otros dispositivos se sincronizan a través de este",
     client: "Este dispositivo se sincroniza a través de tu dispositivo principal",
   },
+  halted: {
+    paused: "La sincronización está en pausa",
+    networkClosed: "Tus dispositivos no pueden llegar a esta computadora",
+  },
   lastExchange: (time: string) => `Última sincronización: ${time}`,
   neverExchanged: "Aún no se ha sincronizado",
   pending: (count: number) =>
@@ -82,6 +86,9 @@ export const sync = {
   pause: "Pausar sincronización",
   pauseDescription: "Tus cambios se quedan en este dispositivo y se envían al reanudar",
   pauseFailed: "No se pudo cambiar el ajuste de sincronización",
+  pauseConfirmTitle: "¿Pausar la sincronización?",
+  pauseConfirmMessage: "Este dispositivo deja de enviar y recibir cambios hasta que reanudes la sincronización",
+  pauseConfirmAction: "Pausar sincronización",
   errorDetail: "La sincronización se detuvo por un error.",
   writerLimit: "Este dispositivo creó más identidades de sincronización de las permitidas, así que la computadora con la que se sincroniza rechaza sus cambios nuevos. Se quedan en este dispositivo.",
   deviceNeedsUpdate: "Este dispositivo necesita una actualización para seguir sincronizando con el servidor ancla.",

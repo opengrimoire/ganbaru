@@ -1,5 +1,6 @@
 <script lang="ts">
   import RefreshCw from "@lucide/svelte/icons/refresh-cw";
+  import RefreshCwOff from "@lucide/svelte/icons/refresh-cw-off";
   import TriangleAlert from "@lucide/svelte/icons/triangle-alert";
   import { onMount, type Component } from "svelte";
   import {
@@ -21,6 +22,8 @@
   import { getMobileBackStack } from "$lib/stores/mobile-back-stack.svelte";
   import { getSettingsLauncher } from "$lib/stores/settings-launcher.svelte";
   import { getSync } from "$lib/stores/sync.svelte";
+  import { getSyncServerStatus } from "$lib/api/sync";
+  import { networkAccessOpen, syncHalt } from "$lib/sync/halt";
   import { syncHasVersionProblem, syncVersionHeadline } from "$lib/sync/status";
   import { cn } from "$lib/utils";
   import { scrollEdgeFadeAction } from "$lib/utils/scroll-edge-fade";
@@ -55,8 +58,23 @@
   const settingsLauncher = getSettingsLauncher();
   const sync = getSync();
   const versionProblem = $derived(syncHasVersionProblem(sync.status));
-  const triggerLabel = $derived(syncVersionHeadline(t, sync.status) ?? t("syncDevices.heading"));
   let status = $state<PairingStatus | null>(null);
+  /** Whether the vault syncs through a server, read only while local network access is closed, the one case it decides. */
+  let hasServer = $state(false);
+  /** This computer's local network access, where the platform asks for it. */
+  const networkAccess = $derived(
+    platform === "desktop" && __GANBARU_BUILD_PLATFORM__ === "linux" ? status?.networkAccess?.state ?? null : null,
+  );
+  const halt = $derived(syncHalt({
+    syncing: status !== null && (status.enrolled || status.serverSync) && sync.status.state !== "off",
+    paused: sync.status.paused,
+    networkAccess,
+    hasServer,
+  }));
+  const TriggerIcon = $derived(halt ? RefreshCwOff : RefreshCw);
+  const triggerLabel = $derived(
+    syncVersionHeadline(t, sync.status) ?? (halt ? t(`sync.halted.${halt}`) : t("syncDevices.heading")),
+  );
   let open = $state(false);
   let panelLoad = $state.raw<LazyComponentLoadState<"panel", Component<DevicesPanelProps>> | null>(null);
   let mobileAddDeviceLoad = $state.raw<LazyComponentLoadState<"addDevice", Component<MobileAddDeviceProps>> | null>(null);
@@ -77,6 +95,7 @@
     try {
       const next = await readPairingStatus();
       status = next;
+      if (next.networkAccess && !networkAccessOpen(next.networkAccess.state)) hasServer = await readHasServer();
       if (open && presentation === "mobile") {
         if (next.enrolled) void loadPanel();
         else void loadMobileAddDeviceScreen();
@@ -85,6 +104,15 @@
     } catch (error) {
       console.warn("Failed to read sync device status:", error);
       return null;
+    }
+  }
+
+  async function readHasServer(): Promise<boolean> {
+    try {
+      return (await getSyncServerStatus()) !== null;
+    } catch (error) {
+      console.warn("Failed to read the sync server:", error);
+      return hasServer;
     }
   }
 
@@ -250,7 +278,7 @@
       presentation === "mobile" ? "h-8 w-8 group-active:bg-accent/70" : "size-full",
       open && presentation === "mobile" && "bg-accent/70",
     )}>
-      <RefreshCw
+      <TriggerIcon
         size={presentation === "desktop" ? 14 : 19}
         strokeWidth={presentation === "desktop" ? 1.5 : 1.8}
         class={cn(presentation === "desktop" && "text-foreground/68 dark:text-white/76")}

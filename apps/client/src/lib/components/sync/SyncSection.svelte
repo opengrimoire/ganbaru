@@ -3,10 +3,10 @@
   import Info from "@lucide/svelte/icons/info";
   import RefreshCw from "@lucide/svelte/icons/refresh-cw";
   import RotateCcw from "@lucide/svelte/icons/rotate-ccw";
-  import SwitchField from "$lib/components/ui/SwitchField.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { getSync } from "$lib/stores/sync.svelte";
+  import { cn } from "$lib/utils";
   import {
     canRequestSync,
     syncClockAheadLines,
@@ -68,12 +68,15 @@
   let {
     buttonClass,
     mobileLayout = false,
+    halted = false,
     canManageServer = $bindable(false),
     onRecoverLocalCopy,
     onFreshCopy,
   }: {
     buttonClass: string;
     mobileLayout?: boolean;
+    /** Whether sync is paused or cannot reach the other devices, which dims every row but the recovery kit. */
+    halted?: boolean;
     /** Whether this device may add or remove the server, for the server form beside this section. */
     canManageServer?: boolean;
     /** Starts recovering this local copy as a separate vault, when this device can. */
@@ -88,11 +91,10 @@
   const sync = getSync();
   let now = $state(Date.now());
   /** The section actions, which run side by side and share one feedback line. */
-  type SyncSectionAction = "freshCopy" | "reset" | "resume" | "syncNow" | "pause";
+  type SyncSectionAction = "freshCopy" | "reset" | "resume" | "syncNow";
   let actions = $state<SyncActionState<SyncSectionAction>>(IDLE_SYNC_ACTIONS);
   const actionAccess: SyncActionAccess<SyncSectionAction> = { read: () => actions, write: (next) => { actions = next; } };
   const requesting = $derived(syncActionRunning(actions, "syncNow"));
-  const pausing = $derived(syncActionRunning(actions, "pause"));
   /** The least time a requested sync spins, so a pass that ends at once still shows it ran. */
   const SYNC_NOW_MIN_SPIN_MS = 800;
   /** How long the check mark stays after a requested sync ends up to date. */
@@ -234,15 +236,6 @@
     }, SYNC_NOW_DONE_MS);
   }
 
-  async function setPaused(paused: boolean): Promise<void> {
-    await runSyncAction(actionAccess, "pause", () => sync.setPaused(paused), {
-      failure: (cause) => {
-        console.warn("sync pause change failed", cause);
-        return t("sync.pauseFailed");
-      },
-    });
-  }
-
   $effect(() => sync.subscribe());
   $effect(() => authorityState.subscribe());
 
@@ -258,6 +251,11 @@
 
 <div class="flex min-w-0 flex-col gap-3">
   {#if status.state !== "off"}
+    <fieldset
+      disabled={halted}
+      aria-disabled={halted}
+      class={cn("m-0 flex min-w-0 flex-col gap-3 border-0 p-0 transition-opacity", halted && "opacity-50")}
+    >
     <SettingsActionRow label={stateLabel} description={statusDescription} role="status" actions={statusButtons} />
     <div class="contents text-[0.8rem] leading-5" role="status">
       {#if status.state === "error" && status.lastErrorCode === "writerLimit"}
@@ -370,14 +368,6 @@
       <p role="status" class="px-1 text-[0.8rem] leading-5 text-muted-foreground">{actions.feedback.message}</p>
     {/if}
 
-    <SwitchField
-      label={t("sync.pause")}
-      description={t("sync.pauseDescription")}
-      checked={status.paused}
-      disabled={pausing}
-      onChange={(paused) => void setPaused(paused)}
-    />
-
     {#if recoveryTotal > 0}
       <SyncRecoveryList {buttonClass} {mobileLayout} recoveryCount={recoveryTotal} {now} />
     {/if}
@@ -401,6 +391,9 @@
           {now}
         />
       {/if}
+    {/if}
+    </fieldset>
+    {#if authorityContext}
       {#if canManageKit || kitUse || !mobileLayout}
         <SyncRecoveryKit
           {buttonClass}

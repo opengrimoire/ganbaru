@@ -14,6 +14,7 @@
   import Loading from "$lib/components/ui/Loading.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
   import { cn } from "$lib/utils";
+  import { syncHalt } from "$lib/sync/halt";
   import {
     cancelDesktopBundleReceive,
     createPairingInvitation,
@@ -206,6 +207,21 @@
   ]);
   const sync = getSync();
   const authorityState = getSyncAuthorityState();
+  let pauseBusy = $state(false);
+  let pauseError = $state<string | null>(null);
+  $effect(() => {
+    if (presentation === "settings" && syncing) return sync.subscribe();
+  });
+  /** Sync paused, or this computer closed to its devices with no server, which dims every sync row but the switches and the recovery kit. */
+  const halted = $derived(
+    presentation === "settings"
+      && syncHalt({
+        syncing: syncing && sync.status.state !== "off",
+        paused: sync.status.paused,
+        networkAccess: desktopNetworkAccessSetting ? networkAccess?.state ?? null : null,
+        hasServer: server !== null,
+      }) !== null,
+  );
   // The title bar control names the enrolled devices as Settings does, so it keeps their state current while it shows.
   $effect(() => {
     if (presentation === "control" && syncing) return authorityState.subscribe();
@@ -571,6 +587,26 @@
   async function revokeNetworkAccess(): Promise<void> {
     confirmation = null;
     await updateNetworkAccess(false);
+  }
+
+  /** Pauses sync after the user confirms it, and resumes it at once. */
+  function requestPause(paused: boolean): void {
+    if (paused) confirmation = { kind: "pause" };
+    else void setPaused(false);
+  }
+
+  async function setPaused(paused: boolean): Promise<void> {
+    confirmation = null;
+    pauseError = null;
+    pauseBusy = true;
+    try {
+      await sync.setPaused(paused);
+    } catch (cause: unknown) {
+      console.warn("sync pause change failed", cause);
+      pauseError = t("sync.pauseFailed");
+    } finally {
+      pauseBusy = false;
+    }
   }
 
   function setNetworkAccess(enabled: boolean): void {
@@ -1000,6 +1036,35 @@
       <Loading layout="fill" label={t("settings.data.loadingFolder")} />
     {/if}
   {:else if status}
+    {#if presentation === "settings" && syncing && sync.status.state !== "off"}
+      <SwitchField
+        label={t("sync.pause")}
+        description={t("sync.pauseDescription")}
+        checked={sync.status.paused}
+        disabled={pauseBusy}
+        onChange={requestPause}
+      />
+      {#if pauseError}
+        <Notice class="px-1 text-[0.8rem] leading-5" message={pauseError} />
+      {/if}
+    {/if}
+    {#if presentation === "settings" && desktopNetworkAccessSetting}
+      <SwitchField
+        label={t("syncDevices.networkAccessHeading")}
+        description={networkAccessDescription}
+        checked={networkAccessEnabled}
+        disabled={controlsBusy || networkAccess?.state === "notRequired" || networkAccess?.state === "manualActionRequired"}
+        onChange={setNetworkAccess}
+      />
+      {#if networkError}
+        <Notice class="px-1 text-[0.8rem] leading-5" message={networkError} />
+      {/if}
+    {/if}
+    <fieldset
+      disabled={halted}
+      aria-disabled={halted}
+      class={halted ? "m-0 flex min-w-0 flex-col gap-4 border-0 p-0 opacity-50 transition-opacity" : "contents"}
+    >
     {#if presentation === "settings" && authorityContext}
       <SyncDevicesList
         {buttonClass}
@@ -1026,18 +1091,6 @@
       </div>
     {:else if platform === "android" && presentation === "settings" && syncing && server === null && canManageServer}
       {@render serverControls("row")}
-    {/if}
-    {#if presentation === "settings" && desktopNetworkAccessSetting}
-      <SwitchField
-        label={t("syncDevices.networkAccessHeading")}
-        description={networkAccessDescription}
-        checked={networkAccessEnabled}
-        disabled={controlsBusy || networkAccess?.state === "notRequired" || networkAccess?.state === "manualActionRequired"}
-        onChange={setNetworkAccess}
-      />
-      {#if networkError}
-        <Notice class="px-1 text-[0.8rem] leading-5" message={networkError} />
-      {/if}
     {/if}
     <fieldset
       disabled={pairingDisabled}
@@ -1227,10 +1280,12 @@
         {/if}
       </div>
     {/if}
+    </fieldset>
     {#if presentation === "settings"}
       {#if syncing}
         <SyncSection
           {buttonClass}
+          {halted}
           mobileLayout={platform === "android"}
           bind:canManageServer
           onRecoverLocalCopy={recoverAvailable && busy === null ? () => { confirmation = { kind: "recover" }; } : undefined}
@@ -1344,6 +1399,16 @@
     confirmLabel={t("sync.reset.action")}
     cancelLabel={t("common.cancel")}
     onConfirm={() => void resetLostIdentity()}
+    onCancel={() => { confirmation = null; }}
+  />
+{:else if confirmation?.kind === "pause"}
+  <ConfirmDialog
+    title={t("sync.pauseConfirmTitle")}
+    message={t("sync.pauseConfirmMessage")}
+    confirmLabel={t("sync.pauseConfirmAction")}
+    cancelLabel={t("common.cancel")}
+    danger={false}
+    onConfirm={() => void setPaused(true)}
     onCancel={() => { confirmation = null; }}
   />
 {:else if confirmation?.kind === "firstCopy"}

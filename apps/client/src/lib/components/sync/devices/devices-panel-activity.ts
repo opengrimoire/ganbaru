@@ -72,4 +72,5 @@ export type DevicesPanelConfirmation =
   | { kind: "remove"; deviceId: string }
   | { kind: "recover" }
   | { kind: "resetSync" }
-  | { kind: "firstCopy" };
+  | { kind: "firstCopy" }
+  | { kind: "pause" };

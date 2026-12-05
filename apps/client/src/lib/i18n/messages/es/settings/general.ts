@@ -206,7 +206,6 @@ export const general = {
       "Revisa una vez al día y muestra un aviso cuando haya una versión nueva",
     buildHeading: "Compilación",
     installedBuild: "Compilación instalada",
-    currentReleaseVersion: (version: string) => `Versión actual: ${version}`,
     lastCheck: (date: string) => `Última revisión: ${date}`,
     checkForUpdates: "Buscar actualizaciones",
     updateStatus: "Estado de actualización",
@@ -222,7 +221,6 @@ export const general = {
     copyCommand: "Copiar comando",
     commandCopied: "Copiado",
     updateCommand: "Comando de actualización",
-    releaseNotes: "Notas de la versión",
     whatsChanged: "Qué cambió",
   },
   music: {

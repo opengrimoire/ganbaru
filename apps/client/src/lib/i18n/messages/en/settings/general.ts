@@ -203,7 +203,6 @@ export const general = {
       "Check once a day and show a prompt when a new version is available",
     buildHeading: "Build",
     installedBuild: "Installed build",
-    currentReleaseVersion: (version: string) => `Current release version: ${version}`,
     lastCheck: (date: string) => `Last check: ${date}`,
     checkForUpdates: "Check for updates",
     updateStatus: "Update status",
@@ -218,7 +217,6 @@ export const general = {
     copyCommand: "Copy command",
     commandCopied: "Copied",
     updateCommand: "Update command",
-    releaseNotes: "Release notes",
     whatsChanged: "What's changed",
   },
   music: {

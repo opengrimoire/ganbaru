@@ -120,19 +120,6 @@
           <div class="mt-0.5 wrap-break-word text-[0.8rem] leading-5 text-muted-foreground">
             {BUILD_REF}
           </div>
-          {#if updates.installedVersion}
-            <div class="mt-1 text-[0.8rem] leading-5 text-muted-foreground">
-              {t("settings.updates.currentReleaseVersion", updates.installedVersion)}
-            </div>
-          {/if}
-          <div class="mt-1 text-[0.8rem] leading-5 text-muted-foreground">
-            {t("settings.updates.updateStatus")}: {updates.statusCopy}
-          </div>
-          {#if updates.publishedAt && updates.status === "available"}
-            <div class="mt-1 text-[0.8rem] leading-5 text-muted-foreground">
-              {t("mobile.settings.androidLatestPublished", formatPublishedAt(updates.publishedAt))}
-            </div>
-          {/if}
         </div>
 
         <button
@@ -152,8 +139,13 @@
         </button>
       </div>
 
-      {#if updates.status === "error"}
-        <Notice class="px-1 text-[0.8rem]" message={updates.statusCopy} />
+      {#if updates.status !== "available"}
+        <div class="px-1 py-1">
+          <div class="text-[0.866667rem] text-foreground">{t("settings.updates.updateStatus")}</div>
+          <div class={cn("mt-0.5 text-[0.8rem] leading-5", updates.status === "error" ? "text-destructive" : "text-muted-foreground")}>
+            {updates.statusCopy}
+          </div>
+        </div>
       {/if}
     </div>
   </section>
@@ -173,6 +165,11 @@
                 ? t("mobile.settings.installUpdateDescription")
                 : t("settings.updates.manualInstallUpdateDescriptionMobile")}
             </div>
+            {#if updates.publishedAt}
+              <div class="mt-1 text-[0.8rem] leading-5 text-muted-foreground">
+                {t("mobile.settings.androidLatestPublished", formatPublishedAt(updates.publishedAt))}
+              </div>
+            {/if}
             {#if installProgress}
               <div class="mt-1 text-[0.8rem] leading-5 text-muted-foreground" role="status">
                 {installProgress}
@@ -181,17 +178,6 @@
           </div>
           {#if updates.installAvailable}
             <div class="flex shrink-0 flex-wrap justify-end gap-2">
-              <button
-                type="button"
-                class={actionButtonClass}
-                disabled={!updates.latestReleaseUrl && !releasePageUrl}
-                onclick={() => {
-                  void openReleasePage();
-                }}
-              >
-                <ExternalLink size={14} strokeWidth={1.9} class="shrink-0" />
-                <span>{t("mobile.settings.viewReleases")}</span>
-              </button>
               <button
                 type="button"
                 class={primaryButtonClass}
@@ -239,32 +225,6 @@
             }}
           />
         {/if}
-      </div>
-    </section>
-  {/if}
-
-  {#if updates.status !== "available"}
-    <section class="flex flex-col gap-4">
-      <div class="flex items-start justify-between gap-4 px-1 py-1">
-        <div class="min-w-0 flex-1">
-          <div class="text-[0.866667rem] text-foreground">
-            {t("settings.updates.releaseNotes")}
-          </div>
-          <div class="mt-0.5 text-[0.8rem] leading-5 text-muted-foreground">
-            {t("mobile.settings.androidUpdatesDescription")}
-          </div>
-        </div>
-        <button
-          type="button"
-          class={actionButtonClass}
-          disabled={!updates.latestReleaseUrl && !releasePageUrl}
-          onclick={() => {
-            void openReleasePage();
-          }}
-        >
-          <ExternalLink size={14} strokeWidth={1.9} class="shrink-0" />
-          <span>{t("mobile.settings.viewReleases")}</span>
-        </button>
       </div>
     </section>
   {/if}

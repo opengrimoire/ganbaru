@@ -1,11 +1,9 @@
 <script lang="ts">
   import Copy from "@lucide/svelte/icons/copy";
   import Download from "@lucide/svelte/icons/download";
-  import ExternalLink from "@lucide/svelte/icons/external-link";
   import RefreshCw from "@lucide/svelte/icons/refresh-cw";
   import RotateCcw from "@lucide/svelte/icons/rotate-ccw";
   import { onDestroy } from "svelte";
-  import { openUrl } from "@tauri-apps/plugin-opener";
   import SwitchField from "$lib/components/ui/SwitchField.svelte";
   import { SETTINGS_PRIMARY_BUTTON_CLASS, SETTINGS_SECONDARY_BUTTON_CLASS } from "$lib/components/settings/action-buttons";
   import { BUILD_REF } from "$lib/build-info";
@@ -20,16 +18,6 @@
   let commandCopied = $state(false);
   let commandCopyTimer: ReturnType<typeof setTimeout> | undefined;
   const lastCheck = $derived(updates.lastCheckAt ? formatUpdateCheckTime(updates.lastCheckAt) : null);
-
-  async function openReleasePage(): Promise<void> {
-    const url = updates.releasePageUrl;
-    if (!url) return;
-    try {
-      await openUrl(url);
-    } catch (error: unknown) {
-      console.error("Failed to open release page:", error);
-    }
-  }
 
   async function copyUpdateCommand(): Promise<void> {
     const command = updates.copyCommand;
@@ -62,11 +50,6 @@
           <div class="mt-0.5 wrap-break-word text-[0.8rem] leading-5 text-muted-foreground">
             {BUILD_REF}
           </div>
-          {#if updates.currentVersion}
-            <div class="mt-1 text-[0.8rem] leading-5 text-muted-foreground">
-              {t("settings.updates.currentReleaseVersion", updates.currentVersion)}
-            </div>
-          {/if}
         </div>
 
         <button
@@ -181,17 +164,6 @@
                 <span>{commandCopied ? t("settings.updates.commandCopied") : t("settings.updates.copyCommand")}</span>
               </button>
             {/if}
-            <button
-              type="button"
-              class={SETTINGS_SECONDARY_BUTTON_CLASS}
-              disabled={!updates.releasePageUrl}
-              onclick={() => {
-                void openReleasePage();
-              }}
-            >
-              <ExternalLink size={15} strokeWidth={1.9} class="shrink-0" />
-              <span>{t("settings.updates.releaseNotes")}</span>
-            </button>
           </div>
         </div>
 

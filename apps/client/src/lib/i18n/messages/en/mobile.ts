@@ -95,7 +95,6 @@ export const mobile = {
     privateStorage: "Private",
     privateStorageDescription:
       "Android keeps this data in Ganbaru's private app storage. Uninstalling the app removes it.",
-    androidUpdatesDescription: "Android updates are signed APKs published with each GitHub release.",
     androidLatestPublished: (date: string) => `Published ${date}`,
     downloadApk: "Download APK",
     viewReleases: "View",

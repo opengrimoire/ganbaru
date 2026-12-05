@@ -425,34 +425,32 @@
           {/key}
         {/if}
       </div>
+
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div class="min-w-0 flex-1 px-1 text-[0.8rem] leading-5">
+          {#if saveError}
+            <Notice message={saveError} />
+          {:else if validationMessage}
+            <span role="alert" class="text-destructive">
+              {validationMessage}
+            </span>
+          {/if}
+        </div>
+        <button
+          type="button"
+          onclick={() => void saveIdentity()}
+          disabled={!hasSaveableChange || saving}
+          class={cn(
+            "flex h-8 min-h-(--control-height) shrink-0 items-center justify-center gap-1.5 rounded-md bg-primary px-3 text-[0.8rem] font-medium text-primary-foreground transition-colors disabled:pointer-events-none",
+            hasSaveableChange || saving ? "hover:bg-primary/90" : "opacity-55",
+          )}
+        >
+          <Save size={13} strokeWidth={2.25} class="shrink-0" />
+          <span>{t("settings.profileIdentity.save")}</span>
+        </button>
+      </div>
     </section>
 
     <ContactCodeSettings {notificationsAvailable} />
   </div>
-
-  <footer class="sticky bottom-0 shrink-0 pt-3">
-    <div class="flex flex-wrap items-center justify-between gap-2 border-t border-border/70 pt-3">
-      <div class="min-w-0 flex-1 px-1 text-[0.8rem] leading-5">
-        {#if saveError}
-          <Notice message={saveError} />
-        {:else if validationMessage}
-          <span role="alert" class="text-destructive">
-            {validationMessage}
-          </span>
-        {/if}
-      </div>
-      <button
-        type="button"
-        onclick={() => void saveIdentity()}
-        disabled={!hasSaveableChange || saving}
-        class={cn(
-          "flex h-8 min-h-(--control-height) shrink-0 items-center justify-center gap-1.5 rounded-md bg-primary px-3 text-[0.8rem] font-medium text-primary-foreground transition-colors disabled:pointer-events-none",
-          hasSaveableChange || saving ? "hover:bg-primary/90" : "opacity-55",
-        )}
-      >
-        <Save size={13} strokeWidth={2.25} class="shrink-0" />
-        <span>{t("settings.profileIdentity.save")}</span>
-      </button>
-    </div>
-  </footer>
 </div>

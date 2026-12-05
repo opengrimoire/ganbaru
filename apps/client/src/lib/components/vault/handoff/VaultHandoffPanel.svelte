@@ -226,12 +226,25 @@
     return deviceNames()[device.deviceId] ?? device.label ?? linkedDeviceKindLabel(device);
   }
 
-  /** The line under a linked device name: its kind, or that it is linked when the kind already names it. */
+  /**
+   * The line under a linked device name: the version it last reported, else its kind, else that it is linked when the
+   * kind already names it.
+   */
   function linkedDeviceDetail(device: LinkedDevice): string {
+    const build = sync.status.builds.devices.find((entry) => entry.device.deviceId === device.deviceId);
+    if (build) return t("vaultHandoff.versionDetail", build.appVersion);
     return linkedDeviceName(device) === linkedDeviceKindLabel(device)
       ? t("vaultHandoff.linkedDetail")
       : linkedDeviceKindLabel(device);
   }
+
+  /** The line under the server name: the version the anchor or relay last reported, else that it is linked. */
+  const serverDetail = $derived.by(() => {
+    const version = server?.mode === "anchor"
+      ? sync.status.builds.devices.find((entry) => entry.platform === "server")?.appVersion
+      : sync.status.builds.relay?.version;
+    return version ? t("vaultHandoff.versionDetail", version) : t("vaultHandoff.linkedDetail");
+  });
   const linkingDisabled = $derived(
     presentation === "settings" && status !== null && status.linked && status.canInvite && !networkAccessEnabled,
   );
@@ -917,7 +930,7 @@
           <h3 class="text-panel-detail font-semibold text-muted-foreground">{t("vaultHandoff.heading")}</h3>
           {#if server}
             {@const name = server.mode === "anchor" ? t("vaultHandoff.anchorServer") : t("vaultHandoff.relayServer")}
-            {@render deviceIdentity(server.mode === "anchor" ? "server" : "relay", name, t("vaultHandoff.linkedDetail"))}
+            {@render deviceIdentity(server.mode === "anchor" ? "server" : "relay", name, serverDetail)}
           {/if}
           {#each shownDevices as device (device.deviceId)}
             {@render deviceIdentity(linkedDeviceAvatarKind(device), linkedDeviceName(device), linkedDeviceDetail(device))}

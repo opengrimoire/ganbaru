@@ -386,6 +386,7 @@ export const vaultHandoff = {
   linkedTitle: (device: string) => `${device} is linked`,
   linkedDescription: "Your devices now sync with each other",
   linkedDetail: "Linked",
+  versionDetail: (version: string) => `Version ${version}`,
   unlinked: "Device unlinked.",
   revokedByCoordinator:
     "This device was unlinked by the coordinating computer. Its copy of the vault stays on this device but no longer syncs.",

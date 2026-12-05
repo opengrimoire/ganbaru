@@ -394,6 +394,7 @@ export const vaultHandoff = {
   linkedTitle: (device: string) => `${device} está vinculado`,
   linkedDescription: "Tus dispositivos ya se sincronizan entre sí",
   linkedDetail: "Vinculado",
+  versionDetail: (version: string) => `Versión ${version}`,
   unlinked: "Dispositivo desvinculado.",
   revokedByCoordinator:
     "Este dispositivo fue desvinculado por la computadora coordinadora. Su copia de la bóveda se queda en este dispositivo, pero ya no se sincroniza.",

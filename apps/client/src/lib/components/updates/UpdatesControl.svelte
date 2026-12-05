@@ -231,7 +231,7 @@
       <!-- Same ring radius as the Focus ring beside it, with a lighter stroke and an upgrade arrow inside. -->
       <svg viewBox="0 0 20 20" width="14.7" height="14.7" aria-hidden="true" class="fill-none stroke-foreground/68 dark:stroke-white/76">
         <circle cx="10" cy="10" r="8" stroke-width="1.9" />
-        <path d="M10 13.25V6.75M7.25 9.5 10 6.75l2.75 2.75" stroke-width="1.63" stroke-linecap="round" stroke-linejoin="round" />
+        <path d="M10 13.25V6.75M7.25 9.5 10 6.75l2.75 2.75" stroke-width="1.77" stroke-linecap="round" stroke-linejoin="round" />
       </svg>
     </button>
 

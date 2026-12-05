@@ -1,8 +1,6 @@
 <script lang="ts">
   import AutomaticBackupRows from "$lib/components/vault/AutomaticBackupRows.svelte";
-  import DatabaseRollbacks from "$lib/components/vault/DatabaseRollbacks.svelte";
-  import KeptVaultFolders from "$lib/components/vault/KeptVaultFolders.svelte";
-  import ReplacedVaultBackups from "$lib/components/vault/ReplacedVaultBackups.svelte";
+  import EarlierData from "$lib/components/vault/EarlierData.svelte";
   import VaultBackupRows from "$lib/components/vault/VaultBackupRows.svelte";
   import VaultLockWarning from "$lib/components/vault/VaultLockWarning.svelte";
   import SyncDevicesPanel from "$lib/components/sync/devices/SyncDevicesPanel.svelte";
@@ -34,9 +32,5 @@
     />
   </section>
 
-  <DatabaseRollbacks onRestored={() => window.location.reload()} />
-
-  <ReplacedVaultBackups onRestored={() => window.location.reload()} />
-
-  <KeptVaultFolders onRestored={() => window.location.reload()} />
+  <EarlierData replaced kept onRestored={() => window.location.reload()} />
 </div>

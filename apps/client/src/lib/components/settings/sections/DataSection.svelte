@@ -4,7 +4,7 @@
   import FolderOpen from "@lucide/svelte/icons/folder-open";
   import LoaderCircle from "@lucide/svelte/icons/loader-circle";
   import AutomaticBackupRows from "$lib/components/vault/AutomaticBackupRows.svelte";
-  import DatabaseRollbacks from "$lib/components/vault/DatabaseRollbacks.svelte";
+  import EarlierData from "$lib/components/vault/EarlierData.svelte";
   import VaultBackupRows from "$lib/components/vault/VaultBackupRows.svelte";
   import VaultLockWarning from "$lib/components/vault/VaultLockWarning.svelte";
   import SyncDevicesPanel from "$lib/components/sync/devices/SyncDevicesPanel.svelte";
@@ -187,7 +187,7 @@
     <VaultBackupRows platform="desktop" buttonClass={SETTINGS_SECONDARY_BUTTON_CLASS} onRestored={restartApp} />
   </section>
 
-  <DatabaseRollbacks onRestored={restartApp} />
+  <EarlierData onRestored={restartApp} />
 
   {#if error}
     <div class="h-px shrink-0 bg-border/50" aria-hidden="true"></div>

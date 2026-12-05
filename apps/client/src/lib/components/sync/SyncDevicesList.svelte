@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { SyncAuthorityDevice } from "$lib/api/sync";
-  import DeviceAvatar from "$lib/components/updates/DeviceAvatar.svelte";
+  import DeviceAvatar, { SETTINGS_ROW_AVATAR_SIZE } from "$lib/components/updates/DeviceAvatar.svelte";
   import SettingsActionRow from "$lib/components/settings/SettingsActionRow.svelte";
   import SettingsDialog from "$lib/components/settings/SettingsDialog.svelte";
   import Checkbox from "$lib/components/ui/Checkbox.svelte";
@@ -194,6 +194,7 @@
         <DeviceAvatar
           kind={entry.kind === "server" ? "server" : entry.kind === "mobile" ? "phone" : "desktop"}
           label={syncAuthorityDeviceName(t, entry)}
+          size={SETTINGS_ROW_AVATAR_SIZE}
         />
       {/snippet}
       {#snippet actions()}

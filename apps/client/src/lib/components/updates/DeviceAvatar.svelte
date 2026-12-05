@@ -1,3 +1,8 @@
+<script lang="ts" module>
+  /** Avatar size beside a Settings row label, matching its two-line name and detail. */
+  export const SETTINGS_ROW_AVATAR_SIZE = 32;
+</script>
+
 <script lang="ts">
   import Monitor from "@lucide/svelte/icons/monitor";
   import RadioTower from "@lucide/svelte/icons/radio-tower";

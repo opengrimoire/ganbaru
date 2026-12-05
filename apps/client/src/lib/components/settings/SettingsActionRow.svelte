@@ -4,6 +4,7 @@
 -->
 <script lang="ts">
   import type { Snippet } from "svelte";
+  import { cn } from "$lib/utils";
 
   let {
     label,
@@ -17,7 +18,7 @@
     actions?: Snippet;
     /** Announces the text when it changes, for rows that show a live state. */
     role?: "status";
-    /** Shown before the label. */
+    /** Shown before the label, which then reads as an identity: a medium-weight name over a smaller, closer detail line. */
     icon?: Snippet;
   } = $props();
 </script>
@@ -26,9 +27,9 @@
   <div class="flex min-w-0 flex-1 items-center gap-2.5" {role}>
     {@render icon?.()}
     <div class="min-w-0 flex-1">
-      <div class="text-[0.866667rem] wrap-anywhere text-foreground">{label}</div>
+      <div class={cn("text-[0.866667rem] wrap-anywhere text-foreground", icon && "font-medium")}>{label}</div>
       {#if description}
-        <div class="mt-0.5 text-[0.8rem] leading-5 wrap-anywhere text-muted-foreground">{description}</div>
+        <div class={cn("wrap-anywhere text-muted-foreground", icon ? "text-[0.733333rem] leading-[1.4]" : "mt-0.5 text-[0.8rem] leading-5")}>{description}</div>
       {/if}
     </div>
   </div>

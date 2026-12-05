@@ -29,7 +29,7 @@
     type DesktopNetworkAccess,
     type LinkedDevice,
   } from "$lib/api/vault-handoff";
-  import DeviceAvatar from "$lib/components/updates/DeviceAvatar.svelte";
+  import DeviceAvatar, { SETTINGS_ROW_AVATAR_SIZE } from "$lib/components/updates/DeviceAvatar.svelte";
   import type { OtherDeviceKind } from "$lib/components/updates/updates-control";
   import { deviceNames } from "$lib/sync/device-names.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
@@ -944,7 +944,7 @@
           {@const name = linkedDeviceName(device)}
           <SettingsActionRow label={name} description={linkedDeviceDetail(device)}>
             {#snippet icon()}
-              <DeviceAvatar kind={linkedDeviceAvatarKind(device)} label={name} />
+              <DeviceAvatar kind={linkedDeviceAvatarKind(device)} label={name} size={SETTINGS_ROW_AVATAR_SIZE} />
             {/snippet}
             {#snippet actions()}
               <button

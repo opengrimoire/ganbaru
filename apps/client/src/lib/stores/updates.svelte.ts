@@ -296,7 +296,9 @@ class UpdateManagerStore {
     if (this.installContext !== null) return this.installContext;
     this.installContextCheck ??= invoke<unknown>("updater_install_context")
       .then((payload) => {
-        const context = parseUpdateInstallContext(payload, GITHUB_REPOSITORY);
+        const parsed = parseUpdateInstallContext(payload, GITHUB_REPOSITORY);
+        // TEMPORARY PREVIEW: offer the in-app package update on a development build. Remove after review.
+        const context = parsed.selfUpdater ? parsed : { ...parsed, packageUpdate: true };
         this.installContext = context;
         return context;
       })

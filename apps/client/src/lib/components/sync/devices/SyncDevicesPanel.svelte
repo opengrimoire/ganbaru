@@ -44,6 +44,7 @@
   import SyncRecoveryKitSetup from "$lib/components/sync/SyncRecoveryKitSetup.svelte";
   import SyncDevicesList from "$lib/components/sync/SyncDevicesList.svelte";
   import SettingsActionRow from "$lib/components/settings/SettingsActionRow.svelte";
+  import { SETTINGS_PRIMARY_BUTTON_CLASS, SETTINGS_SECONDARY_BUTTON_CLASS } from "$lib/components/settings/action-buttons";
   import { getSync } from "$lib/stores/sync.svelte";
   import { getSyncAuthorityState } from "$lib/stores/sync-authority.svelte";
   import type { SyncAuthorityContext } from "$lib/sync/authority";
@@ -156,9 +157,8 @@
     }),
   );
 
-  const buttonClass =
-    "inline-flex min-h-[max(2rem,var(--control-height))] items-center justify-center gap-1.5 rounded-md border border-border px-3 text-[0.8rem] font-medium transition-colors hover:bg-accent disabled:pointer-events-none disabled:opacity-55";
-  const primaryButtonClass = `${buttonClass} border-primary bg-primary text-primary-foreground hover:bg-primary/90`;
+  const buttonClass = SETTINGS_SECONDARY_BUTTON_CLASS;
+  const primaryButtonClass = SETTINGS_PRIMARY_BUTTON_CLASS;
   /** A row action of the title bar panel, highlighted inside the panel padding like the Focus menu rows. */
   const controlButtonClass = $derived(
     cn("menu-item min-w-0 justify-between gap-4 overflow-hidden", platform === "android" && "min-h-12"),

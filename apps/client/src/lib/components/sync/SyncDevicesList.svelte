@@ -20,6 +20,7 @@
     syncDeviceBadges,
     syncOwnDevice,
     syncQuarantinableAnchor,
+    syncSortedDevices,
   } from "$lib/sync/authority";
   import { type DeviceNameInput, deviceNames, normalizeDeviceName, setDeviceName } from "$lib/sync/device-names.svelte";
   import { syncDeviceGivenName } from "$lib/sync/status";
@@ -47,7 +48,8 @@
   type AnchorAction = "takeAnchor" | "forceAnchor";
   type Confirmation = { kind: "remove" | "quarantine"; device: SyncAuthorityDevice } | { kind: AnchorAction };
 
-  const { t } = getLocalization();
+  const localization = getLocalization();
+  const { t } = localization;
   const authorityState = getSyncAuthorityState();
   const sync = getSync();
   let actions = $state.raw<SyncActionState<"device">>(IDLE_SYNC_ACTIONS);
@@ -59,6 +61,9 @@
 
   const actionClass = $derived(mobileLayout ? `${buttonClass} min-h-12` : buttonClass);
   const own = $derived(syncOwnDevice(context.authority));
+  const sortedDevices = $derived(
+    syncSortedDevices(context.authority.devices, (entry) => syncAuthorityDeviceName(t, entry), localization.locale),
+  );
   const takeAnchor = $derived(canTakeSyncAnchor(context));
   const forceAnchor = $derived(canForceSyncAnchor(context));
   const lostAnchor = $derived(syncQuarantinableAnchor(context.authority));
@@ -138,18 +143,16 @@
   }
 
   /**
-   * The row's short line: this device's own name, the version it runs or else what kind of device it is, and whether
-   * it was removed or quarantined.
+   * The row's short line: the version the device runs, and whether it was removed or quarantined. The avatar already
+   * shows what kind of device it is.
    */
   function stateLine(entry: SyncAuthorityDevice): string {
     const states = syncDeviceBadges(entry).filter((badge) => badge === "removed" || badge === "quarantined");
-    const ownName = entry.device.ownDevice ? syncDeviceGivenName(entry.device) : null;
     const version = entry.device.ownDevice
       ? sync.status.builds.thisDevice?.appVersion
       : sync.status.builds.devices.find((build) => build.device.deviceId === entry.device.deviceId)?.appVersion;
     return [
-      ...(ownName ? [ownName] : []),
-      version ? t("syncDevices.versionDetail", version) : t(`sync.authority.kind.${entry.kind}`),
+      ...(version ? [t("syncDevices.versionDetail", version)] : []),
       ...states.map((badge) => syncDeviceBadgeLabel(t, badge)),
     ].join(", ");
   }
@@ -189,7 +192,7 @@
   {#if context.authority.frozen}
     <Notice tone="warning" role="status" copy={false} class="px-1 text-[0.8rem] leading-5" message={t("sync.authority.frozen")} />
   {/if}
-  {#each context.authority.devices as entry (entry.device.deviceId)}
+  {#each sortedDevices as entry (entry.device.deviceId)}
     <SettingsActionRow label={syncAuthorityDeviceName(t, entry)} description={stateLine(entry)}>
       {#snippet icon()}
         <DeviceAvatar

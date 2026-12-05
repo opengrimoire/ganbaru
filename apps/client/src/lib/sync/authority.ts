@@ -13,7 +13,7 @@ import type {
 import type { AppLocale } from "$lib/i18n/locales";
 import { formatDateTime } from "$lib/i18n/formatters";
 import type { Translate } from "$lib/i18n/translator.svelte";
-import { formatSyncTime, syncDeviceName } from "./status";
+import { formatSyncTime, syncDeviceGivenName, syncDeviceName } from "./status";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -252,8 +252,15 @@ export function canResetSyncState(statusRole: SyncRole | null, mobileLayout: boo
   return !mobileLayout && statusRole === "hub";
 }
 
-/** Names an enrolled device for the authority list. */
+/**
+ * Names an enrolled device for the authority list. This device shows the name the other devices see, marked as this
+ * device, and falls back to a plain "This device" while it has no name.
+ */
 export function syncAuthorityDeviceName(t: Translate, device: SyncAuthorityDevice): string {
+  if (device.device.ownDevice) {
+    const given = syncDeviceGivenName(device.device);
+    return given ? t("sync.authority.ownDeviceName", given) : t("sync.authority.thisDevice");
+  }
   return syncDeviceName(device.device, t("sync.authority.thisDevice"), t("sync.authority.unnamedDevice"));
 }
 
@@ -475,4 +482,27 @@ export function syncUnconfirmedNotice(
   const suggestHandover = canSuggest && status.unconfirmed > 0 && oldest !== null && nowMs - oldest >= thresholdMs;
   if (suggestHandover) lines.push(t("sync.unconfirmedHandover", Math.floor(thresholdMs / DAY_MS)));
   return { lines, suggestHandover };
+}
+
+const DEVICE_KIND_ORDER: Readonly<Record<SyncAuthorityDevice["kind"], number>> = { desktop: 0, mobile: 1, server: 2 };
+
+/**
+ * Orders enrolled devices the way every device list shows them: computers, then phones, then servers, with this device
+ * first among its kind and the rest by name.
+ *
+ * @param devices The enrolled devices.
+ * @param name Names a device as the list shows it.
+ * @param locale Locale whose collation orders the names.
+ */
+export function syncSortedDevices(
+  devices: readonly SyncAuthorityDevice[],
+  name: (device: SyncAuthorityDevice) => string,
+  locale: AppLocale,
+): SyncAuthorityDevice[] {
+  const collator = new Intl.Collator(locale, { sensitivity: "base", numeric: true });
+  return [...devices].sort((left, right) =>
+    DEVICE_KIND_ORDER[left.kind] - DEVICE_KIND_ORDER[right.kind]
+    || Number(right.device.ownDevice) - Number(left.device.ownDevice)
+    || collator.compare(name(left), name(right))
+    || left.device.deviceId.localeCompare(right.device.deviceId));
 }

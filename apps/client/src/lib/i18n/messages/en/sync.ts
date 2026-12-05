@@ -239,6 +239,7 @@ export const sync = {
   authority: {
     loadFailed: "Devices could not be loaded",
     thisDevice: "This device",
+    ownDeviceName: (name: string) => `${name} (this device)`,
     unnamedDevice: "Unnamed device",
     deviceName: "Device name",
     rename: "Rename",

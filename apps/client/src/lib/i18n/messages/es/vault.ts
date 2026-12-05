@@ -394,7 +394,7 @@ export const syncDevices = {
   addedTitle: (device: string) => `Se añadió ${device}`,
   addedDescription: "Tus dispositivos ya se sincronizan entre sí",
   syncedDetail: "Sincronizado",
-  versionDetail: (version: string) => `Versión ${version}`,
+  versionDetail: (version: string) => `v${version}`,
   removed: "Dispositivo quitado.",
   revokedByCoordinator:
     "La computadora con la que se sincronizaba este dispositivo lo quitó de la sincronización. Su copia de la bóveda se queda en este dispositivo, pero ya no se sincroniza.",

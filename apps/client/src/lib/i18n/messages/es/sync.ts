@@ -251,6 +251,7 @@ export const sync = {
   authority: {
     loadFailed: "No se pudieron cargar los dispositivos",
     thisDevice: "Este dispositivo",
+    ownDeviceName: (name: string) => `${name} (este dispositivo)`,
     unnamedDevice: "Dispositivo sin nombre",
     deviceName: "Nombre del dispositivo",
     rename: "Renombrar",

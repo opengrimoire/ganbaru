@@ -233,16 +233,10 @@
     return deviceNames()[device.deviceId] ?? device.label ?? enrolledDeviceKindLabel(device);
   }
 
-  /**
-   * The line under an enrolled device name: the version it last reported, else its kind, else that it is synced when the
-   * kind already names it.
-   */
+  /** The line under an enrolled device name: the version it last reported, else nothing, since the avatar shows its kind. */
   function enrolledDeviceDetail(device: EnrolledDevice): string {
     const build = sync.status.builds.devices.find((entry) => entry.device.deviceId === device.deviceId);
-    if (build) return t("syncDevices.versionDetail", build.appVersion);
-    return enrolledDeviceName(device) === enrolledDeviceKindLabel(device)
-      ? t("syncDevices.syncedDetail")
-      : enrolledDeviceKindLabel(device);
+    return build ? t("syncDevices.versionDetail", build.appVersion) : "";
   }
 
   /** The line under the server name: the version the anchor or relay last reported, else that it is synced. */
@@ -731,7 +725,7 @@
     <DeviceAvatar {kind} label={name} />
     <span class="min-w-0 flex-1">
       <span class="block truncate font-medium text-foreground">{name}</span>
-      <span class="block truncate text-panel-detail text-muted-foreground">{detail}</span>
+      {#if detail}<span class="block truncate text-panel-detail text-muted-foreground">{detail}</span>{/if}
     </span>
   </div>
 {/snippet}

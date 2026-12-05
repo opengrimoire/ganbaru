@@ -17,6 +17,7 @@ import {
   canInstallSyncRecoveryKey,
   canRotateSyncRecoveryKit,
   SYNC_HANDOVER_SUGGESTION_MS,
+  syncAuthorityDeviceName,
   type SyncAuthorityContext,
   syncDeviceActions,
   syncDeviceBadges,
@@ -32,6 +33,7 @@ import {
   syncQuarantinableAnchor,
   syncRecoveryKitUse,
   syncRejectionLabel,
+  syncSortedDevices,
   syncUnconfirmedNotice,
 } from "./authority";
 
@@ -394,5 +396,27 @@ describe("sync unconfirmed changes", () => {
     expect(syncAnchorUnreachableLine(t, "en", status({ role: "client", anchorUnreachableSinceMs: since }), NOW))
       .toBe("The anchor stopped answering 10 min ago.");
     expect(syncAnchorUnreachableLine(t, "en", status({ role: "client" }), NOW)).toBeNull();
+  });
+});
+
+describe("sync device list", () => {
+  it("names this device by its given name, marked as this device", () => {
+    expect(syncAuthorityDeviceName(t, own)).toBe("Desk (this device)");
+  });
+
+  it("names this device plainly while it has no name", () => {
+    const unnamed = device("own", { device: { deviceId: "own", deviceLabel: null, ownDevice: true } });
+    expect(syncAuthorityDeviceName(t, unnamed)).toBe("This device");
+  });
+
+  it("names other devices by their enrolled label without a mark", () => {
+    expect(syncAuthorityDeviceName(t, memberDesktop)).toBe("laptop");
+  });
+
+  it("orders computers, then phones, then servers, with this device first among its kind", () => {
+    const server = device("box", { kind: "server" });
+    const tablet = device("Aphone", { kind: "mobile" });
+    const sorted = syncSortedDevices([server, phone, memberDesktop, tablet, anchor, own], (entry) => syncAuthorityDeviceName(t, entry), "en");
+    expect(sorted.map((entry) => entry.device.deviceId)).toEqual(["own", "anchor", "laptop", "Aphone", "phone", "box"]);
   });
 });

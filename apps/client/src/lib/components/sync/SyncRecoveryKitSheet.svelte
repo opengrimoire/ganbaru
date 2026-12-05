@@ -1,7 +1,6 @@
 <script lang="ts">
   import { onDestroy, onMount, tick } from "svelte";
   import Check from "@lucide/svelte/icons/check";
-  import CircleAlert from "@lucide/svelte/icons/circle-alert";
   import Eye from "@lucide/svelte/icons/eye";
   import EyeOff from "@lucide/svelte/icons/eye-off";
   import FileDown from "@lucide/svelte/icons/file-down";
@@ -171,10 +170,6 @@
         <button type="button" class="absolute inset-0 cursor-pointer rounded-md" aria-label={t("sync.kit.reveal")} onclick={toggleReveal}></button>
       {/if}
     </div>
-    <p class="flex items-start gap-1.5 text-[0.8rem] leading-5 text-foreground" role="status">
-      <span class="flex h-lh shrink-0 items-center text-status-tentative"><CircleAlert size={ACTION_ICON_SIZE} /></span>
-      {t("sync.kit.pending")}
-    </p>
     {#if !kit.active}
       <p class="text-[0.8rem] leading-5 text-muted-foreground">{t("sync.kit.inactive")}</p>
     {/if}

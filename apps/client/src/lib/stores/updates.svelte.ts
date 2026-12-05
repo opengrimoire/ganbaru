@@ -73,6 +73,11 @@ class UpdateManagerStore {
 
   constructor() {
     void this.loadInstallContext();
+    // TEMPORARY PREVIEW: a sample app update so the panel and toast can be reviewed. Remove after review.
+    this.currentVersion = "1.2.0";
+    this.latestVersion = "1.3.0";
+    this.releaseNotes = "Sample release notes for review.";
+    this.status = "available";
   }
 
   progressPercent = $derived(
@@ -186,6 +191,8 @@ class UpdateManagerStore {
   }
 
   async checkForUpdates(options: CheckForUpdatesOptions = {}): Promise<void> {
+    // TEMPORARY PREVIEW: keep the sample update in place. Remove after review.
+    if (this.latestVersion === "1.3.0") return;
     if (
       this.status === "checking"
       || this.status === "downloading"

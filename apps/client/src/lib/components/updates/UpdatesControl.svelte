@@ -10,6 +10,7 @@
   import { providerFamilyDisplayName } from "$lib/chat/provider-setup";
   import ChatModelAvatar from "$lib/components/chat/identity/ChatModelAvatar.svelte";
   import ServerUpdateDialog from "$lib/components/sync/ServerUpdateDialog.svelte";
+  import OtherDeviceAvatar from "./OtherDeviceAvatar.svelte";
   import { SETTINGS_PRIMARY_BUTTON_CLASS, SETTINGS_SECONDARY_BUTTON_CLASS, SETTINGS_SECONDARY_ICON_BUTTON_CLASS } from "$lib/components/settings/action-buttons";
   import Notice from "$lib/components/ui/Notice.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
@@ -83,9 +84,10 @@
   ]);
   // TEMPORARY PREVIEW: sample entries so the other devices list and server update steps can be reviewed. Remove after review.
   const PREVIEW_OTHER_DEVICES: OtherDeviceUpdate[] = [
-    { key: "preview-anchor", device: { deviceId: "preview-anchor", deviceLabel: "Home server", ownDevice: false }, currentVersion: "1.2.0", targetVersion: "1.3.0", observedAtMs: Date.now(), server: "anchor", stale: false },
-    { key: "preview-relay", device: null, currentVersion: "1.2.0", targetVersion: "1.3.0", observedAtMs: Date.now(), server: "relay", stale: false },
-    { key: "preview-phone", device: { deviceId: "preview-phone", deviceLabel: "Phone", ownDevice: false }, currentVersion: "1.1.4", targetVersion: "1.3.0", observedAtMs: Date.now() - 20 * 86_400_000, server: null, stale: true },
+    { key: "preview-anchor", device: { deviceId: "preview-anchor", deviceLabel: "Home server", ownDevice: false }, kind: "server", currentVersion: "1.2.0", targetVersion: "1.3.0", observedAtMs: Date.now(), server: "anchor", stale: false },
+    { key: "preview-relay", device: null, kind: "relay", currentVersion: "1.2.0", targetVersion: "1.3.0", observedAtMs: Date.now(), server: "relay", stale: false },
+    { key: "preview-phone", device: { deviceId: "preview-phone", deviceLabel: "Phone", ownDevice: false }, kind: "phone", currentVersion: "1.1.4", targetVersion: "1.3.0", observedAtMs: Date.now() - 20 * 86_400_000, server: null, stale: true },
+    { key: "preview-desktop", device: { deviceId: "preview-desktop", deviceLabel: "Laptop", ownDevice: false }, kind: "desktop", currentVersion: "1.2.0", targetVersion: "1.3.0", observedAtMs: Date.now(), server: null, stale: false },
   ];
   const otherDevices = $derived([
     ...otherDeviceUpdates(sync.status.builds, sync.status.versions, ownVersion, updates.latestVersion, Date.now()),
@@ -401,13 +403,15 @@
             <section class="flex flex-col gap-2">
               <h3 class="text-panel-detail font-semibold text-muted-foreground">{t("updates.panel.otherDevicesHeading")}</h3>
               {#each otherDevices as entry (entry.key)}
-                <div class="flex items-center gap-3">
-                  <div class="flex min-w-0 flex-1 flex-col">
-                    <span class="wrap-break-word text-foreground">{t("updates.panel.deviceVersionChange", peerName(entry.device), entry.currentVersion, entry.targetVersion)}</span>
-                    {#if entry.stale}
-                      <span class="text-panel-detail text-muted-foreground">{lastSeen(entry)}</span>
-                    {/if}
-                  </div>
+                {@const name = peerName(entry.device)}
+                <div class="flex items-center gap-2.5">
+                  <OtherDeviceAvatar kind={entry.kind} label={name} />
+                  <span class="min-w-0 flex-1">
+                    <span class="block truncate font-medium text-foreground">{name}</span>
+                    <span class="block text-panel-detail text-muted-foreground">
+                      {t("updates.panel.versionChange", entry.currentVersion, entry.targetVersion)}{#if entry.stale} · {lastSeen(entry)}{/if}
+                    </span>
+                  </span>
                   {#if entry.server}
                     {@const role = entry.server}
                     <button

@@ -196,6 +196,8 @@ describe("other devices in the updates panel", () => {
     ]);
     expect(otherDeviceUpdates(peers, NO_SYNC_VERSION_PROBLEMS, "1.3.0", null, NOW_MS).map((entry) => entry.server))
       .toEqual([null, "anchor", "relay"]);
+    expect(otherDeviceUpdates(peers, NO_SYNC_VERSION_PROBLEMS, "1.3.0", "1.3.1", NOW_MS).map((entry) => entry.kind))
+      .toEqual(["phone", "server", "desktop", "relay"]);
   });
 
   it("orders prereleases below their release and by identifier", () => {

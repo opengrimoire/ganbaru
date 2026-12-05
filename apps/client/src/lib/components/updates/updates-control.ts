@@ -154,15 +154,26 @@ export function syncGapStartsUpdateCheck(previous: SyncUpdateNeed, next: SyncUpd
 /** How long a device can go unseen before the panel says when it last saw the device's version. */
 export const STALE_BUILD_AFTER_MS = 14 * 24 * 60 * 60 * 1_000;
 
+/** The icon kind of a released platform. */
+function deviceKind(platform: SyncBuildPlatform): OtherDeviceKind {
+  if (platform === "android") return "phone";
+  if (platform === "server") return "server";
+  return "desktop";
+}
+
 /** Platforms whose builds ship in the same releases as this app, so their update is in reach. */
 const RELEASED_PLATFORMS: readonly SyncBuildPlatform[] = ["desktop", "android", "server"];
 
 /** One of the user's own devices or servers that runs an older build than the newest one known. */
+/** What kind of machine an entry in the other devices list is, which picks its icon. */
+export type OtherDeviceKind = "desktop" | "phone" | "server" | "relay";
+
 export interface OtherDeviceUpdate {
   /** Stable key for the panel list. */
   key: string;
   /** The device, or null for the vault's relay. */
   device: SyncDeviceRef | null;
+  kind: OtherDeviceKind;
   currentVersion: string;
   targetVersion: string;
   /** When this device last saw the version, in Unix milliseconds. */
@@ -246,6 +257,7 @@ export function otherDeviceUpdates(
     entries.push({
       key: `device:${build.device.deviceId}`,
       device: build.device,
+      kind: deviceKind(build.platform),
       server: build.platform === "server" ? "anchor" : null,
       currentVersion: version.text,
       targetVersion: target.text,
@@ -260,6 +272,7 @@ export function otherDeviceUpdates(
     entries.push({
       key: "relay",
       device: null,
+      kind: "relay",
       server: "relay",
       currentVersion: relayVersion.text,
       targetVersion: relayTarget.text,

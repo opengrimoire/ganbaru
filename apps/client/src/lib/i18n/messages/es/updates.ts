@@ -37,8 +37,7 @@ export const updates = {
     syncHeading: "Sincronización",
     otherDevicesHeading: "Otros dispositivos",
     relay: "Tu relé",
-    deviceVersionChange: (device: string, current: string, latest: string) => `${device}: ${current} → ${latest}`,
-    lastSeen: (when: string) => `Versión vista ${when}`,
+    lastSeen: (when: string) => `visto por última vez ${when}`,
     newerPeer: (device: string, version: string) => `${device} usa la versión ${version}, más reciente que la de este dispositivo.`,
   },
 } as const satisfies MessageShape<typeof enUpdates>;

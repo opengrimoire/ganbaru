@@ -686,17 +686,81 @@ pub(crate) fn suggested_device_label() -> String {
         .unwrap_or_else(|| "Phone".to_string())
 }
 
+/// The name the operating system gives this computer: the name a person set in the system
+/// settings when there is one, else the hostname. A desktop session rarely exports `HOSTNAME`,
+/// so the environment is only the last resort.
 #[cfg(desktop)]
 pub(crate) fn suggested_device_label() -> String {
-    std::env::var("HOSTNAME")
-        .ok()
-        .and_then(|label| normalized_device_label(&label))
-        .or_else(|| {
-            std::env::var("COMPUTERNAME")
-                .ok()
-                .and_then(|label| normalized_device_label(&label))
-        })
+    system_computer_name()
+        .into_iter()
+        .chain(
+            ["HOSTNAME", "COMPUTERNAME"]
+                .into_iter()
+                .filter_map(|name| std::env::var(name).ok()),
+        )
+        .find_map(|label| normalized_device_label(&label))
         .unwrap_or_else(|| "Computer".to_string())
+}
+
+/// The pretty hostname that GNOME, KDE, and `hostnamectl` set, then the kernel hostname.
+#[cfg(all(desktop, target_os = "linux"))]
+fn system_computer_name() -> Vec<String> {
+    const MAX_NAME_FILE_BYTES: u64 = 4096;
+    let read = |path: &str| {
+        use std::io::Read;
+        let mut text = String::new();
+        std::fs::File::open(path)
+            .and_then(|file| file.take(MAX_NAME_FILE_BYTES).read_to_string(&mut text))
+            .ok()
+            .map(|_| text)
+    };
+    read("/etc/machine-info")
+        .and_then(|info| pretty_hostname(&info))
+        .into_iter()
+        .chain(read("/proc/sys/kernel/hostname"))
+        .collect()
+}
+
+/// The computer name from the Sharing settings.
+#[cfg(all(desktop, target_os = "macos"))]
+fn system_computer_name() -> Vec<String> {
+    crate::system_command::fixed_command_output("scutil", &["--get", "ComputerName"], 1024)
+        .ok()
+        .into_iter()
+        .collect()
+}
+
+/// Windows names the computer in `COMPUTERNAME`, which the caller reads.
+#[cfg(all(desktop, not(any(target_os = "linux", target_os = "macos"))))]
+fn system_computer_name() -> Vec<String> {
+    Vec::new()
+}
+
+/// Reads `PRETTY_HOSTNAME` from the environment-style `/etc/machine-info`, whose value may be
+/// quoted with shell escapes.
+#[cfg(any(all(desktop, target_os = "linux"), test))]
+fn pretty_hostname(machine_info: &str) -> Option<String> {
+    let value = machine_info
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("PRETTY_HOSTNAME="))?
+        .trim();
+    let unquoted = match value.as_bytes().first() {
+        Some(quote @ (b'"' | b'\'')) => value
+            .strip_prefix(char::from(*quote))?
+            .strip_suffix(char::from(*quote))?,
+        _ => value,
+    };
+    let mut name = String::with_capacity(unquoted.len());
+    let mut chars = unquoted.chars();
+    while let Some(character) = chars.next() {
+        if character == '\\' {
+            name.extend(chars.next());
+        } else {
+            name.push(character);
+        }
+    }
+    let name = name.trim();
+    (!name.is_empty()).then(|| name.to_string())
 }
 
 #[cfg(target_os = "ios")]
@@ -895,6 +959,26 @@ pub(crate) fn handoff_recover_local_copy<R: Runtime>(
 #[cfg(all(test, desktop))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pretty_hostname_reads_the_name_set_in_system_settings() {
+        assert_eq!(
+            pretty_hostname("CHASSIS=laptop\nPRETTY_HOSTNAME=\"Alice's \\\"work\\\" laptop\"\n")
+                .as_deref(),
+            Some("Alice's \"work\" laptop")
+        );
+        assert_eq!(
+            pretty_hostname("PRETTY_HOSTNAME='Mini PC'").as_deref(),
+            Some("Mini PC")
+        );
+        assert_eq!(
+            pretty_hostname("PRETTY_HOSTNAME=mini").as_deref(),
+            Some("mini")
+        );
+        assert_eq!(pretty_hostname("PRETTY_HOSTNAME=\"\"\n"), None);
+        assert_eq!(pretty_hostname("PRETTY_HOSTNAME=\"unclosed\n"), None);
+        assert_eq!(pretty_hostname("CHASSIS=desktop\n"), None);
+    }
 
     #[test]
     fn pairing_status_follows_the_pinned_coordinator_before_the_active_vault() {

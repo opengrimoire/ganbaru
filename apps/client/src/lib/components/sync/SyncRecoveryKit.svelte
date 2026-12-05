@@ -4,6 +4,7 @@
   import RotateCcw from "@lucide/svelte/icons/rotate-ccw";
   import Settings2 from "@lucide/svelte/icons/settings-2";
   import SettingsActionRow from "$lib/components/settings/SettingsActionRow.svelte";
+  import SyncKitUnsavedMark from "./SyncKitUnsavedMark.svelte";
   import SettingsDialog from "$lib/components/settings/SettingsDialog.svelte";
   import Checkbox from "$lib/components/ui/Checkbox.svelte";
   import ConfirmDialog from "$lib/components/ui/ConfirmDialog.svelte";
@@ -58,13 +59,7 @@
   /** Whether the dialog with the kit and its actions is open. */
   let open = $state(false);
   const unsaved = $derived(pendingKit !== null && (canManage || canRotate));
-  const rowDescription = $derived(
-    unsaved
-      ? t("sync.kit.unsaved")
-      : canManage || canRotate || use
-        ? t("sync.kit.description")
-        : t("sync.kit.adminOnly"),
-  );
+  const rowDescription = $derived(canManage || canRotate || use ? t("sync.kit.description") : t("sync.kit.adminOnly"));
   let code = $state("");
   let rotating = $state(false);
   let rotateCode = $state("");
@@ -169,7 +164,9 @@
   }
 </script>
 
-<SettingsActionRow label={t("sync.kit.heading")} description={rowDescription} actions={kitButton} />
+<SettingsActionRow label={t("sync.kit.heading")} description={rowDescription} actions={kitButton} labelAdornment={unsaved ? unsavedMark : undefined} />
+
+{#snippet unsavedMark()}<SyncKitUnsavedMark />{/snippet}
 {#if !open}{@render feedback()}{/if}
 
 {#snippet kitButton()}

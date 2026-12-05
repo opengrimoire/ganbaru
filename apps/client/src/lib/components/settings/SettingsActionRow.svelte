@@ -12,6 +12,7 @@
     actions,
     role,
     icon,
+    labelAdornment,
   }: {
     label: string;
     description?: string;
@@ -20,6 +21,8 @@
     role?: "status";
     /** Shown before the label, which then reads as an identity: a name over a smaller, closer detail line. */
     icon?: Snippet;
+    /** Shown right after the label, such as a status mark with a tooltip. */
+    labelAdornment?: Snippet;
   } = $props();
 </script>
 
@@ -27,7 +30,14 @@
   <div class="flex min-w-0 flex-1 items-center gap-2.5" {role}>
     {@render icon?.()}
     <div class="min-w-0 flex-1">
-      <div class="text-[0.866667rem] wrap-anywhere text-foreground">{label}</div>
+      {#if labelAdornment}
+        <div class="flex min-w-0 items-center gap-1.5">
+          <span class="text-[0.866667rem] wrap-anywhere text-foreground">{label}</span>
+          {@render labelAdornment()}
+        </div>
+      {:else}
+        <div class="text-[0.866667rem] wrap-anywhere text-foreground">{label}</div>
+      {/if}
       {#if description}
         <div class={cn("wrap-anywhere text-muted-foreground", icon ? "text-[0.733333rem] leading-[1.4]" : "mt-0.5 text-[0.8rem] leading-5")}>{description}</div>
       {/if}

@@ -10,6 +10,7 @@
   import LoaderCircle from "@lucide/svelte/icons/loader-circle";
   import RotateCcw from "@lucide/svelte/icons/rotate-ccw";
   import SettingsActionRow from "$lib/components/settings/SettingsActionRow.svelte";
+  import SyncKitUnsavedMark from "./SyncKitUnsavedMark.svelte";
   import SettingsDialog from "$lib/components/settings/SettingsDialog.svelte";
   import ConfirmDialog from "$lib/components/ui/ConfirmDialog.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
@@ -104,8 +105,9 @@
   <div class="flex min-w-0 flex-col gap-2">
     <SettingsActionRow
       label={t("sync.kit.heading")}
-      description={kit.pending ? t("sync.kit.unsaved") : t("sync.kit.description")}
+      description={t("sync.kit.description")}
     >
+      {#snippet labelAdornment()}{#if kit.pending}<SyncKitUnsavedMark />{/if}{/snippet}
       {#snippet actions()}
         {#if kit.pending}
           <button type="button" class={buttonClass} onclick={() => { open = true; }}>

@@ -195,7 +195,7 @@
   <form class="flex min-w-0 flex-col gap-3" onsubmit={(event) => void confirm(event)}>
     <div class="min-w-0">
       <label class="text-[0.866667rem] text-foreground" for="sync-recovery-kit-last-group">{t("sync.kit.confirmHeading")}</label>
-      <div id="sync-recovery-kit-last-group-description" class="mt-0.5 text-[0.8rem] text-muted-foreground">{t("sync.kit.confirmLabel")}</div>
+      <div id="sync-recovery-kit-last-group-description" class="mt-0.5 text-[0.8rem] text-muted-foreground">{t("sync.kit.confirmLabel")} <span class="underline underline-offset-2">{t("sync.kit.confirmNeverShown")}</span></div>
     </div>
     <div class="flex flex-wrap gap-2">
       <input

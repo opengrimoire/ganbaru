@@ -19,6 +19,7 @@ import {
   updatePrimaryAction,
   updateCheckErrorMessage,
   updateInProgress,
+  packageAuthorizationDismissed,
 } from "./update-policy";
 import { GITHUB_REPOSITORY } from "$lib/build-info";
 
@@ -268,6 +269,7 @@ class UpdateManagerStore {
     } catch (error: unknown) {
       // The offer stays, so a dismissed password prompt or a failed upgrade can be retried from the same row.
       this.status = "available";
+      if (packageAuthorizationDismissed(error)) return;
       console.warn("Package update failed:", error);
       this.errorMessage = userErrorMessage(error, this.localization.t("updates.installFailed"));
     }

@@ -8,6 +8,7 @@ import {
   shouldRunAutomaticUpdateCheck,
   UPDATE_AUTO_CHECK_INTERVAL_MS,
   updateCheckErrorMessage,
+  packageAuthorizationDismissed,
   updatePrimaryAction,
 } from "./update-policy";
 
@@ -119,6 +120,12 @@ describe("update helpers", () => {
     expect(context.packageUpdate).toBe(true);
     expect(context.copyCommand).toBe("sudo dnf upgrade --refresh ganbaru");
     expect(updatePrimaryAction(context)).toBe("package-update");
+  });
+
+  it("recognizes only a dismissed password prompt as a quiet package update end", () => {
+    expect(packageAuthorizationDismissed("administrator authentication was cancelled or denied")).toBe(true);
+    expect(packageAuthorizationDismissed("the package update failed: apt-get install failed")).toBe(false);
+    expect(packageAuthorizationDismissed(new Error("administrator authentication was cancelled or denied"))).toBe(false);
   });
 
   it("never offers a package update beside the self-updater", () => {

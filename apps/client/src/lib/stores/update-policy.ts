@@ -272,3 +272,16 @@ export type UpdateStatus =
 export function updateInProgress(status: UpdateStatus): boolean {
   return status === "downloading" || status === "installing" || status === "installed";
 }
+
+/** The `updates_install_package` error when the system password prompt is dismissed or refused. */
+const PACKAGE_AUTHORIZATION_DISMISSED = "administrator authentication was cancelled or denied";
+
+/**
+ * Whether a package update ended because the person dismissed or refused the system password prompt, which needs no
+ * error message since they chose it.
+ *
+ * @param error The rejection from `updates_install_package`.
+ */
+export function packageAuthorizationDismissed(error: unknown): boolean {
+  return typeof error === "string" && error.trim() === PACKAGE_AUTHORIZATION_DISMISSED;
+}

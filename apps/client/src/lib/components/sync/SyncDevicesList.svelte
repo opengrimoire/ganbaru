@@ -21,6 +21,9 @@
     syncOwnDevice,
     syncQuarantinableAnchor,
   } from "$lib/sync/authority";
+  import { type DeviceNameInput, deviceNames, normalizeDeviceName, setDeviceName } from "$lib/sync/device-names.svelte";
+  import { syncDeviceGivenName } from "$lib/sync/status";
+  import { moveTextInputCaretToPointer } from "$lib/utils/text-input-caret";
   import { IDLE_SYNC_ACTIONS, runSyncAction, type SyncActionAccess, type SyncActionState } from "./sync-action-state";
 
   let {
@@ -119,6 +122,13 @@
   const openDevice = $derived(
     context.authority.devices.find((entry) => entry.device.deviceId === openDeviceId) ?? null,
   );
+  /** The name typed in the open device's dialog. */
+  let nameDraft = $state("");
+  const nameInput = $derived(normalizeDeviceName(nameDraft));
+  const nameChanged = $derived(
+    openDevice !== null && nameInput.ok
+      && draftTarget(openDevice, nameInput) !== (deviceNames()[openDevice.device.deviceId] ?? null),
+  );
 
   function hasActions(entry: SyncAuthorityDevice): boolean {
     const available = syncDeviceActions(context, entry);
@@ -126,10 +136,37 @@
       || (entry.device.ownDevice && takeAnchor) || linkedDeviceIds.includes(entry.device.deviceId);
   }
 
-  /** The row's short line: what kind of device it is, and whether it was removed or quarantined. */
+  /**
+   * The row's short line: this device's own name, what kind of device it is, and whether it was removed or
+   * quarantined.
+   */
   function stateLine(entry: SyncAuthorityDevice): string {
     const states = syncDeviceBadges(entry).filter((badge) => badge === "removed" || badge === "quarantined");
-    return [t(`sync.authority.kind.${entry.kind}`), ...states.map((badge) => syncDeviceBadgeLabel(t, badge))].join(", ");
+    const ownName = entry.device.ownDevice ? syncDeviceGivenName(entry.device) : null;
+    return [
+      ...(ownName ? [ownName] : []),
+      t(`sync.authority.kind.${entry.kind}`),
+      ...states.map((badge) => syncDeviceBadgeLabel(t, badge)),
+    ].join(", ");
+  }
+
+  function openDeviceDialog(entry: SyncAuthorityDevice): void {
+    nameDraft = syncDeviceGivenName(entry.device) ?? "";
+    openDeviceId = entry.device.deviceId;
+  }
+
+  /** The custom name the draft would store: null when it is empty or repeats the enrolled label. */
+  function draftTarget(entry: SyncAuthorityDevice, input: DeviceNameInput): string | null {
+    if (!input.ok || input.name === null || input.name === entry.device.deviceLabel) return null;
+    return input.name;
+  }
+
+  function saveName(entry: SyncAuthorityDevice): void {
+    const input = normalizeDeviceName(nameDraft);
+    if (!input.ok) return;
+    const target = draftTarget(entry, input);
+    setDeviceName(entry.device.deviceId, target);
+    nameDraft = target ?? entry.device.deviceLabel ?? "";
   }
 </script>
 
@@ -155,8 +192,8 @@
         <Icon size={17} strokeWidth={1.8} class="shrink-0 opacity-70" aria-hidden="true" />
       {/snippet}
       {#snippet actions()}
-        <button type="button" class={actionClass} onclick={() => { openDeviceId = entry.device.deviceId; }}>
-          {hasActions(entry) ? t("sync.manage") : t("sync.details")}
+        <button type="button" class={actionClass} onclick={() => openDeviceDialog(entry)}>
+          {t("sync.manage")}
         </button>
       {/snippet}
     </SettingsActionRow>
@@ -190,6 +227,29 @@
         <span class="rounded-sm bg-muted px-1.5">{syncDeviceBadgeLabel(t, badge)}</span>
       {/each}
     </div>
+    <form
+      class="flex min-w-0 items-center gap-2 px-1"
+      onsubmit={(event) => {
+        event.preventDefault();
+        if (nameChanged) saveName(entry);
+      }}
+    >
+      <input
+        class="field min-w-0 flex-1 px-2.5 text-left text-[0.8rem] font-medium text-foreground"
+        aria-label={t("sync.authority.deviceName")}
+        dir="auto"
+        value={nameDraft}
+        placeholder={entry.device.deviceLabel ?? t("sync.authority.unnamedDevice")}
+        onpointerdown={moveTextInputCaretToPointer}
+        oninput={(event) => { nameDraft = event.currentTarget.value; }}
+      />
+      <button type="submit" class={actionClass} disabled={!nameChanged}>{t("sync.authority.rename")}</button>
+    </form>
+    {#if !nameInput.ok}
+      <Notice class="px-1 text-[0.8rem] leading-5" message={t("sync.authority.deviceNameTooLong")} copy={false} />
+    {:else}
+      <p class="px-1 text-[0.8rem] leading-5 text-muted-foreground">{t("sync.authority.deviceNameHint")}</p>
+    {/if}
     {#if !mobileLayout && !context.authority.ownIsAdmin}
       <p class="px-1 text-[0.8rem] leading-5 text-muted-foreground">{t("sync.authority.notAdmin")}</p>
     {/if}

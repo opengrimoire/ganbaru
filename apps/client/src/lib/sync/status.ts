@@ -10,6 +10,7 @@ import type {
 import type { AppLocale } from "$lib/i18n/locales";
 import { formatDateTime, formatNumber, formatRelativeMinutes } from "$lib/i18n/formatters";
 import type { Translate, TranslationKey } from "$lib/i18n/translator.svelte";
+import { type DeviceNames, deviceNames } from "./device-names.svelte";
 import type { SyncPresentationRegistry } from "./presentation-registry";
 import type { ServerRole } from "./server-update";
 
@@ -93,10 +94,26 @@ export function canRequestSync(status: SyncStatusView): boolean {
  * @param device The device reference from the native side.
  * @param ownLabel Label for this device.
  * @param unknownLabel Label for a device whose name is unknown here.
+ * @param names Names the user gave their devices, which win over enrolled labels.
  */
-export function syncDeviceName(device: SyncDeviceRef, ownLabel: string, unknownLabel: string): string {
+export function syncDeviceName(
+  device: SyncDeviceRef,
+  ownLabel: string,
+  unknownLabel: string,
+  names: DeviceNames = deviceNames(),
+): string {
   if (device.ownDevice) return ownLabel;
-  return device.deviceLabel ?? unknownLabel;
+  return names[device.deviceId] ?? device.deviceLabel ?? unknownLabel;
+}
+
+/**
+ * The name a device shows to the other devices: the name the user gave it, else its enrolled label.
+ *
+ * @param device The device reference from the native side.
+ * @param names Names the user gave their devices.
+ */
+export function syncDeviceGivenName(device: SyncDeviceRef, names: DeviceNames = deviceNames()): string | null {
+  return names[device.deviceId] ?? device.deviceLabel;
 }
 
 /**

@@ -13,6 +13,7 @@ import {
   formatSyncTime,
   syncConflictLines,
   syncDeviceAcknowledgementLines,
+  syncDeviceGivenName,
   syncDeviceName,
   syncHeldLines,
   syncLastExchangeLabel,
@@ -148,6 +149,18 @@ describe("sync status presentation", () => {
       .toBe("Phone");
     expect(syncDeviceName({ deviceId: "c", deviceLabel: null, ownDevice: false }, "This device", "Another device"))
       .toBe("Another device");
+  });
+
+  it("prefers the name the user gave a device over its enrolled label", () => {
+    const names = { b: "Alice's phone", c: "Bob's laptop", a: "Desk" };
+    expect(syncDeviceName({ deviceId: "b", deviceLabel: "Phone", ownDevice: false }, "This device", "Another device", names))
+      .toBe("Alice's phone");
+    expect(syncDeviceName({ deviceId: "c", deviceLabel: null, ownDevice: false }, "This device", "Another device", names))
+      .toBe("Bob's laptop");
+    expect(syncDeviceName({ deviceId: "a", deviceLabel: "Laptop", ownDevice: true }, "This device", "Another device", names))
+      .toBe("This device");
+    expect(syncDeviceGivenName({ deviceId: "a", deviceLabel: "Laptop", ownDevice: true }, names)).toBe("Desk");
+    expect(syncDeviceGivenName({ deviceId: "d", deviceLabel: "Laptop", ownDevice: false }, names)).toBe("Laptop");
   });
 });
 

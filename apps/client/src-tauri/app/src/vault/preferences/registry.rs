@@ -8,7 +8,9 @@ use ganbaru_chat_contracts::config::{
     CHAT_SEND_KEY_VALUES, CHAT_TIMELINE_DENSITY_VALUES, MAX_IDLE_SESSION_TIMEOUT_SECONDS,
     MAX_TERMINAL_SCROLLBACK_LINES, MIN_IDLE_SESSION_TIMEOUT_SECONDS, MIN_TERMINAL_SCROLLBACK_LINES,
 };
+use ganbaru_contacts::validate_display_text;
 use ganbaru_sync::domains::preferences::ProfileImage;
+use ganbaru_sync_contracts::bounds::MAX_DEVICE_LABEL_BYTES;
 use serde_json::Value;
 
 /// Largest canonical JSON text of one portable value, matching the `vault_preferences` check.
@@ -22,6 +24,8 @@ pub(crate) const PATH_SEPARATOR: &str = ".";
 const PALETTE_LAST_INDEX: i64 = 31;
 /// Upper bound on projects that one per-child preference keeps entries for.
 const MAX_PROJECT_CHILDREN: u16 = 1024;
+/// Upper bound on devices that one per-child preference keeps entries for.
+const MAX_DEVICE_CHILDREN: u16 = 256;
 /// Upper bound on ids in one stored list.
 const MAX_LIST_ITEMS: usize = 4096;
 /// Upper bound on one stored id.
@@ -80,6 +84,11 @@ pub(crate) enum ValueRule {
     /// A profile picture reference, the one value shape the sync engine reads: the managed
     /// file path and its exact size, as [`ProfileImage`] parses it.
     ProfileImage,
+    /// Text other devices display, held to the rule enrolled device labels follow: not blank,
+    /// within the bound, and free of control, directional, and invisible characters.
+    DisplayText {
+        max_bytes: usize,
+    },
 }
 
 impl ValueRule {
@@ -113,6 +122,9 @@ impl ValueRule {
             }
             Self::Nullable(inner) => value.is_null() || inner.accepts(value),
             Self::ProfileImage => ProfileImage::from_json(value).is_some(),
+            Self::DisplayText { max_bytes } => value
+                .as_str()
+                .is_some_and(|text| validate_display_text(text, *max_bytes).is_ok()),
         }
     }
 }
@@ -164,6 +176,17 @@ const fn per_project(path: &'static str, rule: ValueRule) -> PreferenceSpec {
         scope: Scope::Portable,
         shape: Shape::PerChild {
             max_children: MAX_PROJECT_CHILDREN,
+        },
+        rule,
+    }
+}
+
+const fn per_device(path: &'static str, rule: ValueRule) -> PreferenceSpec {
+    PreferenceSpec {
+        path,
+        scope: Scope::Portable,
+        shape: Shape::PerChild {
+            max_children: MAX_DEVICE_CHILDREN,
         },
         rule,
     }
@@ -224,6 +247,12 @@ const CHAT_IDLE_SESSION_TIMEOUT_SECONDS: ValueRule = ValueRule::Integer {
 /// Every preference path the app reads or writes. Paths never nest inside one another.
 pub(crate) const REGISTRY: &[PreferenceSpec] = &[
     portable("profile.displayName", LABEL),
+    per_device(
+        "sync.deviceNames",
+        ValueRule::DisplayText {
+            max_bytes: MAX_DEVICE_LABEL_BYTES,
+        },
+    ),
     portable("profile.fullName", ValueRule::Text { max_bytes: 512 }),
     portable("profile.image", ValueRule::ProfileImage),
     portable("profile.useImage", BOOL),
@@ -508,7 +537,7 @@ mod tests {
         for key in device {
             assert!(device_spec(key).is_some(), "{key}");
         }
-        assert_eq!(specs(Scope::Portable).count(), 61);
+        assert_eq!(specs(Scope::Portable).count(), 62);
         assert_eq!(specs(Scope::Device).count(), 24);
     }
 
@@ -555,6 +584,43 @@ mod tests {
         let (spec, child) = portable_row(key).expect("Notes reads a registered preference");
         assert_eq!((spec.path, child), (key, None));
         assert!(spec.rule.accepts(&serde_json::json!("Alice")));
+    }
+
+    #[test]
+    fn preferences_device_names_take_one_row_per_device_id() {
+        let device_id = format!(
+            "{}{}",
+            ganbaru_sync_contracts::device_id::DEVICE_ID_PREFIX,
+            "a".repeat(
+                ganbaru_sync_contracts::device_id::DEVICE_ID_CHARS
+                    - ganbaru_sync_contracts::device_id::DEVICE_ID_PREFIX.len()
+            )
+        );
+        let key = format!("sync.deviceNames.{device_id}");
+        let (spec, child) = portable_row(&key).expect("every device id fits a row key");
+        assert_eq!(child, Some(device_id.as_str()));
+        assert!(validate_child_key(spec, &device_id).is_ok());
+        assert!(spec.rule.accepts(&serde_json::json!("Alice's laptop")));
+        assert!(
+            spec.rule
+                .accepts(&serde_json::json!("n".repeat(MAX_DEVICE_LABEL_BYTES)))
+        );
+        assert!(
+            !spec
+                .rule
+                .accepts(&serde_json::json!("n".repeat(MAX_DEVICE_LABEL_BYTES + 1)))
+        );
+        assert!(!spec.rule.accepts(&serde_json::json!(7)));
+        for refused in ["", "   ", "a\u{202E}b", "desk\u{0007}"] {
+            assert!(
+                !spec.rule.accepts(&serde_json::json!(refused)),
+                "{refused:?}"
+            );
+        }
+        assert!(
+            spec.rule
+                .accepts(&serde_json::json!("\u{1F468}\u{200D}\u{1F4BB} desk"))
+        );
     }
 
     #[test]

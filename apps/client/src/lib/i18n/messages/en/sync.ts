@@ -239,6 +239,10 @@ export const sync = {
     loadFailed: "Devices could not be loaded",
     thisDevice: "This device",
     unnamedDevice: "Unnamed device",
+    deviceName: "Device name",
+    rename: "Rename",
+    deviceNameHint: "Every linked device shows this name.",
+    deviceNameTooLong: "Use a shorter name.",
     kind: {
       desktop: "Computer",
       mobile: "Phone",

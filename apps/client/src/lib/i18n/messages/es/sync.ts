@@ -251,6 +251,10 @@ export const sync = {
     loadFailed: "No se pudieron cargar los dispositivos",
     thisDevice: "Este dispositivo",
     unnamedDevice: "Dispositivo sin nombre",
+    deviceName: "Nombre del dispositivo",
+    rename: "Renombrar",
+    deviceNameHint: "Todos los dispositivos vinculados muestran este nombre.",
+    deviceNameTooLong: "Usa un nombre más corto.",
     kind: {
       desktop: "Computadora",
       mobile: "Teléfono",

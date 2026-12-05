@@ -340,6 +340,10 @@
   );
   /** An enrolled device whose copy is ready can keep it as a vault of its own. */
   const recoverAvailable = $derived(status?.replicaReady === true && isCoordinatorClient);
+  /** Whether the settings layout shows anything about this device's own copy, so an empty group takes no gap. */
+  const settingsCopyContent = $derived(
+    status?.enrolled === true && (firstCopyPending || recoverAvailable || (platform === "android" && !status.replicaReady)),
+  );
   /** Whether the phone steps still show their loader instead of the steps or an error. */
   const phoneStepsLoading = $derived(
     !status?.pendingEnrollment && !(invitation && !qrViewLoading) && error === null,
@@ -1037,7 +1041,7 @@
     {/if}
     <fieldset
       disabled={pairingDisabled}
-      class={presentation === "settings"
+      class={presentation === "settings" && settingsCopyContent
         ? `m-0 flex min-w-0 flex-col gap-3 border-0 p-0 ${pairingDisabled ? "opacity-50" : ""}`
         : "contents"}
     >

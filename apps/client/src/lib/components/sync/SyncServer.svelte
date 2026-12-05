@@ -16,6 +16,7 @@
   import RefreshCw from "@lucide/svelte/icons/refresh-cw";
   import Settings2 from "@lucide/svelte/icons/settings-2";
   import SettingsActionRow from "$lib/components/settings/SettingsActionRow.svelte";
+  import DeviceAvatar, { SETTINGS_ROW_AVATAR_SIZE } from "$lib/components/updates/DeviceAvatar.svelte";
   import SettingsDialog from "$lib/components/settings/SettingsDialog.svelte";
   import Checkbox from "$lib/components/ui/Checkbox.svelte";
   import ConfirmDialog from "$lib/components/ui/ConfirmDialog.svelte";
@@ -25,18 +26,28 @@
   import { SERVER_GUIDE_URL, syncServerErrorLabel, syncServerLines } from "$lib/sync/server";
   import { IDLE_SYNC_ACTIONS, runSyncAction, type SyncActionAccess, type SyncActionState } from "./sync-action-state";
 
+  /**
+   * The vault's relay or anchor server. As a `row` it is one Settings row whose dialog adds the server or shows it; as
+   * a `device` it lists a connected server among the devices, with its details behind Manage, and lists nothing
+   * without one; `inline` shows the add form or the details in place, inside another dialog.
+   */
   let {
     buttonClass,
     canManage,
+    variant = "row",
     onAddStarted,
     onAddEnded,
+    onChanged,
   }: {
     buttonClass: string;
+    variant?: "row" | "device" | "inline";
     /** Whether this live admin desktop may add or remove the server. */
     canManage: boolean;
     /** Runs when an add starts, and after it ends either way; its outcome shows once `onAddEnded` settles. */
     onAddStarted?: () => void;
     onAddEnded?: () => Promise<void>;
+    /** Runs after the server was added or removed, with the message that reports it. */
+    onChanged?: (message: string) => void;
   } = $props();
 
   /** The text every anchor server setup code starts with. */
@@ -104,7 +115,7 @@
     event.preventDefault();
     const entered = code.trim();
     if (entered.length === 0) return;
-    await runSyncAction(actionAccess, "server", async () => {
+    const outcome = await runSyncAction(actionAccess, "server", async () => {
       onAddStarted?.();
       try {
         const step = await addSyncServer(entered, isAnchorCode && takeAnchor);
@@ -119,6 +130,7 @@
         await onAddEnded?.();
       }
     }, { success: addedMessage, failure: errorMessage, exclusive: true });
+    if (outcome.ok) onChanged?.(addedMessage(outcome.result));
   }
 
   function addedMessage(step: SyncServerAddStep): string {
@@ -134,12 +146,13 @@
 
   async function remove(): Promise<void> {
     removeConfirming = false;
-    await runSyncAction(actionAccess, "server", async () => {
+    const outcome = await runSyncAction(actionAccess, "server", async () => {
       const removal = await removeSyncServer();
       open = false;
       await refresh();
       return removal;
     }, { success: removedMessage, failure: errorMessage, exclusive: true });
+    if (outcome.ok) onChanged?.(removedMessage(outcome.result));
   }
 
   async function openGuide(url: string): Promise<void> {
@@ -155,13 +168,27 @@
   });
 </script>
 
-<div class="flex min-w-0 flex-col gap-2">
-  <SettingsActionRow label={t("sync.server.heading")} description={rowDescription} actions={serverButton} />
-  {#if loadFailed && !server}
-    <Notice class="px-1 text-[0.8rem] leading-5" message={t("sync.server.loadFailed")} copy={false} onRetry={refresh} />
+{#if variant === "row"}
+  <div class="flex min-w-0 flex-col gap-2">
+    <SettingsActionRow label={t("sync.server.heading")} description={rowDescription} actions={serverButton} />
+    {#if loadFailed && !server}
+      <Notice class="px-1 text-[0.8rem] leading-5" message={t("sync.server.loadFailed")} copy={false} onRetry={refresh} />
+    {/if}
+    {#if !open}{@render feedback()}{/if}
+  </div>
+{:else if variant === "device"}
+  {#if server || resuming || busy}
+    {@const name = server?.mode === "relay" ? t("syncDevices.relayServer") : server ? t("syncDevices.anchorServer") : t("sync.server.heading")}
+    <SettingsActionRow label={name} description={rowDescription} actions={serverButton}>
+      {#snippet icon()}
+        <DeviceAvatar kind={server?.mode === "relay" ? "relay" : "server"} label={name} size={SETTINGS_ROW_AVATAR_SIZE} />
+      {/snippet}
+    </SettingsActionRow>
   {/if}
   {#if !open}{@render feedback()}{/if}
-</div>
+{:else}
+  {@render body()}
+{/if}
 
 {#snippet serverButton()}
   <button type="button" class={buttonClass} disabled={!open && !server && !resuming && !busy && (loading || loadFailed)} onclick={() => { open = true; }}>
@@ -186,8 +213,7 @@
   {/if}
 {/snippet}
 
-{#if open}
-<SettingsDialog title={t("sync.server.heading")} onClose={() => { open = false; }}>
+{#snippet body()}
   {#if loadFailed && !server}
     <Notice class="px-1 text-[0.8rem] leading-5" message={t("sync.server.loadFailed")} copy={false} onRetry={refresh} />
   {:else if server && !resuming}
@@ -257,7 +283,12 @@
   </div>
 
   {@render feedback()}
-</SettingsDialog>
+{/snippet}
+
+{#if open}
+  <SettingsDialog title={t("sync.server.heading")} onClose={() => { open = false; }}>
+    {@render body()}
+  </SettingsDialog>
 {/if}
 
 {#if removeConfirming}

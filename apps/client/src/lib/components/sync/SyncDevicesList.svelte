@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { Snippet } from "svelte";
   import Settings2 from "@lucide/svelte/icons/settings-2";
   import type { SyncAuthorityDevice } from "$lib/api/sync";
   import DeviceAvatar, { SETTINGS_ROW_AVATAR_SIZE } from "$lib/components/updates/DeviceAvatar.svelte";
@@ -34,6 +35,8 @@
     removableDeviceIds,
     removeDisabled,
     onRemove,
+    serverDetails,
+    children,
   }: {
     buttonClass: string;
     context: SyncAuthorityContext;
@@ -42,6 +45,10 @@
     removableDeviceIds: readonly string[];
     removeDisabled: boolean;
     onRemove: (deviceId: string) => void;
+    /** The server connection, shown in the dialog of the server device. */
+    serverDetails?: Snippet;
+    /** Rows listed after the devices, such as a relay server. */
+    children?: Snippet;
   } = $props();
 
   type DeviceAction = "remove" | "quarantine" | "lift" | "promote";
@@ -207,6 +214,7 @@
       {/snippet}
     </SettingsActionRow>
   {/each}
+  {@render children?.()}
   {#if forceAnchor}
     <div class="flex min-w-0 flex-col gap-2">
       {#if lostAnchor}
@@ -261,6 +269,9 @@
     {/if}
     {#if !mobileLayout && !context.authority.ownIsAdmin}
       <p class="px-1 text-[0.8rem] leading-5 text-muted-foreground">{t("sync.authority.notAdmin")}</p>
+    {/if}
+    {#if entry.kind === "server" && serverDetails}
+      {@render serverDetails()}
     {/if}
     {#if hasActions(entry)}
       <div class="flex flex-wrap gap-2 px-1">

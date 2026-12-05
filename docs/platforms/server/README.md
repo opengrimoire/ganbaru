@@ -140,7 +140,7 @@ A setup code holds up to four addresses. Give the local one first, because many 
 
 A setup code works for 10 minutes and one vault. Print a new one when it expires.
 
-1. On a desktop that is an admin of the vault, open Settings > Data & Sync, and paste the code in the server section. A desktop that syncs with nothing yet can add one too.
+1. On a desktop that is an admin of the vault, open Settings > Data & Sync, choose **Add device**, switch the dialog title to **a server**, and paste the code. A desktop that syncs with nothing yet can add one too.
 2. For an anchor, keep **Make this server the anchor** checked. If the current anchor device is off, the desktop waits for it; once it is on, enter the same code again, or a new one if it expired.
 
 Every device then learns the server and dials it from any network.
@@ -180,7 +180,7 @@ A relay can also hand a shared space's sealed checkpoint to a person joining it.
 A new computer or phone, such as a work PC or one replacing every lost device, can join through an anchor server without meeting another device.
 
 1. Run `anchor setup` on the server for a fresh code.
-2. On the new computer, switch the first launch title to **a server**, or choose **Connect to a computer or server** in Settings > Data & Sync and switch the dialog title to **a server**. Paste the code. The server adds the computer as an admin and it copies the vault. On the first launch, a server that runs no vault yet receives this computer's vault instead and becomes its anchor.
+2. On the new computer, switch the first launch title to **a server**, or choose **Add device** in Settings > Data & Sync, switch the dialog title to **a server**, and choose to enter its setup code. Paste the code. The server adds the computer as an admin and it copies the vault. On the first launch, a server that runs no vault yet receives this computer's vault instead and becomes its anchor.
 3. On a phone, choose **Connect to a server** on the first launch or in Settings > Data & Sync, then scan the QR code `anchor setup` shows or paste its code. The copy replaces the vault on the phone, and anything already added there is backed up first. A phone cannot put its vault on an empty server yet; add the server from a desktop first.
 4. If the server refuses, for example because its admin key was removed, choose **Use the recovery kit instead** and enter the kit too.
 

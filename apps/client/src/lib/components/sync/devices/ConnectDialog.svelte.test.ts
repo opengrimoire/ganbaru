@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { flushSync, mount, tick, unmount } from "svelte";
+import { createRawSnippet, flushSync, mount, tick, unmount } from "svelte";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { VaultBootstrapOutcome } from "$lib/api/sync-devices";
 import ConnectDialog from "./ConnectDialog.svelte";
@@ -235,5 +235,90 @@ describe("ConnectDialog", () => {
     expect(target.querySelector<HTMLButtonElement>("#connect-tab-computer")?.disabled).toBe(true);
     finish(ACTIVATED);
     await vi.waitFor(() => expect(onServerActivated).toHaveBeenCalledOnce());
+  });
+});
+
+describe("ConnectDialog adding a device", () => {
+  let target: HTMLDivElement;
+  let component: ReturnType<typeof mount> | null = null;
+  const onClose = vi.fn();
+
+  const invite = createRawSnippet((device: () => "phone" | "computer") => ({
+    render: () => `<p data-invite>invite</p>`,
+    setup: (element) => {
+      $effect(() => element.setAttribute("data-invite", device()));
+    },
+  }));
+  const serverPanel = createRawSnippet(() => ({ render: () => `<p data-server-panel>server</p>` }));
+
+  function open(joinable: boolean): void {
+    target = document.createElement("div");
+    document.body.append(target);
+    component = mount(ConnectDialog, {
+      target,
+      props: {
+        sources: ["phone", "computer", "server"],
+        invite,
+        serverPanel,
+        joinable,
+        busy: false,
+        enrollmentCode: null,
+        error: null,
+        onSubmit: vi.fn(),
+        onEdit: vi.fn(),
+        onClose,
+        onServerActivated: vi.fn(),
+      },
+    });
+    flushSync();
+  }
+
+  function joinLink(): HTMLButtonElement | null {
+    return Array.from(target.querySelectorAll<HTMLButtonElement>("button")).find((button) => button.textContent?.includes("?")) ?? null;
+  }
+
+  beforeEach(() => {
+    onClose.mockReset();
+  });
+
+  afterEach(async () => {
+    if (component) await unmount(component);
+    target.remove();
+    component = null;
+  });
+
+  it("shows how each kind of device joins this vault, starting with a phone", () => {
+    open(false);
+    expect(target.querySelector("[data-invite]")?.getAttribute("data-invite")).toBe("phone");
+    target.querySelector<HTMLButtonElement>("#connect-tab-computer")?.click();
+    flushSync();
+    expect(target.querySelector("[data-invite]")?.getAttribute("data-invite")).toBe("computer");
+    target.querySelector<HTMLButtonElement>("#connect-tab-server")?.click();
+    flushSync();
+    expect(target.querySelector("[data-server-panel]")).not.toBeNull();
+    expect(target.querySelector("#pairing-code")).toBeNull();
+    expect(joinLink()).toBeNull();
+  });
+
+  it("lets a computer that does not sync yet enter another computer's code instead, and come back", async () => {
+    open(true);
+    target.querySelector<HTMLButtonElement>("#connect-tab-computer")?.click();
+    flushSync();
+    joinLink()?.click();
+    await tick();
+    flushSync();
+    expect(target.querySelector("#pairing-code")).not.toBeNull();
+    await vi.waitFor(() => expect(target.querySelector("[data-invite]")).toBeNull());
+    Array.from(target.querySelectorAll<HTMLButtonElement>("button")).find((button) => button.textContent?.trim() === "Back")?.click();
+    flushSync();
+    await vi.waitFor(() => expect(target.querySelector("#pairing-code")).toBeNull());
+    expect(target.querySelector("[data-invite]")).not.toBeNull();
+    expect(joinLink()).not.toBeNull();
+  });
+
+  it("closes from its own footer while a device panel shows", () => {
+    open(false);
+    Array.from(target.querySelectorAll<HTMLButtonElement>("button")).find((button) => button.textContent?.trim() === "Close")?.click();
+    expect(onClose).toHaveBeenCalledOnce();
   });
 });

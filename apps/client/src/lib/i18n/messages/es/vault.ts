@@ -269,13 +269,9 @@ export const syncDevices = {
   syncSettings: "Ajustes de sincronización",
   desktopDevice: "Computadora",
   androidDevice: "Teléfono",
-  createQr: "Mostrar código QR",
-  addDeviceDescription: "Usa tu bóveda en otro teléfono o computadora",
-  addDeviceAction: "Mostrar código",
-  enterCodeAction: "Escribir código",
-  enterCodeDescription: "Usa aquí una bóveda de otro dispositivo",
   addDevice: "Añadir dispositivo",
-  enterCode: "Conectar con una computadora o servidor",
+  joinComputer: "¿Ya usas Ganbaru en otra computadora? Escribe su código",
+  joinServer: "¿Ya tienes tu bóveda en un servidor? Escribe su código de configuración",
   connectTitle: "Conectar con",
   connectTitleYour: "Conectar con tu",
   computerSteps: {
@@ -283,6 +279,7 @@ export const syncDevices = {
     copy: "Copia su código",
     install: "Instala Ganbaru en tu computadora",
     goTo: "Ve a",
+    enterThisCode: "Escribe ahí este código",
   },
   phoneSteps: {
     install: "Instala Ganbaru en tu teléfono",
@@ -309,9 +306,6 @@ export const syncDevices = {
   enrollmentBusy: "Otro dispositivo espera aprobación en la otra computadora. Espera a que se responda e inténtalo de nuevo.",
   enrollmentReplaced: "La otra computadora creó un código nuevo. Usa el código nuevo para intentarlo de nuevo.",
   enrollmentGone: "Ese dispositivo dejó de esperar aprobación.",
-  qrDialogTitle: "Añadir dispositivo",
-  qrInstructions:
-    "Para conectar un teléfono, escanea este código QR en Ajustes > Datos. Para conectar otra computadora, copia el código e introdúcelo en Ajustes > Datos.",
   qrAlt: "Código QR para añadir un dispositivo",
   refreshesIn: (time: string) => `El código se renueva en ${time}`,
   refreshingCode: "Renovando código...",

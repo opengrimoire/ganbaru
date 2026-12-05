@@ -261,13 +261,9 @@ export const syncDevices = {
   syncSettings: "Sync settings",
   desktopDevice: "Desktop",
   androidDevice: "Phone",
-  createQr: "Show QR code",
-  addDeviceDescription: "Use your vault on another phone or computer",
-  addDeviceAction: "Show code",
-  enterCodeAction: "Enter code",
-  enterCodeDescription: "Use a vault from another device here",
   addDevice: "Add device",
-  enterCode: "Connect to a computer or server",
+  joinComputer: "Already use Ganbaru on another computer? Enter its code",
+  joinServer: "Already have your vault on a server? Enter its setup code",
   connectTitle: "Connect to",
   connectTitleYour: "Connect to your",
   computerSteps: {
@@ -275,6 +271,7 @@ export const syncDevices = {
     copy: "Copy its code",
     install: "Install Ganbaru on your computer",
     goTo: "Go to",
+    enterThisCode: "Enter this code there",
   },
   phoneSteps: {
     install: "Install Ganbaru on your phone",
@@ -301,9 +298,6 @@ export const syncDevices = {
   enrollmentBusy: "Another device is waiting for approval on the other computer. Wait until it is answered, then try again.",
   enrollmentReplaced: "The other computer created a new code. Use the new code to try again.",
   enrollmentGone: "That device stopped waiting for approval.",
-  qrDialogTitle: "Add device",
-  qrInstructions:
-    "To connect a phone, scan this QR code in Settings > Data. To connect another computer, copy the code and enter it in Settings > Data.",
   qrAlt: "QR code to add a device",
   refreshesIn: (time: string) => `Code refreshes in ${time}`,
   refreshingCode: "Refreshing code...",

@@ -1,5 +1,11 @@
+<script module lang="ts">
+  import type { ConnectSource } from "./ConnectSteps.svelte";
+
+  /** A tab of the connect dialog: a phone to add, another computer, or a server. */
+  export type ConnectDialogSource = "phone" | ConnectSource;
+</script>
 <script lang="ts">
-  import { onMount, tick } from "svelte";
+  import { onMount, tick, untrack, type Snippet } from "svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import {
     activateModalFocus,
@@ -7,14 +13,20 @@
     trapModalTabKey,
   } from "$lib/modal-focus";
   import ConnectSourceTabs from "./ConnectSourceTabs.svelte";
-  import ConnectSteps, { type ConnectSource } from "./ConnectSteps.svelte";
+  import ConnectSteps from "./ConnectSteps.svelte";
 
   /**
-   * Connects this computer to a vault it does not have yet, from Settings: through another
-   * computer's pairing code, or through the setup code an anchor server printed (see
-   * {@link ConnectSteps}).
+   * Connects devices from Settings, titled "Connect to" with a tab for each kind of device. A tab with a panel of
+   * its own (`invite` for a phone or another computer, `serverPanel` for a server) brings that device into this
+   * vault. Without one, or when the user asks to join instead, the tab uses another computer's pairing code or the
+   * setup code an anchor server printed to bring this computer into that vault (see {@link ConnectSteps}).
    */
   let {
+    sources = ["computer", "server"],
+    initialSource,
+    invite,
+    serverPanel,
+    joinable = false,
     busy,
     enrollmentCode,
     error,
@@ -23,6 +35,15 @@
     onClose,
     onServerActivated,
   }: {
+    /** The tabs, in order. */
+    sources?: readonly ConnectDialogSource[];
+    initialSource?: ConnectDialogSource;
+    /** Shows how a phone or another computer joins this vault. */
+    invite?: Snippet<[device: "phone" | "computer"]>;
+    /** Shows how a server joins this vault. */
+    serverPanel?: Snippet;
+    /** Whether the computer and server tabs also offer to bring this computer into their vault instead. */
+    joinable?: boolean;
     /** Whether a pairing code is being used, which the panel owns. */
     busy: boolean;
     /** The code to compare with the coordinator while it decides whether to admit this device. */
@@ -37,28 +58,51 @@
 
   const TAB_ID_PREFIX = "connect-tab";
   const PANEL_ID = "connect-dialog-panel";
+  const SOURCE_LABELS = {
+    phone: "syncDevices.connectTabs.phone",
+    computer: "syncDevices.connectTabs.computer",
+    server: "syncDevices.connectTabs.server",
+  } as const;
+  const CLOSE_CLASS = "inline-flex min-h-9 items-center justify-center rounded-md border border-border px-3 text-[0.8rem] font-medium hover:bg-accent";
 
   const { t } = getLocalization();
-  const sources = $derived<{ id: ConnectSource; label: string }[]>([
-    { id: "computer", label: t("syncDevices.connectTabs.computer") },
-    { id: "server", label: t("syncDevices.connectTabs.server") },
-  ]);
+  const tabSources = $derived(sources.map((id) => ({ id, label: t(SOURCE_LABELS[id]) })));
   let dialog = $state<HTMLDivElement | null>(null);
   let tabs = $state<{ handleKeydown: (event: KeyboardEvent) => boolean } | null>(null);
   let steps = $state<{ submit: () => void; focusField: () => Promise<void> } | null>(null);
-  let source = $state<ConnectSource>("computer");
+  let source = $state<ConnectDialogSource>(untrack(() => initialSource ?? sources[0] ?? "computer"));
+  /** Whether the shown tab brings this computer into the other device's vault instead of adding that device. */
+  let joining = $state(false);
   let serverBusy = $state(false);
   const anyBusy = $derived(busy || serverBusy);
+  /** Whether the shown tab has a panel of its own for adding the device. */
+  const ownPanel = $derived(
+    source === "phone" || (source === "computer" ? invite !== undefined : serverPanel !== undefined),
+  );
+  /** The code the steps ask for, or null while the tab shows its own panel. */
+  const stepsSource = $derived<ConnectSource | null>(source === "phone" || (ownPanel && !joining) ? null : source);
 
   function close(): void {
     if (!serverBusy) onClose();
   }
 
   /** Shows `next`, focusing its code field unless the keyboard chose it from the tabs. */
-  function choose(next: ConnectSource, fromKeyboard: boolean): void {
+  function choose(next: ConnectDialogSource, fromKeyboard: boolean): void {
     if (anyBusy) return;
     source = next;
+    joining = false;
+    onEdit();
     if (!fromKeyboard) void steps?.focusField();
+  }
+
+  async function setJoining(next: boolean): Promise<void> {
+    if (anyBusy) return;
+    joining = next;
+    onEdit();
+    if (next) {
+      await tick();
+      await steps?.focusField();
+    }
   }
 
   // The modal layer captures keys before the controls see them, so it routes them here.
@@ -74,7 +118,7 @@
       close();
       return;
     }
-    if (event.key === "Enter" && event.target instanceof HTMLInputElement) {
+    if (event.key === "Enter" && event.target instanceof HTMLInputElement && stepsSource !== null) {
       event.preventDefault();
       steps?.submit();
     }
@@ -113,7 +157,7 @@
       {t("syncDevices.connectTitle")}
       <ConnectSourceTabs
         bind:this={tabs}
-        {sources}
+        sources={tabSources}
         active={source}
         disabled={anyBusy}
         idPrefix={TAB_ID_PREFIX}
@@ -125,7 +169,7 @@
     <ConnectSteps
       bind:this={steps}
       bind:serverBusy
-      {source}
+      source={stepsSource}
       {busy}
       {enrollmentCode}
       {error}
@@ -136,15 +180,38 @@
       {onServerActivated}
     >
       {#snippet actions()}
-        <button
-          type="button"
-          class="inline-flex min-h-9 items-center justify-center rounded-md border border-border px-3 text-[0.8rem] font-medium hover:bg-accent"
-          disabled={anyBusy}
-          onclick={close}
-        >
-          {t("common.close")}
-        </button>
+        {#if ownPanel}
+          <button type="button" class={CLOSE_CLASS} disabled={anyBusy} onclick={() => void setJoining(false)}>
+            {t("common.back")}
+          </button>
+        {:else}
+          <button type="button" class={CLOSE_CLASS} disabled={anyBusy} onclick={close}>
+            {t("common.close")}
+          </button>
+        {/if}
       {/snippet}
+      <div class="flex min-w-0 flex-col gap-4">
+        {#if source === "server"}
+          {@render serverPanel?.()}
+        {:else}
+          {@render invite?.(source)}
+        {/if}
+        {#if joinable && source !== "phone"}
+          <button
+            type="button"
+            class="self-center text-[0.8rem] text-muted-foreground underline underline-offset-2 hover:text-foreground"
+            disabled={anyBusy}
+            onclick={() => void setJoining(true)}
+          >
+            {source === "computer" ? t("syncDevices.joinComputer") : t("syncDevices.joinServer")}
+          </button>
+        {/if}
+      </div>
     </ConnectSteps>
+    {#if stepsSource === null}
+      <div class="mt-5 flex justify-end">
+        <button type="button" class={CLOSE_CLASS} disabled={anyBusy} onclick={close}>{t("common.close")}</button>
+      </div>
+    {/if}
   </div>
 </div>

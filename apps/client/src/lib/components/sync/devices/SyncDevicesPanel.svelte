@@ -3,7 +3,6 @@
   import ArrowRight from "@lucide/svelte/icons/arrow-right";
   import CircleMinus from "@lucide/svelte/icons/circle-minus";
   import FolderOpen from "@lucide/svelte/icons/folder-open";
-  import Keyboard from "@lucide/svelte/icons/keyboard";
   import LoaderCircle from "@lucide/svelte/icons/loader-circle";
   import Network from "@lucide/svelte/icons/network";
   import Plus from "@lucide/svelte/icons/plus";
@@ -61,6 +60,7 @@
   import ConnectSourceTabs from "./ConnectSourceTabs.svelte";
   import NumberedStep, { stepCenteredBlockClass } from "$lib/components/ui/NumberedStep.svelte";
   import ConnectSteps, { type ConnectSource } from "./ConnectSteps.svelte";
+  import type { ConnectDialogSource } from "./ConnectDialog.svelte";
   import SettingsPath from "$lib/components/settings/SettingsPath.svelte";
   import {
     devicesPanelBusy,
@@ -121,7 +121,11 @@
   let deviceIdsAtInvitation = new Set(
     untrack(() => status?.devices.map((device) => device.deviceId) ?? []),
   );
-  let codeDialogVisible = $state(false);
+  /**
+   * The open Connect dialog of Settings and its first tab. `forRequest` marks a dialog opened only to answer a
+   * device that asked to join, which closes again once that request ends.
+   */
+  let addDialog = $state<{ source: ConnectDialogSource; forRequest: boolean } | null>(null);
   /** Whether the phone steps show the pairing QR code or its text code to paste on the phone. */
   let phoneCodeView = $state<"qr" | "code">("qr");
   /**
@@ -131,7 +135,6 @@
   let onboardingSource = $state<"phone" | ConnectSource>(untrack(() => platform === "android" ? "computer" : "phone"));
   let onboardingServerBusy = $state(false);
   let onboardingSteps = $state<{ focusField: () => Promise<void> } | null>(null);
-  let qrDialogVisible = $state(false);
   let activity = $state<DevicesPanelActivity>(untrack(() => initialDevicesPanelActivity(status !== null)));
   let activityRequest = 0;
   const busy = $derived(devicesPanelBusy(activity));
@@ -193,13 +196,14 @@
       || networkAccess?.state === "granted"
       || networkAccess?.state === "notRequired",
   );
-  /** Whether this desktop must allow phone connections through the firewall before another device can join. */
-  const networkAccessBlocksPairing = $derived(
-    desktopNetworkAccessSetting
-      && (networkAccess?.state === "authorizationRequired" || networkAccess?.state === "networkConfirmationRequired"),
-  );
-  /** Bumped to replay the flash on the Local network access setting, which re-creates the row. */
-  let networkFlash = $state(0);
+  /**
+   * The tabs of the Connect dialog: a phone or another computer when this computer can invite one, and a server
+   * while the vault has none and this computer may add one.
+   */
+  const addSources = $derived<ConnectDialogSource[]>([
+    ...(status?.canInvite ? (["phone", "computer"] as const) : status?.enrolled === false ? (["computer"] as const) : []),
+    ...(server === null && (!syncing || canManageServer) ? (["server"] as const) : []),
+  ]);
   const sync = getSync();
   const authorityState = getSyncAuthorityState();
   // The title bar control names the enrolled devices as Settings does, so it keeps their state current while it shows.
@@ -216,6 +220,11 @@
         anchorUnreachableSinceMs: sync.status.anchorUnreachableSinceMs,
       }
       : null,
+  );
+  /** Whether the anchor server is an enrolled device in the list, which then shows its connection too. */
+  const serverListed = $derived(
+    server?.mode === "anchor"
+      && (authorityContext?.authority.devices.some((entry) => entry.kind === "server" && entry.removedRevision === null) ?? false),
   );
   /** The enrolled devices the sync device list does not show already; the control lists every one. */
   const shownDevices = $derived(
@@ -386,10 +395,10 @@
     if (next.networkAccess) applyNetworkAccess(next.networkAccess);
     if (presentation === "settings" && platform === "desktop") {
       if (next.pendingEnrollment) {
-        qrDialogVisible = true;
-      } else if (qrDialogVisible && !invitation && !inviting && !error) {
+        addDialog ??= { source: "phone", forRequest: true };
+      } else if (addDialog?.forRequest && !invitation && !inviting && !error) {
         // A dialog opened only for a request that ended without an answer has nothing left to show.
-        qrDialogVisible = false;
+        addDialog = null;
       }
     }
     onStatusChange?.(next);
@@ -418,7 +427,7 @@
       await showInvitation();
     } else if (answered) {
       invitation = null;
-      if (presentation === "settings") qrDialogVisible = false;
+      if (presentation === "settings") addDialog = null;
     }
     try {
       await loadStatus();
@@ -443,18 +452,19 @@
     if (!status?.enrolled && !invitation && busy === null) await showInvitation();
   }
 
-  /** Closing the dialog while a device waits declines it rather than leaving it to time out. */
-  function closeInvitationDialog(): void {
-    if (busy === "approval") return;
+  /** Closing the Connect dialog while a device waits declines it rather than leaving it to time out. */
+  function closeAddDialog(): void {
+    if (busy === "approval" || busy === "pair") return;
     if (status?.pendingEnrollment) {
       // A failed decline means the request already ended, which is the outcome closing asks for.
       void respondToEnrollment(status.pendingEnrollment.requestId, false)
         .catch(() => undefined)
         .finally(() => void loadStatus().catch(() => undefined));
     }
-    qrDialogVisible = false;
+    addDialog = null;
     invitation = null;
     approvalError = null;
+    codeError = null;
   }
 
   /** Shows the sync state a finished server add left, read before the held view is released. */
@@ -504,19 +514,30 @@
   }
 
   /**
-   * Opens the pairing QR code, or flashes the Local network access setting when the firewall would keep the other
-   * device out, since the code cannot work until that is allowed.
+   * Opens the Connect dialog on its first tab. When this computer can invite, a fresh pairing code is made for the
+   * phone and computer tabs, whose steps start with allowing phone connections when the firewall still blocks them.
    */
-  function openInvitationDialog(): void {
-    if (networkAccessBlocksPairing) {
-      networkFlash += 1;
-      return;
+  function openAddDialog(): void {
+    const first = addSources[0];
+    if (!first) return;
+    addDialog = { source: first, forRequest: false };
+    error = null;
+    codeError = null;
+    if (!status?.canInvite) return;
+    if (desktopQrAvailable && !PairingQrCode) {
+      qrViewLoading = true;
+      void loadQrCode();
     }
-    qrDialogVisible = true;
     if (inviting) return;
     invitation = null;
-    error = null;
     void showInvitation();
+  }
+
+  /** Reports a server change and lists the vault's server as it now is. */
+  function serverChanged(message: string): void {
+    notice = message;
+    addDialog = null;
+    void loadServer();
   }
 
   async function updateNetworkAccess(grant: boolean): Promise<void> {
@@ -572,7 +593,7 @@
       enrollmentCode = await readEnrollmentCode(encoded);
       await enrollWithDesktop(encoded, deviceLabel);
       enrolled = await loadStatus();
-      codeDialogVisible = false;
+      addDialog = null;
       codeError = null;
     } catch (cause) {
       codeError = formatPairingCodeError(cause, t);
@@ -752,7 +773,7 @@
   }
 
   onMount(() => {
-    if (presentation === "control") void loadServer();
+    if (presentation !== "onboarding") void loadServer();
     if (presentation === "onboarding" && platform === "desktop" && desktopQrAvailable) void loadQrCode();
     const prepareOnboarding = (): void => {
       if (status && needsSyncedVaultCopy(status) && busy === null) {
@@ -779,6 +800,7 @@
           && hasNewEnrolledDevice(deviceIdsAtInvitation, next.devices)
         ) {
           invitation = null;
+          if (presentation === "settings") addDialog = null;
         }
       }).catch(() => undefined);
     }, 3_000);
@@ -806,7 +828,7 @@
   </div>
 {/snippet}
 
-{#snippet phonePanel(current: PairingStatus)}
+{#snippet invitePanel(current: PairingStatus, device: "phone" | "computer")}
   {#if desktopQrAvailable && (current.pendingEnrollment || (invitation && !qrViewLoading))}
     <!-- The same numbered steps as the other sources, with the firewall step first when this computer needs it. -->
     <div class="mx-auto flex w-full max-w-md min-w-0 flex-col items-center gap-4">
@@ -846,15 +868,30 @@
             </NumberedStep>
           {/if}
           <NumberedStep number={1 + offset} {total}>
-            <p class="min-w-0 pt-0.5 pb-4 text-sm leading-5 text-foreground">{t("syncDevices.phoneSteps.install")}</p>
+            <p class="min-w-0 pt-0.5 pb-4 text-sm leading-5 text-foreground">
+              {device === "phone" ? t("syncDevices.phoneSteps.install") : t("syncDevices.computerSteps.install")}
+            </p>
           </NumberedStep>
           <NumberedStep number={2 + offset} {total}>
             <p class="min-w-0 pt-0.5 pb-4 text-sm leading-5 text-foreground">
               {t("syncDevices.computerSteps.goTo")}
-              <SettingsPath trail={[t("settings.section.data"), t("syncDevices.heading")]} />
+              <SettingsPath trail={[t("settings.section.data"), t("sync.heading")]} />
             </p>
           </NumberedStep>
           <NumberedStep number={3 + offset} {total}>
+            {#if device === "computer"}
+              <!-- A computer has no camera to rely on, so it gets the text code alone. -->
+              <div class="min-w-0 flex-1 pt-0.5">
+                <p class="text-sm leading-5 text-foreground">{t("syncDevices.computerSteps.enterThisCode")}</p>
+                {#if PairingQrCode}
+                  <div class={cn("mt-4", stepCenteredBlockClass)}>
+                    <div class="w-full max-w-72">
+                      <PairingQrCode {invitation} view="code" onExpired={() => void showInvitation()} />
+                    </div>
+                  </div>
+                {/if}
+              </div>
+            {:else}
             <div class="min-w-0 flex-1 pt-0.5">
               <!-- The phone scans the QR code or pastes the text code, so the step names both as tabs, as the phone's own last step does. -->
               <p class="text-sm leading-5 text-foreground">
@@ -883,6 +920,7 @@
                 </div>
               {/if}
             </div>
+            {/if}
           </NumberedStep>
         </ol>
       {/if}
@@ -903,6 +941,25 @@
   {:else}
     {@render onboardingLoader()}
   {/if}
+{/snippet}
+
+{#snippet serverControls(variant: "row" | "device" | "inline")}
+  <SyncServer
+    buttonClass={platform === "android" ? `${buttonClass} min-h-12` : buttonClass}
+    {variant}
+    canManage={!syncing || canManageServer}
+    onAddStarted={() => { holdUnsynced = !syncing; }}
+    onAddEnded={releaseSyncView}
+    onChanged={serverChanged}
+  />
+{/snippet}
+
+{#snippet addInvite(device: "phone" | "computer")}
+  {#if status}{@render invitePanel(status, device)}{/if}
+{/snippet}
+
+{#snippet addServer()}
+  {@render serverControls("inline")}
 {/snippet}
 
 <section class={presentation === "control" ? "" : "flex flex-col gap-4"}>
@@ -929,23 +986,7 @@
     </h1>
   {/if}
   {#if presentation === "settings"}
-    <h2 class="px-1 text-[0.866667rem] font-semibold text-foreground">{t("syncDevices.heading")}</h2>
-    {#if desktopNetworkAccessSetting}
-      {#key networkFlash}
-        <div class={cn("rounded-md", networkFlash > 0 && "attention-flash")}>
-          <SwitchField
-            label={t("syncDevices.networkAccessHeading")}
-            description={networkAccessDescription}
-            checked={networkAccessEnabled}
-            disabled={controlsBusy || networkAccess?.state === "notRequired" || networkAccess?.state === "manualActionRequired"}
-            onChange={setNetworkAccess}
-          />
-        </div>
-      {/key}
-      {#if networkError}
-        <Notice class="px-1 text-[0.8rem] leading-5" message={networkError} />
-      {/if}
-    {/if}
+    <h2 class="px-1 text-[0.866667rem] font-semibold text-foreground">{t("sync.heading")}</h2>
   {/if}
 
   {#if busy === "status"}
@@ -963,7 +1004,36 @@
         removableDeviceIds={status.devices.map((device) => device.deviceId)}
         removeDisabled={controlsBusy || pairingDisabled}
         onRemove={(deviceId) => { confirmation = { kind: "remove", deviceId }; }}
+      >
+        {#snippet serverDetails()}
+          {#if serverListed}{@render serverControls("inline")}{/if}
+        {/snippet}
+        {#if !serverListed}{@render serverControls("device")}{/if}
+      </SyncDevicesList>
+    {:else if presentation === "settings" && (platform === "desktop" || syncing)}
+      {@render serverControls("device")}
+    {/if}
+    {#if platform === "desktop" && presentation === "settings" && addSources.length > 0}
+      <div class="flex px-1">
+        <button type="button" class={buttonClass} disabled={busy !== null && busy !== "invite"} onclick={openAddDialog}>
+          <Plus size={14} strokeWidth={1.9} class="shrink-0" aria-hidden="true" />
+          {t("syncDevices.addDevice")}
+        </button>
+      </div>
+    {:else if platform === "android" && presentation === "settings" && syncing && server === null && canManageServer}
+      {@render serverControls("row")}
+    {/if}
+    {#if presentation === "settings" && desktopNetworkAccessSetting}
+      <SwitchField
+        label={t("syncDevices.networkAccessHeading")}
+        description={networkAccessDescription}
+        checked={networkAccessEnabled}
+        disabled={controlsBusy || networkAccess?.state === "notRequired" || networkAccess?.state === "manualActionRequired"}
+        onChange={setNetworkAccess}
       />
+      {#if networkError}
+        <Notice class="px-1 text-[0.8rem] leading-5" message={networkError} />
+      {/if}
     {/if}
     <fieldset
       disabled={pairingDisabled}
@@ -1027,29 +1097,7 @@
       {/if}
     {/if}
 
-    {#if platform === "desktop" && presentation === "settings" && status.canInvite}
-      <SettingsActionRow
-        label={status.enrolled ? t("syncDevices.addDevice") : t("syncDevices.createQr")}
-        description={t("syncDevices.addDeviceDescription")}
-      >
-        {#snippet actions()}
-          <button type="button" class={buttonClass} disabled={controlsBusy} onclick={openInvitationDialog}>
-            <Plus size={14} strokeWidth={1.9} class="shrink-0" aria-hidden="true" />
-            {t("syncDevices.addDeviceAction")}
-          </button>
-        {/snippet}
-      </SettingsActionRow>
-      {#if !status.enrolled}
-        <SettingsActionRow label={t("syncDevices.enterCode")} description={t("syncDevices.enterCodeDescription")}>
-          {#snippet actions()}
-            <button type="button" class={buttonClass} disabled={busy !== null} onclick={() => { codeDialogVisible = true; error = null; codeError = null; }}>
-              <Keyboard size={14} strokeWidth={1.9} class="shrink-0" aria-hidden="true" />
-              {t("syncDevices.enterCodeAction")}
-            </button>
-          {/snippet}
-        </SettingsActionRow>
-      {/if}
-    {:else if !status.enrolled && platform === "desktop" && presentation === "onboarding"}
+    {#if !status.enrolled && platform === "desktop" && presentation === "onboarding"}
       <ConnectSteps
         bind:this={onboardingSteps}
         bind:serverBusy={onboardingServerBusy}
@@ -1065,7 +1113,7 @@
         onEdit={() => { codeError = null; }}
         onServerActivated={() => onActivated?.()}
       >
-        {@render phonePanel(status)}
+        {@render invitePanel(status, "phone")}
       </ConnectSteps>
     {:else if !status.enrolled && platform === "android" && presentation !== "control"}
       <!-- A phone joins only through a computer or a server, so it has no QR code of its own to show. -->
@@ -1176,8 +1224,6 @@
       </div>
     {/if}
     {#if presentation === "settings"}
-      <div class="my-3 h-px shrink-0 bg-border/50" aria-hidden="true"></div>
-      <h3 class="px-1 text-[0.866667rem] font-semibold text-foreground">{t("sync.heading")}</h3>
       {#if syncing}
         <SyncSection
           {buttonClass}
@@ -1188,14 +1234,6 @@
         />
       {:else}
         <SyncRecoveryKitSetup {buttonClass} printable={platform === "desktop"} />
-      {/if}
-      {#if syncing || platform === "desktop"}
-        <SyncServer
-          buttonClass={platform === "android" ? `${buttonClass} min-h-12` : buttonClass}
-          canManage={!syncing || canManageServer}
-          onAddStarted={() => { holdUnsynced = !syncing; }}
-          onAddEnded={releaseSyncView}
-        />
       {/if}
     {/if}
   {:else if error}
@@ -1234,76 +1272,22 @@
   {#if error && !errorShownInPlace}<Notice class={`px-1 text-[0.8rem] leading-5 ${presentation === "onboarding" ? "justify-center" : ""}`} message={error} />{/if}
 </section>
 
-{#if desktopQrAvailable && platform === "desktop" && qrDialogVisible && presentation === "settings"}
-  {#await import("./PairingQrDialog.svelte")}
-    <!-- Show the dialog frame immediately while the desktop-only QR dialog module loads. -->
-    <!-- svelte-ignore a11y_click_events_have_key_events -->
-    <!-- svelte-ignore a11y_no_static_element_interactions -->
-    <div class="fixed inset-0 z-90 flex items-center justify-center p-4" onclick={() => { qrDialogVisible = false; }}>
-      <div class="surface-backdrop absolute inset-0"></div>
-      <!-- svelte-ignore a11y_click_events_have_key_events -->
-      <div
-        class="relative z-10 flex max-h-full w-full max-w-md flex-col overflow-y-auto surface-dialog px-5 py-5 sm:px-8"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="pairing-qr-loading-title"
-        tabindex="-1"
-        onclick={(event) => event.stopPropagation()}
-      >
-        <div>
-          <div class="flex items-center justify-between gap-3">
-            <h2 id="pairing-qr-loading-title" class="min-w-0 text-base font-semibold text-foreground">
-              {t("syncDevices.qrDialogTitle")}
-            </h2>
-            <button
-              type="button"
-              class="flex size-8 shrink-0 items-center justify-center rounded-md text-xl leading-none text-muted-foreground hover:bg-accent hover:text-foreground"
-              aria-label={t("common.close")}
-              onclick={() => { qrDialogVisible = false; }}
-            >
-              &times;
-            </button>
-          </div>
-          <p class="mt-1 text-[0.866667rem] leading-5 text-muted-foreground">
-            {t("syncDevices.qrInstructions")}
-          </p>
-        </div>
-        <div class="mt-5 grid justify-items-center gap-3" role="status" aria-label={t("common.loading")}>
-          <div class="grid aspect-square w-full max-w-80 place-items-center bg-white">
-            <LoaderCircle size={28} strokeWidth={1.8} class="animate-spin text-black/45" aria-hidden="true" />
-          </div>
-          <div class="h-5" aria-hidden="true"></div>
-        </div>
-        <div class="mx-auto mt-3 min-h-9"></div>
-      </div>
-    </div>
-  {:then module}
-    {@const PairingQrDialog = module.default}
-    <PairingQrDialog
-      {invitation}
-      invitationError={inviting ? null : error}
-      pendingEnrollment={status?.pendingEnrollment ?? null}
-      approvalBusy={busy === "approval"}
-      {approvalError}
-      onRefresh={() => void showInvitation()}
-      onRetry={() => showInvitation()}
-      onRespondEnrollment={(approve) => void respondToPendingEnrollment(approve)}
-      onClose={closeInvitationDialog}
-    />
-  {/await}
-{/if}
-
-{#if desktopQrAvailable && platform === "desktop" && codeDialogVisible}
+{#if desktopQrAvailable && platform === "desktop" && presentation === "settings" && addDialog && status}
   {#await import("./ConnectDialog.svelte") then module}
     {@const ConnectDialog = module.default}
     <ConnectDialog
+      sources={addSources}
+      initialSource={addDialog.source}
+      invite={status.canInvite ? addInvite : undefined}
+      serverPanel={addSources.includes("server") ? addServer : undefined}
+      joinable={!status.enrolled}
       busy={busy === "pair"}
       {enrollmentCode}
       error={codeError}
       onSubmit={(code) => void acceptInvitation(code)}
       onEdit={() => { codeError = null; }}
-      onClose={() => { if (busy !== "pair") { codeDialogVisible = false; codeError = null; } }}
-      onServerActivated={() => { codeDialogVisible = false; onActivated?.(); }}
+      onClose={closeAddDialog}
+      onServerActivated={() => { addDialog = null; onActivated?.(); }}
     />
   {/await}
 {/if}

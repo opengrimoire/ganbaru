@@ -15,7 +15,7 @@ pub const MAX_DISPLAY_NAME_BYTES: usize = 160;
 /// Most anchor endpoints an invitation carries.
 pub const MAX_ANCHOR_ENDPOINTS: usize = 4;
 /// Largest DER TLS certificate an acceptance carries, so the acceptance fits one mailbox
-/// message. Handoff certificates are a few hundred bytes.
+/// message. Pairing certificates are a few hundred bytes.
 pub const MAX_ACCEPTANCE_TLS_CERTIFICATE_BYTES: usize = 4 * 1024;
 /// Most pending invitations one device has issued for one space.
 pub const MAX_PENDING_PER_SPACE: usize = 64;

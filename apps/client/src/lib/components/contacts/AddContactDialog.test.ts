@@ -28,7 +28,7 @@ vi.mock("$lib/platform", async (importOriginal) => {
   };
 });
 
-vi.mock("$lib/components/vault/handoff/MobilePairingScanner.svelte", () => ({
+vi.mock("$lib/components/sync/devices/MobilePairingScanner.svelte", () => ({
   default: (_anchor: unknown, props: { onError: (cause: unknown) => void }) => {
     scanner.fail = () => props.onError(new Error("camera busy"));
   },

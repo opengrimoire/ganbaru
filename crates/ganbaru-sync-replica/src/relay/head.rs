@@ -16,11 +16,6 @@ use crate::keys::SpaceKeys;
 use crate::now_ms;
 use crate::quarantine::Quarantine;
 use crate::records::{Peer, RecordExchange};
-use ganbaru_handoff::dial::LoopbackPolicy;
-use ganbaru_handoff::protocol::relay::{
-    RELAY_HEAD_PUT_DOMAIN, RelayRefusalCode, RelayRequest, RelayResponse, decode_relay_bytes,
-    encode_relay_bytes,
-};
 use ganbaru_sync::{
     AuthorizationView, Engine, JoinConfirmation, RelayKeys, SelectedHead, SpaceContext,
 };
@@ -28,6 +23,11 @@ use ganbaru_sync_contracts::relay::MAX_RELAY_HEAD_BYTES;
 use ganbaru_sync_contracts::{
     AdminKeyPair, HeadNonce, HeadRequest, LogHead, RelayHeadId, RelayHeadRecord, RelayProposalBody,
     RelayProposalRecord, SignedHeadRequest, SignedLogHead, SpaceId,
+};
+use ganbaru_sync_network::dial::LoopbackPolicy;
+use ganbaru_sync_network::protocol::relay::{
+    RELAY_HEAD_PUT_DOMAIN, RelayRefusalCode, RelayRequest, RelayResponse, decode_relay_bytes,
+    encode_relay_bytes,
 };
 use sqlx::{Connection as _, SqliteConnection, SqlitePool};
 use std::collections::{BTreeMap, BTreeSet};

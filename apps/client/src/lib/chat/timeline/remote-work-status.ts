@@ -1,6 +1,6 @@
 import type { ChatWorkAssignmentState } from "$lib/chat/contracts";
 
-/** The state a work row shows: a replicated work state, or starting while a linked desktop is about to claim it. */
+/** The state a work row shows: a replicated work state, or starting while an enrolled desktop is about to claim it. */
 export type RemoteWorkStatus = ChatWorkAssignmentState | "starting";
 
 /**
@@ -9,7 +9,7 @@ export type RemoteWorkStatus = ChatWorkAssignmentState | "starting";
  */
 export type RemoteWorkStatusIcon = "progress" | "question" | "approval" | "none";
 
-/** What a phone knows of the run a linked desktop executes for the work. */
+/** What a phone knows of the run an enrolled desktop executes for the work. */
 export interface RemoteWorkLiveView {
   /** Whether rows of the run show above the work row, which already show the work progressing. */
   rowsShown: boolean;

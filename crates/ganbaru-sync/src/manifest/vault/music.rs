@@ -1393,7 +1393,7 @@ const fn device(name: &'static str) -> DeviceTable {
     }
 }
 
-/// Music domain. Its commands run on linked replicas.
+/// Music domain. Its commands run on enrolled replicas.
 pub const DOMAIN: DomainManifest = DomainManifest {
     name: DOMAIN_NAME,
     table_ids: TableIdRange {

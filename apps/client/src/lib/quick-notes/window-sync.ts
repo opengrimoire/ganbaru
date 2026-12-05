@@ -49,7 +49,7 @@ export function touchesQuickNotes(tables: readonly string[]): boolean {
   return tables.some((table) => QUICK_NOTES_TABLES.has(table));
 }
 
-/** Runs `onChange` after another window or a linked device changes Quick notes. */
+/** Runs `onChange` after another window or an enrolled device changes Quick notes. */
 export async function listenForQuickNotesChanges(onChange: () => void): Promise<() => void> {
   const changed = (): void => {
     invalidateQuickNotesInitialSnapshot();

@@ -72,7 +72,7 @@ impl From<CertificateError> for DeviceCertificateError {
 pub struct DeviceCertificate {
     /// The person the device belongs to, whose key signs the certificate.
     pub person_key: PersonPublicKey,
-    /// Handoff device id.
+    /// Device id.
     pub device_id: String,
     /// Device key that signs the device's writer certificates and proposals.
     pub device_key: DevicePublicKey,

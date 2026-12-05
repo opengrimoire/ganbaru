@@ -126,7 +126,7 @@ export type SyncUpdateNeed = "none" | "this-device" | "elsewhere";
 
 /**
  * Reads who needs an update from the sync version projection, this device first since only its update is in reach.
- * A linked device or server that runs a newer build also means this device needs an update, even while both still
+ * An enrolled device or server that runs a newer build also means this device needs an update, even while both still
  * sync.
  *
  * @param versions The version problems the sync service reported.
@@ -219,7 +219,7 @@ function targetFor(targets: UpdateTargets, version: KnownVersion): KnownVersion 
 }
 
 /**
- * Lists the user's own linked devices, servers, and relay that run an older build than the newest version known, even
+ * Lists the user's own enrolled devices, servers, and relay that run an older build than the newest version known, even
  * while they still sync. A device that already refuses to sync is left to the sync section, which explains it, and a
  * device or relay whose version is unknown or unparsable is left out, as is a platform outside the app's releases.
  *

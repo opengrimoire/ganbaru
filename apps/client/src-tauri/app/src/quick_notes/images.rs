@@ -1,7 +1,7 @@
 //! Quick note image file commands. Images move as raw IPC bytes instead of data URLs; Android
 //! cannot send raw request bodies, so its imports carry base64 text instead.
 //!
-//! The owner and linked stable replicas may write image files, since both write Quick notes.
+//! The owner and enrolled stable replicas may write image files, since both write Quick notes.
 //! Files are content-addressed and verified, so a replica only ever adds images that match
 //! their names.
 

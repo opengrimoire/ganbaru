@@ -17,8 +17,8 @@ use super::{
     send_error, timeout_control,
 };
 use crate::hub::SyncHub;
-use ganbaru_handoff::pairing::{PairingManager, certificate_fingerprint};
-use ganbaru_handoff::protocol::{self, ControlMessage, read_served_control, write_control};
+use ganbaru_sync_network::pairing::{PairingManager, certificate_fingerprint};
+use ganbaru_sync_network::protocol::{self, ControlMessage, read_served_control, write_control};
 use std::collections::BTreeSet;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -324,7 +324,7 @@ mod tests {
     fn only_a_hello_opens_setup_without_a_certificate() {
         let hello = ControlMessage::AnchorHello {
             protocol_version: protocol::PROTOCOL_VERSION,
-            compatibility: protocol::HandoffCompatibility {
+            compatibility: protocol::SyncCompatibility {
                 app_version: "1.0.0".to_string(),
                 database_schema_sha256: "0".repeat(64),
             },

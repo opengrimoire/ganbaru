@@ -1,7 +1,7 @@
 import type {
   dataFolderError as enDataFolderError,
   language as enLanguage,
-  vaultHandoff as enVaultHandoff,
+  syncDevices as enSyncDevices,
   vaultSetup as enVaultSetup,
 } from "../en/vault";
 import type { MessageShape } from "../types";
@@ -173,8 +173,8 @@ export const vaultSetup = {
   sourceOpenError: "No se pudo abrir el código fuente. Visita github.com/opengrimoire/ganbaru en tu navegador.",
   continue: "Continuar",
   openFailed: "Ganbaru no pudo abrir tu bóveda; reintenta o reinicia la aplicación si continúa.",
-  openFailedLinking:
-    "Ganbaru no pudo abrir tu bóveda porque los datos de vinculación guardados en esta computadora están dañados o son de otra versión.",
+  openFailedPairing:
+    "Ganbaru no pudo abrir tu bóveda porque los datos de dispositivos de sincronización guardados en esta computadora están dañados o son de otra versión.",
   title: "Elige dónde guardar tus datos",
   defaultLocation: "Carpeta predeterminada",
   useDefaultFolder: "Continuar con la carpeta predeterminada",
@@ -220,12 +220,12 @@ export const dataFolderError = {
     "No se encontró la carpeta. Elige otra o importa una existente.",
   openElsewhere:
     "Esta carpeta está abierta en otra app de Ganbaru. Cierra esa app o elige otra carpeta.",
-  linkedAndroidNewVault:
-    "Este teléfono está vinculado a otros dispositivos. Desvincula primero este teléfono y luego empieza una bóveda nueva.",
-  linkedAndroid:
-    "Este teléfono está vinculado a otros dispositivos. Desvincula primero este teléfono y luego restaura.",
+  enrolledAndroidNewVault:
+    "Este teléfono se sincroniza con otros dispositivos. Quítalo primero de la sincronización y luego empieza una bóveda nueva.",
+  enrolledAndroid:
+    "Este teléfono se sincroniza con otros dispositivos. Quítalo primero de la sincronización y luego restaura.",
   anchorRollback:
-    "Esta computadora es el ancla de tus dispositivos vinculados y esta copia desharía cambios que ellos ya siguen. Traspasa el ancla o quita esos dispositivos y luego restaura.",
+    "Esta computadora es el ancla de tus otros dispositivos y esta copia desharía cambios que ellos ya siguen. Traspasa el ancla o quita esos dispositivos y luego restaura.",
   lostDatabase:
     "Faltan los datos de esta carpeta, así que no se abrió para no empezar de cero. Elige otra carpeta o importa una copia.",
   lostDatabaseMobile:
@@ -240,61 +240,61 @@ export const language = {
   spanishOption: "Español",
 } as const satisfies MessageShape<typeof enLanguage>;
 
-export const vaultHandoff = {
-  heading: "Dispositivos vinculados",
+export const syncDevices = {
+  heading: "Dispositivos",
   androidOnboardingTitle: "Conecta este teléfono",
   networkAccessDescription:
     "Permite que Ganbaru reciba conexiones de tu teléfono en esta red.",
   allowNetworkAccess: "Permitir conexión del teléfono",
   networkAccessConfirmTitle: "¿Permitir la conexión del teléfono?",
   networkAccessConfirmMessage:
-    "El firewall de Linux protege tu computadora de conexiones no deseadas. Ganbaru necesita su permiso para vincular tu teléfono con esta computadora mediante tu red local. Linux te pedirá tu contraseña, que Ganbaru nunca ve ni guarda.",
+    "El firewall de Linux protege tu computadora de conexiones no deseadas. Ganbaru necesita su permiso para sincronizar tu teléfono con esta computadora mediante tu red local. Linux te pedirá tu contraseña, que Ganbaru nunca ve ni guarda.",
   networkAccessNetworkConfirmMessage:
     "Permitiste las conexiones del teléfono en otra red que usa las mismas direcciones que esta. ¿Permitirlas también en esta red? Linux no te pedirá tu contraseña.",
-  networkAccessNetworkConfirmation: "Los dispositivos vinculados no pueden conectarse hasta que permitas esta red",
+  networkAccessNetworkConfirmation: "Tus dispositivos no pueden conectarse hasta que permitas esta red",
   networkAccessRevokeTitle: "¿Quitar el acceso a la red local?",
   networkAccessRevokeMessage:
-    "El firewall de Linux permite actualmente que los dispositivos vinculados se conecten con Ganbaru en esta red local. Linux te pedirá tu contraseña para quitar ese permiso. Ganbaru nunca ve ni guarda tu contraseña.",
+    "El firewall de Linux permite actualmente que tus dispositivos se conecten con Ganbaru en esta red local. Linux te pedirá tu contraseña para quitar ese permiso. Ganbaru nunca ve ni guarda tu contraseña.",
   networkAccessRevokeAction: "Quitar acceso",
   networkAccessHeading: "Acceso a la red local",
-  networkAccessAllowed: "Permite que los dispositivos vinculados se conecten a esta computadora",
+  networkAccessAllowed: "Permite que tus dispositivos se conecten a esta computadora",
   networkAccessNotRequired: "No se requiere permiso del firewall",
   networkAccessGranted: "Las conexiones del teléfono están permitidas en esta red.",
   networkAccessRevoked: "Se quitó el acceso para conectar el teléfono.",
   networkAccessManual:
     "Ganbaru no puede solicitar acceso a la red automáticamente en este sistema Linux",
-  notLinked: "No hay dispositivos vinculados",
+  noDevices: "No hay otros dispositivos",
   anchorServer: "Servidor ancla",
   relayServer: "Servidor relé",
   syncSettings: "Ajustes de sincronización",
   desktopDevice: "Computadora",
   androidDevice: "Teléfono",
-  createQr: "Mostrar código QR de vinculación",
-  linkDescription: "Usa tu bóveda en otro teléfono o computadora",
-  linkAction: "Mostrar código",
+  createQr: "Mostrar código QR",
+  addDeviceDescription: "Usa tu bóveda en otro teléfono o computadora",
+  addDeviceAction: "Mostrar código",
   enterCodeAction: "Escribir código",
   enterCodeDescription: "Usa aquí una bóveda de otro dispositivo",
-  linkAnotherDevice: "Vincular otro dispositivo",
+  addDevice: "Añadir dispositivo",
   enterCode: "Conectar con una computadora o servidor",
   connectTitle: "Conectar con",
   connectTitleYour: "Conectar con tu",
   computerSteps: {
     open: "En tu otra computadora, abre",
-    copy: "Copia su código de vinculación",
+    copy: "Copia su código",
     install: "Instala Ganbaru en tu computadora",
     goTo: "Ve a",
   },
   phoneSteps: {
     install: "Instala Ganbaru en tu teléfono",
   },
-  codePlaceholder: "Código de vinculación",
-  codeInvalid: "Ese código de vinculación no es válido. Copia uno nuevo de la otra computadora e inténtalo de nuevo.",
-  codeExpired: "Ese código de vinculación venció. Obtén uno nuevo de la otra computadora e inténtalo de nuevo.",
+  codePlaceholder: "Código",
+  codeInvalid: "Ese código no es válido. Copia uno nuevo de la otra computadora e inténtalo de nuevo.",
+  codeExpired: "Ese código venció. Obtén uno nuevo de la otra computadora e inténtalo de nuevo.",
   connectAction: "Conectar",
   connectingAction: "Conectando…",
-  copyCode: "Copiar código de vinculación",
-  codeCopied: "Código de vinculación copiado",
-  copyCodeFailed: "No se pudo copiar el código de vinculación.",
+  copyCode: "Copiar código",
+  codeCopied: "Código copiado",
+  copyCodeFailed: "No se pudo copiar el código.",
   enrollmentApprovalTitle: "¿Aprobar este dispositivo?",
   enrollmentApprovalInstructions:
     "Apruébalo solo si el otro dispositivo muestra este mismo código",
@@ -303,16 +303,16 @@ export const vaultHandoff = {
   enrollmentDecline: "Rechazar",
   enrollmentWaitingTitle: "Confirma en tu otro dispositivo",
   enrollmentWaiting: "Apruébalo ahí si muestra este mismo código",
-  enrollmentDeclined: "La otra computadora rechazó este dispositivo. Obtén ahí un código de vinculación nuevo e inténtalo de nuevo.",
+  enrollmentDeclined: "La otra computadora rechazó este dispositivo. Obtén ahí un código nuevo e inténtalo de nuevo.",
   enrollmentUnanswered:
-    "La otra computadora no aprobó este dispositivo a tiempo. Mantén abierto su código de vinculación e inténtalo de nuevo.",
+    "La otra computadora no aprobó este dispositivo a tiempo. Mantén abierto su código e inténtalo de nuevo.",
   enrollmentBusy: "Otro dispositivo espera aprobación en la otra computadora. Espera a que se responda e inténtalo de nuevo.",
-  enrollmentReplaced: "La otra computadora creó un código de vinculación nuevo. Usa el código nuevo para intentarlo de nuevo.",
+  enrollmentReplaced: "La otra computadora creó un código nuevo. Usa el código nuevo para intentarlo de nuevo.",
   enrollmentGone: "Ese dispositivo dejó de esperar aprobación.",
-  qrDialogTitle: "Conectar otro dispositivo",
+  qrDialogTitle: "Añadir dispositivo",
   qrInstructions:
-    "Para conectar un teléfono, escanea este código QR en Ajustes > Datos. Para conectar otra computadora, copia el código de vinculación e introdúcelo en Ajustes > Datos.",
-  qrAlt: "Código QR de vinculación",
+    "Para conectar un teléfono, escanea este código QR en Ajustes > Datos. Para conectar otra computadora, copia el código e introdúcelo en Ajustes > Datos.",
+  qrAlt: "Código QR para añadir un dispositivo",
   refreshesIn: (time: string) => `El código se renueva en ${time}`,
   refreshingCode: "Renovando código...",
   scanQr: "Escanear código QR de la computadora",
@@ -321,12 +321,12 @@ export const vaultHandoff = {
   codeMode: {
     scan: "Escanea",
     paste: "pega",
-    pairingCode: "el código de vinculación",
+    pairingCode: "el código",
     serverCode: "el código que muestra",
   },
-  continueWithoutLinking: "Continuar sin vincular",
-  unlinkedNotice: "Tus datos no tendrán una copia en ningún otro lugar hasta que configures la sincronización o un respaldo en Ajustes > Datos.",
-  unlinkedNoticeAcknowledge: "Entendido",
+  skipForNow: "Omitir por ahora",
+  skipNotice: "Tus datos no tendrán una copia en ningún otro lugar hasta que configures la sincronización o un respaldo en Ajustes > Datos.",
+  skipNoticeAcknowledge: "Entendido",
   continue: "Continuar",
   connectTabs: {
     phone: "tu teléfono",
@@ -367,75 +367,75 @@ export const vaultHandoff = {
     },
   },
   copyHere: "Copiar la bóveda a este dispositivo",
-  copyHereDescription: "Este dispositivo está vinculado. Copia aquí la bóveda vinculada para empezar a sincronizarla.",
-  copied: "La bóveda vinculada ya está en este dispositivo.",
-  copyInProgress: "La bóveda vinculada ya se está copiando a este dispositivo.",
-  firstCopyTitle: "¿Copiar la bóveda vinculada a este dispositivo?",
+  copyHereDescription: "Copia aquí la bóveda sincronizada para empezar a sincronizar este dispositivo.",
+  copied: "La bóveda sincronizada ya está en este dispositivo.",
+  copyInProgress: "La bóveda sincronizada ya se está copiando a este dispositivo.",
+  firstCopyTitle: "¿Copiar la bóveda sincronizada a este dispositivo?",
   firstCopyAndroid:
-    "La bóveda vinculada reemplaza la bóveda de este teléfono, cuyos datos no se pueden combinar con ella. Ganbaru guarda una copia de la bóveda reemplazada en este teléfono, que puedes exportar o eliminar en Ajustes > Datos.",
+    "La bóveda sincronizada reemplaza la bóveda de este teléfono, cuyos datos no se pueden combinar con ella. Ganbaru guarda una copia de la bóveda reemplazada en este teléfono, que puedes exportar o eliminar en Ajustes > Datos.",
   firstCopyDesktop:
-    "Ganbaru copia la bóveda vinculada en su propia carpeta de esta computadora. Tu bóveda actual no cambia y sigue en la lista de bóvedas.",
+    "Ganbaru copia la bóveda sincronizada en su propia carpeta de esta computadora. Tu bóveda actual no cambia y sigue en la lista de bóvedas.",
   firstCopyConfirm: "Copiar bóveda",
-  linkFolder: "Carpeta para la bóveda vinculada",
-  linkFolderDefault: "Ubicación predeterminada",
-  chooseLinkFolder: "Elegir carpeta",
-  useDefaultLinkFolder: "Usar predeterminada",
+  joinFolder: "Carpeta para la bóveda sincronizada",
+  joinFolderDefault: "Ubicación predeterminada",
+  chooseJoinFolder: "Elegir carpeta",
+  useDefaultJoinFolder: "Usar predeterminada",
   retry: "Reintentar",
   cancel: "Cancelar transferencia",
-  unlink: "Desvincular dispositivo",
-  unlinkTitle: "¿Desvincular este dispositivo?",
-  unlinkMessage:
+  remove: "Quitar dispositivo",
+  removeTitle: "¿Quitar este dispositivo?",
+  removeMessage:
     "El dispositivo deja de sincronizarse con esta bóveda. Cada dispositivo conserva los datos que ya tiene.",
   recover: "Conservar esta copia como bóveda propia",
   recoverTitle: "¿Conservar esta copia como bóveda propia?",
   recoverMessage:
-    "Usa esto solo si la computadora coordinadora ya no volverá a estar disponible. Este dispositivo olvida a su coordinador y a sus dispositivos vinculados, y conserva esta copia como su propia bóveda. Los cambios hechos en otros dispositivos ya no se sincronizarán con ella.",
-  workingCopy: "Copiando la bóveda vinculada a este dispositivo...",
-  linkedTitle: (device: string) => `${device} está vinculado`,
-  linkedDescription: "Tus dispositivos ya se sincronizan entre sí",
-  linkedDetail: "Vinculado",
+    "Usa esto solo si la computadora con la que se sincroniza este dispositivo ya no volverá a estar disponible. Este dispositivo deja de sincronizarse con tus otros dispositivos y conserva esta copia como su propia bóveda. Los cambios hechos en otros dispositivos ya no se sincronizarán con ella.",
+  workingCopy: "Copiando la bóveda sincronizada a este dispositivo...",
+  addedTitle: (device: string) => `Se añadió ${device}`,
+  addedDescription: "Tus dispositivos ya se sincronizan entre sí",
+  syncedDetail: "Sincronizado",
   versionDetail: (version: string) => `Versión ${version}`,
-  unlinked: "Dispositivo desvinculado.",
+  removed: "Dispositivo quitado.",
   revokedByCoordinator:
-    "Este dispositivo fue desvinculado por la computadora coordinadora. Su copia de la bóveda se queda en este dispositivo, pero ya no se sincroniza.",
+    "La computadora con la que se sincronizaba este dispositivo lo quitó de la sincronización. Su copia de la bóveda se queda en este dispositivo, pero ya no se sincroniza.",
   recovered: "Esta copia ahora es una bóveda propia en este dispositivo.",
   localBackup:
-    "Cuando la bóveda vinculada reemplaza la bóveda de este teléfono, Ganbaru guarda una copia de la reemplazada en Ajustes > Datos.",
-  failed: "Falló la acción del dispositivo vinculado.",
+    "Cuando la bóveda sincronizada reemplaza la bóveda de este teléfono, Ganbaru guarda una copia de la reemplazada en Ajustes > Datos.",
+  failed: "Falló la acción del dispositivo.",
   blockerChat: "Termina o detén el trabajo activo de Chat antes de mover la bóveda.",
   blockerTerminal: "Cierra las terminales de Chat en ejecución antes de mover la bóveda.",
   blockerFocus: "Termina o detén la sesión activa de Pomodoro antes de mover la bóveda.",
   blockerTransfer: "Termina o reintenta primero la transferencia actual de la bóveda.",
-  thisDeviceNeedsUpdate: "Este dispositivo necesita una actualización antes de vincularse con una versión más reciente de Ganbaru.",
-  otherDeviceNeedsUpdate: "El dispositivo o servidor con el que vinculas necesita una actualización para funcionar con esta versión de Ganbaru.",
+  thisDeviceNeedsUpdate: "Este dispositivo necesita una actualización antes de sincronizarse con una versión más reciente de Ganbaru.",
+  otherDeviceNeedsUpdate: "El dispositivo o servidor con el que sincronizas necesita una actualización para funcionar con esta versión de Ganbaru.",
   incompatibleVersions:
-    "Actualiza Ganbaru en ambos dispositivos antes de vincular o transferir datos. Sus formatos de datos son diferentes.",
+    "Actualiza Ganbaru en ambos dispositivos antes de sincronizar o transferir datos. Sus formatos de datos son diferentes.",
   differentCoordinator:
-    "Este dispositivo está vinculado con otra computadora. Desvincúlalo antes de conectarlo con una computadora diferente.",
-  linkedVaultInactive:
-    "Hay otra bóveda abierta en este dispositivo, así que la vinculación está en pausa. Vuelve a abrir la bóveda vinculada para reanudarla.",
+    "Este dispositivo se sincroniza con otra computadora. Quítalo de la sincronización antes de conectarlo con una computadora diferente.",
+  syncedVaultInactive:
+    "Hay otra bóveda abierta en este dispositivo, así que la sincronización está en pausa. Vuelve a abrir la bóveda sincronizada para reanudarla.",
   coordinatorVaultInactive:
-    "La computadora coordinadora tiene otra bóveda abierta. Abre allí la bóveda vinculada y reintenta.",
+    "La computadora con la que se sincroniza este dispositivo tiene otra bóveda abierta. Abre allí la bóveda sincronizada y reintenta.",
   replacedVaultBackupFailed:
-    "La bóveda vinculada no se copió porque este dispositivo no tiene espacio para guardar una copia de su bóveda actual. Libera espacio y reintenta.",
-  linkFolderNotEmpty: "La carpeta elegida no está vacía. Elige una carpeta vacía para la bóveda vinculada.",
-  linkFolderInsideVault:
-    "La carpeta elegida está dentro de otra bóveda. Elige una carpeta fuera de cualquier bóveda para la bóveda vinculada.",
+    "La bóveda sincronizada no se copió porque este dispositivo no tiene espacio para guardar una copia de su bóveda actual. Libera espacio y reintenta.",
+  joinFolderNotEmpty: "La carpeta elegida no está vacía. Elige una carpeta vacía para la bóveda sincronizada.",
+  joinFolderInsideVault:
+    "La carpeta elegida está dentro de otra bóveda. Elige una carpeta fuera de cualquier bóveda para la bóveda sincronizada.",
   bundleRequestLimit:
     "Este dispositivo pidió la bóveda demasiadas veces en la última hora. Espera un rato y vuelve a intentarlo.",
   deviceKeyMissing:
-    "Falta la clave de vinculación de este dispositivo en el llavero del sistema. Desvincula este dispositivo si está vinculado, restablece la sincronización en cada una de sus bóvedas, reinicia Ganbaru y vuelve a vincularlo.",
+    "Falta la clave de sincronización de este dispositivo en el llavero del sistema. Si este dispositivo se sincroniza, quítalo de la sincronización, restablece la sincronización en cada una de sus bóvedas, reinicia Ganbaru y vuelve a añadirlo.",
   identityResetMessage:
-    "¿Empezar la sincronización de nuevo en este dispositivo? Tus datos se quedan aquí y las claves de su identidad anterior dejan de usarse, pero se desvinculan todos tus dispositivos vinculados a esta bóveda y los proyectos compartidos quedan como copias personales. Al vincular este dispositivo con otro se copia aquí esa bóveda, así que los cambios que nunca envió quedan solo en la copia de la bóveda en uso.",
-  identityResetDone: "Se restableció la sincronización; reinicia Ganbaru para crear una clave de vinculación nueva.",
+    "¿Empezar la sincronización de nuevo en este dispositivo? Tus datos se quedan aquí y las claves de su identidad anterior dejan de usarse, pero se quitan todos tus dispositivos que sincronizan esta bóveda y los proyectos compartidos quedan como copias personales. Al añadir este dispositivo a otro se copia aquí esa bóveda, así que los cambios que nunca envió quedan solo en la copia de la bóveda en uso.",
+  identityResetDone: "Se restableció la sincronización; reinicia Ganbaru para crear una clave de sincronización nueva.",
   identityResetFailed: "No se pudo restablecer la sincronización",
   deviceKeyUnavailable:
-    "No se pudo leer la clave de vinculación de este dispositivo desde el llavero del sistema. Desbloquea el llavero o vuelve a iniciar sesión y reintenta.",
-  linkingDisabled:
-    "La vinculación de dispositivos está desactivada en este dispositivo porque no se pudieron leer sus datos de vinculación guardados. Tu bóveda sigue funcionando aquí; reinicia la aplicación y, si continúa, vuelve a vincular el dispositivo.",
+    "No se pudo leer la clave de sincronización de este dispositivo desde el llavero del sistema. Desbloquea el llavero o vuelve a iniciar sesión y reintenta.",
+  pairingDisabled:
+    "Añadir dispositivos está desactivado en este dispositivo porque no se pudieron leer sus datos de dispositivos de sincronización guardados. Tu bóveda sigue funcionando aquí; reinicia la aplicación y, si continúa, vuelve a añadir el dispositivo.",
   coordinatorBusy:
-    "La computadora coordinadora está atendiendo demasiadas conexiones en este momento. Espera un momento y reintenta.",
+    "La computadora con la que se sincroniza este dispositivo está atendiendo demasiadas conexiones en este momento. Espera un momento y reintenta.",
   unreachable:
-    "Este dispositivo no pudo comunicarse con la computadora coordinadora. Mantén ambas aplicaciones abiertas en la misma red local y reintenta.",
-  unknownError: "No se pudo abrir la vinculación de dispositivos.",
-} as const satisfies MessageShape<typeof enVaultHandoff>;
+    "Este dispositivo no pudo comunicarse con la computadora con la que se sincroniza. Mantén ambas aplicaciones abiertas en la misma red local y reintenta.",
+  unknownError: "No se pudieron abrir los dispositivos.",
+} as const satisfies MessageShape<typeof enSyncDevices>;

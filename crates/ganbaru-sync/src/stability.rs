@@ -6,7 +6,7 @@
 //! without an active writer, or whose writer has no operation with a known context,
 //! acknowledges nothing. Retired, removed, and forked writers never acknowledge. The counted set
 //! is the devices enrolled and not removed in the selected authorization log. A dormant device
-//! is not counted, and neither is a device whose enrollment time is unknown: it must be linked
+//! is not counted, and neither is a device whose enrollment time is unknown: it must be enrolled
 //! again before it holds stability. The anchor counts like any member and is never dormant.
 //! Nothing here is stored: the coordinator recomputes it every pass.
 
@@ -30,12 +30,12 @@ pub struct CountedDevice {
     pub device_id: String,
     /// When the device was enrolled, or `None` when that time is unknown. Dormancy counts from
     /// here while the device has no operation.
-    pub linked_at_ms: Option<u64>,
+    pub enrolled_at_ms: Option<u64>,
     /// Whether the device is the anchor of the selected chain, which is never dormant.
     pub anchor: bool,
 }
 
-/// Whether the coordinator counts a linked device toward stability.
+/// Whether the coordinator counts an enrolled device toward stability.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DeviceStanding {
     /// The device is counted.
@@ -44,7 +44,7 @@ pub enum DeviceStanding {
     /// returns.
     Dormant,
     /// The enrollment time is unknown, which is unsupported state: the device is neither
-    /// counted nor dormant until it is linked again.
+    /// counted nor dormant until it is enrolled again.
     RelinkRequired,
 }
 
@@ -113,7 +113,7 @@ impl Engine {
                 let device_id: String = row.try_get(0)?;
                 let revision = stored_u64(row.try_get(1)?, "enrollment revision")?;
                 let stored: Option<i64> = row.try_get(2)?;
-                let linked_at_ms = match stored {
+                let enrolled_at_ms = match stored {
                     Some(at) => Some(stored_u64(at, "operation storage time")?),
                     None if revision == 0 => charter_ms,
                     None => None,
@@ -121,7 +121,7 @@ impl Engine {
                 Ok(CountedDevice {
                     anchor: device_id == anchor_device_id,
                     device_id,
-                    linked_at_ms,
+                    enrolled_at_ms,
                 })
             })
             .collect()
@@ -172,11 +172,11 @@ async fn device_acknowledgement(
     let last_stored_ms = last_stored
         .map(|at| stored_u64(at, "operation storage time"))
         .transpose()?;
-    let standing = match device.linked_at_ms {
+    let standing = match device.enrolled_at_ms {
         _ if device.anchor => DeviceStanding::Counted,
         None => DeviceStanding::RelinkRequired,
-        Some(linked_at_ms) => {
-            let active_since = last_stored_ms.unwrap_or(linked_at_ms);
+        Some(enrolled_at_ms) => {
+            let active_since = last_stored_ms.unwrap_or(enrolled_at_ms);
             if now_ms.saturating_sub(active_since) > DORMANCY_MS {
                 DeviceStanding::Dormant
             } else {

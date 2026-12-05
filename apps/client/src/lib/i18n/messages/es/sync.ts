@@ -8,7 +8,7 @@ export const sync = {
     syncing: "Sincronizando...",
     offline: "Esperando a tu otro dispositivo",
     paused: "En pausa",
-    waiting_for_identity: "Esperando a que tu otro dispositivo confirme el vínculo",
+    waiting_for_identity: "Esperando a que tu otro dispositivo confirme este",
     error: "La sincronización se detuvo por un error",
   },
   role: {
@@ -29,11 +29,11 @@ export const sync = {
   versions: {
     thisDevice: "Este dispositivo necesita una actualización",
     device: (device: string) => `${device} necesita una actualización`,
-    devices: "Algunos dispositivos vinculados necesitan una actualización",
+    devices: "Algunos de tus dispositivos necesitan una actualización",
     server: "Tu servidor necesita una actualización",
     relay: "Tu relé necesita una actualización",
     newer: {
-      linkedDevice: "Este dispositivo necesita una actualización para sincronizar con un dispositivo vinculado que usa una versión más reciente.",
+      enrolledDevice: "Este dispositivo necesita una actualización para sincronizar con uno de tus dispositivos que usa una versión más reciente.",
       anchorServer: "Este dispositivo necesita una actualización para sincronizar con tu servidor ancla.",
       relay: "Este dispositivo necesita una actualización para sincronizar con tu relé.",
       heldOperations: "Este dispositivo necesita una actualización para aplicar cambios hechos en una versión más reciente.",
@@ -83,13 +83,13 @@ export const sync = {
   pauseDescription: "Tus cambios se quedan en este dispositivo y se envían al reanudar",
   pauseFailed: "No se pudo cambiar el ajuste de sincronización",
   errorDetail: "La sincronización se detuvo por un error.",
-  writerLimit: "Este dispositivo creó más identidades de sincronización de las permitidas, así que el coordinador rechaza sus cambios nuevos. Se quedan en este dispositivo.",
+  writerLimit: "Este dispositivo creó más identidades de sincronización de las permitidas, así que la computadora con la que se sincroniza rechaza sus cambios nuevos. Se quedan en este dispositivo.",
   deviceNeedsUpdate: "Este dispositivo necesita una actualización para seguir sincronizando con el servidor ancla.",
-  forkClaimUnproven: "La computadora a la que está vinculado este dispositivo dice que sus cambios chocan con otra copia, pero no muestra pruebas. Este dispositivo conserva sus cambios y sigue sincronizándose con tus otros dispositivos. Si sigue pasando, revisa esa computadora.",
+  forkClaimUnproven: "La computadora con la que se sincroniza este dispositivo dice que sus cambios chocan con otra copia, pero no muestra pruebas. Este dispositivo conserva sus cambios y sigue sincronizándose con tus otros dispositivos. Si sigue pasando, revisa esa computadora.",
   clockAhead: (device: string) =>
     `El reloj de ${device} va adelantado respecto a este dispositivo. Sus ediciones ganan los cambios en conflicto hasta que los relojes coincidan, así que revisa su fecha y hora.`,
   clockAheadOwn: "Algunas ediciones de este dispositivo se hicieron con su reloj adelantado. Ganan los cambios en conflicto hasta que pase esa hora.",
-  coordinatorRemoved: "La computadora a la que está vinculado este dispositivo se quitó de la bóveda, así que este dispositivo ya no le envía cambios. Sigue sincronizándose con tus otros dispositivos. Para seguir trabajando con esta copia, vincula este dispositivo a otra computadora o recupera esta copia local.",
+  coordinatorRemoved: "La computadora con la que se sincroniza este dispositivo se quitó de la bóveda, así que este dispositivo ya no le envía cambios. Sigue sincronizándose con tus otros dispositivos. Para seguir trabajando con esta copia, añade este dispositivo a otra computadora o recupera esta copia local.",
   bootstrapRequired: "Este dispositivo estuvo fuera demasiado tiempo para ponerse al día. Tus cambios aquí siguen llegando a tu dispositivo principal. Para volver a recibir cambios, obtén una copia nueva de la bóveda.",
   bootstrapAction: "Obtener una copia nueva",
   bootstrapConfirmTitle: "¿Obtener una copia nueva de la bóveda?",
@@ -97,8 +97,8 @@ export const sync = {
   bootstrapCopied: "Este dispositivo tiene una copia nueva de la bóveda.",
   uncounted: {
     dormant: (device: string) =>
-      `La sincronización ya no espera a ${device}, que lleva mucho tiempo sin sincronizarse. Cuando vuelva, contará de nuevo y, como mucho, necesitará una copia nueva. No lo vincules de nuevo: eso convierte sus ediciones no enviadas en cambios tardíos.`,
-    relinkRequired: (device: string) => `Vuelve a vincular ${device} para que pueda sincronizarse.`,
+      `La sincronización ya no espera a ${device}, que lleva mucho tiempo sin sincronizarse. Cuando vuelva, contará de nuevo y, como mucho, necesitará una copia nueva. No lo añadas de nuevo: eso convierte sus ediciones no enviadas en cambios tardíos.`,
+    addAgainRequired: (device: string) => `Vuelve a añadir ${device} para que pueda sincronizarse.`,
   },
   acknowledgement: {
     last: (device: string, time: string) => `Última confirmación de ${device}: ${time}`,
@@ -254,7 +254,7 @@ export const sync = {
     unnamedDevice: "Dispositivo sin nombre",
     deviceName: "Nombre del dispositivo",
     rename: "Renombrar",
-    deviceNameHint: "Todos los dispositivos vinculados muestran este nombre.",
+    deviceNameHint: "Todos tus dispositivos muestran este nombre.",
     deviceNameTooLong: "Usa un nombre más corto.",
     kind: {
       desktop: "Computadora",
@@ -325,7 +325,7 @@ export const sync = {
     qrLabel: "Código QR del código del kit de recuperación",
     replace: "Reemplazar kit de recuperación",
     replaceTitle: "Reemplazar el kit de recuperación",
-    replaceMessage: "El kit que guardaste antes deja de funcionar. Guarda el kit nuevo antes de vincular otro dispositivo.",
+    replaceMessage: "El kit que guardaste antes deja de funcionar. Guarda el kit nuevo antes de añadir otro dispositivo.",
     createFailed: "No se pudo crear el kit de recuperación",
     loadFailed: "No se pudo cargar el kit de recuperación",
     adminOnly: "Solo una computadora administradora puede mostrarlo o reemplazarlo",
@@ -337,11 +337,11 @@ export const sync = {
     rotateDescription: "Si alguien más pudo ver tu kit impreso, escribe su código para reemplazarlo por un kit nuevo. El código anterior deja de funcionar cuando el ancla confirma el kit nuevo.",
     rotateSubmit: "Reemplazar kit",
     rotateTitle: "Reemplazar el kit impreso",
-    rotateMessage: "El código anterior deja de funcionar cuando el ancla confirma el kit nuevo, y no abre los datos cifrados después de eso. Guarda el kit nuevo de inmediato. Si otra persona reemplaza el kit con el código anterior primero, su kit gana, y tendrás que restablecer la sincronización y vincular tus dispositivos de nuevo.",
+    rotateMessage: "El código anterior deja de funcionar cuando el ancla confirma el kit nuevo, y no abre los datos cifrados después de eso. Guarda el kit nuevo de inmediato. Si otra persona reemplaza el kit con el código anterior primero, su kit gana, y tendrás que restablecer la sincronización y añadir tus dispositivos de nuevo.",
     rotateFailed: "No se pudo reemplazar el kit. Revisa el código e inténtalo de nuevo.",
     useDescription: "Escribe un código de kit para hacer administradora a esta computadora",
     useSubmit: "Usar kit",
-    forceDescription: "El ancla no responde. Escribe un código de kit para hacer que esta computadora sea administradora y el ancla sin ella. El ancla anterior se quita de la bóveda y hay que vincularla de nuevo.",
+    forceDescription: "El ancla no responde. Escribe un código de kit para hacer que esta computadora sea administradora y el ancla sin ella. El ancla anterior se quita de la bóveda y hay que añadirla de nuevo.",
     forceSubmit: "Usar el kit y tomar el ancla",
     forceDone: "Esta computadora ahora es administradora y el ancla.",
     forcePartial: "Esta computadora ahora es el ancla. Algunos cambios de dispositivos siguen pendientes y terminarán solos. Revisa la lista de dispositivos.",
@@ -405,7 +405,7 @@ export const sync = {
   storage: {
     reserve: "Los registros de sincronización llenaron el espacio reservado para ellos, así que solo se guardan registros de recuperación y de disputas.",
     stopped: "Los registros de sincronización llenaron el espacio reservado para ellos, así que no se guardan registros nuevos.",
-    resumeHint: "Libera espacio en disco y reanuda. Restablecer la sincronización en la computadora coordinadora también los borra.",
+    resumeHint: "Libera espacio en disco y reanuda. Restablecer la sincronización en la computadora con la que se sincronizan tus dispositivos también los borra.",
     resume: "Reanudar sincronización",
     resumeFailed: "No se pudo reanudar la sincronización",
     alertDevice: (device: string, size: string) => `${device} envió una cantidad inusual de registros de sincronización (${size}).`,
@@ -499,8 +499,8 @@ export const sync = {
   reset: {
     action: "Restablecer sincronización",
     title: "Restablecer sincronización",
-    message: "¿Desvincular todos tus dispositivos y empezar la sincronización de nuevo con los datos de esta computadora? Habrá que volver a vincular cada uno de tus dispositivos, y los proyectos que compartes con otras personas quedan aquí como copias personales; las demás personas y sus dispositivos no se ven afectados. Esta computadora conserva sus claves de dispositivo y de administración, así que restablecer no reemplaza claves que pudieron copiarse de ella.",
+    message: "¿Quitar todos tus dispositivos de la sincronización y empezar de nuevo con los datos de esta computadora? Habrá que volver a añadir cada uno de tus dispositivos, y los proyectos que compartes con otras personas quedan aquí como copias personales; las demás personas y sus dispositivos no se ven afectados. Esta computadora conserva sus claves de dispositivo y de administración, así que restablecer no reemplaza claves que pudieron copiarse de ella.",
     failed: "No se pudo restablecer la sincronización",
-    done: "Se restableció la sincronización. Vuelve a vincular tus otros dispositivos.",
+    done: "Se restableció la sincronización. Vuelve a añadir tus otros dispositivos.",
   },
 } as const satisfies MessageShape<typeof enSync>;

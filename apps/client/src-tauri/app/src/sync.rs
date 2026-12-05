@@ -20,6 +20,7 @@ pub(crate) mod devices;
 pub(crate) mod headless;
 pub(crate) mod host;
 pub(crate) mod key_protection;
+pub(crate) mod lan;
 mod recovery;
 mod recovery_kit;
 pub(crate) mod server;
@@ -51,8 +52,8 @@ pub(crate) use server::{SyncServerError, VaultRelay, ensure_syncing, vault_relay
 pub(crate) use service::{
     SyncRuntime, bootstrap_coordinator_allowed, bootstrap_members, ensure_device_key,
     member_admission_source, member_hub, peer_hints, quiesced_sync, read_peer_book,
-    release_runtime_handle, resume_after_vault_handoff, seal_quiesced, setup,
-    stop_for_vault_handoff, sync_files,
+    release_runtime_handle, resume_after_vault_replacement, seal_quiesced, setup,
+    stop_for_vault_replacement, sync_files,
 };
 #[cfg(desktop)]
 pub(crate) use service::{

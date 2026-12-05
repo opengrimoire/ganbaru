@@ -193,7 +193,7 @@ export function directConversationRows(
     row.conversation.kind === "direct" && (needle === "" || row.title.toLocaleLowerCase(locale).includes(needle)));
 }
 
-/** What the rail shows for one private conversation a linked computer has yet to found. */
+/** What the rail shows for one private conversation an enrolled computer has yet to found. */
 export interface PrivateStartRow {
   start: PrivateStart;
   /** The channel name, or the other person's name for a direct conversation. */
@@ -211,14 +211,14 @@ export function privateStartRows(view: Pick<PrivateConversations, "starts">, unk
 }
 
 /**
- * Whether a new private conversation here is recorded as a start that one of the person's linked computers founds,
+ * Whether a new private conversation here is recorded as a start that one of the person's enrolled computers founds,
  * rather than founded on this device.
  */
-export function startsOnLinkedDesktop(view: Pick<PrivateConversations, "route">): boolean {
-  return view.route === "linked_desktop";
+export function startsOnEnrolledDesktop(view: Pick<PrivateConversations, "route">): boolean {
+  return view.route === "enrolled_desktop";
 }
 
-/** Whether a start of the direct conversation with `personKey` waits for a linked computer or for its conversation to arrive, so asking again adds nothing. */
+/** Whether a start of the direct conversation with `personKey` waits for an enrolled computer or for its conversation to arrive, so asking again adds nothing. */
 export function directStartWaiting(view: Pick<PrivateConversations, "starts">, personKey: string): boolean {
   return view.starts.some((start) => start.kind === "direct" && start.failure === null && start.people[0]?.personKey === personKey);
 }

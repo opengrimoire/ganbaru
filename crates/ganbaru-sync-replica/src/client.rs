@@ -9,16 +9,16 @@ use super::wire::{
     forked_from_wire, hash_from_wire, hash_to_wire, ops_from_wire, ops_to_wire, proposed_from_wire,
     vector_from_wire, vector_to_wire, writer_from_wire,
 };
-use ganbaru_handoff::protocol::{
-    ControlMessage, MAX_SYNC_HASHES, MemberEndpoint, PROTOCOL_VERSION, PeerBuild, SYNC_PAGE_BYTES,
-    SyncProbe, SyncRefusal, SyncRefusalCode, SyncSettledProposal, decode_sync_proposal,
-    encode_sync_proposal, sync_proposal_is_newer,
-};
 use ganbaru_sync::{
     Engine, EvidenceOutcome, EvidenceRefusal, SpaceContext, StoreOutcome, StoreRefusal, SyncError,
 };
 use ganbaru_sync_contracts::{
     Digest32, Envelope, ProposalRejection, Seq, SignedProposal, SpaceId, VersionVector, WriterId,
+};
+use ganbaru_sync_network::protocol::{
+    ControlMessage, MAX_SYNC_HASHES, MemberEndpoint, PROTOCOL_VERSION, PeerBuild, SYNC_PAGE_BYTES,
+    SyncProbe, SyncRefusal, SyncRefusalCode, SyncSettledProposal, decode_sync_proposal,
+    encode_sync_proposal, sync_proposal_is_newer,
 };
 use sqlx::SqlitePool;
 use std::collections::{BTreeMap, BTreeSet};
@@ -236,7 +236,7 @@ impl<T: SyncTransport> ClientSession<'_, T> {
             listening: self
                 .listening
                 .iter()
-                .take(ganbaru_handoff::protocol::MAX_COORDINATOR_ENDPOINTS)
+                .take(ganbaru_sync_network::protocol::MAX_COORDINATOR_ENDPOINTS)
                 .cloned()
                 .collect(),
             build: self.build.cloned(),

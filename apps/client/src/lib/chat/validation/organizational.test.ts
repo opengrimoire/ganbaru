@@ -3,7 +3,7 @@ import {
   parseChatConversationPeople,
   parseChatCustomAgentRemoval,
   parseChatDirectConversationPage,
-  parseChatLinkedProviderStatus,
+  parseChatDeviceProviderStatus,
   parseChatMessageReference,
   parseChatReplyThreadPage,
   parseChatReviewQueue,
@@ -307,7 +307,7 @@ describe("parseChatCustomAgentRemoval", () => {
   });
 });
 
-describe("parseChatLinkedProviderStatus", () => {
+describe("parseChatDeviceProviderStatus", () => {
   const statusWire = {
     deviceId: "device:desk",
     available: true,
@@ -323,8 +323,8 @@ describe("parseChatLinkedProviderStatus", () => {
     usageLimits: null,
   };
 
-  it("reads the status a linked desktop shares", () => {
-    const status = parseChatLinkedProviderStatus(statusWire);
+  it("reads the status an enrolled desktop shares", () => {
+    const status = parseChatDeviceProviderStatus(statusWire);
     expect(status.deviceId).toBe("device:desk");
     expect(status.available).toBe(true);
     expect(status.models.map((model) => model.displayName)).toEqual(["GPT-5"]);
@@ -332,9 +332,9 @@ describe("parseChatLinkedProviderStatus", () => {
   });
 
   it("refuses a status without its availability or with a malformed model", () => {
-    expect(() => parseChatLinkedProviderStatus({ ...statusWire, available: "yes" })).toThrow();
-    expect(() => parseChatLinkedProviderStatus({ ...statusWire, models: [{ id: "gpt-5" }] })).toThrow();
-    expect(() => parseChatLinkedProviderStatus({ ...statusWire, deviceId: "" })).toThrow();
+    expect(() => parseChatDeviceProviderStatus({ ...statusWire, available: "yes" })).toThrow();
+    expect(() => parseChatDeviceProviderStatus({ ...statusWire, models: [{ id: "gpt-5" }] })).toThrow();
+    expect(() => parseChatDeviceProviderStatus({ ...statusWire, deviceId: "" })).toThrow();
   });
 });
 

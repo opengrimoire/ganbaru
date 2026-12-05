@@ -8,12 +8,12 @@
 use super::*;
 use crate::service::space_pass::child_enrollment::cut;
 use crate::wire::proposed_from_wire;
-use ganbaru_handoff::protocol::encode_sync_proposal;
 use ganbaru_sync_contracts::ids::ID_BYTES;
 use ganbaru_sync_contracts::signing::DEVICE_PROPOSAL_DOMAIN;
 use ganbaru_sync_contracts::{
     DeviceKeyPair, Digest32, PersonAdmit, PersonDevice, ScopeRoot, SpaceMembership, tls_fingerprint,
 };
+use ganbaru_sync_network::protocol::encode_sync_proposal;
 
 mod adopted;
 #[cfg(desktop)]

@@ -1,6 +1,6 @@
 //! Founds a shared space on the coordinator: the bind of a scope root in the log the root lives
 //! in, the personal log or the log of a shared space this device anchors, the charter of the new
-//! space, and the enrollment of every linked device. The collaboration share command asks for it
+//! space, and the enrollment of every enrolled device. The collaboration share command asks for it
 //! after checking that the build opens the scope kind.
 
 use super::{SpaceState, Spaces, shared_session};
@@ -11,12 +11,12 @@ use crate::service::host::SyncHost;
 use crate::service::{Session, acquire, blocking, tls_fingerprint};
 use crate::writer::{ActiveWriter, KeptFounding, ensure_device_key};
 use ganbaru_contacts::PersonPublicKey;
-use ganbaru_handoff::pairing::PairingManager;
 use ganbaru_sync::{AuthorizationView, SpaceContext};
 use ganbaru_sync_contracts::{
     AdminKeyPair, AdminPublicKey, Charter, ChildSpace, Digest32, Entry, ScopeRoot, SetRole,
     SignedCharter, SignedProposal, SpaceId, SpaceKind, SpaceMembership, sign_charter,
 };
+use ganbaru_sync_network::pairing::PairingManager;
 use std::collections::BTreeSet;
 use tokio::sync::oneshot;
 
@@ -714,7 +714,7 @@ async fn kept_charter<H: SyncHost>(
         // Replaced below by the key of the new space, which the id does not depend on.
         anchor_admin_key: AdminPublicKey::from_bytes(*device.public_key().as_bytes()),
         recovery_admin_key: personal_view.kit_admin_key,
-        discovery_key: *ganbaru_handoff::discovery::DiscoveryKey::generate()?.as_bytes(),
+        discovery_key: *ganbaru_sync_network::discovery::DiscoveryKey::generate()?.as_bytes(),
         created_at_ms: i64::try_from(now).map_err(|_| "the clock is out of range".to_string())?,
     };
     let space = charter

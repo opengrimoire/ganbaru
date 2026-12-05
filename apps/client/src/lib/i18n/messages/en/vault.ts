@@ -165,8 +165,8 @@ export const vaultSetup = {
   sourceOpenError: "Could not open the source code. Visit github.com/opengrimoire/ganbaru in your browser.",
   continue: "Continue",
   openFailed: "Ganbaru could not open your vault; retry, or restart the app if this persists.",
-  openFailedLinking:
-    "Ganbaru could not open your vault because this computer's saved device linking data is damaged or comes from another version.",
+  openFailedPairing:
+    "Ganbaru could not open your vault because this computer's saved sync device data is damaged or comes from another version.",
   title: "Choose where to store your data",
   defaultLocation: "Default folder",
   useDefaultFolder: "Continue with the default folder",
@@ -212,12 +212,12 @@ export const dataFolderError = {
     "Folder not found. Choose another or import an existing one.",
   openElsewhere:
     "This folder is open in another Ganbaru app. Close that app or choose another folder.",
-  linkedAndroidNewVault:
-    "This phone is linked to other devices. Unlink this phone first, then start a new vault.",
-  linkedAndroid:
-    "This phone is linked to other devices. Unlink this phone first, then restore.",
+  enrolledAndroidNewVault:
+    "This phone syncs with other devices. Remove it from sync first, then start a new vault.",
+  enrolledAndroid:
+    "This phone syncs with other devices. Remove it from sync first, then restore.",
   anchorRollback:
-    "This computer anchors your linked devices and this copy would undo changes they already follow. Hand the anchor over or remove those devices, then restore.",
+    "This computer anchors your other devices and this copy would undo changes they already follow. Hand the anchor over or remove those devices, then restore.",
   lostDatabase:
     "This folder's data is missing, so it wasn't opened to avoid starting over empty. Choose another folder or import a copy.",
   lostDatabaseMobile:
@@ -232,61 +232,61 @@ export const language = {
   spanishOption: "Spanish",
 } as const;
 
-export const vaultHandoff = {
-  heading: "Linked devices",
+export const syncDevices = {
+  heading: "Devices",
   androidOnboardingTitle: "Connect this phone",
   networkAccessDescription:
     "Allow Ganbaru to receive connections from your phone on this network.",
   allowNetworkAccess: "Allow phone connection",
   networkAccessConfirmTitle: "Allow phone connection?",
   networkAccessConfirmMessage:
-    "Your Linux firewall protects your computer from unwanted connections. Ganbaru needs its permission to link your phone with this computer over your local network. Linux will ask for your password, which Ganbaru never sees or stores.",
+    "Your Linux firewall protects your computer from unwanted connections. Ganbaru needs its permission to sync your phone with this computer over your local network. Linux will ask for your password, which Ganbaru never sees or stores.",
   networkAccessNetworkConfirmMessage:
     "You allowed phone connections on another network that uses the same addresses as this one. Allow them on this network too? Linux will not ask for your password.",
-  networkAccessNetworkConfirmation: "Linked devices cannot connect until you allow this network",
+  networkAccessNetworkConfirmation: "Your devices cannot connect until you allow this network",
   networkAccessRevokeTitle: "Remove local network access?",
   networkAccessRevokeMessage:
-    "Your Linux firewall currently allows linked devices to connect to Ganbaru on this local network. Linux will ask for your password to remove that permission. Ganbaru never sees or stores your password.",
+    "Your Linux firewall currently allows your devices to connect to Ganbaru on this local network. Linux will ask for your password to remove that permission. Ganbaru never sees or stores your password.",
   networkAccessRevokeAction: "Remove access",
   networkAccessHeading: "Local network access",
-  networkAccessAllowed: "Allow linked devices to connect to this computer",
+  networkAccessAllowed: "Allow your devices to connect to this computer",
   networkAccessNotRequired: "No firewall permission is required",
   networkAccessGranted: "Phone connections are allowed on this network.",
   networkAccessRevoked: "Phone connection access was removed.",
   networkAccessManual:
     "Ganbaru cannot request network access automatically on this Linux system",
-  notLinked: "No devices linked",
+  noDevices: "No other devices",
   anchorServer: "Anchor server",
   relayServer: "Relay server",
   syncSettings: "Sync settings",
   desktopDevice: "Desktop",
   androidDevice: "Phone",
-  createQr: "Show pairing QR code",
-  linkDescription: "Use your vault on another phone or computer",
-  linkAction: "Show code",
+  createQr: "Show QR code",
+  addDeviceDescription: "Use your vault on another phone or computer",
+  addDeviceAction: "Show code",
   enterCodeAction: "Enter code",
   enterCodeDescription: "Use a vault from another device here",
-  linkAnotherDevice: "Link another device",
+  addDevice: "Add device",
   enterCode: "Connect to a computer or server",
   connectTitle: "Connect to",
   connectTitleYour: "Connect to your",
   computerSteps: {
     open: "On your other computer, open",
-    copy: "Copy its pairing code",
+    copy: "Copy its code",
     install: "Install Ganbaru on your computer",
     goTo: "Go to",
   },
   phoneSteps: {
     install: "Install Ganbaru on your phone",
   },
-  codePlaceholder: "Pairing code",
-  codeInvalid: "That pairing code is not valid. Copy a new code from the other computer and try again.",
-  codeExpired: "That pairing code has expired. Get a new code from the other computer and try again.",
+  codePlaceholder: "Code",
+  codeInvalid: "That code is not valid. Copy a new code from the other computer and try again.",
+  codeExpired: "That code has expired. Get a new code from the other computer and try again.",
   connectAction: "Connect",
   connectingAction: "Connecting…",
-  copyCode: "Copy pairing code",
-  codeCopied: "Pairing code copied",
-  copyCodeFailed: "The pairing code could not be copied.",
+  copyCode: "Copy code",
+  codeCopied: "Code copied",
+  copyCodeFailed: "The code could not be copied.",
   enrollmentApprovalTitle: "Approve this device?",
   enrollmentApprovalInstructions:
     "Approve only if the other device shows this same code",
@@ -295,16 +295,16 @@ export const vaultHandoff = {
   enrollmentDecline: "Decline",
   enrollmentWaitingTitle: "Confirm on your other device",
   enrollmentWaiting: "Approve there if it shows this same code",
-  enrollmentDeclined: "The other computer declined this device. Get a new pairing code there and try again.",
+  enrollmentDeclined: "The other computer declined this device. Get a new code there and try again.",
   enrollmentUnanswered:
-    "The other computer did not approve this device in time. Keep its pairing code open, then try again.",
+    "The other computer did not approve this device in time. Keep its code open, then try again.",
   enrollmentBusy: "Another device is waiting for approval on the other computer. Wait until it is answered, then try again.",
-  enrollmentReplaced: "The other computer created a new pairing code. Use the new code to try again.",
+  enrollmentReplaced: "The other computer created a new code. Use the new code to try again.",
   enrollmentGone: "That device stopped waiting for approval.",
-  qrDialogTitle: "Connect another device",
+  qrDialogTitle: "Add device",
   qrInstructions:
-    "To connect a phone, scan this QR code in Settings > Data. To connect another computer, copy the pairing code and enter it in Settings > Data.",
-  qrAlt: "Pairing QR code",
+    "To connect a phone, scan this QR code in Settings > Data. To connect another computer, copy the code and enter it in Settings > Data.",
+  qrAlt: "QR code to add a device",
   refreshesIn: (time: string) => `Code refreshes in ${time}`,
   refreshingCode: "Refreshing code...",
   scanQr: "Scan desktop QR code",
@@ -313,12 +313,12 @@ export const vaultHandoff = {
   codeMode: {
     scan: "Scan",
     paste: "paste",
-    pairingCode: "the pairing code",
+    pairingCode: "the code",
     serverCode: "the code it shows",
   },
-  continueWithoutLinking: "Continue without linking",
-  unlinkedNotice: "Your data won't have a copy anywhere else until you set up sync or a backup in Settings > Data.",
-  unlinkedNoticeAcknowledge: "I understand",
+  skipForNow: "Skip for now",
+  skipNotice: "Your data won't have a copy anywhere else until you set up sync or a backup in Settings > Data.",
+  skipNoticeAcknowledge: "I understand",
   continue: "Continue",
   connectTabs: {
     phone: "your phone",
@@ -359,75 +359,75 @@ export const vaultHandoff = {
     },
   },
   copyHere: "Copy vault to this device",
-  copyHereDescription: "This device is linked. Copy the linked vault here to start syncing with it.",
-  copied: "The linked vault is now on this device.",
-  copyInProgress: "The linked vault is already being copied to this device.",
-  firstCopyTitle: "Copy the linked vault to this device?",
+  copyHereDescription: "Copy the synced vault here to start syncing this device.",
+  copied: "The synced vault is now on this device.",
+  copyInProgress: "The synced vault is already being copied to this device.",
+  firstCopyTitle: "Copy the synced vault to this device?",
   firstCopyAndroid:
-    "The linked vault replaces this phone's vault, whose data cannot be merged with it. Ganbaru keeps a backup of the replaced vault on this phone, which you can export or delete in Settings > Data.",
+    "The synced vault replaces this phone's vault, whose data cannot be merged with it. Ganbaru keeps a backup of the replaced vault on this phone, which you can export or delete in Settings > Data.",
   firstCopyDesktop:
-    "Ganbaru copies the linked vault into its own folder on this computer. Your current vault stays as it is and remains in the vault list.",
+    "Ganbaru copies the synced vault into its own folder on this computer. Your current vault stays as it is and remains in the vault list.",
   firstCopyConfirm: "Copy vault",
-  linkFolder: "Folder for the linked vault",
-  linkFolderDefault: "Default location",
-  chooseLinkFolder: "Choose folder",
-  useDefaultLinkFolder: "Use default",
+  joinFolder: "Folder for the synced vault",
+  joinFolderDefault: "Default location",
+  chooseJoinFolder: "Choose folder",
+  useDefaultJoinFolder: "Use default",
   retry: "Retry",
   cancel: "Cancel transfer",
-  unlink: "Unlink device",
-  unlinkTitle: "Unlink this device?",
-  unlinkMessage:
+  remove: "Remove device",
+  removeTitle: "Remove this device?",
+  removeMessage:
     "The device stops syncing with this vault. Each device keeps the data it already has.",
   recover: "Keep this copy as its own vault",
   recoverTitle: "Keep this copy as its own vault?",
   recoverMessage:
-    "Use this only if the coordinating computer is gone for good. This device forgets its coordinator and linked devices and keeps this copy as its own vault. Changes made elsewhere will no longer sync with it.",
-  workingCopy: "Copying the linked vault to this device...",
-  linkedTitle: (device: string) => `${device} is linked`,
-  linkedDescription: "Your devices now sync with each other",
-  linkedDetail: "Linked",
+    "Use this only if the computer this device syncs through is gone for good. This device stops syncing with your other devices and keeps this copy as its own vault. Changes made elsewhere will no longer sync with it.",
+  workingCopy: "Copying the synced vault to this device...",
+  addedTitle: (device: string) => `${device} was added`,
+  addedDescription: "Your devices now sync with each other",
+  syncedDetail: "Synced",
   versionDetail: (version: string) => `Version ${version}`,
-  unlinked: "Device unlinked.",
+  removed: "Device removed.",
   revokedByCoordinator:
-    "This device was unlinked by the coordinating computer. Its copy of the vault stays on this device but no longer syncs.",
+    "This device was removed from sync by the computer it synced through. Its copy of the vault stays on this device but no longer syncs.",
   recovered: "This copy is now a vault of its own on this device.",
   localBackup:
-    "When the linked vault replaces this phone's vault, Ganbaru keeps a backup of the replaced one in Settings > Data.",
-  failed: "The linked-device action failed.",
+    "When the synced vault replaces this phone's vault, Ganbaru keeps a backup of the replaced one in Settings > Data.",
+  failed: "The device action failed.",
   blockerChat: "Finish or stop active Chat work before moving the vault.",
   blockerTerminal: "Close running Chat terminals before moving the vault.",
   blockerFocus: "Finish or stop the active Pomodoro session before moving the vault.",
   blockerTransfer: "Finish or retry the current vault transfer first.",
-  thisDeviceNeedsUpdate: "This device needs an update before it can link with a newer version of Ganbaru.",
-  otherDeviceNeedsUpdate: "The device or server you are linking with needs an update to work with this version of Ganbaru.",
+  thisDeviceNeedsUpdate: "This device needs an update before it can sync with a newer version of Ganbaru.",
+  otherDeviceNeedsUpdate: "The device or server you are syncing with needs an update to work with this version of Ganbaru.",
   incompatibleVersions:
-    "Update Ganbaru on both devices before linking or transferring data. Their data formats are different.",
+    "Update Ganbaru on both devices before syncing or transferring data. Their data formats are different.",
   differentCoordinator:
-    "This device is linked to another computer. Unlink it before connecting to a different computer.",
-  linkedVaultInactive:
-    "Another vault is open on this device, so linking is paused. Open the linked vault again to resume.",
+    "This device syncs through another computer. Remove it from sync before connecting to a different computer.",
+  syncedVaultInactive:
+    "Another vault is open on this device, so sync is paused. Open the synced vault again to resume.",
   coordinatorVaultInactive:
-    "The coordinating computer has another vault open. Open the linked vault there, then retry.",
+    "The computer this device syncs through has another vault open. Open the synced vault there, then retry.",
   replacedVaultBackupFailed:
-    "The linked vault was not copied because this device has no room to keep a backup of its current vault. Free some storage, then retry.",
-  linkFolderNotEmpty: "The chosen folder is not empty. Choose an empty folder for the linked vault.",
-  linkFolderInsideVault:
-    "The chosen folder is inside another vault. Choose a folder outside any vault for the linked vault.",
+    "The synced vault was not copied because this device has no room to keep a backup of its current vault. Free some storage, then retry.",
+  joinFolderNotEmpty: "The chosen folder is not empty. Choose an empty folder for the synced vault.",
+  joinFolderInsideVault:
+    "The chosen folder is inside another vault. Choose a folder outside any vault for the synced vault.",
   bundleRequestLimit:
     "This device asked for the vault too many times in the last hour. Wait a while, then try again.",
   deviceKeyMissing:
-    "This device's linking key is missing from the system keyring. Unlink this device if it is linked, reset sync in each of its vaults, restart Ganbaru, then link it again.",
+    "This device's sync key is missing from the system keyring. If this device syncs, remove it from sync, reset sync in each of its vaults, restart Ganbaru, then add it again.",
   identityResetMessage:
-    "Start sync over on this device? Your data stays here and the keys of its old identity go unused, but every device of yours linked to this vault is unlinked and shared projects stay as personal copies. Linking this device to another one copies that vault here, so changes it never sent stay only in the backup of the vault in use.",
-  identityResetDone: "Sync was reset; restart Ganbaru to create a new linking key.",
+    "Start sync over on this device? Your data stays here and the keys of its old identity go unused, but every device of yours that syncs this vault is removed and shared projects stay as personal copies. Adding this device to another one copies that vault here, so changes it never sent stay only in the backup of the vault in use.",
+  identityResetDone: "Sync was reset; restart Ganbaru to create a new sync key.",
   identityResetFailed: "Sync could not be reset",
   deviceKeyUnavailable:
-    "This device's linking key could not be read from the system keyring. Unlock the keyring or sign in again, then retry.",
-  linkingDisabled:
-    "Device linking is off on this device because its saved linking data could not be read. Your vault still works here; restart the app, and if this persists, link the device again.",
+    "This device's sync key could not be read from the system keyring. Unlock the keyring or sign in again, then retry.",
+  pairingDisabled:
+    "Adding devices is off on this device because its saved sync device data could not be read. Your vault still works here; restart the app, and if this persists, add the device again.",
   coordinatorBusy:
-    "The coordinating computer is handling too many connections right now. Wait a moment, then retry.",
+    "The computer this device syncs through is handling too many connections right now. Wait a moment, then retry.",
   unreachable:
-    "This device could not reach the coordinating computer. Keep both apps open on the same local network, then retry.",
-  unknownError: "Device linking could not open.",
+    "This device could not reach the computer it syncs through. Keep both apps open on the same local network, then retry.",
+  unknownError: "Devices could not open.",
 } as const;

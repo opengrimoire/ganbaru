@@ -152,10 +152,10 @@ fn opening_a_vault_rejects_symlinked_fixed_entries() {
 #[cfg(unix)]
 #[test]
 fn opening_a_vault_through_a_symlinked_root_still_works() {
-    let vault = unique_path("linked-root");
+    let vault = unique_path("enrolled-root");
     fs::create_dir_all(&vault).unwrap();
     let created = initialize_vault(&vault).unwrap();
-    let alias = unique_path("linked-root-alias");
+    let alias = unique_path("enrolled-root-alias");
     std::os::unix::fs::symlink(&vault, &alias).unwrap();
 
     let opened = vault_info_from_path(&alias).unwrap();
@@ -701,11 +701,11 @@ fn the_device_id_derives_from_the_pairing_identity_and_outlives_unreadable_pairi
     fs::create_dir_all(&root).unwrap();
     let device_id = ensure_device_id_in(&root).expect("mint device id");
     assert_eq!(
-        ganbaru_handoff::pairing::ensure_device_identity(&root).expect("pairing identity"),
+        ganbaru_sync_network::pairing::ensure_device_identity(&root).expect("pairing identity"),
         device_id
     );
 
-    fs::write(root.join("vault-handoff.json"), b"unreadable").unwrap();
+    fs::write(root.join("sync-pairing.json"), b"unreadable").unwrap();
     assert_eq!(
         ensure_device_id_in(&root).expect("cached device id"),
         device_id

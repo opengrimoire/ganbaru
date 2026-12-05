@@ -15,7 +15,7 @@ use super::scoped::{
 };
 use crate::contacts::collaboration as records_store;
 use crate::sync::host::{HeadlessHost, SyncHost};
-use crate::vault::handoff::transport::tests::TestDirectory;
+use crate::sync::lan::transport::tests::TestDirectory;
 use crate::vault::process_managers::ProcessManagers;
 use ganbaru_collaboration::{ChildSpaces, IssuedState, ShareableScopes};
 use ganbaru_contacts::{PersonKeyPair, PersonPublicKey, RelayAddress};
@@ -39,7 +39,7 @@ const ROSTER_AGENT: &str = "agent:fedcba9876543210fedcba9876543210";
 /// Most passes a command waits through before the test fails.
 pub(super) const MAX_PASSES: usize = 20;
 
-/// An unlinked coordinator vault in `config_dir` holding the person identity and one project.
+/// An unsynced coordinator vault in `config_dir` holding the person identity and one project.
 pub(super) async fn coordinator(config_dir: &Path, person_pkcs8: &[u8], person: &PersonKeyPair) {
     let database = crate::vault::activate_test_vault(
         config_dir,
@@ -947,7 +947,7 @@ async fn a_project_share_brings_in_earlier_shares_and_a_removal_takes_its_people
          VALUES
             ('activity-scheduled', 'task-planned', 'scheduled', 'event_id', NULL,
              'personal-event', ?1, ?2),
-            ('activity-unlinked', 'task-planned', 'event_unlinked', 'event_id',
+            ('activity-unsynced', 'task-planned', 'event_unlinked', 'event_id',
              'personal-event', NULL, ?1, ?2),
             ('activity-date', 'task-planned', 'updated', 'start_date', NULL, '2027-01-02', ?1,
              NULL)",

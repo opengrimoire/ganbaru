@@ -69,7 +69,7 @@ export const CHAT_NOTE_PROPOSAL_STATES = ["pending", "saved", "dismissed"] as co
 /** Pending until a person saves or dismisses the proposal; deleting the saved note reads as dismissed. */
 export type ChatNoteProposalState = (typeof CHAT_NOTE_PROPOSAL_STATES)[number];
 
-/** Where one note proposal stands on every linked device. */
+/** Where one note proposal stands on every enrolled device. */
 export interface ChatNoteProposalStateRead {
   proposalItemId: ChatConversationItemId;
   state: ChatNoteProposalState;

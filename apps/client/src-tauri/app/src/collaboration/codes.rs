@@ -1304,7 +1304,7 @@ async fn inviting_device<R: Runtime>(
 ) -> Result<(ganbaru_sync_contracts::DeviceKeyPair, InvitingParts), CollaborationError> {
     let (device, encryption_key) = crate::sync::accepting_device_keys(app, vault_id).await?;
     let (device_id, tls) = app
-        .state::<crate::vault::handoff::pairing::PairingManager>()
+        .state::<crate::sync::lan::pairing::PairingManager>()
         .identity()?;
     let certificate = super::commands::desktop_certificate(
         person,
@@ -1314,7 +1314,7 @@ async fn inviting_device<R: Runtime>(
         encryption_key,
         now_ms,
     )?;
-    let endpoints = crate::vault::handoff::sync_listener_endpoints(app)?;
+    let endpoints = crate::sync::lan::sync_listener_endpoints(app)?;
     Ok((
         device,
         InvitingParts {
@@ -1332,7 +1332,7 @@ struct InvitingParts {
 
 pub(super) fn own_device_id<R: Runtime>(app: &AppHandle<R>) -> Result<String, CollaborationError> {
     Ok(app
-        .state::<crate::vault::handoff::pairing::PairingManager>()
+        .state::<crate::sync::lan::pairing::PairingManager>()
         .device_id()?)
 }
 

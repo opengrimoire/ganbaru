@@ -10,7 +10,7 @@
   import ChatStopWorkButton from "./ChatStopWorkButton.svelte";
 
   /**
-   * Stands for active work whose run this device does not hold, such as work a linked desktop runs for a message posted
+   * Stands for active work whose run this device does not hold, such as work an enrolled desktop runs for a message posted
    * here: the agent, when the work started, what state it is in as a step like the run's own, and a Stop working
    * control, laid out like the agent's own reply so the reply takes its place when it arrives.
    */

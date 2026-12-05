@@ -1,5 +1,5 @@
 //! Record exchange: the pages, lookups, and admissions that move the authorization record store
-//! between linked devices ahead of the operation lanes.
+//! between enrolled devices ahead of the operation lanes.
 //!
 //! Which envelopes a page carries first, and how fast a peer may send them, is device-local
 //! transport policy: it reads the local selection, but no authority rule reads it back. A page

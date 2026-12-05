@@ -6,7 +6,7 @@
 //! the ciphertext. It never learns which device sent a record: devices authenticate with a key
 //! shared by the whole space for one epoch.
 //!
-//! The wire contract lives in `ganbaru_handoff::protocol::relay` so devices share it.
+//! The wire contract lives in `ganbaru_sync_network::protocol::relay` so devices share it.
 //!
 //! In [`anchor`] mode the same binary instead runs a headless enrolled replica of one vault.
 

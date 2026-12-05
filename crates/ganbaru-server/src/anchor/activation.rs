@@ -1,7 +1,7 @@
 //! Opening an uploaded snapshot as the vault an anchor runs, and building the snapshot copies it
 //! serves.
 //!
-//! Activation mirrors what a linking device does: the archive is extracted into staging, the
+//! Activation mirrors what a enrolling device does: the archive is extracted into staging, the
 //! database is checked, the vault moves into place, and the charter from the setup conversation
 //! is pinned. The activation record is written last, once the selected log enrolls this device
 //! with this device's key as an admin.
@@ -9,10 +9,10 @@
 use super::host::AnchorHost;
 use super::state::{Activation, DataPaths};
 use crate::server::unix_time_ms;
-use ganbaru_handoff::pairing::{PairingManager, PinnedCharter, random_token};
-use ganbaru_handoff::protocol::{self, BundleMetadata};
 use ganbaru_sync::{AuthorizationView, Engine, SpaceContext};
 use ganbaru_sync_contracts::{DeviceKind, DeviceRole, SpaceId};
+use ganbaru_sync_network::pairing::{PairingManager, PinnedCharter, random_token};
+use ganbaru_sync_network::protocol::{self, BundleMetadata};
 use ganbaru_sync_replica::anchor_link::local_compatibility;
 use ganbaru_sync_replica::authority::read_admin_key;
 use ganbaru_sync_replica::backup::{

@@ -31,14 +31,6 @@ use self::epoch::{CatchUpRead, CaughtUp, Registrable, RelayAdmins};
 use self::settle::{Settled, Unexplained};
 use crate::assets::AssetStore;
 use crate::records::RecordExchange;
-use ganbaru_handoff::dial::LoopbackPolicy;
-use ganbaru_handoff::protocol::SyncSeq;
-use ganbaru_handoff::protocol::relay::{
-    MAX_RELAY_ADMIN_KEYS, MAX_RELAY_EPOCH_ENTRY_BYTES, MAX_RELAY_PAGE_RECORDS, RELAY_AUTH_DOMAIN,
-    RELAY_EPOCH_DOMAIN, RELAY_PAGE_BYTES, RelayAdminCommand, RelayPushOutcome, RelayRefusalCode,
-    RelayRequest, RelayResponse, RelayVersions, RelayWriterRange, check_relay_version,
-    decode_relay_bytes, encode_relay_bytes, relay_refusal_side,
-};
 use ganbaru_sync::assets::AssetRef;
 use ganbaru_sync::{
     AuthorizationView, Engine, RelayKeys, SpaceContext, SpaceKeyHolder, StoreOutcome, StoreRefusal,
@@ -50,6 +42,14 @@ use ganbaru_sync_contracts::relay::MAX_RELAY_RECORD_BYTES;
 use ganbaru_sync_contracts::{
     AdminKeyPair, AdminPublicKey, DeviceRole, Envelope, OlderSide, RelayAccessKeyPair,
     RelayAssetId, ServerMode, SignedCertificate, SpaceId, VersionVector, WriterId,
+};
+use ganbaru_sync_network::dial::LoopbackPolicy;
+use ganbaru_sync_network::protocol::SyncSeq;
+use ganbaru_sync_network::protocol::relay::{
+    MAX_RELAY_ADMIN_KEYS, MAX_RELAY_EPOCH_ENTRY_BYTES, MAX_RELAY_PAGE_RECORDS, RELAY_AUTH_DOMAIN,
+    RELAY_EPOCH_DOMAIN, RELAY_PAGE_BYTES, RelayAdminCommand, RelayPushOutcome, RelayRefusalCode,
+    RelayRequest, RelayResponse, RelayVersions, RelayWriterRange, check_relay_version,
+    decode_relay_bytes, encode_relay_bytes, relay_refusal_side,
 };
 use serde::Serialize;
 use sqlx::{Connection as _, SqliteConnection, SqlitePool};
@@ -1337,7 +1337,7 @@ async fn begin(
 #[cfg(test)]
 mod unit_tests {
     use super::*;
-    use ganbaru_handoff::protocol::relay::RELAY_PROTOCOL_VERSION;
+    use ganbaru_sync_network::protocol::relay::RELAY_PROTOCOL_VERSION;
 
     fn writer(byte: u8) -> WriterId {
         WriterId::from_bytes([byte; ganbaru_sync_contracts::ids::ID_BYTES])

@@ -5,9 +5,9 @@ use crate::store::{
     CheckpointPolicy, ClaimPolicy, DEFAULT_MAX_AGE, DEFAULT_QUOTA_BYTES, EpochPolicy,
     MAX_CATCH_UP_WINDOW, MIN_MAX_AGE, MIN_QUOTA_BYTES, MailboxPolicy, RetentionPolicy,
 };
-use ganbaru_handoff::protocol::relay::{RELAY_PORT, RelaySetupCode, RelaySetupToken};
 use ganbaru_sync_contracts::SpaceId;
 use ganbaru_sync_contracts::bounds::MAX_SERVER_ENDPOINTS;
+use ganbaru_sync_network::protocol::relay::{RELAY_PORT, RelaySetupCode, RelaySetupToken};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 use std::time::Duration;

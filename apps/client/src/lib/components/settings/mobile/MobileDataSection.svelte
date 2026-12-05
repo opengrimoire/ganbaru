@@ -5,7 +5,7 @@
   import ReplacedVaultBackups from "$lib/components/vault/ReplacedVaultBackups.svelte";
   import VaultBackupRows from "$lib/components/vault/VaultBackupRows.svelte";
   import VaultLockWarning from "$lib/components/vault/VaultLockWarning.svelte";
-  import VaultHandoffPanel from "$lib/components/vault/handoff/VaultHandoffPanel.svelte";
+  import SyncDevicesPanel from "$lib/components/sync/devices/SyncDevicesPanel.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
 
   const { t } = getLocalization();
@@ -16,7 +16,7 @@
 <div class="flex flex-col gap-6">
   <VaultLockWarning class="px-1 text-[0.8rem]" />
 
-  <VaultHandoffPanel platform="android" onActivated={() => window.location.reload()} />
+  <SyncDevicesPanel platform="android" onActivated={() => window.location.reload()} />
 
   <div class="h-px shrink-0 bg-border/50" aria-hidden="true"></div>
 

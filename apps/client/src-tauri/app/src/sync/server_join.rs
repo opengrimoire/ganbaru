@@ -9,14 +9,14 @@ use super::host::{AppHost, SyncHost};
 use super::service::blocking;
 use super::writer::ensure_device_key;
 use super::{AnsweredKitKeys, CopyProof, JoinedKeys, RECOVERY_KIT_MISMATCH, RecoveryBinding};
-use crate::vault::handoff::pairing::{PairingManager, PinnedCharter};
-use crate::vault::handoff::receiver::{ReceiveOutcome, receive_recovered};
+use crate::sync::lan::pairing::{PairingManager, PinnedCharter};
+use crate::sync::lan::receiver::{ReceiveOutcome, receive_recovered};
 use ganbaru_contacts::PersonPublicKey;
-use ganbaru_handoff::protocol::anchor::{AnchorSetupCode, AnchorSpace};
-use ganbaru_handoff::protocol::decode_sync_admin_key;
 use ganbaru_sync_contracts::{
     AdminPublicKey, DeviceKind, KitCode, RecoveryPublicKeys, SignedCharter, SpaceId,
 };
+use ganbaru_sync_network::protocol::anchor::{AnchorSetupCode, AnchorSpace};
+use ganbaru_sync_network::protocol::decode_sync_admin_key;
 use ganbaru_sync_replica::anchor_setup::{
     AnchorSetupError, JoinOutcome, JoinRequest, SetupConnection, open_setup, setup_target,
 };
@@ -187,7 +187,7 @@ pub async fn sync_join_through_server(
         .await
         .map_err(|error| error.to_string())?;
     let (space, charter, person_key) = served_space(&app, &connection)?;
-    let label = crate::vault::handoff::suggested_device_label();
+    let label = crate::sync::lan::suggested_device_label();
     let (enrollment, admin_key) = own_enrollment(&app, &space.vault_id, label.clone()).await?;
     let joined = JoinedKeys {
         device_id: enrollment.device_id.clone(),
@@ -241,8 +241,8 @@ fn server_names_kit(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ganbaru_handoff::protocol::encode_sync_admin_key;
     use ganbaru_sync_contracts::{AdminKeyPair, AdminPublicKey, RecoverySeed};
+    use ganbaru_sync_network::protocol::encode_sync_admin_key;
 
     fn kit() -> RecoveryPublicKeys {
         RecoverySeed::from_bytes([31; 32]).public_keys().unwrap()

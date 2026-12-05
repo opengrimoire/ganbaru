@@ -878,7 +878,7 @@ fn chat_vault_agent_settings_are_never_deleted() {
     });
 }
 
-/// The person participant every replica adopts, as the same person on linked devices.
+/// The person participant every replica adopts, as the same person on enrolled devices.
 const OWNER: &str = "person:AbC-_9AbC-_9AbC-_9AbC-_9AbC-_9Ab";
 
 /// Gives `replica` the participant of the local person under [`OWNER`], as Chat creates it for the

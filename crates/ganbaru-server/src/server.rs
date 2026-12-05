@@ -27,7 +27,14 @@ use crate::store::{
     AdminChange, ClaimAuthority, ClaimRequest, EpochHolder, EpochPage, EpochStanding, EpochState,
     RelayStore, StoreError,
 };
-use ganbaru_handoff::protocol::relay::{
+use ganbaru_sync_contracts::keys::SIGNATURE_BYTES;
+use ganbaru_sync_contracts::mailbox::MailboxId;
+use ganbaru_sync_contracts::relay::{MAX_RELAY_ASSET_CHUNK_BYTES, MAX_RELAY_RECORD_BYTES};
+use ganbaru_sync_contracts::{
+    AdminPublicKey, MailboxOwnerPublicKey, RelayAccessPublicKey, RelayAssetChunk, RelayRecord,
+    SpaceId, WriterId,
+};
+use ganbaru_sync_network::protocol::relay::{
     MAX_RELAY_ADMIN_KEYS, MAX_RELAY_EPOCH_ENTRY_BYTES, RELAY_ADMIN_DOMAIN, RELAY_AUTH_DOMAIN,
     RELAY_CLAIM_ADMIN_DOMAIN, RELAY_CLAIM_DOMAIN, RELAY_EPOCH_DOMAIN, RELAY_EXPORTER_BYTES,
     RELAY_EXPORTER_LABEL, RELAY_PROTOCOL_VERSION, RELAY_WAIT_TIMEOUT, RelayAdminAction,
@@ -37,16 +44,9 @@ use ganbaru_handoff::protocol::relay::{
     decode_relay_asset, decode_relay_bytes, decode_relay_signature, decode_relay_space,
     decode_relay_writer, encode_relay_asset, encode_relay_bytes,
 };
-use ganbaru_handoff::protocol::{
+use ganbaru_sync_network::protocol::{
     MAX_CONTROL_BYTES, MAX_UNAUTHENTICATED_CONTROL_BYTES, SyncSeq, read_frame, read_frame_body,
     read_frame_length, write_frame,
-};
-use ganbaru_sync_contracts::keys::SIGNATURE_BYTES;
-use ganbaru_sync_contracts::mailbox::MailboxId;
-use ganbaru_sync_contracts::relay::{MAX_RELAY_ASSET_CHUNK_BYTES, MAX_RELAY_RECORD_BYTES};
-use ganbaru_sync_contracts::{
-    AdminPublicKey, MailboxOwnerPublicKey, RelayAccessPublicKey, RelayAssetChunk, RelayRecord,
-    SpaceId, WriterId,
 };
 use std::collections::HashMap;
 use std::net::SocketAddr;

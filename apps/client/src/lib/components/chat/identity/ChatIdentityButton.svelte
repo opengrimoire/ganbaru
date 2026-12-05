@@ -71,7 +71,7 @@
   const cardProvider = $derived(agentProvider ?? (model
     ? chat.settings?.providerInstances.find((entry) => entry.configuration.familyId === model.providerFamilyId) ?? null
     : null));
-  /** The plan limits the card shows: this device's provider, or what a linked desktop shares for the agent. */
+  /** The plan limits the card shows: this device's provider, or what an enrolled desktop shares for the agent. */
   const planLimitsSource = $derived(cardProvider
     ?? (participant?.kind === "ai_agent" && cardStatus.usageLimits ? { usageLimits: cardStatus.usageLimits } : null));
   const displayName = $derived(participant
@@ -142,7 +142,7 @@
     switch (cardStatus.availability) {
       case "archived": return t("chat.organization.archivedParticipant");
       case "needs_setup": return t("chat.organization.needsSetup");
-      case "no_linked_desktop": return t("chat.organization.unavailableOnLinkedDesktops");
+      case "no_enrolled_desktop": return t("chat.organization.unavailableOnEnrolledDesktops");
       case "available": return t("chat.organization.availableParticipant");
     }
   }

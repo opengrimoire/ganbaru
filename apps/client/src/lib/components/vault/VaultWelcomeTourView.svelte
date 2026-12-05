@@ -7,8 +7,8 @@
   import VaultWelcomeContent from "./VaultWelcomeContent.svelte";
 
   /**
-   * The desktop feature tour, once the vault is open and the linking screen is done. It starts on the first feature
-   * with Back disabled, since linking is already settled, and `onComplete` opens the app. A failure to open shows
+   * The desktop feature tour, once the vault is open and the add device screen is done. It starts on the first feature
+   * with Back disabled, since adding a device is already settled, and `onComplete` opens the app. A failure to open shows
    * above Continue, which retries it.
    */
   let { onComplete }: { onComplete: () => void | Promise<void> } = $props();

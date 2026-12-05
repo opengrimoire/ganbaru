@@ -736,7 +736,7 @@ pub(crate) fn invalidate_calendar<R: Runtime>(app: &tauri::AppHandle<R>) {
 }
 
 /// Drain accepted work and release the cached pool before vault quiescence.
-pub(crate) async fn stop_for_vault_handoff<R: Runtime>(
+pub(crate) async fn stop_for_vault_replacement<R: Runtime>(
     app: &tauri::AppHandle<R>,
 ) -> Result<(), String> {
     let Some(state) = app.try_state::<FocusRuntimeState>() else {
@@ -764,7 +764,7 @@ fn revoke_requested_authority(state: &FocusRuntimeState) {
 }
 
 /// Reload only the current authorized vault after the connection/write gates open.
-pub(crate) fn resume_after_vault_handoff<R: Runtime>(
+pub(crate) fn resume_after_vault_replacement<R: Runtime>(
     app: &tauri::AppHandle<R>,
 ) -> Result<(), String> {
     let Some(state) = app.try_state::<FocusRuntimeState>() else {

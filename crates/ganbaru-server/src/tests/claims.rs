@@ -9,9 +9,9 @@ use crate::store::{
     AdminChange, ClaimAuthority, ClaimPolicy, ClaimRequest, MailboxPolicy, RelayStore,
     RetentionPolicy, StoreError,
 };
-use ganbaru_handoff::protocol::relay::{RelayRefusalCode, RelaySetupToken};
 use ganbaru_sync_contracts::mailbox::MailboxId;
 use ganbaru_sync_contracts::{AdminKeyPair, MailboxOwnerKeyPair, MailboxOwnerPublicKey, SpaceId};
+use ganbaru_sync_network::protocol::relay::{RelayRefusalCode, RelaySetupToken};
 
 const FILL_BYTES: usize = 1000;
 const NO_AGE_LIMIT: i64 = 1;

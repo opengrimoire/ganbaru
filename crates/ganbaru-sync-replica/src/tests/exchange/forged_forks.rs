@@ -8,9 +8,9 @@ use super::{
 use crate::client::{ClientSession, ForkPoint, MAX_EXCHANGE_BYTES, SyncTransport};
 use crate::tests::{TestDirectory, acquire};
 use crate::wire::{bytes_to_wire, hash_to_wire};
-use ganbaru_handoff::protocol::{ControlMessage, SyncRefusal, SyncRefusalCode, SyncSeq};
 use ganbaru_sync::Engine;
 use ganbaru_sync_contracts::{Seq, WriterId};
+use ganbaru_sync_network::protocol::{ControlMessage, SyncRefusal, SyncRefusalCode, SyncSeq};
 use std::collections::BTreeSet;
 
 /// What a lying hub forges about the phone's writer.

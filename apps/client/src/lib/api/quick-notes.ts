@@ -480,7 +480,7 @@ export async function getQuickNoteConflict(id: string): Promise<QuickNoteConflic
   return mapQuickNoteConflict(await invokeConflict("quick_notes_conflict", { id }));
 }
 
-/** Resolves one conflicted field on every linked device. */
+/** Resolves one conflicted field on every enrolled device. */
 export async function resolveQuickNoteConflict(
   resolution: QuickNoteConflictResolution,
 ): Promise<QuickNoteConflictResolved> {

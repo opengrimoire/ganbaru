@@ -1,11 +1,11 @@
-//! Device names for versions and recovery offers, from the linked devices this device knows.
+//! Device names for versions and recovery offers, from the enrolled devices this device knows.
 
-use crate::vault::handoff::pairing::PairingManager;
+use crate::sync::lan::pairing::PairingManager;
 use ganbaru_sync::DeviceNames;
 pub(crate) use ganbaru_sync_replica::service::devices::read_with;
 use tauri::{AppHandle, Manager, Runtime};
 
-/// Reads the own device id and the labels of linked peers and the pinned coordinator. A device
+/// Reads the own device id and the labels of enrolled peers and the pinned coordinator. A device
 /// without pairing state knows no labels.
 pub(crate) fn read<R: Runtime>(app: &AppHandle<R>) -> Result<DeviceNames, String> {
     let own = stable_device_id(app)?;

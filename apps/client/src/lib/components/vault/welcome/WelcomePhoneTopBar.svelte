@@ -15,7 +15,7 @@
 
   /**
    * A phone welcome scene's top bar, drawn as the phone shell draws it: the label of what the tab shows, which is the
-   * Calendar's name or the Novel project's context switcher, then the Focus ring, device linking, Quick notes, Music,
+   * Calendar's name or the Novel project's context switcher, then the Focus ring, the sync devices control, Quick notes, Music,
    * and Settings.
    */
   let {

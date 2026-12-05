@@ -13,9 +13,9 @@ use crate::assets::{AssetSession, AssetStore, AssetTransfer, MAX_ASSET_PASS_BYTE
 use crate::client::{ClientSession, Exchange, PeerIds};
 use crate::quarantine::Quarantine;
 use crate::records::RecordLink;
-use ganbaru_handoff::pairing::PairingManager;
-use ganbaru_handoff::protocol::anchor::SERVER_NEEDS_UPDATE_CODE;
 use ganbaru_sync_contracts::{OlderSide, VersionVector};
+use ganbaru_sync_network::pairing::PairingManager;
+use ganbaru_sync_network::protocol::anchor::SERVER_NEEDS_UPDATE_CODE;
 use std::sync::Arc;
 
 /// The version this build reports when it asks a server which protocol it speaks.

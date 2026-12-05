@@ -3,7 +3,7 @@
 //! written to or read from SQLite. Built-in themes are not stored; their reserved ids are rejected.
 //!
 //! A theme's seed is written once when the theme is created and never changes afterwards, so
-//! every linked device resets to the same values. A reset to the seed is an ordinary content save
+//! every enrolled device resets to the same values. A reset to the seed is an ordinary content save
 //! of the seed values. Writes leave rows that already hold the requested values untouched, so a
 //! save that changes nothing replicates nothing.
 
@@ -89,7 +89,7 @@ pub struct ThemeRowRead {
     seed_icon_label: String,
     created_at_ms: i64,
     updated_at_ms: i64,
-    /// Whether concurrent saves on linked devices left a content conflict nobody resolved.
+    /// Whether concurrent saves on enrolled devices left a content conflict nobody resolved.
     has_conflict: bool,
 }
 impl_sqlite_from_row!(ThemeRowRead {
@@ -265,7 +265,7 @@ pub async fn load_one(pool: &SqlitePool, id: &str) -> Result<UserThemeRead, Stri
 }
 
 /// Insert a new user theme with its current and seed rows in one transaction. Fails when the id
-/// is already taken, including by a theme a linked device deleted.
+/// is already taken, including by a theme an enrolled device deleted.
 pub async fn insert(pool: &SqlitePool, write: &UserThemeWrite) -> Result<(), String> {
     let mut conn = pool.acquire().await.map_err(|e| format!("acquire: {e}"))?;
     insert_on(&mut conn, write).await

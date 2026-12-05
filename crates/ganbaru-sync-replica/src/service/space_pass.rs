@@ -29,14 +29,14 @@ use crate::relay::RelayedProposal;
 use crate::relay::{MAX_RELAYED_PROPOSAL_AGE_MS, ProposalRole, relay_timely};
 use crate::spaces;
 use crate::writer::ActiveWriter;
-use ganbaru_handoff::pairing::PairingManager;
-use ganbaru_handoff::protocol::{ControlMessage, MAX_SYNC_SPACES};
 use ganbaru_sync::{AuthorizationView, PurgeRefusal, SpaceContext, local};
 #[cfg(desktop)]
 use ganbaru_sync_contracts::ProposalRejection;
 use ganbaru_sync_contracts::{
     DeviceKind, Digest32, SignedProposal, SpaceId, VersionVector, WriterId,
 };
+use ganbaru_sync_network::pairing::PairingManager;
+use ganbaru_sync_network::protocol::{ControlMessage, MAX_SYNC_SPACES};
 use sqlx::SqlitePool;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -269,17 +269,17 @@ impl SyncTransport for LinkTransport {
 
 /// The device id and certificate fingerprint of each live desktop that anchors one of the
 /// shared spaces in `views` that holds `own_device_id` live, other than this device and the
-/// devices in `linked`.
+/// devices in `enrolled`.
 fn shared_anchors(
     views: &[AuthorizationView],
     own_device_id: &str,
-    linked: &BTreeSet<String>,
+    enrolled: &BTreeSet<String>,
 ) -> BTreeSet<(String, String)> {
     views
         .iter()
         .filter(|view| crate::hub::log_refusal(view, own_device_id).is_none())
         .filter(|view| {
-            view.anchor_device_id != own_device_id && !linked.contains(&view.anchor_device_id)
+            view.anchor_device_id != own_device_id && !enrolled.contains(&view.anchor_device_id)
         })
         .filter_map(|view| {
             view.devices
@@ -311,21 +311,21 @@ pub(super) struct SharedAnchorLinks {
 /// Links to the desktops that anchor a shared space this device is live in, to the desktops
 /// that founded a child space one of those spaces binds, and to the taking desktop an ownership
 /// transfer of a space this device anchors names, one per device and certificate, leaving out
-/// this device and the devices in `linked`, which the pass already reaches. An anchor is dialed
+/// this device and the devices in `enrolled`, which the pass already reaches. An anchor is dialed
 /// at the endpoints the peer book holds for it, which keeps the person's own devices, or else at
 /// the endpoints of a joined invitation whose anchor has the same device id and certificate
 /// fingerprint as the log's anchor, the rule the join itself dials by, or else at the endpoints
 /// of the space's transfer hint while the hinted desktop anchors the space or holds the admin
 /// role this anchor offered it, or else at the endpoints a parent's anchor last reported for a
 /// child anchor, or that this device's own hubs, `heard`, took from a child anchor's hellos of a
-/// parent this device anchors, see [`child_anchors`]; an anchor none names is not linked and is
+/// parent this device anchors, see [`child_anchors`]; an anchor none names is not enrolled and is
 /// returned as unreachable. The space handshake then names to each link only the spaces whose
 /// state shows that peer, so the anchor of one space learns nothing of the others.
 pub(super) async fn shared_anchor_links<H: SyncHost>(
     personal: &Session<'_, H>,
     manager: &PairingManager,
     own_device_id: &str,
-    (linked, heard): (&BTreeSet<String>, &crate::hub::child_anchors::ChildAnchors),
+    (enrolled, heard): (&BTreeSet<String>, &crate::hub::child_anchors::ChildAnchors),
 ) -> Result<SharedAnchorLinks, String> {
     let personal_space = personal.ctx.space;
     let views = {
@@ -344,11 +344,11 @@ pub(super) async fn shared_anchor_links<H: SyncHost>(
         }
         views
     };
-    let hinted = transfer_targets(personal, &views, own_device_id, linked).await;
-    let founders = child_anchors::founders_of(personal, &views, own_device_id, linked).await?;
+    let hinted = transfer_targets(personal, &views, own_device_id, enrolled).await;
+    let founders = child_anchors::founders_of(personal, &views, own_device_id, enrolled).await?;
     let spaces: Vec<SpaceId> = views.iter().map(|(space, _)| *space).collect();
     let views: Vec<AuthorizationView> = views.into_iter().map(|(_, view)| view).collect();
-    let mut anchors = shared_anchors(&views, own_device_id, linked);
+    let mut anchors = shared_anchors(&views, own_device_id, enrolled);
     anchors.extend(hinted.keys().cloned());
     anchors.extend(founders);
     if anchors.is_empty() {
@@ -420,12 +420,12 @@ pub(super) fn member_link<H: SyncHost>(
 /// The desktops an ownership transfer hint of a space in `views` names, with the endpoints it
 /// keeps, by device id and certificate fingerprint: the desktop that took a space from this
 /// device, and, while this device anchors the space, the desktop it offered the space to. The
-/// devices in `linked` are left out. A hint that cannot be read is reported and skipped.
+/// devices in `enrolled` are left out. A hint that cannot be read is reported and skipped.
 async fn transfer_targets<H: SyncHost>(
     personal: &Session<'_, H>,
     views: &[(SpaceId, AuthorizationView)],
     own_device_id: &str,
-    linked: &BTreeSet<String>,
+    enrolled: &BTreeSet<String>,
 ) -> BTreeMap<(String, String), Vec<String>> {
     let mut targets = BTreeMap::new();
     for (space, view) in views {
@@ -438,7 +438,7 @@ async fn transfer_targets<H: SyncHost>(
                 continue;
             }
         };
-        if !linked.contains(&hint.device_id)
+        if !enrolled.contains(&hint.device_id)
             && !hint.endpoints.is_empty()
             && crate::hub::log_refusal(view, own_device_id).is_none()
             && transfer::hinted_target(view, own_device_id, &hint)
@@ -1378,13 +1378,13 @@ impl<H: SyncHost> SpacePass<'_, '_, H> {
     #[cfg(desktop)]
     async fn restore_ready(&self, state: &mut SpaceState) -> Result<bool, String> {
         let session = self.session;
-        // Members that can return the log: the peers of this pass, or the devices linked to
+        // Members that can return the log: the peers of this pass, or the devices enrolled with
         // this coordinator, or the clients of a server.
         let members_reachable = !self.links.is_empty()
             || session.host.is_server()
             || !self
                 .manager
-                .linked_peers_for(&session.files.vault_id)?
+                .enrolled_peers_for(&session.files.vault_id)?
                 .is_empty();
         let ready = super::ServiceState::writer_anchor_ready(
             session,

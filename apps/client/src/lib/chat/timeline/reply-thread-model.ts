@@ -209,7 +209,7 @@ export const STOPPABLE_ASSIGNMENT_STATES: ReadonlySet<ChatWorkAssignmentRead["st
 
 /**
  * Returns the active work of a reply thread that no visible run stands for, so the thread shows its state and a stop
- * control itself: work whose run has not started, or work another linked device runs, since runs stay on the device
+ * control itself: work whose run has not started, or work another enrolled device runs, since runs stay on the device
  * that executes them.
  */
 export function activeWorkWithoutRun<Work extends Pick<ChatWorkAssignmentRead, "id" | "state">>(

@@ -24,15 +24,15 @@ Exclusion at build time, rather than hiding controls in the UI, reduces artifact
 
 | Domain | Shared contract | Android adapter or restriction |
 | --- | --- | --- |
-| Vault | Marker, configuration, SQLite, managed assets | Application-private default, document-tree import, portable backup and restore, secure LAN linking with snapshot bootstrap and concurrent sync |
+| Vault | Marker, configuration, SQLite, managed assets | Application-private default, document-tree import, portable backup and restore, secure LAN enrollment with snapshot bootstrap and concurrent sync |
 | Calendar | Events, recurrence, reminders, projects, active runs | Native notification and alarm projection |
 | Projects | Full local planning and task views | Responsive UI, no local coding working-folder execution |
 | Notes | Pages, blocks, databases, history, links, assets | Responsive UI, document picker for bounded files, no working-folder Markdown |
-| Chat | Channels, messages, replies, search, drafts, scheduling | Provider-free communication and existing review activity only, plus a read-only live view of work a linked desktop runs, pulled from that desktop on the LAN; no Codex, Claude, Cursor, Grok, OpenCode, shells, terminals, or Git |
+| Chat | Channels, messages, replies, search, drafts, scheduling | Provider-free communication and existing review activity only, plus a read-only live view of work an enrolled desktop runs, pulled from that desktop on the LAN; no Codex, Claude, Cursor, Grok, OpenCode, shells, terminals, or Git |
 | Pomodoro | Canonical accepted runs, history and recovery in `ganbaru-pomodoro` | Commitment reminders, accepted-phase deadline alarms and ongoing notification |
 | Music | Canonical library, playlists, assignments, player state | Selected document tree and Media3 local audio; no desktop soundscape engine |
-| Distraction blocker | Shared rule and usage-limit intent | Selected packages, Usage Access, Accessibility Home action, native journal, linked-device combined usage |
-| Contacts and sharing | Person identity, contacts, received invitations, shared space access | Contacts, received invitations and their decline, a scope's access list and share summary, a project's private conversations, and agent publishing and grants, which are ordinary replicated writes; accepting, leaving, inviting, codes, access changes, sharing, and ownership transfer answer `desktop_only` because they need the desktop mailbox pass or a space proposal only the desktop sync service takes; private channels and direct conversations start through one of the person's linked computers, which founds them ([Conversations](../../features/chat/conversations.md)), and answer `no_linked_desktop` when no linked computer can |
+| Distraction blocker | Shared rule and usage-limit intent | Selected packages, Usage Access, Accessibility Home action, native journal, combined usage across devices |
+| Contacts and sharing | Person identity, contacts, received invitations, shared space access | Contacts, received invitations and their decline, a scope's access list and share summary, a project's private conversations, and agent publishing and grants, which are ordinary replicated writes; accepting, leaving, inviting, codes, access changes, sharing, and ownership transfer answer `desktop_only` because they need the desktop mailbox pass or a space proposal only the desktop sync service takes; private channels and direct conversations start through one of the person's enrolled computers, which founds them ([Conversations](../../features/chat/conversations.md)), and answer `no_enrolled_desktop` when no enrolled computer can |
 | Settings | Shared portable preferences | Platform equivalents and direct special-access recovery |
 | Updates | Version and release information | Distribution source owns installation and updates; desktop updater absent |
 

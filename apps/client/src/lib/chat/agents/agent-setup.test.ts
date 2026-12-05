@@ -36,7 +36,7 @@ describe("agentNeedsSetupHere", () => {
     expect(agentNeedsSetupHere("healthy", true)).toBe(false);
   });
 
-  it("never asks for setup on a device that leaves the work to a linked desktop", () => {
+  it("never asks for setup on a device that leaves the work to an enrolled desktop", () => {
     expect(agentNeedsSetupHere("provider_unavailable", false)).toBe(false);
     expect(agentNeedsSetupHere("healthy", false)).toBe(false);
   });

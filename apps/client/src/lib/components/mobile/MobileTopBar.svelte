@@ -11,7 +11,7 @@
   import { scrollEdgeFadeAction } from "$lib/utils/scroll-edge-fade";
 
   type PomodoroMenuComponent = typeof import("$lib/components/pomodoro/PomodoroMenuContent.svelte").default;
-  type LinkedDeviceControlComponent = typeof import("$lib/components/vault/handoff/LinkedDeviceControl.svelte").default;
+  type SyncDevicesControlComponent = typeof import("$lib/components/sync/devices/SyncDevicesControl.svelte").default;
 
   let {
     pomodoroTime,
@@ -22,7 +22,7 @@
     pomodoroPausedPulseAmount,
     pomodoroOpen,
     PomodoroMenuSurface,
-    LinkedDeviceControlSurface,
+    SyncDevicesControlSurface,
     quickNotesOpen,
     quickNotesDisabled,
     musicOpen,
@@ -45,7 +45,7 @@
     pomodoroPausedPulseAmount: number | null;
     pomodoroOpen: boolean;
     PomodoroMenuSurface: PomodoroMenuComponent;
-    LinkedDeviceControlSurface: LinkedDeviceControlComponent;
+    SyncDevicesControlSurface: SyncDevicesControlComponent;
     quickNotesOpen: boolean;
     quickNotesDisabled: boolean;
     musicOpen: boolean;
@@ -187,7 +187,7 @@
       {/if}
     </div>
     <div class="flex h-full w-(--mobile-chrome-column) justify-center *:w-full">
-      <LinkedDeviceControlSurface platform="android" presentation="mobile" onOpened={onClosePomodoro} />
+      <SyncDevicesControlSurface platform="android" presentation="mobile" onOpened={onClosePomodoro} />
     </div>
     <button
       type="button"

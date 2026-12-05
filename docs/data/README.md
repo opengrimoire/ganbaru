@@ -12,7 +12,7 @@ These documents describe the intended contract. When current code does not meet 
 - [Invariants](invariants.md) lists conditions that must remain true across writes, recovery, imports, and refactors.
 - [Hazards](hazards.md) records cross-cutting failure scenarios that are easy to miss in ordinary feature work.
 - [Security](security/README.md) defines the threat model and security boundaries.
-- [Sync](sync.md) defines device linking, snapshot bootstrap, and the concurrent synchronization contract, implemented for several domains and planned for the rest.
+- [Sync](sync.md) defines device enrollment, snapshot bootstrap, and the concurrent synchronization contract, implemented for several domains and planned for the rest.
 - [Version policy](version-policy.md) defines how wire and stored formats evolve across devices running different versions.
 
 ## Authority map
@@ -26,7 +26,7 @@ These documents describe the intended contract. When current code does not meet 
 | What failure sequences require explicit handling? | [Hazards](hazards.md) |
 | What is trusted, untrusted, or future security work? | [Security](security/README.md) |
 | How may a wire or stored format change between versions? | [Version policy](version-policy.md) |
-| How do device linking and concurrent sync work? | [Sync](sync.md) |
+| How do adding devices and concurrent sync work? | [Sync](sync.md) |
 
 Feature documents own user-visible behavior. Algorithm documents own pure decision rules. Data documents own durable identity, authority, persistence, migration, and recovery contracts. Avoid copying the same rule into all three layers.
 

@@ -707,7 +707,7 @@ async fn a_person_blocked_after_being_asked_is_not_added_by_their_answer() {
         store_sent(&pool, &mailbox_card(&recipient), "contact-one", now).await;
         requests::block_person(&pool, &key, now).await.unwrap();
         if !closes_request {
-            // A linked device's request row can arrive after the block.
+            // An enrolled device's request row can arrive after the block.
             store_sent(&pool, &mailbox_card(&recipient), "contact-two", now).await;
         }
 

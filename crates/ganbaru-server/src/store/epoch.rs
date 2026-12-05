@@ -4,8 +4,8 @@
 //! or once an admin revokes it, it does not authenticate.
 
 use super::{EpochPage, RelayStore, StoreResult, epoch_from_sql, refuse, space_row};
-use ganbaru_handoff::protocol::relay::RelayRefusalCode;
 use ganbaru_sync_contracts::SpaceId;
+use ganbaru_sync_network::protocol::relay::RelayRefusalCode;
 use sqlx::sqlite::SqliteConnection;
 use std::time::Duration;
 

@@ -193,7 +193,7 @@ export function parseChatTimelineDelta(value: unknown, label = "Chat timeline de
 
 const CHAT_LIVE_FOLLOW_KINDS = ["page", "unreachable", "notServed"] as const;
 
-/** Validates one page of a live execution read from the linked desktop that runs the work. */
+/** Validates one page of a live execution read from the enrolled desktop that runs the work. */
 export function parseChatLiveExecution(value: unknown, label = "Chat live execution"): ChatLiveExecutionRead {
   const record = readRecord(value, label);
   return {
@@ -213,7 +213,7 @@ export function parseChatLiveExecution(value: unknown, label = "Chat live execut
   };
 }
 
-/** Validates what a phone can show of the live execution of work a linked desktop runs. */
+/** Validates what a phone can show of the live execution of work an enrolled desktop runs. */
 export function parseChatLiveFollow(value: unknown, label = "Chat live follow"): ChatLiveFollowRead {
   const record = readRecord(value, label);
   const kind = readEnum(record.kind, CHAT_LIVE_FOLLOW_KINDS, `${label}.kind`);
@@ -223,7 +223,7 @@ export function parseChatLiveFollow(value: unknown, label = "Chat live follow"):
 
 const CHAT_REMOTE_APPROVAL_OUTCOME_KINDS = ["resolved", "stale", "refused", "notServed", "unreachable"] as const;
 
-/** Validates what became of an approval answer a phone sent to the linked desktop that runs the work. */
+/** Validates what became of an approval answer a phone sent to the enrolled desktop that runs the work. */
 export function parseChatRemoteApprovalOutcome(
   value: unknown,
   label = "Chat remote approval outcome",

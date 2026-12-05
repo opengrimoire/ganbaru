@@ -263,7 +263,7 @@ describe("scoped collaboration client", () => {
     const { parseScopeAccess } = await import("./collaboration");
     const unshared = { ...sharedAccess, sharing: "private", ownCapabilities: [], members: [], invitations: [] };
     expect(parseScopeAccess(unshared).shareBlock).toBeNull();
-    for (const block of ["not_shareable", "desktop_only", "no_linked_desktop", "child_spaces_closed", "not_parent_owner", "parent_anchored_elsewhere", "holds_others_rows"]) {
+    for (const block of ["not_shareable", "desktop_only", "no_enrolled_desktop", "child_spaces_closed", "not_parent_owner", "parent_anchored_elsewhere", "holds_others_rows"]) {
       expect(parseScopeAccess({ ...unshared, shareBlock: block }).shareBlock).toBe(block);
     }
     expect(() => parseScopeAccess({ ...unshared, shareBlock: "maybe_later" })).toThrow();
@@ -1012,8 +1012,8 @@ describe("private conversations", () => {
     const waiting = { startId, kind: "direct", name: null, people: [{ personKey: bob, name: "Bob", admitted: false }], founded: false, failure: null };
     const failed = { ...waiting, kind: "channel", name: "design", failure: "key_unavailable" };
     const founded = { ...waiting, founded: true };
-    const view = parsePrivateConversations({ projectShared: true, block: null, route: "linked_desktop", starts: [waiting, failed, founded], conversations: [] });
-    expect(view.route).toBe("linked_desktop");
+    const view = parsePrivateConversations({ projectShared: true, block: null, route: "enrolled_desktop", starts: [waiting, failed, founded], conversations: [] });
+    expect(view.route).toBe("enrolled_desktop");
     expect(view.starts.map((start) => [start.kind, start.founded, start.failure])).toEqual([["direct", false, null], ["channel", false, "key_unavailable"], ["direct", true, null]]);
     const refused = (start: unknown) => () => parsePrivateConversations({ projectShared: true, block: null, route: "here", starts: [start], conversations: [] });
     expect(refused({ ...waiting, startId: "AB".repeat(16) })).toThrow();

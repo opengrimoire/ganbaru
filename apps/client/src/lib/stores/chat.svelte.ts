@@ -155,7 +155,7 @@ class ChatSharedState {
   private readyProviders: Set<ProviderInstanceId> | null = null;
 
   /**
-   * Starts the work a linked device sent here that waited for its provider, once a provider turns ready on this
+   * Starts the work an enrolled device sent here that waited for its provider, once a provider turns ready on this
    * device. The first settings of a vault only record the ready providers, since loading Chat already recovers work.
    */
   private startWorkForReadyProviders(): void {
@@ -1834,7 +1834,7 @@ export class ChatStore {
   }
 
   /**
-   * Starts rereading Chat rows that linked devices changed through sync, and settings after a turn changed a
+   * Starts rereading Chat rows that enrolled devices changed through sync, and settings after a turn changed a
    * provider's last use or plan limits, once per store. Pane stores live as long as
    * the WebView, so the listeners are never removed and end with it.
    */
@@ -1858,7 +1858,7 @@ export class ChatStore {
       if (tables.some((table) => CHAT_SYNC_TABLES.includes(table))) refresh();
       else if (this.owner && this.loaded && tables.includes(CHAT_PROVIDER_STATUS_SYNC_TABLE)) {
         void this.refreshAgents().catch((error: unknown) => {
-          console.error("Chat could not reread agents after a linked desktop shared its providers", error);
+          console.error("Chat could not reread agents after an enrolled desktop shared its providers", error);
         });
       }
     }).catch((error: unknown) => {

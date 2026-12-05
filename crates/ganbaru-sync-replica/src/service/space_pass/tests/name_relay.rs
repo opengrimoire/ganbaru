@@ -23,7 +23,7 @@ async fn found(device: &Device, project: &str) -> SpaceId {
         .space
 }
 
-/// The anchor desktop of a vault with the project `one`, linked to a laptop that never syncs.
+/// The anchor desktop of a vault with the project `one`, enrolled with a laptop that never syncs.
 async fn sharer() -> Device {
     let device = Device::new(COORDINATOR, Arc::new(NoDialer)).await;
     let laptop = Device::new(MEMBER, Arc::new(NoDialer)).await;

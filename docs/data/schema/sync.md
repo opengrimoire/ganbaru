@@ -1,6 +1,6 @@
 # Sync engine schema
 
-**Status: Implemented** in source. The sync engine stores its metadata in `sync_*` tables beside the domain tables in the vault database. Exact columns, constraints, and indexes are authoritative in `crates/ganbaru-db/migrations/`; the engine manifest in `crates/ganbaru-sync/` classifies every other table. Replication behavior is owned by [Device linking and synchronization](../sync.md) and merge semantics by [Sync merge rules](../../algorithms/sync/README.md).
+**Status: Implemented** in source. The sync engine stores its metadata in `sync_*` tables beside the domain tables in the vault database. Exact columns, constraints, and indexes are authoritative in `crates/ganbaru-db/migrations/`; the engine manifest in `crates/ganbaru-sync/` classifies every other table. Replication behavior is owned by [Sync](../sync.md) and merge semantics by [Sync merge rules](../../algorithms/sync/README.md).
 
 ## Tables
 
@@ -52,7 +52,7 @@
 | `sync_released_marks` | Per writer of another device, the highest sequence this replica applied while it was the anchor, so it seals the groups those operations wrote again if they are excluded later. Device-local; never replicates. |
 | `sync_restated_groups` | Per group, the value hash the anchor sealed again without a newer edit, so restoring a late change does not count that version as newer. Kept while the row has an undecided late change. Device-local; never replicates. |
 | `sync_space_keys` | Per key epoch of the selected chain, the chain link that wraps the previous epoch key (none for epoch 1), the envelope sealed to this installation's device encryption key when the epoch has one, and the revision that sequenced the epoch. Derived from the selected chain at every selection and at service start; device-local, never replicates, and emptied in snapshot copies. |
-| `sync_recovery_kit` | A singleton with the public keys of the vault's recovery kit, the recovery admin key and the recovery encryption key, written when a kit is created before the vault links or replaced by regeneration. Founding reads it to name the kit in the charter. Never holds the seed; never replicates, and Reset sync state keeps it. |
+| `sync_recovery_kit` | A singleton with the public keys of the vault's recovery kit, the recovery admin key and the recovery encryption key, written when a kit is created before the vault enrolls another device or replaced by regeneration. Founding reads it to name the kit in the charter. Never holds the seed; never replicates, and Reset sync state keeps it. |
 
 ## Invariants
 

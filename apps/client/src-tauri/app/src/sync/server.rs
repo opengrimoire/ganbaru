@@ -21,13 +21,13 @@ use super::commands::run_authority;
 #[cfg(desktop)]
 use super::service::{AuthorityAction, SyncRuntime, blocking};
 #[cfg(desktop)]
-use ganbaru_handoff::protocol::anchor::{ANCHOR_SETUP_TEXT_PREFIX, AnchorSetupCode};
-#[cfg(desktop)]
-use ganbaru_handoff::protocol::relay::{RELAY_SETUP_TEXT_PREFIX, RelaySetupCode};
-#[cfg(desktop)]
 use ganbaru_sync::Engine;
 #[cfg(desktop)]
 use ganbaru_sync_contracts::{AdminKeyPair, Server, SpaceId};
+#[cfg(desktop)]
+use ganbaru_sync_network::protocol::anchor::{ANCHOR_SETUP_TEXT_PREFIX, AnchorSetupCode};
+#[cfg(desktop)]
+use ganbaru_sync_network::protocol::relay::{RELAY_SETUP_TEXT_PREFIX, RelaySetupCode};
 #[cfg(desktop)]
 use ganbaru_sync_replica::anchor_link::ServerTarget;
 #[cfg(desktop)]
@@ -381,7 +381,7 @@ fn remove_sync_marker(marker: &std::path::Path) {
 /// Makes the active vault sync when nothing does yet: marks it as syncing through a server and
 /// waits until the service founded its space and opened a key epoch. Returns the marker it wrote,
 /// so a failed add can remove it, or `None` when the vault already syncs. A vault that has a space
-/// but syncs through nothing starts again only on the device that anchors it: a copy unlinked from
+/// but syncs through nothing starts again only on the device that anchors it: a copy removed from
 /// another device's space stays unsynced, since that space is no longer its to sequence.
 #[cfg(desktop)]
 async fn start_syncing<R: Runtime>(
@@ -576,9 +576,9 @@ pub async fn sync_server_status<R: Runtime>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ganbaru_handoff::protocol::relay::RELAY_PROTOCOL_VERSION;
+    use ganbaru_sync_network::protocol::relay::RELAY_PROTOCOL_VERSION;
     #[cfg(desktop)]
-    use ganbaru_handoff::protocol::relay::{RELAY_SETUP_TOKEN_BYTES, RelaySetupToken};
+    use ganbaru_sync_network::protocol::relay::{RELAY_SETUP_TOKEN_BYTES, RelaySetupToken};
 
     #[test]
     fn server_errors_reach_the_frontend_as_codes() {

@@ -29,7 +29,7 @@ async fn deliver(to: &mut Replica, from: &mut Replica) {
 fn counted(index: usize, since_ms: u64) -> CountedDevice {
     CountedDevice {
         device_id: device_id(index),
-        linked_at_ms: Some(since_ms),
+        enrolled_at_ms: Some(since_ms),
         anchor: false,
     }
 }
@@ -43,7 +43,7 @@ async fn stability(hub: &mut Replica, devices: &[CountedDevice]) -> Stability {
 
 /// The coordinator, replica A with one tag, and replica B, each having acknowledged what the
 /// others sent through the coordinator.
-async fn linked() -> (Replica, Replica, Replica) {
+async fn enrolled() -> (Replica, Replica, Replica) {
     let mut hub = Replica::new(0, 1).await;
     let mut a = Replica::new(1, 1).await;
     let mut b = Replica::new(2, 1).await;
@@ -65,7 +65,7 @@ fn hex(bytes: &[u8]) -> String {
 #[test]
 fn stability_is_what_every_counted_device_and_the_coordinator_hold() {
     block_on(async {
-        let (mut hub, a, b) = linked().await;
+        let (mut hub, a, b) = enrolled().await;
         let since = hub.now_ms;
         let result = stability(&mut hub, &[counted(1, since), counted(2, since)]).await;
         let mut expected = template_vector(&person());
@@ -91,7 +91,7 @@ fn stability_is_what_every_counted_device_and_the_coordinator_hold() {
 #[test]
 fn stability_counts_a_writerless_member_as_holding_nothing() {
     block_on(async {
-        let (mut hub, _a, _b) = linked().await;
+        let (mut hub, _a, _b) = enrolled().await;
         let since = hub.now_ms;
         let result = stability(
             &mut hub,
@@ -108,7 +108,7 @@ fn stability_counts_a_writerless_member_as_holding_nothing() {
 #[test]
 fn stability_ignores_a_dormant_device_until_it_returns() {
     block_on(async {
-        let (mut hub, a, _b) = linked().await;
+        let (mut hub, a, _b) = enrolled().await;
         let since = hub.now_ms;
         let long_ago = since - DORMANCY_MS - 1;
         let devices = [counted(1, since), counted(2, since), counted(5, long_ago)];
@@ -148,16 +148,16 @@ fn stability_ignores_a_dormant_device_until_it_returns() {
 #[test]
 fn a_device_without_a_link_time_needs_a_new_link_and_never_holds_stability() {
     block_on(async {
-        let (mut hub, a, _b) = linked().await;
+        let (mut hub, a, _b) = enrolled().await;
         let since = hub.now_ms;
-        let unlinked = CountedDevice {
+        let unenrolled = CountedDevice {
             device_id: super::replica::device_id(5),
-            linked_at_ms: None,
+            enrolled_at_ms: None,
             anchor: false,
         };
         let result = stability(
             &mut hub,
-            &[counted(1, since), counted(2, since), unlinked.clone()],
+            &[counted(1, since), counted(2, since), unenrolled.clone()],
         )
         .await;
         assert_eq!(result.devices[2].standing, DeviceStanding::RelinkRequired);
@@ -172,7 +172,7 @@ fn a_device_without_a_link_time_needs_a_new_link_and_never_holds_stability() {
         acknowledge(&mut returning).await;
         deliver(&mut hub, &mut returning).await;
         hub.now_ms += DORMANCY_MS + 1;
-        let result = stability(&mut hub, std::slice::from_ref(&unlinked)).await;
+        let result = stability(&mut hub, std::slice::from_ref(&unenrolled)).await;
         assert_eq!(result.devices[0].standing, DeviceStanding::RelinkRequired);
         assert_eq!(result.stable, hub.applied_vector().await);
     });
@@ -182,7 +182,7 @@ fn a_device_without_a_link_time_needs_a_new_link_and_never_holds_stability() {
 fn stability_never_counts_inactive_writers_or_unknown_contexts() {
     block_on(async {
         for state in ["revoked", "forked"] {
-            let (mut hub, a, _b) = linked().await;
+            let (mut hub, a, _b) = enrolled().await;
             let since = hub.now_ms;
             hub.exec(&format!(
                 "UPDATE sync_writers SET state = '{state}', cutoff_seq = 2,
@@ -196,7 +196,7 @@ fn stability_never_counts_inactive_writers_or_unknown_contexts() {
             assert!(result.stable.is_empty(), "{state}");
         }
 
-        let (mut hub, a, _b) = linked().await;
+        let (mut hub, a, _b) = enrolled().await;
         let since = hub.now_ms;
         hub.exec(&format!(
             "UPDATE sync_ops SET context = x'' WHERE writer_id = x'{}' AND seq = 2",
@@ -230,7 +230,7 @@ fn the_counted_set_is_every_enrolled_device_not_removed_besides_the_local_one() 
         assert!(
             counted
                 .iter()
-                .all(|device| device.linked_at_ms == Some(START_MS)),
+                .all(|device| device.enrolled_at_ms == Some(START_MS)),
             "enrollment time is when the replica stored the enrolling entry"
         );
 
@@ -265,7 +265,7 @@ fn a_member_counts_the_anchor_from_the_charter_and_never_finds_it_dormant() {
             .expect("the anchor is counted");
         assert!(anchor.anchor);
         assert_eq!(
-            anchor.linked_at_ms,
+            anchor.enrolled_at_ms,
             Some(START_MS),
             "the charter enrolls it"
         );

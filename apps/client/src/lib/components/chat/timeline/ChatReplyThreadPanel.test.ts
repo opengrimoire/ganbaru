@@ -672,7 +672,7 @@ describe("ChatReplyThreadPanel", () => {
     expect(target.querySelector("[data-run-outcome]")).toBeNull();
   });
 
-  it("shows the state of work another linked device runs and stops it from the thread", async () => {
+  it("shows the state of work another enrolled device runs and stops it from the thread", async () => {
     const remoteWork = {
       id: "assignment:remote",
       replyThreadId: page.thread.id,

@@ -1,4 +1,4 @@
-//! The hub side of sync. The coordinator stores what linked devices push, serves what they pull,
+//! The hub side of sync. The coordinator stores what enrolled devices push, serves what they pull,
 //! and answers long polls when its log grows. Its own service applies what the hub stores.
 
 pub(crate) mod child_anchors;
@@ -20,11 +20,6 @@ use super::wire::{
     writer_from_wire,
 };
 use crate::peer_builds::HubBuildNotes;
-use ganbaru_handoff::protocol::{
-    ControlMessage, MemberEndpoint, PeerBuild, SYNC_ASSET_CHUNK_BYTES, SyncAssetKey, SyncRefusal,
-    SyncRefusalCode, SyncSpaceHead, decode_sync_proposal, encode_sync_proposal,
-    sync_proposal_is_newer, validate_member_endpoints,
-};
 use ganbaru_sync::assets::AssetRef;
 use ganbaru_sync::{
     Engine, EvidenceOutcome, EvidenceRefusal, SpaceContext, StoreOutcome, StoreRefusal, SyncError,
@@ -33,6 +28,11 @@ use ganbaru_sync::{
 use ganbaru_sync_contracts::{
     Digest32, Envelope, OlderSide, ProposalRejection, Seq, SignedProposal, SpaceId, VersionVector,
     WriterId,
+};
+use ganbaru_sync_network::protocol::{
+    ControlMessage, MemberEndpoint, PeerBuild, SYNC_ASSET_CHUNK_BYTES, SyncAssetKey, SyncRefusal,
+    SyncRefusalCode, SyncSpaceHead, decode_sync_proposal, encode_sync_proposal,
+    sync_proposal_is_newer, validate_member_endpoints,
 };
 use sqlx::SqlitePool;
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
@@ -79,7 +79,7 @@ pub type OpenHubVault = Arc<
         + Sync,
 >;
 
-/// Sequences an admin-signed proposal a linked device sent, answering the revision that holds
+/// Sequences an admin-signed proposal an enrolled device sent, answering the revision that holds
 /// it or why the anchor rejected it. The coordinator's service owns the anchor writer, so the
 /// hub hands proposals to it instead of sealing them here. The first argument is the
 /// authenticated device id of the requester.
@@ -107,7 +107,7 @@ pub type HubForwards = Arc<
         + Sync,
 >;
 
-/// How linked devices reach the members of a vault: the listener endpoints the hub knows, its
+/// How enrolled devices reach the members of a vault: the listener endpoints the hub knows, its
 /// own first.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HubContact {
@@ -389,11 +389,11 @@ pub struct SyncHub {
     records: RecordExchange,
     /// The checkpoints the hub builds for joining devices; without it the hub builds none.
     checkpoints: Option<HubCheckpoints>,
-    /// Version gaps of linked devices that dialed this hub's listener, for the sync status.
+    /// Version gaps of enrolled devices that dialed this hub's listener, for the sync status.
     version_gaps: ServedVersionGaps,
-    /// The build this device runs, answered to the own vault's linked devices.
+    /// The build this device runs, answered to the own vault's enrolled devices.
     own_build: Option<PeerBuild>,
-    /// Where the builds the own vault's linked devices report in their hellos go.
+    /// Where the builds the own vault's enrolled devices report in their hellos go.
     build_notes: HubBuildNotes,
 }
 
@@ -428,14 +428,14 @@ impl SyncHub {
         }
     }
 
-    /// Shares where the hub's listener records the version gaps of linked devices with the
+    /// Shares where the hub's listener records the version gaps of enrolled devices with the
     /// sync pass.
     pub fn with_version_gaps(mut self, gaps: ServedVersionGaps) -> Self {
         self.version_gaps = gaps;
         self
     }
 
-    /// Answers `own` to the own vault's linked devices and records the builds they report in
+    /// Answers `own` to the own vault's enrolled devices and records the builds they report in
     /// `notes`, for the sync pass.
     pub fn with_builds(mut self, own: Option<PeerBuild>, notes: HubBuildNotes) -> Self {
         self.own_build = own;
@@ -443,7 +443,7 @@ impl SyncHub {
         self
     }
 
-    /// Records that linked device `device_id` dialed with a version gap whose older side is
+    /// Records that enrolled device `device_id` dialed with a version gap whose older side is
     /// `side`, from this device's view.
     pub fn note_version_gap(&self, device_id: &str, side: OlderSide) {
         match crate::now_ms() {
@@ -466,7 +466,7 @@ impl SyncHub {
         self
     }
 
-    /// Sets where the hub hands the proposals linked devices send.
+    /// Sets where the hub hands the proposals enrolled devices send.
     pub fn with_proposals(mut self, proposals: HubProposals) -> Self {
         self.proposals = Some(proposals);
         self
@@ -671,14 +671,14 @@ impl SyncHub {
     }
 
     /// Answers one sync request of a peer the listener verified by its pairing, which links
-    /// it to `linked_vault_id`. A peer linked to another vault than the hub serves is refused
+    /// it to `enrolled_vault_id`. A peer enrolled in another vault than the hub serves is refused
     /// whatever space it names, since pairing vouches for it in that vault alone.
     pub async fn respond_paired(
         &self,
-        linked_vault_id: &str,
+        enrolled_vault_id: &str,
         request: ControlMessage,
     ) -> ControlMessage {
-        Self::answer(self.respond_inner(Some(linked_vault_id), request).await)
+        Self::answer(self.respond_inner(Some(enrolled_vault_id), request).await)
     }
 
     fn answer(result: Result<ControlMessage, HubError>) -> ControlMessage {
@@ -694,7 +694,7 @@ impl SyncHub {
 
     async fn respond_inner(
         &self,
-        linked_vault_id: Option<&str>,
+        enrolled_vault_id: Option<&str>,
         request: ControlMessage,
     ) -> Result<ControlMessage, HubError> {
         if request.sync_device().is_none() {
@@ -706,7 +706,7 @@ impl SyncHub {
         let Some(vault) = (self.open)().await.map_err(HubError::unavailable)? else {
             return Err(HubError::unavailable("the hub vault cannot replicate now"));
         };
-        if linked_vault_id.is_some_and(|linked| linked != vault.vault_id) {
+        if enrolled_vault_id.is_some_and(|enrolled| enrolled != vault.vault_id) {
             return Err(HubError::rejected(
                 "vault_mismatch",
                 "the hub serves a different vault",
@@ -738,7 +738,7 @@ impl SyncHub {
                     &vault,
                     &contexts,
                     device_id,
-                    linked_vault_id.is_some(),
+                    enrolled_vault_id.is_some(),
                     spaces,
                 )
                 .await;
@@ -1053,7 +1053,7 @@ impl SyncHub {
     /// holds and answers the device in, each with the head digest when the hub would answer
     /// its sync states. A space the device did not name is never named, and neither is one
     /// the hub does not hold or whose log never enrolled the device, so the answer tells a
-    /// device nothing about spaces it is not part of. A `paired` device is one the hub linked
+    /// device nothing about spaces it is not part of. A `paired` device is one the hub enrolled
     /// to this vault, which the personal space answers for record exchange before its log
     /// names the device.
     async fn spaces(
@@ -1088,7 +1088,7 @@ impl SyncHub {
                     .await?
                     .is_none();
             }
-            // Record exchange alone still answers a linked device in the personal space, and a
+            // Record exchange alone still answers an enrolled device in the personal space, and a
             // device a space removed.
             let records_only = (paired && ctx.space == personal)
                 || view

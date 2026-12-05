@@ -29,17 +29,17 @@
     buttonClass,
     context,
     mobileLayout = false,
-    linkedDeviceIds,
-    unlinkDisabled,
-    onUnlink,
+    removableDeviceIds,
+    removeDisabled,
+    onRemove,
   }: {
     buttonClass: string;
     context: SyncAuthorityContext;
     mobileLayout?: boolean;
-    /** Devices linked with this one directly, which unlink here. */
-    linkedDeviceIds: readonly string[];
-    unlinkDisabled: boolean;
-    onUnlink: (deviceId: string) => void;
+    /** Devices enrolled with this one directly, which can be removed here. */
+    removableDeviceIds: readonly string[];
+    removeDisabled: boolean;
+    onRemove: (deviceId: string) => void;
   } = $props();
 
   type DeviceAction = "remove" | "quarantine" | "lift" | "promote";
@@ -133,7 +133,7 @@
   function hasActions(entry: SyncAuthorityDevice): boolean {
     const available = syncDeviceActions(context, entry);
     return available.remove || available.quarantine || available.lift || available.promote
-      || (entry.device.ownDevice && takeAnchor) || linkedDeviceIds.includes(entry.device.deviceId);
+      || (entry.device.ownDevice && takeAnchor) || removableDeviceIds.includes(entry.device.deviceId);
   }
 
   /**
@@ -148,7 +148,7 @@
       : sync.status.builds.devices.find((build) => build.device.deviceId === entry.device.deviceId)?.appVersion;
     return [
       ...(ownName ? [ownName] : []),
-      version ? t("vaultHandoff.versionDetail", version) : t(`sync.authority.kind.${entry.kind}`),
+      version ? t("syncDevices.versionDetail", version) : t(`sync.authority.kind.${entry.kind}`),
       ...states.map((badge) => syncDeviceBadgeLabel(t, badge)),
     ].join(", ");
   }
@@ -286,9 +286,9 @@
             {t("sync.authority.takeAnchor")}
           </button>
         {/if}
-        {#if linkedDeviceIds.includes(deviceId)}
-          <button type="button" class={actionClass} disabled={unlinkDisabled} onclick={() => { openDeviceId = null; onUnlink(deviceId); }}>
-            {t("vaultHandoff.unlink")}
+        {#if removableDeviceIds.includes(deviceId)}
+          <button type="button" class={actionClass} disabled={removeDisabled} onclick={() => { openDeviceId = null; onRemove(deviceId); }}>
+            {t("syncDevices.remove")}
           </button>
         {/if}
       </div>

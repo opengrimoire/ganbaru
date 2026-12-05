@@ -298,7 +298,7 @@ impl DeviceRole {
 /// Admits a device to the space.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Enroll {
-    /// Handoff device id.
+    /// Device id.
     pub device_id: String,
     /// Device key that signs the device's writer certificates.
     pub device_key: DevicePublicKey,
@@ -315,7 +315,7 @@ pub struct Enroll {
 /// Removes a device from the space.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Remove {
-    /// Handoff device id of the removed device.
+    /// Device id of the removed device.
     pub device_id: String,
 }
 
@@ -324,7 +324,7 @@ pub struct Remove {
 pub enum SetRole {
     /// Gives an enrolled device a new role.
     Device {
-        /// Handoff device id.
+        /// Device id.
         device_id: String,
         /// New role.
         role: DeviceRole,
@@ -409,7 +409,7 @@ pub struct Yield {
 /// later device key entry for the same device replaces the earlier one.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DeviceKey {
-    /// Handoff device id of the device the key belongs to.
+    /// Device id of the device the key belongs to.
     pub device_id: String,
     /// The device's static X25519 encryption key for this vault.
     pub encryption_key: EncryptionPublicKey,
@@ -668,7 +668,7 @@ impl PersonDevice {
 pub struct PersonDeviceRemove {
     /// The person the device belongs to.
     pub person_key: PersonPublicKey,
-    /// Handoff device id of the removed device.
+    /// Device id of the removed device.
     pub device_id: String,
 }
 

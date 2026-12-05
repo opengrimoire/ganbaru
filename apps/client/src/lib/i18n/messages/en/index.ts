@@ -19,7 +19,7 @@ import { sync } from "./sync";
 import { theme } from "./theme";
 import { titleBar } from "./title-bar";
 import { updates } from "./updates";
-import { dataFolderError, language, vaultHandoff, vaultSetup } from "./vault";
+import { dataFolderError, language, syncDevices, vaultSetup } from "./vault";
 import { window } from "./window";
 
 export const en = {
@@ -28,7 +28,7 @@ export const en = {
   vaultSetup,
   dataFolderError,
   language,
-  vaultHandoff,
+  syncDevices,
   focusDialog,
   pomodoroOverlay,
   pomodoroNotification,

@@ -25,15 +25,15 @@ use crate::records::{
 };
 use crate::tests::{NOW_MS, acquire};
 use crate::wire::ops_to_wire;
-use ganbaru_handoff::protocol::{
-    ControlMessage, MAX_SYNC_RECORDS, PROTOCOL_VERSION, SYNC_PAGE_BYTES,
-};
 use ganbaru_sync::{Engine, RecordClass, SyncError};
 use ganbaru_sync_contracts::bounds::{MAX_BLOB_FIELD_BYTES, MAX_OPERATION_BYTES};
 use ganbaru_sync_contracts::{
     AdminKeyPair, AuthorizationRecord, Change, ChangeAction, Content, DeviceKeyPair, DeviceKind,
     Digest32, Entry, Envelope, Field, GroupId, GroupValue, Operation, RowKey, Sequencing, SetRole,
     TableId, Value, WriterId, WriterKeyPair, Yield, sign_certificate,
+};
+use ganbaru_sync_network::protocol::{
+    ControlMessage, MAX_SYNC_RECORDS, PROTOCOL_VERSION, SYNC_PAGE_BYTES,
 };
 use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex, PoisonError};

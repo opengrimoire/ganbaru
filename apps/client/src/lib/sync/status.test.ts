@@ -125,7 +125,7 @@ describe("sync status presentation", () => {
     }));
     expect(lines.map((entry) => entry.deviceId)).toEqual(["a", "b"]);
     expect(lines[0].line).toContain("Sync no longer waits for Old phone");
-    expect(lines[1].line).toBe("Link another device again so it can sync.");
+    expect(lines[1].line).toBe("Add another device again so it can sync.");
   });
 
   it("reports each device's last acknowledgement and the ones with none yet", () => {
@@ -166,7 +166,7 @@ describe("sync status presentation", () => {
 
 describe("sync state labels", () => {
   it("labels every state and role", () => {
-    expect(syncStateLabel(t, "waiting_for_identity")).toBe("Waiting for your other device to confirm the link");
+    expect(syncStateLabel(t, "waiting_for_identity")).toBe("Waiting for your other device to confirm this one");
     expect(syncStateLabel(t, "idle")).toBe("Up to date");
     expect(syncRoleLabel(t, "hub")).toBe("Your other devices sync through this device");
   });
@@ -175,7 +175,7 @@ describe("sync state labels", () => {
 describe("sync connectivity", () => {
   const lan = { network: "lan", address: "192.168.1.20:43821" } as const;
 
-  it("labels the connection of a client only while it is linked", () => {
+  it("labels the connection of a client only while it is enrolled", () => {
     expect(syncConnectionLabel(t, status({ state: "idle", role: "client", connection: lan })))
       .toBe("Connected over local network at 192.168.1.20:43821");
     expect(syncConnectionLabel(t, status({
@@ -390,7 +390,7 @@ describe("sync version problems", () => {
       state: "error",
       versions: { thisDevice: [], olderDevices: [desk, phone], serverNeedsUpdate: false, relayNeedsUpdate: false },
     });
-    expect(syncHeadline(t, both)).toBe("Some linked devices need an update");
+    expect(syncHeadline(t, both)).toBe("Some of your devices need an update");
   });
 
   it("names an older server or relay", () => {
@@ -426,7 +426,7 @@ describe("sync version problems", () => {
 
   it("words every newer source in both catalogs", () => {
     const spanish: Translate = ((key, ...args) => translateFromPartialCatalog(es, key, ...args)) as Translate;
-    for (const source of ["linkedDevice", "anchorServer", "relay", "mailboxMessages"] as const) {
+    for (const source of ["enrolledDevice", "anchorServer", "relay", "mailboxMessages"] as const) {
       const view = status({
         versions: { thisDevice: [source], olderDevices: [], serverNeedsUpdate: false, relayNeedsUpdate: false },
       });

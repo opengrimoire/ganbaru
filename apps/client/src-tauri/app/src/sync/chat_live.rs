@@ -1,12 +1,10 @@
 //! Dials the desktop that executes a Chat work assignment for its live execution, or with an
 //! answer to an approval that work holds open, over the pinned connections sync already uses:
-//! the coordinator handoff connection, or a member listener pinned to the certificate the
+//! the coordinator LAN connection, or a member listener pinned to the certificate the
 //! selected log enrolled. Never a server or a relay.
 
 use super::host::{AppHost, SyncHost};
-use crate::vault::handoff::protocol::{
-    ChatRemoteApprovalDecision, ControlMessage, PROTOCOL_VERSION,
-};
+use crate::sync::lan::protocol::{ChatRemoteApprovalDecision, ControlMessage, PROTOCOL_VERSION};
 use ganbaru_sync_replica::service::peers::{ChatLiveTarget, chat_live_target_of};
 use tauri::{AppHandle, Runtime};
 
@@ -84,13 +82,13 @@ async fn send_to_executing_device<R: Runtime>(
     message.validate()?;
     let response = match target {
         ChatLiveTarget::Coordinator => {
-            crate::vault::handoff::transport::sync_request(&manager, message).await?
+            crate::sync::lan::transport::sync_request(&manager, message).await?
         }
         ChatLiveTarget::Member {
             endpoints,
             fingerprint,
         } => {
-            crate::vault::handoff::transport::member_sync_request(
+            crate::sync::lan::transport::member_sync_request(
                 &manager,
                 &endpoints,
                 &fingerprint,

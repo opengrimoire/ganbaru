@@ -1,7 +1,7 @@
 //! Chat sync conflicts: participant names, agent instructions of the vault, a project, or a
 //! channel, channel names and topics, channel note wording, and message edits.
 //!
-//! Concurrent edits from linked devices whose values differ leave one displayed value on every
+//! Concurrent edits from enrolled devices whose values differ leave one displayed value on every
 //! device and the others as versions to choose from. Resolving writes the chosen version's
 //! columns as a local edit and seals the group even when nothing changed, so the conflict
 //! closes on every device.
@@ -142,7 +142,7 @@ fn resolved_error(message: &str) -> ChatError {
 
 /// The sync space of the vault, or `None` for a vault without a person identity, which does
 /// not sync.
-async fn linked_sync_space(
+async fn vault_sync_space(
     tx: &mut Transaction<'_, Sqlite>,
     vault_id: &str,
 ) -> ChatResult<Option<SpaceId>> {
@@ -276,7 +276,7 @@ pub(crate) async fn conflicts_from_pool(
         .begin()
         .await
         .map_err(persistence("Begin the Chat conflict read"))?;
-    let Some(space) = linked_sync_space(&mut tx, vault_id).await? else {
+    let Some(space) = vault_sync_space(&mut tx, vault_id).await? else {
         return Ok(Vec::new());
     };
     let engine = Engine::vault();
@@ -412,7 +412,7 @@ pub(crate) async fn resolve_from_pool(
         .begin()
         .await
         .map_err(persistence("Begin the Chat conflict resolution"))?;
-    let space = linked_sync_space(&mut tx, vault_id)
+    let space = vault_sync_space(&mut tx, vault_id)
         .await?
         .ok_or_else(|| resolved_error("This vault does not sync"))?;
     let engine = Engine::vault();

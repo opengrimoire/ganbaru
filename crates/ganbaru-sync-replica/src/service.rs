@@ -1,8 +1,8 @@
 //! The sync service of the active vault: it imports carried operations, keeps the local writer
 //! current, seals local captures after commits, and exchanges operations and managed asset
 //! files with the hub. On the coordinator, the anchor of the vault's sync space, it founds the
-//! space at first link, applies what linked devices push, and enrolls and removes devices as
-//! they are linked and unlinked.
+//! space at first enrollment, applies what enrolled devices push, and enrolls and removes devices as
+//! they are enrolled and removed.
 //!
 //! A pass runs through a [`SyncHost`], so the app service and a headless pass share it. Passes
 //! of one process run one at a time behind a gate, and a headless pass hands its work to the
@@ -76,15 +76,15 @@ use crate::writer::{
 #[cfg(desktop)]
 use crate::writer::{RestorePhase, SequencedCheck, restore_phase};
 use ganbaru_db::DatabasePoolRegistry;
-use ganbaru_handoff::pairing::PairingManager;
-#[cfg(desktop)]
-use ganbaru_handoff::pairing::PinnedCharter;
 use ganbaru_sync::{
     ChangeNotice, DomainChanges, Engine, SealReport, SpaceContext, compaction_limit, hold, local,
 };
 use ganbaru_sync_contracts::{DevicePublicKey, OlderSide, Seq, SpaceId, VersionVector, WriterId};
 #[cfg(desktop)]
 use ganbaru_sync_contracts::{Digest32, ProposalRejection, SignedProposal};
+use ganbaru_sync_network::pairing::PairingManager;
+#[cfg(desktop)]
+use ganbaru_sync_network::pairing::PinnedCharter;
 use sqlx::SqlitePool;
 #[cfg(desktop)]
 use std::collections::BTreeMap;
@@ -104,7 +104,7 @@ pub struct RecoveryRequest {
     pub reply: oneshot::Sender<Result<Option<String>, String>>,
 }
 
-/// The vault and device ids a sync exchange presents, or `None` on a device that is not linked
+/// The vault and device ids a sync exchange presents, or `None` on a device that is not enrolled
 /// to a coordinator.
 pub fn sync_peer(manager: &PairingManager) -> Result<Option<(String, String)>, String> {
     let Some(coordinator) = manager.coordinator_pin()? else {
@@ -138,17 +138,17 @@ const MAX_SEAL_ROUNDS: usize = 10_000;
 pub const MAX_DELIVERED_GRANTS: usize = 16;
 /// Fork recoveries one pass may run before it reports an error.
 const MAX_FORK_RECOVERIES: usize = 3;
-/// How long an anchor whose database was restored behind its own log waits for linked devices
+/// How long an anchor whose database was restored behind its own log waits for enrolled devices
 /// to push back the entries it lost before it hands over to itself, which supersedes them.
 #[cfg(desktop)]
 const RESTORE_CATCH_UP_WINDOW: Duration = Duration::from_secs(10 * 60);
 
 /// Whether relay and server dials reach loopback: debug builds allow a server on this computer for
 /// development, release builds refuse it.
-pub const RELAY_LOOPBACK: ganbaru_handoff::dial::LoopbackPolicy = if cfg!(debug_assertions) {
-    ganbaru_handoff::dial::LoopbackPolicy::Allow
+pub const RELAY_LOOPBACK: ganbaru_sync_network::dial::LoopbackPolicy = if cfg!(debug_assertions) {
+    ganbaru_sync_network::dial::LoopbackPolicy::Allow
 } else {
-    ganbaru_handoff::dial::LoopbackPolicy::Reject
+    ganbaru_sync_network::dial::LoopbackPolicy::Reject
 };
 
 /// Lets one sync pass of this process run at a time, whether the app service, a headless pass,
@@ -183,9 +183,9 @@ pub struct RuntimeState {
     /// Where the desktops that anchor member-founded child spaces listen, as this device's hubs
     /// heard them in hellos of the parent spaces.
     child_anchors: crate::hub::child_anchors::ChildAnchors,
-    /// Version gaps of linked devices that dialed this device's listeners.
+    /// Version gaps of enrolled devices that dialed this device's listeners.
     version_gaps: crate::version_gaps::ServedVersionGaps,
-    /// Builds the own vault's linked devices reported to this device's hubs.
+    /// Builds the own vault's enrolled devices reported to this device's hubs.
     hub_builds: crate::peer_builds::HubBuildNotes,
     /// The root of the vault the service last ran for, whose volume the record backstop reads
     /// free space from.
@@ -197,10 +197,10 @@ pub struct RuntimeState {
     /// them, for the pairing reply.
     #[cfg(desktop)]
     pairing_charter: Mutex<Option<PinnedCharter>>,
-    /// Proposals linked devices sent, waiting for the anchor pass.
+    /// Proposals enrolled devices sent, waiting for the anchor pass.
     #[cfg(desktop)]
     proposals: Mutex<Vec<ProposalRequest>>,
-    /// Forward requests of a linked desktop that anchors, waiting for the next pass.
+    /// Forward requests of an enrolled desktop that anchors, waiting for the next pass.
     #[cfg(desktop)]
     forwards: Mutex<Vec<ForwardRequest>>,
     /// Authority actions a person asked this desktop for, waiting for the next pass.
@@ -500,7 +500,7 @@ impl RuntimeState {
     }
 
     /// Asks the anchor pass of the coordinator to found a shared space rooted at `root`,
-    /// anchored by this device, with every linked device enrolled, and wakes the service. The
+    /// anchored by this device, with every enrolled device enrolled, and wakes the service. The
     /// answer is the charter of the space. A device whose pass cannot found one, because it
     /// does not coordinate or its personal writer is not ready, answers with an error. The
     /// caller checks that the build opens the root's kind; the founding refuses a root whose
@@ -788,7 +788,7 @@ impl RuntimeState {
             .unwrap_or_default()
     }
 
-    /// Queues a proposal for the anchor pass and wakes the service: one a linked device sent
+    /// Queues a proposal for the anchor pass and wakes the service: one an enrolled device sent
     /// through the hub, or the enrollment an invitee's acceptance carries. A device that does
     /// not anchor the proposal's space answers [`ProposalRejection::NotAnchor`].
     #[cfg(desktop)]
@@ -825,7 +825,7 @@ impl RuntimeState {
             .unwrap_or_default()
     }
 
-    /// Queues a forward request of a linked device for the next pass and wakes the service.
+    /// Queues a forward request of an enrolled device for the next pass and wakes the service.
     #[cfg(desktop)]
     fn request_forward(
         &self,
@@ -1133,7 +1133,7 @@ pub fn release_runtime_handle() {
 
 /// Stops the service before a vault transition, letting a running pass finish first. A pass
 /// of this process that does not finish in time fails the stop, which keeps the vault.
-pub async fn stop_for_vault_handoff<H: SyncHost>(
+pub async fn stop_for_vault_replacement<H: SyncHost>(
     host: &H,
     runtime: &SyncRuntime,
 ) -> Result<(), String> {
@@ -1163,7 +1163,7 @@ pub async fn stop_for_vault_handoff<H: SyncHost>(
 }
 
 /// Restarts the service after a vault transition.
-pub fn resume_after_vault_handoff<H: SyncHost>(
+pub fn resume_after_vault_replacement<H: SyncHost>(
     host: &H,
     runtime: &SyncRuntime,
     start_with: &ServiceStart,
@@ -1287,7 +1287,7 @@ enum Next {
     Idle,
     /// The retry delay after a failed exchange.
     Retry,
-    /// Linked and current with the hub: its changes, through a long poll.
+    /// Enrolled and current with the hub: its changes, through a long poll.
     Online(Box<OnlineWait>),
     /// An exchange stopped at its byte bound: the next pass continues it right away.
     Continue,
@@ -1416,7 +1416,7 @@ async fn run<H: SyncHost>(host: H, runtime: SyncRuntime, signals: Signals) {
     }
 }
 
-/// Whether a linked device reached the anchor in this pass: it anchors itself, the anchor is
+/// Whether an enrolled device reached the anchor in this pass: it anchors itself, the anchor is
 /// the coordinator and the coordinator answered, or a direct exchange with the anchor
 /// completed. A space without a log has no anchor to reach.
 fn anchor_reachable(
@@ -1475,12 +1475,12 @@ struct ServiceState {
     /// forward request reports to the server.
     #[cfg(desktop)]
     server_settled: Vec<(Digest32, ProposalRejection)>,
-    /// Final rejections this desktop, anchoring as a linked device, gave forwarded proposals,
+    /// Final rejections this desktop, anchoring as an enrolled device, gave forwarded proposals,
     /// which the next forward request reports to the coordinator.
     #[cfg(desktop)]
     settled: Vec<(Digest32, ProposalRejection)>,
     /// The stored vector the coordinator last reported, quarantined writers included. A
-    /// linked anchor's removal cutoffs cover at least it, since the coordinator and members
+    /// enrolled anchor's removal cutoffs cover at least it, since the coordinator and members
     /// may hold operations of a device the anchor quarantined and never stored.
     #[cfg(desktop)]
     hub_reported: VersionVector,
@@ -1576,7 +1576,7 @@ impl ServiceState {
     /// members push back what it lost. Once the catch-up window, counted from the restore the
     /// writer record keeps, passes, or at once when `members_reachable` is false, it seals a
     /// handover to itself so the next epoch supersedes the entries it never got back. The
-    /// coordinator passes whether it has linked devices; a linked desktop that anchors always
+    /// coordinator passes whether it has enrolled devices; an enrolled desktop that anchors always
     /// has the coordinator. A device that is not the anchor is always ready, since it sequences
     /// nothing.
     #[cfg(desktop)]
@@ -1630,7 +1630,7 @@ impl ServiceState {
                 RestorePhase::CatchingUp { recorded, .. } => {
                     eprintln!(
                         "sync: the database was restored behind authorization revision \
-                         {recorded}; waiting for linked devices to return the log"
+                         {recorded}; waiting for enrolled devices to return the log"
                     );
                     return Ok(false);
                 }
@@ -1655,7 +1655,7 @@ impl ServiceState {
             .map_or(0, |view| view.revision);
         if head == 0 {
             // A handover continues from an entry, so a log holding only its charter stays
-            // unsequenced while content keeps syncing; linking the devices again founds anew.
+            // unsequenced while content keeps syncing; enrolling the devices again founds anew.
             eprintln!(
                 "sync: the database was restored to its bare charter behind authorization \
                  revision {recorded}; link the devices again to sequence authorization"
@@ -1798,7 +1798,7 @@ impl ServiceState {
         let enabled = host.sync_enabled()?;
         if !enabled {
             host.stop_serving_members().await;
-            // A device that lost its linking key resets after it was unlinked.
+            // A device that lost its sync network key resets after it was removed.
             if resets.is_empty() {
                 return Ok(Next::Idle);
             }
@@ -1812,7 +1812,7 @@ impl ServiceState {
             self.scope_mark = Some(space_pass::ScopeMark::read(&pool).await?);
         }
         let manager = host.pairing();
-        let peer = sync_peer(&manager)?.filter(|(linked_vault, _)| *linked_vault == vault_id);
+        let peer = sync_peer(&manager)?.filter(|(enrolled_vault, _)| *enrolled_vault == vault_id);
         view.role = Some(if peer.is_some() {
             SyncRole::Client
         } else {
@@ -1907,7 +1907,7 @@ impl ServiceState {
         let is_hub = peer.is_none();
         let mut asset_peer = None;
         // The coordinator ids of this pass, also when only record exchange reaches it.
-        let mut linked_ids = None;
+        let mut enrolled_ids = None;
         match peer {
             None => {}
             Some(_) if view.paused => view.set_phase(SyncPhase::Paused),
@@ -1916,18 +1916,18 @@ impl ServiceState {
                     "this device quarantined the coordinator",
                 ));
             }
-            Some((linked_vault, device_id)) if session.coordinator_removed(&manager).await? => {
+            Some((enrolled_vault, device_id)) if session.coordinator_removed(&manager).await? => {
                 let ids = PeerIds {
                     space_id: session.ctx.space.to_hex(),
-                    vault_id: linked_vault,
+                    vault_id: enrolled_vault,
                     device_id,
                 };
-                linked_ids = Some(ids.clone());
+                enrolled_ids = Some(ids.clone());
                 next = self
                     .removed_coordinator_pass(&session, &manager, ids, view)
                     .await?;
             }
-            Some((linked_vault, device_id)) => {
+            Some((enrolled_vault, device_id)) => {
                 let mut syncing = view.clone();
                 syncing.set_phase(SyncPhase::Syncing);
                 self.publish(host, runtime, syncing);
@@ -1938,7 +1938,7 @@ impl ServiceState {
                     },
                     ids: PeerIds {
                         space_id: session.ctx.space.to_hex(),
-                        vault_id: linked_vault,
+                        vault_id: enrolled_vault,
                         device_id,
                     },
                     assets: host.asset_store(&vault_id)?,
@@ -1972,7 +1972,7 @@ impl ServiceState {
                     }
                     Ok(()) => self.exchange(&session, wait, view).await?,
                 };
-                linked_ids = Some(assets.ids.clone());
+                enrolled_ids = Some(assets.ids.clone());
                 asset_peer = Some((assets, transfer));
             }
         }
@@ -2025,9 +2025,9 @@ impl ServiceState {
                 })
             };
         }
-        // Whether this linked desktop anchors and may sequence, once the pass checked it.
+        // Whether this enrolled desktop anchors and may sequence, once the pass checked it.
         #[cfg(desktop)]
-        let mut linked_anchor_ready: Option<bool> = None;
+        let mut enrolled_anchor_ready: Option<bool> = None;
         #[cfg(desktop)]
         let mut take_anchor = {
             // The large steps of a pass are boxed so `pass_inner` does not hold their futures
@@ -2091,14 +2091,14 @@ impl ServiceState {
                     }
                     request.answer(outcome);
                 }
-                // A linked desktop that anchors checks for a restore as the coordinator does;
+                // An enrolled desktop that anchors checks for a restore as the coordinator does;
                 // members return lost entries through the coordinator's exchange.
                 // A restored anchor sequences nothing while it waits.
                 let anchors_here = session.anchors_here(&manager).await?;
-                linked_anchor_ready =
+                enrolled_anchor_ready =
                     Some(anchors_here && self.anchor_ready(&session, &manager, true).await?);
                 if anchors_here {
-                    if linked_anchor_ready == Some(true) {
+                    if enrolled_anchor_ready == Some(true) {
                         match session
                             .anchor_as_member(
                                 &assets.transport,
@@ -2132,7 +2132,7 @@ impl ServiceState {
         }
         // An anchor that is not the coordinator and answered this pass takes the proposals
         // directly, also while the coordinator is away.
-        if let (Some(link), Some(ids)) = (anchor_link.as_ref(), linked_ids.as_ref()) {
+        if let (Some(link), Some(ids)) = (anchor_link.as_ref(), enrolled_ids.as_ref()) {
             session.replay_outbox(link, ids, &link.device_id).await;
         }
         #[cfg(desktop)]
@@ -2190,15 +2190,15 @@ impl ServiceState {
         }
         let acknowledged = session.acknowledge(&mut self.writer).await?;
         // The shared spaces this device anchors sequence only while the personal space finds
-        // this anchor ready, on the hub and on a linked desktop alike.
+        // this anchor ready, on the hub and on an enrolled desktop alike.
         let spaces_may_sequence;
         if is_hub {
             #[cfg(desktop)]
-            session.unlink_removed_devices(&manager, &vault_id).await?;
+            session.forget_removed_devices(&manager, &vault_id).await?;
             #[cfg(desktop)]
             let anchor_ready = {
                 let members_reachable =
-                    host.is_server() || !manager.linked_peers_for(&vault_id)?.is_empty();
+                    host.is_server() || !manager.enrolled_peers_for(&vault_id)?.is_empty();
                 self.anchor_ready(&session, &manager, members_reachable)
                     .await?
             };
@@ -2263,9 +2263,9 @@ impl ServiceState {
                 runtime.refuse_shared_space_requests(
                     "a shared space is founded on the device that coordinates the vault",
                 );
-                // A linked anchor sequences what members proposed to its listener directly,
+                // An enrolled anchor sequences what members proposed to its listener directly,
                 // also while the coordinator is away.
-                let ready = match linked_anchor_ready {
+                let ready = match enrolled_anchor_ready {
                     Some(ready) => ready,
                     None => {
                         session.anchors_here(&manager).await?
@@ -2293,9 +2293,9 @@ impl ServiceState {
                         }
                     }
                 }
-                // While the coordinator is away, a linked anchor still sequences its own
+                // While the coordinator is away, an enrolled anchor still sequences its own
                 // proposals, such as removing the anchor a forced handover replaced.
-                if linked_anchor_ready.is_none()
+                if enrolled_anchor_ready.is_none()
                     && ready
                     && let Some(active) = self.writer.as_mut()
                 {
@@ -2311,7 +2311,7 @@ impl ServiceState {
                 // The shared spaces this desktop anchors sequence here too, unless the personal
                 // space holds this anchor back while a restored database catches up.
                 spaces_may_sequence = ready || !session.anchors_here(&manager).await?;
-                let may_sequence = linked_anchor_ready.is_none() && ready;
+                let may_sequence = enrolled_anchor_ready.is_none() && ready;
                 match session
                     .maintain_space_keys(&mut self.writer, may_sequence)
                     .await
@@ -2361,7 +2361,7 @@ impl ServiceState {
         }
         let coordinator = manager.coordinator_pin()?.map(|pin| pin.device_id);
         let mut links = Vec::new();
-        if let (Some(ids), Some(device_id)) = (linked_ids, coordinator)
+        if let (Some(ids), Some(device_id)) = (enrolled_ids, coordinator)
             && coordinator_answered
             && !view.paused
         {
@@ -2378,7 +2378,7 @@ impl ServiceState {
         let mut unreachable_anchors = BTreeSet::new();
         if !view.paused {
             // The coordinator is reached through its pin, never as a member link.
-            let linked: BTreeSet<String> = links
+            let enrolled: BTreeSet<String> = links
                 .iter()
                 .map(|link| link.device_id.clone())
                 .chain(manager.coordinator_pin()?.map(|pin| pin.device_id))
@@ -2387,7 +2387,7 @@ impl ServiceState {
                 &session,
                 &manager,
                 &manager.device_id()?,
-                (&linked, &runtime.child_anchors),
+                (&enrolled, &runtime.child_anchors),
             )
             .await
             {
@@ -2503,13 +2503,13 @@ impl ServiceState {
         }
     }
 
-    /// Reset sync state on the coordinator or an unlinked device: unlinks every device linked for
+    /// Reset sync state on the coordinator or a removed device: removes every device enrolled for
     /// the vault, because each pinned the charter the reset discards, clears the engine tables of
     /// every space, and removes this installation's writer state of every space. On a desktop
-    /// that syncs and holds its linking key, the rest of the pass founds a new personal space
-    /// with a new charter and republishes every current row, and unlinked devices pair again. A
+    /// that syncs and holds its sync network key, the rest of the pass founds a new personal space
+    /// with a new charter and republishes every current row, and removed devices pair again. A
     /// device that lost its key founds nothing until it has a new id. Shared spaces are left to their other members: this device takes part in one
-    /// again once it is enrolled again. A pending handoff refuses the reset before anything
+    /// again once it is enrolled again. A pending snapshot transfer refuses the reset before anything
     /// changes.
     async fn reset_sync_state<H: SyncHost>(
         &mut self,
@@ -2518,9 +2518,9 @@ impl ServiceState {
         manager: &PairingManager,
         vault_id: &str,
     ) -> Result<(), String> {
-        manager.ensure_can_unlink()?;
-        for peer in manager.linked_peers_for(vault_id)? {
-            manager.unlink_device(&peer.device_id)?;
+        manager.ensure_can_leave()?;
+        for peer in manager.enrolled_peers_for(vault_id)? {
+            manager.remove_device(&peer.device_id)?;
         }
         self.clear_sync_state(host, pool, vault_id).await?;
         // A server marker alone would keep a phone syncing a space it no longer holds.
@@ -2612,7 +2612,7 @@ impl ServiceState {
         })
     }
 
-    /// On a linked device, the compaction limit: the stable vector the hub last reported, with
+    /// On an enrolled device, the compaction limit: the stable vector the hub last reported, with
     /// this installation's writers capped at the head the hub last confirmed.
     async fn client_compaction_limit<H: SyncHost>(
         &self,
@@ -2828,7 +2828,7 @@ pub struct QuiescedSync {
 }
 
 /// Decides, before a vault transition fences writes, whether the vault must be sealed once its
-/// pools close, which it must while this device is linked in it.
+/// pools close, which it must while this device is enrolled in it.
 pub fn quiesced_sync<H: SyncHost>(host: &H) -> Option<QuiescedSync> {
     if !host.sync_enabled().ok()? {
         return None;
@@ -3106,15 +3106,15 @@ impl<'a, H: SyncHost> Session<'a, H> {
     }
 }
 
-/// What enrolling a linked device records in the space.
+/// What enrolling an enrolled device records in the space.
 #[cfg(desktop)]
-fn linked_enrollment(
-    peer: &ganbaru_handoff::pairing::LinkedPeer,
+fn peer_enrollment(
+    peer: &ganbaru_sync_network::pairing::EnrolledPeer,
 ) -> Result<authority::Enrollment, String> {
-    let certificate = ganbaru_handoff::pairing::decode_certificate(&peer.certificate)?;
+    let certificate = ganbaru_sync_network::pairing::decode_certificate(&peer.certificate)?;
     Ok(authority::Enrollment {
         device_id: peer.device_id.clone(),
-        device_key: ganbaru_handoff::protocol::decode_sync_device_key(&peer.sync_device_key)?,
+        device_key: ganbaru_sync_network::protocol::decode_sync_device_key(&peer.sync_device_key)?,
         tls_fingerprint: tls_fingerprint(certificate.as_ref()),
         label: peer.device_label.clone(),
         device_kind: authority::device_kind(peer.device_kind),
@@ -3191,8 +3191,8 @@ pub async fn stored_admin_key<H: SyncHost>(
     .await
 }
 
-/// Seals the enrollment of a device the coordinator just linked by running a pass of the
-/// service and waiting for it, which reconciles linked devices with the space. Returns the
+/// Seals the enrollment of a device the coordinator just enrolled by running a pass of the
+/// service and waiting for it, which reconciles enrolled devices with the space. Returns the
 /// charter the pairing reply pins.
 #[cfg(desktop)]
 pub async fn seal_enrollment(runtime: &SyncRuntime) -> Result<Option<PinnedCharter>, String> {

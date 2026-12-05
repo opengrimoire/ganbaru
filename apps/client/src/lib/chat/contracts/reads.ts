@@ -174,7 +174,7 @@ export interface ChatTimelineDeltaRead {
 }
 
 /**
- * The live execution of one work assignment, read by a phone from the linked desktop that runs it. Rows carry only what
+ * The live execution of one work assignment, read by a phone from the enrolled desktop that runs it. Rows carry only what
  * the read-only timeline shows, with long text shortened.
  */
 export interface ChatLiveExecutionRead {
@@ -201,7 +201,7 @@ export interface ChatLiveExecutionRead {
   settled: boolean;
 }
 
-/** What a phone can show of the live execution of work a linked desktop runs. */
+/** What a phone can show of the live execution of work an enrolled desktop runs. */
 export type ChatLiveFollowRead =
   | { kind: "page"; read: ChatLiveExecutionRead }
   /** The executing desktop cannot be reached now, so the synced work row stands in and the read is tried again. */
@@ -209,13 +209,13 @@ export type ChatLiveFollowRead =
   /** No other device serves this execution, so the synced work row stands in. */
   | { kind: "notServed" };
 
-/** Decisions a phone may send for an approval a linked desktop holds open; session grants stay on the desktop. */
+/** Decisions a phone may send for an approval an enrolled desktop holds open; session grants stay on the desktop. */
 export const CHAT_REMOTE_APPROVAL_DECISIONS = ["allow_once", "deny", "cancel"] as const;
 
-/** A decision a phone may send for an approval a linked desktop holds open. */
+/** A decision a phone may send for an approval an enrolled desktop holds open. */
 export type ChatRemoteApprovalDecision = (typeof CHAT_REMOTE_APPROVAL_DECISIONS)[number];
 
-/** What became of an approval answer sent to the linked desktop that runs the work. */
+/** What became of an approval answer sent to the enrolled desktop that runs the work. */
 export type ChatRemoteApprovalOutcome =
   /** The desktop resolved the approval with the answer. */
   | { kind: "resolved" }

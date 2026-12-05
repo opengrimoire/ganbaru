@@ -1,11 +1,11 @@
-//! The app's sync dialer: requests travel to the paired coordinator over the pinned handoff
+//! The app's sync dialer: requests travel to the paired coordinator over the pinned LAN
 //! connection, and to member listeners pinned to their enrolled certificates.
 
-use crate::vault::handoff::pairing::PairingManager;
-use crate::vault::handoff::protocol::ControlMessage;
+use crate::sync::lan::pairing::PairingManager;
+use crate::sync::lan::protocol::ControlMessage;
 use ganbaru_sync_replica::service::transport::{DialFuture, SyncDialer};
 
-/// Dials through the handoff transport of the app.
+/// Dials through the LAN transport of the app.
 pub(crate) struct AppDialer;
 
 impl SyncDialer for AppDialer {
@@ -14,9 +14,7 @@ impl SyncDialer for AppDialer {
         manager: &'a PairingManager,
         message: ControlMessage,
     ) -> DialFuture<'a> {
-        Box::pin(crate::vault::handoff::transport::sync_request(
-            manager, message,
-        ))
+        Box::pin(crate::sync::lan::transport::sync_request(manager, message))
     }
 
     fn member<'a>(
@@ -26,7 +24,7 @@ impl SyncDialer for AppDialer {
         fingerprint: &'a str,
         message: ControlMessage,
     ) -> DialFuture<'a> {
-        Box::pin(crate::vault::handoff::transport::member_sync_request(
+        Box::pin(crate::sync::lan::transport::member_sync_request(
             manager,
             endpoints,
             fingerprint,

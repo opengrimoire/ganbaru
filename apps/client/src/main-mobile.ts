@@ -96,12 +96,12 @@ async function mountMobileVaultSetup(initialError: string | null) {
 }
 
 /**
- * Mounts the onboarding that follows vault setup, the linking screen, the feature tour, and then the access review,
+ * Mounts the onboarding that follows vault setup, the add device screen, the feature tour, and then the access review,
  * whichever of them is still pending, and opens the app in place once it finishes.
  */
 async function mountMobileSetupOnboarding(
   vaultId: string,
-  pending: { tourPending: boolean; accessPending: boolean; linkingPending: boolean },
+  pending: { tourPending: boolean; accessPending: boolean; addDevicePending: boolean },
 ) {
   const target = document.getElementById("app")!;
   const mobileAppModulePromise = import("./MobileApp.svelte");
@@ -155,15 +155,15 @@ const appPromise = (async () => {
     const { mobileFocusOnboardingCompleted } = await import(
       "$lib/scheduling/mobile-background-execution"
     );
-    const { vaultHandoffOnboardingCompleted } = await import(
-      "$lib/vault/handoff-onboarding"
+    const { addDeviceOnboardingCompleted } = await import(
+      "$lib/sync/add-device-onboarding"
     );
     const { welcomeTourPending } = await import("$lib/vault/welcome-tour");
     const tourPending = welcomeTourPending(safeStorage(), activeVault.vaultId);
     const accessPending = !mobileFocusOnboardingCompleted(safeStorage());
-    const linkingPending = !vaultHandoffOnboardingCompleted(safeStorage(), activeVault.vaultId);
-    if (tourPending || accessPending || linkingPending) {
-      return mountMobileSetupOnboarding(activeVault.vaultId, { tourPending, accessPending, linkingPending });
+    const addDevicePending = !addDeviceOnboardingCompleted(safeStorage(), activeVault.vaultId);
+    if (tourPending || accessPending || addDevicePending) {
+      return mountMobileSetupOnboarding(activeVault.vaultId, { tourPending, accessPending, addDevicePending });
     }
   } catch (error) {
     console.error("Could not load the active vault:", error);

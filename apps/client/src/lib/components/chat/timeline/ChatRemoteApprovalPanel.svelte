@@ -9,7 +9,7 @@
   import ChatApprovalSubject from "./ChatApprovalSubject.svelte";
 
   /**
-   * The decisions for an approval that work a linked desktop runs holds open, sent to that desktop. The approval
+   * The decisions for an approval that work an enrolled desktop runs holds open, sent to that desktop. The approval
    * message itself stays in the thread; this panel only answers it.
    */
   let {

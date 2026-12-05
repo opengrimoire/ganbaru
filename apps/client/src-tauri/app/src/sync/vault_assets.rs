@@ -2,7 +2,7 @@
 //! Reads and staging use the vault root resolved when the store opens, and opening removes the
 //! stale temporary files that transfers of a stopped process left. Each commit holds the
 //! replicated asset permit of the domain that owns the asset class for that one file, so a vault
-//! handoff fences it, and tells the frontend which tables reference the arrived asset so views
+//! replacement fences it, and tells the frontend which tables reference the arrived asset so views
 //! waiting for it load again.
 
 use super::assets::{

@@ -31,16 +31,16 @@ pub use mailbox::{
     MailboxPage, MailboxPolicy, StoredMailboxMessage,
 };
 
-use ganbaru_handoff::protocol::relay::{
-    MAX_RELAY_ADMIN_KEYS, MAX_RELAY_EPOCH_ENTRY_BYTES, MAX_RELAY_PAGE_RECORDS, RELAY_PAGE_BYTES,
-    RelayAssetOutcome, RelayPushOutcome, RelayRefusalCode, RelayRepairDirection, RelaySetupToken,
-    constant_time_equal,
-};
 use ganbaru_sync_contracts::bounds::MAX_WRITERS_PER_SPACE;
 use ganbaru_sync_contracts::keys::PUBLIC_KEY_BYTES;
 use ganbaru_sync_contracts::relay::RELAY_ASSET_ID_BYTES;
 use ganbaru_sync_contracts::{
     AdminPublicKey, RelayAccessPublicKey, RelayAssetHeader, RelayRecordHeader, SpaceId, WriterId,
+};
+use ganbaru_sync_network::protocol::relay::{
+    MAX_RELAY_ADMIN_KEYS, MAX_RELAY_EPOCH_ENTRY_BYTES, MAX_RELAY_PAGE_RECORDS, RELAY_PAGE_BYTES,
+    RelayAssetOutcome, RelayPushOutcome, RelayRefusalCode, RelayRepairDirection, RelaySetupToken,
+    constant_time_equal,
 };
 use sha2::{Digest, Sha256};
 use sqlx::sqlite::{

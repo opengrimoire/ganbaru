@@ -582,7 +582,7 @@ async fn an_activated_restore_of_another_vault_keeps_it_whole_inside_the_new_one
 async fn an_activated_preserve_discards_only_when_asked() {
     for discard in [false, true] {
         let fixture = Fixture::new("swap-crash-preserve", false).await;
-        let folder = fixture.parent.join("Ganbaru before linking t1");
+        let folder = fixture.parent.join("Ganbaru before joining t1");
         fixture.crash(Phase::Activated, Replaced::Preserve { discard }, &folder, 2);
 
         assert_eq!(recover(&fixture.target), Ok(Recovery::Settled));
@@ -733,13 +733,13 @@ async fn a_swap_refuses_folders_outside_the_target_parent() {
     assert!(!has_unfinished_swap(&fixture.target));
 }
 
-/// Settles an interrupted handoff activation of `fixture` from disk as the receiver does,
+/// Settles an interrupted snapshot activation of `fixture` from disk as the receiver does,
 /// with the target folder in use when `active` is set.
 fn settle_activation(
     fixture: &Fixture,
     vault_id: &str,
     active: Option<&Path>,
-) -> crate::vault::handoff::receiver::ActivationResolution {
+) -> crate::sync::lan::receiver::ActivationResolution {
     let disk = crate::vault::backup::observe_activation_at(
         &fixture.target,
         &fixture.staging,
@@ -747,12 +747,12 @@ fn settle_activation(
         active,
     )
     .unwrap();
-    crate::vault::handoff::receiver::resolve_activation(&disk)
+    crate::sync::lan::receiver::resolve_activation(&disk)
 }
 
 #[tokio::test]
-async fn an_interrupted_handoff_activation_settles_from_each_crash_point_on_disk() {
-    use crate::vault::handoff::receiver::ActivationResolution;
+async fn an_interrupted_snapshot_activation_settles_from_each_crash_point_on_disk() {
+    use crate::sync::lan::receiver::ActivationResolution;
     // A crash point: the journal phase and renames it left, or `None` for no swap at all.
     type CrashPoint = Option<(Phase, usize)>;
     let cases: [(&str, CrashPoint, bool, ActivationResolution); 8] = [
@@ -848,7 +848,7 @@ async fn an_activation_settles_as_abandoned_when_the_target_holds_another_vault(
 
     assert_eq!(
         settle_activation(&fixture, "another-vault", Some(&active)),
-        crate::vault::handoff::receiver::ActivationResolution::Abandon
+        crate::sync::lan::receiver::ActivationResolution::Abandon
     );
     let _ = fs::remove_dir_all(&fixture.parent);
 }
@@ -870,7 +870,7 @@ async fn an_activation_whose_swap_stays_pending_decides_nothing_and_moves_nothin
 
     assert!(matches!(
         resolution,
-        crate::vault::handoff::receiver::ActivationResolution::Pending(_)
+        crate::sync::lan::receiver::ActivationResolution::Pending(_)
     ));
     assert!(has_unfinished_swap(&fixture.target));
     assert_eq!(read_marker(&rollback).await, PREVIOUS_MARKER);

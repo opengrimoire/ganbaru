@@ -130,20 +130,20 @@ export function syncClockAheadLines(t: Translate, status: SyncStatusView): strin
 }
 
 /**
- * Describes each linked device the coordinator does not count toward stability, keyed by
+ * Describes each enrolled device the coordinator does not count toward stability, keyed by
  * device id: a dormant device that will need a fresh copy of the vault, or one that must be
- * linked again.
+ * added again.
  */
 export function syncUncountedDeviceLines(t: Translate, status: SyncStatusView): { deviceId: string; line: string }[] {
   return status.uncountedDevices.map(({ device, standing }) => {
     const name = syncDeviceName(device, t("sync.recovery.thisDevice"), t("sync.recovery.otherDevice"));
-    const line = standing === "dormant" ? t("sync.uncounted.dormant", name) : t("sync.uncounted.relinkRequired", name);
+    const line = standing === "dormant" ? t("sync.uncounted.dormant", name) : t("sync.uncounted.addAgainRequired", name);
     return { deviceId: device.deviceId, line };
   });
 }
 
 /**
- * Describes when each linked device last acknowledged, keyed by device id, with the time the
+ * Describes when each enrolled device last acknowledged, keyed by device id, with the time the
  * coordinator stored that acknowledgement. Empty away from the coordinator.
  */
 export function syncDeviceAcknowledgementLines(

@@ -7,7 +7,7 @@ This document is the command and gate-selection reference. Supporting documents 
 - [Validation infrastructure](validation-infrastructure.md): ordering, resource limits, caching, bundle contracts, and topology changes.
 - [Test authoring](test-authoring.md): useful frontend, Rust, SQLite, authorization, and UI tests.
 - [Android acceptance](android.md): physical-device, emulator, permission, lifecycle, and release cases.
-- [Device linking](device-linking.md): physical desktop and Android linking, snapshot bootstrap, and replication acceptance and result record.
+- [Device sync](device-sync.md): physical desktop and Android enrollment, snapshot bootstrap, and replication acceptance and result record.
 - [Collaboration](collaboration.md): two-person sharing acceptance on desktops, the phone, and a relay mailbox, with result columns per network.
 - [Chat provider trust](chat-provider-trust.md): project provider configuration in trusted and untrusted folders, with marker hooks.
 - [Calendar recurrence](calendar-recurrence.md): recurrence edit, protection, deletion, and Undo matrices.
@@ -88,7 +88,7 @@ cargo test -p ganbaru-sync-replica --lib -j 4 -- --test-threads=4
 cargo test -p ganbaru-tauri-app --lib -j 4 sync -- --test-threads=4
 ```
 
-The contracts crate owns golden operation vectors, mutation tests, and order key fuzzing. A golden vector mismatch means the operation encoding changed by accident, because every stored log depends on it; regenerate vectors with `GANBARU_SYNC_BLESS_VECTORS=1` only when deliberately introducing a new format version. The handoff crate freezes control frames the same way in `src/protocol/tests/control-frames.jsonl`; regenerate them with `GANBARU_HANDOFF_BLESS_FIXTURES=1` only when bumping the handoff protocol or adding a message. To refresh either set, run the focused golden test once with the variable set, review the diff, then run it again without the variable. [Version policy](../data/version-policy.md) owns the rules a format change must follow. The engine's conformance tests compare every table, column, and capture trigger of a freshly migrated database with the sync manifest.
+The contracts crate owns golden operation vectors, mutation tests, and order key fuzzing. A golden vector mismatch means the operation encoding changed by accident, because every stored log depends on it; regenerate vectors with `GANBARU_SYNC_BLESS_VECTORS=1` only when deliberately introducing a new format version. The sync network crate freezes control frames the same way in `src/protocol/tests/control-frames.jsonl`; regenerate them with `GANBARU_SYNC_NETWORK_BLESS_FIXTURES=1` only when bumping the LAN sync protocol or adding a message. To refresh either set, run the focused golden test once with the variable set, review the diff, then run it again without the variable. [Version policy](../data/version-policy.md) owns the rules a format change must follow. The engine's conformance tests compare every table, column, and capture trigger of a freshly migrated database with the sync manifest.
 
 The engine simulation replays seeded runs of several installations that edit Quick notes, partly offline, through a hub over a network that drops, duplicates, and reorders messages, with crash failpoints, clock skew, and revocations. It checks database invariants after every step and identical replicated state at quiescence. A second, peer topology simulation has the anchor, two admin desktops, and phones exchange with random peers under partitions, crashes, and anchor outages, while admins remove members that keep editing, remove each other, race handovers, restore or clone the anchor, quarantine members, and resolve late changes; every installation still enrolled must converge, including authorization state and late changes. Each simulation runs 24 seeds of 60 steps in four shards during normal validation, and the peer shards together must reach every listed scenario. `GANBARU_SYNC_SOAK_SEEDS` sets a larger seed count for a soak run, and `GANBARU_SYNC_SEED` replays the single seed that a failing run prints. The simulation keeps one replica set in memory at a time, so a soak run stays within the single-thread memory budget.
 
@@ -103,7 +103,7 @@ The engine's desktop performance budgets (capture overhead per write, seal of 10
 Use the native messaging binary only for binary-local tests:
 
 ```sh
-cargo test -p ganbaru-linking-firewall --bin ganbaru-linking-firewall -j 4 test_name -- --test-threads=4
+cargo test -p ganbaru-sync-firewall --bin ganbaru-sync-firewall -j 4 test_name -- --test-threads=4
 cargo test -p ganbaru-native-messaging --bin ganbaru-native-messaging -j 4 test_name -- --test-threads=4
 ```
 

@@ -1,8 +1,8 @@
-//! Reversible vault replacement: a database reset and a handoff replacement of the
+//! Reversible vault replacement: a database reset and a snapshot replacement of the
 //! same vault move the previous data into a bounded set of rollback copies that the
 //! user can restore from Settings.
 //!
-//! A reset keeps the database. A handoff replacement keeps the replaced database,
+//! A reset keeps the database. A snapshot replacement keeps the replaced database,
 //! and when the replacement holds drastically less data, the whole replaced vault
 //! layout, flagged for review on this device.
 //!
@@ -35,11 +35,11 @@ pub(crate) use restore_journal::{
 };
 
 /// Vault-root directory that holds rollback copies. It is outside the bundle
-/// layout, so backups and handoff never carry it off this device.
+/// layout, so backups and snapshot copies never carry it off this device.
 pub(crate) const DATABASE_ROLLBACK_DIRECTORY: &str = ".database-rollbacks";
 /// Most reset and restore copies kept per vault; older copies are deleted.
 pub(crate) const MAX_DATABASE_ROLLBACKS: usize = 3;
-/// Most unflagged handoff replacement copies kept per vault, counted apart from
+/// Most unflagged snapshot replacement copies kept per vault, counted apart from
 /// resets so routine refreshes never evict a reset copy.
 pub(crate) const MAX_REPLACEMENT_ROLLBACKS: usize = 3;
 /// Most flagged replacement copies kept per vault. The earliest copies the user
@@ -73,7 +73,7 @@ pub enum RollbackOrigin {
     /// A database reset, or the database a restore replaced.
     #[default]
     Reset,
-    /// A handoff or backup replacement of the same vault.
+    /// A snapshot or backup replacement of the same vault.
     Replacement,
     /// An update that migrated the database to a newer schema.
     Upgrade,
@@ -1048,16 +1048,16 @@ pub async fn vault_dismiss_database_rollback(
 }
 
 /// Refuses restoring the copy described by `retention` when it is another vault and this
-/// Android device is `linked` now, as a restored backup is refused there.
+/// Android device is `enrolled` now, as a restored backup is refused there.
 fn refuse_other_vault_rollback(
     platform: super::encrypted_backup::RestorePlatform,
     retention: &Retention,
-    linked: bool,
+    enrolled: bool,
 ) -> Result<(), String> {
     if !retention.is_other_vault() {
         return Ok(());
     }
-    super::encrypted_backup::refuse_other_vault_while_linked(platform, linked)
+    super::encrypted_backup::refuse_other_vault_while_enrolled(platform, enrolled)
 }
 
 /// The head of a vault's selected authorization log, seen from one device.
@@ -1176,7 +1176,7 @@ pub async fn vault_restore_database_rollback(
         refuse_other_vault_rollback(
             super::encrypted_backup::PLATFORM,
             &retention,
-            super::encrypted_backup::device_linked(&app)?,
+            super::encrypted_backup::device_enrolled(&app)?,
         )?;
     }
     let device_id = super::ensure_device_id(&app)?;
@@ -1788,44 +1788,44 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn another_vault_rollback_is_refused_while_linked_on_android() {
-        use super::super::encrypted_backup::{LINKED_ANDROID_RESTORE_ERROR, RestorePlatform};
-        use crate::vault::handoff::receiver::{is_linked, test_linked_phone};
-        let vault = test_vault("other-vault-linked");
+    async fn another_vault_rollback_is_refused_while_enrolled_on_android() {
+        use super::super::encrypted_backup::{ENROLLED_ANDROID_RESTORE_ERROR, RestorePlatform};
+        use crate::sync::lan::receiver::{is_enrolled, test_enrolled_phone};
+        let vault = test_vault("other-vault-enrolled");
         write_manifest(&vault, "vault-a");
         create_database(&vault, BEFORE_RESET).await;
         let kept_a = retain_other_vault(&vault, at(2)).unwrap();
         write_manifest(&vault, "vault-b");
         create_database(&vault, AFTER_RESET).await;
         let pairing_root = test_vault("other-vault-pairing");
-        let phone = test_linked_phone(&pairing_root);
+        let phone = test_enrolled_phone(&pairing_root);
 
         let (_, other) = validate_rollback(&vault, &kept_a).await.unwrap();
         assert!(other.is_other_vault());
-        let linked = is_linked(&phone).unwrap();
+        let enrolled = is_enrolled(&phone).unwrap();
         assert_eq!(
-            refuse_other_vault_rollback(RestorePlatform::Android, &other, linked),
-            Err(LINKED_ANDROID_RESTORE_ERROR.to_string())
+            refuse_other_vault_rollback(RestorePlatform::Android, &other, enrolled),
+            Err(ENROLLED_ANDROID_RESTORE_ERROR.to_string())
         );
         assert_eq!(
-            refuse_other_vault_rollback(RestorePlatform::Desktop, &other, linked),
+            refuse_other_vault_rollback(RestorePlatform::Desktop, &other, enrolled),
             Ok(())
         );
         let same = Retention::default().claimed_by("vault-b");
         assert_eq!(
-            refuse_other_vault_rollback(RestorePlatform::Android, &same, linked),
+            refuse_other_vault_rollback(RestorePlatform::Android, &same, enrolled),
             Ok(()),
             "a copy of the same vault is not another vault"
         );
-        phone.unlink().unwrap();
+        phone.leave().unwrap();
         assert_eq!(
             refuse_other_vault_rollback(
                 RestorePlatform::Android,
                 &other,
-                is_linked(&phone).unwrap()
+                is_enrolled(&phone).unwrap()
             ),
             Ok(()),
-            "a phone that unlinked restores another vault's copy"
+            "a phone that left sync restores another vault's copy"
         );
         let _ = fs::remove_dir_all(vault);
         let _ = fs::remove_dir_all(pairing_root);

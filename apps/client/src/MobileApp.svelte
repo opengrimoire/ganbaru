@@ -57,7 +57,7 @@
   type MusicComponent = typeof import("$lib/components/music/MusicPanel.svelte").default;
   type MusicPlaybackHostComponent = typeof import("$lib/components/music/MusicPlaybackHost.svelte").default;
   type PomodoroMenuComponent = typeof import("$lib/components/pomodoro/PomodoroMenuContent.svelte").default;
-  type LinkedDeviceControlComponent = typeof import("$lib/components/vault/handoff/LinkedDeviceControl.svelte").default;
+  type SyncDevicesControlComponent = typeof import("$lib/components/sync/devices/SyncDevicesControl.svelte").default;
   type TabsPanelComponent = typeof import("$lib/components/mobile/MobileTabsPanel.svelte").default;
   type ProjectViewComponents = import("$lib/components/projects/view-components").ProjectViewComponents;
   type ProjectViewSwitcherComponent = typeof import("$lib/components/projects/ProjectMobileViewSwitcher.svelte").default;
@@ -118,7 +118,7 @@
   let MusicPlaybackHostSurface = $state<MusicPlaybackHostComponent | null>(null);
   let musicPanelMounted = $state(false);
   let PomodoroMenuSurface = $state<PomodoroMenuComponent | null>(null);
-  let LinkedDeviceControlSurface = $state<LinkedDeviceControlComponent | null>(null);
+  let SyncDevicesControlSurface = $state<SyncDevicesControlComponent | null>(null);
   let notesStore = $state.raw<NotesStore | null>(null);
   let notesSurfaceMounted = $state(false);
   let projectViewComponents = $state.raw<ProjectViewComponents | null>(null);
@@ -388,15 +388,15 @@
   }
 
   async function prepareCriticalSurfaces(): Promise<void> {
-    const [calendarModule, pomodoroMenuModule, linkedDeviceControlModule] = await Promise.all([
+    const [calendarModule, pomodoroMenuModule, syncDevicesControlModule] = await Promise.all([
       import("$lib/components/calendar/CalendarView.svelte"),
       import("$lib/components/pomodoro/PomodoroMenuContent.svelte"),
-      import("$lib/components/vault/handoff/LinkedDeviceControl.svelte"),
+      import("$lib/components/sync/devices/SyncDevicesControl.svelte"),
     ]);
     if (mobileAppDisposed) return;
     CalendarSurface = calendarModule.default;
     PomodoroMenuSurface = pomodoroMenuModule.default;
-    LinkedDeviceControlSurface = linkedDeviceControlModule.default;
+    SyncDevicesControlSurface = syncDevicesControlModule.default;
     perfMark("boot.mobile-critical-surfaces-ready");
   }
 
@@ -999,7 +999,7 @@
     inert={modalOpen}
     aria-hidden={modalOpen ? "true" : undefined}
   >
-    {#if PomodoroMenuSurface && LinkedDeviceControlSurface}
+    {#if PomodoroMenuSurface && SyncDevicesControlSurface}
     <MobileTopBar
       pomodoroTime={pomodoro.formattedTime}
       pomodoroActive={pomodoro.isActive}
@@ -1013,7 +1013,7 @@
       pomodoroPausedPulseAmount={pomodoro.pausedPulseAmount}
       pomodoroOpen={showPomodoro}
       {PomodoroMenuSurface}
-      {LinkedDeviceControlSurface}
+      {SyncDevicesControlSurface}
       quickNotesOpen={showQuickNotes}
       quickNotesDisabled={!backendReady}
       musicOpen={showMusic}

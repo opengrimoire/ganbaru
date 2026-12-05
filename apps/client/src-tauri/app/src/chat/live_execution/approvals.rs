@@ -1,4 +1,4 @@
-//! The desktop side of approvals answered from a linked device: the answer resolves the open
+//! The desktop side of approvals answered from an enrolled device: the answer resolves the open
 //! approval of the newest run of a work assignment this device executes, through the same path
 //! as the desktop approval panel.
 
@@ -7,17 +7,17 @@ use ganbaru_chat_contracts::models::{
     ApprovalDecision, ApprovalDecisionKind, ChatCommandContext, ChatCommandId, ChatErrorCode,
     ChatRequestId, ChatThreadId, ProviderRequestId,
 };
-use ganbaru_handoff::protocol::ChatRemoteApprovalDecision;
+use ganbaru_sync_network::protocol::ChatRemoteApprovalDecision;
 use ganbaru_sync_replica::serve::live::{
     ChatApprovalAnswer, ChatApprovalQuery, ChatApprovalResolver,
 };
 use std::sync::Arc;
 use tauri::{AppHandle, Manager, Runtime};
 
-/// Prefix that keeps receipts of answers from linked devices apart from desktop commands.
+/// Prefix that keeps receipts of answers from enrolled devices apart from desktop commands.
 const REMOTE_APPROVAL_COMMAND_PREFIX: &str = "remote-approval:";
 
-/// The resolver the sync listeners use for approvals answered from linked devices. It is managed
+/// The resolver the sync listeners use for approvals answered from enrolled devices. It is managed
 /// state because resolving needs the desktop runtime handle, while the listeners are generic.
 pub(crate) struct RemoteApprovals(ChatApprovalResolver);
 

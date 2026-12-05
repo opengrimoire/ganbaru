@@ -2,8 +2,8 @@ use super::*;
 use crate::sync::backup_keys::LogAuthority;
 use ganbaru_sync_contracts::RecoverySeed;
 
-fn summary(vault: &str, other_devices: usize) -> LinkSummary {
-    LinkSummary {
+fn summary(vault: &str, other_devices: usize) -> EnrollmentSummary {
+    EnrollmentSummary {
         space: SpaceId::personal(vault),
         other_devices,
     }
@@ -34,7 +34,7 @@ fn restore_outcome_matrix() {
         // A vault whose log enrolled other devices keeps its space and gets a copy.
         (Some(&enrolled), &alone, IndependentCopy),
         (Some(&enrolled), &other, IndependentCopy),
-        // A backup taken while linked never rewinds the space it came from.
+        // A backup taken while enrolled never rewinds the space it came from.
         (Some(&alone), &enrolled, IndependentCopy),
         // Nothing active: a copy.
         (None, &alone, IndependentCopy),
@@ -54,7 +54,7 @@ fn kit(seed: u8) -> RecoveryPublicKeys {
     RecoverySeed::from_bytes([seed; 32]).public_keys().unwrap()
 }
 
-/// The keys of an unlinked vault that stores `kit` and has no space log.
+/// The keys of an unsynced vault that stores `kit` and has no space log.
 fn solo(kit: RecoveryPublicKeys) -> RestoreKeys {
     RestoreKeys {
         recovery: Some(kit.encryption),
@@ -202,7 +202,7 @@ fn a_backup_older_than_a_kit_change_is_an_independent_copy() {
         );
     }
     // A backup whose charter differs from the active one, such as a kit-only backup restored
-    // after the first link, is a copy too.
+    // after the first enrollment, is a copy too.
     assert!(!same_authority(
         &founded(current, [7; 32]),
         &solo(current),
@@ -376,7 +376,7 @@ async fn active_vault(vault: &Path, vault_id: &str, device_id: &str) -> ActiveVa
     let (summary, keys) = read_staged_state(vault, vault_id, device_id).await.unwrap();
     ActiveVault {
         root: vault.to_path_buf(),
-        linked: false,
+        enrolled: false,
         database: ActiveDatabase::Open(Box::new(OpenedVault {
             summary,
             keys,
@@ -406,7 +406,7 @@ async fn a_backup_of_a_vault_whose_database_is_lost_restores_as_an_independent_c
     archive_vault_with(&vault, &honest, "", "").await;
     let lost = ActiveVault {
         root: vault.clone(),
-        linked: false,
+        enrolled: false,
         database: ActiveDatabase::Lost,
     };
     let origin = ArchiveOrigin::BackupFile {
@@ -607,7 +607,7 @@ fn only_kit_refusals_keep_the_picked_file() {
     assert!(BackupRefusal::WrongKit.keeps_file());
     assert!(BackupRefusal::InvalidKit.keeps_file());
     assert!(!BackupRefusal::Damaged.keeps_file());
-    assert!(!BackupRefusal::LinkedAndroid.keeps_file());
+    assert!(!BackupRefusal::EnrolledAndroid.keeps_file());
     assert!(!BackupRefusal::NotBackup.keeps_file());
 }
 
@@ -656,12 +656,12 @@ fn outcomes_serialize_with_the_webview_field_names() {
         serde_json::json!({"kind": "ready", "token": "abc", "needsKit": true})
     );
     let refused = serde_json::to_value(BackupRestoreOutcome::Refused {
-        reason: BackupRefusal::LinkedAndroid,
+        reason: BackupRefusal::EnrolledAndroid,
     })
     .unwrap();
     assert_eq!(
         refused,
-        serde_json::json!({"kind": "refused", "reason": "linkedAndroid"})
+        serde_json::json!({"kind": "refused", "reason": "enrolledAndroid"})
     );
     assert_eq!(
         serde_json::to_value(RestorePlacement::IndependentCopy).unwrap(),
@@ -705,8 +705,8 @@ fn startup_sweep_clears_transfers_and_restore_staging() {
     let other_build = documents.join(".ganbaru.restore.Ganbaru Dev");
     let other_copy = documents.join(format!(".ganbaru.restore-copy.{BUILD}.dev.{suffix}"));
     let not_random = documents.join(format!(".ganbaru.restore-copy.{BUILD}.kept"));
-    // Handoff staging is named by its transfer and removed only by the pairing that owns it.
-    let handoff = crate::vault::backup::handoff_staging_path_in(&documents, "transfer-0123");
+    // Snapshot staging is named by its transfer and removed only by the pairing that owns it.
+    let snapshot = crate::vault::backup::snapshot_staging_path_in(&documents, "transfer-0123");
     // A vault folder kept whole after a lost database or a restore is never swept.
     let kept_whole = documents.join("Ganbaru before replacement 1761700000");
     for folder in [
@@ -719,7 +719,7 @@ fn startup_sweep_clears_transfers_and_restore_staging() {
         other_build.clone(),
         other_copy.clone(),
         not_random.clone(),
-        handoff.clone(),
+        snapshot.clone(),
         kept_whole.clone(),
         vault.clone(),
         sibling.clone(),
@@ -746,7 +746,7 @@ fn startup_sweep_clears_transfers_and_restore_staging() {
         other_build,
         other_copy,
         not_random,
-        handoff,
+        snapshot,
         kept_whole,
     ] {
         assert!(kept.join("data").exists(), "{} stays", kept.display());
@@ -915,37 +915,37 @@ fn a_replaced_vault_restore_reads_only_known_copies_in_the_private_folder() {
 }
 
 #[test]
-fn a_linked_android_phone_refuses_to_restore_another_vault_until_it_unlinks() {
-    use crate::vault::handoff::receiver::{is_linked, test_linked_phone};
+fn an_enrolled_android_phone_refuses_to_restore_another_vault_until_it_leaves_sync() {
+    use crate::sync::lan::receiver::{is_enrolled, test_enrolled_phone};
     use RestorePlatform::{Android, Desktop};
-    let root = unique_test_path("linked-phone");
-    let phone = test_linked_phone(&root);
-    let linked = is_linked(&phone).unwrap();
-    assert!(linked);
+    let root = unique_test_path("enrolled-phone");
+    let phone = test_enrolled_phone(&root);
+    let enrolled = is_enrolled(&phone).unwrap();
+    assert!(enrolled);
     assert_eq!(
-        refuse_linked(Android, linked),
-        Err(BackupRefusal::LinkedAndroid)
+        refuse_enrolled(Android, enrolled),
+        Err(BackupRefusal::EnrolledAndroid)
     );
-    assert_eq!(refuse_linked(Desktop, linked), Ok(()));
+    assert_eq!(refuse_enrolled(Desktop, enrolled), Ok(()));
     assert_eq!(
-        refuse_other_vault_while_linked(Android, linked),
-        Err(LINKED_ANDROID_RESTORE_ERROR.to_string())
+        refuse_other_vault_while_enrolled(Android, enrolled),
+        Err(ENROLLED_ANDROID_RESTORE_ERROR.to_string())
     );
 
-    // Unlinking clears the coordinator pin. The log still lists the devices it once
+    // Leaving sync clears the coordinator pin. The log still lists the devices it once
     // enrolled, which only decides that the restored copy detaches into a new space.
-    phone.unlink().unwrap();
-    let linked = is_linked(&phone).unwrap();
-    assert!(!linked);
-    assert_eq!(refuse_linked(Android, linked), Ok(()));
-    assert_eq!(refuse_other_vault_while_linked(Android, linked), Ok(()));
-    let once_linked = summary("vault-a", 2);
+    phone.leave().unwrap();
+    let enrolled = is_enrolled(&phone).unwrap();
+    assert!(!enrolled);
+    assert_eq!(refuse_enrolled(Android, enrolled), Ok(()));
+    assert_eq!(refuse_other_vault_while_enrolled(Android, enrolled), Ok(()));
+    let once_enrolled = summary("vault-a", 2);
     assert_eq!(
-        plan_restore(Some(&once_linked), &summary("vault-b", 0), true),
+        plan_restore(Some(&once_enrolled), &summary("vault-b", 0), true),
         RestorePlacement::IndependentCopy
     );
     assert_eq!(
-        plan_restore(Some(&once_linked), &summary("vault-a", 0), true),
+        plan_restore(Some(&once_enrolled), &summary("vault-a", 0), true),
         RestorePlacement::IndependentCopy
     );
     fs::remove_dir_all(root).unwrap();

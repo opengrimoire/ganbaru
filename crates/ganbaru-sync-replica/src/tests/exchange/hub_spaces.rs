@@ -17,10 +17,6 @@ use crate::peers::admission::MemberRefusal;
 use crate::spaces::{PeerSpace, handshake, head_digest};
 use crate::tests::{NOW_MS, VAULT_ID, acquire, add_note, block_on, person};
 use crate::wire::{asset_key, asset_to_wire, bytes_to_wire};
-use ganbaru_handoff::protocol::{
-    ControlMessage, PROTOCOL_VERSION, SYNC_ASSET_CHUNK_BYTES, SyncAssetKey, SyncSpaceHead,
-    encode_sync_proposal,
-};
 use ganbaru_quick_notes::images;
 use ganbaru_sync::assets::AssetRef;
 use ganbaru_sync::{Engine, LocalWriter, SpaceContext};
@@ -28,6 +24,10 @@ use ganbaru_sync_contracts::{
     Charter, DeviceKind, EncryptionKeyPair, RowKey, ScopeKind, ScopeRoot, SignedCertificate,
     SpaceId, SpaceKind, VersionVector, WriterCertificate, WriterKeyPair, sign_certificate,
     sign_charter,
+};
+use ganbaru_sync_network::protocol::{
+    ControlMessage, PROTOCOL_VERSION, SYNC_ASSET_CHUNK_BYTES, SyncAssetKey, SyncSpaceHead,
+    encode_sync_proposal,
 };
 use sha2::{Digest as _, Sha256};
 use std::collections::BTreeMap;
@@ -1008,9 +1008,9 @@ fn the_hub_hands_shared_proposals_to_the_pass_and_forwards_none() {
 }
 
 #[test]
-fn the_hub_refuses_a_device_linked_to_another_vault() {
+fn the_hub_refuses_a_device_enrolled_to_another_vault() {
     block_on(async {
-        let hub_replica = Replica::new("hub-spaces-linked", HUB_DEVICE).await;
+        let hub_replica = Replica::new("hub-spaces-enrolled", HUB_DEVICE).await;
         let (transport, _changes) = hub(&hub_replica);
         let personal = personal_space();
         let handshake = || ControlMessage::SyncSpaces {
@@ -1034,7 +1034,7 @@ fn the_hub_refuses_a_device_linked_to_another_vault() {
                 .await,
             ControlMessage::SyncState { .. }
         ));
-        // A linked device the log does not name yet is still answered for record exchange.
+        // An enrolled device the log does not name yet is still answered for record exchange.
         assert_eq!(
             transport
                 .0
@@ -1042,7 +1042,7 @@ fn the_hub_refuses_a_device_linked_to_another_vault() {
                     VAULT_ID,
                     ControlMessage::SyncSpaces {
                         protocol_version: PROTOCOL_VERSION,
-                        device_id: "device-linked".to_string(),
+                        device_id: "device-enrolled".to_string(),
                         spaces: vec![SyncSpaceHead {
                             space_id: personal.to_hex(),
                             digest: None,
@@ -1114,7 +1114,7 @@ fn hub_head_digests_separate_spaces_logs_and_stored_operations() {
     assert_eq!(base, head_digest(&space, None, &empty));
     assert_eq!(
         base.len(),
-        ganbaru_handoff::protocol::SPACE_DIGEST_BYTES * 2
+        ganbaru_sync_network::protocol::SPACE_DIGEST_BYTES * 2
     );
     assert_ne!(
         base,

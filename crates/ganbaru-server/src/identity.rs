@@ -101,7 +101,7 @@ impl RelayIdentity {
 
     /// Lowercase hexadecimal fingerprint, as operators compare it.
     pub fn fingerprint(&self) -> String {
-        ganbaru_handoff::pairing::certificate_fingerprint(self.certificate.as_ref())
+        ganbaru_sync_network::pairing::certificate_fingerprint(self.certificate.as_ref())
     }
 
     /// The DER certificate.

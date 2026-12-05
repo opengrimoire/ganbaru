@@ -1,7 +1,7 @@
 use super::*;
-use ganbaru_handoff::protocol::{PROTOCOL_VERSION, read_control};
 use ganbaru_sync::{AuthorizationView, EnrolledDevice};
 use ganbaru_sync_contracts::{AdminPublicKey, DeviceKind, DevicePublicKey, DeviceRole};
+use ganbaru_sync_network::protocol::{PROTOCOL_VERSION, read_control};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -290,7 +290,7 @@ async fn an_assignment_executed_elsewhere_is_answered_as_not_here() {
 #[tokio::test]
 async fn a_page_past_the_frame_bound_is_never_sent() {
     let harness = Harness::new(vec![ChatLiveAnswer::Page(ChatLivePage {
-        payload: "x".repeat(ganbaru_handoff::protocol::MAX_CHAT_LIVE_PAYLOAD_BYTES + 1),
+        payload: "x".repeat(ganbaru_sync_network::protocol::MAX_CHAT_LIVE_PAYLOAD_BYTES + 1),
         change_cursor: 3,
         has_more: false,
         reset_required: false,

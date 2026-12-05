@@ -2,7 +2,7 @@
   import ScanLine from "@lucide/svelte/icons/scan-line";
   import X from "@lucide/svelte/icons/x";
   import { decodeContactCardQr, normalizeContactsError, parseContactCard, type ContactsErrorCode, type ParsedContactCard } from "$lib/api/contacts";
-  import MobilePairingScanner from "$lib/components/vault/handoff/MobilePairingScanner.svelte";
+  import MobilePairingScanner from "$lib/components/sync/devices/MobilePairingScanner.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { describeContactSendError } from "$lib/contacts/presentation";

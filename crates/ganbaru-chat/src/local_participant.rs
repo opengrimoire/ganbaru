@@ -1,7 +1,7 @@
 //! The participant that is the local person.
 //!
 //! The local person's participant id derives from the person key in `contacts_local_identity`
-//! (`person:` plus the key digest), so every linked device names the same person under the same
+//! (`person:` plus the key digest), so every enrolled device names the same person under the same
 //! id. The id is looked up from the identity row each time and never held as a constant. The
 //! participant row is created by [`ensure_local_participant`] when it is missing; a vault never
 //! holds a placeholder participant, and a vault without a person identity has no local
@@ -14,7 +14,7 @@ use sqlx::SqliteConnection;
 /// Field name that marks the error of a vault without a person identity.
 const IDENTITY_MISSING_FIELD: &str = "personIdentity";
 
-/// The error of a vault that has no person identity yet, as on a linked device before its first
+/// The error of a vault that has no person identity yet, as on an enrolled device before its first
 /// copy arrives.
 pub fn identity_missing_error() -> ChatError {
     let mut error = ChatError::new(

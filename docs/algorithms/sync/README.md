@@ -1,6 +1,6 @@
 # Sync merge rules
 
-**Status: Reference.** These rules are implemented in the sync engine for every replicated domain; a test-only fixture domain exercises the shapes no production domain uses yet. Delivery, writers, and table classes are owned by [Device linking and synchronization](../../data/sync.md); the reasons behind the design are in [Sync engine decisions](../../architecture/decisions/sync-engine.md).
+**Status: Reference.** These rules are implemented in the sync engine for every replicated domain; a test-only fixture domain exercises the shapes no production domain uses yet. Delivery, writers, and table classes are owned by [Sync](../../data/sync.md); the reasons behind the design are in [Sync engine decisions](../../architecture/decisions/sync-engine.md).
 
 ## Model
 
@@ -126,7 +126,7 @@ Every replicated table declares a scope rule and, unless it stays personal, a wr
 
 ## Authorization and exclusion
 
-The authorization log's format, roles, and bounds are owned by [Device linking and synchronization](../../data/sync.md#writers); this section states the pure rules every replica derives from the records it stores.
+The authorization log's format, roles, and bounds are owned by [Sync](../../data/sync.md#writers); this section states the pure rules every replica derives from the records it stores.
 
 - **Chain selection.** Every authorization record that passes its intrinsic checks is kept in a content-addressed record store. Selection walks the tree of stored records whose rules hold at their parent and keeps the effective entry of highest rank: kit handover count, then anchor epoch, then lowest epoch root hash, then revision, then lowest entry hash. The result depends only on the stored set, never on arrival order or the delivering peer.
 - **Contests.** Each epoch instance has the handovers out of it as candidates; an entry of the instance that revokes a candidate's signer or target objects to it. A candidate on the ancestry of the highest ranked kit handover wins, then a lone unobjected candidate, then a candidate every other contestant (and, for objections, the instance's anchor) yielded to. Otherwise the instance freezes at the common ancestor of the candidates' parents. A provable fork of a writer that carries the instance's records freezes it too. While frozen, devices that an entry past the freeze removes are held: their operations are stored but not applied.

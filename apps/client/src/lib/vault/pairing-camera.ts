@@ -1,4 +1,4 @@
-import { decodePairingQr } from "$lib/api/vault-handoff";
+import { decodePairingQr } from "$lib/api/sync-devices";
 
 const IDEAL_CAMERA_WIDTH = 1920;
 const IDEAL_CAMERA_HEIGHT = 1080;

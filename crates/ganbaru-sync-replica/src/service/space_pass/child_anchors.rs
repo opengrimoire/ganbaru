@@ -16,9 +16,9 @@ use crate::now_ms;
 use crate::peers::admission::fingerprint_hex;
 use crate::peers::book::{PeerBook, PeerEndpoints};
 use crate::writer::SpaceFiles;
-use ganbaru_handoff::protocol::MemberEndpoint;
 use ganbaru_sync::{AuthorizationView, EnrolledDevice, SpaceContext, local};
 use ganbaru_sync_contracts::{DeviceKind, SpaceId};
+use ganbaru_sync_network::protocol::MemberEndpoint;
 use sqlx::SqliteConnection;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -46,12 +46,12 @@ pub(super) async fn founded_parents(
 
 /// The live desktops of the views in `views` this device is live in that founded a child
 /// space the view's space binds, by device id and certificate fingerprint, other than this
-/// device and the devices in `linked`.
+/// device and the devices in `enrolled`.
 pub(super) async fn founders_of<H: SyncHost>(
     personal: &Session<'_, H>,
     views: &[(SpaceId, AuthorizationView)],
     own_device_id: &str,
-    linked: &BTreeSet<String>,
+    enrolled: &BTreeSet<String>,
 ) -> Result<BTreeSet<(String, String)>, String> {
     let mut conn = acquire(&personal.pool).await?;
     let mut all = BTreeSet::new();
@@ -64,7 +64,7 @@ pub(super) async fn founders_of<H: SyncHost>(
             .map_err(|error| format!("read the children of a shared space: {error}"))?
             .into_iter()
             .filter_map(|child| child.anchor_device_id)
-            .filter(|founder| founder != own_device_id && !linked.contains(founder))
+            .filter(|founder| founder != own_device_id && !enrolled.contains(founder))
             .collect();
         all.extend(
             live_desktops(view)

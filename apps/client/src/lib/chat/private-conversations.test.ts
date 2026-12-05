@@ -17,7 +17,7 @@ import {
   privateConversationRows,
   privateStartRows,
   setupUnfinished,
-  startsOnLinkedDesktop,
+  startsOnEnrolledDesktop,
   directStartWaiting,
   canStartPrivateConversation,
 } from "./private-conversations";
@@ -373,10 +373,10 @@ describe("private starts", () => {
     expect(rows[1]?.start.failure).toBe("key_unavailable");
   });
 
-  it("starts through a linked computer only where the list routes there", () => {
-    expect(startsOnLinkedDesktop({ route: "linked_desktop" })).toBe(true);
-    expect(startsOnLinkedDesktop({ route: "here" })).toBe(false);
-    expect(startsOnLinkedDesktop({ route: null })).toBe(false);
+  it("starts through an enrolled computer only where the list routes there", () => {
+    expect(startsOnEnrolledDesktop({ route: "enrolled_desktop" })).toBe(true);
+    expect(startsOnEnrolledDesktop({ route: "here" })).toBe(false);
+    expect(startsOnEnrolledDesktop({ route: null })).toBe(false);
   });
 
   it("finds a waiting or founded direct start for one person, ignoring failed starts and channels", () => {

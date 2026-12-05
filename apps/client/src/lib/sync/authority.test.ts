@@ -87,7 +87,7 @@ describe("sync device badges", () => {
 });
 
 describe("sync device actions", () => {
-  it("offers removal on a linked admin desktop but never for itself, the anchor, or a removed device", () => {
+  it("offers removal on an enrolled admin desktop but never for itself, the anchor, or a removed device", () => {
     expect(syncDeviceActions(context(), memberDesktop).remove).toBe(true);
     expect(syncDeviceActions(context(), phone).remove).toBe(true);
     expect(syncDeviceActions(context(), own).remove).toBe(false);
@@ -128,7 +128,7 @@ describe("sync device actions", () => {
 });
 
 describe("sync authority controls", () => {
-  it("offers a planned handover only to a linked admin desktop that is not the anchor", () => {
+  it("offers a planned handover only to an enrolled admin desktop that is not the anchor", () => {
     expect(canTakeSyncAnchor(context())).toBe(true);
     expect(canTakeSyncAnchor(context({ statusRole: "hub" }))).toBe(false);
     expect(canTakeSyncAnchor(context({ mobileLayout: true }))).toBe(false);
@@ -156,7 +156,7 @@ describe("sync authority controls", () => {
     expect(syncDeviceActions({ ...hub, authority: { ...hub.authority, frozen: true } }, server).remove).toBe(false);
   });
 
-  it("offers a forced handover only to a linked admin desktop whose anchor stopped answering", () => {
+  it("offers a forced handover only to an enrolled admin desktop whose anchor stopped answering", () => {
     const lost = { anchorUnreachableSinceMs: NOW - 60_000 };
     expect(canForceSyncAnchor(context(lost))).toBe(true);
     expect(canForceSyncAnchor(context(lost, { frozen: true }))).toBe(true);
@@ -214,7 +214,7 @@ describe("sync authority controls", () => {
     expect(syncRecoveryKitUse({ ...lost, authority: { ...lost.authority, devices: [anchor] } }, "offline")).toBeNull();
   });
 
-  it("forces the handover with the kit on any linked desktop a contest offers it to", () => {
+  it("forces the handover with the kit on any enrolled desktop a contest offers it to", () => {
     const frozen = { frozen: true };
     expect(syncRecoveryKitUse(context({}, frozen), "idle", true)).toBe("force");
     expect(syncRecoveryKitUse(context({}, { ...frozen, ownIsAdmin: false }), "offline", true)).toBe("force");
@@ -377,7 +377,7 @@ describe("sync unconfirmed changes", () => {
     expect(syncUnconfirmedNotice(t, "en", old, NOW, false)?.lines).toHaveLength(2);
   });
 
-  it("says since when the anchor stopped answering only on a linked device", () => {
+  it("says since when the anchor stopped answering only on an enrolled device", () => {
     const since = NOW - 10 * 60_000;
     expect(syncAnchorUnreachableLine(t, "en", status({ role: "client", anchorUnreachableSinceMs: since }), NOW))
       .toBe("The anchor stopped answering 10 min ago.");

@@ -1,11 +1,11 @@
-//! Decides at startup whether a lost linking identity may be replaced. The identity belongs to
+//! Decides at startup whether a lost sync network identity may be replaced. The identity belongs to
 //! the installation, so every vault this installation knows has to release it.
 
 use super::{database_path, manifest_path, read_app_state_in, read_vault_manifest};
 use crate::sync::host::SYNC_DIRECTORY;
 use ganbaru_db::DatabasePoolRegistry;
-use ganbaru_handoff::pairing::IdentityReplacementGuard;
 use ganbaru_sync::Engine;
+use ganbaru_sync_network::pairing::IdentityReplacementGuard;
 use ganbaru_sync_replica::service::identity::{keeps_writers, release_identity};
 use ganbaru_sync_replica::writer::SyncFiles;
 use std::collections::BTreeSet;
@@ -13,7 +13,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 /// Guard that asks every vault recorded in the app config directory `config_dir`.
-pub(super) fn identity_replacement_guard(config_dir: &Path) -> IdentityReplacementGuard {
+pub(crate) fn identity_replacement_guard(config_dir: &Path) -> IdentityReplacementGuard {
     let config_dir = config_dir.to_path_buf();
     Arc::new(move |_| {
         let config_dir = config_dir.clone();
@@ -130,10 +130,10 @@ fn stored_vaults(directory: &Path) -> Result<Vec<String>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::vault::handoff::transport::tests::TestDirectory;
+    use crate::sync::lan::transport::tests::TestDirectory;
     use crate::vault::process_managers::ProcessManagers;
-    use ganbaru_handoff::key_wrap::{TestKeyWrapper, linking_key_alias};
     use ganbaru_sync_contracts::SpaceId;
+    use ganbaru_sync_network::key_wrap::{TestKeyWrapper, network_key_alias};
     use std::path::PathBuf;
 
     const VAULT_ID: &str = "vault-1";
@@ -203,7 +203,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_unlinked_device_with_a_shared_space_keeps_its_id_after_losing_its_key() {
+    async fn an_unenrolled_device_with_a_shared_space_keeps_its_id_after_losing_its_key() {
         let config = TestDirectory::new("identity-guard-shared");
         let wrapper = Arc::new(TestKeyWrapper::default());
         let managers = ProcessManagers::with_key_wrapper(wrapper.clone());
@@ -211,11 +211,11 @@ mod tests {
         let (device_id, _) = managers.pairing().identity().expect("identity");
         vault(config.path()).await;
         insert_space(config.path(), "shared").await;
-        ganbaru_handoff::key_wrap::KeyWrapper::forget(
+        ganbaru_sync_network::key_wrap::KeyWrapper::forget(
             wrapper.as_ref(),
-            &linking_key_alias(&device_id),
+            &network_key_alias(&device_id),
         )
-        .expect("lose the linking key");
+        .expect("lose the sync network key");
 
         let managers = ProcessManagers::with_key_wrapper(wrapper);
         managers

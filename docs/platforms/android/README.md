@@ -23,7 +23,7 @@ The current source is substantially implemented but the Android product is not y
 | Provider-free Chat channels, messages, replies, search, drafts, and scheduling | Implemented through the shared responsive workspace |
 | Local coding-agent processes, PTYs, Git, terminals, and working folders | Intentionally unavailable |
 | Selected-app distraction usage limits and Home redirection | Implemented in source; policy and physical acceptance remain |
-| Local multi-device linking, snapshot bootstrap, and concurrent sync | Implemented in source; physical multi-device acceptance remains |
+| Adding devices on the local network, snapshot bootstrap, and concurrent sync | Implemented in source; physical multi-device acceptance remains |
 | Browser filtering on Android | Planned |
 | Concurrent sync of replicated domains, with WorkManager background passes, coordinator discovery through NSD, and a member listener while the app is in the foreground | Implemented in source; Android build and physical multi-device acceptance remain |
 | Concurrent sync of the remaining domains, remote execution, diary, and sleep alarm | Planned |
@@ -39,7 +39,7 @@ Android 10, API level 29, is the minimum supported version. The app uses one Act
 - Canonical user data stays in the active vault.
 - The default Android vault is application-private and can be removed by uninstall.
 - Portable backup and restore are explicit user workflows.
-- The app does not request broad storage, broad package visibility, overlay, screen capture, contacts, microphone, or location authority. Camera access is requested only from the user-initiated desktop-linking and server setup QR scanners.
+- The app does not request broad storage, broad package visibility, overlay, screen capture, contacts, microphone, or location authority. Camera access is requested only from the user-initiated desktop pairing and server setup QR scanners.
 - Desktop processes and capabilities are excluded at build time, not merely hidden in the UI.
 - JavaScript timers do not own background deadlines.
 - Permission denial leaves truthful recovery and useful unaffected features.

@@ -1073,7 +1073,7 @@ export function createProjectStoreActions(context: ProjectStoreActionContext) {
   }
 
   /**
-   * Resolve a sync conflict on every linked device and apply the rows it changed.
+   * Resolve a sync conflict on every enrolled device and apply the rows it changed.
    *
    * @throws {ProjectConflictError} When the conflict is gone or restoring a hidden dependency would recreate its cycle.
    */

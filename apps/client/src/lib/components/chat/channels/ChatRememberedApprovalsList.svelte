@@ -8,7 +8,7 @@
 
   /**
    * A channel's remembered approvals, which a person makes by choosing "Allow and don't ask again" on an
-   * agent request. Revoking one makes the next matching request ask again on every linked device; `onChanged`
+   * agent request. Revoking one makes the next matching request ask again on every enrolled device; `onChanged`
    * rereads the list.
    */
   let {

@@ -261,7 +261,7 @@ pub async fn next_hold_expiry(conn: &mut SqliteConnection) -> SyncResult<Option<
         .transpose()
 }
 
-/// Ends every hold, so the next seal publishes held captures. Quiescing before a handoff or a
+/// Ends every hold, so the next seal publishes held captures. Quiescing before a snapshot copy or a
 /// backup calls it so no held change stays local.
 pub async fn expire_holds(conn: &mut SqliteConnection) -> SyncResult<()> {
     sqlx::query("UPDATE sync_capture SET held_until_ms = NULL WHERE held_until_ms IS NOT NULL")

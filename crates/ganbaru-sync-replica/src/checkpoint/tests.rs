@@ -264,10 +264,10 @@ struct Framed {
 impl Framed {
     async fn through_frame(message: &ControlMessage) -> Result<ControlMessage, String> {
         let mut encoded = Vec::new();
-        ganbaru_handoff::protocol::write_frame(&mut encoded, message).await?;
-        ganbaru_handoff::protocol::read_frame(
+        ganbaru_sync_network::protocol::write_frame(&mut encoded, message).await?;
+        ganbaru_sync_network::protocol::read_frame(
             &mut encoded.as_slice(),
-            ganbaru_handoff::protocol::MAX_CONTROL_BYTES,
+            ganbaru_sync_network::protocol::MAX_CONTROL_BYTES,
         )
         .await
     }

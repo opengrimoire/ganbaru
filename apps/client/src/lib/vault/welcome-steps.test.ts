@@ -38,12 +38,12 @@ describe("welcome steps", () => {
     expect(welcomeStepAt("tour", Number.NaN, desktop)).toBe("calendar");
   });
 
-  it("counts progress across the setup screens, then the linking screen, then the tour of the platform", () => {
+  it("counts progress across the setup screens, then the add device screen, then the tour of the platform", () => {
     for (const profile of [desktop, android]) {
       const count = WELCOME_SETUP_STEPS.length + 1 + welcomeTourSteps(profile).length;
       expect(welcomeProgress("setup", 0, profile)).toEqual({ index: 0, count });
       expect(welcomeProgress("setup", 99, profile)).toEqual({ index: WELCOME_DATA_STEP, count });
-      expect(welcomeProgress("linking", 0, profile)).toEqual({ index: WELCOME_SETUP_STEPS.length, count });
+      expect(welcomeProgress("addDevice", 0, profile)).toEqual({ index: WELCOME_SETUP_STEPS.length, count });
       expect(welcomeProgress("tour", 0, profile)).toEqual({ index: WELCOME_SETUP_STEPS.length + 1, count });
       expect(welcomeProgress("tour", 99, profile)).toEqual({ index: count - 1, count });
     }

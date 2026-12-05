@@ -3,8 +3,8 @@
 
 use std::collections::BTreeSet;
 
-use ganbaru_handoff::protocol::{ControlMessage, PROTOCOL_VERSION, SyncSpaceHead};
 use ganbaru_sync_contracts::SpaceId;
+use ganbaru_sync_network::protocol::{ControlMessage, PROTOCOL_VERSION, SyncSpaceHead};
 
 use super::{DEVICE_1, DEVICE_2, DEVICE_3, DEVICE_4, DEVICE_5, VAULT, device, view};
 use crate::peers::admission::{MemberAdmission, MemberRefusal, fingerprint_hex};

@@ -8,7 +8,7 @@ This is the setup guide. Every step is a command you can paste, so you can also 
 
 | Your devices | What to do |
 | --- | --- |
-| On the same network | Nothing. Linked devices find each other. |
+| On the same network | Nothing. Enrolled devices find each other. |
 | In different places, and a computer of the vault is usually on | Put every device on the same VPN (see [Reach it from other places](#reach-it-from-other-places)). Ganbaru reaches VPN addresses like local ones, with no server. |
 | Rarely online at the same time, or no computer stays on | Run a server. It also lets a new computer join the vault with only a code. |
 
@@ -140,10 +140,10 @@ A setup code holds up to four addresses. Give the local one first, because many 
 
 A setup code works for 10 minutes and one vault. Print a new one when it expires.
 
-1. On a desktop that is an admin of the vault, open Settings > Data & sync, and paste the code in the server section. A desktop linked to nothing can add one too.
+1. On a desktop that is an admin of the vault, open Settings > Data & sync, and paste the code in the server section. A desktop that syncs with nothing yet can add one too.
 2. For an anchor, keep **Make this server the anchor** checked. If the current anchor device is off, the desktop waits for it; once it is on, enter the same code again, or a new one if it expired.
 
-Every linked device then learns the server and dials it from any network.
+Every device then learns the server and dials it from any network.
 
 An anchor takes the anchor role only when it is added. If a desktop later takes the anchor, or you kept it on a desktop, the server keeps serving but cannot take it back: remove the server and add it again on an empty data folder. The recovery kit also cannot be regenerated while a server is the anchor; take the anchor to a desktop first.
 
@@ -186,7 +186,7 @@ A new computer or phone, such as a work PC or one replacing every lost device, c
 
 A device that joins this way is an admin of the vault. If it is your only device besides the server, keep the recovery kit safe: it is how you recover through the server if you lose the device.
 
-The code alone is enough because printing it takes a shell on the server, which can already read the vault. The new device opens the copy only when the vault's log adds this device's own keys. Until a linked device shares the person key with it, it cannot sign contact cards or requests. If the copy fails, repeat with a fresh code.
+The code alone is enough because printing it takes a shell on the server, which can already read the vault. The new device opens the copy only when the vault's log adds this device's own keys. Until an enrolled device shares the person key with it, it cannot sign contact cards or requests. If the copy fails, repeat with a fresh code.
 
 ## Updates
 
@@ -208,7 +208,7 @@ Each start upgrades the data folder in one transaction per step, so a failed upg
 
 ## Backups
 
-An anchor's vault also lives on your devices. For a file that restores on any new device with the recovery kit, run `anchor backup --out /data/vault.ganbaru-backup` as a stopped command, copy the file off the server, and delete it there. A copy of the data folder is not a backup for another machine; copy it only to move the server, and never run both copies. An activated anchor whose vault database is missing or empty refuses to sync or back up instead of starting an empty vault; move the data folder aside and set the server up again from a linked desktop.
+An anchor's vault also lives on your devices. For a file that restores on any new device with the recovery kit, run `anchor backup --out /data/vault.ganbaru-backup` as a stopped command, copy the file off the server, and delete it there. A copy of the data folder is not a backup for another machine; copy it only to move the server, and never run both copies. An activated anchor whose vault database is missing or empty refuses to sync or back up instead of starting an empty vault; move the data folder aside and set the server up again from an enrolled desktop.
 
 A relay holds only copies of what your devices hold. Without its folder, run a fresh relay, remove the old one in Settings, and add the new one.
 

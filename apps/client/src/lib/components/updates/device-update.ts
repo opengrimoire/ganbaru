@@ -4,7 +4,7 @@
  * own Updates panel, which knows its install.
  */
 
-/** The kind of linked device the steps are for. */
+/** The kind of enrolled device the steps are for. */
 export type DeviceUpdateKind = "desktop" | "phone";
 
 /** A Linux package manager whose terminal command updates a desktop install. */
@@ -35,7 +35,7 @@ export type DeviceUpdateStep =
   | { readonly id: "downloadApk"; readonly url: string | null };
 
 /**
- * Lists the steps that update a linked device.
+ * Lists the steps that update an enrolled device.
  *
  * @param kind The kind of device.
  * @param packageManager The package manager whose command a desktop's steps show.

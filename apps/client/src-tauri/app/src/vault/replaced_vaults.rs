@@ -1,6 +1,6 @@
-//! Portable backups of the vaults a first link replaced on Android.
+//! Portable backups of the vaults a first enrollment replaced on Android.
 //!
-//! Android keeps one vault in application-private storage, so a first link that brings another
+//! Android keeps one vault in application-private storage, so a first enrollment that brings another
 //! vault replaces it. Before that replacement, a portable backup of the replaced vault is written
 //! under the private `replaced-vaults/` folder, and only the newest backups are kept. Settings >
 //! Data lists them with restore, export to Downloads sealed to the recovery kit of the vault in
@@ -20,7 +20,7 @@ use std::path::{Path, PathBuf};
 /// Error prefix returned when the backup of a replaced vault cannot be written. The webview maps
 /// it to a localized storage message, so the text is stable.
 pub(crate) const REPLACED_VAULT_BACKUP_FAILED: &str =
-    "the vault this link replaces could not be backed up on this device";
+    "the vault this snapshot replaces could not be backed up on this device";
 
 /// Folder under the private application data folder that holds the backups.
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
@@ -299,7 +299,7 @@ pub(crate) fn replaced_vaults_root<R: tauri::Runtime>(
         .join(REPLACED_VAULTS_DIRECTORY))
 }
 
-/// Lists the backups of vaults a first link replaced on this device, newest first.
+/// Lists the backups of vaults a first enrollment replaced on this device, newest first.
 #[cfg(target_os = "android")]
 #[tauri::command]
 pub fn vault_replaced_backups(app: tauri::AppHandle) -> Result<Vec<ReplacedVaultBackup>, String> {
@@ -463,7 +463,7 @@ mod tests {
         RecoverySeed::from_bytes([0x42; 32])
     }
 
-    /// The seal keys of the vault in use, linked at epoch 3.
+    /// The seal keys of the vault in use, enrolled at epoch 3.
     fn active_seal_keys() -> BackupSealKeys {
         BackupSealKeys {
             space: SpaceId::personal("vault-in-use"),

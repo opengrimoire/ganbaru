@@ -6,7 +6,7 @@ use super::requests::{
     self, CARD_REVOKED_CODE, INVALID_REQUEST_CODE, MAX_PENDING_RECEIVED, PeerReply, StatusOutcome,
 };
 use super::store::{self, ContactState, NewContact, RequestDirection, TrustGrant};
-use crate::vault::handoff::protocol::{ContactRequestOutcome, ControlMessage};
+use crate::sync::lan::protocol::{ContactRequestOutcome, ControlMessage};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use ganbaru_collaboration::CollaborationError;
@@ -1185,7 +1185,7 @@ async fn accepting_rechecks_the_stored_card_before_granting_trust() {
     let key = requester.key.public_key().to_text();
     let genuine = requester.card();
     let foreign = impostor.card();
-    // Rows as a linked device could replicate them: another person's card, a card that does
+    // Rows as an enrolled device could replicate them: another person's card, a card that does
     // not decode, and the right card with a digest that does not match it.
     let tampered = [
         (

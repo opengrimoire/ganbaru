@@ -1,5 +1,5 @@
 //! Version gaps this device's listeners met, shared with the sync pass so its status names the
-//! linked device that needs an update, or says this device does.
+//! enrolled device that needs an update, or says this device does.
 
 use ganbaru_sync_contracts::OlderSide;
 use std::collections::BTreeMap;
@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 /// on every pass, which renews the gap; one that updated stops renewing it.
 pub const SERVED_GAP_TTL_MS: u64 = 15 * 60 * 1000;
 
-/// Linked devices whose first control frame named a protocol version this build does not read,
+/// Enrolled devices whose first control frame named a protocol version this build does not read,
 /// with the older side and when the listener last saw it.
 #[derive(Clone, Debug, Default)]
 pub struct ServedVersionGaps(Arc<Mutex<BTreeMap<String, (OlderSide, u64)>>>);

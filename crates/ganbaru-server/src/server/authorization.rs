@@ -2,12 +2,12 @@
 //! proves an admin key of the space, bound to this connection and to the records it carries.
 
 use super::{Next, Session, bad_request, refused, store_failure, unix_time_ms};
-use ganbaru_handoff::protocol::relay::{
+use ganbaru_sync_contracts::relay::MAX_RELAY_AUTHORIZATION_BYTES;
+use ganbaru_sync_contracts::{RelayAuthorizationHeader, RelayAuthorizationRecord, SpaceId};
+use ganbaru_sync_network::protocol::relay::{
     RELAY_AUTHORIZATION_PUSH_DOMAIN, RelayAuthorizationPage, RelayRefusalCode, RelayResponse,
     decode_relay_admin_key, decode_relay_bytes, decode_relay_signature, encode_relay_bytes,
 };
-use ganbaru_sync_contracts::relay::MAX_RELAY_AUTHORIZATION_BYTES;
-use ganbaru_sync_contracts::{RelayAuthorizationHeader, RelayAuthorizationRecord, SpaceId};
 
 type Parsed = (RelayAuthorizationHeader, Vec<u8>);
 

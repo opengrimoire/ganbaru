@@ -58,7 +58,7 @@ async fn has_writer(device: &Device, space: SpaceId) -> bool {
 
 impl Device {
     /// Replaces the vault database of this device, which has not run a pass yet, with a
-    /// snapshot copy of `sender`'s vault, as the linking flow delivers one.
+    /// snapshot copy of `sender`'s vault, as the enrollment flow delivers one.
     async fn receive_snapshot(&mut self, sender: &Device) {
         let copy = self.host.0.root.join("received.sqlite");
         crate::backup::vacuum_database(&sender.pool, &copy)
@@ -88,10 +88,10 @@ impl Device {
     }
 }
 
-/// A pair sharing the project `one`, and a third computer linked to the coordinator after the
+/// A pair sharing the project `one`, and a third computer enrolled with the coordinator after the
 /// share from a snapshot of its vault, which opens the person key when `holds_person_key`.
-async fn shared_then_linked(holds_person_key: bool) -> (Pair, Device, SignedCharter) {
-    let pair = Pair::linked().await;
+async fn shared_then_enrolled(holds_person_key: bool) -> (Pair, Device, SignedCharter) {
+    let pair = Pair::enrolled().await;
     pair.coordinator.add_project("one", 0).await;
     pair.settle().await;
     let charter = pair.share("one").await;
@@ -164,9 +164,9 @@ async fn tower_writes(pair: &Pair, tower: &Device, space: SpaceId) {
 }
 
 #[test]
-fn a_computer_linked_after_a_share_joins_the_shared_space() {
+fn a_computer_enrolled_after_a_share_joins_the_shared_space() {
     block_on(|| async {
-        let (pair, tower, charter) = shared_then_linked(true).await;
+        let (pair, tower, charter) = shared_then_enrolled(true).await;
         let space = charter.charter.space;
         assert!(!holds(&tower, space, tower.id()).await);
         settle_enrollment(&pair, &tower, space).await;
@@ -177,7 +177,7 @@ fn a_computer_linked_after_a_share_joins_the_shared_space() {
 #[test]
 fn a_device_without_the_person_key_joins_the_shared_space() {
     block_on(|| async {
-        let (pair, tower, charter) = shared_then_linked(false).await;
+        let (pair, tower, charter) = shared_then_enrolled(false).await;
         let space = charter.charter.space;
         settle_enrollment(&pair, &tower, space).await;
         tower_writes(&pair, &tower, space).await;
@@ -213,7 +213,7 @@ async fn write_request(
 #[test]
 fn requests_no_device_may_prove_stay_unanswered() {
     block_on(|| async {
-        let pair = Pair::linked().await;
+        let pair = Pair::enrolled().await;
         pair.coordinator.add_project("one", 0).await;
         pair.settle().await;
         let charter = pair.share("one").await;
@@ -416,7 +416,7 @@ fn a_device_the_personal_space_removed_never_joins_a_shared_space() {
     block_on(|| async {
         // The member does not open the person key, as a server, so the issuing step never
         // runs there and only forwarding can drop what the removal made stale.
-        let pair = Pair::linked_with(false).await;
+        let pair = Pair::enrolled_with(false).await;
         pair.coordinator.add_project("one", 0).await;
         pair.settle().await;
         let charter = pair.share("one").await;
@@ -475,7 +475,7 @@ fn a_device_the_personal_space_removed_never_joins_a_shared_space() {
 #[test]
 fn a_device_the_personal_space_removes_leaves_the_shared_space_it_joined() {
     block_on(|| async {
-        let (pair, tower, charter) = shared_then_linked(true).await;
+        let (pair, tower, charter) = shared_then_enrolled(true).await;
         let space = charter.charter.space;
         settle_enrollment(&pair, &tower, space).await;
 

@@ -3,12 +3,12 @@
 use super::super::authorization::lane_record;
 use super::{Client, access, admin, issue_token, refusal, space_id, start_relay, wait_for_records};
 use crate::server::ConnectionLimits;
-use ganbaru_handoff::protocol::relay::{
+use ganbaru_sync_contracts::{AdminKeyPair, SpaceId};
+use ganbaru_sync_network::protocol::relay::{
     RELAY_AUTHORIZATION_PUSH_DOMAIN, RelayRefusalCode, RelayRequest, RelayResponse,
     encode_relay_bytes,
 };
-use ganbaru_handoff::protocol::{MAX_CONTROL_BYTES, read_frame, write_frame};
-use ganbaru_sync_contracts::{AdminKeyPair, SpaceId};
+use ganbaru_sync_network::protocol::{MAX_CONTROL_BYTES, read_frame, write_frame};
 use std::time::Duration;
 
 /// A push of `records` whose signature covers `signed` on the client's connection.

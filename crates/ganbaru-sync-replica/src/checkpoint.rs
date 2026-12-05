@@ -10,12 +10,12 @@
 use super::client::{PeerIds, SyncTransport, answer};
 use super::keys::SpaceKeys;
 use super::wire::{bytes_from_wire, bytes_to_wire, hash_to_wire};
-use ganbaru_handoff::protocol::{
-    ControlMessage, MAX_SYNC_CHECKPOINT_BYTES, PROTOCOL_VERSION, SYNC_ASSET_CHUNK_BYTES,
-};
 use ganbaru_sync::{CheckpointBuilder, CheckpointImport, Engine, Joiner, SpaceKeyHolder};
 use ganbaru_sync_contracts::{
     Digest32, EncryptionKeyPair, SpaceId, checkpoint::MAX_SEALED_CHECKPOINT_BYTES,
+};
+use ganbaru_sync_network::protocol::{
+    ControlMessage, MAX_SYNC_CHECKPOINT_BYTES, PROTOCOL_VERSION, SYNC_ASSET_CHUNK_BYTES,
 };
 use sha2::{Digest, Sha256};
 use sqlx::SqliteConnection;

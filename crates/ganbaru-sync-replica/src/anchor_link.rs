@@ -6,14 +6,14 @@
 //! a device that proves a setup secret presents none.
 
 use crate::client::SyncTransport;
-use ganbaru_handoff::dial::{LoopbackPolicy, authorize_server_dial_target};
-use ganbaru_handoff::pairing::{PairingManager, TlsIdentity};
-use ganbaru_handoff::protocol::{
-    self, ControlMessage, HandoffCompatibility, anchor, read_control, relay, write_control,
-};
-use ganbaru_handoff::tls::PinnedServerVerifier;
 use ganbaru_sync::AuthorizationView;
 use ganbaru_sync_contracts::ServerMode;
+use ganbaru_sync_network::dial::{LoopbackPolicy, authorize_server_dial_target};
+use ganbaru_sync_network::pairing::{PairingManager, TlsIdentity};
+use ganbaru_sync_network::protocol::{
+    self, ControlMessage, SyncCompatibility, anchor, read_control, relay, write_control,
+};
+use ganbaru_sync_network::tls::PinnedServerVerifier;
 use rustls::pki_types::ServerName;
 use sha2::{Digest, Sha256};
 use std::net::SocketAddr;
@@ -75,9 +75,9 @@ impl ServerTarget {
 }
 
 /// The compatibility this build reports in a setup conversation.
-pub fn local_compatibility(app_version: &str) -> HandoffCompatibility {
+pub fn local_compatibility(app_version: &str) -> SyncCompatibility {
     let schema = Sha256::digest(ganbaru_db::migration_set_identity_material());
-    HandoffCompatibility {
+    SyncCompatibility {
         app_version: app_version.to_string(),
         database_schema_sha256: format!("{schema:x}"),
     }

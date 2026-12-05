@@ -1,7 +1,7 @@
 //! What the coordinator dials of this app run found, so the sync status can name the network
 //! it reached the coordinator over and why it could not. Kept in memory only.
 
-use ganbaru_handoff::pairing::CoordinatorPin;
+use ganbaru_sync_network::pairing::CoordinatorPin;
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
 use std::sync::Mutex;

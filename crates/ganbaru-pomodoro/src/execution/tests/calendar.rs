@@ -468,7 +468,7 @@ fn a_calendar_event_removed_outside_focus_stops_its_open_run_on_the_next_focus_c
 fn a_run_closed_outside_focus_is_reported_as_invalid_state_without_partial_writes() {
     // No production writer closes an open run outside Focus: Calendar removal
     // refuses open runs or stops them through a Focus command, open runs never
-    // publish, and device handoff stops Focus first. Guarded writes fail closed.
+    // publish, and a vault replacement stops Focus first. Guarded writes fail closed.
     block_on(async {
         for closed in [
             "UPDATE pomodoro_runs SET ended_at = started_at, end_reason = 'interrupted'",

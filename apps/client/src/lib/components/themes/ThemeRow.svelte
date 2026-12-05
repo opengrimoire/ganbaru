@@ -33,7 +33,7 @@
     theme: Theme;
     isActive: boolean;
     isBuiltin: boolean;
-    /** Whether linked devices left conflicting versions of this theme to choose from in the editor. */
+    /** Whether enrolled devices left conflicting versions of this theme to choose from in the editor. */
     hasConflict?: boolean;
     onApply: () => void;
     onOpen: () => void;

@@ -191,7 +191,7 @@ pub(crate) async fn drain_and_flush_usage<R: Runtime>(
 
 /// Imports one Guardian journal batch into the vault, then flushes this device's due usage
 /// totals; `force` flushes every stale total. Usage and block history both replicate, so every
-/// linked device imports both.
+/// enrolled device imports both.
 #[cfg(target_os = "android")]
 async fn synchronize_locked<R: Runtime>(
     app: tauri::AppHandle<R>,
@@ -377,7 +377,7 @@ mod tests {
             .execute(&pool)
             .await
             .unwrap();
-        sqlx::query("INSERT INTO distractions_usage_samples VALUES ('local'), ('linked-peer')")
+        sqlx::query("INSERT INTO distractions_usage_samples VALUES ('local'), ('enrolled-peer')")
             .execute(&pool)
             .await
             .unwrap();

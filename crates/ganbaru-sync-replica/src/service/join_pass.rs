@@ -1,5 +1,5 @@
 //! The join pass: once per sync pass, purges the spaces whose join ended, drives every join
-//! this device accepted through [`advance`] over [`LinkSteps`], and ends the joins the person
+//! this device accepted through [`advance`] over [`AnchorJoinSteps`], and ends the joins the person
 //! asked to leave.
 //!
 //! A join resumes from its stored record and the invitation in the inbox, which names the
@@ -14,7 +14,7 @@
 
 use super::host::SyncHost;
 use super::join::{
-    AnchorEndpoints, JoinProgress, LinkSteps, RelayGrantSource, advance, ended_spaces, leave,
+    AnchorEndpoints, AnchorJoinSteps, JoinProgress, RelayGrantSource, advance, ended_spaces, leave,
     purge_held_space,
 };
 use super::{RELAY_LOOPBACK, Session, blocking};
@@ -27,10 +27,10 @@ use ganbaru_collaboration::{
     JoinRecord, JoinStatus, read_checkpoint_grant,
 };
 use ganbaru_contacts::PersonPublicKey;
-use ganbaru_handoff::pairing::PairingManager;
 use ganbaru_sync::{DomainChanges, PurgeRefusal, SpaceKeyHolder};
 use ganbaru_sync_contracts::mailbox::MailboxMessage;
 use ganbaru_sync_contracts::{DevicePublicKey, SpaceId};
+use ganbaru_sync_network::pairing::PairingManager;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::{Arc, Mutex};
 
@@ -182,7 +182,7 @@ impl Joins {
             let changes = Mutex::new(DomainChanges::default());
             let outcome = {
                 let grant = self.grants.entry(record.invitation).or_default();
-                let steps = LinkSteps {
+                let steps = AnchorJoinSteps {
                     pool: &session.pool,
                     engine: &session.engine,
                     vault_id: &session.files.vault_id,
@@ -381,7 +381,7 @@ fn driven(
 }
 
 async fn drive_one(
-    steps: &LinkSteps<'_>,
+    steps: &AnchorJoinSteps<'_>,
     record: &JoinRecord,
     device_id: &str,
     leaving: &BTreeSet<InvitationId>,

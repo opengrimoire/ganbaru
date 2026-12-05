@@ -532,7 +532,7 @@ fn message_search_keeps_messages_whose_author_identity_is_gone() {
     });
 }
 
-/// A mention that arrived for a named agent a linked device deleted concurrently still reads,
+/// A mention that arrived for a named agent an enrolled device deleted concurrently still reads,
 /// naming the absent agent.
 #[test]
 fn a_mention_of_a_deleted_named_agent_still_reads() {

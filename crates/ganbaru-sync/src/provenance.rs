@@ -1,6 +1,6 @@
 //! Which devices sealed a replicated row, as read from the operation log.
 //!
-//! Domain columns such as a Chat message's author or display label are writer claims: a linked
+//! Domain columns such as a Chat message's author or display label are writer claims: an enrolled
 //! device can seal any value there. The creating device comes from the signed log instead, and
 //! the person behind a device from the selected authorization chain of the row's space.
 

@@ -158,7 +158,7 @@ pub(crate) fn color_from_row(value: i64) -> u8 {
 }
 
 /// The full name a stored card shares, `None` when the person shares none or the card does not
-/// verify or belongs to another key. Cards replicate between linked devices, so the read checks
+/// verify or belongs to another key. Cards replicate between enrolled devices, so the read checks
 /// the card again instead of trusting the row.
 pub(crate) fn card_full_name(card: Option<&str>, public_key: &str) -> Option<String> {
     let signed = ganbaru_contacts::decode_card_text(card?).ok()?;
@@ -408,7 +408,7 @@ where
     .map_err(|error| db_error("load contact", error))
 }
 
-/// The row id of the contact for a person, derived from the public key so every linked device
+/// The row id of the contact for a person, derived from the public key so every enrolled device
 /// names the same person with the same row.
 pub(crate) fn contact_id(public_key: &str) -> String {
     format!("{CONTACT_ID_PREFIX}{public_key}")
@@ -569,7 +569,7 @@ where
 /// Removes a contact in the given state by giving it the removed standing with no trust.
 /// Returns false on a revision or state mismatch.
 ///
-/// The row stays so a removal merges with concurrent edits on linked devices as a standing:
+/// The row stays so a removal merges with concurrent edits on enrolled devices as a standing:
 /// a concurrent block still wins, and a concurrent accept or trust change cannot revive the
 /// contact. Readers treat a removed row as no contact.
 pub(crate) async fn remove_contact<'e, E>(
@@ -612,7 +612,7 @@ where
     .map_err(|error| db_error("list contact requests", error))
 }
 
-/// Pending requests in both directions, newest first, one per direction and person. Linked
+/// Pending requests in both directions, newest first, one per direction and person. Enrolled
 /// devices can each store a pending row for the same person, so only the newest is listed.
 /// Handled requests, pending ones past their deadline, and ones created past the clock tolerance
 /// are never listed; the last would otherwise sort as newest and hide the person's real request.
@@ -672,7 +672,7 @@ where
         .map_err(|error| db_error("load contact request card", error))
 }
 
-/// The newest unexpired pending request in one direction with a person. Linked devices may
+/// The newest unexpired pending request in one direction with a person. Enrolled devices may
 /// each have stored one, so several rows can be pending at once.
 pub(crate) async fn pending_request<'e, E>(
     executor: E,
@@ -1200,7 +1200,7 @@ where
 }
 
 /// Records a delivery or polling attempt on a sent request. Attempts are device-local and
-/// leave the replicated columns untouched, so polling publishes nothing to linked devices. Only
+/// leave the replicated columns untouched, so polling publishes nothing to enrolled devices. Only
 /// a pending request records attempts: a late attempt result after a local close leaves the
 /// closed row as it was.
 pub(crate) async fn touch_request_attempt<'e, E>(

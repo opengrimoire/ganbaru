@@ -10,7 +10,7 @@ import { chatModelParticipant, type ChatModelParticipant } from "./participant-i
 
 /**
  * Resolves the current model identity used as an AI agent's shared avatar; a model line agent shows its line's newest
- * model. A device without local execution, such as a phone, reads the catalog the linked desktop that would run the
+ * model. A device without local execution, such as a phone, reads the catalog the enrolled desktop that would run the
  * agent shares.
  */
 export function chatAgentModelParticipant(
@@ -29,7 +29,7 @@ export function chatAgentModelParticipant(
   const familyId = provider?.configuration.familyId ?? agent.providerFamilyId;
   const models = provider
     ? provider.modelCatalog?.models ?? []
-    : localExecution ? null : agent.linkedProviderStatus?.models ?? null;
+    : localExecution ? null : agent.deviceProviderStatus?.models ?? null;
   if (!models) return null;
   const line = agentModelLine(agent);
   const modelId = line

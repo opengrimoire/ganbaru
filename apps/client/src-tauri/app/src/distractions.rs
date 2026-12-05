@@ -2,7 +2,7 @@
 //! browser and app rules from local state files, and Android drives the native blocker.
 //! Contracts, application rules, budget matching, usage normalization, and elapsed accounting
 //! come from `ganbaru-distractions`. Each device keeps its usage samples and replicates daily
-//! usage totals, so budgets count every linked device.
+//! usage totals, so budgets count every enrolled device.
 
 #[cfg(desktop)]
 use crate::vault;

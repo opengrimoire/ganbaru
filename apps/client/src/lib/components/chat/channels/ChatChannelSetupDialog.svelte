@@ -109,11 +109,11 @@
   /** The people a new private channel admits, as picked. */
   let privateMembers = $state.raw<readonly PickablePerson[]>([]);
   /**
-   * Whether one of the person's linked computers creates the private channel, so saving records the request and closes;
+   * Whether one of the person's enrolled computers creates the private channel, so saving records the request and closes;
    * agents join once the channel arrives.
    */
-  let privateViaLinkedDesktop = $state(false);
-  const startsElsewhere = $derived(!currentChannel && privateChannel && privateViaLinkedDesktop);
+  let privateViaEnrolledDesktop = $state(false);
+  const startsElsewhere = $derived(!currentChannel && privateChannel && privateViaEnrolledDesktop);
 
   const channelAccess = getChannelAccess();
   /** The people and admins of an existing private channel, null for any other channel or before its access is read. */
@@ -617,7 +617,7 @@
         </div>
       {/if}
       {#if !currentChannel && projectId}
-        <ChatPrivateChannelOption {projectId} bind:enabled={privateChannel} bind:viaLinkedDesktop={privateViaLinkedDesktop} disabled={saving || createdChannel !== null} />
+        <ChatPrivateChannelOption {projectId} bind:enabled={privateChannel} bind:viaEnrolledDesktop={privateViaEnrolledDesktop} disabled={saving || createdChannel !== null} />
       {/if}
 
       <ChatMemberSection

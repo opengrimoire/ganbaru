@@ -9,19 +9,19 @@ use super::transport::AppDialer;
 use super::vault_assets::ActiveVaultAssets;
 use super::writer::SyncKeyStore;
 use crate::db::DatabaseState;
+use crate::sync::lan::pairing::PairingManager;
+use crate::sync::lan::transport::CoordinatorDialReport;
 use crate::vault::WritableVaultPath;
-use crate::vault::handoff::pairing::PairingManager;
-use crate::vault::handoff::transport::CoordinatorDialReport;
 #[cfg(any(mobile, test))]
 use crate::vault::process_managers::ProcessManagers;
 use crate::vault::write_fence::VaultWriteFence;
 use ganbaru_contacts::{PersonKeyPair, PersonPublicKey};
-use ganbaru_handoff::pairing::{CoordinatorPin, PinnedCharter};
-use ganbaru_handoff::protocol::decode_sync_charter;
 use ganbaru_sync::manifest::vault::VAULT_MANIFEST;
 use ganbaru_sync::{ChangeNotice, Engine, Hooks, SpaceContext};
 use ganbaru_sync_contracts::{AdminPublicKey, DevicePublicKey, DeviceRole, RecoveryPublicKeys};
 use ganbaru_sync_contracts::{ScopeKind, SignedCharter, SpaceId, SpaceKind};
+use ganbaru_sync_network::pairing::{CoordinatorPin, PinnedCharter};
+use ganbaru_sync_network::protocol::decode_sync_charter;
 use ganbaru_sync_replica::assets::AssetStore;
 use ganbaru_sync_replica::recovery::RecoveryRestorers;
 use ganbaru_sync_replica::service::transport::SyncDialer;
@@ -115,7 +115,7 @@ pub(crate) fn charter_trust(
     Ok((charter, person_key))
 }
 
-/// Prefers the pinned charter, because the pin is what the user last confirmed by linking. A
+/// Prefers the pinned charter, because the pin is what the user last confirmed by enrolling. A
 /// live database with another charter belongs to a log the pinned coordinator reset, so its
 /// records stay out of the copy. `None` when neither exists, as before a space is founded.
 pub(crate) fn staged_trust(
@@ -437,7 +437,7 @@ async fn discover_members(
     vault_id: &str,
     fingerprints: &[(String, [u8; 32])],
 ) -> BTreeMap<String, Vec<String>> {
-    crate::vault::handoff::discovery::discover_members(vault_id, fingerprints)
+    crate::sync::lan::discovery::discover_members(vault_id, fingerprints)
         .await
         .into_iter()
         .map(|(device_id, endpoints)| {
@@ -484,14 +484,14 @@ async fn recover_if_key_protection_lost<H: SyncHost>(host: &H, protection: Arc<K
     }
 }
 
-/// The application version and platform this build reports to the own vault's linked devices.
-fn app_build() -> ganbaru_handoff::protocol::PeerBuild {
-    ganbaru_handoff::protocol::PeerBuild {
+/// The application version and platform this build reports to the own vault's enrolled devices.
+fn app_build() -> ganbaru_sync_network::protocol::PeerBuild {
+    ganbaru_sync_network::protocol::PeerBuild {
         app_version: env!("GANBARU_APP_VERSION").to_string(),
         #[cfg(target_os = "android")]
-        platform: ganbaru_handoff::protocol::BuildPlatform::Android,
+        platform: ganbaru_sync_network::protocol::BuildPlatform::Android,
         #[cfg(not(target_os = "android"))]
-        platform: ganbaru_handoff::protocol::BuildPlatform::Desktop,
+        platform: ganbaru_sync_network::protocol::BuildPlatform::Desktop,
     }
 }
 
@@ -523,7 +523,7 @@ impl<R: Runtime> Deref for AppHost<R> {
 impl<R: Runtime> SyncHost for AppHost<R> {
     type WritablePath = WritableVaultPath;
 
-    fn build(&self) -> Option<ganbaru_handoff::protocol::PeerBuild> {
+    fn build(&self) -> Option<ganbaru_sync_network::protocol::PeerBuild> {
         Some(app_build())
     }
 
@@ -631,7 +631,7 @@ impl<R: Runtime> SyncHost for AppHost<R> {
             self.stop_serving_members().await;
             return Vec::new();
         }
-        let endpoints = match crate::vault::handoff::ensure_member_listener(self).await {
+        let endpoints = match crate::sync::lan::ensure_member_listener(self).await {
             Ok(endpoints) => endpoints,
             Err(error) => {
                 eprintln!("sync: member listener: {error}");
@@ -647,7 +647,7 @@ impl<R: Runtime> SyncHost for AppHost<R> {
     }
 
     async fn stop_serving_members(&self) {
-        self.state::<crate::vault::handoff::MemberListenerLifecycle>()
+        self.state::<crate::sync::lan::MemberListenerLifecycle>()
             .stop()
             .await;
     }
@@ -802,7 +802,7 @@ impl HeadlessHost {
 impl SyncHost for HeadlessHost {
     type WritablePath = WritableVaultPath;
 
-    fn build(&self) -> Option<ganbaru_handoff::protocol::PeerBuild> {
+    fn build(&self) -> Option<ganbaru_sync_network::protocol::PeerBuild> {
         Some(app_build())
     }
 

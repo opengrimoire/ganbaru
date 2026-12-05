@@ -16,7 +16,7 @@
   import SyncRecoveryKitSheet from "./SyncRecoveryKitSheet.svelte";
 
   /**
-   * Creates the recovery kit of a vault that is not linked yet. The vault keeps the kit's public
+   * Creates the recovery kit of a vault that does not sync yet. The vault keeps the kit's public
    * keys, its first link starts the sync space with them, and its encrypted backups open with it.
    */
   let {

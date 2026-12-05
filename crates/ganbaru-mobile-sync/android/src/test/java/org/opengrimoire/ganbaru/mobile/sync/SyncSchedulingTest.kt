@@ -17,10 +17,10 @@ class SyncSchedulingTest {
   }
 
   @Test
-  fun passesRunOnlyForLinkedDevicesOnLocalNetworks() {
-    assertTrue(SyncScheduling.shouldRun(linked = true, localNetwork = true))
-    assertFalse(SyncScheduling.shouldRun(linked = true, localNetwork = false))
-    assertFalse(SyncScheduling.shouldRun(linked = false, localNetwork = true))
+  fun passesRunOnlyForEnrolledDevicesOnLocalNetworks() {
+    assertTrue(SyncScheduling.shouldRun(enrolled = true, localNetwork = true))
+    assertFalse(SyncScheduling.shouldRun(enrolled = true, localNetwork = false))
+    assertFalse(SyncScheduling.shouldRun(enrolled = false, localNetwork = true))
   }
 
   @Test

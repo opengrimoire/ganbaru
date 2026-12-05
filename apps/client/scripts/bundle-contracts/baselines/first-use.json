@@ -35,8 +35,8 @@
       {
         "name": "setup onboarding prewarm",
         "loadedModules": [
-          "src/lib/components/vault/handoff/VaultHandoffOnboardingView.svelte",
-          "src/lib/components/vault/handoff/PairingQrCode.svelte"
+          "src/lib/components/sync/devices/AddDeviceOnboardingView.svelte",
+          "src/lib/components/sync/devices/PairingQrCode.svelte"
         ]
       }
     ],
@@ -321,7 +321,6 @@
       "src/lib/components/settings/sections/FocusSection.svelte",
       "src/lib/components/settings/sections/MusicSection.svelte",
       "src/lib/components/settings/distractions/DistractionsSection.svelte",
-      "src/lib/components/settings/sections/UpdatesSection.svelte",
       "src/lib/components/settings/sections/ShortcutsSection.svelte",
       "src/lib/components/settings/sections/AboutSection.svelte"
     ],

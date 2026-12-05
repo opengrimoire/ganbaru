@@ -181,7 +181,7 @@ pub async fn chat_read_agent(
 }
 
 /// The provider instance of each family on this device. Android runs no provider, so it has
-/// none and reads what the linked desktop that would run each agent shares instead.
+/// none and reads what the enrolled desktop that would run each agent shares instead.
 fn local_provider_instances(app: &tauri::AppHandle) -> reads::LocalProviderInstances {
     #[cfg(desktop)]
     {
@@ -190,10 +190,10 @@ fn local_provider_instances(app: &tauri::AppHandle) -> reads::LocalProviderInsta
     #[cfg(mobile)]
     {
         match common::this_device_id(app) {
-            Ok(device_id) => reads::LocalProviderInstances::linked_reader(device_id),
+            Ok(device_id) => reads::LocalProviderInstances::peer_reader(device_id),
             Err(error) => {
                 eprintln!(
-                    "Chat could not read linked provider status: {}",
+                    "Chat could not read device provider status: {}",
                     error.message
                 );
                 reads::LocalProviderInstances::new()
@@ -1151,7 +1151,7 @@ pub async fn chat_dismiss_note_proposal(
     channel_notes::dismiss_note_proposal(&pool, &request).await
 }
 
-/// Reads whether each note proposal is pending, saved, or dismissed on every linked device.
+/// Reads whether each note proposal is pending, saved, or dismissed on every enrolled device.
 #[tauri::command]
 pub async fn chat_read_note_proposal_states(
     app: tauri::AppHandle,
@@ -1463,7 +1463,7 @@ async fn search_messages(
     Ok(results)
 }
 
-/// Cancels active work from any linked device. The settled state replicates, and the executing
+/// Cancels active work from any enrolled device. The settled state replicates, and the executing
 /// device stops the run when it applies it; a desktop also stops what it runs itself.
 #[tauri::command]
 pub async fn chat_cancel_assignment(

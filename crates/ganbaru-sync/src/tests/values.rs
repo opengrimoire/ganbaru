@@ -169,7 +169,7 @@ fn row_key_rule_agrees_with_the_contract_type() {
     });
 }
 
-/// A theme row whose id the domain refuses to read would stop every linked device from listing
+/// A theme row whose id the domain refuses to read would stop every enrolled device from listing
 /// themes, so a signed change naming such a key is held and writes nothing.
 #[test]
 fn theme_with_a_non_slug_key_is_held_invalid() {

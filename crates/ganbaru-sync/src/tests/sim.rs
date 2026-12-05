@@ -1968,7 +1968,7 @@ impl Sim {
         let devices: Vec<CountedDevice> = (0..self.replicas.len())
             .map(|index| CountedDevice {
                 device_id: device_id(index),
-                linked_at_ms: Some(START_MS),
+                enrolled_at_ms: Some(START_MS),
                 anchor: false,
             })
             .collect();

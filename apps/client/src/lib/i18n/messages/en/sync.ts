@@ -5,7 +5,7 @@ export const sync = {
     syncing: "Syncing...",
     offline: "Waiting for your other device",
     paused: "Paused",
-    waiting_for_identity: "Waiting for your other device to confirm the link",
+    waiting_for_identity: "Waiting for your other device to confirm this one",
     error: "Sync stopped because of an error",
   },
   role: {
@@ -24,11 +24,11 @@ export const sync = {
   versions: {
     thisDevice: "This device needs an update",
     device: (device: string) => `${device} needs an update`,
-    devices: "Some linked devices need an update",
+    devices: "Some of your devices need an update",
     server: "Your server needs an update",
     relay: "Your relay needs an update",
     newer: {
-      linkedDevice: "This device needs an update to sync with a linked device that runs a newer version.",
+      enrolledDevice: "This device needs an update to sync with one of your devices that runs a newer version.",
       anchorServer: "This device needs an update to sync with your anchor server.",
       relay: "This device needs an update to sync with your relay.",
       heldOperations: "This device needs an update to apply changes made in a newer version.",
@@ -78,13 +78,13 @@ export const sync = {
   pauseDescription: "Your changes stay on this device and are sent when you resume",
   pauseFailed: "The sync setting could not be changed",
   errorDetail: "Sync stopped because of an error.",
-  writerLimit: "This device created more sync identities than a device may have, so the coordinator refuses its new changes. They stay on this device.",
+  writerLimit: "This device created more sync identities than a device may have, so the computer it syncs through refuses its new changes. They stay on this device.",
   deviceNeedsUpdate: "This device needs an update to keep syncing with the anchor server.",
-  forkClaimUnproven: "The computer this device is linked to says this device's changes conflict with another copy, but it shows no proof. This device keeps its changes and still syncs with your other devices. If this keeps happening, check that computer.",
+  forkClaimUnproven: "The computer this device syncs through says this device's changes conflict with another copy, but it shows no proof. This device keeps its changes and still syncs with your other devices. If this keeps happening, check that computer.",
   clockAhead: (device: string) =>
     `The clock on ${device} is ahead of this device. Its edits win conflicting changes until the clocks agree, so check its date and time.`,
   clockAheadOwn: "Some edits from this device were made while its clock was ahead. They win conflicting changes until that time passes.",
-  coordinatorRemoved: "The computer this device is linked to was removed from the vault, so this device no longer sends it changes. It still syncs with your other devices. To keep working with this copy, link this device to another computer or recover this local copy.",
+  coordinatorRemoved: "The computer this device syncs through was removed from the vault, so this device no longer sends it changes. It still syncs with your other devices. To keep working with this copy, add this device to another computer or recover this local copy.",
   bootstrapRequired: "This device was away too long to catch up. Your changes here still reach your main device. To receive changes again, get a fresh copy of the vault.",
   bootstrapAction: "Get a fresh copy",
   bootstrapConfirmTitle: "Get a fresh copy of the vault?",
@@ -92,8 +92,8 @@ export const sync = {
   bootstrapCopied: "This device has a fresh copy of the vault.",
   uncounted: {
     dormant: (device: string) =>
-      `Sync no longer waits for ${device}, which has not synced for a long time. When it returns it counts again and needs a fresh copy at most. Do not link it again: that turns its unsent edits into late changes.`,
-    relinkRequired: (device: string) => `Link ${device} again so it can sync.`,
+      `Sync no longer waits for ${device}, which has not synced for a long time. When it returns it counts again and needs a fresh copy at most. Do not add it again: that turns its unsent edits into late changes.`,
+    addAgainRequired: (device: string) => `Add ${device} again so it can sync.`,
   },
   acknowledgement: {
     last: (device: string, time: string) => `Last confirmation from ${device}: ${time}`,
@@ -242,7 +242,7 @@ export const sync = {
     unnamedDevice: "Unnamed device",
     deviceName: "Device name",
     rename: "Rename",
-    deviceNameHint: "Every linked device shows this name.",
+    deviceNameHint: "All your devices show this name.",
     deviceNameTooLong: "Use a shorter name.",
     kind: {
       desktop: "Computer",
@@ -313,7 +313,7 @@ export const sync = {
     qrLabel: "QR code of the recovery kit code",
     replace: "Replace recovery kit",
     replaceTitle: "Replace the recovery kit",
-    replaceMessage: "The kit you saved before stops working. Save the new kit before you link another device.",
+    replaceMessage: "The kit you saved before stops working. Save the new kit before you add another device.",
     createFailed: "The recovery kit could not be created",
     loadFailed: "The recovery kit could not be loaded",
     adminOnly: "Only an admin computer can show or replace it",
@@ -325,11 +325,11 @@ export const sync = {
     rotateDescription: "If anyone else may have seen your printed kit, enter its code to replace it with a new kit. The old code stops working once the anchor confirms the new kit.",
     rotateSubmit: "Replace kit",
     rotateTitle: "Replace the printed kit",
-    rotateMessage: "The old code stops working once the anchor confirms the new kit, and it opens no data encrypted after that. Save the new kit right away. If someone else replaces the kit with the old code first, their kit wins, and you must reset sync and link your devices again.",
+    rotateMessage: "The old code stops working once the anchor confirms the new kit, and it opens no data encrypted after that. Save the new kit right away. If someone else replaces the kit with the old code first, their kit wins, and you must reset sync and add your devices again.",
     rotateFailed: "The kit could not be replaced. Check the code and try again.",
     useDescription: "Enter a kit code to make this computer an admin",
     useSubmit: "Use kit",
-    forceDescription: "The anchor is not answering. Enter a kit code to make this computer an admin and the anchor without it. The old anchor is removed from the vault and must be linked again.",
+    forceDescription: "The anchor is not answering. Enter a kit code to make this computer an admin and the anchor without it. The old anchor is removed from the vault and must be added again.",
     forceSubmit: "Use kit and take over the anchor",
     forceDone: "This computer is now an admin and the anchor.",
     forcePartial: "This computer is now the anchor. Some device changes are still waiting and finish on their own. Check the device list.",
@@ -393,7 +393,7 @@ export const sync = {
   storage: {
     reserve: "Sync records filled the space set aside for them, so only recovery and contest records are still stored.",
     stopped: "Sync records filled the space set aside for them, so no new records are stored.",
-    resumeHint: "Free disk space, then resume. Resetting sync on the coordinating computer also clears them.",
+    resumeHint: "Free disk space, then resume. Resetting sync on the computer your devices sync through also clears them.",
     resume: "Resume sync",
     resumeFailed: "Sync could not be resumed",
     alertDevice: (device: string, size: string) => `${device} sent an unusual amount of sync records (${size}).`,
@@ -485,8 +485,8 @@ export const sync = {
   reset: {
     action: "Reset sync",
     title: "Reset sync",
-    message: "Unlink every device of yours and start sync over from the data on this computer? Each of your devices must be linked again, and projects you share with other people stay here as personal copies; other people and their devices are unaffected. This computer keeps its device and admin keys, so a reset does not replace keys that may have been copied from it.",
+    message: "Remove every device of yours from sync and start over from the data on this computer? Each of your devices must be added again, and projects you share with other people stay here as personal copies; other people and their devices are unaffected. This computer keeps its device and admin keys, so a reset does not replace keys that may have been copied from it.",
     failed: "Sync could not be reset",
-    done: "Sync was reset. Link your other devices again.",
+    done: "Sync was reset. Add your other devices again.",
   },
 } as const;

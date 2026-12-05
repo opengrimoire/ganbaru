@@ -76,7 +76,7 @@ pub(crate) use selection::{
 /// An enrolled device as the selected chain leaves it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EnrolledDevice {
-    /// Handoff device id.
+    /// Device id.
     pub device_id: String,
     /// Key that certifies the device's writers.
     pub device_key: DevicePublicKey,

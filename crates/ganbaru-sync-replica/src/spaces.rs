@@ -2,11 +2,11 @@
 //! one comparison instead of an exchange, and the device side of that handshake.
 
 use crate::client::{SyncTransport, answer};
-use ganbaru_handoff::protocol::{
-    ControlMessage, PROTOCOL_VERSION, SPACE_DIGEST_BYTES, SyncSpaceHead,
-};
 use ganbaru_sync::AuthorizationView;
 use ganbaru_sync_contracts::{SpaceId, VersionVector};
+use ganbaru_sync_network::protocol::{
+    ControlMessage, PROTOCOL_VERSION, SPACE_DIGEST_BYTES, SyncSpaceHead,
+};
 use sha2::{Digest as _, Sha256};
 use std::collections::BTreeMap;
 

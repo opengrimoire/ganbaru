@@ -3,11 +3,11 @@
 
 use crate::peer_builds::{BuildBook, RelayBuildNote};
 pub use crate::relay::RelayProblem;
-use ganbaru_handoff::dial::{DialAddressClass, validate_dial_endpoint};
-use ganbaru_handoff::protocol::{BuildPlatform, PeerBuild};
 use ganbaru_sync::stability::{DeviceAcknowledgement, DeviceStanding};
 use ganbaru_sync::{ClockWarning, DeviceNames, DeviceRef, SyncStatus};
 use ganbaru_sync_contracts::OlderSide;
+use ganbaru_sync_network::dial::{DialAddressClass, validate_dial_endpoint};
+use ganbaru_sync_network::protocol::{BuildPlatform, PeerBuild};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::SocketAddr;
@@ -16,7 +16,7 @@ use std::net::SocketAddr;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SyncState {
-    /// The vault is not linked to other devices.
+    /// The vault is not synced with other devices.
     #[default]
     Off,
     /// Current with the hub, or the hub with nothing to do.
@@ -37,7 +37,7 @@ pub enum SyncState {
 /// and an error that contradict each other cannot be reported.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum SyncPhase {
-    /// The vault is not linked to other devices.
+    /// The vault is not synced with other devices.
     #[default]
     Off,
     /// Current with the hub, or the hub with nothing to do. The coordinator stays idle while
@@ -45,7 +45,7 @@ pub enum SyncPhase {
     Idle,
     /// An exchange is running.
     Syncing,
-    /// A linked device's exchanges are paused; sealing continues.
+    /// An enrolled device's exchanges are paused; sealing continues.
     Paused,
     /// The person key has not reached this device yet.
     WaitingForIdentity,
@@ -142,9 +142,9 @@ impl Serialize for SyncCondition {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SyncRole {
-    /// The coordinator, which linked devices exchange with.
+    /// The coordinator, which enrolled devices exchange with.
     Hub,
-    /// A linked device.
+    /// An enrolled device.
     Client,
 }
 
@@ -188,8 +188,8 @@ pub enum SyncErrorCode {
     /// The hub compacted operations this device lacks, so it pulls nothing until it receives
     /// a fresh copy of the vault. Local changes still reach the hub.
     BootstrapRequired,
-    /// The selected log removed the coordinator this device is linked to, so it exchanges only
-    /// authorization records with it and syncs with the other members until it is linked to
+    /// The selected log removed the coordinator this device syncs through, so it exchanges only
+    /// authorization records with it and syncs with the other members until it syncs through
     /// another computer or its copy is recovered.
     CoordinatorRemoved,
     /// The anchor server speaks an older protocol, so it stopped answering this device.
@@ -202,17 +202,17 @@ pub enum SyncErrorCode {
     ForkClaimUnproven,
 }
 
-/// Why the coordinator does not count a linked device toward stability.
+/// Why the coordinator does not count an enrolled device toward stability.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum DeviceStandingView {
     /// The device stored nothing for long enough that compaction no longer waits for it.
     Dormant,
-    /// The link record has no valid time; the device must be linked again.
+    /// The enrollment record has no valid time; the device must be enrolled again.
     RelinkRequired,
 }
 
-/// A linked device the coordinator does not count, with the reason.
+/// An enrolled device the coordinator does not count, with the reason.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UncountedDevice {
@@ -220,7 +220,7 @@ pub struct UncountedDevice {
     pub standing: DeviceStandingView,
 }
 
-/// When the coordinator last stored an acknowledgement from a linked device.
+/// When the coordinator last stored an acknowledgement from an enrolled device.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DeviceAcknowledgementView {
@@ -230,7 +230,7 @@ pub struct DeviceAcknowledgementView {
     pub last_acknowledged_at_ms: Option<u64>,
 }
 
-/// The kind of network a linked device reached its coordinator over.
+/// The kind of network an enrolled device reached its coordinator over.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SyncConnectionNetwork {
@@ -240,7 +240,7 @@ pub enum SyncConnectionNetwork {
     Overlay,
 }
 
-/// How this linked device reached its coordinator.
+/// How this enrolled device reached its coordinator.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SyncConnectionView {
@@ -383,8 +383,8 @@ impl DegradedReasons {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum NewerSource {
-    /// A linked device speaks a newer protocol.
-    LinkedDevice,
+    /// An enrolled device speaks a newer protocol.
+    EnrolledDevice,
     /// The anchor server speaks a newer protocol.
     AnchorServer,
     /// The relay speaks a newer protocol.
@@ -403,7 +403,7 @@ pub struct VersionProblemsView {
     /// What this device met in a newer version, in a fixed order; any entry means this device
     /// needs an update.
     pub this_device: Vec<NewerSource>,
-    /// Linked devices older than this one, in device id order.
+    /// Enrolled devices older than this one, in device id order.
     pub older_devices: Vec<DeviceRef>,
     /// Whether the anchor server is older than this device.
     pub server_needs_update: bool,
@@ -428,7 +428,7 @@ impl VersionProblemsView {
 pub struct PeerBuildsView {
     /// The build this device runs, when the host reports one.
     pub this_device: Option<BuildView>,
-    /// Linked devices the selected log still holds whose build this device saw, in device id
+    /// Enrolled devices the selected log still holds whose build this device saw, in device id
     /// order. A device never seen is absent.
     pub devices: Vec<DeviceBuildView>,
     /// The vault's relay, when it reported a release version.
@@ -443,7 +443,7 @@ pub struct BuildView {
     pub platform: BuildPlatform,
 }
 
-/// The build a linked device last reported.
+/// The build an enrolled device last reported.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DeviceBuildView {
@@ -490,7 +490,7 @@ impl PeerBuildsView {
     }
 }
 
-/// The version gaps a pass met with linked devices and the anchor server, by device id, until
+/// The version gaps a pass met with enrolled devices and the anchor server, by device id, until
 /// [`SyncStatusView::settle_versions`] names them.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct VersionNotes {
@@ -503,7 +503,7 @@ pub struct VersionNotes {
 }
 
 impl VersionNotes {
-    /// Records a gap with linked device `device_id`, where `side` is the older side from this
+    /// Records a gap with enrolled device `device_id`, where `side` is the older side from this
     /// device's view.
     pub fn note_device(&mut self, device_id: &str, side: OlderSide) {
         self.devices.insert(device_id.to_string(), side);
@@ -559,20 +559,20 @@ pub struct SyncStatusView {
     /// Superseded versions this device keeps until the anchor confirms the changes that
     /// superseded them.
     pub displaced_versions: usize,
-    /// On a linked device, since when no pass in this app run reached the anchor, directly or
+    /// On an enrolled device, since when no pass in this app run reached the anchor, directly or
     /// as the coordinator, in Unix milliseconds. `None` while the anchor answers, on the
     /// coordinator, and before the first pass.
     pub anchor_unreachable_since_ms: Option<u64>,
     /// Devices whose merged edits carry clocks far ahead of this device, so they win
     /// concurrent edits until the clocks agree.
     pub clock_ahead_devices: Vec<DeviceRef>,
-    /// On the coordinator, linked devices it does not count toward stability, in device id
+    /// On the coordinator, enrolled devices it does not count toward stability, in device id
     /// order.
     pub uncounted_devices: Vec<UncountedDevice>,
-    /// On the coordinator, the last acknowledgement of every other linked device, in device id
+    /// On the coordinator, the last acknowledgement of every other enrolled device, in device id
     /// order.
     pub device_acknowledgements: Vec<DeviceAcknowledgementView>,
-    /// How a linked device last reached its coordinator in this app run. It stays after a
+    /// How an enrolled device last reached its coordinator in this app run. It stays after a
     /// failed dial, so the interface pairs it with `state`.
     pub connection: Option<SyncConnectionView>,
     /// Why connectivity is degraded, in a fixed order.
@@ -609,7 +609,7 @@ impl SyncStatusView {
         self.condition.last_error_code()
     }
 
-    /// Whether the selected log removed the coordinator this device is linked to.
+    /// Whether the selected log removed the coordinator this device syncs through.
     pub fn coordinator_removed(&self) -> bool {
         self.condition.coordinator_removed
     }
@@ -640,7 +640,7 @@ impl SyncStatusView {
         self.displaced_versions = status.displaced;
     }
 
-    /// Reports when each linked device last acknowledged, and names the ones the coordinator
+    /// Reports when each enrolled device last acknowledged, and names the ones the coordinator
     /// does not count, with why, both in device id order.
     pub fn set_device_standings(&mut self, devices: &[DeviceAcknowledgement], names: &DeviceNames) {
         let mut acknowledgements: Vec<(&str, Option<u64>)> = devices
@@ -712,7 +712,7 @@ impl SyncStatusView {
         for (device_id, side) in &notes.devices {
             match side {
                 OlderSide::Local => {
-                    this_device.insert(NewerSource::LinkedDevice);
+                    this_device.insert(NewerSource::EnrolledDevice);
                 }
                 OlderSide::Remote => older_devices.push(devices.describe(device_id)),
             }
@@ -911,7 +911,7 @@ mod tests {
         assert_eq!(
             wire["versions"],
             serde_json::json!({
-                "thisDevice": ["linkedDevice", "relay", "heldOperations", "mailboxMessages"],
+                "thisDevice": ["enrolledDevice", "relay", "heldOperations", "mailboxMessages"],
                 "olderDevices": [{
                     "deviceId": "laptop",
                     "deviceLabel": "Work laptop",

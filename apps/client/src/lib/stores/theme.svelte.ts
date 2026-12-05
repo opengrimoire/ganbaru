@@ -132,7 +132,7 @@ const freshThemes = new Set<ThemeId>();
  */
 const pendingDismissals = new Map<ThemeId, number>();
 
-/** User themes with conflicting content versions from linked devices. */
+/** User themes with conflicting content versions from enrolled devices. */
 let conflictedThemeIds = $state<ReadonlySet<ThemeId>>(new Set());
 
 /**
@@ -188,7 +188,7 @@ function systemPrefersDark(): boolean {
 /**
  * The theme this device shows for `candidate`, which is its saved or
  * current choice. When that theme does not exist, because the device has
- * none saved or a linked device deleted it, the quick-toggle theme matching
+ * none saved or an enrolled device deleted it, the quick-toggle theme matching
  * the system color scheme is shown. The fallback is not written, so only
  * the device that deletes a theme resets the preferences naming it.
  */
@@ -489,7 +489,7 @@ function setEditingTheme(id: ThemeId | undefined): void {
 }
 
 /**
- * Resolve a theme's content conflict on every linked device. The chosen
+ * Resolve a theme's content conflict on every enrolled device. The chosen
  * content replaces the in-memory theme, including an open editor buffer,
  * since choosing a version is an explicit edit, and becomes the session's
  * save base.
@@ -1122,7 +1122,7 @@ function rebakeTheme(id: ThemeId): boolean {
 /**
  * Mark a (theme, engine_version) pair as dismissed. The in-memory state
  * updates immediately so the banner hides. For non-fresh themes the row
- * is recorded straight away and replicates to linked devices. Fresh
+ * is recorded straight away and replicates to enrolled devices. Fresh
  * themes defer the write until the editor commit lands the theme row,
  * since the dismissal is a column of that row.
  */
@@ -1257,7 +1257,7 @@ export function getTheme() {
     isBuiltin(id: ThemeId): boolean {
       return isBuiltinThemeId(id);
     },
-    /** Whether concurrent saves on linked devices left content versions to choose from. */
+    /** Whether concurrent saves on enrolled devices left content versions to choose from. */
     hasConflict(id: ThemeId): boolean {
       return conflictedThemeIds.has(id);
     },

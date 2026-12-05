@@ -61,13 +61,13 @@ async fn freeze_runtimes<R: Runtime>(
     app.state::<crate::chat::terminal::ChatTerminalRegistry>()
         .suspend_creation()
         .map_err(|error| format!("pause Chat terminals: {}", error.message))?;
-    crate::sync::stop_for_vault_handoff(app).await?;
-    crate::pomodoro::stop_for_vault_handoff(app).await?;
-    crate::music::session::stop_for_vault_handoff(app).await?;
+    crate::sync::stop_for_vault_replacement(app).await?;
+    crate::pomodoro::stop_for_vault_replacement(app).await?;
+    crate::music::session::stop_for_vault_replacement(app).await?;
     #[cfg(desktop)]
-    crate::distractions::runtime::stop_for_vault_handoff(app).await?;
+    crate::distractions::runtime::stop_for_vault_replacement(app).await?;
     #[cfg(target_os = "android")]
-    crate::distractions::android::runtime::stop_for_vault_handoff(app).await?;
+    crate::distractions::android::runtime::stop_for_vault_replacement(app).await?;
     Ok(resume)
 }
 

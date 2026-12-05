@@ -346,7 +346,7 @@ export async function readChatChannelRoster(channelId: ChatChannelId): Promise<C
 }
 
 /**
- * Reads one page of the live execution of work a linked desktop runs, from that desktop over the LAN. With `wait`, the
+ * Reads one page of the live execution of work an enrolled desktop runs, from that desktop over the LAN. With `wait`, the
  * desktop holds the answer until the execution changes or a short bound passes. Only phones register the command.
  */
 export async function readChatLiveExecution(
@@ -360,7 +360,7 @@ export async function readChatLiveExecution(
 }
 
 /**
- * Answers an approval that work a linked desktop runs holds open, on that desktop over the LAN. `commandId` names the
+ * Answers an approval that work an enrolled desktop runs holds open, on that desktop over the LAN. `commandId` names the
  * answer, so sending it again never resolves twice. Only phones register the command.
  */
 export async function resolveChatRemoteApproval(request: {

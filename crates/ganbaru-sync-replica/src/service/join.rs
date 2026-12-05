@@ -2,7 +2,7 @@
 //! to, from the acceptance to a confirmed copy of the space.
 //!
 //! [`Join`] owns every phase; this module only runs the step a phase asks for and reports its
-//! result back. The steps go through [`JoinSteps`], which [`LinkSteps`] implements over the
+//! result back. The steps go through [`JoinSteps`], which [`AnchorJoinSteps`] implements over the
 //! member listener of the anchor:
 //!
 //! - Waiting for enrollment, the device fetches its checkpoint from the anchor the invitation
@@ -32,14 +32,14 @@ use ganbaru_collaboration::{
     CollaborationRecords, Join, JoinEnd, JoinPhase, JoinRecord, LogAnchor, RecordKind,
     StoredRecord, join_row,
 };
-use ganbaru_handoff::dial::validate_dial_endpoint;
-use ganbaru_handoff::pairing::PairingManager;
-use ganbaru_handoff::protocol::{ControlMessage, PROTOCOL_VERSION};
 use ganbaru_sync::{
     DomainChanges, Engine, JoinConfirmation, Joiner, PurgeRefusal, SelectedHead, SpaceContext,
 };
 use ganbaru_sync_contracts::ids::{hex, parse_hex};
 use ganbaru_sync_contracts::{Digest32, EncryptionKeyPair, SignedLogHead, SpaceId};
+use ganbaru_sync_network::dial::validate_dial_endpoint;
+use ganbaru_sync_network::pairing::PairingManager;
+use ganbaru_sync_network::protocol::{ControlMessage, PROTOCOL_VERSION};
 use sqlx::{FromRow, SqliteConnection, SqlitePool};
 use std::collections::BTreeSet;
 use std::net::SocketAddr;
@@ -304,12 +304,12 @@ pub trait AnchorEndpoints: Send + Sync {
 }
 
 /// The join steps of a device over the member listener of the anchor.
-pub struct LinkSteps<'a> {
+pub struct AnchorJoinSteps<'a> {
     pub pool: &'a SqlitePool,
     pub engine: &'a Engine,
     /// The vault this device replicates.
     pub vault_id: &'a str,
-    /// This device's handoff device id.
+    /// This device's id.
     pub device_id: &'a str,
     /// The device key the joining device's certificate names.
     pub device_key: &'a ganbaru_sync_contracts::DevicePublicKey,
@@ -329,7 +329,7 @@ pub struct LinkSteps<'a> {
     /// A checkpoint grant the inviter sent for this join, spent by the first fetch through it.
     pub relay_grant: &'a std::sync::Mutex<Option<RelayGrantSource>>,
     /// Whether loopback relay addresses are dialed; release builds refuse them.
-    pub loopback: ganbaru_handoff::dial::LoopbackPolicy,
+    pub loopback: ganbaru_sync_network::dial::LoopbackPolicy,
     /// What imports and purges changed, which the caller reports to the host.
     pub changes: &'a std::sync::Mutex<DomainChanges>,
 }
@@ -341,7 +341,7 @@ pub struct RelayGrantSource {
     pub checkpoint: crate::relay::RelayCheckpoint,
 }
 
-impl LinkSteps<'_> {
+impl AnchorJoinSteps<'_> {
     /// Adds `changes` to what the caller reports. The set stays valid after a poisoned lock,
     /// since every writer only adds to it.
     fn record(&self, changes: DomainChanges) {
@@ -455,7 +455,7 @@ impl LinkSteps<'_> {
     }
 }
 
-impl JoinSteps for LinkSteps<'_> {
+impl JoinSteps for AnchorJoinSteps<'_> {
     fn now_ms(&self) -> i64 {
         crate::now_ms()
             .ok()

@@ -11,14 +11,14 @@ use super::{
 use crate::server::ConnectionLimits;
 use crate::store::{EpochPolicy, RetentionPolicy};
 use crate::tests::{TempDir, open_store};
-use ganbaru_handoff::protocol::relay::{
+use ganbaru_sync_contracts::{AdminKeyPair, RelayAccessKeyPair, SpaceId};
+use ganbaru_sync_network::protocol::relay::{
     RELAY_ADMIN_DOMAIN, RELAY_AUTHORIZATION_PUSH_DOMAIN, RELAY_HEAD_PUT_DOMAIN,
     RELAY_PROPOSAL_PULL_DOMAIN, RelayAdminAction, RelayAdminCommand, RelayAdminProof,
     RelayRefusalCode, RelayRepairDirection, RelayRequest, RelayResponse, encode_relay_asset,
     encode_relay_bytes,
 };
-use ganbaru_handoff::protocol::{MAX_CONTROL_BYTES, read_frame, write_frame};
-use ganbaru_sync_contracts::{AdminKeyPair, RelayAccessKeyPair, SpaceId};
+use ganbaru_sync_network::protocol::{MAX_CONTROL_BYTES, read_frame, write_frame};
 use std::time::Duration;
 
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);

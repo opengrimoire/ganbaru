@@ -3,7 +3,7 @@
   import StickyNote from "@lucide/svelte/icons/sticky-note";
   import PomodoroMenuContent from "$lib/components/pomodoro/PomodoroMenuContent.svelte";
   import PomodoroProgressRing from "$lib/components/pomodoro/PomodoroProgressRing.svelte";
-  import LinkedDeviceControl from "$lib/components/vault/handoff/LinkedDeviceControl.svelte";
+  import SyncDevicesControl from "$lib/components/sync/devices/SyncDevicesControl.svelte";
   import UpdatesControl from "$lib/components/updates/UpdatesControl.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { getMusicPlayer } from "$lib/stores/music-player.svelte";
@@ -140,7 +140,7 @@
       </div>
     {/if}
 
-    <LinkedDeviceControl
+    <SyncDevicesControl
       platform="desktop"
       presentation="desktop"
       onOpened={() => {

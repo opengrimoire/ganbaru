@@ -10,7 +10,7 @@ use crate::collaboration::scoped::{
     InvitationOffer, InvitingDevice, ScopeTarget, issue_invitation, share,
 };
 use crate::sync::host::{HeadlessHost, SyncHost};
-use crate::vault::handoff::transport::tests::TestDirectory;
+use crate::sync::lan::transport::tests::TestDirectory;
 use crate::vault::process_managers::ProcessManagers;
 use ganbaru_contacts::{PersonKeyPair, RelayAddress};
 use ganbaru_sync_contracts::mailbox::MailboxId;
@@ -1304,7 +1304,7 @@ async fn another_desktop_founds_a_start_once_its_named_desktop_stays_silent() {
 
 #[tokio::test]
 async fn a_named_desktop_without_the_key_hands_the_start_to_one_that_holds_it() {
-    let anchor = Anchor::sharing("private-start-handoff").await;
+    let anchor = Anchor::sharing("private-start-relay").await;
     let bob = PersonKeyPair::generate().expect("bob").1.public_key();
     anchor.invite(bob).await;
     let before = conversation_count(&anchor.pool).await;

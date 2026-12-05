@@ -15,9 +15,9 @@ use ganbaru_atomic_files::{
     FileAccess, FinalSymlink, create_private_directories, read_regular_file_capped,
     write_file_atomically,
 };
-use ganbaru_handoff::discovery::DiscoveryKey;
-use ganbaru_handoff::protocol::DISCOVERY_KEY_BYTES;
 use ganbaru_sync::AuthorizationView;
+use ganbaru_sync_network::discovery::DiscoveryKey;
+use ganbaru_sync_network::protocol::DISCOVERY_KEY_BYTES;
 use serde::{Deserialize, Serialize};
 
 use crate::wire::bytes_to_wire;

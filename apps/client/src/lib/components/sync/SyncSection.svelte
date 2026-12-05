@@ -38,7 +38,7 @@
   import type { ServerRole } from "$lib/sync/server-update";
   import { syncKitContested, syncStorageAlertLines } from "$lib/sync/contests";
   import ConfirmDialog from "$lib/components/ui/ConfirmDialog.svelte";
-  import { formatHandoffError } from "$lib/vault/handoff-workflow";
+  import { formatSyncDeviceError } from "$lib/sync/add-device-workflow";
   import { getSyncAuthorityState } from "$lib/stores/sync-authority.svelte";
   import {
     IDLE_SYNC_ACTIONS,
@@ -75,7 +75,7 @@
     canManageServer?: boolean;
     /** Starts recovering this local copy as a separate vault, when this device can. */
     onRecoverLocalCopy?: () => void;
-    /** Copies the linked vault to this device again after sync reported that it must; absent where this device cannot receive one. */
+    /** Copies the synced vault to this device again after sync reported that it must; absent where this device cannot receive one. */
     onFreshCopy?: () => Promise<void>;
   } = $props();
 
@@ -162,7 +162,7 @@
     if (!copy) return;
     await runSyncAction(actionAccess, "freshCopy", copy, {
       success: () => t("sync.bootstrapCopied"),
-      failure: (cause) => formatHandoffError(cause, t),
+      failure: (cause) => formatSyncDeviceError(cause, t),
     });
   }
 
@@ -258,7 +258,7 @@
         <Notice tone="warning" role="status" copy={false} message={t("sync.coordinatorRemoved")}>
           {#snippet actions()}
             <button type="button" class="notice-action-text" onclick={onRecoverLocalCopy}>
-              {t("vaultHandoff.recover")}
+              {t("syncDevices.recover")}
             </button>
           {/snippet}
         </Notice>

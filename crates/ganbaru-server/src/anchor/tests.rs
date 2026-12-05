@@ -2,13 +2,6 @@ use super::state::DataPaths;
 use crate::config::{AnchorBackupConfig, AnchorSetupConfig};
 use ganbaru_contacts::PersonKeyPair;
 use ganbaru_db::DatabasePoolRegistry;
-use ganbaru_handoff::dial::LoopbackPolicy;
-use ganbaru_handoff::pairing::PinnedCharter;
-use ganbaru_handoff::protocol::anchor::AnchorSetupCode;
-use ganbaru_handoff::protocol::{
-    self, BundleMetadata, HandoffCompatibility, encode_sync_admin_key, encode_sync_charter,
-    sha256_file,
-};
 use ganbaru_sync::{
     AuthorizationView, Engine, LocalWriter, SequenceReservation, SpaceContext, local,
 };
@@ -17,6 +10,13 @@ use ganbaru_sync_contracts::{
     AdminKeyPair, Charter, DeviceKeyPair, DeviceKind, DeviceRole, OrderKey, RecoverySeed, RowKey,
     ScopeKind, ScopeRoot, SignedCertificate, SignedCharter, SpaceKind, SpaceMembership,
     WriterCertificate, WriterKeyPair, sign_certificate, sign_charter,
+};
+use ganbaru_sync_network::dial::LoopbackPolicy;
+use ganbaru_sync_network::pairing::PinnedCharter;
+use ganbaru_sync_network::protocol::anchor::AnchorSetupCode;
+use ganbaru_sync_network::protocol::{
+    self, BundleMetadata, SyncCompatibility, encode_sync_admin_key, encode_sync_charter,
+    sha256_file,
 };
 use ganbaru_sync_replica::anchor_link::{dial_server, local_compatibility, request_on};
 use ganbaru_sync_replica::anchor_setup::{
@@ -321,7 +321,7 @@ impl Founder {
         )
         .await
         .unwrap();
-        let compatibility: HandoffCompatibility = local_compatibility(APP_VERSION);
+        let compatibility: SyncCompatibility = local_compatibility(APP_VERSION);
         let metadata = BundleMetadata {
             protocol_version: protocol::PROTOCOL_VERSION,
             compatibility,
@@ -1253,7 +1253,7 @@ fn an_activated_anchor_whose_database_is_lost_does_not_start_it_over() {
 
 #[test]
 fn spending_a_setup_secret_leaves_a_code_printed_since_the_proof() {
-    use ganbaru_handoff::protocol::relay::RelaySetupToken;
+    use ganbaru_sync_network::protocol::relay::RelaySetupToken;
 
     let data = TempDir::new();
     let paths = DataPaths::new(data.path().to_path_buf());

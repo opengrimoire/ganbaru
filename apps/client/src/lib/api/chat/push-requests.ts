@@ -42,7 +42,7 @@ export async function listChatPushApprovals(channelId: ChatChannelId): Promise<C
   }));
 }
 
-/** Revokes a standing push approval, so later matching push requests ask again on every linked device. */
+/** Revokes a standing push approval, so later matching push requests ask again on every enrolled device. */
 export async function revokeChatPushApproval(approvalId: string): Promise<void> {
   await invoke<unknown>("chat_revoke_push_approval", { dbUrl: await ensureDbUrl(), request: { approvalId } });
 }

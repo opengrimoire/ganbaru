@@ -12,8 +12,8 @@ use ganbaru_sync_replica::service::peers::coordinator_allowed;
 
 use super::super::host::{StagedTrust, staged_trust};
 use super::*;
+use crate::sync::lan::pairing::{CoordinatorPin, PinnedCharter};
 use crate::sync::pinned_trust;
-use crate::vault::handoff::pairing::{CoordinatorPin, PinnedCharter};
 
 const VAULT_ID: &str = "vault-authority";
 const AT_MS: u64 = 1_800_000_000_000;
@@ -360,7 +360,7 @@ fn pin(vault_id: &str, trust: Option<&crate::sync::CharterTrust>) -> Coordinator
         last_endpoint: None,
         reported_endpoints: Vec::new(),
         charter: trust.map(|(charter, person_key)| PinnedCharter {
-            charter: crate::vault::handoff::protocol::encode_sync_charter(charter),
+            charter: crate::sync::lan::protocol::encode_sync_charter(charter),
             person_key: person_key.to_text(),
         }),
     }

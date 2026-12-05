@@ -13,9 +13,9 @@ use crate::service::host::SyncHost;
 use crate::service::relay_pass::relay_target;
 use crate::service::{ProposalOrigin, RuntimeState, Session, acquire, blocking};
 use ganbaru_collaboration::ChildEnrollRequest;
-use ganbaru_handoff::pairing::PairingManager;
 use ganbaru_sync::{Engine, SpaceContext};
 use ganbaru_sync_contracts::{Entry, SpaceId, SpaceKind};
+use ganbaru_sync_network::pairing::PairingManager;
 
 /// What the anchor checks a relay step against in this pass.
 pub(super) struct Serving<'a> {

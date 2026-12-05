@@ -3,13 +3,13 @@
 
 use super::{Next, Session, bad_request, refused, store_failure};
 use crate::store::ProposalDepositor;
-use ganbaru_handoff::protocol::relay::{
+use ganbaru_sync_contracts::relay::MAX_RELAY_PROPOSAL_BYTES;
+use ganbaru_sync_contracts::{AdminPublicKey, RelayProposalHeader, RelayProposalRecord, SpaceId};
+use ganbaru_sync_network::protocol::relay::{
     RELAY_PROPOSAL_DEPOSIT_DOMAIN, RELAY_PROPOSAL_PULL_DOMAIN, RelayAdminProof, RelayProposalEntry,
     RelayProposalPage, RelayRefusalCode, RelayResponse, decode_relay_admin_key, decode_relay_bytes,
     decode_relay_signature, encode_relay_bytes,
 };
-use ganbaru_sync_contracts::relay::MAX_RELAY_PROPOSAL_BYTES;
-use ganbaru_sync_contracts::{AdminPublicKey, RelayProposalHeader, RelayProposalRecord, SpaceId};
 
 fn parse(records: &[String]) -> Result<Vec<(RelayProposalHeader, Vec<u8>)>, String> {
     records

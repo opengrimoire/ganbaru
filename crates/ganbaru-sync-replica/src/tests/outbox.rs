@@ -971,7 +971,7 @@ fn reconciliation_proposes_each_membership_change_once() {
         .expect("settle final");
     let mut relabeled = enrollment(PHONE, 30);
     relabeled.label = "renamed phone".to_string();
-    let relinked = authority::queue_reconciliation(
+    let re_enrolled = authority::queue_reconciliation(
         &mut outbox,
         space,
         ANY_CHARTER,
@@ -982,8 +982,8 @@ fn reconciliation_proposes_each_membership_change_once() {
         },
         NOW_MS + 2,
     )
-    .expect("queue relinked");
-    assert_eq!(relinked, 1, "only the new device is proposed");
+    .expect("queue re_enrolled");
+    assert_eq!(re_enrolled, 1, "only the new device is proposed");
 
     let reloaded = Outbox::load(&path).expect("reload");
     assert_eq!(reloaded.entries().len(), 3);

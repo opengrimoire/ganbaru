@@ -6,12 +6,12 @@
 
 use super::{Next, Phase, Session, bad_request, refused, store_failure, unix_time_ms};
 use crate::store::CheckpointOffer;
-use ganbaru_handoff::protocol::relay::{
+use ganbaru_sync_contracts::SpaceId;
+use ganbaru_sync_network::protocol::relay::{
     RELAY_CHECKPOINT_CHUNK_BYTES, RelayCheckpointLocator, RelayCheckpointSecret, RelayRefusalCode,
     RelayRequest, RelayResponse, check_relay_version, decode_relay_bytes, decode_relay_fixed,
     encode_relay_bytes,
 };
-use ganbaru_sync_contracts::SpaceId;
 
 impl Session {
     /// Records a checkpoint offer of the `space` this session authenticated to at `epoch`.

@@ -1,5 +1,5 @@
 //! The other devices of a person who joined another person's shared space: Bob accepts Alice's
-//! invitation on his desktop, and a second computer of his, linked before or after the join,
+//! invitation on his desktop, and a second computer of his, enrolled before or after the join,
 //! enrolls in the project through his personal enrollment rows and reaches a direct
 //! conversation under it that Alice lists him in. A device his personal log removed never
 //! enrolls.
@@ -9,7 +9,7 @@ use super::*;
 /// The name a second computer of Bob's runs under.
 const SIBLING: &str = "bob-tower";
 
-/// A second computer of Bob linked to his desktop, opening the person key when
+/// A second computer of Bob enrolled with his desktop, opening the person key when
 /// `holds_person_key`, as a server would not. It dials Bob's desktop as its coordinator and the
 /// member listeners of the network, Alice's anchor among them.
 async fn link_sibling(network: &Network, bob: &Person, holds_person_key: bool) -> Device {
@@ -52,15 +52,15 @@ async fn alice_holds_live(alice: &Person, space: SpaceId, device_id: &str) -> bo
 }
 
 /// Bob's second computer reaches the project he joined and a direct conversation under it
-/// that Alice lists him in, whether it was linked before or after the join and conversation,
+/// that Alice lists him in, whether it was enrolled before or after the join and conversation,
 /// and with or without the person key on it, and writes back to Alice's anchor.
-async fn reaches_every_device_of_a_joiner(linked_before: bool, holds_person_key: bool) {
+async fn reaches_every_device_of_a_joiner(enrolled_before: bool, holds_person_key: bool) {
     let relay = start_relay().await;
     let network = Network::default();
     let (inviter, bob, _) = joined_with_folder(&network, &relay).await;
     let alice = &inviter.alice;
     let project = inviter.space();
-    let early = if linked_before {
+    let early = if enrolled_before {
         let sibling = link_sibling(&network, &bob, holds_person_key).await;
         let joined = settle_sibling(alice, &bob, &sibling, || async {
             writes_in(&sibling, project).await && sibling.count("projects", "shared").await == 1
@@ -143,12 +143,12 @@ async fn reaches_every_device_of_a_joiner(linked_before: bool, holds_person_key:
 }
 
 #[test]
-fn a_joined_project_and_conversation_reach_a_computer_linked_before() {
+fn a_joined_project_and_conversation_reach_a_computer_enrolled_before() {
     block_on(|| reaches_every_device_of_a_joiner(true, true));
 }
 
 #[test]
-fn a_joined_project_and_conversation_reach_a_device_linked_later_without_the_person_key() {
+fn a_joined_project_and_conversation_reach_a_device_enrolled_later_without_the_person_key() {
     block_on(|| reaches_every_device_of_a_joiner(false, false));
 }
 
@@ -198,7 +198,7 @@ fn a_device_the_joiner_removed_never_enters_the_joined_space() {
 /// replica of Alice's, and the computer imports the project from the desktop its joined record
 /// named, Alice's, which keeps full access as a member.
 #[test]
-fn a_device_linked_after_a_handover_still_enters_the_joined_space() {
+fn a_device_enrolled_after_a_handover_still_enters_the_joined_space() {
     block_on(|| async {
         let relay = start_relay().await;
         let network = Network::default();

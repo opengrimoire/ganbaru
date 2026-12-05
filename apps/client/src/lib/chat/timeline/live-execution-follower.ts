@@ -29,7 +29,7 @@ export type LiveExecutionStatus = "connecting" | "live" | "retrying" | "settled"
 export interface LiveExecutionView {
   state: LiveExecutionState | null;
   status: LiveExecutionStatus;
-  /** Whether a linked desktop is still expected to claim the work: no answer yet, or none past the usual claim time. */
+  /** Whether an enrolled desktop is still expected to claim the work: no answer yet, or none past the usual claim time. */
   claimExpected: boolean;
 }
 
@@ -52,7 +52,7 @@ function timerScheduler(callback: () => void, delayMs: number): () => void {
 }
 
 /**
- * Follows the live execution of one work assignment a linked desktop runs. Reads run one at a time: the first reads
+ * Follows the live execution of one work assignment an enrolled desktop runs. Reads run one at a time: the first reads
  * the whole run, later ones wait on the desktop for the next change, a page with more changes is followed at once, and
  * a failed read is tried again after a growing delay. Active work no device serves yet, as while the desktop has not
  * claimed it or its claim has not synced here, is asked about again after a growing delay. Finished work is read

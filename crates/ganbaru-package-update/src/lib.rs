@@ -433,7 +433,7 @@ mod tests {
         for request in [
             &[][..],
             &["apt"],
-            &["--manage-linking-firewall", "apt"],
+            &["--manage-sync-firewall", "apt"],
             &[HELPER_ARGUMENT],
             &[HELPER_ARGUMENT, "pacman"],
             &[HELPER_ARGUMENT, "APT"],

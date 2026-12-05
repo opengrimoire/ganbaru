@@ -710,16 +710,16 @@ pub(super) fn this_device_id<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> Ch
     })
 }
 
-/// The devices that can write Chat in the active vault of `pool`: this device and the linked
-/// devices with an active sync writer, so work another linked device executes is not taken for
+/// The devices that can write Chat in the active vault of `pool`: this device and the enrolled
+/// devices with an active sync writer, so work another enrolled device executes is not taken for
 /// stranded. On desktop it also carries the providers configured on this device.
 pub(super) async fn chat_writers(
     app: &tauri::AppHandle,
     pool: &sqlx::SqlitePool,
 ) -> ChatResult<super::workflow::ChatWriters> {
     let device_id = this_device_id(app)?;
-    let linked = active_writer_devices(pool).await?;
-    let writers = super::workflow::ChatWriters::new(std::iter::once(device_id).chain(linked));
+    let enrolled = active_writer_devices(pool).await?;
+    let writers = super::workflow::ChatWriters::new(std::iter::once(device_id).chain(enrolled));
     #[cfg(desktop)]
     let writers = writers.with_providers(super::provider_agents::read_device_providers(app));
     Ok(writers)

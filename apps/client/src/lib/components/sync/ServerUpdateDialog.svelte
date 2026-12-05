@@ -2,7 +2,7 @@
   import { onMount, tick } from "svelte";
   import CommandBox from "$lib/components/ui/CommandBox.svelte";
   import NumberedStep from "$lib/components/ui/NumberedStep.svelte";
-  import ConnectSourceTabs from "$lib/components/vault/handoff/ConnectSourceTabs.svelte";
+  import ConnectSourceTabs from "$lib/components/sync/devices/ConnectSourceTabs.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { activateModalFocus, activateModalKeyboardLayer, trapModalTabKey } from "$lib/modal-focus";
   import {

@@ -17,26 +17,26 @@ use sqlx::{AssertSqlSafe, Row, SqlitePool};
 
 /// The provider instance that runs each provider family's agent on this device, by family id.
 /// On a device that runs no provider it also carries this device's id, so agent reads show the
-/// provider status that the linked desktop that would run each agent shares.
+/// provider status that the enrolled desktop that would run each agent shares.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct LocalProviderInstances {
     by_family: std::collections::BTreeMap<String, ProviderInstanceId>,
-    linked_reader: Option<String>,
+    peer_reader: Option<String>,
 }
 
 impl LocalProviderInstances {
-    /// No provider instance and no linked provider status.
+    /// No provider instance and no device provider status.
     #[cfg(any(mobile, test))]
     pub(crate) fn new() -> Self {
         Self::default()
     }
 
-    /// No provider instance, reading linked provider status as the device `device_id`.
+    /// No provider instance, reading device provider status as the device `device_id`.
     #[cfg(any(mobile, test))]
-    pub(crate) fn linked_reader(device_id: String) -> Self {
+    pub(crate) fn peer_reader(device_id: String) -> Self {
         Self {
             by_family: std::collections::BTreeMap::new(),
-            linked_reader: Some(device_id),
+            peer_reader: Some(device_id),
         }
     }
 
@@ -55,24 +55,24 @@ impl FromIterator<(String, ProviderInstanceId)> for LocalProviderInstances {
     fn from_iter<I: IntoIterator<Item = (String, ProviderInstanceId)>>(iter: I) -> Self {
         Self {
             by_family: iter.into_iter().collect(),
-            linked_reader: None,
+            peer_reader: None,
         }
     }
 }
 
-/// What the linked desktop that would run new work of `agent_id` shares about the provider
-/// family `family_id`, as read by `device_id`. Only linked devices that still write Chat count.
-async fn read_linked_provider_status(
+/// What the enrolled desktop that would run new work of `agent_id` shares about the provider
+/// family `family_id`, as read by `device_id`. Only enrolled devices that still write Chat count.
+async fn read_device_provider_status(
     pool: &SqlitePool,
     agent_id: &ChatParticipantId,
     family_id: &str,
     device_id: &str,
-) -> ChatResult<Option<ChatLinkedProviderStatusRead>> {
-    let linked = super::common::active_writer_devices(pool).await?;
+) -> ChatResult<Option<ChatDeviceProviderStatusRead>> {
+    let enrolled = super::common::active_writer_devices(pool).await?;
     let writers =
-        super::workflow::ChatWriters::new(std::iter::once(device_id.to_owned()).chain(linked));
+        super::workflow::ChatWriters::new(std::iter::once(device_id.to_owned()).chain(enrolled));
     let mut connection = pool.acquire().await.map_err(persistence_error)?;
-    let Some(executor) = super::workflow::linked_executing_device(
+    let Some(executor) = super::workflow::enrolled_executing_device(
         &mut connection,
         agent_id,
         None,
@@ -237,10 +237,9 @@ pub(super) async fn read_agent(
     )
     .map_err(identifier_error)?;
     let local_provider_instance_id = local_instances.get(provider_family_id.as_str()).cloned();
-    let linked_provider_status = match (&local_provider_instance_id, &local_instances.linked_reader)
-    {
+    let device_provider_status = match (&local_provider_instance_id, &local_instances.peer_reader) {
         (None, Some(device_id)) => {
-            read_linked_provider_status(pool, agent_id, provider_family_id.as_str(), device_id)
+            read_device_provider_status(pool, agent_id, provider_family_id.as_str(), device_id)
                 .await?
         }
         _ => None,
@@ -267,7 +266,7 @@ pub(super) async fn read_agent(
         channel_count: u64_value(row.try_get("channel_count").map_err(persistence_error)?)?,
         active_assignment_count: lifecycle.active_assignment_count,
         hidden_at: optional_timestamp(row.try_get("hidden_at").map_err(persistence_error)?)?,
-        linked_provider_status,
+        device_provider_status,
     })
 }
 

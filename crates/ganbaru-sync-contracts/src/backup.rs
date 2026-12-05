@@ -6,7 +6,7 @@
 //! HPKE envelope of the file key to the space's recovery encryption key with info
 //! [`BACKUP_INFO`], a zero byte, and the space id. Any member holding the epoch key opens the
 //! backup through the wrap; the recovery kit opens every backup, including epoch 0 backups of a
-//! vault that was never linked.
+//! vault that was never synced.
 //!
 //! The body is a sequence of chunk frames: a u32 ciphertext length, a random 24-byte nonce, and
 //! the XChaCha20-Poly1305 ciphertext of at most [`BACKUP_CHUNK_BYTES`] plaintext under the file

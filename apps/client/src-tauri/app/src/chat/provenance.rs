@@ -1,7 +1,7 @@
-//! Chat message provenance: which linked devices sealed a message and its current text.
+//! Chat message provenance: which enrolled devices sealed a message and its current text.
 //!
 //! A message's author and display label are claims its writer sealed, and its author and content
-//! registers stay editable by any linked device. The sync log names the device behind each row
+//! registers stay editable by any enrolled device. The sync log names the device behind each row
 //! creation, and an edit creates a new revision, so a reader can compare the claim with the
 //! device that sealed the message and with the device that wrote its current text.
 

@@ -317,7 +317,7 @@ pub(super) async fn resolve_invoked_agent(
 
 /// The devices that can write Chat, and the providers configured on this device. An assignment
 /// writes its states, messages, and runs into Chat, so only these devices execute assignments:
-/// this device and the linked devices that hold an active sync writer.
+/// this device and the enrolled devices that hold an active sync writer.
 #[derive(Clone, Debug, Default)]
 pub(super) struct ChatWriters {
     devices: std::collections::BTreeSet<String>,
@@ -428,8 +428,8 @@ pub(super) async fn new_assignment_executing_device(
 }
 
 /// The device a post's new assignment of `agent_id` in `reply_thread_id` runs on: the posting
-/// device when it can run the agent, else another linked desktop, so a mention from a phone or
-/// from a desktop without the provider starts work by itself. Linked devices belong to one
+/// device when it can run the agent, else another enrolled desktop, so a mention from a phone or
+/// from a desktop without the provider starts work by itself. Enrolled devices belong to one
 /// person, so their posts start work without a confirmation on the executing desktop.
 pub(super) async fn post_executing_device(
     transaction: &mut Transaction<'_, Sqlite>,
@@ -440,7 +440,7 @@ pub(super) async fn post_executing_device(
     if let Some(here) = new_assignment_executing_device(transaction, agent_id, device).await? {
         return Ok(Some(here));
     }
-    linked_executing_device(
+    enrolled_executing_device(
         transaction,
         agent_id,
         Some(reply_thread_id),
@@ -450,10 +450,10 @@ pub(super) async fn post_executing_device(
     .await
 }
 
-/// The linked desktop that would run new work of `agent_id` posted from `device_id`: the one
+/// The enrolled desktop that would run new work of `agent_id` posted from `device_id`: the one
 /// that last ran the agent's work, preferring work in the conversation of `reply_thread_id`,
-/// else the only linked desktop that writes Chat.
-pub(super) async fn linked_executing_device(
+/// else the only enrolled desktop that writes Chat.
+pub(super) async fn enrolled_executing_device(
     connection: &mut SqliteConnection,
     agent_id: &ChatParticipantId,
     reply_thread_id: Option<&ChatReplyThreadId>,
@@ -461,7 +461,7 @@ pub(super) async fn linked_executing_device(
     chat_writers: &ChatWriters,
 ) -> ChatResult<Option<String>> {
     let writers = chat_writers.json()?;
-    if let Some(last) = last_linked_executor(
+    if let Some(last) = last_enrolled_executor(
         &mut *connection,
         agent_id,
         reply_thread_id,
@@ -472,13 +472,13 @@ pub(super) async fn linked_executing_device(
     {
         return Ok(Some(last));
     }
-    sole_linked_desktop(connection, device_id, &writers).await
+    sole_enrolled_desktop(connection, device_id, &writers).await
 }
 
-/// The linked Chat writer other than `device_id` that most recently ran work of `agent_id`,
+/// The enrolled Chat writer other than `device_id` that most recently ran work of `agent_id`,
 /// preferring work in the conversation of `reply_thread_id` when one is given. Only desktops run
 /// work, so a past executor is a desktop that had the agent's provider.
-async fn last_linked_executor(
+async fn last_enrolled_executor(
     connection: &mut SqliteConnection,
     agent_id: &ChatParticipantId,
     reply_thread_id: Option<&ChatReplyThreadId>,
@@ -511,18 +511,18 @@ async fn last_linked_executor(
     .map_err(persistence_error)
 }
 
-/// The only linked desktop that writes Chat besides `device_id`, when exactly one does. With
+/// The only enrolled desktop that writes Chat besides `device_id`, when exactly one does. With
 /// several and no history of the agent, none is chosen, so the post records the mention only.
-async fn sole_linked_desktop(
+async fn sole_enrolled_desktop(
     connection: &mut SqliteConnection,
     device_id: &str,
     chat_writers: &str,
 ) -> ChatResult<Option<String>> {
     let desktops: Vec<String> = sqlx::query_scalar(
-        "SELECT DISTINCT linked.device_id FROM sync_devices linked
-         WHERE linked.kind = 'desktop' AND linked.removed_revision IS NULL
-           AND linked.device_id IN (SELECT value FROM json_each(?1))
-           AND linked.device_id <> ?2
+        "SELECT DISTINCT enrolled.device_id FROM sync_devices enrolled
+         WHERE enrolled.kind = 'desktop' AND enrolled.removed_revision IS NULL
+           AND enrolled.device_id IN (SELECT value FROM json_each(?1))
+           AND enrolled.device_id <> ?2
          LIMIT 2",
     )
     .bind(chat_writers)
@@ -1357,7 +1357,7 @@ pub(super) struct CancelledWork {
 }
 
 /// Cancels `assignment_id`, still at `expected_revision`, with the open work delegated from it.
-/// Any linked device may cancel: the executing device stops the run when the settled state
+/// Any enrolled device may cancel: the executing device stops the run when the settled state
 /// reaches it, and this device stops runs it holds itself.
 pub(super) async fn cancel_assignment_work(
     pool: &SqlitePool,

@@ -109,7 +109,7 @@ pub(super) fn remove_person(person: &PersonPublicKey) -> Entry {
 /// A DER TLS certificate and its PKCS #8 private key.
 pub(super) type TlsIdentity = (Vec<u8>, Vec<u8>);
 
-/// A fresh self-signed P-256 TLS identity, as handoff pairing creates one: the DER certificate
+/// A fresh self-signed P-256 TLS identity, as pairing creates one: the DER certificate
 /// and the PKCS #8 private key.
 pub(super) fn tls_identity() -> TlsIdentity {
     let key = rcgen::KeyPair::generate().unwrap();

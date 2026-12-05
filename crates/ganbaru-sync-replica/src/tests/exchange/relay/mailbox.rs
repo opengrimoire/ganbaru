@@ -12,13 +12,13 @@ use crate::relay::mailbox::{
 use crate::relay::{Claimant, RelayProblem, claim_space};
 use crate::tests::block_on;
 use ganbaru_contacts::PersonKeyPair;
-use ganbaru_handoff::dial::LoopbackPolicy;
-use ganbaru_handoff::protocol::relay::{
-    RELAY_SETUP_TOKEN_LIFETIME, RelayDepositOutcome, RelaySetupToken,
-};
 use ganbaru_server::server::unix_time_ms;
 use ganbaru_sync_contracts::mailbox::{ContactRequestBody, MailboxId, mailbox_owner_key};
 use ganbaru_sync_contracts::{AdminKeyPair, EncryptionKeyPair, SpaceId, SpaceKey};
+use ganbaru_sync_network::dial::LoopbackPolicy;
+use ganbaru_sync_network::protocol::relay::{
+    RELAY_SETUP_TOKEN_LIFETIME, RelayDepositOutcome, RelaySetupToken,
+};
 
 async fn issue_token(relay: &TestRelay) -> RelaySetupToken {
     let token = RelaySetupToken::generate().expect("setup token");

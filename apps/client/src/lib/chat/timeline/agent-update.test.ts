@@ -409,7 +409,7 @@ describe("answerableRemoteApproval", () => {
     ], waiting)).toBeNull();
   });
 
-  it("offers nothing when the newest approval has no decision a linked device may send", () => {
+  it("offers nothing when the newest approval has no decision an enrolled device may send", () => {
     expect(answerableRemoteApproval([
       reply("item:old", "a", opened("request:old")),
       reply("item:new", "b", approvalUpdate({

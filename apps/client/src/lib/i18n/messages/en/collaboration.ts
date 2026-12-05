@@ -184,7 +184,7 @@ export const collaboration = {
     block: {
       not_shareable: "This item can't be shared",
       desktop_only: "Continue on a computer to share this or change who has access",
-      no_linked_desktop: "Link a computer to start private conversations from this phone",
+      no_enrolled_desktop: "Add a computer to sync to start private conversations from this phone",
       child_spaces_closed: "Everyone in the parent has access, so this can't be shared separately",
       not_parent_owner: "Only the owner of the parent can share this separately",
       parent_anchored_elsewhere: "Share this from the computer that shared the parent",

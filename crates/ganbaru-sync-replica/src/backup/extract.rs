@@ -48,7 +48,7 @@ pub fn parse_vault_manifest(contents: &[u8]) -> Result<VaultManifest, String> {
             manifest.schema_version
         ));
     }
-    ganbaru_handoff::protocol::validate_identifier("Ganbaru folder id", &manifest.vault_id)?;
+    ganbaru_sync_network::protocol::validate_identifier("Ganbaru folder id", &manifest.vault_id)?;
     Ok(manifest)
 }
 

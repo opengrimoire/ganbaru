@@ -1,4 +1,4 @@
-//! Provider status each device shares with its linked devices, one row per provider family.
+//! Provider status each device shares with its enrolled devices, one row per provider family.
 //!
 //! A desktop publishes whether it can run each provider family, the canonical catalog of model
 //! names and option labels, and the canonical plan limits it last saw. A row changes only when
@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 
 use ganbaru_chat_contracts::events::RateLimitStatusEvent;
 use ganbaru_chat_contracts::models::{
-    ChatLinkedProviderStatusRead, ChatLinkedUsageLimitsRead, ProviderModel, ProviderModelCatalog,
+    ChatDeviceProviderStatusRead, ChatDeviceUsageLimitsRead, ProviderModel, ProviderModelCatalog,
     UtcTimestamp,
 };
 use ganbaru_sync_contracts::chat_provider_status::{
@@ -151,7 +151,7 @@ pub async fn read_provider_status(
     pool: &SqlitePool,
     device_id: &str,
     family_id: &str,
-) -> ChatResult<Option<ChatLinkedProviderStatusRead>> {
+) -> ChatResult<Option<ChatDeviceProviderStatusRead>> {
     let row = sqlx::query(
         "SELECT available, catalog_data, limits_data, limits_observed_at
          FROM chat_provider_device_status
@@ -171,7 +171,7 @@ pub async fn read_provider_status(
     let limits_observed_at: Option<String> = row
         .try_get("limits_observed_at")
         .map_err(persistence_error)?;
-    Ok(Some(ChatLinkedProviderStatusRead {
+    Ok(Some(ChatDeviceProviderStatusRead {
         device_id: device_id.to_string(),
         available: available == 1,
         models: parse_models(&catalog_data),
@@ -201,11 +201,11 @@ fn parse_model(model: &Value) -> Option<ProviderModel> {
 fn parse_limits(
     limits_data: Option<&str>,
     observed_at: Option<&str>,
-) -> Option<ChatLinkedUsageLimitsRead> {
+) -> Option<ChatDeviceUsageLimitsRead> {
     let limits = ganbaru_sync_contracts::json::parse::<Value>(limits_data?).ok()?;
     let status = serde_json::from_value(canonical_limits(&limits)).ok()?;
     let observed_at = UtcTimestamp::new(observed_at?).ok()?;
-    Some(ChatLinkedUsageLimitsRead {
+    Some(ChatDeviceUsageLimitsRead {
         observed_at,
         status,
     })

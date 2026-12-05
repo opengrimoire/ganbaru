@@ -85,7 +85,7 @@ function validStatus(): Record<string, unknown> {
 
 function validVersions(): Record<string, unknown> {
   return {
-    thisDevice: ["linkedDevice", "heldOperations"],
+    thisDevice: ["enrolledDevice", "heldOperations"],
     olderDevices: [{ deviceId: "device-d", deviceLabel: "Desk", ownDevice: false }],
     serverNeedsUpdate: true,
     relayNeedsUpdate: false,
@@ -214,7 +214,7 @@ describe("sync API boundary", () => {
     expect(mapSyncServerError({ code: "teapot" }).code).toBe("failed");
   });
 
-  it("maps the off status of an unlinked vault", () => {
+  it("maps the off status of a vault that does not sync", () => {
     expect(mapSyncStatus({ ...OFF_SYNC_STATUS, held: { ...OFF_SYNC_STATUS.held } })).toEqual(OFF_SYNC_STATUS);
   });
 
@@ -305,7 +305,7 @@ describe("sync API boundary", () => {
   });
 
   it("rejects unknown states, roles, and negative counts", () => {
-    expect(() => mapSyncStatus({ ...validStatus(), state: "linked" })).toThrow();
+    expect(() => mapSyncStatus({ ...validStatus(), state: "enrolled" })).toThrow();
     expect(() => mapSyncStatus({ ...validStatus(), role: "relay" })).toThrow();
     expect(() => mapSyncStatus({ ...validStatus(), waiting: -1 })).toThrow();
     expect(() => mapSyncStatus({ ...validStatus(), lastErrorCode: "diskFull" })).toThrow();
@@ -322,7 +322,7 @@ describe("sync API boundary", () => {
     });
     expect(mapSyncNotice({ kind: "status", status: validStatus() })).toEqual({ kind: "status", status: mapSyncStatus(validStatus()) });
     expect(() => mapSyncNotice({ kind: "applied", tables: [1] })).toThrow();
-    expect(() => mapSyncNotice({ kind: "status", status: { ...validStatus(), state: "linked" } })).toThrow();
+    expect(() => mapSyncNotice({ kind: "status", status: { ...validStatus(), state: "enrolled" } })).toThrow();
     expect(() => mapSyncNotice({ kind: "moved", tables: [] })).toThrow();
     expect(() => mapSyncNotice(["quick_notes"])).toThrow();
   });

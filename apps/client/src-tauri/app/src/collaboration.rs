@@ -428,7 +428,7 @@ pub(crate) fn on_sync_changes<R: Runtime>(app: &AppHandle<R>, tables: &[String])
 #[cfg(desktop)]
 enum MailboxAuthority {
     /// A one-time relay setup token of its own.
-    SetupToken(ganbaru_handoff::protocol::relay::RelaySetupToken),
+    SetupToken(ganbaru_sync_network::protocol::relay::RelaySetupToken),
     /// The active vault's space on the relay and this desktop's admin key of it.
     Vault(crate::sync::VaultRelay),
 }
@@ -451,7 +451,7 @@ pub async fn collaboration_create_mailbox<R: Runtime>(
     pass: State<'_, CollaborationPass>,
     code: String,
 ) -> Result<(), CollaborationError> {
-    use ganbaru_handoff::protocol::relay::RelaySetupCode;
+    use ganbaru_sync_network::protocol::relay::RelaySetupCode;
 
     let code = RelaySetupCode::from_text(code.trim())
         .map_err(|error| CollaborationError::InvalidCode(error.to_string()))?;

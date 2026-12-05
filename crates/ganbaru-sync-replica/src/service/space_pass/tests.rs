@@ -1,4 +1,4 @@
-//! Two replicas, a coordinator and a linked computer, over an in-memory dialer: the pass
+//! Two replicas, a coordinator and an enrolled computer, over an in-memory dialer: the pass
 //! converges every space, leaves an idle space alone, stops a space that closed or removed the
 //! device, keeps a failing or unreadable space from the others and from the personal schedule,
 //! never offers a space that does not show the coordinator, starts key epochs of every shared
@@ -27,10 +27,6 @@ use crate::writer::{MemoryKeyStore, SyncKeyStore};
 use ganbaru_collaboration::ChildSpaces;
 use ganbaru_contacts::{PersonKeyPair, PersonPublicKey};
 use ganbaru_db::DatabasePoolRegistry;
-use ganbaru_handoff::dial::LoopbackPolicy;
-use ganbaru_handoff::pairing::{Enrollment, PairingManager, encode_certificate};
-use ganbaru_handoff::protocol::relay::{RELAY_SETUP_TOKEN_LIFETIME, RelaySetupToken};
-use ganbaru_handoff::protocol::{self, ControlMessage, DeviceKind};
 use ganbaru_server::identity::RelayIdentity;
 use ganbaru_server::server::{ConnectionLimits, RelayServer, unix_time_ms};
 use ganbaru_server::store::{RelayStore, RetentionPolicy};
@@ -45,6 +41,10 @@ use ganbaru_sync_contracts::{
 };
 #[cfg(desktop)]
 use ganbaru_sync_contracts::{ProposalRejection, SignedProposal};
+use ganbaru_sync_network::dial::LoopbackPolicy;
+use ganbaru_sync_network::pairing::{Enrollment, PairingManager, encode_certificate};
+use ganbaru_sync_network::protocol::relay::{RELAY_SETUP_TOKEN_LIFETIME, RelaySetupToken};
+use ganbaru_sync_network::protocol::{self, ControlMessage, DeviceKind};
 use sha2::{Digest, Sha256};
 use sqlx::SqlitePool;
 use std::collections::BTreeSet;
@@ -122,7 +122,7 @@ impl SyncDialer for NoDialer {
     }
 }
 
-/// The coordinator as the dialer of the linked device reaches it: each request goes to the
+/// The coordinator as the dialer of the enrolled device reaches it: each request goes to the
 /// coordinator's hub, and the coordinator runs a pass whenever the hub asks for one.
 struct HubDialer {
     device: Device,
@@ -525,7 +525,7 @@ impl Device {
     }
 }
 
-/// What a device linked to the coordinator dials through, so a test can watch or cut it.
+/// What a device enrolled with the coordinator dials through, so a test can watch or cut it.
 struct Link {
     dialed: Arc<Mutex<Vec<Dialed>>>,
     unreachable: Arc<Mutex<Option<String>>>,
@@ -551,7 +551,7 @@ impl Link {
     }
 }
 
-/// Pairs `device` with `coordinator` as a computer named `label`, the way the linking flow
+/// Pairs `device` with `coordinator` as a computer named `label`, the way the enrollment flow
 /// does: the coordinator enrolls it in the personal space and the device pins the coordinator.
 async fn link_to(coordinator: &Device, device: &Device, label: &str) {
     let now = i64::try_from(crate::now_ms().expect("clock")).expect("clock range");
@@ -617,7 +617,7 @@ async fn link_to(coordinator: &Device, device: &Device, label: &str) {
         .expect("pin coordinator");
 }
 
-/// A coordinator and a computer linked to it, with what the computer dialed.
+/// A coordinator and a computer enrolled with it, with what the computer dialed.
 struct Pair {
     coordinator: Device,
     member: Device,
@@ -628,13 +628,13 @@ struct Pair {
 
 impl Pair {
     /// Links the two devices and runs passes until the member holds the personal space.
-    async fn linked() -> Self {
-        Self::linked_with(true).await
+    async fn enrolled() -> Self {
+        Self::enrolled_with(true).await
     }
 
     /// Links the two devices, the member opening the person key when `member_holds_person_key`,
     /// and runs passes until the member holds the personal space.
-    async fn linked_with(member_holds_person_key: bool) -> Self {
+    async fn enrolled_with(member_holds_person_key: bool) -> Self {
         let coordinator = Device::new(COORDINATOR, Arc::new(NoDialer)).await;
         let link = Link::new();
         let member =
@@ -764,7 +764,7 @@ async fn claim_with_token(relay: &TestRelay, space: SpaceId, key: &SpaceKey, adm
     .expect("claim the space");
 }
 
-/// Puts `device`, which anchors its personal space, on `relay` as linking one in Settings does:
+/// Puts `device`, which anchors its personal space, on `relay` as adding one in Settings does:
 /// claims the personal space with a setup token and names the relay in the personal log. The
 /// pass then names it on the shared spaces the device anchors.
 async fn name_relay_on(device: &Device, relay: &TestRelay) {
@@ -807,7 +807,7 @@ fn offers(dialed: &[Dialed]) -> Vec<&Vec<String>> {
 
 /// A pair with the projects `one` and `two`, each rooted in its own shared space, settled.
 async fn pair_with_three_spaces() -> (Pair, SignedCharter, SignedCharter) {
-    let pair = Pair::linked().await;
+    let pair = Pair::enrolled().await;
     pair.coordinator.add_project("one", 0).await;
     pair.coordinator.add_project("two", 1).await;
     pair.coordinator.add_project("three", 2).await;
@@ -1062,9 +1062,12 @@ fn a_member_links_the_live_desktop_anchor_of_a_shared_space_it_lives_in() {
     block_on(|| async {
         let (pair, one, _) = pair_with_three_spaces().await;
         let view = view_of(&pair.member, one.charter.space).await;
-        let linked: std::collections::BTreeSet<String> = [pair.coordinator.id().to_string()].into();
+        let enrolled: std::collections::BTreeSet<String> =
+            [pair.coordinator.id().to_string()].into();
         // The coordinator is reached through its pin, and a device never links itself.
-        assert!(shared_anchors(std::slice::from_ref(&view), pair.member.id(), &linked).is_empty());
+        assert!(
+            shared_anchors(std::slice::from_ref(&view), pair.member.id(), &enrolled).is_empty()
+        );
         assert!(
             shared_anchors(
                 std::slice::from_ref(&view),
@@ -1080,7 +1083,7 @@ fn a_member_links_the_live_desktop_anchor_of_a_shared_space_it_lives_in() {
             .expect("the anchor is enrolled")
             .clone();
         let fingerprint = crate::peers::admission::fingerprint_hex(&anchor.tls_fingerprint);
-        // An anchor that is not the coordinator is linked by the certificate the log enrolled.
+        // An anchor that is not the coordinator is enrolled by the certificate the log enrolled.
         assert_eq!(
             shared_anchors(
                 std::slice::from_ref(&view),
@@ -1265,7 +1268,7 @@ fn shared_spaces_start_key_epochs_every_device_opens() {
 #[test]
 fn a_share_whose_baseline_could_not_restate_a_row_is_refused_naming_it() {
     block_on(|| async {
-        let pair = Pair::linked().await;
+        let pair = Pair::enrolled().await;
         pair.coordinator.add_project("one", 0).await;
         let order_key = OrderKey::rank(1).expect("order key").into_string();
         let statements = [
@@ -1335,7 +1338,7 @@ async fn shared_space_count(device: &Device) -> i64 {
 #[test]
 fn a_child_space_founds_in_the_log_of_the_shared_space_its_root_lives_in() {
     block_on(|| async {
-        let pair = Pair::linked().await;
+        let pair = Pair::enrolled().await;
         pair.coordinator.add_project("one", 0).await;
         for folder in ["folder-a", "folder-b"] {
             sqlx::query(
@@ -1469,10 +1472,10 @@ fn a_child_space_founds_in_the_log_of_the_shared_space_its_root_lives_in() {
     });
 }
 
-/// A linked pair whose coordinator shares the project `one` holding the notes folders
+/// An enrolled pair whose coordinator shares the project `one` holding the notes folders
 /// `folders`, settled, with the shared space of `one`.
 async fn pair_with_folders(folders: &[&str]) -> (Pair, SpaceId) {
-    let pair = Pair::linked().await;
+    let pair = Pair::enrolled().await;
     pair.coordinator.add_project("one", 0).await;
     for folder in folders {
         sqlx::query(
@@ -1587,7 +1590,7 @@ fn a_founding_cut_short_after_its_bind_resumes_with_the_kept_charter() {
                 .devices
                 .iter()
                 .any(|device| device.device_id == member),
-            "the resumed founding enrolls the linked devices"
+            "the resumed founding enrolls the enrolled devices"
         );
         // A later pass finds nothing left to resume.
         pair.coordinator.pass().await;
@@ -1630,7 +1633,7 @@ fn a_founding_cut_short_before_its_bind_is_dropped_and_founds_again() {
 #[test]
 fn a_top_level_founding_cut_short_after_its_bind_resumes_under_the_personal_space() {
     block_on(|| async {
-        let pair = Pair::linked().await;
+        let pair = Pair::enrolled().await;
         pair.coordinator.add_project("cut-top", 0).await;
         pair.settle().await;
         super::founding::cut::AFTER_BIND
@@ -1710,7 +1713,7 @@ fn a_kept_founding_that_cannot_finish_is_dropped_and_installs_nothing() {
         let misplaced = SpaceId::from_bytes([0x61; 16]);
         let garbage = SpaceId::from_bytes([0x62; 16]);
         let oversized = SpaceId::from_bytes([0x63; 16]);
-        let linked = SpaceId::from_bytes([0x64; 16]);
+        let enrolled = SpaceId::from_bytes([0x64; 16]);
         keep_founding_bytes(
             &pair.coordinator,
             elsewhere.charter.space,
@@ -1726,7 +1729,7 @@ fn a_kept_founding_that_cannot_finish_is_dropped_and_installs_nothing() {
         );
         let target = pair.coordinator.host.0.root.join("founding-target");
         std::fs::write(&target, own.encode()).expect("symlink target");
-        let link = keep_founding_bytes(&pair.coordinator, linked, b"");
+        let link = keep_founding_bytes(&pair.coordinator, enrolled, b"");
         std::fs::remove_file(&link).expect("remove the placeholder");
         std::os::unix::fs::symlink(&target, &link).expect("symlink the founding");
         assert_eq!(kept_foundings(&pair.coordinator).len(), 6);
@@ -1741,7 +1744,7 @@ fn a_kept_founding_that_cannot_finish_is_dropped_and_installs_nothing() {
             misplaced,
             garbage,
             oversized,
-            linked,
+            enrolled,
         ] {
             assert!(
                 ganbaru_sync::local::installed_charter(&mut conn, space)
@@ -1846,7 +1849,7 @@ async fn view_of(device: &Device, space: SpaceId) -> ganbaru_sync::Authorization
 #[test]
 fn a_shared_space_takes_the_recovery_kit_the_personal_log_names_now() {
     block_on(|| async {
-        let pair = Pair::linked().await;
+        let pair = Pair::enrolled().await;
         pair.coordinator.add_project("one", 0).await;
         pair.settle().await;
         // The user saved the first kit, which a regeneration needs.
@@ -2071,7 +2074,7 @@ fn only_proposals_of_spaces_no_pass_runs_are_refused_at_once() {
 #[test]
 fn a_shared_space_restored_behind_its_own_log_sequences_nothing_while_members_return_it() {
     block_on(|| async {
-        let pair = Pair::linked().await;
+        let pair = Pair::enrolled().await;
         pair.coordinator.add_project("one", 0).await;
         pair.settle().await;
         let one = pair.share("one").await;
@@ -2655,10 +2658,10 @@ fn an_ended_join_whose_purge_never_ran_is_purged_on_the_next_pass() {
     });
 }
 
-/// A linked pair whose shared space holds an inherit child space founded on folder `folder-a`,
+/// An enrolled pair whose shared space holds an inherit child space founded on folder `folder-a`,
 /// settled so the member records both. Returns the pair, the parent, and the child.
 async fn pair_with_bound_child() -> (Pair, SpaceId, SpaceId) {
-    let pair = Pair::linked().await;
+    let pair = Pair::enrolled().await;
     pair.coordinator.add_project("one", 0).await;
     sqlx::query(
         "INSERT INTO notes_folders (id, project_id, name, created_time, last_edited_time)

@@ -94,13 +94,13 @@ The native owner holds the queue and decoder; the WebView is only a projection.
 
 Runtime cases without the WebView are in [Distraction blocker runtime acceptance](distractions.md).
 
-## Device linking pairing
+## Device pairing
 
 - Grant and deny camera access from the user-initiated QR pairing scanner.
 - Camera capture stops after a code is decoded, the scanner is canceled, or the pairing surface closes.
 - Malformed, expired, replayed, and wrong-vault invitations cannot enroll the phone.
 - Pairing and later authenticated reconnects work on a private LAN without internet access.
-- Run the complete [device linking acceptance](device-linking.md).
+- Run the complete [device sync acceptance](device-sync.md).
 
 ## Background sync
 
@@ -110,7 +110,7 @@ Runtime cases without the WebView are in [Distraction blocker runtime acceptance
 - When the coordinator moved to another address while the phone was closed, a background pass finds it through discovery and exchanges.
 - Turning airplane mode off with changes waiting and the app closed runs a pass once the network returns.
 - Opening the app while a background pass runs opens no second database pool, shows no error, and shows fresh status after the pass.
-- Unlinking cancels both background jobs; force-stop stops them until the app opens again.
+- Leaving sync cancels both background jobs; force-stop stops them until the app opens again.
 - Background restriction and the restricted standby bucket are reported as degraded connectivity.
 - The installed APK's merged manifest declares no WorkManager foreground service, and no foreground service notification ever appears for sync.
 

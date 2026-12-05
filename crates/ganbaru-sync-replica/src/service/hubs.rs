@@ -1,5 +1,5 @@
 //! The hubs this device serves: the coordinator hub, the member hub, and the always-on
-//! server's hub, with the proposal and forward handoffs to the pass and the admission sources
+//! server's hub, with the channels that pass proposals and forwards to the pass and the admission sources
 //! their listeners read from the selected log.
 
 use super::host::SyncHost;

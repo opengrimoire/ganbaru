@@ -8,17 +8,19 @@ use super::{
 use crate::identity::RelayIdentity;
 use crate::server::{ConnectionLimits, RelayServer, ServerProbe, unix_time_ms};
 use crate::store::{ClaimAuthority, ClaimRequest, RelayStore, RetentionPolicy};
-use ganbaru_handoff::pairing::certificate_fingerprint;
-use ganbaru_handoff::protocol::relay::{
+use ganbaru_sync_contracts::{AdminKeyPair, AdminPublicKey, RelayAccessKeyPair, SpaceId};
+use ganbaru_sync_network::pairing::certificate_fingerprint;
+use ganbaru_sync_network::protocol::relay::{
     RELAY_ADMIN_DOMAIN, RELAY_AUTH_DOMAIN, RELAY_EPOCH_DOMAIN, RELAY_EXPORTER_BYTES,
     RELAY_EXPORTER_LABEL, RELAY_PROTOCOL_VERSION, RELAY_SETUP_TOKEN_LIFETIME, RelayAdminAction,
     RelayAdminCommand, RelayAssetOutcome, RelayBinding, RelayPushOutcome, RelayRefusalCode,
     RelayRepairDirection, RelayRequest, RelayResponse, RelaySetupToken, decode_relay_bytes,
     encode_relay_asset, encode_relay_bytes,
 };
-use ganbaru_handoff::protocol::{MAX_CONTROL_BYTES, MAX_UNAUTHENTICATED_CONTROL_BYTES, SyncSeq};
-use ganbaru_handoff::protocol::{read_frame, write_frame};
-use ganbaru_sync_contracts::{AdminKeyPair, AdminPublicKey, RelayAccessKeyPair, SpaceId};
+use ganbaru_sync_network::protocol::{
+    MAX_CONTROL_BYTES, MAX_UNAUTHENTICATED_CONTROL_BYTES, SyncSeq,
+};
+use ganbaru_sync_network::protocol::{read_frame, write_frame};
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::crypto::{WebPkiSupportedAlgorithms, verify_tls12_signature, verify_tls13_signature};
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};

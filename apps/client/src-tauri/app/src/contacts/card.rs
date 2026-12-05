@@ -2,8 +2,8 @@
 
 use super::identity::LocalIdentity;
 use super::{CardView, ContactsError, LocalCardView};
-use crate::vault::handoff::pairing::PairingManager;
-use crate::vault::handoff::protocol::{decode_qr_bytes_luma, qr_matrix_for_bytes, unix_time_ms};
+use crate::sync::lan::pairing::PairingManager;
+use crate::sync::lan::protocol::{decode_qr_bytes_luma, qr_matrix_for_bytes, unix_time_ms};
 use ganbaru_contacts::{
     CARD_MAGIC, CARD_NONCE_BYTES, CardMailbox, ContactCard, MAX_DISPLAY_NAME_BYTES,
     MAX_ENDPOINT_HINT_BYTES, SignedCard, decode_card, decode_nonce, encode_nonce,
@@ -110,7 +110,7 @@ fn truncate_at_char_boundary(value: &str, max_bytes: usize) -> String {
     value[..end].trim_end().to_string()
 }
 
-/// Resolves the endpoint other people can use: the coordinator pin on linked devices, the
+/// Resolves the endpoint other people can use: the coordinator pin on enrolled devices, the
 /// running coordinator's port on the preferred local address on desktop, or nothing when
 /// requests cannot be received right now.
 pub(crate) fn resolve_delivery_hint<R: Runtime>(app: &AppHandle<R>) -> DeliveryHint {
@@ -123,8 +123,8 @@ pub(crate) fn resolve_delivery_hint<R: Runtime>(app: &AppHandle<R>) -> DeliveryH
     }
     #[cfg(desktop)]
     {
-        use crate::vault::handoff::pairing::certificate_fingerprint;
-        let lifecycle = app.state::<crate::vault::handoff::CoordinatorLifecycle>();
+        use crate::sync::lan::pairing::certificate_fingerprint;
+        let lifecycle = app.state::<crate::sync::lan::CoordinatorLifecycle>();
         if let Ok(Some(endpoint)) = lifecycle.reportable_endpoint()
             && let Ok(certificate) = manager.certificate()
         {
@@ -137,7 +137,7 @@ pub(crate) fn resolve_delivery_hint<R: Runtime>(app: &AppHandle<R>) -> DeliveryH
 
 fn bounded_hint(endpoint: String, fingerprint_hex: &str) -> DeliveryHint {
     let Some(fingerprint) =
-        ganbaru_handoff::protocol::decode_certificate_fingerprint(fingerprint_hex)
+        ganbaru_sync_network::protocol::decode_certificate_fingerprint(fingerprint_hex)
     else {
         return DeliveryHint::unreachable();
     };

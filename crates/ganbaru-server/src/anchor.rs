@@ -21,9 +21,9 @@ use crate::lock_data_dir;
 use crate::server::unix_time_ms;
 use crate::setup::{render_qr, write_firewall_hint};
 use ganbaru_db::DatabasePoolRegistry;
-use ganbaru_handoff::pairing::{PairingManager, certificate_fingerprint};
-use ganbaru_handoff::protocol::anchor::{ANCHOR_SETUP_LIFETIME, AnchorSetupCode};
-use ganbaru_handoff::protocol::relay::{RelaySetupCode, RelaySetupToken};
+use ganbaru_sync_network::pairing::{PairingManager, certificate_fingerprint};
+use ganbaru_sync_network::protocol::anchor::{ANCHOR_SETUP_LIFETIME, AnchorSetupCode};
+use ganbaru_sync_network::protocol::relay::{RelaySetupCode, RelaySetupToken};
 use ganbaru_sync_replica::access::vault_connection_hook;
 use ganbaru_sync_replica::backup::seal_keys::backup_seal_keys;
 use ganbaru_sync_replica::backup::{ArchiveGate, create_encrypted_backup};
@@ -202,7 +202,7 @@ pub fn setup(config: &AnchorSetupConfig) -> Result<String, String> {
 }
 
 fn describe_setup(code: &AnchorSetupCode) -> Result<String, String> {
-    let matrix = ganbaru_handoff::protocol::qr_matrix_for_bytes(&code.to_bytes()?)?;
+    let matrix = ganbaru_sync_network::protocol::qr_matrix_for_bytes(&code.to_bytes()?)?;
     let minutes = ANCHOR_SETUP_LIFETIME.as_secs() / 60;
     let mut text = render_qr(&matrix);
     let _ = writeln!(text);

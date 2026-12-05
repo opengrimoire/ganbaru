@@ -1,7 +1,7 @@
-//! The builds the user's own linked devices and relay last reported during sync, so the updates
+//! The builds the user's own enrolled devices and relay last reported during sync, so the updates
 //! panel can name the ones that run an older release.
 //!
-//! Hubs note what a linked device reports in its hello, sessions note what a hub answers, and
+//! Hubs note what an enrolled device reports in its hello, sessions note what a hub answers, and
 //! the relay pass notes what the relay reports when it accepts the credential. Each pass merges
 //! those observations into a device-local book with a schema version, kept to the devices the
 //! selected authorization log still holds and the relay it names. Shared spaces of other people
@@ -11,7 +11,7 @@ use ganbaru_atomic_files::{
     FileAccess, FinalSymlink, create_private_directories, read_regular_file_capped,
     write_file_atomically,
 };
-use ganbaru_handoff::protocol::{BuildPlatform, PeerBuild, validate_app_version};
+use ganbaru_sync_network::protocol::{BuildPlatform, PeerBuild, validate_app_version};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -23,14 +23,14 @@ pub const BUILD_BOOK_SCHEMA_VERSION: u32 = 1;
 /// Largest build book file this installation writes or reads.
 pub const MAX_BUILD_BOOK_BYTES: u64 = 64 * 1024;
 
-/// Most devices the book keeps, well past any vault's linked devices.
+/// Most devices the book keeps, well past any vault's enrolled devices.
 pub const MAX_BUILD_BOOK_DEVICES: usize = 256;
 
 /// How much newer a repeated observation of the same build must be to rewrite the file, so
 /// every pass does not write it.
 pub const OBSERVATION_STEP_MS: u64 = 10 * 60 * 1000;
 
-/// Builds that linked devices reported to this device's hubs since the last pass took them.
+/// Builds that enrolled devices reported to this device's hubs since the last pass took them.
 #[derive(Clone, Debug, Default)]
 pub struct HubBuildNotes(Arc<Mutex<BTreeMap<String, (PeerBuild, u64)>>>);
 
@@ -65,7 +65,7 @@ pub enum RelayBuildNote {
     },
 }
 
-/// One recorded build of a linked device.
+/// One recorded build of an enrolled device.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ObservedBuild {
@@ -94,7 +94,7 @@ struct BuildBookFile {
     relay: Option<ObservedRelay>,
 }
 
-/// The builds of one vault's linked devices and relay, as this device last saw them.
+/// The builds of one vault's enrolled devices and relay, as this device last saw them.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct BuildBook {
     pub devices: BTreeMap<String, ObservedBuild>,
@@ -197,7 +197,7 @@ impl BuildBook {
             return Err("sync build book holds too many devices".to_string());
         }
         for (device_id, build) in &file.devices {
-            ganbaru_handoff::protocol::validate_identifier("build device id", device_id)
+            ganbaru_sync_network::protocol::validate_identifier("build device id", device_id)
                 .and_then(|()| validate_app_version(&build.app_version))
                 .map_err(|error| format!("sync build book holds a malformed entry: {error}"))?;
         }

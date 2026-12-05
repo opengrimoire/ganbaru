@@ -308,7 +308,7 @@ pub(crate) fn dispatch_control(
 }
 
 /// Stops the owner before a vault pool can close or another device can become writer.
-pub(crate) async fn stop_for_vault_handoff<R: Runtime>(
+pub(crate) async fn stop_for_vault_replacement<R: Runtime>(
     app: &tauri::AppHandle<R>,
 ) -> Result<(), String> {
     let Some(runtime) = app.try_state::<MusicSessionState>() else {
@@ -347,7 +347,7 @@ fn resume_owner(runtime: &MusicSessionState) -> Result<(), String> {
 }
 
 /// Re-enables playback only after the vault coordinator finishes activation or recovery.
-pub(crate) fn resume_after_vault_handoff<R: Runtime>(
+pub(crate) fn resume_after_vault_replacement<R: Runtime>(
     app: &tauri::AppHandle<R>,
 ) -> Result<(), String> {
     let Some(runtime) = app.try_state::<MusicSessionState>() else {
@@ -659,7 +659,7 @@ impl Owner {
         }
         self.subscriptions.invalidate_context();
         // Only the first context of this process is a new launch; later contexts reopen
-        // a vault this process already played, such as after a handoff or a vault switch.
+        // a vault this process already played, such as after a snapshot copy or a vault switch.
         let selection = if self.vault_id.is_none() {
             persistence::RestoreSelection::Next
         } else {
@@ -1214,7 +1214,9 @@ impl Owner {
                     generation: self.state.generation + 1,
                 })
                 .await
-                .map_err(|error| MusicLibraryError::runtime("stop handoff music", error));
+                .map_err(|error| {
+                    MusicLibraryError::runtime("stop music before vault replacement", error)
+                });
             result = result.and(stopped);
         }
         #[cfg(desktop)]

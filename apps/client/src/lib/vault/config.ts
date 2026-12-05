@@ -257,7 +257,7 @@ export async function announceConfigSaved(keys: readonly string[]): Promise<void
 }
 
 /**
- * Reread the whole view after sync applied preference rows from a linked device, copy every key whose value differs
+ * Reread the whole view after sync applied preference rows from an enrolled device, copy every key whose value differs
  * from the cache into it, and tell subscribers which keys changed. Keys this window is still writing keep the local
  * value, which reaches the other devices once it is saved.
  */

@@ -4,9 +4,9 @@
 use super::state::{Activation, DataPaths, KeyFiles};
 use ganbaru_contacts::{PersonKeyPair, PersonPublicKey};
 use ganbaru_db::DatabasePoolRegistry;
-use ganbaru_handoff::pairing::PairingManager;
-use ganbaru_handoff::protocol::ControlMessage;
 use ganbaru_sync::Engine;
+use ganbaru_sync_network::pairing::PairingManager;
+use ganbaru_sync_network::protocol::ControlMessage;
 use ganbaru_sync_replica::assets::{
     AssetStore, ContentAddressedStore, InFlightAssets, STALE_STAGING_AGE,
 };
@@ -179,10 +179,10 @@ impl SyncHost for AnchorHost {
         true
     }
 
-    fn build(&self) -> Option<ganbaru_handoff::protocol::PeerBuild> {
-        crate::config::RELEASE_VERSION.map(|version| ganbaru_handoff::protocol::PeerBuild {
+    fn build(&self) -> Option<ganbaru_sync_network::protocol::PeerBuild> {
+        crate::config::RELEASE_VERSION.map(|version| ganbaru_sync_network::protocol::PeerBuild {
             app_version: version.to_string(),
-            platform: ganbaru_handoff::protocol::BuildPlatform::Server,
+            platform: ganbaru_sync_network::protocol::BuildPlatform::Server,
         })
     }
 

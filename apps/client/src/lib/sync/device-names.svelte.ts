@@ -1,5 +1,5 @@
 /**
- * Names the user gave their linked devices. Each name is a portable preference keyed by device id, so a rename
+ * Names the user gave their enrolled devices. Each name is a portable preference keyed by device id, so a rename
  * reaches every device of the vault and renames of different devices never conflict. A device without a name here
  * keeps the label it enrolled with.
  */
@@ -69,7 +69,7 @@ export function deviceNames(): DeviceNames {
 }
 
 /**
- * Gives a device a name every linked device shows, or clears it so the enrolled label shows again.
+ * Gives a device a name every enrolled device shows, or clears it so the enrolled label shows again.
  *
  * @param deviceId The device to rename.
  * @param name The new name, or null to clear it.

@@ -1955,35 +1955,8 @@ dependencies = [
 ]
 
 [[package]]
-name = "ganbaru-handoff"
-version = "0.1.0"
-dependencies = [
- "base64 0.22.1",
- "chrono",
- "ganbaru-atomic-files",
- "ganbaru-contacts",
- "ganbaru-sync-contracts",
- "qrcode",
- "quircs",
- "rcgen",
- "ring",
- "rustls",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "tokio",
-]
-
-[[package]]
 name = "ganbaru-image-metadata"
 version = "0.1.0"
-
-[[package]]
-name = "ganbaru-linking-firewall"
-version = "0.1.0"
-dependencies = [
- "ganbaru-handoff",
-]
 
 [[package]]
 name = "ganbaru-mobile-distractions"
@@ -2190,9 +2163,9 @@ dependencies = [
  "ganbaru-atomic-files",
  "ganbaru-contacts",
  "ganbaru-db",
- "ganbaru-handoff",
  "ganbaru-sync",
  "ganbaru-sync-contracts",
+ "ganbaru-sync-network",
  "ganbaru-sync-replica",
  "rcgen",
  "rustls",
@@ -2239,6 +2212,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "ganbaru-sync-firewall"
+version = "0.1.0"
+dependencies = [
+ "ganbaru-sync-network",
+]
+
+[[package]]
+name = "ganbaru-sync-network"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "chrono",
+ "ganbaru-atomic-files",
+ "ganbaru-contacts",
+ "ganbaru-sync-contracts",
+ "qrcode",
+ "quircs",
+ "rcgen",
+ "ring",
+ "rustls",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tokio",
+]
+
+[[package]]
 name = "ganbaru-sync-replica"
 version = "0.1.0"
 dependencies = [
@@ -2248,7 +2248,6 @@ dependencies = [
  "ganbaru-collaboration",
  "ganbaru-contacts",
  "ganbaru-db",
- "ganbaru-handoff",
  "ganbaru-music-library",
  "ganbaru-notes",
  "ganbaru-projects",
@@ -2256,6 +2255,7 @@ dependencies = [
  "ganbaru-server",
  "ganbaru-sync",
  "ganbaru-sync-contracts",
+ "ganbaru-sync-network",
  "ganbaru-themes",
  "keyring",
  "rustix",
@@ -2291,7 +2291,6 @@ dependencies = [
  "ganbaru-contacts",
  "ganbaru-db",
  "ganbaru-distractions",
- "ganbaru-handoff",
  "ganbaru-mobile-distractions",
  "ganbaru-mobile-documents",
  "ganbaru-mobile-media",
@@ -2308,6 +2307,7 @@ dependencies = [
  "ganbaru-quick-notes",
  "ganbaru-sync",
  "ganbaru-sync-contracts",
+ "ganbaru-sync-network",
  "ganbaru-sync-replica",
  "ganbaru-themes",
  "ganbaru-working-folders",

@@ -9,7 +9,7 @@ import {
   readString,
   readUtcTimestamp,
 } from "$lib/utils/readers";
-import { parseQrMatrix, type PairingQrMatrix } from "./vault-handoff";
+import { parseQrMatrix, type PairingQrMatrix } from "./sync-devices";
 
 /** Wire trust scopes as the Rust side stores them. */
 export const CONTACT_TRUST_KINDS = ["not_allowed", "once", "seven_days", "thirty_days", "until_revoked"] as const;

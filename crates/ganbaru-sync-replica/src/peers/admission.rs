@@ -2,14 +2,14 @@
 //!
 //! A listener accepts the TLS certificates of devices the selected log enrolled and this
 //! installation did not quarantine. A device the log removed is served record exchange only.
-//! A non-anchor listener serves only sync requests, so pairing, other handoff, and contact
+//! A non-anchor listener serves only sync requests, so pairing, snapshot, and contact
 //! requests are refused there.
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use ganbaru_handoff::protocol::ControlMessage;
 use ganbaru_sync::AuthorizationView;
 use ganbaru_sync_contracts::{SpaceId, device_id_matches};
+use ganbaru_sync_network::protocol::ControlMessage;
 
 use crate::wire::DEVICE_HELD;
 
@@ -227,7 +227,7 @@ impl MemberAdmission {
     }
 
     /// The certificate fingerprints a TLS handshake may complete with, in the lowercase hex
-    /// form of [`ganbaru_handoff::pairing::certificate_fingerprint`]: the devices of every
+    /// form of [`ganbaru_sync_network::pairing::certificate_fingerprint`]: the devices of every
     /// space. A removed device still completes it, for record exchange only.
     pub fn admitted_fingerprints(&self) -> BTreeSet<String> {
         std::iter::once(&self.by_fingerprint)
@@ -253,7 +253,7 @@ impl MemberAdmission {
     /// Whether a connection whose certificate pairing does not link may have `request`
     /// answered: [`Self::request`] for a request that names a shared space, or the space
     /// handshake, which the hub answers with the spaces that name the device. A request for
-    /// the personal space needs a linked device.
+    /// the personal space needs an enrolled device.
     pub fn person_request(
         &self,
         fingerprint: &str,

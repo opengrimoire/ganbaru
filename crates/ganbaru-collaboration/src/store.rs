@@ -110,7 +110,7 @@ pub struct StoredRecord {
 /// An issued code with the device that issued it, the only device that honors its redemption.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StoredCode {
-    /// The handoff device id of the issuing device.
+    /// The device id of the issuing device.
     pub issuer_device: String,
     /// The code and its state.
     pub code: IssuedCode,

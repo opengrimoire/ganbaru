@@ -798,7 +798,7 @@ pub(in crate::chat::organization) async fn read_message_references(
             "participant" => {
                 // A person mention has no participant row except for the local person, so a
                 // missing row under a person id is another person. A mention can also outlive
-                // its target when a linked device deletes a named agent concurrently; only named
+                // its target when an enrolled device deletes a named agent concurrently; only named
                 // agents are ever deleted, so any other missing target is one.
                 let target = sqlx::query(
                     "SELECT target.participant_id,

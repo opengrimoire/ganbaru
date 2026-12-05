@@ -4,11 +4,11 @@
 //! only be pushed again, so the lane has its own bounds and refuses a push past them.
 
 use super::{RelayStore, StoreResult, add_stored_bytes, from_sql, refuse, space_row, to_sql};
-use ganbaru_handoff::protocol::relay::{
+use ganbaru_sync_contracts::{AdminPublicKey, RelayAuthorizationHeader, SpaceId};
+use ganbaru_sync_network::protocol::relay::{
     MAX_RELAY_AUTHORIZATION_LANE_BYTES, MAX_RELAY_AUTHORIZATION_PAGE,
     MAX_RELAY_AUTHORIZATION_RECORDS, RELAY_PAGE_BYTES, RelayRefusalCode,
 };
-use ganbaru_sync_contracts::{AdminPublicKey, RelayAuthorizationHeader, SpaceId};
 use sqlx::{Connection, Row};
 
 /// How much one space's authorization record lane holds.

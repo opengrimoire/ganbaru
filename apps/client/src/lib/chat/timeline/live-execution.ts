@@ -10,7 +10,7 @@ import type {
   ProviderFamilyId,
 } from "$lib/chat/contracts";
 
-/** The live execution a phone holds of work a linked desktop runs, built from the pages it read. */
+/** The live execution a phone holds of work an enrolled desktop runs, built from the pages it read. */
 export interface LiveExecutionState {
   /** The newest run of the work, once a run started. */
   runId: ChatAgentRunId | null;
@@ -48,11 +48,11 @@ export const LIVE_EXECUTION_RETRY_MAX_MS = 30_000;
  */
 export const LIVE_EXECUTION_MIN_WAIT_INTERVAL_MS = 1_000;
 /**
- * The first delay before asking again when no device serves the work yet, as while a linked desktop has not yet claimed
+ * The first delay before asking again when no device serves the work yet, as while an enrolled desktop has not yet claimed
  * work posted here or its claim has not yet synced.
  */
 export const LIVE_EXECUTION_NOT_SERVED_BASE_MS = 1_500;
-/** Asks at the first delay before the delay grows, covering the time a linked desktop usually takes to claim work. */
+/** Asks at the first delay before the delay grows, covering the time an enrolled desktop usually takes to claim work. */
 export const LIVE_EXECUTION_NOT_SERVED_STEADY_ANSWERS = 12;
 /** The longest delay between asks while no device serves the work. */
 export const LIVE_EXECUTION_NOT_SERVED_MAX_MS = 10_000;

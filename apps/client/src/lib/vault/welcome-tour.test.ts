@@ -28,12 +28,12 @@ describe("welcome tour state", () => {
     expect(welcomeTourPending(storage, "vault-b")).toBe(true);
   });
 
-  it("moves a pending tour to the vault a linked copy put in place of the one setup opened", () => {
+  it("moves a pending tour to the vault a synced copy put in place of the one setup opened", () => {
     const storage = memoryStorage();
     markWelcomeTourPending(storage, "starter");
-    carryWelcomeTour(storage, "starter", "linked");
+    carryWelcomeTour(storage, "starter", "synced");
     expect(welcomeTourPending(storage, "starter")).toBe(false);
-    expect(welcomeTourPending(storage, "linked")).toBe(true);
+    expect(welcomeTourPending(storage, "synced")).toBe(true);
   });
 
   it("leaves the tour alone when the vault stayed the same or had no pending tour", () => {

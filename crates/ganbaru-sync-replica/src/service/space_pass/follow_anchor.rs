@@ -13,12 +13,12 @@ use crate::records::RecordExchange;
 use crate::service::anchor::KitRecovery;
 use crate::service::host::SyncHost;
 use crate::service::{ProposalOrigin, ProposalRequest, Session, acquire, blocking};
-use ganbaru_handoff::pairing::PairingManager;
 use ganbaru_sync::AuthorizationView;
 use ganbaru_sync_contracts::{
     AdminPublicKey, DeviceKind, DeviceRole, Digest32, Entry, ProposalRejection, SetRole,
     SignedProposal,
 };
+use ganbaru_sync_network::pairing::PairingManager;
 use std::collections::BTreeMap;
 
 /// Whether `device_id` is the same live desktop in the personal log `personal` and in the

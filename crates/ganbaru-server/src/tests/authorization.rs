@@ -3,11 +3,11 @@
 
 use super::{DAY_MS, TempDir, access, admin, claimed_store, code_of, record, space_id, writer_id};
 use crate::store::{AdminChange, AuthorizationPolicy, RelayStore, RetentionPolicy, StoreResult};
-use ganbaru_handoff::protocol::relay::{MAX_RELAY_AUTHORIZATION_PAGE, RelayRefusalCode};
 use ganbaru_sync_contracts::relay::{
     RELAY_AUTHORIZATION_MAGIC, RELAY_AUTHORIZATION_VERSION, RELAY_NONCE_BYTES,
 };
 use ganbaru_sync_contracts::{AdminKeyPair, RelayAuthorizationRecord, SpaceId};
+use ganbaru_sync_network::protocol::relay::{MAX_RELAY_AUTHORIZATION_PAGE, RelayRefusalCode};
 
 /// A well-formed lane record; the relay never opens the ciphertext.
 pub(super) fn lane_record(space: SpaceId, id: u16, epoch: u32, fill: u8) -> Vec<u8> {
@@ -298,7 +298,7 @@ async fn a_repair_deletes_the_records_above_the_repaired_epoch() {
             AdminChange::RelayEpochRepair {
                 epoch: 1,
                 access_key: first_key.public_key(),
-                direction: ganbaru_handoff::protocol::relay::RelayRepairDirection::Lower,
+                direction: ganbaru_sync_network::protocol::relay::RelayRepairDirection::Lower,
                 entry: None,
                 revoked_through: 0,
             },

@@ -219,7 +219,7 @@ fn mobile_runtime_excludes_desktop_only_commands() {
         "updates::updates_install_package",
         "benchmark::",
         "vault::vault_pick_create",
-        "vault::handoff::handoff_respond_enrollment",
+        "sync::lan::sync_respond_enrollment",
         "notes::notes_pick_",
         "notes::working_markdown::",
         "notes::notes_import_notion_export_folder",
@@ -596,6 +596,6 @@ fn desktop_runtime_starts_the_chat_usage_summary_flush() {
 fn desktop_runtime_starts_the_chat_provider_status_publisher() {
     assert!(
         DESKTOP_RUNTIME.contains("chat::provider_status::start(app.handle());"),
-        "linked phones see this desktop's providers only while the publish loop runs"
+        "enrolled phones see this desktop's providers only while the publish loop runs"
     );
 }

@@ -1,6 +1,6 @@
 //! Device confirmation for provider runtime values that portable configuration can carry.
 //!
-//! Portable provider configuration travels with backups and handoff, so launch arguments,
+//! Portable provider configuration travels with backups and sync, so launch arguments,
 //! environment entries, and provider settings outside the family allowlists apply only after
 //! this device confirms them in a native dialog. Executable and provider home paths are
 //! device-local; they need confirmation only when neither a native picker nor this device

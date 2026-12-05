@@ -14,12 +14,12 @@ use crate::quarantine::PullSkips;
 use crate::quarantine::Quarantine;
 use crate::records::{RecordExchange, RecordLink};
 use crate::writer::SyncFiles;
-use ganbaru_handoff::pairing::{CoordinatorPin, PairingManager};
-use ganbaru_handoff::protocol::MemberEndpoint;
-use ganbaru_handoff::protocol::{MAX_COORDINATOR_ENDPOINTS, MAX_MEMBER_ENDPOINTS};
 use ganbaru_sync::local;
 use ganbaru_sync::{AuthorizationView, Engine, SpaceContext};
 use ganbaru_sync_contracts::{DeviceKind, OlderSide, SpaceId, VersionVector, WriterId};
+use ganbaru_sync_network::pairing::{CoordinatorPin, PairingManager};
+use ganbaru_sync_network::protocol::MemberEndpoint;
+use ganbaru_sync_network::protocol::{MAX_COORDINATOR_ENDPOINTS, MAX_MEMBER_ENDPOINTS};
 use sqlx::SqlitePool;
 use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
@@ -323,7 +323,7 @@ pub struct MemberPassOutcome {
     /// Members that refused the exchange over a protocol version, with the older side.
     pub version_gaps: Vec<(String, OlderSide)>,
     /// Builds the members that answered reported running, by device id.
-    pub builds: Vec<(String, ganbaru_handoff::protocol::PeerBuild)>,
+    pub builds: Vec<(String, ganbaru_sync_network::protocol::PeerBuild)>,
 }
 
 /// Exchanges with the members the pass plan picks, at most the device kind's limit at once.
@@ -496,7 +496,7 @@ pub async fn exchange_with_members<H: SyncHost>(
                 fork.keep_through
             ),
             Err(error) => {
-                if let Some(side) = ganbaru_handoff::protocol::version_refusal(&error) {
+                if let Some(side) = ganbaru_sync_network::protocol::version_refusal(&error) {
                     outcome.version_gaps.push((device_id.clone(), side));
                 }
                 eprintln!("sync: exchange with member {device_id}: {error}");
@@ -554,7 +554,7 @@ pub(super) async fn record_direct_anchor_marks(
 /// How a pass reaches the anchor its pin names.
 #[derive(Debug, PartialEq, Eq)]
 struct AnchorDial {
-    /// Handoff device id of the anchor.
+    /// Device id of the anchor.
     device_id: String,
     /// The certificate fingerprint every dial to the anchor pins.
     fingerprint: String,
@@ -568,7 +568,7 @@ struct AnchorDial {
 /// book after a handover. The coordinator pin is only read, so a handover never changes it.
 fn anchor_dial(
     anchor: &AnchorPin,
-    pin: &ganbaru_handoff::pairing::CoordinatorPin,
+    pin: &ganbaru_sync_network::pairing::CoordinatorPin,
     known: &PeerEndpoints,
 ) -> AnchorDial {
     let anchor_is_coordinator = anchor.device_id == pin.device_id;
@@ -642,7 +642,7 @@ where
 
 /// The member desktops a device may take a vault copy from after the coordinator it enrolled
 /// with, from the selected log of the active vault `vault_id`. Empty while the active vault is
-/// another one or sync does not run there, as on a first link: without the log no other
+/// another one or sync does not run there, as on a first enrollment: without the log no other
 /// device's certificate is known, so the coordinator is the only source.
 pub async fn bootstrap_members<H: SyncHost>(
     host: &H,
@@ -673,7 +673,7 @@ pub async fn bootstrap_members<H: SyncHost>(
 
 /// Whether a vault copy may come from the coordinator this device enrolled with, see
 /// [`coordinator_allowed`]. `pinned_charter` is the hash of the charter the coordinator pin
-/// holds. Without a selected log of `vault_id`, as on a first link, the coordinator stays a
+/// holds. Without a selected log of `vault_id`, as on a first enrollment, the coordinator stays a
 /// source.
 pub async fn bootstrap_coordinator_allowed<H: SyncHost>(
     host: &H,
@@ -728,7 +728,7 @@ fn server_source(
 }
 
 /// Whether the selected log names a server as the anchor. A coordinator that handed the anchor
-/// to a server reaches it directly, so it takes the anchor back as a linked desktop does.
+/// to a server reaches it directly, so it takes the anchor back as an enrolled desktop does.
 pub(super) fn anchored_by_server(view: &AuthorizationView) -> bool {
     view.devices.iter().any(|device| {
         device.device_id == view.anchor_device_id && device.kind == DeviceKind::Server
@@ -818,7 +818,7 @@ impl BundleSource {
     }
 }
 
-/// Where a linked device reads the live execution of a Chat work assignment from.
+/// Where an enrolled device reads the live execution of a Chat work assignment from.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ChatLiveTarget {
     /// The executing desktop is the coordinator this device is pinned to.
@@ -873,7 +873,7 @@ pub fn chat_live_target(
 
 /// The active vault and where to read the live execution `executing_device_id` runs, see
 /// [`chat_live_target`]. `None` while sync does not run in the active vault, or when this device
-/// is linked to a coordinator of another vault.
+/// syncs through a coordinator of another vault.
 pub async fn chat_live_target_of<H: SyncHost>(
     host: &H,
     executing_device_id: &str,
@@ -910,10 +910,10 @@ mod tests {
     };
     use crate::peers::anchor_pin::AnchorPin;
     use crate::peers::book::PeerEndpoints;
-    use ganbaru_handoff::pairing::CoordinatorPin;
     use ganbaru_sync::EnrolledDevice;
     use ganbaru_sync_contracts::authorization::{Server, ServerMode};
     use ganbaru_sync_contracts::{AdminPublicKey, DevicePublicKey, DeviceRole};
+    use ganbaru_sync_network::pairing::CoordinatorPin;
 
     fn anchor(device_id: &str, fingerprint: char) -> AnchorPin {
         AnchorPin {
@@ -955,7 +955,7 @@ mod tests {
     }
 
     #[test]
-    fn a_handover_reaches_the_new_anchor_through_the_peer_book_without_relinking() {
+    fn a_handover_reaches_the_new_anchor_through_the_peer_book_without_re_enrolling() {
         let pin = pin();
         let mut known = PeerEndpoints::default();
         known.observe(
@@ -973,7 +973,7 @@ mod tests {
                 endpoints: vec!["192.168.1.30:43821".to_string()],
             }
         );
-        // The pin stays as linked: same coordinator.
+        // The pin stays as enrolled: same coordinator.
         assert_eq!(pin.device_id, "device-old-anchor");
         // Until a member reports the new anchor, it has no endpoints to dial.
         let unknown = anchor_dial(

@@ -7,16 +7,18 @@
 use super::activation::{Upload, activate};
 use super::host::AnchorHost;
 use crate::server::unix_time_ms;
-use ganbaru_handoff::pairing::{PinnedCharter, certificate_fingerprint};
-use ganbaru_handoff::protocol::anchor::{self, AnchorSpace, NO_VAULT_CODE, SETUP_REFUSED_CODE};
-use ganbaru_handoff::protocol::relay::RelaySetupToken;
-use ganbaru_handoff::protocol::{
+use ganbaru_sync::{AuthorizationView, Engine, SpaceContext, local};
+use ganbaru_sync_contracts::{AdminPublicKey, DeviceKind, DeviceRole, SpaceId, device_id_matches};
+use ganbaru_sync_network::pairing::{PinnedCharter, certificate_fingerprint};
+use ganbaru_sync_network::protocol::anchor::{
+    self, AnchorSpace, NO_VAULT_CODE, SETUP_REFUSED_CODE,
+};
+use ganbaru_sync_network::protocol::relay::RelaySetupToken;
+use ganbaru_sync_network::protocol::{
     self, BundleMetadata, ControlMessage, decode_certificate_fingerprint, decode_sync_admin_key,
     decode_sync_device_key, encode_sync_admin_key, encode_sync_charter, encode_sync_device_key,
     read_control_limited, relay, validate_identifier, write_control,
 };
-use ganbaru_sync::{AuthorizationView, Engine, SpaceContext, local};
-use ganbaru_sync_contracts::{AdminPublicKey, DeviceKind, DeviceRole, SpaceId, device_id_matches};
 use ganbaru_sync_replica::anchor_link::local_compatibility;
 use ganbaru_sync_replica::authority::{Enrollment, admin_enroll_entry, ensure_admin_key, propose};
 use ganbaru_sync_replica::hub::SyncHub;
@@ -165,7 +167,7 @@ impl SetupRoute {
         &self,
         stream: &mut ServerStream,
         enrolled: bool,
-        compatibility: &protocol::HandoffCompatibility,
+        compatibility: &protocol::SyncCompatibility,
         client_nonce: &str,
         gate: Option<&PreAuthGate>,
     ) -> Result<(), String> {

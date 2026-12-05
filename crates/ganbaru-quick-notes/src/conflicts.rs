@@ -1,4 +1,4 @@
-//! Conflicts on Quick notes titles, bodies, and images: concurrent edits from linked devices whose
+//! Conflicts on Quick notes titles, bodies, and images: concurrent edits from enrolled devices whose
 //! values differ. Every replica shows the same winner; resolving seals a write that covers
 //! every version, so the conflict closes on every device.
 

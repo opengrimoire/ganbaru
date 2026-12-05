@@ -2,12 +2,12 @@
   import { untrack } from "svelte";
   import { carryWelcomeTour, completeWelcomeTour, welcomeTourPending } from "$lib/vault/welcome-tour";
   import MobileFocusOnboarding from "./MobileFocusOnboarding.svelte";
-  import MobileVaultHandoffOnboarding from "./MobileVaultHandoffOnboarding.svelte";
+  import MobileAddDeviceOnboarding from "./MobileAddDeviceOnboarding.svelte";
   import MobileWelcomeTour from "./MobileWelcomeTour.svelte";
 
   /**
-   * The Android onboarding after the vault exists: the linking screen, the feature tour, then the access review, as one
-   * screen so moving between them never reloads the app. Each stage shows only while it is pending. Linking comes first
+   * The Android onboarding after the vault exists: the add device screen, the feature tour, then the access review, as one
+   * screen so moving between them never reloads the app. Each stage shows only while it is pending. Adding a device comes first
    * so a phone that joins an existing vault does so before anything else in onboarding writes to the starter vault.
    * Its Back shows disabled, since the vault is already chosen.
    */
@@ -15,7 +15,7 @@
     vaultId,
     tourPending,
     accessPending,
-    linkingPending,
+    addDevicePending,
     onComplete,
   }: {
     vaultId: string;
@@ -23,16 +23,16 @@
     tourPending: boolean;
     /** Whether the access review still has to run. */
     accessPending: boolean;
-    /** Whether the linking screen still has to show for this vault. */
-    linkingPending: boolean;
+    /** Whether the add device screen still has to show for this vault. */
+    addDevicePending: boolean;
     onComplete: () => void | Promise<void>;
   } = $props();
 
-  type Stage = "linking" | "tour" | "access";
+  type Stage = "addDevice" | "tour" | "access";
 
-  /** The vault the tour belongs to, which a linked copy may replace while the linking screen shows. */
+  /** The vault the tour belongs to, which a synced copy may replace while the add device screen shows. */
   let tourVaultId = $state(untrack(() => vaultId));
-  let stage = $state<Stage>(untrack(() => (linkingPending ? "linking" : tourPending ? "tour" : "access")));
+  let stage = $state<Stage>(untrack(() => (addDevicePending ? "addDevice" : tourPending ? "tour" : "access")));
 
   function localStorageOrUndefined(): Storage | undefined {
     try {
@@ -42,7 +42,7 @@
     }
   }
 
-  function finishLinking(activeVaultId: string): void {
+  function finishAddDevice(activeVaultId: string): void {
     const storage = localStorageOrUndefined();
     carryWelcomeTour(storage, vaultId, activeVaultId);
     tourVaultId = activeVaultId;
@@ -61,12 +61,12 @@
   }
 </script>
 
-{#if stage === "linking"}
-  <MobileVaultHandoffOnboarding
+{#if stage === "addDevice"}
+  <MobileAddDeviceOnboarding
     {vaultId}
-    bootstrapReplicaOnLink
+    bootstrapReplicaOnEnroll
     firstUse
-    onComplete={finishLinking}
+    onComplete={finishAddDevice}
   />
 {:else if stage === "tour"}
   <MobileWelcomeTour onComplete={finishTour} />

@@ -12,7 +12,7 @@
 //! certificate's person signature ties that device to the inviter. The invitation itself grants
 //! nothing: the inviter's device proposes the matching `PersonAdmit` when it issues the
 //! invitation, and the space log decides whether the inviter may make that grant. The anchor
-//! endpoints are LAN hints, dialed only under the handoff dial policy and pinned by the anchor's
+//! endpoints are LAN hints, dialed only under the sync dial policy and pinned by the anchor's
 //! TLS fingerprint; the relay configuration is the inviter's claim until the joined space log
 //! confirms it.
 
@@ -94,7 +94,7 @@ impl InvitationId {
 /// Where the space's anchor can be reached and which TLS identity it must present.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AnchorAddress {
-    /// Handoff device id of the anchor.
+    /// Device id of the anchor.
     pub device_id: String,
     /// Device key of the anchor.
     pub device_key: DevicePublicKey,

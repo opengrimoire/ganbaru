@@ -37,8 +37,8 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
                 .pairing()
                 .clone(),
         )
-        .manage(vault::handoff::MemberListenerLifecycle::default())
-        .manage(vault::handoff::receiver::ReceiverLifecycle::default())
+        .manage(crate::sync::lan::MemberListenerLifecycle::default())
+        .manage(crate::sync::lan::receiver::ReceiverLifecycle::default())
         .manage(crate::sync::SyncRuntime::default())
         .manage(crate::sync::SyncSubscribers::default())
         .manage(notes::notion_api_import::NotionApiImportCancellations::default())
@@ -48,16 +48,16 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             vault::vault_release_starter,
             vault::vault_active_info,
             vault::vault_lock::vault_lock_status,
-            vault::handoff::handoff_decode_pairing_qr,
-            vault::handoff::handoff_enroll,
-            vault::handoff::handoff_enrollment_code,
-            vault::handoff::handoff_suggested_device_label,
-            vault::handoff::handoff_pairing_status,
-            vault::handoff::handoff_unlink,
-            vault::handoff::receiver::handoff_request_bootstrap,
-            vault::handoff::handoff_recover_local_copy,
-            vault::handoff::receiver::vault_link_status,
-            vault::handoff::receiver::handoff_cancel_receive,
+            crate::sync::lan::sync_decode_pairing_qr,
+            crate::sync::lan::sync_enroll,
+            crate::sync::lan::sync_enrollment_code,
+            crate::sync::lan::sync_suggested_device_name,
+            crate::sync::lan::sync_pairing_status,
+            crate::sync::lan::sync_leave,
+            crate::sync::lan::receiver::sync_request_snapshot,
+            crate::sync::lan::sync_recover_local_copy,
+            crate::sync::lan::receiver::sync_device_status,
+            crate::sync::lan::receiver::sync_cancel_join,
             vault::vault_pick_open,
             vault::vault_pick_and_read_ics_import,
             vault::vault_pick_and_write_ics_export,
@@ -661,7 +661,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             themes::themes_resolve_conflict,
         ])
         .setup(|app| {
-            vault::handoff::initialize(app.handle());
+            crate::sync::lan::initialize(app.handle());
             #[cfg(target_os = "android")]
             vault::backup::recover_interrupted_restore_for_app(app.handle())?;
             if let Err(error) = vault::encrypted_backup::sweep_interrupted_backups(app.handle()) {
@@ -677,7 +677,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             #[cfg(target_os = "android")]
             crate::distractions::android::runtime::setup(app.handle());
             #[cfg(target_os = "android")]
-            vault::handoff::receiver::start_link_reconciliation(app.handle().clone());
+            crate::sync::lan::receiver::start_enrollment_reconciliation(app.handle().clone());
             contacts::requests::start_request_polling(app.handle().clone());
             Ok(())
         })
@@ -691,7 +691,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
         }
         #[cfg(target_os = "android")]
         if matches!(event, tauri::RunEvent::Resumed) {
-            vault::handoff::receiver::trigger_coordinator_reconciliation(_app.clone());
+            crate::sync::lan::receiver::trigger_coordinator_reconciliation(_app.clone());
             tauri::Manager::state::<crate::sync::SyncRuntime>(_app).sync_now();
             crate::distractions::android::runtime::wake(_app);
         }

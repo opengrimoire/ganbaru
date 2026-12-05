@@ -11,7 +11,7 @@ use super::requests::{
     verified_request_card,
 };
 use super::store::{self, ContactState, RequestDirection, RequestRow, RequestState};
-use crate::vault::handoff::protocol::{ContactRequestOutcome, ControlMessage};
+use crate::sync::lan::protocol::{ContactRequestOutcome, ControlMessage};
 use chrono::{DateTime, Duration, Utc};
 use ganbaru_collaboration::{
     CollaborationError, ContactAddress, MailboxContactAnswer, read_contact_request,
@@ -306,7 +306,7 @@ enum AnswerStep {
 }
 
 /// The next step of an owed answer. An acceptance carries this person's card, so it needs the
-/// requester to be an active contact still. It waits otherwise, because a linked device may have
+/// requester to be an active contact still. It waits otherwise, because an enrolled device may have
 /// accepted and its contact row may arrive after the request row.
 async fn answer_message(
     pool: &SqlitePool,

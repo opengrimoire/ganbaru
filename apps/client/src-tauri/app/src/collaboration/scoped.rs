@@ -386,7 +386,7 @@ pub enum ShareBlock {
     DesktopOnly,
     /// A private conversation starts on one of the person's computers, and the personal space
     /// enrolls none that could.
-    NoLinkedDesktop,
+    NoEnrolledDesktop,
     /// The scope lives in a shared space, and this build founds no space inside one.
     ChildSpacesClosed,
     /// The scope lives in a shared space the caller does not own.
@@ -408,8 +408,8 @@ impl ShareBlock {
             Self::DesktopOnly => {
                 CollaborationError::DesktopOnly("sharing starts on a computer".to_string())
             }
-            Self::NoLinkedDesktop => CollaborationError::DesktopOnly(
-                "no linked computer can start a private conversation".to_string(),
+            Self::NoEnrolledDesktop => CollaborationError::DesktopOnly(
+                "no enrolled computer can start a private conversation".to_string(),
             ),
             Self::ChildSpacesClosed => CollaborationError::ChildSpacesClosed(
                 "a scope inside a shared space cannot be shared on its own in this build"
@@ -2399,7 +2399,7 @@ pub async fn collaboration_issue_invitation<R: Runtime>(
     let vault_id = crate::vault::active_vault_id(&app)?;
     let (device, encryption_key) = crate::sync::accepting_device_keys(&app, &vault_id).await?;
     let (device_id, tls) = app
-        .state::<crate::vault::handoff::pairing::PairingManager>()
+        .state::<crate::sync::lan::pairing::PairingManager>()
         .identity()?;
     let certificate = super::commands::desktop_certificate(
         person,
@@ -2420,7 +2420,7 @@ pub async fn collaboration_issue_invitation<R: Runtime>(
         person,
         device: &device,
         certificate,
-        endpoints: crate::vault::handoff::sync_listener_endpoints(&app)?,
+        endpoints: crate::sync::lan::sync_listener_endpoints(&app)?,
     };
     let invitation = issue_invitation(
         &pool,

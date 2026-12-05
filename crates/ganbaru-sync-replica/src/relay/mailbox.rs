@@ -16,19 +16,19 @@ use super::connection::{Claimant, RelayStream, dial, exchange};
 use super::{RelayError, RelayProblem, RelayTarget, unexpected};
 use ganbaru_collaboration::mailbox_body_is_newer;
 use ganbaru_contacts::{PersonEncryptionKey, PersonKeyPair, PersonPublicKey};
-use ganbaru_handoff::dial::LoopbackPolicy;
-use ganbaru_handoff::protocol::relay::{
-    MAX_RELAY_MAILBOX_PAGE_MESSAGES, MailboxBinding, RELAY_EXPORTER_BYTES,
-    RELAY_MAILBOX_AUTH_DOMAIN, RELAY_MAILBOX_CLAIM_DOMAIN, RELAY_MAILBOX_CREATE_DOMAIN,
-    RELAY_PROTOCOL_VERSION, RelayDepositOutcome, RelayMailboxEntry, RelayRefusalCode, RelayRequest,
-    RelayResponse, RelaySetupToken, decode_relay_bytes, encode_relay_bytes,
-};
 use ganbaru_sync_contracts::mailbox::{
     ContactRequestBody, ContactResponseBody, MAILBOX_MESSAGE_ID_BYTES, MAX_MAILBOX_MESSAGE_BYTES,
     MailboxError, MailboxId, MailboxMessage, MailboxMessageKind, NewerMailboxMessage,
     OpenedMailboxMessage, SealedMailboxMessage, mailbox_owner_key,
 };
 use ganbaru_sync_contracts::{EncryptionKeyPair, EncryptionPublicKey, MailboxOwnerKeyPair};
+use ganbaru_sync_network::dial::LoopbackPolicy;
+use ganbaru_sync_network::protocol::relay::{
+    MAX_RELAY_MAILBOX_PAGE_MESSAGES, MailboxBinding, RELAY_EXPORTER_BYTES,
+    RELAY_MAILBOX_AUTH_DOMAIN, RELAY_MAILBOX_CLAIM_DOMAIN, RELAY_MAILBOX_CREATE_DOMAIN,
+    RELAY_PROTOCOL_VERSION, RelayDepositOutcome, RelayMailboxEntry, RelayRefusalCode, RelayRequest,
+    RelayResponse, RelaySetupToken, decode_relay_bytes, encode_relay_bytes,
+};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::fmt;

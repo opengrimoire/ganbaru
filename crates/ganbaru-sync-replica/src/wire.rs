@@ -2,10 +2,10 @@
 
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use ganbaru_handoff::protocol::ControlMessage;
-use ganbaru_handoff::protocol::{SyncAsset, SyncAssetKey, SyncSeq};
 use ganbaru_sync::assets::AssetRef;
 use ganbaru_sync_contracts::{Digest32, ProposalRejection, Seq, VersionVector, WriterId};
+use ganbaru_sync_network::protocol::ControlMessage;
+use ganbaru_sync_network::protocol::{SyncAsset, SyncAssetKey, SyncSeq};
 
 /// Error code of a pull the hub can no longer answer because it compacted operations the peer
 /// lacks. The peer stops pulling until it bootstraps from a fresh copy of the vault.

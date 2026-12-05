@@ -27,7 +27,7 @@ internal object SyncNative {
     try {
       registerKeystore(SyncKeystore)
     } catch (error: LinkageError) {
-      Log.e(TAG, "Native key protection is not linked", error)
+      Log.e(TAG, "Native key protection is not enrolled", error)
     }
     true
   }
@@ -57,7 +57,7 @@ internal object SyncNative {
     val json = try {
       runPass(configDir, records)
     } catch (error: LinkageError) {
-      Log.e(TAG, "Native background sync is not linked", error)
+      Log.e(TAG, "Native background sync is not enrolled", error)
       null
     } ?: return PassResult.FAILED
     return parse(json)

@@ -8,18 +8,18 @@ use crate::server::{ConnectionLimits, unix_time_ms};
 use crate::store::{MailboxPolicy, RetentionPolicy};
 use crate::tests::{TempDir, access, admin, open_store, space_id};
 use ganbaru_contacts::PersonKeyPair;
-use ganbaru_handoff::protocol::relay::RelaySetupToken;
-use ganbaru_handoff::protocol::relay::{
-    MailboxBinding, RELAY_CLAIM_DOMAIN, RELAY_MAILBOX_AUTH_DOMAIN, RELAY_MAILBOX_CLAIM_DOMAIN,
-    RELAY_MAILBOX_CREATE_DOMAIN, RELAY_PROTOCOL_VERSION, RelayDepositOutcome, RelayMailboxEntry,
-    RelayRefusalCode, RelayRequest, RelayResponse, decode_relay_bytes, encode_relay_bytes,
-};
-use ganbaru_handoff::protocol::{MAX_CONTROL_BYTES, read_frame};
 use ganbaru_sync_contracts::EncryptionKeyPair;
 use ganbaru_sync_contracts::mailbox::{
     MAX_MAILBOX_MESSAGE_BYTES, MailboxId, MailboxMessage, MailboxMessageKind,
 };
 use ganbaru_sync_contracts::{AdminKeyPair, MailboxOwnerKeyPair, SpaceId};
+use ganbaru_sync_network::protocol::relay::RelaySetupToken;
+use ganbaru_sync_network::protocol::relay::{
+    MailboxBinding, RELAY_CLAIM_DOMAIN, RELAY_MAILBOX_AUTH_DOMAIN, RELAY_MAILBOX_CLAIM_DOMAIN,
+    RELAY_MAILBOX_CREATE_DOMAIN, RELAY_PROTOCOL_VERSION, RelayDepositOutcome, RelayMailboxEntry,
+    RelayRefusalCode, RelayRequest, RelayResponse, decode_relay_bytes, encode_relay_bytes,
+};
+use ganbaru_sync_network::protocol::{MAX_CONTROL_BYTES, read_frame};
 use std::time::Duration;
 use tokio::io::AsyncReadExt;
 
@@ -420,7 +420,7 @@ async fn a_relay_with_mailboxes_turned_off_refuses_existing_mailboxes_at_hello()
 }
 
 async fn write_and_expect_rate_limit(client: &mut Client, message: &[u8]) {
-    ganbaru_handoff::protocol::write_frame(
+    ganbaru_sync_network::protocol::write_frame(
         &mut client.stream,
         &RelayRequest::MailboxDeposit {
             message: encode_relay_bytes(message),

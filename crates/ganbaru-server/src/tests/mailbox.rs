@@ -5,13 +5,13 @@
 use super::{DAY_MS, TempDir, code_of, open_store};
 use crate::limits::SourceKey;
 use crate::store::{MailboxPolicy, RelayStore, RetentionPolicy};
-use ganbaru_handoff::protocol::relay::{
-    MAX_RELAY_MAILBOX_PAGE_MESSAGES, RelayDepositOutcome, RelayRefusalCode, RelaySetupToken,
-};
 use ganbaru_sync_contracts::MailboxOwnerPublicKey;
 use ganbaru_sync_contracts::mailbox::{
     MAILBOX_CLOCK_TOLERANCE_MS, MAX_MAILBOX_MESSAGE_BYTES, MAX_MAILBOX_MESSAGE_LIFETIME_MS,
     MailboxId,
+};
+use ganbaru_sync_network::protocol::relay::{
+    MAX_RELAY_MAILBOX_PAGE_MESSAGES, RelayDepositOutcome, RelayRefusalCode, RelaySetupToken,
 };
 
 const NOW_MS: i64 = 1_800_000_000_000;

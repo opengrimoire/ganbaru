@@ -23,12 +23,6 @@ use crate::relay::{
     RelaySession, RelayTarget, UNMETERED_MAX_ASSET_BYTES, claim_space, claim_space_authorized,
 };
 use crate::tests::{NOW_MS, TestDirectory, VAULT_ID, acquire, add_note};
-use ganbaru_handoff::dial::LoopbackPolicy;
-use ganbaru_handoff::protocol::relay::{
-    RELAY_AUTH_DOMAIN, RELAY_EPOCH_DOMAIN, RELAY_SETUP_TOKEN_LIFETIME, RelayAdminCommand,
-    RelayRefusalCode, RelayRepairDirection, RelayRequest, RelayResponse, RelaySetupToken,
-    encode_relay_bytes,
-};
 use ganbaru_server::identity::RelayIdentity;
 use ganbaru_server::server::{ConnectionLimits, RelayServer, unix_time_ms};
 use ganbaru_server::store::{AuthorizationPolicy, EpochPolicy, RelayStore, RetentionPolicy};
@@ -40,6 +34,12 @@ use ganbaru_sync_contracts::{
     DeviceKind, DeviceRole, EncryptionKeyPair, Enroll, Entry, KeyEnvelope, KeyEpoch, Proposal,
     RelayAccessKeyPair, Sequencing, SetRole, SignedProposal, SpaceKey, WriterId,
     sign_device_proposal, sign_proposal,
+};
+use ganbaru_sync_network::dial::LoopbackPolicy;
+use ganbaru_sync_network::protocol::relay::{
+    RELAY_AUTH_DOMAIN, RELAY_EPOCH_DOMAIN, RELAY_SETUP_TOKEN_LIFETIME, RelayAdminCommand,
+    RelayRefusalCode, RelayRepairDirection, RelayRequest, RelayResponse, RelaySetupToken,
+    encode_relay_bytes,
 };
 use std::collections::BTreeSet;
 use std::path::PathBuf;

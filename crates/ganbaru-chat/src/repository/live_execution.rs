@@ -1,4 +1,4 @@
-//! The live execution read a linked phone pulls from the device that executes a work assignment.
+//! The live execution read an enrolled phone pulls from the device that executes a work assignment.
 //!
 //! The read covers only the turn of the assignment's newest run. Rows are built from an allowlist
 //! of presentation fields with every variable field capped, so request, approval, provider,

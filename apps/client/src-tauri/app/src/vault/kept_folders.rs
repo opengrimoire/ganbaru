@@ -400,21 +400,21 @@ pub(crate) fn put_back_kept_folder_at(
     })
 }
 
-/// Error of a new vault started after a lost database while this Android device is linked. The
-/// vault error formatter recognizes it and asks the user to unlink first.
+/// Error of a new vault started after a lost database while this Android device is enrolled. The
+/// vault error formatter recognizes it and asks the user to leave sync first.
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
-pub(crate) const LINKED_ANDROID_NEW_VAULT_ERROR: &str =
-    "this phone is linked to other devices; unlink it before starting a new vault";
+pub(crate) const ENROLLED_ANDROID_NEW_VAULT_ERROR: &str =
+    "this phone syncs with other devices; remove it from sync before starting a new vault";
 
-/// Refuses starting a new vault in place of the lost one while this Android device is `linked`,
-/// since the linked devices still expect the lost vault here.
+/// Refuses starting a new vault in place of the lost one while this Android device is `enrolled`,
+/// since the enrolled devices still expect the lost vault here.
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
-fn refuse_new_vault_while_linked(
+fn refuse_new_vault_while_enrolled(
     platform: super::encrypted_backup::RestorePlatform,
-    linked: bool,
+    enrolled: bool,
 ) -> Result<(), String> {
-    if platform == super::encrypted_backup::RestorePlatform::Android && linked {
-        return Err(LINKED_ANDROID_NEW_VAULT_ERROR.to_string());
+    if platform == super::encrypted_backup::RestorePlatform::Android && enrolled {
+        return Err(ENROLLED_ANDROID_NEW_VAULT_ERROR.to_string());
     }
     Ok(())
 }
@@ -431,7 +431,7 @@ pub async fn vault_kept_folders(app: tauri::AppHandle) -> Result<Vec<KeptVaultFo
 
 /// Starts a new empty vault in place of the vault whose database is lost and keeps the lost one
 /// whole beside it, through the crash-safe swap of [`start_new_vault_at`]. It is not recorded as
-/// a starter vault, so a first link backs it up like any other vault. A linked phone is refused
+/// a starter vault, so a first enrollment backs it up like any other vault. An enrolled phone is refused
 /// before anything moves.
 #[cfg(target_os = "android")]
 #[tauri::command]
@@ -439,9 +439,9 @@ pub async fn vault_start_new_after_lost_database(
     app: tauri::AppHandle,
 ) -> Result<super::VaultInfo, String> {
     let transition = super::quiescence::reserve_vault_transition()?;
-    refuse_new_vault_while_linked(
+    refuse_new_vault_while_enrolled(
         super::encrypted_backup::PLATFORM,
-        super::encrypted_backup::device_linked(&app)?,
+        super::encrypted_backup::device_enrolled(&app)?,
     )?;
     crate::db::close_all_sqlite_pools_for_restore(&app).await?;
     let target = super::default_vault_path(&app)?;
@@ -469,8 +469,8 @@ pub async fn vault_start_new_after_lost_database(
 
 /// Puts the kept folder `id` back in place of the vault in use and keeps that vault whole beside
 /// it, through the crash-safe swap of [`put_back_kept_folder_at`]. Vault writers and native
-/// runtimes are paused first, and a linked phone is refused before anything moves, since its
-/// linked devices expect the vault in use here.
+/// runtimes are paused first, and an enrolled phone is refused before anything moves, since its
+/// enrolled devices expect the vault in use here.
 #[cfg(target_os = "android")]
 #[tauri::command]
 pub async fn vault_put_back_kept_folder(
@@ -478,9 +478,9 @@ pub async fn vault_put_back_kept_folder(
     id: String,
 ) -> Result<super::VaultInfo, String> {
     let transition = super::quiescence::reserve_vault_transition()?;
-    super::encrypted_backup::refuse_other_vault_while_linked(
+    super::encrypted_backup::refuse_other_vault_while_enrolled(
         super::encrypted_backup::PLATFORM,
-        super::encrypted_backup::device_linked(&app)?,
+        super::encrypted_backup::device_enrolled(&app)?,
     )?;
     let target = super::default_vault_path(&app)?;
     let quiescence = super::quiescence::begin_reserved_quiescence(
@@ -549,14 +549,14 @@ mod tests {
     use std::collections::BTreeMap;
 
     #[test]
-    fn only_a_linked_android_device_is_refused_a_new_vault() {
+    fn only_an_enrolled_android_device_is_refused_a_new_vault() {
         use crate::vault::encrypted_backup::RestorePlatform;
         assert_eq!(
-            refuse_new_vault_while_linked(RestorePlatform::Android, true).unwrap_err(),
-            LINKED_ANDROID_NEW_VAULT_ERROR
+            refuse_new_vault_while_enrolled(RestorePlatform::Android, true).unwrap_err(),
+            ENROLLED_ANDROID_NEW_VAULT_ERROR
         );
-        assert!(refuse_new_vault_while_linked(RestorePlatform::Android, false).is_ok());
-        assert!(refuse_new_vault_while_linked(RestorePlatform::Desktop, true).is_ok());
+        assert!(refuse_new_vault_while_enrolled(RestorePlatform::Android, false).is_ok());
+        assert!(refuse_new_vault_while_enrolled(RestorePlatform::Desktop, true).is_ok());
     }
 
     fn vault_in(name: &str) -> PathBuf {

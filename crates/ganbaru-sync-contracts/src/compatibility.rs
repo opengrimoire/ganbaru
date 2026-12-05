@@ -1,6 +1,6 @@
 //! The version window of one protocol family, and which side a version mismatch asks to update.
 //!
-//! Every family that numbers its versions (the handoff control protocol, the relay protocol,
+//! Every family that numbers its versions (the sync network control protocol, the relay protocol,
 //! the operation format, the vault manifest, mailbox messages, proposals, and discovery
 //! records) accepts the versions between its minimum supported version and its current one
 //! through [`VersionWindow::check`]. A refusal names both versions and the older side, so the

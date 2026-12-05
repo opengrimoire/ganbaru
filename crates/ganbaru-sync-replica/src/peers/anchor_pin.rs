@@ -1,10 +1,10 @@
 //! The device-local anchor pin: which device anchors the vault's authorization log and the
 //! certificate its enrollment recorded.
 //!
-//! The pin is separate from the coordinator pin, which names the device that linked this one
+//! The pin is separate from the coordinator pin, which names the device that enrolled this one
 //! and never moves on a handover. A member follows a handover by rewriting
 //! this pin from the selected log, and dials the anchor at the endpoints the peer book holds for
-//! it, so no device links again. The selected log always wins: the pin only stands in while the
+//! it, so no device enrolls again. The selected log always wins: the pin only stands in while the
 //! log cannot be read, and a pin the log contradicts is replaced.
 
 use std::path::Path;
@@ -13,8 +13,8 @@ use ganbaru_atomic_files::{
     FileAccess, FinalSymlink, create_private_directories, read_regular_file_capped,
     write_file_atomically,
 };
-use ganbaru_handoff::protocol::validate_identifier;
 use ganbaru_sync::AuthorizationView;
+use ganbaru_sync_network::protocol::validate_identifier;
 use serde::{Deserialize, Serialize};
 
 use super::admission::fingerprint_hex;
@@ -39,7 +39,7 @@ struct AnchorPinFile {
 pub struct AnchorPin {
     /// Vault whose log names the anchor.
     pub vault_id: String,
-    /// Handoff device id of the anchor.
+    /// Device id of the anchor.
     pub device_id: String,
     /// Lowercase hex SHA-256 fingerprint of the TLS certificate the anchor's enrollment
     /// recorded, which every dial to it pins.

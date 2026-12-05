@@ -103,7 +103,7 @@
   let activityReadSequence = 0;
 
   /**
-   * Read what other linked devices are focusing on; a failed read shows no activity.
+   * Read what other enrolled devices are focusing on; a failed read shows no activity.
    * Only the newest read applies, so an older read that resolves late cannot restore stale activity.
    */
   async function refreshActivity(): Promise<void> {

@@ -4,7 +4,7 @@
 
 ## Language preference
 
-The preference is `system`, `en`, or `es`, stored as the portable vault preference `preferences.language` and edited in Appearance settings. `system` resolves from the operating system or browser language list: exact supported matches first, then the base language (`es-MX` resolves to `es`), then English. An invalid stored value reads as `system` so a bad value does not fail every boot. Normalization happens only at read, so linked devices never race to write the same correction.
+The preference is `system`, `en`, or `es`, stored as the portable vault preference `preferences.language` and edited in Appearance settings. `system` resolves from the operating system or browser language list: exact supported matches first, then the base language (`es-MX` resolves to `es`), then English. An invalid stored value reads as `system` so a bad value does not fail every boot. Normalization happens only at read, so devices never race to write the same correction.
 
 ## Language selectors
 

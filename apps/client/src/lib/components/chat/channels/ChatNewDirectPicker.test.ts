@@ -140,8 +140,8 @@ describe("ChatNewDirectPicker", () => {
     expect(document.querySelector('button[aria-label="Try again"]')).toBeNull();
   });
 
-  it("asks a linked computer to start the conversation where this device cannot found one, and closes without opening", async () => {
-    api.listPrivateConversations.mockResolvedValue({ ...view, route: "linked_desktop" });
+  it("asks an enrolled computer to start the conversation where this device cannot found one, and closes without opening", async () => {
+    api.listPrivateConversations.mockResolvedValue({ ...view, route: "enrolled_desktop" });
     api.startDirectConversation.mockResolvedValue({ kind: "starting", startId: "ab".repeat(16) });
     await mountPicker();
     row("carol").click();

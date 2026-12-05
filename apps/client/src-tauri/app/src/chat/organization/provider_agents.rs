@@ -77,7 +77,7 @@ impl DeviceProviders {
         })
     }
 
-    /// What this device shares with its linked devices about each provider family it has
+    /// What this device shares with its enrolled devices about each provider family it has
     /// configured: whether it can start the family's work here, with the catalog and the plan
     /// limits it last saw, reduced to their shared canonical form.
     pub(crate) fn read_shared_statuses(

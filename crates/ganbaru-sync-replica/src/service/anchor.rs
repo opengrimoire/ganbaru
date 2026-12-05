@@ -1,10 +1,10 @@
 //! Authority work of a desktop pass beyond the coordinator's own anchoring: proposals a
 //! person asks for on this desktop, taking the anchor from the coordinator, the anchor duties
-//! of a linked desktop that holds it, and the proposals the coordinator holds for such an
+//! of an enrolled desktop that holds it, and the proposals the coordinator holds for such an
 //! anchor.
 //!
 //! The coordinator keeps serving the hub and pairing after a handover, so
-//! members keep dialing it. A linked desktop that anchors collects what the coordinator holds
+//! members keep dialing it. An enrolled desktop that anchors collects what the coordinator holds
 //! through forward requests and sequences it with its own writer.
 
 use super::{Session, SyncHost, acquire, blocking};
@@ -14,14 +14,14 @@ use crate::client::{self, PeerIds, SyncTransport};
 use crate::now_ms;
 use crate::outbox::Outbox;
 use crate::writer::ActiveWriter;
-use ganbaru_handoff::pairing::PairingManager;
-use ganbaru_handoff::protocol::decode_sync_admin_key;
 use ganbaru_sync::{AuthorizationView, ContestEntry};
 use ganbaru_sync_contracts::{
     AdminKeyPair, DeviceKind, DeviceRole, Digest32, Enroll, Entry, KitCode, LateResolution,
     LateRow, ProposalRejection, RecoverySeed, ResolveLate, RowKey, Server, ServerConfig,
     SignedProposal, TableId, VersionVector,
 };
+use ganbaru_sync_network::pairing::PairingManager;
+use ganbaru_sync_network::protocol::decode_sync_admin_key;
 use std::collections::BTreeSet;
 use tokio::sync::oneshot;
 
@@ -29,9 +29,9 @@ use tokio::sync::oneshot;
 /// shows a recovery kit code.
 #[derive(Clone, PartialEq, Eq)]
 pub enum AuthorityAction {
-    /// Seal a handover that makes this linked desktop the anchor.
+    /// Seal a handover that makes this enrolled desktop the anchor.
     TakeAnchor,
-    /// Propose making a linked desktop an admin with the admin key it sent at pairing.
+    /// Propose making an enrolled desktop an admin with the admin key it sent at pairing.
     Promote(String),
     /// Install a new recovery key from the anchor and propose its recovery encryption key and
     /// recovery admin key. The printed kit keeps the lineage.
@@ -48,7 +48,7 @@ pub enum AuthorityAction {
     Remove(String),
     /// Restore or discard one late change, which needs the local writer for a restore.
     ResolveLate(LateDecision),
-    /// Seal a handover to this linked desktop without the anchor, after the anchor is lost.
+    /// Seal a handover to this enrolled desktop without the anchor, after the anchor is lost.
     /// An admin desktop signs with its admin key; any other enrolled desktop signs with the
     /// recovery admin key the kit code derives, and then promotes itself to admin.
     ForceAnchor(ForceRequest),
@@ -239,7 +239,7 @@ impl AuthorityRequest {
     }
 }
 
-/// A forward request of a linked device, with where the proposals it collects go.
+/// A forward request of an enrolled device, with where the proposals it collects go.
 pub struct ForwardRequest {
     pub device_id: String,
     pub settled: Vec<(Digest32, ProposalRejection)>,
@@ -419,8 +419,8 @@ impl<H: SyncHost> Session<'_, H> {
         Ok(AuthorityAnswer::Proposed)
     }
 
-    /// Runs one proposal action. `vault_id` names the vault whose linked devices the
-    /// coordinator holds; a promotion needs the admin key a linked desktop sent at pairing, so
+    /// Runs one proposal action. `vault_id` names the vault whose enrolled devices the
+    /// coordinator holds; a promotion needs the admin key an enrolled desktop sent at pairing, so
     /// only the coordinator promotes.
     pub async fn propose_action(
         &self,
@@ -498,14 +498,14 @@ impl<H: SyncHost> Session<'_, H> {
                     );
                 }
                 let peer = manager
-                    .linked_peers_for(vault_id)?
+                    .enrolled_peers_for(vault_id)?
                     .into_iter()
                     .find(|peer| peer.device_id == *device_id)
-                    .ok_or_else(|| "the device is not linked to this vault".to_string())?;
+                    .ok_or_else(|| "the device is not enrolled in this vault".to_string())?;
                 let key = peer
                     .sync_admin_key
                     .as_deref()
-                    .ok_or_else(|| "only a linked desktop can become an admin".to_string())?;
+                    .ok_or_else(|| "only an enrolled desktop can become an admin".to_string())?;
                 let key = decode_sync_admin_key(key)?;
                 self.queue_proposal(&admin, authority::promote_entry(device_id, key))
                     .await?;
@@ -687,7 +687,7 @@ impl<H: SyncHost> Session<'_, H> {
         Ok(AuthorityAnswer::Anchored(revision))
     }
 
-    /// Forces the anchor to this linked desktop after the anchor is lost or stolen, without its
+    /// Forces the anchor to this enrolled desktop after the anchor is lost or stolen, without its
     /// stored vector, so operations only the lost anchor stored can become provisional again.
     /// With `kit`, the recovery admin key it derives signs the handover, the removal of the old
     /// anchor, and this desktop's promotion to admin when it is not one, and is dropped at once;
@@ -832,7 +832,7 @@ impl<H: SyncHost> Session<'_, H> {
         Ok(AuthorityAnswer::Contested(revision))
     }
 
-    /// The anchor duties of a linked desktop: reports the final rejections of the last
+    /// The anchor duties of an enrolled desktop: reports the final rejections of the last
     /// forward and collects what the coordinator holds, sequences it, and sequences this
     /// desktop's own outbox. Returns whether it sealed anything, which the coordinator learns
     /// on the next exchange. The rejections live in memory only: after a restart the

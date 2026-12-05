@@ -16,9 +16,6 @@ use crate::quarantine::PullSkips;
 use crate::recovery::{RecoveredRow, RecoveryRestorers, RestoreFuture};
 use crate::writer::{ActiveWriter, SuccessorPlan, create_writer};
 use ganbaru_db::DatabasePoolRegistry;
-use ganbaru_handoff::protocol::{
-    ControlMessage, MemberEndpoint, PROTOCOL_VERSION, SYNC_PAGE_BYTES, SyncRefusalCode,
-};
 use ganbaru_quick_notes::images;
 use ganbaru_sync::assets::AssetRef;
 use ganbaru_sync::local;
@@ -31,6 +28,9 @@ use ganbaru_sync_contracts::{
     AdminKeyPair, DeviceKeyPair, DeviceKind, ProposalRejection, RecoverySeed, SignedCertificate,
     VersionVector, WriterCertificate, WriterId, WriterKeyPair, device_id_for_fingerprint,
     sign_certificate,
+};
+use ganbaru_sync_network::protocol::{
+    ControlMessage, MemberEndpoint, PROTOCOL_VERSION, SYNC_PAGE_BYTES, SyncRefusalCode,
 };
 use sha2::{Digest as _, Sha256};
 use sqlx::{SqliteConnection, SqlitePool};
@@ -588,7 +588,7 @@ fn contact_source(contact: HubContact) -> HubContactSource {
         if vault_id == VAULT_ID {
             Ok(contact.clone())
         } else {
-            Err("no linked device uses this vault".to_string())
+            Err("no enrolled device uses this vault".to_string())
         }
     })
 }
@@ -851,7 +851,7 @@ fn wait_returns_once_the_hub_stores_new_operations() {
 #[test]
 fn own_vault_hubs_answer_their_build_and_record_the_build_a_hello_reports() {
     use crate::peer_builds::HubBuildNotes;
-    use ganbaru_handoff::protocol::{BuildPlatform, PeerBuild};
+    use ganbaru_sync_network::protocol::{BuildPlatform, PeerBuild};
     block_on(async {
         let mut hub_replica = Replica::new("hub-builds", HUB_DEVICE).await;
         hub_replica.seal_note("note-hub").await;
@@ -1173,7 +1173,7 @@ fn a_fork_inside_compacted_operations_is_refused_as_a_bootstrap() {
 }
 
 #[test]
-fn hub_refuses_foreign_geneses_unlinked_writers_and_other_vaults() {
+fn hub_refuses_foreign_geneses_removed_writers_and_other_vaults() {
     block_on(async {
         let mut hub_replica = Replica::new("hub-refuse", HUB_DEVICE).await;
         let mut phone = Replica::new("phone-refuse", PHONE_DEVICE).await;
@@ -1218,7 +1218,7 @@ fn hub_refuses_foreign_geneses_unlinked_writers_and_other_vaults() {
             .await
             .expect("remove the phone");
         // A removed device reaches no hub service, so nothing past the cutoff arrives from it.
-        phone.seal_note("note-after-unlink").await;
+        phone.seal_note("note-after-removal").await;
         let error = phone
             .exchange(&transport, &phone_ids())
             .await
@@ -1226,7 +1226,7 @@ fn hub_refuses_foreign_geneses_unlinked_writers_and_other_vaults() {
         assert!(error.contains("member_removed"), "{error}");
         assert_eq!(hub_replica.stored().await.get(&phone.writer.id()), cutoff);
         hub_replica.apply().await;
-        assert!(!hub_replica.has_note("note-after-unlink").await);
+        assert!(!hub_replica.has_note("note-after-removal").await);
         hub_replica.close().await;
         phone.close().await;
     });

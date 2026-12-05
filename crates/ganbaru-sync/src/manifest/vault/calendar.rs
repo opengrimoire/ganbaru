@@ -1398,7 +1398,7 @@ pub const TASK_EVENT_LINKS: TableSpec = TableSpec {
     ..BASE
 };
 
-/// The Calendar domain manifest. Linked replicas write Calendar rows like the owner.
+/// The Calendar domain manifest. Enrolled replicas write Calendar rows like the owner.
 pub const DOMAIN: DomainManifest = DomainManifest {
     name: DOMAIN_NAME,
     table_ids: TableIdRange {

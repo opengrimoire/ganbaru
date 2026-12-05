@@ -780,8 +780,8 @@ pub async fn collaboration_answer_transfer<R: Runtime>(
             .map(|stored| stored.offer.space)
             .ok_or_else(|| CollaborationError::Refused("no open offer has this id".to_string()))?;
         let vault_id = crate::vault::active_vault_id(&app)?;
-        let mut endpoints = crate::vault::handoff::sync_listener_endpoints(&app)
-            .map_err(CollaborationError::Failed)?;
+        let mut endpoints =
+            crate::sync::lan::sync_listener_endpoints(&app).map_err(CollaborationError::Failed)?;
         endpoints.truncate(MAX_TRANSFER_ENDPOINTS);
         Some(TakingDevice {
             device_id: own_device_id(&app)?,

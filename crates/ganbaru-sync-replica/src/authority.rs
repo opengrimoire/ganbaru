@@ -21,10 +21,6 @@ use crate::relay::relay_timely;
 use crate::service::ProposalOrigin;
 use crate::service::blocking;
 use ganbaru_contacts::PersonKeyPair;
-use ganbaru_handoff::discovery::DiscoveryKey;
-use ganbaru_handoff::protocol::{
-    DeviceKind as HandoffDeviceKind, MAX_SYNC_FORWARDED_PROPOSALS, encode_sync_proposal,
-};
 use ganbaru_sync::{
     AuthorizationView, ContestEntry, ContestRejection, Engine, HandoverPoint, LocalWriter,
     SpaceContext, SpaceKeyHolder,
@@ -36,6 +32,10 @@ use ganbaru_sync_contracts::{
     Proposal, ProposalRejection, RecoveryKey, RecoveryPublicKeys, RecoverySeed, Remove, SetRole,
     SignedCharter, SignedProposal, SpaceId, VersionVector, sign_charter, sign_device_proposal,
     sign_proposal,
+};
+use ganbaru_sync_network::discovery::DiscoveryKey;
+use ganbaru_sync_network::protocol::{
+    DeviceKind as NetworkDeviceKind, MAX_SYNC_FORWARDED_PROPOSALS, encode_sync_proposal,
 };
 use sqlx::{SqliteConnection, SqlitePool};
 
@@ -57,7 +57,7 @@ pub static RECOVERY_KIT_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const
 
 /// Reads the anchor keys of a vault, creating each missing one once. Only founding a charter
 /// calls this. `stored_kit` is the kit the vault database keeps, as for a kit created before the
-/// vault linked, and founds the space as it is. Without one, a kit that waits unsaved in the key
+/// vault enrolled, and founds the space as it is. Without one, a kit that waits unsaved in the key
 /// store founds it, and otherwise a new kit is created and waits for the user to save it. The
 /// caller stores the returned kit's public keys in the vault database. Key stores may block, so
 /// callers run this off the async runtime.
@@ -128,11 +128,11 @@ pub fn read_admin_key(
 
 /// What the first anchor founds a space with besides its keys.
 pub struct Founding<'a> {
-    /// Handoff device id of the anchor.
+    /// Device id of the anchor.
     pub device_id: &'a str,
     /// Fingerprint of the TLS certificate the anchor presents.
     pub tls_fingerprint: [u8; TLS_FINGERPRINT_BYTES],
-    /// Discovery key the vault's linked devices share.
+    /// Discovery key the vault's enrolled devices share.
     pub discovery_key: [u8; DISCOVERY_KEY_BYTES],
     /// Vault owner's person key, which signs the charter.
     pub person: &'a PersonKeyPair,
@@ -228,7 +228,7 @@ async fn acquire(pool: &SqlitePool) -> Result<sqlx::pool::PoolConnection<sqlx::S
         .map_err(|error| format!("acquire sync connection: {error}"))
 }
 
-/// A linked device the anchor enrolls as a member.
+/// An enrolled device the anchor enrolls as a member.
 pub struct Enrollment {
     pub device_id: String,
     pub device_key: DevicePublicKey,
@@ -237,16 +237,16 @@ pub struct Enrollment {
     pub device_kind: DeviceKind,
 }
 
-/// The authorization form factor of a handoff device kind. An unknown kind enrolls as mobile,
+/// The authorization form factor of a LAN device kind. An unknown kind enrolls as mobile,
 /// which can never hold an admin role.
-pub fn device_kind(kind: HandoffDeviceKind) -> DeviceKind {
+pub fn device_kind(kind: NetworkDeviceKind) -> DeviceKind {
     match kind {
-        HandoffDeviceKind::Computer => DeviceKind::Desktop,
-        HandoffDeviceKind::Phone | HandoffDeviceKind::Unknown => DeviceKind::Mobile,
+        NetworkDeviceKind::Computer => DeviceKind::Desktop,
+        NetworkDeviceKind::Phone | NetworkDeviceKind::Unknown => DeviceKind::Mobile,
     }
 }
 
-/// The entry that enrolls a linked device as a member.
+/// The entry that enrolls an enrolled device as a member.
 pub fn enroll_entry(enrollment: Enrollment) -> Entry {
     Entry::Enroll(Enroll {
         device_id: enrollment.device_id,
@@ -277,19 +277,19 @@ pub fn remove_entry(device_id: &str) -> Entry {
     })
 }
 
-/// The membership changes a reconciliation of linked devices with the space wants.
+/// The membership changes a reconciliation of enrolled devices with the space wants.
 #[derive(Default)]
 pub struct Reconciliation {
-    /// Linked devices the space does not know.
+    /// Enrolled devices the space does not know.
     pub enroll: Vec<Enrollment>,
-    /// Enrolled devices that are no longer linked.
+    /// Enrolled devices that are no longer enrolled.
     pub remove: Vec<String>,
 }
 
 /// Places a proposal signed by `admin` in the outbox for each change of `changes` that no
 /// proposal exists for yet, waiting or finally rejected, matched by change kind and device id.
 /// A finally rejected change is not proposed again while its rejection stays in the outbox, so
-/// a removed device that links again stays removed. An outbox full of waiting proposals leaves
+/// a removed device that enrolls again stays removed. An outbox full of waiting proposals leaves
 /// the remaining changes for a later pass instead of failing it. Returns how many proposals it
 /// added.
 pub fn queue_reconciliation(
@@ -373,7 +373,7 @@ pub async fn sequence(
     .await
 }
 
-/// [`sequence`] on a linked anchor: a removal's cutoffs cover at least `covered`, the stored
+/// [`sequence`] on an enrolled anchor: a removal's cutoffs cover at least `covered`, the stored
 /// vector the coordinator last reported, since the anchor may store less of a device it
 /// quarantined than the coordinator and members already applied. A device key entry of a device
 /// in `quarantined` is refused, so a device this installation distrusts receives no envelope.
@@ -527,7 +527,7 @@ pub async fn sequence_outbox(
 /// A single proposal larger than this still travels alone.
 const FORWARD_BUDGET_BYTES: usize = 768 * 1024;
 
-/// On a hub that is not the anchor, answers a proposal a linked device sent: the revision when
+/// On a hub that is not the anchor, answers a proposal an enrolled device sent: the revision when
 /// the selected chain holds it, the final rejection the anchor gave it, `NewerEntry` while the
 /// anchor's Ganbaru is older than it, or `NotAnchor` after keeping it in the outbox for the
 /// anchor to collect. A full outbox keeps nothing, and the sender keeps the proposal in its own
@@ -835,9 +835,9 @@ pub fn forget_recovery_seed(
 
 /// Deletes the recovery seed of a vault without a sync space once the user saved its kit. The
 /// seed is kept unless `stored`, the kit keys the vault database keeps for charter creation at
-/// first link, are the keys it derives, because forgetting it could leave a founding kit nobody
+/// first enrollment, are the keys it derives, because forgetting it could leave a founding kit nobody
 /// holds. Key stores may block, so callers run this off the async runtime.
-pub fn forget_unlinked_recovery_seed(
+pub fn forget_unsynced_recovery_seed(
     keys: &dyn SyncKeyStore,
     vault_id: &str,
     stored: Option<RecoveryPublicKeys>,
@@ -944,13 +944,13 @@ pub fn recovery_enrollment(
 }
 
 /// The enrolled devices other than `own_device_id`, the anchor, and servers that are not removed and
-/// for which `unlinked` is true. An admin hub proposes their removal. Only an explicit unlink
-/// counts: a device can join through an anchor server without ever linking to this hub, so an
-/// absent link is not a removal.
-pub fn unlinked_devices(
+/// for which `removed` is true. An admin hub proposes their removal. Only an explicit removal
+/// counts: a device can join through an anchor server without ever pairing with this hub, so an
+/// absent pairing is not a removal.
+pub fn unpaired_devices(
     view: &AuthorizationView,
     own_device_id: &str,
-    unlinked: impl Fn(&str) -> bool,
+    removed: impl Fn(&str) -> bool,
 ) -> Vec<String> {
     view.devices
         .iter()
@@ -959,22 +959,22 @@ pub fn unlinked_devices(
                 && device.kind != DeviceKind::Server
                 && device.device_id != view.anchor_device_id
                 && device.device_id != own_device_id
-                && unlinked(&device.device_id)
+                && removed(&device.device_id)
         })
         .map(|device| device.device_id.clone())
         .collect()
 }
 
-/// The devices the selected log removed that `linked` still reports as linked. The coordinator
-/// unlinks them, so pairing never serves a device the log removed, whichever admin proposed the
+/// The devices the selected log removed that `enrolled` still reports as enrolled. The coordinator
+/// removes them, so pairing never serves a device the log removed, whichever admin proposed the
 /// removal.
-pub fn removed_linked_devices(
+pub fn removed_paired_devices(
     view: &AuthorizationView,
-    linked: impl Fn(&str) -> bool,
+    enrolled: impl Fn(&str) -> bool,
 ) -> Vec<String> {
     view.devices
         .iter()
-        .filter(|device| device.removed_revision.is_some() && linked(&device.device_id))
+        .filter(|device| device.removed_revision.is_some() && enrolled(&device.device_id))
         .map(|device| device.device_id.clone())
         .collect()
 }

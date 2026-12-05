@@ -190,7 +190,7 @@ export const collaboration = {
     block: {
       not_shareable: "Este elemento no se puede compartir",
       desktop_only: "Continúa en una computadora para compartir esto o cambiar quién tiene acceso",
-      no_linked_desktop: "Vincula una computadora para iniciar conversaciones privadas desde este teléfono",
+      no_enrolled_desktop: "Añade una computadora a la sincronización para iniciar conversaciones privadas desde este teléfono",
       child_spaces_closed: "Todos en el elemento superior tienen acceso, así que esto no se puede compartir por separado",
       not_parent_owner: "Solo el propietario del elemento superior puede compartir esto por separado",
       parent_anchored_elsewhere: "Comparte esto desde la computadora que compartió el elemento superior",

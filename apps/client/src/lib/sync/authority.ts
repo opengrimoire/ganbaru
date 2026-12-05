@@ -97,8 +97,8 @@ export function syncOwnDevice(authority: SyncAuthorityView): SyncAuthorityDevice
  *
  * Quarantine is local to this installation, so any device may use it on another live device
  * that is not the anchor. Removal and promotion are admin proposals, so they need an admin
- * desktop and a space that is not frozen. The coordinator removes linked devices by unlinking
- * them, so it proposes removal only for a server, and it is the only installation that
+ * desktop and a space that is not frozen. The coordinator removes enrolled devices from its own
+ * pairing record, so it proposes removal only for a server, and it is the only installation that
  * promotes, since it holds the admin keys sent at pairing. It never promotes the anchor, whose
  * role only the anchor, the printed kit, or a recovery key can change.
  */
@@ -128,7 +128,7 @@ export function syncDeviceActions(context: SyncAuthorityContext, device: SyncAut
 }
 
 /**
- * Whether this installation deals with the anchor directly: a linked desktop, or a coordinator
+ * Whether this installation deals with the anchor directly: an enrolled desktop, or a coordinator
  * whose anchor is a server, which it reaches like any other device.
  */
 function reachesAnchorDirectly(context: SyncAuthorityContext): boolean {
@@ -137,7 +137,7 @@ function reachesAnchorDirectly(context: SyncAuthorityContext): boolean {
 }
 
 /** Whether this is a desktop beside the anchor, enrolled and live, that does not hold it. */
-function linkedDesktopBesideAnchor(context: SyncAuthorityContext): boolean {
+function enrolledDesktopBesideAnchor(context: SyncAuthorityContext): boolean {
   const own = syncOwnDevice(context.authority);
   return !context.mobileLayout
     && reachesAnchorDirectly(context)
@@ -148,7 +148,7 @@ function linkedDesktopBesideAnchor(context: SyncAuthorityContext): boolean {
 }
 
 /** Whether this is a desktop beside the anchor, enrolled even if since removed, that does not hold it. */
-function linkedDesktopInContest(context: SyncAuthorityContext): boolean {
+function enrolledDesktopInContest(context: SyncAuthorityContext): boolean {
   const own = syncOwnDevice(context.authority);
   return !context.mobileLayout
     && reachesAnchorDirectly(context)
@@ -157,22 +157,22 @@ function linkedDesktopInContest(context: SyncAuthorityContext): boolean {
     && !own.anchor;
 }
 
-/** Whether this linked admin desktop may take the anchor in a planned handover. */
+/** Whether this enrolled admin desktop may take the anchor in a planned handover. */
 export function canTakeSyncAnchor(context: SyncAuthorityContext): boolean {
   return adminHere(context)
     && !context.authority.frozen
-    && linkedDesktopBesideAnchor(context);
+    && enrolledDesktopBesideAnchor(context);
 }
 
 /**
- * Whether this linked admin desktop may sign a forced handover to itself because the anchor
+ * Whether this enrolled admin desktop may sign a forced handover to itself because the anchor
  * stopped answering. A pause for an earlier handover does not block it, since a lost anchor
  * may be what left the space paused.
  */
 export function canForceSyncAnchor(context: SyncAuthorityContext): boolean {
   return adminHere(context)
     && context.anchorUnreachableSinceMs !== null
-    && linkedDesktopBesideAnchor(context);
+    && enrolledDesktopBesideAnchor(context);
 }
 
 /** The anchor's enrolled entry, when it is another live device this installation could quarantine. */
@@ -222,10 +222,10 @@ export function canRotateSyncRecoveryKit(context: SyncAuthorityContext): boolean
 
 /**
  * How this desktop may use a recovery kit, or null when it may not. An enrolled desktop that is
- * not an admin yet proposes its promotion while its last exchange reached the anchor; a linked
+ * not an admin yet proposes its promotion while its last exchange reached the anchor; an enrolled
  * one forces the handover to itself once the anchor stopped answering. A desktop that is not
  * enrolled cannot use a kit, since the forced anchor must already be an enrolled device. When a
- * contest offers the kit, any linked enrolled desktop that is not the anchor, admin or not,
+ * contest offers the kit, any enrolled desktop that is not the anchor, admin or not,
  * forces the handover with it, even one a losing branch removed, since the kit may continue from
  * before that removal.
  */
@@ -234,9 +234,9 @@ export function syncRecoveryKitUse(
   state: SyncState,
   kitContested = false,
 ): SyncKitUse | null {
-  if (kitContested && linkedDesktopInContest(context)) return "force";
+  if (kitContested && enrolledDesktopInContest(context)) return "force";
   if (context.authority.ownIsAdmin) return null;
-  if (context.anchorUnreachableSinceMs !== null) return linkedDesktopBesideAnchor(context) ? "force" : null;
+  if (context.anchorUnreachableSinceMs !== null) return enrolledDesktopBesideAnchor(context) ? "force" : null;
   const own = syncOwnDevice(context.authority);
   const proposing = !context.mobileLayout
     && !context.authority.frozen
@@ -396,7 +396,7 @@ export function syncLateChangeKey(change: SyncLateChange): string {
 
 /**
  * Says since when no pass reached the anchor, or returns null while it answers. The status
- * tracks this on linked devices and on a coordinator whose anchor is a server.
+ * tracks this on enrolled devices and on a coordinator whose anchor is a server.
  */
 export function syncAnchorUnreachableLine(
   t: Translate,
@@ -409,11 +409,11 @@ export function syncAnchorUnreachableLine(
 }
 
 /**
- * Whether this device may be told to take over the anchor after a long wait: a linked admin
+ * Whether this device may be told to take over the anchor after a long wait: an enrolled admin
  * desktop beside the anchor, the only kind of device that can act on it.
  */
 export function canSuggestSyncHandover(context: SyncAuthorityContext | null): boolean {
-  return context !== null && adminHere(context) && linkedDesktopBesideAnchor(context);
+  return context !== null && adminHere(context) && enrolledDesktopBesideAnchor(context);
 }
 
 /** What the interface says about changes the anchor has not confirmed storing. */

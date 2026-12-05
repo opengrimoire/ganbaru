@@ -18,7 +18,7 @@ export type FocusActivityState = (typeof FOCUS_ACTIVITY_STATES)[number];
 /** Sync change topic the Focus post-apply hook reports for applied runs and activity rows. */
 export const FOCUS_SYNC_TOPIC = "focus";
 
-/** A fresh Focus activity row of another linked device. */
+/** A fresh Focus activity row of another enrolled device. */
 export interface FocusOtherDeviceActivity {
   device: SyncDeviceRef;
   state: FocusActivityState;
@@ -62,7 +62,7 @@ export function focusActivityChanged(tables: readonly string[]): boolean {
 }
 
 /**
- * Describes what another device is doing, naming it from its linked-device record.
+ * Describes what another device is doing, naming it from its enrolled device record.
  * @param t Typed translator.
  * @param activity A fresh activity row.
  */

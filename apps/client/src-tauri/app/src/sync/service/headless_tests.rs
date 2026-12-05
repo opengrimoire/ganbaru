@@ -1,10 +1,10 @@
 use super::SyncRuntime;
 use crate::sync::host::{HeadlessHost, SyncHost};
 use crate::sync::hub::{HubContact, HubStability, HubVault, OpenHubVault, SyncHub};
+use crate::sync::lan::pairing::CoordinatorContact;
+use crate::sync::lan::pairing::{PairingManager, PinnedCharter};
+use crate::sync::lan::transport::tests::{LocalPair, TestDirectory};
 use crate::sync::status::{SyncErrorCode, SyncState};
-use crate::vault::handoff::pairing::CoordinatorContact;
-use crate::vault::handoff::pairing::{PairingManager, PinnedCharter};
-use crate::vault::handoff::transport::tests::{LocalPair, TestDirectory};
 use crate::vault::process_managers::ProcessManagers;
 use ganbaru_contacts::PersonKeyPair;
 use ganbaru_db::DatabasePoolRegistry;
@@ -44,7 +44,7 @@ const VAULT_ID: &str = "vault-1";
 
 /// The device id the pairing identity under `config_dir` derives.
 fn installation_device(config_dir: &Path) -> String {
-    ganbaru_handoff::pairing::ensure_device_identity(config_dir).expect("device id")
+    ganbaru_sync_network::pairing::ensure_device_identity(config_dir).expect("device id")
 }
 
 /// The TLS certificate fingerprint of the pairing identity under `config_dir`.
@@ -234,7 +234,7 @@ async fn hub_vault(
     let founding = Founding {
         device_id: &coordinator,
         tls_fingerprint: installation_fingerprint(desktop_config),
-        discovery_key: [7; ganbaru_handoff::protocol::DISCOVERY_KEY_BYTES],
+        discovery_key: [7; ganbaru_sync_network::protocol::DISCOVERY_KEY_BYTES],
         person,
         now_ms: now,
     };
@@ -297,7 +297,7 @@ fn serving_hub(pool: SqlitePool, assets: PathBuf, device_id: &str) -> SyncHub {
         })
     });
     let contact = HubContact {
-        members: vec![ganbaru_handoff::protocol::MemberEndpoint {
+        members: vec![ganbaru_sync_network::protocol::MemberEndpoint {
             device_id: "device-hub".to_string(),
             endpoint: "192.168.1.20:43821".to_string(),
             observed_ms: 1,
@@ -307,7 +307,7 @@ fn serving_hub(pool: SqlitePool, assets: PathBuf, device_id: &str) -> SyncHub {
         .with_contact(Arc::new(move |_: &str| Ok(contact.clone())))
 }
 
-/// Makes the linked vault active on the phone with a note of its own and the hub's charter, as
+/// Makes the synced vault active on the phone with a note of its own and the hub's charter, as
 /// the vault bundle delivers it, and stores the person key where the phone keeps it.
 async fn phone_vault(
     config_dir: &Path,
@@ -401,7 +401,7 @@ async fn headless_pass_converges_with_the_hub_and_runs_hooks() {
             &hub_space.coordinator,
         )),
         PinnedCharter {
-            charter: ganbaru_handoff::protocol::encode_sync_charter(&hub_space.charter),
+            charter: ganbaru_sync_network::protocol::encode_sync_charter(&hub_space.charter),
             person_key: person.public_key().to_text(),
         },
     )
@@ -531,7 +531,7 @@ async fn a_failed_apply_still_runs_proposal_actions() {
             &hub_space.coordinator,
         )),
         PinnedCharter {
-            charter: ganbaru_handoff::protocol::encode_sync_charter(&hub_space.charter),
+            charter: ganbaru_sync_network::protocol::encode_sync_charter(&hub_space.charter),
             person_key: person.public_key().to_text(),
         },
     )
@@ -686,7 +686,7 @@ async fn a_member_gives_a_coordinator_its_log_removed_record_exchange_only() {
             .with_stability(stability.clone()),
         ),
         PinnedCharter {
-            charter: ganbaru_handoff::protocol::encode_sync_charter(&hub_space.charter),
+            charter: ganbaru_sync_network::protocol::encode_sync_charter(&hub_space.charter),
             person_key: person.public_key().to_text(),
         },
     )
@@ -720,7 +720,7 @@ async fn a_member_gives_a_coordinator_its_log_removed_record_exchange_only() {
         .await;
     let live = Mutex::new(Weak::new());
     let gate = tokio::sync::Mutex::new(());
-    for label in ["the priming pass", "the linked pass"] {
+    for label in ["the priming pass", "the enrolled pass"] {
         let host = open_host();
         let pass = tokio::time::timeout(
             PASS_WAIT,
@@ -732,7 +732,7 @@ async fn a_member_gives_a_coordinator_its_log_removed_record_exchange_only() {
         assert_eq!(pass.status.state(), SyncState::Idle, "{:?}", pass.status);
     }
     let hub_ops = count_rows(&hub_pool, "SELECT COUNT(*) FROM sync_ops").await;
-    assert!(hub_ops > 1, "the linked passes pushed the phone writer");
+    assert!(hub_ops > 1, "the enrolled passes pushed the phone writer");
 
     // The laptop forces the anchor to itself with the recovery kit, which removes the old
     // anchor, and its records reach the phone before they reach the coordinator.
@@ -909,8 +909,8 @@ async fn a_member_gives_a_coordinator_its_log_removed_record_exchange_only() {
         &hub_space.coordinator,
     );
     let answer = removed_hub
-        .respond(ganbaru_handoff::protocol::ControlMessage::SyncHello {
-            protocol_version: ganbaru_handoff::protocol::PROTOCOL_VERSION,
+        .respond(ganbaru_sync_network::protocol::ControlMessage::SyncHello {
+            protocol_version: ganbaru_sync_network::protocol::PROTOCOL_VERSION,
             space_id: ganbaru_sync_contracts::SpaceId::personal(VAULT_ID).to_hex(),
             device_id: installation_device(pair.phone_config_dir()),
             manifest_version: engine.manifest().version,
@@ -923,7 +923,7 @@ async fn a_member_gives_a_coordinator_its_log_removed_record_exchange_only() {
     assert!(
         matches!(
             &answer,
-            ganbaru_handoff::protocol::ControlMessage::Error { code, .. }
+            ganbaru_sync_network::protocol::ControlMessage::Error { code, .. }
                 if code == ganbaru_sync_replica::hub::HUB_REMOVED
         ),
         "{answer:?}"
@@ -966,7 +966,7 @@ async fn headless_pass_waits_for_the_pass_gate() {
 }
 
 #[tokio::test]
-async fn the_headless_host_never_resurrects_a_pin_the_runtime_unlinked() {
+async fn the_headless_host_never_resurrects_a_pin_the_runtime_removed() {
     let pair = LocalPair::start_with_hub(None).await;
     pair.enroll().await;
     let config_dir = pair.phone_config_dir();
@@ -989,15 +989,15 @@ async fn the_headless_host_never_resurrects_a_pin_the_runtime_unlinked() {
 
     managers
         .pairing()
-        .unlink()
-        .expect("unlink through the runtime");
+        .leave()
+        .expect("leave through the runtime");
 
     assert!(
         host.pairing()
             .coordinator_pin()
             .expect("read pin")
             .is_none(),
-        "the host sees the unlink"
+        "the host sees the device leave"
     );
     let recorded = host
         .pairing()
@@ -1029,7 +1029,7 @@ async fn the_headless_host_never_resurrects_a_pin_the_runtime_unlinked() {
             .coordinator_pin()
             .expect("read saved pin")
             .is_none(),
-        "the saved state keeps the unlink"
+        "the saved state keeps the device out of sync"
     );
 }
 
@@ -1081,8 +1081,8 @@ async fn a_stopped_live_runtime_fails_the_delegation() {
 
 /// A phone enrolled with a local hub, its managers sealing with `wrapper`, and a headless host
 /// on them.
-async fn linked_phone_host(
-    wrapper: Arc<ganbaru_handoff::key_wrap::TestKeyWrapper>,
+async fn enrolled_phone_host(
+    wrapper: Arc<ganbaru_sync_network::key_wrap::TestKeyWrapper>,
 ) -> (LocalPair, ProcessManagers, HeadlessHost) {
     let pair = LocalPair::start_with_hub(None).await;
     pair.enroll().await;
@@ -1097,13 +1097,13 @@ async fn linked_phone_host(
     let managers = ProcessManagers::with_key_wrapper(wrapper);
     managers.load_pairing(config_dir).expect("load pairing");
     let host = HeadlessHost::open_with(config_dir, &managers).expect("open headless host");
-    assert!(host.pairing().has_links().expect("links"));
+    assert!(host.pairing().has_enrollments().expect("enrollments"));
     (pair, managers, host)
 }
 
 /// Seals the key `reference` of `vault_id` into `directory` under the app config directory.
 fn seal_vault_key(
-    wrapper: &dyn ganbaru_handoff::key_wrap::KeyWrapper,
+    wrapper: &dyn ganbaru_sync_network::key_wrap::KeyWrapper,
     config_dir: &Path,
     directory: &str,
     vault_id: &str,
@@ -1112,9 +1112,9 @@ fn seal_vault_key(
     let path = config_dir
         .join(directory)
         .join(format!("{}.key", reference.replace(':', "-")));
-    ganbaru_handoff::key_wrap::write_protected_file(
+    ganbaru_sync_network::key_wrap::write_protected_file(
         wrapper,
-        &ganbaru_handoff::key_wrap::vault_keys_alias(vault_id),
+        &ganbaru_sync_network::key_wrap::vault_keys_alias(vault_id),
         reference,
         &path,
         b"private key",
@@ -1124,11 +1124,11 @@ fn seal_vault_key(
 }
 
 #[tokio::test]
-async fn a_failed_pass_without_a_recorded_key_loss_keeps_the_phone_linked() {
+async fn a_failed_pass_without_a_recorded_key_loss_keeps_the_phone_enrolled() {
     // A pass error can carry any text from the hub, including the lost-key message, so the
     // hook reads only the losses the key wrapper recorded and takes no error text at all.
-    let wrapper = Arc::new(ganbaru_handoff::key_wrap::TestKeyWrapper::default());
-    let (pair, _managers, host) = linked_phone_host(wrapper.clone()).await;
+    let wrapper = Arc::new(ganbaru_sync_network::key_wrap::TestKeyWrapper::default());
+    let (pair, _managers, host) = enrolled_phone_host(wrapper.clone()).await;
     let device_key = seal_vault_key(
         wrapper.as_ref(),
         pair.phone_config_dir(),
@@ -1137,17 +1137,17 @@ async fn a_failed_pass_without_a_recorded_key_loss_keeps_the_phone_linked() {
         &device_key_reference(pair.phone_config_dir(), VAULT_ID),
     );
     host.recover_lost_keys().await;
-    assert!(host.pairing().has_links().expect("links"));
+    assert!(host.pairing().has_enrollments().expect("enrollments"));
     assert!(device_key.exists());
 }
 
 #[tokio::test]
-async fn a_recorded_vault_key_loss_unlinks_and_removes_only_that_vaults_keys() {
-    use ganbaru_handoff::key_wrap::{
+async fn a_recorded_vault_key_loss_leaves_sync_and_removes_only_that_vaults_keys() {
+    use ganbaru_sync_network::key_wrap::{
         KeyWrapper, is_key_protection_lost, read_protected_file, vault_keys_alias,
     };
-    let wrapper = Arc::new(ganbaru_handoff::key_wrap::TestKeyWrapper::default());
-    let (pair, managers, host) = linked_phone_host(wrapper.clone()).await;
+    let wrapper = Arc::new(ganbaru_sync_network::key_wrap::TestKeyWrapper::default());
+    let (pair, managers, host) = enrolled_phone_host(wrapper.clone()).await;
     let config_dir = pair.phone_config_dir();
     let device_reference = device_key_reference(config_dir, VAULT_ID);
     let lost_device = seal_vault_key(
@@ -1198,7 +1198,7 @@ async fn a_recorded_vault_key_loss_unlinks_and_removes_only_that_vaults_keys() {
     wrapper.set_unavailable(true);
     host.recover_lost_keys().await;
     assert!(
-        host.pairing().has_links().expect("links"),
+        host.pairing().has_enrollments().expect("enrollments"),
         "an unavailable key store is retried later"
     );
     assert!(lost_device.exists());
@@ -1206,10 +1206,10 @@ async fn a_recorded_vault_key_loss_unlinks_and_removes_only_that_vaults_keys() {
 
     read();
     host.recover_lost_keys().await;
-    assert!(!host.pairing().has_links().expect("links"));
+    assert!(!host.pairing().has_enrollments().expect("enrollments"));
     assert_eq!(
-        host.pairing().unlink_reason().expect("reason"),
-        Some(crate::vault::handoff::pairing::UnlinkReason::KeyProtectionLost)
+        host.pairing().removal_reason().expect("reason"),
+        Some(crate::sync::lan::pairing::RemovalReason::KeyProtectionLost)
     );
     assert!(!lost_device.exists() && !lost_root.exists() && !lost_person.exists());
     assert!(other_vault.exists(), "another vault keeps its keys");
@@ -1217,28 +1217,35 @@ async fn a_recorded_vault_key_loss_unlinks_and_removes_only_that_vaults_keys() {
 }
 
 #[tokio::test]
-async fn a_replaced_linking_key_on_a_relinked_phone_keeps_it_linked_after_a_failed_pass() {
-    use ganbaru_handoff::key_wrap::{linking_key_alias, open, seal};
-    let wrapper = Arc::new(ganbaru_handoff::key_wrap::TestKeyWrapper::default());
-    let (pair, managers, host) = linked_phone_host(wrapper).await;
+async fn a_replaced_network_key_on_a_re_enrolled_phone_keeps_it_enrolled_after_a_failed_pass() {
+    use ganbaru_sync_network::key_wrap::{network_key_alias, open, seal};
+    let wrapper = Arc::new(ganbaru_sync_network::key_wrap::TestKeyWrapper::default());
+    let (pair, managers, host) = enrolled_phone_host(wrapper).await;
     let protection = managers.key_protection();
-    let alias = linking_key_alias(&installation_device(pair.phone_config_dir()));
-    // The linking key was found lost while the phone was unlinked, then replaced and sealed with
-    // a key the platform store generated again; the phone linked anew afterwards.
-    open(protection.as_ref(), &alias, "linking-key", b"lost").expect_err("lost key");
-    seal(protection.as_ref(), &alias, "linking-key", b"fresh key").expect("seal");
+    let alias = network_key_alias(&installation_device(pair.phone_config_dir()));
+    // The sync network key was found lost while the phone was unenrolled, then replaced and sealed with
+    // a key the platform store generated again; the phone enrolled anew afterwards.
+    open(protection.as_ref(), &alias, "sync-network-key", b"lost").expect_err("lost key");
+    seal(
+        protection.as_ref(),
+        &alias,
+        "sync-network-key",
+        b"fresh key",
+    )
+    .expect("seal");
     host.recover_lost_keys().await;
-    assert!(host.pairing().has_links().expect("links"));
-    assert_eq!(host.pairing().unlink_reason().expect("reason"), None);
+    assert!(host.pairing().has_enrollments().expect("enrollments"));
+    assert_eq!(host.pairing().removal_reason().expect("reason"), None);
 }
 
 #[tokio::test]
-async fn a_lost_key_of_a_vault_without_links_removes_only_its_keys_and_keeps_the_phone_linked() {
-    use ganbaru_handoff::key_wrap::{KeyWrapper, read_protected_file, vault_keys_alias};
-    let wrapper = Arc::new(ganbaru_handoff::key_wrap::TestKeyWrapper::default());
-    let (pair, managers, host) = linked_phone_host(wrapper.clone()).await;
+async fn a_lost_key_of_a_vault_without_enrollments_removes_only_its_keys_and_keeps_the_phone_enrolled()
+ {
+    use ganbaru_sync_network::key_wrap::{KeyWrapper, read_protected_file, vault_keys_alias};
+    let wrapper = Arc::new(ganbaru_sync_network::key_wrap::TestKeyWrapper::default());
+    let (pair, managers, host) = enrolled_phone_host(wrapper.clone()).await;
     let config_dir = pair.phone_config_dir();
-    let linked_key = seal_vault_key(
+    let enrolled_key = seal_vault_key(
         wrapper.as_ref(),
         config_dir,
         "sync",
@@ -1264,14 +1271,14 @@ async fn a_lost_key_of_a_vault_without_links_removes_only_its_keys_and_keeps_the
     .expect_err("lost key");
 
     host.recover_lost_keys().await;
-    assert!(host.pairing().has_links().expect("links"));
-    assert_eq!(host.pairing().unlink_reason().expect("reason"), None);
+    assert!(host.pairing().has_enrollments().expect("enrollments"));
+    assert_eq!(host.pairing().removal_reason().expect("reason"), None);
     assert!(!inactive_key.exists());
-    assert!(linked_key.exists(), "the linked vault keeps its keys");
+    assert!(enrolled_key.exists(), "the synced vault keeps its keys");
 }
 
 #[tokio::test]
-async fn unsealed_keys_on_a_linked_phone_unlink_it_and_are_removed() {
+async fn unsealed_keys_on_an_enrolled_phone_remove_it_from_sync_and_are_removed() {
     let pair = LocalPair::start_with_hub(None).await;
     pair.enroll().await;
     let config_dir = pair.phone_config_dir();
@@ -1281,14 +1288,14 @@ async fn unsealed_keys_on_a_linked_phone_unlink_it_and_are_removed() {
     std::fs::create_dir_all(plaintext.parent().expect("parent")).expect("sync directory");
     std::fs::write(&plaintext, [0x30, 0x51, 0x02]).expect("plaintext key");
     let managers = ProcessManagers::with_key_wrapper(Arc::new(
-        ganbaru_handoff::key_wrap::TestKeyWrapper::default(),
+        ganbaru_sync_network::key_wrap::TestKeyWrapper::default(),
     ));
     managers.load_pairing(config_dir).expect("load pairing");
     assert!(!plaintext.exists());
-    assert!(!managers.pairing().has_links().expect("links"));
+    assert!(!managers.pairing().has_enrollments().expect("enrollments"));
     assert_eq!(
-        managers.pairing().unlink_reason().expect("reason"),
-        Some(crate::vault::handoff::pairing::UnlinkReason::KeyProtectionLost)
+        managers.pairing().removal_reason().expect("reason"),
+        Some(crate::sync::lan::pairing::RemovalReason::KeyProtectionLost)
     );
 }
 

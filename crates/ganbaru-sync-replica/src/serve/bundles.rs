@@ -7,8 +7,8 @@
 use super::member::MemberAdmissionSource;
 use super::{Peer, Routes, ServerStream, send_error, timeout_control};
 use crate::peers::admission::{MemberAdmission, MemberRefusal};
-use ganbaru_handoff::pairing::{PairingManager, certificate_fingerprint};
-use ganbaru_handoff::protocol::{
+use ganbaru_sync_network::pairing::{PairingManager, certificate_fingerprint};
+use ganbaru_sync_network::protocol::{
     BundleMetadata, ControlMessage, TRANSFER_CHUNK_BYTES, read_control, write_control,
 };
 use std::collections::{BTreeMap, VecDeque};
@@ -21,9 +21,9 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 /// How long one chunk of a copy may take to read or send.
 const CHUNK_TIMEOUT: Duration = Duration::from_secs(20);
-/// Span of the sliding window that bounds how often one linked device makes a vault snapshot.
+/// Span of the sliding window that bounds how often one enrolled device makes a vault snapshot.
 const BUNDLE_PREPARATION_WINDOW: Duration = Duration::from_secs(60 * 60);
-/// Most vault snapshots one linked device can start within [`BUNDLE_PREPARATION_WINDOW`]. Each
+/// Most vault snapshots one enrolled device can start within [`BUNDLE_PREPARATION_WINDOW`]. Each
 /// one pauses writers and builds a full archive. First copies and fresh copies stay far below it;
 /// a device that keeps requesting and cancelling bundles does not.
 const MAX_BUNDLE_PREPARATIONS_PER_PEER: usize = 30;
@@ -101,7 +101,7 @@ fn forget_expired(events: &mut VecDeque<Instant>, now: Instant, window: Duration
     }
 }
 
-/// Recent vault snapshots started for each linked device, kept in memory for the per-device limit.
+/// Recent vault snapshots started for each enrolled device, kept in memory for the per-device limit.
 #[derive(Debug, Default)]
 pub struct BundlePreparationWindows {
     peers: BTreeMap<String, VecDeque<Instant>>,
@@ -564,7 +564,7 @@ mod tests {
             windows.admit("phone-a", start).unwrap_err(),
             BUNDLE_PREPARATION_LIMIT
         );
-        // Another linked device keeps its own budget.
+        // Another enrolled device keeps its own budget.
         windows.admit("phone-b", start).unwrap();
         let almost = start + BUNDLE_PREPARATION_WINDOW - Duration::from_millis(1);
         assert!(windows.admit("phone-a", almost).is_err());

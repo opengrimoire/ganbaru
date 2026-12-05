@@ -36,13 +36,13 @@ pub(crate) fn init<R: Runtime, C: serde::de::DeserializeOwned>(
 }
 
 impl<R: Runtime> MobileSync<R> {
-    /// Schedules background passes while `linked`, asks for one soon while changes are
+    /// Schedules background passes while `enrolled`, asks for one soon while changes are
     /// `pending`, and cancels that work otherwise. While `relay`, it also schedules relay passes
     /// on any connected network. `config_dir` is the app config directory the workers pass to
     /// the headless pass.
     pub fn configure(
         &self,
-        linked: bool,
+        enrolled: bool,
         pending: bool,
         relay: bool,
         config_dir: &Path,
@@ -50,7 +50,7 @@ impl<R: Runtime> MobileSync<R> {
         #[derive(Serialize)]
         #[serde(rename_all = "camelCase")]
         struct Request<'a> {
-            linked: bool,
+            enrolled: bool,
             pending: bool,
             relay: bool,
             config_dir: &'a str,
@@ -63,7 +63,7 @@ impl<R: Runtime> MobileSync<R> {
             .run_mobile_plugin::<()>(
                 "configure",
                 Request {
-                    linked,
+                    enrolled,
                     pending,
                     relay,
                     config_dir,

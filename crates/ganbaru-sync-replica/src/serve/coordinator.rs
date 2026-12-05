@@ -1,5 +1,5 @@
-//! The desktop coordinator listener: TLS pinned to linked devices, quarantine and log admission,
-//! and sync dispatch. Pairing, handoff, and contact requests go to the caller's routes.
+//! The desktop coordinator listener: TLS pinned to enrolled devices, quarantine and log admission,
+//! and sync dispatch. Pairing, snapshot, and contact requests go to the caller's routes.
 
 use super::bundles::{
     StreamCheck, StreamCheckFuture, continue_stream, continue_unless_unavailable,
@@ -13,10 +13,10 @@ use super::{
 };
 use crate::hub::SyncHub;
 use crate::peers::admission::{MemberAdmission, MemberRefusal};
-use ganbaru_handoff::dial::LoopbackPolicy;
-use ganbaru_handoff::pairing::{PairingManager, TlsIdentity, certificate_fingerprint};
-use ganbaru_handoff::protocol::{self, ControlMessage, read_served_control, write_control};
-use ganbaru_handoff::tls::PinnedClientVerifier;
+use ganbaru_sync_network::dial::LoopbackPolicy;
+use ganbaru_sync_network::pairing::{PairingManager, TlsIdentity, certificate_fingerprint};
+use ganbaru_sync_network::protocol::{self, ControlMessage, read_served_control, write_control};
+use ganbaru_sync_network::tls::PinnedClientVerifier;
 use rustls::pki_types::CertificateDer;
 use std::collections::BTreeSet;
 use std::future::Future;
@@ -38,7 +38,7 @@ struct CachedServerConfig {
 }
 
 impl ServerConfigCache {
-    /// The configuration for the linked and revoked devices pairing pins and the `people`
+    /// The configuration for the enrolled and revoked devices pairing pins and the `people`
     /// fingerprints the shared spaces enrolled.
     async fn current(
         &self,
@@ -87,10 +87,10 @@ pub struct CoordinatorServices<R> {
     pub admission: LanAdmission,
     /// Devices whose connections are refused while they stay quarantined.
     pub quarantined: Option<QuarantinedDevices>,
-    /// The selected log's admission: a linked device the log removed reaches no service, and
+    /// The selected log's admission: an enrolled device the log removed reaches no service, and
     /// sync requests need a device the log enrolled.
     pub log_admission: Option<MemberAdmissionSource>,
-    /// Pairing, handoff, and contact requests.
+    /// Pairing, snapshot, and contact requests.
     pub routes: R,
 }
 
@@ -134,7 +134,7 @@ pub async fn serve_coordinator<R: Routes>(
                 if let Err(error) =
                     handle_connection(socket, source.ip(), permit, configs, connection).await
                 {
-                    eprintln!("vault handoff connection failed: {error}");
+                    eprintln!("sync coordinator connection failed: {error}");
                 }
             });
         },
@@ -203,7 +203,7 @@ async fn handle_connection<R: Routes>(
         return Err(format!("refused quarantined device {}", peer.device_id));
     }
     let revoked = manager.is_revoked_certificate(peer_certificate.as_ref())?;
-    // A linked certificate moves the connection to the authenticated budget; anything else keeps
+    // An enrolled certificate moves the connection to the authenticated budget; anything else keeps
     // its pending slot and the small frame bound until it closes.
     let (_pending, authenticated) = if peer_certificate.is_some() && !revoked {
         let Some(authenticated) = permit.authenticate() else {
@@ -240,7 +240,7 @@ async fn handle_connection<R: Routes>(
         return send_error(
             &mut stream,
             MEMBERSHIP_REVOKED_CODE,
-            "this device was unlinked by the coordinator",
+            "this device was removed by the coordinator",
             false,
         )
         .await;
@@ -274,8 +274,8 @@ async fn handle_connection<R: Routes>(
     }
 
     if let Some(device_id) = request.sync_device() {
-        let linked = manager.authenticated_peer(peer_certificate.as_ref())?;
-        if linked.device_id != device_id {
+        let enrolled = manager.authenticated_peer(peer_certificate.as_ref())?;
+        if enrolled.device_id != device_id {
             return Err("authenticated device identity does not match the request".to_string());
         }
         let Some(hub) = hub.as_ref() else {
@@ -287,7 +287,7 @@ async fn handle_connection<R: Routes>(
             )
             .await;
         };
-        let response = hub.respond_paired(&linked.vault_id, request).await;
+        let response = hub.respond_paired(&enrolled.vault_id, request).await;
         return timeout_control(write_control(&mut stream, &response)).await;
     }
 
@@ -356,7 +356,7 @@ where
 }
 
 /// Coordinator TLS: version 1.3 only, and client certificates checked against the exact pinned
-/// certificates of linked and revoked devices and the `people` fingerprints shared spaces
+/// certificates of enrolled and revoked devices and the `people` fingerprints shared spaces
 /// enrolled, so a revoked device still reaches its stale-link cleanup while an unknown
 /// certificate never completes the handshake. A client without a certificate still connects,
 /// for pairing and contact requests.
@@ -383,13 +383,13 @@ fn server_config(
 
 /// Why the selected log turns away `request` from the device whose certificate is
 /// `certificate`: a device the log removed reaches no coordinator service but record exchange,
-/// pairing still linking it or not, and any other sync request needs a device the log enrolled.
+/// pairing still enrolling it or not, and any other sync request needs a device the log enrolled.
 /// A device a frozen anchor handover contest holds gets no copy and no person key until the
 /// contest resolves, and keeps sync, since record exchange is how the contest reaches it.
 /// Record exchange is served to every paired device, so an authorization branch the local log
 /// does not select still reaches it, and so is the space handshake, which the hub answers such
 /// a device with the spaces that take record exchange only. A request from a certificate
-/// the log does not know, such as a device linked before its enrollment was sequenced, keeps
+/// the log does not know, such as a device enrolled before its enrollment was sequenced, keeps
 /// every other service. Without a log pairing alone decides, and a log that cannot be read
 /// refuses every request until it can be, since it may hold the removal.
 pub fn log_refusal(
@@ -446,9 +446,9 @@ pub fn log_stream_check<'a>(
     })
 }
 
-/// Whether the listener turns a linked device away as quarantined. A quarantine list that
-/// cannot be read is reported and refuses no one, so a damaged file never locks every linked
-/// device out, handoff recovery included.
+/// Whether the listener turns an enrolled device away as quarantined. A quarantine list that
+/// cannot be read is reported and refuses no one, so a damaged file never locks every enrolled
+/// device out, snapshot recovery included.
 pub fn refuses_quarantined(quarantined: Result<BTreeSet<String>, String>, device_id: &str) -> bool {
     match quarantined {
         Ok(devices) => devices.contains(device_id),

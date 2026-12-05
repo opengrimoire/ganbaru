@@ -345,7 +345,7 @@ pub fn update_active_device_scope<R: Runtime, T>(
         }
         update(state.chat.scope_mut(&vault_id, &device_id))
     })?;
-    // Probes, catalogs, and plan limits land in the device state, so linked devices hear of them.
+    // Probes, catalogs, and plan limits land in the device state, so enrolled devices hear of them.
     #[cfg(desktop)]
     crate::chat::provider_status::wake(app);
     Ok(updated)

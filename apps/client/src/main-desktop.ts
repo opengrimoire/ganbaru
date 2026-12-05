@@ -141,11 +141,11 @@ const appPromise = (async () => {
   }
 
   async function mountVaultSetupView(initialError: string | null) {
-    const handoffOnboardingModulePromise = import(
-      "$lib/components/vault/handoff/VaultHandoffOnboardingView.svelte"
+    const addDeviceOnboardingModulePromise = import(
+      "$lib/components/sync/devices/AddDeviceOnboardingView.svelte"
     );
-    void handoffOnboardingModulePromise.catch(() => undefined);
-    const pairingQrModulePromise = import("$lib/components/vault/handoff/PairingQrCode.svelte");
+    void addDeviceOnboardingModulePromise.catch(() => undefined);
+    const pairingQrModulePromise = import("$lib/components/sync/devices/PairingQrCode.svelte");
     void pairingQrModulePromise.catch(() => undefined);
     const { default: VaultSetupView } = await import(
       "$lib/components/vault/VaultSetupView.svelte"
@@ -170,7 +170,7 @@ const appPromise = (async () => {
             const { markWelcomeTourPending } = await import("./lib/vault/welcome-tour");
             markWelcomeTourPending(safeStorage(), info.vaultId);
           }
-          await mountVaultHandoffOnboarding(info.vaultId, setupView, appRuntimeReady);
+          await mountAddDeviceOnboarding(info.vaultId, setupView, appRuntimeReady);
         },
       },
     });
@@ -248,10 +248,10 @@ const appPromise = (async () => {
   }
 
   /**
-   * Leaves the linking screen for the vault active by then: the feature tour when it is pending for that vault,
-   * carried over from `setupVaultId` if a linked copy replaced it, and App otherwise.
+   * Leaves the add device screen for the vault active by then: the feature tour when it is pending for that vault,
+   * carried over from `setupVaultId` if a synced copy replaced it, and App otherwise.
    */
-  async function continueAfterLinking(
+  async function continueAfterAddDevice(
     setupVaultId: string,
     activeVaultId: string,
     openApp: (currentView?: MountedRoot) => Promise<MountedRoot>,
@@ -265,7 +265,7 @@ const appPromise = (async () => {
       : openApp(currentView);
   }
 
-  async function mountVaultHandoffOnboarding(
+  async function mountAddDeviceOnboarding(
     vaultId: string,
     currentView?: MountedRoot,
     appRuntimeReady: Promise<void> = Promise.resolve(),
@@ -274,27 +274,27 @@ const appPromise = (async () => {
     const openApp = startDesktopAppOpening(appRuntimeReady);
     const { welcomeTourPending } = await import("./lib/vault/welcome-tour");
     if (welcomeTourPending(safeStorage(), vaultId)) void loadWelcomeTourModules().catch(() => undefined);
-    const [{ default: VaultHandoffOnboardingView }, handoffApi] = await Promise.all([
-      import("$lib/components/vault/handoff/VaultHandoffOnboardingView.svelte"),
-      import("$lib/api/vault-handoff"),
-      import("$lib/components/vault/handoff/PairingQrCode.svelte"),
+    const [{ default: AddDeviceOnboardingView }, syncDevicesApi] = await Promise.all([
+      import("$lib/components/sync/devices/AddDeviceOnboardingView.svelte"),
+      import("$lib/api/sync-devices"),
+      import("$lib/components/sync/devices/PairingQrCode.svelte"),
     ]);
-    const initialStatus = await handoffApi.readPairingStatus().catch((error: unknown) => {
-      console.warn("Vault linking is unavailable; skipping the linking step:", error);
+    const initialStatus = await syncDevicesApi.readPairingStatus().catch((error: unknown) => {
+      console.warn("Device pairing is unavailable; skipping the add device step:", error);
       return null;
     });
     if (!initialStatus) {
-      // Linking can be disabled for this run; Settings explains it, and startup must continue.
-      return continueAfterLinking(vaultId, vaultId, openApp, currentView);
+      // Pairing can be disabled for this run; Settings explains it, and startup must continue.
+      return continueAfterAddDevice(vaultId, vaultId, openApp, currentView);
     }
-    const initialInvitation = initialStatus.linked
+    const initialInvitation = initialStatus.enrolled
       ? null
-      : await handoffApi.createPairingInvitation();
+      : await syncDevicesApi.createPairingInvitation();
 
     if (currentView) await unmount(currentView);
 
     let onboardingView: MountedRoot;
-    onboardingView = mount(VaultHandoffOnboardingView, {
+    onboardingView = mount(AddDeviceOnboardingView, {
       target,
       props: {
         vaultId,
@@ -302,7 +302,7 @@ const appPromise = (async () => {
         initialStatus,
         onComplete: async (activeVaultId: string) => {
           perfMark("boot.onboarding-continue");
-          await continueAfterLinking(vaultId, activeVaultId, openApp, onboardingView);
+          await continueAfterAddDevice(vaultId, activeVaultId, openApp, onboardingView);
         },
       },
     });
@@ -324,11 +324,11 @@ const appPromise = (async () => {
     benchmarkResumePending = await hasFreshBenchmarkResumeState();
     if (!benchmarkResumePending) {
       await hydrateUserThemes();
-      const { vaultHandoffOnboardingCompleted } = await import(
-        "./lib/vault/handoff-onboarding"
+      const { addDeviceOnboardingCompleted } = await import(
+        "./lib/sync/add-device-onboarding"
       );
-      if (!vaultHandoffOnboardingCompleted(safeStorage(), activeVault.vaultId)) {
-        return await mountVaultHandoffOnboarding(activeVault.vaultId);
+      if (!addDeviceOnboardingCompleted(safeStorage(), activeVault.vaultId)) {
+        return await mountAddDeviceOnboarding(activeVault.vaultId);
       }
       const { welcomeTourPending } = await import("./lib/vault/welcome-tour");
       if (welcomeTourPending(safeStorage(), activeVault.vaultId)) {

@@ -9,7 +9,7 @@
     startDirectConversation,
     type CollaborationErrorCode,
   } from "$lib/api/collaboration";
-  import { directStartWaiting, startsOnLinkedDesktop } from "$lib/chat/private-conversations";
+  import { directStartWaiting, startsOnEnrolledDesktop } from "$lib/chat/private-conversations";
   import {
     canOfferDirectMessage,
     differingPublishedName,
@@ -32,10 +32,10 @@
   import ChatSharedAuthorAvatar from "./ChatSharedAuthorAvatar.svelte";
 
   /**
-   * Who a direct message goes to, and whether one of the person's linked computers starts the conversation because
+   * Who a direct message goes to, and whether one of the person's enrolled computers starts the conversation because
    * this device cannot found it.
    */
-  type DirectMessageTarget = { projectId: string; personKey: string; name: string; viaLinkedDesktop: boolean };
+  type DirectMessageTarget = { projectId: string; personKey: string; name: string; viaEnrolledDesktop: boolean };
 
   /** The direct message action of a card, keyed by the project and person it was offered for. */
   type DirectMessageAction =
@@ -162,7 +162,7 @@
     listPrivateConversations(owner)
       .then((read) => {
         if (request !== actionRequest || !read.projectShared || read.block !== null) return;
-        action = { phase: directStartWaiting(read, personKey) ? "requested" : "available", projectId: owner, personKey, name: target.name, viaLinkedDesktop: startsOnLinkedDesktop(read) };
+        action = { phase: directStartWaiting(read, personKey) ? "requested" : "available", projectId: owner, personKey, name: target.name, viaEnrolledDesktop: startsOnEnrolledDesktop(read) };
       })
       // A project this device cannot read private conversations for offers no direct message.
       .catch(() => undefined);
@@ -256,7 +256,7 @@
   }
 
   /**
-   * Opens or creates the direct conversation with the person, then closes the card with `close`. Where a linked
+   * Opens or creates the direct conversation with the person, then closes the card with `close`. Where an enrolled
    * computer starts it instead, the card stays open and says so until the conversation arrives.
    */
   async function messagePerson(close: () => void): Promise<void> {
@@ -265,12 +265,12 @@
       projectId: action.projectId,
       personKey: action.personKey,
       name: action.name,
-      viaLinkedDesktop: action.viaLinkedDesktop,
+      viaEnrolledDesktop: action.viaEnrolledDesktop,
     };
     const request = actionRequest;
     action = { phase: "opening", ...target };
     try {
-      if (target.viaLinkedDesktop) {
+      if (target.viaEnrolledDesktop) {
         const answer = await startDirectConversation(target.projectId, target.personKey);
         if (request !== actionRequest) return;
         if (answer.kind === "starting") {

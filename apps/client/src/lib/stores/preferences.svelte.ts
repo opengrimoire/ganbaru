@@ -884,7 +884,7 @@ export function getPreferences() {
     get notesNotificationIncludeContent(): boolean {
       return notesNotificationIncludeContent;
     },
-    /** Whether a received invitation shows a desktop notification; shared by every linked device. */
+    /** Whether a received invitation shows a desktop notification; shared by every enrolled device. */
     get collaborationInvitationNotificationsEnabled(): boolean {
       return collaborationInvitationNotificationsEnabled;
     },

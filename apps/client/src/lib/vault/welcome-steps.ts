@@ -52,22 +52,22 @@ export function welcomeStepAt(stage: WelcomeStage, index: number, profile: Platf
   return welcomeStageSteps(stage, profile)[clampWelcomeStep(stage, index, profile)];
 }
 
-/** The position of the linking screen among the first-use screens: right after the setup screens, before the tour. */
-const LINKING_SCREEN_POSITION = WELCOME_SETUP_STEPS.length;
+/** The position of the add device screen among the first-use screens: right after the setup screens, before the tour. */
+const ADD_DEVICE_SCREEN_POSITION = WELCOME_SETUP_STEPS.length;
 
 /**
  * Where the screen of `stage` at `index` sits among every first-use screen, for the progress dots: the setup screens,
- * then the linking screen, which is a single screen, then the tour.
+ * then the add device screen, which is a single screen, then the tour.
  */
 export function welcomeProgress(
-  stage: WelcomeStage | "linking",
+  stage: WelcomeStage | "addDevice",
   index = 0,
   profile: PlatformProfile = BUILD_PLATFORM_PROFILE,
 ): { index: number; count: number } {
   const position = stage === "setup"
     ? clampWelcomeStep(stage, index, profile)
-    : stage === "linking"
-      ? LINKING_SCREEN_POSITION
-      : LINKING_SCREEN_POSITION + 1 + clampWelcomeStep(stage, index, profile);
+    : stage === "addDevice"
+      ? ADD_DEVICE_SCREEN_POSITION
+      : ADD_DEVICE_SCREEN_POSITION + 1 + clampWelcomeStep(stage, index, profile);
   return { index: position, count: WELCOME_SETUP_STEPS.length + 1 + welcomeTourSteps(profile).length };
 }

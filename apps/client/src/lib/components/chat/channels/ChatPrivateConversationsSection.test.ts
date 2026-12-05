@@ -203,7 +203,7 @@ describe("ChatPrivateConversationsSection", () => {
     const failedId = "cd".repeat(16);
     api.listPrivateConversations.mockResolvedValue({
       ...view,
-      route: "linked_desktop",
+      route: "enrolled_desktop",
       starts: [
         { startId: waitingId, kind: "direct", name: null, people: [{ personKey: "carol", name: "Carol", admitted: false }], founded: false, failure: null },
         { startId: failedId, kind: "channel", name: "design", people: [], founded: false, failure: "key_unavailable" },
@@ -235,7 +235,7 @@ describe("ChatPrivateConversationsSection", () => {
     const foundedId = "ef".repeat(16);
     api.listPrivateConversations.mockResolvedValue({
       ...view,
-      route: "linked_desktop",
+      route: "enrolled_desktop",
       starts: [{ startId: foundedId, kind: "channel", name: "design", people: [], founded: true, failure: null }],
     });
     api.retryPrivateStart.mockResolvedValue({ kind: "starting", startId: foundedId });

@@ -460,7 +460,7 @@ impl Engine {
     }
 
     /// [`Self::sequence_proposal`] on an anchor that may store less than other replicas, such
-    /// as a linked anchor that quarantined a device: a removal's cutoff of each writer is at
+    /// as an enrolled anchor that quarantined a device: a removal's cutoff of each writer is at
     /// least what `covered` holds, the stored vector the coordinator last reported, so
     /// operations the coordinator and members already applied do not become late changes.
     #[allow(clippy::too_many_arguments)]

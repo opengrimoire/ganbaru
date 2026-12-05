@@ -30,16 +30,16 @@
 //! [`ControlMessage::SyncAdoptedChildren`], answered over the parent's channel after the same
 //! checks with the adopted spaces this hub anchors, see [`adopted_list`].
 //!
-//! [`ControlMessage::SyncChildEnroll`]: ganbaru_handoff::protocol::ControlMessage::SyncChildEnroll
-//! [`ControlMessage::SyncAdoptedChildren`]: ganbaru_handoff::protocol::ControlMessage::SyncAdoptedChildren
+//! [`ControlMessage::SyncChildEnroll`]: ganbaru_sync_network::protocol::ControlMessage::SyncChildEnroll
+//! [`ControlMessage::SyncAdoptedChildren`]: ganbaru_sync_network::protocol::ControlMessage::SyncAdoptedChildren
 
-use ganbaru_handoff::protocol::{MAX_SYNC_ADOPTED_CHILDREN, SyncAdoptedChild};
 use ganbaru_sync::{AuthorizationView, Engine, SpaceContext, local};
 use ganbaru_sync_contracts::ids;
 use ganbaru_sync_contracts::{
     DeviceCertificate, Digest32, Entry, ProposalRejection, SignedProposal, SpaceKind,
     SpaceMembership,
 };
+use ganbaru_sync_network::protocol::{MAX_SYNC_ADOPTED_CHILDREN, SyncAdoptedChild};
 use sqlx::SqliteConnection;
 
 /// What the gate makes of a child enrollment.

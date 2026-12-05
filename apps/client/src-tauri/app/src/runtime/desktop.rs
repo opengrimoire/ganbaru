@@ -146,7 +146,7 @@ fn force_quit(
 async fn reset_database(app: tauri::AppHandle) -> Result<(), String> {
     let _transition = vault::quiescence::reserve_vault_transition()?;
     let writable_vault = vault::active_writable_vault_path(&app)?;
-    distractions::runtime::stop_for_vault_handoff(&app).await?;
+    distractions::runtime::stop_for_vault_replacement(&app).await?;
     distractions::clear_distractions_enforcement_state(&app)?;
     db::close_all_sqlite_pools(&app).await?;
     vault::database_rollback::move_database_to_rollback(
@@ -260,11 +260,11 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
         .manage(updates::PendingUpdate::default())
         .manage(vault::write_fence::VaultWriteFence::default())
         .manage(vault::preferences::PreferencesState::default())
-        .manage(vault::handoff::pairing::PairingManager::default())
-        .manage(vault::handoff::CoordinatorLifecycle::default())
-        .manage(vault::handoff::MemberListenerLifecycle::default())
-        .manage(vault::handoff::enrollment_approval::EnrollmentApprovals::default())
-        .manage(vault::handoff::receiver::ReceiverLifecycle::default())
+        .manage(sync::lan::pairing::PairingManager::default())
+        .manage(sync::lan::CoordinatorLifecycle::default())
+        .manage(sync::lan::MemberListenerLifecycle::default())
+        .manage(sync::lan::enrollment_approval::EnrollmentApprovals::default())
+        .manage(sync::lan::receiver::ReceiverLifecycle::default())
         .manage(crate::sync::SyncRuntime::default())
         .manage(crate::sync::SyncSubscribers::default())
         .manage(crate::collaboration::CollaborationPass::default())
@@ -703,24 +703,24 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             vault::database_rollback::vault_restore_database_rollback,
             vault::database_rollback::vault_dismiss_database_rollback,
             vault::vault_lock::vault_lock_status,
-            vault::handoff::handoff_create_pairing_invitation,
+            sync::lan::sync_create_pairing_invitation,
             #[cfg(target_os = "linux")]
-            vault::handoff::handoff_grant_network_access,
+            sync::lan::sync_grant_network_access,
             #[cfg(target_os = "linux")]
-            vault::handoff::handoff_revoke_network_access,
-            vault::handoff::handoff_decode_pairing_qr,
-            vault::handoff::handoff_enroll,
-            vault::handoff::handoff_enrollment_code,
-            vault::handoff::handoff_suggested_device_label,
-            vault::handoff::handoff_pairing_status,
-            vault::handoff::handoff_unlink,
-            vault::handoff::handoff_respond_enrollment,
-            vault::handoff::receiver::handoff_request_bootstrap,
-            vault::handoff::handoff_recover_local_copy,
-            vault::handoff::receiver::vault_link_status,
-            vault::handoff::receiver::handoff_cancel_receive,
-            vault::handoff::receiver::handoff_pick_link_folder,
-            vault::handoff::receiver::handoff_reset_link_folder,
+            sync::lan::sync_revoke_network_access,
+            sync::lan::sync_decode_pairing_qr,
+            sync::lan::sync_enroll,
+            sync::lan::sync_enrollment_code,
+            sync::lan::sync_suggested_device_name,
+            sync::lan::sync_pairing_status,
+            sync::lan::sync_leave,
+            sync::lan::sync_respond_enrollment,
+            sync::lan::receiver::sync_request_snapshot,
+            sync::lan::sync_recover_local_copy,
+            sync::lan::receiver::sync_device_status,
+            sync::lan::receiver::sync_cancel_join,
+            sync::lan::receiver::sync_pick_join_folder,
+            sync::lan::receiver::sync_reset_join_folder,
             vault::vault_pick_create,
             vault::vault_pick_open,
             vault::vault_reveal_active,
@@ -1163,7 +1163,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             app.manage(chat::live_execution::RemoteApprovals::new(
                 app.handle().clone(),
             ));
-            vault::handoff::initialize(app.handle());
+            sync::lan::initialize(app.handle());
             if let Err(error) =
                 vault::backup::recover_interrupted_replacements_for_app(app.handle())
             {
@@ -1174,8 +1174,8 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             }
             crate::sync::setup(app.handle());
             crate::collaboration::setup(app.handle());
-            if let Err(error) = vault::handoff::start_desktop(app.handle()) {
-                eprintln!("vault handoff coordinator is unavailable: {error}");
+            if let Err(error) = sync::lan::start_desktop(app.handle()) {
+                eprintln!("sync coordinator is unavailable: {error}");
             }
             clear_distractions_enforcement_state_best_effort(app.handle(), "during startup");
             schedule_main_window_reveal_fallback(app.handle());
@@ -1262,15 +1262,13 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             app_handle
                 .state::<chat::preview::ChatBrowserManager>()
                 .close_all(app_handle);
+            app_handle.state::<sync::lan::CoordinatorLifecycle>().stop();
             app_handle
-                .state::<vault::handoff::CoordinatorLifecycle>()
-                .stop();
-            app_handle
-                .state::<vault::handoff::MemberListenerLifecycle>()
+                .state::<sync::lan::MemberListenerLifecycle>()
                 .stop_now();
             clear_distractions_enforcement_state_best_effort(app_handle, "before app exit");
             if let Err(error) = tauri::async_runtime::block_on(
-                distractions::runtime::stop_for_vault_handoff(app_handle),
+                distractions::runtime::stop_for_vault_replacement(app_handle),
             ) {
                 eprintln!("Distractions shutdown flush failed: {error}");
             }

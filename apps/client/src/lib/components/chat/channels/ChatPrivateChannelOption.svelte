@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { CollaborationErrorCode, ShareBlock } from "$lib/api/collaboration";
-  import { startsOnLinkedDesktop } from "$lib/chat/private-conversations";
+  import { startsOnEnrolledDesktop } from "$lib/chat/private-conversations";
   import Notice from "$lib/components/ui/Notice.svelte";
   import Switch from "$lib/components/ui/Switch.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
@@ -15,13 +15,13 @@
   let {
     projectId,
     enabled = $bindable(false),
-    viaLinkedDesktop = $bindable(false),
+    viaEnrolledDesktop = $bindable(false),
     disabled = false,
   }: {
     projectId: string;
     enabled?: boolean;
-    /** Whether one of the person's linked computers creates the channel because this device cannot found it. */
-    viaLinkedDesktop?: boolean;
+    /** Whether one of the person's enrolled computers creates the channel because this device cannot found it. */
+    viaEnrolledDesktop?: boolean;
     disabled?: boolean;
   } = $props();
 
@@ -54,7 +54,7 @@
   });
 
   $effect(() => {
-    viaLinkedDesktop = view !== null && startsOnLinkedDesktop(view);
+    viaEnrolledDesktop = view !== null && startsOnEnrolledDesktop(view);
   });
 
   $effect(() => {

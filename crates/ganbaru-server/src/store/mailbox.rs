@@ -10,14 +10,14 @@ use super::{
     RelayStore, StoreError, StoreResult, from_sql, live_setup_token, may_claim, refuse, to_sql,
 };
 use crate::limits::SourceKey;
-use ganbaru_handoff::protocol::relay::{
-    MAX_RELAY_MAILBOX_PAGE_MESSAGES, RelayDepositOutcome, RelayRefusalCode, RelaySetupToken,
-};
 use ganbaru_sync_contracts::mailbox::{
     MAILBOX_CLOCK_TOLERANCE_MS, MAX_MAILBOX_MESSAGE_BYTES, MAX_MAILBOX_MESSAGE_LIFETIME_MS,
     MailboxId,
 };
 use ganbaru_sync_contracts::{AdminPublicKey, MailboxOwnerPublicKey, SpaceId};
+use ganbaru_sync_network::protocol::relay::{
+    MAX_RELAY_MAILBOX_PAGE_MESSAGES, RelayDepositOutcome, RelayRefusalCode, RelaySetupToken,
+};
 use sha2::{Digest, Sha256};
 use sqlx::sqlite::SqliteConnection;
 use sqlx::{Connection, Row};

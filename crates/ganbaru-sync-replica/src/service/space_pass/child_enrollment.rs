@@ -50,9 +50,6 @@ use crate::service::join::{anchor_of, purge_held_space, purge_refusal_message, r
 use crate::service::{RELAY_LOOPBACK, RuntimeState, Session, acquire, blocking};
 use ganbaru_collaboration::ChildEnrollRequest;
 use ganbaru_contacts::PersonPublicKey;
-use ganbaru_handoff::pairing::PairingManager;
-use ganbaru_handoff::protocol::relay::{RelayCheckpointLocator, RelayCheckpointSecret};
-use ganbaru_handoff::protocol::{ControlMessage, PROTOCOL_VERSION};
 use ganbaru_sync::{
     AuthorizationView, DomainChanges, JoinConfirmation, Joiner, SelectedHead, SpaceContext,
     SpaceKeyHolder, local, local::BoundChild,
@@ -62,6 +59,9 @@ use ganbaru_sync_contracts::{
     ProposalRejection, SignedProposal, SpaceId, SpaceKind, SpaceMembership,
     sign_device_certificate, sign_device_proposal, tls_fingerprint,
 };
+use ganbaru_sync_network::pairing::PairingManager;
+use ganbaru_sync_network::protocol::relay::{RelayCheckpointLocator, RelayCheckpointSecret};
+use ganbaru_sync_network::protocol::{ControlMessage, PROTOCOL_VERSION};
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
 
@@ -232,7 +232,7 @@ struct OwnDevice {
     keys: SpaceKeys,
     fingerprint: [u8; 32],
     /// The live devices the personal log of this device enrolls, this one included.
-    linked: BTreeSet<String>,
+    enrolled: BTreeSet<String>,
 }
 
 /// Runs one enrollment pass over the shared spaces `contexts` this device holds. `ended` names
@@ -284,7 +284,7 @@ async fn enroll_children<H: SyncHost>(
 ) -> Result<bool, String> {
     let held: BTreeMap<SpaceId, &SpaceContext> =
         contexts.iter().map(|ctx| (ctx.space, ctx)).collect();
-    let linked = linked_devices(personal).await?;
+    let enrolled = enrolled_devices(personal).await?;
     let mut adopted_by_parent = {
         let mut conn = acquire(&personal.pool).await?;
         local::adopted_by_parent(&mut conn)
@@ -323,7 +323,7 @@ async fn enroll_children<H: SyncHost>(
             anchor_device_id: None,
         }));
         let link = link_to(links, &view.anchor_device_id);
-        if let Some(link) = link.filter(|_| !linked.contains(&view.anchor_device_id))
+        if let Some(link) = link.filter(|_| !enrolled.contains(&view.anchor_device_id))
             && backoff.lists(ctx.space, Instant::now())
         {
             match adopted_children(&link.transport, &ids_in(link, ctx.space)).await {
@@ -368,7 +368,7 @@ async fn enroll_children<H: SyncHost>(
             device_id: manager.device_id()?,
             keys: blocking(move || SpaceKeys::load(keys.as_ref(), &vault_id)).await?,
             fingerprint: tls_fingerprint(manager.certificate()?.as_ref()),
-            linked,
+            enrolled,
         }
     };
     let mut progressed = false;
@@ -461,7 +461,7 @@ async fn enroll_children<H: SyncHost>(
 }
 
 /// The live devices the personal log of this device enrolls, this one included.
-async fn linked_devices<H: SyncHost>(
+async fn enrolled_devices<H: SyncHost>(
     personal: &Session<'_, H>,
 ) -> Result<BTreeSet<String>, String> {
     let mut conn = acquire(&personal.pool).await?;
@@ -506,7 +506,7 @@ struct Enrolling<'s, 'a, H: SyncHost> {
 
 /// The person whose device `anchor` anchors a child of `parent`, the parent's anchor or the
 /// member who founded the child, when this device may ask for the child over the relay: the
-/// anchor is not linked to this device and the parent's log names a relay.
+/// anchor is not enrolled with this device and the parent's log names a relay.
 async fn relay_anchor<H: SyncHost>(
     personal: &Session<'_, H>,
     own: &OwnDevice,
@@ -514,7 +514,7 @@ async fn relay_anchor<H: SyncHost>(
     parent_view: &AuthorizationView,
     anchor: &str,
 ) -> Result<Option<PersonPublicKey>, String> {
-    if own.linked.contains(anchor) || RelayTarget::of(parent_view).is_none() {
+    if own.enrolled.contains(anchor) || RelayTarget::of(parent_view).is_none() {
         return Ok(None);
     }
     let mut conn = acquire(&personal.pool).await?;
@@ -553,9 +553,9 @@ async fn enroll<H: SyncHost>(
         charter,
         anchor_device,
     } = target;
-    // A device linked to the child's anchor is a device of that anchor's person, which the
+    // A device enrolled with the child's anchor is a device of that anchor's person, which the
     // personal enrollment rows carry into the child (see `enrollment`), so it asks for nothing.
-    if own.linked.contains(anchor_device) {
+    if own.enrolled.contains(anchor_device) {
         return Ok(Ok(false));
     }
     let Some(enrolled) = parent_view
@@ -1036,8 +1036,8 @@ mod tests {
 #[cfg(test)]
 pub(in crate::service) mod cut {
     use crate::client::SyncTransport;
-    use ganbaru_handoff::protocol::ControlMessage;
     use ganbaru_sync_contracts::SpaceId;
+    use ganbaru_sync_network::protocol::ControlMessage;
     use std::collections::BTreeSet;
     use std::sync::Mutex;
 

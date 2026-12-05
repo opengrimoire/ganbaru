@@ -48,7 +48,7 @@
 //! Provider device status replicates (table 402): one row per device and provider family that
 //! only the device it names writes, holding whether that device can run the family, a bounded
 //! catalog of model names and option labels, and the plan limits it last saw, so a device that
-//! runs no agents can show what a linked desktop would run.
+//! runs no agents can show what an enrolled desktop would run.
 //!
 //! Execution, drafts, review history, provider state, receipts, dispatch claims, cleanup jobs,
 //! and the audience counters stay on the device as `Local` tables, and message search is

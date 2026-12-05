@@ -480,7 +480,7 @@ fn provider_limit_payload(resets_at: Option<String>) -> Value {
     json!({ "code": PROVIDER_USAGE_LIMIT_REASON, "resetsAt": resets_at })
 }
 
-/// The subject an approval reply replicates: the target a linked device shows beside Allow, without the folder it
+/// The subject an approval reply replicates: the target an enrolled device shows beside Allow, without the folder it
 /// runs in, because absolute folder paths stay on the device that holds them.
 fn replicated_approval_subject(subject: &ApprovalSubject) -> ApprovalSubject {
     ApprovalSubject {

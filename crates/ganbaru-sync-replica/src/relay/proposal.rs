@@ -15,11 +15,6 @@ use super::{Connection, RelayError, RelayPass, RelayProblem, RelaySession, acqui
 use crate::now_ms;
 use crate::outbox::Outbox;
 use crate::records::Peer;
-use ganbaru_handoff::protocol::relay::{
-    MAX_RELAY_PROPOSAL_POSITION, RELAY_PROPOSAL_DEPOSIT_DOMAIN, RELAY_PROPOSAL_PULL_DOMAIN,
-    RelayAdminProof, RelayProposalPage, RelayRefusalCode, RelayRequest, RelayResponse,
-    decode_relay_bytes, encode_relay_bytes,
-};
 use ganbaru_sync::RelayKeys;
 use ganbaru_sync_contracts::mailbox::{
     MAILBOX_CLOCK_TOLERANCE_MS, MAX_MAILBOX_MESSAGE_LIFETIME_MS,
@@ -28,6 +23,11 @@ use ganbaru_sync_contracts::relay::MAX_RELAY_PROPOSAL_BYTES;
 use ganbaru_sync_contracts::{
     AdminKeyPair, Digest32, RelayProposalBody, RelayProposalRecord, SignedHeadRequest,
     SignedProposal, SpaceId, SpaceKey,
+};
+use ganbaru_sync_network::protocol::relay::{
+    MAX_RELAY_PROPOSAL_POSITION, RELAY_PROPOSAL_DEPOSIT_DOMAIN, RELAY_PROPOSAL_PULL_DOMAIN,
+    RelayAdminProof, RelayProposalPage, RelayRefusalCode, RelayRequest, RelayResponse,
+    decode_relay_bytes, encode_relay_bytes,
 };
 use sqlx::Connection as _;
 use std::path::{Path, PathBuf};

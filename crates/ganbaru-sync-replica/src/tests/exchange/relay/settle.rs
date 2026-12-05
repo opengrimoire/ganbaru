@@ -287,7 +287,7 @@ fn a_rotation_between_two_checkpoint_chunks_ends_the_upload() {
         let running = Running::of(&hub_device);
         let target = gate.target.clone();
         let bytes =
-            vec![7; ganbaru_handoff::protocol::relay::RELAY_CHECKPOINT_CHUNK_BYTES * 2 + 17];
+            vec![7; ganbaru_sync_network::protocol::relay::RELAY_CHECKPOINT_CHUNK_BYTES * 2 + 17];
         let session = running.session(None);
         let (ended, ()) = tokio::join!(session.upload_checkpoint(&target, &bytes), async {
             gate.reached().await;

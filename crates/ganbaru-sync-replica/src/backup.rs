@@ -1,5 +1,5 @@
 //! Whole-vault archives: the layout a bundle carries, consistent database snapshots, and the
-//! zip archives that backups and the bootstrap snapshot of a vault handoff are written as.
+//! zip archives that backups and the snapshot copy of a vault are written as.
 //!
 //! Archive creation and the managed asset sweep share an [`ArchiveGate`], so an archive never
 //! holds a database snapshot whose asset files the sweep removed while it was written.
@@ -459,7 +459,7 @@ const STAGED_ARCHIVE_FILE: &str = "archive.zip";
 pub struct BackupSealKeys {
     /// The space the vault belongs to.
     pub space: SpaceId,
-    /// The newest epoch key this installation holds, or `None` for a vault never linked.
+    /// The newest epoch key this installation holds, or `None` for a vault never enrolled.
     pub epoch_key: Option<SpaceKey>,
     /// The recovery encryption key the recovery kit opens.
     pub recovery: EncryptionPublicKey,

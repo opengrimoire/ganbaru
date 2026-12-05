@@ -5,7 +5,6 @@ use super::keys::SpaceKeys;
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use ganbaru_contacts::PersonPublicKey;
-use ganbaru_handoff::key_wrap::{self, KeyWrapper};
 use ganbaru_sync::local::LocalWriterHead;
 use ganbaru_sync::{
     Engine, LocalWriter, SequenceReservation, SpaceContext, SpaceKeyHolder, WriterState,
@@ -15,6 +14,7 @@ use ganbaru_sync_contracts::{
     SignedCharter, SpaceId, WriterCertificate, WriterId, WriterKeyPair, generate_writer_index,
     sign_certificate,
 };
+use ganbaru_sync_network::key_wrap::{self, KeyWrapper};
 use serde::{Deserialize, Serialize};
 use sqlx::SqliteConnection;
 use std::collections::HashMap;
@@ -379,7 +379,7 @@ impl SyncKeyStore for KeyringStore {
 
 /// Key store of one private file per secret, used on Android and in tests. Each file holds only
 /// the envelope the vault's platform key sealed, never the secret itself; a file that does not
-/// open reports [`ganbaru_handoff::key_wrap::KEY_PROTECTION_LOST_ERROR`].
+/// open reports [`ganbaru_sync_network::key_wrap::KEY_PROTECTION_LOST_ERROR`].
 pub struct FileKeyStore {
     directory: PathBuf,
     device_id: String,
@@ -592,7 +592,7 @@ impl SyncFiles {
         self.vault_directory().join("quarantine.json")
     }
 
-    /// The builds the vault's linked devices and relay last reported.
+    /// The builds the vault's enrolled devices and relay last reported.
     pub fn builds_path(&self) -> PathBuf {
         self.vault_directory().join("builds.json")
     }
@@ -856,7 +856,7 @@ pub(crate) fn write_record(path: &Path, record: &WriterRecord) -> Result<(), Str
         ganbaru_atomic_files::create_private_directories(parent)
             .map_err(|error| format!("create the space sync directory: {error}"))?;
     }
-    ganbaru_handoff::pairing::write_private_file_atomically(path, &bytes)
+    ganbaru_sync_network::pairing::write_private_file_atomically(path, &bytes)
 }
 
 /// Whether the database still holds the chain the record describes. A copied or restored

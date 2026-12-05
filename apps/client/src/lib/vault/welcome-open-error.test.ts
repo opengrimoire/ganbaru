@@ -5,11 +5,11 @@ import { formatWelcomeOpenError } from "./welcome-open-error";
 const t = ((key: string) => key) as Translate;
 
 describe("formatWelcomeOpenError", () => {
-  it("names unreadable linking data when it blocks a nested step", () => {
+  it("names unreadable pairing data when it blocks a nested step", () => {
     const message =
-      "create person identity: vault linking is disabled because its saved state could not be loaded: pairing state schema version is unsupported";
-    expect(formatWelcomeOpenError(message, t)).toBe("vaultSetup.openFailedLinking");
-    expect(formatWelcomeOpenError(new Error(message), t)).toBe("vaultSetup.openFailedLinking");
+      "create person identity: device pairing is disabled because its saved state could not be loaded: pairing state schema version is unsupported";
+    expect(formatWelcomeOpenError(message, t)).toBe("vaultSetup.openFailedPairing");
+    expect(formatWelcomeOpenError(new Error(message), t)).toBe("vaultSetup.openFailedPairing");
   });
 
   it("falls back to a general message for any other failure", () => {

@@ -1209,7 +1209,7 @@ pub(super) enum DispatchSettlement {
 
 /// Settles the claim `claim_token` of `assignment_id` after its dispatch returned `error`.
 ///
-/// When the agent was archived, for example by a linked device after this device claimed
+/// When the agent was archived, for example by an enrolled device after this device claimed
 /// the work, the still queued assignment is not failed: its job is dropped so the work waits,
 /// and after a restore it is started again like any other queued work. Any other error
 /// fails the assignment.

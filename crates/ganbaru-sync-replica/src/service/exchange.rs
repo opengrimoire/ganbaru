@@ -17,9 +17,9 @@ use crate::now_ms;
 use crate::quarantine::Quarantine;
 use crate::records::RecordLink;
 use crate::writer::ActiveWriter;
-use ganbaru_handoff::pairing::PairingManager;
-use ganbaru_handoff::protocol::{self, SyncRefusalCode};
 use ganbaru_sync_contracts::VersionVector;
+use ganbaru_sync_network::pairing::PairingManager;
+use ganbaru_sync_network::protocol::{self, SyncRefusalCode};
 use std::collections::BTreeSet;
 
 fn asset_session<'s, H: SyncHost>(

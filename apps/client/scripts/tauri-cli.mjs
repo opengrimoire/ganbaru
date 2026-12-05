@@ -14,7 +14,7 @@ const TAURI_CLI_ENTRY = require.resolve("@tauri-apps/cli/tauri.js");
 const PRESERVE_GDK_BACKEND_ENV = "GANBARU_DEV_PRESERVE_GDK_BACKEND";
 const ANDROID_JAVA_HOME_ENV = "GANBARU_ANDROID_JAVA_HOME";
 const ANDROID_JAVA_MAJOR = 21;
-const FIREWALL_HELPER_PACKAGE = "ganbaru-linking-firewall";
+const FIREWALL_HELPER_PACKAGE = "ganbaru-sync-firewall";
 const SANDBOX_HELPER_PACKAGE = "ganbaru-sandbox";
 
 /**
@@ -216,8 +216,8 @@ try {
   console.error(`Failed to prepare Tauri CLI environment: ${message}`);
   process.exit(1);
 }
-// The firewall helper lets phone linking ask for the password once instead of once per rule.
-buildDevelopmentHelper(args, childEnv, FIREWALL_HELPER_PACKAGE, "phone linking asks for the password once per rule");
+// The firewall helper lets phone pairing ask for the password once instead of once per rule.
+buildDevelopmentHelper(args, childEnv, FIREWALL_HELPER_PACKAGE, "phone pairing asks for the password once per rule");
 // The sandbox helper confines the commands of Chat agents whose provider cannot.
 buildDevelopmentHelper(args, childEnv, SANDBOX_HELPER_PACKAGE, "Chat agents that need it are refused folder and command access");
 

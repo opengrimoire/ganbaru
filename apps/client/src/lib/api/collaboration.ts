@@ -503,11 +503,11 @@ export type ScopeSharingState = (typeof SCOPE_SHARING_STATES)[number];
 
 /**
  * Why a private scope cannot be shared from this build and device: its kind is not open in this build (or its shared
- * parent is closed), sharing starts on a computer, no linked computer can start a private conversation for this phone,
+ * parent is closed), sharing starts on a computer, no enrolled computer can start a private conversation for this phone,
  * the build founds no space inside a shared one, the viewer does not own the shared parent, another device anchors it,
  * or it holds items other people created in the shared parent.
  */
-export const SHARE_BLOCKS = ["not_shareable", "desktop_only", "no_linked_desktop", "child_spaces_closed", "not_parent_owner", "parent_anchored_elsewhere", "holds_others_rows"] as const;
+export const SHARE_BLOCKS = ["not_shareable", "desktop_only", "no_enrolled_desktop", "child_spaces_closed", "not_parent_owner", "parent_anchored_elsewhere", "holds_others_rows"] as const;
 export type ShareBlock = (typeof SHARE_BLOCKS)[number];
 
 export const MEMBER_STATUSES = ["active", "expired", "removed", "pending"] as const;
@@ -1381,11 +1381,11 @@ export interface PrivateConversation {
   partnerLeft: boolean;
 }
 
-/** Which device founds a private conversation started here: this computer, or one of the person's linked computers. */
-export const PRIVATE_START_ROUTES = ["here", "linked_desktop"] as const;
+/** Which device founds a private conversation started here: this computer, or one of the person's enrolled computers. */
+export const PRIVATE_START_ROUTES = ["here", "enrolled_desktop"] as const;
 export type PrivateStartRoute = (typeof PRIVATE_START_ROUTES)[number];
 
-/** Why a linked computer did not found a start: it holds no person key, no permission, no shared project, an invalid request, or another failure. */
+/** Why an enrolled computer did not found a start: it holds no person key, no permission, no shared project, an invalid request, or another failure. */
 export const PRIVATE_START_FAILURES = ["key_unavailable", "not_permitted", "not_shared", "invalid", "failed"] as const;
 export type PrivateStartFailure = (typeof PRIVATE_START_FAILURES)[number];
 
@@ -1397,13 +1397,13 @@ export interface PrivateStart {
   name: string | null;
   /** The people it admits besides the reader. */
   people: PrivatePerson[];
-  /** Whether a linked computer created it and the conversation is on its way to this device. */
+  /** Whether an enrolled computer created it and the conversation is on its way to this device. */
   founded: boolean;
-  /** Why the linked computer did not found it, null while it is starting or once founded. */
+  /** Why the enrolled computer did not found it, null while it is starting or once founded. */
   failure: PrivateStartFailure | null;
 }
 
-/** What starting a private conversation answered: the direct conversation already here, or a start a linked computer founds. */
+/** What starting a private conversation answered: the direct conversation already here, or a start an enrolled computer founds. */
 export type PrivateStartAnswer =
   | { kind: "opened"; conversationId: string }
   | { kind: "starting"; startId: string };
@@ -1571,8 +1571,8 @@ export function parsePrivateStartAnswer(value: unknown): PrivateStartAnswer {
 }
 
 /**
- * Asks one of this person's linked computers to open the direct conversation with a project member, answering the
- * conversation itself when it already reached this device. Used where the list's `route` is `linked_desktop`.
+ * Asks one of this person's enrolled computers to open the direct conversation with a project member, answering the
+ * conversation itself when it already reached this device. Used where the list's `route` is `enrolled_desktop`.
  */
 export function startDirectConversation(projectId: string, personKey: string): Promise<PrivateStartAnswer> {
   return invokeCollaborationChange("collaboration_start_direct_conversation", parsePrivateStartAnswer, {
@@ -1580,7 +1580,7 @@ export function startDirectConversation(projectId: string, personKey: string): P
   });
 }
 
-/** Asks one of this person's linked computers to create a private channel that admits the project members it lists. */
+/** Asks one of this person's enrolled computers to create a private channel that admits the project members it lists. */
 export function startPrivateChannel(
   projectId: string,
   name: string,
@@ -1592,14 +1592,14 @@ export function startPrivateChannel(
   });
 }
 
-/** Records a failed start again, naming a linked computer that can act on it, and discards the failed one. */
+/** Records a failed start again, naming an enrolled computer that can act on it, and discards the failed one. */
 export function retryPrivateStart(projectId: string, startId: string): Promise<PrivateStartAnswer> {
   return invokeCollaborationChange("collaboration_retry_private_start", parsePrivateStartAnswer, {
     request: { projectId, startId },
   });
 }
 
-/** Discards a start that is still waiting or that failed, so no linked computer founds it. */
+/** Discards a start that is still waiting or that failed, so no enrolled computer founds it. */
 export function discardPrivateStart(projectId: string, startId: string): Promise<void> {
   return invokeCollaborationChange("collaboration_discard_private_start", () => undefined, {
     request: { projectId, startId },

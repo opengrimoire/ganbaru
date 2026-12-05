@@ -62,7 +62,7 @@ export interface QuickNote {
   revision: number;
   createdAt: string;
   updatedAt: string;
-  /** Whether a linked device wrote a concurrent title, body, or image list that is still unresolved. */
+  /** Whether an enrolled device wrote a concurrent title, body, or image list that is still unresolved. */
   hasConflict: boolean;
 }
 

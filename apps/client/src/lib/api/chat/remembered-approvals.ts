@@ -10,7 +10,7 @@ export async function listChatRememberedApprovals(channelId: ChatChannelId): Pro
   }));
 }
 
-/** Revokes a remembered approval, so later matching agent requests ask again on every linked device. */
+/** Revokes a remembered approval, so later matching agent requests ask again on every enrolled device. */
 export async function revokeChatRememberedApproval(approvalId: string): Promise<void> {
   await invoke<unknown>("chat_revoke_remembered_approval", { dbUrl: await ensureDbUrl(), request: { approvalId } });
 }

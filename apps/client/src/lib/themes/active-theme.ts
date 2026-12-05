@@ -14,7 +14,7 @@ export interface ActiveThemeInputs {
 }
 
 /**
- * A quick-toggle choice when it names an existing theme, otherwise the built-in theme for that slot. A linked device
+ * A quick-toggle choice when it names an existing theme, otherwise the built-in theme for that slot. An enrolled device
  * may delete the theme a pair names, so this resolves at read time and writes nothing.
  */
 export function resolveQuickToggleThemeId(

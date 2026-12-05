@@ -8,9 +8,9 @@ use crate::assets::AssetStore;
 use crate::recovery::RecoveryRestorers;
 use crate::writer::{SyncFiles, SyncKeyStore};
 use ganbaru_contacts::{PersonKeyPair, PersonPublicKey};
-use ganbaru_handoff::pairing::PairingManager;
 use ganbaru_sync::{ChangeNotice, Engine};
 use ganbaru_sync_contracts::SignedCharter;
+use ganbaru_sync_network::pairing::PairingManager;
 use sqlx::SqlitePool;
 use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
@@ -183,8 +183,8 @@ pub trait SyncHost: Clone + Send + Sync + 'static {
     }
 
     /// The application version and platform this host runs, reported to the own vault's
-    /// linked devices during sync. A host without a release version reports none.
-    fn build(&self) -> Option<ganbaru_handoff::protocol::PeerBuild> {
+    /// enrolled devices during sync. A host without a release version reports none.
+    fn build(&self) -> Option<ganbaru_sync_network::protocol::PeerBuild> {
         None
     }
 
@@ -225,11 +225,11 @@ pub trait SyncHost: Clone + Send + Sync + 'static {
         SyncFiles::new(self.sync_directory()?, vault_id)
     }
 
-    /// Whether this device seals for the active vault, which it does while it is linked in it or
+    /// Whether this device seals for the active vault, which it does while it is enrolled in it or
     /// after recovering it through a server, which leaves no link.
     fn sync_enabled(&self) -> Result<bool, String> {
         let vault_id = self.active_vault_id()?;
-        Ok(self.pairing().is_linked_for(&vault_id)?
+        Ok(self.pairing().is_enrolled_for(&vault_id)?
             || self.sync_files(&vault_id)?.server_sync_path().exists())
     }
 }

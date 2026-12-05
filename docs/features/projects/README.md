@@ -47,15 +47,15 @@ Rationale: Calendar, Pomodoro, and Music need stable everyday categories that ex
 
 ## Project names
 
-A project name is unique within its group, or among the projects outside every group, ignoring case and surrounding whitespace; the same name may appear in different groups. Creating, renaming, or moving a project where the name is taken is refused, and the form says so. Deleting a group can leave two projects outside every group with the same name; both are kept. Two linked devices that create the same name concurrently keep both projects.
+A project name is unique within its group, or among the projects outside every group, ignoring case and surrounding whitespace; the same name may appear in different groups. Creating, renaming, or moving a project where the name is taken is refused, and the form says so. Deleting a group can leave two projects outside every group with the same name; both are kept. Two devices that create the same name concurrently keep both projects.
 
 ## Source of truth
 
 Projects, tasks, schemas, views, links, and history are SQLite-canonical. Working-folder files and Git repositories remain file-authoritative and can be linked to a project without becoming project rows. Project Notes are canonical Notes pages with project membership.
 
-Every linked device edits Projects offline, including Android, links or unlinks tasks and Calendar events, deletes projects and groups, and removes external working folders; see [Device linking and synchronization](../../data/sync.md).
+Every device edits Projects offline, including Android, links or unlinks tasks and Calendar events, deletes projects and groups, and removes external working folders; see [Sync](../../data/sync.md).
 
-When linked devices edit the same project name, task title or description, or checklist item title, the Projects view that shows it offers the concurrent versions to choose from. A dependency that two devices added and that together closed a cycle is hidden and offered the same way, labelled as removed to break a cycle: keeping it removed is always available, and adding it back is available only while it would not recreate the cycle. Deleted projects, sections, statuses, and tasks with edits the deletion missed appear in the sync settings recovery list with a preview and can be restored or discarded.
+When devices edit the same project name, task title or description, or checklist item title, the Projects view that shows it offers the concurrent versions to choose from. A dependency that two devices added and that together closed a cycle is hidden and offered the same way, labelled as removed to break a cycle: keeping it removed is always available, and adding it back is available only while it would not recreate the cycle. Deleted projects, sections, statuses, and tasks with edits the deletion missed appear in the sync settings recovery list with a preview and can be restored or discarded.
 
 ## Principles
 

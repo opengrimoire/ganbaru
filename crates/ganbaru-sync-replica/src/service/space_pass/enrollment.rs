@@ -35,7 +35,6 @@ use crate::service::host::SyncHost;
 use crate::service::{Session, acquire, blocking};
 use crate::writer::ensure_device_key;
 use ganbaru_collaboration::JoinStatus;
-use ganbaru_handoff::pairing::PairingManager;
 use ganbaru_sync::domains::enrollment::{
     EnrollmentIssue, decode_proposal, encode_hex, enrollment_key, person_device,
 };
@@ -45,6 +44,7 @@ use ganbaru_sync_contracts::{
     SignedCharter, SignedProposal, SpaceId, SpaceKind, sign_device_certificate,
     sign_device_proposal, tls_fingerprint,
 };
+use ganbaru_sync_network::pairing::PairingManager;
 use sqlx::SqlitePool;
 use std::collections::BTreeSet;
 

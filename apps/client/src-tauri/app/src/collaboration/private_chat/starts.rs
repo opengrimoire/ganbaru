@@ -51,8 +51,8 @@ use tauri::{AppHandle, Runtime};
 pub enum StartRoute {
     /// This desktop founds it.
     Here,
-    /// One of the person's linked desktops founds it through a start.
-    LinkedDesktop,
+    /// One of the person's enrolled desktops founds it through a start.
+    EnrolledDesktop,
 }
 
 /// A start of this person whose conversation has not reached this device.
@@ -253,7 +253,7 @@ pub(super) async fn start_route<R: Runtime>(
     match (authorization, records) {
         (Ok(authorization), Ok(records)) => start_actor(authorization.as_ref(), &records)
             .is_some()
-            .then_some(StartRoute::LinkedDesktop),
+            .then_some(StartRoute::EnrolledDesktop),
         (Err(error), _) | (_, Err(error)) => {
             eprintln!("collaboration: read the desktops that start private conversations: {error}");
             None
@@ -454,7 +454,7 @@ async fn record_start(
     request: PrivateStartRequest,
 ) -> Result<StartAnswer, CollaborationError> {
     let actor = start_actor(starter.authorization, records)
-        .ok_or_else(|| ShareBlock::NoLinkedDesktop.refusal())?;
+        .ok_or_else(|| ShareBlock::NoEnrolledDesktop.refusal())?;
     let start = PrivateStart::new(
         starter.device_id,
         &actor,

@@ -7,11 +7,6 @@ use super::{
     Connection, RelayError, RelayPass, RelayProblem, RelaySession, RelayTarget, acquire, unexpected,
 };
 use crate::records::{LaneFrame, Peer, RelayLane, peer_key};
-use ganbaru_handoff::protocol::relay::{
-    MAX_RELAY_AUTHORIZATION_PAGE, RELAY_AUTHORIZATION_PUSH_DOMAIN, RELAY_PAGE_BYTES,
-    RelayAuthorizationPage, RelayRefusalCode, RelayRequest, RelayResponse, decode_relay_bytes,
-    encode_relay_bytes,
-};
 use ganbaru_sync::{AuthorizationView, LaneBounds, LaneItem, LaneTier, RelayKeys};
 use ganbaru_sync_contracts::crypto::TAG_BYTES;
 use ganbaru_sync_contracts::relay::{
@@ -19,6 +14,11 @@ use ganbaru_sync_contracts::relay::{
 };
 use ganbaru_sync_contracts::{
     AdminKeyPair, Digest32, RelayAuthorizationId, RelayAuthorizationRecord, SpaceKey,
+};
+use ganbaru_sync_network::protocol::relay::{
+    MAX_RELAY_AUTHORIZATION_PAGE, RELAY_AUTHORIZATION_PUSH_DOMAIN, RELAY_PAGE_BYTES,
+    RelayAuthorizationPage, RelayRefusalCode, RelayRequest, RelayResponse, decode_relay_bytes,
+    encode_relay_bytes,
 };
 use sqlx::Connection as _;
 use std::collections::{BTreeMap, BTreeSet};

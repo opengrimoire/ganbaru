@@ -545,7 +545,7 @@ impl SyncDialer for OwnDialer {
     }
 }
 
-/// A second computer of Alice linked to her desktop, which anchors the project, opening the
+/// A second computer of Alice enrolled with her desktop, which anchors the project, opening the
 /// person key when `holds_person_key`, as a server would not.
 async fn link_tower(network: &Network, alice: &Person, holds_person_key: bool) -> Device {
     let dialer = Arc::new(OwnDialer {
@@ -578,17 +578,17 @@ async fn writes_in(device: &Device, space: SpaceId) -> bool {
 }
 
 /// A private channel reaches every device of its founder through the personal enrollment
-/// rows, whether the founding enrolled the device or it was linked after, and with or without
+/// rows, whether the founding enrolled the device or it was enrolled after, and with or without
 /// the person key on it: the device reads the channel's rows and writes back to Alice's
 /// desktop. Bob, a project member the channel does not list, learns nothing of it.
-async fn reaches_every_device_of_its_founder(linked_before: bool, holds_person_key: bool) {
+async fn reaches_every_device_of_its_founder(enrolled_before: bool, holds_person_key: bool) {
     let relay = start_relay().await;
     let network = Network::default();
     let (inviter, bob, _) = joined_with_folder(&network, &relay).await;
     let alice = &inviter.alice;
     let rows = PrivateRows::of(alice, Held::Channel);
     create_held(alice, &rows).await;
-    let early = if linked_before {
+    let early = if enrolled_before {
         let tower = link_tower(&network, alice, holds_person_key).await;
         let mut joined = false;
         for _ in 0..3 * SETTLE_ROUNDS {
@@ -670,7 +670,7 @@ fn a_private_channel_reaches_a_computer_its_founding_enrolled() {
 }
 
 #[test]
-fn a_private_channel_reaches_a_device_linked_later_without_the_person_key() {
+fn a_private_channel_reaches_a_device_enrolled_later_without_the_person_key() {
     block_on(|| reaches_every_device_of_its_founder(false, false));
 }
 

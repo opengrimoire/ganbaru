@@ -8,10 +8,10 @@ use super::writer::{
 };
 use ganbaru_contacts::PersonKeyPair;
 use ganbaru_db::{DatabaseAccessMode, DatabasePoolRegistry};
-use ganbaru_handoff::key_wrap::{KeyWrapper, TestKeyWrapper, is_key_protection_lost};
 use ganbaru_sync::local::{self, LocalWriterHead};
 use ganbaru_sync::{Engine, SpaceContext, WriterState};
 use ganbaru_sync_contracts::{AdminKeyPair, DeviceKeyPair, RecoverySeed, SpaceId};
+use ganbaru_sync_network::key_wrap::{KeyWrapper, TestKeyWrapper, is_key_protection_lost};
 use sqlx::SqliteConnection;
 use sqlx::pool::PoolConnection;
 use std::path::{Path, PathBuf};
@@ -315,7 +315,7 @@ fn file_key_store_keeps_only_sealed_keys_and_reports_unopenable_ones_as_lost() {
         .join("keys")
         .join(format!("device-key-{VAULT_ID}-{DEVICE_ID}.key"));
     let stored = std::fs::read(&path).expect("stored file");
-    assert!(ganbaru_handoff::key_wrap::is_envelope(&stored));
+    assert!(ganbaru_sync_network::key_wrap::is_envelope(&stored));
     assert!(
         !stored
             .windows(pkcs8.as_slice().len())
@@ -338,7 +338,7 @@ fn file_key_store_keeps_only_sealed_keys_and_reports_unopenable_ones_as_lost() {
     keys.write(VAULT_ID, SyncKey::Device, pkcs8.as_slice())
         .expect("store again");
     wrapper
-        .forget(&ganbaru_handoff::key_wrap::vault_keys_alias(VAULT_ID))
+        .forget(&ganbaru_sync_network::key_wrap::vault_keys_alias(VAULT_ID))
         .expect("forget platform key");
     let forgotten = keys.read(VAULT_ID, SyncKey::Device).expect_err("forgotten");
     assert!(is_key_protection_lost(&forgotten), "{forgotten}");

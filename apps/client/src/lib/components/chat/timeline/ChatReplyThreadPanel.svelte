@@ -110,7 +110,7 @@
     ?? page?.thread.participants.find((participant) => participant.kind === "ai_agent")
     ?? null);
   const executionRun = $derived(latestRenderableAgentRun(page?.agentRuns ?? []));
-  /** Active work that no run in this thread stands for, such as work another linked device runs. */
+  /** Active work that no run in this thread stands for, such as work another enrolled device runs. */
   const workWithoutRun = $derived(activeWorkWithoutRun(assignment, page?.agentRuns ?? []));
   const hasPrivateScratch = $derived((page?.agentRuns ?? []).some((run) => (
     run.scratchGenerationId !== null
@@ -140,7 +140,7 @@
     || exactExecutionError !== null
     || actionError !== null,
   );
-  /** Work of the thread this device reads from the linked desktop that executes it, on a device that executes nothing. */
+  /** Work of the thread this device reads from the enrolled desktop that executes it, on a device that executes nothing. */
   const remoteWork = $derived(localExecutionAvailable
     ? []
     : remoteReplyWork(page?.replies ?? [], assignment, REMOTE_REPLY_WORK_LIMIT));
@@ -178,9 +178,9 @@
   /** Changes to remount the composer after its draft was replaced from outside, such as by an answer choice. */
   let composerRevision = $state(0);
   const answerableQuestion = $derived(answerableHostQuestion(page?.replies ?? [], assignment));
-  /** Approvals this device answered on the linked desktop, hidden until the synced work row moves on. */
+  /** Approvals this device answered on the enrolled desktop, hidden until the synced work row moves on. */
   let answeredRemoteApprovals = $state<readonly string[]>([]);
-  /** The approval a phone can answer on the linked desktop that runs the thread's work. */
+  /** The approval a phone can answer on the enrolled desktop that runs the thread's work. */
   const remoteApproval = $derived.by(() => {
     if (localExecutionAvailable) return null;
     const approval = answerableRemoteApproval(page?.replies ?? [], assignment);
@@ -568,7 +568,7 @@
               onRetryFailure={retryableFailureKey === entry.key ? retryFailedWork : undefined}
             />
           {:else if entry.kind === "live"}
-            <!-- A phone reads each run from the linked desktop that executes it and keeps it once settled. -->
+            <!-- A phone reads each run from the enrolled desktop that executes it and keeps it once settled. -->
             <ChatLiveExecution
               assignmentId={entry.assignmentId}
               work={workWithoutRun?.id === entry.assignmentId ? workWithoutRun : null}
@@ -604,7 +604,7 @@
           {/if}
         {/each}
         {#if workWithoutRun && localExecutionAvailable}
-          <!-- Work another linked device runs shows its row here; a phone shows it with its live run above. -->
+          <!-- Work another enrolled device runs shows its row here; a phone shows it with its live run above. -->
           <ChatRemoteWorkRow
             work={workWithoutRun}
             agent={executionAgent}

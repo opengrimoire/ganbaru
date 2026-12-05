@@ -123,7 +123,7 @@ mod tests {
     /// `ganbaru-sync-replica` pin what each gap does.
     const ACCEPTED_CHILD_GAPS: &[(&str, GapEffect)] = &[
         (
-            "a device without the person key, or linked to the parent's anchor, asks for nothing \
+            "a device without the person key, or enrolled with the parent's anchor, asks for nothing \
              and reaches a child only through the personal enrollment rows, so it holds none of \
              the child's rows until a device of its person holding the key is live there",
             GapEffect::Availability,

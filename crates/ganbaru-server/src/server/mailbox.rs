@@ -6,15 +6,15 @@
 //! are sealed to the owner.
 
 use super::{Next, Phase, Session, bad_request, refused, store_failure, unix_time_ms};
-use ganbaru_handoff::protocol::relay::{
+use ganbaru_sync_contracts::MailboxOwnerPublicKey;
+use ganbaru_sync_contracts::mailbox::{MAX_MAILBOX_MESSAGE_BYTES, MailboxId, SealedMailboxMessage};
+use ganbaru_sync_network::protocol::relay::{
     MailboxBinding, RELAY_MAILBOX_AUTH_DOMAIN, RELAY_MAILBOX_CLAIM_DOMAIN,
     RELAY_MAILBOX_CREATE_DOMAIN, RELAY_PROTOCOL_VERSION, RelayMailboxEntry, RelayRefusalCode,
     RelayRequest, RelayResponse, check_relay_version, decode_relay_admin_key, decode_relay_bytes,
     decode_relay_mailbox, decode_relay_mailbox_owner_key, decode_relay_signature,
     decode_relay_space, encode_relay_bytes,
 };
-use ganbaru_sync_contracts::MailboxOwnerPublicKey;
-use ganbaru_sync_contracts::mailbox::{MAX_MAILBOX_MESSAGE_BYTES, MailboxId, SealedMailboxMessage};
 
 impl Session {
     fn mailbox_binding(&self, mailbox: MailboxId) -> MailboxBinding {

@@ -183,7 +183,7 @@ pub(in crate::chat::organization) async fn dismiss_note_proposal(
 /// Most note proposals one state read may name.
 pub(in crate::chat::organization) const MAX_NOTE_PROPOSAL_STATE_READS: usize = 200;
 
-/// Where an agent's note proposal stands on every linked device.
+/// Where an agent's note proposal stands on every enrolled device.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ChatNoteProposalState {

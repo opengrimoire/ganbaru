@@ -38,8 +38,7 @@ pub(crate) mod automatic_backup;
 pub(crate) mod backup;
 pub(crate) mod database_rollback;
 pub(crate) mod encrypted_backup;
-pub(crate) mod handoff;
-mod identity_guard;
+pub(crate) mod identity_guard;
 mod journal_file;
 pub(crate) mod kept_folders;
 pub(crate) mod preferences;
@@ -86,7 +85,7 @@ pub struct VaultAppState {
     pub starter_vault_id: Option<String>,
 }
 
-/// Whether the active vault is the untouched starter vault, which a first link may replace
+/// Whether the active vault is the untouched starter vault, which a first enrollment may replace
 /// without a portable backup.
 fn is_untouched_starter(state: &VaultAppState, active_vault_id: &str) -> bool {
     state.starter_vault_id.as_deref() == Some(active_vault_id)
@@ -135,7 +134,7 @@ pub(crate) fn ensure_device_id<R: Runtime>(app: &tauri::AppHandle<R>) -> Result<
 }
 
 /// The device id stored in the app config directory `config_dir`. The first use creates the
-/// pairing identity the id derives from, whether or not device linking is enabled. A stored id
+/// pairing identity the id derives from, whether or not device enrollment is enabled. A stored id
 /// keeps serving local data when the pairing state is unreadable.
 pub(crate) fn ensure_device_id_in(config_dir: &Path) -> Result<String, String> {
     // Most calls find the identity already stored; avoid cloning device state for an update.
@@ -147,7 +146,7 @@ pub(crate) fn ensure_device_id_in(config_dir: &Path) -> Result<String, String> {
         return Ok(device_id.clone());
     }
     // Minted outside the app state lock, because it writes the pairing state.
-    let minted = ganbaru_handoff::pairing::ensure_device_identity(config_dir)?;
+    let minted = ganbaru_sync_network::pairing::ensure_device_identity(config_dir)?;
     update_app_state_in(config_dir, |state| {
         if let Some(device_id) = state
             .device_id
@@ -374,7 +373,7 @@ fn update_app_state_in<T>(
     Ok(result)
 }
 
-fn path_to_string(path: &Path, label: &str) -> Result<String, String> {
+pub(crate) fn path_to_string(path: &Path, label: &str) -> Result<String, String> {
     path.to_str()
         .map(ToOwned::to_owned)
         .ok_or_else(|| format!("{label} path contains non-utf8 characters"))
@@ -505,7 +504,7 @@ fn vault_info_from_manifest(path: &Path, manifest: VaultManifest) -> Result<Vaul
     })
 }
 
-fn vault_info_from_path(path: &Path) -> Result<VaultInfo, String> {
+pub(crate) fn vault_info_from_path(path: &Path) -> Result<VaultInfo, String> {
     let path = canonical_vault_path(path.to_path_buf())?;
     reject_symlinked_vault_entries(&path)?;
     vault_info_from_manifest(&path, read_vault_manifest(&path)?)
@@ -702,15 +701,15 @@ fn retain_vault_scopes(state: &mut VaultAppState, known_vault_ids: &BTreeSet<Str
 /// Reconciles native execution owners with the newly active, authorized vault.
 pub(crate) fn resume_native_runtimes<R: Runtime>(app: &tauri::AppHandle<R>) -> Result<(), String> {
     preferences::reset(app);
-    let focus = crate::pomodoro::resume_after_vault_handoff(app);
-    let music = crate::music::session::resume_after_vault_handoff(app);
+    let focus = crate::pomodoro::resume_after_vault_replacement(app);
+    let music = crate::music::session::resume_after_vault_replacement(app);
     #[cfg(desktop)]
-    let distractions = crate::distractions::runtime::resume_after_vault_handoff(app);
+    let distractions = crate::distractions::runtime::resume_after_vault_replacement(app);
     #[cfg(target_os = "android")]
-    let distractions = crate::distractions::android::runtime::resume_after_vault_handoff(app);
+    let distractions = crate::distractions::android::runtime::resume_after_vault_replacement(app);
     #[cfg(target_os = "ios")]
     let distractions = Ok(());
-    let sync = crate::sync::resume_after_vault_handoff(app);
+    let sync = crate::sync::resume_after_vault_replacement(app);
     #[cfg(desktop)]
     app.state::<crate::chat::terminal::ChatTerminalRegistry>()
         .resume_creation();
@@ -718,8 +717,8 @@ pub(crate) fn resume_native_runtimes<R: Runtime>(app: &tauri::AppHandle<R>) -> R
     {
         let app = app.clone();
         tauri::async_runtime::spawn(async move {
-            if let Err(error) = crate::vault::handoff::start_desktop_when_reachable(&app).await {
-                eprintln!("vault handoff coordinator is unavailable: {error}");
+            if let Err(error) = crate::sync::lan::start_desktop_when_reachable(&app).await {
+                eprintln!("sync coordinator is unavailable: {error}");
             }
         });
     }
@@ -727,7 +726,7 @@ pub(crate) fn resume_native_runtimes<R: Runtime>(app: &tauri::AppHandle<R>) -> R
 }
 
 #[cfg(desktop)]
-async fn pick_folder(
+pub(crate) async fn pick_folder(
     app: &tauri::AppHandle,
     title: &str,
     start_directory: Option<PathBuf>,
@@ -779,7 +778,7 @@ fn default_data_parent(app: &tauri::AppHandle) -> Result<PathBuf, String> {
         .map_err(|e| format!("find private application data folder: {e}"))
 }
 
-fn default_vault_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+pub(crate) fn default_vault_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     Ok(default_data_parent(app)?.join(default_vault_name()))
 }
 

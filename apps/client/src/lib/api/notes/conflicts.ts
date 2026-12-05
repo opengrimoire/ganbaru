@@ -258,7 +258,7 @@ export async function settleNotesMismatchedValue(pageId: string, propertyId: str
   await invoke<null>("notes_settle_mismatched_value", { dbUrl, pageId, propertyId, convert });
 }
 
-/** Resolves a conflict on every linked device; a block text resolution returns what it did, for undo. */
+/** Resolves a conflict on every enrolled device; a block text resolution returns what it did, for undo. */
 export async function resolveNotesConflict(resolution: NotesConflictResolution): Promise<NotesBlockTextOutcome | null> {
   const dbUrl = await ensureDbUrl();
   let value: unknown;

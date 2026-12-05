@@ -31,7 +31,7 @@ export function publishCalendarWindowSync(): void {
   ).catch((err) => console.warn("calendar window sync failed", err));
 }
 
-/** Reloads this window after another window or a linked device changes Calendar rows. */
+/** Reloads this window after another window or an enrolled device changes Calendar rows. */
 export function initCalendarWindowSync(reloadCurrentWindow: () => Promise<void>): void {
   if (calendarSyncInitialized) return;
   calendarSyncInitialized = true;

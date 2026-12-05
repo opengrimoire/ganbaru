@@ -31,7 +31,7 @@ export function touchesMusic(tables: readonly string[]): boolean {
 export type MusicSyncAppliedListen = (onApplied: (tables: string[]) => void) => Promise<() => void>;
 
 /**
- * Runs `onChange` whenever sync applies Music rows from a linked device.
+ * Runs `onChange` whenever sync applies Music rows from an enrolled device.
  *
  * @returns A function that stops listening, safe to call before the subscription resolves.
  */

@@ -1,5 +1,5 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
-import { parseQrMatrix, type PairingQrMatrix } from "$lib/api/vault-handoff";
+import { parseQrMatrix, type PairingQrMatrix } from "$lib/api/sync-devices";
 import {
   readArray,
   readBoolean,
@@ -28,26 +28,26 @@ export const SYNC_ERROR_CODES = [
 export type SyncErrorCode = (typeof SYNC_ERROR_CODES)[number];
 
 /**
- * Why the coordinator does not count a linked device toward stability: it stored nothing for
- * long enough, or its link record has no valid time and it must be linked again.
+ * Why the coordinator does not count an enrolled device toward stability: it stored nothing for
+ * long enough, or its enrollment record has no valid time and it must be added again.
  */
 export const SYNC_DEVICE_STANDINGS = ["dormant", "relinkRequired"] as const;
 export type SyncDeviceStanding = (typeof SYNC_DEVICE_STANDINGS)[number];
 
-/** A linked device the coordinator does not count, with the reason. */
+/** An enrolled device the coordinator does not count, with the reason. */
 export interface SyncUncountedDevice {
   device: SyncDeviceRef;
   standing: SyncDeviceStanding;
 }
 
-/** When the coordinator last stored an acknowledgement from a linked device. */
+/** When the coordinator last stored an acknowledgement from an enrolled device. */
 export interface SyncDeviceAcknowledgement {
   device: SyncDeviceRef;
   /** Unix milliseconds; null while the device has acknowledged nothing. */
   lastAcknowledgedAtMs: number | null;
 }
 
-/** The kind of network a linked device reached its coordinator over. */
+/** The kind of network an enrolled device reached its coordinator over. */
 export const SYNC_CONNECTION_NETWORKS = ["lan", "overlay"] as const;
 export type SyncConnectionNetwork = (typeof SYNC_CONNECTION_NETWORKS)[number];
 
@@ -61,7 +61,7 @@ export const SYNC_DEGRADED_REASONS = [
 ] as const;
 export type SyncDegradedReason = (typeof SYNC_DEGRADED_REASONS)[number];
 
-/** How a linked device last reached its coordinator in this app run. */
+/** How an enrolled device last reached its coordinator in this app run. */
 export interface SyncConnectionView {
   network: SyncConnectionNetwork;
   /** The coordinator endpoint, as `address:port`. */
@@ -156,9 +156,9 @@ export interface SyncStatusView {
   recovery: SyncTableCount[];
   /** Devices whose edits carry clocks far ahead of this device, so they win concurrent edits. */
   clockAheadDevices: SyncDeviceRef[];
-  /** On the coordinator, linked devices it does not count toward stability, in device id order. */
+  /** On the coordinator, enrolled devices it does not count toward stability, in device id order. */
   uncountedDevices: SyncUncountedDevice[];
-  /** On the coordinator, the last acknowledgement of every other linked device, in device id order. */
+  /** On the coordinator, the last acknowledgement of every other enrolled device, in device id order. */
   deviceAcknowledgements: SyncDeviceAcknowledgement[];
   /** Kept after a failed dial, so it describes the current link only while idle or syncing. */
   connection: SyncConnectionView | null;
@@ -171,7 +171,7 @@ export interface SyncStatusView {
   /** Superseded versions kept until the anchor confirms storing the changes that superseded them. */
   displacedVersions: number;
   /**
-   * On a linked device, since when no pass in this app run reached the anchor, in Unix
+   * On an enrolled device, since when no pass in this app run reached the anchor, in Unix
    * milliseconds. Null while the anchor answers, on the coordinator, and before the first pass.
    */
   anchorUnreachableSinceMs: number | null;
@@ -184,14 +184,14 @@ export interface SyncStatusView {
 }
 
 /** What reached this device in a version newer than it reads, so this device needs an update. */
-export const SYNC_NEWER_SOURCES = ["linkedDevice", "anchorServer", "relay", "heldOperations", "mailboxMessages"] as const;
+export const SYNC_NEWER_SOURCES = ["enrolledDevice", "anchorServer", "relay", "heldOperations", "mailboxMessages"] as const;
 export type SyncNewerSource = (typeof SYNC_NEWER_SOURCES)[number];
 
 /** Who needs an update, projected by the native sync service at the end of each pass. */
 export interface SyncVersionProblems {
   /** What this device met in a newer version; any entry means this device needs an update. */
   thisDevice: SyncNewerSource[];
-  /** Linked devices older than this one, in device id order. */
+  /** Enrolled devices older than this one, in device id order. */
   olderDevices: SyncDeviceRef[];
   serverNeedsUpdate: boolean;
   relayNeedsUpdate: boolean;
@@ -215,7 +215,7 @@ export interface SyncBuild {
   platform: SyncBuildPlatform;
 }
 
-/** The build a linked device of the own vault last reported. */
+/** The build an enrolled device of the own vault last reported. */
 export interface SyncDeviceBuild extends SyncBuild {
   device: SyncDeviceRef;
   /** When this device last saw the build, in Unix milliseconds. */
@@ -233,7 +233,7 @@ export interface SyncRelayBuild {
 export interface SyncPeerBuilds {
   /** The build this device runs, or null when the native side reports none. */
   thisDevice: SyncBuild | null;
-  /** Linked devices the vault still holds whose build this device saw; a device never seen is absent. */
+  /** Enrolled devices the vault still holds whose build this device saw; a device never seen is absent. */
   devices: SyncDeviceBuild[];
   relay: SyncRelayBuild | null;
 }
@@ -1055,7 +1055,7 @@ export async function syncNow(): Promise<void> {
 }
 
 /**
- * Tells the phone's sync service whether the app is visible. A phone serves other linked
+ * Tells the phone's sync service whether the app is visible. A phone serves other enrolled
  * members only while it is in the foreground; hiding the app stops that listener.
  * @param visible Whether the app is in the foreground.
  */
@@ -1129,12 +1129,12 @@ export async function liftSyncQuarantine(deviceId: string): Promise<void> {
   await invoke("sync_quarantine_lift", { deviceId });
 }
 
-/** On a linked admin desktop, takes the anchor in a planned handover and returns its revision. */
+/** On an enrolled admin desktop, takes the anchor in a planned handover and returns its revision. */
 export async function takeSyncAnchor(): Promise<number> {
   return readNonNegativeSafeInteger(await invoke<unknown>("sync_take_anchor"), "handover revision");
 }
 
-/** On the coordinating desktop, proposes making a linked desktop an admin. */
+/** On the coordinating desktop, proposes making an enrolled desktop an admin. */
 export async function promoteSyncDevice(deviceId: string): Promise<void> {
   await invoke("sync_promote_device", { deviceId });
 }
@@ -1149,7 +1149,7 @@ export async function regenerateSyncRecoveryKit(): Promise<void> {
 }
 
 /**
- * Replaces the printed recovery kit with a new one, signed by the current kit, from any linked
+ * Replaces the printed recovery kit with a new one, signed by the current kit, from any enrolled
  * desktop. Once the anchor sequences it, the old code no longer signs. The new kit then waits
  * to be saved, as {@link getSyncRecoveryKitState} shows.
  *
@@ -1309,7 +1309,7 @@ export async function removeSyncServer(): Promise<SyncServerRemoval> {
   return mapSyncServerRemoval(await invokeServerCommand("sync_remove_server"));
 }
 
-/** Creates or replaces the recovery kit of a desktop vault that is not linked yet. */
+/** Creates or replaces the recovery kit of a desktop vault that does not sync yet. */
 export async function createSyncRecoveryKit(): Promise<void> {
   await invoke("sync_create_recovery_kit");
 }
@@ -1353,7 +1353,7 @@ export function mapSyncForceAnchorOutcome(value: unknown): SyncForceAnchorOutcom
 }
 
 /**
- * On a linked desktop whose anchor stopped answering or whose vault is contested, makes this
+ * On an enrolled desktop whose anchor stopped answering or whose vault is contested, makes this
  * desktop the anchor without it, signed with its admin key or, with a kit code, with the
  * recovery key, which also makes it an admin. Returns the revision of the last entry it sealed
  * and how many of the device changes after the handover are still waiting.

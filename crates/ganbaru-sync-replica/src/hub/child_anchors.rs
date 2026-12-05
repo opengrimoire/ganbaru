@@ -13,9 +13,9 @@
 //! dial fail.
 
 use crate::peers::book::PeerEndpoints;
-use ganbaru_handoff::protocol::MemberEndpoint;
 use ganbaru_sync::local;
 use ganbaru_sync_contracts::SpaceId;
+use ganbaru_sync_network::protocol::MemberEndpoint;
 use sqlx::SqliteConnection;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};

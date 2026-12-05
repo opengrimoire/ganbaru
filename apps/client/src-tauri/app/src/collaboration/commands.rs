@@ -298,10 +298,10 @@ pub(super) async fn invitation_views(
     Ok(views)
 }
 
-/// The handoff device id the sync join pass drives joins as, which every join this device
+/// The device id the sync join pass drives joins as, which every join this device
 /// accepted names.
 fn own_device_id<R: Runtime>(app: &AppHandle<R>) -> Result<String, String> {
-    app.state::<crate::vault::handoff::pairing::PairingManager>()
+    app.state::<crate::sync::lan::pairing::PairingManager>()
         .device_id()
 }
 
@@ -392,7 +392,7 @@ pub async fn collaboration_accept<R: Runtime>(
     // The pairing identity names the device id and TLS certificate the join pass and the anchor
     // see, so the certificate states both from one read.
     let (device_id, tls) = app
-        .state::<crate::vault::handoff::pairing::PairingManager>()
+        .state::<crate::sync::lan::pairing::PairingManager>()
         .identity()?;
     let now_ms = chrono::Utc::now().timestamp_millis();
     let certificate = desktop_certificate(

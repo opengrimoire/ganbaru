@@ -5,7 +5,7 @@
     directConversationStanding,
     privateCandidates,
     privateConversationRows,
-    startsOnLinkedDesktop,
+    startsOnEnrolledDesktop,
     type PrivateSetupReport,
   } from "$lib/chat/private-conversations";
   import ParticipantPicker from "$lib/components/contacts/ParticipantPicker.svelte";
@@ -18,7 +18,7 @@
 
   /**
    * The people picker that starts a direct message: choosing a person opens the conversation with them, or asks a
-   * linked computer to start it where this device cannot, with the start's progress and failure on the person's row.
+   * enrolled computer to start it where this device cannot, with the start's progress and failure on the person's row.
    */
   let {
     projectId,
@@ -36,7 +36,7 @@
      * conversation's row can name them.
      */
     onOpened: (target: ChatDirectConversationTarget, report: PrivateSetupReport | null) => void;
-    /** Closes the picker, also after a pick that a linked computer starts. */
+    /** Closes the picker, also after a pick that an enrolled computer starts. */
     onClose: () => void;
   } = $props();
 
@@ -84,7 +84,7 @@
     const current = view;
     pick = { projectId: owner, state: { phase: "running", personKey: person.personKey } };
     try {
-      if (current !== null && startsOnLinkedDesktop(current)) {
+      if (current !== null && startsOnEnrolledDesktop(current)) {
         const answer = await startDirectConversation(owner, person.personKey);
         if (!stillRunning(owner, person)) return;
         pick = { projectId: owner, state: { phase: "idle" } };

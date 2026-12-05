@@ -62,7 +62,7 @@ fn certificate_signatures_are_domain_separated() {
 }
 
 #[test]
-fn device_ids_follow_the_handoff_identifier_rule() {
+fn device_ids_follow_the_device_identifier_rule() {
     for valid in ["a", "device-1", "device_1.desktop", &"d".repeat(160)] {
         assert!(validate_device_id(valid).is_ok(), "{valid} should be valid");
     }

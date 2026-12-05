@@ -422,7 +422,7 @@ pub(super) async fn insert_sync_writer(
 }
 
 #[test]
-fn chat_writers_list_linked_devices_with_an_active_writer_that_was_not_removed() {
+fn chat_writers_list_enrolled_devices_with_an_active_writer_that_was_not_removed() {
     tauri::async_runtime::block_on(async {
         let pool = migrated_pool().await;
         insert_sync_writer(&pool, 1, "device:replica", WriterState::Active).await;

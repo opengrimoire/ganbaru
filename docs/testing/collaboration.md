@@ -5,9 +5,9 @@
 ## Required setup
 
 - **A:** a Linux or Windows desktop with Ana's vault, coordinating it. Ana shares, so A anchors her shares.
-- **A2:** a second device of Ana (a desktop or an Android device) linked to A's vault through [device linking](device-linking.md). Optional: sharing turns sync on by itself, so only rows that name A2 need it.
+- **A2:** a second device of Ana (a desktop or an Android device) enrolled in A's vault through [device sync](device-sync.md). Optional: sharing turns sync on by itself, so only rows that name A2 need it.
 - **B:** a second desktop with Ben's own vault, independent of A's, coordinating it.
-- **P:** the Android 10 phone, linked to B's vault, so it is Ben's second device. Optional: accepting an invitation turns sync on by itself, so only rows that name P need it.
+- **P:** the Android 10 phone, enrolled in B's vault, so it is Ben's second device. Optional: accepting an invitation turns sync on by itself, so only rows that name P need it.
 - **C (optional):** a third desktop with a third person's vault, which needs no second device. Only rows marked "Needs C" use it.
 - **S:** a `ganbaru-server` in relay mode that A and B both reach, set up as the [server guide](../platforms/server/README.md) describes, and three `relay setup` codes: one that adds S to A's vault in relay mode, and one per mailbox. A setup code lasts 10 minutes and works once, so print each one just before NW2 and CM2.
 - Release builds from the same revision on every device, a complete display name in Settings > Profile on A and B, and at least one detected agent provider on A and B.
@@ -34,7 +34,7 @@ Run the sections in order, since later rows build on the state earlier rows leav
 - A decline sends nothing, so the inviter sees the invitation lapse. The admission an invitation proposed stays in the space log until a person who manages members removes it, so a second invitation to the same person on the same item is refused until the first is withdrawn.
 - Android has no mailbox and no collaboration commands beyond listing and declining received invitations, showing who has access and the share summary, and changing agent grants. Everything else answers that it runs on a computer, and Android shows no invitation notifications.
 - The released kinds are Notes pages, projects, Chat channels, and Chat conversations. A Chat conversation is shared only as a direct message inside a shared project. Notes folders are not shareable.
-- Private channels and direct messages are created by any project member on their desktop, which anchors them (a private channel needs permission to manage channels), admit people at no more than Can comment, have admins who name the next admin before the last one leaves, and reach every linked device of each listed person once one of their devices holding the person key is in the child. They are spaces inside the project, so the project cannot be stopped or transferred while they exist.
+- Private channels and direct messages are created by any project member on their desktop, which anchors them (a private channel needs permission to manage channels), admit people at no more than Can comment, have admins who name the next admin before the last one leaves, and reach every device of each listed person once one of their devices holding the person key is in the child. They are spaces inside the project, so the project cannot be stopped or transferred while they exist.
 - An agent appears in a shared space only once its owner grants it to someone there.
 - Text merging between devices that saved different text while apart is not part of this matrix; CF4 and CF5 cover only unsaved typing in an open page.
 - Groups, Calendar event sharing, the history boundary at acceptance, consumption of once permissions, and direct conversations outside a shared project are not built and have no rows.
@@ -45,7 +45,7 @@ Run NW1 and NW2 first, NW3 and NW4 after IN5, NW5 after CF1, and NW6 in place of
 
 | ID | Steps | Expected | Same network | Across networks |
 | --- | --- | --- | --- | --- |
-| NW1 | On development vaults, reset the vault and pairing state on A, A2, B, and P, then link A2 to A and P to B again. | Each link completes, and edits on one device of each pair reach the other. | | |
+| NW1 | On development vaults, reset the vault and pairing state on A, A2, B, and P, then add A2 to A and P to B again. | Each enrollment completes, and edits on one device of each pair reach the other. | | |
 | NW2 | Before A's vault has a server, open Share on a throwaway page on A and share it. Then add S to A's vault with the first setup code and open Share on it again. | The dialog first warns that people elsewhere can't reach the page and offers setting up a server. Once a pass used S, the warning is gone and no connectivity text shows. | | |
 | NW3 | Once B joined Project 1, edit one task on A and another on B, and add a page on each. | Both directions arrive with no direct connection, and the join itself confirmed while A was running. | | |
 | NW4 | On A, lower B to Can view in Project 1, check it on B, then restore Can edit. | Each access change reaches B through the relay. | | |

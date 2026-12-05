@@ -233,7 +233,9 @@ impl Owner {
     /// Stop background output before the vault coordinator can release its database.
     pub(super) async fn stop_context_soundscape(&self) -> MusicLibraryResult<()> {
         let delivery_permit = DELIVERY_GATE.clone().try_acquire_owned().map_err(|_| {
-            MusicLibraryError::conflict("Background output is still draining before vault handoff")
+            MusicLibraryError::conflict(
+                "Background output is still draining before vault replacement",
+            )
         })?;
         let app = self.app.clone();
         let worker = tauri::async_runtime::spawn_blocking(move || {

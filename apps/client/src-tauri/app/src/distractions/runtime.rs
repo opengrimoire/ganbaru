@@ -19,7 +19,7 @@ const MAX_PENDING_INTERVALS: usize = 4_000;
 const MAX_CLOSE_KEYS: usize = 4_096;
 const MAX_NOTIFICATION_TIMES: usize = 5;
 
-/// Observation lifecycle of the owner. `Active` and `Frozen` alternate across vault handoffs;
+/// Observation lifecycle of the owner. `Active` and `Frozen` alternate across vault replacements;
 /// `Stopped` precedes process exit and is terminal.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum FrameState {
@@ -288,8 +288,8 @@ pub(crate) fn stop_and_clear<R: Runtime>(app: &tauri::AppHandle<R>) -> Result<()
     invalidate(app, true).map(|_| ())
 }
 
-/// Preserve already captured interval batches before a handoff closes the vault database.
-pub(crate) async fn stop_for_vault_handoff<R: Runtime>(
+/// Preserve already captured interval batches before a vault replacement closes the vault database.
+pub(crate) async fn stop_for_vault_replacement<R: Runtime>(
     app: &tauri::AppHandle<R>,
 ) -> Result<(), String> {
     let Some(runtime) = app.try_state::<RuntimeState>() else {
@@ -309,12 +309,12 @@ pub(crate) async fn stop_for_vault_handoff<R: Runtime>(
     })
     .await
     .map_err(|_| {
-        "Distractions observation has not drained; vault handoff was cancelled".to_string()
+        "Distractions observation has not drained; vault replacement was cancelled".to_string()
     })?
 }
 
-/// Reactivate only after vault activation or handoff rollback has finished.
-pub(crate) fn resume_after_vault_handoff<R: Runtime>(
+/// Reactivate only after vault activation or snapshot rollback has finished.
+pub(crate) fn resume_after_vault_replacement<R: Runtime>(
     app: &tauri::AppHandle<R>,
 ) -> Result<(), String> {
     let Some(runtime) = app.try_state::<RuntimeState>() else {

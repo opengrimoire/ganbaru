@@ -13,9 +13,11 @@
 
 use super::service::HeadlessPass;
 use super::status::{SyncRole, SyncState, SyncStatusView};
-use crate::vault::handoff::pairing::CoordinatorPin;
-use crate::vault::handoff::protocol::decode_certificate_fingerprint;
-use ganbaru_handoff::discovery::{self, DiscoveredRecord, DiscoveryKey, MAX_ADVERTISED_ADDRESSES};
+use crate::sync::lan::pairing::CoordinatorPin;
+use crate::sync::lan::protocol::decode_certificate_fingerprint;
+use ganbaru_sync_network::discovery::{
+    self, DiscoveredRecord, DiscoveryKey, MAX_ADVERTISED_ADDRESSES,
+};
 use serde::{Deserialize, Serialize};
 use std::net::{IpAddr, SocketAddr};
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -45,7 +47,7 @@ const MAX_VERSION_BYTES: usize = 16;
 pub(crate) enum PassOutcome {
     /// The pass exchanged with the coordinator.
     Synced,
-    /// The pass had nothing to exchange: not linked, paused, waiting for the person key, or
+    /// The pass had nothing to exchange: not enrolled, paused, waiting for the person key, or
     /// this device is the coordinator.
     Idle,
     /// The coordinator could not be reached.
@@ -550,7 +552,7 @@ pub extern "system" fn native_sync_register_keystore<'local>(
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct BackgroundConfig {
     /// This device syncs the active vault with a coordinator, so background work is scheduled.
-    pub(crate) linked: bool,
+    pub(crate) enrolled: bool,
     /// Local changes wait to be exchanged.
     pub(crate) pending: bool,
     /// The sync space uses a relay, so relay passes run on any connected network.
@@ -559,12 +561,12 @@ pub(crate) struct BackgroundConfig {
 }
 
 impl BackgroundConfig {
-    /// The state for a device whose linking is `linked` and whose status is `view`. Relay work
+    /// The state for a device whose enrollment is `enrolled` and whose status is `view`. Relay work
     /// is scheduled while the last pass ran a relay step, which an unpaused pass of an enabled
     /// space whose server configuration names a relay does.
-    pub(crate) fn of(linked: bool, view: &SyncStatusView, config_dir: PathBuf) -> Self {
+    pub(crate) fn of(enrolled: bool, view: &SyncStatusView, config_dir: PathBuf) -> Self {
         Self {
-            linked,
+            enrolled,
             pending: view.pending_local_changes > 0,
             relay: view.relay.is_some(),
             config_dir,
@@ -629,13 +631,13 @@ fn deliver_latest(
 }
 
 /// Tells the background sync plugin the state at startup, before the service publishes a status,
-/// so a device that is no longer linked cancels work scheduled by an earlier process.
+/// so a device that is no longer enrolled cancels work scheduled by an earlier process.
 #[cfg(target_os = "android")]
 pub(crate) fn configure_background_at_start<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
     configure_background(app, &SyncStatusView::default());
 }
 
-/// Tells the background sync plugin the linked state, whether changes are pending, and the app
+/// Tells the background sync plugin the enrollment state, whether changes are pending, and the app
 /// config directory, when any of them changed since the last call. The plugin call blocks on the
 /// Android main thread, so it runs on the blocking pool.
 #[cfg(target_os = "android")]
@@ -647,7 +649,7 @@ pub(crate) fn configure_background<R: tauri::Runtime>(
     use ganbaru_mobile_sync::MobileSyncExt;
     let host = super::host::AppHost::of(app);
     let config = match (host.sync_enabled(), host.config_dir()) {
-        (Ok(linked), Ok(config_dir)) => BackgroundConfig::of(linked, view, config_dir),
+        (Ok(enrolled), Ok(config_dir)) => BackgroundConfig::of(enrolled, view, config_dir),
         (Err(error), _) | (_, Err(error)) => {
             eprintln!("background sync configuration: {error}");
             return;
@@ -662,7 +664,7 @@ pub(crate) fn configure_background<R: tauri::Runtime>(
             app.mobile_sync()
                 .ok_or_else(|| "the background sync plugin is not registered".to_string())?
                 .configure(
-                    config.linked,
+                    config.enrolled,
                     config.pending,
                     config.relay,
                     &config.config_dir,
@@ -1172,16 +1174,16 @@ mod tests {
         let desired = Mutex::new(None);
         let delivered = Mutex::new(None);
         let view = SyncStatusView::default();
-        let linked = BackgroundConfig::of(true, &view, PathBuf::from("/config"));
-        let unlinked = BackgroundConfig::of(false, &view, PathBuf::from("/config"));
+        let enrolled = BackgroundConfig::of(true, &view, PathBuf::from("/config"));
+        let unenrolled = BackgroundConfig::of(false, &view, PathBuf::from("/config"));
         let mut sent = Vec::new();
 
         assert_eq!(
             deliver_latest(&desired, &delivered, |_| panic!("nothing to send")),
             Ok(())
         );
-        assert!(take_change(&desired, linked.clone()));
-        assert!(take_change(&desired, unlinked.clone()));
+        assert!(take_change(&desired, enrolled.clone()));
+        assert!(take_change(&desired, unenrolled.clone()));
         deliver_latest(&desired, &delivered, |config| {
             sent.push(config.clone());
             Ok(())
@@ -1189,19 +1191,19 @@ mod tests {
         .expect("first delivery");
         deliver_latest(&desired, &delivered, |_| panic!("already delivered"))
             .expect("second delivery");
-        assert_eq!(sent, vec![unlinked.clone()]);
+        assert_eq!(sent, vec![unenrolled.clone()]);
 
-        assert!(take_change(&desired, linked.clone()));
+        assert!(take_change(&desired, enrolled.clone()));
         let failed = deliver_latest(&desired, &delivered, |_| Err("plugin failed".to_string()));
         assert_eq!(failed, Err("plugin failed".to_string()));
-        assert_eq!(*delivered.lock().expect("delivered"), Some(unlinked));
-        assert!(take_change(&desired, linked.clone()));
+        assert_eq!(*delivered.lock().expect("delivered"), Some(unenrolled));
+        assert!(take_change(&desired, enrolled.clone()));
         deliver_latest(&desired, &delivered, |config| {
             sent.push(config.clone());
             Ok(())
         })
         .expect("retried delivery");
-        assert_eq!(sent.last(), Some(&linked));
+        assert_eq!(sent.last(), Some(&enrolled));
     }
 
     #[test]

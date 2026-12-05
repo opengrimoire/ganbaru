@@ -34,7 +34,7 @@ import {
   type ChatAgentRunRead,
   type ChatAssignmentInputRead,
   type ChatAiAgentRead,
-  type ChatLinkedProviderStatusRead,
+  type ChatDeviceProviderStatusRead,
   type ChatCustomAgentRemoval,
   type ChatAssignmentDelegationRead,
   type ChatAgentUsageDayRead,
@@ -187,17 +187,17 @@ export function parseChatAiAgent(value: unknown, label = "Chat AI agent"): ChatA
       `${label}.activeAssignmentCount`,
     ),
     hiddenAt: readNullable(record.hiddenAt, `${label}.hiddenAt`, readUtcTimestamp),
-    linkedProviderStatus: record.linkedProviderStatus === undefined
+    deviceProviderStatus: record.deviceProviderStatus === undefined
       ? null
-      : readNullable(record.linkedProviderStatus, `${label}.linkedProviderStatus`, parseChatLinkedProviderStatus),
+      : readNullable(record.deviceProviderStatus, `${label}.deviceProviderStatus`, parseChatDeviceProviderStatus),
   };
 }
 
-/** Reads what a linked desktop shares about one provider family. */
-export function parseChatLinkedProviderStatus(
+/** Reads what an enrolled desktop shares about one provider family. */
+export function parseChatDeviceProviderStatus(
   value: unknown,
-  label = "Chat linked provider status",
-): ChatLinkedProviderStatusRead {
+  label = "Chat device provider status",
+): ChatDeviceProviderStatusRead {
   const record = readRecord(value, label);
   return {
     deviceId: readIdentifier(record.deviceId, `${label}.deviceId`),

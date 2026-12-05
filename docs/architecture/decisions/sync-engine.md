@@ -1,13 +1,13 @@
 # Sync engine decisions
 
-**Status: Reference.** Recorded 2026-10-09, when Quick notes became the first replicated domain. This record explains why concurrent sync is built the way it is. The contract is owned by [Device linking and synchronization](../../data/sync.md), merge semantics by [Sync merge rules](../../algorithms/sync/README.md), and the engine tables by [Sync schema](../../data/schema/sync.md).
+**Status: Reference.** Recorded 2026-10-09, when Quick notes became the first replicated domain. This record explains why concurrent sync is built the way it is. The contract is owned by [Sync](../../data/sync.md), merge semantics by [Sync merge rules](../../algorithms/sync/README.md), and the engine tables by [Sync schema](../../data/schema/sync.md).
 
 ## Constraints
 
 - SQLite stays the source of truth. Domain tables hold the materialized current state, and the engine adds metadata beside them; it is never a parallel store the UI reads.
 - Saves are local and immediate, and every write path must replicate, including imports, restores, scheduled jobs, and native background writes.
 - Applying the same set of valid operations in any causal order must give byte-identical state, conflicts, and recovery entries. Nothing is silently lost.
-- No project-operated infrastructure. LAN linking needs no server, and the optional relay is self-hosted and stores content only as encrypted records.
+- No project-operated infrastructure. Syncing devices on a LAN needs no server, and the optional relay is self-hosted and stores content only as encrypted records.
 - Operations carry a space, a certified writer, an authorization revision, and a key epoch from the start, so multi-person spaces later are a configuration of the same engine rather than a redesign.
 
 ## Decisions
@@ -30,7 +30,7 @@
 | A generic typed codec for owned tables keyed by owner and ordinal | New domains declare owned columns instead of writing codecs, and a conformance round trip through the real schema pins each codec. |
 | Local classification for device state, and declared policies for every trigger on synced tables | Device state must neither travel as operations nor leak through snapshot copies, and a trigger that writes during apply would diverge replicas unless it only maintains derived or same-row state. |
 | Carried operations applied and local state restored in the staged database before it replaces the vault, with local state read from the receiver's live database | The vault is never in use without its own operations or device state, and a failure at any step leaves the current vault whole. Rollback copies are pruned and may fail to be kept, so they cannot be the source of device state. |
-| Every linked device writes every domain, and whole-vault snapshots only bootstrap a device | Once every domain replicated, a vault owner, write transfer, read-only refresh, and connection guards only took edits away from people. Recorded 2026-10-30 when ownership was retired; snapshots stay because a device needs a consistent starting point and a way back after compaction passes it. |
+| Every device writes every domain, and whole-vault snapshots only bootstrap a device | Once every domain replicated, a vault owner, write transfer, read-only refresh, and connection guards only took edits away from people. Recorded 2026-10-30 when ownership was retired; snapshots stay because a device needs a consistent starting point and a way back after compaction passes it. |
 | Any member delivers, one anchor orders authority | Removal cutoffs and fork handling stay deterministic without consensus because the anchor's log fixes them, so members exchange operations directly on the LAN; see [Sync topology and authority](sync-topology-and-authority.md). |
 | Single connection per vault pool | Capture suppression during apply and the seal-then-apply order rely on nothing interleaving inside an engine transaction. Raising the pool size requires redesigning capture suppression first. |
 
@@ -49,4 +49,4 @@
 - Operations are plaintext at rest inside the vault, like the rest of the vault, until per-space encryption exists.
 - A removed device keeps the keys it holds, but its writers stop counting past their cutoff and its device key can certify no new writer, because the authorization log no longer enrolls it.
 - Operation bodies compact, but versions an exclusion could restore are kept until the anchor confirms storing what displaced them, and the authorization record store never shrinks.
-- Linked devices must run the same protocol version, which is acceptable before external users.
+- Enrolled devices must run the same protocol version, which is acceptable before external users.

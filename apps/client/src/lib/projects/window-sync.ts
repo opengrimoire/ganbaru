@@ -66,7 +66,7 @@ export function touchesProjects(tables: readonly string[]): boolean {
 
 /**
  * Receive the project ids (or the workspace key) other windows changed, gathered per pause in their editing, and the
- * sync key when a linked device changed Projects rows.
+ * sync key when an enrolled device changed Projects rows.
  */
 export async function listenForProjectChanges(onChange: (keys: ReadonlySet<string>) => void): Promise<() => void> {
   const stopWindows = await projectChanges.listen(onChange);

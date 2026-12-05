@@ -3,7 +3,7 @@ import type { Translate } from "$lib/i18n/translator.svelte";
 import { isServerWithoutVault, serverConnectError } from "./server-connect";
 
 const t = ((key: string) => key) as Translate;
-const errors = "vaultHandoff.serverConnect.errors";
+const errors = "syncDevices.serverConnect.errors";
 
 describe("serverConnectError", () => {
   it.each([

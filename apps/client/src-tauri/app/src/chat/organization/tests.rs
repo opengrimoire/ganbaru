@@ -498,7 +498,7 @@ async fn review_thread_without_assignment() -> SqlitePool {
     pool
 }
 
-/// The only Chat writer after `device:old` stopped writing, as after an unlink.
+/// The only Chat writer after `device:old` stopped writing, as after a removal.
 const NEW_OWNER: &str = "device:new";
 
 /// Writes the assignment `assignment:old` of the review reply `item:review-reply-1` in

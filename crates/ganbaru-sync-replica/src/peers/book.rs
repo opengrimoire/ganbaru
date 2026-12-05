@@ -11,7 +11,7 @@ use ganbaru_atomic_files::{
     FileAccess, FinalSymlink, create_private_directories, read_regular_file_capped,
     write_file_atomically,
 };
-use ganbaru_handoff::protocol::{
+use ganbaru_sync_network::protocol::{
     MAX_COORDINATOR_ENDPOINTS, MAX_MEMBER_ENDPOINTS, MemberEndpoint, validate_coordinator_endpoint,
     validate_identifier,
 };

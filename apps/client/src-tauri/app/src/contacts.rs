@@ -1,5 +1,5 @@
 //! Contacts: the local person identity, signed contact cards, contacts with trust scopes,
-//! blocked contacts, and contact requests exchanged over the LAN handoff transport or a relay
+//! blocked contacts, and contact requests exchanged over the LAN sync transport or a relay
 //! mailbox.
 //!
 //! The person's private key never enters the vault; it lives in native credential storage on
@@ -15,7 +15,7 @@ pub(crate) mod store;
 #[cfg(test)]
 pub(crate) mod tests;
 
-use crate::vault::handoff::protocol::QrMatrix;
+use crate::sync::lan::protocol::QrMatrix;
 use ganbaru_contacts::TrustKind;
 use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
@@ -250,7 +250,7 @@ pub(crate) async fn person_identity_exists<R: Runtime>(app: &AppHandle<R>) -> bo
 /// coordinates its own devices. Without a LAN address the card stays unreachable, as before.
 async fn ensure_card_endpoint<R: Runtime>(app: &AppHandle<R>) {
     #[cfg(desktop)]
-    if let Err(error) = crate::vault::handoff::ensure_desktop_coordinator(app).await {
+    if let Err(error) = crate::sync::lan::ensure_desktop_coordinator(app).await {
         eprintln!("contact card delivery listener is unavailable: {error}");
     }
     #[cfg(not(desktop))]
@@ -355,7 +355,7 @@ pub async fn contacts_parse_card<R: Runtime>(
         has_endpoint: (cfg!(desktop) && signed.card.mailbox.is_some())
             || (signed.card.coordinator_fingerprint.is_some()
                 && signed.card.endpoint_hint.parse().is_ok_and(|endpoint| {
-                    ganbaru_handoff::dial::validate_dial_endpoint(endpoint).is_ok()
+                    ganbaru_sync_network::dial::validate_dial_endpoint(endpoint).is_ok()
                 })),
         is_self: identity.is_some_and(|identity| identity.public_key == signed.card.public_key),
         existing_state: existing.and_then(|row| ContactState::parse(&row.state)),

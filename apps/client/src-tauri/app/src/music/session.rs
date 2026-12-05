@@ -8,7 +8,7 @@ mod subscriptions;
 use ganbaru_music_library::session::{models, persistence, policy, queue};
 
 pub(crate) use runtime::{
-    reconcile_committed_focus, resume_after_vault_handoff, setup, stop_for_vault_handoff,
+    reconcile_committed_focus, resume_after_vault_replacement, setup, stop_for_vault_replacement,
 };
 
 #[cfg(desktop)]

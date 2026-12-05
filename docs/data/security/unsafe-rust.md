@@ -8,7 +8,7 @@ This page covers tracked, repository-owned Rust: libraries, binaries, platform-g
 
 Dependency-owned unsafe code, RustSec findings, and audit exceptions are separate concerns recorded in [Dependency audits](dependency-audits.md). A clean dependency audit does not prove first-party unsafe code sound, and the reverse is also true.
 
-Build scripts, examples, tracked generated Rust, `ganbaru-native-messaging`, `ganbaru-linking-firewall`, `ganbaru-package-update`, and `ganbaru-sandbox` contain no first-party unsafe code. There are no unsafe traits or implementations, inline assembly, or macros that emit unsafe code. The only unsafe attributes are the `export_name` attributes on the Android JNI callbacks and the background sync entry below.
+Build scripts, examples, tracked generated Rust, `ganbaru-native-messaging`, `ganbaru-sync-firewall`, `ganbaru-package-update`, and `ganbaru-sandbox` contain no first-party unsafe code. There are no unsafe traits or implementations, inline assembly, or macros that emit unsafe code. The only unsafe attributes are the `export_name` attributes on the Android JNI callbacks and the background sync entry below.
 
 ## Policy
 
@@ -59,7 +59,7 @@ Each entry names the owning modules, why the boundary exists, its key safety inv
 
 **Replacement trigger:** The Tauri mobile bridge supplies an equivalent synchronous check at SDK consumption and asynchronous source admission.
 
-**Required validation:** Absent or duplicate registration, invalid IDs, live revocation, panic-on-drop payloads, late acknowledgement, cancellation during SDK execution, delayed source lookup, phase changes, ownership I/O contention, and freeze/resume replacement. ARM64 compilation with export and signature inspection. Physical stalled-thread, slow-provider, service destruction, and vault handoff acceptance is separate.
+**Required validation:** Absent or duplicate registration, invalid IDs, live revocation, panic-on-drop payloads, late acknowledgement, cancellation during SDK execution, delayed source lookup, phase changes, ownership I/O contention, and freeze/resume replacement. ARM64 compilation with export and signature inspection. Physical stalled-thread, slow-provider, service destruction, and snapshot copy acceptance is separate.
 
 ### Android background sync entry
 

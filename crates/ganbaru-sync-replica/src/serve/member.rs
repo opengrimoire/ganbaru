@@ -4,7 +4,7 @@
 //! It serves only sync requests from the devices the local selected authorization log enrolled
 //! and did not remove, and that this installation did not quarantine, and on a desktop the
 //! snapshot copies of the vault those devices bootstrap from, through the caller's routes.
-//! Pairing, other handoff, contact, and authorization proposal requests are refused with a typed
+//! Pairing, snapshot, contact, and authorization proposal requests are refused with a typed
 //! code, so the anchor and the coordinator keep those roles.
 
 use super::limits::ConnectionLimits;
@@ -15,10 +15,10 @@ use super::{
 };
 use crate::hub::SyncHub;
 use crate::peers::admission::{MemberAdmission, MemberRefusal};
-use ganbaru_handoff::dial::LoopbackPolicy;
-use ganbaru_handoff::pairing::{PairingManager, certificate_fingerprint};
-use ganbaru_handoff::protocol::{self, read_served_control, write_control};
-use ganbaru_handoff::tls::PinnedClientVerifier;
+use ganbaru_sync_network::dial::LoopbackPolicy;
+use ganbaru_sync_network::pairing::{PairingManager, certificate_fingerprint};
+use ganbaru_sync_network::protocol::{self, read_served_control, write_control};
+use ganbaru_sync_network::tls::PinnedClientVerifier;
 use std::collections::BTreeSet;
 use std::future::Future;
 use std::net::{IpAddr, SocketAddr};

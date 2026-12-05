@@ -1,6 +1,6 @@
 //! The daily collection of managed asset files nothing references any more. It runs after a
-//! sync pass on every device with a writable vault, linked or not, and holds the replicated
-//! asset permit of each class's domain while it removes that class's files, so a vault handoff
+//! sync pass on every device with a writable vault, enrolled or not, and holds the replicated
+//! asset permit of each class's domain while it removes that class's files, so a vault replacement
 //! fences it.
 
 use super::host::SyncHost;

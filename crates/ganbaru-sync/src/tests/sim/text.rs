@@ -1265,7 +1265,7 @@ impl TextSim {
         let devices: Vec<CountedDevice> = (0..REPLICAS)
             .map(|index| CountedDevice {
                 device_id: device_id(index),
-                linked_at_ms: Some(START_MS),
+                enrolled_at_ms: Some(START_MS),
                 anchor: false,
             })
             .collect();

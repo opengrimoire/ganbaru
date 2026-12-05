@@ -1019,7 +1019,7 @@ async fn start_block(
         return Ok(Some(ShareBlock::NotShareable));
     }
     if route.is_none() {
-        return Ok(Some(ShareBlock::NoLinkedDesktop));
+        return Ok(Some(ShareBlock::NoEnrolledDesktop));
     }
     let direct = needed(ScopeKind::ChatConversation);
     match member_block(pool, parent, own, direct, child_spaces, now_ms).await {

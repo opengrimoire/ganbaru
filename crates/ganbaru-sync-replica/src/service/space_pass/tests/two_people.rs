@@ -39,13 +39,13 @@ use ganbaru_collaboration::{
     checkpoint_grant_message, invitation_message, read_acceptance,
 };
 use ganbaru_contacts::TrustKind;
-use ganbaru_handoff::pairing::certificate_fingerprint;
 use ganbaru_sync_contracts::mailbox::{MailboxId, MailboxMessage, mailbox_owner_key};
 use ganbaru_sync_contracts::{
     AdminPublicKey, Capabilities, DeviceCertificate, DeviceKind, EncryptionKeyPair, PersonRemove,
     Proposal, ProposalRejection, ScopeKind, SignedProposal, sign_device_certificate,
     sign_device_proposal,
 };
+use ganbaru_sync_network::pairing::certificate_fingerprint;
 use std::collections::BTreeSet;
 
 const ALICE: &str = "device-alice";
@@ -329,7 +329,7 @@ impl Mailbox {
     }
 }
 
-/// One person with a coordinating desktop, a laptop linked to it that stays offline, and a
+/// One person with a coordinating desktop, a laptop enrolled with it that stays offline, and a
 /// mailbox. The link is what turns sync on for the vault; the laptop is enrolled only in the
 /// personal space, so no shared space waits on it.
 struct Person {

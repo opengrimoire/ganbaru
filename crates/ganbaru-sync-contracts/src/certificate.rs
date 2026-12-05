@@ -57,7 +57,7 @@ impl From<CodecError> for CertificateError {
 pub struct WriterCertificate {
     /// The certified writer key.
     pub writer_key: WriterPublicKey,
-    /// Handoff device id of the installation that owns the writer.
+    /// Device id of the installation that owns the writer.
     pub device_id: String,
     /// The device key that vouches for the writer, as its enrollment records it.
     pub device_key: DevicePublicKey,
@@ -83,7 +83,7 @@ pub struct SignedCertificate {
     pub signature: [u8; SIGNATURE_BYTES],
 }
 
-/// Validates a device id with the handoff identifier rule: 1 to 160 ASCII letters, digits, `-`,
+/// Validates a device id with the device identifier rule: 1 to 160 ASCII letters, digits, `-`,
 /// `_`, or `.`.
 pub fn validate_device_id(device_id: &str) -> Result<(), CertificateError> {
     let valid = !device_id.is_empty()

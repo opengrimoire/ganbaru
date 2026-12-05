@@ -619,6 +619,25 @@ impl SyncStatusView {
         self.condition.phase = phase;
     }
 
+    /// The status to publish while a pass exchanges: `current`, the view the pass is building,
+    /// in the syncing phase, with every field the pass settles only at its end (counts,
+    /// versions, builds, relay, and device lists) taken from `published`, so a running pass
+    /// never blanks what the interface shows.
+    pub fn syncing(published: &Self, current: &Self) -> Self {
+        let mut syncing = published.clone();
+        syncing.condition = SyncCondition {
+            phase: SyncPhase::Syncing,
+            coordinator_removed: current.condition.coordinator_removed,
+        };
+        syncing.role = current.role;
+        syncing.paused = current.paused;
+        syncing.last_exchange_at_ms = current.last_exchange_at_ms;
+        syncing.anchor_unreachable_since_ms = current.anchor_unreachable_since_ms;
+        syncing.connection = current.connection.clone();
+        syncing.degraded = current.degraded.clone();
+        syncing
+    }
+
     /// Records that the selected log removed the coordinator, for the rest of the pass.
     pub fn mark_coordinator_removed(&mut self) {
         self.condition.coordinator_removed = true;
@@ -1199,5 +1218,33 @@ mod tests {
         let wire = serde_json::to_value(&view).expect("serialize status");
         assert_eq!(wire["unconfirmed"], serde_json::json!(0));
         assert_eq!(wire["oldestUnconfirmedAtMs"], serde_json::Value::Null);
+    }
+
+    #[test]
+    fn syncing_status_keeps_what_the_last_pass_settled() {
+        let mut published = SyncStatusView::default();
+        published.set_phase(SyncPhase::Idle);
+        published.waiting = 3;
+        published.conflicts = vec![TableCount {
+            table: "notes_pages".to_string(),
+            count: 2,
+        }];
+        published.versions.server_needs_update = true;
+        published.role = Some(SyncRole::Hub);
+        let mut current = SyncStatusView::default();
+        current.role = Some(SyncRole::Client);
+        current.paused = false;
+        current.last_exchange_at_ms = Some(42);
+
+        let syncing = SyncStatusView::syncing(&published, &current);
+
+        assert_eq!(syncing.state(), SyncState::Syncing);
+        assert_eq!(syncing.waiting, 3);
+        assert_eq!(syncing.conflicts, published.conflicts);
+        assert!(syncing.versions.server_needs_update);
+        assert_eq!(syncing.builds, published.builds);
+        assert_eq!(syncing.role, Some(SyncRole::Client));
+        assert_eq!(syncing.last_exchange_at_ms, Some(42));
+        assert!(!syncing.coordinator_removed());
     }
 }

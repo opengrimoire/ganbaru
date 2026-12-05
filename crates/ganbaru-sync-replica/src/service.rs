@@ -1928,8 +1928,7 @@ impl ServiceState {
                     .await?;
             }
             Some((enrolled_vault, device_id)) => {
-                let mut syncing = view.clone();
-                syncing.set_phase(SyncPhase::Syncing);
+                let syncing = SyncStatusView::syncing(&self.view, view);
                 self.publish(host, runtime, syncing);
                 let assets = AssetPeer {
                     transport: PairedTransport {

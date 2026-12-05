@@ -408,7 +408,7 @@
     disabled={requesting || !canRequestSync(status)}
     onclick={() => void requestSync()}
   >
-    <RefreshCw size={14} strokeWidth={1.8} class={requesting || status.state === "syncing" ? "animate-spin" : ""} aria-hidden="true" />
+    <RefreshCw size={14} strokeWidth={1.8} class={status.state === "syncing" ? "animate-spin" : ""} aria-hidden="true" />
     {t("sync.syncNow")}
   </button>
 {/snippet}

@@ -98,7 +98,7 @@ fn sync_authority_view_lists_roles_anchor_quarantine_and_labels() {
         device("device-b", DeviceKind::Desktop, DeviceRole::Member, None),
     ]);
     let quarantined = BTreeSet::from(["device-c".to_string()]);
-    let authority = authority_view(&view, &names(), &quarantined, false);
+    let authority = authority_view(&view, &names(), "Laptop", &quarantined, false);
 
     assert_eq!(authority.anchor_device_id, "device-a");
     assert_eq!((authority.epoch, authority.revision), (2, 9));
@@ -139,7 +139,30 @@ fn sync_authority_view_lists_roles_anchor_quarantine_and_labels() {
 fn sync_authority_view_reports_a_frozen_epoch() {
     let mut frozen = view(Vec::new());
     frozen.frozen_at = Some(7);
-    assert!(authority_view(&frozen, &names(), &BTreeSet::new(), true).frozen);
+    assert!(authority_view(&frozen, &names(), "Laptop", &BTreeSet::new(), true).frozen);
+}
+
+#[test]
+fn sync_authority_view_names_a_founding_device_with_its_own_label() {
+    let mut founder = device("device-b", DeviceKind::Desktop, DeviceRole::Member, None);
+    founder.label = None;
+    let mut peer = device("device-c", DeviceKind::Mobile, DeviceRole::Member, None);
+    peer.label = None;
+    let authority = authority_view(
+        &view(vec![founder, peer]),
+        &names(),
+        "Laptop",
+        &BTreeSet::new(),
+        false,
+    );
+    let [own, other] = authority.devices.as_slice() else {
+        panic!("two devices");
+    };
+    assert_eq!(own.device.device_label.as_deref(), Some("Laptop"));
+    assert_eq!(
+        other.device.device_label, None,
+        "only this device falls back to its own label"
+    );
 }
 
 #[test]

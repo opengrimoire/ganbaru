@@ -167,9 +167,11 @@ pub(crate) async fn read<R: Runtime>(app: &AppHandle<R>) -> Result<Option<Author
     let path = AppHost::of(app).sync_files(&vault_id)?.quarantine_path();
     let quarantined = blocking(move || Quarantine::load(&path)).await?;
     let names = super::devices::read(app)?;
+    let own_label = blocking(|| Ok(super::lan::suggested_device_label())).await?;
     Ok(Some(authority_view(
         &view,
         &names,
+        &own_label,
         quarantined.devices(),
         own_is_admin,
     )))
@@ -289,10 +291,12 @@ pub(super) async fn own_is_admin<R: Runtime>(
     Ok(false)
 }
 
-/// The authorization view as Settings shows it.
+/// The authorization view as Settings shows it. A device that founded the space has no enrollment label, so
+/// this device falls back to `own_label`, the name it gives other devices when it pairs.
 fn authority_view(
     view: &AuthorizationView,
     names: &DeviceNames,
+    own_label: &str,
     quarantined: &BTreeSet<String>,
     own_is_admin: bool,
 ) -> AuthorityView {
@@ -303,6 +307,9 @@ fn authority_view(
             let mut reference = names.describe(&device.device_id);
             if reference.device_label.is_none() {
                 reference.device_label = device.label.clone().filter(|label| !label.is_empty());
+            }
+            if reference.device_label.is_none() && reference.own_device && !own_label.is_empty() {
+                reference.device_label = Some(own_label.to_string());
             }
             AuthorityDeviceView {
                 device: reference,

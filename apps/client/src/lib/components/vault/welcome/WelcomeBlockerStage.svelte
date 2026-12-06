@@ -50,7 +50,8 @@
   const cameraX = $derived(wide ? 0 : pan * (phoneX - (width - phoneW) / 2));
 </script>
 
-<div class="relative overflow-hidden" style:width={`${width}px`} style:height={`${height}px`}>
+<!-- The stage clips only the camera's sideways pan, so a header detail that rises above the drawing, such as the current time's dot, stays whole. -->
+<div class="relative overflow-x-clip" style:width={`${width}px`} style:height={`${height}px`}>
   <!-- The header hangs from the top, so a card shorter than its strip leaves the slack inside the drawing, not above it. -->
   <div class="absolute inset-x-0 top-0 flex items-start justify-center" style:height={`${headerHeight}px`}>
     {@render header()}

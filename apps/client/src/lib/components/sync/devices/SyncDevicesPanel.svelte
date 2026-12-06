@@ -660,7 +660,24 @@ import RefreshCwOff from "@lucide/svelte/icons/refresh-cw-off";
       enrollmentCode = null;
       finishPanelAction(started);
     }
-    if (enrolled && needsSyncedVaultCopy(enrolled)) await copySyncedVault();
+    if (!enrolled) return;
+    if (needsSyncedVaultCopy(enrolled)) {
+      await copySyncedVault();
+    } else if (joinedFromSettingsWithoutCopy(enrolled)) {
+      // The phone only syncs once it holds the synced vault, so joining goes straight on to that copy. A vault that
+      // already holds data is replaced only after the user confirms.
+      if (enrolled.untouchedStarterVault) await copyFirst();
+      else confirmation = { kind: "firstCopy" };
+    }
+  }
+
+  /** Whether this phone just joined from Settings and still waits for its first copy of the vault. */
+  function joinedFromSettingsWithoutCopy(current: PairingStatus): boolean {
+    return platform === "android"
+      && presentation === "settings"
+      && current.enrolled
+      && !current.replicaReady
+      && current.coordinatorEndpoint !== null;
   }
 
   /** Whether this phone is enrolled during onboarding but still waits for its first copy of the vault. */

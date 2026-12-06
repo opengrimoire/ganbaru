@@ -1,4 +1,5 @@
 import type { Attachment } from "svelte/attachments";
+import { SWAP_LEAVING_ATTRIBUTE } from "./smooth-swap";
 
 /** Marks the scrolling area whose height a block fitted by {@link fitWidthToScroller} may take. */
 export const FIT_SCROLLER_ATTRIBUTE = "data-fit-scroller";
@@ -56,6 +57,8 @@ export function fitWidthToScroller(bounds: FitWidthBounds): Attachment<HTMLEleme
 
     function fit(): void {
       if (!scroller || !(content instanceof HTMLElement)) return;
+      // Content fading away keeps the size it had, instead of growing into the room the arriving content leaves.
+      if (block.closest(`[${SWAP_LEAVING_ATTRIBUTE}]`)) return;
       const current = block.getBoundingClientRect().width;
       const next = fittedWidth(current, scroller.clientHeight, settledHeight(content, block), bounds);
       if (Math.abs(next - current) >= 1) block.style.maxWidth = `${next}px`;

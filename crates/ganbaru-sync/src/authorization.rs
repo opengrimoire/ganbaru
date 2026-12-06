@@ -2882,43 +2882,68 @@ async fn write_people(
     Ok(())
 }
 
+/// One `sync_space_keys` row: epoch, wrapped previous key, own envelope, and sequenced revision.
+type SpaceKeyRow = (i64, Option<Vec<u8>>, Option<Vec<u8>>, i64);
+
 /// Rewrites `sync_space_keys` from the key epochs of `selection`: each epoch's chain link and
 /// the latest envelope to the encryption key the local device published, so a reselection drops
-/// what a superseded chain sealed.
+/// what a superseded chain sealed. Rows that already match are left alone, so a pass that reads
+/// the keys of an unchanged log writes nothing and its commit does not wake the sync service.
 pub(crate) async fn write_space_keys(
     conn: &mut SqliteConnection,
     space: SpaceId,
     selection: &Selection,
 ) -> SyncResult<()> {
-    sqlx::query("DELETE FROM sync_space_keys WHERE space_id = ?")
-        .bind(space.as_bytes().as_slice())
-        .execute(&mut *conn)
-        .await?;
     let own_key = exclusion::local_device(conn, space)
         .await?
         .and_then(|device_id| selection.state.devices.get(&device_id)?.encryption_key)
         .map(|key| key.key_id());
-    for keys in &selection.key_epochs {
-        let own_envelope = own_key.and_then(|id| {
-            keys.envelopes
-                .iter()
-                .rev()
-                .find(|envelope| envelope.recipient == id)
-        });
+    let mut wanted: Vec<SpaceKeyRow> = selection
+        .key_epochs
+        .iter()
+        .map(|keys| {
+            let own_envelope = own_key.and_then(|id| {
+                keys.envelopes
+                    .iter()
+                    .rev()
+                    .find(|envelope| envelope.recipient == id)
+            });
+            Ok((
+                i64::from(keys.epoch),
+                keys.wrapped_previous
+                    .as_ref()
+                    .map(|link| link.to_bytes().to_vec()),
+                own_envelope.map(|envelope| envelope.to_bytes().to_vec()),
+                seq_i64(keys.revision)?,
+            ))
+        })
+        .collect::<SyncResult<_>>()?;
+    wanted.sort_by_key(|row| row.0);
+    let stored: Vec<SpaceKeyRow> = sqlx::query_as(
+        "SELECT epoch, wrapped_previous, own_envelope, sequenced_revision
+         FROM sync_space_keys WHERE space_id = ? ORDER BY epoch",
+    )
+    .bind(space.as_bytes().as_slice())
+    .fetch_all(&mut *conn)
+    .await?;
+    if stored == wanted {
+        return Ok(());
+    }
+    sqlx::query("DELETE FROM sync_space_keys WHERE space_id = ?")
+        .bind(space.as_bytes().as_slice())
+        .execute(&mut *conn)
+        .await?;
+    for (epoch, wrapped_previous, own_envelope, revision) in wanted {
         sqlx::query(
             "INSERT INTO sync_space_keys
                  (space_id, epoch, wrapped_previous, own_envelope, sequenced_revision)
              VALUES (?, ?, ?, ?, ?)",
         )
         .bind(space.as_bytes().as_slice())
-        .bind(i64::from(keys.epoch))
-        .bind(
-            keys.wrapped_previous
-                .as_ref()
-                .map(|link| link.to_bytes().to_vec()),
-        )
-        .bind(own_envelope.map(|envelope| envelope.to_bytes().to_vec()))
-        .bind(seq_i64(keys.revision)?)
+        .bind(epoch)
+        .bind(wrapped_previous)
+        .bind(own_envelope)
+        .bind(revision)
         .execute(&mut *conn)
         .await?;
     }
@@ -2930,8 +2955,7 @@ async fn stored_space_keys(
     conn: &mut SqliteConnection,
     space: SpaceId,
 ) -> SyncResult<Vec<StoredSpaceKey>> {
-    type Row = (i64, Option<Vec<u8>>, Option<Vec<u8>>, i64);
-    let rows: Vec<Row> = sqlx::query_as(
+    let rows: Vec<SpaceKeyRow> = sqlx::query_as(
         "SELECT epoch, wrapped_previous, own_envelope, sequenced_revision
          FROM sync_space_keys WHERE space_id = ? ORDER BY epoch",
     )

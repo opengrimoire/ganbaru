@@ -91,7 +91,7 @@ struct Lane {
 
 impl Engine {
     /// Replaces the stored stability vector of the space, which only the coordinator's reports
-    /// change.
+    /// change. A report equal to the stored vector writes nothing, so it commits nothing.
     pub async fn record_stable(
         &self,
         conn: &mut SqliteConnection,
@@ -99,7 +99,14 @@ impl Engine {
         stable: &VersionVector,
     ) -> SyncResult<()> {
         let mut tx = conn.begin().await?;
-        log::ensure_space(&mut tx, ctx.space).await?;
+        let stored = self.stable_vector(&mut tx, ctx).await?;
+        let unchanged = stored
+            .iter()
+            .filter(|(_, seq)| *seq > 0)
+            .eq(stable.iter().filter(|(_, seq)| *seq > 0));
+        if unchanged {
+            return Ok(());
+        }
         sqlx::query("DELETE FROM sync_stable WHERE space_id = ?")
             .bind(ctx.space.as_bytes().as_slice())
             .execute(&mut *tx)

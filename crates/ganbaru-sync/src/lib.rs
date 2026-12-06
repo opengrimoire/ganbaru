@@ -352,22 +352,21 @@ impl Engine {
             ));
         }
         let space = SpaceId::personal(vault_id);
-        sqlx::query(
-            "INSERT INTO sync_spaces (space_id, vault_id, kind, created_at_ms)
-             VALUES (?, ?, 'personal', ?)
-             ON CONFLICT DO NOTHING",
-        )
-        .bind(space.as_bytes().as_slice())
-        .bind(vault_id)
-        .bind(log::clamp_ms(now_ms))
-        .execute(&mut *conn)
-        .await?;
-        let stored: Option<Vec<u8>> = sqlx::query_scalar(
-            "SELECT space_id FROM sync_spaces WHERE vault_id = ? AND kind = 'personal'",
-        )
-        .bind(vault_id)
-        .fetch_optional(&mut *conn)
-        .await?;
+        // A space that exists is only read, so starting a pass on it commits nothing.
+        let mut stored = personal_space_id(conn, vault_id).await?;
+        if stored.is_none() {
+            sqlx::query(
+                "INSERT INTO sync_spaces (space_id, vault_id, kind, created_at_ms)
+                 VALUES (?, ?, 'personal', ?)
+                 ON CONFLICT DO NOTHING",
+            )
+            .bind(space.as_bytes().as_slice())
+            .bind(vault_id)
+            .bind(log::clamp_ms(now_ms))
+            .execute(&mut *conn)
+            .await?;
+            stored = personal_space_id(conn, vault_id).await?;
+        }
         match stored {
             Some(bytes) if bytes == space.as_bytes() => Ok(space),
             _ => Err(error::corrupt("sync space does not match the vault id")),
@@ -381,4 +380,17 @@ impl Engine {
         }
         Ok(())
     }
+}
+
+/// The id of the personal space `sync_spaces` holds for `vault_id`, if any.
+async fn personal_space_id(
+    conn: &mut SqliteConnection,
+    vault_id: &str,
+) -> SyncResult<Option<Vec<u8>>> {
+    Ok(sqlx::query_scalar(
+        "SELECT space_id FROM sync_spaces WHERE vault_id = ? AND kind = 'personal'",
+    )
+    .bind(vault_id)
+    .fetch_optional(&mut *conn)
+    .await?)
 }

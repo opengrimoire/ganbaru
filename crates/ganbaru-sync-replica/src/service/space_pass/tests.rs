@@ -8,6 +8,7 @@ mod budgets;
 mod enrollment;
 mod follow_anchor;
 mod identity;
+mod idle;
 mod name_relay;
 mod own_devices;
 mod two_people;
@@ -344,6 +345,8 @@ struct Device {
     state: Arc<tokio::sync::Mutex<ServiceState>>,
     gate: Arc<tokio::sync::Mutex<()>>,
     pool: SqlitePool,
+    /// Signaled after each commit on the vault, as the app's commit hook wakes the service.
+    commits: Arc<tokio::sync::Notify>,
 }
 
 impl Device {
@@ -390,11 +393,14 @@ impl Device {
         let device_id = pairing
             .initialize(root.join("config"))
             .expect("initialize pairing");
+        let commits = Arc::new(tokio::sync::Notify::new());
+        let pools = DatabasePoolRegistry::default();
+        pools.set_connection_hook(Some(crate::access::vault_connection_hook(commits.clone())));
         let host = TestHost(Arc::new(HostParts {
             root,
             device_id,
             pairing,
-            pools: DatabasePoolRegistry::default(),
+            pools,
             keys: Arc::default(),
             dialer,
             holds_person_key,
@@ -423,6 +429,7 @@ impl Device {
             runtime,
             gate: Arc::default(),
             pool,
+            commits,
         }
     }
 

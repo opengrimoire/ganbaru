@@ -35,6 +35,7 @@ async fn replaced(device: &Device, dialer: Arc<dyn SyncDialer>) -> Device {
         runtime,
         gate: Arc::default(),
         pool,
+        commits: device.commits.clone(),
     }
 }
 

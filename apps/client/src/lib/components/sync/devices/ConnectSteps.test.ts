@@ -150,10 +150,16 @@ describe("ConnectSteps on Android", () => {
     expect(target.querySelector("[data-connect-submit]")).not.toBeNull();
   });
 
-  it("returns to the code field with a notice when the camera cannot start", async () => {
+  it("waits for the camera button and returns to the code field with a notice when the camera cannot start", async () => {
     render(false);
     modeTab("scan").click();
     flushSync();
+    const allow = await vi.waitFor(() => {
+      const button = [...target.querySelectorAll("button")].find((candidate) => candidate.textContent?.trim() === "Use camera");
+      if (!button) throw new Error("missing camera button");
+      return button;
+    });
+    allow.click();
     await vi.waitFor(() => expect(target.textContent).toContain("The camera could not start."));
     expect(target.querySelector("#pairing-code")).not.toBeNull();
     expect(modeTab("paste").getAttribute("aria-selected")).toBe("true");

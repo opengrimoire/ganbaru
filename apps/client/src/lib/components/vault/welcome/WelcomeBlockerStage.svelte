@@ -51,7 +51,8 @@
 </script>
 
 <div class="relative overflow-hidden" style:width={`${width}px`} style:height={`${height}px`}>
-  <div class="absolute inset-x-0 top-0 flex items-center justify-center" style:height={`${headerHeight}px`}>
+  <!-- The header hangs from the top, so a card shorter than its strip leaves the slack inside the drawing, not above it. -->
+  <div class="absolute inset-x-0 top-0 flex items-start justify-center" style:height={`${headerHeight}px`}>
     {@render header()}
   </div>
   <div

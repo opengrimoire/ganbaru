@@ -1277,10 +1277,12 @@ mod tests {
         }];
         published.versions.server_needs_update = true;
         published.role = Some(SyncRole::Hub);
-        let mut current = SyncStatusView::default();
-        current.role = Some(SyncRole::Client);
-        current.paused = false;
-        current.last_exchange_at_ms = Some(42);
+        let current = SyncStatusView {
+            role: Some(SyncRole::Client),
+            paused: false,
+            last_exchange_at_ms: Some(42),
+            ..SyncStatusView::default()
+        };
 
         let syncing = SyncStatusView::syncing(&published, &current);
 

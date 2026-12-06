@@ -88,7 +88,8 @@
 <WelcomeBlockerStage {width} {height} headerHeight={HEADER_H} pan={blockingPan(elapsed)}>
   {#snippet header()}
     <!-- A strip of the day, with the event that runs Focus under its rail and the current time crossing both. -->
-    <div class="relative h-14 w-full max-w-120 rounded-xl border border-border bg-background">
+    <!-- The strip sits as far below the drawing's top as the current time's dot rises above it, so the dot stays whole. -->
+    <div class="relative mt-1 h-14 w-full max-w-120 rounded-xl border border-border bg-background">
       <div
         class="absolute overflow-hidden"
         style:left={`${at(BLOCKING_RAIL.start)}%`}

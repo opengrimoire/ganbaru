@@ -6,6 +6,7 @@
   import LoaderCircle from "@lucide/svelte/icons/loader-circle";
   import Network from "@lucide/svelte/icons/network";
   import Plus from "@lucide/svelte/icons/plus";
+import RefreshCwOff from "@lucide/svelte/icons/refresh-cw-off";
   import RotateCcw from "@lucide/svelte/icons/rotate-ccw";
   import Settings from "@lucide/svelte/icons/settings";
   import { onMount, untrack } from "svelte";
@@ -48,7 +49,7 @@
   import { getSync } from "$lib/stores/sync.svelte";
   import { getSyncAuthorityState } from "$lib/stores/sync-authority.svelte";
   import { type SyncAuthorityContext, syncAuthorityDeviceName, syncSortedDevices } from "$lib/sync/authority";
-  import { syncDeviceVersion } from "$lib/sync/status";
+  import { syncDeviceUnreachableSince, syncDeviceVersion, syncShortTimestamp } from "$lib/sync/status";
   import SyncServer from "$lib/components/sync/SyncServer.svelte";
   import SyncSection from "$lib/components/sync/SyncSection.svelte";
   import {
@@ -267,7 +268,13 @@
   /** The line under an enrolled device name: the version it last reported, else nothing, since the avatar shows its kind. */
   function enrolledDeviceDetail(device: EnrolledDevice): string {
     const build = sync.status.builds.devices.find((entry) => entry.device.deviceId === device.deviceId);
-    return build ? t("syncDevices.versionDetail", build.appVersion) : "";
+    return build ? listedDetail(build.appVersion, enrolledDeviceUnreachableSince(device)) : "";
+  }
+
+  /** When an enrolled device that stopped answering last answered, or null. */
+  function enrolledDeviceUnreachableSince(device: EnrolledDevice): number | null {
+    const build = sync.status.builds.devices.find((entry) => entry.device.deviceId === device.deviceId);
+    return build ? syncDeviceUnreachableSince(sync.status, build.device) : null;
   }
 
   /** The line under the server name: the version the anchor or relay last reported, else that it is synced. */
@@ -284,17 +291,27 @@
     kind: OtherDeviceKind;
     name: string;
     detail: string;
+    /** When an unreachable device last answered, or null while it answers or nothing tells. */
+    unreachableSince: number | null;
   }
 
   /** Lists an enrolled device the way the authority list in Settings names it. */
   function authorityListedDevice(entry: SyncAuthorityDevice): ListedDevice {
     const version = syncDeviceVersion(sync.status, entry.device);
+    const unreachableSince = syncDeviceUnreachableSince(sync.status, entry.device);
     return {
       id: entry.device.deviceId,
       kind: entry.kind === "server" ? "server" : entry.kind === "mobile" ? "phone" : "desktop",
       name: syncAuthorityDeviceName(t, entry),
-      detail: version ? t("syncDevices.versionDetail", version) : "",
+      detail: version ? listedDetail(version, unreachableSince) : "",
+      unreachableSince,
     };
+  }
+
+  /** The line under a listed device: its version, then when it last answered while it is unreachable. */
+  function listedDetail(version: string, unreachableSince: number | null): string {
+    const versionDetail = t("syncDevices.versionDetail", version);
+    return unreachableSince === null ? versionDetail : [versionDetail, syncShortTimestamp(unreachableSince)].join(" · ");
   }
 
   /**
@@ -304,14 +321,14 @@
   const controlDevices = $derived.by<ListedDevice[]>(() => {
     if (presentation !== "control" || !status) return [];
     const relay: ListedDevice[] = server?.mode === "relay"
-      ? [{ id: "relay", kind: "relay", name: t("syncDevices.relayServer"), detail: serverDetail }]
+      ? [{ id: "relay", kind: "relay", name: t("syncDevices.relayServer"), detail: serverDetail, unreachableSince: null }]
       : [];
     if (authorityContext) {
       const live = authorityContext.authority.devices.filter((entry) => entry.removedRevision === null);
       const listed = syncSortedDevices(live, (entry) => syncAuthorityDeviceName(t, entry), localization.locale)
         .map(authorityListedDevice);
       const anchor: ListedDevice[] = server?.mode === "anchor" && !live.some((entry) => entry.kind === "server")
-        ? [{ id: "anchor", kind: "server", name: t("syncDevices.anchorServer"), detail: serverDetail }]
+        ? [{ id: "anchor", kind: "server", name: t("syncDevices.anchorServer"), detail: serverDetail, unreachableSince: null }]
         : [];
       return [...listed, ...anchor, ...relay];
     }
@@ -322,6 +339,7 @@
       kind: platform === "android" ? "phone" : "desktop",
       name: ownGiven ? t("sync.authority.ownDeviceName", ownGiven) : t("sync.authority.thisDevice"),
       detail: ownVersion ? t("syncDevices.versionDetail", ownVersion) : "",
+      unreachableSince: null,
     };
     const others = shownDevices
       .filter((device) => device.deviceId !== status?.deviceId)
@@ -330,10 +348,11 @@
         kind: enrolledDeviceAvatarKind(device),
         name: enrolledDeviceName(device),
         detail: enrolledDeviceDetail(device),
+        unreachableSince: enrolledDeviceUnreachableSince(device),
       }));
     const ordered = [own, ...others].sort((left, right) => Number(left.kind === "phone") - Number(right.kind === "phone"));
     const anchor: ListedDevice[] = server?.mode === "anchor"
-      ? [{ id: "anchor", kind: "server", name: t("syncDevices.anchorServer"), detail: serverDetail }]
+      ? [{ id: "anchor", kind: "server", name: t("syncDevices.anchorServer"), detail: serverDetail, unreachableSince: null }]
       : [];
     return [...ordered, ...anchor, ...relay];
   });
@@ -848,11 +867,19 @@
   });
 </script>
 
-{#snippet deviceIdentity(kind: OtherDeviceKind, name: string, detail: string)}
+{#snippet deviceIdentity(kind: OtherDeviceKind, name: string, detail: string, unreachableSince: number | null = null)}
   <div class={cn("flex items-center gap-2.5", platform === "android" && "min-h-12")}>
     <DeviceAvatar {kind} label={name} />
     <span class="min-w-0 flex-1">
-      <span class="block truncate font-medium text-foreground">{name}</span>
+      <span class="flex min-w-0 items-center gap-1.5">
+        <span class="truncate font-medium text-foreground">{name}</span>
+        {#if unreachableSince !== null}
+          {@const unreachable = t("syncDevices.unreachableSince", syncShortTimestamp(unreachableSince))}
+          <span class="inline-flex shrink-0 text-muted-foreground" role="img" aria-label={unreachable} data-app-tooltip={unreachable}>
+            <RefreshCwOff size={13} strokeWidth={1.8} aria-hidden="true" />
+          </span>
+        {/if}
+      </span>
       {#if detail}<span class="block truncate text-panel-detail text-muted-foreground">{detail}</span>{/if}
     </span>
   </div>
@@ -1130,7 +1157,7 @@
         <div class="flex flex-col gap-2 px-2 py-1.5">
           <h3 class="text-panel-detail font-semibold text-muted-foreground">{t("syncDevices.heading")}</h3>
           {#each controlDevices as device (device.id)}
-            {@render deviceIdentity(device.kind, device.name, device.detail)}
+            {@render deviceIdentity(device.kind, device.name, device.detail, device.unreachableSince)}
           {/each}
           {#if controlDevices.length <= 1}
             <p class={cn("text-muted-foreground", platform === "android" && "flex min-h-12 items-center")}>{t("syncDevices.noDevices")}</p>

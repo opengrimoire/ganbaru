@@ -228,10 +228,10 @@ export function tasksTouches(elapsed: number): TasksSceneTouches {
 }
 
 /**
- * The desktop pointer's path through the scene: it clicks into the add row and stays there while the task is typed,
- * expands the new task once it is added and clicks into its add-subtask row while the subtasks are typed, then opens
- * each cell's menu once the list has scrolled to it and picks its option. Both status menus are the same menu, so their
- * option is one place.
+ * The pointer's path through the scene, which the phone's touch takes too: it clicks into the add row and stays there
+ * while the task is typed, expands the new task once it is added and clicks into its add-subtask row while the subtasks
+ * are typed, then opens each cell's menu once the list has scrolled to it and picks its option. Both status menus are
+ * the same menu, so their option is one place.
  */
 export const TASKS_CURSOR: WelcomeCursorScript = [
   cursorRest("projects-list", 0, { anchor: PROJECTS_CURSOR_REST_ANCHOR }),

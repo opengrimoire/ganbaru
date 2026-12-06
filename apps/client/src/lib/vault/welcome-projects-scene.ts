@@ -485,10 +485,10 @@ export const PROJECTS_CREATE_PRESS_MS = 140;
 /** The name the desktop pointer finds the Calendar's tab by. */
 export const PROJECTS_CALENDAR_TAB_TARGET = "projects-calendar-tab";
 
-/** Where the desktop pointer rests on the list as the welcome scenes on Projects and on tasks start. */
+/** Where the pointer rests on the list as the welcome scenes on Projects and on tasks start. */
 export const PROJECTS_CURSOR_REST_ANCHOR = [0.6, 0.3] as const;
 
-/** The desktop pointer opening `picker`'s control once its scroll brings it into view, then picking its option. */
+/** The pointer opening `picker`'s control once its scroll brings it into view, then picking its option. */
 function pickerClicks(picker: ProjectsScenePicker): WelcomeCursorStop[] {
   const scroll = SETTINGS_SCROLLS.find((entry) => entry.target === picker);
   const after = scroll ? scroll.end - WELCOME_CURSOR_SCROLL_OVERLAP_MS : undefined;
@@ -496,12 +496,10 @@ function pickerClicks(picker: ProjectsScenePicker): WelcomeCursorStop[] {
 }
 
 /**
- * The desktop pointer's path through the scene: it opens the settings and moves into them before they scroll, clicks
- * into the event name, opens each picker and picks its option, saves and closes the settings, clicks the Calendar's tab, drags the event out
- * in the Calendar, picks Novel in its panel, hovering Personal to show its projects as the desktop picker does, opens its
- * Music section, and saves it.
+ * The pointer opening the settings and moving into them before they scroll, clicking into the event name, opening each
+ * picker and picking its option, then saving and closing the settings.
  */
-export const PROJECTS_CURSOR: WelcomeCursorScript = [
+const SETTINGS_STOPS: readonly WelcomeCursorStop[] = [
   cursorRest("projects-list", 0, { anchor: PROJECTS_CURSOR_REST_ANCHOR }),
   cursorClick("projects-settings", B.settingsTap, { after: 0 }),
   // A wheel scrolls what is under the pointer, so it moves into the settings before they scroll.
@@ -513,7 +511,10 @@ export const PROJECTS_CURSOR: WelcomeCursorScript = [
   ...(["color", "duration", "pomodoro", ...PROJECTS_PHASES] as const).flatMap(pickerClicks),
   cursorClick("projects-save", B.settingsSaveTap, { after: B.longBreakPick }),
   cursorClick("projects-close", B.settingsCloseTap),
-  cursorClick(PROJECTS_CALENDAR_TAB_TARGET, B.calendarTap),
+];
+
+/** The pointer pressing on the empty hour once the Calendar shows, and dragging the event out until it lets go. */
+const CREATE_STOPS: readonly WelcomeCursorStop[] = [
   {
     target: "projects-drag",
     anchor: [0.6, 1],
@@ -528,9 +529,48 @@ export const PROJECTS_CURSOR: WelcomeCursorScript = [
     press: { start: B.createStart - PROJECTS_CREATE_PRESS_MS, end: B.createEnd },
     follow: true,
   },
+];
+
+/**
+ * The desktop pointer's path through the scene: it goes through the settings, clicks the Calendar's tab, drags the
+ * event out in the Calendar, picks Novel in its panel, hovering Personal to show its projects as the desktop picker
+ * does, opens its Music section, and saves it.
+ */
+export const PROJECTS_CURSOR: WelcomeCursorScript = [
+  ...SETTINGS_STOPS,
+  cursorClick(PROJECTS_CALENDAR_TAB_TARGET, B.calendarTap),
+  ...CREATE_STOPS,
   cursorClick("panel-project", B.projectTap, { after: B.panelOpen }),
   cursorRest("panel-group", B.groupTap),
   cursorClick("panel-project-pick", B.projectPick),
   cursorClick("panel-music", B.musicTap, { anchor: [0.25, 0.5] }),
+  cursorClick("panel-save", B.eventSaveTap),
+];
+
+/** The name the phone's touch finds the Calendar's tab in the tab bar by. */
+export const PROJECTS_PHONE_CALENDAR_TAB_TARGET = "phone-tab-calendar";
+
+/**
+ * The phone's touch, which moves, rests, and presses as the desktop pointer does: it goes through the settings, taps the
+ * Calendar's tab in the tab bar, drags the event out, and once the event sheet has risen taps the project trigger, the
+ * Personal group, and Novel. It then drags the sheet's grabber up to the sheet's full height, opens the Music section,
+ * and saves the event.
+ */
+export const PROJECTS_TOUCH: WelcomeCursorScript = [
+  ...SETTINGS_STOPS,
+  cursorClick(PROJECTS_PHONE_CALENDAR_TAB_TARGET, B.calendarTap),
+  ...CREATE_STOPS,
+  cursorClick("panel-project", B.projectTap, { after: B.panelOpen + FILM_SHEET_RISE_MS }),
+  cursorClick("panel-group", B.groupTap, { after: B.projectTap, anchor: [0.4, 0.5] }),
+  cursorClick("panel-project-pick", B.projectPick, { after: B.groupTap, anchor: [0.4, 0.5] }),
+  cursorRest("panel-grabber", B.sheetDragStart - DRAG_LAND_MS),
+  {
+    target: "panel-grabber",
+    depart: B.sheetDragStart,
+    arrive: B.sheetDragStart,
+    follow: true,
+    press: { start: B.sheetDragStart - DRAG_LAND_MS, end: B.sheetDragEnd },
+  },
+  cursorClick("panel-music", B.musicTap, { anchor: [0.25, 0.5], after: B.sheetDragEnd }),
   cursorClick("panel-save", B.eventSaveTap),
 ];

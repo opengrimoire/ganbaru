@@ -211,4 +211,10 @@ describe("welcome tasks scene", () => {
     expect(welcomeCursorFrame(TASKS_CURSOR, B.secondSubtaskTypeStart).away).toBe(true);
     expect(welcomeCursorHovered(TASKS_CURSOR, B.statusScrollStart)).toBe("tasks-subtask-add");
   });
+
+  it("presses with the phone's touch exactly as the touches show, as it takes the pointer's path", () => {
+    for (let elapsed = 0; elapsed <= B.end; elapsed += 10) {
+      expect(welcomeCursorFrame(TASKS_CURSOR, elapsed).pressed, `at ${elapsed}`).toBeCloseTo(Math.max(...Object.values(tasksTouches(elapsed))));
+    }
+  });
 });

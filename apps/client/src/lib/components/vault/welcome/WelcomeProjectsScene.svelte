@@ -74,7 +74,6 @@
   import WelcomePhoneNavigation, { type WelcomePhoneTab } from "$lib/components/vault/welcome/WelcomePhoneNavigation.svelte";
   import WelcomePhoneTopBar from "$lib/components/vault/welcome/WelcomePhoneTopBar.svelte";
   import WelcomeTitleBar, { type WelcomeTitleTab } from "$lib/components/vault/welcome/WelcomeTitleBar.svelte";
-  import WelcomeTouch from "$lib/components/vault/welcome/WelcomeTouch.svelte";
   import { welcomeCursorFrame, welcomeCursorHovered, type WelcomeCursorPoint } from "$lib/vault/welcome-cursor";
   import { CALENDAR_SCROLLBAR_TRACK_PX, calendarScrollbarThumb } from "$lib/calendar/timeline-scroll";
   import { GUTTER_WIDTH_PER_TIMEZONE } from "$lib/calendar/timezone-utils";
@@ -118,7 +117,7 @@
   import type { EventPanelAnchor } from "$lib/utils/responsive";
   import { pickSelectPopoverGeometry, type SelectPopoverRect } from "$lib/utils/select-popover-position";
   import type { WelcomeEventPanelPicker } from "$lib/vault/welcome-event-panel";
-  import { filmPressTransform, filmSpan, filmWorkday, type FilmSpan } from "$lib/vault/welcome-film";
+  import { filmPressTransform, filmWorkday, type FilmSpan } from "$lib/vault/welcome-film";
   import { MUSIC_PLAYLISTS, type MusicScenePlaylist } from "$lib/vault/welcome-music-scene";
   import {
     projectsCellMenuPlace,
@@ -134,8 +133,8 @@
     PROJECTS_CALENDAR_TAB_TARGET,
     PROJECTS_CLOCK,
     PROJECTS_COLOR,
-    PROJECTS_CREATE_PRESS_MS,
     PROJECTS_CURSOR,
+    PROJECTS_TOUCH,
     PROJECTS_DEFAULT_MINUTES,
     PROJECTS_EVENT,
     PROJECTS_PHASES,
@@ -200,7 +199,6 @@
     tasksSubtaskCount,
     tasksSubtaskDraft,
     tasksSubtaskStatus,
-    tasksTouches,
     type TasksSceneCell,
   } from "$lib/vault/welcome-tasks-scene";
 
@@ -329,7 +327,6 @@
   const listTop = TOP_BAR_H + HEADER_H;
 
   const touches = $derived(projectsTouches(defaultsElapsed));
-  const taskTouches = $derived(tasksTouches(tasksElapsed));
   const addActive = $derived(tasksAddActive(tasksElapsed));
   const taskAdded = $derived(tasksAdded(tasksElapsed));
   const newStatus = $derived(tasksNewStatus(tasksElapsed));
@@ -345,8 +342,8 @@
     })),
   );
   const subtaskAddActive = $derived(tasksSubtaskAddActive(tasksElapsed));
-  /** The part's desktop pointer, and the place it rests on, as a hover sees it. A phone has touches and no hover. */
-  const cursorScript = $derived(part === "tasks" ? TASKS_CURSOR : PROJECTS_CURSOR);
+  /** The part's pointer, or the phone's touch, and the place the pointer rests on, as a hover sees it. A touch hovers nothing. */
+  const cursorScript = $derived(part === "tasks" ? TASKS_CURSOR : mobileShell ? PROJECTS_TOUCH : PROJECTS_CURSOR);
   const cursorHovered = $derived(mobileShell ? null : welcomeCursorHovered(cursorScript, elapsed));
   const cursorAway = $derived(welcomeCursorFrame(cursorScript, elapsed).away);
   /** The list row and cell a pointer hovers, by their `data-scene-row` and `data-scene-cell` names. */
@@ -414,10 +411,6 @@
     eventPicked
       ? projectsEventMinutes(defaultsElapsed)
       : Math.max(CREATE_SNAP_MINUTES, Math.round(projectsEventMinutes(defaultsElapsed) / CREATE_SNAP_MINUTES) * CREATE_SNAP_MINUTES),
-  );
-  const pressOpacity = $derived(
-    filmSpan(defaultsElapsed, PROJECTS_BEATS.createStart - PROJECTS_CREATE_PRESS_MS, PROJECTS_BEATS.createStart)
-      * (1 - filmSpan(defaultsElapsed, PROJECTS_BEATS.createEnd, PROJECTS_BEATS.createEnd + PROJECTS_CREATE_PRESS_MS)),
   );
   const viewMinutes = $derived(((canvasH - TOP_BAR_H - CAL_HEADER_H - navigationH) / HOUR_PX) * 60);
   const hours = $derived(
@@ -942,10 +935,6 @@
   }
 </script>
 
-{#snippet touch(opacity: number, left: string, top: string)}
-  {#if mobileShell}<WelcomeTouch {opacity} {left} {top} />{/if}
-{/snippet}
-
 <!-- An unchecked selection checkbox, always shown, as the list's rows and section headers draw it. -->
 {#snippet checkbox()}
   <span class="flex h-7 items-center justify-center" aria-hidden="true">
@@ -991,7 +980,6 @@
               strokeWidth={1.75}
               aria-hidden="true"
             />
-            {#if added}{@render touch(taskTouches.expand, "50%", "50%")}{/if}
           </span>
         {/if}
       </div>
@@ -1025,7 +1013,6 @@
             <div class="pointer-events-none relative z-10 min-w-0 max-w-full">
               <ProjectStatusBadge status={sceneStatus(task.status)} theme={theme.current} label={statusName(task.status)} class="text-[0.733333rem]" />
             </div>
-            {#if cell}{@render touch(taskTouches[cell], "2rem", "50%")}{/if}
           </CollectionCell>
         {:else if column === "priority"}
           <CollectionCell data-scene-cell={`${rowName}:${column}`} style={cellBackground(`${rowName}:${column}`, added ? "priority" : null)}>
@@ -1036,7 +1023,6 @@
                 <span class="min-w-0 truncate">{priorityName(task.priority)}</span>
               </span>
             </div>
-            {#if added}{@render touch(taskTouches.priority, "2rem", "50%")}{/if}
           </CollectionCell>
         {:else}
           <CollectionCell data-scene-cell={`${rowName}:${column}`} style={cellBackground(`${rowName}:${column}`, null)}>
@@ -1065,7 +1051,7 @@
   An add row, as the list's quick add draws it closed and open: the section's, or a task's add-subtask row inset by
   `indent` like the subtasks it adds. Its label carries the `target` the pointer clicks.
 -->
-{#snippet addRow(row: { label: string; active: boolean; draft: string; caretOn: boolean; indent: string | undefined; target: string; touchOpacity: number })}
+{#snippet addRow(row: { label: string; active: boolean; draft: string; caretOn: boolean; indent: string | undefined; target: string })}
   {@const rowName = `add:${row.target}`}
   <div class="list-divider">
     <CollectionRow template={gridTemplate} minWidth={gridMinWidth} {gutter} divider={false} data-scene-row={rowName} style={rowStyle(rowName)}>
@@ -1098,7 +1084,6 @@
               <Plus class="size-4 shrink-0" />
               <span class="relative min-w-0" data-cursor={row.target}>
                 <span class="block truncate">{row.label}</span>
-                {@render touch(row.touchOpacity, "50%", "50%")}
               </span>
             </span>
           </span>
@@ -1218,7 +1203,6 @@
     <span class="min-w-0 truncate">
       {#if eventName}{eventName}{#if focused && caretOn}{@render caret()}{/if}{:else}{#if focused && caretOn}{@render caret()}{/if}<span class="text-muted-foreground">{t("common.none")}</span>{/if}
     </span>
-    {@render touch(touches.name, "50%", "50%")}
   </span>
 {/snippet}
 
@@ -1234,21 +1218,18 @@
       </span>
       {@render chevron(picker === "color")}
     </span>
-    {@render touch(touches.color, "50%", "50%")}
   </div>
 {/snippet}
 
 {#snippet durationControl()}
   <div bind:this={durationTrigger} data-cursor="projects-duration" class={cn("relative min-w-0", stackedRows ? "w-full" : "w-44")}>
     {@render selectTrigger(durationLabel, picker === "duration")}
-    {@render touch(touches.duration, "50%", "50%")}
   </div>
 {/snippet}
 
 {#snippet pomodoroControl()}
   <div bind:this={pomodoroTrigger} data-cursor="projects-pomodoro" class={cn("relative min-w-0", stackedRows ? "w-full" : "w-44")}>
     {@render selectTrigger(pomodoroLabel, picker === "pomodoro")}
-    {@render touch(touches.pomodoro, "50%", "50%")}
   </div>
 {/snippet}
 
@@ -1280,9 +1261,8 @@
             </span>
           </div>
           <span class={MOBILE_CHROME_BUTTON_CLASS}><SlidersHorizontal size={MOBILE_ICON_SIZE} strokeWidth={TOOL_ICON_STROKE_WIDTH} /></span>
-          <span class={cn("relative", MOBILE_CHROME_BUTTON_CLASS, settingsOpen && "bg-accent")}>
+          <span data-cursor="projects-settings" class={cn("relative", MOBILE_CHROME_BUTTON_CLASS, settingsOpen && "bg-accent")}>
             <Settings2 size={MOBILE_ICON_SIZE} strokeWidth={TOOL_ICON_STROKE_WIDTH} />
-            {@render touch(touches.settings, "50%", "50%")}
           </span>
         </div>
       {:else}
@@ -1308,7 +1288,6 @@
             <span class="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-foreground"><Layers size={TOOL_ICON_SIZE} strokeWidth={TOOL_ICON_STROKE_WIDTH} /></span>
             <span data-cursor="projects-settings" class={cn("relative flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-foreground", settingsOpen && "bg-accent")}>
               <Settings2 size={TOOL_ICON_SIZE} strokeWidth={TOOL_ICON_STROKE_WIDTH} />
-              {@render touch(touches.settings, "50%", "50%")}
             </span>
           </span>
         </div>
@@ -1375,7 +1354,6 @@
                   caretOn: tasksSubtaskCaretOn(tasksElapsed),
                   indent: collectionRowIndent(1),
                   target: "tasks-subtask-add",
-                  touchOpacity: taskTouches.subtaskAdd,
                 })}
               {/if}
             {/each}
@@ -1387,7 +1365,6 @@
               caretOn: tasksCaretOn(tasksElapsed),
               indent: undefined,
               target: "tasks-add",
-              touchOpacity: taskTouches.add,
             })}
           </section>
 
@@ -1493,10 +1470,10 @@
                 {/if}
 
                 <!--
-                  Where the desktop pointer presses on the empty slot and drags the event out: its bottom edge follows
-                  the drag smoothly while the event snaps to the grid.
+                  Where the pointer or the touch presses on the empty slot and drags the event out: its bottom edge
+                  follows the drag smoothly while the event snaps to the grid.
                 -->
-                {#if !mobileShell && defaultsElapsed < PROJECTS_BEATS.panelOpen}
+                {#if defaultsElapsed < PROJECTS_BEATS.panelOpen}
                   <span
                     data-cursor="projects-drag"
                     class="pointer-events-none absolute left-0"
@@ -1519,11 +1496,6 @@
                     <div class="resize-knob absolute top-0 left-0"></div>
                     <div class="resize-knob absolute right-0 bottom-0"></div>
                   </div>
-                {/if}
-
-                <!-- The press that draws the event, following its growing edge. -->
-                {#if mobileShell}
-                  <WelcomeTouch opacity={pressOpacity} left="60%" top={`${y(PROJECTS_EVENT.start + pressMinutes)}px`} />
                 {/if}
               </div>
 
@@ -1562,7 +1534,6 @@
           <span data-cursor={picked ? "tasks-status-option" : undefined} class={cn("menu-item relative justify-between", picked && optionHovered("tasks-status-option", pickHovered) && "bg-accent")}>
             <ProjectStatusBadge status={sceneStatus(status)} theme={theme.current} label={statusName(status)} class="text-[0.733333rem]" />
             {#if status === menuStatus}<Check size={13} strokeWidth={2} class="shrink-0 text-muted-foreground" />{/if}
-            {#if picked}{@render touch(Math.max(taskTouches.statusOption, taskTouches.subtaskStatusOption), "2.5rem", "50%")}{/if}
           </span>
         {/each}
       </div>
@@ -1583,7 +1554,6 @@
               <span class="min-w-0 truncate">{priorityName(priority)}</span>
             </span>
             {#if priority === newPriority}<Check size={13} strokeWidth={2} class="shrink-0 text-muted-foreground" />{/if}
-            {#if picked}{@render touch(taskTouches.priorityOption, "2.5rem", "50%")}{/if}
           </span>
         {/each}
       </div>
@@ -1608,7 +1578,6 @@
             <span class="grid h-8 w-8 shrink-0 place-items-center rounded-md text-muted-foreground"><RotateCcw size={14} /></span>
             <span data-cursor="projects-close" class="relative grid h-8 w-8 shrink-0 place-items-center rounded-md text-muted-foreground">
               <X size={15} />
-              {@render touch(touches.close, "50%", "50%")}
             </span>
           </div>
 
@@ -1716,7 +1685,6 @@
                             <span class="min-w-0 flex-1 truncate">{playlist === null ? t("common.none") : playlistName(playlist)}</span>
                             {@render chevron(openPhase === phase)}
                           </span>
-                          {@render touch(touches.playlist[phase], "50%", "50%")}
                         </div>
                         {#if showSoundscapes}
                           <span class="flex h-7 w-full min-w-0 items-center gap-2 rounded-md border border-border bg-card px-2.5 text-[0.8rem] font-medium text-foreground dark:bg-transparent">
@@ -1773,7 +1741,6 @@
               style:transform={filmPressTransform(touches.save)}
             >
               <Save size={14} strokeWidth={1.75} />{t("projects.settings.save")}
-              {@render touch(touches.save, "50%", "50%")}
             </span>
           </div>
         </div>
@@ -1799,7 +1766,6 @@
             style:background-color={getEventColor(option, theme.current).bg}
             style:transform={option === PROJECTS_COLOR ? filmPressTransform(touches.colorOption) : undefined}
           >
-            {#if option === PROJECTS_COLOR}{@render touch(touches.colorOption, "50%", "50%")}{/if}
           </span>
         {/each}
       </div>
@@ -1822,7 +1788,6 @@
             <span data-cursor={picked ? "projects-duration-option" : undefined} class={cn("menu-item relative justify-between gap-3", picked && optionHovered("projects-duration-option", projectsOptionHovered(defaultsElapsed, "duration")) && "bg-accent")}>
               <span class="flex min-w-0 flex-1 items-center gap-1.5"><span class="truncate">{option.label}</span></span>
               {#if option.value === durationValue}<Check size={12} strokeWidth={2.5} class="shrink-0" />{/if}
-              {#if picked}{@render touch(touches.durationOption, "50%", "50%")}{/if}
             </span>
           {/each}
         </div>
@@ -1851,7 +1816,6 @@
                 <span class="truncate">{presetLabel(preset)}</span>
                 <span class="max-w-72 justify-self-end truncate text-panel-detail text-muted-foreground">{projectPomodoroSummaryLabel(COUNT_PRESET_RHYTHMS[preset])}</span>
               </span>
-              {#if picked}{@render touch(touches.pomodoroOption, "50%", "50%")}{/if}
             </span>
           {/each}
           <span class="menu-item justify-between gap-3">
@@ -1890,7 +1854,6 @@
               <span class="grid size-4 shrink-0 place-items-center"><MusicPlaylistIcon icon={entry.icon} size={15} /></span>
               <span class="min-w-0 flex-1 truncate font-medium">{playlistName(entry.key)}</span>
               <span class="shrink-0 text-panel-detail tabular-nums text-muted-foreground">{formatNumber(localization.locale, entry.tracks)}</span>
-              {#if picked && openPhase}{@render touch(touches.playlistOption[openPhase], "50%", "50%")}{/if}
             </span>
           {/each}
         </div>
@@ -1915,9 +1878,7 @@
       {/if}
     {/if}
 
-    {#if !mobileShell}
-      <WelcomeCursor script={cursorScript} {elapsed} width={canvasW} bind:position={cursorPoint} />
-    {/if}
+    <WelcomeCursor script={cursorScript} {elapsed} width={canvasW} kind={mobileShell ? "touch" : "pointer"} bind:position={cursorPoint} />
   </div>
 </div>
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { welcomeCursorHovered, welcomeCursorScriptOrdered } from "./welcome-cursor";
-import { FILM_TAP_MS } from "./welcome-film";
+import { welcomeCursorFrame, welcomeCursorHovered, welcomeCursorScriptOrdered } from "./welcome-cursor";
+import { FILM_SHEET_RISE_MS, FILM_TAP_MS } from "./welcome-film";
 import {
   PROJECTS_BEATS,
   PROJECTS_COLOR,
@@ -10,6 +10,7 @@ import {
   PROJECTS_DEFAULT_RAIL,
   PROJECTS_EVENT,
   PROJECTS_PHASES,
+  PROJECTS_PHONE_CALENDAR_TAB_TARGET,
   PROJECTS_PLAYLISTS,
   PROJECTS_CALENDAR_TAB_TARGET,
   PROJECTS_PRESET,
@@ -19,6 +20,7 @@ import {
   PROJECTS_STATUS_COLORS,
   PROJECTS_STATUS_ORDER,
   PROJECTS_STILL,
+  PROJECTS_TOUCH,
   projectsCalendarShown,
   projectsCalendarTabActive,
   projectsDefaultColor,
@@ -297,5 +299,51 @@ describe("welcome projects scene", () => {
     for (const phase of PROJECTS_PHASES) {
       expect(PROJECTS_CURSOR.find((stop) => stop.target === `projects-${phase}`)?.depart).toBeGreaterThan(B.focusScrollStart);
     }
+  });
+
+  describe("phone touch", () => {
+    it("moves from place to place in order", () => {
+      expect(welcomeCursorScriptOrdered(PROJECTS_TOUCH)).toBe(true);
+    });
+
+    it("goes through the settings exactly as the desktop pointer, then taps the Calendar's tab in the tab bar", () => {
+      const settings = PROJECTS_CURSOR.slice(0, PROJECTS_CURSOR.findIndex((stop) => stop.target === PROJECTS_CALENDAR_TAB_TARGET));
+      expect(PROJECTS_TOUCH.slice(0, settings.length)).toEqual(settings);
+      const tab = PROJECTS_TOUCH[settings.length];
+      expect(tab.target).toBe(PROJECTS_PHONE_CALENDAR_TAB_TARGET);
+      expect(tab.press).toEqual({ start: B.calendarTap - FILM_TAP_MS, end: B.calendarTap });
+    });
+
+    it("draws the event with the same press and drag as the desktop pointer", () => {
+      const drags = (script: typeof PROJECTS_TOUCH) => script.filter((stop) => stop.target === "projects-drag");
+      expect(drags(PROJECTS_TOUCH)).toEqual(drags(PROJECTS_CURSOR));
+    });
+
+    it("taps each control of the event sheet on its beat, once the sheet has risen", () => {
+      const taps = PROJECTS_TOUCH.filter((stop) => stop.target.startsWith("panel-") && stop.press && !stop.follow);
+      expect(taps.map((stop) => [stop.target, stop.press?.end])).toEqual([
+        ["panel-project", B.projectTap],
+        ["panel-group", B.groupTap],
+        ["panel-project-pick", B.projectPick],
+        ["panel-music", B.musicTap],
+        ["panel-save", B.eventSaveTap],
+      ]);
+      expect(taps[0].depart).toBeGreaterThanOrEqual(B.panelOpen + FILM_SHEET_RISE_MS);
+      expect(taps[3].depart).toBeGreaterThanOrEqual(B.sheetDragEnd);
+    });
+
+    it("presses exactly as the phone's taps and the sheet's drag show, outside the drag that draws the event", () => {
+      for (const elapsed of moments()) {
+        if (elapsed >= B.createStart - PROJECTS_CREATE_PRESS_MS && elapsed <= B.createEnd) continue;
+        const expected = Math.max(...touchValues(elapsed), ...Object.values(projectsEventPanelFrame(elapsed, NAME, () => ({ icon: "music", name: "List" })).touches));
+        expect(welcomeCursorFrame(PROJECTS_TOUCH, elapsed).pressed, `at ${elapsed}`).toBeCloseTo(expected);
+      }
+    });
+
+    it("holds the sheet's grabber and follows it up while it drags the sheet to its full height", () => {
+      for (const elapsed of [B.sheetDragStart, (B.sheetDragStart + B.sheetDragEnd) / 2]) {
+        expect(welcomeCursorFrame(PROJECTS_TOUCH, elapsed)).toMatchObject({ pressed: 1, shown: 1, to: { target: "panel-grabber", follow: true } });
+      }
+    });
   });
 });

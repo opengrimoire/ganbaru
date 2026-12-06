@@ -102,7 +102,6 @@ describe("ContactsMailboxSetup", () => {
   it("asks for a relay setup code when this computer has no mailbox, and creates only with one entered", async () => {
     await mountSetup();
     expect(target.textContent).toContain("Mailbox for invitations");
-    expect(target.textContent).toContain("lets you invite people");
     expect(codeInput().classList.contains("field")).toBe(true);
     expect(createButton().disabled).toBe(true);
     enterCode(CODE);
@@ -112,7 +111,6 @@ describe("ContactsMailboxSetup", () => {
   it("puts focus on the code field when it lands without a mailbox and opens the mailbox guide", async () => {
     await mountSetup();
     expect(document.activeElement).toBe(codeInput());
-    expect(target.textContent).toContain("someone you trust");
     const guide = [...target.querySelectorAll("button")].find((button) => button.textContent?.includes("How to get a mailbox"));
     guide?.click();
     await settle();

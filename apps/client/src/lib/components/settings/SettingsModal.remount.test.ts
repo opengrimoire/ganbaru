@@ -34,6 +34,26 @@ vi.mock("$lib/components/settings/detail-registry", async () => {
   };
 });
 
+vi.mock("$lib/api/sync-devices", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("$lib/api/sync-devices")>();
+  const status: import("$lib/api/sync-devices").PairingStatus = {
+    deviceId: "this-device",
+    enrolled: false,
+    serverSync: false,
+    devices: [],
+    peerDeviceId: null,
+    peerLabel: null,
+    coordinatorEndpoint: null,
+    vaultId: null,
+    revokedByCoordinator: false,
+    replicaReady: false,
+    canInvite: true,
+    untouchedStarterVault: false,
+    identityLost: false,
+  };
+  return { ...actual, readPairingStatus: async () => status };
+});
+
 class ResizeObserverStub {
   observe(): void {}
   disconnect(): void {}
@@ -94,7 +114,7 @@ describe("SettingsModal remount state", () => {
     });
 
     await vi.waitFor(() => {
-      expect(target?.textContent).toContain("Devices");
+      expect(target?.textContent).toContain("Synced devices");
       expect(target?.textContent).toContain("Current folder");
       expect(target?.textContent).not.toContain("Could not load Data");
     }, { timeout: 5_000 });

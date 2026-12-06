@@ -27,7 +27,6 @@ import {
   musicPhase,
   musicPhaseSeconds,
   musicPickerPhase,
-  musicPlaylistBump,
   musicPlaylistChecked,
   musicPlaylistCount,
   musicRailRecorded,
@@ -77,7 +76,6 @@ describe("welcome music scene", () => {
         touches.youtubeSave,
         touches.back,
         touches.close,
-        ...MUSIC_PLAYLISTS.map((entry) => musicPlaylistBump(elapsed, entry.key)),
         musicNowPlaying(elapsed)?.progress ?? 0,
       ];
       for (const value of values) {
@@ -130,8 +128,6 @@ describe("welcome music scene", () => {
     expect(musicPlaylistChecked(B.youtubePickTap, "breakCalm")).toBe(true);
     expect(musicPlaylistCount(B.youtubeSaveTap, "breakCalm")).toBe(8);
     expect(musicPlaylistCount(B.end, "workGanbare")).toBe(8);
-    expect(musicPlaylistBump(B.localSaveTap + 100, "workFocus")).toBeGreaterThan(0);
-    expect(musicPlaylistBump(B.localSaveTap + 100, "breakCalm")).toBe(0);
   });
 
   it("restarts the review's progress on each track it opens", () => {

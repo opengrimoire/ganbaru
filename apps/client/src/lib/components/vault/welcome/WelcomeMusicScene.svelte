@@ -110,7 +110,6 @@
     musicPanelOpen,
     musicPhase,
     musicPhaseSeconds,
-    musicPlaylistBump,
     musicPlaylistChecked,
     musicPlaylistCount,
     musicProjectPicked,
@@ -183,8 +182,6 @@
   const TIGHT_REVIEW_W = 380;
   /** Below this width the dock shows only its icons, as the dock does. */
   const DOCK_LABEL_MIN_W = 340;
-  /** How much a playlist's count leans toward the primary color at the peak of its bump. */
-  const BUMP_TINT = 70;
 
   /** The Calendar's Focus rail, and the event area it keeps beside it on every event. */
   const RAIL_LEFT = 2;
@@ -539,16 +536,12 @@
 
 {#snippet playlistCard(key: MusicScenePlaylist)}
   {@const checked = musicPlaylistChecked(elapsed, key)}
-  {@const bump = musicPlaylistBump(elapsed, key)}
   <div class={cn("relative flex min-w-0 items-center gap-2 rounded-lg px-3 py-2.5", checked ? "bg-primary/10" : "bg-secondary/35")}>
     <span class="flex min-w-0 flex-1 items-center gap-3">
       <span class="grid h-8 w-8 shrink-0 place-items-center text-foreground"><MusicPlaylistIcon icon={playlistIcon(key)} size={16} /></span>
       <span class="min-w-0 flex-1">
         <strong class="block truncate text-xs font-medium">{playlistName(key)}</strong>
-        <span
-          class="block text-[0.62rem] tabular-nums text-muted-foreground"
-          style:color={bump > 0 ? `color-mix(in srgb, var(--primary) ${Math.sin(Math.PI * bump) * BUMP_TINT}%, var(--muted-foreground))` : undefined}
-        >{t("music.tracks", musicPlaylistCount(elapsed, key))}</span>
+        <span class="block text-[0.62rem] tabular-nums text-muted-foreground">{t("music.tracks", musicPlaylistCount(elapsed, key))}</span>
       </span>
     </span>
     <span data-cursor={musicCursorCard(key)} class="grid h-6 w-6 shrink-0 place-items-center">{@render checkbox(checked)}</span>

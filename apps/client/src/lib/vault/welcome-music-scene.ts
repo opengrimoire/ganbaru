@@ -169,7 +169,6 @@ const REVIEW_STEPS: readonly (MusicSceneItem & { playlist: MusicScenePlaylist; p
 /** The track the review opens on after the scene's two saves. */
 const LAST_ITEM: MusicSceneItem = { source: "youtube", row: 2 };
 
-const BUMP_MS = 520;
 /**
  * How long the Music section takes to open, as the event sheet slides a section open. The panel's body scrolls it into
  * view over the same time and curve, so the two read as one motion.
@@ -265,16 +264,6 @@ export function musicPlaylistChecked(elapsed: number, playlist: MusicScenePlayli
 export function musicPlaylistCount(elapsed: number, playlist: MusicScenePlaylist): number {
   const base = MUSIC_PLAYLISTS.find((entry) => entry.key === playlist)?.tracks ?? 0;
   return base + REVIEW_STEPS.filter((step) => step.playlist === playlist && elapsed >= step.saveTap).length;
-}
-
-/** How far `playlist`'s count has bumped after a track is saved to it, from 0 to 1; 0 when it is not bumping. */
-export function musicPlaylistBump(elapsed: number, playlist: MusicScenePlaylist): number {
-  for (const step of REVIEW_STEPS) {
-    if (step.playlist !== playlist) continue;
-    const progress = filmSpan(elapsed, step.saveTap, step.saveTap + BUMP_MS);
-    if (progress > 0 && progress < 1) return progress;
-  }
-  return 0;
 }
 
 /** The Music panel's touches, each from 0 to 1 as it shows: the builder's picks and saves, its way back, and the bar's Music button. */

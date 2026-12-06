@@ -4,6 +4,8 @@
   export const BLOCKER_SCENE_MAX_WIDTH = 920;
   export const BLOCKER_SCENE_MIN_HEIGHT = 400;
   export const BLOCKER_SCENE_MAX_HEIGHT = 600;
+  /** The height of the card each blocker scene shows above its devices, the same on every screen (`h-18`). */
+  export const BLOCKER_HEADER_H = 72;
 </script>
 
 <script lang="ts">

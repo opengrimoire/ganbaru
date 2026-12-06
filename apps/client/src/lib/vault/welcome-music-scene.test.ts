@@ -4,6 +4,8 @@ import {
   MUSIC_BEATS,
   MUSIC_CREATE_PRESS_MS,
   MUSIC_CURSOR_SCRIPT,
+  MUSIC_PHONE_BUTTON_TARGET,
+  MUSIC_TOUCH_SCRIPT,
   MUSIC_DEFAULT_RAIL,
   MUSIC_EVENT,
   MUSIC_PLAYLISTS,
@@ -39,7 +41,7 @@ import {
   musicTypedTitle,
   type MusicScenePlaylist,
 } from "./welcome-music-scene";
-import { FILM_TAP_MS } from "./welcome-film";
+import { FILM_SHEET_RISE_MS, FILM_TAP_MS } from "./welcome-film";
 import {
   WELCOME_CURSOR_FADE_MS,
   WELCOME_CURSOR_IDLE_MS,
@@ -382,6 +384,73 @@ describe("welcome music scene", () => {
       const trigger = MUSIC_CURSOR_SCRIPT.find((stop) => stop.target === "panel-playlist-focus");
       expect(trigger).toBeDefined();
       expect(musicEventPanelFrame(trigger?.depart ?? 0, "Title", lookup).scroll).toBe(1);
+    });
+  });
+
+  describe("phone touch", () => {
+    /** Every tap the touch makes, with its beat and the beat that draws its control. */
+    const TAPS: readonly [target: string, tap: number, shown: number][] = [
+      [musicCursorCard("workFocus"), B.localPickTap, 0],
+      ["music-save", B.localSaveTap, B.localPickTap],
+      [musicCursorCard("breakCalm"), B.youtubePickTap, B.localSaveTap],
+      ["music-save", B.youtubeSaveTap, B.youtubePickTap],
+      [MUSIC_BACK_TARGET, B.backTap, 0],
+      [MUSIC_PHONE_BUTTON_TARGET, B.closeTap, 0],
+      ["panel-project", B.projectTap, B.panelOpen + FILM_SHEET_RISE_MS],
+      ["panel-group", B.groupTap, B.projectTap],
+      ["panel-project-pick", B.projectPick, B.groupTap],
+      ["panel-title", B.typeStart, B.panelOpen + FILM_SHEET_RISE_MS],
+      ["panel-music", B.musicTap, B.sheetDragEnd],
+      ["panel-playlist-focus", B.focusPickerTap, B.musicTap],
+      ["panel-playlist-option", B.focusOptionTap, B.focusPickerTap],
+      ["panel-playlist-short-break", B.breakPickerTap, B.focusOptionTap],
+      ["panel-playlist-option", B.breakOptionTap, B.breakPickerTap],
+      ["panel-save", B.saveTap, B.breakOptionTap],
+    ];
+
+    it("moves from place to place in order", () => {
+      expect(welcomeCursorScriptOrdered(MUSIC_TOUCH_SCRIPT)).toBe(true);
+    });
+
+    it("lands each tap on its beat, leaving for its control only once the control is drawn", () => {
+      const taps = MUSIC_TOUCH_SCRIPT.filter((stop) => stop.press && !stop.follow);
+      expect(taps.map((stop) => [stop.target, stop.press?.end])).toEqual(TAPS.map(([target, tap]) => [target, tap]));
+      taps.forEach((stop, index) => {
+        expect(stop.press?.start).toBe((stop.press?.end ?? 0) - FILM_TAP_MS);
+        expect(stop.depart).toBeGreaterThanOrEqual(TAPS[index][2]);
+      });
+    });
+
+    it("presses exactly as the phone's taps and drags show, outside the drag that draws the event", () => {
+      for (const elapsed of moments()) {
+        if (elapsed >= B.createStart - MUSIC_CREATE_PRESS_MS && elapsed <= B.createEnd) continue;
+        const builder = musicBuilderTouches(elapsed);
+        const panel = musicEventPanelFrame(elapsed, "Title", lookup);
+        const expected = Math.max(
+          ...Object.values(builder),
+          ...Object.values(panel.touches),
+          ...(panel.music?.rows.map((row) => row.touch) ?? []),
+          panel.music?.picker?.touch ?? 0,
+        );
+        expect(welcomeCursorFrame(MUSIC_TOUCH_SCRIPT, elapsed).pressed, `at ${elapsed}`).toBeCloseTo(expected);
+      }
+    });
+
+    it("holds the sheet's grabber and follows it up while it drags the sheet to its full height", () => {
+      const drag = MUSIC_TOUCH_SCRIPT.find((stop) => stop.target === "panel-grabber" && stop.follow);
+      expect(drag?.press?.end).toBe(B.sheetDragEnd);
+      for (const elapsed of [B.sheetDragStart, (B.sheetDragStart + B.sheetDragEnd) / 2]) {
+        expect(welcomeCursorFrame(MUSIC_TOUCH_SCRIPT, elapsed)).toMatchObject({ pressed: 1, shown: 1 });
+      }
+    });
+
+    it("draws the event with the same press and drag as the desktop pointer", () => {
+      const drags = (script: typeof MUSIC_TOUCH_SCRIPT) => script.filter((stop) => stop.target === "music-create-edge");
+      expect(drags(MUSIC_TOUCH_SCRIPT)).toEqual(drags(MUSIC_CURSOR_SCRIPT));
+    });
+
+    it("hides once the event is saved, while the session plays on without it", () => {
+      expect(welcomeCursorFrame(MUSIC_TOUCH_SCRIPT, B.saveTap + WELCOME_CURSOR_IDLE_MS + WELCOME_CURSOR_FADE_MS)).toMatchObject({ shown: 0, away: true });
     });
   });
 });

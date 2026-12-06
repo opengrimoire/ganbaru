@@ -52,7 +52,6 @@
   import MusicPlaylistIcon from "$lib/components/music/builder/MusicPlaylistIcon.svelte";
   import PomodoroProgressRing from "$lib/components/pomodoro/PomodoroProgressRing.svelte";
   import WelcomeCursor from "$lib/components/vault/welcome/WelcomeCursor.svelte";
-  import WelcomeTouch from "$lib/components/vault/welcome/WelcomeTouch.svelte";
   import WelcomePhoneTopBar from "$lib/components/vault/welcome/WelcomePhoneTopBar.svelte";
   import WelcomeTitleBar, {
     WELCOME_TITLE_RING_PROGRESS_CLASS,
@@ -86,16 +85,14 @@
   import { cn } from "$lib/utils";
   import type { EventPanelAnchor } from "$lib/utils/responsive";
   import { welcomeCursorHovered } from "$lib/vault/welcome-cursor";
-  import { filmSpan, filmWorkday, type FilmSpan } from "$lib/vault/welcome-film";
+  import { filmWorkday, type FilmSpan } from "$lib/vault/welcome-film";
   import {
     MUSIC_BACK_TARGET,
-    MUSIC_BEATS,
-    MUSIC_CREATE_PRESS_MS,
     MUSIC_CURSOR_SCRIPT,
+    MUSIC_TOUCH_SCRIPT,
     MUSIC_EVENT,
     MUSIC_PLAYLISTS,
     MUSIC_TITLE_BUTTON_TARGET,
-    musicBuilderTouches,
     musicPlayerPanelPage,
     musicClock,
     musicCursorCard,
@@ -275,18 +272,13 @@
   const withTree = $derived(panelW >= TREE_MIN_W);
   const tightReview = $derived(!withTree && panelW < TIGHT_REVIEW_W);
   const compactPlayer = $derived(canvasW <= PLAYER_COMPACT_MAX_W);
-  /** The control the desktop pointer is on. */
+  /** The control the desktop pointer is on; a phone's touch hovers nothing. */
   const hovered = $derived(mobileShell ? null : welcomeCursorHovered(MUSIC_CURSOR_SCRIPT, elapsed));
-  const builderTouches = $derived(musicBuilderTouches(elapsed));
   const reviewItem = $derived(musicReviewItem(elapsed));
   const reviewTrack = $derived(musicTracks(reviewItem.source)[reviewItem.row]);
   const reviewProgress = $derived(musicReviewProgress(elapsed));
   const reviewPlayed = $derived(musicReviewProgressOfTrack(elapsed));
   const anyChecked = $derived(CARD_ORDER.some((key) => musicPlaylistChecked(elapsed, key)));
-  /** The pick and save touches of the track under review. */
-  const pickTouch = $derived(reviewItem.source === "local" ? builderTouches.localPick : builderTouches.youtubePick);
-  const saveTouch = $derived(Math.max(builderTouches.localSave, builderTouches.youtubeSave));
-  const pickedCard = $derived<MusicScenePlaylist>(reviewItem.source === "local" ? "workFocus" : "breakCalm");
 
   /**
    * The review's scroll on a narrow builder, which keeps the first two playlist cards above its actions. Beside the
@@ -322,10 +314,6 @@
   /** Where the press that drags the event out is, in minutes past its start: on the start line, then smoothly down as the event snaps. */
   const pressMinutes = $derived(musicEventDrawn(elapsed) * (MUSIC_EVENT.end - MUSIC_EVENT.start));
   const typedTitle = $derived(musicTypedTitle(elapsed, eventTitle));
-  const pressOpacity = $derived(
-    filmSpan(elapsed, MUSIC_BEATS.createStart - MUSIC_CREATE_PRESS_MS, MUSIC_BEATS.createStart)
-      * (1 - filmSpan(elapsed, MUSIC_BEATS.createEnd, MUSIC_BEATS.createEnd + MUSIC_CREATE_PRESS_MS)),
-  );
 
   const viewMinutes = $derived(((canvasH - TOP_BAR_H - HEADER_H) / HOUR_PX) * 60);
   const hours = $derived(
@@ -421,10 +409,6 @@
     return preferences.calendarDimPastEvents && past ? getPastEventColor(color, theme.current) : getEventColor(color, theme.current);
   }
 </script>
-
-{#snippet touch(opacity: number, left: string, top: string)}
-  {#if mobileShell}<WelcomeTouch {opacity} {left} {top} />{/if}
-{/snippet}
 
 {#snippet slider(fraction: number)}
   <div class="relative h-3.5">
@@ -545,9 +529,6 @@
       </span>
     </span>
     <span data-cursor={musicCursorCard(key)} class="grid h-6 w-6 shrink-0 place-items-center">{@render checkbox(checked)}</span>
-    {#if key === pickedCard}
-      {@render touch(pickTouch, "calc(100% - 1.5rem)", "50%")}
-    {/if}
   </div>
 {/snippet}
 
@@ -641,10 +622,6 @@
 
 {#snippet titleRing()}
   {@render ring(WELCOME_TITLE_RING_SIZE, WELCOME_TITLE_RING_TRACK_CLASS, WELCOME_TITLE_RING_PROGRESS_CLASS)}
-{/snippet}
-
-{#snippet musicCloseTouch()}
-  <WelcomeTouch opacity={builderTouches.close} left="50%" top="50%" />
 {/snippet}
 
 {#snippet phoneRing()}
@@ -752,7 +729,6 @@
                         class="relative inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full bg-secondary px-2.5 text-[0.7rem]"
                       >
                         <ChevronLeft size={14} />{withTree ? t("music.backToPlayer") : t("music.returnToPlayerShort")}
-                        {@render touch(builderTouches.back, "50%", "50%")}
                       </span>
                       <span class="min-w-0 flex-1 truncate text-center text-[0.68rem] font-medium text-muted-foreground">
                         {t("music.builder.reviewProgress", reviewProgress.reviewed, reviewProgress.total)}
@@ -811,7 +787,6 @@
               <span class="review-action border border-border/70 bg-background text-foreground">{t("music.builder.skipTrack")}</span>
               <span data-cursor="music-save" class={cn("review-action relative", anyChecked ? "bg-primary text-primary-foreground" : "bg-secondary text-muted-foreground")}>
                 <Check size={14} />{t("music.builder.saveAndContinue")}<ChevronRight size={14} />
-                {@render touch(saveTouch, "50%", "50%")}
               </span>
             </div>
             {#if !withTree}{@render dock(panelW >= DOCK_LABEL_MIN_W)}{/if}
@@ -909,16 +884,12 @@
                   </div>
                 {/if}
 
-                <!-- The press that draws the event, following its growing edge, or on desktop the spot the pointer drags. -->
-                {#if !mobileShell}
-                  <span
-                    data-cursor="music-create-edge"
-                    class="pointer-events-none absolute left-3/5 size-px"
-                    style:top={`${y(MUSIC_EVENT.start + pressMinutes)}px`}
-                  ></span>
-                {:else}
-                  <WelcomeTouch opacity={pressOpacity} left="60%" top={`${y(MUSIC_EVENT.start + pressMinutes)}px`} />
-                {/if}
+                <!-- The spot the pointer presses and drags, following the event's growing edge. -->
+                <span
+                  data-cursor="music-create-edge"
+                  class="pointer-events-none absolute left-3/5 size-px"
+                  style:top={`${y(MUSIC_EVENT.start + pressMinutes)}px`}
+                ></span>
               </div>
 
               <div class="pointer-events-none absolute inset-x-0" style:top={`${y(clock)}px`} style:z-index="46">
@@ -958,9 +929,12 @@
       />
     {/if}
 
-    {#if !mobileShell}
-      <WelcomeCursor script={MUSIC_CURSOR_SCRIPT} {elapsed} width={canvasW} />
-    {/if}
+    <WelcomeCursor
+      script={mobileShell ? MUSIC_TOUCH_SCRIPT : MUSIC_CURSOR_SCRIPT}
+      {elapsed}
+      width={canvasW}
+      kind={mobileShell ? "touch" : "pointer"}
+    />
   </div>
 </div>
 

@@ -266,7 +266,7 @@ export function musicPlaylistCount(elapsed: number, playlist: MusicScenePlaylist
   return base + REVIEW_STEPS.filter((step) => step.playlist === playlist && elapsed >= step.saveTap).length;
 }
 
-/** The Music panel's touches, each from 0 to 1 as it shows: the builder's picks and saves, its way back, and the bar's Music button. */
+/** The Music panel's taps, each from 0 to 1 as it presses: the builder's picks and saves, its way back, and the bar's Music button. */
 export function musicBuilderTouches(elapsed: number): {
   localPick: number;
   localSave: number;
@@ -488,15 +488,8 @@ export const MUSIC_BACK_TARGET = "music-back";
 /** The desktop pointer's target on the title bar's Music button. */
 export const MUSIC_TITLE_BUTTON_TARGET = "music-title-button";
 
-/**
- * The desktop pointer's path through the scene, landing each click on the beat its touch lands on a phone. It checks
- * each track's playlist card and clicks Save and continue, goes back to the player and closes the Music panel from the
- * title bar, drags the event out by its growing bottom edge, then in the
- * event panel picks the project, opens Music and each picker after the panel scrolls it into view, and clicks Save.
- * The panel focuses its title on its own, so the title is typed without a click. Playlist cards are labels, so the
- * pointer shows its hand over them; every other control keeps the arrow.
- */
-export const MUSIC_CURSOR_SCRIPT: WelcomeCursorScript = [
+/** The builder's part of the scene, the same for the pointer and the touch: each track's card and save, then the way back. */
+const BUILDER_STOPS: WelcomeCursorScript = [
   cursorRest(CURSOR_START, 0),
   ...REVIEW_STEPS.flatMap((step, index) => [
     cursorClick(musicCursorCard(step.playlist), step.pickTap, {
@@ -506,7 +499,10 @@ export const MUSIC_CURSOR_SCRIPT: WelcomeCursorScript = [
     cursorClick("music-save", step.saveTap, { after: step.pickTap }),
   ]),
   cursorClick(MUSIC_BACK_TARGET, B.backTap, { after: B.youtubeSaveTap }),
-  cursorClick(MUSIC_TITLE_BUTTON_TARGET, B.closeTap, { after: B.backTap }),
+];
+
+/** The press that drags the event out by its growing bottom edge, resting on the empty hour before it goes down. */
+const CREATE_STOPS: WelcomeCursorScript = [
   cursorRest("music-create-edge", B.createStart - MUSIC_CREATE_PRESS_MS - WELCOME_CURSOR_REST_MS),
   {
     target: "music-create-edge",
@@ -515,11 +511,10 @@ export const MUSIC_CURSOR_SCRIPT: WelcomeCursorScript = [
     follow: true,
     press: { start: B.createStart - MUSIC_CREATE_PRESS_MS, end: B.createEnd },
   },
-  cursorClick("panel-project", B.projectTap, { after: B.createEnd }),
-  cursorRest("panel-group", B.groupTap),
-  cursorClick("panel-project-pick", B.projectPick, { after: B.groupTap }),
-  cursorClick("panel-title", B.typeStart, { after: B.projectPick, anchor: [0.9, 0.5], glyph: "text" }),
-  cursorClick("panel-music", B.musicTap, { anchor: [0.25, 0.5], after: B.typeEnd }),
+];
+
+/** The Music section's pickers once the panel has scrolled it into view, and Save, after which the pointer hides. */
+const PICKER_STOPS: WelcomeCursorScript = [
   ...PICKER_STEPS.flatMap((step, index) => [
     cursorClick(`panel-playlist-${step.phase}`, step.openTap, {
       after: index > 0 ? PICKER_STEPS[index - 1].closeTap : PANEL_SCROLL_END,
@@ -527,4 +522,53 @@ export const MUSIC_CURSOR_SCRIPT: WelcomeCursorScript = [
     cursorClick("panel-playlist-option", step.closeTap, { after: step.openTap }),
   ]),
   cursorClick("panel-save", B.saveTap, { after: PICKER_STEPS[PICKER_STEPS.length - 1].closeTap, hides: true }),
+];
+
+/**
+ * The desktop pointer's path through the scene, landing each click on the beat its touch lands on a phone. It checks
+ * each track's playlist card and clicks Save and continue, goes back to the player and closes the Music panel from the
+ * title bar, drags the event out by its growing bottom edge, then in the event panel picks the project, opens Music and
+ * each picker after the panel scrolls it into view, and clicks Save.
+ * The panel focuses its title on its own, so the title is typed without a click, where a phone taps it. Playlist cards are labels, so the
+ * pointer shows its hand over them; every other control keeps the arrow.
+ */
+export const MUSIC_CURSOR_SCRIPT: WelcomeCursorScript = [
+  ...BUILDER_STOPS,
+  cursorClick(MUSIC_TITLE_BUTTON_TARGET, B.closeTap, { after: B.backTap }),
+  ...CREATE_STOPS,
+  cursorClick("panel-project", B.projectTap, { after: B.createEnd }),
+  cursorRest("panel-group", B.groupTap),
+  cursorClick("panel-project-pick", B.projectPick, { after: B.groupTap }),
+  cursorClick("panel-title", B.typeStart, { after: B.projectPick, anchor: [0.9, 0.5], glyph: "text" }),
+  cursorClick("panel-music", B.musicTap, { anchor: [0.25, 0.5], after: B.typeEnd }),
+  ...PICKER_STOPS,
+];
+
+/** The phone top bar's Music button, which the touch taps to close the panel. */
+export const MUSIC_PHONE_BUTTON_TARGET = "phone-music";
+
+/**
+ * The phone's touch through the scene, on the phone's taps where the desktop pointer clicks: the same builder, then
+ * Music in the top bar, the same drag that draws the event, and in the sheet once it has risen, the project trigger, the
+ * group, the project, and the title, which a phone taps before it types. It then holds the sheet's grabber and drags
+ * the sheet to its full height, following the grabber up, before it opens Music, the pickers, and Save.
+ */
+export const MUSIC_TOUCH_SCRIPT: WelcomeCursorScript = [
+  ...BUILDER_STOPS,
+  cursorClick(MUSIC_PHONE_BUTTON_TARGET, B.closeTap, { after: B.backTap }),
+  ...CREATE_STOPS,
+  cursorClick("panel-project", B.projectTap, { after: B.panelOpen + FILM_SHEET_RISE_MS }),
+  cursorClick("panel-group", B.groupTap, { after: B.projectTap, anchor: [0.4, 0.5] }),
+  cursorClick("panel-project-pick", B.projectPick, { after: B.groupTap, anchor: [0.4, 0.5] }),
+  cursorClick("panel-title", B.typeStart, { after: B.projectPick, anchor: [0.25, 0.5] }),
+  cursorRest("panel-grabber", B.sheetDragStart - DRAG_LAND_MS),
+  {
+    target: "panel-grabber",
+    depart: B.sheetDragStart,
+    arrive: B.sheetDragStart,
+    follow: true,
+    press: { start: B.sheetDragStart - DRAG_LAND_MS, end: B.sheetDragEnd },
+  },
+  cursorClick("panel-music", B.musicTap, { anchor: [0.25, 0.5], after: B.sheetDragEnd }),
+  ...PICKER_STOPS,
 ];

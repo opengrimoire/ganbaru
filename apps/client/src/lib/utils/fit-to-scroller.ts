@@ -19,6 +19,30 @@ export function fittedWidth(current: number, viewportHeight: number, contentHeig
   return Math.round(Math.min(bounds.max, Math.max(bounds.min, wanted)));
 }
 
+/** Whether `element` is easing its own height, as a panel that grows or shrinks smoothly between contents does. */
+function easingHeight(element: HTMLElement): boolean {
+  if (typeof element.getAnimations !== "function") return false;
+  return element.getAnimations().some((animation) => {
+    const effect = animation.effect;
+    return effect instanceof KeyframeEffect && effect.getKeyframes().some((keyframe) => "height" in keyframe);
+  });
+}
+
+/**
+ * The height `content` settles at, which differs from its height now while a panel between it and `block` eases its
+ * height: such a panel ends as tall as its own content, so that is counted in place of its height in the middle of
+ * the easing. Fitting to the settled height keeps the block from resizing on every frame of the easing.
+ */
+function settledHeight(content: HTMLElement, block: HTMLElement): number {
+  let height = content.getBoundingClientRect().height;
+  for (let element = block.parentElement; element && element !== content; element = element.parentElement) {
+    const inner = element.firstElementChild;
+    if (!(inner instanceof HTMLElement) || !easingHeight(element)) continue;
+    height += inner.getBoundingClientRect().height - element.getBoundingClientRect().height;
+  }
+  return height;
+}
+
 /**
  * Caps the width of a block that grows as tall as it is wide, such as a QR code, so the scrolling area marked with
  * {@link FIT_SCROLLER_ATTRIBUTE} around it fits its content without scrolling. The area's first child is its content.
@@ -33,7 +57,7 @@ export function fitWidthToScroller(bounds: FitWidthBounds): Attachment<HTMLEleme
     function fit(): void {
       if (!scroller || !(content instanceof HTMLElement)) return;
       const current = block.getBoundingClientRect().width;
-      const next = fittedWidth(current, scroller.clientHeight, content.getBoundingClientRect().height, bounds);
+      const next = fittedWidth(current, scroller.clientHeight, settledHeight(content, block), bounds);
       if (Math.abs(next - current) >= 1) block.style.maxWidth = `${next}px`;
     }
 

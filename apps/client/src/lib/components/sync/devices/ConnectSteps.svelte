@@ -9,7 +9,6 @@
   import { openUrl } from "@tauri-apps/plugin-opener";
   import { tick, untrack, type Snippet } from "svelte";
   import type { HTMLAttributes } from "svelte/elements";
-  import { fade } from "svelte/transition";
   import { addSyncServer, SyncServerError } from "$lib/api/sync";
   import {
     decodeServerSetupQr,
@@ -22,7 +21,6 @@
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { SERVER_GUIDE_URL, syncServerErrorLabel } from "$lib/sync/server";
   import { cn } from "$lib/utils";
-  import { smoothHeight, smoothSwapTiming, swapIn, swapOut } from "$lib/utils/smooth-swap";
   import { isServerWithoutVault, serverConnectError } from "$lib/vault/server-connect";
   import ConnectSourceTabs from "./ConnectSourceTabs.svelte";
   import NumberedStep, { stepCenteredBlockClass, stepTextIndentClass } from "$lib/components/ui/NumberedStep.svelte";
@@ -54,7 +52,6 @@
     onSubmit,
     onEdit,
     onServerActivated,
-    loading = false,
     actions,
     children,
   }: {
@@ -84,11 +81,6 @@
     actions?: Snippet;
     /** The panel shown while `source` is null. */
     children?: Snippet;
-    /**
-     * Whether `children` is still loading. The panel jumps to the height of loaded content instead of easing, so
-     * the first view appears complete and only switches between sources animate.
-     */
-    loading?: boolean;
   } = $props();
 
   /** The command an anchor server operator runs to print a setup code. */
@@ -117,23 +109,6 @@
   let cameraFailed = $state(false);
   /** Whether the user chose the camera, so it starts at once instead of waiting for a tap in the preview. */
   let scanChosen = $state(false);
-  /** Sources, the kit field, and messages fade while the panel eases to its new height, so it never jumps. */
-  const swap = smoothSwapTiming();
-  /** Whether height changes jump; it stays set for the frame that lays out the content that ended the loading. */
-  let snapHeight = untrack(() => loading);
-
-  $effect(() => {
-    if (loading) {
-      snapHeight = true;
-      return;
-    }
-    if (!snapHeight) return;
-    // The loaded content lays out after the next frame starts, and its resize arrives before the second one.
-    let frame = requestAnimationFrame(() => {
-      frame = requestAnimationFrame(() => { snapHeight = false; });
-    });
-    return () => cancelAnimationFrame(frame);
-  });
   const anyBusy = $derived(busy || serverBusy);
   /** A scanner submits on its own, so the submit button shows only beside a code field. */
   const footerShown = $derived(source !== null && !scanning[source]);
@@ -339,12 +314,12 @@
   {/if}
 {/snippet}
 
-<!-- A switch is one swap: the old content fades, the panel eases to the new height, and the new content fades in. The buttons hang from the panel's bottom edge, so they stay in place between sources and glide with the height instead of jumping; the steps keep room for them (pb-14 matches the footer's h-14). -->
-<div class="relative" {@attach smoothHeight(swap, () => snapHeight)}>
+<!-- A switch between sources is instant. The buttons hang from the panel's bottom edge, so they stay in place between sources; the steps keep room for them (pb-14 matches the footer's h-14). -->
+<div class="relative">
   <!-- svelte-ignore a11y_interactive_supports_focus -->
   <div id={panelId} role="tabpanel" aria-labelledby={labelledBy} class={cn("relative", footerShown && "pb-14")} onkeydown={submitOnEnter}>
     {#if source === "computer"}
-      <div in:swapIn={swap} out:swapOut={swap} class="mx-auto w-full max-w-md min-w-0">
+      <div class="mx-auto w-full max-w-md min-w-0">
         <ol class="flex flex-col">
           <!-- A phone may be the first device with Ganbaru, so its steps start with installing the desktop app. -->
           {#if mobile}
@@ -393,20 +368,20 @@
                 {/if}
               </div>
               {#if error}
-                <p in:swapIn={swap} out:swapOut={swap} id="pairing-code-error" role="alert" class="mt-2 text-[0.8rem] leading-5 text-destructive">{error}</p>
+                <p id="pairing-code-error" role="alert" class="mt-2 text-[0.8rem] leading-5 text-destructive">{error}</p>
               {/if}
               {@render cameraNotice("computer")}
             </div>
           </NumberedStep>
         </ol>
         {#if busy && enrollmentCode}
-          <div in:swapIn={swap} out:swapOut={swap} class="mt-5">
+          <div class="mt-5">
             <EnrollmentCodeWaiting code={enrollmentCode} />
           </div>
         {/if}
       </div>
     {:else if source === "server"}
-      <div in:swapIn={swap} out:swapOut={swap} class="mx-auto w-full max-w-md min-w-0">
+      <div class="mx-auto w-full max-w-md min-w-0">
         <ol class="flex flex-col">
           <NumberedStep number={1} total={3}>
             <p class="min-w-0 flex-1 pt-0.5 pb-4 text-sm leading-5 text-foreground">
@@ -464,7 +439,7 @@
           </NumberedStep>
         </ol>
         {#if mobile && useKit}
-          <p in:swapIn={swap} out:swapOut={swap} role="status" class="mt-4 text-center text-[0.8rem] leading-5 text-muted-foreground">
+          <p role="status" class="mt-4 text-center text-[0.8rem] leading-5 text-muted-foreground">
             {t("syncDevices.serverConnect.kitAdded")}
             <button
               type="button"
@@ -476,7 +451,7 @@
             </button>
           </p>
         {:else if useKit}
-          <div in:swapIn={swap} out:swapOut={swap} class="mt-4 min-w-0">
+          <div class="mt-4 min-w-0">
             <label class="mb-1 block text-[0.8rem] text-muted-foreground" for="server-connect-kit">{t("syncDevices.serverConnect.kitLabel")}</label>
             <MaskedCodeInput
               bind:input={kitInput}
@@ -494,7 +469,7 @@
           </div>
         {:else}
           <!-- On a phone the prompt centers under the camera or field without a divider; a desktop sets it off below the steps. -->
-          <p in:swapIn={swap} out:swapOut={swap} class={cn("text-[0.8rem] leading-5 text-muted-foreground", mobile ? "mt-4 text-center" : "mt-4 border-t border-border pt-3")}>
+          <p class={cn("text-[0.8rem] leading-5 text-muted-foreground", mobile ? "mt-4 text-center" : "mt-4 border-t border-border pt-3")}>
             {t("syncDevices.serverConnect.kitPrompt")}
             <button
               type="button"
@@ -507,22 +482,19 @@
           </p>
         {/if}
         {#if serverError}
-          <p in:swapIn={swap} out:swapOut={swap} id="server-connect-error" role="alert" class={cn("mt-2 text-[0.8rem] leading-5 text-destructive", mobile && stepTextIndentClass)}>{serverError}</p>
+          <p id="server-connect-error" role="alert" class={cn("mt-2 text-[0.8rem] leading-5 text-destructive", mobile && stepTextIndentClass)}>{serverError}</p>
         {:else if serverNotice}
-          <p in:swapIn={swap} out:swapOut={swap} role="status" class={cn("mt-2 text-[0.8rem] leading-5 text-muted-foreground", mobile && stepTextIndentClass)}>{serverNotice}</p>
+          <p role="status" class={cn("mt-2 text-[0.8rem] leading-5 text-muted-foreground", mobile && stepTextIndentClass)}>{serverNotice}</p>
         {/if}
       </div>
     {:else if children}
-      <div in:swapIn={swap} out:swapOut={swap} class="min-w-0">
+      <div class="min-w-0">
         {@render children()}
       </div>
     {/if}
   </div>
   {#if footerShown}
-    <div
-      in:fade={{ delay: swap.fadeInDelayMs, duration: swap.fadeInMs }}
-      out:fade={{ duration: swap.fadeOutMs }}
-      class="absolute inset-x-0 bottom-0 mx-auto flex h-14 max-w-md items-end justify-end gap-2"
+    <div class="absolute inset-x-0 bottom-0 mx-auto flex h-14 max-w-md items-end justify-end gap-2"
     >
       {@render actions?.()}
       <button

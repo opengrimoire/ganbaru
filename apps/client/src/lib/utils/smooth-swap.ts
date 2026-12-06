@@ -29,9 +29,6 @@ const HEIGHT_EASING = "cubic-bezier(0.2, 0, 0, 1)";
 /** Inline properties {@link swapOut} sets to pin leaving content in place. */
 const PINNED_PROPERTIES = ["position", "top", "left", "width", "margin"] as const;
 
-/** Marks content {@link swapOut} is fading away, so blocks inside it can stop following the layout it left. */
-export const SWAP_LEAVING_ATTRIBUTE = "data-swap-leaving";
-
 /** Whether the user asked the system for less motion. */
 export function prefersReducedMotion(): boolean {
   return typeof window !== "undefined"
@@ -103,7 +100,6 @@ export function smoothHeight(timing: SmoothSwapTiming, snap: () => boolean = () 
  */
 export function swapOut(node: HTMLElement, timing: SmoothSwapTiming): TransitionConfig {
   if (timing.fadeOutMs > 0) {
-    node.setAttribute(SWAP_LEAVING_ATTRIBUTE, "");
     const width = node.getBoundingClientRect().width;
     const { offsetTop, offsetLeft } = node;
     Object.assign(node.style, { position: "absolute", top: `${offsetTop}px`, left: `${offsetLeft}px`, width: `${width}px`, margin: "0" });
@@ -117,6 +113,5 @@ export function swapOut(node: HTMLElement, timing: SmoothSwapTiming): Transition
  */
 export function swapIn(node: HTMLElement, timing: SmoothSwapTiming): TransitionConfig {
   for (const property of PINNED_PROPERTIES) node.style.removeProperty(property);
-  node.removeAttribute(SWAP_LEAVING_ATTRIBUTE);
   return { delay: timing.fadeInDelayMs, duration: timing.fadeInMs, easing: linear, css: (t) => `opacity: ${t}` };
 }

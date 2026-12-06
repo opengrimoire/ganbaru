@@ -384,10 +384,6 @@ import RefreshCwOff from "@lucide/svelte/icons/refresh-cw-off";
   const settingsCopyContent = $derived(
     status?.enrolled === true && (firstCopyPending || recoverAvailable || (platform === "android" && !status.replicaReady)),
   );
-  /** Whether the phone steps still show their loader instead of the steps or an error. */
-  const phoneStepsLoading = $derived(
-    !status?.pendingEnrollment && !(invitation && !qrViewLoading) && error === null,
-  );
   /** Failures that replace the content they block render in that place instead of the trailing error line. */
   const errorShownInPlace = $derived(
     error !== null
@@ -1240,7 +1236,6 @@ import RefreshCwOff from "@lucide/svelte/icons/refresh-cw-off";
         busy={busy === "pair"}
         {enrollmentCode}
         error={codeError}
-        loading={onboardingSource === "phone" && phoneStepsLoading}
         startOnEmptyServer
         panelId="onboarding-connect-panel"
         labelledBy={`onboarding-connect-tab-${onboardingSource}`}

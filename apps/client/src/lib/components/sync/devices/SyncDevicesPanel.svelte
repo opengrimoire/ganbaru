@@ -926,16 +926,18 @@ import RefreshCwOff from "@lucide/svelte/icons/refresh-cw-off";
 {/snippet}
 
 {#snippet invitePanel(current: PairingStatus, device: "phone" | "computer")}
-  {#if desktopQrAvailable && (current.pendingEnrollment || (invitation && !qrViewLoading))}
+  {#if desktopQrAvailable && current.pendingEnrollment}
+    <EnrollmentApproval
+      pending={current.pendingEnrollment}
+      busy={busy === "approval"}
+      error={approvalError}
+      onRespond={(approve) => void respondToPendingEnrollment(approve)}
+    />
+  {/if}
+  {#if desktopQrAvailable && invitation && !qrViewLoading}
     <!-- The same numbered steps as the other sources, with the firewall step first when this computer needs it. -->
     <div class="mx-auto flex w-full max-w-md min-w-0 flex-col items-center gap-4">
-      {#if current.pendingEnrollment}
-        <EnrollmentApproval
-          pending={current.pendingEnrollment}
-          busy={busy === "approval"}
-          onRespond={(approve) => void respondToPendingEnrollment(approve)}
-        />
-      {:else if invitation}
+      {#if invitation}
         {@const offset = networkStepsVisible ? 1 : 0}
         {@const total = 3 + offset}
         <ol class="flex w-full flex-col">
@@ -1028,7 +1030,7 @@ import RefreshCwOff from "@lucide/svelte/icons/refresh-cw-off";
           </NumberedStep>
         </ol>
       {/if}
-      {#if approvalError}
+      {#if approvalError && !current.pendingEnrollment}
         <Notice class="w-full max-w-88 justify-center text-[0.8rem] leading-5" message={approvalError} />
       {/if}
     </div>

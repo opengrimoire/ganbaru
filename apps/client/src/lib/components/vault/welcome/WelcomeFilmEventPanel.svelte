@@ -686,7 +686,7 @@
                       <div class={cn("music-grid", showSounds && "phase-columns")}>
                         {#each music.rows as row (row.phase)}
                           <span class="music-label truncate text-[0.8rem] text-foreground">{phaseLabel(row.phase)}</span>
-                          <div bind:this={musicTriggers[row.phase]} data-cursor={`panel-playlist-${row.phase}`} class={MUSIC_TRIGGER_CLASS}>
+                          <div bind:this={musicTriggers[row.phase]} data-control data-cursor={`panel-playlist-${row.phase}`} class={MUSIC_TRIGGER_CLASS}>
                             {#if !row.chosen}
                               <span class="flex min-w-0 flex-1 items-center gap-2">
                                 <VolumeX size={MUSIC_ICON_SIZE} strokeWidth={MUSIC_ICON_STROKE_WIDTH} class="shrink-0 text-muted-foreground" />
@@ -708,7 +708,7 @@
                             {@render touch(row.touch)}
                           </div>
                           {#if showSounds}
-                            <div class={MUSIC_TRIGGER_CLASS}>
+                            <div data-control class={MUSIC_TRIGGER_CLASS}>
                               <AudioLinesXIcon size={MUSIC_ICON_SIZE} strokeWidth={MUSIC_ICON_STROKE_WIDTH} class="shrink-0 text-muted-foreground" />
                               <span class="min-w-0 flex-1 truncate">{t("common.none")}</span>
                               <ChevronDown size={13} strokeWidth={2} class="shrink-0 text-muted-foreground" />

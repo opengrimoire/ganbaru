@@ -10,6 +10,7 @@ import RefreshCwOff from "@lucide/svelte/icons/refresh-cw-off";
   import RotateCcw from "@lucide/svelte/icons/rotate-ccw";
   import Settings from "@lucide/svelte/icons/settings";
   import { onMount, untrack } from "svelte";
+  import { fitWidthToScroller } from "$lib/utils/fit-to-scroller";
   import { getSyncServerStatus, resetSyncState, type SyncAuthorityDevice, type SyncServerView } from "$lib/api/sync";
   import ConfirmDialog from "$lib/components/ui/ConfirmDialog.svelte";
   import Loading from "$lib/components/ui/Loading.svelte";
@@ -104,6 +105,8 @@ import RefreshCwOff from "@lucide/svelte/icons/refresh-cw-off";
   const desktopQrAvailable = __GANBARU_BUILD_PLATFORM__ !== "android";
   /** Whether this is the desktop welcome screen, which lines its title and steps up on the left like the other welcome screens. */
   const welcomeAligned = untrack(() => presentation === "onboarding" && platform === "desktop");
+  /** The QR code on the desktop welcome screen grows up to the largest size and shrinks to fit, never below one phones still scan. */
+  const QR_FIT_BOUNDS = { min: 176, max: 384 };
   /** The QR code view, loaded with the onboarding so the code arrives with its panel instead of after it. */
   let PairingQrCode = $state<typeof import("./PairingQrCode.svelte").default | null>(null);
   /** Whether the onboarding still waits for the QR code view, so the phone steps appear with their code. */
@@ -1014,9 +1017,16 @@ import RefreshCwOff from "@lucide/svelte/icons/refresh-cw-off";
                   aria-labelledby={`phone-code-mode-${phoneCodeView}`}
                   class={cn("mt-4", !welcomeAligned && stepCenteredBlockClass)}
                 >
-                  <div class={welcomeAligned ? "w-full max-w-80 @min-[860px]:max-w-96" : "w-full max-w-72"}>
-                    <PairingQrCode {invitation} view={phoneCodeView} onExpired={() => void showInvitation()} />
-                  </div>
+                  {#if welcomeAligned}
+                    <!-- The welcome screen fits without scrolling, so the QR code takes what room is left, down to a size phones still scan. -->
+                    <div class="w-full max-w-96" {@attach fitWidthToScroller(QR_FIT_BOUNDS)}>
+                      <PairingQrCode {invitation} view={phoneCodeView} onExpired={() => void showInvitation()} />
+                    </div>
+                  {:else}
+                    <div class="w-full max-w-72">
+                      <PairingQrCode {invitation} view={phoneCodeView} onExpired={() => void showInvitation()} />
+                    </div>
+                  {/if}
                 </div>
               {/if}
             </div>

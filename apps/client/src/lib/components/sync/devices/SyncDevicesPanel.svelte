@@ -1075,9 +1075,9 @@ import RefreshCwOff from "@lucide/svelte/icons/refresh-cw-off";
   {/snippet}
   {#if presentation === "onboarding" && status?.enrolled !== true}
     <!-- A phone title is narrower and balanced, so it wraps into two even lines instead of one line twice as wide as the panel
-         below it; a desktop title sits where every welcome screen has its own and takes the whole column. -->
+         below it; a desktop title sits where every welcome screen has its own. -->
     <h1 class={welcomeAligned
-      ? "mb-3 text-2xl leading-tight font-semibold tracking-tight text-foreground @min-[560px]:text-3xl @min-[860px]:text-4xl"
+      ? "mb-3 text-2xl leading-tight font-semibold tracking-tight text-balance text-foreground @min-[560px]:text-3xl @min-[860px]:text-4xl"
       : "mx-auto mb-2 max-w-2xl text-center text-2xl leading-snug font-semibold text-balance text-foreground min-[560px]:text-3xl"}>
       {#if platform === "android"}
         <!-- The phone title ends its first line on the possessive, so both sources share the second line. -->

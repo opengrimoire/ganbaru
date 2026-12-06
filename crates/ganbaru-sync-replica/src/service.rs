@@ -818,11 +818,18 @@ impl RuntimeState {
     }
 
     /// Applies this pass's dial outcomes, at `now_ms`, and the hub contacts since the last pass to
-    /// the reachability of the other devices, and returns it. Dials go first, so a device still
-    /// syncing through this device's hub stays reachable.
-    fn note_reach(&self, dials: BTreeMap<String, bool>, now_ms: u64) -> ReachBook {
+    /// the reachability of the other devices, with whether this device is the coordinator, and
+    /// returns it. Dials go first, so a device still syncing through this device's hub stays
+    /// reachable.
+    fn note_reach(
+        &self,
+        dials: BTreeMap<String, bool>,
+        coordinator: bool,
+        now_ms: u64,
+    ) -> ReachBook {
         let contacts = self.hub_contacts.take();
         let mut reach = self.reach.lock().unwrap_or_else(PoisonError::into_inner);
+        reach.coordinating(coordinator, now_ms);
         for (device_id, answered) in dials {
             reach.dialed(&device_id, answered, now_ms);
         }
@@ -2763,7 +2770,11 @@ async fn settle_builds<H: SyncHost>(
     let (passed, relay) = view.version_notes.take_builds();
     let served = runtime.hub_builds.take();
     let now = now_ms().unwrap_or(0);
-    let reach = runtime.note_reach(view.version_notes.take_reach(), now);
+    let reach = runtime.note_reach(
+        view.version_notes.take_reach(),
+        view.role == Some(SyncRole::Hub),
+        now,
+    );
     let own_build = host.build();
     let own_device_id = host.device_id().unwrap_or_default();
     let (vault_id, authorization) = match peers::selected_authorization(host).await {

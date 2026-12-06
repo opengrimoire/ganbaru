@@ -5,8 +5,10 @@
 //! A device that only dials this one, such as a phone reaching the coordinator, is judged by its
 //! hub contacts: hellos and long polls arrive every few seconds while it syncs, so one silent for
 //! [`HUB_CONTACT_WINDOW_MS`] is unreachable. A recent hub contact outweighs a failed dial, since
-//! the device still syncs through this device's hub. The book lives for one app run; a device
-//! nothing was heard from yet is neither reachable nor unreachable.
+//! the device still syncs through this device's hub. The book lives for one app run. On the
+//! coordinator, which every other device contacts, a device silent for that window since the
+//! coordinator started counts as unreachable; elsewhere a device nothing was heard from yet is
+//! neither reachable nor unreachable.
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -47,9 +49,16 @@ struct Reach {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ReachBook {
     devices: BTreeMap<String, Reach>,
+    /// Since when this device has been the coordinator, which every other device contacts.
+    coordinator_since: Option<u64>,
 }
 
 impl ReachBook {
+    /// Records whether this device is the coordinator at `now_ms`.
+    pub fn coordinating(&mut self, coordinator: bool, now_ms: u64) {
+        self.coordinator_since = coordinator.then(|| self.coordinator_since.unwrap_or(now_ms));
+    }
+
     /// Records whether a dial of `device_id` at `now_ms` answered.
     pub fn dialed(&mut self, device_id: &str, answered: bool, now_ms: u64) {
         self.devices.entry(device_id.to_string()).or_default().dial = Some((answered, now_ms));
@@ -61,16 +70,17 @@ impl ReachBook {
         reach.hub_ms = Some(reach.hub_ms.map_or(at_ms, |known| known.max(at_ms)));
     }
 
-    /// Whether `device_id` answers at `now_ms`, or None when nothing was heard from it yet.
+    /// Whether `device_id` answers at `now_ms`, or None while that cannot be told yet.
     pub fn reachable(&self, device_id: &str, now_ms: u64) -> Option<bool> {
-        let reach = self.devices.get(device_id)?;
-        let hub_recent = reach
-            .hub_ms
-            .map(|at| now_ms.saturating_sub(at) <= HUB_CONTACT_WINDOW_MS);
-        match (reach.dial, hub_recent) {
-            (_, Some(true)) => Some(true),
+        let reach = self.devices.get(device_id).copied().unwrap_or_default();
+        let silent_since = |at: u64| now_ms.saturating_sub(at) > HUB_CONTACT_WINDOW_MS;
+        match (reach.dial, reach.hub_ms) {
+            (_, Some(at)) if !silent_since(at) => Some(true),
             (Some((answered, _)), _) => Some(answered),
-            (None, recent) => recent,
+            (None, Some(_)) => Some(false),
+            (None, None) => self
+                .coordinator_since
+                .and_then(|since| silent_since(since).then_some(false)),
         }
     }
 
@@ -134,6 +144,32 @@ mod tests {
             book.reachable("desktop", 1_501 + HUB_CONTACT_WINDOW_MS),
             Some(false)
         );
+    }
+
+    #[test]
+    fn the_coordinator_counts_a_device_silent_since_it_started_as_unreachable() {
+        let mut book = ReachBook::default();
+        book.coordinating(true, 1_000);
+        book.coordinating(true, 5_000);
+        assert_eq!(book.reachable("phone", 1_000 + HUB_CONTACT_WINDOW_MS), None);
+        assert_eq!(
+            book.reachable("phone", 1_001 + HUB_CONTACT_WINDOW_MS),
+            Some(false)
+        );
+        assert_eq!(book.last_heard_ms("phone"), None);
+        book.contacted("phone", 1_002 + HUB_CONTACT_WINDOW_MS);
+        assert_eq!(
+            book.reachable("phone", 1_002 + HUB_CONTACT_WINDOW_MS),
+            Some(true)
+        );
+    }
+
+    #[test]
+    fn a_device_that_is_not_the_coordinator_waits_to_hear_from_a_device() {
+        let mut book = ReachBook::default();
+        book.coordinating(true, 1_000);
+        book.coordinating(false, 2_000);
+        assert_eq!(book.reachable("laptop", 10 * HUB_CONTACT_WINDOW_MS), None);
     }
 
     #[test]

@@ -6,6 +6,7 @@
   import type { MusicSoundscapeDefinition } from "$lib/music/soundscape/contracts";
   import { NEW_LAYER_ICON } from "$lib/music/soundscape/presentation";
   import { getSoundscapeStore } from "$lib/stores/soundscape.svelte";
+  import { BUILD_PLATFORM_PROFILE, platformHasCapability } from "$lib/platform";
   import MusicSoundscapeChip from "./MusicSoundscapeChip.svelte";
   import MusicSoundscapeIcon from "./MusicSoundscapeIcon.svelte";
 
@@ -24,6 +25,8 @@
   let iconDraft = $state(NEW_LAYER_ICON);
   const playing = $derived(soundscape.playingLayerId === definition.id);
   const available = $derived(definition.availability === "available");
+  // An Android loop is a private copy, so there is no file to show.
+  const canRevealFile = platformHasCapability(BUILD_PLATFORM_PROFILE, "music.local-file-reveal");
 
   onMount(() => {
     const escape = (event: KeyboardEvent) => {
@@ -94,7 +97,7 @@
   >
     {#snippet menu(close)}
       <button type="button" role="menuitem" class="menu-item" onclick={() => { close(); startEditing(); }}>{t("music.soundscape.editSound")}</button>
-      {#if definition.localPath}<button type="button" role="menuitem" class="menu-item" onclick={() => { close(); if (definition.localPath) void revealLocalFile(definition.localPath); }}>{t("music.soundscape.showFile")}</button>{/if}
+      {#if definition.localPath && canRevealFile}<button type="button" role="menuitem" class="menu-item" onclick={() => { close(); if (definition.localPath) void revealLocalFile(definition.localPath); }}>{t("music.soundscape.showFile")}</button>{/if}
       <div class="menu-separator" role="separator"></div>
       <button type="button" role="menuitem" class="menu-item menu-item-destructive" onclick={() => { close(); onRemove(definition); }}>{t("music.soundscape.remove")}</button>
     {/snippet}

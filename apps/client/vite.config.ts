@@ -461,24 +461,6 @@ export default defineConfig({
           ? "src/lib/components/notes/project-platform-importers.mobile.ts"
           : "src/lib/components/notes/project-platform-importers.ts",
       ),
-      "$lib/components/music/soundscape/MusicSoundscapeControl.svelte": path.resolve(
-        configDir,
-        isMobileBuild
-          ? "src/lib/components/music/soundscape/MusicSoundscapeControl.mobile.svelte"
-          : "src/lib/components/music/soundscape/MusicSoundscapeControl.svelte",
-      ),
-      "$lib/components/music/soundscape/MusicSoundscapeBuilder.svelte": path.resolve(
-        configDir,
-        isMobileBuild
-          ? "src/lib/components/music/soundscape/MusicSoundscapeBuilder.mobile.svelte"
-          : "src/lib/components/music/soundscape/MusicSoundscapeBuilder.svelte",
-      ),
-      "$lib/stores/soundscape.svelte": path.resolve(
-        configDir,
-        isMobileBuild
-          ? "src/lib/stores/soundscape.mobile.svelte.ts"
-          : "src/lib/stores/soundscape.svelte.ts",
-      ),
       "$lib/stores/music-player/external-controls": path.resolve(
         configDir,
         isMobileBuild

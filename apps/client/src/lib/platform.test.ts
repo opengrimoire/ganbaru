@@ -55,6 +55,7 @@ describe("platform profiles", () => {
       "view.music",
       "music.context-assignments",
       "music.local-root-reselection",
+      "music.soundscapes",
       "notifications.native-scheduling",
       "system.android-back",
     ]);
@@ -68,7 +69,7 @@ describe("platform profiles", () => {
     expect(platformHasCapability(profile, "music.local-item-repair")).toBe(false);
     expect(platformHasCapability(profile, "music.local-root-relink-plans")).toBe(false);
     expect(platformHasCapability(profile, "music.local-root-reselection")).toBe(true);
-    expect(platformHasCapability(profile, "music.soundscapes")).toBe(false);
+    expect(platformHasCapability(profile, "music.soundscapes")).toBe(true);
     expect(platformHasCapability(profile, "notifications.native-scheduling")).toBe(true);
     expect(platformHasCapability(profile, "pomodoro.native-idle-detection")).toBe(false);
     expect(platformHasCapability(profile, "projects.working-folders")).toBe(false);
@@ -84,6 +85,7 @@ describe("platform profiles", () => {
     const profile = platformProfileFor("ios");
 
     expect(platformHasCapability(profile, "system.android-back")).toBe(false);
+    expect(platformHasCapability(profile, "music.soundscapes")).toBe(false);
   });
 
   it("writes the build profile to the root document dataset", () => {

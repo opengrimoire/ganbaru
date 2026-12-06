@@ -45,7 +45,7 @@
         "src/lib/components/music/MusicPanel.svelte",
         "src/lib/components/music/MusicPlaybackHost.svelte"
       ],
-      "maxSourceModules": 245
+      "maxSourceModules": 255
     },
     {
       "name": "chat",
@@ -55,7 +55,7 @@
       "maxSourceModules": 497
     }
   ],
-  "maxTotalSourceModules": 1733,
+  "maxTotalSourceModules": 1749,
   "requiredMobileModules": [
     "src/main.ts",
     "src/main-mobile.ts",
@@ -123,8 +123,6 @@
     "src/lib/components/notes/working-markdown/NotesWorkingMarkdownTree.mobile.svelte",
     "src/lib/components/music/builder/MusicItemRepairDialog.mobile.svelte",
     "src/lib/components/music/builder/MusicRelinkWizard.mobile.svelte",
-    "src/lib/components/music/soundscape/MusicSoundscapeBuilder.mobile.svelte",
-    "src/lib/components/music/soundscape/MusicSoundscapeControl.mobile.svelte",
     "src/lib/components/music/MusicPanel.svelte",
     "src/lib/components/music/MusicPlaybackHost.svelte",
     "src/lib/music/first-use-preload.ts",
@@ -138,7 +136,7 @@
     "src/lib/music/platform-paths.mobile.ts",
     "src/lib/stores/music-player/external-controls.mobile.ts",
     "src/lib/stores/music-player/device-volume.mobile.ts",
-    "src/lib/stores/soundscape.mobile.svelte.ts",
+    "src/lib/components/music/soundscape/MusicSoundscapeCoordinator.svelte",
     "src/lib/components/quick-notes/QuickNotesPanel.svelte"
   ],
   "forbiddenModules": [
@@ -150,7 +148,6 @@
     "src/lib/music/platform-paths.ts",
     "src/lib/stores/music-player/external-controls.ts",
     "src/lib/stores/music-player/device-volume.ts",
-    "src/lib/stores/soundscape.svelte.ts",
     "src/lib/windows/sync-transport.ts",
     "src/lib/stores/mobile-back-stack.desktop.ts",
     "src/lib/stores/zoom.svelte.ts",
@@ -185,8 +182,6 @@
     "src/lib/components/notes/transfer/NotesJsonGraphExportDialog.svelte",
     "src/lib/components/notes/transfer/NotesNotionExportImportDialog.svelte",
     "src/lib/components/notes/history/NotesProjectVersionHistoryModal.svelte",
-    "src/lib/components/music/soundscape/MusicSoundscapeBuilder.svelte",
-    "src/lib/components/music/soundscape/MusicSoundscapeControl.svelte",
     "src/lib/components/music/builder/MusicItemRepairDialog.svelte",
     "src/lib/components/music/builder/MusicRelinkWizard.svelte"
   ],
@@ -198,7 +193,6 @@
     "src/lib/components/settings/chat/",
     "src/lib/components/settings/sections/AgentsSection.svelte",
     "src/lib/components/settings/sections/ChatSection.svelte",
-    "src/lib/api/soundscape",
     "src/lib/components/title-bar/",
     "src/lib/windows/title-bar-shortcuts",
     "/node_modules/@tauri-apps/api/event.js",

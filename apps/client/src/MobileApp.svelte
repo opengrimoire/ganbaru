@@ -56,6 +56,7 @@
   type SettingsComponent = typeof import("$lib/components/settings/SettingsModal.svelte").default;
   type MusicComponent = typeof import("$lib/components/music/MusicPanel.svelte").default;
   type MusicPlaybackHostComponent = typeof import("$lib/components/music/MusicPlaybackHost.svelte").default;
+  type MusicSoundscapeCoordinatorComponent = typeof import("$lib/components/music/soundscape/MusicSoundscapeCoordinator.svelte").default;
   type PomodoroMenuComponent = typeof import("$lib/components/pomodoro/PomodoroMenuContent.svelte").default;
   type SyncDevicesControlComponent = typeof import("$lib/components/sync/devices/SyncDevicesControl.svelte").default;
   type TabsPanelComponent = typeof import("$lib/components/mobile/MobileTabsPanel.svelte").default;
@@ -92,6 +93,7 @@
     "system.android-back",
   );
   const musicAvailable = platformHasCapability(BUILD_PLATFORM_PROFILE, "view.music");
+  const soundscapesAvailable = platformHasCapability(BUILD_PLATFORM_PROFILE, "music.soundscapes");
 
   let showPomodoro = $state(false);
   let identitySlotElement = $state<HTMLElement | null>(null);
@@ -116,6 +118,7 @@
   let SettingsSurface = $state<SettingsComponent | null>(null);
   let MusicSurface = $state<MusicComponent | null>(null);
   let MusicPlaybackHostSurface = $state<MusicPlaybackHostComponent | null>(null);
+  let MusicSoundscapeCoordinatorSurface = $state<MusicSoundscapeCoordinatorComponent | null>(null);
   let musicPanelMounted = $state(false);
   let PomodoroMenuSurface = $state<PomodoroMenuComponent | null>(null);
   let SyncDevicesControlSurface = $state<SyncDevicesControlComponent | null>(null);
@@ -501,14 +504,16 @@
       });
       return;
     }
-    const [panelModule, playbackHostModule, preloadModule] = await Promise.all([
+    const [panelModule, playbackHostModule, preloadModule, soundscapeModule] = await Promise.all([
       import("$lib/components/music/MusicPanel.svelte"),
       import("$lib/components/music/MusicPlaybackHost.svelte"),
       import("$lib/music/first-use-preload"),
+      soundscapesAvailable ? import("$lib/components/music/soundscape/MusicSoundscapeCoordinator.svelte") : null,
     ]);
     if (mobileAppDisposed) return;
     MusicSurface = panelModule.default;
     MusicPlaybackHostSurface = playbackHostModule.default;
+    if (soundscapeModule) MusicSoundscapeCoordinatorSurface = soundscapeModule.default;
     stopMusicPreload();
     stopMusicPreload = preloadModule.startMusicFirstUsePreload();
   }
@@ -1079,6 +1084,9 @@
 
   {#if MusicPlaybackHostSurface}
     <MusicPlaybackHostSurface />
+  {/if}
+  {#if MusicSoundscapeCoordinatorSurface}
+    <MusicSoundscapeCoordinatorSurface />
   {/if}
 
   {#if musicPanelMounted && MusicSurface}

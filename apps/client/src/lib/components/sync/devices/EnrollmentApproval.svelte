@@ -99,7 +99,7 @@
         disabled={busy}
         onclick={() => onRespond(false)}
       >
-        {`${t("syncDevices.enrollmentDecline")} (${t("common.escapeKey")})`}
+        {t("syncDevices.enrollmentDecline")}
       </button>
       <button
         type="button"

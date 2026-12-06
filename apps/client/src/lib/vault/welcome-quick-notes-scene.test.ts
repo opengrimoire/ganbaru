@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { PALETTE_SIZE } from "$lib/calendar/types";
-import { welcomeCursorHovered, welcomeCursorScriptOrdered } from "./welcome-cursor";
+import { welcomeCursorFrame, welcomeCursorHovered, welcomeCursorScriptOrdered } from "./welcome-cursor";
 import { FILM_TAP_MS } from "./welcome-film";
 import {
   QUICK_NOTES_BEATS,
@@ -16,6 +16,7 @@ import {
   QUICK_NOTES_RECOLOR_MS,
   QUICK_NOTES_TAG_ORDER,
   QUICK_NOTES_TAGGED_NOTES,
+  QUICK_NOTES_TOUCH,
   quickNotesEditor,
   quickNotesFilter,
   quickNotesFiltered,
@@ -220,5 +221,21 @@ describe("welcome quick notes scene", () => {
     }
     expect(QUICK_NOTES_CURSOR.find((stop) => stop.target === "quick-notes-tag-hotel")?.depart).toBeGreaterThanOrEqual(B.passportPick);
     expect(QUICK_NOTES_CURSOR.find((stop) => stop.target === "quick-notes-editor-close")?.depart).toBeGreaterThanOrEqual(B.bodyTypeEnd);
+  });
+
+  it("taps with the phone's touch on each phone beat, pressing exactly as the phone's taps show", () => {
+    expect(welcomeCursorScriptOrdered(QUICK_NOTES_TOUCH)).toBe(true);
+    expect(QUICK_NOTES_TOUCH.filter((stop) => stop.press).map((stop) => [stop.target, stop.press?.start, stop.press?.end])).toEqual([
+      ["quick-notes-chip-trip", M.filterTap - FILM_TAP_MS, M.filterTap],
+      ["quick-notes-composer", M.composerTap - FILM_TAP_MS, M.composerTap],
+      ["quick-notes-editor-close", M.closeTap - FILM_TAP_MS, M.closeTap],
+    ]);
+    for (const elapsed of moments(M.end)) {
+      const touches = quickNotesTouches(elapsed);
+      const expected = Math.max(touches.filter, touches.composer, touches.close);
+      expect(welcomeCursorFrame(QUICK_NOTES_TOUCH, elapsed).pressed, `at ${elapsed}`).toBeCloseTo(expected);
+    }
+    expect(QUICK_NOTES_TOUCH.find((stop) => stop.target === "quick-notes-composer")?.depart).toBeGreaterThanOrEqual(M.filterTap);
+    expect(QUICK_NOTES_TOUCH.find((stop) => stop.target === "quick-notes-editor-close")?.depart).toBeGreaterThanOrEqual(M.bodyTypeEnd);
   });
 });

@@ -262,14 +262,14 @@ export function quickNotesInserted(elapsed: number, mobile: boolean): number {
   return easeInOutCubic(filmSpan(elapsed, start, start + QUICK_NOTES_INSERT_MS));
 }
 
-/** The scene's touches, each from 0 to 1 as it shows. */
+/** A phone scene's taps, each from 0 to 1 as it presses. */
 export interface QuickNotesSceneTouches {
   filter: number;
   composer: number;
   close: number;
 }
 
-/** A phone scene's touches at `elapsed`. */
+/** A phone scene's taps at `elapsed`. */
 export function quickNotesTouches(elapsed: number): QuickNotesSceneTouches {
   const beats = QUICK_NOTES_MOBILE_BEATS;
   return {
@@ -293,4 +293,19 @@ export const QUICK_NOTES_CURSOR: WelcomeCursorScript = [
   cursorClick("quick-notes-chip-trip", B.filterTap, { after: B.hotelPick }),
   cursorClick("quick-notes-composer", B.composerTap, { after: B.filterTap }),
   cursorClick("quick-notes-editor-close", B.closeTap, { after: B.bodyTypeEnd }),
+];
+
+/**
+ * The phone's touch through its scene, on the same controls the desktop pointer clicks after its tagging, at the
+ * phone's beats: it rests on the panel, taps the Trip chip, then "Take a note", and once the new note is typed, the
+ * editor's Close.
+ */
+export const QUICK_NOTES_TOUCH: WelcomeCursorScript = [
+  cursorRest("quick-notes-panel", 0, { anchor: PROJECTS_CURSOR_REST_ANCHOR }),
+  cursorClick("quick-notes-chip-trip", QUICK_NOTES_MOBILE_BEATS.filterTap),
+  cursorClick("quick-notes-composer", QUICK_NOTES_MOBILE_BEATS.composerTap, {
+    after: QUICK_NOTES_MOBILE_BEATS.filterTap,
+    anchor: [0.3, 0.5],
+  }),
+  cursorClick("quick-notes-editor-close", QUICK_NOTES_MOBILE_BEATS.closeTap, { after: QUICK_NOTES_MOBILE_BEATS.bodyTypeEnd }),
 ];

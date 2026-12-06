@@ -39,7 +39,6 @@
   import WelcomeCursor from "$lib/components/vault/welcome/WelcomeCursor.svelte";
   import WelcomePhoneTopBar from "$lib/components/vault/welcome/WelcomePhoneTopBar.svelte";
   import WelcomeTitleBar, { type WelcomeTitleTab } from "$lib/components/vault/welcome/WelcomeTitleBar.svelte";
-  import WelcomeTouch from "$lib/components/vault/welcome/WelcomeTouch.svelte";
   import { formatNumber } from "$lib/i18n/formatters";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { getQuickNoteColor } from "$lib/quick-notes/colors";
@@ -59,6 +58,7 @@
   import {
     QUICK_NOTES_CAST,
     QUICK_NOTES_CURSOR,
+    QUICK_NOTES_TOUCH,
     QUICK_NOTES_FILTERED_NOTES,
     QUICK_NOTES_NEW_NOTE,
     QUICK_NOTES_TAG_ORDER,
@@ -67,7 +67,6 @@
     quickNotesInserted,
     quickNotesPickerOpen,
     quickNotesSceneColors,
-    quickNotesTouches,
     quickNotesTripProgress,
     type QuickNotesSceneCard,
     type QuickNotesSceneNote,
@@ -131,13 +130,12 @@
   const tripName = $derived(t("vaultSetup.quickNotes.tags.trip"));
   const pickerOpen = $derived(quickNotesPickerOpen(elapsed, mobileShell));
   const filter = $derived(quickNotesFilter(elapsed, mobileShell));
-  const touches = $derived(quickNotesTouches(elapsed));
   const editor = $derived(quickNotesEditor(elapsed, mobileShell, noteText(QUICK_NOTES_NEW_NOTE.key, "title"), noteText(QUICK_NOTES_NEW_NOTE.key, "body")));
   const inserted = $derived(quickNotesInserted(elapsed, mobileShell));
   /** The editor's colors: the Trip tag's, which the new note takes. */
   const editorColors = $derived(getQuickNoteColor(sceneColors.trip, theme.current));
 
-  /** Whether the desktop pointer has left the canvas, where it hovers the named parts under it. A phone has touches and no hover. */
+  /** Whether the desktop pointer has left the canvas, where it hovers the named parts under it. A phone's touch hovers nothing. */
   const cursorAway = $derived(welcomeCursorFrame(QUICK_NOTES_CURSOR, elapsed).away);
   let cursorPoint = $state<WelcomeCursorPoint | null>(null);
   let hover = $state<readonly string[]>(WELCOME_NO_HOVER);
@@ -529,7 +527,6 @@
                 data-scene-hover={`chip:${tag}`}
               >
                 <span class="truncate">{tagName(tag)}</span>
-                {#if mobileShell && tag === "trip"}<WelcomeTouch opacity={touches.filter} />{/if}
               </span>
             {/each}
             {#if hiddenTagCount > 0}
@@ -584,7 +581,6 @@
           style:color={composerColors.text}
         >
           {t("quickNotes.takeNote")}
-          {#if mobileShell}<WelcomeTouch opacity={touches.composer} left="30%" />{/if}
         </span>
 
         <!-- The notes in their masonry, each carried to its filtered place as the filter glides. -->
@@ -681,7 +677,6 @@
                 )}
               >
                 {t("quickNotes.editor.close")}
-                {#if mobileShell}<WelcomeTouch opacity={touches.close} />{/if}
               </span>
             </div>
           </div>

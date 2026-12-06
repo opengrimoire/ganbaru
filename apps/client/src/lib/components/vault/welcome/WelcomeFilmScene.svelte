@@ -15,7 +15,7 @@
    * the room between these bounds, so a wide window gets wider day columns.
    */
   const MIN_CANVAS_W = 360;
-  const MAX_CANVAS_W = 760;
+  const MAX_CANVAS_W = 920;
   /** The title bar on desktop, or the phone's top bar, tall enough for its label. */
   const TOP_BAR_H = BUILD_PLATFORM_PROFILE.shell === "mobile" ? 48 : 36;
   const HEADER_H = 40;

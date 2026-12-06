@@ -18,8 +18,8 @@
   /**
    * A Ganbaru notification as the operating system draws it, outside the app: a GNOME banner, a Windows toast, or an
    * Android notification. It follows the system's light or dark style rather than the app theme, because the system
-   * paints it. Every style is a function of its props, with no CSS transitions. A desktop notification names its actions
-   * `notification-action-0` and on for the scene's mouse pointer, and an Android one shows the touch on them.
+   * paints it. Every style is a function of its props, with no CSS transitions. It names its actions
+   * `notification-action-0` and on for the scene's pointer, and shows an action as pressed while its press holds it.
    */
   let {
     kind,
@@ -54,15 +54,6 @@
   const hasExtras = $derived(progress !== null || actions.length > 0);
 </script>
 
-{#snippet touch(amount: number)}
-  {#if amount > 0}
-    <span
-      class="os-touch pointer-events-none absolute top-1/2 left-1/2 z-20 size-6 -translate-1/2 rounded-full"
-      style:opacity={amount}
-    ></span>
-  {/if}
-{/snippet}
-
 {#snippet close()}
   <svg class="size-2.5" viewBox="0 0 10 10" aria-hidden="true">
     <path d="M2 2l6 6M8 2l-6 6" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" fill="none" />
@@ -75,10 +66,9 @@
   {/if}
   {#if actions.length > 0}
     <div class="flex">
-      {#each actions as action (action.label)}
-        <span class={cn("os-action relative", action.touch > 0 && "os-action-pressed")}>
+      {#each actions as action, index (action.label)}
+        <span data-cursor={`notification-action-${index}`} class={cn("os-action relative", action.touch > 0 && "os-action-pressed")}>
           {action.label}
-          {@render touch(action.touch)}
         </span>
       {/each}
     </div>
@@ -145,12 +135,6 @@
     color: var(--os-fg);
     background: var(--os-bg);
     line-height: 1.3;
-  }
-
-  /* The film's press, drawn in the system's style so it shows on either variant. */
-  .os-touch {
-    background: color-mix(in srgb, var(--os-fg) 20%, transparent);
-    box-shadow: 0 0 0 2px color-mix(in srgb, var(--os-fg) 35%, transparent);
   }
 
   .os-header {

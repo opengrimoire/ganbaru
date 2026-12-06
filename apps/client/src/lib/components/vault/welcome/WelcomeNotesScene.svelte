@@ -781,9 +781,7 @@
   >
     {#if mobileShell}
       <!-- The phone's top bar, with the Novel project's context switcher, which opens the note navigator. -->
-      <WelcomePhoneTopBar height={TOP_BAR_H} identity="project" identityExpanded={navigatorOpen}>
-        {#snippet identityTouch()}<WelcomeTouch opacity={touches.navigator} />{/snippet}
-      </WelcomePhoneTopBar>
+      <WelcomePhoneTopBar height={TOP_BAR_H} identity="project" identityExpanded={navigatorOpen} />
     {:else}
       <!-- The title bar's tabs, with the project's Notes showing, and its utilities. -->
       <WelcomeTitleBar height={TOP_BAR_H} endPadding={TITLE_BAR_END_PX} tabs={TITLE_TABS} />

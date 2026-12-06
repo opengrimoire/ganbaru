@@ -50,7 +50,6 @@
   import PomodoroMenuVolume from "$lib/components/pomodoro/PomodoroMenuVolume.svelte";
   import PomodoroProgressRing from "$lib/components/pomodoro/PomodoroProgressRing.svelte";
   import WelcomeCursor from "$lib/components/vault/welcome/WelcomeCursor.svelte";
-  import WelcomeTouch from "$lib/components/vault/welcome/WelcomeTouch.svelte";
   import WelcomePhoneTopBar from "$lib/components/vault/welcome/WelcomePhoneTopBar.svelte";
   import WelcomeTitleBar, {
     WELCOME_TITLE_AFTER_RING_PX,
@@ -113,7 +112,6 @@
     FILM_PLANNED_RAIL,
     FILM_PULL_BACK_MS,
     FILM_SESSION_MINUTES,
-    FILM_TAP_MS,
     easeInOutCubic,
     filmBreakTint,
     filmClockMinute,
@@ -127,6 +125,7 @@
     filmSessionMoment,
     filmEventPanelFrame,
     filmCursorScript,
+    filmTouchScript,
     filmPanelOpen,
     filmProjectPicked,
     filmSpan,
@@ -173,7 +172,6 @@
   const EVENT_GAP_PX = 2;
   /** Minimum height for an event to show its time under its title. */
   const EVENT_TIME_MIN_PX = 32;
-  const PRESS_FADE_MS = 140;
   const SCREEN_FADE_MS = 260;
   /** The Calendar's pulse on a break that is running. */
   const BREAK_PULSE_MS = 1500;
@@ -338,13 +336,12 @@
   /** The pause from the Focus ring: a tap opens its menu, and a tap on its first item pauses Focus. */
   const paused = $derived(filmPaused(elapsed));
   const ringMenuOpen = $derived(filmRingMenuOpen(elapsed));
-  const ringTouch = $derived(filmTap(elapsed, FILM_BEATS.pauseTap + FILM_TAP_MS));
   const menuItemTouch = $derived(filmTap(elapsed, FILM_BEATS.pauseStart));
   /**
-   * The mouse pointer a desktop build draws in place of the touches, and the control it rests on, which shows as
-   * hovered. A phone keeps its touches.
+   * The pointer through the scene: a mouse pointer on desktop, whose control it rests on shows as hovered, or a
+   * phone's touch on the same taps, which hovers nothing.
    */
-  const cursorScript = filmCursorScript();
+  const cursorScript = mobileShell ? filmTouchScript() : filmCursorScript();
   const hovered = $derived(mobileShell ? null : welcomeCursorHovered(cursorScript, elapsed));
   /** The ring menu's pause item shows as highlighted while it is touched on a phone, or while the pointer is on it. */
   const pauseItemHighlighted = $derived(mobileShell ? menuItemTouch > 0 : hovered === "film-ring-pause");
@@ -387,10 +384,6 @@
       height: px(FILM_DRAWN_MINUTES),
     };
   });
-  const pressOpacity = $derived(
-    filmSpan(elapsed, FILM_BEATS.createStart - PRESS_FADE_MS, FILM_BEATS.createStart)
-      * (1 - filmSpan(elapsed, FILM_BEATS.createEnd, FILM_BEATS.createEnd + PRESS_FADE_MS)),
-  );
 
   /** The pull back: other days open beside today, which narrows to one column of the week. */
   const pullBack = $derived(easeInOutCubic(filmSpan(elapsed, FILM_BEATS.pullBack, FILM_BEATS.pullBack + FILM_PULL_BACK_MS)));
@@ -520,10 +513,6 @@
   </div>
 {/snippet}
 
-{#snippet touch(opacity: number, left?: string)}
-  {#if mobileShell}<WelcomeTouch {opacity} {left} />{/if}
-{/snippet}
-
 {#snippet eventBlock(
   start: number,
   end: number,
@@ -592,7 +581,6 @@
             trackClass="stroke-muted-foreground/35"
             progressClass="text-foreground/76 stroke-foreground/76"
           />
-          {@render touch(ringTouch)}
         {/snippet}
       </WelcomePhoneTopBar>
     {:else}
@@ -635,7 +623,6 @@
         >
           <span>{t("titleBar.pomodoro.pauseFocus")}</span>
           <PauseIcon class="shrink-0 opacity-70" size={MENU_ICON_SIZE} strokeWidth={MENU_ICON_STROKE_WIDTH} />
-          {@render touch(menuItemTouch, "40%")}
         </div>
         <div class="menu-item justify-between gap-4 whitespace-nowrap">
           <span>{t("titleBar.pomodoro.extendFocusMinutes", FOCUS_EXTENSION_MINUTES)}</span>
@@ -781,10 +768,10 @@
                 {/if}
 
                 <!--
-                  Where the desktop pointer presses on the empty slot and drags the session out: its bottom edge follows
-                  the drag smoothly while the event snaps to the grid.
+                  Where the pointer presses on the empty slot and drags the session out: its bottom edge follows the drag
+                  smoothly while the event snaps to the grid.
                 -->
-                {#if !mobileShell && elapsed < FILM_BEATS.panelOpen}
+                {#if elapsed < FILM_BEATS.panelOpen}
                   <span
                     data-cursor="film-slot film-drag"
                     class="pointer-events-none absolute left-0"
@@ -792,11 +779,6 @@
                     style:top={`${y(SESSION_START)}px`}
                     style:height={`${px(pressMinutes)}px`}
                   ></span>
-                {/if}
-
-                <!-- The press that draws the session on a phone, following its growing edge. -->
-                {#if mobileShell}
-                  <WelcomeTouch opacity={pressOpacity} left="60%" top={`${y(SESSION_START + pressMinutes)}px`} />
                 {/if}
               {/if}
             </div>
@@ -883,9 +865,7 @@
       </div>
     {/if}
 
-    {#if !mobileShell}
-      <WelcomeCursor script={cursorScript} {elapsed} width={canvasW} />
-    {/if}
+    <WelcomeCursor script={cursorScript} {elapsed} width={canvasW} kind={mobileShell ? "touch" : "pointer"} />
   </div>
 </div>
 

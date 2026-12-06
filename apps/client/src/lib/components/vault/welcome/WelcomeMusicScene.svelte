@@ -664,7 +664,6 @@
         identity="calendar"
         ring={phoneRing}
         musicOpen={panelPage !== null}
-        musicTouch={musicCloseTouch}
       />
     {:else}
       <!-- The title bar's Calendar tab and utilities, with its Focus ring running with Focus and Music open while its panel is. -->

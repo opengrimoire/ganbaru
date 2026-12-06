@@ -58,7 +58,6 @@
   import MusicPlaylistIcon from "$lib/components/music/builder/MusicPlaylistIcon.svelte";
   import AudioLinesXIcon from "$lib/components/music/soundscape/AudioLinesXIcon.svelte";
   import WelcomeCaret from "$lib/components/vault/welcome/WelcomeCaret.svelte";
-  import WelcomeTouch from "$lib/components/vault/welcome/WelcomeTouch.svelte";
   import type {
     WelcomeEventPanelFrame,
     WelcomeEventPanelMusicPhase,
@@ -183,7 +182,6 @@
   const typed = $derived(frame.typed);
   const typing = $derived(frame.typing);
   const caretOn = $derived(frame.caretOn);
-  const projectTouch = $derived(frame.touches.project);
   const groupTouch = $derived(frame.touches.group);
   const pickTouch = $derived(frame.touches.projectPick);
   const saveTouch = $derived(frame.touches.save);
@@ -448,9 +446,6 @@
   const projectHighlighted = $derived(pickTouch > 0 || hovered === "panel-project-pick");
 </script>
 
-{#snippet touch(opacity: number, left?: string)}
-  {#if mobileLayout}<WelcomeTouch {opacity} {left} />{/if}
-{/snippet}
 
 {#snippet searchField()}
   <div class={cn("field flex items-center gap-1.5", mobileLayout ? "min-h-12 rounded-xl pl-3" : "py-0 pl-2 pr-1")}>
@@ -484,9 +479,6 @@
       <ProjectIcon name={project.icon} size={PICKER_ICON_SIZE} strokeWidth={PICKER_ICON_STROKE_WIDTH} emojiScale={PICKER_EMOJI_SCALE} />
     </StarredIconBadge>
     <span class="min-w-0 flex-1 truncate">{project.label}</span>
-    {#if project.id === pickedProject.id}
-      {@render touch(pickTouch, "40%")}
-    {/if}
   </div>
 {/snippet}
 
@@ -501,9 +493,7 @@
       <!-- The sheet's header: the grabber, then close and Save. -->
       <div bind:offsetHeight={barHeight} class="sticky top-0 z-10 shrink-0" style="background-color: var(--panel-bg);">
         <div class="flex justify-center pt-2 pb-1.5">
-          <div class="relative h-1 w-9 rounded-full bg-muted-foreground/40">
-            {@render touch(frame.touches.sheetDrag)}
-          </div>
+          <div data-cursor="panel-grabber" class="h-1 w-9 rounded-full bg-muted-foreground/40"></div>
         </div>
         <div class="flex items-center gap-1 px-1">
           <div class="panel-chrome flex h-12 w-12 shrink-0 items-center justify-center rounded-floating-item text-muted-foreground">
@@ -512,11 +502,11 @@
           <div class="flex-1"></div>
           <div class="flex h-12 shrink-0 items-center pl-1 pr-3">
             <span
+              data-cursor="panel-save"
               class="relative rounded-full bg-foreground px-6 py-2 text-[0.866667rem] font-medium text-background"
               style:transform={filmPressTransform(saveTouch)}
             >
               {t("common.save")}
-              {@render touch(saveTouch)}
             </span>
           </div>
         </div>
@@ -547,7 +537,6 @@
                     typed ? "text-foreground" : "text-event-panel-placeholder",
                   )}
                 >{#if typed}{typed}{:else if !typing}{t("calendar.eventPanel.titlePlaceholder")}{/if}{#if typing && caretOn}<WelcomeCaret />{/if}{#if typing && !typed && !caretOn}&#8203;{/if}</div>
-                {@render touch(frame.touches.title, "25%")}
               </div>
               <div class={cn("event-identity-controls flex items-center", mobileLayout ? "gap-1" : "gap-2.5")}>
                 <div
@@ -568,7 +557,6 @@
                   {:else}
                     <SquareDashedPlus size={TRIGGER_ICON_SIZE} strokeWidth={TRIGGER_EMPTY_STROKE_WIDTH} />
                   {/if}
-                  {@render touch(projectTouch)}
                 </div>
                 <div
                   bind:this={colorTrigger}
@@ -677,7 +665,6 @@
                   <div data-control data-cursor="panel-music" class="relative flex min-w-0 flex-1 items-center gap-2.5 px-3 py-2 text-left">
                     <span class={cn("translate-y-[1.13px] text-[0.8rem]", musicOn ? "text-foreground" : "text-muted-foreground")}>{t("calendar.eventPanel.music")}</span>
                     <span class="ml-auto min-w-0 translate-y-[1.13px] truncate text-[0.733333rem] text-muted-foreground">{musicSummary}</span>
-                    {@render touch(frame.touches.music, "25%")}
                   </div>
                 </div>
                 <div bind:offsetHeight={musicShownHeight} class="overflow-hidden" style:height={`${musicOpenHeight}px`} inert={musicOpenHeight === 0 || undefined}>
@@ -705,7 +692,6 @@
                               strokeWidth={2}
                               class={cn("shrink-0 text-muted-foreground", playlistPicker?.phase === row.phase && "rotate-180")}
                             />
-                            {@render touch(row.touch)}
                           </div>
                           {#if showSounds}
                             <div data-control class={MUSIC_TRIGGER_CLASS}>
@@ -740,7 +726,6 @@
             class="relative flex flex-1 items-center justify-center gap-2 bg-action-confirm py-1.5 text-[0.866667rem] text-action-confirm-foreground"
           >
             <span>{t("calendar.eventPanel.saveShortcut", formatShortcut("Mod + Enter"))}</span>
-            {@render touch(saveTouch)}
           </div>
         </div>
       </div>
@@ -787,9 +772,6 @@
                         <ProjectIcon name={group.icon} size={PICKER_ICON_SIZE} strokeWidth={PICKER_ICON_STROKE_WIDTH} emojiScale={PICKER_EMOJI_SCALE} class="shrink-0" />
                         <span class="truncate text-sm">{group.label}</span>
                         <ChevronRight size={18} strokeWidth={PICKER_ICON_STROKE_WIDTH} class="justify-self-end text-popover-foreground/60" />
-                        {#if group.id === pickedGroup.id}
-                          {@render touch(groupTouch, "40%")}
-                        {/if}
                       </div>
                     </div>
                   {/each}
@@ -825,7 +807,6 @@
                       <ProjectIcon name={group.icon} size={PICKER_ICON_SIZE} strokeWidth={PICKER_ICON_STROKE_WIDTH} emojiScale={PICKER_EMOJI_SCALE} class="shrink-0" />
                       <span class="truncate">{group.label}</span>
                       <ChevronRight size={13} strokeWidth={PICKER_ICON_STROKE_WIDTH} class="justify-self-end text-popover-foreground/60" />
-                      {@render touch(groupTouch, "40%")}
                     </div>
                   {:else}
                     <div class="menu-item grid grid-cols-[1rem_minmax(0,1fr)_1rem] gap-2">
@@ -884,7 +865,7 @@
               <span class="min-w-0 flex-1 truncate font-medium">{option.name}</span>
               {#if chosen}<Check size={14} />{/if}
               <span class="shrink-0 text-panel-detail tabular-nums text-muted-foreground">{formatNumber(localization.locale, option.count)}</span>
-              {#if targeted}{@render touch(playlistPicker.touch, "40%")}{/if}
+              
             </div>
           {/each}
         </div>

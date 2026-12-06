@@ -6,8 +6,6 @@
     kind: View;
     /** Whether the tab is the one showing. */
     active: boolean;
-    /** How far a touch on the tab shows, from 0 to 1. */
-    touch?: number;
   }
 </script>
 
@@ -16,11 +14,11 @@
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { cn } from "$lib/utils";
   import { workspaceTabKindIcon, workspaceTabKindLabel } from "$lib/workspace-tabs/presentation";
-  import WelcomeTouch from "./WelcomeTouch.svelte";
 
   /**
    * A phone welcome scene's tab bar, drawn as the phone shell draws it along the bottom: the open tabs, then the tabs
    * button with its add sign. The Calendar's tab carries its name, and a tab in the Novel project carries the project's.
+   * Each tab's icon is named `phone-tab-` and its kind for the scene's touch.
    */
   let { tabs }: { tabs: readonly WelcomePhoneTab[] } = $props();
 
@@ -40,9 +38,8 @@
   {#each tabs as tab (tab.kind)}
     {@const Icon = workspaceTabKindIcon(tab.kind)}
     <span class={cn(ITEM_CLASS, tab.active ? "text-foreground" : "text-muted-foreground")}>
-      <span class={cn("relative grid h-8 w-14 place-items-center rounded-full", tab.active && "bg-accent")}>
+      <span data-cursor={`phone-tab-${tab.kind}`} class={cn("grid h-8 w-14 place-items-center rounded-full", tab.active && "bg-accent")}>
         <Icon size={ICON_SIZE} strokeWidth={tab.active ? SELECTED_ICON_STROKE_WIDTH : ICON_STROKE_WIDTH} />
-        <WelcomeTouch opacity={tab.touch ?? 0} />
       </span>
       <span class="max-w-full truncate">{tab.kind === "calendar" ? workspaceTabKindLabel(tab.kind, t) : t("vaultSetup.projects.project")}</span>
     </span>

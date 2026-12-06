@@ -391,7 +391,7 @@
   ]);
   /** The phone's tab bar in the scene on defaults, where a tap on the Calendar's tab leaves the project for it. */
   const phoneTabs = $derived<readonly WelcomePhoneTab[]>([
-    { kind: "calendar", active: calendarTabActive, touch: touches.calendarTab },
+    { kind: "calendar", active: calendarTabActive },
     { kind: "projects", active: !calendarTabActive },
   ]);
   const phoneNavigationShown = $derived(mobileShell && part === "defaults");

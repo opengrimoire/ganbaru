@@ -170,7 +170,6 @@ const REVIEW_STEPS: readonly (MusicSceneItem & { playlist: MusicScenePlaylist; p
 const LAST_ITEM: MusicSceneItem = { source: "youtube", row: 2 };
 
 const BUMP_MS = 520;
-const ITEM_SWAP_MS = 260;
 /**
  * How long the Music section takes to open, as the event sheet slides a section open. The panel's body scrolls it into
  * view over the same time and curve, so the two read as one motion.
@@ -242,12 +241,6 @@ export function musicPlayerPanelPage(elapsed: number): MusicScenePanelPage | nul
 export function musicReviewItem(elapsed: number): MusicSceneItem {
   const step = REVIEW_STEPS.find((entry) => elapsed < entry.saveTap);
   return step ? { source: step.source, row: step.row } : LAST_ITEM;
-}
-
-/** How far the review's player has faded in on its track after Save and continue, from 0 to 1. */
-export function musicReviewItemIn(elapsed: number): number {
-  const save = [...REVIEW_STEPS].reverse().find((entry) => elapsed >= entry.saveTap);
-  return save ? easeInOutCubic(filmSpan(elapsed, save.saveTap, save.saveTap + ITEM_SWAP_MS)) : 1;
 }
 
 /** Whether the track at `row` of `source` has been reviewed. */

@@ -116,7 +116,6 @@
     musicProjectPicked,
     musicRailRecorded,
     musicReviewItem,
-    musicReviewItemIn,
     musicReviewProgress,
     musicReviewProgressOfTrack,
     musicTracks,
@@ -284,7 +283,6 @@
   const builderTouches = $derived(musicBuilderTouches(elapsed));
   const reviewItem = $derived(musicReviewItem(elapsed));
   const reviewTrack = $derived(musicTracks(reviewItem.source)[reviewItem.row]);
-  const reviewIn = $derived(musicReviewItemIn(elapsed));
   const reviewProgress = $derived(musicReviewProgress(elapsed));
   const reviewPlayed = $derived(musicReviewProgressOfTrack(elapsed));
   const anyChecked = $derived(CARD_ORDER.some((key) => musicPlaylistChecked(elapsed, key)));
@@ -773,7 +771,7 @@
                       </span>
                     </div>
 
-                    <div class={cn("mt-4 flex min-w-0 gap-4", tightReview ? "items-start" : "items-center")} style:opacity={reviewIn < 1 ? reviewIn : undefined}>
+                    <div class={cn("mt-4 flex min-w-0 gap-4", tightReview ? "items-start" : "items-center")}>
                       <div
                         data-cursor="music-review-media"
                         class="relative shrink-0 overflow-hidden rounded-xl"

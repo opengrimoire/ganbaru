@@ -33,7 +33,6 @@ import {
   musicRailRecorded,
   musicSectionOpen,
   musicReviewItem,
-  musicReviewItemIn,
   musicReviewProgress,
   musicReviewProgressOfTrack,
   musicNotification,
@@ -71,7 +70,6 @@ describe("welcome music scene", () => {
     for (const elapsed of moments()) {
       const touches = musicBuilderTouches(elapsed);
       const values = [
-        musicReviewItemIn(elapsed),
         musicReviewProgressOfTrack(elapsed),
         touches.localPick,
         touches.localSave,
@@ -139,7 +137,6 @@ describe("welcome music scene", () => {
   it("restarts the review's progress on each track it opens", () => {
     expect(musicReviewProgressOfTrack(B.localSaveTap)).toBe(0);
     expect(musicReviewProgressOfTrack(B.localSaveTap - 1)).toBeGreaterThan(0);
-    expect(musicReviewItemIn(B.localSaveTap)).toBe(0);
   });
 
   it("gives the event the project's Focus rhythm but no music once the project is picked", () => {

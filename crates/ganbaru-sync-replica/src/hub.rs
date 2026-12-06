@@ -20,6 +20,7 @@ use super::wire::{
     writer_from_wire,
 };
 use crate::peer_builds::HubBuildNotes;
+use crate::peer_reach::HubContactNotes;
 use ganbaru_sync::assets::AssetRef;
 use ganbaru_sync::{
     Engine, EvidenceOutcome, EvidenceRefusal, SpaceContext, StoreOutcome, StoreRefusal, SyncError,
@@ -395,6 +396,8 @@ pub struct SyncHub {
     own_build: Option<PeerBuild>,
     /// Where the builds the own vault's enrolled devices report in their hellos go.
     build_notes: HubBuildNotes,
+    /// When the own vault's enrolled devices last contacted this hub, for their reachability.
+    contact_notes: HubContactNotes,
 }
 
 /// The received prefix of an upload, staged in a temporary file beside its final path.
@@ -425,6 +428,7 @@ impl SyncHub {
             version_gaps: ServedVersionGaps::default(),
             own_build: None,
             build_notes: HubBuildNotes::default(),
+            contact_notes: HubContactNotes::default(),
         }
     }
 
@@ -440,6 +444,13 @@ impl SyncHub {
     pub fn with_builds(mut self, own: Option<PeerBuild>, notes: HubBuildNotes) -> Self {
         self.own_build = own;
         self.build_notes = notes;
+        self
+    }
+
+    /// Records in `notes` when the own vault's enrolled devices say hello or long poll, for the
+    /// sync pass.
+    pub fn with_contacts(mut self, notes: HubContactNotes) -> Self {
+        self.contact_notes = notes;
         self
     }
 
@@ -927,9 +938,12 @@ impl SyncHub {
                 if !shared && let Some(hints) = self.peer_hints.as_ref() {
                     hints(&vault_id, &device_id, &listening);
                 }
-                if !shared && let Some(build) = build {
+                if !shared {
                     let received_ms = crate::now_ms().map_err(HubError::failed)?;
-                    self.build_notes.note(&device_id, build, received_ms);
+                    self.contact_notes.note(&device_id, received_ms);
+                    if let Some(build) = build {
+                        self.build_notes.note(&device_id, build, received_ms);
+                    }
                 }
                 if shared && hub.held.is_none() {
                     let received_ms = crate::now_ms().map_err(HubError::failed)?;
@@ -970,6 +984,10 @@ impl SyncHub {
             }
             ControlMessage::SyncWait { known, .. } => {
                 let known = vector_from_wire(&known).map_err(invalid)?;
+                if !shared {
+                    let received_ms = crate::now_ms().map_err(HubError::failed)?;
+                    self.contact_notes.note(&device_id, received_ms);
+                }
                 let requester = hub.held.is_none().then_some(device_id.as_str());
                 let report = self.report(&vault_id, &space, requester)?;
                 self.wait(&hub, (space, device_id), &known, report).await

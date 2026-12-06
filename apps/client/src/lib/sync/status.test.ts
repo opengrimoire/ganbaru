@@ -16,6 +16,9 @@ import {
   syncDeviceGivenName,
   syncDeviceName,
   syncDeviceVersion,
+  syncDeviceUnreachableSince,
+  syncCannotReachDevices,
+  syncShortTimestamp,
   syncHeldLines,
   syncLastExchangeLabel,
   syncRecoveryTotal,
@@ -168,13 +171,41 @@ describe("sync status presentation", () => {
     const view = status({
       builds: {
         thisDevice: { appVersion: "1.4.0", platform: "desktop" },
-        devices: [{ device: { deviceId: "b", deviceLabel: "Phone", ownDevice: false }, appVersion: "1.3.2", platform: "android", observedAtMs: 1 }],
+        devices: [{ device: { deviceId: "b", deviceLabel: "Phone", ownDevice: false }, appVersion: "1.3.2", platform: "android", observedAtMs: 1, reachable: true }],
         relay: null,
       },
     });
     expect(syncDeviceVersion(view, { deviceId: "a", deviceLabel: "Laptop", ownDevice: true })).toBe("1.4.0");
     expect(syncDeviceVersion(view, { deviceId: "b", deviceLabel: "Phone", ownDevice: false })).toBe("1.3.2");
     expect(syncDeviceVersion(view, { deviceId: "c", deviceLabel: null, ownDevice: false })).toBeNull();
+  });
+});
+
+describe("device reachability", () => {
+  const ref = (deviceId: string) => ({ deviceId, deviceLabel: null, ownDevice: false });
+  const build = (deviceId: string, reachable: boolean | null, observedAtMs = 1) => ({
+    device: ref(deviceId), appVersion: "1.0.0", platform: "android" as const, observedAtMs, reachable,
+  });
+
+  it("reports since when a device stopped answering", () => {
+    const view = status({ state: "idle", builds: { thisDevice: null, devices: [build("b", false, 900), build("c", true)], relay: null } });
+    expect(syncDeviceUnreachableSince(view, ref("b"))).toBe(900);
+    expect(syncDeviceUnreachableSince(view, ref("c"))).toBeNull();
+    expect(syncDeviceUnreachableSince(view, ref("d"))).toBeNull();
+    expect(syncDeviceUnreachableSince(view, { ...ref("b"), ownDevice: true })).toBeNull();
+  });
+
+  it("cannot reach devices while offline or when every device heard from stopped answering", () => {
+    const builds = (devices: ReturnType<typeof build>[]) => ({ thisDevice: null, devices, relay: null });
+    expect(syncCannotReachDevices(status({ state: "offline", builds: builds([]) }))).toBe(true);
+    expect(syncCannotReachDevices(status({ state: "idle", builds: builds([build("b", false), build("c", null)]) }))).toBe(true);
+    expect(syncCannotReachDevices(status({ state: "idle", builds: builds([build("b", false), build("c", true)]) }))).toBe(false);
+    expect(syncCannotReachDevices(status({ state: "idle", builds: builds([build("b", null)]) }))).toBe(false);
+    expect(syncCannotReachDevices(status({ state: "idle", paused: true, builds: builds([build("b", false)]) }))).toBe(false);
+  });
+
+  it("formats a short timestamp in the given time zone", () => {
+    expect(syncShortTimestamp(Date.UTC(2026, 11, 5, 18, 7, 42), "America/Mexico_City")).toBe("2026-12-05 12:07");
   });
 });
 

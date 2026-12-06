@@ -1,3 +1,4 @@
+import { Temporal } from "@js-temporal/polyfill";
 import type {
   SyncDegradedReason,
   SyncDeviceRef,
@@ -125,6 +126,36 @@ export function syncDeviceGivenName(device: SyncDeviceRef, names: DeviceNames = 
 export function syncDeviceVersion(status: SyncStatusView, device: SyncDeviceRef): string | null {
   if (device.ownDevice) return status.builds.thisDevice?.appVersion ?? null;
   return status.builds.devices.find((build) => build.device.deviceId === device.deviceId)?.appVersion ?? null;
+}
+
+/**
+ * When another device stopped answering this one, as its last contact in milliseconds, or null while it answers or
+ * nothing was heard from it since the app started. This device never counts.
+ *
+ * @param status The sync status with the builds and reachability this device saw.
+ * @param device The device reference from the native side.
+ */
+export function syncDeviceUnreachableSince(status: SyncStatusView, device: SyncDeviceRef): number | null {
+  if (device.ownDevice) return null;
+  const build = status.builds.devices.find((entry) => entry.device.deviceId === device.deviceId);
+  return build?.reachable === false ? build.observedAtMs : null;
+}
+
+/**
+ * Whether sync cannot reach any other device: this device is offline, or every other device it heard from since the
+ * app started stopped answering.
+ */
+export function syncCannotReachDevices(status: SyncStatusView): boolean {
+  if (status.state === "offline") return true;
+  if (status.state === "off" || status.paused) return false;
+  const known = status.builds.devices.filter((build) => !build.device.ownDevice && build.reachable !== null);
+  return known.length > 0 && known.every((build) => build.reachable === false);
+}
+
+/** Formats a time as `YYYY-MM-DD HH:MM` in this device's time zone. */
+export function syncShortTimestamp(ms: number, timeZone: string = Temporal.Now.timeZoneId()): string {
+  const time = Temporal.Instant.fromEpochMilliseconds(ms).toZonedDateTimeISO(timeZone).toPlainDateTime();
+  return `${time.toPlainDate().toString()} ${time.toPlainTime().toString({ smallestUnit: "minute" })}`;
 }
 
 /**

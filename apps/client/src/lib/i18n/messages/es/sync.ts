@@ -18,6 +18,7 @@ export const sync = {
   halted: {
     paused: "La sincronización está en pausa",
     networkClosed: "Tus dispositivos no pueden llegar a esta computadora",
+    unreachable: "La sincronización no puede llegar a tus otros dispositivos",
   },
   lastExchange: (time: string) => `Última sincronización: ${time}`,
   neverExchanged: "Aún no se ha sincronizado",

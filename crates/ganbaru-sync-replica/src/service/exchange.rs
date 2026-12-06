@@ -94,6 +94,9 @@ impl ServiceState {
                 }
                 Ok(Exchange::Done(done)) => {
                     view.last_exchange_at_ms = Some(now_ms()?);
+                    if let Some(peer) = coordinator.as_deref() {
+                        view.version_notes.note_reach(peer, true);
+                    }
                     if let (Some(build), Some(peer)) = (&done.peer_build, coordinator.as_deref()) {
                         view.version_notes.note_build(peer, build.clone());
                     }
@@ -230,10 +233,13 @@ impl ServiceState {
             .exchange_members(session, &wait, quarantined, listening, false)
             .await;
         note_member_gaps(view, &members);
-        if let Some(side) = protocol::version_refusal(&error)
-            && let Ok(Some(pin)) = wait.transport.manager.coordinator_pin()
-        {
-            view.version_notes.note_device(&pin.device_id, side);
+        if let Ok(Some(pin)) = wait.transport.manager.coordinator_pin() {
+            let refusal = protocol::version_refusal(&error);
+            view.version_notes
+                .note_reach(&pin.device_id, refusal.is_some());
+            if let Some(side) = refusal {
+                view.version_notes.note_device(&pin.device_id, side);
+            }
         }
         view.set_phase(SyncPhase::offline(error));
         self.anchor_link = members.anchor;
@@ -413,5 +419,8 @@ fn note_member_gaps(view: &mut SyncStatusView, members: &peers::MemberPassOutcom
     }
     for (device_id, build) in &members.builds {
         view.version_notes.note_build(device_id, build.clone());
+    }
+    for (device_id, answered) in &members.reach {
+        view.version_notes.note_reach(device_id, *answered);
     }
 }

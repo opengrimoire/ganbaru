@@ -24,7 +24,7 @@
   import { getSync } from "$lib/stores/sync.svelte";
   import { getSyncServerStatus } from "$lib/api/sync";
   import { networkAccessOpen, syncHalt } from "$lib/sync/halt";
-  import { syncHasVersionProblem, syncVersionHeadline } from "$lib/sync/status";
+  import { syncCannotReachDevices, syncHasVersionProblem, syncVersionHeadline } from "$lib/sync/status";
   import { cn } from "$lib/utils";
   import { scrollEdgeFadeAction } from "$lib/utils/scroll-edge-fade";
 
@@ -71,9 +71,12 @@
     networkAccess,
     hasServer,
   }));
-  const TriggerIcon = $derived(halt ? RefreshCwOff : RefreshCw);
+  /** Sync runs but reaches no other device, such as with Wi-Fi off; unlike a halt, it does not dim the panel. */
+  const unreachable = $derived(halt === null && status !== null && syncCannotReachDevices(sync.status));
+  const TriggerIcon = $derived(halt || unreachable ? RefreshCwOff : RefreshCw);
   const triggerLabel = $derived(
-    syncVersionHeadline(t, sync.status) ?? (halt ? t(`sync.halted.${halt}`) : t("syncDevices.heading")),
+    syncVersionHeadline(t, sync.status)
+      ?? (halt ? t(`sync.halted.${halt}`) : unreachable ? t("sync.halted.unreachable") : t("syncDevices.heading")),
   );
   let open = $state(false);
   let panelLoad = $state.raw<LazyComponentLoadState<"panel", Component<DevicesPanelProps>> | null>(null);

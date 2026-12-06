@@ -95,7 +95,7 @@ function validVersions(): Record<string, unknown> {
 function validBuilds(): Record<string, unknown> {
   return {
     thisDevice: { appVersion: "1.3.0", platform: "desktop" },
-    devices: [{ device: { deviceId: "device-e", deviceLabel: "Phone", ownDevice: false }, appVersion: "1.2.0", platform: "android", observedAtMs: 800 }],
+    devices: [{ device: { deviceId: "device-e", deviceLabel: "Phone", ownDevice: false }, appVersion: "1.2.0", platform: "android", observedAtMs: 800, reachable: false }],
     relay: { version: "1.2.5", observedAtMs: 850 },
   };
 }

@@ -324,6 +324,8 @@ pub struct MemberPassOutcome {
     pub version_gaps: Vec<(String, OlderSide)>,
     /// Builds the members that answered reported running, by device id.
     pub builds: Vec<(String, ganbaru_sync_network::protocol::PeerBuild)>,
+    /// Whether each dialed member answered, even when it then refused the exchange.
+    pub reach: Vec<(String, bool)>,
 }
 
 /// Exchanges with the members the pass plan picks, at most the device kind's limit at once.
@@ -457,6 +459,11 @@ pub async fn exchange_with_members<H: SyncHost>(
     let mut reported = Vec::new();
     let mut anchor_answered = false;
     for (device_id, result) in join_all(exchanges.collect()).await {
+        let answered = match &result {
+            Ok(_) => true,
+            Err(error) => ganbaru_sync_network::protocol::version_refusal(error).is_some(),
+        };
+        outcome.reach.push((device_id.clone(), answered));
         match result {
             Ok(Exchange::Done(done)) => {
                 outcome.pulled += done.pulled;

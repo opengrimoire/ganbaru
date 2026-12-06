@@ -2,6 +2,7 @@
 //! in the wire names the frontend reads.
 
 use crate::peer_builds::{BuildBook, RelayBuildNote};
+use crate::peer_reach::ReachBook;
 pub use crate::relay::RelayProblem;
 use ganbaru_sync::stability::{DeviceAcknowledgement, DeviceStanding};
 use ganbaru_sync::{ClockWarning, DeviceNames, DeviceRef, SyncStatus};
@@ -450,8 +451,11 @@ pub struct DeviceBuildView {
     pub device: DeviceRef,
     pub app_version: String,
     pub platform: BuildPlatform,
-    /// When this device last saw the build, in Unix milliseconds.
+    /// When this device last heard from the device, in Unix milliseconds: the later of the
+    /// recorded build and a contact during this app run.
     pub observed_at_ms: u64,
+    /// Whether the device answers this one, or None when nothing was heard from it this app run.
+    pub reachable: Option<bool>,
 }
 
 /// The release version the relay last reported.
@@ -465,8 +469,14 @@ pub struct RelayBuildView {
 
 impl PeerBuildsView {
     /// The view of `book`, naming devices through `names`, with `this_device` the build this
-    /// device runs.
-    pub fn of(book: &BuildBook, names: &DeviceNames, this_device: Option<&PeerBuild>) -> Self {
+    /// device runs and `reach` whether the others answered by `now_ms`.
+    pub fn of(
+        book: &BuildBook,
+        names: &DeviceNames,
+        this_device: Option<&PeerBuild>,
+        reach: &ReachBook,
+        now_ms: u64,
+    ) -> Self {
         Self {
             this_device: this_device.map(|build| BuildView {
                 app_version: build.app_version.clone(),
@@ -479,7 +489,10 @@ impl PeerBuildsView {
                     device: names.describe(device_id),
                     app_version: build.app_version.clone(),
                     platform: build.platform,
-                    observed_at_ms: build.observed_ms,
+                    observed_at_ms: reach
+                        .last_heard_ms(device_id)
+                        .map_or(build.observed_ms, |heard| heard.max(build.observed_ms)),
+                    reachable: reach.reachable(device_id, now_ms),
                 })
                 .collect(),
             relay: book.relay.as_ref().map(|relay| RelayBuildView {
@@ -498,6 +511,8 @@ pub struct VersionNotes {
     server: Option<OlderSide>,
     /// Builds hubs of the own vault answered this pass, by device id.
     builds: BTreeMap<String, PeerBuild>,
+    /// Whether each enrolled device this pass dialed answered, by device id.
+    reach: BTreeMap<String, bool>,
     /// What the relay pass of the own vault learned about the relay build.
     relay_build: RelayBuildNote,
 }
@@ -517,6 +532,17 @@ impl VersionNotes {
     /// Records that the own vault hub `device_id` answered running `build`.
     pub fn note_build(&mut self, device_id: &str, build: PeerBuild) {
         self.builds.insert(device_id.to_string(), build);
+    }
+
+    /// Records whether dialing enrolled device `device_id` this pass reached it, even when it then
+    /// refused the exchange.
+    pub fn note_reach(&mut self, device_id: &str, answered: bool) {
+        self.reach.insert(device_id.to_string(), answered);
+    }
+
+    /// The dial outcomes noted this pass, which the notes no longer hold afterwards.
+    pub fn take_reach(&mut self) -> BTreeMap<String, bool> {
+        std::mem::take(&mut self.reach)
     }
 
     /// Records what the relay pass of the own vault learned about the relay build.
@@ -984,8 +1010,10 @@ mod tests {
             app_version: "1.3.0".to_string(),
             platform: BuildPlatform::Android,
         };
+        let mut reach = crate::peer_reach::ReachBook::default();
+        reach.dialed("laptop", true, 900);
         let view = SyncStatusView {
-            builds: PeerBuildsView::of(&book, &devices, Some(&own)),
+            builds: PeerBuildsView::of(&book, &devices, Some(&own), &reach, 1_000),
             ..SyncStatusView::default()
         };
         let wire = serde_json::to_value(&view).expect("serialize status");
@@ -1001,7 +1029,8 @@ mod tests {
                     },
                     "appVersion": "1.2.0",
                     "platform": "desktop",
-                    "observedAtMs": 700
+                    "observedAtMs": 900,
+                    "reachable": true
                 }],
                 "relay": { "version": "1.3.0-beta.1", "observedAtMs": 800 }
             })

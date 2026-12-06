@@ -65,6 +65,7 @@ use crate::hub::HubStability;
 use crate::now_ms;
 use crate::outbox::Outbox;
 use crate::peer_builds::{BuildBook, update_build_book};
+use crate::peer_reach::ReachBook;
 use crate::quarantine::{PullSkips, Quarantine};
 use crate::records::{FreeSpace, RecordExchange};
 use crate::recovery::RecoveryChoice;
@@ -93,7 +94,7 @@ use std::future::Future;
 use std::ops::Deref;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, LazyLock, Mutex, Weak};
+use std::sync::{Arc, LazyLock, Mutex, PoisonError, Weak};
 use std::time::Duration;
 use tokio::sync::{Notify, oneshot, watch};
 
@@ -187,6 +188,10 @@ pub struct RuntimeState {
     version_gaps: crate::version_gaps::ServedVersionGaps,
     /// Builds the own vault's enrolled devices reported to this device's hubs.
     hub_builds: crate::peer_builds::HubBuildNotes,
+    /// When the own vault's enrolled devices last contacted this device's hubs.
+    hub_contacts: crate::peer_reach::HubContactNotes,
+    /// Whether the other enrolled devices answered this app run.
+    reach: Mutex<crate::peer_reach::ReachBook>,
     /// The root of the vault the service last ran for, whose volume the record backstop reads
     /// free space from.
     vault_root: Arc<Mutex<Option<PathBuf>>>,
@@ -282,6 +287,8 @@ impl Default for RuntimeState {
             child_anchors: crate::hub::child_anchors::ChildAnchors::default(),
             version_gaps: crate::version_gaps::ServedVersionGaps::default(),
             hub_builds: crate::peer_builds::HubBuildNotes::default(),
+            hub_contacts: crate::peer_reach::HubContactNotes::default(),
+            reach: Mutex::default(),
             vault_root,
             #[cfg(desktop)]
             stability: HubStability::default(),
@@ -808,6 +815,21 @@ impl RuntimeState {
             });
         self.now.notify_one();
         Ok(receiver)
+    }
+
+    /// Applies this pass's dial outcomes, at `now_ms`, and the hub contacts since the last pass to
+    /// the reachability of the other devices, and returns it. Dials go first, so a device still
+    /// syncing through this device's hub stays reachable.
+    fn note_reach(&self, dials: BTreeMap<String, bool>, now_ms: u64) -> ReachBook {
+        let contacts = self.hub_contacts.take();
+        let mut reach = self.reach.lock().unwrap_or_else(PoisonError::into_inner);
+        for (device_id, answered) in dials {
+            reach.dialed(&device_id, answered, now_ms);
+        }
+        for (device_id, at_ms) in contacts {
+            reach.contacted(&device_id, at_ms);
+        }
+        reach.clone()
     }
 
     /// Takes the queued proposals whose space `wanted` accepts and leaves the others queued.
@@ -2738,6 +2760,8 @@ async fn settle_builds<H: SyncHost>(
 ) {
     let (passed, relay) = view.version_notes.take_builds();
     let served = runtime.hub_builds.take();
+    let now = now_ms().unwrap_or(0);
+    let reach = runtime.note_reach(view.version_notes.take_reach(), now);
     let own_build = host.build();
     let own_device_id = host.device_id().unwrap_or_default();
     let (vault_id, authorization) = match peers::selected_authorization(host).await {
@@ -2747,6 +2771,8 @@ async fn settle_builds<H: SyncHost>(
                 &BuildBook::default(),
                 &devices::read_with(own_device_id, &host.pairing()),
                 own_build.as_ref(),
+                &reach,
+                now,
             );
             return;
         }
@@ -2771,7 +2797,6 @@ async fn settle_builds<H: SyncHost>(
         .iter()
         .filter_map(|device| Some((device.device_id.clone(), device.label.clone()?)))
         .collect();
-    let now = now_ms().unwrap_or(0);
     let own = own_device_id.clone();
     let book = blocking(move || {
         let quarantine = Quarantine::load(&quarantine_path)?;
@@ -2793,7 +2818,7 @@ async fn settle_builds<H: SyncHost>(
     match book {
         Ok(book) => {
             let names = devices::read_with_enrolled(own_device_id, &host.pairing(), enrolled);
-            view.builds = PeerBuildsView::of(&book, &names, own_build.as_ref());
+            view.builds = PeerBuildsView::of(&book, &names, own_build.as_ref(), &reach, now);
         }
         Err(error) => {
             eprintln!("sync: {error}");

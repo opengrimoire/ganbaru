@@ -218,8 +218,10 @@ export interface SyncBuild {
 /** The build an enrolled device of the own vault last reported. */
 export interface SyncDeviceBuild extends SyncBuild {
   device: SyncDeviceRef;
-  /** When this device last saw the build, in Unix milliseconds. */
+  /** When this device last heard from the device, in Unix milliseconds. */
   observedAtMs: number;
+  /** Whether the device answers this one, or null when nothing was heard from it since the app started. */
+  reachable: boolean | null;
 }
 
 /** The release version the vault's relay last reported. */
@@ -666,6 +668,7 @@ function readDeviceBuild(value: unknown, label: string): SyncDeviceBuild {
     ...readBuild(row, label),
     device: mapSyncDeviceRef(row.device, `${label}.device`),
     observedAtMs: readNonNegativeSafeInteger(row.observedAtMs, `${label}.observedAtMs`),
+    reachable: readNullable(row.reachable, `${label}.reachable`, readBoolean),
   };
 }
 

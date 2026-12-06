@@ -383,6 +383,7 @@ export const syncDevices = {
   addedDescription: "Your devices now sync with each other",
   syncedDetail: "Synced",
   versionDetail: (version: string) => `v${version}`,
+  unreachableSince: (time: string) => `Not reachable since ${time}`,
   removed: "Device removed.",
   revokedByCoordinator:
     "This device was removed from sync by the computer it synced through. Its copy of the vault stays on this device but no longer syncs.",

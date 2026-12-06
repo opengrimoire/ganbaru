@@ -168,7 +168,7 @@ describe("other devices in the updates panel", () => {
   const SEEN_MS = NOW_MS - 60_000;
 
   function build(deviceId: string, appVersion: string, platform: SyncBuildPlatform = "desktop", observedAtMs = SEEN_MS): SyncDeviceBuild {
-    return { device: { deviceId, deviceLabel: deviceId, ownDevice: false }, appVersion, platform, observedAtMs };
+    return { device: { deviceId, deviceLabel: deviceId, ownDevice: false }, appVersion, platform, observedAtMs, reachable: true };
   }
 
   function builds(devices: SyncDeviceBuild[], relay: SyncPeerBuilds["relay"] = null): SyncPeerBuilds {

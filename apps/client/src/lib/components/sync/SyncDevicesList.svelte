@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
+  import RefreshCwOff from "@lucide/svelte/icons/refresh-cw-off";
   import Settings2 from "@lucide/svelte/icons/settings-2";
   import type { SyncAuthorityDevice } from "$lib/api/sync";
   import DeviceAvatar, { SETTINGS_ROW_AVATAR_SIZE } from "$lib/components/updates/DeviceAvatar.svelte";
@@ -24,7 +25,7 @@
     syncSortedDevices,
   } from "$lib/sync/authority";
   import { type DeviceNameInput, deviceNames, normalizeDeviceName, setDeviceName } from "$lib/sync/device-names.svelte";
-  import { syncDeviceGivenName, syncDeviceVersion } from "$lib/sync/status";
+  import { syncDeviceGivenName, syncDeviceUnreachableSince, syncDeviceVersion, syncShortTimestamp } from "$lib/sync/status";
   import { moveTextInputCaretToPointer } from "$lib/utils/text-input-caret";
   import { IDLE_SYNC_ACTIONS, runSyncAction, type SyncActionAccess, type SyncActionState } from "./sync-action-state";
 
@@ -150,14 +151,19 @@
   }
 
   /**
-   * The row's short line: the version the device runs, and whether it was removed or quarantined. The avatar already
-   * shows what kind of device it is.
+   * The row's short line: the version the device runs, when it last answered if it stopped, and whether it was removed
+   * or quarantined. The avatar already shows what kind of device it is.
    */
   function stateLine(entry: SyncAuthorityDevice): string {
     const states = syncDeviceBadges(entry).filter((badge) => badge === "removed" || badge === "quarantined");
     const version = syncDeviceVersion(sync.status, entry.device);
-    return [
+    const since = syncDeviceUnreachableSince(sync.status, entry.device);
+    const detail = [
       ...(version ? [t("syncDevices.versionDetail", version)] : []),
+      ...(since === null ? [] : [syncShortTimestamp(since)]),
+    ].join(" · ");
+    return [
+      ...(detail ? [detail] : []),
       ...states.map((badge) => syncDeviceBadgeLabel(t, badge)),
     ].join(", ");
   }
@@ -205,6 +211,15 @@
           label={syncAuthorityDeviceName(t, entry)}
           size={SETTINGS_ROW_AVATAR_SIZE}
         />
+      {/snippet}
+      {#snippet labelAdornment()}
+        {@const since = syncDeviceUnreachableSince(sync.status, entry.device)}
+        {#if since !== null}
+          {@const unreachable = t("syncDevices.unreachableSince", syncShortTimestamp(since))}
+          <span class="inline-flex shrink-0 text-muted-foreground" role="img" aria-label={unreachable} data-app-tooltip={unreachable}>
+            <RefreshCwOff size={13} strokeWidth={1.8} aria-hidden="true" />
+          </span>
+        {/if}
       {/snippet}
       {#snippet actions()}
         <button type="button" class={actionClass} onclick={() => openDeviceDialog(entry)}>

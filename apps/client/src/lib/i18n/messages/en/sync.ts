@@ -15,6 +15,7 @@ export const sync = {
   halted: {
     paused: "Sync is paused",
     networkClosed: "Your devices cannot reach this computer",
+    unreachable: "Sync cannot reach your other devices",
   },
   lastExchange: (time: string) => `Last synced: ${time}`,
   neverExchanged: "Not synced yet",

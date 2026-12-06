@@ -103,8 +103,8 @@ import RefreshCwOff from "@lucide/svelte/icons/refresh-cw-off";
   const localization = getLocalization();
   const { t } = localization;
   const desktopQrAvailable = __GANBARU_BUILD_PLATFORM__ !== "android";
-  /** Whether this is the desktop welcome screen, which lines its title and steps up on the left like the other welcome screens. */
-  const welcomeAligned = untrack(() => presentation === "onboarding" && platform === "desktop");
+  /** Whether this is the desktop welcome screen, whose title matches the other welcome screens and whose QR code fits the window. */
+  const welcomeScreen = untrack(() => presentation === "onboarding" && platform === "desktop");
   /** The QR code on the desktop welcome screen grows up to the largest size and shrinks to fit, never below one phones still scan. */
   const QR_FIT_BOUNDS = { min: 176, max: 384 };
   /** The QR code view, loaded with the onboarding so the code arrives with its panel instead of after it. */
@@ -932,9 +932,7 @@ import RefreshCwOff from "@lucide/svelte/icons/refresh-cw-off";
 {#snippet invitePanel(current: PairingStatus, device: "phone" | "computer")}
   {#if desktopQrAvailable && (current.pendingEnrollment || (invitation && !qrViewLoading))}
     <!-- The same numbered steps as the other sources, with the firewall step first when this computer needs it. -->
-    <div class={welcomeAligned
-      ? "flex w-full max-w-xl min-w-0 flex-col items-start gap-4"
-      : "mx-auto flex w-full max-w-md min-w-0 flex-col items-center gap-4"}>
+    <div class="mx-auto flex w-full max-w-md min-w-0 flex-col items-center gap-4">
       {#if current.pendingEnrollment}
         <EnrollmentApproval
           pending={current.pendingEnrollment}
@@ -1015,9 +1013,9 @@ import RefreshCwOff from "@lucide/svelte/icons/refresh-cw-off";
                   id="phone-code-view"
                   role="tabpanel"
                   aria-labelledby={`phone-code-mode-${phoneCodeView}`}
-                  class={cn("mt-4", !welcomeAligned && stepCenteredBlockClass)}
+                  class={cn("mt-4", stepCenteredBlockClass)}
                 >
-                  {#if welcomeAligned}
+                  {#if welcomeScreen}
                     <!-- The welcome screen fits without scrolling, so the QR code takes what room is left, down to a size phones still scan. -->
                     <div class="w-full max-w-96" {@attach fitWidthToScroller(QR_FIT_BOUNDS)}>
                       <PairingQrCode {invitation} view={phoneCodeView} onExpired={() => void showInvitation()} />
@@ -1085,9 +1083,9 @@ import RefreshCwOff from "@lucide/svelte/icons/refresh-cw-off";
   {/snippet}
   {#if presentation === "onboarding" && status?.enrolled !== true}
     <!-- A phone title is narrower and balanced, so it wraps into two even lines instead of one line twice as wide as the panel
-         below it; a desktop title sits where every welcome screen has its own. -->
-    <h1 class={welcomeAligned
-      ? "mb-3 text-2xl leading-tight font-semibold tracking-tight text-balance text-foreground @min-[560px]:text-3xl @min-[860px]:text-4xl"
+         below it; a desktop title starts as high as every welcome screen title and keeps its size. -->
+    <h1 class={welcomeScreen
+      ? "mx-auto mb-3 max-w-3xl text-center text-2xl leading-tight font-semibold tracking-tight text-balance text-foreground @min-[560px]:text-3xl @min-[860px]:text-4xl"
       : "mx-auto mb-2 max-w-2xl text-center text-2xl leading-snug font-semibold text-balance text-foreground min-[560px]:text-3xl"}>
       {#if platform === "android"}
         <!-- The phone title ends its first line on the possessive, so both sources share the second line. -->
@@ -1195,7 +1193,6 @@ import RefreshCwOff from "@lucide/svelte/icons/refresh-cw-off";
         {/if}
       {:else}
         <DeviceAddedSuccess
-          align={welcomeAligned ? "start" : "center"}
           device={status.peerLabel ?? t(platform === "android" ? "syncDevices.desktopDevice" : "syncDevices.androidDevice")}
         />
       {/if}
@@ -1240,7 +1237,6 @@ import RefreshCwOff from "@lucide/svelte/icons/refresh-cw-off";
         bind:this={onboardingSteps}
         bind:serverBusy={onboardingServerBusy}
         source={onboardingSource === "phone" ? null : onboardingSource}
-        align="start"
         busy={busy === "pair"}
         {enrollmentCode}
         error={codeError}
@@ -1410,7 +1406,7 @@ import RefreshCwOff from "@lucide/svelte/icons/refresh-cw-off";
     </p>
   {/if}
   {#if notice && presentation !== "control" && presentation !== "onboarding"}<p role="status" class="px-1 text-[0.8rem] leading-5 text-muted-foreground">{notice}</p>{/if}
-  {#if error && !errorShownInPlace}<Notice class={`px-1 text-[0.8rem] leading-5 ${presentation === "onboarding" && !welcomeAligned ? "justify-center" : ""}`} message={error} />{/if}
+  {#if error && !errorShownInPlace}<Notice class={`px-1 text-[0.8rem] leading-5 ${presentation === "onboarding" ? "justify-center" : ""}`} message={error} />{/if}
 </section>
 
 {#if desktopQrAvailable && platform === "desktop" && presentation === "settings" && addDialog && status}

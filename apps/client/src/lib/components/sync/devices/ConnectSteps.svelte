@@ -55,7 +55,6 @@
     onEdit,
     onServerActivated,
     loading = false,
-    align = "center",
     actions,
     children,
   }: {
@@ -90,8 +89,6 @@
      * the first view appears complete and only switches between sources animate.
      */
     loading?: boolean;
-    /** Whether the steps center in the panel or line up on its start edge, as on the desktop welcome screen. */
-    align?: "center" | "start";
   } = $props();
 
   /** The command an anchor server operator runs to print a setup code. */
@@ -147,8 +144,6 @@
         : source === "server" && serverCode.trim() !== "" && (!useKit || kit.trim() !== "")),
   );
   const fieldHeight = mobile ? "h-11" : "h-8";
-  /** The column the steps and their buttons share. */
-  const stepsColumn = $derived(align === "start" ? "w-full max-w-xl min-w-0" : "mx-auto w-full max-w-md min-w-0");
 
   /** Focuses the code field of the shown source once it is on screen. */
   export async function focusField(): Promise<void> {
@@ -349,7 +344,7 @@
   <!-- svelte-ignore a11y_interactive_supports_focus -->
   <div id={panelId} role="tabpanel" aria-labelledby={labelledBy} class={cn("relative", footerShown && "pb-14")} onkeydown={submitOnEnter}>
     {#if source === "computer"}
-      <div in:swapIn={swap} out:swapOut={swap} class={stepsColumn}>
+      <div in:swapIn={swap} out:swapOut={swap} class="mx-auto w-full max-w-md min-w-0">
         <ol class="flex flex-col">
           <!-- A phone may be the first device with Ganbaru, so its steps start with installing the desktop app. -->
           {#if mobile}
@@ -411,7 +406,7 @@
         {/if}
       </div>
     {:else if source === "server"}
-      <div in:swapIn={swap} out:swapOut={swap} class={stepsColumn}>
+      <div in:swapIn={swap} out:swapOut={swap} class="mx-auto w-full max-w-md min-w-0">
         <ol class="flex flex-col">
           <NumberedStep number={1} total={3}>
             <p class="min-w-0 flex-1 pt-0.5 pb-4 text-sm leading-5 text-foreground">
@@ -527,7 +522,7 @@
     <div
       in:fade={{ delay: swap.fadeInDelayMs, duration: swap.fadeInMs }}
       out:fade={{ duration: swap.fadeOutMs }}
-      class={cn("absolute inset-x-0 bottom-0 flex h-14 items-end justify-end gap-2", align === "start" ? "max-w-xl" : "mx-auto max-w-md")}
+      class="absolute inset-x-0 bottom-0 mx-auto flex h-14 max-w-md items-end justify-end gap-2"
     >
       {@render actions?.()}
       <button

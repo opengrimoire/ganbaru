@@ -107,8 +107,6 @@
   /** Bumped to start a fresh scanner after a scanned pairing code was used. */
   let scanAttempt = $state(0);
   let cameraFailed = $state(false);
-  /** Whether the user chose the camera, so it starts at once instead of waiting for a tap in the preview. */
-  let scanChosen = $state(false);
   const anyBusy = $derived(busy || serverBusy);
   /** A scanner submits on its own, so the submit button shows only beside a code field. */
   const footerShown = $derived(source !== null && !scanning[source]);
@@ -154,7 +152,6 @@
   function showScanner(which: ConnectSource, on: boolean, focus = true): void {
     if (anyBusy || scanning[which] === on) return;
     scanning[which] = on;
-    if (on) scanChosen = true;
     cameraFailed = false;
     if (!on && focus) void focusField();
   }
@@ -270,7 +267,7 @@
       {#if which === "computer"}
         {#key scanAttempt}
           <MobilePairingScanner
-            startOnRequest={!scanChosen}
+            startOnRequest
             disabled={busy}
             onInvitation={scannedPairing}
             onError={(cause) => cameraUnavailable("computer", cause)}
@@ -278,7 +275,7 @@
         {/key}
       {:else}
         <MobilePairingScanner
-          startOnRequest={!scanChosen}
+          startOnRequest
           decode={decodeServerSetupQr}
           label={t("syncDevices.serverConnect.scan")}
           disabled={serverBusy}

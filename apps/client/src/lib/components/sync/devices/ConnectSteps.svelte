@@ -372,9 +372,7 @@
           </NumberedStep>
         </ol>
         {#if busy && enrollmentCode}
-          <div class="mt-5">
-            <EnrollmentCodeWaiting code={enrollmentCode} />
-          </div>
+          <EnrollmentCodeWaiting code={enrollmentCode} />
         {/if}
       </div>
     {:else if source === "server"}

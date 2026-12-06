@@ -55,6 +55,7 @@
     onEdit,
     onServerActivated,
     loading = false,
+    align = "center",
     actions,
     children,
   }: {
@@ -89,6 +90,8 @@
      * the first view appears complete and only switches between sources animate.
      */
     loading?: boolean;
+    /** Whether the steps center in the panel or line up on its start edge, as on the desktop welcome screen. */
+    align?: "center" | "start";
   } = $props();
 
   /** The command an anchor server operator runs to print a setup code. */
@@ -115,6 +118,8 @@
   /** Bumped to start a fresh scanner after a scanned pairing code was used. */
   let scanAttempt = $state(0);
   let cameraFailed = $state(false);
+  /** Whether the user chose the camera, so it starts at once instead of waiting for a tap in the preview. */
+  let scanChosen = $state(false);
   /** Sources, the kit field, and messages fade while the panel eases to its new height, so it never jumps. */
   const swap = smoothSwapTiming();
   /** Whether height changes jump; it stays set for the frame that lays out the content that ended the loading. */
@@ -142,6 +147,8 @@
         : source === "server" && serverCode.trim() !== "" && (!useKit || kit.trim() !== "")),
   );
   const fieldHeight = mobile ? "h-11" : "h-8";
+  /** The column the steps and their buttons share. */
+  const stepsColumn = $derived(align === "start" ? "w-full max-w-xl min-w-0" : "mx-auto w-full max-w-md min-w-0");
 
   /** Focuses the code field of the shown source once it is on screen. */
   export async function focusField(): Promise<void> {
@@ -177,6 +184,7 @@
   function showScanner(which: ConnectSource, on: boolean, focus = true): void {
     if (anyBusy || scanning[which] === on) return;
     scanning[which] = on;
+    if (on) scanChosen = true;
     cameraFailed = false;
     if (!on && focus) void focusField();
   }
@@ -292,6 +300,7 @@
       {#if which === "computer"}
         {#key scanAttempt}
           <MobilePairingScanner
+            startOnRequest={!scanChosen}
             disabled={busy}
             onInvitation={scannedPairing}
             onError={(cause) => cameraUnavailable("computer", cause)}
@@ -299,6 +308,7 @@
         {/key}
       {:else}
         <MobilePairingScanner
+          startOnRequest={!scanChosen}
           decode={decodeServerSetupQr}
           label={t("syncDevices.serverConnect.scan")}
           disabled={serverBusy}
@@ -339,7 +349,7 @@
   <!-- svelte-ignore a11y_interactive_supports_focus -->
   <div id={panelId} role="tabpanel" aria-labelledby={labelledBy} class={cn("relative", footerShown && "pb-14")} onkeydown={submitOnEnter}>
     {#if source === "computer"}
-      <div in:swapIn={swap} out:swapOut={swap} class="mx-auto w-full max-w-md min-w-0">
+      <div in:swapIn={swap} out:swapOut={swap} class={stepsColumn}>
         <ol class="flex flex-col">
           <!-- A phone may be the first device with Ganbaru, so its steps start with installing the desktop app. -->
           {#if mobile}
@@ -401,7 +411,7 @@
         {/if}
       </div>
     {:else if source === "server"}
-      <div in:swapIn={swap} out:swapOut={swap} class="mx-auto w-full max-w-md min-w-0">
+      <div in:swapIn={swap} out:swapOut={swap} class={stepsColumn}>
         <ol class="flex flex-col">
           <NumberedStep number={1} total={3}>
             <p class="min-w-0 flex-1 pt-0.5 pb-4 text-sm leading-5 text-foreground">
@@ -517,7 +527,7 @@
     <div
       in:fade={{ delay: swap.fadeInDelayMs, duration: swap.fadeInMs }}
       out:fade={{ duration: swap.fadeOutMs }}
-      class="absolute inset-x-0 bottom-0 mx-auto flex h-14 max-w-md items-end justify-end gap-2"
+      class={cn("absolute inset-x-0 bottom-0 flex h-14 items-end justify-end gap-2", align === "start" ? "max-w-xl" : "mx-auto max-w-md")}
     >
       {@render actions?.()}
       <button

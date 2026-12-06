@@ -9,6 +9,7 @@
   import { cn } from "$lib/utils";
   import { completeAddDeviceOnboarding } from "$lib/sync/add-device-onboarding";
   import { getActiveVaultInfo } from "$lib/vault/state";
+  import { WELCOME_COLUMN_CLASS, WELCOME_TOP_PADDING_CLASS } from "$lib/vault/welcome-layout";
   import OnboardingNav, {
     type OnboardingNavNotice,
     type OnboardingNavPrimary,
@@ -125,17 +126,12 @@
 </script>
 
 <div class="@container flex h-full flex-col" data-add-device-onboarding={platform}>
-  <!-- The content hangs from the top, so the source choices in the title stay put while the panel below changes height. Android starts
-       it higher so the tallest panel fits a phone screen without scrolling. -->
-  <section
-    class={cn(
-      "min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-4 pb-6 min-[560px]:px-8",
-      platform === "android" ? "pt-[max(2rem,7vh)]" : "pt-[max(2rem,12vh)]",
-    )}
-  >
+  <!-- The content hangs from the top, so the source choices in the title stay put while the panel below changes height. A desktop puts the title
+       where every welcome screen has it; Android starts it higher so the tallest panel fits a phone screen without scrolling. -->
+  <section class="min-h-0 flex-1 overflow-x-hidden overflow-y-auto">
     <div class={platform === "desktop"
-      ? "mx-auto flex w-full max-w-4xl flex-col gap-3"
-      : "mx-auto flex w-full max-w-md flex-col gap-3"}>
+      ? cn(WELCOME_COLUMN_CLASS, WELCOME_TOP_PADDING_CLASS, "flex flex-col gap-3 pb-6")
+      : "mx-auto flex w-full max-w-md flex-col gap-3 px-4 pt-[max(2rem,7vh)] pb-6 min-[560px]:px-8"}>
       <SyncDevicesPanel
         {platform}
         {initialInvitation}

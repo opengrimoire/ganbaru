@@ -82,7 +82,7 @@
   {:else}
     <svg
       viewBox={`${-quietZoneModules} ${-quietZoneModules} ${invitation.qr.width + quietZoneModules * 2} ${invitation.qr.width + quietZoneModules * 2}`}
-      class="aspect-square w-full max-w-80 bg-white"
+      class="aspect-square w-full bg-white"
       role="img"
       aria-label={t("syncDevices.qrAlt")}
       shape-rendering="crispEdges"

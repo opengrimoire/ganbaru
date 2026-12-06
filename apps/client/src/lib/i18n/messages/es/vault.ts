@@ -312,6 +312,7 @@ export const syncDevices = {
   refreshesIn: (time: string) => `El código se renueva en ${time}`,
   refreshingCode: "Renovando código...",
   scanQr: "Escanear código QR de la computadora",
+  cameraAllow: "Usar cámara",
   cameraStarting: "Iniciando cámara",
   cameraFailed: "No se pudo iniciar la cámara.",
   codeMode: {

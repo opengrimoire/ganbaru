@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-copyAudioDocument"
+description = "Enables the copyAudioDocument command without any pre-configured scope."
+commands.allow = ["copyAudioDocument"]
+
+[[permission]]
+identifier = "deny-copyAudioDocument"
+description = "Denies the copyAudioDocument command without any pre-configured scope."
+commands.deny = ["copyAudioDocument"]

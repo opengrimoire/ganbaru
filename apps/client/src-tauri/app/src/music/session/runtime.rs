@@ -21,7 +21,7 @@ use tokio::sync::{mpsc, oneshot};
 #[cfg(desktop)]
 mod completion;
 mod context;
-#[cfg(desktop)]
+#[cfg(not(target_os = "ios"))]
 mod context_soundscape;
 mod delivery;
 mod focus;
@@ -122,7 +122,7 @@ struct Owner {
     #[cfg(desktop)]
     completion_duck: Option<completion::CompletionDuck>,
     /// Music volume setting last pushed to the soundscape engine, which plays relative to it.
-    #[cfg(desktop)]
+    #[cfg(not(target_os = "ios"))]
     soundscape_master: Option<f64>,
 }
 
@@ -135,7 +135,7 @@ fn now_ms() -> i64 {
 }
 
 /// Fence manual background starts and recovery against the current native vault lifecycle.
-#[cfg(desktop)]
+#[cfg(not(target_os = "ios"))]
 pub(crate) fn background_output_guard(
     app: &tauri::AppHandle,
 ) -> Result<Box<dyn Fn() -> bool + Send>, String> {
@@ -218,7 +218,7 @@ pub(crate) fn setup(app: &tauri::AppHandle) {
             lifecycle,
             #[cfg(desktop)]
             completion_duck: None,
-            #[cfg(desktop)]
+            #[cfg(not(target_os = "ios"))]
             soundscape_master: None,
         };
         let mut interval = tokio::time::interval(OBSERVATION_INTERVAL);
@@ -1219,7 +1219,7 @@ impl Owner {
                 });
             result = result.and(stopped);
         }
-        #[cfg(desktop)]
+        #[cfg(not(target_os = "ios"))]
         {
             result = result.and(self.stop_context_soundscape().await);
         }
@@ -1293,8 +1293,9 @@ impl Owner {
             })?;
             crate::tray::publish_music_session(&self.app, &snapshot)
                 .map_err(|error| MusicLibraryError::runtime("publish Music tray", error))?;
-            self.push_soundscape_master();
         }
+        #[cfg(not(target_os = "ios"))]
+        self.push_soundscape_master();
         self.subscriptions.publish(snapshot);
         self.subscriptions.flush(now_ms());
         Ok(())
@@ -1302,7 +1303,7 @@ impl Owner {
 
     /// Keeps the soundscape at its preset level relative to the Music volume setting, which applies
     /// even while Music is paused or empty; mute silences both.
-    #[cfg(desktop)]
+    #[cfg(not(target_os = "ios"))]
     fn push_soundscape_master(&mut self) {
         let master = if self.state.muted {
             0.0
@@ -1331,7 +1332,7 @@ impl Owner {
     ///
     /// The Music state is already installed here, so an unreadable preference leaves the
     /// soundscape alone instead of failing the Music change.
-    #[cfg(desktop)]
+    #[cfg(not(target_os = "ios"))]
     async fn follow_music_with_soundscape(&self, prior: SessionStatus) {
         let playing = |status| matches!(status, SessionStatus::Playing | SessionStatus::Loading);
         if playing(prior) && self.state.status == SessionStatus::Paused {

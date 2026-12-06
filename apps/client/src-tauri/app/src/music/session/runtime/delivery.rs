@@ -11,7 +11,7 @@ impl Owner {
     ) -> MusicLibraryResult<()> {
         let queue_changed = next.queue_revision != self.state.queue_revision
             || next.session_id != self.state.session_id;
-        #[cfg(desktop)]
+        #[cfg(not(target_os = "ios"))]
         let prior_status = self.state.status;
         self.state = next;
         #[cfg(desktop)]
@@ -89,7 +89,7 @@ impl Owner {
                 break;
             }
         }
-        #[cfg(desktop)]
+        #[cfg(not(target_os = "ios"))]
         self.follow_music_with_soundscape(prior_status).await;
         self.publish(queue_changed)?;
         Ok(())

@@ -133,19 +133,19 @@ string_enum!(MusicIntendedUse {
     Relaxation => "relaxation",
     Energizing => "energizing",
 });
-#[cfg(desktop)]
+#[cfg(not(target_os = "ios"))]
 string_enum!(MusicSoundscapeSourceKind {
     GeneratedNoise => "generated-noise",
     LocalLoop => "local-loop",
     BundledLoop => "bundled-loop",
 });
-#[cfg(desktop)]
+#[cfg(not(target_os = "ios"))]
 string_enum!(MusicGeneratedNoiseKind {
     White => "white",
     Pink => "pink",
     Brown => "brown",
 });
-#[cfg(desktop)]
+#[cfg(not(target_os = "ios"))]
 string_enum!(MusicSoundscapeAvailability {
     Available => "available",
     Missing => "missing",
@@ -655,7 +655,7 @@ pub struct MusicRecentSelection {
     pub selected_at_ms: i64,
 }
 
-#[cfg(desktop)]
+#[cfg(not(target_os = "ios"))]
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MusicSoundscapeDefinition {
@@ -672,7 +672,7 @@ pub struct MusicSoundscapeDefinition {
     pub version: i64,
 }
 
-#[cfg(desktop)]
+#[cfg(not(target_os = "ios"))]
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MusicSoundscapeWrite {
@@ -688,7 +688,7 @@ pub struct MusicSoundscapeWrite {
 }
 
 /// One sound in a preset and the share of the preset level it plays at.
-#[cfg(desktop)]
+#[cfg(not(target_os = "ios"))]
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MusicSoundscapePresetSound {
@@ -698,7 +698,7 @@ pub struct MusicSoundscapePresetSound {
 }
 
 /// A named, ordered mix of soundscape sounds, the only thing a soundscape plays.
-#[cfg(desktop)]
+#[cfg(not(target_os = "ios"))]
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MusicSoundscapePreset {
@@ -715,7 +715,7 @@ pub struct MusicSoundscapePreset {
     pub version: i64,
 }
 
-#[cfg(desktop)]
+#[cfg(not(target_os = "ios"))]
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MusicSoundscapePresetWrite {
@@ -728,7 +728,7 @@ pub struct MusicSoundscapePresetWrite {
     pub updated_at_ms: i64,
 }
 
-#[cfg(desktop)]
+#[cfg(not(target_os = "ios"))]
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MusicSoundscapeState {
@@ -740,7 +740,7 @@ pub struct MusicSoundscapeState {
     pub version: i64,
 }
 
-#[cfg(desktop)]
+#[cfg(not(target_os = "ios"))]
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MusicSoundscapeStateWrite {

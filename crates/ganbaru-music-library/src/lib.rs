@@ -31,9 +31,9 @@ pub mod relink;
 mod rows;
 pub mod search;
 pub mod session;
-#[cfg(desktop)]
+#[cfg(not(target_os = "ios"))]
 pub mod soundscape_presets;
-#[cfg(desktop)]
+#[cfg(not(target_os = "ios"))]
 pub mod soundscapes;
 pub mod source_lifecycle;
 pub mod sync_apply;

@@ -319,6 +319,30 @@
           "markdownDescription": "Denies the attachSession command without any pre-configured scope."
         },
         {
+          "description": "Enables the attachSoundscape command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-attachSoundscape",
+          "markdownDescription": "Enables the attachSoundscape command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the attachSoundscape command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-attachSoundscape",
+          "markdownDescription": "Denies the attachSoundscape command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the copyAudioDocument command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-copyAudioDocument",
+          "markdownDescription": "Enables the copyAudioDocument command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the copyAudioDocument command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-copyAudioDocument",
+          "markdownDescription": "Denies the copyAudioDocument command without any pre-configured scope."
+        },
+        {
           "description": "Enables the pickArtworkFile command without any pre-configured scope.",
           "type": "string",
           "const": "allow-pickArtworkFile",
@@ -329,6 +353,18 @@
           "type": "string",
           "const": "deny-pickArtworkFile",
           "markdownDescription": "Denies the pickArtworkFile command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the pickAudioDocument command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-pickAudioDocument",
+          "markdownDescription": "Enables the pickAudioDocument command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the pickAudioDocument command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-pickAudioDocument",
+          "markdownDescription": "Denies the pickAudioDocument command without any pre-configured scope."
         },
         {
           "description": "Enables the pickMediaTree command without any pre-configured scope.",
@@ -355,6 +391,18 @@
           "markdownDescription": "Denies the probe command without any pre-configured scope."
         },
         {
+          "description": "Enables the releaseAudioDocument command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-releaseAudioDocument",
+          "markdownDescription": "Enables the releaseAudioDocument command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the releaseAudioDocument command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-releaseAudioDocument",
+          "markdownDescription": "Denies the releaseAudioDocument command without any pre-configured scope."
+        },
+        {
           "description": "Enables the scanMediaTree command without any pre-configured scope.",
           "type": "string",
           "const": "allow-scanMediaTree",
@@ -365,6 +413,18 @@
           "type": "string",
           "const": "deny-scanMediaTree",
           "markdownDescription": "Denies the scanMediaTree command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the updateSoundscape command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-updateSoundscape",
+          "markdownDescription": "Enables the updateSoundscape command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the updateSoundscape command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-updateSoundscape",
+          "markdownDescription": "Denies the updateSoundscape command without any pre-configured scope."
         },
         {
           "description": "Enables the youtubeBounds command without any pre-configured scope.",

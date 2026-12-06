@@ -2,6 +2,7 @@ package org.opengrimoire.ganbaru.mobile.media
 
 import android.app.PendingIntent
 import android.content.Intent
+import android.media.AudioManager
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -78,6 +79,22 @@ class MusicPlaybackService : MediaSessionService() {
     player.repeatMode = Player.REPEAT_MODE_OFF
     player.addListener(object : Player.Listener {
       override fun onEvents(player: Player, events: Player.Events) { reportObservation() }
+
+      // The soundscape plays beside Music without its own focus while Music plays, so Music's
+      // focus changes are passed on to it.
+      override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+        SoundscapePlayback.musicPlayingChanged(playWhenReady)
+        if (!playWhenReady && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS) {
+          SoundscapePlayback.musicFocusChanged(AudioManager.AUDIOFOCUS_LOSS)
+        }
+      }
+
+      override fun onPlaybackSuppressionReasonChanged(reason: Int) {
+        val transientLoss = reason == Player.PLAYBACK_SUPPRESSION_REASON_TRANSIENT_AUDIO_FOCUS_LOSS
+        SoundscapePlayback.musicFocusChanged(
+          if (transientLoss) AudioManager.AUDIOFOCUS_LOSS_TRANSIENT else AudioManager.AUDIOFOCUS_GAIN,
+        )
+      }
     })
     val sessionBuilder = MediaSession.Builder(this, SessionControls(player))
     packageManager.getLaunchIntentForPackage(packageName)?.let { launchIntent ->
@@ -279,6 +296,7 @@ class MusicPlaybackService : MediaSessionService() {
 
   override fun onDestroy() {
     main.removeCallbacks(observer)
+    SoundscapePlayback.musicPlayingChanged(false)
     destroyed = true
     desiredAutoplay = false
     sourcePhase = SourcePhase.Idle

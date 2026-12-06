@@ -10,6 +10,11 @@ fn main() {
         "youtubeBounds",
         "youtubePost",
         "youtubeClose",
+        "pickAudioDocument",
+        "copyAudioDocument",
+        "releaseAudioDocument",
+        "attachSoundscape",
+        "updateSoundscape",
     ])
     .android_path("android")
     .build();

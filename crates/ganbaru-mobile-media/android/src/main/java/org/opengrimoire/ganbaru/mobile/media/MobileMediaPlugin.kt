@@ -7,6 +7,7 @@ import android.net.Uri
 import android.os.Environment
 import android.os.SystemClock
 import android.provider.DocumentsContract
+import android.provider.OpenableColumns
 import android.util.Base64
 import androidx.activity.result.ActivityResult
 import app.tauri.annotation.ActivityCallback
@@ -18,6 +19,8 @@ import app.tauri.plugin.Channel
 import app.tauri.plugin.JSArray
 import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
+import java.io.File
+import java.io.FileOutputStream
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -95,6 +98,23 @@ internal class ArtworkArgs {
   lateinit var path: String
   var embedded: Boolean = false
   var maxBytes: Long = 0
+}
+
+@InvokeArg
+internal class CopyAudioDocumentArgs {
+  lateinit var uri: String
+  lateinit var path: String
+  var maxBytes: Long = 0
+}
+
+@InvokeArg
+internal class AudioDocumentArgs {
+  lateinit var uri: String
+}
+
+@InvokeArg
+internal class SoundscapeStatusArgs {
+  lateinit var status: String
 }
 
 private data class PendingTreePick(
@@ -179,6 +199,7 @@ class MobileMediaPlugin(private val activity: Activity) : Plugin(activity) {
   private val pendingTreePick = PendingPicker<PendingTreePick>("A music folder picker is already active")
   private val pickedTreeScans = PickedTreeScanCache<JSObject>(PICKED_TREE_REUSE_WINDOW_MS) { SystemClock.elapsedRealtime() }
   private val pendingArtworkPick = AtomicBoolean(false)
+  private val pendingAudioPick = AtomicBoolean(false)
 
   @Command
   fun probe(invoke: Invoke) {
@@ -326,6 +347,161 @@ class MobileMediaPlugin(private val activity: Activity) : Plugin(activity) {
     } catch (error: Exception) {
       invoke.reject(error.message ?: "Android could not preserve access to the selected artwork")
     }
+  }
+
+  @Command
+  fun pickAudioDocument(invoke: Invoke) {
+    if (!pendingAudioPick.compareAndSet(false, true)) {
+      invoke.reject("An audio file picker is already active")
+      return
+    }
+    val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+      addCategory(Intent.CATEGORY_OPENABLE)
+      type = "audio/*"
+      addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+      addFlags(Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+    }
+    try {
+      startActivityForResult(invoke, intent, "pickAudioDocumentResult")
+    } catch (error: Exception) {
+      pendingAudioPick.set(false)
+      invoke.reject(error.message ?: "Android could not open the audio file picker")
+    }
+  }
+
+  @ActivityCallback
+  fun pickAudioDocumentResult(invoke: Invoke, result: ActivityResult) {
+    pendingAudioPick.set(false)
+    if (result.resultCode == Activity.RESULT_CANCELED) {
+      invoke.resolve(JSObject().apply { put("document", null) })
+      return
+    }
+    val uri = result.data?.data
+    if (result.resultCode != Activity.RESULT_OK || uri == null) {
+      invoke.reject("The selected audio file is unavailable")
+      return
+    }
+    Thread {
+      try {
+        requireForeignAudioDocument(uri)
+        activity.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        invoke.resolve(JSObject().apply { put("document", describeAudioDocument(uri)) })
+      } catch (error: Exception) {
+        invoke.reject(error.message ?: "Android could not preserve access to the selected audio file")
+      }
+    }.start()
+  }
+
+  /** Refuses anything but a `content` document served by another app, so a pick never reads app files. */
+  @Suppress("DEPRECATION")
+  private fun requireForeignAudioDocument(uri: Uri) {
+    val providerPackage = uri.authority?.let { authority ->
+      activity.packageManager.resolveContentProvider(authority, 0)?.packageName
+    }
+    require(uri.scheme == "content" && providerPackage != null && providerPackage != activity.packageName) {
+      "The selected audio file is unavailable"
+    }
+  }
+
+  /** Names, sizes, and types a picked audio document from its provider's columns. */
+  private fun describeAudioDocument(uri: Uri): JSObject {
+    var displayName: String? = null
+    var sizeBytes: Long? = null
+    activity.contentResolver.query(
+      uri,
+      arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
+      null,
+      null,
+      null,
+    )?.use { cursor ->
+      if (cursor.moveToFirst()) {
+        val nameColumn = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+        val sizeColumn = cursor.getColumnIndex(OpenableColumns.SIZE)
+        if (nameColumn >= 0 && !cursor.isNull(nameColumn)) displayName = cursor.getString(nameColumn)
+        if (sizeColumn >= 0 && !cursor.isNull(sizeColumn)) sizeBytes = cursor.getLong(sizeColumn).takeIf { it >= 0 }
+      }
+    }
+    return JSObject().apply {
+      put("uri", uri.toString())
+      put("displayName", displayName ?: uri.lastPathSegment ?: "")
+      put("mimeType", activity.contentResolver.getType(uri))
+      put("sizeBytes", sizeBytes)
+    }
+  }
+
+  @Command
+  fun copyAudioDocument(invoke: Invoke) {
+    val args = invoke.parseArgs(CopyAudioDocumentArgs::class.java)
+    Thread {
+      try {
+        require(args.maxBytes > 0) { "Audio copy size limit is invalid" }
+        val uri = Uri.parse(args.uri)
+        requireForeignAudioDocument(uri)
+        val granted = activity.contentResolver.persistedUriPermissions.any { it.uri == uri && it.isReadPermission }
+        check(granted) { "Ganbaru has no lasting access to the selected audio file" }
+        val target = File(args.path).canonicalFile
+        val privateRoot = activity.dataDir.canonicalFile
+        require(target.path.startsWith(privateRoot.path + File.separator)) { "Audio copies stay in the app's private storage" }
+        val folder = checkNotNull(target.parentFile) { "Audio copy folder is missing" }
+        val partial = File(folder, ".${target.name}.partial")
+        try {
+          copyBounded(uri, partial, args.maxBytes)
+          check(partial.renameTo(target)) { "Android could not finish the audio copy" }
+        } finally {
+          partial.delete()
+        }
+        invoke.resolve()
+      } catch (error: Exception) {
+        invoke.reject(error.message ?: "Android could not copy the selected audio file")
+      }
+    }.start()
+  }
+
+  /** Copies [uri] into [target], refusing a document longer than [maxBytes]. */
+  private fun copyBounded(uri: Uri, target: File, maxBytes: Long) {
+    val input = checkNotNull(activity.contentResolver.openInputStream(uri)) { "The selected audio file is unavailable" }
+    input.use { source ->
+      FileOutputStream(target).use { sink ->
+        val buffer = ByteArray(64 * 1024)
+        var copied = 0L
+        while (true) {
+          val read = source.read(buffer)
+          if (read < 0) break
+          copied += read
+          check(copied <= maxBytes) { "The selected audio file is too large for a background loop" }
+          sink.write(buffer, 0, read)
+        }
+        sink.fd.sync()
+      }
+    }
+  }
+
+  @Command
+  fun releaseAudioDocument(invoke: Invoke) {
+    val args = invoke.parseArgs(AudioDocumentArgs::class.java)
+    try {
+      activity.contentResolver.releasePersistableUriPermission(Uri.parse(args.uri), Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    } catch (_: SecurityException) {
+      // The access was already gone, which is the outcome the caller asked for.
+    }
+    invoke.resolve()
+  }
+
+  @Command
+  fun attachSoundscape(invoke: Invoke) {
+    try {
+      SoundscapePlayback.attach(invoke.parseArgs(AttachSessionArgs::class.java).channel)
+      invoke.resolve()
+    } catch (error: Exception) { invoke.reject("Attach soundscape service: ${error.message}") }
+  }
+
+  @Command
+  fun updateSoundscape(invoke: Invoke) {
+    try {
+      val status = SoundscapeServiceStatus.parse(invoke.parseArgs(SoundscapeStatusArgs::class.java).status)
+      SoundscapePlayback.update(activity, status)
+      invoke.resolve()
+    } catch (error: Exception) { invoke.reject("Update soundscape service: ${error.message}") }
   }
 
   @Command

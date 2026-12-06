@@ -175,6 +175,36 @@ fn mobile_runtime_registers_portable_core_commands() {
 }
 
 #[test]
+fn mobile_runtime_answers_every_soundscape_command() {
+    for command in [
+        "music::music_pick_soundscape_file",
+        "music::library::commands::music_library_soundscapes",
+        "music::library::commands::music_library_soundscape_presets",
+        "music::library::commands::music_library_upsert_soundscape_preset",
+        "music::library::commands::music_library_remove_soundscape_preset",
+        "music::library::commands::music_library_set_soundscape_preset_level",
+        "music::library::commands::music_library_upsert_soundscape",
+        "music::library::commands::music_library_remove_soundscape",
+        "music::library::commands::music_library_soundscape_state",
+        "music::library::commands::music_library_update_soundscape_state",
+        "music::soundscape::music_soundscape_start",
+        "music::soundscape::music_soundscape_pause",
+        "music::soundscape::music_soundscape_resume",
+        "music::soundscape::music_soundscape_stop",
+        "music::soundscape::music_soundscape_set_preset_level",
+        "music::soundscape::music_soundscape_set_levels",
+        "music::soundscape::music_soundscape_recover",
+        "music::soundscape::music_soundscape_snapshot",
+        "music::soundscape_service::music_soundscape_watch",
+    ] {
+        assert!(
+            MOBILE_RUNTIME.contains(command),
+            "missing mobile soundscape command {command}"
+        );
+    }
+}
+
+#[test]
 fn mobile_runtime_excludes_desktop_only_commands() {
     for command in [
         "chat::send_commands::",
@@ -210,7 +240,6 @@ fn mobile_runtime_excludes_desktop_only_commands() {
         "notifications::desktop::show_event_notification",
         "notifications::desktop::show_project_task_notification",
         "projects::task_commands::projects_list_upcoming_task_reminders",
-        "soundscape::",
         "contacts::contacts_save_card_image",
         "tray::",
         "updates::updater_install_context",
@@ -230,16 +259,10 @@ fn mobile_runtime_excludes_desktop_only_commands() {
         "projects::icons::projects_icon_pick_image_file",
         "projects::icons::projects_icon_download_image_url",
         "projects::icons::projects_icon_asset_path",
-        "music::music_pick_soundscape_file",
         "music::media_server::music_register_artwork_asset",
         "music::music_reveal_local_file",
         "music::library::commands::music_library_create_relink_plan",
         "music::library::commands::music_library_preview_item_repair",
-        "music::library::commands::music_library_soundscapes",
-        "music::library::commands::music_library_soundscape_presets",
-        "music::library::commands::music_library_upsert_soundscape_preset",
-        "music::library::commands::music_library_remove_soundscape_preset",
-        "music::library::commands::music_library_set_soundscape_preset_level",
     ] {
         assert!(
             !MOBILE_RUNTIME.contains(command),

@@ -9,7 +9,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 /// Activation failures remain visible without pausing unrelated accepted playback.
-#[cfg(desktop)]
+#[cfg(not(target_os = "ios"))]
 #[derive(Clone, Debug)]
 pub enum ContextFailure {
     Calendar(String),
@@ -50,7 +50,7 @@ pub struct SessionPolicy {
     pub browser_host: bool,
     pub issue: Option<SessionIssue>,
     pub error: Option<String>,
-    #[cfg(desktop)]
+    #[cfg(not(target_os = "ios"))]
     pub context_error: Option<ContextFailure>,
     pub history: Vec<usize>,
     pub recent: Vec<String>,
@@ -71,7 +71,7 @@ pub struct SessionPolicy {
 
 impl SessionPolicy {
     fn project_error(&self) -> Option<String> {
-        #[cfg(desktop)]
+        #[cfg(not(target_os = "ios"))]
         if self.error.is_none()
             && let Some(error) = &self.context_error
         {
@@ -110,7 +110,7 @@ impl SessionPolicy {
             browser_host: false,
             issue: None,
             error: None,
-            #[cfg(desktop)]
+            #[cfg(not(target_os = "ios"))]
             context_error: None,
             history: Vec::new(),
             recent: Vec::new(),

@@ -461,6 +461,7 @@ commands.allow = [
   "music_soundscape_snapshot",
   "music_soundscape_start",
   "music_soundscape_stop",
+  "music_soundscape_watch",
   "music_unregister_hosted_media",
   "music_youtube_host_url",
   "music_youtube_metadata",

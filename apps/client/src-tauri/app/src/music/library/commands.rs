@@ -8,7 +8,7 @@ fn connection_error(error: String) -> MusicLibraryError {
 }
 
 /// Runs a library operation that opens, decodes, or walks local files on a blocking thread, so a slow or stalled path never holds an async runtime worker.
-#[cfg(desktop)]
+#[cfg(not(target_os = "ios"))]
 async fn run_file_work<T, F>(operation: F) -> MusicLibraryResult<T>
 where
     T: Send + 'static,
@@ -779,7 +779,7 @@ pub async fn music_library_upsert_source_collection(
     ganbaru_music_library::writes::upsert_source_collection(&pool, request).await
 }
 
-#[cfg(desktop)]
+#[cfg(not(target_os = "ios"))]
 #[tauri::command]
 pub async fn music_library_soundscapes(
     app: tauri::AppHandle,
@@ -796,7 +796,7 @@ pub async fn music_library_soundscapes(
 }
 
 /// The active vault ID with this device's local soundscape paths for it.
-#[cfg(desktop)]
+#[cfg(not(target_os = "ios"))]
 fn soundscape_paths(
     app: &tauri::AppHandle,
 ) -> MusicLibraryResult<(String, std::collections::BTreeMap<String, String>)> {
@@ -807,7 +807,7 @@ fn soundscape_paths(
     Ok((vault_id, paths))
 }
 
-#[cfg(desktop)]
+#[cfg(not(target_os = "ios"))]
 #[tauri::command]
 pub async fn music_library_soundscape_presets(
     app: tauri::AppHandle,
@@ -819,7 +819,7 @@ pub async fn music_library_soundscape_presets(
     ganbaru_music_library::soundscape_presets::presets(&pool).await
 }
 
-#[cfg(desktop)]
+#[cfg(not(target_os = "ios"))]
 #[tauri::command]
 pub async fn music_library_upsert_soundscape_preset(
     app: tauri::AppHandle,
@@ -832,7 +832,7 @@ pub async fn music_library_upsert_soundscape_preset(
     ganbaru_music_library::soundscape_presets::upsert(&pool, request).await
 }
 
-#[cfg(desktop)]
+#[cfg(not(target_os = "ios"))]
 #[tauri::command]
 pub async fn music_library_remove_soundscape_preset(
     app: tauri::AppHandle,
@@ -847,7 +847,7 @@ pub async fn music_library_remove_soundscape_preset(
 }
 
 /// Saves the level a preset plays at relative to the Music volume; the latest slider position wins.
-#[cfg(desktop)]
+#[cfg(not(target_os = "ios"))]
 #[tauri::command]
 pub async fn music_library_set_soundscape_preset_level(
     app: tauri::AppHandle,
@@ -868,7 +868,7 @@ pub async fn music_library_set_soundscape_preset_level(
     .await
 }
 
-#[cfg(desktop)]
+#[cfg(not(target_os = "ios"))]
 #[tauri::command]
 pub async fn music_library_upsert_soundscape(
     app: tauri::AppHandle,
@@ -884,16 +884,7 @@ pub async fn music_library_upsert_soundscape(
                 "must be a supported audio file",
             ));
         }
-        authorize_file(&app, local_path.clone(), "localPath").await?;
-        // Saving renews the grant so later picks do not evict a loop still in use.
-        let grant_app = app.clone();
-        let path = std::path::PathBuf::from(local_path);
-        tauri::async_runtime::spawn_blocking(move || {
-            crate::music::path_authority::grant_path(&grant_app, MusicPathKind::File, &path)
-        })
-        .await
-        .map_err(|error| MusicLibraryError::runtime("renew background audio grant", error))?
-        .map_err(|error| MusicLibraryError::runtime("renew background audio grant", error))?;
+        authorize_soundscape_file(&app, local_path).await?;
     }
     let pool = connect_sqlite(app.clone(), db_url)
         .await
@@ -912,11 +903,48 @@ pub async fn music_library_upsert_soundscape(
     {
         crate::music::soundscape_paths::set_path(&app, &vault_id, &saved.id, path)
             .map_err(|error| MusicLibraryError::runtime("save soundscape path", error))?;
+        #[cfg(target_os = "android")]
+        crate::music::soundscape_loops::prune(&app).await;
     }
     Ok(saved)
 }
 
+/// Admits a loop file the listener picked on this desktop and renews its grant, so later picks
+/// do not evict a loop still in use.
 #[cfg(desktop)]
+async fn authorize_soundscape_file(
+    app: &tauri::AppHandle,
+    local_path: &str,
+) -> MusicLibraryResult<()> {
+    authorize_file(app, local_path.to_string(), "localPath").await?;
+    let grant_app = app.clone();
+    let path = std::path::PathBuf::from(local_path);
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::music::path_authority::grant_path(&grant_app, MusicPathKind::File, &path)
+    })
+    .await
+    .map_err(|error| MusicLibraryError::runtime("renew background audio grant", error))?
+    .map_err(|error| MusicLibraryError::runtime("renew background audio grant", error))
+}
+
+/// Admits only this device's copy of a picked audio document.
+#[cfg(target_os = "android")]
+async fn authorize_soundscape_file(
+    app: &tauri::AppHandle,
+    local_path: &str,
+) -> MusicLibraryResult<()> {
+    let app = app.clone();
+    let path = std::path::PathBuf::from(local_path);
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::music::soundscape_loops::authorize(&app, &path)
+    })
+    .await
+    .map_err(|error| MusicLibraryError::runtime("check background audio file", error))?
+    .map(|_| ())
+    .map_err(|error| MusicLibraryError::validation("localPath", error))
+}
+
+#[cfg(not(target_os = "ios"))]
 #[tauri::command]
 pub async fn music_library_remove_soundscape(
     app: tauri::AppHandle,
@@ -931,10 +959,13 @@ pub async fn music_library_remove_soundscape(
         .map_err(connection_error)?;
     ganbaru_music_library::soundscapes::remove(&pool, &soundscape_id, expected_version).await?;
     crate::music::soundscape_paths::clear_path(&app, &vault_id, &soundscape_id)
-        .map_err(|error| MusicLibraryError::runtime("forget soundscape path", error))
+        .map_err(|error| MusicLibraryError::runtime("forget soundscape path", error))?;
+    #[cfg(target_os = "android")]
+    crate::music::soundscape_loops::prune(&app).await;
+    Ok(())
 }
 
-#[cfg(desktop)]
+#[cfg(not(target_os = "ios"))]
 #[tauri::command]
 pub async fn music_library_soundscape_state(
     app: tauri::AppHandle,
@@ -946,7 +977,7 @@ pub async fn music_library_soundscape_state(
     ganbaru_music_library::soundscapes::state(&pool).await
 }
 
-#[cfg(desktop)]
+#[cfg(not(target_os = "ios"))]
 #[tauri::command]
 pub async fn music_library_update_soundscape_state(
     app: tauri::AppHandle,

@@ -32,10 +32,14 @@ pub(crate) mod player;
 pub(crate) mod root_bindings;
 #[cfg(not(target_os = "ios"))]
 pub(crate) mod session;
-#[cfg(desktop)]
+#[cfg(not(target_os = "ios"))]
 pub(crate) mod soundscape;
-#[cfg(desktop)]
+#[cfg(any(target_os = "android", test))]
+pub(crate) mod soundscape_loops;
+#[cfg(not(target_os = "ios"))]
 pub(crate) mod soundscape_paths;
+#[cfg(target_os = "android")]
+pub(crate) mod soundscape_service;
 pub(crate) mod sync;
 #[cfg(not(target_os = "ios"))]
 pub(crate) mod youtube;
@@ -60,12 +64,12 @@ const MAX_ARTWORK_BYTES: u64 = 12 * 1024 * 1024;
 const MAX_INTERCHANGE_BYTES: u64 = 8 * 1024 * 1024;
 #[cfg(desktop)]
 static MEDIA_FOLDER_SCAN_GENERATION: AtomicU64 = AtomicU64::new(0);
-#[cfg(desktop)]
+#[cfg(not(target_os = "ios"))]
 const SOUNDSCAPE_AUDIO_EXTENSIONS: &[&str] = &["flac", "m4a", "mp3", "mp4", "oga", "ogg", "wav"];
 
 /// Reports whether a background audio path has an extension the soundscape engine accepts.
-#[cfg(desktop)]
-pub(crate) fn is_soundscape_audio_path(path: &Path) -> bool {
+#[cfg(not(target_os = "ios"))]
+pub(crate) fn is_soundscape_audio_path(path: &std::path::Path) -> bool {
     path.extension()
         .and_then(|extension| extension.to_str())
         .is_some_and(|extension| {
@@ -323,6 +327,14 @@ pub async fn music_pick_soundscape_file(app: tauri::AppHandle) -> Result<Option<
     .await
     .map_err(|error| format!("background audio picker failed: {error}"))??;
     Ok(selected.map(|path| path.to_string_lossy().into_owned()))
+}
+
+/// Lets the user pick an audio document and returns the path of this device's copy of it, or
+/// `None` when canceled.
+#[cfg(target_os = "android")]
+#[tauri::command]
+pub async fn music_pick_soundscape_file(app: tauri::AppHandle) -> Result<Option<String>, String> {
+    soundscape_loops::pick(&app).await
 }
 
 /// Lets the user pick an image and copies it into the active vault as managed artwork.

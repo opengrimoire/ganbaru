@@ -172,6 +172,44 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             music::music_detect_default_folder,
             music::music_pick_root_binding_folder,
             music::music_pick_artwork_file,
+            #[cfg(target_os = "android")]
+            music::library::commands::music_library_soundscapes,
+            #[cfg(target_os = "android")]
+            music::library::commands::music_library_soundscape_presets,
+            #[cfg(target_os = "android")]
+            music::library::commands::music_library_upsert_soundscape_preset,
+            #[cfg(target_os = "android")]
+            music::library::commands::music_library_remove_soundscape_preset,
+            #[cfg(target_os = "android")]
+            music::library::commands::music_library_set_soundscape_preset_level,
+            #[cfg(target_os = "android")]
+            music::library::commands::music_library_upsert_soundscape,
+            #[cfg(target_os = "android")]
+            music::library::commands::music_library_remove_soundscape,
+            #[cfg(target_os = "android")]
+            music::library::commands::music_library_soundscape_state,
+            #[cfg(target_os = "android")]
+            music::library::commands::music_library_update_soundscape_state,
+            #[cfg(target_os = "android")]
+            music::music_pick_soundscape_file,
+            #[cfg(target_os = "android")]
+            music::soundscape_service::music_soundscape_watch,
+            #[cfg(target_os = "android")]
+            music::soundscape::music_soundscape_start,
+            #[cfg(target_os = "android")]
+            music::soundscape::music_soundscape_pause,
+            #[cfg(target_os = "android")]
+            music::soundscape::music_soundscape_resume,
+            #[cfg(target_os = "android")]
+            music::soundscape::music_soundscape_stop,
+            #[cfg(target_os = "android")]
+            music::soundscape::music_soundscape_set_preset_level,
+            #[cfg(target_os = "android")]
+            music::soundscape::music_soundscape_set_levels,
+            #[cfg(target_os = "android")]
+            music::soundscape::music_soundscape_recover,
+            #[cfg(target_os = "android")]
+            music::soundscape::music_soundscape_snapshot,
             music::music_pick_and_read_interchange_file,
             music::music_artwork_data_url,
             music::music_artwork_asset_data_url,
@@ -672,6 +710,11 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             crate::sync::setup(app.handle());
             vault::automatic_backup::start(app.handle());
             music::setup_youtube_host(app.handle())?;
+            #[cfg(target_os = "android")]
+            {
+                tauri::Manager::manage(app, music::soundscape::SoundscapeEngineState::default());
+                music::soundscape_service::setup(app.handle());
+            }
             music::session::setup(app.handle());
             pomodoro::setup(app.handle());
             #[cfg(target_os = "android")]

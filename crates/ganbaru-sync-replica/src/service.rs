@@ -826,9 +826,11 @@ impl RuntimeState {
         for (device_id, answered) in dials {
             reach.dialed(&device_id, answered, now_ms);
         }
-        for (device_id, at_ms) in contacts {
-            reach.contacted(&device_id, at_ms);
+        for (device_id, at_ms) in &contacts {
+            reach.contacted(device_id, *at_ms);
         }
+        // TEMPORARY reachability debugging.
+        eprintln!("sync reach debug at {now_ms}: new hub contacts {contacts:?}, book {reach:?}");
         reach.clone()
     }
 

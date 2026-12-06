@@ -118,6 +118,14 @@ export function tasksExpanded(elapsed: number): boolean {
   return elapsed >= B.expandTap;
 }
 
+/** How long the expand chevron takes to turn, as its `transition-transform` runs at the default duration. */
+export const TASKS_CHEVRON_TURN_MS = 150;
+
+/** How far the new task's chevron has turned toward pointing down, from 0 to 1, from the tap that expands the task. */
+export function tasksChevronTurn(elapsed: number): number {
+  return easeInOutCubic(filmSpan(elapsed, B.expandTap, B.expandTap + TASKS_CHEVRON_TURN_MS));
+}
+
 /** Whether the add-subtask row's field is open: from its tap until the tap on the new task's status closes it. */
 export function tasksSubtaskAddActive(elapsed: number): boolean {
   return elapsed >= B.subtaskAddTap && elapsed < B.statusTap;

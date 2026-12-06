@@ -30,6 +30,7 @@
   import Check from "@lucide/svelte/icons/check";
   import ChevronDown from "@lucide/svelte/icons/chevron-down";
   import ChevronRight from "@lucide/svelte/icons/chevron-right";
+  import CornerDownLeft from "@lucide/svelte/icons/corner-down-left";
   import Columns3 from "@lucide/svelte/icons/columns-3";
   import Music from "@lucide/svelte/icons/eighth-notes";
   import Ellipsis from "@lucide/svelte/icons/ellipsis";
@@ -59,10 +60,10 @@
   import CollectionCell from "$lib/components/collections/CollectionCell.svelte";
   import CollectionPropertyIcon from "$lib/components/collections/CollectionPropertyIcon.svelte";
   import CollectionRow from "$lib/components/collections/CollectionRow.svelte";
+  import { createCollectionTextMeasurer, type CollectionTextMeasurer } from "$lib/components/collections/text-measure";
   import { collectionRowContentStart, collectionRowIndent } from "$lib/components/collections/row-expansion";
   import MusicPlaylistIcon from "$lib/components/music/builder/MusicPlaylistIcon.svelte";
   import AudioLinesXIcon from "$lib/components/music/soundscape/AudioLinesXIcon.svelte";
-  import ProfileAvatar from "$lib/components/profile/ProfileAvatar.svelte";
   import PriorityFlagIcon from "$lib/components/projects/PriorityFlagIcon.svelte";
   import ProjectStatusBadge from "$lib/components/projects/ProjectStatusBadge.svelte";
   import { projectListColumnKind } from "$lib/components/projects/list/property-kinds";
@@ -104,6 +105,9 @@
     projectTaskListGridTemplate,
     projectTaskListGutterWidth,
     projectTaskListLeadingGridTemplate,
+    projectTaskListNameTrackWidth,
+    type ProjectTaskListGridInput,
+    type ProjectTaskListTextStyle,
   } from "$lib/projects/list/view";
   import { DEFAULT_TASK_LIST_COLUMNS } from "$lib/projects/tasks/list-columns";
   import type { ProjectCoreTaskListColumn, ProjectStatus, ProjectStatusCategory } from "$lib/projects/types";
@@ -184,6 +188,7 @@
     tasksCaretOn,
     tasksCellHighlighted,
     tasksCellMenu,
+    tasksChevronTurn,
     tasksDraft,
     tasksExpanded,
     tasksListScroll,
@@ -236,6 +241,8 @@
   const MOBILE_ICON_SIZE = 16;
   /** The avatar size of the members section's rows. */
   const MEMBER_AVATAR_SIZE = 26;
+  /** The avatar size of the list's assignee and reviewer cells, as the people picker draws them there. */
+  const PEOPLE_CELL_AVATAR_SIZE = 20;
   /** A phone header icon button, as the project header draws it. */
   const MOBILE_CHROME_BUTTON_CLASS = "mobile-chrome-button flex w-(--mobile-chrome-column) shrink-0 items-center justify-center text-foreground";
 
@@ -312,9 +319,6 @@
   const timezoneLabel = getTimezoneInfo(timezone).acronym;
 
   const taskColumns: readonly ProjectCoreTaskListColumn[] = DEFAULT_TASK_LIST_COLUMNS;
-  const gridTemplate = projectTaskListGridTemplate(taskColumns);
-  const gridMinWidth = projectTaskListGridMinWidth(taskColumns);
-  const leadingGridTemplate = projectTaskListLeadingGridTemplate(taskColumns);
   const gutter = projectTaskListGutterWidth();
   const contentStart = collectionRowContentStart(gutter);
 
@@ -360,13 +364,8 @@
   let listHover = $state<ListHover>(NO_LIST_HOVER);
   /** Whether the status menu is open, for the added task or for its first subtask. */
   const statusMenuOpen = $derived(cellMenu === "status" || cellMenu === "subtaskStatus");
-  /**
-   * Whether a top-level task row shows its chevron: always on touch, as rows without hover do, and with a pointer while
-   * the row is hovered or, for the added task, once it is expanded.
-   */
-  function chevronShown(rowKey: string, added: boolean): boolean {
-    return mobileShell || listHover.row === rowKey || (added && taskExpanded);
-  }
+  /** How far the added task's chevron has turned toward pointing down, as the expand toggle turns it. */
+  const chevronTurn = $derived(tasksChevronTurn(tasksElapsed));
   const settingsShown = $derived(projectsSettingsShown(defaultsElapsed));
   const settingsOpen = $derived(projectsSettingsOpen(defaultsElapsed));
   const settingsScroll = $derived(projectsSettingsScroll(defaultsElapsed));
@@ -505,6 +504,46 @@
   let durationMenu = $state<HTMLDivElement>();
   let pomodoroMenu = $state<HTMLDivElement>();
   let playlistMenu = $state<HTMLDivElement>();
+  /** Measures cell text in the fonts the list renders, as the List view sizes its columns; replaced when fonts change. */
+  let measureTextPx = $state<CollectionTextMeasurer | undefined>(undefined);
+  $effect(() => {
+    const host = listViewport;
+    void preferences.fontFamilyId;
+    void preferences.fontScale;
+    if (!host) return;
+    const refresh = () => {
+      measureTextPx = createCollectionTextMeasurer(host);
+    };
+    refresh();
+    const fonts = typeof document === "undefined" ? undefined : document.fonts;
+    fonts?.addEventListener("loadingdone", refresh);
+    return () => fonts?.removeEventListener("loadingdone", refresh);
+  });
+
+  function measureTextRem(text: string, style: ProjectTaskListTextStyle): number | undefined {
+    if (!measureTextPx) return undefined;
+    const rootFontSize = rootRemPx();
+    return measureTextPx(text, style) / rootFontSize;
+  }
+
+  /** What the List view fits its columns to with no manual widths: the Novel project's labels, statuses, and dates. */
+  const gridInput = $derived<ProjectTaskListGridInput>({
+    columns: taskColumns,
+    statuses: PROJECTS_STATUS_ORDER.map(sceneStatus),
+    nameLabel: t("projects.list.name"),
+    sectionLabels: [t("projects.list.general")],
+    columnLabel: (column) => columnLabel(column as ProjectCoreTaskListColumn),
+    headerIcons: preferences.projectsShowPropertyIcons,
+    measureText: measureTextRem,
+    priorityLabels: PROJECTS_PRIORITY_ORDER.map(priorityName),
+    dateLabel: (_column, date) => projectListDateLabel(date, "locale", localization.locale, today),
+    emptyDateLabel: (column) => (column === "start" ? t("projects.detail.noDate") : t("projects.filters.noDueDate")),
+    today,
+  });
+  const gridTemplate = $derived(projectTaskListGridTemplate(gridInput));
+  const gridMinWidth = $derived(projectTaskListGridMinWidth(gridInput));
+  const leadingGridTemplate = $derived(projectTaskListLeadingGridTemplate(gridInput));
+  const nameTrackWidth = $derived(projectTaskListNameTrackWidth(gridInput));
   let listLayout = $state<ListLayout | null>(null);
   /** The list viewport's height and its content's, which grows as the scene on tasks adds rows. */
   let listHeights = $state<{ viewport: number; content: number } | null>(null);
@@ -732,7 +771,6 @@
   const paletteBg = $derived(calendarTokens["--cal-bg"]);
   const selectionBorder = $derived(contrastRatio(paletteBg, "#000000") >= contrastRatio(paletteBg, "#ffffff") ? "#000000" : "#ffffff");
 
-  const personName = $derived(preferences.profileDisplayName || t("projects.people.you"));
   /** The project's only member, as the members section names the person using this device. */
   const memberName = $derived(preferences.profileDisplayName.trim() || t("contacts.you"));
   const memberDetail = $derived(preferences.profileDisplayName.trim() ? t("contacts.you") : null);
@@ -908,8 +946,13 @@
   {#if mobileShell}<WelcomeTouch {opacity} {left} {top} />{/if}
 {/snippet}
 
+<!-- An unchecked selection checkbox, always shown, as the list's rows and section headers draw it. -->
 {#snippet checkbox()}
-  <span class="grid size-4 shrink-0 place-items-center rounded-sm border border-foreground/25" aria-hidden="true"></span>
+  <span class="flex h-7 items-center justify-center" aria-hidden="true">
+    <span class="relative inline-grid size-4 shrink-0 place-items-center pointer-coarse:size-5">
+      <span class="grid size-full place-items-center rounded-sm border border-foreground/25 text-transparent"></span>
+    </span>
+  </span>
 {/snippet}
 
 {#snippet chevron(open: boolean)}
@@ -930,10 +973,9 @@
   {@const rowName = `task:${task.key}`}
   <div class="list-divider">
     <CollectionRow template={gridTemplate} minWidth={gridMinWidth} {gutter} divider={false} data-scene-row={rowName} style={rowStyle(rowName)}>
-      <!-- The selection checkbox, as the row draws it: always on touch, and on the hovered row with a pointer. -->
-      <div class="flex h-full items-center justify-center">{#if mobileShell || listHover.row === rowName}{@render checkbox()}{/if}</div>
+      <!-- The selection checkbox and, on a top-level row, the expand toggle, both always shown as the row draws them. -->
+      <div class="flex h-full items-center justify-center">{@render checkbox()}</div>
       <div class="flex h-full items-center justify-center">
-        <!-- A top-level row keeps its toggle in place while hidden, so the pointer can find it before the row is hovered. -->
         {#if depth === 0}
           <span
             data-cursor={added ? "tasks-expand" : undefined}
@@ -944,7 +986,8 @@
             )}
           >
             <ChevronRight
-              class={cn("size-3.5", added && taskExpanded && "rotate-90", !chevronShown(rowName, added) && "invisible")}
+              class="size-3.5"
+              style={added && chevronTurn > 0 ? `transform: rotate(${90 * chevronTurn}deg)` : undefined}
               strokeWidth={1.75}
               aria-hidden="true"
             />
@@ -953,11 +996,18 @@
         {/if}
       </div>
       <CollectionCell data-scene-cell={`${rowName}:name`} style={cellBackground(`${rowName}:name`, null)}>
-        <span class="flex h-7 min-w-0 items-center" style:padding-left={depth > 0 ? collectionRowIndent(depth) : undefined}>
-          <span class="truncate text-foreground">{t(`vaultSetup.projects.task.${task.key}`)}</span>
+        <span class="flex w-full min-w-0 items-center gap-1.5" style:padding-left={depth > 0 ? collectionRowIndent(depth) : undefined}>
+          <span class="flex h-7 min-w-0 flex-1 items-center"><span class="truncate text-foreground">{t(`vaultSetup.projects.task.${task.key}`)}</span></span>
         </span>
-        <!-- The name cell's Open button, as the row draws it: always on touch, and on the hovered row with a pointer. -->
-        {#if mobileShell || listHover.row === rowName}
+        <!--
+          The name cell's Open button, as the row draws it: inline after the title on touch, with only its label on the
+          phone, and over the cell's end on the hovered row with a pointer.
+        -->
+        {#if mobileShell}
+          <span class="ml-1 flex h-6 shrink-0 items-center gap-1 rounded-md border border-border bg-popover px-1.5 text-[0.75rem] text-popover-foreground">
+            <span>{t("collections.property.open")}</span>
+          </span>
+        {:else if listHover.row === rowName}
           <span class="absolute top-1/2 right-1 z-10 flex h-6 -translate-y-1/2 items-center gap-1 rounded-md border border-border bg-popover px-1.5 text-[0.75rem] text-popover-foreground">
             <PanelRight class="size-3.5" aria-hidden="true" /><span>{t("collections.property.open")}</span>
           </span>
@@ -991,7 +1041,10 @@
         {:else}
           <CollectionCell data-scene-cell={`${rowName}:${column}`} style={cellBackground(`${rowName}:${column}`, null)}>
             {#if column === "assignee" || column === "reviewer"}
-              <ProfileAvatar displayName={personName} imagePath={preferences.profileAvatarImagePath} crop={preferences.profileImageCrop} color={preferences.profileColor} size={24} />
+              <!-- The seeded tasks name the person using this device; a task added from the list starts with nobody. -->
+              {#if depth === 0 && !added}
+                <span class="flex shrink-0 items-center gap-0.5"><LocalPersonAvatar size={PEOPLE_CELL_AVATAR_SIZE} /></span>
+              {/if}
             {:else if column === "start" || column === "due"}
               {@const offset = column === "start" ? task.start : task.due}
               <span class={cn("block min-w-0 truncate", offset === null ? "text-muted-foreground" : "text-foreground")}>
@@ -1018,13 +1071,20 @@
     <CollectionRow template={gridTemplate} minWidth={gridMinWidth} {gutter} divider={false} data-scene-row={rowName} style={rowStyle(rowName)}>
       <div class="col-span-full grid min-w-0 grid-cols-subgrid self-stretch">
         {#if row.active}
-          <span class="flex min-h-(--collection-table-row-height) min-w-0 items-center gap-1 rounded-md px-2" style:grid-column="3 / -1" style:margin-left={row.indent}>
-            <span class="flex min-h-8 w-full min-w-0 items-center text-collection text-foreground">
-              <span class="min-w-0 truncate">
-                {#if row.draft}{row.draft}{#if row.caretOn}{@render caret()}{/if}{:else}{#if row.caretOn}{@render caret()}{/if}<span class="text-muted-foreground">{row.label}</span>{/if}
+          <span class="relative flex min-h-(--collection-table-row-height) min-w-0 items-center gap-1 rounded-md px-2" style:grid-column="3 / -1" style:margin-left={row.indent}>
+            <!-- The field reaches the next column and grows with the draft from there, keeping the submit button after it. -->
+            <span
+              class="grid min-w-0 grid-cols-1 text-collection"
+              style:min-width={`max(0px, calc(${nameTrackWidth} - ${row.indent ?? "0px"} - 0.75rem))`}
+            >
+              <span class="invisible col-start-1 row-start-1 block overflow-hidden whitespace-pre" aria-hidden="true">{`${row.draft || row.label} `}</span>
+              <span class="col-start-1 row-start-1 flex min-h-8 w-full min-w-0 items-center text-collection text-foreground">
+                <span class="min-w-0 truncate">
+                  {#if row.draft}{row.draft}{#if row.caretOn}{@render caret()}{/if}{:else}{#if row.caretOn}{@render caret()}{/if}<span class="text-muted-foreground">{row.label}</span>{/if}
+                </span>
               </span>
             </span>
-            <span class="flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground"><Plus class="size-4" /></span>
+            <span class="flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground"><CornerDownLeft class="size-4" /></span>
             <span class="rounded-md px-2 py-1 text-[0.8rem] text-muted-foreground">{t("common.cancel")}</span>
           </span>
         {:else}
@@ -1254,80 +1314,99 @@
         </div>
       {/if}
 
-      <div bind:this={listViewport} data-cursor="projects-list" class="list-scroll relative min-h-0 flex-1 overflow-hidden" style:--list-divider-left={contentStart}>
+      <div bind:this={listViewport} data-cursor="projects-list" class={cn("list-scroll relative min-h-0 flex-1 overflow-hidden", !mobileShell && "pr-2 pb-2")} style:--list-divider-left={contentStart}>
         <div
           bind:this={listContent}
-          class="flex w-max min-w-full flex-col p-3"
+          class="flex w-max min-w-full flex-col gap-5 p-3"
           style:transform={listTransform}
         >
-          <!-- The section header, whose leading part stays in place as the list scrolls sideways. -->
-          <div class="list-divider grid min-h-(--collection-table-row-height) items-center px-1" style:grid-template-columns={gridTemplate} style:min-width={gridMinWidth}>
+          <section class="flex flex-col" style:min-width={`max(100%, ${gridMinWidth})`}>
+            <!-- The section header, whose leading part stays in place as the list scrolls sideways. -->
+            <div class="list-divider grid min-h-(--collection-table-row-height) items-center px-1" style:grid-template-columns={gridTemplate} style:min-width={gridMinWidth}>
+              <div
+                class="grid min-h-(--collection-table-row-height) items-center"
+                style:grid-column="1 / span 3"
+                style:grid-template-columns={leadingGridTemplate}
+                style:transform={listScrollPx > 0 ? `translateX(${listScrollPx}px)` : undefined}
+              >
+                {@render checkbox()}
+                <span class="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted-foreground"><ChevronDown size={14} strokeWidth={1.75} /></span>
+                <span class="flex min-h-8 min-w-0 flex-1 items-center gap-2 rounded-md px-2">
+                  <span class="truncate text-[0.866667rem] font-semibold">{t("projects.list.general")}</span>
+                </span>
+              </div>
+            </div>
+
+            <div class="list-divider">
+              <CollectionRow template={gridTemplate} minWidth={gridMinWidth} {gutter} header divider={false}>
+                <div></div>
+                <div></div>
+                <CollectionCell class="gap-1.5">
+                  {#if preferences.projectsShowPropertyIcons}
+                    <CollectionPropertyIcon kind={projectListColumnKind("name", undefined)} class="size-3.5 shrink-0 text-muted-foreground" />
+                  {/if}
+                  <span class="truncate">{t("projects.list.name")}</span>
+                </CollectionCell>
+                {#each taskColumns as column (column)}
+                  <CollectionCell class="gap-1.5">
+                    {#if preferences.projectsShowPropertyIcons}
+                      <CollectionPropertyIcon kind={projectListColumnKind(column, undefined)} class="size-3.5 shrink-0 text-muted-foreground" />
+                    {/if}
+                    <span class="truncate">{columnLabel(column)}</span>
+                  </CollectionCell>
+                {/each}
+                <div class="grid min-h-(--collection-table-row-height) min-w-0 place-items-center self-stretch text-muted-foreground">
+                  <span class="grid size-9 place-items-center"><Plus size={14} strokeWidth={1.75} class="size-3.5" /></span>
+                </div>
+              </CollectionRow>
+            </div>
+
+            {#each tasks as task (task.key)}
+              {@const added = task.key === TASKS_NEW_TASK.key}
+              {@render taskRow(task, added, 0, false)}
+              {#if added && taskExpanded}
+                {#each subtasks as subtask, index (subtask.key)}
+                  {@render taskRow(subtask, false, 1, index === 0)}
+                {/each}
+                {@render addRow({
+                  label: t("projects.detail.addSubtask"),
+                  active: subtaskAddActive,
+                  draft: tasksSubtaskDraft(tasksElapsed, TASKS_SUBTASKS.map((entry) => t(`vaultSetup.projects.task.${entry.key}`))),
+                  caretOn: tasksSubtaskCaretOn(tasksElapsed),
+                  indent: collectionRowIndent(1),
+                  target: "tasks-subtask-add",
+                  touchOpacity: taskTouches.subtaskAdd,
+                })}
+              {/if}
+            {/each}
+
+            {@render addRow({
+              label: t("projects.list.addTaskInSection", t("projects.list.general")),
+              active: addActive,
+              draft: tasksDraft(tasksElapsed, t("vaultSetup.projects.task.draftChapter")),
+              caretOn: tasksCaretOn(tasksElapsed),
+              indent: undefined,
+              target: "tasks-add",
+              touchOpacity: taskTouches.add,
+            })}
+          </section>
+
+          <!-- The add section row, whose leading part stays in place as the list scrolls sideways. -->
+          <div class="grid min-h-(--collection-table-row-height) items-center px-1 text-collection" style:grid-template-columns={gridTemplate} style:min-width={`max(100%, ${gridMinWidth})`}>
             <div
-              class="grid min-h-(--collection-table-row-height) items-center"
+              class="grid items-center"
               style:grid-column="1 / span 3"
               style:grid-template-columns={leadingGridTemplate}
               style:transform={listScrollPx > 0 ? `translateX(${listScrollPx}px)` : undefined}
             >
-              <span class="flex h-7 items-center justify-center">{#if mobileShell}{@render checkbox()}{/if}</span>
-              <span class="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted-foreground"><ChevronDown size={14} strokeWidth={1.75} /></span>
-              <span class="flex min-h-8 min-w-0 flex-1 items-center gap-2 rounded-md px-2">
-                <span class="truncate text-[0.866667rem] font-semibold">{t("projects.list.general")}</span>
-              </span>
+              <div></div>
+              <div></div>
+              <div class="relative flex min-h-8 min-w-0 items-center gap-2 px-2 text-muted-foreground">
+                <span class="flex h-5 w-5 shrink-0 items-center justify-center"><Plus size={15} strokeWidth={1.75} /></span>
+                <span class="truncate">{t("projects.header.addSection")}</span>
+              </div>
             </div>
           </div>
-
-          <div class="list-divider">
-            <CollectionRow template={gridTemplate} minWidth={gridMinWidth} {gutter} header divider={false}>
-              <div></div>
-              <div></div>
-              <CollectionCell class="gap-1.5">
-                {#if preferences.projectsShowPropertyIcons}
-                  <CollectionPropertyIcon kind={projectListColumnKind("name", undefined)} class="size-3.5 shrink-0 text-muted-foreground" />
-                {/if}
-                <span class="truncate">{t("projects.list.name")}</span>
-              </CollectionCell>
-              {#each taskColumns as column (column)}
-                <CollectionCell class="gap-1.5">
-                  {#if preferences.projectsShowPropertyIcons}
-                    <CollectionPropertyIcon kind={projectListColumnKind(column, undefined)} class="size-3.5 shrink-0 text-muted-foreground" />
-                  {/if}
-                  <span class="truncate">{columnLabel(column)}</span>
-                </CollectionCell>
-              {/each}
-              <div class="grid min-h-(--collection-table-row-height) min-w-0 place-items-center self-stretch text-muted-foreground">
-                <span class="grid size-9 place-items-center"><Plus size={14} strokeWidth={1.75} class="size-3.5" /></span>
-              </div>
-            </CollectionRow>
-          </div>
-
-          {#each tasks as task (task.key)}
-            {@const added = task.key === TASKS_NEW_TASK.key}
-            {@render taskRow(task, added, 0, false)}
-            {#if added && taskExpanded}
-              {#each subtasks as subtask, index (subtask.key)}
-                {@render taskRow(subtask, false, 1, index === 0)}
-              {/each}
-              {@render addRow({
-                label: t("projects.detail.addSubtask"),
-                active: subtaskAddActive,
-                draft: tasksSubtaskDraft(tasksElapsed, TASKS_SUBTASKS.map((entry) => t(`vaultSetup.projects.task.${entry.key}`))),
-                caretOn: tasksSubtaskCaretOn(tasksElapsed),
-                indent: collectionRowIndent(1),
-                target: "tasks-subtask-add",
-                touchOpacity: taskTouches.subtaskAdd,
-              })}
-            {/if}
-          {/each}
-
-          {@render addRow({
-            label: t("projects.list.addTaskInSection", t("projects.list.general")),
-            active: addActive,
-            draft: tasksDraft(tasksElapsed, t("vaultSetup.projects.task.draftChapter")),
-            caretOn: tasksCaretOn(tasksElapsed),
-            indent: undefined,
-            target: "tasks-add",
-            touchOpacity: taskTouches.add,
-          })}
         </div>
       </div>
 

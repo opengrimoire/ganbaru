@@ -4,6 +4,7 @@ import { FILM_TAP_MS } from "./welcome-film";
 import { PROJECTS_PRIORITY_ORDER, PROJECTS_STATUS_ORDER } from "./welcome-projects-scene";
 import {
   TASKS_BEATS,
+  TASKS_CHEVRON_TURN_MS,
   TASKS_CURSOR,
   TASKS_NEW_PRIORITY,
   TASKS_NEW_STATUS,
@@ -15,6 +16,7 @@ import {
   tasksCaretOn,
   tasksCellHighlighted,
   tasksCellMenu,
+  tasksChevronTurn,
   tasksDraft,
   tasksExpanded,
   tasksListScroll,
@@ -82,6 +84,22 @@ describe("welcome tasks scene", () => {
     expect(tasksCaretOn(B.expandTap)).toBe(false);
     expect(tasksExpanded(B.expandTap)).toBe(true);
     expect(tasksExpanded(TASKS_STILL)).toBe(true);
+  });
+
+  it("turns the new task's chevron down over the toggle's transition once the tap expands the task", () => {
+    expect(tasksChevronTurn(B.expandTap - 1)).toBe(0);
+    expect(tasksChevronTurn(B.expandTap)).toBe(0);
+    const middle = tasksChevronTurn(B.expandTap + TASKS_CHEVRON_TURN_MS / 2);
+    expect(middle).toBeGreaterThan(0);
+    expect(middle).toBeLessThan(1);
+    expect(tasksChevronTurn(B.expandTap + TASKS_CHEVRON_TURN_MS)).toBe(1);
+    expect(tasksChevronTurn(TASKS_STILL)).toBe(1);
+    let previous = 0;
+    for (const moment of moments()) {
+      const turn = tasksChevronTurn(moment);
+      expect(turn).toBeGreaterThanOrEqual(previous);
+      previous = turn;
+    }
   });
 
   it("types each subtask into the add-subtask row and adds it with Enter, keeping the field open until the status tap", () => {

@@ -87,7 +87,6 @@ use ganbaru_sync_network::pairing::PairingManager;
 #[cfg(desktop)]
 use ganbaru_sync_network::pairing::PinnedCharter;
 use sqlx::SqlitePool;
-#[cfg(desktop)]
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 use std::future::Future;

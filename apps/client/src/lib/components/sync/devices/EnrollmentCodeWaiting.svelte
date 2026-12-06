@@ -46,7 +46,6 @@
     role="dialog"
     aria-modal="true"
     aria-labelledby="enrollment-waiting-title"
-    aria-describedby="enrollment-waiting-message"
     tabindex="-1"
     onkeydown={handleKeydown}
   >
@@ -55,9 +54,6 @@
       <p class="text-[0.8rem] text-muted-foreground">{t("syncDevices.enrollmentCode")}</p>
       <p class="font-mono text-2xl font-semibold tracking-wider text-foreground" dir="ltr">{code}</p>
     </div>
-    <p id="enrollment-waiting-message" class="mx-auto max-w-sm text-[0.8rem] leading-5 text-muted-foreground">
-      {t("syncDevices.enrollmentWaiting")}
-    </p>
     <LoaderCircle size={18} strokeWidth={1.8} class="animate-spin text-muted-foreground" aria-hidden="true" />
   </div>
 </div>

@@ -73,30 +73,21 @@
     role="dialog"
     aria-modal="true"
     aria-labelledby="enrollment-approval-title"
-    aria-describedby="enrollment-approval-instructions"
     tabindex="-1"
     onkeydown={handleKeydown}
   >
-    <div class="space-y-1">
-      <h2 id="enrollment-approval-title" class="text-base font-semibold text-foreground">
-        {t("syncDevices.enrollmentApprovalTitle")}
-      </h2>
-      <p class="flex min-w-0 items-center justify-center gap-1.5 text-sm text-foreground">
-        {#if pending.deviceKind === "computer"}
-          <Monitor size={15} strokeWidth={1.8} class="shrink-0 opacity-70" aria-hidden="true" />
-        {:else}
-          <Smartphone size={15} strokeWidth={1.8} class="shrink-0 opacity-70" aria-hidden="true" />
-        {/if}
-        <span class="min-w-0 truncate" dir="auto">{pending.deviceLabel}</span>
-      </p>
-    </div>
+    <h2 id="enrollment-approval-title" class="flex w-full min-w-0 items-center justify-center gap-2 text-base font-semibold text-foreground">
+      {#if pending.deviceKind === "computer"}
+        <Monitor size={18} strokeWidth={1.9} class="shrink-0" aria-hidden="true" />
+      {:else}
+        <Smartphone size={18} strokeWidth={1.9} class="shrink-0" aria-hidden="true" />
+      {/if}
+      <span class="min-w-0 truncate" dir="auto">{pending.deviceLabel}</span>
+    </h2>
     <div class="space-y-1">
       <p class="text-[0.8rem] text-muted-foreground">{t("syncDevices.enrollmentCode")}</p>
       <p class="font-mono text-2xl font-semibold tracking-wider text-foreground" dir="ltr">{pending.code}</p>
     </div>
-    <p id="enrollment-approval-instructions" class="mx-auto max-w-sm text-[0.8rem] leading-5 text-muted-foreground">
-      {t("syncDevices.enrollmentApprovalInstructions")}
-    </p>
     {#if error}
       <Notice class="w-full justify-center text-[0.8rem] leading-5" message={error} />
     {/if}

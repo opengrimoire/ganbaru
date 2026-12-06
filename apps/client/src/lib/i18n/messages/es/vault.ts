@@ -294,14 +294,10 @@ export const syncDevices = {
   copyCode: "Copiar código",
   codeCopied: "Código copiado",
   copyCodeFailed: "No se pudo copiar el código.",
-  enrollmentApprovalTitle: "¿Aprobar este dispositivo?",
-  enrollmentApprovalInstructions:
-    "Apruébalo solo si el otro dispositivo muestra este mismo código",
   enrollmentCode: "Código de confirmación",
   enrollmentApprove: "Aprobar",
   enrollmentDecline: "Rechazar",
   enrollmentWaitingTitle: "Confirma en tu otro dispositivo",
-  enrollmentWaiting: "Apruébalo ahí si muestra este mismo código",
   enrollmentDeclined: "La otra computadora rechazó este dispositivo. Obtén ahí un código nuevo e inténtalo de nuevo.",
   enrollmentUnanswered:
     "La otra computadora no aprobó este dispositivo a tiempo. Mantén abierto su código e inténtalo de nuevo.",

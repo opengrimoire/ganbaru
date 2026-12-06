@@ -48,3 +48,29 @@ export function carryWelcomeTour(
   markWelcomeTourPending(storage, toVaultId);
   completeWelcomeTour(storage, fromVaultId);
 }
+
+/**
+ * Moves a feature tour still pending for another vault to `activeVaultId`, for a device with one vault at a time. A synced
+ * copy that replaces the vault reloads the app before the onboarding can carry the tour itself, so the tour marked for the
+ * replaced vault would otherwise be lost.
+ */
+export function adoptPendingWelcomeTour(
+  storage: Pick<Storage, "length" | "key" | "getItem" | "setItem" | "removeItem"> | undefined,
+  activeVaultId: string,
+): void {
+  if (!storage) return;
+  try {
+    const others: string[] = [];
+    for (let index = 0; index < storage.length; index += 1) {
+      const key = storage.key(index);
+      if (!key?.startsWith(WELCOME_TOUR_STORAGE_KEY_PREFIX)) continue;
+      const vaultId = key.slice(WELCOME_TOUR_STORAGE_KEY_PREFIX.length);
+      if (vaultId !== activeVaultId && storage.getItem(key) === PENDING) others.push(vaultId);
+    }
+    if (others.length === 0) return;
+    markWelcomeTourPending(storage, activeVaultId);
+    for (const vaultId of others) completeWelcomeTour(storage, vaultId);
+  } catch (error) {
+    console.warn("Could not carry the pending welcome tour to the active vault:", error);
+  }
+}

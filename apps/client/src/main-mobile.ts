@@ -158,7 +158,8 @@ const appPromise = (async () => {
     const { addDeviceOnboardingCompleted } = await import(
       "$lib/sync/add-device-onboarding"
     );
-    const { welcomeTourPending } = await import("$lib/vault/welcome-tour");
+    const { adoptPendingWelcomeTour, welcomeTourPending } = await import("$lib/vault/welcome-tour");
+    adoptPendingWelcomeTour(safeStorage(), activeVault.vaultId);
     const tourPending = welcomeTourPending(safeStorage(), activeVault.vaultId);
     const accessPending = !mobileFocusOnboardingCompleted(safeStorage());
     const addDevicePending = !addDeviceOnboardingCompleted(safeStorage(), activeVault.vaultId);

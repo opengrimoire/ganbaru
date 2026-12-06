@@ -178,8 +178,6 @@ const ITEM_SWAP_MS = 260;
 const SECTION_OPEN_MS = 360;
 /** When the event panel's body has scrolled the opened Music section into view. */
 const PANEL_SCROLL_END = B.musicTap + SECTION_OPEN_MS;
-/** How long a row's trigger takes to cross from none to the playlist its picker sets. */
-const ROW_FILL_MS = 220;
 /** How long the press that draws the event is held before the event follows it. */
 export const MUSIC_CREATE_PRESS_MS = 140;
 /** How long the finger rests on the grabber before the sheet follows it. */
@@ -198,10 +196,10 @@ function eventPlaylist(phase: WelcomeEventPanelMusicPhase): MusicScenePlaylist |
   return MUSIC_EVENT_PLAYLISTS.find((entry) => entry.phase === phase)?.playlist ?? null;
 }
 
-/** How far `phase`'s row has crossed from none to the playlist its picker sets, from 0 to 1. */
-function rowFill(elapsed: number, phase: WelcomeEventPanelMusicPhase): number {
+/** Whether `phase`'s row has taken the playlist its picker sets, from the tap that closes the picker. */
+function rowChosen(elapsed: number, phase: WelcomeEventPanelMusicPhase): boolean {
   const step = PICKER_STEPS.find((entry) => entry.phase === phase);
-  return step ? easeInOutCubic(filmSpan(elapsed, step.closeTap, step.closeTap + ROW_FILL_MS)) : 0;
+  return step !== undefined && elapsed >= step.closeTap;
 }
 /** How long the music notification takes to slide in, and to slide away, as the Calendar film's notification does. */
 const NOTICE_IN_MS = 280;
@@ -384,7 +382,7 @@ export function musicEventPanelFrame(
           phase,
           playlistIcon: icon,
           playlistName: name,
-          fill: rowFill(elapsed, phase),
+          chosen: rowChosen(elapsed, phase),
           touch: step ? filmTap(elapsed, step.openTap) : 0,
         };
       }),

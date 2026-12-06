@@ -150,26 +150,26 @@ describe("welcome music scene", () => {
     expect(after.preset).toBe(MUSIC_PROJECT_PRESET);
     for (const frame of [before, after, musicEventPanelFrame(B.focusOptionTap - 1, "Title", lookup)]) {
       expect(frame.music?.enabled).toBe(false);
-      expect(frame.music?.rows.map((row) => [row.phase, row.fill])).toEqual([["focus", 0], ["short-break", 0], ["long-break", 0]]);
+      expect(frame.music?.rows.map((row) => [row.phase, row.chosen])).toEqual([["focus", false], ["short-break", false], ["long-break", false]]);
     }
     expect(musicEventRail(B.projectPick - 1)).toBe(MUSIC_DEFAULT_RAIL);
     expect(musicEventRail(B.projectPick)).toBe(MUSIC_RAIL);
   });
 
-  it("fills each row with the playlist its picker sets, and leaves the long break on none", () => {
-    const fills = (elapsed: number) => musicEventPanelFrame(elapsed, "Title", lookup).music?.rows.map((row) => row.fill);
+  it("sets each row to the playlist its picker sets at once, and leaves the long break on none", () => {
+    const chosen = (elapsed: number) => musicEventPanelFrame(elapsed, "Title", lookup).music?.rows.map((row) => row.chosen);
     const focusSet = musicEventPanelFrame(B.focusOptionTap, "Title", lookup);
     expect(focusSet.music?.enabled).toBe(true);
-    expect(fills(B.breakPickerTap)).toEqual([1, 0, 0]);
-    expect(fills(B.saveTap - 1)).toEqual([1, 1, 0]);
+    expect(chosen(B.breakPickerTap)).toEqual([true, false, false]);
+    expect(chosen(B.saveTap - 1)).toEqual([true, true, false]);
     const rows = musicEventPanelFrame(B.saveTap - 1, "Title", lookup).music?.rows ?? [];
-    expect(rows.filter((row) => row.fill > 0).map((row) => [row.phase, row.playlistName])).toEqual(
+    expect(rows.filter((row) => row.chosen).map((row) => [row.phase, row.playlistName])).toEqual(
       MUSIC_EVENT_PLAYLISTS.map(({ phase, playlist }) => [phase, `name:${playlist}`]),
     );
-    let previous = [0, 0, 0];
+    let previous = [false, false, false];
     for (const elapsed of moments()) {
-      const current = fills(elapsed) ?? [];
-      current.forEach((fill, index) => expect(fill).toBeGreaterThanOrEqual(previous[index] ?? 0));
+      const current = chosen(elapsed) ?? [];
+      current.forEach((set, index) => expect(set || !previous[index]).toBe(true));
       previous = current;
     }
   });

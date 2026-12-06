@@ -205,7 +205,7 @@
   /** The Music section's summary: the phases whose rows play something. */
   const musicSummary = $derived.by(() => {
     if (!music?.enabled) return "";
-    const plays = (phase: WelcomeEventPanelMusicPhase) => music.rows.some((row) => row.phase === phase && row.fill > 0);
+    const plays = (phase: WelcomeEventPanelMusicPhase) => music.rows.some((row) => row.phase === phase && row.chosen);
     return t("calendar.eventPanel.musicPhases", plays("focus"), plays("short-break"), plays("long-break"));
   });
   /**
@@ -685,17 +685,15 @@
                     <div bind:offsetHeight={musicBodyHeight} class="music-body py-2.5 pl-1" style="background-color: var(--panel-bg);">
                       <div class={cn("music-grid", showSounds && "phase-columns")}>
                         {#each music.rows as row (row.phase)}
-                          {@const none = Math.max(0, 1 - 2 * row.fill)}
-                          {@const chosen = Math.max(0, 2 * row.fill - 1)}
                           <span class="music-label truncate text-[0.8rem] text-foreground">{phaseLabel(row.phase)}</span>
                           <div bind:this={musicTriggers[row.phase]} data-cursor={`panel-playlist-${row.phase}`} class={MUSIC_TRIGGER_CLASS}>
-                            {#if row.fill < 0.5}
-                              <span class="flex min-w-0 flex-1 items-center gap-2" style:opacity={none}>
+                            {#if !row.chosen}
+                              <span class="flex min-w-0 flex-1 items-center gap-2">
                                 <VolumeX size={MUSIC_ICON_SIZE} strokeWidth={MUSIC_ICON_STROKE_WIDTH} class="shrink-0 text-muted-foreground" />
                                 <span class="min-w-0 flex-1 truncate">{t("common.none")}</span>
                               </span>
                             {:else}
-                              <span class="flex min-w-0 flex-1 items-center gap-2" style:opacity={chosen}>
+                              <span class="flex min-w-0 flex-1 items-center gap-2">
                                 <span class="grid size-3.5 shrink-0 place-items-center text-muted-foreground">
                                   <MusicPlaylistIcon icon={row.playlistIcon} size={MUSIC_ICON_SIZE} strokeWidth={MUSIC_ICON_STROKE_WIDTH} />
                                 </span>

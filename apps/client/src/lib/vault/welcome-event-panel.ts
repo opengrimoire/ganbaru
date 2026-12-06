@@ -14,8 +14,8 @@ export interface WelcomeEventPanelMusicRow {
   /** The playlist's icon name and its localized name. */
   playlistIcon: string;
   playlistName: string;
-  /** How far the row has gone from no playlist to this one, from 0 to 1. */
-  fill: number;
+  /** Whether the row has taken this playlist; until then it shows none. The trigger switches at once, as the app's does. */
+  chosen: boolean;
   /** The touch on the row's playlist trigger, from 0 to 1 as it shows. */
   touch: number;
 }

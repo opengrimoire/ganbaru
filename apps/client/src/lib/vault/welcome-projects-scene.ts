@@ -433,7 +433,7 @@ export function projectsEventPanelFrame(
       expanded: opened,
       rows: PROJECTS_PHASES.map((phase) => {
         const { icon, name } = playlist(PROJECTS_PLAYLISTS[phase]);
-        return { phase, playlistIcon: icon, playlistName: name, fill: picked ? 1 : 0, touch: 0 };
+        return { phase, playlistIcon: icon, playlistName: name, chosen: picked, touch: 0 };
       }),
       picker: null,
     },

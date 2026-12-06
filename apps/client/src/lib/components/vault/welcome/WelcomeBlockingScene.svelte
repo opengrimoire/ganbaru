@@ -106,7 +106,7 @@
         {/each}
       </div>
       <div
-        class="absolute flex items-center gap-2 overflow-hidden rounded px-2 leading-tight"
+        class="absolute flex items-start gap-2 overflow-hidden rounded px-2 py-1 leading-tight"
         style:left={`${at(BLOCKING_EVENT.start) - (EVENT_SPAN * growth) / 2}%`}
         style:width={`${EVENT_SPAN * (1 + growth)}%`}
         style:top={`${EVENT_INSET - (EVENT_HEIGHT * growth) / 2}px`}

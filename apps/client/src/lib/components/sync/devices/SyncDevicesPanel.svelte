@@ -641,7 +641,25 @@ import RefreshCwOff from "@lucide/svelte/icons/refresh-cw-off";
     if (!fromKeyboard && next !== "phone") void onboardingSteps?.focusField();
   }
 
-  async function acceptInvitation(encoded: string): Promise<void> {
+  /**
+   * Joins the synced vault with `encoded`. A phone joining from Settings goes straight on to its first copy, since it
+   * only syncs once it holds the synced vault; when its own vault holds data, the user confirms the replacement first.
+   */
+  function acceptInvitation(encoded: string): void {
+    if (replacesPhoneVaultOnJoin()) {
+      confirmation = { kind: "joinAndCopy", code: encoded };
+      return;
+    }
+    void joinSyncedVault(encoded);
+  }
+
+  /** Whether joining from these Settings replaces a phone vault that already holds data. */
+  function replacesPhoneVaultOnJoin(): boolean {
+    return platform === "android" && presentation === "settings" && status?.untouchedStarterVault === false;
+  }
+
+  async function joinSyncedVault(encoded: string): Promise<void> {
+    confirmation = null;
     const started = startPanelAction("pair");
     error = null;
     codeError = null;
@@ -661,14 +679,8 @@ import RefreshCwOff from "@lucide/svelte/icons/refresh-cw-off";
       finishPanelAction(started);
     }
     if (!enrolled) return;
-    if (needsSyncedVaultCopy(enrolled)) {
-      await copySyncedVault();
-    } else if (joinedFromSettingsWithoutCopy(enrolled)) {
-      // The phone only syncs once it holds the synced vault, so joining goes straight on to that copy. A vault that
-      // already holds data is replaced only after the user confirms.
-      if (enrolled.untouchedStarterVault) await copyFirst();
-      else confirmation = { kind: "firstCopy" };
-    }
+    if (needsSyncedVaultCopy(enrolled)) await copySyncedVault();
+    else if (joinedFromSettingsWithoutCopy(enrolled)) await copyFirst();
   }
 
   /** Whether this phone just joined from Settings and still waits for its first copy of the vault. */
@@ -1217,7 +1229,7 @@ import RefreshCwOff from "@lucide/svelte/icons/refresh-cw-off";
         startOnEmptyServer
         panelId="onboarding-connect-panel"
         labelledBy={`onboarding-connect-tab-${onboardingSource}`}
-        onSubmit={(code) => void acceptInvitation(code)}
+        onSubmit={(code) => acceptInvitation(code)}
         onEdit={() => { codeError = null; }}
         onServerActivated={() => onActivated?.()}
       >
@@ -1394,7 +1406,7 @@ import RefreshCwOff from "@lucide/svelte/icons/refresh-cw-off";
       busy={busy === "pair"}
       {enrollmentCode}
       error={codeError}
-      onSubmit={(code) => void acceptInvitation(code)}
+      onSubmit={(code) => acceptInvitation(code)}
       onEdit={() => { codeError = null; }}
       onClose={closeAddDialog}
       onServerActivated={() => { addDialog = null; onActivated?.(); }}
@@ -1462,7 +1474,8 @@ import RefreshCwOff from "@lucide/svelte/icons/refresh-cw-off";
     onConfirm={() => void setPaused(true)}
     onCancel={() => { confirmation = null; }}
   />
-{:else if confirmation?.kind === "firstCopy"}
+{:else if confirmation?.kind === "firstCopy" || confirmation?.kind === "joinAndCopy"}
+  {@const joinCode = confirmation.kind === "joinAndCopy" ? confirmation.code : null}
   <ConfirmDialog
     title={t("syncDevices.firstCopyTitle")}
     message={platform === "android"
@@ -1471,7 +1484,7 @@ import RefreshCwOff from "@lucide/svelte/icons/refresh-cw-off";
     confirmLabel={t("syncDevices.firstCopyConfirm")}
     cancelLabel={t("common.cancel")}
     danger={false}
-    onConfirm={() => void copyFirst()}
+    onConfirm={() => void (joinCode === null ? copyFirst() : joinSyncedVault(joinCode))}
     onCancel={() => { confirmation = null; }}
   />
 {/if}

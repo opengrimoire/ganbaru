@@ -73,4 +73,6 @@ export type DevicesPanelConfirmation =
   | { kind: "recover" }
   | { kind: "resetSync" }
   | { kind: "firstCopy" }
+  /** A phone that holds data confirms that the synced vault replaces it before it joins with `code`. */
+  | { kind: "joinAndCopy"; code: string }
   | { kind: "pause" };

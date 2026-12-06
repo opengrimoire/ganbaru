@@ -141,6 +141,7 @@
         presentation="onboarding"
         onStatusChange={(next) => { status = next; }}
         onActivated={() => void leave(true)}
+        onContinue={() => void leave(true)}
       />
     </div>
   </section>

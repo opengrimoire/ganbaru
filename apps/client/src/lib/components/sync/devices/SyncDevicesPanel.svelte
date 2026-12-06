@@ -37,6 +37,7 @@ import RefreshCwOff from "@lucide/svelte/icons/refresh-cw-off";
     type PairingStatus,
     type DesktopNetworkAccess,
     type EnrolledDevice,
+    type PendingEnrollment,
   } from "$lib/api/sync-devices";
   import DeviceAvatar, { SETTINGS_ROW_AVATAR_SIZE } from "$lib/components/updates/DeviceAvatar.svelte";
   import type { OtherDeviceKind } from "$lib/components/updates/updates-control";
@@ -59,7 +60,7 @@ import RefreshCwOff from "@lucide/svelte/icons/refresh-cw-off";
     hasNewEnrolledDevice,
   } from "$lib/sync/add-device-workflow";
   import EnrollmentApproval from "./EnrollmentApproval.svelte";
-  import DeviceAddedSuccess from "./DeviceAddedSuccess.svelte";
+  import DeviceJoinModal, { type DeviceJoinStage } from "./DeviceJoinModal.svelte";
   import ConnectSourceTabs from "./ConnectSourceTabs.svelte";
   import NumberedStep, { stepCenteredBlockClass } from "$lib/components/ui/NumberedStep.svelte";
   import ConnectSteps, { type ConnectSource } from "./ConnectSteps.svelte";
@@ -89,6 +90,7 @@ import RefreshCwOff from "@lucide/svelte/icons/refresh-cw-off";
     onActivated,
     onStatusChange,
     onOpenDataSettings,
+    onContinue,
   }: {
     platform: "desktop" | "android";
     presentation?: "settings" | "onboarding" | "control";
@@ -98,6 +100,8 @@ import RefreshCwOff from "@lucide/svelte/icons/refresh-cw-off";
     onActivated?: () => void;
     onStatusChange?: (status: PairingStatus) => void;
     onOpenDataSettings?: () => void;
+    /** Leaves onboarding once the user confirms the device that was added. */
+    onContinue?: () => void;
   } = $props();
 
   const localization = getLocalization();
@@ -153,6 +157,22 @@ import RefreshCwOff from "@lucide/svelte/icons/refresh-cw-off";
   let codeError = $state<string | null>(null);
   let networkError = $state<string | null>(null);
   let approvalError = $state<string | null>(null);
+  /** The device approved from onboarding, which the join modal names until it finishes enrolling. */
+  let approvedDevice = $state<PendingEnrollment | null>(null);
+  /**
+   * Where the onboarding join modal stands once the other device answered, or null before. The modal covers the add device
+   * screen from then on, so the screen never changes under the user.
+   */
+  const joinStage = $derived.by<DeviceJoinStage | null>(() => {
+    if (presentation !== "onboarding" || !status) return null;
+    const added = status.enrolled
+      || (approvedDevice !== null && hasNewEnrolledDevice(deviceIdsAtInvitation, status.devices));
+    if (!added) return approvedDevice !== null && !status.pendingEnrollment ? { kind: "connecting" } : null;
+    if (bootstrapReplicaOnEnroll && !status.replicaReady) {
+      return error !== null && busy === null ? { kind: "failed", error } : { kind: "copying" };
+    }
+    return { kind: "added" };
+  });
   let enrollmentCode = $state<string | null>(null);
   let confirmation = $state<DevicesPanelConfirmation | null>(null);
   /** The folder chosen for the first copy of the synced vault on this computer; null uses the default. */
@@ -466,7 +486,9 @@ import RefreshCwOff from "@lucide/svelte/icons/refresh-cw-off";
       invitation = null;
       await showInvitation();
     } else if (answered) {
-      invitation = null;
+      // Onboarding keeps the spent code on screen behind the join modal, which covers it until the user continues.
+      if (presentation === "onboarding") approvedDevice = pending;
+      else invitation = null;
       if (presentation === "settings") addDialog = null;
     }
     try {
@@ -489,7 +511,11 @@ import RefreshCwOff from "@lucide/svelte/icons/refresh-cw-off";
         return;
       }
     }
-    if (!status?.enrolled && !invitation && busy === null) await showInvitation();
+    approvedDevice = null;
+    if (!status?.enrolled && busy === null) {
+      invitation = null;
+      await showInvitation();
+    }
   }
 
   /** Closing the Connect dialog while a device waits declines it rather than leaving it to time out. */
@@ -888,7 +914,7 @@ import RefreshCwOff from "@lucide/svelte/icons/refresh-cw-off";
           && invitation?.invitation === invitationCode
           && hasNewEnrolledDevice(deviceIdsAtInvitation, next.devices)
         ) {
-          invitation = null;
+          if (presentation !== "onboarding") invitation = null;
           if (presentation === "settings") addDialog = null;
         }
       }).catch(() => undefined);
@@ -1073,13 +1099,13 @@ import RefreshCwOff from "@lucide/svelte/icons/refresh-cw-off";
     <ConnectSourceTabs
       sources={onboardingSources}
       active={onboardingSource}
-      disabled={onboardingConnectBusy}
+      disabled={onboardingConnectBusy || joinStage !== null}
       idPrefix="onboarding-connect-tab"
       panelId="onboarding-connect-panel"
       onChoose={chooseOnboardingSource}
     />
   {/snippet}
-  {#if presentation === "onboarding" && status?.enrolled !== true}
+  {#if presentation === "onboarding"}
     <!-- A phone title is narrower and balanced, so it wraps into two even lines instead of one line twice as wide as the panel
          below it; a desktop title starts as high as every welcome screen title and keeps its size. -->
     <h1 class={welcomeScreen
@@ -1175,25 +1201,7 @@ import RefreshCwOff from "@lucide/svelte/icons/refresh-cw-off";
         : "contents"}
     >
     {#if presentation === "onboarding" && status.enrolled}
-      {#if bootstrapReplicaOnEnroll && !status.replicaReady}
-        {#if error && busy === null}
-          <div class="flex min-h-56">
-            <Notice
-              layout="fill"
-              class="text-sm"
-              message={error}
-              retryLabel={t("syncDevices.retry")}
-              onRetry={() => (busy !== null ? undefined : copySyncedVault())}
-            />
-          </div>
-        {:else}
-          {@render onboardingLoader()}
-        {/if}
-      {:else}
-        <DeviceAddedSuccess
-          device={status.peerLabel ?? t(platform === "android" ? "syncDevices.desktopDevice" : "syncDevices.androidDevice")}
-        />
-      {/if}
+      <!-- The join modal below covers the add device screen, which stays as it was. -->
     {:else}
       {#if presentation === "control"}
         <div class="flex flex-col gap-2 px-2 py-1.5">
@@ -1230,12 +1238,12 @@ import RefreshCwOff from "@lucide/svelte/icons/refresh-cw-off";
       {/if}
     {/if}
 
-    {#if !status.enrolled && platform === "desktop" && presentation === "onboarding"}
+    {#if (!status.enrolled || joinStage !== null) && platform === "desktop" && presentation === "onboarding"}
       <ConnectSteps
         bind:this={onboardingSteps}
         bind:serverBusy={onboardingServerBusy}
         source={onboardingSource === "phone" ? null : onboardingSource}
-        busy={busy === "pair"}
+        busy={busy === "pair" || joinStage !== null}
         {enrollmentCode}
         error={codeError}
         startOnEmptyServer
@@ -1247,7 +1255,7 @@ import RefreshCwOff from "@lucide/svelte/icons/refresh-cw-off";
       >
         {@render invitePanel(status, "phone")}
       </ConnectSteps>
-    {:else if !status.enrolled && platform === "android" && presentation !== "control"}
+    {:else if (!status.enrolled || joinStage !== null) && platform === "android" && presentation !== "control"}
       <!-- A phone joins only through a computer or a server, so it has no QR code of its own to show. -->
       {#if presentation === "settings"}
         <p class="px-1 text-[0.866667rem] leading-6 text-foreground">
@@ -1261,7 +1269,7 @@ import RefreshCwOff from "@lucide/svelte/icons/refresh-cw-off";
         platform="android"
         autoScan={presentation === "onboarding"}
         source={onboardingSource === "phone" ? "computer" : onboardingSource}
-        busy={busy === "pair"}
+        busy={busy === "pair" || joinStage !== null}
         {enrollmentCode}
         error={codeError}
         panelId="onboarding-connect-panel"
@@ -1391,7 +1399,18 @@ import RefreshCwOff from "@lucide/svelte/icons/refresh-cw-off";
     {/if}
   {/if}
 
-  {#if presentation !== "control" && busy === "bootstrap"}
+  {#if joinStage !== null}
+    <DeviceJoinModal
+      stage={joinStage}
+      deviceKind={platform === "android" ? "computer" : approvedDevice?.deviceKind ?? "phone"}
+      deviceLabel={approvedDevice?.deviceLabel
+        ?? status?.peerLabel
+        ?? t(platform === "android" ? "syncDevices.desktopDevice" : "syncDevices.androidDevice")}
+      onRetry={() => (busy !== null ? undefined : copySyncedVault())}
+      onContinue={() => onContinue?.()}
+    />
+  {/if}
+  {#if presentation === "settings" && busy === "bootstrap"}
     <p role="status" class="flex items-center gap-2 px-1 text-[0.8rem] text-muted-foreground">
       <LoaderCircle size={14} strokeWidth={2} class="animate-spin" aria-hidden="true" />
       {t("syncDevices.workingCopy")}

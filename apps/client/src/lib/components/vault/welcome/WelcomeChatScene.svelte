@@ -48,7 +48,6 @@
   import WelcomeCursor from "$lib/components/vault/welcome/WelcomeCursor.svelte";
   import WelcomePhoneTopBar from "$lib/components/vault/welcome/WelcomePhoneTopBar.svelte";
   import WelcomeTitleBar, { type WelcomeTitleTab } from "$lib/components/vault/welcome/WelcomeTitleBar.svelte";
-  import WelcomeTouch from "$lib/components/vault/welcome/WelcomeTouch.svelte";
   import { formatDateTime, formatNumber } from "$lib/i18n/formatters";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { getPreferences } from "$lib/stores/preferences.svelte";
@@ -56,6 +55,8 @@
   import {
     CHAT_BEATS,
     CHAT_CURSOR,
+    CHAT_PICK_TARGET,
+    CHAT_TOUCH,
     CHAT_SCENE_AGENTS,
     CHAT_SCENE_MENTIONED,
     CHAT_SCENE_WORKED_SECONDS,
@@ -75,7 +76,6 @@
     chatStreamedReply,
     chatThinkingShown,
     chatThreadShown,
-    chatTouches,
     chatWorking,
     type ChatSceneAgent,
   } from "$lib/vault/welcome-chat-scene";
@@ -169,7 +169,6 @@
   const folded = $derived(chatStepsFolded(elapsed));
   const streamed = $derived(chatStreamedReply(elapsed, reply));
   const shimmer = $derived(chatShimmerPosition(elapsed, chatActiveSince(elapsed)));
-  const touches = $derived(chatTouches(elapsed));
   const sendPress = $derived(filmTap(elapsed, CHAT_BEATS.sendTap));
   /** A phone taps Opus in the picker; the desktop accepts it with Enter, so nothing presses there. */
   const pickPress = $derived(mobileShell ? filmTap(elapsed, CHAT_BEATS.pick) : 0);
@@ -204,7 +203,7 @@
   /** The picker's rows: the channel's agents, then the project's working folder, narrowed by the typed query. */
   const pickerAgents = $derived(narrowed ? [CHAT_SCENE_MENTIONED] : CHAT_SCENE_AGENTS);
 
-  /** Whether the desktop pointer has left the canvas, where it hovers the named parts under it. A phone has touches and no hover. */
+  /** Whether the desktop pointer has left the canvas, where it hovers the named parts under it. A phone's touch hovers nothing. */
   const cursorAway = $derived(welcomeCursorFrame(CHAT_CURSOR, elapsed).away);
   let cursorPoint = $state<WelcomeCursorPoint | null>(null);
   let hover = $state<readonly string[]>(WELCOME_NO_HOVER);
@@ -292,7 +291,6 @@
         style={pressStyle(press, hasContent && hovered(`${prefix}:send`))}
       >
         <ArrowUp size={16} />
-        {#if mobileShell && !inThread}<WelcomeTouch opacity={touches.send} />{/if}
       </span>
     {/if}
   </div>
@@ -440,7 +438,6 @@
                     <div class={cn("organizational-editor", draftEmpty && "empty")} data-placeholder={t("chat.organization.messageChannel")}>
                       {#if draft.mention}<span class="reference-atom">{mention}</span>{" "}{draft.text}{:else}{draft.query}{/if}{#if caretOn}<WelcomeCaret />{/if}
                     </div>
-                    {#if mobileShell}<WelcomeTouch opacity={touches.editor} />{/if}
                   </div>
 
                   {#if pickerShown > 0}
@@ -450,6 +447,7 @@
                         <div class="picker-group menu-label">{t("chat.organization.channelParticipants")}</div>
                         {#each pickerAgents as agent (agent.key)}
                           <span
+                            data-cursor={agent.key === CHAT_SCENE_MENTIONED.key ? CHAT_PICK_TARGET : undefined}
                             class="menu-item"
                             data-highlighted={highlightedAgent === agent.key ? "" : undefined}
                             data-scene-hover={`pick:${agent.key}`}
@@ -457,7 +455,6 @@
                           >
                             <span class="candidate-icon"><ChatModelAvatar familyId={agent.familyId} label={agent.name} size={PICKER_AVATAR_SIZE} /></span>
                             <span class="candidate-copy"><strong>{agent.name}</strong><small>{agentRoles[agent.key]}</small></span>
-                            {#if mobileShell && agent.key === CHAT_SCENE_MENTIONED.key}<WelcomeTouch opacity={touches.pick} />{/if}
                           </span>
                         {/each}
                         {#if !narrowed}
@@ -526,9 +523,13 @@
       </div>
     {/if}
 
-    {#if !mobileShell}
-      <WelcomeCursor script={CHAT_CURSOR} {elapsed} width={canvasW} bind:position={cursorPoint} />
-    {/if}
+    <WelcomeCursor
+      script={mobileShell ? CHAT_TOUCH : CHAT_CURSOR}
+      {elapsed}
+      width={canvasW}
+      kind={mobileShell ? "touch" : "pointer"}
+      bind:position={cursorPoint}
+    />
   </div>
 </div>
 

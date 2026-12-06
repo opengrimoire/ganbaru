@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { welcomeCursorHovered, welcomeCursorScriptOrdered } from "./welcome-cursor";
+import { welcomeCursorFrame, welcomeCursorHovered, welcomeCursorScriptOrdered } from "./welcome-cursor";
 import { FILM_TAP_MS } from "./welcome-film";
 import {
   CHAT_BEATS,
   CHAT_CURSOR,
+  CHAT_PICK_TARGET,
+  CHAT_TOUCH,
   CHAT_SCENE_AGENTS,
   CHAT_SCENE_MENTIONED,
   CHAT_SCENE_QUERY,
@@ -191,8 +193,23 @@ describe("welcome chat scene", () => {
   });
 
   it("leaves Opus to the keyboard, waits for the question before Send, and for the thread before resting on it", () => {
-    expect(CHAT_CURSOR.some((stop) => stop.target === "chat-pick")).toBe(false);
+    expect(CHAT_CURSOR.some((stop) => stop.target === CHAT_PICK_TARGET)).toBe(false);
     expect(CHAT_CURSOR.find((stop) => stop.target === "chat-send")?.depart).toBeGreaterThanOrEqual(B.typeEnd);
     expect(CHAT_CURSOR.find((stop) => stop.target === "chat-thread")?.depart).toBeGreaterThanOrEqual(B.threadOpen + CHAT_THREAD_OPEN_MS);
+  });
+
+  it("taps with the phone's touch on each phone tap, Opus included once the picker has narrowed to it", () => {
+    expect(welcomeCursorScriptOrdered(CHAT_TOUCH)).toBe(true);
+    expect(CHAT_TOUCH.filter((stop) => stop.press).map((stop) => [stop.target, stop.press?.start, stop.press?.end])).toEqual([
+      ["chat-editor", B.editorTap - FILM_TAP_MS, B.editorTap],
+      [CHAT_PICK_TARGET, B.pick - FILM_TAP_MS, B.pick],
+      ["chat-send", B.sendTap - FILM_TAP_MS, B.sendTap],
+    ]);
+    for (const elapsed of moments()) {
+      expect(welcomeCursorFrame(CHAT_TOUCH, elapsed).pressed, `at ${elapsed}`).toBeCloseTo(Math.max(...Object.values(chatTouches(elapsed))));
+    }
+    expect(CHAT_TOUCH.find((stop) => stop.target === CHAT_PICK_TARGET)?.depart).toBeGreaterThanOrEqual(B.queryTypeEnd);
+    expect(chatPickerNarrowed(B.queryTypeEnd)).toBe(true);
+    expect(CHAT_TOUCH.find((stop) => stop.target === "chat-thread")).toEqual(CHAT_CURSOR.find((stop) => stop.target === "chat-thread"));
   });
 });

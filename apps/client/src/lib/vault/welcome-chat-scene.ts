@@ -233,14 +233,14 @@ export function chatStreamedReply(elapsed: number, reply: string): string {
   return words.slice(0, shown).join(" ");
 }
 
-/** The scene's touches, each from 0 to 1 as it shows. */
+/** A phone scene's taps, each from 0 to 1 as it presses. */
 export interface ChatSceneTouches {
   editor: number;
   pick: number;
   send: number;
 }
 
-/** A phone scene's touches at `elapsed`. */
+/** A phone scene's taps at `elapsed`. */
 export function chatTouches(elapsed: number): ChatSceneTouches {
   return {
     editor: filmTap(elapsed, B.editorTap),
@@ -260,6 +260,22 @@ const CHAT_CURSOR_THREAD_REST = B.threadOpen + CHAT_THREAD_OPEN_MS + WELCOME_CUR
 export const CHAT_CURSOR: WelcomeCursorScript = [
   cursorRest("chat-panel", 0, { anchor: PROJECTS_CURSOR_REST_ANCHOR }),
   cursorClick("chat-editor", B.editorTap, { glyph: "text", after: 0 }),
+  cursorClick("chat-send", B.sendTap, { after: B.typeEnd }),
+  cursorRest("chat-thread", CHAT_CURSOR_THREAD_REST, { anchor: PROJECTS_CURSOR_REST_ANCHOR }),
+];
+
+/** The phone touch's target on the picker's row for the agent the scene mentions. */
+export const CHAT_PICK_TARGET = "chat-pick";
+
+/**
+ * The phone's touch through the scene, on the desktop pointer's path with the phone's one extra tap: it taps into the
+ * composer, then taps Opus once the picker has narrowed to it, where a desktop accepts it with Enter, taps Send once the
+ * question is typed, and rests over the thread as Opus replies.
+ */
+export const CHAT_TOUCH: WelcomeCursorScript = [
+  cursorRest("chat-panel", 0, { anchor: PROJECTS_CURSOR_REST_ANCHOR }),
+  cursorClick("chat-editor", B.editorTap, { after: 0 }),
+  cursorClick(CHAT_PICK_TARGET, B.pick, { after: B.queryTypeEnd }),
   cursorClick("chat-send", B.sendTap, { after: B.typeEnd }),
   cursorRest("chat-thread", CHAT_CURSOR_THREAD_REST, { anchor: PROJECTS_CURSOR_REST_ANCHOR }),
 ];

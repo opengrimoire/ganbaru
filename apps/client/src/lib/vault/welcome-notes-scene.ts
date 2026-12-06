@@ -20,7 +20,7 @@ import {
   WELCOME_CURSOR_SCROLL_OVERLAP_MS,
   type WelcomeCursorScript,
 } from "./welcome-cursor";
-import { easeInOutCubic, filmCaretOn, filmPress, filmSpan, filmTap, filmTyped } from "./welcome-film";
+import { easeInOutCubic, FILM_TAP_MS, filmCaretOn, filmPress, filmSpan, filmTap, filmTyped } from "./welcome-film";
 import { PROJECTS_CURSOR_REST_ANCHOR, PROJECTS_HOVER_LEAD_MS } from "./welcome-projects-scene";
 
 /** The roles of the Cast database's Role property, in the order its options list them. */
@@ -410,7 +410,7 @@ export function notesNavigatorFolderHighlighted(elapsed: number): boolean {
   return elapsed >= B.folderOpen - PROJECTS_HOVER_LEAD_MS && elapsed < B.folderOpen;
 }
 
-/** The scene's touches, each from 0 to 1 as it shows. */
+/** A phone scene's taps, each from 0 to 1 as it presses. */
 export interface NotesSceneTouches {
   line: number;
   pick: number;
@@ -425,7 +425,7 @@ export interface NotesSceneTouches {
   folder: number;
 }
 
-/** The scene's touches at `elapsed`. */
+/** A phone scene's taps at `elapsed`. */
 export function notesTouches(elapsed: number): NotesSceneTouches {
   return {
     line: filmTap(elapsed, B.lineTap),
@@ -473,4 +473,49 @@ export const NOTES_CURSOR: WelcomeCursorScript = [
   cursorClick("notes-context-quote", B.quotePick, { after: B.submenuOpen }),
   cursorRest("notes-breadcrumb", NOTES_BREADCRUMB_HOVER),
   cursorRest("notes-nav-folder", B.folderOpen),
+];
+
+/** The phone touch's targets on the slash menu's Callout and on the top bar's project, which opens the navigator. */
+export const NOTES_SLASH_CALLOUT_TARGET = "notes-slash-callout";
+export const NOTES_PHONE_NAVIGATOR_TARGET = "phone-identity";
+
+/** Where the touch lands on a phone's full-width menu rows: near their start, on the icon and label. */
+const ROW_ANCHOR = [0.2, 0.5] as const;
+
+/**
+ * The phone's touch through the scene, on the desktop pointer's path at the phone's taps. It taps the empty line, then
+ * Callout once the slash menu has narrowed to it, where a desktop accepts it with Enter, and shows again in place as
+ * the page scrolls. It taps New page, the new row's Role and Ally, and the Board tab, and rests on the board while it
+ * scrolls sideways and the page scrolls back up. It long presses the line's word until the selection shows, taps
+ * Paragraph and then Quote once the submenu has scrolled it into view, and last taps the project in the top bar and the
+ * Worldbuilding folder, where a desktop pointer only rests.
+ */
+export const NOTES_TOUCH: WelcomeCursorScript = [
+  cursorRest("notes-page", 0, { anchor: PROJECTS_CURSOR_REST_ANCHOR }),
+  cursorClick("notes-line", B.lineTap, { after: 0 }),
+  cursorClick(NOTES_SLASH_CALLOUT_TARGET, B.pick, {
+    anchor: ROW_ANCHOR,
+    after: B.queryTypeEnd,
+    busy: [{ start: B.scrollStart, end: B.scrollEnd }],
+  }),
+  cursorClick("notes-new-row", B.newRowTap, { after: B.scrollEnd - WELCOME_CURSOR_SCROLL_OVERLAP_MS }),
+  cursorClick("notes-role", B.roleTap, { after: B.nameSubmit, anchor: ROW_ANCHOR }),
+  cursorClick("notes-role-option", B.rolePick, { after: B.roleTap, anchor: ROW_ANCHOR }),
+  cursorClick("notes-board-tab", B.boardTap, { after: B.rolePick }),
+  cursorRest("notes-board", B.boardScrollStart - WELCOME_CURSOR_REST_MS, {
+    anchor: NOTES_BOARD_CURSOR_ANCHOR,
+    busy: [
+      { start: B.boardScrollStart, end: B.boardScrollEnd },
+      { start: B.scrollBackStart, end: B.scrollBackEnd },
+    ],
+  }),
+  // The long press is placed as a tap landing a tap's length after it goes down, then held until it lifts.
+  {
+    ...cursorClick("notes-quote-word", B.quotePress + FILM_TAP_MS, { after: B.scrollBackEnd - WELCOME_CURSOR_SCROLL_OVERLAP_MS }),
+    press: { start: B.quotePress, end: B.quoteLift },
+  },
+  cursorClick("notes-context-paragraph", B.submenuOpen, { after: B.quoteMenuOpen, anchor: ROW_ANCHOR }),
+  cursorClick("notes-context-quote", B.quotePick, { after: B.quoteScrollEnd - WELCOME_CURSOR_SCROLL_OVERLAP_MS, anchor: ROW_ANCHOR }),
+  cursorClick(NOTES_PHONE_NAVIGATOR_TARGET, B.navOpen, { after: B.navStart }),
+  cursorClick("notes-nav-folder", B.folderOpen, { after: B.navOpen, anchor: ROW_ANCHOR }),
 ];

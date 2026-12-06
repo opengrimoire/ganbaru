@@ -67,7 +67,6 @@
   import WelcomeCursor from "$lib/components/vault/welcome/WelcomeCursor.svelte";
   import WelcomePhoneTopBar from "$lib/components/vault/welcome/WelcomePhoneTopBar.svelte";
   import WelcomeTitleBar, { type WelcomeTitleTab } from "$lib/components/vault/welcome/WelcomeTitleBar.svelte";
-  import WelcomeTouch from "$lib/components/vault/welcome/WelcomeTouch.svelte";
   import { formatNumber } from "$lib/i18n/formatters";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import type { NotesCalloutLayer } from "$lib/notes/block-types/callout-layout";
@@ -100,6 +99,8 @@
   import {
     NOTES_CAST,
     NOTES_CURSOR,
+    NOTES_SLASH_CALLOUT_TARGET,
+    NOTES_TOUCH,
     NOTES_HEADING_TYPE,
     NOTES_NAVIGATOR_FOLDER,
     NOTES_NAVIGATOR_FOLDER_ITEMS,
@@ -143,7 +144,6 @@
     notesSlashMenuOpen,
     notesSlashQuery,
     notesSubmenuScroll,
-    notesTouches,
     type NotesSceneCharacter,
     type NotesSceneNavigatorItem,
     type NotesSceneRole,
@@ -262,7 +262,6 @@
   const boardActive = $derived(notesBoardActive(elapsed));
   const boardShown = $derived(notesBoardShown(elapsed));
   const boardScroll = $derived(notesBoardScroll(elapsed));
-  const touches = $derived(notesTouches(elapsed));
   const quoteParts = $derived(notesQuoteParts(t("vaultSetup.notes.quote"), t("vaultSetup.notes.quoteWord")));
   const quoteLineType = $derived(notesQuoteLineType(elapsed));
   const contextOpen = $derived(notesContextMenuOpen(elapsed));
@@ -282,7 +281,7 @@
   /** Each role's cards on the board, in row order. */
   const columns = $derived(NOTES_ROLE_ORDER.map((role) => ({ role, cards: rows.filter((row) => row.role === role) })));
 
-  /** Whether the desktop pointer has left the canvas, where it hovers the named parts under it. A phone has touches and no hover. */
+  /** Whether the desktop pointer has left the canvas, where it hovers the named parts under it. A phone's touch hovers nothing. */
   const cursorAway = $derived(welcomeCursorFrame(NOTES_CURSOR, elapsed).away);
   let cursorPoint = $state<WelcomeCursorPoint | null>(null);
   let hover = $state<readonly string[]>(WELCOME_NO_HOVER);
@@ -697,14 +696,15 @@
         {#each items as item (item.key)}
           {@const opened = item.key === NOTES_NAVIGATOR_FOLDER}
           {#if mobileShell}
-            <div class={cn("flex min-h-12 items-stretch rounded-floating-item", opened && notesNavigatorFolderHighlighted(elapsed) && "bg-accent text-accent-foreground")}>
+            <div
+              data-cursor={opened ? "notes-nav-folder" : undefined}
+              class={cn("flex min-h-12 items-stretch rounded-floating-item", opened && notesNavigatorFolderHighlighted(elapsed) && "bg-accent text-accent-foreground")}>
               <span class="relative flex min-w-0 flex-1 items-center gap-2 rounded-floating-item px-3 text-left text-sm text-popover-foreground">
                 {@render navigatorIcon(item)}
                 <span class="min-w-0 flex-1 truncate">{navigatorName(item)}</span>
                 {#if item.kind === "folder"}
                   <ChevronRight size={NAV_ICON_SIZE} strokeWidth={NAV_ICON_STROKE_WIDTH} class="shrink-0 text-popover-foreground/45" />
                 {/if}
-                {#if opened}<WelcomeTouch opacity={touches.folder} left="2rem" />{/if}
               </span>
               {#if item.kind !== "folder" && item.hasChildren}
                 <span class="flex w-12 shrink-0 items-center justify-center rounded-floating-item text-popover-foreground/60">
@@ -841,7 +841,7 @@
             <!-- The page's first line, a paragraph until Quote in its context menu turns it into a quote. -->
             <div class="flex min-w-0 items-start gap-1 rounded-md py-0.5 pr-2">
               <div class="relative min-w-0 flex-1">
-                <div class={cn(notesRichTextPreviewClass(quoteLineType), "overflow-visible")}>{quoteParts.before}<span bind:this={quoteWord} data-cursor="notes-quote-word" class={cn("relative", quoteWordSelected && "bg-(--selection-background)")}>{quoteParts.word}{#if quoteWordSelected}<span aria-hidden="true" class="pointer-events-none absolute top-full left-0 size-3 -translate-x-full rounded-full rounded-tr-none bg-(--selection-handle)"></span><span aria-hidden="true" class="pointer-events-none absolute top-full left-full size-3 rounded-full rounded-tl-none bg-(--selection-handle)"></span>{/if}{#if mobileShell}<WelcomeTouch opacity={touches.quoteWord} />{/if}</span>{quoteParts.after}</div>
+                <div class={cn(notesRichTextPreviewClass(quoteLineType), "overflow-visible")}>{quoteParts.before}<span bind:this={quoteWord} data-cursor="notes-quote-word" class={cn("relative", quoteWordSelected && "bg-(--selection-background)")}>{quoteParts.word}{#if quoteWordSelected}<span aria-hidden="true" class="pointer-events-none absolute top-full left-0 size-3 -translate-x-full rounded-full rounded-tr-none bg-(--selection-handle)"></span><span aria-hidden="true" class="pointer-events-none absolute top-full left-full size-3 rounded-full rounded-tl-none bg-(--selection-handle)"></span>{/if}</span>{quoteParts.after}</div>
               </div>
             </div>
 
@@ -862,7 +862,6 @@
             <div class="flex min-w-0 items-start gap-1 rounded-md py-0.5 pr-2">
               <div class="relative min-w-0 flex-1" data-cursor="notes-line">
                 <div class={notesRichTextPreviewClass(headingAdded ? NOTES_HEADING_TYPE : "paragraph")}>{ZERO_WIDTH_SPACE}{headingText}{#if headingCaretOn}<WelcomeCaret />{/if}</div>
-                {#if mobileShell}<WelcomeTouch opacity={touches.line} />{/if}
               </div>
             </div>
 
@@ -922,7 +921,6 @@
                   )}
                 >
                   <Columns3 class="size-4" strokeWidth={TOOL_ICON_STROKE_WIDTH} />{t("notes.databaseViewBoard")}
-                  {#if mobileShell}<WelcomeTouch opacity={touches.board} />{/if}
                 </span>
                 <span class="ml-auto flex items-center gap-1">
                   <span class="flex size-8 items-center justify-center rounded-md text-muted-foreground"><SlidersHorizontal class="size-4" strokeWidth={TOOL_ICON_STROKE_WIDTH} /></span>
@@ -989,7 +987,6 @@
                           </span>
                           <ChevronDown size={13} strokeWidth={2} class="shrink-0 text-muted-foreground" />
                         </span>
-                        {#if added && mobileShell}<WelcomeTouch opacity={touches.role} left="2rem" />{/if}
                       </CollectionCell>
                       <div></div>
                     </CollectionRow>
@@ -1002,7 +999,6 @@
                         <Plus class="size-4 shrink-0" />
                         <span class="relative min-w-0" data-cursor="notes-new-row">
                           <span class="block truncate">{t("notes.databaseNewPage")}</span>
-                          {#if mobileShell}<WelcomeTouch opacity={touches.newRow} />{/if}
                         </span>
                       </span>
                     </span>
@@ -1080,7 +1076,6 @@
               <span class="truncate">{roleName(role)}</span>
             </span>
             {#if role === newRole}<Check size={12} strokeWidth={2.5} class="shrink-0" />{/if}
-            {#if picked && mobileShell}<WelcomeTouch opacity={touches.roleOption} left="2.5rem" />{/if}
           </span>
         {/each}
       </div>
@@ -1103,7 +1098,11 @@
               {@const Icon = notesSlashCommandIcon(item.command)}
               {@const hint = notesSlashCommandHint(item.command)}
               {@const picked = item.command.kind === "block" && item.command.blockType === "callout"}
-              <span class="menu-item relative" data-highlighted={item.key === slashActiveKey ? "" : undefined}>
+              <span
+                data-cursor={picked ? NOTES_SLASH_CALLOUT_TARGET : undefined}
+                class="menu-item relative"
+                data-highlighted={item.key === slashActiveKey ? "" : undefined}
+              >
                 {#if item.command.kind === "color"}
                   <span class="notes-color-swatch" style={notesBlockColorSwatchStyle(item.command.color)}>A</span>
                 {:else if Icon}
@@ -1111,7 +1110,6 @@
                 {/if}
                 <span class="min-w-0 flex-1 truncate">{notesSlashCommandLabel(item.command, t)}</span>
                 {#if hint}<span class="text-panel-detail text-muted-foreground">{hint}</span>{/if}
-                {#if picked && mobileShell}<WelcomeTouch opacity={touches.pick} left="2rem" />{/if}
               </span>
             {/each}
           {/each}
@@ -1148,7 +1146,6 @@
           <Pilcrow class="size-4 shrink-0" />
           <span class="flex-1">{t("notes.contextMenuParagraph")}</span>
           <ChevronRight class="size-4 shrink-0" />
-          {#if mobileShell}<WelcomeTouch opacity={touches.paragraph} left="2rem" />{/if}
         </span>
         {@render contextRow("insert", List, t("notes.contextMenuInsert"), true, true)}
         {@render contextRow("comment", MessageSquare, t("notes.inlineComment"), contextHasSelection)}
@@ -1185,7 +1182,6 @@
               <Icon class="size-4 shrink-0" />
               <span class="min-w-0 flex-1 truncate">{t(item.labelKey)}</span>
               {#if item.type === "paragraph"}<Check class="size-3.5 shrink-0" />{/if}
-              {#if picked && mobileShell}<WelcomeTouch opacity={touches.quote} left="2rem" />{/if}
             </span>
           {/each}
         </div>
@@ -1219,9 +1215,13 @@
       </div>
     {/if}
 
-    {#if !mobileShell}
-      <WelcomeCursor script={NOTES_CURSOR} {elapsed} width={canvasW} bind:position={cursorPoint} />
-    {/if}
+    <WelcomeCursor
+      script={mobileShell ? NOTES_TOUCH : NOTES_CURSOR}
+      {elapsed}
+      width={canvasW}
+      kind={mobileShell ? "touch" : "pointer"}
+      bind:position={cursorPoint}
+    />
   </div>
 </div>
 

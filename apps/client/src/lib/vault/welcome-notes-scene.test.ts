@@ -6,13 +6,21 @@ import { es } from "$lib/i18n/messages/es";
 import { blockTypeForTextShortcut } from "$lib/notes/blocks/shortcuts";
 import { sectionNotesSlashCommandItems } from "$lib/notes/editor/slash-commands";
 import { SUBMENU_OPEN_DELAY_MS } from "$lib/utils/menu-aim";
-import { welcomeCursorFrame, welcomeCursorHovered, welcomeCursorScriptOrdered } from "./welcome-cursor";
+import {
+  WELCOME_CURSOR_SCROLL_OVERLAP_MS,
+  welcomeCursorFrame,
+  welcomeCursorHovered,
+  welcomeCursorScriptOrdered,
+} from "./welcome-cursor";
 import { FILM_TAP_MS } from "./welcome-film";
 import { PROJECTS_HOVER_LEAD_MS } from "./welcome-projects-scene";
 import {
   NOTES_BEATS,
   NOTES_CAST,
   NOTES_CURSOR,
+  NOTES_PHONE_NAVIGATOR_TARGET,
+  NOTES_SLASH_CALLOUT_TARGET,
+  NOTES_TOUCH,
   NOTES_HEADING_SHORTCUT,
   NOTES_HEADING_TYPE,
   NOTES_NEW_CHARACTER,
@@ -403,5 +411,46 @@ describe("welcome notes scene", () => {
     expect(folder?.depart).toBeGreaterThanOrEqual(B.navOpen);
     expect(folder?.arrive).toBeLessThanOrEqual(B.folderOpen);
     expect(welcomeCursorHovered(NOTES_CURSOR, B.end)).toBe("notes-nav-folder");
+  });
+
+  describe("phone touch", () => {
+    /** Each place the touch presses, with when its press goes down and lets go, and the beat that draws the place. */
+    const PRESSES: readonly [target: string, start: number, end: number, shown: number][] = [
+      ["notes-line", B.lineTap - FILM_TAP_MS, B.lineTap, 0],
+      [NOTES_SLASH_CALLOUT_TARGET, B.pick - FILM_TAP_MS, B.pick, B.queryTypeEnd],
+      ["notes-new-row", B.newRowTap - FILM_TAP_MS, B.newRowTap, B.scrollEnd - WELCOME_CURSOR_SCROLL_OVERLAP_MS],
+      ["notes-role", B.roleTap - FILM_TAP_MS, B.roleTap, B.nameSubmit],
+      ["notes-role-option", B.rolePick - FILM_TAP_MS, B.rolePick, B.roleTap],
+      ["notes-board-tab", B.boardTap - FILM_TAP_MS, B.boardTap, B.rolePick],
+      ["notes-quote-word", B.quotePress, B.quoteLift, B.scrollBackEnd - WELCOME_CURSOR_SCROLL_OVERLAP_MS],
+      ["notes-context-paragraph", B.submenuOpen - FILM_TAP_MS, B.submenuOpen, B.quoteMenuOpen],
+      ["notes-context-quote", B.quotePick - FILM_TAP_MS, B.quotePick, B.quoteScrollEnd - WELCOME_CURSOR_SCROLL_OVERLAP_MS],
+      [NOTES_PHONE_NAVIGATOR_TARGET, B.navOpen - FILM_TAP_MS, B.navOpen, B.navStart],
+      ["notes-nav-folder", B.folderOpen - FILM_TAP_MS, B.folderOpen, B.navOpen],
+    ];
+
+    it("moves from place to place in order", () => {
+      expect(welcomeCursorScriptOrdered(NOTES_TOUCH)).toBe(true);
+    });
+
+    it("presses each place on its phone beats, leaving for it only once it is drawn, and rests there through the press", () => {
+      const presses = NOTES_TOUCH.filter((stop) => stop.press);
+      expect(presses.map((stop) => [stop.target, stop.press?.start, stop.press?.end])).toEqual(PRESSES.map(([target, start, end]) => [target, start, end]));
+      presses.forEach((stop, index) => {
+        expect(stop.depart).toBeGreaterThanOrEqual(PRESSES[index][3]);
+        expect(stop.arrive).toBeLessThanOrEqual(PRESSES[index][1]);
+      });
+    });
+
+    it("presses exactly as the phone's taps and long press show", () => {
+      for (const elapsed of moments()) {
+        expect(welcomeCursorFrame(NOTES_TOUCH, elapsed).pressed, `at ${elapsed}`).toBeCloseTo(Math.max(...Object.values(notesTouches(elapsed))));
+      }
+    });
+
+    it("rests on the board while it scrolls, as the desktop pointer does", () => {
+      expect(NOTES_TOUCH.find((stop) => stop.target === "notes-board")).toEqual(NOTES_CURSOR.find((stop) => stop.target === "notes-board"));
+      expect(welcomeCursorFrame(NOTES_TOUCH, (B.boardScrollStart + B.boardScrollEnd) / 2).shown).toBe(1);
+    });
   });
 });

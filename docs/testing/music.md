@@ -1,6 +1,6 @@
 # Music desktop acceptance
 
-**Status: Partial.** Automated tests do not establish real audio or operating-system lifecycle behavior; the cases below are checked in the installed desktop app. Behavior is specified in [Music playback](../features/music/playback.md). Android checks live in the [Android acceptance matrix](android.md#music). Soundscapes are desktop-only.
+**Status: Partial.** Automated tests do not establish real audio or operating-system lifecycle behavior; the cases below are checked in the installed desktop app. Behavior is specified in [Music playback](../features/music/playback.md). Android checks live in the [Android acceptance matrix](android.md#music). Android soundscape checks are in the same matrix.
 
 - Suspend WebView JavaScript while local audio advances, a timed Calendar event starts or ends, and a Focus phase changes. Queue position, soundscapes, tray, and media keys stay correct afterward.
 - Overlap two timed events, including a moved recurrence override and an excluded original. The earliest-ending eligible occurrence wins, and a running Focus run blocks Calendar takeover.

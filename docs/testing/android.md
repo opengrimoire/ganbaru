@@ -77,7 +77,9 @@ The native owner holds the queue and decoder; the WebView is only a projection.
 - After service loss, the selected track and position are retained and explicit Play resumes the same track.
 - Another app calling `stopService` on the playback service leaves playback running. Removing the task while paused still stops the service, and removing it while playing keeps playback in the foreground.
 - A vault replacement waits for playback to actually stop or reports a timeout; the old vault's canceled playback never resumes.
-- Desktop audio, soundscapes, path reveal, and loopback media capabilities are absent.
+- Soundscapes play with the screen off and the app backgrounded, with their notification pausing, resuming, and stopping them. Another app taking audio pauses the soundscape, a call silences it until the call ends, unplugging headphones pauses it, and starting Music never pauses it. With `Pause if music is paused`, pausing Music from its notification pauses the soundscape and resuming resumes it. The media volume buttons change the soundscape too.
+- A picked local loop survives an app restart, a deleted copy shows as missing and picking the file again repairs it, and a file over 256 MiB is refused.
+- Desktop audio, path reveal, and loopback media capabilities are absent.
 
 ## Distraction blocker
 

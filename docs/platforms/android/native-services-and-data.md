@@ -53,7 +53,7 @@ Manufacturer task cleaners can still override standard behavior. The app offers 
 
 ## Music service
 
-Local audio uses a Media3 session service and ExoPlayer, which own background playback, audio focus, the media notification, and lock-screen, headset, and system controls. Sources use a retained document-tree permission and stable tree-relative identities. Scanning and metadata work stay off the main thread and within explicit bounds. Library, playlist, assignment, and playback state remain canonical in SQLite.
+Local audio uses a Media3 session service and ExoPlayer, which own background playback, audio focus, the media notification, and lock-screen, headset, and system controls. Sources use a retained document-tree permission and stable tree-relative identities. Scanning and metadata work stay off the main thread and within explicit bounds. Library, playlist, assignment, and playback state remain canonical in SQLite. Soundscapes play through the shared Rust audio engine over AAudio in a separate media playback foreground service, which holds audio focus and owns the soundscape notification; Rust stays the owner of what plays, and the service only reports focus, headphone, and notification actions back to it. Local loops are bounded copies in app-private storage.
 
 ## Anti-distraction guardian
 

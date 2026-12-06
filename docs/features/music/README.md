@@ -11,6 +11,7 @@ Music provides persistent local and YouTube playback, playlist organization, rev
 | Playlist membership settings, review, snooze, and playlist management | Implemented |
 | Desktop local audio, local video, YouTube, soundscapes, tray, title-bar, and hardware controls | Implemented with platform codec limits |
 | Android selected-folder local audio through Media3 | Implemented in source; release validation pending |
+| Android soundscapes with background playback and copied local loops | Implemented in source; physical acceptance pending |
 | Project and Calendar event phase soundtrack assignments | Implemented |
 | Work-environment and sleep-alarm automation | Planned |
 | YouTube player presentation that complies with embedding policy | Redesign required |

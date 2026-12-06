@@ -12,6 +12,7 @@ import {
   welcomeCursorHovered,
   welcomeCursorOn,
   welcomeCursorScriptOrdered,
+  welcomeTouchLook,
   type WelcomeCursorScript,
 } from "./welcome-cursor";
 import { FILM_TAP_MS } from "./welcome-film";
@@ -138,5 +139,26 @@ describe("welcome cursor idling", () => {
   it("does not leave a place while its button is still held", () => {
     expect(welcomeCursorScriptOrdered([cursorClick("a", 1000), cursorRest("b", 1000)])).toBe(false);
     expect(welcomeCursorScriptOrdered([cursorClick("a", 1000), cursorRest("b", 1000 + WELCOME_CURSOR_TRAVEL_MS)])).toBe(true);
+  });
+});
+
+describe("welcome touch", () => {
+  it("presses deeper as it is held: smaller, with a darker fill and a stronger ring", () => {
+    const resting = welcomeTouchLook(0);
+    const half = welcomeTouchLook(0.5);
+    const held = welcomeTouchLook(1);
+    expect(resting.scale).toBe(1);
+    expect(held.scale).toBeLessThan(half.scale);
+    expect(half.scale).toBeLessThan(resting.scale);
+    expect(held.fill).toBeGreaterThan(half.fill);
+    expect(half.fill).toBeGreaterThan(resting.fill);
+    expect(held.ring).toBeGreaterThan(resting.ring);
+    expect(held.ringWidth).toBeGreaterThan(resting.ringWidth);
+    expect(held.scale).toBeGreaterThan(0.75);
+  });
+
+  it("clamps how far it is held, so an eased press never overshoots", () => {
+    expect(welcomeTouchLook(-0.2)).toEqual(welcomeTouchLook(0));
+    expect(welcomeTouchLook(1.3)).toEqual(welcomeTouchLook(1));
   });
 });

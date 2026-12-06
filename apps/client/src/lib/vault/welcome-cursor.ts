@@ -1,8 +1,9 @@
 /**
- * The mouse pointer the desktop welcome scenes draw in place of touches. A scene lists the places the pointer goes, each
- * a named element of the drawing and the moments it leaves for it and reaches it, so the pointer's path and clicks are a
- * pure function of the scene's time, as the rest of the scene is. The drawing measures where each named element is, so
- * the pointer lands on it at whatever size the scene is drawn. Phone screens keep their touches.
+ * The pointer the welcome scenes draw: a mouse pointer on desktop, and a fingertip's soft circle on a phone, which
+ * travels, rests, hides, and presses on the same terms. A scene lists the places the pointer goes, each a named element
+ * of the drawing and the moments it leaves for it and reaches it, so the pointer's path and clicks are a pure function
+ * of the scene's time, as the rest of the scene is. The drawing measures where each named element is, so the pointer
+ * lands on it at whatever size the scene is drawn.
  */
 
 import { easeInOutCubic, FILM_TAP_MS, filmPress, filmSpan } from "./welcome-film";
@@ -73,6 +74,30 @@ export interface WelcomeCursorFrame {
 /** The pointer's drawn size in logical pixels, and its smaller size in a drawn browser, whose page is drawn smaller. */
 export const WELCOME_CURSOR_SIZE_PX = 20;
 export const WELCOME_CURSOR_BROWSER_SIZE_PX = 17;
+
+/** How the scenes draw the pointer: a mouse pointer, or a fingertip's circle on a phone. */
+export type WelcomeCursorKind = "pointer" | "touch";
+
+/** The fingertip circle's drawn diameter in logical pixels. */
+export const WELCOME_TOUCH_SIZE_PX = 24;
+
+/** How the fingertip circle draws at one moment: its scale, and its fill and ring as fractions of the foreground. */
+export interface WelcomeTouchLook {
+  scale: number;
+  fill: number;
+  ring: number;
+  /** The ring's width in logical pixels. */
+  ringWidth: number;
+}
+
+/**
+ * How the fingertip circle draws while it is held `pressed`, from 0 to 1: a press reads as the finger pressing deeper,
+ * so the circle shrinks a little while its fill darkens and its ring strengthens.
+ */
+export function welcomeTouchLook(pressed: number): WelcomeTouchLook {
+  const amount = Math.min(1, Math.max(0, pressed));
+  return { scale: 1 - 0.16 * amount, fill: 0.14 + 0.24 * amount, ring: 0.3 + 0.3 * amount, ringWidth: 1.5 + amount };
+}
 
 /** How long the pointer takes to reach the next place by default. */
 export const WELCOME_CURSOR_TRAVEL_MS = 520;

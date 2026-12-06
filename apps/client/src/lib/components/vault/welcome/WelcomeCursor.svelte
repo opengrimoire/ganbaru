@@ -2,32 +2,40 @@
   import { untrack } from "svelte";
   import {
     WELCOME_CURSOR_SIZE_PX,
+    WELCOME_TOUCH_SIZE_PX,
     welcomeCursorFrame,
+    welcomeTouchLook,
+    type WelcomeCursorKind,
     type WelcomeCursorPoint,
     type WelcomeCursorScript,
     type WelcomeCursorStop,
   } from "$lib/vault/welcome-cursor";
 
   /**
-   * The desktop welcome scenes' mouse pointer. It covers the scene's drawing, finds each place of `script` by the
-   * `data-cursor` names inside the drawing, and glides between them, so it lands on a control wherever the drawing lays
-   * it out. Once it lands it stays put while the drawing scrolls or changes under it, unless its place follows an element
-   * it drags. Elements laid out but hidden are not places it can go. A held button shows as a ring under a slightly
-   * smaller pointer, and the pointer fades away while it rests idle for a while. It keeps the system's black arrow with a
-   * white edge in every theme, as the real one does.
+   * The welcome scenes' pointer. It covers the scene's drawing, finds each place of `script` by the `data-cursor` names
+   * inside the drawing, and glides between them, so it lands on a control wherever the drawing lays it out. Once it
+   * lands it stays put while the drawing scrolls or changes under it, unless its place follows an element it drags.
+   * Elements laid out but hidden are not places it can go, and it fades away while it rests idle for a while.
+   *
+   * As a mouse pointer, a held button shows as a ring under a slightly smaller pointer, and it keeps the system's black
+   * arrow with a white edge in every theme, as the real one does. As a phone's touch, it is a fingertip's soft circle
+   * centered on its place, in the theme's foreground, that presses deeper while it is held.
    */
   let {
     script,
     elapsed,
     width,
-    size = WELCOME_CURSOR_SIZE_PX,
+    kind = "pointer",
+    size = kind === "touch" ? WELCOME_TOUCH_SIZE_PX : WELCOME_CURSOR_SIZE_PX,
     position = $bindable(null),
   }: {
     script: WelcomeCursorScript;
     elapsed: number;
     /** The drawing's width in logical pixels, which maps measured positions back into the zoomed drawing. */
     width: number;
-    /** The pointer's drawn size in logical pixels. */
+    /** Whether it draws as a mouse pointer or as a phone's touch. */
+    kind?: WelcomeCursorKind;
+    /** The pointer's drawn size, or the touch's diameter, in logical pixels. */
     size?: number;
     /** Where the pointer is, or null before it first finds its place, so a scene can draw what it hovers. */
     position?: Point | null;
@@ -81,10 +89,23 @@
 
   const hotspot = $derived(HOTSPOTS[frame.glyph]);
   const scale = $derived(1 - 0.12 * frame.pressed);
+  const touch = $derived(welcomeTouchLook(frame.pressed));
 </script>
 
 <div bind:this={layer} class="pointer-events-none absolute inset-0 z-100 overflow-hidden" aria-hidden="true">
-  {#if position && frame.shown > 0}
+  {#if position && frame.shown > 0 && kind === "touch"}
+    <span
+      class="absolute -translate-1/2 rounded-full"
+      style:left={`${position.x}px`}
+      style:top={`${position.y}px`}
+      style:width={`${size}px`}
+      style:height={`${size}px`}
+      style:opacity={frame.shown < 1 ? frame.shown : undefined}
+      style:transform={`scale(${touch.scale})`}
+      style:background-color={`color-mix(in srgb, var(--foreground) ${touch.fill * 100}%, transparent)`}
+      style:box-shadow={`0 0 0 ${touch.ringWidth}px color-mix(in srgb, var(--foreground) ${touch.ring * 100}%, transparent)`}
+    ></span>
+  {:else if position && frame.shown > 0}
     {#if frame.pressed > 0}
       <span
         class="absolute -translate-1/2 rounded-full bg-foreground/15 ring-1 ring-foreground/30"

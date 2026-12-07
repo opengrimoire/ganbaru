@@ -40,7 +40,7 @@ The app never changes another attendee's response based only on a displayed emai
 
 ## Notifications
 
-Notifications use native platform delivery. Each reminder identifies the event, lead time, interval or all-day state, and location when available. Tapping a notification opens the relevant Calendar context.
+Notifications use native platform delivery. Each reminder shows the event title, then when it happens the way Calendar shows it: the time range for an event today, the date and time range for another day, both dates and times for an event spanning days, and the all-day state or date range for all-day events, with years only when a date falls outside the current year or the event crosses years. The location follows when available. Tapping a notification opens the relevant Calendar context.
 
 Desktop schedules while the app runtime is available and catches up within a bounded interval after resume. Android keeps a bounded native schedule so reminders fire while the WebView and Rust runtime are absent. See [Android permissions and security](../../platforms/android/permissions-and-security.md).
 

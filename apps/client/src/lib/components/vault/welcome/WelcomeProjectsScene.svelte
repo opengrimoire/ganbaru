@@ -25,7 +25,7 @@
 </script>
 
 <script lang="ts">
-  import { untrack } from "svelte";
+  import { tick, untrack } from "svelte";
   import ArrowUpDown from "@lucide/svelte/icons/arrow-up-down";
   import Check from "@lucide/svelte/icons/check";
   import ChevronDown from "@lucide/svelte/icons/chevron-down";
@@ -612,6 +612,21 @@
     };
   });
 
+  /**
+   * Measure the list's heights on every frame, so a row the scene adds scrolls the list in the same frame it appears,
+   * rather than once a resize is observed, which can land a frame later.
+   */
+  $effect(() => {
+    void elapsed;
+    void layoutTick;
+    void canvasW;
+    void canvasH;
+    if (!listViewport || !listContent) return;
+    const next = { viewport: listViewport.clientHeight, content: listContent.offsetHeight };
+    const current = untrack(() => listHeights);
+    if (current?.viewport !== next.viewport || current.content !== next.content) listHeights = next;
+  });
+
   /** Measure the list and the settings once they lay themselves out for the canvas and the language. */
   $effect(() => {
     void layoutTick;
@@ -619,7 +634,6 @@
     void canvasH;
     void stackedRows;
     void localization.locale;
-    if (listViewport && listContent) listHeights = { viewport: listViewport.clientHeight, content: listContent.offsetHeight };
     if (listViewport && listContent && statusCell && priorityCell && statusMenu && priorityMenu) {
       listLayout = {
         viewportWidth: listViewport.clientWidth,
@@ -677,14 +691,29 @@
     listScrollPx > 0 || listScrollYPx > 0 ? `translate(${-listScrollPx}px, ${-listScrollYPx}px)` : undefined,
   );
 
-  /** Follow the desktop pointer across the list as it moves and as the list scrolls or changes under it. */
+  /**
+   * Follow the desktop pointer across the list as it moves and as the list scrolls or changes under it. The rows are
+   * read once pending updates reach the page, so a scroll set in this same update is already applied, and a row the
+   * scroll is about to carry away is never taken for the one under the pointer.
+   */
   $effect(() => {
     void elapsed;
     void listTransform;
     void layoutTick;
-    const next = mobileShell ? NO_LIST_HOVER : listHoverAt(cursorPoint);
-    const current = untrack(() => listHover);
-    if (next.row !== current.row || next.cell !== current.cell) listHover = next;
+    void cursorAway;
+    void cellMenu;
+    void mobileShell;
+    const point = cursorPoint;
+    let live = true;
+    void tick().then(() => {
+      if (!live) return;
+      const next = mobileShell ? NO_LIST_HOVER : listHoverAt(point);
+      const current = untrack(() => listHover);
+      if (next.row !== current.row || next.cell !== current.cell) listHover = next;
+    });
+    return () => {
+      live = false;
+    };
   });
 
   /**

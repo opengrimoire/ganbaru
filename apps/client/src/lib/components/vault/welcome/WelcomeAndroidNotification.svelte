@@ -1,13 +1,13 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
-  import smallIconUrl from "../../../../../src-tauri/gen/android/app/src/main/res/drawable-xxxhdpi/ic_notification_app.png";
+  import appIconUrl from "../../../../../src-tauri/gen/android/app/src/main/res/mipmap-xxxhdpi/ic_launcher_round.png";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { cn } from "$lib/utils";
 
   /**
-   * A Ganbaru notification as Android draws it in the welcome scenes, dropped from the top: the app logo small icon
-   * that every Ganbaru notification sets, tinted into its circle, the app's name, a title, and a body, with room below
-   * for a progress bar or actions. It follows the system's light or dark Material palette rather than the app theme,
+   * A Ganbaru notification as Android draws it in the welcome scenes, dropped from the top: the app's full-color round
+   * launcher icon, as Samsung, Xiaomi, and other phones show it in the shade, the app's name, a title, and a body, with
+   * room below for a progress bar or actions. It follows the system's light or dark Material palette rather than the app theme,
    * because the system paints it. Its sizes scale with `fontSize`, so the same notification fits a full canvas or a
    * small phone.
    */
@@ -47,9 +47,7 @@
   aria-hidden="true"
 >
   <div class="flex gap-[0.77em]">
-    <span class="small-icon">
-      <span class="small-icon-glyph" style:--small-icon={`url("${smallIconUrl}")`}></span>
-    </span>
+    <img src={appIconUrl} alt="" class="app-icon" draggable="false" />
     <div class="min-w-0 flex-1">
       <div class="header">
         <span class="truncate">{t("common.appName")}</span>
@@ -83,29 +81,15 @@
     --os-fg: #1b1b1f;
     --os-muted: #45464f;
     --os-accent: #0b57d0;
-    --os-on-accent: #ffffff;
     --os-track: rgb(11 87 208 / 0.18);
     --os-button-pressed: rgb(11 87 208 / 0.12);
   }
 
-  .small-icon {
-    display: grid;
+  .app-icon {
     flex-shrink: 0;
-    place-items: center;
     width: 1.85em;
     height: 1.85em;
     border-radius: 9999px;
-    background: var(--os-accent);
-    color: var(--os-on-accent);
-  }
-
-  /* The status bar drawable is an alpha mask, so Android paints it in the circle's foreground color the same way. */
-  .small-icon-glyph {
-    width: 0.92em;
-    height: 0.92em;
-    background: currentColor;
-    -webkit-mask: var(--small-icon) center / contain no-repeat;
-    mask: var(--small-icon) center / contain no-repeat;
   }
 
   .header {
@@ -139,7 +123,6 @@
       --os-fg: #e3e2e6;
       --os-muted: #c5c6d0;
       --os-accent: #a8c7fa;
-      --os-on-accent: #062e6f;
       --os-track: rgb(168 199 250 / 0.22);
       --os-button-pressed: rgb(168 199 250 / 0.16);
     }

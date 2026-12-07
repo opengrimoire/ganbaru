@@ -18,6 +18,7 @@ import {
   cursorKeyboard,
   cursorRest,
   cursorRise,
+  cursorSwipe,
   WELCOME_CURSOR_REST_MS,
   WELCOME_CURSOR_SCROLL_OVERLAP_MS,
   type WelcomeCursorScript,
@@ -82,57 +83,57 @@ export const NOTES_BEATS = {
   calloutTypeStart: 8550,
   calloutTypeEnd: 9650,
   /** The page scrolls down to the database, keeping room below its table for the row the scene adds. */
-  scrollStart: 10150,
-  scrollEnd: 10850,
+  scrollStart: 10450,
+  scrollEnd: 11150,
   /** A tap on the table's New page row adds an empty row with its title focused, a name is typed, and Enter keeps it. */
-  newRowTap: 11350,
-  nameTypeStart: 11550,
-  nameTypeEnd: 12050,
-  nameSubmit: 12350,
+  newRowTap: 11650,
+  nameTypeStart: 11850,
+  nameTypeEnd: 12350,
+  nameSubmit: 12650,
   /** A tap on the new row's Role cell opens its options, and Ally is picked. */
-  roleTap: 13300,
-  rolePick: 14200,
+  roleTap: 13600,
+  rolePick: 14500,
   /**
    * A tap on the Board tab shows the database as a board with a column for each role, which scrolls sideways to the
    * column of the new row's role, as the board's columns keep their width rather than shrinking to fit.
    */
-  boardTap: 14900,
-  boardScrollStart: 15900,
-  boardScrollEnd: 16600,
+  boardTap: 15200,
+  boardScrollStart: 16200,
+  boardScrollEnd: 16900,
   /** The page scrolls back up to the plain line at its top. */
-  scrollBackStart: 17200,
-  scrollBackEnd: 17900,
+  scrollBackStart: 17500,
+  scrollBackEnd: 18200,
   /**
    * The line's text context menu opens: from a right click on desktop, or on a phone from a long press held from
    * `quotePress`, which selects the word under it at `quoteSelect`, and opens the menu once it lifts at `quoteLift`,
    * so the selection shows before the menu offers what applies to it.
    */
-  quotePress: 18100,
-  quoteSelect: 18600,
-  quoteLift: 18800,
-  quoteMenuOpen: 19200,
+  quotePress: 18400,
+  quoteSelect: 18900,
+  quoteLift: 19100,
+  quoteMenuOpen: 19500,
   /**
    * Paragraph opens its submenu, once the pointer has rested on it on desktop or as a tap lands on it on a phone, and
    * Quote is picked from it, which turns the line into a quote and closes the menu.
    */
-  submenuOpen: 20000,
+  submenuOpen: 20300,
   /** The submenu scrolls Quote into view where its list is taller than the room, as a phone's taller rows make it. */
-  quoteScrollStart: 20150,
-  quoteScrollEnd: 20550,
-  quotePick: 21000,
+  quoteScrollStart: 20700,
+  quoteScrollEnd: 21100,
+  quotePick: 21700,
   /** The quote has settled, and the desktop pointer leaves for the page's place in the header. */
-  navStart: 21300,
+  navStart: 22000,
   /**
    * The note navigator opens on the project's notes and folders: once the pointer has rested on the page's place in the
    * header on desktop, as the header waits to, or as a tap lands on the project in the top bar on a phone.
    */
-  navOpen: 22000,
+  navOpen: 22700,
   /**
    * The Worldbuilding folder shows what it holds: in a panel beside it as soon as the pointer reaches its row on
    * desktop, or in place of the list as a tap on its row lands on a phone.
    */
-  folderOpen: 23200,
-  end: 25200,
+  folderOpen: 23900,
+  end: 25900,
 } as const;
 
 const B = NOTES_BEATS;
@@ -481,8 +482,32 @@ export const NOTES_CURSOR: WelcomeCursorScript = [
 export const NOTES_SLASH_CALLOUT_TARGET = "notes-slash-callout";
 export const NOTES_PHONE_NAVIGATOR_TARGET = "phone-identity";
 
+/**
+ * What a phone's finger holds as it scrolls: the page's content in its viewport, the board's columns, and the Paragraph
+ * submenu's list in its body, which it names as the place it swipes on.
+ */
+export const NOTES_PAGE_CONTENT_TARGET = "notes-page-content";
+export const NOTES_BOARD_TRACK_TARGET = "notes-board-track";
+export const NOTES_SUBMENU_TARGET = "notes-context-submenu";
+export const NOTES_SUBMENU_LIST_TARGET = "notes-context-submenu-list";
+
 /** Where the touch lands on a phone's full-width menu rows: near their start, on the icon and label. */
 const ROW_ANCHOR = [0.2, 0.5] as const;
+
+/**
+ * Where the finger presses to swipe, so its drag stays in view: low on the page to flick it down, high on it to flick it
+ * back up, right on the board to flick it left, and low on the submenu to drag its list up.
+ */
+const PAGE_DOWN_SWIPE_ANCHOR = [0.5, 0.8] as const;
+const PAGE_UP_SWIPE_ANCHOR = [0.5, 0.25] as const;
+const BOARD_SWIPE_ANCHOR = [0.8, 0.4] as const;
+const SUBMENU_SWIPE_ANCHOR = [0.5, 0.85] as const;
+
+/** The spans a person scrolls over on a phone: the page down to the database and back up, the board, and the submenu. */
+export const NOTES_PAGE_SCROLL = { start: B.scrollStart, end: B.scrollEnd } as const;
+export const NOTES_BOARD_SCROLL = { start: B.boardScrollStart, end: B.boardScrollEnd } as const;
+export const NOTES_PAGE_SCROLL_BACK = { start: B.scrollBackStart, end: B.scrollBackEnd } as const;
+export const NOTES_SUBMENU_SCROLL = { start: B.quoteScrollStart, end: B.quoteScrollEnd } as const;
 
 /**
  * The phone finger's ways down to the keyboard: once it taps the empty line, while the heading, the paragraph, the
@@ -493,14 +518,28 @@ const NOTES_TEXT_KEYBOARD = cursorKeyboard(B.lineTap, B.queryTypeEnd);
 const NOTES_CALLOUT_KEYBOARD = cursorKeyboard(B.pick, B.calloutTypeEnd);
 const NOTES_NAME_KEYBOARD = cursorKeyboard(B.newRowTap, B.nameSubmit);
 
+/** The finger's swipes: it flicks the page down and back up and the board sideways, and drags the short submenu list. */
+const NOTES_PAGE_FLICK = cursorSwipe("notes-page", NOTES_PAGE_CONTENT_TARGET, NOTES_PAGE_SCROLL, {
+  ...cursorRise(NOTES_CALLOUT_KEYBOARD),
+  anchor: PAGE_DOWN_SWIPE_ANCHOR,
+  flick: true,
+});
+const NOTES_BOARD_FLICK = cursorSwipe("notes-board", NOTES_BOARD_TRACK_TARGET, NOTES_BOARD_SCROLL, { after: B.boardTap, anchor: BOARD_SWIPE_ANCHOR, flick: true });
+const NOTES_PAGE_BACK_FLICK = cursorSwipe("notes-page", NOTES_PAGE_CONTENT_TARGET, NOTES_PAGE_SCROLL_BACK, {
+  after: NOTES_BOARD_FLICK.press.end,
+  anchor: PAGE_UP_SWIPE_ANCHOR,
+  flick: true,
+});
+const NOTES_SUBMENU_DRAG = cursorSwipe(NOTES_SUBMENU_TARGET, NOTES_SUBMENU_LIST_TARGET, NOTES_SUBMENU_SCROLL, { after: B.submenuOpen, anchor: SUBMENU_SWIPE_ANCHOR });
+
 /**
  * The phone's touch through the scene, on the desktop pointer's path at the phone's taps. It taps the empty line and
  * drops out of view to the keyboard while the heading, the paragraph, the slash, and the query are typed, comes back up
  * once the query has narrowed the slash menu, and taps Callout, where a desktop accepts it with Enter. It drops to the
- * keyboard again while the callout is typed and the page scrolls, and comes back up to tap New page, drops again while
- * the new row's name is typed, then taps the new row's Role and Ally, and the Board tab, and rests on the board while it
- * scrolls sideways and the page scrolls back up. It long presses the line's word until the selection shows, taps
- * Paragraph and then Quote once the submenu has scrolled it into view, and last taps the project in the top bar and the
+ * keyboard again while the callout is typed, comes back up to flick the page down to the database and tap New page,
+ * drops again while the new row's name is typed, then taps the new row's Role and Ally, and the Board tab, flicks the
+ * board sideways, and flicks the page back up. It long presses the line's word until the selection shows, taps
+ * Paragraph, drags the submenu up until Quote shows, and taps it, and last taps the project in the top bar and the
  * Worldbuilding folder, where a desktop pointer only rests.
  */
 export const NOTES_TOUCH: WelcomeCursorScript = [
@@ -509,25 +548,22 @@ export const NOTES_TOUCH: WelcomeCursorScript = [
   NOTES_TEXT_KEYBOARD,
   cursorClick(NOTES_SLASH_CALLOUT_TARGET, B.pick, { ...cursorRise(NOTES_TEXT_KEYBOARD), anchor: ROW_ANCHOR }),
   NOTES_CALLOUT_KEYBOARD,
-  cursorClick("notes-new-row", B.newRowTap, cursorRise(NOTES_CALLOUT_KEYBOARD, B.scrollEnd - WELCOME_CURSOR_SCROLL_OVERLAP_MS)),
+  NOTES_PAGE_FLICK,
+  cursorClick("notes-new-row", B.newRowTap, { after: NOTES_PAGE_FLICK.press.end }),
   NOTES_NAME_KEYBOARD,
   cursorClick("notes-role", B.roleTap, { ...cursorRise(NOTES_NAME_KEYBOARD), anchor: ROW_ANCHOR }),
   cursorClick("notes-role-option", B.rolePick, { after: B.roleTap, anchor: ROW_ANCHOR }),
   cursorClick("notes-board-tab", B.boardTap, { after: B.rolePick }),
-  cursorRest("notes-board", B.boardScrollStart - WELCOME_CURSOR_REST_MS, {
-    anchor: NOTES_BOARD_CURSOR_ANCHOR,
-    busy: [
-      { start: B.boardScrollStart, end: B.boardScrollEnd },
-      { start: B.scrollBackStart, end: B.scrollBackEnd },
-    ],
-  }),
+  NOTES_BOARD_FLICK,
+  NOTES_PAGE_BACK_FLICK,
   // The long press is placed as a tap landing a tap's length after it goes down, then held until it lifts.
   {
-    ...cursorClick("notes-quote-word", B.quotePress + FILM_TAP_MS, { after: B.scrollBackEnd - WELCOME_CURSOR_SCROLL_OVERLAP_MS }),
+    ...cursorClick("notes-quote-word", B.quotePress + FILM_TAP_MS, { after: NOTES_PAGE_BACK_FLICK.press.end }),
     press: { start: B.quotePress, end: B.quoteLift },
   },
   cursorClick("notes-context-paragraph", B.submenuOpen, { after: B.quoteMenuOpen, anchor: ROW_ANCHOR }),
-  cursorClick("notes-context-quote", B.quotePick, { after: B.quoteScrollEnd - WELCOME_CURSOR_SCROLL_OVERLAP_MS, anchor: ROW_ANCHOR }),
+  NOTES_SUBMENU_DRAG,
+  cursorClick("notes-context-quote", B.quotePick, { after: NOTES_SUBMENU_DRAG.press.end, anchor: ROW_ANCHOR }),
   cursorClick(NOTES_PHONE_NAVIGATOR_TARGET, B.navOpen, { after: B.navStart }),
   cursorClick("notes-nav-folder", B.folderOpen, { after: B.navOpen, anchor: ROW_ANCHOR }),
 ];

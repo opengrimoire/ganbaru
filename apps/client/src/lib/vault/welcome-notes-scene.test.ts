@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { expectTouchLeavesForTyping } from "./welcome-cursor.test-helpers";
+import { expectSwipes, expectTouchLeavesForTyping, type WelcomeSwipeExpectation } from "./welcome-cursor.test-helpers";
 import { notesSlashMenuCatalog, notesSlashMenuGroups } from "$lib/components/notes/blocks/slash-menu-presentation";
 import { translateFromPartialCatalog, type Translate } from "$lib/i18n/translator.svelte";
 import { en } from "$lib/i18n/messages/en";
@@ -12,15 +12,20 @@ import {
   welcomeCursorFrame,
   welcomeCursorHovered,
   welcomeCursorScriptOrdered,
+  WELCOME_TOUCH_FLICK_RELEASE,
 } from "./welcome-cursor";
-import { FILM_TAP_MS } from "./welcome-film";
+import { FILM_TAP_MS, filmPress } from "./welcome-film";
 import { PROJECTS_HOVER_LEAD_MS } from "./welcome-projects-scene";
 import {
   NOTES_BEATS,
   NOTES_CAST,
   NOTES_CURSOR,
+  NOTES_BOARD_TRACK_TARGET,
+  NOTES_PAGE_CONTENT_TARGET,
   NOTES_PHONE_NAVIGATOR_TARGET,
   NOTES_SLASH_CALLOUT_TARGET,
+  NOTES_SUBMENU_LIST_TARGET,
+  NOTES_SUBMENU_TARGET,
   NOTES_TOUCH,
   NOTES_HEADING_SHORTCUT,
   NOTES_HEADING_TYPE,
@@ -415,26 +420,35 @@ describe("welcome notes scene", () => {
   });
 
   describe("phone touch", () => {
-    /** Each place the touch presses, with when its press goes down and lets go, and the beat that draws the place. */
+    /** Where a flick of `span` lets go. */
+    const flicked = (start: number, end: number) => start + (end - start) * WELCOME_TOUCH_FLICK_RELEASE;
+    /** Each place the touch taps, with when its press goes down and lets go, and the beat that draws the place. */
     const PRESSES: readonly [target: string, start: number, end: number, shown: number][] = [
       ["notes-line", B.lineTap - FILM_TAP_MS, B.lineTap, 0],
       [NOTES_SLASH_CALLOUT_TARGET, B.pick - FILM_TAP_MS, B.pick, B.queryTypeEnd],
-      ["notes-new-row", B.newRowTap - FILM_TAP_MS, B.newRowTap, B.scrollEnd - WELCOME_CURSOR_SCROLL_OVERLAP_MS],
+      ["notes-new-row", B.newRowTap - FILM_TAP_MS, B.newRowTap, flicked(B.scrollStart, B.scrollEnd)],
       ["notes-role", B.roleTap - FILM_TAP_MS, B.roleTap, B.newRowTap],
       ["notes-role-option", B.rolePick - FILM_TAP_MS, B.rolePick, B.roleTap],
       ["notes-board-tab", B.boardTap - FILM_TAP_MS, B.boardTap, B.rolePick],
-      ["notes-quote-word", B.quotePress, B.quoteLift, B.scrollBackEnd - WELCOME_CURSOR_SCROLL_OVERLAP_MS],
+      ["notes-quote-word", B.quotePress, B.quoteLift, flicked(B.scrollBackStart, B.scrollBackEnd)],
       ["notes-context-paragraph", B.submenuOpen - FILM_TAP_MS, B.submenuOpen, B.quoteMenuOpen],
-      ["notes-context-quote", B.quotePick - FILM_TAP_MS, B.quotePick, B.quoteScrollEnd - WELCOME_CURSOR_SCROLL_OVERLAP_MS],
+      ["notes-context-quote", B.quotePick - FILM_TAP_MS, B.quotePick, B.quoteScrollEnd],
       [NOTES_PHONE_NAVIGATOR_TARGET, B.navOpen - FILM_TAP_MS, B.navOpen, B.navStart],
       ["notes-nav-folder", B.folderOpen - FILM_TAP_MS, B.folderOpen, B.navOpen],
+    ];
+    /** The page flicked down and back up, the board flicked sideways, and the submenu dragged up until Quote shows. */
+    const SWIPES: readonly WelcomeSwipeExpectation[] = [
+      { content: NOTES_PAGE_CONTENT_TARGET, scroll: { start: B.scrollStart, end: B.scrollEnd }, flick: true },
+      { content: NOTES_BOARD_TRACK_TARGET, scroll: { start: B.boardScrollStart, end: B.boardScrollEnd }, flick: true },
+      { content: NOTES_PAGE_CONTENT_TARGET, scroll: { start: B.scrollBackStart, end: B.scrollBackEnd }, flick: true },
+      { content: NOTES_SUBMENU_LIST_TARGET, scroll: { start: B.quoteScrollStart, end: B.quoteScrollEnd } },
     ];
 
     it("moves from place to place in order", () => {
       expect(welcomeCursorScriptOrdered(NOTES_TOUCH)).toBe(true);
     });
 
-    it("drops out of view to the keyboard while text is typed, and comes back up for each tap once the typing has finished", () => {
+    it("drops out of view to the keyboard while text is typed, and comes back up for each tap or swipe once the typing has finished", () => {
       expectTouchLeavesForTyping(NOTES_TOUCH, [
         { start: B.shortcutTypeStart, end: B.queryTypeEnd },
         { start: B.calloutTypeStart, end: B.calloutTypeEnd },
@@ -442,8 +456,8 @@ describe("welcome notes scene", () => {
       ]);
     });
 
-    it("presses each place on its phone beats, leaving for it only once it is drawn, and rests there through the press", () => {
-      const presses = NOTES_TOUCH.filter((stop) => stop.press);
+    it("taps each place on its phone beats, leaving for it only once it is drawn, and rests there through the press", () => {
+      const presses = NOTES_TOUCH.filter((stop) => stop.press && !stop.holds);
       expect(presses.map((stop) => [stop.target, stop.press?.start, stop.press?.end])).toEqual(PRESSES.map(([target, start, end]) => [target, start, end]));
       presses.forEach((stop, index) => {
         expect(stop.depart).toBeGreaterThanOrEqual(PRESSES[index][3]);
@@ -451,15 +465,19 @@ describe("welcome notes scene", () => {
       });
     });
 
-    it("presses exactly as the phone's taps and long press show", () => {
-      for (const elapsed of moments()) {
-        expect(welcomeCursorFrame(NOTES_TOUCH, elapsed).pressed, `at ${elapsed}`).toBeCloseTo(Math.max(...Object.values(notesTouches(elapsed))));
-      }
+    it("swipes the page, the board, and the submenu where a person scrolls them, in place of the desktop pointer's wheel", () => {
+      expectSwipes(NOTES_TOUCH, SWIPES);
+      expect(NOTES_TOUCH.filter((stop) => stop.holds).map((stop) => stop.target)).toEqual(["notes-page", "notes-board", "notes-page", NOTES_SUBMENU_TARGET]);
     });
 
-    it("rests on the board while it scrolls, as the desktop pointer does", () => {
-      expect(NOTES_TOUCH.find((stop) => stop.target === "notes-board")).toEqual(NOTES_CURSOR.find((stop) => stop.target === "notes-board"));
-      expect(welcomeCursorFrame(NOTES_TOUCH, (B.boardScrollStart + B.boardScrollEnd) / 2).shown).toBe(1);
+    it("presses exactly as the phone's taps, long press, and swipes show, with no two presses at once", () => {
+      const swipes = expectSwipes(NOTES_TOUCH, SWIPES);
+      const spans = NOTES_TOUCH.flatMap((stop) => (stop.press ? [stop.press] : [])).sort((a, b) => a.start - b.start);
+      spans.slice(1).forEach((span, index) => expect(span.start).toBeGreaterThanOrEqual(spans[index].end));
+      for (const elapsed of moments()) {
+        const expected = Math.max(...Object.values(notesTouches(elapsed)), ...swipes.map((press) => filmPress(elapsed, press.start, press.end)));
+        expect(welcomeCursorFrame(NOTES_TOUCH, elapsed).pressed, `at ${elapsed}`).toBeCloseTo(expected);
+      }
     });
   });
 });

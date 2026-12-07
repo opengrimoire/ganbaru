@@ -99,7 +99,11 @@
   import {
     NOTES_CAST,
     NOTES_CURSOR,
+    NOTES_BOARD_TRACK_TARGET,
+    NOTES_PAGE_CONTENT_TARGET,
     NOTES_SLASH_CALLOUT_TARGET,
+    NOTES_SUBMENU_LIST_TARGET,
+    NOTES_SUBMENU_TARGET,
     NOTES_TOUCH,
     NOTES_HEADING_TYPE,
     NOTES_NAVIGATOR_FOLDER,
@@ -832,7 +836,7 @@
 
       <!-- The Characters page, scrolled down to its Cast database. -->
       <div bind:this={pageViewport} data-cursor="notes-page" class="relative min-h-0 flex-1 overflow-hidden">
-        <div bind:this={pageContent} style:transform={scrollPx > 0 ? `translateY(${-scrollPx}px)` : undefined}>
+        <div bind:this={pageContent} data-cursor={NOTES_PAGE_CONTENT_TARGET} style:transform={scrollPx > 0 ? `translateY(${-scrollPx}px)` : undefined}>
           <div class="mx-auto flex w-full max-w-208 flex-col pt-3 pb-12" style:padding-inline={`${editorPad}px`}>
             <div class="min-w-0 pb-5">
               <h1 class="notes-editor-page-title block w-full min-w-0 font-bold leading-[1.2] break-words text-foreground">{t("vaultSetup.notes.page")}</h1>
@@ -1015,7 +1019,7 @@
                   style:visibility={boardShown <= 0 ? "hidden" : undefined}
                   style:opacity={boardShown > 0 && boardShown < 1 ? boardShown : undefined}
                 >
-                  <div bind:this={boardTrack} class="relative flex min-w-0 gap-3 py-2" style:transform={boardScrollPx > 0 ? `translateX(${-boardScrollPx}px)` : undefined}>
+                  <div bind:this={boardTrack} data-cursor={NOTES_BOARD_TRACK_TARGET} class="relative flex min-w-0 gap-3 py-2" style:transform={boardScrollPx > 0 ? `translateX(${-boardScrollPx}px)` : undefined}>
                   {#each columns as column (column.role)}
                     <div
                       bind:this={boardColumns[column.role]}
@@ -1168,8 +1172,8 @@
       style:max-height={`min(26rem, ${Math.max(0, canvasH - 16)}px)`}
       style:visibility={submenuOpen && contextPlace ? undefined : "hidden"}
     >
-      <div bind:this={contextSubmenuBody} class="surface-floating-body min-h-0 flex-1 overflow-y-auto">
-        <div style:transform={submenuScrollPx > 0 ? `translateY(${-submenuScrollPx}px)` : undefined}>
+      <div bind:this={contextSubmenuBody} data-cursor={NOTES_SUBMENU_TARGET} class="surface-floating-body min-h-0 flex-1 overflow-y-auto">
+        <div data-cursor={NOTES_SUBMENU_LIST_TARGET} style:transform={submenuScrollPx > 0 ? `translateY(${-submenuScrollPx}px)` : undefined}>
           {#each NOTES_TEXT_CONTEXT_PARAGRAPH_ITEMS as item (item.type)}
             {@const Icon = item.icon}
             {@const picked = item.type === "quote"}

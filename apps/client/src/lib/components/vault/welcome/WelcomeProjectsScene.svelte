@@ -1329,6 +1329,7 @@
               <span class="min-w-0 truncate text-xs font-medium">{t("projects.tabs.list")}</span>
               <ChevronDown size={11} class="shrink-0" />
             </span>
+            <span data-cursor="projects-header-space" class="h-full min-w-0 flex-1"></span>
           </div>
           <span class={MOBILE_CHROME_BUTTON_CLASS}><SlidersHorizontal size={MOBILE_ICON_SIZE} strokeWidth={TOOL_ICON_STROKE_WIDTH} /></span>
           <span data-cursor="projects-settings" class={cn("relative", MOBILE_CHROME_BUTTON_CLASS, settingsOpen && "bg-accent")}>
@@ -1350,7 +1351,7 @@
             </span>
             <span class="grid h-7 w-7 shrink-0 place-items-center rounded-md"><WorkspaceBreadcrumbTerminalIcon kind="plus" /></span>
           </span>
-          <span class="flex-1"></span>
+          <span data-cursor="projects-header-space" class="h-full flex-1"></span>
           <span class="flex shrink-0 items-center gap-1">
             <span class="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-foreground"><ListFilter size={TOOL_ICON_SIZE} strokeWidth={TOOL_ICON_STROKE_WIDTH} /></span>
             <span class="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-foreground"><ArrowUpDown size={TOOL_ICON_SIZE} strokeWidth={TOOL_ICON_STROKE_WIDTH} /></span>

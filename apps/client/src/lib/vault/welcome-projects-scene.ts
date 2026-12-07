@@ -561,7 +561,8 @@ function settingsStops(keyboard?: WelcomeKeyboardStop): WelcomeCursorStop[] {
   const nameWheel = settingsScroll("name").wheel;
   const nameSwipe = keyboard ? settingsSwipe("name", { after: B.settingsTap }) : [];
   return [
-    cursorRest("projects-list", 0, { anchor: PROJECTS_CURSOR_REST_ANCHOR }),
+    // It starts in the header's empty space, off the rows, so it visibly moves over to the settings button.
+    cursorRest("projects-header-space", 0, { anchor: [0.5, 0.5] }),
     cursorClick("projects-settings", B.settingsTap, { after: 0 }),
     // A wheel scrolls what is under the pointer, so it moves into the settings before they scroll; a finger drags them.
     ...(keyboard ? nameSwipe : [cursorRest("projects-settings-scroll", nameWheel.start - WELCOME_CURSOR_REST_MS, { anchor: [0.6, 0.5], busy: [nameWheel] })]),

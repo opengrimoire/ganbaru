@@ -7,7 +7,7 @@
  * phone has no wheel, so where a person scrolls, the finger swipes the content instead.
  */
 
-import { easeInOutCubic, easeInOutSine, FILM_TAP_MS, filmPress, filmSpan } from "./welcome-film";
+import { easeInOutSine, FILM_TAP_MS, filmPress, filmSpan } from "./welcome-film";
 
 /** The pointer's shapes: the arrow, the hand over a link-like control, and the text beam over a text field. */
 export type WelcomeCursorGlyph = "arrow" | "pointer" | "text";
@@ -459,7 +459,7 @@ export function welcomeCursorFrame(script: WelcomeCursorScript, elapsed: number)
   while (index + 1 < script.length && elapsed >= script[index + 1].depart) index += 1;
   const to = script[index];
   const from = index > 0 ? script[index - 1] : null;
-  const progress = from === null ? 1 : easeInOutCubic(filmSpan(elapsed, to.depart, to.arrive));
+  const progress = from === null ? 1 : easeInOutSine(filmSpan(elapsed, to.depart, to.arrive));
   let glyph: WelcomeCursorGlyph = "arrow";
   if (progress >= GLYPH_EDGE) glyph = to.glyph ?? "arrow";
   else if (from !== null && progress <= 1 - GLYPH_EDGE) glyph = from.glyph ?? "arrow";

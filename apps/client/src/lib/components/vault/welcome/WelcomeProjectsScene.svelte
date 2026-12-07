@@ -93,7 +93,7 @@
     getPastEventColor,
     getTimezoneInfo,
   } from "$lib/calendar/utils";
-  import { contrastRatio } from "$lib/color/math";
+  import { SWATCH_GRID_POINTER, SWATCH_GRID_TOUCH, swatchGridMaxColumns } from "$lib/color/swatch-grid";
   import { formatNumber } from "$lib/i18n/formatters";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { BUILD_PLATFORM_PROFILE, platformHasCapability } from "$lib/platform";
@@ -815,7 +815,9 @@
   const selectedColor = $derived(defaultColor ?? FALLBACK_COLOR_INDEX);
   const calendarTokens = $derived(resolveCalendarTokens(theme.current));
   const paletteBg = $derived(calendarTokens["--cal-bg"]);
-  const selectionBorder = $derived(contrastRatio(paletteBg, "#000000") >= contrastRatio(paletteBg, "#ffffff") ? "#000000" : "#ffffff");
+  /** Swatch size and gap of the palette, as the color picker sizes them for a pointer or a touch. */
+  const swatchMetrics = mobileShell ? SWATCH_GRID_TOUCH : SWATCH_GRID_POINTER;
+  const paletteColumns = swatchGridMaxColumns(EVENT_COLOR_OPTIONS.length);
 
   /** The project's only member, as the members section names the person using this device. */
   const memberName = $derived(preferences.profileDisplayName.trim() || t("contacts.you"));
@@ -1799,21 +1801,24 @@
       <div
         bind:this={palette}
         data-scene-cover
-        class="surface-floating absolute z-60 grid gap-2 p-2.5"
+        class="surface-floating absolute z-60 grid p-2"
         style:left={`${palettePlace?.left ?? 0}px`}
         style:top={`${palettePlace?.top ?? 0}px`}
-        style:grid-template-columns="repeat(4, 1.375rem)"
+        style:grid-template-columns={`repeat(${paletteColumns}, ${swatchMetrics.swatchRem}rem)`}
+        style:gap={`${swatchMetrics.gapRem}rem`}
         style:background-color={paletteBg}
         style:color={calendarTokens["--cal-time-label"]}
-        style:--selection-border={selectionBorder}
         style:visibility={palettePlace ? undefined : "hidden"}
       >
         {#each EVENT_COLOR_OPTIONS as option (option)}
+          {@const swatch = getEventColor(option, theme.current)}
           <span
             data-cursor={option === PROJECTS_COLOR ? "projects-color-option" : undefined}
-            class={cn("calendar-color-swatch relative size-5.5 rounded-[3px]", selectedColor === option && "swatch-selected")}
-            style:background-color={getEventColor(option, theme.current).bg}
+            class="flex aspect-square items-center justify-center rounded-full"
+            style:background-color={swatch.bg}
+            style:color={swatch.text}
           >
+            {#if selectedColor === option}<Check size={mobileShell ? 16 : 12} strokeWidth={2.5} />{/if}
           </span>
         {/each}
       </div>
@@ -1965,19 +1970,6 @@
     border-bottom: 1px solid var(--cal-gridline);
     content: "";
     pointer-events: none;
-  }
-
-  /* The picked swatch's outline, as the color picker draws it. */
-  .calendar-color-swatch {
-    overflow: hidden;
-  }
-
-  .calendar-color-swatch.swatch-selected::after {
-    position: absolute;
-    inset: 0;
-    border: 2px solid var(--selection-border);
-    border-radius: inherit;
-    content: "";
   }
 
   /* The project's playlists for each phase, as the Event defaults lay them out. */

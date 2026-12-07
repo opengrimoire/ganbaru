@@ -21,7 +21,7 @@ const CELL_MENU_GAP = 6;
 const CELL_SCROLL_PAD = 12;
 /** The color palette's edge margin and its padding, whose half is its gap from the trigger, as the picker places it. */
 const PALETTE_EDGE = 8;
-const PALETTE_PADDING_REM = 0.625;
+const PALETTE_PADDING_REM = 0.5;
 
 /** A trigger, a viewport, or a section measured within its positioned parent or the canvas, in logical pixels. */
 export interface Box {

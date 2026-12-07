@@ -138,7 +138,7 @@ describe("projectsSettingsOffsets", () => {
   it("scrolls further for the color on a short canvas so its palette fits below it", () => {
     const layout = settingsLayout({ paletteHeight: 150 });
     expect(projectsSettingsOffsets(layout, 0, 400).color).toBe(236);
-    expect(projectsSettingsOffsets(layout, 0, 250).color).toBe(244);
+    expect(projectsSettingsOffsets(layout, 0, 250).color).toBe(243);
   });
 
   it("never scrolls past the end of the settings", () => {
@@ -211,11 +211,11 @@ describe("projectsPalettePlace", () => {
   const layout = { paletteWidth: 200, paletteHeight: 100, rem: 16 };
 
   it("opens below the trigger when the palette fits there", () => {
-    expect(projectsPalettePlace({ top: 100, left: 20, bottom: 130 }, layout, 400, 400)).toEqual({ left: 20, top: 135 });
+    expect(projectsPalettePlace({ top: 100, left: 20, bottom: 130 }, layout, 400, 400)).toEqual({ left: 20, top: 134 });
   });
 
   it("opens above the trigger when it does not fit below", () => {
-    expect(projectsPalettePlace({ top: 180, left: 20, bottom: 210 }, layout, 400, 300)).toEqual({ left: 20, top: 75 });
+    expect(projectsPalettePlace({ top: 180, left: 20, bottom: 210 }, layout, 400, 300)).toEqual({ left: 20, top: 76 });
   });
 
   it("pins the palette to the canvas when it fits on neither side", () => {

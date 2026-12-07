@@ -17,6 +17,7 @@ import {
   WELCOME_CURSOR_SCROLL_OVERLAP_MS,
   welcomeSwipeDrags,
   welcomeWheelSpan,
+  type WelcomeCursorClickOptions,
   type WelcomeCursorScript,
   type WelcomeCursorStop,
   type WelcomeCursorSpan,
@@ -147,63 +148,63 @@ export const PROJECTS_PLAYLISTS: Readonly<Record<ProjectsScenePhase, MusicSceneP
 /** Moments of the scene, in milliseconds from its start. A tap's beat is the moment it lands. */
 export const PROJECTS_BEATS = {
   /** A tap on the header's settings button opens Project settings, which scroll to Event defaults. */
-  settingsTap: 800,
+  settingsTap: 1500,
   /**
    * Each scroll of the settings starts as a phone's finger presses to swipe it and has settled on both platforms by its
    * end.
    */
-  nameScrollStart: 1600,
-  nameScrollEnd: 2870,
+  nameScrollStart: 2300,
+  nameScrollEnd: 3570,
   /** A tap on the event name field focuses it, and the name is typed. */
-  nameTap: 3570,
-  nameTypeStart: 3770,
-  nameTypeEnd: 4670,
+  nameTap: 4270,
+  nameTypeStart: 4470,
+  nameTypeEnd: 5370,
   /**
    * The settings scroll the color into view with room for its palette, a tap opens the palette, a tap picks a swatch,
    * which closes the palette.
    */
-  colorScrollStart: 5420,
-  colorScrollEnd: 6690,
-  colorTap: 7390,
-  colorPick: 8690,
+  colorScrollStart: 6120,
+  colorScrollEnd: 7390,
+  colorTap: 8090,
+  colorPick: 9390,
   /** Each of the other pickers is scrolled into view, opens with a tap, and a tap picks an option. */
-  durationScrollStart: 9390,
-  durationScrollEnd: 10660,
-  durationTap: 11360,
-  durationPick: 12560,
-  pomodoroScrollStart: 12960,
-  pomodoroScrollEnd: 14230,
-  pomodoroTap: 14930,
-  pomodoroPick: 16130,
-  focusScrollStart: 16530,
-  focusScrollEnd: 17800,
-  focusTap: 18500,
-  focusPick: 19800,
-  shortBreakScrollStart: 20200,
-  shortBreakScrollEnd: 21470,
-  shortBreakTap: 22170,
-  shortBreakPick: 23370,
-  longBreakScrollStart: 23770,
-  longBreakScrollEnd: 25040,
-  longBreakTap: 25740,
-  longBreakPick: 26940,
+  durationScrollStart: 10090,
+  durationScrollEnd: 11360,
+  durationTap: 12060,
+  durationPick: 13260,
+  pomodoroScrollStart: 13660,
+  pomodoroScrollEnd: 14930,
+  pomodoroTap: 15630,
+  pomodoroPick: 16830,
+  focusScrollStart: 17230,
+  focusScrollEnd: 18500,
+  focusTap: 19200,
+  focusPick: 20500,
+  shortBreakScrollStart: 20900,
+  shortBreakScrollEnd: 22170,
+  shortBreakTap: 22870,
+  shortBreakPick: 24070,
+  longBreakScrollStart: 24470,
+  longBreakScrollEnd: 25740,
+  longBreakTap: 26440,
+  longBreakPick: 27640,
   /** Save settings saves the defaults and turns back to its idle color, and the close button then closes the panel. */
-  settingsSaveTap: 27740,
-  settingsCloseTap: 29140,
+  settingsSaveTap: 28940,
+  settingsCloseTap: 30340,
   /** A click on the Calendar's tab, or a tap on it in the phone's tab bar, and the list gives way to the Calendar. */
-  calendarTap: 30240,
-  calendarIn: 30540,
+  calendarTap: 31440,
+  calendarIn: 31740,
   /** A press drags an event out over the empty hour, and letting go opens the event panel on it. */
-  createStart: 31440,
-  createEnd: 32140,
-  panelOpen: 32290,
+  createStart: 32640,
+  createEnd: 33340,
+  panelOpen: 33490,
   /** The project trigger, then the Personal group, then Novel, which gives the event the project's defaults. */
-  projectTap: 33290,
-  groupTap: 34390,
-  projectPick: 35490,
+  projectTap: 34490,
+  groupTap: 35590,
+  projectPick: 36690,
   /** Once the event shows the project's defaults, Save saves the event and closes the panel. */
-  eventSaveTap: 37290,
-  end: 38690,
+  eventSaveTap: 38490,
+  end: 39890,
 } as const;
 
 const B = PROJECTS_BEATS;
@@ -501,6 +502,17 @@ export const PROJECTS_CURSOR_REST_ANCHOR = [0.6, 0.3] as const;
 /** The phone finger's way down to the keyboard once it taps into the event name, while the name is typed. */
 const NAME_KEYBOARD = cursorKeyboard(B.nameTap, B.nameTypeEnd);
 
+/**
+ * How the desktop pointer reaches a picker's control once the wheel brings it into view: it leaves this long before
+ * the scroll ends, chasing the control as it settles, and travels slower than a default move, as the control is further
+ * from the option it last picked than that option was from its own control.
+ */
+const PROJECTS_PICKER_CHASE_MS = 600;
+const PROJECTS_PICKER_REACH = { travel: 820, rest: 180 } as const satisfies Pick<WelcomeCursorClickOptions, "travel" | "rest">;
+
+/** How long the pointer travels from the last option it picks down to Save settings, a long way across the panel. */
+const PROJECTS_SAVE_TRAVEL_MS = 700;
+
 /** The pickers in the order the scene opens them. */
 const PICKERS = ["color", "duration", "pomodoro", ...PROJECTS_PHASES] as const satisfies readonly ProjectsScenePicker[];
 
@@ -529,8 +541,11 @@ function settingsSwipe(target: ProjectsSettingsTarget, wait: Pick<WelcomeSwipeOp
  */
 function pickerClicks(picker: ProjectsScenePicker, touch?: { keyboard?: WelcomeKeyboardStop }): WelcomeCursorStop[] {
   const { tap, pick } = PICKER_TAPS[picker];
-  const clicks = (after: number) => [cursorClick(`projects-${picker}`, tap, { after }), cursorClick(`projects-${picker}-option`, pick)];
-  if (!touch) return clicks(settingsScroll(picker).wheel.end - WELCOME_CURSOR_SCROLL_OVERLAP_MS);
+  const clicks = (after: number, reach: Pick<WelcomeCursorClickOptions, "travel" | "rest"> = {}) => [
+    cursorClick(`projects-${picker}`, tap, { after, ...reach }),
+    cursorClick(`projects-${picker}-option`, pick),
+  ];
+  if (!touch) return clicks(settingsScroll(picker).wheel.end - PROJECTS_PICKER_CHASE_MS, PROJECTS_PICKER_REACH);
   const previous = PICKERS[PICKERS.indexOf(picker) - 1];
   const swipe = settingsSwipe(picker, touch.keyboard ? cursorRise(touch.keyboard) : { after: previous ? PICKER_TAPS[previous].pick : undefined });
   return [...swipe, ...clicks(swipe.at(-1)?.press.end ?? settingsScroll(picker).wheel.end)];
@@ -553,7 +568,7 @@ function settingsStops(keyboard?: WelcomeKeyboardStop): WelcomeCursorStop[] {
     cursorClick("projects-name", B.nameTap, { glyph: "text", after: nameSwipe.at(-1)?.press.end ?? nameWheel.end - WELCOME_CURSOR_SCROLL_OVERLAP_MS }),
     ...(keyboard ? [keyboard] : []),
     ...PICKERS.flatMap((picker, index) => pickerClicks(picker, keyboard ? { keyboard: index === 0 ? keyboard : undefined } : undefined)),
-    cursorClick("projects-save", B.settingsSaveTap, { after: B.longBreakPick }),
+    cursorClick("projects-save", B.settingsSaveTap, { after: B.longBreakPick, travel: PROJECTS_SAVE_TRAVEL_MS }),
     cursorClick("projects-close", B.settingsCloseTap),
   ];
 }

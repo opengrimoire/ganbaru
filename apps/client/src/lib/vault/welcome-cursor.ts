@@ -45,6 +45,12 @@ export interface WelcomeCursorStop {
    * on playing without it. Otherwise it stays after its last use and fades out with the rest of the scene.
    */
   hides?: boolean;
+  /**
+   * Whether the place is below the drawing, out of view, rather than an element: a phone's finger goes there, straight
+   * down from where it leaves, to type on its keyboard, which the scene does not draw. The drawing clips it, it hovers
+   * nothing there, and it never fades there, so it glides back up into view for its next place.
+   */
+  below?: boolean;
 }
 
 /** The places a scene's pointer goes, in order. The first is where it rests as the scene starts. */
@@ -67,7 +73,7 @@ export interface WelcomeCursorFrame {
   pressed: number;
   /** How far the pointer shows, from 0 to 1: it fades out while it rests idle between uses. */
   shown: number;
-  /** Whether the pointer has hidden while resting idle, so it hovers nothing. */
+  /** Whether the pointer has hidden while resting idle, or has gone out of view below the drawing, so it hovers nothing. */
   away: boolean;
 }
 
@@ -171,6 +177,24 @@ export function cursorRest(
   return { target, anchor, glyph, depart: Math.max(0, arrive - travel), arrive, busy, hides };
 }
 
+/** The `data-cursor` name of a phone's keyboard below the drawing, which no element carries; see {@link cursorKeyboard}. */
+export const WELCOME_CURSOR_KEYBOARD_TARGET = "keyboard";
+
+/** How long a phone's finger takes to drop out of view to its keyboard by default. */
+export const WELCOME_TOUCH_KEYBOARD_TRAVEL_MS = 440;
+
+/**
+ * A phone's finger leaving for its keyboard below the drawing at `leave`, as the tap that focuses a field lets go, to
+ * stay out of view while the scene types. The next place should leave no earlier than this one's arrival, from which it
+ * glides back up into view with its usual travel. When the next tap lands at `nextTap` soon after, the drop shortens
+ * so that the return still has room to glide and rest before that tap goes down.
+ */
+export function cursorKeyboard(leave: number, nextTap?: number): WelcomeCursorStop {
+  const room = nextTap === undefined ? Infinity : nextTap - FILM_TAP_MS - leave;
+  const travel = Math.max(WELCOME_CURSOR_MIN_TRAVEL_MS, Math.min(WELCOME_TOUCH_KEYBOARD_TRAVEL_MS, (room - WELCOME_CURSOR_MIN_REST_MS) / 2));
+  return { target: WELCOME_CURSOR_KEYBOARD_TARGET, depart: leave, arrive: leave + travel, below: true };
+}
+
 /** The pointer at `elapsed`. */
 export function welcomeCursorFrame(script: WelcomeCursorScript, elapsed: number): WelcomeCursorFrame {
   let index = 0;
@@ -183,16 +207,17 @@ export function welcomeCursorFrame(script: WelcomeCursorScript, elapsed: number)
   else if (from !== null && progress <= 1 - GLYPH_EDGE) glyph = from.glyph ?? "arrow";
   const pressed = Math.max(0, ...script.map((stop) => (stop.press ? filmPress(elapsed, stop.press.start, stop.press.end) : 0)));
   const shown = welcomeCursorPresent(to, script[index + 1]?.depart ?? Infinity, elapsed);
-  return { from, to, progress, glyph, pressed, shown, away: shown === 0 };
+  return { from, to, progress, glyph, pressed, shown, away: shown === 0 || (to.below === true && progress >= GLYPH_EDGE) };
 }
 
 /**
  * How far the pointer shows while it is at `stop` until it leaves at `leave`, from 0 to 1. When a wait between its
  * moves, clicks, and other uses is long enough, it fades out once it has rested idle and fades back in just before it
  * is next used. After its last use it stays, so it fades out with the rest of the scene as the scene starts over,
- * unless its place says it hides.
+ * unless its place says it hides. Below the drawing it never fades, as it is out of view there.
  */
 function welcomeCursorPresent(stop: WelcomeCursorStop, leave: number, elapsed: number): number {
+  if (stop.below) return 1;
   const uses: WelcomeCursorSpan[] = [{ start: stop.depart, end: stop.arrive }, ...(stop.press ? [stop.press] : []), ...(stop.busy ?? [])];
   const idleFrom = Math.max(...uses.filter((use) => use.start <= elapsed).map((use) => use.end));
   const nextUse = Math.min(leave, ...uses.filter((use) => use.start > elapsed).map((use) => use.start));
@@ -214,6 +239,12 @@ export function welcomeCursorOn(script: WelcomeCursorScript, elapsed: number, ta
   return welcomeCursorHovered(script, elapsed) === target;
 }
 
+/** Whether the pointer at `elapsed` is below the drawing, or on its way down there or back up from it. */
+export function welcomeCursorOffscreen(script: WelcomeCursorScript, elapsed: number): boolean {
+  const { from, to, progress } = welcomeCursorFrame(script, elapsed);
+  return to.below === true || (from?.below === true && progress < 1);
+}
+
 /**
  * Whether a script's places come one after another: each arrives after it leaves, and leaves only once the last one
  * has arrived and its press has let go.
@@ -228,10 +259,10 @@ export function welcomeCursorScriptOrdered(script: WelcomeCursorScript): boolean
   });
 }
 
-/** The `data-cursor` name of the place the pointer rests on at `elapsed`, as a hover sees it, or null while it travels or has hidden. */
+/** The `data-cursor` name of the place the pointer rests on at `elapsed`, as a hover sees it, or null while it travels, has hidden, or is below the drawing. */
 export function welcomeCursorHovered(script: WelcomeCursorScript, elapsed: number): string | null {
   const { from, to, progress, away } = welcomeCursorFrame(script, elapsed);
   if (away) return null;
   if (progress >= GLYPH_EDGE) return to.target;
-  return from !== null && progress <= 1 - GLYPH_EDGE ? from.target : null;
+  return from !== null && !from.below && progress <= 1 - GLYPH_EDGE ? from.target : null;
 }

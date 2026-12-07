@@ -15,7 +15,8 @@
    * The welcome scenes' pointer. It covers the scene's drawing, finds each place of `script` by the `data-cursor` names
    * inside the drawing, and glides between them, so it lands on a control wherever the drawing lays it out. Once it
    * lands it stays put while the drawing scrolls or changes under it, unless its place follows an element it drags.
-   * Elements laid out but hidden are not places it can go, and it fades away while it rests idle for a while.
+   * Elements laid out but hidden are not places it can go, and it fades away while it rests idle for a while. A place
+   * below the drawing is straight under where it leaves from, past the bottom edge, where the layer clips it.
    *
    * As a mouse pointer, a held button shows as a ring under a slightly smaller pointer, and it keeps the system's black
    * arrow with a white edge in every theme, as the real one does. As a phone's touch, it is a fingertip's soft circle
@@ -67,6 +68,11 @@
     return null;
   }
 
+  /** The point straight below where the pointer left from, far enough under the drawing that the layer clips all of it. */
+  function below(layerRect: DOMRect, scale: number): Point {
+    return { x: origin?.x ?? width / 2, y: layerRect.height * scale + size };
+  }
+
   $effect(() => {
     const { to, progress } = frame;
     const root = layer?.parentElement;
@@ -80,7 +86,7 @@
     if (landedWidth === width && !to.follow) return;
     const layerRect = layer.getBoundingClientRect();
     if (layerRect.width === 0) return;
-    const target = locate(to, root, layerRect, width / layerRect.width);
+    const target = to.below ? below(layerRect, width / layerRect.width) : locate(to, root, layerRect, width / layerRect.width);
     if (target === null) return;
     const moving = origin !== null && !to.follow && progress < 1;
     position = moving && origin ? { x: origin.x + (target.x - origin.x) * progress, y: origin.y + (target.y - origin.y) * progress } : target;

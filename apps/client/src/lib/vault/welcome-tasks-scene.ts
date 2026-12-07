@@ -4,7 +4,7 @@
  * task's status, its first subtask's status, and the task's priority are changed from their cells in the table.
  */
 
-import { cursorClick, cursorRest, WELCOME_CURSOR_SCROLL_OVERLAP_MS, type WelcomeCursorScript } from "./welcome-cursor";
+import { cursorClick, cursorKeyboard, cursorRest, WELCOME_CURSOR_SCROLL_OVERLAP_MS, type WelcomeCursorScript } from "./welcome-cursor";
 import { easeInOutCubic, filmCaretOn, filmSpan, filmTap, filmTyped } from "./welcome-film";
 import {
   PROJECTS_CURSOR_REST_ANCHOR,
@@ -227,11 +227,21 @@ export function tasksTouches(elapsed: number): TasksSceneTouches {
   };
 }
 
+/** The cells' menus and options, the same for the pointer and the touch. */
+const CELL_STOPS: WelcomeCursorScript = [
+  cursorClick(TASKS_CELL_TARGETS.status, B.statusTap, { glyph: "pointer", after: B.statusScrollEnd - WELCOME_CURSOR_SCROLL_OVERLAP_MS }),
+  cursorClick("tasks-status-option", B.statusPick),
+  cursorClick(TASKS_CELL_TARGETS.subtaskStatus, B.subtaskStatusTap, { glyph: "pointer", after: B.statusPick }),
+  cursorClick("tasks-status-option", B.subtaskStatusPick, { busy: [{ start: B.priorityScrollStart, end: B.priorityScrollEnd }] }),
+  cursorClick(TASKS_CELL_TARGETS.priority, B.priorityTap, { glyph: "pointer", after: B.priorityScrollEnd - WELCOME_CURSOR_SCROLL_OVERLAP_MS }),
+  cursorClick("tasks-priority-option", B.priorityPick),
+];
+
 /**
- * The pointer's path through the scene, which the phone's touch takes too: it clicks into the add row and stays there
- * while the task is typed, expands the new task once it is added and clicks into its add-subtask row while the subtasks
- * are typed, then opens each cell's menu once the list has scrolled to it and picks its option. Both status menus are
- * the same menu, so their option is one place.
+ * The desktop pointer's path through the scene: it clicks into the add row and stays there while the task is typed,
+ * expands the new task once it is added and clicks into its add-subtask row while the subtasks are typed, then opens
+ * each cell's menu once the list has scrolled to it and picks its option. Both status menus are the same menu, so their
+ * option is one place.
  */
 export const TASKS_CURSOR: WelcomeCursorScript = [
   cursorRest("projects-list", 0, { anchor: PROJECTS_CURSOR_REST_ANCHOR }),
@@ -242,10 +252,20 @@ export const TASKS_CURSOR: WelcomeCursorScript = [
     after: B.expandTap,
     busy: [{ start: B.statusScrollStart, end: B.statusScrollEnd }],
   }),
-  cursorClick(TASKS_CELL_TARGETS.status, B.statusTap, { glyph: "pointer", after: B.statusScrollEnd - WELCOME_CURSOR_SCROLL_OVERLAP_MS }),
-  cursorClick("tasks-status-option", B.statusPick),
-  cursorClick(TASKS_CELL_TARGETS.subtaskStatus, B.subtaskStatusTap, { glyph: "pointer", after: B.statusPick }),
-  cursorClick("tasks-status-option", B.subtaskStatusPick, { busy: [{ start: B.priorityScrollStart, end: B.priorityScrollEnd }] }),
-  cursorClick(TASKS_CELL_TARGETS.priority, B.priorityTap, { glyph: "pointer", after: B.priorityScrollEnd - WELCOME_CURSOR_SCROLL_OVERLAP_MS }),
-  cursorClick("tasks-priority-option", B.priorityPick),
+  ...CELL_STOPS,
+];
+
+/**
+ * The phone's touch through the scene, on the pointer's path: it drops out of view to the keyboard after each tap into
+ * a field while its text is typed, and comes back up for the next tap, so it is away while the list scrolls to the
+ * first status.
+ */
+export const TASKS_TOUCH: WelcomeCursorScript = [
+  cursorRest("projects-list", 0, { anchor: PROJECTS_CURSOR_REST_ANCHOR }),
+  cursorClick("tasks-add", B.addTap, { after: 0 }),
+  cursorKeyboard(B.addTap, B.expandTap),
+  cursorClick("tasks-expand", B.expandTap, { after: B.taskSubmit }),
+  cursorClick("tasks-subtask-add", B.subtaskAddTap, { after: B.expandTap }),
+  cursorKeyboard(B.subtaskAddTap, B.statusTap),
+  ...CELL_STOPS,
 ];

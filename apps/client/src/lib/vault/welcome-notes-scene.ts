@@ -15,6 +15,7 @@ import type { NotesBlockType, NotesColor } from "$lib/notes/types";
 import { SUBMENU_OPEN_DELAY_MS } from "$lib/utils/menu-aim";
 import {
   cursorClick,
+  cursorKeyboard,
   cursorRest,
   WELCOME_CURSOR_REST_MS,
   WELCOME_CURSOR_SCROLL_OVERLAP_MS,
@@ -475,17 +476,25 @@ export const NOTES_CURSOR: WelcomeCursorScript = [
   cursorRest("notes-nav-folder", B.folderOpen),
 ];
 
-/** The phone touch's targets on the slash menu's Callout and on the top bar's project, which opens the navigator. */
+/**
+ * The phone touch's targets on the slash menu, on its Callout, and on the top bar's project, which opens the navigator.
+ */
+export const NOTES_SLASH_MENU_TARGET = "notes-slash-menu";
 export const NOTES_SLASH_CALLOUT_TARGET = "notes-slash-callout";
 export const NOTES_PHONE_NAVIGATOR_TARGET = "phone-identity";
 
 /** Where the touch lands on a phone's full-width menu rows: near their start, on the icon and label. */
 const ROW_ANCHOR = [0.2, 0.5] as const;
 
+/** The phone finger's way down to the keyboard once New page adds the row, while its name is typed. */
+const NOTES_NAME_KEYBOARD = cursorKeyboard(B.newRowTap, B.roleTap);
+
 /**
- * The phone's touch through the scene, on the desktop pointer's path at the phone's taps. It taps the empty line, then
- * Callout once the slash menu has narrowed to it, where a desktop accepts it with Enter, and shows again in place as
- * the page scrolls. It taps New page, the new row's Role and Ally, and the Board tab, and rests on the board while it
+ * The phone's touch through the scene, on the desktop pointer's path at the phone's taps. It taps the empty line and
+ * drops out of view to the keyboard while the heading, the paragraph, and the slash are typed, comes back up over the
+ * slash menu as its query narrows it, and taps Callout, where a desktop accepts it with Enter. It drops to the keyboard
+ * again while the callout is typed and the page scrolls, and comes back up to tap New page, drops again while the new
+ * row's name is typed, then taps the new row's Role and Ally, and the Board tab, and rests on the board while it
  * scrolls sideways and the page scrolls back up. It long presses the line's word until the selection shows, taps
  * Paragraph and then Quote once the submenu has scrolled it into view, and last taps the project in the top bar and the
  * Worldbuilding folder, where a desktop pointer only rests.
@@ -493,13 +502,15 @@ const ROW_ANCHOR = [0.2, 0.5] as const;
 export const NOTES_TOUCH: WelcomeCursorScript = [
   cursorRest("notes-page", 0, { anchor: PROJECTS_CURSOR_REST_ANCHOR }),
   cursorClick("notes-line", B.lineTap, { after: 0 }),
-  cursorClick(NOTES_SLASH_CALLOUT_TARGET, B.pick, {
-    anchor: ROW_ANCHOR,
-    after: B.queryTypeEnd,
-    busy: [{ start: B.scrollStart, end: B.scrollEnd }],
-  }),
+  cursorKeyboard(B.lineTap),
+  // The menu narrows with each letter of the query, so the touch comes up over it while the query is typed, and moves
+  // onto Callout once the menu has settled.
+  cursorRest(NOTES_SLASH_MENU_TARGET, B.queryTypeEnd),
+  cursorClick(NOTES_SLASH_CALLOUT_TARGET, B.pick, { anchor: ROW_ANCHOR, after: B.queryTypeEnd }),
+  cursorKeyboard(B.pick),
   cursorClick("notes-new-row", B.newRowTap, { after: B.scrollEnd - WELCOME_CURSOR_SCROLL_OVERLAP_MS }),
-  cursorClick("notes-role", B.roleTap, { after: B.nameSubmit, anchor: ROW_ANCHOR }),
+  NOTES_NAME_KEYBOARD,
+  cursorClick("notes-role", B.roleTap, { after: NOTES_NAME_KEYBOARD.arrive, anchor: ROW_ANCHOR }),
   cursorClick("notes-role-option", B.rolePick, { after: B.roleTap, anchor: ROW_ANCHOR }),
   cursorClick("notes-board-tab", B.boardTap, { after: B.rolePick }),
   cursorRest("notes-board", B.boardScrollStart - WELCOME_CURSOR_REST_MS, {

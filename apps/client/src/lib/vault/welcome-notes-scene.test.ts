@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { expectTouchLeavesForTyping } from "./welcome-cursor.test-helpers";
 import { notesSlashMenuCatalog, notesSlashMenuGroups } from "$lib/components/notes/blocks/slash-menu-presentation";
 import { translateFromPartialCatalog, type Translate } from "$lib/i18n/translator.svelte";
 import { en } from "$lib/i18n/messages/en";
@@ -20,6 +21,7 @@ import {
   NOTES_CURSOR,
   NOTES_PHONE_NAVIGATOR_TARGET,
   NOTES_SLASH_CALLOUT_TARGET,
+  NOTES_SLASH_MENU_TARGET,
   NOTES_TOUCH,
   NOTES_HEADING_SHORTCUT,
   NOTES_HEADING_TYPE,
@@ -419,7 +421,7 @@ describe("welcome notes scene", () => {
       ["notes-line", B.lineTap - FILM_TAP_MS, B.lineTap, 0],
       [NOTES_SLASH_CALLOUT_TARGET, B.pick - FILM_TAP_MS, B.pick, B.queryTypeEnd],
       ["notes-new-row", B.newRowTap - FILM_TAP_MS, B.newRowTap, B.scrollEnd - WELCOME_CURSOR_SCROLL_OVERLAP_MS],
-      ["notes-role", B.roleTap - FILM_TAP_MS, B.roleTap, B.nameSubmit],
+      ["notes-role", B.roleTap - FILM_TAP_MS, B.roleTap, B.newRowTap],
       ["notes-role-option", B.rolePick - FILM_TAP_MS, B.rolePick, B.roleTap],
       ["notes-board-tab", B.boardTap - FILM_TAP_MS, B.boardTap, B.rolePick],
       ["notes-quote-word", B.quotePress, B.quoteLift, B.scrollBackEnd - WELCOME_CURSOR_SCROLL_OVERLAP_MS],
@@ -431,6 +433,15 @@ describe("welcome notes scene", () => {
 
     it("moves from place to place in order", () => {
       expect(welcomeCursorScriptOrdered(NOTES_TOUCH)).toBe(true);
+    });
+
+    it("drops out of view to the keyboard while text is typed, comes up over the slash menu once it has narrowed, and back for each tap", () => {
+      expectTouchLeavesForTyping(NOTES_TOUCH, [
+        { start: B.shortcutTypeStart, end: B.queryTypeEnd },
+        { start: B.calloutTypeStart, end: B.calloutTypeEnd },
+        { start: B.nameTypeStart, end: B.nameTypeEnd },
+      ]);
+      expect(NOTES_TOUCH.find((stop) => stop.target === NOTES_SLASH_MENU_TARGET)?.arrive).toBe(B.queryTypeEnd);
     });
 
     it("presses each place on its phone beats, leaving for it only once it is drawn, and rests there through the press", () => {

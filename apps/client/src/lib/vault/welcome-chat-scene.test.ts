@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { expectTouchLeavesForTyping } from "./welcome-cursor.test-helpers";
 import { welcomeCursorFrame, welcomeCursorHovered, welcomeCursorScriptOrdered } from "./welcome-cursor";
 import { FILM_TAP_MS } from "./welcome-film";
 import {
@@ -208,8 +209,15 @@ describe("welcome chat scene", () => {
     for (const elapsed of moments()) {
       expect(welcomeCursorFrame(CHAT_TOUCH, elapsed).pressed, `at ${elapsed}`).toBeCloseTo(Math.max(...Object.values(chatTouches(elapsed))));
     }
-    expect(CHAT_TOUCH.find((stop) => stop.target === CHAT_PICK_TARGET)?.depart).toBeGreaterThanOrEqual(B.queryTypeEnd);
-    expect(chatPickerNarrowed(B.queryTypeEnd)).toBe(true);
+    const pick = CHAT_TOUCH.find((stop) => stop.target === CHAT_PICK_TARGET);
+    expect(pick && chatPickerNarrowed(pick.arrive)).toBe(true);
     expect(CHAT_TOUCH.find((stop) => stop.target === "chat-thread")).toEqual(CHAT_CURSOR.find((stop) => stop.target === "chat-thread"));
+  });
+
+  it("drops the phone's touch out of view to the keyboard while the mention and the question are typed, and brings it back for each tap", () => {
+    expectTouchLeavesForTyping(CHAT_TOUCH, [
+      { start: B.editorTap, end: B.queryTypeEnd },
+      { start: B.typeStart, end: B.typeEnd },
+    ]);
   });
 });

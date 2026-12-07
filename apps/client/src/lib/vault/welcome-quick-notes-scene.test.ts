@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { expectTouchLeavesForTyping } from "./welcome-cursor.test-helpers";
 import { PALETTE_SIZE } from "$lib/calendar/types";
 import { welcomeCursorFrame, welcomeCursorHovered, welcomeCursorScriptOrdered } from "./welcome-cursor";
 import { FILM_TAP_MS } from "./welcome-film";
@@ -236,6 +237,6 @@ describe("welcome quick notes scene", () => {
       expect(welcomeCursorFrame(QUICK_NOTES_TOUCH, elapsed).pressed, `at ${elapsed}`).toBeCloseTo(expected);
     }
     expect(QUICK_NOTES_TOUCH.find((stop) => stop.target === "quick-notes-composer")?.depart).toBeGreaterThanOrEqual(M.filterTap);
-    expect(QUICK_NOTES_TOUCH.find((stop) => stop.target === "quick-notes-editor-close")?.depart).toBeGreaterThanOrEqual(M.bodyTypeEnd);
+    expectTouchLeavesForTyping(QUICK_NOTES_TOUCH, [{ start: M.titleTypeStart, end: M.bodyTypeEnd }]);
   });
 });

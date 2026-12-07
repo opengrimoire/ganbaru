@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
   cursorClick,
+  cursorKeyboard,
   cursorRest,
+  WELCOME_CURSOR_KEYBOARD_TARGET,
   WELCOME_CURSOR_FADE_MS,
   WELCOME_CURSOR_IDLE_MS,
   WELCOME_CURSOR_MIN_REST_MS,
@@ -10,8 +12,10 @@ import {
   WELCOME_CURSOR_TRAVEL_MS,
   welcomeCursorFrame,
   welcomeCursorHovered,
+  welcomeCursorOffscreen,
   welcomeCursorOn,
   welcomeCursorScriptOrdered,
+  WELCOME_TOUCH_KEYBOARD_TRAVEL_MS,
   welcomeTouchLook,
   type WelcomeCursorScript,
 } from "./welcome-cursor";
@@ -139,6 +143,58 @@ describe("welcome cursor idling", () => {
   it("does not leave a place while its button is still held", () => {
     expect(welcomeCursorScriptOrdered([cursorClick("a", 1000), cursorRest("b", 1000)])).toBe(false);
     expect(welcomeCursorScriptOrdered([cursorClick("a", 1000), cursorRest("b", 1000 + WELCOME_CURSOR_TRAVEL_MS)])).toBe(true);
+  });
+});
+
+describe("welcome touch keyboard", () => {
+  const keyboard = cursorKeyboard(2000, 5000);
+  const script: WelcomeCursorScript = [
+    cursorRest("start", 0),
+    cursorClick("field", 2000),
+    keyboard,
+    cursorClick("save", 5000, { after: keyboard.arrive }),
+  ];
+  const save = script[3];
+
+  it("leaves for the keyboard as the focusing tap lets go, with its own glide down", () => {
+    expect(keyboard).toEqual({
+      target: WELCOME_CURSOR_KEYBOARD_TARGET,
+      depart: 2000,
+      arrive: 2000 + WELCOME_TOUCH_KEYBOARD_TRAVEL_MS,
+      below: true,
+    });
+    expect(cursorKeyboard(2000).arrive).toBe(2000 + WELCOME_TOUCH_KEYBOARD_TRAVEL_MS);
+    expect(welcomeCursorScriptOrdered(script)).toBe(true);
+  });
+
+  it("shortens the glide down when the next tap is close, leaving room to come back, but never below the shortest glide", () => {
+    const close = cursorKeyboard(2000, 2000 + FILM_TAP_MS + 600);
+    expect(close.arrive - close.depart).toBe((600 - WELCOME_CURSOR_MIN_REST_MS) / 2);
+    const cramped = cursorKeyboard(2000, 2000 + FILM_TAP_MS + 300);
+    expect(cramped.arrive - cramped.depart).toBe(WELCOME_CURSOR_MIN_TRAVEL_MS);
+  });
+
+  it("is out of view from the moment it leaves until it is back on its next place", () => {
+    for (let elapsed = keyboard.depart; elapsed < save.arrive; elapsed += 10) expect(welcomeCursorOffscreen(script, elapsed), `at ${elapsed}`).toBe(true);
+    expect(welcomeCursorOffscreen(script, keyboard.depart - 1)).toBe(false);
+    expect(welcomeCursorOffscreen(script, save.arrive)).toBe(false);
+  });
+
+  it("hovers and presses nothing below the drawing, and stays shown there however long it waits", () => {
+    expect(save.depart - keyboard.arrive).toBeGreaterThan(WELCOME_CURSOR_IDLE_MS + WELCOME_CURSOR_FADE_MS);
+    expect(welcomeCursorFrame(script, keyboard.depart + 10).away).toBe(false);
+    for (let elapsed = keyboard.arrive; elapsed < save.depart; elapsed += 10) {
+      expect(welcomeCursorFrame(script, elapsed), `at ${elapsed}`).toMatchObject({ away: true, pressed: 0, shown: 1 });
+      expect(welcomeCursorHovered(script, elapsed), `at ${elapsed}`).toBeNull();
+    }
+  });
+
+  it("comes back up onto its next place, hovering it only as it arrives, in time for its press", () => {
+    expect(save.arrive).toBeLessThanOrEqual(5000 - FILM_TAP_MS);
+    expect(welcomeCursorHovered(script, save.depart + 10)).toBeNull();
+    expect(welcomeCursorFrame(script, save.depart + 10)).toMatchObject({ away: false, shown: 1 });
+    expect(welcomeCursorHovered(script, save.arrive)).toBe("save");
+    expect(welcomeCursorFrame(script, 5000 - FILM_TAP_MS / 2).pressed).toBe(1);
   });
 });
 

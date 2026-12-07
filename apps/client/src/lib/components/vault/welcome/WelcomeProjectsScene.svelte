@@ -178,6 +178,7 @@
   import {
     TASKS_CELL_TARGETS,
     TASKS_CURSOR,
+    TASKS_TOUCH,
     TASKS_NEW_PRIORITY,
     TASKS_NEW_STATUS,
     TASKS_NEW_TASK,
@@ -343,7 +344,7 @@
   );
   const subtaskAddActive = $derived(tasksSubtaskAddActive(tasksElapsed));
   /** The part's pointer, or the phone's touch, and the place the pointer rests on, as a hover sees it. A touch hovers nothing. */
-  const cursorScript = $derived(part === "tasks" ? TASKS_CURSOR : mobileShell ? PROJECTS_TOUCH : PROJECTS_CURSOR);
+  const cursorScript = $derived(part === "tasks" ? (mobileShell ? TASKS_TOUCH : TASKS_CURSOR) : mobileShell ? PROJECTS_TOUCH : PROJECTS_CURSOR);
   const cursorHovered = $derived(mobileShell ? null : welcomeCursorHovered(cursorScript, elapsed));
   const cursorAway = $derived(welcomeCursorFrame(cursorScript, elapsed).away);
   /** The list row and cell a pointer hovers, by their `data-scene-row` and `data-scene-cell` names. */

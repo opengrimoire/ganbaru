@@ -8,7 +8,7 @@
 
 import { createPresetPomodoroConfig, DEFAULT_POMODORO_PRESET_KEY, type PomodoroPresetKey } from "$lib/pomodoro/rhythm";
 import { computeDayTimelineBands } from "$lib/pomodoro/segments";
-import { cursorClick, cursorRest, type WelcomeCursorScript } from "./welcome-cursor";
+import { cursorClick, cursorKeyboard, cursorRest, type WelcomeCursorScript } from "./welcome-cursor";
 import type { WelcomeEventPanelFrame } from "./welcome-event-panel";
 
 /** One point of a curve: `[x, y]`, with x strictly increasing across a curve. */
@@ -666,12 +666,14 @@ export function filmCursorScript(): WelcomeCursorScript {
 /**
  * The phone's touch through the film, on the same taps the desktop pointer clicks: it presses on the empty morning and
  * drags the session out by its bottom edge, taps the project trigger once the sheet has risen, the project's group and
- * then the project in the picker, taps in the title before it is typed, saves, then taps the Focus ring, its pause item,
- * and Resume on the paused notification. It is built on call for the same reason as {@link filmCursorScript}.
+ * then the project in the picker, and taps in the title, then drops out of view to the keyboard while the title is typed
+ * and comes back up to save. It then taps the Focus ring, its pause item, and Resume on the paused notification. It is
+ * built on call for the same reason as {@link filmCursorScript}.
  */
 export function filmTouchScript(): WelcomeCursorScript {
   const { createStart, createEnd } = FILM_BEATS;
   const ringTap = FILM_BEATS.pauseTap + FILM_TAP_MS;
+  const keyboard = cursorKeyboard(FILM_BEATS.typeStart, FILM_BEATS.createSaved);
   return [
     cursorRest("film-grid", 0, { anchor: [0.72, 0.55] }),
     cursorRest("film-slot", createStart - FILM_CURSOR_AIM_MS, { anchor: [0.6, 1], travel: createStart - FILM_CURSOR_AIM_MS }),
@@ -687,7 +689,8 @@ export function filmTouchScript(): WelcomeCursorScript {
     cursorClick("panel-group", FILM_BEATS.groupTap, { after: FILM_BEATS.projectTap, anchor: [0.4, 0.5] }),
     cursorClick("panel-project-pick", FILM_BEATS.projectPick, { after: FILM_BEATS.groupTap, anchor: [0.4, 0.5] }),
     cursorClick("panel-title", FILM_BEATS.typeStart, { after: FILM_BEATS.projectPick, anchor: [0.25, 0.5] }),
-    cursorClick("panel-save", FILM_BEATS.createSaved, { after: FILM_BEATS.typeEnd }),
+    keyboard,
+    cursorClick("panel-save", FILM_BEATS.createSaved, { after: keyboard.arrive }),
     cursorClick("phone-ring", ringTap, { after: FILM_BEATS.breakEnd }),
     cursorClick("film-ring-pause", FILM_BEATS.pauseStart, { after: ringTap, anchor: [0.4, 0.5] }),
     cursorClick("notification-action-0", FILM_BEATS.resumeAt, { after: FILM_BEATS.notificationIn, hides: true }),

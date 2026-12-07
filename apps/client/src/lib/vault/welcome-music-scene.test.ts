@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { expectTouchLeavesForTyping } from "./welcome-cursor.test-helpers";
 import {
   MUSIC_BACK_TARGET,
   MUSIC_BEATS,
@@ -410,6 +411,10 @@ describe("welcome music scene", () => {
 
     it("moves from place to place in order", () => {
       expect(welcomeCursorScriptOrdered(MUSIC_TOUCH_SCRIPT)).toBe(true);
+    });
+
+    it("drops out of view to the keyboard while the title is typed and comes back up for the grabber", () => {
+      expectTouchLeavesForTyping(MUSIC_TOUCH_SCRIPT, [{ start: B.typeStart, end: B.typeEnd }]);
     });
 
     it("lands each tap on its beat, leaving for its control only once the control is drawn", () => {

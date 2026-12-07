@@ -6,7 +6,7 @@
  * streams its reply.
  */
 
-import { cursorClick, cursorRest, WELCOME_CURSOR_TRAVEL_MS, type WelcomeCursorScript } from "./welcome-cursor";
+import { cursorClick, cursorKeyboard, cursorRest, WELCOME_CURSOR_TRAVEL_MS, type WelcomeCursorScript } from "./welcome-cursor";
 import { easeInOutCubic, filmCaretOn, filmSpan, filmTap, filmTyped } from "./welcome-film";
 import { PROJECTS_CURSOR_REST_ANCHOR } from "./welcome-projects-scene";
 
@@ -268,14 +268,24 @@ export const CHAT_CURSOR: WelcomeCursorScript = [
 export const CHAT_PICK_TARGET = "chat-pick";
 
 /**
+ * The phone finger's ways down to the keyboard: once the composer is tapped, while the at sign and the query are typed,
+ * and once Opus is picked, while the question is typed.
+ */
+const CHAT_MENTION_KEYBOARD = cursorKeyboard(B.editorTap, B.pick);
+const CHAT_QUESTION_KEYBOARD = cursorKeyboard(B.pick, B.sendTap);
+
+/**
  * The phone's touch through the scene, on the desktop pointer's path with the phone's one extra tap: it taps into the
- * composer, then taps Opus once the picker has narrowed to it, where a desktop accepts it with Enter, taps Send once the
- * question is typed, and rests over the thread as Opus replies.
+ * composer and drops out of view to the keyboard while the at sign and the query are typed. It comes back up to tap
+ * Opus, where a desktop accepts it with Enter, landing once the picker has narrowed to it, drops to the keyboard again
+ * while the question is typed, comes back up to tap Send, and rests over the thread as Opus replies.
  */
 export const CHAT_TOUCH: WelcomeCursorScript = [
   cursorRest("chat-panel", 0, { anchor: PROJECTS_CURSOR_REST_ANCHOR }),
   cursorClick("chat-editor", B.editorTap, { after: 0 }),
-  cursorClick(CHAT_PICK_TARGET, B.pick, { after: B.queryTypeEnd }),
-  cursorClick("chat-send", B.sendTap, { after: B.typeEnd }),
+  CHAT_MENTION_KEYBOARD,
+  cursorClick(CHAT_PICK_TARGET, B.pick, { after: CHAT_MENTION_KEYBOARD.arrive }),
+  CHAT_QUESTION_KEYBOARD,
+  cursorClick("chat-send", B.sendTap, { after: CHAT_QUESTION_KEYBOARD.arrive }),
   cursorRest("chat-thread", CHAT_CURSOR_THREAD_REST, { anchor: PROJECTS_CURSOR_REST_ANCHOR }),
 ];

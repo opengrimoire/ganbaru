@@ -9,6 +9,7 @@
 
 import {
   cursorClick,
+  cursorKeyboard,
   cursorRest,
   WELCOME_CURSOR_REST_MS,
   WELCOME_CURSOR_SCROLL_OVERLAP_MS,
@@ -513,6 +514,14 @@ const SETTINGS_STOPS: readonly WelcomeCursorStop[] = [
   cursorClick("projects-close", B.settingsCloseTap),
 ];
 
+/**
+ * The settings for the phone's touch, which drops out of view to the keyboard once it taps into the event name, while
+ * the name is typed, and comes back up for the color once the settings have scrolled to it.
+ */
+const SETTINGS_TOUCH_STOPS: readonly WelcomeCursorStop[] = SETTINGS_STOPS.flatMap((stop) =>
+  stop.target === "projects-name" ? [stop, cursorKeyboard(B.nameTap, B.colorTap)] : [stop],
+);
+
 /** The pointer pressing on the empty hour once the Calendar shows, and dragging the event out until it lets go. */
 const CREATE_STOPS: readonly WelcomeCursorStop[] = [
   {
@@ -551,13 +560,13 @@ export const PROJECTS_CURSOR: WelcomeCursorScript = [
 export const PROJECTS_PHONE_CALENDAR_TAB_TARGET = "phone-tab-calendar";
 
 /**
- * The phone's touch, which moves, rests, and presses as the desktop pointer does: it goes through the settings, taps the
- * Calendar's tab in the tab bar, drags the event out, and once the event sheet has risen taps the project trigger, the
- * Personal group, and Novel. It then drags the sheet's grabber up to the sheet's full height, opens the Music section,
+ * The phone's touch, which moves, rests, and presses as the desktop pointer does: it goes through the settings, out of
+ * view at the keyboard while the event name is typed, taps the Calendar's tab in the tab bar, drags the event out, and
+ * once the event sheet has risen taps the project trigger, the Personal group, and Novel. It then drags the sheet's grabber up to the sheet's full height, opens the Music section,
  * and saves the event.
  */
 export const PROJECTS_TOUCH: WelcomeCursorScript = [
-  ...SETTINGS_STOPS,
+  ...SETTINGS_TOUCH_STOPS,
   cursorClick(PROJECTS_PHONE_CALENDAR_TAB_TARGET, B.calendarTap),
   ...CREATE_STOPS,
   cursorClick("panel-project", B.projectTap, { after: B.panelOpen + FILM_SHEET_RISE_MS }),

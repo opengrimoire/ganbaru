@@ -13,7 +13,7 @@ import type {
   WelcomeEventPanelMusicPhase,
   WelcomeEventPanelMusicPicker,
 } from "./welcome-event-panel";
-import { cursorClick, cursorRest, WELCOME_CURSOR_REST_MS, type WelcomeCursorScript } from "./welcome-cursor";
+import { cursorClick, cursorKeyboard, cursorRest, WELCOME_CURSOR_REST_MS, type WelcomeCursorScript } from "./welcome-cursor";
 import {
   easeInOutCubic,
   FILM_DEFAULT_PRESET,
@@ -550,8 +550,9 @@ export const MUSIC_PHONE_BUTTON_TARGET = "phone-music";
 /**
  * The phone's touch through the scene, on the phone's taps where the desktop pointer clicks: the same builder, then
  * Music in the top bar, the same drag that draws the event, and in the sheet once it has risen, the project trigger, the
- * group, the project, and the title, which a phone taps before it types. It then holds the sheet's grabber and drags
- * the sheet to its full height, following the grabber up, before it opens Music, the pickers, and Save.
+ * group, the project, and the title, which a phone taps before it types, dropping out of view to the keyboard while the
+ * title is typed. It then comes back up to hold the sheet's grabber and drags the sheet to its full height, following
+ * the grabber up, before it opens Music, the pickers, and Save.
  */
 export const MUSIC_TOUCH_SCRIPT: WelcomeCursorScript = [
   ...BUILDER_STOPS,
@@ -561,6 +562,7 @@ export const MUSIC_TOUCH_SCRIPT: WelcomeCursorScript = [
   cursorClick("panel-group", B.groupTap, { after: B.projectTap, anchor: [0.4, 0.5] }),
   cursorClick("panel-project-pick", B.projectPick, { after: B.groupTap, anchor: [0.4, 0.5] }),
   cursorClick("panel-title", B.typeStart, { after: B.projectPick, anchor: [0.25, 0.5] }),
+  cursorKeyboard(B.typeStart),
   cursorRest("panel-grabber", B.sheetDragStart - DRAG_LAND_MS),
   {
     target: "panel-grabber",

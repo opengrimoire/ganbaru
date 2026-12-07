@@ -697,8 +697,14 @@
       >
         {@render pickerContent()}
       </div>
-
-      <WelcomeCursor script={QUICK_NOTES_CURSOR} {elapsed} width={canvasW} bind:position={cursorPoint} />
     {/if}
+
+    <WelcomeCursor
+      script={mobileShell ? QUICK_NOTES_TOUCH : QUICK_NOTES_CURSOR}
+      {elapsed}
+      width={canvasW}
+      kind={mobileShell ? "touch" : "pointer"}
+      bind:position={cursorPoint}
+    />
   </div>
 </div>

@@ -8,7 +8,7 @@
  */
 
 import type { EventColor } from "$lib/calendar/types";
-import { cursorClick, cursorRest, type WelcomeCursorScript } from "./welcome-cursor";
+import { cursorClick, cursorKeyboard, cursorRest, type WelcomeCursorScript } from "./welcome-cursor";
 import { easeInOutCubic, filmCaretOn, filmSpan, filmTap, filmTyped } from "./welcome-film";
 import { PROJECTS_CURSOR_REST_ANCHOR } from "./welcome-projects-scene";
 
@@ -295,10 +295,13 @@ export const QUICK_NOTES_CURSOR: WelcomeCursorScript = [
   cursorClick("quick-notes-editor-close", B.closeTap, { after: B.bodyTypeEnd }),
 ];
 
+/** The phone finger's way down to the keyboard once "Take a note" opens the editor, until it comes back up for Close. */
+const QUICK_NOTES_KEYBOARD = cursorKeyboard(QUICK_NOTES_MOBILE_BEATS.composerTap, QUICK_NOTES_MOBILE_BEATS.closeTap);
+
 /**
  * The phone's touch through its scene, on the same controls the desktop pointer clicks after its tagging, at the
- * phone's beats: it rests on the panel, taps the Trip chip, then "Take a note", and once the new note is typed, the
- * editor's Close.
+ * phone's beats: it rests on the panel, taps the Trip chip, then "Take a note", drops out of view to the keyboard while
+ * the new note is typed, and comes back up to tap the editor's Close.
  */
 export const QUICK_NOTES_TOUCH: WelcomeCursorScript = [
   cursorRest("quick-notes-panel", 0, { anchor: PROJECTS_CURSOR_REST_ANCHOR }),
@@ -307,5 +310,6 @@ export const QUICK_NOTES_TOUCH: WelcomeCursorScript = [
     after: QUICK_NOTES_MOBILE_BEATS.filterTap,
     anchor: [0.3, 0.5],
   }),
-  cursorClick("quick-notes-editor-close", QUICK_NOTES_MOBILE_BEATS.closeTap, { after: QUICK_NOTES_MOBILE_BEATS.bodyTypeEnd }),
+  QUICK_NOTES_KEYBOARD,
+  cursorClick("quick-notes-editor-close", QUICK_NOTES_MOBILE_BEATS.closeTap, { after: QUICK_NOTES_KEYBOARD.arrive }),
 ];

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { expectTouchLeavesForTyping } from "./welcome-cursor.test-helpers";
 import { welcomeCursorFrame, welcomeCursorHovered, welcomeCursorScriptOrdered } from "./welcome-cursor";
 import { FILM_TAP_MS } from "./welcome-film";
 import { PROJECTS_PRIORITY_ORDER, PROJECTS_STATUS_ORDER } from "./welcome-projects-scene";
@@ -6,6 +7,7 @@ import {
   TASKS_BEATS,
   TASKS_CHEVRON_TURN_MS,
   TASKS_CURSOR,
+  TASKS_TOUCH,
   TASKS_NEW_PRIORITY,
   TASKS_NEW_STATUS,
   TASKS_NEW_TASK,
@@ -212,9 +214,20 @@ describe("welcome tasks scene", () => {
     expect(welcomeCursorHovered(TASKS_CURSOR, B.statusScrollStart)).toBe("tasks-subtask-add");
   });
 
-  it("presses with the phone's touch exactly as the touches show, as it takes the pointer's path", () => {
+  it("presses with the desktop pointer and the phone's touch exactly as the touches show", () => {
+    expect(welcomeCursorScriptOrdered(TASKS_TOUCH)).toBe(true);
     for (let elapsed = 0; elapsed <= B.end; elapsed += 10) {
-      expect(welcomeCursorFrame(TASKS_CURSOR, elapsed).pressed, `at ${elapsed}`).toBeCloseTo(Math.max(...Object.values(tasksTouches(elapsed))));
+      const touched = Math.max(...Object.values(tasksTouches(elapsed)));
+      expect(welcomeCursorFrame(TASKS_CURSOR, elapsed).pressed, `at ${elapsed}`).toBeCloseTo(touched);
+      expect(welcomeCursorFrame(TASKS_TOUCH, elapsed).pressed, `at ${elapsed}`).toBeCloseTo(touched);
     }
+  });
+
+  it("drops the phone's touch out of view to the keyboard while the task and the subtasks are typed, and brings it back for the next tap", () => {
+    expectTouchLeavesForTyping(TASKS_TOUCH, [
+      { start: B.taskTypeStart, end: B.taskTypeEnd },
+      { start: B.firstSubtaskTypeStart, end: B.secondSubtaskTypeEnd },
+    ]);
+    expect(TASKS_TOUCH.slice(-6)).toEqual(TASKS_CURSOR.slice(-6));
   });
 });

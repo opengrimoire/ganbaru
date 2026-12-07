@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { expectTouchLeavesForTyping } from "./welcome-cursor.test-helpers";
 import {
   FILM_BEATS,
   FILM_BREAK_TINT_MAX,
@@ -486,7 +487,7 @@ describe("the film's desktop pointer", () => {
     { target: "panel-project", tap: FILM_BEATS.projectTap, shown: FILM_BEATS.panelOpen },
     { target: "panel-project-pick", tap: FILM_BEATS.projectPick, shown: FILM_BEATS.groupTap },
     { target: "panel-title", tap: FILM_BEATS.typeStart, shown: FILM_BEATS.panelOpen },
-    { target: "panel-save", tap: FILM_BEATS.createSaved, shown: FILM_BEATS.panelOpen },
+    { target: "panel-save", tap: FILM_BEATS.createSaved, shown: FILM_BEATS.typeEnd },
     { target: "film-ring", tap: FILM_BEATS.pauseTap + FILM_TAP_MS, shown: FILM_BEATS.breakEnd },
     { target: "film-ring-pause", tap: FILM_BEATS.pauseStart, shown: FILM_BEATS.pauseTap + FILM_TAP_MS },
     { target: "notification-action-0", tap: FILM_BEATS.resumeAt, shown: FILM_BEATS.notificationIn },
@@ -566,7 +567,7 @@ describe("the film's phone touch", () => {
     { target: "panel-group", tap: FILM_BEATS.groupTap, shown: FILM_BEATS.projectTap },
     { target: "panel-project-pick", tap: FILM_BEATS.projectPick, shown: FILM_BEATS.groupTap },
     { target: "panel-title", tap: FILM_BEATS.typeStart, shown: FILM_BEATS.panelOpen },
-    { target: "panel-save", tap: FILM_BEATS.createSaved, shown: FILM_BEATS.typeEnd },
+    { target: "panel-save", tap: FILM_BEATS.createSaved, shown: FILM_BEATS.panelOpen },
     { target: "phone-ring", tap: FILM_BEATS.pauseTap + FILM_TAP_MS, shown: FILM_BEATS.breakEnd },
     { target: "film-ring-pause", tap: FILM_BEATS.pauseStart, shown: FILM_BEATS.pauseTap + FILM_TAP_MS },
     { target: "notification-action-0", tap: FILM_BEATS.resumeAt, shown: FILM_BEATS.notificationIn },
@@ -574,6 +575,10 @@ describe("the film's phone touch", () => {
 
   it("goes from place to place in order", () => {
     expect(welcomeCursorScriptOrdered(script)).toBe(true);
+  });
+
+  it("drops out of view to the keyboard while the title is typed and comes back up in time to tap Save", () => {
+    expectTouchLeavesForTyping(script, [{ start: FILM_BEATS.typeStart, end: FILM_BEATS.typeEnd }]);
   });
 
   it("presses exactly as the phone's taps land, and leaves for each control only once it is drawn", () => {

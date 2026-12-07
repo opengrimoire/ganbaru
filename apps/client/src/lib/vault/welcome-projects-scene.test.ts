@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { expectTouchLeavesForTyping } from "./welcome-cursor.test-helpers";
 import { welcomeCursorFrame, welcomeCursorHovered, welcomeCursorScriptOrdered } from "./welcome-cursor";
 import { FILM_SHEET_RISE_MS, FILM_TAP_MS } from "./welcome-film";
 import {
@@ -306,10 +307,15 @@ describe("welcome projects scene", () => {
       expect(welcomeCursorScriptOrdered(PROJECTS_TOUCH)).toBe(true);
     });
 
+    it("drops out of view to the keyboard while the event name is typed and comes back up for the color", () => {
+      expectTouchLeavesForTyping(PROJECTS_TOUCH, [{ start: B.nameTypeStart, end: B.nameTypeEnd }]);
+    });
+
     it("goes through the settings exactly as the desktop pointer, then taps the Calendar's tab in the tab bar", () => {
       const settings = PROJECTS_CURSOR.slice(0, PROJECTS_CURSOR.findIndex((stop) => stop.target === PROJECTS_CALENDAR_TAB_TARGET));
-      expect(PROJECTS_TOUCH.slice(0, settings.length)).toEqual(settings);
-      const tab = PROJECTS_TOUCH[settings.length];
+      const touchSettings = PROJECTS_TOUCH.slice(0, PROJECTS_TOUCH.findIndex((stop) => stop.target === PROJECTS_PHONE_CALENDAR_TAB_TARGET));
+      expect(touchSettings.filter((stop) => !stop.below)).toEqual(settings);
+      const tab = PROJECTS_TOUCH[touchSettings.length];
       expect(tab.target).toBe(PROJECTS_PHONE_CALENDAR_TAB_TARGET);
       expect(tab.press).toEqual({ start: B.calendarTap - FILM_TAP_MS, end: B.calendarTap });
     });

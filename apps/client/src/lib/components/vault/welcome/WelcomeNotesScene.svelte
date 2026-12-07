@@ -100,6 +100,7 @@
     NOTES_CAST,
     NOTES_CURSOR,
     NOTES_SLASH_CALLOUT_TARGET,
+    NOTES_SLASH_MENU_TARGET,
     NOTES_TOUCH,
     NOTES_HEADING_TYPE,
     NOTES_NAVIGATOR_FOLDER,
@@ -1085,7 +1086,7 @@
       The slash menu, as the editor lists its commands for the query after the slash. The canvas contains its layout, so
       the fixed place the editor gives the menu lands on the canvas rather than the window.
     -->
-    <div bind:this={slashMenu} data-scene-cover class="surface-floating fixed top-0 left-0 z-50 flex w-floating-lg flex-col overflow-hidden" style={slashMenuStyle}>
+    <div bind:this={slashMenu} data-scene-cover data-cursor={NOTES_SLASH_MENU_TARGET} class="surface-floating fixed top-0 left-0 z-50 flex w-floating-lg flex-col overflow-hidden" style={slashMenuStyle}>
       <div class="flex shrink-0 items-center gap-2 border-b border-border px-3 py-2 text-muted-foreground">
         <Search class="size-4 shrink-0" />
         <span class="truncate">{typedQuery || t("notes.slashSearch")}</span>

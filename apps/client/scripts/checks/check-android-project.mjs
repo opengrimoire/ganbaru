@@ -56,6 +56,43 @@ function countText(source, value) {
   return source.split(value).length - 1;
 }
 
+/** Android notification icon sizes in pixels per density, from the 24 dp status bar icon. */
+const APP_NOTIFICATION_ICON_SIZES = [
+  ["mdpi", 24],
+  ["hdpi", 36],
+  ["xhdpi", 48],
+  ["xxhdpi", 72],
+  ["xxxhdpi", 96],
+];
+
+/** Read the app notification icon at every density. */
+function readAppNotificationIcons() {
+  return Promise.all(
+    APP_NOTIFICATION_ICON_SIZES.map(async ([density, size]) => ({
+      density,
+      size,
+      bytes: await readAndroidBytes(`app/src/main/res/drawable-${density}/ic_notification_app.png`),
+    })),
+  );
+}
+
+/** Report an app notification icon that is not a square RGBA PNG of its density's size. */
+function appNotificationIconFailures(icons) {
+  const failures = [];
+  const signature = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+  for (const { density, size, bytes } of icons) {
+    const valid = bytes.length > 33
+      && bytes.subarray(0, 8).equals(signature)
+      && bytes.toString("ascii", 12, 16) === "IHDR"
+      && bytes.readUInt32BE(16) === size
+      && bytes.readUInt32BE(20) === size
+      && bytes[24] === 8
+      && bytes[25] === 6;
+    if (!valid) failures.push(`${density} app notification icon must be a ${size} by ${size} RGBA PNG`);
+  }
+  return failures;
+}
+
 const [
   rootBuild,
   appBuild,
@@ -70,8 +107,7 @@ const [
   backupRules,
   extractionRules,
   launcherIcon,
-  calendarNotificationIcon,
-  pomodoroNotificationIcon,
+  appNotificationIcons,
   androidConfigSource,
   androidCapability,
   mobileNotificationManifest,
@@ -112,10 +148,7 @@ const [
     readAndroidFile("app/src/main/res/xml/backup_rules.xml"),
     readAndroidFile("app/src/main/res/xml/data_extraction_rules.xml"),
     readAndroidBytes("app/src/main/res/mipmap-xxxhdpi/ic_launcher.png"),
-    readAndroidFile("app/src/main/res/drawable/ic_notification_calendar.xml"),
-    readClientFile(
-      "../../crates/ganbaru-mobile-notifications/android/src/main/res/drawable/ic_notification_focus.xml",
-    ),
+    readAppNotificationIcons(),
     readClientFile("src-tauri/tauri.android.conf.json"),
     readClientFile("src-tauri/capabilities/android.json"),
     readClientFile(
@@ -443,18 +476,7 @@ if (launcherIconSha256 !== "158362b7787a594e4bb007281d89bd9f0575e5c583ddbfa9c939
   failures.push("xxxhdpi launcher icon must be regenerated from the Ganbaru icon manifest");
 }
 
-requireText(
-  calendarNotificationIcon,
-  'android:pathData="M19,4h-1V2h-2v2H8V2H6v2H5',
-  "Calendar notification icon",
-  failures,
-);
-requireText(
-  pomodoroNotificationIcon,
-  'android:pathData="M12,2A10,10 0,1 0,22 12A10,10 0,0 0,12 2',
-  "Pomodoro notification icon",
-  failures,
-);
+failures.push(...appNotificationIconFailures(appNotificationIcons));
 
 for (const expected of [
   "enableEdgeToEdge()",

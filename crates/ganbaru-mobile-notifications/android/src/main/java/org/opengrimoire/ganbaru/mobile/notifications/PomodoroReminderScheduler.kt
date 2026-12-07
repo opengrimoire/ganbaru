@@ -133,7 +133,7 @@ internal object PomodoroReminderScheduler {
       PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
     )
     val notification = Notification.Builder(context, POMODORO_ALERTS_CHANNEL_ID)
-      .setSmallIcon(R.drawable.ic_notification_focus)
+      .setSmallIcon(appNotificationIcon(context))
       .setContentTitle(reminder.title)
       .setContentText(reminder.body)
       .setCategory(Notification.CATEGORY_REMINDER)

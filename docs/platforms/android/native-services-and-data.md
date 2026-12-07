@@ -32,6 +32,8 @@ Startup validates the active vault and reconciles domain state. Malformed, dupli
 
 Activity removal does not end Pomodoro, stop Media3 playback, or disable selected-app enforcement. Their native services own those lifecycles explicitly.
 
+Every Ganbaru notification, from Calendar, Focus, Music, soundscapes, and the distraction blocker, uses the app logo as its status bar icon, so the source is recognizable at a glance; the notification text and channel say which feature it belongs to.
+
 ## Calendar notifications
 
 Calendar keeps a bounded rolling native projection derived from SQLite events, reminders, recurrence, exclusions, and overrides. Startup, event mutation, Activity resume, reboot, package replacement, and clock or timezone changes reconcile it. The projection is rebuildable device state, not a second event database. Each delivery uses a stable domain identifier and the Calendar notification channel, and taps are validated before opening Calendar.

@@ -115,7 +115,7 @@ class MusicPlaybackService : MediaSessionService() {
         .setChannelId(NOTIFICATION_CHANNEL_ID)
         .setChannelName(R.string.ganbaru_music_notification_channel)
         .build()
-        .apply { setSmallIcon(R.drawable.ic_notification_music) },
+        .apply { setSmallIcon(appNotificationIcon(this@MusicPlaybackService)) },
     )
     // The app starts this service directly rather than binding a controller, so the session is added here for
     // Media3 to post its media notification and run the service in the foreground during playback.

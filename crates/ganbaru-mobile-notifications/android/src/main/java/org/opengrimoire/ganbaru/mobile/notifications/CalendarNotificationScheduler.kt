@@ -98,13 +98,8 @@ internal object CalendarNotificationScheduler {
       routeIntent,
       PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
     )
-    val icon = context.resources.getIdentifier(
-      "ic_notification_calendar",
-      "drawable",
-      context.packageName,
-    ).takeIf { it != 0 } ?: context.applicationInfo.icon
     val notification = Notification.Builder(context, CALENDAR_CHANNEL_ID)
-      .setSmallIcon(icon)
+      .setSmallIcon(appNotificationIcon(context))
       .setContentTitle(title)
       .setContentText(body)
       .setCategory(Notification.CATEGORY_EVENT)

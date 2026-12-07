@@ -276,7 +276,7 @@ internal object PomodoroNotificationScheduler {
     }
     val title = projection.eventTitle ?: phaseTitle(projection.copy, phase.phase)
     val builder = Notification.Builder(context, POMODORO_CHANNEL_ID)
-      .setSmallIcon(notificationIcon(context))
+      .setSmallIcon(appNotificationIcon(context))
       .setContentTitle(title)
       .setCategory(Notification.CATEGORY_STOPWATCH)
       .setVisibility(Notification.VISIBILITY_PRIVATE)
@@ -329,7 +329,7 @@ internal object PomodoroNotificationScheduler {
     val body = nextPhase?.let { phaseTitle(projection.copy, it.phase) }
       ?: projection.copy.sessionCompleteText
     val notification = Notification.Builder(context, POMODORO_ALERTS_CHANNEL_ID)
-      .setSmallIcon(notificationIcon(context))
+      .setSmallIcon(appNotificationIcon(context))
       .setContentTitle(title)
       .setContentText(body)
       .setCategory(Notification.CATEGORY_ALARM)
@@ -565,12 +565,6 @@ internal object PomodoroNotificationScheduler {
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
       )
     }
-
-  private fun notificationIcon(context: Context): Int = context.resources.getIdentifier(
-    "ic_notification_focus",
-    "drawable",
-    context.packageName,
-  ).takeIf { it != 0 } ?: context.applicationInfo.icon
 
   private fun store(context: Context) = context.getSharedPreferences(
     POMODORO_NOTIFICATION_STORE,

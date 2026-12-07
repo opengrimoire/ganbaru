@@ -95,7 +95,7 @@ class SoundscapePlaybackService : Service() {
     }
     val stop = action(android.R.drawable.ic_menu_close_clear_cancel, R.string.ganbaru_soundscape_stop, "stop", 3)
     return Notification.Builder(this, NOTIFICATION_CHANNEL_ID)
-      .setSmallIcon(R.drawable.ic_notification_music)
+      .setSmallIcon(appNotificationIcon(this))
       .setContentTitle(getString(if (playing) R.string.ganbaru_soundscape_playing else R.string.ganbaru_soundscape_paused))
       .setOngoing(playing)
       .setShowWhen(false)

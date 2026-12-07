@@ -622,7 +622,7 @@ internal class DistractionsEngine(private val context: Context) {
     .atZone(ZoneId.systemDefault()).toLocalDate().toString()
 
   private fun notificationIcon(): Int = context.resources.getIdentifier(
-    "ic_notification_focus",
+    "ic_notification_app",
     "drawable",
     context.packageName,
   ).takeIf { it != 0 } ?: context.applicationInfo.icon

@@ -528,16 +528,16 @@ const MIND_MIDDLE: Point = [MIND_HEAD.x + 2 * MIND_HEAD.scale, MIND_HEAD.base - 
 const MIND_BALL = 32;
 
 /** Where the thread of the mind scene leaves its ball, in radians clockwise from straight above the middle of the skull. */
-const MIND_EXIT = 0;
+const MIND_EXIT = -1.4;
 
 /** The radius of the innermost circle around the person in the mind scene, the gap between one circle and the next, and their tones from the inside out. */
 const MIND_RING_RADIUS = 92;
 const MIND_RING_GAP = 24;
 const MIND_RING_TONES = [0.27, 0.21, 0.16] as const;
 
-/** The thread of the mind scene: a tangled ball inside the head that leaves through the top of the skull and curls down the back of the head. */
+/** The thread of the mind scene: a tangled ball inside the head that leaves through the forehead and curls over the top and down the back of the head. */
 const mindTangle = tangleGuide(MIND_MIDDLE, MIND_BALL, 6.25, MIND_EXIT);
-const mindThread = [...mindTangle, ...curlGuide(MIND_MIDDLE, MIND_EXIT, 0.45, MIND_BALL, 62, [10.5, 10.5, 10, 9.5, 9, 8.5], [5])];
+const mindThread = [...mindTangle, ...curlGuide(MIND_MIDDLE, MIND_EXIT, 0.45, MIND_BALL, 62, [10.5, 10.5, 10.5, 10, 10, 9.5, 9.5, 9, 8.5, 8], [5])];
 
 /** The last point of that thread drawn in front of the head, just past the skull's edge. */
 const MIND_KNOT_END = mindTangle.length + CURL_SWELL_STEPS / 2;

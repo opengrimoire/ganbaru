@@ -72,6 +72,14 @@ describe("projectsListScrollPx", () => {
     const layout = listLayout({ priority: box(0, 560, 80, 20) });
     expect(projectsListScrollPx(layout, { status: 1, priority: 1 })).toBe(300);
   });
+
+  it("swipes each scroll on a phone as far as its reach of the list's width while the cell stays in view", () => {
+    const layout = listLayout();
+    expect(projectsListScrollPx(layout, { status: 1, priority: 0 }, true)).toBe(88);
+    expect(projectsListScrollPx(layout, { status: 1, priority: 1 }, true)).toBe(268);
+    const far = listLayout({ priority: box(0, 560, 80, 20) });
+    expect(projectsListScrollPx(far, { status: 1, priority: 1 }, true)).toBe(300);
+  });
 });
 
 describe("projectsCellMenuPlace", () => {
@@ -97,6 +105,20 @@ describe("projectsCellMenuPlace", () => {
 });
 
 describe("projectsSettingsOffsets", () => {
+  it("swipes a phone's settings further than the least scroll, by the finger's reach, keeping each control in view", () => {
+    const layout = settingsLayout();
+    const least = projectsSettingsOffsets(layout, 0, 400);
+    const swiped = projectsSettingsOffsets(layout, 0, 400, true);
+    expect(swiped.name).toBe(least.name);
+    expect(swiped.focus).toBeGreaterThan(least.focus);
+    for (const target of ["duration", "pomodoro", "focus", "short-break", "long-break"] as const) {
+      const control = layout.controls[target];
+      expect(swiped[target]).toBeGreaterThanOrEqual(least[target]);
+      expect(control.top - swiped[target]).toBeGreaterThanOrEqual(0);
+      expect(control.top + control.height - swiped[target]).toBeLessThanOrEqual(layout.viewport.height);
+    }
+  });
+
   it("rests on the Defaults heading, then scrolls the least that brings each control into view", () => {
     expect(projectsSettingsOffsets(settingsLayout(), 0, 400)).toEqual({
       name: 36,

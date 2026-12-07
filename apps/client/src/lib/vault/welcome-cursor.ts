@@ -7,7 +7,7 @@
  * phone has no wheel, so where a person scrolls, the finger swipes the content instead.
  */
 
-import { easeInOutCubic, FILM_TAP_MS, filmPress, filmSpan } from "./welcome-film";
+import { easeInOutCubic, easeInOutSine, FILM_TAP_MS, filmPress, filmSpan } from "./welcome-film";
 
 /** The pointer's shapes: the arrow, the hand over a link-like control, and the text beam over a text field. */
 export type WelcomeCursorGlyph = "arrow" | "pointer" | "text";
@@ -42,7 +42,7 @@ export interface WelcomeCursorStop {
   /**
    * The `data-cursor` name of the content a phone's finger holds while `press` is down, for a swipe that scrolls it:
    * the finger presses on its place, then moves with the content as it scrolls, keeping the same point of it under
-   * itself, and stays where it lets go while the content may glide on. See {@link cursorSwipe}.
+   * itself, and stays where it lifts. See {@link cursorSwipes}.
    */
   holds?: string;
   /** When the pointer is in use while it rests here, such as while it scrolls what is under it, so it does not hide then. */
@@ -201,80 +201,122 @@ function cursorApproach(
 }
 
 /** How long a phone's finger is down on content before the content moves with it, as a thumb settles before it drags. */
-export const WELCOME_TOUCH_SWIPE_GRIP_MS = 100;
+export const WELCOME_TOUCH_SWIPE_GRIP_MS = 120;
 
 /**
- * How far through a flick's scroll the finger lets go, as a fraction of the scroll's time: halfway, as the eased scroll
- * moves fastest, so the content glides on from the finger's speed and settles by itself.
+ * How long one drag of a phone's finger moves the content, at a calm pace, as a person scrolls while checking whether
+ * they reached the right place. The content moves only while the finger is down, by as far as the finger moves.
  */
-export const WELCOME_TOUCH_FLICK_RELEASE = 0.5;
+export const WELCOME_TOUCH_DRAG_MS = 900;
 
-/** A phone finger's swipe: a place it presses on, and the content it holds while pressed. */
+/** How long the finger stays down and still once a drag stops, before it lifts, so the content never glides on. */
+export const WELCOME_TOUCH_SWIPE_SETTLE_MS = 250;
+
+/** How long the lifted finger takes to travel back to where its drags start, between the drags of a longer scroll. */
+export const WELCOME_TOUCH_SWIPE_RETURN_MS = 450;
+
+/** How long the finger rests at its place between the drags of a longer scroll before it presses again. */
+export const WELCOME_TOUCH_SWIPE_PAUSE_MS = 150;
+
+/**
+ * How far one drag of a phone's finger reaches, as a fraction of the visible height of the content it scrolls, or of
+ * its width for a sideways scroll: a long, comfortable thumb stroke from near one edge. Content free to scroll, such as
+ * a feed, moves this far for each drag; a scroll to a place moves at least this far when the place allows it.
+ */
+export const WELCOME_TOUCH_SWIPE_REACH = 0.6;
+
+/** One drag of a phone's finger: when it is down, and within that, when the content moves with it. */
+export interface WelcomeSwipeDrag {
+  press: WelcomeCursorSpan;
+  move: WelcomeCursorSpan;
+}
+
+/**
+ * The drags a phone's finger makes for one scroll, the first pressing down at `start`: each grips the content, drags it
+ * for {@link WELCOME_TOUCH_DRAG_MS}, holds still, and lifts. Between drags, the finger travels back to where it started
+ * and pauses before it presses again. Prefer fewer drags; use more only for a scroll longer than one comfortable stroke.
+ */
+export function welcomeSwipeDrags(start: number, count: number): WelcomeSwipeDrag[] {
+  const drags: WelcomeSwipeDrag[] = [];
+  let pressStart = start;
+  for (let index = 0; index < count; index += 1) {
+    const moveStart = pressStart + WELCOME_TOUCH_SWIPE_GRIP_MS;
+    const moveEnd = moveStart + WELCOME_TOUCH_DRAG_MS;
+    const pressEnd = moveEnd + WELCOME_TOUCH_SWIPE_SETTLE_MS;
+    drags.push({ press: { start: pressStart, end: pressEnd }, move: { start: moveStart, end: moveEnd } });
+    pressStart = pressEnd + WELCOME_TOUCH_SWIPE_RETURN_MS + WELCOME_TOUCH_SWIPE_PAUSE_MS;
+  }
+  return drags;
+}
+
+/** How long `count` drags take, from the first press to the last lift; see {@link welcomeSwipeDrags}. */
+export function welcomeSwipeLength(count: number): number {
+  if (count <= 0) return 0;
+  const drag = WELCOME_TOUCH_SWIPE_GRIP_MS + WELCOME_TOUCH_DRAG_MS + WELCOME_TOUCH_SWIPE_SETTLE_MS;
+  return count * drag + (count - 1) * (WELCOME_TOUCH_SWIPE_RETURN_MS + WELCOME_TOUCH_SWIPE_PAUSE_MS);
+}
+
+/**
+ * How many drags of `drags` have moved the content at `elapsed`, counting the one under way by how far it has gone:
+ * from 0 to the number of drags. Each drag moves it the same distance on a gentle ease, so the content stays still
+ * whenever the finger is lifted.
+ */
+export function welcomeSwipeDragged(elapsed: number, drags: readonly WelcomeSwipeDrag[]): number {
+  return drags.reduce((sum, drag) => sum + easeInOutSine(filmSpan(elapsed, drag.move.start, drag.move.end)), 0);
+}
+
+/** How far content scrolled by `drags` has gone at `elapsed`, from 0 to 1; see {@link welcomeSwipeDragged}. */
+export function welcomeSwipeProgress(elapsed: number, drags: readonly WelcomeSwipeDrag[]): number {
+  return drags.length === 0 ? 0 : welcomeSwipeDragged(elapsed, drags) / drags.length;
+}
+
+/**
+ * Where a phone's finger leaves content it scrolls from `from` to bring something into view anywhere from `low` to
+ * `high`: at least {@link WELCOME_TOUCH_SWIPE_REACH} of `extent`, the content's visible length, further on when the
+ * range allows, as a person's stroke goes further than the least a scroll needs.
+ */
+export function welcomeSwipeReach(range: { low: number; high: number }, from: number, extent: number): number {
+  return Math.min(Math.max(range.low, range.high), Math.max(range.low, from + WELCOME_TOUCH_SWIPE_REACH * extent));
+}
+
+/**
+ * The span a mouse wheel scrolls over for a scroll that a phone's finger makes with `drags`, on a desktop drawing of the
+ * same scene: it starts as the finger's first drag starts moving the content and lasts `length`, so both platforms
+ * share the scene's beats while the wheel keeps its own quicker pace.
+ */
+export function welcomeWheelSpan(drags: readonly WelcomeSwipeDrag[], length: number): WelcomeCursorSpan {
+  const start = drags[0]?.move.start ?? 0;
+  return { start, end: start + length };
+}
+
+/** A phone finger's drag: a place it presses on, and the content it holds while pressed. */
 export type WelcomeSwipeStop = WelcomeCursorStop & Required<Pick<WelcomeCursorStop, "press" | "holds">>;
 
-/** Options for {@link cursorSwipe}. */
-export interface WelcomeSwipeOptions extends Pick<WelcomeCursorClickOptions, "anchor" | "rest" | "travel" | "after" | "minTravel" | "hides"> {
-  /**
-   * Whether the finger flicks the content: it drags it for the first part of the scroll and lets go as it moves fastest,
-   * while the content glides on, as for a scroll longer than a thumb drags or one that reads as momentum. Otherwise it
-   * drags the content the whole way and lets go as it stops.
-   */
-  flick?: boolean;
-}
+/** Options for {@link cursorSwipes}. */
+export type WelcomeSwipeOptions = Pick<WelcomeCursorClickOptions, "anchor" | "rest" | "travel" | "after" | "minTravel" | "hides">;
 
 /**
- * A phone's finger swiping `content`, the `data-cursor` name of what a person scrolls, through `scroll`, the span the
- * scene scrolls it over. The finger travels to its place on `target`, a part of the drawing that stays put while the
- * content scrolls in it, rests there as before a tap, and presses just before the content moves. It then holds the
- * content, moving with it, which is a finger's way to scroll: up to scroll down, and left to scroll right. Place it where
- * the drag stays in view, such as low on a list that scrolls down. A drag lets go as the scroll ends; a flick lets go
- * partway and the content glides on. The press looks as a tap's does.
+ * A phone's finger swiping `content`, the `data-cursor` name of what a person scrolls, with `drags` from
+ * {@link welcomeSwipeDrags}. The finger travels to its place on `target`, a part of the drawing that stays put while the
+ * content scrolls in it, rests there as before a tap, and presses. It then holds the content, moving with it, which is a
+ * finger's way to scroll: up to scroll down, and left to scroll right. Place it near the edge the drag leaves from, such
+ * as low on a list that scrolls down, so the stroke is long and stays in view. After each drag lifts, it travels back to
+ * its place for the next one. The press looks as a tap's does.
  */
-export function cursorSwipe(target: string, content: string, scroll: WelcomeCursorSpan, options: WelcomeSwipeOptions = {}): WelcomeSwipeStop {
-  const { anchor, rest = WELCOME_CURSOR_REST_MS, travel = WELCOME_CURSOR_TRAVEL_MS, after, minTravel = WELCOME_CURSOR_MIN_TRAVEL_MS, hides, flick } = options;
-  const pressStart = scroll.start - WELCOME_TOUCH_SWIPE_GRIP_MS;
-  const release = flick ? scroll.start + (scroll.end - scroll.start) * WELCOME_TOUCH_FLICK_RELEASE : scroll.end;
-  const { depart, arrive } = cursorApproach(pressStart, { rest, travel, after, minTravel });
-  return { target, anchor, depart, arrive, press: { start: pressStart, end: release }, holds: content, hides };
-}
-
-/**
- * A phone's finger swiping `content` once for each of `scrolls`, in order, from the same place on `target`: after each
- * swipe lets go, it glides back to its place for the next one. See {@link cursorSwipe}.
- */
-export function cursorSwipes(
-  target: string,
-  content: string,
-  scrolls: readonly WelcomeCursorSpan[],
-  options: WelcomeSwipeOptions = {},
-): WelcomeSwipeStop[] {
-  const stops: WelcomeSwipeStop[] = [];
-  for (const scroll of scrolls) {
-    const after = stops.at(-1)?.press.end ?? options.after;
-    stops.push(cursorSwipe(target, content, scroll, { ...options, after }));
-  }
-  return stops;
-}
-
-/**
- * Splits `span` into `count` swipes of equal length with `gap` between each one's end and the next one's start, for a
- * scroll a person makes in steps, such as a feed read a flick at a time.
- */
-export function welcomeSwipeSpans(span: WelcomeCursorSpan, count: number, gap: number): WelcomeCursorSpan[] {
-  const length = (span.end - span.start - gap * (count - 1)) / count;
-  return Array.from({ length: count }, (_, index) => {
-    const start = span.start + index * (length + gap);
-    return { start, end: start + length };
+export function cursorSwipes(target: string, content: string, drags: readonly WelcomeSwipeDrag[], options: WelcomeSwipeOptions = {}): WelcomeSwipeStop[] {
+  const { anchor, rest = WELCOME_CURSOR_REST_MS, travel = WELCOME_CURSOR_TRAVEL_MS, minTravel = WELCOME_CURSOR_MIN_TRAVEL_MS, hides } = options;
+  return drags.map((drag, index) => {
+    const approach =
+      index === 0
+        ? cursorApproach(drag.press.start, { rest, travel, after: options.after, minTravel })
+        : cursorApproach(drag.press.start, {
+            rest: WELCOME_TOUCH_SWIPE_PAUSE_MS,
+            travel: WELCOME_TOUCH_SWIPE_RETURN_MS,
+            after: drags[index - 1].press.end,
+            minTravel: WELCOME_CURSOR_MIN_TRAVEL_MS,
+          });
+    return { target, anchor, ...approach, press: { ...drag.press }, holds: content, hides };
   });
-}
-
-/**
- * How far content scrolled by `swipes`, one after another, has gone, from 0 to 1: each moves it an equal share on its
- * own eased glide, and it rests between them.
- */
-export function welcomeSwipedScroll(elapsed: number, swipes: readonly WelcomeCursorSpan[]): number {
-  if (swipes.length === 0) return 0;
-  return swipes.reduce((sum, swipe) => sum + easeInOutCubic(filmSpan(elapsed, swipe.start, swipe.end)), 0) / swipes.length;
 }
 
 /**

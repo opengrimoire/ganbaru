@@ -6,7 +6,7 @@ import {
   LIMITS_BEATS,
   LIMITS_BROWSER_MINUTES,
   LIMITS_BUDGET_MINUTES,
-  LIMITS_EGOGRAM_SWIPES,
+  LIMITS_EGOGRAM_DRAGS,
   LIMITS_CURSOR,
   LIMITS_PHONE_MINUTES,
   LIMITS_TOUCH,
@@ -84,7 +84,7 @@ describe("welcome limits scene", () => {
       [B.retryAgainTap, B.retryAgainHome],
     ] as const) {
       expect(limitsPhoneApp(tap - 1)).toBeNull();
-      expect(limitsPhoneApp(tap + 300)).toMatchObject({ app: "egogram", scroll: 0 });
+      expect(limitsPhoneApp(tap + 300)).toMatchObject({ app: "egogram", dragged: 0 });
       expect(limitsPhoneApp(home + 400)).toBeNull();
       expect(limitsUsage(home + 400)).toEqual(limitsUsage(B.limitReached));
     }
@@ -127,7 +127,7 @@ describe("welcome limits scene", () => {
         browser.loading,
         browser.page.kind === "feed" ? browser.page.scroll : 0,
         limitsPhoneApp(elapsed)?.open ?? 0,
-        limitsPhoneApp(elapsed)?.scroll ?? 0,
+        (limitsPhoneApp(elapsed)?.dragged ?? 0) / LIMITS_EGOGRAM_DRAGS.length,
         limitsNotice(elapsed)?.shown ?? 0,
       ];
       for (const value of values) {
@@ -165,30 +165,24 @@ describe("welcome limits scene", () => {
       expect(LIMITS_CURSOR[1].depart).toBeGreaterThanOrEqual(B.browserUseEnd);
     });
 
-    it("taps Egogram's icon on the phone on each of its taps, and flicks its feed between them, one after another", () => {
-      const flicks = LIMITS_EGOGRAM_SWIPES.map((scroll) => ({ content: BLOCKER_CURSOR_TARGETS.feed, scroll, flick: true }));
-      expectPressesOnTaps(LIMITS_TOUCH, [B.egogramTap, B.retryTap, B.retryAgainTap], B.end, flicks);
+    it("taps Egogram's icon on the phone on each of its taps, and drags its feed between them, one after another", () => {
+      const swipe = { content: BLOCKER_CURSOR_TARGETS.feed, drags: LIMITS_EGOGRAM_DRAGS, scrolled: (elapsed: number) => limitsPhoneApp(elapsed)?.dragged ?? 0 };
+      expectPressesOnTaps(LIMITS_TOUCH, [B.egogramTap, B.retryTap, B.retryAgainTap], B.end, [swipe]);
       for (const stop of LIMITS_TOUCH.filter((entry) => entry.press && !entry.holds)) expect(stop.target).toBe(blockerAppIconTarget("egogram"));
     });
 
-    it("flicks Egogram's feed in steps while it uses the rest of the budget, once the app has opened", () => {
-      const flicks = LIMITS_TOUCH.filter((stop) => stop.holds);
-      expect(flicks).toHaveLength(LIMITS_EGOGRAM_SWIPES.length);
-      expect(flicks[0].depart).toBeGreaterThanOrEqual(B.egogramTap);
-      expect(limitsPhoneApp(flicks[0].arrive)).toMatchObject({ app: "egogram", open: 1, scroll: 0 });
-      expect(LIMITS_EGOGRAM_SWIPES.at(-1)?.end).toBeLessThan(B.limitReached);
-      for (let elapsed = flicks[0].arrive; elapsed < B.limitReached; elapsed += 10) {
+    it("drags Egogram's feed a stroke at a time while it uses the rest of the budget, once the app has opened", () => {
+      const drags = LIMITS_TOUCH.filter((stop) => stop.holds);
+      expect(drags).toHaveLength(LIMITS_EGOGRAM_DRAGS.length);
+      expect(drags[0].depart).toBeGreaterThanOrEqual(B.egogramTap);
+      expect(limitsPhoneApp(drags[0].arrive)).toMatchObject({ app: "egogram", open: 1, dragged: 0 });
+      expect(LIMITS_EGOGRAM_DRAGS.at(-1)?.press.end).toBeLessThan(B.limitReached);
+      for (let elapsed = drags[0].arrive; elapsed < B.limitReached; elapsed += 10) {
         expect([BLOCKER_CURSOR_TARGETS.openApp, null], `at ${elapsed}`).toContain(welcomeCursorHovered(LIMITS_TOUCH, elapsed));
         expect(welcomeCursorFrame(LIMITS_TOUCH, elapsed).shown, `at ${elapsed}`).toBe(1);
       }
-      let previous = 0;
-      for (let elapsed = flicks[0].arrive; elapsed < B.limitReached; elapsed += 10) {
-        const scroll = limitsPhoneApp(elapsed)?.scroll ?? 0;
-        expect(scroll, `at ${elapsed}`).toBeGreaterThanOrEqual(previous);
-        previous = scroll;
-      }
-      LIMITS_EGOGRAM_SWIPES.forEach((swipe, index) => {
-        expect(limitsPhoneApp(swipe.end)?.scroll).toBeCloseTo((index + 1) / LIMITS_EGOGRAM_SWIPES.length);
+      LIMITS_EGOGRAM_DRAGS.forEach((drag, index) => {
+        expect(limitsPhoneApp(drag.press.end)?.dragged).toBeCloseTo(index + 1);
       });
     });
   });

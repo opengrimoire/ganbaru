@@ -59,8 +59,6 @@
   /** The dock's four apps, unnamed but for Ganbaru in the last one. */
   const DOCK_SLOTS: readonly ("ganbaru" | null)[] = [null, null, null, "ganbaru"];
   const DOCK_BOTTOM = 18;
-  /** How far an app's feed scrolls at its end, in pixels. */
-  const FEED_TRAVEL = 170;
 
   const screenW = $derived(width - 2 * BEZEL);
   const screenH = $derived(height - 2 * BEZEL);
@@ -150,7 +148,7 @@
         style:opacity={Math.min(1, app.open * 3)}
         style:border-radius={`${20 + (1 - app.open) * 40}px`}
       >
-        <WelcomeParodyFeed app={app.app} scroll={app.scroll} travel={FEED_TRAVEL} topInset={STATUS_H} phone />
+        <WelcomeParodyFeed app={app.app} scroll={app.dragged} topInset={STATUS_H} phone />
       </div>
     {/if}
 

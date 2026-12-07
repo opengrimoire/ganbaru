@@ -334,7 +334,7 @@
   const taskAdded = $derived(tasksAdded(tasksElapsed));
   const newStatus = $derived(tasksNewStatus(tasksElapsed));
   const newPriority = $derived(tasksNewPriority(tasksElapsed));
-  const listScroll = $derived(tasksListScroll(tasksElapsed));
+  const listScroll = $derived(tasksListScroll(tasksElapsed, mobileShell));
   const cellMenu = $derived(tasksCellMenu(tasksElapsed));
   const taskExpanded = $derived(tasksExpanded(tasksElapsed));
   /** The subtasks added so far, with the statuses they have so far. */
@@ -368,7 +368,7 @@
   const chevronTurn = $derived(tasksChevronTurn(tasksElapsed));
   const settingsShown = $derived(projectsSettingsShown(defaultsElapsed));
   const settingsOpen = $derived(projectsSettingsOpen(defaultsElapsed));
-  const settingsScroll = $derived(projectsSettingsScroll(defaultsElapsed));
+  const settingsScroll = $derived(projectsSettingsScroll(defaultsElapsed, mobileShell));
   const picker = $derived(projectsSettingsPicker(defaultsElapsed));
   const defaultColor = $derived(projectsDefaultColor(defaultsElapsed));
   const defaultMinutes = $derived(projectsDefaultMinutes(defaultsElapsed));
@@ -614,7 +614,7 @@
   });
 
   /** How far the list has scrolled sideways: until the added task's status is in view, then on until its priority is. */
-  const listScrollPx = $derived(listLayout ? projectsListScrollPx(listLayout, listScroll) : 0);
+  const listScrollPx = $derived(listLayout ? projectsListScrollPx(listLayout, listScroll, mobileShell) : 0);
 
   /**
    * How far the list has scrolled down on the scene on tasks: just enough to keep its last rows in view as rows are
@@ -695,7 +695,7 @@
 
   /** Where the settings rest for each control, once the settings have laid themselves out. */
   const settingsOffsets = $derived<Record<ProjectsSettingsTarget, number> | null>(
-    settingsLayout ? projectsSettingsOffsets(settingsLayout, panel.top, canvasH) : null,
+    settingsLayout ? projectsSettingsOffsets(settingsLayout, panel.top, canvasH, mobileShell) : null,
   );
 
   /** How far the settings have scrolled, easing from one control's rest to the next as each comes up. */

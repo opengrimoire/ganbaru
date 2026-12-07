@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { expectPressesOnTaps, expectTouchLeavesForTyping } from "./welcome-cursor.test-helpers";
-import { welcomeCursorFrame, welcomeCursorHovered, welcomeCursorScriptOrdered } from "./welcome-cursor";
+import { expectPressesOnTaps, expectScrollFollowsDrags, expectTouchLeavesForTyping } from "./welcome-cursor.test-helpers";
+import { welcomeCursorFrame, welcomeCursorHovered, welcomeCursorScriptOrdered, welcomeSwipeLength } from "./welcome-cursor";
 import { FILM_TAP_MS } from "./welcome-film";
 import { PROJECTS_LIST_CONTENT_TARGET, PROJECTS_PRIORITY_ORDER, PROJECTS_STATUS_ORDER } from "./welcome-projects-scene";
 import {
@@ -22,6 +22,10 @@ import {
   tasksDraft,
   tasksExpanded,
   tasksListScroll,
+  TASKS_PRIORITY_DRAGS,
+  TASKS_PRIORITY_WHEEL,
+  TASKS_STATUS_DRAGS,
+  TASKS_STATUS_WHEEL,
   tasksNewPriority,
   tasksNewStatus,
   tasksOptionHovered,
@@ -51,7 +55,8 @@ describe("welcome tasks scene", () => {
   it("keeps every fraction between 0 and 1", () => {
     for (const elapsed of moments()) {
       const scroll = tasksListScroll(elapsed);
-      for (const value of [scroll.status, scroll.priority, ...Object.values(tasksTouches(elapsed))]) {
+      const swiped = tasksListScroll(elapsed, true);
+      for (const value of [scroll.status, scroll.priority, swiped.status, swiped.priority, ...Object.values(tasksTouches(elapsed))]) {
         expect(value).toBeGreaterThanOrEqual(0);
         expect(value).toBeLessThanOrEqual(1);
       }
@@ -167,6 +172,25 @@ describe("welcome tasks scene", () => {
     expect(tasksListScroll(B.priorityTap)).toEqual({ status: 1, priority: 1 });
   });
 
+  it("drags the list on a phone only while the finger does, one long drag for each cell, done before the cell's tap", () => {
+    for (const drags of [TASKS_STATUS_DRAGS, TASKS_PRIORITY_DRAGS]) expect(drags).toHaveLength(1);
+    expect(B.statusScrollEnd).toBe(B.statusScrollStart + welcomeSwipeLength(1));
+    expect(B.priorityScrollEnd).toBe(B.priorityScrollStart + welcomeSwipeLength(1));
+    expect(tasksListScroll(B.statusScrollStart, true)).toEqual({ status: 0, priority: 0 });
+    expect(tasksListScroll(B.statusScrollEnd, true)).toEqual({ status: 1, priority: 0 });
+    expect(tasksListScroll(B.priorityScrollEnd, true)).toEqual({ status: 1, priority: 1 });
+    expectScrollFollowsDrags(TASKS_STATUS_DRAGS, (elapsed) => tasksListScroll(elapsed, true).status);
+    expectScrollFollowsDrags(TASKS_PRIORITY_DRAGS, (elapsed) => tasksListScroll(elapsed, true).priority);
+  });
+
+  it("scrolls the list with the desktop wheel over the beats the phone's finger drags it on", () => {
+    for (const [drags, wheel] of [[TASKS_STATUS_DRAGS, TASKS_STATUS_WHEEL], [TASKS_PRIORITY_DRAGS, TASKS_PRIORITY_WHEEL]] as const) {
+      expect(wheel.start).toBe(drags[0]?.move.start);
+      expect(wheel.end).toBeLessThanOrEqual(drags[0]?.press.end ?? 0);
+    }
+    expect(tasksListScroll(TASKS_STATUS_WHEEL.end)).toEqual({ status: 1, priority: 0 });
+  });
+
   it("shows the added task with its new status and priority, every menu closed, in its still frame", () => {
     expect(tasksAdded(TASKS_STILL)).toBe(true);
     expect(tasksNewStatus(TASKS_STILL)).toBe(TASKS_NEW_STATUS);
@@ -214,19 +238,19 @@ describe("welcome tasks scene", () => {
     expect(welcomeCursorHovered(TASKS_CURSOR, B.statusScrollStart)).toBe("tasks-subtask-add");
   });
 
-  it("presses with the desktop pointer and the phone's touch exactly as the touches show, and the touch also flicks the list to each cell", () => {
+  it("presses with the desktop pointer and the phone's touch exactly as the touches show, and the touch also drags the list to each cell", () => {
     for (let elapsed = 0; elapsed <= B.end; elapsed += 10) {
       const touched = Math.max(...Object.values(tasksTouches(elapsed)));
       expect(welcomeCursorFrame(TASKS_CURSOR, elapsed).pressed, `at ${elapsed}`).toBeCloseTo(touched);
     }
     const taps = [B.addTap, B.expandTap, B.subtaskAddTap, B.statusTap, B.statusPick, B.subtaskStatusTap, B.subtaskStatusPick, B.priorityTap, B.priorityPick];
     expectPressesOnTaps(TASKS_TOUCH, taps, B.end, [
-      { content: PROJECTS_LIST_CONTENT_TARGET, scroll: { start: B.statusScrollStart, end: B.statusScrollEnd }, flick: true },
-      { content: PROJECTS_LIST_CONTENT_TARGET, scroll: { start: B.priorityScrollStart, end: B.priorityScrollEnd }, flick: true },
+      { content: PROJECTS_LIST_CONTENT_TARGET, drags: TASKS_STATUS_DRAGS, scrolled: (elapsed) => tasksListScroll(elapsed, true).status },
+      { content: PROJECTS_LIST_CONTENT_TARGET, drags: TASKS_PRIORITY_DRAGS, scrolled: (elapsed) => tasksListScroll(elapsed, true).priority },
     ]);
   });
 
-  it("drops the phone's touch out of view to the keyboard while the task and the subtasks are typed, and brings it back to flick the list", () => {
+  it("drops the phone's touch out of view to the keyboard while the task and the subtasks are typed, and brings it back to drag the list", () => {
     expectTouchLeavesForTyping(TASKS_TOUCH, [
       { start: B.taskTypeStart, end: B.taskSubmit },
       { start: B.firstSubtaskTypeStart, end: B.secondSubtaskSubmit },

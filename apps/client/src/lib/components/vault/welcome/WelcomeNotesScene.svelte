@@ -94,7 +94,7 @@
   import { scrollEdgeFadeAction } from "$lib/utils/scroll-edge-fade";
   import { pickSelectPopoverGeometry } from "$lib/utils/select-popover-position";
   import { compareSidebarNames } from "$lib/utils/sidebar-order";
-  import { welcomeCursorFrame, type WelcomeCursorPoint } from "$lib/vault/welcome-cursor";
+  import { welcomeCursorFrame, welcomeSwipeReach, type WelcomeCursorPoint } from "$lib/vault/welcome-cursor";
   import { WELCOME_NO_HOVER, welcomeHoverAt, welcomeHoverSame } from "$lib/vault/welcome-hover";
   import {
     NOTES_CAST,
@@ -255,7 +255,7 @@
   /** The menu highlights its first item, as it does while nothing else is under the pointer. */
   const slashActiveKey = $derived(slashGroups[0]?.items[0]?.key);
 
-  const scroll = $derived(notesPageScroll(elapsed));
+  const scroll = $derived(notesPageScroll(elapsed, mobileShell));
   const rowAdded = $derived(notesRowAdded(elapsed));
   const nameFocused = $derived(notesNameFocused(elapsed));
   const newName = $derived(t(`vaultSetup.notes.characters.${NOTES_NEW_CHARACTER}`));
@@ -265,12 +265,12 @@
   const newRole = $derived(notesNewRole(elapsed));
   const boardActive = $derived(notesBoardActive(elapsed));
   const boardShown = $derived(notesBoardShown(elapsed));
-  const boardScroll = $derived(notesBoardScroll(elapsed));
+  const boardScroll = $derived(notesBoardScroll(elapsed, mobileShell));
   const quoteParts = $derived(notesQuoteParts(t("vaultSetup.notes.quote"), t("vaultSetup.notes.quoteWord")));
   const quoteLineType = $derived(notesQuoteLineType(elapsed));
   const contextOpen = $derived(notesContextMenuOpen(elapsed));
   const submenuOpen = $derived(notesContextSubmenuOpen(elapsed));
-  const submenuScroll = $derived(notesSubmenuScroll(elapsed));
+  const submenuScroll = $derived(notesSubmenuScroll(elapsed, mobileShell));
   /** A long press selects the word it lands on, so a phone's menu offers what applies to a selection. */
   const contextHasSelection = mobileShell;
   const quoteWordSelected = $derived(mobileShell && notesQuoteWordSelected(elapsed));
@@ -323,7 +323,7 @@
   /** Bumped whenever the canvas or the page resizes, or fonts finish loading, so the layout is measured again. */
   let layoutTick = $state(0);
   /** The page's scroll range down to the database, measured unscrolled. */
-  let pageLayout = $state<{ viewport: number; top: number; bottom: number } | null>(null);
+  let pageLayout = $state<{ viewport: number; content: number; top: number; bottom: number } | null>(null);
   /** The role cell on the canvas and the role menu's size, measured as the menu opens. */
   let menuLayout = $state<{ cell: Box; width: number; height: number } | null>(null);
   /**
@@ -373,7 +373,7 @@
     void navigatorOpen;
     if (pageViewport && pageContent && database) {
       const box = relBox(database, pageContent);
-      pageLayout = { viewport: pageViewport.clientHeight, top: box.top, bottom: box.top + box.height };
+      pageLayout = { viewport: pageViewport.clientHeight, content: pageContent.offsetHeight, top: box.top, bottom: box.top + box.height };
     }
     if (canvas && roleCell && roleMenu) {
       menuLayout = { cell: relBox(roleCell, canvas), width: roleMenu.offsetWidth, height: roleMenu.offsetHeight };
@@ -512,11 +512,18 @@
     return slashOpen ? style : `${style}; visibility: hidden`;
   });
 
-  /** How far the page has scrolled: enough to keep the database in view below, but never past its top. */
+  /**
+   * How far the page has scrolled: enough to keep the database in view below, but never past its top. A phone's finger
+   * swipes on past the least scroll by its reach of the page's height, while the database's top stays in view and the
+   * page's end stays at or below the viewport's.
+   */
   const scrollPx = $derived.by(() => {
     if (!pageLayout) return 0;
-    const target = Math.max(0, pageLayout.bottom + SCROLL_PAD_PX - pageLayout.viewport);
-    return Math.min(target, Math.max(0, pageLayout.top - SCROLL_PAD_PX)) * scroll;
+    const { viewport, content, top, bottom } = pageLayout;
+    const high = Math.max(0, top - SCROLL_PAD_PX);
+    const low = Math.min(high, Math.max(0, bottom + SCROLL_PAD_PX - viewport));
+    const target = mobileShell ? welcomeSwipeReach({ low, high: Math.max(low, Math.min(high, content - viewport)) }, 0, viewport) : low;
+    return target * scroll;
   });
 
   /**

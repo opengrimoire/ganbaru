@@ -12,13 +12,17 @@ import {
   cursorKeyboard,
   cursorRest,
   cursorRise,
-  cursorSwipe,
+  cursorSwipes,
   WELCOME_CURSOR_REST_MS,
   WELCOME_CURSOR_SCROLL_OVERLAP_MS,
+  welcomeSwipeDrags,
+  welcomeSwipeProgress,
+  welcomeWheelSpan,
   type WelcomeCursorScript,
   type WelcomeCursorStop,
   type WelcomeCursorSpan,
   type WelcomeKeyboardStop,
+  type WelcomeSwipeDrag,
   type WelcomeSwipeOptions,
   type WelcomeSwipeStop,
 } from "./welcome-cursor";
@@ -138,63 +142,67 @@ export const PROJECTS_PLAYLISTS: Readonly<Record<ProjectsScenePhase, MusicSceneP
 export const PROJECTS_BEATS = {
   /** A tap on the header's settings button opens Project settings, which scroll to Event defaults. */
   settingsTap: 800,
+  /**
+   * Each scroll of the settings starts as a phone's finger presses to swipe it and has settled on both platforms by its
+   * end.
+   */
   nameScrollStart: 1600,
-  nameScrollEnd: 2300,
+  nameScrollEnd: 2870,
   /** A tap on the event name field focuses it, and the name is typed. */
-  nameTap: 2800,
-  nameTypeStart: 3000,
-  nameTypeEnd: 3900,
+  nameTap: 3570,
+  nameTypeStart: 3770,
+  nameTypeEnd: 4670,
   /**
    * The settings scroll the color into view with room for its palette, a tap opens the palette, a tap picks a swatch,
    * which closes the palette.
    */
-  colorScrollStart: 4650,
-  colorScrollEnd: 5050,
-  colorTap: 5450,
-  colorPick: 6750,
+  colorScrollStart: 5420,
+  colorScrollEnd: 6690,
+  colorTap: 7390,
+  colorPick: 8690,
   /** Each of the other pickers is scrolled into view, opens with a tap, and a tap picks an option. */
-  durationScrollStart: 7450,
-  durationScrollEnd: 7850,
-  durationTap: 8250,
-  durationPick: 9450,
-  pomodoroScrollStart: 9850,
-  pomodoroScrollEnd: 10250,
-  pomodoroTap: 10650,
-  pomodoroPick: 11850,
-  focusScrollStart: 12250,
-  focusScrollEnd: 12750,
-  focusTap: 13150,
-  focusPick: 14450,
-  shortBreakScrollStart: 14850,
-  shortBreakScrollEnd: 15250,
-  shortBreakTap: 15650,
-  shortBreakPick: 16850,
-  longBreakScrollStart: 17250,
-  longBreakScrollEnd: 17650,
-  longBreakTap: 18050,
-  longBreakPick: 19250,
+  durationScrollStart: 9390,
+  durationScrollEnd: 10660,
+  durationTap: 11360,
+  durationPick: 12560,
+  pomodoroScrollStart: 12960,
+  pomodoroScrollEnd: 14230,
+  pomodoroTap: 14930,
+  pomodoroPick: 16130,
+  focusScrollStart: 16530,
+  focusScrollEnd: 17800,
+  focusTap: 18500,
+  focusPick: 19800,
+  shortBreakScrollStart: 20200,
+  shortBreakScrollEnd: 21470,
+  shortBreakTap: 22170,
+  shortBreakPick: 23370,
+  longBreakScrollStart: 23770,
+  longBreakScrollEnd: 25040,
+  longBreakTap: 25740,
+  longBreakPick: 26940,
   /** Save settings saves the defaults and turns back to its idle color, and the close button then closes the panel. */
-  settingsSaveTap: 20050,
-  settingsCloseTap: 21450,
+  settingsSaveTap: 27740,
+  settingsCloseTap: 29140,
   /** A click on the Calendar's tab, or a tap on it in the phone's tab bar, and the list gives way to the Calendar. */
-  calendarTap: 22550,
-  calendarIn: 22850,
+  calendarTap: 30240,
+  calendarIn: 30540,
   /** A press drags an event out over the empty hour, and letting go opens the event panel on it. */
-  createStart: 23750,
-  createEnd: 24450,
-  panelOpen: 24600,
+  createStart: 31440,
+  createEnd: 32140,
+  panelOpen: 32290,
   /** The project trigger, then the Personal group, then Novel, which gives the event the project's defaults. */
-  projectTap: 25600,
-  groupTap: 26700,
-  projectPick: 27800,
+  projectTap: 33290,
+  groupTap: 34390,
+  projectPick: 35490,
   /** On the phone, a drag on the sheet's grabber takes it from its peek to its full height. */
-  sheetDragStart: 28750,
-  sheetDragEnd: 29300,
+  sheetDragStart: 36440,
+  sheetDragEnd: 36990,
   /** A tap on the Music section's header opens it on the project's playlists. */
-  musicTap: 30050,
+  musicTap: 37740,
   /** Save saves the event and closes the panel. */
-  eventSaveTap: 31750,
-  end: 33150,
+  eventSaveTap: 39440,
+  end: 40840,
 } as const;
 
 const B = PROJECTS_BEATS;
@@ -230,15 +238,33 @@ const SECTION_OPEN_MS = 360;
 /** How long the finger rests on the grabber before the sheet follows it. */
 const DRAG_LAND_MS = 160;
 
+/** A scroll of the settings that brings a control into view: the drags a phone's finger makes, and the desktop wheel's span. */
+export interface ProjectsSettingsScroll {
+  target: ProjectsSettingsTarget;
+  drags: readonly WelcomeSwipeDrag[];
+  wheel: WelcomeCursorSpan;
+}
+
+/** One scroll of the settings, which a phone's finger drags once from `start` and the desktop wheel scrolls over `wheelMs`. */
+function settingsScrollAt(target: ProjectsSettingsTarget, start: number, wheelMs: number): ProjectsSettingsScroll {
+  const drags = welcomeSwipeDrags(start, 1);
+  return { target, drags, wheel: welcomeWheelSpan(drags, wheelMs) };
+}
+
+/** How long the desktop wheel takes to scroll the settings to the Defaults heading, to Focus's playlist, and to the other controls. */
+const NAME_WHEEL_MS = 700;
+const FOCUS_WHEEL_MS = 500;
+const CONTROL_WHEEL_MS = 400;
+
 /** The scroll that brings each settings control into view, in the order the scene uses them. */
-const SETTINGS_SCROLLS: readonly { target: ProjectsSettingsTarget; start: number; end: number }[] = [
-  { target: "name", start: B.nameScrollStart, end: B.nameScrollEnd },
-  { target: "color", start: B.colorScrollStart, end: B.colorScrollEnd },
-  { target: "duration", start: B.durationScrollStart, end: B.durationScrollEnd },
-  { target: "pomodoro", start: B.pomodoroScrollStart, end: B.pomodoroScrollEnd },
-  { target: "focus", start: B.focusScrollStart, end: B.focusScrollEnd },
-  { target: "short-break", start: B.shortBreakScrollStart, end: B.shortBreakScrollEnd },
-  { target: "long-break", start: B.longBreakScrollStart, end: B.longBreakScrollEnd },
+export const PROJECTS_SETTINGS_SCROLLS: readonly ProjectsSettingsScroll[] = [
+  settingsScrollAt("name", B.nameScrollStart, NAME_WHEEL_MS),
+  settingsScrollAt("color", B.colorScrollStart, CONTROL_WHEEL_MS),
+  settingsScrollAt("duration", B.durationScrollStart, CONTROL_WHEEL_MS),
+  settingsScrollAt("pomodoro", B.pomodoroScrollStart, CONTROL_WHEEL_MS),
+  settingsScrollAt("focus", B.focusScrollStart, FOCUS_WHEEL_MS),
+  settingsScrollAt("short-break", B.shortBreakScrollStart, CONTROL_WHEEL_MS),
+  settingsScrollAt("long-break", B.longBreakScrollStart, CONTROL_WHEEL_MS),
 ];
 
 /** The tap that opens each picker and the tap that picks its option. */
@@ -272,20 +298,21 @@ export function projectsSettingsOpen(elapsed: number): boolean {
 /**
  * Where the settings are scrolling: from the control the last scroll brought into view, or from the top when `from` is
  * null, to the control the current scroll brings into view, `progress` of the way from 0 to 1. Both are null before the
- * first scroll starts. The scene measures each control to turn this into pixels.
+ * first scroll starts. The scene measures each control to turn this into pixels. With `touch`, a phone's finger drags
+ * the settings, so they move only while the finger does; otherwise the desktop wheel scrolls them.
  */
-export function projectsSettingsScroll(elapsed: number): {
+export function projectsSettingsScroll(elapsed: number, touch = false): {
   from: ProjectsSettingsTarget | null;
   to: ProjectsSettingsTarget | null;
   progress: number;
 } {
-  const started = SETTINGS_SCROLLS.filter((scroll) => elapsed >= scroll.start);
+  const started = PROJECTS_SETTINGS_SCROLLS.filter((scroll) => elapsed >= (scroll.drags[0]?.press.start ?? 0));
   const current = started.at(-1);
   if (!current) return { from: null, to: null, progress: 0 };
   return {
     from: started.at(-2)?.target ?? null,
     to: current.target,
-    progress: easeInOutCubic(filmSpan(elapsed, current.start, current.end)),
+    progress: touch ? welcomeSwipeProgress(elapsed, current.drags) : easeInOutCubic(filmSpan(elapsed, current.wheel.start, current.wheel.end)),
   };
 }
 
@@ -512,50 +539,49 @@ const PICKERS = ["color", "duration", "pomodoro", ...PROJECTS_PHASES] as const s
 const SETTINGS_SWIPE_ANCHOR: readonly [number, number] = [0.6, 0.75];
 
 /** The settings' scroll that brings `target` into view. */
-function settingsScroll(target: ProjectsSettingsTarget): WelcomeCursorSpan {
-  const scroll = SETTINGS_SCROLLS.find((entry) => entry.target === target);
+function settingsScroll(target: ProjectsSettingsTarget): ProjectsSettingsScroll {
+  const scroll = PROJECTS_SETTINGS_SCROLLS.find((entry) => entry.target === target);
   if (!scroll) throw new Error(`No settings scroll brings ${target} into view`);
   return scroll;
 }
 
-/** A phone finger's flick of the settings up through the scroll that brings `target` into view, leaving for it as `wait` allows. */
-function settingsFlick(target: ProjectsSettingsTarget, wait: Pick<WelcomeSwipeOptions, "after" | "minTravel">): WelcomeSwipeStop {
-  return cursorSwipe("projects-settings-scroll", PROJECTS_SETTINGS_CONTENT_TARGET, settingsScroll(target), {
+/** A phone finger's drags of the settings up through the scroll that brings `target` into view, leaving for the first as `wait` allows. */
+function settingsSwipe(target: ProjectsSettingsTarget, wait: Pick<WelcomeSwipeOptions, "after" | "minTravel">): WelcomeSwipeStop[] {
+  return cursorSwipes("projects-settings-scroll", PROJECTS_SETTINGS_CONTENT_TARGET, settingsScroll(target).drags, {
     anchor: SETTINGS_SWIPE_ANCHOR,
-    flick: true,
     ...wait,
   });
 }
 
 /**
  * The pointer opening `picker`'s control once its scroll brings it into view, then picking its option. A phone's
- * finger, given `touch`, flicks the settings up to the control first, once the previous picker's option is picked or,
- * when it comes back up from `touch.keyboard`, once the typing there has finished, and taps the control once it has let go.
+ * finger, given `touch`, drags the settings up to the control first, once the previous picker's option is picked or,
+ * when it comes back up from `touch.keyboard`, once the typing there has finished, and taps the control once it has lifted.
  */
 function pickerClicks(picker: ProjectsScenePicker, touch?: { keyboard?: WelcomeKeyboardStop }): WelcomeCursorStop[] {
   const { tap, pick } = PICKER_TAPS[picker];
   const clicks = (after: number) => [cursorClick(`projects-${picker}`, tap, { after }), cursorClick(`projects-${picker}-option`, pick)];
-  if (!touch) return clicks(settingsScroll(picker).end - WELCOME_CURSOR_SCROLL_OVERLAP_MS);
+  if (!touch) return clicks(settingsScroll(picker).wheel.end - WELCOME_CURSOR_SCROLL_OVERLAP_MS);
   const previous = PICKERS[PICKERS.indexOf(picker) - 1];
-  const flick = settingsFlick(picker, touch.keyboard ? cursorRise(touch.keyboard) : { after: previous ? PICKER_TAPS[previous].pick : undefined });
-  return [flick, ...clicks(flick.press.end)];
+  const swipe = settingsSwipe(picker, touch.keyboard ? cursorRise(touch.keyboard) : { after: previous ? PICKER_TAPS[previous].pick : undefined });
+  return [...swipe, ...clicks(swipe.at(-1)?.press.end ?? settingsScroll(picker).wheel.end)];
 }
 
 /**
  * The pointer opening the settings and moving into them before they scroll, clicking into the event name, opening each
- * picker and picking its option, then saving and closing the settings. A phone's finger, given its `keyboard`, flicks
+ * picker and picking its option, then saving and closing the settings. A phone's finger, given its `keyboard`, drags
  * the settings up to each control instead of resting while they scroll, and drops out of view to the keyboard once it
  * taps into the event name, while the name is typed, coming back up for the color once the typing has finished.
  */
 function settingsStops(keyboard?: WelcomeKeyboardStop): WelcomeCursorStop[] {
-  const nameScroll = settingsScroll("name");
-  const nameFlick = keyboard ? settingsFlick("name", { after: B.settingsTap }) : null;
+  const nameWheel = settingsScroll("name").wheel;
+  const nameSwipe = keyboard ? settingsSwipe("name", { after: B.settingsTap }) : [];
   return [
     cursorRest("projects-list", 0, { anchor: PROJECTS_CURSOR_REST_ANCHOR }),
     cursorClick("projects-settings", B.settingsTap, { after: 0 }),
-    // A wheel scrolls what is under the pointer, so it moves into the settings before they scroll; a finger flicks them.
-    nameFlick ?? cursorRest("projects-settings-scroll", nameScroll.start - WELCOME_CURSOR_REST_MS, { anchor: [0.6, 0.5], busy: [nameScroll] }),
-    cursorClick("projects-name", B.nameTap, { glyph: "text", after: nameFlick ? nameFlick.press.end : nameScroll.end - WELCOME_CURSOR_SCROLL_OVERLAP_MS }),
+    // A wheel scrolls what is under the pointer, so it moves into the settings before they scroll; a finger drags them.
+    ...(keyboard ? nameSwipe : [cursorRest("projects-settings-scroll", nameWheel.start - WELCOME_CURSOR_REST_MS, { anchor: [0.6, 0.5], busy: [nameWheel] })]),
+    cursorClick("projects-name", B.nameTap, { glyph: "text", after: nameSwipe.at(-1)?.press.end ?? nameWheel.end - WELCOME_CURSOR_SCROLL_OVERLAP_MS }),
     ...(keyboard ? [keyboard] : []),
     ...PICKERS.flatMap((picker, index) => pickerClicks(picker, keyboard ? { keyboard: index === 0 ? keyboard : undefined } : undefined)),
     cursorClick("projects-save", B.settingsSaveTap, { after: B.longBreakPick }),

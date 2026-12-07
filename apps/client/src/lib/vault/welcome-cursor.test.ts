@@ -4,7 +4,6 @@ import {
   cursorKeyboard,
   cursorRest,
   cursorRise,
-  cursorSwipe,
   cursorSwipes,
   WELCOME_CURSOR_KEYBOARD_TARGET,
   WELCOME_CURSOR_FADE_MS,
@@ -22,14 +21,21 @@ import {
   WELCOME_TOUCH_RISE_MIN_MS,
   WELCOME_TOUCH_TYPED_PAUSE_MS,
   welcomeTouchLook,
-  WELCOME_TOUCH_FLICK_RELEASE,
+  WELCOME_TOUCH_DRAG_MS,
   WELCOME_TOUCH_SWIPE_GRIP_MS,
-  welcomeSwipedScroll,
-  welcomeSwipeSpans,
+  WELCOME_TOUCH_SWIPE_PAUSE_MS,
+  WELCOME_TOUCH_SWIPE_REACH,
+  WELCOME_TOUCH_SWIPE_RETURN_MS,
+  WELCOME_TOUCH_SWIPE_SETTLE_MS,
+  welcomeSwipeDragged,
+  welcomeSwipeDrags,
+  welcomeSwipeLength,
+  welcomeSwipeProgress,
+  welcomeSwipeReach,
   type WelcomeCursorScript,
 } from "./welcome-cursor";
 import { FILM_TAP_MS } from "./welcome-film";
-import { expectTouchLeavesForTyping } from "./welcome-cursor.test-helpers";
+import { expectPressesOnTaps, expectScrollFollowsDrags, expectTouchLeavesForTyping } from "./welcome-cursor.test-helpers";
 
 const SCRIPT: WelcomeCursorScript = [
   cursorRest("start", 0),
@@ -260,65 +266,91 @@ describe("welcome touch", () => {
 });
 
 describe("welcome touch swipe", () => {
-  const scroll = { start: 3000, end: 3700 };
-  const drag = cursorSwipe("list", "list-content", scroll, { anchor: [0.5, 0.8], after: 2000 });
-  const flick = cursorSwipe("list", "list-content", scroll, { flick: true });
-  const script: WelcomeCursorScript = [cursorRest("start", 0), cursorClick("open", 2000), drag, cursorClick("save", 5000, { after: scroll.end - 350 })];
+  const single = welcomeSwipeDrags(3000, 1);
+  const [drag] = cursorSwipes("list", "list-content", single, { anchor: [0.5, 0.85], after: 2000 });
+  const lift = single[0].press.end;
+  const script: WelcomeCursorScript = [cursorRest("start", 0), cursorClick("open", 2000), drag, cursorClick("save", lift + 700, { after: lift })];
+  const double = welcomeSwipeDrags(3000, 2);
+  const feed = cursorSwipes("feed", "feed-content", double, { anchor: [0.5, 0.85], after: 2000 });
+  const fed: WelcomeCursorScript = [cursorRest("start", 0), cursorClick("open", 2000), ...feed, cursorClick("save", (double.at(-1)?.press.end ?? 0) + 700, { after: double.at(-1)?.press.end })];
 
-  it("arrives and rests on its place, then presses just before the content moves", () => {
-    expect(drag).toMatchObject({ target: "list", anchor: [0.5, 0.8], holds: "list-content" });
-    expect(drag.press?.start).toBe(scroll.start - WELCOME_TOUCH_SWIPE_GRIP_MS);
+  it("drags at a calm pace: a long, eased movement between a grip and a settle", () => {
+    expect(WELCOME_TOUCH_DRAG_MS).toBeGreaterThanOrEqual(700);
+    expect(WELCOME_TOUCH_DRAG_MS).toBeLessThanOrEqual(1000);
+    expect(WELCOME_TOUCH_SWIPE_REACH).toBeGreaterThanOrEqual(0.5);
+    expect(WELCOME_TOUCH_SWIPE_REACH).toBeLessThanOrEqual(2 / 3);
+    expect(single).toEqual([
+      {
+        press: { start: 3000, end: 3000 + WELCOME_TOUCH_SWIPE_GRIP_MS + WELCOME_TOUCH_DRAG_MS + WELCOME_TOUCH_SWIPE_SETTLE_MS },
+        move: { start: 3000 + WELCOME_TOUCH_SWIPE_GRIP_MS, end: 3000 + WELCOME_TOUCH_SWIPE_GRIP_MS + WELCOME_TOUCH_DRAG_MS },
+      },
+    ]);
+    expect(welcomeSwipeLength(1)).toBe(lift - 3000);
+    expect(welcomeSwipeLength(2)).toBe((double.at(-1)?.press.end ?? 0) - 3000);
+    expect(welcomeSwipeLength(0)).toBe(0);
+  });
+
+  it("arrives and rests on its place, then presses before the content moves", () => {
+    expect(drag).toMatchObject({ target: "list", anchor: [0.5, 0.85], holds: "list-content", press: single[0].press });
     expect(drag.depart).toBeGreaterThanOrEqual(2000);
-    expect(drag.arrive).toBeLessThanOrEqual((drag.press?.start ?? 0) - WELCOME_CURSOR_MIN_REST_MS);
+    expect(drag.arrive).toBeLessThanOrEqual(drag.press.start - WELCOME_CURSOR_MIN_REST_MS);
     expect(welcomeCursorScriptOrdered(script)).toBe(true);
   });
 
-  it("holds the content and presses as deep as a tap through a drag, and lets go as the scroll ends", () => {
-    expect(drag.press?.end).toBe(scroll.end);
-    expect(welcomeCursorFrame(script, scroll.start - WELCOME_TOUCH_SWIPE_GRIP_MS - 1)).toMatchObject({ pressed: 0, held: null });
-    for (let elapsed = scroll.start; elapsed < scroll.end - 100; elapsed += 10) {
+  it("stays pressed and holds the content for the whole of its movement, and lifts only after it has settled", () => {
+    const { move } = single[0];
+    expect(welcomeCursorFrame(script, drag.press.start - 1)).toMatchObject({ pressed: 0, held: null });
+    for (let elapsed = move.start; elapsed <= move.end + WELCOME_TOUCH_SWIPE_SETTLE_MS - 100; elapsed += 10) {
       expect(welcomeCursorFrame(script, elapsed), `at ${elapsed}`).toMatchObject({ pressed: 1, held: "list-content", shown: 1 });
       expect(welcomeCursorHovered(script, elapsed), `at ${elapsed}`).toBe("list");
     }
-    expect(welcomeCursorFrame(script, scroll.end)).toMatchObject({ pressed: 0, held: null });
-  });
-
-  it("lets go of a flick as the content moves fastest, while the content glides on", () => {
-    const release = scroll.start + (scroll.end - scroll.start) * WELCOME_TOUCH_FLICK_RELEASE;
-    expect(flick.press).toEqual({ start: scroll.start - WELCOME_TOUCH_SWIPE_GRIP_MS, end: release });
-    const flicked: WelcomeCursorScript = [cursorRest("start", 0), flick];
-    expect(welcomeCursorFrame(flicked, release - 100).held).toBe("list-content");
-    expect(welcomeCursorFrame(flicked, release)).toMatchObject({ pressed: 0, held: null });
-    expect(welcomeCursorFrame(flicked, scroll.end - 100).held).toBeNull();
+    expect(welcomeCursorFrame(script, lift)).toMatchObject({ pressed: 0, held: null });
   });
 
   it("holds nothing while it travels, rests, or taps", () => {
-    for (let elapsed = 0; elapsed < scroll.start - WELCOME_TOUCH_SWIPE_GRIP_MS; elapsed += 10) expect(welcomeCursorFrame(script, elapsed).held, `at ${elapsed}`).toBeNull();
-    for (let elapsed = scroll.end; elapsed <= 5000; elapsed += 10) expect(welcomeCursorFrame(script, elapsed).held, `at ${elapsed}`).toBeNull();
+    for (let elapsed = 0; elapsed < drag.press.start; elapsed += 10) expect(welcomeCursorFrame(script, elapsed).held, `at ${elapsed}`).toBeNull();
+    for (let elapsed = lift; elapsed <= lift + 700; elapsed += 10) expect(welcomeCursorFrame(script, elapsed).held, `at ${elapsed}`).toBeNull();
+    expectPressesOnTaps(script, [2000, lift + 700], lift + 1000, [{ content: "list-content", drags: single }]);
   });
 
-  it("returns to its place between repeated swipes, each pressed only through its own scroll", () => {
-    const swipes = welcomeSwipeSpans({ start: 2000, end: 4000 }, 3, 250);
-    expect(swipes).toHaveLength(3);
-    expect(swipes[0].start).toBe(2000);
-    expect(swipes[2].end).toBeCloseTo(4000);
-    expect(swipes[1].start - swipes[0].end).toBeCloseTo(250);
-    const stops = cursorSwipes("feed", "feed-content", swipes, { flick: true, after: 1000 });
-    const steps: WelcomeCursorScript = [cursorRest("start", 0), ...stops];
-    expect(welcomeCursorScriptOrdered(steps)).toBe(true);
-    stops.forEach((stop, index) => {
-      expect(stop.press?.start).toBe(swipes[index].start - WELCOME_TOUCH_SWIPE_GRIP_MS);
-      if (index > 0) expect(stop.depart).toBe(stops[index - 1].press?.end);
-      expect(stop.arrive - stop.depart).toBeGreaterThanOrEqual(WELCOME_CURSOR_MIN_TRAVEL_MS);
-    });
+  it("splits a longer scroll into drags, lifting and travelling back to the same place before each next one", () => {
+    expect(double).toHaveLength(2);
+    expect(double[1].press.start - double[0].press.end).toBe(WELCOME_TOUCH_SWIPE_RETURN_MS + WELCOME_TOUCH_SWIPE_PAUSE_MS);
+    expect(feed[1]).toMatchObject({ target: "feed", anchor: [0.5, 0.85], depart: double[0].press.end });
+    expect(feed[1].arrive - feed[1].depart).toBe(WELCOME_TOUCH_SWIPE_RETURN_MS);
+    expect(feed[1].press.start - feed[1].arrive).toBe(WELCOME_TOUCH_SWIPE_PAUSE_MS);
+    expectPressesOnTaps(fed, [2000, (double.at(-1)?.press.end ?? 0) + 700], (double.at(-1)?.press.end ?? 0) + 1000, [
+      { content: "feed-content", drags: double, scrolled: (elapsed) => welcomeSwipeProgress(elapsed, double) },
+    ]);
   });
 
-  it("scrolls in steps that each move an equal share and rest in between", () => {
-    const swipes = welcomeSwipeSpans({ start: 2000, end: 4000 }, 2, 400);
-    expect(welcomeSwipedScroll(1000, swipes)).toBe(0);
-    expect(welcomeSwipedScroll(swipes[0].end, swipes)).toBeCloseTo(0.5);
-    expect(welcomeSwipedScroll(swipes[1].start - 1, swipes)).toBeCloseTo(0.5);
-    expect(welcomeSwipedScroll(4000, swipes)).toBe(1);
-    expect(welcomeSwipedScroll(4000, [])).toBe(0);
+  it("moves the content only while the finger drags it, by an equal share for each drag", () => {
+    const [first, second] = double;
+    expect(welcomeSwipeDragged(first.press.start, double)).toBe(0);
+    expect(welcomeSwipeDragged(first.move.start, double)).toBe(0);
+    expect(welcomeSwipeDragged(first.move.end, double)).toBeCloseTo(1);
+    expect(welcomeSwipeDragged(first.press.end, double)).toBeCloseTo(1);
+    expect(welcomeSwipeDragged(second.press.start, double)).toBeCloseTo(1);
+    expect(welcomeSwipeDragged(second.press.end, double)).toBeCloseTo(2);
+    expect(welcomeSwipeProgress(first.press.end, double)).toBeCloseTo(0.5);
+    expect(welcomeSwipeProgress(second.press.end + 1000, double)).toBe(1);
+    expect(welcomeSwipeProgress(4000, [])).toBe(0);
+    expectScrollFollowsDrags(double, (elapsed) => welcomeSwipeDragged(elapsed, double));
+  });
+
+  it("eases each drag gently, never faster than a calm stroke", () => {
+    const { move } = single[0];
+    let fastest = 0;
+    for (let elapsed = move.start; elapsed < move.end; elapsed += 10) {
+      fastest = Math.max(fastest, welcomeSwipeDragged(elapsed + 10, single) - welcomeSwipeDragged(elapsed, single));
+    }
+    expect(fastest).toBeLessThanOrEqual((Math.PI / 2) * (10 / WELCOME_TOUCH_DRAG_MS) + 1e-9);
+  });
+
+  it("reaches at least its share of the visible length past where it starts when the range allows", () => {
+    expect(welcomeSwipeReach({ low: 40, high: 900 }, 100, 500)).toBe(100 + WELCOME_TOUCH_SWIPE_REACH * 500);
+    expect(welcomeSwipeReach({ low: 600, high: 900 }, 100, 500)).toBe(600);
+    expect(welcomeSwipeReach({ low: 40, high: 250 }, 100, 500)).toBe(250);
+    expect(welcomeSwipeReach({ low: 300, high: 200 }, 100, 500)).toBe(300);
   });
 });

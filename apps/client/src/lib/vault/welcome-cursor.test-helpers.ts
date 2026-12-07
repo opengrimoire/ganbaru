@@ -1,9 +1,8 @@
 import { expect } from "vitest";
 import {
   WELCOME_CURSOR_MIN_REST_MS,
+  WELCOME_CURSOR_MIN_TRAVEL_MS,
   WELCOME_TOUCH_RISE_MIN_MS,
-  WELCOME_TOUCH_FLICK_RELEASE,
-  WELCOME_TOUCH_SWIPE_GRIP_MS,
   WELCOME_TOUCH_TYPED_PAUSE_MS,
   welcomeCursorFrame,
   welcomeCursorHovered,
@@ -11,6 +10,7 @@ import {
   welcomeCursorScriptOrdered,
   type WelcomeCursorScript,
   type WelcomeCursorSpan,
+  type WelcomeSwipeDrag,
 } from "./welcome-cursor";
 import { FILM_TAP_MS, filmPress, filmTap } from "./welcome-film";
 
@@ -90,32 +90,78 @@ export function expectPressesOnTaps(
   }
 }
 
-/** A swipe a phone script is expected to make: the content it holds, the span the scene scrolls it over, and whether it flicks. */
+/**
+ * A swipe a phone script is expected to make: the content it holds, its drags, and optionally how far the scene has
+ * scrolled that content at a moment, from which the swipe checks the content moves only while the finger drags it.
+ */
 export interface WelcomeSwipeExpectation {
   content: string;
-  scroll: WelcomeCursorSpan;
-  flick?: boolean;
+  drags: readonly WelcomeSwipeDrag[];
+  scrolled?: (elapsed: number) => number;
 }
 
 /**
- * Checks that a phone script swipes each of `swipes`, in order, and makes no other swipe: the finger has arrived and
- * rested on its place before it presses, presses just before the content moves, holds that content while pressed and
- * nothing at any other moment of the press, and lets go as the scroll ends, or partway for a flick. Returns the presses.
+ * Checks that a phone script swipes each of `swipes`, in order, and makes no other swipe. Each drag is one place of the
+ * script: the finger has arrived and rested on it before it presses, stays pressed holding the content for the whole of
+ * the content's movement and a moment either side, and holds nothing once it lifts. Between the drags of one swipe it
+ * lifts, travels back to the same place unpressed, and rests before it presses again. With `scrolled`, the content stays
+ * still whenever the finger is lifted or holding still, and moves forward only while it drags. Returns the presses.
  */
 export function expectSwipes(script: WelcomeCursorScript, swipes: readonly WelcomeSwipeExpectation[]): WelcomeCursorSpan[] {
   const stops = script.filter((stop) => stop.holds !== undefined);
-  expect(stops.map((stop) => stop.holds)).toEqual(swipes.map((swipe) => swipe.content));
-  return stops.map((stop, index) => {
-    const { scroll, flick, content } = swipes[index];
-    const release = flick ? scroll.start + (scroll.end - scroll.start) * WELCOME_TOUCH_FLICK_RELEASE : scroll.end;
-    expect(stop.press, `the swipe of ${content} at ${scroll.start}`).toEqual({ start: scroll.start - WELCOME_TOUCH_SWIPE_GRIP_MS, end: release });
-    const press = stop.press ?? scroll;
-    expect(stop.arrive + WELCOME_CURSOR_MIN_REST_MS, `the rest before the swipe at ${scroll.start}`).toBeLessThanOrEqual(press.start);
-    for (let elapsed = press.start; elapsed < press.end - 60; elapsed += 10) {
-      expect(welcomeCursorFrame(script, elapsed), `at ${elapsed}`).toMatchObject({ held: content, shown: 1, away: false });
+  const drags = swipes.flatMap((swipe) => swipe.drags.map((drag, index) => ({ swipe, drag, first: index === 0 })));
+  expect(stops.map((stop) => stop.holds)).toEqual(drags.map(({ swipe }) => swipe.content));
+  const presses = stops.map((stop, index) => {
+    const { swipe, drag, first } = drags[index];
+    const at = `the drag of ${swipe.content} at ${drag.press.start}`;
+    expect(stop.press, at).toEqual(drag.press);
+    expect(drag.press.start, at).toBeLessThan(drag.move.start);
+    expect(drag.press.end, at).toBeGreaterThan(drag.move.end);
+    expect(stop.arrive + WELCOME_CURSOR_MIN_REST_MS, `the rest before ${at}`).toBeLessThanOrEqual(drag.press.start);
+    if (!first) {
+      const before = stops[index - 1];
+      expect(stop.target, at).toBe(before.target);
+      expect(stop.anchor, at).toEqual(before.anchor);
+      expect(stop.depart, at).toBeGreaterThanOrEqual(before.press?.end ?? Infinity);
+      expect(stop.arrive - stop.depart, `the return before ${at}`).toBeGreaterThanOrEqual(WELCOME_CURSOR_MIN_TRAVEL_MS);
+      for (let elapsed = before.press?.end ?? 0; elapsed < drag.press.start; elapsed += 10) {
+        expect(welcomeCursorFrame(script, elapsed), `at ${elapsed}`).toMatchObject({ held: null, pressed: 0 });
+      }
+    }
+    for (let elapsed = drag.press.start; elapsed < drag.press.end; elapsed += 10) {
+      expect(welcomeCursorFrame(script, elapsed), `at ${elapsed}`).toMatchObject({ held: swipe.content, shown: 1, away: false });
+      if (elapsed >= drag.move.start && elapsed <= drag.move.end) expect(welcomeCursorFrame(script, elapsed).pressed, `at ${elapsed}`).toBe(1);
       expect(welcomeCursorHovered(script, elapsed), `at ${elapsed}`).toBe(stop.target);
     }
-    expect(welcomeCursorFrame(script, press.end).held).toBeNull();
-    return press;
+    expect(welcomeCursorFrame(script, drag.press.end).held).toBeNull();
+    return drag.press;
   });
+  for (const swipe of swipes) if (swipe.scrolled) expectScrollFollowsDrags(swipe.drags, swipe.scrolled);
+  return presses;
+}
+
+/**
+ * Checks that content scrolled by `drags` moves only while one of them drags it, and only forward: it stays still from
+ * just before the first press through the grip, while each drag settles, while the finger is lifted between drags, and
+ * after the last lifts, and moves by the same distance on each drag.
+ */
+export function expectScrollFollowsDrags(drags: readonly WelcomeSwipeDrag[], scrolled: (elapsed: number) => number): void {
+  const first = drags[0];
+  const last = drags.at(-1);
+  if (!first || !last) return;
+  const step = 10;
+  const moving = (elapsed: number) => drags.some((drag) => elapsed > drag.move.start && elapsed - step < drag.move.end);
+  let previous = scrolled(first.press.start - step);
+  for (let elapsed = first.press.start; elapsed <= last.press.end + 200; elapsed += step) {
+    const now = scrolled(elapsed);
+    if (moving(elapsed)) expect(now, `at ${elapsed}`).toBeGreaterThanOrEqual(previous);
+    else expect(now, `at ${elapsed}`).toBeCloseTo(previous, 6);
+    previous = now;
+  }
+  const start = scrolled(first.press.start);
+  const steps = drags.map((drag) => scrolled(drag.press.end) - scrolled(drag.press.start));
+  for (const step of steps) {
+    expect(step).toBeGreaterThan(0);
+    expect(step).toBeCloseTo((scrolled(last.press.end) - start) / drags.length, 6);
+  }
 }

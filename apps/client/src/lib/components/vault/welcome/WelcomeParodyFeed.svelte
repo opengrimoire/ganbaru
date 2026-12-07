@@ -11,23 +11,29 @@
   import Send from "@lucide/svelte/icons/send";
   import SquarePlay from "@lucide/svelte/icons/square-play";
   import { BLOCKER_APP_NAMES, BLOCKER_CURSOR_TARGETS, type BlockerApp } from "$lib/vault/welcome-blocker";
+  import { WELCOME_TOUCH_SWIPE_REACH } from "$lib/vault/welcome-cursor";
   import WelcomeParodyIcon, { EGOGRAM_GRADIENT, PARODY_COLORS } from "./WelcomeParodyIcon.svelte";
   import WelcomeParodyBlueditSite from "./WelcomeParodyBlueditSite.svelte";
   import WelcomeParodyYSite from "./WelcomeParodyYSite.svelte";
 
   /**
    * A parody app's feed in the distraction blocker's welcome scenes, drawn with placeholder lines: Y's and Bluedit's
-   * websites in a browser, or on a phone, Y's posts, Bluedit's voted threads, or Egogram's stories and photos. It scrolls
-   * by `scroll`, from 0 to 1, over `travel` pixels. On a phone, an app draws its own bars, as its mobile app does,
-   * instead of a website's header.
+   * websites in a browser, or on a phone, Y's posts, Bluedit's voted threads, or Egogram's stories and photos. In a
+   * browser it scrolls by `scroll`, from 0 to 1, over `travel` pixels. On a phone, `scroll` counts the drags of the finger
+   * that swipes it, each moving it {@link WELCOME_TOUCH_SWIPE_REACH} of its visible height, and an app draws its own bars,
+   * as its mobile app does, instead of a website's header.
    */
   let {
     app,
     scroll,
-    travel,
+    travel = 0,
     topInset = 0,
     phone = false,
-  }: { app: BlockerApp; scroll: number; travel: number; topInset?: number; phone?: boolean } = $props();
+  }: { app: BlockerApp; scroll: number; travel?: number; topInset?: number; phone?: boolean } = $props();
+
+  /** The height of the phone feed's clip, which each of the finger's drags scrolls a share of. */
+  let clipHeight = $state(0);
+  const offset = $derived(phone ? scroll * WELCOME_TOUCH_SWIPE_REACH * clipHeight : scroll * travel);
 
   /** The widths of the posts' placeholder lines, as fractions of their room. */
   const LINE_WIDTHS = [0.9, 0.7, 0.82, 0.55, 0.76, 0.64];
@@ -76,8 +82,8 @@
       </div>
     {/if}
     <!-- The feed scrolls within its own clip, so it never shows above the header, in the phone's status bar. -->
-    <div class="min-h-0 flex-1 overflow-hidden">
-      <div class="flex flex-col" data-cursor={phone ? BLOCKER_CURSOR_TARGETS.feed : undefined} style:transform={`translateY(${-scroll * travel}px)`}>
+    <div class="min-h-0 flex-1 overflow-hidden" bind:clientHeight={clipHeight}>
+      <div class="flex flex-col" data-cursor={phone ? BLOCKER_CURSOR_TARGETS.feed : undefined} style:transform={`translateY(${-offset}px)`}>
         {#if phoneEgogram}
           <!-- Your own story with its add badge, then the followed accounts' stories, the unseen ones ringed in color. -->
           <div class="flex shrink-0 gap-2.5 overflow-hidden px-2 pt-1.5 pb-2">

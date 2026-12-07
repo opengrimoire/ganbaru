@@ -141,11 +141,14 @@ export function blockerCaretOn(elapsed: number): boolean {
   return Math.floor(elapsed / CARET_BLINK_MS) % 2 === 0;
 }
 
-/** The app open on the phone, how far it has opened from its icon, and how far its feed has scrolled, each from 0 to 1. */
+/**
+ * The app open on the phone, how far it has opened from its icon, from 0 to 1, and how many drags of the finger have
+ * scrolled its feed, counting the one under way by how far it has gone.
+ */
 export interface BlockerPhoneApp {
   app: BlockerApp;
   open: number;
-  scroll: number;
+  dragged: number;
 }
 
 /** The phone's block notification, for which app and why, and how far it has slid in, from 0 to 1. */
@@ -206,7 +209,7 @@ export function blockerPageIn(elapsed: number, changes: readonly number[]): numb
 }
 
 /**
- * Where on the open app the phone's finger presses to swipe its feed, as a fraction of its box: low and centered, so the
- * feed it drags up stays under it within the screen.
+ * Where on the open app the phone's finger presses to swipe its feed, as a fraction of its box: centered and near its
+ * bottom, so each drag up is a long stroke that stays on the screen.
  */
-export const BLOCKER_FEED_SWIPE_ANCHOR: readonly [number, number] = [0.5, 0.75];
+export const BLOCKER_FEED_SWIPE_ANCHOR: readonly [number, number] = [0.5, 0.8];

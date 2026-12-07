@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { expectSwipes, expectTouchLeavesForTyping, type WelcomeSwipeExpectation } from "./welcome-cursor.test-helpers";
-import { welcomeCursorFrame, welcomeCursorHovered, welcomeCursorScriptOrdered } from "./welcome-cursor";
+import { expectScrollFollowsDrags, expectSwipes, expectTouchLeavesForTyping, type WelcomeSwipeExpectation } from "./welcome-cursor.test-helpers";
+import { welcomeCursorFrame, welcomeCursorHovered, welcomeCursorScriptOrdered, welcomeSwipeLength } from "./welcome-cursor";
 import { FILM_SHEET_RISE_MS, FILM_TAP_MS, filmPress } from "./welcome-film";
 import {
   PROJECTS_BEATS,
@@ -44,6 +44,7 @@ import {
   projectsSettingsOpen,
   projectsSettingsPicker,
   projectsSettingsScroll,
+  PROJECTS_SETTINGS_SCROLLS,
   projectsSettingsShown,
   projectsTouches,
   type ProjectsScenePhase,
@@ -58,18 +59,20 @@ const PHASE_TAPS: Readonly<Record<ProjectsScenePhase, { tap: number; pick: numbe
   "long-break": { tap: B.longBreakTap, pick: B.longBreakPick },
 };
 
-/** The phone finger's flicks of the settings, one up to each control before its tap. */
-const SETTINGS_FLICKS: readonly WelcomeSwipeExpectation[] = (
-  [
-    [B.nameScrollStart, B.nameScrollEnd],
-    [B.colorScrollStart, B.colorScrollEnd],
-    [B.durationScrollStart, B.durationScrollEnd],
-    [B.pomodoroScrollStart, B.pomodoroScrollEnd],
-    [B.focusScrollStart, B.focusScrollEnd],
-    [B.shortBreakScrollStart, B.shortBreakScrollEnd],
-    [B.longBreakScrollStart, B.longBreakScrollEnd],
-  ] as const
-).map(([start, end]) => ({ content: PROJECTS_SETTINGS_CONTENT_TARGET, scroll: { start, end }, flick: true }));
+/** How far the phone's settings have scrolled to `target`, from 0 before its scroll to 1 once it, or a later one, has. */
+function settingsScrolled(elapsed: number, target: ProjectsSettingsTarget): number {
+  const settings = projectsSettingsScroll(elapsed, true);
+  const order = (to: ProjectsSettingsTarget | null) => PROJECTS_SETTINGS_SCROLLS.findIndex((scroll) => scroll.target === to);
+  if (settings.to === target) return settings.progress;
+  return order(settings.to) > order(target) ? 1 : 0;
+}
+
+/** The phone finger's drags of the settings, up to each control before its tap, each moving them as far as the finger. */
+const SETTINGS_SWIPES: readonly WelcomeSwipeExpectation[] = PROJECTS_SETTINGS_SCROLLS.map((scroll) => ({
+  content: PROJECTS_SETTINGS_CONTENT_TARGET,
+  drags: scroll.drags,
+  scrolled: (elapsed: number) => settingsScrolled(elapsed, scroll.target),
+}));
 
 /** Every step of the scene, for properties that must hold throughout. */
 function moments(step = 10): number[] {
@@ -90,7 +93,7 @@ describe("welcome projects scene", () => {
 
   it("keeps every fraction between 0 and 1", () => {
     for (const elapsed of moments()) {
-      const values = [projectsSettingsScroll(elapsed).progress, projectsSettingsShown(elapsed), ...touchValues(elapsed)];
+      const values = [projectsSettingsScroll(elapsed).progress, projectsSettingsScroll(elapsed, true).progress, projectsSettingsShown(elapsed), ...touchValues(elapsed)];
       for (const value of values) {
         expect(value).toBeGreaterThanOrEqual(0);
         expect(value).toBeLessThanOrEqual(1);
@@ -131,10 +134,34 @@ describe("welcome projects scene", () => {
       expect(projectsSettingsScroll(tap)).toEqual({ from: previous, to: target, progress: 1 });
       previous = target;
     }
-    const midColor = projectsSettingsScroll((B.colorScrollStart + B.colorScrollEnd) / 2);
+    const color = PROJECTS_SETTINGS_SCROLLS[1];
+    const midColor = projectsSettingsScroll((color.wheel.start + color.wheel.end) / 2);
     expect(midColor.progress).toBeGreaterThan(0);
     expect(midColor.progress).toBeLessThan(1);
     expect(projectsSettingsScroll(B.end)).toEqual({ from: "short-break", to: "long-break", progress: 1 });
+  });
+
+  it("drags the settings once to each control on a phone, done before its tap, while the desktop wheel scrolls them as the drag starts", () => {
+    const scrolls: readonly [ProjectsSettingsTarget, number, number][] = [
+      ["name", B.nameScrollStart, B.nameScrollEnd],
+      ["color", B.colorScrollStart, B.colorScrollEnd],
+      ["duration", B.durationScrollStart, B.durationScrollEnd],
+      ["pomodoro", B.pomodoroScrollStart, B.pomodoroScrollEnd],
+      ["focus", B.focusScrollStart, B.focusScrollEnd],
+      ["short-break", B.shortBreakScrollStart, B.shortBreakScrollEnd],
+      ["long-break", B.longBreakScrollStart, B.longBreakScrollEnd],
+    ];
+    expect(PROJECTS_SETTINGS_SCROLLS.map((scroll) => scroll.target)).toEqual(scrolls.map(([target]) => target));
+    PROJECTS_SETTINGS_SCROLLS.forEach((scroll, index) => {
+      const [target, start, end] = scrolls[index];
+      expect(scroll.drags).toHaveLength(1);
+      expect(scroll.drags[0]?.press).toEqual({ start, end });
+      expect(end - start).toBe(welcomeSwipeLength(1));
+      expect(scroll.wheel.start).toBe(scroll.drags[0]?.move.start);
+      expect(scroll.wheel.end).toBeLessThanOrEqual(end);
+      expect(projectsSettingsScroll(end, true)).toMatchObject({ to: target, progress: 1 });
+      expectScrollFollowsDrags(scroll.drags, (elapsed) => settingsScrolled(elapsed, target));
+    });
   });
 
   it("types the event name into its focused field", () => {
@@ -325,13 +352,13 @@ describe("welcome projects scene", () => {
       expectTouchLeavesForTyping(PROJECTS_TOUCH, [{ start: B.nameTypeStart, end: B.nameTypeEnd }]);
     });
 
-    it("taps the settings' controls on the pointer's beats, flicking the settings up to each one first, then taps the Calendar's tab in the tab bar", () => {
+    it("taps the settings' controls on the pointer's beats, dragging the settings up to each one first, then taps the Calendar's tab in the tab bar", () => {
       const settings = PROJECTS_CURSOR.slice(0, PROJECTS_CURSOR.findIndex((stop) => stop.target === PROJECTS_CALENDAR_TAB_TARGET));
       const touchSettings = PROJECTS_TOUCH.slice(0, PROJECTS_TOUCH.findIndex((stop) => stop.target === PROJECTS_PHONE_CALENDAR_TAB_TARGET));
       const taps = (stops: typeof PROJECTS_TOUCH) => stops.filter((stop) => stop.press && !stop.holds).map((stop) => [stop.target, stop.press]);
       expect(taps(touchSettings)).toEqual(taps(settings));
-      expectSwipes(PROJECTS_TOUCH, SETTINGS_FLICKS);
-      for (const flick of touchSettings.filter((stop) => stop.holds)) expect(flick.target).toBe("projects-settings-scroll");
+      expectSwipes(PROJECTS_TOUCH, SETTINGS_SWIPES);
+      for (const swipe of touchSettings.filter((stop) => stop.holds)) expect(swipe.target).toBe("projects-settings-scroll");
       const tab = PROJECTS_TOUCH[touchSettings.length];
       expect(tab.target).toBe(PROJECTS_PHONE_CALENDAR_TAB_TARGET);
       expect(tab.press).toEqual({ start: B.calendarTap - FILM_TAP_MS, end: B.calendarTap });
@@ -355,14 +382,14 @@ describe("welcome projects scene", () => {
       expect(taps[3].depart).toBeGreaterThanOrEqual(B.sheetDragEnd);
     });
 
-    it("presses exactly as the phone's taps, the settings' flicks, and the sheet's drag show, outside the drag that draws the event", () => {
-      const flicks = expectSwipes(PROJECTS_TOUCH, SETTINGS_FLICKS);
+    it("presses exactly as the phone's taps, the settings' drags, and the sheet's drag show, outside the drag that draws the event", () => {
+      const swipes = expectSwipes(PROJECTS_TOUCH, SETTINGS_SWIPES);
       for (const elapsed of moments()) {
         if (elapsed >= B.createStart - PROJECTS_CREATE_PRESS_MS && elapsed <= B.createEnd) continue;
         const expected = Math.max(
           ...touchValues(elapsed),
           ...Object.values(projectsEventPanelFrame(elapsed, NAME, () => ({ icon: "music", name: "List" })).touches),
-          ...flicks.map((press) => filmPress(elapsed, press.start, press.end)),
+          ...swipes.map((press) => filmPress(elapsed, press.start, press.end)),
         );
         expect(welcomeCursorFrame(PROJECTS_TOUCH, elapsed).pressed, `at ${elapsed}`).toBeCloseTo(expected);
       }

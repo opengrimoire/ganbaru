@@ -295,6 +295,11 @@ export function easeInOutCubic(progress: number): number {
   return progress < 0.5 ? 4 * progress ** 3 : 1 - (-2 * progress + 2) ** 3 / 2;
 }
 
+/** Eases a 0 to 1 progress more gently than {@link easeInOutCubic}, with a calm, even middle and no sharp peak of speed. */
+export function easeInOutSine(progress: number): number {
+  return 0.5 - Math.cos(Math.PI * Math.min(1, Math.max(0, progress))) / 2;
+}
+
 /** A Focus event elsewhere in the film's week, in minutes of its day, with the preset it runs. */
 export interface FilmFocusEvent {
   start: number;

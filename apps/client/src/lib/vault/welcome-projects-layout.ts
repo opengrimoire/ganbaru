@@ -3,6 +3,7 @@
  * sits, where the project settings rest for each control, and where the color palette opens, all from
  * measured boxes in logical canvas pixels.
  */
+import { welcomeSwipeReach } from "./welcome-cursor";
 import { PROJECTS_SETTINGS_TARGETS, type ProjectsSettingsTarget } from "./welcome-projects-scene";
 
 /** Where the Defaults heading rests once the settings scroll to it, below the top of their viewport. */
@@ -69,14 +70,19 @@ export interface CanvasPlace {
 
 /**
  * How far the list has scrolled sideways: until the added task's status is in view, then on until its priority is.
- * `listScroll` holds each scroll's eased progress from 0 to 1.
+ * `listScroll` holds each scroll's progress from 0 to 1. A phone's finger, with `touch`, swipes each scroll at least
+ * its reach of the list's width when that keeps the cell in view, as a person's stroke goes past the least it needs.
  */
-export function projectsListScrollPx(listLayout: ListLayout, listScroll: { status: number; priority: number }): number {
+export function projectsListScrollPx(listLayout: ListLayout, listScroll: { status: number; priority: number }, touch = false): number {
   const { viewportWidth } = listLayout;
   const maxScroll = Math.max(0, listLayout.contentWidth - viewportWidth);
-  const target = (cell: Box) => Math.min(maxScroll, Math.max(0, cell.left + cell.width + CELL_SCROLL_PAD - viewportWidth));
-  const statusTarget = target(listLayout.status);
-  const priorityTarget = Math.max(statusTarget, target(listLayout.priority));
+  const clamp = (value: number) => Math.min(maxScroll, Math.max(0, value));
+  const target = (cell: Box, from: number) => {
+    const low = Math.max(from, clamp(cell.left + cell.width + CELL_SCROLL_PAD - viewportWidth));
+    return touch ? welcomeSwipeReach({ low, high: clamp(cell.left - CELL_SCROLL_PAD) }, from, viewportWidth) : low;
+  };
+  const statusTarget = target(listLayout.status, 0);
+  const priorityTarget = target(listLayout.priority, statusTarget);
   return statusTarget * listScroll.status + (priorityTarget - statusTarget) * listScroll.priority;
 }
 
@@ -110,12 +116,14 @@ export function projectsCellMenuPlace(input: {
  * Where the settings rest for each control: the Defaults heading at the top for the event name, then for every other
  * control the least scroll from the one before that brings it into view. The color also keeps room for its palette
  * below or above it on the canvas, so the palette never covers its own trigger on a short canvas. `panelTop` is the
- * settings panel's top on the canvas.
+ * settings panel's top on the canvas. A phone's finger, with `touch`, swipes past the least scroll by its reach of the
+ * settings' height when that keeps the control in view, as a person's stroke goes past the least it needs.
  */
 export function projectsSettingsOffsets(
   layout: SettingsLayout,
   panelTop: number,
   canvasH: number,
+  touch = false,
 ): Record<ProjectsSettingsTarget, number> {
   const viewportHeight = layout.viewport.height;
   const maxScroll = Math.max(0, layout.contentHeight - viewportHeight);
@@ -147,7 +155,7 @@ export function projectsSettingsOffsets(
           high = best.high;
         }
       }
-      offset = Math.min(high, Math.max(low, previous));
+      offset = touch ? welcomeSwipeReach({ low, high }, previous, viewportHeight) : Math.min(high, Math.max(low, previous));
     }
     offsets[target] = offset;
     previous = offset;

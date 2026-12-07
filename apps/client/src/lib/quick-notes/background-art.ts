@@ -465,16 +465,22 @@ function wreath(cx: number, cy: number, radius: number): string {
 }
 
 /**
- * A seated thinker facing left, drawn around the middle of the seat: the body, the head and its hair,
- * the far leg, the arm that props the chin on the knee, and the rock under the figure.
+ * A standing philosopher statue seen from the front with a hand on the chin, drawn from the middle of
+ * its feet: the bare shoulder, neck, face and feet, the draped robe, the cloth end that hangs over the
+ * folded arm, the fold lines, the hair and beard, the brow and nose, the laurel on the hair, and the arms
+ * with their hands.
  */
-const THINKER_BODY = "M34 0C40 -22 34 -50 18 -64C13 -69 7 -70 3 -68L-6 -86L-24 -74L-9 -56C-8 -44 -6 -34 -6 -26L-30 -29C-40 -30 -46 -22 -43 -13L-36 27L-50 33C-55 35 -55 40 -50 40H-20C-18 26 -19 10 -23 -3L10 0Z";
-const THINKER_HEAD = ellipse(-17, -86, 12.5, 14, 15);
-const THINKER_HAIR = "M-30 -92C-29 -104 -11 -106 -4 -94C-2 -88 -3 -82 -6 -79C-9 -89 -18 -96 -30 -92Z";
-const THINKER_FAR_LEG = "M-28 -26L-44 -24C-49 -16 -46 4 -42 30L-54 34C-58 36 -58 40 -54 40H-28Z";
-const THINKER_UPPER_ARM = "M10 -60L-30 -27";
-const THINKER_FOREARM = "M-30 -27L-25 -66";
-const THINKER_SEAT = "M-22 40L-24 2L10 -2L38 -2L50 14L48 40Z";
+const SAGE_SKIN = `M-22 -88C-22 -98 -14 -102 -4 -102L10 -102L10 -60L-21 -60Z${rect(-4.5, -110, 9, 12)}${ellipse(0, -120, 11, 13)}${ellipse(-8.5, -3, 8, 4)}${ellipse(8.5, -3, 8, 4)}`;
+const SAGE_ROBE = "M22 -95C17 -100 12 -102 7 -101L-21 -63C-20 -48 -22 -28 -26 -6C-17 -3 -9 -7 0 -4C9 -7 17 -3 26 -6C22 -28 20 -48 21 -64C23 -74 24 -86 22 -95Z";
+const SAGE_DRAPE = "M9 -76L22 -80C24 -66 25 -50 26 -36L22 -41L18 -34L14 -40C13 -52 12 -64 9 -76Z";
+const SAGE_FOLDS = "M18 -94C9 -79 -5 -67 -19 -61M8 -68C2 -60 -8 -54 -18 -50M-13 -44C-13 -32 -15 -18 -17 -8M-3 -48C-3 -34 -4 -20 -5 -8M7 -36C7 -28 7 -18 8 -8M18 -73C19 -62 19 -53 20 -44";
+const SAGE_HAIR = "M-11.5 -121C-14 -140 14 -140 11.5 -121C8 -128 -8 -128 -11.5 -121ZM-11 -118C-12 -106 -6 -96 0 -96C6 -96 12 -106 11 -118C9 -111 4 -112 0 -110C-4 -112 -9 -111 -11 -118Z";
+const SAGE_FACE = "M-7 -122h4.5M2.5 -122h4.5M0 -122v6.5";
+const SAGE_LAUREL = `${leaf(-10.5, -123, -78, 7, 2.6)}${leaf(-8, -128, -52, 7, 2.6)}${leaf(-3.5, -131, -24, 7, 2.6)}${leaf(10.5, -123, -102, 7, 2.6)}${leaf(8, -128, -128, 7, 2.6)}${leaf(3.5, -131, -156, 7, 2.6)}`;
+const SAGE_UPPER_ARM = "M-18 -90L-16 -66";
+const SAGE_FOLDED_ARM = "M14 -74C6 -70 -2 -68 -10 -67";
+const SAGE_FOREARM = "M-16 -66L-5 -97";
+const SAGE_HANDS = `${circle(-4.5, -99, 5.5)}${circle(-12, -66, 5)}`;
 
 /** An amphora standing on its foot at the origin: the body, its rim and foot, and the handles. */
 const AMPHORA = "M-5 0h10C8 -6 18 -16 18 -30C18 -42 8 -46 5 -50V-58h-10V-50C-8 -46 -18 -42 -18 -30C-18 -16 -8 -6 -5 0Z";
@@ -708,7 +714,7 @@ export const QUICK_NOTE_BACKGROUND_ART: Readonly<Record<QuickNoteBackground, Qui
     ],
   },
   philosophy: {
-    focus: { x: 216, y: 76, size: 184 },
+    focus: { x: 204, y: 60, size: 196 },
     shapes: [
       { d: surface(256), tone: 0.07 },
       { d: `${ruinLeft.stone}${ruinRight.stone}${ruinStump.stone}`, tone: 0.11 },
@@ -725,20 +731,23 @@ export const QUICK_NOTE_BACKGROUND_ART: Readonly<Record<QuickNoteBackground, Qui
       { d: place(AMPHORA, 30, 256, 0, 1.1), tone: 0.18 },
       { d: place(AMPHORA_TRIM, 30, 256, 0, 1.1), tone: 0.28 },
       { d: place(AMPHORA_HANDLES, 30, 256, 0, 1.1), tone: 0.27, stroke: 2.6 },
-      { d: place(SCROLL_SHEET, 227, 256, 12), tone: 0.12 },
-      { d: place(SCROLL_WRITING, 227, 256, 12), tone: 0.25, stroke: 1.4 },
-      { d: place(SCROLL_ROLLS, 227, 256, 12), tone: 0.26 },
+      { d: place(SCROLL_SHEET, 269, 256, 12), tone: 0.12 },
+      { d: place(SCROLL_WRITING, 269, 256, 12), tone: 0.25, stroke: 1.4 },
+      { d: place(SCROLL_ROLLS, 269, 256, 12), tone: 0.26 },
       { d: wreath(-149, 238, 16), tone: 0.22 },
-      { d: rect(238, 240, 120, 16), tone: 0.15 },
-      { d: place(THINKER_SEAT, 304, 194), tone: 0.11 },
-      { d: roundRect(232, 234, 132, 6, 2), tone: 0.27 },
-      { d: place(THINKER_FAR_LEG, 304, 194), tone: 0.18 },
-      { d: place(THINKER_BODY, 304, 194), tone: 0.22 },
-      { d: place(THINKER_HEAD, 304, 194), tone: 0.22 },
-      { d: place(THINKER_HAIR, 304, 194), tone: 0.29 },
-      { d: place(THINKER_UPPER_ARM, 304, 194), tone: 0.28, stroke: 17 },
-      { d: place(THINKER_FOREARM, 304, 194), tone: 0.28, stroke: 14 },
-      { d: circle(279, 125, 8.5), tone: 0.28 },
+      { d: rect(280, 236, 72, 20), tone: 0.15 },
+      { d: roundRect(274, 230, 84, 6, 2), tone: 0.27 },
+      { d: place(SAGE_SKIN, 316, 230, 0, 1.15), tone: 0.22 },
+      { d: place(SAGE_ROBE, 316, 230, 0, 1.15), tone: 0.14 },
+      { d: place(SAGE_FOLDED_ARM, 316, 230, 0, 1.15), tone: 0.22, stroke: 9 },
+      { d: place(SAGE_DRAPE, 316, 230, 0, 1.15), tone: 0.19 },
+      { d: place(SAGE_FOLDS, 316, 230, 0, 1.15), tone: 0.27, stroke: 1.6 },
+      { d: place(SAGE_HAIR, 316, 230, 0, 1.15), tone: 0.32 },
+      { d: place(SAGE_LAUREL, 316, 230, 0, 1.15), tone: 0.1 },
+      { d: place(SAGE_FACE, 316, 230, 0, 1.15), tone: 0.33, stroke: 1.5 },
+      { d: place(SAGE_UPPER_ARM, 316, 230, 0, 1.15), tone: 0.22, stroke: 10 },
+      { d: place(SAGE_FOREARM, 316, 230, 0, 1.15), tone: 0.27, stroke: 8.5 },
+      { d: place(SAGE_HANDS, 316, 230, 0, 1.15), tone: 0.27 },
     ],
   },
   music: {

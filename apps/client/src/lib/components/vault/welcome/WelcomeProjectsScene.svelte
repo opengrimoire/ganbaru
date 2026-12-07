@@ -42,13 +42,16 @@
   import Layers from "@lucide/svelte/icons/layers";
   import List from "@lucide/svelte/icons/list";
   import ListFilter from "@lucide/svelte/icons/list-filter";
-  import MailPlus from "@lucide/svelte/icons/mail-plus";
+  import Bot from "@lucide/svelte/icons/bot";
   import PanelLeft from "@lucide/svelte/icons/panel-left";
   import PanelRight from "@lucide/svelte/icons/panel-right";
   import Plus from "@lucide/svelte/icons/plus";
   import RotateCcw from "@lucide/svelte/icons/rotate-ccw";
   import Save from "@lucide/svelte/icons/save";
   import Search from "@lucide/svelte/icons/search";
+  import Star from "@lucide/svelte/icons/star";
+  import Trash2 from "@lucide/svelte/icons/trash-2";
+  import UserRoundPlus from "@lucide/svelte/icons/user-round-plus";
   import Settings2 from "@lucide/svelte/icons/settings-2";
   import SlidersHorizontal from "@lucide/svelte/icons/sliders-horizontal";
   import VolumeX from "@lucide/svelte/icons/volume-x";
@@ -117,7 +120,7 @@
   import type { EventPanelAnchor } from "$lib/utils/responsive";
   import { pickSelectPopoverGeometry, type SelectPopoverRect } from "$lib/utils/select-popover-position";
   import type { WelcomeEventPanelPicker } from "$lib/vault/welcome-event-panel";
-  import { filmPressTransform, filmWorkday, type FilmSpan } from "$lib/vault/welcome-film";
+  import { filmWorkday, type FilmSpan } from "$lib/vault/welcome-film";
   import { MUSIC_PLAYLISTS, type MusicScenePlaylist } from "$lib/vault/welcome-music-scene";
   import {
     projectsCellMenuPlace,
@@ -174,8 +177,6 @@
     projectsSettingsOpen,
     projectsSettingsPicker,
     projectsSettingsScroll,
-    projectsSettingsShown,
-    projectsTouches,
     type ProjectsScenePhase,
     type ProjectsScenePriority,
     type ProjectsSceneStatus,
@@ -288,6 +289,14 @@
   const TOOL_ICON_SIZE = 14;
   const TOOL_ICON_STROKE_WIDTH = 1.75;
   const MOBILE_ICON_SIZE = 16;
+  /** The settings panel's header buttons, as the panel shell draws them. */
+  const HEADER_ICON_SIZE = 16;
+  const HEADER_ICON_STROKE_WIDTH = 1.75;
+  /** The icon of a section heading's text action, such as Add people. */
+  const ROW_ACTION_ICON_SIZE = 13;
+  /** The project icon in the icon picker's trigger. */
+  const ICON_PICKER_ICON_SIZE = 15;
+  const ICON_PICKER_ICON_STROKE_WIDTH = 1.8;
   /** The avatar size of the members section's rows. */
   const MEMBER_AVATAR_SIZE = 26;
   /** The avatar size of the list's assignee and reviewer cells, as the people picker draws them there. */
@@ -295,16 +304,16 @@
   /** A phone header icon button, as the project header draws it. */
   const MOBILE_CHROME_BUTTON_CLASS = "mobile-chrome-button flex w-(--mobile-chrome-column) shrink-0 items-center justify-center text-foreground";
 
-  /** Project settings as a toolbar popover places them, from `projectToolbarPanelGeometry`. */
-  const PANEL_WIDTH = 430;
-  const PANEL_MAX_HEIGHT = 680;
-  const PANEL_EDGE = 8;
-  const PANEL_GAP = 6;
-  const PANEL_COMPACT_W = 460;
+  /**
+   * Project settings as their dialog sizes them on a desktop: `max-w-xl` wide, at most `46rem` tall, inset by `p-4` and
+   * centered, and filling the window below the `sm` breakpoint.
+   */
+  const DIALOG_MAX_WIDTH = 576;
+  const DIALOG_MAX_HEIGHT = 736;
+  const DIALOG_INSET = 16;
+  const DIALOG_FULL_BELOW_W = 640;
   /** At or below this width the settings rows stack their labels above their controls, as the panel does. */
   const STACKED_ROWS_W = 480;
-  /** The project header's end padding (`px-3`), so the settings button's right edge is known. */
-  const HEADER_END_PX = 12;
 
   /** The playlist picker's width and height caps, as the playlist select sizes it. */
   const PLAYLIST_POPOVER_W = 320;
@@ -374,10 +383,7 @@
   const canvasW = $derived(width - 2 * BEZEL);
   const canvasH = $derived(height - 2 * BEZEL);
   const stackedRows = $derived(canvasW <= STACKED_ROWS_W);
-  /** The top of the list, below the title bar and the project header. */
-  const listTop = TOP_BAR_H + HEADER_H;
 
-  const touches = $derived(projectsTouches(defaultsElapsed));
   const addActive = $derived(tasksAddActive(tasksElapsed));
   const taskAdded = $derived(tasksAdded(tasksElapsed));
   const newStatus = $derived(tasksNewStatus(tasksElapsed));
@@ -416,7 +422,6 @@
   const statusMenuOpen = $derived(cellMenu === "status" || cellMenu === "subtaskStatus");
   /** How far the added task's chevron has turned toward pointing down, as the expand toggle turns it. */
   const chevronTurn = $derived(tasksChevronTurn(tasksElapsed));
-  const settingsShown = $derived(projectsSettingsShown(defaultsElapsed));
   const settingsOpen = $derived(projectsSettingsOpen(defaultsElapsed));
   const settingsScroll = $derived(projectsSettingsScroll(realDefaultsElapsed, mobileShell, defaultsPlayed));
   const picker = $derived(projectsSettingsPicker(defaultsElapsed));
@@ -509,20 +514,15 @@
     taskAdded ? [...PROJECTS_TASKS, { ...TASKS_NEW_TASK, status: newStatus, priority: newPriority }] : PROJECTS_TASKS,
   );
 
-  /** Project settings as a toolbar popover places them, or inset below the top bar on a phone. */
+  /** Whether Project settings fill the whole window, as their dialog does on a phone and on a narrow desktop window. */
+  const panelFull = $derived(mobileShell || canvasW < DIALOG_FULL_BELOW_W);
+
+  /** Project settings as their dialog places them: centered over the window, or filling it. */
   const panel = $derived.by<Box>(() => {
-    if (mobileShell) {
-      const top = TOP_BAR_H + PANEL_EDGE;
-      return { top, left: PANEL_EDGE, width: canvasW - 2 * PANEL_EDGE, height: canvasH - top - PANEL_EDGE };
-    }
-    const compact = canvasW <= PANEL_COMPACT_W;
-    const panelWidth = compact ? canvasW - 2 * PANEL_EDGE : Math.min(PANEL_WIDTH, canvasW - 2 * PANEL_EDGE);
-    const anchorRight = canvasW - HEADER_END_PX;
-    const left = compact
-      ? PANEL_EDGE
-      : Math.min(Math.max(anchorRight - panelWidth, PANEL_EDGE), canvasW - PANEL_EDGE - panelWidth);
-    const top = listTop + PANEL_GAP;
-    return { top, left, width: panelWidth, height: Math.min(PANEL_MAX_HEIGHT, canvasH - top - PANEL_EDGE) };
+    if (panelFull) return { top: 0, left: 0, width: canvasW, height: canvasH };
+    const width = Math.min(DIALOG_MAX_WIDTH, canvasW - 2 * DIALOG_INSET);
+    const height = Math.min(DIALOG_MAX_HEIGHT, canvasH - 2 * DIALOG_INSET);
+    return { top: (canvasH - height) / 2, left: (canvasW - width) / 2, width, height };
   });
 
   let canvas = $state<HTMLDivElement>();
@@ -1157,7 +1157,7 @@
 {/snippet}
 
 {#snippet selectTrigger(label: string, open: boolean)}
-  <span class="flex h-7 w-full items-center justify-between gap-2 rounded-md border border-border px-2.5 font-medium text-foreground">
+  <span class="flex h-(--control-height) w-full items-center justify-between gap-2 rounded-md border border-border px-2.5 font-medium text-foreground">
     <span class="flex min-w-0 flex-1 items-center gap-1.5"><span class="truncate">{label}</span></span>
     {@render chevron(open)}
   </span>
@@ -1176,11 +1176,20 @@
 {/snippet}
 
 {#snippet iconControl()}
-  <span class={cn("flex h-7 min-w-0 items-center gap-2 rounded-md border border-border px-2.5 text-foreground", stackedRows ? "w-full" : "w-44")}>
-    <Feather size={14} strokeWidth={IDENTITY_ICON_STROKE_WIDTH} class="shrink-0" />
-    <span class="min-w-0 flex-1 truncate font-medium">{NOVEL_ICON_LABEL}</span>
+  <span class={cn("flex h-(--control-height) min-w-0 items-center justify-between gap-2 rounded-md border border-border bg-card px-2.5 text-left text-[0.8rem] font-medium text-foreground dark:bg-transparent", stackedRows ? "w-full" : "w-44")}>
+    <span class="flex min-w-0 items-center gap-2">
+      <Feather size={ICON_PICKER_ICON_SIZE} strokeWidth={ICON_PICKER_ICON_STROKE_WIDTH} class="shrink-0" />
+      <span class="truncate">{NOVEL_ICON_LABEL}</span>
+    </span>
     {@render chevron(false)}
   </span>
+{/snippet}
+
+<!-- A settings section heading, as the Projects settings draw it. -->
+{#snippet sectionHeading(label: string)}
+  <div class="flex min-h-(--control-height) items-center justify-between gap-3 px-1">
+    <h2 class="truncate text-[0.866667rem] font-semibold text-foreground">{label}</h2>
+  </div>
 {/snippet}
 
 {#snippet eventBlock(
@@ -1262,8 +1271,7 @@
 {#snippet colorControl()}
   <div bind:this={colorTrigger} data-cursor="projects-color" class={cn("relative min-w-0", stackedRows ? "w-full" : "w-44")}>
     <span
-      class="flex h-7 w-full max-w-full items-center justify-between gap-2 rounded-md border border-border bg-card px-2.5 text-left text-[0.8rem] font-medium text-foreground dark:bg-transparent"
-      style:transform={filmPressTransform(touches.color)}
+      class="flex h-(--control-height) w-full max-w-full items-center justify-between gap-2 rounded-md border border-border bg-card px-2.5 text-left text-[0.8rem] font-medium text-foreground dark:bg-transparent"
     >
       <span class="flex min-w-0 items-center gap-2">
         <span class="h-3.5 w-3.5 shrink-0 rounded-[3px] border border-transparent" style:background-color={getEventColor(selectedColor, theme.current).bg}></span>
@@ -1614,7 +1622,8 @@
     {/if}
 
     {#if part === "defaults"}
-      <!-- Project settings, as the header's settings button opens them. They stay laid out while hidden so they can be measured. -->
+      <!-- Project settings, as the header's settings button opens their dialog. They stay laid out while hidden so they can be measured. -->
+      <div data-scene-cover class="surface-backdrop absolute inset-0 z-50" style:visibility={settingsOpen ? undefined : "hidden"}></div>
       <div
         bind:this={settingsPanel}
         data-scene-cover
@@ -1623,15 +1632,16 @@
         style:top={`${panel.top}px`}
         style:width={`${panel.width}px`}
         style:height={`${panel.height}px`}
-        style:opacity={settingsShown < 1 ? settingsShown : undefined}
-        style:visibility={settingsShown > 0 ? undefined : "hidden"}
+        style:visibility={settingsOpen ? undefined : "hidden"}
       >
-        <div class="surface-floating flex h-full min-h-0 flex-col overflow-hidden">
+        <div class={cn("flex h-full min-h-0 flex-col overflow-hidden", panelFull ? "bg-card text-card-foreground" : "surface-dialog")}>
           <div class="flex shrink-0 items-center gap-2 px-3 pt-2 pb-1">
-            <span class="min-w-0 flex-1 truncate text-[0.8125rem] font-medium">{t("projects.settings.title")}</span>
-            <span class="grid h-8 w-8 shrink-0 place-items-center rounded-md text-muted-foreground"><RotateCcw size={14} /></span>
-            <span data-cursor="projects-close" class="relative grid h-8 w-8 shrink-0 place-items-center rounded-md text-muted-foreground">
-              <X size={15} />
+            <span class="min-w-0 flex-1 truncate text-[0.866667rem] font-semibold">{t("projects.settings.title")}</span>
+            <span class="flex size-8 min-h-(--control-height) min-w-(--control-height) shrink-0 items-center justify-center rounded-md text-muted-foreground">
+              <RotateCcw size={HEADER_ICON_SIZE} strokeWidth={HEADER_ICON_STROKE_WIDTH} />
+            </span>
+            <span data-cursor="projects-close" class="relative flex size-8 min-h-(--control-height) min-w-(--control-height) shrink-0 items-center justify-center rounded-md text-muted-foreground">
+              <X size={HEADER_ICON_SIZE} strokeWidth={HEADER_ICON_STROKE_WIDTH} />
             </span>
           </div>
 
@@ -1639,32 +1649,31 @@
             <div
               bind:this={settingsContent}
               data-cursor={PROJECTS_SETTINGS_CONTENT_TARGET}
-              class="relative flex flex-col gap-3 px-3 pt-1 pb-3"
+              class="relative flex flex-col gap-3 px-3 pt-1 pb-3 text-panel"
               style:transform={settingsScrollPx > 0 ? `translateY(${-settingsScrollPx}px)` : undefined}
             >
-              <section class="flex flex-col gap-1.5">
-                <div class="flex min-h-7 items-center justify-between gap-3 px-1">
-                  <h2 class="truncate text-[0.8rem] font-medium text-foreground">{t("projects.settings.identity")}</h2>
-                </div>
+              <section class="flex flex-col gap-2">
+                <div class="h-px bg-border/70"></div>
                 <div class="flex flex-col gap-1.5">
-                  {@render settingsRow(t("projects.settings.name"), nameControl)}
-                  {@render settingsRow(t("projects.settings.icon"), iconControl)}
-                  {@render settingsRow(t("projects.settings.group"), groupControl)}
-                  {@render settingsRow(t("projects.settings.lifecycle"), lifecycleControl)}
+                  <div class="flex min-w-0 items-center gap-1">
+                    <div class="min-w-0 flex-1">{@render sectionHeading(t("projects.settings.identity"))}</div>
+                    <span class="row-text-action"><Star size={ROW_ACTION_ICON_SIZE} /><span>{t("common.addToFavorites")}</span></span>
+                  </div>
+                  <div class="flex flex-col gap-1.5">
+                    {@render settingsRow(t("projects.settings.name"), nameControl)}
+                    {@render settingsRow(t("projects.settings.icon"), iconControl)}
+                    {@render settingsRow(t("projects.settings.group"), groupControl)}
+                    {@render settingsRow(t("projects.settings.lifecycle"), lifecycleControl)}
+                  </div>
                 </div>
               </section>
 
               <div class="h-px bg-border/70"></div>
 
               <section class="flex flex-col gap-2">
-                <div class="flex items-center justify-between gap-2">
-                  <div class="flex min-h-7 items-center gap-2">
-                    <h2 class="truncate text-[0.8rem] font-medium text-foreground">{t("projects.settings.members.heading")}</h2>
-                    <span class="shrink-0 text-[0.733333rem] text-muted-foreground tabular-nums">1</span>
-                  </div>
-                  <span class="flex min-h-7 shrink-0 items-center gap-1.5 rounded-md px-1.5 text-[0.733333rem] text-muted-foreground">
-                    <MailPlus size={14} strokeWidth={1.75} />{t("projects.settings.members.invite")}
-                  </span>
+                <div class="flex min-w-0 items-center gap-1">
+                  <div class="min-w-0 flex-1">{@render sectionHeading(t("projects.settings.members.heading"))}</div>
+                  <span class="row-text-action"><UserRoundPlus size={ROW_ACTION_ICON_SIZE} /><span>{t("projects.settings.members.addPeople")}</span></span>
                 </div>
                 <ul class="-mx-0.5 grid">
                   <MemberRow name={memberName} detail={memberDetail}>
@@ -1676,13 +1685,21 @@
 
               <div class="h-px bg-border/70"></div>
 
+              <section class="flex flex-col gap-2">
+                <div class="flex min-w-0 items-center gap-1">
+                  <div class="min-w-0 flex-1">{@render sectionHeading(t("projects.settings.agents.heading"))}</div>
+                  <span class="row-text-action"><Bot size={ROW_ACTION_ICON_SIZE} /><span>{t("projects.settings.agents.add")}</span></span>
+                </div>
+                <p class="px-1 text-panel-detail text-muted-foreground">{t("projects.settings.agents.empty")}</p>
+              </section>
+
+              <div class="h-px bg-border/70"></div>
+
               {#if !mobileShell}
                 <section class="flex flex-col gap-2">
                   <div class="flex items-center justify-between gap-2">
-                    <div class="flex min-h-7 items-center justify-between gap-3 px-1">
-                      <h2 class="truncate text-[0.8rem] font-medium text-foreground">{t("projects.settings.workingFolders.title")}</h2>
-                    </div>
-                    <span class="flex min-h-7 shrink-0 items-center gap-1.5 rounded-md px-1.5 text-[0.733333rem] text-muted-foreground">
+                    {@render sectionHeading(t("projects.settings.workingFolders.title"))}
+                    <span class="flex min-h-(--control-height) shrink-0 items-center gap-1.5 rounded-md px-1.5 text-[0.733333rem] text-muted-foreground">
                       <FolderPlus size={14} strokeWidth={1.75} />{t("projects.settings.workingFolders.addExisting")}
                     </span>
                   </div>
@@ -1693,7 +1710,7 @@
                         <span class="inline-flex size-6 shrink-0 items-center justify-center text-muted-foreground"><Ellipsis strokeWidth={1.75} class="size-3.5" /></span>
                       </div>
                       <span class={cn("min-w-0 shrink-0", stackedRows ? "w-full" : "w-44")}>
-                        <span class="flex h-7 w-full items-center justify-between gap-2 rounded-md border border-border px-2.5 font-medium text-foreground">
+                        <span class="flex h-(--control-height) w-full items-center justify-between gap-2 rounded-md border border-border px-2.5 font-medium text-foreground">
                           <span class="flex min-w-0 flex-1 items-center gap-1.5">
                             <WandSparkles size={14} strokeWidth={1.75} class="shrink-0 text-muted-foreground" />
                             <span class="truncate">{t("projects.settings.workingFolders.providerAutomatic")}</span>
@@ -1709,9 +1726,7 @@
               {/if}
 
               <section bind:this={defaultsSection} class="flex flex-col gap-1.5">
-                <div class="flex min-h-7 items-center justify-between gap-3 px-1">
-                  <h2 class="truncate text-[0.8rem] font-medium text-foreground">{t("projects.settings.defaults")}</h2>
-                </div>
+                {@render sectionHeading(t("projects.settings.defaults"))}
                 <div class="flex flex-col gap-1.5">
                   {@render settingsRow(t("projects.settings.defaultEventName"), eventNameControl)}
                   {@render settingsRow(t("projects.settings.color"), colorControl)}
@@ -1720,8 +1735,8 @@
                   {#if idleDetectionAvailable}
                     <div class="flex items-center justify-between gap-4 px-1 py-1">
                       <span class="min-w-0 flex-1 text-[0.866667rem] text-foreground">{t("projects.settings.useGlobalIdleSettings")}</span>
-                      <span class="inline-flex h-6 w-10 shrink-0 items-center rounded-full border border-primary bg-primary p-0.5">
-                        <span class="block size-4.5 translate-x-4 rounded-full bg-background"></span>
+                      <span class={cn("inline-flex shrink-0 items-center rounded-full border border-primary bg-primary p-0.5", mobileShell ? "h-7 w-12" : "h-6 w-10")}>
+                        <span class={cn("block rounded-full bg-background", mobileShell ? "size-5.5 translate-x-5" : "size-4.5 translate-x-4")}></span>
                       </span>
                     </div>
                   {/if}
@@ -1731,7 +1746,7 @@
                         {@const playlist = projectsPlaylist(defaultsElapsed, phase)}
                         <span class="phase-music-label min-w-0 truncate text-[0.866667rem] text-foreground">{phaseLabel(phase)}</span>
                         <div bind:this={playlistTriggers[phase]} data-cursor={`projects-${phase}`} class="relative min-w-0">
-                          <span class="flex h-7 w-full min-w-0 items-center gap-2 rounded-md border border-border bg-card px-2.5 text-left text-[0.8rem] font-medium text-foreground dark:bg-transparent">
+                          <span class="flex h-(--control-height) w-full min-w-0 items-center gap-2 rounded-md border border-border bg-card px-2.5 text-left text-[0.8rem] font-medium text-foreground dark:bg-transparent">
                             {#if playlist === null}
                               <VolumeX size={14} strokeWidth={1.5} class="shrink-0 text-muted-foreground" />
                             {:else}
@@ -1742,7 +1757,7 @@
                           </span>
                         </div>
                         {#if showSoundscapes}
-                          <span class="flex h-7 w-full min-w-0 items-center gap-2 rounded-md border border-border bg-card px-2.5 text-[0.8rem] font-medium text-foreground dark:bg-transparent">
+                          <span class="flex h-(--control-height) w-full min-w-0 items-center gap-2 rounded-md border border-border bg-card px-2.5 text-[0.8rem] font-medium text-foreground dark:bg-transparent">
                             <AudioLinesXIcon size={14} strokeWidth={1.5} class="shrink-0 text-muted-foreground" />
                             <span class="min-w-0 flex-1 truncate">{t("common.none")}</span>
                             {@render chevron(false)}
@@ -1754,33 +1769,12 @@
                 </div>
               </section>
 
-              <div class="h-px bg-border/70"></div>
-
               <section class="flex flex-col gap-0.5">
-                <div class="flex min-h-7 items-center justify-between gap-3 px-1">
-                  <h2 class="truncate text-[0.8rem] font-medium text-foreground">{t("projects.settings.tags")}</h2>
-                </div>
-              </section>
-
-              <div class="h-px bg-border/70"></div>
-
-              <section class="flex flex-col gap-1.5">
-                <div class="flex min-h-7 items-center justify-between gap-3 px-1">
-                  <h2 class="truncate text-[0.8rem] font-medium text-foreground">{t("projects.customFields.title")}</h2>
-                </div>
-              </section>
-
-              <div class="h-px bg-border/70"></div>
-
-              <section class="flex flex-col gap-1.5">
-                <div class="flex min-h-7 items-center justify-between gap-3 px-1">
-                  <h2 class="truncate text-[0.8rem] font-medium text-foreground">{t("projects.settings.taskStatuses")}</h2>
-                </div>
-                {#each PROJECTS_STATUS_ORDER as status (status)}
-                  <div class="flex min-h-7 items-center gap-2 px-1">
-                    <ProjectStatusBadge status={sceneStatus(status)} theme={theme.current} label={statusName(status)} class="text-[0.733333rem]" />
-                  </div>
-                {/each}
+                <div class="mb-1.5 h-px bg-border/70"></div>
+                <span class="menu-item menu-item-destructive">
+                  <Trash2 />
+                  <span>{t("projects.sidebar.deleteProject")}</span>
+                </span>
               </section>
             </div>
           </div>
@@ -1790,12 +1784,12 @@
             <span
               data-cursor="projects-save"
               class={cn(
-                "relative flex min-h-8 items-center gap-1.5 rounded-md px-2 text-[0.8rem] font-medium",
+                "relative flex h-8 min-h-(--control-height) shrink-0 items-center gap-1.5 rounded-md px-2 text-[0.8rem] font-medium",
                 dirty ? "bg-primary text-primary-foreground" : "bg-secondary text-muted-foreground",
               )}
-              style:transform={filmPressTransform(touches.save)}
             >
-              <Save size={14} strokeWidth={1.75} />{t("projects.settings.save")}
+              <Save size={14} strokeWidth={1.75} />
+              <span>{t("projects.settings.save")}</span>
             </span>
           </div>
         </div>
@@ -1819,7 +1813,6 @@
             data-cursor={option === PROJECTS_COLOR ? "projects-color-option" : undefined}
             class={cn("calendar-color-swatch relative size-5.5 rounded-[3px]", selectedColor === option && "swatch-selected")}
             style:background-color={getEventColor(option, theme.current).bg}
-            style:transform={option === PROJECTS_COLOR ? filmPressTransform(touches.colorOption) : undefined}
           >
           </span>
         {/each}

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { expectScrollFollowsDrags, expectSwipes, expectTouchLeavesForTyping, type WelcomeSwipeExpectation } from "./welcome-cursor.test-helpers";
 import { welcomeCursorFrame, welcomeCursorHovered, welcomeCursorScriptOrdered, welcomeSwipeLength } from "./welcome-cursor";
-import { FILM_SHEET_RISE_MS, FILM_TAP_MS, filmPress } from "./welcome-film";
+import { FILM_SHEET_RISE_MS, FILM_TAP_MS, filmPress, filmTap } from "./welcome-film";
 import {
   PROJECTS_BEATS,
   PROJECTS_COLOR,
@@ -45,9 +45,7 @@ import {
   projectsSettingsPicker,
   projectsSettingsScroll,
   PROJECTS_SETTINGS_SCROLLS,
-  projectsSettingsShown,
   projectsTimeline,
-  projectsTouches,
   type ProjectsScenePhase,
   type ProjectsSettingsTarget,
 } from "./welcome-projects-scene";
@@ -81,10 +79,25 @@ function moments(step = 10): number[] {
   return Array.from({ length: Math.floor(B.end / step) + 1 }, (_, index) => index * step);
 }
 
-/** Every touch of a frame as one flat list. */
+/** The beats the scene's taps land on, outside the event panel: the settings, their pickers and options, Save, close, and the Calendar's tab. */
+const TAP_BEATS: readonly number[] = [
+  B.settingsTap,
+  B.nameTap,
+  B.colorTap,
+  B.colorPick,
+  B.durationTap,
+  B.durationPick,
+  B.pomodoroTap,
+  B.pomodoroPick,
+  ...Object.values(PHASE_TAPS).flatMap(({ tap, pick }) => [tap, pick]),
+  B.settingsSaveTap,
+  B.settingsCloseTap,
+  B.calendarTap,
+];
+
+/** How far each of the scene's taps presses at `elapsed`, as one flat list. */
 function touchValues(elapsed: number): number[] {
-  const { playlist, playlistOption, ...rest } = projectsTouches(elapsed);
-  return [...Object.values(rest), ...Object.values(playlist), ...Object.values(playlistOption)];
+  return TAP_BEATS.map((beat) => filmTap(elapsed, beat));
 }
 
 describe("welcome projects scene", () => {
@@ -95,7 +108,7 @@ describe("welcome projects scene", () => {
 
   it("keeps every fraction between 0 and 1", () => {
     for (const elapsed of moments()) {
-      const values = [projectsSettingsScroll(elapsed).progress, projectsSettingsScroll(elapsed, true).progress, projectsSettingsShown(elapsed), ...touchValues(elapsed)];
+      const values = [projectsSettingsScroll(elapsed).progress, projectsSettingsScroll(elapsed, true).progress, ...touchValues(elapsed)];
       for (const value of values) {
         expect(value).toBeGreaterThanOrEqual(0);
         expect(value).toBeLessThanOrEqual(1);
@@ -109,15 +122,13 @@ describe("welcome projects scene", () => {
   });
 
   it("opens the settings with their tap, keeps them open after Save, and closes them with the close button", () => {
-    expect(projectsSettingsShown(B.settingsTap - 1)).toBe(0);
     expect(projectsSettingsOpen(B.settingsTap - 1)).toBe(false);
-    expect(projectsSettingsShown(B.nameTap)).toBe(1);
+    expect(projectsSettingsOpen(B.settingsTap)).toBe(true);
     expect(projectsSettingsOpen(B.settingsSaveTap)).toBe(true);
-    expect(projectsSettingsShown(B.settingsCloseTap - 1)).toBe(1);
     expect(projectsSettingsDirty(B.settingsCloseTap - 1)).toBe(false);
     expect(projectsSettingsOpen(B.settingsCloseTap - 1)).toBe(true);
     expect(projectsSettingsOpen(B.settingsCloseTap)).toBe(false);
-    expect(projectsSettingsShown(B.end)).toBe(0);
+    expect(projectsSettingsOpen(B.end)).toBe(false);
   });
 
   it("scrolls each control into view before its tap, from the one before it", () => {
@@ -199,7 +210,8 @@ describe("welcome projects scene", () => {
     expect(projectsEventName(B.end, NAME)).toBe(NAME);
   });
 
-  it("closes the color palette as its swatch is picked", () => {
+  it("opens the color palette whole on the tap of its select, with no animation, and closes it as its swatch is picked", () => {
+    expect(projectsSettingsPicker(B.colorTap - 1)).not.toBe("color");
     expect(projectsSettingsPicker(B.colorTap)).toBe("color");
     expect(projectsSettingsPicker(B.colorPick)).toBeNull();
     expect(projectsDefaultColor(B.colorPick - 1)).toBeNull();
@@ -224,7 +236,6 @@ describe("welcome projects scene", () => {
       expect(projectsPlaylist(tap, phase)).toBeNull();
       expect(projectsSettingsPicker(tap)).toBe(phase);
       expect(projectsOptionHovered(pick - 1, phase)).toBe(true);
-      expect(projectsTouches(pick - FILM_TAP_MS / 2).playlistOption[phase]).toBeGreaterThan(0);
       expect(projectsSettingsPicker(pick)).toBeNull();
       expect(projectsPlaylist(pick, phase)).toBe(PROJECTS_PLAYLISTS[phase]);
     }
@@ -239,8 +250,7 @@ describe("welcome projects scene", () => {
 
   it("gives way to the Calendar from the tap on its tab, once the settings are closed", () => {
     expect(B.calendarTap).toBeGreaterThan(B.settingsCloseTap);
-    expect(projectsSettingsShown(B.calendarTap - FILM_TAP_MS)).toBe(0);
-    expect(projectsTouches(B.calendarTap - FILM_TAP_MS / 2).calendarTab).toBeGreaterThan(0);
+    expect(projectsSettingsOpen(B.calendarTap - FILM_TAP_MS)).toBe(false);
     expect(projectsCalendarTabActive(B.calendarTap - 1)).toBe(false);
     expect(projectsCalendarShown(B.calendarTap)).toBe(0);
     expect(projectsListShown(B.calendarTap)).toBe(1);

@@ -233,8 +233,6 @@ export const PROJECTS_RAIL: FilmRail = filmDayRails([
 
 /** The current time in the Calendar, in minutes of the day, shortly before the event. */
 export const PROJECTS_CLOCK = PROJECTS_EVENT.start - 20;
-/** How long the settings panel takes to show, and to go once Save is tapped. */
-const PANEL_FADE_MS = 140;
 /** How long a list cell or a picked option shows as hovered before its tap lands, as the pointer rests on it. */
 export const PROJECTS_HOVER_LEAD_MS = 420;
 /**
@@ -305,14 +303,7 @@ export function projectsOptionHovered(elapsed: number, picker: ProjectsScenePick
   return elapsed >= pick - PROJECTS_HOVER_LEAD_MS && elapsed < pick;
 }
 
-/** How far Project settings show, from 0 to 1: they open with the settings tap and close with the close button. */
-export function projectsSettingsShown(elapsed: number): number {
-  const shown = filmSpan(elapsed, B.settingsTap, B.settingsTap + PANEL_FADE_MS);
-  const gone = filmSpan(elapsed, B.settingsCloseTap, B.settingsCloseTap + PANEL_FADE_MS);
-  return shown * (1 - gone);
-}
-
-/** Whether Project settings are open, which marks the header's settings button as active. */
+/** Whether Project settings are open: they open with the settings tap and close with the close button, both at once, and mark the header's settings button as active. */
 export function projectsSettingsOpen(elapsed: number): boolean {
   return elapsed >= B.settingsTap && elapsed < B.settingsCloseTap;
 }
@@ -502,44 +493,6 @@ export function projectsEventPanelFrame(
       picker: null,
     },
     scroll: opened,
-  };
-}
-
-/** The scene's touches, each from 0 to 1 as it shows. */
-export interface ProjectsSceneTouches {
-  settings: number;
-  name: number;
-  color: number;
-  colorOption: number;
-  duration: number;
-  durationOption: number;
-  pomodoro: number;
-  pomodoroOption: number;
-  playlist: Record<ProjectsScenePhase, number>;
-  playlistOption: Record<ProjectsScenePhase, number>;
-  save: number;
-  close: number;
-  calendarTab: number;
-}
-
-/** The scene's touches at `elapsed`. */
-export function projectsTouches(elapsed: number): ProjectsSceneTouches {
-  const byPhase = (beat: "tap" | "pick") =>
-    Object.fromEntries(PROJECTS_PHASES.map((phase) => [phase, filmTap(elapsed, PICKER_TAPS[phase][beat])])) as Record<ProjectsScenePhase, number>;
-  return {
-    settings: filmTap(elapsed, B.settingsTap),
-    name: filmTap(elapsed, B.nameTap),
-    color: filmTap(elapsed, B.colorTap),
-    colorOption: filmTap(elapsed, B.colorPick),
-    duration: filmTap(elapsed, B.durationTap),
-    durationOption: filmTap(elapsed, B.durationPick),
-    pomodoro: filmTap(elapsed, B.pomodoroTap),
-    pomodoroOption: filmTap(elapsed, B.pomodoroPick),
-    playlist: byPhase("tap"),
-    playlistOption: byPhase("pick"),
-    save: filmTap(elapsed, B.settingsSaveTap),
-    close: filmTap(elapsed, B.settingsCloseTap),
-    calendarTab: filmTap(elapsed, B.calendarTap),
   };
 }
 

@@ -488,6 +488,13 @@ export const PROJECTS_CREATE_PRESS_MS = 140;
 /** The name the desktop pointer finds the Calendar's tab by. */
 export const PROJECTS_CALENDAR_TAB_TARGET = "projects-calendar-tab";
 
+/**
+ * The `data-cursor` names of the list's and the settings' content, which move as they scroll, for the phone's finger that
+ * swipes them.
+ */
+export const PROJECTS_LIST_CONTENT_TARGET = "projects-list-content";
+export const PROJECTS_SETTINGS_CONTENT_TARGET = "projects-settings-content";
+
 /** Where the pointer rests on the list as the welcome scenes on Projects and on tasks start. */
 export const PROJECTS_CURSOR_REST_ANCHOR = [0.6, 0.3] as const;
 

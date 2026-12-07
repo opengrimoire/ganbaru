@@ -9,15 +9,20 @@ import {
   cursorKeyboard,
   cursorRest,
   cursorRise,
+  cursorSwipe,
   WELCOME_CURSOR_SCROLL_OVERLAP_MS,
   type WelcomeCursorScript,
   type WelcomeCursorStop,
+  type WelcomeCursorSpan,
   type WelcomeKeyboardStop,
+  type WelcomeSwipeOptions,
+  type WelcomeSwipeStop,
 } from "./welcome-cursor";
 import { easeInOutCubic, filmCaretOn, filmSpan, filmTap, filmTyped } from "./welcome-film";
 import {
   PROJECTS_CURSOR_REST_ANCHOR,
   PROJECTS_HOVER_LEAD_MS,
+  PROJECTS_LIST_CONTENT_TARGET,
   type ProjectsScenePriority,
   type ProjectsSceneStatus,
   type ProjectsSceneTaskEntry,
@@ -64,19 +69,19 @@ export const TASKS_BEATS = {
   secondSubtaskTypeEnd: 6300,
   secondSubtaskSubmit: 6700,
   /** The list scrolls the new task's status into view, a tap opens its menu and closes the subtask field, and In progress is picked. */
-  statusScrollStart: 7000,
-  statusScrollEnd: 7500,
-  statusTap: 7900,
-  statusPick: 9200,
+  statusScrollStart: 7450,
+  statusScrollEnd: 7950,
+  statusTap: 8350,
+  statusPick: 9650,
   /** A tap on the first subtask's status, in the same column, opens its menu, and In progress is picked. */
-  subtaskStatusTap: 10100,
-  subtaskStatusPick: 11400,
+  subtaskStatusTap: 10550,
+  subtaskStatusPick: 11850,
   /** The list scrolls on to the task's priority, a tap opens its menu, and High is picked. */
-  priorityScrollStart: 11700,
-  priorityScrollEnd: 12200,
-  priorityTap: 12600,
-  priorityPick: 13900,
-  end: 15200,
+  priorityScrollStart: 12250,
+  priorityScrollEnd: 12750,
+  priorityTap: 13150,
+  priorityPick: 14450,
+  end: 15750,
 } as const;
 
 const B = TASKS_BEATS;
@@ -236,19 +241,37 @@ export function tasksTouches(elapsed: number): TasksSceneTouches {
   };
 }
 
+/** The list's sideways scrolls a person makes: on to the added task's status, then on to its priority. */
+const STATUS_SCROLL: WelcomeCursorSpan = { start: B.statusScrollStart, end: B.statusScrollEnd };
+const PRIORITY_SCROLL: WelcomeCursorSpan = { start: B.priorityScrollStart, end: B.priorityScrollEnd };
+
+/** Where on the list a phone's finger presses to swipe it sideways: toward its right, over its rows, so it drags left. */
+const LIST_SWIPE_ANCHOR: readonly [number, number] = [0.8, 0.35];
+
+/** A phone finger's flick of the list sideways through `scroll`, leaving for it as `wait` allows. */
+function listFlick(scroll: WelcomeCursorSpan, wait: Pick<WelcomeSwipeOptions, "after" | "minTravel">): WelcomeSwipeStop {
+  return cursorSwipe("projects-list", PROJECTS_LIST_CONTENT_TARGET, scroll, { anchor: LIST_SWIPE_ANCHOR, flick: true, ...wait });
+}
+
 /**
- * The cells' menus and options, the same for the pointer and the touch. A phone's finger coming back up from `keyboard`
- * for the first status also waits for the typing there to finish.
+ * The cells' menus and options, the same for the pointer and the touch. The desktop pointer opens each cell as the list
+ * scrolls it into view under the wheel. A phone's finger flicks the list sideways to each cell first, the first time
+ * as it comes back up from `keyboard` once the typing there has finished, and opens the cell once it has let go.
  */
 function cellStops(keyboard?: WelcomeKeyboardStop): WelcomeCursorStop[] {
-  const statusAfter = B.statusScrollEnd - WELCOME_CURSOR_SCROLL_OVERLAP_MS;
-  const statusWait = keyboard ? cursorRise(keyboard, statusAfter) : { after: statusAfter };
+  const statusFlick = keyboard ? listFlick(STATUS_SCROLL, cursorRise(keyboard)) : null;
+  const priorityFlick = keyboard ? listFlick(PRIORITY_SCROLL, { after: B.subtaskStatusPick }) : null;
+  const scrolled = (flick: WelcomeSwipeStop | null, scroll: WelcomeCursorSpan) => ({
+    after: flick ? flick.press.end : scroll.end - WELCOME_CURSOR_SCROLL_OVERLAP_MS,
+  });
   return [
-    cursorClick(TASKS_CELL_TARGETS.status, B.statusTap, { glyph: "pointer", ...statusWait }),
+    ...(statusFlick ? [statusFlick] : []),
+    cursorClick(TASKS_CELL_TARGETS.status, B.statusTap, { glyph: "pointer", ...scrolled(statusFlick, STATUS_SCROLL) }),
     cursorClick("tasks-status-option", B.statusPick),
     cursorClick(TASKS_CELL_TARGETS.subtaskStatus, B.subtaskStatusTap, { glyph: "pointer", after: B.statusPick }),
-    cursorClick("tasks-status-option", B.subtaskStatusPick, { busy: [{ start: B.priorityScrollStart, end: B.priorityScrollEnd }] }),
-    cursorClick(TASKS_CELL_TARGETS.priority, B.priorityTap, { glyph: "pointer", after: B.priorityScrollEnd - WELCOME_CURSOR_SCROLL_OVERLAP_MS }),
+    cursorClick("tasks-status-option", B.subtaskStatusPick, priorityFlick ? {} : { busy: [PRIORITY_SCROLL] }),
+    ...(priorityFlick ? [priorityFlick] : []),
+    cursorClick(TASKS_CELL_TARGETS.priority, B.priorityTap, { glyph: "pointer", ...scrolled(priorityFlick, PRIORITY_SCROLL) }),
     cursorClick("tasks-priority-option", B.priorityPick),
   ];
 }
@@ -280,8 +303,8 @@ const SUBTASKS_KEYBOARD = cursorKeyboard(B.subtaskAddTap, B.secondSubtaskSubmit)
 
 /**
  * The phone's touch through the scene, on the pointer's path: it drops out of view to the keyboard after each tap into
- * a field while its text is typed, and comes back up for the next tap once the typing has finished, so it is away
- * while the list scrolls to the first status.
+ * a field while its text is typed, and comes back up once the typing has finished to flick the list sideways to each
+ * cell before it opens it.
  */
 export const TASKS_TOUCH: WelcomeCursorScript = [
   cursorRest("projects-list", 0, { anchor: PROJECTS_CURSOR_REST_ANCHOR }),

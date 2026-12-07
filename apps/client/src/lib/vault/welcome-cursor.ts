@@ -209,6 +209,9 @@ export const WELCOME_TOUCH_SWIPE_GRIP_MS = 100;
  */
 export const WELCOME_TOUCH_FLICK_RELEASE = 0.5;
 
+/** A phone finger's swipe: a place it presses on, and the content it holds while pressed. */
+export type WelcomeSwipeStop = WelcomeCursorStop & Required<Pick<WelcomeCursorStop, "press" | "holds">>;
+
 /** Options for {@link cursorSwipe}. */
 export interface WelcomeSwipeOptions extends Pick<WelcomeCursorClickOptions, "anchor" | "rest" | "travel" | "after" | "minTravel" | "hides"> {
   /**
@@ -227,7 +230,7 @@ export interface WelcomeSwipeOptions extends Pick<WelcomeCursorClickOptions, "an
  * the drag stays in view, such as low on a list that scrolls down. A drag lets go as the scroll ends; a flick lets go
  * partway and the content glides on. The press looks as a tap's does.
  */
-export function cursorSwipe(target: string, content: string, scroll: WelcomeCursorSpan, options: WelcomeSwipeOptions = {}): WelcomeCursorStop {
+export function cursorSwipe(target: string, content: string, scroll: WelcomeCursorSpan, options: WelcomeSwipeOptions = {}): WelcomeSwipeStop {
   const { anchor, rest = WELCOME_CURSOR_REST_MS, travel = WELCOME_CURSOR_TRAVEL_MS, after, minTravel = WELCOME_CURSOR_MIN_TRAVEL_MS, hides, flick } = options;
   const pressStart = scroll.start - WELCOME_TOUCH_SWIPE_GRIP_MS;
   const release = flick ? scroll.start + (scroll.end - scroll.start) * WELCOME_TOUCH_FLICK_RELEASE : scroll.end;
@@ -244,10 +247,10 @@ export function cursorSwipes(
   content: string,
   scrolls: readonly WelcomeCursorSpan[],
   options: WelcomeSwipeOptions = {},
-): WelcomeCursorStop[] {
-  const stops: WelcomeCursorStop[] = [];
+): WelcomeSwipeStop[] {
+  const stops: WelcomeSwipeStop[] = [];
   for (const scroll of scrolls) {
-    const after = stops.at(-1)?.press?.end ?? options.after;
+    const after = stops.at(-1)?.press.end ?? options.after;
     stops.push(cursorSwipe(target, content, scroll, { ...options, after }));
   }
   return stops;

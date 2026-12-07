@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { expectTouchLeavesForTyping } from "./welcome-cursor.test-helpers";
+import { expectPressesOnTaps, expectTouchLeavesForTyping } from "./welcome-cursor.test-helpers";
 import { welcomeCursorFrame, welcomeCursorHovered, welcomeCursorScriptOrdered } from "./welcome-cursor";
 import { FILM_TAP_MS } from "./welcome-film";
-import { PROJECTS_PRIORITY_ORDER, PROJECTS_STATUS_ORDER } from "./welcome-projects-scene";
+import { PROJECTS_LIST_CONTENT_TARGET, PROJECTS_PRIORITY_ORDER, PROJECTS_STATUS_ORDER } from "./welcome-projects-scene";
 import {
   TASKS_BEATS,
   TASKS_CHEVRON_TURN_MS,
@@ -214,20 +214,26 @@ describe("welcome tasks scene", () => {
     expect(welcomeCursorHovered(TASKS_CURSOR, B.statusScrollStart)).toBe("tasks-subtask-add");
   });
 
-  it("presses with the desktop pointer and the phone's touch exactly as the touches show", () => {
-    expect(welcomeCursorScriptOrdered(TASKS_TOUCH)).toBe(true);
+  it("presses with the desktop pointer and the phone's touch exactly as the touches show, and the touch also flicks the list to each cell", () => {
     for (let elapsed = 0; elapsed <= B.end; elapsed += 10) {
       const touched = Math.max(...Object.values(tasksTouches(elapsed)));
       expect(welcomeCursorFrame(TASKS_CURSOR, elapsed).pressed, `at ${elapsed}`).toBeCloseTo(touched);
-      expect(welcomeCursorFrame(TASKS_TOUCH, elapsed).pressed, `at ${elapsed}`).toBeCloseTo(touched);
     }
+    const taps = [B.addTap, B.expandTap, B.subtaskAddTap, B.statusTap, B.statusPick, B.subtaskStatusTap, B.subtaskStatusPick, B.priorityTap, B.priorityPick];
+    expectPressesOnTaps(TASKS_TOUCH, taps, B.end, [
+      { content: PROJECTS_LIST_CONTENT_TARGET, scroll: { start: B.statusScrollStart, end: B.statusScrollEnd }, flick: true },
+      { content: PROJECTS_LIST_CONTENT_TARGET, scroll: { start: B.priorityScrollStart, end: B.priorityScrollEnd }, flick: true },
+    ]);
   });
 
-  it("drops the phone's touch out of view to the keyboard while the task and the subtasks are typed, and brings it back for the next tap", () => {
+  it("drops the phone's touch out of view to the keyboard while the task and the subtasks are typed, and brings it back to flick the list", () => {
     expectTouchLeavesForTyping(TASKS_TOUCH, [
       { start: B.taskTypeStart, end: B.taskSubmit },
       { start: B.firstSubtaskTypeStart, end: B.secondSubtaskSubmit },
     ]);
-    expect(TASKS_TOUCH.slice(-6)).toEqual(TASKS_CURSOR.slice(-6));
+    const keyboard = TASKS_TOUCH.findLastIndex((stop) => stop.below);
+    expect(TASKS_TOUCH[keyboard + 1]).toMatchObject({ target: "projects-list", holds: PROJECTS_LIST_CONTENT_TARGET });
+    const cells = (script: typeof TASKS_TOUCH) => script.filter((stop) => stop.press && !stop.holds).slice(-6).map((stop) => [stop.target, stop.press]);
+    expect(cells(TASKS_TOUCH)).toEqual(cells(TASKS_CURSOR));
   });
 });

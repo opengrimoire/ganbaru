@@ -137,8 +137,10 @@
     PROJECTS_TOUCH,
     PROJECTS_DEFAULT_MINUTES,
     PROJECTS_EVENT,
+    PROJECTS_LIST_CONTENT_TARGET,
     PROJECTS_PHASES,
     PROJECTS_PLAYLISTS,
+    PROJECTS_SETTINGS_CONTENT_TARGET,
     PROJECTS_PRESET,
     PROJECTS_PRIORITY_COLORS,
     PROJECTS_PRIORITY_ORDER,
@@ -1297,6 +1299,7 @@
       <div bind:this={listViewport} data-cursor="projects-list" class={cn("list-scroll relative min-h-0 flex-1 overflow-hidden", !mobileShell && "pr-2 pb-2")} style:--list-divider-left={contentStart}>
         <div
           bind:this={listContent}
+          data-cursor={PROJECTS_LIST_CONTENT_TARGET}
           class="flex w-max min-w-full flex-col gap-5 p-3"
           style:transform={listTransform}
         >
@@ -1585,6 +1588,7 @@
           <div bind:this={settingsViewport} data-cursor="projects-settings-scroll" class="relative min-h-0 flex-1 overflow-hidden">
             <div
               bind:this={settingsContent}
+              data-cursor={PROJECTS_SETTINGS_CONTENT_TARGET}
               class="relative flex flex-col gap-3 px-3 pt-1 pb-3"
               style:transform={settingsScrollPx > 0 ? `translateY(${-settingsScrollPx}px)` : undefined}
             >

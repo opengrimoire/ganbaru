@@ -5,9 +5,11 @@
   import Pin from "@lucide/svelte/icons/pin";
   import PinOff from "@lucide/svelte/icons/pin-off";
   import RotateCcw from "@lucide/svelte/icons/rotate-ccw";
+  import Square from "@lucide/svelte/icons/square";
   import Trash2 from "@lucide/svelte/icons/trash";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { getQuickNoteColor } from "$lib/quick-notes/colors";
+  import { partitionChecklist } from "$lib/quick-notes/checklist";
   import type { EventColor } from "$lib/calendar/types";
   import type { QuickNote, QuickNotesCollection, QuickNoteTag } from "$lib/quick-notes/types";
   import type { Theme } from "$lib/themes";
@@ -63,10 +65,20 @@
   const { t } = getLocalization();
   const colors = $derived(getQuickNoteColor(note.color, theme));
   const tag = $derived(tags.find((candidate) => candidate.id === note.tagId) ?? null);
+  /** Number of unchecked items a card lists before it hints at more. */
+  const PREVIEW_ITEMS = 8;
   /** An image-only note shows just its mosaic; any other note keeps its text area, even when empty. */
   const hasText = $derived(
-    note.hasConflict || tag !== null || note.title.length > 0 || note.runs.length > 0 || note.images.length === 0,
+    note.hasConflict
+      || tag !== null
+      || note.title.length > 0
+      || note.runs.length > 0
+      || note.checklistSize > 0
+      || note.images.length === 0,
   );
+  /** Unchecked items the card lists, which a listed note already limits and an opened note may not. */
+  const previewItems = $derived(partitionChecklist(note.checklist).unchecked.slice(0, PREVIEW_ITEMS));
+  const moreUnchecked = $derived(note.checklistSize - note.checklistChecked > previewItems.length);
   const surfaceStyle = $derived(`--quick-card-bg: ${colors.bg}; --quick-card-fg: ${colors.text};`);
   const actionClass = "flex size-7 items-center justify-center rounded-md transition-colors hover:bg-black/10 aria-expanded:bg-black/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-current dark:hover:bg-white/10 dark:aria-expanded:bg-white/10";
   function handleReorderKeydown(event: KeyboardEvent): void {
@@ -95,7 +107,7 @@
     {#if hasText}
       <span class={`block px-3.5 pt-3 ${mobileLayout ? "pb-3" : "pb-2"}`}>
         {#if note.hasConflict || tag}
-          <span class={`flex max-w-full flex-wrap items-center gap-1 ${note.title || note.runs.length > 0 ? "mb-1.5" : ""}`}>
+          <span class={`flex max-w-full flex-wrap items-center gap-1 ${note.title || note.runs.length > 0 || note.checklistSize > 0 ? "mb-1.5" : ""}`}>
             {#if note.hasConflict}
               <span class="inline-flex items-center gap-1 rounded-md bg-black/8 px-1.5 py-0.5 text-[0.65rem] font-medium dark:bg-white/10" title={t("quickNotes.conflict.cardHint")}>
                 <GitCompareArrows class="size-3" strokeWidth={1.75} aria-hidden="true" />{t("quickNotes.conflict.badge")}
@@ -114,6 +126,20 @@
               <span class="quick-note-fade pointer-events-none absolute inset-x-0 bottom-0 h-12"></span>
             {/if}
           </div>
+        {/if}
+        {#if note.checklistSize > 0}
+          <span class={["block text-[0.82rem] leading-relaxed", note.runs.length > 0 && "mt-1.5"]}>
+            {#each previewItems as item (item.id)}
+              <span class="flex items-start gap-2">
+                <Square class="mt-[0.3rem] size-3.5 shrink-0 opacity-60" strokeWidth={1.5} aria-hidden="true" />
+                <span class="line-clamp-3 min-w-0 wrap-break-word">{item.text}</span>
+              </span>
+            {/each}
+            {#if moreUnchecked}<span class="block pl-5.5 opacity-60" aria-hidden="true">…</span>{/if}
+            {#if note.checklistChecked > 0}
+              <span class="mt-0.5 block opacity-70">{t("quickNotes.checklist.moreChecked", note.checklistChecked)}</span>
+            {/if}
+          </span>
         {/if}
       </span>
     {/if}

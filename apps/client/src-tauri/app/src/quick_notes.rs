@@ -3,11 +3,11 @@
 //! access before calling it.
 
 use ganbaru_quick_notes::{
-    QuickNoteConflictError, QuickNoteConflictRead, QuickNoteConflictResolution,
-    QuickNoteConflictResolved, QuickNotePinRequest, QuickNoteRead, QuickNoteReorderRequest,
-    QuickNoteRevisionRequest, QuickNoteTagError, QuickNoteTagRead, QuickNoteTagReorder,
-    QuickNoteTagWrite, QuickNoteUpdate, QuickNoteWrite, QuickNoteWriteError, QuickNotesListRequest,
-    QuickNotesTrashPurge, QuickNotesWindow, tags,
+    QuickNoteChecklistItem, QuickNoteChecklistSave, QuickNoteConflictError, QuickNoteConflictRead,
+    QuickNoteConflictResolution, QuickNoteConflictResolved, QuickNotePinRequest, QuickNoteRead,
+    QuickNoteReorderRequest, QuickNoteRevisionRequest, QuickNoteTagError, QuickNoteTagRead,
+    QuickNoteTagReorder, QuickNoteTagWrite, QuickNoteUpdate, QuickNoteWrite, QuickNoteWriteError,
+    QuickNotesListRequest, QuickNotesTrashPurge, QuickNotesWindow, tags,
 };
 use tauri::{AppHandle, Runtime};
 
@@ -65,6 +65,17 @@ pub async fn quick_notes_update<R: Runtime>(
 ) -> Result<QuickNoteRead, QuickNoteWriteError> {
     let pool = connect_sqlite(app, db_url).await?;
     ganbaru_quick_notes::update_from_pool(&pool, note).await
+}
+
+/// Merges an editor's checklist change into the stored items and returns them.
+#[tauri::command]
+pub async fn quick_notes_save_checklist<R: Runtime>(
+    app: AppHandle<R>,
+    db_url: String,
+    request: QuickNoteChecklistSave,
+) -> Result<Vec<QuickNoteChecklistItem>, String> {
+    let pool = connect_sqlite(app, db_url).await?;
+    ganbaru_quick_notes::save_checklist_from_pool(&pool, request).await
 }
 
 #[tauri::command]

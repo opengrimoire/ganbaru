@@ -132,7 +132,11 @@ export const vaultSetup = {
       gift: { title: "Regalo para Ana", body: "Mencionó una clase de cerámica." },
       passport: { title: "Pasaporte y vuelos", body: "Renovar el pasaporte antes de mayo." },
       pitch: { title: "Idea de pódcast", body: "Entrevistas cortas a personas que cambiaron de carrera." },
-      packing: { title: "Qué llevar", body: "Adaptador, protector solar y zapatos cómodos." },
+      packing: {
+        title: "Qué llevar",
+        body: "Para la semana en Lisboa.",
+        items: { adapter: "Adaptador de corriente", sunscreen: "Protector solar", shoes: "Zapatos cómodos" },
+      },
       dentist: { title: "Llamar al dentista", body: "Preguntar por un jueves en la mañana." },
       hotel: { title: "Hotel en Lisboa", body: "Cerca del río, con desayuno incluido." },
       plants: { title: "Idea de app", body: "Un recordatorio de riego que revisa el clima." },

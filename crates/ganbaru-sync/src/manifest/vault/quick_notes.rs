@@ -1,4 +1,4 @@
-//! Quick notes tables: tags (table 1) and notes (table 2).
+//! Quick notes tables: tags (table 1), notes (table 2), and checklist items (table 3).
 
 use ganbaru_sync_contracts::{GroupId, TableId};
 
@@ -6,12 +6,12 @@ use crate::assets::AssetClass;
 
 use crate::domains::quick_notes::{
     MAX_BACKGROUND_CHARS, MAX_BODY_CHARS, MAX_CONTENT_TYPE_CHARS, MAX_IMAGE_BYTES,
-    MAX_IMAGE_DIMENSION, MAX_IMAGES, MAX_RUNS, SHA256_HEX_CHARS,
+    MAX_IMAGE_DIMENSION, MAX_IMAGES, MAX_ITEM_CHARS, MAX_RUNS, SHA256_HEX_CHARS,
 };
 use crate::manifest::{
     Collation, ColumnSpec, ColumnType, Deletion, DomainManifest, DomainTrigger, GroupSpec,
     GroupStorage, LocalColumn, MergeKind, OnDelete, OwnedBound, OwnedCodec, OwnedOrder, OwnedTable,
-    Resolution, RowKeyRule, TableIdRange, TableSpec, TriggerPolicy, group_id,
+    ReferenceColumn, Resolution, RowKeyRule, TableIdRange, TableSpec, TriggerPolicy, group_id,
 };
 
 /// Domain name for Quick notes.
@@ -24,6 +24,8 @@ pub const ADAPTER: &str = "quick_notes";
 pub const TAGS_TABLE: TableId = TableId(1);
 /// `quick_notes`.
 pub const NOTES_TABLE: TableId = TableId(2);
+/// `quick_note_checklist_items`.
+pub const ITEMS_TABLE: TableId = TableId(3);
 /// Owned text runs of a note body.
 pub const RUNS_OWNED: &str = "quick_note_text_runs";
 /// Owned image references of a note.
@@ -69,6 +71,20 @@ pub mod note_group {
     pub const IMAGES: GroupId = group_id(8);
     /// `background`, the name of a design drawn behind the note.
     pub const BACKGROUND: GroupId = group_id(9);
+}
+
+/// Checklist item field groups.
+pub mod item_group {
+    use super::{GroupId, group_id};
+
+    /// `note_id`, the note the item belongs to.
+    pub const NOTE: GroupId = group_id(0);
+    /// `text`.
+    pub const TEXT: GroupId = group_id(1);
+    /// `checked`.
+    pub const CHECKED: GroupId = group_id(2);
+    /// `order_key`.
+    pub const ORDER: GroupId = group_id(3);
 }
 
 const fn plain(
@@ -310,6 +326,45 @@ const NOTE_GROUPS: [GroupSpec; 10] = [
     ),
 ];
 
+/// Items merge field by field, so a check on one device and an edit of the same item's text on
+/// another both survive, and concurrent edits of one item's text keep the latest write.
+const ITEM_GROUPS: [GroupSpec; 4] = [
+    GroupSpec {
+        references: &[ReferenceColumn {
+            column: "note_id",
+            table: NOTES_TABLE,
+            on_delete: OnDelete::Cascade,
+        }],
+        ..plain(
+            item_group::NOTE,
+            "note",
+            MergeKind::Immutable,
+            &[ColumnSpec {
+                name: "note_id",
+                ty: ColumnType::RowKey,
+            }],
+        )
+    },
+    plain(
+        item_group::TEXT,
+        "text",
+        MergeKind::Register,
+        &[ColumnSpec {
+            name: "text",
+            ty: ColumnType::Text {
+                max_chars: MAX_ITEM_CHARS,
+            },
+        }],
+    ),
+    plain(
+        item_group::CHECKED,
+        "checked",
+        MergeKind::Register,
+        &[flag("checked")],
+    ),
+    plain(item_group::ORDER, "order", MergeKind::Position, ORDER_KEY),
+];
+
 /// `quick_note_tags`.
 pub const TAGS: TableSpec = TableSpec {
     id: TAGS_TABLE,
@@ -381,6 +436,39 @@ pub const NOTES: TableSpec = TableSpec {
     creator_bound: false,
 };
 
+/// `quick_note_checklist_items`.
+pub const ITEMS: TableSpec = TableSpec {
+    id: ITEMS_TABLE,
+    name: "quick_note_checklist_items",
+    key_column: "id",
+    groups: &ITEM_GROUPS,
+    local_columns: &[],
+    derived_columns: &[],
+    hook_columns: &[],
+    key_derived_columns: &[],
+    revision_column: None,
+    resolutions: &[],
+    redirects: false,
+    adapter: None,
+    triggers: &[
+        search_trigger("quick_note_checklist_items_search_delete"),
+        search_trigger("quick_note_checklist_items_search_insert"),
+        search_trigger("quick_note_checklist_items_search_update"),
+    ],
+    derived_key: None,
+    tree: None,
+    acyclic: None,
+    publish_when: None,
+    published_with: None,
+    key_parent: None,
+    owner: None,
+    holds_deletes: false,
+    key_rule: RowKeyRule::Any,
+    deletion: Deletion::Ordinary,
+    retained: None,
+    creator_bound: false,
+};
+
 /// A full-text index trigger, which keeps `quick_notes_search_fts` in step with every write.
 const fn search_trigger(name: &'static str) -> DomainTrigger {
     DomainTrigger {
@@ -399,7 +487,7 @@ pub const IMAGES_CLASS: AssetClass = AssetClass {
 pub const DOMAIN: DomainManifest = DomainManifest {
     name: DOMAIN_NAME,
     table_ids: TableIdRange { first: 1, last: 15 },
-    tables: &[TAGS, NOTES],
+    tables: &[TAGS, NOTES, ITEMS],
     derived: &["quick_notes_search_fts"],
     local: &[],
     engine: &[],

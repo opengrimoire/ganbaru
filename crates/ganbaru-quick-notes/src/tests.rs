@@ -1021,3 +1021,164 @@ fn restoring_a_recovered_note_keeps_a_known_background_only() {
         assert_eq!(restored, [Some("leaves".to_string()), None]);
     });
 }
+
+fn checklist_item(id: &str, text: &str, checked: bool) -> QuickNoteChecklistItem {
+    QuickNoteChecklistItem {
+        id: id.to_string(),
+        text: text.to_string(),
+        checked,
+    }
+}
+
+async fn save_checklist(
+    pool: &SqlitePool,
+    note_id: &str,
+    base: &[QuickNoteChecklistItem],
+    items: &[QuickNoteChecklistItem],
+) -> Result<Vec<QuickNoteChecklistItem>, String> {
+    save_checklist_from_pool(
+        pool,
+        QuickNoteChecklistSave {
+            note_id: note_id.to_string(),
+            base: base.to_vec(),
+            items: items.to_vec(),
+        },
+    )
+    .await
+}
+
+async fn search_ids(pool: &SqlitePool, query: &str) -> Vec<String> {
+    let mut request = list_request(QuickNotesCollection::Active, None);
+    request.query = Some(query.to_string());
+    list_window_from_pool(pool, request)
+        .await
+        .unwrap()
+        .notes
+        .into_iter()
+        .map(|note| note.id)
+        .collect()
+}
+
+#[test]
+fn checklist_saves_merge_a_stale_editor_without_bumping_the_revision() {
+    block_on(async {
+        let pool = pool().await;
+        let created = create(&pool, "list", "").await;
+        let first = [
+            checklist_item("a", "milk", false),
+            checklist_item("b", "eggs", false),
+        ];
+        let stored = save_checklist(&pool, "list", &[], &first).await.unwrap();
+        assert_eq!(stored, first);
+
+        // Another window checks milk while this one, still on the first items, renames eggs.
+        let checked = [
+            checklist_item("a", "milk", true),
+            checklist_item("b", "eggs", false),
+        ];
+        save_checklist(&pool, "list", &first, &checked)
+            .await
+            .unwrap();
+        let renamed = [
+            checklist_item("a", "milk", false),
+            checklist_item("b", "free range eggs", false),
+        ];
+        let merged = save_checklist(&pool, "list", &first, &renamed)
+            .await
+            .unwrap();
+        assert_eq!(
+            merged,
+            [
+                checklist_item("a", "milk", true),
+                checklist_item("b", "free range eggs", false),
+            ]
+        );
+
+        let read = load_note_from_pool(&pool, "list").await.unwrap();
+        assert_eq!(read.checklist, merged);
+        assert_eq!((read.checklist_size, read.checklist_checked), (2, 1));
+        assert_eq!(read.revision, created.revision);
+    });
+}
+
+#[test]
+fn checklist_saves_refuse_trashed_notes_and_oversized_lists() {
+    block_on(async {
+        let pool = pool().await;
+        create(&pool, "list", "").await;
+        let too_many = (0..=ganbaru_sync::domains::quick_notes::MAX_ITEMS)
+            .map(|index| checklist_item(&format!("item-{index}"), "", false))
+            .collect::<Vec<_>>();
+        assert!(save_checklist(&pool, "list", &[], &too_many).await.is_err());
+
+        trash_from_pool(&pool, &revision("list", 1)).await.unwrap();
+        let item = [checklist_item("a", "milk", false)];
+        assert!(save_checklist(&pool, "list", &[], &item).await.is_err());
+        assert!(save_checklist(&pool, "missing", &[], &item).await.is_err());
+    });
+}
+
+#[test]
+fn listed_notes_carry_a_short_preview_of_unchecked_items_with_full_counts() {
+    block_on(async {
+        let pool = pool().await;
+        create(&pool, "list", "").await;
+        let mut items = (0..10)
+            .map(|index| checklist_item(&format!("open-{index:02}"), &"x".repeat(300), false))
+            .collect::<Vec<_>>();
+        items.insert(1, checklist_item("done-a", "done", true));
+        items.push(checklist_item("done-b", "done", true));
+        save_checklist(&pool, "list", &[], &items).await.unwrap();
+
+        let window = list_window_from_pool(&pool, list_request(QuickNotesCollection::Active, None))
+            .await
+            .unwrap();
+        let listed = &window.notes[0];
+        assert_eq!(listed.checklist.len(), 8);
+        assert!(listed.checklist.iter().all(|item| !item.checked));
+        assert!(
+            listed
+                .checklist
+                .iter()
+                .all(|item| item.text.chars().count() <= 200)
+        );
+        assert_eq!(listed.checklist[0].id, "open-00");
+        assert_eq!(listed.checklist[1].id, "open-01");
+        assert_eq!((listed.checklist_size, listed.checklist_checked), (12, 2));
+
+        let read = load_note_from_pool(&pool, "list").await.unwrap();
+        assert_eq!(read.checklist.len(), 12);
+        assert_eq!(read.checklist[0].text.chars().count(), 300);
+    });
+}
+
+#[test]
+fn search_finds_item_text_and_deleting_the_note_removes_items_and_search_rows() {
+    block_on(async {
+        let pool = pool().await;
+        create(&pool, "list", "weekly shop").await;
+        let items = [checklist_item("a", "zucchini", false)];
+        save_checklist(&pool, "list", &[], &items).await.unwrap();
+        assert_eq!(search_ids(&pool, "zucchini").await, ["list"]);
+        assert_eq!(search_ids(&pool, "weekly").await, ["list"]);
+
+        let renamed = [checklist_item("a", "aubergine", false)];
+        save_checklist(&pool, "list", &items, &renamed)
+            .await
+            .unwrap();
+        assert!(search_ids(&pool, "zucchini").await.is_empty());
+        assert_eq!(search_ids(&pool, "aubergine").await, ["list"]);
+
+        trash_from_pool(&pool, &revision("list", 1)).await.unwrap();
+        delete_permanently_from_pool(&pool, "list").await.unwrap();
+        let remaining: (i64, i64) = sqlx::query_as(
+            "SELECT
+               (SELECT COUNT(*) FROM quick_note_checklist_items WHERE note_id = 'list'),
+               (SELECT COUNT(*) FROM quick_notes_search_fts WHERE note_id = 'list')",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(remaining, (0, 0));
+    });
+}

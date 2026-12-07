@@ -185,6 +185,10 @@ pub const BACKGROUND_DESIGNS: [&str; 9] = [
 ];
 /// Characters a stored background design name may have, with room for designs added later.
 pub const MAX_BACKGROUND_CHARS: usize = 32;
+/// Characters in one checklist item.
+pub const MAX_ITEM_CHARS: usize = 2_000;
+/// Checklist items one note may hold.
+pub const MAX_ITEMS: usize = 500;
 /// Characters of the longest content type in [`IMAGE_CONTENT_TYPES`].
 pub const MAX_CONTENT_TYPE_CHARS: usize = {
     let mut longest = 0;

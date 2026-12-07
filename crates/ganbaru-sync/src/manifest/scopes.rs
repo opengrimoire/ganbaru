@@ -548,6 +548,7 @@ const MESSAGE_PART: WriteRule = COMMENT.append_only().parent_author();
 pub const QUICK_NOTES: &[TableScope] = &[
     personal(quick_notes::TAGS_TABLE),
     personal(quick_notes::NOTES_TABLE),
+    personal(quick_notes::ITEMS_TABLE),
 ];
 
 /// Portable preferences stay personal.

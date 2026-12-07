@@ -751,6 +751,7 @@ commands.allow = [
   "quick_notes_reorder_tag",
   "quick_notes_resolve_conflict",
   "quick_notes_restore",
+  "quick_notes_save_checklist",
   "quick_notes_set_pinned",
   "quick_notes_trash",
   "quick_notes_unarchive",

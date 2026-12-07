@@ -14,11 +14,16 @@ use ring::rand::{SecureRandom, SystemRandom};
 use serde::{Deserialize, Serialize};
 use sqlx::{Connection, FromRow, QueryBuilder, Sqlite, SqliteConnection, SqlitePool, Transaction};
 
+mod checklist;
 mod conflicts;
 pub mod images;
 mod order;
 pub mod tags;
 
+use checklist::{Checklist, load_checklists};
+pub use checklist::{
+    QuickNoteChecklistItem, QuickNoteChecklistSave, save_from_pool as save_checklist_from_pool,
+};
 pub use conflicts::{
     QuickNoteConflictError, QuickNoteConflictRead, QuickNoteConflictResolution,
     QuickNoteConflictResolved, conflict_from_pool, resolve_from_pool,
@@ -183,6 +188,12 @@ pub struct QuickNoteRead {
     runs: Vec<QuickNoteTextRun>,
     preview_truncated: bool,
     images: Vec<QuickNoteImage>,
+    /// Checklist items in list order; a card preview carries only the first unchecked items.
+    checklist: Vec<QuickNoteChecklistItem>,
+    /// Checklist items the note holds.
+    checklist_size: usize,
+    /// Checked checklist items the note holds.
+    checklist_checked: usize,
     color: i64,
     /// The design drawn behind the note, or none for the note color alone.
     background: Option<String>,
@@ -385,6 +396,7 @@ fn read_note(
     mut row: QuickNoteRow,
     runs: Vec<QuickNoteTextRun>,
     images: Vec<QuickNoteImage>,
+    checklist: Checklist,
     preview: bool,
 ) -> QuickNoteRead {
     let (runs, preview_truncated) = if preview {
@@ -400,6 +412,9 @@ fn read_note(
         runs,
         preview_truncated,
         images,
+        checklist: checklist.items,
+        checklist_size: checklist.size,
+        checklist_checked: checklist.checked,
         color: row.color,
         background: row.background,
         tag_id: row.tag_id,
@@ -442,10 +457,15 @@ pub async fn load_note_from_pool(pool: &SqlitePool, id: &str) -> Result<QuickNot
         .await?
         .remove(id)
         .unwrap_or_default();
+    let checklist = load_checklists(pool, &ids, false)
+        .await?
+        .remove(id)
+        .unwrap_or_default();
     Ok(read_note(
         row,
         read_runs(rows).remove(id).unwrap_or_default(),
         images,
+        checklist,
         false,
     ))
 }
@@ -629,12 +649,14 @@ pub async fn list_window_from_pool(
     let ids = rows.iter().map(|row| row.id.clone()).collect::<Vec<_>>();
     let mut runs = read_runs(load_run_rows(pool, &ids).await?);
     let mut images = load_images(pool, &ids).await?;
+    let mut checklists = load_checklists(pool, &ids, true).await?;
     let notes = rows
         .into_iter()
         .map(|row| {
             let note_runs = runs.remove(&row.id).unwrap_or_default();
             let note_images = images.remove(&row.id).unwrap_or_default();
-            read_note(row, note_runs, note_images, true)
+            let checklist = checklists.remove(&row.id).unwrap_or_default();
+            read_note(row, note_runs, note_images, checklist, true)
         })
         .collect();
     Ok(QuickNotesWindow { notes, next_cursor })

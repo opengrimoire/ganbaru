@@ -46,6 +46,11 @@ function fieldEqual(field: QuickNoteEditableField, left: QuickNoteEditableFields
   return left[field] === right[field];
 }
 
+/** Whether two notes hold the same value in every editable field. */
+export function quickNoteFieldsEqual(left: QuickNoteEditableFields, right: QuickNoteEditableFields): boolean {
+  return EDITABLE_FIELDS.every((field) => fieldEqual(field, left, right));
+}
+
 /** Copies the editable fields of a note. */
 export function quickNoteEditableFields(note: QuickNoteEditableFields): QuickNoteEditableFields {
   return {

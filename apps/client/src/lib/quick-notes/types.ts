@@ -8,6 +8,10 @@ export const QUICK_NOTE_TAG_LIMIT = 9;
 export const QUICK_NOTE_TAG_NAME_MAX_CHARS = 40;
 export const QUICK_NOTE_ORDER_KEY_MAX_CHARS = 128;
 export const QUICK_NOTE_IMAGE_LIMIT = 24;
+/** Checklist items one note may hold, matching the native limit. */
+export const QUICK_NOTE_CHECKLIST_LIMIT = 500;
+/** Characters in one checklist item, matching the native limit. */
+export const QUICK_NOTE_CHECKLIST_ITEM_MAX_CHARS = 2_000;
 export const QUICK_NOTE_IMAGE_MAX_BYTES = 25 * 1024 * 1024;
 /** Designs a note may draw behind its content, in the order the picker offers them. */
 export const QUICK_NOTE_BACKGROUNDS = Object.freeze([
@@ -62,6 +66,13 @@ export interface QuickNoteTextRun {
   underline: boolean;
 }
 
+/** One checklist item of a note. */
+export interface QuickNoteChecklistItem {
+  id: string;
+  text: string;
+  checked: boolean;
+}
+
 export interface QuickNote {
   id: string;
   title: string;
@@ -69,6 +80,12 @@ export interface QuickNote {
   runs: QuickNoteTextRun[];
   previewTruncated: boolean;
   images: QuickNoteImage[];
+  /** Checklist items in list order; a card preview carries only the first unchecked items. */
+  checklist: QuickNoteChecklistItem[];
+  /** Checklist items the note holds. */
+  checklistSize: number;
+  /** Checked checklist items the note holds. */
+  checklistChecked: number;
   color: EventColor;
   /** Design drawn behind the note, or null for the note color alone. */
   background: QuickNoteBackground | null;

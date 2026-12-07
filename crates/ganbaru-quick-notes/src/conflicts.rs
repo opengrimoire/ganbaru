@@ -328,6 +328,7 @@ async fn insert_copy(
         QuickNoteConflictField::Images => copy.images = images_from_value(value)?,
     }
     insert_note(tx, &copy).await?;
+    crate::checklist::copy_items(tx, id, &copy.id).await?;
     Ok(copy.id)
 }
 

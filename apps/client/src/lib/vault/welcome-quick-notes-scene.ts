@@ -36,12 +36,19 @@ export type QuickNotesSceneNote =
   | "recipe"
   | "museum";
 
-/** A note as the scene starts: its tag, its own color while it has none (the default color when null), and its background design, if any. */
+/** The items of the scene's checklist, by the keys of their text. */
+export type QuickNotesSceneChecklistItem = "adapter" | "sunscreen" | "shoes";
+
+/**
+ * A note as the scene starts: its tag, its own color while it has none (the default color when null), its background
+ * design, if any, and its checklist items, if any, after its body.
+ */
 export interface QuickNotesSceneCard {
   key: QuickNotesSceneNote;
   tag: QuickNotesSceneTag | null;
   tone: QuickNotesSceneTone | null;
   background?: QuickNoteBackground;
+  checklist?: readonly { item: QuickNotesSceneChecklistItem; checked: boolean }[];
 }
 
 /** The notes in their order, which places the Trip notes apart, so the filter brings them together. */
@@ -49,7 +56,16 @@ export const QUICK_NOTES_CAST: readonly QuickNotesSceneCard[] = [
   { key: "gift", tag: null, tone: "accent", background: "confetti" },
   { key: "passport", tag: null, tone: null },
   { key: "pitch", tag: "ideas", tone: "ideas" },
-  { key: "packing", tag: "trip", tone: "trip" },
+  {
+    key: "packing",
+    tag: "trip",
+    tone: "trip",
+    checklist: [
+      { item: "adapter", checked: true },
+      { item: "sunscreen", checked: false },
+      { item: "shoes", checked: false },
+    ],
+  },
   { key: "dentist", tag: "health", tone: "health" },
   { key: "hotel", tag: null, tone: null },
   { key: "plants", tag: "ideas", tone: "ideas" },

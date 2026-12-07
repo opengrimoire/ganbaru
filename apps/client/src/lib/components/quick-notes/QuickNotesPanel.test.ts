@@ -35,6 +35,9 @@ const note: QuickNote = {
   createdAt: "2026-11-20T10:00:00.000Z",
   updatedAt: "2026-11-20T10:00:00.000Z",
   hasConflict: false,
+  checklist: [],
+  checklistSize: 0,
+  checklistChecked: 0,
 };
 
 describe("QuickNotesPanel", () => {

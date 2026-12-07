@@ -22,6 +22,12 @@ table 2 quick_notes replicated key id rule any
   group 9 register recoverable background:optional_text(..=32)
   check pinned,archived,trashed_at within 5
   scope personal
+table 3 quick_note_checklist_items replicated key id rule any
+  group 0 immutable note_id:row_key->2:cascade
+  group 1 register text:text(..=2000)
+  group 2 register checked:flag
+  group 3 position order_key:order_key
+  scope personal
 table 16 vault_preferences replicated key key rule any
   derived key exists 2 inputs 
   group 0 register value:text(..=65536)

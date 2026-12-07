@@ -7,6 +7,7 @@ import { encodeBase64 } from "$lib/utils/base64";
 import type {
   QuickNote,
   QuickNoteBackground,
+  QuickNoteChecklistItem,
   QuickNoteConflict,
   QuickNoteConflictField,
   QuickNoteConflictGroup,
@@ -116,6 +117,27 @@ function mapImages(value: unknown, label: string): QuickNoteImage[] {
   return value.map((image, index) => mapQuickNoteImage(image, `${label}[${index}]`));
 }
 
+/** Validates one checklist item from the native side. */
+export function mapQuickNoteChecklistItem(value: unknown, label = "quick note checklist item"): QuickNoteChecklistItem {
+  const row = record(value, label);
+  return {
+    id: string(row.id, `${label}.id`),
+    text: string(row.text, `${label}.text`),
+    checked: boolean(row.checked, `${label}.checked`),
+  };
+}
+
+function mapChecklist(value: unknown, label: string): QuickNoteChecklistItem[] {
+  if (!Array.isArray(value)) throw new Error(`${label} must be an array`);
+  return value.map((item, index) => mapQuickNoteChecklistItem(item, `${label}[${index}]`));
+}
+
+function count(value: unknown, label: string): number {
+  const number = integer(value, label);
+  if (number < 0) throw new Error(`${label} must not be negative`);
+  return number;
+}
+
 export function mapQuickNote(value: unknown): QuickNote {
   const row = record(value, "quick note");
   if (!Array.isArray(row.runs)) throw new Error("quick note.runs must be an array");
@@ -128,6 +150,9 @@ export function mapQuickNote(value: unknown): QuickNote {
     runs: row.runs.map((run, index) => mapRun(run, `quick note.runs[${index}]`)),
     previewTruncated: boolean(row.previewTruncated, "quick note.previewTruncated"),
     images: mapImages(row.images, "quick note.images"),
+    checklist: mapChecklist(row.checklist, "quick note.checklist"),
+    checklistSize: count(row.checklistSize, "quick note.checklistSize"),
+    checklistChecked: count(row.checklistChecked, "quick note.checklistChecked"),
     color,
     background: mapQuickNoteBackground(row.background, "quick note.background"),
     tagId: nullableString(row.tagId, "quick note.tagId"),
@@ -189,6 +214,22 @@ export function createQuickNote(note: QuickNoteCreate): Promise<QuickNote> {
 
 export function updateQuickNote(note: QuickNoteUpdate): Promise<QuickNote> {
   return invokeNote("quick_notes_update", { note });
+}
+
+/**
+ * Merges an editor's checklist change, from the items it last read to the items it shows, into
+ * the stored items and returns them as stored.
+ */
+export async function saveQuickNoteChecklist(
+  noteId: string,
+  base: readonly QuickNoteChecklistItem[],
+  items: readonly QuickNoteChecklistItem[],
+): Promise<QuickNoteChecklistItem[]> {
+  const value = await invoke<unknown>("quick_notes_save_checklist", {
+    dbUrl: await ensureDbUrl(),
+    request: { noteId, base, items },
+  });
+  return mapChecklist(value, "quick note checklist");
 }
 
 export function setQuickNotePinned(request: QuickNoteRevisionRequest, pinned: boolean): Promise<QuickNote> {

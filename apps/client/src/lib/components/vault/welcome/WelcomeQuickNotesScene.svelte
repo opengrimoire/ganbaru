@@ -26,11 +26,13 @@
   import EllipsisVertical from "@lucide/svelte/icons/ellipsis-vertical";
   import ImagePlus from "@lucide/svelte/icons/image-plus";
   import Italic from "@lucide/svelte/icons/italic";
+  import ListChecks from "@lucide/svelte/icons/list-checks";
   import Palette from "@lucide/svelte/icons/palette";
   import Pin from "@lucide/svelte/icons/pin";
   import Plus from "@lucide/svelte/icons/plus";
   import Redo2 from "@lucide/svelte/icons/redo-2";
   import Search from "@lucide/svelte/icons/search";
+  import Square from "@lucide/svelte/icons/square";
   import Tag from "@lucide/svelte/icons/tag";
   import Trash2 from "@lucide/svelte/icons/trash-2";
   import Undo2 from "@lucide/svelte/icons/undo-2";
@@ -72,6 +74,7 @@
     quickNotesSceneColors,
     quickNotesTripProgress,
     type QuickNotesSceneCard,
+    type QuickNotesSceneChecklistItem,
     type QuickNotesSceneNote,
     type QuickNotesSceneTag,
     type QuickNotesSceneTone,
@@ -389,6 +392,10 @@
     return t(`vaultSetup.quickNotes.notes.${key}.${part}`);
   }
 
+  function checklistText(item: QuickNotesSceneChecklistItem): string {
+    return t(`vaultSetup.quickNotes.notes.packing.items.${item}`);
+  }
+
   /**
    * An element's place within `ancestor`, in the ancestor's logical pixels, so the scene's scale and any transform the two
    * share do not count.
@@ -439,6 +446,19 @@
       {/if}
       <span class="mb-1.5 block wrap-break-word text-[0.92rem] font-semibold leading-snug">{noteText(card.key, "title")}</span>
       <span class="block text-[0.82rem] leading-relaxed">{noteText(card.key, "body")}</span>
+      {#if card.checklist}
+        {@const checked = card.checklist.filter((entry) => entry.checked).length}
+        <!-- A checklist lists its unchecked items and counts the checked ones, as the card draws it. -->
+        <span class="mt-1.5 block text-[0.82rem] leading-relaxed">
+          {#each card.checklist.filter((entry) => !entry.checked) as entry (entry.item)}
+            <span class="flex items-start gap-2">
+              <Square class="mt-[0.3rem] size-3.5 shrink-0 opacity-60" strokeWidth={1.5} />
+              <span class="min-w-0 wrap-break-word">{checklistText(entry.item)}</span>
+            </span>
+          {/each}
+          {#if checked > 0}<span class="mt-0.5 block opacity-70">{t("quickNotes.checklist.moreChecked", checked)}</span>{/if}
+        </span>
+      {/if}
     </span>
     {#if !mobileShell}
       <span class="flex min-h-9 items-center gap-0.5 px-2 pb-1.5" style:opacity={live && !shown ? 0 : undefined}>
@@ -670,7 +690,7 @@
           {#if mobileShell}
             <!-- Text formatting turns on while the body has the caret; Undo turns on once something is typed, and Redo stays off. -->
             <div class="flex shrink-0 items-center gap-2 overflow-hidden px-3 pt-1 pb-2">
-              <span class={MOBILE_TOOLBAR_BUTTON_CLASS}><ImagePlus strokeWidth={1.5} /></span>
+              <span class={MOBILE_TOOLBAR_BUTTON_CLASS}><Plus strokeWidth={1.5} /></span>
               <span class={MOBILE_TOOLBAR_BUTTON_CLASS}><Palette strokeWidth={1.5} /></span>
               <span class={cn(MOBILE_TOOLBAR_BUTTON_CLASS, editor.field !== "body" && "*:opacity-35")}><Baseline strokeWidth={1.5} /></span>
               <span class="ml-auto flex items-center gap-2">
@@ -688,6 +708,7 @@
               <span class={EDITOR_BUTTON_CLASS}><Palette class="size-4" strokeWidth={1.5} /></span>
               <span class={EDITOR_BUTTON_CLASS}><Tag class="size-4" strokeWidth={1.5} /></span>
               <span class={EDITOR_BUTTON_CLASS}><ImagePlus class="size-4" strokeWidth={1.5} /></span>
+              <span class={EDITOR_BUTTON_CLASS}><ListChecks class="size-4" strokeWidth={1.5} /></span>
               <span class={EDITOR_BUTTON_CLASS}><Archive class="size-4" strokeWidth={1.5} /></span>
               <span class={EDITOR_BUTTON_CLASS}><EllipsisVertical class="size-4" strokeWidth={1.5} /></span>
               <!-- Undo turns on once something is typed; nothing is undone, so Redo stays off. -->

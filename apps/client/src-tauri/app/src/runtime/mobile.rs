@@ -531,6 +531,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             quick_notes::quick_notes_load,
             quick_notes::quick_notes_create,
             quick_notes::quick_notes_update,
+            quick_notes::quick_notes_save_checklist,
             quick_notes::quick_notes_set_pinned,
             quick_notes::quick_notes_reorder,
             quick_notes::quick_notes_archive,

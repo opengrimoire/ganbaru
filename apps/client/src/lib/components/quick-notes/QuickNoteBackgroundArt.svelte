@@ -6,7 +6,8 @@
 
   /**
    * Draws a background design behind note content as flat shapes in one shade of the note color. The scene sits at the
-   * bottom right corner, no wider than the note and no taller than it, so the place where text starts stays flat color.
+   * bottom right corner, no wider than the note and at most half its height unless the note is short, so the place
+   * where text starts stays flat color.
    * The host must be `relative isolate`, so the art paints above the note color and below the content.
    */
   let {
@@ -50,9 +51,13 @@
     container-type: size;
   }
 
-  /* As wide as the note, but never taller than it, and no larger than the size the shapes are drawn for. */
+  /*
+   * As wide as the note and no larger than the size the shapes are drawn for. The scene takes at most half the height
+   * of the note, which keeps a phone editor above an open keyboard mostly flat, and up to the whole height of a note
+   * too short for half of it to show a scene. The scene is 4:3, so its width is 4/3 of each height limit.
+   */
   .quick-note-art-scene {
-    width: min(100cqw, 133.33cqh, 28rem);
+    width: min(100cqw, 28rem, max(66.67cqh, min(133.33cqh, 12rem)));
     aspect-ratio: 4 / 3;
   }
 </style>

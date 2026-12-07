@@ -46,6 +46,7 @@
   import WelcomeTitleBar, { type WelcomeTitleTab } from "$lib/components/vault/welcome/WelcomeTitleBar.svelte";
   import { formatNumber } from "$lib/i18n/formatters";
   import { getLocalization } from "$lib/i18n/translator.svelte";
+  import { blendHex } from "$lib/color/math";
   import { getQuickNoteColor } from "$lib/quick-notes/colors";
   import { quickNoteTagVisibleCount } from "$lib/quick-notes/tags";
   import {
@@ -347,13 +348,16 @@
     return `color-mix(in srgb, ${to} ${amount * 100}%, ${from})`;
   }
 
-  /** A note's surface: its own color, fading to the Trip tag's as the note takes it, with the text flipping halfway. */
+  /**
+   * A note's surface: its own color, fading to the Trip tag's as the note takes it, with the text flipping halfway. The
+   * color stays a plain hex value, which the shade of the note's background art is derived from.
+   */
   function cardColors(card: QuickNotesSceneCard): { bg: string; text: string } {
     const from = getQuickNoteColor(toneColor(card.tone), theme.current);
     const progress = tripProgress(card.key);
     if (progress <= 0) return from;
     const to = getQuickNoteColor(sceneColors.trip, theme.current);
-    return { bg: blend(from.bg, to.bg, progress), text: progress >= 0.5 ? to.text : from.text };
+    return { bg: blendHex(to.bg, from.bg, Math.min(1, progress)), text: progress >= 0.5 ? to.text : from.text };
   }
 
   /** How far the Trip chip is selected over All, from 0 to 1, crossfading as the filter starts. */

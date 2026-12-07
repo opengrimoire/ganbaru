@@ -16,14 +16,14 @@ mod file_drops;
 #[cfg(all(test, desktop))]
 mod first_use_contracts;
 // Desktop test builds compile it with the mobile runtime root, which registers its commands.
+#[cfg(desktop)]
+mod microphone;
 #[cfg(any(mobile, all(test, desktop)))]
 #[cfg_attr(not(mobile), allow(dead_code))]
 mod mobile_updates;
 mod music;
 #[cfg(desktop)]
 mod native_dialogs;
-#[cfg(desktop)]
-mod microphone;
 #[cfg(desktop)]
 mod navigation_guard;
 mod notes;

@@ -19,15 +19,16 @@ pub async fn quick_notes_import_recording<R: Runtime>(
     app: AppHandle<R>,
     request: Request<'_>,
 ) -> Result<QuickNoteRecordingFile, QuickNoteRecordingError> {
-    let bytes = request_body::request_bytes(request.body(), MAX_RECORDING_BYTES).map_err(
-        |error| match error {
-            BodyError::Missing => {
-                QuickNoteRecordingError::Failed("recording import has no bytes".into())
+    let bytes =
+        request_body::request_bytes(request.body(), MAX_RECORDING_BYTES).map_err(|error| {
+            match error {
+                BodyError::Missing => {
+                    QuickNoteRecordingError::Failed("recording import has no bytes".into())
+                }
+                BodyError::TooLarge => QuickNoteRecordingError::TooLarge,
+                BodyError::Malformed => QuickNoteRecordingError::Unsupported,
             }
-            BodyError::TooLarge => QuickNoteRecordingError::TooLarge,
-            BodyError::Malformed => QuickNoteRecordingError::Unsupported,
-        },
-    )?;
+        })?;
     let vault_root = vault::active_writable_vault_path(&app)?;
     blocking(move || recordings::import_recording(&vault_root, &bytes)).await
 }

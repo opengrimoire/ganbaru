@@ -3,7 +3,8 @@
  * travels, rests, hides, and presses on the same terms. A scene lists the places the pointer goes, each a named element
  * of the drawing and the moments it leaves for it and reaches it, so the pointer's path and clicks are a pure function
  * of the scene's time, as the rest of the scene is. The drawing measures where each named element is, so the pointer
- * lands on it at whatever size the scene is drawn.
+ * lands on it at whatever size the scene is drawn. A mouse scrolls what is under it with its wheel while it rests, but a
+ * phone has no wheel, so where a person scrolls, the finger swipes the content instead.
  */
 
 import { easeInOutCubic, FILM_TAP_MS, filmPress, filmSpan } from "./welcome-film";
@@ -38,6 +39,12 @@ export interface WelcomeCursorStop {
    * out. Otherwise the pointer stays where it lands, and the drawing may scroll under it as it does under a mouse.
    */
   follow?: boolean;
+  /**
+   * The `data-cursor` name of the content a phone's finger holds while `press` is down, for a swipe that scrolls it:
+   * the finger presses on its place, then moves with the content as it scrolls, keeping the same point of it under
+   * itself, and stays where it lets go while the content may glide on. See {@link cursorSwipe}.
+   */
+  holds?: string;
   /** When the pointer is in use while it rests here, such as while it scrolls what is under it, so it does not hide then. */
   busy?: readonly WelcomeCursorSpan[];
   /**
@@ -75,6 +82,8 @@ export interface WelcomeCursorFrame {
   shown: number;
   /** Whether the pointer has hidden while resting idle, or has gone out of view below the drawing, so it hovers nothing. */
   away: boolean;
+  /** The `data-cursor` name of the content a phone's finger holds and moves with at this moment, or null. */
+  held: string | null;
 }
 
 /** The pointer's drawn size in logical pixels, and its smaller size in a drawn browser, whose page is drawn smaller. */
@@ -172,13 +181,97 @@ export function cursorClick(target: string, tap: number, options: WelcomeCursorC
     hides,
   } = options;
   const pressStart = tap - FILM_TAP_MS;
-  // A late start shortens the rest before the travel, so the pointer still glides rather than darts.
+  const { depart, arrive } = cursorApproach(pressStart, { rest, travel, after, minTravel });
+  return { target, anchor, glyph, depart, arrive, press: { start: pressStart, end: tap }, busy, hides };
+}
+
+/**
+ * When the pointer leaves for a place and reaches it, to rest there for `rest` before a press goes down at
+ * `pressStart`. A late start shortens the rest before the travel, so the pointer still glides rather than darts.
+ */
+function cursorApproach(
+  pressStart: number,
+  { rest, travel, after, minTravel }: { rest: number; travel: number; after?: number; minTravel: number },
+): { depart: number; arrive: number } {
   const available = pressStart - (after ?? -Infinity);
   const rested = Math.min(rest, Math.max(WELCOME_CURSOR_MIN_REST_MS, available - travel));
   const travelled = Math.max(minTravel, Math.min(travel, available - rested));
   const arrive = Math.min(pressStart, Math.max(pressStart - rested, pressStart - available + travelled));
-  const depart = arrive - travelled;
-  return { target, anchor, glyph, depart, arrive, press: { start: pressStart, end: tap }, busy, hides };
+  return { depart: arrive - travelled, arrive };
+}
+
+/** How long a phone's finger is down on content before the content moves with it, as a thumb settles before it drags. */
+export const WELCOME_TOUCH_SWIPE_GRIP_MS = 100;
+
+/**
+ * How far through a flick's scroll the finger lets go, as a fraction of the scroll's time: halfway, as the eased scroll
+ * moves fastest, so the content glides on from the finger's speed and settles by itself.
+ */
+export const WELCOME_TOUCH_FLICK_RELEASE = 0.5;
+
+/** Options for {@link cursorSwipe}. */
+export interface WelcomeSwipeOptions extends Pick<WelcomeCursorClickOptions, "anchor" | "rest" | "travel" | "after" | "minTravel" | "hides"> {
+  /**
+   * Whether the finger flicks the content: it drags it for the first part of the scroll and lets go as it moves fastest,
+   * while the content glides on, as for a scroll longer than a thumb drags or one that reads as momentum. Otherwise it
+   * drags the content the whole way and lets go as it stops.
+   */
+  flick?: boolean;
+}
+
+/**
+ * A phone's finger swiping `content`, the `data-cursor` name of what a person scrolls, through `scroll`, the span the
+ * scene scrolls it over. The finger travels to its place on `target`, a part of the drawing that stays put while the
+ * content scrolls in it, rests there as before a tap, and presses just before the content moves. It then holds the
+ * content, moving with it, which is a finger's way to scroll: up to scroll down, and left to scroll right. Place it where
+ * the drag stays in view, such as low on a list that scrolls down. A drag lets go as the scroll ends; a flick lets go
+ * partway and the content glides on. The press looks as a tap's does.
+ */
+export function cursorSwipe(target: string, content: string, scroll: WelcomeCursorSpan, options: WelcomeSwipeOptions = {}): WelcomeCursorStop {
+  const { anchor, rest = WELCOME_CURSOR_REST_MS, travel = WELCOME_CURSOR_TRAVEL_MS, after, minTravel = WELCOME_CURSOR_MIN_TRAVEL_MS, hides, flick } = options;
+  const pressStart = scroll.start - WELCOME_TOUCH_SWIPE_GRIP_MS;
+  const release = flick ? scroll.start + (scroll.end - scroll.start) * WELCOME_TOUCH_FLICK_RELEASE : scroll.end;
+  const { depart, arrive } = cursorApproach(pressStart, { rest, travel, after, minTravel });
+  return { target, anchor, depart, arrive, press: { start: pressStart, end: release }, holds: content, hides };
+}
+
+/**
+ * A phone's finger swiping `content` once for each of `scrolls`, in order, from the same place on `target`: after each
+ * swipe lets go, it glides back to its place for the next one. See {@link cursorSwipe}.
+ */
+export function cursorSwipes(
+  target: string,
+  content: string,
+  scrolls: readonly WelcomeCursorSpan[],
+  options: WelcomeSwipeOptions = {},
+): WelcomeCursorStop[] {
+  const stops: WelcomeCursorStop[] = [];
+  for (const scroll of scrolls) {
+    const after = stops.at(-1)?.press?.end ?? options.after;
+    stops.push(cursorSwipe(target, content, scroll, { ...options, after }));
+  }
+  return stops;
+}
+
+/**
+ * Splits `span` into `count` swipes of equal length with `gap` between each one's end and the next one's start, for a
+ * scroll a person makes in steps, such as a feed read a flick at a time.
+ */
+export function welcomeSwipeSpans(span: WelcomeCursorSpan, count: number, gap: number): WelcomeCursorSpan[] {
+  const length = (span.end - span.start - gap * (count - 1)) / count;
+  return Array.from({ length: count }, (_, index) => {
+    const start = span.start + index * (length + gap);
+    return { start, end: start + length };
+  });
+}
+
+/**
+ * How far content scrolled by `swipes`, one after another, has gone, from 0 to 1: each moves it an equal share on its
+ * own eased glide, and it rests between them.
+ */
+export function welcomeSwipedScroll(elapsed: number, swipes: readonly WelcomeCursorSpan[]): number {
+  if (swipes.length === 0) return 0;
+  return swipes.reduce((sum, swipe) => sum + easeInOutCubic(filmSpan(elapsed, swipe.start, swipe.end)), 0) / swipes.length;
 }
 
 /**
@@ -244,7 +337,8 @@ export function welcomeCursorFrame(script: WelcomeCursorScript, elapsed: number)
   else if (from !== null && progress <= 1 - GLYPH_EDGE) glyph = from.glyph ?? "arrow";
   const pressed = Math.max(0, ...script.map((stop) => (stop.press ? filmPress(elapsed, stop.press.start, stop.press.end) : 0)));
   const shown = welcomeCursorPresent(to, script[index + 1]?.depart ?? Infinity, elapsed);
-  return { from, to, progress, glyph, pressed, shown, away: shown === 0 || (to.below === true && progress >= GLYPH_EDGE) };
+  const held = to.holds !== undefined && to.press && elapsed >= to.press.start && elapsed < to.press.end ? to.holds : null;
+  return { from, to, progress, glyph, pressed, shown, away: shown === 0 || (to.below === true && progress >= GLYPH_EDGE), held };
 }
 
 /**

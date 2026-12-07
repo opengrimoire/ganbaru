@@ -20,7 +20,8 @@
    *
    * As a mouse pointer, a held button shows as a ring under a slightly smaller pointer, and it keeps the system's black
    * arrow with a white edge in every theme, as the real one does. As a phone's touch, it is a fingertip's soft circle
-   * centered on its place, in the theme's foreground, that presses deeper while it is held.
+   * centered on its place, in the theme's foreground, that presses deeper while it is held. A finger that swipes
+   * content moves with the content's element while it holds it, kept within the drawing, and stays where it lets go.
    */
   let {
     script,
@@ -55,6 +56,8 @@
   let heading: WelcomeCursorStop | null = null;
   /** The drawing's width when the pointer landed on its place, after which it stays put until the drawing resizes. */
   let landedWidth: number | null = null;
+  /** Where the content a finger holds was when it took hold, and where the finger was then, so it moves as the content does. */
+  let grip: { content: Point; finger: Point } | null = null;
 
   /** Where `stop` lands in the drawing, or null while its element is not drawn or is laid out but hidden. */
   function locate(stop: WelcomeCursorStop, root: Element, layerRect: DOMRect, scale: number): Point | null {
@@ -68,25 +71,56 @@
     return null;
   }
 
+  /** The top left corner of the first drawn element named `name`, or null while none is drawn. */
+  function corner(name: string, root: Element, layerRect: DOMRect, scale: number): Point | null {
+    for (const element of root.querySelectorAll(`[data-cursor~="${CSS.escape(name)}"]`)) {
+      const rect = element.getBoundingClientRect();
+      if (rect.width === 0 && rect.height === 0) continue;
+      return { x: (rect.left - layerRect.left) * scale, y: (rect.top - layerRect.top) * scale };
+    }
+    return null;
+  }
+
+  /** `point` kept within the drawing, so a finger dragging content never leaves the screen it drags on. */
+  function inside(point: Point, layerRect: DOMRect, scale: number): Point {
+    const radius = size / 2;
+    const clamp = (value: number, end: number) => Math.min(Math.max(value, radius), Math.max(radius, end - radius));
+    return { x: clamp(point.x, width), y: clamp(point.y, layerRect.height * scale) };
+  }
+
   /** The point straight below where the pointer left from, far enough under the drawing that the layer clips all of it. */
   function below(layerRect: DOMRect, scale: number): Point {
     return { x: origin?.x ?? width / 2, y: layerRect.height * scale + size };
   }
 
   $effect(() => {
-    const { to, progress } = frame;
+    const { to, progress, held } = frame;
     const root = layer?.parentElement;
     if (!layer || !root) return;
     if (heading !== to) {
       heading = to;
       origin = untrack(() => position);
       landedWidth = null;
+      grip = null;
     }
-    // A landed pointer stays put, as a mouse does while the drawing changes or scrolls under it.
-    if (landedWidth === width && !to.follow) return;
+    const finger = untrack(() => position);
+    const holding = held !== null && landedWidth === width && finger !== null;
+    // A landed pointer stays put, as a mouse does while the drawing changes or scrolls under it, and a finger that has
+    // let go of the content it swiped stays where it lifted while the content glides on.
+    if (!holding && (grip !== null || (landedWidth === width && !to.follow))) return;
     const layerRect = layer.getBoundingClientRect();
     if (layerRect.width === 0) return;
-    const target = to.below ? below(layerRect, width / layerRect.width) : locate(to, root, layerRect, width / layerRect.width);
+    const scale = width / layerRect.width;
+    if (holding) {
+      // A finger holding content moves with it, keeping the point it pressed on under itself.
+      const content = corner(held, root, layerRect, scale);
+      if (content === null) return;
+      grip ??= { content, finger };
+      position = inside({ x: grip.finger.x + content.x - grip.content.x, y: grip.finger.y + content.y - grip.content.y }, layerRect, scale);
+      return;
+    }
+    grip = null;
+    const target = to.below ? below(layerRect, scale) : locate(to, root, layerRect, scale);
     if (target === null) return;
     const moving = origin !== null && !to.follow && progress < 1;
     position = moving && origin ? { x: origin.x + (target.x - origin.x) * progress, y: origin.y + (target.y - origin.y) * progress } : target;

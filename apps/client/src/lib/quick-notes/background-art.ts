@@ -443,31 +443,36 @@ function apple(x: number, y: number, size: number): string {
 const TUBE = polygon([[-21, -8], [-21, 8], [15, 6], [21, 3], [21, -3], [15, -6]]);
 const TUBE_ENDS = `${rect(21, -4, 7, 8)}${rect(-21, -8, 4, 16)}`;
 
-/** A head and shoulders in profile facing left, drawn from the middle of its lower edge. */
-const PROFILE = "M-100 0C-96 -20 -60 -30 -34 -38C-24 -42 -20 -52 -22 -66L-44 -68C-52 -68 -59 -72 -59 -79C-59 -83 -55 -85 -56 -88C-60 -89 -62 -92 -60 -95L-56 -98C-61 -99 -64 -102 -62 -106L-59 -110C-64 -110 -72 -112 -71 -117C-66 -126 -58 -134 -55 -142C-59 -150 -56 -160 -52 -168C-44 -184 -24 -194 0 -194C32 -194 54 -170 54 -140C54 -118 46 -100 36 -88C32 -76 32 -62 40 -50C52 -38 100 -30 110 0Z";
+/** A simple head and shoulders in profile standing on `base`, facing left (`facing` -1) or right (1). */
+function profileHead(x: number, base: number, scale: number, facing: number): string {
+  const p = (px: number, py: number): string => `${fixed(x - facing * px * scale)} ${fixed(base + py * scale)}`;
+  return `M${p(-86, 0)}C${p(-82, -22)} ${p(-52, -30)} ${p(-30, -37)}C${p(-24, -39)} ${p(-22, -43)} ${p(-22, -48)}L${p(-22, -54)}L${p(-38, -54)}C${p(-47, -54)} ${p(-52, -59)} ${p(-52, -68)}L${p(-52, -86)}L${p(-63, -90)}C${p(-68, -92)} ${p(-69, -97)} ${p(-65, -101)}L${p(-52, -120)}C${p(-52, -150)} ${p(-30, -170)} ${p(2, -170)}C${p(34, -170)} ${p(56, -146)} ${p(56, -116)}C${p(56, -96)} ${p(48, -82)} ${p(32, -70)}L${p(32, -48)}C${p(32, -36)} ${p(84, -26)} ${p(92, 0)}Z`;
+}
 
-/** A flower head of five round petals around its middle. */
-function blossom(x: number, y: number, radius: number): string {
-  let d = "";
-  for (let petal = 0; petal < 5; petal++) {
-    const angle = radians(petal * 72 - 90);
-    d += circle(x + Math.cos(angle) * radius, y + Math.sin(angle) * radius, radius * 0.74);
+/** The points of a thread wound into a neat coil, from its middle out to the end of its last turn on the right. */
+function coilGuide(cx: number, cy: number, radius: number, turns: number): Point[] {
+  const points: Point[] = [];
+  const steps = turns * 20;
+  for (let step = 0; step <= steps; step++) {
+    const reach = step / steps;
+    const angle = reach * turns * Math.PI * 2;
+    points.push([cx + Math.cos(angle) * radius * reach, cy - Math.sin(angle) * radius * reach]);
   }
-  return d;
+  return points;
 }
 
-/** A butterfly seen from above around its middle, leaning by `angle`: the wings and the body. */
-function butterfly(x: number, y: number, angle: number, size: number): { wings: string; body: string } {
-  const wings = "M0 -0.1C-0.3 -0.9 -1.2 -1 -1.25 -0.45C-1.3 0 -0.6 0.15 0 0.1C-0.5 0.2 -0.95 0.5 -0.75 0.85C-0.5 1.15 -0.1 0.7 0 0.25C0.1 0.7 0.5 1.15 0.75 0.85C0.95 0.5 0.5 0.2 0 0.1C0.6 0.15 1.3 0 1.25 -0.45C1.2 -1 0.3 -0.9 0 -0.1Z";
-  return { wings: place(wings, x, y, angle, size), body: place("M0 -0.5V0.6", x, y, angle, size) };
+/** The points of a thread tangled into a knot around its middle. */
+function tangleGuide(cx: number, cy: number, radius: number): Point[] {
+  const points: Point[] = [];
+  for (let step = 0; step <= 46; step++) {
+    const t = step * 0.41;
+    points.push([cx + radius * (0.62 * Math.sin(t * 1.7 + 0.4) + 0.38 * Math.sin(t * 3.1)), cy + radius * (0.6 * Math.cos(t * 2.3) + 0.4 * Math.sin(t * 1.3 + 1))]);
+  }
+  return points;
 }
 
-/** The leafy stems that grow from the head of the mind scene, and the butterfly beside them. */
-const bloomLeft = sprig([296, 162], [286, 126], [262, 98], 5, 28);
-const bloomMiddle = sprig([322, 158], [330, 126], [326, 86], 5, 26);
-const bloomRight = sprig([340, 164], [358, 146], [384, 134], 4, 22);
-const bloomLow = sprig([286, 166], [268, 150], [240, 146], 4, 21);
-const bloomButterfly = butterfly(232, 84, 24, 13);
+/** One thread of the mind scene: coiled in the left head, arching over to the right head, and tangled there. */
+const thoughtThread = smoothLine([...coilGuide(156, 186, 22, 3), [186, 164], [204, 144], [226, 132], [246, 130], [266, 136], [284, 148], [298, 162], [310, 176], ...tangleGuide(334, 186, 23)]);
 
 const tubes = [testTube(160, 178, 242, 206), testTube(182, 178, 242, 218), testTube(204, 178, 242, 196)];
 
@@ -673,18 +678,13 @@ export const QUICK_NOTE_BACKGROUND_ART: Readonly<Record<QuickNoteBackground, Qui
     ],
   },
   mind: {
-    focus: { x: 190, y: 26, size: 210 },
+    focus: { x: 100, y: 10, size: 290 },
     shapes: [
-      { d: circle(300, 138, 104), tone: 0.06 },
-      { d: ground([282, 274, 286], 160, [[60, 280], [170, 276], [280, 270], [450, 272]]), tone: 0.09 },
-      { d: `M308 162C312 128 300 96 302 62M330 162C330 134 352 116 366 92${bloomLeft.stem}${bloomMiddle.stem}${bloomRight.stem}${bloomLow.stem}`, tone: 0.27, stroke: 2.6 },
-      { d: `${bloomLeft.leaves}${bloomRight.leaves}${leaf(309, 122, -160, 24, 9)}${leaf(340, 132, -20, 22, 8)}${leaf(318, 160, -112, 30, 12)}`, tone: 0.21 },
-      { d: `${bloomMiddle.leaves}${bloomLow.leaves}${leaf(305, 100, -24, 22, 8)}${leaf(300, 162, -60, 28, 11)}${leaf(332, 162, -128, 26, 10)}`, tone: 0.14 },
-      { d: `${blossom(302, 56, 11)}${blossom(369, 86, 9.5)}${blossom(262, 96, 7)}`, tone: 0.3 },
-      { d: `${circle(302, 56, 5.4)}${circle(369, 86, 4.7)}${circle(262, 96, 3.4)}`, tone: 0.1 },
-      { d: bloomButterfly.wings, tone: 0.22 },
-      { d: bloomButterfly.body, tone: 0.32, stroke: 1.8 },
-      { d: place(PROFILE, 312, 300, 0, 0.8), tone: 0.19 },
+      { d: circle(245, 236, 160), tone: 0.06 },
+      { d: ground([282, 276, 284], 160, [[60, 282], [170, 278], [280, 274], [450, 276]]), tone: 0.09 },
+      { d: profileHead(164, 300, 0.86, 1), tone: 0.14 },
+      { d: profileHead(326, 300, 0.86, -1), tone: 0.19 },
+      { d: thoughtThread, tone: 0.33, stroke: 2.4 },
     ],
   },
   music: {

@@ -73,7 +73,7 @@ object SoundscapePlayback {
   }
 
   /** Moves the playback service, focus, and noisy receiver to the engine's [next] status. */
-  fun update(context: Context, next: SoundscapeServiceStatus) {
+  internal fun update(context: Context, next: SoundscapeServiceStatus) {
     val application = context.applicationContext
     main.post {
       appContext = application

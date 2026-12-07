@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { expectTouchLeavesForTyping } from "./welcome-cursor.test-helpers";
+import { expectSwipes, expectTouchLeavesForTyping, type WelcomeSwipeExpectation } from "./welcome-cursor.test-helpers";
 import { welcomeCursorFrame, welcomeCursorHovered, welcomeCursorScriptOrdered } from "./welcome-cursor";
-import { FILM_SHEET_RISE_MS, FILM_TAP_MS } from "./welcome-film";
+import { FILM_SHEET_RISE_MS, FILM_TAP_MS, filmPress } from "./welcome-film";
 import {
   PROJECTS_BEATS,
   PROJECTS_COLOR,
@@ -12,6 +12,7 @@ import {
   PROJECTS_EVENT,
   PROJECTS_PHASES,
   PROJECTS_PHONE_CALENDAR_TAB_TARGET,
+  PROJECTS_SETTINGS_CONTENT_TARGET,
   PROJECTS_PLAYLISTS,
   PROJECTS_CALENDAR_TAB_TARGET,
   PROJECTS_PRESET,
@@ -56,6 +57,19 @@ const PHASE_TAPS: Readonly<Record<ProjectsScenePhase, { tap: number; pick: numbe
   "short-break": { tap: B.shortBreakTap, pick: B.shortBreakPick },
   "long-break": { tap: B.longBreakTap, pick: B.longBreakPick },
 };
+
+/** The phone finger's flicks of the settings, one up to each control before its tap. */
+const SETTINGS_FLICKS: readonly WelcomeSwipeExpectation[] = (
+  [
+    [B.nameScrollStart, B.nameScrollEnd],
+    [B.colorScrollStart, B.colorScrollEnd],
+    [B.durationScrollStart, B.durationScrollEnd],
+    [B.pomodoroScrollStart, B.pomodoroScrollEnd],
+    [B.focusScrollStart, B.focusScrollEnd],
+    [B.shortBreakScrollStart, B.shortBreakScrollEnd],
+    [B.longBreakScrollStart, B.longBreakScrollEnd],
+  ] as const
+).map(([start, end]) => ({ content: PROJECTS_SETTINGS_CONTENT_TARGET, scroll: { start, end }, flick: true }));
 
 /** Every step of the scene, for properties that must hold throughout. */
 function moments(step = 10): number[] {
@@ -311,10 +325,13 @@ describe("welcome projects scene", () => {
       expectTouchLeavesForTyping(PROJECTS_TOUCH, [{ start: B.nameTypeStart, end: B.nameTypeEnd }]);
     });
 
-    it("goes through the settings exactly as the desktop pointer, then taps the Calendar's tab in the tab bar", () => {
+    it("taps the settings' controls on the pointer's beats, flicking the settings up to each one first, then taps the Calendar's tab in the tab bar", () => {
       const settings = PROJECTS_CURSOR.slice(0, PROJECTS_CURSOR.findIndex((stop) => stop.target === PROJECTS_CALENDAR_TAB_TARGET));
       const touchSettings = PROJECTS_TOUCH.slice(0, PROJECTS_TOUCH.findIndex((stop) => stop.target === PROJECTS_PHONE_CALENDAR_TAB_TARGET));
-      expect(touchSettings.filter((stop) => !stop.below)).toEqual(settings);
+      const taps = (stops: typeof PROJECTS_TOUCH) => stops.filter((stop) => stop.press && !stop.holds).map((stop) => [stop.target, stop.press]);
+      expect(taps(touchSettings)).toEqual(taps(settings));
+      expectSwipes(PROJECTS_TOUCH, SETTINGS_FLICKS);
+      for (const flick of touchSettings.filter((stop) => stop.holds)) expect(flick.target).toBe("projects-settings-scroll");
       const tab = PROJECTS_TOUCH[touchSettings.length];
       expect(tab.target).toBe(PROJECTS_PHONE_CALENDAR_TAB_TARGET);
       expect(tab.press).toEqual({ start: B.calendarTap - FILM_TAP_MS, end: B.calendarTap });
@@ -338,10 +355,15 @@ describe("welcome projects scene", () => {
       expect(taps[3].depart).toBeGreaterThanOrEqual(B.sheetDragEnd);
     });
 
-    it("presses exactly as the phone's taps and the sheet's drag show, outside the drag that draws the event", () => {
+    it("presses exactly as the phone's taps, the settings' flicks, and the sheet's drag show, outside the drag that draws the event", () => {
+      const flicks = expectSwipes(PROJECTS_TOUCH, SETTINGS_FLICKS);
       for (const elapsed of moments()) {
         if (elapsed >= B.createStart - PROJECTS_CREATE_PRESS_MS && elapsed <= B.createEnd) continue;
-        const expected = Math.max(...touchValues(elapsed), ...Object.values(projectsEventPanelFrame(elapsed, NAME, () => ({ icon: "music", name: "List" })).touches));
+        const expected = Math.max(
+          ...touchValues(elapsed),
+          ...Object.values(projectsEventPanelFrame(elapsed, NAME, () => ({ icon: "music", name: "List" })).touches),
+          ...flicks.map((press) => filmPress(elapsed, press.start, press.end)),
+        );
         expect(welcomeCursorFrame(PROJECTS_TOUCH, elapsed).pressed, `at ${elapsed}`).toBeCloseTo(expected);
       }
     });

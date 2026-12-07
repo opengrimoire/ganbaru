@@ -356,6 +356,9 @@
     if (action) void action();
   }
 
+  /** The tail of the queued color, background, and tag rewrites; it never rejects, since `runMutation` reports failures. */
+  let rewriteQueue: Promise<void> = Promise.resolve();
+
   async function runMutation(action: () => Promise<unknown>): Promise<void> {
     animateLayout = true;
     loadError = "";
@@ -414,12 +417,15 @@
     void flushPendingReorders();
   }
 
-  /** Rewrites the color, background, or tag of a note from its latest saved state, keeping every other field. */
+  /**
+   * Rewrites the color, background, or tag of a note from its latest saved state, keeping every other field. Rewrites
+   * run one after another, since the picker stays open and a second pick must read the revision the first one saved.
+   */
   function rewriteNote(
     note: QuickNote,
     change: (full: QuickNote) => Pick<QuickNoteUpdate, "color" | "background" | "tagId">,
   ): void {
-    void runMutation(async () => {
+    rewriteQueue = rewriteQueue.then(() => runMutation(async () => {
       const full = await getQuickNote(note.id);
       await updateQuickNote({
         id: full.id,
@@ -430,7 +436,7 @@
         pinned: full.pinned,
         ...change(full),
       });
-    });
+    }));
   }
 
   function colorNote(note: QuickNote, color: QuickNote["color"]): void {

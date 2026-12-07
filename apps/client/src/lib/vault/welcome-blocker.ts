@@ -24,7 +24,8 @@ export const BLOCKER_MAIL = { name: "Qnail", host: "qnail.com" } as const;
 
 /**
  * The `data-cursor` names the scenes' pointer and touch find their places by: in the browser, the page, the active tab's
- * close button, the new tab button, and the address bar; on the phone, the dock, an app's icon, and the open app.
+ * close button, the new tab button, and the address bar; on the phone, the dock, an app's icon, the open app, and its
+ * feed, which moves as it scrolls, for the finger that swipes it.
  */
 export const BLOCKER_CURSOR_TARGETS = {
   page: "blocker-page",
@@ -33,6 +34,7 @@ export const BLOCKER_CURSOR_TARGETS = {
   address: "blocker-address",
   dock: "blocker-dock",
   openApp: "blocker-open-app",
+  feed: "blocker-feed",
 } as const;
 
 /** The `data-cursor` name of `app`'s icon on the phone's home screen. */
@@ -202,3 +204,9 @@ export function blockerPageIn(elapsed: number, changes: readonly number[]): numb
   const last = changes.filter((change) => change <= elapsed).at(-1);
   return last === undefined ? 1 : easeInOutCubic(filmSpan(elapsed, last, last + PAGE_FADE_MS));
 }
+
+/**
+ * Where on the open app the phone's finger presses to swipe its feed, as a fraction of its box: low and centered, so the
+ * feed it drags up stays under it within the screen.
+ */
+export const BLOCKER_FEED_SWIPE_ANCHOR: readonly [number, number] = [0.5, 0.75];

@@ -6,11 +6,12 @@
  * limit typed into the browser opens the extension's block page instead.
  */
 
-import { cursorClick, cursorRest, type WelcomeCursorScript, type WelcomeCursorSpan } from "./welcome-cursor";
+import { cursorClick, cursorRest, cursorSwipes, type WelcomeCursorScript, welcomeSwipedScroll, welcomeSwipeSpans } from "./welcome-cursor";
 import {
   BLOCKER_APP_HOSTS,
   BLOCKER_APP_OPEN_MS,
   BLOCKER_CURSOR_TARGETS,
+  BLOCKER_FEED_SWIPE_ANCHOR,
   BLOCKER_TOUCH_REST_ANCHOR,
   blockerAppIconTarget,
   BLOCKER_MAIL,
@@ -81,8 +82,15 @@ const PAN_MOVES: readonly BlockerPanMove[] = [
 /** When the phone's use of the budget starts, once the app has opened. */
 const PHONE_USE_START = B.egogramTap + BLOCKER_APP_OPEN_MS;
 
-/** How long Egogram's feed scrolls while the phone uses the budget. */
-const EGOGRAM_SCROLL: WelcomeCursorSpan = { start: PHONE_USE_START + 200, end: B.limitReached - 100 };
+/** How many flicks scroll Egogram's feed while the phone uses the budget, and how long it rests between them. */
+const EGOGRAM_FLICKS = 3;
+const EGOGRAM_FLICK_GAP_MS = 250;
+
+/**
+ * How Egogram's feed scrolls while the phone uses the budget: a flick at a time, each gliding on after the finger lets
+ * go and settling before the next, as a person reads a feed.
+ */
+export const LIMITS_EGOGRAM_SWIPES = welcomeSwipeSpans({ start: PHONE_USE_START + 200, end: B.limitReached - 100 }, EGOGRAM_FLICKS, EGOGRAM_FLICK_GAP_MS);
 
 /** A site of the limit typed into the browser after it ran out: the tap that starts it, its typing, and its loading. */
 interface SiteAttempt {
@@ -168,7 +176,7 @@ export function limitsBrowser(elapsed: number): BlockerBrowserFrame {
 export function limitsPhoneApp(elapsed: number): BlockerPhoneApp | null {
   const used = blockerAppOpen(elapsed, B.egogramTap, B.limitReached);
   if (used > 0) {
-    return { app: "egogram", open: used, scroll: easeInOutCubic(filmSpan(elapsed, EGOGRAM_SCROLL.start, EGOGRAM_SCROLL.end)) };
+    return { app: "egogram", open: used, scroll: welcomeSwipedScroll(elapsed, LIMITS_EGOGRAM_SWIPES) };
   }
   const retried = Math.max(blockerAppOpen(elapsed, B.retryTap, B.retryHome), blockerAppOpen(elapsed, B.retryAgainTap, B.retryAgainHome));
   return retried > 0 ? { app: "egogram", open: retried, scroll: 0 } : null;
@@ -192,13 +200,17 @@ export const LIMITS_CURSOR: WelcomeCursorScript = [
 ];
 
 /**
- * The phone's touch: it waits above the dock, taps Egogram's icon and rests on its feed while it scrolls through the
+ * The phone's touch: it waits above the dock, taps Egogram's icon and flicks its feed a few times through the
  * rest of the budget, then taps the icon again each time Egogram is opened after the limit.
  */
 export const LIMITS_TOUCH: WelcomeCursorScript = [
   cursorRest(BLOCKER_CURSOR_TARGETS.dock, 0, { anchor: BLOCKER_TOUCH_REST_ANCHOR }),
   cursorClick(blockerAppIconTarget("egogram"), B.egogramTap),
-  cursorRest(BLOCKER_CURSOR_TARGETS.openApp, EGOGRAM_SCROLL.start, { busy: [EGOGRAM_SCROLL] }),
+  ...cursorSwipes(BLOCKER_CURSOR_TARGETS.openApp, BLOCKER_CURSOR_TARGETS.feed, LIMITS_EGOGRAM_SWIPES, {
+    anchor: BLOCKER_FEED_SWIPE_ANCHOR,
+    after: B.egogramTap,
+    flick: true,
+  }),
   cursorClick(blockerAppIconTarget("egogram"), B.retryTap),
   cursorClick(blockerAppIconTarget("egogram"), B.retryAgainTap),
 ];

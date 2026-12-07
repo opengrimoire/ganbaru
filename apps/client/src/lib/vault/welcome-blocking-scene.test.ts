@@ -7,6 +7,7 @@ import {
   BLOCKING_CURSOR,
   BLOCKING_TOUCH,
   BLOCKING_DAY_VIEW,
+  BLOCKING_EGOGRAM_SCROLL,
   BLOCKING_EVENT,
   BLOCKING_RAIL,
   BLOCKING_STILL,
@@ -227,17 +228,18 @@ describe("welcome blocking scene", () => {
       }
     });
 
-    it("taps Egogram's icon on the phone on each of its taps, one after another", () => {
-      expectPressesOnTaps(BLOCKING_TOUCH, [B.egogramTap, B.retryTap, B.retryAgainTap, B.egogramAgainTap], B.end);
-      for (const stop of BLOCKING_TOUCH.filter((entry) => entry.press)) expect(stop.target).toBe(blockerAppIconTarget("egogram"));
+    it("taps Egogram's icon on the phone on each of its taps, then flicks its feed once, one after another", () => {
+      const flick = { content: BLOCKER_CURSOR_TARGETS.feed, scroll: BLOCKING_EGOGRAM_SCROLL, flick: true };
+      expectPressesOnTaps(BLOCKING_TOUCH, [B.egogramTap, B.retryTap, B.retryAgainTap, B.egogramAgainTap], B.end, [flick]);
+      for (const stop of BLOCKING_TOUCH.filter((entry) => entry.press && !entry.holds)) expect(stop.target).toBe(blockerAppIconTarget("egogram"));
     });
 
-    it("rests on Egogram's feed while it scrolls after the event, without moving the touch before the app has opened", () => {
+    it("flicks Egogram's feed after the event only once the app has opened, and stays in view as it glides on", () => {
       const feed = BLOCKING_TOUCH.at(-1);
-      expect(feed?.target).toBe(BLOCKER_CURSOR_TARGETS.openApp);
+      expect(feed).toMatchObject({ target: BLOCKER_CURSOR_TARGETS.openApp, holds: BLOCKER_CURSOR_TARGETS.feed });
       expect(feed?.depart).toBeGreaterThanOrEqual(B.egogramAgainTap);
-      const scrolling = blockingPhoneApp(feed?.arrive ?? 0);
-      expect(scrolling).toMatchObject({ app: "egogram", open: 1, scroll: 0 });
+      expect(blockingPhoneApp(feed?.arrive ?? 0)).toMatchObject({ app: "egogram", open: 1, scroll: 0 });
+      expect(blockingPhoneApp(feed?.press?.end ?? 0)?.scroll).toBeLessThan(1);
       expect(welcomeCursorFrame(BLOCKING_TOUCH, B.end - 300).shown).toBe(1);
     });
   });

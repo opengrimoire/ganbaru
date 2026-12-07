@@ -10,7 +10,7 @@
   import Search from "@lucide/svelte/icons/search";
   import Send from "@lucide/svelte/icons/send";
   import SquarePlay from "@lucide/svelte/icons/square-play";
-  import { BLOCKER_APP_NAMES, type BlockerApp } from "$lib/vault/welcome-blocker";
+  import { BLOCKER_APP_NAMES, BLOCKER_CURSOR_TARGETS, type BlockerApp } from "$lib/vault/welcome-blocker";
   import WelcomeParodyIcon, { EGOGRAM_GRADIENT, PARODY_COLORS } from "./WelcomeParodyIcon.svelte";
   import WelcomeParodyBlueditSite from "./WelcomeParodyBlueditSite.svelte";
   import WelcomeParodyYSite from "./WelcomeParodyYSite.svelte";
@@ -77,7 +77,7 @@
     {/if}
     <!-- The feed scrolls within its own clip, so it never shows above the header, in the phone's status bar. -->
     <div class="min-h-0 flex-1 overflow-hidden">
-      <div class="flex flex-col" style:transform={`translateY(${-scroll * travel}px)`}>
+      <div class="flex flex-col" data-cursor={phone ? BLOCKER_CURSOR_TARGETS.feed : undefined} style:transform={`translateY(${-scroll * travel}px)`}>
         {#if phoneEgogram}
           <!-- Your own story with its add badge, then the followed accounts' stories, the unseen ones ringed in color. -->
           <div class="flex shrink-0 gap-2.5 overflow-hidden px-2 pt-1.5 pb-2">

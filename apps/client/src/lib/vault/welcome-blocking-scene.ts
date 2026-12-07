@@ -6,11 +6,12 @@
  * Egogram opens as usual.
  */
 
-import { cursorClick, cursorRest, type WelcomeCursorScript, type WelcomeCursorSpan } from "./welcome-cursor";
+import { cursorClick, cursorRest, cursorSwipe, type WelcomeCursorScript, type WelcomeCursorSpan } from "./welcome-cursor";
 import {
   BLOCKER_APP_HOSTS,
   BLOCKER_APP_OPEN_MS,
   BLOCKER_CURSOR_TARGETS,
+  BLOCKER_FEED_SWIPE_ANCHOR,
   BLOCKER_TOUCH_REST_ANCHOR,
   blockerAppIconTarget,
   blockerAppOpen,
@@ -80,8 +81,8 @@ export const BLOCKING_BEATS = {
 
 const B = BLOCKING_BEATS;
 
-/** How long Egogram's feed scrolls once it opens as usual after the event. */
-const EGOGRAM_SCROLL: WelcomeCursorSpan = { start: B.egogramAgainTap + BLOCKER_APP_OPEN_MS + 300, end: B.end - 200 };
+/** How long Egogram's feed scrolls once it opens as usual after the event, flicked by the phone's finger. */
+export const BLOCKING_EGOGRAM_SCROLL: WelcomeCursorSpan = { start: B.egogramAgainTap + BLOCKER_APP_OPEN_MS + 300, end: B.end - 200 };
 
 /** The frame shown as a still with reduced motion: both devices blocked during the event. */
 export const BLOCKING_STILL = B.egogramNotice + 600;
@@ -193,7 +194,7 @@ export function blockingPhoneApp(elapsed: number): BlockerPhoneApp | null {
   if (blocked > 0) return { app: "egogram", open: blocked, scroll: 0 };
   const open = blockerAppOpen(elapsed, B.egogramAgainTap);
   if (open > 0) {
-    const scroll = easeInOutCubic(filmSpan(elapsed, EGOGRAM_SCROLL.start, EGOGRAM_SCROLL.end));
+    const scroll = easeInOutCubic(filmSpan(elapsed, BLOCKING_EGOGRAM_SCROLL.start, BLOCKING_EGOGRAM_SCROLL.end));
     return { app: "egogram", open, scroll };
   }
   return null;
@@ -217,10 +218,14 @@ export const BLOCKING_CURSOR: WelcomeCursorScript = [
 
 /**
  * The phone's touch: it waits above the dock, taps Egogram's icon each time it is opened, and once Egogram opens as
- * usual after the event rests on its feed while it scrolls.
+ * usual after the event flicks its feed up once, which glides on after the finger lets go.
  */
 export const BLOCKING_TOUCH: WelcomeCursorScript = [
   cursorRest(BLOCKER_CURSOR_TARGETS.dock, 0, { anchor: BLOCKER_TOUCH_REST_ANCHOR }),
   ...[B.egogramTap, B.retryTap, B.retryAgainTap, B.egogramAgainTap].map((tap) => cursorClick(blockerAppIconTarget("egogram"), tap)),
-  cursorRest(BLOCKER_CURSOR_TARGETS.openApp, EGOGRAM_SCROLL.start, { busy: [EGOGRAM_SCROLL] }),
+  cursorSwipe(BLOCKER_CURSOR_TARGETS.openApp, BLOCKER_CURSOR_TARGETS.feed, BLOCKING_EGOGRAM_SCROLL, {
+    anchor: BLOCKER_FEED_SWIPE_ANCHOR,
+    after: B.egogramAgainTap,
+    flick: true,
+  }),
 ];

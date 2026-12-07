@@ -6,6 +6,7 @@ import {
   LIMITS_BEATS,
   LIMITS_BROWSER_MINUTES,
   LIMITS_BUDGET_MINUTES,
+  LIMITS_EGOGRAM_SWIPES,
   LIMITS_CURSOR,
   LIMITS_PHONE_MINUTES,
   LIMITS_TOUCH,
@@ -164,18 +165,31 @@ describe("welcome limits scene", () => {
       expect(LIMITS_CURSOR[1].depart).toBeGreaterThanOrEqual(B.browserUseEnd);
     });
 
-    it("taps Egogram's icon on the phone on each of its taps, one after another", () => {
-      expectPressesOnTaps(LIMITS_TOUCH, [B.egogramTap, B.retryTap, B.retryAgainTap], B.end);
-      for (const stop of LIMITS_TOUCH.filter((entry) => entry.press)) expect(stop.target).toBe(blockerAppIconTarget("egogram"));
+    it("taps Egogram's icon on the phone on each of its taps, and flicks its feed between them, one after another", () => {
+      const flicks = LIMITS_EGOGRAM_SWIPES.map((scroll) => ({ content: BLOCKER_CURSOR_TARGETS.feed, scroll, flick: true }));
+      expectPressesOnTaps(LIMITS_TOUCH, [B.egogramTap, B.retryTap, B.retryAgainTap], B.end, flicks);
+      for (const stop of LIMITS_TOUCH.filter((entry) => entry.press && !entry.holds)) expect(stop.target).toBe(blockerAppIconTarget("egogram"));
     });
 
-    it("rests on Egogram's feed while it uses the rest of the budget, once the app has opened", () => {
-      const feed = LIMITS_TOUCH.find((stop) => stop.target === BLOCKER_CURSOR_TARGETS.openApp);
-      expect(feed?.depart).toBeGreaterThanOrEqual(B.egogramTap);
-      expect(limitsPhoneApp(feed?.arrive ?? 0)).toMatchObject({ app: "egogram", open: 1, scroll: 0 });
-      for (let elapsed = feed?.arrive ?? 0; elapsed < B.limitReached; elapsed += 10) {
-        expect(welcomeCursorHovered(LIMITS_TOUCH, elapsed), `at ${elapsed}`).toBe(BLOCKER_CURSOR_TARGETS.openApp);
+    it("flicks Egogram's feed in steps while it uses the rest of the budget, once the app has opened", () => {
+      const flicks = LIMITS_TOUCH.filter((stop) => stop.holds);
+      expect(flicks).toHaveLength(LIMITS_EGOGRAM_SWIPES.length);
+      expect(flicks[0].depart).toBeGreaterThanOrEqual(B.egogramTap);
+      expect(limitsPhoneApp(flicks[0].arrive)).toMatchObject({ app: "egogram", open: 1, scroll: 0 });
+      expect(LIMITS_EGOGRAM_SWIPES.at(-1)?.end).toBeLessThan(B.limitReached);
+      for (let elapsed = flicks[0].arrive; elapsed < B.limitReached; elapsed += 10) {
+        expect([BLOCKER_CURSOR_TARGETS.openApp, null], `at ${elapsed}`).toContain(welcomeCursorHovered(LIMITS_TOUCH, elapsed));
+        expect(welcomeCursorFrame(LIMITS_TOUCH, elapsed).shown, `at ${elapsed}`).toBe(1);
       }
+      let previous = 0;
+      for (let elapsed = flicks[0].arrive; elapsed < B.limitReached; elapsed += 10) {
+        const scroll = limitsPhoneApp(elapsed)?.scroll ?? 0;
+        expect(scroll, `at ${elapsed}`).toBeGreaterThanOrEqual(previous);
+        previous = scroll;
+      }
+      LIMITS_EGOGRAM_SWIPES.forEach((swipe, index) => {
+        expect(limitsPhoneApp(swipe.end)?.scroll).toBeCloseTo((index + 1) / LIMITS_EGOGRAM_SWIPES.length);
+      });
     });
   });
 });

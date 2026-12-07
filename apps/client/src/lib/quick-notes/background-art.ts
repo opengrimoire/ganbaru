@@ -461,30 +461,16 @@ function profileHead(x: number, base: number, scale: number, facing: number): st
 /** How many points a thread guide places per lap. */
 const LAP_STEPS = 36;
 
-/** The share of a lap over which an orbiting thread swells away from the ball it leaves, and the points it places on the way. */
-const ORBIT_SWELL = 0.14;
-const ORBIT_SWELL_STEPS = 8;
-
-/** The share of a lap an orbiting thread spends on one loop, and on its first ripple. */
-const ORBIT_LOOP_SPAN = 0.056;
-const ORBIT_RIPPLE_SPAN = 0.1;
-
-/** A thread circling a point: its points, and how many of them come before it runs clean. */
-interface ThreadOrbit {
-  points: Point[];
-  restless: number;
-}
-
 /**
  * The points of a thread wound into a loose ball: `turns` uneven clockwise laps around a drifting
- * middle, ending straight above `middle` at `radius`.
+ * middle, ending at `radius` from `middle`, `end` radians clockwise from straight above it.
  */
-function tangleGuide(middle: Point, radius: number, turns: number): Point[] {
+function tangleGuide(middle: Point, radius: number, turns: number, end: number): Point[] {
   const points: Point[] = [];
   const steps = Math.round(turns * LAP_STEPS);
   for (let step = 0; step <= steps; step++) {
     const left = (steps - step) / LAP_STEPS;
-    const angle = left * Math.PI * 2;
+    const angle = left * Math.PI * 2 - end;
     const reach = radius * (0.68 + 0.32 * Math.cos(left * 7.3));
     const drift = radius * 0.3 * Math.min(1, left);
     points.push([middle[0] - drift * Math.cos(left * 2.3) - reach * Math.sin(angle) * (0.86 + 0.14 * Math.cos(left * 3.1)), middle[1] + drift * Math.sin(left * 3.7) - reach * Math.cos(angle)]);
@@ -492,70 +478,83 @@ function tangleGuide(middle: Point, radius: number, turns: number): Point[] {
   return points;
 }
 
+/** How many points a curling thread places on its way out of the ball it leaves, on one loop, and on one ripple. */
+const CURL_SWELL_STEPS = 8;
+const CURL_LOOP_STEPS = 16;
+const CURL_RIPPLE_STEPS = 10;
+
+/** How far a curling thread travels along its circle per loop and per ripple, as a multiple of that loop's radius or that ripple's height. */
+const CURL_LOOP_PITCH = 2.3;
+const CURL_RIPPLE_PITCH = 3.4;
+
 /**
- * A thread that circles `middle` clockwise from straight above it for `laps` laps. It swells from
- * `inner` to `first`, then keeps widening, faster with every lap, at `gain`. On the way it makes one
- * outward loop for each of `loops` (its radius), then one ripple for each of `ripples` (its height),
- * and runs clean from there.
+ * The points of a thread that leaves a ball around `middle` and curls clockwise around it. It starts
+ * `inner` from the middle, `start` radians clockwise from straight above it, swells to `reach` over
+ * `swell` radians, then makes one outward loop for each of `loops` (its radius) and one ripple for
+ * each of `ripples` (its height).
  */
-function orbitGuide(middle: Point, inner: number, first: number, gain: number, laps: number, loops: readonly number[], ripples: readonly number[]): ThreadOrbit {
+function curlGuide(middle: Point, start: number, swell: number, inner: number, reach: number, loops: readonly number[], ripples: readonly number[]): Point[] {
   const points: Point[] = [];
-  const add = (lap: number, out: number, ahead: number): void => {
-    const ease = Math.min(1, lap / ORBIT_SWELL);
-    const reach = lap < ORBIT_SWELL ? inner + (first - inner) * ease * ease * (3 - 2 * ease) : first + gain * (lap - ORBIT_SWELL) ** 1.3;
-    const angle = lap * Math.PI * 2 + ahead / reach;
-    points.push([middle[0] + (reach + out) * Math.sin(angle), middle[1] - (reach + out) * Math.cos(angle)]);
+  const add = (angle: number, radius: number, ahead: number): void => {
+    const turned = angle + ahead / reach;
+    points.push([middle[0] + radius * Math.sin(turned), middle[1] - radius * Math.cos(turned)]);
   };
-  for (let step = 1; step <= ORBIT_SWELL_STEPS; step++) add((ORBIT_SWELL * step) / ORBIT_SWELL_STEPS, 0, 0);
-  let lap = ORBIT_SWELL;
-  for (const radius of loops) {
-    for (let step = 1; step <= 16; step++) {
-      const turn = (step / 16) * Math.PI * 2;
-      add(lap + (ORBIT_LOOP_SPAN * step) / 16, radius * (1 - Math.cos(turn)), radius * Math.sin(turn));
-    }
-    lap += ORBIT_LOOP_SPAN;
+  for (let step = 1; step <= CURL_SWELL_STEPS; step++) {
+    const ease = step / CURL_SWELL_STEPS;
+    add(start + swell * ease, inner + (reach - inner) * ease * ease * (3 - 2 * ease), 0);
   }
-  ripples.forEach((height, index) => {
-    const span = ORBIT_RIPPLE_SPAN + index * 0.03;
-    for (let step = 1; step <= 10; step++) add(lap + (span * step) / 10, (height * (1 - Math.cos((step / 10) * Math.PI * 2))) / 2, 0);
-    lap += span;
-  });
-  const restless = points.length;
-  for (lap += 1 / LAP_STEPS; lap < laps; lap += 1 / LAP_STEPS) add(lap, 0, 0);
-  return { points, restless };
+  let angle = start + swell;
+  for (const radius of loops) {
+    const span = (CURL_LOOP_PITCH * radius) / reach;
+    for (let step = 1; step <= CURL_LOOP_STEPS; step++) {
+      const turn = (step / CURL_LOOP_STEPS) * Math.PI * 2;
+      add(angle + (span * step) / CURL_LOOP_STEPS, reach + radius * (1 - Math.cos(turn)), radius * Math.sin(turn));
+    }
+    angle += span;
+  }
+  for (const height of ripples) {
+    const span = (CURL_RIPPLE_PITCH * height) / reach;
+    for (let step = 1; step <= CURL_RIPPLE_STEPS; step++) {
+      add(angle + (span * step) / CURL_RIPPLE_STEPS, reach + (height * (1 - Math.cos((step / CURL_RIPPLE_STEPS) * Math.PI * 2))) / 2, 0);
+    }
+    angle += span;
+  }
+  return points;
 }
 
 /** Where the head of the mind scene stands, how large it is, the middle of its skull, and the size of the ball of thread inside it. */
-const MIND_HEAD = { x: 246, base: 300, scale: 0.96 } as const;
+const MIND_HEAD = { x: 232, base: 300, scale: 0.96 } as const;
 const MIND_MIDDLE: Point = [MIND_HEAD.x + 2 * MIND_HEAD.scale, MIND_HEAD.base - 116 * MIND_HEAD.scale];
 const MIND_BALL = 32;
 
-/** The thread of the mind scene: a tangled ball inside the head that unwinds into loops, ripples, and then widening circles around the person. */
-const mindTangle = tangleGuide(MIND_MIDDLE, MIND_BALL, 6.25);
-const mindOrbit = orbitGuide(MIND_MIDDLE, MIND_BALL, 80, 26, 2.5, [12, 9.5, 7.5], [9, 5]);
-const mindThread = [...mindTangle, ...mindOrbit.points];
+/** Where the thread of the mind scene leaves its ball, in radians clockwise from straight above the middle of the skull. */
+const MIND_EXIT = 0;
 
-/** The last point of that thread drawn in front of the head, just past the skull's edge, and its last point before it runs clean. */
-const MIND_KNOT_END = mindTangle.length + ORBIT_SWELL_STEPS / 2;
-const MIND_RESTLESS_END = mindTangle.length + mindOrbit.restless;
+/** The radius of the innermost circle around the person in the mind scene, the gap between one circle and the next, and their tones from the inside out. */
+const MIND_RING_RADIUS = 92;
+const MIND_RING_GAP = 24;
+const MIND_RING_TONES = [0.27, 0.21, 0.16] as const;
 
-/** The tangled ball of thread inside the head of the mind scene, and the loops and ripples it leaves in. */
+/** The thread of the mind scene: a tangled ball inside the head that leaves through the top of the skull and curls down the back of the head. */
+const mindTangle = tangleGuide(MIND_MIDDLE, MIND_BALL, 6.25, MIND_EXIT);
+const mindThread = [...mindTangle, ...curlGuide(MIND_MIDDLE, MIND_EXIT, 0.45, MIND_BALL, 62, [10.5, 10.5, 10, 9.5, 9, 8.5], [5])];
+
+/** The last point of that thread drawn in front of the head, just past the skull's edge. */
+const MIND_KNOT_END = mindTangle.length + CURL_SWELL_STEPS / 2;
+
+/** The tangled ball of thread inside the head of the mind scene, and the loops it leaves in, which end behind the neck. */
 const thoughtKnot = smoothLineSpan(mindThread, 0, MIND_KNOT_END);
-const thoughtCurls = smoothLineSpan(mindThread, MIND_KNOT_END + 1, MIND_RESTLESS_END);
+const thoughtCurls = smoothLineSpan(mindThread, MIND_KNOT_END + 1, mindThread.length - 2);
 
 /**
- * The rest of that thread, circling the person, in `pieces` of even length whose tones run from
- * `from` to `to` so the thread fades as it widens.
+ * The circles around the person in the mind scene, evenly spaced around the middle of the skull and
+ * fading outwards. The scene's lower edge and the person's body hide the foot of each.
  */
-function thoughtOrbit(pieces: number, from: number, to: number): QuickNoteBackgroundShape[] {
-  const start = MIND_RESTLESS_END + 1;
-  const count = mindThread.length - 2 - start;
-  return Array.from({ length: pieces }, (_, piece) => ({
-    d: smoothLineSpan(mindThread, start + Math.round((count * piece) / pieces), start - 1 + Math.round((count * (piece + 1)) / pieces)),
-    tone: from + ((to - from) * piece) / (pieces - 1),
-    stroke: 2.4,
-  }));
-}
+const thoughtRings: QuickNoteBackgroundShape[] = MIND_RING_TONES.map((tone, ring) => ({
+  d: circle(MIND_MIDDLE[0], MIND_MIDDLE[1], MIND_RING_RADIUS + ring * MIND_RING_GAP),
+  tone,
+  stroke: 2.4,
+}));
 
 const tubes = [testTube(160, 178, 242, 206), testTube(182, 178, 242, 218), testTube(204, 178, 242, 196)];
 
@@ -761,11 +760,10 @@ export const QUICK_NOTE_BACKGROUND_ART: Readonly<Record<QuickNoteBackground, Qui
     ],
   },
   mind: {
-    focus: { x: 108, y: 30, size: 270 },
+    focus: { x: 122, y: 76, size: 224 },
     shapes: [
-      { d: circle(MIND_MIDDLE[0], MIND_MIDDLE[1], 166), tone: 0.05 },
-      { d: ground([282, 276, 284], 160, [[60, 282], [170, 278], [280, 274], [450, 276]]), tone: 0.09 },
-      ...thoughtOrbit(10, 0.31, 0.14),
+      { d: circle(MIND_MIDDLE[0], MIND_MIDDLE[1], MIND_RING_RADIUS + MIND_RING_TONES.length * MIND_RING_GAP), tone: 0.05 },
+      ...thoughtRings,
       { d: thoughtCurls, tone: 0.33, stroke: 2.4 },
       { d: profileHead(MIND_HEAD.x, MIND_HEAD.base, MIND_HEAD.scale, -1), tone: 0.19 },
       { d: thoughtKnot, tone: 0.33, stroke: 2.4 },

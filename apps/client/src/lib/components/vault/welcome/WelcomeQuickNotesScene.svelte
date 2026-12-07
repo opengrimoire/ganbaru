@@ -18,9 +18,12 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import Archive from "@lucide/svelte/icons/archive";
+  import ArrowLeft from "@lucide/svelte/icons/arrow-left";
+  import Baseline from "@lucide/svelte/icons/baseline";
   import Bold from "@lucide/svelte/icons/bold";
   import Check from "@lucide/svelte/icons/check";
   import ChevronDown from "@lucide/svelte/icons/chevron-down";
+  import EllipsisVertical from "@lucide/svelte/icons/ellipsis-vertical";
   import ImagePlus from "@lucide/svelte/icons/image-plus";
   import Italic from "@lucide/svelte/icons/italic";
   import Palette from "@lucide/svelte/icons/palette";
@@ -29,7 +32,6 @@
   import Redo2 from "@lucide/svelte/icons/redo-2";
   import Search from "@lucide/svelte/icons/search";
   import Tag from "@lucide/svelte/icons/tag";
-  import TrashIcon from "@lucide/svelte/icons/trash";
   import Trash2 from "@lucide/svelte/icons/trash-2";
   import Undo2 from "@lucide/svelte/icons/undo-2";
   import X from "@lucide/svelte/icons/x";
@@ -112,10 +114,13 @@
   /** A card's action button, as the card draws them. */
   const ACTION_CLASS = "flex size-7 items-center justify-center rounded-md";
   const ACTION_ACTIVE_CLASS = "bg-black/10 dark:bg-white/10";
-  /** An editor toolbar button, as the editor draws them on each shell. */
-  const EDITOR_BUTTON_CLASS = mobileShell
-    ? "flex size-12 shrink-0 items-center justify-center rounded-xl"
-    : "flex size-8 items-center justify-center rounded-md";
+  /** A desktop editor toolbar button, as the editor draws them. */
+  const EDITOR_BUTTON_CLASS = "flex size-8 shrink-0 items-center justify-center rounded-md";
+  /** The phone editor's buttons, as it draws them: tonal squares at the top, tonal circles in the bottom toolbar, and the plain back arrow. */
+  const MOBILE_TONAL_BUTTON_CLASS = "flex size-11 shrink-0 items-center justify-center bg-current/10 *:size-5";
+  const MOBILE_TOP_BUTTON_CLASS = `${MOBILE_TONAL_BUTTON_CLASS} rounded-2xl`;
+  const MOBILE_TOOLBAR_BUTTON_CLASS = `${MOBILE_TONAL_BUTTON_CLASS} rounded-full`;
+  const MOBILE_PLAIN_BUTTON_CLASS = "flex size-11 shrink-0 items-center justify-center rounded-full *:size-5";
   /** How far the desktop editor keeps from the canvas edges, and its largest size, as the editor sizes itself. */
   const EDITOR_INSET_PX = 8;
   const EDITOR_MAX_W = 540;
@@ -638,48 +643,65 @@
           style:background-color={editorColors.bg}
           style:color={editorColors.text}
         >
-          <div class={cn("flex min-h-0 flex-1 flex-col overflow-hidden", mobileShell ? "px-4 pt-3" : canvasW >= 640 ? "px-5 pt-5" : "px-4 pt-4")}>
+          {#if mobileShell}
+            <!-- A phone closes the note with the back arrow at the top, beside the note's own actions. -->
+            <div class="flex shrink-0 items-center gap-2 px-3 pt-2 pb-1">
+              <span data-cursor="quick-notes-editor-close" data-scene-hover="editor-close" class={MOBILE_PLAIN_BUTTON_CLASS}><ArrowLeft strokeWidth={1.5} /></span>
+              <span class="ml-auto flex items-center gap-2">
+                <span class={MOBILE_TOP_BUTTON_CLASS}><Pin strokeWidth={1.5} /></span>
+                <span class={MOBILE_TOP_BUTTON_CLASS}><Tag strokeWidth={1.5} /></span>
+                <span class={MOBILE_TOP_BUTTON_CLASS}><Archive strokeWidth={1.5} /></span>
+              </span>
+            </div>
+          {/if}
+          <div class={cn("flex min-h-0 flex-1 flex-col overflow-hidden", mobileShell ? "px-5 pt-2" : canvasW >= 640 ? "px-5 pt-5" : "px-4 pt-4")}>
             <div class="flex items-start gap-2">
-              <span class={cn("min-w-0 flex-1 truncate text-[1.05rem] font-semibold", mobileShell ? "flex min-h-12 items-center" : "block py-0.5")}>
+              <span class={cn("min-w-0 flex-1 truncate font-semibold", mobileShell ? "flex min-h-12 items-center text-xl" : "block py-0.5 text-lg")}>
                 {@render typedField(editor.title, t("quickNotes.editor.titlePlaceholder"), "opacity-55", editor.field === "title" && editor.caretOn)}
               </span>
-              <span class={EDITOR_BUTTON_CLASS}><Pin class="size-4" strokeWidth={1.5} /></span>
+              {#if !mobileShell}<span class={EDITOR_BUTTON_CLASS}><Pin class="size-4" strokeWidth={1.5} /></span>{/if}
             </div>
-            <span class="my-3 block min-h-0 flex-1 overflow-hidden rounded-md py-1 text-[0.92rem] leading-relaxed">
+            <span class={cn("my-3 block min-h-0 flex-1 overflow-hidden rounded-md py-1 leading-relaxed", mobileShell ? "text-base" : "text-[0.92rem]")}>
               {@render typedField(editor.body, t("quickNotes.editor.bodyPlaceholder"), "opacity-50", editor.field === "body" && editor.caretOn)}
             </span>
           </div>
-          <div
-            class={mobileShell ? "flex shrink-0 flex-col border-t border-current/10 px-2 pb-2" : "flex min-h-12 shrink-0 flex-wrap items-center gap-0.5 border-t border-current/10 px-2.5 py-2"}
-            style:padding-inline={!mobileShell && canvasW >= 640 ? "1rem" : undefined}
-          >
-            <div class={mobileShell ? "flex min-h-12 w-full min-w-0 items-center gap-0.5 overflow-hidden" : "contents"}>
+          {#if mobileShell}
+            <!-- Text formatting turns on while the body has the caret; Undo turns on once something is typed, and Redo stays off. -->
+            <div class="flex shrink-0 items-center gap-2 overflow-hidden px-3 pt-1 pb-2">
+              <span class={MOBILE_TOOLBAR_BUTTON_CLASS}><ImagePlus strokeWidth={1.5} /></span>
+              <span class={MOBILE_TOOLBAR_BUTTON_CLASS}><Palette strokeWidth={1.5} /></span>
+              <span class={cn(MOBILE_TOOLBAR_BUTTON_CLASS, editor.field !== "body" && "*:opacity-35")}><Baseline strokeWidth={1.5} /></span>
+              <span class="ml-auto flex items-center gap-2">
+                <span class={cn(MOBILE_TOOLBAR_BUTTON_CLASS, !editor.title && "*:opacity-35")}><Undo2 strokeWidth={1.5} /></span>
+                <span class={cn(MOBILE_TOOLBAR_BUTTON_CLASS, "*:opacity-35")}><Redo2 strokeWidth={1.5} /></span>
+                <span class={MOBILE_TOOLBAR_BUTTON_CLASS}><EllipsisVertical strokeWidth={1.5} /></span>
+              </span>
+            </div>
+          {:else}
+            <div class="flex min-h-12 shrink-0 flex-wrap items-center gap-0.5 border-t border-current/10 px-2.5 py-2" style:padding-inline={canvasW >= 640 ? "1rem" : undefined}>
               <span class={EDITOR_BUTTON_CLASS}><Bold class="size-4" strokeWidth={1.5} /></span>
               <span class={EDITOR_BUTTON_CLASS}><Italic class="size-4" strokeWidth={1.5} /></span>
               <span class={EDITOR_BUTTON_CLASS}><UnderlineIcon class="size-4" /></span>
+              <span class="mx-1 h-5 w-px shrink-0 bg-current/15"></span>
               <span class={EDITOR_BUTTON_CLASS}><Palette class="size-4" strokeWidth={1.5} /></span>
               <span class={EDITOR_BUTTON_CLASS}><Tag class="size-4" strokeWidth={1.5} /></span>
               <span class={EDITOR_BUTTON_CLASS}><ImagePlus class="size-4" strokeWidth={1.5} /></span>
-              <!-- Undo turns on once something is typed; nothing is undone, so Redo stays off. -->
-              <span class={cn(EDITOR_BUTTON_CLASS, !editor.title && "opacity-35")}><Undo2 class="size-4" strokeWidth={1.5} /></span>
-              <span class={cn(EDITOR_BUTTON_CLASS, "opacity-35")}><Redo2 class="size-4" strokeWidth={1.5} /></span>
-              <span class="mx-1 h-5 w-px shrink-0 bg-current/15"></span>
               <span class={EDITOR_BUTTON_CLASS}><Archive class="size-4" strokeWidth={1.5} /></span>
-              <span class={EDITOR_BUTTON_CLASS}><TrashIcon class="size-4" strokeWidth={1.5} /></span>
-            </div>
-            <div class={mobileShell ? "flex min-h-12 w-full items-center" : "contents"}>
+              <span class={EDITOR_BUTTON_CLASS}><EllipsisVertical class="size-4" strokeWidth={1.5} /></span>
+              <!-- Undo turns on once something is typed; nothing is undone, so Redo stays off. -->
+              <span class="ml-auto flex items-center gap-0.5">
+                <span class={cn(EDITOR_BUTTON_CLASS, !editor.title && "opacity-35")}><Undo2 class="size-4" strokeWidth={1.5} /></span>
+                <span class={cn(EDITOR_BUTTON_CLASS, "opacity-35")}><Redo2 class="size-4" strokeWidth={1.5} /></span>
+              </span>
               <span
                 data-cursor="quick-notes-editor-close"
                 data-scene-hover="editor-close"
-                class={cn(
-                  mobileShell ? "relative ml-auto flex min-h-12 items-center rounded-xl px-4 text-sm font-medium" : "ml-auto rounded-md px-3 py-1.5 text-sm font-medium",
-                  hovered("editor-close") && "bg-black/10 dark:bg-white/10",
-                )}
+                class={cn("ml-1 rounded-md px-3 py-1.5 text-sm font-medium", hovered("editor-close") && "bg-black/10 dark:bg-white/10")}
               >
                 {t("quickNotes.editor.close")}
               </span>
             </div>
-          </div>
+          {/if}
         </div>
       </div>
     {/if}

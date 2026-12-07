@@ -237,7 +237,7 @@ export interface QuickNotesSceneEditor {
 
 /**
  * The editor at `elapsed`, with `title` and `body` typed into it, or null while it is closed: it opens as the composer's
- * tap lands and fades out as Close's tap lands.
+ * tap lands and fades out as the tap on its Close, or on a phone's back arrow, lands.
  */
 export function quickNotesEditor(elapsed: number, mobile: boolean, title: string, body: string): QuickNotesSceneEditor | null {
   const beats = quickNotesSceneBeats(mobile);
@@ -295,13 +295,13 @@ export const QUICK_NOTES_CURSOR: WelcomeCursorScript = [
   cursorClick("quick-notes-editor-close", B.closeTap, { after: B.bodyTypeEnd }),
 ];
 
-/** The phone finger's way down to the keyboard once "Take a note" opens the editor, until it comes back up for Close. */
+/** The phone finger's way down to the keyboard once "Take a note" opens the editor, until it comes back up for the back arrow. */
 const QUICK_NOTES_KEYBOARD = cursorKeyboard(QUICK_NOTES_MOBILE_BEATS.composerTap, QUICK_NOTES_MOBILE_BEATS.bodyTypeEnd);
 
 /**
  * The phone's touch through its scene, on the same controls the desktop pointer clicks after its tagging, at the
  * phone's beats: it rests on the panel, taps the Trip chip, then "Take a note", drops out of view to the keyboard while
- * the new note is typed, and comes back up to tap the editor's Close.
+ * the new note is typed, and comes back up to tap the back arrow at the top of the editor.
  */
 export const QUICK_NOTES_TOUCH: WelcomeCursorScript = [
   cursorRest("quick-notes-panel", 0, { anchor: PROJECTS_CURSOR_REST_ANCHOR }),

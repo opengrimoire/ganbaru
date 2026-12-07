@@ -1153,7 +1153,11 @@
     deliver: async ({ event }) => {
       const now = new Date();
       const title = event.title.trim() || t("calendar.notification.titleFallback");
-      const body = formatEventNotificationBody(event, now, { t, locale });
+      const body = formatEventNotificationBody(event, now, {
+        t,
+        locale,
+        timeFormat: preferences.calendarTimeFormat,
+      });
       await invoke("show_event_notification", { title, body, openCalendar: true });
     },
     onError: (error) => {

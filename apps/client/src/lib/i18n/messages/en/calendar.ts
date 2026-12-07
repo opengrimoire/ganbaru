@@ -72,19 +72,10 @@ export const calendar = {
   },
   notification: {
     titleFallback: "Calendar event",
-    startingNow: "Starting now",
-    startsInMinutes: (count: number) =>
-      `Starts in ${count} ${count === 1 ? "minute" : "minutes"}`,
-    startsInHours: (count: number) =>
-      `Starts in ${count} ${count === 1 ? "hour" : "hours"}`,
-    startsInDays: (count: number) =>
-      `Starts in ${count} ${count === 1 ? "day" : "days"}`,
-    startsInHoursMinutes: (hours: number, minutes: number) =>
-      `Starts in ${hours} ${hours === 1 ? "hour" : "hours"} ${minutes} ${minutes === 1 ? "minute" : "minutes"
-      }`,
     allDay: "All day",
     allDayOn: (date: string) => `All day on ${date}`,
     datedTimeRange: (date: string, range: string) => `${date} ${range}`,
+    dateTime: (date: string, time: string) => `${date}, ${time}`,
   },
   notifications: {
     title: "Notifications",

@@ -9,7 +9,6 @@
   import Notice from "$lib/components/ui/Notice.svelte";
   import { LocalizedError } from "$lib/i18n/user-errors";
   import { notesFailure, type NotesFailure } from "$lib/notes/failure";
-  import { contrastRatio } from "$lib/color/math";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import {
     inspectManagedImageFile, MANAGED_IMAGE_FILE_ACCEPT, MANAGED_IMAGE_MAX_DIMENSION_PIXELS,
@@ -17,11 +16,10 @@
     NOTES_PAGE_COVER_IMAGE_MAX_MEGABYTES, normalizeManagedImageDataUrl,
   } from "$lib/browser-file-policy";
   import { BUILD_PLATFORM_PROFILE, platformHasCapability } from "$lib/platform";
-  import { getEventColor } from "$lib/calendar/utils";
   import { getTheme } from "$lib/stores/theme.svelte";
   import { resolveAppTokens, resolveCalendarTokens } from "$lib/themes";
   import {
-    iconPickerPanelPlacement, iconPickerPointPlacement,
+    iconColorChoicePanelSizeRem, iconPickerPanelPlacement, iconPickerPointPlacement,
     readProjectIconDefaultColor, readProjectIconAskEveryTime,
     type IconPickerRect,
   } from "$lib/projects/icons/picker";
@@ -52,11 +50,10 @@
   const PANEL_WIDTH_PX = 360;
   const PANEL_HEIGHT_PX = 440;
   const UPLOAD_HEIGHT_PX = 228;
-  const CHOICE_WIDTH_REM = 8.25;
-  const CHOICE_HEIGHT_REM = 18.05;
   const DEFAULT_COLOR_KEY = "notes.coverPicker.defaultColor";
   const ASK_COLOR_KEY = "notes.coverPicker.askEveryTime";
   const nativeFilePickerAvailable = platformHasCapability(BUILD_PLATFORM_PROFILE, "storage.native-file-picker");
+  const touchSwatches = BUILD_PLATFORM_PROFILE.shell === "mobile";
   const groups = [
     { label: "notes.pageCoverSimple", designs: ["solid", "gradient", "contours", "mosaic", "dots", "grid"] },
     { label: "notes.pageCoverIllustrations", designs: ["study", "finance", "botanical", "studio", "mathematics", "programming", "atlas", "orbit"] },
@@ -88,7 +85,6 @@
   const pickerBg = $derived(calendarTokens["--cal-bg"]);
   const automaticColor = $derived(resolveAppTokens(theme.current)["--foreground"]);
   const surfaceStyle = $derived(`background-color:${pickerBg};color:${calendarTokens["--cal-time-label"]};--icon-picker-bg:${pickerBg};--icon-picker-text:${calendarTokens["--cal-time-label"]};--icon-picker-ring:${calendarTokens["--cal-gridline"]};`);
-  const colorSelectionBorder = $derived(contrastRatio(pickerBg, "#000000") >= contrastRatio(pickerBg, "#ffffff") ? "#000000" : "#ffffff");
   const panelStyle = $derived(`left:${panelPlacement.left}px;top:${panelPlacement.top}px;width:${panelPlacement.width}px;${activeTab === "designs" ? "height" : "max-height"}:${panelPlacement.height}px;${surfaceStyle}`);
   const matchingDesigns = $derived(NOTES_COVER_DESIGNS.filter((pattern) => designLabel(pattern).toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())));
 
@@ -129,10 +125,11 @@
     });
     if (colorChoice) {
       const rem = Number.parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
-      const width = CHOICE_WIDTH_REM * rem;
+      const size = iconColorChoicePanelSizeRem(touchSwatches);
+      const width = size.width * rem;
       const position = iconPickerPointPlacement({
         anchorRect: colorChoice.anchor.getBoundingClientRect(), viewportRect: viewport(),
-        panelWidth: width, panelHeight: CHOICE_HEIGHT_REM * rem,
+        panelWidth: width, panelHeight: size.height * rem,
       });
       choiceStyle = `left:${position.left}px;top:${position.top}px;width:${width}px;max-height:${viewport().height - 16}px;${surfaceStyle}`;
     }
@@ -393,8 +390,8 @@
           const pattern = matchingDesigns[Math.floor(Math.random() * matchingDesigns.length)];
           if (pattern) chooseDesign(pattern, event.currentTarget);
         }}><Shuffle size={14} strokeWidth={1.75} /></button>
-        <IconPickerColorControl bind:open={colorOpen} {color} label={t("notes.pageCoverPalette")} {askEveryTime} {colorSelectionBorder} {automaticColor} {colorLabel}
-          colorSwatch={(slot) => getEventColor(slot, theme.current).bg} onSelect={selectColor} onOpen={() => { colorChoice = null; }} disabled={busy}
+        <IconPickerColorControl bind:open={colorOpen} {color} label={t("notes.pageCoverPalette")} {askEveryTime} theme={theme.current} touch={touchSwatches} {automaticColor} {colorLabel}
+          onSelect={selectColor} onOpen={() => { colorChoice = null; }} disabled={busy}
           onAskEveryTimeChange={(value) => { hasInteracted = true; askEveryTime = value; setConfigKey(ASK_COLOR_KEY, value); if (!value) colorChoice = null; }} />
       </div>
       <div bind:this={designScrollElement} class="cover-design-scroll min-h-0 flex-1 overflow-y-auto"
@@ -431,8 +428,8 @@
 
 {#if colorChoice}
   <IconPickerColorChoicePanel bind:rootElement={colorChoiceElement} style={choiceStyle} label={designLabel(colorChoice.pattern)}
-    iconColorLabel={colorLabel} iconColorStyle={(slot) => `color:${getEventColor(slot, theme.current).bg};`} automaticIconColor={automaticColor}
-    automaticLabel={t("projects.iconPicker.automaticColor")} columns={4} disabled={busy}
+    iconColorLabel={colorLabel} theme={theme.current} touch={touchSwatches} selected={color} automaticIconColor={automaticColor}
+    automaticLabel={t("projects.iconPicker.automaticColor")} disabled={busy}
     onSelect={(value) => { if (colorChoice) void selectCover(createNotesDesignCover(colorChoice.pattern, value)); }}>
     {#snippet preview(value: NotesCoverColor)}
       {#if colorChoice}<span class="block size-5.5 overflow-hidden rounded-sm"><NotesCoverDesign pattern={colorChoice.pattern} color={value} /></span>{/if}

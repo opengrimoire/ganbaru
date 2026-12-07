@@ -158,7 +158,7 @@ describe("Notes cover selection", () => {
     const { onSelect, onClose } = await mountCoverMenu();
     button("Theme colors").click();
     await tick();
-    expect(document.querySelectorAll(".swatch-selected")).toHaveLength(1);
+    expect(document.querySelectorAll('[aria-pressed="true"]')).toHaveLength(1);
     button("Theme color 1").click();
     await vi.waitFor(() => expect(onSelect).toHaveBeenCalledExactlyOnceWith(createNotesDesignCover("contours", 0)));
     await tick();

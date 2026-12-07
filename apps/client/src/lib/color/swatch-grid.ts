@@ -70,3 +70,19 @@ export function fitSwatchGridColumns(input: SwatchGridFitInput): number {
   }
   return widest;
 }
+
+/**
+ * The size in rem of a palette laid out at its preferred column count and swatch size.
+ *
+ * @param count Number of swatches.
+ * @param metrics Swatch size and gap.
+ * @returns Width and height in rem.
+ */
+export function swatchGridSizeRem(count: number, metrics: SwatchGridMetrics): { width: number; height: number } {
+  const columns = swatchGridMaxColumns(count);
+  const rows = Math.max(1, Math.ceil(Math.max(0, Math.trunc(count)) / columns));
+  return {
+    width: swatchGridWidthRem(columns, metrics),
+    height: rows * metrics.swatchRem + (rows - 1) * metrics.gapRem,
+  };
+}

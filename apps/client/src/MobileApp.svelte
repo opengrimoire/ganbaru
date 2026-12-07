@@ -39,6 +39,7 @@
   import { getCalendar } from "$lib/stores/calendar.svelte";
   import { getCalendars } from "$lib/stores/calendars.svelte";
   import { getNavigation } from "$lib/stores/navigation.svelte";
+  import { getPreferences } from "$lib/stores/preferences.svelte";
   import { getPomodoro } from "$lib/stores/pomodoro.svelte";
   import { getMobileBackStack } from "$lib/stores/mobile-back-stack.svelte";
   import { getViewport, setKeyboardBottomChrome } from "$lib/stores/viewport.svelte";
@@ -89,6 +90,7 @@
   const zoom = getZoom();
   zoom.reapply();
   const localization = getLocalization();
+  const preferences = getPreferences();
   const { t } = localization;
   const androidSystemBackAvailable = platformHasCapability(
     BUILD_PLATFORM_PROFILE,
@@ -336,6 +338,7 @@
       calendarNotificationScheduler = new module.MobileCalendarNotificationScheduler(
         t,
         () => localization.locale,
+        () => preferences.calendarTimeFormat,
       );
       pomodoroScheduleScheduler = new pomodoroScheduleModule.MobilePomodoroScheduleScheduler(t);
       await Promise.all([
@@ -895,6 +898,7 @@
   $effect(() => {
     const _calendarVersion = calendar.indexVersion;
     const _notificationLocale = localization.locale;
+    const _notificationTimeFormat = preferences.calendarTimeFormat;
     if (!backendReady || !calendar.loaded) return;
     void calendarNotificationScheduler?.reconcile();
     void pomodoroScheduleScheduler?.reconcile();

@@ -16,7 +16,6 @@
   } from "./types";
   import type { EventColor } from "$lib/calendar/types";
   import { getEventColor } from "$lib/calendar/utils";
-  import { contrastRatio } from "$lib/color/math";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { LocalizedError, userErrorMessage } from "$lib/i18n/user-errors";
   import {
@@ -41,6 +40,7 @@
     projectIconLucideRecentValues,
     prependProjectIconRecentValue,
     projectEmojiSkinToneFromEmoji,
+    iconColorChoicePanelSizeRem,
     iconPickerAnchoredPanelPlacement,
     iconPickerGroupVirtualWindow,
     iconPickerIsPrimaryLucideCategory,
@@ -175,10 +175,8 @@
   const uploadDraftPanelPreferredHeight = 276;
   const uploadWarningHeight = 72;
   const customPanelWidth = 330;
-  const iconColorChoicePanelColumns = 4;
-  const iconColorChoicePanelWidthRem = 8.25;
-  const iconColorChoicePanelHeightRem = 18.05;
   const iconCategoryMenuWidth = FLOATING_WIDTH.sm;
+  const touchSwatches = BUILD_PLATFORM_PROFILE.shell === "mobile";
   const iconCategoryMenuMaxHeight = 280;
   const gridCellSize = 36;
   const gridRowHeight = 36;
@@ -337,11 +335,6 @@
     return `${baseStyle} height: ${panelPlacement.height}px;`;
   });
   const uploadBodyStyle = $derived(`max-height: ${Math.max(0, panelPlacement.height - 48)}px;`);
-  const colorSelectionBorder = $derived(
-    contrastRatio(pickerBg, "#000000") >= contrastRatio(pickerBg, "#ffffff")
-      ? "#000000"
-      : "#ffffff",
-  );
   const customPanelStyle = $derived(
     `left: ${customPanelPlacement.left}px; top: ${customPanelPlacement.top}px; width: ${customPanelWidth}px; max-height: ${customPanelPlacement.maxHeight}px; ${pickerSurfaceStyle}`,
   );
@@ -376,10 +369,8 @@
 
   function iconColorChoicePanelSize(): { width: number; height: number } {
     const rem = rootRemPx();
-    return {
-      width: iconColorChoicePanelWidthRem * rem,
-      height: iconColorChoicePanelHeightRem * rem,
-    };
+    const size = iconColorChoicePanelSizeRem(touchSwatches);
+    return { width: size.width * rem, height: size.height * rem };
   }
 
   function lucideRecentPreviewValue(rawValue: string): string {
@@ -1293,7 +1284,8 @@
               {iconCategory}
               {iconCategoryMenuOpen}
               {iconCategoryOverflowActive}
-              {colorSelectionBorder}
+              theme={theme.current}
+              touch={touchSwatches}
               {gridScrollable}
               {gridCanScrollUp}
               {gridCanScrollDown}
@@ -1304,7 +1296,6 @@
               {primaryLucideCategoryOptions}
               {automaticIconColor}
               {iconColorLabel}
-              {iconColorSwatch}
               {iconColorStyle}
               {lucideRecentPreviewValue}
               onScroll={handleGridScroll}
@@ -1358,10 +1349,11 @@
       slug={iconColorChoice.slug}
       iconNode={iconColorChoice.iconNode}
       {iconColorLabel}
-      {iconColorStyle}
+      theme={theme.current}
+      touch={touchSwatches}
+      selected={iconColor}
       {automaticIconColor}
       automaticLabel={t("projects.iconPicker.automaticColor")}
-      columns={iconColorChoicePanelColumns}
       onSelect={selectColorChoice}
     />
   {/if}

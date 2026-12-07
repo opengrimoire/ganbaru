@@ -22,6 +22,7 @@ import type {
   ProjectLucideIconEntry,
 } from "./lucide-catalog.generated";
 import type { ProjectCustomEmoji } from "$lib/projects/types";
+import { SWATCH_GRID_POINTER, SWATCH_GRID_TOUCH, swatchGridSizeRem } from "$lib/color/swatch-grid";
 
 export const PROJECT_ICON_RECENT_LIMIT = 12;
 export const PROJECT_EMOJI_SKIN_TONES = [
@@ -260,6 +261,25 @@ function clamp(value: number, min: number, max: number): number {
 
 function finiteOrZero(value: number): number {
   return Number.isFinite(value) ? Math.max(0, value) : 0;
+}
+
+/** Padding beside the swatches of the color choice panel, in rem. */
+const ICON_COLOR_CHOICE_INSET_X_REM = 1.5;
+/** The automatic row and the padding above and below the swatches of the color choice panel, in rem. */
+const ICON_COLOR_CHOICE_CHROME_Y_REM = 4.5;
+
+/**
+ * The size in rem the color choice panel needs to show the whole palette at its preferred swatch size.
+ *
+ * @param touch Whether the panel uses swatches sized for touch.
+ * @returns Width and height in rem.
+ */
+export function iconColorChoicePanelSizeRem(touch: boolean): { width: number; height: number } {
+  const grid = swatchGridSizeRem(PALETTE_SIZE, touch ? SWATCH_GRID_TOUCH : SWATCH_GRID_POINTER);
+  return {
+    width: grid.width + ICON_COLOR_CHOICE_INSET_X_REM,
+    height: grid.height + ICON_COLOR_CHOICE_CHROME_Y_REM,
+  };
 }
 
 export function readProjectIconAskEveryTime(value: unknown): boolean {

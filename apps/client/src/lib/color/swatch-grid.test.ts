@@ -3,6 +3,7 @@ import {
   SWATCH_GRID_POINTER,
   fitSwatchGridColumns,
   swatchGridMaxColumns,
+  swatchGridSizeRem,
   swatchGridWidthRem,
 } from "./swatch-grid";
 
@@ -50,5 +51,16 @@ describe("fitSwatchGridColumns", () => {
   it("never returns more columns than swatches or fewer than one", () => {
     expect(fitSwatchGridColumns({ count: 3, maxColumns: 8, minSwatchPx: 18, gapPx: 6, availablePx: 1000 })).toBe(3);
     expect(fitSwatchGridColumns({ ...base, availablePx: 5 })).toBe(1);
+  });
+});
+
+describe("swatchGridSizeRem", () => {
+  it("measures the palette as a wide block of four rows", () => {
+    expect(swatchGridSizeRem(32, SWATCH_GRID_POINTER)).toEqual({ width: 13.625, height: 6.625 });
+  });
+
+  it("keeps a partial last row in the height", () => {
+    expect(swatchGridSizeRem(30, SWATCH_GRID_POINTER).height).toBe(6.625);
+    expect(swatchGridSizeRem(3, SWATCH_GRID_POINTER)).toEqual({ width: 1.375, height: 4.875 });
   });
 });

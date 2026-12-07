@@ -478,47 +478,116 @@ function tangleGuide(middle: Point, radius: number, turns: number, end: number):
   return points;
 }
 
-/** How many points a curling thread places on its way out of the ball it leaves, on one loop, and on one ripple. */
-const CURL_SWELL_STEPS = 8;
-const CURL_LOOP_STEPS = 16;
-const CURL_RIPPLE_STEPS = 10;
-
-/** How far a curling thread travels along its circle per loop and per ripple, as a multiple of that loop's radius or that ripple's height. */
-const CURL_LOOP_PITCH = 2.3;
-const CURL_RIPPLE_PITCH = 3.4;
+/** A repeatable source of numbers from 0 up to 1, so a scribbled thread is the same on every load. */
+function seededRandom(seed: number): () => number {
+  let state = seed >>> 0;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let mixed = Math.imul(state ^ (state >>> 15), state | 1);
+    mixed ^= mixed + Math.imul(mixed ^ (mixed >>> 7), mixed | 61);
+    return ((mixed ^ (mixed >>> 14)) >>> 0) / 4294967296;
+  };
+}
 
 /**
- * The points of a thread that leaves a ball around `middle` and curls clockwise around it. It starts
- * `inner` from the middle, `start` radians clockwise from straight above it, swells to `reach` over
- * `swell` radians, then makes one outward loop for each of `loops` (its radius) and one ripple for
- * each of `ripples` (its height).
+ * How one lap of a scribbled thread is written: its distance from the middle, the shares of its
+ * strokes that are loops and ripples (the rest are plain runs), and the largest loop radius, ripple
+ * height, and run length.
  */
-function curlGuide(middle: Point, start: number, swell: number, inner: number, reach: number, loops: readonly number[], ripples: readonly number[]): Point[] {
+interface ScribbleLap {
+  radius: number;
+  loops: number;
+  ripples: number;
+  loop: number;
+  ripple: number;
+  run: number;
+}
+
+/** How many points a scribbled thread places on its way out of the ball it leaves, on one loop, and on one ripple, and how far apart on a plain run. */
+const SCRIBBLE_SWELL_STEPS = 8;
+const SCRIBBLE_LOOP_STEPS = 16;
+const SCRIBBLE_RIPPLE_STEPS = 10;
+const SCRIBBLE_RUN_SPACING = 6;
+
+/** How far a scribbled thread travels per loop and per ripple, as a multiple of that loop's radius or that ripple's height. */
+const SCRIBBLE_LOOP_PITCH = 2.1;
+const SCRIBBLE_RIPPLE_PITCH = 5;
+
+/** How wide a loop of a scribbled thread is for its height, and how far it leans forward, as handwriting does. */
+const SCRIBBLE_LOOP_SLIM = 0.9;
+const SCRIBBLE_LOOP_LEAN = 0.25;
+
+/** The smallest stroke of a scribbled thread, as a share of the largest its lap allows. */
+const SCRIBBLE_SMALLEST = 0.65;
+
+/** The share of ripples that dip towards the middle, and how deep they go for their height. */
+const SCRIBBLE_DIP_SHARE = 0.3;
+const SCRIBBLE_DIP_DEPTH = 0.6;
+
+/** How far a scribbled thread wanders from its lap, and the radians either side of the foot of a lap over which it moves out to the next. */
+const SCRIBBLE_WANDER = 2;
+const SCRIBBLE_STEP = 0.42;
+
+/**
+ * The points of a thread that leaves a ball around `middle` and circles it clockwise like a line of
+ * handwriting: loops, ripples, and plain runs of uneven size, picked from `seed`. It starts `inner`
+ * from the middle, `start` radians clockwise from straight above it, swells onto its first lap over
+ * `swell` radians, and moves out to the next of `laps` each time it passes straight below the middle.
+ */
+function scribbleGuide(middle: Point, start: number, swell: number, inner: number, laps: readonly ScribbleLap[], seed: number): Point[] {
+  const random = seededRandom(seed);
   const points: Point[] = [];
-  const add = (angle: number, radius: number, ahead: number): void => {
-    const turned = angle + ahead / reach;
-    points.push([middle[0] + radius * Math.sin(turned), middle[1] - radius * Math.cos(turned)]);
+  const smooth = (ease: number): number => ease * ease * (3 - 2 * ease);
+  const foot = (lap: number): number => Math.PI * (2 * lap + 1);
+  const baseAt = (angle: number): number => {
+    let radius = laps[0].radius + SCRIBBLE_WANDER * (Math.sin(angle * 3.3) + 0.6 * Math.sin(angle * 7.1 + 1));
+    for (let lap = 1; lap < laps.length; lap++) {
+      radius += (laps[lap].radius - laps[lap - 1].radius) * smooth(Math.min(1, Math.max(0, (angle - foot(lap - 1) + SCRIBBLE_STEP) / (2 * SCRIBBLE_STEP))));
+    }
+    return radius;
   };
-  for (let step = 1; step <= CURL_SWELL_STEPS; step++) {
-    const ease = step / CURL_SWELL_STEPS;
-    add(start + swell * ease, inner + (reach - inner) * ease * ease * (3 - 2 * ease), 0);
+  const add = (angle: number, out: number, ahead: number): void => {
+    const base = baseAt(angle);
+    const turned = angle + ahead / base;
+    points.push([middle[0] + (base + out) * Math.sin(turned), middle[1] - (base + out) * Math.cos(turned)]);
+  };
+  for (let step = 1; step <= SCRIBBLE_SWELL_STEPS; step++) {
+    const ease = step / SCRIBBLE_SWELL_STEPS;
+    const angle = start + swell * ease;
+    add(angle, (inner - baseAt(angle)) * (1 - smooth(ease)), 0);
   }
   let angle = start + swell;
-  for (const radius of loops) {
-    const span = (CURL_LOOP_PITCH * radius) / reach;
-    for (let step = 1; step <= CURL_LOOP_STEPS; step++) {
-      const turn = (step / CURL_LOOP_STEPS) * Math.PI * 2;
-      add(angle + (span * step) / CURL_LOOP_STEPS, reach + radius * (1 - Math.cos(turn)), radius * Math.sin(turn));
+  laps.forEach((lap, index) => {
+    const end = foot(index) - (index === laps.length - 1 ? SCRIBBLE_STEP : 0);
+    while (angle < end) {
+      const pick = random();
+      const size = SCRIBBLE_SMALLEST + (1 - SCRIBBLE_SMALLEST) * random();
+      const base = baseAt(angle);
+      let span: number;
+      if (pick < lap.loops) {
+        const radius = lap.loop * size;
+        span = (SCRIBBLE_LOOP_PITCH * radius) / base;
+        for (let step = 1; step <= SCRIBBLE_LOOP_STEPS; step++) {
+          const turn = (step / SCRIBBLE_LOOP_STEPS) * Math.PI * 2;
+          const out = radius * (1 - Math.cos(turn));
+          add(angle + (span * step) / SCRIBBLE_LOOP_STEPS, out, radius * SCRIBBLE_LOOP_SLIM * Math.sin(turn) + SCRIBBLE_LOOP_LEAN * out);
+        }
+      } else if (pick < lap.loops + lap.ripples) {
+        const height = lap.ripple * size;
+        const reach = random() < SCRIBBLE_DIP_SHARE ? -height * SCRIBBLE_DIP_DEPTH : height;
+        span = (SCRIBBLE_RIPPLE_PITCH * height) / base;
+        for (let step = 1; step <= SCRIBBLE_RIPPLE_STEPS; step++) {
+          add(angle + (span * step) / SCRIBBLE_RIPPLE_STEPS, (reach * (1 - Math.cos((step / SCRIBBLE_RIPPLE_STEPS) * Math.PI * 2))) / 2, 0);
+        }
+      } else {
+        const length = lap.run * size;
+        const steps = Math.ceil(length / SCRIBBLE_RUN_SPACING);
+        span = length / base;
+        for (let step = 1; step <= steps; step++) add(angle + (span * step) / steps, 0, 0);
+      }
+      angle += span;
     }
-    angle += span;
-  }
-  for (const height of ripples) {
-    const span = (CURL_RIPPLE_PITCH * height) / reach;
-    for (let step = 1; step <= CURL_RIPPLE_STEPS; step++) {
-      add(angle + (span * step) / CURL_RIPPLE_STEPS, reach + (height * (1 - Math.cos((step / CURL_RIPPLE_STEPS) * Math.PI * 2))) / 2, 0);
-    }
-    angle += span;
-  }
+  });
   return points;
 }
 
@@ -530,31 +599,40 @@ const MIND_BALL = 32;
 /** Where the thread of the mind scene leaves its ball, in radians clockwise from straight above the middle of the skull. */
 const MIND_EXIT = -1.4;
 
-/** The radius of the innermost circle around the person in the mind scene, the gap between one circle and the next, and their tones from the inside out. */
-const MIND_RING_RADIUS = 92;
-const MIND_RING_GAP = 24;
-const MIND_RING_TONES = [0.27, 0.21, 0.16] as const;
+/** The radius of the soft disc behind the person in the mind scene. */
+const MIND_HALO = 164;
 
-/** The thread of the mind scene: a tangled ball inside the head that leaves through the forehead and curls over the top and down the back of the head. */
+/** The laps the thread of the mind scene writes around the person, calmer with each one, and the seed its strokes are picked from. */
+const MIND_LAPS: readonly ScribbleLap[] = [
+  { radius: 62, loops: 0.8, ripples: 0.12, loop: 12, ripple: 7, run: 10 },
+  { radius: 98, loops: 0.45, ripples: 0.2, loop: 11, ripple: 7, run: 26 },
+  { radius: 134, loops: 0.25, ripples: 0.25, loop: 9, ripple: 7, run: 40 },
+];
+const MIND_SEED = 7;
+
+/** The thread of the mind scene: a tangled ball inside the head that leaves through the forehead and writes its way around the person. */
 const mindTangle = tangleGuide(MIND_MIDDLE, MIND_BALL, 6.25, MIND_EXIT);
-const mindThread = [...mindTangle, ...curlGuide(MIND_MIDDLE, MIND_EXIT, 0.45, MIND_BALL, 62, [10.5, 10.5, 10.5, 10, 10, 9.5, 9.5, 9, 8.5, 8], [5])];
+const mindThread = [...mindTangle, ...scribbleGuide(MIND_MIDDLE, MIND_EXIT, 0.45, MIND_BALL, MIND_LAPS, MIND_SEED)];
 
 /** The last point of that thread drawn in front of the head, just past the skull's edge. */
-const MIND_KNOT_END = mindTangle.length + CURL_SWELL_STEPS / 2;
+const MIND_KNOT_END = mindTangle.length + SCRIBBLE_SWELL_STEPS / 2;
 
-/** The tangled ball of thread inside the head of the mind scene, and the loops it leaves in, which end behind the neck. */
+/** The tangled ball of thread inside the head of the mind scene. */
 const thoughtKnot = smoothLineSpan(mindThread, 0, MIND_KNOT_END);
-const thoughtCurls = smoothLineSpan(mindThread, MIND_KNOT_END + 1, mindThread.length - 2);
 
 /**
- * The circles around the person in the mind scene, evenly spaced around the middle of the skull and
- * fading outwards. The scene's lower edge and the person's body hide the foot of each.
+ * The rest of that thread, written around the person behind the head, in `pieces` of even length
+ * whose tones run from `from` to `to` so the thread fades as it moves out.
  */
-const thoughtRings: QuickNoteBackgroundShape[] = MIND_RING_TONES.map((tone, ring) => ({
-  d: circle(MIND_MIDDLE[0], MIND_MIDDLE[1], MIND_RING_RADIUS + ring * MIND_RING_GAP),
-  tone,
-  stroke: 2.4,
-}));
+function thoughtTrail(pieces: number, from: number, to: number): QuickNoteBackgroundShape[] {
+  const start = MIND_KNOT_END + 1;
+  const count = mindThread.length - 1 - start;
+  return Array.from({ length: pieces }, (_, piece) => ({
+    d: smoothLineSpan(mindThread, start + Math.round((count * piece) / pieces), start - 1 + Math.round((count * (piece + 1)) / pieces)),
+    tone: from + ((to - from) * piece) / (pieces - 1),
+    stroke: 2.4,
+  }));
+}
 
 const tubes = [testTube(160, 178, 242, 206), testTube(182, 178, 242, 218), testTube(204, 178, 242, 196)];
 
@@ -762,9 +840,8 @@ export const QUICK_NOTE_BACKGROUND_ART: Readonly<Record<QuickNoteBackground, Qui
   mind: {
     focus: { x: 122, y: 76, size: 224 },
     shapes: [
-      { d: circle(MIND_MIDDLE[0], MIND_MIDDLE[1], MIND_RING_RADIUS + MIND_RING_TONES.length * MIND_RING_GAP), tone: 0.05 },
-      ...thoughtRings,
-      { d: thoughtCurls, tone: 0.33, stroke: 2.4 },
+      { d: circle(MIND_MIDDLE[0], MIND_MIDDLE[1], MIND_HALO), tone: 0.05 },
+      ...thoughtTrail(24, 0.33, 0.15),
       { d: profileHead(MIND_HEAD.x, MIND_HEAD.base, MIND_HEAD.scale, -1), tone: 0.19 },
       { d: thoughtKnot, tone: 0.33, stroke: 2.4 },
     ],

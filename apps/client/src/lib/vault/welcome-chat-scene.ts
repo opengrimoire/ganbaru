@@ -6,7 +6,7 @@
  * streams its reply.
  */
 
-import { cursorClick, cursorKeyboard, cursorRest, WELCOME_CURSOR_TRAVEL_MS, type WelcomeCursorScript } from "./welcome-cursor";
+import { cursorClick, cursorKeyboard, cursorRest, cursorRise, WELCOME_CURSOR_TRAVEL_MS, type WelcomeCursorScript } from "./welcome-cursor";
 import { easeInOutCubic, filmCaretOn, filmSpan, filmTap, filmTyped } from "./welcome-film";
 import { PROJECTS_CURSOR_REST_ANCHOR } from "./welcome-projects-scene";
 
@@ -43,21 +43,21 @@ export const CHAT_BEATS = {
    */
   queryTypeStart: 2100,
   queryTypeEnd: 2400,
-  pick: 2900,
+  pick: 3350,
   /** The question is typed after the mention and sent, which posts it to the channel. */
-  typeStart: 3200,
-  typeEnd: 4600,
-  sendTap: 5300,
+  typeStart: 3650,
+  typeEnd: 5050,
+  sendTap: 6000,
   /** The message's reply thread opens beside the channel, or over it where there is no room for both. */
-  threadOpen: 5600,
+  threadOpen: 6300,
   /** Opus's reply starts with a thought, reads the chapter, then searches the manuscript. */
-  replyStart: 6100,
-  readStart: 6700,
-  searchStart: 7500,
+  replyStart: 6800,
+  readStart: 7400,
+  searchStart: 8200,
   /** The work folds into one line, the reply streams in, and the turn ends. */
-  fold: 8300,
-  streamEnd: 10100,
-  end: 11100,
+  fold: 9000,
+  streamEnd: 10800,
+  end: 11800,
 } as const;
 
 const B = CHAT_BEATS;
@@ -271,21 +271,21 @@ export const CHAT_PICK_TARGET = "chat-pick";
  * The phone finger's ways down to the keyboard: once the composer is tapped, while the at sign and the query are typed,
  * and once Opus is picked, while the question is typed.
  */
-const CHAT_MENTION_KEYBOARD = cursorKeyboard(B.editorTap, B.pick);
-const CHAT_QUESTION_KEYBOARD = cursorKeyboard(B.pick, B.sendTap);
+const CHAT_MENTION_KEYBOARD = cursorKeyboard(B.editorTap, B.queryTypeEnd);
+const CHAT_QUESTION_KEYBOARD = cursorKeyboard(B.pick, B.typeEnd);
 
 /**
  * The phone's touch through the scene, on the desktop pointer's path with the phone's one extra tap: it taps into the
- * composer and drops out of view to the keyboard while the at sign and the query are typed. It comes back up to tap
- * Opus, where a desktop accepts it with Enter, landing once the picker has narrowed to it, drops to the keyboard again
- * while the question is typed, comes back up to tap Send, and rests over the thread as Opus replies.
+ * composer and drops out of view to the keyboard while the at sign and the query are typed. Once they are, it comes
+ * back up to tap Opus, where a desktop accepts it with Enter, drops to the keyboard again while the question is typed,
+ * comes back up once it is to tap Send, and rests over the thread as Opus replies.
  */
 export const CHAT_TOUCH: WelcomeCursorScript = [
   cursorRest("chat-panel", 0, { anchor: PROJECTS_CURSOR_REST_ANCHOR }),
   cursorClick("chat-editor", B.editorTap, { after: 0 }),
   CHAT_MENTION_KEYBOARD,
-  cursorClick(CHAT_PICK_TARGET, B.pick, { after: CHAT_MENTION_KEYBOARD.arrive }),
+  cursorClick(CHAT_PICK_TARGET, B.pick, cursorRise(CHAT_MENTION_KEYBOARD)),
   CHAT_QUESTION_KEYBOARD,
-  cursorClick("chat-send", B.sendTap, { after: CHAT_QUESTION_KEYBOARD.arrive }),
+  cursorClick("chat-send", B.sendTap, cursorRise(CHAT_QUESTION_KEYBOARD)),
   cursorRest("chat-thread", CHAT_CURSOR_THREAD_REST, { anchor: PROJECTS_CURSOR_REST_ANCHOR }),
 ];

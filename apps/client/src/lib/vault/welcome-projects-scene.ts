@@ -11,10 +11,12 @@ import {
   cursorClick,
   cursorKeyboard,
   cursorRest,
+  cursorRise,
   WELCOME_CURSOR_REST_MS,
   WELCOME_CURSOR_SCROLL_OVERLAP_MS,
   type WelcomeCursorScript,
   type WelcomeCursorStop,
+  type WelcomeKeyboardStop,
 } from "./welcome-cursor";
 import type { WelcomeEventPanelFrame } from "./welcome-event-panel";
 import {
@@ -489,38 +491,47 @@ export const PROJECTS_CALENDAR_TAB_TARGET = "projects-calendar-tab";
 /** Where the pointer rests on the list as the welcome scenes on Projects and on tasks start. */
 export const PROJECTS_CURSOR_REST_ANCHOR = [0.6, 0.3] as const;
 
-/** The pointer opening `picker`'s control once its scroll brings it into view, then picking its option. */
-function pickerClicks(picker: ProjectsScenePicker): WelcomeCursorStop[] {
+/** The phone finger's way down to the keyboard once it taps into the event name, while the name is typed. */
+const NAME_KEYBOARD = cursorKeyboard(B.nameTap, B.nameTypeEnd);
+
+/**
+ * The pointer opening `picker`'s control once its scroll brings it into view, then picking its option. A phone's finger
+ * coming back up from `keyboard` for it also waits for the typing there to finish.
+ */
+function pickerClicks(picker: ProjectsScenePicker, keyboard?: WelcomeKeyboardStop): WelcomeCursorStop[] {
   const scroll = SETTINGS_SCROLLS.find((entry) => entry.target === picker);
   const after = scroll ? scroll.end - WELCOME_CURSOR_SCROLL_OVERLAP_MS : undefined;
-  return [cursorClick(`projects-${picker}`, PICKER_TAPS[picker].tap, { after }), cursorClick(`projects-${picker}-option`, PICKER_TAPS[picker].pick)];
+  const options = keyboard ? cursorRise(keyboard, after) : { after };
+  return [cursorClick(`projects-${picker}`, PICKER_TAPS[picker].tap, options), cursorClick(`projects-${picker}-option`, PICKER_TAPS[picker].pick)];
 }
 
 /**
  * The pointer opening the settings and moving into them before they scroll, clicking into the event name, opening each
- * picker and picking its option, then saving and closing the settings.
+ * picker and picking its option, then saving and closing the settings. A phone's finger, given its `keyboard`, drops
+ * out of view to it once it taps into the event name, while the name is typed, and comes back up for the color once
+ * the typing has finished and the settings have scrolled to it.
  */
-const SETTINGS_STOPS: readonly WelcomeCursorStop[] = [
-  cursorRest("projects-list", 0, { anchor: PROJECTS_CURSOR_REST_ANCHOR }),
-  cursorClick("projects-settings", B.settingsTap, { after: 0 }),
-  // A wheel scrolls what is under the pointer, so it moves into the settings before they scroll.
-  cursorRest("projects-settings-scroll", B.nameScrollStart - WELCOME_CURSOR_REST_MS, {
-    anchor: [0.6, 0.5],
-    busy: [{ start: B.nameScrollStart, end: B.nameScrollEnd }],
-  }),
-  cursorClick("projects-name", B.nameTap, { glyph: "text", after: B.nameScrollEnd - WELCOME_CURSOR_SCROLL_OVERLAP_MS }),
-  ...(["color", "duration", "pomodoro", ...PROJECTS_PHASES] as const).flatMap(pickerClicks),
-  cursorClick("projects-save", B.settingsSaveTap, { after: B.longBreakPick }),
-  cursorClick("projects-close", B.settingsCloseTap),
-];
+function settingsStops(keyboard?: WelcomeKeyboardStop): WelcomeCursorStop[] {
+  return [
+    cursorRest("projects-list", 0, { anchor: PROJECTS_CURSOR_REST_ANCHOR }),
+    cursorClick("projects-settings", B.settingsTap, { after: 0 }),
+    // A wheel scrolls what is under the pointer, so it moves into the settings before they scroll.
+    cursorRest("projects-settings-scroll", B.nameScrollStart - WELCOME_CURSOR_REST_MS, {
+      anchor: [0.6, 0.5],
+      busy: [{ start: B.nameScrollStart, end: B.nameScrollEnd }],
+    }),
+    cursorClick("projects-name", B.nameTap, { glyph: "text", after: B.nameScrollEnd - WELCOME_CURSOR_SCROLL_OVERLAP_MS }),
+    ...(keyboard ? [keyboard] : []),
+    ...pickerClicks("color", keyboard),
+    ...(["duration", "pomodoro", ...PROJECTS_PHASES] as const).flatMap((picker) => pickerClicks(picker)),
+    cursorClick("projects-save", B.settingsSaveTap, { after: B.longBreakPick }),
+    cursorClick("projects-close", B.settingsCloseTap),
+  ];
+}
 
-/**
- * The settings for the phone's touch, which drops out of view to the keyboard once it taps into the event name, while
- * the name is typed, and comes back up for the color once the settings have scrolled to it.
- */
-const SETTINGS_TOUCH_STOPS: readonly WelcomeCursorStop[] = SETTINGS_STOPS.flatMap((stop) =>
-  stop.target === "projects-name" ? [stop, cursorKeyboard(B.nameTap, B.colorTap)] : [stop],
-);
+/** The settings for the desktop pointer and for the phone's touch. */
+const SETTINGS_STOPS = settingsStops();
+const SETTINGS_TOUCH_STOPS = settingsStops(NAME_KEYBOARD);
 
 /** The pointer pressing on the empty hour once the Calendar shows, and dragging the event out until it lets go. */
 const CREATE_STOPS: readonly WelcomeCursorStop[] = [

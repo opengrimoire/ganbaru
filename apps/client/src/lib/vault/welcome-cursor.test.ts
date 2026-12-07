@@ -3,6 +3,7 @@ import {
   cursorClick,
   cursorKeyboard,
   cursorRest,
+  cursorRise,
   WELCOME_CURSOR_KEYBOARD_TARGET,
   WELCOME_CURSOR_FADE_MS,
   WELCOME_CURSOR_IDLE_MS,
@@ -16,10 +17,13 @@ import {
   welcomeCursorOn,
   welcomeCursorScriptOrdered,
   WELCOME_TOUCH_KEYBOARD_TRAVEL_MS,
+  WELCOME_TOUCH_RISE_MIN_MS,
+  WELCOME_TOUCH_TYPED_PAUSE_MS,
   welcomeTouchLook,
   type WelcomeCursorScript,
 } from "./welcome-cursor";
 import { FILM_TAP_MS } from "./welcome-film";
+import { expectTouchLeavesForTyping } from "./welcome-cursor.test-helpers";
 
 const SCRIPT: WelcomeCursorScript = [
   cursorRest("start", 0),
@@ -147,12 +151,13 @@ describe("welcome cursor idling", () => {
 });
 
 describe("welcome touch keyboard", () => {
-  const keyboard = cursorKeyboard(2000, 5000);
+  const typed = 4000;
+  const keyboard = cursorKeyboard(2000, typed);
   const script: WelcomeCursorScript = [
     cursorRest("start", 0),
     cursorClick("field", 2000),
     keyboard,
-    cursorClick("save", 5000, { after: keyboard.arrive }),
+    cursorClick("save", 5000, cursorRise(keyboard)),
   ];
   const save = script[3];
 
@@ -162,16 +167,45 @@ describe("welcome touch keyboard", () => {
       depart: 2000,
       arrive: 2000 + WELCOME_TOUCH_KEYBOARD_TRAVEL_MS,
       below: true,
+      rises: typed + WELCOME_TOUCH_TYPED_PAUSE_MS,
     });
-    expect(cursorKeyboard(2000).arrive).toBe(2000 + WELCOME_TOUCH_KEYBOARD_TRAVEL_MS);
     expect(welcomeCursorScriptOrdered(script)).toBe(true);
   });
 
-  it("shortens the glide down when the next tap is close, leaving room to come back, but never below the shortest glide", () => {
-    const close = cursorKeyboard(2000, 2000 + FILM_TAP_MS + 600);
-    expect(close.arrive - close.depart).toBe((600 - WELCOME_CURSOR_MIN_REST_MS) / 2);
-    const cramped = cursorKeyboard(2000, 2000 + FILM_TAP_MS + 300);
-    expect(cramped.arrive - cramped.depart).toBe(WELCOME_CURSOR_MIN_TRAVEL_MS);
+  it("shortens the glide down when the typing ends soon, but never below the shortest glide, and never rises before it lands", () => {
+    const short = cursorKeyboard(2000, 2300);
+    expect(short.arrive - short.depart).toBe(300);
+    expect(short.rises).toBe(2300 + WELCOME_TOUCH_TYPED_PAUSE_MS);
+    const instant = cursorKeyboard(2000, 2000 - WELCOME_TOUCH_TYPED_PAUSE_MS);
+    expect(instant.arrive - instant.depart).toBe(WELCOME_CURSOR_MIN_TRAVEL_MS);
+    expect(instant.rises).toBe(instant.arrive);
+  });
+
+  it("waits below the drawing until the typing has ended and it has paused, then glides up and rests before the press", () => {
+    expect(save.depart).toBe(typed + WELCOME_TOUCH_TYPED_PAUSE_MS);
+    expect(save.arrive - save.depart).toBeGreaterThanOrEqual(WELCOME_TOUCH_RISE_MIN_MS);
+    expect(save.press?.start ?? 0).toBeGreaterThanOrEqual(save.arrive + WELCOME_CURSOR_MIN_REST_MS);
+    expectTouchLeavesForTyping(script, [{ start: 2000, end: typed }]);
+  });
+
+  it("keeps the rise a glide when the next tap comes soon after the typing, rather than darting up", () => {
+    const tight = cursorKeyboard(2000, typed);
+    const pressStart = typed + WELCOME_TOUCH_TYPED_PAUSE_MS + WELCOME_TOUCH_RISE_MIN_MS + WELCOME_CURSOR_MIN_REST_MS;
+    const back = cursorClick("save", pressStart + FILM_TAP_MS, cursorRise(tight));
+    expect(back).toMatchObject({ depart: tight.rises, arrive: pressStart - WELCOME_CURSOR_MIN_REST_MS });
+    expect(back.arrive - back.depart).toBe(WELCOME_TOUCH_RISE_MIN_MS);
+    const cramped = cursorClick("save", pressStart + FILM_TAP_MS - 100, cursorRise(tight));
+    expect(cramped.arrive - cramped.depart).toBe(WELCOME_TOUCH_RISE_MIN_MS);
+  });
+
+  it("rises no earlier than anything else the next place waits for", () => {
+    expect(cursorRise(keyboard, typed + 900).after).toBe(typed + 900);
+    expect(cursorRise(keyboard, typed).after).toBe(keyboard.rises);
+    const rest = cursorRest("grabber", keyboard.rises + 400, cursorRise(keyboard));
+    expect(rest).toMatchObject({ depart: keyboard.rises, arrive: keyboard.rises + 400 });
+    const late = cursorRest("grabber", keyboard.rises + 100, cursorRise(keyboard));
+    expect(late.arrive - late.depart).toBe(WELCOME_TOUCH_RISE_MIN_MS);
+    expect(cursorRest("grabber", 1000, { after: 0 }).depart).toBe(1000 - WELCOME_CURSOR_TRAVEL_MS);
   });
 
   it("is out of view from the moment it leaves until it is back on its next place", () => {

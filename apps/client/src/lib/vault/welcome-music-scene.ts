@@ -13,7 +13,15 @@ import type {
   WelcomeEventPanelMusicPhase,
   WelcomeEventPanelMusicPicker,
 } from "./welcome-event-panel";
-import { cursorClick, cursorKeyboard, cursorRest, WELCOME_CURSOR_REST_MS, type WelcomeCursorScript } from "./welcome-cursor";
+import {
+  cursorClick,
+  cursorKeyboard,
+  cursorRest,
+  cursorRise,
+  WELCOME_CURSOR_MIN_REST_MS,
+  WELCOME_CURSOR_REST_MS,
+  type WelcomeCursorScript,
+} from "./welcome-cursor";
 import {
   easeInOutCubic,
   FILM_DEFAULT_PRESET,
@@ -127,8 +135,8 @@ export const MUSIC_BEATS = {
   typeStart: 12800,
   typeEnd: 13850,
   /** On the phone, a drag on the sheet's grabber takes it from its peek to its full height, every section closed. */
-  sheetDragStart: 14600,
-  sheetDragEnd: 15150,
+  sheetDragStart: 14700,
+  sheetDragEnd: 15250,
   /** A tap on the Music section's header opens it on its rows, none of which plays anything yet. */
   musicTap: 16000,
   /** A tap on the Focus row's trigger opens its playlist picker, and a tap on Work (focus) sets it and closes the picker. */
@@ -547,12 +555,15 @@ export const MUSIC_CURSOR_SCRIPT: WelcomeCursorScript = [
 /** The phone top bar's Music button, which the touch taps to close the panel. */
 export const MUSIC_PHONE_BUTTON_TARGET = "phone-music";
 
+/** The phone finger's way down to the keyboard once it taps the title, while the title is typed. */
+const MUSIC_TITLE_KEYBOARD = cursorKeyboard(B.typeStart, B.typeEnd);
+
 /**
  * The phone's touch through the scene, on the phone's taps where the desktop pointer clicks: the same builder, then
  * Music in the top bar, the same drag that draws the event, and in the sheet once it has risen, the project trigger, the
  * group, the project, and the title, which a phone taps before it types, dropping out of view to the keyboard while the
- * title is typed. It then comes back up to hold the sheet's grabber and drags the sheet to its full height, following
- * the grabber up, before it opens Music, the pickers, and Save.
+ * title is typed. Once it is, it comes back up to hold the sheet's grabber and drags the sheet to its full height,
+ * following the grabber up, before it opens Music, the pickers, and Save.
  */
 export const MUSIC_TOUCH_SCRIPT: WelcomeCursorScript = [
   ...BUILDER_STOPS,
@@ -562,8 +573,8 @@ export const MUSIC_TOUCH_SCRIPT: WelcomeCursorScript = [
   cursorClick("panel-group", B.groupTap, { after: B.projectTap, anchor: [0.4, 0.5] }),
   cursorClick("panel-project-pick", B.projectPick, { after: B.groupTap, anchor: [0.4, 0.5] }),
   cursorClick("panel-title", B.typeStart, { after: B.projectPick, anchor: [0.25, 0.5] }),
-  cursorKeyboard(B.typeStart),
-  cursorRest("panel-grabber", B.sheetDragStart - DRAG_LAND_MS),
+  MUSIC_TITLE_KEYBOARD,
+  cursorRest("panel-grabber", B.sheetDragStart - DRAG_LAND_MS - WELCOME_CURSOR_MIN_REST_MS, cursorRise(MUSIC_TITLE_KEYBOARD)),
   {
     target: "panel-grabber",
     depart: B.sheetDragStart,

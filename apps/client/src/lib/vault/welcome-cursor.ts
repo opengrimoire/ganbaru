@@ -145,6 +145,11 @@ export interface WelcomeCursorClickOptions {
   travel?: number;
   /** The earliest the pointer may leave for the control, such as once a scroll that brings the control into view ends. */
   after?: number;
+  /**
+   * The shortest travel the pointer keeps when it has to wait to leave until `after`, so it glides rather than darts.
+   * {@link WELCOME_CURSOR_MIN_TRAVEL_MS} by default; see {@link cursorRise} for a phone's finger coming back up.
+   */
+  minTravel?: number;
   /** When the pointer is in use while it rests on the place, such as while it scrolls what is under it. */
   busy?: readonly WelcomeCursorSpan[];
   /** Whether the pointer hides once it has rested idle after the click, when the scene goes on playing without it. */
@@ -156,25 +161,34 @@ export interface WelcomeCursorClickOptions {
  * comes up as the tap lands, after the pointer has travelled to the control and rested on it.
  */
 export function cursorClick(target: string, tap: number, options: WelcomeCursorClickOptions = {}): WelcomeCursorStop {
-  const { anchor, glyph, rest = WELCOME_CURSOR_REST_MS, travel = WELCOME_CURSOR_TRAVEL_MS, after, busy, hides } = options;
+  const {
+    anchor,
+    glyph,
+    rest = WELCOME_CURSOR_REST_MS,
+    travel = WELCOME_CURSOR_TRAVEL_MS,
+    after,
+    minTravel = WELCOME_CURSOR_MIN_TRAVEL_MS,
+    busy,
+    hides,
+  } = options;
   const pressStart = tap - FILM_TAP_MS;
   // A late start shortens the rest before the travel, so the pointer still glides rather than darts.
   const available = pressStart - (after ?? -Infinity);
   const rested = Math.min(rest, Math.max(WELCOME_CURSOR_MIN_REST_MS, available - travel));
-  const travelled = Math.max(WELCOME_CURSOR_MIN_TRAVEL_MS, Math.min(travel, available - rested));
+  const travelled = Math.max(minTravel, Math.min(travel, available - rested));
   const arrive = Math.min(pressStart, Math.max(pressStart - rested, pressStart - available + travelled));
   const depart = arrive - travelled;
   return { target, anchor, glyph, depart, arrive, press: { start: pressStart, end: tap }, busy, hides };
 }
 
-/** A place the pointer moves to and rests on without clicking, such as a control it hovers or a neutral spot. */
-export function cursorRest(
-  target: string,
-  arrive: number,
-  options: Omit<WelcomeCursorClickOptions, "rest" | "after"> = {},
-): WelcomeCursorStop {
-  const { anchor, glyph, travel = WELCOME_CURSOR_TRAVEL_MS, busy, hides } = options;
-  return { target, anchor, glyph, depart: Math.max(0, arrive - travel), arrive, busy, hides };
+/**
+ * A place the pointer moves to and rests on without clicking, such as a control it hovers or a neutral spot. When it may
+ * leave only `after` a moment, its travel shortens to fit, but not below its shortest travel.
+ */
+export function cursorRest(target: string, arrive: number, options: Omit<WelcomeCursorClickOptions, "rest"> = {}): WelcomeCursorStop {
+  const { anchor, glyph, travel = WELCOME_CURSOR_TRAVEL_MS, after, minTravel = WELCOME_CURSOR_MIN_TRAVEL_MS, busy, hides } = options;
+  const depart = Math.max(0, arrive - travel, Math.min(after ?? -Infinity, arrive - minTravel));
+  return { target, anchor, glyph, depart, arrive, busy, hides };
 }
 
 /** The `data-cursor` name of a phone's keyboard below the drawing, which no element carries; see {@link cursorKeyboard}. */
@@ -183,16 +197,39 @@ export const WELCOME_CURSOR_KEYBOARD_TARGET = "keyboard";
 /** How long a phone's finger takes to drop out of view to its keyboard by default. */
 export const WELCOME_TOUCH_KEYBOARD_TRAVEL_MS = 440;
 
+/** How long a phone's finger stays on its keyboard once the typing it waits for has finished, before it comes back up. */
+export const WELCOME_TOUCH_TYPED_PAUSE_MS = 250;
+
+/** The shortest glide a phone's finger takes back up from its keyboard, so it rises into view rather than darts. */
+export const WELCOME_TOUCH_RISE_MIN_MS = 300;
+
+/** A phone's finger on its keyboard below the drawing; see {@link cursorKeyboard}. */
+export interface WelcomeKeyboardStop extends WelcomeCursorStop {
+  below: true;
+  /** The earliest the finger comes back up: once the typing it waits for has finished and it has paused there. */
+  rises: number;
+}
+
 /**
  * A phone's finger leaving for its keyboard below the drawing at `leave`, as the tap that focuses a field lets go, to
- * stay out of view while the scene types. The next place should leave no earlier than this one's arrival, from which it
- * glides back up into view with its usual travel. When the next tap lands at `nextTap` soon after, the drop shortens
- * so that the return still has room to glide and rest before that tap goes down.
+ * stay out of view while the scene types until `typed`, the end of the last keystroke it waits for. It rises no earlier
+ * than a short pause after that; the next place takes {@link cursorRise} to come back up from there.
  */
-export function cursorKeyboard(leave: number, nextTap?: number): WelcomeCursorStop {
-  const room = nextTap === undefined ? Infinity : nextTap - FILM_TAP_MS - leave;
-  const travel = Math.max(WELCOME_CURSOR_MIN_TRAVEL_MS, Math.min(WELCOME_TOUCH_KEYBOARD_TRAVEL_MS, (room - WELCOME_CURSOR_MIN_REST_MS) / 2));
-  return { target: WELCOME_CURSOR_KEYBOARD_TARGET, depart: leave, arrive: leave + travel, below: true };
+export function cursorKeyboard(leave: number, typed: number): WelcomeKeyboardStop {
+  const travel = Math.max(WELCOME_CURSOR_MIN_TRAVEL_MS, Math.min(WELCOME_TOUCH_KEYBOARD_TRAVEL_MS, typed - leave));
+  const arrive = leave + travel;
+  const rises = Math.max(arrive, typed + WELCOME_TOUCH_TYPED_PAUSE_MS);
+  return { target: WELCOME_CURSOR_KEYBOARD_TARGET, depart: leave, arrive, below: true, rises };
+}
+
+/**
+ * The options for the place a phone's finger comes back up to from `keyboard`: it leaves once the typing has finished
+ * and it has paused, and glides up for at least {@link WELCOME_TOUCH_RISE_MIN_MS}. A click then rests on its control as
+ * other clicks do; its tap should land late enough to leave room for that. When the place also waits for something
+ * else, such as a scroll bringing it into view, the finger leaves no earlier than `after` either.
+ */
+export function cursorRise(keyboard: WelcomeKeyboardStop, after = -Infinity): Required<Pick<WelcomeCursorClickOptions, "after" | "minTravel">> {
+  return { after: Math.max(keyboard.rises, after), minTravel: WELCOME_TOUCH_RISE_MIN_MS };
 }
 
 /** The pointer at `elapsed`. */

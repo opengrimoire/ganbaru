@@ -21,7 +21,6 @@ import {
   NOTES_CURSOR,
   NOTES_PHONE_NAVIGATOR_TARGET,
   NOTES_SLASH_CALLOUT_TARGET,
-  NOTES_SLASH_MENU_TARGET,
   NOTES_TOUCH,
   NOTES_HEADING_SHORTCUT,
   NOTES_HEADING_TYPE,
@@ -435,13 +434,12 @@ describe("welcome notes scene", () => {
       expect(welcomeCursorScriptOrdered(NOTES_TOUCH)).toBe(true);
     });
 
-    it("drops out of view to the keyboard while text is typed, comes up over the slash menu once it has narrowed, and back for each tap", () => {
+    it("drops out of view to the keyboard while text is typed, and comes back up for each tap once the typing has finished", () => {
       expectTouchLeavesForTyping(NOTES_TOUCH, [
         { start: B.shortcutTypeStart, end: B.queryTypeEnd },
         { start: B.calloutTypeStart, end: B.calloutTypeEnd },
-        { start: B.nameTypeStart, end: B.nameTypeEnd },
+        { start: B.nameTypeStart, end: B.nameSubmit },
       ]);
-      expect(NOTES_TOUCH.find((stop) => stop.target === NOTES_SLASH_MENU_TARGET)?.arrive).toBe(B.queryTypeEnd);
     });
 
     it("presses each place on its phone beats, leaving for it only once it is drawn, and rests there through the press", () => {

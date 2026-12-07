@@ -1,5 +1,8 @@
 import { expect } from "vitest";
 import {
+  WELCOME_CURSOR_MIN_REST_MS,
+  WELCOME_TOUCH_RISE_MIN_MS,
+  WELCOME_TOUCH_TYPED_PAUSE_MS,
   welcomeCursorFrame,
   welcomeCursorHovered,
   welcomeCursorOffscreen,
@@ -11,13 +14,15 @@ import { FILM_TAP_MS, filmTap } from "./welcome-film";
 /** A span of a scene, in milliseconds of its elapsed time. */
 export interface WelcomeTypingSpan {
   start: number;
+  /** When the last keystroke the finger waits for ends, Enter included. */
   end: number;
 }
 
 /**
  * Checks that a phone script drops its touch to the keyboard for each typing span, in order: it leaves as the tap that
  * focuses the field lets go, no later than the typing starts, is fully out of view and hovers and presses nothing until
- * it comes back, and is back on its next place before that place's press starts.
+ * it comes back, stays below the drawing until the typing has ended and it has paused, glides back up for at least the
+ * shortest rise, and rests on its next place before the next press goes down.
  */
 export function expectTouchLeavesForTyping(script: WelcomeCursorScript, typing: readonly WelcomeTypingSpan[]): void {
   const keyboards = script.flatMap((stop, index) => (stop.below ? [index] : []));
@@ -31,12 +36,16 @@ export function expectTouchLeavesForTyping(script: WelcomeCursorScript, typing: 
     expect(leave.depart).toBe(before.press?.end);
     expect(leave.depart).toBeLessThanOrEqual(span.start);
     expect(back, `a place after the keyboard at ${leave.depart}`).toBeDefined();
-    expect(back.depart).toBeGreaterThan(leave.arrive);
-    if (back.press) expect(back.arrive).toBeLessThanOrEqual(back.press.start);
+    expect(back.depart).toBeGreaterThanOrEqual(leave.arrive);
+    expect(back.depart, `the rise after the typing ending at ${span.end}`).toBeGreaterThanOrEqual(span.end + WELCOME_TOUCH_TYPED_PAUSE_MS);
+    expect(back.arrive - back.depart, `the rise after the typing ending at ${span.end}`).toBeGreaterThanOrEqual(WELCOME_TOUCH_RISE_MIN_MS);
+    const press = back.press ?? script[index + 2]?.press;
+    expect(press, `a press after the rise at ${back.depart}`).toBeDefined();
+    expect(press?.start ?? 0).toBeGreaterThanOrEqual(back.arrive + WELCOME_CURSOR_MIN_REST_MS);
     for (let elapsed = leave.depart; elapsed < back.arrive; elapsed += 10) {
       expect(welcomeCursorOffscreen(script, elapsed), `at ${elapsed}`).toBe(true);
     }
-    for (let elapsed = leave.arrive; elapsed < Math.min(span.end, back.depart); elapsed += 10) {
+    for (let elapsed = leave.arrive; elapsed < back.depart; elapsed += 10) {
       expect(welcomeCursorFrame(script, elapsed), `at ${elapsed}`).toMatchObject({ away: true, pressed: 0, shown: 1 });
       expect(welcomeCursorHovered(script, elapsed), `at ${elapsed}`).toBeNull();
     }

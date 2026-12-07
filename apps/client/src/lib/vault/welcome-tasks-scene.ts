@@ -4,7 +4,16 @@
  * task's status, its first subtask's status, and the task's priority are changed from their cells in the table.
  */
 
-import { cursorClick, cursorKeyboard, cursorRest, WELCOME_CURSOR_SCROLL_OVERLAP_MS, type WelcomeCursorScript } from "./welcome-cursor";
+import {
+  cursorClick,
+  cursorKeyboard,
+  cursorRest,
+  cursorRise,
+  WELCOME_CURSOR_SCROLL_OVERLAP_MS,
+  type WelcomeCursorScript,
+  type WelcomeCursorStop,
+  type WelcomeKeyboardStop,
+} from "./welcome-cursor";
 import { easeInOutCubic, filmCaretOn, filmSpan, filmTap, filmTyped } from "./welcome-film";
 import {
   PROJECTS_CURSOR_REST_ANCHOR,
@@ -45,7 +54,7 @@ export const TASKS_BEATS = {
   taskTypeEnd: 1800,
   taskSubmit: 2200,
   /** A tap on the new task's chevron closes the add field and expands the task, showing its add-subtask row. */
-  expandTap: 3100,
+  expandTap: 3200,
   /** A tap on the add-subtask row opens its field, and two subtasks are typed and added with Enter, one after the other. */
   subtaskAddTap: 3900,
   firstSubtaskTypeStart: 4100,
@@ -227,15 +236,22 @@ export function tasksTouches(elapsed: number): TasksSceneTouches {
   };
 }
 
-/** The cells' menus and options, the same for the pointer and the touch. */
-const CELL_STOPS: WelcomeCursorScript = [
-  cursorClick(TASKS_CELL_TARGETS.status, B.statusTap, { glyph: "pointer", after: B.statusScrollEnd - WELCOME_CURSOR_SCROLL_OVERLAP_MS }),
-  cursorClick("tasks-status-option", B.statusPick),
-  cursorClick(TASKS_CELL_TARGETS.subtaskStatus, B.subtaskStatusTap, { glyph: "pointer", after: B.statusPick }),
-  cursorClick("tasks-status-option", B.subtaskStatusPick, { busy: [{ start: B.priorityScrollStart, end: B.priorityScrollEnd }] }),
-  cursorClick(TASKS_CELL_TARGETS.priority, B.priorityTap, { glyph: "pointer", after: B.priorityScrollEnd - WELCOME_CURSOR_SCROLL_OVERLAP_MS }),
-  cursorClick("tasks-priority-option", B.priorityPick),
-];
+/**
+ * The cells' menus and options, the same for the pointer and the touch. A phone's finger coming back up from `keyboard`
+ * for the first status also waits for the typing there to finish.
+ */
+function cellStops(keyboard?: WelcomeKeyboardStop): WelcomeCursorStop[] {
+  const statusAfter = B.statusScrollEnd - WELCOME_CURSOR_SCROLL_OVERLAP_MS;
+  const statusWait = keyboard ? cursorRise(keyboard, statusAfter) : { after: statusAfter };
+  return [
+    cursorClick(TASKS_CELL_TARGETS.status, B.statusTap, { glyph: "pointer", ...statusWait }),
+    cursorClick("tasks-status-option", B.statusPick),
+    cursorClick(TASKS_CELL_TARGETS.subtaskStatus, B.subtaskStatusTap, { glyph: "pointer", after: B.statusPick }),
+    cursorClick("tasks-status-option", B.subtaskStatusPick, { busy: [{ start: B.priorityScrollStart, end: B.priorityScrollEnd }] }),
+    cursorClick(TASKS_CELL_TARGETS.priority, B.priorityTap, { glyph: "pointer", after: B.priorityScrollEnd - WELCOME_CURSOR_SCROLL_OVERLAP_MS }),
+    cursorClick("tasks-priority-option", B.priorityPick),
+  ];
+}
 
 /**
  * The desktop pointer's path through the scene: it clicks into the add row and stays there while the task is typed,
@@ -252,20 +268,27 @@ export const TASKS_CURSOR: WelcomeCursorScript = [
     after: B.expandTap,
     busy: [{ start: B.statusScrollStart, end: B.statusScrollEnd }],
   }),
-  ...CELL_STOPS,
+  ...cellStops(),
 ];
 
 /**
+ * The phone finger's ways down to the keyboard: once it taps the add row, while the task is typed and added with Enter,
+ * and once it taps the add-subtask row, while both subtasks are typed and added.
+ */
+const TASK_KEYBOARD = cursorKeyboard(B.addTap, B.taskSubmit);
+const SUBTASKS_KEYBOARD = cursorKeyboard(B.subtaskAddTap, B.secondSubtaskSubmit);
+
+/**
  * The phone's touch through the scene, on the pointer's path: it drops out of view to the keyboard after each tap into
- * a field while its text is typed, and comes back up for the next tap, so it is away while the list scrolls to the
- * first status.
+ * a field while its text is typed, and comes back up for the next tap once the typing has finished, so it is away
+ * while the list scrolls to the first status.
  */
 export const TASKS_TOUCH: WelcomeCursorScript = [
   cursorRest("projects-list", 0, { anchor: PROJECTS_CURSOR_REST_ANCHOR }),
   cursorClick("tasks-add", B.addTap, { after: 0 }),
-  cursorKeyboard(B.addTap, B.expandTap),
-  cursorClick("tasks-expand", B.expandTap, { after: B.taskSubmit }),
+  TASK_KEYBOARD,
+  cursorClick("tasks-expand", B.expandTap, cursorRise(TASK_KEYBOARD)),
   cursorClick("tasks-subtask-add", B.subtaskAddTap, { after: B.expandTap }),
-  cursorKeyboard(B.subtaskAddTap, B.statusTap),
-  ...CELL_STOPS,
+  SUBTASKS_KEYBOARD,
+  ...cellStops(SUBTASKS_KEYBOARD),
 ];

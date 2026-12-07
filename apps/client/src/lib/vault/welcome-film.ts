@@ -8,7 +8,7 @@
 
 import { createPresetPomodoroConfig, DEFAULT_POMODORO_PRESET_KEY, type PomodoroPresetKey } from "$lib/pomodoro/rhythm";
 import { computeDayTimelineBands } from "$lib/pomodoro/segments";
-import { cursorClick, cursorKeyboard, cursorRest, type WelcomeCursorScript } from "./welcome-cursor";
+import { cursorClick, cursorKeyboard, cursorRest, cursorRise, type WelcomeCursorScript } from "./welcome-cursor";
 import type { WelcomeEventPanelFrame } from "./welcome-event-panel";
 
 /** One point of a curve: `[x, y]`, with x strictly increasing across a curve. */
@@ -39,7 +39,7 @@ const FILM_OPENING_BEATS = {
   /** The title is typed, then a tap on Save saves the event and closes the panel. */
   typeStart: 5000,
   typeEnd: 5950,
-  createSaved: 6750,
+  createSaved: 6900,
   /** The current time reaches the session and Focus starts. */
   focusStart: 7550,
   /** The break screen covers the app for the length of the break. */
@@ -673,7 +673,7 @@ export function filmCursorScript(): WelcomeCursorScript {
 export function filmTouchScript(): WelcomeCursorScript {
   const { createStart, createEnd } = FILM_BEATS;
   const ringTap = FILM_BEATS.pauseTap + FILM_TAP_MS;
-  const keyboard = cursorKeyboard(FILM_BEATS.typeStart, FILM_BEATS.createSaved);
+  const keyboard = cursorKeyboard(FILM_BEATS.typeStart, FILM_BEATS.typeEnd);
   return [
     cursorRest("film-grid", 0, { anchor: [0.72, 0.55] }),
     cursorRest("film-slot", createStart - FILM_CURSOR_AIM_MS, { anchor: [0.6, 1], travel: createStart - FILM_CURSOR_AIM_MS }),
@@ -690,7 +690,7 @@ export function filmTouchScript(): WelcomeCursorScript {
     cursorClick("panel-project-pick", FILM_BEATS.projectPick, { after: FILM_BEATS.groupTap, anchor: [0.4, 0.5] }),
     cursorClick("panel-title", FILM_BEATS.typeStart, { after: FILM_BEATS.projectPick, anchor: [0.25, 0.5] }),
     keyboard,
-    cursorClick("panel-save", FILM_BEATS.createSaved, { after: keyboard.arrive }),
+    cursorClick("panel-save", FILM_BEATS.createSaved, cursorRise(keyboard)),
     cursorClick("phone-ring", ringTap, { after: FILM_BEATS.breakEnd }),
     cursorClick("film-ring-pause", FILM_BEATS.pauseStart, { after: ringTap, anchor: [0.4, 0.5] }),
     cursorClick("notification-action-0", FILM_BEATS.resumeAt, { after: FILM_BEATS.notificationIn, hides: true }),

@@ -225,8 +225,8 @@ describe("welcome tasks scene", () => {
 
   it("drops the phone's touch out of view to the keyboard while the task and the subtasks are typed, and brings it back for the next tap", () => {
     expectTouchLeavesForTyping(TASKS_TOUCH, [
-      { start: B.taskTypeStart, end: B.taskTypeEnd },
-      { start: B.firstSubtaskTypeStart, end: B.secondSubtaskTypeEnd },
+      { start: B.taskTypeStart, end: B.taskSubmit },
+      { start: B.firstSubtaskTypeStart, end: B.secondSubtaskSubmit },
     ]);
     expect(TASKS_TOUCH.slice(-6)).toEqual(TASKS_CURSOR.slice(-6));
   });

@@ -179,6 +179,15 @@ function smoothLine(points: readonly Point[]): string {
 }
 
 /**
+ * The stretch of the line `smoothLine` draws through `points` that passes its points `from` to `to`,
+ * cut where that line crosses the middle of the stretches on either side, so neighbouring spans meet exactly.
+ */
+function smoothLineSpan(points: readonly Point[], from: number, to: number): string {
+  const middle = (index: number): Point => [(points[index][0] + points[index + 1][0]) / 2, (points[index][1] + points[index + 1][1]) / 2];
+  return smoothLine([from === 0 ? points[0] : middle(from - 1), ...points.slice(from === 0 ? 1 : from, to + 1), middle(to)]);
+}
+
+/**
  * Guide points for ground that rolls on to the far left: `heights` repeat every `step` units left
  * of the given points, which shape the part inside the box.
  */
@@ -449,58 +458,104 @@ function profileHead(x: number, base: number, scale: number, facing: number): st
   return `M${p(-86, 0)}C${p(-82, -22)} ${p(-52, -30)} ${p(-30, -37)}C${p(-24, -39)} ${p(-22, -43)} ${p(-22, -48)}L${p(-22, -54)}L${p(-38, -54)}C${p(-47, -54)} ${p(-52, -59)} ${p(-52, -68)}L${p(-52, -88)}L${p(-58, -90.5)}C${p(-61.5, -92)} ${p(-62, -96)} ${p(-59.5, -99)}L${p(-52, -113)}C${p(-52, -150)} ${p(-30, -170)} ${p(2, -170)}C${p(34, -170)} ${p(56, -146)} ${p(56, -116)}C${p(56, -96)} ${p(48, -82)} ${p(32, -70)}L${p(32, -48)}C${p(32, -36)} ${p(84, -26)} ${p(92, 0)}Z`;
 }
 
+/** How many points a thread guide places per lap. */
+const LAP_STEPS = 36;
+
+/** The share of a lap over which an orbiting thread swells away from the ball it leaves, and the points it places on the way. */
+const ORBIT_SWELL = 0.14;
+const ORBIT_SWELL_STEPS = 8;
+
+/** The share of a lap an orbiting thread spends on one loop, and on its first ripple. */
+const ORBIT_LOOP_SPAN = 0.056;
+const ORBIT_RIPPLE_SPAN = 0.1;
+
+/** A thread circling a point: its points, and how many of them come before it runs clean. */
+interface ThreadOrbit {
+  points: Point[];
+  restless: number;
+}
+
 /**
- * The points of a thread wound into a loose ball: `turns` uneven laps around a drifting middle, ending
- * at the top of the ball and heading left.
+ * The points of a thread wound into a loose ball: `turns` uneven clockwise laps around a drifting
+ * middle, ending straight above `middle` at `radius`.
  */
-function tangleGuide(cx: number, cy: number, radius: number, turns: number): Point[] {
+function tangleGuide(middle: Point, radius: number, turns: number): Point[] {
   const points: Point[] = [];
-  const steps = Math.round(turns * 18);
+  const steps = Math.round(turns * LAP_STEPS);
   for (let step = 0; step <= steps; step++) {
-    const left = (steps - step) / 18;
-    const angle = Math.PI / 2 - left * Math.PI * 2;
+    const left = (steps - step) / LAP_STEPS;
+    const angle = left * Math.PI * 2;
     const reach = radius * (0.68 + 0.32 * Math.cos(left * 7.3));
     const drift = radius * 0.3 * Math.min(1, left);
-    points.push([cx + drift * Math.cos(left * 2.3) + reach * Math.cos(angle) * (0.86 + 0.14 * Math.cos(left * 3.1)), cy + drift * Math.sin(left * 3.7) - reach * Math.sin(angle)]);
+    points.push([middle[0] - drift * Math.cos(left * 2.3) - reach * Math.sin(angle) * (0.86 + 0.14 * Math.cos(left * 3.1)), middle[1] + drift * Math.sin(left * 3.7) - reach * Math.cos(angle)]);
   }
   return points;
 }
-
-/** How far an unwinding thread advances over one loop, and over its first bump. */
-const UNWIND_LOOP_PACE = 38;
-const UNWIND_BUMP_LENGTH = 58;
 
 /**
- * The points of a thread that runs left from `from` along a line that falls by `fall` per unit: one
- * loop for each of `loops` (its radius), then one bump for each of `bumps` (its height), then level
- * to the far left.
+ * A thread that circles `middle` clockwise from straight above it for `laps` laps. It swells from
+ * `inner` to `first`, then keeps widening, faster with every lap, at `gain`. On the way it makes one
+ * outward loop for each of `loops` (its radius), then one ripple for each of `ripples` (its height),
+ * and runs clean from there.
  */
-function unwindGuide(from: Point, loops: readonly number[], bumps: readonly number[], fall: number): Point[] {
+function orbitGuide(middle: Point, inner: number, first: number, gain: number, laps: number, loops: readonly number[], ripples: readonly number[]): ThreadOrbit {
   const points: Point[] = [];
-  const add = (x: number, rise: number): void => {
-    points.push([x, from[1] + (from[0] - x) * fall - rise]);
+  const add = (lap: number, out: number, ahead: number): void => {
+    const ease = Math.min(1, lap / ORBIT_SWELL);
+    const reach = lap < ORBIT_SWELL ? inner + (first - inner) * ease * ease * (3 - 2 * ease) : first + gain * (lap - ORBIT_SWELL) ** 1.3;
+    const angle = lap * Math.PI * 2 + ahead / reach;
+    points.push([middle[0] + (reach + out) * Math.sin(angle), middle[1] - (reach + out) * Math.cos(angle)]);
   };
-  let x = from[0];
+  for (let step = 1; step <= ORBIT_SWELL_STEPS; step++) add((ORBIT_SWELL * step) / ORBIT_SWELL_STEPS, 0, 0);
+  let lap = ORBIT_SWELL;
   for (const radius of loops) {
     for (let step = 1; step <= 16; step++) {
-      const angle = (step / 16) * Math.PI * 2;
-      add(x - UNWIND_LOOP_PACE * (step / 16) - radius * Math.sin(angle), radius * (1 - Math.cos(angle)));
+      const turn = (step / 16) * Math.PI * 2;
+      add(lap + (ORBIT_LOOP_SPAN * step) / 16, radius * (1 - Math.cos(turn)), radius * Math.sin(turn));
     }
-    x -= UNWIND_LOOP_PACE;
+    lap += ORBIT_LOOP_SPAN;
   }
-  bumps.forEach((height, index) => {
-    const length = UNWIND_BUMP_LENGTH + index * 14;
-    for (let step = 1; step <= 8; step++) {
-      add(x - length * (step / 8), (height * (1 - Math.cos((step / 8) * Math.PI * 2))) / 2);
-    }
-    x -= length;
+  ripples.forEach((height, index) => {
+    const span = ORBIT_RIPPLE_SPAN + index * 0.03;
+    for (let step = 1; step <= 10; step++) add(lap + (span * step) / 10, (height * (1 - Math.cos((step / 10) * Math.PI * 2))) / 2, 0);
+    lap += span;
   });
-  for (x -= 240; x > FAR_LEFT; x -= 240) add(x, 0);
-  return points;
+  const restless = points.length;
+  for (lap += 1 / LAP_STEPS; lap < laps; lap += 1 / LAP_STEPS) add(lap, 0, 0);
+  return { points, restless };
 }
 
-/** The thread of the mind scene: a tangled ball inside the head that unwinds out of its top to the left until it runs calm. */
-const thoughtThread = smoothLine([...tangleGuide(314, 172, 36, 6.25), [296, 132], [276, 128], ...unwindGuide([258, 128], [17, 14, 11.5], [13, 9, 6, 3.5], 0.06)]);
+/** Where the head of the mind scene stands, how large it is, the middle of its skull, and the size of the ball of thread inside it. */
+const MIND_HEAD = { x: 246, base: 300, scale: 0.96 } as const;
+const MIND_MIDDLE: Point = [MIND_HEAD.x + 2 * MIND_HEAD.scale, MIND_HEAD.base - 116 * MIND_HEAD.scale];
+const MIND_BALL = 32;
+
+/** The thread of the mind scene: a tangled ball inside the head that unwinds into loops, ripples, and then widening circles around the person. */
+const mindTangle = tangleGuide(MIND_MIDDLE, MIND_BALL, 6.25);
+const mindOrbit = orbitGuide(MIND_MIDDLE, MIND_BALL, 80, 26, 2.5, [12, 9.5, 7.5], [9, 5]);
+const mindThread = [...mindTangle, ...mindOrbit.points];
+
+/** The last point of that thread drawn in front of the head, just past the skull's edge, and its last point before it runs clean. */
+const MIND_KNOT_END = mindTangle.length + ORBIT_SWELL_STEPS / 2;
+const MIND_RESTLESS_END = mindTangle.length + mindOrbit.restless;
+
+/** The tangled ball of thread inside the head of the mind scene, and the loops and ripples it leaves in. */
+const thoughtKnot = smoothLineSpan(mindThread, 0, MIND_KNOT_END);
+const thoughtCurls = smoothLineSpan(mindThread, MIND_KNOT_END + 1, MIND_RESTLESS_END);
+
+/**
+ * The rest of that thread, circling the person, in `pieces` of even length whose tones run from
+ * `from` to `to` so the thread fades as it widens.
+ */
+function thoughtOrbit(pieces: number, from: number, to: number): QuickNoteBackgroundShape[] {
+  const start = MIND_RESTLESS_END + 1;
+  const count = mindThread.length - 2 - start;
+  return Array.from({ length: pieces }, (_, piece) => ({
+    d: smoothLineSpan(mindThread, start + Math.round((count * piece) / pieces), start - 1 + Math.round((count * (piece + 1)) / pieces)),
+    tone: from + ((to - from) * piece) / (pieces - 1),
+    stroke: 2.4,
+  }));
+}
 
 const tubes = [testTube(160, 178, 242, 206), testTube(182, 178, 242, 218), testTube(204, 178, 242, 196)];
 
@@ -706,12 +761,14 @@ export const QUICK_NOTE_BACKGROUND_ART: Readonly<Record<QuickNoteBackground, Qui
     ],
   },
   mind: {
-    focus: { x: 150, y: 40, size: 250 },
+    focus: { x: 108, y: 30, size: 270 },
     shapes: [
-      { d: circle(300, 236, 150), tone: 0.06 },
+      { d: circle(MIND_MIDDLE[0], MIND_MIDDLE[1], 166), tone: 0.05 },
       { d: ground([282, 276, 284], 160, [[60, 282], [170, 278], [280, 274], [450, 276]]), tone: 0.09 },
-      { d: profileHead(310, 300, 1.1, -1), tone: 0.19 },
-      { d: thoughtThread, tone: 0.33, stroke: 2.6 },
+      ...thoughtOrbit(10, 0.31, 0.14),
+      { d: thoughtCurls, tone: 0.33, stroke: 2.4 },
+      { d: profileHead(MIND_HEAD.x, MIND_HEAD.base, MIND_HEAD.scale, -1), tone: 0.19 },
+      { d: thoughtKnot, tone: 0.33, stroke: 2.4 },
     ],
   },
   music: {

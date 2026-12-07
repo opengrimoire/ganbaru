@@ -521,6 +521,12 @@ export function notesTouches(elapsed: number): NotesSceneTouches {
 export const NOTES_BOARD_CURSOR_ANCHOR = [0.5, 0.4] as const;
 
 /**
+ * Where a click or touch lands on a menu row or a table cell: near its start, on the icon and label, which stays in view
+ * when a narrow page clips the cell's end.
+ */
+const ROW_ANCHOR = [0.2, 0.5] as const;
+
+/**
  * The desktop pointer's path through the scene: it clicks the empty line and hides there while the heading and the
  * paragraph are typed, the slash menu narrows and Enter accepts Callout, and the callout is typed, showing again in
  * place as the page scrolls. It clicks New page once the table is in view, opens the new row's Role and picks Ally, switches the
@@ -533,7 +539,7 @@ export const NOTES_CURSOR: WelcomeCursorScript = [
   cursorRest("notes-page", 0, { anchor: PROJECTS_CURSOR_REST_ANCHOR }),
   cursorClick("notes-line", B.lineTap, { glyph: "text", after: 0, busy: [NOTES_PAGE_DOWN_SCROLL.wheel], stays: true }),
   cursorClick("notes-new-row", B.newRowTap, { after: NOTES_PAGE_DOWN_SCROLL.wheel.end - WELCOME_CURSOR_SCROLL_OVERLAP_MS, stays: true }),
-  cursorClick("notes-role", B.roleTap, { glyph: "pointer", after: B.nameSubmit }),
+  cursorClick("notes-role", B.roleTap, { glyph: "pointer", after: B.nameSubmit, anchor: ROW_ANCHOR }),
   cursorClick("notes-role-option", B.rolePick, { after: B.roleTap }),
   cursorClick("notes-board-tab", B.boardTap, { after: B.rolePick }),
   cursorRest("notes-board", NOTES_BOARD_SCROLL.wheel.start - WELCOME_CURSOR_REST_MS, {
@@ -560,18 +566,15 @@ export const NOTES_BOARD_TRACK_TARGET = "notes-board-track";
 export const NOTES_SUBMENU_TARGET = "notes-context-submenu";
 export const NOTES_SUBMENU_LIST_TARGET = "notes-context-submenu-list";
 
-/** Where the touch lands on a phone's full-width menu rows: near their start, on the icon and label. */
-const ROW_ANCHOR = [0.2, 0.5] as const;
-
 /**
  * Where the finger presses to swipe, near the edge it drags away from so a long drag stays in view: low on the page to
  * drag it down, high on it to drag it back up, right on the board to drag it left, and low on the submenu to drag its
  * list up.
  */
 export const NOTES_SWIPE_ANCHORS = {
-  pageDown: [0.5, 0.85],
+  pageDown: [0.5, 0.92],
   board: [0.85, 0.4],
-  pageBack: [0.5, 0.15],
+  pageBack: [0.5, 0.08],
   submenu: [0.5, 0.85],
 } as const satisfies Record<NotesScrollKey, readonly [number, number]>;
 const PAGE_DOWN_SWIPE_ANCHOR = NOTES_SWIPE_ANCHORS.pageDown;

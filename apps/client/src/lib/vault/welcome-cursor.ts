@@ -244,6 +244,8 @@ export const WELCOME_TOUCH_SWIPE_REACH = 0.6;
 export interface WelcomeSwipeDrag {
   press: WelcomeCursorSpan;
   move: WelcomeCursorSpan;
+  /** The part of its scroll's distance this drag moves, from 0 to 1. Drags without one move equal parts. */
+  share?: number;
 }
 
 /**
@@ -252,13 +254,28 @@ export interface WelcomeSwipeDrag {
  * presses again. Prefer fewer drags; use more only for a scroll longer than one stroke fits; see {@link welcomeSwipeFit}.
  */
 export function welcomeSwipeDrags(start: number, count: number, moveMs = WELCOME_TOUCH_DRAG_MS): WelcomeSwipeDrag[] {
+  return swipeDragsFrom(start, Array.from({ length: count }, () => ({ moveMs })));
+}
+
+/** The drags of a scroll as `fit` strokes it, the first pressing down at `start`, each moving its stroke's part; see {@link welcomeSwipeDrags}. */
+export function welcomeSwipeFitDrags(start: number, fit: WelcomeSwipeFit): WelcomeSwipeDrag[] {
+  const total = fit.strokes.reduce((sum, stroke) => sum + stroke.step, 0);
+  return swipeDragsFrom(
+    start,
+    fit.strokes.map((stroke) => ({ moveMs: stroke.moveMs, share: total > 0 ? stroke.step / total : 0 })),
+  );
+}
+
+/** Drags one after another from `start`, each moving for its `moveMs` and carrying its `share` when it has one. */
+function swipeDragsFrom(start: number, strokes: readonly { moveMs: number; share?: number }[]): WelcomeSwipeDrag[] {
   const drags: WelcomeSwipeDrag[] = [];
   let pressStart = start;
-  for (let index = 0; index < count; index += 1) {
+  for (const { moveMs, share } of strokes) {
     const moveStart = pressStart + WELCOME_TOUCH_SWIPE_GRIP_MS;
     const moveEnd = moveStart + moveMs;
     const pressEnd = moveEnd + WELCOME_TOUCH_SWIPE_SETTLE_MS;
-    drags.push({ press: { start: pressStart, end: pressEnd }, move: { start: moveStart, end: moveEnd } });
+    const drag: WelcomeSwipeDrag = { press: { start: pressStart, end: pressEnd }, move: { start: moveStart, end: moveEnd } };
+    drags.push(share === undefined ? drag : { ...drag, share });
     pressStart = pressEnd + WELCOME_TOUCH_SWIPE_RETURN_MS + WELCOME_TOUCH_SWIPE_PAUSE_MS;
   }
   return drags;
@@ -283,13 +300,22 @@ export const WELCOME_TOUCH_DRAG_PX = 320;
  */
 export const WELCOME_TOUCH_SWIPE_MARGIN_PX = WELCOME_TOUCH_SIZE_PX / 2 + 8;
 
-/** How a phone's finger scrolls content a distance: how many drags, how far each moves it, and how long each moves. */
-export interface WelcomeSwipeFit {
-  count: number;
-  /** How far each drag moves the content and the finger with it, in logical pixels. */
+/** One drag's stroke: how far it moves the content and the finger with it, in logical pixels, and for how long. */
+export interface WelcomeSwipeStroke {
   step: number;
   moveMs: number;
 }
+
+/** How a phone's finger scrolls content a distance: the strokes of its drags, in order. */
+export interface WelcomeSwipeFit {
+  strokes: readonly WelcomeSwipeStroke[];
+}
+
+/**
+ * The shortest last stroke of a scroll that takes several, as a fraction of the room one stroke has, so the stroke that
+ * finishes the scroll still reads as a swipe rather than a nudge.
+ */
+const WELCOME_TOUCH_SWIPE_LAST_MIN = 1 / 3;
 
 /** Where a phone's finger presses to swipe, and the room it has: what it scrolls and where it presses on it. */
 export interface WelcomeSwipeRoom {
@@ -314,15 +340,26 @@ export function welcomeSwipeRoom({ extent, anchor, forward }: WelcomeSwipeRoom):
 }
 
 /**
- * How a phone's finger scrolls content by `distance` in `room`: as few equal drags as keep the finger within the room's
- * margins, since the content moves exactly as far as the finger does, each moving for {@link WELCOME_TOUCH_DRAG_MS} or
- * longer when its stroke is longer than {@link WELCOME_TOUCH_DRAG_PX}. No distance needs no drag.
+ * How a phone's finger scrolls content by `distance` in `room`: as few drags as keep the finger within the room's
+ * margins, since the content moves exactly as far as the finger does. As a person does, every drag but the last makes
+ * the longest stroke the room allows, and the last covers what is left, never shorter than
+ * {@link WELCOME_TOUCH_SWIPE_LAST_MIN} of the room, which the strokes before it give up evenly. Each moves for
+ * {@link WELCOME_TOUCH_DRAG_MS}, or longer when its stroke is longer than {@link WELCOME_TOUCH_DRAG_PX}. No distance
+ * needs no drag.
  */
 export function welcomeSwipeFit(distance: number, room: WelcomeSwipeRoom): WelcomeSwipeFit {
-  if (!(distance > 0)) return { count: 0, step: 0, moveMs: WELCOME_TOUCH_DRAG_MS };
-  const count = Math.max(1, Math.ceil(distance / welcomeSwipeRoom(room) - 1e-9));
-  const step = distance / count;
-  return { count, step, moveMs: Math.max(WELCOME_TOUCH_DRAG_MS, Math.round((WELCOME_TOUCH_DRAG_MS * step) / WELCOME_TOUCH_DRAG_PX)) };
+  if (!(distance > 0)) return { strokes: [] };
+  const reach = welcomeSwipeRoom(room);
+  const count = Math.max(1, Math.ceil(distance / reach - 1e-9));
+  const last = count === 1 ? distance : Math.max(distance - (count - 1) * reach, reach * WELCOME_TOUCH_SWIPE_LAST_MIN);
+  const full = count === 1 ? 0 : (distance - last) / (count - 1);
+  const steps = Array.from({ length: count }, (_, index) => (index === count - 1 ? last : full));
+  return { strokes: steps.map((step) => ({ step, moveMs: swipeStrokeMs(step) })) };
+}
+
+/** How long a stroke of `step` pixels moves: {@link WELCOME_TOUCH_DRAG_MS}, or longer at the same pace past {@link WELCOME_TOUCH_DRAG_PX}. */
+function swipeStrokeMs(step: number): number {
+  return Math.max(WELCOME_TOUCH_DRAG_MS, Math.round((WELCOME_TOUCH_DRAG_MS * step) / WELCOME_TOUCH_DRAG_PX));
 }
 
 /**
@@ -334,9 +371,12 @@ export function welcomeSwipeDragged(elapsed: number, drags: readonly WelcomeSwip
   return drags.reduce((sum, drag) => sum + easeInOutSine(filmSpan(elapsed, drag.move.start, drag.move.end)), 0);
 }
 
-/** How far content scrolled by `drags` has gone at `elapsed`, from 0 to 1; see {@link welcomeSwipeDragged}. */
+/**
+ * How far content scrolled by `drags` has gone at `elapsed`, from 0 to 1: each drag moves its share of the distance on
+ * the same gentle ease as {@link welcomeSwipeDragged}, or an equal part when it has no share.
+ */
 export function welcomeSwipeProgress(elapsed: number, drags: readonly WelcomeSwipeDrag[]): number {
-  return drags.length === 0 ? 0 : welcomeSwipeDragged(elapsed, drags) / drags.length;
+  return drags.reduce((sum, drag) => sum + (drag.share ?? 1 / drags.length) * easeInOutSine(filmSpan(elapsed, drag.move.start, drag.move.end)), 0);
 }
 
 /**

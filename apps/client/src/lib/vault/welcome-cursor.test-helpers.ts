@@ -143,7 +143,7 @@ export function expectSwipes(script: WelcomeCursorScript, swipes: readonly Welco
 /**
  * Checks that content scrolled by `drags` moves only while one of them drags it, and only forward: it stays still from
  * just before the first press through the grip, while each drag settles, while the finger is lifted between drags, and
- * after the last lifts, and moves by the same distance on each drag.
+ * after the last lifts, and moves each drag's share of the distance, or an equal part when the drags carry no shares.
  */
 export function expectScrollFollowsDrags(drags: readonly WelcomeSwipeDrag[], scrolled: (elapsed: number) => number): void {
   const first = drags[0];
@@ -160,8 +160,8 @@ export function expectScrollFollowsDrags(drags: readonly WelcomeSwipeDrag[], scr
   }
   const start = scrolled(first.press.start);
   const steps = drags.map((drag) => scrolled(drag.press.end) - scrolled(drag.press.start));
-  for (const step of steps) {
+  for (const [index, step] of steps.entries()) {
     expect(step).toBeGreaterThan(0);
-    expect(step).toBeCloseTo((scrolled(last.press.end) - start) / drags.length, 6);
+    expect(step).toBeCloseTo((scrolled(last.press.end) - start) * (drags[index]?.share ?? 1 / drags.length), 6);
   }
 }

@@ -11,6 +11,7 @@ import {
   cursorSwipes,
   welcomeSwipeDrags,
   welcomeSwipeFit,
+  welcomeSwipeFitDrags,
   welcomeSwipeProgress,
   type WelcomeCursorScript,
   type WelcomeCursorSpan,
@@ -68,7 +69,7 @@ export function welcomeTimeline<Key extends string>(
     const baseLength = span.end - span.start;
     let drags: WelcomeSwipeDrag[];
     if (play.kind === "skip" || play.kind === "stretch") drags = [];
-    else if (play.kind === "swipe") drags = welcomeSwipeDrags(start, play.fit.count, play.fit.moveMs);
+    else if (play.kind === "swipe") drags = welcomeSwipeFitDrags(start, play.fit);
     else drags = welcomeSwipeDrags(start, 1);
     let length: number;
     if (play.kind === "beats") length = baseLength;

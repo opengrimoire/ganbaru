@@ -59,6 +59,7 @@
     notesSlashMenuCatalog,
     notesSlashMenuGroups,
   } from "$lib/components/notes/blocks/slash-menu-presentation";
+  import { NOTES_TABLE_ROW_GUTTER, notesTableRowTemplate } from "$lib/components/notes/database/table-layout";
   import NotesPageIcon from "$lib/components/notes/pages/NotesPageIcon.svelte";
   import { NOTES_TEXT_CONTEXT_PARAGRAPH_ITEMS } from "$lib/components/notes/rich-text/text-context-menu-items";
   import { FLOATING_WIDTH } from "$lib/components/ui/floating-width";
@@ -73,6 +74,7 @@
   import { notesBlockColorStyle, notesBlockColorSwatchStyle } from "$lib/notes/blocks/color";
   import { notesBlockMarker, notesRichTextPreviewClass } from "$lib/notes/blocks/editor-ui";
   import { createCalloutPayload, DEFAULT_COLOR } from "$lib/notes/blocks/payloads";
+  import { NOTES_DATABASE_DEFAULT_COLUMN_WIDTH, NOTES_DATABASE_TITLE_COLUMN_WIDTH } from "$lib/notes/database/table";
   import {
     NOTES_HIERARCHY_PANEL_LIST_PADDING,
     NOTES_HIERARCHY_PANEL_ROW_HEIGHT,
@@ -94,7 +96,7 @@
   import { scrollEdgeFadeAction } from "$lib/utils/scroll-edge-fade";
   import { pickSelectPopoverGeometry } from "$lib/utils/select-popover-position";
   import { compareSidebarNames } from "$lib/utils/sidebar-order";
-  import { welcomeCursorFrame, welcomeSwipeReach, type WelcomeCursorPoint } from "$lib/vault/welcome-cursor";
+  import { welcomeCursorFrame, welcomeSwipeReach, welcomeSwipeRoom, type WelcomeCursorPoint } from "$lib/vault/welcome-cursor";
   import { WELCOME_NO_HOVER, welcomeHoverAt, welcomeHoverSame } from "$lib/vault/welcome-hover";
   import {
     NOTES_CAST,
@@ -238,9 +240,12 @@
   const EDITOR_WIDE_W = 640;
   const EDITOR_PAD_WIDE = 32;
   const EDITOR_PAD_NARROW = 16;
-  /** The table's tracks: the selection and expand gutter, then Name, Role, and the add-property track, as the table sizes them. */
-  const TABLE_GUTTER = "calc(1.5rem + 1.75rem)";
-  const TABLE_TEMPLATE = "1.5rem 1.75rem minmax(7rem, 220px) minmax(7rem, 180px) minmax(2.25rem, 1fr)";
+  /**
+   * The table's tracks at the widths a new database gives Name and Role, as the table sizes them: a narrow page clips
+   * what does not fit, as the table scrolls it sideways.
+   */
+  const TABLE_GUTTER = NOTES_TABLE_ROW_GUTTER;
+  const TABLE_TEMPLATE = notesTableRowTemplate([NOTES_DATABASE_TITLE_COLUMN_WIDTH, NOTES_DATABASE_DEFAULT_COLUMN_WIDTH]);
   /** How far the table hangs into the page margin, at most the gutter's width, as the table does. */
   const TABLE_HANG_MAX_PX = 56;
   /** Room kept below the database once the page scrolls to it, and above its title at most. */
@@ -383,8 +388,8 @@
    * within it, and the submenu's size, measured as the menu opens.
    */
   let contextLayout = $state<{ word: Box; height: number; paragraph: Box; submenu: { width: number; height: number } } | null>(null);
-  /** The submenu's visible height, the height of its whole list, and the Quote row's bottom within it, measured unscrolled. */
-  let submenuLayout = $state<{ viewport: number; content: number; quoteBottom: number } | null>(null);
+  /** The submenu's visible height, the height of its whole list, and the Quote row's top and bottom within it, measured unscrolled. */
+  let submenuLayout = $state<{ viewport: number; content: number; quoteTop: number; quoteBottom: number } | null>(null);
   /**
    * The page's place in the header and the Notes view on the canvas, the navigator's height and the folder's row within
    * it, and the folder panel's height, measured as the navigator opens.
@@ -454,6 +459,7 @@
       submenuLayout = {
         viewport: contextSubmenuBody.clientHeight,
         content: contextSubmenuBody.scrollHeight,
+        quoteTop: quote.top,
         quoteBottom: quote.top + quote.height,
       };
     }
@@ -560,14 +566,21 @@
   /**
    * How far the page scrolls down: enough to keep the database in view below, but never past its top. A phone's finger
    * swipes on past the least scroll by its reach of the page's height, while the database's top stays in view and the
-   * page's end stays at or below the viewport's.
+   * page's end stays at or below the viewport's. It stops at one stroke each way when that still shows the whole
+   * database, without the room kept below it.
    */
   const pageTargetPx = $derived.by(() => {
     if (!pageLayout) return 0;
     const { viewport, content, top, bottom } = pageLayout;
     const high = Math.max(0, top - SCROLL_PAD_PX);
     const low = Math.min(high, Math.max(0, bottom + SCROLL_PAD_PX - viewport));
-    return mobileShell ? welcomeSwipeReach({ low, high: Math.max(low, Math.min(high, content - viewport)) }, 0, viewport) : low;
+    if (!mobileShell) return low;
+    const target = welcomeSwipeReach({ low, high: Math.max(low, Math.min(high, content - viewport)) }, 0, viewport);
+    const stroke = Math.min(
+      welcomeSwipeRoom({ extent: viewport, anchor: NOTES_SWIPE_ANCHORS.pageDown[1], forward: true }),
+      welcomeSwipeRoom({ extent: viewport, anchor: NOTES_SWIPE_ANCHORS.pageBack[1], forward: false }),
+    );
+    return target > stroke && Math.min(high, Math.max(0, bottom - viewport)) <= stroke ? stroke : target;
   });
   const scrollPx = $derived(pageTargetPx * scroll);
 
@@ -583,11 +596,18 @@
   });
   const boardScrollPx = $derived(boardTargetPx * boardScroll);
 
-  /** How far the Paragraph submenu scrolls: enough to show Quote in full with the list's padding below it, and none when it already shows. */
+  /**
+   * How far the Paragraph submenu scrolls: enough to show Quote in full with the list's padding below it, and none when it
+   * already shows. A phone's finger swipes on past that by its reach of the list's height, while Quote's top stays in view
+   * and the list's end stays at or below the submenu's.
+   */
   const submenuTargetPx = $derived.by(() => {
     if (!submenuLayout) return 0;
-    const { viewport, content, quoteBottom } = submenuLayout;
-    return Math.min(Math.max(0, quoteBottom + SUBMENU_SCROLL_PAD_PX - viewport), Math.max(0, content - viewport));
+    const { viewport, content, quoteTop, quoteBottom } = submenuLayout;
+    const end = Math.max(0, content - viewport);
+    const low = Math.min(Math.max(0, quoteBottom + SUBMENU_SCROLL_PAD_PX - viewport), end);
+    const high = Math.max(low, Math.min(quoteTop - SUBMENU_SCROLL_PAD_PX, end));
+    return mobileShell ? welcomeSwipeReach({ low, high }, 0, viewport) : low;
   });
   const submenuScrollPx = $derived(submenuTargetPx * submenuScroll);
 
@@ -992,7 +1012,7 @@
               <!-- The Table and Board views share one place, so the block keeps the taller one's height as they switch. -->
               <div class="grid">
                 <div
-                  class="relative min-w-0 pt-2 [grid-area:1/1]"
+                  class="relative min-w-0 overflow-hidden pt-2 [grid-area:1/1]"
                   style:margin-left={`${-tableHang}px`}
                   style:visibility={boardShown >= 1 ? "hidden" : undefined}
                   style:opacity={boardShown > 0 ? 1 - boardShown : undefined}

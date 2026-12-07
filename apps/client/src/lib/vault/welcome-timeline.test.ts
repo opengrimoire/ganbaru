@@ -58,44 +58,63 @@ describe("welcome swipe fit", () => {
     { extent: 180, anchor: 0.85, forward: true },
   ];
 
-  it("splits a distance into as few equal drags as keep the finger inside the margins", () => {
+  it("splits a distance into as few drags as keep the finger inside the margins, full strokes first", () => {
     for (const room of rooms) {
       const reach = welcomeSwipeRoom(room);
-      for (const distance of [1, 40, reach - 1, reach, reach + 1, 2 * reach, 2 * reach + 5, 900]) {
-        const fit = welcomeSwipeFit(distance, room);
-        expect(fit.count * fit.step, `${distance} in ${room.extent}`).toBeCloseTo(distance);
-        expect(fit.step, `${distance} in ${room.extent}`).toBeLessThanOrEqual(reach + 1e-6);
-        expect(fit.count, `${distance} in ${room.extent}`).toBe(Math.ceil(distance / reach - 1e-9));
+      for (const distance of [1, 40, reach - 1, reach, reach + 1, reach + 0.5 * reach, 2 * reach, 2 * reach + 5, 900]) {
+        const steps = welcomeSwipeFit(distance, room).strokes.map((stroke) => stroke.step);
+        const label = `${distance} in ${room.extent}`;
+        expect(steps.reduce((sum, step) => sum + step, 0), label).toBeCloseTo(distance);
+        expect(steps.length, label).toBe(Math.ceil(distance / reach - 1e-9));
+        for (const step of steps) expect(step, label).toBeLessThanOrEqual(reach + 1e-6);
+        const last = steps.at(-1) ?? 0;
+        if (steps.length > 1) {
+          expect(new Set(steps.slice(0, -1)).size, label).toBe(1);
+          expect(steps[0], label).toBeGreaterThanOrEqual(last - 1e-6);
+          expect(last, label).toBeGreaterThanOrEqual(reach / 3 - 1e-6);
+        }
       }
     }
+  });
+
+  it("makes the longest stroke the room allows before a shorter one finishes the scroll", () => {
+    const room = { extent: 520, anchor: 0.85, forward: true };
+    const reach = welcomeSwipeRoom(room);
+    expect(welcomeSwipeFit(1.5 * reach, room).strokes.map((stroke) => stroke.step)).toEqual([reach, 0.5 * reach]);
+    const steps = welcomeSwipeFit(reach + 10, room).strokes.map((stroke) => stroke.step);
+    expect(steps[1]).toBeCloseTo(reach / 3);
+    expect(steps[0]).toBeCloseTo(reach + 10 - reach / 3);
   });
 
   it("keeps the pressed point and every point of each stroke inside the margins", () => {
     for (const room of rooms) {
       const start = room.anchor * room.extent;
-      const fit = welcomeSwipeFit(1000, room);
-      const end = room.forward ? start - fit.step : start + fit.step;
-      for (const point of [start, end]) {
-        expect(point).toBeGreaterThanOrEqual(WELCOME_TOUCH_SWIPE_MARGIN_PX - 1e-6);
-        expect(point).toBeLessThanOrEqual(room.extent - WELCOME_TOUCH_SWIPE_MARGIN_PX + 1e-6);
+      for (const { step } of welcomeSwipeFit(1000, room).strokes) {
+        const end = room.forward ? start - step : start + step;
+        for (const point of [start, end]) {
+          expect(point).toBeGreaterThanOrEqual(WELCOME_TOUCH_SWIPE_MARGIN_PX - 1e-6);
+          expect(point).toBeLessThanOrEqual(room.extent - WELCOME_TOUCH_SWIPE_MARGIN_PX + 1e-6);
+        }
       }
     }
   });
 
   it("keeps the calm pace: a short stroke takes the usual time, a long one takes longer, never faster", () => {
     const room = { extent: 2000, anchor: 0.9, forward: true };
-    expect(welcomeSwipeFit(80, room).moveMs).toBe(WELCOME_TOUCH_DRAG_MS);
-    expect(welcomeSwipeFit(WELCOME_TOUCH_DRAG_PX, room).moveMs).toBe(WELCOME_TOUCH_DRAG_MS);
-    expect(welcomeSwipeFit(2 * WELCOME_TOUCH_DRAG_PX, room).moveMs).toBe(2 * WELCOME_TOUCH_DRAG_MS);
-    for (const distance of [10, 200, 320, 500, 1200]) {
-      const fit = welcomeSwipeFit(distance, room);
-      expect(fit.step / fit.moveMs).toBeLessThanOrEqual(WELCOME_TOUCH_DRAG_PX / WELCOME_TOUCH_DRAG_MS + 1e-3);
+    const moveMs = (distance: number) => welcomeSwipeFit(distance, room).strokes[0]?.moveMs;
+    expect(moveMs(80)).toBe(WELCOME_TOUCH_DRAG_MS);
+    expect(moveMs(WELCOME_TOUCH_DRAG_PX)).toBe(WELCOME_TOUCH_DRAG_MS);
+    expect(moveMs(2 * WELCOME_TOUCH_DRAG_PX)).toBe(2 * WELCOME_TOUCH_DRAG_MS);
+    for (const distance of [10, 200, 320, 500, 1200, 4000]) {
+      for (const stroke of welcomeSwipeFit(distance, room).strokes) {
+        expect(stroke.step / stroke.moveMs).toBeLessThanOrEqual(WELCOME_TOUCH_DRAG_PX / WELCOME_TOUCH_DRAG_MS + 1e-3);
+      }
     }
   });
 
   it("needs no drag for no distance", () => {
-    expect(welcomeSwipeFit(0, rooms[0]).count).toBe(0);
-    expect(welcomeSwipeFit(-5, rooms[0]).count).toBe(0);
+    expect(welcomeSwipeFit(0, rooms[0]).strokes).toEqual([]);
+    expect(welcomeSwipeFit(-5, rooms[0]).strokes).toEqual([]);
   });
 });
 
@@ -110,7 +129,7 @@ describe("welcome timeline", () => {
   });
 
   it("lengthens a scroll that needs more drags and shifts every beat after it by the difference", () => {
-    const fit = { count: 3, step: 100, moveMs: WELCOME_TOUCH_DRAG_MS };
+    const fit = { strokes: Array.from({ length: 3 }, () => ({ step: 100, moveMs: WELCOME_TOUCH_DRAG_MS })) };
     const timeline = welcomeTimeline(END, SCROLLS, { first: { kind: "swipe", fit } });
     const extra = welcomeSwipeLength(3) - welcomeSwipeLength(1);
     expect(timeline.end).toBe(END + extra);
@@ -166,7 +185,7 @@ describe("welcome timeline", () => {
     for (const { distance, room } of cases) {
       const timeline = welcomeTimeline(END, SCROLLS, { first: welcomeSwipePlay(distance, room) });
       const slot = welcomeTimelineSlot(timeline, "first");
-      expect(slot?.drags.length).toBe(welcomeSwipeFit(distance, room).count);
+      expect(slot?.drags.length).toBe(welcomeSwipeFit(distance, room).strokes.length);
       let moved = 0;
       let previous = 0;
       for (let real = slot?.real.start ?? 0; real <= (slot?.real.end ?? 0); real += 5) {

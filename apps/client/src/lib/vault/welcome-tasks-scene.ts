@@ -321,7 +321,8 @@ function cellStops(keyboard?: WelcomeKeyboardStop): WelcomeCursorStop[] {
     cursorClick("tasks-status-option", B.subtaskStatusPick, keyboard ? {} : { busy: [TASKS_PRIORITY_WHEEL] }),
     ...prioritySwipe,
     cursorClick(TASKS_CELL_TARGETS.priority, B.priorityTap, { glyph: "pointer", ...scrolled(prioritySwipe, TASKS_PRIORITY_WHEEL) }),
-    cursorClick("tasks-priority-option", B.priorityPick),
+    // The picked priority's name is short, so the pointer lands on it rather than in the empty middle of the row.
+    cursorClick("tasks-priority-option", B.priorityPick, { anchor: [0.3, 0.5] }),
   ];
 }
 

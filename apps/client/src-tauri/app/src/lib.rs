@@ -23,6 +23,8 @@ mod music;
 #[cfg(desktop)]
 mod native_dialogs;
 #[cfg(desktop)]
+mod microphone;
+#[cfg(desktop)]
 mod navigation_guard;
 mod notes;
 mod notifications;

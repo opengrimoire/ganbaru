@@ -19,6 +19,7 @@
   } from "$lib/quick-notes/types";
   import { formatSyncTime, syncDeviceName } from "$lib/sync/status";
   import QuickNoteImageMosaic from "./QuickNoteImageMosaic.svelte";
+  import QuickNoteRecordingPlayer from "./QuickNoteRecordingPlayer.svelte";
 
   let {
     noteId,
@@ -60,6 +61,7 @@
   function fieldLabel(field: QuickNoteConflictField): string {
     if (field === "title") return t("quickNotes.conflict.titleField");
     if (field === "images") return t("quickNotes.conflict.imagesField");
+    if (field === "recordings") return t("quickNotes.conflict.recordingsField");
     return t("quickNotes.conflict.bodyField");
   }
 
@@ -147,6 +149,14 @@
                 <QuickNoteImageMosaic {images} variant="preview" />
               </div>
             {/if}
+          {:else if group.field === "recordings"}
+            {@const recordings = version.recordings ?? []}
+            <div>{recordings.length === 0 ? t("quickNotes.conflict.empty") : t("quickNotes.recordings.count", recordings.length)}</div>
+            {#each recordings as recording, index (recording.sha256)}
+              <div class="w-full max-w-72">
+                <QuickNoteRecordingPlayer {recording} {mobileLayout} label={t("quickNotes.recordings.recording", index + 1, recordings.length)} />
+              </div>
+            {/each}
           {:else}
             <div class="line-clamp-3 whitespace-pre-wrap wrap-break-word">{preview(version)}</div>
           {/if}

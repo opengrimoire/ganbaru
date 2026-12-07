@@ -5,17 +5,21 @@ import {
   downloadQuickNoteImage,
   getQuickNoteConflict,
   importQuickNoteImage,
+  importQuickNoteRecording,
   mapQuickNote,
   mapQuickNoteBackground,
   mapQuickNoteConflict,
   mapQuickNoteImage,
   mapQuickNoteImagePick,
+  mapQuickNoteRecording,
   mapQuickNotesTrashPurge,
   mapQuickNoteTag,
   purgeExpiredQuickNotesTrash,
   QuickNoteConflictError,
   QuickNoteImageError,
   readQuickNoteImage,
+  readQuickNoteRecording,
+  QuickNoteRecordingError,
   QuickNoteTagError,
   QuickNoteWriteError,
   resolveQuickNoteConflict,
@@ -30,6 +34,10 @@ const DIGEST = "ab".repeat(32);
 
 function validImage(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return { sha256: DIGEST, contentType: "image/png", byteSize: 2_048, width: 640, height: 480, ...overrides };
+}
+
+function validRecording(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return { sha256: DIGEST, contentType: "audio/webm", byteSize: 4_096, durationMs: 2_500, ...overrides };
 }
 
 function validQuickNote(): Record<string, unknown> {
@@ -47,6 +55,7 @@ function validQuickNote(): Record<string, unknown> {
     ],
     previewTruncated: false,
     images: [validImage()],
+    recordings: [validRecording()],
     color: 4,
     background: "clouds",
     tagId: "tag-1",
@@ -72,6 +81,7 @@ function conflictVersion(overrides: Record<string, unknown>): Record<string, unk
     title: "Plan",
     runs: null,
     images: null,
+    recordings: null,
     ...overrides,
   };
 }
@@ -305,5 +315,58 @@ describe("Quick notes API boundary", () => {
     expect(invoke).toHaveBeenLastCalledWith("quick_notes_download_image", {
       file: { sha256: DIGEST, contentType: "image/png" },
     });
+  });
+
+  it("validates recording references against the supported types and limits", () => {
+    expect(mapQuickNoteRecording(validRecording())).toEqual(validRecording());
+    expect(() => mapQuickNoteRecording(validRecording({ contentType: "audio/wav" }))).toThrow("contentType is invalid");
+    expect(() => mapQuickNoteRecording(validRecording({ sha256: "nope" }))).toThrow("sha256 is invalid");
+    expect(() => mapQuickNoteRecording(validRecording({ durationMs: 0 }))).toThrow("durationMs");
+    expect(() => mapQuickNoteRecording(validRecording({ durationMs: 30 * 60_000 + 1 }))).toThrow("durationMs is invalid");
+    expect(() => mapQuickNoteRecording(validRecording({ byteSize: 24 * 1024 * 1024 + 1 }))).toThrow("byteSize is invalid");
+    expect(() => mapQuickNote({ ...validQuickNote(), recordings: null })).toThrow("recordings must be an array");
+  });
+
+  it("maps recording conflict versions and requires the recording list for that field", () => {
+    const conflict = mapQuickNoteConflict({
+      id: "note-1",
+      groups: [{ field: "recordings", versions: [conflictVersion({ title: null, recordings: [validRecording()] })] }],
+    });
+    expect(conflict.groups[0]?.versions[0]?.recordings).toEqual([validRecording()]);
+    expect(() => mapQuickNoteConflict({ id: "note-1", groups: [{ field: "recordings", versions: [conflictVersion({})] }] }))
+      .toThrow();
+  });
+
+  it("imports recordings as raw bytes on desktop and base64 text on Android", async () => {
+    const bytes = new Uint8Array([26, 69, 223, 163]);
+    const file = { sha256: DIGEST, contentType: "audio/webm", byteSize: 4_096 };
+    vi.mocked(invoke).mockResolvedValueOnce(file);
+    await expect(importQuickNoteRecording(bytes)).resolves.toEqual(file);
+    expect(invoke).toHaveBeenLastCalledWith("quick_notes_import_recording", bytes);
+
+    vi.stubGlobal("__GANBARU_BUILD_PLATFORM__", "android");
+    try {
+      vi.mocked(invoke).mockResolvedValueOnce(file);
+      await importQuickNoteRecording(bytes);
+      expect(invoke).toHaveBeenLastCalledWith("quick_notes_import_recording", { base64: "GkXfow==" });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("preserves native recording codes and reads bytes by file reference only", async () => {
+    vi.mocked(invoke).mockRejectedValueOnce({ code: "too_large", message: "Recording is too large" });
+    const failure = await importQuickNoteRecording(new Uint8Array([1])).catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(QuickNoteRecordingError);
+    expect(failure).toMatchObject({ code: "too_large" });
+
+    const buffer = new ArrayBuffer(4);
+    vi.mocked(invoke).mockResolvedValueOnce(buffer);
+    await expect(readQuickNoteRecording(mapQuickNoteRecording(validRecording()))).resolves.toBe(buffer);
+    expect(invoke).toHaveBeenLastCalledWith("quick_notes_read_recording", {
+      file: { sha256: DIGEST, contentType: "audio/webm", byteSize: 4_096 },
+    });
+    vi.mocked(invoke).mockResolvedValueOnce("bytes");
+    await expect(readQuickNoteRecording(mapQuickNoteRecording(validRecording()))).rejects.toThrow("must be an ArrayBuffer");
   });
 });

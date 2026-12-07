@@ -6,7 +6,9 @@ use crate::assets::AssetClass;
 
 use crate::domains::quick_notes::{
     MAX_BACKGROUND_CHARS, MAX_BODY_CHARS, MAX_CONTENT_TYPE_CHARS, MAX_IMAGE_BYTES,
-    MAX_IMAGE_DIMENSION, MAX_IMAGES, MAX_ITEM_CHARS, MAX_RUNS, SHA256_HEX_CHARS,
+    MAX_IMAGE_DIMENSION, MAX_IMAGES, MAX_ITEM_CHARS, MAX_RECORDING_BYTES,
+    MAX_RECORDING_CONTENT_TYPE_CHARS, MAX_RECORDING_DURATION_MS, MAX_RECORDINGS, MAX_RUNS,
+    SHA256_HEX_CHARS,
 };
 use crate::manifest::{
     Collation, ColumnSpec, ColumnType, Deletion, DomainManifest, DomainTrigger, GroupSpec,
@@ -30,6 +32,8 @@ pub const ITEMS_TABLE: TableId = TableId(3);
 pub const RUNS_OWNED: &str = "quick_note_text_runs";
 /// Owned image references of a note.
 pub const IMAGES_OWNED: &str = "quick_note_images";
+/// Owned voice recording references of a note.
+pub const RECORDINGS_OWNED: &str = "quick_note_recordings";
 
 /// Tag field groups.
 pub mod tag_group {
@@ -71,6 +75,8 @@ pub mod note_group {
     pub const IMAGES: GroupId = group_id(8);
     /// `background`, the name of a design drawn behind the note.
     pub const BACKGROUND: GroupId = group_id(9);
+    /// Owned `quick_note_recordings`, references to content-addressed audio files in the vault.
+    pub const RECORDINGS: GroupId = group_id(10);
 }
 
 /// Checklist item field groups.
@@ -150,7 +156,7 @@ const fn flag(name: &'static str) -> ColumnSpec {
     }
 }
 
-/// An image measure in `1..=max`.
+/// An image or recording measure in `1..=max`.
 const fn positive(name: &'static str, max: u32) -> ColumnSpec {
     ColumnSpec {
         name,
@@ -185,7 +191,7 @@ const TAG_GROUPS: [GroupSpec; 5] = [
     plain(tag_group::COLOR, "color", MergeKind::Register, COLOR),
 ];
 
-const NOTE_GROUPS: [GroupSpec; 10] = [
+const NOTE_GROUPS: [GroupSpec; 11] = [
     plain(
         note_group::CREATED,
         "created",
@@ -323,6 +329,42 @@ const NOTE_GROUPS: [GroupSpec; 10] = [
             },
         }]),
         false,
+    ),
+    content(
+        note_group::RECORDINGS,
+        "recordings",
+        MergeKind::Register,
+        GroupStorage::Owned {
+            columns: &[],
+            tables: &[OwnedTable {
+                table: RECORDINGS_OWNED,
+                parent_column: "note_id",
+                order: OwnedOrder::Ordinal("sort_order"),
+                columns: &[
+                    ColumnSpec {
+                        name: "sha256",
+                        ty: ColumnType::Text {
+                            max_chars: SHA256_HEX_CHARS,
+                        },
+                    },
+                    ColumnSpec {
+                        name: "content_type",
+                        ty: ColumnType::Text {
+                            max_chars: MAX_RECORDING_CONTENT_TYPE_CHARS,
+                        },
+                    },
+                    positive("byte_size", MAX_RECORDING_BYTES),
+                    positive("duration_ms", MAX_RECORDING_DURATION_MS),
+                ],
+                references: &[],
+                unique: &[],
+                max_rows: MAX_RECORDINGS,
+                codec: OwnedCodec::Custom,
+                nested: &[],
+                bound: OwnedBound::Static,
+            }],
+        },
+        true,
     ),
 ];
 
@@ -483,6 +525,12 @@ pub const IMAGES_CLASS: AssetClass = AssetClass {
     max_bytes: MAX_IMAGE_BYTES,
 };
 
+/// Audio files that note recording lists reference.
+pub const RECORDINGS_CLASS: AssetClass = AssetClass {
+    name: "quick-notes/recordings",
+    max_bytes: MAX_RECORDING_BYTES,
+};
+
 /// The Quick notes domain.
 pub const DOMAIN: DomainManifest = DomainManifest {
     name: DOMAIN_NAME,
@@ -492,5 +540,5 @@ pub const DOMAIN: DomainManifest = DomainManifest {
     local: &[],
     engine: &[],
     unconverted: &[],
-    assets: &[IMAGES_CLASS],
+    assets: &[IMAGES_CLASS, RECORDINGS_CLASS],
 };

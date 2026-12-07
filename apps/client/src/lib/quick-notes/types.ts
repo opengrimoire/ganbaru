@@ -42,6 +42,37 @@ export const QUICK_NOTE_IMAGE_CONTENT_TYPES = Object.freeze([
 
 export type QuickNoteImageContentType = (typeof QUICK_NOTE_IMAGE_CONTENT_TYPES)[number];
 
+/** Voice recordings one note may hold, matching the native limit. */
+export const QUICK_NOTE_RECORDING_LIMIT = 10;
+/** Bytes of one recording file, matching the native limit. */
+export const QUICK_NOTE_RECORDING_MAX_BYTES = 24 * 1024 * 1024;
+/** Length of one recording in milliseconds, matching the native limit. */
+export const QUICK_NOTE_RECORDING_MAX_DURATION_MS = 30 * 60 * 1000;
+
+export const QUICK_NOTE_RECORDING_CONTENT_TYPES = Object.freeze([
+  "audio/webm",
+  "audio/ogg",
+  "audio/mp4",
+] as const);
+
+export type QuickNoteRecordingContentType = (typeof QUICK_NOTE_RECORDING_CONTENT_TYPES)[number];
+
+/** A stored recording file, before the note adds the length the recorder measured. */
+export interface QuickNoteRecordingFile {
+  /** Lowercase hex SHA-256 of the file bytes. */
+  sha256: string;
+  contentType: QuickNoteRecordingContentType;
+  byteSize: number;
+}
+
+/** A note's reference to a content-addressed voice recording in the vault. */
+export interface QuickNoteRecording extends QuickNoteRecordingFile {
+  /** Length of the audio in milliseconds. */
+  durationMs: number;
+}
+
+export type QuickNoteRecordingErrorCode = "unsupported" | "too_large" | "unavailable" | "failed";
+
 /** A note's reference to a content-addressed image file in the vault. */
 export interface QuickNoteImage {
   /** Lowercase hex SHA-256 of the file bytes. */
@@ -85,6 +116,8 @@ export interface QuickNote {
   runs: QuickNoteTextRun[];
   previewTruncated: boolean;
   images: QuickNoteImage[];
+  /** Voice recordings in note order. */
+  recordings: QuickNoteRecording[];
   /** Checklist items in list order; a card preview carries only the first unchecked items. */
   checklist: QuickNoteChecklistItem[];
   /** Checklist items the note holds. */
@@ -101,7 +134,7 @@ export interface QuickNote {
   revision: number;
   createdAt: string;
   updatedAt: string;
-  /** Whether an enrolled device wrote a concurrent title, body, or image list that is still unresolved. */
+  /** Whether an enrolled device wrote a concurrent title, body, image list, or recording list that is still unresolved. */
   hasConflict: boolean;
 }
 
@@ -117,6 +150,7 @@ export interface QuickNoteCreate {
   title: string;
   runs: QuickNoteTextRun[];
   images: QuickNoteImage[];
+  recordings: QuickNoteRecording[];
   color: EventColor;
   background: QuickNoteBackground | null;
   tagId: string | null;
@@ -177,7 +211,7 @@ export const EMPTY_QUICK_NOTE_FORMATTING: QuickNoteFormatting = Object.freeze({
 });
 
 /** A note field that can hold a sync conflict. */
-export type QuickNoteConflictField = "title" | "body" | "images";
+export type QuickNoteConflictField = "title" | "body" | "images" | "recordings";
 
 /** One concurrent version of a field in conflict. */
 export interface QuickNoteConflictVersion {
@@ -190,6 +224,7 @@ export interface QuickNoteConflictVersion {
   title: string | null;
   runs: QuickNoteTextRun[] | null;
   images: QuickNoteImage[] | null;
+  recordings: QuickNoteRecording[] | null;
 }
 
 /** The versions of one field in conflict, newest first. */

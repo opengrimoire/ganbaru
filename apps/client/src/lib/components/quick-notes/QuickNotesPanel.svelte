@@ -433,6 +433,7 @@
         title: full.title,
         runs: full.runs,
         images: full.images,
+        recordings: full.recordings,
         pinned: full.pinned,
         ...change(full),
       });

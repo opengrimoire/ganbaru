@@ -59,6 +59,7 @@ pub const CONTENT_TYPE_EXTENSIONS: &[(&str, &str)] = &[
     ("audio/wav", "wav"),
     ("audio/ogg", "ogg"),
     ("audio/mp4", "m4a"),
+    ("audio/webm", "webm"),
     ("video/mp4", "mp4"),
     ("video/quicktime", "mov"),
     ("video/x-msvideo", "avi"),

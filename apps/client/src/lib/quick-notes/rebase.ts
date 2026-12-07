@@ -1,11 +1,12 @@
 import { normalizeQuickNoteRuns } from "./rich-text";
-import type { QuickNote, QuickNoteImage, QuickNoteTextRun } from "./types";
+import type { QuickNote, QuickNoteImage, QuickNoteRecording, QuickNoteTextRun } from "./types";
 
 /** The fields the Quick notes editor writes. */
 export interface QuickNoteEditableFields {
   title: string;
   runs: QuickNoteTextRun[];
   images: QuickNoteImage[];
+  recordings: QuickNoteRecording[];
   color: QuickNote["color"];
   background: QuickNote["background"];
   tagId: string | null;
@@ -14,7 +15,7 @@ export interface QuickNoteEditableFields {
 
 export type QuickNoteEditableField = keyof QuickNoteEditableFields;
 
-const EDITABLE_FIELDS: readonly QuickNoteEditableField[] = ["title", "runs", "images", "color", "background", "tagId", "pinned"];
+const EDITABLE_FIELDS: readonly QuickNoteEditableField[] = ["title", "runs", "images", "recordings", "color", "background", "tagId", "pinned"];
 
 /** The outcome of replaying local edits on a newer canonical note. */
 export type QuickNoteRebase =
@@ -40,9 +41,21 @@ export function quickNoteImagesEqual(left: readonly QuickNoteImage[], right: rea
     && left.every((image, index) => image.sha256 === right[index]?.sha256 && image.contentType === right[index]?.contentType);
 }
 
+/** Recording lists match when they name the same files with the same lengths in the same order. */
+export function quickNoteRecordingsEqual(
+  left: readonly QuickNoteRecording[],
+  right: readonly QuickNoteRecording[],
+): boolean {
+  return left.length === right.length
+    && left.every((recording, index) => recording.sha256 === right[index]?.sha256
+      && recording.contentType === right[index]?.contentType
+      && recording.durationMs === right[index]?.durationMs);
+}
+
 function fieldEqual(field: QuickNoteEditableField, left: QuickNoteEditableFields, right: QuickNoteEditableFields): boolean {
   if (field === "runs") return runsEqual(left.runs, right.runs);
   if (field === "images") return quickNoteImagesEqual(left.images, right.images);
+  if (field === "recordings") return quickNoteRecordingsEqual(left.recordings, right.recordings);
   return left[field] === right[field];
 }
 
@@ -57,6 +70,7 @@ export function quickNoteEditableFields(note: QuickNoteEditableFields): QuickNot
     title: note.title,
     runs: note.runs.map((run) => ({ ...run })),
     images: note.images.map((image) => ({ ...image })),
+    recordings: note.recordings.map((recording) => ({ ...recording })),
     color: note.color,
     background: note.background,
     tagId: note.tagId,
@@ -92,6 +106,7 @@ export function rebaseQuickNoteEdits(
       case "title": fields.title = local.title; break;
       case "runs": fields.runs = local.runs.map((run) => ({ ...run })); break;
       case "images": fields.images = local.images.map((image) => ({ ...image })); break;
+      case "recordings": fields.recordings = local.recordings.map((recording) => ({ ...recording })); break;
       case "color": fields.color = local.color; break;
       case "background": fields.background = local.background; break;
       case "tagId": fields.tagId = local.tagId; break;

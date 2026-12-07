@@ -13,6 +13,7 @@ Android requests access in context, only after the user enables a feature that n
 | Accessibility Service | Observe selected package transitions and perform Home for matching rules | No selected-app blocking; usage counting may remain if Usage Access is granted. |
 | Document tree and file grants | Import, restore, selected Music tree, and managed files | Only the selected action fails; no broad storage fallback is requested. |
 | Camera runtime permission | Scan a desktop pairing QR code or a server setup QR code while the user is on the add-device screen | Adding the phone remains available later from Data settings; no image or video is stored. |
+| Microphone runtime permission (`RECORD_AUDIO`, with the normal `MODIFY_AUDIO_SETTINGS`) | Record a voice recording into a Quick note after the user starts one | Recording fails with an explanation; typed text, drawings, and images stay available, and nothing is captured. |
 | Network state (`ACCESS_NETWORK_STATE`, normal permission) | Background sync network constraints and default network change triggers | Granted at install; there is no denial path. |
 | Install unknown apps (`REQUEST_INSTALL_PACKAGES`), direct APK channel only | Install a verified newer release of Ganbaru itself after the user confirms Update | The update stops with an explanation; the APK download and release page stay available. |
 
@@ -44,7 +45,7 @@ Persisted document permissions are retained only for sources that require ongoin
 
 ## Other excluded permissions
 
-Current features do not request contacts, microphone, location, screen capture, system overlay, device-owner status, or VPN consent. The camera permission is requested only when the QR scanner is shown; preview frames are processed in memory and the stream stops once a code is decoded or the scanner closes. New authority enters the manifest only with a spec, localized disclosure, denial behavior, tests, and policy review.
+Current features do not request contacts, location, screen capture, system overlay, device-owner status, or VPN consent. The camera permission is requested only when the QR scanner is shown; preview frames are processed in memory and the stream stops once a code is decoded or the scanner closes. The microphone permission is requested only when the user starts a Quick note voice recording; audio is captured only while the recorder shows that it is recording, and is kept only if the user saves the note. New authority enters the manifest only with a spec, localized disclosure, denial behavior, tests, and policy review.
 
 ## WebView and bridge
 
@@ -54,7 +55,7 @@ Untrusted file and native responses are validated before becoming typed frontend
 
 The app WebView denies every frame source in production and development CSP, so no remote or loopback page loads inside the WebView that holds the Tauri bridge. YouTube playback and link resolution run in separate native WebViews owned by the mobile media plugin. Those views have no JavaScript interface or document-start scripts, deny file, content, geolocation, pop-up, and permission access, and load only the Rust-built player page from an app-asset origin. They reach the app only through a web message listener restricted to that origin and the main frame, and Rust validates every command before it reaches the page. Android does not start the loopback Music server, and the playlist builder's inline YouTube embed is not available on Android.
 
-Release builds restrict Tauri's generated document-start scripts to the `tauri.localhost` origins through a Gradle task that fails the build if the generated source changes shape. Debug builds keep every origin so the development server works; frame denial keeps those scripts out of embedded content there. The app WebView grants a permission request only when it asks for camera capture alone from the app origin (or the development server origin in debug builds), which is what device-link QR scanning needs; every other resource and origin is denied, and geolocation is always denied. A Gradle task fails the build if the generated chrome client starts handling callbacks the permission wrapper does not forward.
+Release builds restrict Tauri's generated document-start scripts to the `tauri.localhost` origins through a Gradle task that fails the build if the generated source changes shape. Debug builds keep every origin so the development server works; frame denial keeps those scripts out of embedded content there. The app WebView grants a permission request only when it asks for camera capture alone or microphone capture alone from the app origin (or the development server origin in debug builds), which is what device-link QR scanning and Quick note voice recordings need; every other resource and origin is denied, and geolocation is always denied. A Gradle task fails the build if the generated chrome client starts handling callbacks the permission wrapper does not forward.
 
 ## Native component exposure
 

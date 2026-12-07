@@ -70,7 +70,7 @@ fn is_app_document(origins: &[AppOrigin], url: &Url) -> bool {
 }
 
 /// Whether the guard leaves this webview's navigation to its owner.
-fn is_exempt(label: &str) -> bool {
+pub(crate) fn is_exempt(label: &str) -> bool {
     label.starts_with(PREVIEW_LABEL_PREFIX)
 }
 
@@ -97,6 +97,13 @@ impl LastAppUrls {
             .cloned()
             .unwrap_or_else(|| fallback.clone())
     }
+}
+
+/// Whether `url` is on an origin that serves the bundled app to `webview`. Blank pages do not
+/// count.
+#[cfg(target_os = "linux")]
+pub(crate) fn shows_app_origin<R: Runtime>(webview: &Webview<R>, url: &Url) -> bool {
+    url.scheme() != "about" && is_app_document(&webview_origins(webview), url)
 }
 
 fn webview_origins<R: Runtime>(webview: &Webview<R>) -> Vec<AppOrigin> {

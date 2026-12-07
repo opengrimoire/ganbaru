@@ -1,6 +1,7 @@
 <script lang="ts">
   import Archive from "@lucide/svelte/icons/archive";
   import ArchiveRestore from "@lucide/svelte/icons/archive-restore";
+  import CirclePlay from "@lucide/svelte/icons/circle-play";
   import GitCompareArrows from "@lucide/svelte/icons/git-compare-arrows";
   import Pin from "@lucide/svelte/icons/pin";
   import PinOff from "@lucide/svelte/icons/pin-off";
@@ -10,6 +11,7 @@
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { getQuickNoteColor } from "$lib/quick-notes/colors";
   import { partitionChecklist } from "$lib/quick-notes/checklist";
+  import { formatPlaybackTime } from "$lib/music/playback";
   import type { EventColor } from "$lib/calendar/types";
   import type { QuickNote, QuickNotesCollection, QuickNoteTag } from "$lib/quick-notes/types";
   import type { Theme } from "$lib/themes";
@@ -74,6 +76,7 @@
       || note.title.length > 0
       || note.runs.length > 0
       || note.checklistSize > 0
+      || note.recordings.length > 0
       || note.images.length === 0,
   );
   /** Unchecked items the card lists, which a listed note already limits and an opened note may not. */
@@ -139,6 +142,18 @@
             {#if note.checklistChecked > 0}
               <span class="mt-0.5 block opacity-70">{t("quickNotes.checklist.moreChecked", note.checklistChecked)}</span>
             {/if}
+          </span>
+        {/if}
+        {#if note.recordings.length > 0}
+          {@const first = note.recordings[0]}
+          <span class={["flex items-center gap-2 text-xs", (note.runs.length > 0 || note.checklistSize > 0 || note.title) && "mt-2"]}>
+            <span class="sr-only">{t("quickNotes.recordings.count", note.recordings.length)}</span>
+            <span class="flex min-w-0 flex-1 items-center gap-2 rounded-xl bg-current/10 px-2 py-1.5" aria-hidden="true">
+              <CirclePlay class="size-4 shrink-0" strokeWidth={1.5} />
+              <span class="h-1 min-w-4 flex-1 rounded-full bg-current/25"></span>
+              <span class="shrink-0 tabular-nums">{formatPlaybackTime(first?.durationMs ?? 0)}</span>
+            </span>
+            {#if note.recordings.length > 1}<span class="shrink-0 opacity-70" aria-hidden="true">+{note.recordings.length - 1}</span>{/if}
           </span>
         {/if}
       </span>

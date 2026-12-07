@@ -1,6 +1,6 @@
 //! Quick notes persistence independent of Tauri and the WebView: windowed lists and search,
-//! revisioned writes, images, lifecycle and trash retention, ordering, tags, and resolution of
-//! conflicts left by replicated edits.
+//! revisioned writes, images, voice recordings, lifecycle and trash retention, ordering, tags,
+//! and resolution of conflicts left by replicated edits.
 //!
 //! Callers supply an authorized vault pool and decide whether the device may write.
 
@@ -16,8 +16,10 @@ use sqlx::{Connection, FromRow, QueryBuilder, Sqlite, SqliteConnection, SqlitePo
 
 mod checklist;
 mod conflicts;
+mod files;
 pub mod images;
 mod order;
+pub mod recordings;
 pub mod tags;
 
 use checklist::{Checklist, load_checklists};
@@ -31,6 +33,8 @@ pub use conflicts::{
 pub use images::{QuickNoteImage, QuickNoteImageError, QuickNoteImageFile};
 use images::{load_images, replace_images, validate_note_images};
 use order::{OrderedRow, placement, take_key};
+pub use recordings::{QuickNoteRecording, QuickNoteRecordingError, QuickNoteRecordingFile};
+use recordings::{load_recordings, replace_recordings, validate_note_recordings};
 pub use tags::{QuickNoteTagError, QuickNoteTagRead, QuickNoteTagReorder, QuickNoteTagWrite};
 
 const DEFAULT_PAGE_SIZE: i64 = 60;
@@ -82,6 +86,7 @@ pub struct QuickNoteWrite {
     title: String,
     runs: Vec<QuickNoteTextRun>,
     images: Vec<QuickNoteImage>,
+    recordings: Vec<QuickNoteRecording>,
     color: i64,
     background: Option<String>,
     tag_id: Option<String>,
@@ -96,6 +101,7 @@ pub struct QuickNoteUpdate {
     title: String,
     runs: Vec<QuickNoteTextRun>,
     images: Vec<QuickNoteImage>,
+    recordings: Vec<QuickNoteRecording>,
     color: i64,
     background: Option<String>,
     tag_id: Option<String>,
@@ -188,6 +194,8 @@ pub struct QuickNoteRead {
     runs: Vec<QuickNoteTextRun>,
     preview_truncated: bool,
     images: Vec<QuickNoteImage>,
+    /// Voice recordings in note order.
+    recordings: Vec<QuickNoteRecording>,
     /// Checklist items in list order; a card preview carries only the first unchecked items.
     checklist: Vec<QuickNoteChecklistItem>,
     /// Checklist items the note holds.
@@ -204,7 +212,7 @@ pub struct QuickNoteRead {
     revision: i64,
     created_at: String,
     updated_at: String,
-    /// Whether replicated edits left a conflict on the title, body, or images.
+    /// Whether replicated edits left a conflict on the title, body, images, or recordings.
     has_conflict: bool,
 }
 
@@ -396,6 +404,7 @@ fn read_note(
     mut row: QuickNoteRow,
     runs: Vec<QuickNoteTextRun>,
     images: Vec<QuickNoteImage>,
+    recordings: Vec<QuickNoteRecording>,
     checklist: Checklist,
     preview: bool,
 ) -> QuickNoteRead {
@@ -412,6 +421,7 @@ fn read_note(
         runs,
         preview_truncated,
         images,
+        recordings,
         checklist: checklist.items,
         checklist_size: checklist.size,
         checklist_checked: checklist.checked,
@@ -457,6 +467,10 @@ pub async fn load_note_from_pool(pool: &SqlitePool, id: &str) -> Result<QuickNot
         .await?
         .remove(id)
         .unwrap_or_default();
+    let recordings = load_recordings(pool, &ids)
+        .await?
+        .remove(id)
+        .unwrap_or_default();
     let checklist = load_checklists(pool, &ids, false)
         .await?
         .remove(id)
@@ -465,6 +479,7 @@ pub async fn load_note_from_pool(pool: &SqlitePool, id: &str) -> Result<QuickNot
         row,
         read_runs(rows).remove(id).unwrap_or_default(),
         images,
+        recordings,
         checklist,
         false,
     ))
@@ -649,14 +664,23 @@ pub async fn list_window_from_pool(
     let ids = rows.iter().map(|row| row.id.clone()).collect::<Vec<_>>();
     let mut runs = read_runs(load_run_rows(pool, &ids).await?);
     let mut images = load_images(pool, &ids).await?;
+    let mut recordings = load_recordings(pool, &ids).await?;
     let mut checklists = load_checklists(pool, &ids, true).await?;
     let notes = rows
         .into_iter()
         .map(|row| {
             let note_runs = runs.remove(&row.id).unwrap_or_default();
             let note_images = images.remove(&row.id).unwrap_or_default();
+            let note_recordings = recordings.remove(&row.id).unwrap_or_default();
             let checklist = checklists.remove(&row.id).unwrap_or_default();
-            read_note(row, note_runs, note_images, checklist, true)
+            read_note(
+                row,
+                note_runs,
+                note_images,
+                note_recordings,
+                checklist,
+                true,
+            )
         })
         .collect();
     Ok(QuickNotesWindow { notes, next_cursor })
@@ -747,6 +771,7 @@ async fn insert_note(
     let runs = validate_content(&note.id, &note.title, &note.runs, note.color)?;
     validate_background(note.background.as_deref())?;
     validate_note_images(&note.images)?;
+    validate_note_recordings(&note.recordings)?;
     validate_optional_tag_id(note.tag_id.as_deref())?;
     let body = body_plain_text(&runs);
     let group = active_group(tx, note.pinned, &note.id).await?;
@@ -771,7 +796,8 @@ async fn insert_note(
     .await
     .map_err(|error| format!("create quick note: {error}"))?;
     replace_runs(tx, &note.id, &runs).await?;
-    replace_images(tx, &note.id, &note.images).await
+    replace_images(tx, &note.id, &note.images).await?;
+    replace_recordings(tx, &note.id, &note.recordings).await
 }
 
 /// A random version 4 UUID for notes created by the backend, in the form the frontend uses.
@@ -805,6 +831,7 @@ pub async fn restore_recovered(
         title: String::new(),
         runs: Vec::new(),
         images: Vec::new(),
+        recordings: Vec::new(),
         color: 0,
         background: None,
         tag_id: None,
@@ -815,6 +842,9 @@ pub async fn restore_recovered(
             (note_group::TITLE, [Field::Text(title)]) => note.title = title.clone(),
             (note_group::BODY, _) => note.runs = conflicts::runs_from_value(value)?,
             (note_group::IMAGES, _) => note.images = images::images_from_value(value)?,
+            (note_group::RECORDINGS, _) => {
+                note.recordings = recordings::recordings_from_value(value)?;
+            }
             (note_group::COLOR, [Field::Integer(color)]) => note.color = *color,
             // A design this device cannot draw is left out rather than refusing the restore.
             (note_group::BACKGROUND, [Field::Text(background)])
@@ -845,6 +875,7 @@ pub async fn update_from_pool(
     let runs = validate_content(&note.id, &note.title, &note.runs, note.color)?;
     validate_background(note.background.as_deref())?;
     validate_note_images(&note.images)?;
+    validate_note_recordings(&note.recordings)?;
     validate_optional_tag_id(note.tag_id.as_deref())?;
     if note.expected_revision < 1 {
         return Err("quick note revision must be positive".to_string().into());
@@ -881,6 +912,7 @@ pub async fn update_from_pool(
     }
     replace_runs(&mut tx, &note.id, &runs).await?;
     replace_images(&mut tx, &note.id, &note.images).await?;
+    replace_recordings(&mut tx, &note.id, &note.recordings).await?;
     tx.commit()
         .await
         .map_err(|error| format!("commit quick note update: {error}"))?;

@@ -1,12 +1,13 @@
 <!--
   @component
-  The phone editor's add button: a bottom sheet that adds images or a drawing to the note or shows and hides its checkboxes, which
+  The phone editor's add button: a bottom sheet that adds images, a drawing, or a voice recording to the note or shows and hides its checkboxes, which
   keeps the bottom toolbar within a phone's width.
 -->
 <script lang="ts">
   import Brush from "@lucide/svelte/icons/brush";
   import ImagePlus from "@lucide/svelte/icons/image-plus";
   import ListChecks from "@lucide/svelte/icons/list-checks";
+  import Mic from "@lucide/svelte/icons/mic";
   import Plus from "@lucide/svelte/icons/plus";
   import BottomSheet from "$lib/components/ui/BottomSheet.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
@@ -18,6 +19,7 @@
     open = $bindable(false),
     onAddImages,
     onAddDrawing,
+    onAddRecording,
     onToggleChecklist,
   }: {
     buttonClass: string;
@@ -29,6 +31,8 @@
     onAddImages: () => void;
     /** Opens the drawing editor for a new drawing. */
     onAddDrawing: () => void;
+    /** Opens the voice recorder. */
+    onAddRecording: () => void;
     onToggleChecklist: () => void;
   } = $props();
 
@@ -60,6 +64,9 @@
       </button>
       <button type="button" role="menuitem" class="menu-item" onclick={() => choose(onAddDrawing)}>
         <Brush strokeWidth={1.5} aria-hidden="true" /><span class="min-w-0 flex-1 truncate">{t("quickNotes.drawing.add")}</span>
+      </button>
+      <button type="button" role="menuitem" class="menu-item" onclick={() => choose(onAddRecording)}>
+        <Mic strokeWidth={1.5} aria-hidden="true" /><span class="min-w-0 flex-1 truncate">{t("quickNotes.recordings.add")}</span>
       </button>
       <button type="button" role="menuitem" class="menu-item" onclick={() => choose(onToggleChecklist)}>
         <ListChecks strokeWidth={1.5} aria-hidden="true" />

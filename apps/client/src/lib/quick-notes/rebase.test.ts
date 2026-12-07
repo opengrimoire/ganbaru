@@ -6,6 +6,7 @@ function fields(overrides: Partial<QuickNoteEditableFields> = {}): QuickNoteEdit
     title: "Plan",
     runs: [{ content: "Start", bold: false, italic: false, underline: false }],
     images: [],
+    recordings: [],
     color: 1,
     background: null,
     tagId: null,
@@ -85,5 +86,18 @@ describe("rebaseQuickNoteEdits", () => {
       .toEqual({ kind: "conflict", fields: ["images"] });
     expect(rebaseQuickNoteEdits(fields(), fields({ images: [first] }), fields({ images: [{ ...first }] })))
       .toEqual({ kind: "rebased", fields: fields({ images: [first] }) });
+  });
+
+  it("keeps local recording edits and reports recording lists both sides changed", () => {
+    const first = { sha256: "a".repeat(64), contentType: "audio/webm" as const, byteSize: 10, durationMs: 1_000 };
+    const second = { ...first, sha256: "b".repeat(64) };
+    expect(rebaseQuickNoteEdits(fields(), fields({ recordings: [first] }), fields({ title: "Remote" })))
+      .toEqual({ kind: "rebased", fields: fields({ title: "Remote", recordings: [first] }) });
+    expect(rebaseQuickNoteEdits(fields(), fields({ recordings: [first] }), fields({ recordings: [second] })))
+      .toEqual({ kind: "conflict", fields: ["recordings"] });
+    expect(rebaseQuickNoteEdits(fields(), fields({ recordings: [first] }), fields({ recordings: [{ ...first }] })))
+      .toEqual({ kind: "rebased", fields: fields({ recordings: [first] }) });
+    expect(rebaseQuickNoteEdits(fields({ recordings: [first] }), fields({ recordings: [first] }), fields({ recordings: [{ ...first, durationMs: 2_000 }] })))
+      .toEqual({ kind: "rebased", fields: fields({ recordings: [{ ...first, durationMs: 2_000 }] }) });
   });
 });

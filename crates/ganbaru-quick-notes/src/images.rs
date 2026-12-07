@@ -7,9 +7,7 @@
 
 use std::collections::HashMap;
 use std::fs;
-use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
 
 use ganbaru_image_metadata::{
     ManagedImageKind, ManagedImageMetadataError, parse_display_image_metadata,
@@ -23,10 +21,10 @@ pub use ganbaru_sync::domains::quick_notes::{
     MAX_IMAGE_BYTES, MAX_IMAGE_DIMENSION, MAX_IMAGE_PIXELS, MAX_IMAGES,
 };
 use ganbaru_sync_contracts::Value;
-use ring::digest::{SHA256, digest};
-use ring::rand::{SecureRandom, SystemRandom};
 use serde::{Deserialize, Serialize};
 use sqlx::{FromRow, QueryBuilder, Sqlite, SqlitePool, Transaction};
+
+use crate::files::{hex_digest, is_digest, read_capped, read_verified, write_content_file};
 
 /// File extensions an image picker offers.
 pub const IMAGE_EXTENSIONS: [&str; 5] = ["png", "jpg", "jpeg", "webp", "gif"];
@@ -126,21 +124,6 @@ impl From<String> for QuickNoteImageError {
     fn from(message: String) -> Self {
         Self::Failed(message)
     }
-}
-
-fn is_digest(value: &str) -> bool {
-    value.len() == 64
-        && value
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-}
-
-fn hex_digest(bytes: &[u8]) -> String {
-    digest(&SHA256, bytes)
-        .as_ref()
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
 }
 
 /// The directory of image files in a vault.
@@ -326,97 +309,20 @@ pub fn import_image(
 ) -> Result<QuickNoteImage, QuickNoteImageError> {
     let image = describe_image(bytes)?;
     let file = QuickNoteImageFile::new(image.sha256.clone(), image.content_type.clone());
-    write_image_file(&images_dir(vault_root), &file.file_name()?, bytes)?;
+    write_content_file(&images_dir(vault_root), &file.file_name()?, bytes, "image")?;
     Ok(image)
-}
-
-fn io_failure(context: &str, error: std::io::Error) -> QuickNoteImageError {
-    QuickNoteImageError::Failed(format!("{context}: {error}"))
-}
-
-fn temporary_suffix() -> Result<String, QuickNoteImageError> {
-    let mut nonce = [0_u8; 8];
-    SystemRandom::new().fill(&mut nonce).map_err(|_| {
-        QuickNoteImageError::Failed("secure random generator is unavailable".into())
-    })?;
-    Ok(nonce.iter().map(|byte| format!("{byte:02x}")).collect())
-}
-
-/// Writes a content-addressed file through a synced temporary file and a rename, so a crash
-/// never leaves a partial file under the final name.
-fn write_image_file(dir: &Path, name: &str, bytes: &[u8]) -> Result<(), QuickNoteImageError> {
-    let path = dir.join(name);
-    match fs::symlink_metadata(&path) {
-        // A damaged file with the right length is replaced below like any other mismatch.
-        Ok(existing)
-            if existing.is_file()
-                && existing.len() == bytes.len() as u64
-                && fs::read(&path).is_ok_and(|current| current == bytes) =>
-        {
-            let file = fs::OpenOptions::new()
-                .write(true)
-                .open(&path)
-                .map_err(|error| io_failure("open quick note image", error))?;
-            return file
-                .set_modified(SystemTime::now())
-                .map_err(|error| io_failure("refresh quick note image", error));
-        }
-        Ok(_) => {}
-        Err(error) if error.kind() == ErrorKind::NotFound => {}
-        Err(error) => return Err(io_failure("inspect quick note image", error)),
-    }
-    fs::create_dir_all(dir).map_err(|error| io_failure("create quick note images", error))?;
-    let temporary = dir.join(format!(".{name}.{}.tmp", temporary_suffix()?));
-    let written = (|| {
-        let mut file = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&temporary)?;
-        file.write_all(bytes)?;
-        file.sync_all()?;
-        fs::rename(&temporary, &path)
-    })();
-    if let Err(error) = written {
-        // The temporary file holds nothing a later write needs; cleanup also removes it.
-        let _ = fs::remove_file(&temporary);
-        return Err(io_failure("write quick note image", error));
-    }
-    sync_dir(dir)
-}
-
-/// Persists the rename. Windows cannot open a directory for syncing and orders the rename
-/// itself, so only Unix syncs.
-#[cfg(unix)]
-fn sync_dir(dir: &Path) -> Result<(), QuickNoteImageError> {
-    fs::File::open(dir)
-        .and_then(|directory| directory.sync_all())
-        .map_err(|error| io_failure("sync quick note images", error))
-}
-
-#[cfg(not(unix))]
-fn sync_dir(_dir: &Path) -> Result<(), QuickNoteImageError> {
-    Ok(())
 }
 
 /// Reads at most the image size limit from a file the user picked.
 pub fn read_image_source(path: &Path) -> Result<Vec<u8>, QuickNoteImageError> {
-    let metadata = fs::metadata(path).map_err(|error| io_failure("inspect image", error))?;
+    let metadata = fs::metadata(path)
+        .map_err(|error| QuickNoteImageError::Failed(format!("inspect image: {error}")))?;
     if !metadata.is_file() {
         return Err(QuickNoteImageError::Unsupported);
     }
-    read_capped(path).map_err(|error| io_failure("read image", error))?
-}
-
-fn read_capped(path: &Path) -> std::io::Result<Result<Vec<u8>, QuickNoteImageError>> {
-    let mut bytes = Vec::new();
-    fs::File::open(path)?
-        .take(u64::from(MAX_IMAGE_BYTES) + 1)
-        .read_to_end(&mut bytes)?;
-    Ok(if too_large(bytes.len()) {
-        Err(QuickNoteImageError::TooLarge)
-    } else {
-        Ok(bytes)
-    })
+    read_capped(path, MAX_IMAGE_BYTES)
+        .map_err(|error| QuickNoteImageError::Failed(format!("read image: {error}")))?
+        .ok_or(QuickNoteImageError::TooLarge)
 }
 
 /// Reads an image file of the vault and checks that its bytes match its name.
@@ -425,23 +331,8 @@ pub fn read_image(
     file: &QuickNoteImageFile,
 ) -> Result<Vec<u8>, QuickNoteImageError> {
     let path = image_path(vault_root, file)?;
-    match fs::symlink_metadata(&path) {
-        Ok(metadata) if metadata.is_file() => {}
-        Ok(_) => return Err(QuickNoteImageError::Unavailable),
-        Err(error) if error.kind() == ErrorKind::NotFound => {
-            return Err(QuickNoteImageError::Unavailable);
-        }
-        Err(error) => return Err(io_failure("inspect quick note image", error)),
-    }
-    let bytes =
-        match read_capped(&path).map_err(|error| io_failure("read quick note image", error))? {
-            Ok(bytes) => bytes,
-            Err(_) => return Err(QuickNoteImageError::Unavailable),
-        };
-    if hex_digest(&bytes) != file.sha256 {
-        return Err(QuickNoteImageError::Unavailable);
-    }
-    Ok(bytes)
+    read_verified(&path, &file.sha256, MAX_IMAGE_BYTES, "image")?
+        .ok_or(QuickNoteImageError::Unavailable)
 }
 
 /// Checks a Quick note image that sync received, given the file that holds its bytes after
@@ -449,9 +340,9 @@ pub fn read_image(
 /// limits, of the content type the reference names. Sync registers it as the check of
 /// [`ganbaru_sync::manifest::vault::quick_notes::IMAGES_CLASS`].
 pub fn check_synced_image(asset: &AssetRef, path: &Path) -> Result<(), String> {
-    let bytes = read_capped(path)
+    let bytes = read_capped(path, MAX_IMAGE_BYTES)
         .map_err(|error| format!("read synced quick note image: {error}"))?
-        .map_err(|_| "the image exceeds the image size limit".to_string())?;
+        .ok_or_else(|| "the image exceeds the image size limit".to_string())?;
     let described = describe_image(&bytes)
         .map_err(|error| format!("the bytes are not a supported image: {error:?}"))?;
     if described.content_type != asset.content_type() {

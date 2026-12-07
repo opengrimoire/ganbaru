@@ -75,6 +75,8 @@ fn mobile_runtime_registers_portable_core_commands() {
         "quick_notes::quick_notes_resolve_conflict",
         "quick_notes::quick_notes_import_image",
         "quick_notes::quick_notes_read_image",
+        "quick_notes::quick_notes_import_recording",
+        "quick_notes::quick_notes_read_recording",
         "quick_notes::quick_notes_download_image",
         "crate::sync::commands::sync_status",
         "crate::sync::commands::sync_subscribe",

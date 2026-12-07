@@ -19,6 +19,10 @@ import type {
   QuickNoteImageContentType,
   QuickNoteImageErrorCode,
   QuickNoteImagePick,
+  QuickNoteRecording,
+  QuickNoteRecordingContentType,
+  QuickNoteRecordingErrorCode,
+  QuickNoteRecordingFile,
   QuickNoteRevisionRequest,
   QuickNoteReorderRequest,
   QuickNotesCollection,
@@ -34,6 +38,9 @@ import {
   QUICK_NOTE_IMAGE_CONTENT_TYPES,
   QUICK_NOTE_IMAGE_LIMIT,
   QUICK_NOTE_ORDER_KEY_MAX_CHARS,
+  QUICK_NOTE_RECORDING_CONTENT_TYPES,
+  QUICK_NOTE_RECORDING_MAX_BYTES,
+  QUICK_NOTE_RECORDING_MAX_DURATION_MS,
   QUICK_NOTE_TAG_NAME_MAX_CHARS,
 } from "$lib/quick-notes/types";
 
@@ -117,6 +124,34 @@ function mapImages(value: unknown, label: string): QuickNoteImage[] {
   return value.map((image, index) => mapQuickNoteImage(image, `${label}[${index}]`));
 }
 
+function isRecordingContentType(value: unknown): value is QuickNoteRecordingContentType {
+  return QUICK_NOTE_RECORDING_CONTENT_TYPES.some((type) => type === value);
+}
+
+/** Validates one stored recording file from the native side. */
+export function mapQuickNoteRecordingFile(value: unknown, label = "quick note recording file"): QuickNoteRecordingFile {
+  const row = record(value, label);
+  const sha256 = string(row.sha256, `${label}.sha256`);
+  if (!DIGEST_PATTERN.test(sha256)) throw new Error(`${label}.sha256 is invalid`);
+  if (!isRecordingContentType(row.contentType)) throw new Error(`${label}.contentType is invalid`);
+  const byteSize = positiveInteger(row.byteSize, `${label}.byteSize`);
+  if (byteSize > QUICK_NOTE_RECORDING_MAX_BYTES) throw new Error(`${label}.byteSize is invalid`);
+  return { sha256, contentType: row.contentType, byteSize };
+}
+
+/** Validates one recording reference from the native side. */
+export function mapQuickNoteRecording(value: unknown, label = "quick note recording"): QuickNoteRecording {
+  const file = mapQuickNoteRecordingFile(value, label);
+  const durationMs = positiveInteger(record(value, label).durationMs, `${label}.durationMs`);
+  if (durationMs > QUICK_NOTE_RECORDING_MAX_DURATION_MS) throw new Error(`${label}.durationMs is invalid`);
+  return { ...file, durationMs };
+}
+
+function mapRecordings(value: unknown, label: string): QuickNoteRecording[] {
+  if (!Array.isArray(value)) throw new Error(`${label} must be an array`);
+  return value.map((recording, index) => mapQuickNoteRecording(recording, `${label}[${index}]`));
+}
+
 /** Validates one checklist item from the native side. */
 export function mapQuickNoteChecklistItem(value: unknown, label = "quick note checklist item"): QuickNoteChecklistItem {
   const row = record(value, label);
@@ -150,6 +185,7 @@ export function mapQuickNote(value: unknown): QuickNote {
     runs: row.runs.map((run, index) => mapRun(run, `quick note.runs[${index}]`)),
     previewTruncated: boolean(row.previewTruncated, "quick note.previewTruncated"),
     images: mapImages(row.images, "quick note.images"),
+    recordings: mapRecordings(row.recordings, "quick note.recordings"),
     checklist: mapChecklist(row.checklist, "quick note.checklist"),
     checklistSize: count(row.checklistSize, "quick note.checklistSize"),
     checklistChecked: count(row.checklistChecked, "quick note.checklistChecked"),
@@ -313,6 +349,47 @@ function imageFile(image: QuickNoteImage): { sha256: string; contentType: QuickN
 export async function readQuickNoteImage(image: QuickNoteImage): Promise<ArrayBuffer> {
   const bytes = await invokeImage<unknown>("quick_notes_read_image", { file: imageFile(image) });
   if (!(bytes instanceof ArrayBuffer)) throw new Error("quick note image bytes must be an ArrayBuffer");
+  return bytes;
+}
+
+const QUICK_NOTE_RECORDING_ERROR_CODES = ["unsupported", "too_large", "unavailable", "failed"] as const;
+
+function isQuickNoteRecordingErrorCode(value: unknown): value is QuickNoteRecordingErrorCode {
+  return QUICK_NOTE_RECORDING_ERROR_CODES.some((code) => code === value);
+}
+
+/** A native recording file failure with a stable code for user-facing messages. */
+export class QuickNoteRecordingError extends Error {
+  constructor(readonly code: QuickNoteRecordingErrorCode, message: string) {
+    super(message);
+    this.name = "QuickNoteRecordingError";
+  }
+}
+
+async function invokeRecording<T>(command: string, args?: Parameters<typeof invoke>[1]): Promise<T> {
+  try {
+    return await invoke<T>(command, args);
+  } catch (error: unknown) {
+    if (typeof error === "object" && error !== null && "code" in error
+      && isQuickNoteRecordingErrorCode(error.code)) {
+      const message = "message" in error && typeof error.message === "string" ? error.message : error.code;
+      throw new QuickNoteRecordingError(error.code, message);
+    }
+    throw error;
+  }
+}
+
+/** Stores recorded audio in the vault and returns the file a note references with its length. */
+export async function importQuickNoteRecording(bytes: Uint8Array): Promise<QuickNoteRecordingFile> {
+  const body = sendsBase64Bodies() ? { base64: encodeBase64(bytes) } : bytes;
+  return mapQuickNoteRecordingFile(await invokeRecording<unknown>("quick_notes_import_recording", body));
+}
+
+/** Reads the verified bytes of a recording; `unavailable` means this device does not hold them. */
+export async function readQuickNoteRecording(recording: QuickNoteRecordingFile): Promise<ArrayBuffer> {
+  const file = { sha256: recording.sha256, contentType: recording.contentType, byteSize: recording.byteSize };
+  const bytes = await invokeRecording<unknown>("quick_notes_read_recording", { file });
+  if (!(bytes instanceof ArrayBuffer)) throw new Error("quick note recording bytes must be an ArrayBuffer");
   return bytes;
 }
 
@@ -481,7 +558,9 @@ async function invokeConflict(command: string, args: Record<string, unknown>): P
 }
 
 function conflictField(value: unknown, label: string): QuickNoteConflictField {
-  if (value !== "title" && value !== "body" && value !== "images") throw new Error(`${label} is invalid`);
+  if (value !== "title" && value !== "body" && value !== "images" && value !== "recordings") {
+    throw new Error(`${label} is invalid`);
+  }
   return value;
 }
 
@@ -496,8 +575,9 @@ function mapConflictVersion(value: unknown, label: string, field: QuickNoteConfl
     runs = row.runs.map((run, index) => mapRun(run, `${label}.runs[${index}]`));
   }
   const images = row.images === null ? null : mapImages(row.images, `${label}.images`);
+  const recordings = row.recordings === null ? null : mapRecordings(row.recordings, `${label}.recordings`);
   if ((field === "title") !== (title !== null) || (field === "body") !== (runs !== null)
-    || (field === "images") !== (images !== null)) {
+    || (field === "images") !== (images !== null) || (field === "recordings") !== (recordings !== null)) {
     throw new Error(`${label} does not match its field`);
   }
   return {
@@ -508,6 +588,7 @@ function mapConflictVersion(value: unknown, label: string, field: QuickNoteConfl
     title,
     runs,
     images,
+    recordings,
   };
 }
 

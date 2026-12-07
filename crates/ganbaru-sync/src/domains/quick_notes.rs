@@ -1,6 +1,7 @@
-//! Quick notes adapter: the canonical text run and image list codecs, the plain text projection,
-//! lifecycle priorities, and image asset references. The app normalizes and projects bodies with
-//! these functions, so local writes and merged values agree byte for byte.
+//! Quick notes adapter: the canonical text run, image list, and recording list codecs, the plain
+//! text projection, lifecycle priorities, and image and recording asset references. The app
+//! normalizes and projects bodies with these functions, so local writes and merged values agree
+//! byte for byte.
 
 use std::fmt;
 
@@ -10,7 +11,16 @@ use ganbaru_sync_contracts::{Field, GroupId, TableId, Value};
 use crate::adapter::{AdapterError, DomainAdapter, Presentation};
 use crate::assets::AssetRef;
 use crate::manifest::vault::quick_notes::{
-    ADAPTER, IMAGES_CLASS, IMAGES_OWNED, NOTES_TABLE, RUNS_OWNED, note_group,
+    ADAPTER, IMAGES_CLASS, IMAGES_OWNED, NOTES_TABLE, RECORDINGS_CLASS, RECORDINGS_OWNED,
+    RUNS_OWNED, note_group,
+};
+
+mod recordings;
+
+pub use recordings::{
+    MAX_RECORDING_BYTES, MAX_RECORDING_CONTENT_TYPE_CHARS, MAX_RECORDING_DURATION_MS,
+    MAX_RECORDINGS, NoteRecording, RECORDING_CONTENT_TYPES, RecordingError, decode_recordings,
+    encode_recordings, recordings_blob, validate_recording, validate_recordings,
 };
 
 /// Text runs in one body.
@@ -539,6 +549,15 @@ impl DomainAdapter for QuickNotesAdapter {
                 validate_images(&images).map_err(|_| AdapterError("quick note images"))?;
                 encode_images(&images).map_err(|_| AdapterError("quick note images"))
             }
+            (NOTES_TABLE, RECORDINGS_OWNED) => {
+                let recordings = rows
+                    .into_iter()
+                    .map(recordings::recording_from_fields)
+                    .collect::<Result<Vec<_>, _>>()?;
+                validate_recordings(&recordings)
+                    .map_err(|_| AdapterError("quick note recordings"))?;
+                encode_recordings(&recordings).map_err(|_| AdapterError("quick note recordings"))
+            }
             (NOTES_TABLE, RUNS_OWNED) => {
                 let runs = rows
                     .into_iter()
@@ -564,6 +583,10 @@ impl DomainAdapter for QuickNotesAdapter {
                 .into_iter()
                 .map(image_fields)
                 .collect()),
+            (NOTES_TABLE, RECORDINGS_OWNED) => Ok(decode_recordings(bytes)?
+                .into_iter()
+                .map(recordings::recording_fields)
+                .collect()),
             (NOTES_TABLE, RUNS_OWNED) => {
                 Ok(decode_runs(bytes)?.into_iter().map(run_fields).collect())
             }
@@ -573,7 +596,7 @@ impl DomainAdapter for QuickNotesAdapter {
 
     fn asset_groups(&self, table: TableId) -> &'static [GroupId] {
         if table == NOTES_TABLE {
-            &[note_group::IMAGES]
+            &[note_group::IMAGES, note_group::RECORDINGS]
         } else {
             &[]
         }
@@ -585,7 +608,24 @@ impl DomainAdapter for QuickNotesAdapter {
         group: GroupId,
         value: &Value,
     ) -> Result<Vec<AssetRef>, AdapterError> {
-        if table != NOTES_TABLE || group != note_group::IMAGES {
+        if table != NOTES_TABLE {
+            return Ok(Vec::new());
+        }
+        if group == note_group::RECORDINGS {
+            return decode_recordings(recordings_blob(value)?)?
+                .into_iter()
+                .map(|recording| {
+                    AssetRef::new(
+                        &RECORDINGS_CLASS,
+                        recording.sha256,
+                        recording.content_type,
+                        recording.byte_size,
+                    )
+                    .map_err(|_| AdapterError("quick note recording reference"))
+                })
+                .collect();
+        }
+        if group != note_group::IMAGES {
             return Ok(Vec::new());
         }
         decode_images(images_blob(value)?)?
@@ -605,6 +645,7 @@ impl DomainAdapter for QuickNotesAdapter {
     fn owned_samples(&self, table: TableId, owned: &str) -> Vec<Vec<Vec<Field>>> {
         match (table, owned) {
             (NOTES_TABLE, IMAGES_OWNED) => image_samples(),
+            (NOTES_TABLE, RECORDINGS_OWNED) => recordings::recording_samples(),
             (NOTES_TABLE, RUNS_OWNED) => run_samples(),
             _ => Vec::new(),
         }
@@ -642,6 +683,8 @@ impl DomainAdapter for QuickNotesAdapter {
             decode_runs(body_blob(value)?)?;
         } else if group == note_group::IMAGES {
             decode_images(images_blob(value)?)?;
+        } else if group == note_group::RECORDINGS {
+            decode_recordings(recordings_blob(value)?)?;
         } else if group == note_group::LIFECYCLE {
             if let [Field::Integer(1), archived, trashed_at] = value.fields() {
                 if *archived != Field::Integer(0) || *trashed_at != Field::Null {
@@ -775,7 +818,7 @@ mod tests {
 
     #[test]
     fn owned_samples_round_trip_byte_exactly() {
-        for owned in [RUNS_OWNED, IMAGES_OWNED] {
+        for owned in [RUNS_OWNED, IMAGES_OWNED, RECORDINGS_OWNED] {
             let samples = QuickNotesAdapter.owned_samples(NOTES_TABLE, owned);
             assert!(samples.len() >= 2);
             for rows in samples {

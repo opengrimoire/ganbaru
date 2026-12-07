@@ -25,6 +25,7 @@ const note: QuickNote = {
   runs: [],
   previewTruncated: false,
   images: [],
+  recordings: [],
   color: 0,
   background: null,
   tagId: null,

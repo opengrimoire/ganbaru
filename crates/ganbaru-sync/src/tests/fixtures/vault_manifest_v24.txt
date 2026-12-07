@@ -20,6 +20,8 @@ table 2 quick_notes replicated key id rule any
   group 8 register surfaced recoverable
     owned quick_note_images parent note_id ordinal sort_order rows 24 codec custom sha256:text(..=64) content_type:text(..=10) byte_size:integer(1..=26214400) width:integer(1..=16384) height:integer(1..=16384)
   group 9 register recoverable background:optional_text(..=32)
+  group 10 register surfaced recoverable
+    owned quick_note_recordings parent note_id ordinal sort_order rows 10 codec custom sha256:text(..=64) content_type:text(..=10) byte_size:integer(1..=25165824) duration_ms:integer(1..=1800000)
   check pinned,archived,trashed_at within 5
   scope personal
 table 3 quick_note_checklist_items replicated key id rule any

@@ -5,7 +5,6 @@
 //! Files are content-addressed and verified, so a replica only ever adds images that match
 //! their names.
 
-use base64::{Engine as _, engine::general_purpose};
 use ganbaru_quick_notes::images::{self, MAX_IMAGE_BYTES};
 use ganbaru_quick_notes::{QuickNoteImage, QuickNoteImageError, QuickNoteImageFile};
 #[cfg(desktop)]
@@ -15,11 +14,10 @@ use tauri::{AppHandle, Runtime};
 
 use crate::vault;
 
+use super::request_body::{self, BodyError};
+
 #[cfg(target_os = "linux")]
 mod clipboard;
-
-/// Base64 text of the largest accepted image, with padding.
-const MAX_BASE64_CHARS: usize = (MAX_IMAGE_BYTES as usize).div_ceil(3) * 4;
 
 /// Stores image bytes in the active vault and returns the reference a note saves.
 ///
@@ -285,21 +283,11 @@ fn display_name(path: &std::path::Path) -> String {
 
 /// The image bytes of an import request, refusing oversized bodies before decoding.
 fn request_bytes(body: &InvokeBody) -> Result<Vec<u8>, QuickNoteImageError> {
-    match body {
-        InvokeBody::Raw(bytes) => Ok(bytes.clone()),
-        InvokeBody::Json(value) => {
-            let encoded = value
-                .get("base64")
-                .and_then(|value| value.as_str())
-                .ok_or_else(|| "image import has no bytes".to_string())?;
-            if encoded.len() > MAX_BASE64_CHARS {
-                return Err(QuickNoteImageError::TooLarge);
-            }
-            general_purpose::STANDARD
-                .decode(encoded)
-                .map_err(|_| QuickNoteImageError::Unsupported)
-        }
-    }
+    request_body::request_bytes(body, MAX_IMAGE_BYTES).map_err(|error| match error {
+        BodyError::Missing => QuickNoteImageError::Failed("image import has no bytes".into()),
+        BodyError::TooLarge => QuickNoteImageError::TooLarge,
+        BodyError::Malformed => QuickNoteImageError::Unsupported,
+    })
 }
 
 /// Runs file work off the async executor.
@@ -314,6 +302,7 @@ async fn blocking<T: Send + 'static>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use base64::{Engine as _, engine::general_purpose};
     use serde_json::json;
 
     fn digest() -> String {
@@ -336,7 +325,7 @@ mod tests {
 
     #[test]
     fn base64_bodies_are_bounded_and_validated() {
-        let oversized = "A".repeat(MAX_BASE64_CHARS + 4);
+        let oversized = "A".repeat(request_body::base64_chars(MAX_IMAGE_BYTES) + 4);
         assert_eq!(
             request_bytes(&InvokeBody::Json(json!({ "base64": oversized }))),
             Err(QuickNoteImageError::TooLarge)

@@ -420,6 +420,13 @@ for (const expected of [
 
 requireText(manifest, '<uses-permission android:name="android.permission.INTERNET" />', "manifest", failures);
 requireText(manifest, '<uses-permission android:name="android.permission.CAMERA" />', "manifest", failures);
+requireText(manifest, '<uses-permission android:name="android.permission.RECORD_AUDIO" />', "manifest", failures);
+requireText(
+  manifest,
+  '<uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />',
+  "manifest",
+  failures,
+);
 requireText(manifest, 'android:allowBackup="false"', "manifest", failures);
 requireText(manifest, 'android:fullBackupContent="@xml/backup_rules"', "manifest", failures);
 requireText(manifest, 'android:dataExtractionRules="@xml/data_extraction_rules"', "manifest", failures);
@@ -427,8 +434,10 @@ requireText(manifest, 'android:icon="@mipmap/ic_launcher"', "manifest", failures
 requireText(manifest, 'android:roundIcon="@mipmap/ic_launcher_round"', "manifest", failures);
 rejectText(manifest, "LEANBACK_LAUNCHER", "manifest", failures);
 rejectText(manifest, "android.software.leanback", "manifest", failures);
-if (countText(manifest, "<uses-permission ") !== 2) {
-  failures.push("manifest must declare exactly the INTERNET and CAMERA permissions");
+if (countText(manifest, "<uses-permission ") !== 4) {
+  failures.push(
+    "manifest must declare exactly the INTERNET, CAMERA, RECORD_AUDIO, and MODIFY_AUDIO_SETTINGS permissions",
+  );
 }
 failures.push(
   ...(await workManagerForegroundServiceFailures(manifest, path.join(androidDir, "app", "build"))),

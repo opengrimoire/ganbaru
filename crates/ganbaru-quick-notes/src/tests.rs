@@ -37,6 +37,7 @@ fn note(id: &str, body: &str) -> QuickNoteWrite {
         title: id.to_string(),
         runs: runs(body),
         images: Vec::new(),
+        recordings: Vec::new(),
         color: 0,
         background: None,
         tag_id: None,
@@ -704,6 +705,7 @@ fn deleting_a_tag_untags_its_notes_with_a_new_revision() {
             title: "tagged".into(),
             runs: runs("edited"),
             images: Vec::new(),
+            recordings: Vec::new(),
             color: 0,
             background: None,
             tag_id: Some("tag-1".into()),
@@ -736,6 +738,7 @@ fn writes_that_name_a_deleted_tag_leave_the_note_untagged() {
             title: "note".into(),
             runs: runs("edited"),
             images: Vec::new(),
+            recordings: Vec::new(),
             color: 0,
             background: None,
             tag_id: Some("gone".into()),
@@ -796,6 +799,7 @@ fn images_keep_their_order_through_create_update_and_list() {
             title: "note".into(),
             runs: runs("body"),
             images: vec![image(3), image(1)],
+            recordings: Vec::new(),
             color: 0,
             background: None,
             tag_id: None,
@@ -971,6 +975,7 @@ fn backgrounds_are_kept_through_create_update_and_copy() {
             title: "note".into(),
             runs: runs("body"),
             images: Vec::new(),
+            recordings: Vec::new(),
             color: 0,
             background: background.map(str::to_string),
             tag_id: None,
@@ -1219,4 +1224,132 @@ fn copying_a_note_copies_its_items_under_new_ids_and_leaves_the_original_alone()
         );
         assert_eq!(search_ids(&pool, "eggs").await.len(), 2);
     });
+}
+
+/// A WebM recording reference of `seed`-specific bytes and the given length.
+fn recording(seed: u8, duration_ms: u32) -> QuickNoteRecording {
+    let value = serde_json::to_value(recordings::describe_recording(&webm(seed)).unwrap()).unwrap();
+    serde_json::from_value(serde_json::json!({
+        "sha256": value["sha256"],
+        "contentType": value["contentType"],
+        "byteSize": value["byteSize"],
+        "durationMs": duration_ms,
+    }))
+    .unwrap()
+}
+
+/// The start of a WebM file whose last byte is `seed`.
+fn webm(seed: u8) -> Vec<u8> {
+    let mut bytes = vec![0x1a, 0x45, 0xdf, 0xa3, 0x8b, 0x42, 0x82, 0x84];
+    bytes.extend_from_slice(b"webm");
+    bytes.extend_from_slice(&[0x18, 0x53, 0x80, 0x67, seed]);
+    bytes
+}
+
+#[test]
+fn recordings_keep_their_order_through_create_update_and_list() {
+    block_on(async {
+        let pool = pool().await;
+        let mut created = note("note", "body");
+        created.recordings = vec![recording(1, 1_500), recording(2, 60_000)];
+        let read = create_from_pool(&pool, created).await.unwrap();
+        assert_eq!(read.recordings, [recording(1, 1_500), recording(2, 60_000)]);
+
+        let update = QuickNoteUpdate {
+            id: "note".into(),
+            expected_revision: 1,
+            title: "note".into(),
+            runs: runs("body"),
+            images: Vec::new(),
+            recordings: vec![recording(2, 60_000)],
+            color: 0,
+            background: None,
+            tag_id: None,
+            pinned: false,
+        };
+        let updated = update_from_pool(&pool, update).await.unwrap();
+        assert_eq!(updated.recordings, [recording(2, 60_000)]);
+        let listed = list_window_from_pool(&pool, list_request(QuickNotesCollection::Active, None))
+            .await
+            .unwrap();
+        let json = serde_json::to_value(&listed.notes[0].recordings[0]).unwrap();
+        assert_eq!(json["contentType"], "audio/webm");
+        assert_eq!(json["durationMs"], 60_000);
+    });
+}
+
+#[test]
+fn recording_lists_reject_duplicates_excess_and_bad_lengths() {
+    block_on(async {
+        let pool = pool().await;
+        let mut duplicate = note("duplicate", "body");
+        duplicate.recordings = vec![recording(1, 1_000), recording(1, 1_000)];
+        assert!(create_from_pool(&pool, duplicate).await.is_err());
+
+        let mut excess = note("excess", "body");
+        excess.recordings = (0..=10).map(|seed| recording(seed, 1_000)).collect();
+        assert!(create_from_pool(&pool, excess).await.is_err());
+
+        let mut silent = note("silent", "body");
+        silent.recordings = vec![recording(1, 0)];
+        assert!(create_from_pool(&pool, silent).await.is_err());
+
+        let mut endless = note("endless", "body");
+        endless.recordings = vec![recording(1, recordings::MAX_RECORDING_DURATION_MS + 1)];
+        assert!(create_from_pool(&pool, endless).await.is_err());
+    });
+}
+
+#[test]
+fn restoring_a_recovered_note_keeps_its_recordings() {
+    block_on(async {
+        let pool = pool().await;
+        let encoded = ganbaru_sync::domains::quick_notes::encode_recordings(&[
+            ganbaru_sync::domains::quick_notes::NoteRecording::from(&recording(4, 2_000)),
+        ])
+        .unwrap();
+        let values = [(
+            note_group::RECORDINGS,
+            Value::new(vec![Field::Blob(encoded)]).unwrap(),
+        )];
+        let mut conn = pool.acquire().await.unwrap();
+        let id = restore_recovered(&mut conn, &values).await.unwrap();
+        drop(conn);
+        let restored = load_note_from_pool(&pool, &id).await.unwrap();
+        assert_eq!(restored.recordings, [recording(4, 2_000)]);
+    });
+}
+
+#[test]
+fn synced_recordings_must_be_audio_of_their_referenced_type() {
+    let vault = vault_dir("synced-recording");
+    let path = vault.join("received");
+    let bytes = webm(3);
+    std::fs::write(&path, &bytes).unwrap();
+    let reference = |bytes: &[u8], content_type: &str| {
+        let digest: String = ring::digest::digest(&ring::digest::SHA256, bytes)
+            .as_ref()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        ganbaru_sync::assets::AssetRef::new(
+            &ganbaru_sync::manifest::vault::quick_notes::RECORDINGS_CLASS,
+            digest,
+            content_type.to_string(),
+            bytes.len() as u32,
+        )
+        .unwrap()
+    };
+    assert_eq!(
+        recordings::check_synced_recording(&reference(&bytes, "audio/webm"), &path),
+        Ok(())
+    );
+    let mislabeled = recordings::check_synced_recording(&reference(&bytes, "audio/ogg"), &path);
+    assert!(mislabeled.unwrap_err().contains("audio/ogg"));
+
+    let text = b"not audio".to_vec();
+    std::fs::write(&path, &text).unwrap();
+    let refused = recordings::check_synced_recording(&reference(&text, "audio/webm"), &path);
+    assert!(refused.unwrap_err().contains("not a supported recording"));
+    std::fs::remove_dir_all(vault).unwrap();
 }

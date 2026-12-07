@@ -1,6 +1,6 @@
-//! Quick notes command adapters. Persistence, images, ordering, tags, and conflicts live in
-//! `ganbaru-quick-notes`; these commands authorize the active vault and the device's write
-//! access before calling it.
+//! Quick notes command adapters. Persistence, images, recordings, ordering, tags, and conflicts
+//! live in `ganbaru-quick-notes`; these commands authorize the active vault and the device's
+//! write access before calling it.
 
 use ganbaru_quick_notes::{
     QuickNoteChecklistItem, QuickNoteChecklistSave, QuickNoteConflictError, QuickNoteConflictRead,
@@ -14,8 +14,11 @@ use tauri::{AppHandle, Runtime};
 use crate::db::connect_sqlite;
 
 mod images;
+mod recordings;
+mod request_body;
 
 pub use images::*;
+pub use recordings::*;
 
 #[tauri::command]
 pub async fn quick_notes_list<R: Runtime>(

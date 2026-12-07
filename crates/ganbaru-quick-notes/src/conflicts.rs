@@ -1,6 +1,6 @@
-//! Conflicts on Quick notes titles, bodies, and images: concurrent edits from enrolled devices whose
-//! values differ. Every replica shows the same winner; resolving seals a write that covers
-//! every version, so the conflict closes on every device.
+//! Conflicts on Quick notes titles, bodies, images, and recordings: concurrent edits from
+//! enrolled devices whose values differ. Every replica shows the same winner; resolving seals a
+//! write that covers every version, so the conflict closes on every device.
 
 use ganbaru_sync::domains::quick_notes::decode_runs;
 use ganbaru_sync::manifest::vault::quick_notes::{NOTES_TABLE, note_group};
@@ -10,6 +10,9 @@ use serde::{Deserialize, Serialize};
 use sqlx::{Sqlite, SqlitePool, Transaction};
 
 use super::images::{QuickNoteImage, images_from_value, load_note_images, replace_images};
+use super::recordings::{
+    QuickNoteRecording, load_note_recordings, recordings_from_value, replace_recordings,
+};
 use super::{
     QuickNoteRead, QuickNoteTextRun, QuickNoteWrite, body_plain_text, insert_note,
     load_note_from_pool, new_note_id, normalized_runs, replace_runs, validate_id,
@@ -37,6 +40,7 @@ pub enum QuickNoteConflictField {
     Title,
     Body,
     Images,
+    Recordings,
 }
 
 impl QuickNoteConflictField {
@@ -47,6 +51,8 @@ impl QuickNoteConflictField {
             Some(Self::Body)
         } else if group == note_group::IMAGES {
             Some(Self::Images)
+        } else if group == note_group::RECORDINGS {
+            Some(Self::Recordings)
         } else {
             None
         }
@@ -57,6 +63,7 @@ impl QuickNoteConflictField {
             Self::Title => note_group::TITLE,
             Self::Body => note_group::BODY,
             Self::Images => note_group::IMAGES,
+            Self::Recordings => note_group::RECORDINGS,
         }
     }
 }
@@ -78,6 +85,8 @@ pub struct QuickNoteConflictVersion {
     runs: Option<Vec<QuickNoteTextRun>>,
     /// Images, for an images version.
     images: Option<Vec<QuickNoteImage>>,
+    /// Recordings, for a recordings version.
+    recordings: Option<Vec<QuickNoteRecording>>,
 }
 
 /// The versions of one field in conflict, newest first.
@@ -153,11 +162,14 @@ fn version_read(
     version: &ConflictVersion,
     devices: &DeviceNames,
 ) -> Result<QuickNoteConflictVersion, String> {
-    let (mut title, mut runs, mut images) = (None, None, None);
+    let (mut title, mut runs, mut images, mut recordings) = (None, None, None, None);
     match field {
         QuickNoteConflictField::Title => title = Some(title_from_value(&version.value)?),
         QuickNoteConflictField::Body => runs = Some(runs_from_value(&version.value)?),
         QuickNoteConflictField::Images => images = Some(images_from_value(&version.value)?),
+        QuickNoteConflictField::Recordings => {
+            recordings = Some(recordings_from_value(&version.value)?);
+        }
     }
     Ok(QuickNoteConflictVersion {
         version: version.writer.to_hex(),
@@ -167,6 +179,7 @@ fn version_read(
         title,
         runs,
         images,
+        recordings,
     })
 }
 
@@ -262,8 +275,12 @@ async fn write_field(
             .execute(&mut **tx)
             .await
         }
-        QuickNoteConflictField::Images => {
-            replace_images(tx, id, &images_from_value(value)?).await?;
+        QuickNoteConflictField::Images | QuickNoteConflictField::Recordings => {
+            if field == QuickNoteConflictField::Images {
+                replace_images(tx, id, &images_from_value(value)?).await?;
+            } else {
+                replace_recordings(tx, id, &recordings_from_value(value)?).await?;
+            }
             sqlx::query(
                 "UPDATE quick_notes
                  SET revision = revision + 1,
@@ -312,11 +329,13 @@ async fn insert_copy(
     })
     .collect();
     let images = load_note_images(tx, id).await?;
+    let recordings = load_note_recordings(tx, id).await?;
     let mut copy = QuickNoteWrite {
         id: new_note_id()?,
         title,
         runs,
         images,
+        recordings,
         color,
         background,
         tag_id,
@@ -326,6 +345,7 @@ async fn insert_copy(
         QuickNoteConflictField::Title => copy.title = title_from_value(value)?,
         QuickNoteConflictField::Body => copy.runs = runs_from_value(value)?,
         QuickNoteConflictField::Images => copy.images = images_from_value(value)?,
+        QuickNoteConflictField::Recordings => copy.recordings = recordings_from_value(value)?,
     }
     insert_note(tx, &copy).await?;
     crate::checklist::copy_items(tx, id, &copy.id).await?;

@@ -256,6 +256,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_opener::init())
         .plugin(navigation_guard::init())
+        .plugin(microphone::init())
         .manage(db::vault_pools().clone())
         .manage(updates::PendingUpdate::default())
         .manage(vault::write_fence::VaultWriteFence::default())
@@ -1014,6 +1015,8 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             quick_notes::quick_notes_resolve_conflict,
             quick_notes::quick_notes_import_image,
             quick_notes::quick_notes_read_image,
+            quick_notes::quick_notes_import_recording,
+            quick_notes::quick_notes_read_recording,
             quick_notes::quick_notes_pick_images,
             quick_notes::quick_notes_paste_clipboard_image,
             quick_notes::quick_notes_import_dropped_images,

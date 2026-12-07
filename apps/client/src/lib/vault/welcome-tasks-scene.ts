@@ -234,7 +234,7 @@ export function tasksNewPriority(elapsed: number): ProjectsScenePriority {
 export function tasksListScroll(
   elapsed: number,
   touch = false,
-  timeline: WelcomeTimeline<TasksScrollKey> = TASKS_TIMELINE,
+  timeline: WelcomeTimeline = TASKS_TIMELINE,
 ): { status: number; priority: number } {
   if (touch) return { status: welcomeTimelineSwiped(timeline, "status", elapsed), priority: welcomeTimelineSwiped(timeline, "priority", elapsed) };
   const base = welcomeTimelineBase(timeline, elapsed);
@@ -344,6 +344,40 @@ export const TASKS_CURSOR: WelcomeCursorScript = [
   }),
   ...cellStops(),
 ];
+
+/** How long the desktop pointer waits after the step before a scroll, the last Enter or pick, before its wheel turns. */
+const TASKS_WHEEL_LEAD_MS = 300;
+
+/** The stretches of the beats the desktop leaves out around each wheel scroll. */
+type TasksDesktopCutKey = "statusLead" | "statusTail" | "priorityLead" | "priorityTail";
+
+/** When the desktop pointer leaves for `target`, in the beats. */
+function desktopDeparture(target: string): number {
+  const stop = TASKS_CURSOR.find((entry) => entry.target === target);
+  if (!stop) throw new Error(`The tasks scene's pointer never reaches ${target}`);
+  return stop.depart;
+}
+
+/**
+ * The time a phone needs around each scroll that a desktop does not: its finger rises from the keyboard to the list,
+ * drags it for longer than the wheel turns, and lifts. The desktop leaves that time out, so its wheel turns shortly
+ * after the step before it and its pointer leaves for the cell as soon as the wheel stops.
+ */
+const TASKS_DESKTOP_CUTS: readonly WelcomeTimelineScroll<TasksDesktopCutKey>[] = [
+  { key: "statusLead", span: { start: B.secondSubtaskSubmit + TASKS_WHEEL_LEAD_MS, end: TASKS_STATUS_WHEEL.start } },
+  { key: "statusTail", span: { start: TASKS_STATUS_WHEEL.end, end: desktopDeparture(TASKS_CELL_TARGETS.status) } },
+  { key: "priorityLead", span: { start: B.subtaskStatusPick + TASKS_WHEEL_LEAD_MS, end: TASKS_PRIORITY_WHEEL.start } },
+  { key: "priorityTail", span: { start: TASKS_PRIORITY_WHEEL.end, end: desktopDeparture(TASKS_CELL_TARGETS.priority) } },
+];
+
+const SKIPPED: WelcomeScrollPlay = { kind: "skip" };
+
+/** The scene's timeline on a desktop, which leaves out the stretches of {@link TASKS_DESKTOP_CUTS}. */
+export const TASKS_DESKTOP_TIMELINE: WelcomeTimeline<TasksDesktopCutKey> = welcomeTimeline(
+  B.end,
+  TASKS_DESKTOP_CUTS,
+  { statusLead: SKIPPED, statusTail: SKIPPED, priorityLead: SKIPPED, priorityTail: SKIPPED },
+);
 
 /**
  * The phone finger's ways down to the keyboard: once it taps the add row, while the task is typed and added with Enter,

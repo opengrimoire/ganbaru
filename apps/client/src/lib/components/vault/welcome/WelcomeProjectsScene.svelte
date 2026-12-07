@@ -188,6 +188,7 @@
     TASKS_CURSOR,
     TASKS_TOUCH,
     TASKS_LIST_SWIPE_ANCHOR,
+    TASKS_DESKTOP_TIMELINE,
     TASKS_TIMELINE,
     tasksTimeline,
     TASKS_NEW_PRIORITY,
@@ -240,11 +241,12 @@
 
   /**
    * How this layout plays each part. A phone's finger swipes the list and the settings as far as each scroll needs to
-   * go, in drags that keep it inside what it scrolls; the desktop wheel keeps the beats. A settings scroll whose control
-   * already shows is skipped on both.
+   * go, in drags that keep it inside what it scrolls; the desktop leaves out the time the finger needs around each list
+   * scroll. A settings scroll whose control already shows is skipped on both.
    */
   const tasksPlayed = $derived.by(() => {
-    if (!mobileShell || !listLayout) return TASKS_TIMELINE;
+    if (!mobileShell) return TASKS_DESKTOP_TIMELINE;
+    if (!listLayout) return TASKS_TIMELINE;
     const { status, priority } = projectsListScrollTargets(listLayout, mobileShell);
     const room = { extent: listLayout.viewportWidth, anchor: TASKS_LIST_SWIPE_ANCHOR[0], forward: true };
     return tasksTimeline({ status: welcomeSwipePlay(status, room), priority: welcomeSwipePlay(priority - status, room) });

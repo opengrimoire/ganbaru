@@ -2,11 +2,13 @@ import { describe, expect, it } from "vitest";
 import { expectPressesOnTaps, expectScrollFollowsDrags, expectTouchLeavesForTyping } from "./welcome-cursor.test-helpers";
 import { welcomeCursorFrame, welcomeCursorHovered, welcomeCursorScriptOrdered, welcomeSwipeLength } from "./welcome-cursor";
 import { FILM_TAP_MS } from "./welcome-film";
+import { welcomeTimelineReal, welcomeTimelineScript } from "./welcome-timeline";
 import { PROJECTS_LIST_CONTENT_TARGET, PROJECTS_PRIORITY_ORDER, PROJECTS_STATUS_ORDER } from "./welcome-projects-scene";
 import {
   TASKS_BEATS,
   TASKS_CHEVRON_TURN_MS,
   TASKS_CURSOR,
+  TASKS_DESKTOP_TIMELINE,
   TASKS_TOUCH,
   TASKS_NEW_PRIORITY,
   TASKS_NEW_STATUS,
@@ -189,6 +191,26 @@ describe("welcome tasks scene", () => {
       expect(wheel.end).toBeLessThanOrEqual(drags[0]?.press.end ?? 0);
     }
     expect(tasksListScroll(TASKS_STATUS_WHEEL.end)).toEqual({ status: 1, priority: 0 });
+  });
+
+  it("turns the desktop wheel soon after the step before each scroll and moves the pointer on as soon as it stops", () => {
+    const real = (base: number) => welcomeTimelineReal(TASKS_DESKTOP_TIMELINE, base);
+    const script = welcomeTimelineScript(TASKS_DESKTOP_TIMELINE, TASKS_CURSOR);
+    const cases = [
+      { before: B.secondSubtaskSubmit, wheel: TASKS_STATUS_WHEEL, target: "tasks-status" },
+      { before: B.subtaskStatusPick, wheel: TASKS_PRIORITY_WHEEL, target: "tasks-priority" },
+    ];
+    for (const { before, wheel, target } of cases) {
+      const start = real(wheel.start);
+      expect(start - real(before)).toBeGreaterThan(0);
+      expect(start - real(before)).toBeLessThanOrEqual(400);
+      expect(real(wheel.end) - start).toBe(wheel.end - wheel.start);
+      expect(script.find((stop) => stop.target === target)?.depart).toBe(real(wheel.end));
+      for (let elapsed = start; elapsed <= real(wheel.end); elapsed += 10) {
+        expect(tasksListScroll(elapsed, false, TASKS_DESKTOP_TIMELINE)).toEqual(tasksListScroll(wheel.start + elapsed - start));
+      }
+    }
+    expect(TASKS_DESKTOP_TIMELINE.end).toBeLessThan(B.end);
   });
 
   it("shows the added task with its new status and priority, every menu closed, in its still frame", () => {

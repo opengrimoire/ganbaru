@@ -26,6 +26,8 @@ Search uses a local rebuildable SQLite projection. Collection reads are bounded.
 
 The editor has an optional title and one multiline body with bold, italic, and underline. Paste retains supported text and formatting while flattening or dropping links, lists, media, scripts, styles, and raw HTML.
 
+On phones the editor fills the screen in the note color, including behind the system bars. A back arrow at the top closes it, beside pin, tag, and archive. A bottom toolbar above the keyboard holds add images, color, text formatting, undo, redo, and more actions; text formatting is available while the body has focus and swaps the toolbar for bold, italic, and underline until it is closed or the body loses focus. On desktop the editor is a dialog whose footer holds the formatting, color, tag, image, archive, and more actions buttons, undo and redo, and Close, with pin beside the title. More actions shows when the note was last edited and offers making a copy, which saves the note and then continues editing an unpinned copy of it, and moving the note to Trash. A note in Trash offers only restore and permanent deletion.
+
 Titles are limited to 200 characters and bodies to 65,536 characters. Empty new drafts are discarded.
 
 The background uses a theme-aware event-palette slot. Notes store the slot identity, so theme changes recolor them without rewriting content. Text chooses the stronger black or white contrast against the resolved background.

@@ -2,6 +2,8 @@
   import { onMount, tick, untrack } from "svelte";
   import Archive from "@lucide/svelte/icons/archive";
   import ArchiveRestore from "@lucide/svelte/icons/archive-restore";
+  import ArrowLeft from "@lucide/svelte/icons/arrow-left";
+  import Baseline from "@lucide/svelte/icons/baseline";
   import Bold from "@lucide/svelte/icons/bold";
   import ImagePlus from "@lucide/svelte/icons/image-plus";
   import Italic from "@lucide/svelte/icons/italic";
@@ -12,6 +14,7 @@
   import RotateCcw from "@lucide/svelte/icons/rotate-ccw";
   import Trash2 from "@lucide/svelte/icons/trash";
   import Undo2 from "@lucide/svelte/icons/undo-2";
+  import X from "@lucide/svelte/icons/x";
   import {
     createQuickNote,
     importDroppedQuickNoteImages,
@@ -94,6 +97,7 @@
   import type { Theme } from "$lib/themes";
   import QuickNoteColorPicker from "./QuickNoteColorPicker.svelte";
   import QuickNoteConflictBanner from "./QuickNoteConflictBanner.svelte";
+  import QuickNoteEditorMenu from "./QuickNoteEditorMenu.svelte";
   import QuickNoteImageMosaic from "./QuickNoteImageMosaic.svelte";
   import QuickNoteRichText from "./QuickNoteRichText.svelte";
   import QuickNoteTagPicker from "./QuickNoteTagPicker.svelte";
@@ -205,15 +209,27 @@
   const selectedFormatting = $derived(selection.start === selection.end
     ? typingFormatting
     : quickNoteFormattingForSelection(runs, selection));
-  const toolbarButton = $derived(mobileLayout
-    ? "flex size-12 shrink-0 items-center justify-center rounded-xl transition-colors active:bg-black/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-current disabled:opacity-35 dark:active:bg-white/10"
-    : "flex size-8 items-center justify-center rounded-md transition-colors hover:bg-black/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-current disabled:opacity-35 dark:hover:bg-white/10");
+  /** Desktop footer buttons. */
+  const toolbarButton = "flex size-8 shrink-0 items-center justify-center rounded-md transition-colors hover:bg-current/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-current disabled:opacity-35 aria-expanded:bg-current/10";
+  /** Phone buttons: tonal squares in the top bar and tonal circles in the bottom toolbar, dimming only the icon when disabled. */
+  const mobileTonalButton = "flex size-11 shrink-0 items-center justify-center bg-current/10 transition-colors active:bg-current/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-current disabled:*:opacity-35 aria-expanded:bg-current/20 *:size-5";
+  const mobileTopButton = `${mobileTonalButton} rounded-2xl`;
+  const mobileToolbarButton = `${mobileTonalButton} rounded-full`;
+  /** Phone buttons without a fill: the back arrow and the text formatting strip. */
+  const mobilePlainButton = "flex size-11 shrink-0 items-center justify-center rounded-full transition-colors active:bg-current/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-current *:size-5";
+  /** The phone's bottom toolbar: its actions, or the text formatting strip that replaces them while the body has focus. */
+  let toolbar = $state<"actions" | "formatting">("actions");
+  let bodyFocused = $state(false);
+  let menuOpen = $state(false);
+  let copyNotice = $state(false);
   const overlayStyle = $derived(mobileLayout
-    ? "left: var(--visual-viewport-offset-left); top: var(--visual-viewport-offset-top); width: var(--visual-viewport-width); height: var(--visual-viewport-height); padding: var(--safe-area-top) var(--safe-area-right) var(--safe-area-bottom) var(--safe-area-left);"
+    ? "left: var(--visual-viewport-offset-left); top: var(--visual-viewport-offset-top); width: var(--visual-viewport-width); height: var(--visual-viewport-height);"
     : "");
+  // On phones the note color runs under the status and navigation bars, so the dialog takes the safe area as padding.
   const dialogStyle = $derived(mobileLayout
-    ? `${modalStyle} width: 100%; height: 100%; max-width: 48rem;`
+    ? `${modalStyle} width: 100%; height: 100%; padding: var(--safe-area-top) var(--safe-area-right) var(--safe-area-bottom) var(--safe-area-left);`
     : `${modalStyle} height: min(560px, calc(100dvh - 1rem));`);
+  const editedAt = $derived(persisted?.updatedAt ?? null);
 
   function meaningful(): boolean {
     return title.trim().length > 0 || quickNotePlainText(runs).trim().length > 0 || images.length > 0;
@@ -222,6 +238,7 @@
   function markDirty(): void {
     dirtyVersion += 1;
     status = "idle";
+    copyNotice = false;
     scheduleSave();
   }
 
@@ -855,8 +872,36 @@
     await flush();
   }
 
+  /** Saves the note, then keeps editing a new copy of it, leaving the original as it was saved. */
+  async function makeCopy(): Promise<void> {
+    if (transitionPending || readOnly) return;
+    transitionPending = true;
+    try {
+      await flushAll();
+      await saveAsCopy();
+      copyNotice = true;
+    } catch {
+      // The visible save error keeps the editor on the note.
+    } finally {
+      transitionPending = false;
+    }
+  }
+
+  function handleBodyFocus(): void {
+    bodyFocused = true;
+  }
+
+  /** Leaving the body closes the formatting strip, unless focus moved onto the strip itself. */
+  function handleBodyBlur(event: FocusEvent): void {
+    bodyFocused = false;
+    const next = event.relatedTarget instanceof Element ? event.relatedTarget : null;
+    if (next?.closest("[data-quick-note-toolbar]")) return;
+    toolbar = "actions";
+  }
+
   function handleDialogKeydown(event: KeyboardEvent): void {
-    if (covered) return;
+    // The more actions menu handles its own keys; on desktop it sits outside the dialog.
+    if (covered || menuOpen) return;
     const target = event.target instanceof Element ? event.target : null;
     const targetDialog = target?.closest("[role='dialog']") ?? null;
     if (targetDialog !== null && targetDialog !== dialog) return;
@@ -934,6 +979,48 @@
   });
 </script>
 
+{#snippet formattingButtons(buttonClass: string, pressedClass: string)}
+  <button class={[buttonClass, selectedFormatting.bold && pressedClass]} type="button" aria-label={t("quickNotes.formatting.bold")} title={t("quickNotes.formatting.bold")} aria-pressed={selectedFormatting.bold} onpointerdown={(event) => event.preventDefault()} onclick={() => toggleFormatting("bold")}><Bold class="size-4" strokeWidth={1.5} /></button>
+  <button class={[buttonClass, selectedFormatting.italic && pressedClass]} type="button" aria-label={t("quickNotes.formatting.italic")} title={t("quickNotes.formatting.italic")} aria-pressed={selectedFormatting.italic} onpointerdown={(event) => event.preventDefault()} onclick={() => toggleFormatting("italic")}><Italic class="size-4" strokeWidth={1.5} /></button>
+  <button class={[buttonClass, selectedFormatting.underline && pressedClass]} type="button" aria-label={t("quickNotes.formatting.underline")} title={t("quickNotes.formatting.underline")} aria-pressed={selectedFormatting.underline} onpointerdown={(event) => event.preventDefault()} onclick={() => toggleFormatting("underline")}><UnderlineIcon class="size-4" /></button>
+{/snippet}
+
+{#snippet historyButtons(buttonClass: string)}
+  <button class={buttonClass} type="button" disabled={history.undo.length === 0} aria-label={t("quickNotes.formatting.undo")} title={t("quickNotes.formatting.undo")} onpointerdown={(event) => event.preventDefault()} onclick={undo}><Undo2 class="size-4" strokeWidth={1.5} /></button>
+  <button class={buttonClass} type="button" disabled={history.redo.length === 0} aria-label={t("quickNotes.formatting.redo")} title={t("quickNotes.formatting.redo")} onpointerdown={(event) => event.preventDefault()} onclick={redo}><Redo2 class="size-4" strokeWidth={1.5} /></button>
+{/snippet}
+
+{#snippet pinButton(buttonClass: string)}
+  <button class={buttonClass} type="button" aria-label={pinned ? t("quickNotes.action.unpin") : t("quickNotes.action.pin")} title={pinned ? t("quickNotes.action.unpin") : t("quickNotes.action.pin")} onclick={() => updatePinned(!pinned)}>
+    {#if pinned}<PinOff class="size-4" strokeWidth={1.5} />{:else}<Pin class="size-4" strokeWidth={1.5} />{/if}
+  </button>
+{/snippet}
+
+{#snippet archiveButton(buttonClass: string)}
+  {#if persisted?.archived}
+    <button class={buttonClass} type="button" disabled={transitionPending} aria-label={t("quickNotes.action.unarchive")} title={t("quickNotes.action.unarchive")} onclick={() => void requestLifecycle(onUnarchive)}><ArchiveRestore class="size-4" strokeWidth={1.5} /></button>
+  {:else}
+    <button class={buttonClass} type="button" disabled={transitionPending} aria-label={t("quickNotes.action.archive")} title={t("quickNotes.action.archive")} onclick={() => void requestLifecycle(onArchive)}><Archive class="size-4" strokeWidth={1.5} /></button>
+  {/if}
+{/snippet}
+
+{#snippet trashedActions(buttonClass: string, shown: QuickNote)}
+  <button class={buttonClass} type="button" aria-label={t("quickNotes.action.restore")} title={t("quickNotes.action.restore")} onclick={() => onRestore(shown)}><RotateCcw class="size-4" strokeWidth={1.5} /></button>
+  <button class={buttonClass} type="button" aria-label={t("quickNotes.action.deletePermanently")} title={t("quickNotes.action.deletePermanently")} onclick={() => onDelete(shown)}><Trash2 class="size-4" strokeWidth={1.5} /></button>
+{/snippet}
+
+{#snippet moreActions(buttonClass: string)}
+  <QuickNoteEditorMenu
+    updatedAt={editedAt}
+    {buttonClass}
+    {mobileLayout}
+    disabled={transitionPending}
+    bind:open={menuOpen}
+    onCopy={persisted ? () => void makeCopy() : undefined}
+    onTrash={() => void requestLifecycle(onTrash)}
+  />
+{/snippet}
+
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <!-- svelte-ignore a11y_click_events_have_key_events -->
 <div
@@ -958,11 +1045,26 @@
     ondragleave={handleDragLeave}
     ondrop={handleDrop}
   >
+    {#if mobileLayout}
+      <!-- Phones close the note with the back arrow at the top, beside the note's own actions, as Android Back does. -->
+      <header class="mx-auto flex w-full max-w-3xl shrink-0 items-center gap-2 px-3 pt-2 pb-1">
+        <button class={mobilePlainButton} type="button" disabled={transitionPending} aria-label={t("quickNotes.editor.close")} title={t("quickNotes.editor.close")} onclick={() => void requestClose()}><ArrowLeft strokeWidth={1.5} aria-hidden="true" /></button>
+        <div class="ml-auto flex items-center gap-2">
+          {#if !readOnly}
+            {@render pinButton(mobileTopButton)}
+            <QuickNoteTagPicker {tagId} {tags} {theme} defaultColor={untaggedColor} onSelect={updateTag} onCreate={onCreateTag} buttonClass={mobileTopButton} {mobileLayout} />
+            {@render archiveButton(mobileTopButton)}
+          {:else if persisted}
+            {@render trashedActions(mobileTopButton, persisted)}
+          {/if}
+        </div>
+      </header>
+    {/if}
     <div class="flex min-h-0 flex-1 flex-col overflow-hidden">
       <!-- Images, title, and body scroll together, so the images sit at the top of the note like on its card. -->
       <div bind:this={scroller} use:scrollEdgeFadeAction class="flex min-h-0 flex-1 flex-col overflow-y-auto">
         {#if images.length > 0}
-          <div class="shrink-0">
+          <div class={mobileLayout ? "mx-auto w-full max-w-3xl shrink-0" : "shrink-0"}>
             <QuickNoteImageMosaic
               {images}
               variant="editor"
@@ -971,7 +1073,7 @@
             />
           </div>
         {/if}
-        <div class={mobileLayout ? "flex flex-1 flex-col px-4 pt-3" : "flex flex-1 flex-col px-4 pt-4 sm:px-5 sm:pt-5"}>
+        <div class={mobileLayout ? "mx-auto flex w-full max-w-3xl flex-1 flex-col px-5 pt-2" : "flex flex-1 flex-col px-4 pt-4 sm:px-5 sm:pt-5"}>
           <div class="flex items-start gap-2">
             <input
               bind:this={titleInput}
@@ -979,7 +1081,7 @@
               value={title}
               maxlength={QUICK_NOTE_TITLE_MAX_CHARS}
               readonly={readOnly}
-              class={`min-w-0 flex-1 bg-transparent text-[1.05rem] font-semibold outline-none placeholder:opacity-55 ${mobileLayout ? "min-h-12" : ""}`}
+              class={["min-w-0 flex-1 bg-transparent font-semibold outline-none placeholder:opacity-55", mobileLayout ? "min-h-12 text-xl" : "text-lg"]}
               placeholder={t("quickNotes.editor.titlePlaceholder")}
               aria-label={t("quickNotes.editor.titlePlaceholder")}
               oninput={(event) => updateTitle(event.currentTarget.value)}
@@ -990,16 +1092,12 @@
                 }
               }}
             />
-            {#if !readOnly}
-              <button class={toolbarButton} type="button" aria-label={pinned ? t("quickNotes.action.unpin") : t("quickNotes.action.pin")} title={pinned ? t("quickNotes.action.unpin") : t("quickNotes.action.pin")} onclick={() => updatePinned(!pinned)}>
-                {#if pinned}<PinOff class="size-4" strokeWidth={1.5} />{:else}<Pin class="size-4" strokeWidth={1.5} />{/if}
-              </button>
-            {/if}
+            {#if !readOnly && !mobileLayout}{@render pinButton(toolbarButton)}{/if}
           </div>
           <div
             bind:this={editor}
             data-selectable-content
-            class="quick-note-content relative my-3 flex-1 rounded-md py-1 text-[0.92rem] leading-relaxed outline-none"
+            class={["quick-note-content relative my-3 flex-1 rounded-md py-1 leading-relaxed outline-none", mobileLayout ? "text-base" : "text-[0.92rem]"]}
             class:cursor-default={readOnly}
             role="textbox"
             aria-multiline="true"
@@ -1016,18 +1114,25 @@
             onpaste={handlePaste}
             oncompositionstart={handleCompositionStart}
             oncompositionend={handleCompositionEnd}
+            onfocus={handleBodyFocus}
+            onblur={handleBodyBlur}
             onkeyup={syncSelection}
             onpointerup={syncSelection}
             onclick={syncSelection}
           ><QuickNoteRichText {runs} /></div>
         </div>
       </div>
-      <div class={mobileLayout ? "max-h-1/2 shrink-0 overflow-y-auto px-4" : "max-h-1/2 shrink-0 overflow-y-auto px-4 sm:px-5"}>
+      <div class={mobileLayout ? "mx-auto max-h-1/2 w-full max-w-3xl shrink-0 overflow-y-auto px-5" : "max-h-1/2 shrink-0 overflow-y-auto px-4 sm:px-5"}>
         {#if limitError}<p class="pb-2 text-xs text-destructive" role="alert">{limitError}</p>{/if}
         {#if pendingImports > 0}
           <p class="flex items-center gap-1.5 pb-2 text-xs opacity-75" role="status">
             <LoaderCircle class="size-3.5 animate-spin" strokeWidth={1.75} aria-hidden="true" />{t("quickNotes.images.adding")}
           </p>
+        {/if}
+        {#if copyNotice}
+          <div class="mb-2 text-xs" data-quick-note-notice>
+            <Notice message={t("quickNotes.editor.copied")} role="status" copy={false} onDismiss={() => { copyNotice = false; }} />
+          </div>
         {/if}
         {#if imageNotice?.kind === "removed"}
           <div class="mb-2 text-xs" data-quick-note-notice>
@@ -1085,33 +1190,41 @@
       <input bind:this={imageInput} type="file" accept={QUICK_NOTE_IMAGE_FILE_ACCEPT} multiple class="hidden" tabindex="-1" aria-hidden="true" onchange={handleImageInput} />
     {/if}
 
-    <footer class={mobileLayout ? "flex shrink-0 flex-col border-t border-current/10 px-2 pb-2" : "flex min-h-12 shrink-0 flex-wrap items-center gap-0.5 border-t border-current/10 px-2.5 py-2 sm:px-4"}>
-      <div class={mobileLayout ? "flex min-h-12 w-full min-w-0 items-center gap-0.5 overflow-x-auto" : "contents"}>
+    {#if mobileLayout}
       {#if !readOnly}
-        <button class={`${toolbarButton} ${selectedFormatting.bold ? "bg-black/10 dark:bg-white/10" : ""}`} type="button" aria-label={t("quickNotes.formatting.bold")} title={t("quickNotes.formatting.bold")} aria-pressed={selectedFormatting.bold} onpointerdown={(event) => event.preventDefault()} onclick={() => toggleFormatting("bold")}><Bold class="size-4" strokeWidth={1.5} /></button>
-        <button class={`${toolbarButton} ${selectedFormatting.italic ? "bg-black/10 dark:bg-white/10" : ""}`} type="button" aria-label={t("quickNotes.formatting.italic")} title={t("quickNotes.formatting.italic")} aria-pressed={selectedFormatting.italic} onpointerdown={(event) => event.preventDefault()} onclick={() => toggleFormatting("italic")}><Italic class="size-4" strokeWidth={1.5} /></button>
-        <button class={`${toolbarButton} ${selectedFormatting.underline ? "bg-black/10 dark:bg-white/10" : ""}`} type="button" aria-label={t("quickNotes.formatting.underline")} title={t("quickNotes.formatting.underline")} aria-pressed={selectedFormatting.underline} onpointerdown={(event) => event.preventDefault()} onclick={() => toggleFormatting("underline")}><UnderlineIcon class="size-4" /></button>
-        <QuickNoteColorPicker {color} {theme} onSelect={updateColor} buttonClass={toolbarButton} {mobileLayout} />
-        <QuickNoteTagPicker {tagId} {tags} {theme} defaultColor={untaggedColor} onSelect={updateTag} onCreate={onCreateTag} buttonClass={toolbarButton} {mobileLayout} />
-        <button class={toolbarButton} type="button" aria-label={t("quickNotes.images.add")} title={t("quickNotes.images.add")} onclick={addImages}><ImagePlus class="size-4" strokeWidth={1.5} /></button>
-        <button class={toolbarButton} type="button" disabled={history.undo.length === 0} aria-label={t("quickNotes.formatting.undo")} title={t("quickNotes.formatting.undo")} onclick={undo}><Undo2 class="size-4" strokeWidth={1.5} /></button>
-        <button class={toolbarButton} type="button" disabled={history.redo.length === 0} aria-label={t("quickNotes.formatting.redo")} title={t("quickNotes.formatting.redo")} onclick={redo}><Redo2 class="size-4" strokeWidth={1.5} /></button>
-        <span class="mx-1 h-5 w-px bg-current/15"></span>
-        {#if persisted?.archived}
-          <button class={toolbarButton} type="button" disabled={transitionPending} aria-label={t("quickNotes.action.unarchive")} title={t("quickNotes.action.unarchive")} onclick={() => void requestLifecycle(onUnarchive)}><ArchiveRestore class="size-4" strokeWidth={1.5} /></button>
-        {:else}
-          <button class={toolbarButton} type="button" disabled={transitionPending} aria-label={t("quickNotes.action.archive")} title={t("quickNotes.action.archive")} onclick={() => void requestLifecycle(onArchive)}><Archive class="size-4" strokeWidth={1.5} /></button>
-        {/if}
-        <button class={toolbarButton} type="button" disabled={transitionPending} aria-label={t("quickNotes.action.trash")} title={t("quickNotes.action.trash")} onclick={() => void requestLifecycle(onTrash)}><Trash2 class="size-4" strokeWidth={1.5} /></button>
-      {:else if persisted}
-        <button class={toolbarButton} type="button" aria-label={t("quickNotes.action.restore")} title={t("quickNotes.action.restore")} onclick={() => onRestore(persisted!)}><RotateCcw class="size-4" strokeWidth={1.5} /></button>
-        <button class={toolbarButton} type="button" aria-label={t("quickNotes.action.deletePermanently")} title={t("quickNotes.action.deletePermanently")} onclick={() => onDelete(persisted!)}><Trash2 class="size-4" strokeWidth={1.5} /></button>
+        <!-- The bottom toolbar rides above the keyboard; while the body has focus, the text formatting strip can replace it. -->
+        <div class="mx-auto flex w-full max-w-3xl shrink-0 items-center gap-2 px-3 pt-1 pb-2" data-quick-note-toolbar>
+          {#if toolbar === "formatting"}
+            {@render formattingButtons(mobilePlainButton, "bg-current *:text-(--quick-editor-bg)")}
+            <button class={`${mobilePlainButton} ml-auto`} type="button" aria-label={t("quickNotes.editor.closeFormatting")} title={t("quickNotes.editor.closeFormatting")} onpointerdown={(event) => event.preventDefault()} onclick={() => { toolbar = "actions"; }}><X strokeWidth={1.5} aria-hidden="true" /></button>
+          {:else}
+            <button class={mobileToolbarButton} type="button" aria-label={t("quickNotes.images.add")} title={t("quickNotes.images.add")} onclick={addImages}><ImagePlus strokeWidth={1.5} aria-hidden="true" /></button>
+            <QuickNoteColorPicker {color} {theme} onSelect={updateColor} buttonClass={mobileToolbarButton} {mobileLayout} />
+            <button class={mobileToolbarButton} type="button" disabled={!bodyFocused} aria-label={t("quickNotes.editor.formatting")} title={t("quickNotes.editor.formatting")} onpointerdown={(event) => event.preventDefault()} onclick={() => { toolbar = "formatting"; }}><Baseline strokeWidth={1.5} aria-hidden="true" /></button>
+            <div class="ml-auto flex items-center gap-2">
+              {@render historyButtons(mobileToolbarButton)}
+              {@render moreActions(mobileToolbarButton)}
+            </div>
+          {/if}
+        </div>
       {/if}
-      </div>
-      <div class={mobileLayout ? "flex min-h-12 w-full items-center" : "contents"}>
-      <button class={mobileLayout ? "ml-auto min-h-12 rounded-xl px-4 text-sm font-medium active:bg-black/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-current disabled:opacity-40 dark:active:bg-white/10" : "ml-auto rounded-md px-3 py-1.5 text-sm font-medium hover:bg-black/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-current disabled:opacity-40 dark:hover:bg-white/10"} type="button" disabled={transitionPending} onclick={() => void requestClose()}>{t("quickNotes.editor.close")}</button>
-      </div>
-    </footer>
+    {:else}
+      <footer class="flex min-h-12 shrink-0 flex-wrap items-center gap-0.5 border-t border-current/10 px-2.5 py-2 sm:px-4">
+        {#if !readOnly}
+          {@render formattingButtons(toolbarButton, "bg-current/15")}
+          <span class="mx-1 h-5 w-px bg-current/15"></span>
+          <QuickNoteColorPicker {color} {theme} onSelect={updateColor} buttonClass={toolbarButton} />
+          <QuickNoteTagPicker {tagId} {tags} {theme} defaultColor={untaggedColor} onSelect={updateTag} onCreate={onCreateTag} buttonClass={toolbarButton} />
+          <button class={toolbarButton} type="button" aria-label={t("quickNotes.images.add")} title={t("quickNotes.images.add")} onclick={addImages}><ImagePlus class="size-4" strokeWidth={1.5} /></button>
+          {@render archiveButton(toolbarButton)}
+          {@render moreActions(toolbarButton)}
+          <div class="ml-auto flex items-center gap-0.5">{@render historyButtons(toolbarButton)}</div>
+        {:else if persisted}
+          {@render trashedActions(toolbarButton, persisted)}
+        {/if}
+        <button class={["rounded-md px-3 py-1.5 text-sm font-medium hover:bg-current/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-current disabled:opacity-40", readOnly ? "ml-auto" : "ml-1"]} type="button" disabled={transitionPending} onclick={() => void requestClose()}>{t("quickNotes.editor.close")}</button>
+      </footer>
+    {/if}
   </div>
 </div>
 {#if viewerIndex !== null}

@@ -84,6 +84,11 @@ export const quickNotes = {
     saveCopy: "Guardar como copia",
     titleLimit: (count: number) => `Límite del título: ${count} caracteres`,
     bodyLimit: (count: number) => `Límite del contenido: ${count} caracteres`,
+    more: "Más acciones de la nota",
+    formatting: "Formato del texto",
+    closeFormatting: "Cerrar formato del texto",
+    edited: (when: string) => `Última edición: ${when}`,
+    copied: "Ahora editas la copia",
   },
   images: {
     add: "Añadir imágenes",
@@ -138,6 +143,7 @@ export const quickNotes = {
     emptyTrash: "Vaciar Papelera",
     undo: "Deshacer",
     loadMore: "Cargar más notas rápidas",
+    copy: "Hacer una copia",
   },
   formatting: {
     bold: "Negrita",

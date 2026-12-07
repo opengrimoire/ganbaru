@@ -75,83 +75,83 @@ export const NOTES_HEADING_TYPE: NotesBlockType = "heading_3";
 export const NOTES_BEATS = {
   /** A click on the empty line puts the caret there, and the heading shortcut is typed. */
   lineTap: 900,
-  shortcutTypeStart: 1200,
-  shortcutTypeEnd: 1800,
+  shortcutTypeStart: 1640,
+  shortcutTypeEnd: 2240,
   /** The space after the shortcut turns the line into a heading, whose text is typed, and Enter starts a paragraph. */
-  shortcutSpace: 2050,
-  headingTypeStart: 2250,
-  headingTypeEnd: 2900,
-  headingSubmit: 3200,
+  shortcutSpace: 2490,
+  headingTypeStart: 2690,
+  headingTypeEnd: 3340,
+  headingSubmit: 3640,
   /** The paragraph is typed, and Enter starts a new line. */
-  paragraphTypeStart: 3500,
-  paragraphTypeEnd: 5700,
-  paragraphSubmit: 6000,
+  paragraphTypeStart: 3940,
+  paragraphTypeEnd: 6140,
+  paragraphSubmit: 6440,
   /** A slash opens the slash menu on the new line, and a query narrows it to Callout. */
-  slashTyped: 6400,
-  queryTypeStart: 6800,
-  queryTypeEnd: 7400,
+  slashTyped: 6840,
+  queryTypeStart: 7240,
+  queryTypeEnd: 7840,
   /**
    * Callout is accepted, which turns the line into a callout: with Enter, as the menu completes its highlighted item from
    * the keyboard, or with a tap on a phone. The callout's text is then typed.
    */
-  pick: 8350,
-  calloutTypeStart: 8550,
-  calloutTypeEnd: 9650,
+  pick: 8790,
+  calloutTypeStart: 9530,
+  calloutTypeEnd: 10630,
   /**
    * The page scrolls down to the database, keeping room below its table for the row the scene adds. Each scroll starts as
    * a phone's finger presses to swipe it and has settled on both platforms by its end.
    */
-  scrollStart: 10450,
-  scrollEnd: 11720,
+  scrollStart: 11430,
+  scrollEnd: 12700,
   /** A tap on the table's New page row adds an empty row with its title focused, a name is typed, and Enter keeps it. */
-  newRowTap: 12420,
-  nameTypeStart: 12570,
-  nameTypeEnd: 13170,
-  nameSubmit: 13420,
+  newRowTap: 13400,
+  nameTypeStart: 14140,
+  nameTypeEnd: 14740,
+  nameSubmit: 14990,
   /** A tap on the new row's Role cell opens its options, and Ally is picked. */
-  roleTap: 14370,
-  rolePick: 15270,
+  roleTap: 15940,
+  rolePick: 16840,
   /**
    * A tap on the Board tab shows the database as a board with a column for each role, which scrolls sideways to the
    * column of the new row's role, as the board's columns keep their width rather than shrinking to fit.
    */
-  boardTap: 15970,
-  boardScrollStart: 16970,
-  boardScrollEnd: 18240,
+  boardTap: 17540,
+  boardScrollStart: 18540,
+  boardScrollEnd: 19810,
   /** The page scrolls back up to the plain line at its top. */
-  scrollBackStart: 18740,
-  scrollBackEnd: 20010,
+  scrollBackStart: 20310,
+  scrollBackEnd: 21580,
   /**
    * The line's text context menu opens: from a right click on desktop, or on a phone from a long press held from
    * `quotePress`, which selects the word under it at `quoteSelect`, and opens the menu once it lifts at `quoteLift`,
    * so the selection shows before the menu offers what applies to it.
    */
-  quotePress: 20510,
-  quoteSelect: 21010,
-  quoteLift: 21210,
-  quoteMenuOpen: 21610,
+  quotePress: 22080,
+  quoteSelect: 22580,
+  quoteLift: 22780,
+  quoteMenuOpen: 23180,
   /**
    * Paragraph opens its submenu, once the pointer has rested on it on desktop or as a tap lands on it on a phone, and
    * Quote is picked from it, which turns the line into a quote and closes the menu.
    */
-  submenuOpen: 22410,
+  submenuOpen: 23980,
   /** The submenu scrolls Quote into view where its list is taller than the room, as a phone's taller rows make it. */
-  quoteScrollStart: 22810,
-  quoteScrollEnd: 24080,
-  quotePick: 24780,
+  quoteScrollStart: 24380,
+  quoteScrollEnd: 25650,
+  quotePick: 26350,
   /** The quote has settled, and the desktop pointer leaves for the page's place in the header. */
-  navStart: 25080,
+  navStart: 26650,
   /**
    * The note navigator opens on the project's notes and folders: once the pointer has rested on the page's place in the
    * header on desktop, as the header waits to, or as a tap lands on the project in the top bar on a phone.
    */
-  navOpen: 25780,
+  navOpen: 27350,
   /**
    * The Worldbuilding folder shows what it holds: in a panel beside it as soon as the pointer reaches its row on
    * desktop, or in place of the list as a tap on its row lands on a phone.
    */
-  folderOpen: 26980,
-  end: 28980,
+  folderOpen: 28550,
+  end: 30550,
 } as const;
 
 const B = NOTES_BEATS;

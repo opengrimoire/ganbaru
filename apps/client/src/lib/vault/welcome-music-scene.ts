@@ -131,33 +131,34 @@ export const MUSIC_BEATS = {
   projectTap: 9850,
   groupTap: 10950,
   projectPick: 12050,
-  /** The title is typed. */
-  typeStart: 12800,
-  typeEnd: 13850,
+  /** The title is focused, with a tap on a phone, and typed once a phone's finger is on its keyboard. */
+  titleTap: 12800,
+  typeStart: 13540,
+  typeEnd: 14590,
   /** On the phone, a drag on the sheet's grabber takes it from its peek to its full height, every section closed. */
-  sheetDragStart: 14700,
-  sheetDragEnd: 15250,
+  sheetDragStart: 15440,
+  sheetDragEnd: 15990,
   /** A tap on the Music section's header opens it on its rows, none of which plays anything yet. */
-  musicTap: 16000,
+  musicTap: 16740,
   /** A tap on the Focus row's trigger opens its playlist picker, and a tap on Work (focus) sets it and closes the picker. */
-  focusPickerTap: 17400,
-  focusOptionTap: 18700,
+  focusPickerTap: 18140,
+  focusOptionTap: 19440,
   /** The same for the short break's row, with Break (calm). */
-  breakPickerTap: 19700,
-  breakOptionTap: 21000,
+  breakPickerTap: 20440,
+  breakOptionTap: 21740,
   /** Save saves the event and closes the panel. */
-  saveTap: 22100,
+  saveTap: 22840,
   /** The event's Focus starts on its own, and the app's notification says which work track autoplays. */
-  focusStart: 22900,
-  focusNoticeIn: 23300,
-  focusNoticeOut: 27700,
+  focusStart: 23640,
+  focusNoticeIn: 24040,
+  focusNoticeOut: 28440,
   /**
    * The break starts, and the notification says which break video autoplays. The scene ends as the break does, with
    * the notification still shown, so it starts over instead of resting on an empty Calendar.
    */
-  breakStart: 28500,
-  breakNoticeIn: 28900,
-  end: 33300,
+  breakStart: 29240,
+  breakNoticeIn: 29640,
+  end: 34040,
 } as const;
 
 const B = MUSIC_BEATS;
@@ -349,13 +350,13 @@ export function musicEventPanelFrame(
     pane: projectPane(elapsed),
     picked,
     typed: musicTypedTitle(elapsed, title),
-    typing: elapsed >= B.typeStart && elapsed < B.musicTap,
+    typing: elapsed >= B.titleTap && elapsed < B.musicTap,
     caretOn: filmCaretOn(elapsed, B.typeEnd),
     touches: {
       project: filmTap(elapsed, B.projectTap),
       group: filmTap(elapsed, B.groupTap),
       projectPick: filmTap(elapsed, B.projectPick),
-      title: filmTap(elapsed, B.typeStart),
+      title: filmTap(elapsed, B.titleTap),
       sheetDrag: filmPress(elapsed, B.sheetDragStart - DRAG_LAND_MS, B.sheetDragEnd),
       music: filmTap(elapsed, B.musicTap),
       save: filmTap(elapsed, B.saveTap),
@@ -547,7 +548,7 @@ export const MUSIC_CURSOR_SCRIPT: WelcomeCursorScript = [
   cursorClick("panel-project", B.projectTap, { after: B.createEnd }),
   cursorRest("panel-group", B.groupTap),
   cursorClick("panel-project-pick", B.projectPick, { after: B.groupTap }),
-  cursorClick("panel-title", B.typeStart, { after: B.projectPick, anchor: [0.9, 0.5], glyph: "text", stays: true }),
+  cursorClick("panel-title", B.titleTap, { after: B.projectPick, anchor: [0.9, 0.5], glyph: "text", stays: true }),
   cursorClick("panel-music", B.musicTap, { anchor: [0.25, 0.5], after: B.typeEnd }),
   ...PICKER_STOPS,
 ];
@@ -556,7 +557,7 @@ export const MUSIC_CURSOR_SCRIPT: WelcomeCursorScript = [
 export const MUSIC_PHONE_BUTTON_TARGET = "phone-music";
 
 /** The phone finger's way down to the keyboard once it taps the title, while the title is typed. */
-const MUSIC_TITLE_KEYBOARD = cursorKeyboard(B.typeStart, B.typeEnd);
+const MUSIC_TITLE_KEYBOARD = cursorKeyboard(B.titleTap, B.typeEnd);
 
 /**
  * The phone's touch through the scene, on the phone's taps where the desktop pointer clicks: the same builder, then
@@ -572,7 +573,7 @@ export const MUSIC_TOUCH_SCRIPT: WelcomeCursorScript = [
   cursorClick("panel-project", B.projectTap, { after: B.panelOpen + FILM_SHEET_RISE_MS }),
   cursorClick("panel-group", B.groupTap, { after: B.projectTap, anchor: [0.4, 0.5] }),
   cursorClick("panel-project-pick", B.projectPick, { after: B.groupTap, anchor: [0.4, 0.5] }),
-  cursorClick("panel-title", B.typeStart, { after: B.projectPick, anchor: [0.25, 0.5] }),
+  cursorClick("panel-title", B.titleTap, { after: B.projectPick, anchor: [0.25, 0.5] }),
   MUSIC_TITLE_KEYBOARD,
   cursorRest("panel-grabber", B.sheetDragStart - DRAG_LAND_MS - WELCOME_CURSOR_MIN_REST_MS, cursorRise(MUSIC_TITLE_KEYBOARD)),
   {

@@ -21,6 +21,7 @@ import {
   WELCOME_TOUCH_KEYBOARD_TRAVEL_MS,
   WELCOME_TOUCH_RISE_MIN_MS,
   WELCOME_TOUCH_TYPED_PAUSE_MS,
+  WELCOME_TOUCH_TYPING_DELAY_MS,
   welcomeTouchLook,
   WELCOME_TOUCH_DRAG_MS,
   WELCOME_TOUCH_SWIPE_GRIP_MS,
@@ -226,11 +227,11 @@ describe("welcome touch keyboard", () => {
     expect(instant.rises).toBe(instant.arrive);
   });
 
-  it("waits below the drawing until the typing has ended and it has paused, then glides up and rests before the press", () => {
+  it("waits below the drawing from a moment before the typing until it has ended and paused, then glides up and rests before the press", () => {
     expect(save.depart).toBe(typed + WELCOME_TOUCH_TYPED_PAUSE_MS);
     expect(save.arrive - save.depart).toBeGreaterThanOrEqual(WELCOME_TOUCH_RISE_MIN_MS);
     expect(save.press?.start ?? 0).toBeGreaterThanOrEqual(save.arrive + WELCOME_CURSOR_MIN_REST_MS);
-    expectTouchLeavesForTyping(script, [{ start: 2000, end: typed }]);
+    expectTouchLeavesForTyping(script, [{ start: keyboard.arrive + WELCOME_TOUCH_TYPING_DELAY_MS, end: typed }]);
   });
 
   it("keeps the rise a glide when the next tap comes soon after the typing, rather than darting up", () => {

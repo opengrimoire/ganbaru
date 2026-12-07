@@ -36,23 +36,27 @@ const FILM_OPENING_BEATS = {
   projectTap: 2450,
   groupTap: 3350,
   projectPick: 4250,
-  /** The title is typed, then a tap on Save saves the event and closes the panel. */
-  typeStart: 5000,
-  typeEnd: 5950,
-  createSaved: 6900,
+  /**
+   * The title is focused, with a tap on a phone, and typed once a phone's finger is on its keyboard, then a tap on Save
+   * saves the event and closes the panel.
+   */
+  titleTap: 5000,
+  typeStart: 5740,
+  typeEnd: 6690,
+  createSaved: 7640,
   /** The current time reaches the session and Focus starts. */
-  focusStart: 7550,
+  focusStart: 8290,
   /** The break screen covers the app for the length of the break. */
-  breakStart: 8950,
-  breakEnd: 10050,
+  breakStart: 9690,
+  breakEnd: 10790,
   /**
    * A tap on the Focus ring opens its menu, and a tap on its first item pauses Focus. A while later the app's paused
    * notification arrives, and a tap on its Resume button resumes Focus.
    */
-  pauseTap: 10650,
-  pauseStart: 11730,
-  notificationIn: 13230,
-  resumeAt: 14610,
+  pauseTap: 11390,
+  pauseStart: 12470,
+  notificationIn: 13970,
+  resumeAt: 15350,
 } as const;
 
 /** How long the drawn event's finished screen shows. */
@@ -597,13 +601,13 @@ export function filmEventPanelFrame(elapsed: number, title: string): WelcomeEven
     pane: filmProjectPicker(elapsed),
     picked,
     typed: filmTypedTitle(elapsed, title),
-    typing: elapsed >= FILM_BEATS.typeStart,
+    typing: elapsed >= FILM_BEATS.titleTap,
     caretOn: filmCaretOn(elapsed, FILM_BEATS.typeEnd),
     touches: {
       project: filmTap(elapsed, FILM_BEATS.projectTap),
       group: filmTap(elapsed, FILM_BEATS.groupTap),
       projectPick: filmTap(elapsed, FILM_BEATS.projectPick),
-      title: filmTap(elapsed, FILM_BEATS.typeStart),
+      title: filmTap(elapsed, FILM_BEATS.titleTap),
       sheetDrag: 0,
       music: 0,
       save: filmTap(elapsed, FILM_BEATS.createSaved),
@@ -660,7 +664,7 @@ export function filmCursorScript(): WelcomeCursorScript {
     cursorClick("panel-project", FILM_BEATS.projectTap, { after: FILM_BEATS.panelOpen }),
     cursorRest("panel-group", FILM_BEATS.groupTap, { anchor: [0.4, 0.5] }),
     cursorClick("panel-project-pick", FILM_BEATS.projectPick, { after: FILM_BEATS.groupTap, anchor: [0.4, 0.5] }),
-    cursorClick("panel-title", FILM_BEATS.typeStart, { after: FILM_BEATS.projectPick, anchor: [0.9, 0.5], glyph: "text", stays: true }),
+    cursorClick("panel-title", FILM_BEATS.titleTap, { after: FILM_BEATS.projectPick, anchor: [0.9, 0.5], glyph: "text", stays: true }),
     cursorClick("panel-save", FILM_BEATS.createSaved, { after: FILM_BEATS.typeEnd }),
     cursorClick("film-ring", ringTap, { after: FILM_BEATS.breakEnd }),
     cursorClick("film-ring-pause", FILM_BEATS.pauseStart, { after: ringTap, anchor: [0.4, 0.5] }),
@@ -678,7 +682,7 @@ export function filmCursorScript(): WelcomeCursorScript {
 export function filmTouchScript(): WelcomeCursorScript {
   const { createStart, createEnd } = FILM_BEATS;
   const ringTap = FILM_BEATS.pauseTap + FILM_TAP_MS;
-  const keyboard = cursorKeyboard(FILM_BEATS.typeStart, FILM_BEATS.typeEnd);
+  const keyboard = cursorKeyboard(FILM_BEATS.titleTap, FILM_BEATS.typeEnd);
   return [
     cursorRest("film-grid", 0, { anchor: [0.72, 0.55] }),
     cursorRest("film-slot", createStart - FILM_CURSOR_AIM_MS, { anchor: [0.6, 1], travel: createStart - FILM_CURSOR_AIM_MS }),
@@ -693,7 +697,7 @@ export function filmTouchScript(): WelcomeCursorScript {
     cursorClick("panel-project", FILM_BEATS.projectTap, { after: FILM_BEATS.panelOpen + FILM_SHEET_RISE_MS }),
     cursorClick("panel-group", FILM_BEATS.groupTap, { after: FILM_BEATS.projectTap, anchor: [0.4, 0.5] }),
     cursorClick("panel-project-pick", FILM_BEATS.projectPick, { after: FILM_BEATS.groupTap, anchor: [0.4, 0.5] }),
-    cursorClick("panel-title", FILM_BEATS.typeStart, { after: FILM_BEATS.projectPick, anchor: [0.25, 0.5] }),
+    cursorClick("panel-title", FILM_BEATS.titleTap, { after: FILM_BEATS.projectPick, anchor: [0.25, 0.5] }),
     keyboard,
     cursorClick("panel-save", FILM_BEATS.createSaved, cursorRise(keyboard)),
     cursorClick("phone-ring", ringTap, { after: FILM_BEATS.breakEnd }),

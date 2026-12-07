@@ -458,6 +458,12 @@ export const WELCOME_CURSOR_KEYBOARD_TARGET = "keyboard";
 /** How long a phone's finger takes to drop out of view to its keyboard by default. */
 export const WELCOME_TOUCH_KEYBOARD_TRAVEL_MS = 440;
 
+/**
+ * How long a phone's finger has been out of view on its keyboard before the typing starts, as a person's first keystroke
+ * comes a moment after their finger reaches the keys.
+ */
+export const WELCOME_TOUCH_TYPING_DELAY_MS = 300;
+
 /** How long a phone's finger stays on its keyboard once the typing it waits for has finished, before it comes back up. */
 export const WELCOME_TOUCH_TYPED_PAUSE_MS = 250;
 
@@ -473,8 +479,9 @@ export interface WelcomeKeyboardStop extends WelcomeCursorStop {
 
 /**
  * A phone's finger leaving for its keyboard below the drawing at `leave`, as the tap that focuses a field lets go, to
- * stay out of view while the scene types until `typed`, the end of the last keystroke it waits for. It rises no earlier
- * than a short pause after that; the next place takes {@link cursorRise} to come back up from there.
+ * stay out of view while the scene types until `typed`, the end of the last keystroke it waits for. The scene's first
+ * keystroke should come {@link WELCOME_TOUCH_TYPING_DELAY_MS} after the finger is out of view. It rises no earlier
+ * than a short pause after `typed`; the next place takes {@link cursorRise} to come back up from there.
  */
 export function cursorKeyboard(leave: number, typed: number): WelcomeKeyboardStop {
   const travel = Math.max(WELCOME_CURSOR_MIN_TRAVEL_MS, Math.min(WELCOME_TOUCH_KEYBOARD_TRAVEL_MS, typed - leave));

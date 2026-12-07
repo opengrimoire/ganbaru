@@ -4,6 +4,7 @@ import {
   WELCOME_CURSOR_MIN_TRAVEL_MS,
   WELCOME_TOUCH_RISE_MIN_MS,
   WELCOME_TOUCH_TYPED_PAUSE_MS,
+  WELCOME_TOUCH_TYPING_DELAY_MS,
   welcomeCursorFrame,
   welcomeCursorHovered,
   welcomeCursorOffscreen,
@@ -23,7 +24,7 @@ export interface WelcomeTypingSpan {
 
 /**
  * Checks that a phone script drops its touch to the keyboard for each typing span, in order: it leaves as the tap that
- * focuses the field lets go, no later than the typing starts, is fully out of view and hovers and presses nothing until
+ * focuses the field lets go, is out of view for a moment before the typing starts, and hovers and presses nothing until
  * it comes back, stays below the drawing until the typing has ended and it has paused, glides back up for at least the
  * shortest rise, and rests on its next place before the next press goes down.
  */
@@ -37,7 +38,7 @@ export function expectTouchLeavesForTyping(script: WelcomeCursorScript, typing: 
     const span = typing[order];
     expect(before?.press, `the tap before the keyboard at ${leave.depart}`).toBeDefined();
     expect(leave.depart).toBe(before.press?.end);
-    expect(leave.depart).toBeLessThanOrEqual(span.start);
+    expect(span.start, `the typing after the keyboard at ${leave.depart}`).toBeGreaterThanOrEqual(leave.arrive + WELCOME_TOUCH_TYPING_DELAY_MS);
     expect(back, `a place after the keyboard at ${leave.depart}`).toBeDefined();
     expect(back.depart).toBeGreaterThanOrEqual(leave.arrive);
     expect(back.depart, `the rise after the typing ending at ${span.end}`).toBeGreaterThanOrEqual(span.end + WELCOME_TOUCH_TYPED_PAUSE_MS);

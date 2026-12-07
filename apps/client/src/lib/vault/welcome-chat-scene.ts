@@ -36,28 +36,28 @@ export const CHAT_SCENE_STEPS: readonly ChatSceneStepKey[] = ["read", "search"];
 export const CHAT_BEATS = {
   /** The composer is clicked, and an at sign opens the reference picker. */
   editorTap: 900,
-  mentionTyped: 1400,
+  mentionTyped: 1700,
   /**
    * A query narrows the picker to Opus, and Opus is accepted, which turns the query into a mention: with Enter, as
    * the picker completes its highlighted row from the keyboard, or with a tap on a phone.
    */
-  queryTypeStart: 2100,
-  queryTypeEnd: 2400,
-  pick: 3350,
+  queryTypeStart: 2400,
+  queryTypeEnd: 2700,
+  pick: 3650,
   /** The question is typed after the mention and sent, which posts it to the channel. */
-  typeStart: 3650,
-  typeEnd: 5050,
-  sendTap: 6000,
+  typeStart: 4390,
+  typeEnd: 5790,
+  sendTap: 6740,
   /** The message's reply thread opens beside the channel, or over it where there is no room for both. */
-  threadOpen: 6300,
+  threadOpen: 7040,
   /** Opus's reply starts with a thought, reads the chapter, then searches the manuscript. */
-  replyStart: 6800,
-  readStart: 7400,
-  searchStart: 8200,
+  replyStart: 7540,
+  readStart: 8140,
+  searchStart: 8940,
   /** The work folds into one line, the reply streams in, and the turn ends. */
-  fold: 9000,
-  streamEnd: 10800,
-  end: 11800,
+  fold: 9740,
+  streamEnd: 11540,
+  end: 12540,
 } as const;
 
 const B = CHAT_BEATS;

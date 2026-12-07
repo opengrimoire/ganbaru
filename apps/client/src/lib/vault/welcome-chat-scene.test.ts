@@ -216,7 +216,7 @@ describe("welcome chat scene", () => {
 
   it("drops the phone's touch out of view to the keyboard while the mention and the question are typed, and brings it back for each tap", () => {
     expectTouchLeavesForTyping(CHAT_TOUCH, [
-      { start: B.editorTap, end: B.queryTypeEnd },
+      { start: B.mentionTyped, end: B.queryTypeEnd },
       { start: B.typeStart, end: B.typeEnd },
     ]);
   });

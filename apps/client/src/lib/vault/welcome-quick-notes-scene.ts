@@ -137,12 +137,12 @@ export const QUICK_NOTES_BEATS = {
 export const QUICK_NOTES_MOBILE_BEATS = {
   filterTap: 1300,
   composerTap: 2500,
-  titleTypeStart: 2900,
-  titleTypeEnd: 3600,
-  bodyTypeStart: 3800,
-  bodyTypeEnd: 5000,
-  closeTap: 5950,
-  end: 7350,
+  titleTypeStart: 3240,
+  titleTypeEnd: 3940,
+  bodyTypeStart: 4140,
+  bodyTypeEnd: 5340,
+  closeTap: 6290,
+  end: 7690,
 } as const;
 
 /** The moments both shells share: the filter, and writing the new note. */

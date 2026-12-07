@@ -66,36 +66,36 @@ export const TASKS_NEW_PRIORITY: ProjectsScenePriority = "high";
 export const TASKS_BEATS = {
   /** A tap on the add row opens its field, a title is typed, and Enter adds the task, keeping the field open. */
   addTap: 800,
-  taskTypeStart: 1000,
-  taskTypeEnd: 1800,
-  taskSubmit: 2200,
+  taskTypeStart: 1540,
+  taskTypeEnd: 2340,
+  taskSubmit: 2740,
   /** A tap on the new task's chevron closes the add field and expands the task, showing its add-subtask row. */
-  expandTap: 3200,
+  expandTap: 3740,
   /** A tap on the add-subtask row opens its field, and two subtasks are typed and added with Enter, one after the other. */
-  subtaskAddTap: 3900,
-  firstSubtaskTypeStart: 4100,
-  firstSubtaskTypeEnd: 4900,
-  firstSubtaskSubmit: 5300,
-  secondSubtaskTypeStart: 5500,
-  secondSubtaskTypeEnd: 6300,
-  secondSubtaskSubmit: 6700,
+  subtaskAddTap: 4440,
+  firstSubtaskTypeStart: 5180,
+  firstSubtaskTypeEnd: 5980,
+  firstSubtaskSubmit: 6380,
+  secondSubtaskTypeStart: 6580,
+  secondSubtaskTypeEnd: 7380,
+  secondSubtaskSubmit: 7780,
   /**
    * The list scrolls the new task's status into view, a tap opens its menu and closes the subtask field, and In progress
    * is picked. Each scroll starts as a phone's finger presses to swipe it and has settled on both platforms by its end.
    */
-  statusScrollStart: 7350,
-  statusScrollEnd: 8620,
-  statusTap: 9320,
-  statusPick: 10620,
+  statusScrollStart: 8430,
+  statusScrollEnd: 9700,
+  statusTap: 10400,
+  statusPick: 11700,
   /** A tap on the first subtask's status, in the same column, opens its menu, and In progress is picked. */
-  subtaskStatusTap: 11520,
-  subtaskStatusPick: 12820,
+  subtaskStatusTap: 12600,
+  subtaskStatusPick: 13900,
   /** The list scrolls on to the task's priority, a tap opens its menu, and High is picked. */
-  priorityScrollStart: 13320,
-  priorityScrollEnd: 14590,
-  priorityTap: 15290,
-  priorityPick: 16590,
-  end: 17890,
+  priorityScrollStart: 14400,
+  priorityScrollEnd: 15670,
+  priorityTap: 16370,
+  priorityPick: 17670,
+  end: 18970,
 } as const;
 
 const B = TASKS_BEATS;

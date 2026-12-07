@@ -13,7 +13,7 @@ import {
   BLOCKER_CURSOR_TARGETS,
   BLOCKER_FEED_SWIPE_ANCHOR,
   BLOCKER_PAGE_SCROLL_ANCHOR,
-  BLOCKER_TOUCH_REST_ANCHOR,
+  BLOCKER_TOUCH_START_ANCHOR,
   blockerAppIconTarget,
   BLOCKER_MAIL,
   blockerAppOpen,
@@ -197,11 +197,11 @@ export const LIMITS_CURSOR: WelcomeCursorScript = [
 ];
 
 /**
- * The phone's touch: it waits above the dock, taps Egogram's icon and drags its feed up twice through the rest of
- * the budget, then taps the icon again each time Egogram is opened after the limit.
+ * The phone's touch: it waits below and right of Egogram's icon, moves onto it to tap it and drags its feed up twice
+ * through the rest of the budget, then taps the icon again each time Egogram is opened after the limit.
  */
 export const LIMITS_TOUCH: WelcomeCursorScript = [
-  cursorRest(BLOCKER_CURSOR_TARGETS.dock, 0, { anchor: BLOCKER_TOUCH_REST_ANCHOR }),
+  cursorRest(blockerAppIconTarget("egogram"), 0, { anchor: BLOCKER_TOUCH_START_ANCHOR }),
   cursorClick(blockerAppIconTarget("egogram"), B.egogramTap),
   ...cursorSwipes(BLOCKER_CURSOR_TARGETS.feedClip, BLOCKER_CURSOR_TARGETS.feed, LIMITS_EGOGRAM_DRAGS, {
     anchor: BLOCKER_FEED_SWIPE_ANCHOR,

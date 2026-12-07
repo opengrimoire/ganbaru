@@ -121,7 +121,7 @@
       </span>
     {/each}
 
-    <div class="absolute inset-x-0 flex justify-around px-2" data-cursor={BLOCKER_CURSOR_TARGETS.dock} style:bottom={`${DOCK_BOTTOM}px`}>
+    <div class="absolute inset-x-0 flex justify-around px-2" style:bottom={`${DOCK_BOTTOM}px`}>
       {#each DOCK_SLOTS as dockApp, index (index)}
         {#if dockApp === "ganbaru"}
           <img

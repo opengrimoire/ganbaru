@@ -32,7 +32,6 @@ export const BLOCKER_CURSOR_TARGETS = {
   tabClose: "blocker-tab-close",
   newTab: "blocker-new-tab",
   address: "blocker-address",
-  dock: "blocker-dock",
   openApp: "blocker-open-app",
   feed: "blocker-feed",
   feedClip: "blocker-feed-clip",
@@ -43,8 +42,11 @@ export function blockerAppIconTarget(app: BlockerApp): string {
   return `blocker-app-${app}`;
 }
 
-/** Where on the dock the phone's touch rests, as a fraction of its box: centered, a little above its icons. */
-export const BLOCKER_TOUCH_REST_ANCHOR: readonly [number, number] = [0.5, -1];
+/**
+ * Where the phone's touch waits before its first tap, as a fraction of Egogram's icon box: below and to the right
+ * of the icon, so the finger visibly moves onto it before it presses.
+ */
+export const BLOCKER_TOUCH_START_ANCHOR: readonly [number, number] = [2.2, 2.4];
 
 /** Why a site or an app is blocked: a running Focus phase, or a daily limit that ran out. */
 export type BlockerReason = "focus" | "limit";

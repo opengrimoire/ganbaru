@@ -13,7 +13,7 @@ import {
   BLOCKER_CURSOR_TARGETS,
   BLOCKER_FEED_SWIPE_ANCHOR,
   BLOCKER_PAGE_SCROLL_ANCHOR,
-  BLOCKER_TOUCH_REST_ANCHOR,
+  BLOCKER_TOUCH_START_ANCHOR,
   blockerAppIconTarget,
   blockerAppOpen,
   blockerCaretOn,
@@ -217,11 +217,11 @@ export const BLOCKING_CURSOR: WelcomeCursorScript = [
 ];
 
 /**
- * The phone's touch: it waits above the dock, taps Egogram's icon each time it is opened, and once Egogram opens as
- * usual after the event drags its feed up once, holding it still before it lifts.
+ * The phone's touch: it waits below and right of Egogram's icon, moves onto it to tap it each time it is opened, and
+ * once Egogram opens as usual after the event drags its feed up once, holding it still before it lifts.
  */
 export const BLOCKING_TOUCH: WelcomeCursorScript = [
-  cursorRest(BLOCKER_CURSOR_TARGETS.dock, 0, { anchor: BLOCKER_TOUCH_REST_ANCHOR }),
+  cursorRest(blockerAppIconTarget("egogram"), 0, { anchor: BLOCKER_TOUCH_START_ANCHOR }),
   ...[B.egogramTap, B.retryTap, B.retryAgainTap, B.egogramAgainTap].map((tap) => cursorClick(blockerAppIconTarget("egogram"), tap)),
   ...cursorSwipes(BLOCKER_CURSOR_TARGETS.feedClip, BLOCKER_CURSOR_TARGETS.feed, BLOCKING_EGOGRAM_DRAGS, {
     anchor: BLOCKER_FEED_SWIPE_ANCHOR,

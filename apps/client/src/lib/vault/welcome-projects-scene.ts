@@ -4,7 +4,7 @@
  * and a Pomodoro are picked, a playlist is picked for each phase, and the settings are saved and closed, the settings
  * scrolling each control into view before its tap. Then in the Calendar, an event is dragged out and its panel opens,
  * where picking the Novel project gives the event every default just set: its name, color, length, Pomodoro, and
- * playlists. The Music section opens on them, and the event is saved.
+ * playlists, and the event is saved.
  */
 
 import {
@@ -32,7 +32,6 @@ import {
   FILM_SHEET_RISE_MS,
   filmCaretOn,
   filmDayRails,
-  filmPress,
   filmSpan,
   filmTap,
   filmTyped,
@@ -202,14 +201,9 @@ export const PROJECTS_BEATS = {
   projectTap: 33290,
   groupTap: 34390,
   projectPick: 35490,
-  /** On the phone, a drag on the sheet's grabber takes it from its peek to its full height. */
-  sheetDragStart: 36440,
-  sheetDragEnd: 36990,
-  /** A tap on the Music section's header opens it on the project's playlists. */
-  musicTap: 37740,
-  /** Save saves the event and closes the panel. */
-  eventSaveTap: 39440,
-  end: 40840,
+  /** Once the event shows the project's defaults, Save saves the event and closes the panel. */
+  eventSaveTap: 37290,
+  end: 38690,
 } as const;
 
 const B = PROJECTS_BEATS;
@@ -217,8 +211,8 @@ const B = PROJECTS_BEATS;
 /** How long the last frame rests before the scene starts over. */
 export const PROJECTS_END_HOLD_MS = 900;
 
-/** The frame shown as a still with reduced motion: the event with every project default, its Music section open. */
-export const PROJECTS_STILL = B.musicTap + 1200;
+/** The frame shown as a still with reduced motion: the event with every project default, before Save. */
+export const PROJECTS_STILL = B.projectPick + 1000;
 
 /** The Calendar event, in minutes of the day: the length it is dragged out to, before the project's default replaces it. */
 export const PROJECTS_EVENT = { start: 10 * 60, drawnEnd: 11 * 60 } as const;
@@ -235,13 +229,6 @@ export const PROJECTS_RAIL: FilmRail = filmDayRails([
 export const PROJECTS_CLOCK = PROJECTS_EVENT.start - 20;
 /** How long a list cell or a picked option shows as hovered before its tap lands, as the pointer rests on it. */
 export const PROJECTS_HOVER_LEAD_MS = 420;
-/**
- * How long the Music section takes to open, as the event sheet slides a section open. The panel's body scrolls it into
- * view over the same time and curve, so the two read as one motion.
- */
-const SECTION_OPEN_MS = 360;
-/** How long the finger rests on the grabber before the sheet follows it. */
-const DRAG_LAND_MS = 160;
 
 /** A scroll of the settings that brings a control into view: the drags a phone's finger makes, and the desktop wheel's span. */
 export interface ProjectsSettingsScroll {
@@ -464,10 +451,9 @@ export function projectsEventPanelFrame(
   playlist: (key: MusicScenePlaylist) => { icon: string; name: string },
 ): WelcomeEventPanelFrame {
   const picked = projectsEventPicked(elapsed);
-  const opened = easeInOutCubic(filmSpan(elapsed, B.musicTap, B.musicTap + SECTION_OPEN_MS));
   return {
     sheetRise: 1 - (1 - filmSpan(elapsed, B.panelOpen, B.panelOpen + FILM_SHEET_RISE_MS)) ** 3,
-    sheetExpand: easeInOutCubic(filmSpan(elapsed, B.sheetDragStart, B.sheetDragEnd)),
+    sheetExpand: 0,
     pane: projectPane(elapsed),
     picked,
     typed: picked ? eventName : "",
@@ -478,21 +464,21 @@ export function projectsEventPanelFrame(
       group: filmTap(elapsed, B.groupTap),
       projectPick: filmTap(elapsed, B.projectPick),
       title: 0,
-      sheetDrag: filmPress(elapsed, B.sheetDragStart - DRAG_LAND_MS, B.sheetDragEnd),
-      music: filmTap(elapsed, B.musicTap),
+      sheetDrag: 0,
+      music: 0,
       save: filmTap(elapsed, B.eventSaveTap),
     },
     preset: picked ? PROJECTS_PRESET : FILM_DEFAULT_PRESET,
     music: {
       enabled: picked,
-      expanded: opened,
+      expanded: 0,
       rows: PROJECTS_PHASES.map((phase) => {
         const { icon, name } = playlist(PROJECTS_PLAYLISTS[phase]);
         return { phase, playlistIcon: icon, playlistName: name, chosen: picked, touch: 0 };
       }),
       picker: null,
     },
-    scroll: opened,
+    scroll: 0,
   };
 }
 
@@ -597,7 +583,7 @@ const CREATE_STOPS: readonly WelcomeCursorStop[] = [
 /**
  * The desktop pointer's path through the scene: it goes through the settings, clicks the Calendar's tab, drags the
  * event out in the Calendar, picks Novel in its panel, hovering Personal to show its projects as the desktop picker
- * does, opens its Music section, and saves it.
+ * does, and saves it.
  */
 export const PROJECTS_CURSOR: WelcomeCursorScript = [
   ...SETTINGS_STOPS,
@@ -606,7 +592,6 @@ export const PROJECTS_CURSOR: WelcomeCursorScript = [
   cursorClick("panel-project", B.projectTap, { after: B.panelOpen }),
   cursorRest("panel-group", B.groupTap),
   cursorClick("panel-project-pick", B.projectPick),
-  cursorClick("panel-music", B.musicTap, { anchor: [0.25, 0.5] }),
   cursorClick("panel-save", B.eventSaveTap),
 ];
 
@@ -616,8 +601,8 @@ export const PROJECTS_PHONE_CALENDAR_TAB_TARGET = "phone-tab-calendar";
 /**
  * The phone's touch, which moves, rests, and presses as the desktop pointer does: it goes through the settings, out of
  * view at the keyboard while the event name is typed, taps the Calendar's tab in the tab bar, drags the event out, and
- * once the event sheet has risen taps the project trigger, the Personal group, and Novel. It then drags the sheet's grabber up to the sheet's full height, opens the Music section,
- * and saves the event.
+ * once the event sheet has risen taps the project trigger, the Personal group, and Novel, and saves the event from the
+ * sheet at its peek.
  */
 export const PROJECTS_TOUCH: WelcomeCursorScript = [
   ...SETTINGS_TOUCH_STOPS,
@@ -626,14 +611,5 @@ export const PROJECTS_TOUCH: WelcomeCursorScript = [
   cursorClick("panel-project", B.projectTap, { after: B.panelOpen + FILM_SHEET_RISE_MS }),
   cursorClick("panel-group", B.groupTap, { after: B.projectTap, anchor: [0.4, 0.5] }),
   cursorClick("panel-project-pick", B.projectPick, { after: B.groupTap, anchor: [0.4, 0.5] }),
-  cursorRest("panel-grabber", B.sheetDragStart - DRAG_LAND_MS),
-  {
-    target: "panel-grabber",
-    depart: B.sheetDragStart,
-    arrive: B.sheetDragStart,
-    follow: true,
-    press: { start: B.sheetDragStart - DRAG_LAND_MS, end: B.sheetDragEnd },
-  },
-  cursorClick("panel-music", B.musicTap, { anchor: [0.25, 0.5], after: B.sheetDragEnd }),
   cursorClick("panel-save", B.eventSaveTap),
 ];

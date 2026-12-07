@@ -303,14 +303,15 @@ describe("welcome projects scene", () => {
     expect(after.pane).toBeNull();
   });
 
-  it("shows the event with every project default in its still frame, its Music section open, before Save", () => {
+  it("shows the event with every project default in its still frame, before Save", () => {
     const playlist = (key: string) => ({ icon: key, name: key });
     expect(PROJECTS_STILL).toBeLessThan(B.eventSaveTap - FILM_TAP_MS);
     expect(projectsPanelOpen(PROJECTS_STILL)).toBe(true);
     expect(projectsEventMinutes(PROJECTS_STILL)).toBe(PROJECTS_DEFAULT_MINUTES);
     const frame = projectsEventPanelFrame(PROJECTS_STILL, NAME, playlist);
     expect(frame.picked).toBe(true);
-    expect(frame.music?.expanded).toBe(1);
+    expect(frame.music).toMatchObject({ enabled: true, expanded: 0 });
+    expect(frame.sheetExpand).toBe(0);
     expect(projectsDefaultColor(PROJECTS_STILL)).toBe(PROJECTS_COLOR);
     expect(projectsDefaultPreset(PROJECTS_STILL)).toBe(PROJECTS_PRESET);
   });
@@ -336,7 +337,6 @@ describe("welcome projects scene", () => {
       [PROJECTS_CALENDAR_TAB_TARGET, B.calendarTap],
       ["panel-project", B.projectTap],
       ["panel-project-pick", B.projectPick],
-      ["panel-music", B.musicTap],
       ["panel-save", B.eventSaveTap],
     ]);
     for (const stop of clicks) {
@@ -409,14 +409,12 @@ describe("welcome projects scene", () => {
         ["panel-project", B.projectTap],
         ["panel-group", B.groupTap],
         ["panel-project-pick", B.projectPick],
-        ["panel-music", B.musicTap],
         ["panel-save", B.eventSaveTap],
       ]);
       expect(taps[0].depart).toBeGreaterThanOrEqual(B.panelOpen + FILM_SHEET_RISE_MS);
-      expect(taps[3].depart).toBeGreaterThanOrEqual(B.sheetDragEnd);
     });
 
-    it("presses exactly as the phone's taps, the settings' drags, and the sheet's drag show, outside the drag that draws the event", () => {
+    it("presses exactly as the phone's taps and the settings' drags show, outside the drag that draws the event", () => {
       const swipes = expectSwipes(PROJECTS_TOUCH, SETTINGS_SWIPES);
       for (const elapsed of moments()) {
         if (elapsed >= B.createStart - PROJECTS_CREATE_PRESS_MS && elapsed <= B.createEnd) continue;
@@ -429,9 +427,13 @@ describe("welcome projects scene", () => {
       }
     });
 
-    it("holds the sheet's grabber and follows it up while it drags the sheet to its full height", () => {
-      for (const elapsed of [B.sheetDragStart, (B.sheetDragStart + B.sheetDragEnd) / 2]) {
-        expect(welcomeCursorFrame(PROJECTS_TOUCH, elapsed)).toMatchObject({ pressed: 1, shown: 1, to: { target: "panel-grabber", follow: true } });
+    it("never drags the sheet's grabber or opens the Music section, saving the event from the sheet at its peek", () => {
+      expect(PROJECTS_TOUCH.some((stop) => stop.target === "panel-grabber" || stop.target === "panel-music")).toBe(false);
+      for (const elapsed of moments()) {
+        const frame = projectsEventPanelFrame(elapsed, NAME, () => ({ icon: "music", name: "List" }));
+        expect(frame.sheetExpand).toBe(0);
+        expect(frame.music?.expanded).toBe(0);
+        expect(frame.scroll).toBe(0);
       }
     });
   });

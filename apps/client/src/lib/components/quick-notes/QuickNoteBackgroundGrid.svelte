@@ -84,7 +84,7 @@
       }}
     >
       {#if option !== null}
-        <QuickNoteBackgroundArt design={option} preview />
+        <QuickNoteBackgroundArt design={option} {colors} preview />
       {/if}
       {#if picked}
         <span class="flex size-6 items-center justify-center rounded-full bg-current/15">

@@ -93,7 +93,7 @@
   class="quick-note-card group relative isolate overflow-hidden rounded-xl"
   style={surfaceStyle}
 >
-  {#if note.background}<QuickNoteBackgroundArt design={note.background} />{/if}
+  {#if note.background}<QuickNoteBackgroundArt design={note.background} {colors} />{/if}
   <!-- The focus ring is drawn over the images, which would otherwise cover an inset ring. -->
   <button
     type="button"

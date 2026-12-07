@@ -15,15 +15,20 @@ export const QUICK_NOTE_CHECKLIST_ITEM_MAX_CHARS = 2_000;
 export const QUICK_NOTE_IMAGE_MAX_BYTES = 25 * 1024 * 1024;
 /** Designs a note may draw behind its content, in the order the picker offers them. */
 export const QUICK_NOTE_BACKGROUNDS = Object.freeze([
-  "dots",
-  "grid",
   "waves",
   "hills",
+  "clouds",
+  "dots",
+  "contours",
   "leaves",
   "stars",
+  "mountains",
+  "beach",
+  "city",
+  "food",
+  "groceries",
+  "music",
   "confetti",
-  "shapes",
-  "clouds",
 ] as const);
 
 export type QuickNoteBackground = (typeof QUICK_NOTE_BACKGROUNDS)[number];

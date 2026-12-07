@@ -430,7 +430,7 @@
   {@const trip = live ? tripProgress(card.key) : 0}
   {@const shown = live && !mobileShell && actionsShown(card.key)}
   <div class="relative isolate overflow-hidden rounded-xl" style:background-color={colors.bg} style:color={colors.text} data-scene-hover={live ? `card:${card.key}` : undefined}>
-    {#if card.background}<QuickNoteBackgroundArt design={card.background} />{/if}
+    {#if card.background}<QuickNoteBackgroundArt design={card.background} {colors} />{/if}
     <span class={cn("block px-3.5 pt-3", mobileShell ? "pb-3" : "pb-2")}>
       {#if card.tag}
         <span class="flex max-w-full flex-wrap items-center gap-1 pb-1.5">{@render badge(tagName(card.tag))}</span>

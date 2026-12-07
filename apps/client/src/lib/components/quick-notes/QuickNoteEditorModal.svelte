@@ -1151,7 +1151,7 @@
     ondragleave={handleDragLeave}
     ondrop={handleDrop}
   >
-    {#if background}<QuickNoteBackgroundArt design={background} />{/if}
+    {#if background}<QuickNoteBackgroundArt design={background} {colors} />{/if}
     {#if mobileLayout}
       <!-- Phones close the note with the back arrow at the top, beside the note's own actions, as Android Back does. -->
       <header class="mx-auto flex w-full max-w-3xl shrink-0 items-center gap-2 px-3 pt-2 pb-1">

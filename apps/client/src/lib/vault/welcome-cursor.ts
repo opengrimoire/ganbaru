@@ -233,15 +233,15 @@ export interface WelcomeSwipeDrag {
 
 /**
  * The drags a phone's finger makes for one scroll, the first pressing down at `start`: each grips the content, drags it
- * for {@link WELCOME_TOUCH_DRAG_MS}, holds still, and lifts. Between drags, the finger travels back to where it started
- * and pauses before it presses again. Prefer fewer drags; use more only for a scroll longer than one comfortable stroke.
+ * for `moveMs`, holds still, and lifts. Between drags, the finger travels back to where it started and pauses before it
+ * presses again. Prefer fewer drags; use more only for a scroll longer than one stroke fits; see {@link welcomeSwipeFit}.
  */
-export function welcomeSwipeDrags(start: number, count: number): WelcomeSwipeDrag[] {
+export function welcomeSwipeDrags(start: number, count: number, moveMs = WELCOME_TOUCH_DRAG_MS): WelcomeSwipeDrag[] {
   const drags: WelcomeSwipeDrag[] = [];
   let pressStart = start;
   for (let index = 0; index < count; index += 1) {
     const moveStart = pressStart + WELCOME_TOUCH_SWIPE_GRIP_MS;
-    const moveEnd = moveStart + WELCOME_TOUCH_DRAG_MS;
+    const moveEnd = moveStart + moveMs;
     const pressEnd = moveEnd + WELCOME_TOUCH_SWIPE_SETTLE_MS;
     drags.push({ press: { start: pressStart, end: pressEnd }, move: { start: moveStart, end: moveEnd } });
     pressStart = pressEnd + WELCOME_TOUCH_SWIPE_RETURN_MS + WELCOME_TOUCH_SWIPE_PAUSE_MS;
@@ -249,11 +249,65 @@ export function welcomeSwipeDrags(start: number, count: number): WelcomeSwipeDra
   return drags;
 }
 
-/** How long `count` drags take, from the first press to the last lift; see {@link welcomeSwipeDrags}. */
-export function welcomeSwipeLength(count: number): number {
+/** How long `count` drags of `moveMs` each take, from the first press to the last lift; see {@link welcomeSwipeDrags}. */
+export function welcomeSwipeLength(count: number, moveMs = WELCOME_TOUCH_DRAG_MS): number {
   if (count <= 0) return 0;
-  const drag = WELCOME_TOUCH_SWIPE_GRIP_MS + WELCOME_TOUCH_DRAG_MS + WELCOME_TOUCH_SWIPE_SETTLE_MS;
+  const drag = WELCOME_TOUCH_SWIPE_GRIP_MS + moveMs + WELCOME_TOUCH_SWIPE_SETTLE_MS;
   return count * drag + (count - 1) * (WELCOME_TOUCH_SWIPE_RETURN_MS + WELCOME_TOUCH_SWIPE_PAUSE_MS);
+}
+
+/**
+ * The longest stroke one drag covers in {@link WELCOME_TOUCH_DRAG_MS}, in logical pixels. A longer stroke takes longer
+ * at the same pace, and a shorter one keeps that time, so no drag moves faster than this pace.
+ */
+export const WELCOME_TOUCH_DRAG_PX = 320;
+
+/**
+ * How far a phone's finger keeps from the edges of what it scrolls, in logical pixels: its radius and a little room, so
+ * the whole fingertip stays over the content it drags.
+ */
+export const WELCOME_TOUCH_SWIPE_MARGIN_PX = WELCOME_TOUCH_SIZE_PX / 2 + 8;
+
+/** How a phone's finger scrolls content a distance: how many drags, how far each moves it, and how long each moves. */
+export interface WelcomeSwipeFit {
+  count: number;
+  /** How far each drag moves the content and the finger with it, in logical pixels. */
+  step: number;
+  moveMs: number;
+}
+
+/** Where a phone's finger presses to swipe, and the room it has: what it scrolls and where it presses on it. */
+export interface WelcomeSwipeRoom {
+  /** The visible length of what the finger scrolls along the scroll's direction, in logical pixels. */
+  extent: number;
+  /** Where along that length the finger presses, as a fraction from its start. */
+  anchor: number;
+  /**
+   * Whether the scroll goes forward, down or right, so the finger drags toward the start edge, up or left. Otherwise it
+   * drags toward the end edge.
+   */
+  forward: boolean;
+}
+
+/**
+ * How far one drag reaches from where the finger presses before it would come within {@link WELCOME_TOUCH_SWIPE_MARGIN_PX}
+ * of the edge it drags toward, and at least a pixel.
+ */
+export function welcomeSwipeRoom({ extent, anchor, forward }: WelcomeSwipeRoom): number {
+  const start = anchor * extent;
+  return Math.max(1, forward ? start - WELCOME_TOUCH_SWIPE_MARGIN_PX : extent - WELCOME_TOUCH_SWIPE_MARGIN_PX - start);
+}
+
+/**
+ * How a phone's finger scrolls content by `distance` in `room`: as few equal drags as keep the finger within the room's
+ * margins, since the content moves exactly as far as the finger does, each moving for {@link WELCOME_TOUCH_DRAG_MS} or
+ * longer when its stroke is longer than {@link WELCOME_TOUCH_DRAG_PX}. No distance needs no drag.
+ */
+export function welcomeSwipeFit(distance: number, room: WelcomeSwipeRoom): WelcomeSwipeFit {
+  if (!(distance > 0)) return { count: 0, step: 0, moveMs: WELCOME_TOUCH_DRAG_MS };
+  const count = Math.max(1, Math.ceil(distance / welcomeSwipeRoom(room) - 1e-9));
+  const step = distance / count;
+  return { count, step, moveMs: Math.max(WELCOME_TOUCH_DRAG_MS, Math.round((WELCOME_TOUCH_DRAG_MS * step) / WELCOME_TOUCH_DRAG_PX)) };
 }
 
 /**

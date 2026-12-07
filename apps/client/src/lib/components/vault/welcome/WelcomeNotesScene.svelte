@@ -147,12 +147,23 @@
     notesSlashLineShown,
     notesSlashMenuOpen,
     notesSlashQuery,
+    NOTES_SWIPE_ANCHORS,
+    NOTES_TIMELINE,
+    notesTimeline,
     notesSubmenuScroll,
     type NotesSceneCharacter,
     type NotesSceneNavigatorItem,
     type NotesSceneRole,
     type NotesSceneRow,
+    type NotesScrollKey,
   } from "$lib/vault/welcome-notes-scene";
+  import {
+    welcomeSwipePlay,
+    welcomeTimelineBase,
+    welcomeTimelineScript,
+    type WelcomeScrollPlay,
+    type WelcomeTimeline,
+  } from "$lib/vault/welcome-timeline";
 
   /**
    * One frame of the welcome scene on Notes, drawn with the app's own surfaces: on the Novel project's Characters page,
@@ -162,14 +173,48 @@
    * the database switches to its Board view, which scrolls sideways to the new row's column. Back at the page's top, the
    * text context menu opens on its first line, and Quote under Paragraph turns the line into a quote. Last, the page's
    * place in the header opens the note navigator on the project's notes and folders, and the Worldbuilding folder shows
-   * what it holds. Every style is a function of `elapsed`, with no CSS transitions.
+   * what it holds. Every style is a function of `elapsed`, with no CSS transitions. `timeline` is how this layout plays
+   * the scene: a phone's finger swipes each scroll with as many drags as keep it inside what it scrolls.
    */
-  let { elapsed, width, height }: { elapsed: number; width: number; height: number } = $props();
+  let {
+    elapsed: realElapsed,
+    width,
+    height,
+    timeline = $bindable(NOTES_TIMELINE),
+  }: { elapsed: number; width: number; height: number; timeline?: WelcomeTimeline<NotesScrollKey> } = $props();
 
   const localization = getLocalization();
   const { t } = localization;
   const preferences = getPreferences();
   const mobileShell = BUILD_PLATFORM_PROFILE.shell === "mobile";
+
+  /**
+   * How this layout plays the scene. A phone's finger swipes the page, the board, and the submenu as far as each needs
+   * to go, in drags that keep it inside what it scrolls; the desktop wheel keeps the beats.
+   */
+  const played = $derived.by(() => {
+    if (!mobileShell) return NOTES_TIMELINE;
+    const plays: Partial<Record<NotesScrollKey, WelcomeScrollPlay>> = {};
+    if (pageLayout) {
+      const extent = pageLayout.viewport;
+      plays.pageDown = welcomeSwipePlay(pageTargetPx, { extent, anchor: NOTES_SWIPE_ANCHORS.pageDown[1], forward: true });
+      plays.pageBack = welcomeSwipePlay(pageTargetPx, { extent, anchor: NOTES_SWIPE_ANCHORS.pageBack[1], forward: false });
+    }
+    if (boardLayout) {
+      plays.board = welcomeSwipePlay(boardTargetPx, { extent: boardLayout.viewport, anchor: NOTES_SWIPE_ANCHORS.board[0], forward: true });
+    }
+    if (submenuLayout) {
+      plays.submenu = welcomeSwipePlay(submenuTargetPx, { extent: submenuLayout.viewport, anchor: NOTES_SWIPE_ANCHORS.submenu[1], forward: true });
+    }
+    return notesTimeline(plays);
+  });
+  /** The moment of the scene's beats this layout plays at the real `elapsed`. */
+  const elapsed = $derived(welcomeTimelineBase(played, realElapsed));
+  const cursorScript = $derived(welcomeTimelineScript(played, mobileShell ? NOTES_TOUCH : NOTES_CURSOR));
+
+  $effect(() => {
+    timeline = played;
+  });
 
   /** The title bar on desktop, or the phone's top bar, tall enough for its context switcher. */
   const TOP_BAR_H = mobileShell ? 48 : 36;
@@ -255,7 +300,7 @@
   /** The menu highlights its first item, as it does while nothing else is under the pointer. */
   const slashActiveKey = $derived(slashGroups[0]?.items[0]?.key);
 
-  const scroll = $derived(notesPageScroll(elapsed, mobileShell));
+  const scroll = $derived(notesPageScroll(realElapsed, mobileShell, played));
   const rowAdded = $derived(notesRowAdded(elapsed));
   const nameFocused = $derived(notesNameFocused(elapsed));
   const newName = $derived(t(`vaultSetup.notes.characters.${NOTES_NEW_CHARACTER}`));
@@ -265,12 +310,12 @@
   const newRole = $derived(notesNewRole(elapsed));
   const boardActive = $derived(notesBoardActive(elapsed));
   const boardShown = $derived(notesBoardShown(elapsed));
-  const boardScroll = $derived(notesBoardScroll(elapsed, mobileShell));
+  const boardScroll = $derived(notesBoardScroll(realElapsed, mobileShell, played));
   const quoteParts = $derived(notesQuoteParts(t("vaultSetup.notes.quote"), t("vaultSetup.notes.quoteWord")));
   const quoteLineType = $derived(notesQuoteLineType(elapsed));
   const contextOpen = $derived(notesContextMenuOpen(elapsed));
   const submenuOpen = $derived(notesContextSubmenuOpen(elapsed));
-  const submenuScroll = $derived(notesSubmenuScroll(elapsed, mobileShell));
+  const submenuScroll = $derived(notesSubmenuScroll(realElapsed, mobileShell, played));
   /** A long press selects the word it lands on, so a phone's menu offers what applies to a selection. */
   const contextHasSelection = mobileShell;
   const quoteWordSelected = $derived(mobileShell && notesQuoteWordSelected(elapsed));
@@ -286,7 +331,7 @@
   const columns = $derived(NOTES_ROLE_ORDER.map((role) => ({ role, cards: rows.filter((row) => row.role === role) })));
 
   /** Whether the desktop pointer has left the canvas, where it hovers the named parts under it. A phone's touch hovers nothing. */
-  const cursorAway = $derived(welcomeCursorFrame(NOTES_CURSOR, elapsed).away);
+  const cursorAway = $derived(welcomeCursorFrame(cursorScript, realElapsed).away);
   let cursorPoint = $state<WelcomeCursorPoint | null>(null);
   let hover = $state<readonly string[]>(WELCOME_NO_HOVER);
 
@@ -513,37 +558,38 @@
   });
 
   /**
-   * How far the page has scrolled: enough to keep the database in view below, but never past its top. A phone's finger
+   * How far the page scrolls down: enough to keep the database in view below, but never past its top. A phone's finger
    * swipes on past the least scroll by its reach of the page's height, while the database's top stays in view and the
    * page's end stays at or below the viewport's.
    */
-  const scrollPx = $derived.by(() => {
+  const pageTargetPx = $derived.by(() => {
     if (!pageLayout) return 0;
     const { viewport, content, top, bottom } = pageLayout;
     const high = Math.max(0, top - SCROLL_PAD_PX);
     const low = Math.min(high, Math.max(0, bottom + SCROLL_PAD_PX - viewport));
-    const target = mobileShell ? welcomeSwipeReach({ low, high: Math.max(low, Math.min(high, content - viewport)) }, 0, viewport) : low;
-    return target * scroll;
+    return mobileShell ? welcomeSwipeReach({ low, high: Math.max(low, Math.min(high, content - viewport)) }, 0, viewport) : low;
   });
+  const scrollPx = $derived(pageTargetPx * scroll);
 
   /**
-   * How far the board has scrolled sideways: enough to show the new row's column in full, or to its start on a phone,
-   * where a swipe settles on a column, but never past the last column.
+   * How far the board scrolls sideways: enough to show the new row's column in full, or to its start on a phone, where a
+   * swipe settles on a column, but never past the last column.
    */
-  const boardScrollPx = $derived.by(() => {
+  const boardTargetPx = $derived.by(() => {
     if (!boardLayout) return 0;
     const { viewport, content, left, right } = boardLayout;
     const target = mobileShell ? left : Math.max(0, right - viewport);
-    return Math.min(target, Math.max(0, content - viewport)) * boardScroll;
+    return Math.min(target, Math.max(0, content - viewport));
   });
+  const boardScrollPx = $derived(boardTargetPx * boardScroll);
 
-  /** How far the Paragraph submenu has scrolled: enough to show Quote in full with the list's padding below it, and none when it already shows. */
-  const submenuScrollPx = $derived.by(() => {
+  /** How far the Paragraph submenu scrolls: enough to show Quote in full with the list's padding below it, and none when it already shows. */
+  const submenuTargetPx = $derived.by(() => {
     if (!submenuLayout) return 0;
     const { viewport, content, quoteBottom } = submenuLayout;
-    const target = Math.max(0, quoteBottom + SUBMENU_SCROLL_PAD_PX - viewport);
-    return Math.min(target, Math.max(0, content - viewport)) * submenuScroll;
+    return Math.min(Math.max(0, quoteBottom + SUBMENU_SCROLL_PAD_PX - viewport), Math.max(0, content - viewport));
   });
+  const submenuScrollPx = $derived(submenuTargetPx * submenuScroll);
 
   /** The open role menu's place, below its cell when it fits there and above it otherwise. */
   const menuPlace = $derived.by(() => {
@@ -1227,8 +1273,8 @@
     {/if}
 
     <WelcomeCursor
-      script={mobileShell ? NOTES_TOUCH : NOTES_CURSOR}
-      {elapsed}
+      script={cursorScript}
+      elapsed={realElapsed}
       width={canvasW}
       kind={mobileShell ? "touch" : "pointer"}
       bind:position={cursorPoint}

@@ -69,11 +69,11 @@ export interface CanvasPlace {
 }
 
 /**
- * How far the list has scrolled sideways: until the added task's status is in view, then on until its priority is.
- * `listScroll` holds each scroll's progress from 0 to 1. A phone's finger, with `touch`, swipes each scroll at least
- * its reach of the list's width when that keeps the cell in view, as a person's stroke goes past the least it needs.
+ * Where the list rests sideways once each scroll is done: with the added task's status in view, then with its priority
+ * in view. A phone's finger, with `touch`, swipes each scroll at least its reach of the list's width when that keeps the
+ * cell in view, as a person's stroke goes past the least it needs.
  */
-export function projectsListScrollPx(listLayout: ListLayout, listScroll: { status: number; priority: number }, touch = false): number {
+export function projectsListScrollTargets(listLayout: ListLayout, touch = false): { status: number; priority: number } {
   const { viewportWidth } = listLayout;
   const maxScroll = Math.max(0, listLayout.contentWidth - viewportWidth);
   const clamp = (value: number) => Math.min(maxScroll, Math.max(0, value));
@@ -81,9 +81,17 @@ export function projectsListScrollPx(listLayout: ListLayout, listScroll: { statu
     const low = Math.max(from, clamp(cell.left + cell.width + CELL_SCROLL_PAD - viewportWidth));
     return touch ? welcomeSwipeReach({ low, high: clamp(cell.left - CELL_SCROLL_PAD) }, from, viewportWidth) : low;
   };
-  const statusTarget = target(listLayout.status, 0);
-  const priorityTarget = target(listLayout.priority, statusTarget);
-  return statusTarget * listScroll.status + (priorityTarget - statusTarget) * listScroll.priority;
+  const status = target(listLayout.status, 0);
+  return { status, priority: target(listLayout.priority, status) };
+}
+
+/**
+ * How far the list has scrolled sideways: until the added task's status is in view, then on until its priority is.
+ * `listScroll` holds each scroll's progress from 0 to 1; see {@link projectsListScrollTargets}.
+ */
+export function projectsListScrollPx(listLayout: ListLayout, listScroll: { status: number; priority: number }, touch = false): number {
+  const targets = projectsListScrollTargets(listLayout, touch);
+  return targets.status * listScroll.status + (targets.priority - targets.status) * listScroll.priority;
 }
 
 /**

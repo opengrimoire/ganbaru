@@ -236,7 +236,7 @@ describe("welcome blocking scene", () => {
 
     it("drags Egogram's feed after the event only once the app has opened, by one stroke that settles before the scene ends", () => {
       const feed = BLOCKING_TOUCH.at(-1);
-      expect(feed).toMatchObject({ target: BLOCKER_CURSOR_TARGETS.openApp, holds: BLOCKER_CURSOR_TARGETS.feed });
+      expect(feed).toMatchObject({ target: BLOCKER_CURSOR_TARGETS.feedClip, holds: BLOCKER_CURSOR_TARGETS.feed });
       expect(feed?.depart).toBeGreaterThanOrEqual(B.egogramAgainTap);
       expect(blockingPhoneApp(feed?.arrive ?? 0)).toMatchObject({ app: "egogram", open: 1, dragged: 0 });
       expect(blockingPhoneApp(feed?.press?.end ?? 0)?.dragged).toBe(1);

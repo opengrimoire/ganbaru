@@ -222,7 +222,7 @@ export const BLOCKING_CURSOR: WelcomeCursorScript = [
 export const BLOCKING_TOUCH: WelcomeCursorScript = [
   cursorRest(BLOCKER_CURSOR_TARGETS.dock, 0, { anchor: BLOCKER_TOUCH_REST_ANCHOR }),
   ...[B.egogramTap, B.retryTap, B.retryAgainTap, B.egogramAgainTap].map((tap) => cursorClick(blockerAppIconTarget("egogram"), tap)),
-  ...cursorSwipes(BLOCKER_CURSOR_TARGETS.openApp, BLOCKER_CURSOR_TARGETS.feed, BLOCKING_EGOGRAM_DRAGS, {
+  ...cursorSwipes(BLOCKER_CURSOR_TARGETS.feedClip, BLOCKER_CURSOR_TARGETS.feed, BLOCKING_EGOGRAM_DRAGS, {
     anchor: BLOCKER_FEED_SWIPE_ANCHOR,
     after: B.egogramAgainTap,
   }),

@@ -12,7 +12,6 @@ import {
   cursorSwipes,
   WELCOME_CURSOR_SCROLL_OVERLAP_MS,
   welcomeSwipeDrags,
-  welcomeSwipeProgress,
   welcomeWheelSpan,
   type WelcomeCursorScript,
   type WelcomeCursorStop,
@@ -31,6 +30,14 @@ import {
   type ProjectsSceneStatus,
   type ProjectsSceneTaskEntry,
 } from "./welcome-projects-scene";
+import {
+  welcomeTimeline,
+  welcomeTimelineBase,
+  welcomeTimelineSwiped,
+  type WelcomeScrollPlay,
+  type WelcomeTimeline,
+  type WelcomeTimelineScroll,
+} from "./welcome-timeline";
 
 /** The cell menus the scene opens in the list: the added task's status and priority, and its first subtask's status. */
 export type TasksSceneCell = "status" | "subtaskStatus" | "priority";
@@ -110,6 +117,23 @@ export const TASKS_STATUS_DRAGS: readonly WelcomeSwipeDrag[] = welcomeSwipeDrags
 export const TASKS_PRIORITY_DRAGS: readonly WelcomeSwipeDrag[] = welcomeSwipeDrags(B.priorityScrollStart, 1);
 export const TASKS_STATUS_WHEEL: WelcomeCursorSpan = welcomeWheelSpan(TASKS_STATUS_DRAGS, LIST_WHEEL_MS);
 export const TASKS_PRIORITY_WHEEL: WelcomeCursorSpan = welcomeWheelSpan(TASKS_PRIORITY_DRAGS, LIST_WHEEL_MS);
+
+/** The list's scrolls: on to the added task's status, and on to its priority. */
+export type TasksScrollKey = "status" | "priority";
+
+/** The scene's scrolls in order, each spanning its one drag in the beats, which a layout plays as it needs. */
+export const TASKS_SCROLLS: readonly WelcomeTimelineScroll<TasksScrollKey>[] = [
+  { key: "status", span: TASKS_STATUS_DRAGS[0].press },
+  { key: "priority", span: TASKS_PRIORITY_DRAGS[0].press },
+];
+
+/** The scene's timeline as its beats lay it out; see {@link tasksTimeline}. */
+export const TASKS_TIMELINE: WelcomeTimeline<TasksScrollKey> = welcomeTimeline(B.end, TASKS_SCROLLS);
+
+/** The scene's timeline with each scroll played as `plays` says, as the scene's measured layout needs. */
+export function tasksTimeline(plays: Partial<Record<TasksScrollKey, WelcomeScrollPlay>>): WelcomeTimeline<TasksScrollKey> {
+  return welcomeTimeline(B.end, TASKS_SCROLLS, plays);
+}
 
 /** The tap that opens each cell menu and the tap that picks its option. */
 const CELL_TAPS: Readonly<Record<TasksSceneCell, { tap: number; pick: number }>> = {
@@ -205,13 +229,18 @@ export function tasksNewPriority(elapsed: number): ProjectsScenePriority {
 /**
  * How far the list has scrolled sideways, each from 0 to 1: `status` until the added task's status cell is in view,
  * then `priority` on until its priority cell is. With `touch`, a phone's finger drags it, so it moves only while the
- * finger does; otherwise the desktop wheel scrolls it.
+ * finger does; otherwise the desktop wheel scrolls it. `elapsed` is the time `timeline` plays the scene at.
  */
-export function tasksListScroll(elapsed: number, touch = false): { status: number; priority: number } {
-  if (touch) return { status: welcomeSwipeProgress(elapsed, TASKS_STATUS_DRAGS), priority: welcomeSwipeProgress(elapsed, TASKS_PRIORITY_DRAGS) };
+export function tasksListScroll(
+  elapsed: number,
+  touch = false,
+  timeline: WelcomeTimeline<TasksScrollKey> = TASKS_TIMELINE,
+): { status: number; priority: number } {
+  if (touch) return { status: welcomeTimelineSwiped(timeline, "status", elapsed), priority: welcomeTimelineSwiped(timeline, "priority", elapsed) };
+  const base = welcomeTimelineBase(timeline, elapsed);
   return {
-    status: easeInOutCubic(filmSpan(elapsed, TASKS_STATUS_WHEEL.start, TASKS_STATUS_WHEEL.end)),
-    priority: easeInOutCubic(filmSpan(elapsed, TASKS_PRIORITY_WHEEL.start, TASKS_PRIORITY_WHEEL.end)),
+    status: easeInOutCubic(filmSpan(base, TASKS_STATUS_WHEEL.start, TASKS_STATUS_WHEEL.end)),
+    priority: easeInOutCubic(filmSpan(base, TASKS_PRIORITY_WHEEL.start, TASKS_PRIORITY_WHEEL.end)),
   };
 }
 
@@ -266,11 +295,11 @@ export function tasksTouches(elapsed: number): TasksSceneTouches {
  * Where on the list a phone's finger presses to swipe it sideways: near its right edge, over its rows, so it drags left
  * a long way.
  */
-const LIST_SWIPE_ANCHOR: readonly [number, number] = [0.85, 0.35];
+export const TASKS_LIST_SWIPE_ANCHOR: readonly [number, number] = [0.85, 0.35];
 
 /** A phone finger's drags of the list sideways, leaving for the first as `wait` allows. */
 function listSwipe(drags: readonly WelcomeSwipeDrag[], wait: Pick<WelcomeSwipeOptions, "after" | "minTravel">): WelcomeSwipeStop[] {
-  return cursorSwipes("projects-list", PROJECTS_LIST_CONTENT_TARGET, drags, { anchor: LIST_SWIPE_ANCHOR, ...wait });
+  return cursorSwipes("projects-list", PROJECTS_LIST_CONTENT_TARGET, drags, { anchor: TASKS_LIST_SWIPE_ANCHOR, ...wait });
 }
 
 /**

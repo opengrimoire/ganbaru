@@ -178,7 +178,7 @@ describe("welcome limits scene", () => {
       expect(limitsPhoneApp(drags[0].arrive)).toMatchObject({ app: "egogram", open: 1, dragged: 0 });
       expect(LIMITS_EGOGRAM_DRAGS.at(-1)?.press.end).toBeLessThan(B.limitReached);
       for (let elapsed = drags[0].arrive; elapsed < B.limitReached; elapsed += 10) {
-        expect([BLOCKER_CURSOR_TARGETS.openApp, null], `at ${elapsed}`).toContain(welcomeCursorHovered(LIMITS_TOUCH, elapsed));
+        expect([BLOCKER_CURSOR_TARGETS.feedClip, null], `at ${elapsed}`).toContain(welcomeCursorHovered(LIMITS_TOUCH, elapsed));
         expect(welcomeCursorFrame(LIMITS_TOUCH, elapsed).shown, `at ${elapsed}`).toBe(1);
       }
       LIMITS_EGOGRAM_DRAGS.forEach((drag, index) => {

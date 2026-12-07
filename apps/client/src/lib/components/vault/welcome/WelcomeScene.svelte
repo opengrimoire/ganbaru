@@ -135,9 +135,16 @@
     }, SCENE_RESTART_FADE_MS + SCENE_RESTART_PAUSE_MS);
   }
 
+  /** Whether reduced motion shows the scene as a still, which follows the still's moment as the scene's layout settles. */
+  let reduced = $state(false);
+
+  $effect(() => {
+    if (reduced) elapsed = Math.min(duration, still ?? duration);
+  });
+
   onMount(() => {
     if (duration <= 0) return;
-    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) elapsed = Math.min(duration, still ?? duration);
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) reduced = true;
     else play(START_DELAY_MS);
     return stop;
   });

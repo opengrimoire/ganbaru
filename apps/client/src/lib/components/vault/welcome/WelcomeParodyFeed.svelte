@@ -82,7 +82,7 @@
       </div>
     {/if}
     <!-- The feed scrolls within its own clip, so it never shows above the header, in the phone's status bar. -->
-    <div class="min-h-0 flex-1 overflow-hidden" bind:clientHeight={clipHeight}>
+    <div class="min-h-0 flex-1 overflow-hidden" data-cursor={phone ? BLOCKER_CURSOR_TARGETS.feedClip : undefined} bind:clientHeight={clipHeight}>
       <div class="flex flex-col" data-cursor={phone ? BLOCKER_CURSOR_TARGETS.feed : undefined} style:transform={`translateY(${-offset}px)`}>
         {#if phoneEgogram}
           <!-- Your own story with its add badge, then the followed accounts' stories, the unseen ones ringed in color. -->

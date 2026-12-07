@@ -83,7 +83,11 @@ import {
   notesQuoteWordSelected,
   notesSubmenuScroll,
   notesTouches,
+  NOTES_SWIPE_ANCHORS,
+  notesTimeline,
+  type NotesScrollKey,
 } from "./welcome-notes-scene";
+import { welcomeSwipePlay, welcomeTimelineBase, welcomeTimelineReal, welcomeTimelineScript, welcomeTimelineSlot } from "./welcome-timeline";
 
 const B = NOTES_BEATS;
 const NAME = "Mateo";
@@ -503,6 +507,41 @@ describe("welcome notes scene", () => {
         const expected = Math.max(...Object.values(notesTouches(elapsed)), ...swipes.map((press) => filmPress(elapsed, press.start, press.end)));
         expect(welcomeCursorFrame(NOTES_TOUCH, elapsed).pressed, `at ${elapsed}`).toBeCloseTo(expected);
       }
+    });
+
+    describe("on a layout whose scrolls need more drags", () => {
+      const room = (anchor: number, forward: boolean) => ({ extent: 300, anchor, forward });
+      const timeline = notesTimeline({
+        pageDown: welcomeSwipePlay(600, room(NOTES_SWIPE_ANCHORS.pageDown[1], true)),
+        board: welcomeSwipePlay(500, room(NOTES_SWIPE_ANCHORS.board[0], true)),
+        pageBack: welcomeSwipePlay(600, room(NOTES_SWIPE_ANCHORS.pageBack[1], false)),
+        submenu: { kind: "skip" },
+      });
+      const script = welcomeTimelineScript(timeline, NOTES_TOUCH);
+      const slot = (key: NotesScrollKey) => welcomeTimelineSlot(timeline, key);
+      const back = (elapsed: number) => elapsed >= (slot("pageBack")?.real.start ?? 0);
+      const swipes: readonly WelcomeSwipeExpectation[] = [
+        { content: NOTES_PAGE_CONTENT_TARGET, drags: slot("pageDown")?.drags ?? [], scrolled: (elapsed) => (back(elapsed) ? 1 : notesPageScroll(elapsed, true, timeline)) },
+        { content: NOTES_BOARD_TRACK_TARGET, drags: slot("board")?.drags ?? [], scrolled: (elapsed) => notesBoardScroll(elapsed, true, timeline) },
+        { content: NOTES_PAGE_CONTENT_TARGET, drags: slot("pageBack")?.drags ?? [], scrolled: (elapsed) => (back(elapsed) ? 1 - notesPageScroll(elapsed, true, timeline) : 0) },
+      ];
+
+      it("splits each scroll into the drags its layout needs, and drops the submenu's when Quote already shows", () => {
+        expect(slot("pageDown")?.drags.length).toBeGreaterThan(1);
+        expect(slot("board")?.drags.length).toBeGreaterThan(1);
+        expect(welcomeCursorScriptOrdered(script)).toBe(true);
+        expectSwipes(script, swipes);
+        expect(notesSubmenuScroll(slot("submenu")?.real.start ?? 0, true, timeline)).toBe(1);
+      });
+
+      it("shifts the rest of the scene by the time its scrolls gain or lose", () => {
+        const shift = timeline.end - B.end;
+        expect(shift).toBe((slot("submenu")?.real.end ?? 0) - NOTES_SUBMENU_SCROLL.drags[0].press.end);
+        expect(welcomeTimelineBase(timeline, B.navStart + shift)).toBe(B.navStart);
+        const taps = script.filter((stop) => stop.press && !stop.holds).map((stop) => stop.press?.end);
+        const baseTaps = NOTES_TOUCH.filter((stop) => stop.press && !stop.holds).map((stop) => stop.press?.end ?? 0);
+        expect(taps).toEqual(baseTaps.map((tap) => welcomeTimelineReal(timeline, tap)));
+      });
     });
   });
 });

@@ -16,7 +16,6 @@ import {
   WELCOME_CURSOR_REST_MS,
   WELCOME_CURSOR_SCROLL_OVERLAP_MS,
   welcomeSwipeDrags,
-  welcomeSwipeProgress,
   welcomeWheelSpan,
   type WelcomeCursorScript,
   type WelcomeCursorStop,
@@ -40,6 +39,14 @@ import {
   type FilmRail,
 } from "./welcome-film";
 import type { MusicScenePlaylist } from "./welcome-music-scene";
+import {
+  welcomeTimeline,
+  welcomeTimelineBase,
+  welcomeTimelineSwiped,
+  type WelcomeScrollPlay,
+  type WelcomeTimeline,
+  type WelcomeTimelineScroll,
+} from "./welcome-timeline";
 import type { PomodoroPresetKey } from "$lib/pomodoro/rhythm";
 
 /** The default task statuses, by their localized name's key, in the order a new project seeds them. */
@@ -267,6 +274,21 @@ export const PROJECTS_SETTINGS_SCROLLS: readonly ProjectsSettingsScroll[] = [
   settingsScrollAt("long-break", B.longBreakScrollStart, CONTROL_WHEEL_MS),
 ];
 
+/** The scrolls of the settings, each spanning its one drag in the beats, which a layout plays as it needs. */
+export const PROJECTS_SETTINGS_TIMELINE_SCROLLS: readonly WelcomeTimelineScroll<ProjectsSettingsTarget>[] = PROJECTS_SETTINGS_SCROLLS.map(
+  ({ target, drags }) => ({ key: target, span: drags[0].press }),
+);
+
+/** The scene's timeline as its beats lay it out; see {@link projectsTimeline}. */
+export const PROJECTS_TIMELINE: WelcomeTimeline<ProjectsSettingsTarget> = welcomeTimeline(B.end, PROJECTS_SETTINGS_TIMELINE_SCROLLS);
+
+/** The scene's timeline with each settings scroll played as `plays` says, as the scene's measured layout needs. */
+export function projectsTimeline(
+  plays: Partial<Record<ProjectsSettingsTarget, WelcomeScrollPlay>>,
+): WelcomeTimeline<ProjectsSettingsTarget> {
+  return welcomeTimeline(B.end, PROJECTS_SETTINGS_TIMELINE_SCROLLS, plays);
+}
+
 /** The tap that opens each picker and the tap that picks its option. */
 const PICKER_TAPS: Readonly<Record<ProjectsScenePicker, { tap: number; pick: number }>> = {
   color: { tap: B.colorTap, pick: B.colorPick },
@@ -299,20 +321,28 @@ export function projectsSettingsOpen(elapsed: number): boolean {
  * Where the settings are scrolling: from the control the last scroll brought into view, or from the top when `from` is
  * null, to the control the current scroll brings into view, `progress` of the way from 0 to 1. Both are null before the
  * first scroll starts. The scene measures each control to turn this into pixels. With `touch`, a phone's finger drags
- * the settings, so they move only while the finger does; otherwise the desktop wheel scrolls them.
+ * the settings, so they move only while the finger does; otherwise the desktop wheel scrolls them. `elapsed` is the time
+ * `timeline` plays the scene at.
  */
-export function projectsSettingsScroll(elapsed: number, touch = false): {
+export function projectsSettingsScroll(
+  elapsed: number,
+  touch = false,
+  timeline: WelcomeTimeline<ProjectsSettingsTarget> = PROJECTS_TIMELINE,
+): {
   from: ProjectsSettingsTarget | null;
   to: ProjectsSettingsTarget | null;
   progress: number;
 } {
-  const started = PROJECTS_SETTINGS_SCROLLS.filter((scroll) => elapsed >= (scroll.drags[0]?.press.start ?? 0));
+  const base = welcomeTimelineBase(timeline, elapsed);
+  const started = PROJECTS_SETTINGS_SCROLLS.filter((scroll) => base >= (scroll.drags[0]?.press.start ?? 0));
   const current = started.at(-1);
   if (!current) return { from: null, to: null, progress: 0 };
   return {
     from: started.at(-2)?.target ?? null,
     to: current.target,
-    progress: touch ? welcomeSwipeProgress(elapsed, current.drags) : easeInOutCubic(filmSpan(elapsed, current.wheel.start, current.wheel.end)),
+    progress: touch
+      ? welcomeTimelineSwiped(timeline, current.target, elapsed)
+      : easeInOutCubic(filmSpan(base, current.wheel.start, current.wheel.end)),
   };
 }
 
@@ -536,7 +566,7 @@ const NAME_KEYBOARD = cursorKeyboard(B.nameTap, B.nameTypeEnd);
 const PICKERS = ["color", "duration", "pomodoro", ...PROJECTS_PHASES] as const satisfies readonly ProjectsScenePicker[];
 
 /** Where on the settings a phone's finger presses to swipe them: low, so the settings it drags up stay under it. */
-const SETTINGS_SWIPE_ANCHOR: readonly [number, number] = [0.6, 0.75];
+export const PROJECTS_SETTINGS_SWIPE_ANCHOR: readonly [number, number] = [0.6, 0.75];
 
 /** The settings' scroll that brings `target` into view. */
 function settingsScroll(target: ProjectsSettingsTarget): ProjectsSettingsScroll {
@@ -548,7 +578,7 @@ function settingsScroll(target: ProjectsSettingsTarget): ProjectsSettingsScroll 
 /** A phone finger's drags of the settings up through the scroll that brings `target` into view, leaving for the first as `wait` allows. */
 function settingsSwipe(target: ProjectsSettingsTarget, wait: Pick<WelcomeSwipeOptions, "after" | "minTravel">): WelcomeSwipeStop[] {
   return cursorSwipes("projects-settings-scroll", PROJECTS_SETTINGS_CONTENT_TARGET, settingsScroll(target).drags, {
-    anchor: SETTINGS_SWIPE_ANCHOR,
+    anchor: PROJECTS_SETTINGS_SWIPE_ANCHOR,
     ...wait,
   });
 }

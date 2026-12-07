@@ -35,6 +35,7 @@ export const BLOCKER_CURSOR_TARGETS = {
   dock: "blocker-dock",
   openApp: "blocker-open-app",
   feed: "blocker-feed",
+  feedClip: "blocker-feed-clip",
 } as const;
 
 /** The `data-cursor` name of `app`'s icon on the phone's home screen. */
@@ -209,7 +210,7 @@ export function blockerPageIn(elapsed: number, changes: readonly number[]): numb
 }
 
 /**
- * Where on the open app the phone's finger presses to swipe its feed, as a fraction of its box: centered and near its
- * bottom, so each drag up is a long stroke that stays on the screen.
+ * Where on the feed's clip the phone's finger presses to swipe the feed, as a fraction of its box: centered and near its
+ * bottom, so each drag up is a long stroke that stays over the feed.
  */
 export const BLOCKER_FEED_SWIPE_ANCHOR: readonly [number, number] = [0.5, 0.8];

@@ -122,6 +122,7 @@
   import {
     projectsCellMenuPlace,
     projectsListScrollPx,
+    projectsListScrollTargets,
     projectsPalettePlace,
     projectsSettingsOffsets,
     type Box,
@@ -135,6 +136,10 @@
     PROJECTS_COLOR,
     PROJECTS_CURSOR,
     PROJECTS_TOUCH,
+    PROJECTS_SETTINGS_SWIPE_ANCHOR,
+    PROJECTS_SETTINGS_TIMELINE_SCROLLS,
+    PROJECTS_TIMELINE,
+    projectsTimeline,
     PROJECTS_DEFAULT_MINUTES,
     PROJECTS_EVENT,
     PROJECTS_LIST_CONTENT_TARGET,
@@ -181,6 +186,9 @@
     TASKS_CELL_TARGETS,
     TASKS_CURSOR,
     TASKS_TOUCH,
+    TASKS_LIST_SWIPE_ANCHOR,
+    TASKS_TIMELINE,
+    tasksTimeline,
     TASKS_NEW_PRIORITY,
     TASKS_NEW_STATUS,
     TASKS_NEW_TASK,
@@ -204,6 +212,13 @@
     tasksSubtaskStatus,
     type TasksSceneCell,
   } from "$lib/vault/welcome-tasks-scene";
+  import {
+    welcomeSwipePlay,
+    welcomeTimelineBase,
+    welcomeTimelineScript,
+    type WelcomeScrollPlay,
+    type WelcomeTimeline,
+  } from "$lib/vault/welcome-timeline";
 
   /**
    * One frame of a welcome scene on the Novel project, drawn with the app's own surfaces. With `part` on `defaults`,
@@ -212,13 +227,54 @@
    * control scrolled into view before its tap. In the Calendar, an event is then dragged out, and picking Novel in its
    * panel gives it every default just saved. With `part` on `tasks`, a task is typed into the list's add row and added,
    * expanded, and given two subtasks from its add-subtask row, then its status and priority are changed from their cells'
-   * menus. Every style is a function of `elapsed`, with no CSS transitions.
+   * menus. Every style is a function of `elapsed`, with no CSS transitions. `timeline` is how this layout plays the part:
+   * a phone's finger swipes each scroll with as many drags as keep it inside what it scrolls.
    */
-  let { part, elapsed, width, height }: { part: WelcomeProjectsScenePart; elapsed: number; width: number; height: number } = $props();
+  let {
+    part,
+    elapsed: realElapsed,
+    width,
+    height,
+    timeline = $bindable(part === "tasks" ? TASKS_TIMELINE : PROJECTS_TIMELINE),
+  }: { part: WelcomeProjectsScenePart; elapsed: number; width: number; height: number; timeline?: WelcomeTimeline } = $props();
+
+  /**
+   * How this layout plays each part. A phone's finger swipes the list and the settings as far as each scroll needs to
+   * go, in drags that keep it inside what it scrolls; the desktop wheel keeps the beats.
+   */
+  const tasksPlayed = $derived.by(() => {
+    if (!mobileShell || !listLayout) return TASKS_TIMELINE;
+    const { status, priority } = projectsListScrollTargets(listLayout, mobileShell);
+    const room = { extent: listLayout.viewportWidth, anchor: TASKS_LIST_SWIPE_ANCHOR[0], forward: true };
+    return tasksTimeline({ status: welcomeSwipePlay(status, room), priority: welcomeSwipePlay(priority - status, room) });
+  });
+  const defaultsPlayed = $derived.by(() => {
+    const offsets = settingsOffsets;
+    if (!mobileShell || !offsets || !settingsLayout) return PROJECTS_TIMELINE;
+    const extent = settingsLayout.viewport.height;
+    let previous = 0;
+    const plays: Partial<Record<ProjectsSettingsTarget, WelcomeScrollPlay>> = {};
+    for (const { key } of PROJECTS_SETTINGS_TIMELINE_SCROLLS) {
+      const next = offsets[key];
+      plays[key] = welcomeSwipePlay(Math.abs(next - previous), { extent, anchor: PROJECTS_SETTINGS_SWIPE_ANCHOR[1], forward: next >= previous });
+      previous = next;
+    }
+    return projectsTimeline(plays);
+  });
+  const played = $derived<WelcomeTimeline>(part === "tasks" ? tasksPlayed : defaultsPlayed);
+  /** The moment of the part's beats this layout plays at the real `elapsed`. */
+  const elapsed = $derived(welcomeTimelineBase(played, realElapsed));
+
+  $effect(() => {
+    timeline = played;
+  });
 
   /** The time into each part's timeline: the part not shown stays at its start, where none of its moments has happened. */
   const defaultsElapsed = $derived(part === "defaults" ? elapsed : 0);
   const tasksElapsed = $derived(part === "tasks" ? elapsed : 0);
+  /** The real time into each part, which its scrolls follow as its timeline plays them. */
+  const realDefaultsElapsed = $derived(part === "defaults" ? realElapsed : 0);
+  const realTasksElapsed = $derived(part === "tasks" ? realElapsed : 0);
 
   const localization = getLocalization();
   const { t } = localization;
@@ -334,7 +390,7 @@
   const taskAdded = $derived(tasksAdded(tasksElapsed));
   const newStatus = $derived(tasksNewStatus(tasksElapsed));
   const newPriority = $derived(tasksNewPriority(tasksElapsed));
-  const listScroll = $derived(tasksListScroll(tasksElapsed, mobileShell));
+  const listScroll = $derived(tasksListScroll(realTasksElapsed, mobileShell, tasksPlayed));
   const cellMenu = $derived(tasksCellMenu(tasksElapsed));
   const taskExpanded = $derived(tasksExpanded(tasksElapsed));
   /** The subtasks added so far, with the statuses they have so far. */
@@ -346,9 +402,11 @@
   );
   const subtaskAddActive = $derived(tasksSubtaskAddActive(tasksElapsed));
   /** The part's pointer, or the phone's touch, and the place the pointer rests on, as a hover sees it. A touch hovers nothing. */
-  const cursorScript = $derived(part === "tasks" ? (mobileShell ? TASKS_TOUCH : TASKS_CURSOR) : mobileShell ? PROJECTS_TOUCH : PROJECTS_CURSOR);
-  const cursorHovered = $derived(mobileShell ? null : welcomeCursorHovered(cursorScript, elapsed));
-  const cursorAway = $derived(welcomeCursorFrame(cursorScript, elapsed).away);
+  const cursorScript = $derived(
+    welcomeTimelineScript(played, part === "tasks" ? (mobileShell ? TASKS_TOUCH : TASKS_CURSOR) : mobileShell ? PROJECTS_TOUCH : PROJECTS_CURSOR),
+  );
+  const cursorHovered = $derived(mobileShell ? null : welcomeCursorHovered(cursorScript, realElapsed));
+  const cursorAway = $derived(welcomeCursorFrame(cursorScript, realElapsed).away);
   /** The list row and cell a pointer hovers, by their `data-scene-row` and `data-scene-cell` names. */
   interface ListHover {
     row: string | null;
@@ -368,7 +426,7 @@
   const chevronTurn = $derived(tasksChevronTurn(tasksElapsed));
   const settingsShown = $derived(projectsSettingsShown(defaultsElapsed));
   const settingsOpen = $derived(projectsSettingsOpen(defaultsElapsed));
-  const settingsScroll = $derived(projectsSettingsScroll(defaultsElapsed, mobileShell));
+  const settingsScroll = $derived(projectsSettingsScroll(realDefaultsElapsed, mobileShell, defaultsPlayed));
   const picker = $derived(projectsSettingsPicker(defaultsElapsed));
   const defaultColor = $derived(projectsDefaultColor(defaultsElapsed));
   const defaultMinutes = $derived(projectsDefaultMinutes(defaultsElapsed));
@@ -1883,7 +1941,7 @@
       {/if}
     {/if}
 
-    <WelcomeCursor script={cursorScript} {elapsed} width={canvasW} kind={mobileShell ? "touch" : "pointer"} bind:position={cursorPoint} />
+    <WelcomeCursor script={cursorScript} elapsed={realElapsed} width={canvasW} kind={mobileShell ? "touch" : "pointer"} bind:position={cursorPoint} />
   </div>
 </div>
 

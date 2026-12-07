@@ -22,7 +22,6 @@ import {
   WELCOME_CURSOR_REST_MS,
   WELCOME_CURSOR_SCROLL_OVERLAP_MS,
   welcomeSwipeDrags,
-  welcomeSwipeProgress,
   welcomeWheelSpan,
   type WelcomeCursorScript,
   type WelcomeCursorSpan,
@@ -30,6 +29,14 @@ import {
 } from "./welcome-cursor";
 import { easeInOutCubic, FILM_TAP_MS, filmCaretOn, filmPress, filmSpan, filmTap, filmTyped } from "./welcome-film";
 import { PROJECTS_CURSOR_REST_ANCHOR, PROJECTS_HOVER_LEAD_MS } from "./welcome-projects-scene";
+import {
+  welcomeTimeline,
+  welcomeTimelineBase,
+  welcomeTimelineSwiped,
+  type WelcomeScrollPlay,
+  type WelcomeTimeline,
+  type WelcomeTimelineScroll,
+} from "./welcome-timeline";
 
 /** The roles of the Cast database's Role property, in the order its options list them. */
 export type NotesSceneRole = "lead" | "rival" | "ally";
@@ -157,29 +164,52 @@ export const NOTES_STILL = B.navStart;
 
 /** A scroll a person makes: the drags a phone's finger makes, and the desktop wheel's span. */
 export interface NotesScroll {
+  key: NotesScrollKey;
   drags: readonly WelcomeSwipeDrag[];
   wheel: WelcomeCursorSpan;
 }
 
-/** One scroll, which a phone's finger drags once from `start` and the desktop wheel scrolls over `wheelMs`. */
-function notesScrollAt(start: number, wheelMs: number): NotesScroll {
+/** The scrolls a person makes: the page down to the database, the board sideways, the page back up, and the submenu. */
+export type NotesScrollKey = "pageDown" | "board" | "pageBack" | "submenu";
+
+/** One scroll, which a phone's finger drags once from `start` in the beats and the desktop wheel scrolls over `wheelMs`. */
+function notesScrollAt(key: NotesScrollKey, start: number, wheelMs: number): NotesScroll {
   const drags = welcomeSwipeDrags(start, 1);
-  return { drags, wheel: welcomeWheelSpan(drags, wheelMs) };
+  return { key, drags, wheel: welcomeWheelSpan(drags, wheelMs) };
 }
 
 /** How long the desktop wheel takes to scroll the page and the board, and the short Paragraph submenu. */
 const PAGE_WHEEL_MS = 700;
 const SUBMENU_WHEEL_MS = 400;
 
-/** The scrolls a person makes: the page down to the database, the board sideways, the page back up, and the submenu. */
-export const NOTES_PAGE_DOWN_SCROLL: NotesScroll = notesScrollAt(B.scrollStart, PAGE_WHEEL_MS);
-export const NOTES_BOARD_SCROLL: NotesScroll = notesScrollAt(B.boardScrollStart, PAGE_WHEEL_MS);
-export const NOTES_PAGE_BACK_SCROLL: NotesScroll = notesScrollAt(B.scrollBackStart, PAGE_WHEEL_MS);
-export const NOTES_SUBMENU_SCROLL: NotesScroll = notesScrollAt(B.quoteScrollStart, SUBMENU_WHEEL_MS);
+export const NOTES_PAGE_DOWN_SCROLL: NotesScroll = notesScrollAt("pageDown", B.scrollStart, PAGE_WHEEL_MS);
+export const NOTES_BOARD_SCROLL: NotesScroll = notesScrollAt("board", B.boardScrollStart, PAGE_WHEEL_MS);
+export const NOTES_PAGE_BACK_SCROLL: NotesScroll = notesScrollAt("pageBack", B.scrollBackStart, PAGE_WHEEL_MS);
+export const NOTES_SUBMENU_SCROLL: NotesScroll = notesScrollAt("submenu", B.quoteScrollStart, SUBMENU_WHEEL_MS);
 
-/** How far `scroll` has gone, from 0 to 1: as a phone's finger drags it with `touch`, or as the desktop wheel scrolls it. */
-function notesScrolled(elapsed: number, scroll: NotesScroll, touch: boolean): number {
-  return touch ? welcomeSwipeProgress(elapsed, scroll.drags) : easeInOutCubic(filmSpan(elapsed, scroll.wheel.start, scroll.wheel.end));
+/** The scene's scrolls in order, each spanning its one drag in the beats, which a layout plays as it needs. */
+export const NOTES_SCROLLS: readonly WelcomeTimelineScroll<NotesScrollKey>[] = [
+  NOTES_PAGE_DOWN_SCROLL,
+  NOTES_BOARD_SCROLL,
+  NOTES_PAGE_BACK_SCROLL,
+  NOTES_SUBMENU_SCROLL,
+].map(({ key, drags }) => ({ key, span: { start: drags[0].press.start, end: drags[0].press.end } }));
+
+/** The scene's timeline as its beats lay it out; see {@link notesTimeline}. */
+export const NOTES_TIMELINE: WelcomeTimeline<NotesScrollKey> = welcomeTimeline(B.end, NOTES_SCROLLS);
+
+/** The scene's timeline with each scroll played as `plays` says, as the scene's measured layout needs. */
+export function notesTimeline(plays: Partial<Record<NotesScrollKey, WelcomeScrollPlay>>): WelcomeTimeline<NotesScrollKey> {
+  return welcomeTimeline(B.end, NOTES_SCROLLS, plays);
+}
+
+/**
+ * How far `scroll` has gone at `elapsed` of the scene as `timeline` plays it, from 0 to 1: as a phone's finger drags it
+ * with `touch`, or as the desktop wheel scrolls it.
+ */
+function notesScrolled(elapsed: number, scroll: NotesScroll, touch: boolean, timeline: WelcomeTimeline<NotesScrollKey>): number {
+  if (touch) return welcomeTimelineSwiped(timeline, scroll.key, elapsed);
+  return easeInOutCubic(filmSpan(welcomeTimelineBase(timeline, elapsed), scroll.wheel.start, scroll.wheel.end));
 }
 
 /** A name the note navigator lists, by the key of its text. */
@@ -325,11 +355,12 @@ export function notesLineCaretOn(elapsed: number): boolean {
 
 /**
  * How far the page has scrolled down to the database, from 0 to 1, until it scrolls back up to its top. With `touch`, a
- * phone's finger drags it, so it moves only while the finger does; otherwise the desktop wheel scrolls it.
+ * phone's finger drags it, so it moves only while the finger does; otherwise the desktop wheel scrolls it. `elapsed` is
+ * the time `timeline` plays the scene at.
  */
-export function notesPageScroll(elapsed: number, touch = false): number {
-  if (elapsed >= B.scrollBackStart) return 1 - notesScrolled(elapsed, NOTES_PAGE_BACK_SCROLL, touch);
-  return notesScrolled(elapsed, NOTES_PAGE_DOWN_SCROLL, touch);
+export function notesPageScroll(elapsed: number, touch = false, timeline: WelcomeTimeline<NotesScrollKey> = NOTES_TIMELINE): number {
+  if (welcomeTimelineBase(timeline, elapsed) >= B.scrollBackStart) return 1 - notesScrolled(elapsed, NOTES_PAGE_BACK_SCROLL, touch, timeline);
+  return notesScrolled(elapsed, NOTES_PAGE_DOWN_SCROLL, touch, timeline);
 }
 
 /** Whether the new row has been added to the table. */
@@ -383,8 +414,8 @@ export function notesBoardShown(elapsed: number): number {
 }
 
 /** How far the board has scrolled sideways to the new row's column, from 0 to 1, by a phone's finger with `touch` or by the desktop wheel. */
-export function notesBoardScroll(elapsed: number, touch = false): number {
-  return notesScrolled(elapsed, NOTES_BOARD_SCROLL, touch);
+export function notesBoardScroll(elapsed: number, touch = false, timeline: WelcomeTimeline<NotesScrollKey> = NOTES_TIMELINE): number {
+  return notesScrolled(elapsed, NOTES_BOARD_SCROLL, touch, timeline);
 }
 
 /** Whether the text context menu is open on the line at the page's top: from the click or press that opens it until Quote is picked. */
@@ -419,8 +450,8 @@ export function notesContextQuoteHighlighted(elapsed: number): boolean {
 }
 
 /** How far the Paragraph submenu has scrolled down to Quote, from 0 to 1, by a phone's finger with `touch` or by the desktop wheel. */
-export function notesSubmenuScroll(elapsed: number, touch = false): number {
-  return notesScrolled(elapsed, NOTES_SUBMENU_SCROLL, touch);
+export function notesSubmenuScroll(elapsed: number, touch = false, timeline: WelcomeTimeline<NotesScrollKey> = NOTES_TIMELINE): number {
+  return notesScrolled(elapsed, NOTES_SUBMENU_SCROLL, touch, timeline);
 }
 
 /** Whether the line at the page's top has turned into a quote: from the moment Quote is picked. */
@@ -534,10 +565,16 @@ const ROW_ANCHOR = [0.2, 0.5] as const;
  * drag it down, high on it to drag it back up, right on the board to drag it left, and low on the submenu to drag its
  * list up.
  */
-const PAGE_DOWN_SWIPE_ANCHOR = [0.5, 0.85] as const;
-const PAGE_UP_SWIPE_ANCHOR = [0.5, 0.15] as const;
-const BOARD_SWIPE_ANCHOR = [0.85, 0.4] as const;
-const SUBMENU_SWIPE_ANCHOR = [0.5, 0.85] as const;
+export const NOTES_SWIPE_ANCHORS = {
+  pageDown: [0.5, 0.85],
+  board: [0.85, 0.4],
+  pageBack: [0.5, 0.15],
+  submenu: [0.5, 0.85],
+} as const satisfies Record<NotesScrollKey, readonly [number, number]>;
+const PAGE_DOWN_SWIPE_ANCHOR = NOTES_SWIPE_ANCHORS.pageDown;
+const PAGE_UP_SWIPE_ANCHOR = NOTES_SWIPE_ANCHORS.pageBack;
+const BOARD_SWIPE_ANCHOR = NOTES_SWIPE_ANCHORS.board;
+const SUBMENU_SWIPE_ANCHOR = NOTES_SWIPE_ANCHORS.submenu;
 
 /**
  * The phone finger's ways down to the keyboard: once it taps the empty line, while the heading, the paragraph, the

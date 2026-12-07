@@ -528,8 +528,8 @@ export const NOTES_BOARD_CURSOR_ANCHOR = [0.5, 0.4] as const;
  */
 export const NOTES_CURSOR: WelcomeCursorScript = [
   cursorRest("notes-page", 0, { anchor: PROJECTS_CURSOR_REST_ANCHOR }),
-  cursorClick("notes-line", B.lineTap, { glyph: "text", after: 0, busy: [NOTES_PAGE_DOWN_SCROLL.wheel] }),
-  cursorClick("notes-new-row", B.newRowTap, { after: NOTES_PAGE_DOWN_SCROLL.wheel.end - WELCOME_CURSOR_SCROLL_OVERLAP_MS }),
+  cursorClick("notes-line", B.lineTap, { glyph: "text", after: 0, busy: [NOTES_PAGE_DOWN_SCROLL.wheel], stays: true }),
+  cursorClick("notes-new-row", B.newRowTap, { after: NOTES_PAGE_DOWN_SCROLL.wheel.end - WELCOME_CURSOR_SCROLL_OVERLAP_MS, stays: true }),
   cursorClick("notes-role", B.roleTap, { glyph: "pointer", after: B.nameSubmit }),
   cursorClick("notes-role-option", B.rolePick, { after: B.roleTap }),
   cursorClick("notes-board-tab", B.boardTap, { after: B.rolePick }),

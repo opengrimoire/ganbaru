@@ -259,7 +259,7 @@ const CHAT_CURSOR_THREAD_REST = B.threadOpen + CHAT_THREAD_OPEN_MS + WELCOME_CUR
  */
 export const CHAT_CURSOR: WelcomeCursorScript = [
   cursorRest("chat-panel", 0, { anchor: PROJECTS_CURSOR_REST_ANCHOR }),
-  cursorClick("chat-editor", B.editorTap, { glyph: "text", after: 0 }),
+  cursorClick("chat-editor", B.editorTap, { glyph: "text", after: 0, stays: true }),
   cursorClick("chat-send", B.sendTap, { after: B.typeEnd }),
   cursorRest("chat-thread", CHAT_CURSOR_THREAD_REST, { anchor: PROJECTS_CURSOR_REST_ANCHOR }),
 ];

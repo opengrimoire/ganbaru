@@ -660,7 +660,7 @@ export function filmCursorScript(): WelcomeCursorScript {
     cursorClick("panel-project", FILM_BEATS.projectTap, { after: FILM_BEATS.panelOpen }),
     cursorRest("panel-group", FILM_BEATS.groupTap, { anchor: [0.4, 0.5] }),
     cursorClick("panel-project-pick", FILM_BEATS.projectPick, { after: FILM_BEATS.groupTap, anchor: [0.4, 0.5] }),
-    cursorClick("panel-title", FILM_BEATS.typeStart, { after: FILM_BEATS.projectPick, anchor: [0.9, 0.5], glyph: "text" }),
+    cursorClick("panel-title", FILM_BEATS.typeStart, { after: FILM_BEATS.projectPick, anchor: [0.9, 0.5], glyph: "text", stays: true }),
     cursorClick("panel-save", FILM_BEATS.createSaved, { after: FILM_BEATS.typeEnd }),
     cursorClick("film-ring", ringTap, { after: FILM_BEATS.breakEnd }),
     cursorClick("film-ring-pause", FILM_BEATS.pauseStart, { after: ringTap, anchor: [0.4, 0.5] }),

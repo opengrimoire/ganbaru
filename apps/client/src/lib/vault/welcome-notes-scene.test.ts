@@ -377,11 +377,11 @@ describe("welcome notes scene", () => {
     }
   });
 
-  it("leaves Callout to the keyboard, hides on the line while the page is written, shows in place for the scroll, and waits for the scroll before the new row", () => {
+  it("leaves Callout to the keyboard, stays in sight on the line while the page is written and for the scroll, and waits for the scroll before the new row", () => {
     expect(NOTES_CURSOR.some((stop) => stop.target === "notes-slash-pick")).toBe(false);
     expect(NOTES_CURSOR[2]?.target).toBe("notes-new-row");
-    expect(welcomeCursorFrame(NOTES_CURSOR, B.headingTypeStart).away).toBe(true);
-    expect(welcomeCursorFrame(NOTES_CURSOR, B.calloutTypeEnd).away).toBe(true);
+    expect(welcomeCursorFrame(NOTES_CURSOR, B.headingTypeStart).shown).toBe(1);
+    expect(welcomeCursorFrame(NOTES_CURSOR, B.calloutTypeEnd).shown).toBe(1);
     for (let elapsed = B.lineTap; elapsed <= B.calloutTypeEnd; elapsed += 10) expect(welcomeCursorFrame(NOTES_CURSOR, elapsed).to.target).toBe("notes-line");
     const { wheel } = NOTES_PAGE_DOWN_SCROLL;
     for (let elapsed = wheel.start; elapsed <= wheel.end; elapsed += 10) expect(welcomeCursorFrame(NOTES_CURSOR, elapsed).shown).toBe(1);

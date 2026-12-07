@@ -293,7 +293,7 @@ export const QUICK_NOTES_CURSOR: WelcomeCursorScript = [
   cursorClick("quick-notes-tag-hotel", B.hotelPickerTap, { after: B.passportPick }),
   cursorClick("quick-notes-option-trip", B.hotelPick, { after: B.hotelPickerTap }),
   cursorClick("quick-notes-chip-trip", B.filterTap, { after: B.hotelPick }),
-  cursorClick("quick-notes-composer", B.composerTap, { after: B.filterTap }),
+  cursorClick("quick-notes-composer", B.composerTap, { after: B.filterTap, stays: true }),
   cursorClick("quick-notes-editor-close", B.closeTap, { after: B.bodyTypeEnd }),
 ];
 

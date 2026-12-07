@@ -566,7 +566,7 @@ function settingsStops(keyboard?: WelcomeKeyboardStop): WelcomeCursorStop[] {
     cursorClick("projects-settings", B.settingsTap, { after: 0 }),
     // A wheel scrolls what is under the pointer, so it moves into the settings before they scroll; a finger drags them.
     ...(keyboard ? nameSwipe : [cursorRest("projects-settings-scroll", nameWheel.start - WELCOME_CURSOR_REST_MS, { anchor: [0.6, 0.5], busy: [nameWheel] })]),
-    cursorClick("projects-name", B.nameTap, { glyph: "text", after: nameSwipe.at(-1)?.press.end ?? nameWheel.end - WELCOME_CURSOR_SCROLL_OVERLAP_MS }),
+    cursorClick("projects-name", B.nameTap, { glyph: "text", after: nameSwipe.at(-1)?.press.end ?? nameWheel.end - WELCOME_CURSOR_SCROLL_OVERLAP_MS, stays: true }),
     ...(keyboard ? [keyboard] : []),
     ...PICKERS.flatMap((picker, index) => pickerClicks(picker, keyboard ? { keyboard: index === 0 ? keyboard : undefined } : undefined)),
     cursorClick("projects-save", B.settingsSaveTap, { after: B.longBreakPick, travel: PROJECTS_SAVE_TRAVEL_MS }),

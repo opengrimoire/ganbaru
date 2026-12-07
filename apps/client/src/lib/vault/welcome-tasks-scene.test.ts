@@ -223,7 +223,7 @@ describe("welcome tasks scene", () => {
     }
   });
 
-  it("types into each add row under a text beam, hiding while the subtasks are typed, and reaches each cell only once the list has scrolled to it", () => {
+  it("types into each add row under a text beam, staying in sight while the subtasks are typed, and reaches each cell only once the list has scrolled to it", () => {
     expect(TASKS_CURSOR.find((stop) => stop.target === "tasks-add")?.glyph).toBe("text");
     expect(TASKS_CURSOR.find((stop) => stop.target === "tasks-expand")?.glyph).toBe("pointer");
     expect(TASKS_CURSOR.find((stop) => stop.target === "tasks-subtask-add")?.glyph).toBe("text");
@@ -234,7 +234,7 @@ describe("welcome tasks scene", () => {
     expect(priority?.glyph).toBe("pointer");
     expect(status?.depart).toBeGreaterThan(B.statusScrollStart);
     expect(priority?.depart).toBeGreaterThan(B.priorityScrollStart);
-    expect(welcomeCursorFrame(TASKS_CURSOR, B.secondSubtaskTypeStart).away).toBe(true);
+    expect(welcomeCursorFrame(TASKS_CURSOR, B.secondSubtaskTypeStart).shown).toBe(1);
     expect(welcomeCursorHovered(TASKS_CURSOR, B.statusScrollStart)).toBe("tasks-subtask-add");
   });
 

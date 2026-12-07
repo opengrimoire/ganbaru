@@ -333,12 +333,13 @@ function cellStops(keyboard?: WelcomeKeyboardStop): WelcomeCursorStop[] {
  */
 export const TASKS_CURSOR: WelcomeCursorScript = [
   cursorRest("projects-list", 0, { anchor: PROJECTS_CURSOR_REST_ANCHOR }),
-  cursorClick("tasks-add", B.addTap, { glyph: "text", after: 0 }),
+  cursorClick("tasks-add", B.addTap, { glyph: "text", after: 0, stays: true }),
   cursorClick("tasks-expand", B.expandTap, { glyph: "pointer", after: B.taskSubmit }),
   cursorClick("tasks-subtask-add", B.subtaskAddTap, {
     glyph: "text",
     after: B.expandTap,
     busy: [TASKS_STATUS_WHEEL],
+    stays: true,
   }),
   ...cellStops(),
 ];

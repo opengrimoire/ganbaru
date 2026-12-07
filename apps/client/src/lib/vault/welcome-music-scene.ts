@@ -547,7 +547,7 @@ export const MUSIC_CURSOR_SCRIPT: WelcomeCursorScript = [
   cursorClick("panel-project", B.projectTap, { after: B.createEnd }),
   cursorRest("panel-group", B.groupTap),
   cursorClick("panel-project-pick", B.projectPick, { after: B.groupTap }),
-  cursorClick("panel-title", B.typeStart, { after: B.projectPick, anchor: [0.9, 0.5], glyph: "text" }),
+  cursorClick("panel-title", B.typeStart, { after: B.projectPick, anchor: [0.9, 0.5], glyph: "text", stays: true }),
   cursorClick("panel-music", B.musicTap, { anchor: [0.25, 0.5], after: B.typeEnd }),
   ...PICKER_STOPS,
 ];

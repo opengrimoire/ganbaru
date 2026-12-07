@@ -52,6 +52,8 @@ export interface WelcomeCursorStop {
    * on playing without it. Otherwise it stays after its last use and fades out with the rest of the scene.
    */
   hides?: boolean;
+  /** Whether the pointer stays in sight while it rests here between uses, as a mouse left where the hand let go of it. */
+  stays?: boolean;
   /**
    * Whether the pointer stays out of sight while it rests here until it fades in just before its next use, for a
    * starting place whose drawing waits for its turn while another drawing plays first. A place before it hides once
@@ -173,6 +175,8 @@ export interface WelcomeCursorClickOptions {
   busy?: readonly WelcomeCursorSpan[];
   /** Whether the pointer hides once it has rested idle after the click, when the scene goes on playing without it. */
   hides?: boolean;
+  /** Whether the pointer stays in sight while it rests on the place between uses rather than hiding when idle. */
+  stays?: boolean;
 }
 
 /**
@@ -189,10 +193,11 @@ export function cursorClick(target: string, tap: number, options: WelcomeCursorC
     minTravel = WELCOME_CURSOR_MIN_TRAVEL_MS,
     busy,
     hides,
+    stays,
   } = options;
   const pressStart = tap - FILM_TAP_MS;
   const { depart, arrive } = cursorApproach(pressStart, { rest, travel, after, minTravel });
-  return { target, anchor, glyph, depart, arrive, press: { start: pressStart, end: tap }, busy, hides };
+  return { target, anchor, glyph, depart, arrive, press: { start: pressStart, end: tap }, busy, hides, stays };
 }
 
 /**
@@ -392,9 +397,19 @@ export function cursorRest(
   arrive: number,
   options: Omit<WelcomeCursorClickOptions, "rest"> & Pick<WelcomeCursorStop, "unseen"> = {},
 ): WelcomeCursorStop {
-  const { anchor, glyph, travel = WELCOME_CURSOR_TRAVEL_MS, after, minTravel = WELCOME_CURSOR_MIN_TRAVEL_MS, busy, hides, unseen } = options;
+  const {
+    anchor,
+    glyph,
+    travel = WELCOME_CURSOR_TRAVEL_MS,
+    after,
+    minTravel = WELCOME_CURSOR_MIN_TRAVEL_MS,
+    busy,
+    hides,
+    stays,
+    unseen,
+  } = options;
   const depart = Math.max(0, arrive - travel, Math.min(after ?? -Infinity, arrive - minTravel));
-  return { target, anchor, glyph, depart, arrive, busy, hides, unseen };
+  return { target, anchor, glyph, depart, arrive, busy, hides, stays, unseen };
 }
 
 /** The `data-cursor` name of a phone's keyboard below the drawing, which no element carries; see {@link cursorKeyboard}. */
@@ -461,8 +476,9 @@ export function welcomeCursorFrame(script: WelcomeCursorScript, elapsed: number)
  * How far the pointer shows while it is at `stop` until it leaves at `leave`, from 0 to 1. When a wait between its
  * moves, clicks, and other uses is long enough, it fades out once it has rested idle and fades back in just before it
  * is next used. After its last use it stays, so it fades out with the rest of the scene as the scene starts over,
- * unless its place says it hides. A place it waits on unseen keeps it hidden until it fades in for its next use. Below
- * the drawing it never fades, as it is out of view there.
+ * unless its place says it hides. Where its place says it stays, it never hides between uses. A place it waits on
+ * unseen keeps it hidden until it fades in for its next use. Below the drawing it never fades, as it is out of view
+ * there.
  */
 function welcomeCursorPresent(stop: WelcomeCursorStop, leave: number, elapsed: number): number {
   if (stop.below) return 1;
@@ -472,6 +488,7 @@ function welcomeCursorPresent(stop: WelcomeCursorStop, leave: number, elapsed: n
   if (stop.unseen) return nextUse === Infinity ? 0 : filmSpan(elapsed, nextUse - WELCOME_CURSOR_FADE_MS, nextUse);
   if (
     elapsed < idleFrom ||
+    (stop.stays === true && nextUse !== Infinity) ||
     (nextUse === Infinity && !stop.hides) ||
     nextUse - idleFrom < WELCOME_CURSOR_IDLE_MS + 2 * WELCOME_CURSOR_FADE_MS + WELCOME_CURSOR_AWAY_MIN_MS
   ) {

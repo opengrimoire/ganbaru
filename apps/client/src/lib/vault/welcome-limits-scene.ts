@@ -187,12 +187,17 @@ export function limitsNotice(elapsed: number): BlockerNotice | null {
 
 /**
  * The browser's mouse pointer: it rests on Y's page while the feed scrolls under its wheel, closes Y's tab, and once
- * the limit has run out opens a new tab for Y's address, then clicks into the address bar to type Bluedit's.
+ * the limit has run out opens a new tab for Y's address, then clicks into the address bar to type Bluedit's. It
+ * stays in sight while the phone plays.
  */
 export const LIMITS_CURSOR: WelcomeCursorScript = [
-  cursorRest(BLOCKER_CURSOR_TARGETS.page, 0, { anchor: BLOCKER_PAGE_SCROLL_ANCHOR, busy: [{ start: B.browserUseStart, end: B.browserUseEnd }] }),
-  cursorClick(BLOCKER_CURSOR_TARGETS.tabClose, B.yCloseTap, { after: B.browserUseEnd }),
-  cursorClick(BLOCKER_CURSOR_TARGETS.newTab, B.newTabTap),
+  cursorRest(BLOCKER_CURSOR_TARGETS.page, 0, {
+    anchor: BLOCKER_PAGE_SCROLL_ANCHOR,
+    busy: [{ start: B.browserUseStart, end: B.browserUseEnd }],
+    stays: true,
+  }),
+  cursorClick(BLOCKER_CURSOR_TARGETS.tabClose, B.yCloseTap, { after: B.browserUseEnd, stays: true }),
+  cursorClick(BLOCKER_CURSOR_TARGETS.newTab, B.newTabTap, { stays: true }),
   cursorClick(BLOCKER_CURSOR_TARGETS.address, B.addressTap, { glyph: "text" }),
 ];
 

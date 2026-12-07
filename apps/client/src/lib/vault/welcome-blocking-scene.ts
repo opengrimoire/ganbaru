@@ -217,11 +217,16 @@ export function blockingNotice(elapsed: number): BlockerNotice | null {
 
 /**
  * The browser's mouse pointer: it rests on Bluedit's page while the feed scrolls under its wheel, clicks into the
- * address bar to type Y's address, and once the event ends comes back to Y's page and rests there while it scrolls.
+ * address bar to type Y's address, and once the event ends comes back to Y's page and rests there while it scrolls. It
+ * stays in sight while the phone plays.
  */
 export const BLOCKING_CURSOR: WelcomeCursorScript = [
-  cursorRest(BLOCKER_CURSOR_TARGETS.page, 0, { anchor: BLOCKER_PAGE_SCROLL_ANCHOR, busy: [{ start: B.blueditScrollStart, end: B.blueditScrollEnd }] }),
-  cursorClick(BLOCKER_CURSOR_TARGETS.address, B.addressTap, { glyph: "text", after: B.blueditScrollEnd }),
+  cursorRest(BLOCKER_CURSOR_TARGETS.page, 0, {
+    anchor: BLOCKER_PAGE_SCROLL_ANCHOR,
+    busy: [{ start: B.blueditScrollStart, end: B.blueditScrollEnd }],
+    stays: true,
+  }),
+  cursorClick(BLOCKER_CURSOR_TARGETS.address, B.addressTap, { glyph: "text", after: B.blueditScrollEnd, stays: true }),
   cursorRest(BLOCKER_CURSOR_TARGETS.page, B.yScrollStart, { anchor: BLOCKER_PAGE_SCROLL_ANCHOR, busy: [{ start: B.yScrollStart, end: B.yScrollEnd }] }),
 ];
 

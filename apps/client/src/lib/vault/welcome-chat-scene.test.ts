@@ -38,8 +38,8 @@ import {
 } from "./welcome-chat-scene";
 
 const B = CHAT_BEATS;
-const QUESTION = "read chapter 2 and tell me what Mateo knows about Clara.";
-const REPLY = "In chapter 2, Mateo sees Clara leave the station with the letter.";
+const QUESTION = "read chapter 2 and tell me what Llain knows about Unnde.";
+const REPLY = "In chapter 2, Llain sees Unnde leave the station with the letter.";
 
 /** Every step of the scene, for properties that must hold throughout. */
 function moments(step = 10): number[] {

@@ -145,7 +145,7 @@
   const question = $derived(t("vaultSetup.chat.prompt"));
   const reply = $derived(t("vaultSetup.chat.reply"));
   const chapterPath = $derived(t("vaultSetup.chat.chapterPath"));
-  const searchQuery = $derived(t("vaultSetup.notes.characters.mateo"));
+  const searchQuery = $derived(t("vaultSetup.chat.searchQuery"));
   const mention = `@${CHAT_SCENE_MENTIONED.name}`;
   const agentRoles = $derived<Readonly<Record<ChatSceneAgent["key"], string>>>({
     opus: t("vaultSetup.chat.roles.claude"),

@@ -90,11 +90,11 @@ import {
 import { welcomeSwipePlay, welcomeTimelineBase, welcomeTimelineReal, welcomeTimelineScript, welcomeTimelineSlot } from "./welcome-timeline";
 
 const B = NOTES_BEATS;
-const NAME = "Mateo";
+const NAME = "Finnar V. Llain";
 const QUERY = "call";
-const CALLOUT = "Decide what Mateo saw at the station.";
-const HEADING = "Mateo's secret";
-const PARAGRAPH = "Clara and Tomás grew up on the same street, and only Mateo knows why they stopped talking.";
+const CALLOUT = "Decide what Llain saw at the station.";
+const HEADING = "Llain's secret";
+const PARAGRAPH = "Unnde and Dr. Moore grew up on the same street, and only Llain knows why they stopped talking.";
 
 /** Every step of the scene, for properties that must hold throughout. */
 function moments(step = 10): number[] {

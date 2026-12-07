@@ -39,14 +39,14 @@ import {
 } from "./welcome-timeline";
 
 /** The roles of the Cast database's Role property, in the order its options list them. */
-export type NotesSceneRole = "lead" | "rival" | "ally";
-export const NOTES_ROLE_ORDER: readonly NotesSceneRole[] = ["lead", "rival", "ally"];
+export type NotesSceneRole = "lead" | "villain" | "ally";
+export const NOTES_ROLE_ORDER: readonly NotesSceneRole[] = ["lead", "villain", "ally"];
 
 /** Each role option's color, as a select option keeps one. */
-export const NOTES_ROLE_COLORS: Readonly<Record<NotesSceneRole, NotesColor>> = { lead: "blue", rival: "red", ally: "green" };
+export const NOTES_ROLE_COLORS: Readonly<Record<NotesSceneRole, NotesColor>> = { lead: "blue", villain: "red", ally: "green" };
 
 /** The characters of the Cast database, by the keys of their names. */
-export type NotesSceneCharacter = "clara" | "tomas" | "mateo";
+export type NotesSceneCharacter = "unnde" | "hiro" | "adrahma" | "anne" | "moore" | "llain";
 
 /** A row of the Cast database: a character and its role, or null while its Role is empty. */
 export interface NotesSceneRow {
@@ -54,14 +54,17 @@ export interface NotesSceneRow {
   role: NotesSceneRole | null;
 }
 
-/** The rows the database starts with. */
+/** The rows the database starts with, several to a role so the board's columns hold more than one card. */
 export const NOTES_CAST: readonly NotesSceneRow[] = [
-  { key: "clara", role: "lead" },
-  { key: "tomas", role: "rival" },
+  { key: "unnde", role: "lead" },
+  { key: "hiro", role: "lead" },
+  { key: "adrahma", role: "villain" },
+  { key: "anne", role: "villain" },
+  { key: "moore", role: "villain" },
 ];
 
 /** The character the scene adds and the role its cell is given. */
-export const NOTES_NEW_CHARACTER: NotesSceneCharacter = "mateo";
+export const NOTES_NEW_CHARACTER: NotesSceneCharacter = "llain";
 export const NOTES_NEW_ROLE: NotesSceneRole = "ally";
 
 /** The Markdown shortcut typed into the empty line, and the heading it turns the line into once its space is typed. */
@@ -102,8 +105,8 @@ export const NOTES_BEATS = {
   scrollEnd: 11720,
   /** A tap on the table's New page row adds an empty row with its title focused, a name is typed, and Enter keeps it. */
   newRowTap: 12420,
-  nameTypeStart: 12620,
-  nameTypeEnd: 13120,
+  nameTypeStart: 12570,
+  nameTypeEnd: 13170,
   nameSubmit: 13420,
   /** A tap on the new row's Role cell opens its options, and Ally is picked. */
   roleTap: 14370,

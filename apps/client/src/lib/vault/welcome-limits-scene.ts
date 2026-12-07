@@ -12,6 +12,7 @@ import {
   BLOCKER_APP_OPEN_MS,
   BLOCKER_CURSOR_TARGETS,
   BLOCKER_FEED_SWIPE_ANCHOR,
+  BLOCKER_PAGE_SCROLL_ANCHOR,
   BLOCKER_TOUCH_REST_ANCHOR,
   blockerAppIconTarget,
   BLOCKER_MAIL,
@@ -189,7 +190,7 @@ export function limitsNotice(elapsed: number): BlockerNotice | null {
  * the limit has run out opens a new tab for Y's address, then clicks into the address bar to type Bluedit's.
  */
 export const LIMITS_CURSOR: WelcomeCursorScript = [
-  cursorRest(BLOCKER_CURSOR_TARGETS.page, 0, { busy: [{ start: B.browserUseStart, end: B.browserUseEnd }] }),
+  cursorRest(BLOCKER_CURSOR_TARGETS.page, 0, { anchor: BLOCKER_PAGE_SCROLL_ANCHOR, busy: [{ start: B.browserUseStart, end: B.browserUseEnd }] }),
   cursorClick(BLOCKER_CURSOR_TARGETS.tabClose, B.yCloseTap, { after: B.browserUseEnd }),
   cursorClick(BLOCKER_CURSOR_TARGETS.newTab, B.newTabTap),
   cursorClick(BLOCKER_CURSOR_TARGETS.address, B.addressTap, { glyph: "text" }),

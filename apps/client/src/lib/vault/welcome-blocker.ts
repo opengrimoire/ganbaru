@@ -210,7 +210,10 @@ export function blockerPageIn(elapsed: number, changes: readonly number[]): numb
 }
 
 /**
- * Where on the feed's clip the phone's finger presses to swipe the feed, as a fraction of its box: centered and near its
- * bottom, so each drag up is a long stroke that stays over the feed.
+ * Where on the feed's clip the phone's finger presses to swipe the feed, as a fraction of its box: right of center, where a
+ * thumb scrolls, and near its bottom, so each drag up is a long stroke that stays over the feed.
  */
-export const BLOCKER_FEED_SWIPE_ANCHOR: readonly [number, number] = [0.5, 0.8];
+export const BLOCKER_FEED_SWIPE_ANCHOR: readonly [number, number] = [0.68, 0.8];
+
+/** Where on a browser page the pointer rests while its wheel scrolls the page: right of center, where people scroll. */
+export const BLOCKER_PAGE_SCROLL_ANCHOR: readonly [number, number] = [0.68, 0.5];

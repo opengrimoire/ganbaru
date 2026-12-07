@@ -12,6 +12,7 @@ import {
   BLOCKER_APP_OPEN_MS,
   BLOCKER_CURSOR_TARGETS,
   BLOCKER_FEED_SWIPE_ANCHOR,
+  BLOCKER_PAGE_SCROLL_ANCHOR,
   BLOCKER_TOUCH_REST_ANCHOR,
   blockerAppIconTarget,
   blockerAppOpen,
@@ -210,9 +211,9 @@ export function blockingNotice(elapsed: number): BlockerNotice | null {
  * address bar to type Y's address, and once the event ends comes back to Y's page and rests there while it scrolls.
  */
 export const BLOCKING_CURSOR: WelcomeCursorScript = [
-  cursorRest(BLOCKER_CURSOR_TARGETS.page, 0, { busy: [{ start: B.blueditScrollStart, end: B.blueditScrollEnd }] }),
+  cursorRest(BLOCKER_CURSOR_TARGETS.page, 0, { anchor: BLOCKER_PAGE_SCROLL_ANCHOR, busy: [{ start: B.blueditScrollStart, end: B.blueditScrollEnd }] }),
   cursorClick(BLOCKER_CURSOR_TARGETS.address, B.addressTap, { glyph: "text", after: B.blueditScrollEnd }),
-  cursorRest(BLOCKER_CURSOR_TARGETS.page, B.yScrollStart, { busy: [{ start: B.yScrollStart, end: B.yScrollEnd }] }),
+  cursorRest(BLOCKER_CURSOR_TARGETS.page, B.yScrollStart, { anchor: BLOCKER_PAGE_SCROLL_ANCHOR, busy: [{ start: B.yScrollStart, end: B.yScrollEnd }] }),
 ];
 
 /**

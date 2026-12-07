@@ -191,7 +191,7 @@ pub const BACKGROUND_DESIGNS: [&str; 14] = [
     "groceries",
     "study",
     "science",
-    "philosophy",
+    "mind",
     "art",
     "music",
     "confetti",

@@ -174,7 +174,7 @@ export const quickNotes = {
       groceries: "Compras",
       study: "Estudio",
       science: "Ciencia",
-      philosophy: "Filosofía",
+      mind: "Mente",
       art: "Arte",
       music: "Música",
       confetti: "Celebración",

@@ -443,71 +443,31 @@ function apple(x: number, y: number, size: number): string {
 const TUBE = polygon([[-21, -8], [-21, 8], [15, 6], [21, 3], [21, -3], [15, -6]]);
 const TUBE_ENDS = `${rect(21, -4, 7, 8)}${rect(-21, -8, 4, 16)}`;
 
-/** A Doric column standing on `base`: its stone, and the grooves down its shaft. */
-function column(x: number, base: number, height: number, width: number): { stone: string; flutes: string } {
-  const top = base - height;
-  const half = width / 2;
-  const stone = `${rect(x - half - 4, base - 5, width + 8, 5)}${polygon([[x - half, base - 5], [x - half + 2, top + 10], [x - half - 3, top + 4], [x + half + 3, top + 4], [x + half - 2, top + 10], [x + half, base - 5]])}${rect(x - half - 5, top, width + 10, 4)}`;
-  const flutes = [-0.25, 0, 0.25].map((offset) => `M${fixed(x + offset * width)} ${fixed(top + 14)}V${fixed(base - 9)}`).join("");
-  return { stone, flutes };
-}
+/** A head and shoulders in profile facing left, drawn from the middle of its lower edge. */
+const PROFILE = "M-100 0C-96 -20 -60 -30 -34 -38C-24 -42 -20 -52 -22 -66L-44 -68C-52 -68 -59 -72 -59 -79C-59 -83 -55 -85 -56 -88C-60 -89 -62 -92 -60 -95L-56 -98C-61 -99 -64 -102 -62 -106L-59 -110C-64 -110 -72 -112 -71 -117C-66 -126 -58 -134 -55 -142C-59 -150 -56 -160 -52 -168C-44 -184 -24 -194 0 -194C32 -194 54 -170 54 -140C54 -118 46 -100 36 -88C32 -76 32 -62 40 -50C52 -38 100 -30 110 0Z";
 
-/** A laurel wreath: leaves climbing both sides of a ring from its foot, open at the top. */
-function wreath(cx: number, cy: number, radius: number): string {
+/** A flower head of five round petals around its middle. */
+function blossom(x: number, y: number, radius: number): string {
   let d = "";
-  for (const side of [-1, 1]) {
-    for (let step = 0; step < 7; step++) {
-      const angle = 90 + side * (14 + step * 23);
-      d += leaf(cx + radius * Math.cos(radians(angle)), cy + radius * Math.sin(radians(angle)), angle + side * 62, radius * 0.72, radius * 0.24);
-    }
+  for (let petal = 0; petal < 5; petal++) {
+    const angle = radians(petal * 72 - 90);
+    d += circle(x + Math.cos(angle) * radius, y + Math.sin(angle) * radius, radius * 0.74);
   }
   return d;
 }
 
-/**
- * A standing philosopher statue seen from the front with a fist under the chin, drawn from the middle of
- * its feet: the chest, bald head and feet, the draped robe, the cloth end that hangs over the folded arm,
- * the fold lines, the beard with the hair at the temples, the brow and nose, and the arms with their
- * hands.
- */
-const SAGE_SKIN = `${rect(-8, -104, 16, 13)}${ellipse(0, -120, 11, 13)}${ellipse(-8.5, -3, 8, 4)}${ellipse(8.5, -3, 8, 4)}`;
-const SAGE_ROBE = "M22 -95C17 -100 12 -102 8 -101L0 -91L-8 -101C-12 -102 -17 -100 -22 -95C-24 -86 -22 -74 -21 -63C-20 -48 -22 -28 -26 -6C-17 -3 -9 -7 0 -4C9 -7 17 -3 26 -6C22 -28 20 -48 21 -64C23 -74 24 -86 22 -95Z";
-const SAGE_DRAPE = "M9 -76L22 -80C24 -66 25 -50 26 -35L14 -41C13 -53 12 -64 9 -76Z";
-const SAGE_FOLDS = "M18 -94C9 -79 -5 -67 -19 -61M8 -68C2 -60 -8 -54 -18 -50M-13 -44C-13 -32 -15 -18 -17 -8M-3 -48C-3 -34 -4 -20 -5 -8M7 -36C7 -28 7 -18 8 -8M18 -73C19 -62 19 -53 20 -44";
-const SAGE_HAIR = "M-10.5 -126C-14 -122 -13 -108 -7 -103C-3 -100 3 -100 7 -103C13 -108 14 -122 10.5 -126C10 -120 9 -114 5 -112C3 -111 1 -110.5 0 -109.5C-1 -110.5 -3 -111 -5 -112C-9 -114 -10 -120 -10.5 -126Z";
-const SAGE_FACE = "M-7 -122h4.5M2.5 -122h4.5M0 -122v7";
-const SAGE_UPPER_ARM = "M-18 -90L-16 -66";
-const SAGE_FOLDED_ARM = "M14 -74C6 -70 -2 -68 -10 -67";
-const SAGE_FOREARM = "M-16 -66L-5.5 -93";
-const SAGE_HANDS = `${circle(-4, -96, 5.5)}${circle(-12, -66, 5)}`;
+/** A butterfly seen from above around its middle, leaning by `angle`: the wings and the body. */
+function butterfly(x: number, y: number, angle: number, size: number): { wings: string; body: string } {
+  const wings = "M0 -0.1C-0.3 -0.9 -1.2 -1 -1.25 -0.45C-1.3 0 -0.6 0.15 0 0.1C-0.5 0.2 -0.95 0.5 -0.75 0.85C-0.5 1.15 -0.1 0.7 0 0.25C0.1 0.7 0.5 1.15 0.75 0.85C0.95 0.5 0.5 0.2 0 0.1C0.6 0.15 1.3 0 1.25 -0.45C1.2 -1 0.3 -0.9 0 -0.1Z";
+  return { wings: place(wings, x, y, angle, size), body: place("M0 -0.5V0.6", x, y, angle, size) };
+}
 
-/** An amphora standing on its foot at the origin: the body, its rim and foot, and the handles. */
-const AMPHORA = "M-5 0h10C8 -6 18 -16 18 -30C18 -42 8 -46 5 -50V-58h-10V-50C-8 -46 -18 -42 -18 -30C-18 -16 -8 -6 -5 0Z";
-const AMPHORA_TRIM = `${roundRect(-8, -62, 16, 5, 2)}${roundRect(-8, -3, 16, 4, 1.5)}M-17.8 -33C-18 -31 -17.9 -29 -17.4 -27H17.4C17.9 -29 18 -31 17.8 -33Z`;
-const AMPHORA_HANDLES = "M-5 -56C-18 -56 -20 -44 -15 -38M5 -56C18 -56 20 -44 15 -38";
-
-/** A bearded bust on a plinth, standing at the origin: the plinth, its cap, the head and shoulders, and the hair and beard. */
-const BUST_PLINTH = rect(-16, -34, 32, 34);
-const BUST_PLINTH_CAP = roundRect(-20, -38, 40, 5, 2);
-const BUST = `M-17 -38C-17 -48 -10 -54 -4 -55V-62H4V-55C10 -54 17 -48 17 -38Z${ellipse(0, -70, 9, 11)}`;
-const BUST_HAIR = "M-9 -68C-9 -56 -4 -51 0 -51C4 -51 9 -56 9 -68C5 -63 -5 -63 -9 -68ZM-9.4 -73C-9 -84 9 -84 9.4 -73C5 -78 -5 -78 -9.4 -73Z";
-
-/** An owl on a column drum, standing at the origin: the drum, its cap, the body, a wing, the eyes, and the pupils with the beak. */
-const OWL_PLINTH = roundRect(-18, -26, 36, 26, 2);
-const OWL_PLINTH_CAP = roundRect(-21, -30, 42, 5, 2);
-const OWL = `${ellipse(0, -45, 11, 15)}${ellipse(0, -60, 11.5, 9)}M-11 -64L-9 -72L-3 -67ZM11 -64L9 -72L3 -67Z`;
-const OWL_WING = "M6 -54C12 -48 12 -38 6 -32C4 -38 4 -48 6 -54Z";
-const OWL_EYES = `${circle(-4.5, -61, 3.6)}${circle(4.5, -61, 3.6)}`;
-const OWL_FACE = `${circle(-4.5, -61, 1.5)}${circle(4.5, -61, 1.5)}M-2 -57h4l-2 4Z`;
-
-/** An open scroll standing on its lower right corner at the origin: the sheet, its rolled ends with their knobs, and the writing. */
-const SCROLL_SHEET = rect(-28, -40, 26, 34);
-const SCROLL_ROLLS = `${roundRect(-30, -46, 30, 7, 3.5)}${roundRect(-30, -7, 30, 7, 3.5)}${rect(-34, -44, 38, 3)}${rect(-34, -5, 38, 3)}`;
-const SCROLL_WRITING = "M-23 -33h16M-23 -27h16M-23 -21h16M-23 -15h10";
-
-const ruinLeft = column(132, 256, 122, 22);
-const ruinRight = column(186, 256, 122, 22);
-const ruinStump = column(78, 256, 58, 22);
+/** The leafy stems that grow from the head of the mind scene, and the butterfly beside them. */
+const bloomLeft = sprig([296, 162], [286, 126], [262, 98], 5, 28);
+const bloomMiddle = sprig([322, 158], [330, 126], [326, 86], 5, 26);
+const bloomRight = sprig([340, 164], [358, 146], [384, 134], 4, 22);
+const bloomLow = sprig([286, 166], [268, 150], [240, 146], 4, 21);
+const bloomButterfly = butterfly(232, 84, 24, 13);
 
 const tubes = [testTube(160, 178, 242, 206), testTube(182, 178, 242, 218), testTube(204, 178, 242, 196)];
 
@@ -712,40 +672,19 @@ export const QUICK_NOTE_BACKGROUND_ART: Readonly<Record<QuickNoteBackground, Qui
       { d: place(circle(-2, 20, 5.5), 140, 232, -12), tone: 0.08 },
     ],
   },
-  philosophy: {
-    focus: { x: 204, y: 60, size: 196 },
+  mind: {
+    focus: { x: 190, y: 26, size: 210 },
     shapes: [
-      { d: surface(256), tone: 0.07 },
-      { d: `${ruinLeft.stone}${ruinRight.stone}${ruinStump.stone}`, tone: 0.11 },
-      { d: `${ruinLeft.flutes}${ruinRight.flutes}${ruinStump.flutes}`, tone: 0.05, stroke: 1.6 },
-      { d: polygon([[112, 134], [112, 120], [206, 120], [206, 126], [200, 134]]), tone: 0.16 },
-      { d: `${place(BUST_PLINTH, -98, 256)}${place(OWL_PLINTH, -30, 256)}`, tone: 0.13 },
-      { d: `${place(BUST_PLINTH_CAP, -98, 256)}${place(OWL_PLINTH_CAP, -30, 256)}`, tone: 0.25 },
-      { d: place(BUST, -98, 256), tone: 0.19 },
-      { d: place(BUST_HAIR, -98, 256), tone: 0.3 },
-      { d: place(OWL, -30, 256), tone: 0.2 },
-      { d: place(OWL_WING, -30, 256), tone: 0.29 },
-      { d: place(OWL_EYES, -30, 256), tone: 0.06 },
-      { d: place(OWL_FACE, -30, 256), tone: 0.33 },
-      { d: place(AMPHORA, 30, 256, 0, 1.1), tone: 0.18 },
-      { d: place(AMPHORA_TRIM, 30, 256, 0, 1.1), tone: 0.28 },
-      { d: place(AMPHORA_HANDLES, 30, 256, 0, 1.1), tone: 0.27, stroke: 2.6 },
-      { d: place(SCROLL_SHEET, 269, 256, 12), tone: 0.12 },
-      { d: place(SCROLL_WRITING, 269, 256, 12), tone: 0.25, stroke: 1.4 },
-      { d: place(SCROLL_ROLLS, 269, 256, 12), tone: 0.26 },
-      { d: wreath(-149, 238, 16), tone: 0.22 },
-      { d: rect(280, 236, 72, 20), tone: 0.15 },
-      { d: roundRect(274, 230, 84, 6, 2), tone: 0.27 },
-      { d: place(SAGE_SKIN, 316, 230, 0, 1.15), tone: 0.19 },
-      { d: place(SAGE_ROBE, 316, 230, 0, 1.15), tone: 0.13 },
-      { d: place(SAGE_FOLDED_ARM, 316, 230, 0, 1.15), tone: 0.25, stroke: 9 },
-      { d: place(SAGE_DRAPE, 316, 230, 0, 1.15), tone: 0.19 },
-      { d: place(SAGE_FOLDS, 316, 230, 0, 1.15), tone: 0.26, stroke: 1.6 },
-      { d: place(SAGE_HAIR, 316, 230, 0, 1.15), tone: 0.33 },
-      { d: place(SAGE_FACE, 316, 230, 0, 1.15), tone: 0.33, stroke: 1.5 },
-      { d: place(SAGE_UPPER_ARM, 316, 230, 0, 1.15), tone: 0.23, stroke: 9.5 },
-      { d: place(SAGE_FOREARM, 316, 230, 0, 1.15), tone: 0.28, stroke: 8.5 },
-      { d: place(SAGE_HANDS, 316, 230, 0, 1.15), tone: 0.28 },
+      { d: circle(300, 138, 104), tone: 0.06 },
+      { d: ground([282, 274, 286], 160, [[60, 280], [170, 276], [280, 270], [450, 272]]), tone: 0.09 },
+      { d: `M308 162C312 128 300 96 302 62M330 162C330 134 352 116 366 92${bloomLeft.stem}${bloomMiddle.stem}${bloomRight.stem}${bloomLow.stem}`, tone: 0.27, stroke: 2.6 },
+      { d: `${bloomLeft.leaves}${bloomRight.leaves}${leaf(309, 122, -160, 24, 9)}${leaf(340, 132, -20, 22, 8)}${leaf(318, 160, -112, 30, 12)}`, tone: 0.21 },
+      { d: `${bloomMiddle.leaves}${bloomLow.leaves}${leaf(305, 100, -24, 22, 8)}${leaf(300, 162, -60, 28, 11)}${leaf(332, 162, -128, 26, 10)}`, tone: 0.14 },
+      { d: `${blossom(302, 56, 11)}${blossom(369, 86, 9.5)}${blossom(262, 96, 7)}`, tone: 0.3 },
+      { d: `${circle(302, 56, 5.4)}${circle(369, 86, 4.7)}${circle(262, 96, 3.4)}`, tone: 0.1 },
+      { d: bloomButterfly.wings, tone: 0.22 },
+      { d: bloomButterfly.body, tone: 0.32, stroke: 1.8 },
+      { d: place(PROFILE, 312, 300, 0, 0.8), tone: 0.19 },
     ],
   },
   music: {

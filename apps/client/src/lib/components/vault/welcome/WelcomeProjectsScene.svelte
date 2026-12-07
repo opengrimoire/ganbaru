@@ -1008,6 +1008,13 @@
   <WelcomeCaret />
 {/snippet}
 
+<!-- An empty field's placeholder with its caret drawn over its start, as the list's quick add does, so the blink never moves the text. -->
+{#snippet placeholder(label: string, caretOn: boolean)}
+  <span class="relative">
+    {#if caretOn}<span class="absolute inset-y-0 left-0 flex items-center">{@render caret()}</span>{/if}<span class="text-muted-foreground">{label}</span>
+  </span>
+{/snippet}
+
 <!--
   A task row of the list, with `depth` 1 for a subtask. A top-level row has the chevron that expands it; `added` marks
   the task the scene on tasks adds, whose chevron and cells the scene taps, and `firstSubtask` its first subtask, whose
@@ -1121,7 +1128,7 @@
               <span class="invisible col-start-1 row-start-1 block overflow-hidden whitespace-pre" aria-hidden="true">{`${row.draft || row.label} `}</span>
               <span class="col-start-1 row-start-1 flex min-h-8 w-full min-w-0 items-center text-collection text-foreground">
                 <span class="min-w-0 truncate">
-                  {#if row.draft}{row.draft}{#if row.caretOn}{@render caret()}{/if}{:else}{#if row.caretOn}{@render caret()}{/if}<span class="text-muted-foreground">{row.label}</span>{/if}
+                  {#if row.draft}{row.draft}{#if row.caretOn}{@render caret()}{/if}{:else}{@render placeholder(row.label, row.caretOn)}{/if}
                 </span>
               </span>
             </span>
@@ -1265,7 +1272,7 @@
   {@const caretOn = projectsEventNameCaretOn(defaultsElapsed)}
   <span bind:this={eventNameTrigger} data-cursor="projects-name" class={cn("field relative flex min-w-0 items-center px-2.5 text-left font-medium text-foreground", stackedRows ? "w-full" : "w-44")}>
     <span class="min-w-0 truncate">
-      {#if eventName}{eventName}{#if focused && caretOn}{@render caret()}{/if}{:else}{#if focused && caretOn}{@render caret()}{/if}<span class="text-muted-foreground">{t("common.none")}</span>{/if}
+      {#if eventName}{eventName}{#if focused && caretOn}{@render caret()}{/if}{:else}{@render placeholder(t("common.none"), focused && caretOn)}{/if}
     </span>
   </span>
 {/snippet}

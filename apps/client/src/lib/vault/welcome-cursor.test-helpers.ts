@@ -1,5 +1,12 @@
 import { expect } from "vitest";
-import { welcomeCursorFrame, welcomeCursorHovered, welcomeCursorOffscreen, type WelcomeCursorScript } from "./welcome-cursor";
+import {
+  welcomeCursorFrame,
+  welcomeCursorHovered,
+  welcomeCursorOffscreen,
+  welcomeCursorScriptOrdered,
+  type WelcomeCursorScript,
+} from "./welcome-cursor";
+import { FILM_TAP_MS, filmTap } from "./welcome-film";
 
 /** A span of a scene, in milliseconds of its elapsed time. */
 export interface WelcomeTypingSpan {
@@ -35,4 +42,29 @@ export function expectTouchLeavesForTyping(script: WelcomeCursorScript, typing: 
     }
     expect(welcomeCursorOffscreen(script, back.arrive)).toBe(false);
   });
+}
+
+/**
+ * Checks that a script presses exactly on `taps`, in order: each press ends as its tap lands and lets go before the next
+ * goes down, the pointer has arrived on its place before the press and rests on it through the press, and nothing is
+ * pressed at any other moment up to `end`.
+ */
+export function expectPressesOnTaps(script: WelcomeCursorScript, taps: readonly number[], end: number): void {
+  expect(welcomeCursorScriptOrdered(script)).toBe(true);
+  const clicks = script.filter((stop) => stop.press);
+  expect(clicks.map((stop) => stop.press?.end)).toEqual(taps);
+  clicks.forEach((stop, index) => {
+    const press = stop.press;
+    if (!press) return;
+    expect(press).toEqual({ start: taps[index] - FILM_TAP_MS, end: taps[index] });
+    if (index > 0) expect(press.start).toBeGreaterThanOrEqual(taps[index - 1]);
+    expect(stop.arrive).toBeLessThanOrEqual(press.start);
+    for (let elapsed = press.start; elapsed <= press.end; elapsed += 10) {
+      expect(welcomeCursorHovered(script, elapsed), `at ${elapsed}`).toBe(stop.target);
+    }
+  });
+  for (let elapsed = 0; elapsed <= end; elapsed += 10) {
+    const tapped = Math.max(0, ...taps.map((tap) => filmTap(elapsed, tap)));
+    expect(welcomeCursorFrame(script, elapsed).pressed, `at ${elapsed}`).toBeCloseTo(tapped);
+  }
 }

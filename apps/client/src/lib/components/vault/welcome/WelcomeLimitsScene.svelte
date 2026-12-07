@@ -5,8 +5,9 @@
   import { BLOCKER_APP_HOSTS, BLOCKER_APP_NAMES } from "$lib/vault/welcome-blocker";
   import {
     LIMITS_BUDGET_MINUTES,
+    LIMITS_CURSOR,
+    LIMITS_TOUCH,
     limitsBrowser,
-    limitsEgogramTouch,
     limitsNotice,
     limitsPan,
     limitsPhoneApp,
@@ -82,8 +83,8 @@
       </div>
     </div>
   {/snippet}
-  {#snippet browser()}
-    <WelcomeBlockerBrowser frame={limitsBrowser(elapsed)} />
+  {#snippet browser(browserWidth)}
+    <WelcomeBlockerBrowser frame={limitsBrowser(elapsed)} width={browserWidth} cursor={LIMITS_CURSOR} {elapsed} />
   {/snippet}
   {#snippet phone(phoneWidth, phoneHeight)}
     <WelcomeBlockerPhone
@@ -91,7 +92,8 @@
       height={phoneHeight}
       app={limitsPhoneApp(elapsed)}
       notice={limitsNotice(elapsed)}
-      touches={{ egogram: limitsEgogramTouch(elapsed) }}
+      touch={LIMITS_TOUCH}
+      {elapsed}
     />
   {/snippet}
 </WelcomeBlockerStage>

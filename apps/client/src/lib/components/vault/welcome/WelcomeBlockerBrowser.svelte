@@ -9,19 +9,41 @@
   import appIconUrl from "../../../../../src-tauri/icons/64x64.png";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { BUILD_PLATFORM } from "$lib/platform";
-  import { BLOCKER_APP_HOSTS, BLOCKER_APP_NAMES, type BlockerApp, type BlockerBrowserFrame } from "$lib/vault/welcome-blocker";
+  import {
+    BLOCKER_APP_HOSTS,
+    BLOCKER_APP_NAMES,
+    BLOCKER_CURSOR_TARGETS,
+    type BlockerApp,
+    type BlockerBrowserFrame,
+  } from "$lib/vault/welcome-blocker";
+  import { WELCOME_CURSOR_BROWSER_SIZE_PX, type WelcomeCursorScript } from "$lib/vault/welcome-cursor";
+  import WelcomeCursor from "./WelcomeCursor.svelte";
   import WelcomeParodyFeed from "./WelcomeParodyFeed.svelte";
   import WelcomeParodyIcon, { MAIL_COLORS } from "./WelcomeParodyIcon.svelte";
-  import WelcomeTouch from "./WelcomeTouch.svelte";
 
   /**
    * A laptop's browser in the distraction blocker's welcome scenes, with its tabs, and the Ganbaru extension and the
    * browser's menu beside the address bar. A tab shows a parody mail inbox, a new tab, a parody app's website, or the
-   * extension's real block page, which is in English only, so its text stays in English in every app language. It fills the room it is given.
+   * extension's real block page, which is in English only, so its text stays in English in every app language. It fills
+   * the room it is given, and a mouse pointer moves over it by `cursor`, clipped to its screen.
    */
-  let { frame }: { frame: BlockerBrowserFrame } = $props();
+  let {
+    frame,
+    width,
+    cursor,
+    elapsed,
+  }: {
+    frame: BlockerBrowserFrame;
+    /** The browser's width in logical pixels, bezel included. */
+    width: number;
+    cursor: WelcomeCursorScript;
+    elapsed: number;
+  } = $props();
 
   const { t } = getLocalization();
+
+  /** The bezel around the screen, in pixels (`p-1.5`). */
+  const BEZEL = 6;
 
   /** The extension's block page text, which it shows in English only. */
   const PAGE_LOCALE = "en";
@@ -94,15 +116,13 @@
               {tab.content === "y" ? t("vaultSetup.blocker.yTab", BLOCKER_APP_NAMES.y) : BLOCKER_APP_NAMES[tab.content]}
             </span>
           {/if}
-          <span class="relative flex shrink-0">
+          <span class="flex shrink-0" data-cursor={tab.active ? BLOCKER_CURSOR_TARGETS.tabClose : undefined}>
             <X size={10} strokeWidth={1.8} class="opacity-60" aria-hidden="true" />
-            <WelcomeTouch opacity={tab.closeTouch ?? 0} class="size-5" />
           </span>
         </span>
       {/each}
-      <span class="relative mb-1 grid size-5 shrink-0 place-items-center rounded-md text-muted-foreground">
+      <span class="mb-1 grid size-5 shrink-0 place-items-center rounded-md text-muted-foreground" data-cursor={BLOCKER_CURSOR_TARGETS.newTab}>
         <Plus size={12} strokeWidth={1.8} aria-hidden="true" />
-        <WelcomeTouch opacity={frame.newTabTouch} class="size-5" />
       </span>
       <span class="flex-1"></span>
       {#if !CONTROLS_LEADING}{@render controls()}{/if}
@@ -112,7 +132,10 @@
       <ArrowLeft size={12} strokeWidth={1.8} class="shrink-0" aria-hidden="true" />
       <ArrowRight size={12} strokeWidth={1.8} class="shrink-0 opacity-50" aria-hidden="true" />
       <RotateCw size={11} strokeWidth={1.8} class="shrink-0" aria-hidden="true" />
-      <span class="relative flex h-5 min-w-0 flex-1 items-center gap-1.5 rounded-full bg-foreground/6 px-2.5 text-[10px] text-foreground">
+      <span
+        class="flex h-5 min-w-0 flex-1 items-center gap-1.5 rounded-full bg-foreground/6 px-2.5 text-[10px] text-foreground"
+        data-cursor={BLOCKER_CURSOR_TARGETS.address}
+      >
         {#if frame.address.kind === "extension"}
           <span class="-ml-2 flex shrink-0 items-center gap-1 rounded-full bg-background px-1.5 py-px">
             <img src={appIconUrl} alt="" class="size-2.5 rounded-[22%]" draggable="false" />
@@ -127,7 +150,6 @@
         {:else}
           <span class="truncate">{frame.address.host}</span>
         {/if}
-        <WelcomeTouch opacity={frame.addressTouch} class="size-5" />
       </span>
       <img src={appIconUrl} alt="" class="size-3.5 shrink-0 rounded-[22%]" draggable="false" />
       <Menu size={12} strokeWidth={1.8} class="shrink-0" aria-hidden="true" />
@@ -136,7 +158,7 @@
       {/if}
     </div>
 
-    <div class="relative min-h-0 flex-1 overflow-hidden">
+    <div class="relative min-h-0 flex-1 overflow-hidden" data-cursor={BLOCKER_CURSOR_TARGETS.page}>
       <div class="absolute inset-0" style:opacity={frame.pageIn}>
         {#if page.kind === "feed"}
           <WelcomeParodyFeed app={page.app} scroll={page.scroll} travel={FEED_TRAVEL[page.app]} />
@@ -202,5 +224,6 @@
         {/if}
       </div>
     </div>
+    <WelcomeCursor script={cursor} {elapsed} width={width - 2 * BEZEL} size={WELCOME_CURSOR_BROWSER_SIZE_PX} />
   </div>
 </div>

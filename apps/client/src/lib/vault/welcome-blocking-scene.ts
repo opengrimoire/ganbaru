@@ -6,9 +6,13 @@
  * Egogram opens as usual.
  */
 
+import { cursorClick, cursorRest, type WelcomeCursorScript, type WelcomeCursorSpan } from "./welcome-cursor";
 import {
   BLOCKER_APP_HOSTS,
   BLOCKER_APP_OPEN_MS,
+  BLOCKER_CURSOR_TARGETS,
+  BLOCKER_TOUCH_REST_ANCHOR,
+  blockerAppIconTarget,
   blockerAppOpen,
   blockerCaretOn,
   blockerNoticeShown,
@@ -27,7 +31,6 @@ import {
   easeInOutCubic,
   filmDayRails,
   filmSpan,
-  filmTap,
   monotoneCurve,
   type FilmKeyframe,
   type FilmRail,
@@ -43,6 +46,9 @@ export const BLOCKING_RAIL: FilmRail = filmDayRails([{ ...BLOCKING_EVENT, preset
 
 /** Moments of the scene, in milliseconds from its start. A tap's beat is the moment it lands. */
 export const BLOCKING_BEATS = {
+  /** Bluedit's feed scrolls in the browser before the event. */
+  blueditScrollStart: 200,
+  blueditScrollEnd: 2050,
   /** The event's Focus starts, and the open tab gives way to the block page. */
   focusStart: 2200,
   /** A tap on the address bar, Y's address is typed, and the page loads into its block page. */
@@ -73,6 +79,9 @@ export const BLOCKING_BEATS = {
 } as const;
 
 const B = BLOCKING_BEATS;
+
+/** How long Egogram's feed scrolls once it opens as usual after the event. */
+const EGOGRAM_SCROLL: WelcomeCursorSpan = { start: B.egogramAgainTap + BLOCKER_APP_OPEN_MS + 300, end: B.end - 200 };
 
 /** The frame shown as a still with reduced motion: both devices blocked during the event. */
 export const BLOCKING_STILL = B.egogramNotice + 600;
@@ -157,7 +166,7 @@ function focusBlock(elapsed: number, app: BlockerApp): BlockerBrowserPage {
  * starts, Y's block page once its address loads, and Y's feed scrolling after the event.
  */
 export function blockingBrowserPage(elapsed: number): BlockerBrowserPage {
-  if (elapsed < B.focusStart) return { kind: "feed", app: "bluedit", scroll: easeInOutCubic(filmSpan(elapsed, 200, B.focusStart - 150)) };
+  if (elapsed < B.focusStart) return { kind: "feed", app: "bluedit", scroll: easeInOutCubic(filmSpan(elapsed, B.blueditScrollStart, B.blueditScrollEnd)) };
   if (elapsed >= B.focusEnd) return { kind: "feed", app: "y", scroll: 0.45 * easeInOutCubic(filmSpan(elapsed, B.yScrollStart, B.yScrollEnd)) };
   return focusBlock(elapsed, elapsed >= B.yBlocked ? "y" : "bluedit");
 }
@@ -166,13 +175,12 @@ export function blockingBrowserPage(elapsed: number): BlockerBrowserPage {
 export function blockingBrowser(elapsed: number): BlockerBrowserFrame {
   const page = blockingBrowserPage(elapsed);
   const frame = blockerSingleTab(page, blockerPageIn(elapsed, [B.focusStart, B.yBlocked, B.focusEnd]));
-  const addressTouch = filmTap(elapsed, B.addressTap);
-  if (elapsed < B.addressTap || elapsed >= B.yBlocked) return { ...frame, addressTouch };
+  if (elapsed < B.addressTap || elapsed >= B.yBlocked) return frame;
   const host = BLOCKER_APP_HOSTS.y;
-  if (elapsed >= B.yLoadStart) return { ...frame, address: { kind: "host", host }, loading: filmSpan(elapsed, B.yLoadStart, B.yBlocked), addressTouch };
+  if (elapsed >= B.yLoadStart) return { ...frame, address: { kind: "host", host }, loading: filmSpan(elapsed, B.yLoadStart, B.yBlocked) };
   const typing = elapsed >= B.yTypeStart && elapsed < B.yTypeEnd;
   const text = blockerTyped(host, B.yTypeStart, B.yTypeEnd, elapsed);
-  return { ...frame, address: { kind: "typed", text, caret: typing || blockerCaretOn(elapsed - B.addressTap) }, addressTouch };
+  return { ...frame, address: { kind: "typed", text, caret: typing || blockerCaretOn(elapsed - B.addressTap) } };
 }
 
 /** The app open on the phone at this moment, or null on the home screen. */
@@ -185,7 +193,7 @@ export function blockingPhoneApp(elapsed: number): BlockerPhoneApp | null {
   if (blocked > 0) return { app: "egogram", open: blocked, scroll: 0 };
   const open = blockerAppOpen(elapsed, B.egogramAgainTap);
   if (open > 0) {
-    const scroll = easeInOutCubic(filmSpan(elapsed, B.egogramAgainTap + BLOCKER_APP_OPEN_MS + 300, B.end - 200));
+    const scroll = easeInOutCubic(filmSpan(elapsed, EGOGRAM_SCROLL.start, EGOGRAM_SCROLL.end));
     return { app: "egogram", open, scroll };
   }
   return null;
@@ -197,7 +205,22 @@ export function blockingNotice(elapsed: number): BlockerNotice | null {
   return shown > 0 ? { app: "egogram", reason: "focus", shown } : null;
 }
 
-/** The taps on Egogram's icon, from 0 to 1 as each touch shows. */
-export function blockingEgogramTouch(elapsed: number): number {
-  return Math.max(filmTap(elapsed, B.egogramTap), filmTap(elapsed, B.retryTap), filmTap(elapsed, B.retryAgainTap), filmTap(elapsed, B.egogramAgainTap));
-}
+/**
+ * The browser's mouse pointer: it rests on Bluedit's page while the feed scrolls under its wheel, clicks into the
+ * address bar to type Y's address, and once the event ends comes back to Y's page and rests there while it scrolls.
+ */
+export const BLOCKING_CURSOR: WelcomeCursorScript = [
+  cursorRest(BLOCKER_CURSOR_TARGETS.page, 0, { busy: [{ start: B.blueditScrollStart, end: B.blueditScrollEnd }] }),
+  cursorClick(BLOCKER_CURSOR_TARGETS.address, B.addressTap, { glyph: "text", after: B.blueditScrollEnd }),
+  cursorRest(BLOCKER_CURSOR_TARGETS.page, B.yScrollStart, { busy: [{ start: B.yScrollStart, end: B.yScrollEnd }] }),
+];
+
+/**
+ * The phone's touch: it waits above the dock, taps Egogram's icon each time it is opened, and once Egogram opens as
+ * usual after the event rests on its feed while it scrolls.
+ */
+export const BLOCKING_TOUCH: WelcomeCursorScript = [
+  cursorRest(BLOCKER_CURSOR_TARGETS.dock, 0, { anchor: BLOCKER_TOUCH_REST_ANCHOR }),
+  ...[B.egogramTap, B.retryTap, B.retryAgainTap, B.egogramAgainTap].map((tap) => cursorClick(blockerAppIconTarget("egogram"), tap)),
+  cursorRest(BLOCKER_CURSOR_TARGETS.openApp, EGOGRAM_SCROLL.start, { busy: [EGOGRAM_SCROLL] }),
+];

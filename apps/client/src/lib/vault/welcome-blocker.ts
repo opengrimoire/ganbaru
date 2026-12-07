@@ -22,6 +22,27 @@ export const BLOCKER_APP_HOSTS: Readonly<Record<BlockerApp, string>> = {
 /** The parody mail site the scenes show as work, which the blocker never blocks, and its website. */
 export const BLOCKER_MAIL = { name: "Qnail", host: "qnail.com" } as const;
 
+/**
+ * The `data-cursor` names the scenes' pointer and touch find their places by: in the browser, the page, the active tab's
+ * close button, the new tab button, and the address bar; on the phone, the dock, an app's icon, and the open app.
+ */
+export const BLOCKER_CURSOR_TARGETS = {
+  page: "blocker-page",
+  tabClose: "blocker-tab-close",
+  newTab: "blocker-new-tab",
+  address: "blocker-address",
+  dock: "blocker-dock",
+  openApp: "blocker-open-app",
+} as const;
+
+/** The `data-cursor` name of `app`'s icon on the phone's home screen. */
+export function blockerAppIconTarget(app: BlockerApp): string {
+  return `blocker-app-${app}`;
+}
+
+/** Where on the dock the phone's touch rests, as a fraction of its box: centered, a little above its icons. */
+export const BLOCKER_TOUCH_REST_ANCHOR: readonly [number, number] = [0.5, -1];
+
 /** Why a site or an app is blocked: a running Focus phase, or a daily limit that ran out. */
 export type BlockerReason = "focus" | "limit";
 
@@ -39,11 +60,10 @@ export type BlockerBrowserPage =
 /** What a browser tab carries: the mail inbox, an empty new tab, a site, or the extension's block page. */
 export type BlockerTabContent = "mail" | "blank" | "blocked" | BlockerApp;
 
-/** A browser tab, whether it is the active one, and the tap on its close button, from 0 to 1. */
+/** A browser tab, and whether it is the active one. */
 export interface BlockerTab {
   content: BlockerTabContent;
   active: boolean;
-  closeTouch?: number;
 }
 
 /**
@@ -56,8 +76,8 @@ export type BlockerAddress =
   | { kind: "extension" };
 
 /**
- * One frame of the browser: its tabs, its address bar, the active tab's page and how far it has faded in, how far a
- * page has loaded (0 when none loads), and the taps on the new tab button and the address bar, each from 0 to 1.
+ * One frame of the browser: its tabs, its address bar, the active tab's page and how far it has faded in, and how far a
+ * page has loaded (0 when none loads).
  */
 export interface BlockerBrowserFrame {
   tabs: readonly BlockerTab[];
@@ -65,8 +85,6 @@ export interface BlockerBrowserFrame {
   page: BlockerBrowserPage;
   pageIn: number;
   loading: number;
-  newTabTouch: number;
-  addressTouch: number;
 }
 
 /** What a tab showing `page` carries. */
@@ -97,7 +115,7 @@ export function blockerAddressOf(page: BlockerBrowserPage): BlockerAddress {
   }
 }
 
-/** A browser with a single tab showing `page`, untouched. */
+/** A browser with a single tab showing `page`. */
 export function blockerSingleTab(page: BlockerBrowserPage, pageIn: number): BlockerBrowserFrame {
   return {
     tabs: [{ content: blockerTabOf(page), active: true }],
@@ -105,8 +123,6 @@ export function blockerSingleTab(page: BlockerBrowserPage, pageIn: number): Bloc
     page,
     pageIn,
     loading: 0,
-    newTabTouch: 0,
-    addressTouch: 0,
   };
 }
 

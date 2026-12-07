@@ -1,11 +1,15 @@
 import { describe, expect, it } from "vitest";
+import { BLOCKER_CURSOR_TARGETS, blockerAppIconTarget } from "./welcome-blocker";
+import { welcomeCursorFrame, welcomeCursorHovered } from "./welcome-cursor";
+import { expectPressesOnTaps } from "./welcome-cursor.test-helpers";
 import {
   LIMITS_BEATS,
   LIMITS_BROWSER_MINUTES,
   LIMITS_BUDGET_MINUTES,
+  LIMITS_CURSOR,
   LIMITS_PHONE_MINUTES,
+  LIMITS_TOUCH,
   limitsBrowser,
-  limitsEgogramTouch,
   limitsNotice,
   limitsPan,
   limitsPhoneApp,
@@ -56,7 +60,6 @@ describe("welcome limits scene", () => {
   });
 
   it("closes Y's tab back to the inbox before Egogram opens on the phone", () => {
-    expect(limitsBrowser(B.yCloseTap - 100).tabs[1]?.closeTouch).toBeGreaterThan(0);
     const closed = limitsBrowser(B.yCloseTap);
     expect(closed.tabs).toEqual([{ content: "mail", active: true }]);
     expect(closed.page).toEqual({ kind: "mail" });
@@ -79,7 +82,6 @@ describe("welcome limits scene", () => {
       [B.retryTap, B.retryHome],
       [B.retryAgainTap, B.retryAgainHome],
     ] as const) {
-      expect(limitsEgogramTouch(tap - 100)).toBeGreaterThan(0);
       expect(limitsPhoneApp(tap - 1)).toBeNull();
       expect(limitsPhoneApp(tap + 300)).toMatchObject({ app: "egogram", scroll: 0 });
       expect(limitsPhoneApp(home + 400)).toBeNull();
@@ -92,7 +94,6 @@ describe("welcome limits scene", () => {
 
   it("types each site of the limit into the browser after it ran out, and loads its block page", () => {
     expect(B.newTabTap).toBeGreaterThan(B.retryAgainHome);
-    expect(limitsBrowser(B.newTabTap - 100).newTabTouch).toBeGreaterThan(0);
     expect(limitsBrowser(B.newTabTap).address).toMatchObject({ kind: "typed", text: "" });
     expect(limitsBrowser(B.yTypeStart + (B.yTypeEnd - B.yTypeStart) / 2).address).toMatchObject({ kind: "typed", text: "y." });
     expect(limitsBrowser(B.yTypeEnd).address).toMatchObject({ kind: "typed", text: "y.com" });
@@ -107,7 +108,6 @@ describe("welcome limits scene", () => {
       ["blocked", true],
     ]);
 
-    expect(limitsBrowser(B.addressTap - 100).addressTouch).toBeGreaterThan(0);
     const typing = limitsBrowser(B.blueditTypeEnd);
     expect(typing.address).toMatchObject({ kind: "typed", text: "bluedit.com" });
     expect(typing.page).toEqual({ kind: "block", app: "y", reason: "limit" });
@@ -122,12 +122,8 @@ describe("welcome limits scene", () => {
       expect(browser.tabs.filter((tab) => tab.active)).toHaveLength(1);
       const values = [
         limitsPan(elapsed),
-        limitsEgogramTouch(elapsed),
         browser.pageIn,
         browser.loading,
-        browser.newTabTouch,
-        browser.addressTouch,
-        ...browser.tabs.map((tab) => tab.closeTouch ?? 0),
         browser.page.kind === "feed" ? browser.page.scroll : 0,
         limitsPhoneApp(elapsed)?.open ?? 0,
         limitsPhoneApp(elapsed)?.scroll ?? 0,
@@ -145,10 +141,41 @@ describe("welcome limits scene", () => {
     expect(browser.page).toEqual({ kind: "block", app: "bluedit", reason: "limit" });
     expect(browser.pageIn).toBe(1);
     expect(browser.loading).toBe(0);
-    expect(browser.newTabTouch).toBe(0);
     expect(limitsNotice(B.end)?.shown).toBe(1);
     expect(limitsPhoneApp(B.end)).toBeNull();
     expect(limitsPan(B.end)).toBe(0);
-    expect(limitsEgogramTouch(B.end)).toBe(0);
+  });
+
+  describe("pointer and touch", () => {
+    it("closes Y's tab, opens a new tab, and clicks into the address bar on their taps, one after another", () => {
+      expectPressesOnTaps(LIMITS_CURSOR, [B.yCloseTap, B.newTabTap, B.addressTap], B.end);
+      expect(LIMITS_CURSOR.filter((stop) => stop.press).map((stop) => [stop.target, stop.glyph])).toEqual([
+        [BLOCKER_CURSOR_TARGETS.tabClose, undefined],
+        [BLOCKER_CURSOR_TARGETS.newTab, undefined],
+        [BLOCKER_CURSOR_TARGETS.address, "text"],
+      ]);
+    });
+
+    it("rests on Y's page while its feed scrolls, and leaves for the tab only once it has stopped", () => {
+      for (let elapsed = B.browserUseStart; elapsed <= B.browserUseEnd; elapsed += 10) {
+        expect(welcomeCursorHovered(LIMITS_CURSOR, elapsed), `at ${elapsed}`).toBe(BLOCKER_CURSOR_TARGETS.page);
+        expect(welcomeCursorFrame(LIMITS_CURSOR, elapsed).shown, `at ${elapsed}`).toBe(1);
+      }
+      expect(LIMITS_CURSOR[1].depart).toBeGreaterThanOrEqual(B.browserUseEnd);
+    });
+
+    it("taps Egogram's icon on the phone on each of its taps, one after another", () => {
+      expectPressesOnTaps(LIMITS_TOUCH, [B.egogramTap, B.retryTap, B.retryAgainTap], B.end);
+      for (const stop of LIMITS_TOUCH.filter((entry) => entry.press)) expect(stop.target).toBe(blockerAppIconTarget("egogram"));
+    });
+
+    it("rests on Egogram's feed while it uses the rest of the budget, once the app has opened", () => {
+      const feed = LIMITS_TOUCH.find((stop) => stop.target === BLOCKER_CURSOR_TARGETS.openApp);
+      expect(feed?.depart).toBeGreaterThanOrEqual(B.egogramTap);
+      expect(limitsPhoneApp(feed?.arrive ?? 0)).toMatchObject({ app: "egogram", open: 1, scroll: 0 });
+      for (let elapsed = feed?.arrive ?? 0; elapsed < B.limitReached; elapsed += 10) {
+        expect(welcomeCursorHovered(LIMITS_TOUCH, elapsed), `at ${elapsed}`).toBe(BLOCKER_CURSOR_TARGETS.openApp);
+      }
+    });
   });
 });

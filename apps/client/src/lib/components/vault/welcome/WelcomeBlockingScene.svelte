@@ -8,9 +8,10 @@
     BLOCKING_DAY_VIEW,
     BLOCKING_EVENT,
     BLOCKING_RAIL,
+    BLOCKING_CURSOR,
+    BLOCKING_TOUCH,
     blockingBrowser,
     blockingClock,
-    blockingEgogramTouch,
     blockingFocusing,
     blockingNotice,
     blockingPan,
@@ -140,8 +141,8 @@
       </div>
     </div>
   {/snippet}
-  {#snippet browser()}
-    <WelcomeBlockerBrowser frame={blockingBrowser(elapsed)} />
+  {#snippet browser(browserWidth)}
+    <WelcomeBlockerBrowser frame={blockingBrowser(elapsed)} width={browserWidth} cursor={BLOCKING_CURSOR} {elapsed} />
   {/snippet}
   {#snippet phone(phoneWidth, phoneHeight)}
     <WelcomeBlockerPhone
@@ -150,7 +151,8 @@
       {focusing}
       app={blockingPhoneApp(elapsed)}
       notice={blockingNotice(elapsed)}
-      touches={{ egogram: blockingEgogramTouch(elapsed) }}
+      touch={BLOCKING_TOUCH}
+      {elapsed}
     />
   {/snippet}
 </WelcomeBlockerStage>

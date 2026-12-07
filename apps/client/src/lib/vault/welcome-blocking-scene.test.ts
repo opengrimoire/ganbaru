@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
+import { BLOCKER_CURSOR_TARGETS, blockerAppIconTarget } from "./welcome-blocker";
+import { welcomeCursorFrame, welcomeCursorHovered } from "./welcome-cursor";
+import { expectPressesOnTaps } from "./welcome-cursor.test-helpers";
 import {
   BLOCKING_BEATS,
+  BLOCKING_CURSOR,
+  BLOCKING_TOUCH,
   BLOCKING_DAY_VIEW,
   BLOCKING_EVENT,
   BLOCKING_RAIL,
@@ -8,7 +13,6 @@ import {
   blockingBrowser,
   blockingBrowserPage,
   blockingClock,
-  blockingEgogramTouch,
   blockingFocusing,
   blockingFocusRemaining,
   blockingNotice,
@@ -70,7 +74,6 @@ describe("welcome blocking scene", () => {
   });
 
   it("blocks Y's address typed into the browser during the event", () => {
-    expect(blockingBrowser(B.addressTap - 100).addressTouch).toBeGreaterThan(0);
     expect(blockingBrowser(B.addressTap).address).toMatchObject({ kind: "typed", text: "" });
     const typed = blockingBrowser(B.yTypeEnd);
     expect(typed.address).toMatchObject({ kind: "typed", text: "y.com" });
@@ -109,7 +112,6 @@ describe("welcome blocking scene", () => {
       [B.retryAgainTap, B.retryAgainHome],
     ] as const) {
       expect(blockingFocusing(home)).toBe(true);
-      expect(blockingEgogramTouch(tap - 100)).toBeGreaterThan(0);
       expect(blockingPhoneApp(tap - 1)).toBeNull();
       expect(blockingPhoneApp(tap + 300)).toMatchObject({ app: "egogram", scroll: 0 });
       expect(blockingPhoneApp(home + 400)).toBeNull();
@@ -179,8 +181,6 @@ describe("welcome blocking scene", () => {
         blockingPulse(elapsed),
         browser.pageIn,
         browser.loading,
-        browser.addressTouch,
-        blockingEgogramTouch(elapsed),
         page.kind === "feed" ? page.scroll : 0,
         blockingPhoneApp(elapsed)?.open ?? 0,
         blockingPhoneApp(elapsed)?.scroll ?? 0,
@@ -207,5 +207,38 @@ describe("welcome blocking scene", () => {
     expect(blockingPan(B.yScrollEnd - 1)).toBe(0);
     expect(blockingPan(B.egogramAgainTap - FILM_TAP_MS)).toBe(1);
     expect(blockingPhoneApp(B.egogramAgainTap - FILM_TAP_MS)).toBeNull();
+  });
+
+  describe("pointer and touch", () => {
+    it("clicks the browser's address bar on its tap under a text beam, and nothing else", () => {
+      expectPressesOnTaps(BLOCKING_CURSOR, [B.addressTap], B.end);
+      expect(BLOCKING_CURSOR.find((stop) => stop.press)).toMatchObject({ target: BLOCKER_CURSOR_TARGETS.address, glyph: "text" });
+    });
+
+    it("rests on the browser's page while each feed scrolls, leaving only once the scroll has stopped", () => {
+      for (const [start, end] of [
+        [B.blueditScrollStart, B.blueditScrollEnd],
+        [B.yScrollStart, B.yScrollEnd],
+      ] as const) {
+        for (let elapsed = start; elapsed <= end; elapsed += 10) {
+          expect(welcomeCursorHovered(BLOCKING_CURSOR, elapsed), `at ${elapsed}`).toBe(BLOCKER_CURSOR_TARGETS.page);
+          expect(welcomeCursorFrame(BLOCKING_CURSOR, elapsed).shown, `at ${elapsed}`).toBe(1);
+        }
+      }
+    });
+
+    it("taps Egogram's icon on the phone on each of its taps, one after another", () => {
+      expectPressesOnTaps(BLOCKING_TOUCH, [B.egogramTap, B.retryTap, B.retryAgainTap, B.egogramAgainTap], B.end);
+      for (const stop of BLOCKING_TOUCH.filter((entry) => entry.press)) expect(stop.target).toBe(blockerAppIconTarget("egogram"));
+    });
+
+    it("rests on Egogram's feed while it scrolls after the event, without moving the touch before the app has opened", () => {
+      const feed = BLOCKING_TOUCH.at(-1);
+      expect(feed?.target).toBe(BLOCKER_CURSOR_TARGETS.openApp);
+      expect(feed?.depart).toBeGreaterThanOrEqual(B.egogramAgainTap);
+      const scrolling = blockingPhoneApp(feed?.arrive ?? 0);
+      expect(scrolling).toMatchObject({ app: "egogram", open: 1, scroll: 0 });
+      expect(welcomeCursorFrame(BLOCKING_TOUCH, B.end - 300).shown).toBe(1);
+    });
   });
 });

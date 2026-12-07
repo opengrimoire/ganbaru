@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import {
   QUICK_NOTE_BACKGROUND_ART,
   QUICK_NOTE_BACKGROUND_MAX_DEPTH,
-  QUICK_NOTE_BACKGROUND_MAX_SHAPE_OPACITY,
   QUICK_NOTE_BACKGROUND_VIEW,
 } from "./background-art";
 import { QUICK_NOTE_BACKGROUNDS } from "./types";
@@ -27,20 +26,12 @@ describe("QUICK_NOTE_BACKGROUND_ART", () => {
     }
   });
 
-  it("keeps every shape faint enough to sit under text", () => {
+  it("paints no shape deeper than the depth the text contrast is checked against", () => {
     for (const design of QUICK_NOTE_BACKGROUNDS) {
       for (const shape of QUICK_NOTE_BACKGROUND_ART[design].shapes) {
-        expect(shape.opacity, design).toBeGreaterThan(0);
-        expect(shape.opacity, design).toBeLessThanOrEqual(QUICK_NOTE_BACKGROUND_MAX_SHAPE_OPACITY);
+        expect(shape.tone, design).toBeGreaterThan(0);
+        expect(shape.tone, design).toBeLessThanOrEqual(QUICK_NOTE_BACKGROUND_MAX_DEPTH);
       }
-    }
-  });
-
-  it("never stacks more ink than the depth the text contrast is checked against", () => {
-    for (const design of QUICK_NOTE_BACKGROUNDS) {
-      const uncovered = QUICK_NOTE_BACKGROUND_ART[design].shapes
-        .reduce((share, shape) => share * (1 - shape.opacity), 1);
-      expect(1 - uncovered, design).toBeLessThanOrEqual(QUICK_NOTE_BACKGROUND_MAX_DEPTH);
     }
   });
 

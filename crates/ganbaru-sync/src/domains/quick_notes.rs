@@ -181,11 +181,8 @@ const SHA256_BYTES: usize = 32;
 pub const SHA256_HEX_CHARS: usize = crate::assets::SHA256_HEX_CHARS;
 /// Background designs a note may show behind its content, by the name it stores.
 pub const BACKGROUND_DESIGNS: [&str; 14] = [
-    "waves",
-    "hills",
     "clouds",
     "dots",
-    "contours",
     "leaves",
     "stars",
     "mountains",
@@ -193,6 +190,9 @@ pub const BACKGROUND_DESIGNS: [&str; 14] = [
     "city",
     "food",
     "groceries",
+    "study",
+    "science",
+    "art",
     "music",
     "confetti",
 ];

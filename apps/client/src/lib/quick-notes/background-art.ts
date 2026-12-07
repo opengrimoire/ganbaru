@@ -1,11 +1,11 @@
 import type { QuickNoteBackground } from "./types";
 
-/** One shape of a background scene, painted in the scene's single ink color. */
+/** One flat shape of a background scene. Shapes are opaque, so a later shape hides the ones under it. */
 export interface QuickNoteBackgroundShape {
   /** SVG path data in scene units. */
   d: string;
-  /** Share of the ink this shape lays over what is under it, so overlapping shapes step deeper. */
-  opacity: number;
+  /** Share of the scene's ink mixed into the note color to paint this shape, from 0 (the note color) upward. */
+  tone: number;
   /** Line width in scene units; the path is filled when absent. */
   stroke?: number;
 }
@@ -24,16 +24,13 @@ export interface QuickNoteBackgroundScene {
  */
 export const QUICK_NOTE_BACKGROUND_VIEW = { width: 400, height: 300 } as const;
 
-/** Most ink one shape may lay down, so no single shape reads as a hard edge under text. */
-export const QUICK_NOTE_BACKGROUND_MAX_SHAPE_OPACITY = 0.2;
-
 /**
- * Most ink a scene lays over the note color at any point, counting every shape as if all of them
- * overlapped there. The ink is chosen so that note text stays readable over this much of it.
+ * Deepest tone a shape may have. The ink is chosen so that note text stays readable over this
+ * much of it, which makes every shape safe to sit under text.
  */
 export const QUICK_NOTE_BACKGROUND_MAX_DEPTH = 0.65;
 
-/** Left edge that ground shapes reach, far past the box, so a note wider than the scene stays filled. */
+/** Left edge that ground and patterns reach, far past the box, so a note wider than the scene stays filled. */
 const FAR_LEFT = -1600;
 const RIGHT = QUICK_NOTE_BACKGROUND_VIEW.width;
 const BOTTOM = QUICK_NOTE_BACKGROUND_VIEW.height;
@@ -60,9 +57,95 @@ function circle(cx: number, cy: number, radius: number): string {
   return ellipse(cx, cy, radius, radius);
 }
 
+/** A circle outline drawn counter-clockwise, which cuts a hole in a clockwise outline of the same shape. */
+function circleHole(cx: number, cy: number, radius: number): string {
+  const r = fixed(radius);
+  return `M${fixed(cx - radius)} ${fixed(cy)}A${r} ${r} 0 1 0 ${fixed(cx + radius)} ${fixed(cy)}A${r} ${r} 0 1 0 ${fixed(cx - radius)} ${fixed(cy)}Z`;
+}
+
 /** A rectangle outline, drawn clockwise. */
 function rect(x: number, y: number, width: number, height: number): string {
   return `M${fixed(x)} ${fixed(y)}h${fixed(width)}v${fixed(height)}h${fixed(-width)}Z`;
+}
+
+/** A rectangle outline with rounded corners, drawn clockwise. */
+function roundRect(x: number, y: number, width: number, height: number, radius: number): string {
+  const r = fixed(Math.min(radius, width / 2, height / 2));
+  const corner = (dx: number, dy: number): string => `a${r} ${r} 0 0 1 ${fixed(dx * r)} ${fixed(dy * r)}`;
+  return `M${fixed(x + r)} ${fixed(y)}h${fixed(width - 2 * r)}${corner(1, 1)}v${fixed(height - 2 * r)}${corner(-1, 1)}h${fixed(-(width - 2 * r))}${corner(-1, -1)}v${fixed(-(height - 2 * r))}${corner(1, -1)}Z`;
+}
+
+/** A closed outline through the given corners. */
+function polygon(points: readonly Point[]): string {
+  return `M${points.map(([x, y]) => `${fixed(x)} ${fixed(y)}`).join("L")}Z`;
+}
+
+/** An open line through the given points, for stroked shapes. */
+function polyline(points: readonly Point[]): string {
+  return `M${points.map(([x, y]) => `${fixed(x)} ${fixed(y)}`).join("L")}`;
+}
+
+const PATH_COMMAND = /([MLHVQCSTAZmlhvqcstaz])([^MLHVQCSTAZmlhvqcstaz]*)/g;
+const PATH_NUMBER = /-?\d*\.?\d+/g;
+/** How many numbers one segment of each path command takes. */
+const SEGMENT_SIZE: Readonly<Record<string, number>> = { m: 2, l: 2, t: 2, h: 1, v: 1, q: 4, s: 4, c: 6, a: 7 };
+
+/**
+ * Path data drawn around its own origin, placed in the scene: scaled, turned clockwise by `angle`
+ * degrees, then moved so its origin lands on the given point. An object is drawn upright once and
+ * placed leaning wherever a scene needs it.
+ */
+function place(d: string, x: number, y: number, angle = 0, scale = 1): string {
+  const cos = Math.cos(radians(angle)) * scale;
+  const sin = Math.sin(radians(angle)) * scale;
+  const turned = (px: number, py: number): string => `${fixed(px * cos - py * sin)} ${fixed(px * sin + py * cos)}`;
+  const moved = (px: number, py: number): string => `${fixed(x + px * cos - py * sin)} ${fixed(y + px * sin + py * cos)}`;
+  let currentX = 0;
+  let currentY = 0;
+  let startX = 0;
+  let startY = 0;
+  let placed = "";
+  for (const [, command, body] of d.matchAll(PATH_COMMAND)) {
+    const key = command.toLowerCase();
+    const absolute = command !== key;
+    if (key === "z") {
+      placed += "Z";
+      currentX = startX;
+      currentY = startY;
+      continue;
+    }
+    const numbers = (body.match(PATH_NUMBER) ?? []).map(Number);
+    const size = SEGMENT_SIZE[key];
+    const point = absolute ? moved : turned;
+    for (let index = 0; index + size <= numbers.length; index += size) {
+      const segment = numbers.slice(index, index + size);
+      let endX = segment[size - 2];
+      let endY = segment[size - 1];
+      if (key === "h") {
+        endX = segment[0];
+        endY = absolute ? currentY : 0;
+        placed += `${absolute ? "L" : "l"}${point(endX, endY)}`;
+      } else if (key === "v") {
+        endX = absolute ? currentX : 0;
+        endY = segment[0];
+        placed += `${absolute ? "L" : "l"}${point(endX, endY)}`;
+      } else if (key === "a") {
+        placed += `${command}${fixed(segment[0] * scale)} ${fixed(segment[1] * scale)} ${fixed(segment[2] + angle)} ${segment[3]} ${segment[4]} ${point(endX, endY)}`;
+      } else {
+        const pairs: string[] = [];
+        for (let pair = 0; pair < size; pair += 2) pairs.push(point(segment[pair], segment[pair + 1]));
+        const letter = key === "m" && index > 0 ? (absolute ? "L" : "l") : command;
+        placed += `${letter}${pairs.join(" ")}`;
+      }
+      currentX = absolute ? endX : currentX + endX;
+      currentY = absolute ? endY : currentY + endY;
+      if (key === "m" && index === 0) {
+        startX = currentX;
+        startY = currentY;
+      }
+    }
+  }
+  return placed;
 }
 
 /** A pointed leaf from its base toward an angle in degrees, as wide as `width` at the middle. */
@@ -76,7 +159,7 @@ function leaf(x: number, y: number, angle: number, length: number, width: number
   return `M${fixed(x)} ${fixed(y)}Q${fixed(midX - width * sin)} ${fixed(midY + width * cos)} ${fixed(tipX)} ${fixed(tipY)}Q${fixed(midX + width * sin)} ${fixed(midY - width * cos)} ${fixed(x)} ${fixed(y)}Z`;
 }
 
-/** A four-pointed sparkle. */
+/** A four-pointed star. */
 function sparkle(cx: number, cy: number, radius: number): string {
   const r = fixed(radius);
   const k = fixed(radius * 0.16);
@@ -114,6 +197,11 @@ function ground(heights: readonly number[], step: number, inside: readonly Point
   return `${smoothLine(rollingGuide(heights, step, inside))}V${BOTTOM}H${fixed(FAR_LEFT - step)}Z`;
 }
 
+/** A level surface, such as a table or the sea, from `top` down across the whole width. */
+function surface(top: number): string {
+  return rect(FAR_LEFT, top, RIGHT - FAR_LEFT + 20, BOTTOM - top + 20);
+}
+
 /** Guide points of an even wave across the whole width, crests `step` apart around `base`. */
 function waveGuide(base: number, amplitude: number, step: number, shift: number): Point[] {
   const points: Point[] = [];
@@ -130,63 +218,61 @@ function ridge(heights: readonly number[], step: number, inside: readonly Point[
   return `M${points.map(([x, y]) => `${fixed(x)} ${fixed(y)}`).join("L")}V${BOTTOM}H${fixed(points[0][0])}Z`;
 }
 
-/** A bank of cloud made of overlapping puffs along a base line, across the whole width. */
-function cloudBank(base: number, radii: readonly number[], lift: readonly number[]): string {
-  let d = `M${FAR_LEFT} ${base}H${RIGHT + 60}V${BOTTOM}H${FAR_LEFT}Z`;
-  let x = RIGHT + 30;
-  for (let index = 0; x > FAR_LEFT; index++) {
-    const radius = radii[index % radii.length];
-    d += circle(x, base - lift[index % lift.length], radius);
-    x -= radius * 1.25;
+/** An oval note head with its stem rising from the right side. */
+function note(x: number, y: number, stem: number): string {
+  return `${ellipse(x, y, 10, 7.2, -22)}${rect(x + 7.4, y - stem, 2.8, stem - 2)}`;
+}
+
+/** A balloon with its knot. */
+function balloon(cx: number, cy: number, rx: number, ry: number): string {
+  return `${ellipse(cx, cy, rx, ry)}M${fixed(cx - 4)} ${fixed(cy + ry + 5)}l4 -7l4 7Z`;
+}
+
+/** A cumulus cloud on a flat underside: `x` is its left end and `base` its underside. */
+function cloud(x: number, base: number, width: number, mirrored: boolean): string {
+  const unit = width / 100;
+  const at = (offset: number): number => x + (mirrored ? 100 - offset : offset) * unit;
+  return `${roundRect(x, base - 22 * unit, width, 22 * unit, 11 * unit)}${circle(at(28), base - 24 * unit, 17 * unit)}${circle(at(53), base - 34 * unit, 24 * unit)}${circle(at(77), base - 21 * unit, 15 * unit)}`;
+}
+
+/** Clouds of one depth: the given ones in the box, then the same row again every `period` units to the far left. */
+function cloudLayer(inside: readonly (readonly [x: number, base: number, width: number])[], period: number): string {
+  let d = "";
+  for (let repeat = 0; RIGHT - repeat * period > FAR_LEFT; repeat++) {
+    inside.forEach(([x, base, width], index) => {
+      const drift = repeat === 0 ? 0 : (index + repeat) % 2 === 0 ? 12 : -10;
+      d += cloud(x - repeat * period, base + drift, width * (repeat === 0 ? 1 : 0.88), (index + repeat) % 2 === 1);
+    });
   }
   return d;
 }
 
 /**
- * A row of buildings standing on the bottom edge from the right edge to the far left. Widths and
- * heights repeat, and heights shrink with distance from the right so the mass stays there.
+ * A halftone swell across the whole width: dots on a staggered grid that grow from nothing along a
+ * rolling crest to their full size at the bottom edge. Dots are stroked specks grouped by size.
  */
-function skyline(widths: readonly number[], heights: readonly number[], gap: number): string {
-  let d = "";
-  let right = RIGHT + 6;
-  for (let index = 0; right > FAR_LEFT; index++) {
-    const width = widths[index % widths.length];
-    const taper = Math.max(0.5, 1 - (RIGHT - right) / 1100);
-    const height = heights[index % heights.length] * taper;
-    d += rect(right - width, BOTTOM - height, width, height + 2);
-    right -= width + gap;
-  }
-  return d;
-}
-
-/** Dots that shrink with distance from the bottom right corner until they vanish. */
-function halftone(): string {
-  const pitch = 22;
-  const reach = 330;
-  let d = "";
-  for (let row = 0; row * pitch < BOTTOM + pitch; row++) {
-    for (let column = 0; column * pitch < RIGHT + pitch; column++) {
-      const x = RIGHT - 8 - column * pitch - (row % 2 === 0 ? 0 : pitch / 2);
-      const y = BOTTOM - 8 - row * pitch;
-      const radius = 6.4 * Math.max(0, 1 - Math.hypot(RIGHT - x, BOTTOM - y) / reach) ** 1.3;
-      if (radius >= 0.8) d += circle(x, y, radius);
+function dotField(): QuickNoteBackgroundShape[] {
+  const pitch = 15;
+  const rowHeight = pitch * Math.sqrt(3) / 2;
+  const largest = 11;
+  const bySize = new Map<number, string>();
+  for (let row = 0; BOTTOM - row * rowHeight > 140; row++) {
+    const y = BOTTOM + 2 - row * rowHeight;
+    for (let x = RIGHT + (row % 2) * pitch / 2; x > FAR_LEFT; x -= pitch) {
+      const crest = 200 - 24 * Math.sin(x / 64 + 3.17) - 9 * Math.sin(x / 29 + 2);
+      const depth = Math.min(1, Math.max(0, (y - crest) / 92));
+      const size = Math.round(depth ** 0.8 * largest);
+      if (size < 1) continue;
+      bySize.set(size, `${bySize.get(size) ?? ""}M${fixed(x)} ${fixed(y)}h0.1`);
     }
   }
-  return d;
-}
-
-/** Contour rings widening from a point past the bottom right corner. */
-function contours(): string {
-  let d = "";
-  for (let index = 0; index < 7; index++) {
-    const radius = 44 + index * 38;
-    d += ellipse(376 - index * 7, 322 - index * 3, radius * 1.14, radius * 0.9, -16 - index * 1.5);
-  }
-  return d;
+  return [...bySize.entries()]
+    .sort(([first], [second]) => first - second)
+    .map(([size, d]) => ({ d, tone: fixed(0.08 + 0.1 * size / largest), stroke: size }));
 }
 
 /** Leaves along a curved stem, alternating sides and shrinking toward the tip. */
-function branch(from: Point, bend: Point, to: Point, count: number, size: number): { stem: string; leaves: string } {
+function sprig(from: Point, bend: Point, to: Point, count: number, size: number): { stem: string; leaves: string } {
   let leaves = "";
   for (let index = 0; index <= count; index++) {
     const t = 0.16 + (index / count) * 0.84;
@@ -201,134 +287,391 @@ function branch(from: Point, bend: Point, to: Point, count: number, size: number
     leaves += leaf(x, y, heading + turn, scale, scale * 0.3);
   }
   return {
-    stem: `M${from[0]} ${from[1]}Q${bend[0]} ${bend[1]} ${to[0]} ${to[1]}`,
+    stem: `M${fixed(from[0])} ${fixed(from[1])}Q${fixed(bend[0])} ${fixed(bend[1])} ${fixed(to[0])} ${fixed(to[1])}`,
     leaves,
   };
 }
 
-const upperBranch = branch([404, 304], [352, 208], [236, 148], 8, 62);
-const lowerBranch = branch([404, 304], [318, 262], [196, 268], 6, 50);
-
-/** An oval note head with its stem rising from the right side. */
-function note(x: number, y: number, stem: number): string {
-  return `${ellipse(x, y, 10, 7.2, -22)}${rect(x + 7.4, y - stem, 2.8, stem - 2)}`;
+/** Foliage in three depths: branches reaching in from the bottom right corner over sprigs growing along the bottom edge. */
+function foliage(): QuickNoteBackgroundShape[] {
+  const layers = [{ stems: "", leaves: "" }, { stems: "", leaves: "" }, { stems: "", leaves: "" }];
+  const add = (layer: number, part: { stem: string; leaves: string }): void => {
+    layers[layer].stems += part.stem;
+    layers[layer].leaves += part.leaves;
+  };
+  for (let index = 0; 150 - index * 92 > FAR_LEFT; index++) {
+    const x = 150 - index * 92;
+    const lean = index % 2 === 0 ? 1 : -1;
+    const tip = 200 + (index % 3) * 16;
+    add(index % 2, sprig([x, 310], [x - lean * 10, (310 + tip) / 2 + 10], [x + lean * 34, tip], 6, 40 + (index % 3) * 4));
+  }
+  add(0, sprig([412, 312], [392, 222], [338, 150], 6, 54));
+  add(1, sprig([412, 312], [316, 262], [188, 222], 8, 58));
+  add(2, sprig([412, 312], [356, 206], [232, 128], 9, 68));
+  const tones = [0.08, 0.12, 0.17];
+  return layers.flatMap((layer, index) => [
+    { d: layer.leaves, tone: tones[index] },
+    { d: layer.stems, tone: tones[index] + 0.06, stroke: 2.4 },
+  ]);
 }
 
-/** A balloon with its knot. */
-function balloon(cx: number, cy: number, rx: number, ry: number): string {
-  return `${ellipse(cx, cy, rx, ry)}M${fixed(cx - 4)} ${fixed(cy + ry + 5)}l4 -7l4 7Z`;
+type Roof = "flat" | "step" | "mast" | "pitch" | "tank";
+type Glazing = "grid" | "bands" | "columns";
+
+/** A building standing on the bottom edge. */
+interface Building {
+  left: number;
+  width: number;
+  height: number;
+  roof: Roof;
+  glazing: Glazing;
 }
 
-/** Every background design, in the order the picker offers them. */
+function buildingBody({ left, width, height, roof }: Building): string {
+  const top = BOTTOM - height;
+  const middle = left + width / 2;
+  let d = rect(left, top, width, height + 4);
+  if (roof === "step") {
+    d += rect(left + width * 0.2, top - 12, width * 0.6, 14) + rect(middle - 1.2, top - 34, 2.4, 24);
+  } else if (roof === "mast") {
+    d += rect(left + width * 0.3 - 4, top - 6, 10.4, 8) + rect(left + width * 0.3, top - 26, 2.4, 22);
+  } else if (roof === "pitch") {
+    d += polygon([[left, top + 1], [middle, top - 14], [left + width, top + 1]]);
+  } else if (roof === "tank") {
+    const tank = left + width * 0.42;
+    d += rect(tank, top - 14, 13, 9) + polygon([[tank - 1.5, top - 13], [tank + 6.5, top - 20], [tank + 14.5, top - 13]])
+      + rect(tank + 1.5, top - 6, 1.8, 7) + rect(tank + 9.7, top - 6, 1.8, 7);
+  }
+  return d;
+}
+
+/** Windows of a building, laid out inside its own walls. */
+function buildingWindows({ left, width, height, glazing }: Building): string {
+  const top = BOTTOM - height + 9;
+  const inset = 5;
+  const span = width - inset * 2;
+  let d = "";
+  if (glazing === "bands") {
+    for (let y = top; y < BOTTOM - 4; y += 10) d += rect(left + inset, y, span, 3.6);
+  } else if (glazing === "columns") {
+    const count = Math.max(1, Math.floor((span + 4.5) / 8.5));
+    const start = left + (width - (count * 8.5 - 4.5)) / 2;
+    for (let column = 0; column < count; column++) d += rect(start + column * 8.5, top, 4, height - 9);
+  } else {
+    const count = Math.max(1, Math.floor((span + 4) / 9.5));
+    const start = left + (width - (count * 9.5 - 4)) / 2;
+    for (let y = top; y < BOTTOM - 4; y += 12) {
+      for (let column = 0; column < count; column++) d += rect(start + column * 9.5, y, 5.5, 7);
+    }
+  }
+  return d;
+}
+
+/**
+ * A street of buildings: the given ones in the box, then lower ones in a repeating order to the
+ * far left, each as tall as `heights` says and no closer than `gap` to its neighbor.
+ */
+function street(inside: readonly Building[], widths: readonly number[], heights: readonly number[], gap: number): Building[] {
+  const roofs: readonly Roof[] = ["flat", "pitch", "mast", "flat", "tank", "step"];
+  const glazings: readonly Glazing[] = ["grid", "bands", "grid", "columns"];
+  const buildings = [...inside];
+  let right = Math.min(...inside.map((building) => building.left)) - gap;
+  for (let index = 0; right > FAR_LEFT; index++) {
+    const width = widths[index % widths.length];
+    buildings.push({
+      left: right - width,
+      width,
+      height: heights[index % heights.length],
+      roof: roofs[index % roofs.length],
+      glazing: glazings[index % glazings.length],
+    });
+    right -= width + gap;
+  }
+  return buildings;
+}
+
+const cityFront = street([
+  { left: 356, width: 50, height: 166, roof: "mast", glazing: "bands" },
+  { left: 318, width: 35, height: 128, roof: "flat", glazing: "grid" },
+  { left: 268, width: 47, height: 194, roof: "step", glazing: "columns" },
+  { left: 228, width: 37, height: 110, roof: "tank", glazing: "grid" },
+  { left: 180, width: 45, height: 146, roof: "flat", glazing: "bands" },
+  { left: 140, width: 37, height: 86, roof: "pitch", glazing: "grid" },
+], [44, 35, 50, 37, 41], [72, 104, 60, 92, 78, 116, 66], 3);
+const cityBack = street([
+  { left: 372, width: 40, height: 206, roof: "flat", glazing: "grid" },
+  { left: 326, width: 38, height: 156, roof: "step", glazing: "grid" },
+  { left: 246, width: 30, height: 228, roof: "mast", glazing: "grid" },
+  { left: 196, width: 42, height: 176, roof: "flat", glazing: "grid" },
+  { left: 150, width: 34, height: 128, roof: "step", glazing: "grid" },
+], [52, 38, 46, 34], [112, 146, 96, 130, 164, 104], 14);
+
+/** A fork drawn tines down around the tips of its tines. */
+const FORK = "M-10.8 0V-30Q-10.8 -44 -3.2 -48V-112Q0 -117 3.2 -112V-48Q10.8 -44 10.8 -30V0H7.2V-22H4.8V0H1.2V-22H-1.2V0H-4.8V-22H-7.2V0Z";
+
+/** A flattened spiral of pasta, wound outward from its middle. */
+function nest(cx: number, cy: number, radius: number, turns: number): string {
+  const points: Point[] = [];
+  const steps = Math.round(turns * 8);
+  for (let index = 0; index <= steps + 1; index++) {
+    const t = Math.min(index, steps) / steps;
+    const angle = t * turns * 2 * Math.PI;
+    points.push([cx + radius * (0.15 + 0.85 * t) * Math.cos(angle), cy + radius * 0.52 * (0.15 + 0.85 * t) * Math.sin(angle)]);
+  }
+  return smoothLine(points);
+}
+
+/** A zigzag edge from left to right, as on the mouth of a paper bag. */
+function zigzag(left: number, right: number, y: number, depth: number, teeth: number): Point[] {
+  const points: Point[] = [];
+  for (let index = 0; index <= teeth * 2; index++) {
+    points.push([left + (right - left) * index / (teeth * 2), y - (index % 2 === 1 ? depth : 0)]);
+  }
+  return points;
+}
+
+/** A lying book seen from its long side: cover, page block, and bands on the spine, which sits at the given end. */
+function book(left: number, top: number, width: number, height: number, spine: "left" | "right"): { cover: string; pages: string; bands: string } {
+  const pagesLeft = spine === "left" ? left + 14 : left;
+  const bandX = spine === "left" ? left + 5 : left + width - 9;
+  return {
+    cover: roundRect(left, top, width, height, 3.5),
+    pages: `${rect(pagesLeft, top + 4.5, width - 14, height - 9)}`,
+    bands: `${rect(bandX, top, 4, height)}${rect(spine === "left" ? left + 26 : left + width - 34, top + height / 2 - 1.5, 8, 3)}`,
+  };
+}
+
+const bookLow = book(226, 226, 152, 30, "left");
+const bookMid = book(238, 200, 128, 26, "right");
+const bookTop = book(230, 176, 138, 24, "left");
+
+/** Orbits of an atom: one flat ellipse turned three ways. */
+function orbits(cx: number, cy: number, rx: number, ry: number): string {
+  return [0, 60, 120].map((turn) => ellipse(cx, cy, rx, ry, turn)).join("");
+}
+
+/** A test tube hanging from its lip at `top`, and the liquid in it from `level` down. */
+function testTube(x: number, top: number, bottom: number, level: number): { glass: string; liquid: string } {
+  const tube = (from: number): string => `M${x} ${from}V${bottom - 8}a8 8 0 0 0 16 0V${from}Z`;
+  return { glass: `${tube(top)}${roundRect(x - 2.5, top - 3, 21, 5, 2.5)}`, liquid: tube(level) };
+}
+
+/** A banana lying on its curve, drawn from its stem at the left. */
+const BANANA = "M0 0Q8 32 50 18Q54 16 52 12Q22 20 6 -2Q2 -4 0 0Z";
+/** An apple of the given size standing on (x, y), without its stem. */
+function apple(x: number, y: number, size: number): string {
+  return `${circle(x - size * 0.45, y - size, size)}${circle(x + size * 0.45, y - size, size)}`;
+}
+
+/** A paint tube lying on its side around its middle, and its cap and crimped end. */
+const TUBE = polygon([[-21, -8], [-21, 8], [15, 6], [21, 3], [21, -3], [15, -6]]);
+const TUBE_ENDS = `${rect(21, -4, 7, 8)}${rect(-21, -8, 4, 16)}`;
+
+const tubes = [testTube(160, 178, 242, 206), testTube(182, 178, 242, 218), testTube(204, 178, 242, 196)];
+
 export const QUICK_NOTE_BACKGROUND_ART: Readonly<Record<QuickNoteBackground, QuickNoteBackgroundScene>> = Object.freeze({
-  waves: {
-    focus: { x: 190, y: 120, size: 180 },
-    shapes: [
-      { d: `${smoothLine(waveGuide(196, 15, 78, 0))}V${BOTTOM}H${FAR_LEFT - 200}Z`, opacity: 0.07 },
-      { d: `${smoothLine(waveGuide(224, 13, 66, 26))}V${BOTTOM}H${FAR_LEFT - 200}Z`, opacity: 0.08 },
-      { d: `${smoothLine(waveGuide(250, 11, 72, 8))}V${BOTTOM}H${FAR_LEFT - 200}Z`, opacity: 0.09 },
-      { d: `${smoothLine(waveGuide(276, 9, 60, 40))}V${BOTTOM}H${FAR_LEFT - 200}Z`, opacity: 0.1 },
-    ],
-  },
-  hills: {
-    focus: { x: 205, y: 90, size: 190 },
-    shapes: [
-      { d: circle(316, 116, 22), opacity: 0.09 },
-      { d: ground([214, 204, 220, 208], 150, [[60, 208], [150, 200], [230, 186], [310, 136], [390, 142], [450, 160]]), opacity: 0.08 },
-      { d: ground([238, 228, 244, 232], 170, [[40, 236], [130, 230], [220, 224], [300, 188], [380, 194], [450, 206]]), opacity: 0.09 },
-      { d: ground([262, 254, 266], 130, [[70, 258], [160, 254], [250, 250], [330, 230], [420, 238]]), opacity: 0.1 },
-      { d: ground([284, 278, 288], 160, [[80, 280], [180, 282], [270, 276], [350, 264], [440, 268]]), opacity: 0.12 },
-    ],
-  },
   clouds: {
-    focus: { x: 200, y: 110, size: 190 },
+    focus: { x: 196, y: 104, size: 196 },
     shapes: [
-      { d: `${circle(286, 132, 17)}${circle(310, 122, 24)}${circle(336, 134, 16)}${rect(286, 132, 50, 17)}${circle(286, 132, 17)}`, opacity: 0.07 },
-      { d: cloudBank(232, [40, 54, 34, 60, 44, 32, 50], [0, 10, -4, 6, 14, 2]), opacity: 0.08 },
-      { d: cloudBank(272, [34, 46, 30, 50, 38], [4, -2, 8, 0]), opacity: 0.1 },
+      { d: cloudLayer([[330, 128, 62], [196, 156, 78]], 372), tone: 0.07 },
+      { d: cloudLayer([[262, 206, 116], [112, 228, 96]], 344), tone: 0.11 },
+      { d: cloudLayer([[300, 280, 138], [176, 290, 110], [28, 276, 122]], 418), tone: 0.16 },
     ],
   },
   dots: {
-    focus: { x: 250, y: 150, size: 150 },
-    shapes: [{ d: halftone(), opacity: 0.16 }],
-  },
-  contours: {
-    focus: { x: 230, y: 130, size: 170 },
-    shapes: [{ d: contours(), opacity: 0.2, stroke: 2 }],
+    focus: { x: 250, y: 168, size: 132 },
+    shapes: dotField(),
   },
   leaves: {
-    focus: { x: 220, y: 120, size: 180 },
-    shapes: [
-      { d: lowerBranch.leaves, opacity: 0.1 },
-      { d: lowerBranch.stem, opacity: 0.12, stroke: 2.4 },
-      { d: upperBranch.leaves, opacity: 0.13 },
-      { d: upperBranch.stem, opacity: 0.14, stroke: 2.6 },
-    ],
+    focus: { x: 204, y: 104, size: 196 },
+    shapes: foliage(),
   },
   stars: {
     focus: { x: 210, y: 60, size: 180 },
     shapes: [
-      { d: "M325 87.5A26 26 0 1 0 325 132.5A24 24 0 0 1 325 87.5Z", opacity: 0.15 },
+      { d: "M325 87.5A26 26 0 1 0 325 132.5A24 24 0 0 1 325 87.5Z", tone: 0.15 },
       {
-        d: `${sparkle(236, 100, 8)}${sparkle(372, 176, 7)}${sparkle(270, 178, 5.5)}${sparkle(176, 150, 5.5)}${circle(206, 66, 2)}${circle(350, 64, 2.4)}${circle(392, 118, 2)}${circle(232, 148, 1.8)}${circle(136, 196, 2)}${circle(318, 200, 2)}${circle(284, 72, 1.6)}`,
-        opacity: 0.17,
+        d: `${sparkle(236, 100, 8)}${sparkle(372, 176, 7)}${sparkle(270, 178, 5.5)}${sparkle(176, 150, 5.5)}${sparkle(206, 66, 4.5)}${sparkle(350, 64, 5)}${sparkle(392, 118, 4.5)}${sparkle(232, 148, 4)}${sparkle(136, 196, 4.5)}${sparkle(318, 200, 4.5)}${sparkle(284, 72, 4)}`,
+        tone: 0.17,
       },
-      { d: ground([246, 236, 250, 240], 180, [[40, 244], [140, 238], [240, 226], [330, 214], [450, 220]]), opacity: 0.09 },
-      { d: ground([274, 266, 278], 150, [[60, 272], [170, 268], [280, 258], [370, 262], [450, 256]]), opacity: 0.11 },
+      { d: ground([246, 236, 250, 240], 180, [[40, 244], [140, 238], [240, 226], [330, 214], [450, 220]]), tone: 0.09 },
+      { d: ground([274, 266, 278], 150, [[60, 272], [170, 268], [280, 258], [370, 262], [450, 256]]), tone: 0.19 },
     ],
   },
   mountains: {
     focus: { x: 200, y: 60, size: 200 },
     shapes: [
-      { d: circle(214, 112, 20), opacity: 0.09 },
-      { d: ridge([232, 206, 238, 216], 96, [[20, 232], [72, 196], [108, 216], [168, 162], [206, 196], [238, 178], [312, 96], [372, 156], [400, 140], [460, 200]]), opacity: 0.08 },
-      { d: ridge([256, 236, 260, 242], 110, [[40, 256], [104, 222], [150, 242], [212, 204], [262, 238], [338, 176], [400, 222], [460, 240]]), opacity: 0.09 },
-      { d: ground([278, 270, 282], 150, [[60, 276], [170, 272], [270, 264], [360, 256], [450, 262]]), opacity: 0.11 },
+      { d: circle(214, 112, 20), tone: 0.09 },
+      { d: ridge([232, 206, 238, 216], 96, [[20, 232], [72, 196], [108, 216], [168, 162], [206, 196], [238, 178], [312, 96], [372, 156], [400, 140], [460, 200]]), tone: 0.08 },
+      { d: ridge([256, 236, 260, 242], 110, [[40, 256], [104, 222], [150, 242], [212, 204], [262, 238], [338, 176], [400, 222], [460, 240]]), tone: 0.16 },
+      { d: ground([278, 270, 282], 150, [[60, 276], [170, 272], [270, 264], [360, 256], [450, 262]]), tone: 0.25 },
     ],
   },
   beach: {
     focus: { x: 200, y: 100, size: 200 },
     shapes: [
-      { d: "M214 210A36 36 0 0 1 286 210Z", opacity: 0.1 },
-      { d: rect(FAR_LEFT, 210, RIGHT - FAR_LEFT + 20, 100), opacity: 0.08 },
-      { d: "M168 230q9 -5 18 0t18 0M232 244q9 -5 18 0t18 0M30 246q9 -5 18 0t18 0M118 258q9 -5 18 0t18 0M280 226q9 -5 18 0t18 0", opacity: 0.11, stroke: 2 },
-      { d: "M96 210h44l-8 10h-28ZM117 205v-40l-22 40ZM121 205v-48l20 48Z", opacity: 0.13 },
-      { d: ground([292, 288, 294], 200, [[0, 290], [110, 284], [220, 268], [320, 252], [450, 244]]), opacity: 0.12 },
-      { d: "M352 262C356 226 350 190 334 158", opacity: 0.14, stroke: 7 },
-      { d: `${leaf(334, 158, -170, 62, 15)}${leaf(334, 158, -128, 58, 15)}${leaf(334, 158, -72, 50, 14)}${leaf(334, 158, -24, 56, 15)}${leaf(334, 158, 22, 54, 14)}${leaf(334, 158, 160, 50, 13)}`, opacity: 0.13 },
+      { d: "M214 210A36 36 0 0 1 286 210Z", tone: 0.1 },
+      { d: surface(210), tone: 0.08 },
+      { d: "M117 205v-40l-22 40ZM121 205v-48l20 48Z", tone: 0.13 },
+      { d: "M96 210h44l-8 10h-28Z", tone: 0.2 },
+      { d: ground([292, 288, 294], 200, [[0, 290], [110, 284], [220, 268], [320, 252], [450, 244]]), tone: 0.19 },
+      { d: `${leaf(334, 158, -170, 62, 15)}${leaf(334, 158, -72, 50, 14)}${leaf(334, 158, 22, 54, 14)}`, tone: 0.14 },
+      { d: "M352 262C356 226 350 190 334 158", tone: 0.26, stroke: 7 },
+      { d: `${leaf(334, 158, -128, 58, 15)}${leaf(334, 158, -24, 56, 15)}${leaf(334, 158, 160, 50, 13)}`, tone: 0.21 },
     ],
   },
   city: {
-    focus: { x: 200, y: 100, size: 200 },
+    focus: { x: 196, y: 96, size: 204 },
     shapes: [
-      { d: circle(232, 104, 16), opacity: 0.09 },
-      { d: skyline([36, 28, 42, 30, 24, 38], [118, 168, 96, 142, 76, 128], 3), opacity: 0.08 },
-      { d: `${rect(346, 150, 5, 7)}${rect(356, 150, 5, 7)}${rect(346, 166, 5, 7)}${rect(356, 182, 5, 7)}${rect(250, 172, 5, 7)}${rect(260, 172, 5, 7)}${rect(250, 188, 5, 7)}${rect(260, 204, 5, 7)}${rect(318, 196, 5, 7)}`, opacity: 0.1 },
-      { d: skyline([46, 32, 40, 28, 50], [62, 92, 50, 78, 44], 2), opacity: 0.1 },
+      { d: circle(214, 88, 17), tone: 0.09 },
+      { d: cityBack.map(buildingBody).join(""), tone: 0.08 },
+      { d: cityFront.filter((_, index) => index % 2 === 0).map(buildingBody).join(""), tone: 0.18 },
+      { d: cityFront.filter((_, index) => index % 2 === 1).map(buildingBody).join(""), tone: 0.22 },
+      { d: cityFront.map(buildingWindows).join(""), tone: 0.13 },
     ],
   },
   food: {
-    focus: { x: 200, y: 84, size: 190 },
+    focus: { x: 196, y: 92, size: 196 },
     shapes: [
-      { d: rect(FAR_LEFT, 254, RIGHT - FAR_LEFT + 20, 60), opacity: 0.08 },
-      { d: "M258 138c-8 -10 8 -18 0 -30M286 130c-8 -10 8 -18 0 -30M314 138c-8 -10 8 -18 0 -30", opacity: 0.1, stroke: 3 },
-      { d: "M222 188C226 166 252 154 288 156S352 168 358 188Z", opacity: 0.1 },
-      { d: "M302 174L376 100M316 180L388 112", opacity: 0.17, stroke: 4 },
-      { d: "M212 188C212 234 248 252 290 252S368 234 368 188ZM262 250h56l-5 10h-46Z", opacity: 0.17 },
-      { d: "M146 208h46l-5 46h-36Z", opacity: 0.13 },
+      { d: surface(256), tone: 0.07 },
+      { d: "M-132 256v-44q0 -12 8 -16v-24h8v24q8 4 8 16v44ZM70 256l2 -30h14l2 30Z", tone: 0.15 },
+      { d: `${rect(-132, 222, 24, 18)}`, tone: 0.07 },
+      { d: `${roundRect(-125.5, 164, 11, 8, 2)}${roundRect(71, 219, 16, 8, 3)}${roundRect(99, 209, 18, 8, 3)}`, tone: 0.27 },
+      { d: `${polygon([[-62, 248], [-22, 224], [-22, 248]])}${circleHole(-30, 240, 3.2)}${circleHole(-42, 243, 2.2)}`, tone: 0.13 },
+      { d: `${circle(2, 238, 10)}${circle(-8, 242, 7)}`, tone: 0.22 },
+      { d: `${sparkle(2, 229, 4.5)}${sparkle(-8, 235.5, 3.5)}`, tone: 0.32 },
+      { d: roundRect(-74, 248, 100, 8, 3), tone: 0.2 },
+      { d: "M98 256l2 -40h16l2 40Z", tone: 0.2 },
+      { d: "M146 182h46l-6 74h-34Z", tone: 0.11 },
+      { d: "M150 208h38l-3.6 46h-30.8Z", tone: 0.18 },
+      { d: polyline([[178, 250], [198, 148]]), tone: 0.26, stroke: 3.4 },
+      { d: circle(146, 184, 14), tone: 0.22 },
+      { d: circle(146, 184, 10.4), tone: 0.1 },
+      { d: "M146 174v20M136 184h20M139 177l14 14M153 177l-14 14", tone: 0.22, stroke: 1.5 },
+      { d: "M220 186C224 152 258 138 290 138S356 152 360 186Z", tone: 0.11 },
+      { d: `${nest(256, 170, 22, 2.6)}${nest(302, 160, 26, 3)}${nest(338, 174, 17, 2.2)}`, tone: 0.2, stroke: 2.6 },
+      { d: `${leaf(280, 150, -160, 24, 9)}${leaf(282, 150, -36, 26, 9)}${leaf(281, 150, -98, 15, 6)}`, tone: 0.3 },
+      { d: place(FORK, 326, 170, 32, 0.9), tone: 0.3 },
+      { d: "M210 190C212 236 250 252 290 252S368 236 370 190ZM262 249h56l-4 9h-48Z", tone: 0.19 },
+      { d: "M224 198C227 222 240 236 258 243C242 232 234 216 233 198Z", tone: 0.13 },
+      { d: roundRect(204, 182, 172, 10, 5), tone: 0.27 },
     ],
   },
   groceries: {
-    focus: { x: 190, y: 70, size: 200 },
+    focus: { x: 188, y: 76, size: 204 },
     shapes: [
-      { d: rect(FAR_LEFT, 254, RIGHT - FAR_LEFT + 20, 60), opacity: 0.08 },
-      { d: "M268 168L246 96", opacity: 0.11, stroke: 20 },
-      { d: `${leaf(304, 168, -112, 74, 20)}${leaf(310, 168, -78, 84, 22)}${leaf(318, 168, -50, 66, 18)}`, opacity: 0.12 },
-      { d: "M344 168v-34a7 7 0 0 1 14 0v34Z", opacity: 0.11 },
-      { d: "M236 160h132l8 96h-148Z", opacity: 0.16 },
-      { d: "M236 160h132l2 20h-136Z", opacity: 0.07 },
-      { d: `${circle(188, 234, 22)}${circle(152, 242, 15)}`, opacity: 0.12 },
-      { d: "M188 214q2 -10 10 -14M152 228q1 -8 7 -10", opacity: 0.14, stroke: 2.4 },
+      { d: surface(256), tone: 0.07 },
+      { d: polygon([[238, 152], [268, 142], [384, 142], [354, 152]]), tone: 0.3 },
+      { d: polyline([[272, 172], [254, 88]]), tone: 0.11, stroke: 23 },
+      { d: "M247 100l12 -6M250 116l13 -6M253 132l14 -7M257 148l13 -6", tone: 0.21, stroke: 2.6 },
+      { d: `${leaf(300, 172, -122, 74, 15)}${leaf(306, 172, -64, 70, 15)}`, tone: 0.13 },
+      { d: `${leaf(302, 172, -94, 86, 16)}${leaf(298, 172, -146, 52, 12)}`, tone: 0.2 },
+      { d: "M334 164v-22q0 -12 8 -16v-26h13v26q8 4 8 16v22Z", tone: 0.22 },
+      { d: roundRect(340.5, 92, 16, 9, 2), tone: 0.31 },
+      { d: polygon([...zigzag(238, 354, 152, 5, 9), [360, 258], [232, 258]]), tone: 0.17 },
+      { d: polygon([[354, 152], [384, 142], [390, 250], [360, 258]]), tone: 0.24 },
+      { d: `${circle(296, 210, 17)}`, tone: 0.24 },
+      { d: `${leaf(296, 221, -62, 22, 8)}${leaf(296, 221, -118, 22, 8)}`, tone: 0.12 },
+      { d: `${rect(168, 204, 34, 54)}${polygon([[177, 184], [211, 184], [211, 175], [177, 175]])}`, tone: 0.13 },
+      { d: polygon([[168, 204], [177, 184], [211, 184], [202, 204]]), tone: 0.18 },
+      { d: polygon([[202, 204], [211, 184], [218, 198], [218, 252], [202, 258]]), tone: 0.24 },
+      { d: "M185 218q8 10 8 16a8 8 0 0 1 -16 0q0 -6 8 -16Z", tone: 0.26 },
+      { d: apple(137, 256, 15), tone: 0.2 },
+      { d: "M137 229q1 -9 7 -12", tone: 0.31, stroke: 2.6 },
+      { d: leaf(139, 222, -150, 15, 6), tone: 0.28 },
+      { d: place(BANANA, 66, 228, -16), tone: 0.13 },
+      { d: place(BANANA, 62, 236, 0), tone: 0.21 },
+      { d: rect(14, 222, 32, 36), tone: 0.17 },
+      { d: rect(14, 231, 32, 17), tone: 0.08 },
+      { d: `${roundRect(12, 217, 36, 6, 2)}${circle(30, 239.5, 5)}`, tone: 0.26 },
+      { d: `${leaf(-34, 212, -90, 36, 7)}${leaf(-34, 212, -122, 30, 6)}${leaf(-34, 212, -58, 30, 6)}${leaf(-34, 214, -152, 22, 5)}${leaf(-34, 214, -28, 22, 5)}`, tone: 0.28 },
+      { d: ellipse(-34, 234, 19, 24), tone: 0.19 },
+      { d: "M-46 224l22 22M-42 216l22 24M-48 236l12 12M-22 224l-22 22M-26 216l-22 24M-20 236l-12 12", tone: 0.1, stroke: 1.6 },
+      { d: "M-128 230a28 28 0 0 0 56 0Z", tone: 0.13 },
+      { d: "M-122 230a22 22 0 0 0 44 0Z", tone: 0.23 },
+      { d: `${circle(-108, 238, 1.8)}${circle(-98, 243, 1.8)}${circle(-90, 236, 1.8)}`, tone: 0.08 },
+    ],
+  },
+  study: {
+    focus: { x: 190, y: 92, size: 200 },
+    shapes: [
+      { d: surface(256), tone: 0.07 },
+      { d: "M-132 250L-144 212L-114 190", tone: 0.25, stroke: 4 },
+      { d: `${roundRect(-154, 250, 46, 6, 3)}${circle(-144, 212, 4.5)}`, tone: 0.25 },
+      { d: polygon([[-126, 182], [-106, 170], [-84, 200], [-116, 206]]), tone: 0.18 },
+      { d: "M-46 200a16 14 0 0 1 32 0", tone: 0.26, stroke: 4 },
+      { d: roundRect(-64, 196, 68, 62, 20), tone: 0.17 },
+      { d: `${roundRect(-52, 228, 44, 30, 8)}${rect(-64, 212, 68, 4)}`, tone: 0.25 },
+      { d: rect(-36, 236, 12, 4), tone: 0.1 },
+      { d: apple(36, 256, 13), tone: 0.2 },
+      { d: "M36 233q1 -8 6 -11", tone: 0.31, stroke: 2.4 },
+      { d: leaf(38, 226, -150, 13, 5), tone: 0.28 },
+      { d: circle(98, 200, 29), tone: 0.1 },
+      { d: "M78 186q8 -10 20 -6q6 6 -2 12q-4 10 -12 6q-8 -4 -6 -12ZM104 202q10 -6 18 2q0 12 -8 16q-8 -2 -10 -18Z", tone: 0.19 },
+      { d: "M70 180A32 32 0 0 0 118 226M98 232v14", tone: 0.26, stroke: 3 },
+      { d: roundRect(76, 246, 44, 10, 4), tone: 0.26 },
+      { d: `${place(rect(-3.5, -52, 7, 52), 160, 216, -8)}${place(rect(-4, -62, 8, 62), 183, 216, 9)}${place(rect(-3, -42, 6, 42), 171, 216, 1)}`, tone: 0.12 },
+      { d: `${place("M-3.5 -52L0 -62L3.5 -52Z", 160, 216, -8)}${place("M-4 -62L0 -73L4 -62Z", 183, 216, 9)}${place(roundRect(-3, -52, 6, 12, 3), 171, 216, 1)}`, tone: 0.24 },
+      { d: "M150 212h44l-4 44h-36Z", tone: 0.17 },
+      { d: rect(151.5, 224, 41, 6), tone: 0.25 },
+      { d: `${bookLow.cover}`, tone: 0.2 },
+      { d: `${bookMid.cover}`, tone: 0.14 },
+      { d: `${bookTop.cover}`, tone: 0.25 },
+      { d: `${bookLow.pages}${bookMid.pages}${bookTop.pages}`, tone: 0.06 },
+      { d: `${bookLow.bands}${bookMid.bands}${bookTop.bands}`, tone: 0.32 },
+      { d: "M268 156v16q30 12 60 0v-16l-30 10Z", tone: 0.24 },
+      { d: polygon([[298, 132], [352, 149], [298, 166], [244, 149]]), tone: 0.31 },
+      { d: "M298 149L338 156V176", tone: 0.4, stroke: 2 },
+      { d: `${circle(298, 149, 3.4)}${roundRect(334.5, 174, 7, 13, 2)}`, tone: 0.4 },
+    ],
+  },
+  science: {
+    focus: { x: 184, y: 76, size: 204 },
+    shapes: [
+      { d: surface(256), tone: 0.07 },
+      { d: `${circle(-44, 230, 22)}${rect(-50, 186, 12, 28)}${roundRect(-53, 182, 18, 6, 3)}M2 206h40v42q0 8 -8 8h-24q-8 0 -8 -8Z`, tone: 0.1 },
+      { d: "M-65.2 236A22 22 0 0 0 -22.8 236ZM4 226h36v22q0 6 -6 6h-24q-6 0 -6 -6Z", tone: 0.21 },
+      { d: "M34 250L48 188", tone: 0.27, stroke: 2.4 },
+      { d: `${roundRect(-60, 250, 32, 6, 3)}`, tone: 0.28 },
+      { d: "M4 214h8M4 222h5M4 230h8M4 238h5", tone: 0.28, stroke: 1.4 },
+      { d: "M106 250C126 232 124 202 102 190", tone: 0.2, stroke: 8 },
+      { d: `${place(roundRect(-6.5, -40, 13, 50, 3), 94, 212, -24)}${rect(70, 226, 36, 5)}`, tone: 0.26 },
+      { d: `${place(roundRect(-8.5, -48, 17, 9, 3), 94, 212, -24)}${place(roundRect(-4, 10, 8, 6, 2), 94, 212, -24)}${roundRect(62, 248, 60, 8, 3)}`, tone: 0.31 },
+      { d: orbits(192, 122, 40, 14), tone: 0.15, stroke: 2 },
+      { d: `${circle(192, 122, 7)}${circle(232, 122, 3.6)}${circle(172, 87.4, 3.6)}${circle(172, 156.6, 3.6)}`, tone: 0.26 },
+      { d: tubes.map((tube) => tube.glass).join(""), tone: 0.1 },
+      { d: tubes.map((tube) => tube.liquid).join(""), tone: 0.21 },
+      { d: `${roundRect(146, 196, 84, 7, 2)}${rect(150, 200, 5, 52)}${rect(221, 200, 5, 52)}${roundRect(144, 248, 88, 8, 3)}`, tone: 0.28 },
+      { d: `M288 168L246 244Q241 256 254 256H346Q359 256 354 244L312 168V130H288Z${roundRect(283, 123, 34, 8, 4)}`, tone: 0.11 },
+      { d: "M267 206L246 244Q241 256 254 256H346Q359 256 354 244L333 206Z", tone: 0.22 },
+      { d: `${circle(284, 228, 5)}${circle(312, 238, 3.4)}${circle(300, 216, 2.6)}${circle(326, 222, 2.2)}`, tone: 0.11 },
+      { d: `${circle(300, 106, 5.5)}${circle(311, 88, 4)}${circle(297, 74, 2.8)}`, tone: 0.16 },
+    ],
+  },
+  art: {
+    focus: { x: 190, y: 84, size: 204 },
+    shapes: [
+      { d: surface(262), tone: 0.07 },
+      { d: "M-132 262q-17 -22 -2 -40q7 -8 3 -17h22q-4 9 3 17q15 18 -2 40ZM42 224h44l-4 38h-36Z", tone: 0.17 },
+      { d: `${roundRect(-134, 200, 28, 6, 3)}${roundRect(40, 219, 48, 7, 3)}`, tone: 0.27 },
+      { d: "M-137.5 236q17.5 6 35 0", tone: 0.27, stroke: 2.4 },
+      { d: "M52 224v14a4 4 0 0 0 8 0v-5a3 3 0 0 1 6 0v9a3.5 3.5 0 0 0 7 0v-18Z", tone: 0.27 },
+      { d: `${place(TUBE, -62, 254)}${place(TUBE, -2, 254)}`, tone: 0.13 },
+      { d: `${place(TUBE_ENDS, -62, 254)}${place(TUBE_ENDS, -2, 254)}`, tone: 0.26 },
+      { d: "M268 108L228 264M284 108L324 264M276 82V250", tone: 0.24, stroke: 6 },
+      { d: rect(212, 104, 128, 98), tone: 0.21 },
+      { d: rect(217, 109, 118, 88), tone: 0.05 },
+      { d: circle(306, 134, 10), tone: 0.14 },
+      { d: "M217 180q28 -30 58 -8q26 -22 60 -4V197H217Z", tone: 0.12 },
+      { d: "M217 190q36 -18 68 -4q22 -10 50 0V197H217Z", tone: 0.19 },
+      { d: roundRect(206, 200, 140, 9, 2), tone: 0.31 },
+      { d: "M364 226L358 172M371 226L373 164M378 226L386 178", tone: 0.24, stroke: 3.2 },
+      { d: `${leaf(358, 174, -96, 20, 7)}${leaf(373, 166, -88, 22, 8)}${leaf(386, 180, -80, 20, 7)}`, tone: 0.33 },
+      { d: "M355 224h34l-3 40h-28Z", tone: 0.17 },
+      { d: place(`M-46 0C-46 -24 -14 -33 12 -31C38 -29 48 -14 46 2C44 14 30 11 24 18C18 26 26 35 6 35C-24 35 -46 22 -46 0Z${circleHole(18, 4, 6.5)}`, 140, 232, -12), tone: 0.15 },
+      { d: place(`${circle(-28, -6, 7)}${circle(-10, -19, 6.5)}`, 140, 232, -12), tone: 0.3 },
+      { d: place(`${circle(10, -20, 6)}${circle(-22, 14, 6)}`, 140, 232, -12), tone: 0.23 },
+      { d: place(circle(-2, 20, 5.5), 140, 232, -12), tone: 0.08 },
     ],
   },
   music: {
@@ -336,26 +679,26 @@ export const QUICK_NOTE_BACKGROUND_ART: Readonly<Record<QuickNoteBackground, Qui
     shapes: [
       {
         d: [0, 1, 2, 3, 4].map((line) => smoothLine(waveGuide(214 + line * 13, 9, 150, 30))).join(""),
-        opacity: 0.11,
+        tone: 0.11,
         stroke: 1.6,
       },
-      { d: `${note(292, 232, 78)}${note(348, 214, 78)}M299.7 154l58.8 -18v14l-58.8 18Z`, opacity: 0.16 },
-      { d: `${note(206, 250, 60)}M213.4 190c14 6 22 16 18 32c-2 -10 -8 -16 -18 -18Z`, opacity: 0.13 },
-      { d: note(132, 238, 56), opacity: 0.11 },
+      { d: `${note(292, 232, 78)}${note(348, 214, 78)}M299.7 154l58.8 -18v14l-58.8 18Z`, tone: 0.2 },
+      { d: `${note(206, 250, 60)}M213.4 190c14 6 22 16 18 32c-2 -10 -8 -16 -18 -18Z`, tone: 0.17 },
+      { d: note(132, 238, 56), tone: 0.15 },
     ],
   },
   confetti: {
     focus: { x: 200, y: 96, size: 200 },
     shapes: [
-      { d: "M300 192q6 50 -8 112M352 220q-10 40 -22 84M262 230q14 36 22 74", opacity: 0.12, stroke: 1.6 },
-      { d: balloon(262, 196, 24, 29), opacity: 0.1 },
-      { d: balloon(300, 150, 30, 36), opacity: 0.13 },
-      { d: balloon(352, 182, 26, 32), opacity: 0.16 },
+      { d: "M300 192q6 50 -8 112M352 220q-10 40 -22 84M262 230q14 36 22 74", tone: 0.12, stroke: 1.6 },
+      { d: balloon(262, 196, 24, 29), tone: 0.1 },
+      { d: balloon(300, 150, 30, 36), tone: 0.13 },
+      { d: balloon(352, 182, 26, 32), tone: 0.16 },
       {
         d: `${circle(196, 132, 4)}${circle(384, 104, 3.4)}${circle(150, 244, 3.6)}${circle(222, 276, 3)}M232 88l9 5l-4 7l-9 -5ZM172 196l8 -6l5 6l-8 6ZM366 262l9 4l-3 7l-9 -4ZM116 280l8 -5l4 6l-8 5Z`,
-        opacity: 0.13,
+        tone: 0.13,
       },
-      { d: "M206 226q8 -8 16 0M340 76q8 -8 16 0M96 216q8 -8 16 0M388 222q6 8 0 16", opacity: 0.13, stroke: 2.4 },
+      { d: "M206 226q8 -8 16 0M340 76q8 -8 16 0M96 216q8 -8 16 0M388 222q6 8 0 16", tone: 0.13, stroke: 2.4 },
     ],
   },
 });

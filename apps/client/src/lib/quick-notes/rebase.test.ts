@@ -51,11 +51,11 @@ describe("rebaseQuickNoteEdits", () => {
   });
 
   it("keeps a local background and reports backgrounds both sides changed", () => {
-    expect(rebaseQuickNoteEdits(fields(), fields({ background: "waves" }), fields({ title: "Remote" }))).toEqual({
+    expect(rebaseQuickNoteEdits(fields(), fields({ background: "clouds" }), fields({ title: "Remote" }))).toEqual({
       kind: "rebased",
-      fields: fields({ background: "waves", title: "Remote" }),
+      fields: fields({ background: "clouds", title: "Remote" }),
     });
-    expect(rebaseQuickNoteEdits(fields(), fields({ background: "waves" }), fields({ background: "stars" }))).toEqual({
+    expect(rebaseQuickNoteEdits(fields(), fields({ background: "clouds" }), fields({ background: "stars" }))).toEqual({
       kind: "conflict",
       fields: ["background"],
     });

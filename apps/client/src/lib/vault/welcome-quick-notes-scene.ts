@@ -69,7 +69,7 @@ export const QUICK_NOTES_CAST: readonly QuickNotesSceneCard[] = [
   { key: "dentist", tag: "health", tone: "health" },
   { key: "hotel", tag: null, tone: null },
   { key: "plants", tag: "ideas", tone: "ideas" },
-  { key: "sintra", tag: "trip", tone: "trip", background: "hills" },
+  { key: "sintra", tag: "trip", tone: "trip", background: "mountains" },
   { key: "groceries", tag: "home", tone: "home" },
   { key: "recipe", tag: null, tone: "accent" },
 ];

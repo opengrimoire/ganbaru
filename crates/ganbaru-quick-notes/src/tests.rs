@@ -955,14 +955,14 @@ fn backgrounds_are_kept_through_create_update_and_copy() {
     block_on(async {
         let pool = pool().await;
         let mut created = note("note", "body");
-        created.background = Some("waves".into());
+        created.background = Some("clouds".into());
         assert_eq!(
             create_from_pool(&pool, created)
                 .await
                 .unwrap()
                 .background
                 .as_deref(),
-            Some("waves")
+            Some("clouds")
         );
 
         let update = |background: Option<&str>, expected_revision: i64| QuickNoteUpdate {

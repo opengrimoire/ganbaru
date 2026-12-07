@@ -48,7 +48,7 @@ function validQuickNote(): Record<string, unknown> {
     previewTruncated: false,
     images: [validImage()],
     color: 4,
-    background: "waves",
+    background: "clouds",
     tagId: "tag-1",
     pinned: true,
     archived: false,
@@ -96,7 +96,7 @@ describe("Quick notes API boundary", () => {
   });
 
   it("maps a known background and reads an unknown design from a newer device as none", () => {
-    expect(mapQuickNote(validQuickNote()).background).toBe("waves");
+    expect(mapQuickNote(validQuickNote()).background).toBe("clouds");
     expect(mapQuickNote({ ...validQuickNote(), background: null }).background).toBeNull();
     expect(mapQuickNoteBackground("stripes", "background")).toBeNull();
     expect(mapQuickNoteBackground("clouds", "background")).toBe("clouds");

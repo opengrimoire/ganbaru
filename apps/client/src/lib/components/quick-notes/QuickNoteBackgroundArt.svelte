@@ -1,14 +1,16 @@
 <script lang="ts">
   import type { ColorEntry } from "$lib/calendar/utils";
+  import { blendHex } from "$lib/color/math";
   import { QUICK_NOTE_BACKGROUND_ART, QUICK_NOTE_BACKGROUND_VIEW } from "$lib/quick-notes/background-art";
   import { quickNoteBackgroundInk } from "$lib/quick-notes/colors";
   import type { QuickNoteBackground } from "$lib/quick-notes/types";
 
   /**
-   * Draws a background design behind note content as flat shapes in one shade of the note color. The scene sits at the
-   * bottom right corner, no wider than the note and at most half its height unless the note is short, so the place
-   * where text starts stays flat color.
-   * The host must be `relative isolate`, so the art paints above the note color and below the content.
+   * Draws a background design behind note content as flat shapes in tones between the note color and one shade of it.
+   * The scene sits at the bottom right corner, no wider than the note and at most half its height unless the note is
+   * short, so the place where text starts stays flat color.
+   * The host must be `relative isolate` and painted in the solid note color, so the art paints above the note color
+   * and below the content, and its lightest tones meet the color around them.
    */
   let {
     design,
@@ -24,12 +26,14 @@
 
   const scene = $derived(QUICK_NOTE_BACKGROUND_ART[design]);
   const ink = $derived(quickNoteBackgroundInk(colors));
+  /** Opaque paint of every shape: the note color with the share of ink the shape asks for. */
+  const paints = $derived(scene.shapes.map((shape) => blendHex(ink, colors.bg, shape.tone)));
   const viewBox = $derived(preview
     ? `${scene.focus.x} ${scene.focus.y} ${scene.focus.size} ${scene.focus.size}`
     : `0 0 ${QUICK_NOTE_BACKGROUND_VIEW.width} ${QUICK_NOTE_BACKGROUND_VIEW.height}`);
 </script>
 
-<div class="quick-note-art pointer-events-none absolute inset-0 -z-10 overflow-hidden" style:color={ink} aria-hidden="true">
+<div class="quick-note-art pointer-events-none absolute inset-0 -z-10 overflow-hidden" aria-hidden="true">
   <svg
     class={preview ? "size-full" : "quick-note-art-scene absolute right-0 bottom-0 overflow-visible"}
     {viewBox}
@@ -38,9 +42,9 @@
   >
     {#each scene.shapes as shape, index (index)}
       {#if shape.stroke !== undefined}
-        <path d={shape.d} fill="none" stroke="currentColor" stroke-width={shape.stroke} stroke-linecap="round" stroke-linejoin="round" opacity={shape.opacity} />
+        <path d={shape.d} fill="none" stroke={paints[index]} stroke-width={shape.stroke} stroke-linecap="round" stroke-linejoin="round" />
       {:else}
-        <path d={shape.d} fill="currentColor" opacity={shape.opacity} />
+        <path d={shape.d} fill={paints[index]} />
       {/if}
     {/each}
   </svg>

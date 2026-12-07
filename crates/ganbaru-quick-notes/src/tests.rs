@@ -1182,3 +1182,41 @@ fn search_finds_item_text_and_deleting_the_note_removes_items_and_search_rows() 
         assert_eq!(remaining, (0, 0));
     });
 }
+
+#[test]
+fn copying_a_note_copies_its_items_under_new_ids_and_leaves_the_original_alone() {
+    block_on(async {
+        let pool = pool().await;
+        create(&pool, "original", "").await;
+        create(&pool, "copy", "").await;
+        let items = [
+            checklist_item("a", "milk", true),
+            checklist_item("b", "eggs", false),
+        ];
+        save_checklist(&pool, "original", &[], &items)
+            .await
+            .unwrap();
+
+        let mut tx = pool.begin().await.unwrap();
+        crate::checklist::copy_items(&mut tx, "original", "copy")
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+
+        let original = load_note_from_pool(&pool, "original").await.unwrap();
+        let copy = load_note_from_pool(&pool, "copy").await.unwrap();
+        assert_eq!(original.checklist, items);
+        let copied = copy
+            .checklist
+            .iter()
+            .map(|item| (item.text.as_str(), item.checked))
+            .collect::<Vec<_>>();
+        assert_eq!(copied, [("milk", true), ("eggs", false)]);
+        assert!(
+            copy.checklist
+                .iter()
+                .all(|item| item.id != "a" && item.id != "b")
+        );
+        assert_eq!(search_ids(&pool, "eggs").await.len(), 2);
+    });
+}

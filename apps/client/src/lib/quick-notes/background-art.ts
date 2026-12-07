@@ -446,33 +446,61 @@ const TUBE_ENDS = `${rect(21, -4, 7, 8)}${rect(-21, -8, 4, 16)}`;
 /** A simple head and shoulders in profile standing on `base`, facing left (`facing` -1) or right (1). */
 function profileHead(x: number, base: number, scale: number, facing: number): string {
   const p = (px: number, py: number): string => `${fixed(x - facing * px * scale)} ${fixed(base + py * scale)}`;
-  return `M${p(-86, 0)}C${p(-82, -22)} ${p(-52, -30)} ${p(-30, -37)}C${p(-24, -39)} ${p(-22, -43)} ${p(-22, -48)}L${p(-22, -54)}L${p(-38, -54)}C${p(-47, -54)} ${p(-52, -59)} ${p(-52, -68)}L${p(-52, -86)}L${p(-63, -90)}C${p(-68, -92)} ${p(-69, -97)} ${p(-65, -101)}L${p(-52, -120)}C${p(-52, -150)} ${p(-30, -170)} ${p(2, -170)}C${p(34, -170)} ${p(56, -146)} ${p(56, -116)}C${p(56, -96)} ${p(48, -82)} ${p(32, -70)}L${p(32, -48)}C${p(32, -36)} ${p(84, -26)} ${p(92, 0)}Z`;
+  return `M${p(-86, 0)}C${p(-82, -22)} ${p(-52, -30)} ${p(-30, -37)}C${p(-24, -39)} ${p(-22, -43)} ${p(-22, -48)}L${p(-22, -54)}L${p(-38, -54)}C${p(-47, -54)} ${p(-52, -59)} ${p(-52, -68)}L${p(-52, -88)}L${p(-58, -90.5)}C${p(-61.5, -92)} ${p(-62, -96)} ${p(-59.5, -99)}L${p(-52, -113)}C${p(-52, -150)} ${p(-30, -170)} ${p(2, -170)}C${p(34, -170)} ${p(56, -146)} ${p(56, -116)}C${p(56, -96)} ${p(48, -82)} ${p(32, -70)}L${p(32, -48)}C${p(32, -36)} ${p(84, -26)} ${p(92, 0)}Z`;
 }
 
-/** The points of a thread wound into a neat coil, from its middle out to the end of its last turn on the right. */
-function coilGuide(cx: number, cy: number, radius: number, turns: number): Point[] {
+/**
+ * The points of a thread wound into a loose ball: `turns` uneven laps around a drifting middle, ending
+ * at the top of the ball and heading left.
+ */
+function tangleGuide(cx: number, cy: number, radius: number, turns: number): Point[] {
   const points: Point[] = [];
-  const steps = turns * 20;
+  const steps = Math.round(turns * 18);
   for (let step = 0; step <= steps; step++) {
-    const reach = step / steps;
-    const angle = reach * turns * Math.PI * 2;
-    points.push([cx + Math.cos(angle) * radius * reach, cy - Math.sin(angle) * radius * reach]);
+    const left = (steps - step) / 18;
+    const angle = Math.PI / 2 - left * Math.PI * 2;
+    const reach = radius * (0.68 + 0.32 * Math.cos(left * 7.3));
+    const drift = radius * 0.3 * Math.min(1, left);
+    points.push([cx + drift * Math.cos(left * 2.3) + reach * Math.cos(angle) * (0.86 + 0.14 * Math.cos(left * 3.1)), cy + drift * Math.sin(left * 3.7) - reach * Math.sin(angle)]);
   }
   return points;
 }
 
-/** The points of a thread tangled into a knot around its middle. */
-function tangleGuide(cx: number, cy: number, radius: number): Point[] {
+/** How far an unwinding thread advances over one loop, and over its first bump. */
+const UNWIND_LOOP_PACE = 38;
+const UNWIND_BUMP_LENGTH = 58;
+
+/**
+ * The points of a thread that runs left from `from` along a line that falls by `fall` per unit: one
+ * loop for each of `loops` (its radius), then one bump for each of `bumps` (its height), then level
+ * to the far left.
+ */
+function unwindGuide(from: Point, loops: readonly number[], bumps: readonly number[], fall: number): Point[] {
   const points: Point[] = [];
-  for (let step = 0; step <= 46; step++) {
-    const t = step * 0.41;
-    points.push([cx + radius * (0.62 * Math.sin(t * 1.7 + 0.4) + 0.38 * Math.sin(t * 3.1)), cy + radius * (0.6 * Math.cos(t * 2.3) + 0.4 * Math.sin(t * 1.3 + 1))]);
+  const add = (x: number, rise: number): void => {
+    points.push([x, from[1] + (from[0] - x) * fall - rise]);
+  };
+  let x = from[0];
+  for (const radius of loops) {
+    for (let step = 1; step <= 16; step++) {
+      const angle = (step / 16) * Math.PI * 2;
+      add(x - UNWIND_LOOP_PACE * (step / 16) - radius * Math.sin(angle), radius * (1 - Math.cos(angle)));
+    }
+    x -= UNWIND_LOOP_PACE;
   }
+  bumps.forEach((height, index) => {
+    const length = UNWIND_BUMP_LENGTH + index * 14;
+    for (let step = 1; step <= 8; step++) {
+      add(x - length * (step / 8), (height * (1 - Math.cos((step / 8) * Math.PI * 2))) / 2);
+    }
+    x -= length;
+  });
+  for (x -= 240; x > FAR_LEFT; x -= 240) add(x, 0);
   return points;
 }
 
-/** One thread of the mind scene: coiled in the left head, arching over to the right head, and tangled there. */
-const thoughtThread = smoothLine([...coilGuide(156, 186, 22, 3), [186, 164], [204, 144], [226, 132], [246, 130], [266, 136], [284, 148], [298, 162], [310, 176], ...tangleGuide(334, 186, 23)]);
+/** The thread of the mind scene: a tangled ball inside the head that unwinds out of its top to the left until it runs calm. */
+const thoughtThread = smoothLine([...tangleGuide(314, 172, 36, 6.25), [296, 132], [276, 128], ...unwindGuide([258, 128], [17, 14, 11.5], [13, 9, 6, 3.5], 0.06)]);
 
 const tubes = [testTube(160, 178, 242, 206), testTube(182, 178, 242, 218), testTube(204, 178, 242, 196)];
 
@@ -678,13 +706,12 @@ export const QUICK_NOTE_BACKGROUND_ART: Readonly<Record<QuickNoteBackground, Qui
     ],
   },
   mind: {
-    focus: { x: 100, y: 10, size: 290 },
+    focus: { x: 150, y: 40, size: 250 },
     shapes: [
-      { d: circle(245, 236, 160), tone: 0.06 },
+      { d: circle(300, 236, 150), tone: 0.06 },
       { d: ground([282, 276, 284], 160, [[60, 282], [170, 278], [280, 274], [450, 276]]), tone: 0.09 },
-      { d: profileHead(164, 300, 0.86, 1), tone: 0.14 },
-      { d: profileHead(326, 300, 0.86, -1), tone: 0.19 },
-      { d: thoughtThread, tone: 0.33, stroke: 2.4 },
+      { d: profileHead(310, 300, 1.1, -1), tone: 0.19 },
+      { d: thoughtThread, tone: 0.33, stroke: 2.6 },
     ],
   },
   music: {

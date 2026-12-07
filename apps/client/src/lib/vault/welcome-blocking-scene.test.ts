@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { BLOCKER_CURSOR_TARGETS, blockerAppIconTarget } from "./welcome-blocker";
 import { welcomeCursorFrame, welcomeCursorHovered } from "./welcome-cursor";
+import { expectStillWhileOutOfView } from "./welcome-blocker.test-helpers";
 import { expectPressesOnTaps } from "./welcome-cursor.test-helpers";
 import {
   BLOCKING_BEATS,
@@ -8,6 +9,7 @@ import {
   BLOCKING_TOUCH,
   BLOCKING_DAY_VIEW,
   BLOCKING_EGOGRAM_DRAGS,
+  BLOCKING_PAN_MOVES,
   BLOCKING_EVENT,
   BLOCKING_RAIL,
   BLOCKING_STILL,
@@ -211,6 +213,10 @@ describe("welcome blocking scene", () => {
   });
 
   describe("pointer and touch", () => {
+    it("keeps each device's pointer or touch still until the camera has settled on that device, so its whole glide shows", () => {
+      expectStillWhileOutOfView(BLOCKING_CURSOR, BLOCKING_TOUCH, BLOCKING_PAN_MOVES);
+    });
+
     it("clicks the browser's address bar on its tap under a text beam, and nothing else", () => {
       expectPressesOnTaps(BLOCKING_CURSOR, [B.addressTap], B.end);
       expect(BLOCKING_CURSOR.find((stop) => stop.press)).toMatchObject({ target: BLOCKER_CURSOR_TARGETS.address, glyph: "text" });

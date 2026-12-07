@@ -68,25 +68,37 @@ export const BLOCKING_BEATS = {
   yTypeEnd: 3550,
   yLoadStart: 3700,
   yBlocked: 4000,
-  /** A tap opens Egogram on the phone, Android returns Home, and the block notification arrives, then leaves. */
-  egogramTap: 5500,
-  egogramHome: 6200,
-  egogramNotice: 6550,
-  egogramNoticeOut: 7700,
+  /**
+   * On a narrow canvas the camera moves to the phone, and the finger stays still until it has settled there; a tap then
+   * opens Egogram, Android returns Home, and the block notification arrives, then leaves.
+   */
+  phonePan: 4700,
+  egogramTap: 6640,
+  egogramHome: 7340,
+  egogramNotice: 7690,
+  egogramNoticeOut: 8840,
   /** Egogram is opened again twice, and returns Home each time; the notification arrives again after the first. */
-  retryTap: 8100,
-  retryHome: 8650,
-  retryNotice: 9000,
-  retryAgainTap: 9600,
-  retryAgainHome: 10150,
-  retryNoticeOut: 11000,
-  /** The event ends, so Y's page comes back, and its feed scrolls. */
-  focusEnd: 11600,
-  yScrollStart: 12100,
-  yScrollEnd: 13700,
-  /** Once Y's feed has stopped, Egogram opens as usual. */
-  egogramAgainTap: 14700,
-  end: 16900,
+  retryTap: 9240,
+  retryHome: 9790,
+  retryNotice: 10140,
+  retryAgainTap: 10740,
+  retryAgainHome: 11290,
+  retryNoticeOut: 12040,
+  /**
+   * On a narrow canvas the camera moves back to the browser, the event ends, so Y's page comes back, and once the camera
+   * has settled the pointer moves onto the page and its feed scrolls.
+   */
+  browserPan: 12040,
+  focusEnd: 12740,
+  yScrollStart: 13460,
+  yScrollEnd: 15060,
+  /**
+   * Once Y's feed has stopped, the camera moves back to the phone on a narrow canvas, and once it has settled there,
+   * Egogram opens as usual.
+   */
+  phoneAgainPan: 15060,
+  egogramAgainTap: 17000,
+  end: 19200,
 } as const;
 
 const B = BLOCKING_BEATS;
@@ -113,10 +125,10 @@ const CLOCK: readonly FilmKeyframe[] = [
  * Where the camera points on a narrow canvas: the phone for Egogram, the browser for the event's end, then the phone
  * again once Y's feed has stopped.
  */
-const PAN_MOVES: readonly BlockerPanMove[] = [
-  { start: 4700, to: 1 },
-  { start: 10900, to: 0 },
-  { start: B.yScrollEnd, to: 1 },
+export const BLOCKING_PAN_MOVES: readonly BlockerPanMove[] = [
+  { start: B.phonePan, to: 1 },
+  { start: B.browserPan, to: 0 },
+  { start: B.phoneAgainPan, to: 1 },
 ];
 
 /** The current time, in minutes of the day. */
@@ -164,7 +176,7 @@ export function blockingPulse(elapsed: number): number {
 
 /** Where the camera points on a narrow canvas, from 0 (the browser) to 1 (the phone). */
 export function blockingPan(elapsed: number): number {
-  return blockerPan(elapsed, PAN_MOVES);
+  return blockerPan(elapsed, BLOCKING_PAN_MOVES);
 }
 
 /** The extension's block page for `app` during the event, with the minutes of Focus left. */

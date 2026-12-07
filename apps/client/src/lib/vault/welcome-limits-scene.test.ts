@@ -1,12 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { BLOCKER_CURSOR_TARGETS, blockerAppIconTarget } from "./welcome-blocker";
 import { welcomeCursorFrame, welcomeCursorHovered } from "./welcome-cursor";
+import { expectStillWhileOutOfView } from "./welcome-blocker.test-helpers";
 import { expectPressesOnTaps } from "./welcome-cursor.test-helpers";
 import {
   LIMITS_BEATS,
   LIMITS_BROWSER_MINUTES,
   LIMITS_BUDGET_MINUTES,
   LIMITS_EGOGRAM_DRAGS,
+  LIMITS_PAN_MOVES,
   LIMITS_CURSOR,
   LIMITS_PHONE_MINUTES,
   LIMITS_TOUCH,
@@ -148,6 +150,10 @@ describe("welcome limits scene", () => {
   });
 
   describe("pointer and touch", () => {
+    it("keeps each device's pointer or touch still until the camera has settled on that device, so its whole glide shows", () => {
+      expectStillWhileOutOfView(LIMITS_CURSOR, LIMITS_TOUCH, LIMITS_PAN_MOVES);
+    });
+
     it("closes Y's tab, opens a new tab, and clicks into the address bar on their taps, one after another", () => {
       expectPressesOnTaps(LIMITS_CURSOR, [B.yCloseTap, B.newTabTap, B.addressTap], B.end);
       expect(LIMITS_CURSOR.filter((stop) => stop.press).map((stop) => [stop.target, stop.glyph])).toEqual([

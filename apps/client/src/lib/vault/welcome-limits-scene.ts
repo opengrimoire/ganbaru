@@ -45,39 +45,47 @@ export const LIMITS_BEATS = {
   browserUseEnd: 3400,
   /** A tap closes Y's tab, so the inbox shows. */
   yCloseTap: 3900,
-  /** A tap opens Egogram on the phone, which uses the rest of the budget. */
-  egogramTap: 5200,
+  /**
+   * On a narrow canvas the camera moves to the phone, and the finger stays still until it has settled there; a tap then
+   * opens Egogram, which uses the rest of the budget.
+   */
+  phonePan: 4400,
+  egogramTap: 6340,
   /** The budget runs out: Egogram returns Home and its notification arrives, then retracts. */
-  limitReached: 8960,
-  limitNotice: 9310,
-  limitNoticeOut: 10560,
+  limitReached: 10100,
+  limitNotice: 10450,
+  limitNoticeOut: 11700,
   /** Egogram is opened again twice, and returns Home each time; the notification arrives again after the first. */
-  retryTap: 10960,
-  retryHome: 11510,
-  retryNotice: 11860,
-  retryAgainTap: 12460,
-  retryAgainHome: 13010,
-  /** A tap opens a new tab in the browser, Y's address is typed, and the page loads into the block page. */
-  newTabTap: 14260,
-  yTypeStart: 14510,
-  yTypeEnd: 14960,
-  yLoadStart: 15110,
-  yBlocked: 15410,
+  retryTap: 12100,
+  retryHome: 12650,
+  retryNotice: 13000,
+  retryAgainTap: 13600,
+  retryAgainHome: 14150,
+  /**
+   * On a narrow canvas the camera moves back to the browser, and the pointer stays still until it has settled there; a
+   * tap then opens a new tab, Y's address is typed, and the page loads into the block page.
+   */
+  browserPan: 14600,
+  newTabTap: 16540,
+  yTypeStart: 16790,
+  yTypeEnd: 17240,
+  yLoadStart: 17390,
+  yBlocked: 17690,
   /** A tap on the address bar, Bluedit's address is typed, and the page loads into its block page. */
-  addressTap: 16360,
-  blueditTypeStart: 16560,
-  blueditTypeEnd: 17210,
-  blueditLoadStart: 17360,
-  blueditBlocked: 17660,
-  end: 19560,
+  addressTap: 18640,
+  blueditTypeStart: 18840,
+  blueditTypeEnd: 19490,
+  blueditLoadStart: 19640,
+  blueditBlocked: 19940,
+  end: 21840,
 } as const;
 
 const B = LIMITS_BEATS;
 
 /** Where the camera points on a narrow canvas: the phone for Egogram, then the browser for the sites. */
-const PAN_MOVES: readonly BlockerPanMove[] = [
-  { start: 4400, to: 1 },
-  { start: 13460, to: 0 },
+export const LIMITS_PAN_MOVES: readonly BlockerPanMove[] = [
+  { start: B.phonePan, to: 1 },
+  { start: B.browserPan, to: 0 },
 ];
 
 /** When the phone's use of the budget starts, once the app has opened. */
@@ -113,7 +121,7 @@ const SITE_ATTEMPTS: readonly SiteAttempt[] = [
 
 /** Where the camera points on a narrow canvas, from 0 (the browser) to 1 (the phone). */
 export function limitsPan(elapsed: number): number {
-  return blockerPan(elapsed, PAN_MOVES);
+  return blockerPan(elapsed, LIMITS_PAN_MOVES);
 }
 
 /** The limit's minutes used so far on each device; together they reach the budget exactly as the limit is reached. */

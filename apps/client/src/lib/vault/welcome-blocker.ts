@@ -176,13 +176,24 @@ const NOTICE_OUT_MS = 220;
 /** How long a page takes to fade in once it replaces another. */
 const PAGE_FADE_MS = 220;
 /** How long the camera takes to move between the devices on a narrow canvas. */
-const PAN_MS = 650;
+export const BLOCKER_PAN_MS = 650;
+
+/**
+ * How long a device's pointer or touch keeps still once the camera has settled on that device, so a narrow canvas
+ * shows its whole way to the next place rather than revealing it already there.
+ */
+export const BLOCKER_PAN_SETTLE_MS = 250;
+
+/** When the pointer or touch of the device `move` points to may start moving, once the camera has settled on it. */
+export function blockerPanSettled(move: BlockerPanMove): number {
+  return move.start + BLOCKER_PAN_MS + BLOCKER_PAN_SETTLE_MS;
+}
 
 /** Where the camera points on a narrow canvas, from 0 (the browser) to 1 (the phone), after `moves` in time order. */
 export function blockerPan(elapsed: number, moves: readonly BlockerPanMove[]): number {
   let value = 0;
   for (const move of moves) {
-    value += (move.to - value) * easeInOutCubic(filmSpan(elapsed, move.start, move.start + PAN_MS));
+    value += (move.to - value) * easeInOutCubic(filmSpan(elapsed, move.start, move.start + BLOCKER_PAN_MS));
   }
   return value;
 }

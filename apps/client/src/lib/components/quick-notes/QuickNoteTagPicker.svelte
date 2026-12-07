@@ -15,7 +15,7 @@
   import type { Theme } from "$lib/themes";
   import { portal } from "$lib/utils/portal";
   import { scrollEdgeFadeAction } from "$lib/utils/scroll-edge-fade";
-  import QuickNoteColorSwatches from "./QuickNoteColorSwatches.svelte";
+  import ColorSwatchGrid from "$lib/components/ui/ColorSwatchGrid.svelte";
 
   let {
     tagId,
@@ -266,14 +266,13 @@
               </button>
             </div>
             {#if createError}<p class="text-xs text-destructive" role="alert">{createError}</p>{/if}
-            <QuickNoteColorSwatches
-              color={newColor}
+            <ColorSwatchGrid
+              selected={newColor}
               {theme}
               label={t("quickNotes.tag.color")}
+              swatchLabel={(_entry, index) => `${t("quickNotes.tag.color")} ${index + 1}`}
+              touch={mobileLayout}
               onSelect={chooseNewColor}
-              columns="repeat(8, minmax(0, 1fr))"
-              class={mobileLayout ? "gap-1.5" : "gap-1"}
-              swatchClass={mobileLayout ? "aspect-square w-full rounded-lg" : "aspect-square w-full rounded-[3px]"}
             />
           </form>
         {:else}

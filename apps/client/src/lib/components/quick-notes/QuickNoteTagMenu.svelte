@@ -10,7 +10,7 @@
   import { getMobileBackStack } from "$lib/stores/mobile-back-stack.svelte";
   import type { Theme } from "$lib/themes";
   import { portal } from "$lib/utils/portal";
-  import QuickNoteColorSwatches from "./QuickNoteColorSwatches.svelte";
+  import ColorSwatchGrid from "$lib/components/ui/ColorSwatchGrid.svelte";
 
   const EDGE_PX = 8;
   const GAP_PX = 4;
@@ -148,16 +148,17 @@
     {/if}
     {#if onRename || move}<hr class="menu-separator" />{/if}
     <div class="menu-label">{colorLabel}</div>
-    <QuickNoteColorSwatches
-      {color}
-      {theme}
-      label={colorLabel}
-      onSelect={chooseColor}
-      columns="repeat(8, minmax(0, 1fr))"
-      class={mobileLayout ? "gap-1.5 px-2 pb-2" : "gap-1 px-2 pb-1.5"}
-      swatchClass={mobileLayout ? "aspect-square w-full rounded-lg" : "aspect-square w-full rounded-[3px]"}
-      inMenu
-    />
+    <div class="px-2 pt-1 pb-2">
+      <ColorSwatchGrid
+        selected={color}
+        {theme}
+        label={colorLabel}
+        swatchLabel={(_entry, index) => `${colorLabel} ${index + 1}`}
+        touch={mobileLayout}
+        onSelect={chooseColor}
+        inMenu
+      />
+    </div>
     {#if onDelete}
       <hr class="menu-separator" />
       <button type="button" role="menuitem" class="menu-item menu-item-destructive" onclick={() => act(onDelete)}>

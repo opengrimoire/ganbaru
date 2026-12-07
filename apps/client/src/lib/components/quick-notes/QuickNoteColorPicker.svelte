@@ -3,18 +3,16 @@
   import Palette from "@lucide/svelte/icons/palette";
   import { EVENT_COLOR_OPTIONS } from "$lib/calendar/utils";
   import type { EventColor } from "$lib/calendar/types";
+  import { SWATCH_GRID_POINTER, swatchGridMaxColumns, swatchGridWidthRem } from "$lib/color/swatch-grid";
+  import ColorSwatchGrid from "$lib/components/ui/ColorSwatchGrid.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { activateModalFocus } from "$lib/modal-focus";
   import { getMobileBackStack } from "$lib/stores/mobile-back-stack.svelte";
   import { resolveCalendarTokens, type Theme } from "$lib/themes";
   import { portal } from "$lib/utils/portal";
-  import QuickNoteColorSwatches from "./QuickNoteColorSwatches.svelte";
 
-  const PALETTE_COLUMNS = 4;
-  const MOBILE_PALETTE_COLUMNS = 5;
-  const PALETTE_SWATCH_REM = 1.375;
-  const PALETTE_GAP_REM = 0.5;
-  const PALETTE_PADDING_REM = 0.625;
+  /** Padding of the pointer palette surface in rem, matching its `p-2` class. */
+  const PALETTE_PADDING_REM = 0.5;
   const PALETTE_EDGE_PX = 8;
   /** Border width on each side of the floating surface. */
   const PALETTE_BORDER_PX = 1;
@@ -60,18 +58,20 @@
     return Number.isFinite(fontSize) && fontSize > 0 ? fontSize : 16;
   }
 
+  /** The palette's laid-out size, or its expected size before it has laid out. */
   function paletteSizePx(): { width: number; height: number } {
+    if (palette && palette.offsetWidth > 0 && palette.offsetHeight > 0) {
+      return { width: palette.offsetWidth, height: palette.offsetHeight };
+    }
     const rem = rootRemPx();
-    const rows = Math.ceil(EVENT_COLOR_OPTIONS.length / PALETTE_COLUMNS);
+    const columns = swatchGridMaxColumns(EVENT_COLOR_OPTIONS.length);
+    const rows = Math.ceil(EVENT_COLOR_OPTIONS.length / columns);
+    const chrome = PALETTE_PADDING_REM * rem * 2 + PALETTE_BORDER_PX * 2;
     return {
-      width: PALETTE_COLUMNS * PALETTE_SWATCH_REM * rem
-        + (PALETTE_COLUMNS - 1) * PALETTE_GAP_REM * rem
-        + PALETTE_PADDING_REM * rem * 2
-        + PALETTE_BORDER_PX * 2,
-      height: rows * PALETTE_SWATCH_REM * rem
-        + Math.max(0, rows - 1) * PALETTE_GAP_REM * rem
-        + PALETTE_PADDING_REM * rem * 2
-        + PALETTE_BORDER_PX * 2,
+      width: swatchGridWidthRem(columns, SWATCH_GRID_POINTER) * rem + chrome,
+      height: rows * SWATCH_GRID_POINTER.swatchRem * rem
+        + Math.max(0, rows - 1) * SWATCH_GRID_POINTER.gapRem * rem
+        + chrome,
     };
   }
 
@@ -136,6 +136,7 @@
     : `
       left: ${palettePosition.left}px;
       top: ${palettePosition.top}px;
+      max-width: calc(100vw - ${PALETTE_EDGE_PX * 2}px);
       background-color: ${pickerBg};
       color: ${pickerText};
     `);
@@ -177,21 +178,20 @@
   <div
     bind:this={palette}
     use:portal
-    class={mobileLayout ? "surface-floating fixed z-100 overflow-y-auto overscroll-contain p-2" : "surface-floating fixed z-100 p-2.5"}
+    class={mobileLayout ? "surface-floating fixed z-100 overflow-y-auto overscroll-contain p-2" : "surface-floating fixed z-100 p-2"}
     style={paletteStyle}
     role="dialog"
     aria-modal="true"
     aria-label={resolvedLabel}
     tabindex="-1"
   >
-    <QuickNoteColorSwatches
-      {color}
+    <ColorSwatchGrid
+      selected={color}
       {theme}
       label={resolvedLabel}
+      swatchLabel={(_entry, index) => `${resolvedLabel} ${index + 1}`}
+      touch={mobileLayout}
       onSelect={choose}
-      columns={mobileLayout ? `repeat(${MOBILE_PALETTE_COLUMNS}, 3rem)` : `repeat(${PALETTE_COLUMNS}, ${PALETTE_SWATCH_REM}rem)`}
-      class={mobileLayout ? "justify-center gap-1" : "gap-2"}
-      swatchClass={mobileLayout ? "min-h-12 min-w-12 rounded-xl" : "size-5.5 rounded-[3px]"}
     />
   </div>
 {/if}

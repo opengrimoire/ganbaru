@@ -7,6 +7,7 @@
 use std::collections::HashMap;
 
 use ganbaru_sync::OPEN_CONFLICT_MASK_SQL;
+use ganbaru_sync::domains::quick_notes::BACKGROUND_DESIGNS;
 use ganbaru_sync::manifest::vault::quick_notes::{NOTES_TABLE, note_group};
 use ganbaru_sync_contracts::{Field, GroupId, OrderKey, Value};
 use ring::rand::{SecureRandom, SystemRandom};
@@ -77,6 +78,7 @@ pub struct QuickNoteWrite {
     runs: Vec<QuickNoteTextRun>,
     images: Vec<QuickNoteImage>,
     color: i64,
+    background: Option<String>,
     tag_id: Option<String>,
     pinned: bool,
 }
@@ -90,6 +92,7 @@ pub struct QuickNoteUpdate {
     runs: Vec<QuickNoteTextRun>,
     images: Vec<QuickNoteImage>,
     color: i64,
+    background: Option<String>,
     tag_id: Option<String>,
     pinned: bool,
 }
@@ -150,6 +153,7 @@ struct QuickNoteRow {
     title: String,
     body_plain_text: String,
     color: i64,
+    background: Option<String>,
     tag_id: Option<String>,
     pinned: i64,
     archived: i64,
@@ -180,6 +184,8 @@ pub struct QuickNoteRead {
     preview_truncated: bool,
     images: Vec<QuickNoteImage>,
     color: i64,
+    /// The design drawn behind the note, or none for the note color alone.
+    background: Option<String>,
     tag_id: Option<String>,
     pinned: bool,
     archived: bool,
@@ -210,6 +216,16 @@ fn validate_color(color: i64) -> Result<(), String> {
         return Err("quick note color must be between 0 and 31".to_string());
     }
     Ok(())
+}
+
+/// Accepts no background or one of the designs every device can draw.
+fn validate_background(background: Option<&str>) -> Result<(), String> {
+    match background {
+        Some(name) if !BACKGROUND_DESIGNS.contains(&name) => Err(format!(
+            "quick note background {name:?} is not a known design"
+        )),
+        _ => Ok(()),
+    }
 }
 
 fn validate_optional_tag_id(tag_id: Option<&str>) -> Result<(), String> {
@@ -385,6 +401,7 @@ fn read_note(
         preview_truncated,
         images,
         color: row.color,
+        background: row.background,
         tag_id: row.tag_id,
         pinned: row.pinned != 0,
         archived: row.archived != 0,
@@ -706,6 +723,7 @@ async fn insert_note(
     note: &QuickNoteWrite,
 ) -> Result<(), String> {
     let runs = validate_content(&note.id, &note.title, &note.runs, note.color)?;
+    validate_background(note.background.as_deref())?;
     validate_note_images(&note.images)?;
     validate_optional_tag_id(note.tag_id.as_deref())?;
     let body = body_plain_text(&runs);
@@ -716,13 +734,14 @@ async fn insert_note(
     // A tag deleted by another window or device leaves the note untagged.
     sqlx::query(
         "INSERT INTO quick_notes (
-             id, title, body_plain_text, color, tag_id, pinned, order_key
-         ) VALUES (?, ?, ?, ?, (SELECT id FROM quick_note_tags WHERE id = ?), ?, ?)",
+             id, title, body_plain_text, color, background, tag_id, pinned, order_key
+         ) VALUES (?, ?, ?, ?, ?, (SELECT id FROM quick_note_tags WHERE id = ?), ?, ?)",
     )
     .bind(&note.id)
     .bind(note.title.trim())
     .bind(body)
     .bind(note.color)
+    .bind(note.background.as_deref())
     .bind(note.tag_id.as_deref())
     .bind(i64::from(note.pinned))
     .bind(order_key.as_str())
@@ -765,6 +784,7 @@ pub async fn restore_recovered(
         runs: Vec::new(),
         images: Vec::new(),
         color: 0,
+        background: None,
         tag_id: None,
         pinned: false,
     };
@@ -774,6 +794,12 @@ pub async fn restore_recovered(
             (note_group::BODY, _) => note.runs = conflicts::runs_from_value(value)?,
             (note_group::IMAGES, _) => note.images = images::images_from_value(value)?,
             (note_group::COLOR, [Field::Integer(color)]) => note.color = *color,
+            // A design this device cannot draw is left out rather than refusing the restore.
+            (note_group::BACKGROUND, [Field::Text(background)])
+                if BACKGROUND_DESIGNS.contains(&background.as_str()) =>
+            {
+                note.background = Some(background.clone());
+            }
             (note_group::TAG, [Field::Text(tag_id)]) => note.tag_id = Some(tag_id.clone()),
             _ => {}
         }
@@ -795,6 +821,7 @@ pub async fn update_from_pool(
     note: QuickNoteUpdate,
 ) -> Result<QuickNoteRead, QuickNoteWriteError> {
     let runs = validate_content(&note.id, &note.title, &note.runs, note.color)?;
+    validate_background(note.background.as_deref())?;
     validate_note_images(&note.images)?;
     validate_optional_tag_id(note.tag_id.as_deref())?;
     if note.expected_revision < 1 {
@@ -807,7 +834,7 @@ pub async fn update_from_pool(
         .map_err(|error| format!("begin quick note update: {error}"))?;
     let result = sqlx::query(
         "UPDATE quick_notes
-         SET title = ?, body_plain_text = ?, color = ?,
+         SET title = ?, body_plain_text = ?, color = ?, background = ?,
              tag_id = (SELECT id FROM quick_note_tags WHERE id = ?),
              pinned = CASE WHEN archived = 0 AND trashed_at IS NULL THEN ? ELSE 0 END,
              revision = revision + 1,
@@ -817,6 +844,7 @@ pub async fn update_from_pool(
     .bind(note.title.trim())
     .bind(body)
     .bind(note.color)
+    .bind(note.background.as_deref())
     .bind(note.tag_id)
     .bind(i64::from(note.pinned))
     .bind(&note.id)

@@ -7,6 +7,7 @@ function fields(overrides: Partial<QuickNoteEditableFields> = {}): QuickNoteEdit
     runs: [{ content: "Start", bold: false, italic: false, underline: false }],
     images: [],
     color: 1,
+    background: null,
     tagId: null,
     pinned: false,
     ...overrides,
@@ -47,6 +48,17 @@ describe("rebaseQuickNoteEdits", () => {
       fields({ title: "Theirs", runs: text("Remote"), pinned: true }),
     );
     expect(result).toEqual({ kind: "conflict", fields: ["title", "runs"] });
+  });
+
+  it("keeps a local background and reports backgrounds both sides changed", () => {
+    expect(rebaseQuickNoteEdits(fields(), fields({ background: "waves" }), fields({ title: "Remote" }))).toEqual({
+      kind: "rebased",
+      fields: fields({ background: "waves", title: "Remote" }),
+    });
+    expect(rebaseQuickNoteEdits(fields(), fields({ background: "waves" }), fields({ background: "stars" }))).toEqual({
+      kind: "conflict",
+      fields: ["background"],
+    });
   });
 
   it("compares bodies after normalizing run boundaries", () => {

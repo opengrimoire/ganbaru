@@ -28,6 +28,7 @@ const note: QuickNote = {
   previewTruncated: false,
   images: [],
   color: 0,
+  background: null,
   tagId: null,
   pinned: false,
   archived: false,

@@ -27,6 +27,7 @@
     onOpen,
     onPin,
     onColor,
+    onBackground,
     onTag,
     onCreateTag,
     onArchive,
@@ -50,6 +51,7 @@
     onOpen: (note: QuickNote) => void;
     onPin: (note: QuickNote, pinned: boolean) => void;
     onColor: (note: QuickNote, color: QuickNote["color"]) => void;
+    onBackground: (note: QuickNote, background: QuickNote["background"]) => void;
     onTag: (note: QuickNote, tagId: string | null) => void;
     onCreateTag: (name: string, color: EventColor) => Promise<QuickNoteTag>;
     onArchive: (note: QuickNote) => void;
@@ -539,6 +541,7 @@
         onMove={(direction) => keyboardMove(note.id, direction)}
         onPin={(pinned) => onPin(note, pinned)}
         onColor={(color) => onColor(note, color)}
+        onBackground={(background) => onBackground(note, background)}
         onTag={(tagId) => onTag(note, tagId)}
         {onCreateTag}
         onArchive={() => onArchive(note)}

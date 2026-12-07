@@ -5,8 +5,8 @@ use ganbaru_sync_contracts::{GroupId, TableId};
 use crate::assets::AssetClass;
 
 use crate::domains::quick_notes::{
-    MAX_BODY_CHARS, MAX_CONTENT_TYPE_CHARS, MAX_IMAGE_BYTES, MAX_IMAGE_DIMENSION, MAX_IMAGES,
-    MAX_RUNS, SHA256_HEX_CHARS,
+    MAX_BACKGROUND_CHARS, MAX_BODY_CHARS, MAX_CONTENT_TYPE_CHARS, MAX_IMAGE_BYTES,
+    MAX_IMAGE_DIMENSION, MAX_IMAGES, MAX_RUNS, SHA256_HEX_CHARS,
 };
 use crate::manifest::{
     Collation, ColumnSpec, ColumnType, Deletion, DomainManifest, DomainTrigger, GroupSpec,
@@ -67,6 +67,8 @@ pub mod note_group {
     pub const UPDATED: GroupId = group_id(7);
     /// Owned `quick_note_images`, references to content-addressed files in the vault.
     pub const IMAGES: GroupId = group_id(8);
+    /// `background`, the name of a design drawn behind the note.
+    pub const BACKGROUND: GroupId = group_id(9);
 }
 
 const fn plain(
@@ -167,7 +169,7 @@ const TAG_GROUPS: [GroupSpec; 5] = [
     plain(tag_group::COLOR, "color", MergeKind::Register, COLOR),
 ];
 
-const NOTE_GROUPS: [GroupSpec; 9] = [
+const NOTE_GROUPS: [GroupSpec; 10] = [
     plain(
         note_group::CREATED,
         "created",
@@ -293,6 +295,18 @@ const NOTE_GROUPS: [GroupSpec; 9] = [
             }],
         },
         true,
+    ),
+    content(
+        note_group::BACKGROUND,
+        "background",
+        MergeKind::Register,
+        GroupStorage::Columns(&[ColumnSpec {
+            name: "background",
+            ty: ColumnType::OptionalText {
+                max_chars: MAX_BACKGROUND_CHARS,
+            },
+        }]),
+        false,
     ),
 ];
 

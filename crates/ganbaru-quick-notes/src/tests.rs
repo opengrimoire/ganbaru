@@ -38,6 +38,7 @@ fn note(id: &str, body: &str) -> QuickNoteWrite {
         runs: runs(body),
         images: Vec::new(),
         color: 0,
+        background: None,
         tag_id: None,
         pinned: false,
     }
@@ -704,6 +705,7 @@ fn deleting_a_tag_untags_its_notes_with_a_new_revision() {
             runs: runs("edited"),
             images: Vec::new(),
             color: 0,
+            background: None,
             tag_id: Some("tag-1".into()),
             pinned: false,
         };
@@ -735,6 +737,7 @@ fn writes_that_name_a_deleted_tag_leave_the_note_untagged() {
             runs: runs("edited"),
             images: Vec::new(),
             color: 0,
+            background: None,
             tag_id: Some("gone".into()),
             pinned: false,
         };
@@ -794,6 +797,7 @@ fn images_keep_their_order_through_create_update_and_list() {
             runs: runs("body"),
             images: vec![image(3), image(1)],
             color: 0,
+            background: None,
             tag_id: None,
             pinned: false,
         };
@@ -944,4 +948,76 @@ fn synced_images_must_be_supported_images_of_their_referenced_type() {
     let refused = images::check_synced_image(&synced(&text, "image/png"), &path);
     assert!(refused.unwrap_err().contains("not a supported image"));
     std::fs::remove_dir_all(vault).unwrap();
+}
+
+#[test]
+fn backgrounds_are_kept_through_create_update_and_copy() {
+    block_on(async {
+        let pool = pool().await;
+        let mut created = note("note", "body");
+        created.background = Some("waves".into());
+        assert_eq!(
+            create_from_pool(&pool, created)
+                .await
+                .unwrap()
+                .background
+                .as_deref(),
+            Some("waves")
+        );
+
+        let update = |background: Option<&str>, expected_revision: i64| QuickNoteUpdate {
+            id: "note".into(),
+            expected_revision,
+            title: "note".into(),
+            runs: runs("body"),
+            images: Vec::new(),
+            color: 0,
+            background: background.map(str::to_string),
+            tag_id: None,
+            pinned: false,
+        };
+        let updated = update_from_pool(&pool, update(Some("stars"), 1))
+            .await
+            .unwrap();
+        assert_eq!(updated.background.as_deref(), Some("stars"));
+        let cleared = update_from_pool(&pool, update(None, 2)).await.unwrap();
+        assert!(cleared.background.is_none());
+    });
+}
+
+#[test]
+fn backgrounds_must_name_a_known_design() {
+    block_on(async {
+        let pool = pool().await;
+        for background in ["", "plaid", "Waves"] {
+            let mut created = note("note", "body");
+            created.background = Some(background.into());
+            let error = create_from_pool(&pool, created).await.unwrap_err();
+            assert!(error.contains("background"), "{error}");
+        }
+        assert!(
+            listed(&pool, QuickNotesCollection::Active, None)
+                .await
+                .is_empty()
+        );
+    });
+}
+
+#[test]
+fn restoring_a_recovered_note_keeps_a_known_background_only() {
+    block_on(async {
+        let pool = pool().await;
+        let mut restored = Vec::new();
+        for background in ["leaves", "plaid"] {
+            let values = [(
+                note_group::BACKGROUND,
+                Value::new(vec![Field::Text(background.into())]).unwrap(),
+            )];
+            let mut conn = pool.acquire().await.unwrap();
+            let id = restore_recovered(&mut conn, &values).await.unwrap();
+            drop(conn);
+            restored.push(load_note_from_pool(&pool, &id).await.unwrap().background);
+        }
+        assert_eq!(restored, [Some("leaves".to_string()), None]);
+    });
 }

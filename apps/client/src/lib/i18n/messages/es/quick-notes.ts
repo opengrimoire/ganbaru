@@ -145,6 +145,23 @@ export const quickNotes = {
     loadMore: "Cargar más notas rápidas",
     copy: "Hacer una copia",
   },
+  appearance: {
+    label: "Color y fondo",
+    color: "Color",
+    background: "Fondo",
+    none: "Sin fondo",
+    design: {
+      dots: "Puntos",
+      grid: "Cuadrícula",
+      waves: "Olas",
+      hills: "Colinas",
+      leaves: "Hojas",
+      stars: "Estrellas",
+      confetti: "Confeti",
+      shapes: "Formas",
+      clouds: "Nubes",
+    },
+  },
   formatting: {
     bold: "Negrita",
     italic: "Cursiva",

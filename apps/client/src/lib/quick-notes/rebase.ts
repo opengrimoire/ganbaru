@@ -7,13 +7,14 @@ export interface QuickNoteEditableFields {
   runs: QuickNoteTextRun[];
   images: QuickNoteImage[];
   color: QuickNote["color"];
+  background: QuickNote["background"];
   tagId: string | null;
   pinned: boolean;
 }
 
 export type QuickNoteEditableField = keyof QuickNoteEditableFields;
 
-const EDITABLE_FIELDS: readonly QuickNoteEditableField[] = ["title", "runs", "images", "color", "tagId", "pinned"];
+const EDITABLE_FIELDS: readonly QuickNoteEditableField[] = ["title", "runs", "images", "color", "background", "tagId", "pinned"];
 
 /** The outcome of replaying local edits on a newer canonical note. */
 export type QuickNoteRebase =
@@ -52,6 +53,7 @@ export function quickNoteEditableFields(note: QuickNoteEditableFields): QuickNot
     runs: note.runs.map((run) => ({ ...run })),
     images: note.images.map((image) => ({ ...image })),
     color: note.color,
+    background: note.background,
     tagId: note.tagId,
     pinned: note.pinned,
   };
@@ -86,6 +88,7 @@ export function rebaseQuickNoteEdits(
       case "runs": fields.runs = local.runs.map((run) => ({ ...run })); break;
       case "images": fields.images = local.images.map((image) => ({ ...image })); break;
       case "color": fields.color = local.color; break;
+      case "background": fields.background = local.background; break;
       case "tagId": fields.tagId = local.tagId; break;
       case "pinned": fields.pinned = local.pinned; break;
     }

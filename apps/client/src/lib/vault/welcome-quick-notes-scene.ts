@@ -8,6 +8,7 @@
  */
 
 import type { EventColor } from "$lib/calendar/types";
+import type { QuickNoteBackground } from "$lib/quick-notes/types";
 import { cursorClick, cursorKeyboard, cursorRest, cursorRise, type WelcomeCursorScript } from "./welcome-cursor";
 import { easeInOutCubic, filmCaretOn, filmSpan, filmTap, filmTyped } from "./welcome-film";
 import { PROJECTS_CURSOR_REST_ANCHOR } from "./welcome-projects-scene";
@@ -35,23 +36,24 @@ export type QuickNotesSceneNote =
   | "recipe"
   | "museum";
 
-/** A note as the scene starts: its tag, and its own color while it has none, the default color when null. */
+/** A note as the scene starts: its tag, its own color while it has none (the default color when null), and its background design, if any. */
 export interface QuickNotesSceneCard {
   key: QuickNotesSceneNote;
   tag: QuickNotesSceneTag | null;
   tone: QuickNotesSceneTone | null;
+  background?: QuickNoteBackground;
 }
 
 /** The notes in their order, which places the Trip notes apart, so the filter brings them together. */
 export const QUICK_NOTES_CAST: readonly QuickNotesSceneCard[] = [
-  { key: "gift", tag: null, tone: "accent" },
+  { key: "gift", tag: null, tone: "accent", background: "confetti" },
   { key: "passport", tag: null, tone: null },
   { key: "pitch", tag: "ideas", tone: "ideas" },
   { key: "packing", tag: "trip", tone: "trip" },
   { key: "dentist", tag: "health", tone: "health" },
   { key: "hotel", tag: null, tone: null },
   { key: "plants", tag: "ideas", tone: "ideas" },
-  { key: "sintra", tag: "trip", tone: "trip" },
+  { key: "sintra", tag: "trip", tone: "trip", background: "hills" },
   { key: "groceries", tag: "home", tone: "home" },
   { key: "recipe", tag: null, tone: "accent" },
 ];

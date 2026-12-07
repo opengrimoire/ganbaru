@@ -6,6 +6,7 @@ import {
   getQuickNoteConflict,
   importQuickNoteImage,
   mapQuickNote,
+  mapQuickNoteBackground,
   mapQuickNoteConflict,
   mapQuickNoteImage,
   mapQuickNoteImagePick,
@@ -47,6 +48,7 @@ function validQuickNote(): Record<string, unknown> {
     previewTruncated: false,
     images: [validImage()],
     color: 4,
+    background: "waves",
     tagId: "tag-1",
     pinned: true,
     archived: false,
@@ -88,6 +90,14 @@ describe("Quick notes API boundary", () => {
       revision: 2,
       pinned: true,
     });
+  });
+
+  it("maps a known background and reads an unknown design from a newer device as none", () => {
+    expect(mapQuickNote(validQuickNote()).background).toBe("waves");
+    expect(mapQuickNote({ ...validQuickNote(), background: null }).background).toBeNull();
+    expect(mapQuickNoteBackground("stripes", "background")).toBeNull();
+    expect(mapQuickNoteBackground("clouds", "background")).toBe("clouds");
+    expect(() => mapQuickNote({ ...validQuickNote(), background: 3 })).toThrow("background");
   });
 
   it("rejects malformed rows and nested runs", () => {

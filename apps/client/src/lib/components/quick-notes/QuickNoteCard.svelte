@@ -11,6 +11,7 @@
   import type { EventColor } from "$lib/calendar/types";
   import type { QuickNote, QuickNotesCollection, QuickNoteTag } from "$lib/quick-notes/types";
   import type { Theme } from "$lib/themes";
+  import QuickNoteBackgroundArt from "./QuickNoteBackgroundArt.svelte";
   import QuickNoteColorPicker from "./QuickNoteColorPicker.svelte";
   import QuickNoteImageMosaic from "./QuickNoteImageMosaic.svelte";
   import QuickNoteRichText from "./QuickNoteRichText.svelte";
@@ -27,6 +28,7 @@
     onMove,
     onPin,
     onColor,
+    onBackground,
     onTag,
     onCreateTag,
     onArchive,
@@ -47,6 +49,7 @@
     onMove: (direction: -1 | 1) => void;
     onPin: (pinned: boolean) => void;
     onColor: (color: QuickNote["color"]) => void;
+    onBackground: (background: QuickNote["background"]) => void;
     onTag: (tagId: string | null) => void;
     onCreateTag: (name: string, color: EventColor) => Promise<QuickNoteTag>;
     onArchive: () => void;
@@ -75,9 +78,10 @@
 </script>
 
 <article
-  class="quick-note-card group relative overflow-hidden rounded-xl"
+  class="quick-note-card group relative isolate overflow-hidden rounded-xl"
   style={surfaceStyle}
 >
+  {#if note.background}<QuickNoteBackgroundArt design={note.background} />{/if}
   <!-- The focus ring is drawn over the images, which would otherwise cover an inset ring. -->
   <button
     type="button"
@@ -122,7 +126,7 @@
         </button>
       {/if}
       {#if collection !== "trash"}
-        <QuickNoteColorPicker color={note.color} {theme} onSelect={onColor} buttonClass={actionClass} />
+        <QuickNoteColorPicker color={note.color} background={note.background} {theme} onSelect={onColor} onSelectBackground={onBackground} buttonClass={actionClass} />
         <QuickNoteTagPicker tagId={note.tagId} {tags} {theme} defaultColor={untaggedColor} onSelect={onTag} onCreate={onCreateTag} buttonClass={actionClass} />
         <button class={actionClass} type="button" aria-label={collection === "archive" ? t("quickNotes.action.unarchive") : t("quickNotes.action.archive")} title={collection === "archive" ? t("quickNotes.action.unarchive") : t("quickNotes.action.archive")} onclick={collection === "archive" ? onUnarchive : onArchive}>
           {#if collection === "archive"}<ArchiveRestore class="size-3.5" strokeWidth={1.5} />{:else}<Archive class="size-3.5" strokeWidth={1.5} />{/if}

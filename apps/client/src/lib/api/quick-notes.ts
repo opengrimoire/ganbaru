@@ -6,6 +6,7 @@ import { mapSyncDeviceRef } from "$lib/api/sync";
 import { encodeBase64 } from "$lib/utils/base64";
 import type {
   QuickNote,
+  QuickNoteBackground,
   QuickNoteConflict,
   QuickNoteConflictField,
   QuickNoteConflictGroup,
@@ -28,6 +29,7 @@ import type {
   QuickNoteUpdate,
 } from "$lib/quick-notes/types";
 import {
+  QUICK_NOTE_BACKGROUNDS,
   QUICK_NOTE_IMAGE_CONTENT_TYPES,
   QUICK_NOTE_IMAGE_LIMIT,
   QUICK_NOTE_ORDER_KEY_MAX_CHARS,
@@ -78,6 +80,16 @@ function isImageContentType(value: unknown): value is QuickNoteImageContentType 
   return QUICK_NOTE_IMAGE_CONTENT_TYPES.some((type) => type === value);
 }
 
+/**
+ * Reads a stored background design. A name this version cannot draw, written by a newer device,
+ * reads as no background so the note still opens.
+ */
+export function mapQuickNoteBackground(value: unknown, label: string): QuickNoteBackground | null {
+  const name = nullableString(value, label);
+  if (name === null) return null;
+  return QUICK_NOTE_BACKGROUNDS.find((design) => design === name) ?? null;
+}
+
 function positiveInteger(value: unknown, label: string): number {
   const number = integer(value, label);
   if (number <= 0) throw new Error(`${label} must be positive`);
@@ -117,6 +129,7 @@ export function mapQuickNote(value: unknown): QuickNote {
     previewTruncated: boolean(row.previewTruncated, "quick note.previewTruncated"),
     images: mapImages(row.images, "quick note.images"),
     color,
+    background: mapQuickNoteBackground(row.background, "quick note.background"),
     tagId: nullableString(row.tagId, "quick note.tagId"),
     pinned: boolean(row.pinned, "quick note.pinned"),
     archived: boolean(row.archived, "quick note.archived"),

@@ -36,6 +36,7 @@
   import Undo2 from "@lucide/svelte/icons/undo-2";
   import X from "@lucide/svelte/icons/x";
   import type { EventColor } from "$lib/calendar/types";
+  import QuickNoteBackgroundArt from "$lib/components/quick-notes/QuickNoteBackgroundArt.svelte";
   import UnderlineIcon from "$lib/components/ui/UnderlineIcon.svelte";
   import WelcomeCaret from "$lib/components/vault/welcome/WelcomeCaret.svelte";
   import WelcomeCursor from "$lib/components/vault/welcome/WelcomeCursor.svelte";
@@ -421,7 +422,8 @@
   {@const colors = live ? cardColors(card) : getQuickNoteColor(toneColor(card.tone), theme.current)}
   {@const trip = live ? tripProgress(card.key) : 0}
   {@const shown = live && !mobileShell && actionsShown(card.key)}
-  <div class="relative overflow-hidden rounded-xl" style:background-color={colors.bg} style:color={colors.text} data-scene-hover={live ? `card:${card.key}` : undefined}>
+  <div class="relative isolate overflow-hidden rounded-xl" style:background-color={colors.bg} style:color={colors.text} data-scene-hover={live ? `card:${card.key}` : undefined}>
+    {#if card.background}<QuickNoteBackgroundArt design={card.background} />{/if}
     <span class={cn("block px-3.5 pt-3", mobileShell ? "pb-3" : "pb-2")}>
       {#if card.tag}
         <span class="flex max-w-full flex-wrap items-center gap-1 pb-1.5">{@render badge(tagName(card.tag))}</span>

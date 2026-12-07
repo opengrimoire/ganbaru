@@ -44,7 +44,7 @@
     readQuickNotesInitialSnapshot,
     readQuickNotesViewWindow,
   } from "$lib/quick-notes/initial-snapshot";
-  import type { QuickNote, QuickNotesCollection, QuickNoteTag } from "$lib/quick-notes/types";
+  import type { QuickNote, QuickNotesCollection, QuickNoteTag, QuickNoteUpdate } from "$lib/quick-notes/types";
   import { listenForQuickNotesChanges, publishQuickNotesChanged } from "$lib/quick-notes/window-sync";
   import { getMobileBackStack } from "$lib/stores/mobile-back-stack.svelte";
   import { getPreferences } from "$lib/stores/preferences.svelte";
@@ -414,7 +414,11 @@
     void flushPendingReorders();
   }
 
-  function colorNote(note: QuickNote, color: QuickNote["color"]): void {
+  /** Rewrites the color, background, or tag of a note from its latest saved state, keeping every other field. */
+  function rewriteNote(
+    note: QuickNote,
+    change: (full: QuickNote) => Pick<QuickNoteUpdate, "color" | "background" | "tagId">,
+  ): void {
     void runMutation(async () => {
       const full = await getQuickNote(note.id);
       await updateQuickNote({
@@ -423,29 +427,24 @@
         title: full.title,
         runs: full.runs,
         images: full.images,
-        color,
-        tagId: full.tagId,
         pinned: full.pinned,
+        ...change(full),
       });
     });
+  }
+
+  function colorNote(note: QuickNote, color: QuickNote["color"]): void {
+    rewriteNote(note, (full) => ({ color, background: full.background, tagId: full.tagId }));
+  }
+
+  function backgroundNote(note: QuickNote, background: QuickNote["background"]): void {
+    rewriteNote(note, (full) => ({ color: full.color, background, tagId: full.tagId }));
   }
 
   /** Tags a note, which also takes the tag's color; clearing the tag keeps the note's color. */
   function tagNote(note: QuickNote, tagId: string | null): void {
     const tag = tags.find((current) => current.id === tagId);
-    void runMutation(async () => {
-      const full = await getQuickNote(note.id);
-      await updateQuickNote({
-        id: full.id,
-        expectedRevision: full.revision,
-        title: full.title,
-        runs: full.runs,
-        images: full.images,
-        color: tag?.color ?? full.color,
-        tagId,
-        pinned: full.pinned,
-      });
-    });
+    rewriteNote(note, (full) => ({ color: tag?.color ?? full.color, background: full.background, tagId }));
   }
 
   function archiveNote(note: QuickNote): void {
@@ -807,11 +806,11 @@
     {:else}
       {#if pinnedNotes.length > 0}
         <h3 class="mb-2 px-1 text-[0.7rem] font-semibold uppercase tracking-[0.12em] text-muted-foreground">{t("quickNotes.pinned")}</h3>
-        <QuickNotesMasonry notes={pinnedNotes} collection={renderedCollection} {animateLayout} {reorderable} theme={theme.current} {tags} untaggedColor={preferences.quickNotesDefaultColor} {mobileLayout} onOpen={(note) => void openNote(note)} onReorder={(ids, id, position) => reorderNoteGroup(ids, id, position, true)} onPin={pinNote} onColor={colorNote} onTag={tagNote} onCreateTag={createTag} onArchive={archiveNote} onUnarchive={unarchiveNote} onTrash={trashNote} onRestore={restoreNote} onDelete={(note) => { deleteTarget = note; }} selectedId={selectedNoteId} onSelect={mobileLayout ? (noteId) => { selectedNoteId = noteId; } : undefined} />
+        <QuickNotesMasonry notes={pinnedNotes} collection={renderedCollection} {animateLayout} {reorderable} theme={theme.current} {tags} untaggedColor={preferences.quickNotesDefaultColor} {mobileLayout} onOpen={(note) => void openNote(note)} onReorder={(ids, id, position) => reorderNoteGroup(ids, id, position, true)} onPin={pinNote} onColor={colorNote} onBackground={backgroundNote} onTag={tagNote} onCreateTag={createTag} onArchive={archiveNote} onUnarchive={unarchiveNote} onTrash={trashNote} onRestore={restoreNote} onDelete={(note) => { deleteTarget = note; }} selectedId={selectedNoteId} onSelect={mobileLayout ? (noteId) => { selectedNoteId = noteId; } : undefined} />
       {/if}
       {#if otherNotes.length > 0}
         {#if pinnedNotes.length > 0}<h3 class="mb-2 mt-5 px-1 text-[0.7rem] font-semibold uppercase tracking-[0.12em] text-muted-foreground">{t("quickNotes.others")}</h3>{/if}
-        <QuickNotesMasonry notes={otherNotes} collection={renderedCollection} {animateLayout} {reorderable} theme={theme.current} {tags} untaggedColor={preferences.quickNotesDefaultColor} {mobileLayout} onOpen={(note) => void openNote(note)} onReorder={(ids, id, position) => reorderNoteGroup(ids, id, position, false)} onPin={pinNote} onColor={colorNote} onTag={tagNote} onCreateTag={createTag} onArchive={archiveNote} onUnarchive={unarchiveNote} onTrash={trashNote} onRestore={restoreNote} onDelete={(note) => { deleteTarget = note; }} selectedId={selectedNoteId} onSelect={mobileLayout ? (noteId) => { selectedNoteId = noteId; } : undefined} />
+        <QuickNotesMasonry notes={otherNotes} collection={renderedCollection} {animateLayout} {reorderable} theme={theme.current} {tags} untaggedColor={preferences.quickNotesDefaultColor} {mobileLayout} onOpen={(note) => void openNote(note)} onReorder={(ids, id, position) => reorderNoteGroup(ids, id, position, false)} onPin={pinNote} onColor={colorNote} onBackground={backgroundNote} onTag={tagNote} onCreateTag={createTag} onArchive={archiveNote} onUnarchive={unarchiveNote} onTrash={trashNote} onRestore={restoreNote} onDelete={(note) => { deleteTarget = note; }} selectedId={selectedNoteId} onSelect={mobileLayout ? (noteId) => { selectedNoteId = noteId; } : undefined} />
       {/if}
       {#if nextCursor}
         <button use:observeMore type="button" class={cn("mt-4 flex w-full items-center justify-center gap-1.5 text-xs text-muted-foreground", mobileLayout ? "min-h-12 rounded-xl px-3 active:bg-accent" : "rounded-md py-2 hover:bg-accent")} disabled={loadingMore} aria-busy={loadingMore || undefined} onclick={() => { animateLayout = true; void load(false); }}>{#if loadingMore}<LoaderCircle class="size-3.5 animate-spin" aria-hidden="true" />{/if}{t("quickNotes.action.loadMore")}</button>
@@ -840,7 +839,7 @@
           </button>
         {/if}
         {#if renderedCollection !== "trash"}
-          <QuickNoteColorPicker color={selectedNote.color} theme={theme.current} onSelect={(color) => actOnSelection((note) => colorNote(note, color), false)} buttonClass={selectionBarButton} {mobileLayout} />
+          <QuickNoteColorPicker color={selectedNote.color} background={selectedNote.background} theme={theme.current} onSelect={(color) => actOnSelection((note) => colorNote(note, color), false)} onSelectBackground={(background) => actOnSelection((note) => backgroundNote(note, background), false)} buttonClass={selectionBarButton} {mobileLayout} />
           <QuickNoteTagPicker tagId={selectedNote.tagId} {tags} theme={theme.current} defaultColor={preferences.quickNotesDefaultColor} onSelect={(tagId) => actOnSelection((note) => tagNote(note, tagId), false)} onCreate={createTag} buttonClass={selectionBarButton} {mobileLayout} />
           {#if renderedCollection === "archive"}
             <button class={selectionBarButton} type="button" aria-label={t("quickNotes.action.unarchive")} title={t("quickNotes.action.unarchive")} onclick={() => actOnSelection(unarchiveNote, true)}><ArchiveRestore class="size-4" strokeWidth={1.5} /></button>

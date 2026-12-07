@@ -179,6 +179,12 @@ pub const IMAGE_CONTENT_TYPES: [&str; 4] = ["image/png", "image/jpeg", "image/we
 const SHA256_BYTES: usize = 32;
 /// Characters of the lowercase hex SHA-256 naming an image file.
 pub const SHA256_HEX_CHARS: usize = crate::assets::SHA256_HEX_CHARS;
+/// Background designs a note may show behind its content, by the name it stores.
+pub const BACKGROUND_DESIGNS: [&str; 9] = [
+    "dots", "grid", "waves", "hills", "leaves", "stars", "confetti", "shapes", "clouds",
+];
+/// Characters a stored background design name may have, with room for designs added later.
+pub const MAX_BACKGROUND_CHARS: usize = 32;
 /// Characters of the longest content type in [`IMAGE_CONTENT_TYPES`].
 pub const MAX_CONTENT_TYPE_CHARS: usize = {
     let mut longest = 0;

@@ -95,6 +95,7 @@
   import type { NativeFileDrag } from "$lib/windows/native-file-drops";
   import { getMobileBackStack } from "$lib/stores/mobile-back-stack.svelte";
   import type { Theme } from "$lib/themes";
+  import QuickNoteBackgroundArt from "./QuickNoteBackgroundArt.svelte";
   import QuickNoteColorPicker from "./QuickNoteColorPicker.svelte";
   import QuickNoteConflictBanner from "./QuickNoteConflictBanner.svelte";
   import QuickNoteEditorMenu from "./QuickNoteEditorMenu.svelte";
@@ -153,6 +154,7 @@
   let runs = $state<QuickNoteTextRun[]>(initialNote?.runs.map((run) => ({ ...run })) ?? []);
   let images = $state<QuickNoteImage[]>(initialNote?.images.map((image) => ({ ...image })) ?? []);
   let color = $state<QuickNote["color"]>(initialNote?.color ?? initialColor);
+  let background = $state<QuickNote["background"]>(initialNote?.background ?? null);
   let tagId = $state(initialNote?.tagId ?? initialTagId);
   let pinned = $state(initialNote?.pinned ?? false);
   let persisted = $state<QuickNote | null>(initialNote);
@@ -260,7 +262,7 @@
   }
 
   function currentFields(): QuickNoteEditableFields {
-    return quickNoteEditableFields({ title, runs, images, color, tagId, pinned });
+    return quickNoteEditableFields({ title, runs, images, color, background, tagId, pinned });
   }
 
   /** Shows canonical or rebased values, keeping the caret inside the new body. */
@@ -268,6 +270,7 @@
     title = fields.title;
     if (!quickNoteImagesEqual(images, fields.images)) images = fields.images;
     color = fields.color;
+    background = fields.background;
     tagId = fields.tagId;
     pinned = fields.pinned;
     if (runsEqual(runs, fields.runs)) return;
@@ -344,7 +347,7 @@
     status = "saving";
     try {
       const saved = persisted === null
-        ? await createQuickNote({ id, title, runs: normalizeQuickNoteRuns(runs), images, color, tagId, pinned })
+        ? await createQuickNote({ id, title, runs: normalizeQuickNoteRuns(runs), images, color, background, tagId, pinned })
         : await updateQuickNote({
             id,
             expectedRevision: revision,
@@ -352,6 +355,7 @@
             runs: normalizeQuickNoteRuns(runs),
             images,
             color,
+            background,
             tagId,
             pinned,
           });
@@ -623,6 +627,12 @@
     markDirty();
   }
 
+  function updateBackground(next: QuickNote["background"]): void {
+    if (background === next) return;
+    background = next;
+    markDirty();
+  }
+
   /** Tags the note, which also takes the tag's color; clearing the tag keeps the note's color. */
   function updateTag(next: string | null): void {
     tagId = next;
@@ -854,6 +864,7 @@
     runs = fresh.runs.map((run) => ({ ...run }));
     images = fresh.images.map((image) => ({ ...image }));
     color = fresh.color;
+    background = fresh.background;
     tagId = fresh.tagId;
     pinned = fresh.pinned;
     dirtyVersion += 1;
@@ -1030,7 +1041,7 @@
 >
   <div
     bind:this={dialog}
-    class={mobileLayout ? "quick-note-editor relative flex min-h-0 flex-col overflow-hidden outline-none" : "quick-note-editor surface-dialog relative flex min-h-0 w-[min(540px,calc(100vw-1rem))] flex-col overflow-hidden outline-none"}
+    class={mobileLayout ? "quick-note-editor relative isolate flex min-h-0 flex-col overflow-hidden outline-none" : "quick-note-editor surface-dialog relative isolate flex min-h-0 w-[min(540px,calc(100vw-1rem))] flex-col overflow-hidden outline-none"}
     style={dialogStyle}
     role="dialog"
     aria-modal="true"
@@ -1045,6 +1056,7 @@
     ondragleave={handleDragLeave}
     ondrop={handleDrop}
   >
+    {#if background}<QuickNoteBackgroundArt design={background} />{/if}
     {#if mobileLayout}
       <!-- Phones close the note with the back arrow at the top, beside the note's own actions, as Android Back does. -->
       <header class="mx-auto flex w-full max-w-3xl shrink-0 items-center gap-2 px-3 pt-2 pb-1">
@@ -1199,7 +1211,7 @@
             <button class={`${mobilePlainButton} ml-auto`} type="button" aria-label={t("quickNotes.editor.closeFormatting")} title={t("quickNotes.editor.closeFormatting")} onpointerdown={(event) => event.preventDefault()} onclick={() => { toolbar = "actions"; }}><X strokeWidth={1.5} aria-hidden="true" /></button>
           {:else}
             <button class={mobileToolbarButton} type="button" aria-label={t("quickNotes.images.add")} title={t("quickNotes.images.add")} onclick={addImages}><ImagePlus strokeWidth={1.5} aria-hidden="true" /></button>
-            <QuickNoteColorPicker {color} {theme} onSelect={updateColor} buttonClass={mobileToolbarButton} {mobileLayout} />
+            <QuickNoteColorPicker {color} {background} {theme} onSelect={updateColor} onSelectBackground={updateBackground} buttonClass={mobileToolbarButton} {mobileLayout} />
             <button class={mobileToolbarButton} type="button" disabled={!bodyFocused} aria-label={t("quickNotes.editor.formatting")} title={t("quickNotes.editor.formatting")} onpointerdown={(event) => event.preventDefault()} onclick={() => { toolbar = "formatting"; }}><Baseline strokeWidth={1.5} aria-hidden="true" /></button>
             <div class="ml-auto flex items-center gap-2">
               {@render historyButtons(mobileToolbarButton)}
@@ -1213,7 +1225,7 @@
         {#if !readOnly}
           {@render formattingButtons(toolbarButton, "bg-current/15")}
           <span class="mx-1 h-5 w-px bg-current/15"></span>
-          <QuickNoteColorPicker {color} {theme} onSelect={updateColor} buttonClass={toolbarButton} />
+          <QuickNoteColorPicker {color} {background} {theme} onSelect={updateColor} onSelectBackground={updateBackground} buttonClass={toolbarButton} />
           <QuickNoteTagPicker {tagId} {tags} {theme} defaultColor={untaggedColor} onSelect={updateTag} onCreate={onCreateTag} buttonClass={toolbarButton} />
           <button class={toolbarButton} type="button" aria-label={t("quickNotes.images.add")} title={t("quickNotes.images.add")} onclick={addImages}><ImagePlus class="size-4" strokeWidth={1.5} /></button>
           {@render archiveButton(toolbarButton)}

@@ -9,6 +9,21 @@ export const QUICK_NOTE_TAG_NAME_MAX_CHARS = 40;
 export const QUICK_NOTE_ORDER_KEY_MAX_CHARS = 128;
 export const QUICK_NOTE_IMAGE_LIMIT = 24;
 export const QUICK_NOTE_IMAGE_MAX_BYTES = 25 * 1024 * 1024;
+/** Designs a note may draw behind its content, in the order the picker offers them. */
+export const QUICK_NOTE_BACKGROUNDS = Object.freeze([
+  "dots",
+  "grid",
+  "waves",
+  "hills",
+  "leaves",
+  "stars",
+  "confetti",
+  "shapes",
+  "clouds",
+] as const);
+
+export type QuickNoteBackground = (typeof QUICK_NOTE_BACKGROUNDS)[number];
+
 export const QUICK_NOTE_IMAGE_CONTENT_TYPES = Object.freeze([
   "image/png",
   "image/jpeg",
@@ -55,6 +70,8 @@ export interface QuickNote {
   previewTruncated: boolean;
   images: QuickNoteImage[];
   color: EventColor;
+  /** Design drawn behind the note, or null for the note color alone. */
+  background: QuickNoteBackground | null;
   tagId: string | null;
   pinned: boolean;
   archived: boolean;
@@ -79,6 +96,7 @@ export interface QuickNoteCreate {
   runs: QuickNoteTextRun[];
   images: QuickNoteImage[];
   color: EventColor;
+  background: QuickNoteBackground | null;
   tagId: string | null;
   pinned: boolean;
 }

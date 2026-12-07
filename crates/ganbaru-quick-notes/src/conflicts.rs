@@ -289,8 +289,8 @@ async fn insert_copy(
     field: QuickNoteConflictField,
     value: &Value,
 ) -> Result<String, String> {
-    let (title, color, tag_id): (String, i64, Option<String>) =
-        sqlx::query_as("SELECT title, color, tag_id FROM quick_notes WHERE id = ?")
+    let (title, color, background, tag_id): (String, i64, Option<String>, Option<String>) =
+        sqlx::query_as("SELECT title, color, background, tag_id FROM quick_notes WHERE id = ?")
             .bind(id)
             .fetch_one(&mut **tx)
             .await
@@ -318,6 +318,7 @@ async fn insert_copy(
         runs,
         images,
         color,
+        background,
         tag_id,
         pinned: false,
     };

@@ -17,6 +17,7 @@
   import ConfirmDialog from "$lib/components/ui/ConfirmDialog.svelte";
   import { FLOATING_WIDTH } from "$lib/components/ui/floating-width";
   import { getThemeEditor } from "$lib/stores/theme-editor.svelte";
+  import { getOnboardingReplay } from "$lib/stores/onboarding-replay.svelte";
   import { getSettingsLauncher } from "$lib/stores/settings-launcher.svelte";
   import { getBenchmarkStatus } from "$lib/stores/benchmark-status.svelte";
   import type { StartupMemorySnapshot } from "$lib/diagnostics/memory-report";
@@ -86,6 +87,7 @@
   /** Empty title bar space after the tabs, whose end is as far right as a dragged tab may slide. */
   let tabTrackEnd: HTMLDivElement | undefined = $state();
   const settingsLauncher = getSettingsLauncher();
+  const onboardingReplay = getOnboardingReplay();
   const themeEditor = getThemeEditor();
   let perfPinned = $state(false);
   /** The Quick notes open waiting for its first snapshot. */
@@ -568,6 +570,7 @@
       onToggleTheme={toggleTheme}
       onTogglePerformance={togglePerfMenu}
       onOpenSettings={() => openSettings()}
+      onOpenHelp={() => onboardingReplay.open()}
       onActivateOverflow={activateOverflowControl}
       onOverflowOpened={() => {
         showPomodoroMenu = false;

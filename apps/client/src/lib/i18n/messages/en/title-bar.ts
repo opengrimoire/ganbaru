@@ -87,6 +87,7 @@ export const titleBar = {
   },
   diagnosticsWithShortcut: (shortcut: string) => `Diagnostics (${shortcut})`,
   settingsWithShortcut: (shortcut: string) => `Settings (${shortcut})`,
+  help: "Help",
   disabledBenchmark: "Disabled while a benchmark is active",
   moveToNewWindow: "Move to new window",
   moveToNewWindowUnavailable: "This tab cannot move to its own window",

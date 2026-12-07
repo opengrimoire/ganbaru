@@ -71,3 +71,12 @@ export function welcomeProgress(
       : ADD_DEVICE_SCREEN_POSITION + 1 + clampWelcomeStep(stage, index, profile);
   return { index: position, count: WELCOME_SETUP_STEPS.length + 1 + welcomeTourSteps(profile).length };
 }
+
+/**
+ * The tour screens a replay from the top bar shows, in order: every animated feature scene of `profile`, without the
+ * coding agents screen, which detects and signs in agents on this device. Temporary entry to replay the onboarding tour
+ * during development.
+ */
+export function welcomeReplaySteps(profile: PlatformProfile = BUILD_PLATFORM_PROFILE): readonly WelcomeTourStep[] {
+  return welcomeTourSteps(profile).filter((step) => step !== "agents");
+}

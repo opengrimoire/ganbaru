@@ -1,5 +1,6 @@
 <script lang="ts">
   import CircleGauge from "@lucide/svelte/icons/circle-gauge";
+  import CircleQuestionMark from "@lucide/svelte/icons/circle-question-mark";
   import MoreHorizontal from "@lucide/svelte/icons/ellipsis";
   import Moon from "@lucide/svelte/icons/moon";
   import Settings from "@lucide/svelte/icons/settings";
@@ -20,6 +21,7 @@
     onToggleTheme,
     onTogglePerformance,
     onOpenSettings,
+    onOpenHelp,
     onActivateOverflow,
     onOverflowOpened,
   }: {
@@ -33,6 +35,8 @@
     onToggleTheme: () => void;
     onTogglePerformance: () => void;
     onOpenSettings: () => void;
+    /** Temporary entry to replay the onboarding tour during development. */
+    onOpenHelp: () => void;
     onActivateOverflow: (id: TitleBarControlId) => void;
     onOverflowOpened: () => void;
   } = $props();
@@ -87,6 +91,19 @@
         </button>
       </div>
     {/if}
+
+    <!-- Temporary entry to replay the onboarding tour during development. -->
+    <button
+      onclick={onOpenHelp}
+      class={cn(
+        "titlebar-icon-button flex items-center justify-center rounded-lg transition-colors hover:bg-sidebar-accent",
+        TITLE_BAR_ICON_COLOR_CLASS,
+      )}
+      title={t("titleBar.help")}
+      aria-label={t("titleBar.help")}
+    >
+      <CircleQuestionMark size={TITLE_BAR_ICON_SIZE} strokeWidth={TITLE_BAR_ICON_STROKE_WIDTH} />
+    </button>
 
     {#if showSettings}
       <button

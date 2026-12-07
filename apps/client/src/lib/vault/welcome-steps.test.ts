@@ -4,6 +4,7 @@ import {
   WELCOME_DATA_STEP,
   WELCOME_SETUP_STEPS,
   welcomeProgress,
+  welcomeReplaySteps,
   welcomeStepAt,
   welcomeTourSteps,
 } from "./welcome-steps";
@@ -28,6 +29,18 @@ describe("welcome steps", () => {
     expect(welcomeTourSteps(android)).not.toContain("agents");
     expect(welcomeTourSteps(android).slice(-2)).toEqual(["chat", "about"]);
     expect(welcomeStepAt("tour", 9, android)).toBe("about");
+  });
+
+  it("replays every feature scene in tour order without the coding agents or setup screens", () => {
+    expect(welcomeReplaySteps(desktop)).toEqual([
+      "calendar", "blocking", "limits", "music", "tasks", "projects", "notes", "quickNotes", "chat", "about",
+    ]);
+    expect(welcomeReplaySteps(android)).toEqual(welcomeTourSteps(android));
+    for (const profile of [desktop, android]) {
+      const replay = welcomeReplaySteps(profile);
+      expect(replay).not.toContain("agents");
+      for (const setup of WELCOME_SETUP_STEPS) expect(replay).not.toContain(setup);
+    }
   });
 
   it("clamps out of range and fractional positions to a real screen of the stage", () => {

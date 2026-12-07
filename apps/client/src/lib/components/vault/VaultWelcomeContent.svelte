@@ -2,7 +2,7 @@
   import type { Snippet } from "svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { loadWelcomeAgentsStep } from "$lib/vault/welcome-agents-loader";
-  import { clampWelcomeStep, welcomeProgress, welcomeStageSteps, type WelcomeStage } from "$lib/vault/welcome-steps";
+  import { clampWelcomeStep, welcomeProgress, welcomeReplaySteps, welcomeStageSteps, type WelcomeStage } from "$lib/vault/welcome-steps";
   import OnboardingNav, { type OnboardingNavPrimary } from "./OnboardingNav.svelte";
   import WelcomeAboutStep from "./welcome/WelcomeAboutStep.svelte";
   import WelcomeBlockingStep from "./welcome/WelcomeBlockingStep.svelte";
@@ -23,7 +23,9 @@
    * screen's primary action is `last`, such as the default location on the data screen; the shell's other data choices
    * sit in the data screen itself. `step` is bindable so a shell can start on a later screen or show the progress in
    * its own chrome; with `showStepDots`, the navigation shows it across every first-use screen instead. The tour's
-   * first screen shows Back disabled, since the screens before it cannot be chosen again.
+   * first screen shows Back disabled, since the screens before it cannot be chosen again. With `replay`, the tour shows
+   * only its animated feature scenes, counted by their own dots, as a temporary entry to replay the onboarding tour during
+   * development.
    */
   let {
     stage,
@@ -33,6 +35,7 @@
     last,
     lastBackDisabled = false,
     lastSecondary,
+    replay = false,
   }: {
     stage: WelcomeStage;
     step?: number;
@@ -44,14 +47,22 @@
     lastBackDisabled?: boolean;
     /** What the last screen shows above its primary action, such as why that action failed. */
     lastSecondary?: Snippet;
+    /** Temporary entry to replay the onboarding tour during development: the feature scenes only. */
+    replay?: boolean;
   } = $props();
 
   const { t } = getLocalization();
-  const steps = $derived(welcomeStageSteps(stage));
-  const index = $derived(clampWelcomeStep(stage, step));
+  const steps = $derived(replay ? welcomeReplaySteps() : welcomeStageSteps(stage));
+  const index = $derived(replay ? clampReplayStep(step, steps.length) : clampWelcomeStep(stage, step));
   const current = $derived(steps[index]);
   const onLast = $derived(index === steps.length - 1);
-  const progress = $derived(showStepDots ? welcomeProgress(stage, index) : undefined);
+  const progress = $derived(
+    !showStepDots ? undefined : replay ? { index, count: steps.length } : welcomeProgress(stage, index),
+  );
+
+  function clampReplayStep(value: number, count: number): number {
+    return Number.isFinite(value) ? Math.min(count - 1, Math.max(0, Math.trunc(value))) : 0;
+  }
 
   // The agents screen loads its own module, so the screen before it starts the load and Continue shows it at once.
   $effect(() => {
@@ -109,7 +120,7 @@
   <OnboardingNav
     primary={onLast ? last : { label: t("vaultSetup.continue"), onClick: next }}
     onBack={index > 0 ? back : undefined}
-    backLocked={stage === "tour"}
+    backLocked={stage === "tour" && !replay}
     backDisabled={onLast && lastBackDisabled}
     secondary={onLast ? lastSecondary : undefined}
     {progress}

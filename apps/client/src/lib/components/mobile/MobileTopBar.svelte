@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
+  import CircleQuestionMark from "@lucide/svelte/icons/circle-question-mark";
   import Settings from "@lucide/svelte/icons/settings";
   import Music from "@lucide/svelte/icons/eighth-notes";
   import StickyNote from "@lucide/svelte/icons/sticky-note";
@@ -33,6 +34,7 @@
     onOpenQuickNotes,
     onOpenMusic,
     onOpenSettings,
+    onOpenHelp,
     identityTarget = $bindable(null),
     identityLabel = null,
     identityIcon,
@@ -56,6 +58,8 @@
     onOpenQuickNotes: () => void;
     onOpenMusic: () => void;
     onOpenSettings: () => void;
+    /** Temporary entry to replay the onboarding tour during development. */
+    onOpenHelp: () => void;
     /** The leading slot where the active destination places its context switcher. */
     identityTarget?: HTMLElement | null;
     /** Names a destination that has no context switcher, so the leading slot is not left empty. */
@@ -215,6 +219,10 @@
         <span class={cn(utilityIconClass, musicOpen && "bg-accent/70")}><Music size={19} strokeWidth={1.8} aria-hidden="true" /></span>
       </button>
     {/if}
+    <!-- Temporary entry to replay the onboarding tour during development. -->
+    <button type="button" onclick={onOpenHelp} aria-label={t("titleBar.help")} class={utilityButtonClass}>
+      <span class={utilityIconClass}><CircleQuestionMark size={19} strokeWidth={1.8} aria-hidden="true" /></span>
+    </button>
     <button
       type="button"
       onclick={onOpenSettings}

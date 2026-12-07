@@ -44,6 +44,7 @@
   import { getViewport, setKeyboardBottomChrome } from "$lib/stores/viewport.svelte";
   import { getWorkspaceTabs } from "$lib/stores/workspace-tabs.svelte";
   import { getSettingsLauncher } from "$lib/stores/settings-launcher.svelte";
+  import { getOnboardingReplay } from "$lib/stores/onboarding-replay.svelte";
   import { mark as perfMark } from "$lib/stores/perf-log.svelte";
   import { getZoom } from "$lib/stores/zoom.svelte";
   import { flushConfig } from "$lib/vault/config";
@@ -80,6 +81,7 @@
   const nav = getNavigation();
   const viewport = getViewport();
   const settingsLauncher = getSettingsLauncher();
+  const onboardingReplay = getOnboardingReplay();
   const calendar = getCalendar();
   const calendars = getCalendars();
   const pomodoro = getPomodoro();
@@ -741,6 +743,20 @@
     removeMusicBackLayer = mobileBackStack.activate({ handle: closeMusic });
   }
 
+  // Temporary entry to replay the onboarding tour during development; system back leaves it like any other layer.
+  function openOnboardingReplay(): void {
+    closePomodoro();
+    closeSettings();
+    closeQuickNotes();
+    closeMusic();
+    onboardingReplay.open();
+  }
+
+  $effect(() => {
+    if (!onboardingReplay.isOpen) return;
+    return mobileBackStack.activate({ handle: () => onboardingReplay.close() });
+  });
+
   function handleSystemBack(): void {
     const action = resolveMobileBackAction({
       featureLayerOpen: mobileBackStack.hasActiveLayer,
@@ -1032,6 +1048,7 @@
       onOpenQuickNotes={openQuickNotes}
       onOpenMusic={openMusic}
       onOpenSettings={openSettings}
+      onOpenHelp={openOnboardingReplay}
       bind:identityTarget={identitySlotElement}
       identityLabel={nav.current === "calendar" ? currentTitle : null}
       identityIcon={nav.current === "calendar" ? calendarIdentityIcon : undefined}
@@ -1173,6 +1190,13 @@
     {#await import("$lib/components/notes/conflicts/NotesHeldEditToast.svelte") then module}
       {@const NotesHeldEditToast = module.default}
       <NotesHeldEditToast />
+    {/await}
+  {/if}
+  <!-- Temporary entry to replay the onboarding tour during development. -->
+  {#if onboardingReplay.isOpen}
+    {#await import("$lib/components/vault/OnboardingReplayView.svelte") then module}
+      {@const OnboardingReplayView = module.default}
+      <OnboardingReplayView mobile onClose={() => onboardingReplay.close()} />
     {/await}
   {/if}
   <ConfirmationHost />

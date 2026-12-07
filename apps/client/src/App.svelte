@@ -40,6 +40,7 @@
   import { getZoom } from "$lib/stores/zoom.svelte";
   import { getPreferences } from "$lib/stores/preferences.svelte";
   import { getSettingsLauncher } from "$lib/stores/settings-launcher.svelte";
+  import { getOnboardingReplay } from "$lib/stores/onboarding-replay.svelte";
   import { getUpdateManager } from "$lib/stores/updates.svelte";
   import { getProviderUpdates } from "$lib/stores/chat/provider-updates.svelte";
   import { UPDATE_AUTO_CHECK_INTERVAL_MS } from "$lib/stores/update-policy";
@@ -148,6 +149,7 @@
   const zoom = getZoom();
   const preferences = getPreferences();
   const settingsLauncher = getSettingsLauncher();
+  const onboardingReplay = getOnboardingReplay();
   const updates = getUpdateManager();
   const providerUpdates = getProviderUpdates();
   const viewport = getViewport();
@@ -1333,6 +1335,13 @@
     {#await import("$lib/components/notes/conflicts/NotesHeldEditToast.svelte") then module}
       {@const NotesHeldEditToast = module.default}
       <NotesHeldEditToast />
+    {/await}
+  {/if}
+  <!-- Temporary entry to replay the onboarding tour during development. -->
+  {#if onboardingReplay.isOpen}
+    {#await import("$lib/components/vault/OnboardingReplayView.svelte") then module}
+      {@const OnboardingReplayView = module.default}
+      <OnboardingReplayView onClose={() => onboardingReplay.close()} />
     {/await}
   {/if}
   <ConfirmationHost />

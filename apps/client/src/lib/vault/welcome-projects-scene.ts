@@ -245,7 +245,7 @@ function settingsScrollAt(target: ProjectsSettingsTarget, start: number, wheelMs
 }
 
 /** How long the desktop wheel takes to scroll the settings to the Defaults heading, to Focus's playlist, and to the other controls. */
-const NAME_WHEEL_MS = 700;
+const NAME_WHEEL_MS = 1100;
 const FOCUS_WHEEL_MS = 500;
 const CONTROL_WHEEL_MS = 400;
 

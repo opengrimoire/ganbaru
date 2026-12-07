@@ -1,14 +1,13 @@
 <script lang="ts">
   import { tick } from "svelte";
-  import Check from "@lucide/svelte/icons/check";
   import Crop from "@lucide/svelte/icons/crop";
   import ImagePlus from "@lucide/svelte/icons/image-plus";
   import Trash2 from "@lucide/svelte/icons/trash";
   import type { EventColor } from "$lib/calendar/types";
-  import { EVENT_COLOR_OPTIONS, getEventColor } from "$lib/calendar/utils";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { BUILD_PLATFORM_PROFILE } from "$lib/platform";
   import { getTheme } from "$lib/stores/theme.svelte";
+  import ColorSwatchGrid from "$lib/components/ui/ColorSwatchGrid.svelte";
   import Switch from "$lib/components/ui/Switch.svelte";
   import { FLOATING_WIDTH } from "$lib/components/ui/floating-width";
   import { anchoredPanelStyle } from "$lib/utils/anchored-panel";
@@ -44,11 +43,8 @@
   const { t } = getLocalization();
   const theme = getTheme();
   const mobileShell = BUILD_PLATFORM_PROFILE.shell === "mobile";
-  /** Rows of the palette grid; the columns divide the palette evenly so no row is partial. */
-  const SWATCH_ROWS = 4;
-  const swatchColumns = Math.ceil(EVENT_COLOR_OPTIONS.length / SWATCH_ROWS);
   /** Touch keeps the wider panel so swatches stay large enough to tap. */
-  const panelWidth = mobileShell ? FLOATING_WIDTH.md : FLOATING_WIDTH.sm;
+  const panelWidth = mobileShell ? FLOATING_WIDTH.lg : FLOATING_WIDTH.sm;
 
   /** Set while turning the switch on without an image starts an upload; it shows on until the picker settles. */
   let uploadRequested = $state(false);
@@ -151,24 +147,15 @@
     <div class="menu-separator" aria-hidden="true"></div>
 
     <p class="menu-label">{t("settings.profileIdentity.colorHeading")}</p>
-    <div
-      class="grid gap-1.5 px-2 pt-1 pb-2"
-      style={`grid-template-columns: repeat(${swatchColumns}, minmax(0, 1fr));`}
-    >
-      {#each EVENT_COLOR_OPTIONS as slot (slot)}
-        {@const entry = getEventColor(slot, theme.current)}
-        <button
-          type="button"
-          class="flex aspect-square items-center justify-center rounded-full focus:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-          style={`background-color: ${entry.bg}; color: ${entry.text};`}
-          aria-label={t("settings.profileIdentity.selectColor", slot + 1)}
-          aria-pressed={color === slot}
-          data-app-tooltip-disabled="true"
-          onclick={() => onColorChange(slot)}
-        >
-          {#if color === slot}<Check size={12} strokeWidth={2.5} aria-hidden="true" />{/if}
-        </button>
-      {/each}
+    <div class="px-2 pt-1 pb-2">
+      <ColorSwatchGrid
+        selected={color}
+        theme={theme.current}
+        label={t("settings.profileIdentity.colorHeading")}
+        swatchLabel={(_slot, index) => t("settings.profileIdentity.selectColor", index + 1)}
+        touch={mobileShell}
+        onSelect={(slot) => onColorChange(slot)}
+      />
     </div>
   </div>
 </div>

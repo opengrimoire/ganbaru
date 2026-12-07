@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 
 import { flushSync, mount, unmount, type ComponentProps } from "svelte";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createQuickNote, getQuickNote, QuickNoteWriteError, updateQuickNote } from "$lib/api/quick-notes";
-import type { QuickNote } from "$lib/quick-notes/types";
+import type { Drawing } from "$lib/quick-notes/drawing";
+import { QUICK_NOTE_IMAGE_LIMIT, type QuickNote, type QuickNoteImage } from "$lib/quick-notes/types";
 import { lightTheme } from "$lib/themes";
 import QuickNoteEditorModal from "./QuickNoteEditorModal.svelte";
 
@@ -12,6 +13,24 @@ vi.mock("$lib/api/quick-notes", async (importOriginal) => ({
   createQuickNote: vi.fn(),
   getQuickNote: vi.fn(),
   updateQuickNote: vi.fn(),
+}));
+
+const { readDrawing } = vi.hoisted(() => ({ readDrawing: vi.fn() }));
+
+vi.mock("$lib/quick-notes/drawing-probe", () => ({
+  createQuickNoteDrawingProbe: () => ({ read: readDrawing }),
+}));
+
+vi.mock("$lib/quick-notes/image-cache", async (importOriginal) => ({
+  ...await importOriginal<typeof import("$lib/quick-notes/image-cache")>(),
+  quickNoteImageCache: () => ({
+    subscribe: (_image: unknown, _variant: unknown, listener: (state: { status: "loading" }) => void) => {
+      listener({ status: "loading" });
+      return () => undefined;
+    },
+    blob: () => Promise.reject(new Error("unused")),
+    retryFailed: () => undefined,
+  }),
 }));
 
 vi.mock("$lib/quick-notes/window-sync", async (importOriginal) => ({
@@ -272,5 +291,123 @@ describe("QuickNoteEditorModal", () => {
     expect(buttonWithLabel("Delete note permanently")).toBeTruthy();
     buttonWithLabel("Restore note").click();
     expect(onRestore).toHaveBeenCalledOnce();
+  });
+
+  describe("drawings", () => {
+    const drawing: Drawing = {
+      height: 800,
+      strokes: [{ id: "stroke-0", brush: "pen", color: "#202124", size: 4, points: [{ x: 10, y: 10 }] }],
+    };
+
+    function pngImage(sha256: string): QuickNoteImage {
+      return { sha256, contentType: "image/png", byteSize: 100, width: 1600, height: 1280 };
+    }
+
+    function drawingEditor(): HTMLElement | null {
+      return document.querySelector<HTMLElement>("[role='dialog'][aria-label='Drawing']");
+    }
+
+    async function settle(): Promise<void> {
+      for (let round = 0; round < 5; round += 1) {
+        await vi.advanceTimersByTimeAsync(0);
+        flushSync();
+      }
+    }
+
+    // The modal loads the viewer and the drawing editor lazily; loading them once here keeps each test's import immediate.
+    beforeAll(async () => {
+      await Promise.all([import("./QuickNoteImageViewer.svelte"), import("./QuickNoteDrawingEditor.svelte")]);
+    });
+
+    beforeEach(() => {
+      readDrawing.mockImplementation(async (image: QuickNoteImage) => image.sha256 === "drawing" ? drawing : null);
+    });
+
+    it("opens a drawing image in the drawing editor and a plain image in the viewer", async () => {
+      mountEditor({ note: { ...note, images: [pngImage("drawing"), pngImage("photo")] } });
+
+      buttonWithLabel("Open image 1 of 2").click();
+      await settle();
+      expect(drawingEditor()).not.toBeNull();
+      expect(document.querySelector("[aria-label='Image viewer']")).toBeNull();
+
+      buttonWithLabel("Save drawing and go back").click();
+      await settle();
+      expect(drawingEditor()).toBeNull();
+      expect(document.querySelectorAll("[data-quick-note-image-index]")).toHaveLength(2);
+
+      buttonWithLabel("Open image 2 of 2").click();
+      await settle();
+      expect(drawingEditor()).toBeNull();
+      expect(document.querySelector("[role='dialog'][aria-label='Image viewer']")).not.toBeNull();
+    });
+
+    it("opens every image of a note in Trash in the viewer", async () => {
+      mountEditor({ note: { ...note, trashedAt: "2026-11-21T10:00:00.000Z", images: [pngImage("drawing")] } });
+
+      buttonWithLabel("Open image 1 of 1").click();
+      await settle();
+      expect(readDrawing).not.toHaveBeenCalled();
+      expect(drawingEditor()).toBeNull();
+      expect(document.querySelector("[role='dialog'][aria-label='Image viewer']")).not.toBeNull();
+    });
+
+    it("removes a deleted drawing from the note with Undo", async () => {
+      mountEditor({ note: { ...note, images: [pngImage("drawing")] } });
+      buttonWithLabel("Open image 1 of 1").click();
+      await settle();
+
+      buttonWithLabel("More drawing options").click();
+      flushSync();
+      buttonWithText("Delete drawing").click();
+      await settle();
+      expect(drawingEditor()).toBeNull();
+      expect(document.querySelector("[data-quick-note-image-index]")).toBeNull();
+      expect(document.body.textContent).toContain("Image removed");
+    });
+
+    it("closes the drawing editor with Escape and leaves the note open", async () => {
+      const onClose = vi.fn();
+      mountEditor({ note: { ...note, images: [pngImage("drawing")] }, onClose });
+      buttonWithLabel("Open image 1 of 1").click();
+      await settle();
+      expect(drawingEditor()).not.toBeNull();
+
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      await settle();
+      expect(drawingEditor()).toBeNull();
+      expect(onClose).not.toHaveBeenCalled();
+      expect(document.querySelectorAll("[data-quick-note-image-index]")).toHaveLength(1);
+    });
+
+    it("starts a drawing from the desktop footer and adds nothing when left empty", async () => {
+      mountEditor();
+      buttonWithLabel("Add drawing").click();
+      await settle();
+      expect(drawingEditor()).not.toBeNull();
+
+      buttonWithLabel("Save drawing and go back").click();
+      await settle();
+      expect(drawingEditor()).toBeNull();
+      expect(document.querySelector("[data-quick-note-image-index]")).toBeNull();
+    });
+
+    it("shows the image limit instead of a new drawing when the note is full", async () => {
+      const images = Array.from({ length: QUICK_NOTE_IMAGE_LIMIT }, (_, index) => pngImage(`image-${index}`));
+      mountEditor({ note: { ...note, images } });
+      buttonWithLabel("Add drawing").click();
+      await settle();
+      expect(drawingEditor()).toBeNull();
+      expect(document.body.textContent).toContain(`A note can have up to ${QUICK_NOTE_IMAGE_LIMIT} images`);
+    });
+
+    it("starts a drawing from the phone's add sheet", async () => {
+      mountEditor({ mobileLayout: true });
+      buttonWithLabel("Add to note").click();
+      flushSync();
+      buttonWithText("Drawing").click();
+      await settle();
+      expect(drawingEditor()).not.toBeNull();
+    });
   });
 });

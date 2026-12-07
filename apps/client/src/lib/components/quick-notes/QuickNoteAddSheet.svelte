@@ -1,9 +1,10 @@
 <!--
   @component
-  The phone editor's add button: a bottom sheet that adds images to the note or shows and hides its checkboxes, which
+  The phone editor's add button: a bottom sheet that adds images or a drawing to the note or shows and hides its checkboxes, which
   keeps the bottom toolbar within a phone's width.
 -->
 <script lang="ts">
+  import Brush from "@lucide/svelte/icons/brush";
   import ImagePlus from "@lucide/svelte/icons/image-plus";
   import ListChecks from "@lucide/svelte/icons/list-checks";
   import Plus from "@lucide/svelte/icons/plus";
@@ -16,6 +17,7 @@
     disabled = false,
     open = $bindable(false),
     onAddImages,
+    onAddDrawing,
     onToggleChecklist,
   }: {
     buttonClass: string;
@@ -25,6 +27,8 @@
     /** Whether the sheet shows, bindable so the editor leaves Escape and Back to it while it does. */
     open?: boolean;
     onAddImages: () => void;
+    /** Opens the drawing editor for a new drawing. */
+    onAddDrawing: () => void;
     onToggleChecklist: () => void;
   } = $props();
 
@@ -53,6 +57,9 @@
     <div class="surface-floating-body flex flex-col" role="menu" aria-label={label}>
       <button type="button" role="menuitem" class="menu-item" onclick={() => choose(onAddImages)}>
         <ImagePlus strokeWidth={1.5} aria-hidden="true" /><span class="min-w-0 flex-1 truncate">{t("quickNotes.images.add")}</span>
+      </button>
+      <button type="button" role="menuitem" class="menu-item" onclick={() => choose(onAddDrawing)}>
+        <Brush strokeWidth={1.5} aria-hidden="true" /><span class="min-w-0 flex-1 truncate">{t("quickNotes.drawing.add")}</span>
       </button>
       <button type="button" role="menuitem" class="menu-item" onclick={() => choose(onToggleChecklist)}>
         <ListChecks strokeWidth={1.5} aria-hidden="true" />

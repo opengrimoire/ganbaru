@@ -5,6 +5,7 @@
   import ArrowLeft from "@lucide/svelte/icons/arrow-left";
   import Baseline from "@lucide/svelte/icons/baseline";
   import Bold from "@lucide/svelte/icons/bold";
+  import Brush from "@lucide/svelte/icons/brush";
   import ImagePlus from "@lucide/svelte/icons/image-plus";
   import Italic from "@lucide/svelte/icons/italic";
   import ListChecks from "@lucide/svelte/icons/list-checks";
@@ -56,6 +57,9 @@
     sameChecklist,
   } from "$lib/quick-notes/checklist";
   import { getQuickNoteColor } from "$lib/quick-notes/colors";
+  import type { Drawing, DrawingEditorResult } from "$lib/quick-notes/drawing";
+  import { createQuickNoteDrawingProbe } from "$lib/quick-notes/drawing-probe";
+  import { quickNoteImageCache } from "$lib/quick-notes/image-cache";
   import { registerQuickNotesFlusher } from "$lib/quick-notes/persistence";
   import {
     createQuickNoteHistory,
@@ -215,6 +219,15 @@
     | null
   >(null);
   let viewerIndex = $state<number | null>(null);
+  /** What the drawing editor edits while it shows: a new drawing, or a drawing image of this note. */
+  let drawingTarget = $state<
+    | { kind: "new" }
+    | { kind: "edit"; image: QuickNoteImage; drawing: Drawing }
+    | null
+  >(null);
+  const drawingProbe = createQuickNoteDrawingProbe((image) => quickNoteImageCache().blob(image));
+  /** Counts image opens, so a drawing check that answers after a later open is ignored. */
+  let imageOpenToken = 0;
   let dropDepth = 0;
   let dropActive = $state(false);
   let imageInput = $state<HTMLInputElement | null>(null);
@@ -222,8 +235,8 @@
   /** Desktop webviews may leave a copied image out of the paste, so the editor asks the system clipboard. */
   const nativeClipboardImages = BUILD_PLATFORM_PROFILE.shell === "desktop";
   const readOnly = $derived(persisted?.trashedAt !== null && persisted !== null);
-  /** The image viewer or another dialog sits above the editor. */
-  const covered = $derived(obscured || viewerIndex !== null);
+  /** The image viewer, the drawing editor, or another dialog sits above the editor. */
+  const covered = $derived(obscured || viewerIndex !== null || drawingTarget !== null);
   const colors = $derived(getQuickNoteColor(color, theme));
   const modalStyle = $derived(`--quick-editor-bg: ${colors.bg}; --quick-editor-fg: ${colors.text};`);
   const selectedFormatting = $derived(selection.start === selection.end
@@ -817,6 +830,59 @@
     imageNotice = null;
   }
 
+  function addDrawing(): void {
+    if (readOnly) return;
+    if (quickNoteImageSlots(images.length, 0) === 0) {
+      imageNotice = { kind: "limit" };
+      return;
+    }
+    drawingTarget = { kind: "new" };
+  }
+
+  /** Opens an image tile: a drawing opens in the drawing editor unless the note is read-only, other images in the viewer. */
+  function openImage(index: number): void {
+    const image = images[index];
+    if (!image) return;
+    imageOpenToken += 1;
+    const token = imageOpenToken;
+    if (readOnly || image.contentType !== "image/png") {
+      viewerIndex = index;
+      return;
+    }
+    void drawingProbe.read(image).then((drawing) => {
+      if (token !== imageOpenToken || viewerIndex !== null || drawingTarget !== null) return;
+      const current = images.findIndex((candidate) => candidate.sha256 === image.sha256);
+      if (current < 0) return;
+      if (drawing && !readOnly) drawingTarget = { kind: "edit", image, drawing };
+      else viewerIndex = current;
+    });
+  }
+
+  /** Applies a closed drawing editor's result: a saved drawing replaces the one it edited or joins the images. */
+  function finishDrawing(result: DrawingEditorResult): void {
+    const target = drawingTarget;
+    drawingTarget = null;
+    if (!target || readOnly) return;
+    const editedIndex = target.kind === "edit"
+      ? images.findIndex((image) => image.sha256 === target.image.sha256)
+      : -1;
+    if (result.kind === "saved") {
+      if (editedIndex >= 0) {
+        const replaced = images.map((image, index) => index === editedIndex ? result.image : image);
+        updateImages(replaced.filter((image, index) => replaced.findIndex((other) => other.sha256 === image.sha256) === index));
+        return;
+      }
+      const next = appendQuickNoteImages(images, [result.image]);
+      if (next.length === images.length && !images.some((image) => image.sha256 === result.image.sha256)) {
+        imageNotice = { kind: "limit" };
+      } else {
+        updateImages(next);
+      }
+    } else if ((result.kind === "empty" || result.kind === "deleted") && editedIndex >= 0) {
+      removeImage(editedIndex);
+    }
+  }
+
   /** Screen rectangle of an image's tile, or null when the tile is scrolled out of the note. */
   function imageTileRect(index: number): DOMRect | null {
     const tile = scroller?.querySelector<HTMLElement>(`[data-quick-note-image-index="${index}"]`);
@@ -1175,7 +1241,7 @@
             <QuickNoteImageMosaic
               {images}
               variant="editor"
-              onOpen={(index) => { viewerIndex = index; }}
+              onOpen={openImage}
               onRemove={readOnly ? undefined : removeImage}
             />
           </div>
@@ -1324,7 +1390,7 @@
             {@render formattingButtons(mobilePlainButton, "bg-current *:text-(--quick-editor-bg)")}
             <button class={`${mobilePlainButton} ml-auto`} type="button" aria-label={t("quickNotes.editor.closeFormatting")} title={t("quickNotes.editor.closeFormatting")} onpointerdown={(event) => event.preventDefault()} onclick={() => { toolbar = "actions"; }}><X strokeWidth={1.5} aria-hidden="true" /></button>
           {:else}
-            <QuickNoteAddSheet buttonClass={mobileToolbarButton} checklistShown={checklist.length > 0} bind:open={addOpen} onAddImages={addImages} onToggleChecklist={toggleChecklist} />
+            <QuickNoteAddSheet buttonClass={mobileToolbarButton} checklistShown={checklist.length > 0} bind:open={addOpen} onAddImages={addImages} onAddDrawing={addDrawing} onToggleChecklist={toggleChecklist} />
             <QuickNoteColorPicker {color} {background} {theme} onSelect={updateColor} onSelectBackground={updateBackground} buttonClass={mobileToolbarButton} {mobileLayout} />
             <button class={mobileToolbarButton} type="button" disabled={!bodyFocused} aria-label={t("quickNotes.editor.formatting")} title={t("quickNotes.editor.formatting")} onpointerdown={(event) => event.preventDefault()} onclick={() => { toolbar = "formatting"; }}><Baseline strokeWidth={1.5} aria-hidden="true" /></button>
             <div class="ml-auto flex items-center gap-2">
@@ -1342,6 +1408,7 @@
           <QuickNoteColorPicker {color} {background} {theme} onSelect={updateColor} onSelectBackground={updateBackground} buttonClass={toolbarButton} />
           <QuickNoteTagPicker {tagId} {tags} {theme} defaultColor={untaggedColor} onSelect={updateTag} onCreate={onCreateTag} buttonClass={toolbarButton} />
           <button class={toolbarButton} type="button" aria-label={t("quickNotes.images.add")} title={t("quickNotes.images.add")} onclick={addImages}><ImagePlus class="size-4" strokeWidth={1.5} /></button>
+          <button class={toolbarButton} type="button" aria-label={t("quickNotes.drawing.addLabel")} title={t("quickNotes.drawing.addLabel")} onclick={addDrawing}><Brush class="size-4" strokeWidth={1.5} /></button>
           {@render checklistButton(toolbarButton)}
           {@render archiveButton(toolbarButton)}
           {@render moreActions(toolbarButton)}
@@ -1365,6 +1432,12 @@
       onRemove={readOnly ? undefined : removeImage}
       onClose={() => { viewerIndex = null; }}
     />
+  {/await}
+{/if}
+{#if drawingTarget !== null}
+  {#await import("./QuickNoteDrawingEditor.svelte") then module}
+    {@const QuickNoteDrawingEditor = module.default}
+    <QuickNoteDrawingEditor drawing={drawingTarget.kind === "edit" ? drawingTarget.drawing : null} onDone={finishDrawing} />
   {/await}
 {/if}
 

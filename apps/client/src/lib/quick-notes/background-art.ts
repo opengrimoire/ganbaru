@@ -469,7 +469,7 @@ function wreath(cx: number, cy: number, radius: number): string {
  * the far leg, the arm that props the chin on the knee, and the rock under the figure.
  */
 const THINKER_BODY = "M34 0C40 -22 34 -50 18 -64C13 -69 7 -70 3 -68L-6 -86L-24 -74L-9 -56C-8 -44 -6 -34 -6 -26L-30 -29C-40 -30 -46 -22 -43 -13L-36 27L-50 33C-55 35 -55 40 -50 40H-20C-18 26 -19 10 -23 -3L10 0Z";
-const THINKER_HEAD = ellipse(-17, -87, 13.5, 14.5, 15);
+const THINKER_HEAD = ellipse(-17, -86, 12.5, 14, 15);
 const THINKER_HAIR = "M-30 -92C-29 -104 -11 -106 -4 -94C-2 -88 -3 -82 -6 -79C-9 -89 -18 -96 -30 -92Z";
 const THINKER_FAR_LEG = "M-28 -26L-44 -24C-49 -16 -46 4 -42 30L-54 34C-58 36 -58 40 -54 40H-28Z";
 const THINKER_UPPER_ARM = "M10 -60L-30 -27";
@@ -494,6 +494,11 @@ const OWL = `${ellipse(0, -45, 11, 15)}${ellipse(0, -60, 11.5, 9)}M-11 -64L-9 -7
 const OWL_WING = "M6 -54C12 -48 12 -38 6 -32C4 -38 4 -48 6 -54Z";
 const OWL_EYES = `${circle(-4.5, -61, 3.6)}${circle(4.5, -61, 3.6)}`;
 const OWL_FACE = `${circle(-4.5, -61, 1.5)}${circle(4.5, -61, 1.5)}M-2 -57h4l-2 4Z`;
+
+/** An open scroll standing on its lower right corner at the origin: the sheet, its rolled ends with their knobs, and the writing. */
+const SCROLL_SHEET = rect(-28, -40, 26, 34);
+const SCROLL_ROLLS = `${roundRect(-30, -46, 30, 7, 3.5)}${roundRect(-30, -7, 30, 7, 3.5)}${rect(-34, -44, 38, 3)}${rect(-34, -5, 38, 3)}`;
+const SCROLL_WRITING = "M-23 -33h16M-23 -27h16M-23 -21h16M-23 -15h10";
 
 const ruinLeft = column(132, 256, 122, 22);
 const ruinRight = column(186, 256, 122, 22);
@@ -703,7 +708,7 @@ export const QUICK_NOTE_BACKGROUND_ART: Readonly<Record<QuickNoteBackground, Qui
     ],
   },
   philosophy: {
-    focus: { x: 216, y: 84, size: 184 },
+    focus: { x: 216, y: 76, size: 184 },
     shapes: [
       { d: surface(256), tone: 0.07 },
       { d: `${ruinLeft.stone}${ruinRight.stone}${ruinStump.stone}`, tone: 0.11 },
@@ -720,18 +725,19 @@ export const QUICK_NOTE_BACKGROUND_ART: Readonly<Record<QuickNoteBackground, Qui
       { d: place(AMPHORA, 30, 256, 0, 1.1), tone: 0.18 },
       { d: place(AMPHORA_TRIM, 30, 256, 0, 1.1), tone: 0.28 },
       { d: place(AMPHORA_HANDLES, 30, 256, 0, 1.1), tone: 0.27, stroke: 2.6 },
-      { d: rect(204, 222, 24, 30), tone: 0.12 },
-      { d: "M209 230h14M209 236h14M209 242h9", tone: 0.25, stroke: 1.4 },
-      { d: `${roundRect(200, 218, 32, 6, 3)}${roundRect(200, 250, 32, 6, 3)}`, tone: 0.26 },
+      { d: place(SCROLL_SHEET, 227, 256, 12), tone: 0.12 },
+      { d: place(SCROLL_WRITING, 227, 256, 12), tone: 0.25, stroke: 1.4 },
+      { d: place(SCROLL_ROLLS, 227, 256, 12), tone: 0.26 },
       { d: wreath(-149, 238, 16), tone: 0.22 },
-      { d: `${rect(238, 240, 120, 16)}${place(THINKER_SEAT, 304, 194)}`, tone: 0.15 },
+      { d: rect(238, 240, 120, 16), tone: 0.15 },
+      { d: place(THINKER_SEAT, 304, 194), tone: 0.11 },
       { d: roundRect(232, 234, 132, 6, 2), tone: 0.27 },
-      { d: place(THINKER_FAR_LEG, 304, 194), tone: 0.17 },
+      { d: place(THINKER_FAR_LEG, 304, 194), tone: 0.18 },
       { d: place(THINKER_BODY, 304, 194), tone: 0.22 },
       { d: place(THINKER_HEAD, 304, 194), tone: 0.22 },
       { d: place(THINKER_HAIR, 304, 194), tone: 0.29 },
-      { d: place(THINKER_UPPER_ARM, 304, 194), tone: 0.28, stroke: 15 },
-      { d: place(THINKER_FOREARM, 304, 194), tone: 0.28, stroke: 13 },
+      { d: place(THINKER_UPPER_ARM, 304, 194), tone: 0.28, stroke: 17 },
+      { d: place(THINKER_FOREARM, 304, 194), tone: 0.28, stroke: 14 },
       { d: circle(279, 125, 8.5), tone: 0.28 },
     ],
   },

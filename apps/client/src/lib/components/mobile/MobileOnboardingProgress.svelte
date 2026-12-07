@@ -17,16 +17,26 @@
    * Without `children`, the bar takes its own row above the screen. With `children`, the screen fills the whole height
    * and the bar floats over its top, for screens that center their content on the full screen and already leave room
    * above it. The bar then keeps the background, so content scrolled under it stays hidden.
+   *
+   * With `replayCount`, a temporary entry to replay the onboarding tour during development, the bar counts only that many
+   * replayed screens, with `screen` the position among them.
    */
   let {
     stage,
     screen = 0,
     class: className = "",
     children,
-  }: { stage: MobileOnboardingStage; screen?: number; class?: string; children?: Snippet } = $props();
+    replayCount,
+  }: { stage: MobileOnboardingStage; screen?: number; class?: string; children?: Snippet; replayCount?: number } = $props();
 
   const { t } = getLocalization();
-  const fills = $derived(onboardingSegmentFills(stage, screen));
+  const fills = $derived(
+    replayCount === undefined
+      ? onboardingSegmentFills(stage, screen)
+      : Array.from({ length: replayCount }, (_, index) => index <= screen),
+  );
+  const position = $derived(replayCount === undefined ? onboardingScreenPosition(stage, screen) : screen);
+  const total = $derived(replayCount ?? MOBILE_ONBOARDING_SCREEN_COUNT);
 </script>
 
 {#snippet bar(placement: string)}
@@ -42,7 +52,7 @@
       {/each}
     </div>
     <p class="sr-only">
-      {t("mobile.onboarding.stepProgress", onboardingScreenPosition(stage, screen) + 1, MOBILE_ONBOARDING_SCREEN_COUNT)}
+      {t("mobile.onboarding.stepProgress", position + 1, total)}
     </p>
   </div>
 {/snippet}

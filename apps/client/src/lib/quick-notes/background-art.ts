@@ -491,7 +491,7 @@ export const QUICK_NOTE_BACKGROUND_ART: Readonly<Record<QuickNoteBackground, Qui
     shapes: [
       { d: "M325 87.5A26 26 0 1 0 325 132.5A24 24 0 0 1 325 87.5Z", tone: 0.15 },
       {
-        d: `${sparkle(236, 100, 8)}${sparkle(372, 176, 7)}${sparkle(270, 178, 5.5)}${sparkle(176, 150, 5.5)}${sparkle(206, 66, 4.5)}${sparkle(350, 64, 5)}${sparkle(392, 118, 4.5)}${sparkle(232, 148, 4)}${sparkle(136, 196, 4.5)}${sparkle(318, 200, 4.5)}${sparkle(284, 72, 4)}`,
+        d: `${sparkle(236, 100, 9)}${sparkle(372, 176, 8)}${sparkle(270, 178, 7)}${sparkle(176, 150, 7)}${sparkle(206, 66, 6)}${sparkle(350, 64, 6.5)}${sparkle(392, 118, 6)}${sparkle(232, 148, 5.5)}${sparkle(136, 196, 6)}${sparkle(318, 200, 6)}${sparkle(284, 72, 5.5)}`,
         tone: 0.17,
       },
       { d: ground([246, 236, 250, 240], 180, [[40, 244], [140, 238], [240, 226], [330, 214], [450, 220]]), tone: 0.09 },

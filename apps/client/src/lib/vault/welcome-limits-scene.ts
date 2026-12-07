@@ -201,7 +201,7 @@ export const LIMITS_CURSOR: WelcomeCursorScript = [
  * through the rest of the budget, then taps the icon again each time Egogram is opened after the limit.
  */
 export const LIMITS_TOUCH: WelcomeCursorScript = [
-  cursorRest(blockerAppIconTarget("egogram"), 0, { anchor: BLOCKER_TOUCH_START_ANCHOR }),
+  cursorRest(blockerAppIconTarget("egogram"), 0, { anchor: BLOCKER_TOUCH_START_ANCHOR, unseen: true }),
   cursorClick(blockerAppIconTarget("egogram"), B.egogramTap),
   ...cursorSwipes(BLOCKER_CURSOR_TARGETS.feedClip, BLOCKER_CURSOR_TARGETS.feed, LIMITS_EGOGRAM_DRAGS, {
     anchor: BLOCKER_FEED_SWIPE_ANCHOR,

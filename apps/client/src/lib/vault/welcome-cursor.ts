@@ -53,6 +53,11 @@ export interface WelcomeCursorStop {
    */
   hides?: boolean;
   /**
+   * Whether the pointer stays out of sight while it rests here until it fades in just before its next use, for a
+   * starting place whose drawing waits for its turn while another drawing plays first.
+   */
+  unseen?: boolean;
+  /**
    * Whether the place is below the drawing, out of view, rather than an element: a phone's finger goes there, straight
    * down from where it leaves, to type on its keyboard, which the scene does not draw. The drawing clips it, it hovers
    * nothing there, and it never fades there, so it glides back up into view for its next place.
@@ -377,10 +382,14 @@ export function cursorSwipes(target: string, content: string, drags: readonly We
  * A place the pointer moves to and rests on without clicking, such as a control it hovers or a neutral spot. When it may
  * leave only `after` a moment, its travel shortens to fit, but not below its shortest travel.
  */
-export function cursorRest(target: string, arrive: number, options: Omit<WelcomeCursorClickOptions, "rest"> = {}): WelcomeCursorStop {
-  const { anchor, glyph, travel = WELCOME_CURSOR_TRAVEL_MS, after, minTravel = WELCOME_CURSOR_MIN_TRAVEL_MS, busy, hides } = options;
+export function cursorRest(
+  target: string,
+  arrive: number,
+  options: Omit<WelcomeCursorClickOptions, "rest"> & Pick<WelcomeCursorStop, "unseen"> = {},
+): WelcomeCursorStop {
+  const { anchor, glyph, travel = WELCOME_CURSOR_TRAVEL_MS, after, minTravel = WELCOME_CURSOR_MIN_TRAVEL_MS, busy, hides, unseen } = options;
   const depart = Math.max(0, arrive - travel, Math.min(after ?? -Infinity, arrive - minTravel));
-  return { target, anchor, glyph, depart, arrive, busy, hides };
+  return { target, anchor, glyph, depart, arrive, busy, hides, unseen };
 }
 
 /** The `data-cursor` name of a phone's keyboard below the drawing, which no element carries; see {@link cursorKeyboard}. */
@@ -444,13 +453,15 @@ export function welcomeCursorFrame(script: WelcomeCursorScript, elapsed: number)
  * How far the pointer shows while it is at `stop` until it leaves at `leave`, from 0 to 1. When a wait between its
  * moves, clicks, and other uses is long enough, it fades out once it has rested idle and fades back in just before it
  * is next used. After its last use it stays, so it fades out with the rest of the scene as the scene starts over,
- * unless its place says it hides. Below the drawing it never fades, as it is out of view there.
+ * unless its place says it hides. A place it waits on unseen keeps it hidden until it fades in for its next use. Below
+ * the drawing it never fades, as it is out of view there.
  */
 function welcomeCursorPresent(stop: WelcomeCursorStop, leave: number, elapsed: number): number {
   if (stop.below) return 1;
   const uses: WelcomeCursorSpan[] = [{ start: stop.depart, end: stop.arrive }, ...(stop.press ? [stop.press] : []), ...(stop.busy ?? [])];
   const idleFrom = Math.max(...uses.filter((use) => use.start <= elapsed).map((use) => use.end));
   const nextUse = Math.min(leave, ...uses.filter((use) => use.start > elapsed).map((use) => use.start));
+  if (stop.unseen) return nextUse === Infinity ? 0 : filmSpan(elapsed, nextUse - WELCOME_CURSOR_FADE_MS, nextUse);
   if (
     elapsed < idleFrom ||
     (nextUse === Infinity && !stop.hides) ||

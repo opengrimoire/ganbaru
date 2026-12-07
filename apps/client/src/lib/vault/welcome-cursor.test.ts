@@ -147,6 +147,16 @@ describe("welcome cursor idling", () => {
     }
   });
 
+  it("waits unseen at its starting place and fades in just before it leaves for its first click", () => {
+    const script: WelcomeCursorScript = [cursorRest("start", 0, { unseen: true }), cursorClick("save", 3000)];
+    const leave = script[1].depart;
+    for (const elapsed of [0, 500, leave - WELCOME_CURSOR_FADE_MS]) {
+      expect(welcomeCursorFrame(script, elapsed)).toMatchObject({ shown: 0, away: true });
+    }
+    expect(welcomeCursorFrame(script, leave - WELCOME_CURSOR_FADE_MS / 2).shown).toBeCloseTo(0.5);
+    expect(welcomeCursorFrame(script, leave).shown).toBe(1);
+  });
+
   it("stays shown while it is in use where it rests, such as while it scrolls, and idles only around that", () => {
     const busy = { start: 2000, end: 3000 };
     const script: WelcomeCursorScript = [cursorRest("start", 0, { busy: [busy] }), cursorClick("save", 6000)];

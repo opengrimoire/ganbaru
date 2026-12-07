@@ -125,6 +125,7 @@
     projectsListScrollTargets,
     projectsPalettePlace,
     projectsSettingsOffsets,
+    projectsSettingsPlays,
     type Box,
     type ListLayout,
     type SettingsLayout,
@@ -137,7 +138,6 @@
     PROJECTS_CURSOR,
     PROJECTS_TOUCH,
     PROJECTS_SETTINGS_SWIPE_ANCHOR,
-    PROJECTS_SETTINGS_TIMELINE_SCROLLS,
     PROJECTS_TIMELINE,
     projectsTimeline,
     PROJECTS_DEFAULT_MINUTES,
@@ -216,7 +216,6 @@
     welcomeSwipePlay,
     welcomeTimelineBase,
     welcomeTimelineScript,
-    type WelcomeScrollPlay,
     type WelcomeTimeline,
   } from "$lib/vault/welcome-timeline";
 
@@ -240,7 +239,8 @@
 
   /**
    * How this layout plays each part. A phone's finger swipes the list and the settings as far as each scroll needs to
-   * go, in drags that keep it inside what it scrolls; the desktop wheel keeps the beats.
+   * go, in drags that keep it inside what it scrolls; the desktop wheel keeps the beats. A settings scroll whose control
+   * already shows is skipped on both.
    */
   const tasksPlayed = $derived.by(() => {
     if (!mobileShell || !listLayout) return TASKS_TIMELINE;
@@ -250,16 +250,8 @@
   });
   const defaultsPlayed = $derived.by(() => {
     const offsets = settingsOffsets;
-    if (!mobileShell || !offsets || !settingsLayout) return PROJECTS_TIMELINE;
-    const extent = settingsLayout.viewport.height;
-    let previous = 0;
-    const plays: Partial<Record<ProjectsSettingsTarget, WelcomeScrollPlay>> = {};
-    for (const { key } of PROJECTS_SETTINGS_TIMELINE_SCROLLS) {
-      const next = offsets[key];
-      plays[key] = welcomeSwipePlay(Math.abs(next - previous), { extent, anchor: PROJECTS_SETTINGS_SWIPE_ANCHOR[1], forward: next >= previous });
-      previous = next;
-    }
-    return projectsTimeline(plays);
+    if (!offsets || !settingsLayout) return PROJECTS_TIMELINE;
+    return projectsTimeline(projectsSettingsPlays(offsets, settingsLayout.viewport.height, PROJECTS_SETTINGS_SWIPE_ANCHOR[1], mobileShell));
   });
   const played = $derived<WelcomeTimeline>(part === "tasks" ? tasksPlayed : defaultsPlayed);
   /** The moment of the part's beats this layout plays at the real `elapsed`. */

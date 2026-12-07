@@ -5,6 +5,7 @@
  */
 import { welcomeSwipeReach } from "./welcome-cursor";
 import { PROJECTS_SETTINGS_TARGETS, type ProjectsSettingsTarget } from "./welcome-projects-scene";
+import { welcomeSwipePlay, type WelcomeScrollPlay } from "./welcome-timeline";
 
 /** Where the Defaults heading rests once the settings scroll to it, below the top of their viewport. */
 const DEFAULTS_SCROLL_PAD = 4;
@@ -123,9 +124,11 @@ export function projectsCellMenuPlace(input: {
 /**
  * Where the settings rest for each control: the Defaults heading at the top for the event name, then for every other
  * control the least scroll from the one before that brings it into view. The color also keeps room for its palette
- * below or above it on the canvas, so the palette never covers its own trigger on a short canvas. `panelTop` is the
- * settings panel's top on the canvas. A phone's finger, with `touch`, swipes past the least scroll by its reach of the
- * settings' height when that keeps the control in view, as a person's stroke goes past the least it needs.
+ * below or above it on the canvas, so the palette never covers its own trigger on a short canvas. A control that
+ * already shows whole where the settings rest, with room for the color's palette, keeps them there, so its scroll has
+ * nowhere to go. `panelTop` is the settings panel's top on the canvas. A phone's finger, with `touch`, swipes past the
+ * least scroll by its reach of the settings' height when that keeps the control in view, as a person's stroke goes past
+ * the least it needs.
  */
 export function projectsSettingsOffsets(
   layout: SettingsLayout,
@@ -142,13 +145,15 @@ export function projectsSettingsOffsets(
   let previous = 0;
   for (const target of PROJECTS_SETTINGS_TARGETS) {
     const box = layout.controls[target];
+    const shows = box.top >= previous && box.top + box.height <= previous + viewportHeight;
     let offset: number;
     if (target === "name") {
-      offset = clamp(layout.defaultsTop - DEFAULTS_SCROLL_PAD);
+      offset = shows ? previous : clamp(layout.defaultsTop - DEFAULTS_SCROLL_PAD);
     } else {
       const pad = CONTROL_SCROLL_PAD;
       let low = clamp(box.top + box.height + pad - viewportHeight);
       let high = Math.max(low, clamp(box.top - pad));
+      let paletteFits = true;
       if (target === "color") {
         const belowLow = base + box.top + box.height + paletteGap + layout.paletteHeight + PALETTE_EDGE - canvasH + FIT_SLACK_PX;
         const aboveHigh = base + box.top - paletteGap - layout.paletteHeight - PALETTE_EDGE - FIT_SLACK_PX;
@@ -161,14 +166,42 @@ export function projectsSettingsOffsets(
             Math.abs(nearest(range.low, range.high) - previous) < Math.abs(nearest(chosen.low, chosen.high) - previous) ? range : chosen);
           low = best.low;
           high = best.high;
+          paletteFits = fits.some((range) => previous >= range.low && previous <= range.high);
         }
       }
-      offset = touch ? welcomeSwipeReach({ low, high }, previous, viewportHeight) : Math.min(high, Math.max(low, previous));
+      if (shows && paletteFits) offset = previous;
+      else offset = touch ? welcomeSwipeReach({ low, high }, previous, viewportHeight) : Math.min(high, Math.max(low, previous));
     }
     offsets[target] = offset;
     previous = offset;
   }
   return offsets;
+}
+
+/** Scroll distances below this many pixels play as no scroll, so a rounding difference never costs a scroll's time. */
+const SETTINGS_SKIP_PX = 0.5;
+
+/**
+ * How a layout plays each settings scroll, from where the settings rest for each control: a scroll that has nowhere to
+ * go is skipped, so its time leaves the scene. A phone's finger, with `touch`, swipes the rest in the drags that keep it
+ * inside the settings' viewport, `extent` tall, pressing `anchor` of the way down; the desktop wheel keeps the beats.
+ */
+export function projectsSettingsPlays(
+  offsets: Record<ProjectsSettingsTarget, number>,
+  extent: number,
+  anchor: number,
+  touch = false,
+): Record<ProjectsSettingsTarget, WelcomeScrollPlay> {
+  const plays = {} as Record<ProjectsSettingsTarget, WelcomeScrollPlay>;
+  let previous = 0;
+  for (const target of PROJECTS_SETTINGS_TARGETS) {
+    const next = offsets[target];
+    const distance = Math.abs(next - previous);
+    if (distance < SETTINGS_SKIP_PX) plays[target] = { kind: "skip" };
+    else plays[target] = touch ? welcomeSwipePlay(distance, { extent, anchor, forward: next >= previous }) : { kind: "beats" };
+    previous = next;
+  }
+  return plays;
 }
 
 /**

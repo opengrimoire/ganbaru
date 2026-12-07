@@ -4,10 +4,14 @@ import {
   projectsListScrollPx,
   projectsPalettePlace,
   projectsSettingsOffsets,
+  projectsSettingsPlays,
   type Box,
   type ListLayout,
   type SettingsLayout,
 } from "./welcome-projects-layout";
+import { welcomeSwipeFit } from "./welcome-cursor";
+import { PROJECTS_TIMELINE, projectsTimeline } from "./welcome-projects-scene";
+import { welcomeTimelineSlot } from "./welcome-timeline";
 
 function box(top: number, left: number, width: number, height: number): Box {
   return { top, left, width, height };
@@ -30,16 +34,16 @@ function listLayout(overrides: Partial<ListLayout> = {}): ListLayout {
 function settingsLayout(overrides: Partial<SettingsLayout> = {}): SettingsLayout {
   return {
     viewport: box(0, 0, 300, 200),
-    contentHeight: 1000,
-    defaultsTop: 40,
+    contentHeight: 1300,
+    defaultsTop: 240,
     controls: {
-      name: box(50, 0, 200, 30),
-      color: box(100, 0, 200, 30),
-      duration: box(300, 0, 200, 30),
-      pomodoro: box(340, 0, 200, 30),
-      focus: box(600, 0, 200, 30),
-      "short-break": box(640, 0, 200, 30),
-      "long-break": box(900, 0, 200, 30),
+      name: box(250, 0, 200, 30),
+      color: box(300, 0, 200, 30),
+      duration: box(500, 0, 200, 30),
+      pomodoro: box(540, 0, 200, 30),
+      focus: box(800, 0, 200, 30),
+      "short-break": box(840, 0, 200, 30),
+      "long-break": box(1100, 0, 200, 30),
     },
     paletteWidth: 200,
     paletteHeight: 100,
@@ -110,7 +114,7 @@ describe("projectsSettingsOffsets", () => {
     const least = projectsSettingsOffsets(layout, 0, 400);
     const swiped = projectsSettingsOffsets(layout, 0, 400, true);
     expect(swiped.name).toBe(least.name);
-    expect(swiped.focus).toBeGreaterThan(least.focus);
+    expect(swiped.duration).toBeGreaterThan(least.duration);
     for (const target of ["duration", "pomodoro", "focus", "short-break", "long-break"] as const) {
       const control = layout.controls[target];
       expect(swiped[target]).toBeGreaterThanOrEqual(least[target]);
@@ -121,25 +125,85 @@ describe("projectsSettingsOffsets", () => {
 
   it("rests on the Defaults heading, then scrolls the least that brings each control into view", () => {
     expect(projectsSettingsOffsets(settingsLayout(), 0, 400)).toEqual({
-      name: 36,
-      color: 36,
-      duration: 138,
-      pomodoro: 178,
-      focus: 438,
-      "short-break": 478,
-      "long-break": 738,
+      name: 236,
+      color: 236,
+      duration: 338,
+      pomodoro: 378,
+      focus: 638,
+      "short-break": 678,
+      "long-break": 938,
     });
   });
 
   it("scrolls further for the color on a short canvas so its palette fits below it", () => {
     const layout = settingsLayout({ paletteHeight: 150 });
-    expect(projectsSettingsOffsets(layout, 0, 400).color).toBe(36);
-    expect(projectsSettingsOffsets(layout, 0, 250).color).toBe(44);
+    expect(projectsSettingsOffsets(layout, 0, 400).color).toBe(236);
+    expect(projectsSettingsOffsets(layout, 0, 250).color).toBe(244);
   });
 
   it("never scrolls past the end of the settings", () => {
     const offsets = projectsSettingsOffsets(settingsLayout({ contentHeight: 500 }), 0, 400);
     expect(offsets["long-break"]).toBe(300);
+  });
+
+  it("keeps the settings where they rest for a control that already shows whole, on desktop and on a phone", () => {
+    const layout = settingsLayout({ controls: { ...settingsLayout().controls, pomodoro: box(505, 0, 200, 30) } });
+    for (const touch of [false, true]) {
+      const offsets = projectsSettingsOffsets(layout, 0, 400, touch);
+      expect(offsets.pomodoro).toBe(offsets.duration);
+      expect(offsets.color).toBe(offsets.name);
+    }
+  });
+
+  it("stays at the top when the event name already shows there, scrolling only once a control needs it", () => {
+    const controls = { ...settingsLayout().controls, name: box(50, 0, 200, 30), color: box(100, 0, 200, 30) };
+    const offsets = projectsSettingsOffsets(settingsLayout({ defaultsTop: 40, controls }), 0, 400);
+    expect(offsets.name).toBe(0);
+    expect(offsets.color).toBe(0);
+    expect(offsets.duration).toBe(338);
+  });
+
+  it("scrolls for a color that shows but whose palette would not fit", () => {
+    const layout = settingsLayout({ paletteHeight: 150 });
+    const offsets = projectsSettingsOffsets(layout, 0, 250);
+    const color = layout.controls.color;
+    expect(color.top - offsets.name).toBeGreaterThanOrEqual(0);
+    expect(color.top + color.height - offsets.name).toBeLessThanOrEqual(layout.viewport.height);
+    expect(offsets.color).toBeGreaterThan(offsets.name);
+  });
+});
+
+describe("projectsSettingsPlays", () => {
+  const offsets = { name: 236, color: 236, duration: 338, pomodoro: 338, focus: 638, "short-break": 600, "long-break": 600 };
+
+  it("skips every scroll with nowhere to go and keeps the beats for the rest on desktop", () => {
+    expect(projectsSettingsPlays(offsets, 200, 0.75)).toEqual({
+      name: { kind: "beats" },
+      color: { kind: "skip" },
+      duration: { kind: "beats" },
+      pomodoro: { kind: "skip" },
+      focus: { kind: "beats" },
+      "short-break": { kind: "beats" },
+      "long-break": { kind: "skip" },
+    });
+  });
+
+  it("swipes a phone's settings with the drags each distance needs, either way, and skips the same scrolls", () => {
+    const plays = projectsSettingsPlays(offsets, 200, 0.75, true);
+    expect(plays.name).toEqual({ kind: "swipe", fit: welcomeSwipeFit(236, { extent: 200, anchor: 0.75, forward: true }) });
+    expect(plays["short-break"]).toEqual({ kind: "swipe", fit: welcomeSwipeFit(38, { extent: 200, anchor: 0.75, forward: false }) });
+    expect(plays.color).toEqual({ kind: "skip" });
+    expect(plays.pomodoro).toEqual({ kind: "skip" });
+    expect(plays["long-break"]).toEqual({ kind: "skip" });
+  });
+
+  it("removes the time of each skipped scroll from the scene", () => {
+    const timeline = projectsTimeline(projectsSettingsPlays(offsets, 200, 0.75));
+    const skipped = (["color", "pomodoro", "long-break"] as const).map((key) => {
+      const slot = welcomeTimelineSlot(timeline, key);
+      return (slot?.base.end ?? 0) - (slot?.base.start ?? 0);
+    });
+    expect(timeline.end).toBe(PROJECTS_TIMELINE.end - skipped.reduce((sum, length) => sum + length, 0));
   });
 });
 

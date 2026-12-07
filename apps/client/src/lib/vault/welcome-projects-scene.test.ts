@@ -46,10 +46,12 @@ import {
   projectsSettingsScroll,
   PROJECTS_SETTINGS_SCROLLS,
   projectsSettingsShown,
+  projectsTimeline,
   projectsTouches,
   type ProjectsScenePhase,
   type ProjectsSettingsTarget,
 } from "./welcome-projects-scene";
+import { welcomeTimelineReal, welcomeTimelineScript, welcomeTimelineSlot } from "./welcome-timeline";
 
 const B = PROJECTS_BEATS;
 const NAME = "Writing session";
@@ -162,6 +164,28 @@ describe("welcome projects scene", () => {
       expect(projectsSettingsScroll(end, true)).toMatchObject({ to: target, progress: 1 });
       expectScrollFollowsDrags(scroll.drags, (elapsed) => settingsScrolled(elapsed, target));
     });
+  });
+
+  it("skips the scrolls a layout has no need of, tapping each control sooner, on desktop and on a phone", () => {
+    const skipped: readonly ProjectsSettingsTarget[] = ["name", "color", "pomodoro"];
+    const timeline = projectsTimeline(Object.fromEntries(skipped.map((target) => [target, { kind: "skip" }])));
+    const lost = skipped.reduce((sum, target) => {
+      const slot = welcomeTimelineSlot(timeline, target);
+      return sum + (slot?.base.end ?? 0) - (slot?.base.start ?? 0);
+    }, 0);
+    expect(timeline.end).toBe(B.end - lost);
+    for (const script of [PROJECTS_CURSOR, PROJECTS_TOUCH]) {
+      const real = welcomeTimelineScript(timeline, script);
+      expect(welcomeCursorScriptOrdered(real)).toBe(true);
+      expect(real.filter((stop) => stop.holds).map((stop) => stop.holds)).toHaveLength(script === PROJECTS_TOUCH ? 4 : 0);
+      const tap = (target: string) => real.find((stop) => stop.target === target && stop.press)?.press?.end;
+      expect(tap("projects-close")).toBe(B.settingsCloseTap - lost);
+    }
+    for (const touch of [false, true]) {
+      const pomodoro = welcomeTimelineSlot(timeline, "pomodoro")?.real.start ?? 0;
+      expect(projectsSettingsScroll(pomodoro, touch, timeline)).toMatchObject({ from: "duration", to: "pomodoro", progress: 1 });
+      expect(projectsSettingsScroll(welcomeTimelineReal(timeline, B.pomodoroTap), touch, timeline)).toMatchObject({ to: "pomodoro", progress: 1 });
+    }
   });
 
   it("types the event name into its focused field", () => {

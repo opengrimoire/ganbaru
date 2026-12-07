@@ -54,7 +54,9 @@ export interface WelcomeCursorStop {
   hides?: boolean;
   /**
    * Whether the pointer stays out of sight while it rests here until it fades in just before its next use, for a
-   * starting place whose drawing waits for its turn while another drawing plays first.
+   * starting place whose drawing waits for its turn while another drawing plays first. A place before it hides once
+   * idle instead of fading back in, so the pointer moves here out of sight; it should arrive no sooner than
+   * {@link WELCOME_CURSOR_HIDDEN_AFTER_MS} plus its travel after that place's last use.
    */
   unseen?: boolean;
   /**
@@ -145,6 +147,9 @@ export const WELCOME_CURSOR_FADE_MS = 250;
 
 /** The shortest time the pointer stays hidden, so it never blinks out and straight back in. */
 const WELCOME_CURSOR_AWAY_MIN_MS = 600;
+
+/** How long after its last use a pointer that hides is fully out of sight. */
+export const WELCOME_CURSOR_HIDDEN_AFTER_MS = WELCOME_CURSOR_IDLE_MS + WELCOME_CURSOR_FADE_MS;
 
 /** How far along a path the pointer takes the next place's shape, or still keeps the last one's, as it crosses edges. */
 const GLYPH_EDGE = 0.9;
@@ -444,7 +449,10 @@ export function welcomeCursorFrame(script: WelcomeCursorScript, elapsed: number)
   if (progress >= GLYPH_EDGE) glyph = to.glyph ?? "arrow";
   else if (from !== null && progress <= 1 - GLYPH_EDGE) glyph = from.glyph ?? "arrow";
   const pressed = Math.max(0, ...script.map((stop) => (stop.press ? filmPress(elapsed, stop.press.start, stop.press.end) : 0)));
-  const shown = welcomeCursorPresent(to, script[index + 1]?.depart ?? Infinity, elapsed);
+  const next = script[index + 1];
+  const shown = next?.unseen
+    ? welcomeCursorPresent({ ...to, hides: true }, Infinity, elapsed)
+    : welcomeCursorPresent(to, next?.depart ?? Infinity, elapsed);
   const held = to.holds !== undefined && to.press && elapsed >= to.press.start && elapsed < to.press.end ? to.holds : null;
   return { from, to, progress, glyph, pressed, shown, away: shown === 0 || (to.below === true && progress >= GLYPH_EDGE), held };
 }

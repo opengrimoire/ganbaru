@@ -7,6 +7,7 @@ import {
   cursorSwipes,
   WELCOME_CURSOR_KEYBOARD_TARGET,
   WELCOME_CURSOR_FADE_MS,
+  WELCOME_CURSOR_HIDDEN_AFTER_MS,
   WELCOME_CURSOR_IDLE_MS,
   WELCOME_CURSOR_MIN_REST_MS,
   WELCOME_CURSOR_MIN_TRAVEL_MS,
@@ -155,6 +156,21 @@ describe("welcome cursor idling", () => {
     }
     expect(welcomeCursorFrame(script, leave - WELCOME_CURSOR_FADE_MS / 2).shown).toBeCloseTo(0.5);
     expect(welcomeCursorFrame(script, leave).shown).toBe(1);
+  });
+
+  it("hides after a click before an unseen place and moves there out of sight, never fading back in on the control", () => {
+    const back = 2000 + WELCOME_CURSOR_HIDDEN_AFTER_MS + WELCOME_CURSOR_TRAVEL_MS;
+    const script: WelcomeCursorScript = [
+      cursorRest("start", 0),
+      cursorClick("open", 2000),
+      cursorRest("start", back, { unseen: true }),
+      cursorClick("open", 8000),
+    ];
+    expect(welcomeCursorFrame(script, 2000 + WELCOME_CURSOR_HIDDEN_AFTER_MS).shown).toBe(0);
+    for (const elapsed of [script[2].depart, back - 1, back + 1000]) {
+      expect(welcomeCursorFrame(script, elapsed)).toMatchObject({ shown: 0, away: true });
+    }
+    expect(welcomeCursorFrame(script, script[3].depart).shown).toBe(1);
   });
 
   it("stays shown while it is in use where it rests, such as while it scrolls, and idles only around that", () => {

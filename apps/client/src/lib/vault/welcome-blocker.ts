@@ -46,7 +46,7 @@ export function blockerAppIconTarget(app: BlockerApp): string {
  * Where the phone's touch waits before its first tap, as a fraction of Egogram's icon box: below and to the right
  * of the icon, so the finger visibly moves onto it before it presses.
  */
-export const BLOCKER_TOUCH_START_ANCHOR: readonly [number, number] = [2.2, 2.4];
+export const BLOCKER_TOUCH_START_ANCHOR: readonly [number, number] = [2.6, 2.9];
 
 /** Why a site or an app is blocked: a running Focus phase, or a daily limit that ran out. */
 export type BlockerReason = "focus" | "limit";

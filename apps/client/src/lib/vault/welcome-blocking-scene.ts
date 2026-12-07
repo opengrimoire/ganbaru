@@ -6,7 +6,16 @@
  * Egogram opens as usual.
  */
 
-import { cursorClick, cursorRest, cursorSwipes, welcomeSwipeDragged, welcomeSwipeDrags, type WelcomeCursorScript } from "./welcome-cursor";
+import {
+  WELCOME_CURSOR_HIDDEN_AFTER_MS,
+  WELCOME_CURSOR_TRAVEL_MS,
+  cursorClick,
+  cursorRest,
+  cursorSwipes,
+  welcomeSwipeDragged,
+  welcomeSwipeDrags,
+  type WelcomeCursorScript,
+} from "./welcome-cursor";
 import {
   BLOCKER_APP_HOSTS,
   BLOCKER_APP_OPEN_MS,
@@ -217,12 +226,18 @@ export const BLOCKING_CURSOR: WelcomeCursorScript = [
 ];
 
 /**
- * The phone's touch: it waits below and right of Egogram's icon, moves onto it to tap it each time it is opened, and
- * once Egogram opens as usual after the event drags its feed up once, holding it still before it lifts.
+ * The phone's touch: it waits unseen below and right of Egogram's icon and moves onto it to tap it each time it is
+ * opened during the event. It then hides, comes back from the same spot to open Egogram as usual once the event ends,
+ * and drags its feed up once, holding it still before it lifts.
  */
 export const BLOCKING_TOUCH: WelcomeCursorScript = [
   cursorRest(blockerAppIconTarget("egogram"), 0, { anchor: BLOCKER_TOUCH_START_ANCHOR, unseen: true }),
-  ...[B.egogramTap, B.retryTap, B.retryAgainTap, B.egogramAgainTap].map((tap) => cursorClick(blockerAppIconTarget("egogram"), tap)),
+  ...[B.egogramTap, B.retryTap, B.retryAgainTap].map((tap) => cursorClick(blockerAppIconTarget("egogram"), tap)),
+  cursorRest(blockerAppIconTarget("egogram"), B.retryAgainTap + WELCOME_CURSOR_HIDDEN_AFTER_MS + WELCOME_CURSOR_TRAVEL_MS, {
+    anchor: BLOCKER_TOUCH_START_ANCHOR,
+    unseen: true,
+  }),
+  cursorClick(blockerAppIconTarget("egogram"), B.egogramAgainTap),
   ...cursorSwipes(BLOCKER_CURSOR_TARGETS.feedClip, BLOCKER_CURSOR_TARGETS.feed, BLOCKING_EGOGRAM_DRAGS, {
     anchor: BLOCKER_FEED_SWIPE_ANCHOR,
     after: B.egogramAgainTap,

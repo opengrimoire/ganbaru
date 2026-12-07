@@ -10,8 +10,8 @@ import {
   type SettingsLayout,
 } from "./welcome-projects-layout";
 import { welcomeSwipeFit } from "./welcome-cursor";
-import { PROJECTS_TIMELINE, projectsTimeline } from "./welcome-projects-scene";
-import { welcomeTimelineSlot } from "./welcome-timeline";
+import { PROJECTS_DESKTOP_SETTINGS_PLAYS, PROJECTS_SETTINGS_SCROLLS, PROJECTS_TIMELINE, projectsTimeline } from "./welcome-projects-scene";
+import { welcomeTimelineReal, welcomeTimelineSlot } from "./welcome-timeline";
 
 function box(top: number, left: number, width: number, height: number): Box {
   return { top, left, width, height };
@@ -176,9 +176,9 @@ describe("projectsSettingsOffsets", () => {
 describe("projectsSettingsPlays", () => {
   const offsets = { name: 236, color: 236, duration: 338, pomodoro: 338, focus: 638, "short-break": 600, "long-break": 600 };
 
-  it("skips every scroll with nowhere to go and keeps the beats for the rest on desktop", () => {
+  it("skips every scroll with nowhere to go and keeps the beats for the rest on desktop, with a slower first wheel", () => {
     expect(projectsSettingsPlays(offsets, 200, 0.75)).toEqual({
-      name: { kind: "beats" },
+      name: PROJECTS_DESKTOP_SETTINGS_PLAYS.name,
       color: { kind: "skip" },
       duration: { kind: "beats" },
       pomodoro: { kind: "skip" },
@@ -186,6 +186,17 @@ describe("projectsSettingsPlays", () => {
       "short-break": { kind: "beats" },
       "long-break": { kind: "skip" },
     });
+  });
+
+  it("turns the desktop wheel for a second and a half on its first scroll, keeping the beats' pace after it", () => {
+    const timeline = projectsTimeline(projectsSettingsPlays(offsets, 200, 0.75));
+    const first = PROJECTS_SETTINGS_SCROLLS[0];
+    const second = PROJECTS_SETTINGS_SCROLLS[2];
+    if (!first || !second) throw new Error("The scene has its settings scrolls");
+    const played = welcomeTimelineReal(timeline, first.wheel.end) - welcomeTimelineReal(timeline, first.wheel.start);
+    expect(played).toBeGreaterThanOrEqual(1490);
+    expect(played).toBeLessThanOrEqual(1510);
+    expect(welcomeTimelineReal(timeline, second.wheel.end) - welcomeTimelineReal(timeline, second.wheel.start)).toBe(second.wheel.end - second.wheel.start);
   });
 
   it("swipes a phone's settings with the drags each distance needs, either way, and skips the same scrolls", () => {
@@ -197,13 +208,16 @@ describe("projectsSettingsPlays", () => {
     expect(plays["long-break"]).toEqual({ kind: "skip" });
   });
 
-  it("removes the time of each skipped scroll from the scene", () => {
+  it("removes the time of each skipped scroll from the scene, and adds the first wheel's stretch", () => {
     const timeline = projectsTimeline(projectsSettingsPlays(offsets, 200, 0.75));
     const skipped = (["color", "pomodoro", "long-break"] as const).map((key) => {
       const slot = welcomeTimelineSlot(timeline, key);
       return (slot?.base.end ?? 0) - (slot?.base.start ?? 0);
     });
-    expect(timeline.end).toBe(PROJECTS_TIMELINE.end - skipped.reduce((sum, length) => sum + length, 0));
+    const name = welcomeTimelineSlot(timeline, "name");
+    const stretch = (name?.real.end ?? 0) - (name?.real.start ?? 0) - ((name?.base.end ?? 0) - (name?.base.start ?? 0));
+    expect(stretch).toBeGreaterThan(0);
+    expect(timeline.end).toBe(PROJECTS_TIMELINE.end + stretch - skipped.reduce((sum, length) => sum + length, 0));
   });
 });
 

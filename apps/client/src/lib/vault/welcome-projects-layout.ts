@@ -4,7 +4,7 @@
  * measured boxes in logical canvas pixels.
  */
 import { welcomeSwipeReach } from "./welcome-cursor";
-import { PROJECTS_SETTINGS_TARGETS, type ProjectsSettingsTarget } from "./welcome-projects-scene";
+import { PROJECTS_DESKTOP_SETTINGS_PLAYS, PROJECTS_SETTINGS_TARGETS, type ProjectsSettingsTarget } from "./welcome-projects-scene";
 import { welcomeSwipePlay, type WelcomeScrollPlay } from "./welcome-timeline";
 
 /** Where the Defaults heading rests once the settings scroll to it, below the top of their viewport. */
@@ -184,7 +184,8 @@ const SETTINGS_SKIP_PX = 0.5;
 /**
  * How a layout plays each settings scroll, from where the settings rest for each control: a scroll that has nowhere to
  * go is skipped, so its time leaves the scene. A phone's finger, with `touch`, swipes the rest in the drags that keep it
- * inside the settings' viewport, `extent` tall, pressing `anchor` of the way down; the desktop wheel keeps the beats.
+ * inside the settings' viewport, `extent` tall, pressing `anchor` of the way down; the desktop wheel keeps the beats, apart from
+ * {@link PROJECTS_DESKTOP_SETTINGS_PLAYS}.
  */
 export function projectsSettingsPlays(
   offsets: Record<ProjectsSettingsTarget, number>,
@@ -198,7 +199,8 @@ export function projectsSettingsPlays(
     const next = offsets[target];
     const distance = Math.abs(next - previous);
     if (distance < SETTINGS_SKIP_PX) plays[target] = { kind: "skip" };
-    else plays[target] = touch ? welcomeSwipePlay(distance, { extent, anchor, forward: next >= previous }) : { kind: "beats" };
+    else if (touch) plays[target] = welcomeSwipePlay(distance, { extent, anchor, forward: next >= previous });
+    else plays[target] = PROJECTS_DESKTOP_SETTINGS_PLAYS[target] ?? { kind: "beats" };
     previous = next;
   }
   return plays;

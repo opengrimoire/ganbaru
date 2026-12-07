@@ -16,6 +16,7 @@ import {
   WELCOME_CURSOR_REST_MS,
   WELCOME_CURSOR_SCROLL_OVERLAP_MS,
   welcomeSwipeDrags,
+  welcomeSwipeLength,
   welcomeWheelSpan,
   type WelcomeCursorClickOptions,
   type WelcomeCursorScript,
@@ -248,6 +249,17 @@ function settingsScrollAt(target: ProjectsSettingsTarget, start: number, wheelMs
 const NAME_WHEEL_MS = 1100;
 const FOCUS_WHEEL_MS = 500;
 const CONTROL_WHEEL_MS = 400;
+
+/**
+ * How long the desktop wheel turns for its first scroll, the longest, down to the Defaults heading. The beats leave it
+ * only the finger's drag, so a desktop stretches that scroll's beats until the wheel turns this long.
+ */
+const NAME_WHEEL_PLAYED_MS = 1500;
+
+/** How a desktop plays each settings scroll that has somewhere to go, where it differs from the beats. */
+export const PROJECTS_DESKTOP_SETTINGS_PLAYS: Partial<Record<ProjectsSettingsTarget, WelcomeScrollPlay>> = {
+  name: { kind: "stretch", length: Math.round((welcomeSwipeLength(1) * NAME_WHEEL_PLAYED_MS) / NAME_WHEEL_MS) },
+};
 
 /** The scroll that brings each settings control into view, in the order the scene uses them. */
 export const PROJECTS_SETTINGS_SCROLLS: readonly ProjectsSettingsScroll[] = [

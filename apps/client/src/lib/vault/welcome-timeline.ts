@@ -28,16 +28,21 @@ export interface WelcomeTimelineScroll<Key extends string = string> {
 
 /**
  * How a layout plays one scroll: as the beats lay it out, with the drags a phone's finger needs for it, or not at all.
- * A swipe that needs no drag plays as no scroll.
+ * A swipe that needs no drag plays as no scroll. A stretch plays the beats of the scroll evenly over `length` instead,
+ * with no drags, for a desktop wheel that turns slower than the finger drags.
  */
-export type WelcomeScrollPlay = { kind: "beats" } | { kind: "swipe"; fit: WelcomeSwipeFit } | { kind: "skip" };
+export type WelcomeScrollPlay =
+  | { kind: "beats" }
+  | { kind: "swipe"; fit: WelcomeSwipeFit }
+  | { kind: "stretch"; length: number }
+  | { kind: "skip" };
 
 /** One scroll as a timeline plays it: its span in base time and in real time, and the finger's drags in real time. */
 export interface WelcomeTimelineSlot<Key extends string = string> {
   key: Key;
   base: WelcomeCursorSpan;
   real: WelcomeCursorSpan;
-  /** A phone's finger's drags of the scroll, in real time; none for a scroll the timeline skips. */
+  /** A phone's finger's drags of the scroll, in real time; none for a scroll the timeline skips or stretches. */
   drags: readonly WelcomeSwipeDrag[];
 }
 
@@ -62,10 +67,13 @@ export function welcomeTimeline<Key extends string>(
     const start = span.start + shift;
     const baseLength = span.end - span.start;
     let drags: WelcomeSwipeDrag[];
-    if (play.kind === "skip") drags = [];
+    if (play.kind === "skip" || play.kind === "stretch") drags = [];
     else if (play.kind === "swipe") drags = welcomeSwipeDrags(start, play.fit.count, play.fit.moveMs);
     else drags = welcomeSwipeDrags(start, 1);
-    const length = play.kind === "beats" ? baseLength : (drags.at(-1)?.press.end ?? start) - start;
+    let length: number;
+    if (play.kind === "beats") length = baseLength;
+    else if (play.kind === "stretch") length = play.length;
+    else length = (drags.at(-1)?.press.end ?? start) - start;
     shift += length - baseLength;
     return { key, base: { ...span }, real: { start, end: start + length }, drags };
   });

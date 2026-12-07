@@ -162,7 +162,6 @@ export const quickNotes = {
     none: "No background",
     design: {
       clouds: "Clouds",
-      dots: "Dots",
       leaves: "Leaves",
       stars: "Night sky",
       mountains: "Mountains",
@@ -172,6 +171,7 @@ export const quickNotes = {
       groceries: "Groceries",
       study: "Study",
       science: "Science",
+      philosophy: "Philosophy",
       art: "Art",
       music: "Music",
       confetti: "Celebration",

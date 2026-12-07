@@ -247,30 +247,6 @@ function cloudLayer(inside: readonly (readonly [x: number, base: number, width: 
   return d;
 }
 
-/**
- * A halftone swell across the whole width: dots on a staggered grid that grow from nothing along a
- * rolling crest to their full size at the bottom edge. Dots are stroked specks grouped by size.
- */
-function dotField(): QuickNoteBackgroundShape[] {
-  const pitch = 15;
-  const rowHeight = pitch * Math.sqrt(3) / 2;
-  const largest = 11;
-  const bySize = new Map<number, string>();
-  for (let row = 0; BOTTOM - row * rowHeight > 140; row++) {
-    const y = BOTTOM + 2 - row * rowHeight;
-    for (let x = RIGHT + (row % 2) * pitch / 2; x > FAR_LEFT; x -= pitch) {
-      const crest = 200 - 24 * Math.sin(x / 64 + 3.17) - 9 * Math.sin(x / 29 + 2);
-      const depth = Math.min(1, Math.max(0, (y - crest) / 92));
-      const size = Math.round(depth ** 0.8 * largest);
-      if (size < 1) continue;
-      bySize.set(size, `${bySize.get(size) ?? ""}M${fixed(x)} ${fixed(y)}h0.1`);
-    }
-  }
-  return [...bySize.entries()]
-    .sort(([first], [second]) => first - second)
-    .map(([size, d]) => ({ d, tone: fixed(0.08 + 0.1 * size / largest), stroke: size }));
-}
-
 /** Leaves along a curved stem, alternating sides and shrinking toward the tip. */
 function sprig(from: Point, bend: Point, to: Point, count: number, size: number): { stem: string; leaves: string } {
   let leaves = "";
@@ -467,6 +443,62 @@ function apple(x: number, y: number, size: number): string {
 const TUBE = polygon([[-21, -8], [-21, 8], [15, 6], [21, 3], [21, -3], [15, -6]]);
 const TUBE_ENDS = `${rect(21, -4, 7, 8)}${rect(-21, -8, 4, 16)}`;
 
+/** A Doric column standing on `base`: its stone, and the grooves down its shaft. */
+function column(x: number, base: number, height: number, width: number): { stone: string; flutes: string } {
+  const top = base - height;
+  const half = width / 2;
+  const stone = `${rect(x - half - 4, base - 5, width + 8, 5)}${polygon([[x - half, base - 5], [x - half + 2, top + 10], [x - half - 3, top + 4], [x + half + 3, top + 4], [x + half - 2, top + 10], [x + half, base - 5]])}${rect(x - half - 5, top, width + 10, 4)}`;
+  const flutes = [-0.25, 0, 0.25].map((offset) => `M${fixed(x + offset * width)} ${fixed(top + 14)}V${fixed(base - 9)}`).join("");
+  return { stone, flutes };
+}
+
+/** A laurel wreath: leaves climbing both sides of a ring from its foot, open at the top. */
+function wreath(cx: number, cy: number, radius: number): string {
+  let d = "";
+  for (const side of [-1, 1]) {
+    for (let step = 0; step < 7; step++) {
+      const angle = 90 + side * (14 + step * 23);
+      d += leaf(cx + radius * Math.cos(radians(angle)), cy + radius * Math.sin(radians(angle)), angle + side * 62, radius * 0.72, radius * 0.24);
+    }
+  }
+  return d;
+}
+
+/**
+ * A seated thinker facing left, drawn around the middle of the seat: the body, the head and its hair,
+ * the far leg, the arm that props the chin on the knee, and the rock under the figure.
+ */
+const THINKER_BODY = "M34 0C40 -22 34 -50 18 -64C13 -69 7 -70 3 -68L-6 -86L-24 -74L-9 -56C-8 -44 -6 -34 -6 -26L-30 -29C-40 -30 -46 -22 -43 -13L-36 27L-50 33C-55 35 -55 40 -50 40H-20C-18 26 -19 10 -23 -3L10 0Z";
+const THINKER_HEAD = ellipse(-17, -87, 13.5, 14.5, 15);
+const THINKER_HAIR = "M-30 -92C-29 -104 -11 -106 -4 -94C-2 -88 -3 -82 -6 -79C-9 -89 -18 -96 -30 -92Z";
+const THINKER_FAR_LEG = "M-28 -26L-44 -24C-49 -16 -46 4 -42 30L-54 34C-58 36 -58 40 -54 40H-28Z";
+const THINKER_UPPER_ARM = "M10 -60L-30 -27";
+const THINKER_FOREARM = "M-30 -27L-25 -66";
+const THINKER_SEAT = "M-22 40L-24 2L10 -2L38 -2L50 14L48 40Z";
+
+/** An amphora standing on its foot at the origin: the body, its rim and foot, and the handles. */
+const AMPHORA = "M-5 0h10C8 -6 18 -16 18 -30C18 -42 8 -46 5 -50V-58h-10V-50C-8 -46 -18 -42 -18 -30C-18 -16 -8 -6 -5 0Z";
+const AMPHORA_TRIM = `${roundRect(-8, -62, 16, 5, 2)}${roundRect(-8, -3, 16, 4, 1.5)}M-17.8 -33C-18 -31 -17.9 -29 -17.4 -27H17.4C17.9 -29 18 -31 17.8 -33Z`;
+const AMPHORA_HANDLES = "M-5 -56C-18 -56 -20 -44 -15 -38M5 -56C18 -56 20 -44 15 -38";
+
+/** A bearded bust on a plinth, standing at the origin: the plinth, its cap, the head and shoulders, and the hair and beard. */
+const BUST_PLINTH = rect(-16, -34, 32, 34);
+const BUST_PLINTH_CAP = roundRect(-20, -38, 40, 5, 2);
+const BUST = `M-17 -38C-17 -48 -10 -54 -4 -55V-62H4V-55C10 -54 17 -48 17 -38Z${ellipse(0, -70, 9, 11)}`;
+const BUST_HAIR = "M-9 -68C-9 -56 -4 -51 0 -51C4 -51 9 -56 9 -68C5 -63 -5 -63 -9 -68ZM-9.4 -73C-9 -84 9 -84 9.4 -73C5 -78 -5 -78 -9.4 -73Z";
+
+/** An owl on a column drum, standing at the origin: the drum, its cap, the body, a wing, the eyes, and the pupils with the beak. */
+const OWL_PLINTH = roundRect(-18, -26, 36, 26, 2);
+const OWL_PLINTH_CAP = roundRect(-21, -30, 42, 5, 2);
+const OWL = `${ellipse(0, -45, 11, 15)}${ellipse(0, -60, 11.5, 9)}M-11 -64L-9 -72L-3 -67ZM11 -64L9 -72L3 -67Z`;
+const OWL_WING = "M6 -54C12 -48 12 -38 6 -32C4 -38 4 -48 6 -54Z";
+const OWL_EYES = `${circle(-4.5, -61, 3.6)}${circle(4.5, -61, 3.6)}`;
+const OWL_FACE = `${circle(-4.5, -61, 1.5)}${circle(4.5, -61, 1.5)}M-2 -57h4l-2 4Z`;
+
+const ruinLeft = column(132, 256, 122, 22);
+const ruinRight = column(186, 256, 122, 22);
+const ruinStump = column(78, 256, 58, 22);
+
 const tubes = [testTube(160, 178, 242, 206), testTube(182, 178, 242, 218), testTube(204, 178, 242, 196)];
 
 export const QUICK_NOTE_BACKGROUND_ART: Readonly<Record<QuickNoteBackground, QuickNoteBackgroundScene>> = Object.freeze({
@@ -477,10 +509,6 @@ export const QUICK_NOTE_BACKGROUND_ART: Readonly<Record<QuickNoteBackground, Qui
       { d: cloudLayer([[262, 206, 116], [112, 228, 96]], 344), tone: 0.11 },
       { d: cloudLayer([[300, 280, 138], [176, 290, 110], [28, 276, 122]], 418), tone: 0.16 },
     ],
-  },
-  dots: {
-    focus: { x: 250, y: 168, size: 132 },
-    shapes: dotField(),
   },
   leaves: {
     focus: { x: 204, y: 104, size: 196 },
@@ -672,6 +700,39 @@ export const QUICK_NOTE_BACKGROUND_ART: Readonly<Record<QuickNoteBackground, Qui
       { d: place(`${circle(-28, -6, 7)}${circle(-10, -19, 6.5)}`, 140, 232, -12), tone: 0.3 },
       { d: place(`${circle(10, -20, 6)}${circle(-22, 14, 6)}`, 140, 232, -12), tone: 0.23 },
       { d: place(circle(-2, 20, 5.5), 140, 232, -12), tone: 0.08 },
+    ],
+  },
+  philosophy: {
+    focus: { x: 216, y: 84, size: 184 },
+    shapes: [
+      { d: surface(256), tone: 0.07 },
+      { d: `${ruinLeft.stone}${ruinRight.stone}${ruinStump.stone}`, tone: 0.11 },
+      { d: `${ruinLeft.flutes}${ruinRight.flutes}${ruinStump.flutes}`, tone: 0.05, stroke: 1.6 },
+      { d: polygon([[112, 134], [112, 120], [206, 120], [206, 126], [200, 134]]), tone: 0.16 },
+      { d: `${place(BUST_PLINTH, -98, 256)}${place(OWL_PLINTH, -30, 256)}`, tone: 0.13 },
+      { d: `${place(BUST_PLINTH_CAP, -98, 256)}${place(OWL_PLINTH_CAP, -30, 256)}`, tone: 0.25 },
+      { d: place(BUST, -98, 256), tone: 0.19 },
+      { d: place(BUST_HAIR, -98, 256), tone: 0.3 },
+      { d: place(OWL, -30, 256), tone: 0.2 },
+      { d: place(OWL_WING, -30, 256), tone: 0.29 },
+      { d: place(OWL_EYES, -30, 256), tone: 0.06 },
+      { d: place(OWL_FACE, -30, 256), tone: 0.33 },
+      { d: place(AMPHORA, 30, 256, 0, 1.1), tone: 0.18 },
+      { d: place(AMPHORA_TRIM, 30, 256, 0, 1.1), tone: 0.28 },
+      { d: place(AMPHORA_HANDLES, 30, 256, 0, 1.1), tone: 0.27, stroke: 2.6 },
+      { d: rect(204, 222, 24, 30), tone: 0.12 },
+      { d: "M209 230h14M209 236h14M209 242h9", tone: 0.25, stroke: 1.4 },
+      { d: `${roundRect(200, 218, 32, 6, 3)}${roundRect(200, 250, 32, 6, 3)}`, tone: 0.26 },
+      { d: wreath(-149, 238, 16), tone: 0.22 },
+      { d: `${rect(238, 240, 120, 16)}${place(THINKER_SEAT, 304, 194)}`, tone: 0.15 },
+      { d: roundRect(232, 234, 132, 6, 2), tone: 0.27 },
+      { d: place(THINKER_FAR_LEG, 304, 194), tone: 0.17 },
+      { d: place(THINKER_BODY, 304, 194), tone: 0.22 },
+      { d: place(THINKER_HEAD, 304, 194), tone: 0.22 },
+      { d: place(THINKER_HAIR, 304, 194), tone: 0.29 },
+      { d: place(THINKER_UPPER_ARM, 304, 194), tone: 0.28, stroke: 15 },
+      { d: place(THINKER_FOREARM, 304, 194), tone: 0.28, stroke: 13 },
+      { d: circle(279, 125, 8.5), tone: 0.28 },
     ],
   },
   music: {

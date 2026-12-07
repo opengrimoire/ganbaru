@@ -16,7 +16,6 @@ export const QUICK_NOTE_IMAGE_MAX_BYTES = 25 * 1024 * 1024;
 /** Designs a note may draw behind its content, in the order the picker offers them. */
 export const QUICK_NOTE_BACKGROUNDS = Object.freeze([
   "clouds",
-  "dots",
   "leaves",
   "stars",
   "mountains",
@@ -26,6 +25,7 @@ export const QUICK_NOTE_BACKGROUNDS = Object.freeze([
   "groceries",
   "study",
   "science",
+  "philosophy",
   "art",
   "music",
   "confetti",

@@ -99,13 +99,6 @@ impl LastAppUrls {
     }
 }
 
-/// Whether `url` is on an origin that serves the bundled app to `webview`. Blank pages do not
-/// count.
-#[cfg(target_os = "linux")]
-pub(crate) fn shows_app_origin<R: Runtime>(webview: &Webview<R>, url: &Url) -> bool {
-    url.scheme() != "about" && is_app_document(&webview_origins(webview), url)
-}
-
 fn webview_origins<R: Runtime>(webview: &Webview<R>) -> Vec<AppOrigin> {
     allowed_origins(webview.config().build.dev_url.as_ref(), tauri::is_dev())
 }

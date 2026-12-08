@@ -4,25 +4,18 @@ import {
   QUICK_NOTE_RECORDING_MAX_DURATION_MS,
 } from "$lib/quick-notes/types";
 
-/** Recorder formats in order of preference; the native side accepts each of their containers. */
-export const VOICE_RECORDING_MIME_TYPES = Object.freeze([
-  "audio/webm;codecs=opus",
-  "audio/ogg;codecs=opus",
-  "audio/webm",
-  "audio/mp4",
-] as const);
-/** Speech stays clear at this rate, and the longest recording stays far below the size limit. */
-export const VOICE_RECORDING_BITS_PER_SECOND = 64_000;
-/** How often the recorder hands over audio, which bounds the audio a crash loses and paces the size check. */
-export const VOICE_RECORDING_TIMESLICE_MS = 1_000;
 /** How often the elapsed time refreshes while recording. */
 export const VOICE_RECORDING_TICK_MS = 200;
 /** Room left below the size limit for the audio still in the recorder when it stops. */
 export const VOICE_RECORDING_SIZE_MARGIN_BYTES = 512 * 1024;
+/** Loudness above which audio counts as sound rather than the noise floor of a muted or dead microphone. */
+export const VOICE_SOUND_LEVEL = 0.004;
+/** How long a microphone stays silent before the recorder says it hears nothing. */
+export const VOICE_SILENCE_HINT_MS = 3_000;
 
 /** Why a recording did not reach the note. */
 export type VoiceRecorderFailure =
-  /** The webview cannot record audio. */
+  /** The device cannot record audio. */
   | "unavailable"
   /** The user or the system refused the microphone. */
   | "denied"
@@ -35,70 +28,89 @@ export type VoiceRecorderFailure =
   /** Recording or storing the audio failed. */
   | "failed";
 
+/** A microphone the user can record with. */
+export interface VoiceInput {
+  id: string;
+  label: string;
+  isDefault: boolean;
+}
+
+/** What a running capture reports while it records. */
+export interface VoiceCaptureEvents {
+  /** Loudness of the latest audio, between 0 and 1. */
+  onLevel(level: number): void;
+  /** Size of the encoded audio so far. */
+  onBytes(bytes: number): void;
+  /** The capture stopped on its own, for example because the microphone was unplugged. */
+  onFailed(): void;
+}
+
+/** One running capture of one microphone. */
+export interface VoiceCaptureSession {
+  /** The microphone that records, or null when the device cannot name it. */
+  readonly input: VoiceInput | null;
+  /** Stops recording and stores the audio in the vault; rejects with a `VoiceCaptureFailure`. */
+  finish(): Promise<QuickNoteRecordingFile>;
+  /** Stops recording and drops the audio. */
+  cancel(): void;
+}
+
+/** Where recordings come from: the webview's media recorder, or native capture where the webview cannot record. */
+export interface VoiceCaptureBackend {
+  /** The microphones to offer; labels may be missing until the user allows the microphone once. */
+  listInputs(): Promise<VoiceInput[]>;
+  /** Starts recording `inputId`, or the default microphone when it is gone or null. */
+  open(inputId: string | null, events: VoiceCaptureEvents): Promise<VoiceCaptureSession>;
+}
+
+/** A capture failure with the reason the recorder shows. */
+export class VoiceCaptureFailure extends Error {
+  constructor(readonly failure: VoiceRecorderFailure, message: string = failure) {
+    super(message);
+    this.name = "VoiceCaptureFailure";
+  }
+}
+
+/** The reason to show for an error a backend raised. */
+export function voiceCaptureFailureOf(error: unknown): VoiceRecorderFailure {
+  return error instanceof VoiceCaptureFailure ? error.failure : "failed";
+}
+
 /** The phases of one recorder; each phase holds what only that phase needs. */
 export type VoiceRecorderPhase =
   | { kind: "idle" }
-  | { kind: "starting" }
-  | { kind: "recording"; elapsedMs: number; stream: MediaStream }
+  | { kind: "starting"; inputId: string | null }
+  | {
+    kind: "recording";
+    elapsedMs: number;
+    input: VoiceInput | null;
+    /** Whether the microphone delivered nothing above the noise floor for a while. */
+    silent: boolean;
+  }
   | { kind: "saving"; durationMs: number }
   | { kind: "saved"; recording: QuickNoteRecording }
   | { kind: "cancelled" }
   | { kind: "failed"; failure: VoiceRecorderFailure };
 
-/** Recorder events the controller listens to. */
-export interface VoiceRecorderEvents {
-  onData(blob: Blob): void;
-  onStop(): void;
-  onError(): void;
-}
-
-/** The parts of a media recorder the controller drives. */
-export interface VoiceRecorderHandle {
-  start(timesliceMs: number): void;
-  stop(): void;
-}
-
-/** Browser and native services, injectable for tests. */
+/** Clock services, injectable for tests. */
 export interface VoiceRecorderDependencies {
-  /** Null when the webview offers no microphone capture. */
-  getUserMedia: ((constraints: MediaStreamConstraints) => Promise<MediaStream>) | null;
-  /** Null when the webview cannot record media. */
-  isTypeSupported: ((mimeType: string) => boolean) | null;
-  createRecorder(stream: MediaStream, options: MediaRecorderOptions, events: VoiceRecorderEvents): VoiceRecorderHandle;
-  importRecording(bytes: Uint8Array): Promise<QuickNoteRecordingFile>;
+  backend: VoiceCaptureBackend;
   now(): number;
   setInterval(callback: () => void, delayMs: number): ReturnType<typeof setInterval>;
   clearInterval(handle: ReturnType<typeof setInterval>): void;
 }
 
-/** One recorder: start once, then finish to keep the audio or cancel to drop it. */
+/** One recorder: start, optionally switch microphones, then finish to keep the audio or cancel to drop it. */
 export interface VoiceRecorder {
   readonly phase: VoiceRecorderPhase;
-  /** Asks for the microphone and starts recording. */
-  start(): Promise<void>;
+  /** Starts recording `inputId`, or the default microphone; also starts over after a failure. */
+  start(inputId?: string | null): Promise<void>;
+  /** Drops what was recorded so far and records `inputId` from the start. */
+  switchInput(inputId: string | null): Promise<void>;
   /** Stops recording and stores the audio. */
   finish(): void;
   /** Stops recording, or stops waiting for the microphone, and drops the audio. */
   cancel(): void;
-}
-
-/** The first recorder format the webview supports, or null to let the recorder choose. */
-export function chooseVoiceRecordingMimeType(isTypeSupported: (mimeType: string) => boolean): string | null {
-  return VOICE_RECORDING_MIME_TYPES.find((mimeType) => {
-    try {
-      return isTypeSupported(mimeType);
-    } catch {
-      return false;
-    }
-  }) ?? null;
-}
-
-/** Maps a capture failure to the reason the recorder shows. */
-export function voiceRecorderFailureFrom(error: unknown): VoiceRecorderFailure {
-  const name = typeof error === "object" && error !== null && "name" in error ? error.name : null;
-  if (name === "NotAllowedError" || name === "SecurityError") return "denied";
-  if (name === "NotFoundError" || name === "OverconstrainedError") return "no_microphone";
-  return "failed";
 }
 
 /** Length of a recording from its start and stop times, within the limits a note accepts. */
@@ -108,27 +120,25 @@ export function voiceRecordingDurationMs(startedAtMs: number, stoppedAtMs: numbe
 }
 
 interface ActiveCapture {
-  stream: MediaStream;
-  recorder: VoiceRecorderHandle;
-  chunks: Blob[];
-  bytes: number;
+  session: VoiceCaptureSession;
   startedAtMs: number;
-  /** What happens to the audio once the recorder stops. */
-  outcome: "keep" | "drop" | null;
-  stoppedAtMs: number | null;
+  lastSoundAtMs: number;
   ticker: ReturnType<typeof setInterval>;
 }
 
 /**
- * Creates a recorder that reports each phase to `onPhase`. Recording stops by itself at the length and size limits
- * a note accepts.
+ * Creates a recorder that reports each phase to `onPhase` and the loudness of the microphone to `onLevel`. Recording
+ * stops by itself at the length and size limits a note accepts.
  */
 export function createVoiceRecorder(
   dependencies: VoiceRecorderDependencies,
   onPhase: (phase: VoiceRecorderPhase) => void,
+  onLevel: (level: number) => void = () => undefined,
 ): VoiceRecorder {
   let phase: VoiceRecorderPhase = { kind: "idle" };
   let capture: ActiveCapture | null = null;
+  /** Identifies the latest start, so a microphone that opens after a newer start or a cancel is released. */
+  let attempt = 0;
 
   /** The current phase kind, read through a call so checks after an await see changes made meanwhile. */
   function currentKind(): VoiceRecorderPhase["kind"] {
@@ -140,135 +150,92 @@ export function createVoiceRecorder(
     onPhase(next);
   }
 
-  function release(active: ActiveCapture): void {
-    dependencies.clearInterval(active.ticker);
-    for (const track of active.stream.getTracks()) track.stop();
-  }
-
-  function stop(outcome: "keep" | "drop"): void {
+  /** Detaches the running capture, if any, and returns it. */
+  function detach(): ActiveCapture | null {
     const active = capture;
-    if (active === null || active.outcome !== null) return;
-    active.outcome = outcome;
-    active.stoppedAtMs = dependencies.now();
-    dependencies.clearInterval(active.ticker);
-    try {
-      active.recorder.stop();
-    } catch {
-      settle(active);
-    }
+    capture = null;
+    if (active !== null) dependencies.clearInterval(active.ticker);
+    onLevel(0);
+    return active;
   }
 
-  async function save(active: ActiveCapture, durationMs: number): Promise<void> {
+  function drop(): void {
+    detach()?.session.cancel();
+  }
+
+  async function save(active: ActiveCapture): Promise<void> {
+    const durationMs = voiceRecordingDurationMs(active.startedAtMs, dependencies.now());
     enter({ kind: "saving", durationMs });
-    const blob = new Blob(active.chunks);
-    if (blob.size === 0) {
-      enter({ kind: "failed", failure: "empty" });
-      return;
-    }
-    if (blob.size > QUICK_NOTE_RECORDING_MAX_BYTES) {
-      enter({ kind: "failed", failure: "too_large" });
-      return;
-    }
     try {
-      const file = await dependencies.importRecording(new Uint8Array(await blob.arrayBuffer()));
+      const file = await active.session.finish();
       enter({ kind: "saved", recording: { ...file, durationMs } });
     } catch (error: unknown) {
-      const code = typeof error === "object" && error !== null && "code" in error ? error.code : null;
-      enter({ kind: "failed", failure: code === "too_large" ? "too_large" : "failed" });
+      enter({ kind: "failed", failure: voiceCaptureFailureOf(error) });
     }
   }
 
-  function settle(active: ActiveCapture): void {
-    if (capture !== active) return;
-    capture = null;
-    release(active);
-    if (active.outcome === "drop") {
-      enter({ kind: "cancelled" });
-      return;
-    }
-    const stoppedAtMs = active.stoppedAtMs ?? dependencies.now();
-    void save(active, voiceRecordingDurationMs(active.startedAtMs, stoppedAtMs));
+  function keep(): void {
+    const active = detach();
+    if (active !== null) void save(active);
   }
 
-  function fail(active: ActiveCapture): void {
-    if (capture !== active) return;
-    capture = null;
-    release(active);
-    enter({ kind: "failed", failure: "failed" });
-  }
-
-  async function start(): Promise<void> {
-    if (phase.kind !== "idle") return;
-    const { getUserMedia, isTypeSupported } = dependencies;
-    if (getUserMedia === null || isTypeSupported === null) {
-      enter({ kind: "failed", failure: "unavailable" });
-      return;
-    }
-    enter({ kind: "starting" });
-    let stream: MediaStream;
-    try {
-      stream = await getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true }, video: false });
-    } catch (error: unknown) {
-      if (currentKind() === "starting") enter({ kind: "failed", failure: voiceRecorderFailureFrom(error) });
-      return;
-    }
-    if (currentKind() !== "starting") {
-      for (const track of stream.getTracks()) track.stop();
-      return;
-    }
-    const mimeType = chooseVoiceRecordingMimeType(isTypeSupported);
-    const options: MediaRecorderOptions = { audioBitsPerSecond: VOICE_RECORDING_BITS_PER_SECOND };
-    if (mimeType !== null) options.mimeType = mimeType;
-    let active: ActiveCapture | null = null;
-    const events: VoiceRecorderEvents = {
-      onData(blob) {
-        if (active === null || capture !== active || blob.size === 0) return;
-        active.chunks.push(blob);
-        active.bytes += blob.size;
-        if (active.bytes >= QUICK_NOTE_RECORDING_MAX_BYTES - VOICE_RECORDING_SIZE_MARGIN_BYTES) stop("keep");
+  function eventsFor(token: number): VoiceCaptureEvents {
+    const current = () => token === attempt && capture !== null;
+    return {
+      onLevel(level) {
+        if (!current() || capture === null) return;
+        if (level >= VOICE_SOUND_LEVEL) capture.lastSoundAtMs = dependencies.now();
+        onLevel(level);
       },
-      onStop() {
-        if (active !== null) settle(active);
+      onBytes(bytes) {
+        if (current() && bytes >= QUICK_NOTE_RECORDING_MAX_BYTES - VOICE_RECORDING_SIZE_MARGIN_BYTES) keep();
       },
-      onError() {
-        if (active !== null) fail(active);
+      onFailed() {
+        if (!current()) return;
+        drop();
+        enter({ kind: "failed", failure: "failed" });
       },
     };
+  }
+
+  async function start(inputId: string | null = null): Promise<void> {
+    if (phase.kind !== "idle" && phase.kind !== "failed") return;
+    const token = ++attempt;
+    enter({ kind: "starting", inputId });
+    let session: VoiceCaptureSession;
     try {
-      const recorder = dependencies.createRecorder(stream, options, events);
-      const startedAtMs = dependencies.now();
-      active = {
-        stream,
-        recorder,
-        chunks: [],
-        bytes: 0,
-        startedAtMs,
-        outcome: null,
-        stoppedAtMs: null,
-        ticker: dependencies.setInterval(() => tick(), VOICE_RECORDING_TICK_MS),
-      };
-      capture = active;
-      recorder.start(VOICE_RECORDING_TIMESLICE_MS);
-      enter({ kind: "recording", elapsedMs: 0, stream });
-    } catch {
-      if (active !== null) {
-        fail(active);
-      } else {
-        for (const track of stream.getTracks()) track.stop();
-        enter({ kind: "failed", failure: "unavailable" });
+      session = await dependencies.backend.open(inputId, eventsFor(token));
+    } catch (error: unknown) {
+      if (token === attempt && currentKind() === "starting") {
+        enter({ kind: "failed", failure: voiceCaptureFailureOf(error) });
       }
+      return;
     }
+    if (token !== attempt || currentKind() !== "starting") {
+      session.cancel();
+      return;
+    }
+    const startedAtMs = dependencies.now();
+    capture = {
+      session,
+      startedAtMs,
+      lastSoundAtMs: startedAtMs,
+      ticker: dependencies.setInterval(() => tick(), VOICE_RECORDING_TICK_MS),
+    };
+    enter({ kind: "recording", elapsedMs: 0, input: session.input, silent: false });
   }
 
   function tick(): void {
     const active = capture;
-    if (active === null || active.outcome !== null || phase.kind !== "recording") return;
-    const elapsedMs = Math.max(0, dependencies.now() - active.startedAtMs);
+    if (active === null || phase.kind !== "recording") return;
+    const now = dependencies.now();
+    const elapsedMs = Math.max(0, now - active.startedAtMs);
     if (elapsedMs >= QUICK_NOTE_RECORDING_MAX_DURATION_MS) {
-      stop("keep");
+      keep();
       return;
     }
-    enter({ kind: "recording", elapsedMs, stream: active.stream });
+    const silent = now - active.lastSoundAtMs >= VOICE_SILENCE_HINT_MS;
+    enter({ kind: "recording", elapsedMs, input: active.session.input, silent });
   }
 
   return {
@@ -276,40 +243,25 @@ export function createVoiceRecorder(
       return phase;
     },
     start,
+    async switchInput(inputId) {
+      if (phase.kind === "starting" || phase.kind === "recording") {
+        attempt += 1;
+        drop();
+        phase = { kind: "idle" };
+      }
+      await start(inputId);
+    },
     finish() {
-      if (phase.kind === "recording") stop("keep");
+      if (phase.kind === "recording") keep();
     },
     cancel() {
       if (phase.kind === "starting") {
+        attempt += 1;
         enter({ kind: "cancelled" });
       } else if (phase.kind === "recording") {
-        stop("drop");
+        drop();
+        enter({ kind: "cancelled" });
       }
     },
   };
-}
-
-/** Wires a browser `MediaRecorder` to the controller's events. */
-export function createBrowserVoiceRecorder(
-  stream: MediaStream,
-  options: MediaRecorderOptions,
-  events: VoiceRecorderEvents,
-): VoiceRecorderHandle {
-  const recorder = new MediaRecorder(stream, options);
-  recorder.addEventListener("dataavailable", (event) => events.onData(event.data));
-  recorder.addEventListener("stop", () => events.onStop());
-  recorder.addEventListener("error", () => events.onError());
-  return recorder;
-}
-
-/** The browser services of the current webview, with null where it cannot record. */
-export function browserVoiceRecorderSupport(): Pick<VoiceRecorderDependencies, "getUserMedia" | "isTypeSupported"> {
-  const mediaDevices = typeof navigator === "undefined" ? undefined : navigator.mediaDevices;
-  const getUserMedia = mediaDevices?.getUserMedia
-    ? (constraints: MediaStreamConstraints) => mediaDevices.getUserMedia(constraints)
-    : null;
-  const isTypeSupported = typeof MediaRecorder === "undefined"
-    ? null
-    : (mimeType: string) => MediaRecorder.isTypeSupported(mimeType);
-  return { getUserMedia, isTypeSupported };
 }

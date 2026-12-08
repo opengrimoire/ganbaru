@@ -87,7 +87,7 @@ apps/
         src/contacts.rs, contacts/: person identity storage, contact card assembly, contact and request persistence, and LAN request delivery
         src/collaboration.rs, collaboration/: person relay mailbox, the desktop pass that polls it and resends acceptances, collaboration commands, and the shared items read behind badges and "Shared with me"
         src/sync.rs, sync/: sync service host on the Tauri app, dialers, vault assets, recovery listing, status, and sync commands; lan/ holds LAN pairing, enrollment, and snapshot copy
-        src/quick_notes.rs, quick_notes/: Quick notes command adapters and image and recording file commands
+        src/quick_notes.rs, quick_notes/: Quick notes command adapters, image and recording file commands, and native Linux voice capture
         src/tray.rs, app_windows.rs, themes.rs, updates.rs, profile_images.rs: tray, window raising, theme command adapters, updates, and profile images
         src/benchmark.rs, benchmark/, first_use_contracts.rs: benchmark state, seed data, memory reports, and first-use query contracts
       capabilities/: permission declarations (desktop and mobile)
@@ -116,6 +116,7 @@ crates/
   ganbaru-chat-contracts/: provider-neutral Chat IDs, commands, events, DTOs, errors, model line and recommendation rules, and protected workspace path rules
   ganbaru-chat-providers/: provider processes, transports, drivers, cancellation, and registry
   ganbaru-chat/: Chat persistence, runtime, Git workspaces, checkpoints, review, and application services
+  ganbaru-voice-capture/: Tauri-free Linux microphone listing and Ogg Opus voice capture through GStreamer, used because WebKitGTK cannot record audio reliably
   ganbaru-working-folders/: Tauri-free working-folder IDs, bindings, and device-state operations
   ganbaru-contacts/: Tauri-free person key pairs, signed contact cards, request signatures, and trust kinds
   ganbaru-collaboration/: Tauri-free invitations, acceptances, invitation codes and their approval, mailbox contact message checks, trust scope filtering on receipt, limits, and the shareable scope kinds

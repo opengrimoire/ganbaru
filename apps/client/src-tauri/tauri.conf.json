@@ -64,7 +64,8 @@
     "category": "Productivity",
     "linux": {
       "deb": {
-        "desktopTemplate": "packaging/linux/ganbaru.desktop.hbs"
+        "desktopTemplate": "packaging/linux/ganbaru.desktop.hbs",
+        "depends": ["gstreamer1.0-plugins-base"]
       },
       "rpm": {
         "desktopTemplate": "packaging/linux/ganbaru.desktop.hbs"

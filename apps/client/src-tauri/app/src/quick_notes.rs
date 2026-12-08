@@ -16,9 +16,13 @@ use crate::db::connect_sqlite;
 mod images;
 mod recordings;
 mod request_body;
+#[cfg(target_os = "linux")]
+mod voice_capture;
 
 pub use images::*;
 pub use recordings::*;
+#[cfg(target_os = "linux")]
+pub use voice_capture::*;
 
 #[tauri::command]
 pub async fn quick_notes_list<R: Runtime>(

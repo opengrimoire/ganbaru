@@ -62,6 +62,7 @@
     triggerProps = {},
     textSize = "compact",
     textWeight = "medium",
+    onOpen,
   }: {
     value: string;
     options: readonly Option[];
@@ -81,7 +82,8 @@
     disabled?: boolean;
     /** Keeps the final look of a control whose behavior is not implemented yet; see `control-unavailable`. */
     unavailable?: boolean;
-    appearance?: "default" | "quiet";
+    /** `text` shows the value as underlined text in the surrounding font, for a choice inside a sentence or heading. */
+    appearance?: "default" | "quiet" | "text";
     class?: string;
     /** Label for an action picker that does not retain a selected value. */
     triggerLabel?: string;
@@ -100,6 +102,8 @@
     textSize?: "compact" | "collection";
     /** Weight of the trigger value: medium for settings controls, normal when it continues a sentence-like label row. */
     textWeight?: "medium" | "normal";
+    /** Runs as the menu opens, for options the caller refreshes on demand. */
+    onOpen?: () => void;
   } = $props();
 
   const { t } = getLocalization();
@@ -193,6 +197,7 @@
     }
     popoverReady = false;
     open = true;
+    onOpen?.();
     await tick();
     computePosition();
     await tick();
@@ -293,7 +298,7 @@
 
 
 {#snippet selectControl()}
-  <div class={cn("relative min-w-0 w-44 max-[480px]:flex-1", className)}>
+  <div class={cn(appearance === "text" ? "relative inline-block min-w-0 max-w-full" : "relative min-w-0 w-44 max-[480px]:flex-1", className)}>
     <button
       bind:this={triggerEl}
       {...triggerProps}
@@ -312,28 +317,37 @@
       aria-controls={open ? menuId : undefined}
       aria-disabled={unavailable ? "true" : undefined}
       aria-label={ariaLabel ?? label}
-      class={cn(
-        "flex h-(--control-height) w-full max-w-full items-center gap-2 rounded-md text-foreground transition-colors disabled:cursor-not-allowed max-[480px]:w-full",
-        textWeight === "medium" ? "font-medium" : "font-normal",
-        unavailable && "control-unavailable",
-        textClass,
-        appearance === "quiet"
-          ? "justify-end px-1.5 hover:bg-accent/60 disabled:opacity-45 disabled:hover:bg-transparent"
-          : "justify-between border border-border bg-transparent px-2.5 hover:bg-accent disabled:hover:bg-transparent",
-      )}
+      class={appearance === "text"
+        ? cn(
+          "inline max-w-full rounded-sm text-inherit underline decoration-1 underline-offset-4 transition-[text-decoration-thickness] hover:decoration-2 disabled:cursor-not-allowed",
+          unavailable && "control-unavailable",
+        )
+        : cn(
+          "flex h-(--control-height) w-full max-w-full items-center gap-2 rounded-md text-foreground transition-colors disabled:cursor-not-allowed max-[480px]:w-full",
+          textWeight === "medium" ? "font-medium" : "font-normal",
+          unavailable && "control-unavailable",
+          textClass,
+          appearance === "quiet"
+            ? "justify-end px-1.5 hover:bg-accent/60 disabled:opacity-45 disabled:hover:bg-transparent"
+            : "justify-between border border-border bg-transparent px-2.5 hover:bg-accent disabled:hover:bg-transparent",
+        )}
     >
-      <span class={cn("flex min-w-0 flex-1 items-center gap-1.5", appearance === "quiet" && contentAlign === "end" && "justify-end text-right")}>
-        {#if leading && current}{@render leading(current.value)}{/if}
-        <span class="truncate" style={current?.style}>{triggerLabel ?? current?.label ?? value}</span>
-        {#if showSelectedSummary && current?.summary}
-          <span class="shrink-0 text-[0.733333rem] text-muted-foreground">{current.summary}</span>
-        {/if}
-      </span>
-      <ChevronDown
-        size={13}
-        strokeWidth={2}
-        class={cn("shrink-0 text-muted-foreground transition-transform", open && "rotate-180")}
-      />
+      {#if appearance === "text"}
+        <span style={current?.style}>{triggerLabel ?? current?.label ?? value}</span>
+      {:else}
+        <span class={cn("flex min-w-0 flex-1 items-center gap-1.5", appearance === "quiet" && contentAlign === "end" && "justify-end text-right")}>
+          {#if leading && current}{@render leading(current.value)}{/if}
+          <span class="truncate" style={current?.style}>{triggerLabel ?? current?.label ?? value}</span>
+          {#if showSelectedSummary && current?.summary}
+            <span class="shrink-0 text-[0.733333rem] text-muted-foreground">{current.summary}</span>
+          {/if}
+        </span>
+        <ChevronDown
+          size={13}
+          strokeWidth={2}
+          class={cn("shrink-0 text-muted-foreground transition-transform", open && "rotate-180")}
+        />
+      {/if}
     </button>
     {#if open}
       <div

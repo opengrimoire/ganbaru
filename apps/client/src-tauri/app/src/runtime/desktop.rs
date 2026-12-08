@@ -256,7 +256,6 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_opener::init())
         .plugin(navigation_guard::init())
-        .plugin(microphone::init())
         .manage(db::vault_pools().clone())
         .manage(updates::PendingUpdate::default())
         .manage(vault::write_fence::VaultWriteFence::default())
@@ -1017,6 +1016,14 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             quick_notes::quick_notes_read_image,
             quick_notes::quick_notes_import_recording,
             quick_notes::quick_notes_read_recording,
+            #[cfg(target_os = "linux")]
+            quick_notes::quick_notes_recording_cancel,
+            #[cfg(target_os = "linux")]
+            quick_notes::quick_notes_recording_finish,
+            #[cfg(target_os = "linux")]
+            quick_notes::quick_notes_recording_inputs,
+            #[cfg(target_os = "linux")]
+            quick_notes::quick_notes_recording_start,
             quick_notes::quick_notes_pick_images,
             quick_notes::quick_notes_paste_clipboard_image,
             quick_notes::quick_notes_import_dropped_images,
@@ -1185,6 +1192,8 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             schedule_main_window_reveal_fallback(app.handle());
             app.manage(chat::sync::RevocationWaker::new(app.handle().clone()));
             app.manage(chat::sync::AssignmentWaker::new(app.handle().clone()));
+            #[cfg(target_os = "linux")]
+            app.manage(quick_notes::VoiceCaptureState::default());
             chat::revocation::start_job_drain(app.handle());
             chat::cleanup_service::start(app.handle());
             vault::automatic_backup::start(app.handle());

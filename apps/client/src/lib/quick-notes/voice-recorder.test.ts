@@ -1,12 +1,15 @@
 import { describe, expect, it, vi } from "vitest";
 import {
-  chooseVoiceRecordingMimeType,
   createVoiceRecorder,
   VOICE_RECORDING_SIZE_MARGIN_BYTES,
-  voiceRecorderFailureFrom,
+  VOICE_SILENCE_HINT_MS,
+  VoiceCaptureFailure,
+  voiceCaptureFailureOf,
   voiceRecordingDurationMs,
+  type VoiceCaptureEvents,
+  type VoiceCaptureSession,
+  type VoiceInput,
   type VoiceRecorderDependencies,
-  type VoiceRecorderEvents,
   type VoiceRecorderPhase,
 } from "$lib/quick-notes/voice-recorder";
 import {
@@ -15,48 +18,48 @@ import {
   type QuickNoteRecordingFile,
 } from "$lib/quick-notes/types";
 
-const FILE: QuickNoteRecordingFile = { sha256: "a".repeat(64), contentType: "audio/webm", byteSize: 3 };
+const FILE: QuickNoteRecordingFile = { sha256: "a".repeat(64), contentType: "audio/ogg", byteSize: 3 };
+const BUILT_IN: VoiceInput = { id: "built-in", label: "Built-in microphone", isDefault: true };
+const USB: VoiceInput = { id: "usb", label: "USB microphone", isDefault: false };
 
-interface Harness {
-  dependencies: VoiceRecorderDependencies;
-  phases: VoiceRecorderPhase[];
-  events: () => VoiceRecorderEvents;
-  recorder: { start: ReturnType<typeof vi.fn>; stop: ReturnType<typeof vi.fn> };
-  options: () => MediaRecorderOptions;
-  track: { stop: ReturnType<typeof vi.fn> };
-  advance(ms: number): void;
-  importRecording: ReturnType<typeof vi.fn>;
-  resolveMedia(): void;
-  rejectMedia(error: unknown): void;
+interface PendingOpen {
+  inputId: string | null;
+  events: VoiceCaptureEvents;
+  resolve(input?: VoiceInput | null): FakeSession;
+  reject(error: unknown): void;
 }
 
-function harness(overrides: Partial<VoiceRecorderDependencies> = {}): Harness {
+interface FakeSession extends VoiceCaptureSession {
+  finish: ReturnType<typeof vi.fn<() => Promise<QuickNoteRecordingFile>>>;
+  cancel: ReturnType<typeof vi.fn<() => void>>;
+}
+
+function harness() {
   let clock = 1_000;
   let tickCallback: (() => void) | null = null;
-  let capturedEvents: VoiceRecorderEvents | null = null;
-  let capturedOptions: MediaRecorderOptions | null = null;
-  const track = { stop: vi.fn() };
-  const stream = { getTracks: () => [track] } as unknown as MediaStream;
-  let resolveMedia: (stream: MediaStream) => void = () => {};
-  let rejectMedia: (error: unknown) => void = () => {};
-  const recorder = {
-    start: vi.fn(),
-    stop: vi.fn(() => capturedEvents?.onStop()),
-  };
-  const importRecording = vi.fn(async (bytes: Uint8Array) => ({ ...FILE, byteSize: bytes.length }));
+  const opens: PendingOpen[] = [];
   const phases: VoiceRecorderPhase[] = [];
+  const levels: number[] = [];
   const dependencies: VoiceRecorderDependencies = {
-    getUserMedia: () => new Promise<MediaStream>((resolve, reject) => {
-      resolveMedia = resolve;
-      rejectMedia = reject;
-    }),
-    isTypeSupported: (type) => type === "audio/webm;codecs=opus",
-    createRecorder(_stream, options, events) {
-      capturedOptions = options;
-      capturedEvents = events;
-      return recorder;
+    backend: {
+      listInputs: async () => [BUILT_IN, USB],
+      open: (inputId, events) => new Promise((resolve, reject) => {
+        opens.push({
+          inputId,
+          events,
+          resolve(input = BUILT_IN) {
+            const session: FakeSession = {
+              input,
+              finish: vi.fn(async () => FILE),
+              cancel: vi.fn(),
+            };
+            resolve(session);
+            return session;
+          },
+          reject,
+        });
+      }),
     },
-    importRecording,
     now: () => clock,
     setInterval: (callback) => {
       tickCallback = callback;
@@ -65,68 +68,31 @@ function harness(overrides: Partial<VoiceRecorderDependencies> = {}): Harness {
     clearInterval: () => {
       tickCallback = null;
     },
-    ...overrides,
   };
+  const recorder = createVoiceRecorder(dependencies, (phase) => phases.push(phase), (level) => levels.push(level));
   return {
-    dependencies,
-    phases,
-    events: () => {
-      if (capturedEvents === null) throw new Error("recorder was not created");
-      return capturedEvents;
-    },
     recorder,
-    options: () => {
-      if (capturedOptions === null) throw new Error("recorder was not created");
-      return capturedOptions;
-    },
-    track,
-    advance(ms) {
+    phases,
+    levels,
+    opens,
+    advance(ms: number) {
       clock += ms;
       tickCallback?.();
     },
-    importRecording,
-    resolveMedia: () => resolveMedia(stream),
-    rejectMedia: (error) => rejectMedia(error),
+    ticking: () => tickCallback !== null,
+    async open(inputId: string | null = null, input: VoiceInput | null = BUILT_IN) {
+      const started = recorder.start(inputId);
+      const session = opens[opens.length - 1].resolve(input);
+      await started;
+      return session;
+    },
   };
-}
-
-async function startRecording(test: Harness) {
-  const recorder = createVoiceRecorder(test.dependencies, (phase) => test.phases.push(phase));
-  const started = recorder.start();
-  test.resolveMedia();
-  await started;
-  return recorder;
 }
 
 async function settled(): Promise<void> {
   for (let turn = 0; turn < 5; turn += 1) await Promise.resolve();
   await new Promise((resolve) => setTimeout(resolve, 0));
 }
-
-describe("chooseVoiceRecordingMimeType", () => {
-  it("prefers Opus in WebM and falls back through the containers the vault accepts", () => {
-    expect(chooseVoiceRecordingMimeType(() => true)).toBe("audio/webm;codecs=opus");
-    expect(chooseVoiceRecordingMimeType((type) => type === "audio/mp4")).toBe("audio/mp4");
-    expect(chooseVoiceRecordingMimeType(() => false)).toBeNull();
-  });
-
-  it("treats a throwing support check as unsupported", () => {
-    expect(chooseVoiceRecordingMimeType((type) => {
-      if (type.startsWith("audio/webm")) throw new Error("boom");
-      return type === "audio/ogg;codecs=opus";
-    })).toBe("audio/ogg;codecs=opus");
-  });
-});
-
-describe("voiceRecorderFailureFrom", () => {
-  it("separates refused, missing, and failed microphones", () => {
-    expect(voiceRecorderFailureFrom({ name: "NotAllowedError" })).toBe("denied");
-    expect(voiceRecorderFailureFrom({ name: "SecurityError" })).toBe("denied");
-    expect(voiceRecorderFailureFrom({ name: "NotFoundError" })).toBe("no_microphone");
-    expect(voiceRecorderFailureFrom({ name: "NotReadableError" })).toBe("failed");
-    expect(voiceRecorderFailureFrom("boom")).toBe("failed");
-  });
-});
 
 describe("voiceRecordingDurationMs", () => {
   it("keeps the length within the limits a note accepts", () => {
@@ -137,78 +103,110 @@ describe("voiceRecordingDurationMs", () => {
   });
 });
 
+describe("voiceCaptureFailureOf", () => {
+  it("keeps a backend's reason and treats anything else as a failure", () => {
+    expect(voiceCaptureFailureOf(new VoiceCaptureFailure("denied"))).toBe("denied");
+    expect(voiceCaptureFailureOf(new Error("boom"))).toBe("failed");
+    expect(voiceCaptureFailureOf("boom")).toBe("failed");
+  });
+});
+
 describe("createVoiceRecorder", () => {
-  it("records, then stores the audio with the length it measured", async () => {
+  it("records the requested microphone, then stores the audio with the length it measured", async () => {
     const test = harness();
-    const recorder = await startRecording(test);
-    expect(test.options()).toEqual({ audioBitsPerSecond: 64_000, mimeType: "audio/webm;codecs=opus" });
-    expect(test.recorder.start).toHaveBeenCalledWith(1_000);
+    const session = await test.open("usb", USB);
+    expect(test.opens[0].inputId).toBe("usb");
+    expect(test.recorder.phase).toEqual({ kind: "recording", elapsedMs: 0, input: USB, silent: false });
     test.advance(2_000);
-    expect(recorder.phase).toMatchObject({ kind: "recording", elapsedMs: 2_000 });
-    test.events().onData(new Blob([new Uint8Array([1, 2, 3])]));
+    expect(test.recorder.phase).toMatchObject({ kind: "recording", elapsedMs: 2_000 });
     test.advance(500);
-    recorder.finish();
+    test.recorder.finish();
     await settled();
-    expect(test.importRecording).toHaveBeenCalledOnce();
-    expect(recorder.phase).toEqual({ kind: "saved", recording: { ...FILE, durationMs: 2_500 } });
-    expect(test.track.stop).toHaveBeenCalled();
+    expect(session.finish).toHaveBeenCalledOnce();
+    expect(test.recorder.phase).toEqual({ kind: "saved", recording: { ...FILE, durationMs: 2_500 } });
+    expect(test.ticking()).toBe(false);
     expect(test.phases.map((phase) => phase.kind)).toEqual([
       "starting", "recording", "recording", "recording", "saving", "saved",
     ]);
   });
 
-  it("lets the recorder choose its format when no preferred one is supported", async () => {
-    const test = harness({ isTypeSupported: () => false });
-    await startRecording(test);
-    expect(test.options()).toEqual({ audioBitsPerSecond: 64_000 });
+  it("forwards loudness and says when the microphone stays silent", async () => {
+    const test = harness();
+    const events = (await test.open(), test.opens[0].events);
+    events.onLevel(0.001);
+    test.advance(VOICE_SILENCE_HINT_MS);
+    expect(test.recorder.phase).toMatchObject({ kind: "recording", silent: true });
+    events.onLevel(0.2);
+    test.advance(200);
+    expect(test.recorder.phase).toMatchObject({ kind: "recording", silent: false });
+    test.advance(VOICE_SILENCE_HINT_MS - 400);
+    expect(test.recorder.phase).toMatchObject({ kind: "recording", silent: false });
+    expect(test.levels).toEqual([0.001, 0.2]);
+  });
+
+  it("switching microphones drops the audio so far and records the new one from the start", async () => {
+    const test = harness();
+    const first = await test.open();
+    test.advance(4_000);
+    const switched = test.recorder.switchInput("usb");
+    expect(first.cancel).toHaveBeenCalledOnce();
+    expect(test.recorder.phase).toEqual({ kind: "starting", inputId: "usb" });
+    test.opens[1].resolve(USB);
+    await switched;
+    expect(test.recorder.phase).toEqual({ kind: "recording", elapsedMs: 0, input: USB, silent: false });
+    test.opens[0].events.onLevel(0.5);
+    expect(test.levels).toEqual([0]);
+  });
+
+  it("releases a microphone that opens after a newer start", async () => {
+    const test = harness();
+    const first = test.recorder.start(null);
+    const second = test.recorder.switchInput("usb");
+    const late = test.opens[0].resolve();
+    await first;
+    expect(late.cancel).toHaveBeenCalledOnce();
+    test.opens[1].resolve(USB);
+    await second;
+    expect(test.recorder.phase).toMatchObject({ kind: "recording", input: USB });
   });
 
   it("drops the audio and releases the microphone on cancel", async () => {
     const test = harness();
-    const recorder = await startRecording(test);
-    test.events().onData(new Blob([new Uint8Array([1])]));
-    recorder.cancel();
+    const session = await test.open();
+    test.recorder.cancel();
     await settled();
-    expect(recorder.phase).toEqual({ kind: "cancelled" });
-    expect(test.importRecording).not.toHaveBeenCalled();
-    expect(test.track.stop).toHaveBeenCalled();
+    expect(test.recorder.phase).toEqual({ kind: "cancelled" });
+    expect(session.cancel).toHaveBeenCalledOnce();
+    expect(session.finish).not.toHaveBeenCalled();
   });
 
   it("releases a microphone granted after the user cancelled", async () => {
     const test = harness();
-    const recorder = createVoiceRecorder(test.dependencies, () => {});
-    const started = recorder.start();
-    recorder.cancel();
-    test.resolveMedia();
+    const started = test.recorder.start();
+    test.recorder.cancel();
+    const session = test.opens[0].resolve();
     await started;
-    expect(recorder.phase).toEqual({ kind: "cancelled" });
-    expect(test.track.stop).toHaveBeenCalled();
-    expect(test.recorder.start).not.toHaveBeenCalled();
+    expect(test.recorder.phase).toEqual({ kind: "cancelled" });
+    expect(session.cancel).toHaveBeenCalledOnce();
   });
 
-  it("reports a refused microphone", async () => {
+  it("reports why the microphone did not open, and starts over on retry", async () => {
     const test = harness();
-    const recorder = createVoiceRecorder(test.dependencies, () => {});
-    const started = recorder.start();
-    test.rejectMedia({ name: "NotAllowedError" });
+    const started = test.recorder.start();
+    test.opens[0].reject(new VoiceCaptureFailure("no_microphone"));
     await started;
-    expect(recorder.phase).toEqual({ kind: "failed", failure: "denied" });
-  });
-
-  it("reports a webview that cannot record", async () => {
-    const recorder = createVoiceRecorder(harness({ isTypeSupported: null }).dependencies, () => {});
-    await recorder.start();
-    expect(recorder.phase).toEqual({ kind: "failed", failure: "unavailable" });
+    expect(test.recorder.phase).toEqual({ kind: "failed", failure: "no_microphone" });
+    await test.open();
+    expect(test.recorder.phase.kind).toBe("recording");
   });
 
   it("stops by itself at the longest length a note accepts", async () => {
     const test = harness();
-    const recorder = await startRecording(test);
-    test.events().onData(new Blob([new Uint8Array([1])]));
+    const session = await test.open();
     test.advance(QUICK_NOTE_RECORDING_MAX_DURATION_MS + 50);
     await settled();
-    expect(test.recorder.stop).toHaveBeenCalledOnce();
-    expect(recorder.phase).toMatchObject({
+    expect(session.finish).toHaveBeenCalledOnce();
+    expect(test.recorder.phase).toMatchObject({
       kind: "saved",
       recording: { durationMs: QUICK_NOTE_RECORDING_MAX_DURATION_MS },
     });
@@ -216,40 +214,31 @@ describe("createVoiceRecorder", () => {
 
   it("stops by itself before the audio outgrows the size limit", async () => {
     const test = harness();
-    test.importRecording.mockResolvedValue(FILE);
-    const recorder = await startRecording(test);
-    test.events().onData(new Blob([new Uint8Array(QUICK_NOTE_RECORDING_MAX_BYTES - VOICE_RECORDING_SIZE_MARGIN_BYTES)]));
+    const session = await test.open();
+    test.opens[0].events.onBytes(QUICK_NOTE_RECORDING_MAX_BYTES - VOICE_RECORDING_SIZE_MARGIN_BYTES - 1);
+    expect(session.finish).not.toHaveBeenCalled();
+    test.opens[0].events.onBytes(QUICK_NOTE_RECORDING_MAX_BYTES - VOICE_RECORDING_SIZE_MARGIN_BYTES);
     await settled();
-    expect(test.recorder.stop).toHaveBeenCalledOnce();
-    expect(recorder.phase.kind).toBe("saved");
+    expect(session.finish).toHaveBeenCalledOnce();
+    expect(test.recorder.phase.kind).toBe("saved");
   });
 
-  it("reports an empty recording without storing it", async () => {
+  it("reports a recording the capture could not store", async () => {
     const test = harness();
-    const recorder = await startRecording(test);
-    recorder.finish();
+    const session = await test.open();
+    session.finish.mockRejectedValue(new VoiceCaptureFailure("empty"));
+    test.recorder.finish();
     await settled();
-    expect(recorder.phase).toEqual({ kind: "failed", failure: "empty" });
-    expect(test.importRecording).not.toHaveBeenCalled();
+    expect(test.recorder.phase).toEqual({ kind: "failed", failure: "empty" });
   });
 
-  it("reports a recording the vault refuses", async () => {
+  it("fails and releases the microphone when the capture stops on its own", async () => {
     const test = harness();
-    test.importRecording.mockRejectedValue({ code: "too_large", message: "too large" });
-    const recorder = await startRecording(test);
-    test.events().onData(new Blob([new Uint8Array([1])]));
-    recorder.finish();
-    await settled();
-    expect(recorder.phase).toEqual({ kind: "failed", failure: "too_large" });
-  });
-
-  it("fails and releases the microphone when the recorder errors", async () => {
-    const test = harness();
-    const recorder = await startRecording(test);
-    test.events().onError();
-    expect(recorder.phase).toEqual({ kind: "failed", failure: "failed" });
-    expect(test.track.stop).toHaveBeenCalled();
-    test.events().onStop();
-    expect(recorder.phase).toEqual({ kind: "failed", failure: "failed" });
+    const session = await test.open();
+    test.opens[0].events.onFailed();
+    expect(test.recorder.phase).toEqual({ kind: "failed", failure: "failed" });
+    expect(session.cancel).toHaveBeenCalledOnce();
+    test.recorder.finish();
+    expect(session.finish).not.toHaveBeenCalled();
   });
 });

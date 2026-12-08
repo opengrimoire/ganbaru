@@ -143,7 +143,7 @@ pub(crate) async fn elided_value(
     }
     let operation = Envelope::decode(&envelope)
         .ok()
-        .and_then(|envelope| envelope.operation().ok())
+        .and_then(|envelope| engine.open(&envelope))
         .ok_or_else(|| corrupt("an applied operation does not decode"))?;
     let Content::Changes(changes) = operation.content else {
         return Err(corrupt("elided value names an operation without changes"));

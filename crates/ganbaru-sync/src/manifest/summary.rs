@@ -9,8 +9,8 @@
 use std::fmt::Write as _;
 
 use super::{
-    ColumnType, Deletion, Manifest, MergeKind, OnDelete, OwnedBound, OwnedCodec, OwnedOrder,
-    OwnedTable, Resolution, RowKeyRule, RowOwner,
+    ColumnType, DefaultField, Deletion, Manifest, MergeKind, OnDelete, OwnedBound, OwnedCodec,
+    OwnedOrder, OwnedTable, Resolution, RowKeyRule, RowOwner,
 };
 use crate::edges::WALK_BUDGET;
 
@@ -19,6 +19,22 @@ impl Manifest {
     pub fn summary(&self) -> String {
         let mut text = String::new();
         let _ = writeln!(text, "manifest {}", self.version);
+        let _ = writeln!(text, "minimum {}", self.minimum);
+        for addition in self.additions {
+            let _ = writeln!(
+                text,
+                "addition table {} group {} since {} defaults {}",
+                addition.table.0,
+                addition.group.get(),
+                addition.since,
+                addition
+                    .defaults
+                    .iter()
+                    .map(|field| default_field(*field))
+                    .collect::<Vec<_>>()
+                    .join(",")
+            );
+        }
         for table in self.tables {
             let _ = writeln!(
                 text,
@@ -218,6 +234,14 @@ const fn on_delete(action: OnDelete) -> &'static str {
     match action {
         OnDelete::SetNull => "set_null",
         OnDelete::Cascade => "cascade",
+    }
+}
+
+fn default_field(field: DefaultField) -> String {
+    match field {
+        DefaultField::Null => "null".to_string(),
+        DefaultField::Integer(value) => format!("int({value})"),
+        DefaultField::Text(text) => format!("text({text:?})"),
     }
 }
 

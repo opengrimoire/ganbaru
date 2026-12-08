@@ -164,11 +164,67 @@ impl Manifest {
                 );
             }
         }
+        for problem in self.addition_problems() {
+            let _ = writeln!(problems, "{problem}");
+        }
         if problems.is_empty() {
             Ok(())
         } else {
             Err(problems.trim_end().to_string())
         }
+    }
+
+    /// Checks the group history: the minimum is a version up to this one, and each addition
+    /// names a group once, after the minimum and up to this version, with one default per
+    /// column. An immutable, existence, tree, or merge base group cannot be added, since rows
+    /// created before it would hold a value no operation wrote.
+    fn addition_problems(&self) -> Vec<String> {
+        let mut problems = Vec::new();
+        if self.minimum == 0 || self.minimum > self.version {
+            problems.push(format!("minimum version {} is out of range", self.minimum));
+        }
+        for (index, addition) in self.additions.iter().enumerate() {
+            let name = format!(
+                "table {} group {} addition",
+                addition.table.0,
+                addition.group.get()
+            );
+            let Some(table) = self.table(addition.table) else {
+                problems.push(format!("{name}: unknown table"));
+                continue;
+            };
+            let Some(group) = table.group(addition.group) else {
+                problems.push(format!("{name}: unknown group"));
+                continue;
+            };
+            if addition.since <= self.minimum || addition.since > self.version {
+                problems.push(format!(
+                    "{name}: version {} is out of range",
+                    addition.since
+                ));
+            }
+            if self.additions[..index]
+                .iter()
+                .any(|other| (other.table, other.group) >= (addition.table, addition.group))
+            {
+                problems.push(format!("{name}: out of table and group order"));
+            }
+            let structural = group.kind == MergeKind::Immutable
+                || table.is_exists_group(group.id)
+                || table.tree.is_some_and(|tree| {
+                    tree.parent_group == group.id || tree.position_group == Some(group.id)
+                })
+                || self.retains_bases(table.id, group.id);
+            if structural {
+                problems.push(format!(
+                    "{name}: an immutable, existence, tree, or merge base group cannot be added"
+                ));
+            }
+            if addition.defaults.len() != group.columns().len() {
+                problems.push(format!("{name}: one default per column"));
+            }
+        }
+        problems
     }
 
     /// Why a key parent cannot hide its children by key. Both tables hold one row per plain

@@ -61,6 +61,7 @@ mod stability;
 mod staged_copy;
 mod trees;
 mod trigger_policies;
+mod upgrade;
 mod values;
 mod write_rules;
 mod writer_state;

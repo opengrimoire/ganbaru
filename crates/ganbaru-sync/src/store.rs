@@ -218,7 +218,11 @@ fn changes_admitted(engine: &Engine, changes: &[Change], writer_device: &str) ->
     })
 }
 
-fn classify_operation(engine: &Engine, operation: Operation, writer_device: &str) -> Classified {
+fn classify_operation(
+    engine: &Engine,
+    mut operation: Operation,
+    writer_device: &str,
+) -> Classified {
     let clock = operation.header.clock;
     if !storable_clock(clock) {
         return Classified::Held {
@@ -226,13 +230,14 @@ fn classify_operation(engine: &Engine, operation: Operation, writer_device: &str
             header: None,
         };
     }
-    let reason = match &operation.content {
+    let reason = match &mut operation.content {
         Content::Changes(changes) => {
             // A version past `u16` is newer than any manifest this build could know.
             let version = u16::try_from(operation.header.manifest_version).unwrap_or(u16::MAX);
             match engine.manifest().window().check("manifest", version) {
                 Err(gap) if gap.older() == OlderSide::Local => Some(HoldReason::NewerManifest),
                 Err(_) => Some(HoldReason::Invalid),
+                Ok(()) if engine.upgrade(version, changes).is_err() => Some(HoldReason::Invalid),
                 Ok(()) if !changes_admitted(engine, changes, writer_device) => {
                     Some(HoldReason::Invalid)
                 }
@@ -667,7 +672,7 @@ async fn store_next(
                 && !exclusion::keeps_own(conn, ctx.space, &writer.device_id).await? =>
         {
             let removal = cut.revision;
-            if let Ok(operation) = envelope.operation() {
+            if let Some(operation) = engine.open(envelope) {
                 if held != Some(HoldReason::Invalid) {
                     exclusion::fold(
                         engine,

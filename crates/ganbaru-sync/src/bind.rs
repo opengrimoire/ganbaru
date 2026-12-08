@@ -1170,9 +1170,9 @@ async fn replay(
         .await?;
         let envelope = Envelope::decode(&bytes)
             .map_err(|_| corrupt("an applied operation does not decode"))?;
-        let operation = envelope
-            .operation()
-            .map_err(|_| corrupt("an applied operation does not decode"))?;
+        let operation = engine
+            .open(&envelope)
+            .ok_or_else(|| corrupt("an applied operation does not decode"))?;
         let Content::Changes(changes) = &operation.content else {
             return Err(corrupt("a rolled back operation carries no row changes"));
         };

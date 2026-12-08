@@ -561,7 +561,7 @@ async fn collect_written(
     for envelope in envelopes {
         let operation = Envelope::decode(&envelope)
             .ok()
-            .and_then(|envelope| envelope.operation().ok())
+            .and_then(|envelope| engine.open(&envelope))
             .ok_or_else(|| corrupt("a stored operation past a cutoff does not decode"))?;
         written_groups(engine, &operation.content, groups);
     }

@@ -29,9 +29,9 @@ use crate::manifest::vault::themes::BUILT_IN_THEMES;
 use crate::manifest::vault::{VAULT_DOMAINS, VAULT_MANIFEST};
 use crate::manifest::vault::{calendar, chat, notes, projects, quick_notes};
 use crate::manifest::{
-    Classification, Collation, ColumnSpec, ColumnType, Deletion, DerivedKey, DomainManifest,
-    GroupSpec, GroupStorage, KeyDerivedColumn, LocalColumn, MAX_TIMESTAMP_BYTES, Manifest,
-    MergeKind, OnDelete, OwnedBound, OwnedCodec, OwnedOrder, OwnedTable, ReferenceColumn,
+    Classification, Collation, ColumnSpec, ColumnType, DefaultField, Deletion, DerivedKey,
+    DomainManifest, GroupSpec, GroupStorage, KeyDerivedColumn, LocalColumn, MAX_TIMESTAMP_BYTES,
+    Manifest, MergeKind, OnDelete, OwnedBound, OwnedCodec, OwnedOrder, OwnedTable, ReferenceColumn,
     Resolution, RowKeyRule, RowRetention, SYNC_KEY_COLUMN, SYNC_LOCAL_TABLES, SYNC_TABLES,
     TableIdRange, TableSpec, TreeSpec, group_id, is_sql_literal,
 };
@@ -2929,12 +2929,12 @@ fn engine_construction_checks_adapters_both_ways() {
     );
 }
 
-/// Recorded manifests by version. Version 24 is the pre-user starting point: no release carries
-/// it, so its snapshot is rerecorded in place whenever the manifest changes, and fields may join
-/// existing groups or groups may change shape. Once a release carries a version, its snapshot
-/// never changes; a later version may only add tables and groups, loosen rules, or refuse values
-/// the schema could never store, and it records its own snapshot here. Operations of every
-/// recorded version validate against the current manifest.
+/// Recorded manifests by version, from the vault manifest's minimum on. A recorded snapshot never
+/// changes: every manifest change bumps the version and records its own snapshot here, even
+/// between releases, since development devices already sync. A later version may only add tables
+/// and groups, loosen rules, or refuse values the schema could never store; a group added to an
+/// existing table is declared in its history with its default. Operations of every recorded
+/// version validate against the current manifest.
 const RECORDED_MANIFESTS: &[(u16, &str)] = &[(24, include_str!("fixtures/vault_manifest_v24.txt"))];
 #[test]
 fn vault_manifest_changes_only_with_a_version_bump() {
@@ -2949,9 +2949,108 @@ fn vault_manifest_changes_only_with_a_version_bump() {
     assert_eq!(
         VAULT_MANIFEST.summary(),
         recorded.replace("\r\n", "\n"),
-        "the vault manifest changed: rerecord the snapshot in place for an unreleased version, or \
-         bump the version otherwise"
+        "the vault manifest changed: bump the version and record its snapshot"
     );
+}
+
+/// The groups each table carries in a recorded snapshot, by table id.
+fn recorded_groups(recorded: &str) -> BTreeMap<u16, BTreeSet<u8>> {
+    let mut groups: BTreeMap<u16, BTreeSet<u8>> = BTreeMap::new();
+    let mut table = None;
+    for line in recorded.lines() {
+        let first = |rest: &str| rest.split(' ').next().map(str::to_owned);
+        if let Some(rest) = line.strip_prefix("table ") {
+            let id = first(rest)
+                .and_then(|id| id.parse().ok())
+                .expect("a table id");
+            groups.entry(id).or_default();
+            table = Some(id);
+        } else if let Some(rest) = line.strip_prefix("  group ") {
+            let id = first(rest)
+                .and_then(|id| id.parse().ok())
+                .expect("a group id");
+            let table = table.expect("a group follows its table");
+            groups.entry(table).or_default().insert(id);
+        }
+    }
+    groups
+}
+
+#[test]
+fn groups_a_recorded_version_lacks_are_declared_additions() {
+    let manifest = &*VAULT_MANIFEST;
+    let versions: Vec<u16> = RECORDED_MANIFESTS
+        .iter()
+        .map(|(version, _)| *version)
+        .collect();
+    assert_eq!(
+        versions,
+        (manifest.minimum..=manifest.version).collect::<Vec<_>>(),
+        "record every manifest version from the minimum on"
+    );
+    for (version, recorded) in RECORDED_MANIFESTS {
+        let carried = recorded_groups(&recorded.replace("\r\n", "\n"));
+        for table in manifest.tables {
+            // A table a version lacks is created only by later operations.
+            let Some(groups) = carried.get(&table.id.0) else {
+                continue;
+            };
+            for group in table.groups {
+                if groups.contains(&group.id.get()) {
+                    continue;
+                }
+                assert!(
+                    manifest
+                        .added_since(table.id, group.id)
+                        .is_some_and(|since| since > *version),
+                    "{} group {} is missing from version {version}: declare it as an addition",
+                    table.name,
+                    group.id.get()
+                );
+            }
+        }
+    }
+}
+
+/// Checks that the default of every group `manifest` adds equals its column's SQL default, the
+/// value rows created before the group existed hold on the device that created them.
+pub(super) async fn assert_additions_match_sql_defaults(pool: &SqlitePool, manifest: &Manifest) {
+    for addition in manifest.additions {
+        let table = manifest
+            .table(addition.table)
+            .expect("an added group's table");
+        let group = table.group(addition.group).expect("an added group");
+        let columns: Vec<(String, Option<String>)> =
+            sqlx::query_as("SELECT name, dflt_value FROM pragma_table_info(?)")
+                .bind(table.name)
+                .fetch_all(pool)
+                .await
+                .unwrap();
+        for (column, default) in group.columns().iter().zip(addition.defaults) {
+            let declared = columns
+                .iter()
+                .find(|(name, _)| name == column.name)
+                .map(|(_, declared)| declared.clone())
+                .unwrap_or_else(|| panic!("{}.{} is in the schema", table.name, column.name));
+            let expected = match default {
+                DefaultField::Null => None,
+                DefaultField::Integer(value) => Some(value.to_string()),
+                DefaultField::Text(text) => Some(format!("'{}'", text.replace('\'', "''"))),
+            };
+            assert_eq!(
+                declared, expected,
+                "{}.{} default differs from its SQL default",
+                table.name, column.name
+            );
+        }
+    }
+}
+
+#[test]
+fn vault_group_additions_match_their_sql_defaults() {
+    block_on(async {
+        assert_additions_match_sql_defaults(&migrated_pool().await, &VAULT_MANIFEST).await;
+    });
 }
 
 #[test]

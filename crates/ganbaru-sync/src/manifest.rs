@@ -1,14 +1,13 @@
 //! The replication manifest: table classifications, field groups, and merge kinds.
 //!
 //! A manifest version fixes table ids, group ids, column membership, and value rules, and ids are
-//! never reused. Operations of every version from [`Manifest::minimum`] to the current one validate
-//! against the current manifest. A version never changes once recorded, released or not, since
-//! development devices already hold its operations: every change bumps the version. A later
-//! version may only add tables and groups or loosen rules; tightening a rule needs per-version
-//! validation first. A group added to an existing table is declared as a [`GroupAddition`] with a
-//! default, which fills it in creates sealed before it existed. A conformance test records each
-//! version's canonical [`Manifest::summary`], so a change to the summary fails until it records a
-//! new version.
+//! never reused. Operations of every version up to the current one validate against the current
+//! manifest. A version no release carries yet changes in place, tightening included, because no
+//! device outside development holds its operations. Once a release carries a version, it never
+//! changes, and a later version may only add tables and groups or loosen rules; tightening a rule
+//! then needs per-version validation first. A conformance test records each version's canonical
+//! [`Manifest::summary`], so a change to the summary fails until the recorded snapshot is updated
+//! (in place for an unreleased version, under a version bump otherwise).
 //!
 //! Each domain declares its tables in one [`DomainManifest`]; a manifest flattens a list of
 //! domains in dependency order.
@@ -20,7 +19,7 @@ use ganbaru_sync_contracts::bounds::MAX_BLOB_FIELD_BYTES;
 use ganbaru_sync_contracts::bounds::{
     MAX_ORDER_KEY_BYTES, MAX_ROW_KEY_BYTES, MAX_TEXT_FIELD_BYTES,
 };
-use ganbaru_sync_contracts::{Field, GroupId, GroupMask, TableId, VersionWindow};
+use ganbaru_sync_contracts::{GroupId, GroupMask, TableId, VersionWindow};
 
 use crate::assets::{AssetClass, LocalAssetColumn};
 use crate::domains::themes::is_theme_id;
@@ -1098,56 +1097,11 @@ impl TableSpec {
     }
 }
 
-/// A group a manifest version adds to a table an earlier version already carried.
-///
-/// An operation stamped before `since` never carries the group. When it creates a row, or adds a
-/// derived-key row again, every replica fills the group with its default before validating and
-/// merging, so the change still writes every group and every replica holds the same value.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct GroupAddition {
-    /// The table.
-    pub table: TableId,
-    /// The added group.
-    pub group: GroupId,
-    /// The first manifest version whose operations carry the group.
-    pub since: u16,
-    /// One value per column of the group, equal to the column's SQL default so rows that
-    /// existed before the migration hold the same value; owned tables start empty.
-    pub defaults: &'static [DefaultField],
-}
-
-/// The default of one column of an added group.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum DefaultField {
-    /// SQL null.
-    Null,
-    /// An integer.
-    Integer(i64),
-    /// Text.
-    Text(&'static str),
-}
-
-impl DefaultField {
-    /// The operation field holding this default.
-    pub fn field(self) -> Field {
-        match self {
-            Self::Null => Field::Null,
-            Self::Integer(value) => Field::Integer(value),
-            Self::Text(text) => Field::Text(text.to_string()),
-        }
-    }
-}
-
 /// A manifest version.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Manifest {
     /// Manifest version carried in operation headers.
     pub version: u16,
-    /// The oldest manifest version whose operations this build applies. Operations of an older
-    /// version are invalid.
-    pub minimum: u16,
-    /// Groups added after the version that introduced their table, in table and group order.
-    pub additions: &'static [GroupAddition],
     /// Domains in dependency order.
     pub domains: &'static [&'static DomainManifest],
     /// Replicated tables of every domain in dependency order (see [`order`]).
@@ -1166,56 +1120,13 @@ pub struct Manifest {
 }
 
 impl Manifest {
-    /// The manifest versions this build applies: every version from its minimum to its own,
-    /// since a manifest only adds tables and groups, and an older operation names a subset of
-    /// them.
+    /// The manifest versions this build applies: every version from 1 to its own, since a
+    /// manifest only adds tables and fields, and an older operation names a subset of them.
     pub const fn window(&self) -> VersionWindow {
         VersionWindow {
-            minimum: self.minimum,
+            minimum: 1,
             current: self.version,
         }
-    }
-
-    /// The same manifest applying operations from version `minimum` on, with `additions` as
-    /// its group history.
-    pub fn with_history(self, minimum: u16, additions: &'static [GroupAddition]) -> Self {
-        Self {
-            minimum,
-            additions,
-            ..self
-        }
-    }
-
-    /// The version that added `group` to `table`, when a later version than the table's first
-    /// added it.
-    pub fn added_since(&self, table: TableId, group: GroupId) -> Option<u16> {
-        self.additions
-            .iter()
-            .find(|addition| addition.table == table && addition.group == group)
-            .map(|addition| addition.since)
-    }
-
-    /// Groups of `table` that operations stamped `version` never carry.
-    pub fn later_groups(
-        &self,
-        table: TableId,
-        version: u16,
-    ) -> impl Iterator<Item = &'static GroupAddition> {
-        self.additions
-            .iter()
-            .filter(move |addition| addition.table == table && addition.since > version)
-    }
-
-    /// Every group of `table` an operation stamped `version` carries.
-    pub fn full_mask_at(&self, table: &TableSpec, version: u16) -> GroupMask {
-        table
-            .groups
-            .iter()
-            .filter(|group| {
-                self.added_since(table.id, group.id)
-                    .is_none_or(|since| since <= version)
-            })
-            .fold(GroupMask::EMPTY, |mask, group| mask.union(group.mask()))
     }
 
     /// The manifest of a domain list. The flattened lists are allocated once and live for the
@@ -1252,8 +1163,6 @@ impl Manifest {
             .collect();
         Self {
             version,
-            minimum: 1,
-            additions: &[],
             domains,
             tables: leak(tables),
             derived: leak(derived),

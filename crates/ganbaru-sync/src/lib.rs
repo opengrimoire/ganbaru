@@ -70,7 +70,6 @@ mod sql;
 mod status;
 mod store;
 mod tree;
-mod upgrade;
 mod validate;
 mod visibility;
 mod withheld;
@@ -211,8 +210,6 @@ pub struct Engine {
     bodies: hydrate::BodyCache,
     /// The component of every table, see [`Manifest::reference_components`].
     components: BTreeMap<TableId, TableId>,
-    /// The default value of every group the manifest history adds, see [`upgrade`].
-    defaults: upgrade::Defaults,
 }
 
 impl Engine {
@@ -283,17 +280,14 @@ impl Engine {
                 )));
             }
         }
-        let mut engine = Self {
+        Ok(Self {
             manifest,
             adapters,
             hooks,
             enrolled: authorization::EnrolledCache::default(),
             bodies: hydrate::BodyCache::default(),
             components: manifest.reference_components(),
-            defaults: upgrade::Defaults::new(),
-        };
-        engine.defaults = upgrade::defaults(&engine)?;
-        Ok(engine)
+        })
     }
 
     /// Whether two replicated tables share a reference component.

@@ -205,7 +205,7 @@ impl Engine {
             for lane in &mut lanes {
                 while visited < batch_ops && lane.next <= lane.through {
                     let take = (lane.through - lane.next + 1).min((batch_ops - visited) as u64);
-                    let done = compact_range(self, &mut tx, ctx.space, lane, take, &mut report).await?;
+                    let done = compact_range(&mut tx, ctx.space, lane, take, &mut report).await?;
                     visited += done;
                 }
                 if visited >= batch_ops {
@@ -252,7 +252,6 @@ async fn lanes(
 /// Compacts up to `take` operations of a lane from its next sequence and advances its
 /// `compacted_seq`. Returns how many operations it visited.
 async fn compact_range(
-    engine: &Engine,
     conn: &mut SqliteConnection,
     space: SpaceId,
     lane: &mut Lane,
@@ -283,7 +282,7 @@ async fn compact_range(
             ));
         }
         let envelope: Vec<u8> = row.try_get(3)?;
-        report.hydrated += hydrate_versions(engine, conn, lane.writer, seq, &envelope).await?;
+        report.hydrated += hydrate_versions(conn, lane.writer, seq, &envelope).await?;
         let kind: i64 = row.try_get(1)?;
         if compactable(kind) {
             sqlx::query(
@@ -321,7 +320,6 @@ fn compactable(kind: i64) -> bool {
 /// Stores back every elided version operation `(writer, seq)` wrote, from its body. Returns how
 /// many it stored.
 async fn hydrate_versions(
-    engine: &Engine,
     conn: &mut SqliteConnection,
     writer: WriterId,
     seq: Seq,
@@ -334,7 +332,7 @@ async fn hydrate_versions(
     }
     let operation = Envelope::decode(envelope)
         .ok()
-        .and_then(|envelope| engine.open(&envelope))
+        .and_then(|envelope| envelope.operation().ok())
         .ok_or_else(|| corrupt("an applied operation does not decode"))?;
     let Content::Changes(changes) = operation.content else {
         return Ok(0);

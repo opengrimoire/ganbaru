@@ -544,7 +544,7 @@ impl Engine {
             let Ok(envelope) = Envelope::decode(bytes) else {
                 continue;
             };
-            let Some(operation) = self.open(&envelope) else {
+            let Ok(operation) = envelope.operation() else {
                 continue;
             };
             let Content::Changes(changes) = &operation.content else {

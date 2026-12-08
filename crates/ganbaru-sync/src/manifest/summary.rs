@@ -19,17 +19,6 @@ impl Manifest {
     pub fn summary(&self) -> String {
         let mut text = String::new();
         let _ = writeln!(text, "manifest {}", self.version);
-        let _ = writeln!(text, "minimum {}", self.minimum);
-        for addition in self.additions {
-            let _ = writeln!(
-                text,
-                "addition table {} group {} since {} defaults {:?}",
-                addition.table.0,
-                addition.group.get(),
-                addition.since,
-                addition.defaults
-            );
-        }
         for table in self.tables {
             let _ = writeln!(
                 text,

@@ -868,13 +868,16 @@
           ? t("calendar.eventPanel.actionDelete")
           : t("calendar.eventPanel.actionRemove"),
   );
-  const armedDeleteLabel = $derived.by(() => {
-    const shortcut = formatShortcut("Mod + D");
+  /** Names the armed delete action; the touch sheet leaves out the keyboard shortcut. */
+  function armedDeleteText(shortcut?: string): string {
     if (deleteEndsEvent) return t("calendar.eventPanel.pressAgainToEndEvent", shortcut);
     if (deleteAction === "archive") return t("calendar.eventPanel.pressAgainToArchive", shortcut);
     if (deleteAction === "mixed") return t("calendar.eventPanel.pressAgainToRemove", shortcut);
     return t("calendar.eventPanel.pressAgainToDelete", shortcut);
-  });
+  }
+  const armedDeleteLabel = $derived(armedDeleteText(formatShortcut("Mod + D")));
+  const mobileArmedDeleteLabel = $derived(armedDeleteText());
+  const mobileDeleteArmed = $derived(actions.deleteArmed && (!deleteEndsEvent || inlineEndEventConfirm));
   let scopeFocusIndex = $state(0);
   let metadataFocusIndex = $state(0);
   const metadataItemCount = $derived(showHeavySections ? 3 : 2);
@@ -1057,22 +1060,15 @@
         <div class="flex-1"></div>
         {#if mode === "edit" && (onDelete || onEndEvent) && event
           && !(readOnly && !allowPomodoroWhenReadOnly && !allowDeleteWhenReadOnly)}
-          {@const deleteArmed = actions.deleteArmed && (!deleteEndsEvent || inlineEndEventConfirm)}
           <button
             type="button"
             data-event-panel-delete-action
-            onclick={() => (deleteArmed ? actions.confirmArmedDelete() : actions.armOrConfirmDelete())}
+            onclick={() => (mobileDeleteArmed ? actions.confirmArmedDelete() : actions.armOrConfirmDelete())}
             disabled={deleteControlsDisabled}
-            aria-label={deleteArmed ? armedDeleteLabel : deleteActionLabel}
-            class={cn(
-              "readonly-interactive flex h-12 shrink-0 items-center justify-center",
-              deleteArmed ? "px-1" : "w-12 rounded-floating-item text-muted-foreground active:bg-accent",
-            )}
+            aria-label={mobileDeleteArmed ? mobileArmedDeleteLabel : deleteActionLabel}
+            class="readonly-interactive flex size-12 shrink-0 items-center justify-center rounded-floating-item text-muted-foreground active:bg-accent"
           >
-            <span class={cn(
-              "flex items-center gap-2",
-              deleteArmed && "rounded-floating-item bg-action-danger-armed px-3 py-2 text-[0.866667rem] text-action-danger-armed-foreground",
-            )}>
+            <span class="flex items-center">
               {#if deleteEndsEvent}
                 <Scissors size={18} strokeWidth={1.8} aria-hidden="true" />
               {:else if deleteAction === "archive"}
@@ -1080,11 +1076,22 @@
               {:else}
                 <Trash2 size={18} strokeWidth={1.8} aria-hidden="true" />
               {/if}
-              {#if deleteArmed}<span>{armedDeleteLabel}</span>{/if}
             </span>
           </button>
         {/if}
-        {#if readOnly && !allowPomodoroWhenReadOnly}
+        {#if mobileDeleteArmed && mode === "edit" && (onDelete || onEndEvent) && event}
+          <!-- An armed delete takes the Save pill's place, so the second press lands where the eye already is. -->
+          <button
+            type="button"
+            onclick={() => actions.confirmArmedDelete()}
+            disabled={deleteControlsDisabled}
+            class="readonly-interactive flex h-12 shrink-0 items-center pl-1 pr-3"
+          >
+            <span class="flex h-(--sheet-pill-height) items-center rounded-full bg-action-danger-armed px-6 text-[0.866667rem] font-medium text-action-danger-armed-foreground">
+              {mobileArmedDeleteLabel}
+            </span>
+          </button>
+        {:else if readOnly && !allowPomodoroWhenReadOnly}
           <!-- A read-only event keeps the Save pill in place, naming why it cannot save. -->
           <div class="flex h-12 shrink-0 items-center pl-1 pr-3">
             <span

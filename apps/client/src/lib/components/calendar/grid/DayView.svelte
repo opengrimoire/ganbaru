@@ -95,6 +95,7 @@
   const EMPTY_POSITIONED: PositionedEvent[] = [];
 
   let scrollContainer: HTMLDivElement | undefined = $state();
+  let scrollContent: HTMLElement | undefined = $state();
   let wheelCooldown = false;
   let ready = $state(false);
   let stickyHeaderHeight = $state(0);
@@ -176,6 +177,21 @@
   $effect(() => { void anchorDate; allDayExpanded = false; });
 
   let allDayOverlayHeight = $state(0);
+  let headerRow: HTMLElement | undefined = $state();
+  let allDayBanner: HTMLElement | undefined = $state();
+
+  /**
+   * Measures the header and all-day rows now instead of waiting for their resize observers, so the
+   * scroll area has its final size before the first scroll and a position near the bottom is not
+   * clamped short, as in a neighbor period a swipe mounts.
+   */
+  function measureHeaderNow(): void {
+    stickyHeaderHeight = headerRow?.offsetHeight ?? 0;
+    allDayOverlayHeight = allDayBanner?.offsetHeight ?? 0;
+    // The template applies these sizes only at the next update, after the first scroll.
+    if (scrollContainer) scrollContainer.style.top = `${stickyHeaderHeight}px`;
+    if (scrollContent) scrollContent.style.height = `calc(${allDayOverlayHeight}px + 24 * var(--hour-h) * 1px)`;
+  }
   $effect(() => { if (allDayEvents.length === 0) allDayOverlayHeight = 0; });
   const gutterTopHeight = $derived(stickyHeaderHeight);
   const timezoneCount = $derived(Math.max(1, timezones.length));
@@ -238,6 +254,7 @@
       // Register scroll container so buttons/keyboard can animate
       if (!peek) calendarZoom.registerScrollContainer(scrollContainer, 0);
 
+      measureHeaderNow();
       const hourHeight = calendarZoom.hourHeight;
       if (initialScrollMinute >= 0) {
         scrollContainer.scrollTop = scrollTopForMinute(initialScrollMinute, hourHeight);
@@ -382,6 +399,7 @@
     <!-- Header row -->
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div
+      bind:this={headerRow}
       bind:offsetHeight={stickyHeaderHeight}
       class="grid {allDayEvents.length === 0 ? 'border-b border-sidebar' : ''}"
       onwheel={handleHeaderWheel}
@@ -442,6 +460,7 @@
     {#if allDayEvents.length > 0}
     <!-- All-day banner -->
     <div
+      bind:this={allDayBanner}
       bind:offsetHeight={allDayOverlayHeight}
       class="grid border-b border-sidebar"
       onwheel={scrollTimelineByWheel}
@@ -492,7 +511,7 @@
     class="hide-scrollbar absolute inset-x-0 bottom-0 overflow-y-auto overflow-x-hidden"
     style="top: {gutterTopHeight}px; --hour-h: {calendarZoom.hourHeight}; background-color: var(--cal-bg);"
   >
-    <div class="relative" style="height: calc({allDayOverlayHeight}px + 24 * var(--hour-h) * 1px);">
+    <div bind:this={scrollContent} class="relative" style="height: calc({allDayOverlayHeight}px + 24 * var(--hour-h) * 1px);">
     <div
       class="absolute inset-x-0 top-0 grid"
       style="grid-template-columns: {gridCols}; transform: translateY({allDayOverlayHeight}px);"

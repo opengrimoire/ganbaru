@@ -389,7 +389,7 @@
 
   /** A tag bar chip, sized as the tag bar draws it on each shell. */
   const CHIP_CLASS = mobileShell
-    ? "relative flex min-h-12 max-w-40 shrink-0 items-center rounded-xl px-4 text-sm"
+    ? "relative flex h-9 max-w-40 shrink-0 items-center rounded-lg px-3.5 text-sm"
     : "relative flex h-7 max-w-32 shrink-0 items-center rounded-md px-2.5 text-xs";
 
   const composerColors = $derived.by(() => {
@@ -556,7 +556,7 @@
           <!-- The tag bar: All, the tags, and Add tag. -->
           <div
             bind:this={tagRow}
-            class={mobileShell ? "relative flex min-h-12 w-full min-w-0 items-center gap-1" : "relative flex min-w-0 flex-1 items-center gap-1"}
+            class={mobileShell ? "relative flex min-h-11 w-full min-w-0 items-center gap-1" : "relative flex min-w-0 flex-1 items-center gap-1"}
           >
             <span
               bind:this={allChip}
@@ -586,7 +586,7 @@
             <span
               bind:this={addTag}
               class={cn(
-                mobileShell ? "flex min-h-12 shrink-0 items-center gap-1 rounded-xl px-4 text-sm" : "flex h-7 shrink-0 items-center gap-1 rounded-md px-2 text-xs",
+                mobileShell ? "flex h-9 shrink-0 items-center gap-1 rounded-lg px-3.5 text-sm" : "flex h-7 shrink-0 items-center gap-1 rounded-md px-2 text-xs",
                 hovered("add-tag") ? "bg-accent text-foreground" : "text-muted-foreground",
               )}
               data-scene-hover="add-tag"

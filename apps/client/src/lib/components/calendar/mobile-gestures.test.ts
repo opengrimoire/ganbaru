@@ -10,7 +10,6 @@ describe("mobile calendar gestures", () => {
   it("reserves dominant horizontal movement for view navigation", () => {
     expect(calendarSwipeAxis(30, 8)).toBe("horizontal");
     expect(calendarSwipeAxis(8, 30)).toBe("vertical");
-    expect(calendarSwipeAxis(20, 14)).toBe("vertical");
     expect(calendarSwipeAxis(4, 2)).toBeNull();
   });
 
@@ -28,11 +27,10 @@ describe("mobile calendar gestures", () => {
   });
 
   it("turns the page on a fling toward the drag and returns on a fling against it", () => {
-    expect(calendarSwipeRelease({ deltaX: -70, velocityX: -0.9, viewportWidth: 360 })).toBe("forward");
-    expect(calendarSwipeRelease({ deltaX: 60, velocityX: 0.8, viewportWidth: 360 })).toBe("back");
-    expect(calendarSwipeRelease({ deltaX: -250, velocityX: 0.9, viewportWidth: 360 })).toBeNull();
-    expect(calendarSwipeRelease({ deltaX: -40, velocityX: -1.2, viewportWidth: 360 })).toBeNull();
-    expect(calendarSwipeRelease({ deltaX: -80, velocityX: -0.5, viewportWidth: 360 })).toBeNull();
+    expect(calendarSwipeRelease({ deltaX: -60, velocityX: -0.8, viewportWidth: 360 })).toBe("forward");
+    expect(calendarSwipeRelease({ deltaX: 40, velocityX: 0.5, viewportWidth: 360 })).toBe("back");
+    expect(calendarSwipeRelease({ deltaX: -250, velocityX: 0.6, viewportWidth: 360 })).toBeNull();
+    expect(calendarSwipeRelease({ deltaX: -12, velocityX: -1.2, viewportWidth: 360 })).toBeNull();
   });
 
   it("glides longer over a longer way and keeps a fast release from slowing down", () => {

@@ -3,14 +3,12 @@ import { touchMovedBeyondSlop } from "$lib/utils/touch-hold";
 export type CalendarSwipeAxis = "horizontal" | "vertical" | null;
 export type CalendarSwipeDirection = "back" | "forward";
 
-/** How much a stroke must favor the horizontal before it moves the view instead of scrolling. */
-const SWIPE_AXIS_RATIO = 1.7;
 /** Share of the view width the finger must carry the neighbor period past to keep it on release. */
 const SWIPE_COMMIT_FRACTION = 0.5;
 /** Release speed, in pixels per millisecond, that reads as a fling. */
-const SWIPE_FLING_VELOCITY = 0.7;
+const SWIPE_FLING_VELOCITY = 0.4;
 /** Travel a fling needs, so a twitch at the start of a vertical scroll never turns the page. */
-const SWIPE_FLING_MIN_PX = 56;
+const SWIPE_FLING_MIN_PX = 24;
 /** Settle duration bounds: short hops stay quick, full-width settles stay readable. */
 const SWIPE_SETTLE_MIN_MS = 180;
 const SWIPE_SETTLE_MAX_MS = 340;
@@ -36,7 +34,7 @@ export interface CalendarSwipeSettleInput {
 
 export function calendarSwipeAxis(deltaX: number, deltaY: number): CalendarSwipeAxis {
   if (!touchMovedBeyondSlop(deltaX, deltaY)) return null;
-  return Math.abs(deltaX) > Math.abs(deltaY) * SWIPE_AXIS_RATIO ? "horizontal" : "vertical";
+  return Math.abs(deltaX) > Math.abs(deltaY) * 1.15 ? "horizontal" : "vertical";
 }
 
 export function calendarSwipeDirection(deltaX: number): CalendarSwipeDirection | null {

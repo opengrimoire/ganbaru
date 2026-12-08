@@ -498,9 +498,7 @@
     const hourHeight = getRenderedHourHeight();
     const rawMinute = (offsetY / hourHeight) * 60;
     const clickMinute = snapSimpleClickStartMinute(rawMinute);
-    const selectionMinute = clampMinute(snapToGrid(rawMinute, calendarZoom.gridMinutes));
-
-    return { selectionMinute, clickMinute };
+    return { pressMinute: rawMinute, clickMinute };
   }
 
   function updateHoverStateFromClientPoint(

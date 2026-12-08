@@ -9,6 +9,7 @@ import {
   durationMinutes,
   minuteOffsetToDateStr,
   parseCalendarDate,
+  createSelectionRange,
 } from "$lib/calendar/utils";
 import { useCalendarZoom } from "$lib/stores/calendar-zoom.svelte";
 import { isPendingCreateEventId, PENDING_CREATE_ID } from "$lib/components/calendar/display-events";
@@ -44,12 +45,13 @@ const AUTO_SCROLL_ZONE = 48; // px from edge to start scrolling
 const AUTO_SCROLL_MAX_SPEED = 12; // px per frame at the very edge
 /** Length of an event created with a single click or tap, or with the mobile create button. */
 export const DEFAULT_CLICK_EVENT_MINUTES = 60;
-const CREATE_HOLD_PREVIEW_DELAY_MS = 160;
 const CREATE_DRAG_THRESHOLD_PX = 3;
 const EVENT_DRAG_THRESHOLD_PX = 3;
 
 export interface CreateStartTiming {
-  selectionMinute: number;
+  /** Minute the press landed on, unsnapped; a drag selects from its grid slot. */
+  pressMinute: number;
+  /** Minute a plain click creates its event at. */
   clickMinute: number;
 }
 
@@ -82,7 +84,6 @@ export function createTimedEventDragController(config: TimedEventDragControllerC
   // The grabbed event shows its contour from pointer down until its update settles.
   const grabbingId = $derived(gestureDrag(gesture)?.eventId ?? null);
   let _didDrag = $state(false); // Suppress click after drag
-  let createHoldTimer = 0;
 
   // Track latest pointer position for scroll-triggered updates and auto-scroll
   let lastPointerEvent: PointerEvent | null = null;
@@ -178,13 +179,6 @@ export function createTimedEventDragController(config: TimedEventDragControllerC
     if (scrollUpdateRaf) {
       cancelAnimationFrame(scrollUpdateRaf);
       scrollUpdateRaf = 0;
-    }
-  }
-
-  function clearCreateHoldTimer() {
-    if (createHoldTimer) {
-      clearTimeout(createHoldTimer);
-      createHoldTimer = 0;
     }
   }
 
@@ -522,7 +516,7 @@ export function createTimedEventDragController(config: TimedEventDragControllerC
       type: "createPressed",
       create: {
         dateStr,
-        anchorMinute: Math.round(timing.selectionMinute),
+        pressMinute: timing.pressMinute,
         clickStartMinute: Math.round(timing.clickMinute),
         columnEl,
         pointerStartX: e.clientX,
@@ -535,12 +529,8 @@ export function createTimedEventDragController(config: TimedEventDragControllerC
     window.addEventListener("pointermove", handleCreateMove);
     window.addEventListener("pointerup", handleCreateEnd);
     window.addEventListener("pointercancel", handleCreateCancel);
+    // A press that never moves stays a click however long it lasts, so it creates the default-length event.
     if (selectImmediately) enterCreateSelection();
-    else {
-      createHoldTimer = window.setTimeout(() => {
-        enterCreateSelection();
-      }, CREATE_HOLD_PREVIEW_DELAY_MS);
-    }
     return true;
   }
 
@@ -548,11 +538,10 @@ export function createTimedEventDragController(config: TimedEventDragControllerC
     if (gesture.phase !== "createPending") return;
     const { create } = gesture;
 
-    clearCreateHoldTimer();
-    const snap = calendarZoom.gridMinutes;
+    const range = createSelectionRange(create.pressMinute, create.pressMinute, calendarZoom.gridMinutes);
     dispatch({
       type: "createPreviewed",
-      preview: buildPreview(create.dateStr, create.anchorMinute, Math.min(create.anchorMinute + snap, 1440)),
+      preview: buildPreview(create.dateStr, range.startMinute, range.endMinute),
     });
     startScrollDrivenUpdates();
     startAutoScroll();
@@ -565,17 +554,12 @@ export function createTimedEventDragController(config: TimedEventDragControllerC
     const hourHeight = config.hourHeight();
     const rect = create.columnEl.getBoundingClientRect();
     const offsetY = lastPointerEvent.clientY - rect.top;
-    const cursorMinute = clampMinute(snapToGrid((offsetY / hourHeight) * 60, calendarZoom.gridMinutes));
-
-    const anchor = create.anchorMinute;
-    let startMinute = Math.min(anchor, cursorMinute);
-    let endMinute = Math.max(anchor, cursorMinute);
-    const snap = calendarZoom.gridMinutes;
-    if (endMinute - startMinute < snap) endMinute = startMinute + snap;
+    const pointerMinute = (offsetY / hourHeight) * 60;
+    const range = createSelectionRange(create.pressMinute, pointerMinute, calendarZoom.gridMinutes);
 
     dispatch({
       type: "createPreviewed",
-      preview: buildPreview(create.dateStr, startMinute, clampMinute(endMinute)),
+      preview: buildPreview(create.dateStr, range.startMinute, range.endMinute),
     });
   }
 
@@ -613,7 +597,6 @@ export function createTimedEventDragController(config: TimedEventDragControllerC
     window.removeEventListener("pointermove", handleCreateMove);
     window.removeEventListener("pointerup", handleCreateEnd);
     window.removeEventListener("pointercancel", handleCreateCancel);
-    clearCreateHoldTimer();
     stopAutoScroll();
     stopScrollDrivenUpdates();
     unlockCursor();

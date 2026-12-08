@@ -18,7 +18,7 @@ The [Calendar schema](../../data/schema/calendar.md) owns storage and limits. Th
 
 ## Create and edit flow
 
-Clicking or dragging an empty time range creates a draft and opens the event panel. A new all-day event starts from a date selection. The draft may remain untitled.
+Clicking an empty time slot creates a one-hour draft, however long the press lasts; dragging selects from the grid slot under the press through the slot under the pointer. Either opens the event panel. A new all-day event starts from a date selection. The draft may remain untitled.
 
 The panel groups time, calendar, project, focus, music, meeting, description, recurrence, and notification controls without requiring every group for a simple event. Save validates one coherent draft. A save that leaves an event with both a meeting and automatic music or soundscape, where it did not have both before, asks for confirmation because others may hear the playback during the call. Closing a dirty panel asks for discard confirmation. Recurring events use the scoped behavior in [Recurrence editing](recurrence-editing.md).
 

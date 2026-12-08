@@ -3,8 +3,8 @@ import type { DragState, PositionedEvent } from "$lib/calendar/types";
 /** Where a create-by-drag began in a day column. */
 export interface CreateGestureOrigin {
   dateStr: string;
-  /** Minute the selection grows from. */
-  anchorMinute: number;
+  /** Minute the press landed on, unsnapped; the selection grows from its grid slot. */
+  pressMinute: number;
   /** Minute a plain click creates its event at. */
   clickStartMinute: number;
   columnEl: HTMLElement;

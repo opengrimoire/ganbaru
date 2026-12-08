@@ -1055,57 +1055,62 @@
           <X size={22} aria-hidden="true" />
         </button>
         <div class="flex-1"></div>
-        {#if readOnly
-          && !allowPomodoroWhenReadOnly
-          && !(allowDeleteWhenReadOnly && mode === "edit" && (onDelete || onEndEvent) && event)}
-          <span class="px-3 text-[0.8rem] text-muted-foreground/70">{t("calendar.eventPanel.readOnly")}</span>
+        {#if mode === "edit" && (onDelete || onEndEvent) && event
+          && !(readOnly && !allowPomodoroWhenReadOnly && !allowDeleteWhenReadOnly)}
+          {@const deleteArmed = actions.deleteArmed && (!deleteEndsEvent || inlineEndEventConfirm)}
+          <button
+            type="button"
+            data-event-panel-delete-action
+            onclick={() => (deleteArmed ? actions.confirmArmedDelete() : actions.armOrConfirmDelete())}
+            disabled={deleteControlsDisabled}
+            aria-label={deleteArmed ? armedDeleteLabel : deleteActionLabel}
+            class={cn(
+              "readonly-interactive flex h-12 shrink-0 items-center justify-center",
+              deleteArmed ? "px-1" : "w-12 rounded-floating-item text-muted-foreground active:bg-accent",
+            )}
+          >
+            <span class={cn(
+              "flex items-center gap-2",
+              deleteArmed && "rounded-floating-item bg-action-danger-armed px-3 py-2 text-[0.866667rem] text-action-danger-armed-foreground",
+            )}>
+              {#if deleteEndsEvent}
+                <Scissors size={18} strokeWidth={1.8} aria-hidden="true" />
+              {:else if deleteAction === "archive"}
+                <Archive size={18} strokeWidth={1.8} aria-hidden="true" />
+              {:else}
+                <Trash2 size={18} strokeWidth={1.8} aria-hidden="true" />
+              {/if}
+              {#if deleteArmed}<span>{armedDeleteLabel}</span>{/if}
+            </span>
+          </button>
+        {/if}
+        {#if readOnly && !allowPomodoroWhenReadOnly}
+          <!-- A read-only event keeps the Save pill in place, naming why it cannot save. -->
+          <div class="flex h-12 shrink-0 items-center pl-1 pr-3">
+            <span
+              class="flex h-(--sheet-pill-height) items-center rounded-full px-6 text-[0.866667rem] font-medium text-muted-foreground"
+              style:background-color="var(--panel-contrast)"
+            >
+              {t("calendar.eventPanel.readOnly")}
+            </span>
+          </div>
         {:else}
-          {#if mode === "edit" && (onDelete || onEndEvent) && event}
-            {@const deleteArmed = actions.deleteArmed && (!deleteEndsEvent || inlineEndEventConfirm)}
-            <button
-              type="button"
-              data-event-panel-delete-action
-              onclick={() => (deleteArmed ? actions.confirmArmedDelete() : actions.armOrConfirmDelete())}
-              disabled={deleteControlsDisabled}
-              aria-label={deleteArmed ? armedDeleteLabel : deleteActionLabel}
+          <button
+            type="button"
+            onclick={handleSave}
+            disabled={saveControlsDisabled}
+            class={cn("flex h-12 shrink-0 items-center pl-1 pr-3", pomodoroReadOnlyInteractive && "readonly-interactive")}
+          >
+            <span
               class={cn(
-                "readonly-interactive flex h-12 shrink-0 items-center justify-center",
-                deleteArmed ? "px-1" : "w-12 rounded-floating-item text-muted-foreground active:bg-accent",
+                "flex h-(--sheet-pill-height) items-center rounded-full px-6 text-[0.866667rem] font-medium transition-colors",
+                saveReady ? "bg-foreground text-background" : "text-muted-foreground",
               )}
+              style:background-color={saveReady ? undefined : "var(--panel-contrast)"}
             >
-              <span class={cn(
-                "flex items-center gap-2",
-                deleteArmed && "rounded-floating-item bg-action-danger-armed px-3 py-2 text-[0.866667rem] text-action-danger-armed-foreground",
-              )}>
-                {#if deleteEndsEvent}
-                  <Scissors size={18} strokeWidth={1.8} aria-hidden="true" />
-                {:else if deleteAction === "archive"}
-                  <Archive size={18} strokeWidth={1.8} aria-hidden="true" />
-                {:else}
-                  <Trash2 size={18} strokeWidth={1.8} aria-hidden="true" />
-                {/if}
-                {#if deleteArmed}<span>{armedDeleteLabel}</span>{/if}
-              </span>
-            </button>
-          {/if}
-          {#if !(readOnly && !allowPomodoroWhenReadOnly)}
-            <button
-              type="button"
-              onclick={handleSave}
-              disabled={saveControlsDisabled}
-              class={cn("flex h-12 shrink-0 items-center pl-1 pr-3", pomodoroReadOnlyInteractive && "readonly-interactive")}
-            >
-              <span
-                class={cn(
-                  "flex h-(--sheet-pill-height) items-center rounded-full px-6 text-[0.866667rem] font-medium transition-colors",
-                  saveReady ? "bg-foreground text-background" : "text-muted-foreground",
-                )}
-                style:background-color={saveReady ? undefined : "var(--panel-contrast)"}
-              >
-                {t("common.save")}
-              </span>
-            </button>
-          {/if}
+              {t("common.save")}
+            </span>
+          </button>
         {/if}
       </div>
     </div>

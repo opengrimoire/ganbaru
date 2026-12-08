@@ -335,8 +335,24 @@
     <div class="flex-1"></div>
   {/if}
 
+  <!-- Phones keep Today beside the date controls, ahead of the view selector. -->
+  {#snippet todayButton()}
+    <button
+      data-calendar-mobile-fixed={mobileLayout || undefined}
+      onclick={() => onNavigate("today")}
+      disabled={isOnToday}
+      class="flex shrink-0 items-center justify-center transition-colors {mobileLayout ? 'mobile-chrome-button w-(--mobile-chrome-column)' : 'ml-1 h-7 w-7 rounded-md'} {isOnToday
+        ? 'text-muted-foreground/30 cursor-default'
+        : 'text-foreground hover:bg-accent'}"
+      title={t("calendar.toolbar.goToToday", shortcutTitle(todayShortcuts))}
+    >
+      <RotateCcw size={13} />
+    </button>
+  {/snippet}
+
   <!-- View selector -->
   {#if mobileLayout}
+  {@render todayButton()}
   <div data-calendar-mobile-fixed class="relative shrink-0">
     <button
       type="button"
@@ -441,18 +457,7 @@
   </div>
   {/if}
 
-  <!-- Today button -->
-  <button
-    data-calendar-mobile-fixed={mobileLayout || undefined}
-    onclick={() => onNavigate("today")}
-    disabled={isOnToday}
-    class="flex shrink-0 items-center justify-center transition-colors {mobileLayout ? 'mobile-chrome-button w-(--mobile-chrome-column)' : 'ml-1 h-7 w-7 rounded-md'} {isOnToday
-      ? 'text-muted-foreground/30 cursor-default'
-      : 'text-foreground hover:bg-accent'}"
-    title={t("calendar.toolbar.goToToday", shortcutTitle(todayShortcuts))}
-  >
-    <RotateCcw size={13} />
-  </button>
+  {#if !mobileLayout}{@render todayButton()}{/if}
 
   <!-- Calendar account picker -->
   <div data-calendar-mobile-fixed={mobileLayout || undefined} class="relative shrink-0 {mobileLayout ? '' : 'ml-1'}">

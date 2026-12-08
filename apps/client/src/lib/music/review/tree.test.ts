@@ -172,6 +172,26 @@ describe("music review tree", () => {
     expect(folderResult.matchCount).toBe(3);
     expect(folderResult.rows.map((row) => row.kind === "folder" ? row.node.name : row.item.id))
       .toEqual(["Music", "Games", "Nier", "ending", "Disc 1", "theme"]);
-    expect(searchMusicReviewTree(tree, "missing")).toEqual({ rows: [], matchCount: 0 });
+    expect(folderResult.matchingItemIds.get("review-folder:Games")).toEqual(["ending", "theme"]);
+    const missing = searchMusicReviewTree(tree, "missing");
+    expect(missing.rows).toEqual([]);
+    expect(missing.matchCount).toBe(0);
+    expect(missing.matchingItemIds.size).toBe(0);
+  });
+
+  it("collects only matching tracks for folders shown as search context", () => {
+    const tree = buildMusicReviewTree([
+      item("opening-1", "Anime/Opening 1.flac"),
+      item("ending-1", "Anime/Ending 1.flac"),
+      item("opening-2", "Anime/Season 2/Opening 2.flac"),
+      item("insert", "Anime/Season 2/Insert.flac"),
+    ]);
+
+    const result = searchMusicReviewTree(tree, "opening");
+
+    expect(result.matchingItemIds.get("review-root:local")).toEqual(["opening-1", "opening-2"]);
+    expect(result.matchingItemIds.get("review-folder:Anime")).toEqual(["opening-1", "opening-2"]);
+    expect(result.matchingItemIds.get("review-folder:Anime/Season 2")).toEqual(["opening-2"]);
+    expect(tree[0]?.itemIds).toHaveLength(4);
   });
 });

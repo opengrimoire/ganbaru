@@ -533,6 +533,7 @@
       use:measure={note.id}
       class={`absolute left-0 top-0 will-change-transform ${drag?.noteId === note.id ? "cursor-grabbing opacity-95 shadow-2xl" : settling?.noteId === note.id ? "quick-note-drop-settling opacity-95 shadow-2xl" : reorderable ? "cursor-grab" : ""} ${(animateLayout || drag) && drag?.noteId !== note.id && settling?.noteId !== note.id && handoffId !== note.id ? "motion-safe:transition-transform motion-safe:duration-200 motion-safe:ease-out" : ""} ${selectedIds.has(note.id) ? "rounded-xl outline-2 outline-offset-2 outline-primary" : ""}`}
       data-quick-note-id={note.id}
+      data-quick-note-dragged={suppressClickFor === note.id || undefined}
       style={wrapperStyle(note.id, position)}
       role="listitem"
       onpointerdown={(event) => startPointer(event, note.id, event.currentTarget)}

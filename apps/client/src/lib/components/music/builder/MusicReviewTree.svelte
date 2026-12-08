@@ -6,9 +6,9 @@
   import Search from "@lucide/svelte/icons/search";
   import RefreshCw from "@lucide/svelte/icons/refresh-cw";
   import TriangleAlert from "@lucide/svelte/icons/triangle-alert";
-  import X from "@lucide/svelte/icons/x";
   import { tick, untrack } from "svelte";
   import Checkbox from "$lib/components/ui/Checkbox.svelte";
+  import { formatNumber } from "$lib/i18n/formatters";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import type { MusicItemListEntry } from "$lib/music/library/contracts";
   import { createMusicReviewTreeViewState, type MusicReviewTreeViewState } from "$lib/music/builder/view-state";
@@ -59,7 +59,8 @@
     onViewStateChange?: (state: MusicReviewTreeViewState) => void;
   } = $props();
 
-  const { t } = getLocalization();
+  const localization = getLocalization();
+  const { t } = localization;
   let explicitlyCollapsedIds = $state<Set<string>>(new Set(untrack(() => viewState.collapsedFolderIds)));
   let lastExpandedActiveItemId = $state<string | null>(null);
   let selectedIds = $state<Set<string>>(new Set(untrack(() => viewState.selectedItemIds)));
@@ -144,7 +145,47 @@
     explicitlyCollapsedIds = nextCollapsed;
   }
 
+  /** Returns the folder's tracks that the current search matches, or all of them when not searching. */
+  function visibleFolderItemIds(node: MusicReviewTreeNode): readonly string[] {
+    return searching ? searchResult.matchingItemIds.get(node.id) ?? node.itemIds : node.itemIds;
+  }
+
+  function isFolderChecked(node: MusicReviewTreeNode): boolean {
+    const itemIds = visibleFolderItemIds(node);
+    if (itemIds.length === node.itemIds.length) return selectedFolderIds.has(node.id);
+    return itemIds.length > 0 && itemIds.every((itemId) => selectedIds.has(itemId));
+  }
+
+  function foldersWithout(itemIds: ReadonlySet<string>): Set<string> {
+    const nextFolders = new Set(selectedFolderIds);
+    const visit = (nodes: readonly MusicReviewTreeNode[]): void => {
+      for (const node of nodes) {
+        if (node.itemIds.some((itemId) => itemIds.has(itemId))) nextFolders.delete(node.id);
+        visit(node.children);
+      }
+    };
+    visit(tree);
+    return nextFolders;
+  }
+
+  /** Toggles only the folder's search matches; whole-folder selection marks stay for full folders. */
+  function toggleFolderMatches(node: MusicReviewTreeNode, itemIds: readonly string[]): void {
+    const nextItems = new Set(selectedIds);
+    if (isFolderChecked(node)) {
+      for (const itemId of itemIds) nextItems.delete(itemId);
+      selectedFolderIds = foldersWithout(new Set(itemIds));
+    } else {
+      for (const itemId of itemIds) nextItems.add(itemId);
+    }
+    selectedIds = nextItems;
+  }
+
   function toggleFolder(node: MusicReviewTreeNode): void {
+    const visibleItemIds = visibleFolderItemIds(node);
+    if (visibleItemIds.length !== node.itemIds.length) {
+      toggleFolderMatches(node, visibleItemIds);
+      return;
+    }
     const folderIds = musicReviewTreeFolderIds([node]);
     const nextItems = new Set(selectedIds);
     const nextFolders = new Set(selectedFolderIds);
@@ -165,15 +206,7 @@
     const next = new Set(selectedIds);
     if (next.has(itemId)) {
       next.delete(itemId);
-      const nextFolders = new Set(selectedFolderIds);
-      const removeContainingFolders = (nodes: readonly MusicReviewTreeNode[]): void => {
-        for (const node of nodes) {
-          if (node.itemIds.includes(itemId)) nextFolders.delete(node.id);
-          removeContainingFolders(node.children);
-        }
-      };
-      removeContainingFolders(tree);
-      selectedFolderIds = nextFolders;
+      selectedFolderIds = foldersWithout(new Set([itemId]));
     } else next.add(itemId);
     selectedIds = next;
   }
@@ -206,7 +239,6 @@
       <input bind:value={search} onkeydown={handleSearchKeydown} type="text" inputmode="search" enterkeyhint="search" autocomplete="off" aria-label={t("music.builder.searchReviewTree")} placeholder={t("music.builder.searchReviewTree")} class="field-bare text-[0.7rem]" />
       {#if searching}
         <span class="shrink-0 text-[0.6rem] tabular-nums text-muted-foreground" aria-live="polite" aria-label={t("music.builder.reviewSearchMatchCount", searchResult.matchCount)} title={t("music.builder.reviewSearchMatchCount", searchResult.matchCount)}>{searchResult.matchCount}</span>
-        <button type="button" onclick={() => search = ""} class="grid h-6 w-6 shrink-0 place-items-center rounded-full text-muted-foreground hover:bg-background/60 hover:text-foreground" aria-label={t("music.builder.clearReviewSearch")}><X size={12} /></button>
       {/if}
       <button type="button" onclick={() => onShowIgnoredChange(!showIgnored)} class={cn("grid h-6 w-6 shrink-0 place-items-center rounded-full text-muted-foreground hover:bg-background/60 hover:text-foreground", showIgnored && "bg-background/60 text-foreground")} aria-label={showIgnored ? t("music.builder.hideIgnored") : t("music.builder.showIgnored")} title={showIgnored ? t("music.builder.hideIgnored") : t("music.builder.showIgnored")} aria-pressed={showIgnored}>{#if showIgnored}<EyeOff size={12} />{:else}<Eye size={12} />{/if}</button>
       <button type="button" onclick={onRefresh} disabled={!canRefresh || refreshing} class="grid h-6 w-6 shrink-0 place-items-center rounded-full text-muted-foreground hover:bg-background/60 hover:text-foreground disabled:opacity-40" aria-label={refreshing ? t("music.builder.refreshing") : t("music.builder.refreshLocalFolders")} title={refreshing ? t("music.builder.refreshing") : t("music.builder.refreshLocalFolders")}><RefreshCw class={cn(refreshing && "animate-spin motion-reduce:animate-none")} size={12} /></button>
@@ -228,18 +260,20 @@
     {/if}
     {#each rows as row (row.kind === "folder" ? row.node.id : row.item.id)}
       {#if row.kind === "folder"}
-        {@const checked = selectedFolderIds.has(row.node.id)}
+        {@const checked = isFolderChecked(row.node)}
+        {@const visibleItemIds = visibleFolderItemIds(row.node)}
+        {@const partialMatch = visibleItemIds.length !== row.node.itemIds.length}
         <div class={cn("group relative flex h-8 min-w-0 items-center rounded-lg", checked ? "bg-primary/10" : "hover:bg-accent/60")} style={`padding-left: ${row.depth * 0.75}rem`}>
           <button type="button" onclick={() => toggleExpanded(row.node.id)} disabled={searching} class="absolute inset-0 rounded-lg focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring disabled:cursor-default" aria-label={(searching || expandedIds.has(row.node.id)) ? t("music.builder.collapseFolder", row.node.name) : t("music.builder.expandFolder", row.node.name)} aria-expanded={searching || expandedIds.has(row.node.id)}></button>
           <span class="pointer-events-none grid h-8 w-7 shrink-0 place-items-center text-muted-foreground">
             <ChevronRight size={14} class={cn("transition-transform motion-reduce:transition-none", (searching || expandedIds.has(row.node.id)) && "rotate-90")} />
           </span>
           <label class="relative z-10 grid h-full w-7 shrink-0 cursor-pointer place-items-center">
-            <Checkbox {checked} disabled={!folderSelectionReady || selectionDisabled} onChange={() => toggleFolder(row.node)} label={t("music.builder.selectFolder", row.node.name, row.node.itemIds.length)} />
+            <Checkbox {checked} disabled={!folderSelectionReady || selectionDisabled} onChange={() => toggleFolder(row.node)} label={partialMatch ? t("music.builder.selectFolderMatches", row.node.name, visibleItemIds.length) : t("music.builder.selectFolder", row.node.name, row.node.itemIds.length)} />
           </label>
           <span class="pointer-events-none flex min-w-0 flex-1 items-center pr-2 text-left">
             <span class="min-w-0 flex-1 truncate text-[0.7rem] font-medium">{row.node.name}</span>
-            <span class="text-[0.6rem] tabular-nums text-muted-foreground">{row.node.itemIds.length}</span>
+            <span class="shrink-0 text-[0.6rem] tabular-nums text-muted-foreground">{partialMatch ? t("music.builder.folderMatchCount", formatNumber(localization.locale, visibleItemIds.length), formatNumber(localization.locale, row.node.itemIds.length)) : formatNumber(localization.locale, row.node.itemIds.length)}</span>
           </span>
         </div>
       {:else}

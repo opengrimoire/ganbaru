@@ -2,7 +2,7 @@
 
 import { mount, tick, unmount } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { getQuickNote, listQuickNotes, listQuickNoteTags, setQuickNotePinned } from "$lib/api/quick-notes";
+import { deleteQuickNotePermanently, getQuickNote, listQuickNotes, listQuickNoteTags, setQuickNotePinned } from "$lib/api/quick-notes";
 import { invalidateQuickNotesInitialSnapshot } from "$lib/quick-notes/initial-snapshot";
 import type { QuickNote } from "$lib/quick-notes/types";
 import QuickNotesPanel from "./QuickNotesPanel.svelte";
@@ -13,6 +13,7 @@ vi.mock("$lib/api/quick-notes", async (importOriginal) => ({
   listQuickNotes: vi.fn(),
   listQuickNoteTags: vi.fn(),
   setQuickNotePinned: vi.fn(),
+  deleteQuickNotePermanently: vi.fn(),
 }));
 
 vi.mock("$lib/quick-notes/window-sync", async (importOriginal) => ({
@@ -220,6 +221,34 @@ describe("QuickNotesPanel", () => {
       await tick();
 
       expect(selectionCount()).toBe("1 note selected");
+    });
+    it("permanently deletes exactly the selected notes in Trash after confirming", async () => {
+      const trashed = { ...note, trashedAt: "2026-11-21T10:00:00.000Z" };
+      const third: QuickNote = { ...trashed, id: "note-c", title: "Receipts" };
+      vi.mocked(listQuickNoteTags).mockResolvedValue([]);
+      vi.mocked(listQuickNotes).mockImplementation((collection) => Promise.resolve(
+        collection === "trash"
+          ? { notes: [trashed, { ...second, trashedAt: trashed.trashedAt }, third], nextCursor: null }
+          : { notes: [], nextCursor: null },
+      ));
+      vi.mocked(deleteQuickNotePermanently).mockResolvedValue();
+      target = document.createElement("div");
+      document.body.append(target);
+      component = mount(QuickNotesPanel, { target, props: { onClose: vi.fn() } });
+      await vi.waitFor(() => expect(document.querySelector('button[aria-label="Trash"]')).not.toBeNull());
+      document.querySelector<HTMLButtonElement>('button[aria-label="Trash"]')?.click();
+      await vi.waitFor(() => expect(card(third.id)).not.toBeNull());
+
+      selectCircle(note.id)?.click();
+      selectCircle(second.id)?.click();
+      await tick();
+      barButton("Delete 2 notes permanently")?.click();
+      await vi.waitFor(() => expect(document.body.textContent).toContain("Delete 2 quick notes permanently?"));
+      expect(deleteQuickNotePermanently).not.toHaveBeenCalled();
+      buttonWithText("Delete permanently")?.click();
+
+      await vi.waitFor(() => expect(deleteQuickNotePermanently).toHaveBeenCalledTimes(2));
+      expect(vi.mocked(deleteQuickNotePermanently).mock.calls.map(([id]) => id)).toEqual([note.id, second.id]);
     });
   });
 });

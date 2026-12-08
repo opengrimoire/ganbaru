@@ -184,6 +184,49 @@ describe("MusicReviewTree", () => {
     expect(target.textContent).toContain("Ending");
   });
 
+  it("counts and selects only a folder's search matches", async () => {
+    const onViewStateChange = vi.fn();
+    target = document.createElement("div");
+    document.body.append(target);
+    component = mount(MusicReviewTree, {
+      target,
+      props: {
+        items: [
+          item("op1", "Opening 1", "Anime/op1.flac"),
+          item("op2", "Opening 2", "Anime/op2.flac"),
+          item("ed1", "Ending 1", "Anime/ed1.flac"),
+        ],
+        totalCount: 3,
+        activeItemId: null,
+        onActivate: vi.fn(),
+        onViewStateChange,
+      },
+    });
+    await tick();
+
+    const search = target.querySelector<HTMLInputElement>('input[aria-label="Search folders and tracks"]');
+    if (!search) throw new Error("Missing search field");
+    search.value = "opening";
+    search.dispatchEvent(new InputEvent("input", { bubbles: true }));
+    await tick();
+
+    expect(target.querySelector('[aria-label="Clear folder and track search"]')).toBeNull();
+    expect(target.textContent).toContain("2 (3)");
+    const anime = target.querySelector<HTMLInputElement>('input[aria-label="Select the 2 matching tracks in Anime"]');
+    if (!anime) throw new Error("Missing folder checkbox");
+    anime.click();
+    await tick();
+    expect(onViewStateChange).toHaveBeenLastCalledWith(expect.objectContaining({
+      selectedItemIds: ["op1", "op2"],
+      selectedFolderIds: [],
+    }));
+    expect(anime.checked).toBe(true);
+
+    anime.click();
+    await tick();
+    expect(onViewStateChange).toHaveBeenLastCalledWith(expect.objectContaining({ selectedItemIds: [] }));
+  });
+
   it("requests a local-folder refresh from the search toolbar", async () => {
     const onRefresh = vi.fn();
     target = document.createElement("div");

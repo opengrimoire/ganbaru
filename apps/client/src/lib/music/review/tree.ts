@@ -16,6 +16,8 @@ export type MusicReviewTreeRow =
 export interface MusicReviewTreeSearchResult {
   rows: MusicReviewTreeRow[];
   matchCount: number;
+  /** Matching track ids under each shown folder; a folder whose name matches keeps all of its tracks. */
+  matchingItemIds: ReadonlyMap<string, readonly string[]>;
 }
 
 export interface MusicReviewSelectionSummary {
@@ -250,28 +252,48 @@ function reviewTreeItemMatches(item: MusicItemListEntry, query: string): boolean
     .some((value) => value.toLocaleLowerCase().includes(query));
 }
 
+function recordWholeFolderMatches(node: MusicReviewTreeNode, matchingItemIds: Map<string, readonly string[]>): void {
+  matchingItemIds.set(node.id, node.itemIds);
+  for (const child of node.children) recordWholeFolderMatches(child, matchingItemIds);
+}
+
 function reviewTreeMatchCount(node: MusicReviewTreeNode, query: string): number {
   return Number(node.name.toLocaleLowerCase().includes(query))
     + node.directItems.filter((item) => reviewTreeItemMatches(item, query)).length
     + node.children.reduce((total, child) => total + reviewTreeMatchCount(child, query), 0);
 }
 
+interface ReviewTreeNodeSearchResult extends MusicReviewTreeSearchResult {
+  itemIds: readonly string[];
+}
+
 function searchReviewTreeNode(
   node: MusicReviewTreeNode,
   query: string,
   depth: number,
-): MusicReviewTreeSearchResult {
+  matchingItemIds: Map<string, readonly string[]>,
+): ReviewTreeNodeSearchResult {
   if (node.name.toLocaleLowerCase().includes(query)) {
+    recordWholeFolderMatches(node, matchingItemIds);
     return {
       rows: flattenMusicReviewTree([node], musicReviewTreeFolderIds([node]), depth),
       matchCount: reviewTreeMatchCount(node, query),
+      matchingItemIds,
+      itemIds: node.itemIds,
     };
   }
 
   const matchingItems = node.directItems.filter((item) => reviewTreeItemMatches(item, query));
-  const childResults = node.children.map((child) => searchReviewTreeNode(child, query, depth + 1));
+  const childResults = node.children.map((child) => searchReviewTreeNode(child, query, depth + 1, matchingItemIds));
   const matchingChildren = childResults.filter((result) => result.rows.length > 0);
-  if (matchingItems.length === 0 && matchingChildren.length === 0) return { rows: [], matchCount: 0 };
+  if (matchingItems.length === 0 && matchingChildren.length === 0) {
+    return { rows: [], matchCount: 0, matchingItemIds, itemIds: [] };
+  }
+  const itemIds = [
+    ...matchingItems.map((item) => item.id),
+    ...matchingChildren.flatMap((result) => result.itemIds),
+  ];
+  matchingItemIds.set(node.id, itemIds);
   return {
     rows: [
       { kind: "folder", depth, node },
@@ -280,6 +302,8 @@ function searchReviewTreeNode(
     ],
     matchCount: matchingItems.length
       + matchingChildren.reduce((total, result) => total + result.matchCount, 0),
+    matchingItemIds,
+    itemIds,
   };
 }
 
@@ -288,12 +312,14 @@ export function searchMusicReviewTree(
   nodes: readonly MusicReviewTreeNode[],
   search: string,
 ): MusicReviewTreeSearchResult {
+  const matchingItemIds = new Map<string, readonly string[]>();
   const query = search.trim().toLocaleLowerCase();
-  if (!query) return { rows: [], matchCount: 0 };
-  const results = nodes.map((node) => searchReviewTreeNode(node, query, 0));
+  if (!query) return { rows: [], matchCount: 0, matchingItemIds };
+  const results = nodes.map((node) => searchReviewTreeNode(node, query, 0, matchingItemIds));
   return {
     rows: results.flatMap((result) => result.rows),
     matchCount: results.reduce((total, result) => total + result.matchCount, 0),
+    matchingItemIds,
   };
 }
 

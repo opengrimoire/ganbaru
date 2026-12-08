@@ -463,7 +463,7 @@
       reorderAnnouncement = t("quickNotes.reorderFailed");
       console.warn("Quick note order could not be saved:", error);
       loadError = userErrorMessage(error, t("quickNotes.reorderFailed"));
-      await load();
+      await load(true, notes.length);
     } finally {
       reorderWorkerRunning = false;
       if (pendingReorders.size > 0) void flushPendingReorders();
@@ -625,6 +625,7 @@
       const target = event.target instanceof Element ? event.target : null;
       if (!target || !panel?.contains(target) || target.closest("[data-quick-note-selection-bar]")) return;
       // A hold or a drag sends its own click on release, and the gesture already chose what is selected.
+      if (target.closest("[data-quick-note-dragged]")) return;
       if (press?.touch && event.timeStamp - press.at >= TOUCH_LONG_PRESS_MS) return;
       if (press && touchMovedBeyondSlop(event.clientX - press.x, event.clientY - press.y)) return;
       const noteId = target.closest<HTMLElement>("[data-quick-note-id]")?.dataset.quickNoteId;
@@ -802,7 +803,7 @@
       if (disposed) return;
       animateLayout = true;
       void loadTags();
-      void load();
+      void load(true, notes.length);
     }).then((unlisten) => {
       if (disposed) {
         unlisten();
@@ -1001,7 +1002,7 @@
     theme={theme.current}
     {mobileLayout}
     obscured={deleteTargets.length > 0}
-    onClose={() => { editorNote = undefined; void load(); }}
+    onClose={() => { editorNote = undefined; void load(true, notes.length); }}
     onSaved={noteSaved}
     onArchive={(note) => closeEditorAnd(archiveNotes, note)}
     onUnarchive={(note) => closeEditorAnd(unarchiveNotes, note)}

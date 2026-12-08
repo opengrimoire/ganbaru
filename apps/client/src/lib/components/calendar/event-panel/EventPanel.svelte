@@ -1081,7 +1081,6 @@
               disabled={saveControlsDisabled}
               class={cn("flex h-12 shrink-0 items-center pl-1 pr-3", pomodoroReadOnlyInteractive && "readonly-interactive")}
             >
-              <!-- The sheet's Save is a neutral pill, unlike the desktop panel's confirm color. -->
               <span
                 class={cn(
                   "flex h-(--sheet-pill-height) items-center rounded-full px-6 text-[0.866667rem] font-medium transition-colors",
@@ -1146,7 +1145,7 @@
 
       <!-- Scope selector (recurring events only) -->
       {#if isRecurring}
-        <!-- The sheet's scope selector is a neutral pill matching its Save, unlike the desktop panel's confirm color. -->
+        <!-- The selected scope is neutral, matching Save. -->
         <div
           class={cn(
             "relative mb-2 grid grid-cols-3 overflow-hidden bg-event-panel-contrast p-0.5",
@@ -1170,9 +1169,7 @@
                 mobileLayout ? "rounded-full font-medium transition-colors" : "rounded px-2 py-1 font-semibold",
                 session.scope !== option.value
                   ? (mobileLayout ? "text-muted-foreground" : "text-event-panel-input-text/70")
-                  : mobileLayout
-                    ? "bg-foreground text-background"
-                    : "bg-action-confirm text-action-confirm-foreground",
+                  : "bg-foreground text-background",
               )}
             >
               <span class="translate-y-[0.5px]">{option.label}</span>
@@ -1608,7 +1605,7 @@
               class="flex flex-1 items-center justify-center gap-2 py-1.5 text-[0.866667rem]
                 {pomodoroReadOnlyInteractive ? 'readonly-interactive' : ''}
                 {saveReady
-                  ? 'bg-action-confirm text-action-confirm-foreground hover:opacity-90'
+                  ? 'bg-foreground text-background hover:opacity-90'
                   : 'text-muted-foreground cursor-not-allowed'}"
               style="background-color: {saveReady ? '' : 'var(--panel-contrast)'};">
               <span>{t("calendar.eventPanel.saveShortcut", formatShortcut("Mod + Enter"))}</span>

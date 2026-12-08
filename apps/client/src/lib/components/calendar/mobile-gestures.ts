@@ -10,10 +10,10 @@ const SWIPE_FLING_VELOCITY = 0.4;
 /** Travel a fling needs, so a twitch at the start of a vertical scroll never turns the page. */
 const SWIPE_FLING_MIN_PX = 24;
 /** Settle duration bounds: short hops stay quick, full-width settles stay readable. */
-const SWIPE_SETTLE_MIN_MS = 180;
-const SWIPE_SETTLE_MAX_MS = 340;
+const SWIPE_SETTLE_MIN_MS = 260;
+const SWIPE_SETTLE_MAX_MS = 460;
 /** Settle speed floor for a fling, in pixels per millisecond, so a fast flick keeps its momentum. */
-const SWIPE_SETTLE_FLING_FACTOR = 2.2;
+const SWIPE_SETTLE_FLING_FACTOR = 3.2;
 
 export interface CalendarSwipeReleaseInput {
   /** Finger travel from the press, positive to the right. */

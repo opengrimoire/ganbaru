@@ -37,11 +37,11 @@ describe("mobile calendar gestures", () => {
     const short = calendarSwipeSettleDuration({ fromOffset: -340, toOffset: -360, velocityX: 0, viewportWidth: 360 });
     const long = calendarSwipeSettleDuration({ fromOffset: -20, toOffset: -360, velocityX: 0, viewportWidth: 360 });
     const flung = calendarSwipeSettleDuration({ fromOffset: -60, toOffset: -360, velocityX: -2, viewportWidth: 360 });
-    expect(short).toBeGreaterThanOrEqual(180);
-    expect(long).toBeLessThanOrEqual(340);
+    expect(short).toBeGreaterThanOrEqual(260);
+    expect(long).toBeLessThanOrEqual(460);
     expect(long).toBeGreaterThan(short);
     expect(flung).toBeLessThan(long);
-    expect(flung).toBeGreaterThanOrEqual(180);
+    expect(flung).toBeGreaterThanOrEqual(260);
     expect(calendarSwipeSettleDuration({ fromOffset: 0, toOffset: 0, velocityX: 0, viewportWidth: 360 })).toBe(0);
   });
 });

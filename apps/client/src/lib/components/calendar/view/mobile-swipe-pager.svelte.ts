@@ -11,7 +11,7 @@ import {
 import type { CalendarSwipeRelease } from "./mobile-swipe-controller";
 
 /** Deceleration curve for the settle, so the view keeps the finger's motion and eases to rest. */
-const SETTLE_EASING = "cubic-bezier(0.2, 0.8, 0.2, 1)";
+const SETTLE_EASING = "cubic-bezier(0.25, 0.6, 0.3, 1)";
 
 export type CalendarSwipePagerPhase =
   | { kind: "idle" }

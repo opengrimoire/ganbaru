@@ -48,7 +48,7 @@
   import { mark as perfMark } from "$lib/stores/perf-log.svelte";
   import { hasOnlyShortcutModifier } from "$lib/keyboard-shortcuts";
   import { getCalendarNavHandle } from "$lib/calendar/nav-handle.svelte";
-  import { PENDING_CREATE_ID } from "./display-events";
+  import { isPendingCreateEventId, PENDING_CREATE_ID } from "./display-events";
   import {
     activePomodoroSaveWouldStopSession,
     endActiveEventWouldStopProductivity,
@@ -221,6 +221,8 @@
   const panelCommitHidden = $derived(committingDisplay.panelHidden);
   /** Whether a touch is moving, resizing, or drawing an event on the mobile grid. */
   let mobileGridEditing = $state(false);
+  /** Mounted event panel, for opening its collapsed mobile sheet from a tap on the draft. */
+  let eventPanel = $state<{ revealSheet: () => void } | undefined>();
   const saveDisplayFreeze = $derived(committingDisplay.frozenEvents);
 
   // Visible viewport window. Navigation commits this target only after the
@@ -1109,7 +1111,11 @@
 
   async function handleEventClick(event: CalendarEvent, rect?: DOMRect): Promise<void> {
     if (panelCommitHidden) return;
-    if (event.id === PENDING_CREATE_ID || event.id.startsWith(PENDING_CREATE_ID + "::")) return;
+    if (isPendingCreateEventId(event.id)) {
+      // A tap on the draft opens its collapsed sheet; the release of a drag on it does not.
+      if (mobileLayout && Date.now() - dragController.lastDragEndTime >= CREATE_CLOSE_GUARD_MS) eventPanel?.revealSheet();
+      return;
+    }
 
     // Already editing this exact event. A clean panel is just a peek and can
     // be toggled closed. Dirty edits stay open so the event click does not
@@ -1662,6 +1668,7 @@
     {@const Panel = panelLifecycle.component}
     {@const render = panelRender}
     <Panel
+      bind:this={eventPanel}
       {mobileLayout}
       gridEditing={mobileGridEditing}
       revealEventId={visualEditingId}

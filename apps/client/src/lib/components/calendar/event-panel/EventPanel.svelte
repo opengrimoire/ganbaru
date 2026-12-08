@@ -305,6 +305,11 @@
   const sheetCollapsed = $derived(sheet.lowered);
   /** Whether a tap on the summary strip opens the sheet again; while the event is edited on the grid it waits instead. */
   const sheetExpandable = $derived(sheet.collapsed && !gridEditing);
+
+  /** Opens the collapsed mobile sheet again, as a tap on its strip does; used when the user taps the draft on the grid. */
+  export function revealSheet(): void {
+    if (sheetExpandable) sheet.raise("peek");
+  }
   const isDateTimeStacked = $derived(geometry.isDateTimeStacked);
 
   function isSectionEnabled(s: ToggleSection): boolean {

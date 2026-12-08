@@ -10,10 +10,10 @@ import {
   QUICK_NOTES_CURSOR,
   QUICK_NOTES_EDITOR_FADE_MS,
   QUICK_NOTES_FILTER_FADE_MS,
-  QUICK_NOTES_FILTERED_NOTES,
   QUICK_NOTES_GLIDE_MS,
   QUICK_NOTES_INSERT_MS,
   QUICK_NOTES_MOBILE_BEATS,
+  QUICK_NOTES_MOBILE_CAST,
   QUICK_NOTES_NEW_NOTE,
   QUICK_NOTES_RECOLOR_MS,
   QUICK_NOTES_SELECTION_BAR_MS,
@@ -23,9 +23,11 @@ import {
   quickNotesEditor,
   quickNotesFilter,
   quickNotesFiltered,
+  quickNotesFilteredNotes,
   quickNotesInserted,
   quickNotesPickerOpen,
   quickNotesSceneBeats,
+  quickNotesSceneCast,
   quickNotesSceneColors,
   quickNotesSceneEnd,
   quickNotesSceneStill,
@@ -89,10 +91,20 @@ describe("welcome quick notes scene", () => {
   });
 
   it("filters down to the notes tagged Trip from the start and the ones it tags, in their order", () => {
-    const expected = QUICK_NOTES_CAST.filter((card) => card.tag === "trip" || QUICK_NOTES_TAGGED_NOTES.includes(card.key)).map((card) => card.key);
-    expect(QUICK_NOTES_FILTERED_NOTES).toEqual(expected);
-    for (const key of QUICK_NOTES_TAGGED_NOTES) expect(QUICK_NOTES_FILTERED_NOTES).toContain(key);
-    expect(QUICK_NOTES_FILTERED_NOTES.length).toBeLessThan(QUICK_NOTES_CAST.length);
+    for (const mobile of [false, true]) {
+      const cast = quickNotesSceneCast(mobile);
+      const filtered = quickNotesFilteredNotes(mobile);
+      const expected = cast.filter((card) => card.tag === "trip" || QUICK_NOTES_TAGGED_NOTES.includes(card.key)).map((card) => card.key);
+      expect(filtered).toEqual(expected);
+      for (const key of QUICK_NOTES_TAGGED_NOTES) expect(filtered).toContain(key);
+      expect(filtered.length).toBeLessThan(cast.length);
+    }
+  });
+
+  it("leads a phone's notes with the ones it holds, so both sit in the first row of its two columns", () => {
+    expect(QUICK_NOTES_MOBILE_CAST.slice(0, QUICK_NOTES_TAGGED_NOTES.length).map((card) => card.key)).toEqual(QUICK_NOTES_TAGGED_NOTES);
+    expect([...QUICK_NOTES_MOBILE_CAST].sort((a, b) => a.key.localeCompare(b.key))).toEqual([...QUICK_NOTES_CAST].sort((a, b) => a.key.localeCompare(b.key)));
+    expect(quickNotesSceneCast(false)).toBe(QUICK_NOTES_CAST);
   });
 
   it("gives each tone its own palette slot, never the default note color", () => {
@@ -259,6 +271,7 @@ describe("welcome quick notes scene", () => {
       const press = stop.press;
       if (!press) continue;
       expect(stop.arrive).toBeLessThanOrEqual(press.start);
+      for (let elapsed = press.start; elapsed <= press.end; elapsed += 10) expect(welcomeCursorHovered(QUICK_NOTES_TOUCH, elapsed)).toBe(stop.target);
       const middle = (press.start + press.end) / 2;
       expect(welcomeCursorFrame(QUICK_NOTES_TOUCH, middle).pressed, `${stop.target} at ${middle}`).toBeGreaterThan(0);
     }

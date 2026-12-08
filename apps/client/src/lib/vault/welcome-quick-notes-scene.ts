@@ -79,10 +79,26 @@ export const QUICK_NOTES_CAST: readonly QuickNotesSceneCard[] = [
 /** The notes the scene tags Trip, in the order it tags them. */
 export const QUICK_NOTES_TAGGED_NOTES: readonly QuickNotesSceneNote[] = ["passport", "hotel"];
 
+/**
+ * The notes in a phone's order. Its two columns show little more than the first row above the selection bar, so the
+ * notes it holds lead, and the notes tagged Trip from the start still glide up to them as the filter applies.
+ */
+export const QUICK_NOTES_MOBILE_CAST: readonly QuickNotesSceneCard[] = [
+  ...QUICK_NOTES_CAST.filter((card) => QUICK_NOTES_TAGGED_NOTES.includes(card.key)),
+  ...QUICK_NOTES_CAST.filter((card) => !QUICK_NOTES_TAGGED_NOTES.includes(card.key)),
+];
+
+/** The notes in their order on a phone or with a pointer. */
+export function quickNotesSceneCast(mobile: boolean): readonly QuickNotesSceneCard[] {
+  return mobile ? QUICK_NOTES_MOBILE_CAST : QUICK_NOTES_CAST;
+}
+
 /** The notes the Trip filter keeps, in their order: those tagged Trip from the start and those the scene tags. */
-export const QUICK_NOTES_FILTERED_NOTES: readonly QuickNotesSceneNote[] = QUICK_NOTES_CAST.filter(
-  (card) => card.tag === "trip" || QUICK_NOTES_TAGGED_NOTES.includes(card.key),
-).map((card) => card.key);
+export function quickNotesFilteredNotes(mobile: boolean): readonly QuickNotesSceneNote[] {
+  return quickNotesSceneCast(mobile)
+    .filter((card) => card.tag === "trip" || QUICK_NOTES_TAGGED_NOTES.includes(card.key))
+    .map((card) => card.key);
+}
 
 /** The note the scene writes while Trip is selected, which therefore takes the Trip tag and its color. */
 export const QUICK_NOTES_NEW_NOTE: QuickNotesSceneCard = { key: "museum", tag: "trip", tone: "trip" };

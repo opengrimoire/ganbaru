@@ -62,16 +62,16 @@
   import { welcomeCursorFrame, type WelcomeCursorPoint } from "$lib/vault/welcome-cursor";
   import { WELCOME_NO_HOVER, welcomeHoverAt, welcomeHoverSame } from "$lib/vault/welcome-hover";
   import {
-    QUICK_NOTES_CAST,
     QUICK_NOTES_CURSOR,
     QUICK_NOTES_TOUCH,
-    QUICK_NOTES_FILTERED_NOTES,
     QUICK_NOTES_NEW_NOTE,
     QUICK_NOTES_TAG_ORDER,
     quickNotesEditor,
     quickNotesFilter,
+    quickNotesFilteredNotes,
     quickNotesInserted,
     quickNotesPickerOpen,
+    quickNotesSceneCast,
     quickNotesSceneColors,
     quickNotesSelection,
     quickNotesTripProgress,
@@ -135,8 +135,11 @@
   const EDITOR_INSET_PX = 8;
   const EDITOR_MAX_W = 540;
   const EDITOR_MAX_H = 560;
+  /** The notes in the shell's order, and those the Trip filter keeps. */
+  const CAST = quickNotesSceneCast(mobileShell);
+  const FILTERED_NOTES = quickNotesFilteredNotes(mobileShell);
   /** The notes the masonry measures: the scene's own, then the new note. */
-  const MEASURED_CARDS: readonly QuickNotesSceneCard[] = [...QUICK_NOTES_CAST, QUICK_NOTES_NEW_NOTE];
+  const MEASURED_CARDS: readonly QuickNotesSceneCard[] = [...CAST, QUICK_NOTES_NEW_NOTE];
 
   const canvasW = $derived(width - 2 * BEZEL);
   const canvasH = $derived(height - 2 * BEZEL);
@@ -250,12 +253,12 @@
   const layouts = $derived.by(() => {
     if (!cardMeasure || masonryWidth <= 0) return null;
     const { heights, badgeRow } = cardMeasure;
-    const sized = QUICK_NOTES_CAST.map((card, index) => (heights[index] ?? 0) + badgeRow * tripProgress(card.key));
+    const sized = CAST.map((card, index) => (heights[index] ?? 0) + badgeRow * tripProgress(card.key));
     const lay = (list: readonly number[]) =>
       quickNoteMasonryLayout(masonryWidth, list, density.minimumCardWidth, QUICK_NOTE_MASONRY_GAP, density.maximumColumns);
-    const keptIndexes = QUICK_NOTES_FILTERED_NOTES.map((key) => QUICK_NOTES_CAST.findIndex((card) => card.key === key));
+    const keptIndexes = FILTERED_NOTES.map((key) => CAST.findIndex((card) => card.key === key));
     const kept = keptIndexes.map((index) => sized[index] ?? 0);
-    const created = heights[QUICK_NOTES_CAST.length] ?? 0;
+    const created = heights[CAST.length] ?? 0;
     return { all: lay(sized), filtered: lay(kept), created: lay([created, ...kept]) };
   });
 
@@ -272,7 +275,7 @@
   function cardPlace(key: QuickNotesSceneNote, index: number): MasonryPosition | null {
     const from = layouts?.all.positions[index];
     if (!from) return null;
-    const keptIndex = QUICK_NOTES_FILTERED_NOTES.indexOf(key);
+    const keptIndex = FILTERED_NOTES.indexOf(key);
     const filtered = keptIndex < 0 ? undefined : layouts?.filtered.positions[keptIndex];
     if (!filtered || filter.glide <= 0) return from;
     const place = mixPlace(from, filtered, filter.glide);
@@ -630,9 +633,9 @@
 
         <!-- The notes in their masonry, each carried to its filtered place as the filter glides. -->
         <div class="relative w-full" bind:clientWidth={masonryWidth} style:height={`${masonryHeight}px`}>
-          {#each QUICK_NOTES_CAST as card, index (card.key)}
+          {#each CAST as card, index (card.key)}
             {@const place = cardPlace(card.key, index)}
-            {@const kept = QUICK_NOTES_FILTERED_NOTES.includes(card.key)}
+            {@const kept = FILTERED_NOTES.includes(card.key)}
             {#if place && (kept || filter.fade < 1)}
               <div
                 class="absolute top-0 left-0"

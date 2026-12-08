@@ -1145,7 +1145,7 @@
 
       <!-- Scope selector (recurring events only) -->
       {#if isRecurring}
-        <!-- The selected scope is neutral, matching Save. -->
+        <!-- The selected scope is neutral, matching Save; the desktop panel softens both, since its wide fills read stronger than the sheet's pills. -->
         <div
           class={cn(
             "relative mb-2 grid grid-cols-3 overflow-hidden bg-event-panel-contrast p-0.5",
@@ -1169,7 +1169,7 @@
                 mobileLayout ? "rounded-full font-medium transition-colors" : "rounded px-2 py-1 font-semibold",
                 session.scope !== option.value
                   ? (mobileLayout ? "text-muted-foreground" : "text-event-panel-input-text/70")
-                  : "bg-foreground text-background",
+                  : mobileLayout ? "bg-foreground text-background" : "bg-foreground/75 text-background",
               )}
             >
               <span class="translate-y-[0.5px]">{option.label}</span>
@@ -1605,7 +1605,7 @@
               class="flex flex-1 items-center justify-center gap-2 py-1.5 text-[0.866667rem]
                 {pomodoroReadOnlyInteractive ? 'readonly-interactive' : ''}
                 {saveReady
-                  ? 'bg-foreground text-background hover:opacity-90'
+                  ? 'bg-foreground/75 text-background hover:bg-foreground/85'
                   : 'text-muted-foreground cursor-not-allowed'}"
               style="background-color: {saveReady ? '' : 'var(--panel-contrast)'};">
               <span>{t("calendar.eventPanel.saveShortcut", formatShortcut("Mod + Enter"))}</span>

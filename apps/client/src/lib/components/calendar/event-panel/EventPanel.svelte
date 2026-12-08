@@ -1062,13 +1062,14 @@
         </button>
         <div class="flex-1"></div>
         {#if mode === "edit" && (onDelete || onEndEvent) && event
-          && !(readOnly && !allowPomodoroWhenReadOnly && !allowDeleteWhenReadOnly)}
+          && !(readOnly && !allowPomodoroWhenReadOnly && !allowDeleteWhenReadOnly)
+          && !mobileDeleteArmed}
           <button
             type="button"
             data-event-panel-delete-action
-            onclick={() => (mobileDeleteArmed ? actions.confirmArmedDelete() : actions.armOrConfirmDelete())}
+            onclick={() => actions.armOrConfirmDelete()}
             disabled={deleteControlsDisabled}
-            aria-label={mobileDeleteArmed ? mobileArmedDeleteLabel : deleteActionLabel}
+            aria-label={deleteActionLabel}
             class="readonly-interactive flex size-12 shrink-0 items-center justify-center rounded-floating-item text-muted-foreground active:bg-accent"
           >
             <span class="flex items-center">
@@ -1085,7 +1086,7 @@
           </button>
         {/if}
         {#if mobileDeleteArmed && mode === "edit" && (onDelete || onEndEvent) && event}
-          <!-- An armed delete takes the Save pill's place, so the second press lands where the eye already is. -->
+          <!-- An armed delete replaces its icon and the Save pill with one confirm pill, so the second press has one target. -->
           <button
             type="button"
             onclick={() => actions.confirmArmedDelete()}

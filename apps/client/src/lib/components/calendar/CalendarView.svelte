@@ -1466,6 +1466,7 @@
     class="min-w-0 flex-1 overflow-hidden"
     style="background-color: var(--cal-bg); touch-action: {mobileLayout ? 'pan-y pinch-zoom' : 'auto'};"
     {@attach touchHoldScrollGuard}
+    {@attach mobileSwipe.scrollGuard}
     onpointerdowncapture={mobileSwipe.handleStart}
     onclickcapture={mobileSwipe.handleClick}
     oncontextmenu={handleMobileContextMenu}

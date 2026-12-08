@@ -131,13 +131,42 @@ describe("CalendarMobileSwipeController", () => {
     expect(onSwipeRelease).toHaveBeenCalledWith({ deltaX: -100, velocityX: 0 });
   });
 
-  it("releases a horizontal swipe the browser cancels", () => {
-    const { controller, onSwipeRelease, advance } = setup();
+  it("returns a horizontal swipe the browser takes over instead of turning the page", () => {
+    const { controller, onSwipeAbort, onSwipeRelease, advance } = setup();
     controller.handleStart(pointer(100));
     advance(20);
     controller.handleMove(pointer(140));
     controller.handleEnd(pointer(140, 0, { type: "pointercancel" } as Partial<PointerEvent>));
-    expect(onSwipeRelease).toHaveBeenCalledOnce();
+    expect(onSwipeRelease).not.toHaveBeenCalled();
+    expect(onSwipeAbort).toHaveBeenCalledOnce();
+  });
+
+  it("holds back native scrolling for a swipe and for slanted movement before the axis is decided", () => {
+    const { controller } = setup();
+    const touchMove = () => ({ cancelable: true, preventDefault: vi.fn() });
+    controller.handleStart(pointer(100, 100));
+    controller.handleMove(pointer(106, 104));
+    const undecided = touchMove();
+    controller.handleTouchMove(undecided);
+    expect(undecided.preventDefault).toHaveBeenCalledOnce();
+    controller.handleMove(pointer(130, 115));
+    const swiping = touchMove();
+    controller.handleTouchMove(swiping);
+    expect(swiping.preventDefault).toHaveBeenCalledOnce();
+  });
+
+  it("lets a vertical touch scroll natively", () => {
+    const { controller } = setup();
+    const touchMove = () => ({ cancelable: true, preventDefault: vi.fn() });
+    controller.handleStart(pointer(100, 100));
+    controller.handleMove(pointer(104, 106));
+    const leaningVertical = touchMove();
+    controller.handleTouchMove(leaningVertical);
+    controller.handleMove(pointer(110, 140));
+    const scrolling = touchMove();
+    controller.handleTouchMove(scrolling);
+    expect(leaningVertical.preventDefault).not.toHaveBeenCalled();
+    expect(scrolling.preventDefault).not.toHaveBeenCalled();
   });
 
   it("ignores another pointer while one is tracked", () => {

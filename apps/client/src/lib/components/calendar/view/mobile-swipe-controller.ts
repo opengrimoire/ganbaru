@@ -1,14 +1,17 @@
 /**
  * Horizontal touch swipe tracking for the mobile Calendar: follows one primary touch pointer, gives
  * up on vertical movement, reports the horizontal travel while the finger moves and its speed when it
- * lifts, and swallows the click that ends a horizontal swipe.
+ * lifts, and swallows the click that ends a horizontal swipe. A touch is either a swipe or a scroll:
+ * once it is claimed as a swipe, the browser may no longer scroll it.
  */
+import type { Attachment } from "svelte/attachments";
 import { calendarSwipeAxis, type CalendarSwipeAxis } from "../mobile-gestures";
 
 type SwipePointerEvent = Pick<
   PointerEvent,
   "pointerId" | "pointerType" | "isPrimary" | "button" | "clientX" | "clientY" | "preventDefault"
 >;
+type SwipeEndEvent = Pick<PointerEvent, "pointerId" | "type">;
 
 interface SwipeSample {
   x: number;
@@ -20,6 +23,7 @@ interface CalendarMobileSwipeState {
   startX: number;
   startY: number;
   lastX: number;
+  lastY: number;
   axis: CalendarSwipeAxis;
   /** Recent horizontal positions, newest last, for the release speed. */
   samples: SwipeSample[];
@@ -42,9 +46,9 @@ export interface CalendarMobileSwipeControllerOptions {
   onSwipeStart: () => void;
   /** The finger moved; `deltaX` is its travel from the press, positive to the right. */
   onSwipeMove: (deltaX: number) => void;
-  /** The finger lifted, or the browser took the touch, after a horizontal swipe. */
+  /** The finger lifted after a horizontal swipe. */
   onSwipeRelease: (release: CalendarSwipeRelease) => void;
-  /** The swipe was dropped, as when a touch edit takes over the touch. */
+  /** The swipe was dropped, as when a touch edit or the browser takes over the touch. */
   onSwipeAbort: () => void;
   /** Receives the move, end, and cancel listeners while a swipe is tracked; defaults to `window`. */
   target?: Pick<Window, "addEventListener" | "removeEventListener">;
@@ -83,6 +87,7 @@ export class CalendarMobileSwipeController {
       startX: event.clientX,
       startY: event.clientY,
       lastX: event.clientX,
+      lastY: event.clientY,
       axis: null,
       samples: [{ x: event.clientX, at: this.now() }],
     };
@@ -95,6 +100,7 @@ export class CalendarMobileSwipeController {
     const state = this.state;
     if (!state || event.pointerId !== state.pointerId) return;
     state.lastX = event.clientX;
+    state.lastY = event.clientY;
     this.recordSample(state, event.clientX);
     const deltaX = event.clientX - state.startX;
     if (state.axis === null) {
@@ -111,13 +117,36 @@ export class CalendarMobileSwipeController {
     this.options.onSwipeMove(deltaX);
   };
 
-  handleEnd = (event: SwipePointerEvent): void => {
+  handleEnd = (event: SwipeEndEvent): void => {
     const state = this.state;
     if (!state || event.pointerId !== state.pointerId) return;
     this.clear();
     if (state.axis !== "horizontal") return;
     this.suppressClick = true;
+    // A touch the browser took for itself was not released by the finger, so it turns no page.
+    if (event.type === "pointercancel") {
+      this.options.onSwipeAbort();
+      return;
+    }
     this.options.onSwipeRelease({ deltaX: state.lastX - state.startX, velocityX: this.velocity(state) });
+  };
+
+  /**
+   * Keeps the browser from scrolling a touch that is a swipe. Movement that leans horizontal is held
+   * back while the axis is undecided, so a slanted swipe is not taken as a scroll first; once the
+   * touch is a swipe, no movement scrolls. A touch that turns out vertical scrolls as usual.
+   */
+  handleTouchMove = (event: Pick<TouchEvent, "cancelable" | "preventDefault">): void => {
+    const state = this.state;
+    if (!state || !event.cancelable) return;
+    const leansHorizontal = Math.abs(state.lastX - state.startX) > Math.abs(state.lastY - state.startY);
+    if (state.axis === "horizontal" || (state.axis === null && leansHorizontal)) event.preventDefault();
+  };
+
+  /** Attachment that lets the swipe hold back native scrolling on the element it follows touches in. */
+  scrollGuard: Attachment<HTMLElement> = (element) => {
+    element.addEventListener("touchmove", this.handleTouchMove, { passive: false });
+    return () => element.removeEventListener("touchmove", this.handleTouchMove);
   };
 
   handleClick = (event: Pick<MouseEvent, "preventDefault" | "stopImmediatePropagation">): void => {

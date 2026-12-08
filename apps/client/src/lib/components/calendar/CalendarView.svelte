@@ -101,7 +101,7 @@
   } from "$lib/components/calendar/view/display-projection";
   import { CalendarMobileSwipeController } from "$lib/components/calendar/view/mobile-swipe-controller";
   import { CalendarPinchZoomController } from "$lib/components/calendar/view/mobile-pinch-zoom";
-  import { CalendarSwipePager } from "$lib/components/calendar/view/mobile-swipe-pager.svelte";
+  import { CalendarSwipePager, SETTLE_EASING_POINTS } from "$lib/components/calendar/view/mobile-swipe-pager.svelte";
   import { swipeNowDot } from "$lib/components/calendar/view/mobile-swipe-now-dot";
   import { DEFAULT_CLICK_EVENT_MINUTES } from "$lib/components/calendar/grid/timed-event-drag-controller.svelte";
   import type { CalendarSwipeDirection } from "$lib/components/calendar/mobile-gestures";
@@ -753,6 +753,8 @@
   let swipeTrack = $state<HTMLElement | null>(null);
   const swipeNowDotAttachment = swipeNowDot({
     active: () => swipePager.peeking,
+    settle: () => (swipePager.phase.kind === "settling" ? swipePager.phase.motion : null),
+    settleEasing: SETTLE_EASING_POINTS,
     track: () => swipeTrack,
     dayArea: () => swipeDayArea,
   });

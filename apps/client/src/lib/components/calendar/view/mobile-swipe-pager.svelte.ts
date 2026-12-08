@@ -12,13 +12,24 @@ import {
 } from "../mobile-gestures";
 import type { CalendarSwipeRelease } from "./mobile-swipe-controller";
 
-/** Deceleration curve for the settle, so the view keeps the finger's motion and eases to rest. */
-const SETTLE_EASING = "cubic-bezier(0.25, 0.6, 0.3, 1)";
+/** Control points of the settle's deceleration curve, so the view keeps the finger's motion and eases to rest. */
+export const SETTLE_EASING_POINTS = [0.25, 0.6, 0.3, 1] as const;
+const SETTLE_EASING = `cubic-bezier(${SETTLE_EASING_POINTS.join(", ")})`;
+
+/** How a settle moves the slides: their offset glides from one value to another along the settle curve. */
+export interface CalendarSwipeSettleMotion {
+  fromOffset: number;
+  toOffset: number;
+  /** Length of the glide in milliseconds. */
+  duration: number;
+  /** `performance.now()` when the glide started. */
+  startedAt: number;
+}
 
 export type CalendarSwipePagerPhase =
   | { kind: "idle" }
   | { kind: "dragging"; offset: number }
-  | { kind: "settling"; direction: CalendarSwipeDirection | null; token: number }
+  | { kind: "settling"; direction: CalendarSwipeDirection | null; token: number; motion: CalendarSwipeSettleMotion }
   | { kind: "committing"; direction: CalendarSwipeDirection; token: number };
 
 /** Which period a sliding element belongs to: the live one, or the neighbor before or after it. */
@@ -173,7 +184,12 @@ export class CalendarSwipePager {
     const duration = this.reducedMotion()
       ? 0
       : calendarSwipeSettleDuration({ fromOffset, toOffset, velocityX, viewportWidth: this.width });
-    this.phase = { kind: "settling", direction, token };
+    this.phase = {
+      kind: "settling",
+      direction,
+      token,
+      motion: { fromOffset, toOffset, duration, startedAt: performance.now() },
+    };
     this.paint(toOffset, duration);
     this.clearSettleTimer();
     this.settleTimer = setTimeout(() => {

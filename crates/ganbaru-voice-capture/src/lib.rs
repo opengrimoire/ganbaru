@@ -3,13 +3,16 @@
 //! WebKitGTK records media through GStreamer muxers that many distributions do not ship in a
 //! working state (WebM and Ogg recording need GStreamer 1.24.9, and its MP4 fallback writes
 //! nothing on some systems), so the Linux app captures voice natively: the GStreamer source of the
-//! chosen microphone, converted to 48 kHz mono, encoded as Opus, and muxed into Ogg in memory. Only
+//! chosen microphone, converted to 48 kHz mono, cleaned of rumble and steady background noise the
+//! way browsers clean microphone audio, encoded as Opus, and muxed into Ogg in memory. Only
 //! core GStreamer and elements of `gst-plugins-base` are needed beyond the microphone source.
 //!
 //! The listing and selection rules here are pure; the GStreamer pipeline exists on Linux only.
 
 use serde::Serialize;
 
+#[cfg(target_os = "linux")]
+mod cleanup;
 #[cfg(target_os = "linux")]
 mod pipeline;
 

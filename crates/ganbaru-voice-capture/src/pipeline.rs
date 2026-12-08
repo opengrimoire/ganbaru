@@ -1,6 +1,7 @@
 //! The GStreamer capture pipeline: microphone source, conversion to 48 kHz mono, Opus encoding,
-//! and Ogg muxing into memory, with level events measured on the raw audio.
+//! and Ogg muxing into memory, with level events measured on the raw audio before voice cleanup.
 
+use std::ops::ControlFlow;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -10,6 +11,7 @@ use std::time::{Duration, Instant};
 use gstreamer as gst;
 use gstreamer::prelude::*;
 
+use crate::cleanup::VoiceCleanup;
 use crate::{
     CAPTURE_BITRATE, CAPTURE_SAMPLE_RATE, CaptureError, CaptureEvent, DeviceCandidate,
     LEVEL_INTERVAL_MS, VoiceInput, device_id, resolve_input, rms_level, select_inputs,
@@ -172,6 +174,46 @@ fn measure(shared: &Shared, buffer: &gst::BufferRef) {
     shared.record_level(rms_level(samples));
 }
 
+/// Measures the raw audio of one buffer, then replaces it with cleaned audio.
+fn measure_and_clean(shared: &Shared, cleanup: &Mutex<VoiceCleanup>, buffer: &mut gst::BufferRef) {
+    measure(shared, buffer);
+    let Ok(mut map) = buffer.map_writable() else {
+        return;
+    };
+    let mut samples: Vec<i16> = map
+        .as_slice()
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|pair| i16::from_le_bytes(*pair))
+        .collect();
+    cleanup
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .process(&mut samples);
+    for (bytes, sample) in map
+        .as_mut_slice()
+        .as_chunks_mut::<2>()
+        .0
+        .iter_mut()
+        .zip(samples)
+    {
+        *bytes = sample.to_le_bytes();
+    }
+}
+
+/// Calls `visit` with a writable copy of every buffer a probe sees, single or in a list.
+fn each_buffer_mut(info: &mut gst::PadProbeInfo, mut visit: impl FnMut(&mut gst::BufferRef)) {
+    if let Some(buffer) = info.buffer_mut() {
+        visit(buffer.make_mut());
+    } else if let Some(list) = info.buffer_list_mut() {
+        list.make_mut().foreach_mut(|mut buffer, _| {
+            visit(buffer.make_mut());
+            ControlFlow::Continue(Some(buffer))
+        });
+    }
+}
+
 fn collect(shared: &Shared, buffer: &gst::BufferRef) {
     if let Ok(map) = buffer.map_readable() {
         shared.append(map.as_slice());
@@ -273,10 +315,13 @@ impl VoiceCapture {
             .static_pad("src")
             .ok_or_else(|| failed("capsfilter has no src pad"))?;
         let level_shared = Arc::clone(&shared);
+        let cleanup = Mutex::new(VoiceCleanup::new());
         raw_pad.add_probe(
             gst::PadProbeType::BUFFER | gst::PadProbeType::BUFFER_LIST,
             move |_, info| {
-                each_buffer(info, |buffer| measure(&level_shared, buffer));
+                each_buffer_mut(info, |buffer| {
+                    measure_and_clean(&level_shared, &cleanup, buffer);
+                });
                 gst::PadProbeReturn::Ok
             },
         );

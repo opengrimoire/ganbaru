@@ -106,6 +106,8 @@ ganbaru-voice-capture = { path = "crates/ganbaru-voice-capture" }
 ganbaru-working-folders = { path = "crates/ganbaru-working-folders" }
 # Official GStreamer bindings; the Linux voice capture links the system GStreamer that WebKitGTK already loads.
 gstreamer = "0.25.4"
+# Pure Rust RNNoise; the Linux voice capture suppresses steady background noise with it.
+nnnoiseless = { version = "0.5.2", default-features = false }
 gtk = "0.18"
 hpke = { version = "=0.14.1", default-features = false, features = ["alloc", "getrandom", "x25519", "chacha"] }
 hyper = { version = "1.10.1", default-features = false, features = ["http1", "server"] }

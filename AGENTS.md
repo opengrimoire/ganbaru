@@ -116,7 +116,7 @@ crates/
   ganbaru-chat-contracts/: provider-neutral Chat IDs, commands, events, DTOs, errors, model line and recommendation rules, and protected workspace path rules
   ganbaru-chat-providers/: provider processes, transports, drivers, cancellation, and registry
   ganbaru-chat/: Chat persistence, runtime, Git workspaces, checkpoints, review, and application services
-  ganbaru-voice-capture/: Tauri-free Linux microphone listing and Ogg Opus voice capture through GStreamer, used because WebKitGTK cannot record audio reliably
+  ganbaru-voice-capture/: Tauri-free Linux microphone listing and Ogg Opus voice capture through GStreamer with low-cut filtering and RNNoise noise suppression, used because WebKitGTK cannot record audio reliably
   ganbaru-working-folders/: Tauri-free working-folder IDs, bindings, and device-state operations
   ganbaru-contacts/: Tauri-free person key pairs, signed contact cards, request signatures, and trust kinds
   ganbaru-collaboration/: Tauri-free invitations, acceptances, invitation codes and their approval, mailbox contact message checks, trust scope filtering on receipt, limits, and the shareable scope kinds

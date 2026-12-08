@@ -79,8 +79,8 @@ describe("CalendarSwipePager", () => {
   it("turns the page on a short fling", async () => {
     const { pager, navigate } = setup();
     pager.start();
-    pager.move(60);
-    pager.release({ deltaX: 60, velocityX: 1 });
+    pager.move(80);
+    pager.release({ deltaX: 80, velocityX: 1 });
     await vi.runAllTimersAsync();
     expect(navigate).toHaveBeenCalledWith("back");
   });

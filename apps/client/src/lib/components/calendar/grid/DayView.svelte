@@ -346,7 +346,7 @@
     updateVisibleMinuteRange();
     if (!scrollContainer || !onScrollChange || calendarZoom.isAnimating) return;
     const minute = scrollMinuteFromTop(scrollContainer.scrollTop, calendarZoom.hourHeight);
-    onScrollChange(Math.round(minute));
+    onScrollChange(minute);
   }
 
   const pomodoroStore = getPomodoro();

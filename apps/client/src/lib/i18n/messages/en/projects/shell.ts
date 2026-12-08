@@ -33,9 +33,6 @@ export const shell = {
     visibility: "Visibility",
   },
   sidebar: {
-    label: "Project sidebar",
-    collapse: "Collapse sidebar",
-    expand: "Expand sidebar",
     overview: "Overview",
     notes: "Notes",
     chat: "Chat",

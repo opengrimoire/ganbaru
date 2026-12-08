@@ -342,7 +342,6 @@ pub(crate) const REGISTRY: &[PreferenceSpec] = &[
     portable("projects.iconPicker.defaultColor", PALETTE_COLOR),
     device("projects.activeProjectId", LABEL),
     device("projects.activeViewIds", LARGE_JSON),
-    device("projects.sidebarCollapsed", BOOL),
     device("projects.showInactiveProjects", BOOL),
     device("projects.iconPicker.recent", IDS),
     portable("notes.favoritePageIds", IDS),
@@ -538,7 +537,7 @@ mod tests {
             assert!(device_spec(key).is_some(), "{key}");
         }
         assert_eq!(specs(Scope::Portable).count(), 62);
-        assert_eq!(specs(Scope::Device).count(), 24);
+        assert_eq!(specs(Scope::Device).count(), 23);
     }
 
     #[test]

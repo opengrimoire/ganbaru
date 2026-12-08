@@ -25,7 +25,6 @@ import { configKeyChanged, onConfigChangedElsewhere } from "$lib/vault/config";
 import {
   loadSavedActiveProjectId,
   loadSavedProjectActiveViewIds,
-  loadSavedProjectSidebarCollapsed,
   loadSavedShowInactiveProjects,
   loadSavedStarredProjectIds,
   loadSavedStarredViewIds,
@@ -34,7 +33,6 @@ import {
   STARRED_VIEW_IDS_CONFIG_KEY,
   saveActiveProjectId,
   saveProjectActiveViewIds,
-  saveProjectSidebarCollapsed,
   saveShowInactiveProjects,
   saveStarredProjectIds,
   saveStarredViewIds,
@@ -144,14 +142,13 @@ export interface ProjectTaskOpenRequest {
 }
 
 /**
- * What one split pane's Projects view shows: its project, the view open in each project, its sidebar, and its
+ * What one split pane's Projects view shows: its project, the view open in each project, and its
  * task page. The project data and the other preferences are shared by the window. Only the primary pane
  * remembers its choices for the next launch; a secondary pane starts from the primary's.
  */
 class ProjectsPane {
   selectedProjectId = $state<string | null>(null);
   activeViewIds = $state<Record<string, string>>({});
-  sidebarCollapsed = $state(false);
   taskViewPage = $state<ProjectTaskViewPage | null>(null);
   taskViewLoading = $state(false);
   taskViewError = $state<string | null>(null);
@@ -165,7 +162,6 @@ class ProjectsPane {
     this.owner = primary === null;
     this.selectedProjectId = primary ? primary.selectedProjectId : loadSavedActiveProjectId();
     this.activeViewIds = primary ? { ...primary.activeViewIds } : loadSavedProjectActiveViewIds();
-    this.sidebarCollapsed = primary ? primary.sidebarCollapsed : loadSavedProjectSidebarCollapsed();
   }
 }
 
@@ -1005,15 +1001,6 @@ function createProjectsStore(pane: ProjectsPane) {
     /** Leaves a hosted workspace for the project's first task view, for routes that open a project or one of its tasks. */
     showProjectView(): void {
       showProjectView(pane);
-    },
-    /** Whether the docked desktop Projects sidebar is collapsed to its rail. */
-    get sidebarCollapsed(): boolean {
-      return pane.sidebarCollapsed;
-    },
-    set sidebarCollapsed(collapsed: boolean) {
-      if (pane.sidebarCollapsed === collapsed) return;
-      pane.sidebarCollapsed = collapsed;
-      if (pane.owner) saveProjectSidebarCollapsed(collapsed);
     },
     /** Whether a project is starred, which lists it first in its group. */
     isProjectStarred(projectId: string): boolean {

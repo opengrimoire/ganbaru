@@ -248,9 +248,5 @@ describe("Projects split panes", () => {
       candidateEventIds: []});
     expect(secondary.taskViewPage).toEqual(page);
     expect(primary.taskViewPage).toBe(primaryPage);
-
-    const collapsed = primary.sidebarCollapsed;
-    secondary.sidebarCollapsed = !collapsed;
-    expect(primary.sidebarCollapsed).toBe(collapsed);
   });
 });

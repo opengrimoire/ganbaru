@@ -36,9 +36,6 @@ export const shell = {
     visibility: "Visibilidad",
   },
   sidebar: {
-    label: "Barra lateral del proyecto",
-    collapse: "Contraer barra lateral",
-    expand: "Expandir barra lateral",
     overview: "Resumen",
     notes: "Notas",
     chat: "Chat",

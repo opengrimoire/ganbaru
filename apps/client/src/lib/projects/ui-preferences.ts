@@ -3,7 +3,6 @@ import { parseStarredIds } from "$lib/utils/sidebar-order";
 
 const ACTIVE_PROJECT_ID_CONFIG_KEY = "projects.activeProjectId";
 const ACTIVE_VIEW_IDS_CONFIG_KEY = "projects.activeViewIds";
-const SIDEBAR_COLLAPSED_CONFIG_KEY = "projects.sidebarCollapsed";
 const SHOW_INACTIVE_PROJECTS_CONFIG_KEY = "projects.showInactiveProjects";
 export const STARRED_PROJECT_IDS_CONFIG_KEY = "projects.starredProjectIds";
 export const STARRED_VIEW_IDS_CONFIG_KEY = "projects.starredViewIds";
@@ -48,14 +47,6 @@ export function loadSavedProjectActiveViewIds(): Record<string, string> {
 
 export function saveProjectActiveViewIds(activeViewIds: Readonly<Record<string, string>>): void {
   setConfigKey(ACTIVE_VIEW_IDS_CONFIG_KEY, Object.keys(activeViewIds).length > 0 ? activeViewIds : undefined);
-}
-
-export function loadSavedProjectSidebarCollapsed(): boolean {
-  return getConfigKey<unknown>(SIDEBAR_COLLAPSED_CONFIG_KEY, undefined) === true;
-}
-
-export function saveProjectSidebarCollapsed(collapsed: boolean): void {
-  setConfigKey(SIDEBAR_COLLAPSED_CONFIG_KEY, collapsed || undefined);
 }
 
 export function loadSavedStarredProjectIds(): string[] {

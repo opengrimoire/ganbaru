@@ -28,7 +28,6 @@
   import Notice from "$lib/components/ui/Notice.svelte";
   import ProjectEmptyState from "./ProjectEmptyState.svelte";
   import ProjectWorkspaceHeader from "./ProjectWorkspaceHeader.svelte";
-  import ProjectsSidebarDock from "./ProjectsSidebarDock.svelte";
   import { projectViewLabel } from "./sidebar/project-view-presentation";
   import ProjectTaskDetailPanel from "./task-detail/ProjectTaskDetailPanel.svelte";
   import type { ProjectViewComponents } from "./view-components";
@@ -73,7 +72,6 @@
   const selectedProject = $derived(projects.selectedProject);
   const selectedGroup = $derived(projects.selectedGroup);
   const selectedProjectId = $derived(selectedProject?.id ?? null);
-  const sidebarDocked = $derived(!mobileLayout && Boolean(selectedProject));
   const selectedProjectViews = $derived(projects.viewsForProject(selectedProjectId));
   /** Chat opens from the header views when the project has a Chat view, so the header keeps its shortcut only otherwise. */
   const chatIsPlace = $derived(selectedProjectViews.some((view) => view.viewType === "chat"));
@@ -378,16 +376,11 @@
 <div
   bind:this={routeUi.rootElement}
   class="projects-view-root relative flex h-full min-h-0 overflow-hidden text-foreground"
-  class:explorer-chrome={sidebarDocked}
-  style:background-color={sidebarDocked ? undefined : "var(--cal-bg)"}
+  style:background-color="var(--cal-bg)"
   data-first-use-shell="projects"
 >
-  {#if sidebarDocked}
-    <ProjectsSidebarDock />
-  {/if}
   <section
     class="flex min-w-0 flex-1 flex-col overflow-hidden"
-    class:surface-content={sidebarDocked}
     style="background-color: var(--cal-bg);"
   >
     {#if selectedProject}

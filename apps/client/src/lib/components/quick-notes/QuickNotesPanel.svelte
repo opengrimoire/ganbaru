@@ -59,7 +59,7 @@
   import QuickNotesMasonry from "./QuickNotesMasonry.svelte";
   import { scrollEdgeFadeAction } from "$lib/utils/scroll-edge-fade";
   import { prefersReducedMotion } from "$lib/utils/smooth-swap";
-  import { TOUCH_LONG_PRESS_MS } from "$lib/utils/touch-hold";
+  import { TOUCH_LONG_PRESS_MS, touchMovedBeyondSlop } from "$lib/utils/touch-hold";
   import { movedToIndex } from "$lib/utils/sidebar-order";
   import { activateIsolatingKeyboardLayer, captureFocusReturn } from "$lib/modal-focus";
   import { appNavigationShortcut } from "$lib/keyboard-shortcuts";
@@ -111,8 +111,8 @@
   let reorderAnnouncement = $state("");
   let undoAction = $state<(() => Promise<void>) | null>(null);
   /**
-   * The notes a touch hold or a card's selection circle selected, in the order they were picked, whose actions show
-   * in a bar at the bottom of the panel.
+   * The notes a touch hold, a tap during a selection, or a card's selection circle selected, whose actions show in a bar
+   * at the bottom of the panel.
    */
   let selectedNoteIds = $state<string[]>([]);
   let undoTimer: ReturnType<typeof setTimeout> | null = null;
@@ -168,8 +168,24 @@
     ? "flex min-h-12 min-w-12 shrink-0 items-center justify-center rounded-xl text-foreground transition-colors active:bg-accent"
     : "flex size-7 items-center justify-center rounded-md text-foreground transition-colors hover:bg-accent/60");
 
-  async function load(reset = true): Promise<void> {
-    if (!reset && notesLoad.phase === "loading") return;
+  /** The read in flight, which a request for more notes waits on instead of starting another. */
+  let pendingLoad: Promise<void> | null = null;
+
+  /**
+   * Reads the current view. A reset replaces the loaded notes, reading at least `minimum` notes first so a reload keeps
+   * the notes past the first page in view; otherwise the next page is appended.
+   */
+  function load(reset = true, minimum = 0): Promise<void> {
+    if (!reset && notesLoad.phase === "loading") return pendingLoad ?? Promise.resolve();
+    const run = readNotes(reset, minimum);
+    pendingLoad = run;
+    void run.finally(() => {
+      if (pendingLoad === run) pendingLoad = null;
+    });
+    return run;
+  }
+
+  async function readNotes(reset: boolean, minimum: number): Promise<void> {
     const generation = ++loadGeneration;
     const requestedCollection = collection;
     const requestedTagId = requestedCollection === "active" ? selectedTagId : null;
@@ -184,12 +200,19 @@
         requestedTagId,
         requestedCursor,
       );
+      const read = [...noteWindow.notes];
+      let readCursor = noteWindow.nextCursor;
+      while (reset && readCursor !== null && read.length < minimum && generation === loadGeneration) {
+        const page = await listQuickNotes(requestedCollection, requestedSearchText, requestedTagId, readCursor);
+        read.push(...page.notes.filter((note) => !read.some((current) => current.id === note.id)));
+        readCursor = page.nextCursor;
+      }
       if (generation !== loadGeneration) return;
       notes = reset
-        ? noteWindow.notes
-        : [...notes, ...noteWindow.notes.filter((note) => !notes.some((current) => current.id === note.id))];
+        ? read
+        : [...notes, ...read.filter((note) => !notes.some((current) => current.id === note.id))];
       if (reset) renderedCollection = requestedCollection;
-      nextCursor = noteWindow.nextCursor;
+      nextCursor = readCursor;
       if (reset && requestedCollection === "active" && requestedTagId === null && requestedSearchText === "") {
         cacheQuickNotesAllWindow(noteWindow);
       } else if (reset && requestedSearchText === "") {
@@ -371,14 +394,24 @@
     if (action) void action();
   }
 
-  /** The tail of the queued color, background, and tag rewrites; it never rejects, since `runMutation` reports failures. */
-  let rewriteQueue: Promise<void> = Promise.resolve();
+  /** The tail of the queued note changes; it never rejects, since `applyMutation` reports failures. */
+  let mutationQueue: Promise<void> = Promise.resolve();
+
+  /**
+   * Queues a change behind the earlier ones, since pickers stay open and a later change must read the revisions an
+   * earlier one saved.
+   */
+  function runMutation(action: () => Promise<unknown>): Promise<void> {
+    const run = mutationQueue.then(() => applyMutation(action));
+    mutationQueue = run;
+    return run;
+  }
 
   /**
    * Runs a change, then reloads the view. A change over several notes can fail partway, so a failure also reloads,
    * which shows what was saved, before it is reported.
    */
-  async function runMutation(action: () => Promise<unknown>): Promise<void> {
+  async function applyMutation(action: () => Promise<unknown>): Promise<void> {
     animateLayout = true;
     loadError = "";
     let failure: { error: unknown } | null = null;
@@ -388,7 +421,8 @@
       failure = { error };
     }
     publishQuickNotesChanged();
-    await load();
+    // The reload reads as far as the view was loaded, so the notes past the first page, and their selection, stay.
+    await load(true, notes.length);
     if (failure) {
       console.warn("Quick note change failed:", failure.error);
       loadError = userErrorMessage(failure.error, t("quickNotes.actionFailed"));
@@ -402,8 +436,16 @@
     return results;
   }
 
+  /** The loaded state of notes picked before a queued change ran, which carries the revisions earlier changes saved. */
+  function latest(targets: readonly QuickNote[]): QuickNote[] {
+    return targets.map((note) => notes.find((current) => current.id === note.id) ?? note);
+  }
+
   function pinNotes(targets: readonly QuickNote[], pinned: boolean): void {
-    void runMutation(() => eachNote(targets.filter((note) => note.pinned !== pinned), (note) => setQuickNotePinned(revisionRequest(note), pinned)));
+    void runMutation(() => eachNote(
+      latest(targets).filter((note) => note.pinned !== pinned),
+      (note) => setQuickNotePinned(revisionRequest(note), pinned),
+    ));
   }
 
   async function flushPendingReorders(): Promise<void> {
@@ -448,14 +490,13 @@
   }
 
   /**
-   * Rewrites the color, background, or tag of notes from their latest saved state, keeping every other field. Rewrites
-   * run one after another, since the picker stays open and a second pick must read the revision the first one saved.
+   * Rewrites the color, background, or tag of notes from their latest saved state, keeping every other field.
    */
   function rewriteNotes(
     targets: readonly QuickNote[],
     change: (full: QuickNote) => Pick<QuickNoteUpdate, "color" | "background" | "tagId">,
   ): void {
-    rewriteQueue = rewriteQueue.then(() => runMutation(() => eachNote(targets, async (note) => {
+    void runMutation(() => eachNote(targets, async (note) => {
       const full = await getQuickNote(note.id);
       await updateQuickNote({
         id: full.id,
@@ -467,7 +508,7 @@
         pinned: full.pinned,
         ...change(full),
       });
-    })));
+    }));
   }
 
   function colorNotes(targets: readonly QuickNote[], color: QuickNote["color"]): void {
@@ -497,7 +538,7 @@
     void runMutation(async () => {
       const moved: QuickNote[] = [];
       try {
-        for (const note of targets) moved.push(await move(revisionRequest(note)));
+        for (const note of latest(targets)) moved.push(await move(revisionRequest(note)));
       } finally {
         if (moved.length > 0) {
           showUndo(message(moved.length), () => runMutation(() => eachNote(moved, (note) => moveBack(revisionRequest(note)))));
@@ -511,7 +552,7 @@
   }
 
   function unarchiveNotes(targets: readonly QuickNote[]): void {
-    void runMutation(() => eachNote(targets, (note) => unarchiveQuickNote(revisionRequest(note))));
+    void runMutation(() => eachNote(latest(targets), (note) => unarchiveQuickNote(revisionRequest(note))));
   }
 
   function trashNotes(targets: readonly QuickNote[]): void {
@@ -541,22 +582,24 @@
 
   /**
    * Selects every note of the current view, reading the pages not loaded yet first, or clears the selection when
-   * everything is already selected. Switching views meanwhile leaves the new view unselected.
+   * everything is already selected. Switching views meanwhile, or a page that fails, selects nothing.
    */
   async function toggleSelectEverything(): Promise<void> {
     if (everythingSelected) {
       clearSelection();
       return;
     }
-    const view = `${collection}:${selectedTagId ?? ""}:${searchText}`;
-    let cursor = nextCursor;
-    while (cursor !== null && notesLoad.phase === "idle") {
+    const viewKey = (): string => `${collection}:${selectedTagId ?? ""}:${searchText}`;
+    const view = viewKey();
+    while (nextCursor !== null || notesLoad.phase === "loading") {
+      const cursor = nextCursor;
+      const waited = notesLoad.phase === "loading";
+      // A read in flight is waited on rather than repeated.
       await load(false);
-      // A page that failed, or a read that replaced the window, leaves the cursor where it was.
-      if (nextCursor === cursor) break;
-      cursor = nextCursor;
+      if (view !== viewKey()) return;
+      // A page that failed leaves the cursor where it was; selecting only part of the view would not be all of it.
+      if (!waited && nextCursor === cursor) return;
     }
-    if (view !== `${collection}:${selectedTagId ?? ""}:${searchText}`) return;
     selectedNoteIds = notes.map((note) => note.id);
   }
 
@@ -574,15 +617,16 @@
    * opening it, while scrolling, holds, and the bar's own pickers keep the selection.
    */
   function activateSelectionDismissal(): () => void {
-    let touchPressedAt: number | null = null;
+    let press: { touch: boolean; at: number; x: number; y: number } | null = null;
     const recordPress = (event: PointerEvent): void => {
-      touchPressedAt = event.pointerType === "touch" ? event.timeStamp : null;
+      press = { touch: event.pointerType === "touch", at: event.timeStamp, x: event.clientX, y: event.clientY };
     };
     const dismissOnTap = (event: MouseEvent): void => {
       const target = event.target instanceof Element ? event.target : null;
       if (!target || !panel?.contains(target) || target.closest("[data-quick-note-selection-bar]")) return;
-      // A hold sends its own click on release, and the hold already chose what is selected.
-      if (touchPressedAt !== null && event.timeStamp - touchPressedAt >= TOUCH_LONG_PRESS_MS) return;
+      // A hold or a drag sends its own click on release, and the gesture already chose what is selected.
+      if (press?.touch && event.timeStamp - press.at >= TOUCH_LONG_PRESS_MS) return;
+      if (press && touchMovedBeyondSlop(event.clientX - press.x, event.clientY - press.y)) return;
       const noteId = target.closest<HTMLElement>("[data-quick-note-id]")?.dataset.quickNoteId;
       if (noteId !== undefined) {
         event.preventDefault();

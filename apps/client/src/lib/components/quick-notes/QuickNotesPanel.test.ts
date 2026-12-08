@@ -2,7 +2,8 @@
 
 import { mount, tick, unmount } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { getQuickNote, listQuickNotes, listQuickNoteTags } from "$lib/api/quick-notes";
+import { getQuickNote, listQuickNotes, listQuickNoteTags, setQuickNotePinned } from "$lib/api/quick-notes";
+import { invalidateQuickNotesInitialSnapshot } from "$lib/quick-notes/initial-snapshot";
 import type { QuickNote } from "$lib/quick-notes/types";
 import QuickNotesPanel from "./QuickNotesPanel.svelte";
 
@@ -11,6 +12,7 @@ vi.mock("$lib/api/quick-notes", async (importOriginal) => ({
   getQuickNote: vi.fn(),
   listQuickNotes: vi.fn(),
   listQuickNoteTags: vi.fn(),
+  setQuickNotePinned: vi.fn(),
 }));
 
 vi.mock("$lib/quick-notes/window-sync", async (importOriginal) => ({
@@ -46,7 +48,14 @@ describe("QuickNotesPanel", () => {
   let component: ReturnType<typeof mount> | null = null;
 
   beforeEach(() => {
+    // The panel keeps the last read view resident between mounts, so each test starts from its own mocks.
+    invalidateQuickNotesInitialSnapshot();
     vi.stubGlobal("ResizeObserver", class {
+      observe(): void {}
+      unobserve(): void {}
+      disconnect(): void {}
+    });
+    vi.stubGlobal("IntersectionObserver", class {
       observe(): void {}
       unobserve(): void {}
       disconnect(): void {}
@@ -88,5 +97,129 @@ describe("QuickNotesPanel", () => {
 
     expect(document.querySelector('[role="dialog"][aria-label="New quick note"]')).not.toBeNull();
     expect(document.querySelector('[role="dialog"][aria-label="Edit quick note"]')).toBeNull();
+  });
+  describe("selection", () => {
+    const second: QuickNote = { ...note, id: "note-b", title: "Errands", revision: 4 };
+
+    beforeEach(() => {
+      // jsdom has no Web Animations, which the selection bar's transition uses.
+      Element.prototype.animate = vi.fn(() => ({ cancel: vi.fn(), finished: Promise.resolve(), onfinish: null } as unknown as Animation));
+    });
+
+    async function mountWith(notes: readonly QuickNote[]): Promise<void> {
+      vi.mocked(listQuickNoteTags).mockResolvedValue([]);
+      vi.mocked(listQuickNotes).mockResolvedValue({ notes: [...notes], nextCursor: null });
+      target = document.createElement("div");
+      document.body.append(target);
+      component = mount(QuickNotesPanel, { target, props: { onClose: vi.fn() } });
+      await vi.waitFor(() => expect(notes.every((current) => card(current.id) !== null)).toBe(true));
+    }
+
+    function card(noteId: string): HTMLElement | null {
+      return document.querySelector<HTMLElement>(`[data-quick-note-id="${noteId}"]`);
+    }
+
+    function selectCircle(noteId: string): HTMLButtonElement | null {
+      return card(noteId)?.querySelector<HTMLButtonElement>(".quick-note-select") ?? null;
+    }
+
+    function selectionCount(): string | null {
+      return document.querySelector('[data-quick-note-selection-bar] [role="status"]')?.getAttribute("title") ?? null;
+    }
+
+    function barButton(label: string): HTMLButtonElement | null {
+      return document.querySelector<HTMLButtonElement>(`[data-quick-note-selection-bar] button[aria-label="${label}"]`);
+    }
+
+    function press(element: Element, at: { x: number; y: number }, release: { x: number; y: number }): void {
+      element.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, clientX: at.x, clientY: at.y, pointerType: "mouse" }));
+      element.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, clientX: release.x, clientY: release.y }));
+    }
+
+    it("toggles cards in and out of the selection instead of opening them", async () => {
+      await mountWith([note, second]);
+
+      selectCircle(note.id)?.click();
+      await tick();
+      expect(selectionCount()).toBe("1 note selected");
+
+      press(card(second.id)!, { x: 10, y: 10 }, { x: 10, y: 10 });
+      await tick();
+      expect(selectionCount()).toBe("2 notes selected");
+
+      press(card(note.id)!, { x: 10, y: 10 }, { x: 10, y: 10 });
+      await tick();
+      expect(selectionCount()).toBe("1 note selected");
+      expect(getQuickNote).not.toHaveBeenCalled();
+    });
+
+    it("leaves the selection alone when a press ends as a drag", async () => {
+      await mountWith([note, second]);
+      selectCircle(note.id)?.click();
+      await tick();
+
+      press(card(second.id)!, { x: 10, y: 10 }, { x: 80, y: 60 });
+      await tick();
+
+      expect(selectionCount()).toBe("1 note selected");
+      expect(card(second.id)?.querySelector('.quick-note-select[aria-pressed="true"]')).toBeNull();
+    });
+
+    it("pins every selected note from the bar", async () => {
+      await mountWith([note, second]);
+      vi.mocked(setQuickNotePinned).mockImplementation((request) => Promise.resolve({ ...note, id: request.id, pinned: true }));
+      selectCircle(note.id)?.click();
+      selectCircle(second.id)?.click();
+      await tick();
+
+      barButton("Pin 2 notes")?.click();
+
+      await vi.waitFor(() => expect(setQuickNotePinned).toHaveBeenCalledTimes(2));
+      expect(setQuickNotePinned).toHaveBeenCalledWith({ id: note.id, expectedRevision: note.revision }, true);
+      expect(setQuickNotePinned).toHaveBeenCalledWith({ id: second.id, expectedRevision: second.revision }, true);
+    });
+
+    it("keeps notes past the first page selected after an action reloads the view", async () => {
+      vi.mocked(listQuickNoteTags).mockResolvedValue([]);
+      vi.mocked(listQuickNotes).mockImplementation((_collection, _search, _tag, cursor) => Promise.resolve(
+        cursor === null ? { notes: [note], nextCursor: "page-2" } : { notes: [second], nextCursor: null },
+      ));
+      vi.mocked(setQuickNotePinned).mockImplementation((request) => Promise.resolve({ ...second, id: request.id, pinned: true }));
+      target = document.createElement("div");
+      document.body.append(target);
+      component = mount(QuickNotesPanel, { target, props: { onClose: vi.fn() } });
+      await vi.waitFor(() => expect(card(note.id)).not.toBeNull());
+      selectCircle(note.id)?.click();
+      await tick();
+
+      barButton("Select all notes in this view")?.click();
+      await vi.waitFor(() => expect(selectionCount()).toBe("2 notes selected"));
+
+      barButton("Pin 2 notes")?.click();
+      await vi.waitFor(() => expect(setQuickNotePinned).toHaveBeenCalledTimes(2));
+      await vi.waitFor(() => expect(vi.mocked(listQuickNotes).mock.calls.length).toBeGreaterThanOrEqual(4));
+      await tick();
+      expect(selectionCount()).toBe("2 notes selected");
+    });
+
+    it("selects nothing when a page of the view fails to load", async () => {
+      vi.mocked(listQuickNoteTags).mockResolvedValue([]);
+      vi.mocked(listQuickNotes).mockImplementation((_collection, _search, _tag, cursor) => (
+        cursor === null ? Promise.resolve({ notes: [note], nextCursor: "page-2" }) : Promise.reject(new Error("offline"))
+      ));
+      target = document.createElement("div");
+      document.body.append(target);
+      component = mount(QuickNotesPanel, { target, props: { onClose: vi.fn() } });
+      await vi.waitFor(() => expect(card(note.id)).not.toBeNull());
+      selectCircle(note.id)?.click();
+      await tick();
+
+      barButton("Select all notes in this view")?.click();
+      await vi.waitFor(() => expect(vi.mocked(listQuickNotes).mock.calls.some((call) => call[3] === "page-2")).toBe(true));
+      await tick();
+      await tick();
+
+      expect(selectionCount()).toBe("1 note selected");
+    });
   });
 });

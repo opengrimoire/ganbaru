@@ -672,13 +672,15 @@
       </div>
 
       {#if mobileShell && selection.bar > 0}
-        <!-- The selection bar a touch hold brings up within thumb reach, rising into place as the panel moves it. -->
+        <!-- The selection bar a touch hold brings up within thumb reach, with the one note selected, rising into place as the panel moves it. -->
         <div class="pointer-events-none absolute inset-x-3 bottom-3 z-10 grid items-end justify-items-center">
           <div
             class="surface-floating flex max-w-full items-center gap-0.5 overflow-hidden p-1"
             style:opacity={selection.bar < 1 ? selection.bar : undefined}
             style:transform={selection.bar < 1 ? `translateY(${(1 - selection.bar) * SELECTION_BAR_RISE_PX}px)` : undefined}
           >
+            <span class="flex min-w-10 shrink-0 items-center justify-center px-2 text-base font-medium tabular-nums">{formatNumber(localization.locale, 1)}</span>
+            <span class={SELECTION_BUTTON_CLASS}><ListChecks class="size-4" strokeWidth={1.5} /></span>
             <span class={SELECTION_BUTTON_CLASS}><Pin class="size-4" strokeWidth={1.5} /></span>
             <span class={SELECTION_BUTTON_CLASS}><Palette class="size-4" strokeWidth={1.5} /></span>
             <span data-cursor="quick-notes-selection-tag" class={cn(SELECTION_BUTTON_CLASS, pickerOpen !== null && "bg-accent")}>

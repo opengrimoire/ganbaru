@@ -15,13 +15,11 @@
   const MAX_CANVAS_W = 920;
   const MIN_CANVAS_H = 470;
   const MAX_CANVAS_H = 650;
-  /** The bezel around the canvas, matching the other welcome scenes (`p-1.5`). */
-  const BEZEL = 6;
 
-  export const MUSIC_SCENE_MIN_WIDTH = MIN_CANVAS_W + 2 * BEZEL;
-  export const MUSIC_SCENE_MAX_WIDTH = MAX_CANVAS_W + 2 * BEZEL;
-  export const MUSIC_SCENE_MIN_HEIGHT = MIN_CANVAS_H + 2 * BEZEL;
-  export const MUSIC_SCENE_MAX_HEIGHT = MAX_CANVAS_H + 2 * BEZEL;
+  export const MUSIC_SCENE_MIN_WIDTH = MIN_CANVAS_W;
+  export const MUSIC_SCENE_MAX_WIDTH = MAX_CANVAS_W;
+  export const MUSIC_SCENE_MIN_HEIGHT = MIN_CANVAS_H;
+  export const MUSIC_SCENE_MAX_HEIGHT = MAX_CANVAS_H;
 </script>
 
 <script lang="ts">
@@ -233,8 +231,8 @@
   const timezone = getLocalTimezone();
   const timezoneLabel = getTimezoneInfo(timezone).acronym;
 
-  const canvasW = $derived(width - 2 * BEZEL);
-  const canvasH = $derived(height - 2 * BEZEL);
+  const canvasW = $derived(width);
+  const canvasH = $derived(height);
   const calendarDark = $derived(isThemeCalendarDark(theme.current));
 
   const panelPage = $derived(musicPlayerPanelPage(elapsed));
@@ -628,7 +626,7 @@
   {@render ring(20, "stroke-muted-foreground/35", "text-foreground/76 stroke-foreground/76")}
 {/snippet}
 
-<div class="rounded-3xl bg-foreground/6 p-1.5">
+<div>
   <div
     class="relative flex flex-col overflow-hidden rounded-2xl bg-(--cal-bg) text-foreground"
     style:width={`${canvasW}px`}

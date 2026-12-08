@@ -6,13 +6,11 @@
   const MAX_CANVAS_W = 920;
   const MIN_CANVAS_H = 470;
   const MAX_CANVAS_H = 650;
-  /** The bezel around the canvas, matching the other welcome scenes (`p-1.5`). */
-  const BEZEL = 6;
 
-  export const CHAT_SCENE_MIN_WIDTH = MIN_CANVAS_W + 2 * BEZEL;
-  export const CHAT_SCENE_MAX_WIDTH = MAX_CANVAS_W + 2 * BEZEL;
-  export const CHAT_SCENE_MIN_HEIGHT = MIN_CANVAS_H + 2 * BEZEL;
-  export const CHAT_SCENE_MAX_HEIGHT = MAX_CANVAS_H + 2 * BEZEL;
+  export const CHAT_SCENE_MIN_WIDTH = MIN_CANVAS_W;
+  export const CHAT_SCENE_MAX_WIDTH = MAX_CANVAS_W;
+  export const CHAT_SCENE_MIN_HEIGHT = MIN_CANVAS_H;
+  export const CHAT_SCENE_MAX_HEIGHT = MAX_CANVAS_H;
 </script>
 
 <script lang="ts">
@@ -132,8 +130,8 @@
   const MESSAGE_RISE_REM = 0.2;
   const PICKER_RISE_REM = 0.25;
 
-  const canvasW = $derived(width - 2 * BEZEL);
-  const canvasH = $derived(height - 2 * BEZEL);
+  const canvasW = $derived(width);
+  const canvasH = $derived(height);
 
   /** The time and day the scene's messages are sent on, as the feed and the thread show them. */
   const sentAt = new Date();
@@ -357,7 +355,7 @@
   </div>
 {/snippet}
 
-<div class="rounded-3xl bg-foreground/6 p-1.5">
+<div>
   <div
     bind:this={canvas}
     class="chat-scene relative flex flex-col overflow-hidden rounded-2xl bg-(--cal-bg) text-foreground"

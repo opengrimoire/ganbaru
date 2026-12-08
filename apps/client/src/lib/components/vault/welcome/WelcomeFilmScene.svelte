@@ -36,14 +36,11 @@
   const MAX_VIEW_MINUTES = 690;
   const GUTTER_W = GUTTER_WIDTH_PER_TIMEZONE;
 
-  /** The bezel around the canvas, matching the drawn phones of the Android access guides (`p-1.5`). */
-  const BEZEL = 6;
-
-  /** The canvas plus its bezel at its smallest and largest, for the player to fit. */
-  export const FILM_SCENE_MIN_WIDTH = MIN_CANVAS_W + 2 * BEZEL;
-  export const FILM_SCENE_MAX_WIDTH = MAX_CANVAS_W + 2 * BEZEL;
-  export const FILM_SCENE_MIN_HEIGHT = TOP_BAR_H + HEADER_H + (MIN_VIEW_MINUTES / 60) * HOUR_PX + 2 * BEZEL;
-  export const FILM_SCENE_MAX_HEIGHT = TOP_BAR_H + HEADER_H + (MAX_VIEW_MINUTES / 60) * HOUR_PX + 2 * BEZEL;
+  /** The canvas at its smallest and largest, for the player to fit. */
+  export const FILM_SCENE_MIN_WIDTH = MIN_CANVAS_W;
+  export const FILM_SCENE_MAX_WIDTH = MAX_CANVAS_W;
+  export const FILM_SCENE_MIN_HEIGHT = TOP_BAR_H + HEADER_H + (MIN_VIEW_MINUTES / 60) * HOUR_PX;
+  export const FILM_SCENE_MAX_HEIGHT = TOP_BAR_H + HEADER_H + (MAX_VIEW_MINUTES / 60) * HOUR_PX;
 </script>
 
 <script lang="ts">
@@ -298,9 +295,9 @@
   const timezone = getLocalTimezone();
   const timezoneLabel = getTimezoneInfo(timezone).acronym;
 
-  /** The canvas inside its bezel, and how much of the day it shows. */
-  const canvasW = $derived(width - 2 * BEZEL);
-  const canvasH = $derived(height - 2 * BEZEL);
+  /** The canvas, and how much of the day it shows. */
+  const canvasW = $derived(width);
+  const canvasH = $derived(height);
   const viewMinutes = $derived(((canvasH - TOP_BAR_H - HEADER_H) / HOUR_PX) * 60);
   const hours = $derived(
     Array.from({ length: Math.ceil(viewMinutes / 60) + 1 }, (_, index) => Math.ceil(VIEW_START / 60) + index)
@@ -561,7 +558,7 @@
   </div>
 {/snippet}
 
-<div class="rounded-3xl bg-foreground/6 p-1.5">
+<div>
   <div
     class="relative flex flex-col overflow-hidden rounded-2xl bg-(--cal-bg) text-foreground"
     style:width={`${canvasW}px`}

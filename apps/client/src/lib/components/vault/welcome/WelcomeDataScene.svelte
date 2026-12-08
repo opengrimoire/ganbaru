@@ -44,8 +44,6 @@
   } = $props();
 
   const { t } = getLocalization();
-  /** The window's frame, matching the other welcome scenes. */
-  const BEZEL = 6;
   /** From this canvas width, the window has room for its sidebar of places. */
   const SIDEBAR_MIN_W = 540;
   /** The JSON marker's braces on a 24 unit grid. */
@@ -75,8 +73,8 @@
     { icon: Image, place: "pictures" },
   ];
 
-  const canvasW = $derived(width - 2 * BEZEL);
-  const canvasH = $derived(height - 2 * BEZEL);
+  const canvasW = $derived(width);
+  const canvasH = $derived(height);
   const wide = $derived(canvasW >= SIDEBAR_MIN_W);
   const trail = $derived(vaultPathTrail(path, TRAIL_DEPTH));
   const parent = $derived(trail.length > 1 ? trail[0] : null);
@@ -139,7 +137,7 @@
   </span>
 {/snippet}
 
-<div class="rounded-3xl bg-foreground/6 p-1.5" style:width={`${width}px`} style:height={`${height}px`}>
+<div style:width={`${width}px`} style:height={`${height}px`}>
   <div
     class="relative flex flex-col overflow-hidden rounded-2xl bg-background text-foreground"
     style:width={`${canvasW}px`}

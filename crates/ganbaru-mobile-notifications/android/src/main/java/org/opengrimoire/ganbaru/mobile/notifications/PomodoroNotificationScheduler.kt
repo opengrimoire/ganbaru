@@ -293,7 +293,7 @@ internal object PomodoroNotificationScheduler {
           focusResumeAction(
             context,
             projection.copy.resumeLabel,
-            notificationIcon(context),
+            appNotificationIcon(context),
             projection.runId,
             phase.id,
           ),

@@ -29,6 +29,26 @@ interface SelectPopoverGeometryInput {
   inset?: number;
 }
 
+/**
+ * Picks the trigger edge a popover wider than its trigger should align to, so it grows toward the
+ * side of the boundary with more room: start-aligned popovers grow toward the right, end-aligned ones
+ * toward the left.
+ *
+ * @param triggerRect The trigger's horizontal extent.
+ * @param boundaryLeft The left edge of the area the popover may occupy.
+ * @param boundaryRight The right edge of the area the popover may occupy.
+ * @returns `"end"` when there is more room left of the trigger's right edge than right of its left edge.
+ */
+export function pickRoomierHorizontalAlign(
+  triggerRect: Pick<SelectPopoverRect, "left" | "right">,
+  boundaryLeft: number,
+  boundaryRight: number,
+): SelectPopoverHorizontalAlign {
+  const roomGrowingRight = boundaryRight - triggerRect.left;
+  const roomGrowingLeft = triggerRect.right - boundaryLeft;
+  return roomGrowingLeft > roomGrowingRight ? "end" : "start";
+}
+
 function clamp(value: number, min: number, max: number): number {
   if (max < min) return min;
   return Math.min(Math.max(value, min), max);

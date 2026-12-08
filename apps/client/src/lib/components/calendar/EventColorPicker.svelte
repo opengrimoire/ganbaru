@@ -16,6 +16,7 @@
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { cn } from "$lib/utils";
   import { portal } from "$lib/utils/portal";
+  import { pickRoomierHorizontalAlign } from "$lib/utils/select-popover-position";
 
   const { t } = getLocalization();
   /** Padding of the palette surface in rem, matching its `p-2` class. */
@@ -89,9 +90,11 @@
     const rem = rootRemPx();
     const offset = PALETTE_PADDING_REM / 2 * rem;
     const maxLeft = Math.max(PALETTE_EDGE_PX, window.innerWidth - width - PALETTE_EDGE_PX);
-    const preferredLeft = displayLabel
-      ? rect.left
-      : rect.right - width + offset;
+    const preferredLeft = !displayLabel
+      ? rect.right - width + offset
+      : pickRoomierHorizontalAlign(rect, 0, window.innerWidth) === "end"
+        ? rect.right - width
+        : rect.left;
     const left = Math.min(Math.max(PALETTE_EDGE_PX, preferredLeft), maxLeft);
     const belowTop = rect.bottom + offset;
     const aboveTop = rect.top - height - offset;

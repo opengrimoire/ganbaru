@@ -3,6 +3,7 @@
 import { describe, expect, it } from "vitest";
 import {
   measureNaturalWidth,
+  pickRoomierHorizontalAlign,
   pickSelectPopoverGeometry,
   type SelectPopoverRect,
 } from "./select-popover-position";
@@ -127,6 +128,20 @@ describe("pickSelectPopoverGeometry", () => {
     expect(result.left).toBe(108);
     expect(result.width).toBe(384);
     expect(result.left + (result.width ?? 0)).toBe(boundary.right - 8);
+  });
+});
+
+describe("pickRoomierHorizontalAlign", () => {
+  it("grows toward the right when the trigger sits in the left part of the boundary", () => {
+    expect(pickRoomierHorizontalAlign({ left: 120, right: 240 }, 100, 500)).toBe("start");
+  });
+
+  it("grows toward the left when the trigger sits near the right edge of the boundary", () => {
+    expect(pickRoomierHorizontalAlign({ left: 320, right: 480 }, 100, 500)).toBe("end");
+  });
+
+  it("keeps the start edge when both sides have the same room", () => {
+    expect(pickRoomierHorizontalAlign({ left: 250, right: 350 }, 100, 500)).toBe("start");
   });
 });
 

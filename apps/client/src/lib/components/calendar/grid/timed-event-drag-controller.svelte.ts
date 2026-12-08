@@ -42,7 +42,8 @@ function unlockCursor() {
 
 const AUTO_SCROLL_ZONE = 48; // px from edge to start scrolling
 const AUTO_SCROLL_MAX_SPEED = 12; // px per frame at the very edge
-const DEFAULT_CLICK_EVENT_MINUTES = 60;
+/** Length of an event created with a single click or tap, or with the mobile create button. */
+export const DEFAULT_CLICK_EVENT_MINUTES = 60;
 const CREATE_HOLD_PREVIEW_DELAY_MS = 160;
 const CREATE_DRAG_THRESHOLD_PX = 3;
 const EVENT_DRAG_THRESHOLD_PX = 3;

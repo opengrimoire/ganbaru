@@ -102,6 +102,7 @@
   import { CalendarMobileSwipeController } from "$lib/components/calendar/view/mobile-swipe-controller";
   import { CalendarSwipePager } from "$lib/components/calendar/view/mobile-swipe-pager.svelte";
   import { swipeNowDot } from "$lib/components/calendar/view/mobile-swipe-now-dot";
+  import { DEFAULT_CLICK_EVENT_MINUTES } from "$lib/components/calendar/grid/timed-event-drag-controller.svelte";
   import type { CalendarSwipeDirection } from "$lib/components/calendar/mobile-gestures";
 
   const paneScope = getWorkspacePaneScope();
@@ -1077,7 +1078,7 @@
       ? Math.ceil((today.getHours() * 60 + today.getMinutes()) / 30) * 30
       : 9 * 60;
     start.setMinutes(startMinute);
-    const end = new Date(start.getTime() + 30 * 60 * 1000);
+    const end = new Date(start.getTime() + DEFAULT_CLICK_EVENT_MINUTES * 60 * 1000);
     const rect = target.getBoundingClientRect();
     void handleEventCreate(
       `${formatDatePart(start)} ${formatMinuteOfDay(start.getHours() * 60 + start.getMinutes())}`,

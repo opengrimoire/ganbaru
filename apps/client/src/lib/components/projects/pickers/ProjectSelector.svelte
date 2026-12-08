@@ -62,7 +62,7 @@
 
   const pickerTitle = $derived.by(() => {
     if (!selectedProject) return t("calendar.eventPanel.projectPlaceholder");
-    return selectedGroup ? `${selectedProject.name}, ${selectedGroup.name}` : selectedProject.name;
+    return selectedGroup ? `${selectedGroup.name} → ${selectedProject.name}` : selectedProject.name;
   });
 
   onMount(() => {

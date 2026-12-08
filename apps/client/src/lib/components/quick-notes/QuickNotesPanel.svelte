@@ -3,6 +3,7 @@
   import { fly } from "svelte/transition";
   import Archive from "@lucide/svelte/icons/archive";
   import ArchiveRestore from "@lucide/svelte/icons/archive-restore";
+  import ListChecks from "@lucide/svelte/icons/list-checks";
   import LoaderCircle from "@lucide/svelte/icons/loader-circle";
   import Pin from "@lucide/svelte/icons/pin";
   import PinOff from "@lucide/svelte/icons/pin-off";
@@ -101,15 +102,19 @@
   let editorNote = $state<QuickNote | null | undefined>(undefined);
   /** The note being read for the editor; a newer open, or an editor opened meanwhile, drops its result. */
   let openingNote: symbol | null = null;
-  let deleteTarget = $state<QuickNote | null>(null);
+  /** The notes waiting for confirmation of their permanent deletion. */
+  let deleteTargets = $state<QuickNote[]>([]);
   let deleteTagTarget = $state<QuickNoteTag | null>(null);
   let movingTag = $state(false);
   let confirmEmptyTrash = $state(false);
   let undoMessage = $state("");
   let reorderAnnouncement = $state("");
   let undoAction = $state<(() => Promise<void>) | null>(null);
-  /** The note a touch hold selected on a phone, whose card actions show in a bar at the bottom of the panel. */
-  let selectedNoteId = $state<string | null>(null);
+  /**
+   * The notes a touch hold or a card's selection circle selected, in the order they were picked, whose actions show
+   * in a bar at the bottom of the panel.
+   */
+  let selectedNoteIds = $state<string[]>([]);
   let undoTimer: ReturnType<typeof setTimeout> | null = null;
   let searchTimer: ReturnType<typeof setTimeout> | null = null;
   let loadGeneration = 0;
@@ -140,11 +145,19 @@
       : collection === "trash"
         ? t("quickNotes.empty.trash")
         : null);
-  const selectedNote = $derived(selectedNoteId === null ? null : notes.find((note) => note.id === selectedNoteId) ?? null);
-  const selectionShown = $derived(selectedNote !== null);
-  const selectionBarButton = "flex size-12 shrink-0 items-center justify-center rounded-xl text-foreground transition-colors active:bg-accent aria-expanded:bg-accent";
+  const selectedIdSet = $derived(new Set(selectedNoteIds));
+  /** The selected notes still in the view, in view order. */
+  const selectedNotes = $derived(notes.filter((note) => selectedIdSet.has(note.id)));
+  /** The note whose color, background, and tag the selection bar's pickers show checked. */
+  const selectionAnchor = $derived(selectedNotes[0] ?? null);
+  const selectionShown = $derived(selectedNotes.length > 0);
+  const selectionPinned = $derived(selectedNotes.every((note) => note.pinned));
+  const everythingSelected = $derived(nextCursor === null && notes.length > 0 && selectedNotes.length === notes.length);
+  const selectionBarButton = $derived(mobileLayout
+    ? "flex size-12 shrink-0 items-center justify-center rounded-xl text-foreground transition-colors active:bg-accent aria-expanded:bg-accent aria-pressed:bg-accent"
+    : "flex size-8 shrink-0 items-center justify-center rounded-lg text-foreground transition-colors hover:bg-accent aria-expanded:bg-accent aria-pressed:bg-accent");
   const selectionBarMotion = { y: 12, duration: prefersReducedMotion() ? 0 : 160 };
-  const childOverlayOpen = $derived(editorNote !== undefined || deleteTarget !== null || deleteTagTarget !== null || confirmEmptyTrash);
+  const childOverlayOpen = $derived(editorNote !== undefined || deleteTargets.length > 0 || deleteTagTarget !== null || confirmEmptyTrash);
   const panelClass = $derived(mobileLayout
     ? "surface-dialog fixed z-50 flex flex-col overflow-hidden text-foreground outline-none"
     : "surface-dialog fixed right-2 z-50 flex w-[min(760px,calc(100vw-1rem))] flex-col overflow-hidden text-foreground outline-none");
@@ -201,6 +214,7 @@
 
   function selectCollection(next: QuickNotesCollection): void {
     if (collection === next && selectedTagId === null) return;
+    clearSelection();
     animateLayout = false;
     collection = next;
     selectedTagId = null;
@@ -211,6 +225,7 @@
 
   function selectTag(tagId: string | null): void {
     if (collection === "active" && selectedTagId === tagId) return;
+    clearSelection();
     animateLayout = false;
     collection = "active";
     selectedTagId = tagId;
@@ -359,21 +374,36 @@
   /** The tail of the queued color, background, and tag rewrites; it never rejects, since `runMutation` reports failures. */
   let rewriteQueue: Promise<void> = Promise.resolve();
 
+  /**
+   * Runs a change, then reloads the view. A change over several notes can fail partway, so a failure also reloads,
+   * which shows what was saved, before it is reported.
+   */
   async function runMutation(action: () => Promise<unknown>): Promise<void> {
     animateLayout = true;
     loadError = "";
+    let failure: { error: unknown } | null = null;
     try {
       await action();
-      publishQuickNotesChanged();
-      await load();
     } catch (error: unknown) {
-      console.warn("Quick note change failed:", error);
-      loadError = userErrorMessage(error, t("quickNotes.actionFailed"));
+      failure = { error };
+    }
+    publishQuickNotesChanged();
+    await load();
+    if (failure) {
+      console.warn("Quick note change failed:", failure.error);
+      loadError = userErrorMessage(failure.error, t("quickNotes.actionFailed"));
     }
   }
 
-  function pinNote(note: QuickNote, pinned: boolean): void {
-    void runMutation(() => setQuickNotePinned(revisionRequest(note), pinned));
+  /** Applies a change to each note in turn, stopping at the first failure. */
+  async function eachNote<T>(targets: readonly QuickNote[], change: (note: QuickNote) => Promise<T>): Promise<T[]> {
+    const results: T[] = [];
+    for (const note of targets) results.push(await change(note));
+    return results;
+  }
+
+  function pinNotes(targets: readonly QuickNote[], pinned: boolean): void {
+    void runMutation(() => eachNote(targets.filter((note) => note.pinned !== pinned), (note) => setQuickNotePinned(revisionRequest(note), pinned)));
   }
 
   async function flushPendingReorders(): Promise<void> {
@@ -418,14 +448,14 @@
   }
 
   /**
-   * Rewrites the color, background, or tag of a note from its latest saved state, keeping every other field. Rewrites
+   * Rewrites the color, background, or tag of notes from their latest saved state, keeping every other field. Rewrites
    * run one after another, since the picker stays open and a second pick must read the revision the first one saved.
    */
-  function rewriteNote(
-    note: QuickNote,
+  function rewriteNotes(
+    targets: readonly QuickNote[],
     change: (full: QuickNote) => Pick<QuickNoteUpdate, "color" | "background" | "tagId">,
   ): void {
-    rewriteQueue = rewriteQueue.then(() => runMutation(async () => {
+    rewriteQueue = rewriteQueue.then(() => runMutation(() => eachNote(targets, async (note) => {
       const full = await getQuickNote(note.id);
       await updateQuickNote({
         id: full.id,
@@ -437,90 +467,128 @@
         pinned: full.pinned,
         ...change(full),
       });
-    }));
+    })));
   }
 
-  function colorNote(note: QuickNote, color: QuickNote["color"]): void {
-    rewriteNote(note, (full) => ({ color, background: full.background, tagId: full.tagId }));
+  function colorNotes(targets: readonly QuickNote[], color: QuickNote["color"]): void {
+    rewriteNotes(targets, (full) => ({ color, background: full.background, tagId: full.tagId }));
   }
 
-  function backgroundNote(note: QuickNote, background: QuickNote["background"]): void {
-    rewriteNote(note, (full) => ({ color: full.color, background, tagId: full.tagId }));
+  function backgroundNotes(targets: readonly QuickNote[], background: QuickNote["background"]): void {
+    rewriteNotes(targets, (full) => ({ color: full.color, background, tagId: full.tagId }));
   }
 
-  /** Tags a note, which also takes the tag's color; clearing the tag keeps the note's color. */
-  function tagNote(note: QuickNote, tagId: string | null): void {
+  /** Tags notes, which also take the tag's color; clearing the tag keeps each note's color. */
+  function tagNotes(targets: readonly QuickNote[], tagId: string | null): void {
     const tag = tags.find((current) => current.id === tagId);
-    rewriteNote(note, (full) => ({ color: tag?.color ?? full.color, background: full.background, tagId }));
-  }
-
-  function archiveNote(note: QuickNote): void {
-    void runMutation(async () => {
-      const archived = await archiveQuickNote(revisionRequest(note));
-      showUndo(t("quickNotes.movedToArchive"), async () => {
-        await unarchiveQuickNote(revisionRequest(archived));
-        publishQuickNotesChanged();
-        await load();
-      });
-    });
-  }
-
-  function unarchiveNote(note: QuickNote): void {
-    void runMutation(() => unarchiveQuickNote(revisionRequest(note)));
-  }
-
-  function trashNote(note: QuickNote): void {
-    void runMutation(async () => {
-      const trashed = await trashQuickNote(revisionRequest(note));
-      showUndo(t("quickNotes.movedToTrash"), async () => {
-        await restoreQuickNote(revisionRequest(trashed));
-        publishQuickNotesChanged();
-        await load();
-      });
-    });
-  }
-
-  function restoreNote(note: QuickNote): void {
-    void runMutation(async () => {
-      const restored = await restoreQuickNote(revisionRequest(note));
-      showUndo(t("quickNotes.restored"), async () => {
-        await trashQuickNote(revisionRequest(restored));
-        publishQuickNotesChanged();
-        await load();
-      });
-    });
-  }
-
-  function clearSelection(): void {
-    selectedNoteId = null;
-  }
-
-  /** Runs a selection bar action on the selected note; actions that move it out of the view also end the selection. */
-  function actOnSelection(action: (note: QuickNote) => void, endsSelection: boolean): void {
-    const note = selectedNote;
-    if (!note) return;
-    if (endsSelection) clearSelection();
-    action(note);
+    rewriteNotes(targets, (full) => ({ color: tag?.color ?? full.color, background: full.background, tagId }));
   }
 
   /**
-   * Ends a touch selection the way a phone's selection mode ends: Android Back, or a tap anywhere in the panel outside
-   * the action bar. A tap on a note only ends the selection rather than also opening the note, while scrolling, holds,
-   * and the bar's own pickers keep it.
+   * Moves notes between collections, offering to undo the move for every note that moved, including those moved
+   * before a failure stopped the rest.
+   */
+  function moveNotes(
+    targets: readonly QuickNote[],
+    move: (request: { id: string; expectedRevision: number }) => Promise<QuickNote>,
+    moveBack: (request: { id: string; expectedRevision: number }) => Promise<QuickNote>,
+    message: (count: number) => string,
+  ): void {
+    void runMutation(async () => {
+      const moved: QuickNote[] = [];
+      try {
+        for (const note of targets) moved.push(await move(revisionRequest(note)));
+      } finally {
+        if (moved.length > 0) {
+          showUndo(message(moved.length), () => runMutation(() => eachNote(moved, (note) => moveBack(revisionRequest(note)))));
+        }
+      }
+    });
+  }
+
+  function archiveNotes(targets: readonly QuickNote[]): void {
+    moveNotes(targets, archiveQuickNote, unarchiveQuickNote, (count) => t("quickNotes.movedToArchive", count));
+  }
+
+  function unarchiveNotes(targets: readonly QuickNote[]): void {
+    void runMutation(() => eachNote(targets, (note) => unarchiveQuickNote(revisionRequest(note))));
+  }
+
+  function trashNotes(targets: readonly QuickNote[]): void {
+    moveNotes(targets, trashQuickNote, restoreQuickNote, (count) => t("quickNotes.movedToTrash", count));
+  }
+
+  function restoreNotes(targets: readonly QuickNote[]): void {
+    moveNotes(targets, restoreQuickNote, trashQuickNote, (count) => t("quickNotes.restored", count));
+  }
+
+  function clearSelection(): void {
+    selectedNoteIds = [];
+  }
+
+  function addToSelection(noteId: string): void {
+    if (!selectedNoteIds.includes(noteId)) selectedNoteIds = [...selectedNoteIds, noteId];
+  }
+
+  function removeFromSelection(noteId: string): void {
+    selectedNoteIds = selectedNoteIds.filter((id) => id !== noteId);
+  }
+
+  function toggleSelection(noteId: string): void {
+    if (selectedNoteIds.includes(noteId)) removeFromSelection(noteId);
+    else addToSelection(noteId);
+  }
+
+  /**
+   * Selects every note of the current view, reading the pages not loaded yet first, or clears the selection when
+   * everything is already selected. Switching views meanwhile leaves the new view unselected.
+   */
+  async function toggleSelectEverything(): Promise<void> {
+    if (everythingSelected) {
+      clearSelection();
+      return;
+    }
+    const view = `${collection}:${selectedTagId ?? ""}:${searchText}`;
+    let cursor = nextCursor;
+    while (cursor !== null && notesLoad.phase === "idle") {
+      await load(false);
+      // A page that failed, or a read that replaced the window, leaves the cursor where it was.
+      if (nextCursor === cursor) break;
+      cursor = nextCursor;
+    }
+    if (view !== `${collection}:${selectedTagId ?? ""}:${searchText}`) return;
+    selectedNoteIds = notes.map((note) => note.id);
+  }
+
+  /** Runs a selection bar action on the selected notes; actions that move them out of the view also end the selection. */
+  function actOnSelection(action: (targets: QuickNote[]) => void, endsSelection: boolean): void {
+    const targets = selectedNotes;
+    if (targets.length === 0) return;
+    if (endsSelection) clearSelection();
+    action(targets);
+  }
+
+  /**
+   * Ends a selection the way a phone's selection mode ends: Android Back, Escape, or a press anywhere in the panel
+   * outside the notes and the action bar. A press on a note adds it to the selection or takes it out rather than
+   * opening it, while scrolling, holds, and the bar's own pickers keep the selection.
    */
   function activateSelectionDismissal(): () => void {
-    let pressedAt = Number.NEGATIVE_INFINITY;
+    let touchPressedAt: number | null = null;
     const recordPress = (event: PointerEvent): void => {
-      pressedAt = event.timeStamp;
+      touchPressedAt = event.pointerType === "touch" ? event.timeStamp : null;
     };
     const dismissOnTap = (event: MouseEvent): void => {
       const target = event.target instanceof Element ? event.target : null;
       if (!target || !panel?.contains(target) || target.closest("[data-quick-note-selection-bar]")) return;
       // A hold sends its own click on release, and the hold already chose what is selected.
-      if (event.timeStamp - pressedAt >= TOUCH_LONG_PRESS_MS) return;
-      if (target.closest("[data-quick-note-id]")) {
+      if (touchPressedAt !== null && event.timeStamp - touchPressedAt >= TOUCH_LONG_PRESS_MS) return;
+      const noteId = target.closest<HTMLElement>("[data-quick-note-id]")?.dataset.quickNoteId;
+      if (noteId !== undefined) {
         event.preventDefault();
         event.stopPropagation();
+        toggleSelection(noteId);
+        return;
       }
       clearSelection();
     };
@@ -560,17 +628,17 @@
     else notes = notes.map((note) => note.id === saved.id ? saved : note);
   }
 
-  function closeEditorAnd(action: (note: QuickNote) => void, note: QuickNote): void {
+  function closeEditorAnd(action: (targets: QuickNote[]) => void, note: QuickNote): void {
     editorNote = undefined;
-    action(note);
+    action([note]);
   }
 
   async function confirmDelete(): Promise<void> {
-    const target = deleteTarget;
-    if (!target) return;
-    deleteTarget = null;
+    const targets = deleteTargets;
+    if (targets.length === 0) return;
+    deleteTargets = [];
     editorNote = undefined;
-    await runMutation(() => deleteQuickNotePermanently(target.id));
+    await runMutation(() => eachNote(targets, (note) => deleteQuickNotePermanently(note.id)));
   }
 
   async function emptyTrash(): Promise<void> {
@@ -583,7 +651,7 @@
    * Returns whether the panel claimed the key, which then reaches nothing else.
    */
   function handlePanelKeydown(event: KeyboardEvent): boolean {
-    if (editorNote !== undefined || deleteTarget || deleteTagTarget || confirmEmptyTrash) return false;
+    if (editorNote !== undefined || deleteTargets.length > 0 || deleteTagTarget || confirmEmptyTrash) return false;
     const target = event.target instanceof Element ? event.target : null;
     const targetDialog = target?.closest("[role='dialog']") ?? null;
     // Menus and dialogs above the panel keep their keys.
@@ -652,8 +720,14 @@
 
   $effect(() => {
     if (selectionShown) return activateSelectionDismissal();
-    // A selection whose note left the view ends, so the note coming back later does not bring the bar back.
-    if (untrack(() => selectedNoteId) !== null) clearSelection();
+    // A selection whose notes all left the view ends, so the notes coming back later do not bring the bar back.
+    if (untrack(() => selectedNoteIds.length) > 0) clearSelection();
+  });
+
+  $effect(() => {
+    // Notes that left the view leave the selection, so their actions do not reach them unseen.
+    const visibleIds = selectedNotes.map((note) => note.id);
+    if (visibleIds.length > 0 && visibleIds.length < untrack(() => selectedNoteIds.length)) selectedNoteIds = visibleIds;
   });
 
   onMount(() => {
@@ -813,11 +887,11 @@
     {:else}
       {#if pinnedNotes.length > 0}
         <h3 class="mb-2 px-1 text-[0.7rem] font-semibold uppercase tracking-[0.12em] text-muted-foreground">{t("quickNotes.pinned")}</h3>
-        <QuickNotesMasonry notes={pinnedNotes} collection={renderedCollection} {animateLayout} {reorderable} theme={theme.current} {tags} untaggedColor={preferences.quickNotesDefaultColor} {mobileLayout} onOpen={(note) => void openNote(note)} onReorder={(ids, id, position) => reorderNoteGroup(ids, id, position, true)} onPin={pinNote} onColor={colorNote} onBackground={backgroundNote} onTag={tagNote} onCreateTag={createTag} onArchive={archiveNote} onUnarchive={unarchiveNote} onTrash={trashNote} onRestore={restoreNote} onDelete={(note) => { deleteTarget = note; }} selectedId={selectedNoteId} onSelect={mobileLayout ? (noteId) => { selectedNoteId = noteId; } : undefined} />
+        <QuickNotesMasonry notes={pinnedNotes} collection={renderedCollection} {animateLayout} {reorderable} theme={theme.current} {tags} untaggedColor={preferences.quickNotesDefaultColor} {mobileLayout} onOpen={(note) => void openNote(note)} onReorder={(ids, id, position) => reorderNoteGroup(ids, id, position, true)} onPin={(note, pinned) => pinNotes([note], pinned)} onColor={(note, color) => colorNotes([note], color)} onBackground={(note, background) => backgroundNotes([note], background)} onTag={(note, tagId) => tagNotes([note], tagId)} onCreateTag={createTag} onArchive={(note) => archiveNotes([note])} onUnarchive={(note) => unarchiveNotes([note])} onTrash={(note) => trashNotes([note])} onRestore={(note) => restoreNotes([note])} onDelete={(note) => { deleteTargets = [note]; }} selectedIds={selectedIdSet} onSelect={addToSelection} onDeselect={removeFromSelection} onToggleSelect={toggleSelection} />
       {/if}
       {#if otherNotes.length > 0}
         {#if pinnedNotes.length > 0}<h3 class="mb-2 mt-5 px-1 text-[0.7rem] font-semibold uppercase tracking-[0.12em] text-muted-foreground">{t("quickNotes.others")}</h3>{/if}
-        <QuickNotesMasonry notes={otherNotes} collection={renderedCollection} {animateLayout} {reorderable} theme={theme.current} {tags} untaggedColor={preferences.quickNotesDefaultColor} {mobileLayout} onOpen={(note) => void openNote(note)} onReorder={(ids, id, position) => reorderNoteGroup(ids, id, position, false)} onPin={pinNote} onColor={colorNote} onBackground={backgroundNote} onTag={tagNote} onCreateTag={createTag} onArchive={archiveNote} onUnarchive={unarchiveNote} onTrash={trashNote} onRestore={restoreNote} onDelete={(note) => { deleteTarget = note; }} selectedId={selectedNoteId} onSelect={mobileLayout ? (noteId) => { selectedNoteId = noteId; } : undefined} />
+        <QuickNotesMasonry notes={otherNotes} collection={renderedCollection} {animateLayout} {reorderable} theme={theme.current} {tags} untaggedColor={preferences.quickNotesDefaultColor} {mobileLayout} onOpen={(note) => void openNote(note)} onReorder={(ids, id, position) => reorderNoteGroup(ids, id, position, false)} onPin={(note, pinned) => pinNotes([note], pinned)} onColor={(note, color) => colorNotes([note], color)} onBackground={(note, background) => backgroundNotes([note], background)} onTag={(note, tagId) => tagNotes([note], tagId)} onCreateTag={createTag} onArchive={(note) => archiveNotes([note])} onUnarchive={(note) => unarchiveNotes([note])} onTrash={(note) => trashNotes([note])} onRestore={(note) => restoreNotes([note])} onDelete={(note) => { deleteTargets = [note]; }} selectedIds={selectedIdSet} onSelect={addToSelection} onDeselect={removeFromSelection} onToggleSelect={toggleSelection} />
       {/if}
       {#if nextCursor}
         <button use:observeMore type="button" class={cn("mt-4 flex w-full items-center justify-center gap-1.5 text-xs text-muted-foreground", mobileLayout ? "min-h-12 rounded-xl px-3 active:bg-accent" : "rounded-md py-2 hover:bg-accent")} disabled={loadingMore} aria-busy={loadingMore || undefined} onclick={() => { animateLayout = true; void load(false); }}>{#if loadingMore}<LoaderCircle class="size-3.5 animate-spin" aria-hidden="true" />{/if}{t("quickNotes.action.loadMore")}</button>
@@ -832,7 +906,8 @@
     other's place instead of stacking, and a toast hidden by a selection returns when the selection ends.
   -->
   <div class="pointer-events-none absolute inset-x-3 bottom-3 z-10 grid items-end justify-items-center">
-    {#if selectedNote}
+    {#if selectionAnchor}
+      {@const count = selectedNotes.length}
       <div
         class="surface-floating pointer-events-auto col-start-1 row-start-1 flex max-w-full items-center gap-0.5 overflow-x-auto p-1"
         role="toolbar"
@@ -840,23 +915,27 @@
         data-quick-note-selection-bar
         transition:fly={selectionBarMotion}
       >
+        <span class={cn("flex shrink-0 items-center justify-center font-medium tabular-nums", mobileLayout ? "min-w-10 px-2 text-base" : "min-w-8 px-2 text-sm")} role="status" title={t("quickNotes.selection.count", count)}>
+          <span aria-hidden="true">{count}</span><span class="sr-only">{t("quickNotes.selection.count", count)}</span>
+        </span>
+        <button class={selectionBarButton} type="button" aria-pressed={everythingSelected} aria-label={everythingSelected ? t("quickNotes.selection.deselectAll") : t("quickNotes.selection.selectAll")} title={everythingSelected ? t("quickNotes.selection.deselectAll") : t("quickNotes.selection.selectAll")} onclick={() => void toggleSelectEverything()}><ListChecks class="size-4" strokeWidth={1.5} /></button>
         {#if renderedCollection === "active"}
-          <button class={selectionBarButton} type="button" aria-label={selectedNote.pinned ? t("quickNotes.action.unpin") : t("quickNotes.action.pin")} title={selectedNote.pinned ? t("quickNotes.action.unpin") : t("quickNotes.action.pin")} onclick={() => actOnSelection((note) => pinNote(note, !note.pinned), false)}>
-            {#if selectedNote.pinned}<PinOff class="size-4" strokeWidth={1.5} />{:else}<Pin class="size-4" strokeWidth={1.5} />{/if}
+          <button class={selectionBarButton} type="button" aria-label={selectionPinned ? t("quickNotes.selection.unpin", count) : t("quickNotes.selection.pin", count)} title={selectionPinned ? t("quickNotes.selection.unpin", count) : t("quickNotes.selection.pin", count)} onclick={() => actOnSelection((targets) => pinNotes(targets, !selectionPinned), false)}>
+            {#if selectionPinned}<PinOff class="size-4" strokeWidth={1.5} />{:else}<Pin class="size-4" strokeWidth={1.5} />{/if}
           </button>
         {/if}
         {#if renderedCollection !== "trash"}
-          <QuickNoteColorPicker color={selectedNote.color} background={selectedNote.background} theme={theme.current} onSelect={(color) => actOnSelection((note) => colorNote(note, color), false)} onSelectBackground={(background) => actOnSelection((note) => backgroundNote(note, background), false)} buttonClass={selectionBarButton} {mobileLayout} />
-          <QuickNoteTagPicker tagId={selectedNote.tagId} {tags} theme={theme.current} defaultColor={preferences.quickNotesDefaultColor} onSelect={(tagId) => actOnSelection((note) => tagNote(note, tagId), false)} onCreate={createTag} buttonClass={selectionBarButton} {mobileLayout} />
+          <QuickNoteColorPicker color={selectionAnchor.color} background={selectionAnchor.background} theme={theme.current} onSelect={(color) => actOnSelection((targets) => colorNotes(targets, color), false)} onSelectBackground={(background) => actOnSelection((targets) => backgroundNotes(targets, background), false)} buttonClass={selectionBarButton} {mobileLayout} />
+          <QuickNoteTagPicker tagId={selectionAnchor.tagId} {tags} theme={theme.current} defaultColor={preferences.quickNotesDefaultColor} onSelect={(tagId) => actOnSelection((targets) => tagNotes(targets, tagId), false)} onCreate={createTag} buttonClass={selectionBarButton} {mobileLayout} />
           {#if renderedCollection === "archive"}
-            <button class={selectionBarButton} type="button" aria-label={t("quickNotes.action.unarchive")} title={t("quickNotes.action.unarchive")} onclick={() => actOnSelection(unarchiveNote, true)}><ArchiveRestore class="size-4" strokeWidth={1.5} /></button>
+            <button class={selectionBarButton} type="button" aria-label={t("quickNotes.selection.unarchive", count)} title={t("quickNotes.selection.unarchive", count)} onclick={() => actOnSelection(unarchiveNotes, true)}><ArchiveRestore class="size-4" strokeWidth={1.5} /></button>
           {:else}
-            <button class={selectionBarButton} type="button" aria-label={t("quickNotes.action.archive")} title={t("quickNotes.action.archive")} onclick={() => actOnSelection(archiveNote, true)}><Archive class="size-4" strokeWidth={1.5} /></button>
+            <button class={selectionBarButton} type="button" aria-label={t("quickNotes.selection.archive", count)} title={t("quickNotes.selection.archive", count)} onclick={() => actOnSelection(archiveNotes, true)}><Archive class="size-4" strokeWidth={1.5} /></button>
           {/if}
-          <button class={selectionBarButton} type="button" aria-label={t("quickNotes.action.trash")} title={t("quickNotes.action.trash")} onclick={() => actOnSelection(trashNote, true)}><Trash2 class="size-4" strokeWidth={1.5} /></button>
+          <button class={selectionBarButton} type="button" aria-label={t("quickNotes.selection.trash", count)} title={t("quickNotes.selection.trash", count)} onclick={() => actOnSelection(trashNotes, true)}><Trash2 class="size-4" strokeWidth={1.5} /></button>
         {:else}
-          <button class={selectionBarButton} type="button" aria-label={t("quickNotes.action.restore")} title={t("quickNotes.action.restore")} onclick={() => actOnSelection(restoreNote, true)}><RotateCcw class="size-4" strokeWidth={1.5} /></button>
-          <button class={selectionBarButton} type="button" aria-label={t("quickNotes.action.deletePermanently")} title={t("quickNotes.action.deletePermanently")} onclick={() => actOnSelection((note) => { deleteTarget = note; }, true)}><Trash2 class="size-4" strokeWidth={1.5} /></button>
+          <button class={selectionBarButton} type="button" aria-label={t("quickNotes.selection.restore", count)} title={t("quickNotes.selection.restore", count)} onclick={() => actOnSelection(restoreNotes, true)}><RotateCcw class="size-4" strokeWidth={1.5} /></button>
+          <button class={selectionBarButton} type="button" aria-label={t("quickNotes.selection.deletePermanently", count)} title={t("quickNotes.selection.deletePermanently", count)} onclick={() => actOnSelection((targets) => { deleteTargets = targets; }, true)}><Trash2 class="size-4" strokeWidth={1.5} /></button>
         {/if}
       </div>
     {:else if undoAction}
@@ -877,25 +956,25 @@
     onCreateTag={createTag}
     theme={theme.current}
     {mobileLayout}
-    obscured={deleteTarget !== null}
+    obscured={deleteTargets.length > 0}
     onClose={() => { editorNote = undefined; void load(); }}
     onSaved={noteSaved}
-    onArchive={(note) => closeEditorAnd(archiveNote, note)}
-    onUnarchive={(note) => closeEditorAnd(unarchiveNote, note)}
-    onTrash={(note) => closeEditorAnd(trashNote, note)}
-    onRestore={(note) => closeEditorAnd(restoreNote, note)}
-    onDelete={(note) => { deleteTarget = note; }}
+    onArchive={(note) => closeEditorAnd(archiveNotes, note)}
+    onUnarchive={(note) => closeEditorAnd(unarchiveNotes, note)}
+    onTrash={(note) => closeEditorAnd(trashNotes, note)}
+    onRestore={(note) => closeEditorAnd(restoreNotes, note)}
+    onDelete={(note) => { deleteTargets = [note]; }}
   />
 {/if}
 
-{#if deleteTarget}
+{#if deleteTargets.length > 0}
   <ConfirmDialog
-    title={t("quickNotes.deleteConfirmTitle")}
-    message={t("quickNotes.deleteConfirmMessage")}
+    title={t("quickNotes.deleteConfirmTitle", deleteTargets.length)}
+    message={t("quickNotes.deleteConfirmMessage", deleteTargets.length)}
     confirmLabel={t("quickNotes.deleteConfirm")}
     cancelLabel={t("common.cancel")}
     onConfirm={() => void confirmDelete()}
-    onCancel={() => { deleteTarget = null; }}
+    onCancel={() => { deleteTargets = []; }}
   />
 {/if}
 

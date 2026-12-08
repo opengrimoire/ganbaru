@@ -15,6 +15,9 @@
   import type { Theme } from "$lib/themes";
   import { TouchHoldArbiter, touchMovedBeyondSlop } from "$lib/utils/touch-hold";
   import QuickNoteCard from "./QuickNoteCard.svelte";
+  import CircleDashed from "@lucide/svelte/icons/circle-dashed";
+  import CircleDashedCheck from "@lucide/svelte/icons/circle-dashed-check";
+  import { getLocalization } from "$lib/i18n/translator.svelte";
 
   let {
     notes,
@@ -37,8 +40,10 @@
     onDelete,
     onReorder,
     mobileLayout = false,
-    selectedId = null,
+    selectedIds = new Set<string>(),
     onSelect,
+    onDeselect,
+    onToggleSelect,
   }: {
     notes: readonly QuickNote[];
     collection: QuickNotesCollection;
@@ -61,13 +66,17 @@
     onDelete: (note: QuickNote) => void;
     onReorder: (orderedIds: readonly string[], movedId: string, position: number) => void;
     mobileLayout?: boolean;
-    /** The note a touch hold selected for the panel's action bar. */
-    selectedId?: string | null;
+    /** The notes selected for the panel's action bar. */
+    selectedIds?: ReadonlySet<string>;
     /**
-     * Selects a note when a touch holds it still, even where notes cannot be reordered, and clears the selection
-     * once the held note moves or lands in a new position. Without it, touch holds only reorder.
+     * Adds a note to the selection when a touch holds it still, even where notes cannot be reordered. Without it,
+     * touch holds only reorder.
      */
-    onSelect?: (noteId: string | null) => void;
+    onSelect?: (noteId: string) => void;
+    /** Takes a held note out of the selection once it moves or lands in a new position, since that hold was a reorder. */
+    onDeselect?: (noteId: string) => void;
+    /** Toggles a note from the selection circle that cards show to a pointer with hover. */
+    onToggleSelect?: (noteId: string) => void;
   } = $props();
 
   interface PendingPointer {
@@ -90,6 +99,9 @@
     clientY: number;
     originalIndex: number;
   }
+
+  const { t } = getLocalization();
+  const selecting = $derived(selectedIds.size > 0);
 
   interface DropSettle {
     noteId: string;
@@ -257,8 +269,8 @@
     } else {
       drag = { ...drag, clientX: event.clientX, clientY: event.clientY };
       // A hold that starts moving is a reorder, so the note's actions step aside.
-      if (selectedId === drag.noteId && touchMovedBeyondSlop(drag.clientX - drag.startX, drag.clientY - drag.startY)) {
-        onSelect?.(null);
+      if (selectedIds.has(drag.noteId) && touchMovedBeyondSlop(drag.clientX - drag.startX, drag.clientY - drag.startY)) {
+        onDeselect?.(drag.noteId);
       }
     }
     event.preventDefault();
@@ -359,7 +371,7 @@
       const position = visualOrder.indexOf(active.noteId);
       if (position !== active.originalIndex) {
         onReorder(visualOrder, active.noteId, position);
-        if (selectedId === active.noteId) onSelect?.(null);
+        if (selectedIds.has(active.noteId)) onDeselect?.(active.noteId);
       }
       void settleDrop(active);
     }
@@ -519,7 +531,7 @@
     {@const position = positions[note.id]}
     <div
       use:measure={note.id}
-      class={`absolute left-0 top-0 will-change-transform ${drag?.noteId === note.id ? "cursor-grabbing opacity-95 shadow-2xl" : settling?.noteId === note.id ? "quick-note-drop-settling opacity-95 shadow-2xl" : reorderable ? "cursor-grab" : ""} ${(animateLayout || drag) && drag?.noteId !== note.id && settling?.noteId !== note.id && handoffId !== note.id ? "motion-safe:transition-transform motion-safe:duration-200 motion-safe:ease-out" : ""} ${selectedId === note.id ? "rounded-xl outline-2 outline-offset-2 outline-primary" : ""}`}
+      class={`absolute left-0 top-0 will-change-transform ${drag?.noteId === note.id ? "cursor-grabbing opacity-95 shadow-2xl" : settling?.noteId === note.id ? "quick-note-drop-settling opacity-95 shadow-2xl" : reorderable ? "cursor-grab" : ""} ${(animateLayout || drag) && drag?.noteId !== note.id && settling?.noteId !== note.id && handoffId !== note.id ? "motion-safe:transition-transform motion-safe:duration-200 motion-safe:ease-out" : ""} ${selectedIds.has(note.id) ? "rounded-xl outline-2 outline-offset-2 outline-primary" : ""}`}
       data-quick-note-id={note.id}
       style={wrapperStyle(note.id, position)}
       role="listitem"
@@ -549,12 +561,41 @@
         onTrash={() => onTrash(note)}
         onRestore={() => onRestore(note)}
         onDelete={() => onDelete(note)}
+        {selecting}
       />
+      {#if onToggleSelect && !mobileLayout}
+        {@const selected = selectedIds.has(note.id)}
+        <button
+          type="button"
+          class={`quick-note-select absolute -left-1.5 -top-1.5 z-10 flex size-6 items-center justify-center rounded-full shadow-sm transition-colors ${selected ? "bg-primary text-primary-foreground" : "bg-background text-foreground hover:bg-accent"}`}
+          data-shown={selecting ? "" : undefined}
+          data-quick-note-no-drag
+          aria-pressed={selected}
+          aria-label={selected ? t("quickNotes.selection.deselect") : t("quickNotes.selection.select")}
+          title={selected ? t("quickNotes.selection.deselect") : t("quickNotes.selection.select")}
+          onclick={() => onToggleSelect(note.id)}
+        >
+          {#if selected}<CircleDashedCheck class="size-4" strokeWidth={1.75} />{:else}<CircleDashed class="size-4" strokeWidth={1.75} />{/if}
+        </button>
+      {/if}
     </div>
   {/each}
 </div>
 
 <style>
+  /* While nothing is selected, a pointer with hover sees a card's selection circle only on the card it points at. */
+  @media (hover: hover) and (pointer: fine) {
+    .quick-note-select:not([data-shown]) {
+      opacity: 0;
+      transition: opacity 120ms ease;
+    }
+
+    [data-quick-note-id]:hover > .quick-note-select,
+    [data-quick-note-id]:focus-within > .quick-note-select {
+      opacity: 1;
+    }
+  }
+
   .quick-note-drop-settling {
     transition-property: left, top, width;
     transition-duration: 160ms;

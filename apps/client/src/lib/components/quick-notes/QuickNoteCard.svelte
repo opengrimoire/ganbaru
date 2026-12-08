@@ -41,6 +41,7 @@
     onRestore,
     onDelete,
     mobileLayout = false,
+    selecting = false,
   }: {
     note: QuickNote;
     collection: QuickNotesCollection;
@@ -62,6 +63,8 @@
     onRestore: () => void;
     onDelete: () => void;
     mobileLayout?: boolean;
+    /** Whether notes are being selected, which steps the card's own actions aside for the selection bar. */
+    selecting?: boolean;
   } = $props();
 
   const { t } = getLocalization();
@@ -160,7 +163,7 @@
     {/if}
   </button>
   {#if !mobileLayout}
-    <div class="quick-note-actions flex min-h-9 cursor-default items-center gap-0.5 px-2 pb-1.5" role="toolbar" data-quick-note-no-drag>
+    <div class={["quick-note-actions flex min-h-9 cursor-default items-center gap-0.5 px-2 pb-1.5", selecting && "invisible"]} role="toolbar" data-quick-note-no-drag inert={selecting}>
       {#if collection === "active"}
         <button class={actionClass} type="button" aria-label={note.pinned ? t("quickNotes.action.unpin") : t("quickNotes.action.pin")} title={note.pinned ? t("quickNotes.action.unpin") : t("quickNotes.action.pin")} onclick={() => onPin(!note.pinned)}>
           {#if note.pinned}<PinOff class="size-3.5" strokeWidth={1.5} />{:else}<Pin class="size-3.5" strokeWidth={1.5} />{/if}

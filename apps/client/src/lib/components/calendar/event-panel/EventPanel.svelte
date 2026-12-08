@@ -119,6 +119,7 @@
     skipInlineDeleteConfirm = false,
     inlineEndEventConfirm = false,
     deletionOutcome,
+    deletionOutcomePending = false,
     lockStartControls = false,
     openMusicSection = false,
     calendarIdentityEmail,
@@ -162,6 +163,8 @@
     skipInlineDeleteConfirm?: boolean;
     inlineEndEventConfirm?: boolean;
     deletionOutcome?: CalendarDeleteOutcome;
+    /** Whether the native preview has yet to say if deleting archives or deletes, so no guessed icon shows. */
+    deletionOutcomePending?: boolean;
     lockStartControls?: boolean;
     openMusicSection?: boolean;
     calendarIdentityEmail?: string;
@@ -1071,6 +1074,8 @@
             <span class="flex items-center">
               {#if deleteEndsEvent}
                 <Scissors size={18} strokeWidth={1.8} aria-hidden="true" />
+              {:else if deletionOutcomePending}
+                <span class="size-4.5" aria-hidden="true"></span>
               {:else if deleteAction === "archive"}
                 <Archive size={18} strokeWidth={1.8} aria-hidden="true" />
               {:else}
@@ -1608,6 +1613,8 @@
               class="readonly-interactive flex flex-1 items-center justify-center gap-2 py-1.5 text-[0.866667rem] text-action-danger-armed-foreground bg-action-danger-armed">
               {#if deleteEndsEvent}
                 <Scissors size={14} strokeWidth={1.8} />
+            {:else if deletionOutcomePending}
+              <span class="size-3.5" aria-hidden="true"></span>
               {:else if deleteAction === "archive"}
                 <Archive size={14} strokeWidth={1.8} />
               {:else}
@@ -1628,6 +1635,8 @@
                 title={t("calendar.eventPanel.deleteShortcut", deleteActionLabel, formatShortcut("Mod + D"))}>
                 {#if deleteEndsEvent}
                   <Scissors size={14} strokeWidth={1.8} />
+                {:else if deletionOutcomePending}
+                  <span class="size-3.5" aria-hidden="true"></span>
                 {:else if deleteAction === "archive"}
                   <Archive size={14} strokeWidth={1.8} />
                 {:else}

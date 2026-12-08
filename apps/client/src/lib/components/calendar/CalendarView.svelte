@@ -1710,6 +1710,7 @@
       onSave={handlePanelSave}
       {confirmMeetingMusic}
       deletionOutcome={currentDeletePreview()?.deletion?.outcome}
+      deletionOutcomePending={!currentDeletePreview() && !deleteEditor.error}
       onDelete={render.mode === "edit" && !render.parked ? handleDelete : undefined}
       onEndEvent={render.mode === "edit" && !render.parked && render.endActiveEventAvailable
         ? handleEndEvent

@@ -13,12 +13,17 @@
   let {
     selectedProjectId = undefined,
     disabled = false,
+    readOnly = false,
+    triggerClass = undefined,
     mobileLayout = false,
     onSelect,
     onCreate = undefined,
   }: {
     selectedProjectId?: string;
     disabled?: boolean;
+    /** Opens the picker to show the selected project without changing it; a pick only closes the picker. */
+    readOnly?: boolean;
+    triggerClass?: string;
     mobileLayout?: boolean;
     onSelect: (projectId: string | undefined) => void;
     /** Receives a project created from the picker instead of `onSelect`. */
@@ -157,16 +162,20 @@
   }
 
   async function selectProject(project: Project): Promise<void> {
-    onSelect(project.id);
+    if (!readOnly) onSelect(project.id);
     closeDropdown();
   }
 
   async function clearSelection(): Promise<void> {
-    onSelect(undefined);
+    if (!readOnly) onSelect(undefined);
     closeDropdown();
   }
 
   async function handleProjectCreated(projectId: string | null): Promise<void> {
+    if (readOnly) {
+      closeDropdown();
+      return;
+    }
     if (projectId && onCreate) onCreate(projectId);
     else onSelect(projectId ?? undefined);
     closeDropdown();
@@ -191,6 +200,7 @@
       "event-identity-trigger",
       mobileLayout ? "min-h-12 min-w-12 rounded-xl active:bg-accent" : "size-4.5 rounded-sm",
       disabled && "cursor-not-allowed opacity-60",
+      triggerClass,
     )}
     title={pickerTitle}
     aria-label={pickerTitle}
@@ -223,7 +233,7 @@
         <ProjectPickerPanels
           selectedProjectId={selectedProjectId ?? null}
           bind:projectSearch={search}
-          showClearProject
+          showClearProject={!readOnly}
           closeOnProjectCreate
           onProjectSelected={selectProject}
           onProjectCreated={handleProjectCreated}
@@ -249,7 +259,7 @@
           bind:projectSearch={search}
           bind:panelHeight={pickerHeight}
           panelMaxHeight={pickerMaxHeight}
-          showClearProject
+          showClearProject={!readOnly}
           closeOnProjectCreate
           onProjectSelected={selectProject}
           onProjectCreated={handleProjectCreated}

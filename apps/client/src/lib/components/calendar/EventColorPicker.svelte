@@ -33,6 +33,7 @@
     displayLabel = false,
     mobileLayout = false,
     closeOnPick = false,
+    readOnly = false,
     class: className = "",
     buttonClass = "",
   }: {
@@ -44,6 +45,8 @@
     mobileLayout?: boolean;
     /** Closes the palette as a swatch is picked by pointer, which keyboard picks and the touch layout always do. */
     closeOnPick?: boolean;
+    /** Opens the palette to show the selected color without changing it; a pick only closes the palette. */
+    readOnly?: boolean;
     class?: string;
     buttonClass?: string;
   } = $props();
@@ -133,6 +136,10 @@
   }
 
   function selectColor(nextColor: EventColor, source: "keyboard" | "pointer"): void {
+    if (readOnly) {
+      closePalette(source);
+      return;
+    }
     if (color !== nextColor) onSelect(nextColor);
     if (source === "keyboard" || mobileLayout || closeOnPick) closePalette(source);
   }

@@ -196,6 +196,8 @@
     onChange: () => onChange,
   });
   const controlsDisabled: boolean = $derived(readOnly || parked || session.savePending);
+  /** A read-only event still opens its pickers, sections, and tooltips to show its details, while nothing changes. */
+  const browsingReadOnly = $derived(readOnly && !parked && !session.savePending);
   const startControlsDisabled = $derived(controlsDisabled || lockStartControls);
   const deleteControlsDisabled = $derived(parked || session.savePending || (readOnly && !allowDeleteWhenReadOnly));
   const scopeControlsDisabled = $derived(parked || session.savePending || (readOnly && !allowDeleteWhenReadOnly));
@@ -456,8 +458,19 @@
 
   function canExpandSection(s: Section): boolean {
     return !controlsDisabled
-      || (s === "meeting" && readOnly && !parked && !!showHeavySections)
+      || (browsingReadOnly && readOnlySectionHasDetails(s))
       || (s === "pomodoro" && !pomodoroControlsDisabled);
+  }
+
+  /** Whether a read-only section has details worth opening; an inactive one would only show defaults that do not apply. */
+  function readOnlySectionHasDetails(s: Section): boolean {
+    switch (s) {
+      case "meeting": return !!showHeavySections;
+      case "pomodoro": return session.pomodoroEnabled;
+      case "notifications": return session.notificationsEnabled;
+      case "repeat": return !!session.recurrence;
+      case "music": return true;
+    }
   }
 
   /** Label click: expand/collapse the details panel. */
@@ -801,6 +814,7 @@
       "flex min-w-0 max-w-full items-center justify-center gap-1.5 rounded-none px-0 py-1.5",
       "text-foreground",
       disabledAffordanceClass(generalDisabledAffordance),
+      browsingReadOnly && "readonly-interactive cursor-default",
       extra,
     );
   }
@@ -907,14 +921,14 @@
 
   function toggleTransparency() {
     if (controlsDisabled) return;
-      dateTime.resetInteraction();
+    dateTime.resetInteraction();
     session.transparency = session.transparency === "transparent" ? "opaque" : "transparent";
     session.emitChange();
   }
 
   function toggleVisibility() {
     if (controlsDisabled) return;
-      dateTime.resetInteraction();
+    dateTime.resetInteraction();
     session.visibility = session.visibility === "public" ? "private" : "public";
     session.emitChange();
   }
@@ -1195,17 +1209,20 @@
         <div class="event-identity-controls flex items-center {mobileLayout ? 'gap-1' : 'gap-2.5'}">
           <ProjectSelector
             selectedProjectId={session.projectId}
-            disabled={controlsDisabled}
+            disabled={controlsDisabled && !browsingReadOnly}
+            readOnly={browsingReadOnly}
+            triggerClass={browsingReadOnly ? "readonly-interactive" : undefined}
             {mobileLayout}
             onSelect={handleProjectSelect}
             onCreate={handleProjectCreate}
           />
-          {#if !controlsDisabled}
+          {#if !controlsDisabled || browsingReadOnly}
             <EventColorPicker
               color={session.color}
               theme={theme.current}
               {mobileLayout}
-              buttonClass="event-identity-trigger"
+              readOnly={browsingReadOnly}
+              buttonClass={cn("event-identity-trigger", browsingReadOnly && "readonly-interactive")}
               onSelect={(color) => {
                 session.color = color;
                 session.emitChange();
@@ -1383,7 +1400,8 @@
           data-roving-index="1"
           data-app-tooltip-focus-disabled="true"
           tabindex={!controlsDisabled && metadataFocusIndex === 1 ? 0 : -1}
-          disabled={controlsDisabled}
+          disabled={controlsDisabled && !browsingReadOnly}
+          aria-disabled={browsingReadOnly || undefined}
           class={metadataButtonClass()}
           title={t("calendar.eventPanel.busyTitle")}
         >
@@ -1404,7 +1422,8 @@
             data-roving-index="2"
             data-app-tooltip-focus-disabled="true"
             tabindex={!controlsDisabled && metadataFocusIndex === 2 ? 0 : -1}
-            disabled={controlsDisabled}
+            disabled={controlsDisabled && !browsingReadOnly}
+            aria-disabled={browsingReadOnly || undefined}
             class={metadataButtonClass("capitalize")}
             title={t("calendar.eventPanel.privateTitle")}
           >
@@ -1457,7 +1476,7 @@
             description={session.description}
             readOnly={controlsDisabled}
             locationReadOnly={locationEditBlocked}
-            allowReadOnlyExpand={readOnly && !parked}
+            allowReadOnlyExpand={browsingReadOnly}
             expanded={openSection === "meeting"}
             onToggle={() => handleToggle("meeting")}
             onExpand={() => handleExpand("meeting")}
@@ -1483,6 +1502,7 @@
             bind:idleTimeoutEnabled={session.idleTimeoutEnabled}
             expanded={openSection === "pomodoro"}
             readonlyInteractive={pomodoroReadOnlyInteractive}
+            allowReadOnlyExpand={browsingReadOnly}
             idleDetectionAvailable={nativeIdleDetectionAvailable}
             timingConflict={conflictEventId !== null && hasTimingConflict(calendarConflicts.all, conflictEventId)}
             experimentalPresetsEnabled={preferences.focusAdaptivePresetEnabled}
@@ -1498,6 +1518,7 @@
           bind:selected={session.selectedNotificationMinutes}
           bind:customNotifications={session.customNotifications}
           expanded={openSection === "notifications"}
+          allowReadOnlyExpand={browsingReadOnly}
           onToggle={() => { void handleNotificationToggle(); }}
           onExpand={() => handleExpand("notifications")}
           onChange={() => session.emitChange()}
@@ -1513,6 +1534,7 @@
           startDate={session.startDate}
           rdate={session.rdate}
           expanded={openSection === "repeat"}
+          allowReadOnlyExpand={browsingReadOnly}
           onToggle={() => handleToggle("repeat")}
           onExpand={() => handleExpand("repeat")}
           onChange={() => session.emitChange()} />
@@ -1525,6 +1547,7 @@
             playlists={musicAssignments.musicPlaylists}
             pomodoroEnabled={session.pomodoroEnabled}
             expanded={openSection === "music"}
+            allowReadOnlyExpand={browsingReadOnly}
             disabled={controlsDisabled || musicAssignments.musicAssignmentsReadyKey !== session.lastInitKey}
             loading={musicAssignments.musicAssignmentsLoading}
             error={musicAssignments.musicAssignmentsError}

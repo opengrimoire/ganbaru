@@ -28,6 +28,7 @@
     expanded,
     onToggle,
     onExpand,
+    allowReadOnlyExpand = false,
     onChange,
   }: {
     recurrence: RecurrenceConfig | undefined;
@@ -36,6 +37,8 @@
     expanded: boolean;
     onToggle: () => void;
     onExpand: () => void;
+    /** Lets a read-only panel open the section to show its details, which stay unchangeable. */
+    allowReadOnlyExpand?: boolean;
     onChange: () => void;
   } = $props();
   const sectionSlide = eventPanelSectionSlide();
@@ -384,7 +387,7 @@
       <Repeat size={14} />
     </button>
     <button onclick={onExpand}
-      class="flex flex-1 items-center gap-2.5 px-3 py-2 text-left">
+      class="flex flex-1 items-center gap-2.5 px-3 py-2 text-left {allowReadOnlyExpand ? 'readonly-interactive' : ''}">
       <span class="translate-y-[1.13px] text-[0.8rem] {recurrence ? 'text-foreground' : 'text-muted-foreground'}">{t("calendar.recurrence.repeat")}</span>
       <span class="ml-auto translate-y-[1.13px] truncate text-[0.733333rem] text-muted-foreground">{recurrence ? label : ""}</span>
     </button>

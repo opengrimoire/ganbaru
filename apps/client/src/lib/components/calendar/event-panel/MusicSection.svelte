@@ -37,6 +37,7 @@
     error = null,
     onOverridesChange,
     onExpand,
+    allowReadOnlyExpand = false,
     onRetry,
   }: {
     overrides: readonly MusicContextAssignmentDraft[];
@@ -49,6 +50,8 @@
     error?: string | null;
     onOverridesChange: (overrides: MusicContextAssignmentDraft[]) => void;
     onExpand: () => void;
+    /** Lets a read-only panel open the section to show its details, which stay unchangeable. */
+    allowReadOnlyExpand?: boolean;
     onRetry: () => void;
   } = $props();
   const sectionSlide = eventPanelSectionSlide();
@@ -134,7 +137,7 @@
     </button>
     <button onclick={onExpand}
       aria-expanded={expanded}
-      class="flex min-w-0 flex-1 items-center gap-2.5 px-3 py-2 text-left">
+      class="flex min-w-0 flex-1 items-center gap-2.5 px-3 py-2 text-left {allowReadOnlyExpand ? 'readonly-interactive' : ''}">
       <span class="translate-y-[1.13px] text-[0.8rem] {enabled ? 'text-foreground' : 'text-muted-foreground'}">{t("calendar.eventPanel.music")}</span>
       <span class="ml-auto min-w-0 translate-y-[1.13px] truncate text-[0.733333rem] text-muted-foreground">{summary}</span>
     </button>

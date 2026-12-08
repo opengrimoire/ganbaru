@@ -248,6 +248,8 @@
       }
 
       scrollContainer.addEventListener("scroll", handleScroll);
+      // Scrolls during a zoom are not reported, so report the settled position once the zoom commits.
+      scrollContainer.addEventListener("zoomcommit", handleScroll);
       updateVisibleMinuteRange();
       ready = true;
     }
@@ -271,6 +273,7 @@
       document.removeEventListener("visibilitychange", onVisibilityChange);
       window.removeEventListener("keydown", handleKeyDown);
       scrollContainer?.removeEventListener("scroll", handleScroll);
+      scrollContainer?.removeEventListener("zoomcommit", handleScroll);
       timelineWheelScroll.cancel();
     };
   });

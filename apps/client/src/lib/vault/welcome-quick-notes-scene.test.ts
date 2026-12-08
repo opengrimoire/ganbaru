@@ -3,6 +3,7 @@ import { expectTouchLeavesForTyping } from "./welcome-cursor.test-helpers";
 import { PALETTE_SIZE } from "$lib/calendar/types";
 import { welcomeCursorFrame, welcomeCursorHovered, welcomeCursorScriptOrdered } from "./welcome-cursor";
 import { FILM_TAP_MS } from "./welcome-film";
+import { TOUCH_LONG_PRESS_MS } from "$lib/utils/touch-hold";
 import {
   QUICK_NOTES_BEATS,
   QUICK_NOTES_CAST,
@@ -15,6 +16,7 @@ import {
   QUICK_NOTES_MOBILE_BEATS,
   QUICK_NOTES_NEW_NOTE,
   QUICK_NOTES_RECOLOR_MS,
+  QUICK_NOTES_SELECTION_BAR_MS,
   QUICK_NOTES_TAG_ORDER,
   QUICK_NOTES_TAGGED_NOTES,
   QUICK_NOTES_TOUCH,
@@ -27,7 +29,7 @@ import {
   quickNotesSceneColors,
   quickNotesSceneEnd,
   quickNotesSceneStill,
-  quickNotesTouches,
+  quickNotesSelection,
   quickNotesTripProgress,
 } from "./welcome-quick-notes-scene";
 
@@ -50,8 +52,8 @@ describe("welcome quick notes scene", () => {
     for (const mobile of [false, true]) {
       for (const elapsed of moments(quickNotesSceneEnd(mobile))) {
         const filter = quickNotesFilter(elapsed, mobile);
-        const touches = quickNotesTouches(elapsed);
-        const values = [filter.fade, filter.glide, touches.filter, touches.composer, touches.close, quickNotesInserted(elapsed, mobile)];
+        const selection = quickNotesSelection(elapsed, mobile);
+        const values = [filter.fade, filter.glide, selection.bar, quickNotesInserted(elapsed, mobile)];
         const editor = quickNotesEditor(elapsed, mobile, "Title", "Body");
         if (editor) values.push(editor.opacity);
         for (const key of QUICK_NOTES_TAGGED_NOTES) values.push(quickNotesTripProgress(key, elapsed, mobile));
@@ -106,22 +108,45 @@ describe("welcome quick notes scene", () => {
   });
 
   it("tags each note as Trip is picked from its picker, which then closes", () => {
-    const picks = [
-      { key: "passport", open: B.passportPickerTap, pick: B.passportPick },
-      { key: "hotel", open: B.hotelPickerTap, pick: B.hotelPick },
-    ] as const;
-    for (const { key, open, pick } of picks) {
-      expect(quickNotesPickerOpen(open - 1, false)).toBeNull();
-      expect(quickNotesPickerOpen(open, false)).toBe(key);
-      expect(quickNotesPickerOpen(pick - 1, false)).toBe(key);
-      expect(quickNotesPickerOpen(pick, false)).toBeNull();
-      expect(quickNotesTripProgress(key, pick, false)).toBe(0);
-      expect(quickNotesTripProgress(key, pick + QUICK_NOTES_RECOLOR_MS, false)).toBe(1);
+    for (const mobile of [false, true]) {
+      const beats = quickNotesSceneBeats(mobile);
+      const picks = [
+        { key: "passport", open: beats.passportPickerTap, pick: beats.passportPick },
+        { key: "hotel", open: beats.hotelPickerTap, pick: beats.hotelPick },
+      ] as const;
+      for (const { key, open, pick } of picks) {
+        expect(quickNotesPickerOpen(open - 1, mobile)).toBeNull();
+        expect(quickNotesPickerOpen(open, mobile)).toBe(key);
+        expect(quickNotesPickerOpen(pick - 1, mobile)).toBe(key);
+        expect(quickNotesPickerOpen(pick, mobile)).toBeNull();
+        expect(quickNotesTripProgress(key, 0, mobile)).toBe(0);
+        expect(quickNotesTripProgress(key, pick, mobile)).toBe(0);
+        expect(quickNotesTripProgress(key, pick + QUICK_NOTES_RECOLOR_MS, mobile)).toBe(1);
+      }
+      expect(quickNotesTripProgress("gift", beats.end, mobile)).toBe(0);
+      expect(quickNotesTripProgress("packing", beats.end, mobile)).toBe(0);
+      expect(beats.passportPick + QUICK_NOTES_RECOLOR_MS).toBeLessThanOrEqual(beats.hotelPickerTap);
+      expect(beats.hotelPick + QUICK_NOTES_RECOLOR_MS).toBeLessThanOrEqual(beats.filterTap);
     }
-    expect(quickNotesTripProgress("gift", B.end, false)).toBe(0);
-    expect(quickNotesTripProgress("packing", B.end, false)).toBe(0);
-    expect(B.passportPick + QUICK_NOTES_RECOLOR_MS).toBeLessThanOrEqual(B.hotelPickerTap);
-    expect(B.hotelPick + QUICK_NOTES_RECOLOR_MS).toBeLessThanOrEqual(B.filterTap);
+  });
+
+  it("selects each note on a phone once its hold lasts a long press, with the bar up until the Trip chip's tap", () => {
+    const passportSelected = M.passportHold + TOUCH_LONG_PRESS_MS;
+    const hotelSelected = M.hotelHold + TOUCH_LONG_PRESS_MS;
+    expect(quickNotesSelection(passportSelected - 1, true)).toEqual({ note: null, bar: 0 });
+    expect(quickNotesSelection(passportSelected, true)).toEqual({ note: "passport", bar: 0 });
+    expect(quickNotesSelection(passportSelected + QUICK_NOTES_SELECTION_BAR_MS, true)).toEqual({ note: "passport", bar: 1 });
+    expect(quickNotesSelection(hotelSelected - 1, true).note).toBe("passport");
+    expect(quickNotesSelection(hotelSelected, true)).toEqual({ note: "hotel", bar: 1 });
+    expect(quickNotesSelection(M.filterTap - 1, true)).toEqual({ note: "hotel", bar: 1 });
+    expect(quickNotesSelection(M.filterTap + QUICK_NOTES_SELECTION_BAR_MS / 2, true).note).toBeNull();
+    expect(quickNotesSelection(M.filterTap + QUICK_NOTES_SELECTION_BAR_MS / 2, true).bar).toBeCloseTo(0.5);
+    expect(quickNotesSelection(M.filterTap + QUICK_NOTES_SELECTION_BAR_MS, true)).toEqual({ note: null, bar: 0 });
+    // Each hold selects its note before it lifts, and the bar is up before its tag button is tapped.
+    expect(passportSelected).toBeLessThan(M.passportHoldLift);
+    expect(hotelSelected).toBeLessThan(M.hotelHoldLift);
+    expect(passportSelected + QUICK_NOTES_SELECTION_BAR_MS).toBeLessThanOrEqual(M.passportPickerTap - FILM_TAP_MS);
+    for (const elapsed of moments(B.end)) expect(quickNotesSelection(elapsed, false)).toEqual({ note: null, bar: 0 });
   });
 
   it("fades the other notes out before the tagged ones glide together, and settles before the scene ends", () => {
@@ -182,14 +207,6 @@ describe("welcome quick notes scene", () => {
     }
   });
 
-  it("starts a phone's scene with both notes tagged, and taps its chip, the composer, and Close", () => {
-    for (const key of QUICK_NOTES_TAGGED_NOTES) expect(quickNotesTripProgress(key, 0, true)).toBe(1);
-    expect(quickNotesTouches(M.filterTap - FILM_TAP_MS / 2).filter).toBeGreaterThan(0);
-    expect(quickNotesTouches(M.composerTap - FILM_TAP_MS / 2).composer).toBeGreaterThan(0);
-    expect(quickNotesTouches(M.closeTap - FILM_TAP_MS / 2).close).toBeGreaterThan(0);
-    expect(quickNotesSceneEnd(true)).toBe(M.end);
-  });
-
   it("shows the filtered notes with the new one, every picker and the editor closed and no touch, in its still frames", () => {
     for (const mobile of [false, true]) {
       const still = quickNotesSceneStill(mobile);
@@ -198,7 +215,7 @@ describe("welcome quick notes scene", () => {
       for (const key of QUICK_NOTES_TAGGED_NOTES) expect(quickNotesTripProgress(key, still, mobile)).toBe(1);
       expect(quickNotesEditor(still, mobile, "Title", "Body")).toBeNull();
       expect(quickNotesInserted(still, mobile)).toBe(1);
-      expect(quickNotesTouches(still)).toEqual({ filter: 0, composer: 0, close: 0 });
+      expect(quickNotesSelection(still, mobile)).toEqual({ note: null, bar: 0 });
     }
   });
 
@@ -224,18 +241,28 @@ describe("welcome quick notes scene", () => {
     expect(QUICK_NOTES_CURSOR.find((stop) => stop.target === "quick-notes-editor-close")?.depart).toBeGreaterThanOrEqual(B.bodyTypeEnd);
   });
 
-  it("taps with the phone's touch on each phone beat, pressing exactly as the phone's taps show", () => {
+  it("holds and taps with the phone's touch on each phone beat, resting on each control through its press", () => {
     expect(welcomeCursorScriptOrdered(QUICK_NOTES_TOUCH)).toBe(true);
-    expect(QUICK_NOTES_TOUCH.filter((stop) => stop.press).map((stop) => [stop.target, stop.press?.start, stop.press?.end])).toEqual([
+    const presses = QUICK_NOTES_TOUCH.filter((stop) => stop.press);
+    expect(presses.map((stop) => [stop.target, stop.press?.start, stop.press?.end])).toEqual([
+      ["quick-notes-card-passport", M.passportHold, M.passportHoldLift],
+      ["quick-notes-selection-tag", M.passportPickerTap - FILM_TAP_MS, M.passportPickerTap],
+      ["quick-notes-option-trip", M.passportPick - FILM_TAP_MS, M.passportPick],
+      ["quick-notes-card-hotel", M.hotelHold, M.hotelHoldLift],
+      ["quick-notes-selection-tag", M.hotelPickerTap - FILM_TAP_MS, M.hotelPickerTap],
+      ["quick-notes-option-trip", M.hotelPick - FILM_TAP_MS, M.hotelPick],
       ["quick-notes-chip-trip", M.filterTap - FILM_TAP_MS, M.filterTap],
       ["quick-notes-composer", M.composerTap - FILM_TAP_MS, M.composerTap],
       ["quick-notes-editor-close", M.closeTap - FILM_TAP_MS, M.closeTap],
     ]);
-    for (const elapsed of moments(M.end)) {
-      const touches = quickNotesTouches(elapsed);
-      const expected = Math.max(touches.filter, touches.composer, touches.close);
-      expect(welcomeCursorFrame(QUICK_NOTES_TOUCH, elapsed).pressed, `at ${elapsed}`).toBeCloseTo(expected);
+    for (const stop of presses) {
+      const press = stop.press;
+      if (!press) continue;
+      expect(stop.arrive).toBeLessThanOrEqual(press.start);
+      const middle = (press.start + press.end) / 2;
+      expect(welcomeCursorFrame(QUICK_NOTES_TOUCH, middle).pressed, `${stop.target} at ${middle}`).toBeGreaterThan(0);
     }
+    expect(QUICK_NOTES_TOUCH.find((stop) => stop.target === "quick-notes-card-hotel")?.depart).toBeGreaterThanOrEqual(M.passportPick);
     expect(QUICK_NOTES_TOUCH.find((stop) => stop.target === "quick-notes-composer")?.depart).toBeGreaterThanOrEqual(M.filterTap);
     expectTouchLeavesForTyping(QUICK_NOTES_TOUCH, [{ start: M.titleTypeStart, end: M.bodyTypeEnd }]);
   });

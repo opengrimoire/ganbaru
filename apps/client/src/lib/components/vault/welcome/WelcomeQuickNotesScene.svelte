@@ -73,6 +73,7 @@
     quickNotesInserted,
     quickNotesPickerOpen,
     quickNotesSceneColors,
+    quickNotesSelection,
     quickNotesTripProgress,
     type QuickNotesSceneCard,
     type QuickNotesSceneChecklistItem,
@@ -83,11 +84,12 @@
 
   /**
    * One frame of the welcome scene on Quick notes, drawn with the panel's own surfaces: among notes that already carry
-   * several tags, two are tagged with the existing Trip tag from their pickers, which gives them the tag's color, and the
-   * Trip chip filters the notes down to the ones tagged Trip, which glide together. "Take a note" then opens the editor,
-   * where a new note is typed, and once it closes the note takes the first place, tagged Trip as it was written while
-   * Trip was selected. Tags that do not fit the tag bar collapse into a count, as the tag bar does. Every style is a
-   * function of `elapsed`, with no CSS transitions.
+   * several tags, two are tagged with the existing Trip tag from their pickers, which gives them the tag's color: with a
+   * pointer from the actions a card shows under it, and on a phone from the selection bar a touch hold brings up, whose
+   * picker opens as a sheet along the bottom. The Trip chip filters the notes down to the ones tagged Trip, which glide
+   * together. "Take a note" then opens the editor, where a new note is typed, and once it closes the note takes the
+   * first place, tagged Trip as it was written while Trip was selected. Tags that do not fit the tag bar collapse into a
+   * count, as the tag bar does. Every style is a function of `elapsed`, with no CSS transitions.
    */
   let { elapsed, width, height }: { elapsed: number; width: number; height: number } = $props();
 
@@ -119,6 +121,9 @@
   /** A card's action button, as the card draws them. */
   const ACTION_CLASS = "flex size-7 items-center justify-center rounded-md";
   const ACTION_ACTIVE_CLASS = "bg-black/10 dark:bg-white/10";
+  /** A phone's selection bar button, and how far the bar rises into place, as the panel draws and moves it. */
+  const SELECTION_BUTTON_CLASS = "flex size-12 shrink-0 items-center justify-center rounded-xl text-foreground";
+  const SELECTION_BAR_RISE_PX = 12;
   /** A desktop editor toolbar button, as the editor draws them. */
   const EDITOR_BUTTON_CLASS = "flex size-8 shrink-0 items-center justify-center rounded-md";
   /** The phone editor's buttons, as it draws them: tonal squares at the top, tonal circles in the bottom toolbar, and the plain back arrow. */
@@ -139,6 +144,8 @@
   const sceneColors = $derived(quickNotesSceneColors(preferences.quickNotesDefaultColor));
   const tripName = $derived(t("vaultSetup.quickNotes.tags.trip"));
   const pickerOpen = $derived(quickNotesPickerOpen(elapsed, mobileShell));
+  /** A phone's touch selection: the note a hold selected, and how far the selection bar has risen. */
+  const selection = $derived(quickNotesSelection(elapsed, mobileShell));
   const filter = $derived(quickNotesFilter(elapsed, mobileShell));
   const editor = $derived(quickNotesEditor(elapsed, mobileShell, noteText(QUICK_NOTES_NEW_NOTE.key, "title"), noteText(QUICK_NOTES_NEW_NOTE.key, "body")));
   const inserted = $derived(quickNotesInserted(elapsed, mobileShell));
@@ -433,7 +440,14 @@
   {@const colors = live ? cardColors(card) : getQuickNoteColor(toneColor(card.tone), theme.current)}
   {@const trip = live ? tripProgress(card.key) : 0}
   {@const shown = live && !mobileShell && actionsShown(card.key)}
-  <div class="relative isolate overflow-hidden rounded-xl" style:background-color={colors.bg} style:color={colors.text} data-scene-hover={live ? `card:${card.key}` : undefined}>
+  <!-- A phone's touch hold selects the note, which the masonry outlines. -->
+  <div
+    class={cn("relative isolate overflow-hidden rounded-xl", live && selection.note === card.key && "outline-2 outline-offset-2 outline-primary")}
+    style:background-color={colors.bg}
+    style:color={colors.text}
+    data-scene-hover={live ? `card:${card.key}` : undefined}
+    data-cursor={live && mobileShell ? `quick-notes-card-${card.key}` : undefined}
+  >
     {#if card.background}<QuickNoteBackgroundArt design={card.background} {colors} />{/if}
     <span class={cn("block px-3.5 pt-3", mobileShell ? "pb-3" : "pb-2")}>
       {#if card.tag}
@@ -653,6 +667,25 @@
           <span bind:this={badgeSample} class="flex max-w-full flex-wrap items-center gap-1 pb-1.5">{@render badge(tripName)}</span>
         </div>
       </div>
+
+      {#if mobileShell && selection.bar > 0}
+        <!-- The selection bar a touch hold brings up within thumb reach, rising into place as the panel moves it. -->
+        <div class="pointer-events-none absolute inset-x-3 bottom-3 z-10 grid items-end justify-items-center">
+          <div
+            class="surface-floating flex max-w-full items-center gap-0.5 overflow-hidden p-1"
+            style:opacity={selection.bar < 1 ? selection.bar : undefined}
+            style:transform={selection.bar < 1 ? `translateY(${(1 - selection.bar) * SELECTION_BAR_RISE_PX}px)` : undefined}
+          >
+            <span class={SELECTION_BUTTON_CLASS}><Pin class="size-4" strokeWidth={1.5} /></span>
+            <span class={SELECTION_BUTTON_CLASS}><Palette class="size-4" strokeWidth={1.5} /></span>
+            <span data-cursor="quick-notes-selection-tag" class={cn(SELECTION_BUTTON_CLASS, pickerOpen !== null && "bg-accent")}>
+              <Tag class="size-4" strokeWidth={1.5} />
+            </span>
+            <span class={SELECTION_BUTTON_CLASS}><Archive class="size-4" strokeWidth={1.5} /></span>
+            <span class={SELECTION_BUTTON_CLASS}><Trash2 class="size-4" strokeWidth={1.5} /></span>
+          </div>
+        </div>
+      {/if}
     </div>
 
     {#if editor}
@@ -743,6 +776,15 @@
         style:top={`${pickerPlace?.top ?? 0}px`}
         style:max-height={pickerPlace ? `${pickerPlace.maxHeight}px` : undefined}
         style:visibility={pickerPlace ? undefined : "hidden"}
+      >
+        {@render pickerContent()}
+      </div>
+    {:else if pickerOpen}
+      <!-- The selection bar's tag picker, opened as a sheet along the bottom, over the bar. -->
+      <div
+        data-scene-cover
+        class="surface-floating absolute inset-x-2 bottom-2 z-40 mx-auto flex max-w-lg flex-col overflow-hidden"
+        style:max-height={`${Math.max(0, canvasH - TOP_BAR_H - 2 * PICKER_INSET_PX)}px`}
       >
         {@render pickerContent()}
       </div>

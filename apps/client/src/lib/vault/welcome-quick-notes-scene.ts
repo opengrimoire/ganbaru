@@ -1,16 +1,18 @@
 /**
- * Timing for the welcome scene on Quick notes, where the notes already carry several tags, Trip among them. With a
- * pointer, a note's tag picker tags it Trip, which gives it the tag's color, another note's picker tags it Trip too, and
- * the Trip chip then filters the notes down to the ones tagged Trip. A phone's cards leave their actions to the editor,
- * so its scene starts with both notes tagged and starts with the filter. On both, "Take a note" then opens the editor,
- * a title and a body are typed, and the editor closes, leaving the new note first among the Trip notes, since a note
- * written while a tag is selected takes that tag.
+ * Timing for the welcome scene on Quick notes, where the notes already carry several tags, Trip among them. A note is
+ * tagged Trip from its tag picker, which gives it the tag's color, another note is tagged Trip too, and the Trip chip
+ * then filters the notes down to the ones tagged Trip. With a pointer, a note's actions show as the pointer rests on it
+ * and its picker opens by its tag button. On a phone, a touch hold selects the note and brings up the selection bar at
+ * the bottom, whose tag button opens the picker as a bottom sheet, and the tap on the Trip chip ends the selection. On
+ * both, "Take a note" then opens the editor, a title and a body are typed, and the editor closes, leaving the new note
+ * first among the Trip notes, since a note written while a tag is selected takes that tag.
  */
 
 import type { EventColor } from "$lib/calendar/types";
 import type { QuickNoteBackground } from "$lib/quick-notes/types";
-import { cursorClick, cursorKeyboard, cursorRest, cursorRise, type WelcomeCursorScript } from "./welcome-cursor";
-import { easeInOutCubic, filmCaretOn, filmSpan, filmTap, filmTyped } from "./welcome-film";
+import { TOUCH_LONG_PRESS_MS } from "$lib/utils/touch-hold";
+import { cursorClick, cursorKeyboard, cursorRest, cursorRise, type WelcomeCursorScript, type WelcomeCursorStop } from "./welcome-cursor";
+import { easeInOutCubic, FILM_TAP_MS, filmCaretOn, filmSpan, filmTyped } from "./welcome-film";
 import { PROJECTS_CURSOR_REST_ANCHOR } from "./welcome-projects-scene";
 
 /** The scene's tags, all of which exist from the start. */
@@ -133,20 +135,38 @@ export const QUICK_NOTES_BEATS = {
   end: 10800,
 } as const;
 
-/** Moments of a phone's scene, which starts with both notes tagged: its Trip chip is tapped, then the new note is written. */
+/**
+ * Moments of a phone's scene. A hold's beat is the moment the finger goes down; it selects the note once it has been
+ * held for a long press, and lifts a little after.
+ */
 export const QUICK_NOTES_MOBILE_BEATS = {
-  filterTap: 1300,
-  composerTap: 2500,
-  titleTypeStart: 3240,
-  titleTypeEnd: 3940,
-  bodyTypeStart: 4140,
-  bodyTypeEnd: 5340,
-  closeTap: 6290,
-  end: 7690,
+  /** A hold selects the passport note, the selection bar's tag button opens the tag sheet, and Trip is picked. */
+  passportHold: 900,
+  passportHoldLift: 1500,
+  passportPickerTap: 2200,
+  passportPick: 3000,
+  /** A hold moves the selection to the hotel note, which is tagged Trip the same way. */
+  hotelHold: 3700,
+  hotelHoldLift: 4300,
+  hotelPickerTap: 5000,
+  hotelPick: 5800,
+  /** The Trip chip filters the notes, and its tap, outside the selection bar, ends the selection. */
+  filterTap: 6700,
+  composerTap: 7900,
+  titleTypeStart: 8640,
+  titleTypeEnd: 9340,
+  bodyTypeStart: 9540,
+  bodyTypeEnd: 10740,
+  closeTap: 11690,
+  end: 13090,
 } as const;
 
-/** The moments both shells share: the filter, and writing the new note. */
+/** The moments both shells share: tagging the two notes, the filter, and writing the new note. */
 export interface QuickNotesSceneBeats {
+  passportPickerTap: number;
+  passportPick: number;
+  hotelPickerTap: number;
+  hotelPick: number;
   filterTap: number;
   composerTap: number;
   titleTypeStart: number;
@@ -158,6 +178,7 @@ export interface QuickNotesSceneBeats {
 }
 
 const B = QUICK_NOTES_BEATS;
+const M = QUICK_NOTES_MOBILE_BEATS;
 
 /** The shared moments of a phone's or a pointer's scene. */
 export function quickNotesSceneBeats(mobile: boolean): QuickNotesSceneBeats {
@@ -190,25 +211,55 @@ export function quickNotesSceneStill(mobile: boolean): number {
   return quickNotesSceneEnd(mobile);
 }
 
-/** The note whose tag picker is open, or null while none is, as on a phone, whose cards leave their actions to the editor. */
+/** The note whose tag picker is open, or null while none is: by its tag button with a pointer, as a bottom sheet on a phone. */
 export function quickNotesPickerOpen(elapsed: number, mobile: boolean): QuickNotesSceneNote | null {
-  if (mobile) return null;
-  if (elapsed >= B.passportPickerTap && elapsed < B.passportPick) return "passport";
-  if (elapsed >= B.hotelPickerTap && elapsed < B.hotelPick) return "hotel";
+  const beats = quickNotesSceneBeats(mobile);
+  if (elapsed >= beats.passportPickerTap && elapsed < beats.passportPick) return "passport";
+  if (elapsed >= beats.hotelPickerTap && elapsed < beats.hotelPick) return "hotel";
   return null;
 }
 
-/** When each note the scene tags gets the Trip tag with a pointer. */
-const TRIP_TAGGED_AT: Readonly<Partial<Record<QuickNotesSceneNote, number>>> = { passport: B.passportPick, hotel: B.hotelPick };
+/** When a note the scene tags gets the Trip tag, or null for the other notes. */
+function tripTaggedAt(key: QuickNotesSceneNote, mobile: boolean): number | null {
+  const beats = quickNotesSceneBeats(mobile);
+  if (key === "passport") return beats.passportPick;
+  if (key === "hotel") return beats.hotelPick;
+  return null;
+}
 
 /**
  * How far a note the scene tags has taken the Trip tag, from 0 to 1: it fades to the tag's color and makes room for its
- * badge. A phone's tagged notes have it from the start, and the other notes never take it.
+ * badge. The other notes never take it.
  */
 export function quickNotesTripProgress(key: QuickNotesSceneNote, elapsed: number, mobile: boolean): number {
-  const taggedAt = TRIP_TAGGED_AT[key];
-  if (taggedAt === undefined) return 0;
-  return mobile ? 1 : easeInOutCubic(filmSpan(elapsed, taggedAt, taggedAt + QUICK_NOTES_RECOLOR_MS));
+  const taggedAt = tripTaggedAt(key, mobile);
+  if (taggedAt === null) return 0;
+  return easeInOutCubic(filmSpan(elapsed, taggedAt, taggedAt + QUICK_NOTES_RECOLOR_MS));
+}
+
+/** How long the selection bar takes to rise into place and to drop away, as the panel moves it. */
+export const QUICK_NOTES_SELECTION_BAR_MS = 160;
+
+/** A phone's touch selection: the selected note, if any, and how far the selection bar shows, from 0 to 1. */
+export interface QuickNotesSceneSelection {
+  note: QuickNotesSceneNote | null;
+  bar: number;
+}
+
+/** When each of a phone's holds selects its note: once it has been held for a long press. */
+const PASSPORT_SELECTED_AT = M.passportHold + TOUCH_LONG_PRESS_MS;
+const HOTEL_SELECTED_AT = M.hotelHold + TOUCH_LONG_PRESS_MS;
+
+/**
+ * The touch selection at `elapsed`: the passport note from its hold, then the hotel note from its own, until the tap on
+ * the Trip chip ends it and the bar drops away. A pointer selects nothing.
+ */
+export function quickNotesSelection(elapsed: number, mobile: boolean): QuickNotesSceneSelection {
+  if (!mobile) return { note: null, bar: 0 };
+  const shown = filmSpan(elapsed, PASSPORT_SELECTED_AT, PASSPORT_SELECTED_AT + QUICK_NOTES_SELECTION_BAR_MS);
+  const bar = shown * (1 - filmSpan(elapsed, M.filterTap, M.filterTap + QUICK_NOTES_SELECTION_BAR_MS));
+  if (elapsed < PASSPORT_SELECTED_AT || elapsed >= M.filterTap) return { note: null, bar };
+  return { note: elapsed < HOTEL_SELECTED_AT ? "passport" : "hotel", bar };
 }
 
 /** When the Trip chip's tap lands. */
@@ -280,22 +331,6 @@ export function quickNotesInserted(elapsed: number, mobile: boolean): number {
   return easeInOutCubic(filmSpan(elapsed, start, start + QUICK_NOTES_INSERT_MS));
 }
 
-/** A phone scene's taps, each from 0 to 1 as it presses. */
-export interface QuickNotesSceneTouches {
-  filter: number;
-  composer: number;
-  close: number;
-}
-
-/** A phone scene's taps at `elapsed`. */
-export function quickNotesTouches(elapsed: number): QuickNotesSceneTouches {
-  const beats = QUICK_NOTES_MOBILE_BEATS;
-  return {
-    filter: filmTap(elapsed, beats.filterTap),
-    composer: filmTap(elapsed, beats.composerTap),
-    close: filmTap(elapsed, beats.closeTap),
-  };
-}
 
 /**
  * The desktop pointer's path through the scene: it moves onto the passport note, whose actions show under it, opens
@@ -314,20 +349,32 @@ export const QUICK_NOTES_CURSOR: WelcomeCursorScript = [
 ];
 
 /** The phone finger's way down to the keyboard once "Take a note" opens the editor, until it comes back up for the back arrow. */
-const QUICK_NOTES_KEYBOARD = cursorKeyboard(QUICK_NOTES_MOBILE_BEATS.composerTap, QUICK_NOTES_MOBILE_BEATS.bodyTypeEnd);
+const QUICK_NOTES_KEYBOARD = cursorKeyboard(M.composerTap, M.bodyTypeEnd);
 
 /**
- * The phone's touch through its scene, on the same controls the desktop pointer clicks after its tagging, at the
- * phone's beats: it rests on the panel, taps the Trip chip, then "Take a note", drops out of view to the keyboard while
- * the new note is typed, and comes back up to tap the back arrow at the top of the editor.
+ * A phone's touch hold on a note, going down at `start` and lifting at `lift`, placed as a tap landing a tap's length
+ * after it goes down and then held.
+ */
+function touchHold(key: QuickNotesSceneNote, start: number, lift: number, after?: number): WelcomeCursorStop {
+  return { ...cursorClick(`quick-notes-card-${key}`, start + FILM_TAP_MS, { after }), press: { start, end: lift } };
+}
+
+/**
+ * The phone's touch through its scene, at the phone's beats: it rests on the panel, holds the passport note to select
+ * it, taps the selection bar's tag button and Trip in the tag sheet, does the same for the hotel note, taps the Trip
+ * chip, then "Take a note", drops out of view to the keyboard while the new note is typed, and comes back up to tap the
+ * back arrow at the top of the editor.
  */
 export const QUICK_NOTES_TOUCH: WelcomeCursorScript = [
   cursorRest("quick-notes-panel", 0, { anchor: PROJECTS_CURSOR_REST_ANCHOR }),
-  cursorClick("quick-notes-chip-trip", QUICK_NOTES_MOBILE_BEATS.filterTap),
-  cursorClick("quick-notes-composer", QUICK_NOTES_MOBILE_BEATS.composerTap, {
-    after: QUICK_NOTES_MOBILE_BEATS.filterTap,
-    anchor: [0.3, 0.5],
-  }),
+  touchHold("passport", M.passportHold, M.passportHoldLift),
+  cursorClick("quick-notes-selection-tag", M.passportPickerTap, { after: M.passportHoldLift }),
+  cursorClick("quick-notes-option-trip", M.passportPick, { after: M.passportPickerTap }),
+  touchHold("hotel", M.hotelHold, M.hotelHoldLift, M.passportPick),
+  cursorClick("quick-notes-selection-tag", M.hotelPickerTap, { after: M.hotelHoldLift }),
+  cursorClick("quick-notes-option-trip", M.hotelPick, { after: M.hotelPickerTap }),
+  cursorClick("quick-notes-chip-trip", M.filterTap, { after: M.hotelPick }),
+  cursorClick("quick-notes-composer", M.composerTap, { after: M.filterTap, anchor: [0.3, 0.5] }),
   QUICK_NOTES_KEYBOARD,
-  cursorClick("quick-notes-editor-close", QUICK_NOTES_MOBILE_BEATS.closeTap, cursorRise(QUICK_NOTES_KEYBOARD)),
+  cursorClick("quick-notes-editor-close", M.closeTap, cursorRise(QUICK_NOTES_KEYBOARD)),
 ];

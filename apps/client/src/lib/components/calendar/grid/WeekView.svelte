@@ -682,6 +682,7 @@
     bind:this={scrollContainer}
     data-calendar-scroll-container
     onwheel={scrollTimelineByWheel}
+    data-calendar-scroll
     class="hide-scrollbar absolute inset-x-0 bottom-0 overflow-y-auto overflow-x-hidden"
     style="top: {gutterTopHeight}px; --hour-h: {calendarZoom.hourHeight}; background-color: var(--cal-bg);"
   >

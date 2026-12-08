@@ -101,6 +101,7 @@
   } from "$lib/components/calendar/view/display-projection";
   import { CalendarMobileSwipeController } from "$lib/components/calendar/view/mobile-swipe-controller";
   import { CalendarSwipePager } from "$lib/components/calendar/view/mobile-swipe-pager.svelte";
+  import { swipeNowDot } from "$lib/components/calendar/view/mobile-swipe-now-dot";
   import type { CalendarSwipeDirection } from "$lib/components/calendar/mobile-gestures";
 
   const paneScope = getWorkspacePaneScope();
@@ -745,6 +746,14 @@
   let swipePeekAnchors = $state<{ mode: CalendarViewMode; back: Date; forward: Date } | null>(null);
   /** Clip of the neighbor layer to the live day area, measured at rest when a swipe starts. */
   let swipePeekClip = $state("none");
+  /** Live day area at rest, measured when a swipe starts. */
+  let swipeDayArea: DOMRect | null = null;
+  let swipeTrack = $state<HTMLElement | null>(null);
+  const swipeNowDotAttachment = swipeNowDot({
+    active: () => swipePager.peeking,
+    track: () => swipeTrack,
+    dayArea: () => swipeDayArea,
+  });
 
   function rangeDaysFor(mode: CalendarViewMode, date: Date): Date[] {
     if (mode === "week") return getWeekDays(date);
@@ -816,9 +825,8 @@
    * under the time gutter instead of over it. The clip stays fixed for the whole swipe, so it never
    * lags behind the moving days.
    */
-  function neighborLayerClip(): string {
+  function neighborLayerClip(days: DOMRect | null): string {
     const wrapper = viewportController.viewWrapper;
-    const days = swipePager.liveDayArea();
     if (!wrapper || !days) return "none";
     const view = wrapper.getBoundingClientRect();
     const left = Math.max(0, days.left - view.left);
@@ -839,7 +847,8 @@
         forward: targetController.targetAnchorForNavigation("forward"),
       };
       calendarStore.prefetchWindows(unloadedNeighborWindows());
-      swipePeekClip = neighborLayerClip();
+      swipeDayArea = swipePager.liveDayArea();
+      swipePeekClip = neighborLayerClip(swipeDayArea);
       swipePager.start();
     },
     onSwipeMove: swipePager.move,
@@ -1461,7 +1470,11 @@
     onclickcapture={mobileSwipe.handleClick}
     oncontextmenu={handleMobileContextMenu}
   >
-    <div class="relative h-full min-h-0">
+    <div
+      bind:this={swipeTrack}
+      class="swipe-track relative h-full min-h-0"
+      data-swiping={swipePager.peeking ? "" : undefined}
+    >
     {#if viewMode === "week" || viewMode === "workweek"}
       <WeekView
         {anchorDate}
@@ -1589,6 +1602,15 @@
         {/if}
       </div>
     {/each}
+    {#if mobileLayout}
+      <!-- Current-time dot that stays above the time gutter while the day columns slide. -->
+      <div
+        class="pointer-events-none absolute left-0 top-0 z-46 size-2.5 rounded-full"
+        style="background-color: var(--cal-current-time);"
+        aria-hidden="true"
+        {@attach swipeNowDotAttachment}
+      ></div>
+    {/if}
     </div>
   </div>
 
@@ -1687,3 +1709,10 @@
   {/if}
 
 </div>
+
+<style>
+  /* The floating dot stands in for the dots the day columns paint while they slide. */
+  .swipe-track[data-swiping] :global([data-now-dot]) {
+    visibility: hidden;
+  }
+</style>

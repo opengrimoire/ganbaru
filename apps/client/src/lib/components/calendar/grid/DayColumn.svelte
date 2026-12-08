@@ -620,14 +620,17 @@
   <!-- Current time indicator (outside overflow-hidden so the circle can bleed left) -->
   {#if isToday && currentTimeMinute >= 0}
     <div
+      data-now-line
       class="pointer-events-none absolute left-0 right-0"
       style="top: calc({currentTimeMinute} / 60 * var(--hour-h) * 1px); z-index: 46;"
     >
       <div
+        data-now-dot
         class="h-2.5 w-2.5 shrink-0 rounded-full absolute"
         style="background-color: var(--cal-current-time); left: -5px; top: -5px;"
       ></div>
       <div
+        data-now-bar
         class="absolute left-0 right-0 h-[2.3px]"
         style="background-color: var(--cal-current-time); top: -1.15px;"
       ></div>

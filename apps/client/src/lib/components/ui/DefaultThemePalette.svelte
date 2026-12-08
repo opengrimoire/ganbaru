@@ -6,8 +6,8 @@
 
   /**
    * Paints its children with the default light or dark theme, chosen by the active theme's light or dark label, for
-   * welcome scene drawings of things outside Ganbaru (another website, a phone's own screens) that a user theme's colors
-   * should not reach.
+   * onboarding drawings of things outside Ganbaru (another website, a phone's own settings screens) that a user theme's
+   * colors should not reach.
    */
   let { class: className = "", children }: { class?: string; children: Snippet } = $props();
 

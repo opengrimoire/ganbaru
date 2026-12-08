@@ -6,6 +6,7 @@
     type FocusAccessGuideCaption,
     type FocusAccessStep,
   } from "$lib/mobile/focus-access-steps";
+  import DefaultThemePalette from "$lib/components/ui/DefaultThemePalette.svelte";
   import { cn } from "$lib/utils";
   import { SCENE_RESTART_FADE_MS, SCENE_RESTART_PAUSE_MS } from "$lib/utils/scene-loop";
   import AppBlockingScene from "./AppBlockingScene.svelte";
@@ -16,8 +17,9 @@
   import UsageAccessScene from "./UsageAccessScene.svelte";
 
   /**
-   * A looping drawing of the Android screens a step opens. The drawing is decorative; screen readers get the
-   * instructions it shows as a list instead.
+   * A looping drawing of the Android screens a step opens, in the default light or dark theme rather than the active
+   * one, since it shows the system's screens. The drawing is decorative; screen readers get the instructions it shows
+   * as a list instead.
    */
   let { step, appLabel }: { step: FocusAccessStep; appLabel: string } = $props();
 
@@ -95,31 +97,33 @@
   >
     <div class="absolute inset-0 flex items-center justify-center">
       <div class="rounded-4xl bg-foreground/6 p-1.5" style:zoom={zoom}>
-        <div
-          class={cn(
-            "relative h-72 w-52 overflow-hidden rounded-3xl bg-background transition-opacity ease-in-out motion-reduce:transition-none",
-            restarting && "opacity-0",
-          )}
-          style:transition-duration={`${SCENE_RESTART_FADE_MS}ms`}
-        >
-          {#key cycle}
-            <div class="absolute inset-0">
-              {#if step === "notifications"}
-                <NotificationsScene {phase} {appLabel} />
-              {:else if step === "exact-alarm"}
-                <ExactAlarmScene {phase} {appLabel} />
-              {:else if step === "autostart"}
-                <AutostartScene {phase} {appLabel} />
-              {:else if step === "battery"}
-                <BatteryScene {phase} {appLabel} />
-              {:else if step === "usage-access"}
-                <UsageAccessScene {phase} />
-              {:else}
-                <AppBlockingScene {phase} />
-              {/if}
-            </div>
-          {/key}
-        </div>
+        <DefaultThemePalette>
+          <div
+            class={cn(
+              "relative h-72 w-52 overflow-hidden rounded-3xl bg-background transition-opacity ease-in-out motion-reduce:transition-none",
+              restarting && "opacity-0",
+            )}
+            style:transition-duration={`${SCENE_RESTART_FADE_MS}ms`}
+          >
+            {#key cycle}
+              <div class="absolute inset-0">
+                {#if step === "notifications"}
+                  <NotificationsScene {phase} {appLabel} />
+                {:else if step === "exact-alarm"}
+                  <ExactAlarmScene {phase} {appLabel} />
+                {:else if step === "autostart"}
+                  <AutostartScene {phase} {appLabel} />
+                {:else if step === "battery"}
+                  <BatteryScene {phase} {appLabel} />
+                {:else if step === "usage-access"}
+                  <UsageAccessScene {phase} />
+                {:else}
+                  <AppBlockingScene {phase} />
+                {/if}
+              </div>
+            {/key}
+          </div>
+        </DefaultThemePalette>
       </div>
     </div>
   </div>

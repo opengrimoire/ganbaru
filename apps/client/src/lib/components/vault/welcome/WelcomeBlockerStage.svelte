@@ -10,7 +10,7 @@
 
 <script lang="ts">
   import type { Snippet } from "svelte";
-  import WelcomeDefaultPalette from "./WelcomeDefaultPalette.svelte";
+  import DefaultThemePalette from "$lib/components/ui/DefaultThemePalette.svelte";
 
   /**
    * The layout of the distraction blocker's welcome scenes: a header above a laptop's browser and a phone. A wide canvas
@@ -68,10 +68,10 @@
     style:transform={`translateX(${-cameraX}px)`}
   >
     <div class="absolute top-0 left-0" style:width={`${browserW}px`} style:height={`${bodyH}px`}>
-      <WelcomeDefaultPalette class="size-full">{@render browser(browserW)}</WelcomeDefaultPalette>
+      <DefaultThemePalette class="size-full">{@render browser(browserW)}</DefaultThemePalette>
     </div>
     <div class="absolute" style:left={`${phoneX}px`} style:top={`${(bodyH - phoneH) / 2}px`}>
-      <WelcomeDefaultPalette>{@render phone(phoneW, phoneH)}</WelcomeDefaultPalette>
+      <DefaultThemePalette>{@render phone(phoneW, phoneH)}</DefaultThemePalette>
     </div>
   </div>
 </div>

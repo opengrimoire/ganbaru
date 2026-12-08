@@ -41,7 +41,7 @@
   import { WELCOME_CURSOR_BROWSER_SIZE_PX, welcomeCursorOn } from "$lib/vault/welcome-cursor";
   import { filmPressTransform } from "$lib/vault/welcome-film";
   import WelcomeCursor from "./WelcomeCursor.svelte";
-  import WelcomeDefaultPalette from "./WelcomeDefaultPalette.svelte";
+  import DefaultThemePalette from "$lib/components/ui/DefaultThemePalette.svelte";
 
   /**
    * One frame of the welcome scene about the app itself: the app's public source repository shows in a browser, with its
@@ -199,7 +199,7 @@
 {/snippet}
 
 <div class="rounded-3xl bg-foreground/6 p-1.5" style:width={`${width}px`} style:height={`${height}px`}>
-  <WelcomeDefaultPalette>
+  <DefaultThemePalette>
     <div
       class="relative flex flex-col overflow-hidden rounded-2xl bg-background text-foreground"
       lang={PAGE_LOCALE}
@@ -305,5 +305,5 @@
       </div>
       <WelcomeCursor script={ABOUT_CURSOR} {elapsed} width={canvasW} size={WELCOME_CURSOR_BROWSER_SIZE_PX} />
     </div>
-  </WelcomeDefaultPalette>
+  </DefaultThemePalette>
 </div>

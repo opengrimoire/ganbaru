@@ -12,11 +12,15 @@ function setup(overrides: Partial<CalendarMobileSwipeControllerOptions> = {}) {
     }),
   };
   let time = 0;
-  const navigate = vi.fn();
+  const callbacks = {
+    onSwipeStart: vi.fn(),
+    onSwipeMove: vi.fn(),
+    onSwipeRelease: vi.fn(),
+    onSwipeAbort: vi.fn(),
+  };
   const controller = new CalendarMobileSwipeController({
     canStart: () => true,
-    navigate,
-    getViewportWidth: () => 400,
+    ...callbacks,
     target: target as unknown as CalendarMobileSwipeControllerOptions["target"],
     now: () => time,
     ...overrides,
@@ -24,7 +28,7 @@ function setup(overrides: Partial<CalendarMobileSwipeControllerOptions> = {}) {
   return {
     controller,
     listeners,
-    navigate,
+    ...callbacks,
     advance(ms: number) {
       time += ms;
     },
@@ -64,30 +68,50 @@ describe("CalendarMobileSwipeController", () => {
     expect([...touch.listeners.keys()].sort()).toEqual(["pointercancel", "pointermove", "pointerup"]);
   });
 
-  it("gives up on a vertical drag without navigating or swallowing the click", () => {
-    const { controller, listeners, navigate } = setup();
+  it("gives up on a vertical drag without moving the view or swallowing the click", () => {
+    const { controller, listeners, onSwipeStart, onSwipeRelease } = setup();
     controller.handleStart(pointer(100, 100));
     const move = pointer(102, 160);
     controller.handleMove(move);
     expect(move.preventDefault).not.toHaveBeenCalled();
     expect(listeners.size).toBe(0);
     controller.handleEnd(pointer(102, 160));
-    expect(navigate).not.toHaveBeenCalled();
+    expect(onSwipeStart).not.toHaveBeenCalled();
+    expect(onSwipeRelease).not.toHaveBeenCalled();
     const event = click();
     controller.handleClick(event);
     expect(event.preventDefault).not.toHaveBeenCalled();
   });
 
-  it("commits a long horizontal swipe and swallows the click that ends it", () => {
-    const { controller, listeners, navigate, advance } = setup();
+  it("follows the finger once the touch reads as horizontal", () => {
+    const { controller, onSwipeStart, onSwipeMove, advance } = setup();
     controller.handleStart(pointer(300));
-    advance(400);
-    const move = pointer(200);
+    advance(16);
+    controller.handleMove(pointer(296));
+    expect(onSwipeStart).not.toHaveBeenCalled();
+    advance(16);
+    const move = pointer(280);
     controller.handleMove(move);
+    expect(onSwipeStart).toHaveBeenCalledOnce();
+    expect(onSwipeMove).toHaveBeenLastCalledWith(-20);
     expect(move.preventDefault).toHaveBeenCalled();
-    controller.handleEnd(pointer(200));
-    expect(navigate).toHaveBeenCalledWith("forward");
+    advance(16);
+    controller.handleMove(pointer(150));
+    expect(onSwipeMove).toHaveBeenLastCalledWith(-150);
+  });
+
+  it("reports the travel and recent speed on release and swallows the click that ends it", () => {
+    const { controller, listeners, onSwipeRelease, advance } = setup();
+    controller.handleStart(pointer(300));
+    for (const x of [280, 240, 200, 160]) {
+      advance(20);
+      controller.handleMove(pointer(x));
+    }
+    controller.handleEnd(pointer(160));
     expect(listeners.size).toBe(0);
+    const release = onSwipeRelease.mock.calls[0][0];
+    expect(release.deltaX).toBe(-140);
+    expect(release.velocityX).toBeCloseTo(-140 / 80);
     const first = click();
     controller.handleClick(first);
     expect(first.preventDefault).toHaveBeenCalled();
@@ -97,53 +121,56 @@ describe("CalendarMobileSwipeController", () => {
     expect(second.preventDefault).not.toHaveBeenCalled();
   });
 
-  it("keeps a short slow horizontal swipe on the same period but still swallows its click", () => {
-    const { controller, navigate, advance } = setup();
+  it("reads no speed from a finger that rested before lifting", () => {
+    const { controller, onSwipeRelease, advance } = setup();
+    controller.handleStart(pointer(300));
+    advance(20);
+    controller.handleMove(pointer(200));
+    advance(400);
+    controller.handleEnd(pointer(200));
+    expect(onSwipeRelease).toHaveBeenCalledWith({ deltaX: -100, velocityX: 0 });
+  });
+
+  it("releases a horizontal swipe the browser cancels", () => {
+    const { controller, onSwipeRelease, advance } = setup();
     controller.handleStart(pointer(100));
-    advance(1000);
-    controller.handleMove(pointer(120));
-    controller.handleEnd(pointer(120));
-    expect(navigate).not.toHaveBeenCalled();
-    const event = click();
-    controller.handleClick(event);
-    expect(event.preventDefault).toHaveBeenCalled();
+    advance(20);
+    controller.handleMove(pointer(140));
+    controller.handleEnd(pointer(140, 0, { type: "pointercancel" } as Partial<PointerEvent>));
+    expect(onSwipeRelease).toHaveBeenCalledOnce();
   });
 
   it("ignores another pointer while one is tracked", () => {
-    const { controller, navigate, advance } = setup();
+    const { controller, onSwipeMove, onSwipeRelease, advance } = setup();
     controller.handleStart(pointer(300));
-    advance(400);
+    advance(40);
     controller.handleMove(pointer(100, 0, { pointerId: 2 }));
     controller.handleEnd(pointer(100, 0, { pointerId: 2 }));
-    expect(navigate).not.toHaveBeenCalled();
+    expect(onSwipeMove).not.toHaveBeenCalled();
+    expect(onSwipeRelease).not.toHaveBeenCalled();
   });
 
-  it("navigates by direction alone when a horizontal swipe is cancelled", () => {
-    const { controller, navigate, advance } = setup();
+  it("drops a touch that never picked an axis without aborting a swipe", () => {
+    const { controller, listeners, onSwipeAbort, onSwipeRelease } = setup();
     controller.handleStart(pointer(100));
-    advance(1000);
-    controller.handleMove(pointer(120));
-    controller.handleCancel(pointer(120));
-    expect(navigate).toHaveBeenCalledWith("back");
-  });
-
-  it("drops a cancelled swipe that never picked an axis", () => {
-    const { controller, listeners, navigate } = setup();
-    controller.handleStart(pointer(100));
-    controller.handleCancel(pointer(100));
-    expect(navigate).not.toHaveBeenCalled();
+    controller.handleEnd(pointer(100));
     expect(listeners.size).toBe(0);
+    expect(onSwipeRelease).not.toHaveBeenCalled();
+    controller.handleStart(pointer(100));
+    controller.reset();
+    expect(onSwipeAbort).not.toHaveBeenCalled();
   });
 
-  it("drops a tracked swipe on reset", () => {
-    const { controller, listeners, navigate, advance } = setup();
+  it("aborts a horizontal swipe on reset", () => {
+    const { controller, listeners, onSwipeAbort, onSwipeRelease, advance } = setup();
     controller.handleStart(pointer(300));
-    advance(400);
+    advance(20);
     controller.handleMove(pointer(200));
     controller.reset();
+    expect(onSwipeAbort).toHaveBeenCalledOnce();
     expect(listeners.size).toBe(0);
     controller.handleEnd(pointer(200));
-    expect(navigate).not.toHaveBeenCalled();
+    expect(onSwipeRelease).not.toHaveBeenCalled();
   });
 
   it("swallows one click on request", () => {

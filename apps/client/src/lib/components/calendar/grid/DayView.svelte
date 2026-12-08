@@ -52,6 +52,7 @@
     onDayHeaderClick,
     allowPointerEditing = true,
     mobileLayout = false,
+    peek = false,
     onMobileTouchEditStart,
     onMobileTouchEditEnd,
   }: {
@@ -79,6 +80,8 @@
     onDayHeaderClick?: () => void;
     allowPointerEditing?: boolean;
     mobileLayout?: boolean;
+    /** Renders a read-only neighbor period beside the live view during a mobile swipe. */
+    peek?: boolean;
     onMobileTouchEditStart?: () => void;
     onMobileTouchEditEnd?: () => void;
   } = $props();
@@ -229,7 +232,7 @@
       scrollContainer.style.setProperty("--hour-h", String(calendarZoom.hourHeight));
 
       // Register scroll container so buttons/keyboard can animate
-      calendarZoom.registerScrollContainer(scrollContainer, 0);
+      if (!peek) calendarZoom.registerScrollContainer(scrollContainer, 0);
 
       const hourHeight = calendarZoom.hourHeight;
       if (initialScrollMinute >= 0) {
@@ -257,7 +260,7 @@
       if (action === "reset") calendarZoom.reset();
       else calendarZoom.zoomStep(action === "in" ? 1 : -1);
     }
-    window.addEventListener("keydown", handleKeyDown);
+    if (!peek) window.addEventListener("keydown", handleKeyDown);
 
     return () => {
       clearInterval(interval);

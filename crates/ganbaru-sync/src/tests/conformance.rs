@@ -2929,12 +2929,12 @@ fn engine_construction_checks_adapters_both_ways() {
     );
 }
 
-/// Recorded manifests by version. Version 24 is the pre-user starting point: no release carries
-/// it, so its snapshot is rerecorded in place whenever the manifest changes, and fields may join
-/// existing groups or groups may change shape. Once a release carries a version, its snapshot
-/// never changes; a later version may only add tables and groups, loosen rules, or refuse values
-/// the schema could never store, and it records its own snapshot here. Operations of every
-/// recorded version validate against the current manifest.
+/// Recorded manifests by version, from the vault manifest's minimum on. A recorded snapshot never
+/// changes: every manifest change bumps the version and records its own snapshot here, even
+/// between releases, since development devices already sync. A later version may only add tables
+/// and groups, loosen rules, or refuse values the schema could never store; a group added to an
+/// existing table is declared in its history with its default. Operations of every recorded
+/// version validate against the current manifest.
 const RECORDED_MANIFESTS: &[(u16, &str)] = &[(24, include_str!("fixtures/vault_manifest_v24.txt"))];
 #[test]
 fn vault_manifest_changes_only_with_a_version_bump() {
@@ -2949,8 +2949,7 @@ fn vault_manifest_changes_only_with_a_version_bump() {
     assert_eq!(
         VAULT_MANIFEST.summary(),
         recorded.replace("\r\n", "\n"),
-        "the vault manifest changed: rerecord the snapshot in place for an unreleased version, or \
-         bump the version otherwise"
+        "the vault manifest changed: bump the version and record its snapshot"
     );
 }
 

@@ -982,7 +982,7 @@ async fn apply_one(
     let Ok(envelope) = Envelope::decode(&bytes) else {
         return Ok(Outcome::Held);
     };
-    let Ok(operation) = envelope.operation() else {
+    let Some(operation) = engine.open(&envelope) else {
         return Ok(Outcome::Held);
     };
     match &operation.content {

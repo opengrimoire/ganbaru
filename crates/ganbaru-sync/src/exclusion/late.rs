@@ -370,7 +370,7 @@ pub(crate) async fn rebuild_late(
         if store::classify(engine, &envelope, &device).hold() == Some(store::HoldReason::Invalid) {
             continue;
         }
-        let Ok(operation) = envelope.operation() else {
+        let Some(operation) = engine.open(&envelope) else {
             continue;
         };
         fold(

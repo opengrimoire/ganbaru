@@ -60,7 +60,12 @@
     type DayHeaderReturnMode,
   } from "$lib/components/calendar/view/view-navigation";
   import { createCalendarViewToastController } from "$lib/components/calendar/view/toasts.svelte";
-  import { createCalendarViewModelBuilder, calendarViewModelDays } from "$lib/components/calendar/view/model";
+  import {
+    buildCalendarViewModel,
+    createCalendarViewModelBuilder,
+    calendarViewModelDays,
+    type CalendarViewModel,
+  } from "$lib/components/calendar/view/model";
   import { createCalendarViewConfirmationController } from "$lib/components/calendar/view/confirmation.svelte";
   import {
     createCalendarOutsideCloseAction,
@@ -95,6 +100,8 @@
     visibleCalendarEvents,
   } from "$lib/components/calendar/view/display-projection";
   import { CalendarMobileSwipeController } from "$lib/components/calendar/view/mobile-swipe-controller";
+  import { CalendarSwipePager } from "$lib/components/calendar/view/mobile-swipe-pager.svelte";
+  import type { CalendarSwipeDirection } from "$lib/components/calendar/mobile-gestures";
 
   const paneScope = getWorkspacePaneScope();
   const calendarStore = useCalendar();
@@ -357,6 +364,8 @@
     if (key === lastSameAnchorPrefetchKey) return;
     lastSameAnchorPrefetchKey = key;
     targetController.prefetchSameAnchor({ mode: viewMode, date: anchorDate });
+    // A swipe shows the neighbor periods as soon as it starts, so the phone loads them ahead.
+    if (mobileLayout) untrack(() => calendarStore.prefetchWindows(unloadedNeighborWindows()));
   });
   let bootUsablePaintMarked = false;
 
@@ -719,10 +728,102 @@
     });
   }
 
+  function swipeViewportWidth(): number {
+    return viewportController.viewWrapper?.clientWidth ?? window.innerWidth;
+  }
+
+  /** A neighbor period drawn beside the live view while a swipe moves it. */
+  interface SwipePeek {
+    direction: CalendarSwipeDirection;
+    mode: CalendarViewMode;
+    anchorDate: Date;
+    days: Date[];
+    model: CalendarViewModel;
+  }
+
+  /** Anchors of the neighbor periods, fixed when a swipe starts so a commit does not redraw them. */
+  let swipePeekAnchors = $state<{ mode: CalendarViewMode; back: Date; forward: Date } | null>(null);
+
+  function rangeDaysFor(mode: CalendarViewMode, date: Date): Date[] {
+    if (mode === "week") return getWeekDays(date);
+    if (mode === "workweek") return getWorkCycleDays(date);
+    return [];
+  }
+
+  /** Windows of the neighbor periods a swipe reveals that the store has not loaded yet. */
+  function unloadedNeighborWindows(): Array<ReturnType<typeof computeViewWindow>> {
+    const mode = targetController.currentState().mode;
+    return (["back", "forward"] as const)
+      .map((direction) => computeViewWindow(targetController.targetAnchorForNavigation(direction), mode))
+      .filter((window) => !calendarStore.hasWindow(window.start, window.end));
+  }
+
+  function buildSwipePeek(direction: CalendarSwipeDirection, mode: CalendarViewMode, date: Date): SwipePeek {
+    const peekWindow = computeViewWindow(date, mode);
+    const days = rangeDaysFor(mode, date);
+    const events = projectCalendarSurfaceStatuses({
+      events: visibleStoreEventsForWindow(peekWindow),
+      identityByCalendarId: calendarIdentityById,
+      pendingStatus: undefined,
+      pendingEventId: undefined,
+    });
+    const model = buildCalendarViewModel({
+      key: {
+        storeVersion: calendarStore.indexVersion,
+        windowStart: peekWindow.start.toString(),
+        windowEnd: peekWindow.end.toString(),
+        timezone: getLocalTimezone(),
+        mode,
+      },
+      events,
+      visibleDays: calendarViewModelDays(mode, date, days),
+    });
+    return { direction, mode, anchorDate: date, days, model };
+  }
+
+  const swipePeeks = $derived.by((): SwipePeek[] => {
+    const anchors = swipePeekAnchors;
+    if (!anchors) return [];
+    return [
+      buildSwipePeek("back", anchors.mode, anchors.back),
+      buildSwipePeek("forward", anchors.mode, anchors.forward),
+    ];
+  });
+
+  /** Handler for the read-only neighbor periods, which are inert and never raise events. */
+  function ignoreSwipePeekEvent(): void {}
+
+  const swipePager = new CalendarSwipePager({
+    getViewportWidth: swipeViewportWidth,
+    navigate: (direction) => {
+      perfMark("nav.start", { dir: direction, source: "touch" });
+      return targetController.request(
+        { mode: targetController.currentState().mode, date: targetController.targetAnchorForNavigation(direction) },
+        { history: false, reason: "nav" },
+      );
+    },
+    afterRender: () => tick(),
+  });
+
+  $effect(() => {
+    if (!swipePager.peeking) swipePeekAnchors = null;
+  });
+
   const mobileSwipe = new CalendarMobileSwipeController({
-    canStart: () => mobileLayout && session.state.mode === "closed" && !confirm.action,
-    navigate: (direction) => navigate(direction, "touch"),
-    getViewportWidth: () => viewportController.viewWrapper?.clientWidth ?? window.innerWidth,
+    canStart: () => mobileLayout && session.state.mode === "closed" && !confirm.action && swipePager.idle,
+    onSwipeStart: () => {
+      const mode = targetController.currentState().mode;
+      swipePeekAnchors = {
+        mode,
+        back: targetController.targetAnchorForNavigation("back"),
+        forward: targetController.targetAnchorForNavigation("forward"),
+      };
+      calendarStore.prefetchWindows(unloadedNeighborWindows());
+      swipePager.start();
+    },
+    onSwipeMove: swipePager.move,
+    onSwipeRelease: swipePager.release,
+    onSwipeAbort: swipePager.abort,
   });
 
   function handleMobileContextMenu(event: MouseEvent): void {
@@ -742,6 +843,7 @@
   onDestroy(() => {
     viewAlive = false;
     mobileSwipe.reset();
+    swipePager.destroy();
     nativeEditor.reset();
     directEditor.reset();
     deleteEditor.reset();
@@ -1338,7 +1440,7 @@
     onclickcapture={mobileSwipe.handleClick}
     oncontextmenu={handleMobileContextMenu}
   >
-    <div class="h-full min-h-0">
+    <div class="relative h-full min-h-0" class:will-change-transform={swipePager.peeking} {@attach swipePager.attachTrack}>
     {#if viewMode === "week" || viewMode === "workweek"}
       <WeekView
         {anchorDate}
@@ -1409,6 +1511,59 @@
         onWheelNavigate={handleWheelNavigate}
       />
     {/if}
+    {#each swipePeeks as peek (peek.direction)}
+      <div
+        class="absolute inset-y-0 w-full"
+        style="left: {peek.direction === 'back' ? '-100%' : '100%'};"
+        inert
+        aria-hidden="true"
+      >
+        {#if peek.mode === "week" || peek.mode === "workweek"}
+          <WeekView
+            anchorDate={peek.anchorDate}
+            days={peek.days}
+            events={peek.model.events}
+            positionedTimedEventsByDay={peek.model.positionedTimedEventsByDay}
+            positionedAllDayEvents={peek.model.positionedAllDayEvents}
+            theme={theme.current}
+            timezones={viewportController.timezones}
+            timezoneAbbreviationMode={viewportController.timezoneAbbreviationMode}
+            persistedSegmentsByEvent={persistedSegments.byEvent}
+            initialScrollMinute={viewportController.scrollMinute}
+            onEventClick={ignoreSwipePeekEvent}
+            onEventUpdate={ignoreSwipePeekEvent}
+            onEventCreate={ignoreSwipePeekEvent}
+            {mobileLayout}
+            peek
+          />
+        {:else if peek.mode === "day"}
+          <DayView
+            anchorDate={peek.anchorDate}
+            events={peek.model.events}
+            positionedTimedEventsByDay={peek.model.positionedTimedEventsByDay}
+            allDayEventsByDay={peek.model.allDayEventsByDay}
+            theme={theme.current}
+            timezones={viewportController.timezones}
+            timezoneAbbreviationMode={viewportController.timezoneAbbreviationMode}
+            persistedSegmentsByEvent={persistedSegments.byEvent}
+            initialScrollMinute={viewportController.scrollMinute}
+            onEventClick={ignoreSwipePeekEvent}
+            onEventUpdate={ignoreSwipePeekEvent}
+            onEventCreate={ignoreSwipePeekEvent}
+            {mobileLayout}
+            peek
+          />
+        {:else}
+          <MonthView
+            anchorDate={peek.anchorDate}
+            eventsByDay={peek.model.eventsByDay}
+            theme={theme.current}
+            onDayClick={ignoreSwipePeekEvent}
+            onEventClick={ignoreSwipePeekEvent}
+          />
+        {/if}
+      </div>
+    {/each}
     </div>
   </div>
 

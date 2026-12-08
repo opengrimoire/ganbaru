@@ -3,6 +3,7 @@
  * in beside them, then settles on the period that wins the release and swaps the live view to it
  * without a jump. The time gutter is never a slide, so the hour labels stay in place.
  */
+import { untrack } from "svelte";
 import type { Attachment } from "svelte/attachments";
 import {
   calendarSwipeRelease,
@@ -137,7 +138,9 @@ export class CalendarSwipePager {
 
   private registerSlide(element: HTMLElement, role: CalendarSwipeSlideRole): () => void {
     this.slides.set(element, role);
-    this.paintSlide(element, role, 0);
+    // Reads the phase without tracking it: an attachment that tracked it would rerun on every phase
+    // change and repaint without the settle transition.
+    untrack(() => this.paintSlide(element, role, 0));
     return () => {
       this.slides.delete(element);
       clearSlide(element);

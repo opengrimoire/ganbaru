@@ -36,6 +36,12 @@ function press(target: HTMLElement): void {
   target.dispatchEvent(new Event("pointerdown", { bubbles: true, cancelable: true }));
 }
 
+/** Dispatches a touch pointer event; jsdom has no PointerEvent, so its fields are set on a plain event. */
+function touch(target: HTMLElement, type: string, x = 0, y = 0): void {
+  const event = Object.assign(new Event(type, { bubbles: true, cancelable: true }), { pointerType: "touch", pointerId: 7, clientX: x, clientY: y });
+  target.dispatchEvent(event);
+}
+
 describe("createCalendarOutsideCloseAction", () => {
   afterEach(() => {
     document.body.replaceChildren();
@@ -62,6 +68,35 @@ describe("createCalendarOutsideCloseAction", () => {
     press(harness.zone);
     expect(harness.onClose).toHaveBeenCalledOnce();
     expect(harness.reachedGrid).not.toHaveBeenCalled();
+    harness.destroy();
+  });
+
+  it("closes after a touch that lifts as a tap", () => {
+    const harness = mount();
+    touch(harness.zone, "pointerdown", 10, 10);
+    expect(harness.onClose).not.toHaveBeenCalled();
+    expect(harness.reachedGrid).not.toHaveBeenCalled();
+    touch(harness.zone, "pointermove", 12, 11);
+    touch(harness.zone, "pointerup", 12, 11);
+    expect(harness.onClose).toHaveBeenCalledOnce();
+    harness.destroy();
+  });
+
+  it("stays open when a touch moves into a scroll", () => {
+    const harness = mount();
+    touch(harness.zone, "pointerdown", 10, 10);
+    touch(harness.zone, "pointermove", 10, 80);
+    touch(harness.zone, "pointerup", 10, 80);
+    expect(harness.onClose).not.toHaveBeenCalled();
+    harness.destroy();
+  });
+
+  it("stays open when the browser takes a touch over for scrolling", () => {
+    const harness = mount();
+    touch(harness.zone, "pointerdown", 10, 10);
+    touch(harness.zone, "pointercancel", 10, 10);
+    touch(harness.zone, "pointerup", 10, 10);
+    expect(harness.onClose).not.toHaveBeenCalled();
     harness.destroy();
   });
 });

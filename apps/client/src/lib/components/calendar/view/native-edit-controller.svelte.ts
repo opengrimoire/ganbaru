@@ -21,6 +21,7 @@ export interface CalendarEditDraft extends CalendarEditContext {
   window: CalendarPreviewRequest["window"];
 }
 
+/** Coalesces previews of drafts that change while the user types or drags. */
 const PREVIEW_DELAY_MS = 200;
 /**
  * Waits before reading a failed preview again. Previews are read-only, and their failures are usually brief native
@@ -75,6 +76,7 @@ export class NativeCalendarEditController {
     private readonly writeCommit = commitCalendarEdit,
     private readonly newCommandId: () => string = () => crypto.randomUUID(),
     private readonly vaultIdentity: () => string | null = () => this.context()?.vaultId ?? null,
+    private readonly previewDelayMs: number = PREVIEW_DELAY_MS,
   ) {
     this.commandId = this.newCommandId();
   }
@@ -158,7 +160,7 @@ export class NativeCalendarEditController {
     this.timer = setTimeout(() => {
       this.timer = undefined;
       void this.start();
-    }, PREVIEW_DELAY_MS);
+    }, this.previewDelayMs);
   }
 
   private start(): Promise<void> {
@@ -394,7 +396,10 @@ export function getNativeCalendarEditController(
   const key = `${scope}:${kind}` as const;
   let controller = controllers.get(key);
   if (!controller) {
-    controller = new NativeCalendarEditController(context, undefined, undefined, undefined, activeVaultIdentity);
+    // A deletion draft only changes with the selection or scope, so its review starts at once and the panel
+    // names archive or delete without a visible wait.
+    controller = new NativeCalendarEditController(context, undefined, undefined, undefined, activeVaultIdentity,
+      kind === "delete" ? 0 : PREVIEW_DELAY_MS);
     controllers.set(key, controller);
   }
   return controller;

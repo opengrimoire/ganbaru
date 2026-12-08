@@ -119,6 +119,19 @@ export class CalendarSwipePager {
     this.settle(this.phase.offset, null, 0);
   };
 
+  /**
+   * Ends a running settle at once, as when a finger lands on the gliding view, so the next swipe can
+   * follow without waiting for the glide. A settle toward a neighbor still moves to it.
+   */
+  hurry = (): void => {
+    if (this.phase.kind !== "settling") return;
+    const { direction, token } = this.phase;
+    this.clearSettleTimer();
+    this.paint(restingOffset(direction, this.width), 0);
+    if (direction) void this.commit(direction, token);
+    else this.finish(token);
+  };
+
   /** Drops the swipe at once, as when the view is destroyed. */
   destroy = (): void => {
     this.token += 1;

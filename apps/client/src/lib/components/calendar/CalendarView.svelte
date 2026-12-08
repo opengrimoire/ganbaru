@@ -838,7 +838,9 @@
   const liveSwipeSlide = $derived(mobileLayout ? swipePager.slide("live") : undefined);
 
   const mobileSwipe = new CalendarMobileSwipeController({
-    canStart: () => mobileLayout && session.state.mode === "closed" && !confirm.action && swipePager.idle,
+    canStart: () => mobileLayout && session.state.mode === "closed" && !confirm.action,
+    canClaim: () => swipePager.idle,
+    onPress: swipePager.hurry,
     onSwipeStart: () => {
       const mode = targetController.currentState().mode;
       swipePeekAnchors = {

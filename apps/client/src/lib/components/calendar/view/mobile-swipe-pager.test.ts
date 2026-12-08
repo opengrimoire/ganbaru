@@ -133,6 +133,44 @@ describe("CalendarSwipePager", () => {
     expect(pager.idle).toBe(true);
   });
 
+  it("ends a glide toward the neighbor at once when a finger lands, and still turns the page", async () => {
+    const { pager, live, navigate, finishNavigation } = setup();
+    pager.start();
+    pager.move(-200);
+    pager.release({ deltaX: -200, velocityX: -0.1 });
+    pager.hurry();
+    expect(live.style.transition).toBe("");
+    expect(live.style.transform).toBe(`translate3d(${-DAYS_WIDTH}px, 0, 0)`);
+    expect(navigate).toHaveBeenCalledWith("forward");
+    expect(pager.phase.kind).toBe("committing");
+    finishNavigation();
+    await vi.runAllTimersAsync();
+    expect(navigate).toHaveBeenCalledOnce();
+    expect(pager.idle).toBe(true);
+  });
+
+  it("ends a glide back to the current period at once when a finger lands", () => {
+    const { pager, live, navigate } = setup();
+    pager.start();
+    pager.move(-80);
+    pager.release({ deltaX: -80, velocityX: 0 });
+    pager.hurry();
+    expect(navigate).not.toHaveBeenCalled();
+    expect(pager.idle).toBe(true);
+    expect(live.style.transform).toBe("");
+  });
+
+  it("leaves a swipe alone when a finger lands while it is not gliding", () => {
+    const { pager, live } = setup();
+    pager.hurry();
+    expect(pager.idle).toBe(true);
+    pager.start();
+    pager.move(-50);
+    pager.hurry();
+    expect(pager.phase).toEqual({ kind: "dragging", offset: -50 });
+    expect(live.style.transform).toBe("translate3d(-50px, 0, 0)");
+  });
+
   it("drops a running settle on destroy without navigating", async () => {
     const { pager, live, navigate } = setup();
     pager.start();

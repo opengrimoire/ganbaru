@@ -40,8 +40,15 @@ export interface CalendarSwipeRelease {
 }
 
 export interface CalendarMobileSwipeControllerOptions {
-  /** Whether a touch may start a swipe: the mobile layout with no panel, confirmation, or settle running. */
+  /** Whether a touch may start a swipe: the mobile layout with no panel or confirmation open. */
   canStart: () => boolean;
+  /**
+   * Whether a horizontal touch may be claimed as a swipe now. While it may not, as when the previous
+   * swipe is still landing, the touch stays undecided and is claimed on a later move.
+   */
+  canClaim?: () => boolean;
+  /** A touch that may become a swipe landed on the view. */
+  onPress?: () => void;
   /** The touch has been claimed as a horizontal swipe. */
   onSwipeStart: () => void;
   /** The finger moved; `deltaX` is its travel from the press, positive to the right. */
@@ -94,6 +101,7 @@ export class CalendarMobileSwipeController {
     this.target.addEventListener("pointermove", this.handleMove);
     this.target.addEventListener("pointerup", this.handleEnd);
     this.target.addEventListener("pointercancel", this.handleEnd);
+    this.options.onPress?.();
   };
 
   handleMove = (event: SwipePointerEvent): void => {
@@ -110,6 +118,7 @@ export class CalendarMobileSwipeController {
         this.clear();
         return;
       }
+      if (this.options.canClaim && !this.options.canClaim()) return;
       state.axis = axis;
       this.options.onSwipeStart();
     }

@@ -170,6 +170,23 @@ describe("CalendarMobileSwipeController", () => {
     expect(scrolling.preventDefault).not.toHaveBeenCalled();
   });
 
+  it("reports a press and waits to claim a horizontal touch until the view can take a swipe", () => {
+    let ready = false;
+    const onPress = vi.fn();
+    const { controller, onSwipeStart, onSwipeMove } = setup({ canClaim: () => ready, onPress });
+    controller.handleStart(pointer(100));
+    expect(onPress).toHaveBeenCalledOnce();
+    controller.handleMove(pointer(130));
+    expect(onSwipeStart).not.toHaveBeenCalled();
+    const held = { cancelable: true, preventDefault: vi.fn() };
+    controller.handleTouchMove(held);
+    expect(held.preventDefault).toHaveBeenCalledOnce();
+    ready = true;
+    controller.handleMove(pointer(150));
+    expect(onSwipeStart).toHaveBeenCalledOnce();
+    expect(onSwipeMove).toHaveBeenCalledWith(50);
+  });
+
   it("ignores another pointer while one is tracked", () => {
     const { controller, onSwipeMove, onSwipeRelease, advance } = setup();
     controller.handleStart(pointer(300));

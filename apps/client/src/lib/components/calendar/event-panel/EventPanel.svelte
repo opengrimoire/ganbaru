@@ -1200,8 +1200,14 @@
             type="text"
             bind:value={session.title}
             placeholder={t("calendar.eventPanel.titlePlaceholder")}
-            disabled={controlsDisabled || titleEditBlocked}
-            class="w-full bg-transparent py-0.5 text-[1rem] font-semibold text-foreground outline-none placeholder:text-event-panel-placeholder"
+            disabled={!browsingReadOnly && (controlsDisabled || titleEditBlocked)}
+            readonly={browsingReadOnly}
+            title={browsingReadOnly && session.title.trim() ? session.title : undefined}
+            class={cn(
+              "w-full bg-transparent py-0.5 text-[1rem] font-semibold text-foreground outline-none placeholder:text-event-panel-placeholder",
+              // A read-only title stays selectable and scrollable; Android shows no keyboard for a read-only field.
+              browsingReadOnly && "readonly-interactive-input",
+            )}
             oninput={() => session.emitChange()}
             onkeydown={handleInputKeydown}
           />

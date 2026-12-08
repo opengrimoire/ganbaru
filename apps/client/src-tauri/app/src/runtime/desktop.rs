@@ -240,6 +240,20 @@ fn run_delayed_relaunch_helper_if_needed() -> bool {
     true
 }
 
+/// Selects the operating-system credential store on the setup thread before any task opens an
+/// entry. The keyring crate marks its store as selected before it finishes selecting it, so a
+/// second thread opening an entry meanwhile fails with `NoDefaultStore`, and a failed selection
+/// is never retried.
+fn select_credential_store() {
+    if let Err(error) = keyring::Entry::new(CREDENTIAL_STORE_SERVICE, CREDENTIAL_STORE_PROBE) {
+        eprintln!("credential store is unavailable: {error}");
+    }
+}
+
+/// Service and user of the entry that selects the credential store; it is never read or written.
+const CREDENTIAL_STORE_SERVICE: &str = "com.ganbaru";
+const CREDENTIAL_STORE_PROBE: &str = "store-selection";
+
 pub fn run(context: tauri::Context<tauri::Wry>) {
     crate::chat::terminal::capture_launch_environment();
     crate::install_default_tls_crypto_provider();
@@ -1168,6 +1182,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             themes::themes_resolve_conflict,
         ])
         .setup(|app| {
+            select_credential_store();
             if let Err(error) = vault::secure_app_config_dir(app.handle()) {
                 eprintln!("app config directory permissions are unchanged: {error}");
             }

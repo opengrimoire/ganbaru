@@ -120,6 +120,7 @@
     inlineEndEventConfirm = false,
     deletionOutcome,
     deletionOutcomePending = false,
+    concealed = false,
     lockStartControls = false,
     openMusicSection = false,
     calendarIdentityEmail,
@@ -165,6 +166,8 @@
     deletionOutcome?: CalendarDeleteOutcome;
     /** Whether the native preview has yet to say if deleting archives or deletes, so no guessed icon shows. */
     deletionOutcomePending?: boolean;
+    /** Hides the panel at once while its save or deletion commits, keeping the draft mounted in case it fails. */
+    concealed?: boolean;
     lockStartControls?: boolean;
     openMusicSection?: boolean;
     calendarIdentityEmail?: string;
@@ -1014,9 +1017,10 @@
     data-readonly={controlsDisabled || undefined}
     data-parked={parked || undefined}
     aria-hidden={parked || undefined}
+    inert={concealed || undefined}
     style:--sheet-room-duration="{SHEET_SECTION_SLIDE_MS}ms"
     style:--sheet-room-easing={SHEET_SECTION_SLIDE_CSS_EASING}
-    style="box-shadow: {sheetFramed ? `${PANEL_SHADOW}, ${SHEET_SKIRT_SHADOW}` : PANEL_SHADOW}; {parked ? parkedPanelStyle : activePanelStyle} background-color: var(--panel-bg); visibility: {session.initialized && panelPositionReady && !parked ? 'visible' : 'hidden'};"
+    style="box-shadow: {sheetFramed ? `${PANEL_SHADOW}, ${SHEET_SKIRT_SHADOW}` : PANEL_SHADOW}; {parked ? parkedPanelStyle : activePanelStyle} background-color: var(--panel-bg); visibility: {session.initialized && panelPositionReady && !parked && !concealed ? 'visible' : 'hidden'};"
     onclick={handlePanelClick}
     onkeydown={handlePanelArrowKeydown}
   >

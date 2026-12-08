@@ -1327,14 +1327,20 @@
     toasts.showSaveErrorToast(toastId, label);
   }
 
+  /** Whether a deletion is being reviewed before it commits; the panel hides from the press on. */
+  let deleteReviewing = $state(false);
+
   async function handleDelete(id: string, scope?: RecurringScope): Promise<void> {
     try {
+      deleteReviewing = true;
       if (session.state.mode !== "edit" || session.state.instanceEvent.id !== id) throw new Error("Calendar deletion selection changed");
       const input = currentDeleteDraft(scope);
       const review = await deleteEditor.reviewDeletion(input);
       if (!review.deletion) throw new Error("Native Calendar deletion review is unavailable");
       const outcome = review.deletion.outcome;
       if (review.deletion.requiresActiveStop) {
+        // The stop confirmation asks about the open event, so the panel shows again beneath it.
+        deleteReviewing = false;
         requestConfirm(
           outcome === "archive"
             ? t("calendar.view.stopBeforeArchived")
@@ -1360,6 +1366,7 @@
 
       await deleteController.execute(input, review, false);
     } catch (error) { reportDeleteError(error); }
+    finally { deleteReviewing = false; }
   }
 
   $effect(() => {
@@ -1711,6 +1718,7 @@
       {confirmMeetingMusic}
       deletionOutcome={currentDeletePreview()?.deletion?.outcome}
       deletionOutcomePending={!currentDeletePreview() && !deleteEditor.error}
+      concealed={saveController.saving || deleteReviewing || deleteController.completing}
       onDelete={render.mode === "edit" && !render.parked ? handleDelete : undefined}
       onEndEvent={render.mode === "edit" && !render.parked && render.endActiveEventAvailable
         ? handleEndEvent

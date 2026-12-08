@@ -33,6 +33,8 @@
   class="relative z-1 grid select-none"
   style="grid-column: span {timezoneCount}; grid-template-columns: subgrid; background-color: var(--cal-bg);"
 >
+  <!-- Edge between the gutter and the day columns that stays put while they slide; hidden at rest, where the first column paints it. -->
+  <div data-gutter-edge class="pointer-events-none absolute inset-y-0 -right-px hidden w-px" style="background-color: var(--cal-gridline);"></div>
   {#each timezones as tz, timezoneIndex}
     <div
       class="min-w-0"

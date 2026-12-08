@@ -824,16 +824,19 @@
     if (!swipePager.peeking) swipePeekAnchors = null;
   });
 
+  /** Width of the gutter edge that stays in place while the day columns slide, the gridline width. */
+  const GUTTER_EDGE_WIDTH = 1;
+
   /**
    * Clips the neighbor layer to the live day area, so neighbor days entering from the left slide
    * under the time gutter instead of over it. The clip stays fixed for the whole swipe, so it never
-   * lags behind the moving days.
+   * lags behind the moving days. It starts past the gutter edge, so the gutter edge stays in view.
    */
   function neighborLayerClip(days: DOMRect | null): string {
     const wrapper = viewportController.viewWrapper;
     if (!wrapper || !days) return "none";
     const view = wrapper.getBoundingClientRect();
-    const left = Math.max(0, days.left - view.left);
+    const left = Math.max(0, days.left - view.left + GUTTER_EDGE_WIDTH);
     const right = Math.max(0, view.right - days.right);
     return `inset(0 ${right}px 0 ${left}px)`;
   }
@@ -1731,5 +1734,10 @@
   /* The floating dot stands in for the dots the day columns paint while they slide. */
   .swipe-track[data-swiping] :global([data-now-dot]) {
     visibility: hidden;
+  }
+
+  /* The gutter keeps its edge while the first day column, which paints it at rest, slides away. */
+  .swipe-track[data-swiping] :global([data-gutter-edge]) {
+    display: block;
   }
 </style>

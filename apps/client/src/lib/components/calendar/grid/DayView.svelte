@@ -23,7 +23,7 @@
   import { getPomodoro } from "$lib/stores/pomodoro.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { formatNumber } from "$lib/i18n/formatters";
-  import { onMount, untrack } from "svelte";
+  import { onMount, tick, untrack } from "svelte";
   import { getWorkspacePaneFocus } from "$lib/workspace-tabs/pane-focus";
   import type { Theme } from "$lib/themes";
   import type { Attachment } from "svelte/attachments";
@@ -180,16 +180,21 @@
   const gutterTopHeight = $derived(stickyHeaderHeight);
 
   /**
-   * Scroll position asked for at mount. The header and all-day rows are measured after the first
-   * scroll, so until then the scroll area is too tall and a position near the bottom of the day is
+   * Scroll position asked for at mount, as a minute. The scroll area takes the measured header and
+   * all-day row sizes only after the first scroll, so until then the scroll area is too tall and a position near the bottom of the day is
    * clamped short; it is applied again once they are measured, so a period a swipe mounts there
    * matches the live one.
    */
   let pendingInitialScrollMinute: number | null = null;
 
+  /** Whether the header and all-day rows have their measured sizes. */
+  function headerRowsMeasured(): boolean {
+    return gutterTopHeight > 0 && (allDayEvents.length === 0 || allDayOverlayHeight > 0);
+  }
+
+  // Waits for the DOM update, since the scroll area takes its measured top only in the next render.
   $effect(() => {
-    const measured = gutterTopHeight > 0 && (allDayEvents.length === 0 || allDayOverlayHeight > 0);
-    untrack(() => applyInitialScroll(measured));
+    if (headerRowsMeasured()) void tick().then(() => applyInitialScroll(true));
   });
 
   /** Moves to the mount scroll position, and stops tracking it once the header rows are measured. */
@@ -261,6 +266,7 @@
 
       pendingInitialScrollMinute = initialScrollMinute >= 0 ? initialScrollMinute : Math.max(0, new Date().getHours() - 2) * 60;
       applyInitialScroll(false);
+      void tick().then(() => applyInitialScroll(untrack(headerRowsMeasured)));
 
       scrollContainer.addEventListener("scroll", handleScroll);
       // Scrolls during a zoom are not reported, so report the settled position once the zoom commits.

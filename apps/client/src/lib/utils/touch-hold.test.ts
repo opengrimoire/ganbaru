@@ -160,4 +160,29 @@ describe("touch hold arbitration", () => {
     expect(laterMove.defaultPrevented).toBe(false);
     if (typeof detach === "function") detach();
   });
+
+  it("stops scrolling from a touch whose pressed element the hold removed from the page", () => {
+    vi.useFakeTimers();
+    installWindowEventTarget();
+    // Touch events keep targeting the pressed element after it leaves the page, so they never reach `window`.
+    const pressed = new EventTarget();
+    const down = pointerEvent("pointerdown", 7, 20, 30);
+    pressed.dispatchEvent(down);
+    const arbiter = new TouchHoldArbiter();
+    arbiter.begin(down, vi.fn());
+
+    const pendingMove = new Event("touchmove", { cancelable: true });
+    pressed.dispatchEvent(pendingMove);
+    expect(pendingMove.defaultPrevented).toBe(false);
+
+    vi.advanceTimersByTime(TOUCH_LONG_PRESS_MS);
+    const activeMove = new Event("touchmove", { cancelable: true });
+    pressed.dispatchEvent(activeMove);
+    expect(activeMove.defaultPrevented).toBe(true);
+
+    arbiter.finish();
+    const laterMove = new Event("touchmove", { cancelable: true });
+    pressed.dispatchEvent(laterMove);
+    expect(laterMove.defaultPrevented).toBe(false);
+  });
 });

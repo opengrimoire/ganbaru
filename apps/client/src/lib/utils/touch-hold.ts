@@ -79,6 +79,11 @@ export const touchHoldScrollGuard: Attachment<HTMLElement> = (element) => {
  */
 export class TouchHoldArbiter {
   private pointerId: number | null = null;
+  /**
+   * Element the touch landed on. Touch events keep targeting it even when the gesture removes it from
+   * the page, as a dragged Calendar event is, and then never reach a listener on `window`.
+   */
+  private touchTarget: EventTarget | null = null;
   private startX = 0;
   private startY = 0;
   private timer = 0;
@@ -105,6 +110,8 @@ export class TouchHoldArbiter {
     window.addEventListener("pointerup", this.handlePendingPointerEnd);
     window.addEventListener("pointercancel", this.handlePendingPointerEnd);
     window.addEventListener("touchmove", this.blockActiveTouchMove, { capture: true, passive: false });
+    this.touchTarget = event.target;
+    this.touchTarget?.addEventListener("touchmove", this.blockActiveTouchMove, { passive: false });
     window.addEventListener("contextmenu", this.blockContextMenu, { capture: true });
     pendingArbiters.add(this);
     if (options.immediate) {
@@ -119,6 +126,8 @@ export class TouchHoldArbiter {
     pendingArbiters.delete(this);
     this.removePendingPointerListeners();
     window.removeEventListener("touchmove", this.blockActiveTouchMove, { capture: true });
+    this.touchTarget?.removeEventListener("touchmove", this.blockActiveTouchMove);
+    this.touchTarget = null;
     window.removeEventListener("contextmenu", this.blockContextMenu, { capture: true });
     this.pointerId = null;
     this.activate = null;
@@ -151,7 +160,7 @@ export class TouchHoldArbiter {
     onTap?.(event);
   };
 
-  private readonly blockActiveTouchMove = (event: TouchEvent): void => {
+  private readonly blockActiveTouchMove = (event: Event): void => {
     if (this.active && event.cancelable) event.preventDefault();
   };
 

@@ -134,6 +134,7 @@
     onSurfaceStatusChange,
     gridEditing = false,
     revealEventId,
+    followsGrid = false,
   }: {
     mode: "create" | "edit";
     mobileLayout?: boolean;
@@ -141,6 +142,8 @@
     gridEditing?: boolean;
     /** Grid event the mobile sheet keeps visible above itself, which is the edited event or the new draft. */
     revealEventId?: string;
+    /** Whether the edited event moves with taps on the grid, so a swipe down or a grid scroll collapses the mobile sheet instead of closing it. */
+    followsGrid?: boolean;
     panelSessionKey?: number;
     start?: string;
     end?: string;
@@ -288,7 +291,7 @@
     enabled: () => mobileLayout && !parked,
     shown: () => session.initialized && geometry.positionReady,
     sessionKey: () => panelSessionKey,
-    collapsible: () => mode === "create",
+    collapsible: () => mode === "create" || followsGrid,
     gridEditing: () => gridEditing,
     needsRoom: () => openSection !== null,
     panel: () => geometry.panelEl,
@@ -306,9 +309,11 @@
   /** Whether a tap on the summary strip opens the sheet again; while the event is edited on the grid it waits instead. */
   const sheetExpandable = $derived(sheet.collapsed && !gridEditing);
 
-  /** Opens the collapsed mobile sheet again, as a tap on its strip does; used when the user taps the draft on the grid. */
-  export function revealSheet(): void {
-    if (sheetExpandable) sheet.raise("peek");
+  /** Opens the collapsed mobile sheet again, as a tap on its strip does; used when the user taps the edited event or draft on the grid; returns whether it opened. */
+  export function revealSheet(): boolean {
+    if (!sheetExpandable) return false;
+    sheet.raise("peek");
+    return true;
   }
   const isDateTimeStacked = $derived(geometry.isDateTimeStacked);
 

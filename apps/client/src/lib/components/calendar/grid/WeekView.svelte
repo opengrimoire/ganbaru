@@ -388,6 +388,7 @@
     onEventUpdate: (e) => onEventUpdate(e),
     onEventCreate: (s, e, anchor) => onEventCreate(s, e, false, anchor),
     canDrag: (id) => editingId ? id === editingId : !previewedIds || !previewedIds.has(id),
+    openEventId: () => editingId,
     isActiveEvent: isActiveCalendarEvent,
     isEventLocked: isLockedCalendarEvent,
     mobileLayout: () => mobileLayout,

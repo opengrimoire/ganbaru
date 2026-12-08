@@ -12,7 +12,7 @@ import {
   createSelectionRange,
 } from "$lib/calendar/utils";
 import { useCalendarZoom } from "$lib/stores/calendar-zoom.svelte";
-import { isPendingCreateEventId, PENDING_CREATE_ID } from "$lib/components/calendar/display-events";
+import { isPendingCreateEventId } from "$lib/components/calendar/display-events";
 import { TouchHoldArbiter } from "$lib/utils/touch-hold";
 import {
   IDLE_GRID_GESTURE,
@@ -68,6 +68,8 @@ export interface TimedEventDragControllerConfig {
   onEventUpdate: (event: CalendarEvent) => void | Promise<void>;
   onEventCreate: (start: string, end: string, anchor?: PanelAnchor) => void;
   canDrag?: (eventId: string) => boolean;
+  /** Event open in the editor, which a tap on the grid of a touch layout moves to the tapped slot. */
+  openEventId?: () => string | undefined;
   /** Returns true if event has completed progress and should not be moved or resized. */
   isEventLocked?: (eventId: string) => boolean;
   /** Returns true when the rendered event is the currently active pomodoro occurrence. */
@@ -664,14 +666,15 @@ export function createTimedEventDragController(config: TimedEventDragControllerC
 
 
   /**
-   * Return the length in minutes of the open timed draft that a tap on a touch layout moves to the tapped slot, keeping
-   * its length, or undefined when a tap creates a new event instead.
+   * Return the length in minutes of the open timed event or draft that a tap on a touch layout moves to the tapped slot,
+   * keeping its length, or undefined when a tap creates a new event instead.
    */
   function tapMovedDraftMinutes(): number | undefined {
     if (!config.mobileLayout()) return undefined;
-    const draft = config.events().find((event) => event.id === PENDING_CREATE_ID);
-    if (!draft || draft.allDay) return undefined;
-    return durationMinutes(draft.start, draft.end);
+    const openId = config.openEventId?.();
+    const open = openId === undefined ? undefined : config.events().find((event) => event.id === openId);
+    if (!open || open.allDay) return undefined;
+    return durationMinutes(open.start, open.end);
   }
 
   function notifyTouchEditStart(): void {

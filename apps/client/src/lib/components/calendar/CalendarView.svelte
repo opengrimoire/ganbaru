@@ -54,7 +54,7 @@
     endActiveEventWouldStopProductivity,
     isActiveTimedCalendarEvent,
   } from "$lib/components/calendar/view/active-event-end";
-  import { getCalendarEventEditLock } from "./event-edit-permissions";
+  import { getCalendarEventEditLock, hasCalendarEventStarted } from "./event-edit-permissions";
   import {
     DEFAULT_DAY_HEADER_RETURN_MODE,
     type DayHeaderReturnMode,
@@ -221,8 +221,8 @@
   const panelCommitHidden = $derived(committingDisplay.panelHidden);
   /** Whether a touch is moving, resizing, or drawing an event on the mobile grid. */
   let mobileGridEditing = $state(false);
-  /** Mounted event panel, for opening its collapsed mobile sheet from a tap on the draft. */
-  let eventPanel = $state<{ revealSheet: () => void } | undefined>();
+  /** Mounted event panel, for opening its collapsed mobile sheet from a tap on the edited event or draft. */
+  let eventPanel = $state<{ revealSheet: () => boolean } | undefined>();
   const saveDisplayFreeze = $derived(committingDisplay.frozenEvents);
 
   // Visible viewport window. Navigation commits this target only after the
@@ -563,9 +563,16 @@
     onClose: handlePanelClose,
   });
 
-  /** Whether a touch layout keeps an open timed draft through grid taps, holds, and scrolls, moving it instead. */
+  /**
+   * Whether a touch layout keeps the open timed draft or event through grid taps, holds, and scrolls, moving it instead;
+   * an event that started or is locked keeps its time, so a tap on the grid closes it.
+   */
   function mobileDraftFollowsGrid(): boolean {
-    return mobileLayout && session.state.mode === "create" && !session.changes?.allDay;
+    if (!mobileLayout) return false;
+    const editState = session.state;
+    if (editState.mode === "create") return !session.changes?.allDay;
+    if (editState.mode !== "edit" || selectedEditLock.locked || panelEvent?.allDay) return false;
+    return !hasCalendarEventStarted(editState.instanceEvent);
   }
 
   // Merged event for the panel (original + changes, so panel sees drag/resize updates)
@@ -1123,6 +1130,7 @@
     if (session.state.mode === "edit" && (
       session.state.originalEvent.id === event.id || editingId === event.id
     )) {
+      if (mobileLayout && eventPanel?.revealSheet()) return;
       if (!session.dirty) handlePanelClose();
       return;
     }
@@ -1672,6 +1680,7 @@
       {mobileLayout}
       gridEditing={mobileGridEditing}
       revealEventId={visualEditingId}
+      followsGrid={mobileDraftFollowsGrid()}
       parked={render.parked}
       mode={render.mode}
       panelSessionKey={render.sessionKey}

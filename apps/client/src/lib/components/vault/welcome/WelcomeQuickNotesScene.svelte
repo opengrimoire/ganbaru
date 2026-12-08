@@ -6,11 +6,13 @@
   const MAX_CANVAS_W = 920;
   const MIN_CANVAS_H = 470;
   const MAX_CANVAS_H = 650;
+  /** The bezel around the canvas, matching the other welcome scenes (`p-1.5`). */
+  const BEZEL = 6;
 
-  export const QUICK_NOTES_SCENE_MIN_WIDTH = MIN_CANVAS_W;
-  export const QUICK_NOTES_SCENE_MAX_WIDTH = MAX_CANVAS_W;
-  export const QUICK_NOTES_SCENE_MIN_HEIGHT = MIN_CANVAS_H;
-  export const QUICK_NOTES_SCENE_MAX_HEIGHT = MAX_CANVAS_H;
+  export const QUICK_NOTES_SCENE_MIN_WIDTH = MIN_CANVAS_W + 2 * BEZEL;
+  export const QUICK_NOTES_SCENE_MAX_WIDTH = MAX_CANVAS_W + 2 * BEZEL;
+  export const QUICK_NOTES_SCENE_MIN_HEIGHT = MIN_CANVAS_H + 2 * BEZEL;
+  export const QUICK_NOTES_SCENE_MAX_HEIGHT = MAX_CANVAS_H + 2 * BEZEL;
 </script>
 
 <script lang="ts">
@@ -131,8 +133,8 @@
   /** The notes the masonry measures: the scene's own, then the new note. */
   const MEASURED_CARDS: readonly QuickNotesSceneCard[] = [...QUICK_NOTES_CAST, QUICK_NOTES_NEW_NOTE];
 
-  const canvasW = $derived(width);
-  const canvasH = $derived(height);
+  const canvasW = $derived(width - 2 * BEZEL);
+  const canvasH = $derived(height - 2 * BEZEL);
 
   const sceneColors = $derived(quickNotesSceneColors(preferences.quickNotesDefaultColor));
   const tripName = $derived(t("vaultSetup.quickNotes.tags.trip"));
@@ -507,7 +509,7 @@
   </div>
 {/snippet}
 
-<div>
+<div class="rounded-3xl bg-foreground/6 p-1.5">
   <div
     bind:this={canvas}
     class="relative flex flex-col overflow-hidden rounded-2xl bg-background text-foreground"

@@ -62,11 +62,11 @@
   /** The cap for a drawing with its own zoom, which has no app scale to match. */
   const OWN_MAX_ZOOM = 1.45;
   /**
-   * The height every scene is zoomed against, the smallest canvas of the scenes drawn as the app's window. A scene whose
-   * own smallest canvas is shorter takes this zoom too and grows taller to fill the room, so every screen draws the app
-   * at the same scale.
+   * The height every scene is zoomed against, the smallest canvas of the scenes drawn as the app's window, bezel
+   * included. A scene whose own smallest canvas is shorter takes this zoom too and grows taller to fill the room, so
+   * every screen draws the app at the same scale.
    */
-  const ZOOM_REFERENCE_HEIGHT = 470;
+  const ZOOM_REFERENCE_HEIGHT = 482;
   const START_DELAY_MS = 350;
   /** A longer gap between frames means the page was hidden, so the scene resumes instead of skipping ahead. */
   const MAX_FRAME_MS = 64;

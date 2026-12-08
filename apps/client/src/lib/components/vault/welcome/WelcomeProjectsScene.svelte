@@ -12,11 +12,13 @@
   const MAX_CANVAS_W = 920;
   const MIN_CANVAS_H = 470;
   const MAX_CANVAS_H = 650;
+  /** The bezel around the canvas, matching the other welcome scenes (`p-1.5`). */
+  const BEZEL = 6;
 
-  export const PROJECTS_SCENE_MIN_WIDTH = MIN_CANVAS_W;
-  export const PROJECTS_SCENE_MAX_WIDTH = MAX_CANVAS_W;
-  export const PROJECTS_SCENE_MIN_HEIGHT = MIN_CANVAS_H;
-  export const PROJECTS_SCENE_MAX_HEIGHT = MAX_CANVAS_H;
+  export const PROJECTS_SCENE_MIN_WIDTH = MIN_CANVAS_W + 2 * BEZEL;
+  export const PROJECTS_SCENE_MAX_WIDTH = MAX_CANVAS_W + 2 * BEZEL;
+  export const PROJECTS_SCENE_MIN_HEIGHT = MIN_CANVAS_H + 2 * BEZEL;
+  export const PROJECTS_SCENE_MAX_HEIGHT = MAX_CANVAS_H + 2 * BEZEL;
 
   /** The part of the Novel project a scene shows: its event defaults and their event, or its task list. */
   export type WelcomeProjectsScenePart = "defaults" | "tasks";
@@ -380,8 +382,8 @@
   const gutter = projectTaskListGutterWidth();
   const contentStart = collectionRowContentStart(gutter);
 
-  const canvasW = $derived(width);
-  const canvasH = $derived(height);
+  const canvasW = $derived(width - 2 * BEZEL);
+  const canvasH = $derived(height - 2 * BEZEL);
   const stackedRows = $derived(canvasW <= STACKED_ROWS_W);
 
   const addActive = $derived(tasksAddActive(tasksElapsed));
@@ -1332,7 +1334,7 @@
   </div>
 {/snippet}
 
-<div>
+<div class="rounded-3xl bg-foreground/6 p-1.5">
   <div
     bind:this={canvas}
     class="relative flex flex-col overflow-hidden rounded-2xl bg-(--cal-bg) text-foreground"

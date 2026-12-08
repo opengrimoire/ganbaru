@@ -70,6 +70,8 @@
     languages: "Languages",
   } as const;
 
+  /** The window's frame, matching the other welcome scenes. */
+  const BEZEL = 6;
   /** From this canvas width, the page has room for its sidebar. */
   const SIDEBAR_MIN_W = 540;
   /** Apple's windows keep their controls on the left; other systems keep them on the right. */
@@ -118,8 +120,8 @@
   ];
   const LANGUAGE_SHARE: Intl.NumberFormatOptions = { style: "percent", minimumFractionDigits: 1, maximumFractionDigits: 1 };
 
-  const canvasW = $derived(width);
-  const canvasH = $derived(height);
+  const canvasW = $derived(width - 2 * BEZEL);
+  const canvasH = $derived(height - 2 * BEZEL);
   const wide = $derived(canvasW >= SIDEBAR_MIN_W);
   /**
    * The repository's documents, the readme and the license first. The sidebar lists them with icons and names the
@@ -196,7 +198,7 @@
   </div>
 {/snippet}
 
-<div style:width={`${width}px`} style:height={`${height}px`}>
+<div class="rounded-3xl bg-foreground/6 p-1.5" style:width={`${width}px`} style:height={`${height}px`}>
   <DefaultThemePalette>
     <div
       class="relative flex flex-col overflow-hidden rounded-2xl bg-background text-foreground"

@@ -448,7 +448,7 @@
         background-color: var(--cal-bg);
       "
     >
-      <div style="grid-column: span {timezoneCount};"></div>
+      <div class="relative z-1" style="grid-column: span {timezoneCount}; background-color: var(--cal-bg);"></div>
       <div
         data-calendar-edit-close-zone
         class="flex min-w-0 flex-col px-1"

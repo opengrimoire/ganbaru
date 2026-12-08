@@ -743,6 +743,8 @@
 
   /** Anchors of the neighbor periods, fixed when a swipe starts so a commit does not redraw them. */
   let swipePeekAnchors = $state<{ mode: CalendarViewMode; back: Date; forward: Date } | null>(null);
+  /** Clip of the neighbor layer to the live day area, measured at rest when a swipe starts. */
+  let swipePeekClip = $state("none");
 
   function rangeDaysFor(mode: CalendarViewMode, date: Date): Date[] {
     if (mode === "week") return getWeekDays(date);
@@ -809,6 +811,21 @@
     if (!swipePager.peeking) swipePeekAnchors = null;
   });
 
+  /**
+   * Clips the neighbor layer to the live day area, so neighbor days entering from the left slide
+   * under the time gutter instead of over it. The clip stays fixed for the whole swipe, so it never
+   * lags behind the moving days.
+   */
+  function neighborLayerClip(): string {
+    const wrapper = viewportController.viewWrapper;
+    const days = swipePager.liveDayArea();
+    if (!wrapper || !days) return "none";
+    const view = wrapper.getBoundingClientRect();
+    const left = Math.max(0, days.left - view.left);
+    const right = Math.max(0, view.right - days.right);
+    return `inset(0 ${right}px 0 ${left}px)`;
+  }
+
   /** Slide role of the live day columns; desktop never swipes, so its view has none. */
   const liveSwipeSlide = $derived(mobileLayout ? swipePager.slide("live") : undefined);
 
@@ -822,6 +839,7 @@
         forward: targetController.targetAnchorForNavigation("forward"),
       };
       calendarStore.prefetchWindows(unloadedNeighborWindows());
+      swipePeekClip = neighborLayerClip();
       swipePager.start();
     },
     onSwipeMove: swipePager.move,
@@ -1520,7 +1538,7 @@
     {/if}
     {#each swipePeeks as peek (peek.direction)}
       <!-- Overlays the live view without painting; only its slides show, entering beside the live days. -->
-      <div class="pointer-events-none invisible absolute inset-0 z-45" inert aria-hidden="true">
+      <div class="pointer-events-none invisible absolute inset-0 z-45" style:clip-path={swipePeekClip} inert aria-hidden="true">
         {#if peek.mode === "week" || peek.mode === "workweek"}
           <WeekView
             anchorDate={peek.anchorDate}

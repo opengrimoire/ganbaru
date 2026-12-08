@@ -28,9 +28,10 @@
   }
 </script>
 
+<!-- Stays above the day columns, which slide beneath it during a phone swipe. -->
 <div
-  class="grid select-none"
-  style="grid-column: span {timezoneCount}; grid-template-columns: subgrid;"
+  class="relative z-1 grid select-none"
+  style="grid-column: span {timezoneCount}; grid-template-columns: subgrid; background-color: var(--cal-bg);"
 >
   {#each timezones as tz, timezoneIndex}
     <div

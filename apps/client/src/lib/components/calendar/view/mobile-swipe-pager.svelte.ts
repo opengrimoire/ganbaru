@@ -53,7 +53,6 @@ function roleShift(role: CalendarSwipeSlideRole, width: number): number {
 function clearSlide(element: HTMLElement): void {
   element.style.transition = "";
   element.style.transform = "";
-  element.style.clipPath = "";
   element.style.willChange = "";
 }
 
@@ -81,9 +80,9 @@ export class CalendarSwipePager {
   }
 
   /**
-   * Attachment for a part of a period that slides with the finger, such as its day columns. Each
-   * slide clips itself to the box it rests in, so a period never paints over the time gutter or
-   * outside the day area.
+   * Attachment for a part of a period that slides with the finger, such as its day columns. The
+   * time gutter paints above the live slides, and the layer holding the neighbor slides is clipped
+   * to the live day area, so no period paints over the gutter.
    */
   slide(role: CalendarSwipeSlideRole): Attachment<HTMLElement> {
     return this.slideAttachments[role];
@@ -127,6 +126,14 @@ export class CalendarSwipePager {
     this.phase = { kind: "idle" };
     this.paint(0, 0);
   };
+
+  /** Box of the live day area, which the neighbor periods slide into, or null when unmeasured. */
+  liveDayArea(): DOMRect | null {
+    for (const [element, role] of this.slides) {
+      if (role === "live" && element.offsetWidth > 0) return element.getBoundingClientRect();
+    }
+    return null;
+  }
 
   /** Width one period travels: the live day area, so the gutter is not part of the way. */
   private measureWidth(): number {
@@ -186,8 +193,8 @@ export class CalendarSwipePager {
   }
 
   /**
-   * Moves one slide to the current offset and clips it to its resting box. Clip and transform share
-   * the duration and curve, and the clipped side never flips during a settle, so both stay in step.
+   * Moves one slide to the current offset. Only the transform animates, so the compositor runs the
+   * whole settle; a clip that moved with it would lag behind and blank part of the days for a frame.
    */
   private paintSlide(element: HTMLElement, role: CalendarSwipeSlideRole, duration: number): void {
     if (this.phase.kind === "idle") {
@@ -196,10 +203,9 @@ export class CalendarSwipePager {
     }
     const shift = this.offset + roleShift(role, this.width);
     element.style.transition =
-      duration > 0 ? `transform ${duration}ms ${SETTLE_EASING}, clip-path ${duration}ms ${SETTLE_EASING}` : "";
+      duration > 0 ? `transform ${duration}ms ${SETTLE_EASING}` : "";
     element.style.willChange = "transform";
     element.style.transform = `translate3d(${shift}px, 0, 0)`;
-    element.style.clipPath = `inset(0 ${Math.max(0, shift)}px 0 ${Math.max(0, -shift)}px)`;
   }
 
   private clearSettleTimer(): void {

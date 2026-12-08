@@ -5,7 +5,7 @@ const VIEW_WIDTH = 400;
 const DAYS_WIDTH = 350;
 
 function slideElement(offsetWidth = DAYS_WIDTH): HTMLElement {
-  return { offsetWidth, style: { transform: "", transition: "", clipPath: "", willChange: "" } } as unknown as HTMLElement;
+  return { offsetWidth, style: { transform: "", transition: "", willChange: "" } } as unknown as HTMLElement;
 }
 
 function setup() {
@@ -38,13 +38,12 @@ describe("CalendarSwipePager", () => {
     vi.useRealTimers();
   });
 
-  it("moves the day area with the finger, clipped to its own box, without passing a whole period", () => {
+  it("moves the day area with the finger without passing a whole period", () => {
     const { pager, live } = setup();
     pager.start();
     expect(pager.peeking).toBe(true);
     pager.move(-120);
     expect(live.style.transform).toBe("translate3d(-120px, 0, 0)");
-    expect(live.style.clipPath).toBe("inset(0 0px 0 120px)");
     expect(live.style.transition).toBe("");
     pager.move(-900);
     expect(live.style.transform).toBe(`translate3d(${-DAYS_WIDTH}px, 0, 0)`);
@@ -55,22 +54,18 @@ describe("CalendarSwipePager", () => {
     pager.start();
     pager.move(900);
     expect(live.style.transform).toBe(`translate3d(${DAYS_WIDTH}px, 0, 0)`);
-    expect(live.style.clipPath).toBe(`inset(0 ${DAYS_WIDTH}px 0 0px)`);
   });
 
-  it("brings the neighbor in beside the live days and shows only what has entered", () => {
+  it("brings the neighbor in beside the live days", () => {
     const { pager } = setup();
     const forward = slideElement();
     const back = slideElement();
     pager.start();
     pager.slide("forward")(forward);
     pager.slide("back")(back);
-    expect(forward.style.clipPath).toBe(`inset(0 ${DAYS_WIDTH}px 0 0px)`);
     pager.move(-100);
     expect(forward.style.transform).toBe(`translate3d(${DAYS_WIDTH - 100}px, 0, 0)`);
-    expect(forward.style.clipPath).toBe(`inset(0 ${DAYS_WIDTH - 100}px 0 0px)`);
     expect(back.style.transform).toBe(`translate3d(${-DAYS_WIDTH - 100}px, 0, 0)`);
-    expect(back.style.clipPath).toBe(`inset(0 0px 0 ${DAYS_WIDTH + 100}px)`);
   });
 
   it("falls back to the view width when no live day area can be measured", () => {
@@ -92,12 +87,11 @@ describe("CalendarSwipePager", () => {
     expect(pager.phase.kind).toBe("settling");
     expect(live.style.transform).toBe("translate3d(0px, 0, 0)");
     expect(live.style.transition).toContain("transform");
-    expect(live.style.transition).toContain("clip-path");
     await vi.runAllTimersAsync();
     expect(navigate).not.toHaveBeenCalled();
     expect(pager.idle).toBe(true);
     expect(live.style.transform).toBe("");
-    expect(live.style.clipPath).toBe("");
+    expect(live.style.willChange).toBe("");
   });
 
   it("glides to the neighbor, navigates, and resets the view once the new period renders", async () => {
@@ -157,6 +151,6 @@ describe("CalendarSwipePager", () => {
     pager.move(-80);
     (detachLive as () => void)();
     expect(live.style.transform).toBe("");
-    expect(live.style.clipPath).toBe("");
+    expect(live.style.willChange).toBe("");
   });
 });

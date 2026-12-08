@@ -341,7 +341,7 @@
 <button
   bind:this={triggerEl}
   type="button"
-  class="timezone-trigger relative grid cursor-pointer self-stretch rounded text-[0.866667rem] transition-colors hover:bg-accent"
+  class="timezone-trigger relative z-1 grid cursor-pointer self-stretch rounded bg-(--cal-bg) text-[0.866667rem] transition-colors hover:bg-accent"
   style="color: var(--foreground); grid-column: span {timezoneCount}; grid-template-columns: subgrid;"
   onclick={toggleOpen}
   aria-haspopup="dialog"

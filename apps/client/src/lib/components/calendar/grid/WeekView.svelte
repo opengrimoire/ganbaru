@@ -526,7 +526,7 @@
       "
     >
       <!-- Gutter spacer -->
-      <div style="grid-column: span {timezoneCount};"></div>
+      <div class="relative z-1" style="grid-column: span {timezoneCount}; background-color: var(--cal-bg);"></div>
       <!-- Event grid -->
       <div
         bind:this={allDayGridEl}

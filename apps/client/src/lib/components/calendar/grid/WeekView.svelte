@@ -51,6 +51,7 @@
     onEventUpdate,
     onEventCreate,
     editingId,
+    gridMovesEdit = false,
     previewedIds,
     persistedSegmentsByEvent = new Map<string, PersistedSegment[]>(),
     initialScrollMinute = -1,
@@ -80,6 +81,8 @@
     onEventUpdate: (event: CalendarEvent) => void;
     onEventCreate: (start: string, end: string, allDay?: boolean, anchor?: PanelAnchor) => void;
     editingId?: string;
+    /** Whether a touch on the grid moves the open draft or event instead of being ignored while the panel is open. */
+    gridMovesEdit?: boolean;
     previewedIds?: Set<string>;
     persistedSegmentsByEvent?: ReadonlyMap<string, PersistedSegment[]>;
     initialScrollMinute?: number;
@@ -743,6 +746,7 @@
               isPast={formatDatePart(day) < todayStr}
               {currentTimeMinute}
               {editingId}
+              {gridMovesEdit}
               {previewedIds}
               {persistedSegmentsByEvent}
               draggingEventId={drag.draggingEventId}

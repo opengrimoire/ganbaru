@@ -567,6 +567,8 @@
    * Whether a touch layout keeps the open timed draft or event through grid taps, holds, and scrolls, moving it instead;
    * an event that started or is locked keeps its time, so a tap on the grid closes it.
    */
+  const mobileGridMovesEdit = $derived(mobileDraftFollowsGrid());
+
   function mobileDraftFollowsGrid(): boolean {
     if (!mobileLayout) return false;
     const editState = session.state;
@@ -1520,6 +1522,7 @@
         timezones={viewportController.timezones}
         timezoneAbbreviationMode={viewportController.timezoneAbbreviationMode}
         editingId={visualEditingId}
+        gridMovesEdit={mobileGridMovesEdit}
         {previewedIds}
         persistedSegmentsByEvent={persistedSegments.byEvent}
         initialScrollMinute={viewportController.scrollMinute}
@@ -1549,6 +1552,7 @@
         timezones={viewportController.timezones}
         timezoneAbbreviationMode={viewportController.timezoneAbbreviationMode}
         editingId={visualEditingId}
+        gridMovesEdit={mobileGridMovesEdit}
         {previewedIds}
         persistedSegmentsByEvent={persistedSegments.byEvent}
         initialScrollMinute={viewportController.scrollMinute}

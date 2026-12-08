@@ -1343,9 +1343,9 @@
   {/if}
   <!-- Temporary entry to replay the onboarding tour during development. -->
   {#if onboardingReplay.isOpen}
-    {#await import("$lib/components/vault/OnboardingReplayView.svelte") then module}
-      {@const OnboardingReplayView = module.default}
-      <OnboardingReplayView onClose={() => onboardingReplay.close()} />
+    {#await import("$lib/components/vault/OnboardingReplayDesktopView.svelte") then module}
+      {@const OnboardingReplayDesktopView = module.default}
+      <OnboardingReplayDesktopView onClose={() => onboardingReplay.close()} />
     {/await}
   {/if}
   <ConfirmationHost />

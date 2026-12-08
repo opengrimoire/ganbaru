@@ -1200,7 +1200,7 @@
   {#if onboardingReplay.isOpen}
     {#await import("$lib/components/vault/OnboardingReplayView.svelte") then module}
       {@const OnboardingReplayView = module.default}
-      <OnboardingReplayView mobile onClose={() => onboardingReplay.close()} />
+      <OnboardingReplayView onClose={() => onboardingReplay.close()} />
     {/await}
   {/if}
   <ConfirmationHost />

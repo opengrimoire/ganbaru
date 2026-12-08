@@ -37,6 +37,7 @@ function setup(overrides: Partial<CalendarMobileSwipeControllerOptions> = {}) {
 
 function pointer(clientX: number, clientY = 0, overrides: Partial<PointerEvent> = {}) {
   return {
+    type: "pointermove",
     pointerId: 1,
     pointerType: "touch",
     isPrimary: true,
@@ -136,7 +137,7 @@ describe("CalendarMobileSwipeController", () => {
     controller.handleStart(pointer(100));
     advance(20);
     controller.handleMove(pointer(140));
-    controller.handleEnd(pointer(140, 0, { type: "pointercancel" } as Partial<PointerEvent>));
+    controller.handleEnd(pointer(140, 0, { type: "pointercancel" }));
     expect(onSwipeRelease).not.toHaveBeenCalled();
     expect(onSwipeAbort).toHaveBeenCalledOnce();
   });

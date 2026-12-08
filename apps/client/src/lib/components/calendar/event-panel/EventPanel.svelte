@@ -1227,8 +1227,8 @@
               color={session.color}
               theme={theme.current}
               {mobileLayout}
-              readOnly={browsingReadOnly}
-              buttonClass={cn("event-identity-trigger", browsingReadOnly && "readonly-interactive")}
+              disabled={browsingReadOnly}
+              buttonClass="event-identity-trigger"
               onSelect={(color) => {
                 session.color = color;
                 session.emitChange();

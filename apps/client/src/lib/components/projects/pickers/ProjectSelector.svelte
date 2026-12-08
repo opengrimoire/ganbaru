@@ -8,6 +8,7 @@
   import ProjectIcon from "$lib/components/projects/ProjectIcon.svelte";
   import ProjectPickerPanels from "./ProjectPickerPanels.svelte";
   import ProjectPickerMobileDialog from "./ProjectPickerMobileDialog.svelte";
+  import TapTooltip from "$lib/components/ui/TapTooltip.svelte";
   import type { Project } from "$lib/projects/types";
 
   let {
@@ -21,7 +22,7 @@
   }: {
     selectedProjectId?: string;
     disabled?: boolean;
-    /** Opens the picker to show the selected project without changing it; a pick only closes the picker. */
+    /** Shows the selected project's name instead of opening the picker: on hover, or on a tap in the touch layout. */
     readOnly?: boolean;
     triggerClass?: string;
     mobileLayout?: boolean;
@@ -48,6 +49,7 @@
   }
 
   let open = $state(false);
+  let nameShown = $state(false);
   let search = $state("");
   let rootEl: HTMLDivElement | undefined = $state();
   let triggerEl: HTMLButtonElement | undefined = $state();
@@ -162,20 +164,16 @@
   }
 
   async function selectProject(project: Project): Promise<void> {
-    if (!readOnly) onSelect(project.id);
+    onSelect(project.id);
     closeDropdown();
   }
 
   async function clearSelection(): Promise<void> {
-    if (!readOnly) onSelect(undefined);
+    onSelect(undefined);
     closeDropdown();
   }
 
   async function handleProjectCreated(projectId: string | null): Promise<void> {
-    if (readOnly) {
-      closeDropdown();
-      return;
-    }
     if (projectId && onCreate) onCreate(projectId);
     else onSelect(projectId ?? undefined);
     closeDropdown();
@@ -200,15 +198,18 @@
       "event-identity-trigger",
       mobileLayout ? "min-h-12 min-w-12 rounded-xl active:bg-accent" : "size-4.5 rounded-sm",
       disabled && "cursor-not-allowed opacity-60",
+      readOnly && "cursor-default",
       triggerClass,
     )}
     title={pickerTitle}
     aria-label={pickerTitle}
-    aria-haspopup="dialog"
-    aria-expanded={open}
+    aria-haspopup={readOnly ? undefined : "dialog"}
+    aria-expanded={readOnly ? undefined : open}
     data-app-tooltip-focus-disabled="true"
     onclick={() => {
-      if (!disabled) toggleDropdown();
+      if (disabled) return;
+      if (!readOnly) toggleDropdown();
+      else if (mobileLayout) nameShown = true;
     }}
   >
     {#if selectedProject}
@@ -223,6 +224,10 @@
     {/if}
   </button>
 
+  {#if nameShown && triggerEl}
+    <TapTooltip anchor={triggerEl} text={pickerTitle} onClose={() => { nameShown = false; }} />
+  {/if}
+
   {#if open}
     {#if mobileLayout}
       <ProjectPickerMobileDialog
@@ -233,7 +238,7 @@
         <ProjectPickerPanels
           selectedProjectId={selectedProjectId ?? null}
           bind:projectSearch={search}
-          showClearProject={!readOnly}
+          showClearProject
           closeOnProjectCreate
           onProjectSelected={selectProject}
           onProjectCreated={handleProjectCreated}
@@ -259,7 +264,7 @@
           bind:projectSearch={search}
           bind:panelHeight={pickerHeight}
           panelMaxHeight={pickerMaxHeight}
-          showClearProject={!readOnly}
+          showClearProject
           closeOnProjectCreate
           onProjectSelected={selectProject}
           onProjectCreated={handleProjectCreated}

@@ -36,6 +36,7 @@
   import Plus from "@lucide/svelte/icons/plus";
   import CalendarHeader from "./CalendarHeader.svelte";
   import { portal } from "$lib/utils/portal";
+  import { touchHoldScrollGuard } from "$lib/utils/touch-hold";
   import WeekView from "$lib/components/calendar/grid/WeekView.svelte";
   import DayView from "$lib/components/calendar/grid/DayView.svelte";
   import MonthView from "$lib/components/calendar/grid/MonthView.svelte";
@@ -1332,6 +1333,7 @@
     bind:this={viewportController.viewWrapper}
     class="min-w-0 flex-1 overflow-hidden"
     style="background-color: var(--cal-bg); touch-action: {mobileLayout ? 'pan-y pinch-zoom' : 'auto'};"
+    {@attach touchHoldScrollGuard}
     onpointerdowncapture={mobileSwipe.handleStart}
     onclickcapture={mobileSwipe.handleClick}
     oncontextmenu={handleMobileContextMenu}

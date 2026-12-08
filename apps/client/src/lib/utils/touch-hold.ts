@@ -1,3 +1,5 @@
+import type { Attachment } from "svelte/attachments";
+
 /** Stationary touch duration that turns a press into a drag or edit gesture. */
 export const TOUCH_LONG_PRESS_MS = 450;
 /** Finger travel that marks a touch as a scroll or swipe instead of a hold. */
@@ -35,6 +37,25 @@ export function touchSwipeDirection(deltaX: number, deltaY: number): TouchSwipeD
   if (vertical > horizontal * TOUCH_SWIPE_AXIS_RATIO) return deltaY < 0 ? "up" : "down";
   return null;
 }
+
+/** Holds that have activated and still own their touch, across every arbiter. */
+let activeHoldCount = 0;
+
+function blockTouchMoveDuringHold(event: TouchEvent): void {
+  if (activeHoldCount > 0 && event.cancelable) event.preventDefault();
+}
+
+/**
+ * Lets a hold that starts inside `element` stop the touch from scrolling once it activates.
+ *
+ * The browser decides whether it may cancel a touch's movement when the touch starts, from the
+ * listeners present at that moment, so a listener the hold adds later cannot reliably stop a
+ * scroll. Attach this to a surface whose holdable items allow native panning.
+ */
+export const touchHoldScrollGuard: Attachment<HTMLElement> = (element) => {
+  element.addEventListener("touchmove", blockTouchMoveDuringHold, { passive: false });
+  return () => element.removeEventListener("touchmove", blockTouchMoveDuringHold);
+};
 
 /**
  * Arbitrates one touch between native scrolling and a hold gesture. Movement past the slop before
@@ -85,6 +106,7 @@ export class TouchHoldArbiter {
     this.pointerId = null;
     this.activate = null;
     this.onTap = null;
+    if (this.active) activeHoldCount -= 1;
     this.active = false;
   }
 
@@ -94,6 +116,7 @@ export class TouchHoldArbiter {
     this.clearTimer();
     this.removePendingPointerListeners();
     this.active = true;
+    activeHoldCount += 1;
     activate();
   };
 

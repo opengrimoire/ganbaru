@@ -149,6 +149,7 @@ function measureInputs(track: HTMLElement, area: DOMRect): SwipeNowDotInput[] {
   return inputs;
 }
 
+/** Transform that puts the dot at a placement; the dot must be displayed, so its size and offset parent can be measured. */
 function dotTransform(dot: HTMLElement, track: HTMLElement, placement: SwipeNowDotPlacement): string {
   const origin = dot.offsetParent?.getBoundingClientRect() ?? track.getBoundingClientRect();
   const radius = dot.offsetWidth / 2;
@@ -215,6 +216,8 @@ function glide(
       dot.style.display = "none";
     };
   }
+  // The dot shows before its transforms are built, since a hidden dot has no size or offset parent.
+  dot.style.display = "";
   let lastTransform = "";
   const keyframes = frames.map((frame) => {
     if (frame.placement) lastTransform = dotTransform(dot, track, frame.placement);
@@ -223,7 +226,6 @@ function glide(
   // A frame before the first visible one keeps the first visible transform, so the dot does not slide in from nowhere.
   const firstVisible = keyframes.find((keyframe) => keyframe.transform !== "")?.transform ?? "";
   for (const keyframe of keyframes) if (keyframe.transform === "") keyframe.transform = firstVisible;
-  dot.style.display = "";
   const animation = dot.animate(keyframes, { duration: remaining, easing: "linear", fill: "forwards" });
   return () => {
     animation.cancel();

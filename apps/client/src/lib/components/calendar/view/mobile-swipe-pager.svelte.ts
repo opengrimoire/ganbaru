@@ -1,6 +1,7 @@
 /**
- * Moves the mobile Calendar view with a horizontal swipe so the neighbor period slides in beside it,
- * then settles on the period that wins the release and swaps the live view to it without a jump.
+ * Moves the day columns of the mobile Calendar with a horizontal swipe so the neighbor period slides
+ * in beside them, then settles on the period that wins the release and swaps the live view to it
+ * without a jump. The time gutter is never a slide, so the hour labels stay in place.
  */
 import type { Attachment } from "svelte/attachments";
 import {
@@ -19,8 +20,11 @@ export type CalendarSwipePagerPhase =
   | { kind: "settling"; direction: CalendarSwipeDirection | null; token: number }
   | { kind: "committing"; direction: CalendarSwipeDirection; token: number };
 
+/** Which period a sliding element belongs to: the live one, or the neighbor before or after it. */
+export type CalendarSwipeSlideRole = "live" | CalendarSwipeDirection;
+
 export interface CalendarSwipePagerOptions {
-  /** Width of one period, read when the swipe starts and when it settles. */
+  /** Width of the whole view, used when no live slide can be measured. */
   getViewportWidth: () => number;
   /** Moves the live view to the neighbor period; resolves once the new period is applied. */
   navigate: (direction: CalendarSwipeDirection) => Promise<void>;
@@ -39,9 +43,24 @@ function restingOffset(direction: CalendarSwipeDirection | null, width: number):
   return 0;
 }
 
+function roleShift(role: CalendarSwipeSlideRole, width: number): number {
+  if (role === "back") return -width;
+  if (role === "forward") return width;
+  return 0;
+}
+
+function clearSlide(element: HTMLElement): void {
+  element.style.transition = "";
+  element.style.transform = "";
+  element.style.clipPath = "";
+  element.style.willChange = "";
+}
+
 export class CalendarSwipePager {
   phase = $state<CalendarSwipePagerPhase>({ kind: "idle" });
-  private track: HTMLElement | null = null;
+  private readonly slides = new Map<HTMLElement, CalendarSwipeSlideRole>();
+  private width = 0;
+  private offset = 0;
   private token = 0;
   private settleTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly reducedMotion: () => boolean;
@@ -60,38 +79,44 @@ export class CalendarSwipePager {
     return this.phase.kind === "idle";
   }
 
-  /** Attaches the element that holds the live view and its neighbors. */
-  readonly attachTrack: Attachment<HTMLElement> = (element) => {
-    this.track = element;
-    return () => {
-      if (this.track === element) this.track = null;
-    };
+  /**
+   * Attachment for a part of a period that slides with the finger, such as its day columns. Each
+   * slide clips itself to the box it rests in, so a period never paints over the time gutter or
+   * outside the day area.
+   */
+  slide(role: CalendarSwipeSlideRole): Attachment<HTMLElement> {
+    return this.slideAttachments[role];
+  }
+
+  private readonly slideAttachments: Record<CalendarSwipeSlideRole, Attachment<HTMLElement>> = {
+    live: (element) => this.registerSlide(element, "live"),
+    back: (element) => this.registerSlide(element, "back"),
+    forward: (element) => this.registerSlide(element, "forward"),
   };
 
   start = (): void => {
     if (this.phase.kind !== "idle") return;
+    this.width = this.measureWidth();
     this.phase = { kind: "dragging", offset: 0 };
     this.paint(0, 0);
   };
 
   move = (deltaX: number): void => {
     if (this.phase.kind !== "dragging") return;
-    const width = this.options.getViewportWidth();
-    const offset = Math.max(-width, Math.min(width, deltaX));
+    const offset = Math.max(-this.width, Math.min(this.width, deltaX));
     this.phase = { kind: "dragging", offset };
     this.paint(offset, 0);
   };
 
   release = (release: CalendarSwipeRelease): void => {
     if (this.phase.kind !== "dragging") return;
-    const width = this.options.getViewportWidth();
-    const direction = calendarSwipeRelease({ ...release, viewportWidth: width });
-    this.settle(this.phase.offset, direction, release.velocityX, width);
+    const direction = calendarSwipeRelease({ ...release, viewportWidth: this.width });
+    this.settle(this.phase.offset, direction, release.velocityX);
   };
 
   abort = (): void => {
     if (this.phase.kind !== "dragging") return;
-    this.settle(this.phase.offset, null, 0, this.options.getViewportWidth());
+    this.settle(this.phase.offset, null, 0);
   };
 
   /** Drops the swipe at once, as when the view is destroyed. */
@@ -102,17 +127,29 @@ export class CalendarSwipePager {
     this.paint(0, 0);
   };
 
-  private settle(
-    fromOffset: number,
-    direction: CalendarSwipeDirection | null,
-    velocityX: number,
-    width: number,
-  ): void {
+  /** Width one period travels: the live day area, so the gutter is not part of the way. */
+  private measureWidth(): number {
+    for (const [element, role] of this.slides) {
+      if (role === "live" && element.offsetWidth > 0) return element.offsetWidth;
+    }
+    return this.options.getViewportWidth();
+  }
+
+  private registerSlide(element: HTMLElement, role: CalendarSwipeSlideRole): () => void {
+    this.slides.set(element, role);
+    this.paintSlide(element, role, 0);
+    return () => {
+      this.slides.delete(element);
+      clearSlide(element);
+    };
+  }
+
+  private settle(fromOffset: number, direction: CalendarSwipeDirection | null, velocityX: number): void {
     const token = ++this.token;
-    const toOffset = restingOffset(direction, width);
+    const toOffset = restingOffset(direction, this.width);
     const duration = this.reducedMotion()
       ? 0
-      : calendarSwipeSettleDuration({ fromOffset, toOffset, velocityX, viewportWidth: width });
+      : calendarSwipeSettleDuration({ fromOffset, toOffset, velocityX, viewportWidth: this.width });
     this.phase = { kind: "settling", direction, token };
     this.paint(toOffset, duration);
     this.clearSettleTimer();
@@ -141,10 +178,25 @@ export class CalendarSwipePager {
   }
 
   private paint(offset: number, duration: number): void {
-    const track = this.track;
-    if (!track) return;
-    track.style.transition = duration > 0 ? `transform ${duration}ms ${SETTLE_EASING}` : "";
-    track.style.transform = offset === 0 && this.phase.kind === "idle" ? "" : `translate3d(${offset}px, 0, 0)`;
+    this.offset = offset;
+    for (const [element, role] of this.slides) this.paintSlide(element, role, duration);
+  }
+
+  /**
+   * Moves one slide to the current offset and clips it to its resting box. Clip and transform share
+   * the duration and curve, and the clipped side never flips during a settle, so both stay in step.
+   */
+  private paintSlide(element: HTMLElement, role: CalendarSwipeSlideRole, duration: number): void {
+    if (this.phase.kind === "idle") {
+      clearSlide(element);
+      return;
+    }
+    const shift = this.offset + roleShift(role, this.width);
+    element.style.transition =
+      duration > 0 ? `transform ${duration}ms ${SETTLE_EASING}, clip-path ${duration}ms ${SETTLE_EASING}` : "";
+    element.style.willChange = "transform";
+    element.style.transform = `translate3d(${shift}px, 0, 0)`;
+    element.style.clipPath = `inset(0 ${Math.max(0, shift)}px 0 ${Math.max(0, -shift)}px)`;
   }
 
   private clearSettleTimer(): void {

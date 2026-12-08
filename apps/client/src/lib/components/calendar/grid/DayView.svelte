@@ -26,6 +26,7 @@
   import { onMount } from "svelte";
   import { getWorkspacePaneFocus } from "$lib/workspace-tabs/pane-focus";
   import type { Theme } from "$lib/themes";
+  import type { Attachment } from "svelte/attachments";
 
   let {
     anchorDate,
@@ -53,6 +54,7 @@
     allowPointerEditing = true,
     mobileLayout = false,
     peek = false,
+    swipeSlide,
     onMobileTouchEditStart,
     onMobileTouchEditEnd,
   }: {
@@ -82,6 +84,8 @@
     mobileLayout?: boolean;
     /** Renders a read-only neighbor period beside the live view during a mobile swipe. */
     peek?: boolean;
+    /** Lets a mobile swipe move the day columns while the time gutter stays in place. */
+    swipeSlide?: Attachment<HTMLElement>;
     onMobileTouchEditStart?: () => void;
     onMobileTouchEditEnd?: () => void;
   } = $props();
@@ -360,10 +364,13 @@
       height: ALL_DAY_ROW_H,
     };
   }
+
+  /** A neighbor period shows only its day column, so the live time gutter stays the only one. */
+  const slideVisibility = $derived(peek && ready ? "visible" : undefined);
 </script>
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
-<div class="flex h-full flex-col" style="visibility: {ready ? 'visible' : 'hidden'};">
+<div class="flex h-full flex-col" style="visibility: {ready && !peek ? 'visible' : 'hidden'};">
 <div class="relative min-h-0 flex-1" style="background-color: var(--cal-bg);">
   <div
     class="absolute left-0 right-0 top-0 z-40 grid"
@@ -395,6 +402,8 @@
       <div
         bind:this={headerCell}
         class="relative flex flex-col"
+        style:visibility={slideVisibility}
+        {@attach swipeSlide}
       >
         <!-- svelte-ignore a11y_click_events_have_key_events -->
         <div
@@ -443,6 +452,8 @@
       <div
         data-calendar-edit-close-zone
         class="flex min-w-0 flex-col px-1"
+        style:visibility={slideVisibility}
+        {@attach swipeSlide}
         style="padding-top: {ALL_DAY_PAD}px; padding-bottom: {ALL_DAY_PAD}px; gap: {ALL_DAY_GAP}px;"
       >
         {#each allDayEvents.slice(0, allDayVisibleCount) as evt (evt.id)}
@@ -493,6 +504,8 @@
         data-day-column-shell
         data-calendar-edit-close-zone
         class="relative min-w-0"
+        style:visibility={slideVisibility}
+        {@attach swipeSlide}
         style="border-left: 1px solid var(--cal-gridline);"
       >
         <HourGridlines />

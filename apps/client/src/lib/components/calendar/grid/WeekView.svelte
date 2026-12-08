@@ -35,6 +35,7 @@
   import MapPin from "@lucide/svelte/icons/map-pin";
   import Users from "@lucide/svelte/icons/users";
   import type { Theme } from "$lib/themes";
+  import type { Attachment } from "svelte/attachments";
 
   let {
     anchorDate,
@@ -62,6 +63,7 @@
     onDayHeaderClick,
     mobileLayout = false,
     peek = false,
+    swipeSlide,
     onMobileTouchEditStart,
     onMobileTouchEditEnd,
   }: {
@@ -91,6 +93,8 @@
     mobileLayout?: boolean;
     /** Renders a read-only neighbor period beside the live view during a mobile swipe. */
     peek?: boolean;
+    /** Lets a mobile swipe move the day columns while the time gutter stays in place. */
+    swipeSlide?: Attachment<HTMLElement>;
     onMobileTouchEditStart?: () => void;
     onMobileTouchEditEnd?: () => void;
   } = $props();
@@ -430,10 +434,12 @@
     };
   }
 
+  /** A neighbor period shows only its day columns, so the live time gutter stays the only one. */
+  const slideVisibility = $derived(peek && ready ? "visible" : undefined);
   </script>
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
-<div class="flex h-full flex-col" style="visibility: {ready ? 'visible' : 'hidden'};">
+<div class="flex h-full flex-col" style="visibility: {ready && !peek ? 'visible' : 'hidden'};">
 <div class="relative min-h-0 flex-1" style="background-color: var(--cal-bg);">
   <div
     class="absolute left-0 right-0 top-0 z-40 grid"
@@ -465,6 +471,8 @@
       <div
         class="grid"
         style="grid-column: span {dayCount}; grid-template-columns: subgrid;"
+        style:visibility={slideVisibility}
+        {@attach swipeSlide}
       >
         {#each visibleDays as day, i}
           {@const past = formatDatePart(day) < todayStr}
@@ -527,10 +535,12 @@
         style="
           grid-column: span {dayCount};
           grid-template-columns: subgrid;
-          grid-template-rows: repeat({allDayEffectiveRows}, {ALL_DAY_ROW_H}px);
           padding: {ALL_DAY_PAD}px 0;
           gap: {ALL_DAY_GAP}px 0;
         "
+        style:grid-template-rows="repeat({allDayEffectiveRows}, {ALL_DAY_ROW_H}px)"
+        style:visibility={slideVisibility}
+        {@attach swipeSlide}
       >
         <!-- Column measurement targets -->
         {#each visibleDays as day, i}
@@ -692,6 +702,8 @@
         data-calendar-edit-close-zone
         class="relative grid"
         style="grid-column: span {dayCount}; grid-template-columns: subgrid;"
+        style:visibility={slideVisibility}
+        {@attach swipeSlide}
       >
         <HourGridlines />
         {#each visibleDays as day, i}

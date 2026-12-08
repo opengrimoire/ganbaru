@@ -809,6 +809,9 @@
     if (!swipePager.peeking) swipePeekAnchors = null;
   });
 
+  /** Slide role of the live day columns; desktop never swipes, so its view has none. */
+  const liveSwipeSlide = $derived(mobileLayout ? swipePager.slide("live") : undefined);
+
   const mobileSwipe = new CalendarMobileSwipeController({
     canStart: () => mobileLayout && session.state.mode === "closed" && !confirm.action && swipePager.idle,
     onSwipeStart: () => {
@@ -1440,7 +1443,7 @@
     onclickcapture={mobileSwipe.handleClick}
     oncontextmenu={handleMobileContextMenu}
   >
-    <div class="relative h-full min-h-0" class:will-change-transform={swipePager.peeking} {@attach swipePager.attachTrack}>
+    <div class="relative h-full min-h-0">
     {#if viewMode === "week" || viewMode === "workweek"}
       <WeekView
         {anchorDate}
@@ -1467,6 +1470,7 @@
         onWheelNavigate={handleWheelNavigate}
         onDayHeaderClick={handleWeekDayHeaderClick}
         {mobileLayout}
+        swipeSlide={liveSwipeSlide}
         onMobileTouchEditStart={handleMobileTouchEditStart}
         onMobileTouchEditEnd={handleMobileTouchEditEnd}
       />
@@ -1496,28 +1500,27 @@
         onDayHeaderClick={handleDayHeaderClick}
         allowPointerEditing={true}
         {mobileLayout}
+        swipeSlide={liveSwipeSlide}
         onMobileTouchEditStart={handleMobileTouchEditStart}
         onMobileTouchEditEnd={handleMobileTouchEditEnd}
       />
     {:else}
-      <MonthView
-        {anchorDate}
-        {eventsByDay}
-        theme={theme.current}
-        onDayClick={handleDayClickFromMonth}
-        onEventClick={handleEventClick}
-        onEventPrefetch={handleEventPrefetch}
-        onRequestPanelClose={handlePanelClose}
-        onWheelNavigate={handleWheelNavigate}
-      />
+      <div class="h-full" {@attach liveSwipeSlide}>
+        <MonthView
+          {anchorDate}
+          {eventsByDay}
+          theme={theme.current}
+          onDayClick={handleDayClickFromMonth}
+          onEventClick={handleEventClick}
+          onEventPrefetch={handleEventPrefetch}
+          onRequestPanelClose={handlePanelClose}
+          onWheelNavigate={handleWheelNavigate}
+        />
+      </div>
     {/if}
     {#each swipePeeks as peek (peek.direction)}
-      <div
-        class="absolute inset-y-0 w-full"
-        style="left: {peek.direction === 'back' ? '-100%' : '100%'};"
-        inert
-        aria-hidden="true"
-      >
+      <!-- Overlays the live view without painting; only its slides show, entering beside the live days. -->
+      <div class="pointer-events-none invisible absolute inset-0 z-45" inert aria-hidden="true">
         {#if peek.mode === "week" || peek.mode === "workweek"}
           <WeekView
             anchorDate={peek.anchorDate}
@@ -1534,6 +1537,7 @@
             onEventUpdate={ignoreSwipePeekEvent}
             onEventCreate={ignoreSwipePeekEvent}
             {mobileLayout}
+            swipeSlide={swipePager.slide(peek.direction)}
             peek
           />
         {:else if peek.mode === "day"}
@@ -1551,16 +1555,19 @@
             onEventUpdate={ignoreSwipePeekEvent}
             onEventCreate={ignoreSwipePeekEvent}
             {mobileLayout}
+            swipeSlide={swipePager.slide(peek.direction)}
             peek
           />
         {:else}
-          <MonthView
-            anchorDate={peek.anchorDate}
-            eventsByDay={peek.model.eventsByDay}
-            theme={theme.current}
-            onDayClick={ignoreSwipePeekEvent}
-            onEventClick={ignoreSwipePeekEvent}
-          />
+          <div class="h-full" style:visibility="visible" {@attach swipePager.slide(peek.direction)}>
+            <MonthView
+              anchorDate={peek.anchorDate}
+              eventsByDay={peek.model.eventsByDay}
+              theme={theme.current}
+              onDayClick={ignoreSwipePeekEvent}
+              onEventClick={ignoreSwipePeekEvent}
+            />
+          </div>
         {/if}
       </div>
     {/each}

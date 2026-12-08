@@ -1,7 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CalendarSwipePager } from "./mobile-swipe-pager.svelte";
 
-const WIDTH = 400;
+const VIEW_WIDTH = 400;
+const DAYS_WIDTH = 350;
+
+function slideElement(offsetWidth = DAYS_WIDTH): HTMLElement {
+  return { offsetWidth, style: { transform: "", transition: "", clipPath: "", willChange: "" } } as unknown as HTMLElement;
+}
 
 function setup() {
   vi.useFakeTimers();
@@ -11,19 +16,19 @@ function setup() {
   }));
   const afterRender = vi.fn(() => Promise.resolve());
   const pager = new CalendarSwipePager({
-    getViewportWidth: () => WIDTH,
+    getViewportWidth: () => VIEW_WIDTH,
     navigate,
     afterRender,
     reducedMotion: () => false,
   });
-  const track = { style: { transform: "", transition: "" } } as unknown as HTMLElement;
-  const detach = pager.attachTrack(track);
+  const live = slideElement();
+  const detachLive = pager.slide("live")(live);
   return {
     pager,
-    track,
+    live,
     navigate,
     afterRender,
-    detach,
+    detachLive,
     finishNavigation: () => resolveNavigation?.(),
   };
 }
@@ -33,47 +38,84 @@ describe("CalendarSwipePager", () => {
     vi.useRealTimers();
   });
 
-  it("moves the view with the finger without passing a whole period", () => {
-    const { pager, track } = setup();
+  it("moves the day area with the finger, clipped to its own box, without passing a whole period", () => {
+    const { pager, live } = setup();
     pager.start();
     expect(pager.peeking).toBe(true);
     pager.move(-120);
-    expect(track.style.transform).toBe("translate3d(-120px, 0, 0)");
-    expect(track.style.transition).toBe("");
+    expect(live.style.transform).toBe("translate3d(-120px, 0, 0)");
+    expect(live.style.clipPath).toBe("inset(0 0px 0 120px)");
+    expect(live.style.transition).toBe("");
     pager.move(-900);
-    expect(track.style.transform).toBe(`translate3d(${-WIDTH}px, 0, 0)`);
+    expect(live.style.transform).toBe(`translate3d(${-DAYS_WIDTH}px, 0, 0)`);
+  });
+
+  it("travels the width of the day area rather than the whole view", () => {
+    const { pager, live } = setup();
+    pager.start();
+    pager.move(900);
+    expect(live.style.transform).toBe(`translate3d(${DAYS_WIDTH}px, 0, 0)`);
+    expect(live.style.clipPath).toBe(`inset(0 ${DAYS_WIDTH}px 0 0px)`);
+  });
+
+  it("brings the neighbor in beside the live days and shows only what has entered", () => {
+    const { pager } = setup();
+    const forward = slideElement();
+    const back = slideElement();
+    pager.start();
+    pager.slide("forward")(forward);
+    pager.slide("back")(back);
+    expect(forward.style.clipPath).toBe(`inset(0 ${DAYS_WIDTH}px 0 0px)`);
+    pager.move(-100);
+    expect(forward.style.transform).toBe(`translate3d(${DAYS_WIDTH - 100}px, 0, 0)`);
+    expect(forward.style.clipPath).toBe(`inset(0 ${DAYS_WIDTH - 100}px 0 0px)`);
+    expect(back.style.transform).toBe(`translate3d(${-DAYS_WIDTH - 100}px, 0, 0)`);
+    expect(back.style.clipPath).toBe(`inset(0 0px 0 ${DAYS_WIDTH + 100}px)`);
+  });
+
+  it("falls back to the view width when no live day area can be measured", () => {
+    const { pager, live, detachLive } = setup();
+    (detachLive as () => void)();
+    const unmeasured = slideElement(0);
+    pager.slide("live")(unmeasured);
+    pager.start();
+    pager.move(-900);
+    expect(unmeasured.style.transform).toBe(`translate3d(${-VIEW_WIDTH}px, 0, 0)`);
+    expect(live.style.transform).toBe("");
   });
 
   it("returns to the current period when the release does not carry the neighbor far enough", async () => {
-    const { pager, track, navigate } = setup();
+    const { pager, live, navigate } = setup();
     pager.start();
     pager.move(-150);
     pager.release({ deltaX: -150, velocityX: 0 });
     expect(pager.phase.kind).toBe("settling");
-    expect(track.style.transform).toBe("translate3d(0px, 0, 0)");
-    expect(track.style.transition).toContain("transform");
+    expect(live.style.transform).toBe("translate3d(0px, 0, 0)");
+    expect(live.style.transition).toContain("transform");
+    expect(live.style.transition).toContain("clip-path");
     await vi.runAllTimersAsync();
     expect(navigate).not.toHaveBeenCalled();
     expect(pager.idle).toBe(true);
-    expect(track.style.transform).toBe("");
+    expect(live.style.transform).toBe("");
+    expect(live.style.clipPath).toBe("");
   });
 
   it("glides to the neighbor, navigates, and resets the view once the new period renders", async () => {
-    const { pager, track, navigate, afterRender, finishNavigation } = setup();
+    const { pager, live, navigate, afterRender, finishNavigation } = setup();
     pager.start();
-    pager.move(-260);
-    pager.release({ deltaX: -260, velocityX: -0.1 });
-    expect(track.style.transform).toBe(`translate3d(${-WIDTH}px, 0, 0)`);
+    pager.move(-200);
+    pager.release({ deltaX: -200, velocityX: -0.1 });
+    expect(live.style.transform).toBe(`translate3d(${-DAYS_WIDTH}px, 0, 0)`);
     await vi.runAllTimersAsync();
     expect(navigate).toHaveBeenCalledWith("forward");
     expect(pager.phase.kind).toBe("committing");
-    expect(track.style.transform).toBe(`translate3d(${-WIDTH}px, 0, 0)`);
+    expect(live.style.transform).toBe(`translate3d(${-DAYS_WIDTH}px, 0, 0)`);
     finishNavigation();
     await vi.runAllTimersAsync();
     expect(afterRender).toHaveBeenCalledOnce();
     expect(pager.idle).toBe(true);
-    expect(track.style.transform).toBe("");
-    expect(track.style.transition).toBe("");
+    expect(live.style.transform).toBe("");
+    expect(live.style.transition).toBe("");
   });
 
   it("turns the page on a short fling", async () => {
@@ -86,19 +128,19 @@ describe("CalendarSwipePager", () => {
   });
 
   it("returns to the current period on abort and ignores moves after it", async () => {
-    const { pager, track, navigate } = setup();
+    const { pager, live, navigate } = setup();
     pager.start();
     pager.move(-300);
     pager.abort();
     pager.move(-50);
-    expect(track.style.transform).toBe("translate3d(0px, 0, 0)");
+    expect(live.style.transform).toBe("translate3d(0px, 0, 0)");
     await vi.runAllTimersAsync();
     expect(navigate).not.toHaveBeenCalled();
     expect(pager.idle).toBe(true);
   });
 
   it("drops a running settle on destroy without navigating", async () => {
-    const { pager, track, navigate } = setup();
+    const { pager, live, navigate } = setup();
     pager.start();
     pager.move(-300);
     pager.release({ deltaX: -300, velocityX: 0 });
@@ -106,6 +148,15 @@ describe("CalendarSwipePager", () => {
     await vi.runAllTimersAsync();
     expect(navigate).not.toHaveBeenCalled();
     expect(pager.idle).toBe(true);
-    expect(track.style.transform).toBe("");
+    expect(live.style.transform).toBe("");
+  });
+
+  it("clears a slide's styles when it is detached", () => {
+    const { pager, live, detachLive } = setup();
+    pager.start();
+    pager.move(-80);
+    (detachLive as () => void)();
+    expect(live.style.transform).toBe("");
+    expect(live.style.clipPath).toBe("");
   });
 });

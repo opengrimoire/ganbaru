@@ -27,7 +27,7 @@
   import { getPomodoro } from "$lib/stores/pomodoro.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { formatNumber } from "$lib/i18n/formatters";
-  import { onMount } from "svelte";
+  import { onMount, untrack } from "svelte";
   import { getWorkspacePaneFocus } from "$lib/workspace-tabs/pane-focus";
   import Music from "@lucide/svelte/icons/eighth-notes";
   import Repeat from "@lucide/svelte/icons/repeat";
@@ -130,24 +130,29 @@
   let dayFormat: DayNameFormat = $state("short");
   let stickyHeaderHeight = $state(0);
   let allDayOverlayHeight = $state(0);
-  let headerRow: HTMLElement | undefined = $state();
-  let allDayBanner: HTMLElement | undefined = $state();
-  let scrollContent: HTMLElement | undefined = $state();
-
-  /**
-   * Measures the header and all-day rows now instead of waiting for their resize observers, so the
-   * scroll area has its final size before the first scroll and a position near the bottom is not
-   * clamped short, as in a neighbor period a swipe mounts.
-   */
-  function measureHeaderNow(): void {
-    stickyHeaderHeight = headerRow?.offsetHeight ?? 0;
-    allDayOverlayHeight = allDayBanner?.offsetHeight ?? 0;
-    // The template applies these sizes only at the next update, after the first scroll.
-    if (scrollContainer) scrollContainer.style.top = `${stickyHeaderHeight}px`;
-    if (scrollContent) scrollContent.style.height = `calc(${allDayOverlayHeight}px + 24 * var(--hour-h) * 1px)`;
-  }
   $effect(() => { if (allDayMaxRow === 0) allDayOverlayHeight = 0; });
   const gutterTopHeight = $derived(stickyHeaderHeight);
+
+  /**
+   * Scroll position asked for at mount. The header and all-day rows are measured after the first
+   * scroll, so until then the scroll area is too tall and a position near the bottom of the day is
+   * clamped short; it is applied again once they are measured, so a period a swipe mounts there
+   * matches the live one.
+   */
+  let pendingInitialScrollMinute: number | null = null;
+
+  $effect(() => {
+    const measured = gutterTopHeight > 0 && (allDayMaxRow === 0 || allDayOverlayHeight > 0);
+    untrack(() => applyInitialScroll(measured));
+  });
+
+  /** Moves to the mount scroll position, and stops tracking it once the header rows are measured. */
+  function applyInitialScroll(measured: boolean): void {
+    const minute = pendingInitialScrollMinute;
+    if (minute === null || !scrollContainer) return;
+    scrollContainer.scrollTop = scrollTopForMinute(minute, calendarZoom.hourHeight);
+    if (measured) pendingInitialScrollMinute = null;
+  }
 
   $effect(() => {
     const el = headerCells[0];
@@ -252,15 +257,8 @@
       // Register scroll container so buttons/keyboard can animate
       if (!peek) calendarZoom.registerScrollContainer(scrollContainer, 0);
 
-      measureHeaderNow();
-      const hourHeight = calendarZoom.hourHeight;
-      if (initialScrollMinute >= 0) {
-        scrollContainer.scrollTop = scrollTopForMinute(initialScrollMinute, hourHeight);
-      } else {
-        const now = new Date();
-        const targetHour = Math.max(0, now.getHours() - 2);
-        scrollContainer.scrollTop = scrollTopForMinute(targetHour * 60, hourHeight);
-      }
+      pendingInitialScrollMinute = initialScrollMinute >= 0 ? initialScrollMinute : Math.max(0, new Date().getHours() - 2) * 60;
+      applyInitialScroll(false);
 
       scrollContainer.addEventListener("scroll", handleScroll);
       // Scrolls during a zoom are not reported, so report the settled position once the zoom commits.
@@ -468,7 +466,6 @@
     <!-- Header row -->
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div
-      bind:this={headerRow}
       bind:offsetHeight={stickyHeaderHeight}
       class="grid {allDayMaxRow === 0 ? 'border-b border-sidebar' : ''}"
       onwheel={handleHeaderWheel}
@@ -537,7 +534,6 @@
     {#if allDayMaxRow > 0}
     <!-- All-day banner -->
     <div
-      bind:this={allDayBanner}
       bind:offsetHeight={allDayOverlayHeight}
       class="grid border-b border-sidebar"
       onwheel={scrollTimelineByWheel}
@@ -708,7 +704,7 @@
     class="hide-scrollbar absolute inset-x-0 bottom-0 overflow-y-auto overflow-x-hidden"
     style="top: {gutterTopHeight}px; --hour-h: {calendarZoom.hourHeight}; background-color: var(--cal-bg);"
   >
-    <div bind:this={scrollContent} class="relative" style="height: calc({allDayOverlayHeight}px + 24 * var(--hour-h) * 1px);">
+    <div class="relative" style="height: calc({allDayOverlayHeight}px + 24 * var(--hour-h) * 1px);">
     <div
       class="week-grid absolute inset-x-0 top-0 grid"
       style="grid-template-columns: {gridCols}; transform: translateY({allDayOverlayHeight}px);"

@@ -36,7 +36,7 @@
   import Plus from "@lucide/svelte/icons/plus";
   import CalendarHeader from "./CalendarHeader.svelte";
   import { portal } from "$lib/utils/portal";
-  import { touchHoldScrollGuard } from "$lib/utils/touch-hold";
+  import { cancelPendingTouchHolds, touchHoldActive, touchHoldScrollGuard } from "$lib/utils/touch-hold";
   import WeekView from "$lib/components/calendar/grid/WeekView.svelte";
   import DayView from "$lib/components/calendar/grid/DayView.svelte";
   import MonthView from "$lib/components/calendar/grid/MonthView.svelte";
@@ -100,6 +100,7 @@
     visibleCalendarEvents,
   } from "$lib/components/calendar/view/display-projection";
   import { CalendarMobileSwipeController } from "$lib/components/calendar/view/mobile-swipe-controller";
+  import { CalendarPinchZoomController } from "$lib/components/calendar/view/mobile-pinch-zoom";
   import { CalendarSwipePager } from "$lib/components/calendar/view/mobile-swipe-pager.svelte";
   import { swipeNowDot } from "$lib/components/calendar/view/mobile-swipe-now-dot";
   import { DEFAULT_CLICK_EVENT_MINUTES } from "$lib/components/calendar/grid/timed-event-drag-controller.svelte";
@@ -859,6 +860,15 @@
     onSwipeAbort: swipePager.abort,
   });
 
+  const mobilePinch = new CalendarPinchZoomController({
+    canStart: () => mobileLayout && !confirm.action && swipePager.idle && !mobileSwipe.claimed && !touchHoldActive(),
+    onPinchStart: () => {
+      mobileSwipe.reset();
+      cancelPendingTouchHolds();
+    },
+    zoom: calendarZoom,
+  });
+
   function handleMobileContextMenu(event: MouseEvent): void {
     if (mobileLayout) event.preventDefault();
   }
@@ -1467,8 +1477,9 @@
   <div
     bind:this={viewportController.viewWrapper}
     class="min-w-0 flex-1 overflow-hidden"
-    style="background-color: var(--cal-bg); touch-action: {mobileLayout ? 'pan-y pinch-zoom' : 'auto'};"
+    style="background-color: var(--cal-bg); touch-action: {mobileLayout ? 'pan-y' : 'auto'};"
     {@attach touchHoldScrollGuard}
+    {@attach mobilePinch.attach}
     {@attach mobileSwipe.scrollGuard}
     onpointerdowncapture={mobileSwipe.handleStart}
     onclickcapture={mobileSwipe.handleClick}

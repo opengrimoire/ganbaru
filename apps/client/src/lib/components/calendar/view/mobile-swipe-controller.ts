@@ -74,6 +74,11 @@ export class CalendarMobileSwipeController {
     this.now = options.now ?? (() => performance.now());
   }
 
+  /** Whether the tracked touch has been claimed as a horizontal swipe. */
+  get claimed(): boolean {
+    return this.state?.axis === "horizontal";
+  }
+
   /** Drops any tracked touch; a horizontal swipe in progress is aborted. */
   reset = (): void => {
     const swiping = this.state?.axis === "horizontal";

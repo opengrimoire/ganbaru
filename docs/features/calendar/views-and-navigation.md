@@ -22,7 +22,7 @@ Windows contain native occurrences read from one consistent SQLite snapshot; the
 
 ## Scrolling and zoom
 
-Day and week timelines keep a stable relationship between scroll position, wall-clock time, and event geometry. Zoom changes time density without changing event instants and keeps the user's temporal anchor when practical.
+Day and week timelines keep a stable relationship between scroll position, wall-clock time, and event geometry. Zoom changes time density without changing event instants and keeps the user's temporal anchor when practical. On touch layouts a vertical two-finger pinch zooms continuously, keeping the time between the fingers under them, and settles on the nearest zoom level when released.
 
 Automatic scrolling to the active event or current time must not fight recent manual scrolling.
 

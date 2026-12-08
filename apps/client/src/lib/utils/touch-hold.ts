@@ -40,6 +40,21 @@ export function touchSwipeDirection(deltaX: number, deltaY: number): TouchSwipeD
 
 /** Holds that have activated and still own their touch, across every arbiter. */
 let activeHoldCount = 0;
+/** Arbiters waiting for their touch to become a hold or a tap. */
+const pendingArbiters = new Set<TouchHoldArbiter>();
+
+/** Whether an activated hold owns a touch, as during a touch drag. */
+export function touchHoldActive(): boolean {
+  return activeHoldCount > 0;
+}
+
+/**
+ * Drops every touch still waiting to become a hold or a tap, as when a second finger turns the touch
+ * into a pinch. Activated holds keep their touch.
+ */
+export function cancelPendingTouchHolds(): void {
+  for (const arbiter of [...pendingArbiters]) arbiter.finish();
+}
 
 function blockTouchMoveDuringHold(event: TouchEvent): void {
   if (activeHoldCount > 0 && event.cancelable) event.preventDefault();
@@ -91,6 +106,7 @@ export class TouchHoldArbiter {
     window.addEventListener("pointercancel", this.handlePendingPointerEnd);
     window.addEventListener("touchmove", this.blockActiveTouchMove, { capture: true, passive: false });
     window.addEventListener("contextmenu", this.blockContextMenu, { capture: true });
+    pendingArbiters.add(this);
     if (options.immediate) {
       this.activateNow();
       return;
@@ -100,6 +116,7 @@ export class TouchHoldArbiter {
 
   finish(): void {
     this.clearTimer();
+    pendingArbiters.delete(this);
     this.removePendingPointerListeners();
     window.removeEventListener("touchmove", this.blockActiveTouchMove, { capture: true });
     window.removeEventListener("contextmenu", this.blockContextMenu, { capture: true });
@@ -113,6 +130,7 @@ export class TouchHoldArbiter {
   private readonly activateNow = (): void => {
     const activate = this.activate;
     if (this.pointerId === null || !activate) return;
+    pendingArbiters.delete(this);
     this.clearTimer();
     this.removePendingPointerListeners();
     this.active = true;

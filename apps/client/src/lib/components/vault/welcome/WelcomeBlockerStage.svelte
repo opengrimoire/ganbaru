@@ -10,11 +10,13 @@
 
 <script lang="ts">
   import type { Snippet } from "svelte";
+  import WelcomeDefaultPalette from "./WelcomeDefaultPalette.svelte";
 
   /**
    * The layout of the distraction blocker's welcome scenes: a header above a laptop's browser and a phone. A wide canvas
    * shows both devices side by side; a narrow one moves the camera to the device that acts, as `pan` goes from 0 (the
-   * browser) to 1 (the phone).
+   * browser) to 1 (the phone). The devices show the default light or dark theme, not the active one, since they draw other
+   * apps; the header stays in the active theme.
    */
   let {
     width,
@@ -65,7 +67,11 @@
     style:width={`${phoneX + phoneW}px`}
     style:transform={`translateX(${-cameraX}px)`}
   >
-    <div class="absolute top-0 left-0" style:width={`${browserW}px`} style:height={`${bodyH}px`}>{@render browser(browserW)}</div>
-    <div class="absolute" style:left={`${phoneX}px`} style:top={`${(bodyH - phoneH) / 2}px`}>{@render phone(phoneW, phoneH)}</div>
+    <div class="absolute top-0 left-0" style:width={`${browserW}px`} style:height={`${bodyH}px`}>
+      <WelcomeDefaultPalette class="size-full">{@render browser(browserW)}</WelcomeDefaultPalette>
+    </div>
+    <div class="absolute" style:left={`${phoneX}px`} style:top={`${(bodyH - phoneH) / 2}px`}>
+      <WelcomeDefaultPalette>{@render phone(phoneW, phoneH)}</WelcomeDefaultPalette>
+    </div>
   </div>
 </div>

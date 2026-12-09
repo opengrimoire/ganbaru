@@ -723,8 +723,8 @@
           {/if}
         </div>
 
-        <div class="review-player-body min-w-0 flex-1">
-          <div class="review-player-info min-w-0">
+        <div class="min-w-0 flex-1">
+          <div class="min-w-0">
             <h2 class="truncate text-base font-semibold">{previewTitle}</h2>
             <p class="mt-0.5 truncate text-xs text-muted-foreground">{previewArtist}</p>
             {#if detail && (unboundRootId || detail.item.availability !== "available" || issue)}
@@ -736,7 +736,7 @@
             {/if}
           </div>
 
-          <div class="review-player-controls mt-4 flex items-center gap-3">
+          <div class="mt-4 flex items-center gap-3">
             <div class="min-w-0 flex-1 text-xs tabular-nums text-muted-foreground">
               <input type="range" min="0" max={reviewPlayerReady ? player.progressMax : previewDurationMs} value={reviewPlayerReady ? player.progressValue : 0} disabled={!reviewPlayerReady} oninput={(event) => { void player.seekToMs(Number(event.currentTarget.value)); }} class="music-seek-slider music-seek-slider-edge-aligned block" style={`--music-seek-progress: ${seekSliderProgress}; --music-seek-thumb-size: 1rem; --music-seek-track-height: 0.3rem;`} aria-label={t("music.seek")} />
               <div class="mt-1 flex justify-between">
@@ -856,10 +856,4 @@
     .review-audition { padding-block: 0.5rem; }
     .review-audition > :global(.aspect-video) { max-height: 7rem; }
   }
-  /* Compact: the cover matches the title and artist lines, and the progress row spans the full width below them. */
-  .review-compact .review-player { --review-cover-size: calc(2.5rem * var(--type-scale) + 0.125rem); display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; column-gap: 0.75rem; }
-  .review-compact .review-player-body { display: contents; }
-  .review-compact .review-media { height: var(--review-cover-size); width: var(--review-cover-size); border-radius: 0.5rem; }
-  .review-compact .review-media-youtube { width: calc(var(--review-cover-size) * 4 / 3); }
-  .review-compact .review-player-controls { grid-column: 1 / -1; margin-top: 0.75rem; }
 </style>

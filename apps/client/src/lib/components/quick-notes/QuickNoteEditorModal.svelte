@@ -1496,7 +1496,7 @@
         </div>
       {/if}
     {:else}
-      <footer class="flex min-h-12 shrink-0 flex-wrap items-center gap-0.5 px-2.5 py-2 sm:px-4">
+      <footer class="flex min-h-12 shrink-0 flex-wrap items-center gap-0.5 border-t border-current/10 px-2.5 py-2 sm:px-4">
         {#if !readOnly}
           {@render formattingButtons(toolbarButton, "bg-current/15")}
           <QuickNoteColorPicker {color} {background} {theme} onSelect={updateColor} onSelectBackground={updateBackground} buttonClass={toolbarButton} />

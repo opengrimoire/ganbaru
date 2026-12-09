@@ -27,13 +27,10 @@
   let presetEditor = $state<{ preset: MusicSoundscapePreset | null } | null>(null);
   let pendingPresetDelete = $state<MusicSoundscapePreset | null>(null);
   let {
-    addRequest = 0,
     onPlaybackStart = () => undefined,
   }: {
-    addRequest?: number;
     onPlaybackStart?: () => void;
   } = $props();
-  let handledAddRequest = $state(0);
 
   const generated = $derived(orderedGeneratedSounds(soundscape.definitions));
   const local = $derived(soundscape.definitions.filter((entry) => entry.sourceKind === "local-loop"));
@@ -85,13 +82,6 @@
       console.error("Could not save soundscape sound", error);
     }
   }
-
-  $effect(() => {
-    if (addRequest <= handledAddRequest) return;
-    handledAddRequest = addRequest;
-    presetEditor = null;
-    void addLoop();
-  });
 
   /** Plays a layer on its own, or stops it when it already plays. */
   function playLayer(definition: MusicSoundscapeDefinition): void {

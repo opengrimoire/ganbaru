@@ -109,7 +109,7 @@
   .builder-header-locked :global(*) { cursor: not-allowed !important; }
   .header-tab { color: var(--muted-foreground); transition: background-color 120ms ease, color 120ms ease; }
   .header-tab:hover { color: var(--foreground); }
-  .header-tab.active-tab { background: var(--background); color: var(--foreground); box-shadow: 0 1px 2px color-mix(in srgb, var(--foreground) 12%, transparent); }
+  .header-tab.active-tab { background: var(--background); color: var(--foreground) }
   .header-tab-badge { background: color-mix(in srgb, var(--primary) 14%, transparent); color: var(--foreground); }
   @container builder-header (width < 760px) {
     .header-tab:not(.active-tab) .header-tab-label, .header-tab:not(.active-tab) .header-tab-badge { display: none; }

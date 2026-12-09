@@ -1,6 +1,7 @@
 <script lang="ts">
   import ChevronLeft from "@lucide/svelte/icons/chevron-left";
   import ChevronRight from "@lucide/svelte/icons/chevron-right";
+  import RefreshCw from "@lucide/svelte/icons/refresh-cw";
   import { untrack } from "svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import type { LocalRootBinding, MusicItemListEntry } from "$lib/music/library/contracts";
@@ -31,6 +32,9 @@
     playbackActive = false,
     showLocationAction = true,
     onSelect,
+    onRefresh,
+    refreshDisabled = false,
+    refreshing = false,
     onTogglePlayback,
     onShowLocation,
     onSnooze,
@@ -48,6 +52,10 @@
     playbackActive?: boolean;
     showLocationAction?: boolean;
     onSelect: (nodeId: string | null) => void;
+    /** Refreshes the open source, or every source at the top level. */
+    onRefresh: () => void;
+    refreshDisabled?: boolean;
+    refreshing?: boolean;
     onTogglePlayback: (item: MusicItemListEntry) => void;
     onShowLocation: (item: MusicItemListEntry) => Promise<void>;
     onSnooze: (item: MusicItemListEntry, duration: MusicSnoozePreset, everywhere: boolean) => Promise<void>;
@@ -113,6 +121,7 @@
     <div class="flex shrink-0 items-center">
       <button type="button" onclick={() => step(-1)} disabled={!canGoBackInMusicSources(history)} class="source-history-button" aria-label={t("music.builder.sourcesBack")}><ChevronLeft size={16} /></button>
       <button type="button" onclick={() => step(1)} disabled={!canGoForwardInMusicSources(history)} class="source-history-button" aria-label={t("music.builder.sourcesForward")}><ChevronRight size={16} /></button>
+      <button type="button" onclick={onRefresh} disabled={refreshDisabled} class="source-history-button" aria-label={selectedNode ? t("music.builder.refresh") : t("music.builder.refreshAll")} title={selectedNode ? t("music.builder.refresh") : t("music.builder.refreshAll")}><RefreshCw size={15} class={refreshing ? "animate-spin motion-reduce:animate-none" : undefined} /></button>
     </div>
     <nav bind:this={pathList} onscroll={measurePathOverflow} class:overflow-start={pathOverflowStart} class:overflow-end={pathOverflowEnd} class="source-path flex min-w-0 flex-1 items-center gap-1 overflow-x-auto text-sm" aria-label={t("music.builder.sourceLocation")}>
       <button type="button" onclick={() => onSelect(null)} class="source-crumb" class:source-crumb-current={selectedNode === null} aria-current={selectedNode === null ? "page" : undefined}>{t("music.builder.allSources")}</button>

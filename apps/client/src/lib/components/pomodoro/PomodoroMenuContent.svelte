@@ -21,10 +21,13 @@
 
   let {
     includeMusic,
+    scheduledStart = false,
     onDismiss,
     onOpenMusic,
   }: {
     includeMusic: boolean;
+    /** Whether the menu offers an explicit start of a due Calendar session; desktop starts due sessions on its own, Android cannot. */
+    scheduledStart?: boolean;
     onDismiss: () => void;
     onOpenMusic: () => void;
   } = $props();
@@ -180,7 +183,7 @@
   <p class="px-2 py-1.5 text-panel-detail text-muted-foreground" data-focus-activity>{line}</p>
 {/each}
 
-{#if !isActive}
+{#if scheduledStart && !isActive}
   {#if confirmingStart}
     <p class="px-2 py-1.5 text-panel-detail text-foreground" role="status">
       {t("pomodoroNotification.startElsewhereQuestion")}

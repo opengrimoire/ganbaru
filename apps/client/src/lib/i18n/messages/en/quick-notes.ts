@@ -24,7 +24,7 @@ export const quickNotes = {
     updateFailed: "Could not save tag",
     moveFailed: "Could not move tag",
     color: "Tag color",
-    defaultColor: "Color for new notes",
+    defaultColor: "Color for new untagged notes",
     all: "All tags",
     hiddenCount: (count: number) => count === 1 ? "1 more tag" : `${count} more tags`,
     deleteConfirmTitle: (name: string) => `Delete tag ${name}?`,

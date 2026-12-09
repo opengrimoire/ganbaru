@@ -27,7 +27,7 @@ export const quickNotes = {
     updateFailed: "No se pudo guardar la etiqueta",
     moveFailed: "No se pudo mover la etiqueta",
     color: "Color de la etiqueta",
-    defaultColor: "Color de las notas nuevas",
+    defaultColor: "Color de las notas nuevas sin etiqueta",
     all: "Todas las etiquetas",
     hiddenCount: (count: number) => count === 1 ? "1 etiqueta más" : `${count} etiquetas más`,
     deleteConfirmTitle: (name: string) => `¿Eliminar la etiqueta ${name}?`,

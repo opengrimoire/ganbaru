@@ -24,6 +24,7 @@
   import { getSync } from "$lib/stores/sync.svelte";
   import { getSyncServerStatus } from "$lib/api/sync";
   import { networkAccessOpen, syncHalt } from "$lib/sync/halt";
+  import { getSyncAuthorityState } from "$lib/stores/sync-authority.svelte";
   import { syncCannotReachDevices, syncVersionHeadline, syncWarnings } from "$lib/sync/status";
   import { cn } from "$lib/utils";
   import { scrollEdgeFadeAction } from "$lib/utils/scroll-edge-fade";
@@ -223,6 +224,11 @@
   }
 
   $effect(() => sync.subscribe());
+  const authorityState = getSyncAuthorityState();
+  // Loading the enrolled devices while the vault syncs, not when the panel opens, lets it open with their real names.
+  $effect(() => {
+    if (sync.status.state !== "off") return authorityState.subscribe();
+  });
 
   onMount(() => {
     void refreshStatus();

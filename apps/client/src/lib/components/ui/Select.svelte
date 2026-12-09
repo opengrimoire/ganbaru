@@ -85,8 +85,8 @@
     disabled?: boolean;
     /** Keeps the final look of a control whose behavior is not implemented yet; see `control-unavailable`. */
     unavailable?: boolean;
-    /** `text` shows the value as underlined text in the surrounding font, for a choice inside a sentence or heading. */
-    appearance?: "default" | "quiet" | "text";
+    /** `soft` is a filled secondary button with its label and chevron centered, like panel footer actions. `text` shows the value as underlined text in the surrounding font, for a choice inside a sentence or heading. */
+    appearance?: "default" | "quiet" | "soft" | "text";
     class?: string;
     /** Label for an action picker that does not retain a selected value. */
     triggerLabel?: string;
@@ -102,7 +102,8 @@
     /** Native trigger metadata and focus/navigation handlers for labels and editable grids. */
     triggerProps?: Omit<HTMLButtonAttributes, "children" | "onclick" | "class" | "disabled">;
     /** Text size of the trigger and menu: compact for settings controls, collection to match collection tables and panels. */
-    textSize?: "compact" | "collection";
+    /** `inherit` takes the font size of the surrounding element, for a trigger sized like its neighbors. */
+    textSize?: "compact" | "collection" | "inherit";
     /** Weight of the trigger value: medium for settings controls, normal when it continues a sentence-like label row. */
     textWeight?: "medium" | "normal";
     /** Runs as the menu opens, for options the caller refreshes on demand. */
@@ -112,7 +113,7 @@
   } = $props();
 
   const { t } = getLocalization();
-  const textClass = $derived(textSize === "collection" ? "text-collection" : "text-[0.8rem]");
+  const textClass = $derived(textSize === "collection" ? "text-collection" : textSize === "inherit" ? "" : "text-[0.8rem]");
 
   const ESTIMATED_DROPDOWN_HEIGHT = 240;
   const DEFAULT_POPOVER_GEOMETRY: SelectPopoverGeometry = {
@@ -343,7 +344,9 @@
           textWeight === "medium" ? "font-medium" : "font-normal",
           unavailable && "control-unavailable",
           textClass,
-          appearance === "quiet"
+          appearance === "soft"
+            ? "h-8 justify-center rounded-lg bg-secondary px-2.5 hover:bg-accent disabled:opacity-45 disabled:hover:bg-secondary"
+            : appearance === "quiet"
             ? "justify-end px-1.5 hover:bg-accent/60 disabled:opacity-45 disabled:hover:bg-transparent"
             : "justify-between border border-border bg-transparent px-2.5 hover:bg-accent disabled:hover:bg-transparent",
         )}
@@ -351,7 +354,7 @@
       {#if appearance === "text"}
         <span style={current?.style}>{triggerLabel ?? current?.label ?? value}</span>
       {:else}
-        <span class={cn("flex min-w-0 flex-1 items-center gap-1.5", appearance === "quiet" && contentAlign === "end" && "justify-end text-right")}>
+        <span class={cn("flex min-w-0 items-center gap-1.5", appearance === "soft" ? "flex-initial" : "flex-1", appearance === "quiet" && contentAlign === "end" && "justify-end text-right")}>
           {#if leading && current}{@render leading(current.value)}{/if}
           <span class="truncate" style={current?.style}>{triggerLabel ?? current?.label ?? value}</span>
           {#if current?.badge}{@render optionBadge(current.badge)}{/if}

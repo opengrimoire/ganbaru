@@ -5,8 +5,7 @@
   import ListMusic from "@lucide/svelte/icons/list-music";
   import Pencil from "@lucide/svelte/icons/pencil";
   import Plus from "@lucide/svelte/icons/plus";
-  import Search from "@lucide/svelte/icons/search";
-  import X from "@lucide/svelte/icons/x";
+  import MusicBuilderSearchField from "./MusicBuilderSearchField.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import type { MusicDestinationState } from "$lib/music/library/controller.svelte";
   import type { MusicPlaylistSummary } from "$lib/music/library/contracts";
@@ -49,14 +48,11 @@
 
 <div class="flex min-h-0 flex-1 flex-col overflow-hidden">
   {#if destination.kind === "playlists" || destination.kind === "playlist"}
-    <div class="shrink-0 p-2">
-      <div class="field flex items-center gap-2 px-2.5">
-        <Search size={13} class="shrink-0 text-muted-foreground" />
-        <input data-builder-context-search value={state.search} oninput={(event) => onSearch(event.currentTarget.value)} type="search" aria-label={destination.kind === "playlist" ? t("music.builder.search") : t("music.builder.searchPlaylists")} placeholder={destination.kind === "playlist" ? t("music.builder.search") : t("music.builder.searchPlaylists")} class="field-bare text-[0.7rem]" />
-        {#if state.search}<button type="button" onclick={() => onSearch("")} class="grid h-6 w-6 place-items-center rounded-full text-muted-foreground hover:bg-background/60 hover:text-foreground" aria-label={t("music.builder.clearSearch")}><X size={12} /></button>{/if}
-        <button type="button" onclick={onCreatePlaylist} class="grid h-6 w-6 place-items-center rounded-full text-muted-foreground hover:bg-background/60 hover:text-foreground" aria-label={t("music.builder.newPlaylist")} title={t("music.builder.newPlaylist")}><Plus size={13} /></button>
-      </div>
-    </div>
+    <MusicBuilderSearchField value={state.search} label={destination.kind === "playlist" ? t("music.builder.search") : t("music.builder.searchPlaylists")} onInput={onSearch} inputAttributes={{ "data-builder-context-search": "" }}>
+      {#snippet actions()}
+        <button type="button" onclick={onCreatePlaylist} class="grid h-6 w-6 shrink-0 place-items-center rounded-full text-muted-foreground hover:bg-background/60 hover:text-foreground" aria-label={t("music.builder.newPlaylist")} title={t("music.builder.newPlaylist")}><Plus size={13} /></button>
+      {/snippet}
+    </MusicBuilderSearchField>
     <div class="min-h-0 flex-1 overflow-y-auto px-1.5 pb-2" data-music-scrollable="true">
       <button type="button" class:active-row={destination.kind === "playlists"} class="context-row" onclick={() => onNavigate({ kind: "playlists" })}><span class="context-icon"><ListMusic size={14} /></span><span class="min-w-0 flex-1 truncate">{t("music.builder.allPlaylists")}</span><span class="context-count">{playlists.length}</span></button>
       {#each orderedPlaylists as playlist (playlist.id)}
@@ -81,5 +77,5 @@
   .context-row:hover { background: color-mix(in srgb, var(--accent) 48%, transparent); }
   .active-row { background: color-mix(in srgb, var(--primary) 10%, transparent); }
   .context-icon { display: grid; height: 1.5rem; width: 1.5rem; flex: none; place-items: center; color: var(--muted-foreground); }
-  .context-count { flex: none; color: var(--muted-foreground); font-size: calc(0.58rem * var(--type-scale)); font-variant-numeric: tabular-nums; }
+  .context-count { flex: none; color: var(--muted-foreground); font-size: calc(0.6rem * var(--type-scale)); font-variant-numeric: tabular-nums; }
 </style>

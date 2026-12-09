@@ -210,7 +210,6 @@ export const music = {
     soundscapes: "Sonidos ambientales",
     search: "Buscar música",
     searchSources: "Buscar en fuentes",
-    clearSearch: "Borrar búsqueda",
     filters: "Filtros",
     sort: "Ordenar",
     group: "Agrupar",

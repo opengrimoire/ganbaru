@@ -79,12 +79,12 @@ describe("MusicReviewTree", () => {
     });
     await tick();
 
-    const ignoredToggle = target.querySelector<HTMLButtonElement>('button[aria-label="Hide ignored tracks"]');
+    const ignoredToggle = target.querySelector<HTMLButtonElement>('button[aria-label="Ignored tracks (shown)"]');
     const refresh = target.querySelector<HTMLButtonElement>('button[aria-label="Refresh local folders"]');
     expect(ignoredToggle?.nextElementSibling).toBe(refresh);
     expect(ignoredToggle?.getAttribute("aria-pressed")).toBe("true");
-    expect(ignoredToggle?.querySelector(".lucide-eye-off")).not.toBeNull();
-    expect(target.querySelector('[data-review-state="ignored"]')).not.toBeNull();
+    expect(ignoredToggle?.querySelector(".lucide-eye")).not.toBeNull();
+    expect(target.querySelector('[data-review-state="ignored"] .lucide-eye-off')).not.toBeNull();
     ignoredToggle?.click();
 
     expect(onShowIgnoredChange).toHaveBeenCalledWith(false);

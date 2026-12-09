@@ -439,8 +439,8 @@ export const music = {
     ignoreSelectionTitle: (count: number) => count === 1 ? "Ignore this selected track?" : `Ignore these ${count} tracks?`,
     ignoreSelectionDescription: "They will leave Review but remain in your playlists.",
     ignoreSelectionConfirm: "Ignore selection",
-    showIgnored: "Show ignored tracks",
-    hideIgnored: "Hide ignored tracks",
+    ignoredTracksShown: "Ignored tracks (shown)",
+    ignoredTracksHidden: "Ignored tracks (hidden)",
     later: "Later",
     markReviewed: "Reviewed",
     intendedUse: {

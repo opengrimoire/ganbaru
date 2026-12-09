@@ -3,7 +3,7 @@
   import Check from "@lucide/svelte/icons/check";
   import Eye from "@lucide/svelte/icons/eye";
   import EyeOff from "@lucide/svelte/icons/eye-off";
-  import Search from "@lucide/svelte/icons/search";
+  import MusicBuilderSearchField from "./MusicBuilderSearchField.svelte";
   import RefreshCw from "@lucide/svelte/icons/refresh-cw";
   import TriangleAlert from "@lucide/svelte/icons/triangle-alert";
   import { tick, untrack } from "svelte";
@@ -263,12 +263,6 @@
     return { destroy: () => observer.disconnect() };
   }
 
-  function handleSearchKeydown(event: KeyboardEvent): void {
-    if (event.key !== "Escape" || !searching) return;
-    event.preventDefault();
-    search = "";
-  }
-
   $effect(() => {
     if (scrollNode && Math.abs(scrollNode.scrollTop - scrollTop) > 1) scrollNode.scrollTop = scrollTop;
   });
@@ -285,17 +279,15 @@
 </script>
 
 <section class="review-tree flex min-h-0 flex-1 flex-col" aria-label={t("music.builder.reviewFolders")}>
-  <div class="shrink-0 p-2">
-    <div class="field flex items-center gap-2 px-2.5">
-      <Search size={13} class="shrink-0 text-muted-foreground" />
-      <input bind:value={search} onkeydown={handleSearchKeydown} type="text" inputmode="search" enterkeyhint="search" autocomplete="off" aria-label={t("music.builder.searchReviewTree")} placeholder={t("music.builder.searchReviewTree")} class="field-bare text-[0.7rem]" />
+  <MusicBuilderSearchField value={search} label={t("music.builder.searchReviewTree")} onInput={(value) => search = value}>
+    {#snippet actions()}
       {#if searching}
         <span class="shrink-0 text-[0.6rem] tabular-nums text-muted-foreground" aria-live="polite" aria-label={t("music.builder.reviewSearchMatchCount", searchResult.matchCount)} title={t("music.builder.reviewSearchMatchCount", searchResult.matchCount)}>{searchResult.matchCount}</span>
       {/if}
       <button type="button" onclick={() => onShowIgnoredChange(!showIgnored)} class={cn("grid h-6 w-6 shrink-0 place-items-center rounded-full text-muted-foreground hover:bg-background/60 hover:text-foreground", showIgnored && "bg-background/60 text-foreground")} aria-label={showIgnored ? t("music.builder.hideIgnored") : t("music.builder.showIgnored")} title={showIgnored ? t("music.builder.hideIgnored") : t("music.builder.showIgnored")} aria-pressed={showIgnored}>{#if showIgnored}<EyeOff size={12} />{:else}<Eye size={12} />{/if}</button>
       <button type="button" onclick={onRefresh} disabled={!canRefresh || refreshing} class="grid h-6 w-6 shrink-0 place-items-center rounded-full text-muted-foreground hover:bg-background/60 hover:text-foreground disabled:opacity-40" aria-label={refreshing ? t("music.builder.refreshing") : t("music.builder.refreshLocalFolders")} title={refreshing ? t("music.builder.refreshing") : t("music.builder.refreshLocalFolders")}><RefreshCw class={cn(refreshing && "animate-spin motion-reduce:animate-none")} size={12} /></button>
-    </div>
-  </div>
+    {/snippet}
+  </MusicBuilderSearchField>
 
   {#if issueCount > 0}
     <button type="button" onclick={onOpenIssues} class="mx-2 mb-1 flex h-7 shrink-0 items-center gap-2 rounded-lg px-2 text-left hover:bg-accent/55" aria-label={t("music.builder.reviewIssuesCount", issueCount)}>

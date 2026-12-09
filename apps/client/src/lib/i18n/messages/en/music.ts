@@ -207,7 +207,6 @@ export const music = {
     soundscapes: "Soundscapes",
     search: "Search music",
     searchSources: "Search sources",
-    clearSearch: "Clear search",
     filters: "Filters",
     sort: "Sort",
     group: "Group",

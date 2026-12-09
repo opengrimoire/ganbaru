@@ -1,7 +1,7 @@
 <script lang="ts">
   import ChevronRight from "@lucide/svelte/icons/chevron-right";
-  import Search from "@lucide/svelte/icons/search";
-  import X from "@lucide/svelte/icons/x";
+  import MusicBuilderSearchField from "./MusicBuilderSearchField.svelte";
+  import { formatNumber } from "$lib/i18n/formatters";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import type { MusicSourceBrowserNode } from "$lib/music/sources/browser";
   import { cn } from "$lib/utils";
@@ -21,7 +21,8 @@
     depth: number;
   }
 
-  const { t } = getLocalization();
+  const localization = getLocalization();
+  const { t } = localization;
   let search = $state("");
   let collapsedIds = $state<Set<string>>(new Set());
   const query = $derived(search.trim().toLocaleLowerCase());
@@ -58,19 +59,13 @@
 </script>
 
 <section class="flex min-h-0 flex-1 flex-col" aria-label={t("music.builder.sources")}>
-  <div class="shrink-0 p-2">
-    <div class="field flex items-center gap-2 px-2.5">
-      <Search size={13} class="shrink-0 text-muted-foreground" />
-      <input bind:value={search} type="search" autocomplete="off" aria-label={t("music.builder.searchSources")} placeholder={t("music.builder.searchSources")} class="field-bare text-[0.7rem]" />
-      {#if search}<button type="button" onclick={() => search = ""} class="grid h-6 w-6 place-items-center rounded-full text-muted-foreground hover:bg-background/60 hover:text-foreground" aria-label={t("music.builder.clearSearch")}><X size={12} /></button>{/if}
-    </div>
-  </div>
+  <MusicBuilderSearchField value={search} label={t("music.builder.searchSources")} onInput={(value) => search = value} />
 
   <div class="min-h-0 flex-1 overflow-y-auto px-1.5 pb-2" data-music-scrollable="true">
     <button type="button" class={cn("source-row", selectedNodeId === null && "active-row")} onclick={() => onSelect(null)}>
       <span class="w-7 shrink-0"></span>
       <span class="min-w-0 flex-1 truncate text-[0.68rem] font-medium">{t("music.builder.allSources")}</span>
-      <span class="source-count">{nodes.reduce((total, node) => total + node.itemIds.length, 0)}</span>
+      <span class="source-count">{formatNumber(localization.locale, nodes.reduce((total, node) => total + node.itemIds.length, 0))}</span>
     </button>
     {#each rows as row (row.node.id)}
       <div class={cn("source-row group", selectedNodeId === row.node.id && "active-row")} style={`padding-left: ${row.depth * 0.75 + 0.2}rem`}>
@@ -82,7 +77,7 @@
         <button type="button" onclick={() => onSelect(row.node.id)} class="absolute inset-0 rounded-lg focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring" aria-current={selectedNodeId === row.node.id ? "page" : undefined}><span class="sr-only">{row.node.name}</span></button>
         <span class="pointer-events-none min-w-0 flex-1 truncate text-[0.68rem]" class:font-medium={row.node.kind !== "folder"}>{row.node.name}</span>
         {#if row.node.issueCount > 0}<span class="pointer-events-none h-1.5 w-1.5 shrink-0 rounded-full bg-destructive" aria-hidden="true"></span>{/if}
-        <span class="source-count pointer-events-none">{row.node.itemIds.length}</span>
+        <span class="source-count pointer-events-none">{formatNumber(localization.locale, row.node.itemIds.length)}</span>
       </div>
     {/each}
   </div>
@@ -92,5 +87,5 @@
   .source-row { position: relative; display: flex; height: 2rem; width: 100%; min-width: 0; align-items: center; gap: 0.35rem; border-radius: 0.5rem; padding-right: 0.45rem; color: var(--foreground); text-align: left; }
   .source-row:hover { background: color-mix(in srgb, var(--accent) 48%, transparent); }
   .active-row { background: color-mix(in srgb, var(--primary) 10%, transparent); }
-  .source-count { flex: none; color: var(--muted-foreground); font-size: calc(0.58rem * var(--type-scale)); font-variant-numeric: tabular-nums; }
+  .source-count { flex: none; color: var(--muted-foreground); font-size: calc(0.6rem * var(--type-scale)); font-variant-numeric: tabular-nums; }
 </style>

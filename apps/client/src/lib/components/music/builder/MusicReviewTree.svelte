@@ -342,5 +342,4 @@
     {/each}
     <div style={`height: ${windowed.bottomSpacer}px`} aria-hidden="true"></div>
   </div>
-
-</style>
+</section>

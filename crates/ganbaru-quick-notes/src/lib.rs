@@ -520,10 +520,12 @@ pub async fn purge_expired_trash(pool: &SqlitePool) -> Result<QuickNotesTrashPur
     })
 }
 
+/// Builds an FTS5 query that needs every typed word, each matched as a word prefix in the title
+/// or the body, so a note shows up while its words are still being typed.
 fn fts_query(query: &str) -> String {
     query
         .split_whitespace()
-        .map(|term| format!("\"{}\"", term.replace('"', "\"\"")))
+        .map(|term| format!("\"{}\"*", term.replace('"', "\"\"")))
         .collect::<Vec<_>>()
         .join(" AND ")
 }

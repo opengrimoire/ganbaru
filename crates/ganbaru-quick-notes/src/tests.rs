@@ -1412,3 +1412,19 @@ fn synced_recordings_must_be_audio_of_their_referenced_type() {
     assert!(refused.unwrap_err().contains("not a supported recording"));
     std::fs::remove_dir_all(vault).unwrap();
 }
+
+#[test]
+fn search_matches_word_prefixes_in_the_title_and_the_body() {
+    block_on(async {
+        let pool = pool().await;
+        create(&pool, "groceries", "milk and bread").await;
+        create(&pool, "ideas", "creación de valor").await;
+
+        assert_eq!(search_ids(&pool, "groc").await, vec!["groceries"]);
+        assert_eq!(search_ids(&pool, "brea").await, vec!["groceries"]);
+        assert_eq!(search_ids(&pool, "crea val").await, vec!["ideas"]);
+        assert_eq!(search_ids(&pool, "creacion").await, vec!["ideas"]);
+        assert!(search_ids(&pool, "roceries").await.is_empty());
+        assert_eq!(search_ids(&pool, "\"groc\" milk").await, vec!["groceries"]);
+    });
+}

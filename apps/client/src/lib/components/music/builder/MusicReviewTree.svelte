@@ -22,10 +22,12 @@
     searchMusicReviewTree,
     type MusicReviewTreeNode,
   } from "$lib/music/review/tree";
+  import { musicVirtualWindow } from "$lib/music/builder/virtual-window";
   import { cn } from "$lib/utils";
 
   let {
     items,
+    tree: sharedTree,
     totalCount,
     activeItemId,
     onActivate,
@@ -43,6 +45,8 @@
     onViewStateChange = () => undefined,
   }: {
     items: MusicItemListEntry[];
+    /** Review tree of `items` when the parent already built it, so large libraries are projected once. */
+    tree?: MusicReviewTreeNode[];
     totalCount: number;
     activeItemId: string | null;
     onActivate: (itemId: string) => void;
@@ -71,7 +75,7 @@
   let scrollTop = $state(untrack(() => viewState.scrollTop));
   let scrollNode = $state<HTMLElement | null>(null);
   let revealGeneration = 0;
-  const tree = $derived(buildMusicReviewTree(items));
+  const tree = $derived(sharedTree ?? buildMusicReviewTree(items));
   const expandedIds = $derived(new Set([...musicReviewTreeFolderIds(tree)]
     .filter((folderId) => !explicitlyCollapsedIds.has(folderId))));
   const searching = $derived(search.trim().length > 0);
@@ -84,6 +88,11 @@
     ? collapseMusicReviewTreeRows(searchResult.rows, searchCollapsedIds)
     : flattenMusicReviewTree(tree, expandedIds));
   const folderSelectionReady = $derived(items.length >= totalCount);
+  let viewportHeight = $state(0);
+  /** Row height in pixels, measured from the root font size because rows are a fixed 2rem tall. */
+  let rowHeight = $state(32);
+  const windowed = $derived(musicVirtualWindow({ count: rows.length, scrollTop, viewportHeight, rowHeight, overscan: 8 }));
+  const visibleRows = $derived(rows.slice(windowed.startIndex, windowed.endIndex));
 
   $effect(() => {
     const validIds = new Set(items.map((item) => item.id));
@@ -127,17 +136,14 @@
   async function revealActiveItem(itemId: string): Promise<void> {
     const generation = ++revealGeneration;
     await tick();
-    if (generation !== revealGeneration || !scrollNode || activeItemId !== itemId) return;
-    const row = [...scrollNode.querySelectorAll<HTMLElement>("[data-review-item-id]")]
-      .find((candidate) => candidate.dataset.reviewItemId === itemId);
-    if (!row) return;
-    const viewport = scrollNode.getBoundingClientRect();
-    const rowBounds = row.getBoundingClientRect();
+    if (generation !== revealGeneration || !scrollNode || activeItemId !== itemId || scrollNode.clientHeight <= 0) return;
+    const index = rows.findIndex((row) => row.kind === "item" && row.item.id === itemId);
+    if (index < 0) return;
     const target = musicReviewTreeRevealScrollTop(
       scrollNode.scrollTop,
       scrollNode.clientHeight,
-      rowBounds.top - viewport.top,
-      rowBounds.height,
+      index * rowHeight - scrollNode.scrollTop,
+      rowHeight,
     );
     if (target === null) return;
     const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -228,6 +234,19 @@
     selectedIds = next;
   }
 
+  /** Tracks the viewport height and row size so only the rows in view are rendered. */
+  function measureViewport(node: HTMLElement): { destroy: () => void } {
+    const update = (): void => {
+      viewportHeight = node.clientHeight;
+      const rootFontSize = Number.parseFloat(getComputedStyle(document.documentElement).fontSize);
+      if (Number.isFinite(rootFontSize) && rootFontSize > 0) rowHeight = rootFontSize * 2;
+    };
+    const observer = new ResizeObserver(update);
+    observer.observe(node);
+    update();
+    return { destroy: () => observer.disconnect() };
+  }
+
   function handleSearchKeydown(event: KeyboardEvent): void {
     if (event.key !== "Escape" || !searching) return;
     event.preventDefault();
@@ -271,11 +290,12 @@
     </button>
   {/if}
 
-  <div bind:this={scrollNode} onscroll={(event) => scrollTop = event.currentTarget.scrollTop} class="min-h-0 flex-1 overflow-y-auto px-1.5 pb-2" data-music-scrollable="true">
+  <div bind:this={scrollNode} use:measureViewport onscroll={(event) => scrollTop = event.currentTarget.scrollTop} class="min-h-0 flex-1 overflow-y-auto px-1.5 pb-2 [scrollbar-gutter:stable]" data-music-scrollable="true">
     {#if searching && rows.length === 0}
       <p class="px-3 py-6 text-center text-[0.68rem] text-muted-foreground">{t("music.builder.noReviewSearchMatches")}</p>
     {/if}
-    {#each rows as row (row.kind === "folder" ? row.node.id : row.item.id)}
+    <div style={`height: ${windowed.topSpacer}px`} aria-hidden="true"></div>
+    {#each visibleRows as row (row.kind === "folder" ? row.node.id : row.item.id)}
       {#if row.kind === "folder"}
         {@const checked = isFolderChecked(row.node)}
         {@const visibleItemIds = visibleFolderItemIds(row.node)}
@@ -312,6 +332,7 @@
         </div>
       {/if}
     {/each}
+    <div style={`height: ${windowed.bottomSpacer}px`} aria-hidden="true"></div>
   </div>
 
 </section>

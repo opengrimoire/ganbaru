@@ -56,12 +56,12 @@ describe("music review tree", () => {
     reviewedRootItem.reviewState = "reviewed";
     const items = [deepItem, rootItem, reviewedRootItem];
 
-    expect(musicReviewTreeItemIds(items)).toEqual([
+    expect(musicReviewTreeItemIds(buildMusicReviewTree(items))).toEqual([
       "alpha-reviewed",
       "brown-noise",
       "dogfight",
     ]);
-    expect(firstMusicReviewTreeItemId(items)).toBe("brown-noise");
+    expect(firstMusicReviewTreeItemId(buildMusicReviewTree(items))).toBe("brown-noise");
   });
 
   it("finds the next pending item while wrapping around reviewed and session-skipped tracks", () => {
@@ -70,9 +70,9 @@ describe("music review tree", () => {
     const third = item("third", "third.flac");
     second.reviewState = "reviewed";
 
-    expect(nextPendingMusicReviewTreeItemId([first, second, third], "first", new Set(["third"]))).toBe("first");
-    expect(nextPendingMusicReviewTreeItemId([first, second, third], "first", new Set(["first", "third"]))).toBeNull();
-    expect(nextPendingMusicReviewTreeItemId([first, second, third], "third", new Set())).toBe("first");
+    expect(nextPendingMusicReviewTreeItemId(buildMusicReviewTree([first, second, third]), "first", new Set(["third"]))).toBe("first");
+    expect(nextPendingMusicReviewTreeItemId(buildMusicReviewTree([first, second, third]), "first", new Set(["first", "third"]))).toBeNull();
+    expect(nextPendingMusicReviewTreeItemId(buildMusicReviewTree([first, second, third]), "third", new Set())).toBe("first");
   });
 
   it("continues after a grouped selection without returning to one of its tracks", () => {
@@ -81,8 +81,8 @@ describe("music review tree", () => {
       item("two", "Album/two.flac"),
       item("three", "Other/three.flac"),
     ];
-    expect(nextPendingMusicReviewSelectionItemId(items, new Set(["one", "two"]))).toBe("three");
-    expect(nextPendingMusicReviewSelectionItemId(items, new Set(["one", "two", "three"]))).toBeNull();
+    expect(nextPendingMusicReviewSelectionItemId(buildMusicReviewTree(items), new Set(["one", "two"]))).toBe("three");
+    expect(nextPendingMusicReviewSelectionItemId(buildMusicReviewTree(items), new Set(["one", "two", "three"]))).toBeNull();
   });
 
   it("keeps visible active rows still and centers rows outside the tree viewport", () => {

@@ -39,6 +39,7 @@
     parseMusicReviewAutoplay,
   } from "$lib/music/review";
   import {
+    buildMusicReviewTree,
     firstMusicReviewTreeItemId,
     musicUnreviewedItemCount,
     musicReviewTreeItemIds,
@@ -191,6 +192,8 @@
   const isPlaylistDestination = $derived(destination.kind === "playlist");
   const reviewItems = $derived(library.currentWindow.items.filter((item) =>
     showIgnoredReviewItems || item.reviewState !== "ignored"));
+  /** Built once per item change and shared by the Review tree and workspace. */
+  const reviewTree = $derived(buildMusicReviewTree(reviewItems));
   const issueCount = $derived(library.issues.length);
   const allLibraryItems = $derived(library.windows.review?.items ?? []);
   const reviewCount = $derived(musicUnreviewedItemCount(allLibraryItems));
@@ -222,7 +225,7 @@
   const selectedSourceQueueName = $derived(selectedSourceNode?.name ?? t("music.builder.allSources"));
   const sourceRenameNode = $derived(findMusicSourceBrowserNode(sourceBrowserNodes, sourceRenameNodeId));
   const reviewIssueItemIds = $derived(new Set(library.issues.flatMap((issue) => issue.itemId ? [issue.itemId] : [])));
-  const activeReviewItemId = $derived(library.selectedItem?.id ?? firstMusicReviewTreeItemId(reviewItems));
+  const activeReviewItemId = $derived(library.selectedItem?.id ?? firstMusicReviewTreeItemId(reviewTree));
   const activeReviewIssue = $derived(activeReviewItemId
     ? library.issues.find((issue) => issue.itemId === activeReviewItemId && issue.actionRequired)
       ?? library.issues.find((issue) => issue.itemId === activeReviewItemId)
@@ -317,12 +320,12 @@
       const fullyLoaded = await library.loadAllCurrentItems();
       if (generation !== firstUseFinalizationGeneration || vaultId !== library.vaultId) return;
       if (!fullyLoaded) throw library.loadMoreError ?? new Error("The prepared review list could not be completed.");
-      const itemId = firstMusicReviewTreeItemId(reviewItems);
+      const itemId = firstMusicReviewTreeItemId(reviewTree);
       if (itemId) {
         library.selectItem(itemId);
         const selected = await inspector.select(itemId);
         if (!selected || generation !== firstUseFinalizationGeneration || vaultId !== library.vaultId) return;
-        const orderedIds = musicReviewTreeItemIds(reviewItems);
+        const orderedIds = musicReviewTreeItemIds(reviewTree);
         const itemIndex = orderedIds.indexOf(itemId);
         const nearbyIds = orderedIds.slice(Math.max(0, itemIndex - 1), itemIndex + 4);
         const details = await inspector.prefetch(nearbyIds);
@@ -1081,6 +1084,7 @@
           {:else}
             <MusicReviewTree
               items={reviewItems}
+              tree={reviewTree}
               totalCount={reviewItems.length}
               activeItemId={reviewTreeViewState.selectedItemIds.length > 0 ? null : library.selectedItem?.id ?? null}
               onActivate={activateReviewItem}
@@ -1222,7 +1226,7 @@
             {/if}
           </div>
         {:else}
-          <MusicReviewWorkspace items={reviewItems} totalCount={reviewItems.length} {library} {inspector} {sources} {audition} {review} {bulk} {active} selectedItemIds={reviewTreeViewState.selectedItemIds} selectedFolderIds={reviewTreeViewState.selectedFolderIds} onClearSelection={clearReviewSelection} autoplay={reviewAutoplay} onAutoplayChange={setReviewAutoplay} onOpenPlayer={openPlayerFromBuilder} compactPlayerLabel={mobilePresentation} showPanelButton={layout.contextPanelPresentation === "sheet"} onOpenPanel={() => contextViewState.contextPanelOpen = true} onEditPlaylist={(playlistId) => { void openPlaylistManagementSurface(playlistId, "edit"); }} onDeletePlaylist={(playlistId) => { void openPlaylistManagementSurface(playlistId, "delete"); }} onReorderPlaylists={reorderPlaylistSummaries} issue={activeReviewIssue} repairAvailable={activeReviewIssue ? canRepairIssue(activeReviewIssue) : false} onRepairIssue={repairIssue} onChooseFolder={chooseRootFolder} bind:viewState={reviewWorkspaceViewState} />
+          <MusicReviewWorkspace items={reviewItems} tree={reviewTree} totalCount={reviewItems.length} {library} {inspector} {sources} {audition} {review} {bulk} {active} selectedItemIds={reviewTreeViewState.selectedItemIds} selectedFolderIds={reviewTreeViewState.selectedFolderIds} onClearSelection={clearReviewSelection} autoplay={reviewAutoplay} onAutoplayChange={setReviewAutoplay} onOpenPlayer={openPlayerFromBuilder} compactPlayerLabel={mobilePresentation} showPanelButton={layout.contextPanelPresentation === "sheet"} onOpenPanel={() => contextViewState.contextPanelOpen = true} onEditPlaylist={(playlistId) => { void openPlaylistManagementSurface(playlistId, "edit"); }} onDeletePlaylist={(playlistId) => { void openPlaylistManagementSurface(playlistId, "delete"); }} onReorderPlaylists={reorderPlaylistSummaries} issue={activeReviewIssue} repairAvailable={activeReviewIssue ? canRepairIssue(activeReviewIssue) : false} onRepairIssue={repairIssue} onChooseFolder={chooseRootFolder} bind:viewState={reviewWorkspaceViewState} />
         {/if}
       {:else if playlistManagementOpen && (destination.kind === "playlists" || destination.kind === "playlist")}
         <div class="min-h-0 flex-1 overflow-y-auto p-3" data-music-scrollable="true"><MusicPlaylistManager bind:this={playlistManager} bind:actionsDisabled={playlistManagerActionsDisabled} playlists={library.playlistSummaries} onEdit={(playlistId) => { void openPlaylistManagementSurface(playlistId, "edit"); }} onDelete={(playlistId) => { void openPlaylistManagementSurface(playlistId, "delete"); }} onReorder={reorderPlaylistSummaries} onDone={() => playlistManagementOpen = false} showHeader={false} /></div>

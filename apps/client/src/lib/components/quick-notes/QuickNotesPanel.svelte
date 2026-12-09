@@ -240,6 +240,20 @@
     renderedCollection = nextCollection;
   }
 
+  /** The tag view Archive or Trash was opened from, which pressing the same button again returns to. */
+  let tagBeforeCollection = $state<string | null>(null);
+
+  /** Opens Archive or Trash, or returns to the view it was opened from when it is already showing. */
+  function toggleCollection(next: Exclude<QuickNotesCollection, "active">): void {
+    if (collection === next) {
+      const previous = tagBeforeCollection;
+      selectTag(previous !== null && tags.some((tag) => tag.id === previous) ? previous : null);
+      return;
+    }
+    if (collection === "active") tagBeforeCollection = selectedTagId;
+    selectCollection(next);
+  }
+
   function selectCollection(next: QuickNotesCollection): void {
     if (collection === next && selectedTagId === null) return;
     clearSelection();
@@ -895,7 +909,7 @@
     {/snippet}
     <div class={mobileLayout ? "flex min-w-0 flex-col gap-1" : "flex min-w-0 items-center gap-1"}>
       {#if !mobileLayout}{@render tagBar()}{/if}
-      <div class={mobileLayout ? "flex min-h-12 w-full min-w-0 items-center justify-end gap-1" : "ml-auto flex shrink-0 items-center gap-1"} role="group" aria-label={t("quickNotes.title")}>
+      <div class={mobileLayout ? "flex min-h-12 w-full min-w-0 items-center gap-1" : "ml-auto flex shrink-0 items-center gap-1"} role="group" aria-label={t("quickNotes.title")}>
         {#if searchOpen}
           <div class={mobileLayout ? "relative min-w-0 flex-1" : "relative w-24 sm:w-48"}>
             <Search class={mobileLayout ? "pointer-events-none absolute left-3 top-1/2 size-5 -translate-y-1/2 text-muted-foreground" : "pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground"} strokeWidth={1.5} />
@@ -920,22 +934,24 @@
             onclick={() => void openSearch()}
           ><Search class={mobileLayout ? "size-5" : "size-3.5"} strokeWidth={1.5} /></button>
         {/if}
-        <QuickNoteTagManager
-          tagCount={tags.length}
-          usedColors={tags.map((tag) => tag.color)}
-          defaultColor={preferences.quickNotesDefaultColor}
-          theme={theme.current}
-          onCreate={createTag}
-          {mobileLayout}
-          buttonClass={compactHeaderButton}
-        />
+        {#if !mobileLayout || collection === "active"}
+          <QuickNoteTagManager
+            tagCount={tags.length}
+            usedColors={tags.map((tag) => tag.color)}
+            defaultColor={preferences.quickNotesDefaultColor}
+            theme={theme.current}
+            onCreate={createTag}
+            {mobileLayout}
+            buttonClass={compactHeaderButton}
+          />
+        {/if}
         <button
           type="button"
           aria-pressed={collection === "archive"}
           aria-label={t("quickNotes.collection.archive")}
           title={t("quickNotes.collection.archive")}
           class={`${compactHeaderButton} ${collection === "archive" ? "bg-accent" : ""}`}
-          onclick={() => selectCollection("archive")}
+          onclick={() => toggleCollection("archive")}
         ><Archive class={mobileLayout ? "size-5" : "size-3.5"} strokeWidth={1.5} /></button>
         <button
           type="button"
@@ -943,18 +959,18 @@
           aria-label={t("quickNotes.collection.trash")}
           title={t("quickNotes.collection.trash")}
           class={`${compactHeaderButton} ${collection === "trash" ? "bg-accent" : ""}`}
-          onclick={() => selectCollection("trash")}
+          onclick={() => toggleCollection("trash")}
         ><Trash2 class={mobileLayout ? "size-5" : "size-3.5"} strokeWidth={1.5} /></button>
         <button
           type="button"
-          class={compactHeaderButton}
+          class={`${compactHeaderButton} ${mobileLayout ? "ml-auto" : ""}`}
           aria-label={t("common.close")}
           title={t("common.close")}
           onclick={onClose}
         ><X class={mobileLayout ? "size-5" : "size-4"} strokeWidth={1.5} /></button>
       </div>
-      <!-- On phones the title row comes first and the tags sit under it. -->
-      {#if mobileLayout}{@render tagBar()}{/if}
+      <!-- On phones the tags sit under the buttons, and only in the notes view, since Archive and Trash do not filter by tag. -->
+      {#if mobileLayout && collection === "active"}{@render tagBar()}{/if}
     </div>
   </header>
 

@@ -31,7 +31,7 @@ describe("MusicBuilderToolbar", () => {
 
     const button = target.querySelector<HTMLButtonElement>("[data-music-focus-key='builder:back-to-player']");
     expect(button?.textContent?.trim()).toBe("Return");
-    expect(button?.getAttribute("aria-label")).toBe("Return to music player");
+    expect(button?.getAttribute("aria-label")).toBe("Return to player");
     button?.click();
     expect(onOpenPlayer).toHaveBeenCalledOnce();
   });

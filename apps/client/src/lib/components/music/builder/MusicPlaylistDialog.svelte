@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { overflowTooltip } from "$lib/utils/overflow-tooltip";
   import { onMount } from "svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
@@ -134,7 +135,7 @@
           {#if controller.deleteImpact.assignments.length > 0}
             <div class="mt-3 max-h-32 divide-y divide-border overflow-y-auto border-y border-border" data-music-scrollable="true">
               {#each controller.deleteImpact.assignments as assignment (`${assignment.kind}:${assignment.id}`)}
-                <div class="flex min-w-0 items-center gap-2 py-2 text-xs"><span class="shrink-0 text-muted-foreground">{t(`music.builder.assignmentKind.${assignment.kind}`)}</span><span class="min-w-0 flex-1 truncate" title={assignment.label}>{assignment.label || assignment.id}</span></div>
+                <div class="flex min-w-0 items-center gap-2 py-2 text-xs"><span class="shrink-0 text-muted-foreground">{t(`music.builder.assignmentKind.${assignment.kind}`)}</span><span class="min-w-0 flex-1 truncate" use:overflowTooltip={assignment.label || assignment.id}>{assignment.label || assignment.id}</span></div>
               {/each}
             </div>
           {/if}

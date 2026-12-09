@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { overflowTooltip } from "$lib/utils/overflow-tooltip";
   import { onDestroy, onMount, tick } from "svelte";
   import Check from "@lucide/svelte/icons/check";
   import ArrowLeft from "@lucide/svelte/icons/arrow-left";
@@ -1183,7 +1184,7 @@
                   ? t("music.builder.preparingMusicFolder")
                   : t("music.builder.loading")}
               </h1>
-              {#if sources.preparingDefaultFolderPath}<p class="mx-auto mt-2 max-w-md truncate text-xs text-muted-foreground" title={sources.preparingDefaultFolderPath}>{sources.preparingDefaultFolderPath}</p>{/if}
+              {#if sources.preparingDefaultFolderPath}<p class="mx-auto mt-2 max-w-md truncate text-xs text-muted-foreground" use:overflowTooltip={sources.preparingDefaultFolderPath}>{sources.preparingDefaultFolderPath}</p>{/if}
               {#if firstUseRefreshProgress}
                 <div class="mx-auto mt-5 max-w-sm">
                   <div class="h-1 overflow-hidden rounded-full bg-secondary"><div class="h-full rounded-full bg-primary transition-[width] motion-reduce:transition-none" style={`width: ${firstUseRefreshProgress.progress && firstUseRefreshProgress.progress.discoveredCount > 0 ? Math.min(96, Math.max(8, firstUseRefreshProgress.progress.processedCount / firstUseRefreshProgress.progress.discoveredCount * 100)) : 8}%`}></div></div>

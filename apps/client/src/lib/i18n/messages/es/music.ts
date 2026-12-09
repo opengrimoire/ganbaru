@@ -17,7 +17,7 @@ export const music = {
   title: "Música",
   removeSnooze: "Dejar de posponer",
   playlistBuilder: "Editor de playlists",
-  backToPlayer: "Volver al reproductor de música",
+  backToPlayer: "Volver al reproductor",
   returnToPlayerShort: "Volver",
   mediaPlayer: "Reproductor multimedia",
   launcher: {

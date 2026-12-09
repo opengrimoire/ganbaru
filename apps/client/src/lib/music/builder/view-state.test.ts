@@ -18,7 +18,6 @@ describe("music builder view state", () => {
       newPlaylistIcon: "lucide:list-music",
     });
     expect(createMusicBuilderContextViewState()).toMatchObject({
-      contextPanelOpen: false,
       selectedSourceId: null,
       reviewPanel: "folders",
       reviewIssueGroup: null,

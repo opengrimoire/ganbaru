@@ -1316,7 +1316,8 @@
 </section>
 
 <style>
-  .builder-root { container-type: size; }
+  /* Review lists (the tree and the playlist checklist) read a step below panel text, since they hold many dense rows. */
+  .builder-root { container-type: size; --review-list-font-size: calc(var(--panel-font-size) * 0.9375); }
   .builder-root :global(input),
   .builder-root :global(textarea),
   .builder-root :global([contenteditable="true"]) { user-select: text; }

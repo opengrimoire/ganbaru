@@ -890,7 +890,7 @@
   tabindex="-1"
   data-app-shortcuts="ignore"
 >
-  <header class={mobileLayout ? "shrink-0 px-2 pb-2 pt-2" : "shrink-0 px-3 pb-1.5 pt-3 sm:px-4"}>
+  <header class={mobileLayout ? "shrink-0 px-3 pb-2 pt-2" : "shrink-0 px-3 pb-1.5 pt-3 sm:px-4"}>
     {#snippet tagBar()}
       <QuickNoteTagBar
         {tags}

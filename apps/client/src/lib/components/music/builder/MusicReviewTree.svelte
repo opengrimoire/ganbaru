@@ -282,7 +282,7 @@
   <MusicBuilderSearchField value={search} label={t("music.builder.searchReviewTree")} onInput={(value) => search = value}>
     {#snippet actions()}
       {#if searching}
-        <span class="shrink-0 text-xs tabular-nums text-muted-foreground" aria-live="polite" aria-label={t("music.builder.reviewSearchMatchCount", searchResult.matchCount)} title={t("music.builder.reviewSearchMatchCount", searchResult.matchCount)}>{searchResult.matchCount}</span>
+        <span class="shrink-0 text-panel-detail tabular-nums text-muted-foreground" aria-live="polite" aria-label={t("music.builder.reviewSearchMatchCount", searchResult.matchCount)} title={t("music.builder.reviewSearchMatchCount", searchResult.matchCount)}>{searchResult.matchCount}</span>
       {/if}
       <button type="button" onclick={() => onShowIgnoredChange(!showIgnored)} class={cn("grid h-6 w-6 shrink-0 place-items-center rounded-full text-muted-foreground hover:bg-background/60 hover:text-foreground", showIgnored && "bg-background/60 text-foreground")} aria-label={showIgnored ? t("music.builder.ignoredTracksShown") : t("music.builder.ignoredTracksHidden")} title={showIgnored ? t("music.builder.ignoredTracksShown") : t("music.builder.ignoredTracksHidden")} aria-pressed={showIgnored}>{#if showIgnored}<Eye size={12} />{:else}<EyeOff size={12} />{/if}</button>
       <button type="button" onclick={onRefresh} disabled={!canRefresh || refreshing} class="grid h-6 w-6 shrink-0 place-items-center rounded-full text-muted-foreground hover:bg-background/60 hover:text-foreground disabled:opacity-40" aria-label={refreshing ? t("music.builder.refreshing") : t("music.builder.refreshLocalFolders")} title={refreshing ? t("music.builder.refreshing") : t("music.builder.refreshLocalFolders")}><RefreshCw class={cn(refreshing && "animate-spin motion-reduce:animate-none")} size={12} /></button>
@@ -292,7 +292,7 @@
   {#if issueCount > 0}
     <button type="button" onclick={onOpenIssues} class="mx-2 mb-1 flex h-7 shrink-0 items-center gap-2 rounded-lg px-2 text-left hover:bg-accent/55" aria-label={t("music.builder.reviewIssuesCount", issueCount)}>
       <TriangleAlert size={12} class="shrink-0 text-muted-foreground" />
-      <span class="min-w-0 flex-1 truncate text-sm font-medium">{t("music.builder.sourceIssues")}</span>
+      <span class="min-w-0 flex-1 truncate text-panel font-medium">{t("music.builder.sourceIssues")}</span>
       <span class="text-xs tabular-nums text-destructive">{issueCount}</span>
       <ChevronRight size={11} class="shrink-0 text-muted-foreground" />
     </button>
@@ -300,7 +300,7 @@
 
   <div bind:this={scrollNode} use:measureViewport onscroll={(event) => scrollTop = event.currentTarget.scrollTop} class="min-h-0 flex-1 overflow-y-auto px-1.5 pb-2 [scrollbar-gutter:stable]" data-music-scrollable="true">
     {#if searching && rows.length === 0}
-      <p class="px-3 py-6 text-center text-xs text-muted-foreground">{t("music.builder.noReviewSearchMatches")}</p>
+      <p class="px-3 py-6 text-center text-panel-detail text-muted-foreground">{t("music.builder.noReviewSearchMatches")}</p>
     {/if}
     <div style={`height: ${windowed.topSpacer}px`} aria-hidden="true"></div>
     {#each visibleRows as row (row.kind === "folder" ? row.node.id : row.item.id)}
@@ -311,14 +311,14 @@
         <div class={cn("group relative flex h-8 min-w-0 items-center rounded-lg", checked ? "bg-primary/10" : "hover:bg-accent/60")} style={`padding-left: ${row.depth * 0.75}rem`}>
           <button type="button" onclick={() => toggleExpanded(row.node.id)} class="absolute inset-0 rounded-lg focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring" aria-label={isExpanded(row.node.id) ? t("music.builder.collapseFolder", row.node.name) : t("music.builder.expandFolder", row.node.name)} aria-expanded={isExpanded(row.node.id)}></button>
           <span class="pointer-events-none grid h-8 w-7 shrink-0 place-items-center text-muted-foreground">
-            <ChevronRight size={14} class={cn("transition-transform motion-reduce:transition-none", isExpanded(row.node.id) && "rotate-90")} />
+            <ChevronRight size={13} class={cn("transition-transform motion-reduce:transition-none", isExpanded(row.node.id) && "rotate-90")} />
           </span>
           <label class="relative z-10 grid h-full w-7 shrink-0 cursor-pointer place-items-center">
             <Checkbox {checked} disabled={!folderSelectionReady || selectionDisabled} onChange={() => toggleFolder(row.node)} label={partialMatch ? t("music.builder.selectFolderMatches", row.node.name, visibleItemIds.length) : t("music.builder.selectFolder", row.node.name, row.node.itemIds.length)} />
           </label>
           <span class="pointer-events-none flex min-w-0 flex-1 items-center pr-2 text-left">
-            <span class="min-w-0 flex-1 truncate text-sm font-medium">{row.node.name}</span>
-            <span class="shrink-0 text-xs tabular-nums text-muted-foreground">{partialMatch ? t("music.builder.folderMatchCount", formatNumber(localization.locale, visibleItemIds.length), formatNumber(localization.locale, row.node.itemIds.length)) : formatNumber(localization.locale, row.node.itemIds.length)}</span>
+            <span class="min-w-0 flex-1 truncate text-panel font-medium">{row.node.name}</span>
+            <span class="shrink-0 text-panel-detail tabular-nums text-muted-foreground">{partialMatch ? t("music.builder.folderMatchCount", formatNumber(localization.locale, visibleItemIds.length), formatNumber(localization.locale, row.node.itemIds.length)) : formatNumber(localization.locale, row.node.itemIds.length)}</span>
           </span>
         </div>
       {:else}
@@ -328,7 +328,7 @@
             <Checkbox checked={selectedIds.has(row.item.id)} disabled={selectionDisabled} onChange={() => toggleItem(row.item.id)} label={t("music.builder.selectTrack", row.item.title)} />
           </label>
           <span class="pointer-events-none flex min-w-0 flex-1 items-center pr-2 text-left">
-            <span class="min-w-0 flex-1 truncate text-sm">{row.item.title}</span>
+            <span class="min-w-0 flex-1 truncate text-panel">{row.item.title}</span>
             {#if row.item.reviewState === "ignored"}
               <span class="ml-2 grid h-5 w-5 shrink-0 place-items-center text-muted-foreground" data-review-state="ignored" aria-hidden="true"><EyeOff size={12} /></span>
             {:else if issueItemIds.has(row.item.id)}

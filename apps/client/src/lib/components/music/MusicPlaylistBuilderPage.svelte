@@ -77,7 +77,6 @@
   import MusicReviewWorkspace from "$lib/components/music/builder/MusicReviewWorkspace.svelte";
   import MusicReviewTree from "$lib/components/music/builder/MusicReviewTree.svelte";
   import MusicBuilderContextPanel from "$lib/components/music/builder/MusicBuilderContextPanel.svelte";
-  import MusicBuilderDock from "$lib/components/music/builder/MusicBuilderDock.svelte";
   import MusicBuilderDestinationMenu from "$lib/components/music/builder/MusicBuilderDestinationMenu.svelte";
   import MusicBuilderToolbar from "$lib/components/music/builder/MusicBuilderToolbar.svelte";
   import MusicPlaylistManager from "$lib/components/music/builder/MusicPlaylistManager.svelte";
@@ -1061,6 +1060,11 @@
 <svelte:window onkeydown={handleWindowKeydown} onpointerdown={handleWindowPointerDown} />
 
 <section bind:this={root} use:observeRoot class="builder-root flex h-full min-h-0 select-none flex-col overflow-hidden text-foreground" style="background-color: var(--cal-bg);">
+  {#if layout.destinationMenuPlacement === "top" && !builderPreparation && !firstUseNeedsFolder}
+    <div class:builder-controls-locked={playlistManagementActive} class="grid shrink-0" inert={playlistManagementActive} aria-disabled={playlistManagementActive}>
+      <MusicBuilderDestinationMenu {destination} {reviewCount} showShortcuts={!mobilePresentation} includeSoundscapes={supportsSoundscapes} onNavigate={navigate} />
+    </div>
+  {/if}
   <div class="builder-shell relative grid min-h-0 flex-1" class:builder-wide={layout.mode === "wide"} class:builder-medium={layout.mode === "medium"} class:builder-narrow={layout.mode === "narrow"} class:builder-contextless={builderPreparation || firstUseNeedsFolder}>
     {#if !builderPreparation && !firstUseNeedsFolder}
       <aside class:context-open={contextViewState.contextPanelOpen} class:builder-controls-locked={playlistManagementActive} class="builder-context-panel relative z-20 flex min-h-0 flex-col overflow-hidden" inert={playlistManagementActive}>
@@ -1074,7 +1078,7 @@
             ><ArrowLeft size={15} />{t("music.builder.back")}</button>
           </div>
         {/if}
-        {#if layout.dockPresentation === "sidebar"}<MusicBuilderDestinationMenu {destination} {reviewCount} showShortcuts={!mobilePresentation} includeSoundscapes={supportsSoundscapes} onNavigate={navigate} />{/if}
+        {#if layout.destinationMenuPlacement === "sidebar"}<MusicBuilderDestinationMenu {destination} {reviewCount} showShortcuts={!mobilePresentation} includeSoundscapes={supportsSoundscapes} onNavigate={navigate} />{/if}
         {#if destination.kind === "review"}
           {#if contextViewState.reviewPanel === "issues" && issueCount > 0}
             <MusicReviewIssuesPanel
@@ -1325,10 +1329,6 @@
       {/if}
     </main>
 
-    {#if layout.dockPresentation === "bottom" && !builderPreparation && !firstUseNeedsFolder}
-      <div class:builder-controls-locked={playlistManagementActive} class="builder-mobile-dock" inert={playlistManagementActive} aria-disabled={playlistManagementActive}><MusicBuilderDock {destination} {reviewCount} compact showAllLabels={mobilePresentation} includeSoundscapes={supportsSoundscapes} onNavigate={navigate} /></div>
-    {/if}
-
     {#if addSourceKind}
       <MusicAddSourceDialog controller={sources} kind={addSourceKind} localSource={localSourceSelection} onClose={closeSourceSurface} onSaved={() => { closeSourceSurface(); void library.refreshAfterMutation(); }} />
     {:else if sourceRenameNode}
@@ -1394,11 +1394,10 @@
   .builder-wide, .builder-medium { grid-template-columns: minmax(14rem, 0.72fr) minmax(22rem, 2fr); }
   .builder-contextless { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
   .builder-contextless > main { grid-column: 1; grid-row: 1; }
-  .builder-narrow { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; }
+  .builder-narrow { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
   .builder-narrow > main { grid-column: 1; grid-row: 1; }
-  .builder-narrow .builder-context-panel { position: absolute; inset: 0 0 2.75rem; grid-column: 1; border-right: 0; background: var(--background); transform: translateX(-102%); transition: transform 150ms ease; }
+  .builder-narrow .builder-context-panel { position: absolute; inset: 0; grid-column: 1; border-right: 0; background: var(--cal-bg); transform: translateX(-102%); transition: transform 150ms ease; }
   .builder-narrow .builder-context-panel.context-open { transform: translateX(0); }
-  .builder-mobile-dock { z-index: 25; grid-column: 1; grid-row: 2; background: color-mix(in srgb, var(--background) 94%, transparent); }
   :global(.toolbar-primary), :global(.toolbar-secondary) { display: inline-flex; height: 2rem; flex: none; align-items: center; justify-content: center; gap: 0.35rem; border-radius: 999px; padding-inline: 0.75rem; font-size: calc(0.65rem * var(--type-scale)); font-weight: 600; white-space: nowrap; }
   :global(.toolbar-primary) { background: var(--primary); color: var(--primary-foreground); }
   :global(.toolbar-secondary) { background: var(--secondary); color: var(--secondary-foreground); }

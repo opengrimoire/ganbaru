@@ -120,7 +120,10 @@ describe("MusicPlaylistBuilderPage navigation", () => {
     const { default: MusicPlaylistBuilderPage } = await import("./MusicPlaylistBuilderPage.svelte");
     component = mount(MusicPlaylistBuilderPage, { target, props: { onOpenPlayer: () => undefined } });
     await settle();
-    target.querySelector<HTMLButtonElement>('button[aria-label^="Playlists"]')?.click();
+    target.querySelector<HTMLButtonElement>('button[aria-haspopup="listbox"]')?.click();
+    await settle();
+    [...document.querySelectorAll<HTMLButtonElement>('[role="option"]')]
+      .find((option) => option.textContent?.includes("Playlists"))?.click();
     await settle();
 
     clickPlaylistRow("Beta");

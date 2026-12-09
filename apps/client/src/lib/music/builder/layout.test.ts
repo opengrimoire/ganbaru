@@ -6,7 +6,7 @@ describe("music builder layout projection", () => {
     expect(projectMusicBuilderLayout({ width: 1200, height: 680 })).toMatchObject({
       mode: "wide",
       contextPanelPresentation: "persistent",
-      dockPresentation: "sidebar",
+      destinationMenuPlacement: "sidebar",
       comfortable: true,
     });
   });
@@ -15,7 +15,7 @@ describe("music builder layout projection", () => {
     expect(projectMusicBuilderLayout({ width: 700, height: 420 })).toMatchObject({
       mode: "medium",
       contextPanelPresentation: "persistent",
-      dockPresentation: "sidebar",
+      destinationMenuPlacement: "sidebar",
     });
     expect(projectMusicBuilderLayout({ width: 1000, height: 280 }).mode).toBe("narrow");
   });
@@ -24,7 +24,7 @@ describe("music builder layout projection", () => {
     expect(projectMusicBuilderLayout({ width: 280, height: 180 })).toEqual({
       mode: "narrow",
       contextPanelPresentation: "sheet",
-      dockPresentation: "bottom",
+      destinationMenuPlacement: "top",
       comfortable: false,
     });
   });

@@ -33,6 +33,8 @@ Review state is unreviewed, reviewed, deferred, or ignored. Deferring or ignorin
 
 The builder shows a complete projection rather than a progressively filling list, and keeps its workspace, active item, and drafts while the app shell is alive.
 
+Searching the review tree matches folder names, titles, artists, albums, and paths. A leading or trailing space anchors the search to the start or end of a word, so " OP" finds "OP1" but not "Hope". Folders show matching and total track counts, and selecting a folder during a search selects only its matches.
+
 Opening the builder does not interrupt current playback unless Review autoplay is on. Review playback temporarily suspends the prior player source, queue, position, and play state, and returning to the player restores it. Explicit playback of another playlist, or Calendar or Focus automation, supersedes the suspended state instead of restoring it. YouTube durations learned during playback are stored and used immediately.
 
 ## Playlist management

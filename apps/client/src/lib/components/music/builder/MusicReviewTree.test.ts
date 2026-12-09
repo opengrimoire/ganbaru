@@ -263,7 +263,7 @@ describe("MusicReviewTree", () => {
     expect(target.textContent).toContain("Opening 2");
     expect(target.querySelector('button[aria-label="Expand Anime"]')?.getAttribute("aria-expanded")).toBe("false");
 
-    search.value = "opening ";
+    search.value = "OPENING";
     search.dispatchEvent(new InputEvent("input", { bubbles: true }));
     await tick();
     expect(target.textContent).not.toContain("Opening 1");

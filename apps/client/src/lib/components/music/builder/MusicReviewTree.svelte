@@ -18,6 +18,8 @@
     flattenMusicReviewTree,
     musicReviewTreeAncestorFolderIds,
     musicReviewTreeFolderIds,
+    musicReviewTreeQueryKey,
+    parseMusicReviewTreeQuery,
     musicReviewTreeRevealScrollTop,
     searchMusicReviewTree,
     type MusicReviewTreeNode,
@@ -80,7 +82,7 @@
     .filter((folderId) => !explicitlyCollapsedIds.has(folderId))));
   const searching = $derived(search.trim().length > 0);
   const searchResult = $derived(searchMusicReviewTree(tree, search));
-  const searchQuery = $derived(search.trim().toLocaleLowerCase());
+  const searchQuery = $derived(musicReviewTreeQueryKey(parseMusicReviewTreeQuery(search)));
   /** Folders collapsed inside search results, kept only for the query they were collapsed under. */
   let searchCollapse = $state<{ query: string; folderIds: ReadonlySet<string> }>({ query: "", folderIds: new Set() });
   const searchCollapsedIds = $derived<ReadonlySet<string>>(searchCollapse.query === searchQuery ? searchCollapse.folderIds : new Set());

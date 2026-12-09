@@ -258,16 +258,52 @@ export function flattenMusicReviewTree(
   return rows;
 }
 
+/** A review tree search: the lowercased text, and whether an edge space anchors it to a word boundary. */
+export interface MusicReviewTreeQuery {
+  text: string;
+  wordStart: boolean;
+  wordEnd: boolean;
+}
+
+/** Parses a search, treating a leading or trailing space as a word boundary; returns null for a blank search. */
+export function parseMusicReviewTreeQuery(search: string): MusicReviewTreeQuery | null {
+  const text = search.trim().toLocaleLowerCase();
+  if (!text) return null;
+  return { text, wordStart: /^\s/u.test(search), wordEnd: /\s$/u.test(search) };
+}
+
+/** Stable identity of a parsed query, for state that belongs to one search. */
+export function musicReviewTreeQueryKey(query: MusicReviewTreeQuery | null): string {
+  return query ? `${query.wordStart ? " " : ""}${query.text}${query.wordEnd ? " " : ""}` : "";
+}
+
+const wordCharacter = /[\p{L}\p{N}]/u;
+
+function isWordBoundary(text: string, index: number): boolean {
+  return index < 0 || index >= text.length || !wordCharacter.test(text[index] ?? "");
+}
+
+/** Whether lowercased `text` contains the query, honoring its word boundaries. */
+export function musicReviewTreeTextMatches(text: string, query: MusicReviewTreeQuery): boolean {
+  if (!query.wordStart && !query.wordEnd) return text.includes(query.text);
+  for (let index = text.indexOf(query.text); index >= 0; index = text.indexOf(query.text, index + 1)) {
+    if (query.wordStart && !isWordBoundary(text, index - 1)) continue;
+    if (query.wordEnd && !isWordBoundary(text, index + query.text.length)) continue;
+    return true;
+  }
+  return false;
+}
+
 /** Lowercased searchable text per list entry; entries are immutable snapshots, so the cache follows their lifetime. */
 const reviewTreeSearchText = new WeakMap<MusicItemListEntry, string>();
 
-function reviewTreeItemMatches(item: MusicItemListEntry, query: string): boolean {
+function reviewTreeItemMatches(item: MusicItemListEntry, query: MusicReviewTreeQuery): boolean {
   let text = reviewTreeSearchText.get(item);
   if (text === undefined) {
     text = [item.title, item.artist, item.album, item.relativePath ?? ""].join("\n").toLocaleLowerCase();
     reviewTreeSearchText.set(item, text);
   }
-  return text.includes(query);
+  return musicReviewTreeTextMatches(text, query);
 }
 
 function recordWholeFolderMatches(node: MusicReviewTreeNode, matchingItemIds: Map<string, readonly string[]>): void {
@@ -275,8 +311,8 @@ function recordWholeFolderMatches(node: MusicReviewTreeNode, matchingItemIds: Ma
   for (const child of node.children) recordWholeFolderMatches(child, matchingItemIds);
 }
 
-function reviewTreeMatchCount(node: MusicReviewTreeNode, query: string): number {
-  return Number(node.name.toLocaleLowerCase().includes(query))
+function reviewTreeMatchCount(node: MusicReviewTreeNode, query: MusicReviewTreeQuery): number {
+  return Number(musicReviewTreeTextMatches(node.name.toLocaleLowerCase(), query))
     + node.directItems.filter((item) => reviewTreeItemMatches(item, query)).length
     + node.children.reduce((total, child) => total + reviewTreeMatchCount(child, query), 0);
 }
@@ -287,11 +323,11 @@ interface ReviewTreeNodeSearchResult extends MusicReviewTreeSearchResult {
 
 function searchReviewTreeNode(
   node: MusicReviewTreeNode,
-  query: string,
+  query: MusicReviewTreeQuery,
   depth: number,
   matchingItemIds: Map<string, readonly string[]>,
 ): ReviewTreeNodeSearchResult {
-  if (node.name.toLocaleLowerCase().includes(query)) {
+  if (musicReviewTreeTextMatches(node.name.toLocaleLowerCase(), query)) {
     recordWholeFolderMatches(node, matchingItemIds);
     return {
       rows: flattenMusicReviewTree([node], musicReviewTreeFolderIds([node]), depth),
@@ -325,13 +361,13 @@ function searchReviewTreeNode(
   };
 }
 
-/** Searches folders and track metadata while preserving ancestor rows as context. */
+/** Searches folders and track metadata while preserving ancestor rows as context; an edge space anchors the search to a word boundary. */
 export function searchMusicReviewTree(
   nodes: readonly MusicReviewTreeNode[],
   search: string,
 ): MusicReviewTreeSearchResult {
   const matchingItemIds = new Map<string, readonly string[]>();
-  const query = search.trim().toLocaleLowerCase();
+  const query = parseMusicReviewTreeQuery(search);
   if (!query) return { rows: [], matchCount: 0, matchingItemIds };
   const results = nodes.map((node) => searchReviewTreeNode(node, query, 0, matchingItemIds));
   return {

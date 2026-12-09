@@ -1496,10 +1496,9 @@
         </div>
       {/if}
     {:else}
-      <footer class="flex min-h-12 shrink-0 flex-wrap items-center gap-0.5 border-t border-current/10 px-2.5 py-2 sm:px-4">
+      <footer class="flex min-h-12 shrink-0 flex-wrap items-center gap-0.5 px-2.5 py-2 sm:px-4">
         {#if !readOnly}
           {@render formattingButtons(toolbarButton, "bg-current/15")}
-          <span class="mx-1 h-5 w-px bg-current/15"></span>
           <QuickNoteColorPicker {color} {background} {theme} onSelect={updateColor} onSelectBackground={updateBackground} buttonClass={toolbarButton} />
           <QuickNoteTagPicker {tagId} {tags} {theme} defaultColor={untaggedColor} onSelect={updateTag} onCreate={onCreateTag} buttonClass={toolbarButton} />
           <button class={toolbarButton} type="button" aria-label={t("quickNotes.images.add")} title={t("quickNotes.images.add")} onclick={addImages}><ImagePlus class="size-4" strokeWidth={1.5} /></button>

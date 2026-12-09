@@ -35,7 +35,7 @@
   import { BUILD_PLATFORM_PROFILE, platformHasCapability } from "$lib/platform";
   import { cn } from "$lib/utils";
   import { formatShortcut, hasShortcutModifier } from "$lib/keyboard-shortcuts";
-  import { captureFocusReturn } from "$lib/modal-focus";
+  import { activateIsolatingKeyboardLayer, captureFocusReturn } from "$lib/modal-focus";
   import {
     musicBuilderLoader,
     type MusicBuilderComponent,
@@ -189,6 +189,13 @@
 
   $effect(() => {
     if (musicPage === "playlist-builder") void loadPlaylistBuilder();
+  });
+
+  // The open panel is modal: views behind it, such as Calendar, must not act on keys typed here. Its own shortcuts
+  // and the builder's still run, since the layer claims nothing.
+  $effect(() => {
+    if (!visible) return;
+    return activateIsolatingKeyboardLayer(() => false);
   });
 
   $effect(() => {

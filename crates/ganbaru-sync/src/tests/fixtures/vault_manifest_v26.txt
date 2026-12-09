@@ -1,5 +1,9 @@
 manifest 26
-minimum 26
+minimum 24
+addition table 1 group 5 since 25 defaults null
+retirement table 56 since 26 rule any
+  retired group 0 fields row_key,text(..=32)
+  retired group 1 fields existence
 table 1 quick_note_tags replicated key id rule any redirects
   group 0 immutable created_at:timestamp
   group 1 register name:trimmed_text(1..=40)

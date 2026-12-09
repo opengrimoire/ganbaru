@@ -4,11 +4,16 @@
 //! never reused. Operations of every version from [`Manifest::minimum`] to the current one validate
 //! against the current manifest. A version never changes once recorded, released or not, since
 //! development devices already hold its operations: every change bumps the version. A later
-//! version may only add tables and groups or loosen rules; tightening a rule needs per-version
-//! validation first. A group added to an existing table is declared as a [`GroupAddition`] with a
-//! default, which fills it in creates sealed before it existed. A conformance test records each
-//! version's canonical [`Manifest::summary`], so a change to the summary fails until it records a
-//! new version.
+//! version may only add tables and groups, retire them, or loosen rules; tightening a rule needs
+//! per-version validation first. A group added to an existing table is declared as a
+//! [`GroupAddition`] with a default, which fills it in creates sealed before it existed. A table
+//! or group that goes away is declared as a [`Retirement`] with its recorded shape, so older
+//! operations that carry it still validate and every replica ignores that part of them. Tables
+//! and groups are never deleted or renumbered, and a retired id is never used again. The minimum
+//! is never raised to get past a removal; it rises only in a planned release that requires every
+//! device to update, which may then delete the additions and retirements older than the new
+//! minimum together. A conformance test records each version's canonical [`Manifest::summary`],
+//! so a change to the summary fails until it records a new version.
 //!
 //! Each domain declares its tables in one [`DomainManifest`]; a manifest flattens a list of
 //! domains in dependency order.
@@ -1138,6 +1143,61 @@ impl DefaultField {
     }
 }
 
+/// A table or group a manifest version retired.
+///
+/// An operation stamped before `since` may still carry it. Every replica checks such a change
+/// against the recorded shape and then drops it before validating, merging, or reading the
+/// operation, so it writes no row and leaves no merge state, while the rest of the operation
+/// applies. An operation stamped at or after `since` that carries it is invalid. The shape
+/// keeps the key rule, group ids, and value field types, and leaves out adapter rules,
+/// references, and merge kinds: a later version may loosen validation, and the changes never
+/// apply. A retired table is a leaf: no table that stays references it or names it as a
+/// tombstone cause or redirect target.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Retirement {
+    /// The retired table, or the table that keeps the retired group.
+    pub table: TableId,
+    /// What is retired.
+    pub retired: Retired,
+    /// The first manifest version whose operations never carry it.
+    pub since: u16,
+}
+
+/// What a [`Retirement`] retires.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Retired {
+    /// The whole table, with the shape of every group its operations carried, in id order. A
+    /// table retired after one of its groups folds that group back into this list.
+    Table {
+        /// What the table accepted as a key.
+        key_rule: RowKeyRule,
+        /// Every group the table carried.
+        groups: &'static [RetiredGroup],
+    },
+    /// One group of a table that stays.
+    Group(RetiredGroup),
+}
+
+/// The recorded value shape of a retired group.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RetiredGroup {
+    /// Group id, never used again within the table.
+    pub id: GroupId,
+    /// One entry per value field, in order.
+    pub fields: &'static [RetiredField],
+}
+
+/// One value field of a retired group.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RetiredField {
+    /// A column with its value rule.
+    Column(ColumnType),
+    /// The existence register of a derived-key table: integer 0 or 1.
+    Existence,
+    /// The blob of an owned child table.
+    Owned,
+}
+
 /// A manifest version.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Manifest {
@@ -1148,6 +1208,9 @@ pub struct Manifest {
     pub minimum: u16,
     /// Groups added after the version that introduced their table, in table and group order.
     pub additions: &'static [GroupAddition],
+    /// Tables and groups retired after the minimum, in table and group order. A table is retired
+    /// whole or by groups, never both.
+    pub retirements: &'static [Retirement],
     /// Domains in dependency order.
     pub domains: &'static [&'static DomainManifest],
     /// Replicated tables of every domain in dependency order (see [`order`]).
@@ -1167,8 +1230,8 @@ pub struct Manifest {
 
 impl Manifest {
     /// The manifest versions this build applies: every version from its minimum to its own,
-    /// since a manifest only adds tables and groups, and an older operation names a subset of
-    /// them.
+    /// since a manifest only adds and retires tables and groups, and an older operation names
+    /// a subset of them and of the retired ones.
     pub const fn window(&self) -> VersionWindow {
         VersionWindow {
             minimum: self.minimum,
@@ -1184,6 +1247,45 @@ impl Manifest {
             additions,
             ..self
         }
+    }
+
+    /// The same manifest with `retirements` as its retired tables and groups.
+    pub fn with_retirements(self, retirements: &'static [Retirement]) -> Self {
+        Self {
+            retirements,
+            ..self
+        }
+    }
+
+    /// The retirement of the whole table `table`, with its version, key rule, and groups.
+    pub fn retired_table(
+        &self,
+        table: TableId,
+    ) -> Option<(u16, RowKeyRule, &'static [RetiredGroup])> {
+        self.retirements
+            .iter()
+            .find_map(|retirement| match retirement.retired {
+                Retired::Table { key_rule, groups } if retirement.table == table => {
+                    Some((retirement.since, key_rule, groups))
+                }
+                _ => None,
+            })
+    }
+
+    /// The retirement of `group` from `table`, a table that stays, with its version.
+    pub fn retired_group(
+        &self,
+        table: TableId,
+        group: GroupId,
+    ) -> Option<(u16, &'static RetiredGroup)> {
+        self.retirements
+            .iter()
+            .find_map(|retirement| match &retirement.retired {
+                Retired::Group(retired) if retirement.table == table && retired.id == group => {
+                    Some((retirement.since, retired))
+                }
+                _ => None,
+            })
     }
 
     /// The version that added `group` to `table`, when a later version than the table's first
@@ -1254,6 +1356,7 @@ impl Manifest {
             version,
             minimum: 1,
             additions: &[],
+            retirements: &[],
             domains,
             tables: leak(tables),
             derived: leak(derived),

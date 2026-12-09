@@ -318,7 +318,15 @@ impl Engine {
         let excluding = exclusion::excluding(&mut tx, ctx.space).await?;
         let mut renamed = BTreeMap::new();
         let last = replaced.len();
-        for (index, op) in replaced.into_iter().enumerate() {
+        for (index, mut op) in replaced.into_iter().enumerate() {
+            // A replay keeps the original version, so what it carries for retired tables and
+            // groups, which no replica applies, is left out rather than sealed again.
+            if let Content::Changes(changes) = &mut op.operation.content {
+                let version = u16::try_from(op.operation.header.manifest_version)
+                    .map_err(|_| corrupt("an applied operation has an unknown manifest version"))?;
+                self.retire(version, changes)
+                    .map_err(|_| corrupt("an applied operation carries a retired change"))?;
+            }
             // The replacement chain closes every group by its last replayed operation, so later
             // operations of the new writer never join it.
             let replay = Replay {

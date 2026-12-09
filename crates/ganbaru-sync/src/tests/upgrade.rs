@@ -147,7 +147,7 @@ fn an_older_change_naming_a_later_group_is_refused() {
         recordings,
     ));
     assert_eq!(
-        engine.upgrade(OLD_VERSION, &mut [create]),
+        engine.upgrade(OLD_VERSION, &mut vec![create]),
         Err("group newer than the operation")
     );
 }

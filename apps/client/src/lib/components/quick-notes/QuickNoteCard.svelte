@@ -167,7 +167,7 @@
       Keyboard users open the note from the card's own button. -->
     <!-- svelte-ignore a11y_click_events_have_key_events, a11y_interactive_supports_focus -->
     <div
-      class={["quick-note-actions flex min-h-9 items-center gap-0.5 px-2 pb-1.5", selecting && "pointer-events-none invisible"]}
+      class={["quick-note-actions flex min-h-9 cursor-default items-center gap-0.5 px-2 pb-1.5", selecting && "pointer-events-none invisible"]}
       role="toolbar"
       onclick={(event) => { if (event.target === event.currentTarget) onOpen(); }}
     >

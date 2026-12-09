@@ -166,7 +166,7 @@
   const selectionBarMotion = { y: 12, duration: prefersReducedMotion() ? 0 : 160 };
   const childOverlayOpen = $derived(editorNote !== undefined || deleteTargets.length > 0 || deleteTagTarget !== null || confirmEmptyTrash);
   const panelClass = $derived(mobileLayout
-    ? "quick-notes-sheet surface-dialog pointer-events-auto relative flex h-full w-full flex-col overflow-hidden rounded-t-sheet rounded-b-none border-x-0 border-b-0 text-foreground outline-none"
+    ? "pointer-events-auto relative flex h-full w-full flex-col overflow-hidden rounded-t-sheet text-foreground outline-none"
     : "surface-dialog fixed right-2 z-50 flex w-[min(760px,calc(100vw-1rem))] flex-col overflow-hidden text-foreground outline-none");
   /** The phone sheet has no peek: it rests open, and a swipe down either closes it or returns it to full height. */
   const QUICK_NOTES_SHEET_PEEK_RATIO = 1;
@@ -181,8 +181,10 @@
     fillArea: () => true,
     onClose: () => onClose(),
   });
+  /** The phone sheet edge: a soft shadow instead of a border, the same as the Calendar event panel sheet's. */
+  const PHONE_SHEET_EDGE_SHADOW = "0 0 2px 0px var(--event-panel-edge), 0 1px 2px var(--event-panel-shadow)";
   const panelStyle = $derived(mobileLayout
-    ? `transform:translate3d(0, ${sheet.offset}, 0);background-color:var(--cal-bg);`
+    ? `transform:translate3d(0, ${sheet.offset}, 0);background-color:var(--cal-bg);box-shadow:${PHONE_SHEET_EDGE_SHADOW};`
     : "top: calc(var(--titlebar-h) + 4px); height: min(680px, calc(100dvh - var(--titlebar-h) - 12px)); background-color: var(--cal-bg);");
 
   /** Whether the sheet animates: not under reduced motion, and not where the element cannot animate, such as tests. */

@@ -31,6 +31,7 @@ import {
   syncHeadline,
   isSyncVersionErrorCode,
   syncVersionLines,
+  syncWarnings,
   syncUncountedDeviceLines,
 } from "./status";
 import { SyncPresentationRegistry } from "./presentation-registry";
@@ -410,6 +411,21 @@ describe("sync error messages", () => {
 describe("sync version problems", () => {
   const desk = { deviceId: "d", deviceLabel: "Desk", ownDevice: false } as const;
   const phone = { deviceId: "p", deviceLabel: "Phone", ownDevice: false } as const;
+
+  it("lists warnings with a short title and a detail that carries the counts", () => {
+    const view = status({
+      held: { newerFormat: 0, newerManifest: 44, invalid: 1 },
+      versions: { thisDevice: ["anchorServer", "heldOperations"], olderDevices: [desk], serverNeedsUpdate: false, relayNeedsUpdate: true },
+    });
+    expect(syncWarnings(t, view).map(({ title, detail }) => [title, detail])).toEqual([
+      ["Update needed", "Your anchor server runs a newer version"],
+      ["Update needed", "44 changes come from a newer data layout"],
+      ["Update needed on Desk", "It runs an older version than this device"],
+      ["Relay update needed", "It runs an older version than this device"],
+      ["Rejected changes", "1 change was rejected because it was invalid"],
+    ]);
+    expect(syncWarnings(t, status({}))).toEqual([]);
+  });
 
   it("names this device first when it runs the older version", () => {
     const view = status({

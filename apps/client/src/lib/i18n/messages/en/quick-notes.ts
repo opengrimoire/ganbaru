@@ -1,6 +1,7 @@
 export const quickNotes = {
   title: "Quick notes",
   takeNote: "Take a quick note...",
+  takeNoteWithShortcut: (shortcut: string) => `Take a quick note (${shortcut})...`,
   search: "Search quick notes",
   clearSearch: "Clear search",
   collection: {
@@ -24,7 +25,11 @@ export const quickNotes = {
     updateFailed: "Could not save tag",
     moveFailed: "Could not move tag",
     color: "Tag color",
-    defaultColor: "Color for new notes",
+    background: "Tag background",
+    appearance: "Tag color and background",
+    defaultColor: "Color for new untagged notes",
+    defaultBackground: "Background for new untagged notes",
+    defaultAppearance: "Color and background for new untagged notes",
     all: "All tags",
     hiddenCount: (count: number) => count === 1 ? "1 more tag" : `${count} more tags`,
     deleteConfirmTitle: (name: string) => `Delete tag ${name}?`,

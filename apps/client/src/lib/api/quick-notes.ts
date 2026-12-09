@@ -461,6 +461,7 @@ export function mapQuickNoteTag(value: unknown): QuickNoteTag {
     id,
     name,
     color,
+    background: mapQuickNoteBackground(row.background, "quick note tag.background"),
     orderKey,
     createdAt: string(row.createdAt, "quick note tag.createdAt"),
     updatedAt: string(row.updatedAt, "quick note tag.updatedAt"),
@@ -501,13 +502,23 @@ export async function listQuickNoteTags(): Promise<QuickNoteTag[]> {
   return value.map(mapQuickNoteTag);
 }
 
-export async function createQuickNoteTag(id: string, name: string, color: EventColor): Promise<QuickNoteTag> {
-  return mapQuickNoteTag(await invokeTagWrite("quick_notes_create_tag", { tag: { id, name, color } }));
+export async function createQuickNoteTag(
+  id: string,
+  name: string,
+  color: EventColor,
+  background: QuickNoteBackground | null,
+): Promise<QuickNoteTag> {
+  return mapQuickNoteTag(await invokeTagWrite("quick_notes_create_tag", { tag: { id, name, color, background } }));
 }
 
-/** Renames and recolors a tag; notes keep the color they already have. */
-export async function updateQuickNoteTag(id: string, name: string, color: EventColor): Promise<QuickNoteTag> {
-  return mapQuickNoteTag(await invokeTagWrite("quick_notes_update_tag", { tag: { id, name, color } }));
+/** Renames a tag and changes its color and background; notes keep the ones they already have. */
+export async function updateQuickNoteTag(
+  id: string,
+  name: string,
+  color: EventColor,
+  background: QuickNoteBackground | null,
+): Promise<QuickNoteTag> {
+  return mapQuickNoteTag(await invokeTagWrite("quick_notes_update_tag", { tag: { id, name, color, background } }));
 }
 
 /** Moves a tag between two adjacent neighbors; a null anchor means the start or the end. */

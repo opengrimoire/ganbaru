@@ -2259,7 +2259,7 @@ fn manifests_are_well_formed() {
             .map(|table| table.full_mask().0)
             .collect::<Vec<_>>(),
         [
-            31, 2047, 15, 7, 127, 31, 7, 3, 7, 1023, 7, 127, 31, 63, 15, 63, 3, 2047, 15, 31, 31,
+            63, 2047, 15, 7, 127, 31, 7, 3, 7, 1023, 7, 127, 31, 63, 15, 63, 3, 2047, 15, 31, 31,
             15, 255, 63, 65501, 31, 7, 31, 127, 127, 31, 8191, 31, 15, 7, 31, 15, 15, 1, 15, 15,
             31, 7, 63, 7, 31, 15, 63, 134217727, 65535, 3, 15, 63, 15, 7, 1, 63, 3, 7, 31, 31, 31,
             7, 15, 15, 1023, 127, 255, 255, 31, 7, 31, 127, 7, 7, 63, 31, 15, 15, 31, 7, 7, 3, 15,
@@ -2935,7 +2935,10 @@ fn engine_construction_checks_adapters_both_ways() {
 /// and groups, loosen rules, or refuse values the schema could never store; a group added to an
 /// existing table is declared in its history with its default. Operations of every recorded
 /// version validate against the current manifest.
-const RECORDED_MANIFESTS: &[(u16, &str)] = &[(24, include_str!("fixtures/vault_manifest_v24.txt"))];
+const RECORDED_MANIFESTS: &[(u16, &str)] = &[
+    (24, include_str!("fixtures/vault_manifest_v24.txt")),
+    (25, include_str!("fixtures/vault_manifest_v25.txt")),
+];
 #[test]
 fn vault_manifest_changes_only_with_a_version_bump() {
     let (version, recorded) = RECORDED_MANIFESTS

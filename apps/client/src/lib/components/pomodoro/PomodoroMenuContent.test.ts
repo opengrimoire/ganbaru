@@ -90,11 +90,11 @@ describe("PomodoroMenuContent", () => {
     focusActivity.applied.length = 0;
   });
 
-  function mountMenu(onDismiss = vi.fn()): HTMLDivElement {
+  function mountMenu(onDismiss = vi.fn(), scheduledStart = false): HTMLDivElement {
     const host = document.createElement("div");
     document.body.append(host);
     target = host;
-    component = mount(PomodoroMenuContent, { target: host, props: { includeMusic: false, onDismiss, onOpenMusic: vi.fn() } });
+    component = mount(PomodoroMenuContent, { target: host, props: { includeMusic: false, scheduledStart, onDismiss, onOpenMusic: vi.fn() } });
     return host;
   }
 
@@ -131,11 +131,18 @@ describe("PomodoroMenuContent", () => {
     expect(activityLines(host)).toEqual([]);
   });
 
+  it("offers no explicit start on desktop, where due sessions start on their own", () => {
+    pomodoro.isActive = false;
+    const host = mountMenu();
+    expect(host.textContent).not.toContain("Start scheduled session");
+    expect(host.querySelector<HTMLButtonElement>("button")?.textContent).toContain("Pause focus");
+  });
+
   it("asks before an explicit start while another device is focusing", async () => {
     pomodoro.isActive = false;
     focusActivity.read.mockResolvedValueOnce([laptopFocusing]);
     const onDismiss = vi.fn();
-    const host = mountMenu(onDismiss);
+    const host = mountMenu(onDismiss, true);
     await vi.waitFor(() => expect(activityLines(host)).toHaveLength(1));
 
     host.querySelector<HTMLButtonElement>("button")?.click();
@@ -184,7 +191,7 @@ describe("PomodoroMenuContent", () => {
     target = document.createElement("div");
     document.body.append(target);
     const onDismiss = vi.fn();
-    component = mount(PomodoroMenuContent, { target, props: { includeMusic: false, onDismiss, onOpenMusic: vi.fn() } });
+    component = mount(PomodoroMenuContent, { target, props: { includeMusic: false, scheduledStart: true, onDismiss, onOpenMusic: vi.fn() } });
     target.querySelector<HTMLButtonElement>("button")?.click();
     expect(pomodoro.startScheduledSession).toHaveBeenCalledOnce();
     expect(onDismiss).not.toHaveBeenCalled();

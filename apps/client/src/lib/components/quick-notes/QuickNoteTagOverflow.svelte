@@ -8,7 +8,7 @@
   import { userErrorMessage } from "$lib/i18n/user-errors";
   import { activateModalFocus } from "$lib/modal-focus";
   import { getQuickNoteColor } from "$lib/quick-notes/colors";
-  import { QUICK_NOTE_TAG_NAME_MAX_CHARS, type QuickNoteTag } from "$lib/quick-notes/types";
+  import { QUICK_NOTE_TAG_NAME_MAX_CHARS, type QuickNoteBackground, type QuickNoteTag } from "$lib/quick-notes/types";
   import { getMobileBackStack } from "$lib/stores/mobile-back-stack.svelte";
   import type { Theme } from "$lib/themes";
   import { portal } from "$lib/utils/portal";
@@ -31,6 +31,7 @@
     onSelect,
     onRename,
     onColor,
+    onBackground,
     onMove,
     onDelete,
     onClose,
@@ -46,6 +47,7 @@
     /** Rejects with a message to show when the name cannot be saved. */
     onRename: (tag: QuickNoteTag, name: string) => Promise<void>;
     onColor: (tag: QuickNoteTag, color: EventColor) => void;
+    onBackground: (tag: QuickNoteTag, background: QuickNoteBackground | null) => void;
     /** Moves the tag to `targetIndex` in the full tag order. */
     onMove: (id: string, targetIndex: number) => void | Promise<void>;
     onDelete: (tag: QuickNoteTag) => void;
@@ -286,6 +288,9 @@
     {theme}
     {mobileLayout}
     onColor={(color) => withMenuTarget((tag) => onColor(tag, color))}
+    backgroundLabel={t("quickNotes.tag.background")}
+    background={menuTag.background}
+    onBackground={(background) => withMenuTarget((tag) => onBackground(tag, background))}
     onRename={() => withMenuTarget((tag) => void beginRename(tag))}
     move={{
       orientation: "vertical",

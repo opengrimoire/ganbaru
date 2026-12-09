@@ -45,13 +45,14 @@
     readQuickNotesInitialSnapshot,
     readQuickNotesViewWindow,
   } from "$lib/quick-notes/initial-snapshot";
-  import type { QuickNote, QuickNotesCollection, QuickNoteTag, QuickNoteUpdate } from "$lib/quick-notes/types";
+  import type { QuickNote, QuickNoteBackground, QuickNotesCollection, QuickNoteTag, QuickNoteUpdate } from "$lib/quick-notes/types";
   import { listenForQuickNotesChanges, publishQuickNotesChanged } from "$lib/quick-notes/window-sync";
   import { getMobileBackStack } from "$lib/stores/mobile-back-stack.svelte";
   import { getPreferences } from "$lib/stores/preferences.svelte";
   import { getTheme } from "$lib/stores/theme.svelte";
   import ActionToast from "$lib/components/ui/ActionToast.svelte";
   import ConfirmDialog from "$lib/components/ui/ConfirmDialog.svelte";
+  import QuickNoteBackgroundArt from "./QuickNoteBackgroundArt.svelte";
   import QuickNoteColorPicker from "./QuickNoteColorPicker.svelte";
   import QuickNoteEditorModal from "./QuickNoteEditorModal.svelte";
   import QuickNoteTagBar from "./QuickNoteTagBar.svelte";
@@ -62,7 +63,7 @@
   import { TOUCH_LONG_PRESS_MS, touchMovedBeyondSlop } from "$lib/utils/touch-hold";
   import { movedToIndex } from "$lib/utils/sidebar-order";
   import { activateIsolatingKeyboardLayer, captureFocusReturn } from "$lib/modal-focus";
-  import { appNavigationShortcut } from "$lib/keyboard-shortcuts";
+  import { appNavigationShortcut, formatShortcut, isNewItemShortcut } from "$lib/keyboard-shortcuts";
   import { cn } from "$lib/utils";
 
   let {
@@ -102,6 +103,8 @@
   let editorNote = $state<QuickNote | null | undefined>(undefined);
   /** The note being read for the editor; a newer open, or an editor opened meanwhile, drops its result. */
   let openingNote: symbol | null = null;
+  /** Whether a note picked to open is still being read, during which its card already gives way to the editor. */
+  let readingNote = $state(false);
   /** The notes waiting for confirmation of their permanent deletion. */
   let deleteTargets = $state<QuickNote[]>([]);
   let deleteTagTarget = $state<QuickNoteTag | null>(null);
@@ -131,6 +134,7 @@
   const selectedTag = $derived(tags.find((tag) => tag.id === selectedTagId) ?? null);
   /** Color a new note starts with: the tag of the current view, or the default for untagged notes. */
   const creationColor = $derived(selectedTag?.color ?? preferences.quickNotesDefaultColor);
+  const creationBackground = $derived(selectedTag ? selectedTag.background : preferences.quickNotesDefaultBackground);
   const creationColors = $derived(getQuickNoteColor(creationColor, theme.current));
   const reorderable = $derived(
     collection === "active"
@@ -266,9 +270,9 @@
   }
 
   /** Creates a tag, rejecting with an error whose message can be shown as is. */
-  async function createTag(name: string, color: EventColor): Promise<QuickNoteTag> {
+  async function createTag(name: string, color: EventColor, background: QuickNoteBackground | null = null): Promise<QuickNoteTag> {
     try {
-      const created = await createQuickNoteTag(crypto.randomUUID(), name, color);
+      const created = await createQuickNoteTag(crypto.randomUUID(), name, color, background);
       tags = [...tags, created].sort(compareQuickNoteTags);
       cacheQuickNoteTags(tags);
       publishQuickNotesChanged();
@@ -288,10 +292,15 @@
     return t("quickNotes.tag.updateFailed");
   }
 
-  /** Saves a tag's name and color; existing notes keep the color they already have. */
-  async function updateTag(tag: QuickNoteTag, name: string, color: EventColor): Promise<void> {
+  /** Saves a tag's name, color, and background; existing notes keep the ones they already have. */
+  async function updateTag(
+    tag: QuickNoteTag,
+    name: string,
+    color: EventColor,
+    background: QuickNoteBackground | null = tag.background,
+  ): Promise<void> {
     try {
-      const updated = await updateQuickNoteTag(tag.id, name, color);
+      const updated = await updateQuickNoteTag(tag.id, name, color, background);
       tags = tags.map((current) => current.id === updated.id ? updated : current).sort(compareQuickNoteTags);
       cacheQuickNoteTags(tags);
       publishQuickNotesChanged();
@@ -302,8 +311,16 @@
   }
 
   function colorTag(tag: QuickNoteTag, color: EventColor): void {
+    saveTagAppearance(tag, color, tag.background);
+  }
+
+  function backgroundTag(tag: QuickNoteTag, background: QuickNoteBackground | null): void {
+    saveTagAppearance(tag, tag.color, background);
+  }
+
+  function saveTagAppearance(tag: QuickNoteTag, color: EventColor, background: QuickNoteBackground | null): void {
     loadError = "";
-    void updateTag(tag, tag.name, color).catch((error: unknown) => {
+    void updateTag(tag, tag.name, color, background).catch((error: unknown) => {
       console.warn("Quick note tag could not be updated:", error);
       loadError = userErrorMessage(error, t("quickNotes.tag.updateFailed"));
     });
@@ -522,7 +539,7 @@
   /** Tags notes, which also take the tag's color; clearing the tag keeps each note's color. */
   function tagNotes(targets: readonly QuickNote[], tagId: string | null): void {
     const tag = tags.find((current) => current.id === tagId);
-    rewriteNotes(targets, (full) => ({ color: tag?.color ?? full.color, background: full.background, tagId }));
+    rewriteNotes(targets, (full) => ({ color: tag?.color ?? full.color, background: tag?.background ?? full.background, tagId }));
   }
 
   /**
@@ -650,6 +667,7 @@
   async function openNote(note: QuickNote): Promise<void> {
     const request = Symbol("open quick note");
     openingNote = request;
+    readingNote = true;
     loadError = "";
     try {
       const opened = await getQuickNote(note.id);
@@ -659,6 +677,8 @@
       if (openingNote !== request) return;
       console.warn("Quick note could not be opened:", error);
       loadError = userErrorMessage(error, t("quickNotes.openFailed"));
+    } finally {
+      if (openingNote === request) readingNote = false;
     }
   }
 
@@ -711,6 +731,12 @@
       return true;
     }
     if (insideOverlay) return false;
+    // The new item shortcut opens a new note, as the composer at the top of the list does.
+    if (isNewItemShortcut(event)) {
+      event.preventDefault();
+      editorNote = null;
+      return true;
+    }
     // Like workspace tabs, the shortcuts that step between tabs step between views here.
     const navigation = appNavigationShortcut(event);
     if (navigation?.type === "relative-tab") {
@@ -718,12 +744,19 @@
       selectTag(quickNoteRelativeViewTagId(tags.map((tag) => tag.id), collection === "active" ? selectedTagId : undefined, navigation.direction));
       return true;
     }
-    const shortcutIndex = quickNoteViewIndexForKey(event.key);
-    const shortcutBlocked = event.ctrlKey || event.metaKey || event.altKey || event.shiftKey
-      || target?.closest("input, textarea, [contenteditable='true']") !== null;
+    // A digit picks a view while nothing is being typed, and Alt with a digit, which picks a workspace tab, picks one
+    // anywhere in the panel.
+    const shortcutIndex = event.isComposing ? null : quickNoteViewIndexForKey(event.key);
+    const altShortcut = event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey;
+    const shortcutBlocked = !altShortcut && (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey
+      || target?.closest("input, textarea, [contenteditable='true']") !== null);
     if (shortcutIndex !== null && !shortcutBlocked) {
       const tagId = shortcutIndex === 0 ? null : tags[shortcutIndex - 1]?.id;
-      if (tagId === undefined) return false;
+      // Alt with a digit past the last tag still stays in the panel, so it switches no workspace tab behind it.
+      if (tagId === undefined) {
+        if (altShortcut) event.preventDefault();
+        return altShortcut;
+      }
       event.preventDefault();
       selectTag(tagId);
       return true;
@@ -834,16 +867,18 @@
   aria-label={t("quickNotes.title")}
   aria-hidden={childOverlayOpen ? "true" : undefined}
   inert={childOverlayOpen}
+  data-quick-notes-covered={childOverlayOpen || readingNote || undefined}
   tabindex="-1"
   data-app-shortcuts="ignore"
 >
   <header class={mobileLayout ? "shrink-0 px-2 pb-2 pt-2" : "shrink-0 px-3 pb-1.5 pt-3 sm:px-4"}>
-    <div class={mobileLayout ? "flex min-w-0 flex-col gap-1" : "flex min-w-0 items-center gap-1"}>
+    {#snippet tagBar()}
       <QuickNoteTagBar
         {tags}
         allSelected={collection === "active" && selectedTagId === null}
         selectedTagId={collection === "active" ? selectedTagId : null}
         defaultColor={preferences.quickNotesDefaultColor}
+        defaultBackground={preferences.quickNotesDefaultBackground}
         theme={theme.current}
         moving={movingTag}
         {mobileLayout}
@@ -851,10 +886,15 @@
         onCreate={createTag}
         onRename={(tag, name) => updateTag(tag, name, tag.color)}
         onColor={colorTag}
+        onBackground={backgroundTag}
         onMove={moveTag}
         onDelete={(tag) => { deleteTagTarget = tag; }}
         onDefaultColor={preferences.setQuickNotesDefaultColor}
+        onDefaultBackground={preferences.setQuickNotesDefaultBackground}
       />
+    {/snippet}
+    <div class={mobileLayout ? "flex min-w-0 flex-col gap-1" : "flex min-w-0 items-center gap-1"}>
+      {#if !mobileLayout}{@render tagBar()}{/if}
       <div class={mobileLayout ? "flex min-h-12 w-full min-w-0 items-center gap-1" : "ml-auto flex shrink-0 items-center gap-1"} role="group" aria-label={t("quickNotes.title")}>
         {#if mobileLayout && !searchOpen}<h2 class="min-w-0 flex-1 truncate px-2 text-base font-semibold">{t("quickNotes.title")}</h2>{/if}
         {#if searchOpen}
@@ -905,6 +945,8 @@
           onclick={onClose}
         ><X class={mobileLayout ? "size-5" : "size-4"} strokeWidth={1.5} /></button>
       </div>
+      <!-- On phones the title row comes first and the tags sit under it. -->
+      {#if mobileLayout}{@render tagBar()}{/if}
     </div>
   </header>
 
@@ -912,10 +954,13 @@
     {#if renderedCollection === "active"}
       <button
         type="button"
-        class={`mx-auto mb-4 flex min-h-12 items-center rounded-xl px-4 text-left text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${mobileLayout ? "w-full" : "w-2/3"}`}
+        class={`relative isolate mx-auto mb-4 flex min-h-12 items-center overflow-hidden rounded-xl px-4 text-left text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${mobileLayout ? "w-full" : "w-2/3"}`}
         style="background-color: {creationColors.bg}; color: {creationColors.text};"
         onclick={() => { editorNote = null; }}
-      >{t("quickNotes.takeNote")}</button>
+      >
+        {#if creationBackground}<QuickNoteBackgroundArt design={creationBackground} colors={creationColors} />{/if}
+        {mobileLayout ? t("quickNotes.takeNote") : t("quickNotes.takeNoteWithShortcut", formatShortcut("Mod + N"))}
+      </button>
     {:else if renderedCollection === "trash"}
       <div class="mb-3 flex items-center gap-2 rounded-lg bg-muted/45 px-3 py-2">
         <p class="min-w-0 flex-1 text-xs text-muted-foreground">{t("quickNotes.trashRetention")}</p>
@@ -997,6 +1042,7 @@
     {tags}
     defaultTagId={selectedTagId}
     defaultColor={creationColor}
+    defaultBackground={creationBackground}
     untaggedColor={preferences.quickNotesDefaultColor}
     onCreateTag={createTag}
     theme={theme.current}

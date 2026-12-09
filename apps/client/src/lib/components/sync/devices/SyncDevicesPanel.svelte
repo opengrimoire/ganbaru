@@ -51,7 +51,8 @@ import RefreshCwOff from "@lucide/svelte/icons/refresh-cw-off";
   import { getSync } from "$lib/stores/sync.svelte";
   import { getSyncAuthorityState } from "$lib/stores/sync-authority.svelte";
   import { type SyncAuthorityContext, syncAuthorityDeviceName, syncSortedDevices } from "$lib/sync/authority";
-  import { syncDeviceUnreachableSince, syncDeviceVersion, syncShortTimestamp } from "$lib/sync/status";
+  import { syncDeviceUnreachableSince, syncDeviceVersion, syncShortTimestamp, syncWarnings } from "$lib/sync/status";
+  import SyncWarningAvatar from "$lib/components/sync/SyncWarningAvatar.svelte";
   import SyncServer from "$lib/components/sync/SyncServer.svelte";
   import SyncSection from "$lib/components/sync/SyncSection.svelte";
   import {
@@ -192,9 +193,7 @@ import RefreshCwOff from "@lucide/svelte/icons/refresh-cw-off";
   const buttonClass = SETTINGS_SECONDARY_BUTTON_CLASS;
   const primaryButtonClass = SETTINGS_PRIMARY_BUTTON_CLASS;
   /** A row action of the title bar panel, highlighted inside the panel padding like the Focus menu rows. */
-  const controlButtonClass = $derived(
-    cn("menu-item min-w-0 justify-between gap-4 overflow-hidden", platform === "android" && "min-h-12"),
-  );
+  const controlButtonClass = "menu-item min-w-0 justify-between gap-4 overflow-hidden";
   const onboardingSources = $derived<{ id: "phone" | ConnectSource; label: string; lead?: string }[]>(
     platform === "android"
       ? [
@@ -338,6 +337,9 @@ import RefreshCwOff from "@lucide/svelte/icons/refresh-cw-off";
     const versionDetail = t("syncDevices.versionDetail", version);
     return unreachableSince === null ? versionDetail : [versionDetail, syncShortTimestamp(unreachableSince)].join(" · ");
   }
+
+  /** Sync warnings, which the title bar control lists above the devices. */
+  const warnings = $derived(syncWarnings(t, sync.status));
 
   /**
    * Every device of the vault for the title bar control, this one included, in the order Settings lists them:
@@ -924,7 +926,7 @@ import RefreshCwOff from "@lucide/svelte/icons/refresh-cw-off";
 </script>
 
 {#snippet deviceIdentity(kind: OtherDeviceKind, name: string, detail: string, unreachableSince: number | null = null)}
-  <div class={cn("flex items-center gap-2.5", platform === "android" && "min-h-12")}>
+  <div class="flex items-center gap-2.5">
     <DeviceAvatar {kind} label={name} />
     <span class="min-w-0 flex-1">
       <span class="flex min-w-0 items-center gap-1.5">
@@ -1210,9 +1212,30 @@ import RefreshCwOff from "@lucide/svelte/icons/refresh-cw-off";
             {@render deviceIdentity(device.kind, device.name, device.detail, device.unreachableSince)}
           {/each}
           {#if controlDevices.length <= 1}
-            <p class={cn("text-muted-foreground", platform === "android" && "flex min-h-12 items-center")}>{t("syncDevices.noDevices")}</p>
+            <p class="text-muted-foreground">{t("syncDevices.noDevices")}</p>
           {/if}
         </div>
+        {#if warnings.length > 0}
+        <div class="flex flex-col gap-2 px-2 py-1.5">
+          <h3 class="text-panel-detail font-semibold text-muted-foreground">{t("sync.warnings.heading")}</h3>
+          {#each warnings as warning (warning.key)}
+            <div class="flex items-start gap-2.5">
+              <!-- The avatar centers on a title line and one detail line, like a device row, however far the detail wraps. -->
+              <span class="grid shrink-0 place-items-center">
+                <span class="invisible col-start-1 row-start-1 w-0" aria-hidden="true">
+                  <span class="block font-medium">&nbsp;</span>
+                  <span class="block text-panel-detail">&nbsp;</span>
+                </span>
+                <span class="col-start-1 row-start-1 flex"><SyncWarningAvatar label={warning.title} /></span>
+              </span>
+              <span class="min-w-0 flex-1">
+                <span class="block font-medium text-foreground">{warning.title}</span>
+                <span class="block text-panel-detail text-muted-foreground">{warning.detail}</span>
+              </span>
+            </div>
+          {/each}
+        </div>
+      {/if}
       {:else if shownDevices.length > 0 && presentation !== "onboarding"}
         {#each shownDevices as device (device.deviceId)}
           {@const name = enrolledDeviceName(device)}

@@ -251,4 +251,47 @@ describe("QuickNotesPanel", () => {
       expect(vi.mocked(deleteQuickNotePermanently).mock.calls.map(([id]) => id)).toEqual([note.id, second.id]);
     });
   });
+
+  it("picks a tag view with Alt and a digit even while typing, where a bare digit types", async () => {
+    vi.mocked(listQuickNoteTags).mockResolvedValue([
+      { id: "tag-1", name: "Trip", color: 2, background: null, orderKey: "a", createdAt: note.createdAt, updatedAt: note.updatedAt },
+    ]);
+    vi.mocked(listQuickNotes).mockResolvedValue({ notes: [note], nextCursor: null });
+    target = document.createElement("div");
+    document.body.append(target);
+    component = mount(QuickNotesPanel, { target, props: { onClose: vi.fn() } });
+    await vi.waitFor(() => expect(buttonWithText("Trip")).not.toBeNull());
+    const field = document.createElement("input");
+    document.querySelector("[role='dialog'][aria-modal='true']")?.append(field);
+    field.focus();
+
+    const bare = new KeyboardEvent("keydown", { key: "2", code: "Digit2", bubbles: true, cancelable: true });
+    field.dispatchEvent(bare);
+    await tick();
+    expect(bare.defaultPrevented).toBe(false);
+    expect(vi.mocked(listQuickNotes).mock.calls.some((call) => call[2] === "tag-1")).toBe(false);
+
+    const withAlt = new KeyboardEvent("keydown", { key: "2", code: "Digit2", altKey: true, bubbles: true, cancelable: true });
+    field.dispatchEvent(withAlt);
+    await vi.waitFor(() => expect(vi.mocked(listQuickNotes).mock.calls.some((call) => call[2] === "tag-1")).toBe(true));
+    expect(withAlt.defaultPrevented).toBe(true);
+  });
+
+  it("opens a new note with the new item shortcut, even from the search field", async () => {
+    vi.mocked(listQuickNoteTags).mockResolvedValue([]);
+    vi.mocked(listQuickNotes).mockResolvedValue({ notes: [note], nextCursor: null });
+    target = document.createElement("div");
+    document.body.append(target);
+    component = mount(QuickNotesPanel, { target, props: { onClose: vi.fn() } });
+    await vi.waitFor(() => expect(buttonWithText("Take a quick note (Ctrl + N)...")).not.toBeNull());
+    const field = document.createElement("input");
+    document.querySelector("[role='dialog'][aria-modal='true']")?.append(field);
+    field.focus();
+
+    const shortcut = new KeyboardEvent("keydown", { key: "n", code: "KeyN", ctrlKey: true, bubbles: true, cancelable: true });
+    field.dispatchEvent(shortcut);
+
+    await vi.waitFor(() => expect(document.querySelector('[role="dialog"][aria-label="New quick note"]')).not.toBeNull());
+    expect(shortcut.defaultPrevented).toBe(true);
+  });
 });

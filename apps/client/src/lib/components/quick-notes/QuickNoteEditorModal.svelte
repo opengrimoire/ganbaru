@@ -132,6 +132,7 @@
     tags,
     defaultTagId,
     defaultColor,
+    defaultBackground = null,
     untaggedColor,
     onCreateTag,
     theme,
@@ -150,9 +151,11 @@
     defaultTagId: string | null;
     /** Color a new note starts with. */
     defaultColor: EventColor;
+    /** Background a new note starts with, or null for none. */
+    defaultBackground?: QuickNote["background"];
     /** Color of untagged notes, which a new tag avoids. */
     untaggedColor: EventColor;
-    onCreateTag: (name: string, color: EventColor) => Promise<QuickNoteTag>;
+    onCreateTag: (name: string, color: EventColor, background: QuickNote["background"]) => Promise<QuickNoteTag>;
     theme: Theme;
     onClose: () => void;
     onSaved: (note: QuickNote) => void;
@@ -170,6 +173,7 @@
   const initialNote = untrack(() => note);
   const initialTagId = untrack(() => defaultTagId);
   const initialColor = untrack(() => defaultColor);
+  const initialBackground = untrack(() => defaultBackground);
   const initialId = initialNote?.id ?? crypto.randomUUID();
   let id = $state(initialId);
   let title = $state(initialNote?.title ?? "");
@@ -177,7 +181,7 @@
   let images = $state<QuickNoteImage[]>(initialNote?.images.map((image) => ({ ...image })) ?? []);
   let recordings = $state<QuickNoteRecording[]>(initialNote?.recordings.map((recording) => ({ ...recording })) ?? []);
   let color = $state<QuickNote["color"]>(initialNote?.color ?? initialColor);
-  let background = $state<QuickNote["background"]>(initialNote?.background ?? null);
+  let background = $state<QuickNote["background"]>(initialNote ? initialNote.background : initialBackground);
   let tagId = $state(initialNote?.tagId ?? initialTagId);
   let pinned = $state(initialNote?.pinned ?? false);
   let checklist = $state<QuickNoteChecklistItem[]>(initialNote?.checklist.map((item) => ({ ...item })) ?? []);
@@ -713,7 +717,10 @@
   function updateTag(next: string | null): void {
     tagId = next;
     const tag = tags.find((current) => current.id === next);
-    if (tag) color = tag.color;
+    if (tag) {
+      color = tag.color;
+      background = tag.background ?? background;
+    }
     markDirty();
   }
 
@@ -1296,9 +1303,10 @@
     {/if}
     <div class="flex min-h-0 flex-1 flex-col overflow-hidden">
       <!-- Images, title, and body scroll together, so the images sit at the top of the note like on its card. -->
-      <div bind:this={scroller} use:scrollEdgeFadeAction class="flex min-h-0 flex-1 flex-col overflow-y-auto">
+      <div bind:this={scroller} use:scrollEdgeFadeAction class={["flex min-h-0 flex-1 flex-col overflow-y-auto", !mobileLayout && "scroll-gutter-px-4 sm:scroll-gutter-px-5"]}>
         {#if images.length > 0}
-          <div class={mobileLayout ? "mx-auto w-full max-w-3xl shrink-0" : "shrink-0"}>
+          <!-- The images keep the text's inset from the note edges. -->
+          <div class={mobileLayout ? "mx-auto w-full max-w-3xl shrink-0 px-5 pt-2" : "shrink-0 pt-4 sm:pt-5"}>
             <QuickNoteImageMosaic
               {images}
               variant="editor"
@@ -1307,7 +1315,7 @@
             />
           </div>
         {/if}
-        <div class={mobileLayout ? "mx-auto flex w-full max-w-3xl flex-1 flex-col px-5 pt-2" : "flex flex-1 flex-col px-4 pt-4 sm:px-5 sm:pt-5"}>
+        <div class={mobileLayout ? "mx-auto flex w-full max-w-3xl flex-1 flex-col px-5 pt-2" : "flex flex-1 flex-col pt-4 sm:pt-5"}>
           <div class="flex items-start gap-2">
             <input
               bind:this={titleInput}

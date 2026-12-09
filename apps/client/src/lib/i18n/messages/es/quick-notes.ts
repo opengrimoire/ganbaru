@@ -4,6 +4,7 @@ import type { MessageShape } from "../types";
 export const quickNotes = {
   title: "Notas rápidas",
   takeNote: "Crear una nota rápida...",
+  takeNoteWithShortcut: (shortcut: string) => `Crear una nota rápida (${shortcut})...`,
   search: "Buscar notas rápidas",
   clearSearch: "Borrar búsqueda",
   collection: {
@@ -27,7 +28,11 @@ export const quickNotes = {
     updateFailed: "No se pudo guardar la etiqueta",
     moveFailed: "No se pudo mover la etiqueta",
     color: "Color de la etiqueta",
-    defaultColor: "Color de las notas nuevas",
+    background: "Fondo de la etiqueta",
+    appearance: "Color y fondo de la etiqueta",
+    defaultColor: "Color de las notas nuevas sin etiqueta",
+    defaultBackground: "Fondo de las notas nuevas sin etiqueta",
+    defaultAppearance: "Color y fondo de las notas nuevas sin etiqueta",
     all: "Todas las etiquetas",
     hiddenCount: (count: number) => count === 1 ? "1 etiqueta más" : `${count} etiquetas más`,
     deleteConfirmTitle: (name: string) => `¿Eliminar la etiqueta ${name}?`,

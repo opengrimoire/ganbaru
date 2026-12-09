@@ -267,6 +267,49 @@ export function syncVersionLines(t: Translate, status: SyncStatusView): SyncVers
   return lines;
 }
 
+/** One sync warning as the sync control lists it: who or what is affected, then what happened, with counts. */
+export interface SyncWarning {
+  key: string;
+  title: string;
+  detail: string;
+}
+
+/**
+ * Lists the sync warnings the sync control shows: version problems, this device first, then held changes, which
+ * carry their counts.
+ */
+export function syncWarnings(t: Translate, status: SyncStatusView): SyncWarning[] {
+  const versions = status.versions;
+  const thisDevice = t("sync.warnings.updateNeeded");
+  const warnings: SyncWarning[] = versions.thisDevice
+    .filter((source) => source !== "heldOperations")
+    .map((source) => ({ key: `newer-${source}`, title: thisDevice, detail: t(`sync.warnings.newer.${source}`) }));
+  if (status.held.newerFormat > 0) {
+    warnings.push({ key: "held-format", title: thisDevice, detail: t("sync.heldNewerFormat", status.held.newerFormat) });
+  }
+  if (status.held.newerManifest > 0) {
+    warnings.push({
+      key: "held-manifest",
+      title: thisDevice,
+      detail: t("sync.warnings.heldNewerManifest", status.held.newerManifest),
+    });
+  }
+  for (const device of versions.olderDevices) {
+    const name = syncDeviceName(device, t("sync.recovery.thisDevice"), t("sync.recovery.otherDevice"));
+    warnings.push({ key: `older-${device.deviceId}`, title: t("sync.warnings.deviceUpdateNeeded", name), detail: t("sync.warnings.older") });
+  }
+  if (versions.serverNeedsUpdate) {
+    warnings.push({ key: "older-server", title: t("sync.warnings.serverUpdateNeeded"), detail: t("sync.warnings.older") });
+  }
+  if (versions.relayNeedsUpdate) {
+    warnings.push({ key: "older-relay", title: t("sync.warnings.relayUpdateNeeded"), detail: t("sync.warnings.older") });
+  }
+  if (status.held.invalid > 0) {
+    warnings.push({ key: "held-invalid", title: t("sync.warnings.invalid"), detail: t("sync.heldInvalid", status.held.invalid) });
+  }
+  return warnings;
+}
+
 /**
  * Labels the service state, naming who needs an update instead of a bare offline or error when a version gap is
  * the cause.

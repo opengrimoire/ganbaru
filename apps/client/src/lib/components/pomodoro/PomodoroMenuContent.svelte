@@ -1,7 +1,7 @@
 <script lang="ts">
   import ClockPlus from "@lucide/svelte/icons/clock-plus";
   import Coffee from "@lucide/svelte/icons/coffee";
-  import ExternalLink from "@lucide/svelte/icons/external-link";
+  import EighthNotes from "@lucide/svelte/icons/eighth-notes";
   import PauseIcon from "@lucide/svelte/icons/pause";
   import PlayIcon from "@lucide/svelte/icons/play";
   import SkipBack from "@lucide/svelte/icons/skip-back";
@@ -21,10 +21,13 @@
 
   let {
     includeMusic,
+    scheduledStart = false,
     onDismiss,
     onOpenMusic,
   }: {
     includeMusic: boolean;
+    /** Whether the menu offers an explicit start of a due Calendar session; desktop starts due sessions on its own, Android cannot. */
+    scheduledStart?: boolean;
     onDismiss: () => void;
     onOpenMusic: () => void;
   } = $props();
@@ -38,7 +41,7 @@
   let confirmingStart = $state(false);
   const activityLines = $derived(focusActivityLines(t, otherActivity));
   const MENU_ICON_SIZE = 14;
-  const MENU_ICON_STROKE_WIDTH = 1.8;
+  const MENU_ICON_STROKE_WIDTH = 1.5;
 
   const isActive = $derived(pomodoro.isActive);
   const pauseResumeLabel = $derived(
@@ -180,7 +183,7 @@
   <p class="px-2 py-1.5 text-panel-detail text-muted-foreground" data-focus-activity>{line}</p>
 {/each}
 
-{#if !isActive}
+{#if scheduledStart && !isActive}
   {#if confirmingStart}
     <p class="px-2 py-1.5 text-panel-detail text-foreground" role="status">
       {t("pomodoroNotification.startElsewhereQuestion")}
@@ -284,6 +287,6 @@
   <PomodoroMenuVolume value={musicPlayer.volumeControlValue} max={musicPlayer.volumeMax} onchange={setVolume} />
   <button type="button" onclick={openMusic} class={MENU_ITEM_CLASS}>
     <span>{t("titleBar.music.open")}</span>
-    <ExternalLink class="shrink-0 opacity-70" size={MENU_ICON_SIZE} strokeWidth={MENU_ICON_STROKE_WIDTH} />
+    <EighthNotes class="shrink-0 opacity-70" size={MENU_ICON_SIZE} strokeWidth={MENU_ICON_STROKE_WIDTH} />
   </button>
 {/if}

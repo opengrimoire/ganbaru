@@ -64,6 +64,7 @@ import {
 } from "./preference-options";
 import { configKeyChanged, getConfigKey, onConfigChangedElsewhere, setConfigKey } from "../vault/config";
 import { FALLBACK_COLOR_INDEX, type EventColor } from "$lib/calendar/types";
+import { QUICK_NOTE_BACKGROUNDS, type QuickNoteBackground } from "$lib/quick-notes/types";
 import {
   isDefaultProfileImageCrop,
   isProfileImageCrop,
@@ -110,6 +111,7 @@ const FOCUS_PAUSE_NOTIFICATION_INTERVAL_MINUTES_CONFIG_KEY =
 const MUSIC_PAUSE_ON_POMODORO_PAUSE_CONFIG_KEY = "preferences.musicPauseOnPomodoroPause";
 const MUSIC_PAUSE_SOUNDSCAPE_WITH_MUSIC_CONFIG_KEY = "preferences.musicPauseSoundscapeWithMusic";
 const QUICK_NOTES_DEFAULT_COLOR_CONFIG_KEY = "preferences.quickNotesDefaultColor";
+const QUICK_NOTES_DEFAULT_BACKGROUND_CONFIG_KEY = "preferences.quickNotesDefaultBackground";
 const NOTES_DEFAULT_OPEN_MODE_CONFIG_KEY = "preferences.notesDefaultOpenMode";
 const NOTES_SIDEBAR_ORDER_CONFIG_KEY = "preferences.notesSidebarOrder";
 const PROJECTS_SIDEBAR_ORDER_CONFIG_KEY = "preferences.projectsSidebarOrder";
@@ -284,6 +286,11 @@ function loadSavedQuickNotesDefaultColor(): EventColor {
   return isProfileColor(saved) ? saved : FALLBACK_COLOR_INDEX;
 }
 
+function loadSavedQuickNotesDefaultBackground(): QuickNoteBackground | null {
+  const saved = getConfigKey<unknown>(QUICK_NOTES_DEFAULT_BACKGROUND_CONFIG_KEY, undefined);
+  return QUICK_NOTE_BACKGROUNDS.find((design) => design === saved) ?? null;
+}
+
 function loadSavedBooleanPreference(key: string, fallback: boolean): boolean {
   const saved = getConfigKey<unknown>(key, undefined);
   if (typeof saved === "boolean") return saved;
@@ -344,6 +351,7 @@ let focusPauseNotificationIntervalMinutes = $state<FocusPauseNotificationInterva
 let musicPauseOnPomodoroPause = $state<boolean>(loadSavedMusicPauseOnPomodoroPause());
 let musicPauseSoundscapeWithMusic = $state<boolean>(loadSavedMusicPauseSoundscapeWithMusic());
 let quickNotesDefaultColor = $state<EventColor>(loadSavedQuickNotesDefaultColor());
+let quickNotesDefaultBackground = $state<QuickNoteBackground | null>(loadSavedQuickNotesDefaultBackground());
 let notesDefaultOpenMode = $state<NotesPageOpenMode>(loadSavedNotesDefaultOpenMode());
 let notesSidebarOrder = $state<SidebarSortOrder>(loadSavedSidebarOrder(NOTES_SIDEBAR_ORDER_CONFIG_KEY));
 let projectsSidebarOrder = $state<SidebarSortOrder>(loadSavedSidebarOrder(PROJECTS_SIDEBAR_ORDER_CONFIG_KEY));
@@ -446,6 +454,7 @@ function reloadSavedPreferences(): void {
   musicPauseOnPomodoroPause = loadSavedMusicPauseOnPomodoroPause();
   musicPauseSoundscapeWithMusic = loadSavedMusicPauseSoundscapeWithMusic();
   quickNotesDefaultColor = loadSavedQuickNotesDefaultColor();
+  quickNotesDefaultBackground = loadSavedQuickNotesDefaultBackground();
   notesDefaultOpenMode = loadSavedNotesDefaultOpenMode();
   notesSidebarOrder = loadSavedSidebarOrder(NOTES_SIDEBAR_ORDER_CONFIG_KEY);
   projectsSidebarOrder = loadSavedSidebarOrder(PROJECTS_SIDEBAR_ORDER_CONFIG_KEY);
@@ -673,6 +682,12 @@ function setQuickNotesDefaultColor(value: EventColor): void {
   setConfigKey(QUICK_NOTES_DEFAULT_COLOR_CONFIG_KEY, value === FALLBACK_COLOR_INDEX ? undefined : value);
 }
 
+function setQuickNotesDefaultBackground(value: QuickNoteBackground | null): void {
+  if (value !== null && !QUICK_NOTE_BACKGROUNDS.includes(value)) return;
+  quickNotesDefaultBackground = value;
+  setConfigKey(QUICK_NOTES_DEFAULT_BACKGROUND_CONFIG_KEY, value ?? undefined);
+}
+
 function setNotesDefaultOpenMode(value: NotesPageOpenMode): void {
   if (!isNotesPageOpenMode(value)) return;
   notesDefaultOpenMode = value;
@@ -855,6 +870,10 @@ export function getPreferences() {
     get quickNotesDefaultColor(): EventColor {
       return quickNotesDefaultColor;
     },
+    /** Design new untagged quick notes start with, or null for none; existing notes keep theirs when it changes. */
+    get quickNotesDefaultBackground(): QuickNoteBackground | null {
+      return quickNotesDefaultBackground;
+    },
     get notesDefaultOpenMode(): NotesPageOpenMode {
       return notesDefaultOpenMode;
     },
@@ -935,6 +954,7 @@ export function getPreferences() {
     setMusicPauseOnPomodoroPause,
     setMusicPauseSoundscapeWithMusic,
     setQuickNotesDefaultColor,
+    setQuickNotesDefaultBackground,
     setNotesDefaultOpenMode,
     setNotesSidebarOrder,
     setProjectsSidebarOrder,

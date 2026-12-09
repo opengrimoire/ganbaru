@@ -162,6 +162,8 @@ export interface QuickNoteTag {
   name: string;
   /** Palette slot that notes take when they are tagged. */
   color: EventColor;
+  /** Background design that notes created in the tag start with, or null for none. */
+  background: QuickNoteBackground | null;
   orderKey: string;
   createdAt: string;
   updatedAt: string;

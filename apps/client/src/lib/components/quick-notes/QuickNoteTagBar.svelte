@@ -6,7 +6,7 @@
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { getQuickNoteColor } from "$lib/quick-notes/colors";
   import { quickNoteChipClass, quickNoteTagVisibleCount, quickNoteViewShortcut } from "$lib/quick-notes/tags";
-  import type { QuickNoteTag } from "$lib/quick-notes/types";
+  import type { QuickNoteBackground, QuickNoteTag } from "$lib/quick-notes/types";
   import type { Theme } from "$lib/themes";
   import { createSortableDrag } from "$lib/utils/sortable-drag.svelte";
   import QuickNoteTagChip from "./QuickNoteTagChip.svelte";
@@ -24,15 +24,18 @@
     allSelected,
     selectedTagId,
     defaultColor,
+    defaultBackground,
     theme,
     moving,
     onSelect,
     onCreate,
     onRename,
     onColor,
+    onBackground,
     onMove,
     onDelete,
     onDefaultColor,
+    onDefaultBackground,
     mobileLayout = false,
   }: {
     tags: readonly QuickNoteTag[];
@@ -42,18 +45,22 @@
     selectedTagId: string | null;
     /** Color of new untagged notes, which All shows. */
     defaultColor: EventColor;
+    /** Background of new untagged notes, or null for none. */
+    defaultBackground: QuickNoteBackground | null;
     theme: Theme;
     /** Whether a tag move is still saving, which holds back the next one. */
     moving: boolean;
     onSelect: (tagId: string | null) => void;
-    onCreate: (name: string, color: EventColor) => Promise<QuickNoteTag>;
+    onCreate: (name: string, color: EventColor, background: QuickNoteBackground | null) => Promise<QuickNoteTag>;
     /** Rejects with a message to show when the name cannot be saved. */
     onRename: (tag: QuickNoteTag, name: string) => Promise<void>;
     onColor: (tag: QuickNoteTag, color: EventColor) => void;
+    onBackground: (tag: QuickNoteTag, background: QuickNoteBackground | null) => void;
     /** Moves the tag to `targetIndex` in the full tag order. */
     onMove: (id: string, targetIndex: number) => void | Promise<void>;
     onDelete: (tag: QuickNoteTag) => void;
     onDefaultColor: (color: EventColor) => void;
+    onDefaultBackground: (background: QuickNoteBackground | null) => void;
     mobileLayout?: boolean;
   } = $props();
 
@@ -198,6 +205,7 @@
         onSelect={() => onSelect(tag.id)}
         onRename={(name) => onRename(tag, name)}
         onColor={(color) => onColor(tag, color)}
+        onBackground={(background) => onBackground(tag, background)}
         onDelete={() => onDelete(tag)}
         onPointerDown={(event) => drag.pointerDown(event, tag.id)}
       />
@@ -240,12 +248,15 @@
 {#if allMenuOpen}
   <QuickNoteTagMenu
     anchor={allChip}
-    label={t("quickNotes.tag.defaultColor")}
+    label={t("quickNotes.tag.defaultAppearance")}
     colorLabel={t("quickNotes.tag.defaultColor")}
     color={defaultColor}
     {theme}
     {mobileLayout}
     onColor={onDefaultColor}
+    backgroundLabel={t("quickNotes.tag.defaultBackground")}
+    background={defaultBackground}
+    onBackground={onDefaultBackground}
     onClose={closeAllMenu}
   />
 {/if}
@@ -261,6 +272,7 @@
     onSelect={(tagId) => { closeOverflow(true); onSelect(tagId); }}
     {onRename}
     {onColor}
+    {onBackground}
     {onMove}
     onDelete={(tag) => { closeOverflow(false); onDelete(tag); }}
     onClose={closeOverflow}

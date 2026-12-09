@@ -7,9 +7,13 @@ pub(crate) async fn pick_local_path(
     directory: bool,
     title: &str,
 ) -> ChatResult<Option<String>> {
+    let Some(claim) = crate::native_dialogs::claim_file_dialog() else {
+        return Ok(None);
+    };
     let (sender, mut receiver) = tauri::async_runtime::channel(1);
     let picker = app.dialog().file().set_title(title);
     let callback = move |selection: Option<FilePath>| {
+        drop(claim);
         let result = selection.map(dialog_path).transpose();
         let _ = sender.try_send(result);
     };

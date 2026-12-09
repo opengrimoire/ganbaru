@@ -85,7 +85,7 @@
 </script>
 
 {#snippet rows()}
-  {#if editedTime}<p class="px-3 pt-1 pb-1.5 text-xs text-muted-foreground">{t("quickNotes.editor.edited", editedTime)}</p>{/if}
+  {#if editedTime}<p class="px-3 pt-1 pb-1.5 text-panel-detail text-muted-foreground">{t("quickNotes.editor.edited", editedTime)}</p>{/if}
   {#if onCopy}
     {@const copy = onCopy}
     <button type="button" role="menuitem" class="menu-item" onclick={() => choose(copy)}>

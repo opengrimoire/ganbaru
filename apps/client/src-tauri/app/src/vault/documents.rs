@@ -3,7 +3,7 @@
 #[cfg(desktop)]
 use super::{FileAccess, dialog_path, require_absolute_path, write_text_file_atomically};
 #[cfg(desktop)]
-use crate::native_dialogs::on_dialog_thread;
+use crate::native_dialogs::{on_dialog_thread, with_file_dialog};
 #[cfg(target_os = "android")]
 use ganbaru_mobile_documents::MobileDocumentsExt;
 #[cfg(desktop)]
@@ -118,7 +118,9 @@ pub(crate) fn pick_open_path(
     if let Some(directory) = start_directory {
         picker = picker.set_directory(directory);
     }
-    picker.blocking_pick_file().map(dialog_path).transpose()
+    with_file_dialog(|| picker.blocking_pick_file())
+        .map(dialog_path)
+        .transpose()
 }
 
 #[cfg(desktop)]
@@ -139,7 +141,9 @@ pub(crate) fn pick_save_path(
     if let Some(directory) = start_directory {
         picker = picker.set_directory(directory);
     }
-    picker.blocking_save_file().map(dialog_path).transpose()
+    with_file_dialog(|| picker.blocking_save_file())
+        .map(dialog_path)
+        .transpose()
 }
 
 #[cfg(desktop)]

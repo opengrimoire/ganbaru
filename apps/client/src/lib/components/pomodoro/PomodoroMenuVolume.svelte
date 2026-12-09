@@ -4,6 +4,7 @@
 </script>
 
 <script lang="ts">
+  import { formatNumber } from "$lib/i18n/formatters";
   import { getLocalization } from "$lib/i18n/translator.svelte";
 
   /**
@@ -20,12 +21,20 @@
     onchange?: (value: number) => void;
   } = $props();
 
-  const { t } = getLocalization();
+  const localization = getLocalization();
+  const { t } = localization;
+  const percent = (volume: number): string =>
+    formatNumber(localization.locale, max > 0 ? volume / max : 0, { style: "percent", maximumFractionDigits: 0 });
+  /** The widest label the slider can show, kept invisible so the slider does not move as the digit count changes. */
+  const widestLabel = $derived(t("titleBar.music.volumeWithPercent", percent(max)));
   const progress = $derived(max > 0 ? `${Math.min(100, Math.max(0, (value / max) * 100))}%` : "0%");
 </script>
 
 <div class="flex min-h-(--panel-row-height) items-center gap-3 px-2 text-foreground">
-  <span class="shrink-0">{t("titleBar.music.volume")}</span>
+  <span class="grid shrink-0 tabular-nums">
+    <span class="col-start-1 row-start-1">{t("titleBar.music.volumeWithPercent", percent(value))}</span>
+    <span class="invisible col-start-1 row-start-1" aria-hidden="true">{widestLabel}</span>
+  </span>
   <input
     type="range"
     min="0"

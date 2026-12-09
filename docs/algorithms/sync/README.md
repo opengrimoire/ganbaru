@@ -19,7 +19,7 @@ The hybrid logical clock is 48 bits of Unix milliseconds and a 16-bit counter. A
 | Kind | Winner among concurrent versions | Quick notes use |
 | --- | --- | --- |
 | Immutable | Set on create; concurrent creates keep the lowest `(clock, writer)` | `created_at`, checklist item note |
-| Register | Greatest `(clock, writer)` | Title, body, color, background, tag name, tag color, checklist item text and checked flag |
+| Register | Greatest `(clock, writer)` | Title, body, color, background, tag name, tag color, tag background, checklist item text and checked flag |
 | Coupled register | Greatest `(priority, clock, writer)` over several columns that must stay consistent | Lifecycle: pinned, archived, and trash time, with priority trashed, then archived, then active |
 | Max | Greatest value, then `(clock, writer)`; never a conflict | `updated_at` |
 | Position | Greatest `(clock, writer)` over an order key; rows sort by `(order_key, id)` | Note, tag, and checklist item order |
@@ -32,7 +32,7 @@ The hybrid logical clock is 48 bits of Unix milliseconds and a 16-bit counter. A
 - A Create leaves an Immutable group as it is when the row already holds a version the Create saw or a version of the same writer; its other groups merge as usual. Such a group keeps the earliest Create of each writer, either as a version or held back with its value, and holds as versions exactly the kept Creates that saw no other kept Create. Anchor marks never drop a held Create, and removals and forks drop only kept Creates past their cutoff, so the group ends the same whatever order Creates and exclusions arrive in, and its held values are bounded by its writers. This does not fix the first value against every writer: a Create that saw no existing version is concurrent with it, whatever clock it claims, and competes for the lowest `(clock, writer)`. Such a Create still counts as a creation of the row for exclusion, but row provenance names its device only while its writer holds a version of one of those Immutable groups, so a device whose values were not kept is not shown as a creator.
 - A multi-column CHECK always lives inside one coupled register, so every materialized winner satisfies it.
 - There is no counter kind. Usage and statistics are rows keyed by device and bucket, each written by one device and merged with `Max`, so concurrent increments never meet in one version.
-- A register is surfaced when its concurrent distinct versions are shown to people as a conflict; otherwise it resolves silently. Quick note title, body, images, and recordings are surfaced. Color, background, tag, lifecycle, order, tag names, tag colors, and checklist items are silent.
+- A register is surfaced when its concurrent distinct versions are shown to people as a conflict; otherwise it resolves silently. Quick note title, body, images, and recordings are surfaced. Color, background, tag, lifecycle, order, tag names, tag colors, tag backgrounds, and checklist items are silent.
 - A group is recoverable when edits to it that a deletion did not see should be offered for recovery. Quick note title, body, images, recordings, color, background, tag, and lifecycle are recoverable; order, timestamps, checklist items, and every tag group are not.
 
 ## Trees and acyclic edge sets

@@ -183,6 +183,7 @@
           <div use:scrollEdgeFadeAction class="surface-floating-body min-h-0 overflow-y-auto">
             <PomodoroMenuSurface
               includeMusic={musicVisible}
+              scheduledStart
               onDismiss={onClosePomodoro}
               onOpenMusic={onOpenMusic}
             />

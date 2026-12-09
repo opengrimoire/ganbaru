@@ -584,7 +584,8 @@
 </div>
 
 <style>
-  /* While nothing is selected, a pointer with hover sees a card's selection circle only on the card it points at. */
+  /* While nothing is selected, a pointer with hover sees a card's selection circle only on the card it points at. Keyboard
+     focus shows it too, while a clicked circle keeps no hold on it once the pointer leaves. */
   @media (hover: hover) and (pointer: fine) {
     .quick-note-select:not([data-shown]) {
       opacity: 0;
@@ -592,8 +593,14 @@
     }
 
     [data-quick-note-id]:hover > .quick-note-select,
-    [data-quick-note-id]:focus-within > .quick-note-select {
+    [data-quick-note-id]:has(:focus-visible) > .quick-note-select {
       opacity: 1;
+    }
+
+    /* Opening a note hides the circle at once, as it does the card's actions. */
+    :global([data-quick-notes-covered]) [data-quick-note-id] > .quick-note-select:not([data-shown]) {
+      opacity: 0;
+      transition: none;
     }
   }
 

@@ -26,6 +26,23 @@ export const sync = {
     `${count} ${count === 1 ? "change needs" : "changes need"} a newer version of Ganbaru`,
   heldNewerManifest: (count: number) =>
     `${count} ${count === 1 ? "change comes" : "changes come"} from a newer data layout. Update Ganbaru on this device.`,
+  warnings: {
+    heading: "Warnings",
+    updateNeeded: "Update needed",
+    deviceUpdateNeeded: (device: string) => `Update needed on ${device}`,
+    serverUpdateNeeded: "Server update needed",
+    relayUpdateNeeded: "Relay update needed",
+    newer: {
+      enrolledDevice: "One of your devices runs a newer version",
+      anchorServer: "Your anchor server runs a newer version",
+      relay: "Your relay runs a newer version",
+      mailboxMessages: "Some messages from your contacts need a newer version",
+    },
+    heldNewerManifest: (count: number) =>
+      `${count} ${count === 1 ? "change comes" : "changes come"} from a newer data layout`,
+    older: "It runs an older version than this device",
+    invalid: "Rejected changes",
+  },
   versions: {
     thisDevice: "This device needs an update",
     device: (device: string) => `${device} needs an update`,

@@ -402,11 +402,17 @@
                 {#if leading}{@render leading(option.value)}{/if}
                 <span class="truncate" style={option.style}>{option.label}</span>{#if option.help}<span class="inline-flex shrink-0 text-muted-foreground" role="img" aria-label={option.help} data-app-tooltip={option.help}><CircleQuestionMark size={13} strokeWidth={1.8} aria-hidden="true" /></span>{/if}{#if option.badge}{@render optionBadge(option.badge)}{/if}
               </span>
-              {#if option.summary}
+              {#if option.summary && alignOptionSummaryEnd}
+                <!-- The active check sits just before an end-aligned summary, which stays flush with the edge. -->
+                <span class="flex min-w-0 items-center gap-1.5 justify-self-end">
+                  {#if showActiveCheck && isActive}<Check size={12} strokeWidth={2.5} class="shrink-0" />{/if}
+                  <span class="max-w-72 truncate text-panel-detail text-muted-foreground" title={option.summary}>{option.summary}</span>
+                </span>
+              {:else if option.summary}
                 <span class="max-w-72 truncate justify-self-end text-panel-detail text-muted-foreground" title={option.summary}>{option.summary}</span>
               {/if}
             </span>
-            {#if showActiveCheck && isActive}
+            {#if showActiveCheck && isActive && !(option.summary && alignOptionSummaryEnd)}
               <Check size={12} strokeWidth={2.5} class="shrink-0" />
             {/if}
           </button>

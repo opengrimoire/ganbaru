@@ -182,15 +182,6 @@ export class DraggableSheetController {
     return this.area > 0 ? `${Math.max(0, this.area - this.visibleHeight)}px` : "100%";
   }
 
-  /**
-   * Height of the sheet hidden below the screen edge while it rests, in CSS pixels, so content pinned to its bottom
-   * can sit above that edge. It keeps the resting value during a drag, so the content does not move under the finger.
-   */
-  get restingHiddenHeight(): number {
-    if (!this.entered || this.area <= 0) return 0;
-    return Math.max(0, this.area - this.heights[this.detent]);
-  }
-
   /** Open the sheet at least as far as `detent`. */
   raise(detent: BottomSheetDetent): void {
     this.detent = higherBottomSheetDetent(this.detent, detent);
@@ -285,9 +276,11 @@ export class DraggableSheetController {
     }
     this.drag = null;
     if (result === "collapse") return;
-    this.detent = result;
+    // A sheet without a peek below its full height, as when it asks for a whole-area peek, returns to full height.
+    const detent = this.heights.peek >= this.heights.full ? "full" : result;
+    this.detent = detent;
     // A sheet settling below full shows its content from the top again.
-    if (result !== "full") {
+    if (detent !== "full") {
       this.options.sheet()?.querySelector(`[${DRAGGABLE_SHEET_SCROLL_ATTRIBUTE}]`)?.scrollTo({ top: 0, behavior: "smooth" });
     }
   }

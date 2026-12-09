@@ -167,11 +167,11 @@
   const panelClass = $derived(mobileLayout
     ? "quick-notes-sheet surface-dialog pointer-events-auto relative flex h-full w-full flex-col overflow-hidden rounded-t-sheet rounded-b-none border-x-0 border-b-0 text-foreground outline-none"
     : "surface-dialog fixed right-2 z-50 flex w-[min(760px,calc(100vw-1rem))] flex-col overflow-hidden text-foreground outline-none");
-  /** Share of the screen the phone sheet shows at its peek, matching the Calendar event panel. */
-  const QUICK_NOTES_SHEET_PEEK_RATIO = 1 / 3;
+  /** The phone sheet has no peek: it rests open, and a swipe down either closes it or returns it to full height. */
+  const QUICK_NOTES_SHEET_PEEK_RATIO = 1;
   /**
-   * The phone sheet rests at full height or at a peek, follows drags on its header and on the list while it is
-   * scrolled to the top, and closes when swiped down past the peek.
+   * The phone sheet rests at full height, follows drags on its header and on the list while it is scrolled to the
+   * top, and closes when swiped down far or fast enough.
    */
   const sheet = new DraggableSheetController({
     sheet: () => (mobileLayout ? panel ?? undefined : undefined),
@@ -181,7 +181,7 @@
     onClose: () => onClose(),
   });
   const panelStyle = $derived(mobileLayout
-    ? `transform:translate3d(0, ${sheet.offset}, 0);background-color:var(--cal-bg);--sheet-hidden:${sheet.restingHiddenHeight}px;`
+    ? `transform:translate3d(0, ${sheet.offset}, 0);background-color:var(--cal-bg);`
     : "top: calc(var(--titlebar-h) + 4px); height: min(680px, calc(100dvh - var(--titlebar-h) - 12px)); background-color: var(--cal-bg);");
 
   /** Whether the sheet animates: not under reduced motion, and not where the element cannot animate, such as tests. */
@@ -1017,7 +1017,7 @@
   </header>
 
   <!-- The list shows no edge fade on any platform, so the mobile shell leaves it alone. -->
-  <div data-quick-notes-scroll data-mobile-scroll-fade-off data-sheet-scroll={mobileLayout || undefined} use:scrollOverflowAction class={mobileLayout ? "min-h-0 flex-1 overscroll-contain overflow-y-auto px-3 pb-[calc(5rem+var(--sheet-hidden)+var(--safe-area-bottom))] pt-2" : "min-h-0 flex-1 overflow-y-auto scroll-gutter-px-3 pb-3 pt-1.5 sm:scroll-gutter-px-4"} aria-busy={loading}>
+  <div data-quick-notes-scroll data-mobile-scroll-fade-off data-sheet-scroll={mobileLayout || undefined} use:scrollOverflowAction class={mobileLayout ? "min-h-0 flex-1 overscroll-contain overflow-y-auto px-3 pb-[calc(5rem+var(--safe-area-bottom))] pt-2" : "min-h-0 flex-1 overflow-y-auto scroll-gutter-px-3 pb-3 pt-1.5 sm:scroll-gutter-px-4"} aria-busy={loading}>
     {#if renderedCollection === "active"}
       <button
         type="button"
@@ -1062,7 +1062,7 @@
     The selection bar and the undo toast share one slot within thumb reach at the bottom: whichever appears takes the
     other's place instead of stacking, and a toast hidden by a selection returns when the selection ends.
   -->
-  <div class={cn("pointer-events-none absolute inset-x-3 z-10 grid items-end justify-items-center", mobileLayout ? "bottom-[calc(0.75rem+var(--sheet-hidden)+var(--safe-area-bottom))]" : "bottom-3")}>
+  <div class={cn("pointer-events-none absolute inset-x-3 z-10 grid items-end justify-items-center", mobileLayout ? "bottom-[calc(0.75rem+var(--safe-area-bottom))]" : "bottom-3")}>
     {#if selectionAnchor}
       {@const count = selectedNotes.length}
       <div

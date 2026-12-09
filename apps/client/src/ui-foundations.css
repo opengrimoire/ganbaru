@@ -18,6 +18,8 @@
   --floating-viewport-margin: 0.5rem;
   /* Dimming behind modal dialogs. */
   --backdrop: rgb(0 0 0 / 0.45);
+  /* Lighter dimming behind bottom sheets, which leave most of the screen in view. */
+  --sheet-backdrop: rgb(0 0 0 / 0.25);
   /* Panel text matches collection tables, slightly smaller than Notes paragraphs. */
   --panel-font-size: var(--collection-font-size);
   /* Secondary panel text such as section labels, descriptions, and shortcuts. */

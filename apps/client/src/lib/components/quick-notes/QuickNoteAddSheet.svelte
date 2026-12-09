@@ -1,10 +1,11 @@
 <!--
   @component
-  The phone editor's add button: a bottom sheet that adds images, a drawing, or a voice recording to the note or shows and hides its checkboxes, which
-  keeps the bottom toolbar within a phone's width.
+  The phone editor's add button: a bottom sheet that takes a photo or adds images, a drawing, or a voice recording to the note, or shows and
+  hides its checkboxes, which keeps the bottom toolbar within a phone's width.
 -->
 <script lang="ts">
   import Brush from "@lucide/svelte/icons/brush";
+  import Camera from "@lucide/svelte/icons/camera";
   import ImagePlus from "@lucide/svelte/icons/image-plus";
   import ListChecks from "@lucide/svelte/icons/list-checks";
   import Mic from "@lucide/svelte/icons/mic";
@@ -17,6 +18,7 @@
     checklistShown,
     disabled = false,
     open = $bindable(false),
+    onTakePhoto,
     onAddImages,
     onAddDrawing,
     onAddRecording,
@@ -28,6 +30,8 @@
     disabled?: boolean;
     /** Whether the sheet shows, bindable so the editor leaves Escape and Back to it while it does. */
     open?: boolean;
+    /** Opens the camera to add a photo, shown first when given. */
+    onTakePhoto?: () => void;
     onAddImages: () => void;
     /** Opens the drawing editor for a new drawing. */
     onAddDrawing: () => void;
@@ -59,6 +63,11 @@
 {#if open}
   <BottomSheet {label} onClose={() => { open = false; }}>
     <div class="surface-floating-body flex flex-col" role="menu" aria-label={label}>
+      {#if onTakePhoto}
+        <button type="button" role="menuitem" class="menu-item" onclick={() => choose(onTakePhoto)}>
+          <Camera strokeWidth={1.5} aria-hidden="true" /><span class="min-w-0 flex-1 truncate">{t("quickNotes.images.takePhoto")}</span>
+        </button>
+      {/if}
       <button type="button" role="menuitem" class="menu-item" onclick={() => choose(onAddImages)}>
         <ImagePlus strokeWidth={1.5} aria-hidden="true" /><span class="min-w-0 flex-1 truncate">{t("quickNotes.images.add")}</span>
       </button>

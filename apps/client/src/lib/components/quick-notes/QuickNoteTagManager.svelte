@@ -8,10 +8,10 @@
   import { getQuickNoteColor } from "$lib/quick-notes/colors";
   import { pickQuickNoteTagColor } from "$lib/quick-notes/tags";
   import { QUICK_NOTE_TAG_LIMIT, type QuickNoteBackground, type QuickNoteTag } from "$lib/quick-notes/types";
-  import { getMobileBackStack } from "$lib/stores/mobile-back-stack.svelte";
   import type { Theme } from "$lib/themes";
   import QuickNoteColorPicker from "./QuickNoteColorPicker.svelte";
   import QuickNoteTagNameInput from "./QuickNoteTagNameInput.svelte";
+  import QuickNoteTagCreateDialog from "./QuickNoteTagCreateDialog.svelte";
 
   let {
     tagCount,
@@ -33,7 +33,8 @@
   } = $props();
 
   const { t } = getLocalization();
-  const mobileBackStack = getMobileBackStack();
+  /** Whether the phone dialog that names a new tag is open. */
+  let createDialogOpen = $state(false);
   let creating = $state(false);
   let input = $state<HTMLInputElement | null>(null);
   let createButton = $state<HTMLButtonElement | null>(null);
@@ -47,6 +48,10 @@
 
   async function begin(): Promise<void> {
     if (tagCount >= QUICK_NOTE_TAG_LIMIT) return;
+    if (mobileLayout) {
+      createDialogOpen = true;
+      return;
+    }
     creating = true;
     name = "";
     color = pickQuickNoteTagColor(usedColors, defaultColor);
@@ -84,10 +89,6 @@
     if (restoreFocus) void tick().then(() => createButton?.focus());
   }
 
-  $effect(() => {
-    if (!mobileLayout || !creating) return;
-    return mobileBackStack.activate({ handle: () => cancel(true) });
-  });
 </script>
 
 <div class="shrink-0" data-quick-note-tag-creator>
@@ -99,7 +100,6 @@
       placeholder={t("quickNotes.tag.namePlaceholder")}
       {error}
       {busy}
-      {mobileLayout}
       {colors}
       onInput={() => { error = ""; }}
       onSubmit={() => void create()}
@@ -113,14 +113,13 @@
           {color}
           {background}
           {theme}
-          {mobileLayout}
           label={t("quickNotes.tag.appearance")}
-          buttonClass={mobileLayout ? "-ml-2 flex size-9 shrink-0 items-center justify-center rounded-lg active:bg-current/15" : "-ml-1 flex size-5 shrink-0 items-center justify-center rounded-sm hover:bg-current/15"}
+          buttonClass="-ml-1 flex size-5 shrink-0 items-center justify-center rounded-sm hover:bg-current/15"
           onSelect={(next) => { color = next; }}
           onSelectBackground={(next) => { background = next; }}
           onClosed={() => input?.focus()}
         >
-          {#snippet trigger()}<Palette class={mobileLayout ? "size-4" : "size-3.5"} strokeWidth={1.5} aria-hidden="true" />{/snippet}
+          {#snippet trigger()}<Palette class="size-3.5" strokeWidth={1.5} aria-hidden="true" />{/snippet}
         </QuickNoteColorPicker>
       {/snippet}
     </QuickNoteTagNameInput>
@@ -137,3 +136,12 @@
     </button>
   {/if}
 </div>
+
+{#if createDialogOpen}
+  <QuickNoteTagCreateDialog
+    initialColor={pickQuickNoteTagColor(usedColors, defaultColor)}
+    {theme}
+    {onCreate}
+    onClose={() => { createDialogOpen = false; void tick().then(() => createButton?.focus()); }}
+  />
+{/if}

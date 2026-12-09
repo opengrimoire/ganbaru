@@ -108,6 +108,7 @@ export const quickNotes = {
   },
   images: {
     add: "Add images",
+    takePhoto: "Take a photo",
     adding: "Adding images...",
     image: (position: number, total: number) => `Image ${position} of ${total}`,
     open: (position: number, total: number) => `Open image ${position} of ${total}`,

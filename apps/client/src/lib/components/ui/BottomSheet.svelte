@@ -14,6 +14,9 @@
   import { portal } from "$lib/utils/portal";
   import { DraggableSheetController } from "$lib/mobile/draggable-sheet.svelte";
   import { getViewport } from "$lib/stores/viewport.svelte";
+  import type { TransitionConfig } from "svelte/transition";
+  import { cubicIn, quintOut } from "svelte/easing";
+  import { getSheetSurface, sheetSurfaceStyle } from "./sheet-surface";
 
   let {
     label,
@@ -79,6 +82,33 @@
     if (dismiss) onClose();
   }
 
+  const surface = getSheetSurface();
+  const surfaceStyle = $derived.by(() => {
+    const colors = surface?.();
+    return colors ? sheetSurfaceStyle(colors) : undefined;
+  });
+
+  /** Whether the sheet animates: not under reduced motion, and not where the element cannot animate, such as tests. */
+  function motionAllowed(node: Element): boolean {
+    if (typeof node.animate !== "function") return false;
+    return typeof window.matchMedia !== "function" || !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  }
+
+  /**
+   * Slides the sheet up from below the screen edge and back down. A draggable sheet keeps its own resting motion.
+   * The sheet travels its full height, so it never pops in partway.
+   */
+  function slide(node: Element, { duration, easing }: { duration: number; easing: (t: number) => number }): TransitionConfig {
+    if (draggable || !motionAllowed(node)) return { duration: 0 };
+    return { duration, easing, css: (_t, u) => `transform: translate3d(0, ${u * 100}%, 0);` };
+  }
+
+  /** Fades the backdrop with the sheet, so the dimming eases in and out instead of flashing. */
+  function fadeBackdrop(node: Element, { duration }: { duration: number }): TransitionConfig {
+    if (!motionAllowed(node)) return { duration: 0 };
+    return { duration, css: (t) => `opacity: ${t};` };
+  }
+
   onMount(() => {
     const deactivateBack = mobileBackStack.activate({ handle: () => onClose() });
     const deactivateKeyboard = activateIsolatingKeyboardLayer((event) => {
@@ -112,21 +142,28 @@
   onpointerdown={backdropPress.start}
   onclick={(event) => { if (backdropPress.isClick(event)) onClose(); }}
 >
-  <div class="surface-backdrop absolute inset-0"></div>
+  <div
+    class="bottom-sheet-backdrop absolute inset-0"
+    in:fadeBackdrop|global={{ duration: 320 }}
+    out:fadeBackdrop|global={{ duration: 220 }}
+  ></div>
   <div
     bind:this={element}
     {...rootAttributes}
     class="bottom-sheet surface-floating relative z-10 flex min-h-0 flex-col overflow-hidden rounded-t-sheet rounded-b-none outline-none"
     class:bottom-sheet-draggable={draggable}
     class:bottom-sheet-settling={draggable ? sheetDrag.animated : drag === null}
+    style={surfaceStyle}
     style:transform={draggable ? `translate3d(0, ${sheetDrag.offset}, 0)` : dragOffset > 0 ? `translateY(${dragOffset}px)` : undefined}
+    in:slide|global={{ duration: 320, easing: quintOut }}
+    out:slide|global={{ duration: 220, easing: cubicIn }}
     role="dialog"
     aria-modal="true"
     aria-label={label}
     tabindex="-1"
     onclick={(event) => event.stopPropagation()}
   >
-    <!-- Dragging the grabber down closes the sheet, as on the Calendar event sheet; a draggable sheet follows touches on its whole surface instead. -->
+    <!-- Dragging the top edge down closes the sheet, as on the Calendar event sheet; a draggable sheet shows a grabber and follows touches on its whole surface instead. -->
     <div
       class="bottom-sheet-handle"
       aria-hidden="true"
@@ -134,7 +171,7 @@
       onpointermove={moveDrag}
       onpointerup={endDrag}
       onpointercancel={endDrag}
-    ><div class="bottom-sheet-grabber"></div></div>
+    >{#if draggable}<div class="bottom-sheet-grabber"></div>{/if}</div>
     {@render children()}
   </div>
 </div>
@@ -142,18 +179,20 @@
 <style>
   /* The visible viewport above the keyboard; the sheet rests on its bottom edge, clear of the system navigation. */
   .bottom-sheet-frame { left:var(--visual-viewport-offset-left); top:var(--visual-viewport-offset-top); width:var(--visual-viewport-width); height:var(--visual-viewport-height); padding:calc(var(--safe-area-top) + 2.5rem) var(--safe-area-right) 0 var(--safe-area-left); }
-  /* A sheet spans the screen width, past the side margin of floating surfaces, and its rows take the note text size and a full touch height. */
+  /* A sheet leaves most of the screen readable, so it dims less than a centered dialog. */
+  .bottom-sheet-backdrop { background-color:var(--sheet-backdrop); }
+  /* A sheet spans the screen width, past the side margin of floating surfaces, and its rows take the note text size, a full touch height, and the note text side margin. */
   .bottom-sheet { max-width:none; max-height:100%; padding-bottom:var(--safe-area-bottom); border-inline:0; --panel-font-size:var(--paragraph-font-size); --panel-detail-font-size:calc(var(--paragraph-font-size) * 0.875); --panel-row-height:3rem; font-size:var(--panel-font-size); }
+  .bottom-sheet :global(.surface-floating-body) { padding-inline:0.75rem; }
+  .bottom-sheet :global(.menu-item) { gap:0.875rem; }
   .bottom-sheet :global(.menu-item > svg) { width:1.25rem; height:1.25rem; }
-  .bottom-sheet { animation:bottom-sheet-enter 200ms ease-out; }
-  @keyframes bottom-sheet-enter { from { transform:translateY(3rem); opacity:0; } }
-  @media (prefers-reduced-motion: reduce) { .bottom-sheet { animation:none; } }
   .bottom-sheet-settling { transition:transform 180ms ease-out; }
-  .bottom-sheet-handle { flex:0 0 auto; display:flex; justify-content:center; padding-block:1rem 0.75rem; touch-action:none; cursor:grab; }
+  .bottom-sheet-handle { flex:0 0 auto; display:flex; justify-content:center; padding-top:0.75rem; touch-action:none; cursor:grab; }
   .bottom-sheet-grabber { width:2.25rem; height:2px; border-radius:9999px; background:var(--foreground); opacity:0.5; }
   /* A draggable sheet fills the frame and moves down to show part of itself; the frame clips what lies below it. */
   .bottom-sheet-frame-draggable { overflow:clip; }
-  .bottom-sheet-draggable { height:100%; flex:0 0 auto; animation:none; }
+  .bottom-sheet-draggable { height:100%; flex:0 0 auto; }
+  .bottom-sheet-draggable .bottom-sheet-handle { padding-block:1rem 0.75rem; }
   .bottom-sheet-draggable.bottom-sheet-settling { transition:transform 280ms cubic-bezier(0.2, 0.8, 0.2, 1); }
   @media (prefers-reduced-motion: reduce) { .bottom-sheet-draggable.bottom-sheet-settling { transition-duration:0ms; } }
 </style>

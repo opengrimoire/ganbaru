@@ -5,7 +5,7 @@
   import Tag from "@lucide/svelte/icons/tag";
   import type { EventColor } from "$lib/calendar/types";
   import { EVENT_COLOR_OPTIONS } from "$lib/calendar/utils";
-  import { SWATCH_GRID_POINTER, SWATCH_GRID_TOUCH, swatchGridMaxColumns, swatchGridWidthRem } from "$lib/color/swatch-grid";
+  import { SWATCH_GRID_POINTER, swatchGridMaxColumns, swatchGridWidthRem } from "$lib/color/swatch-grid";
   import { FLOATING_WIDTH } from "$lib/components/ui/floating-width";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { userErrorMessage } from "$lib/i18n/user-errors";
@@ -13,13 +13,13 @@
   import { getQuickNoteColor } from "$lib/quick-notes/colors";
   import { pickQuickNoteTagColor } from "$lib/quick-notes/tags";
   import { QUICK_NOTE_TAG_LIMIT, QUICK_NOTE_TAG_NAME_MAX_CHARS, type QuickNoteBackground, type QuickNoteTag } from "$lib/quick-notes/types";
-  import { getMobileBackStack } from "$lib/stores/mobile-back-stack.svelte";
   import type { Theme } from "$lib/themes";
   import { portal } from "$lib/utils/portal";
   import { scrollEdgeFadeAction } from "$lib/utils/scroll-edge-fade";
   import BottomSheet from "$lib/components/ui/BottomSheet.svelte";
   import ColorSwatchGrid from "$lib/components/ui/ColorSwatchGrid.svelte";
   import QuickNoteBackgroundGrid from "./QuickNoteBackgroundGrid.svelte";
+  import QuickNoteTagCreateDialog from "./QuickNoteTagCreateDialog.svelte";
 
   let {
     tagId,
@@ -44,7 +44,6 @@
   } = $props();
 
   const { t } = getLocalization();
-  const mobileBackStack = getMobileBackStack();
   let open = $state(false);
   let button = $state<HTMLButtonElement | null>(null);
   let firstOption = $state<HTMLButtonElement | null>(null);
@@ -53,6 +52,8 @@
   let left = $state(8);
   let top = $state(8);
   let creating = $state(false);
+  /** Whether the phone dialog that names a new tag is open. */
+  let createDialogOpen = $state(false);
   let name = $state("");
   let newColor = $state<EventColor>(0);
   let newBackground = $state<QuickNoteBackground | null>(null);
@@ -99,6 +100,10 @@
 
   async function beginCreate(): Promise<void> {
     if (!canCreate) return;
+    if (mobileLayout) {
+      createDialogOpen = true;
+      return;
+    }
     creating = true;
     name = "";
     createError = "";
@@ -169,10 +174,7 @@
 
   const pickerStyle = $derived(`left: ${left}px; top: ${top}px;`);
   const newColors = $derived(getQuickNoteColor(newColor, theme));
-  const swatchWidthRem = $derived(swatchGridWidthRem(
-    swatchGridMaxColumns(EVENT_COLOR_OPTIONS.length),
-    mobileLayout ? SWATCH_GRID_TOUCH : SWATCH_GRID_POINTER,
-  ));
+  const swatchWidthRem = swatchGridWidthRem(swatchGridMaxColumns(EVENT_COLOR_OPTIONS.length), SWATCH_GRID_POINTER);
 
   // On phones the bottom sheet owns Back, Escape, and focus.
   $effect(() => {
@@ -189,11 +191,6 @@
       observer?.disconnect();
       window.removeEventListener("keydown", handlePickerKeydown, true);
     };
-  });
-
-  $effect(() => {
-    if (!mobileLayout || !creating) return;
-    return mobileBackStack.activate({ handle: cancelCreate });
   });
 </script>
 
@@ -239,7 +236,7 @@
       {#if creating}
         <form class="flex flex-col gap-1.5" onsubmit={(event) => { event.preventDefault(); void submitCreate(); }}>
           <div class="flex items-center gap-1">
-            <label class={mobileLayout ? "field flex min-h-12 min-w-0 flex-1 items-center gap-2 text-base" : "field flex min-w-0 flex-1 items-center gap-1.5"} data-invalid={createError ? "" : undefined}>
+            <label class="field flex min-w-0 flex-1 items-center gap-1.5" data-invalid={createError ? "" : undefined}>
               <span class="size-3 shrink-0 rounded-full border border-border" style="background-color: {newColors.bg};" aria-hidden="true"></span>
               <input
                 bind:this={nameInput}
@@ -256,7 +253,7 @@
             </label>
             <button
               type="submit"
-              class={mobileLayout ? "flex size-12 shrink-0 items-center justify-center rounded-(--floating-item-radius) active:bg-accent disabled:opacity-50" : "flex size-7 shrink-0 items-center justify-center rounded-(--floating-item-radius) hover:bg-accent disabled:opacity-50"}
+              class="flex size-7 shrink-0 items-center justify-center rounded-(--floating-item-radius) hover:bg-accent disabled:opacity-50"
               aria-label={t("quickNotes.tag.create")}
               title={t("quickNotes.tag.create")}
               disabled={busy || name.trim() === ""}
@@ -270,7 +267,6 @@
             {theme}
             label={t("quickNotes.tag.color")}
             swatchLabel={(_entry, index) => `${t("quickNotes.tag.color")} ${index + 1}`}
-            touch={mobileLayout}
             onSelect={chooseNewColor}
           />
           <p class="menu-label px-0.5 pt-1">{t("quickNotes.tag.background")}</p>
@@ -292,11 +288,7 @@
 {/snippet}
 
 {#if open && mobileLayout}
-  <BottomSheet
-    label={t("quickNotes.tag.assign")}
-    onClose={closePicker}
-    onEscape={() => { if (!creating) return false; cancelCreate(); return true; }}
-  >
+  <BottomSheet label={t("quickNotes.tag.assign")} onClose={closePicker}>
     <div class="flex min-h-0 flex-col">{@render content()}</div>
   </BottomSheet>
 {:else if open}
@@ -315,4 +307,14 @@
   >
     {@render content()}
   </div>
+{/if}
+
+{#if createDialogOpen}
+  <QuickNoteTagCreateDialog
+    initialColor={pickQuickNoteTagColor(tags.map((tag) => tag.color), defaultColor)}
+    {theme}
+    {onCreate}
+    onCreated={(tag) => choose(tag.id)}
+    onClose={() => { createDialogOpen = false; }}
+  />
 {/if}

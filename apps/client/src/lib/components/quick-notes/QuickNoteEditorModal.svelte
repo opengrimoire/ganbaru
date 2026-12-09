@@ -49,6 +49,7 @@
   } from "$lib/notes/editor/selection";
   import Notice from "$lib/components/ui/Notice.svelte";
   import UnderlineIcon from "$lib/components/ui/UnderlineIcon.svelte";
+  import { setSheetSurface } from "$lib/components/ui/sheet-surface";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import {
     checklistFromText,
@@ -248,6 +249,7 @@
   let dropDepth = 0;
   let dropActive = $state(false);
   let imageInput = $state<HTMLInputElement | null>(null);
+  let cameraInput = $state<HTMLInputElement | null>(null);
   const nativeImagePicker = platformHasCapability(BUILD_PLATFORM_PROFILE, "storage.native-file-picker");
   /** Desktop webviews may leave a copied image out of the paste, so the editor asks the system clipboard. */
   const nativeClipboardImages = BUILD_PLATFORM_PROFILE.shell === "desktop";
@@ -255,6 +257,8 @@
   /** The image viewer, the drawing editor, the recorder, or another dialog sits above the editor. */
   const covered = $derived(obscured || viewerIndex !== null || drawingTarget !== null || recorderOpen);
   const colors = $derived(getQuickNoteColor(color, theme));
+  // Sheets opened from the note, such as the add, color, tag, and more sheets, paint with the note color.
+  setSheetSurface(() => ({ background: colors.bg, foreground: colors.text }));
   // The scrollbar thumb takes the note text color, translucent so it reads on the note color and on background art alike.
   const modalStyle = $derived(`--quick-editor-bg: ${colors.bg}; --quick-editor-fg: ${colors.text}; --app-scrollbar-thumb: color-mix(in srgb, ${colors.text} 30%, transparent); --app-scrollbar-thumb-hover: color-mix(in srgb, ${colors.text} 55%, transparent);`);
   const selectedFormatting = $derived(selection.start === selection.end
@@ -832,6 +836,16 @@
     } else {
       imageInput?.click();
     }
+  }
+
+  /** Opens the phone camera, adding the photo it takes like a picked image. */
+  function takePhoto(): void {
+    if (readOnly) return;
+    if (quickNoteImageSlots(images.length, 0) === 0 && pendingImports === 0) {
+      imageNotice = { kind: "limit" };
+      return;
+    }
+    cameraInput?.click();
   }
 
   function handleImageInput(event: Event & { currentTarget: HTMLInputElement }): void {
@@ -1477,6 +1491,10 @@
     {/if}
     {#if !readOnly && !nativeImagePicker}
       <input bind:this={imageInput} type="file" accept={QUICK_NOTE_IMAGE_FILE_ACCEPT} multiple class="hidden" tabindex="-1" aria-hidden="true" onchange={handleImageInput} />
+      {#if mobileLayout}
+        <!-- The capture hint makes the phone open its camera instead of the gallery. -->
+        <input bind:this={cameraInput} type="file" accept="image/*" capture="environment" class="hidden" tabindex="-1" aria-hidden="true" onchange={handleImageInput} />
+      {/if}
     {/if}
 
     {#if mobileLayout}
@@ -1487,7 +1505,7 @@
             {@render formattingButtons(mobilePlainButton, "bg-current *:text-(--quick-editor-bg)")}
             <button class={`${mobilePlainButton} ml-auto`} type="button" aria-label={t("quickNotes.editor.closeFormatting")} title={t("quickNotes.editor.closeFormatting")} onpointerdown={(event) => event.preventDefault()} onclick={() => { toolbar = "actions"; }}><X strokeWidth={1.5} aria-hidden="true" /></button>
           {:else}
-            <QuickNoteAddSheet buttonClass={mobileToolbarButton} checklistShown={checklist.length > 0} bind:open={addOpen} onAddImages={addImages} onAddDrawing={addDrawing} onAddRecording={addRecording} onToggleChecklist={toggleChecklist} />
+            <QuickNoteAddSheet buttonClass={mobileToolbarButton} checklistShown={checklist.length > 0} bind:open={addOpen} onTakePhoto={takePhoto} onAddImages={addImages} onAddDrawing={addDrawing} onAddRecording={addRecording} onToggleChecklist={toggleChecklist} />
             <QuickNoteColorPicker {color} {background} {theme} onSelect={updateColor} onSelectBackground={updateBackground} buttonClass={mobileToolbarButton} {mobileLayout} />
             <button class={mobileToolbarButton} type="button" disabled={!bodyFocused} aria-label={t("quickNotes.editor.formatting")} title={t("quickNotes.editor.formatting")} onpointerdown={(event) => event.preventDefault()} onclick={() => { toolbar = "formatting"; }}><Baseline strokeWidth={1.5} aria-hidden="true" /></button>
             <div class="ml-auto flex items-center gap-2">

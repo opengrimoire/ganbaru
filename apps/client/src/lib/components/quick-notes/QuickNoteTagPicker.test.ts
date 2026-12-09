@@ -74,12 +74,13 @@ describe("QuickNoteTagPicker", () => {
     flushSync();
   }
 
-  it("on phones, Escape while naming a new tag closes the form and keeps the sheet open", async () => {
+  it("on phones, names a new tag in a dialog above the sheet, which Escape closes first", async () => {
     const host = mountPicker({ onSelect: vi.fn(), onCreate: vi.fn(), mobileLayout: true });
     host.querySelector<HTMLButtonElement>("button")?.click();
     await vi.waitFor(() => expect(buttonWithText("New tag")).toBeDefined());
     buttonWithText("New tag")?.click();
-    await vi.waitFor(() => expect(document.querySelector("form input")).not.toBeNull());
+    await vi.waitFor(() => expect(document.querySelector("[role='dialog'][aria-label='New tag'] form input")).not.toBeNull());
+    expect(document.querySelector(".bottom-sheet form")).toBeNull();
 
     document.querySelector("form input")?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
     flushSync();
@@ -91,6 +92,17 @@ describe("QuickNoteTagPicker", () => {
     flushSync();
 
     expect(document.querySelector(".bottom-sheet")).toBeNull();
+  });
+
+  it("on phones, assigns the tag created in the dialog and closes the sheet", async () => {
+    const onSelect = vi.fn();
+    const created: QuickNoteTag = { ...existingTag, id: "home", name: "Home" };
+    const host = mountPicker({ onSelect, onCreate: vi.fn(async () => created), mobileLayout: true });
+
+    await startCreating(host, "Home");
+
+    await vi.waitFor(() => expect(onSelect).toHaveBeenCalledWith("home"));
+    await vi.waitFor(() => expect(document.querySelector("[role='dialog']")).toBeNull());
   });
 
   it("assigns a created tag while the picker stays open", async () => {

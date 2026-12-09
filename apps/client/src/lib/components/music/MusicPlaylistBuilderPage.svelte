@@ -25,7 +25,7 @@
   import {
     backMusicBuilderRoute,
     initialMusicBuilderRoute,
-    musicBuilderDestinationForKey,
+    musicBuilderDestinationForShortcut,
     pushMusicBuilderRoute,
     type MusicBuilderDestination,
     type MusicBuilderHistory,
@@ -963,12 +963,10 @@
       void handleBack();
     }
     const target = event.target instanceof Element ? event.target : null;
-    const shortcutDestination = musicBuilderDestinationForKey(event.key);
-    const shortcutBlocked = event.ctrlKey || event.metaKey || event.altKey || event.shiftKey
-      || Boolean(target?.closest("input, textarea, [contenteditable='true']"))
-      || isInNestedDialog(target)
+    const shortcutDestination = event.defaultPrevented ? null : musicBuilderDestinationForShortcut(event, destination, supportsSoundscapes);
+    const shortcutBlocked = isInNestedDialog(target)
       || Boolean(sourceRenameNodeId || sourceSurface || pendingRefreshPlan || playlistSurface || interchange.open);
-    if (shortcutDestination && !shortcutBlocked && (shortcutDestination.kind !== "soundscapes" || supportsSoundscapes)) {
+    if (shortcutDestination && !shortcutBlocked) {
       event.preventDefault();
       event.stopImmediatePropagation();
       navigate(shortcutDestination);

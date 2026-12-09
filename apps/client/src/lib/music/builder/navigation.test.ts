@@ -8,7 +8,7 @@ describe("music builder destination items", () => {
       "review", "playlists", "sources", "soundscapes",
     ]);
     expect(items.find((item) => item.active)?.kind).toBe("playlists");
-    expect(items.map((item) => item.shortcut)).toEqual(["1", "2", "3", "4"]);
+    expect(items.map((item) => item.shortcut)).toEqual(["Alt + 1", "Alt + 2", "Alt + 3", "Alt + 4"]);
   });
 
   it("shows a badge only when Review has pending tracks", () => {

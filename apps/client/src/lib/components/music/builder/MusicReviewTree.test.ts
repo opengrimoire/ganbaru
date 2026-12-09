@@ -203,8 +203,9 @@ describe("MusicReviewTree", () => {
           item("op1", "Opening 1", "Anime/op1.flac"),
           item("op2", "Opening 2", "Anime/op2.flac"),
           item("ed1", "Ending 1", "Anime/ed1.flac"),
+          item("op3", "Opening 3", "Anime/Openings/op3.flac"),
         ],
-        totalCount: 3,
+        totalCount: 4,
         activeItemId: null,
         onActivate: vi.fn(),
         onViewStateChange,
@@ -219,20 +220,21 @@ describe("MusicReviewTree", () => {
     await tick();
 
     expect(target.querySelector('[aria-label="Clear folder and track search"]')).toBeNull();
-    expect(target.textContent).toContain("2 (3)");
-    const anime = target.querySelector<HTMLInputElement>('input[aria-label="Select the 2 matching tracks in Anime"]');
+    expect(target.textContent).toContain("3 (4)");
+    const anime = target.querySelector<HTMLInputElement>('input[aria-label="Select the 3 matching tracks in Anime"]');
     if (!anime) throw new Error("Missing folder checkbox");
     anime.click();
     await tick();
     expect(onViewStateChange).toHaveBeenLastCalledWith(expect.objectContaining({
-      selectedItemIds: ["op1", "op2"],
-      selectedFolderIds: [],
+      selectedItemIds: ["op1", "op2", "op3"],
+      selectedFolderIds: ["review-folder:Anime/Openings"],
     }));
     expect(anime.checked).toBe(true);
+    expect(target.querySelector<HTMLInputElement>('input[aria-label="Select all 1 tracks in Openings"]')?.checked).toBe(true);
 
     anime.click();
     await tick();
-    expect(onViewStateChange).toHaveBeenLastCalledWith(expect.objectContaining({ selectedItemIds: [] }));
+    expect(onViewStateChange).toHaveBeenLastCalledWith(expect.objectContaining({ selectedItemIds: [] , selectedFolderIds: [] }));
   });
 
   it("collapses folders inside search results until the query changes", async () => {

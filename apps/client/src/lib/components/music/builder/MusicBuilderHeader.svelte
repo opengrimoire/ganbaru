@@ -13,6 +13,7 @@
   import X from "@lucide/svelte/icons/x";
   import type { Snippet } from "svelte";
   import { formatNumber } from "$lib/i18n/formatters";
+  import { formatShortcut } from "$lib/keyboard-shortcuts";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { projectMusicBuilderDestinationItems } from "$lib/music/builder/navigation";
   import type { MusicBuilderDestination, MusicBuilderPrimaryDestinationKind } from "$lib/music/builder/routing";
@@ -30,7 +31,7 @@
   }: {
     destination: MusicBuilderDestination;
     reviewCount: number;
-    /** Names each view's number key in its tooltip; off where there is no keyboard. */
+    /** Names each view's shortcut in its tooltip; off where there is no keyboard. */
     showShortcuts?: boolean;
     includeSoundscapes?: boolean;
     /** Disables the row while a surface below must be finished first. */
@@ -99,7 +100,7 @@
   }
 
   function tooltip(kind: MusicBuilderPrimaryDestinationKind, shortcut: string): string {
-    return showShortcuts && shortcut ? `${label(kind)} ${t("common.pressKey", shortcut)}` : label(kind);
+    return showShortcuts && shortcut ? t("common.withShortcut", label(kind), formatShortcut(shortcut)) : label(kind);
   }
 
   /** Moves between tabs with the arrow, Home, and End keys, as a tab list does. */

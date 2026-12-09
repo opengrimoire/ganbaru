@@ -1,3 +1,5 @@
+import { appNavigationShortcut, type KeyboardModifierState } from "$lib/keyboard-shortcuts";
+
 export type MusicBuilderDestination =
   | { kind: "review" }
   | { kind: "playlists" }
@@ -29,18 +31,33 @@ export const MUSIC_BUILDER_PRIMARY_DESTINATIONS: readonly MusicBuilderPrimaryDes
   "soundscapes",
 ];
 
-/** Resolves a bare numeric key to a primary builder destination. */
-export function musicBuilderDestinationForKey(key: string): MusicBuilderDestination | null {
-  if (!/^[1-4]$/u.test(key)) return null;
-  const kind = MUSIC_BUILDER_PRIMARY_DESTINATIONS[Number(key) - 1];
+/**
+ * Resolves a view shortcut to a primary builder destination, as the workspace tabs do: Alt with a digit picks that
+ * view (Alt + 9 the last one) and the platform modifier with Tab, or with Page Up and Page Down, moves to the next or
+ * previous view, wrapping around.
+ */
+export function musicBuilderDestinationForShortcut(
+  event: KeyboardModifierState & Pick<KeyboardEvent, "key" | "code" | "isComposing">,
+  current: MusicBuilderDestination,
+  includeSoundscapes = true,
+): MusicBuilderDestination | null {
+  const action = appNavigationShortcut(event);
+  if (action?.type !== "tab" && action?.type !== "relative-tab") return null;
+  const kinds = MUSIC_BUILDER_PRIMARY_DESTINATIONS.filter((kind) => includeSoundscapes || kind !== "soundscapes");
+  if (action.type === "tab") {
+    const kind = action.index === 8 ? kinds.at(-1) : kinds[action.index];
+    return kind ? { kind } : null;
+  }
+  const currentIndex = kinds.indexOf(current.kind === "playlist" ? "playlists" : current.kind);
+  const kind = kinds[(currentIndex + action.direction + kinds.length) % kinds.length];
   return kind ? { kind } : null;
 }
 
-/** Returns the visible shortcut for a primary builder destination. */
+/** Returns the shortcut that opens a primary builder destination, in the form tooltips show it. */
 export function musicBuilderDestinationShortcut(kind: MusicBuilderDestination["kind"]): string | null {
   const primaryKind = kind === "playlist" ? "playlists" : kind;
   const index = MUSIC_BUILDER_PRIMARY_DESTINATIONS.indexOf(primaryKind);
-  return index < 0 ? null : String(index + 1);
+  return index < 0 ? null : `Alt + ${index + 1}`;
 }
 
 export function initialMusicBuilderRoute(

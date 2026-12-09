@@ -516,7 +516,7 @@
       onClose();
       return;
     }
-    if (event.key === "Tab") {
+    if (event.key === "Tab" && !event.ctrlKey && !event.metaKey) {
       trapPanelFocus(event);
       return;
     }

@@ -54,7 +54,7 @@ describe("MusicBuilderHeader", () => {
     expect(tabs.map((tab) => tab.textContent?.replace(/\s+/g, " ").trim())).toEqual(["Review 1,234", "Playlists", "Sources", "Soundscapes"]);
     expect(tabs.map((tab) => tab.getAttribute("aria-selected"))).toEqual(["false", "true", "false", "false"]);
     expect(tabs.map((tab) => tab.tabIndex)).toEqual([-1, 0, -1, -1]);
-    expect(tabs[2]?.title).toBe("Sources (press 3)");
+    expect(tabs[2]?.title).toBe("Sources (Alt + 3)");
   });
 
   it("navigates with a click and with the arrow keys", async () => {

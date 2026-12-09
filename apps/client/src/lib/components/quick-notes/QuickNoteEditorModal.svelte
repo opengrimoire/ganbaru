@@ -1317,7 +1317,7 @@
           </div>
         {/if}
         <div class={mobileLayout ? "mx-auto flex w-full max-w-3xl flex-1 flex-col px-5 pt-2" : "flex flex-1 flex-col pt-4 sm:pt-5"}>
-          <div class="flex items-start gap-2">
+          <div class="flex items-center gap-2">
             <input
               bind:this={titleInput}
               type="text"
@@ -1336,8 +1336,8 @@
                 }
               }}
             />
-            <!-- The negative margins cancel the button's inset, so the pin glyph itself meets the top and right margins of the note. -->
-            {#if !readOnly && !mobileLayout}{@render pinButton(`${toolbarButton} -mt-2 -mr-2`)}{/if}
+            <!-- The pin centers on the title line, and the negative margins keep the button from growing the row and put the glyph on the right margin. -->
+            {#if !readOnly && !mobileLayout}{@render pinButton(`${toolbarButton} -my-2 -mr-2`)}{/if}
           </div>
           <div
             bind:this={editor}

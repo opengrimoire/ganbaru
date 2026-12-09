@@ -164,7 +164,7 @@
   const selectionBarMotion = { y: 12, duration: prefersReducedMotion() ? 0 : 160 };
   const childOverlayOpen = $derived(editorNote !== undefined || deleteTargets.length > 0 || deleteTagTarget !== null || confirmEmptyTrash);
   const panelClass = $derived(mobileLayout
-    ? "quick-notes-sheet surface-dialog pointer-events-auto flex h-full w-full flex-col overflow-hidden rounded-t-sheet rounded-b-none border-x-0 border-b-0 text-foreground outline-none"
+    ? "quick-notes-sheet surface-dialog pointer-events-auto relative flex h-full w-full flex-col overflow-hidden rounded-t-sheet rounded-b-none border-x-0 border-b-0 text-foreground outline-none"
     : "surface-dialog fixed right-2 z-50 flex w-[min(760px,calc(100vw-1rem))] flex-col overflow-hidden text-foreground outline-none");
   /**
    * The phone sheet rests at full height or at a peek, follows drags on its header and on the list while it is
@@ -921,6 +921,10 @@
   tabindex="-1"
   data-app-shortcuts="ignore"
 >
+  {#if mobileLayout}
+    <!-- The grabber floats over the top edge, centered on the sheet, so it takes no row of its own. -->
+    <div class="pointer-events-none absolute inset-x-0 top-1.5 flex justify-center" aria-hidden="true"><div class="h-0.5 w-9 rounded-full bg-foreground/50"></div></div>
+  {/if}
   <header class={mobileLayout ? "shrink-0 px-3 pb-2 pt-1" : "shrink-0 px-3 pb-1.5 pt-3 sm:px-4"}>
     {#snippet tagBar()}
       <QuickNoteTagBar
@@ -998,10 +1002,6 @@
             class={`${compactHeaderButton} ${collection === "trash" ? "bg-accent" : ""}`}
             onclick={() => toggleCollection("trash")}
           ><Trash2 class={mobileLayout ? "size-5" : "size-3.5"} strokeWidth={1.5} /></button>
-        {/if}
-        {#if mobileLayout && !mobileSearching}
-          <!-- The grabber sits centered in the room right of the buttons, so the sheet needs no row of its own above them. -->
-          <div class="flex min-w-0 flex-1 justify-center" aria-hidden="true"><div class="h-0.5 w-9 rounded-full bg-foreground/50"></div></div>
         {/if}
       </div>
       <!-- On phones the tags sit under the buttons, and only in the notes view, since Archive and Trash do not filter by tag. -->

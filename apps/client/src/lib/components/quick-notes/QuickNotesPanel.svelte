@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount, tick, untrack } from "svelte";
-  import { fly } from "svelte/transition";
+  import { fly, type TransitionConfig } from "svelte/transition";
+  import { cubicIn } from "svelte/easing";
   import Archive from "@lucide/svelte/icons/archive";
   import ArchiveRestore from "@lucide/svelte/icons/archive-restore";
   import ListChecks from "@lucide/svelte/icons/list-checks";
@@ -66,15 +67,14 @@
   import { activateIsolatingKeyboardLayer, captureFocusReturn } from "$lib/modal-focus";
   import { appNavigationShortcut, formatShortcut, isNewItemShortcut } from "$lib/keyboard-shortcuts";
   import { cn } from "$lib/utils";
+  import { DraggableSheetController } from "$lib/mobile/draggable-sheet.svelte";
 
   let {
     onClose,
     mobileLayout = false,
-    mobilePanelStyle = "",
   }: {
     onClose: () => void;
     mobileLayout?: boolean;
-    mobilePanelStyle?: string;
   } = $props();
 
   const { t } = getLocalization();
@@ -164,11 +164,39 @@
   const selectionBarMotion = { y: 12, duration: prefersReducedMotion() ? 0 : 160 };
   const childOverlayOpen = $derived(editorNote !== undefined || deleteTargets.length > 0 || deleteTagTarget !== null || confirmEmptyTrash);
   const panelClass = $derived(mobileLayout
-    ? "surface-dialog fixed z-50 flex flex-col overflow-hidden text-foreground outline-none"
+    ? "quick-notes-sheet surface-dialog pointer-events-auto flex h-full w-full flex-col overflow-hidden rounded-t-sheet rounded-b-none border-x-0 border-b-0 text-foreground outline-none"
     : "surface-dialog fixed right-2 z-50 flex w-[min(760px,calc(100vw-1rem))] flex-col overflow-hidden text-foreground outline-none");
+  /**
+   * The phone sheet rests at full height or at a peek, follows drags on its header and on the list while it is
+   * scrolled to the top, and closes when swiped down past the peek.
+   */
+  const sheet = new DraggableSheetController({
+    sheet: () => (mobileLayout ? panel ?? undefined : undefined),
+    startFull: () => true,
+    fillArea: () => true,
+    onClose: () => onClose(),
+  });
   const panelStyle = $derived(mobileLayout
-    ? `${mobilePanelStyle || "left:calc(var(--visual-viewport-offset-left) + var(--safe-area-left) + 0.5rem);top:calc(var(--visual-viewport-offset-top) + var(--safe-area-top) + var(--mobile-topbar-h) + 0.25rem);width:calc(var(--visual-viewport-width) - var(--safe-area-left) - var(--safe-area-right) - 1rem);height:calc(var(--visual-viewport-height) - var(--safe-area-top) - var(--safe-area-bottom) - var(--mobile-topbar-h) - 0.75rem)"};background-color:var(--cal-bg);`
+    ? `transform:translate3d(0, ${sheet.offset}, 0);background-color:var(--cal-bg);--sheet-hidden:${sheet.restingHiddenHeight}px;`
     : "top: calc(var(--titlebar-h) + 4px); height: min(680px, calc(100dvh - var(--titlebar-h) - 12px)); background-color: var(--cal-bg);");
+
+  /** Whether the sheet animates: not under reduced motion, and not where the element cannot animate, such as tests. */
+  function sheetMotionAllowed(node: Element): boolean {
+    if (typeof node.animate !== "function") return false;
+    return typeof window.matchMedia !== "function" || !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  }
+
+  /** Slides the phone sheet from where it rests, or from under the finger, down past the screen edge as it closes. */
+  function slideSheetOut(node: Element): TransitionConfig {
+    if (!mobileLayout || !(node instanceof HTMLElement) || !sheetMotionAllowed(node)) return { duration: 0 };
+    const start = new DOMMatrixReadOnly(getComputedStyle(node).transform).m42;
+    const end = node.offsetHeight;
+    return {
+      duration: 220,
+      easing: cubicIn,
+      css: (_t, u) => `transform: translate3d(0, ${start + (end - start) * u}px, 0);`,
+    };
+  }
   /** Whether the phone search field is open, which hides the other header buttons so it gets their room. */
   const mobileSearching = $derived(mobileLayout && searchOpen);
   /** Whether the desktop new tag name field is open, which hides search, Archive, and Trash so it gets their room. */
@@ -877,10 +905,13 @@
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <!-- svelte-ignore a11y_click_events_have_key_events -->
 <div class="fixed inset-0 z-40" onclick={(event) => { if (event.target === event.currentTarget) onClose(); }}></div>
+<!-- On phones the sheet slides inside a still frame below the top bar that clips the part resting under the screen edge; desktop has no frame. -->
+<div class={mobileLayout ? "pointer-events-none fixed z-50 overflow-clip" : "contents"} style={mobileLayout ? "left:var(--visual-viewport-offset-left);top:calc(var(--visual-viewport-offset-top) + var(--safe-area-top) + var(--mobile-topbar-h) + 0.25rem);width:var(--visual-viewport-width);height:calc(var(--visual-viewport-height) - var(--safe-area-top) - var(--mobile-topbar-h) - 0.25rem);" : undefined}>
 <div
   bind:this={panel}
-  class={panelClass}
+  class={cn(panelClass, mobileLayout && sheet.animated && "transition-transform duration-280 ease-[cubic-bezier(0.2,0.8,0.2,1)] motion-reduce:transition-none")}
   style={panelStyle}
+  out:slideSheetOut|global
   role="dialog"
   aria-modal="true"
   aria-label={t("quickNotes.title")}
@@ -890,7 +921,8 @@
   tabindex="-1"
   data-app-shortcuts="ignore"
 >
-  <header class={mobileLayout ? "shrink-0 px-3 pb-2 pt-2" : "shrink-0 px-3 pb-1.5 pt-3 sm:px-4"}>
+  {#if mobileLayout}<div class="flex shrink-0 justify-center pb-2 pt-3" aria-hidden="true"><div class="h-0.5 w-9 rounded-full bg-foreground/50"></div></div>{/if}
+  <header class={mobileLayout ? "shrink-0 px-3 pb-2" : "shrink-0 px-3 pb-1.5 pt-3 sm:px-4"}>
     {#snippet tagBar()}
       <QuickNoteTagBar
         {tags}
@@ -982,7 +1014,7 @@
   </header>
 
   <!-- The list shows no edge fade on any platform, so the mobile shell leaves it alone. -->
-  <div data-quick-notes-scroll data-mobile-scroll-fade-off use:scrollOverflowAction class={mobileLayout ? "min-h-0 flex-1 overscroll-contain overflow-y-auto px-3 pb-20 pt-2" : "min-h-0 flex-1 overflow-y-auto scroll-gutter-px-3 pb-3 pt-1.5 sm:scroll-gutter-px-4"} aria-busy={loading}>
+  <div data-quick-notes-scroll data-mobile-scroll-fade-off data-sheet-scroll={mobileLayout || undefined} use:scrollOverflowAction class={mobileLayout ? "min-h-0 flex-1 overscroll-contain overflow-y-auto px-3 pb-[calc(5rem+var(--sheet-hidden)+var(--safe-area-bottom))] pt-2" : "min-h-0 flex-1 overflow-y-auto scroll-gutter-px-3 pb-3 pt-1.5 sm:scroll-gutter-px-4"} aria-busy={loading}>
     {#if renderedCollection === "active"}
       <button
         type="button"
@@ -1027,7 +1059,7 @@
     The selection bar and the undo toast share one slot within thumb reach at the bottom: whichever appears takes the
     other's place instead of stacking, and a toast hidden by a selection returns when the selection ends.
   -->
-  <div class="pointer-events-none absolute inset-x-3 bottom-3 z-10 grid items-end justify-items-center">
+  <div class={cn("pointer-events-none absolute inset-x-3 z-10 grid items-end justify-items-center", mobileLayout ? "bottom-[calc(0.75rem+var(--sheet-hidden)+var(--safe-area-bottom))]" : "bottom-3")}>
     {#if selectionAnchor}
       {@const count = selectedNotes.length}
       <div
@@ -1066,6 +1098,7 @@
       </div>
     {/if}
   </div>
+</div>
 </div>
 
 {#if editorNote !== undefined}

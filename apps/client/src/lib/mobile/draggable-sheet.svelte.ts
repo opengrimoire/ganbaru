@@ -24,6 +24,11 @@ export interface DraggableSheetOptions {
   sheet: () => HTMLElement | undefined;
   /** Whether the sheet opens at its full height, as it does for a mouse that cannot drag it. */
   startFull: () => boolean;
+  /**
+   * Whether the full height is the whole area however short the content is, as for a panel that lists notes, instead
+   * of fitting the content.
+   */
+  fillArea?: () => boolean;
   onClose: () => void;
 }
 
@@ -168,6 +173,15 @@ export class DraggableSheetController {
     return this.area > 0 ? `${Math.max(0, this.area - this.visibleHeight)}px` : "100%";
   }
 
+  /**
+   * Height of the sheet hidden below the screen edge while it rests, in CSS pixels, so content pinned to its bottom
+   * can sit above that edge. It keeps the resting value during a drag, so the content does not move under the finger.
+   */
+  get restingHiddenHeight(): number {
+    if (!this.entered || this.area <= 0) return 0;
+    return Math.max(0, this.area - this.heights[this.detent]);
+  }
+
   /** Open the sheet at least as far as `detent`. */
   raise(detent: BottomSheetDetent): void {
     this.detent = higherBottomSheetDetent(this.detent, detent);
@@ -176,7 +190,9 @@ export class DraggableSheetController {
   private measure(sheet: HTMLElement): void {
     this.area = sheet.clientHeight;
     const scroll = sheet.querySelector<HTMLElement>(`[${DRAGGABLE_SHEET_SCROLL_ATTRIBUTE}]`);
-    this.natural = scroll ? sheet.clientHeight - scroll.clientHeight + scroll.scrollHeight : sheet.clientHeight;
+    this.natural = scroll && !this.options.fillArea?.()
+      ? sheet.clientHeight - scroll.clientHeight + scroll.scrollHeight
+      : sheet.clientHeight;
   }
 
   /**
@@ -211,6 +227,11 @@ export class DraggableSheetController {
     const gesture = this.gesture;
     const touch = event.touches[0];
     if (!gesture || gesture.claimed === "none" || !touch) return;
+    // A touch that another control already handles, such as a held card being reordered, never moves the sheet.
+    if (gesture.claimed === null && event.defaultPrevented) {
+      gesture.claimed = "none";
+      return;
+    }
     const deltaX = touch.clientX - gesture.startX;
     const deltaY = touch.clientY - gesture.startY;
     if (gesture.claimed === null) {

@@ -196,7 +196,6 @@
     </div>
     <button
       type="button"
-      data-mobile-quick-notes-trigger
       disabled={quickNotesDisabled}
       onclick={onOpenQuickNotes}
       aria-label={t("titleBar.control.quickNotes")}

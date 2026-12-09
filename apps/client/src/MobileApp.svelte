@@ -107,7 +107,6 @@
   let showMusic = $state(false);
   let musicPanelStyle = $state("");
   let musicPlaylistPanelStyle = $state("");
-  let quickNotesPanelStyle = $state("");
   let nestedRouteOpen = $state(false);
   let loadError = $state<LoadFailure | null>(null);
   let backendReady = $state(false);
@@ -309,11 +308,6 @@
   }
 
   function updateUtilityPanelPositions(): void {
-    quickNotesPanelStyle = utilityPanelStyle(
-      "[data-mobile-quick-notes-trigger]",
-      760,
-      680,
-    );
     musicPanelStyle = utilityPanelStyle(
       "[data-mobile-music-trigger]",
       MOBILE_MUSIC_PANEL_MAX_WIDTH,
@@ -921,7 +915,7 @@
   });
 
   $effect(() => {
-    if (!showQuickNotes && !showMusic) return;
+    if (!showMusic) return;
     updateUtilityPanelPositions();
     const visualViewport = window.visualViewport;
     window.addEventListener("resize", updateUtilityPanelPositions);
@@ -1155,7 +1149,7 @@
 
   {#if showQuickNotes && QuickNotesSurface}
     <div inert={suspendDecisionOpen} aria-hidden={suspendDecisionOpen ? "true" : undefined}>
-      <QuickNotesSurface mobileLayout mobilePanelStyle={quickNotesPanelStyle} onClose={closeQuickNotes} />
+      <QuickNotesSurface mobileLayout onClose={closeQuickNotes} />
     </div>
   {:else if showQuickNotes}
     <div

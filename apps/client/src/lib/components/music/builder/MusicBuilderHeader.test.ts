@@ -15,7 +15,7 @@ describe("MusicBuilderHeader", () => {
     target = null;
   });
 
-  async function render(props: Partial<{ showShortcuts: boolean; includeSoundscapes: boolean; locked: boolean }> = {}) {
+  async function render(props: Partial<{ showShortcuts: boolean; includeSoundscapes: boolean; locked: boolean; presentation: "desktop" | "mobile" }> = {}) {
     const onNavigate = vi.fn();
     const onOpenPlayer = vi.fn();
     target = document.createElement("div");
@@ -35,6 +35,18 @@ describe("MusicBuilderHeader", () => {
     expect(button?.getAttribute("aria-label")).toBe("Return to player");
     button?.click();
     expect(onOpenPlayer).toHaveBeenCalledOnce();
+  });
+
+  it("puts the way back first on mobile and last on desktop", async () => {
+    await render({ presentation: "mobile" });
+    let buttons = [...target!.querySelectorAll<HTMLButtonElement>("header button")];
+    expect(buttons[0]?.dataset.musicFocusKey).toBe("builder:back-to-player");
+    await unmount(component!);
+    target?.remove();
+    await render({ presentation: "desktop" });
+    buttons = [...target!.querySelectorAll<HTMLButtonElement>("header button")];
+    expect(buttons.at(-1)?.dataset.musicFocusKey).toBe("builder:back-to-player");
+    expect(target!.querySelectorAll("[data-music-focus-key='builder:back-to-player']")).toHaveLength(1);
   });
 
   it("shows one tab per view with the review count, selecting Playlists inside a playlist", async () => {

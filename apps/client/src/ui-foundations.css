@@ -376,14 +376,16 @@ html.sortable-dragging * {
 
 /*
  * Horizontal padding for a desktop scroll container whose scrollbar sits inside its right margin instead of
- * narrowing the content: the stable gutter counts toward the right padding, so the content keeps the same
- * inset on both sides whether or not it overflows. The track keeps that inset from the top and bottom edges,
- * so the thumb lines up with the content instead of starting in a corner.
+ * narrowing the content: while the content overflows, which `scrollOverflowAction` marks, the scrollbar counts
+ * toward the right padding, so the content keeps the same inset on both sides either way. WebKitGTK reserves no
+ * stable gutter before the content overflows, so the padding follows the overflow instead. The track keeps that
+ * inset from the top and bottom edges, so the thumb lines up with the content instead of starting in a corner.
  */
 @utility scroll-gutter-px-* {
-  scrollbar-gutter: stable;
-  padding-left: --spacing(--value(number));
-  padding-right: max(0px, calc(--spacing(--value(number)) - var(--app-scrollbar-size)));
+  padding-inline: --spacing(--value(number));
+  &[data-scroll-overflow] {
+    padding-right: max(0px, calc(--spacing(--value(number)) - var(--app-scrollbar-size)));
+  }
   &::-webkit-scrollbar-track {
     margin-block: --spacing(--value(number));
   }

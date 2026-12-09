@@ -1338,7 +1338,7 @@
               }}
             />
             <!-- The pin centers on the title line, and the negative margins keep the button from growing the row and put the glyph on the right margin. -->
-            {#if !readOnly && !mobileLayout}{@render pinButton(`${toolbarButton} -my-2 -mr-2 -translate-y-px`)}{/if}
+            {#if !readOnly && !mobileLayout}{@render pinButton(`${toolbarButton} -my-2 -mr-2 -translate-y-0.75`)}{/if}
           </div>
           <div
             bind:this={editor}

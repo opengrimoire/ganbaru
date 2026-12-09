@@ -51,7 +51,8 @@ import RefreshCwOff from "@lucide/svelte/icons/refresh-cw-off";
   import { getSync } from "$lib/stores/sync.svelte";
   import { getSyncAuthorityState } from "$lib/stores/sync-authority.svelte";
   import { type SyncAuthorityContext, syncAuthorityDeviceName, syncSortedDevices } from "$lib/sync/authority";
-  import { syncDeviceUnreachableSince, syncDeviceVersion, syncShortTimestamp } from "$lib/sync/status";
+  import { syncDeviceUnreachableSince, syncDeviceVersion, syncShortTimestamp, syncWarnings } from "$lib/sync/status";
+  import SyncWarningAvatar from "$lib/components/sync/SyncWarningAvatar.svelte";
   import SyncServer from "$lib/components/sync/SyncServer.svelte";
   import SyncSection from "$lib/components/sync/SyncSection.svelte";
   import {
@@ -338,6 +339,9 @@ import RefreshCwOff from "@lucide/svelte/icons/refresh-cw-off";
     const versionDetail = t("syncDevices.versionDetail", version);
     return unreachableSince === null ? versionDetail : [versionDetail, syncShortTimestamp(unreachableSince)].join(" · ");
   }
+
+  /** Sync warnings, which the title bar control lists above the devices. */
+  const warnings = $derived(syncWarnings(t, sync.status));
 
   /**
    * Every device of the vault for the title bar control, this one included, in the order Settings lists them:
@@ -1131,6 +1135,20 @@ import RefreshCwOff from "@lucide/svelte/icons/refresh-cw-off";
       <Loading layout="fill" label={t("settings.data.loadingFolder")} />
     {/if}
   {:else if status}
+    {#if presentation === "control" && warnings.length > 0}
+      <div class="flex flex-col gap-2 px-2 py-1.5">
+        <h3 class="text-panel-detail font-semibold text-muted-foreground">{t("sync.warnings.heading")}</h3>
+        {#each warnings as warning (warning.key)}
+          <div class={cn("flex items-center gap-2.5", platform === "android" && "min-h-12")}>
+            <SyncWarningAvatar label={warning.title} />
+            <span class="min-w-0 flex-1">
+              <span class="block font-medium text-foreground">{warning.title}</span>
+              <span class="block text-panel-detail text-muted-foreground">{warning.detail}</span>
+            </span>
+          </div>
+        {/each}
+      </div>
+    {/if}
     {#if presentation === "settings" && syncing && sync.status.state !== "off"}
       <SwitchField
         label={t("sync.pause")}

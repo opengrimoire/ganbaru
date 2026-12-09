@@ -24,7 +24,7 @@
   import { getSync } from "$lib/stores/sync.svelte";
   import { getSyncServerStatus } from "$lib/api/sync";
   import { networkAccessOpen, syncHalt } from "$lib/sync/halt";
-  import { syncCannotReachDevices, syncHasVersionProblem, syncVersionHeadline } from "$lib/sync/status";
+  import { syncCannotReachDevices, syncVersionHeadline, syncWarnings } from "$lib/sync/status";
   import { cn } from "$lib/utils";
   import { scrollEdgeFadeAction } from "$lib/utils/scroll-edge-fade";
 
@@ -57,7 +57,8 @@
   const mobileBackStack = getMobileBackStack();
   const settingsLauncher = getSettingsLauncher();
   const sync = getSync();
-  const versionProblem = $derived(syncHasVersionProblem(sync.status));
+  /** Whether the sync control lists a warning, which the trigger marks. */
+  const hasWarnings = $derived(syncWarnings(t, sync.status).length > 0);
   let status = $state<PairingStatus | null>(null);
   /** Whether the vault syncs through a server, read only while local network access is closed, the one case it decides. */
   let hasServer = $state(false);
@@ -277,7 +278,7 @@
     onclick={() => { if (open) closePanel(); else openPanel(); }}
   >
     <span class={cn(
-      "grid place-items-center rounded-full transition-colors",
+      "relative grid place-items-center rounded-full transition-colors",
       presentation === "mobile" ? "h-8 w-8 group-active:bg-accent/70" : "size-full",
       open && presentation === "mobile" && "bg-accent/70",
     )}>
@@ -287,15 +288,15 @@
         class={cn(presentation === "desktop" && "text-foreground/68 dark:text-white/76")}
         aria-hidden="true"
       />
+      {#if hasWarnings}
+        <TriangleAlert
+          size={presentation === "desktop" ? 9 : 11}
+          strokeWidth={2.4}
+          class="pointer-events-none absolute bottom-1 left-1 rounded-full bg-sidebar text-muted-foreground"
+          aria-hidden="true"
+        />
+      {/if}
     </span>
-    {#if versionProblem}
-      <TriangleAlert
-        size={presentation === "desktop" ? 9 : 11}
-        strokeWidth={2.4}
-        class="pointer-events-none absolute right-0.5 top-0.5 rounded-full bg-sidebar text-muted-foreground"
-        aria-hidden="true"
-      />
-    {/if}
   </button>
 
   {#if mobileAddDevice}

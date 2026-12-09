@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
+  BOTTOM_SHEET_EXIT_MAX_MS,
+  BOTTOM_SHEET_EXIT_MIN_MS,
   bottomSheetDragHeight,
+  bottomSheetExitMotion,
   bottomSheetHeights,
   bottomSheetReleaseVelocity,
   higherBottomSheetDetent,
@@ -102,6 +105,13 @@ describe("settleBottomSheet", () => {
   it("returns to the peek instead of closing when closing is not allowed", () => {
     expect(settleBottomSheet(20, -1, heights, "peek")).toBe("peek");
   });
+
+  it("closes on a downward flick past the fling speed from any height", () => {
+    expect(settleBottomSheet(800, -0.6, heights, "close", 0.5)).toBe("close");
+    expect(settleBottomSheet(400, -0.5, heights, "close", 0.5)).toBe("close");
+    expect(settleBottomSheet(800, -0.3, heights, "close", 0.5)).toBe("full");
+    expect(settleBottomSheet(800, -0.6, heights, "collapse", 0.5)).toBe("full");
+  });
 });
 
 describe("higherBottomSheetDetent", () => {
@@ -133,5 +143,34 @@ describe("revealScrollDelta", () => {
 
   it("does nothing when the sheet leaves no room", () => {
     expect(revealScrollDelta({ top: 300, bottom: 400 }, { top: 100, bottom: 120 }, 16)).toBe(0);
+  });
+});
+
+describe("bottomSheetExitMotion", () => {
+  it("leaves at the release speed so the close never pauses", () => {
+    const motion = bottomSheetExitMotion(400, 2);
+    expect(motion.duration).toBe(200);
+    expect(motion.easing(0.5)).toBeCloseTo(0.5);
+  });
+
+  it("speeds up from a slow release instead of stalling", () => {
+    const motion = bottomSheetExitMotion(600, 0.5);
+    expect(motion.duration).toBe(BOTTOM_SHEET_EXIT_MAX_MS);
+    const start = (motion.easing(0.01) / 0.01) * 600 / motion.duration;
+    expect(start).toBeCloseTo(0.5, 1);
+    expect(motion.easing(1)).toBeCloseTo(1);
+  });
+
+  it("keeps a fast flick brief and its curve moving forward", () => {
+    const motion = bottomSheetExitMotion(100, 5);
+    expect(motion.duration).toBe(BOTTOM_SHEET_EXIT_MIN_MS);
+    for (let step = 1; step <= 10; step += 1) expect(motion.easing(step / 10)).toBeGreaterThanOrEqual(motion.easing((step - 1) / 10));
+    expect(motion.easing(1)).toBeCloseTo(1);
+  });
+
+  it("accelerates from rest when nothing flung it", () => {
+    const motion = bottomSheetExitMotion(500, 0);
+    expect(motion.duration).toBe(BOTTOM_SHEET_EXIT_MAX_MS);
+    expect(motion.easing(0.5)).toBeCloseTo(0.25);
   });
 });

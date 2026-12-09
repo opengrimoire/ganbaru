@@ -1,7 +1,6 @@
 <script lang="ts">
   import { onMount, tick, untrack } from "svelte";
   import { fly, type TransitionConfig } from "svelte/transition";
-  import { cubicIn } from "svelte/easing";
   import Archive from "@lucide/svelte/icons/archive";
   import ArchiveRestore from "@lucide/svelte/icons/archive-restore";
   import ListChecks from "@lucide/svelte/icons/list-checks";
@@ -68,6 +67,7 @@
   import { appNavigationShortcut, formatShortcut, isNewItemShortcut } from "$lib/keyboard-shortcuts";
   import { cn } from "$lib/utils";
   import { DraggableSheetController } from "$lib/mobile/draggable-sheet.svelte";
+  import { bottomSheetExitMotion } from "$lib/mobile/bottom-sheet";
 
   let {
     onClose,
@@ -168,6 +168,8 @@
     : "surface-dialog fixed right-2 z-50 flex w-[min(760px,calc(100vw-1rem))] flex-col overflow-hidden text-foreground outline-none");
   /** Share of the screen the phone sheet shows at its peek, matching the Calendar event panel. */
   const QUICK_NOTES_SHEET_PEEK_RATIO = 1 / 3;
+  /** Downward flick speed, in pixels per millisecond, that closes the phone sheet from any height, since a flick down usually means done. */
+  const QUICK_NOTES_SHEET_CLOSE_FLING_VELOCITY = 0.5;
   /**
    * The phone sheet rests at full height or at a peek, follows drags on its header and on the list while it is
    * scrolled to the top, and closes when swiped down past the peek.
@@ -176,6 +178,7 @@
     sheet: () => (mobileLayout ? panel ?? undefined : undefined),
     startFull: () => true,
     peekRatio: QUICK_NOTES_SHEET_PEEK_RATIO,
+    closeFlingVelocity: QUICK_NOTES_SHEET_CLOSE_FLING_VELOCITY,
     fillArea: () => true,
     onClose: () => onClose(),
   });
@@ -195,8 +198,7 @@
     const start = new DOMMatrixReadOnly(getComputedStyle(node).transform).m42;
     const end = node.offsetHeight;
     return {
-      duration: 220,
-      easing: cubicIn,
+      ...bottomSheetExitMotion(end - start, sheet.closeSpeed),
       css: (_t, u) => `transform: translate3d(0, ${start + (end - start) * u}px, 0);`,
     };
   }

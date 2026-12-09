@@ -422,7 +422,6 @@ mod tests {
             (&music::SIGNALS, sync_keys::SIGNALS),
             (&music::STATISTICS, sync_keys::STATISTICS),
             (&music::COLLECTION_ITEMS, sync_keys::COLLECTION_ITEMS),
-            (&music::INTENDED_USES, sync_keys::INTENDED_USES),
             (&music::PRESET_SOUNDS, sync_keys::PRESET_SOUNDS),
             (&music::ASSIGNMENTS, sync_keys::ASSIGNMENTS),
         ];
@@ -458,8 +457,8 @@ mod tests {
         assert!(longest <= crate::validation::MAX_ID_BYTES);
     }
 
-    /// Seeds every composite key table: the dense fixture covers signals, statistics, source
-    /// provenance, and intended uses, the migration seeds preset sounds, and one project default
+    /// Seeds every composite key table: the dense fixture covers signals, statistics, and source
+    /// provenance, the migration seeds preset sounds, and one project default
     /// adds context assignments.
     async fn seeded_pool() -> sqlx::SqlitePool {
         use ganbaru_music::assignments::{

@@ -9,8 +9,7 @@ use super::block_on;
 use super::replica::{Replica, converge, device_id, quoted, rank};
 use crate::manifest::TableSpec;
 use crate::manifest::vault::music::{
-    ASSIGNMENTS, COLLECTION_ITEMS, INTENDED_USES, INTENDED_USES_TABLE, MEMBERSHIPS,
-    PLAYLISTS_TABLE, PRESET_SOUNDS, SIGNALS, STATISTICS,
+    ASSIGNMENTS, COLLECTION_ITEMS, MEMBERSHIPS, PLAYLISTS_TABLE, PRESET_SOUNDS, SIGNALS, STATISTICS,
 };
 
 const ITEM: &str = "music-item-shared";
@@ -67,16 +66,6 @@ fn insert_membership(playlist: &str, item: &str, position: u32, at_ms: i64) -> S
         quoted(playlist),
         quoted(item),
         quoted(&rank(position)),
-    )
-}
-
-fn insert_intended_use(playlist: &str, intended_use: &str) -> String {
-    format!(
-        "INSERT INTO music_playlist_intended_uses (playlist_id, intended_use, sync_key)
-         VALUES ({}, {}, {});",
-        quoted(playlist),
-        quoted(intended_use),
-        quoted(&key(&INTENDED_USES, &[playlist, intended_use])),
     )
 }
 
@@ -503,45 +492,6 @@ fn music_rows_deleted_on_one_device_are_added_again_under_one_successor_key() {
                 texts(replica, "SELECT id FROM music_source_collections").await,
                 [collection_successor.as_str()]
             );
-        }
-    });
-}
-
-#[test]
-fn music_playlist_deleted_while_another_device_adds_an_intended_use_is_offered_with_it() {
-    block_on(async {
-        let mut replicas = shared(2, &insert_playlist(PLAYLIST, "Focus", 10)).await;
-        replicas[0]
-            .exec(&format!(
-                "DELETE FROM music_playlists WHERE id = {}",
-                quoted(PLAYLIST)
-            ))
-            .await;
-        replicas[1]
-            .exec(&insert_intended_use(PLAYLIST, "focus"))
-            .await;
-        converge(&mut replicas).await;
-        assert_converged(&mut replicas).await;
-
-        for replica in &mut replicas {
-            let entries = replica
-                .engine
-                .recovery_entries(&mut replica.conn, &replica.ctx)
-                .await
-                .unwrap();
-            let entry = entries
-                .iter()
-                .find(|entry| entry.table == PLAYLISTS_TABLE && entry.row_key == PLAYLIST)
-                .unwrap_or_else(|| panic!("playlist should be offered: {entries:?}"));
-            assert_eq!(entry.descendants, 1);
-            let descendants = replica
-                .engine
-                .recovery_descendants(&mut replica.conn, PLAYLISTS_TABLE, PLAYLIST)
-                .await
-                .unwrap()
-                .expect("the playlist is offered");
-            assert_eq!(descendants.len(), 1);
-            assert_eq!(descendants[0].table, INTENDED_USES_TABLE);
         }
     });
 }

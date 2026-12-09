@@ -171,8 +171,7 @@ pub(crate) fn validate_playlist_create(playlist: &MusicPlaylistCreate) -> MusicL
     validate_name(&playlist.name)?;
     validate_icon(&playlist.icon)?;
     validate_playlist_playback_mode(playlist.shuffle_enabled, playlist.mix_enabled)?;
-    validate_timestamp(playlist.created_at_ms, "createdAt")?;
-    validate_unique_intended_uses(&playlist.intended_uses)
+    validate_timestamp(playlist.created_at_ms, "createdAt")
 }
 
 pub(crate) fn validate_playlist_update(playlist: &MusicPlaylistUpdate) -> MusicLibraryResult<()> {
@@ -186,8 +185,7 @@ pub(crate) fn validate_playlist_update(playlist: &MusicPlaylistUpdate) -> MusicL
             "must be greater than zero",
         ));
     }
-    validate_timestamp(playlist.updated_at_ms, "updatedAt")?;
-    validate_unique_intended_uses(&playlist.intended_uses)
+    validate_timestamp(playlist.updated_at_ms, "updatedAt")
 }
 
 pub(crate) fn validate_playlist_playback_mode(
@@ -207,17 +205,6 @@ pub(crate) fn validate_icon(icon: &str) -> MusicLibraryResult<()> {
     validate_optional_text(icon, "icon", MAX_ICON_CHARS)?;
     ganbaru_projects::validation::validate_project_icon(icon)
         .map_err(|message| MusicLibraryError::validation("icon", message))
-}
-
-fn validate_unique_intended_uses(uses: &[MusicIntendedUse]) -> MusicLibraryResult<()> {
-    let unique = uses.iter().copied().collect::<HashSet<_>>();
-    if unique.len() != uses.len() {
-        return Err(MusicLibraryError::validation(
-            "intendedUses",
-            "must not contain duplicates",
-        ));
-    }
-    Ok(())
 }
 
 /// Checks optional membership volume and rate overrides against their thousandths ranges.

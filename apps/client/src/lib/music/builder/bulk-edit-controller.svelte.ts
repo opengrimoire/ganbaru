@@ -132,7 +132,6 @@ export class MusicBulkEditController {
         shuffleEnabled: true,
         mixEnabled: false,
         repeatMode: "all",
-        intendedUses: [],
         createdAtMs: this.now(),
       });
       if (!await this.library.refreshSummariesAfterMutation()) {

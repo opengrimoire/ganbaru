@@ -81,8 +81,7 @@ fn restore_theme(conn: &mut SqliteConnection, row: RecoveredRow) -> RestoreFutur
     })
 }
 
-/// Restores a deleted playlist as a new playlist with copies of its deleted intended uses and
-/// memberships.
+/// Restores a deleted playlist as a new playlist with copies of its deleted memberships.
 fn restore_music_playlist(conn: &mut SqliteConnection, row: RecoveredRow) -> RestoreFuture<'_> {
     Box::pin(async move {
         let now_ms = crate::vault::now_utc().timestamp_millis();

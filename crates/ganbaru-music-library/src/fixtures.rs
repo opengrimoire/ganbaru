@@ -163,18 +163,6 @@ async fn seed_playlists(transaction: &mut Transaction<'_, Sqlite>) -> MusicLibra
         "Short break option",
         "Favorite themes",
     ];
-    const USES: [&str; PLAYLIST_COUNT] = [
-        "focus",
-        "reading",
-        "general",
-        "energizing",
-        "focus",
-        "relaxation",
-        "focus",
-        "relaxation",
-        "general",
-        "general",
-    ];
 
     let tail = super::order::playlist_tail(transaction).await?;
     let keys = super::order::keys_after(tail.as_deref(), NAMES.len())?;
@@ -191,19 +179,6 @@ async fn seed_playlists(transaction: &mut Transaction<'_, Sqlite>) -> MusicLibra
         .bind(key.as_str())
         .bind(SEEDED_AT)
         .bind(SEEDED_AT)
-        .execute(&mut **transaction)
-        .await
-        .map_err(fixture_database_error)?;
-        sqlx::query(
-            "INSERT INTO music_playlist_intended_uses (playlist_id, intended_use, sync_key)
-             VALUES (?, ?, ?)",
-        )
-        .bind(playlist_id(index))
-        .bind(USES[index])
-        .bind(sync_keys::intended_use_key(
-            &playlist_id(index),
-            USES[index],
-        )?)
         .execute(&mut **transaction)
         .await
         .map_err(fixture_database_error)?;

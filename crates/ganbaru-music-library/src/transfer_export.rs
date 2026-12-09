@@ -68,8 +68,6 @@ pub(super) async fn snapshot_with_budget(
         "SELECT membership_id, start_ms, end_ms FROM music_membership_skip_ranges WHERE membership_id IN (SELECT id FROM music_playlist_memberships WHERE playlist_id IN (SELECT value FROM json_each(?))) ORDER BY membership_id, ordinal", &["membership_id"], &[&selected], MAX_CHILD_ROWS).await?;
     let snoozes = budget.read::<MusicSnoozeRow>(transaction,
         "SELECT * FROM music_snoozes WHERE item_id IN (SELECT value FROM json_each(?)) AND (scope = 'all-playlists' OR playlist_id IN (SELECT value FROM json_each(?))) ORDER BY item_id, starts_at_ms, id", &["id", "item_id", "scope", "playlist_id", "reason"], &[&item_ids, &selected], MAX_CHILD_ROWS).await?;
-    let uses = budget.read::<(String, String)>(transaction,
-        "SELECT playlist_id, intended_use FROM music_playlist_intended_uses WHERE playlist_id IN (SELECT value FROM json_each(?)) ORDER BY playlist_id, intended_use", &["playlist_id", "intended_use"], &[&selected], MAX_CHILD_ROWS).await?;
     let roots = budget.read::<(String, String)>(transaction,
         "SELECT id, name FROM music_local_roots WHERE id IN (SELECT root_id FROM music_local_locations WHERE item_id IN (SELECT value FROM json_each(?))) ORDER BY id", &["id", "name"], &[&item_ids], MAX_PLAYLISTS).await?;
     let assignments = budget.read::<ganbaru_music::assignments::AssignmentRow>(transaction,
@@ -169,17 +167,9 @@ pub(super) async fn snapshot_with_budget(
             .or_default()
             .push(exported);
     }
-    let mut uses_by_playlist: HashMap<String, Vec<MusicIntendedUse>> = HashMap::new();
-    for (playlist, intended_use) in uses {
-        uses_by_playlist
-            .entry(playlist)
-            .or_default()
-            .push(MusicIntendedUse::try_from(intended_use.as_str()).map_err(validation)?);
-    }
     let mut exported_playlists = Vec::new();
     for row in playlists {
-        let intended_uses = uses_by_playlist.remove(&row.id).unwrap_or_default();
-        let playlist = row.into_model(intended_uses)?;
+        let playlist = row.into_model()?;
         exported_playlists.push(MusicInterchangePlaylist {
             memberships: by_playlist.remove(&playlist.id).unwrap_or_default(),
             id: playlist.id,
@@ -188,7 +178,6 @@ pub(super) async fn snapshot_with_budget(
             shuffle_enabled: playlist.shuffle_enabled,
             mix_enabled: playlist.mix_enabled,
             repeat_mode: playlist.repeat_mode,
-            intended_uses: playlist.intended_uses,
         });
     }
     let warnings = roots

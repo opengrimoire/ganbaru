@@ -509,7 +509,6 @@
       shuffleEnabled: true,
       mixEnabled: false,
       repeatMode: "all",
-      intendedUses: [],
     });
     if (playlistId) closePlaylistCreate();
   }
@@ -744,7 +743,7 @@
   }
 
   async function reorderPlaylistSummaries(playlistIds: string[]): Promise<boolean> {
-    const previous = orderMusicPlaylists(library.playlistSummaries).map((entry) => ({ ...entry, intendedUses: [...entry.intendedUses] }));
+    const previous = orderMusicPlaylists(library.playlistSummaries).map((entry) => ({ ...entry }));
     const byId = new Map(previous.map((entry) => [entry.id, entry]));
     if (playlistIds.length !== previous.length || playlistIds.some((id) => !byId.has(id))) return false;
     // The optimistic order reuses the current keys in their sorted order; the receipts then supply the stored keys.

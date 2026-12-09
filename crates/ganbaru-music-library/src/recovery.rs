@@ -2,23 +2,20 @@
 //!
 //! A deleted playlist comes back as a new playlist with a key of its own, its retained name,
 //! icon, and playback settings (the defaults of a new playlist when the icon or playback
-//! settings were not retained), and copies of its deleted intended uses and memberships. A
-//! membership whose item no longer exists is left out, and a break item that no longer exists
-//! is cleared together with its break range.
-
-use std::collections::BTreeSet;
+//! settings were not retained), and copies of its deleted memberships. A membership whose item
+//! no longer exists is left out, and a break item that no longer exists is cleared together with
+//! its break range.
 
 use ganbaru_sync::RecoveryDescendant;
 use ganbaru_sync::codec;
 use ganbaru_sync::manifest::vault::music::{
-    INTENDED_USES_TABLE, MEMBERSHIPS_TABLE, SKIP_RANGES, intended_use_group, membership_group,
-    playlist_group,
+    MEMBERSHIPS_TABLE, SKIP_RANGES, membership_group, playlist_group,
 };
 use ganbaru_sync_contracts::{Field, GroupId, Value};
 use ring::rand::{SecureRandom, SystemRandom};
 use sqlx::{Connection, Sqlite, SqliteConnection, Transaction};
 
-use crate::writes::{commit, insert_intended_use, map_database_error};
+use crate::writes::{commit, map_database_error};
 use crate::{
     DEFAULT_PLAYLIST_ICON, DEFAULT_PLAYLIST_REPEAT_MODE, MusicLibraryError, MusicLibraryResult,
     validate_icon, validate_name,
@@ -87,12 +84,9 @@ pub async fn restore_recovered_playlist(
     let playlist = recovered_playlist(values)?;
     validate_name(&playlist.name)?;
     validate_icon(&playlist.icon)?;
-    let mut intended_uses = BTreeSet::new();
     let mut memberships = Vec::new();
     for descendant in descendants {
-        if descendant.table == INTENDED_USES_TABLE {
-            intended_uses.insert(recovered_intended_use(&descendant.values)?);
-        } else if descendant.table == MEMBERSHIPS_TABLE {
+        if descendant.table == MEMBERSHIPS_TABLE {
             memberships.push(recovered_membership(&descendant.values)?);
         } else {
             return Err(invalid(format!(
@@ -126,9 +120,6 @@ pub async fn restore_recovered_playlist(
     .execute(&mut *transaction)
     .await
     .map_err(|error| map_database_error("restore music playlist", error))?;
-    for intended_use in &intended_uses {
-        insert_intended_use(&mut transaction, new_playlist_id, intended_use).await?;
-    }
     let mut kept = Vec::with_capacity(memberships.len());
     for membership in memberships {
         let Some(item_id) = membership.item_id.as_deref() else {
@@ -188,18 +179,6 @@ fn recovered_playlist(values: &[(GroupId, Value)]) -> MusicLibraryResult<Recover
         repeat_mode,
         mix_enabled,
     })
-}
-
-fn recovered_intended_use(values: &[(GroupId, Value)]) -> MusicLibraryResult<String> {
-    values
-        .iter()
-        .find_map(|(group, value)| match (*group, value.fields()) {
-            (intended_use_group::IDENTITY, [_, Field::Text(intended_use)]) => {
-                Some(intended_use.clone())
-            }
-            _ => None,
-        })
-        .ok_or_else(|| invalid("a recovered intended use has no identity".to_string()))
 }
 
 fn optional_integer(field: &Field) -> MusicLibraryResult<Option<i64>> {
@@ -428,17 +407,6 @@ mod tests {
         }
     }
 
-    fn intended_use(intended_use: &str) -> RecoveryDescendant {
-        RecoveryDescendant {
-            table: INTENDED_USES_TABLE,
-            row_key: format!("old:{intended_use}"),
-            values: vec![(
-                intended_use_group::IDENTITY,
-                value(vec![text("deleted-playlist"), text(intended_use)]),
-            )],
-        }
-    }
-
     #[test]
     fn recovery_restores_a_playlist_with_its_surviving_memberships_under_a_new_key() {
         block_on(async {
@@ -449,8 +417,6 @@ mod tests {
                 membership("item-b", "b", Some("item-a"), &[(10, 20), (30, 40)]),
                 membership("item-gone", "c", None, &[]),
                 membership("item-a", "a", Some("item-gone"), &[]),
-                intended_use("focus"),
-                intended_use("reading"),
             ];
             let id = restore_recovered_playlist(
                 &mut pool.acquire().await.unwrap(),
@@ -481,15 +447,6 @@ mod tests {
                     42
                 )
             );
-            let uses: Vec<String> = sqlx::query_scalar(
-                "SELECT intended_use FROM music_playlist_intended_uses WHERE playlist_id = ?
-                 ORDER BY intended_use",
-            )
-            .bind(&id)
-            .fetch_all(&pool)
-            .await
-            .unwrap();
-            assert_eq!(uses, vec!["focus", "reading"]);
 
             type Row = (
                 String,
@@ -551,14 +508,10 @@ mod tests {
                     *group != playlist_group::ICON && *group != playlist_group::PLAYBACK
                 })
                 .collect();
-            let id = restore_recovered_playlist(
-                &mut pool.acquire().await.unwrap(),
-                &name_only,
-                &[intended_use("focus")],
-                42,
-            )
-            .await
-            .unwrap();
+            let id =
+                restore_recovered_playlist(&mut pool.acquire().await.unwrap(), &name_only, &[], 42)
+                    .await
+                    .unwrap();
             let (name, icon, shuffle, repeat, mix): (String, String, i64, String, i64) =
                 sqlx::query_as(
                     "SELECT name, icon, shuffle_enabled, repeat_mode, mix_enabled

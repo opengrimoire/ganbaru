@@ -352,7 +352,6 @@ async fn import_playlist(
         .await
         .map_err(|error| MusicLibraryError::database("import playlist", error))?;
     }
-    super::writes::replace_intended_uses(transaction, &target_id, &playlist.intended_uses).await?;
     Ok(Some(target_id))
 }
 

@@ -22,20 +22,17 @@ pub const COLLECTIONS_TABLE: &str = "music_source_collections";
 pub const COLLECTION_ITEMS_TABLE: &str = "music_source_collection_items";
 /// Playlists, keyed by playlist id.
 pub const PLAYLISTS_TABLE: &str = "music_playlists";
-/// Playlist intended uses, keyed by `sync_key`.
-pub const INTENDED_USES_TABLE: &str = "music_playlist_intended_uses";
 /// Playlist memberships, keyed by membership id.
 pub const MEMBERSHIPS_TABLE: &str = "music_playlist_memberships";
 
 /// Tables whose rows feed the search index, so applied changes to them refresh it.
-pub const SEARCH_SOURCE_TABLES: [&str; 8] = [
+pub const SEARCH_SOURCE_TABLES: [&str; 7] = [
     ITEMS_TABLE,
     SIGNALS_TABLE,
     LOCATIONS_TABLE,
     COLLECTIONS_TABLE,
     COLLECTION_ITEMS_TABLE,
     PLAYLISTS_TABLE,
-    INTENDED_USES_TABLE,
     MEMBERSHIPS_TABLE,
 ];
 
@@ -74,14 +71,6 @@ fn search_source(table: &str) -> MusicLibraryResult<SearchSource> {
             items_by_key: "SELECT DISTINCT item_id FROM music_playlist_memberships
                 WHERE playlist_id IN (",
             present_keys: "SELECT COUNT(*) FROM music_playlists WHERE id IN (",
-        },
-        INTENDED_USES_TABLE => SearchSource {
-            items_by_key: "SELECT DISTINCT membership.item_id
-                FROM music_playlist_intended_uses AS intended
-                JOIN music_playlist_memberships AS membership
-                    ON membership.playlist_id = intended.playlist_id
-                WHERE intended.sync_key IN (",
-            present_keys: "SELECT COUNT(*) FROM music_playlist_intended_uses WHERE sync_key IN (",
         },
         MEMBERSHIPS_TABLE => SearchSource {
             items_by_key: "SELECT DISTINCT item_id FROM music_playlist_memberships WHERE id IN (",

@@ -100,10 +100,7 @@ pub(crate) struct MusicPlaylistRow {
 }
 
 impl MusicPlaylistRow {
-    pub fn into_model(
-        self,
-        intended_uses: Vec<MusicIntendedUse>,
-    ) -> MusicLibraryResult<MusicPlaylist> {
+    pub fn into_model(self) -> MusicLibraryResult<MusicPlaylist> {
         Ok(MusicPlaylist {
             id: self.id,
             name: self.name,
@@ -111,7 +108,6 @@ impl MusicPlaylistRow {
             shuffle_enabled: parse_bool(self.shuffle_enabled, "shuffleEnabled")?,
             mix_enabled: parse_bool(self.mix_enabled, "mixEnabled")?,
             repeat_mode: parse_enum(&self.repeat_mode, "repeatMode")?,
-            intended_uses,
             order_key: self.order_key,
             created_at_ms: self.created_at_ms,
             updated_at_ms: self.updated_at_ms,

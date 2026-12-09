@@ -24,67 +24,6 @@ pub(super) async fn commit(
         .map_err(|error| MusicLibraryError::database(context, error))
 }
 
-/// Makes a playlist's intended uses equal `uses`, inserting and deleting only the differences.
-/// Returns whether any row changed.
-pub(super) async fn replace_intended_uses(
-    transaction: &mut Transaction<'_, Sqlite>,
-    playlist_id: &str,
-    uses: &[MusicIntendedUse],
-) -> MusicLibraryResult<bool> {
-    let stored: Vec<String> = sqlx::query_scalar(
-        "SELECT intended_use FROM music_playlist_intended_uses WHERE playlist_id = ?",
-    )
-    .bind(playlist_id)
-    .fetch_all(&mut **transaction)
-    .await
-    .map_err(|error| MusicLibraryError::database("load playlist intended uses", error))?;
-    let desired = uses.iter().map(AsRef::as_ref).collect::<Vec<&str>>();
-    let mut changed = false;
-    for value in stored
-        .iter()
-        .filter(|value| !desired.contains(&value.as_str()))
-    {
-        sqlx::query(
-            "DELETE FROM music_playlist_intended_uses WHERE playlist_id = ? AND intended_use = ?",
-        )
-        .bind(playlist_id)
-        .bind(value)
-        .execute(&mut **transaction)
-        .await
-        .map_err(|error| MusicLibraryError::database("remove playlist intended use", error))?;
-        changed = true;
-    }
-    for value in desired {
-        if stored.iter().any(|stored| stored == value) {
-            continue;
-        }
-        changed |= insert_intended_use(transaction, playlist_id, value).await?;
-    }
-    Ok(changed)
-}
-
-/// Adds one intended use to a playlist unless it is already there. Returns whether a row was
-/// inserted.
-pub(super) async fn insert_intended_use(
-    transaction: &mut Transaction<'_, Sqlite>,
-    playlist_id: &str,
-    intended_use: &str,
-) -> MusicLibraryResult<bool> {
-    let sync_key = sync_keys::intended_use_key(playlist_id, intended_use)?;
-    let inserted = sqlx::query(
-        "INSERT INTO music_playlist_intended_uses (playlist_id, intended_use, sync_key)
-         VALUES (?, ?, ?)
-         ON CONFLICT DO NOTHING",
-    )
-    .bind(playlist_id)
-    .bind(intended_use)
-    .bind(sync_key)
-    .execute(&mut **transaction)
-    .await
-    .map_err(|error| map_database_error("save music playlist intended use", error))?;
-    Ok(inserted.rows_affected() > 0)
-}
-
 /// Makes an item's signals equal `signals`, inserting and deleting only the differences.
 /// Returns whether any row changed.
 pub(super) async fn replace_item_signals(
@@ -173,9 +112,6 @@ pub async fn create_playlist(
     .execute(&mut *transaction)
     .await
     .map_err(|error| map_database_error("create music playlist", error))?;
-    for intended_use in request.intended_uses {
-        insert_intended_use(&mut transaction, &request.id, intended_use.as_ref()).await?;
-    }
     commit(transaction, "commit create music playlist").await?;
     Ok(MusicWriteReceipt {
         id: request.id,
@@ -212,7 +148,7 @@ pub async fn update_playlist(
         }
         Some(_) => {}
     }
-    let row_changed = sqlx::query(
+    let changed = sqlx::query(
         "UPDATE music_playlists
          SET name = ?, icon = ?, shuffle_enabled = ?, mix_enabled = ?, repeat_mode = ?,
              updated_at_ms = ?, version = version + 1
@@ -236,19 +172,6 @@ pub async fn update_playlist(
     .map_err(|error| map_database_error("update music playlist", error))?
     .rows_affected()
         > 0;
-    let uses_changed =
-        replace_intended_uses(&mut transaction, &request.id, &request.intended_uses).await?;
-    if uses_changed && !row_changed {
-        sqlx::query(
-            "UPDATE music_playlists SET updated_at_ms = ?, version = version + 1 WHERE id = ?",
-        )
-        .bind(request.updated_at_ms)
-        .bind(&request.id)
-        .execute(&mut *transaction)
-        .await
-        .map_err(|error| MusicLibraryError::database("version music playlist", error))?;
-    }
-    let changed = row_changed || uses_changed;
     if changed {
         super::search::refresh_playlist(&mut transaction, &request.id).await?;
     }
@@ -300,16 +223,6 @@ pub async fn duplicate_playlist(
     .execute(&mut *transaction)
     .await
     .map_err(|error| map_database_error("duplicate music playlist", error))?;
-    let source_uses: Vec<String> = sqlx::query_scalar(
-        "SELECT intended_use FROM music_playlist_intended_uses WHERE playlist_id = ?",
-    )
-    .bind(&request.source_playlist_id)
-    .fetch_all(&mut *transaction)
-    .await
-    .map_err(|error| MusicLibraryError::database("duplicate playlist intended uses", error))?;
-    for intended_use in source_uses {
-        insert_intended_use(&mut transaction, &request.new_playlist_id, &intended_use).await?;
-    }
     duplicate_memberships(
         &mut transaction,
         &request.source_playlist_id,

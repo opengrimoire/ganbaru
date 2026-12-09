@@ -161,14 +161,6 @@ pub(super) fn validate_document(document: &MusicInterchangeDocument) -> MusicLib
         return Err(validation("Music import exceeds its record limit"));
     }
     for playlist in &document.playlists {
-        let mut intended_uses = HashSet::new();
-        if playlist
-            .intended_uses
-            .iter()
-            .any(|entry| !intended_uses.insert(entry))
-        {
-            return Err(validation("Music playlist intended uses must be unique"));
-        }
         for membership in &playlist.memberships {
             if membership.item.locations.len() > 32
                 || membership.skip_ranges.len() > MAX_SKIP_RANGES
@@ -313,11 +305,6 @@ pub(super) fn serialize_json(mut document: MusicInterchangeDocument) -> MusicLib
     document
         .playlists
         .sort_by(|left, right| left.id.cmp(&right.id));
-    for playlist in &mut document.playlists {
-        playlist
-            .intended_uses
-            .sort_by_key(|entry| entry.as_ref().to_string());
-    }
     document.context_assignments.sort_by_key(|entry| {
         format!(
             "{}:{}:{}",

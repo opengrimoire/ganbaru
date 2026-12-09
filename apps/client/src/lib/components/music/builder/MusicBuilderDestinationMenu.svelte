@@ -53,16 +53,17 @@
 </script>
 
 {#snippet destinationIcon(kind: string)}
-  {#if kind === "review"}<ListChecks size={15} class="shrink-0" />
-  {:else if kind === "playlists"}<ListMusic size={15} class="shrink-0" />
-  {:else if kind === "sources"}<RadioTower size={15} class="shrink-0" />
-  {:else}<AudioLines size={15} class="shrink-0" />{/if}
+  {#if kind === "review"}<ListChecks size={12} class="shrink-0" />
+  {:else if kind === "playlists"}<ListMusic size={12} class="shrink-0" />
+  {:else if kind === "sources"}<RadioTower size={12} class="shrink-0" />
+  {:else}<AudioLines size={12} class="shrink-0" />{/if}
 {/snippet}
 
-<nav class="builder-destination-menu flex h-11 min-w-0 items-center px-1.5" aria-label={t("music.builder.compactNavigation")}>
+<nav class="flex min-w-0 shrink-0 p-2 pt-0 text-[0.68rem]" aria-label={t("music.builder.compactNavigation")}>
   <Select
     inline
-    appearance="quiet"
+    appearance="soft"
+    textSize="inherit"
     contentAlign="start"
     class="w-full max-[480px]:flex-none"
     value={activeKind}
@@ -75,7 +76,3 @@
     {optionKeys}
   />
 </nav>
-
-<style>
-  .builder-destination-menu { border-top: 1px solid color-mix(in srgb, var(--border) 46%, transparent); }
-</style>

@@ -11,9 +11,7 @@
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { getQuickNoteColor } from "$lib/quick-notes/colors";
   import { partitionChecklist } from "$lib/quick-notes/checklist";
-  import { formatPlaybackTime } from "$lib/music/playback";
-  import { hasVerticalOverflow, observeScrollContent } from "$lib/utils/scroll-overflow";
-  import type { EventColor } from "$lib/calendar/types";
+  import { formatPlaybackTime } from "$lib/music/playback";  import type { EventColor } from "$lib/calendar/types";
   import type { QuickNote, QuickNotesCollection, QuickNoteTag } from "$lib/quick-notes/types";
   import type { Theme } from "$lib/themes";
   import QuickNoteBackgroundArt from "./QuickNoteBackgroundArt.svelte";
@@ -86,14 +84,12 @@
   /** Unchecked items the card lists, which a listed note already limits and an opened note may not. */
   const previewItems = $derived(partitionChecklist(note.checklist).unchecked.slice(0, PREVIEW_ITEMS));
   const moreUnchecked = $derived(note.checklistSize - note.checklistChecked > previewItems.length);
-  /** Whether the text preview runs past its line cap. */
-  let previewOverflows = $state(false);
-  function trackPreviewOverflow(node: HTMLElement) {
-    const stop = observeScrollContent(node, () => {
-      previewOverflows = hasVerticalOverflow(node);
-    });
-    return { destroy: stop };
-  }
+  /** Preview runs; text the listing cut short ends with an ellipsis, as text the line clamp cuts does. */
+  const previewRuns = $derived.by(() => {
+    const last = note.runs.at(-1);
+    if (!note.previewTruncated || !last) return note.runs;
+    return [...note.runs.slice(0, -1), { ...last, content: `${last.content.trimEnd()}…` }];
+  });
   const surfaceStyle = $derived(`--quick-card-bg: ${colors.bg}; --quick-card-fg: ${colors.text};`);
   const actionClass = "flex size-7 items-center justify-center rounded-md transition-colors hover:bg-black/10 aria-expanded:bg-black/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-current dark:hover:bg-white/10 dark:aria-expanded:bg-white/10";
   function handleReorderKeydown(event: KeyboardEvent): void {
@@ -138,13 +134,10 @@
           <h3 class="mb-1.5 wrap-break-word text-[0.92rem] font-semibold leading-snug">{note.title}</h3>
         {/if}
         {#if note.runs.length > 0}
-          <!-- The cap is a whole number of lines, so the cut falls between lines and an ellipsis line marks the rest. -->
-          <div class="quick-note-preview max-h-[12lh] overflow-hidden text-[0.82rem] leading-relaxed" use:trackPreviewOverflow>
-            <QuickNoteRichText runs={note.runs} />
+          <!-- The line clamp counts lines across the line blocks and ends the last shown line with an ellipsis. -->
+          <div class="quick-note-preview line-clamp-12 text-[0.82rem] leading-relaxed">
+            <QuickNoteRichText runs={previewRuns} />
           </div>
-          {#if note.previewTruncated || previewOverflows}
-            <span class="block text-[0.82rem] leading-relaxed opacity-60" aria-hidden="true">…</span>
-          {/if}
         {/if}
         {#if note.checklistSize > 0}
           <span class={["block text-[0.82rem] leading-relaxed", note.runs.length > 0 && "mt-1.5"]}>

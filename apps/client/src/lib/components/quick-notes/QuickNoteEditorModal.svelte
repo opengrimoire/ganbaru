@@ -1304,7 +1304,7 @@
     {/if}
     <div class="flex min-h-0 flex-1 flex-col overflow-hidden">
       <!-- Images, title, and body scroll together, so the images sit at the top of the note like on its card. -->
-      <div bind:this={scroller} use:scrollEdgeFadeAction class={["flex min-h-0 flex-1 flex-col overflow-y-auto", !mobileLayout && "scroll-gutter-px-4 sm:scroll-gutter-px-5"]}>
+      <div bind:this={scroller} use:scrollEdgeFadeAction class={["flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto", !mobileLayout && "scroll-gutter-px-4 sm:scroll-gutter-px-5"]}>
         {#if images.length > 0}
           <!-- The images keep the text's inset from the note edges. -->
           <div class={mobileLayout ? "mx-auto w-full max-w-3xl shrink-0 px-5 pt-2" : "shrink-0 pt-4 sm:pt-5"}>
@@ -1336,7 +1336,8 @@
                 }
               }}
             />
-            {#if !readOnly && !mobileLayout}{@render pinButton(toolbarButton)}{/if}
+            <!-- The negative margins cancel the button's inset, so the pin glyph itself meets the top and right margins of the note. -->
+            {#if !readOnly && !mobileLayout}{@render pinButton(`${toolbarButton} -mt-2 -mr-2`)}{/if}
           </div>
           <div
             bind:this={editor}

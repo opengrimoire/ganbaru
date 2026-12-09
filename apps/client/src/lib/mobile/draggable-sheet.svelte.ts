@@ -94,7 +94,9 @@ export class DraggableSheetController {
   private natural = $state(0);
   private gesture: SheetGesture | null = null;
 
-  heights: BottomSheetHeights = $derived(draggableSheetHeights(this.area, this.natural, this.options.peekRatio));
+  heights: BottomSheetHeights = $derived.by(() =>
+    draggableSheetHeights(this.area, this.natural, this.options.peekRatio),
+  );
 
   constructor(private readonly options: DraggableSheetOptions) {
     if (options.startFull()) this.detent = "full";

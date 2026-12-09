@@ -41,7 +41,7 @@
   let confirmingStart = $state(false);
   const activityLines = $derived(focusActivityLines(t, otherActivity));
   const MENU_ICON_SIZE = 14;
-  const MENU_ICON_STROKE_WIDTH = 1.8;
+  const MENU_ICON_STROKE_WIDTH = 1.5;
 
   const isActive = $derived(pomodoro.isActive);
   const pauseResumeLabel = $derived(

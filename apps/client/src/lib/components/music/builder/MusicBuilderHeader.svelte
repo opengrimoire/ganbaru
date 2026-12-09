@@ -126,7 +126,7 @@
   {:else}<AudioLines size={13} class="shrink-0" />{/if}
 {/snippet}
 
-<header class:builder-header-locked={locked} class="builder-header flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1.5 px-3 py-2" inert={locked} aria-disabled={locked}>
+<header class:builder-header-locked={locked} class:builder-header-desktop={presentation === "desktop"} class="builder-header flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1.5 px-3 py-2" inert={locked} aria-disabled={locked}>
   <div class="flex min-w-0 flex-1 items-center gap-2">
     {#if presentation === "mobile"}<span class="shrink-0 rounded-full bg-secondary/55 p-0.5"><button type="button" onclick={onOpenPlayer} class="header-back grid size-8 place-items-center rounded-full" aria-label={t("music.backToPlayer")} title={t("music.backToPlayer")} data-music-focus-key="builder:back-to-player"><ChevronLeft size={18} /></button></span>{/if}
     <div bind:this={tabList} onscroll={measureOverflow} class:overflow-start={overflowStart} class:overflow-end={overflowEnd} class="header-tabs flex min-w-0 items-center gap-0.5 overflow-x-auto rounded-full bg-secondary/55 p-0.5" role="tablist" aria-label={t("music.builder.compactNavigation")}>
@@ -169,5 +169,9 @@
   .header-back { background: var(--background); color: var(--foreground); }
   .header-close { color: var(--muted-foreground); }
   .header-close:hover { background: var(--secondary); color: var(--foreground); }
+  /* Desktop has a pointer, so the row is a little shorter than the touch row on mobile. */
+  .builder-header-desktop { padding-block: 0.375rem; }
+  .builder-header-desktop .header-tab, .builder-header-desktop .header-close, .builder-header-desktop :global(.toolbar-icon) { height: 1.75rem; }
+  .builder-header-desktop .header-close, .builder-header-desktop :global(.toolbar-icon) { width: 1.75rem; }
   @media (prefers-reduced-motion: reduce) { .header-tab { transition: none; } }
 </style>

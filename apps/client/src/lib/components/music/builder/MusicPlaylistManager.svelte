@@ -522,8 +522,8 @@
         ><GripVertical size={16} /></button>
         <span class="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-secondary text-foreground"><MusicPlaylistIcon icon={playlist.icon} size={17} /></span>
         <span class="min-w-0 flex-1">
-          <strong class="block truncate text-sm font-semibold">{playlistName}</strong>
-          <span class="mt-0.5 block text-xs tabular-nums text-muted-foreground">{t("music.tracks", playlist.totalCount)}</span>
+          <strong class="block truncate text-panel font-semibold">{playlistName}</strong>
+          <span class="mt-0.5 block text-panel-detail tabular-nums text-muted-foreground">{t("music.tracks", playlist.totalCount)}</span>
         </span>
         {#if onOpen}<button type="button" class="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-muted-foreground hover:bg-accent hover:text-foreground" onclick={() => onOpen(playlist.id)} aria-label={t("music.builder.openNamedPlaylist", playlistName)} title={t("music.builder.openNamedPlaylist", playlistName)} disabled={saving} data-playlist-open={playlist.id}><Eye size={14} /></button>{/if}
         {#if protectedPlaylist}

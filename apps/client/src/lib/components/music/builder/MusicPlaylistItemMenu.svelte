@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { overflowTooltip } from "$lib/utils/overflow-tooltip";
   import ArrowLeft from "@lucide/svelte/icons/arrow-left";
   import Check from "@lucide/svelte/icons/check";
   import ChevronRight from "@lucide/svelte/icons/chevron-right";
@@ -245,7 +246,7 @@
 {/snippet}
 
 {#snippet metadataRow(label: string, value: string)}
-  <div class="grid grid-cols-[4rem_minmax(0,1fr)] gap-2 px-2 py-1.5"><dt class="text-muted-foreground">{label}</dt><dd class="truncate text-right" title={value}>{value}</dd></div>
+  <div class="grid grid-cols-[4rem_minmax(0,1fr)] gap-2 px-2 py-1.5"><dt class="text-muted-foreground">{label}</dt><dd class="truncate text-right" use:overflowTooltip={value}>{value}</dd></div>
 {/snippet}
 
 <style>

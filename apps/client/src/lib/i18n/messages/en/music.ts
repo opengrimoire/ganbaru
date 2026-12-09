@@ -2,7 +2,7 @@ export const music = {
   title: "Music",
   removeSnooze: "Remove snooze",
   playlistBuilder: "Playlist builder",
-  backToPlayer: "Return to music player",
+  backToPlayer: "Return to player",
   returnToPlayerShort: "Return",
   mediaPlayer: "Media player",
   nativeSession: {

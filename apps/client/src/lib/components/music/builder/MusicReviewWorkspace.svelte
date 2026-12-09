@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { overflowTooltip } from "$lib/utils/overflow-tooltip";
   import { onDestroy, tick } from "svelte";
   import Check from "@lucide/svelte/icons/check";
   import ChevronLeft from "@lucide/svelte/icons/chevron-left";
@@ -601,7 +602,7 @@
         </div>
         <div class="min-w-0 flex-1">
           <h2 class="truncate text-base font-semibold">{t("music.builder.reviewSelectionTracks", selectionSummary.itemCount)}</h2>
-          <p class="mt-1 truncate text-xs text-muted-foreground" title={selectionContext}>{selectionContext}</p>
+          <p class="mt-1 truncate text-xs text-muted-foreground" use:overflowTooltip={selectionContext}>{selectionContext}</p>
         </div>
       </div>
     {:else if item}

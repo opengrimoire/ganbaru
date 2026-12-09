@@ -4,7 +4,7 @@
 
   /**
    * Search field at the top of every builder side panel. It uses a plain text input so WebKit does not draw its native
-   * search styling, and Escape clears it. `actions` renders trailing buttons inside the field.
+   * search styling, and Escape clears it. The input keeps the height of the action buttons so every panel's field matches. `actions` renders trailing buttons inside the field.
    */
   let { value, label, onInput, actions, inputAttributes = {} }: {
     value: string;
@@ -35,7 +35,7 @@
       autocomplete="off"
       aria-label={label}
       placeholder={label}
-      class="field-bare text-[0.7rem]"
+      class="field-bare min-h-6 text-[0.7rem]"
     />
     {@render actions?.()}
   </div>

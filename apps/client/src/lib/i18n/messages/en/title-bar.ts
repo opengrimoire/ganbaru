@@ -69,6 +69,7 @@ export const titleBar = {
     open: "Open music",
     volume: "Volume",
     volumeLabel: "Volume",
+    volumeWithPercent: (percent: string) => `Volume (${percent})`,
     volumeTooltip: (volume: string) => `Volume: ${volume}`,
     status: {
       playing: "Playing",

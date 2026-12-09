@@ -1,7 +1,7 @@
 <script lang="ts">
   import ClockPlus from "@lucide/svelte/icons/clock-plus";
   import Coffee from "@lucide/svelte/icons/coffee";
-  import ExternalLink from "@lucide/svelte/icons/external-link";
+  import EighthNotes from "@lucide/svelte/icons/eighth-notes";
   import PauseIcon from "@lucide/svelte/icons/pause";
   import PlayIcon from "@lucide/svelte/icons/play";
   import SkipBack from "@lucide/svelte/icons/skip-back";
@@ -287,6 +287,6 @@
   <PomodoroMenuVolume value={musicPlayer.volumeControlValue} max={musicPlayer.volumeMax} onchange={setVolume} />
   <button type="button" onclick={openMusic} class={MENU_ITEM_CLASS}>
     <span>{t("titleBar.music.open")}</span>
-    <ExternalLink class="shrink-0 opacity-70" size={MENU_ICON_SIZE} strokeWidth={MENU_ICON_STROKE_WIDTH} />
+    <EighthNotes class="shrink-0 opacity-70" size={MENU_ICON_SIZE} strokeWidth={MENU_ICON_STROKE_WIDTH} />
   </button>
 {/if}

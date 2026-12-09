@@ -677,7 +677,7 @@
         >
           {#if withTree}
             <aside
-              class="flex min-h-0 min-w-0 flex-col bg-background/20"
+              class="flex min-h-0 min-w-0 flex-col"
               style:border-right="1px solid color-mix(in srgb, var(--border) 46%, transparent)"
             >
               <div class="shrink-0 p-2">
@@ -715,7 +715,7 @@
             </aside>
           {/if}
 
-          <div class="flex min-h-0 min-w-0 flex-1 flex-col bg-background/30">
+          <div class="flex min-h-0 min-w-0 flex-1 flex-col">
             <div class="relative min-h-0 flex-1 overflow-hidden" bind:clientHeight={reviewViewportHeight}>
               <div style:transform={reviewScroll > 0 ? `translateY(${-reviewScroll}px)` : undefined}>
                 <div bind:offsetHeight={reviewLeadHeight}>

@@ -1055,7 +1055,7 @@
 <section bind:this={root} use:observeRoot class="builder-root flex h-full min-h-0 select-none flex-col overflow-hidden text-foreground" style="background-color: var(--cal-bg);">
   <div class="builder-shell relative grid min-h-0 flex-1" class:builder-wide={layout.mode === "wide"} class:builder-medium={layout.mode === "medium"} class:builder-narrow={layout.mode === "narrow"} class:builder-contextless={builderPreparation || firstUseNeedsFolder}>
     {#if !builderPreparation && !firstUseNeedsFolder}
-      <aside class:context-open={contextViewState.contextPanelOpen} class:builder-controls-locked={playlistManagementActive} class="builder-context-panel relative z-20 flex min-h-0 flex-col overflow-hidden bg-background/20" inert={playlistManagementActive}>
+      <aside class:context-open={contextViewState.contextPanelOpen} class:builder-controls-locked={playlistManagementActive} class="builder-context-panel relative z-20 flex min-h-0 flex-col overflow-hidden" inert={playlistManagementActive}>
         {#if layout.contextPanelPresentation === "sheet"}
           <div class="flex h-11 shrink-0 items-center px-2">
             <button
@@ -1128,7 +1128,7 @@
         {#if layout.dockPresentation === "sidebar"}<MusicBuilderDock {destination} {reviewCount} showAllLabels={mobilePresentation} includeSoundscapes={supportsSoundscapes} onNavigate={navigate} />{/if}
       </aside>
     {/if}
-    <main class="relative flex min-h-0 min-w-0 flex-col overflow-hidden bg-background/30">
+    <main class="relative flex min-h-0 min-w-0 flex-col overflow-hidden">
       {#if destination.kind !== "review"}
         <MusicBuilderToolbar status={workspaceStatus()} showPanelButton={layout.contextPanelPresentation === "sheet"} onOpenPanel={() => contextViewState.contextPanelOpen = true} onOpenPlayer={openPlayerFromBuilder} compactPlayerLabel={mobilePresentation} locked={playlistManagementOpen}>
           {#snippet actions()}

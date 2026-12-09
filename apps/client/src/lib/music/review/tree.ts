@@ -323,6 +323,21 @@ export function searchMusicReviewTree(
   };
 }
 
+/** Hides the rows nested under collapsed folders in an already flattened row list, such as search results. */
+export function collapseMusicReviewTreeRows(
+  rows: readonly MusicReviewTreeRow[],
+  collapsedIds: ReadonlySet<string>,
+): MusicReviewTreeRow[] {
+  const visible: MusicReviewTreeRow[] = [];
+  let hiddenBelowDepth: number | null = null;
+  for (const row of rows) {
+    if (hiddenBelowDepth !== null && row.depth > hiddenBelowDepth) continue;
+    hiddenBelowDepth = row.kind === "folder" && collapsedIds.has(row.node.id) ? row.depth : null;
+    visible.push(row);
+  }
+  return visible;
+}
+
 /** Toggles every descendant of a folder while preserving unrelated selections. */
 export function toggleMusicReviewTreeSelection(
   selectedIds: ReadonlySet<string>,

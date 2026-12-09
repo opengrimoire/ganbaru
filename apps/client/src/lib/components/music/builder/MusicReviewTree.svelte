@@ -14,6 +14,7 @@
   import { createMusicReviewTreeViewState, type MusicReviewTreeViewState } from "$lib/music/builder/view-state";
   import {
     buildMusicReviewTree,
+    collapseMusicReviewTreeRows,
     flattenMusicReviewTree,
     musicReviewTreeAncestorFolderIds,
     musicReviewTreeFolderIds,
@@ -75,7 +76,13 @@
     .filter((folderId) => !explicitlyCollapsedIds.has(folderId))));
   const searching = $derived(search.trim().length > 0);
   const searchResult = $derived(searchMusicReviewTree(tree, search));
-  const rows = $derived(searching ? searchResult.rows : flattenMusicReviewTree(tree, expandedIds));
+  const searchQuery = $derived(search.trim().toLocaleLowerCase());
+  /** Folders collapsed inside search results, kept only for the query they were collapsed under. */
+  let searchCollapse = $state<{ query: string; folderIds: ReadonlySet<string> }>({ query: "", folderIds: new Set() });
+  const searchCollapsedIds = $derived<ReadonlySet<string>>(searchCollapse.query === searchQuery ? searchCollapse.folderIds : new Set());
+  const rows = $derived(searching
+    ? collapseMusicReviewTreeRows(searchResult.rows, searchCollapsedIds)
+    : flattenMusicReviewTree(tree, expandedIds));
   const folderSelectionReady = $derived(items.length >= totalCount);
 
   $effect(() => {
@@ -137,8 +144,18 @@
     scrollNode.scrollTo({ top: target, behavior: reducedMotion ? "auto" : "smooth" });
   }
 
+  function isExpanded(nodeId: string): boolean {
+    return searching ? !searchCollapsedIds.has(nodeId) : expandedIds.has(nodeId);
+  }
+
   function toggleExpanded(nodeId: string): void {
-    if (searching) return;
+    if (searching) {
+      const nextCollapsed = new Set(searchCollapsedIds);
+      if (nextCollapsed.has(nodeId)) nextCollapsed.delete(nodeId);
+      else nextCollapsed.add(nodeId);
+      searchCollapse = { query: searchQuery, folderIds: nextCollapsed };
+      return;
+    }
     const nextCollapsed = new Set(explicitlyCollapsedIds);
     if (expandedIds.has(nodeId)) nextCollapsed.add(nodeId);
     else nextCollapsed.delete(nodeId);
@@ -264,9 +281,9 @@
         {@const visibleItemIds = visibleFolderItemIds(row.node)}
         {@const partialMatch = visibleItemIds.length !== row.node.itemIds.length}
         <div class={cn("group relative flex h-8 min-w-0 items-center rounded-lg", checked ? "bg-primary/10" : "hover:bg-accent/60")} style={`padding-left: ${row.depth * 0.75}rem`}>
-          <button type="button" onclick={() => toggleExpanded(row.node.id)} disabled={searching} class="absolute inset-0 rounded-lg focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring disabled:cursor-default" aria-label={(searching || expandedIds.has(row.node.id)) ? t("music.builder.collapseFolder", row.node.name) : t("music.builder.expandFolder", row.node.name)} aria-expanded={searching || expandedIds.has(row.node.id)}></button>
+          <button type="button" onclick={() => toggleExpanded(row.node.id)} class="absolute inset-0 rounded-lg focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring" aria-label={isExpanded(row.node.id) ? t("music.builder.collapseFolder", row.node.name) : t("music.builder.expandFolder", row.node.name)} aria-expanded={isExpanded(row.node.id)}></button>
           <span class="pointer-events-none grid h-8 w-7 shrink-0 place-items-center text-muted-foreground">
-            <ChevronRight size={14} class={cn("transition-transform motion-reduce:transition-none", (searching || expandedIds.has(row.node.id)) && "rotate-90")} />
+            <ChevronRight size={14} class={cn("transition-transform motion-reduce:transition-none", isExpanded(row.node.id) && "rotate-90")} />
           </span>
           <label class="relative z-10 grid h-full w-7 shrink-0 cursor-pointer place-items-center">
             <Checkbox {checked} disabled={!folderSelectionReady || selectionDisabled} onChange={() => toggleFolder(row.node)} label={partialMatch ? t("music.builder.selectFolderMatches", row.node.name, visibleItemIds.length) : t("music.builder.selectFolder", row.node.name, row.node.itemIds.length)} />

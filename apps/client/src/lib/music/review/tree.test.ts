@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { MusicItemListEntry } from "$lib/music/library/contracts";
 import {
   buildMusicReviewTree,
+  collapseMusicReviewTreeRows,
   firstMusicReviewTreeItemId,
   flattenMusicReviewTree,
   musicReviewTreeAncestorFolderIds,
@@ -193,5 +194,22 @@ describe("music review tree", () => {
     expect(result.matchingItemIds.get("review-folder:Anime")).toEqual(["opening-1", "opening-2"]);
     expect(result.matchingItemIds.get("review-folder:Anime/Season 2")).toEqual(["opening-2"]);
     expect(tree[0]?.itemIds).toHaveLength(4);
+  });
+
+  it("hides only the rows nested under collapsed folders in search results", () => {
+    const tree = buildMusicReviewTree([
+      item("opening-1", "Anime/Opening 1.flac"),
+      item("opening-2", "Anime/Season 2/Opening 2.flac"),
+      item("opening-3", "Games/Opening 3.flac"),
+    ]);
+    const { rows } = searchMusicReviewTree(tree, "opening");
+    const names = (visible: ReturnType<typeof collapseMusicReviewTreeRows>): string[] =>
+      visible.map((row) => row.kind === "folder" ? row.node.name : row.item.id);
+
+    expect(names(collapseMusicReviewTreeRows(rows, new Set(["review-folder:Anime"]))))
+      .toEqual(["Music", "Anime", "Games", "opening-3"]);
+    expect(names(collapseMusicReviewTreeRows(rows, new Set(["review-folder:Anime/Season 2"]))))
+      .toEqual(["Music", "Anime", "opening-1", "Season 2", "Games", "opening-3"]);
+    expect(collapseMusicReviewTreeRows(rows, new Set())).toEqual(rows);
   });
 });

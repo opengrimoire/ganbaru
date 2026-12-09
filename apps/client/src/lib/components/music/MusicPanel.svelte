@@ -36,6 +36,7 @@
   import { cn } from "$lib/utils";
   import { formatShortcut, hasShortcutModifier } from "$lib/keyboard-shortcuts";
   import { activateIsolatingKeyboardLayer, captureFocusReturn } from "$lib/modal-focus";
+  import { createBackdropPress } from "$lib/utils/backdrop-press";
   import {
     musicBuilderLoader,
     type MusicBuilderComponent,
@@ -66,8 +67,6 @@
   const supportsLocalFileReveal = platformHasCapability(BUILD_PLATFORM_PROFILE, "music.local-file-reveal");
   const supportsSoundscapes = platformHasCapability(BUILD_PLATFORM_PROFILE, "music.soundscapes");
 
-  type MusicPage = "player" | "playlist-builder";
-
   let musicHeader = $state<HTMLElement | null>(null);
   let mediaSurface = $state<HTMLElement | null>(null);
   let mediaCell = $state<HTMLElement | null>(null);
@@ -95,7 +94,9 @@
   );
   let firstUseFolderChoosing = $state(false);
   let firstUseFolderError = $state<string | null>(null);
-  let musicPage = $state<MusicPage>(firstUseFolderIsReady() ? "playlist-builder" : "player");
+  /** Whether the playlist builder modal is open over the player. */
+  let builderOpen = $state(firstUseFolderIsReady());
+  let builderDialog = $state<HTMLElement | null>(null);
   let firstUseRedirectHandled = $state(firstUseFolderIsReady());
   let playlistBuilderComponent = $state<MusicBuilderComponent | null>(musicBuilderLoader.peek());
   let playlistBuilderLoading = $state(false);
@@ -129,7 +130,7 @@
     ? `${Math.min(100, Math.max(0, (player.progressValue / player.progressMax) * 100))}%`
     : "0%");
   const playerPlaylistLayoutVisible = $derived(
-    musicPage === "player" && playlistVisible,
+    playlistVisible,
   );
   const topBarMediaTitleMaxLength = 42;
   const volumeShortcutStep = 0.05;
@@ -152,7 +153,7 @@
   );
   const mobilePresentation = $derived(presentation === "mobile");
   const mobileBuilderPresentation = $derived(
-    mobilePresentation && musicPage === "playlist-builder",
+    mobilePresentation && builderOpen,
   );
   const mobileBuilderPanelStyle = "left: var(--visual-viewport-offset-left); top: var(--visual-viewport-offset-top); width: var(--visual-viewport-width); height: var(--visual-viewport-height); padding: var(--safe-area-top) var(--safe-area-right) var(--safe-area-bottom) var(--safe-area-left);";
   const mobilePlayerFallbackStyle = "left:calc(var(--visual-viewport-offset-left) + var(--safe-area-left) + 0.5rem);top:calc(var(--visual-viewport-offset-top) + var(--safe-area-top) + var(--mobile-topbar-h) + 0.25rem);width:calc(var(--visual-viewport-width) - var(--safe-area-left) - var(--safe-area-right) - 1rem);height:calc(var(--visual-viewport-height) - var(--safe-area-top) - var(--safe-area-bottom) - var(--mobile-topbar-h) - 0.75rem);";
@@ -183,12 +184,12 @@
     if (!firstUseFolderReady || firstUseRedirectHandled) return;
     firstUseRedirectHandled = true;
     playlistBuilderMounted = true;
-    musicPage = "playlist-builder";
+    builderOpen = true;
     void loadPlaylistBuilder();
   });
 
   $effect(() => {
-    if (musicPage === "playlist-builder") void loadPlaylistBuilder();
+    if (builderOpen) void loadPlaylistBuilder();
   });
 
   // The open panel is modal: views behind it, such as Calendar, must not act on keys typed here. Its own shortcuts
@@ -258,7 +259,6 @@
   });
 
   $effect(() => {
-    const page = musicPage;
     const panelIsVisible = visible;
     const playlistIsVisible = playlistVisible;
     const header = musicHeader;
@@ -269,7 +269,7 @@
       fittedPanelHeightPx = null;
       return;
     }
-    if (!panelIsVisible || page !== "player" || !header || !media || !playlist || !controls) return;
+    if (!panelIsVisible || !header || !media || !playlist || !controls) return;
 
     let animationFrameId: number | null = null;
     const updateHeight = () => {
@@ -434,7 +434,7 @@
     closeVolumeMenu();
     playlistBuilderInitialAction = initialAction;
     playlistBuilderMounted = true;
-    musicPage = "playlist-builder";
+    builderOpen = true;
     void loadPlaylistBuilder();
   }
 
@@ -455,8 +455,23 @@
   }
 
   function closePlaylistBuilder(): void {
-    musicPage = "player";
+    builderOpen = false;
   }
+
+  const builderBackdropPress = createBackdropPress();
+
+  // The builder modal takes focus when it opens and gives it back to the player control that opened it.
+  $effect(() => {
+    if (!visible || !builderOpen) return;
+    const restoreFocus = captureFocusReturn();
+    void tick().then(() => {
+      if (builderDialog && !builderDialog.contains(document.activeElement)) builderDialog.focus({ preventScroll: true });
+    });
+    return () => {
+      const dialog = builderDialog;
+      void tick().then(() => { if (visible) restoreFocus(dialog); });
+    };
+  });
 
   async function openCurrentLocalFileLocation(): Promise<void> {
     const source = player.currentSource;
@@ -495,7 +510,7 @@
     if (!visible) return;
     if (event.target instanceof HTMLElement && event.target.closest("[data-music-track-preferences-open]")) return;
     if (event.key === "Escape" && !mediaSurfaceFullscreen) {
-      if (musicPage === "playlist-builder") return;
+      if (builderOpen) return;
       if (typeof document !== "undefined" && document.querySelector("[data-app-floating-surface], [data-music-track-preferences-open]")) return;
       claimKeyboardShortcut(event);
       onClose();
@@ -505,7 +520,7 @@
       trapPanelFocus(event);
       return;
     }
-    if (musicPage !== "player") return;
+    if (builderOpen) return;
     if (event.altKey) return;
     if (isEditableTarget(event.target)) return;
     const shortcutModifier = hasShortcutModifier(event);
@@ -597,9 +612,11 @@
     event.stopImmediatePropagation();
   }
 
+  /** Keeps Tab inside the open builder modal, or else inside the panel. */
   function trapPanelFocus(event: KeyboardEvent): void {
-    if (!panel) return;
-    const focusable = [...panel.querySelectorAll<HTMLElement>(
+    const container = builderOpen ? builderDialog : panel;
+    if (!container) return;
+    const focusable = [...container.querySelectorAll<HTMLElement>(
       "button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex='-1'])",
     )].filter((element) => element.offsetParent !== null);
     const first = focusable[0];
@@ -771,9 +788,9 @@
   <!-- svelte-ignore a11y_click_events_have_key_events -->
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div
-    class={cn("fixed z-40", mobileBuilderPresentation ? "bg-background" : !mobilePresentation && "inset-0")}
+    class={cn("fixed z-40", !mobilePresentation && "inset-0")}
     style={mobilePresentation ? "left: var(--visual-viewport-offset-left); top: var(--visual-viewport-offset-top); width: var(--visual-viewport-width); height: var(--visual-viewport-height);" : undefined}
-    onclick={(event) => { if (!mobileBuilderPresentation && event.target === event.currentTarget) onClose(); }}
+    onclick={(event) => { if (event.target === event.currentTarget) onClose(); }}
   ></div>
 {/if}
 {#if !mobilePresentation}
@@ -789,58 +806,24 @@
 <div
   bind:this={panel}
   hidden={!visible}
+  inert={builderOpen}
   class={cn(
     "music-panel-root fixed z-70 flex flex-col overflow-hidden outline-none",
-    mobileBuilderPresentation
-      ? "bg-background"
-      : mobilePresentation
-        ? "rounded-floating border border-border shadow-floating"
-        : "right-2 w-[min(1000px,calc(100vw-1rem))] rounded-floating border border-border",
+    mobilePresentation
+      ? "rounded-floating border border-border shadow-floating"
+      : "right-2 w-[min(1000px,calc(100vw-1rem))] rounded-floating border border-border",
   )}
   style={mobilePresentation
-    ? mobileBuilderPresentation
-      ? mobileBuilderPanelStyle
-      : `${playlistVisible && mobilePlaylistPanelStyle
-        ? mobilePlaylistPanelStyle
-        : mobilePlayerPanelStyle || mobilePlayerFallbackStyle};background-color:var(--cal-bg);`
+    ? `${playlistVisible && mobilePlaylistPanelStyle
+      ? mobilePlaylistPanelStyle
+      : mobilePlayerPanelStyle || mobilePlayerFallbackStyle};background-color:var(--cal-bg);`
     : desktopPanelStyle}
   role="dialog"
   aria-modal="true"
   aria-label={t("music.title")}
   tabindex="-1"
 >
-  {#if PlaylistBuilder && playlistBuilderMounted}
-    <div class:hidden={musicPage !== "playlist-builder"} class="h-full min-h-0" aria-hidden={musicPage !== "playlist-builder"}>
-      <PlaylistBuilder
-        onOpenPlayer={closePlaylistBuilder}
-        presentation={mobilePresentation ? "mobile" : "desktop"}
-        active={visible && musicPage === "playlist-builder"}
-        initialAction={playlistBuilderInitialAction}
-        onInitialActionHandled={() => { playlistBuilderInitialAction = null; }}
-      />
-    </div>
-  {:else if musicPage === "playlist-builder"}
-    <section class="relative grid h-full min-h-40 place-items-center overflow-hidden p-5 text-center text-foreground" style="background-color: var(--cal-bg);">
-      {#if playlistBuilderLoadError !== null}
-        <button type="button" onclick={closePlaylistBuilder} class="absolute left-3 top-3 inline-flex h-8 items-center rounded-full bg-secondary px-3 text-[0.7rem] font-medium text-secondary-foreground hover:bg-accent hover:text-accent-foreground">{t("music.mediaPlayer")}</button>
-        <Notice
-          class="max-w-sm text-sm"
-          message={t("music.builder.loadFailed")}
-          copy={playlistBuilderLoadError || undefined}
-          retryLabel={t("music.builder.retry")}
-          onRetry={loadPlaylistBuilder}
-        />
-      {:else}
-        <div class="w-full max-w-lg">
-          <MusicPreparationActivity />
-          <h1 class="mt-3 text-lg font-semibold tracking-tight">{t("music.builder.loading")}</h1>
-        </div>
-      {/if}
-    </section>
-  {/if}
   <section
-      class:hidden={musicPage === "playlist-builder"}
-      aria-hidden={musicPage === "playlist-builder"}
       data-music-player-page
       class="flex h-full min-h-0 select-none flex-col text-foreground"
       use:releaseClickedButtonFocusAction
@@ -1252,7 +1235,7 @@
           </div>
 
           <MusicTrackPreferences
-            active={visible && musicPage === "player"}
+            active={visible && !builderOpen}
             {volumeMenuOpen}
             onOpen={closeVolumeMenu}
           />
@@ -1274,6 +1257,63 @@
   </div>
 </section>
 </div>
+
+<!-- The builder is a modal over the player, which stays open behind it. Phones show it full screen. It stays mounted while closed so its views and drafts survive reopening. -->
+{#if playlistBuilderMounted || builderOpen}
+  <!-- svelte-ignore a11y_click_events_have_key_events -->
+  <!-- svelte-ignore a11y_no_static_element_interactions -->
+  <div
+    hidden={!visible || !builderOpen}
+    class={cn("fixed z-70", mobilePresentation ? "bg-background" : "inset-0 flex items-center justify-center p-2")}
+    style={mobilePresentation ? mobileBuilderPanelStyle : undefined}
+    onpointerdown={builderBackdropPress.start}
+    onclick={(event) => { if (!mobilePresentation && event.target === event.currentTarget && builderBackdropPress.isClick(event)) closePlaylistBuilder(); }}
+  >
+    {#if !mobilePresentation}<div class="surface-backdrop pointer-events-none absolute inset-0"></div>{/if}
+    <div
+      bind:this={builderDialog}
+      class={cn(
+        "relative flex flex-col overflow-hidden outline-none",
+        mobilePresentation ? "h-full w-full" : "surface-dialog w-[min(1000px,calc(100vw-1rem))]",
+      )}
+      style={mobilePresentation ? undefined : "height: min(680px, calc(100dvh - var(--titlebar-h) - 12px));"}
+      role="dialog"
+      aria-modal="true"
+      aria-label={t("music.playlistBuilder")}
+      tabindex="-1"
+    >
+      {#if PlaylistBuilder && playlistBuilderMounted}
+        <div class="h-full min-h-0">
+          <PlaylistBuilder
+            onOpenPlayer={closePlaylistBuilder}
+            presentation={mobilePresentation ? "mobile" : "desktop"}
+            active={visible && builderOpen}
+            initialAction={playlistBuilderInitialAction}
+            onInitialActionHandled={() => { playlistBuilderInitialAction = null; }}
+          />
+        </div>
+      {:else}
+        <section class="relative grid h-full min-h-40 place-items-center overflow-hidden p-5 text-center text-foreground" style="background-color: var(--cal-bg);">
+          {#if playlistBuilderLoadError !== null}
+            <button type="button" onclick={closePlaylistBuilder} class="absolute left-3 top-3 inline-flex h-8 items-center rounded-full bg-secondary px-3 text-[0.7rem] font-medium text-secondary-foreground hover:bg-accent hover:text-accent-foreground">{t("music.mediaPlayer")}</button>
+            <Notice
+              class="max-w-sm text-sm"
+              message={t("music.builder.loadFailed")}
+              copy={playlistBuilderLoadError || undefined}
+              retryLabel={t("music.builder.retry")}
+              onRetry={loadPlaylistBuilder}
+            />
+          {:else}
+            <div class="w-full max-w-lg">
+              <MusicPreparationActivity />
+              <h1 class="mt-3 text-lg font-semibold tracking-tight">{t("music.builder.loading")}</h1>
+            </div>
+          {/if}
+        </section>
+      {/if}
+    </div>
+  </div>
+{/if}
 
 <style>
   .music-header-title {

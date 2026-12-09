@@ -494,7 +494,8 @@ describe("MusicPanel", () => {
       expect(target?.querySelector(".builder-root"), target?.textContent ?? "").not.toBeNull();
     }, { timeout: 5_000 });
     expect(target.querySelector("[data-music-player-page]")).toBe(playerPage);
-    expect(playerPage?.classList.contains("hidden")).toBe(true);
+    expect(playerPage?.classList.contains("hidden")).toBe(false);
+    expect(playerPage?.closest<HTMLElement>(".music-panel-root")?.inert).toBe(true);
     expect(target.textContent).not.toContain("Everything is reviewed");
     expect(target.textContent).toMatch(/Opening your music library|Preparing your Music folder/);
 
@@ -505,9 +506,9 @@ describe("MusicPanel", () => {
     }));
     await tick();
     expect(target.querySelector("[data-music-player-page]")).toBe(playerPage);
-    expect(playerPage?.classList.contains("hidden")).toBe(false);
+    expect(playerPage?.closest<HTMLElement>(".music-panel-root")?.inert).toBe(false);
     expect(target.querySelector(".builder-root")).not.toBeNull();
-    expect(target.querySelector(".builder-root")?.closest("[aria-hidden='true']")).not.toBeNull();
+    expect(target.querySelector(".builder-root")?.closest("[hidden]")).not.toBeNull();
 
     target.querySelector<HTMLButtonElement>("[data-music-playlist-launcher]")?.click();
     await vi.waitFor(() => {
@@ -522,7 +523,7 @@ describe("MusicPanel", () => {
     expect(target.querySelector("[data-music-player-page]")).toBe(playerPage);
   }, 15_000);
 
-  it("applies builder and expanded playlist heights in the same view transition", async () => {
+  it("keeps the fitted player height while the builder modal opens over it", async () => {
     vi.stubGlobal("ResizeObserver", ResizeObserverStub);
     vi.stubGlobal("matchMedia", matchMediaStub);
     vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
@@ -553,7 +554,8 @@ describe("MusicPanel", () => {
     openBuilder?.click();
     await tick();
 
-    expect(dialog?.style.height).toContain("680px");
+    expect(dialog?.style.height).toContain("503px");
+    expect(target.querySelector<HTMLElement>("[role='dialog'][aria-label='Playlist builder']")?.style.height).toContain("680px");
     await vi.waitFor(() => {
       expect(target?.querySelector(".builder-root"), target?.textContent ?? "").not.toBeNull();
     }, { timeout: 5_000 });
@@ -581,7 +583,7 @@ describe("MusicPanel", () => {
     await vi.waitFor(() => {
       expect(target?.querySelector(".builder-root"), target?.textContent ?? "").not.toBeNull();
     }, { timeout: 5_000 });
-    expect(target.querySelector("[data-music-player-page]")?.classList.contains("hidden")).toBe(true);
+    expect(target.querySelector<HTMLElement>(".music-panel-root")?.inert).toBe(true);
 
     await unmount(component);
     component = undefined;

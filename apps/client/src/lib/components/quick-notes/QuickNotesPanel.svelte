@@ -723,12 +723,19 @@
       selectTag(quickNoteRelativeViewTagId(tags.map((tag) => tag.id), collection === "active" ? selectedTagId : undefined, navigation.direction));
       return true;
     }
-    const shortcutIndex = quickNoteViewIndexForKey(event.key);
-    const shortcutBlocked = event.ctrlKey || event.metaKey || event.altKey || event.shiftKey
-      || target?.closest("input, textarea, [contenteditable='true']") !== null;
+    // A digit picks a view while nothing is being typed, and Alt with a digit, which picks a workspace tab, picks one
+    // anywhere in the panel.
+    const shortcutIndex = event.isComposing ? null : quickNoteViewIndexForKey(event.key);
+    const altShortcut = event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey;
+    const shortcutBlocked = !altShortcut && (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey
+      || target?.closest("input, textarea, [contenteditable='true']") !== null);
     if (shortcutIndex !== null && !shortcutBlocked) {
       const tagId = shortcutIndex === 0 ? null : tags[shortcutIndex - 1]?.id;
-      if (tagId === undefined) return false;
+      // Alt with a digit past the last tag still stays in the panel, so it switches no workspace tab behind it.
+      if (tagId === undefined) {
+        if (altShortcut) event.preventDefault();
+        return altShortcut;
+      }
       event.preventDefault();
       selectTag(tagId);
       return true;

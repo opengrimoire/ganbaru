@@ -1303,10 +1303,10 @@
     {/if}
     <div class="flex min-h-0 flex-1 flex-col overflow-hidden">
       <!-- Images, title, and body scroll together, so the images sit at the top of the note like on its card. -->
-      <div bind:this={scroller} use:scrollEdgeFadeAction class="flex min-h-0 flex-1 flex-col overflow-y-auto">
+      <div bind:this={scroller} use:scrollEdgeFadeAction class={["flex min-h-0 flex-1 flex-col overflow-y-auto", !mobileLayout && "scroll-gutter-px-4 sm:scroll-gutter-px-5"]}>
         {#if images.length > 0}
           <!-- The images keep the text's inset from the note edges. -->
-          <div class={mobileLayout ? "mx-auto w-full max-w-3xl shrink-0 px-5 pt-2" : "shrink-0 px-4 pt-4 sm:px-5 sm:pt-5"}>
+          <div class={mobileLayout ? "mx-auto w-full max-w-3xl shrink-0 px-5 pt-2" : "shrink-0 pt-4 sm:pt-5"}>
             <QuickNoteImageMosaic
               {images}
               variant="editor"
@@ -1315,7 +1315,7 @@
             />
           </div>
         {/if}
-        <div class={mobileLayout ? "mx-auto flex w-full max-w-3xl flex-1 flex-col px-5 pt-2" : "flex flex-1 flex-col px-4 pt-4 sm:px-5 sm:pt-5"}>
+        <div class={mobileLayout ? "mx-auto flex w-full max-w-3xl flex-1 flex-col px-5 pt-2" : "flex flex-1 flex-col pt-4 sm:pt-5"}>
           <div class="flex items-start gap-2">
             <input
               bind:this={titleInput}

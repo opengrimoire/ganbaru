@@ -16,8 +16,6 @@
   --floating-shadow: 0 1px 3px 0 rgb(0 0 0 / 0.1), 0 1px 2px -1px rgb(0 0 0 / 0.1);
   /* Minimum gap between a floating surface and the viewport edge. */
   --floating-viewport-margin: 0.5rem;
-  /* Space between a scroll container's top and bottom edges and the ends of its scrollbar track. */
-  --scrollbar-track-inset: 0.5rem;
   /* Dimming behind modal dialogs. */
   --backdrop: rgb(0 0 0 / 0.45);
   /* Panel text matches collection tables, slightly smaller than Notes paragraphs. */
@@ -377,13 +375,16 @@ html.sortable-dragging * {
 }
 
 /*
- * A desktop scroll container whose scrollbar sits in its right margin instead of narrowing the content:
- * the stable gutter stands in for the right padding, so give the container left padding only. The
- * track keeps clear of the top and bottom edges so the thumb never starts in a corner.
+ * Horizontal padding for a desktop scroll container whose scrollbar sits inside its right margin instead of
+ * narrowing the content: the stable gutter counts toward the right padding, so the content keeps the same
+ * inset on both sides whether or not it overflows. The track keeps that inset from the top and bottom edges,
+ * so the thumb lines up with the content instead of starting in a corner.
  */
-@utility scroll-gutter-margin {
+@utility scroll-gutter-px-* {
   scrollbar-gutter: stable;
+  padding-left: --spacing(--value(number));
+  padding-right: max(0px, calc(--spacing(--value(number)) - var(--app-scrollbar-size)));
   &::-webkit-scrollbar-track {
-    margin-block: var(--scrollbar-track-inset);
+    margin-block: --spacing(--value(number));
   }
 }

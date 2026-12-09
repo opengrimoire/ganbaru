@@ -16,6 +16,7 @@
   import type { MusicSnoozePreset } from "$lib/music/session/snooze";
   import type { UnlinkedMusicSource } from "$lib/music/sources/controller.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
+  import { middleTruncate } from "$lib/utils/middle-truncate";
   import MusicSourceContentList from "./MusicSourceContentList.svelte";
 
   let {
@@ -69,6 +70,42 @@
     onSelect(currentMusicSourceLocation(history));
   }
 
+  /** Longest folder name shown whole in the path; longer ones keep their start and end. */
+  const CRUMB_MAX_CODE_POINTS = 24;
+  let pathList = $state<HTMLElement>();
+  let pathOverflowStart = $state(false);
+  let pathOverflowEnd = $state(false);
+
+  /** Records which edges of the path hide folders, so those edges can fade. */
+  function measurePathOverflow(): void {
+    if (!pathList) return;
+    const { scrollLeft, scrollWidth, clientWidth } = pathList;
+    const start = Math.abs(scrollLeft);
+    pathOverflowStart = start > 1;
+    pathOverflowEnd = start + clientWidth < scrollWidth - 1;
+  }
+
+  /** Brings the current folder, the end of the path, into view. */
+  function revealCurrentFolder(): void {
+    if (!pathList) return;
+    pathList.scrollLeft = pathList.scrollWidth;
+    measurePathOverflow();
+  }
+
+  $effect(() => {
+    void selectedPath.length;
+    void selectedNode?.id;
+    revealCurrentFolder();
+  });
+
+  $effect(() => {
+    const list = pathList;
+    if (!list || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(revealCurrentFolder);
+    observer.observe(list);
+    return () => observer.disconnect();
+  });
+
 </script>
 
 <section class="source-browser flex min-h-0 flex-1 flex-col" data-music-scrollable="true">
@@ -77,11 +114,11 @@
       <button type="button" onclick={() => step(-1)} disabled={!canGoBackInMusicSources(history)} class="source-history-button" aria-label={t("music.builder.sourcesBack")}><ChevronLeft size={16} /></button>
       <button type="button" onclick={() => step(1)} disabled={!canGoForwardInMusicSources(history)} class="source-history-button" aria-label={t("music.builder.sourcesForward")}><ChevronRight size={16} /></button>
     </div>
-    <nav class="flex min-w-0 flex-1 items-center gap-1 text-sm" aria-label={t("music.builder.sourceLocation")}>
+    <nav bind:this={pathList} onscroll={measurePathOverflow} class:overflow-start={pathOverflowStart} class:overflow-end={pathOverflowEnd} class="source-path flex min-w-0 flex-1 items-center gap-1 overflow-x-auto text-sm" aria-label={t("music.builder.sourceLocation")}>
       <button type="button" onclick={() => onSelect(null)} class="source-crumb" class:source-crumb-current={selectedNode === null} aria-current={selectedNode === null ? "page" : undefined}>{t("music.builder.allSources")}</button>
       {#each selectedPath as node (node.id)}
         <ChevronRight size={13} class="shrink-0 text-muted-foreground" />
-        <button type="button" onclick={() => onSelect(node.id)} class="source-crumb" class:source-crumb-current={selectedNode?.id === node.id} aria-current={selectedNode?.id === node.id ? "page" : undefined}>{node.name}</button>
+        <button type="button" onclick={() => onSelect(node.id)} class="source-crumb" class:source-crumb-current={selectedNode?.id === node.id} aria-current={selectedNode?.id === node.id ? "page" : undefined} title={node.name}>{middleTruncate(node.name, CRUMB_MAX_CODE_POINTS)}</button>
       {/each}
     </nav>
   </header>
@@ -132,7 +169,11 @@
   .source-history-button { display: grid; height: 2rem; width: 2rem; place-items: center; border-radius: 999px; color: var(--foreground); }
   .source-history-button:hover:not(:disabled) { background: var(--secondary); }
   .source-history-button:disabled { cursor: default; opacity: 0.32; }
-  .source-crumb { min-width: 0; flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border-radius: 0.375rem; color: var(--muted-foreground); }
+  .source-path { scrollbar-width: none; overscroll-behavior-x: contain; --fade-start: 0px; --fade-end: 0px; mask-image: linear-gradient(to right, transparent, #000 var(--fade-start), #000 calc(100% - var(--fade-end)), transparent); }
+  .source-path::-webkit-scrollbar { display: none; }
+  .source-path.overflow-start { --fade-start: 1.5rem; }
+  .source-path.overflow-end { --fade-end: 1.5rem; }
+  .source-crumb { flex: 0 0 auto; white-space: nowrap; border-radius: 0.375rem; color: var(--muted-foreground); }
   .source-crumb:hover { color: var(--foreground); }
-  .source-crumb-current { flex-shrink: 0; max-width: 100%; font-weight: 600; color: var(--foreground); }
+  .source-crumb-current { font-weight: 600; color: var(--foreground); }
 </style>

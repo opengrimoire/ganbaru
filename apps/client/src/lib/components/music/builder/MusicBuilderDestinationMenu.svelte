@@ -6,7 +6,7 @@
   import Select from "$lib/components/ui/Select.svelte";
   import { formatNumber } from "$lib/i18n/formatters";
   import { getLocalization } from "$lib/i18n/translator.svelte";
-  import { projectMusicBuilderDockItems } from "$lib/music/builder/navigation";
+  import { projectMusicBuilderDestinationItems } from "$lib/music/builder/navigation";
   import type { MusicBuilderDestination, MusicBuilderPrimaryDestinationKind } from "$lib/music/builder/routing";
 
   let {
@@ -26,7 +26,7 @@
 
   const localization = getLocalization();
   const { t } = localization;
-  const items = $derived(projectMusicBuilderDockItems(destination, reviewCount, includeSoundscapes));
+  const items = $derived(projectMusicBuilderDestinationItems(destination, reviewCount, includeSoundscapes));
   const activeKind = $derived(items.find((item) => item.active)?.kind ?? "review");
   const options = $derived(items.map((item) => ({
     value: item.kind,

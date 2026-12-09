@@ -8,7 +8,8 @@ export interface MusicBuilderLayoutInput {
 export interface MusicBuilderLayoutProjection {
   mode: MusicBuilderLayoutMode;
   contextPanelPresentation: "persistent" | "sheet";
-  dockPresentation: "sidebar" | "bottom";
+  /** Where the destination menu sits: atop the persistent sidebar, or atop the whole builder when the sidebar is a sheet. */
+  destinationMenuPlacement: "sidebar" | "top";
   comfortable: boolean;
 }
 
@@ -21,7 +22,7 @@ export function projectMusicBuilderLayout(
     return {
       mode: "wide",
       contextPanelPresentation: "persistent",
-      dockPresentation: "sidebar",
+      destinationMenuPlacement: "sidebar",
       comfortable: true,
     };
   }
@@ -29,14 +30,14 @@ export function projectMusicBuilderLayout(
     return {
       mode: "medium",
       contextPanelPresentation: "persistent",
-      dockPresentation: "sidebar",
+      destinationMenuPlacement: "sidebar",
       comfortable: height >= 380,
     };
   }
   return {
     mode: "narrow",
     contextPanelPresentation: "sheet",
-    dockPresentation: "bottom",
+    destinationMenuPlacement: "top",
     comfortable: width >= 360 && height >= 300,
   };
 }

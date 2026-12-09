@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { projectMusicBuilderDockItems } from "./navigation";
+import { projectMusicBuilderDestinationItems } from "./navigation";
 
-describe("music builder navigation dock", () => {
+describe("music builder destination items", () => {
   it("projects all destinations with playlist details activating Playlists", () => {
-    const items = projectMusicBuilderDockItems({ kind: "playlist", playlistId: "focus" }, 12);
+    const items = projectMusicBuilderDestinationItems({ kind: "playlist", playlistId: "focus" }, 12);
     expect(items.map((item) => item.kind)).toEqual([
       "review", "playlists", "sources", "soundscapes",
     ]);
@@ -12,13 +12,13 @@ describe("music builder navigation dock", () => {
   });
 
   it("shows a badge only when Review has pending tracks", () => {
-    const items = projectMusicBuilderDockItems({ kind: "sources" }, 0);
+    const items = projectMusicBuilderDestinationItems({ kind: "sources" }, 0);
     expect(items.find((item) => item.kind === "review")?.badge).toBeNull();
     expect(items.every((item) => item.badge === null)).toBe(true);
   });
 
   it("omits soundscapes when the platform has no soundscape engine", () => {
-    const items = projectMusicBuilderDockItems({ kind: "playlists" }, 0, false);
+    const items = projectMusicBuilderDestinationItems({ kind: "playlists" }, 0, false);
 
     expect(items.map((item) => item.kind)).toEqual(["review", "playlists", "sources"]);
   });

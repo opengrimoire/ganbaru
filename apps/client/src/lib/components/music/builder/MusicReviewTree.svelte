@@ -284,7 +284,7 @@
       {#if searching}
         <span class="shrink-0 text-[0.6rem] tabular-nums text-muted-foreground" aria-live="polite" aria-label={t("music.builder.reviewSearchMatchCount", searchResult.matchCount)} title={t("music.builder.reviewSearchMatchCount", searchResult.matchCount)}>{searchResult.matchCount}</span>
       {/if}
-      <button type="button" onclick={() => onShowIgnoredChange(!showIgnored)} class={cn("grid h-6 w-6 shrink-0 place-items-center rounded-full text-muted-foreground hover:bg-background/60 hover:text-foreground", showIgnored && "bg-background/60 text-foreground")} aria-label={showIgnored ? t("music.builder.hideIgnored") : t("music.builder.showIgnored")} title={showIgnored ? t("music.builder.hideIgnored") : t("music.builder.showIgnored")} aria-pressed={showIgnored}>{#if showIgnored}<EyeOff size={12} />{:else}<Eye size={12} />{/if}</button>
+      <button type="button" onclick={() => onShowIgnoredChange(!showIgnored)} class={cn("grid h-6 w-6 shrink-0 place-items-center rounded-full text-muted-foreground hover:bg-background/60 hover:text-foreground", showIgnored && "bg-background/60 text-foreground")} aria-label={showIgnored ? t("music.builder.ignoredTracksShown") : t("music.builder.ignoredTracksHidden")} title={showIgnored ? t("music.builder.ignoredTracksShown") : t("music.builder.ignoredTracksHidden")} aria-pressed={showIgnored}>{#if showIgnored}<Eye size={12} />{:else}<EyeOff size={12} />{/if}</button>
       <button type="button" onclick={onRefresh} disabled={!canRefresh || refreshing} class="grid h-6 w-6 shrink-0 place-items-center rounded-full text-muted-foreground hover:bg-background/60 hover:text-foreground disabled:opacity-40" aria-label={refreshing ? t("music.builder.refreshing") : t("music.builder.refreshLocalFolders")} title={refreshing ? t("music.builder.refreshing") : t("music.builder.refreshLocalFolders")}><RefreshCw class={cn(refreshing && "animate-spin motion-reduce:animate-none")} size={12} /></button>
     {/snippet}
   </MusicBuilderSearchField>
@@ -330,7 +330,7 @@
           <span class="pointer-events-none flex min-w-0 flex-1 items-center pr-2 text-left">
             <span class="min-w-0 flex-1 truncate text-[0.68rem]">{row.item.title}</span>
             {#if row.item.reviewState === "ignored"}
-              <span class="ml-2 grid h-5 w-5 shrink-0 place-items-center text-muted-foreground" data-review-state="ignored" aria-hidden="true"><Eye size={12} /></span>
+              <span class="ml-2 grid h-5 w-5 shrink-0 place-items-center text-muted-foreground" data-review-state="ignored" aria-hidden="true"><EyeOff size={12} /></span>
             {:else if issueItemIds.has(row.item.id)}
               <span class="ml-2 grid h-5 w-5 shrink-0 place-items-center text-muted-foreground" aria-label={t("music.builder.trackNeedsAttention", row.item.title)}><TriangleAlert size={12} /></span>
             {:else if row.item.reviewState === "reviewed"}

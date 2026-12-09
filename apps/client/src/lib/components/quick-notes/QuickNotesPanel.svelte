@@ -946,8 +946,6 @@
             {mobileLayout}
             buttonClass={compactHeaderButton}
           />
-        {/if}
-        {#if !mobileSearching}
           <button
             type="button"
             aria-pressed={collection === "archive"}

@@ -120,10 +120,10 @@
 </script>
 
 {#snippet destinationIcon(kind: MusicBuilderPrimaryDestinationKind)}
-  {#if kind === "review"}<ListChecks size={14} class="shrink-0" />
-  {:else if kind === "playlists"}<ListMusic size={14} class="shrink-0" />
-  {:else if kind === "sources"}<RadioTower size={14} class="shrink-0" />
-  {:else}<AudioLines size={14} class="shrink-0" />{/if}
+  {#if kind === "review"}<ListChecks size={13} class="shrink-0" />
+  {:else if kind === "playlists"}<ListMusic size={13} class="shrink-0" />
+  {:else if kind === "sources"}<RadioTower size={13} class="shrink-0" />
+  {:else}<AudioLines size={13} class="shrink-0" />{/if}
 {/snippet}
 
 <header class:builder-header-locked={locked} class="builder-header flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1.5 px-3 py-2" inert={locked} aria-disabled={locked}>
@@ -138,14 +138,14 @@
           aria-selected={item.active}
           tabindex={item.active ? 0 : -1}
           class:active-tab={item.active}
-          class="header-tab inline-flex h-8 min-w-0 shrink-0 items-center gap-1.5 rounded-full px-3 text-sm font-medium"
+          class="header-tab inline-flex h-8 min-w-0 shrink-0 items-center gap-1.5 rounded-full px-3 text-panel font-medium"
           title={tooltip(item.kind, item.shortcut)}
           onclick={() => onNavigate({ kind: item.kind })}
           onkeydown={(event) => handleTabKeydown(event, index)}
         >
           {@render destinationIcon(item.kind)}
           <span class="header-tab-label truncate">{label(item.kind)}</span>
-          {#if item.badge !== null}<span class="header-tab-badge shrink-0 rounded-full px-1.5 py-0.5 text-xs font-semibold leading-none tabular-nums">{formatNumber(localization.locale, item.badge)}</span>{/if}
+          {#if item.badge !== null}<span class="header-tab-badge shrink-0 rounded-full px-1.5 py-0.5 text-panel-detail font-semibold leading-none tabular-nums">{formatNumber(localization.locale, item.badge)}</span>{/if}
         </button>
       {/each}
     </div>

@@ -1,7 +1,8 @@
 <!--
   @component
   Top row shared by every builder view: the way back to the player, one tab per view, and the actions of the current
-  view. Tab labels give way to icons, keeping the active one, when the row runs out of room.
+  view. When the row runs out of room the tabs keep their labels and scroll sideways, centering the active one so its
+  neighbors stay in view.
 -->
 <script lang="ts">
   import AudioLines from "@lucide/svelte/icons/audio-lines";
@@ -41,6 +42,50 @@
   const { t } = localization;
   const items = $derived(projectMusicBuilderDestinationItems(destination, reviewCount, includeSoundscapes));
   let tabButtons = $state<HTMLButtonElement[]>([]);
+  let tabList = $state<HTMLDivElement>();
+  let overflowStart = $state(false);
+  let overflowEnd = $state(false);
+  const activeIndex = $derived(items.findIndex((item) => item.active));
+
+  /** Records which edges of the tab strip hide tabs, so those edges can fade. */
+  function measureOverflow(): void {
+    if (!tabList) return;
+    const { scrollLeft, scrollWidth, clientWidth } = tabList;
+    const start = Math.abs(scrollLeft);
+    overflowStart = start > 1;
+    overflowEnd = start + clientWidth < scrollWidth - 1;
+  }
+
+  /** Scrolls the strip only, never its ancestors, so the active tab and its neighbors are visible. */
+  function revealActiveTab(behavior: ScrollBehavior): void {
+    const list = tabList;
+    const tab = tabButtons[activeIndex];
+    if (!list || !tab || list.scrollWidth <= list.clientWidth) return;
+    const listBox = list.getBoundingClientRect();
+    const tabBox = tab.getBoundingClientRect();
+    const target = list.scrollLeft + tabBox.left - listBox.left - (list.clientWidth - tabBox.width) / 2;
+    list.scrollTo({ left: target, behavior });
+  }
+
+  let revealedOnce = false;
+  $effect(() => {
+    void activeIndex;
+    const reducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
+    revealActiveTab(revealedOnce && !reducedMotion ? "smooth" : "instant");
+    revealedOnce = true;
+    measureOverflow();
+  });
+
+  $effect(() => {
+    const list = tabList;
+    if (!list || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => {
+      revealActiveTab("instant");
+      measureOverflow();
+    });
+    observer.observe(list);
+    return () => observer.disconnect();
+  });
 
   function label(kind: MusicBuilderPrimaryDestinationKind): string {
     if (kind === "review") return t("music.builder.review");
@@ -79,7 +124,7 @@
 <header class:builder-header-locked={locked} class="builder-header flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1.5 px-3 py-2" inert={locked} aria-disabled={locked}>
   <div class="flex min-w-0 flex-1 items-center gap-2">
     <button type="button" onclick={onOpenPlayer} class="header-back inline-flex h-8 shrink-0 items-center gap-1 rounded-full bg-secondary pl-1.5 pr-2.5 text-[0.7rem]" aria-label={t("music.backToPlayer")} title={t("music.backToPlayer")} data-music-focus-key="builder:back-to-player"><ChevronLeft size={14} class="shrink-0" /><span class="header-back-label">{t("music.backToPlayer")}</span></button>
-    <div class="header-tabs flex min-w-0 items-center gap-0.5 rounded-full bg-secondary/55 p-0.5" role="tablist" aria-label={t("music.builder.compactNavigation")}>
+    <div bind:this={tabList} onscroll={measureOverflow} class:overflow-start={overflowStart} class:overflow-end={overflowEnd} class="header-tabs flex min-w-0 items-center gap-0.5 overflow-x-auto rounded-full bg-secondary/55 p-0.5" role="tablist" aria-label={t("music.builder.compactNavigation")}>
       {#each items as item, index (item.kind)}
         <button
           bind:this={tabButtons[index]}
@@ -111,10 +156,10 @@
   .header-tab:hover { color: var(--foreground); }
   .header-tab.active-tab { background: var(--background); color: var(--foreground) }
   .header-tab-badge { background: color-mix(in srgb, var(--primary) 14%, transparent); color: var(--foreground); }
-  @container builder-header (width < 760px) {
-    .header-tab:not(.active-tab) .header-tab-label, .header-tab:not(.active-tab) .header-tab-badge { display: none; }
-    .header-tab:not(.active-tab) { padding-inline: 0.5rem; }
-  }
+  .header-tabs { scrollbar-width: none; overscroll-behavior-x: contain; --fade-start: 0px; --fade-end: 0px; mask-image: linear-gradient(to right, transparent, #000 var(--fade-start), #000 calc(100% - var(--fade-end)), transparent); }
+  .header-tabs::-webkit-scrollbar { display: none; }
+  .header-tabs.overflow-start { --fade-start: 1.5rem; }
+  .header-tabs.overflow-end { --fade-end: 1.5rem; }
   @container builder-header (width < 460px) {
     .header-back-label { display: none; }
     .header-back { width: 2rem; justify-content: center; padding-inline: 0; }

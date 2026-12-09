@@ -52,6 +52,7 @@
   import { getTheme } from "$lib/stores/theme.svelte";
   import ActionToast from "$lib/components/ui/ActionToast.svelte";
   import ConfirmDialog from "$lib/components/ui/ConfirmDialog.svelte";
+  import QuickNoteBackgroundArt from "./QuickNoteBackgroundArt.svelte";
   import QuickNoteColorPicker from "./QuickNoteColorPicker.svelte";
   import QuickNoteEditorModal from "./QuickNoteEditorModal.svelte";
   import QuickNoteTagBar from "./QuickNoteTagBar.svelte";
@@ -62,7 +63,7 @@
   import { TOUCH_LONG_PRESS_MS, touchMovedBeyondSlop } from "$lib/utils/touch-hold";
   import { movedToIndex } from "$lib/utils/sidebar-order";
   import { activateIsolatingKeyboardLayer, captureFocusReturn } from "$lib/modal-focus";
-  import { appNavigationShortcut } from "$lib/keyboard-shortcuts";
+  import { appNavigationShortcut, formatShortcut, isNewItemShortcut } from "$lib/keyboard-shortcuts";
   import { cn } from "$lib/utils";
 
   let {
@@ -730,6 +731,12 @@
       return true;
     }
     if (insideOverlay) return false;
+    // The new item shortcut opens a new note, as the composer at the top of the list does.
+    if (isNewItemShortcut(event)) {
+      event.preventDefault();
+      editorNote = null;
+      return true;
+    }
     // Like workspace tabs, the shortcuts that step between tabs step between views here.
     const navigation = appNavigationShortcut(event);
     if (navigation?.type === "relative-tab") {
@@ -942,10 +949,13 @@
     {#if renderedCollection === "active"}
       <button
         type="button"
-        class={`mx-auto mb-4 flex min-h-12 items-center rounded-xl px-4 text-left text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${mobileLayout ? "w-full" : "w-2/3"}`}
+        class={`relative isolate mx-auto mb-4 flex min-h-12 items-center overflow-hidden rounded-xl px-4 text-left text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${mobileLayout ? "w-full" : "w-2/3"}`}
         style="background-color: {creationColors.bg}; color: {creationColors.text};"
         onclick={() => { editorNote = null; }}
-      >{t("quickNotes.takeNote")}</button>
+      >
+        {#if creationBackground}<QuickNoteBackgroundArt design={creationBackground} colors={creationColors} />{/if}
+        {mobileLayout ? t("quickNotes.takeNote") : t("quickNotes.takeNoteWithShortcut", formatShortcut("Mod + N"))}
+      </button>
     {:else if renderedCollection === "trash"}
       <div class="mb-3 flex items-center gap-2 rounded-lg bg-muted/45 px-3 py-2">
         <p class="min-w-0 flex-1 text-xs text-muted-foreground">{t("quickNotes.trashRetention")}</p>

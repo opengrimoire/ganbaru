@@ -1,6 +1,7 @@
 export const quickNotes = {
   title: "Quick notes",
   takeNote: "Take a quick note...",
+  takeNoteWithShortcut: (shortcut: string) => `Take a quick note (${shortcut})...`,
   search: "Search quick notes",
   clearSearch: "Clear search",
   collection: {

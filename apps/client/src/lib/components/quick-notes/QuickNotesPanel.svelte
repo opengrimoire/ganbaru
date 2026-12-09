@@ -56,6 +56,7 @@
   import QuickNoteColorPicker from "./QuickNoteColorPicker.svelte";
   import QuickNoteEditorModal from "./QuickNoteEditorModal.svelte";
   import QuickNoteTagBar from "./QuickNoteTagBar.svelte";
+  import QuickNoteTagManager from "./QuickNoteTagManager.svelte";
   import QuickNoteTagPicker from "./QuickNoteTagPicker.svelte";
   import QuickNotesMasonry from "./QuickNotesMasonry.svelte";
   import { scrollOverflowAction } from "$lib/utils/scroll-overflow";
@@ -883,7 +884,6 @@
         moving={movingTag}
         {mobileLayout}
         onSelect={selectTag}
-        onCreate={createTag}
         onRename={(tag, name) => updateTag(tag, name, tag.color)}
         onColor={colorTag}
         onBackground={backgroundTag}
@@ -921,6 +921,15 @@
             onclick={() => void openSearch()}
           ><Search class={mobileLayout ? "size-5" : "size-3.5"} strokeWidth={1.5} /></button>
         {/if}
+        <QuickNoteTagManager
+          tagCount={tags.length}
+          usedColors={tags.map((tag) => tag.color)}
+          defaultColor={preferences.quickNotesDefaultColor}
+          theme={theme.current}
+          onCreate={createTag}
+          {mobileLayout}
+          buttonClass={compactHeaderButton}
+        />
         <button
           type="button"
           aria-pressed={collection === "archive"}

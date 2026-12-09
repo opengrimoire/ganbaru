@@ -10,7 +10,6 @@
   import type { Theme } from "$lib/themes";
   import { createSortableDrag } from "$lib/utils/sortable-drag.svelte";
   import QuickNoteTagChip from "./QuickNoteTagChip.svelte";
-  import QuickNoteTagManager from "./QuickNoteTagManager.svelte";
   import QuickNoteTagMenu from "./QuickNoteTagMenu.svelte";
 
   type TagOverflowComponent = typeof import("./QuickNoteTagOverflow.svelte").default;
@@ -28,7 +27,6 @@
     theme,
     moving,
     onSelect,
-    onCreate,
     onRename,
     onColor,
     onBackground,
@@ -51,7 +49,6 @@
     /** Whether a tag move is still saving, which holds back the next one. */
     moving: boolean;
     onSelect: (tagId: string | null) => void;
-    onCreate: (name: string, color: EventColor, background: QuickNoteBackground | null) => Promise<QuickNoteTag>;
     /** Rejects with a message to show when the name cannot be saved. */
     onRename: (tag: QuickNoteTag, name: string) => Promise<void>;
     onColor: (tag: QuickNoteTag, color: EventColor) => void;
@@ -68,7 +65,6 @@
   const { t } = localization;
   let row = $state<HTMLDivElement | null>(null);
   let allChip = $state<HTMLButtonElement | null>(null);
-  let creator = $state<HTMLDivElement | null>(null);
   let measurer = $state<HTMLDivElement | null>(null);
   let moreButton = $state<HTMLButtonElement | null>(null);
   let visibleCount = $state(Number.POSITIVE_INFINITY);
@@ -83,7 +79,6 @@
   const selectedHidden = $derived(selectedTagId !== null && !visibleTags.some((tag) => tag.id === selectedTagId));
   const selectedTag = $derived(tags.find((tag) => tag.id === selectedTagId) ?? null);
   const allColors = $derived(getQuickNoteColor(defaultColor, theme));
-  const usedColors = $derived(tags.map((tag) => tag.color));
   const moreColors = $derived(selectedHidden && selectedTag
     ? getQuickNoteColor(selectedTag.color, theme)
     : { bg: "var(--muted-foreground)", text: "var(--foreground)" });
@@ -111,7 +106,7 @@
     const gap = Number.parseFloat(getComputedStyle(row).columnGap) || 0;
     const widths = [...measurer.querySelectorAll<HTMLElement>("[data-measure-tag]")].map((element) => element.offsetWidth);
     const moreWidth = measurer.querySelector<HTMLElement>("[data-measure-more]")?.offsetWidth ?? 0;
-    const fixed = (allChip?.offsetWidth ?? 0) + gap + (creator?.offsetWidth ?? 0) + gap;
+    const fixed = (allChip?.offsetWidth ?? 0) + gap;
     visibleCount = quickNoteTagVisibleCount(widths, row.clientWidth - fixed, gap, moreWidth);
   }
 
@@ -150,7 +145,7 @@
   $effect(() => {
     if (!row || !measurer) return;
     const observer = new ResizeObserver(measure);
-    for (const element of [row, measurer, allChip, creator]) if (element) observer.observe(element);
+    for (const element of [row, measurer, allChip]) if (element) observer.observe(element);
     return () => observer.disconnect();
   });
 
@@ -227,9 +222,6 @@
       <ChevronDown class="size-3.5 shrink-0" strokeWidth={1.5} aria-hidden="true" />
     </button>
   {/if}
-  <div bind:this={creator} class="flex shrink-0">
-    <QuickNoteTagManager tagCount={tags.length} {usedColors} {defaultColor} {theme} {onCreate} {mobileLayout} />
-  </div>
 
   <!-- Chips measured at their natural width decide how many fit; the clip keeps the copies out of the layout. -->
   <div class="pointer-events-none invisible absolute inset-0 overflow-hidden" aria-hidden="true" inert>

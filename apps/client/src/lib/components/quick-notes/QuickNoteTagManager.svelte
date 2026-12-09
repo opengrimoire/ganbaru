@@ -1,7 +1,7 @@
 <script lang="ts">
   import { tick } from "svelte";
   import Palette from "@lucide/svelte/icons/palette";
-  import Plus from "@lucide/svelte/icons/plus";
+  import TagPlus from "@lucide/svelte/icons/tag-plus";
   import type { EventColor } from "$lib/calendar/types";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { userErrorMessage } from "$lib/i18n/user-errors";
@@ -20,6 +20,7 @@
     theme,
     onCreate,
     mobileLayout = false,
+    buttonClass,
   }: {
     tagCount: number;
     /** Colors existing tags use, which a new tag avoids while others are free. */
@@ -30,6 +31,8 @@
     /** Creates the tag, or rejects with an error whose message is shown. */
     onCreate: (name: string, color: EventColor, background: QuickNoteBackground | null) => Promise<QuickNoteTag>;
     mobileLayout?: boolean;
+    /** Class of the icon button that starts a new tag, so it matches the toolbar it sits in. */
+    buttonClass: string;
   } = $props();
 
   const { t } = getLocalization();
@@ -91,7 +94,7 @@
 
 </script>
 
-<div class="shrink-0" data-quick-note-tag-creator>
+<div class="flex shrink-0" data-quick-note-tag-creator>
   {#if creating}
     <QuickNoteTagNameInput
       bind:value={name}
@@ -127,13 +130,11 @@
     <button
       bind:this={createButton}
       type="button"
-      class={mobileLayout ? "relative flex h-9 shrink-0 items-center gap-1 rounded-lg px-3.5 text-sm after:absolute after:inset-x-0 after:-inset-y-1 text-muted-foreground transition-colors active:bg-accent active:text-foreground" : "flex h-7 shrink-0 items-center gap-1 rounded-md px-2 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"}
+      class={buttonClass}
       aria-label={t("quickNotes.tag.add")}
+      title={t("quickNotes.tag.add")}
       onclick={() => void begin()}
-    >
-      <Plus class="size-3.5" strokeWidth={1.5} />
-      <span class="max-[360px]:hidden">{t("quickNotes.tag.add")}</span>
-    </button>
+    ><TagPlus class={mobileLayout ? "size-5" : "size-3.5"} strokeWidth={1.5} aria-hidden="true" /></button>
   {/if}
 </div>
 

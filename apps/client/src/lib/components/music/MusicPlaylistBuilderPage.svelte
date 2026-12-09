@@ -259,6 +259,8 @@
       && sources.roots.length === 0
       && library.currentWindow.items.length === 0,
   );
+  /** Whether Review shows its folder tree beside the workspace; narrow builders put the tree inside the workspace instead. */
+  const reviewSidebarShown = $derived(destination.kind === "review" && !builderPreparation && !firstUseNeedsFolder && layout.mode !== "narrow");
   const firstUseRefreshProgress = $derived(Object.values(sources.refreshStatuses).find((status) => status.kind === "local-root"));
   const localSourceCollectionIds = $derived(sources.collections.filter((collection) => collection.kind === "local-root").map((collection) => collection.id));
   const sourceRefreshActive = $derived(Object.values(sources.refreshStatuses).some((status) => status.state === "queued" || status.state === "running"));
@@ -658,7 +660,6 @@
 
   function navigate(next: MusicBuilderDestination): void {
     if (next.kind === "soundscapes" && !supportsSoundscapes) return;
-    contextViewState.contextPanelOpen = false;
     toolbarMenuOpen = false;
     if (next.kind === destination.kind && next.kind !== "playlist") return;
     if (next.kind === "playlist" && destination.kind === "playlist" && next.playlistId === destination.playlistId) return;
@@ -669,7 +670,6 @@
     if (destination.kind !== "review") await navigateNow({ kind: "review" });
     contextViewState.reviewPanel = "issues";
     contextViewState.reviewIssueGroup = null;
-    if (layout.contextPanelPresentation === "sheet") contextViewState.contextPanelOpen = true;
   }
 
   async function selectReviewIssue(issue: MusicIssue): Promise<void> {
@@ -965,7 +965,6 @@
     if (!active) return;
     if (playlistManagementActive) return;
     if (event.key === "Escape") {
-      if (contextViewState.contextPanelOpen) { event.preventDefault(); event.stopPropagation(); contextViewState.contextPanelOpen = false; return; }
       if (toolbarMenuOpen) { event.preventDefault(); event.stopPropagation(); toolbarMenuOpen = false; return; }
       if (sourceRenameNodeId) { event.preventDefault(); event.stopPropagation(); sourceRenameNodeId = null; return; }
       if (sourceSurface || pendingRefreshPlan) { event.stopPropagation(); closeSourceSurface(); pendingRefreshPlan = null; return; }
@@ -1070,59 +1069,53 @@
   {/if}
 {/snippet}
 
+{#snippet reviewBrowser()}
+  {#if contextViewState.reviewPanel === "issues" && issueCount > 0}
+    <MusicReviewIssuesPanel
+      issues={library.issues}
+      items={library.currentWindow.items}
+      sources={library.sourceSummaries}
+      selectedGroup={contextViewState.reviewIssueGroup}
+      activeItemId={activeReviewItemId}
+      refreshing={sourceRefreshActive}
+      onSelectGroup={(group) => contextViewState.reviewIssueGroup = group}
+      onBack={() => { contextViewState.reviewPanel = "folders"; contextViewState.reviewIssueGroup = null; }}
+      onSelectIssue={(issue) => { void selectReviewIssue(issue); }}
+      onRepair={repairIssue}
+      {canRepairIssue}
+      onRefresh={() => requestSourceRefresh()}
+    />
+  {:else}
+    <MusicReviewTree
+      items={reviewItems}
+      tree={reviewTree}
+      totalCount={reviewItems.length}
+      activeItemId={reviewTreeViewState.selectedItemIds.length > 0 ? null : library.selectedItem?.id ?? null}
+      onActivate={activateReviewItem}
+      issueCount={issueCount}
+      issueItemIds={reviewIssueItemIds}
+      onOpenIssues={() => { void openReviewIssues(); }}
+      selectionClearRequest={reviewSelectionClearRequest}
+      selectionDisabled={bulk.saving}
+      canRefresh={localSourceCollectionIds.length > 0}
+      refreshing={localSourceRefreshActive}
+      onRefresh={refreshReviewFolders}
+      showIgnored={showIgnoredReviewItems}
+      onShowIgnoredChange={setIgnoredTracksVisible}
+      viewState={reviewTreeViewState}
+      onViewStateChange={(state) => Object.assign(reviewTreeViewState, state)}
+    />
+  {/if}
+{/snippet}
+
 <section bind:this={root} use:observeRoot class="builder-root flex h-full min-h-0 select-none flex-col overflow-hidden text-foreground" style="background-color: var(--cal-bg);">
   {#if !builderPreparation && !firstUseNeedsFolder}
     <MusicBuilderHeader {destination} {reviewCount} showShortcuts={!mobilePresentation} includeSoundscapes={supportsSoundscapes} locked={playlistManagementActive} onNavigate={navigate} onOpenPlayer={openPlayerFromBuilder} actions={destination.kind === "review" ? undefined : headerActions} />
   {/if}
-  <div class="builder-shell relative grid min-h-0 flex-1" class:builder-wide={layout.mode === "wide"} class:builder-medium={layout.mode === "medium"} class:builder-narrow={layout.mode === "narrow"} class:builder-contextless={builderPreparation || firstUseNeedsFolder || destination.kind !== "review"}>
-    {#if !builderPreparation && !firstUseNeedsFolder && destination.kind === "review"}
-      <aside class:context-open={contextViewState.contextPanelOpen} class:builder-controls-locked={playlistManagementActive} class="builder-context-panel relative z-20 flex min-h-0 flex-col overflow-hidden" inert={playlistManagementActive}>
-        {#if layout.contextPanelPresentation === "sheet"}
-          <div class="flex h-11 shrink-0 items-center px-2">
-            <button
-              type="button"
-              onclick={() => contextViewState.contextPanelOpen = false}
-              class="inline-flex h-8 items-center gap-1.5 rounded-lg px-2 text-[0.7rem] font-medium text-foreground active:bg-secondary"
-              aria-label={t("music.builder.closeContextPanel")}
-            ><ArrowLeft size={15} />{t("music.builder.back")}</button>
-          </div>
-        {/if}
-        {#if contextViewState.reviewPanel === "issues" && issueCount > 0}
-          <MusicReviewIssuesPanel
-            issues={library.issues}
-            items={library.currentWindow.items}
-            sources={library.sourceSummaries}
-            selectedGroup={contextViewState.reviewIssueGroup}
-            activeItemId={activeReviewItemId}
-            refreshing={sourceRefreshActive}
-            onSelectGroup={(group) => contextViewState.reviewIssueGroup = group}
-            onBack={() => { contextViewState.reviewPanel = "folders"; contextViewState.reviewIssueGroup = null; }}
-            onSelectIssue={(issue) => { void selectReviewIssue(issue); }}
-            onRepair={repairIssue}
-            {canRepairIssue}
-            onRefresh={() => requestSourceRefresh()}
-          />
-        {:else}
-          <MusicReviewTree
-            items={reviewItems}
-            tree={reviewTree}
-            totalCount={reviewItems.length}
-            activeItemId={reviewTreeViewState.selectedItemIds.length > 0 ? null : library.selectedItem?.id ?? null}
-            onActivate={activateReviewItem}
-            issueCount={issueCount}
-            issueItemIds={reviewIssueItemIds}
-            onOpenIssues={() => { void openReviewIssues(); }}
-            selectionClearRequest={reviewSelectionClearRequest}
-            selectionDisabled={bulk.saving}
-            canRefresh={localSourceCollectionIds.length > 0}
-            refreshing={localSourceRefreshActive}
-            onRefresh={refreshReviewFolders}
-            showIgnored={showIgnoredReviewItems}
-            onShowIgnoredChange={setIgnoredTracksVisible}
-            viewState={reviewTreeViewState}
-            onViewStateChange={(state) => Object.assign(reviewTreeViewState, state)}
-          />
-        {/if}
+  <div class="builder-shell relative grid min-h-0 flex-1" class:builder-wide={layout.mode === "wide"} class:builder-medium={layout.mode === "medium"} class:builder-narrow={layout.mode === "narrow"} class:builder-contextless={!reviewSidebarShown}>
+    {#if reviewSidebarShown}
+      <aside class:builder-controls-locked={playlistManagementActive} class="builder-context-panel relative z-20 flex min-h-0 flex-col overflow-hidden" inert={playlistManagementActive}>
+        {@render reviewBrowser()}
       </aside>
     {/if}
     <main class="relative flex min-h-0 min-w-0 flex-col overflow-hidden">
@@ -1179,7 +1172,7 @@
             {/if}
           </div>
         {:else}
-          <MusicReviewWorkspace items={reviewItems} tree={reviewTree} totalCount={reviewItems.length} {library} {inspector} {sources} {audition} {review} {bulk} {active} selectedItemIds={reviewTreeViewState.selectedItemIds} selectedFolderIds={reviewTreeViewState.selectedFolderIds} onClearSelection={clearReviewSelection} autoplay={reviewAutoplay} onAutoplayChange={setReviewAutoplay} showPanelButton={layout.contextPanelPresentation === "sheet"} onOpenPanel={() => contextViewState.contextPanelOpen = true} onEditPlaylist={(playlistId) => { void openPlaylistManagementSurface(playlistId, "edit"); }} onDeletePlaylist={(playlistId) => { void openPlaylistManagementSurface(playlistId, "delete"); }} onReorderPlaylists={reorderPlaylistSummaries} issue={activeReviewIssue} repairAvailable={activeReviewIssue ? canRepairIssue(activeReviewIssue) : false} onRepairIssue={repairIssue} onChooseFolder={chooseRootFolder} bind:viewState={reviewWorkspaceViewState} />
+          <MusicReviewWorkspace items={reviewItems} tree={reviewTree} totalCount={reviewItems.length} {library} {inspector} {sources} {audition} {review} {bulk} {active} selectedItemIds={reviewTreeViewState.selectedItemIds} selectedFolderIds={reviewTreeViewState.selectedFolderIds} onClearSelection={clearReviewSelection} autoplay={reviewAutoplay} onAutoplayChange={setReviewAutoplay} compact={layout.mode === "narrow"} browser={reviewBrowser} onEditPlaylist={(playlistId) => { void openPlaylistManagementSurface(playlistId, "edit"); }} onDeletePlaylist={(playlistId) => { void openPlaylistManagementSurface(playlistId, "delete"); }} onReorderPlaylists={reorderPlaylistSummaries} issue={activeReviewIssue} repairAvailable={activeReviewIssue ? canRepairIssue(activeReviewIssue) : false} onRepairIssue={repairIssue} onChooseFolder={chooseRootFolder} bind:viewState={reviewWorkspaceViewState} />
         {/if}
       {:else if destination.kind === "playlists"}
         <div class="min-h-0 flex-1 overflow-y-auto p-3" data-music-scrollable="true"><MusicPlaylistManager playlists={library.playlistSummaries} onOpen={(playlistId) => navigate({ kind: "playlist", playlistId })} onEdit={(playlistId) => { void openPlaylistManagementSurface(playlistId, "edit"); }} onDelete={(playlistId) => { void openPlaylistManagementSurface(playlistId, "delete"); }} onReorder={reorderPlaylistSummaries} showHeader={false} /></div>
@@ -1346,8 +1339,6 @@
   .builder-contextless > main { grid-column: 1; grid-row: 1; }
   .builder-narrow { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
   .builder-narrow > main { grid-column: 1; grid-row: 1; }
-  .builder-narrow .builder-context-panel { position: absolute; inset: 0; grid-column: 1; border-right: 0; background: var(--cal-bg); transform: translateX(-102%); transition: transform 150ms ease; }
-  .builder-narrow .builder-context-panel.context-open { transform: translateX(0); }
   :global(.toolbar-primary), :global(.toolbar-secondary) { display: inline-flex; height: 2rem; flex: none; align-items: center; justify-content: center; gap: 0.35rem; border-radius: 999px; padding-inline: 0.75rem; font-size: calc(0.65rem * var(--type-scale)); font-weight: 600; white-space: nowrap; }
   :global(.toolbar-primary) { background: var(--primary); color: var(--primary-foreground); }
   :global(.toolbar-secondary) { background: var(--secondary); color: var(--secondary-foreground); }
@@ -1358,5 +1349,4 @@
   :global(.toolbar-menu) { position: absolute; right: 0; top: calc(100% + 0.3rem); z-index: 55; }
   @container (width < 520px) { :global(.toolbar-primary), :global(.toolbar-secondary) { width: 2rem; gap: 0; padding-inline: 0; font-size: 0; } }
   @media (prefers-reduced-motion: reduce) { :global(.builder-root *) { scroll-behavior: auto; } }
-  @media (prefers-reduced-motion: reduce) { .builder-narrow .builder-context-panel { transition: none; } }
 </style>

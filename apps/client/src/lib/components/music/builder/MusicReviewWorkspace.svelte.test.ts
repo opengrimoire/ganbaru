@@ -126,7 +126,7 @@ describe("MusicReviewWorkspace preparing the next item", () => {
   });
 
   /** Mounts Review on the middle of three tracks with the last track's artwork load held open. */
-  async function mountOnMiddleItem(middleState: MusicReviewState) {
+  async function mountOnMiddleItem(middleState: MusicReviewState, compact = false) {
     const unordered = [listItem("a", "unreviewed"), listItem("b", middleState), listItem("c", "unreviewed")];
     const order = buildMusicReviewTree(unordered).flatMap((node) => node.itemIds);
     const items = order.map((itemId) => unordered.find((entry) => entry.id === itemId)!);
@@ -142,6 +142,7 @@ describe("MusicReviewWorkspace preparing the next item", () => {
       detail: async (itemId) => detail(items.find((entry) => entry.id === itemId)!),
     });
     const sources = { bindings: [] } as unknown as MusicSourcesController;
+    const viewState = $state(createMusicReviewWorkspaceViewState());
 
     target = document.createElement("div");
     document.body.append(target);
@@ -164,12 +165,13 @@ describe("MusicReviewWorkspace preparing the next item", () => {
         onEditPlaylist: vi.fn(),
         onDeletePlaylist: vi.fn(),
         onReorderPlaylists: vi.fn(async () => true),
-        viewState: createMusicReviewWorkspaceViewState(),
+        viewState,
+        compact,
       },
     });
     await settle();
     expect(inspector.detail?.item.id).toBe(currentId);
-    return { library, inspector, previousId, nextId, nextArtwork };
+    return { library, inspector, previousId, nextId, nextArtwork, viewState };
   }
 
   function actionButton(label: string): HTMLButtonElement {
@@ -221,5 +223,37 @@ describe("MusicReviewWorkspace preparing the next item", () => {
 
     expect(library.selectedItem?.id).toBe(previousId);
     expect(inspector.detail?.item.id).toBe(previousId);
+  });
+
+  it("unlocks Review when the compact playlist sheet closes while managing playlists", async () => {
+    vi.stubGlobal("ResizeObserver", class { observe(): void {} unobserve(): void {} disconnect(): void {} });
+    try {
+      const { viewState } = await mountOnMiddleItem("unreviewed", true);
+      expect(target?.querySelector(".review-classify h2")).toBeNull();
+
+      const opener = [...(target?.querySelectorAll<HTMLButtonElement>("button") ?? [])]
+        .find((button) => button.textContent?.includes("Add to playlist"));
+      if (!opener) throw new Error("The Add to playlist button is rendered");
+      opener.click();
+      await settle();
+      const sheet = document.querySelector<HTMLElement>("[role='dialog']");
+      if (!sheet) throw new Error("The playlist sheet is open");
+      const manage = [...sheet.querySelectorAll<HTMLButtonElement>("button")]
+        .find((button) => button.textContent?.trim() === "Manage playlists");
+      if (!manage) throw new Error("The sheet offers Manage playlists");
+      manage.click();
+      await settle();
+      expect(viewState.managingPlaylists).toBe(true);
+      expect(target?.querySelector(".review-actions")?.getAttribute("aria-disabled")).toBe("true");
+
+      sheet.querySelector<HTMLButtonElement>("button[aria-label='Close']")?.click();
+      await settle();
+
+      expect(document.querySelector("[role='dialog']")).toBeNull();
+      expect(viewState.managingPlaylists).toBe(false);
+      expect(target?.querySelector(".review-actions")?.getAttribute("aria-disabled")).toBe("false");
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

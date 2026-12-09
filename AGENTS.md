@@ -235,6 +235,7 @@ Read `docs/testing/README.md` when changing tests, validation scripts, task orde
 - SQLx validates applied migration checksums, so never rewrite an applied migration to fix a live install. Keep migrations idempotent and narrowly scoped when practical. Preserve user-authored values that still have meaning; only delete data that is obsolete or derivable from canonical data.
 - Keep `crates/ganbaru-db/src/lib.rs` focused on pool and migration services, schema and migration invariant tests in `crates/ganbaru-db/src/tests/`, and active-folder path authorization in `apps/client/src-tauri/app/src/db.rs`.
 - Never hardcode Ganbaru folder paths; read them from user configuration.
+- Sync manifest compatibility is the exception to the no-compatibility rule above, because it has to be exercised before users exist: retire synced tables and groups, never delete or renumber them, and never raise `VAULT_MINIMUM_MANIFEST_VERSION` or rewrite a recorded manifest fixture to get a change through. Dropping the SQLite table or column in a migration is fine and leaves only a retirement entry in code; a dropped table also takes the sync bookkeeping rows of its id. See the manifest versioning rule in `docs/algorithms/sync/README.md`.
 - Device-local SQLite or JSON stores without migrations (spools, runtime snapshots, caches) carry a schema version and replace or reject a store of another version explicitly; `CREATE TABLE IF NOT EXISTS` alone silently keeps an old shape.
 
 ### Theme and color tokens

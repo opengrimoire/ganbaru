@@ -2932,10 +2932,15 @@ fn engine_construction_checks_adapters_both_ways() {
 /// Recorded manifests by version, from the vault manifest's minimum on. A recorded snapshot never
 /// changes: every manifest change bumps the version and records its own snapshot here, even
 /// between releases, since development devices already sync. A later version may only add tables
-/// and groups, loosen rules, or refuse values the schema could never store; a group added to an
-/// existing table is declared in its history with its default. Operations of every recorded
-/// version validate against the current manifest.
-const RECORDED_MANIFESTS: &[(u16, &str)] = &[(26, include_str!("fixtures/vault_manifest_v26.txt"))];
+/// and groups, retire them, loosen rules, or refuse values the schema could never store; a group
+/// added to an existing table is declared in its history with its default, and a table or group
+/// that goes away is declared as a retirement with its recorded shape. Operations of every
+/// recorded version validate against the current manifest.
+const RECORDED_MANIFESTS: &[(u16, &str)] = &[
+    (24, include_str!("fixtures/vault_manifest_v24.txt")),
+    (25, include_str!("fixtures/vault_manifest_v25.txt")),
+    (26, include_str!("fixtures/vault_manifest_v26.txt")),
+];
 #[test]
 fn vault_manifest_changes_only_with_a_version_bump() {
     let (version, recorded) = RECORDED_MANIFESTS
@@ -3007,6 +3012,163 @@ fn groups_a_recorded_version_lacks_are_declared_additions() {
                     table.name,
                     group.id.get()
                 );
+            }
+        }
+    }
+}
+
+/// A table of a recorded snapshot: its row key rule and the field types of each group, with
+/// `owned` for an owned table and `existence` for a group without columns or owned tables.
+#[derive(Debug, Default)]
+struct RecordedTable {
+    rule: String,
+    groups: BTreeMap<u8, Vec<String>>,
+}
+
+/// The tables of a recorded snapshot, by table id.
+fn recorded_tables(recorded: &str) -> BTreeMap<u16, RecordedTable> {
+    let mut tables: BTreeMap<u16, RecordedTable> = BTreeMap::new();
+    let mut current: Option<(u16, Option<u8>)> = None;
+    for line in recorded.lines() {
+        if let Some(rest) = line.strip_prefix("table ") {
+            let mut tokens = rest.split(' ');
+            let id = tokens
+                .next()
+                .and_then(|id| id.parse().ok())
+                .expect("a table id");
+            let rule = tokens
+                .skip_while(|token| *token != "rule")
+                .nth(1)
+                .expect("a table row key rule");
+            tables.insert(
+                id,
+                RecordedTable {
+                    rule: rule.to_owned(),
+                    groups: BTreeMap::new(),
+                },
+            );
+            current = Some((id, None));
+        } else if let Some(rest) = line.strip_prefix("  group ") {
+            let (table, _) = current.expect("a group follows its table");
+            let group = rest
+                .split(' ')
+                .next()
+                .and_then(|id| id.parse().ok())
+                .expect("a group id");
+            let fields = rest
+                .split(' ')
+                .filter_map(|token| token.split_once(':'))
+                .map(|(_, ty)| ty.split("->").next().unwrap_or(ty).to_owned())
+                .collect();
+            tables
+                .get_mut(&table)
+                .expect("a recorded table")
+                .groups
+                .insert(group, fields);
+            current = Some((table, Some(group)));
+        } else if line.starts_with("    owned ") {
+            if let Some((table, Some(group))) = current {
+                tables
+                    .get_mut(&table)
+                    .and_then(|table| table.groups.get_mut(&group))
+                    .expect("an owned table follows its group")
+                    .push("owned".to_owned());
+            }
+        } else if !line.starts_with("    ") {
+            current = current
+                .filter(|_| line.starts_with("  "))
+                .map(|(table, _)| (table, None));
+        }
+    }
+    for table in tables.values_mut() {
+        for fields in table.groups.values_mut() {
+            if fields.is_empty() {
+                fields.push("existence".to_owned());
+            }
+        }
+    }
+    tables
+}
+
+#[test]
+fn tables_and_groups_a_later_version_lacks_are_retired_in_their_recorded_shape() {
+    use crate::manifest::summary::{retired_fields, row_key_rule};
+
+    let manifest = &*VAULT_MANIFEST;
+    let fields = |group: &crate::manifest::RetiredGroup| -> Vec<String> {
+        retired_fields(group)
+            .split(',')
+            .map(str::to_owned)
+            .collect()
+    };
+    for (version, recorded) in RECORDED_MANIFESTS {
+        let tables = recorded_tables(&recorded.replace("\r\n", "\n"));
+        for (id, recorded_table) in &tables {
+            let Some(table) = manifest.table(TableId(*id)) else {
+                let (since, rule, groups) =
+                    manifest.retired_table(TableId(*id)).unwrap_or_else(|| {
+                        panic!("table {id} of version {version} is missing: declare a retirement")
+                    });
+                assert!(
+                    since > *version,
+                    "table {id} is retired before version {version} lost it"
+                );
+                assert_eq!(
+                    row_key_rule(rule),
+                    recorded_table.rule,
+                    "table {id} row key rule"
+                );
+                let retired: BTreeMap<u8, Vec<String>> = groups
+                    .iter()
+                    .map(|group| (group.id.get(), fields(group)))
+                    .collect();
+                assert_eq!(retired, recorded_table.groups, "table {id} retired groups");
+                continue;
+            };
+            for (group, recorded_fields) in &recorded_table.groups {
+                if table.group(group_id(*group)).is_some() {
+                    continue;
+                }
+                let (since, retired) = manifest
+                    .retired_group(table.id, group_id(*group))
+                    .unwrap_or_else(|| {
+                        panic!(
+                            "{} group {group} of version {version} is missing: declare a retirement",
+                            table.name
+                        )
+                    });
+                assert!(
+                    since > *version,
+                    "{} group {group} is retired too early",
+                    table.name
+                );
+                assert_eq!(
+                    &fields(retired),
+                    recorded_fields,
+                    "{} group {group}",
+                    table.name
+                );
+            }
+        }
+        for retirement in manifest.retirements {
+            if *version < retirement.since {
+                continue;
+            }
+            let recorded_table = tables.get(&retirement.table.0);
+            match retirement.retired {
+                crate::manifest::Retired::Table { .. } => assert!(
+                    recorded_table.is_none(),
+                    "table {} is retired in version {} yet version {version} carries it",
+                    retirement.table.0,
+                    retirement.since
+                ),
+                crate::manifest::Retired::Group(group) => assert!(
+                    recorded_table.is_none_or(|table| !table.groups.contains_key(&group.id.get())),
+                    "table {} group {} is retired in version {} yet version {version} carries it",
+                    retirement.table.0,
+                    group.id.get(),
+                    retirement.since
+                ),
             }
         }
     }

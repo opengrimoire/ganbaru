@@ -1074,6 +1074,7 @@
             ><ArrowLeft size={15} />{t("music.builder.back")}</button>
           </div>
         {/if}
+        {#if layout.dockPresentation === "sidebar"}<MusicBuilderDestinationMenu {destination} {reviewCount} showShortcuts={!mobilePresentation} includeSoundscapes={supportsSoundscapes} onNavigate={navigate} />{/if}
         {#if destination.kind === "review"}
           {#if contextViewState.reviewPanel === "issues" && issueCount > 0}
             <MusicReviewIssuesPanel
@@ -1133,7 +1134,6 @@
             onSoundscapeFilter={(filter) => contextViewState.soundscapeFilter = filter}
           />
         {/if}
-        {#if layout.dockPresentation === "sidebar"}<MusicBuilderDestinationMenu {destination} {reviewCount} showShortcuts={!mobilePresentation} includeSoundscapes={supportsSoundscapes} onNavigate={navigate} />{/if}
       </aside>
     {/if}
     <main class="relative flex min-h-0 min-w-0 flex-col overflow-hidden">

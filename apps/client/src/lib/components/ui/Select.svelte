@@ -46,6 +46,7 @@
     onReset,
     inline = false,
     showSelectedSummary = true,
+    showSelectedBadge = true,
     showActiveCheck = true,
     alignOptionSummaryEnd = false,
     popoverAlign = "start",
@@ -78,6 +79,8 @@
     onReset?: () => void;
     inline?: boolean;
     showSelectedSummary?: boolean;
+    /** Shows the selected option's badge in the trigger as well as in the menu. */
+    showSelectedBadge?: boolean;
     showActiveCheck?: boolean;
     alignOptionSummaryEnd?: boolean;
     popoverAlign?: SelectPopoverHorizontalAlign;
@@ -357,7 +360,7 @@
         <span class={cn("flex min-w-0 items-center gap-1.5", appearance === "soft" ? "flex-initial" : "flex-1", appearance === "quiet" && contentAlign === "end" && "justify-end text-right")}>
           {#if leading && current}{@render leading(current.value)}{/if}
           <span class="truncate" style={current?.style}>{triggerLabel ?? current?.label ?? value}</span>
-          {#if current?.badge}{@render optionBadge(current.badge)}{/if}
+          {#if showSelectedBadge && current?.badge}{@render optionBadge(current.badge)}{/if}
           {#if showSelectedSummary && current?.summary}
             <span class="shrink-0 text-[0.733333rem] text-muted-foreground">{current.summary}</span>
           {/if}

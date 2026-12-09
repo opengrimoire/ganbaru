@@ -59,7 +59,7 @@
   {:else}<AudioLines size={12} class="shrink-0" />{/if}
 {/snippet}
 
-<nav class="flex min-w-0 shrink-0 p-2 pt-0 text-[0.68rem]" aria-label={t("music.builder.compactNavigation")}>
+<nav class="flex min-w-0 shrink-0 p-2 pb-0 text-[0.68rem]" aria-label={t("music.builder.compactNavigation")}>
   <Select
     inline
     appearance="soft"
@@ -72,6 +72,7 @@
     ariaLabel={t("music.builder.compactNavigation")}
     leading={destinationIcon}
     showSelectedSummary={false}
+    showSelectedBadge={false}
     alignOptionSummaryEnd
     {optionKeys}
   />

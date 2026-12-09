@@ -872,7 +872,7 @@
   data-app-shortcuts="ignore"
 >
   <header class={mobileLayout ? "shrink-0 px-2 pb-2 pt-2" : "shrink-0 px-3 pb-1.5 pt-3 sm:px-4"}>
-    <div class={mobileLayout ? "flex min-w-0 flex-col gap-1" : "flex min-w-0 items-center gap-1"}>
+    {#snippet tagBar()}
       <QuickNoteTagBar
         {tags}
         allSelected={collection === "active" && selectedTagId === null}
@@ -892,6 +892,9 @@
         onDefaultColor={preferences.setQuickNotesDefaultColor}
         onDefaultBackground={preferences.setQuickNotesDefaultBackground}
       />
+    {/snippet}
+    <div class={mobileLayout ? "flex min-w-0 flex-col gap-1" : "flex min-w-0 items-center gap-1"}>
+      {#if !mobileLayout}{@render tagBar()}{/if}
       <div class={mobileLayout ? "flex min-h-12 w-full min-w-0 items-center gap-1" : "ml-auto flex shrink-0 items-center gap-1"} role="group" aria-label={t("quickNotes.title")}>
         {#if mobileLayout && !searchOpen}<h2 class="min-w-0 flex-1 truncate px-2 text-base font-semibold">{t("quickNotes.title")}</h2>{/if}
         {#if searchOpen}
@@ -942,6 +945,8 @@
           onclick={onClose}
         ><X class={mobileLayout ? "size-5" : "size-4"} strokeWidth={1.5} /></button>
       </div>
+      <!-- On phones the title row comes first and the tags sit under it. -->
+      {#if mobileLayout}{@render tagBar()}{/if}
     </div>
   </header>
 

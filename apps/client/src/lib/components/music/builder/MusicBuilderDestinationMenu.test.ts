@@ -65,4 +65,14 @@ describe("MusicBuilderDestinationMenu", () => {
     expect(text).not.toContain("(press");
     expect(text).not.toContain("Soundscapes");
   });
+
+  it("picks a destination with its number key while the menu is open", async () => {
+    const { onNavigate, trigger } = await render();
+    trigger.click();
+    await tick();
+    trigger.dispatchEvent(new KeyboardEvent("keydown", { key: "3", bubbles: true }));
+    await tick();
+    expect(onNavigate).toHaveBeenCalledWith({ kind: "sources" });
+    expect(document.querySelector('[role="option"]')).toBeNull();
+  });
 });

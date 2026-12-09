@@ -34,6 +34,7 @@
     badge: item.badge === null ? undefined : formatNumber(localization.locale, item.badge),
     summary: showShortcuts && item.shortcut ? t("common.pressKey", item.shortcut) : undefined,
   })));
+  const optionKeys = $derived(Object.fromEntries(items.filter((item) => item.shortcut).map((item) => [item.shortcut, item.kind])));
 
   function label(kind: MusicBuilderPrimaryDestinationKind): string {
     if (kind === "review") return t("music.builder.review");
@@ -71,6 +72,7 @@
     leading={destinationIcon}
     showSelectedSummary={false}
     alignOptionSummaryEnd
+    {optionKeys}
   />
 </nav>
 

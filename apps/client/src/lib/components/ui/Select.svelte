@@ -65,6 +65,7 @@
     textSize = "compact",
     textWeight = "medium",
     onOpen,
+    optionKeys,
   }: {
     value: string;
     options: readonly Option[];
@@ -106,6 +107,8 @@
     textWeight?: "medium" | "normal";
     /** Runs as the menu opens, for options the caller refreshes on demand. */
     onOpen?: () => void;
+    /** Maps an unmodified key to the option it picks while the menu is open, matching shortcuts shown in summaries. */
+    optionKeys?: Readonly<Record<string, string>>;
   } = $props();
 
   const { t } = getLocalization();
@@ -230,6 +233,13 @@
       e.stopPropagation();
       flushSync(() => { open = false; });
       triggerEl?.focus({ preventScroll: true });
+      return;
+    }
+    const keyedOption = optionKeys?.[e.key];
+    if (keyedOption !== undefined && !e.ctrlKey && !e.metaKey && !e.altKey && !(e.target instanceof HTMLInputElement)) {
+      e.preventDefault();
+      e.stopPropagation();
+      select(keyedOption);
       return;
     }
     const buttons = [...(popoverEl?.querySelectorAll<HTMLButtonElement>('[role="option"]:not(:disabled)') ?? [])];

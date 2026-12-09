@@ -5,7 +5,7 @@ import {
   bottomSheetReleaseVelocity,
   higherBottomSheetDetent,
   settleBottomSheet,
-  BOTTOM_SHEET_EXIT_MAX_MS,
+  BOTTOM_SHEET_SETTLE_MS,
   type BottomSheetDetent,
   type BottomSheetHeights,
   type BottomSheetSample,
@@ -32,8 +32,6 @@ export interface DraggableSheetOptions {
   fillArea?: () => boolean;
   /** Share of the area the peek shows, {@link DRAGGABLE_SHEET_PEEK_RATIO} when left out. */
   peekRatio?: number;
-  /** Downward release speed in pixels per millisecond at which a flick closes the sheet from any height. */
-  closeFlingVelocity?: number;
   onClose: () => void;
 }
 
@@ -96,8 +94,6 @@ export class DraggableSheetController {
   private area = $state(0);
   private natural = $state(0);
   private gesture: SheetGesture | null = null;
-  /** Downward speed of the release that closed the sheet, in pixels per millisecond; 0 for any other close. */
-  closeSpeed = 0;
 
   heights: BottomSheetHeights = $derived.by(() =>
     draggableSheetHeights(this.area, this.natural, this.options.peekRatio),
@@ -278,14 +274,13 @@ export class DraggableSheetController {
     if (!gesture || gesture.claimed !== "sheet" || !drag) return;
     const released = bottomSheetDragHeight(drag.startVisible, drag.deltaY, this.heights);
     const velocity = bottomSheetReleaseVelocity(gesture.samples);
-    const result = settleBottomSheet(released, velocity, this.heights, "close", this.options.closeFlingVelocity);
+    const result = settleBottomSheet(released, velocity, this.heights, "close");
     if (result === "close") {
       // The sheet stays where the finger left it, instead of settling back toward a detent, so its exit starts there.
-      this.closeSpeed = Math.max(0, -velocity);
       this.options.onClose();
       window.setTimeout(() => {
         if (this.drag === drag) this.drag = null;
-      }, BOTTOM_SHEET_EXIT_MAX_MS * 2);
+      }, BOTTOM_SHEET_SETTLE_MS * 2);
       return;
     }
     this.drag = null;

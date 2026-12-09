@@ -1,3 +1,5 @@
+import type { CubicBezierPoints } from "$lib/utils/cubic-bezier";
+
 /** Resting positions of a bottom sheet, from lowest to highest: `peek` shows the sheet's summary and `full` the whole sheet. */
 export type BottomSheetDetent = "peek" | "full";
 
@@ -15,6 +17,10 @@ export interface BottomSheetSample {
   time: number;
 }
 
+/** Duration of a sheet settling to a new height or leaving the screen as it closes, in milliseconds. */
+export const BOTTOM_SHEET_SETTLE_MS = 280;
+/** Curve of that settle: it starts at speed, as if carrying on from the release, and eases into place. */
+export const BOTTOM_SHEET_SETTLE_EASING: CubicBezierPoints = [0.2, 0.8, 0.2, 1];
 /** How far ahead the release velocity carries the sheet before it picks a detent, in milliseconds. */
 export const BOTTOM_SHEET_PROJECTION_MS = 200;
 /** Share of the peek height below which a released sheet closes or collapses instead of settling. */
@@ -84,18 +90,14 @@ export type BottomSheetLowRelease = "close" | "collapse" | "peek";
 
 /**
  * Return where a sheet released at `visible` with `velocity` (pixels per millisecond, positive opens) comes to rest:
- * the detent nearest to where the velocity carries it, or `low` when it ends well below the peek. A sheet that closes
- * passes `closeFlingVelocity` so a downward flick at least that fast closes it from any height instead of stopping at
- * the peek.
+ * the detent nearest to where the velocity carries it, or `low` when it ends well below the peek.
  */
 export function settleBottomSheet(
   visible: number,
   velocity: number,
   heights: BottomSheetHeights,
   low: BottomSheetLowRelease,
-  closeFlingVelocity = Number.POSITIVE_INFINITY,
 ): BottomSheetDetent | "close" | "collapse" {
-  if (low === "close" && velocity <= -closeFlingVelocity) return "close";
   const projected = visible + velocity * BOTTOM_SHEET_PROJECTION_MS;
   if (low !== "peek" && projected < heights.peek * BOTTOM_SHEET_CLOSE_RATIO) return low;
   let nearest: BottomSheetDetent = "peek";
@@ -127,32 +129,4 @@ export function revealScrollDelta(target: VerticalSpan, area: VerticalSpan, marg
   if (target.top < top) return target.top - top;
   if (target.bottom > bottom) return Math.min(target.bottom - bottom, target.top - top);
   return 0;
-}
-
-/** Shortest and longest time a closing sheet takes to leave the screen, in milliseconds. */
-export const BOTTOM_SHEET_EXIT_MIN_MS = 140;
-export const BOTTOM_SHEET_EXIT_MAX_MS = 260;
-
-/** How a closing sheet travels its remaining distance off screen. */
-export interface BottomSheetExitMotion {
-  /** Duration in milliseconds. */
-  duration: number;
-  /** Progress along the distance at time `t`, both from 0 to 1. */
-  easing: (t: number) => number;
-}
-
-/**
- * Return the motion that carries a sheet `distance` pixels off screen after a release at `speed` pixels per
- * millisecond downward. The sheet leaves at the finger's speed and keeps it, or speeds up when the finger was slow, so
- * the close never pauses between the release and the exit. A close with no fling, as from a button, speeds up from
- * rest.
- */
-export function bottomSheetExitMotion(distance: number, speed: number): BottomSheetExitMotion {
-  const travel = Math.max(0, distance);
-  const fling = Math.max(0, speed);
-  const natural = fling > 0 ? travel / fling : BOTTOM_SHEET_EXIT_MAX_MS;
-  const duration = clamp(natural, BOTTOM_SHEET_EXIT_MIN_MS, BOTTOM_SHEET_EXIT_MAX_MS);
-  // Starting slope of the progress curve that matches the release speed; a quadratic with this slope stays monotonic up to 2.
-  const slope = travel > 0 ? clamp((fling * duration) / travel, 0, 2) : 0;
-  return { duration, easing: (t) => slope * t + (1 - slope) * t * t };
 }

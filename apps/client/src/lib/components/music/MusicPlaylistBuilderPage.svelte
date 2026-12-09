@@ -983,6 +983,12 @@
     await revealLocalFile(path);
   }
 
+  /** Whether `target` is inside a dialog opened over the builder, not the Music panel dialog that hosts it. */
+  function isInNestedDialog(target: Element | null): boolean {
+    const dialog = target?.closest("[role='dialog']");
+    return Boolean(dialog && !(root && dialog.contains(root)));
+  }
+
   function handleWindowKeydown(event: KeyboardEvent): void {
     if (!active) return;
     if (playlistManagementActive) return;
@@ -998,7 +1004,8 @@
     const target = event.target instanceof Element ? event.target : null;
     const shortcutDestination = musicBuilderDestinationForKey(event.key);
     const shortcutBlocked = event.ctrlKey || event.metaKey || event.altKey || event.shiftKey
-      || Boolean(target?.closest("input, textarea, [contenteditable='true'], [role='dialog']"))
+      || Boolean(target?.closest("input, textarea, [contenteditable='true']"))
+      || isInNestedDialog(target)
       || Boolean(sourceRenameNodeId || sourceSurface || pendingRefreshPlan || playlistSurface || interchange.open);
     if (shortcutDestination && !shortcutBlocked && (shortcutDestination.kind !== "soundscapes" || supportsSoundscapes)) {
       event.preventDefault();

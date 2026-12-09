@@ -227,6 +227,43 @@ describe("MusicReviewTree", () => {
     expect(onViewStateChange).toHaveBeenLastCalledWith(expect.objectContaining({ selectedItemIds: [] }));
   });
 
+  it("collapses folders inside search results until the query changes", async () => {
+    target = document.createElement("div");
+    document.body.append(target);
+    component = mount(MusicReviewTree, {
+      target,
+      props: {
+        items: [item("op1", "Opening 1", "Anime/op1.flac"), item("op2", "Opening 2", "Games/op2.flac")],
+        totalCount: 2,
+        activeItemId: null,
+        onActivate: vi.fn(),
+      },
+    });
+    await tick();
+
+    const search = target.querySelector<HTMLInputElement>('input[aria-label="Search folders and tracks"]');
+    if (!search) throw new Error("Missing search field");
+    search.value = "opening";
+    search.dispatchEvent(new InputEvent("input", { bubbles: true }));
+    await tick();
+
+    target.querySelector<HTMLButtonElement>('button[aria-label="Collapse Anime"]')?.click();
+    await tick();
+    expect(target.textContent).not.toContain("Opening 1");
+    expect(target.textContent).toContain("Opening 2");
+    expect(target.querySelector('button[aria-label="Expand Anime"]')?.getAttribute("aria-expanded")).toBe("false");
+
+    search.value = "opening ";
+    search.dispatchEvent(new InputEvent("input", { bubbles: true }));
+    await tick();
+    expect(target.textContent).not.toContain("Opening 1");
+
+    search.value = "open";
+    search.dispatchEvent(new InputEvent("input", { bubbles: true }));
+    await tick();
+    expect(target.textContent).toContain("Opening 1");
+  });
+
   it("requests a local-folder refresh from the search toolbar", async () => {
     const onRefresh = vi.fn();
     target = document.createElement("div");

@@ -8,6 +8,8 @@
   --floating-radius: calc(var(--radius) + 4px);
   /* Top corners of a bottom sheet: rounder than a floating surface, since a sheet spans the screen width. */
   --sheet-radius: calc(var(--floating-radius) + 6px);
+  /* Height of the row that holds the grabber line at the top of a draggable phone sheet. */
+  --sheet-grabber-block: 1.125rem;
   /* Inset between a floating surface edge and its rows. */
   --floating-padding: 0.375rem;
   /* Rows and fields stay concentric with the surface corner. */

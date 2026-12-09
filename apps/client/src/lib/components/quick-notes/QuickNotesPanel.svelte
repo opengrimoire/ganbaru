@@ -67,6 +67,7 @@
   import { appNavigationShortcut, formatShortcut, isNewItemShortcut } from "$lib/keyboard-shortcuts";
   import { cn } from "$lib/utils";
   import { DraggableSheetController } from "$lib/mobile/draggable-sheet.svelte";
+  import SheetGrabber from "$lib/components/ui/SheetGrabber.svelte";
   import { BOTTOM_SHEET_SETTLE_EASING, BOTTOM_SHEET_SETTLE_MS } from "$lib/mobile/bottom-sheet";
   import { cubicBezierProgress } from "$lib/utils/cubic-bezier";
 
@@ -928,11 +929,8 @@
   tabindex="-1"
   data-app-shortcuts="ignore"
 >
-  {#if mobileLayout}
-    <!-- The grabber floats over the top edge, centered on the sheet, so it takes no row of its own. -->
-    <div class="pointer-events-none absolute inset-x-0 top-1.5 flex justify-center" aria-hidden="true"><div class="h-0.5 w-9 rounded-full bg-foreground/50"></div></div>
-  {/if}
-  <header class={mobileLayout ? "shrink-0 px-3 pb-2 pt-1" : "shrink-0 px-3 pb-1.5 pt-3 sm:px-4"}>
+  {#if mobileLayout}<SheetGrabber surface="var(--cal-bg)" />{/if}
+  <header class={mobileLayout ? "shrink-0 px-3 pb-2" : "shrink-0 px-3 pb-1.5 pt-3 sm:px-4"}>
     {#snippet tagBar()}
       <QuickNoteTagBar
         {tags}

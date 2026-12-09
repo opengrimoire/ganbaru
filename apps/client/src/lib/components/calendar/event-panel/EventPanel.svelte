@@ -5,6 +5,7 @@
   import MiniDatePicker from "$lib/components/ui/MiniDatePicker.svelte";
   import TimePicker from "$lib/components/ui/TimePicker.svelte";
   import PickerDialog from "$lib/components/ui/PickerDialog.svelte";
+  import SheetGrabber from "$lib/components/ui/SheetGrabber.svelte";
   import ClockTimePickerDialog from "$lib/components/ui/ClockTimePickerDialog.svelte";
   import EventColorPicker from "$lib/components/calendar/EventColorPicker.svelte";
   import CalendarScrollbar from "$lib/components/calendar/CalendarScrollbar.svelte";
@@ -1035,12 +1036,7 @@
       data-collapsed={sheetCollapsed || undefined}
       style="background-color: var(--panel-bg);"
     >
-      <div class="sheet-grabber-block flex items-center justify-center" aria-hidden="true">
-        <div class="sheet-grabber">
-          <span class="sheet-grabber-half sheet-grabber-start"></span>
-          <span class="sheet-grabber-half sheet-grabber-end"></span>
-        </div>
-      </div>
+      <SheetGrabber surface="var(--panel-bg)" bent={sheetCollapsed} />
       <button
         bind:this={sheetDipEndEl}
         type="button"
@@ -1729,15 +1725,6 @@
     min-height: 3rem;
   }
 
-  .sheet-header {
-    --sheet-grabber-block: 1.125rem;
-  }
-
-  .sheet-grabber-block {
-    height: var(--sheet-grabber-block);
-    padding-top: 0.25rem;
-  }
-
   /*
    * The collapsed strip ends the sheet while it is collapsed. It is as tall as the bottom tab bar, even while the
    * keyboard hides that bar, and the title is centered in the space below the chevron. The selector matches the mobile
@@ -1747,42 +1734,6 @@
     padding-top: calc(var(--sheet-grabber-block) + 0.25rem);
     padding-bottom: 0.25rem;
     min-height: var(--mobile-bottom-nav-h);
-  }
-
-  /* The grabber is two overlapping halves that bend at the center into an up chevron while the sheet is collapsed. */
-  .sheet-grabber {
-    --grabber-thickness: 0.25rem;
-    position: relative;
-    width: 2.25rem;
-    height: var(--grabber-thickness);
-  }
-
-  .sheet-grabber-half {
-    position: absolute;
-    top: 0;
-    width: calc(50% + var(--grabber-thickness) / 2);
-    height: 100%;
-    border-radius: 9999px;
-    background-color: color-mix(in srgb, var(--muted-foreground) 40%, var(--panel-bg));
-    transition: transform 200ms ease-out;
-  }
-
-  .sheet-grabber-start {
-    left: 0;
-    transform-origin: calc(100% - var(--grabber-thickness) / 2) 50%;
-  }
-
-  .sheet-grabber-end {
-    right: 0;
-    transform-origin: calc(var(--grabber-thickness) / 2) 50%;
-  }
-
-  .sheet-header[data-collapsed] .sheet-grabber-start {
-    transform: rotate(-20deg);
-  }
-
-  .sheet-header[data-collapsed] .sheet-grabber-end {
-    transform: rotate(20deg);
   }
 
   .sheet-collapsed-title,
@@ -1803,7 +1754,6 @@
   }
 
   @media (prefers-reduced-motion: reduce) {
-    .sheet-grabber-half,
     .sheet-collapsed-title,
     .sheet-actions {
       transition-duration: 0ms;
@@ -1819,7 +1769,8 @@
     transition: transform 400ms cubic-bezier(0.4, 0, 0.2, 1);
   }
 
-  .panel-root[data-sheet-motion="dip"] :is(.sheet-grabber-half, .sheet-collapsed-title, .sheet-actions) {
+  .panel-root[data-sheet-motion="dip"] :is(.sheet-collapsed-title, .sheet-actions),
+  .panel-root[data-sheet-motion="dip"] :global(.sheet-grabber-half) {
     transition-duration: 320ms;
   }
 
@@ -1830,7 +1781,8 @@
 
   @media (prefers-reduced-motion: reduce) {
     .panel-root[data-sheet-motion],
-    .panel-root[data-sheet-motion="dip"] :is(.sheet-grabber-half, .sheet-collapsed-title, .sheet-actions) {
+    .panel-root[data-sheet-motion="dip"] :is(.sheet-collapsed-title, .sheet-actions),
+    .panel-root[data-sheet-motion="dip"] :global(.sheet-grabber-half) {
       transition-duration: 0ms;
     }
   }

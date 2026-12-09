@@ -39,7 +39,8 @@
   const { t } = localization;
   const slots = $derived(mobileTabBarSlots(tabs, activeTabId));
   const badge = $derived(mobileTabsButtonBadge(tabs.length, slots.length, (value) => formatNumber(localization.locale, value)));
-  const iconSize = $derived(presentation === "rail" ? 21 : 20);
+  /** Matches the top bar utility icons, so both bars read at one size. */
+  const iconSize = 19;
   const drag = createSortableDrag({
     getIds: () => slots.map((tab) => tab.id),
     commit: (id, targetIndex) => {

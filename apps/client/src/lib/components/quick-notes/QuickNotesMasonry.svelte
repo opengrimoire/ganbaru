@@ -595,6 +595,12 @@
     [data-quick-note-id]:focus-within > .quick-note-select {
       opacity: 1;
     }
+
+    /* Opening a note hides the circle at once, as it does the card's actions. */
+    :global([data-quick-notes-covered]) [data-quick-note-id] > .quick-note-select:not([data-shown]) {
+      opacity: 0;
+      transition: none;
+    }
   }
 
   .quick-note-drop-settling {

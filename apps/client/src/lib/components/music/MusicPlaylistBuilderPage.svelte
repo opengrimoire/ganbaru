@@ -78,6 +78,7 @@
   import MusicReviewTree from "$lib/components/music/builder/MusicReviewTree.svelte";
   import MusicBuilderContextPanel from "$lib/components/music/builder/MusicBuilderContextPanel.svelte";
   import MusicBuilderDock from "$lib/components/music/builder/MusicBuilderDock.svelte";
+  import MusicBuilderDestinationMenu from "$lib/components/music/builder/MusicBuilderDestinationMenu.svelte";
   import MusicBuilderToolbar from "$lib/components/music/builder/MusicBuilderToolbar.svelte";
   import MusicPlaylistManager from "$lib/components/music/builder/MusicPlaylistManager.svelte";
   import MusicSoundscapeBuilder from "$lib/components/music/soundscape/MusicSoundscapeBuilder.svelte";
@@ -1125,7 +1126,7 @@
             onSoundscapeFilter={(filter) => contextViewState.soundscapeFilter = filter}
           />
         {/if}
-        {#if layout.dockPresentation === "sidebar"}<MusicBuilderDock {destination} {reviewCount} showAllLabels={mobilePresentation} includeSoundscapes={supportsSoundscapes} onNavigate={navigate} />{/if}
+        {#if layout.dockPresentation === "sidebar"}<MusicBuilderDestinationMenu {destination} {reviewCount} showShortcuts={!mobilePresentation} includeSoundscapes={supportsSoundscapes} onNavigate={navigate} />{/if}
       </aside>
     {/if}
     <main class="relative flex min-h-0 min-w-0 flex-col overflow-hidden">

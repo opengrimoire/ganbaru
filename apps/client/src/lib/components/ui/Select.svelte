@@ -30,6 +30,8 @@
     disabled?: boolean;
     /** Optional inline style applied to the option label (e.g. for font previews). */
     style?: string;
+    /** Short count shown in a pill after the label, such as items waiting in a section. */
+    badge?: string;
   }
 
   let {
@@ -297,6 +299,10 @@
 </script>
 
 
+{#snippet optionBadge(badge: string)}
+  <span class="shrink-0 rounded-full bg-secondary px-1.5 text-[0.65rem] font-semibold leading-4 tabular-nums text-secondary-foreground">{badge}</span>
+{/snippet}
+
 {#snippet selectControl()}
   <div class={cn(appearance === "text" ? "relative inline-block min-w-0 max-w-full" : "relative min-w-0 w-44 max-[480px]:flex-1", className)}>
     <button
@@ -338,6 +344,7 @@
         <span class={cn("flex min-w-0 flex-1 items-center gap-1.5", appearance === "quiet" && contentAlign === "end" && "justify-end text-right")}>
           {#if leading && current}{@render leading(current.value)}{/if}
           <span class="truncate" style={current?.style}>{triggerLabel ?? current?.label ?? value}</span>
+          {#if current?.badge}{@render optionBadge(current.badge)}{/if}
           {#if showSelectedSummary && current?.summary}
             <span class="shrink-0 text-[0.733333rem] text-muted-foreground">{current.summary}</span>
           {/if}
@@ -391,8 +398,10 @@
                   : "flex items-center gap-1.5",
               )}
             >
-              {#if leading}{@render leading(option.value)}{/if}
-              <span class="truncate" style={option.style}>{option.label}</span>{#if option.help}<span class="inline-flex shrink-0 text-muted-foreground" role="img" aria-label={option.help} data-app-tooltip={option.help}><CircleQuestionMark size={13} strokeWidth={1.8} aria-hidden="true" /></span>{/if}
+              <span class="flex min-w-0 items-center gap-1.5">
+                {#if leading}{@render leading(option.value)}{/if}
+                <span class="truncate" style={option.style}>{option.label}</span>{#if option.help}<span class="inline-flex shrink-0 text-muted-foreground" role="img" aria-label={option.help} data-app-tooltip={option.help}><CircleQuestionMark size={13} strokeWidth={1.8} aria-hidden="true" /></span>{/if}{#if option.badge}{@render optionBadge(option.badge)}{/if}
+              </span>
               {#if option.summary}
                 <span class="max-w-72 truncate justify-self-end text-panel-detail text-muted-foreground" title={option.summary}>{option.summary}</span>
               {/if}

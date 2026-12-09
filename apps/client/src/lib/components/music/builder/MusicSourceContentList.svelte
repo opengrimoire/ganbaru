@@ -83,10 +83,10 @@
         <button type="button" class="absolute inset-0 rounded-xl focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring" onclick={() => onOpenFolder(entry.node.id)} aria-label={entry.node.name} data-app-tooltip-disabled="true"></button>
         <span class="folder-artwork pointer-events-none"><Folder size={17} strokeWidth={1.5} /></span>
         <span class="pointer-events-none relative min-w-0 flex-1 text-left">
-          <strong class="block truncate text-xs font-semibold">{entry.node.name}</strong>
-          <span class="mt-0.5 block text-[0.68rem] text-muted-foreground">{t("music.tracks", entry.node.itemIds.length)}</span>
+          <strong class="block truncate text-sm font-semibold">{entry.node.name}</strong>
+          <span class="mt-0.5 block text-xs text-muted-foreground">{t("music.tracks", entry.node.itemIds.length)}</span>
         </span>
-        {#if entry.node.issueCount > 0}<span class="pointer-events-none relative text-[0.62rem] text-destructive">{t("music.builder.issueCount", entry.node.issueCount)}</span>{/if}
+        {#if entry.node.issueCount > 0}<span class="pointer-events-none relative text-xs text-destructive">{t("music.builder.issueCount", entry.node.issueCount)}</span>{/if}
         <ChevronRight size={14} class="pointer-events-none relative shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5 motion-reduce:transition-none" />
       </div>
     {:else}

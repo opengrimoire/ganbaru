@@ -140,14 +140,14 @@
             </div>
           {/if}
           {#if controller.deleteImpact.projectFocusAssignmentCount + controller.deleteImpact.projectBreakAssignmentCount + controller.deleteImpact.calendarAssignmentCount + controller.deleteImpact.contextAssignmentCount > 0}
-            <label class="mt-3 block text-[0.7rem] font-medium" for="music-delete-replacement">{t("music.builder.replacementPlaylist")}</label>
+            <label class="mt-3 block text-xs font-medium" for="music-delete-replacement">{t("music.builder.replacementPlaylist")}</label>
             <div class="mt-1.5"><Select inline value={replacementPlaylistId} options={replacementOptions} onChange={(value) => replacementPlaylistId = value} ariaLabel={t("music.builder.replacementPlaylist")} triggerProps={{ id: "music-delete-replacement" }} class="w-full" /></div>
           {/if}
         {:else}
           <div class="h-28 animate-pulse rounded-lg bg-secondary motion-reduce:animate-none"></div>
         {/if}
       {:else}
-        <label class="block text-[0.7rem] font-medium" for="music-playlist-name">{t("music.builder.playlistName")}</label>
+        <label class="block text-xs font-medium" for="music-playlist-name">{t("music.builder.playlistName")}</label>
         <div class="mt-1.5 flex items-center gap-2">
           {#if mode !== "duplicate" && !protectedIdentity}
             <IconPicker value={icon} onChange={(value) => icon = value} ariaLabel={t("music.builder.selectPlaylistIcon")} showUpload={false}>
@@ -166,7 +166,7 @@
               {/snippet}
             </IconPicker>
           {/if}
-          <input data-dialog-autofocus id="music-playlist-name" bind:value={name} disabled={protectedIdentity && mode === "edit"} class="field min-w-0 flex-1 px-3 text-xs" />
+          <input data-dialog-autofocus id="music-playlist-name" bind:value={name} disabled={protectedIdentity && mode === "edit"} class="field min-w-0 flex-1 px-3 text-sm" />
         </div>
         {#if mode !== "duplicate"}
           <fieldset class="mt-4"><legend class="text-xs font-medium">{t("music.builder.intendedUses")}</legend><div class="mt-2 flex flex-wrap gap-x-4 gap-y-2">{#each useOptions as use}<label class="flex items-center gap-2 text-xs"><Checkbox checked={intendedUses.includes(use)} onChange={() => toggleUse(use)} />{useLabel(use)}</label>{/each}</div></fieldset>
@@ -184,7 +184,7 @@
           </div>
         {/if}
       {/if}
-      {#if controller.error}<Notice class="mt-3 text-[0.68rem]" message={controller.error} />{/if}
+      {#if controller.error}<Notice class="mt-3 text-xs" message={controller.error} />{/if}
     </div>
 
     {#snippet footer()}

@@ -570,7 +570,7 @@
       <h2 class="min-w-0 flex-1 truncate text-sm font-semibold">{t("music.builder.classifyPlaylists")}</h2>
       {#if inSheet}<button type="button" onclick={closePlaylistSheet} class="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-muted-foreground hover:bg-secondary hover:text-foreground" aria-label={t("common.close")}><X size={16} /></button>{/if}
     </div>
-    {#if selectionMode}<p class="mt-0.5 text-[0.65rem] text-muted-foreground">{t("music.builder.reviewSelectionApplyHint")}</p>{/if}
+    {#if selectionMode}<p class="mt-0.5 text-xs text-muted-foreground">{t("music.builder.reviewSelectionApplyHint")}</p>{/if}
     {#if viewState.inlineCreateOpen && !viewState.managingPlaylists}
       <form class="mt-2" onsubmit={(event) => { event.preventDefault(); void createPlaylistAndAdd(); }}>
         <div class="flex items-center gap-2">
@@ -590,9 +590,9 @@
               </button>
             {/snippet}
           </IconPicker>
-          <input bind:this={newPlaylistNameInput} bind:value={viewState.newPlaylistName} aria-label={t("music.builder.inlinePlaylistName")} class="field min-w-0 flex-1 px-2.5 text-xs" placeholder={t("music.builder.inlinePlaylistName")} />
+          <input bind:this={newPlaylistNameInput} bind:value={viewState.newPlaylistName} aria-label={t("music.builder.inlinePlaylistName")} class="field min-w-0 flex-1 px-2.5 text-sm" placeholder={t("music.builder.inlinePlaylistName")} />
         </div>
-        {#if selectionMode ? bulk.createError : review.createError}<Notice class="mt-1.5 text-[0.65rem]" message={(selectionMode ? bulk.createError : review.createError) ?? ""} />{/if}
+        {#if selectionMode ? bulk.createError : review.createError}<Notice class="mt-1.5 text-xs" message={(selectionMode ? bulk.createError : review.createError) ?? ""} />{/if}
         <div class="mt-2 flex justify-end gap-2">
           <button type="button" onclick={() => { viewState.inlineCreateOpen = false; review.createError = null; bulk.createError = null; }} class="h-(--control-height) rounded-md bg-secondary px-2.5 text-xs font-medium">{t("music.builder.cancel")}</button>
           <button type="submit" disabled={!viewState.newPlaylistName.trim() || (selectionMode ? bulk.creatingPlaylist : review.creatingPlaylist)} class="inline-flex h-(--control-height) items-center gap-1.5 rounded-md bg-primary px-2.5 text-xs font-medium text-primary-foreground disabled:opacity-40"><ListPlus size={14} />{t("music.builder.createAndAdd")}</button>
@@ -644,10 +644,10 @@
 <div class="review-main flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden" class:review-compact={compact} data-music-scrollable={compact ? "true" : undefined}>
   <section class:review-controls-locked={viewState.managingPlaylists} class="review-audition min-h-0 overflow-y-auto px-4 pb-3 pt-2" data-music-scrollable="true" inert={viewState.managingPlaylists}>
     <div class="review-toolbar flex items-center justify-between gap-3">
-      <p class="min-w-0 flex-1 truncate text-[0.68rem] font-medium text-muted-foreground" role="status" aria-live="polite">{t("music.builder.reviewProgress", reviewedCount, totalCount)}</p>
+      <p class="min-w-0 flex-1 truncate text-xs font-medium text-muted-foreground" role="status" aria-live="polite">{t("music.builder.reviewProgress", reviewedCount, totalCount)}</p>
       <div class="review-toolbar-actions flex flex-wrap items-center justify-end gap-x-3 gap-y-1">
         {#if selectionMode}
-          <button type="button" onclick={() => onAutoplayChange(!autoplay)} aria-pressed={autoplay} class="review-toolbar-action inline-flex h-8 items-center gap-1.5 rounded-md px-2 text-[0.65rem] text-foreground transition-colors hover:bg-secondary">
+          <button type="button" onclick={() => onAutoplayChange(!autoplay)} aria-pressed={autoplay} class="review-toolbar-action inline-flex h-8 items-center gap-1.5 rounded-md px-2 text-xs text-foreground transition-colors hover:bg-secondary">
             {#if autoplay}
               <Play size={13} />
             {:else}
@@ -659,11 +659,11 @@
             type="button"
             onclick={toggleIgnore}
             disabled={!selectionCanIgnore || bulk.saving || preparingNext}
-            class="review-toolbar-action inline-flex h-8 items-center gap-1.5 rounded-md px-2 text-[0.65rem] text-foreground hover:bg-secondary disabled:cursor-not-allowed disabled:text-muted-foreground disabled:hover:bg-transparent"
+            class="review-toolbar-action inline-flex h-8 items-center gap-1.5 rounded-md px-2 text-xs text-foreground hover:bg-secondary disabled:cursor-not-allowed disabled:text-muted-foreground disabled:hover:bg-transparent"
             aria-pressed={ignoreActive}
           >{#if ignoreActive}<EyeOff size={13} />{:else}<Eye size={13} />{/if}{ignoreActionLabel}</button>
         {:else}
-          <button type="button" onclick={() => onAutoplayChange(!autoplay)} aria-pressed={autoplay} class="review-toolbar-action inline-flex h-8 items-center gap-1.5 rounded-md px-2 text-[0.65rem] text-foreground transition-colors hover:bg-secondary">
+          <button type="button" onclick={() => onAutoplayChange(!autoplay)} aria-pressed={autoplay} class="review-toolbar-action inline-flex h-8 items-center gap-1.5 rounded-md px-2 text-xs text-foreground transition-colors hover:bg-secondary">
             {#if autoplay}
               <Play size={13} />
             {:else}
@@ -671,14 +671,14 @@
             {/if}
             {autoplay ? t("music.builder.reviewAutoplayOn") : t("music.builder.reviewAutoplayOff")}
           </button>
-          <button type="button" onclick={toggleIgnore} aria-pressed={ignoreActive} disabled={!detail || review.actionBusy || preparingNext} class="review-toolbar-action inline-flex h-8 items-center gap-1.5 rounded-md px-2 text-[0.65rem] text-foreground hover:bg-secondary">{#if ignoreActive}<EyeOff size={13} />{:else}<Eye size={13} />{/if}{ignoreActionLabel}</button>
+          <button type="button" onclick={toggleIgnore} aria-pressed={ignoreActive} disabled={!detail || review.actionBusy || preparingNext} class="review-toolbar-action inline-flex h-8 items-center gap-1.5 rounded-md px-2 text-xs text-foreground hover:bg-secondary">{#if ignoreActive}<EyeOff size={13} />{:else}<Eye size={13} />{/if}{ignoreActionLabel}</button>
         {/if}
       </div>
     </div>
     {#if !selectionMode && library.currentState.groupBy !== "none" && library.currentWindow.groups.length > 0}
       <div class="mt-2 flex gap-1.5 overflow-x-auto pb-1" aria-label={t("music.builder.reviewGroups")}>
         {#each library.currentWindow.groups as group (group.key)}
-          <span class="shrink-0 rounded-full bg-secondary px-2 py-1 text-[0.62rem] text-secondary-foreground">{group.key} · {group.count}</span>
+          <span class="shrink-0 rounded-full bg-secondary px-2 py-1 text-xs text-secondary-foreground">{group.key} · {group.count}</span>
         {/each}
       </div>
     {/if}
@@ -728,7 +728,7 @@
             <h2 class="truncate text-base font-semibold">{previewTitle}</h2>
             <p class="mt-0.5 truncate text-xs text-muted-foreground">{previewArtist}</p>
             {#if detail && (unboundRootId || detail.item.availability !== "available" || issue)}
-              <div class="mt-1 flex min-w-0 items-center gap-1.5 text-[0.65rem]">
+              <div class="mt-1 flex min-w-0 items-center gap-1.5 text-xs">
                 <TriangleAlert size={12} class="shrink-0 text-muted-foreground" />
                 <span class="min-w-0 truncate text-muted-foreground">{attentionLabel()}</span>
                 {#if unboundRootId}<button type="button" onclick={() => onChooseFolder(unboundRootId)} class="shrink-0 font-semibold text-primary hover:underline">{t("music.builder.chooseFolder")}</button>{:else if issue?.actionRequired && repairAvailable}<button type="button" onclick={() => onRepairIssue(issue)} class="shrink-0 font-semibold text-primary hover:underline">{t("music.builder.repair")}</button>{/if}
@@ -737,7 +737,7 @@
           </div>
 
           <div class="mt-4 flex items-center gap-3">
-            <div class="min-w-0 flex-1 text-[0.68rem] tabular-nums text-muted-foreground">
+            <div class="min-w-0 flex-1 text-xs tabular-nums text-muted-foreground">
               <input type="range" min="0" max={reviewPlayerReady ? player.progressMax : previewDurationMs} value={reviewPlayerReady ? player.progressValue : 0} disabled={!reviewPlayerReady} oninput={(event) => { void player.seekToMs(Number(event.currentTarget.value)); }} class="music-seek-slider music-seek-slider-edge-aligned block" style={`--music-seek-progress: ${seekSliderProgress}; --music-seek-thumb-size: 1rem; --music-seek-track-height: 0.3rem;`} aria-label={t("music.seek")} />
               <div class="mt-1 flex justify-between">
                 <span>{formatPlaybackTime(reviewPlayerReady ? player.snapshot.positionMs : 0)}</span>
@@ -776,7 +776,7 @@
     {/if}
     {#if selectionMode && (bulk.error || bulk.selectionStale)}
       <Notice
-        class="mx-3 mb-2 shrink-0 px-1 py-1 text-[0.68rem]"
+        class="mx-3 mb-2 shrink-0 px-1 py-1 text-xs"
         message={bulk.selectionStale ? t("music.builder.selectionChanged") : (bulk.error ?? "")}
         tone={bulk.selectionStale ? "warning" : "neutral"}
         copy={bulk.selectionStale ? false : undefined}
@@ -827,7 +827,7 @@
   .review-classify { min-height: 14rem; flex: 1 1 0; }
   .review-play { display: grid; height: 2.5rem; width: 2.5rem; place-items: center; border-radius: 9999px; background: var(--primary); color: var(--primary-foreground); }
   .review-play:disabled { opacity: 0.4; }
-  .review-action { display: inline-flex; min-height: 2.25rem; align-items: center; justify-content: center; gap: 0.375rem; border-radius: 0.5rem; padding: 0 0.5rem; font-size: calc(0.72rem * var(--type-scale)); font-weight: 600; }
+  .review-action { display: inline-flex; min-height: 2.25rem; align-items: center; justify-content: center; gap: 0.375rem; border-radius: 0.5rem; padding: 0 0.5rem; font-size: var(--text-xs); font-weight: 600; }
   .review-action:disabled { cursor: not-allowed; }
   .review-action:disabled:not(.review-save) { opacity: 0.4; }
   .review-media-youtube { width: 9.3333rem; }

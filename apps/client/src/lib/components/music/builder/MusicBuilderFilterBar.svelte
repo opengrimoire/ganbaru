@@ -166,14 +166,14 @@
       </div>
     {/if}
   </div>
-  <span class="shrink-0 px-1 text-[0.64rem] tabular-nums text-muted-foreground">{t("music.builder.resultCount", resultCount)}</span>
+  <span class="shrink-0 px-1 text-xs tabular-nums text-muted-foreground">{t("music.builder.resultCount", resultCount)}</span>
 </div>
 
 <style>
-  .filter-pill { display: inline-flex; height: 1.75rem; align-items: center; gap: 0.3rem; border: 1px solid color-mix(in srgb, var(--border) 75%, transparent); border-radius: 999px; background: color-mix(in srgb, var(--card) 78%, transparent); padding-inline: 0.6rem; color: var(--muted-foreground); font-size: calc(0.65rem * var(--type-scale)); white-space: nowrap; }
+  .filter-pill { display: inline-flex; height: 1.75rem; align-items: center; gap: 0.3rem; border: 1px solid color-mix(in srgb, var(--border) 75%, transparent); border-radius: 999px; background: color-mix(in srgb, var(--card) 78%, transparent); padding-inline: 0.6rem; color: var(--muted-foreground); font-size: var(--text-xs); white-space: nowrap; }
   .filter-pill:hover, .filter-pill.active { border-color: color-mix(in srgb, var(--primary) 35%, var(--border)); color: var(--foreground); }
   .filter-pill.active { background: color-mix(in srgb, var(--primary) 9%, var(--card)); }
-  .filter-count { min-width: 1rem; border-radius: 999px; background: var(--secondary); padding-inline: 0.25rem; text-align: center; font-size: calc(0.55rem * var(--type-scale)); line-height: calc(1rem * var(--type-scale)); }
+  .filter-count { min-width: 1rem; border-radius: 999px; background: var(--secondary); padding-inline: 0.25rem; text-align: center; font-size: var(--text-xs); line-height: var(--text-xs--line-height); }
   .clear-button { display: grid; height: 1.75rem; width: 1.75rem; place-items: center; border-radius: 999px; color: var(--muted-foreground); }
   .clear-button:hover, .clear-button:focus-visible { background: var(--accent); color: var(--accent-foreground); outline: none; }
   .filter-menu { top: var(--filter-menu-top); left: var(--filter-menu-left); max-height: min(20rem, 65vh); }

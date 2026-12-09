@@ -35,7 +35,7 @@
       autocomplete="off"
       aria-label={label}
       placeholder={label}
-      class="field-bare min-h-6 text-[0.7rem]"
+      class="field-bare min-h-6 text-sm"
     />
     {@render actions?.()}
   </div>

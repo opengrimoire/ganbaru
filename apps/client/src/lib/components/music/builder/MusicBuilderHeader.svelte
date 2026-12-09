@@ -123,7 +123,7 @@
 
 <header class:builder-header-locked={locked} class="builder-header flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1.5 px-3 py-2" inert={locked} aria-disabled={locked}>
   <div class="flex min-w-0 flex-1 items-center gap-2">
-    <button type="button" onclick={onOpenPlayer} class="header-back inline-flex h-8 shrink-0 items-center gap-1 rounded-full bg-secondary pl-1.5 pr-2.5 text-[0.7rem]" aria-label={t("music.backToPlayer")} title={t("music.backToPlayer")} data-music-focus-key="builder:back-to-player"><ChevronLeft size={14} class="shrink-0" /><span class="header-back-label">{t("music.backToPlayer")}</span></button>
+    <button type="button" onclick={onOpenPlayer} class="header-back inline-flex h-8 shrink-0 items-center gap-1 rounded-full bg-secondary pl-1.5 pr-2.5 text-sm" aria-label={t("music.backToPlayer")} title={t("music.backToPlayer")} data-music-focus-key="builder:back-to-player"><ChevronLeft size={14} class="shrink-0" /><span class="header-back-label">{t("music.backToPlayer")}</span></button>
     <div bind:this={tabList} onscroll={measureOverflow} class:overflow-start={overflowStart} class:overflow-end={overflowEnd} class="header-tabs flex min-w-0 items-center gap-0.5 overflow-x-auto rounded-full bg-secondary/55 p-0.5" role="tablist" aria-label={t("music.builder.compactNavigation")}>
       {#each items as item, index (item.kind)}
         <button
@@ -133,14 +133,14 @@
           aria-selected={item.active}
           tabindex={item.active ? 0 : -1}
           class:active-tab={item.active}
-          class="header-tab inline-flex h-7 min-w-0 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-[0.7rem] font-medium"
+          class="header-tab inline-flex h-8 min-w-0 shrink-0 items-center gap-1.5 rounded-full px-3 text-sm font-medium"
           title={tooltip(item.kind, item.shortcut)}
           onclick={() => onNavigate({ kind: item.kind })}
           onkeydown={(event) => handleTabKeydown(event, index)}
         >
           {@render destinationIcon(item.kind)}
           <span class="header-tab-label truncate">{label(item.kind)}</span>
-          {#if item.badge !== null}<span class="header-tab-badge shrink-0 rounded-full px-1.5 text-[0.6rem] font-semibold leading-4 tabular-nums">{formatNumber(localization.locale, item.badge)}</span>{/if}
+          {#if item.badge !== null}<span class="header-tab-badge shrink-0 rounded-full px-1.5 py-0.5 text-xs font-semibold leading-none tabular-nums">{formatNumber(localization.locale, item.badge)}</span>{/if}
         </button>
       {/each}
     </div>

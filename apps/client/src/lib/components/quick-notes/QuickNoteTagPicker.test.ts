@@ -43,6 +43,7 @@ describe("QuickNoteTagPicker", () => {
   function mountPicker(props: {
     onSelect: (tagId: string | null) => void;
     onCreate: (name: string, color: EventColor, background: QuickNoteTag["background"]) => Promise<QuickNoteTag>;
+    mobileLayout?: boolean;
   }): HTMLDivElement {
     const host = document.createElement("div");
     document.body.append(host);
@@ -72,6 +73,25 @@ describe("QuickNoteTagPicker", () => {
     document.querySelector("form")?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
     flushSync();
   }
+
+  it("on phones, Escape while naming a new tag closes the form and keeps the sheet open", async () => {
+    const host = mountPicker({ onSelect: vi.fn(), onCreate: vi.fn(), mobileLayout: true });
+    host.querySelector<HTMLButtonElement>("button")?.click();
+    await vi.waitFor(() => expect(buttonWithText("New tag")).toBeDefined());
+    buttonWithText("New tag")?.click();
+    await vi.waitFor(() => expect(document.querySelector("form input")).not.toBeNull());
+
+    document.querySelector("form input")?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    flushSync();
+
+    expect(document.querySelector("form")).toBeNull();
+    expect(document.querySelector(".bottom-sheet")).not.toBeNull();
+
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    flushSync();
+
+    expect(document.querySelector(".bottom-sheet")).toBeNull();
+  });
 
   it("assigns a created tag while the picker stays open", async () => {
     const onSelect = vi.fn();

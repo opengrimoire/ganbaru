@@ -4,12 +4,12 @@
   import { EVENT_COLOR_OPTIONS } from "$lib/calendar/utils";
   import type { EventColor } from "$lib/calendar/types";
   import { SWATCH_GRID_POINTER, SWATCH_GRID_TOUCH, swatchGridMaxColumns, swatchGridWidthRem } from "$lib/color/swatch-grid";
+  import BottomSheet from "$lib/components/ui/BottomSheet.svelte";
   import ColorSwatchGrid from "$lib/components/ui/ColorSwatchGrid.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { activateModalFocus } from "$lib/modal-focus";
   import { getQuickNoteColor } from "$lib/quick-notes/colors";
   import type { QuickNoteBackground } from "$lib/quick-notes/types";
-  import { getMobileBackStack } from "$lib/stores/mobile-back-stack.svelte";
   import { resolveCalendarTokens, type Theme } from "$lib/themes";
   import { portal } from "$lib/utils/portal";
   import QuickNoteBackgroundGrid from "./QuickNoteBackgroundGrid.svelte";
@@ -53,7 +53,6 @@
   } = $props();
 
   const { t } = getLocalization();
-  const mobileBackStack = getMobileBackStack();
   let button = $state<HTMLButtonElement | null>(null);
   let palette = $state<HTMLDivElement | null>(null);
   let palettePosition = $state({ left: PALETTE_EDGE_PX, top: PALETTE_EDGE_PX });
@@ -139,18 +138,7 @@
     closePicker();
   }
 
-  const paletteStyle = $derived(mobileLayout
-    ? `
-      left: calc(var(--visual-viewport-offset-left) + var(--safe-area-left) + 0.5rem);
-      right: calc(var(--safe-area-right) + 0.5rem);
-      bottom: calc(var(--keyboard-inset) + var(--safe-area-bottom) + 0.5rem);
-      max-width: 30rem;
-      max-height: calc(var(--visual-viewport-height) - var(--safe-area-top) - var(--safe-area-bottom) - 1rem);
-      margin-inline: auto;
-      background-color: ${pickerBg};
-      color: ${pickerText};
-    `
-    : `
+  const paletteStyle = $derived(`
       left: ${palettePosition.left}px;
       top: ${palettePosition.top}px;
       max-width: calc(100vw - ${PALETTE_EDGE_PX * 2}px);
@@ -159,17 +147,14 @@
       color: ${pickerText};
     `);
 
+  // On phones the bottom sheet owns Back, Escape, and focus.
   $effect(() => {
-    if (!open) return;
-    const deactivateBack = mobileLayout
-      ? mobileBackStack.activate({ handle: closePicker })
-      : () => undefined;
+    if (!open || mobileLayout) return;
     const deactivateFocus = palette
       ? activateModalFocus(palette)
       : () => undefined;
     window.addEventListener("keydown", handlePickerKeydown, true);
     return () => {
-      deactivateBack();
       deactivateFocus();
       window.removeEventListener("keydown", handlePickerKeydown, true);
     };
@@ -189,7 +174,33 @@
   {#if trigger}{@render trigger()}{:else}<Palette class="size-4" strokeWidth={1.5} aria-hidden="true" />{/if}
 </button>
 
-{#if open}
+{#snippet content()}
+  {#if withBackgrounds}<p class="menu-label px-0.5 pt-0">{colorLabel}</p>{/if}
+  <ColorSwatchGrid
+    selected={color}
+    {theme}
+    label={colorLabel}
+    swatchLabel={(_entry, index) => `${colorLabel} ${index + 1}`}
+    touch={mobileLayout}
+    onSelect={choose}
+  />
+  {#if withBackgrounds && onSelectBackground}
+    <p class="menu-label px-0.5 pt-3">{t("quickNotes.appearance.background")}</p>
+    <QuickNoteBackgroundGrid
+      selected={background}
+      colors={getQuickNoteColor(color, theme)}
+      widthRem={swatchWidthRem}
+      onSelect={onSelectBackground}
+    />
+  {/if}
+{/snippet}
+
+{#if open && mobileLayout}
+  <BottomSheet label={resolvedLabel} onClose={closePicker}>
+    <!-- The grids keep their swatch width, centered in the full-width sheet. -->
+    <div class="min-h-0 overflow-y-auto overscroll-contain px-4 pb-4"><div class="mx-auto w-fit">{@render content()}</div></div>
+  </BottomSheet>
+{:else if open}
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <!-- svelte-ignore a11y_click_events_have_key_events -->
   <div use:portal class="fixed inset-0 z-90" aria-hidden="true" onclick={closePicker}></div>
@@ -203,23 +214,6 @@
     aria-label={resolvedLabel}
     tabindex="-1"
   >
-    {#if withBackgrounds}<p class="menu-label px-0.5 pt-0">{colorLabel}</p>{/if}
-    <ColorSwatchGrid
-      selected={color}
-      {theme}
-      label={colorLabel}
-      swatchLabel={(_entry, index) => `${colorLabel} ${index + 1}`}
-      touch={mobileLayout}
-      onSelect={choose}
-    />
-    {#if withBackgrounds && onSelectBackground}
-      <p class="menu-label px-0.5 pt-3">{t("quickNotes.appearance.background")}</p>
-      <QuickNoteBackgroundGrid
-        selected={background}
-        colors={getQuickNoteColor(color, theme)}
-        widthRem={swatchWidthRem}
-        onSelect={onSelectBackground}
-      />
-    {/if}
+    {@render content()}
   </div>
 {/if}

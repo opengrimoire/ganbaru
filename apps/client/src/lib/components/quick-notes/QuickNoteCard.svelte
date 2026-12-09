@@ -215,9 +215,10 @@
       transition: opacity 120ms ease;
     }
 
-    /* An open color or tag picker covers the card with its backdrop and takes focus, so its expanded trigger keeps the actions shown. */
+    /* Keyboard focus shows the actions, while a clicked button keeps no hold on them once the pointer leaves. An open color
+       or tag picker covers the card with its backdrop and takes focus, so its expanded trigger keeps the actions shown. */
     .quick-note-card:hover .quick-note-actions,
-    .quick-note-card:focus-within .quick-note-actions,
+    .quick-note-card:has(:focus-visible) .quick-note-actions,
     .quick-note-actions:has(:global([aria-expanded="true"])) {
       opacity: 1;
     }

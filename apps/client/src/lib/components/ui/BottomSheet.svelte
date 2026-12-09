@@ -133,6 +133,6 @@
   @keyframes bottom-sheet-enter { from { transform:translateY(3rem); opacity:0; } }
   @media (prefers-reduced-motion: reduce) { .bottom-sheet { animation:none; } }
   .bottom-sheet-settling { transition:transform 180ms ease-out; }
-  .bottom-sheet-handle { flex:0 0 auto; display:flex; justify-content:center; padding-block:0.75rem 0.5rem; touch-action:none; cursor:grab; }
+  .bottom-sheet-handle { flex:0 0 auto; display:flex; justify-content:center; padding-block:1rem 0.75rem; touch-action:none; cursor:grab; }
   .bottom-sheet-grabber { width:2.25rem; height:2px; border-radius:9999px; background:var(--foreground); opacity:0.5; }
 </style>

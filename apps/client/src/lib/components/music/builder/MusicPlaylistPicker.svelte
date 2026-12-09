@@ -62,7 +62,7 @@
   {#if showSearch}
     <label class="field mx-3 mt-3 flex shrink-0 items-center gap-2 px-2.5">
       <Search size={14} class="text-muted-foreground" />
-      <input use:searchInputAction value={search} oninput={(event) => onSearch(event.currentTarget.value)} aria-label={t("music.builder.searchPlaylists")} class="field-bare text-xs" placeholder={t("music.builder.searchPlaylists")} />
+      <input use:searchInputAction value={search} oninput={(event) => onSearch(event.currentTarget.value)} aria-label={t("music.builder.searchPlaylists")} class="field-bare text-sm" placeholder={t("music.builder.searchPlaylists")} />
     </label>
   {/if}
   <div class="playlist-scroll min-h-0 flex-1 overflow-y-auto p-3" data-music-scrollable="true">
@@ -71,7 +71,7 @@
     {:else}
     {#each displayedSections as section (section.title ?? "all")}
       {#if section.playlists.length > 0}
-        {#if section.title}<h3 class="mb-2 mt-1 text-[0.7rem] font-semibold text-muted-foreground">{section.title}</h3>{/if}
+        {#if section.title}<h3 class="mb-2 mt-1 text-xs font-semibold text-muted-foreground">{section.title}</h3>{/if}
         <div class="playlist-grid mb-4 grid gap-2">
     {#each section.playlists as playlist (playlist.id)}
       {@const checked = checkedIds.has(playlist.id)}
@@ -83,13 +83,13 @@
           <span class="grid h-8 w-8 shrink-0 place-items-center text-foreground">
             <MusicPlaylistIcon icon={playlist.icon} size={16} />
           </span>
-          <span class="min-w-0 flex-1"><strong class="block truncate text-xs font-medium">{playlistName}</strong><span class="block text-[0.62rem] tabular-nums text-muted-foreground">{mixed && selectionSize > 0 ? t("music.builder.bulkExistingMembership", mixedCounts[playlist.id] ?? 0, selectionSize) : t("music.tracks", playlist.totalCount)}</span></span>
+          <span class="min-w-0 flex-1"><strong class="block truncate text-sm font-medium">{playlistName}</strong><span class="block text-xs tabular-nums text-muted-foreground">{mixed && selectionSize > 0 ? t("music.builder.bulkExistingMembership", mixedCounts[playlist.id] ?? 0, selectionSize) : t("music.tracks", playlist.totalCount)}</span></span>
         </span>
         <span class="grid h-6 w-6 shrink-0 place-items-center">
           <Checkbox data-review-playlist-id={playlist.id} {checked} indeterminate={mixed && !checked} {disabled} onChange={() => onToggle(playlist)} label={checked ? t("music.builder.removeFromPlaylist", playlist.name) : t("music.builder.addToPlaylist", playlist.name)} aria-describedby={errorId} />
         </span>
       </label>
-      {#if errors[playlist.id]}<div id={errorId}><Notice class="mb-1 px-2 text-[0.62rem]" message={errors[playlist.id]} /></div>{/if}
+      {#if errors[playlist.id]}<div id={errorId}><Notice class="mb-1 px-2 text-xs" message={errors[playlist.id]} /></div>{/if}
     {/each}
         </div>
       {/if}

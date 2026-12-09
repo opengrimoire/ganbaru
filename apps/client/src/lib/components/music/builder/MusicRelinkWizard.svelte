@@ -81,8 +81,8 @@
 <style>
   .relink-scroll { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--foreground) 18%, transparent) transparent; }
   .relink-stat { display: flex; min-width: 0; flex-direction: column; padding: 0 0.65rem; }
-  .relink-stat strong { font-size: calc(0.8rem * var(--type-scale)); font-variant-numeric: tabular-nums; }
-  .relink-stat span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted-foreground); font-size: calc(0.58rem * var(--type-scale)); }
-  .decision { display: inline-flex; min-height: 1.7rem; max-width: 100%; align-items: center; gap: 0.25rem; overflow: hidden; border: 1px solid var(--border); border-radius: 0.55rem; padding-inline: 0.55rem; color: var(--muted-foreground); font-size: calc(0.61rem * var(--type-scale)); text-overflow: ellipsis; white-space: nowrap; }
+  .relink-stat strong { font-size: var(--text-sm); font-variant-numeric: tabular-nums; }
+  .relink-stat span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted-foreground); font-size: var(--text-xs); }
+  .decision { display: inline-flex; min-height: 1.7rem; max-width: 100%; align-items: center; gap: 0.25rem; overflow: hidden; border: 1px solid var(--border); border-radius: 0.55rem; padding-inline: 0.55rem; color: var(--muted-foreground); font-size: var(--text-xs); text-overflow: ellipsis; white-space: nowrap; }
   .selected-decision { border-color: color-mix(in srgb, var(--primary) 45%, var(--border)); background: color-mix(in srgb, var(--primary) 10%, var(--card)); color: var(--foreground); }
 </style>

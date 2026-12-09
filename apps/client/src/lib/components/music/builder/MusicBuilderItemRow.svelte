@@ -89,14 +89,14 @@
   <div class="pointer-events-none relative z-1 grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_minmax(5rem,0.65fr)] items-center gap-3 text-left max-[470px]:grid-cols-1 max-[470px]:gap-0.5">
     <span class="min-w-0">
       <span class="flex min-w-0 items-center gap-1.5">
-        <span class="block min-w-0 truncate text-xs font-semibold text-foreground">{item.title}</span>
+        <span class="block min-w-0 truncate text-sm font-semibold text-foreground">{item.title}</span>
         {#if item.activeSnoozeCount > 0}<MusicSnoozeButton onRemove={() => onRemoveSnooze(item)} />{/if}
       </span>
-      <span class="mt-0.5 block truncate text-[0.68rem] text-muted-foreground">{secondary.primary}</span>
+      <span class="mt-0.5 block truncate text-xs text-muted-foreground">{secondary.primary}</span>
     </span>
     <span class="min-w-0 max-[470px]:hidden">
-      <span class="block truncate text-[0.7rem] text-muted-foreground">{secondary.secondary}</span>
-      <span class="mt-0.5 flex min-w-0 items-center gap-2 truncate text-[0.62rem] text-muted-foreground/75">
+      <span class="block truncate text-xs text-muted-foreground">{secondary.secondary}</span>
+      <span class="mt-0.5 flex min-w-0 items-center gap-2 truncate text-xs text-muted-foreground/75">
         {#if context === "source"}
           <span>{t(`music.builder.${item.reviewState}`)}</span>
         {:else}
@@ -115,7 +115,7 @@
         title={availabilityLabel()}
       ><CircleAlert size={12} strokeWidth={1.8} /><span class="sr-only">{availabilityLabel()}</span></span>
     {/if}
-    {#if duration}<span class="w-10 text-right text-[0.65rem] tabular-nums text-muted-foreground">{duration}</span>{/if}
+    {#if duration}<span class="min-w-10 text-right text-xs tabular-nums text-muted-foreground">{duration}</span>{/if}
     <MusicPlaylistItemMenu {item} {playlistName} {context} {showLocationAction} {onShowLocation} {onSnooze} {onWeight} {onRemove} />
   </div>
 </div>

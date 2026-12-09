@@ -1116,7 +1116,7 @@
               {#if firstUseRefreshProgress}
                 <div class="mx-auto mt-5 max-w-sm">
                   <div class="h-1 overflow-hidden rounded-full bg-secondary"><div class="h-full rounded-full bg-primary transition-[width] motion-reduce:transition-none" style={`width: ${firstUseRefreshProgress.progress && firstUseRefreshProgress.progress.discoveredCount > 0 ? Math.min(96, Math.max(8, firstUseRefreshProgress.progress.processedCount / firstUseRefreshProgress.progress.discoveredCount * 100)) : 8}%`}></div></div>
-                  <p class="mt-2 text-[0.68rem] tabular-nums text-muted-foreground">{t("music.builder.preparingMusicFolderProgress", firstUseRefreshProgress.progress?.processedCount ?? 0, firstUseRefreshProgress.progress?.discoveredCount ?? 0)}</p>
+                  <p class="mt-2 text-xs tabular-nums text-muted-foreground">{t("music.builder.preparingMusicFolderProgress", firstUseRefreshProgress.progress?.processedCount ?? 0, firstUseRefreshProgress.progress?.discoveredCount ?? 0)}</p>
                 </div>
               {/if}
             </div>
@@ -1171,20 +1171,20 @@
       {:else if destination.kind === "playlist"}
         <header class="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-border/45 py-1 pl-4 pr-1">
           <div class="min-w-48 flex-1 py-2">
-            <nav class="mb-1.5 flex min-w-0 items-center gap-1 text-[0.62rem] text-muted-foreground" aria-label={t("music.builder.playlistLocation")}>
+            <nav class="mb-1.5 flex min-w-0 items-center gap-1 text-xs text-muted-foreground" aria-label={t("music.builder.playlistLocation")}>
               <button type="button" onclick={() => navigate({ kind: "playlists" })} class="truncate hover:text-foreground">{t("music.builder.playlists")}</button>
               <ChevronRight size={10} class="shrink-0" />
               <span class="truncate" aria-current="page">{activePlaylistName}</span>
             </nav>
             <div class="flex min-w-0 items-baseline gap-2">
               <h1 class="truncate text-sm font-semibold">{activePlaylistName}</h1>
-              {#if activePlaylistSummary}<span class="shrink-0 text-[0.65rem] tabular-nums text-muted-foreground">{t("music.tracks", activePlaylistSummary.totalCount)}</span>{/if}
+              {#if activePlaylistSummary}<span class="shrink-0 text-xs tabular-nums text-muted-foreground">{t("music.tracks", activePlaylistSummary.totalCount)}</span>{/if}
             </div>
           </div>
           <div class="w-full max-w-72 min-w-0 flex-1"><MusicBuilderSearchField value={library.currentState.search} label={t("music.builder.search")} onInput={updateSearch} inputAttributes={{ "data-builder-context-search": "" }} /></div>
         </header>
         {#if playlist.detail && playlist.playbackIssue === "no-eligible-items"}
-          <div class="mx-3 mt-2 flex flex-wrap items-center gap-2 rounded-lg border border-warning/30 bg-warning/8 px-3 py-2 text-[0.68rem] text-warning" role="status">
+          <div class="mx-3 mt-2 flex flex-wrap items-center gap-2 rounded-lg border border-warning/30 bg-warning/8 px-3 py-2 text-xs text-warning" role="status">
             <span class="min-w-0 flex-1">{t("music.builder.noEligiblePlaylistItems")}</span>
             {#if issueCount > 0}<button type="button" onclick={() => { void openReviewIssues(); }} class="h-7 rounded-md bg-secondary px-2.5 font-medium text-secondary-foreground">{t("music.builder.openIssues")}</button>{/if}
           </div>
@@ -1219,7 +1219,7 @@
             />
           {/if}
         {:else}
-          {#if library.busy}<div class="absolute inset-x-0 top-10 z-10 bg-secondary/90 px-3 py-1 text-center text-[0.62rem] text-muted-foreground backdrop-blur-sm">{t("music.builder.staleData")}</div>{/if}
+          {#if library.busy}<div class="absolute inset-x-0 top-10 z-10 bg-secondary/90 px-3 py-1 text-center text-xs text-muted-foreground backdrop-blur-sm">{t("music.builder.staleData")}</div>{/if}
           <MusicVirtualItemList
             items={library.currentWindow.items}
             bindings={sources.bindings}
@@ -1331,7 +1331,7 @@
   .builder-contextless > main { grid-column: 1; grid-row: 1; }
   .builder-narrow { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
   .builder-narrow > main { grid-column: 1; grid-row: 1; }
-  :global(.toolbar-primary), :global(.toolbar-secondary) { display: inline-flex; height: 2rem; flex: none; align-items: center; justify-content: center; gap: 0.35rem; border-radius: 999px; padding-inline: 0.75rem; font-size: calc(0.65rem * var(--type-scale)); font-weight: 600; white-space: nowrap; }
+  :global(.toolbar-primary), :global(.toolbar-secondary) { display: inline-flex; height: 2rem; flex: none; align-items: center; justify-content: center; gap: 0.35rem; border-radius: 999px; padding-inline: 0.75rem; font-size: var(--text-xs); font-weight: 600; white-space: nowrap; }
   :global(.toolbar-primary) { background: var(--primary); color: var(--primary-foreground); }
   :global(.toolbar-secondary) { background: var(--secondary); color: var(--secondary-foreground); }
   :global(.toolbar-primary:disabled), :global(.toolbar-secondary:disabled) { opacity: 0.4; }

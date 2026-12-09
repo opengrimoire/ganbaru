@@ -489,7 +489,7 @@
   <div class="sticky top-0 z-20 -mx-1 mb-3 flex min-w-0 items-center justify-between gap-3 px-1 pb-2" style="background-color: var(--cal-bg);">
     <div class="min-w-0">
       <h2 class="text-sm font-semibold">{headerTitle ?? t("music.builder.managePlaylists")}</h2>
-      {#if headerDescription !== null}<p class="mt-0.5 text-[0.68rem] leading-relaxed text-muted-foreground">{headerDescription ?? t("music.builder.managePlaylistsHint")}</p>{/if}
+      {#if headerDescription !== null}<p class="mt-0.5 text-xs leading-relaxed text-muted-foreground">{headerDescription ?? t("music.builder.managePlaylistsHint")}</p>{/if}
     </div>
     <div class="flex shrink-0 items-center gap-2">
       <button type="button" onclick={() => { void cancelManaging(); }} disabled={actionsDisabled} class="h-8 rounded-lg px-3 text-xs font-medium text-muted-foreground hover:bg-secondary hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50">{t("music.builder.cancel")}</button>
@@ -522,8 +522,8 @@
         ><GripVertical size={16} /></button>
         <span class="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-secondary text-foreground"><MusicPlaylistIcon icon={playlist.icon} size={17} /></span>
         <span class="min-w-0 flex-1">
-          <strong class="block truncate text-xs font-semibold">{playlistName}</strong>
-          <span class="mt-0.5 block text-[0.64rem] tabular-nums text-muted-foreground">{t("music.tracks", playlist.totalCount)}</span>
+          <strong class="block truncate text-sm font-semibold">{playlistName}</strong>
+          <span class="mt-0.5 block text-xs tabular-nums text-muted-foreground">{t("music.tracks", playlist.totalCount)}</span>
         </span>
         {#if onOpen}<button type="button" class="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-muted-foreground hover:bg-accent hover:text-foreground" onclick={() => onOpen(playlist.id)} aria-label={t("music.builder.openNamedPlaylist", playlistName)} title={t("music.builder.openNamedPlaylist", playlistName)} disabled={saving} data-playlist-open={playlist.id}><Eye size={14} /></button>{/if}
         {#if protectedPlaylist}

@@ -1001,7 +1001,7 @@
         {/if}
         {#if mobileLayout && !mobileSearching}
           <!-- The grabber sits centered in the room right of the buttons, so the sheet needs no row of its own above them. -->
-          <div class="flex min-w-0 flex-1 justify-center self-stretch pt-1" aria-hidden="true"><div class="h-0.5 w-9 rounded-full bg-foreground/50"></div></div>
+          <div class="flex min-w-0 flex-1 justify-center" aria-hidden="true"><div class="h-0.5 w-9 rounded-full bg-foreground/50"></div></div>
         {/if}
       </div>
       <!-- On phones the tags sit under the buttons, and only in the notes view, since Archive and Trash do not filter by tag. -->

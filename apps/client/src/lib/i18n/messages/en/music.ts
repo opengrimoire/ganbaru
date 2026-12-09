@@ -385,7 +385,7 @@ export const music = {
     chooseAnotherFile: "Choose another file",
     reviewProgress: (reviewed: number, total: number) => `${reviewed} of ${total} reviewed`,
     reviewFolders: "Folders and tracks",
-    searchReviewTree: "Search folders and tracks",
+    searchReviewTree: "Search tracks and metadata",
     reviewSearchMatchCount: (count: number) => `${count} ${count === 1 ? "match" : "matches"}`,
     noReviewSearchMatches: "No folders or tracks match.",
     refreshLocalFolders: "Refresh local folders",

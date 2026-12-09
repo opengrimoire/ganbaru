@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Eye from "@lucide/svelte/icons/eye";
   import GripVertical from "@lucide/svelte/icons/grip-vertical";
   import Pencil from "@lucide/svelte/icons/pencil";
   import Trash2 from "@lucide/svelte/icons/trash";
@@ -18,20 +19,23 @@
 
   let {
     playlists,
+    onOpen,
     onEdit,
     onDelete,
     onReorder,
-    onDone,
+    onDone = () => {},
     showHeader = true,
     headerTitle,
     headerDescription,
     actionsDisabled = $bindable(false),
   }: {
     playlists: MusicPlaylistSummary[];
+    /** Opens a playlist to see its tracks; shown before the edit button when given. */
+    onOpen?: (playlistId: string) => void;
     onEdit: (playlistId: string) => void;
     onDelete: (playlistId: string) => void;
     onReorder: (playlistIds: string[]) => Promise<boolean>;
-    onDone: () => void;
+    onDone?: () => void;
     showHeader?: boolean;
     headerTitle?: string;
     headerDescription?: string | null;
@@ -436,6 +440,11 @@
     if (settleTimer) clearTimeout(settleTimer);
     if (handoffFrame !== null) cancelAnimationFrame(handoffFrame);
     if (drag) restoreDocumentDragState();
+    if (keyboardPlaylistId) {
+      const origin = keyboardOriginIds;
+      keyboardPlaylistId = null;
+      void saveOrder(origin);
+    }
   });
 
   $effect(() => {
@@ -516,6 +525,7 @@
           <strong class="block truncate text-xs font-semibold">{playlistName}</strong>
           <span class="mt-0.5 block text-[0.64rem] tabular-nums text-muted-foreground">{t("music.tracks", playlist.totalCount)}</span>
         </span>
+        {#if onOpen}<button type="button" class="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-muted-foreground hover:bg-accent hover:text-foreground" onclick={() => onOpen(playlist.id)} aria-label={t("music.builder.openNamedPlaylist", playlistName)} title={t("music.builder.openNamedPlaylist", playlistName)} disabled={saving} data-playlist-open={playlist.id}><Eye size={14} /></button>{/if}
         {#if protectedPlaylist}
           <button type="button" class="grid h-8 w-8 shrink-0 cursor-not-allowed place-items-center rounded-lg text-muted-foreground opacity-35" aria-disabled="true" aria-label={t("music.builder.defaultPlaylistEditProtected")} title={t("music.builder.defaultPlaylistEditProtected")}><Pencil size={14} /></button>
           <button type="button" class="grid h-8 w-8 shrink-0 cursor-not-allowed place-items-center rounded-lg text-muted-foreground opacity-35" aria-disabled="true" aria-label={t("music.builder.defaultPlaylistDeleteProtected")} title={t("music.builder.defaultPlaylistDeleteProtected")}><Trash2 size={14} /></button>

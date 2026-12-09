@@ -22,7 +22,6 @@ describe("music builder view state", () => {
       selectedSourceId: null,
       reviewPanel: "folders",
       reviewIssueGroup: null,
-      soundscapeFilter: "all",
     });
   });
 });

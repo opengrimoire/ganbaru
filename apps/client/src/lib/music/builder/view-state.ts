@@ -15,14 +15,11 @@ export interface MusicReviewWorkspaceViewState {
   sessionSkippedIds: string[];
 }
 
-export type SoundscapeFilter = "all" | "presets" | "layers";
-
 export interface MusicBuilderContextViewState {
   contextPanelOpen: boolean;
   selectedSourceId: string | null;
   reviewPanel: "folders" | "issues";
   reviewIssueGroup: import("$lib/music/library/issue-presentation").MusicIssueGroup | null;
-  soundscapeFilter: SoundscapeFilter;
 }
 
 export function createMusicReviewTreeViewState(): MusicReviewTreeViewState {
@@ -46,6 +43,5 @@ export function createMusicBuilderContextViewState(): MusicBuilderContextViewSta
     selectedSourceId: null,
     reviewPanel: "folders",
     reviewIssueGroup: null,
-    soundscapeFilter: "all",
   };
 }

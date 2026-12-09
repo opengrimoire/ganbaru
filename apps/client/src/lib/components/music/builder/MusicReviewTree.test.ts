@@ -174,7 +174,7 @@ describe("MusicReviewTree", () => {
     });
     await tick();
 
-    const search = target.querySelector<HTMLInputElement>('input[aria-label="Search folders and tracks"]');
+    const search = target.querySelector<HTMLInputElement>('input[aria-label="Search tracks and metadata"]');
     expect(search).not.toBeNull();
     if (!search) return;
     search.value = "theme";
@@ -213,7 +213,7 @@ describe("MusicReviewTree", () => {
     });
     await tick();
 
-    const search = target.querySelector<HTMLInputElement>('input[aria-label="Search folders and tracks"]');
+    const search = target.querySelector<HTMLInputElement>('input[aria-label="Search tracks and metadata"]');
     if (!search) throw new Error("Missing search field");
     search.value = "opening";
     search.dispatchEvent(new InputEvent("input", { bubbles: true }));
@@ -251,7 +251,7 @@ describe("MusicReviewTree", () => {
     });
     await tick();
 
-    const search = target.querySelector<HTMLInputElement>('input[aria-label="Search folders and tracks"]');
+    const search = target.querySelector<HTMLInputElement>('input[aria-label="Search tracks and metadata"]');
     if (!search) throw new Error("Missing search field");
     search.value = "opening";
     search.dispatchEvent(new InputEvent("input", { bubbles: true }));

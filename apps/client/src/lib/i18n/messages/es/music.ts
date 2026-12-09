@@ -388,7 +388,7 @@ export const music = {
     chooseAnotherFile: "Elegir otro archivo",
     reviewProgress: (reviewed: number, total: number) => `${reviewed} de ${total} revisadas`,
     reviewFolders: "Carpetas y pistas",
-    searchReviewTree: "Buscar carpetas y pistas",
+    searchReviewTree: "Buscar pistas y metadatos",
     reviewSearchMatchCount: (count: number) => `${count} ${count === 1 ? "coincidencia" : "coincidencias"}`,
     noReviewSearchMatches: "Ninguna carpeta o pista coincide.",
     refreshLocalFolders: "Actualizar carpetas locales",

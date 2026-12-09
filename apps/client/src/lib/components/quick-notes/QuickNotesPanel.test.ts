@@ -89,7 +89,7 @@ describe("QuickNotesPanel", () => {
     await vi.waitFor(() => expect(buttonWithText("Groceries")).not.toBeNull());
     buttonWithText("Groceries")?.click();
     expect(getQuickNote).toHaveBeenCalledOnce();
-    buttonWithText("Take a quick note")?.click();
+    buttonWithText("New quick note (")?.click();
     await vi.waitFor(() => expect(document.querySelector('[role="dialog"][aria-label="New quick note"]')).not.toBeNull());
 
     finishRead(note);
@@ -283,7 +283,7 @@ describe("QuickNotesPanel", () => {
     target = document.createElement("div");
     document.body.append(target);
     component = mount(QuickNotesPanel, { target, props: { onClose: vi.fn() } });
-    await vi.waitFor(() => expect(buttonWithText("Take a quick note (Ctrl + N)...")).not.toBeNull());
+    await vi.waitFor(() => expect(buttonWithText("New quick note (Ctrl + N)")).not.toBeNull());
     const field = document.createElement("input");
     document.querySelector("[role='dialog'][aria-modal='true']")?.append(field);
     field.focus();

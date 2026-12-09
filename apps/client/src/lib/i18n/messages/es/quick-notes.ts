@@ -4,7 +4,7 @@ import type { MessageShape } from "../types";
 export const quickNotes = {
   title: "Notas rápidas",
   takeNote: "Crear una nota rápida...",
-  takeNoteWithShortcut: (shortcut: string) => `Crear una nota rápida (${shortcut})...`,
+  takeNoteWithShortcut: (shortcut: string) => `Nueva nota rápida (${shortcut})`,
   search: "Buscar notas rápidas",
   clearSearch: "Borrar búsqueda",
   collection: {

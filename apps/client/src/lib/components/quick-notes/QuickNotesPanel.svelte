@@ -58,7 +58,6 @@
   import QuickNoteTagBar from "./QuickNoteTagBar.svelte";
   import QuickNoteTagPicker from "./QuickNoteTagPicker.svelte";
   import QuickNotesMasonry from "./QuickNotesMasonry.svelte";
-  import { scrollEdgeFadeAction } from "$lib/utils/scroll-edge-fade";
   import { scrollOverflowAction } from "$lib/utils/scroll-overflow";
   import { prefersReducedMotion } from "$lib/utils/smooth-swap";
   import { TOUCH_LONG_PRESS_MS, touchMovedBeyondSlop } from "$lib/utils/touch-hold";
@@ -951,7 +950,7 @@
     </div>
   </header>
 
-  <div data-quick-notes-scroll use:scrollEdgeFadeAction use:scrollOverflowAction class={mobileLayout ? "min-h-0 flex-1 overscroll-contain overflow-y-auto px-3 pb-20 pt-2" : "min-h-0 flex-1 overflow-y-auto scroll-gutter-px-3 pb-3 pt-1.5 sm:scroll-gutter-px-4"} aria-busy={loading}>
+  <div data-quick-notes-scroll use:scrollOverflowAction class={mobileLayout ? "min-h-0 flex-1 overscroll-contain overflow-y-auto px-3 pb-20 pt-2" : "min-h-0 flex-1 overflow-y-auto scroll-gutter-px-3 pb-3 pt-1.5 sm:scroll-gutter-px-4"} aria-busy={loading}>
     {#if renderedCollection === "active"}
       <button
         type="button"

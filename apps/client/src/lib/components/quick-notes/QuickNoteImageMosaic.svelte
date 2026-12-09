@@ -70,7 +70,6 @@
               {#if preview.hidden > 0 && tile.index === lastShown}
                 <span
                   class="absolute inset-0 flex items-center justify-center bg-black/45 text-lg font-semibold text-white"
-                  title={t("quickNotes.images.moreLabel", preview.hidden)}
                 >
                   <span aria-hidden="true">{t("quickNotes.images.more", preview.hidden)}</span>
                   <span class="sr-only">{t("quickNotes.images.moreLabel", preview.hidden)}</span>

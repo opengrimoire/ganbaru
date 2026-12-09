@@ -65,7 +65,7 @@
       <input use:searchInputAction value={search} oninput={(event) => onSearch(event.currentTarget.value)} aria-label={t("music.builder.searchPlaylists")} class="field-bare text-xs" placeholder={t("music.builder.searchPlaylists")} />
     </label>
   {/if}
-  <div class="min-h-0 flex-1 overflow-y-auto p-3" data-music-scrollable="true">
+  <div class="playlist-scroll min-h-0 flex-1 overflow-y-auto p-3" data-music-scrollable="true">
     {#if visible.length === 0}
       <p class="p-4 text-center text-xs text-muted-foreground">{t("music.builder.noPlaylistMatches")}</p>
     {:else}
@@ -99,6 +99,9 @@
 </div>
 
 <style>
+  .playlist-scroll { container-type: inline-size; }
   .playlist-grid { grid-template-columns: repeat(auto-fit, minmax(min(12rem, 100%), 1fr)); }
+  /* Phone widths list playlists in one column so names keep their room. */
+  @container (width < 30rem) { .playlist-grid { grid-template-columns: minmax(0, 1fr); } }
   .playlist-card { align-content: center; }
 </style>

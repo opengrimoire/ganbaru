@@ -221,5 +221,11 @@
     .quick-note-actions:has(:global([aria-expanded="true"])) {
       opacity: 1;
     }
+
+    /* Opening a note hides the actions at once instead of fading them as when the pointer leaves. */
+    :global([data-quick-notes-covered]) .quick-note-card .quick-note-actions {
+      opacity: 0;
+      transition: none;
+    }
   }
 </style>

@@ -102,6 +102,8 @@
   let editorNote = $state<QuickNote | null | undefined>(undefined);
   /** The note being read for the editor; a newer open, or an editor opened meanwhile, drops its result. */
   let openingNote: symbol | null = null;
+  /** Whether a note picked to open is still being read, during which its card already gives way to the editor. */
+  let readingNote = $state(false);
   /** The notes waiting for confirmation of their permanent deletion. */
   let deleteTargets = $state<QuickNote[]>([]);
   let deleteTagTarget = $state<QuickNoteTag | null>(null);
@@ -650,6 +652,7 @@
   async function openNote(note: QuickNote): Promise<void> {
     const request = Symbol("open quick note");
     openingNote = request;
+    readingNote = true;
     loadError = "";
     try {
       const opened = await getQuickNote(note.id);
@@ -659,6 +662,8 @@
       if (openingNote !== request) return;
       console.warn("Quick note could not be opened:", error);
       loadError = userErrorMessage(error, t("quickNotes.openFailed"));
+    } finally {
+      if (openingNote === request) readingNote = false;
     }
   }
 
@@ -834,6 +839,7 @@
   aria-label={t("quickNotes.title")}
   aria-hidden={childOverlayOpen ? "true" : undefined}
   inert={childOverlayOpen}
+  data-quick-notes-covered={childOverlayOpen || readingNote || undefined}
   tabindex="-1"
   data-app-shortcuts="ignore"
 >

@@ -6,6 +6,7 @@
   import ChevronRight from "@lucide/svelte/icons/chevron-right";
   import Disc3 from "@lucide/svelte/icons/disc-3";
   import Eye from "@lucide/svelte/icons/eye";
+  import EyeOff from "@lucide/svelte/icons/eye-off";
   import ListPlus from "@lucide/svelte/icons/list-plus";
   import LoaderCircle from "@lucide/svelte/icons/loader-circle";
   import Pencil from "@lucide/svelte/icons/pencil";
@@ -14,7 +15,6 @@
   import Play from "@lucide/svelte/icons/play";
   import Slash from "@lucide/svelte/icons/slash";
   import TriangleAlert from "@lucide/svelte/icons/triangle-alert";
-  import X from "@lucide/svelte/icons/x";
   import ConfirmDialog from "$lib/components/ui/ConfirmDialog.svelte";
   import IconPicker from "$lib/components/icon-picker/IconPicker.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
@@ -168,7 +168,7 @@
     : null);
   const item = $derived(library.selectedItem ?? initialReviewItem);
   const ignoreActive = $derived(selectionMode ? selectionAllIgnored : item?.reviewState === "ignored");
-  const ignoreActionLabel = $derived(ignoreActive ? t("music.builder.stopIgnoring") : t("music.builder.ignore"));
+  const ignoreActionLabel = $derived(ignoreActive ? t("music.builder.ignoreOn") : t("music.builder.ignoreOff"));
   const detail = $derived(inspector.detail?.item.id === item?.id ? inspector.detail : null);
   const unboundRootId = $derived(item && itemBindingProblem(item, sources.bindings) === "unbound" ? item.localRootId : null);
   const checkedIds = $derived(new Set(detail?.memberships.map((membership) => membership.playlistId) ?? []));
@@ -570,8 +570,8 @@
             onclick={toggleIgnore}
             disabled={!selectionCanIgnore || bulk.saving || preparingNext}
             class="review-toolbar-action inline-flex h-8 items-center gap-1.5 rounded-md px-2 text-[0.65rem] text-foreground hover:bg-secondary disabled:cursor-not-allowed disabled:text-muted-foreground disabled:hover:bg-transparent"
-            aria-label={ignoreActionLabel}
-          >{#if ignoreActive}<Eye size={13} />{:else}<X size={13} />{/if}{ignoreActionLabel}</button>
+            aria-pressed={ignoreActive}
+          >{#if ignoreActive}<EyeOff size={13} />{:else}<Eye size={13} />{/if}{ignoreActionLabel}</button>
         {:else}
           <button type="button" onclick={() => onAutoplayChange(!autoplay)} aria-pressed={autoplay} class="review-toolbar-action inline-flex h-8 items-center gap-1.5 rounded-md px-2 text-[0.65rem] text-foreground transition-colors hover:bg-secondary">
             {#if autoplay}
@@ -581,7 +581,7 @@
             {/if}
             {autoplay ? t("music.builder.reviewAutoplayOn") : t("music.builder.reviewAutoplayOff")}
           </button>
-          <button type="button" onclick={toggleIgnore} disabled={!detail || review.actionBusy || preparingNext} class="review-toolbar-action inline-flex h-8 items-center gap-1.5 rounded-md px-2 text-[0.65rem] text-foreground hover:bg-secondary">{#if ignoreActive}<Eye size={13} />{:else}<X size={13} />{/if}{ignoreActionLabel}</button>
+          <button type="button" onclick={toggleIgnore} aria-pressed={ignoreActive} disabled={!detail || review.actionBusy || preparingNext} class="review-toolbar-action inline-flex h-8 items-center gap-1.5 rounded-md px-2 text-[0.65rem] text-foreground hover:bg-secondary">{#if ignoreActive}<EyeOff size={13} />{:else}<Eye size={13} />{/if}{ignoreActionLabel}</button>
         {/if}
       </div>
     </div>

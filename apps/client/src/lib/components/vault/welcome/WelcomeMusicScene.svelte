@@ -48,7 +48,7 @@
   import SlidersHorizontal from "@lucide/svelte/icons/sliders-horizontal";
   import Users from "@lucide/svelte/icons/users";
   import Volume2 from "@lucide/svelte/icons/volume-2";
-  import X from "@lucide/svelte/icons/x";
+  import Eye from "@lucide/svelte/icons/eye";
   import MusicPlaylistIcon from "$lib/components/music/builder/MusicPlaylistIcon.svelte";
   import PomodoroProgressRing from "$lib/components/pomodoro/PomodoroProgressRing.svelte";
   import WelcomeCursor from "$lib/components/vault/welcome/WelcomeCursor.svelte";
@@ -735,7 +735,7 @@
                       </span>
                       <span class="flex shrink-0 flex-nowrap items-center justify-end gap-x-0.5">
                         <span class="inline-flex h-8 items-center gap-1 rounded-md px-1.5 text-[0.65rem] text-foreground"><PlayIcon size={13} />{t("music.builder.reviewAutoplayOn")}</span>
-                        <span class="inline-flex h-8 items-center gap-1 rounded-md px-1.5 text-[0.65rem] text-foreground"><X size={13} />{t("music.builder.ignore")}</span>
+                        <span class="inline-flex h-8 items-center gap-1 rounded-md px-1.5 text-[0.65rem] text-foreground"><Eye size={13} />{t("music.builder.ignoreOff")}</span>
                       </span>
                     </div>
 

@@ -343,19 +343,4 @@
     <div style={`height: ${windowed.bottomSpacer}px`} aria-hidden="true"></div>
   </div>
 
-</section>
-
-<style>
-  .review-tree {
-    grid-column: 1;
-    min-height: 0;
-  }
-
-  @container (width < 620px) {
-    .review-tree {
-      min-height: 12rem;
-      flex: 0 0 42%;
-      border-bottom: 1px solid color-mix(in srgb, var(--border) 46%, transparent);
-    }
-  }
 </style>

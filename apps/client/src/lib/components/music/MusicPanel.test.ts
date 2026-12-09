@@ -122,6 +122,23 @@ describe("MusicPanel", () => {
     expect(onClose).toHaveBeenCalledOnce();
   });
 
+  it("keeps view shortcuts behind it inactive only while it is visible", async () => {
+    vi.stubGlobal("ResizeObserver", ResizeObserverStub);
+    target = document.createElement("div");
+    document.body.append(target);
+    const { default: MusicPanel } = await import("./MusicPanel.svelte");
+    const { isAppKeyboardIsolated } = await import("$lib/modal-focus");
+
+    component = mount(MusicPanel, { target, props: { onClose: vi.fn() } });
+    await tick();
+    expect(isAppKeyboardIsolated()).toBe(true);
+
+    await unmount(component);
+    component = mount(MusicPanel, { target, props: { onClose: vi.fn(), visible: false } });
+    await tick();
+    expect(isAppKeyboardIsolated()).toBe(false);
+  });
+
   it("uses a square playlist launcher and no close button in the mobile player", async () => {
     vi.stubGlobal("ResizeObserver", ResizeObserverStub);
     target = document.createElement("div");

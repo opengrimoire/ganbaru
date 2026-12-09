@@ -166,6 +166,8 @@
   const panelClass = $derived(mobileLayout
     ? "quick-notes-sheet surface-dialog pointer-events-auto relative flex h-full w-full flex-col overflow-hidden rounded-t-sheet rounded-b-none border-x-0 border-b-0 text-foreground outline-none"
     : "surface-dialog fixed right-2 z-50 flex w-[min(760px,calc(100vw-1rem))] flex-col overflow-hidden text-foreground outline-none");
+  /** Share of the screen the phone sheet shows at its peek, matching the Calendar event panel. */
+  const QUICK_NOTES_SHEET_PEEK_RATIO = 1 / 3;
   /**
    * The phone sheet rests at full height or at a peek, follows drags on its header and on the list while it is
    * scrolled to the top, and closes when swiped down past the peek.
@@ -173,11 +175,12 @@
   const sheet = new DraggableSheetController({
     sheet: () => (mobileLayout ? panel ?? undefined : undefined),
     startFull: () => true,
+    peekRatio: QUICK_NOTES_SHEET_PEEK_RATIO,
     fillArea: () => true,
     onClose: () => onClose(),
   });
   const panelStyle = $derived(mobileLayout
-    ? `transform:translate3d(0, ${sheet.offset}, 0);background-color:var(--cal-bg);--sheet-hidden:${sheet.restingHiddenHeight}px;`
+    ? `transform:translate3d(0, ${sheet.offset}, 0);padding-top:var(--safe-area-top);background-color:var(--cal-bg);--sheet-hidden:${sheet.restingHiddenHeight}px;`
     : "top: calc(var(--titlebar-h) + 4px); height: min(680px, calc(100dvh - var(--titlebar-h) - 12px)); background-color: var(--cal-bg);");
 
   /** Whether the sheet animates: not under reduced motion, and not where the element cannot animate, such as tests. */
@@ -905,8 +908,8 @@
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <!-- svelte-ignore a11y_click_events_have_key_events -->
 <div class="fixed inset-0 z-40" onclick={(event) => { if (event.target === event.currentTarget) onClose(); }}></div>
-<!-- On phones the sheet slides inside a still frame below the top bar that clips the part resting under the screen edge; desktop has no frame. -->
-<div class={mobileLayout ? "pointer-events-none fixed z-50 overflow-clip" : "contents"} style={mobileLayout ? "left:var(--visual-viewport-offset-left);top:calc(var(--visual-viewport-offset-top) + var(--safe-area-top) + var(--mobile-topbar-h) + 0.25rem);width:var(--visual-viewport-width);height:calc(var(--visual-viewport-height) - var(--safe-area-top) - var(--mobile-topbar-h) - 0.25rem);" : undefined}>
+<!-- On phones the sheet slides inside a still frame over the whole screen that clips the part resting under the screen edge; desktop has no frame. -->
+<div class={mobileLayout ? "pointer-events-none fixed z-50 overflow-clip" : "contents"} style={mobileLayout ? "left:var(--visual-viewport-offset-left);top:var(--visual-viewport-offset-top);width:var(--visual-viewport-width);height:var(--visual-viewport-height);" : undefined}>
 <div
   bind:this={panel}
   class={cn(panelClass, mobileLayout && sheet.animated && "transition-transform duration-280 ease-[cubic-bezier(0.2,0.8,0.2,1)] motion-reduce:transition-none")}
@@ -923,7 +926,7 @@
 >
   {#if mobileLayout}
     <!-- The grabber floats over the top edge, centered on the sheet, so it takes no row of its own. -->
-    <div class="pointer-events-none absolute inset-x-0 top-1.5 flex justify-center" aria-hidden="true"><div class="h-0.5 w-9 rounded-full bg-foreground/50"></div></div>
+    <div class="pointer-events-none absolute inset-x-0 top-[calc(var(--safe-area-top)+0.375rem)] flex justify-center" aria-hidden="true"><div class="h-0.5 w-9 rounded-full bg-foreground/50"></div></div>
   {/if}
   <header class={mobileLayout ? "shrink-0 px-3 pb-2 pt-1" : "shrink-0 px-3 pb-1.5 pt-3 sm:px-4"}>
     {#snippet tagBar()}
@@ -948,7 +951,7 @@
     {/snippet}
     <div class={mobileLayout ? "flex min-w-0 flex-col gap-1" : "flex min-w-0 items-center gap-1"}>
       {#if !mobileLayout}{@render tagBar()}{/if}
-      <div class={mobileLayout ? "flex min-h-12 w-full min-w-0 items-center gap-1" : "ml-auto flex shrink-0 items-center gap-1"} role="group" aria-label={t("quickNotes.title")}>
+      <div class={mobileLayout ? "flex min-h-12 w-full min-w-0 items-center justify-center gap-1" : "ml-auto flex shrink-0 items-center gap-1"} role="group" aria-label={t("quickNotes.title")}>
         {#if !namingTag && searchOpen}
           <div class={mobileLayout ? "relative min-w-0 flex-1" : "relative w-24 sm:w-48"}>
             <Search class={mobileLayout ? "pointer-events-none absolute left-3 top-1/2 size-5 -translate-y-1/2 text-muted-foreground" : "pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground"} strokeWidth={1.5} />

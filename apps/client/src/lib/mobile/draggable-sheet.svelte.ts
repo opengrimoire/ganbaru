@@ -29,6 +29,8 @@ export interface DraggableSheetOptions {
    * of fitting the content.
    */
   fillArea?: () => boolean;
+  /** Share of the area the peek shows, {@link DRAGGABLE_SHEET_PEEK_RATIO} when left out. */
+  peekRatio?: number;
   onClose: () => void;
 }
 
@@ -49,11 +51,15 @@ interface SheetDrag {
 
 /**
  * Return the detent heights of a sheet whose area is `area` tall and whose content needs `natural` pixels: the full
- * height fits the content within the area, and the peek shows {@link DRAGGABLE_SHEET_PEEK_RATIO} of the area at most.
+ * height fits the content within the area, and the peek shows `peekRatio` of the area at most.
  */
-export function draggableSheetHeights(area: number, natural: number): BottomSheetHeights {
+export function draggableSheetHeights(
+  area: number,
+  natural: number,
+  peekRatio: number = DRAGGABLE_SHEET_PEEK_RATIO,
+): BottomSheetHeights {
   const full = Math.min(Math.max(0, area), Math.max(0, natural));
-  return bottomSheetHeights(full, 0, Math.min(full, area * DRAGGABLE_SHEET_PEEK_RATIO));
+  return bottomSheetHeights(full, 0, Math.min(full, area * peekRatio));
 }
 
 /** Return whether `element` scrolls on its own in the direction a finger moving `deltaY` would scroll it. */
@@ -88,7 +94,7 @@ export class DraggableSheetController {
   private natural = $state(0);
   private gesture: SheetGesture | null = null;
 
-  heights: BottomSheetHeights = $derived(draggableSheetHeights(this.area, this.natural));
+  heights: BottomSheetHeights = $derived(draggableSheetHeights(this.area, this.natural, this.options.peekRatio));
 
   constructor(private readonly options: DraggableSheetOptions) {
     if (options.startFull()) this.detent = "full";

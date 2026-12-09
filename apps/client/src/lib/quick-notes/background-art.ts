@@ -30,8 +30,12 @@ export const QUICK_NOTE_BACKGROUND_VIEW = { width: 400, height: 300 } as const;
  */
 export const QUICK_NOTE_BACKGROUND_MAX_DEPTH = 0.65;
 
-/** Left edge that ground and patterns reach, far past the box, so a note wider than the scene stays filled. */
-const FAR_LEFT = -1600;
+/**
+ * Left edge that ground and patterns reach, far past the box, so a note wider than the scene stays filled. A short
+ * note shrinks the scene to a fraction of its width, so this reaches across a wide, single-line box such as the
+ * composer above the notes.
+ */
+const FAR_LEFT = -6400;
 const RIGHT = QUICK_NOTE_BACKGROUND_VIEW.width;
 const BOTTOM = QUICK_NOTE_BACKGROUND_VIEW.height;
 

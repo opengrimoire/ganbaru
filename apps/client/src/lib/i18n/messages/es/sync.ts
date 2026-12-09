@@ -33,6 +33,10 @@ export const sync = {
     `${count} ${count === 1 ? "cambio viene" : "cambios vienen"} de una estructura de datos más reciente. Actualiza Ganbaru en este dispositivo.`,
   warnings: {
     heading: "Advertencias",
+    updateNeeded: "Actualización necesaria",
+    deviceUpdateNeeded: (device: string) => `Actualización necesaria en ${device}`,
+    serverUpdateNeeded: "Actualización del servidor necesaria",
+    relayUpdateNeeded: "Actualización del relé necesaria",
     newer: {
       enrolledDevice: "Uno de tus dispositivos usa una versión más reciente",
       anchorServer: "Tu servidor ancla usa una versión más reciente",
@@ -42,7 +46,7 @@ export const sync = {
     heldNewerManifest: (count: number) =>
       `${count} ${count === 1 ? "cambio viene" : "cambios vienen"} de una estructura de datos más reciente`,
     older: "Usa una versión anterior a la de este dispositivo",
-    invalid: "Se rechazaron algunos cambios",
+    invalid: "Cambios rechazados",
   },
   versions: {
     thisDevice: "Este dispositivo necesita una actualización",

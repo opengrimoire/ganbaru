@@ -1135,20 +1135,6 @@ import RefreshCwOff from "@lucide/svelte/icons/refresh-cw-off";
       <Loading layout="fill" label={t("settings.data.loadingFolder")} />
     {/if}
   {:else if status}
-    {#if presentation === "control" && warnings.length > 0}
-      <div class="flex flex-col gap-2 px-2 py-1.5">
-        <h3 class="text-panel-detail font-semibold text-muted-foreground">{t("sync.warnings.heading")}</h3>
-        {#each warnings as warning (warning.key)}
-          <div class={cn("flex items-center gap-2.5", platform === "android" && "min-h-12")}>
-            <SyncWarningAvatar label={warning.title} />
-            <span class="min-w-0 flex-1">
-              <span class="block font-medium text-foreground">{warning.title}</span>
-              <span class="block text-panel-detail text-muted-foreground">{warning.detail}</span>
-            </span>
-          </div>
-        {/each}
-      </div>
-    {/if}
     {#if presentation === "settings" && syncing && sync.status.state !== "off"}
       <SwitchField
         label={t("sync.pause")}
@@ -1231,6 +1217,20 @@ import RefreshCwOff from "@lucide/svelte/icons/refresh-cw-off";
             <p class={cn("text-muted-foreground", platform === "android" && "flex min-h-12 items-center")}>{t("syncDevices.noDevices")}</p>
           {/if}
         </div>
+        {#if warnings.length > 0}
+        <div class="flex flex-col gap-2 px-2 py-1.5">
+          <h3 class="text-panel-detail font-semibold text-muted-foreground">{t("sync.warnings.heading")}</h3>
+          {#each warnings as warning (warning.key)}
+            <div class={cn("flex items-center gap-2.5", platform === "android" && "min-h-12")}>
+              <SyncWarningAvatar label={warning.title} />
+              <span class="min-w-0 flex-1">
+                <span class="block font-medium text-foreground">{warning.title}</span>
+                <span class="block text-panel-detail text-muted-foreground">{warning.detail}</span>
+              </span>
+            </div>
+          {/each}
+        </div>
+      {/if}
       {:else if shownDevices.length > 0 && presentation !== "onboarding"}
         {#each shownDevices as device (device.deviceId)}
           {@const name = enrolledDeviceName(device)}

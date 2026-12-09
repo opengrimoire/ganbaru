@@ -280,7 +280,7 @@ export interface SyncWarning {
  */
 export function syncWarnings(t: Translate, status: SyncStatusView): SyncWarning[] {
   const versions = status.versions;
-  const thisDevice = t("sync.versions.thisDevice");
+  const thisDevice = t("sync.warnings.updateNeeded");
   const warnings: SyncWarning[] = versions.thisDevice
     .filter((source) => source !== "heldOperations")
     .map((source) => ({ key: `newer-${source}`, title: thisDevice, detail: t(`sync.warnings.newer.${source}`) }));
@@ -296,13 +296,13 @@ export function syncWarnings(t: Translate, status: SyncStatusView): SyncWarning[
   }
   for (const device of versions.olderDevices) {
     const name = syncDeviceName(device, t("sync.recovery.thisDevice"), t("sync.recovery.otherDevice"));
-    warnings.push({ key: `older-${device.deviceId}`, title: t("sync.versions.device", name), detail: t("sync.warnings.older") });
+    warnings.push({ key: `older-${device.deviceId}`, title: t("sync.warnings.deviceUpdateNeeded", name), detail: t("sync.warnings.older") });
   }
   if (versions.serverNeedsUpdate) {
-    warnings.push({ key: "older-server", title: t("sync.versions.server"), detail: t("sync.warnings.older") });
+    warnings.push({ key: "older-server", title: t("sync.warnings.serverUpdateNeeded"), detail: t("sync.warnings.older") });
   }
   if (versions.relayNeedsUpdate) {
-    warnings.push({ key: "older-relay", title: t("sync.versions.relay"), detail: t("sync.warnings.older") });
+    warnings.push({ key: "older-relay", title: t("sync.warnings.relayUpdateNeeded"), detail: t("sync.warnings.older") });
   }
   if (status.held.invalid > 0) {
     warnings.push({ key: "held-invalid", title: t("sync.warnings.invalid"), detail: t("sync.heldInvalid", status.held.invalid) });

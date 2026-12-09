@@ -418,11 +418,11 @@ describe("sync version problems", () => {
       versions: { thisDevice: ["anchorServer", "heldOperations"], olderDevices: [desk], serverNeedsUpdate: false, relayNeedsUpdate: true },
     });
     expect(syncWarnings(t, view).map(({ title, detail }) => [title, detail])).toEqual([
-      ["This device needs an update", "Your anchor server runs a newer version"],
-      ["This device needs an update", "44 changes come from a newer data layout"],
-      ["Desk needs an update", "It runs an older version than this device"],
-      ["Your relay needs an update", "It runs an older version than this device"],
-      ["Some changes were rejected", "1 change was rejected because it was invalid"],
+      ["Update needed", "Your anchor server runs a newer version"],
+      ["Update needed", "44 changes come from a newer data layout"],
+      ["Update needed on Desk", "It runs an older version than this device"],
+      ["Relay update needed", "It runs an older version than this device"],
+      ["Rejected changes", "1 change was rejected because it was invalid"],
     ]);
     expect(syncWarnings(t, status({}))).toEqual([]);
   });

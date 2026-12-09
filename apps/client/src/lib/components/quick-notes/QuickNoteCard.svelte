@@ -163,29 +163,38 @@
     {/if}
   </button>
   {#if !mobileLayout}
-    <div class={["quick-note-actions flex min-h-9 cursor-default items-center gap-0.5 px-2 pb-1.5", selecting && "invisible"]} role="toolbar" data-quick-note-no-drag inert={selecting}>
-      {#if collection === "active"}
-        <button class={actionClass} type="button" aria-label={note.pinned ? t("quickNotes.action.unpin") : t("quickNotes.action.pin")} title={note.pinned ? t("quickNotes.action.unpin") : t("quickNotes.action.pin")} onclick={() => onPin(!note.pinned)}>
-          {#if note.pinned}<PinOff class="size-3.5" strokeWidth={1.5} />{:else}<Pin class="size-3.5" strokeWidth={1.5} />{/if}
-        </button>
-      {/if}
-      {#if collection !== "trash"}
-        <QuickNoteColorPicker color={note.color} background={note.background} {theme} onSelect={onColor} onSelectBackground={onBackground} buttonClass={actionClass} />
-        <QuickNoteTagPicker tagId={note.tagId} {tags} {theme} defaultColor={untaggedColor} onSelect={onTag} onCreate={onCreateTag} buttonClass={actionClass} />
-        <button class={actionClass} type="button" aria-label={collection === "archive" ? t("quickNotes.action.unarchive") : t("quickNotes.action.archive")} title={collection === "archive" ? t("quickNotes.action.unarchive") : t("quickNotes.action.archive")} onclick={collection === "archive" ? onUnarchive : onArchive}>
-          {#if collection === "archive"}<ArchiveRestore class="size-3.5" strokeWidth={1.5} />{:else}<Archive class="size-3.5" strokeWidth={1.5} />{/if}
-        </button>
-        <button class={actionClass} type="button" aria-label={t("quickNotes.action.trash")} title={t("quickNotes.action.trash")} onclick={onTrash}>
-          <Trash2 class="size-3.5" strokeWidth={1.5} />
-        </button>
-      {:else}
-        <button class={actionClass} type="button" aria-label={t("quickNotes.action.restore")} title={t("quickNotes.action.restore")} onclick={onRestore}>
-          <RotateCcw class="size-3.5" strokeWidth={1.5} />
-        </button>
-        <button class={actionClass} type="button" aria-label={t("quickNotes.action.deletePermanently")} title={t("quickNotes.action.deletePermanently")} onclick={onDelete}>
-          <Trash2 class="size-3.5" strokeWidth={1.5} />
-        </button>
-      {/if}
+    <!-- The row's empty space belongs to the card: a click there opens the note and a press there drags it, as above the row.
+      Keyboard users open the note from the card's own button. -->
+    <!-- svelte-ignore a11y_click_events_have_key_events, a11y_interactive_supports_focus -->
+    <div
+      class={["quick-note-actions flex min-h-9 items-center gap-0.5 px-2 pb-1.5", selecting && "pointer-events-none invisible"]}
+      role="toolbar"
+      onclick={(event) => { if (event.target === event.currentTarget) onOpen(); }}
+    >
+      <span class="contents" data-quick-note-no-drag>
+        {#if collection === "active"}
+          <button class={actionClass} type="button" aria-label={note.pinned ? t("quickNotes.action.unpin") : t("quickNotes.action.pin")} title={note.pinned ? t("quickNotes.action.unpin") : t("quickNotes.action.pin")} onclick={() => onPin(!note.pinned)}>
+            {#if note.pinned}<PinOff class="size-3.5" strokeWidth={1.5} />{:else}<Pin class="size-3.5" strokeWidth={1.5} />{/if}
+          </button>
+        {/if}
+        {#if collection !== "trash"}
+          <QuickNoteColorPicker color={note.color} background={note.background} {theme} onSelect={onColor} onSelectBackground={onBackground} buttonClass={actionClass} />
+          <QuickNoteTagPicker tagId={note.tagId} {tags} {theme} defaultColor={untaggedColor} onSelect={onTag} onCreate={onCreateTag} buttonClass={actionClass} />
+          <button class={actionClass} type="button" aria-label={collection === "archive" ? t("quickNotes.action.unarchive") : t("quickNotes.action.archive")} title={collection === "archive" ? t("quickNotes.action.unarchive") : t("quickNotes.action.archive")} onclick={collection === "archive" ? onUnarchive : onArchive}>
+            {#if collection === "archive"}<ArchiveRestore class="size-3.5" strokeWidth={1.5} />{:else}<Archive class="size-3.5" strokeWidth={1.5} />{/if}
+          </button>
+          <button class={actionClass} type="button" aria-label={t("quickNotes.action.trash")} title={t("quickNotes.action.trash")} onclick={onTrash}>
+            <Trash2 class="size-3.5" strokeWidth={1.5} />
+          </button>
+        {:else}
+          <button class={actionClass} type="button" aria-label={t("quickNotes.action.restore")} title={t("quickNotes.action.restore")} onclick={onRestore}>
+            <RotateCcw class="size-3.5" strokeWidth={1.5} />
+          </button>
+          <button class={actionClass} type="button" aria-label={t("quickNotes.action.deletePermanently")} title={t("quickNotes.action.deletePermanently")} onclick={onDelete}>
+            <Trash2 class="size-3.5" strokeWidth={1.5} />
+          </button>
+        {/if}
+      </span>
     </div>
   {/if}
 </article>

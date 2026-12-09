@@ -81,6 +81,7 @@
   import MusicPlaylistManager from "$lib/components/music/builder/MusicPlaylistManager.svelte";
   import MusicSoundscapeBuilder from "$lib/components/music/soundscape/MusicSoundscapeBuilder.svelte";
   import MusicPlaylistDialog from "$lib/components/music/builder/MusicPlaylistDialog.svelte";
+  import MusicPlaylistCreateForm from "$lib/components/music/builder/MusicPlaylistCreateForm.svelte";
   import MusicInterchangeDialog from "$lib/components/music/builder/MusicInterchangeDialog.svelte";
   import type { MusicBuilderInitialAction } from "$lib/music/builder/loader";
   import { musicIssueGroup } from "$lib/music/library/issue-presentation";
@@ -148,7 +149,9 @@
 
   let repairItemId = $state<string | null>(null);
   let pendingRefreshPlan = $state<MusicSourceRefreshPlan | null>(null);
-  let playlistSurface = $state<"create" | "edit" | "duplicate" | "delete" | null>(null);
+  let playlistSurface = $state<"edit" | "duplicate" | "delete" | null>(null);
+  const DEFAULT_NEW_PLAYLIST_ICON = "lucide:list-music";
+  let playlistCreate = $state({ open: false, name: "", icon: DEFAULT_NEW_PLAYLIST_ICON });
   let playlistSurfaceReturnsToCurrentView = $state(false);
   let playlistSurfaceTargetId = $state<string | null>(null);
   let reviewAutoplay = $state(parseMusicReviewAutoplay(getConfigKey<unknown>("music.review.autoplay", undefined)));
@@ -347,7 +350,7 @@
   $effect(() => {
     const action = initialAction;
     if (!action || !library.vaultId || builderInitializing) return;
-    if (action === "new-playlist") playlistSurface = "create";
+    if (action === "new-playlist") createPlaylistFromWorkspace();
     else if (action === "open-playlists") void navigateNow({ kind: "playlists" });
     else if (action === "open-review") void navigateNow({ kind: "review" });
     else if (action.kind === "open-review-item") void openReviewItem(action.itemId);
@@ -487,11 +490,28 @@
     }
   }
 
+  /** Opens the inline create form at the top of the Playlists view. */
   function createPlaylistFromWorkspace(): void {
-    playlist.clear();
-    playlistSurfaceReturnsToCurrentView = true;
-    playlistSurfaceTargetId = null;
-    playlistSurface = "create";
+    playlist.error = null;
+    playlistCreate = { open: true, name: "", icon: DEFAULT_NEW_PLAYLIST_ICON };
+    if (destination.kind !== "playlists") void navigateNow({ kind: "playlists" });
+  }
+
+  function closePlaylistCreate(): void {
+    playlistCreate = { open: false, name: "", icon: DEFAULT_NEW_PLAYLIST_ICON };
+    playlist.error = null;
+  }
+
+  async function submitPlaylistCreate(): Promise<void> {
+    const playlistId = await playlist.create({
+      name: playlistCreate.name,
+      icon: playlistCreate.icon,
+      shuffleEnabled: true,
+      mixEnabled: false,
+      repeatMode: "all",
+      intendedUses: [],
+    });
+    if (playlistId) closePlaylistCreate();
   }
 
   function closeSourceSurface(): void {
@@ -1156,12 +1176,13 @@
       {:else if destination.kind === "playlists"}
         <div class="min-h-0 flex-1 overflow-y-auto p-3" data-music-scrollable="true">
           <div class="mb-3 flex flex-wrap items-center gap-2">
-            <button type="button" onclick={createPlaylistFromWorkspace} class="toolbar-primary"><Plus size={13} />{t("music.builder.newPlaylist")}</button>
+            <button type="button" onclick={createPlaylistFromWorkspace} disabled={playlistCreate.open} class="toolbar-primary"><Plus size={13} />{t("music.builder.newPlaylist")}</button>
             <div class="ml-auto flex items-center gap-2">
               <button type="button" onclick={() => interchange.show("import")} class="toolbar-secondary"><Upload size={13} />{t("music.builder.importPlaylists")}</button>
               <button type="button" onclick={() => interchange.show("export", null)} disabled={library.playlistSummaries.length === 0} class="toolbar-secondary"><Download size={13} />{t("music.builder.exportPlaylists")}</button>
             </div>
           </div>
+          {#if playlistCreate.open}<MusicPlaylistCreateForm class="mb-3 max-w-md" bind:name={playlistCreate.name} bind:icon={playlistCreate.icon} busy={playlist.saving} error={playlist.error} onSubmit={() => { void submitPlaylistCreate(); }} onCancel={closePlaylistCreate} />{/if}
           <MusicPlaylistManager playlists={library.playlistSummaries} onOpen={(playlistId) => navigate({ kind: "playlist", playlistId })} onEdit={(playlistId) => { void openPlaylistManagementSurface(playlistId, "edit"); }} onDelete={(playlistId) => { void openPlaylistManagementSurface(playlistId, "delete"); }} onReorder={reorderPlaylistSummaries} showHeader={false} />
         </div>
       {:else if destination.kind === "playlist"}

@@ -525,14 +525,14 @@
           <strong class="block truncate text-panel font-semibold">{playlistName}</strong>
           <span class="mt-0.5 block text-panel-detail tabular-nums text-muted-foreground">{t("music.tracks", playlist.totalCount)}</span>
         </span>
-        {#if onOpen}<button type="button" class="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-muted-foreground hover:bg-accent hover:text-foreground" onclick={() => onOpen(playlist.id)} aria-label={t("music.builder.openNamedPlaylist", playlistName)} title={t("music.builder.openNamedPlaylist", playlistName)} disabled={saving} data-playlist-open={playlist.id}><Eye size={14} /></button>{/if}
+        <span class="flex shrink-0 items-center">{#if onOpen}<button type="button" class="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-muted-foreground hover:bg-accent hover:text-foreground" onclick={() => onOpen(playlist.id)} aria-label={t("music.builder.openNamedPlaylist", playlistName)} title={t("music.builder.openNamedPlaylist", playlistName)} disabled={saving} data-playlist-open={playlist.id}><Eye size={14} /></button>{/if}
         {#if protectedPlaylist}
           <button type="button" class="grid h-8 w-8 shrink-0 cursor-not-allowed place-items-center rounded-lg text-muted-foreground opacity-35" aria-disabled="true" aria-label={t("music.builder.defaultPlaylistEditProtected")} title={t("music.builder.defaultPlaylistEditProtected")}><Pencil size={14} /></button>
           <button type="button" class="grid h-8 w-8 shrink-0 cursor-not-allowed place-items-center rounded-lg text-muted-foreground opacity-35" aria-disabled="true" aria-label={t("music.builder.defaultPlaylistDeleteProtected")} title={t("music.builder.defaultPlaylistDeleteProtected")}><Trash2 size={14} /></button>
         {:else}
           <button type="button" class="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-muted-foreground hover:bg-accent hover:text-foreground" onclick={() => onEdit(playlist.id)} aria-label={t("music.builder.editNamedPlaylist", playlistName)} title={t("music.builder.editNamedPlaylist", playlistName)} disabled={saving}><Pencil size={14} /></button>
           <button type="button" class="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-muted-foreground hover:bg-destructive/10 hover:text-destructive" onclick={() => onDelete(playlist.id)} aria-label={t("music.builder.deleteNamedPlaylist", playlistName)} title={t("music.builder.deleteNamedPlaylist", playlistName)} disabled={saving}><Trash2 size={14} /></button>
-        {/if}
+        {/if}</span>
       </div>
     </div>
   {/each}

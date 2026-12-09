@@ -1305,7 +1305,8 @@
       <!-- Images, title, and body scroll together, so the images sit at the top of the note like on its card. -->
       <div bind:this={scroller} use:scrollEdgeFadeAction class="flex min-h-0 flex-1 flex-col overflow-y-auto">
         {#if images.length > 0}
-          <div class={mobileLayout ? "mx-auto w-full max-w-3xl shrink-0" : "shrink-0"}>
+          <!-- The images keep the text's inset from the note edges. -->
+          <div class={mobileLayout ? "mx-auto w-full max-w-3xl shrink-0 px-5 pt-2" : "shrink-0 px-4 pt-4 sm:px-5 sm:pt-5"}>
             <QuickNoteImageMosaic
               {images}
               variant="editor"

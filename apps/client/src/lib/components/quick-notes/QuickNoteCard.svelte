@@ -108,7 +108,10 @@
     onkeydown={reorderable ? handleReorderKeydown : undefined}
   >
     {#if note.images.length > 0}
-      <QuickNoteImageMosaic images={note.images} variant="preview" />
+      <!-- The images keep the text's inset from the card edges. -->
+      <span class={`block px-3.5 pt-3 ${hasText ? "" : mobileLayout ? "pb-3" : "pb-2"}`}>
+        <QuickNoteImageMosaic images={note.images} variant="preview" />
+      </span>
     {/if}
     {#if hasText}
       <span class={`block px-3.5 pt-3 ${mobileLayout ? "pb-3" : "pb-2"}`}>

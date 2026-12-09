@@ -28,7 +28,7 @@ The release candidate must pass:
 - Offline launch and behavior for the promised local feature set.
 - Process death, Activity recreation, reboot, package replacement, clock, and timezone recovery.
 - Notification, alarm, foreground-service, Music, and anti-distraction special-access grant, denial, revocation, and recovery.
-- Compact, wide, portrait, landscape, keyboard, cutout, gesture navigation, and system Back behavior.
+- Compact, wide, phone portrait lock, tablet landscape, keyboard, cutout, gesture navigation, and system Back behavior.
 - Minified WebView bridge and capability operation.
 - No desktop-only providers, binaries, capabilities, or assets in the artifact.
 - Store-policy review for Accessibility and other declared special access.

@@ -3,6 +3,8 @@ package org.opengrimoire.ganbaru
 import android.animation.ValueAnimator
 import android.app.UiModeManager
 import android.content.Context
+import android.content.pm.ActivityInfo
+import android.content.res.Configuration
 import android.database.ContentObserver
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
@@ -37,6 +39,9 @@ private const val NIGHT_MODE_KEY = "night_mode"
 
 /** Content canvas (`--cal-bg`) of the default dark theme, painted until the page reports the active theme. */
 private const val DEFAULT_WINDOW_BACKGROUND = 0xFF1F2023.toInt()
+
+/** Smallest screen width, in dp, from which a device counts as a tablet and may rotate; phones stay in portrait. */
+private const val TABLET_SMALLEST_WIDTH_DP = 600
 
 private class AndroidInsetsBridge(displayDensity: Float) {
   private val density = displayDensity.takeIf { it.isFinite() && it > 0f } ?: 1f
@@ -242,6 +247,25 @@ class MainActivity : TauriActivity() {
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
     window.setBackgroundDrawable(ColorDrawable(storedWindowBackground()))
+    applyOrientationPolicy(resources.configuration)
+  }
+
+  override fun onConfigurationChanged(newConfig: Configuration) {
+    super.onConfigurationChanged(newConfig)
+    applyOrientationPolicy(newConfig)
+  }
+
+  /**
+   * Keeps phones in portrait, since the phone layout is designed only for it, and lets larger screens follow the
+   * system. Re-evaluated on configuration changes so a foldable unfolding into a tablet regains rotation.
+   */
+  private fun applyOrientationPolicy(configuration: Configuration) {
+    val orientation = if (configuration.smallestScreenWidthDp < TABLET_SMALLEST_WIDTH_DP) {
+      ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+    } else {
+      ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+    }
+    if (requestedOrientation != orientation) requestedOrientation = orientation
   }
 
   override fun onResume() {

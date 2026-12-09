@@ -12,9 +12,7 @@ import {
   musicUnreviewedItemCount,
   nextPendingMusicReviewSelectionItemId,
   nextPendingMusicReviewTreeItemId,
-  musicReviewTreeQueryKey,
-  musicReviewTreeTextMatches,
-  parseMusicReviewTreeQuery,
+  musicReviewTreeQuery,
   searchMusicReviewTree,
   summarizeMusicReviewSelection,
   toggleMusicReviewTreeSelection,
@@ -216,35 +214,16 @@ describe("music review tree", () => {
     expect(collapseMusicReviewTreeRows(rows, new Set())).toEqual(rows);
   });
 
-  it("anchors a search with an edge space to word boundaries", () => {
-    const matches = (search: string, text: string): boolean => {
-      const query = parseMusicReviewTreeQuery(search);
-      if (!query) throw new Error("Expected a search");
-      return musicReviewTreeTextMatches(text, query);
-    };
-    expect(matches("op", "operation: cupid")).toBe(true);
-    expect(matches(" op", "operation: cupid")).toBe(true);
-    expect(matches(" op", "hope")).toBe(false);
-    expect(matches(" op", "black clover s1 op1")).toBe(true);
-    expect(matches(" op", "anime/berserk_op1.flac")).toBe(true);
-    expect(matches("op ", "op1")).toBe(false);
-    expect(matches("op ", "hip-hop")).toBe(true);
-    expect(matches(" op ", "the op theme")).toBe(true);
-    expect(matches(" op ", "the op1 theme")).toBe(false);
-    expect(matches(" é", "café élan")).toBe(true);
-    expect(parseMusicReviewTreeQuery("   ")).toBeNull();
-    expect(musicReviewTreeQueryKey(parseMusicReviewTreeQuery(" OP"))).toBe(" op");
-    expect(musicReviewTreeQueryKey(parseMusicReviewTreeQuery("OP"))).toBe("op");
-  });
-
-  it("finds only word-start matches for a search with a leading space", () => {
+  it("keeps spaces in the search so they must match literally", () => {
     const tree = buildMusicReviewTree([
       item("Black Clover S1 OP1", "Anime/Black Clover S1 OP1.flac"),
+      item("OP2", "Anime/OP2.flac"),
       item("Hope", "Anime/Hope.flac"),
-      item("Operation", "Anime/Operation.flac"),
     ]);
     expect(searchMusicReviewTree(tree, "op").matchCount).toBe(3);
-    expect(searchMusicReviewTree(tree, " op").matchingItemIds.get("review-folder:Anime"))
-      .toEqual(["Black Clover S1 OP1", "Operation"]);
+    expect(searchMusicReviewTree(tree, " op").matchingItemIds.get("review-folder:Anime")).toEqual(["Black Clover S1 OP1"]);
+    expect(searchMusicReviewTree(tree, "op ").matchCount).toBe(0);
+    expect(musicReviewTreeQuery(" OP")).toBe(" op");
+    expect(musicReviewTreeQuery("   ")).toBe("");
   });
 });

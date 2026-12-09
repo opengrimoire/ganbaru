@@ -161,7 +161,6 @@ describe("MusicReviewWorkspace preparing the next item", () => {
         onClearSelection: vi.fn(),
         autoplay: false,
         onAutoplayChange: vi.fn(),
-        onOpenPlayer: vi.fn(),
         onEditPlaylist: vi.fn(),
         onDeletePlaylist: vi.fn(),
         onReorderPlaylists: vi.fn(async () => true),

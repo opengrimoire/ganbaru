@@ -2,6 +2,7 @@
   import { overflowTooltip } from "$lib/utils/overflow-tooltip";
   import { onDestroy, onMount, tick } from "svelte";
   import Check from "@lucide/svelte/icons/check";
+  import ChevronRight from "@lucide/svelte/icons/chevron-right";
   import ArrowLeft from "@lucide/svelte/icons/arrow-left";
   import FolderSearch from "@lucide/svelte/icons/folder-search";
   import LoaderCircle from "@lucide/svelte/icons/loader-circle";
@@ -62,7 +63,6 @@
   import MusicBuilderAsyncState from "$lib/components/music/builder/MusicBuilderAsyncState.svelte";
   import MusicBuilderFilterBar from "$lib/components/music/builder/MusicBuilderFilterBar.svelte";
   import MusicPreparationActivity from "$lib/components/music/builder/MusicPreparationActivity.svelte";
-  import MusicBuilderOverview from "$lib/components/music/builder/MusicBuilderOverview.svelte";
   import MusicDetectedFolderCard from "$lib/components/music/builder/MusicDetectedFolderCard.svelte";
   import MusicVirtualItemList from "$lib/components/music/builder/MusicVirtualItemList.svelte";
   import MusicAddSourceDialog from "$lib/components/music/builder/MusicAddSourceDialog.svelte";
@@ -72,13 +72,11 @@
   import MusicRelinkWizard from "$lib/components/music/builder/MusicRelinkWizard.svelte";
   import MusicSourceRemovalDialog from "$lib/components/music/builder/MusicSourceRemovalDialog.svelte";
   import MusicSourcesBrowser from "$lib/components/music/builder/MusicSourcesBrowser.svelte";
-  import MusicSourcesTree from "$lib/components/music/builder/MusicSourcesTree.svelte";
   import MusicSourceNameDialog from "$lib/components/music/builder/MusicSourceNameDialog.svelte";
   import MusicReviewWorkspace from "$lib/components/music/builder/MusicReviewWorkspace.svelte";
   import MusicReviewTree from "$lib/components/music/builder/MusicReviewTree.svelte";
-  import MusicBuilderContextPanel from "$lib/components/music/builder/MusicBuilderContextPanel.svelte";
-  import MusicBuilderDestinationMenu from "$lib/components/music/builder/MusicBuilderDestinationMenu.svelte";
-  import MusicBuilderToolbar from "$lib/components/music/builder/MusicBuilderToolbar.svelte";
+  import MusicBuilderHeader from "$lib/components/music/builder/MusicBuilderHeader.svelte";
+  import MusicBuilderSearchField from "$lib/components/music/builder/MusicBuilderSearchField.svelte";
   import MusicPlaylistManager from "$lib/components/music/builder/MusicPlaylistManager.svelte";
   import MusicSoundscapeBuilder from "$lib/components/music/soundscape/MusicSoundscapeBuilder.svelte";
   import MusicPlaylistDialog from "$lib/components/music/builder/MusicPlaylistDialog.svelte";
@@ -161,13 +159,6 @@
   let firstUseFinalizationGeneration = 0;
   /** The latest destination change; plain because only async continuations compare it. */
   let destinationChangeToken: symbol | null = null;
-  let playlistManagementOpen = $state(false);
-  interface PlaylistManagerHandle {
-    cancelManaging: () => Promise<void>;
-    finishManaging: () => Promise<void>;
-  }
-  let playlistManager = $state<PlaylistManagerHandle | null>(null);
-  let playlistManagerActionsDisabled = $state(false);
   let soundscapeAddRequest = $state(0);
   let toolbarMenuOpen = $state(false);
   let pendingPlaylistItemId = $state<string | null>(null);
@@ -187,9 +178,7 @@
   let reviewWorkspaceViewState = $state(createMusicReviewWorkspaceViewState());
   const layout = $derived(projectMusicBuilderLayout({ width, height }));
   const destination = $derived(history.current.destination);
-  const playlistManagementActive = $derived(
-    playlistManagementOpen || (destination.kind === "review" && reviewWorkspaceViewState.managingPlaylists),
-  );
+  const playlistManagementActive = $derived(destination.kind === "review" && reviewWorkspaceViewState.managingPlaylists);
   const isPlaylistDestination = $derived(destination.kind === "playlist");
   const reviewItems = $derived(library.currentWindow.items.filter((item) =>
     showIgnoredReviewItems || item.reviewState !== "ignored"));
@@ -235,6 +224,7 @@
   const routeContext = $derived({ playlistIds: new Set(library.playlistSummaries.map((playlist) => playlist.id)), itemIds: new Set(library.currentWindow.items.map((item) => item.id)) });
   const playingItemId = $derived(audition.musicPlayer.activeQueueItemIds[audition.musicPlayer.currentQueueIndex] ?? null);
   const activePlaylistSummary = $derived(destination.kind === "playlist" ? library.playlistSummaries.find((entry) => entry.id === destination.playlistId) ?? null : null);
+  const activePlaylistName = $derived(activePlaylistSummary ? systemMusicPlaylistName(activePlaylistSummary.id, activePlaylistSummary.name, t) : playlist.detail?.name ?? "");
   const activePlaylistInPlayer = $derived(Boolean(activePlaylistSummary && audition.musicPlayer.activePlaylistId === activePlaylistSummary.id && audition.musicPlayer.currentSource));
   const activePlaylistPlaying = $derived(activePlaylistInPlayer && audition.musicPlayer.isPlaying);
   const playlistPlaybackAvailable = $derived(Boolean(
@@ -396,7 +386,6 @@
     showIgnoredReviewItems = false;
     bulk.clear();
     reviewSelectionClearRequest += 1;
-    playlistManagementOpen = false;
     inspector.reset();
     library.setVault(vaultId);
     sources.setVault(vaultId);
@@ -442,11 +431,6 @@
       builderInitializing = false;
       firstUsePreparationActive = false;
     }
-  }
-
-  function primaryAction(): void {
-    if (destination.kind === "playlists") { playlist.clear(); playlistSurfaceReturnsToCurrentView = false; playlistSurfaceTargetId = null; playlistSurface = "create"; return; }
-    if (destination.kind === "sources") contextViewState.selectedSourceId = LOCAL_MUSIC_SOURCE_ID;
   }
 
   function openYouTubeSource(): void {
@@ -511,16 +495,6 @@
     playlistSurfaceReturnsToCurrentView = true;
     playlistSurfaceTargetId = null;
     playlistSurface = "create";
-  }
-
-  function workspaceStatus(): string {
-    if (destination.kind === "playlists") return t("music.builder.playlistCount", library.playlistSummaries.length);
-    if (destination.kind === "playlist") {
-      const summary = library.playlistSummaries.find((entry) => entry.id === destination.playlistId);
-      return summary ? `${systemMusicPlaylistName(summary.id, summary.name, t)} · ${t("music.tracks", summary.totalCount)}` : t("music.builder.playlists");
-    }
-    if (destination.kind === "sources") return selectedSourceNode?.name ?? t("music.builder.allSources");
-    return t("music.builder.soundscapes");
   }
 
   function closeSourceSurface(): void {
@@ -686,7 +660,6 @@
     if (next.kind === "soundscapes" && !supportsSoundscapes) return;
     contextViewState.contextPanelOpen = false;
     toolbarMenuOpen = false;
-    if (next.kind !== "playlists" && next.kind !== "playlist") playlistManagementOpen = false;
     if (next.kind === destination.kind && next.kind !== "playlist") return;
     if (next.kind === "playlist" && destination.kind === "playlist" && next.playlistId === destination.playlistId) return;
     void navigateNow(next);
@@ -1016,7 +989,6 @@
       if (destination.kind === "review") return;
       if (!isPlaylistDestination) return;
       event.preventDefault();
-      if (layout.contextPanelPresentation === "sheet") contextViewState.contextPanelOpen = true;
       void tick().then(() => root?.querySelector<HTMLInputElement>("[data-builder-context-search]")?.focus());
     }
   }
@@ -1059,14 +1031,51 @@
 
 <svelte:window onkeydown={handleWindowKeydown} onpointerdown={handleWindowPointerDown} />
 
-<section bind:this={root} use:observeRoot class="builder-root flex h-full min-h-0 select-none flex-col overflow-hidden text-foreground" style="background-color: var(--cal-bg);">
-  {#if layout.destinationMenuPlacement === "top" && !builderPreparation && !firstUseNeedsFolder}
-    <div class:builder-controls-locked={playlistManagementActive} class="grid shrink-0" inert={playlistManagementActive} aria-disabled={playlistManagementActive}>
-      <MusicBuilderDestinationMenu {destination} {reviewCount} showShortcuts={!mobilePresentation} includeSoundscapes={supportsSoundscapes} onNavigate={navigate} />
-    </div>
+{#snippet headerActions()}
+  {#if destination.kind === "playlists"}
+    <button type="button" onclick={createPlaylistFromWorkspace} class="toolbar-primary"><Plus size={13} />{t("music.builder.newPlaylist")}</button>
+    <div class="relative"><button type="button" onclick={() => toolbarMenuOpen = !toolbarMenuOpen} class="toolbar-icon" aria-label={t("music.builder.moreActions")}><MoreHorizontal size={15} /></button>{#if toolbarMenuOpen}<div class="toolbar-menu surface-floating surface-floating-body w-floating-sm"><button type="button" class="menu-item" onclick={() => { toolbarMenuOpen = false; interchange.show("import"); }}>{t("music.builder.importPlaylists")}</button><button type="button" class="menu-item" disabled={library.playlistSummaries.length === 0} onclick={() => { toolbarMenuOpen = false; interchange.show("export", null); }}>{t("music.builder.exportPlaylists")}</button></div>{/if}</div>
+  {:else if destination.kind === "playlist"}
+    {#if library.undoCount > 0}<button type="button" onclick={() => { void library.undoLast(); }} class="toolbar-icon" aria-label={t("music.builder.undo")}><Undo2 size={14} /></button>{/if}
+    <button type="button" onclick={() => { void toggleCurrentPlaylist(); }} disabled={!playlistPlaybackAvailable || audition.musicPlayer.youtubePlaybackStarting} class="toolbar-icon" aria-label={audition.musicPlayer.youtubePlaybackStarting ? t("music.builder.loading") : playlistPlaybackPlaying ? t("music.pause") : t("music.play")}>
+      {#if audition.musicPlayer.youtubePlaybackStarting}<LoaderCircle size={16} strokeWidth={3} class="animate-spin motion-reduce:animate-none" />{:else if playlistPlaybackPlaying}<Pause size={14} fill="currentColor" />{:else}<Play size={14} />{/if}
+    </button>
+    <div class="relative"><button type="button" onclick={() => toolbarMenuOpen = !toolbarMenuOpen} class="toolbar-icon" aria-label={t("music.builder.moreActions")}><MoreHorizontal size={15} /></button>{#if toolbarMenuOpen}<div class="toolbar-menu surface-floating surface-floating-body w-floating-sm"><button type="button" class="menu-item" onclick={() => { toolbarMenuOpen = false; playlistSurface = "edit"; }}>{t("music.builder.editPlaylist")}</button><button type="button" class="menu-item" onclick={() => { toolbarMenuOpen = false; playlistSurface = "duplicate"; }}>{t("music.builder.duplicatePlaylist")}</button><button type="button" class="menu-item" onclick={() => { toolbarMenuOpen = false; interchange.show("export", destination.playlistId); }}>{t("music.builder.exportPlaylists")}</button><button type="button" class="menu-item menu-item-destructive" disabled={isSystemMusicPlaylistId(destination.playlistId)} title={isSystemMusicPlaylistId(destination.playlistId) ? t("music.builder.defaultPlaylistDeleteProtected") : undefined} onclick={() => { toolbarMenuOpen = false; void playlist.inspectDelete().then((loaded) => { if (loaded) playlistSurface = "delete"; }); }}>{t("music.builder.deletePlaylist")}</button></div>{/if}</div>
+  {:else if destination.kind === "sources"}
+    <button type="button" onclick={() => { void toggleCurrentSourceQueue(); }} disabled={!sourcePlaybackAvailable || audition.musicPlayer.youtubePlaybackStarting} class="toolbar-icon" aria-label={audition.musicPlayer.youtubePlaybackStarting ? t("music.builder.loading") : sourcePlaybackPlaying ? t("music.pause") : t("music.play")}>
+      {#if audition.musicPlayer.youtubePlaybackStarting}<LoaderCircle size={16} strokeWidth={3} class="animate-spin motion-reduce:animate-none" />{:else if sourcePlaybackPlaying}<Pause size={14} fill="currentColor" />{:else}<Play size={14} />{/if}
+    </button>
+    <button type="button" onclick={refreshSelectedSource} disabled={sources.collections.length === 0} class="toolbar-secondary"><RefreshCw size={13} />{selectedSourceNode ? t("music.builder.refresh") : t("music.builder.refreshAll")}</button>
+    {#if selectedSourceNode?.sourceType === "local" && selectedSourceNode.kind === "group"}
+      <button type="button" onclick={() => { void chooseLocalSource(); }} class="toolbar-primary"><Plus size={13} />{t("music.builder.addFolder")}</button>
+    {:else if selectedSourceNode?.sourceType === "youtube"}
+      <button type="button" onclick={openYouTubeSource} class="toolbar-primary"><Plus size={13} />{t("music.builder.addLink")}</button>
+    {/if}
+    {#if selectedSourceNode && (selectedSourceNode.kind === "group" || selectedSourceCollection)}
+      <div class="relative">
+        <button type="button" onclick={() => toolbarMenuOpen = !toolbarMenuOpen} class="toolbar-icon" aria-label={t("music.builder.moreActions")}><MoreHorizontal size={15} /></button>
+        {#if toolbarMenuOpen}
+          <div class="toolbar-menu surface-floating surface-floating-body w-floating-sm">
+            <button type="button" class="menu-item" onclick={openSourceRename}>{t("music.builder.renameSource")}</button>
+            {#if selectedSourceCollection?.kind === "local-root" && (unlinkedSelectedSources.length > 0 || (library.sourceSummaries.find((summary) => summary.id === selectedSourceCollection.id)?.openIssueCount ?? 0) > 0)}
+              <button type="button" class="menu-item" onclick={() => { toolbarMenuOpen = false; void openRelink(selectedSourceCollection.id); }}>{t("music.builder.repair")}</button>
+            {/if}
+            {#if selectedSourceCollection}<button type="button" class="menu-item menu-item-destructive" onclick={() => { toolbarMenuOpen = false; void openRemoval(selectedSourceCollection.id); }}>{t("music.builder.removeSource")}</button>{/if}
+          </div>
+        {/if}
+      </div>
+    {/if}
+  {:else if destination.kind === "soundscapes"}
+    <button type="button" onclick={() => soundscapeAddRequest += 1} class="toolbar-primary"><Plus size={13} />{t("music.soundscape.addLoop")}</button>
   {/if}
-  <div class="builder-shell relative grid min-h-0 flex-1" class:builder-wide={layout.mode === "wide"} class:builder-medium={layout.mode === "medium"} class:builder-narrow={layout.mode === "narrow"} class:builder-contextless={builderPreparation || firstUseNeedsFolder}>
-    {#if !builderPreparation && !firstUseNeedsFolder}
+{/snippet}
+
+<section bind:this={root} use:observeRoot class="builder-root flex h-full min-h-0 select-none flex-col overflow-hidden text-foreground" style="background-color: var(--cal-bg);">
+  {#if !builderPreparation && !firstUseNeedsFolder}
+    <MusicBuilderHeader {destination} {reviewCount} showShortcuts={!mobilePresentation} includeSoundscapes={supportsSoundscapes} locked={playlistManagementActive} onNavigate={navigate} onOpenPlayer={openPlayerFromBuilder} actions={destination.kind === "review" ? undefined : headerActions} />
+  {/if}
+  <div class="builder-shell relative grid min-h-0 flex-1" class:builder-wide={layout.mode === "wide"} class:builder-medium={layout.mode === "medium"} class:builder-narrow={layout.mode === "narrow"} class:builder-contextless={builderPreparation || firstUseNeedsFolder || destination.kind !== "review"}>
+    {#if !builderPreparation && !firstUseNeedsFolder && destination.kind === "review"}
       <aside class:context-open={contextViewState.contextPanelOpen} class:builder-controls-locked={playlistManagementActive} class="builder-context-panel relative z-20 flex min-h-0 flex-col overflow-hidden" inert={playlistManagementActive}>
         {#if layout.contextPanelPresentation === "sheet"}
           <div class="flex h-11 shrink-0 items-center px-2">
@@ -1078,114 +1087,45 @@
             ><ArrowLeft size={15} />{t("music.builder.back")}</button>
           </div>
         {/if}
-        {#if layout.destinationMenuPlacement === "sidebar"}<MusicBuilderDestinationMenu {destination} {reviewCount} showShortcuts={!mobilePresentation} includeSoundscapes={supportsSoundscapes} onNavigate={navigate} />{/if}
-        {#if destination.kind === "review"}
-          {#if contextViewState.reviewPanel === "issues" && issueCount > 0}
-            <MusicReviewIssuesPanel
-              issues={library.issues}
-              items={library.currentWindow.items}
-              sources={library.sourceSummaries}
-              selectedGroup={contextViewState.reviewIssueGroup}
-              activeItemId={activeReviewItemId}
-              refreshing={sourceRefreshActive}
-              onSelectGroup={(group) => contextViewState.reviewIssueGroup = group}
-              onBack={() => { contextViewState.reviewPanel = "folders"; contextViewState.reviewIssueGroup = null; }}
-              onSelectIssue={(issue) => { void selectReviewIssue(issue); }}
-              onRepair={repairIssue}
-              {canRepairIssue}
-              onRefresh={() => requestSourceRefresh()}
-            />
-          {:else}
-            <MusicReviewTree
-              items={reviewItems}
-              tree={reviewTree}
-              totalCount={reviewItems.length}
-              activeItemId={reviewTreeViewState.selectedItemIds.length > 0 ? null : library.selectedItem?.id ?? null}
-              onActivate={activateReviewItem}
-              issueCount={issueCount}
-              issueItemIds={reviewIssueItemIds}
-              onOpenIssues={() => { void openReviewIssues(); }}
-              selectionClearRequest={reviewSelectionClearRequest}
-              selectionDisabled={bulk.saving}
-              canRefresh={localSourceCollectionIds.length > 0}
-              refreshing={localSourceRefreshActive}
-              onRefresh={refreshReviewFolders}
-              showIgnored={showIgnoredReviewItems}
-              onShowIgnoredChange={setIgnoredTracksVisible}
-              viewState={reviewTreeViewState}
-              onViewStateChange={(state) => Object.assign(reviewTreeViewState, state)}
-            />
-          {/if}
-        {:else if destination.kind === "sources"}
-          <MusicSourcesTree
-            nodes={sourceBrowserNodes}
-            selectedNodeId={contextViewState.selectedSourceId}
-            onSelect={(nodeId) => {
-              contextViewState.selectedSourceId = nodeId;
-              if (layout.contextPanelPresentation === "sheet") contextViewState.contextPanelOpen = false;
-            }}
+        {#if contextViewState.reviewPanel === "issues" && issueCount > 0}
+          <MusicReviewIssuesPanel
+            issues={library.issues}
+            items={library.currentWindow.items}
+            sources={library.sourceSummaries}
+            selectedGroup={contextViewState.reviewIssueGroup}
+            activeItemId={activeReviewItemId}
+            refreshing={sourceRefreshActive}
+            onSelectGroup={(group) => contextViewState.reviewIssueGroup = group}
+            onBack={() => { contextViewState.reviewPanel = "folders"; contextViewState.reviewIssueGroup = null; }}
+            onSelectIssue={(issue) => { void selectReviewIssue(issue); }}
+            onRepair={repairIssue}
+            {canRepairIssue}
+            onRefresh={() => requestSourceRefresh()}
           />
         {:else}
-          <MusicBuilderContextPanel
-            {destination}
-            state={library.currentState}
-            playlists={library.playlistSummaries}
-            soundscapeFilter={contextViewState.soundscapeFilter}
-            onSearch={updateSearch}
-            onNavigate={navigate}
-            onCreatePlaylist={createPlaylistFromWorkspace}
-            onManagePlaylists={() => playlistManagementOpen = true}
-            onSoundscapeFilter={(filter) => contextViewState.soundscapeFilter = filter}
+          <MusicReviewTree
+            items={reviewItems}
+            tree={reviewTree}
+            totalCount={reviewItems.length}
+            activeItemId={reviewTreeViewState.selectedItemIds.length > 0 ? null : library.selectedItem?.id ?? null}
+            onActivate={activateReviewItem}
+            issueCount={issueCount}
+            issueItemIds={reviewIssueItemIds}
+            onOpenIssues={() => { void openReviewIssues(); }}
+            selectionClearRequest={reviewSelectionClearRequest}
+            selectionDisabled={bulk.saving}
+            canRefresh={localSourceCollectionIds.length > 0}
+            refreshing={localSourceRefreshActive}
+            onRefresh={refreshReviewFolders}
+            showIgnored={showIgnoredReviewItems}
+            onShowIgnoredChange={setIgnoredTracksVisible}
+            viewState={reviewTreeViewState}
+            onViewStateChange={(state) => Object.assign(reviewTreeViewState, state)}
           />
         {/if}
       </aside>
     {/if}
     <main class="relative flex min-h-0 min-w-0 flex-col overflow-hidden">
-      {#if destination.kind !== "review"}
-        <MusicBuilderToolbar status={workspaceStatus()} showPanelButton={layout.contextPanelPresentation === "sheet"} onOpenPanel={() => contextViewState.contextPanelOpen = true} onOpenPlayer={openPlayerFromBuilder} compactPlayerLabel={mobilePresentation} locked={playlistManagementOpen}>
-          {#snippet actions()}
-            {#if playlistManagementOpen && (destination.kind === "playlists" || destination.kind === "playlist")}
-              <button type="button" onclick={() => { void playlistManager?.cancelManaging(); }} disabled={playlistManagerActionsDisabled} class="h-8 rounded-lg px-3 text-xs font-medium text-muted-foreground hover:bg-secondary hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50">{t("music.builder.cancel")}</button>
-              <button type="button" onclick={() => { void playlistManager?.finishManaging(); }} disabled={playlistManagerActionsDisabled} class="h-8 rounded-lg bg-primary px-3 text-xs font-semibold text-primary-foreground disabled:cursor-not-allowed disabled:opacity-50">{t("music.builder.doneManaging")}</button>
-            {:else if destination.kind === "playlists"}
-              <button type="button" onclick={createPlaylistFromWorkspace} class="toolbar-primary"><Plus size={13} />{t("music.builder.newPlaylist")}</button>
-              <div class="relative"><button type="button" onclick={() => toolbarMenuOpen = !toolbarMenuOpen} class="toolbar-icon" aria-label={t("music.builder.moreActions")}><MoreHorizontal size={15} /></button>{#if toolbarMenuOpen}<div class="toolbar-menu surface-floating surface-floating-body w-floating-sm"><button type="button" class="menu-item" onclick={() => { toolbarMenuOpen = false; interchange.show("import"); }}>{t("music.builder.importPlaylists")}</button><button type="button" class="menu-item" disabled={library.playlistSummaries.length === 0} onclick={() => { toolbarMenuOpen = false; interchange.show("export", null); }}>{t("music.builder.exportPlaylists")}</button></div>{/if}</div>
-            {:else if destination.kind === "playlist"}
-              {#if library.undoCount > 0}<button type="button" onclick={() => { void library.undoLast(); }} class="toolbar-icon" aria-label={t("music.builder.undo")}><Undo2 size={14} /></button>{/if}
-              <button type="button" onclick={() => { void toggleCurrentPlaylist(); }} disabled={!playlistPlaybackAvailable || audition.musicPlayer.youtubePlaybackStarting} class="toolbar-icon" aria-label={audition.musicPlayer.youtubePlaybackStarting ? t("music.builder.loading") : playlistPlaybackPlaying ? t("music.pause") : t("music.play")}>
-                {#if audition.musicPlayer.youtubePlaybackStarting}<LoaderCircle size={16} strokeWidth={3} class="animate-spin motion-reduce:animate-none" />{:else if playlistPlaybackPlaying}<Pause size={14} fill="currentColor" />{:else}<Play size={14} />{/if}
-              </button>
-              <div class="relative"><button type="button" onclick={() => toolbarMenuOpen = !toolbarMenuOpen} class="toolbar-icon" aria-label={t("music.builder.moreActions")}><MoreHorizontal size={15} /></button>{#if toolbarMenuOpen}<div class="toolbar-menu surface-floating surface-floating-body w-floating-sm"><button type="button" class="menu-item" onclick={() => { toolbarMenuOpen = false; playlistSurface = "edit"; }}>{t("music.builder.editPlaylist")}</button><button type="button" class="menu-item" onclick={() => { toolbarMenuOpen = false; playlistSurface = "duplicate"; }}>{t("music.builder.duplicatePlaylist")}</button><button type="button" class="menu-item" onclick={() => { toolbarMenuOpen = false; interchange.show("export", destination.playlistId); }}>{t("music.builder.exportPlaylists")}</button><button type="button" class="menu-item menu-item-destructive" disabled={isSystemMusicPlaylistId(destination.playlistId)} title={isSystemMusicPlaylistId(destination.playlistId) ? t("music.builder.defaultPlaylistDeleteProtected") : undefined} onclick={() => { toolbarMenuOpen = false; void playlist.inspectDelete().then((loaded) => { if (loaded) playlistSurface = "delete"; }); }}>{t("music.builder.deletePlaylist")}</button></div>{/if}</div>
-            {:else if destination.kind === "sources"}
-              <button type="button" onclick={() => { void toggleCurrentSourceQueue(); }} disabled={!sourcePlaybackAvailable || audition.musicPlayer.youtubePlaybackStarting} class="toolbar-icon" aria-label={audition.musicPlayer.youtubePlaybackStarting ? t("music.builder.loading") : sourcePlaybackPlaying ? t("music.pause") : t("music.play")}>
-                {#if audition.musicPlayer.youtubePlaybackStarting}<LoaderCircle size={16} strokeWidth={3} class="animate-spin motion-reduce:animate-none" />{:else if sourcePlaybackPlaying}<Pause size={14} fill="currentColor" />{:else}<Play size={14} />{/if}
-              </button>
-              <button type="button" onclick={refreshSelectedSource} disabled={sources.collections.length === 0} class="toolbar-secondary"><RefreshCw size={13} />{selectedSourceNode ? t("music.builder.refresh") : t("music.builder.refreshAll")}</button>
-              {#if selectedSourceNode?.sourceType === "local" && selectedSourceNode.kind === "group"}
-                <button type="button" onclick={() => { void chooseLocalSource(); }} class="toolbar-primary"><Plus size={13} />{t("music.builder.addFolder")}</button>
-              {:else if selectedSourceNode?.sourceType === "youtube"}
-                <button type="button" onclick={openYouTubeSource} class="toolbar-primary"><Plus size={13} />{t("music.builder.addLink")}</button>
-              {/if}
-              {#if selectedSourceNode && (selectedSourceNode.kind === "group" || selectedSourceCollection)}
-                <div class="relative">
-                  <button type="button" onclick={() => toolbarMenuOpen = !toolbarMenuOpen} class="toolbar-icon" aria-label={t("music.builder.moreActions")}><MoreHorizontal size={15} /></button>
-                  {#if toolbarMenuOpen}
-                    <div class="toolbar-menu surface-floating surface-floating-body w-floating-sm">
-                      <button type="button" class="menu-item" onclick={openSourceRename}>{t("music.builder.renameSource")}</button>
-                      {#if selectedSourceCollection?.kind === "local-root" && (unlinkedSelectedSources.length > 0 || (library.sourceSummaries.find((summary) => summary.id === selectedSourceCollection.id)?.openIssueCount ?? 0) > 0)}
-                        <button type="button" class="menu-item" onclick={() => { toolbarMenuOpen = false; void openRelink(selectedSourceCollection.id); }}>{t("music.builder.repair")}</button>
-                      {/if}
-                      {#if selectedSourceCollection}<button type="button" class="menu-item menu-item-destructive" onclick={() => { toolbarMenuOpen = false; void openRemoval(selectedSourceCollection.id); }}>{t("music.builder.removeSource")}</button>{/if}
-                    </div>
-                  {/if}
-                </div>
-              {/if}
-            {:else if destination.kind === "soundscapes"}
-              <button type="button" onclick={() => { if (contextViewState.soundscapeFilter === "presets") contextViewState.soundscapeFilter = "layers"; soundscapeAddRequest += 1; }} class="toolbar-primary"><Plus size={13} />{t("music.soundscape.addLoop")}</button>
-            {/if}
-          {/snippet}
-        </MusicBuilderToolbar>
-      {/if}
       {#if destination.kind === "review"}
         {#if builderPreparation}
           <div class="relative grid h-full min-h-40 place-items-center overflow-hidden p-5">
@@ -1239,18 +1179,31 @@
             {/if}
           </div>
         {:else}
-          <MusicReviewWorkspace items={reviewItems} tree={reviewTree} totalCount={reviewItems.length} {library} {inspector} {sources} {audition} {review} {bulk} {active} selectedItemIds={reviewTreeViewState.selectedItemIds} selectedFolderIds={reviewTreeViewState.selectedFolderIds} onClearSelection={clearReviewSelection} autoplay={reviewAutoplay} onAutoplayChange={setReviewAutoplay} onOpenPlayer={openPlayerFromBuilder} compactPlayerLabel={mobilePresentation} showPanelButton={layout.contextPanelPresentation === "sheet"} onOpenPanel={() => contextViewState.contextPanelOpen = true} onEditPlaylist={(playlistId) => { void openPlaylistManagementSurface(playlistId, "edit"); }} onDeletePlaylist={(playlistId) => { void openPlaylistManagementSurface(playlistId, "delete"); }} onReorderPlaylists={reorderPlaylistSummaries} issue={activeReviewIssue} repairAvailable={activeReviewIssue ? canRepairIssue(activeReviewIssue) : false} onRepairIssue={repairIssue} onChooseFolder={chooseRootFolder} bind:viewState={reviewWorkspaceViewState} />
+          <MusicReviewWorkspace items={reviewItems} tree={reviewTree} totalCount={reviewItems.length} {library} {inspector} {sources} {audition} {review} {bulk} {active} selectedItemIds={reviewTreeViewState.selectedItemIds} selectedFolderIds={reviewTreeViewState.selectedFolderIds} onClearSelection={clearReviewSelection} autoplay={reviewAutoplay} onAutoplayChange={setReviewAutoplay} showPanelButton={layout.contextPanelPresentation === "sheet"} onOpenPanel={() => contextViewState.contextPanelOpen = true} onEditPlaylist={(playlistId) => { void openPlaylistManagementSurface(playlistId, "edit"); }} onDeletePlaylist={(playlistId) => { void openPlaylistManagementSurface(playlistId, "delete"); }} onReorderPlaylists={reorderPlaylistSummaries} issue={activeReviewIssue} repairAvailable={activeReviewIssue ? canRepairIssue(activeReviewIssue) : false} onRepairIssue={repairIssue} onChooseFolder={chooseRootFolder} bind:viewState={reviewWorkspaceViewState} />
         {/if}
-      {:else if playlistManagementOpen && (destination.kind === "playlists" || destination.kind === "playlist")}
-        <div class="min-h-0 flex-1 overflow-y-auto p-3" data-music-scrollable="true"><MusicPlaylistManager bind:this={playlistManager} bind:actionsDisabled={playlistManagerActionsDisabled} playlists={library.playlistSummaries} onEdit={(playlistId) => { void openPlaylistManagementSurface(playlistId, "edit"); }} onDelete={(playlistId) => { void openPlaylistManagementSurface(playlistId, "delete"); }} onReorder={reorderPlaylistSummaries} onDone={() => playlistManagementOpen = false} showHeader={false} /></div>
-      {:else if isPlaylistDestination}
-        {#if destination.kind === "playlist" && playlist.detail && playlist.playbackIssue === "no-eligible-items"}
-              <div class="mx-3 mt-2 flex flex-wrap items-center gap-2 rounded-lg border border-warning/30 bg-warning/8 px-3 py-2 text-[0.68rem] text-warning" role="status">
-                <span class="min-w-0 flex-1">{t("music.builder.noEligiblePlaylistItems")}</span>
-                {#if issueCount > 0}<button type="button" onclick={() => { void openReviewIssues(); }} class="h-7 rounded-md bg-secondary px-2.5 font-medium text-secondary-foreground">{t("music.builder.openIssues")}</button>{/if}
-              </div>
+      {:else if destination.kind === "playlists"}
+        <div class="min-h-0 flex-1 overflow-y-auto p-3" data-music-scrollable="true"><MusicPlaylistManager playlists={library.playlistSummaries} onOpen={(playlistId) => navigate({ kind: "playlist", playlistId })} onEdit={(playlistId) => { void openPlaylistManagementSurface(playlistId, "edit"); }} onDelete={(playlistId) => { void openPlaylistManagementSurface(playlistId, "delete"); }} onReorder={reorderPlaylistSummaries} showHeader={false} /></div>
+      {:else if destination.kind === "playlist"}
+        <header class="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-border/45 py-1 pl-4 pr-1">
+          <div class="min-w-48 flex-1 py-2">
+            <nav class="mb-1.5 flex min-w-0 items-center gap-1 text-[0.62rem] text-muted-foreground" aria-label={t("music.builder.playlistLocation")}>
+              <button type="button" onclick={() => navigate({ kind: "playlists" })} class="truncate hover:text-foreground">{t("music.builder.playlists")}</button>
+              <ChevronRight size={10} class="shrink-0" />
+              <span class="truncate" aria-current="page">{activePlaylistName}</span>
+            </nav>
+            <div class="flex min-w-0 items-baseline gap-2">
+              <h1 class="truncate text-sm font-semibold">{activePlaylistName}</h1>
+              {#if activePlaylistSummary}<span class="shrink-0 text-[0.65rem] tabular-nums text-muted-foreground">{t("music.tracks", activePlaylistSummary.totalCount)}</span>{/if}
+            </div>
+          </div>
+          <div class="w-full max-w-72 min-w-0 flex-1"><MusicBuilderSearchField value={library.currentState.search} label={t("music.builder.search")} onInput={updateSearch} inputAttributes={{ "data-builder-context-search": "" }} /></div>
+        </header>
+        {#if playlist.detail && playlist.playbackIssue === "no-eligible-items"}
+          <div class="mx-3 mt-2 flex flex-wrap items-center gap-2 rounded-lg border border-warning/30 bg-warning/8 px-3 py-2 text-[0.68rem] text-warning" role="status">
+            <span class="min-w-0 flex-1">{t("music.builder.noEligiblePlaylistItems")}</span>
+            {#if issueCount > 0}<button type="button" onclick={() => { void openReviewIssues(); }} class="h-7 rounded-md bg-secondary px-2.5 font-medium text-secondary-foreground">{t("music.builder.openIssues")}</button>{/if}
+          </div>
         {/if}
-        {#if destination.kind === "playlist"}
         <MusicBuilderFilterBar
           sourceKind={library.currentState.sourceKind}
           availability={library.currentState.availability}
@@ -1260,7 +1213,6 @@
           snoozed={library.currentState.snoozed}
           onChange={patchFilters}
         />
-        {/if}
         {#if library.error && library.currentWindow.items.length === 0}
           <MusicBuilderAsyncState kind="error" title={musicErrorMessage(library.error, t("music.errors.libraryLoadFailed"))} onRetry={() => library.refresh()} />
         {:else if library.busy && library.currentWindow.items.length === 0}
@@ -1286,7 +1238,7 @@
           <MusicVirtualItemList
             items={library.currentWindow.items}
             bindings={sources.bindings}
-            playlistName={activePlaylistSummary ? systemMusicPlaylistName(activePlaylistSummary.id, activePlaylistSummary.name, t) : playlist.detail?.name ?? ""}
+            playlistName={activePlaylistName}
             playingItemId={activePlaylistInPlayer ? playingItemId : null}
             startingItemId={pendingPlaylistItemId ?? (activePlaylistInPlayer && audition.musicPlayer.youtubePlaybackStarting ? playingItemId : null)}
             playbackActive={activePlaylistPlaying}
@@ -1323,9 +1275,7 @@
           onRemoveSnooze={(item) => removeItemSnoozes(item, null)}
         />
       {:else if destination.kind === "soundscapes"}
-        <MusicSoundscapeBuilder filter={contextViewState.soundscapeFilter} addRequest={soundscapeAddRequest} onPlaybackStart={takePlaybackOwnership} />
-      {:else}
-        <MusicBuilderOverview {destination} search={library.currentState.search} playlists={library.playlistSummaries} onNavigate={(next) => { void navigate(next); }} onPrimary={primaryAction} onImport={() => interchange.show("import")} onExport={() => interchange.show("export", destination.kind === "playlist" ? destination.playlistId : null)} compact />
+        <MusicSoundscapeBuilder addRequest={soundscapeAddRequest} onPlaybackStart={takePlaybackOwnership} />
       {/if}
     </main>
 

@@ -24,7 +24,7 @@ Spotify is unsupported because its integration model does not fit a local open-s
 
 ## Player model
 
-Playback belongs to one native session per device, not to the visible Music panel. Closing the panel keeps the queue, source, position, and appropriate background playback alive; reopening reconnects to the same state. The player can open above Calendar, Projects, or Notes, and the playlist builder opens as a modal over the player, which stays open behind it; phones show it full screen with the same destination menu and side panel. Mobile uses the same library and player contracts with an adaptive presentation.
+Playback belongs to one native session per device, not to the visible Music panel. Closing the panel keeps the queue, source, position, and appropriate background playback alive; reopening reconnects to the same state. The player can open above Calendar, Projects, or Notes, and the playlist builder opens as a modal over the player, which stays open behind it; one header holds the back-to-player button and a tab per view, and only Review keeps a side panel. Phones show it full screen with the same header. Mobile uses the same library and player contracts with an adaptive presentation.
 
 ## User control
 

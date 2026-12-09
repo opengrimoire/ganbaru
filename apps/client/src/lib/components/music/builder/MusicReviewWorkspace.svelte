@@ -2,7 +2,6 @@
   import { overflowTooltip } from "$lib/utils/overflow-tooltip";
   import { onDestroy, tick } from "svelte";
   import Check from "@lucide/svelte/icons/check";
-  import ChevronLeft from "@lucide/svelte/icons/chevron-left";
   import ChevronRight from "@lucide/svelte/icons/chevron-right";
   import Disc3 from "@lucide/svelte/icons/disc-3";
   import Eye from "@lucide/svelte/icons/eye";
@@ -65,8 +64,6 @@
     onClearSelection,
     autoplay,
     onAutoplayChange,
-    onOpenPlayer,
-    compactPlayerLabel = false,
     showPanelButton = false,
     onOpenPanel = () => undefined,
     onEditPlaylist,
@@ -94,8 +91,6 @@
     onClearSelection: () => void;
     autoplay: boolean;
     onAutoplayChange: (value: boolean) => void;
-    onOpenPlayer: () => void;
-    compactPlayerLabel?: boolean;
     showPanelButton?: boolean;
     onOpenPanel?: () => void;
     onEditPlaylist: (playlistId: string) => void;
@@ -553,8 +548,7 @@
   <section class:review-controls-locked={viewState.managingPlaylists} class="review-audition min-h-0 overflow-y-auto px-4 pb-3 pt-2" data-music-scrollable="true" inert={viewState.managingPlaylists}>
     <div class="review-toolbar flex items-center justify-between gap-3">
       {#if showPanelButton}<button type="button" onclick={onOpenPanel} class="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-foreground hover:bg-secondary" aria-label={t("music.builder.openContextPanel")} title={t("music.builder.openContextPanel")}><PanelLeft size={14} /></button>{/if}
-      <button type="button" onclick={onOpenPlayer} class="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full bg-secondary px-2.5 text-[0.7rem]" aria-label={t("music.backToPlayer")} data-music-focus-key="builder:back-to-player"><ChevronLeft size={14} />{compactPlayerLabel ? t("music.returnToPlayerShort") : t("music.backToPlayer")}</button>
-      <p class="min-w-0 flex-1 truncate text-center text-[0.68rem] font-medium text-muted-foreground" role="status" aria-live="polite">{t("music.builder.reviewProgress", reviewedCount, totalCount)}</p>
+      <p class="min-w-0 flex-1 truncate text-[0.68rem] font-medium text-muted-foreground" role="status" aria-live="polite">{t("music.builder.reviewProgress", reviewedCount, totalCount)}</p>
       <div class="review-toolbar-actions flex flex-wrap items-center justify-end gap-x-3 gap-y-1">
         {#if selectionMode}
           <button type="button" onclick={() => onAutoplayChange(!autoplay)} aria-pressed={autoplay} class="review-toolbar-action inline-flex h-8 items-center gap-1.5 rounded-md px-2 text-[0.65rem] text-foreground transition-colors hover:bg-secondary">

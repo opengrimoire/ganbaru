@@ -132,6 +132,7 @@
     tags,
     defaultTagId,
     defaultColor,
+    defaultBackground = null,
     untaggedColor,
     onCreateTag,
     theme,
@@ -150,9 +151,11 @@
     defaultTagId: string | null;
     /** Color a new note starts with. */
     defaultColor: EventColor;
+    /** Background a new note starts with, or null for none. */
+    defaultBackground?: QuickNote["background"];
     /** Color of untagged notes, which a new tag avoids. */
     untaggedColor: EventColor;
-    onCreateTag: (name: string, color: EventColor) => Promise<QuickNoteTag>;
+    onCreateTag: (name: string, color: EventColor, background: QuickNote["background"]) => Promise<QuickNoteTag>;
     theme: Theme;
     onClose: () => void;
     onSaved: (note: QuickNote) => void;
@@ -170,6 +173,7 @@
   const initialNote = untrack(() => note);
   const initialTagId = untrack(() => defaultTagId);
   const initialColor = untrack(() => defaultColor);
+  const initialBackground = untrack(() => defaultBackground);
   const initialId = initialNote?.id ?? crypto.randomUUID();
   let id = $state(initialId);
   let title = $state(initialNote?.title ?? "");
@@ -177,7 +181,7 @@
   let images = $state<QuickNoteImage[]>(initialNote?.images.map((image) => ({ ...image })) ?? []);
   let recordings = $state<QuickNoteRecording[]>(initialNote?.recordings.map((recording) => ({ ...recording })) ?? []);
   let color = $state<QuickNote["color"]>(initialNote?.color ?? initialColor);
-  let background = $state<QuickNote["background"]>(initialNote?.background ?? null);
+  let background = $state<QuickNote["background"]>(initialNote ? initialNote.background : initialBackground);
   let tagId = $state(initialNote?.tagId ?? initialTagId);
   let pinned = $state(initialNote?.pinned ?? false);
   let checklist = $state<QuickNoteChecklistItem[]>(initialNote?.checklist.map((item) => ({ ...item })) ?? []);
@@ -713,7 +717,10 @@
   function updateTag(next: string | null): void {
     tagId = next;
     const tag = tags.find((current) => current.id === next);
-    if (tag) color = tag.color;
+    if (tag) {
+      color = tag.color;
+      background = tag.background ?? background;
+    }
     markDirty();
   }
 

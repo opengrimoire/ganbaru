@@ -4,18 +4,21 @@
   import Plus from "@lucide/svelte/icons/plus";
   import Tag from "@lucide/svelte/icons/tag";
   import type { EventColor } from "$lib/calendar/types";
+  import { EVENT_COLOR_OPTIONS } from "$lib/calendar/utils";
+  import { SWATCH_GRID_POINTER, SWATCH_GRID_TOUCH, swatchGridMaxColumns, swatchGridWidthRem } from "$lib/color/swatch-grid";
   import { FLOATING_WIDTH } from "$lib/components/ui/floating-width";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { userErrorMessage } from "$lib/i18n/user-errors";
   import { activateModalFocus } from "$lib/modal-focus";
   import { getQuickNoteColor } from "$lib/quick-notes/colors";
   import { pickQuickNoteTagColor } from "$lib/quick-notes/tags";
-  import { QUICK_NOTE_TAG_LIMIT, QUICK_NOTE_TAG_NAME_MAX_CHARS, type QuickNoteTag } from "$lib/quick-notes/types";
+  import { QUICK_NOTE_TAG_LIMIT, QUICK_NOTE_TAG_NAME_MAX_CHARS, type QuickNoteBackground, type QuickNoteTag } from "$lib/quick-notes/types";
   import { getMobileBackStack } from "$lib/stores/mobile-back-stack.svelte";
   import type { Theme } from "$lib/themes";
   import { portal } from "$lib/utils/portal";
   import { scrollEdgeFadeAction } from "$lib/utils/scroll-edge-fade";
   import ColorSwatchGrid from "$lib/components/ui/ColorSwatchGrid.svelte";
+  import QuickNoteBackgroundGrid from "./QuickNoteBackgroundGrid.svelte";
 
   let {
     tagId,
@@ -34,7 +37,7 @@
     defaultColor: EventColor;
     onSelect: (tagId: string | null) => void;
     /** Creates a tag and resolves to it, or rejects with an error whose message is shown. */
-    onCreate: (name: string, color: EventColor) => Promise<QuickNoteTag>;
+    onCreate: (name: string, color: EventColor, background: QuickNoteBackground | null) => Promise<QuickNoteTag>;
     buttonClass?: string;
     mobileLayout?: boolean;
   } = $props();
@@ -51,6 +54,7 @@
   let creating = $state(false);
   let name = $state("");
   let newColor = $state<EventColor>(0);
+  let newBackground = $state<QuickNoteBackground | null>(null);
   let busy = $state(false);
   let createError = $state("");
   let nameInput = $state<HTMLInputElement | null>(null);
@@ -99,6 +103,9 @@
     createError = "";
     newColor = pickQuickNoteTagColor(tags.map((tag) => tag.color), defaultColor);
     await tick();
+    newBackground = null;
+    await tick();
+    place();
     nameInput?.focus();
   }
 
@@ -123,7 +130,7 @@
     let created: QuickNoteTag | null = null;
     let failure: unknown = null;
     try {
-      created = await onCreate(value, newColor);
+      created = await onCreate(value, newColor, newBackground);
     } catch (cause: unknown) {
       failure = cause;
     } finally {
@@ -146,6 +153,11 @@
     nameInput?.focus();
   }
 
+  function chooseNewBackground(next: QuickNoteBackground | null): void {
+    newBackground = next;
+    nameInput?.focus();
+  }
+
   function handlePickerKeydown(event: KeyboardEvent): void {
     if (event.key !== "Escape") return;
     event.preventDefault();
@@ -158,6 +170,10 @@
     ? "left: calc(var(--visual-viewport-offset-left) + var(--safe-area-left) + 0.5rem); right: calc(var(--safe-area-right) + 0.5rem); bottom: calc(var(--keyboard-inset) + var(--safe-area-bottom) + 0.5rem); max-width: 32rem; max-height: min(60vh, 24rem, calc(var(--visual-viewport-height) - var(--safe-area-top) - var(--safe-area-bottom) - 1rem)); margin-inline: auto;"
     : `left: ${left}px; top: ${top}px;`);
   const newColors = $derived(getQuickNoteColor(newColor, theme));
+  const swatchWidthRem = $derived(swatchGridWidthRem(
+    swatchGridMaxColumns(EVENT_COLOR_OPTIONS.length),
+    mobileLayout ? SWATCH_GRID_TOUCH : SWATCH_GRID_POINTER,
+  ));
 
   $effect(() => {
     if (!open) return;
@@ -205,7 +221,7 @@
   <div
     bind:this={picker}
     use:portal
-    class={mobileLayout ? "surface-floating fixed z-100 flex flex-col overflow-hidden" : "surface-floating fixed z-100 flex max-h-75 w-floating-sm flex-col overflow-hidden"}
+    class={mobileLayout ? "surface-floating fixed z-100 flex flex-col overflow-hidden" : `surface-floating fixed z-100 flex ${creating ? "max-h-[min(30rem,calc(100vh-1rem))]" : "max-h-75"} w-floating-sm flex-col overflow-hidden`}
     style={pickerStyle}
     role="dialog"
     aria-modal="true"
@@ -236,7 +252,7 @@
       {/each}
     </div>
     {#if canCreate || creating}
-      <div class="surface-floating-body flex shrink-0 flex-col border-t border-border">
+      <div use:scrollEdgeFadeAction class="surface-floating-body flex {creating ? 'min-h-0 shrink' : 'shrink-0'} flex-col overflow-y-auto overscroll-contain border-t border-border">
         {#if creating}
           <form class="flex flex-col gap-1.5" onsubmit={(event) => { event.preventDefault(); void submitCreate(); }}>
             <div class="flex items-center gap-1">
@@ -273,6 +289,13 @@
               swatchLabel={(_entry, index) => `${t("quickNotes.tag.color")} ${index + 1}`}
               touch={mobileLayout}
               onSelect={chooseNewColor}
+            />
+            <p class="menu-label px-0.5 pt-1">{t("quickNotes.tag.background")}</p>
+            <QuickNoteBackgroundGrid
+              selected={newBackground}
+              colors={newColors}
+              widthRem={swatchWidthRem}
+              onSelect={chooseNewBackground}
             />
           </form>
         {:else}

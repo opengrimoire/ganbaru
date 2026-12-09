@@ -133,10 +133,14 @@ describe("Quick notes API boundary", () => {
       name: "Work",
       orderKey: "a0V",
       color: 4,
+      background: "clouds",
       createdAt: "2026-07-13T12:00:00.000Z",
       updatedAt: "2026-07-13T12:00:00.000Z",
     };
-    expect(mapQuickNoteTag(validTag)).toMatchObject({ name: "Work", orderKey: "a0V", color: 4 });
+    expect(mapQuickNoteTag(validTag)).toMatchObject({ name: "Work", orderKey: "a0V", color: 4, background: "clouds" });
+    expect(mapQuickNoteTag({ ...validTag, background: null }).background).toBeNull();
+    expect(mapQuickNoteTag({ ...validTag, background: "plaid" }).background).toBeNull();
+    expect(() => mapQuickNoteTag({ ...validTag, background: 3 })).toThrow("background");
     expect(() => mapQuickNoteTag({ ...validTag, color: 32 })).toThrow("color is invalid");
     expect(() => mapQuickNoteTag({ ...validTag, name: " Work " })).toThrow("name is invalid");
     expect(() => mapQuickNoteTag({ ...validTag, orderKey: 8 })).toThrow("orderKey must be a string");
@@ -151,16 +155,39 @@ describe("Quick notes API boundary", () => {
     "preserves the native %s tag code",
     async (code) => {
       vi.mocked(invoke).mockRejectedValueOnce({ code, message: "native wording" });
-      const result = updateQuickNoteTag("tag-1", "Work", 4);
+      const result = updateQuickNoteTag("tag-1", "Work", 4, null);
       await expect(result).rejects.toBeInstanceOf(QuickNoteTagError);
       await expect(result).rejects.toMatchObject({ code, message: "native wording" });
     },
   );
 
+  it("sends the tag background with creates and updates", async () => {
+    const row = {
+      id: "tag-1",
+      name: "Work",
+      orderKey: "a0",
+      color: 4,
+      background: "stars",
+      createdAt: "2026-07-13T12:00:00.000Z",
+      updatedAt: "2026-07-13T12:00:00.000Z",
+    };
+    vi.mocked(invoke).mockResolvedValueOnce(row).mockResolvedValueOnce({ ...row, background: null });
+    await expect(createQuickNoteTag("tag-1", "Work", 4, "stars")).resolves.toMatchObject({ background: "stars" });
+    expect(invoke).toHaveBeenLastCalledWith("quick_notes_create_tag", {
+      dbUrl: "sqlite:test",
+      tag: { id: "tag-1", name: "Work", color: 4, background: "stars" },
+    });
+    await expect(updateQuickNoteTag("tag-1", "Work", 4, null)).resolves.toMatchObject({ background: null });
+    expect(invoke).toHaveBeenLastCalledWith("quick_notes_update_tag", {
+      dbUrl: "sqlite:test",
+      tag: { id: "tag-1", name: "Work", color: 4, background: null },
+    });
+  });
+
   it("passes unknown tag failures through unchanged", async () => {
     const failure = { code: "revision_conflict", message: "not a tag code" };
     vi.mocked(invoke).mockRejectedValueOnce(failure);
-    await expect(createQuickNoteTag("tag-1", "Work", 4)).rejects.toBe(failure);
+    await expect(createQuickNoteTag("tag-1", "Work", 4, null)).rejects.toBe(failure);
   });
 
   it("validates trash purge results", async () => {

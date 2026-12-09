@@ -7,7 +7,7 @@
   import { userErrorMessage } from "$lib/i18n/user-errors";
   import { getQuickNoteColor } from "$lib/quick-notes/colors";
   import { pickQuickNoteTagColor } from "$lib/quick-notes/tags";
-  import { QUICK_NOTE_TAG_LIMIT, type QuickNoteTag } from "$lib/quick-notes/types";
+  import { QUICK_NOTE_TAG_LIMIT, type QuickNoteBackground, type QuickNoteTag } from "$lib/quick-notes/types";
   import { getMobileBackStack } from "$lib/stores/mobile-back-stack.svelte";
   import type { Theme } from "$lib/themes";
   import QuickNoteColorPicker from "./QuickNoteColorPicker.svelte";
@@ -28,7 +28,7 @@
     defaultColor: EventColor;
     theme: Theme;
     /** Creates the tag, or rejects with an error whose message is shown. */
-    onCreate: (name: string, color: EventColor) => Promise<QuickNoteTag>;
+    onCreate: (name: string, color: EventColor, background: QuickNoteBackground | null) => Promise<QuickNoteTag>;
     mobileLayout?: boolean;
   } = $props();
 
@@ -39,6 +39,7 @@
   let createButton = $state<HTMLButtonElement | null>(null);
   let name = $state("");
   let color = $state<EventColor>(0);
+  let background = $state<QuickNoteBackground | null>(null);
   let paletteOpen = $state(false);
   let busy = $state(false);
   let error = $state("");
@@ -49,6 +50,7 @@
     creating = true;
     name = "";
     color = pickQuickNoteTagColor(usedColors, defaultColor);
+    background = null;
     error = "";
     await tick();
     input?.focus();
@@ -60,7 +62,7 @@
     busy = true;
     error = "";
     try {
-      await onCreate(value, color);
+      await onCreate(value, color, background);
       name = "";
       creating = false;
     } catch (cause: unknown) {
@@ -105,15 +107,17 @@
       onBlur={() => { if (!busy && !paletteOpen) cancel(); }}
     >
       {#snippet leading()}
-        <!-- The palette opens from inside the name input, so the user can recolor the tag before saving it. -->
+        <!-- The palette opens from inside the name input, so the user can pick the tag color and background before saving it. -->
         <QuickNoteColorPicker
           bind:open={paletteOpen}
           {color}
+          {background}
           {theme}
           {mobileLayout}
-          label={t("quickNotes.tag.color")}
+          label={t("quickNotes.tag.appearance")}
           buttonClass={mobileLayout ? "-ml-2 flex size-9 shrink-0 items-center justify-center rounded-lg active:bg-current/15" : "-ml-1 flex size-5 shrink-0 items-center justify-center rounded-sm hover:bg-current/15"}
           onSelect={(next) => { color = next; }}
+          onSelectBackground={(next) => { background = next; }}
           onClosed={() => input?.focus()}
         >
           {#snippet trigger()}<Palette class={mobileLayout ? "size-4" : "size-3.5"} strokeWidth={1.5} aria-hidden="true" />{/snippet}

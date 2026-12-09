@@ -10,6 +10,7 @@ use ganbaru_chat_contracts::config::{
 };
 use ganbaru_contacts::validate_display_text;
 use ganbaru_sync::domains::preferences::ProfileImage;
+use ganbaru_sync::domains::quick_notes::BACKGROUND_DESIGNS;
 use ganbaru_sync_contracts::bounds::MAX_DEVICE_LABEL_BYTES;
 use serde_json::Value;
 
@@ -298,6 +299,10 @@ pub(crate) const REGISTRY: &[PreferenceSpec] = &[
     portable("preferences.musicPauseSoundscapeWithMusic", BOOL),
     portable("preferences.quickNotesDefaultColor", PALETTE_COLOR),
     portable(
+        "preferences.quickNotesDefaultBackground",
+        ValueRule::Choice(&BACKGROUND_DESIGNS),
+    ),
+    portable(
         "preferences.notesDefaultOpenMode",
         ValueRule::Choice(&["side", "center", "full"]),
     ),
@@ -517,6 +522,7 @@ mod tests {
             "music.sources.youtubeName",
             "chat.behavior.timelineDensity",
             "preferences.collaborationInvitationNotificationsEnabled",
+            "preferences.quickNotesDefaultBackground",
         ];
         let device = [
             "preferences.fontScale",
@@ -536,7 +542,7 @@ mod tests {
         for key in device {
             assert!(device_spec(key).is_some(), "{key}");
         }
-        assert_eq!(specs(Scope::Portable).count(), 62);
+        assert_eq!(specs(Scope::Portable).count(), 63);
         assert_eq!(specs(Scope::Device).count(), 23);
     }
 

@@ -45,7 +45,7 @@
     readQuickNotesInitialSnapshot,
     readQuickNotesViewWindow,
   } from "$lib/quick-notes/initial-snapshot";
-  import type { QuickNote, QuickNotesCollection, QuickNoteTag, QuickNoteUpdate } from "$lib/quick-notes/types";
+  import type { QuickNote, QuickNoteBackground, QuickNotesCollection, QuickNoteTag, QuickNoteUpdate } from "$lib/quick-notes/types";
   import { listenForQuickNotesChanges, publishQuickNotesChanged } from "$lib/quick-notes/window-sync";
   import { getMobileBackStack } from "$lib/stores/mobile-back-stack.svelte";
   import { getPreferences } from "$lib/stores/preferences.svelte";
@@ -133,6 +133,7 @@
   const selectedTag = $derived(tags.find((tag) => tag.id === selectedTagId) ?? null);
   /** Color a new note starts with: the tag of the current view, or the default for untagged notes. */
   const creationColor = $derived(selectedTag?.color ?? preferences.quickNotesDefaultColor);
+  const creationBackground = $derived(selectedTag ? selectedTag.background : preferences.quickNotesDefaultBackground);
   const creationColors = $derived(getQuickNoteColor(creationColor, theme.current));
   const reorderable = $derived(
     collection === "active"
@@ -268,9 +269,9 @@
   }
 
   /** Creates a tag, rejecting with an error whose message can be shown as is. */
-  async function createTag(name: string, color: EventColor): Promise<QuickNoteTag> {
+  async function createTag(name: string, color: EventColor, background: QuickNoteBackground | null = null): Promise<QuickNoteTag> {
     try {
-      const created = await createQuickNoteTag(crypto.randomUUID(), name, color);
+      const created = await createQuickNoteTag(crypto.randomUUID(), name, color, background);
       tags = [...tags, created].sort(compareQuickNoteTags);
       cacheQuickNoteTags(tags);
       publishQuickNotesChanged();
@@ -290,10 +291,15 @@
     return t("quickNotes.tag.updateFailed");
   }
 
-  /** Saves a tag's name and color; existing notes keep the color they already have. */
-  async function updateTag(tag: QuickNoteTag, name: string, color: EventColor): Promise<void> {
+  /** Saves a tag's name, color, and background; existing notes keep the ones they already have. */
+  async function updateTag(
+    tag: QuickNoteTag,
+    name: string,
+    color: EventColor,
+    background: QuickNoteBackground | null = tag.background,
+  ): Promise<void> {
     try {
-      const updated = await updateQuickNoteTag(tag.id, name, color);
+      const updated = await updateQuickNoteTag(tag.id, name, color, background);
       tags = tags.map((current) => current.id === updated.id ? updated : current).sort(compareQuickNoteTags);
       cacheQuickNoteTags(tags);
       publishQuickNotesChanged();
@@ -304,8 +310,16 @@
   }
 
   function colorTag(tag: QuickNoteTag, color: EventColor): void {
+    saveTagAppearance(tag, color, tag.background);
+  }
+
+  function backgroundTag(tag: QuickNoteTag, background: QuickNoteBackground | null): void {
+    saveTagAppearance(tag, tag.color, background);
+  }
+
+  function saveTagAppearance(tag: QuickNoteTag, color: EventColor, background: QuickNoteBackground | null): void {
     loadError = "";
-    void updateTag(tag, tag.name, color).catch((error: unknown) => {
+    void updateTag(tag, tag.name, color, background).catch((error: unknown) => {
       console.warn("Quick note tag could not be updated:", error);
       loadError = userErrorMessage(error, t("quickNotes.tag.updateFailed"));
     });
@@ -524,7 +538,7 @@
   /** Tags notes, which also take the tag's color; clearing the tag keeps each note's color. */
   function tagNotes(targets: readonly QuickNote[], tagId: string | null): void {
     const tag = tags.find((current) => current.id === tagId);
-    rewriteNotes(targets, (full) => ({ color: tag?.color ?? full.color, background: full.background, tagId }));
+    rewriteNotes(targets, (full) => ({ color: tag?.color ?? full.color, background: tag?.background ?? full.background, tagId }));
   }
 
   /**
@@ -857,6 +871,7 @@
         allSelected={collection === "active" && selectedTagId === null}
         selectedTagId={collection === "active" ? selectedTagId : null}
         defaultColor={preferences.quickNotesDefaultColor}
+        defaultBackground={preferences.quickNotesDefaultBackground}
         theme={theme.current}
         moving={movingTag}
         {mobileLayout}
@@ -864,9 +879,11 @@
         onCreate={createTag}
         onRename={(tag, name) => updateTag(tag, name, tag.color)}
         onColor={colorTag}
+        onBackground={backgroundTag}
         onMove={moveTag}
         onDelete={(tag) => { deleteTagTarget = tag; }}
         onDefaultColor={preferences.setQuickNotesDefaultColor}
+        onDefaultBackground={preferences.setQuickNotesDefaultBackground}
       />
       <div class={mobileLayout ? "flex min-h-12 w-full min-w-0 items-center gap-1" : "ml-auto flex shrink-0 items-center gap-1"} role="group" aria-label={t("quickNotes.title")}>
         {#if mobileLayout && !searchOpen}<h2 class="min-w-0 flex-1 truncate px-2 text-base font-semibold">{t("quickNotes.title")}</h2>{/if}
@@ -1010,6 +1027,7 @@
     {tags}
     defaultTagId={selectedTagId}
     defaultColor={creationColor}
+    defaultBackground={creationBackground}
     untaggedColor={preferences.quickNotesDefaultColor}
     onCreateTag={createTag}
     theme={theme.current}

@@ -49,6 +49,8 @@ pub mod tag_group {
     pub const UPDATED: GroupId = group_id(3);
     /// `color`.
     pub const COLOR: GroupId = group_id(4);
+    /// `background`, the design notes created in the tag start with.
+    pub const BACKGROUND: GroupId = group_id(5);
 }
 
 /// Note field groups.
@@ -147,6 +149,13 @@ const COLOR: &[ColumnSpec] = &[ColumnSpec {
     name: "color",
     ty: ColumnType::Integer { min: 0, max: 31 },
 }];
+/// A background design name shared by tags and notes.
+const BACKGROUND: &[ColumnSpec] = &[ColumnSpec {
+    name: "background",
+    ty: ColumnType::OptionalText {
+        max_chars: MAX_BACKGROUND_CHARS,
+    },
+}];
 
 /// A style flag of a text run.
 const fn flag(name: &'static str) -> ColumnSpec {
@@ -167,7 +176,7 @@ const fn positive(name: &'static str, max: u32) -> ColumnSpec {
     }
 }
 
-const TAG_GROUPS: [GroupSpec; 5] = [
+const TAG_GROUPS: [GroupSpec; 6] = [
     plain(
         tag_group::CREATED,
         "created",
@@ -189,6 +198,12 @@ const TAG_GROUPS: [GroupSpec; 5] = [
     plain(tag_group::ORDER, "order", MergeKind::Position, ORDER_KEY),
     plain(tag_group::UPDATED, "updated", MergeKind::Max, UPDATED_AT),
     plain(tag_group::COLOR, "color", MergeKind::Register, COLOR),
+    plain(
+        tag_group::BACKGROUND,
+        "background",
+        MergeKind::Register,
+        BACKGROUND,
+    ),
 ];
 
 const NOTE_GROUPS: [GroupSpec; 11] = [
@@ -322,12 +337,7 @@ const NOTE_GROUPS: [GroupSpec; 11] = [
         note_group::BACKGROUND,
         "background",
         MergeKind::Register,
-        GroupStorage::Columns(&[ColumnSpec {
-            name: "background",
-            ty: ColumnType::OptionalText {
-                max_chars: MAX_BACKGROUND_CHARS,
-            },
-        }]),
+        GroupStorage::Columns(BACKGROUND),
         false,
     ),
     content(

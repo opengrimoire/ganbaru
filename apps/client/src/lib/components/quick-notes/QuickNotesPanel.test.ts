@@ -254,7 +254,7 @@ describe("QuickNotesPanel", () => {
 
   it("picks a tag view with Alt and a digit even while typing, where a bare digit types", async () => {
     vi.mocked(listQuickNoteTags).mockResolvedValue([
-      { id: "tag-1", name: "Trip", color: 2, orderKey: "a", createdAt: note.createdAt, updatedAt: note.updatedAt },
+      { id: "tag-1", name: "Trip", color: 2, background: null, orderKey: "a", createdAt: note.createdAt, updatedAt: note.updatedAt },
     ]);
     vi.mocked(listQuickNotes).mockResolvedValue({ notes: [note], nextCursor: null });
     target = document.createElement("div");

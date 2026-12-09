@@ -91,6 +91,7 @@ async fn create_tag(
             id: id.to_string(),
             name: name.to_string(),
             color: 4,
+            background: None,
         },
     )
     .await
@@ -592,6 +593,7 @@ fn tags_keep_a_palette_color() {
                     id: "tag-2".to_string(),
                     name: "Home".to_string(),
                     color,
+                    background: None,
                 },
             )
             .await
@@ -616,6 +618,7 @@ fn updating_a_tag_checks_names_colors_and_existence() {
             id: id.to_string(),
             name: name.to_string(),
             color,
+            background: None,
         };
 
         let renamed = tags::update_from_pool(&pool, update("tag-1", " Office ", 9))
@@ -641,6 +644,62 @@ fn updating_a_tag_checks_names_colors_and_existence() {
             .await
             .unwrap_err();
         assert_eq!(error_code(missing), "not_found");
+    });
+}
+
+#[test]
+fn tags_keep_a_known_background_that_editing_leaves_off_their_notes() {
+    block_on(async {
+        let pool = pool().await;
+        let write = |id: &str, name: &str, background: Option<&str>| QuickNoteTagWrite {
+            id: id.to_string(),
+            name: name.to_string(),
+            color: 4,
+            background: background.map(str::to_string),
+        };
+        let created = tags::create_from_pool(&pool, write("tag-1", "Work", Some("clouds")))
+            .await
+            .unwrap();
+        assert_eq!(created.background.as_deref(), Some("clouds"));
+        let mut tagged = note("tagged", "body");
+        tagged.tag_id = Some("tag-1".into());
+        tagged.background = Some("clouds".into());
+        create_from_pool(&pool, tagged).await.unwrap();
+
+        let changed = tags::update_from_pool(&pool, write("tag-1", "Work", Some("stars")))
+            .await
+            .unwrap();
+        assert_eq!(changed.background.as_deref(), Some("stars"));
+        // Changing a tag's background leaves the backgrounds of its notes alone.
+        assert_eq!(
+            load_note_from_pool(&pool, "tagged")
+                .await
+                .unwrap()
+                .background
+                .as_deref(),
+            Some("clouds")
+        );
+        let cleared = tags::update_from_pool(&pool, write("tag-1", "Work", None))
+            .await
+            .unwrap();
+        assert!(cleared.background.is_none());
+        assert!(
+            tags::list_from_pool(&pool).await.unwrap()[0]
+                .background
+                .is_none()
+        );
+
+        for background in ["", "plaid", "Waves"] {
+            let created = tags::create_from_pool(&pool, write("tag-2", "Home", Some(background)))
+                .await
+                .unwrap_err();
+            assert_eq!(error_code(created), "failed");
+            let updated = tags::update_from_pool(&pool, write("tag-1", "Work", Some(background)))
+                .await
+                .unwrap_err();
+            assert_eq!(error_code(updated), "failed");
+        }
+        assert_eq!(tag_ids(&pool).await, ["tag-1"]);
     });
 }
 

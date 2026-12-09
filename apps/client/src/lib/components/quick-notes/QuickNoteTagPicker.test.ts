@@ -11,6 +11,7 @@ const existingTag: QuickNoteTag = {
   id: "work",
   name: "Work",
   color: 2,
+  background: null,
   orderKey: "a",
   createdAt: "2026-01-01T00:00:00Z",
   updatedAt: "2026-01-01T00:00:00Z",
@@ -41,7 +42,7 @@ describe("QuickNoteTagPicker", () => {
 
   function mountPicker(props: {
     onSelect: (tagId: string | null) => void;
-    onCreate: (name: string, color: EventColor) => Promise<QuickNoteTag>;
+    onCreate: (name: string, color: EventColor, background: QuickNoteTag["background"]) => Promise<QuickNoteTag>;
   }): HTMLDivElement {
     const host = document.createElement("div");
     document.body.append(host);

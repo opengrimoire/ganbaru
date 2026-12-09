@@ -5,7 +5,7 @@
   import { userErrorMessage } from "$lib/i18n/user-errors";
   import { getQuickNoteColor } from "$lib/quick-notes/colors";
   import { quickNoteChipClass } from "$lib/quick-notes/tags";
-  import type { QuickNoteTag } from "$lib/quick-notes/types";
+  import type { QuickNoteBackground, QuickNoteTag } from "$lib/quick-notes/types";
   import { getMobileBackStack } from "$lib/stores/mobile-back-stack.svelte";
   import type { Theme } from "$lib/themes";
   import QuickNoteTagMenu from "./QuickNoteTagMenu.svelte";
@@ -27,6 +27,7 @@
     onSelect,
     onRename,
     onColor,
+    onBackground,
     onDelete,
     onPointerDown,
     mobileLayout = false,
@@ -40,6 +41,7 @@
     /** Rejects with a message to show when the name cannot be saved. */
     onRename: (name: string) => Promise<void>;
     onColor: (color: EventColor) => void;
+    onBackground: (background: QuickNoteBackground | null) => void;
     onDelete: () => void;
     /** Presses on the chip, which can start dragging it along the row. */
     onPointerDown?: (event: PointerEvent) => void;
@@ -152,6 +154,9 @@
     {theme}
     {mobileLayout}
     onColor={onColor}
+    backgroundLabel={t("quickNotes.tag.background")}
+    background={tag.background}
+    {onBackground}
     onRename={() => void beginRename()}
     move={{ orientation: "horizontal", ...move }}
     {onDelete}

@@ -1,6 +1,6 @@
 <!--
   @component
-  Top row shared by every builder view: the way back to the player, one tab per view, and the actions of the current
+  Top row shared by every builder view: the way back to the player (a round back button on mobile, a close button at the end on desktop), one tab per view, and the actions of the current
   view. When the row runs out of room the tabs keep their labels and scroll sideways, centering the active one so its
   neighbors stay in view.
 -->
@@ -10,6 +10,7 @@
   import ListChecks from "@lucide/svelte/icons/list-checks";
   import ListMusic from "@lucide/svelte/icons/list-music";
   import RadioTower from "@lucide/svelte/icons/radio-tower";
+  import X from "@lucide/svelte/icons/x";
   import type { Snippet } from "svelte";
   import { formatNumber } from "$lib/i18n/formatters";
   import { getLocalization } from "$lib/i18n/translator.svelte";
@@ -22,6 +23,7 @@
     showShortcuts = true,
     includeSoundscapes = true,
     locked = false,
+    presentation = "desktop",
     onNavigate,
     onOpenPlayer,
     actions,
@@ -33,6 +35,8 @@
     includeSoundscapes?: boolean;
     /** Disables the row while a surface below must be finished first. */
     locked?: boolean;
+    /** Mobile puts a round back button first; desktop closes from the end of the row. */
+    presentation?: "desktop" | "mobile";
     onNavigate: (destination: MusicBuilderDestination) => void;
     onOpenPlayer: () => void;
     actions?: Snippet;
@@ -123,7 +127,7 @@
 
 <header class:builder-header-locked={locked} class="builder-header flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1.5 px-3 py-2" inert={locked} aria-disabled={locked}>
   <div class="flex min-w-0 flex-1 items-center gap-2">
-    <button type="button" onclick={onOpenPlayer} class="header-back inline-flex h-8 shrink-0 items-center gap-1 rounded-full bg-secondary pl-1.5 pr-2.5 text-sm" aria-label={t("music.backToPlayer")} title={t("music.backToPlayer")} data-music-focus-key="builder:back-to-player"><ChevronLeft size={14} class="shrink-0" /><span class="header-back-label">{t("music.backToPlayer")}</span></button>
+    {#if presentation === "mobile"}<span class="shrink-0 rounded-full bg-secondary/55 p-0.5"><button type="button" onclick={onOpenPlayer} class="header-back grid size-8 place-items-center rounded-full" aria-label={t("music.backToPlayer")} title={t("music.backToPlayer")} data-music-focus-key="builder:back-to-player"><ChevronLeft size={18} /></button></span>{/if}
     <div bind:this={tabList} onscroll={measureOverflow} class:overflow-start={overflowStart} class:overflow-end={overflowEnd} class="header-tabs flex min-w-0 items-center gap-0.5 overflow-x-auto rounded-full bg-secondary/55 p-0.5" role="tablist" aria-label={t("music.builder.compactNavigation")}>
       {#each items as item, index (item.kind)}
         <button
@@ -146,6 +150,7 @@
     </div>
   </div>
   {#if actions}<div class="ml-auto flex min-w-0 shrink-0 items-center justify-end gap-1.5">{@render actions()}</div>{/if}
+  {#if presentation === "desktop"}<button type="button" onclick={onOpenPlayer} class="header-close grid size-8 shrink-0 place-items-center rounded-lg" aria-label={t("music.backToPlayer")} title={t("music.backToPlayer")} data-music-focus-key="builder:back-to-player"><X size={16} /></button>{/if}
 </header>
 
 <style>
@@ -160,9 +165,8 @@
   .header-tabs::-webkit-scrollbar { display: none; }
   .header-tabs.overflow-start { --fade-start: 1.5rem; }
   .header-tabs.overflow-end { --fade-end: 1.5rem; }
-  @container builder-header (width < 460px) {
-    .header-back-label { display: none; }
-    .header-back { width: 2rem; justify-content: center; padding-inline: 0; }
-  }
+  .header-back { background: var(--background); color: var(--foreground); }
+  .header-close { color: var(--muted-foreground); }
+  .header-close:hover { background: var(--secondary); color: var(--foreground); }
   @media (prefers-reduced-motion: reduce) { .header-tab { transition: none; } }
 </style>

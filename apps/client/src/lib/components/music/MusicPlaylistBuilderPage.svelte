@@ -1091,7 +1091,7 @@
 
 <section bind:this={root} use:observeRoot class="builder-root flex h-full min-h-0 select-none flex-col overflow-hidden text-foreground" style="background-color: var(--cal-bg);">
   {#if !builderPreparation && !firstUseNeedsFolder}
-    <MusicBuilderHeader {destination} {reviewCount} showShortcuts={!mobilePresentation} includeSoundscapes={supportsSoundscapes} locked={playlistManagementActive} onNavigate={navigate} onOpenPlayer={openPlayerFromBuilder} actions={destination.kind === "review" ? undefined : headerActions} />
+    <MusicBuilderHeader {destination} {reviewCount} presentation={mobilePresentation ? "mobile" : "desktop"} showShortcuts={!mobilePresentation} includeSoundscapes={supportsSoundscapes} locked={playlistManagementActive} onNavigate={navigate} onOpenPlayer={openPlayerFromBuilder} actions={destination.kind === "review" ? undefined : headerActions} />
   {/if}
   <div class="builder-shell relative grid min-h-0 flex-1" class:builder-wide={layout.mode === "wide"} class:builder-medium={layout.mode === "medium"} class:builder-narrow={layout.mode === "narrow"} class:builder-contextless={!reviewSidebarShown}>
     {#if reviewSidebarShown}

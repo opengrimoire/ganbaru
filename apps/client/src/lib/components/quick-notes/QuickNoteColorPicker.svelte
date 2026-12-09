@@ -3,8 +3,9 @@
   import Palette from "@lucide/svelte/icons/palette";
   import { EVENT_COLOR_OPTIONS } from "$lib/calendar/utils";
   import type { EventColor } from "$lib/calendar/types";
-  import { SWATCH_GRID_POINTER, SWATCH_GRID_TOUCH, swatchGridMaxColumns, swatchGridWidthRem } from "$lib/color/swatch-grid";
+  import { SWATCH_GRID_POINTER, swatchGridFillMaxWidthRem, swatchGridMaxColumns, swatchGridWidthRem } from "$lib/color/swatch-grid";
   import BottomSheet from "$lib/components/ui/BottomSheet.svelte";
+  import { setSheetSurface } from "$lib/components/ui/sheet-surface";
   import ColorSwatchGrid from "$lib/components/ui/ColorSwatchGrid.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { activateModalFocus } from "$lib/modal-focus";
@@ -61,10 +62,11 @@
     label ?? (withBackgrounds ? t("quickNotes.appearance.label") : t("quickNotes.action.color")),
   );
   const colorLabel = $derived(withBackgrounds ? t("quickNotes.appearance.color") : resolvedLabel);
-  const swatchWidthRem = $derived(swatchGridWidthRem(
-    swatchGridMaxColumns(EVENT_COLOR_OPTIONS.length),
-    mobileLayout ? SWATCH_GRID_TOUCH : SWATCH_GRID_POINTER,
-  ));
+  const swatchColumns = swatchGridMaxColumns(EVENT_COLOR_OPTIONS.length);
+  // On phones the grids fill the sheet width, so the swatches grow with it up to a cap.
+  const swatchWidthRem = $derived(mobileLayout ? swatchGridFillMaxWidthRem(swatchColumns) : swatchGridWidthRem(swatchColumns, SWATCH_GRID_POINTER));
+  // The sheet takes the Quick notes panel colors, even when a note editor opened it, so swatches read against a neutral surface.
+  setSheetSurface(() => ({ background: "var(--cal-bg)" }));
   const calendarTokens = $derived(resolveCalendarTokens(theme));
   const pickerBg = $derived(calendarTokens["--cal-bg"]);
   const pickerText = $derived(calendarTokens["--cal-time-label"]);
@@ -182,6 +184,7 @@
     label={colorLabel}
     swatchLabel={(_entry, index) => `${colorLabel} ${index + 1}`}
     touch={mobileLayout}
+    fill={mobileLayout}
     onSelect={choose}
   />
   {#if withBackgrounds && onSelectBackground}
@@ -190,6 +193,7 @@
       selected={background}
       colors={getQuickNoteColor(color, theme)}
       widthRem={swatchWidthRem}
+      fill={mobileLayout}
       onSelect={onSelectBackground}
     />
   {/if}
@@ -197,8 +201,7 @@
 
 {#if open && mobileLayout}
   <BottomSheet label={resolvedLabel} onClose={closePicker}>
-    <!-- The grids keep their swatch width, centered in the full-width sheet. -->
-    <div class="min-h-0 overflow-y-auto overscroll-contain px-4 pb-4"><div class="mx-auto w-fit">{@render content()}</div></div>
+    <div class="min-h-0 overflow-y-auto overscroll-contain px-5 pb-4">{@render content()}</div>
   </BottomSheet>
 {:else if open}
   <!-- svelte-ignore a11y_no_static_element_interactions -->

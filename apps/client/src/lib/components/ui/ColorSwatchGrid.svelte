@@ -9,6 +9,7 @@
     fitSwatchGridColumns,
     swatchGridMaxColumns,
     swatchGridWidthRem,
+    swatchGridFillMaxWidthRem,
   } from "$lib/color/swatch-grid";
   import type { Theme } from "$lib/themes";
   import { cn } from "$lib/utils";
@@ -27,6 +28,7 @@
     onEscape,
     colors = EVENT_COLOR_OPTIONS,
     touch = false,
+    fill = false,
     inMenu = false,
     disabled = false,
     class: className = "",
@@ -45,6 +47,8 @@
     colors?: readonly EventColor[];
     /** Uses swatches sized for touch. */
     touch?: boolean;
+    /** Grows the swatches to fill the host width, up to a cap, instead of keeping their preferred size. */
+    fill?: boolean;
     /** Marks the swatches as radio items of the menu that holds the grid. */
     inMenu?: boolean;
     disabled?: boolean;
@@ -126,8 +130,9 @@
 <div
   bind:this={grid}
   class={cn("color-swatch-grid mx-auto grid max-w-full justify-center", className)}
-  style:width={`${swatchGridWidthRem(maxColumns, metrics)}rem`}
-  style:grid-template-columns={`repeat(${columns}, minmax(0, ${metrics.swatchRem}rem))`}
+  style:width={fill ? "100%" : `${swatchGridWidthRem(maxColumns, metrics)}rem`}
+  style:max-width={fill ? `${swatchGridFillMaxWidthRem(maxColumns)}rem` : undefined}
+  style:grid-template-columns={`repeat(${columns}, minmax(0, ${fill ? "1fr" : `${metrics.swatchRem}rem`}))`}
   style:gap={`${metrics.gapRem}rem`}
   role="group"
   aria-label={label}

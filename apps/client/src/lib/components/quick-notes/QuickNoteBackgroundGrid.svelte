@@ -15,6 +15,7 @@
     selected,
     colors,
     widthRem,
+    fill = false,
     onSelect,
   }: {
     selected: QuickNoteBackground | null;
@@ -22,6 +23,8 @@
     colors: ColorEntry;
     /** Width of the color swatch grid above, so both sections line up. */
     widthRem: number;
+    /** Fills the host width, with `widthRem` as the cap, so the tiles grow with the swatch grid above. */
+    fill?: boolean;
     onSelect: (background: QuickNoteBackground | null) => void;
   } = $props();
 
@@ -58,7 +61,8 @@
 <div
   bind:this={grid}
   class="mx-auto grid max-w-full gap-1.5"
-  style:width={`${widthRem}rem`}
+  style:width={fill ? "100%" : `${widthRem}rem`}
+  style:max-width={fill ? `${widthRem}rem` : undefined}
   style:grid-template-columns={`repeat(${COLUMNS}, minmax(0, 1fr))`}
   role="group"
   aria-label={t("quickNotes.appearance.background")}

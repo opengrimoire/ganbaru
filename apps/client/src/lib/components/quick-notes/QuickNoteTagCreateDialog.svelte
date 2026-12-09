@@ -7,7 +7,7 @@
   import { tick } from "svelte";
   import type { EventColor } from "$lib/calendar/types";
   import { EVENT_COLOR_OPTIONS } from "$lib/calendar/utils";
-  import { SWATCH_GRID_TOUCH, swatchGridMaxColumns, swatchGridWidthRem } from "$lib/color/swatch-grid";
+  import { swatchGridFillMaxWidthRem, swatchGridMaxColumns } from "$lib/color/swatch-grid";
   import ColorSwatchGrid from "$lib/components/ui/ColorSwatchGrid.svelte";
   import PickerDialog from "$lib/components/ui/PickerDialog.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
@@ -46,7 +46,7 @@
   /** Whether the dialog is still open, so a save that outlives it applies nothing. */
   let mounted = true;
   const colors = $derived(getQuickNoteColor(color, theme));
-  const swatchWidthRem = swatchGridWidthRem(swatchGridMaxColumns(EVENT_COLOR_OPTIONS.length), SWATCH_GRID_TOUCH);
+  const swatchWidthRem = swatchGridFillMaxWidthRem(swatchGridMaxColumns(EVENT_COLOR_OPTIONS.length));
 
   $effect(() => () => { mounted = false; });
 
@@ -111,10 +111,11 @@
         label={t("quickNotes.tag.color")}
         swatchLabel={(_entry, index) => `${t("quickNotes.tag.color")} ${index + 1}`}
         touch
+        fill
         onSelect={(next) => { color = next; }}
       />
       <p class="menu-label self-stretch px-0.5 pt-1">{t("quickNotes.tag.background")}</p>
-      <QuickNoteBackgroundGrid selected={background} {colors} widthRem={swatchWidthRem} onSelect={(next) => { background = next; }} />
+      <QuickNoteBackgroundGrid selected={background} {colors} widthRem={swatchWidthRem} fill onSelect={(next) => { background = next; }} />
     </div>
     <div class="flex items-center justify-end gap-2 pt-1">
       <button

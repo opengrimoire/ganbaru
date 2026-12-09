@@ -86,3 +86,16 @@ export function swatchGridSizeRem(count: number, metrics: SwatchGridMetrics): { 
     height: rows * metrics.swatchRem + (rows - 1) * metrics.gapRem,
   };
 }
+
+/** Largest touch swatch a grid that fills its host grows to, so a wide sheet does not show oversized swatches. */
+export const SWATCH_GRID_TOUCH_FILL_MAX_REM = 3;
+
+/**
+ * The widest a touch grid that fills its host grows to: every column at {@link SWATCH_GRID_TOUCH_FILL_MAX_REM}.
+ *
+ * @param columns Column count.
+ * @returns Width in rem.
+ */
+export function swatchGridFillMaxWidthRem(columns: number): number {
+  return swatchGridWidthRem(columns, { ...SWATCH_GRID_TOUCH, swatchRem: SWATCH_GRID_TOUCH_FILL_MAX_REM });
+}

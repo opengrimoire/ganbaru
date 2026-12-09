@@ -1,7 +1,10 @@
 import { getContext, setContext } from "svelte";
 
-/** The colors a bottom sheet paints with in place of the theme popover colors. */
-export type SheetSurfaceColors = { background: string; foreground: string };
+/**
+ * The colors a bottom sheet paints with in place of the theme popover colors. Without a foreground, the sheet keeps
+ * the theme text, hover, and divider colors on the given background.
+ */
+export type SheetSurfaceColors = { background: string; foreground?: string };
 
 const SHEET_SURFACE_KEY = Symbol("ganbaru-sheet-surface");
 
@@ -23,6 +26,7 @@ export function getSheetSurface(): (() => SheetSurfaceColors | null) | null {
  * surface colors.
  */
 export function sheetSurfaceStyle({ background, foreground }: SheetSurfaceColors): string {
+  if (foreground === undefined) return `--popover: ${background}; --popover-foreground: var(--foreground)`;
   return [
     `--popover: ${background}`,
     `--popover-foreground: ${foreground}`,

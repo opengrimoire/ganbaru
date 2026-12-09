@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   SWATCH_GRID_POINTER,
   fitSwatchGridColumns,
+  swatchGridFillMaxWidthRem,
   swatchGridMaxColumns,
   swatchGridSizeRem,
   swatchGridWidthRem,
@@ -62,5 +63,12 @@ describe("swatchGridSizeRem", () => {
   it("keeps a partial last row in the height", () => {
     expect(swatchGridSizeRem(30, SWATCH_GRID_POINTER).height).toBe(6.625);
     expect(swatchGridSizeRem(3, SWATCH_GRID_POINTER)).toEqual({ width: 1.375, height: 4.875 });
+  });
+});
+
+describe("swatchGridFillMaxWidthRem", () => {
+  it("caps a filling grid at every column of the largest touch swatch with the touch gap", () => {
+    expect(swatchGridFillMaxWidthRem(8)).toBeCloseTo(8 * 3 + 7 * 0.375);
+    expect(swatchGridFillMaxWidthRem(1)).toBeCloseTo(3);
   });
 });

@@ -170,9 +170,17 @@
         </div>
         {#if mode !== "duplicate"}
           <fieldset class="mt-4"><legend class="text-xs font-medium">{t("music.builder.intendedUses")}</legend><div class="mt-2 flex flex-wrap gap-x-4 gap-y-2">{#each useOptions as use}<label class="flex items-center gap-2 text-xs"><Checkbox checked={intendedUses.includes(use)} onChange={() => toggleUse(use)} />{useLabel(use)}</label>{/each}</div></fieldset>
-          <div class={playbackMode === "mix" ? "mt-3" : "mt-3 grid grid-cols-2 gap-3"}>
-            <Select value={playbackMode} options={[{ value: "in-order", label: t("music.playbackMode.in-order") }, { value: "shuffle", label: t("music.playbackMode.shuffle") }, { value: "mix", label: t("music.playbackMode.mix") }]} onChange={setPlaybackMode} label={t("music.playbackMode.label")} />
-            {#if playbackMode !== "mix"}<Select value={repeatMode} options={[{ value: "off", label: t("music.builder.repeatOff") }, { value: "all", label: t("music.builder.repeatAll") }, { value: "one", label: t("music.builder.repeatOne") }]} onChange={setRepeatMode} label={t("music.builder.repeatDefault")} />{/if}
+          <div class={playbackMode === "mix" ? "mt-4" : "mt-4 grid grid-cols-2 gap-3"}>
+            <div class="min-w-0">
+              <label class="block text-xs font-medium" for="music-playlist-playback">{t("music.playbackMode.label")}</label>
+              <div class="mt-1.5"><Select inline value={playbackMode} options={[{ value: "in-order", label: t("music.playbackMode.in-order") }, { value: "shuffle", label: t("music.playbackMode.shuffle") }, { value: "mix", label: t("music.playbackMode.mix") }]} onChange={setPlaybackMode} ariaLabel={t("music.playbackMode.label")} triggerProps={{ id: "music-playlist-playback" }} class="w-full" /></div>
+            </div>
+            {#if playbackMode !== "mix"}
+              <div class="min-w-0">
+                <label class="block text-xs font-medium" for="music-playlist-repeat">{t("music.builder.repeatDefault")}</label>
+                <div class="mt-1.5"><Select inline value={repeatMode} options={[{ value: "off", label: t("music.builder.repeatOff") }, { value: "all", label: t("music.builder.repeatAll") }, { value: "one", label: t("music.builder.repeatOne") }]} onChange={setRepeatMode} ariaLabel={t("music.builder.repeatDefault")} triggerProps={{ id: "music-playlist-repeat" }} class="w-full" /></div>
+              </div>
+            {/if}
           </div>
         {/if}
       {/if}

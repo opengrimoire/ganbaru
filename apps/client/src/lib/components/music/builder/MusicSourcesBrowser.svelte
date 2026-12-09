@@ -1,8 +1,18 @@
 <script lang="ts">
+  import ChevronLeft from "@lucide/svelte/icons/chevron-left";
   import ChevronRight from "@lucide/svelte/icons/chevron-right";
+  import { untrack } from "svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import type { LocalRootBinding, MusicItemListEntry } from "$lib/music/library/contracts";
   import type { MusicSourceBrowserNode } from "$lib/music/sources/browser";
+  import {
+    canGoBackInMusicSources,
+    canGoForwardInMusicSources,
+    createMusicSourceHistory,
+    currentMusicSourceLocation,
+    stepMusicSourceHistory,
+    visitMusicSourceLocation,
+  } from "$lib/music/sources/navigation-history";
   import type { MusicSnoozePreset } from "$lib/music/session/snooze";
   import type { UnlinkedMusicSource } from "$lib/music/sources/controller.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
@@ -46,22 +56,34 @@
   const { t } = getLocalization();
   const visibleNodes = $derived(selectedNode?.children ?? nodes);
   const visibleItems = $derived(selectedNode?.directItems ?? []);
+  let history = $state(createMusicSourceHistory(untrack(() => selectedNode?.id ?? null)));
+
+  // Every folder opened, from the path, a row, or elsewhere, becomes the next history entry.
+  $effect(() => {
+    const location = selectedNode?.id ?? null;
+    untrack(() => { history = visitMusicSourceLocation(history, location); });
+  });
+
+  function step(direction: -1 | 1): void {
+    history = stepMusicSourceHistory(history, direction);
+    onSelect(currentMusicSourceLocation(history));
+  }
 
 </script>
 
 <section class="source-browser flex min-h-0 flex-1 flex-col" data-music-scrollable="true">
-  <header class="border-b border-border/45 px-4 py-3">
-    <nav class="mb-1.5 flex min-w-0 items-center gap-1 text-[0.62rem] text-muted-foreground" aria-label={t("music.builder.sourceLocation")}>
-      <button type="button" onclick={() => onSelect(null)} class="truncate hover:text-foreground" aria-current={selectedNode === null ? "page" : undefined}>{t("music.builder.allSources")}</button>
+  <header class="flex min-w-0 items-center gap-2 border-b border-border/45 py-2 pl-2 pr-4">
+    <div class="flex shrink-0 items-center">
+      <button type="button" onclick={() => step(-1)} disabled={!canGoBackInMusicSources(history)} class="source-history-button" aria-label={t("music.builder.sourcesBack")}><ChevronLeft size={16} /></button>
+      <button type="button" onclick={() => step(1)} disabled={!canGoForwardInMusicSources(history)} class="source-history-button" aria-label={t("music.builder.sourcesForward")}><ChevronRight size={16} /></button>
+    </div>
+    <nav class="flex min-w-0 flex-1 items-center gap-1 text-sm" aria-label={t("music.builder.sourceLocation")}>
+      <button type="button" onclick={() => onSelect(null)} class="source-crumb" class:source-crumb-current={selectedNode === null} aria-current={selectedNode === null ? "page" : undefined}>{t("music.builder.allSources")}</button>
       {#each selectedPath as node (node.id)}
-        <ChevronRight size={10} class="shrink-0" />
-        <button type="button" onclick={() => onSelect(node.id)} class="truncate hover:text-foreground" aria-current={selectedNode?.id === node.id ? "page" : undefined}>{node.name}</button>
+        <ChevronRight size={13} class="shrink-0 text-muted-foreground" />
+        <button type="button" onclick={() => onSelect(node.id)} class="source-crumb" class:source-crumb-current={selectedNode?.id === node.id} aria-current={selectedNode?.id === node.id ? "page" : undefined}>{node.name}</button>
       {/each}
     </nav>
-    <div class="flex min-w-0 items-baseline gap-2">
-      <h1 class="truncate text-sm font-semibold">{selectedNode?.name ?? t("music.builder.allSources")}</h1>
-      <span class="shrink-0 text-[0.65rem] tabular-nums text-muted-foreground">{t("music.tracks", selectedNode?.itemIds.length ?? nodes.reduce((total, node) => total + node.itemIds.length, 0))}</span>
-    </div>
   </header>
 
   {#each unlinkedSources as unlinked (unlinked.collection.id)}
@@ -107,4 +129,10 @@
 
 <style>
   .source-browser { min-height: 0; }
+  .source-history-button { display: grid; height: 2rem; width: 2rem; place-items: center; border-radius: 999px; color: var(--foreground); }
+  .source-history-button:hover:not(:disabled) { background: var(--secondary); }
+  .source-history-button:disabled { cursor: default; opacity: 0.32; }
+  .source-crumb { min-width: 0; flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border-radius: 0.375rem; color: var(--muted-foreground); }
+  .source-crumb:hover { color: var(--foreground); }
+  .source-crumb-current { flex-shrink: 0; max-width: 100%; font-weight: 600; color: var(--foreground); }
 </style>

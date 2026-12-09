@@ -18,7 +18,6 @@
   import BottomSheet from "$lib/components/ui/BottomSheet.svelte";
   import { systemMusicPlaylistName } from "$lib/music/playlists/system";
   import ConfirmDialog from "$lib/components/ui/ConfirmDialog.svelte";
-  import IconPicker from "$lib/components/icon-picker/IconPicker.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { musicIssueMessageKey } from "$lib/music/library/issue-presentation";
@@ -47,7 +46,7 @@
   } from "$lib/music/review/tree";
   import { clampRate, formatPlaybackTime } from "$lib/music/playback";
   import { formatShortcut } from "$lib/keyboard-shortcuts";
-  import MusicPlaylistIcon from "./MusicPlaylistIcon.svelte";
+  import MusicPlaylistCreateForm from "./MusicPlaylistCreateForm.svelte";
   import MusicPlaylistManager from "./MusicPlaylistManager.svelte";
   import MusicPlaylistPicker from "./MusicPlaylistPicker.svelte";
 
@@ -113,7 +112,6 @@
   let surface = $state<HTMLElement | null>(null);
   let lastSelectedId = $state<string | null>(null);
   let lastAutoplayedId = $state<string | null>(null);
-  let newPlaylistNameInput = $state<HTMLInputElement | null>(null);
   let checklistRoot = $state<HTMLElement | null>(null);
   let prefetchedArtworkUrls = $state<Record<string, string>>({});
   let prefetchedArtworkReadyIds = $state<Set<string>>(new Set());
@@ -315,7 +313,6 @@
     viewState.inlineCreateOpen = true;
     review.createError = null;
     bulk.createError = null;
-    void tick().then(() => newPlaylistNameInput?.focus());
   }
 
   async function createPlaylistAndAdd(): Promise<void> {
@@ -572,32 +569,7 @@
     </div>
     {#if selectionMode}<p class="mt-0.5 text-xs text-muted-foreground">{t("music.builder.reviewSelectionApplyHint")}</p>{/if}
     {#if viewState.inlineCreateOpen && !viewState.managingPlaylists}
-      <form class="mt-2" onsubmit={(event) => { event.preventDefault(); void createPlaylistAndAdd(); }}>
-        <div class="flex items-center gap-2">
-          <IconPicker value={viewState.newPlaylistIcon} onChange={(value) => viewState.newPlaylistIcon = value} ariaLabel={t("music.builder.selectPlaylistIcon")} showUpload={false}>
-            {#snippet trigger({ open, toggle, panelId })}
-              <button
-                type="button"
-                class={`grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-secondary text-foreground transition-colors hover:bg-accent ${open ? "bg-accent" : ""}`}
-                aria-label={t("music.builder.selectPlaylistIcon")}
-                aria-haspopup="dialog"
-                aria-expanded={open}
-                aria-controls={panelId}
-                title={t("music.builder.selectPlaylistIcon")}
-                onclick={toggle}
-              >
-                <MusicPlaylistIcon icon={viewState.newPlaylistIcon} size={16} strokeWidth={1.6} />
-              </button>
-            {/snippet}
-          </IconPicker>
-          <input bind:this={newPlaylistNameInput} bind:value={viewState.newPlaylistName} aria-label={t("music.builder.inlinePlaylistName")} class="field min-w-0 flex-1 px-2.5 text-sm" placeholder={t("music.builder.inlinePlaylistName")} />
-        </div>
-        {#if selectionMode ? bulk.createError : review.createError}<Notice class="mt-1.5 text-xs" message={(selectionMode ? bulk.createError : review.createError) ?? ""} />{/if}
-        <div class="mt-2 flex justify-end gap-2">
-          <button type="button" onclick={() => { viewState.inlineCreateOpen = false; review.createError = null; bulk.createError = null; }} class="h-(--control-height) rounded-md bg-secondary px-2.5 text-xs font-medium">{t("music.builder.cancel")}</button>
-          <button type="submit" disabled={!viewState.newPlaylistName.trim() || (selectionMode ? bulk.creatingPlaylist : review.creatingPlaylist)} class="inline-flex h-(--control-height) items-center gap-1.5 rounded-md bg-primary px-2.5 text-xs font-medium text-primary-foreground disabled:opacity-40"><ListPlus size={14} />{t("music.builder.createAndAdd")}</button>
-        </div>
-      </form>
+      <MusicPlaylistCreateForm class="mt-2" bind:name={viewState.newPlaylistName} bind:icon={viewState.newPlaylistIcon} busy={selectionMode ? bulk.creatingPlaylist : review.creatingPlaylist} error={selectionMode ? bulk.createError : review.createError} onSubmit={() => { void createPlaylistAndAdd(); }} onCancel={() => { viewState.inlineCreateOpen = false; review.createError = null; bulk.createError = null; }} />
     {:else}
       <div class="mt-2 flex flex-wrap items-center gap-2">
         <button type="button" onclick={openInlineCreate} disabled={viewState.managingPlaylists} class="inline-flex h-8 items-center gap-1.5 rounded-full bg-primary px-3 text-xs font-medium text-primary-foreground disabled:cursor-not-allowed disabled:bg-secondary disabled:text-muted-foreground disabled:opacity-50"><ListPlus size={14} />{t("music.builder.newPlaylist")}</button>

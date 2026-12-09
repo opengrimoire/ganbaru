@@ -4,7 +4,6 @@
   import Notice from "$lib/components/ui/Notice.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import IconPicker from "$lib/components/icon-picker/IconPicker.svelte";
-  import Checkbox from "$lib/components/ui/Checkbox.svelte";
   import Select from "$lib/components/ui/Select.svelte";
   import MusicPlaylistIcon from "./MusicPlaylistIcon.svelte";
   import MusicBuilderDialog from "./MusicBuilderDialog.svelte";
@@ -22,7 +21,7 @@
     activeInPlayer = false,
   }: {
     controller: MusicPlaylistController;
-    mode: "create" | "edit" | "duplicate" | "delete";
+    mode: "edit" | "duplicate" | "delete";
     onClose: () => void;
     onSaved: (playlistId: string) => void;
     onDeleted?: (replacementPlaylistId: string | null) => void;
@@ -37,7 +36,6 @@
   let repeatMode = $state<MusicRepeatMode>("all");
   let intendedUses = $state<MusicIntendedUse[]>([]);
   let replacementPlaylistId = $state("");
-  const useOptions: MusicIntendedUse[] = ["general", "focus", "reading", "relaxation", "energizing"];
   const protectedIdentity = $derived(Boolean(controller.detail && isSystemMusicPlaylistId(controller.detail.id)));
   const replacementOptions = $derived([
     { value: "", label: t("music.builder.safeNoPlaylist") },
@@ -60,20 +58,9 @@
   });
 
   function title(): string {
-    if (mode === "create") return t("music.builder.createPlaylistTitle");
     if (mode === "edit") return t("music.builder.editPlaylistTitle");
     if (mode === "duplicate") return t("music.builder.duplicatePlaylistTitle");
     return t("music.builder.deletePlaylistTitle");
-  }
-
-  function toggleUse(use: MusicIntendedUse): void {
-    intendedUses = intendedUses.includes(use)
-      ? intendedUses.filter((entry) => entry !== use)
-      : [...intendedUses, use];
-  }
-
-  function useLabel(use: MusicIntendedUse): string {
-    return t(`music.builder.intendedUse.${use}`);
   }
 
   function setPlaybackMode(value: string): void {
@@ -97,11 +84,6 @@
       repeatMode: playbackMode === "mix" ? "all" : repeatMode,
       intendedUses,
     };
-    if (mode === "create") {
-      const playlistId = await controller.create(draft);
-      if (playlistId) onSaved(playlistId);
-      return;
-    }
     if (mode === "duplicate") {
       const playlistId = await controller.duplicate(name);
       if (playlistId) onSaved(playlistId);
@@ -154,7 +136,7 @@
               {#snippet trigger({ open, toggle, panelId })}
                 <button
                   type="button"
-                  class={`grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-secondary text-foreground transition-colors hover:bg-accent ${open ? "bg-accent" : ""}`}
+                  class={`grid size-(--control-height) shrink-0 place-items-center rounded-md bg-secondary text-foreground transition-colors hover:bg-accent ${open ? "bg-accent" : ""}`}
                   aria-label={t("music.builder.selectPlaylistIcon")}
                   aria-haspopup="dialog"
                   aria-expanded={open}
@@ -169,7 +151,6 @@
           <input data-dialog-autofocus id="music-playlist-name" bind:value={name} disabled={protectedIdentity && mode === "edit"} class="field min-w-0 flex-1 px-3 text-sm" />
         </div>
         {#if mode !== "duplicate"}
-          <fieldset class="mt-4"><legend class="text-xs font-medium">{t("music.builder.intendedUses")}</legend><div class="mt-2 flex flex-wrap gap-x-4 gap-y-2">{#each useOptions as use}<label class="flex items-center gap-2 text-xs"><Checkbox checked={intendedUses.includes(use)} onChange={() => toggleUse(use)} />{useLabel(use)}</label>{/each}</div></fieldset>
           <div class={playbackMode === "mix" ? "mt-4" : "mt-4 grid grid-cols-2 gap-3"}>
             <div class="min-w-0">
               <label class="block text-xs font-medium" for="music-playlist-playback">{t("music.playbackMode.label")}</label>

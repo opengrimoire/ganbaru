@@ -3,7 +3,7 @@
 use std::sync::LazyLock;
 
 use super::scopes::VAULT_SCOPES;
-use super::{DefaultField, DomainManifest, GroupAddition, Manifest};
+use super::{DomainManifest, GroupAddition, Manifest};
 
 pub mod calendar;
 pub mod chat;
@@ -20,23 +20,16 @@ pub mod quick_notes;
 pub mod themes;
 
 /// Current vault manifest version.
-pub const VAULT_MANIFEST_VERSION: u16 = 25;
+pub const VAULT_MANIFEST_VERSION: u16 = 26;
 
 /// Oldest vault manifest version whose operations this build applies. Versions before it changed
-/// in place, so their operations would not validate against it.
-pub const VAULT_MINIMUM_MANIFEST_VERSION: u16 = 24;
+/// in place or carried a table a later version retired, so their operations would not validate
+/// against it.
+pub const VAULT_MINIMUM_MANIFEST_VERSION: u16 = 26;
 
 /// Groups vault manifest versions after the minimum add to existing tables, in table and group
 /// order. Adding a group to an existing table adds an entry here under a version bump.
-pub const VAULT_GROUP_ADDITIONS: &[GroupAddition] = &[
-    // Quick note tag backgrounds; tags created before them have none.
-    GroupAddition {
-        table: quick_notes::TAGS_TABLE,
-        group: quick_notes::tag_group::BACKGROUND,
-        since: 25,
-        defaults: &[DefaultField::Null],
-    },
-];
+pub const VAULT_GROUP_ADDITIONS: &[GroupAddition] = &[];
 
 /// Registered vault domains in dependency order, one line per domain.
 pub const VAULT_DOMAINS: &[&DomainManifest] = &[

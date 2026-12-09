@@ -384,9 +384,9 @@ fn restore_music_playlist(conn: &mut SqliteConnection, row: RecoveredRow) -> Res
 }
 
 #[test]
-fn a_restored_music_playlist_keeps_concurrent_membership_skip_range_and_intended_use_edits() {
+fn a_restored_music_playlist_keeps_concurrent_membership_and_skip_range_edits() {
     block_on(async {
-        use ganbaru_sync::manifest::vault::music::{INTENDED_USES, MEMBERSHIPS, PLAYLISTS};
+        use ganbaru_sync::manifest::vault::music::{MEMBERSHIPS, PLAYLISTS};
         let mut hub_replica = Replica::new("music-recovery-hub", HUB_DEVICE).await;
         let mut phone = Replica::new("music-recovery-phone", PHONE_DEVICE).await;
         let (transport, _changes) = hub(&hub_replica);
@@ -409,10 +409,7 @@ fn a_restored_music_playlist_keeps_concurrent_membership_skip_range_and_intended
                     (id, playlist_id, item_id, order_key, created_at_ms, updated_at_ms)
                  VALUES ('{membership}', '{playlist}', '{item}', '{order_key}', {NOW_MS}, {NOW_MS});
                  INSERT INTO music_membership_skip_ranges (membership_id, ordinal, start_ms, end_ms)
-                 VALUES ('{membership}', 0, 1000, 2000);
-                 INSERT INTO music_playlist_intended_uses (playlist_id, intended_use, sync_key)
-                 VALUES ('{playlist}', 'focus', '{focus}');",
-                focus = music_key(&INTENDED_USES, &[playlist, "focus"]),
+                 VALUES ('{membership}', 0, 1000, 2000);",
             ),
         )
         .await;
@@ -429,10 +426,7 @@ fn a_restored_music_playlist_keeps_concurrent_membership_skip_range_and_intended
                 "UPDATE music_playlist_memberships SET weight = 'more-often'
                  WHERE id = '{membership}';
                  INSERT INTO music_membership_skip_ranges (membership_id, ordinal, start_ms, end_ms)
-                 VALUES ('{membership}', 1, 5000, 6000);
-                 INSERT INTO music_playlist_intended_uses (playlist_id, intended_use, sync_key)
-                 VALUES ('{playlist}', 'reading', '{reading}');",
-                reading = music_key(&INTENDED_USES, &[playlist, "reading"]),
+                 VALUES ('{membership}', 1, 5000, 6000);",
             ),
         )
         .await;
@@ -499,17 +493,6 @@ fn a_restored_music_playlist_keeps_concurrent_membership_skip_range_and_intended
                 )
                 .await,
                 ["1000-2000", "5000-6000"]
-            );
-            assert_eq!(
-                music_texts(
-                    replica,
-                    format!(
-                        "SELECT intended_use FROM music_playlist_intended_uses
-                         WHERE playlist_id = '{restored}' ORDER BY intended_use"
-                    )
-                )
-                .await,
-                ["focus", "reading"]
             );
             assert!(recovery_titles(replica).await.is_empty());
         }

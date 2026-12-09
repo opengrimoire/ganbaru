@@ -8,7 +8,7 @@
   import MusicPlaylistIcon from "./MusicPlaylistIcon.svelte";
   import MusicBuilderDialog from "./MusicBuilderDialog.svelte";
   import type { MusicPlaylistController, MusicPlaylistDraft } from "$lib/music/playlists/controller.svelte";
-  import type { MusicIntendedUse, MusicPlaybackMode, MusicRepeatMode } from "$lib/music/library/contracts";
+  import type { MusicPlaybackMode, MusicRepeatMode } from "$lib/music/library/contracts";
   import { isSystemMusicPlaylistId, systemMusicPlaylistName } from "$lib/music/playlists/system";
 
   let {
@@ -34,7 +34,6 @@
   let icon = $state("lucide:list-music");
   let playbackMode = $state<MusicPlaybackMode>("shuffle");
   let repeatMode = $state<MusicRepeatMode>("all");
-  let intendedUses = $state<MusicIntendedUse[]>([]);
   let replacementPlaylistId = $state("");
   const protectedIdentity = $derived(Boolean(controller.detail && isSystemMusicPlaylistId(controller.detail.id)));
   const replacementOptions = $derived([
@@ -52,7 +51,6 @@
       icon = detail.icon;
       playbackMode = detail.mixEnabled ? "mix" : detail.shuffleEnabled ? "shuffle" : "in-order";
       repeatMode = detail.repeatMode;
-      intendedUses = [...detail.intendedUses];
       if (mode === "delete" && !controller.deleteImpact) void controller.inspectDelete();
     }
   });
@@ -82,7 +80,6 @@
       shuffleEnabled: playbackMode !== "in-order",
       mixEnabled: playbackMode === "mix",
       repeatMode: playbackMode === "mix" ? "all" : repeatMode,
-      intendedUses,
     };
     if (mode === "duplicate") {
       const playlistId = await controller.duplicate(name);

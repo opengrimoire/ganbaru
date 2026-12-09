@@ -30,7 +30,6 @@ const summary = (id: string, name: string): MusicPlaylistSummary => ({
   shuffleEnabled: false,
   mixEnabled: false,
   repeatMode: "all",
-  intendedUses: [],
   totalCount: 2,
   eligibleCount: 2,
   unavailableCount: 0,

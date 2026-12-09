@@ -1,11 +1,12 @@
-manifest 24
-minimum 24
+manifest 26
+minimum 26
 table 1 quick_note_tags replicated key id rule any redirects
   group 0 immutable created_at:timestamp
   group 1 register name:trimmed_text(1..=40)
   group 2 position order_key:order_key
   group 3 max updated_at:timestamp
   group 4 register color:integer(0..=31)
+  group 5 register background:optional_text(..=32)
   unique name nocase
   scope personal
 table 2 quick_notes replicated key id rule any
@@ -138,11 +139,6 @@ table 55 music_playlists replicated key id rule any
   group 3 register recoverable shuffle_enabled:flag repeat_mode:text(..=32) mix_enabled:flag
   group 4 position order_key:order_key
   group 5 max updated_at_ms:integer(-9223372036854775808..=9223372036854775807)
-  scope personal
-table 56 music_playlist_intended_uses replicated key sync_key rule any
-  derived key exists 1 inputs playlist_id,intended_use prefix music-intended-use
-  group 0 immutable recoverable playlist_id:row_key->55:cascade intended_use:text(..=32)
-  group 1 register
   scope personal
 table 57 music_playlist_memberships replicated key id rule any
   derived key exists 10 inputs playlist_id,item_id prefix music-membership

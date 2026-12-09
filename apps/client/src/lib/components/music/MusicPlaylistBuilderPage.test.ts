@@ -20,7 +20,7 @@ const harness = vi.hoisted(() => ({
 /** Builds a playlist summary with only the fields that matter here varying. */
 function playlistSummary(id: string, name: string, orderKey: string): MusicPlaylistSummary {
   return {
-    id, name, icon: "music", shuffleEnabled: true, mixEnabled: false, repeatMode: "off", intendedUses: [],
+    id, name, icon: "music", shuffleEnabled: true, mixEnabled: false, repeatMode: "off",
     orderKey, totalCount: 0, eligibleCount: 0, unavailableCount: 0, snoozedCount: 0, localCount: 0,
     onlineCount: 0, version: 1,
   };
@@ -50,7 +50,7 @@ vi.mock("$lib/api/music-library", async (importOriginal) => ({
     if (!summary) return Promise.reject(new Error("missing playlist"));
     return Promise.resolve({
       id: summary.id, name: summary.name, icon: summary.icon, shuffleEnabled: summary.shuffleEnabled,
-      mixEnabled: summary.mixEnabled, repeatMode: summary.repeatMode, intendedUses: summary.intendedUses,
+      mixEnabled: summary.mixEnabled, repeatMode: summary.repeatMode,
       orderKey: summary.orderKey, createdAtMs: 0, updatedAtMs: 0, version: summary.version,
     });
   },

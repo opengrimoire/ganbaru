@@ -83,7 +83,6 @@ describe("music library contracts", () => {
       shuffleEnabled: false,
       mixEnabled: false,
       repeatMode: "all",
-      intendedUses: [],
       orderKey: "a0",
       totalCount: 1,
     }])).toThrow("eligibleCount must be a safe integer");

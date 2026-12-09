@@ -13,7 +13,6 @@ import { getMusicPlayer } from "$lib/stores/music-player.svelte";
 import { projectMusicPlaylistPlayback, type MusicPlaylistPlaybackProjection } from "./playback";
 import type { MusicLibraryController } from "$lib/music/library/controller.svelte";
 import type {
-  MusicIntendedUse,
   MusicPlaylist,
   MusicPlaylistDeleteImpact,
   MusicRepeatMode,
@@ -26,7 +25,6 @@ export interface MusicPlaylistDraft {
   shuffleEnabled: boolean;
   mixEnabled: boolean;
   repeatMode: MusicRepeatMode;
-  intendedUses: MusicIntendedUse[];
 }
 
 /** The read of one playlist detail. */
@@ -121,7 +119,7 @@ export class MusicPlaylistController {
   async update(draft: MusicPlaylistDraft): Promise<boolean> {
     const detail = this.detail;
     if (!detail || this.saving || !draft.name.trim()) return false;
-    const previous = { ...detail, intendedUses: [...detail.intendedUses] };
+    const previous = { ...detail };
     const next = normalizedDraft(draft);
     this.saving = true;
     this.error = null;
@@ -138,7 +136,7 @@ export class MusicPlaylistController {
           const receipt = await updateMusicPlaylist({
             id: previous.id, name: previous.name, icon: previous.icon,
             shuffleEnabled: previous.shuffleEnabled, mixEnabled: previous.mixEnabled, repeatMode: previous.repeatMode,
-            intendedUses: previous.intendedUses, expectedVersion: detail.version, updatedAtMs: this.now(),
+            expectedVersion: detail.version, updatedAtMs: this.now(),
           });
           Object.assign(detail, previous, { version: receipt.version });
           this.patchSummary(detail.id, previous);
@@ -269,7 +267,6 @@ export class MusicPlaylistController {
     summary.shuffleEnabled = draft.shuffleEnabled;
     summary.mixEnabled = draft.mixEnabled;
     summary.repeatMode = draft.repeatMode;
-    summary.intendedUses = [...draft.intendedUses];
   }
 }
 
@@ -280,7 +277,6 @@ function normalizedDraft(draft: MusicPlaylistDraft): MusicPlaylistDraft {
     shuffleEnabled: draft.shuffleEnabled,
     mixEnabled: draft.mixEnabled,
     repeatMode: draft.repeatMode,
-    intendedUses: [...new Set(draft.intendedUses)],
   };
 }
 

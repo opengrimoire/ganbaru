@@ -3,7 +3,7 @@ use sqlx::{QueryBuilder, Sqlite, SqliteConnection, SqlitePool, Transaction};
 
 pub(crate) const SEARCH_SCHEMA_VERSION: i64 = 1;
 pub(crate) const SEARCH_FINGERPRINT: &str =
-    "music-search-v1-title-artist-album-sources-paths-signals-playlists";
+    "music-search-v1-title-artist-album-sources-paths-signals-playlist-names";
 
 fn push_projection(builder: &mut QueryBuilder<Sqlite>) {
     builder.push(
@@ -38,12 +38,7 @@ fn push_projection(builder: &mut QueryBuilder<Sqlite>) {
             ), ''),
             COALESCE((
                 SELECT group_concat(metadata, ' ') FROM (
-                    SELECT playlist.name || ' ' ||
-                           COALESCE((
-                               SELECT group_concat(intended_use, ' ')
-                               FROM music_playlist_intended_uses AS intended
-                               WHERE intended.playlist_id = playlist.id
-                           ), '') AS metadata
+                    SELECT playlist.name AS metadata
                     FROM music_playlist_memberships AS membership
                     JOIN music_playlists AS playlist ON playlist.id = membership.playlist_id
                     WHERE membership.item_id = item.id

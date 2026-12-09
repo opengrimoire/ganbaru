@@ -43,13 +43,6 @@ pub const COLLECTION_ITEMS: CompositeKeyTable = CompositeKeyTable {
     columns: &["collection_id", "item_id"],
 };
 
-/// Playlist intended uses, keyed by playlist and use.
-pub const INTENDED_USES: CompositeKeyTable = CompositeKeyTable {
-    table: "music_playlist_intended_uses",
-    prefix: "music-intended-use",
-    columns: &["playlist_id", "intended_use"],
-};
-
 /// Soundscape preset layers, keyed by preset and soundscape.
 pub const PRESET_SOUNDS: CompositeKeyTable = CompositeKeyTable {
     table: "music_soundscape_preset_sounds",
@@ -65,11 +58,10 @@ pub const ASSIGNMENTS: CompositeKeyTable = CompositeKeyTable {
 };
 
 /// Every Music table keyed by a derived `sync_key`.
-pub const COMPOSITE_KEY_TABLES: [CompositeKeyTable; 6] = [
+pub const COMPOSITE_KEY_TABLES: [CompositeKeyTable; 5] = [
     SIGNALS,
     STATISTICS,
     COLLECTION_ITEMS,
-    INTENDED_USES,
     PRESET_SOUNDS,
     ASSIGNMENTS,
 ];
@@ -125,11 +117,6 @@ pub fn statistics_key(device_id: &str, item_id: &str) -> MusicLibraryResult<Stri
 /// The `sync_key` of `item_id` in a source collection.
 pub fn collection_item_key(collection_id: &str, item_id: &str) -> MusicLibraryResult<String> {
     COLLECTION_ITEMS.key(&[collection_id, item_id])
-}
-
-/// The `sync_key` of an intended use of a playlist.
-pub fn intended_use_key(playlist_id: &str, intended_use: &str) -> MusicLibraryResult<String> {
-    INTENDED_USES.key(&[playlist_id, intended_use])
 }
 
 /// The `sync_key` of a soundscape layer of a preset.

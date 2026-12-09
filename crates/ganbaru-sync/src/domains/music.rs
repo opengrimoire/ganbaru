@@ -15,11 +15,11 @@ use crate::assets::{self, AssetRef};
 use crate::codec;
 use crate::manifest::vault::music::{
     ADAPTER, ARTWORK_CLASS, ASSIGNMENTS_TABLE, COLLECTION_ITEMS_TABLE, COLLECTIONS_TABLE,
-    INTENDED_USES_TABLE, ITEMS_TABLE, LOCATIONS_TABLE, MEMBERSHIPS_TABLE, PLAYLISTS_TABLE,
-    PRESET_SOUNDS_TABLE, SIGNALS_TABLE, SKIP_RANGES, SNOOZES_TABLE, SOUNDSCAPES_TABLE,
-    STATISTICS_TABLE, assignment_group, collection_group, collection_item_group,
-    intended_use_group, item_group, location_group, membership_group, playlist_group,
-    preset_sound_group, signal_group, snooze_group, soundscape_group, statistics_group,
+    ITEMS_TABLE, LOCATIONS_TABLE, MEMBERSHIPS_TABLE, PLAYLISTS_TABLE, PRESET_SOUNDS_TABLE,
+    SIGNALS_TABLE, SKIP_RANGES, SNOOZES_TABLE, SOUNDSCAPES_TABLE, STATISTICS_TABLE,
+    assignment_group, collection_group, collection_item_group, item_group, location_group,
+    membership_group, playlist_group, preset_sound_group, signal_group, snooze_group,
+    soundscape_group, statistics_group,
 };
 
 /// Bytes in one artwork file.
@@ -192,7 +192,6 @@ mod allowed {
     ];
     pub const COLLECTION_KINDS: &[&str] = &["local-root", "youtube-playlist"];
     pub const REPEAT_MODES: &[&str] = &["off", "all", "one"];
-    pub const INTENDED_USES: &[&str] = &["general", "focus", "reading", "relaxation", "energizing"];
     pub const WEIGHTS: &[&str] = &[
         "rarely",
         "less-often",
@@ -588,11 +587,6 @@ impl DomainAdapter for MusicAdapter {
             PLAYLISTS_TABLE if group == playlist_group::PLAYBACK => {
                 let [_, repeat, _] = fields(value, "music playlist playback")?;
                 one_of(repeat, allowed::REPEAT_MODES, "music playlist repeat mode")
-            }
-            INTENDED_USES_TABLE if group == intended_use_group::IDENTITY => {
-                let [playlist, intended_use] = fields(value, "music intended use")?;
-                required(playlist, "music intended use playlist")?;
-                one_of(intended_use, allowed::INTENDED_USES, "music intended use")
             }
             MEMBERSHIPS_TABLE => validate_membership(group, value),
             SNOOZES_TABLE => validate_snooze(group, value),

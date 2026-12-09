@@ -574,7 +574,6 @@ pub const MUSIC: &[TableScope] = &[
     personal(music::COLLECTIONS_TABLE),
     personal(music::COLLECTION_ITEMS_TABLE),
     personal(music::PLAYLISTS_TABLE),
-    personal(music::INTENDED_USES_TABLE),
     personal(music::MEMBERSHIPS_TABLE),
     personal(music::SNOOZES_TABLE),
     personal(music::SOUNDSCAPES_TABLE),

@@ -48,7 +48,6 @@ pub(super) fn playlist(id: &str) -> MusicPlaylistCreate {
         shuffle_enabled: true,
         mix_enabled: false,
         repeat_mode: MusicRepeatMode::All,
-        intended_uses: vec![MusicIntendedUse::Focus],
         created_at_ms: 1_700_000_000_000,
     }
 }
@@ -139,7 +138,6 @@ fn built_in_music_playlists_are_protected_and_localizable() {
                 shuffle_enabled: detail.shuffle_enabled,
                 mix_enabled: detail.mix_enabled,
                 repeat_mode: detail.repeat_mode,
-                intended_uses: detail.intended_uses,
                 expected_version: detail.version,
                 updated_at_ms: 1_700_000_000_100,
             },
@@ -405,7 +403,6 @@ fn playlist_create_update_and_stale_detection_are_transactional() {
                 shuffle_enabled: false,
                 mix_enabled: false,
                 repeat_mode: MusicRepeatMode::Off,
-                intended_uses: vec![MusicIntendedUse::Focus, MusicIntendedUse::Reading],
                 expected_version: 1,
                 updated_at_ms: 1_700_000_000_100,
             },
@@ -423,7 +420,6 @@ fn playlist_create_update_and_stale_detection_are_transactional() {
                 shuffle_enabled: false,
                 mix_enabled: false,
                 repeat_mode: MusicRepeatMode::Off,
-                intended_uses: vec![MusicIntendedUse::Reading, MusicIntendedUse::Focus],
                 expected_version: 2,
                 updated_at_ms: 1_700_000_000_150,
             },
@@ -439,41 +435,6 @@ fn playlist_create_update_and_stale_detection_are_transactional() {
         .unwrap();
         assert_eq!(stored, (2, 1_700_000_000_100));
 
-        let uses_only = super::writes::update_playlist(
-            &pool,
-            MusicPlaylistUpdate {
-                id: "playlist-1".to_string(),
-                name: "Deep focus".to_string(),
-                icon: "emoji:🎧".to_string(),
-                shuffle_enabled: false,
-                mix_enabled: false,
-                repeat_mode: MusicRepeatMode::Off,
-                intended_uses: vec![MusicIntendedUse::Focus],
-                expected_version: 2,
-                updated_at_ms: 1_700_000_000_160,
-            },
-        )
-        .await
-        .unwrap();
-        assert_eq!(uses_only.version, 3);
-        let restored = super::writes::update_playlist(
-            &pool,
-            MusicPlaylistUpdate {
-                id: "playlist-1".to_string(),
-                name: "Deep focus".to_string(),
-                icon: "emoji:🎧".to_string(),
-                shuffle_enabled: false,
-                mix_enabled: false,
-                repeat_mode: MusicRepeatMode::Off,
-                intended_uses: vec![MusicIntendedUse::Focus, MusicIntendedUse::Reading],
-                expected_version: 3,
-                updated_at_ms: 1_700_000_000_170,
-            },
-        )
-        .await
-        .unwrap();
-        assert_eq!(restored.version, 4);
-
         let stale = super::writes::update_playlist(
             &pool,
             MusicPlaylistUpdate {
@@ -483,7 +444,6 @@ fn playlist_create_update_and_stale_detection_are_transactional() {
                 shuffle_enabled: false,
                 mix_enabled: false,
                 repeat_mode: MusicRepeatMode::All,
-                intended_uses: Vec::new(),
                 expected_version: 1,
                 updated_at_ms: 1_700_000_000_200,
             },
@@ -492,14 +452,6 @@ fn playlist_create_update_and_stale_detection_are_transactional() {
         .unwrap_err();
         assert_eq!(stale.code, MusicLibraryErrorCode::StaleWrite);
 
-        let uses: Vec<String> = sqlx::query_scalar(
-            "SELECT intended_use FROM music_playlist_intended_uses
-             WHERE playlist_id = 'playlist-1' ORDER BY intended_use",
-        )
-        .fetch_all(&pool)
-        .await
-        .unwrap();
-        assert_eq!(uses, vec!["focus", "reading"]);
         assert_eq!(
             queries::playlist_detail(&pool, "playlist-1")
                 .await

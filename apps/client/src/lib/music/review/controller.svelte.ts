@@ -184,7 +184,7 @@ export class MusicReviewController {
     try {
       await createMusicPlaylist({
         id: playlistId, name, icon: iconInput.trim(), shuffleEnabled: true, mixEnabled: false,
-        repeatMode: "all", intendedUses: [], createdAtMs: this.now(),
+        repeatMode: "all", createdAtMs: this.now(),
       });
       await this.library.refreshAfterMutation();
       const playlist = this.library.playlistSummaries.find((entry) => entry.id === playlistId);

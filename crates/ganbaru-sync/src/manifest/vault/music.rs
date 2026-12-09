@@ -1,10 +1,10 @@
 //! Music: table ids 48 to 95 and the artwork asset class.
 //!
 //! Roots, items, locations, source collections, playlists, memberships, snoozes, soundscapes,
-//! presets, and Focus phase assignments replicate; the six tables with a composite primary key
+//! presets, and Focus phase assignments replicate; the five tables with a composite primary key
 //! are keyed by `sync_key`. Device observations (availability, file size and mtime, refresh
 //! state, generations) are `Local` columns, and sessions, receipts, refresh jobs, and relink
-//! plans stay on the device. Ids 63 to 95 are reserved.
+//! plans stay on the device. Id 56 is retired, and ids 63 to 95 are reserved.
 
 use ganbaru_sync_contracts::{GroupId, TableId};
 
@@ -45,8 +45,6 @@ pub const COLLECTIONS_TABLE: TableId = TableId(53);
 pub const COLLECTION_ITEMS_TABLE: TableId = TableId(54);
 /// `music_playlists`.
 pub const PLAYLISTS_TABLE: TableId = TableId(55);
-/// `music_playlist_intended_uses`.
-pub const INTENDED_USES_TABLE: TableId = TableId(56);
 /// `music_playlist_memberships`.
 pub const MEMBERSHIPS_TABLE: TableId = TableId(57);
 /// `music_snoozes`.
@@ -205,16 +203,6 @@ pub mod playlist_group {
     pub const ORDER: GroupId = group_id(4);
     /// `updated_at_ms`.
     pub const UPDATED: GroupId = group_id(5);
-}
-
-/// Intended use field groups.
-pub mod intended_use_group {
-    use super::{GroupId, group_id};
-
-    /// `playlist_id`, `intended_use`.
-    pub const IDENTITY: GroupId = group_id(0);
-    /// Existence register.
-    pub const EXISTS: GroupId = group_id(1);
 }
 
 /// Membership field groups.
@@ -969,29 +957,6 @@ pub const PLAYLISTS: TableSpec = TableSpec {
     ..BASE
 };
 
-/// `music_playlist_intended_uses`. The identity is recoverable, so an intended use added while
-/// another device deletes its playlist offers the playlist for recovery and returns with it.
-pub const INTENDED_USES: TableSpec = TableSpec {
-    id: INTENDED_USES_TABLE,
-    name: "music_playlist_intended_uses",
-    key_column: SYNC_KEY_COLUMN,
-    groups: &[
-        recoverable(immutable(
-            intended_use_group::IDENTITY,
-            "identity",
-            &[row_key("playlist_id"), text("intended_use", MAX_ENUM_CHARS)],
-            &[cascade("playlist_id", PLAYLISTS_TABLE)],
-        )),
-        exists(intended_use_group::EXISTS),
-    ],
-    derived_key: Some(DerivedKey {
-        exists_group: intended_use_group::EXISTS,
-        prefix: Some("music-intended-use"),
-        key_inputs: &["playlist_id", "intended_use"],
-    }),
-    ..BASE
-};
-
 /// Membership range columns, `prefix` empty for the item and `break_` for the break item.
 const RANGE_COLUMNS: [ColumnSpec; 4] = [
     optional_integer("start_ms", 0, i64::MAX),
@@ -1409,7 +1374,6 @@ pub const DOMAIN: DomainManifest = DomainManifest {
         COLLECTIONS,
         COLLECTION_ITEMS,
         PLAYLISTS,
-        INTENDED_USES,
         MEMBERSHIPS,
         SNOOZES,
         SOUNDSCAPES,

@@ -46,7 +46,6 @@ fn canonical_music_schema_keeps_device_paths_out_of_logical_roots() {
             "music_source_collections",
             "music_source_collection_items",
             "music_item_signals",
-            "music_playlist_intended_uses",
             "music_playlist_memberships",
             "music_membership_skip_ranges",
             "music_snoozes",

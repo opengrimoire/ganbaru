@@ -8,7 +8,6 @@ export const MUSIC_SYNC_TABLES: ReadonlySet<string> = new Set([
   "music_source_collections",
   "music_source_collection_items",
   "music_playlists",
-  "music_playlist_intended_uses",
   "music_playlist_memberships",
   "music_snoozes",
   "music_soundscapes",

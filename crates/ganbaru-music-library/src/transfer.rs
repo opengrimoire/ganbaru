@@ -697,7 +697,6 @@ async fn prepare_m3u(
             shuffle_enabled: false,
             mix_enabled: false,
             repeat_mode: DEFAULT_PLAYLIST_REPEAT_MODE,
-            intended_uses: Vec::new(),
             memberships,
         }],
         context_assignments: Vec::new(),

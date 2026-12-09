@@ -18,14 +18,13 @@ use sqlx::SqliteConnection;
 pub(crate) const MUSIC_ROOT_TOPIC: &str = "music-root";
 
 /// Tables whose applied rows feed the search index, each registered with [`MusicApplyHook`].
-const HOOKED_TABLES: [&TableSpec; 8] = [
+const HOOKED_TABLES: [&TableSpec; 7] = [
     &music::ITEMS,
     &music::SIGNALS,
     &music::LOCATIONS,
     &music::COLLECTIONS,
     &music::COLLECTION_ITEMS,
     &music::PLAYLISTS,
-    &music::INTENDED_USES,
     &music::MEMBERSHIPS,
 ];
 

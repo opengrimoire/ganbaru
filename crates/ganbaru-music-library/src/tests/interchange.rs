@@ -35,7 +35,6 @@ pub(super) fn request(conflict: MusicImportPlaylistConflict) -> MusicInterchange
                 shuffle_enabled: true,
                 mix_enabled: true,
                 repeat_mode: MusicRepeatMode::All,
-                intended_uses: vec![MusicIntendedUse::Focus],
                 memberships: vec![MusicInterchangeMembership {
                     item: item("local:fingerprint-1"),
                     weight: MusicWeight::LessOften,

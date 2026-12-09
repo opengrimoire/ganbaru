@@ -40,6 +40,7 @@
     nextPendingMusicReviewSelectionItemId,
     nextPendingMusicReviewTreeItemId,
     summarizeMusicReviewTreeSelection,
+    type MusicReviewTreeNode,
   } from "$lib/music/review/tree";
   import { clampRate, formatPlaybackTime } from "$lib/music/playback";
   import { formatShortcut } from "$lib/keyboard-shortcuts";
@@ -49,6 +50,7 @@
 
   let {
     items,
+    tree,
     totalCount,
     library,
     inspector,
@@ -76,6 +78,8 @@
     viewState = $bindable(),
   }: {
     items: MusicItemListEntry[];
+    /** Review tree of `items` when the parent already built it, so large libraries are projected once. */
+    tree?: MusicReviewTreeNode[];
     totalCount: number;
     library: MusicLibraryController;
     inspector: MusicBuilderInspectorController;
@@ -126,7 +130,7 @@
   const selectedIdSet = $derived(new Set(selectedItemIds));
   const selectedFolderIdSet = $derived(new Set(selectedFolderIds));
   const selectionMode = $derived(selectedItemIds.length > 0);
-  const reviewTree = $derived(buildMusicReviewTree(items));
+  const reviewTree = $derived(tree ?? buildMusicReviewTree(items));
   const selectionSummary = $derived(summarizeMusicReviewTreeSelection(
     reviewTree,
     items,
@@ -156,7 +160,7 @@
   );
   const reviewItemIds = $derived(reviewTree.flatMap((node) => node.itemIds));
   const initialReviewItemId = $derived(reviewItemsFullyLoaded
-    ? firstMusicReviewTreeItemId(items)
+    ? firstMusicReviewTreeItemId(reviewTree)
     : null);
   const initialReviewItem = $derived(initialReviewItemId
     ? items.find((entry) => entry.id === initialReviewItemId) ?? null
@@ -389,10 +393,10 @@
     try {
       const fromItemId = item.id;
       const skipped = new Set(sessionSkippedIds).add(item.id);
-      let nextItemId = nextPendingMusicReviewTreeItemId(items, item.id, skipped);
+      let nextItemId = nextPendingMusicReviewTreeItemId(reviewTree, item.id, skipped);
       if (!nextItemId) {
         viewState.sessionSkippedIds = [];
-        nextItemId = nextPendingMusicReviewTreeItemId(items, item.id, new Set());
+        nextItemId = nextPendingMusicReviewTreeItemId(reviewTree, item.id, new Set());
       } else {
         viewState.sessionSkippedIds = [...skipped];
       }
@@ -434,14 +438,14 @@
   async function saveSelectionAndContinue(): Promise<void> {
     if (!selectionReady || !selectionNeedsSave || bulk.saving || preparingNext) return;
     const savedItemIds = new Set(selectedIdSet);
-    const nextItemId = nextPendingMusicReviewSelectionItemId(items, savedItemIds);
+    const nextItemId = nextPendingMusicReviewSelectionItemId(reviewTree, savedItemIds);
     preparingNext = true;
     try {
       if (!await bulk.saveReviewSelection()) return;
       await ensureReviewArtwork(nextItemId);
       for (const itemId of savedItemIds) inspector.invalidate(itemId);
       onClearSelection();
-      const targetItemId = nextItemId ?? firstMusicReviewTreeItemId(items);
+      const targetItemId = nextItemId ?? firstMusicReviewTreeItemId(reviewTree);
       if (targetItemId) inspector.selectCached(targetItemId);
       lastSelectedId = null;
       library.selectItem(targetItemId);
@@ -453,14 +457,14 @@
   async function ignoreSelection(): Promise<void> {
     if (!selectionCanIgnore || bulk.saving || preparingNext) return;
     const ignoredItemIds = new Set(selectedIdSet);
-    const nextItemId = nextPendingMusicReviewSelectionItemId(items, ignoredItemIds);
+    const nextItemId = nextPendingMusicReviewSelectionItemId(reviewTree, ignoredItemIds);
     preparingNext = true;
     try {
       if (!await bulk.ignoreReviewSelection()) return;
       await ensureReviewArtwork(nextItemId);
       for (const itemId of ignoredItemIds) inspector.invalidate(itemId);
       onClearSelection();
-      const targetItemId = nextItemId ?? firstMusicReviewTreeItemId(items);
+      const targetItemId = nextItemId ?? firstMusicReviewTreeItemId(reviewTree);
       if (targetItemId) inspector.selectCached(targetItemId);
       lastSelectedId = null;
       library.selectItem(targetItemId);

@@ -292,7 +292,7 @@
   {#if issueCount > 0}
     <button type="button" onclick={onOpenIssues} class="mx-2 mb-1 flex h-7 shrink-0 items-center gap-2 rounded-lg px-2 text-left hover:bg-accent/55" aria-label={t("music.builder.reviewIssuesCount", issueCount)}>
       <TriangleAlert size={12} class="shrink-0 text-muted-foreground" />
-      <span class="min-w-0 flex-1 truncate text-panel font-medium">{t("music.builder.sourceIssues")}</span>
+      <span class="min-w-0 flex-1 truncate text-(length:--review-list-font-size) leading-normal font-medium">{t("music.builder.sourceIssues")}</span>
       <span class="text-xs tabular-nums text-destructive">{issueCount}</span>
       <ChevronRight size={11} class="shrink-0 text-muted-foreground" />
     </button>
@@ -317,7 +317,7 @@
             <Checkbox {checked} disabled={!folderSelectionReady || selectionDisabled} onChange={() => toggleFolder(row.node)} label={partialMatch ? t("music.builder.selectFolderMatches", row.node.name, visibleItemIds.length) : t("music.builder.selectFolder", row.node.name, row.node.itemIds.length)} />
           </label>
           <span class="pointer-events-none flex min-w-0 flex-1 items-center pr-2 text-left">
-            <span class="min-w-0 flex-1 truncate text-panel font-medium">{row.node.name}</span>
+            <span class="min-w-0 flex-1 truncate text-(length:--review-list-font-size) leading-normal font-medium">{row.node.name}</span>
             <span class="shrink-0 text-panel-detail tabular-nums text-muted-foreground">{partialMatch ? t("music.builder.folderMatchCount", formatNumber(localization.locale, visibleItemIds.length), formatNumber(localization.locale, row.node.itemIds.length)) : formatNumber(localization.locale, row.node.itemIds.length)}</span>
           </span>
         </div>
@@ -328,7 +328,7 @@
             <Checkbox checked={selectedIds.has(row.item.id)} disabled={selectionDisabled} onChange={() => toggleItem(row.item.id)} label={t("music.builder.selectTrack", row.item.title)} />
           </label>
           <span class="pointer-events-none flex min-w-0 flex-1 items-center pr-2 text-left">
-            <span class="min-w-0 flex-1 truncate text-panel">{row.item.title}</span>
+            <span class="min-w-0 flex-1 truncate text-(length:--review-list-font-size) leading-normal">{row.item.title}</span>
             {#if row.item.reviewState === "ignored"}
               <span class="ml-2 grid h-5 w-5 shrink-0 place-items-center text-muted-foreground" data-review-state="ignored" aria-hidden="true"><EyeOff size={12} /></span>
             {:else if issueItemIds.has(row.item.id)}

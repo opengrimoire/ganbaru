@@ -255,7 +255,8 @@
   /** The image viewer, the drawing editor, the recorder, or another dialog sits above the editor. */
   const covered = $derived(obscured || viewerIndex !== null || drawingTarget !== null || recorderOpen);
   const colors = $derived(getQuickNoteColor(color, theme));
-  const modalStyle = $derived(`--quick-editor-bg: ${colors.bg}; --quick-editor-fg: ${colors.text};`);
+  // The scrollbar thumb takes the note text color, translucent so it reads on the note color and on background art alike.
+  const modalStyle = $derived(`--quick-editor-bg: ${colors.bg}; --quick-editor-fg: ${colors.text}; --app-scrollbar-thumb: color-mix(in srgb, ${colors.text} 30%, transparent); --app-scrollbar-thumb-hover: color-mix(in srgb, ${colors.text} 55%, transparent);`);
   const selectedFormatting = $derived(selection.start === selection.end
     ? typingFormatting
     : quickNoteFormattingForSelection(runs, selection));

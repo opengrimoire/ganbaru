@@ -81,9 +81,9 @@
       <label class={cn("playlist-card flex min-w-0 flex-wrap items-center gap-2 rounded-lg px-3 py-2.5 transition-colors", disabled ? "cursor-default" : "cursor-pointer", checked ? "bg-primary/10" : mixed ? "bg-secondary/55" : "bg-secondary/35")}>
         <span class="flex min-w-0 flex-1 items-center gap-3 text-left">
           <span class="grid h-8 w-8 shrink-0 place-items-center text-foreground">
-            <MusicPlaylistIcon icon={playlist.icon} size={16} />
+            <MusicPlaylistIcon icon={playlist.icon} size={15} />
           </span>
-          <span class="min-w-0 flex-1"><strong class="block truncate text-sm font-medium">{playlistName}</strong><span class="block text-xs tabular-nums text-muted-foreground">{mixed && selectionSize > 0 ? t("music.builder.bulkExistingMembership", mixedCounts[playlist.id] ?? 0, selectionSize) : t("music.tracks", playlist.totalCount)}</span></span>
+          <span class="min-w-0 flex-1"><strong class="block truncate text-panel font-medium">{playlistName}</strong><span class="block text-panel-detail tabular-nums text-muted-foreground">{mixed && selectionSize > 0 ? t("music.builder.bulkExistingMembership", mixedCounts[playlist.id] ?? 0, selectionSize) : t("music.tracks", playlist.totalCount)}</span></span>
         </span>
         <span class="grid h-6 w-6 shrink-0 place-items-center">
           <Checkbox data-review-playlist-id={playlist.id} {checked} indeterminate={mixed && !checked} {disabled} onChange={() => onToggle(playlist)} label={checked ? t("music.builder.removeFromPlaylist", playlist.name) : t("music.builder.addToPlaylist", playlist.name)} aria-describedby={errorId} />

@@ -731,12 +731,16 @@ pub(crate) async fn pick_folder(
     title: &str,
     start_directory: Option<PathBuf>,
 ) -> Result<Option<PathBuf>, String> {
+    let Some(claim) = crate::native_dialogs::claim_file_dialog() else {
+        return Ok(None);
+    };
     let mut picker = app.dialog().file().set_title(title);
     if let Some(directory) = start_directory {
         picker = picker.set_directory(directory);
     }
     let (tx, mut rx) = tauri::async_runtime::channel(1);
     picker.pick_folder(move |path| {
+        drop(claim);
         let result = path.map(dialog_path).transpose();
         let _ = tx.try_send(result);
     });

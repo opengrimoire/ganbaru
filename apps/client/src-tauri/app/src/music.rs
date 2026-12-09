@@ -1,4 +1,6 @@
 #[cfg(desktop)]
+use crate::native_dialogs::with_file_dialog;
+#[cfg(desktop)]
 use base64::{Engine as _, engine::general_purpose};
 #[cfg(desktop)]
 use path_authority::{MusicPathKind, authorize, grant_path};
@@ -146,7 +148,10 @@ pub async fn music_pick_media_folder(
             picker = picker.set_directory(directory);
         }
 
-        let Some(folder) = picker.blocking_pick_folder().map(dialog_path).transpose()? else {
+        let Some(folder) = with_file_dialog(|| picker.blocking_pick_folder())
+            .map(dialog_path)
+            .transpose()?
+        else {
             return Ok(None);
         };
         grant_path(&app, MusicPathKind::Folder, &folder)?;
@@ -268,7 +273,10 @@ pub async fn music_pick_root_binding_folder(
         if let Some(directory) = music_folder_start_directory(&app) {
             picker = picker.set_directory(directory);
         }
-        let Some(folder) = picker.blocking_pick_folder().map(dialog_path).transpose()? else {
+        let Some(folder) = with_file_dialog(|| picker.blocking_pick_folder())
+            .map(dialog_path)
+            .transpose()?
+        else {
             return Ok(None);
         };
         grant_path(&app, MusicPathKind::Folder, &folder)?;
@@ -343,14 +351,15 @@ pub async fn music_pick_soundscape_file(app: tauri::AppHandle) -> Result<Option<
 #[tauri::command]
 pub async fn music_pick_artwork_file(app: tauri::AppHandle) -> Result<Option<String>, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let Some(path) = app
-            .dialog()
-            .file()
-            .set_title("Select playlist artwork")
-            .add_filter("Images", &managed_artwork::ARTWORK_EXTENSIONS)
-            .blocking_pick_file()
-            .map(dialog_path)
-            .transpose()?
+        let Some(path) = with_file_dialog(|| {
+            app.dialog()
+                .file()
+                .set_title("Select playlist artwork")
+                .add_filter("Images", &managed_artwork::ARTWORK_EXTENSIONS)
+                .blocking_pick_file()
+        })
+        .map(dialog_path)
+        .transpose()?
         else {
             return Ok(None);
         };
@@ -439,14 +448,15 @@ pub async fn music_pick_and_read_interchange_file(
     app: tauri::AppHandle,
 ) -> Result<Option<String>, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let Some(path) = app
-            .dialog()
-            .file()
-            .set_title("Import music playlists")
-            .add_filter("Music playlists", &["json", "m3u8", "m3u"])
-            .blocking_pick_file()
-            .map(dialog_path)
-            .transpose()?
+        let Some(path) = with_file_dialog(|| {
+            app.dialog()
+                .file()
+                .set_title("Import music playlists")
+                .add_filter("Music playlists", &["json", "m3u8", "m3u"])
+                .blocking_pick_file()
+        })
+        .map(dialog_path)
+        .transpose()?
         else {
             return Ok(None);
         };
@@ -516,15 +526,16 @@ pub async fn music_pick_and_write_interchange_file(
     };
     let file_name = music_interchange_file_name(&default_name, extension)?;
     tauri::async_runtime::spawn_blocking(move || {
-        let Some(path) = app
-            .dialog()
-            .file()
-            .set_title("Export music playlists")
-            .set_file_name(file_name)
-            .add_filter(label, &[extension])
-            .blocking_save_file()
-            .map(dialog_path)
-            .transpose()?
+        let Some(path) = with_file_dialog(|| {
+            app.dialog()
+                .file()
+                .set_title("Export music playlists")
+                .set_file_name(file_name)
+                .add_filter(label, &[extension])
+                .blocking_save_file()
+        })
+        .map(dialog_path)
+        .transpose()?
         else {
             return Ok(false);
         };
@@ -777,7 +788,10 @@ fn pick_granted_file(
     app: &tauri::AppHandle,
     picker: tauri_plugin_dialog::FileDialogBuilder<tauri::Wry>,
 ) -> Result<Option<PathBuf>, String> {
-    let Some(file) = picker.blocking_pick_file().map(dialog_path).transpose()? else {
+    let Some(file) = with_file_dialog(|| picker.blocking_pick_file())
+        .map(dialog_path)
+        .transpose()?
+    else {
         return Ok(None);
     };
     grant_path(app, MusicPathKind::File, &file)?;

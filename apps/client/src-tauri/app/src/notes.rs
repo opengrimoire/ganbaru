@@ -60,7 +60,7 @@ pub use page_icon_assets::*;
 pub use project_history::*;
 
 #[cfg(desktop)]
-use crate::native_dialogs::on_dialog_thread;
+use crate::native_dialogs::on_file_dialog_thread;
 use guard::{Item, NoteWrite};
 
 /// Commit one bounded editor operation with its durable retry receipt.

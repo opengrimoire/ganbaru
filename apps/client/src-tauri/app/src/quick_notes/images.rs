@@ -81,7 +81,8 @@ pub async fn quick_notes_pick_images<R: Runtime>(
     if let Some(directory) = app.path().picture_dir().ok().filter(|path| path.is_dir()) {
         picker = picker.set_directory(directory);
     }
-    let picked = blocking(move || Ok(picker.blocking_pick_files())).await?;
+    let picked =
+        crate::native_dialogs::on_file_dialog_thread(move || picker.blocking_pick_files()).await?;
     let paths = picked
         .unwrap_or_default()
         .into_iter()
@@ -220,7 +221,9 @@ pub async fn quick_notes_download_image<R: Runtime>(
     if let Some(directory) = app.path().download_dir().ok().filter(|path| path.is_dir()) {
         dialog = dialog.set_directory(directory);
     }
-    let Some(target) = blocking(move || Ok(dialog.blocking_save_file())).await? else {
+    let Some(target) =
+        crate::native_dialogs::on_file_dialog_thread(move || dialog.blocking_save_file()).await?
+    else {
         return Ok(false);
     };
     let target = target

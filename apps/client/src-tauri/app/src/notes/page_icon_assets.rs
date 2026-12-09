@@ -27,7 +27,7 @@ pub async fn notes_pick_page_icon_file<R: Runtime>(
     if let Some(directory) = app.path().picture_dir().ok().filter(|path| path.is_dir()) {
         picker = picker.set_directory(directory);
     }
-    let picked = super::on_dialog_thread(move || picker.blocking_pick_file()).await?;
+    let picked = super::on_file_dialog_thread(move || picker.blocking_pick_file()).await?;
     let Some(path) = picked.map(dialog_path).transpose()? else {
         return Ok(None);
     };

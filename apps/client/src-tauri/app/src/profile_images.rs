@@ -17,7 +17,7 @@ use tauri::{AppHandle, Runtime};
 use tauri_plugin_dialog::{DialogExt, FilePath};
 
 #[cfg(desktop)]
-use crate::native_dialogs::on_dialog_thread;
+use crate::native_dialogs::on_file_dialog_thread;
 use crate::vault;
 use ganbaru_sync::assets::AssetRef;
 use ganbaru_sync::domains::preferences::{
@@ -257,7 +257,7 @@ pub async fn profile_image_pick_file<R: Runtime>(
     if let Some(directory) = profile_image_start_directory(&app) {
         picker = picker.set_directory(directory);
     }
-    let picked = on_dialog_thread(move || picker.blocking_pick_file()).await?;
+    let picked = on_file_dialog_thread(move || picker.blocking_pick_file()).await?;
     let Some(path) = picked.map(dialog_path).transpose()? else {
         return Ok(None);
     };

@@ -957,12 +957,16 @@ async fn pick_workspace_folder(
             "Working-folder picker title is invalid",
         ));
     }
+    let Some(claim) = crate::native_dialogs::claim_file_dialog() else {
+        return Ok(None);
+    };
     let (sender, mut receiver) = tauri::async_runtime::channel(1);
     let mut picker = app.dialog().file().set_title(title);
     if let Some(directory) = start_directory {
         picker = picker.set_directory(directory);
     }
     picker.pick_folder(move |selection| {
+        drop(claim);
         let result = selection.map(dialog_path).transpose();
         let _ = sender.try_send(result);
     });

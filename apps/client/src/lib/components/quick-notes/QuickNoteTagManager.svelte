@@ -21,6 +21,7 @@
     onCreate,
     mobileLayout = false,
     buttonClass,
+    creating = $bindable(false),
   }: {
     tagCount: number;
     /** Colors existing tags use, which a new tag avoids while others are free. */
@@ -33,12 +34,13 @@
     mobileLayout?: boolean;
     /** Class of the icon button that starts a new tag, so it matches the toolbar it sits in. */
     buttonClass: string;
+    /** Whether the desktop name field for a new tag is showing in place of the button. */
+    creating?: boolean;
   } = $props();
 
   const { t } = getLocalization();
   /** Whether the phone dialog that names a new tag is open. */
   let createDialogOpen = $state(false);
-  let creating = $state(false);
   let input = $state<HTMLInputElement | null>(null);
   let createButton = $state<HTMLButtonElement | null>(null);
   let name = $state("");

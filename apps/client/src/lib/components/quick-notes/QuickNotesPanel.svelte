@@ -171,6 +171,8 @@
     : "top: calc(var(--titlebar-h) + 4px); height: min(680px, calc(100dvh - var(--titlebar-h) - 12px)); background-color: var(--cal-bg);");
   /** Whether the phone search field is open, which hides the other header buttons so it gets their room. */
   const mobileSearching = $derived(mobileLayout && searchOpen);
+  /** Whether the desktop new tag name field is open, which hides search, Archive, and Trash so it gets their room. */
+  let namingTag = $state(false);
   const compactHeaderButton = $derived(mobileLayout
     ? "flex min-h-12 min-w-12 shrink-0 items-center justify-center rounded-xl text-foreground transition-colors active:bg-accent"
     : "flex size-7 items-center justify-center rounded-md text-foreground transition-colors hover:bg-accent/60");
@@ -912,7 +914,7 @@
     <div class={mobileLayout ? "flex min-w-0 flex-col gap-1" : "flex min-w-0 items-center gap-1"}>
       {#if !mobileLayout}{@render tagBar()}{/if}
       <div class={mobileLayout ? "flex min-h-12 w-full min-w-0 items-center gap-1" : "ml-auto flex shrink-0 items-center gap-1"} role="group" aria-label={t("quickNotes.title")}>
-        {#if searchOpen}
+        {#if !namingTag && searchOpen}
           <div class={mobileLayout ? "relative min-w-0 flex-1" : "relative w-24 sm:w-48"}>
             <Search class={mobileLayout ? "pointer-events-none absolute left-3 top-1/2 size-5 -translate-y-1/2 text-muted-foreground" : "pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground"} strokeWidth={1.5} />
             <input
@@ -926,7 +928,7 @@
             />
             <button type="button" class={mobileLayout ? "absolute right-0 top-1/2 flex size-12 -translate-y-1/2 items-center justify-center rounded-xl active:bg-accent" : "absolute right-1 top-1/2 flex size-5 -translate-y-1/2 items-center justify-center rounded hover:bg-accent"} aria-label={t("quickNotes.clearSearch")} onclick={closeSearch}><X class={mobileLayout ? "size-5" : "size-3"} strokeWidth={1.5} /></button>
           </div>
-        {:else}
+        {:else if !namingTag}
           <button
             bind:this={searchButton}
             type="button"
@@ -944,8 +946,11 @@
             theme={theme.current}
             onCreate={createTag}
             {mobileLayout}
+            bind:creating={namingTag}
             buttonClass={compactHeaderButton}
           />
+        {/if}
+        {#if !mobileSearching && !namingTag}
           <button
             type="button"
             aria-pressed={collection === "archive"}

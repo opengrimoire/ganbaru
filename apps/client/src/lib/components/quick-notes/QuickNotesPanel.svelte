@@ -169,6 +169,8 @@
   const panelStyle = $derived(mobileLayout
     ? `${mobilePanelStyle || "left:calc(var(--visual-viewport-offset-left) + var(--safe-area-left) + 0.5rem);top:calc(var(--visual-viewport-offset-top) + var(--safe-area-top) + var(--mobile-topbar-h) + 0.25rem);width:calc(var(--visual-viewport-width) - var(--safe-area-left) - var(--safe-area-right) - 1rem);height:calc(var(--visual-viewport-height) - var(--safe-area-top) - var(--safe-area-bottom) - var(--mobile-topbar-h) - 0.75rem)"};background-color:var(--cal-bg);`
     : "top: calc(var(--titlebar-h) + 4px); height: min(680px, calc(100dvh - var(--titlebar-h) - 12px)); background-color: var(--cal-bg);");
+  /** Whether the phone search field is open, which hides the other header buttons so it gets their room. */
+  const mobileSearching = $derived(mobileLayout && searchOpen);
   const compactHeaderButton = $derived(mobileLayout
     ? "flex min-h-12 min-w-12 shrink-0 items-center justify-center rounded-xl text-foreground transition-colors active:bg-accent"
     : "flex size-7 items-center justify-center rounded-md text-foreground transition-colors hover:bg-accent/60");
@@ -934,7 +936,7 @@
             onclick={() => void openSearch()}
           ><Search class={mobileLayout ? "size-5" : "size-3.5"} strokeWidth={1.5} /></button>
         {/if}
-        {#if !mobileLayout || collection === "active"}
+        {#if !mobileSearching}
           <QuickNoteTagManager
             tagCount={tags.length}
             usedColors={tags.map((tag) => tag.color)}
@@ -945,22 +947,24 @@
             buttonClass={compactHeaderButton}
           />
         {/if}
-        <button
-          type="button"
-          aria-pressed={collection === "archive"}
-          aria-label={t("quickNotes.collection.archive")}
-          title={t("quickNotes.collection.archive")}
-          class={`${compactHeaderButton} ${collection === "archive" ? "bg-accent" : ""}`}
-          onclick={() => toggleCollection("archive")}
-        ><Archive class={mobileLayout ? "size-5" : "size-3.5"} strokeWidth={1.5} /></button>
-        <button
-          type="button"
-          aria-pressed={collection === "trash"}
-          aria-label={t("quickNotes.collection.trash")}
-          title={t("quickNotes.collection.trash")}
-          class={`${compactHeaderButton} ${collection === "trash" ? "bg-accent" : ""}`}
-          onclick={() => toggleCollection("trash")}
-        ><Trash2 class={mobileLayout ? "size-5" : "size-3.5"} strokeWidth={1.5} /></button>
+        {#if !mobileSearching}
+          <button
+            type="button"
+            aria-pressed={collection === "archive"}
+            aria-label={t("quickNotes.collection.archive")}
+            title={t("quickNotes.collection.archive")}
+            class={`${compactHeaderButton} ${collection === "archive" ? "bg-accent" : ""}`}
+            onclick={() => toggleCollection("archive")}
+          ><Archive class={mobileLayout ? "size-5" : "size-3.5"} strokeWidth={1.5} /></button>
+          <button
+            type="button"
+            aria-pressed={collection === "trash"}
+            aria-label={t("quickNotes.collection.trash")}
+            title={t("quickNotes.collection.trash")}
+            class={`${compactHeaderButton} ${collection === "trash" ? "bg-accent" : ""}`}
+            onclick={() => toggleCollection("trash")}
+          ><Trash2 class={mobileLayout ? "size-5" : "size-3.5"} strokeWidth={1.5} /></button>
+        {/if}
         <button
           type="button"
           class={`${compactHeaderButton} ${mobileLayout ? "ml-auto" : ""}`}

@@ -12,7 +12,6 @@
   import Mic from "@lucide/svelte/icons/mic";
   import LoaderCircle from "@lucide/svelte/icons/loader-circle";
   import Pin from "@lucide/svelte/icons/pin";
-  import PinOff from "@lucide/svelte/icons/pin-off";
   import Redo2 from "@lucide/svelte/icons/redo-2";
   import RotateCcw from "@lucide/svelte/icons/rotate-ccw";
   import Trash2 from "@lucide/svelte/icons/trash";
@@ -1234,7 +1233,8 @@
 
 {#snippet pinButton(buttonClass: string)}
   <button class={buttonClass} type="button" aria-label={pinned ? t("quickNotes.action.unpin") : t("quickNotes.action.pin")} title={pinned ? t("quickNotes.action.unpin") : t("quickNotes.action.pin")} onclick={() => updatePinned(!pinned)}>
-    {#if pinned}<PinOff class="size-4" strokeWidth={1.5} />{:else}<Pin class="size-4" strokeWidth={1.5} />{/if}
+    <!-- A pinned note shows the pin filled; the button label still says it unpins. -->
+    <Pin class="size-4" strokeWidth={1.5} fill={pinned ? "currentColor" : "none"} />
   </button>
 {/snippet}
 

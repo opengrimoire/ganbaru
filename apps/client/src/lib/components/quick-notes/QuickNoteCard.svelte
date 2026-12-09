@@ -121,7 +121,8 @@
     {#if hasText}
       <span class={`block px-3.5 pt-3 ${mobileLayout ? "pb-3" : "pb-2"}`}>
         {#if note.hasConflict || tag}
-          <span class={`flex max-w-full flex-wrap items-center gap-1 ${note.title || note.runs.length > 0 || note.checklistSize > 0 ? "mb-1.5" : ""}`}>
+          <!-- The negative margin cancels the chip padding, so the first chip's text lines up with the title and body. -->
+          <span class={`-ml-1.5 flex max-w-full flex-wrap items-center gap-1 ${note.title || note.runs.length > 0 || note.checklistSize > 0 ? "mb-1.5" : ""}`}>
             {#if note.hasConflict}
               <span class="inline-flex items-center gap-1 rounded-md bg-black/8 px-1.5 py-0.5 text-[0.65rem] font-medium dark:bg-white/10" title={t("quickNotes.conflict.cardHint")}>
                 <GitCompareArrows class="size-3" strokeWidth={1.75} aria-hidden="true" />{t("quickNotes.conflict.badge")}

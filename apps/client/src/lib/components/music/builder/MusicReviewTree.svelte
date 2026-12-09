@@ -199,8 +199,23 @@
       selectedFolderIds = foldersWithout(new Set(itemIds));
     } else {
       for (const itemId of itemIds) nextItems.add(itemId);
+      selectedFolderIds = foldersFullySelected(node, nextItems);
     }
     selectedIds = nextItems;
+  }
+
+  /** Marks every folder under `node` whose tracks are now all selected, so fully matched subfolders read as checked. */
+  function foldersFullySelected(node: MusicReviewTreeNode, itemIds: ReadonlySet<string>): Set<string> {
+    const nextFolders = new Set(selectedFolderIds);
+    const visit = (folder: MusicReviewTreeNode): void => {
+      if (folder.itemIds.length > 0 && folder.itemIds.every((itemId) => itemIds.has(itemId))) {
+        for (const folderId of musicReviewTreeFolderIds([folder])) nextFolders.add(folderId);
+        return;
+      }
+      for (const child of folder.children) visit(child);
+    };
+    visit(node);
+    return nextFolders;
   }
 
   function toggleFolder(node: MusicReviewTreeNode): void {

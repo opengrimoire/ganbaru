@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-pendingQuickNoteReminders"
+description = "Enables the pendingQuickNoteReminders command without any pre-configured scope."
+commands.allow = ["pendingQuickNoteReminders"]
+
+[[permission]]
+identifier = "deny-pendingQuickNoteReminders"
+description = "Denies the pendingQuickNoteReminders command without any pre-configured scope."
+commands.deny = ["pendingQuickNoteReminders"]

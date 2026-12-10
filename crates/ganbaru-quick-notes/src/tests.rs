@@ -1456,3 +1456,155 @@ fn search_matches_word_prefixes_in_the_title_and_the_body() {
         assert_eq!(search_ids(&pool, "\"groc\" milk").await, vec!["groceries"]);
     });
 }
+
+fn reminder(note_id: &str, remind_at_ms: i64) -> QuickNoteReminderChange {
+    QuickNoteReminderChange {
+        note_id: note_id.to_string(),
+        remind_at_ms,
+    }
+}
+
+async fn add_reminder(pool: &SqlitePool, note_id: &str, remind_at_ms: i64) -> Vec<i64> {
+    add_reminder_from_pool(pool, reminder(note_id, remind_at_ms))
+        .await
+        .unwrap()
+}
+
+#[test]
+fn reminders_are_kept_once_per_time_in_order_on_every_read() {
+    block_on(async {
+        let pool = pool().await;
+        create(&pool, "call", "call the dentist").await;
+
+        assert_eq!(add_reminder(&pool, "call", 3_000).await, vec![3_000]);
+        assert_eq!(add_reminder(&pool, "call", 1_000).await, vec![1_000, 3_000]);
+        assert_eq!(add_reminder(&pool, "call", 3_000).await, vec![1_000, 3_000]);
+        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM quick_note_reminders")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(count, 2);
+
+        assert_eq!(
+            load_note_from_pool(&pool, "call").await.unwrap().reminders,
+            vec![1_000, 3_000]
+        );
+        let window = list_window_from_pool(&pool, list_request(QuickNotesCollection::Active, None))
+            .await
+            .unwrap();
+        assert_eq!(window.notes[0].reminders, vec![1_000, 3_000]);
+
+        let left = remove_reminder_from_pool(&pool, reminder("call", 1_000))
+            .await
+            .unwrap();
+        assert_eq!(left, vec![3_000]);
+    });
+}
+
+#[test]
+fn removing_a_time_removes_concurrent_duplicates_of_it() {
+    block_on(async {
+        let pool = pool().await;
+        create(&pool, "call", "").await;
+        for id in ["first", "second"] {
+            sqlx::query(
+                "INSERT INTO quick_note_reminders (id, note_id, remind_at_ms) VALUES (?, 'call', 5000)",
+            )
+            .bind(id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+        assert_eq!(
+            load_note_from_pool(&pool, "call").await.unwrap().reminders,
+            vec![5_000]
+        );
+        let left = remove_reminder_from_pool(&pool, reminder("call", 5_000))
+            .await
+            .unwrap();
+        assert!(left.is_empty());
+    });
+}
+
+#[test]
+fn reminders_refuse_missing_and_trashed_notes_bad_times_and_overflow() {
+    block_on(async {
+        let pool = pool().await;
+        create(&pool, "call", "").await;
+        assert!(
+            add_reminder_from_pool(&pool, reminder("missing", 1_000))
+                .await
+                .is_err()
+        );
+        assert!(
+            add_reminder_from_pool(&pool, reminder("call", 0))
+                .await
+                .is_err()
+        );
+        let past_range = ganbaru_sync::domains::quick_notes::MAX_REMINDER_MS + 1;
+        assert!(
+            add_reminder_from_pool(&pool, reminder("call", past_range))
+                .await
+                .is_err()
+        );
+
+        let limit = ganbaru_sync::domains::quick_notes::MAX_REMINDERS as i64;
+        for time in 1..=limit {
+            add_reminder(&pool, "call", time).await;
+        }
+        assert!(
+            add_reminder_from_pool(&pool, reminder("call", limit + 1))
+                .await
+                .is_err()
+        );
+        assert_eq!(
+            add_reminder(&pool, "call", limit).await.len(),
+            limit as usize
+        );
+
+        trash_from_pool(&pool, &revision("call", 1)).await.unwrap();
+        assert!(
+            add_reminder_from_pool(&pool, reminder("call", 1))
+                .await
+                .is_err()
+        );
+    });
+}
+
+#[test]
+fn upcoming_reminders_skip_past_times_and_trashed_notes_but_keep_archived_ones() {
+    block_on(async {
+        let pool = pool().await;
+        create(&pool, "active", "buy milk").await;
+        create(&pool, "archived", "").await;
+        create(&pool, "trashed", "").await;
+        add_reminder(&pool, "active", 1_000).await;
+        add_reminder(&pool, "active", 4_000).await;
+        add_reminder(&pool, "archived", 3_000).await;
+        add_reminder(&pool, "trashed", 2_000).await;
+        archive_from_pool(&pool, &revision("archived", 1))
+            .await
+            .unwrap();
+        trash_from_pool(&pool, &revision("trashed", 1))
+            .await
+            .unwrap();
+
+        let upcoming = list_upcoming_reminders_from_pool(&pool, 2_000)
+            .await
+            .unwrap();
+        let times = upcoming
+            .iter()
+            .map(|reminder| reminder.remind_at_ms)
+            .collect::<Vec<_>>();
+        assert_eq!(times, vec![3_000, 4_000]);
+        assert_eq!(upcoming[1].preview, "buy milk");
+
+        restore_from_pool(&pool, &revision("trashed", 2))
+            .await
+            .unwrap();
+        let restored = list_upcoming_reminders_from_pool(&pool, 2_000)
+            .await
+            .unwrap();
+        assert_eq!(restored[0].note_id, "trashed");
+    });
+}

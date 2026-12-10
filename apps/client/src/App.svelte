@@ -116,12 +116,17 @@
     createEventNotificationScheduler,
     createNotesNotificationScheduler,
     createProjectTaskReminderScheduler,
+    createQuickNoteReminderScheduler,
   } from "$lib/scheduling/notification-schedulers";
   import { onMount, untrack } from "svelte";
   import { getNotesProjectHistoryScheduler } from "$lib/notes/history/project-history-scheduler";
   import { activeVaultIdentity, onActiveVaultIdentityChange } from "$lib/vault/active-vault";
   import { listenForNotesDatabaseChanges } from "$lib/notes/database/window-sync";
   import { listUpcomingProjectTaskReminders } from "$lib/api/project-task-reminders";
+  import { listUpcomingQuickNoteReminders } from "$lib/api/quick-notes";
+  import { quickNoteNotificationNoteId } from "$lib/quick-notes/reminders";
+  import { listenForQuickNotesChanges, onLocalQuickNotesChange } from "$lib/quick-notes/window-sync";
+  import { getQuickNotesLauncher } from "$lib/stores/quick-notes-launcher.svelte";
   import { getProjectTaskReminderSchedule } from "$lib/projects/task-reminder-schedule.svelte";
   import { projectTaskReminderNotificationText } from "$lib/projects/task-reminder-notification";
   import type { ProjectChatIntegration, ProjectHostedViewType } from "$lib/projects/types";
@@ -207,6 +212,7 @@
   let unlistenCalendarNotificationOpen: UnlistenFn | null = null;
   let unlistenNotesNotificationOpen: UnlistenFn | null = null;
   let unlistenProjectTaskNotificationOpen: UnlistenFn | null = null;
+  let unlistenQuickNoteNotificationOpen: UnlistenFn | null = null;
   let unlistenDistractionsDesktopSettingsOpen: UnlistenFn | null = null;
   let unlistenDistractionsLimitsSettingsOpen: UnlistenFn | null = null;
   let unlistenChatNotificationOpen: UnlistenFn | null = null;
@@ -416,6 +422,18 @@
       if (disposed) unlisten();
       else unlistenDatabaseChanges = unlisten;
     }).catch((error: unknown) => console.error("Failed to listen for Notes database changes", error));
+    let stopQuickNoteChanges: (() => void) | null = null;
+    const stopLocalQuickNoteChanges = isMainWindow
+      ? onLocalQuickNotesChange(() => quickNoteReminderScheduler.invalidate())
+      : null;
+    if (isMainWindow) {
+      void listenForQuickNotesChanges(() => quickNoteReminderScheduler.invalidate())
+        .then((unlisten) => {
+          if (disposed) unlisten();
+          else stopQuickNoteChanges = unlisten;
+        })
+        .catch((error: unknown) => console.error("Failed to listen for Quick notes changes", error));
+    }
     const automaticUpdateCheckTimerId = isMainWindow
       ? setTimeout(() => {
         void updates.checkAutomatically({ kind: "startup" });
@@ -490,6 +508,19 @@
           unlistenProjectTaskNotificationOpen = unlisten;
         })
         .catch((e) => console.error("Failed to listen for project task notification opens:", e));
+      listen<unknown>("quick-note-notification-open", (event) => {
+        if (disposed) return;
+        const noteId = quickNoteNotificationNoteId(event.payload);
+        if (noteId) getQuickNotesLauncher().openNote(noteId);
+      })
+        .then((unlisten) => {
+          if (disposed) {
+            unlisten();
+            return;
+          }
+          unlistenQuickNoteNotificationOpen = unlisten;
+        })
+        .catch((e) => console.error("Failed to listen for Quick note notification opens:", e));
       listen("distractions-open-desktop-settings", () => {
         if (disposed) return;
         settingsLauncher.open("distractions", { distractionsTab: "desktop" });
@@ -591,6 +622,7 @@
           chatNotices?.reset();
           syncQuickNotesTrashPurge();
           projectTaskReminderScheduler.invalidate();
+          syncQuickNoteReminders();
           if (!nextVaultId) return;
           chatNotifications?.loadInputs();
           chatNotices?.refresh();
@@ -608,6 +640,7 @@
 
     if (isMainWindow) {
       void startQuickNotesTrashPurgeJob();
+      syncQuickNoteReminders();
       void prepareDesktopWorkspace()
         .catch((error) => {
           console.error("core workspace preload failed", error);
@@ -692,12 +725,16 @@
     return () => {
       disposed = true;
       unlistenDatabaseChanges?.();
+      stopLocalQuickNoteChanges?.();
+      stopQuickNoteChanges?.();
       unlistenCalendarNotificationOpen?.();
       unlistenCalendarNotificationOpen = null;
       unlistenNotesNotificationOpen?.();
       unlistenNotesNotificationOpen = null;
       unlistenProjectTaskNotificationOpen?.();
       unlistenProjectTaskNotificationOpen = null;
+      unlistenQuickNoteNotificationOpen?.();
+      unlistenQuickNoteNotificationOpen = null;
       unlistenDistractionsDesktopSettingsOpen?.();
       unlistenDistractionsDesktopSettingsOpen = null;
       unlistenDistractionsLimitsSettingsOpen?.();
@@ -1205,6 +1242,32 @@
     if (enabled && wasEnabled) projectTaskReminderScheduler.invalidate();
   });
 
+  // Quick note reminders
+  const quickNoteReminderScheduler = createQuickNoteReminderScheduler({
+    listUpcoming: listUpcomingQuickNoteReminders,
+    deliver: async ({ reminder }) => {
+      const title = reminder.title.trim() || t("quickNotes.reminder.untitled");
+      await invoke("show_quick_note_notification", {
+        title,
+        body: reminder.preview,
+        openLabel: t("quickNotes.reminder.open"),
+        noteId: reminder.noteId,
+        playSound: true,
+      });
+    },
+    onError: (error) => {
+      console.error("[quick note reminders] failed:", error);
+    },
+  });
+
+  /** Runs Quick note reminders while a vault is open. */
+  function syncQuickNoteReminders(): void {
+    const enabled = isMainWindow && activeVaultIdentity() !== null;
+    const wasEnabled = quickNoteReminderScheduler.isEnabled();
+    quickNoteReminderScheduler.setEnabled(enabled);
+    if (enabled && wasEnabled) quickNoteReminderScheduler.invalidate();
+  }
+
   let quickNotesTrashPurge: QuickNotesTrashPurgeRuntime | null = null;
   let lifecycleSchedulersDisposed = false;
 
@@ -1234,6 +1297,7 @@
     eventNotificationScheduler.resume();
     notesNotificationScheduler.resume();
     projectTaskReminderScheduler.resume();
+    quickNoteReminderScheduler.resume();
     chatScheduledMessageScheduler.resume();
     notesProjectHistoryScheduler.resume();
     distractionsUsageScheduler.resume();
@@ -1246,6 +1310,7 @@
     eventNotificationScheduler.dispose();
     notesNotificationScheduler.dispose();
     projectTaskReminderScheduler.dispose();
+    quickNoteReminderScheduler.dispose();
     chatScheduledMessageScheduler.dispose();
     distractionsUsageScheduler.dispose();
     quickNotesTrashPurge?.dispose();

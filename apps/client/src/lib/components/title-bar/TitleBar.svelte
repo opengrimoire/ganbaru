@@ -2,7 +2,7 @@
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import { invoke } from "@tauri-apps/api/core";
   import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-  import { onMount } from "svelte";
+  import { onMount, untrack } from "svelte";
   import { clearAssetUrlCache } from "$lib/api/asset-url-cache";
   import { getPomodoro } from "$lib/stores/pomodoro.svelte";
   import { getTheme } from "$lib/stores/theme.svelte";
@@ -41,6 +41,7 @@
   import { reportNotesHeldEditFailure } from "$lib/stores/notes/held-edit-notice.svelte";
   import { MUSIC_HOST_OPEN_EVENT } from "$lib/music/host-window";
   import { preloadQuickNotesInitialSnapshot } from "$lib/quick-notes/initial-snapshot";
+  import { getQuickNotesLauncher } from "$lib/stores/quick-notes-launcher.svelte";
   import { quickNotesOpenApplies, startQuickNotesOpen, type QuickNotesOpenRequest, type TitleBarSurfaces } from "./quick-notes-open";
 
   let {
@@ -88,6 +89,7 @@
   let tabTrackEnd: HTMLDivElement | undefined = $state();
   const settingsLauncher = getSettingsLauncher();
   const onboardingReplay = getOnboardingReplay();
+  const quickNotesLauncher = getQuickNotesLauncher();
   const themeEditor = getThemeEditor();
   let perfPinned = $state(false);
   /** The Quick notes open waiting for its first snapshot. */
@@ -141,6 +143,11 @@
       showQuickNotes = false;
       return;
     }
+    await openQuickNotes();
+  }
+
+  /** Opens Quick notes once its first snapshot is loaded, unless a toggle or another surface cancels it meanwhile. */
+  async function openQuickNotes(): Promise<void> {
     const request = startQuickNotesOpen(openSurfaces());
     pendingQuickNotesOpen = request;
     try {
@@ -160,6 +167,19 @@
     showThemeQuickSwitcher = false;
     settingsLauncher.close();
   }
+
+  // A note opened from outside the title bar, such as by a reminder notification, needs the panel showing first. An
+  // open that another surface cancels drops the request, so a later manual open does not jump to that note.
+  $effect(() => {
+    const request = quickNotesLauncher.request;
+    if (!request) return;
+    untrack(() => {
+      if (showQuickNotes || pendingQuickNotesOpen) return;
+      void openQuickNotes().then(() => {
+        if (!showQuickNotes) quickNotesLauncher.consume(request);
+      });
+    });
+  });
 
   function openMusicPanel(): void {
     showMusicPanel = true;

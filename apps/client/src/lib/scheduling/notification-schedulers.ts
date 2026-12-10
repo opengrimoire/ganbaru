@@ -8,6 +8,7 @@ import {
   type NotesMentionNotificationPreferenceSnapshot,
 } from "$lib/notes/collaboration/mention-notifications";
 import type { NotesMentionNotification } from "$lib/notes/types";
+import type { QuickNoteUpcomingReminder } from "$lib/quick-notes/types";
 import { dateReminderDueAtMs } from "$lib/utils/date-reminders";
 import {
   createLifecycleScheduler,
@@ -253,6 +254,93 @@ export function createProjectTaskReminderScheduler(
         } catch (error) {
           retry.add(key);
           throw error;
+        }
+      }
+
+      return nextDeadlineMs;
+    },
+  });
+}
+
+export interface QuickNoteReminderDelivery {
+  readonly reminder: QuickNoteUpcomingReminder;
+  readonly deadlineMs: number;
+}
+
+interface QuickNoteReminderSchedulerOptions {
+  readonly clock?: SchedulerClock;
+  /** Lists the reminders of notes outside Trash at or after an instant, earliest first. */
+  readonly listUpcoming: (fromMs: number) => Promise<readonly QuickNoteUpcomingReminder[]>;
+  readonly deliver: (delivery: QuickNoteReminderDelivery) => Promise<void>;
+  readonly onError?: (error: unknown) => void;
+}
+
+function quickNoteReminderKey(reminder: QuickNoteUpcomingReminder): string {
+  return `${reminder.noteId}::${reminder.remindAtMs}`;
+}
+
+/**
+ * Schedules Quick note reminders at their exact time. Like Calendar notifications, a reminder whose time passed while
+ * the app was closed is not replayed.
+ */
+export function createQuickNoteReminderScheduler(
+  options: QuickNoteReminderSchedulerOptions,
+): NotificationSchedulerController {
+  const clock = options.clock ?? systemSchedulerClock;
+  const delivered = new Set<string>();
+  /** Reminders whose delivery failed, by key, with their time, so the next list still reaches them. */
+  const retry = new Map<string, number>();
+  let lastCheckMs: number | null = null;
+
+  return createLifecycleScheduler({
+    clock,
+    onError: options.onError,
+    errorRetryMs: NOTES_DELIVERY_RETRY_MS,
+    run: async (context) => {
+      const startMs = clock.now();
+      const previousCheckMs = lastCheckMs === null
+        ? startMs - EVENT_STARTUP_CATCH_UP_MS
+        : Math.min(lastCheckMs, startMs);
+      const fromMs = Math.min(previousCheckMs, ...retry.values());
+      const reminders = await options.listUpcoming(Math.max(1, fromMs));
+      if (!context.isCurrent()) return null;
+
+      const nowMs = clock.now();
+      lastCheckMs = nowMs;
+      const listedKeys = new Set(reminders.map(quickNoteReminderKey));
+      for (const key of delivered) {
+        if (!listedKeys.has(key)) delivered.delete(key);
+      }
+      for (const key of retry.keys()) {
+        if (!listedKeys.has(key)) retry.delete(key);
+      }
+
+      let nextDeadlineMs: number | null = null;
+      const due: QuickNoteReminderDelivery[] = [];
+      for (const reminder of reminders) {
+        const key = quickNoteReminderKey(reminder);
+        if (delivered.has(key)) continue;
+        const deadlineMs = reminder.remindAtMs;
+        if (deadlineMs <= nowMs && (deadlineMs > previousCheckMs || retry.has(key))) {
+          due.push({ reminder, deadlineMs });
+        } else if (deadlineMs > nowMs) {
+          nextDeadlineMs = nextDeadlineMs === null ? deadlineMs : Math.min(nextDeadlineMs, deadlineMs);
+        }
+      }
+
+      // A failed delivery waits for its own retry, so it never holds back the reminders after it.
+      for (const delivery of due) {
+        if (!context.isCurrent()) return null;
+        const key = quickNoteReminderKey(delivery.reminder);
+        try {
+          await options.deliver(delivery);
+          delivered.add(key);
+          retry.delete(key);
+        } catch (error) {
+          retry.set(key, delivery.deadlineMs);
+          options.onError?.(error);
+          const retryAtMs = clock.now() + NOTES_DELIVERY_RETRY_MS;
+          nextDeadlineMs = nextDeadlineMs === null ? retryAtMs : Math.min(nextDeadlineMs, retryAtMs);
         }
       }
 

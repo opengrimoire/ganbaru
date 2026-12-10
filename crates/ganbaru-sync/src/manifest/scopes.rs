@@ -549,6 +549,7 @@ pub const QUICK_NOTES: &[TableScope] = &[
     personal(quick_notes::TAGS_TABLE),
     personal(quick_notes::NOTES_TABLE),
     personal(quick_notes::ITEMS_TABLE),
+    personal(quick_notes::REMINDERS_TABLE),
 ];
 
 /// Portable preferences stay personal.

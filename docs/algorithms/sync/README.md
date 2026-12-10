@@ -18,7 +18,7 @@ The hybrid logical clock is 48 bits of Unix milliseconds and a 16-bit counter. A
 
 | Kind | Winner among concurrent versions | Quick notes use |
 | --- | --- | --- |
-| Immutable | Set on create; concurrent creates keep the lowest `(clock, writer)` | `created_at`, checklist item note |
+| Immutable | Set on create; concurrent creates keep the lowest `(clock, writer)` | `created_at`, checklist item note, Quick note reminder note and time |
 | Register | Greatest `(clock, writer)` | Title, body, color, background, tag name, tag color, tag background, checklist item text and checked flag |
 | Coupled register | Greatest `(priority, clock, writer)` over several columns that must stay consistent | Lifecycle: pinned, archived, and trash time, with priority trashed, then archived, then active |
 | Max | Greatest value, then `(clock, writer)`; never a conflict | `updated_at` |

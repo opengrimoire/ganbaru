@@ -33,6 +33,8 @@
     onBackground,
     onTag,
     onCreateTag,
+    onAddReminder,
+    onRemoveReminder,
     onArchive,
     onUnarchive,
     onTrash,
@@ -59,6 +61,8 @@
     onBackground: (note: QuickNote, background: QuickNote["background"]) => void;
     onTag: (note: QuickNote, tagId: string | null) => void;
     onCreateTag: (name: string, color: EventColor) => Promise<QuickNoteTag>;
+    onAddReminder: (note: QuickNote, remindAtMs: number) => void;
+    onRemoveReminder: (note: QuickNote, remindAtMs: number) => void;
     onArchive: (note: QuickNote) => void;
     onUnarchive: (note: QuickNote) => void;
     onTrash: (note: QuickNote) => void;
@@ -557,6 +561,8 @@
         onBackground={(background) => onBackground(note, background)}
         onTag={(tagId) => onTag(note, tagId)}
         {onCreateTag}
+        onAddReminder={(time) => onAddReminder(note, time)}
+        onRemoveReminder={(time) => onRemoveReminder(note, time)}
         onArchive={() => onArchive(note)}
         onUnarchive={() => onUnarchive(note)}
         onTrash={() => onTrash(note)}

@@ -60,6 +60,7 @@ const note: QuickNote = {
   checklist: [],
   checklistSize: 0,
   checklistChecked: 0,
+  reminders: [],
 };
 
 let target: HTMLDivElement;

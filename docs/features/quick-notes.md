@@ -54,6 +54,12 @@ A note holds up to 10 voice recordings, each at most 30 minutes and 24 MiB. Reco
 
 Mosaics read scaled copies of large images and the viewer reads the original, both lazily and with bounded concurrency. Image files that no note, conflict version, or recovery entry references are deleted after a one-day grace period.
 
+## Reminders
+
+A note can have up to 32 reminders. The bell beside the tag button in the editor, and on a pointed card on desktop, opens a panel that offers later today at 6:00 PM, tomorrow at 8:00 AM, next Monday at 8:00 AM, and a custom date and time (a floating panel on desktop, a bottom sheet on phones). Each choice adds or removes that time at once and the panel stays open, so several can be set. Cards show the next upcoming reminder and how many more there are. Times that have passed cannot be added, and a reminder that has fired stays on the note until it is removed.
+
+A reminder shows a notification with the note's title and the start of its text, and selecting the notification opens the note. The desktop app delivers reminders while it runs, and one that came due while it was closed does not fire later, while Android schedules them as exact alarms that survive restarts, asking for notification permission when the first reminder is added. Notes in Archive keep firing; notes in Trash do not, and restoring a note brings its future reminders back. A copy of a note starts without reminders. Reminders sync like the rest of the note, and adding or removing them never conflicts.
+
 ## Lifecycle
 
 Active notes can be pinned, archived, or moved to Trash. Archive and Trash clear pin state. Trash remembers whether the note came from active or Archive so restore returns it appropriately.
@@ -71,7 +77,7 @@ Trashed notes are read-only and are permanently deleted after seven days. Expire
 
 ## Data ownership
 
-Quick notes, tags, formatted text runs, checklist items, image references, lifecycle, order, color, background design, revision, and derived search text are SQLite-canonical. Image bytes are content-addressed files under the vault's `assets/quick-notes/images/`, verified against their names on every read. Reordering is transactional and does not pretend content changed.
+Quick notes, tags, formatted text runs, checklist items, reminders, image references, lifecycle, order, color, background design, revision, and derived search text are SQLite-canonical. Image bytes are content-addressed files under the vault's `assets/quick-notes/images/`, verified against their names on every read. Reordering is transactional and does not pretend content changed.
 
 Quick notes creates no Markdown files and does not participate in Notes search, history, backlinks, exports, or collaboration.
 

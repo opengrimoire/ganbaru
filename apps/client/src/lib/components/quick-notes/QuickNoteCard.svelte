@@ -1,6 +1,7 @@
 <script lang="ts">
   import Archive from "@lucide/svelte/icons/archive";
   import ArchiveRestore from "@lucide/svelte/icons/archive-restore";
+  import Bell from "@lucide/svelte/icons/bell";
   import CirclePlay from "@lucide/svelte/icons/circle-play";
   import GitCompareArrows from "@lucide/svelte/icons/git-compare-arrows";
   import Pin from "@lucide/svelte/icons/pin";
@@ -11,13 +12,17 @@
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { getQuickNoteColor } from "$lib/quick-notes/colors";
   import { partitionChecklist } from "$lib/quick-notes/checklist";
-  import { formatPlaybackTime } from "$lib/music/playback";  import type { EventColor } from "$lib/calendar/types";
+  import { formatPlaybackTime } from "$lib/music/playback";
+  import type { EventColor } from "$lib/calendar/types";
+  import { quickNoteReminderLabel, upcomingQuickNoteReminders } from "$lib/quick-notes/reminders";
+  import { getPreferences } from "$lib/stores/preferences.svelte";
   import type { QuickNote, QuickNotesCollection, QuickNoteTag } from "$lib/quick-notes/types";
   import type { Theme } from "$lib/themes";
   import QuickNoteBackgroundArt from "./QuickNoteBackgroundArt.svelte";
   import QuickNoteColorPicker from "./QuickNoteColorPicker.svelte";
   import QuickNoteImageMosaic from "./QuickNoteImageMosaic.svelte";
   import QuickNoteRichText from "./QuickNoteRichText.svelte";
+  import QuickNoteReminderPicker from "./QuickNoteReminderPicker.svelte";
   import QuickNoteTagPicker from "./QuickNoteTagPicker.svelte";
 
   let {
@@ -34,6 +39,8 @@
     onBackground,
     onTag,
     onCreateTag,
+    onAddReminder,
+    onRemoveReminder,
     onArchive,
     onUnarchive,
     onTrash,
@@ -56,6 +63,8 @@
     onBackground: (background: QuickNote["background"]) => void;
     onTag: (tagId: string | null) => void;
     onCreateTag: (name: string, color: EventColor) => Promise<QuickNoteTag>;
+    onAddReminder: (remindAtMs: number) => void;
+    onRemoveReminder: (remindAtMs: number) => void;
     onArchive: () => void;
     onUnarchive: () => void;
     onTrash: () => void;
@@ -66,15 +75,26 @@
     selecting?: boolean;
   } = $props();
 
-  const { t } = getLocalization();
+  const localization = getLocalization();
+  const { t } = localization;
+  const preferences = getPreferences();
+  const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const colors = $derived(getQuickNoteColor(note.color, theme));
   const tag = $derived(tags.find((candidate) => candidate.id === note.tagId) ?? null);
+  /** Reminders still ahead, which a trashed note never rings. */
+  const upcoming = $derived(collection === "trash" ? [] : upcomingQuickNoteReminders(note.reminders, Date.now()));
+  const nextReminderLabel = $derived.by(() => {
+    const next = upcoming[0];
+    if (next === undefined) return null;
+    return quickNoteReminderLabel(next, { locale: localization.locale, timeZone, timeFormat: preferences.calendarTimeFormat, t, nowMs: Date.now() });
+  });
   /** Number of unchecked items a card lists before it hints at more. */
   const PREVIEW_ITEMS = 8;
   /** An image-only note shows just its mosaic; any other note keeps its text area, even when empty. */
   const hasText = $derived(
     note.hasConflict
       || tag !== null
+      || upcoming.length > 0
       || note.title.length > 0
       || note.runs.length > 0
       || note.checklistSize > 0
@@ -120,7 +140,7 @@
     {/if}
     {#if hasText}
       <span class={`block px-3.5 pt-3 ${mobileLayout ? "pb-3" : "pb-2"}`}>
-        {#if note.hasConflict || tag}
+        {#if note.hasConflict || tag || nextReminderLabel}
           <!-- The negative margin cancels the chip padding, so the first chip's text lines up with the title and body. -->
           <span class={`-ml-1.5 flex max-w-full flex-wrap items-center gap-1 ${note.title || note.runs.length > 0 || note.checklistSize > 0 ? "mb-1.5" : ""}`}>
             {#if note.hasConflict}
@@ -129,6 +149,13 @@
               </span>
             {/if}
             {#if tag}<span class="inline-flex max-w-full truncate rounded-md bg-black/8 px-1.5 py-0.5 text-[0.65rem] font-medium dark:bg-white/10">{tag.name}</span>{/if}
+            {#if nextReminderLabel}
+              <span class="inline-flex max-w-full items-center gap-1 truncate rounded-md bg-black/8 px-1.5 py-0.5 text-[0.65rem] font-medium dark:bg-white/10">
+                <Bell class="size-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                <span class="truncate">{nextReminderLabel}</span>
+                {#if upcoming.length > 1}<span class="sr-only">{t("quickNotes.reminder.moreCount", upcoming.length - 1)}</span><span aria-hidden="true">+{upcoming.length - 1}</span>{/if}
+              </span>
+            {/if}
           </span>
         {/if}
         {#if note.title}
@@ -187,6 +214,7 @@
         {#if collection !== "trash"}
           <QuickNoteColorPicker color={note.color} background={note.background} {theme} onSelect={onColor} onSelectBackground={onBackground} buttonClass={actionClass} />
           <QuickNoteTagPicker tagId={note.tagId} {tags} {theme} defaultColor={untaggedColor} onSelect={onTag} onCreate={onCreateTag} buttonClass={actionClass} />
+          <QuickNoteReminderPicker reminders={note.reminders} onAdd={onAddReminder} onRemove={onRemoveReminder} buttonClass={actionClass} />
           <button class={actionClass} type="button" aria-label={collection === "archive" ? t("quickNotes.action.unarchive") : t("quickNotes.action.archive")} title={collection === "archive" ? t("quickNotes.action.unarchive") : t("quickNotes.action.archive")} onclick={collection === "archive" ? onUnarchive : onArchive}>
             {#if collection === "archive"}<ArchiveRestore class="size-3.5" strokeWidth={1.5} />{:else}<Archive class="size-3.5" strokeWidth={1.5} />{/if}
           </button>

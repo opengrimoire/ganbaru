@@ -40,6 +40,10 @@ Calendar keeps a bounded rolling native projection derived from SQLite events, r
 
 When permission, channel settings, or exact-alarm access block delivery, the event panel explains the problem and opens the matching system setting. The app never bypasses silent mode, Do Not Disturb, or channel controls with media playback.
 
+## Quick note reminders
+
+[Quick note reminders](../../features/quick-notes.md#reminders) follow the same pattern with their own notification channel: a bounded native projection of upcoming reminders of notes outside the Trash, reconciled at startup, on Quick notes changes from this or another device, on Activity resume and language change, and restored after reboot, package replacement, and clock or timezone changes. Alarms use exact delivery when allowed and the inexact fallback otherwise, their notification identifiers come from a range separate from Calendar's, and a tap is validated before opening the note.
+
 ## Pomodoro service and alarms
 
 The execution model is owned by [Pomodoro](../../features/pomodoro/README.md) and [Focus authority](../../algorithms/pomodoro/focus-authority.md). Android-specific rules:

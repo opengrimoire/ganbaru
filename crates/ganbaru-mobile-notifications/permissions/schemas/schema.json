@@ -343,6 +343,18 @@
           "markdownDescription": "Denies the cancelPomodoroNotification command without any pre-configured scope."
         },
         {
+          "description": "Enables the cancelQuickNoteReminders command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-cancelQuickNoteReminders",
+          "markdownDescription": "Enables the cancelQuickNoteReminders command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the cancelQuickNoteReminders command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-cancelQuickNoteReminders",
+          "markdownDescription": "Denies the cancelQuickNoteReminders command without any pre-configured scope."
+        },
+        {
           "description": "Enables the ensureCalendarChannel command without any pre-configured scope.",
           "type": "string",
           "const": "allow-ensureCalendarChannel",
@@ -353,6 +365,18 @@
           "type": "string",
           "const": "deny-ensureCalendarChannel",
           "markdownDescription": "Denies the ensureCalendarChannel command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the ensureQuickNoteReminderChannel command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-ensureQuickNoteReminderChannel",
+          "markdownDescription": "Enables the ensureQuickNoteReminderChannel command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the ensureQuickNoteReminderChannel command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-ensureQuickNoteReminderChannel",
+          "markdownDescription": "Denies the ensureQuickNoteReminderChannel command without any pre-configured scope."
         },
         {
           "description": "Enables the exactAlarmStatus command without any pre-configured scope.",
@@ -415,6 +439,18 @@
           "markdownDescription": "Denies the pendingCalendarNotifications command without any pre-configured scope."
         },
         {
+          "description": "Enables the pendingQuickNoteReminders command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-pendingQuickNoteReminders",
+          "markdownDescription": "Enables the pendingQuickNoteReminders command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the pendingQuickNoteReminders command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-pendingQuickNoteReminders",
+          "markdownDescription": "Denies the pendingQuickNoteReminders command without any pre-configured scope."
+        },
+        {
           "description": "Enables the pomodoroNotificationState command without any pre-configured scope.",
           "type": "string",
           "const": "allow-pomodoroNotificationState",
@@ -451,6 +487,18 @@
           "markdownDescription": "Denies the scheduleCalendarNotifications command without any pre-configured scope."
         },
         {
+          "description": "Enables the scheduleQuickNoteReminders command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-scheduleQuickNoteReminders",
+          "markdownDescription": "Enables the scheduleQuickNoteReminders command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the scheduleQuickNoteReminders command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-scheduleQuickNoteReminders",
+          "markdownDescription": "Denies the scheduleQuickNoteReminders command without any pre-configured scope."
+        },
+        {
           "description": "Enables the takeCalendarNotificationAction command without any pre-configured scope.",
           "type": "string",
           "const": "allow-takeCalendarNotificationAction",
@@ -461,6 +509,18 @@
           "type": "string",
           "const": "deny-takeCalendarNotificationAction",
           "markdownDescription": "Denies the takeCalendarNotificationAction command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the takeQuickNoteReminderAction command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-takeQuickNoteReminderAction",
+          "markdownDescription": "Enables the takeQuickNoteReminderAction command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the takeQuickNoteReminderAction command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-takeQuickNoteReminderAction",
+          "markdownDescription": "Denies the takeQuickNoteReminderAction command without any pre-configured scope."
         },
         {
           "description": "Enables the updatePomodoroNotification command without any pre-configured scope.",

@@ -1,4 +1,5 @@
-//! Quick notes tables: tags (table 1), notes (table 2), and checklist items (table 3).
+//! Quick notes tables: tags (table 1), notes (table 2), checklist items (table 3), and reminders
+//! (table 4).
 
 use ganbaru_sync_contracts::{GroupId, TableId};
 
@@ -7,8 +8,8 @@ use crate::assets::AssetClass;
 use crate::domains::quick_notes::{
     MAX_BACKGROUND_CHARS, MAX_BODY_CHARS, MAX_CONTENT_TYPE_CHARS, MAX_HEADING, MAX_IMAGE_BYTES,
     MAX_IMAGE_DIMENSION, MAX_IMAGES, MAX_ITEM_CHARS, MAX_RECORDING_BYTES,
-    MAX_RECORDING_CONTENT_TYPE_CHARS, MAX_RECORDING_DURATION_MS, MAX_RECORDINGS, MAX_RUNS,
-    SHA256_HEX_CHARS,
+    MAX_RECORDING_CONTENT_TYPE_CHARS, MAX_RECORDING_DURATION_MS, MAX_RECORDINGS, MAX_REMINDER_MS,
+    MAX_RUNS, SHA256_HEX_CHARS,
 };
 use crate::manifest::{
     Collation, ColumnSpec, ColumnType, Deletion, DomainManifest, DomainTrigger, GroupSpec,
@@ -28,6 +29,8 @@ pub const TAGS_TABLE: TableId = TableId(1);
 pub const NOTES_TABLE: TableId = TableId(2);
 /// `quick_note_checklist_items`.
 pub const ITEMS_TABLE: TableId = TableId(3);
+/// `quick_note_reminders`.
+pub const REMINDERS_TABLE: TableId = TableId(4);
 /// Owned text runs of a note body.
 pub const RUNS_OWNED: &str = "quick_note_text_runs";
 /// Owned image references of a note.
@@ -93,6 +96,14 @@ pub mod item_group {
     pub const CHECKED: GroupId = group_id(2);
     /// `order_key`.
     pub const ORDER: GroupId = group_id(3);
+}
+
+// Reminder field groups.
+pub mod reminder_group {
+    use super::{GroupId, group_id};
+
+    /// `note_id` and `remind_at_ms`, set once: changing a reminder's time replaces the row.
+    pub const REMINDER: GroupId = group_id(0);
 }
 
 const fn plain(
@@ -528,6 +539,44 @@ pub const ITEMS: TableSpec = TableSpec {
     creator_bound: false,
 };
 
+/// A reminder is written once and never edited, so a change of time on one device and a removal
+/// on another cannot leave a reminder at a time nobody chose.
+const REMINDER_GROUPS: [GroupSpec; 1] = [GroupSpec {
+    references: &[ReferenceColumn {
+        column: "note_id",
+        table: NOTES_TABLE,
+        on_delete: OnDelete::Cascade,
+    }],
+    ..plain(
+        reminder_group::REMINDER,
+        "reminder",
+        MergeKind::Immutable,
+        &[
+            ColumnSpec {
+                name: "note_id",
+                ty: ColumnType::RowKey,
+            },
+            ColumnSpec {
+                name: "remind_at_ms",
+                ty: ColumnType::Integer {
+                    min: 1,
+                    max: MAX_REMINDER_MS,
+                },
+            },
+        ],
+    )
+}];
+
+/// `quick_note_reminders`, the times a note asks to be brought back, in Unix milliseconds.
+pub const REMINDERS: TableSpec = TableSpec {
+    id: REMINDERS_TABLE,
+    name: "quick_note_reminders",
+    key_column: "id",
+    groups: &REMINDER_GROUPS,
+    triggers: &[],
+    ..ITEMS
+};
+
 /// A full-text index trigger, which keeps `quick_notes_search_fts` in step with every write.
 const fn search_trigger(name: &'static str) -> DomainTrigger {
     DomainTrigger {
@@ -552,7 +601,7 @@ pub const RECORDINGS_CLASS: AssetClass = AssetClass {
 pub const DOMAIN: DomainManifest = DomainManifest {
     name: DOMAIN_NAME,
     table_ids: TableIdRange { first: 1, last: 15 },
-    tables: &[TAGS, NOTES, ITEMS],
+    tables: &[TAGS, NOTES, ITEMS, REMINDERS],
     derived: &["quick_notes_search_fts"],
     local: &[],
     engine: &[],

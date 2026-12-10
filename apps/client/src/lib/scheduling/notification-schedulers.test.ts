@@ -7,6 +7,8 @@ import {
   createEventNotificationScheduler,
   createNotesNotificationScheduler,
   createProjectTaskReminderScheduler,
+  createQuickNoteReminderScheduler,
+  type QuickNoteReminderDelivery,
 } from "./notification-schedulers";
 
 class FakeSchedulerClock implements SchedulerClock {
@@ -309,5 +311,38 @@ describe("notification deadline schedulers", () => {
     await clock.advanceTo(nowMs + 61_000);
     expect(deliver).toHaveBeenCalledTimes(2);
     expect(deliver).toHaveBeenLastCalledWith({ reminder: upcoming, deadlineMs: nowMs });
+  });
+
+  it("delivers each Quick note reminder once at its time, skipping missed ones and retrying a failure without delaying others", async () => {
+    const nowMs = Date.parse("2026-12-10T12:00:00.000Z");
+    const clock = new FakeSchedulerClock(nowMs);
+    const reminder = (noteId: string, remindAtMs: number) => ({ noteId, remindAtMs, title: "Groceries", preview: "" });
+    const missed = reminder("note-a", nowMs - 60_000);
+    const soon = reminder("note-a", nowMs + 10_000);
+    const later = reminder("note-b", nowMs + 20_000);
+    const listUpcoming = vi.fn(async (fromMs: number) => [missed, soon, later].filter((item) => item.remindAtMs >= fromMs));
+    const deliver = vi.fn<(delivery: QuickNoteReminderDelivery) => Promise<void>>()
+      .mockRejectedValueOnce(new Error("notification unavailable"))
+      .mockResolvedValue(undefined);
+    const scheduler = createQuickNoteReminderScheduler({ clock, listUpcoming, deliver, onError: () => undefined });
+
+    scheduler.setEnabled(true);
+    await settleScheduler();
+    expect(deliver).not.toHaveBeenCalled();
+
+    await clock.advanceTo(nowMs + 10_000);
+    expect(deliver).toHaveBeenCalledExactlyOnceWith({ reminder: soon, deadlineMs: soon.remindAtMs });
+
+    // A failed delivery never delays the next reminder, and is retried with it.
+    await clock.advanceTo(nowMs + 20_000);
+    expect(deliver).toHaveBeenCalledTimes(3);
+    expect(deliver.mock.calls.slice(1).map(([delivery]) => delivery.reminder)).toEqual([soon, later]);
+    await clock.advanceTo(nowMs + 75_000);
+    expect(deliver).toHaveBeenCalledTimes(3);
+    expect(deliver.mock.calls.some(([delivery]) => delivery.reminder === missed)).toBe(false);
+
+    scheduler.invalidate();
+    await settleScheduler();
+    expect(deliver).toHaveBeenCalledTimes(3);
   });
 });

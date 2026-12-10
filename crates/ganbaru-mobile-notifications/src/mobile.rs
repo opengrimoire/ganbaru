@@ -64,6 +64,7 @@ pub struct NativeFocusNotificationAction {
     pub phase_id: String,
 }
 
+/// The localized name and description of an Android reminder channel.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct CalendarChannelRequest<'a> {
@@ -235,6 +236,20 @@ impl<R: Runtime> MobileNotifications<R> {
                 CalendarChannelRequest { name, description },
             )
             .map_err(|error| format!("create Calendar notification channel: {error}"))
+    }
+
+    /// Ensure Quick note reminders use Android's current default notification sound.
+    pub fn ensure_quick_note_reminder_channel(
+        &self,
+        name: &str,
+        description: &str,
+    ) -> Result<(), String> {
+        self.0
+            .run_mobile_plugin(
+                "ensureQuickNoteReminderChannel",
+                CalendarChannelRequest { name, description },
+            )
+            .map_err(|error| format!("create Quick note reminder notification channel: {error}"))
     }
 
     /// Read whether this Android install may schedule exact alarms.

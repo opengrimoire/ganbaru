@@ -33,6 +33,7 @@
   import { availableAppViews, type View } from "$lib/navigation";
   import { BUILD_PLATFORM_PROFILE, platformHasCapability } from "$lib/platform";
   import { flushQuickNoteEditors } from "$lib/quick-notes/persistence";
+  import { getQuickNotesLauncher } from "$lib/stores/quick-notes-launcher.svelte";
   import { getCalendar } from "$lib/stores/calendar.svelte";
   import { getCalendars } from "$lib/stores/calendars.svelte";
   import { getNavigation } from "$lib/stores/navigation.svelte";
@@ -67,6 +68,10 @@
   type QuickNotesTrashPurgeRuntime = import("$lib/quick-notes/trash-purge-runtime").QuickNotesTrashPurgeRuntime;
   type DeferredSurface = Exclude<View, "calendar"> | "settings" | "quickNotes" | "music";
   interface CalendarNotificationScheduler {
+    reconcile(): Promise<void>;
+    takeAction(): Promise<string | null>;
+  }
+  interface QuickNoteReminderScheduler {
     reconcile(): Promise<void>;
     takeAction(): Promise<string | null>;
   }
@@ -136,6 +141,9 @@
   let calendarNotificationSchedulerLoad: Promise<void> | null = null;
   let calendarNotificationSchedulerDisposed = false;
   let pomodoroScheduleScheduler = $state.raw<PomodoroScheduleScheduler | null>(null);
+  let quickNoteReminderScheduler = $state.raw<QuickNoteReminderScheduler | null>(null);
+  /** Stops reconciling Android reminder alarms on Quick notes changes. */
+  let stopQuickNoteReminderWatch: (() => void) | null = null;
   let quickNotesTrashPurge = $state.raw<QuickNotesTrashPurgeRuntime | null>(null);
   let quickNotesTrashPurgeLoad: Promise<void> | null = null;
   let showTabs = $state(false);
@@ -256,13 +264,31 @@
     return notesStore.flushPendingWrites();
   }
 
+  /** Reconciles Android's Quick note reminder alarms, keeping a failure from blocking the other schedulers. */
+  async function reconcileQuickNoteReminders(): Promise<void> {
+    try {
+      await quickNoteReminderScheduler?.reconcile();
+    } catch (error: unknown) {
+      console.error("Failed to schedule Android Quick note reminders", error);
+    }
+  }
+
+  /** Opens the note of a reminder notification the user tapped, showing Quick notes first. */
+  async function openTappedQuickNoteReminder(): Promise<void> {
+    const noteId = await quickNoteReminderScheduler?.takeAction();
+    if (!noteId) return;
+    getQuickNotesLauncher().openNote(noteId);
+    openQuickNotes();
+  }
+
   async function ensureCalendarNotificationScheduler(): Promise<void> {
     if (calendarNotificationScheduler || calendarNotificationSchedulerDisposed) return;
     if (calendarNotificationSchedulerLoad) return calendarNotificationSchedulerLoad;
     calendarNotificationSchedulerLoad = (async () => {
-      const [module, pomodoroScheduleModule] = await Promise.all([
+      const [module, pomodoroScheduleModule, quickNoteReminderModule] = await Promise.all([
         import("$lib/scheduling/mobile-calendar-notifications"),
         import("$lib/scheduling/mobile-pomodoro-schedule"),
+        import("$lib/scheduling/mobile-quick-note-reminders"),
       ]);
       if (calendarNotificationSchedulerDisposed) return;
       calendarNotificationScheduler = new module.MobileCalendarNotificationScheduler(
@@ -271,12 +297,21 @@
         () => preferences.calendarTimeFormat,
       );
       pomodoroScheduleScheduler = new pomodoroScheduleModule.MobilePomodoroScheduleScheduler(t);
+      quickNoteReminderScheduler = new quickNoteReminderModule.MobileQuickNoteReminderScheduler(t);
+      void quickNoteReminderModule.watchQuickNoteChanges(() => void reconcileQuickNoteReminders())
+        .then((stop) => {
+          if (calendarNotificationSchedulerDisposed) stop();
+          else stopQuickNoteReminderWatch = stop;
+        })
+        .catch((error: unknown) => console.error("Failed to watch Quick notes changes for reminders", error));
       await Promise.all([
         calendarNotificationScheduler.reconcile(),
+        reconcileQuickNoteReminders(),
         pomodoroScheduleScheduler.reconcile(),
       ]);
       const eventId = await calendarNotificationScheduler.takeAction();
       if (eventId) nav.navigate("calendar");
+      await openTappedQuickNoteReminder();
     })().catch((error: unknown) => {
       console.error("Failed to initialize Android Calendar notifications", error);
     }).finally(() => {
@@ -752,11 +787,13 @@
         await recoverFocusRun();
         await Promise.all([
           calendarNotificationScheduler?.reconcile(),
+          reconcileQuickNoteReminders(),
           pomodoroScheduleScheduler?.reconcile(),
           synchronizeMobileDistractions(),
         ]);
         const eventId = await calendarNotificationScheduler?.takeAction();
         if (eventId) nav.navigate("calendar");
+        await openTappedQuickNoteReminder();
       })().catch((error) => {
         console.error("Failed to resume mobile focus schedulers", error);
       }).finally(() => {
@@ -788,6 +825,8 @@
 
     return () => {
       mobileAppDisposed = true;
+      stopQuickNoteReminderWatch?.();
+      stopQuickNoteReminderWatch = null;
       window.removeEventListener("hashchange", syncNestedRoute);
       window.removeEventListener("popstate", syncNestedRoute);
       window.removeEventListener("ganbaru:inspect-music-assignment", handleMusicAssignmentInspection);
@@ -804,6 +843,7 @@
       calendarNotificationSchedulerDisposed = true;
       calendarNotificationScheduler = null;
       pomodoroScheduleScheduler = null;
+      quickNoteReminderScheduler = null;
       quickNotesTrashPurge?.dispose();
       quickNotesTrashPurge = null;
     };
@@ -830,6 +870,13 @@
     if (!backendReady || !calendar.loaded) return;
     void calendarNotificationScheduler?.reconcile();
     void pomodoroScheduleScheduler?.reconcile();
+  });
+
+  // Reminder copy follows the app language, so a language change reschedules the alarms with the new text.
+  $effect(() => {
+    const _notificationLocale = localization.locale;
+    if (!backendReady || !quickNoteReminderScheduler) return;
+    void reconcileQuickNoteReminders();
   });
 
   // Prepare whatever the active tab shows, including a Notes or Chat view hosted in a project tab.

@@ -48,6 +48,10 @@ export const QUICK_NOTE_RECORDING_LIMIT = 10;
 export const QUICK_NOTE_RECORDING_MAX_BYTES = 24 * 1024 * 1024;
 /** Length of one recording in milliseconds, matching the native limit. */
 export const QUICK_NOTE_RECORDING_MAX_DURATION_MS = 30 * 60 * 1000;
+/** Reminders one note may hold, matching the native limit. */
+export const QUICK_NOTE_MAX_REMINDERS = 32;
+/** The latest reminder time in Unix milliseconds, the last millisecond of the year 9999 UTC. */
+export const QUICK_NOTE_MAX_REMINDER_MS = 253_402_300_799_999;
 
 export const QUICK_NOTE_RECORDING_CONTENT_TYPES = Object.freeze([
   "audio/webm",
@@ -132,6 +136,8 @@ export interface QuickNote {
   checklistSize: number;
   /** Checked checklist items the note holds. */
   checklistChecked: number;
+  /** Distinct reminder times in Unix milliseconds, earliest first, past ones included. */
+  reminders: number[];
   color: EventColor;
   /** Design drawn behind the note, or null for the note color alone. */
   background: QuickNoteBackground | null;
@@ -147,6 +153,15 @@ export interface QuickNote {
 }
 
 export type QuickNotesCollection = "active" | "archive" | "trash";
+
+/** A reminder still to come, with what its notification shows. */
+export interface QuickNoteUpcomingReminder {
+  noteId: string;
+  remindAtMs: number;
+  title: string;
+  /** The start of the note body. */
+  preview: string;
+}
 
 export interface QuickNotesWindow {
   notes: QuickNote[];

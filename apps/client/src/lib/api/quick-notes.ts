@@ -32,11 +32,13 @@ import type {
   QuickNoteTag,
   QuickNoteTagReorderRequest,
   QuickNoteUpdate,
+  QuickNoteUpcomingReminder,
 } from "$lib/quick-notes/types";
 import {
   QUICK_NOTE_BACKGROUNDS,
   QUICK_NOTE_IMAGE_CONTENT_TYPES,
   QUICK_NOTE_IMAGE_LIMIT,
+  QUICK_NOTE_MAX_REMINDER_MS,
   QUICK_NOTE_ORDER_KEY_MAX_CHARS,
   QUICK_NOTE_RECORDING_CONTENT_TYPES,
   QUICK_NOTE_RECORDING_MAX_BYTES,
@@ -171,6 +173,33 @@ function mapChecklist(value: unknown, label: string): QuickNoteChecklistItem[] {
   return value.map((item, index) => mapQuickNoteChecklistItem(item, `${label}[${index}]`));
 }
 
+
+function reminderTime(value: unknown, label: string): number {
+  const time = positiveInteger(value, label);
+  if (time > QUICK_NOTE_MAX_REMINDER_MS) throw new Error(`${label} is out of range`);
+  return time;
+}
+
+/** Validates a note's reminder times from the native side. */
+export function mapQuickNoteReminders(value: unknown, label = "quick note reminders"): number[] {
+  if (!Array.isArray(value)) throw new Error(`${label} must be an array`);
+  return value.map((time, index) => reminderTime(time, `${label}[${index}]`));
+}
+
+/** Validates one upcoming reminder from the native side. */
+export function mapQuickNoteUpcomingReminder(
+  value: unknown,
+  label = "quick note upcoming reminder",
+): QuickNoteUpcomingReminder {
+  const row = record(value, label);
+  return {
+    noteId: string(row.noteId, `${label}.noteId`),
+    remindAtMs: reminderTime(row.remindAtMs, `${label}.remindAtMs`),
+    title: string(row.title, `${label}.title`),
+    preview: string(row.preview, `${label}.preview`),
+  };
+}
+
 function count(value: unknown, label: string): number {
   const number = integer(value, label);
   if (number < 0) throw new Error(`${label} must not be negative`);
@@ -193,6 +222,7 @@ export function mapQuickNote(value: unknown): QuickNote {
     checklist: mapChecklist(row.checklist, "quick note.checklist"),
     checklistSize: count(row.checklistSize, "quick note.checklistSize"),
     checklistChecked: count(row.checklistChecked, "quick note.checklistChecked"),
+    reminders: mapQuickNoteReminders(row.reminders),
     color,
     background: mapQuickNoteBackground(row.background, "quick note.background"),
     tagId: nullableString(row.tagId, "quick note.tagId"),
@@ -274,6 +304,37 @@ export async function saveQuickNoteChecklist(
 
 export function setQuickNotePinned(request: QuickNoteRevisionRequest, pinned: boolean): Promise<QuickNote> {
   return invokeNote("quick_notes_set_pinned", { request: { ...request, pinned } });
+}
+
+/** Adds a reminder to a note and returns the note's reminder times. */
+export async function addQuickNoteReminder(noteId: string, remindAtMs: number): Promise<number[]> {
+  const value = await invoke<unknown>("quick_notes_add_reminder", {
+    dbUrl: await ensureDbUrl(),
+    change: { noteId, remindAtMs },
+  });
+  return mapQuickNoteReminders(value);
+}
+
+/** Removes a note's reminder at one time and returns the note's remaining reminder times. */
+export async function removeQuickNoteReminder(noteId: string, remindAtMs: number): Promise<number[]> {
+  const value = await invoke<unknown>("quick_notes_remove_reminder", {
+    dbUrl: await ensureDbUrl(),
+    change: { noteId, remindAtMs },
+  });
+  return mapQuickNoteReminders(value);
+}
+
+/** Reminders at or after `fromMs` of notes outside the Trash, earliest first. */
+export async function listUpcomingQuickNoteReminders(fromMs: number): Promise<QuickNoteUpcomingReminder[]> {
+  const value = await invoke<unknown>("quick_notes_upcoming_reminders", {
+    dbUrl: await ensureDbUrl(),
+    fromMs,
+  });
+  if (!Array.isArray(value)) throw new Error("quick note upcoming reminders must be an array");
+  return value.map((reminder, index) => mapQuickNoteUpcomingReminder(
+    reminder,
+    `quick note upcoming reminders[${index}]`,
+  ));
 }
 
 export async function reorderQuickNote(request: QuickNoteReorderRequest): Promise<void> {

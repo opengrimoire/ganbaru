@@ -13,6 +13,7 @@
   import X from "@lucide/svelte/icons/x";
   import type { EventColor } from "$lib/calendar/types";
   import {
+    addQuickNoteReminder,
     archiveQuickNote,
     createQuickNoteTag,
     deleteQuickNoteTag,
@@ -25,6 +26,7 @@
     restoreQuickNote,
     reorderQuickNote,
     reorderQuickNoteTag,
+    removeQuickNoteReminder,
     setQuickNotePinned,
     trashQuickNote,
     unarchiveQuickNote,
@@ -45,9 +47,11 @@
     readQuickNotesInitialSnapshot,
     readQuickNotesViewWindow,
   } from "$lib/quick-notes/initial-snapshot";
+  import { normalizeQuickNoteReminders } from "$lib/quick-notes/reminders";
   import type { QuickNote, QuickNoteBackground, QuickNotesCollection, QuickNoteTag, QuickNoteUpdate } from "$lib/quick-notes/types";
   import { listenForQuickNotesChanges, publishQuickNotesChanged } from "$lib/quick-notes/window-sync";
   import { getMobileBackStack } from "$lib/stores/mobile-back-stack.svelte";
+  import { getQuickNotesLauncher } from "$lib/stores/quick-notes-launcher.svelte";
   import { getPreferences } from "$lib/stores/preferences.svelte";
   import { getTheme } from "$lib/stores/theme.svelte";
   import ActionToast from "$lib/components/ui/ActionToast.svelte";
@@ -515,6 +519,21 @@
     return targets.map((note) => notes.find((current) => current.id === note.id) ?? note);
   }
 
+  /** Shows a note's reminder times at once, while the queued change saves them. */
+  function showNoteReminders(noteId: string, change: (times: readonly number[]) => number[]): void {
+    notes = notes.map((note) => note.id === noteId ? { ...note, reminders: change(note.reminders) } : note);
+  }
+
+  function addNoteReminder(target: QuickNote, time: number): void {
+    showNoteReminders(target.id, (times) => normalizeQuickNoteReminders([...times, time]));
+    void runMutation(() => addQuickNoteReminder(target.id, time));
+  }
+
+  function removeNoteReminder(target: QuickNote, time: number): void {
+    showNoteReminders(target.id, (times) => times.filter((current) => current !== time));
+    void runMutation(() => removeQuickNoteReminder(target.id, time));
+  }
+
   function pinNotes(targets: readonly QuickNote[], pinned: boolean): void {
     void runMutation(() => eachNote(
       latest(targets).filter((note) => note.pinned !== pinned),
@@ -721,7 +740,19 @@
     };
   }
 
-  async function openNote(note: QuickNote): Promise<void> {
+  const quickNotesLauncher = getQuickNotesLauncher();
+
+  // A note requested from outside the panel, such as by a reminder notification, opens unless another is being edited.
+  $effect(() => {
+    const request = quickNotesLauncher.request;
+    if (!request) return;
+    untrack(() => {
+      quickNotesLauncher.consume(request);
+      if (editorNote === undefined) void openNote({ id: request.noteId });
+    });
+  });
+
+  async function openNote(note: Pick<QuickNote, "id">): Promise<void> {
     const request = Symbol("open quick note");
     openingNote = request;
     readingNote = true;
@@ -1044,11 +1075,11 @@
     {:else}
       {#if pinnedNotes.length > 0}
         <h3 class="mb-2 px-1 text-[0.7rem] font-semibold uppercase tracking-[0.12em] text-muted-foreground">{t("quickNotes.pinned")}</h3>
-        <QuickNotesMasonry notes={pinnedNotes} collection={renderedCollection} {animateLayout} {reorderable} theme={theme.current} {tags} untaggedColor={preferences.quickNotesDefaultColor} {mobileLayout} onOpen={(note) => void openNote(note)} onReorder={(ids, id, position) => reorderNoteGroup(ids, id, position, true)} onPin={(note, pinned) => pinNotes([note], pinned)} onColor={(note, color) => colorNotes([note], color)} onBackground={(note, background) => backgroundNotes([note], background)} onTag={(note, tagId) => tagNotes([note], tagId)} onCreateTag={createTag} onArchive={(note) => archiveNotes([note])} onUnarchive={(note) => unarchiveNotes([note])} onTrash={(note) => trashNotes([note])} onRestore={(note) => restoreNotes([note])} onDelete={(note) => { deleteTargets = [note]; }} selectedIds={selectedIdSet} onSelect={addToSelection} onDeselect={removeFromSelection} onToggleSelect={toggleSelection} />
+        <QuickNotesMasonry notes={pinnedNotes} collection={renderedCollection} {animateLayout} {reorderable} theme={theme.current} {tags} untaggedColor={preferences.quickNotesDefaultColor} {mobileLayout} onOpen={(note) => void openNote(note)} onReorder={(ids, id, position) => reorderNoteGroup(ids, id, position, true)} onPin={(note, pinned) => pinNotes([note], pinned)} onColor={(note, color) => colorNotes([note], color)} onBackground={(note, background) => backgroundNotes([note], background)} onTag={(note, tagId) => tagNotes([note], tagId)} onCreateTag={createTag} onAddReminder={addNoteReminder} onRemoveReminder={removeNoteReminder} onArchive={(note) => archiveNotes([note])} onUnarchive={(note) => unarchiveNotes([note])} onTrash={(note) => trashNotes([note])} onRestore={(note) => restoreNotes([note])} onDelete={(note) => { deleteTargets = [note]; }} selectedIds={selectedIdSet} onSelect={addToSelection} onDeselect={removeFromSelection} onToggleSelect={toggleSelection} />
       {/if}
       {#if otherNotes.length > 0}
         {#if pinnedNotes.length > 0}<h3 class="mb-2 mt-5 px-1 text-[0.7rem] font-semibold uppercase tracking-[0.12em] text-muted-foreground">{t("quickNotes.others")}</h3>{/if}
-        <QuickNotesMasonry notes={otherNotes} collection={renderedCollection} {animateLayout} {reorderable} theme={theme.current} {tags} untaggedColor={preferences.quickNotesDefaultColor} {mobileLayout} onOpen={(note) => void openNote(note)} onReorder={(ids, id, position) => reorderNoteGroup(ids, id, position, false)} onPin={(note, pinned) => pinNotes([note], pinned)} onColor={(note, color) => colorNotes([note], color)} onBackground={(note, background) => backgroundNotes([note], background)} onTag={(note, tagId) => tagNotes([note], tagId)} onCreateTag={createTag} onArchive={(note) => archiveNotes([note])} onUnarchive={(note) => unarchiveNotes([note])} onTrash={(note) => trashNotes([note])} onRestore={(note) => restoreNotes([note])} onDelete={(note) => { deleteTargets = [note]; }} selectedIds={selectedIdSet} onSelect={addToSelection} onDeselect={removeFromSelection} onToggleSelect={toggleSelection} />
+        <QuickNotesMasonry notes={otherNotes} collection={renderedCollection} {animateLayout} {reorderable} theme={theme.current} {tags} untaggedColor={preferences.quickNotesDefaultColor} {mobileLayout} onOpen={(note) => void openNote(note)} onReorder={(ids, id, position) => reorderNoteGroup(ids, id, position, false)} onPin={(note, pinned) => pinNotes([note], pinned)} onColor={(note, color) => colorNotes([note], color)} onBackground={(note, background) => backgroundNotes([note], background)} onTag={(note, tagId) => tagNotes([note], tagId)} onCreateTag={createTag} onAddReminder={addNoteReminder} onRemoveReminder={removeNoteReminder} onArchive={(note) => archiveNotes([note])} onUnarchive={(note) => unarchiveNotes([note])} onTrash={(note) => trashNotes([note])} onRestore={(note) => restoreNotes([note])} onDelete={(note) => { deleteTargets = [note]; }} selectedIds={selectedIdSet} onSelect={addToSelection} onDeselect={removeFromSelection} onToggleSelect={toggleSelection} />
       {/if}
       {#if nextCursor}
         <button use:observeMore type="button" class={cn("mt-4 flex w-full items-center justify-center gap-1.5 text-xs text-muted-foreground", mobileLayout ? "min-h-12 rounded-xl px-3 active:bg-accent" : "rounded-md py-2 hover:bg-accent")} disabled={loadingMore} aria-busy={loadingMore || undefined} onclick={() => { animateLayout = true; void load(false); }}>{#if loadingMore}<LoaderCircle class="size-3.5 animate-spin" aria-hidden="true" />{/if}{t("quickNotes.action.loadMore")}</button>

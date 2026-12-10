@@ -8,7 +8,7 @@
         "src/main-mobile.ts",
         "src/MobileApp.svelte"
       ],
-      "maxSourceModules": 176
+      "maxSourceModules": 177
     },
     {
       "name": "calendar",
@@ -37,7 +37,7 @@
       "roots": [
         "src/lib/components/quick-notes/QuickNotesPanel.svelte"
       ],
-      "maxSourceModules": 198
+      "maxSourceModules": 211
     },
     {
       "name": "music",
@@ -55,7 +55,7 @@
       "maxSourceModules": 500
     }
   ],
-  "maxTotalSourceModules": 1792,
+  "maxTotalSourceModules": 1797,
   "requiredMobileModules": [
     "src/main.ts",
     "src/main-mobile.ts",

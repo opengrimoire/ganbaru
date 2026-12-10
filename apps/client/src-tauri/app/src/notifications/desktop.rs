@@ -542,6 +542,58 @@ pub fn show_project_task_notification(
     );
 }
 
+/// Payload of `quick-note-notification-open`: the Quick note whose reminder was opened.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct QuickNoteNotificationOpenPayload {
+    note_id: String,
+}
+
+/// Longest Quick note id a reminder notice accepts, matching the Quick notes store.
+const MAX_QUICK_NOTE_ID_BYTES: usize = 128;
+
+/// Shows a Quick note reminder. Labels come from the frontend catalog; opening it emits
+/// `quick-note-notification-open` with the note id and raises the main window.
+#[tauri::command]
+pub fn show_quick_note_notification(
+    app: tauri::AppHandle,
+    title: String,
+    body: String,
+    open_label: String,
+    note_id: String,
+    play_sound: Option<bool>,
+    app_sounds: State<'_, AppSoundState>,
+) -> Result<(), String> {
+    if note_id.trim().is_empty() || note_id.len() > MAX_QUICK_NOTE_ID_BYTES {
+        return Err("Quick note notification names no note id".to_owned());
+    }
+    if play_sound.unwrap_or(true) {
+        app_sounds.play(AppSound::EventNotification);
+    }
+    let open_label =
+        bounded_notification_text(open_label.trim(), MAX_CHAT_NOTIFICATION_ACTION_CHARS);
+    let mut notification = notification_with_text(&title, "Quick note reminder", Some(&body));
+    notification.appname("Ganbaru").timeout(15_000);
+    if !open_label.is_empty() {
+        notification.action("open", &open_label);
+    }
+    apply_linux_notification_hints(&mut notification, Some("reminder"), true, true);
+    spawn_notification(
+        notification,
+        "Failed to show Quick note notification",
+        move |action| {
+            if action == "open" || action == "default" {
+                let _ = app.emit(
+                    "quick-note-notification-open",
+                    QuickNoteNotificationOpenPayload { note_id },
+                );
+                focus_main_window(app);
+            }
+        },
+    );
+    Ok(())
+}
+
 #[tauri::command]
 pub fn show_benchmark_notification(
     app: tauri::AppHandle,

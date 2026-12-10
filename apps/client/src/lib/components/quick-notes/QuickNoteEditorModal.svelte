@@ -22,12 +22,14 @@
   import Undo2 from "@lucide/svelte/icons/undo-2";
   import X from "@lucide/svelte/icons/x";
   import {
+    addQuickNoteReminder,
     createQuickNote,
     importDroppedQuickNoteImages,
     getQuickNote,
     importQuickNoteImage,
     pasteQuickNoteClipboardImage,
     pickQuickNoteImages,
+    removeQuickNoteReminder,
     saveQuickNoteChecklist,
     updateQuickNote,
     QuickNoteWriteError,
@@ -61,6 +63,12 @@
     mergeChecklist,
     sameChecklist,
   } from "$lib/quick-notes/checklist";
+  import {
+    mergeQuickNoteReminders,
+    normalizeQuickNoteReminders,
+    quickNoteReminderChanges,
+    sameQuickNoteReminders,
+  } from "$lib/quick-notes/reminders";
   import { getQuickNoteColor } from "$lib/quick-notes/colors";
   import type { Drawing, DrawingEditorResult } from "$lib/quick-notes/drawing";
   import { createQuickNoteDrawingProbe } from "$lib/quick-notes/drawing-probe";
@@ -132,6 +140,7 @@
   import QuickNoteImageMosaic from "./QuickNoteImageMosaic.svelte";
   import QuickNoteRecordingPlayer from "./QuickNoteRecordingPlayer.svelte";
   import QuickNoteRichText from "./QuickNoteRichText.svelte";
+  import QuickNoteReminderPicker from "./QuickNoteReminderPicker.svelte";
   import QuickNoteTagPicker from "./QuickNoteTagPicker.svelte";
   import { scrollEdgeFadeAction } from "$lib/utils/scroll-edge-fade";
   import { scrollOverflowAction } from "$lib/utils/scroll-overflow";
@@ -197,6 +206,9 @@
   let checklist = $state<QuickNoteChecklistItem[]>(initialNote?.checklist.map((item) => ({ ...item })) ?? []);
   /** The checklist as last read or saved, which a checklist save merges the edits since against. */
   let checklistBase: QuickNoteChecklistItem[] = initialNote?.checklist.map((item) => ({ ...item })) ?? [];
+  let reminders = $state<number[]>([...(initialNote?.reminders ?? [])]);
+  /** The reminder times as last read or saved, which a save sends the changes since against. */
+  let remindersBase: number[] = [...(initialNote?.reminders ?? [])];
   let checklistView = $state<ReturnType<typeof QuickNoteChecklist> | null>(null);
   let checklistLimit = $state(false);
   let persisted = $state<QuickNote | null>(initialNote);
@@ -336,6 +348,25 @@
     if (!sameChecklist(checklist, items)) checklist = items.map((item) => ({ ...item }));
   }
 
+  /** Shows stored reminder times as the ones the editor holds, with nothing unsaved. */
+  function showReminders(times: readonly number[]): void {
+    remindersBase = [...times];
+    if (!sameQuickNoteReminders(reminders, times)) reminders = normalizeQuickNoteReminders(times);
+  }
+
+  /**
+   * Sends the reminder times added and removed since the last save.
+   *
+   * @returns The times the note holds afterwards.
+   */
+  async function saveReminders(noteId: string, sent: readonly number[]): Promise<number[]> {
+    const { added, removed } = quickNoteReminderChanges(remindersBase, sent);
+    let stored = remindersBase;
+    for (const time of removed) stored = await removeQuickNoteReminder(noteId, time);
+    for (const time of added) stored = await addQuickNoteReminder(noteId, time);
+    return stored;
+  }
+
   function markDirty(): void {
     dirtyVersion += 1;
     status = "idle";
@@ -419,10 +450,11 @@
       return;
     }
     if (persisted !== shown || dirtyVersion !== expectedVersion || savedVersion !== dirtyVersion || saveTimer) return;
-    const checklistChanged = !sameChecklist(fresh.checklist, checklistBase);
-    if (fresh.revision === shown.revision && fresh.hasConflict === shown.hasConflict && !checklistChanged) return;
+    const listsChanged = !sameChecklist(fresh.checklist, checklistBase) || !sameQuickNoteReminders(fresh.reminders, remindersBase);
+    if (fresh.revision === shown.revision && fresh.hasConflict === shown.hasConflict && !listsChanged) return;
     applyFields(quickNoteEditableFields(fresh));
     showChecklist(fresh.checklist);
+    showReminders(fresh.reminders);
     persisted = fresh;
     revision = fresh.revision;
     if (status === "conflict") status = "saved";
@@ -464,6 +496,15 @@
         const rebased = mergeChecklist(sent, checklist, stored);
         if (!sameChecklist(checklist, rebased)) checklist = rebased;
         saved = withChecklist(saved, stored);
+      }
+      if (!sameQuickNoteReminders(reminders, remindersBase)) {
+        const sent = [...reminders];
+        const stored = await saveReminders(saved.id, sent);
+        remindersBase = [...stored];
+        // Times set or removed while the save ran stay on top of the ones it stored.
+        const merged = mergeQuickNoteReminders(sent, reminders, stored);
+        if (!sameQuickNoteReminders(reminders, merged)) reminders = merged;
+        saved = { ...saved, reminders: [...stored] };
       }
       if (saved !== persisted) applyCanonical(saved);
       savedVersion = targetVersion;
@@ -783,6 +824,16 @@
       color = tag.color;
       background = tag.background ?? background;
     }
+    markDirty();
+  }
+
+  function addReminder(time: number): void {
+    reminders = normalizeQuickNoteReminders([...reminders, time]);
+    markDirty();
+  }
+
+  function removeReminder(time: number): void {
+    reminders = reminders.filter((current) => current !== time);
     markDirty();
   }
 
@@ -1160,6 +1211,7 @@
     tagId = fresh.tagId;
     pinned = fresh.pinned;
     showChecklist(fresh.checklist);
+    showReminders(fresh.reminders);
     dirtyVersion += 1;
     savedVersion = dirtyVersion;
     status = "saved";
@@ -1174,6 +1226,9 @@
     // The copy starts without items, so its items are new ones.
     checklist = checklist.map((item) => ({ ...item, id: crypto.randomUUID() }));
     checklistBase = [];
+    // Reminders stay with the original note.
+    reminders = [];
+    remindersBase = [];
     dirtyVersion += 1;
     status = "idle";
     await flush();
@@ -1379,6 +1434,7 @@
           {#if !readOnly}
             {@render pinButton(mobileTopButton)}
             <QuickNoteTagPicker {tagId} {tags} {theme} defaultColor={untaggedColor} onSelect={updateTag} onCreate={onCreateTag} buttonClass={mobileTopButton} {mobileLayout} />
+            <QuickNoteReminderPicker {reminders} onAdd={addReminder} onRemove={removeReminder} buttonClass={mobileTopButton} {mobileLayout} />
             {@render archiveButton(mobileTopButton)}
           {:else if persisted}
             {@render trashedActions(mobileTopButton, persisted)}
@@ -1591,6 +1647,7 @@
           <QuickNoteFormattingPanel buttonClass={toolbarButton} surfaceStyle={formattingSurfaceStyle} inside={[editor]} bind:open={formattingOpen}>{@render formattingButtons(toolbarButton, "bg-current/15", "mx-1 h-5 w-px shrink-0 bg-current/15")}</QuickNoteFormattingPanel>
           <QuickNoteColorPicker {color} {background} {theme} onSelect={updateColor} onSelectBackground={updateBackground} buttonClass={toolbarButton} />
           <QuickNoteTagPicker {tagId} {tags} {theme} defaultColor={untaggedColor} onSelect={updateTag} onCreate={onCreateTag} buttonClass={toolbarButton} />
+          <QuickNoteReminderPicker {reminders} onAdd={addReminder} onRemove={removeReminder} buttonClass={toolbarButton} />
           <button class={toolbarButton} type="button" aria-label={t("quickNotes.images.add")} title={t("quickNotes.images.add")} onclick={addImages}><ImagePlus class="size-4" strokeWidth={1.5} /></button>
           <button class={toolbarButton} type="button" aria-label={t("quickNotes.drawing.addLabel")} title={t("quickNotes.drawing.addLabel")} onclick={addDrawing}><Brush class="size-4" strokeWidth={1.5} /></button>
           <button class={toolbarButton} type="button" aria-label={t("quickNotes.recordings.addLabel")} title={t("quickNotes.recordings.addLabel")} onclick={addRecording}><Mic class="size-4" strokeWidth={1.5} /></button>

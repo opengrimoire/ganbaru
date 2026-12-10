@@ -20,6 +20,7 @@ mod files;
 pub mod images;
 mod order;
 pub mod recordings;
+mod reminders;
 pub mod tags;
 
 use checklist::{Checklist, load_checklists};
@@ -35,6 +36,11 @@ use images::{load_images, replace_images, validate_note_images};
 use order::{OrderedRow, placement, take_key};
 pub use recordings::{QuickNoteRecording, QuickNoteRecordingError, QuickNoteRecordingFile};
 use recordings::{load_recordings, replace_recordings, validate_note_recordings};
+use reminders::load_reminders;
+pub use reminders::{
+    QuickNoteReminderChange, QuickNoteUpcomingReminder, add_reminder_from_pool,
+    list_upcoming_reminders_from_pool, remove_reminder_from_pool,
+};
 pub use tags::{QuickNoteTagError, QuickNoteTagRead, QuickNoteTagReorder, QuickNoteTagWrite};
 
 const DEFAULT_PAGE_SIZE: i64 = 60;
@@ -229,6 +235,8 @@ pub struct QuickNoteRead {
     checklist_size: usize,
     /// Checked checklist items the note holds.
     checklist_checked: usize,
+    /// Distinct reminder times in Unix milliseconds, earliest first, past ones included.
+    reminders: Vec<i64>,
     color: i64,
     /// The design drawn behind the note, or none for the note color alone.
     background: Option<String>,
@@ -413,6 +421,7 @@ fn read_note(
     images: Vec<QuickNoteImage>,
     recordings: Vec<QuickNoteRecording>,
     checklist: Checklist,
+    reminders: Vec<i64>,
     preview: bool,
 ) -> QuickNoteRead {
     let (runs, preview_truncated) = if preview {
@@ -432,6 +441,7 @@ fn read_note(
         checklist: checklist.items,
         checklist_size: checklist.size,
         checklist_checked: checklist.checked,
+        reminders,
         color: row.color,
         background: row.background,
         tag_id: row.tag_id,
@@ -482,12 +492,17 @@ pub async fn load_note_from_pool(pool: &SqlitePool, id: &str) -> Result<QuickNot
         .await?
         .remove(id)
         .unwrap_or_default();
+    let reminders = load_reminders(pool, &ids)
+        .await?
+        .remove(id)
+        .unwrap_or_default();
     Ok(read_note(
         row,
         read_runs(rows).remove(id).unwrap_or_default(),
         images,
         recordings,
         checklist,
+        reminders,
         false,
     ))
 }
@@ -675,6 +690,7 @@ pub async fn list_window_from_pool(
     let mut images = load_images(pool, &ids).await?;
     let mut recordings = load_recordings(pool, &ids).await?;
     let mut checklists = load_checklists(pool, &ids, true).await?;
+    let mut reminders = load_reminders(pool, &ids).await?;
     let notes = rows
         .into_iter()
         .map(|row| {
@@ -682,12 +698,14 @@ pub async fn list_window_from_pool(
             let note_images = images.remove(&row.id).unwrap_or_default();
             let note_recordings = recordings.remove(&row.id).unwrap_or_default();
             let checklist = checklists.remove(&row.id).unwrap_or_default();
+            let note_reminders = reminders.remove(&row.id).unwrap_or_default();
             read_note(
                 row,
                 note_runs,
                 note_images,
                 note_recordings,
                 checklist,
+                note_reminders,
                 true,
             )
         })

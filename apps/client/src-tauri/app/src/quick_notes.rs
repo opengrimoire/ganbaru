@@ -5,9 +5,10 @@
 use ganbaru_quick_notes::{
     QuickNoteChecklistItem, QuickNoteChecklistSave, QuickNoteConflictError, QuickNoteConflictRead,
     QuickNoteConflictResolution, QuickNoteConflictResolved, QuickNotePinRequest, QuickNoteRead,
-    QuickNoteReorderRequest, QuickNoteRevisionRequest, QuickNoteTagError, QuickNoteTagRead,
-    QuickNoteTagReorder, QuickNoteTagWrite, QuickNoteUpdate, QuickNoteWrite, QuickNoteWriteError,
-    QuickNotesListRequest, QuickNotesTrashPurge, QuickNotesWindow, tags,
+    QuickNoteReminderChange, QuickNoteReorderRequest, QuickNoteRevisionRequest, QuickNoteTagError,
+    QuickNoteTagRead, QuickNoteTagReorder, QuickNoteTagWrite, QuickNoteUpcomingReminder,
+    QuickNoteUpdate, QuickNoteWrite, QuickNoteWriteError, QuickNotesListRequest,
+    QuickNotesTrashPurge, QuickNotesWindow, tags,
 };
 use tauri::{AppHandle, Runtime};
 
@@ -83,6 +84,39 @@ pub async fn quick_notes_save_checklist<R: Runtime>(
 ) -> Result<Vec<QuickNoteChecklistItem>, String> {
     let pool = connect_sqlite(app, db_url).await?;
     ganbaru_quick_notes::save_checklist_from_pool(&pool, request).await
+}
+
+/// Adds a reminder to a note and returns the note's reminder times.
+#[tauri::command]
+pub async fn quick_notes_add_reminder<R: Runtime>(
+    app: AppHandle<R>,
+    db_url: String,
+    change: QuickNoteReminderChange,
+) -> Result<Vec<i64>, String> {
+    let pool = connect_sqlite(app, db_url).await?;
+    ganbaru_quick_notes::add_reminder_from_pool(&pool, change).await
+}
+
+/// Removes a note's reminder at one time and returns the note's remaining reminder times.
+#[tauri::command]
+pub async fn quick_notes_remove_reminder<R: Runtime>(
+    app: AppHandle<R>,
+    db_url: String,
+    change: QuickNoteReminderChange,
+) -> Result<Vec<i64>, String> {
+    let pool = connect_sqlite(app, db_url).await?;
+    ganbaru_quick_notes::remove_reminder_from_pool(&pool, change).await
+}
+
+/// Reminders at or after `from_ms` of notes outside the Trash, for notification schedulers.
+#[tauri::command]
+pub async fn quick_notes_upcoming_reminders<R: Runtime>(
+    app: AppHandle<R>,
+    db_url: String,
+    from_ms: i64,
+) -> Result<Vec<QuickNoteUpcomingReminder>, String> {
+    let pool = connect_sqlite(app, db_url).await?;
+    ganbaru_quick_notes::list_upcoming_reminders_from_pool(&pool, from_ms).await
 }
 
 #[tauri::command]

@@ -208,10 +208,12 @@ class CalendarNotificationReceiver : BroadcastReceiver() {
   }
 }
 
+/** Reschedules Calendar notifications and Quick note reminders after a reboot, an app update, or a clock change. */
 class CalendarNotificationRestoreReceiver : BroadcastReceiver() {
   override fun onReceive(context: Context, intent: Intent) {
     if (!isNotificationRestoreAction(intent.action)) return
     CalendarNotificationScheduler.restore(context)
+    QuickNoteReminderScheduler.restore(context)
   }
 }
 

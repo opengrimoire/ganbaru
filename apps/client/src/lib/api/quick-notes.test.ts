@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import {
+  addQuickNoteReminder,
+  listUpcomingQuickNoteReminders,
   createQuickNoteTag,
   downloadQuickNoteImage,
   getQuickNoteConflict,
@@ -69,6 +71,7 @@ function validQuickNote(): Record<string, unknown> {
     checklist: [{ id: "item-1", text: "Milk", checked: true }],
     checklistSize: 1,
     checklistChecked: 1,
+    reminders: [1_765_000_000_000],
   };
 }
 
@@ -103,6 +106,37 @@ describe("Quick notes API boundary", () => {
       revision: 2,
       pinned: true,
     });
+  });
+
+  it("maps reminder times and refuses ones outside the native range", () => {
+    expect(mapQuickNote(validQuickNote()).reminders).toEqual([1_765_000_000_000]);
+    expect(() => mapQuickNote({ ...validQuickNote(), reminders: [0] })).toThrow();
+    expect(() => mapQuickNote({ ...validQuickNote(), reminders: [1.5] })).toThrow();
+    expect(() => mapQuickNote({ ...validQuickNote(), reminders: [253_402_300_800_000] })).toThrow();
+    expect(() => mapQuickNote({ ...validQuickNote(), reminders: null })).toThrow();
+  });
+
+  it("sends reminder changes with the note and time and validates the stored times", async () => {
+    vi.mocked(invoke).mockResolvedValueOnce([1_000, 2_000]);
+    await expect(addQuickNoteReminder("note-1", 2_000)).resolves.toEqual([1_000, 2_000]);
+    expect(invoke).toHaveBeenLastCalledWith("quick_notes_add_reminder", {
+      dbUrl: "sqlite:test",
+      change: { noteId: "note-1", remindAtMs: 2_000 },
+    });
+    vi.mocked(invoke).mockResolvedValueOnce(["soon"]);
+    await expect(addQuickNoteReminder("note-1", 2_000)).rejects.toThrow();
+  });
+
+  it("validates upcoming reminders for the schedulers", async () => {
+    vi.mocked(invoke).mockResolvedValueOnce([
+      { noteId: "note-1", remindAtMs: 5_000, title: "Call", preview: "the dentist" },
+    ]);
+    await expect(listUpcomingQuickNoteReminders(4_000)).resolves.toEqual([
+      { noteId: "note-1", remindAtMs: 5_000, title: "Call", preview: "the dentist" },
+    ]);
+    expect(invoke).toHaveBeenLastCalledWith("quick_notes_upcoming_reminders", { dbUrl: "sqlite:test", fromMs: 4_000 });
+    vi.mocked(invoke).mockResolvedValueOnce([{ noteId: "note-1", remindAtMs: 5_000, title: "Call" }]);
+    await expect(listUpcomingQuickNoteReminders(4_000)).rejects.toThrow();
   });
 
   it("keeps line headings and leaves normal text without one", () => {

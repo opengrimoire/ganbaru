@@ -114,6 +114,32 @@ Denies the cancelPomodoroNotification command without any pre-configured scope.
 <tr>
 <td>
 
+`ganbaru-mobile-notifications:allow-cancelQuickNoteReminders`
+
+</td>
+<td>
+
+Enables the cancelQuickNoteReminders command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`ganbaru-mobile-notifications:deny-cancelQuickNoteReminders`
+
+</td>
+<td>
+
+Denies the cancelQuickNoteReminders command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
 `ganbaru-mobile-notifications:allow-ensureCalendarChannel`
 
 </td>
@@ -133,6 +159,32 @@ Enables the ensureCalendarChannel command without any pre-configured scope.
 <td>
 
 Denies the ensureCalendarChannel command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`ganbaru-mobile-notifications:allow-ensureQuickNoteReminderChannel`
+
+</td>
+<td>
+
+Enables the ensureQuickNoteReminderChannel command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`ganbaru-mobile-notifications:deny-ensureQuickNoteReminderChannel`
+
+</td>
+<td>
+
+Denies the ensureQuickNoteReminderChannel command without any pre-configured scope.
 
 </td>
 </tr>
@@ -270,6 +322,32 @@ Denies the pendingCalendarNotifications command without any pre-configured scope
 <tr>
 <td>
 
+`ganbaru-mobile-notifications:allow-pendingQuickNoteReminders`
+
+</td>
+<td>
+
+Enables the pendingQuickNoteReminders command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`ganbaru-mobile-notifications:deny-pendingQuickNoteReminders`
+
+</td>
+<td>
+
+Denies the pendingQuickNoteReminders command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
 `ganbaru-mobile-notifications:allow-pomodoroNotificationState`
 
 </td>
@@ -348,6 +426,32 @@ Denies the scheduleCalendarNotifications command without any pre-configured scop
 <tr>
 <td>
 
+`ganbaru-mobile-notifications:allow-scheduleQuickNoteReminders`
+
+</td>
+<td>
+
+Enables the scheduleQuickNoteReminders command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`ganbaru-mobile-notifications:deny-scheduleQuickNoteReminders`
+
+</td>
+<td>
+
+Denies the scheduleQuickNoteReminders command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
 `ganbaru-mobile-notifications:allow-takeCalendarNotificationAction`
 
 </td>
@@ -367,6 +471,32 @@ Enables the takeCalendarNotificationAction command without any pre-configured sc
 <td>
 
 Denies the takeCalendarNotificationAction command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`ganbaru-mobile-notifications:allow-takeQuickNoteReminderAction`
+
+</td>
+<td>
+
+Enables the takeQuickNoteReminderAction command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`ganbaru-mobile-notifications:deny-takeQuickNoteReminderAction`
+
+</td>
+<td>
+
+Denies the takeQuickNoteReminderAction command without any pre-configured scope.
 
 </td>
 </tr>

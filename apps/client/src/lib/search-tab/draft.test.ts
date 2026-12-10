@@ -203,4 +203,19 @@ describe("create rows", () => {
     expect(createRows("Plan", "unknown:1")).toEqual([]);
     expect(createRows("Plan", "page:")).toEqual([]);
   });
+
+  it("highlights nothing when only something to create is listed, so Enter after a typo creates nothing", () => {
+    const typed = setDraftQuery(answered([]), "Pln");
+    const create = createRows("Pln", null);
+    const step = answerDraftSearch(typed.state, typed.request?.token ?? 0, create, false);
+    expect(step.state.highlight).toBe(-1);
+    expect(pickDraftRow(step.state, null).pick).toBeUndefined();
+    expect(pickDraftRow(step.state, 0).pick).toBe(0);
+    expect(moveDraftHighlight(step.state, 1).state.highlight).toBe(0);
+    expect(moveDraftHighlight(step.state, -1).state.highlight).toBe(0);
+    const queued = pickDraftRow(typed.state, null);
+    expect(answerDraftSearch(queued.state, typed.request?.token ?? 0, create, false).pick).toBeUndefined();
+    const matched = answerDraftSearch(typed.state, typed.request?.token ?? 0, [placeRow(result("page", "Plan")), ...create], false);
+    expect(matched.state.highlight).toBe(0);
+  });
 });

@@ -368,7 +368,7 @@
     aria-expanded="true"
     aria-controls={listId}
     aria-autocomplete="list"
-    aria-activedescendant={draft.rows.length > 0 ? rowId(draft.highlight) : undefined}
+    aria-activedescendant={draft.highlight >= 0 && draft.highlight < draft.rows.length ? rowId(draft.highlight) : undefined}
     autocomplete="off"
     spellcheck="false"
     class="field-bare min-w-0 flex-1 text-sm"

@@ -40,6 +40,7 @@ export interface SearchDraftState {
   /** The search still waiting for its answer; the rows stay those of the previous search until it answers. */
   pending: SearchDraftRequest | null;
   failure: SearchDraftFailure | null;
+  /** Index of the highlighted row, or -1 when none is, so Enter does nothing until a key or the pointer picks one. */
   highlight: number;
   /** A pick made while a search was pending, which applies to that search's rows once they arrive. */
   queuedPick: { index: number | null } | null;
@@ -95,6 +96,14 @@ export function refreshDraftSearch(state: SearchDraftState): SearchDraftStep {
   return { ...step, state: { ...step.state, queuedPick: state.queuedPick } };
 }
 
+/**
+ * The row highlighted when rows arrive: the first, unless no place matched and only something to create is listed, so
+ * Enter after a typo never creates a project or note.
+ */
+function firstHighlight(rows: readonly SearchTabRow[]): number {
+  return rows[0]?.type === "create" ? -1 : 0;
+}
+
 function resolvePick(state: SearchDraftState, index: number | null): number | undefined {
   const target = index ?? state.highlight;
   return target >= 0 && target < state.rows.length ? target : undefined;
@@ -119,7 +128,7 @@ export function answerDraftSearch(
     answered: true,
     pending: null,
     failure: null,
-    highlight: 0,
+    highlight: firstHighlight(rows),
     queuedPick: null,
   };
   const pick = queued ? resolvePick(next, queued.index) : undefined;
@@ -132,10 +141,11 @@ export function failDraftSearch(state: SearchDraftState, token: number, error: u
   return { state: { ...state, pending: null, failure: { token, error }, queuedPick: null } };
 }
 
-/** Move the highlight, wrapping around the rows. */
+/** Move the highlight, wrapping around the rows. With none highlighted, it starts from the first or last row. */
 export function moveDraftHighlight(state: SearchDraftState, step: 1 | -1): SearchDraftStep {
   const count = state.rows.length;
   if (count === 0) return { state };
+  if (state.highlight < 0) return { state: { ...state, highlight: step === 1 ? 0 : count - 1 } };
   return { state: { ...state, highlight: (state.highlight + step + count) % count } };
 }
 

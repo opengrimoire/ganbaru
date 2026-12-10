@@ -15,7 +15,7 @@
   import { getProjects, getProjectsStore, type ProjectsStore } from "$lib/stores/projects.svelte";
   import type { WorkspacePaneScope } from "$lib/workspace-tabs/model";
   import { hostedPlaceLocation } from "$lib/workspace-tabs/place-open";
-  import { ensureHostedView } from "$lib/stores/place-opener";
+  import { ensureHostedView, placeOpenContext } from "$lib/stores/place-opener";
   import { getChat, getChatStore, resetChatForVault, type ChatStore } from "$lib/stores/chat.svelte";
   import { showChatNotification } from "$lib/api/chat/notifications";
   import { parseChatChangeNotification } from "$lib/chat/validation";
@@ -209,14 +209,18 @@
 
   /**
    * Show a project's Chat inside the project's own Chat view, adding that view when the project lacks one and the
-   * person may add it, so the tab stays on the project. `select` first changes the Chat stores of the pane the view
-   * shows in, which may be the other side of a split. A project that cannot host Chat here shows it in Chat on its own.
+   * person may add it and `addView` allows it, so the tab stays on the project. `select` first changes the Chat stores
+   * of the pane the view shows in, which may be the other side of a split. A project without a Chat view here shows
+   * its Chat on its own.
    */
   async function showProjectChat(
     projectId: string,
     select: (store: ChatStore, scope: WorkspacePaneScope) => Promise<void>,
+    addView = true,
   ): Promise<void> {
-    const viewId = await ensureHostedView(projectId, "chat");
+    const viewId = addView
+      ? await ensureHostedView(projectId, "chat")
+      : placeOpenContext().hostedViewId(projectId, "chat");
     const view = viewId ? projects.viewsForProject(projectId).find((entry) => entry.id === viewId) : undefined;
     if (!view) {
       const scope = workspaceTabs.navigationScope({ kind: "chat", projectId, item: null });
@@ -1182,7 +1186,8 @@
     };
     const projectId = target.kind === "reviewQueue" ? projects.selectedProjectId : target.projectId;
     if (projectId) {
-      await showProjectChat(projectId, select);
+      // The review queue only borrows the selected project, so it never adds a view to it.
+      await showProjectChat(projectId, select, target.kind !== "reviewQueue");
       return;
     }
     const scope = workspaceTabs.navigationScope({ kind: "chat", projectId, item: null });

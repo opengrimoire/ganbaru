@@ -3,7 +3,7 @@
  * it, and the panel's notes already carry the default tags Ideas, Quotes, and Journal. The grocery list is pinned and
  * moves under a Pinned heading above the others, from the Pin action of its card with a pointer, and on a phone from the
  * selection bar that a touch hold on it brings up. "Take a note" then opens the editor, where the new note
- * is typed straight into its body and tagged Ideas from the editor's tag picker. A sketch is drawn on it in the drawing
+ * is typed straight into its body and tagged Ideas from the editor's tag picker. A rough wireframe is sketched on it in the drawing
  * editor and a short voice recording added from the recorder: with a pointer from the editor's toolbar, and on a phone
  * from the add sheet of its bottom toolbar. Once the editor closes, the new note takes the first place among the
  * others. The panel then closes back to the Calendar: by the Quick notes button again with a pointer, and by a swipe
@@ -45,32 +45,37 @@ export function quickNotesSceneTag(key: QuickNotesSceneTag): QuickNoteDefaultTag
 }
 
 /** The scene's notes, by the keys of their text. */
-export type QuickNotesSceneNote = "seneca" | "bakery" | "journal" | "groceries" | "dentist" | "aristotle";
+export type QuickNotesSceneNote = "journalToday" | "kidlin" | "bakery" | "groceries" | "journalYesterday" | "dentist" | "ego";
 
 /** The note the scene writes, by the key of its text. */
-export type QuickNotesSceneNewNote = "herbs";
+export type QuickNotesSceneNewNote = "dashboard";
 
 /** The items of the scene's checklist, by the keys of their text. */
 export type QuickNotesSceneChecklistItem = "oatMilk" | "coffee" | "lemons";
 
 /**
  * A note as the scene starts: its tag, if any, which gives it the tag's color and background; for an untagged note,
- * whether it has the accent color rather than the default one; whether its title is today's date, as a journal entry's
- * is; and its checklist items, if any, after its body. Every other note has only a body, as notes start in the body.
+ * whether it has the accent color rather than the default one; for a journal entry, how many days before today it was
+ * written, whose date in YYYY-MM-DD is its title; the length of its voice recording, if any; and its checklist items,
+ * if any, after its body. Every other note has only a body, as notes start in the body.
  */
 export interface QuickNotesSceneCard {
   key: QuickNotesSceneNote;
   tag: QuickNotesSceneTag | null;
   accent?: boolean;
-  dated?: boolean;
+  daysAgo?: number;
+  recordingMs?: number;
   checklist?: readonly { item: QuickNotesSceneChecklistItem; checked: boolean }[];
 }
 
-/** The notes in their order, the groceries list among them, so pinning it visibly moves it to the top. */
+/**
+ * The notes in their order: today's journal entry with a voice recording first, yesterday's further down, and the
+ * groceries list among them, so pinning it visibly moves it to the top.
+ */
 export const QUICK_NOTES_CAST: readonly QuickNotesSceneCard[] = [
-  { key: "seneca", tag: "quotes" },
+  { key: "journalToday", tag: "journal", daysAgo: 0, recordingMs: 84_000 },
+  { key: "kidlin", tag: "quotes" },
   { key: "bakery", tag: "ideas" },
-  { key: "journal", tag: "journal", dated: true },
   {
     key: "groceries",
     tag: null,
@@ -80,8 +85,9 @@ export const QUICK_NOTES_CAST: readonly QuickNotesSceneCard[] = [
       { item: "lemons", checked: true },
     ],
   },
+  { key: "journalYesterday", tag: "journal", daysAgo: 1 },
   { key: "dentist", tag: null, accent: true },
-  { key: "aristotle", tag: "quotes" },
+  { key: "ego", tag: "quotes" },
 ];
 
 /** The note the scene pins. */
@@ -93,7 +99,7 @@ export const QUICK_NOTES_OTHER_NOTES: readonly QuickNotesSceneNote[] = QUICK_NOT
   .filter((key) => key !== QUICK_NOTES_PINNED_NOTE);
 
 /** The note the scene writes, and the tag it gives it from the editor's tag picker. */
-export const QUICK_NOTES_NEW_NOTE: QuickNotesSceneNewNote = "herbs";
+export const QUICK_NOTES_NEW_NOTE: QuickNotesSceneNewNote = "dashboard";
 export const QUICK_NOTES_NEW_NOTE_TAG: QuickNotesSceneTag = "ideas";
 
 /** The palette slots the accent color prefers, in order, so one taken by the default color or a tag has a fallback. */
@@ -129,16 +135,16 @@ export const QUICK_NOTES_BEATS = {
   /** The editor's drawing button opens the drawing editor, a sketch is drawn, and the back arrow brings it into the note. */
   drawTap: 8000,
   strokeStart: 8800,
-  strokeEnd: 10600,
-  doneTap: 11300,
+  strokeEnd: 12400,
+  doneTap: 13100,
   /** The editor's recording button opens the recorder, which records until its microphone button stops it. */
-  recordTap: 12100,
-  stopTap: 15100,
+  recordTap: 13900,
+  stopTap: 16900,
   /** The editor's Close closes the note. */
-  closeTap: 15900,
+  closeTap: 17700,
   /** The Quick notes button closes the panel again, back to the Calendar. */
-  panelCloseTap: 18700,
-  end: 19900,
+  panelCloseTap: 20500,
+  end: 21700,
 } as const;
 
 /**
@@ -163,17 +169,17 @@ export const QUICK_NOTES_MOBILE_BEATS = {
   drawAddTap: 9100,
   drawTap: 9900,
   strokeStart: 10700,
-  strokeEnd: 12500,
-  doneTap: 13200,
+  strokeEnd: 14300,
+  doneTap: 15000,
   /** The add sheet opens again, and its recording option opens the recorder. */
-  recordAddTap: 14000,
-  recordTap: 14800,
-  stopTap: 17800,
-  closeTap: 18600,
+  recordAddTap: 15800,
+  recordTap: 16600,
+  stopTap: 19600,
+  closeTap: 20400,
   /** A finger presses on the sheet's grabber, drags the sheet down, and lets go, and the sheet slides away. */
-  swipePress: 21100,
-  swipeLift: 21500,
-  end: 22800,
+  swipePress: 22900,
+  swipeLift: 23300,
+  end: 24600,
 } as const;
 
 /** The moments both shells share: opening the panel, pinning, and writing the new note with its sketch and recording. */
@@ -337,81 +343,167 @@ export const QUICK_NOTES_DRAWING_HEIGHT = 75;
 /** A point on the drawing page. */
 export type QuickNotesDrawingPoint = readonly [x: number, y: number];
 
-/** How many points each part of the sketch is sampled at. */
-const DRAWING_SAMPLES = 24;
+/** One stroke of the pen: the points it passes through, in order, while it is down on the page. */
+export type QuickNotesDrawingStroke = readonly QuickNotesDrawingPoint[];
 
-/** The straight piece of a stem from `from` to `to`, sampled evenly. */
-function stemPiece(from: QuickNotesDrawingPoint, to: QuickNotesDrawingPoint): QuickNotesDrawingPoint[] {
-  return Array.from({ length: DRAWING_SAMPLES }, (_, index) => {
-    const step = (index + 1) / DRAWING_SAMPLES;
-    return [from[0] + (to[0] - from[0]) * step, from[1] + (to[1] - from[1]) * step] as const;
+/** How many points a hand-drawn line is sampled at for each unit of its length. */
+const HAND_SAMPLES_PER_UNIT = 0.8;
+
+/** A steady, made-up tremble from -1 to 1 along a line, the same for the same `seed` and place `t`. */
+function handTremble(seed: number, t: number): number {
+  return 0.6 * Math.sin(t * 7.3 + seed * 1.7) + 0.4 * Math.sin(t * 17.9 + seed * 4.1);
+}
+
+/**
+ * A line drawn by hand from `from` towards `to`, without its first point: it bows `bow` units to one side, trembles
+ * a little along the way, and runs on `overshoot` units past its end, as a quick stroke does.
+ */
+function handLine(from: QuickNotesDrawingPoint, to: QuickNotesDrawingPoint, seed: number, bow: number, overshoot = 0): QuickNotesDrawingPoint[] {
+  const dx = to[0] - from[0];
+  const dy = to[1] - from[1];
+  const length = Math.hypot(dx, dy);
+  if (length === 0) return [];
+  const along = [dx / length, dy / length] as const;
+  const across = [-along[1], along[0]] as const;
+  const reach = length + overshoot;
+  const count = Math.max(2, Math.ceil(reach * HAND_SAMPLES_PER_UNIT));
+  return Array.from({ length: count }, (_, index) => {
+    const step = (index + 1) / count;
+    const ahead = step * reach;
+    const aside = bow * Math.sin(Math.PI * Math.min(1, ahead / length)) + 0.3 * handTremble(seed, ahead / 6);
+    return [from[0] + along[0] * ahead + across[0] * aside, from[1] + along[1] * ahead + across[1] * aside] as const;
   });
 }
 
-/**
- * A leaf drawn in one loop from `base` out to `tip` along one side and back along the other, each side bowing out by
- * `width` from the line between them.
- */
-function leafLoop(base: QuickNotesDrawingPoint, tip: QuickNotesDrawingPoint, width: number): QuickNotesDrawingPoint[] {
-  const dx = tip[0] - base[0];
-  const dy = tip[1] - base[1];
-  const length = Math.hypot(dx, dy);
-  const normal = [-dy / length, dx / length] as const;
-  const side = (step: number, sign: number): QuickNotesDrawingPoint => {
-    const bow = sign * width * Math.sin(Math.PI * step);
-    return [base[0] + dx * step + normal[0] * bow, base[1] + dy * step + normal[1] * bow];
-  };
-  const out = Array.from({ length: DRAWING_SAMPLES }, (_, index) => side((index + 1) / DRAWING_SAMPLES, 1));
-  const back = Array.from({ length: DRAWING_SAMPLES }, (_, index) => side(1 - (index + 1) / DRAWING_SAMPLES, -1));
-  return [...out, ...back];
+/** A corner nudged off its place by up to `amount` units, the same for the same `seed`. */
+function handCorner(point: QuickNotesDrawingPoint, seed: number, amount: number): QuickNotesDrawingPoint {
+  return [point[0] + amount * Math.sin(seed * 12.9), point[1] + amount * Math.cos(seed * 7.7)];
 }
 
 /**
- * The sketch drawn on the new note, a sprout in one stroke: up the stem, around a leaf on the right, on up the stem, and
- * around a leaf on the left, in the units of the drawing page.
+ * A box drawn by hand in one stroke from its top left corner around, with its corners a little off and its last side
+ * running past where it started, as a box drawn quickly is.
  */
-export const QUICK_NOTES_DRAWING: readonly QuickNotesDrawingPoint[] = (() => {
-  const ground: QuickNotesDrawingPoint = [50, 64];
-  const lowerNode: QuickNotesDrawingPoint = [50, 44];
-  const upperNode: QuickNotesDrawingPoint = [50, 34];
-  return [
-    ground,
-    ...stemPiece(ground, lowerNode),
-    ...leafLoop(lowerNode, [70, 30], 7),
-    ...stemPiece(lowerNode, upperNode),
-    ...leafLoop(upperNode, [31, 19], 6),
+function handBox(left: number, top: number, right: number, bottom: number, seed: number): QuickNotesDrawingStroke {
+  const corners = [
+    handCorner([right, top], seed + 1, 0.7),
+    handCorner([right, bottom], seed + 2, 0.7),
+    handCorner([left, bottom], seed + 3, 0.7),
   ];
-})();
+  const start = handCorner([left, top], seed, 0.7);
+  const back: QuickNotesDrawingPoint = [start[0] + 0.4, start[1] + 0.8];
+  const ends = [...corners, back];
+  return [start, ...ends.flatMap((end, index) => handLine(ends[index - 1] ?? start, end, seed * 5 + index, 0.5, index === ends.length - 1 ? 2.5 : 0.6))];
+}
 
-/** The distance along the sketch to each of its points. */
-const DRAWING_LENGTHS: readonly number[] = QUICK_NOTES_DRAWING.reduce<number[]>((lengths, point, index) => {
-  const previous = QUICK_NOTES_DRAWING[index - 1];
-  lengths.push(previous ? (lengths[index - 1] ?? 0) + Math.hypot(point[0] - previous[0], point[1] - previous[1]) : 0);
-  return lengths;
-}, []);
+/** A line drawn by hand through `points`, each piece bowing a little to alternating sides. */
+function handPath(points: readonly QuickNotesDrawingPoint[], seed: number): QuickNotesDrawingStroke {
+  const [first, ...rest] = points;
+  if (!first) return [];
+  return [first, ...rest.flatMap((point, index) => handLine(points[index] ?? first, point, seed + index, index % 2 === 0 ? 0.5 : -0.4))];
+}
 
 /**
- * The part of the sketch drawn once `progress` of it, from 0 to 1, has been: its points up to that length along it,
- * ending on the pen's tip, so the pen moves at an even speed.
+ * The sketch drawn on the new note, a rough wireframe of a dashboard in the strokes a hand would draw it in: the
+ * screen's frame, the sidebar's edge, two menu lines in the sidebar, three stat boxes along the top, and a line chart
+ * below them, in the units of the drawing page.
  */
-export function quickNotesDrawingInk(progress: number): QuickNotesDrawingPoint[] {
-  const total = DRAWING_LENGTHS.at(-1) ?? 0;
-  const reach = Math.min(1, Math.max(0, progress)) * total;
-  const ink: QuickNotesDrawingPoint[] = [QUICK_NOTES_DRAWING[0]];
-  for (let index = 1; index < QUICK_NOTES_DRAWING.length; index += 1) {
-    const length = DRAWING_LENGTHS[index] ?? 0;
-    const point = QUICK_NOTES_DRAWING[index];
-    if (length <= reach) {
+export const QUICK_NOTES_DRAWING: readonly QuickNotesDrawingStroke[] = [
+  handBox(10, 9, 90, 66, 1),
+  handPath([[29.2, 10.6], [28.5, 64.8]], 11),
+  handPath([[14, 18.2], [24.6, 17.5]], 13),
+  handPath([[14.2, 24.4], [21.8, 24.9]], 17),
+  handBox(35, 16, 49.2, 28.4, 3),
+  handBox(53.6, 16.6, 67.2, 28.2, 5),
+  handBox(71.4, 15.8, 85, 27.8, 7),
+  handPath([[36.5, 57], [45, 46.5], [53.5, 51.5], [63, 38.5], [73.5, 44], [84, 33.5]], 19),
+];
+
+/** How long the drawing takes, from the pen's first move to its last, the same on both shells. */
+export const QUICK_NOTES_DRAWING_MS = 3600;
+
+/** How long the pen is lifted between two strokes as it moves to the start of the next. */
+const QUICK_NOTES_PEN_LIFT_MS = 180;
+
+/** The length of each stroke, in the page's units. */
+const STROKE_LENGTHS: readonly number[] = QUICK_NOTES_DRAWING.map((stroke) =>
+  stroke.reduce((length, point, index) => {
+    const previous = stroke[index - 1];
+    return previous ? length + Math.hypot(point[0] - previous[0], point[1] - previous[1]) : length;
+  }, 0),
+);
+
+/**
+ * When each stroke is drawn, as fractions of the drawing's time: the pen draws every stroke at the same pace, and
+ * lifts for a moment between them.
+ */
+export const QUICK_NOTES_DRAWING_STROKE_SPANS: readonly { start: number; end: number }[] = (() => {
+  const lift = QUICK_NOTES_PEN_LIFT_MS / QUICK_NOTES_DRAWING_MS;
+  const inkTime = 1 - lift * (QUICK_NOTES_DRAWING.length - 1);
+  const total = STROKE_LENGTHS.reduce((sum, length) => sum + length, 0);
+  let at = 0;
+  return STROKE_LENGTHS.map((length, index) => {
+    const start = at;
+    const end = index === STROKE_LENGTHS.length - 1 ? 1 : start + (inkTime * length) / total;
+    at = end + lift;
+    return { start, end };
+  });
+})();
+
+/** The part of `stroke` drawn once `part` of its length, from 0 to 1, has been, ending on the pen's tip. */
+function strokeInk(stroke: QuickNotesDrawingStroke, length: number, part: number): QuickNotesDrawingPoint[] {
+  const first = stroke[0];
+  if (!first) return [];
+  const reach = Math.min(1, Math.max(0, part)) * length;
+  const ink: QuickNotesDrawingPoint[] = [first];
+  let walked = 0;
+  for (let index = 1; index < stroke.length; index += 1) {
+    const previous = stroke[index - 1] ?? first;
+    const point = stroke[index] ?? previous;
+    const piece = Math.hypot(point[0] - previous[0], point[1] - previous[1]);
+    if (walked + piece <= reach) {
       ink.push(point);
+      walked += piece;
       continue;
     }
-    const previous = QUICK_NOTES_DRAWING[index - 1];
-    const before = DRAWING_LENGTHS[index - 1] ?? 0;
-    const part = length > before ? (reach - before) / (length - before) : 0;
-    if (part > 0) ink.push([previous[0] + (point[0] - previous[0]) * part, previous[1] + (point[1] - previous[1]) * part]);
+    const share = piece > 0 ? (reach - walked) / piece : 0;
+    if (share > 0) ink.push([previous[0] + (point[0] - previous[0]) * share, previous[1] + (point[1] - previous[1]) * share]);
     break;
   }
   return ink;
+}
+
+/** The sketch as drawn so far: its strokes up to the pen, the last one cut at the pen's tip, and where the tip is. */
+export interface QuickNotesDrawingInk {
+  strokes: QuickNotesDrawingPoint[][];
+  tip: QuickNotesDrawingPoint;
+}
+
+/**
+ * The sketch once `progress` of the drawing's time, from 0 to 1, has passed: the finished strokes, the one under way
+ * cut at the pen's tip, and the tip, which moves straight from one stroke's end to the next one's start while lifted.
+ */
+export function quickNotesDrawingInk(progress: number): QuickNotesDrawingInk {
+  const strokes: QuickNotesDrawingPoint[][] = [];
+  const origin: QuickNotesDrawingPoint = QUICK_NOTES_DRAWING[0]?.[0] ?? [0, 0];
+  let tip = origin;
+  for (const [index, stroke] of QUICK_NOTES_DRAWING.entries()) {
+    const span = QUICK_NOTES_DRAWING_STROKE_SPANS[index];
+    const start = stroke[0];
+    if (!span || !start) break;
+    if (progress < span.start) {
+      const lifted = QUICK_NOTES_DRAWING_STROKE_SPANS[index - 1];
+      if (lifted) {
+        const travel = Math.max(0, (progress - lifted.end) / (span.start - lifted.end));
+        tip = [tip[0] + (start[0] - tip[0]) * travel, tip[1] + (start[1] - tip[1]) * travel];
+      }
+      break;
+    }
+    const ink = strokeInk(stroke, STROKE_LENGTHS[index] ?? 0, (progress - span.start) / (span.end - span.start));
+    strokes.push(ink);
+    tip = ink.at(-1) ?? start;
+  }
+  return { strokes, tip };
 }
 
 /** The drawing editor: how far it shows, from 0 to 1, and how far the sketch has been drawn, from 0 to 1. */
@@ -516,14 +608,18 @@ const CALENDAR_REST_ANCHOR = [0.6, 0.45] as const;
 const QUICK_NOTES_PEN_DOWN_MS = 120;
 
 /**
- * The pen's stroke on the drawing page: it rests on the sketch's start once the drawing editor opens, goes down, and
- * follows the pen's tip until the sketch is drawn.
+ * The pen's strokes on the drawing page: it rests on the sketch's start once the drawing editor opens, and follows the
+ * pen's tip until the sketch is drawn, down for each stroke and lifted between them.
  */
 function penStroke(beats: QuickNotesSceneBeats): WelcomeCursorScript {
   const down = beats.strokeStart - QUICK_NOTES_PEN_DOWN_MS;
+  const at = (fraction: number) => beats.strokeStart + fraction * (beats.strokeEnd - beats.strokeStart);
   return [
     cursorRest(QUICK_NOTES_PEN_TARGET, down - WELCOME_CURSOR_REST_MS, { after: beats.drawTap }),
-    { target: QUICK_NOTES_PEN_TARGET, depart: beats.strokeStart, arrive: beats.strokeStart, follow: true, press: { start: down, end: beats.strokeEnd } },
+    ...QUICK_NOTES_DRAWING_STROKE_SPANS.map((span, index): WelcomeCursorStop => {
+      const start = at(span.start);
+      return { target: QUICK_NOTES_PEN_TARGET, depart: start, arrive: start, follow: true, press: { start: index === 0 ? down : start, end: at(span.end) } };
+    }),
   ];
 }
 

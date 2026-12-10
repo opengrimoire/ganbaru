@@ -11,6 +11,10 @@ import {
   QUICK_NOTES_CAST,
   QUICK_NOTES_CURSOR,
   QUICK_NOTES_DRAWING,
+  QUICK_NOTES_DRAWING_HEIGHT,
+  QUICK_NOTES_DRAWING_MS,
+  QUICK_NOTES_DRAWING_STROKE_SPANS,
+  QUICK_NOTES_DRAWING_WIDTH,
   QUICK_NOTES_EDITOR_FADE_MS,
   QUICK_NOTES_INSERT_MS,
   QUICK_NOTES_MOBILE_BEATS,
@@ -78,11 +82,14 @@ describe("welcome quick notes scene", () => {
     }
   });
 
-  it("shows every default tag on some note, with untagged notes and a dated journal entry among them", () => {
+  it("shows every default tag on some note, with untagged notes and journal entries dated today and before", () => {
     expect(QUICK_NOTES_TAG_ORDER).toEqual(QUICK_NOTE_DEFAULT_TAGS.map((tag) => tag.key));
     for (const tag of QUICK_NOTES_TAG_ORDER) expect(QUICK_NOTES_CAST.some((card) => card.tag === tag)).toBe(true);
     expect(QUICK_NOTES_CAST.some((card) => card.tag === null)).toBe(true);
-    expect(QUICK_NOTES_CAST.find((card) => card.dated)?.tag).toBe("journal");
+    const dated = QUICK_NOTES_CAST.filter((card) => card.daysAgo !== undefined);
+    expect(dated.every((card) => card.tag === "journal")).toBe(true);
+    expect(dated.map((card) => card.daysAgo)).toEqual([0, 1]);
+    expect(dated.find((card) => card.daysAgo === 0)?.recordingMs).toBeGreaterThan(0);
     expect(new Set(QUICK_NOTES_CAST.map((card) => card.key)).size).toBe(QUICK_NOTES_CAST.length);
   });
 
@@ -145,26 +152,63 @@ describe("welcome quick notes scene", () => {
     for (const elapsed of moments(B.end)) expect(quickNotesOverlay(elapsed, false)).not.toBe("add");
   });
 
-  it("draws the sketch at an even pace from the pen's first move, its ink ending on the last point", () => {
+  it("draws the strokes one after another at the drawing's pace, lifting the pen between them", () => {
     for (const mobile of [false, true]) {
       const beats = quickNotesSceneBeats(mobile);
+      expect(beats.strokeEnd - beats.strokeStart).toBe(QUICK_NOTES_DRAWING_MS);
       expect(quickNotesDrawing(beats.strokeStart, mobile)?.progress).toBe(0);
       expect(quickNotesDrawing(beats.strokeEnd, mobile)?.progress).toBe(1);
     }
-    expect(quickNotesDrawingInk(0)).toEqual([QUICK_NOTES_DRAWING[0]]);
-    expect(quickNotesDrawingInk(1)).toEqual(QUICK_NOTES_DRAWING);
+    expect(QUICK_NOTES_DRAWING_STROKE_SPANS).toHaveLength(QUICK_NOTES_DRAWING.length);
+    expect(QUICK_NOTES_DRAWING_STROKE_SPANS[0]?.start).toBe(0);
+    expect(QUICK_NOTES_DRAWING_STROKE_SPANS.at(-1)?.end).toBe(1);
+    for (const [index, span] of QUICK_NOTES_DRAWING_STROKE_SPANS.entries()) {
+      expect(span.end).toBeGreaterThan(span.start);
+      const next = QUICK_NOTES_DRAWING_STROKE_SPANS[index + 1];
+      if (next) expect(next.start).toBeGreaterThan(span.end);
+    }
+    const done = quickNotesDrawingInk(1);
+    expect(done.strokes).toEqual(QUICK_NOTES_DRAWING.map((stroke) => [...stroke]));
+    expect(done.tip).toEqual(QUICK_NOTES_DRAWING.at(-1)?.at(-1));
+    expect(quickNotesDrawingInk(0).strokes).toEqual([[QUICK_NOTES_DRAWING[0]?.[0]]]);
     let previous = 0;
-    for (let step = 0; step <= 100; step += 1) {
-      const ink = quickNotesDrawingInk(step / 100);
-      expect(ink.length).toBeGreaterThanOrEqual(previous);
-      previous = ink.length;
-      for (const [x, y] of ink) {
-        expect(Number.isFinite(x) && Number.isFinite(y)).toBe(true);
+    for (let step = 0; step <= 200; step += 1) {
+      const ink = quickNotesDrawingInk(step / 200);
+      const count = ink.strokes.reduce((sum, stroke) => sum + stroke.length, 0);
+      expect(count).toBeGreaterThanOrEqual(previous);
+      previous = count;
+      for (const [x, y] of [...ink.strokes.flat(), ink.tip]) {
+        expect(x).toBeGreaterThanOrEqual(0);
+        expect(x).toBeLessThanOrEqual(QUICK_NOTES_DRAWING_WIDTH);
+        expect(y).toBeGreaterThanOrEqual(0);
+        expect(y).toBeLessThanOrEqual(QUICK_NOTES_DRAWING_HEIGHT);
       }
     }
-    const half = quickNotesDrawingInk(0.5);
-    expect(half.length).toBeGreaterThan(1);
-    expect(half.length).toBeLessThan(QUICK_NOTES_DRAWING.length);
+  });
+
+  it("lifts the pen from one stroke's end straight to the next one's start without inking", () => {
+    const [first, second] = QUICK_NOTES_DRAWING_STROKE_SPANS;
+    if (!first || !second) throw new Error("The sketch has fewer than two strokes");
+    const lifted = quickNotesDrawingInk((first.end + second.start) / 2);
+    expect(lifted.strokes).toHaveLength(1);
+    const from = QUICK_NOTES_DRAWING[0]?.at(-1);
+    const to = QUICK_NOTES_DRAWING[1]?.[0];
+    if (!from || !to) throw new Error("The sketch's first strokes are empty");
+    expect(lifted.tip[0]).toBeCloseTo((from[0] + to[0]) / 2, 5);
+    expect(lifted.tip[1]).toBeCloseTo((from[1] + to[1]) / 2, 5);
+  });
+
+  it("draws by hand rather than with a ruler: no stroke is a perfectly straight run of points", () => {
+    for (const stroke of QUICK_NOTES_DRAWING) {
+      const start = stroke[0];
+      const end = stroke.at(-1);
+      if (!start || !end || stroke.length < 3) continue;
+      const length = Math.hypot(end[0] - start[0], end[1] - start[1]);
+      const farthest = Math.max(
+        ...stroke.map(([x, y]) => (length === 0 ? Math.hypot(x - start[0], y - start[1]) : Math.abs((end[0] - start[0]) * (start[1] - y) - (start[0] - x) * (end[1] - start[1])) / length)),
+      );
+      expect(farthest).toBeGreaterThan(0.1);
+    }
   });
 
   it("records from the recorder's tap until its stop, and keeps that length on the note", () => {
@@ -315,18 +359,27 @@ describe("welcome quick notes scene", () => {
     expectTouchLeavesForTyping(QUICK_NOTES_TOUCH, [{ start: M.bodyTypeStart, end: M.bodyTypeEnd }]);
   });
 
-  it("presses the pen down before the stroke and follows its tip until the sketch is drawn", () => {
+  it("presses the pen down for each stroke, lifts it between them, and follows its tip until the sketch is drawn", () => {
     for (const [script, beats] of [
       [QUICK_NOTES_CURSOR, B],
       [QUICK_NOTES_TOUCH, M],
     ] as const) {
-      const pen = script.find((stop) => stop.target === QUICK_NOTES_PEN_TARGET && stop.follow);
-      expect(pen?.press?.start).toBeLessThan(beats.strokeStart);
-      expect(pen?.press?.start).toBeGreaterThan(beats.drawTap);
-      expect(pen?.press?.end).toBe(beats.strokeEnd);
+      const pens = script.filter((stop) => stop.target === QUICK_NOTES_PEN_TARGET && stop.follow);
+      expect(pens).toHaveLength(QUICK_NOTES_DRAWING.length);
+      expect(pens[0]?.press?.start).toBeLessThan(beats.strokeStart);
+      expect(pens[0]?.press?.start).toBeGreaterThan(beats.drawTap);
+      expect(pens.at(-1)?.press?.end).toBe(beats.strokeEnd);
+      const at = (fraction: number) => beats.strokeStart + fraction * QUICK_NOTES_DRAWING_MS;
+      for (const span of QUICK_NOTES_DRAWING_STROKE_SPANS) {
+        const middle = at((span.start + span.end) / 2);
+        expect(welcomeCursorFrame(script, middle).pressed, `pen down at ${middle}`).toBeGreaterThan(0);
+      }
+      for (const [index, span] of QUICK_NOTES_DRAWING_STROKE_SPANS.entries()) {
+        const next = QUICK_NOTES_DRAWING_STROKE_SPANS[index + 1];
+        if (next) expect(welcomeCursorFrame(script, at((span.end + next.start) / 2)).pressed).toBe(0);
+      }
       for (let elapsed = beats.strokeStart; elapsed < beats.strokeEnd; elapsed += 50) {
         expect(welcomeCursorHovered(script, elapsed)).toBe(QUICK_NOTES_PEN_TARGET);
-        expect(welcomeCursorFrame(script, elapsed).pressed).toBeGreaterThan(0);
       }
     }
   });

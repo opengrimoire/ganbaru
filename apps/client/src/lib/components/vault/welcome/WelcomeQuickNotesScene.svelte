@@ -170,8 +170,8 @@
   const EDITOR_MAX_H = 560;
   /** The widest the sketch shows in the editor, so the body and the recording stay in view below it. */
   const EDITOR_SKETCH_MAX_W = "15rem";
-  /** Today's date, the title of the journal entry, as a journal entry is named. */
-  const TODAY = Temporal.Now.plainDateISO().toString();
+  /** Today's date, from which a journal entry's title is counted back, in YYYY-MM-DD as a journal entry is named. */
+  const TODAY = Temporal.Now.plainDateISO();
   const BEATS = quickNotesSceneBeats(mobileShell);
 
   /** A note as a card draws it. */
@@ -329,11 +329,11 @@
       tag: card.tag,
       color,
       background,
-      title: card.dated ? TODAY : null,
+      title: card.daysAgo === undefined ? null : TODAY.subtract({ days: card.daysAgo }).toString(),
       body: t(`vaultSetup.quickNotes.notes.${card.key}`),
       checklist: card.checklist,
       drawing: false,
-      recordingMs: null,
+      recordingMs: card.recordingMs ?? null,
     };
   }
 
@@ -529,7 +529,7 @@
         <span class="-ml-1.5 mb-1.5 flex max-w-full flex-wrap items-center gap-1">{@render badge(tagName(card.tag))}</span>
       {/if}
       {#if card.title}<span class="mb-1.5 block wrap-break-word text-[0.92rem] font-semibold leading-snug">{card.title}</span>{/if}
-      <span class="block text-[0.82rem] leading-relaxed">{card.body}</span>
+      <span class="line-clamp-12 text-[0.82rem] leading-relaxed whitespace-pre-line">{card.body}</span>
       {#if card.checklist}
         <!-- A checklist lists its unchecked items and counts the checked ones, as the card draws it. -->
         <span class="mt-1.5 block text-[0.82rem] leading-relaxed">

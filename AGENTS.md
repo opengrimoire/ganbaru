@@ -88,6 +88,7 @@ apps/
         src/collaboration.rs, collaboration/: person relay mailbox, the desktop pass that polls it and resends acceptances, collaboration commands, and the shared items read behind badges and "Shared with me"
         src/sync.rs, sync/: sync service host on the Tauri app, dialers, vault assets, recovery listing, status, and sync commands; lan/ holds LAN pairing, enrollment, and snapshot copy
         src/quick_notes.rs, quick_notes/: Quick notes command adapters, image and recording file commands, and native Linux voice capture
+        src/navigation.rs: search tab session commands over the place index
         src/tray.rs, app_windows.rs, themes.rs, updates.rs, profile_images.rs: tray, window raising, theme command adapters, updates, and profile images
         src/benchmark.rs, benchmark/, first_use_contracts.rs: benchmark state, seed data, memory reports, and first-use query contracts
       capabilities/: permission declarations (desktop and mobile)
@@ -108,6 +109,7 @@ crates/
   ganbaru-music/: Tauri-free Music context assignments per Focus phase and the Music library error shape
   ganbaru-music-library/: Tauri-free Music library persistence, queries, playlists, review, transfer, soundscapes, local media refresh and artwork, and session policy
   ganbaru-music-player/: Tauri-free desktop local media inspection and decoding worker that executes committed Music session effects
+  ganbaru-navigation/: Tauri-free place search for the search tab: Unicode folding, fuzzy matching, the place index with frecency ranking, and bounded search sessions
   ganbaru-projects/: Tauri-free Projects persistence, structure, tasks, history, custom fields, dependency cascades, reordering, Calendar scheduling rows, and validation
   ganbaru-calendar/: Tauri-free Calendar persistence, iCalendar import and export, native reads, scoped edits, deletion and Undo, and recurrence expansion
   ganbaru-distractions/: Tauri-free distraction blocker contracts, rule persistence, application rules, usage limits, usage normalization, elapsed accounting, daily usage totals, and block history
@@ -209,7 +211,7 @@ Read `docs/testing/README.md` when changing tests, validation scripts, task orde
 - `pnpm -w run editor-check`: editor diagnostics, including Tailwind canonical class checks.
 - `pnpm -w run test`: Rust tests followed by sequential Vitest shards.
 - `pnpm --dir apps/client exec vitest run path/to/file.test.ts --maxWorkers=1`: focused frontend test file.
-- `cargo test -p ganbaru-chat --lib -j 4 test_name -- --test-threads=4`: focused core crate test (substitute `ganbaru-notes`, `ganbaru-collaboration`, `ganbaru-atomic-files`, `ganbaru-db`, `ganbaru-civil-time`, `ganbaru-distractions`, `ganbaru-distractions-authority`, `ganbaru-chat-contracts`, `ganbaru-chat-providers`, `ganbaru-pomodoro`, `ganbaru-quick-notes`, `ganbaru-music`, `ganbaru-music-library`, `ganbaru-music-player`, `ganbaru-projects`, `ganbaru-calendar`, `ganbaru-working-folders`, `ganbaru-contacts`, `ganbaru-sync-network`, `ganbaru-sync-contracts`, `ganbaru-sync`, `ganbaru-sync-replica`, `ganbaru-sandbox`, `ganbaru-package-update`, or `ganbaru-themes`).
+- `cargo test -p ganbaru-chat --lib -j 4 test_name -- --test-threads=4`: focused core crate test (substitute `ganbaru-notes`, `ganbaru-collaboration`, `ganbaru-atomic-files`, `ganbaru-db`, `ganbaru-civil-time`, `ganbaru-distractions`, `ganbaru-distractions-authority`, `ganbaru-chat-contracts`, `ganbaru-chat-providers`, `ganbaru-pomodoro`, `ganbaru-quick-notes`, `ganbaru-music`, `ganbaru-music-library`, `ganbaru-music-player`, `ganbaru-navigation`, `ganbaru-projects`, `ganbaru-calendar`, `ganbaru-working-folders`, `ganbaru-contacts`, `ganbaru-sync-network`, `ganbaru-sync-contracts`, `ganbaru-sync`, `ganbaru-sync-replica`, `ganbaru-sandbox`, `ganbaru-package-update`, or `ganbaru-themes`).
 - `cargo test -p ganbaru-tauri-app --lib -j 4 test_name -- --test-threads=4`: focused Tauri composition or command-adapter test.
 - `cargo test -p ganbaru-native-messaging --bin ganbaru-native-messaging -j 4 test_name -- --test-threads=4`: focused native messaging host test. Use `-p ganbaru-sync-firewall --bin ganbaru-sync-firewall` for the firewall helper.
 - `cargo check -p ganbaru --bin ganbaru -j 4`: focused desktop composition check.

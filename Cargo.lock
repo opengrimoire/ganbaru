@@ -2108,6 +2108,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "ganbaru-navigation"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "ganbaru-notes"
 version = "0.1.5"
 dependencies = [
@@ -2335,6 +2343,7 @@ dependencies = [
  "ganbaru-music",
  "ganbaru-music-library",
  "ganbaru-music-player",
+ "ganbaru-navigation",
  "ganbaru-notes",
  "ganbaru-package-update",
  "ganbaru-pomodoro",

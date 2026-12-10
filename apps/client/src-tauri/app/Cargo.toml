@@ -33,6 +33,7 @@ ganbaru-distractions = { workspace = true }
 ganbaru-sync-network = { workspace = true }
 ganbaru-music = { workspace = true }
 ganbaru-music-library = { workspace = true }
+ganbaru-navigation = { workspace = true }
 ganbaru-notes = { workspace = true }
 ganbaru-contacts = { workspace = true }
 ganbaru-pomodoro = { workspace = true }

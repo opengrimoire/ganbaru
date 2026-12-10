@@ -26,6 +26,7 @@ members = [
   "crates/ganbaru-music-library",
   "crates/ganbaru-music-player",
   "crates/ganbaru-native-messaging",
+  "crates/ganbaru-navigation",
   "crates/ganbaru-notes",
   "crates/ganbaru-package-update",
   "crates/ganbaru-contacts",
@@ -103,6 +104,7 @@ ganbaru-sync-replica = { path = "crates/ganbaru-sync-replica" }
 ganbaru-server = { path = "crates/ganbaru-server" }
 ganbaru-themes = { path = "crates/ganbaru-themes" }
 ganbaru-voice-capture = { path = "crates/ganbaru-voice-capture" }
+ganbaru-navigation = { path = "crates/ganbaru-navigation" }
 ganbaru-working-folders = { path = "crates/ganbaru-working-folders" }
 # Official GStreamer bindings; the Linux voice capture links the system GStreamer that WebKitGTK already loads.
 gstreamer = "0.25.4"

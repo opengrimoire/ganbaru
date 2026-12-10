@@ -283,6 +283,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
         .manage(crate::sync::SyncSubscribers::default())
         .manage(crate::collaboration::CollaborationPass::default())
         .manage(notes::notion_api_import::NotionApiImportCancellations::default())
+        .manage(ganbaru_navigation::NavigationSessions::default())
         .manage(sound_effects::AppSoundState::default())
         .manage(pomodoro::overlay::PomodoroOverlayState::default())
         .manage(music::player::MediaPlayerState::default())
@@ -860,6 +861,10 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             projects::views::projects_delete_view,
             projects::emojis::projects_create_custom_emoji,
             projects::emojis::projects_delete_custom_emoji,
+            navigation::navigation_search_open,
+            navigation::navigation_search_update,
+            navigation::navigation_search_query,
+            navigation::navigation_search_close,
             notes::notes_load_workspace_shell,
             notes::notes_list_trashed_pages,
             notes::notes_list_archived_pages,

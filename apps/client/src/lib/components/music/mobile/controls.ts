@@ -8,5 +8,5 @@ export const MUSIC_MOBILE_ICON_SIZE = 22;
 /** Stroke width of the phone Music player's icons. */
 export const MUSIC_MOBILE_ICON_STROKE = 1.6;
 
-/** Row height of the phone queue, a full touch target, in CSS pixels. */
-export const MUSIC_MOBILE_QUEUE_ROW_HEIGHT_PX = 56;
+/** Row height of the phone queue in CSS pixels, the 3rem panel row height bottom sheets use. */
+export const MUSIC_MOBILE_QUEUE_ROW_HEIGHT_PX = 48;

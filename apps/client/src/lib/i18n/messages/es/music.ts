@@ -24,7 +24,6 @@ export const music = {
     closePlayer: "Cerrar reproductor",
     playingFrom: "Reproduciendo desde",
     nothingPlaying: "Nada en reproducción",
-    choosePlaylistHint: "Elige una lista para empezar",
     queue: "Cola",
     queueEmpty: "La cola está vacía",
     queuePosition: (position: number, total: number) => `${position} de ${total}`,

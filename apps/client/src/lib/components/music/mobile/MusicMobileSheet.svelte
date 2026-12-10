@@ -411,7 +411,7 @@
           <div class="flex shrink-0 items-center gap-2">
             <div class="flex min-w-0 flex-1 flex-col">
               <h2 class="truncate text-xl font-semibold" title={title || undefined} data-music-mobile-title>{title || t("music.mobile.nothingPlaying")}</h2>
-              <span class="truncate text-muted-foreground">{subtitle || t("music.mobile.choosePlaylistHint")}</span>
+              {#if subtitle}<span class="truncate text-muted-foreground">{subtitle}</span>{/if}
             </div>
             <MusicCurrentItemMenu mobile active={!builderOpen} onOpenBuilder={(itemId) => onOpenBuilder(itemId ? { kind: "open-review-item", itemId } : "open-review")} />
           </div>
@@ -474,7 +474,7 @@
                 </button>
               {/if}
             </div>
-            <button type="button" class={MUSIC_MOBILE_ICON_BUTTON} onclick={() => { void openQueue(); }} aria-label={t("music.mobile.queue")} aria-controls="music-playlist" data-music-open-queue><ListMusic size={MUSIC_MOBILE_ICON_SIZE} strokeWidth={MUSIC_MOBILE_ICON_STROKE} /></button>
+            <button type="button" class={MUSIC_MOBILE_ICON_BUTTON} onclick={() => { void openQueue(); }} aria-label={t("music.mobile.queue")} data-music-open-queue><ListMusic size={MUSIC_MOBILE_ICON_SIZE} strokeWidth={MUSIC_MOBILE_ICON_STROKE} /></button>
           </div>
         </div>
       </div>

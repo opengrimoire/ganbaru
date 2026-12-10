@@ -21,7 +21,6 @@ export const music = {
     closePlayer: "Close player",
     playingFrom: "Playing from",
     nothingPlaying: "Nothing playing",
-    choosePlaylistHint: "Choose a playlist to start",
     queue: "Queue",
     queueEmpty: "The queue is empty",
     queuePosition: (position: number, total: number) => `${position} of ${total}`,

@@ -45,6 +45,7 @@
   import SheetGrabber from "$lib/components/ui/SheetGrabber.svelte";
   import UnderlineIcon from "$lib/components/ui/UnderlineIcon.svelte";
   import WelcomeCaret from "$lib/components/vault/welcome/WelcomeCaret.svelte";
+  import WelcomeCalendarDay from "$lib/components/vault/welcome/WelcomeCalendarDay.svelte";
   import WelcomeCursor from "$lib/components/vault/welcome/WelcomeCursor.svelte";
   import WelcomePhoneTopBar from "$lib/components/vault/welcome/WelcomePhoneTopBar.svelte";
   import WelcomeTitleBar, { type WelcomeTitleTab } from "$lib/components/vault/welcome/WelcomeTitleBar.svelte";
@@ -64,10 +65,13 @@
   import { getPreferences } from "$lib/stores/preferences.svelte";
   import { getTheme } from "$lib/stores/theme.svelte";
   import { cn } from "$lib/utils";
-  import { welcomeCursorFrame, type WelcomeCursorPoint } from "$lib/vault/welcome-cursor";
+  import { welcomeCursorFrame, welcomeCursorHovered, type WelcomeCursorPoint } from "$lib/vault/welcome-cursor";
   import { WELCOME_NO_HOVER, welcomeHoverAt, welcomeHoverSame } from "$lib/vault/welcome-hover";
   import {
+    QUICK_NOTES_CALENDAR_TARGET,
     QUICK_NOTES_CURSOR,
+    QUICK_NOTES_SHEET_GRIP_TARGET,
+    QUICK_NOTES_TITLE_BUTTON_TARGET,
     QUICK_NOTES_TOUCH,
     QUICK_NOTES_NEW_NOTE,
     QUICK_NOTES_TAG_ORDER,
@@ -75,10 +79,12 @@
     quickNotesFilter,
     quickNotesFilteredNotes,
     quickNotesInserted,
+    quickNotesPanelShown,
     quickNotesPickerOpen,
     quickNotesSceneCast,
     quickNotesSceneColors,
     quickNotesSelection,
+    quickNotesSheetOffset,
     quickNotesTripProgress,
     type QuickNotesSceneCard,
     type QuickNotesSceneChecklistItem,
@@ -88,13 +94,16 @@
   } from "$lib/vault/welcome-quick-notes-scene";
 
   /**
-   * One frame of the welcome scene on Quick notes, drawn with the panel's own surfaces: among notes that already carry
-   * several tags, two are tagged with the existing Trip tag from their pickers, which gives them the tag's color: with a
+   * One frame of the welcome scene on Quick notes, drawn with the panel's own surfaces. It starts on the Calendar, whose
+   * Quick notes button opens the panel over it, a floating panel with a pointer and a sheet that slides up on a phone.
+   * Among notes that already carry several tags, two are tagged with the existing Trip tag from their pickers, which
+   * gives them the tag's color: with a
    * pointer from the actions a card shows under it, and on a phone from the selection bar a touch hold brings up, whose
    * picker opens as a sheet along the bottom. The Trip chip filters the notes down to the ones tagged Trip, which glide
    * together. "Take a note" then opens the editor, where a new note is typed, and once it closes the note takes the
    * first place, tagged Trip as it was written while Trip was selected. Tags that do not fit the tag bar collapse into a
-   * count, as the tag bar does. Every style is a function of `elapsed`, with no CSS transitions.
+   * count, as the tag bar does. The panel then closes back to the Calendar, by the Quick notes button with a pointer and
+   * by a swipe down on the sheet's grabber on a phone. Every style is a function of `elapsed`, with no CSS transitions.
    */
   let { elapsed, width, height }: { elapsed: number; width: number; height: number } = $props();
 
@@ -108,8 +117,8 @@
   const TOP_BAR_H = mobileShell ? 48 : 36;
   /** The title bar's end padding, as the title bar draws it. */
   const TITLE_BAR_END_PX = 6;
-  /** The title bar's tabs: the Calendar, and the Novel project's, which is showing. */
-  const TITLE_TABS: readonly WelcomeTitleTab[] = [{ kind: "calendar", active: false }, { kind: "projects", active: true }];
+  /** The title bar's tabs: the Calendar, which is showing. */
+  const TITLE_TABS: readonly WelcomeTitleTab[] = [{ kind: "calendar", active: true }];
   /**
    * How far the desktop panel keeps from the canvas edges, and from the bar above it, as the panel places itself. A
    * phone's panel is a sheet that fills the screen below the status bar, over the top bar.
@@ -162,6 +171,10 @@
   const filter = $derived(quickNotesFilter(elapsed, mobileShell));
   const editor = $derived(quickNotesEditor(elapsed, mobileShell, noteText(QUICK_NOTES_NEW_NOTE.key, "title"), noteText(QUICK_NOTES_NEW_NOTE.key, "body")));
   const inserted = $derived(quickNotesInserted(elapsed, mobileShell));
+  /** Whether the panel shows over the Calendar, and how far a phone's sheet sits below its open place. */
+  const panelShown = $derived(quickNotesPanelShown(elapsed, mobileShell));
+  const sheetOffset = $derived(mobileShell ? quickNotesSheetOffset(elapsed) : 0);
+  const titleButtonHovered = $derived(!mobileShell && welcomeCursorHovered(QUICK_NOTES_CURSOR, elapsed) === QUICK_NOTES_TITLE_BUTTON_TARGET);
   /** The editor's colors: the Trip tag's, which the new note takes. */
   const editorColors = $derived(getQuickNoteColor(sceneColors.trip, theme.current));
 
@@ -539,14 +552,29 @@
     style:height={`${canvasH}px`}
   >
     {#if mobileShell}
-      <!-- The phone's top bar, with the Novel project's context switcher and Quick notes open. -->
-      <WelcomePhoneTopBar height={TOP_BAR_H} identity="project" quickNotesOpen />
+      <!-- The phone's top bar on the Calendar, with Quick notes open while the sheet shows. -->
+      <WelcomePhoneTopBar height={TOP_BAR_H} identity="calendar" quickNotesOpen={panelShown} />
     {:else}
-      <!-- The title bar's tabs, with the Novel project showing, and its utilities, with Quick notes open. -->
-      <WelcomeTitleBar height={TOP_BAR_H} endPadding={TITLE_BAR_END_PX} tabs={TITLE_TABS} quickNotesOpen />
+      <!-- The title bar on the Calendar, with Quick notes open while the panel shows. -->
+      <WelcomeTitleBar
+        height={TOP_BAR_H}
+        endPadding={TITLE_BAR_END_PX}
+        tabs={TITLE_TABS}
+        quickNotesOpen={panelShown}
+        quickNotesHovered={titleButtonHovered}
+        quickNotesCursor={QUICK_NOTES_TITLE_BUTTON_TARGET}
+      />
     {/if}
 
-    <!-- The Quick notes panel, open over the app: a floating panel below the title bar, or on a phone a sheet over the top bar. -->
+    <!-- The Calendar the scene starts and ends on, under the panel. -->
+    <div data-cursor={QUICK_NOTES_CALENDAR_TARGET} class="relative min-h-0 flex-1">
+      <WelcomeCalendarDay />
+    </div>
+
+    <!--
+      The Quick notes panel, open over the Calendar: a floating panel below the title bar, or on a phone a sheet over the
+      top bar that slides up and is swiped away. It stays laid out while closed, so its notes are measured ahead.
+    -->
     <div
       data-cursor="quick-notes-panel"
       class={mobileShell ? "absolute inset-0 flex flex-col overflow-hidden rounded-t-sheet text-foreground" : "surface-dialog absolute flex flex-col overflow-hidden text-foreground"}
@@ -556,8 +584,10 @@
       style:bottom={mobileShell ? undefined : `${PANEL_INSET_PX}px`}
       style:background-color="var(--cal-bg)"
       style:box-shadow={mobileShell ? PHONE_SHEET_EDGE_SHADOW : undefined}
+      style:transform={mobileShell && sheetOffset > 0 ? `translateY(${sheetOffset * 100}%)` : undefined}
+      style:visibility={panelShown ? undefined : "hidden"}
     >
-      {#if mobileShell}<SheetGrabber surface="var(--cal-bg)" />{/if}
+      {#if mobileShell}<div data-cursor={QUICK_NOTES_SHEET_GRIP_TARGET}><SheetGrabber surface="var(--cal-bg)" /></div>{/if}
       <div class={mobileShell ? "shrink-0 px-3 pb-2" : "shrink-0 px-3 pt-3 pb-1.5"} style:padding-inline={!mobileShell && canvasW >= 640 ? "1rem" : undefined}>
         <!-- The tag bar: All, the tags, and the count of those that do not fit. -->
         {#snippet tagBar()}

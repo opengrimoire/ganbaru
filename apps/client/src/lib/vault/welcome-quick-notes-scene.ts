@@ -1,19 +1,33 @@
 /**
- * Timing for the welcome scene on Quick notes, where the notes already carry several tags, Trip among them. A note is
- * tagged Trip from its tag picker, which gives it the tag's color, another note is tagged Trip too, and the Trip chip
+ * Timing for the welcome scene on Quick notes. It starts on the Calendar, whose Quick notes button opens the panel over
+ * it, and the panel's notes already carry several tags, Trip among them. A note is tagged Trip from its tag picker,
+ * which gives it the tag's color, another note is tagged Trip too, and the Trip chip
  * then filters the notes down to the ones tagged Trip. With a pointer, a note's actions show as the pointer rests on it
  * and its picker opens by its tag button. On a phone, a touch hold selects the note and brings up the selection bar at
  * the bottom, whose tag button opens the picker as a bottom sheet, and the tap on the Trip chip ends the selection. On
  * both, "Take a note" then opens the editor, a title and a body are typed, and the editor closes, leaving the new note
- * first among the Trip notes, since a note written while a tag is selected takes that tag.
+ * first among the Trip notes, since a note written while a tag is selected takes that tag. The panel then closes back
+ * to the Calendar: by the Quick notes button again with a pointer, and by a swipe down on its grabber on a phone.
  */
 
 import type { EventColor } from "$lib/calendar/types";
 import type { QuickNoteBackground } from "$lib/quick-notes/types";
+import { BOTTOM_SHEET_SETTLE_EASING, BOTTOM_SHEET_SETTLE_MS } from "$lib/mobile/bottom-sheet";
+import { cubicBezierProgress } from "$lib/utils/cubic-bezier";
 import { TOUCH_LONG_PRESS_MS } from "$lib/utils/touch-hold";
-import { cursorClick, cursorKeyboard, cursorRest, cursorRise, type WelcomeCursorScript, type WelcomeCursorStop } from "./welcome-cursor";
+import {
+  cursorClick,
+  cursorKeyboard,
+  cursorRest,
+  cursorRise,
+  cursorSwipes,
+  WELCOME_CURSOR_TRAVEL_MS,
+  WELCOME_TOUCH_SWIPE_GRIP_MS,
+  type WelcomeCursorScript,
+  type WelcomeCursorStop,
+  type WelcomeSwipeDrag,
+} from "./welcome-cursor";
 import { easeInOutCubic, FILM_TAP_MS, filmCaretOn, filmSpan, filmTyped } from "./welcome-film";
-import { PROJECTS_CURSOR_REST_ANCHOR } from "./welcome-projects-scene";
 
 /** The scene's tags, all of which exist from the start. */
 export type QuickNotesSceneTag = "trip" | "ideas" | "home" | "health";
@@ -133,22 +147,26 @@ export function quickNotesSceneColors(defaultColor: EventColor): Readonly<Record
 
 /** Moments of the desktop scene, in milliseconds from its start. A tap's beat is the moment it lands. */
 export const QUICK_NOTES_BEATS = {
+  /** The title bar's Quick notes button opens the panel over the Calendar. */
+  openTap: 900,
   /** The passport note's tag picker opens, and Trip is picked. */
-  passportPickerTap: 1100,
-  passportPick: 2000,
+  passportPickerTap: 2100,
+  passportPick: 3000,
   /** The hotel note's tag picker opens, and Trip is picked. */
-  hotelPickerTap: 3000,
-  hotelPick: 3900,
+  hotelPickerTap: 4000,
+  hotelPick: 4900,
   /** The Trip chip filters the notes down to the ones tagged Trip. */
-  filterTap: 4900,
+  filterTap: 5900,
   /** "Take a note" opens the editor, the new note's title and body are typed, and Close closes it. */
-  composerTap: 6200,
-  titleTypeStart: 6600,
-  titleTypeEnd: 7300,
-  bodyTypeStart: 7500,
-  bodyTypeEnd: 8700,
-  closeTap: 9400,
-  end: 10800,
+  composerTap: 7200,
+  titleTypeStart: 7600,
+  titleTypeEnd: 8300,
+  bodyTypeStart: 8500,
+  bodyTypeEnd: 9700,
+  closeTap: 10400,
+  /** The Quick notes button closes the panel again, back to the Calendar. */
+  panelCloseTap: 11900,
+  end: 13100,
 } as const;
 
 /**
@@ -156,29 +174,35 @@ export const QUICK_NOTES_BEATS = {
  * held for a long press, and lifts a little after.
  */
 export const QUICK_NOTES_MOBILE_BEATS = {
+  /** The top bar's Quick notes button slides the panel up over the Calendar. */
+  openTap: 900,
   /** A hold selects the passport note, the selection bar's tag button opens the tag sheet, and Trip is picked. */
-  passportHold: 900,
-  passportHoldLift: 1500,
-  passportPickerTap: 2200,
-  passportPick: 3000,
+  passportHold: 1900,
+  passportHoldLift: 2500,
+  passportPickerTap: 3200,
+  passportPick: 4000,
   /** A hold moves the selection to the hotel note, which is tagged Trip the same way. */
-  hotelHold: 3700,
-  hotelHoldLift: 4300,
-  hotelPickerTap: 5000,
-  hotelPick: 5800,
+  hotelHold: 4700,
+  hotelHoldLift: 5300,
+  hotelPickerTap: 6000,
+  hotelPick: 6800,
   /** The Trip chip filters the notes, and its tap, outside the selection bar, ends the selection. */
-  filterTap: 6700,
-  composerTap: 7900,
-  titleTypeStart: 8640,
-  titleTypeEnd: 9340,
-  bodyTypeStart: 9540,
-  bodyTypeEnd: 10740,
-  closeTap: 11690,
-  end: 13090,
+  filterTap: 7700,
+  composerTap: 8900,
+  titleTypeStart: 9640,
+  titleTypeEnd: 10340,
+  bodyTypeStart: 10540,
+  bodyTypeEnd: 11740,
+  closeTap: 12690,
+  /** A finger presses on the sheet's grabber, drags the sheet down, and lets go, and the sheet slides away. */
+  swipePress: 14000,
+  swipeLift: 14470,
+  end: 15900,
 } as const;
 
-/** The moments both shells share: tagging the two notes, the filter, and writing the new note. */
+/** The moments both shells share: opening the panel, tagging the two notes, the filter, and writing the new note. */
 export interface QuickNotesSceneBeats {
+  openTap: number;
   passportPickerTap: number;
   passportPick: number;
   hotelPickerTap: number;
@@ -222,9 +246,46 @@ export function quickNotesSceneEnd(mobile: boolean): number {
   return quickNotesSceneBeats(mobile).end;
 }
 
-/** The frame shown as a still with reduced motion: the notes filtered down to the ones tagged Trip, the new note first. */
+/** The frame shown as a still with reduced motion: the panel open, its notes filtered down to the Trip ones, the new note first. */
 export function quickNotesSceneStill(mobile: boolean): number {
-  return quickNotesSceneEnd(mobile);
+  return quickNotesSceneBeats(mobile).closeTap + QUICK_NOTES_EDITOR_FADE_MS + QUICK_NOTES_INSERT_MS;
+}
+
+/**
+ * How far a phone's finger drags the sheet down by its grabber before it lets go, as a fraction of the sheet's height:
+ * past the point where a release closes the sheet rather than settling it back.
+ */
+export const QUICK_NOTES_SWIPE_REACH = 0.3;
+
+/** The drag of a phone's swipe that closes the sheet: it grips the grabber, pulls the sheet down, and lets go. */
+export const QUICK_NOTES_SWIPE_DRAG: WelcomeSwipeDrag = {
+  press: { start: M.swipePress, end: M.swipeLift },
+  move: { start: M.swipePress + WELCOME_TOUCH_SWIPE_GRIP_MS, end: M.swipeLift },
+};
+
+/** When the panel starts to close: on the Quick notes button's tap with a pointer, as the finger lets go on a phone. */
+export function quickNotesPanelClose(mobile: boolean): number {
+  return mobile ? M.swipeLift : B.panelCloseTap;
+}
+
+/**
+ * How far a phone's sheet sits below its open place, as a fraction of its height, 1 while it is out of view: it slides
+ * up from the bottom on the Quick notes button's tap, follows the finger down its swipe, and slides out once let go, as
+ * the panel's sheet does, over the sheet's settle time and curve.
+ */
+export function quickNotesSheetOffset(elapsed: number): number {
+  if (elapsed < M.openTap) return 1;
+  if (elapsed < M.swipePress) return 1 - cubicBezierProgress(BOTTOM_SHEET_SETTLE_EASING, filmSpan(elapsed, M.openTap, M.openTap + BOTTOM_SHEET_SETTLE_MS));
+  const { move } = QUICK_NOTES_SWIPE_DRAG;
+  if (elapsed < move.end) return QUICK_NOTES_SWIPE_REACH * easeInOutCubic(filmSpan(elapsed, move.start, move.end));
+  const out = cubicBezierProgress(BOTTOM_SHEET_SETTLE_EASING, filmSpan(elapsed, move.end, move.end + BOTTOM_SHEET_SETTLE_MS));
+  return QUICK_NOTES_SWIPE_REACH + (1 - QUICK_NOTES_SWIPE_REACH) * out;
+}
+
+/** Whether the panel shows over the Calendar: from the Quick notes button's tap until it closes, or slides out of view on a phone. */
+export function quickNotesPanelShown(elapsed: number, mobile: boolean): boolean {
+  if (mobile) return quickNotesSheetOffset(elapsed) < 1;
+  return elapsed >= B.openTap && elapsed < B.panelCloseTap;
 }
 
 /** The note whose tag picker is open, or null while none is: by its tag button with a pointer, as a bottom sheet on a phone. */
@@ -347,21 +408,35 @@ export function quickNotesInserted(elapsed: number, mobile: boolean): number {
   return easeInOutCubic(filmSpan(elapsed, start, start + QUICK_NOTES_INSERT_MS));
 }
 
+/** The `data-cursor` names of the Calendar the scene starts and ends on, and of a phone's sheet grabber. */
+export const QUICK_NOTES_CALENDAR_TARGET = "quick-notes-calendar";
+export const QUICK_NOTES_SHEET_GRIP_TARGET = "quick-notes-sheet-grip";
+
+/** The `data-cursor` names of the Quick notes button in the desktop title bar and in a phone's top bar. */
+export const QUICK_NOTES_TITLE_BUTTON_TARGET = "quick-notes-title-button";
+export const QUICK_NOTES_PHONE_BUTTON_TARGET = "phone-quick-notes";
+
+/** Where the pointer rests on the Calendar, as fractions of the day's width and height. */
+const CALENDAR_REST_ANCHOR = [0.6, 0.45] as const;
 
 /**
- * The desktop pointer's path through the scene: it moves onto the passport note, whose actions show under it, opens
- * its tag picker and picks Trip, does the same for the hotel note, clicks the Trip chip, then clicks "Take a note" and,
- * once the new note is typed, the editor's Close.
+ * The desktop pointer's path through the scene: it rests on the Calendar and clicks the title bar's Quick notes button,
+ * moves onto the passport note, whose actions show under it, opens its tag picker and picks Trip, does the same for the
+ * hotel note, clicks the Trip chip, then clicks "Take a note" and, once the new note is typed, the editor's Close. It
+ * then clicks the Quick notes button again to close the panel and comes back to rest on the Calendar.
  */
 export const QUICK_NOTES_CURSOR: WelcomeCursorScript = [
-  cursorRest("quick-notes-panel", 0, { anchor: PROJECTS_CURSOR_REST_ANCHOR }),
-  cursorClick("quick-notes-tag-passport", B.passportPickerTap),
+  cursorRest(QUICK_NOTES_CALENDAR_TARGET, 0, { anchor: CALENDAR_REST_ANCHOR }),
+  cursorClick(QUICK_NOTES_TITLE_BUTTON_TARGET, B.openTap, { after: 0 }),
+  cursorClick("quick-notes-tag-passport", B.passportPickerTap, { after: B.openTap }),
   cursorClick("quick-notes-option-trip", B.passportPick, { after: B.passportPickerTap }),
   cursorClick("quick-notes-tag-hotel", B.hotelPickerTap, { after: B.passportPick }),
   cursorClick("quick-notes-option-trip", B.hotelPick, { after: B.hotelPickerTap }),
   cursorClick("quick-notes-chip-trip", B.filterTap, { after: B.hotelPick }),
   cursorClick("quick-notes-composer", B.composerTap, { after: B.filterTap, stays: true }),
   cursorClick("quick-notes-editor-close", B.closeTap, { after: B.bodyTypeEnd }),
+  cursorClick(QUICK_NOTES_TITLE_BUTTON_TARGET, B.panelCloseTap, { after: quickNotesSceneStill(false) }),
+  cursorRest(QUICK_NOTES_CALENDAR_TARGET, B.panelCloseTap + WELCOME_CURSOR_TRAVEL_MS, { after: B.panelCloseTap, anchor: CALENDAR_REST_ANCHOR }),
 ];
 
 /** The phone finger's way down to the keyboard once "Take a note" opens the editor, until it comes back up for the back arrow. */
@@ -376,14 +451,16 @@ function touchHold(key: QuickNotesSceneNote, start: number, lift: number, after?
 }
 
 /**
- * The phone's touch through its scene, at the phone's beats: it rests on the panel, holds the passport note to select
- * it, taps the selection bar's tag button and Trip in the tag sheet, does the same for the hotel note, taps the Trip
- * chip, then "Take a note", drops out of view to the keyboard while the new note is typed, and comes back up to tap the
- * back arrow at the top of the editor.
+ * The phone's touch through its scene, at the phone's beats: it rests on the Calendar, taps the top bar's Quick notes
+ * button, holds the passport note to select it, taps the selection bar's tag button and Trip in the tag sheet, does the
+ * same for the hotel note, taps the Trip chip, then "Take a note", drops out of view to the keyboard while the new note
+ * is typed, and comes back up to tap the back arrow at the top of the editor. It then swipes the sheet down by its
+ * grabber, moving with the sheet until it lets go, and hides as the sheet slides away.
  */
 export const QUICK_NOTES_TOUCH: WelcomeCursorScript = [
-  cursorRest("quick-notes-panel", 0, { anchor: PROJECTS_CURSOR_REST_ANCHOR }),
-  touchHold("passport", M.passportHold, M.passportHoldLift),
+  cursorRest(QUICK_NOTES_CALENDAR_TARGET, 0, { anchor: CALENDAR_REST_ANCHOR }),
+  cursorClick(QUICK_NOTES_PHONE_BUTTON_TARGET, M.openTap, { after: 0 }),
+  touchHold("passport", M.passportHold, M.passportHoldLift, M.openTap + BOTTOM_SHEET_SETTLE_MS),
   cursorClick("quick-notes-selection-tag", M.passportPickerTap, { after: M.passportHoldLift }),
   cursorClick("quick-notes-option-trip", M.passportPick, { after: M.passportPickerTap }),
   touchHold("hotel", M.hotelHold, M.hotelHoldLift, M.passportPick),
@@ -393,4 +470,8 @@ export const QUICK_NOTES_TOUCH: WelcomeCursorScript = [
   cursorClick("quick-notes-composer", M.composerTap, { after: M.filterTap, anchor: [0.3, 0.5] }),
   QUICK_NOTES_KEYBOARD,
   cursorClick("quick-notes-editor-close", M.closeTap, cursorRise(QUICK_NOTES_KEYBOARD)),
+  ...cursorSwipes(QUICK_NOTES_SHEET_GRIP_TARGET, "quick-notes-panel", [QUICK_NOTES_SWIPE_DRAG], {
+    after: quickNotesSceneStill(true),
+    hides: true,
+  }),
 ];

@@ -58,6 +58,8 @@
     ringHovered = false,
     ringCursor,
     quickNotesOpen = false,
+    quickNotesHovered = false,
+    quickNotesCursor,
     musicOpen = false,
     musicHovered = false,
     musicCursor,
@@ -76,6 +78,10 @@
     /** The name the scene's pointer finds the Focus ring by. */
     ringCursor?: string;
     quickNotesOpen?: boolean;
+    /** Whether the pointer is on the Quick notes button. */
+    quickNotesHovered?: boolean;
+    /** The name the scene's pointer finds the Quick notes button by. */
+    quickNotesCursor?: string;
     musicOpen?: boolean;
     /** Whether the pointer is on the Music button. */
     musicHovered?: boolean;
@@ -135,7 +141,7 @@
       {/if}
     </span>
     <WelcomeTitleIcon icon={RefreshCw} />
-    <WelcomeTitleIcon icon={StickyNote} open={quickNotesOpen} />
+    <WelcomeTitleIcon icon={StickyNote} open={quickNotesOpen} hovered={quickNotesHovered} cursor={quickNotesCursor} />
     <WelcomeTitleIcon icon={Music} open={musicOpen} hovered={musicHovered} cursor={musicCursor} />
     <WelcomeTitleIcon icon={Settings} />
   </div>

@@ -16,7 +16,8 @@
   /**
    * A phone welcome scene's top bar, drawn as the phone shell draws it: the label of what the tab shows, which is the
    * Calendar's name or the Novel project's context switcher, then the Focus ring, the sync devices control, Quick notes, Music,
-   * and Settings. The label, the Focus ring, and Music are named `phone-identity`, `phone-ring`, and `phone-music` for the
+   * and Settings. The label, the Focus ring, Quick notes, and Music are named `phone-identity`, `phone-ring`,
+   * `phone-quick-notes`, and `phone-music` for the
    * scene's touch.
    */
   let {
@@ -102,7 +103,7 @@
       </span>
     </span>
     {@render utility(RefreshCw, false)}
-    {@render utility(StickyNote, quickNotesOpen)}
+    {@render utility(StickyNote, quickNotesOpen, "phone-quick-notes")}
     {@render utility(Music, musicOpen, "phone-music")}
     {@render utility(Settings, false)}
   </span>

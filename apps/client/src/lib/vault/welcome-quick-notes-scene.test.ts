@@ -3,7 +3,7 @@ import { expectTouchLeavesForTyping } from "./welcome-cursor.test-helpers";
 import { PALETTE_SIZE } from "$lib/calendar/types";
 import { welcomeCursorFrame, welcomeCursorHovered, welcomeCursorScriptOrdered } from "./welcome-cursor";
 import { FILM_TAP_MS } from "./welcome-film";
-import { BOTTOM_SHEET_SETTLE_MS } from "$lib/mobile/bottom-sheet";
+import { BOTTOM_SHEET_SETTLE_MS, bottomSheetHeights, settleBottomSheet } from "$lib/mobile/bottom-sheet";
 import { TOUCH_LONG_PRESS_MS } from "$lib/utils/touch-hold";
 import {
   QUICK_NOTES_BEATS,
@@ -237,6 +237,7 @@ describe("welcome quick notes scene", () => {
       expect(quickNotesPanelShown(still, mobile)).toBe(true);
       if (mobile) expect(quickNotesSheetOffset(still)).toBe(0);
       expect(still).toBeLessThan(quickNotesPanelClose(mobile));
+      expect(welcomeCursorFrame(mobile ? QUICK_NOTES_TOUCH : QUICK_NOTES_CURSOR, still).shown).toBe(0);
     }
   });
 
@@ -261,6 +262,12 @@ describe("welcome quick notes scene", () => {
     expect(quickNotesSheetOffset(QUICK_NOTES_SWIPE_DRAG.move.start)).toBe(0);
     expect(quickNotesSheetOffset(QUICK_NOTES_SWIPE_DRAG.move.end)).toBeCloseTo(QUICK_NOTES_SWIPE_REACH);
     expect(QUICK_NOTES_SWIPE_DRAG.press.end).toBe(M.swipeLift);
+    const sheet = 1000;
+    const lift = QUICK_NOTES_SWIPE_DRAG.move.end;
+    const velocity = ((quickNotesSheetOffset(lift - 10) - quickNotesSheetOffset(lift)) * sheet) / 10;
+    const released = (1 - quickNotesSheetOffset(lift)) * sheet;
+    expect(settleBottomSheet(released, velocity, bottomSheetHeights(sheet, 0, sheet), "close")).toBe("close");
+    expect(settleBottomSheet(released, 0, bottomSheetHeights(sheet, 0, sheet), "close")).not.toBe("close");
     expect(QUICK_NOTES_SWIPE_DRAG.move.end + BOTTOM_SHEET_SETTLE_MS).toBeLessThan(M.end);
     const closing = moments(M.end - M.swipePress).map((offset) => quickNotesSheetOffset(M.swipePress + offset));
     expect(closing).toEqual([...closing].sort((a, b) => a - b));

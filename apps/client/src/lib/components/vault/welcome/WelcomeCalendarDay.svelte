@@ -109,7 +109,7 @@
   }
 </script>
 
-<div class="absolute inset-0 flex flex-col bg-(--cal-bg)" bind:clientWidth={width} bind:clientHeight={height}>
+<div class="absolute inset-0 isolate flex flex-col bg-(--cal-bg)" bind:clientWidth={width} bind:clientHeight={height}>
   <div class="flex shrink-0 border-b border-sidebar" style:height={`${HEADER_H}px`}>
     <span class="flex shrink-0 items-center justify-center text-[0.866667rem]" style:width={`${GUTTER_W}px`}>{timezoneLabel}</span>
     <div class="flex min-w-0 flex-1 items-center justify-center overflow-hidden whitespace-nowrap">

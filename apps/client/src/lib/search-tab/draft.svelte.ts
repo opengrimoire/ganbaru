@@ -7,6 +7,8 @@ import {
   moveDraftHighlight,
   openSearchDraft,
   pickDraftRow,
+  refreshDraftSearch,
+  rowHasChildren,
   placeRow,
   retryDraftSearch,
   scopeDraftIn,
@@ -30,8 +32,14 @@ export interface SearchDraftHost {
   boosts(query: string): readonly SearchPlaceWeight[];
   /** The app's kinds as results, listed before anything is typed. */
   kindResults(): readonly SearchResult[];
-  /** Open a picked place. It rejects when the place could not be opened. */
-  open(result: SearchResult, typed: string): Promise<void>;
+  /** Open tabs to list before anything is typed, or none while the strip shows every tab. */
+  listedTabIds(): readonly string[];
+  /**
+   * Open a picked place, with the text typed before picking it. It rejects when the place could not be opened, and it
+   * opens nothing once `isCurrent` turns false, which happens when the draft closes or another pick takes over.
+   */
+  open(result: SearchResult, typed: string, isCurrent: () => boolean): Promise<void>;
+  activateTab(tabId: string): void;
   /** Close the search tab. */
   close(): void;
 }
@@ -39,7 +47,7 @@ export interface SearchDraftHost {
 /** Where opening a picked place stands. The key tells which place a failure belongs to. */
 export type SearchDraftOpening =
   | { type: "idle" }
-  | { type: "opening"; key: string }
+  | { type: "opening"; key: string; token: symbol }
   | { type: "failed"; key: string; error: unknown };
 
 function holdsOthers(result: SearchResult): boolean {
@@ -74,7 +82,9 @@ export class SearchDraftController {
         limit: SEARCH_DRAFT_RESULT_LIMIT,
       });
       const browsing = request.query.trim() === "" && request.scope === null;
-      const rows = browsing ? browseRows(answer.results, this.#host.kindResults()) : answer.results.map(placeRow);
+      const rows = browsing
+        ? browseRows(answer.results, this.#host.kindResults(), this.#host.listedTabIds())
+        : answer.results.map(placeRow);
       this.#apply(answerDraftSearch(this.state, request.token, rows, answer.scopeMissing));
     } catch (error) {
       this.#apply(failDraftSearch(this.state, request.token, error));
@@ -84,20 +94,27 @@ export class SearchDraftController {
   #pick(index: number): void {
     const row = this.state.rows[index];
     if (!row || this.opening.type === "opening") return;
+    if (row.type === "tab") {
+      this.#host.activateTab(row.tabId);
+      this.#host.close();
+      return;
+    }
     if (holdsOthers(row.result)) {
       this.#apply(scopeDraftIn(this.state, index));
       return;
     }
     const key = row.key;
-    this.opening = { type: "opening", key };
-    this.#host.open(row.result, this.state.query).then(
+    const token = Symbol(key);
+    const isCurrent = () => !this.#disposed && this.opening.type === "opening" && this.opening.token === token;
+    this.opening = { type: "opening", key, token };
+    this.#host.open(row.result, this.state.query, isCurrent).then(
       () => {
-        if (this.#disposed) return;
+        if (!isCurrent()) return;
         this.opening = { type: "idle" };
         this.#host.close();
       },
       (error: unknown) => {
-        if (this.#disposed) return;
+        if (!isCurrent()) return;
         this.opening = { type: "failed", key, error };
       },
     );
@@ -109,6 +126,11 @@ export class SearchDraftController {
 
   retry(): void {
     this.#apply(retryDraftSearch(this.state));
+  }
+
+  /** Search again for the same text, once the places it searches changed. */
+  refresh(): void {
+    this.#apply(refreshDraftSearch(this.state));
   }
 
   highlight(index: number): void {
@@ -147,7 +169,7 @@ export class SearchDraftController {
       ...field,
       query: this.state.query,
       scoped: this.state.scopes.length > 0,
-      highlightHasChildren: highlighted?.result.hasChildren ?? false,
+      highlightHasChildren: rowHasChildren(highlighted),
     });
     switch (action.type) {
       case "none":

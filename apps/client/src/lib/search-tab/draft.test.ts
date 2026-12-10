@@ -9,21 +9,27 @@ import {
   openSearchDraft,
   pickDraftRow,
   placeRow,
+  refreshDraftSearch,
   scopeDraftIn,
   scopeDraftOut,
   scopeDraftTo,
   setDraftQuery,
   SEARCH_DRAFT_RECENT_LIMIT,
   type SearchDraftState,
+  type SearchTabRow,
 } from "./draft";
 
 function result(kind: SearchResult["kind"], id: string, hasChildren = false): SearchResult {
   return { key: `${kind}:${id}`, kind, id, title: id, path: [], projectId: null, highlights: [], dimmed: false, hasChildren };
 }
 
-function answered(rows: SearchResult[]): SearchDraftState {
+function answeredRows(rows: SearchTabRow[]): SearchDraftState {
   const opened = openSearchDraft();
-  return answerDraftSearch(opened.state, opened.request?.token ?? 0, rows.map(placeRow), false).state;
+  return answerDraftSearch(opened.state, opened.request?.token ?? 0, rows, false).state;
+}
+
+function answered(results: SearchResult[]): SearchDraftState {
+  return answeredRows(results.map(placeRow));
 }
 
 describe("search draft", () => {
@@ -63,6 +69,15 @@ describe("search draft", () => {
     );
     expect(arrived.pick).toBe(0);
     expect(arrived.state.queuedPick).toBeNull();
+  });
+
+  it("keeps a held pick when the places change and the same text searches again", () => {
+    const typing = setDraftQuery(answered([]), "road");
+    const held = pickDraftRow(typing.state, null);
+    const refreshed = refreshDraftSearch(held.state);
+    expect(refreshed.request).toMatchObject({ query: "road", token: (typing.request?.token ?? 0) + 1 });
+    const arrived = answerDraftSearch(refreshed.state, refreshed.request?.token ?? 0, [placeRow(result("page", "roadmap"))], false);
+    expect(arrived.pick).toBe(0);
   });
 
   it("drops a held pick when the text changes again or the search fails", () => {
@@ -126,6 +141,12 @@ describe("search draft rows before typing", () => {
     const recent = [result("page", "n1"), result("kind", "calendar")];
     const kinds = [result("kind", "calendar"), result("kind", "notes")];
     expect(browseRows(recent, kinds).map((row) => row.key)).toEqual(["page:n1", "kind:calendar", "kind:notes"]);
+  });
+
+  it("lists open tabs after the places", () => {
+    const rows = browseRows([result("page", "n1")], [], ["t1"]);
+    expect(rows).toEqual([placeRow(result("page", "n1")), { type: "tab", key: "tab:t1", tabId: "t1" }]);
+    expect(scopeDraftIn(answeredRows(rows), 1).request).toBeUndefined();
   });
 
   it("caps the recent places so the kinds stay within reach", () => {

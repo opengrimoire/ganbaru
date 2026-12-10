@@ -45,7 +45,7 @@
     tabStripVisualLeft,
     type TabStripSlot,
   } from "$lib/workspace-tabs/strip-drag";
-  import TitleBarTabLauncher from "./TitleBarTabLauncher.svelte";
+  import TitleBarSearchTab from "./TitleBarSearchTab.svelte";
   import { TabDepartures } from "./tab-departures.svelte";
   import {
     TAB_WINDOW_DRAG_MIME,
@@ -119,7 +119,8 @@
   let indicatorStyle = $state("");
   let indicatorFrame = 0;
   let wheelCooldown = false;
-  let launcherOpen = $state(false);
+  /** A search tab is open after the tabs, standing in front of the active one until it opens a place. */
+  const drafting = $derived(tabs.searchDraft !== null);
   /** The tab drag under way in this vault, from this window or another. */
   const live = $derived(tabs.liveDrag);
   /**
@@ -243,6 +244,7 @@
 
   $effect(() => {
     void tabs.tabs.length;
+    void drafting;
     void compact;
     void preferences.fontFamilyId;
     void preferences.fontScale;
@@ -307,13 +309,6 @@
       if (indicatorFrame) cancelAnimationFrame(indicatorFrame);
       indicatorFrame = 0;
     };
-  });
-
-  $effect(() => {
-    if (tabs.launcherRequests === 0) return;
-    untrack(() => {
-      if (canOpenTabs) launcherOpen = true;
-    });
   });
 
   export function handleWheel(event: WheelEvent): void {
@@ -920,7 +915,7 @@
     role="tablist"
     aria-orientation="horizontal"
   >
-    {#if indicatorStyle && !tabsDrawHighlight}
+    {#if indicatorStyle && !tabsDrawHighlight && !drafting}
       <div
         class={cn(
           "tab-indicator absolute top-0 h-full rounded-md bg-card shadow-(--tab-active-shadow)",
@@ -966,7 +961,7 @@
                   ? "bg-sidebar-accent text-sidebar-accent-foreground"
                   : cn("text-sidebar-foreground/70", side !== null && "bg-sidebar-accent/50"),
               ),
-          (active || moving) && tabsDrawHighlight && "bg-card shadow-(--tab-active-shadow)",
+          (active || moving) && tabsDrawHighlight && !drafting && "bg-card shadow-(--tab-active-shadow)",
           moving && "titlebar-tab-moving",
           lifted && "titlebar-tab-lifted",
           settling && "titlebar-tab-settling",
@@ -1016,6 +1011,9 @@
         {/if}
       </div>
     {/each}
+    {#if tabs.searchDraft && canOpenTabs}
+      <TitleBarSearchTab focusRequest={tabs.searchDraft.focusRequest} listOpenTabs={activeOnly} />
+    {/if}
   </div>
 
   {#if canOpenTabs}
@@ -1025,14 +1023,13 @@
       class={cn(
         "titlebar-add flex shrink-0 items-center justify-center rounded-md text-sidebar-foreground/70",
         addOffset > 0 && "titlebar-add-pushed",
-        (addHovered || launcherOpen) && "bg-sidebar-accent text-sidebar-accent-foreground",
+        (addHovered || drafting) && "bg-sidebar-accent text-sidebar-accent-foreground",
       )}
       style:translate={addOffset > 0 ? `${addOffset}px 0` : undefined}
-      aria-label={t("titleBar.tab.launcher")}
-      aria-haspopup="menu"
-      aria-expanded={launcherOpen}
+      aria-label={t("titleBar.tab.newTab")}
+      aria-pressed={drafting}
       title={t("titleBar.tab.withShortcut", t("titleBar.tab.newTab"), formatShortcut("Mod + T"))}
-      onclick={() => { launcherOpen = !launcherOpen; }}
+      onclick={() => tabs.openSearchDraft()}
     >
       <Plus size={ICON_SIZE} strokeWidth={ICON_STROKE_WIDTH} />
     </button>
@@ -1050,14 +1047,6 @@
   >
     {@render tabFace(floating.tab, compact)}
   </div>
-{/if}
-
-{#if launcherOpen && canOpenTabs}
-  <TitleBarTabLauncher
-    anchor={addButton}
-    showOpenTabs={activeOnly}
-    onClose={() => { launcherOpen = false; }}
-  />
 {/if}
 
 <style>

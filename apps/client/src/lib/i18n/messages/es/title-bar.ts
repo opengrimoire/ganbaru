@@ -26,6 +26,18 @@ export const titleBar = {
     showTabs: (count: number) => (count === 1 ? "Pestañas, 1 abierta" : `Pestañas, ${count} abiertas`),
     tabActions: (label: string) => `Acciones de la pestaña: ${label}`,
   },
+  search: {
+    label: "Pestaña de búsqueda",
+    placeholder: "Busca o ve a un lugar",
+    results: "Lugares",
+    allPlaces: "Todos los lugares",
+    scopePath: "Buscando dentro de",
+    showInside: (label: string) => `Buscar dentro de ${label}`,
+    noResults: "No hay coincidencias",
+    searchFailed: "No se pudo buscar.",
+    openFailed: (label: string) => `No se pudo abrir ${label}.`,
+    cannotOpen: "Este lugar no se puede abrir en esta ventana.",
+  },
   split: {
     openInSplit: "Abrir en vista dividida",
     openNewInSplit: "Abrir una pestaña nueva en vista dividida",

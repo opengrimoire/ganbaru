@@ -130,7 +130,15 @@ function createTabId(): string {
 
 let tabsState = $state.raw<WorkspaceTabsState>(defaultWorkspaceTabsState(availableAppViews(), createTabId));
 let restoring = $state(false);
-let launcherRequests = $state(0);
+/**
+ * The search tab being typed in, shown after the tabs until it opens a place or closes. `focusRequest` grows each time
+ * the new tab shortcut asks for it, so an open search tab takes the keyboard again.
+ */
+export interface SearchDraftRequest {
+  focusRequest: number;
+}
+
+let searchDraft = $state.raw<SearchDraftRequest | null>(null);
 /** The shown tab that reads and restores the secondary view stores, or null when the shown tabs use different stores. */
 let secondaryTabId = $state<string | null>(null);
 let restoreSequence = 0;
@@ -766,6 +774,8 @@ function openKind(kind: View): void {
 export interface OpenWorkspaceLocationOptions {
   /** Leave the current tab in front. */
   background?: boolean;
+  /** Put the new tab after every other, where the search tab that opened it sat, instead of after the active one. */
+  atEnd?: boolean;
 }
 
 /** Open a project or item in a tab of its own. A tab that already shows it at that level is focused instead. */
@@ -790,7 +800,7 @@ function openLocation(
     if (setState(next)) lastBackgroundOpen = { fromId: activeId, tabId: tab.id };
     return;
   }
-  commitState(insertWorkspaceTab(tabsState, tab, "after-active"));
+  commitState(insertWorkspaceTab(tabsState, tab, options.atEnd ? "end" : "after-active"));
 }
 
 /** Close a tab. Closing the last one asks to close this window, which closes the app when it is the last. */
@@ -1091,8 +1101,9 @@ export function getWorkspaceTabs() {
     get canOpenTabs(): boolean {
       return connection !== null;
     },
-    get launcherRequests(): number {
-      return launcherRequests;
+    /** The search tab being typed in, or null while there is none. */
+    get searchDraft(): SearchDraftRequest | null {
+      return searchDraft;
     },
     /** The tab drag under way in this vault, from this window or another, for this strip to draw as it passes over. */
     get liveDrag(): LiveTabDrag | null {
@@ -1176,8 +1187,13 @@ export function getWorkspaceTabs() {
     releaseWindow,
     otherOpenWindows,
     restoreWindows,
-    requestLauncher(): void {
-      launcherRequests += 1;
+    /** Show the search tab, or give it the keyboard again when it is already shown. */
+    openSearchDraft(): void {
+      if (!connection) return;
+      searchDraft = { focusRequest: (searchDraft?.focusRequest ?? 0) + 1 };
+    },
+    closeSearchDraft(): void {
+      searchDraft = null;
     },
   };
 }

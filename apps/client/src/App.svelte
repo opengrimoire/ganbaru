@@ -942,13 +942,18 @@
       if (settingsLauncher.isOpen) settingsLauncher.close();
       else settingsLauncher.open();
     } else if (action.type === "tab") {
+      workspaceTabs.closeSearchDraft();
       workspaceTabs.activateAt(action.index);
     } else if (action.type === "relative-tab") {
+      workspaceTabs.closeSearchDraft();
       workspaceTabs.activateRelative(action.direction);
     } else if (action.type === "new-tab") {
-      workspaceTabs.requestLauncher();
+      workspaceTabs.openSearchDraft();
     } else if (action.type === "reopen-tab") {
+      workspaceTabs.closeSearchDraft();
       workspaceTabs.reopen();
+    } else if (workspaceTabs.searchDraft) {
+      workspaceTabs.closeSearchDraft();
     } else {
       workspaceTabs.close(workspaceTabs.activeTabId);
     }

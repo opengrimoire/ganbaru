@@ -23,6 +23,18 @@ export const titleBar = {
     showTabs: (count: number) => (count === 1 ? "Tabs, 1 open" : `Tabs, ${count} open`),
     tabActions: (label: string) => `Tab actions: ${label}`,
   },
+  search: {
+    label: "Search tab",
+    placeholder: "Search or go to a place",
+    results: "Places",
+    allPlaces: "All places",
+    scopePath: "Searching inside",
+    showInside: (label: string) => `Search inside ${label}`,
+    noResults: "Nothing matches",
+    searchFailed: "Could not search.",
+    openFailed: (label: string) => `Could not open ${label}.`,
+    cannotOpen: "This place cannot open in this window.",
+  },
   split: {
     openInSplit: "Open in split view",
     openNewInSplit: "Open new tab in split view",

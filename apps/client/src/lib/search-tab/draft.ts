@@ -6,8 +6,10 @@ export interface SearchScope {
   title: string;
 }
 
-/** A row the search tab lists. */
-export type SearchTabRow = { type: "place"; key: string; result: SearchResult };
+/** A row the search tab lists: a place it found, or an open tab, listed when the strip has no room to show them all. */
+export type SearchTabRow =
+  | { type: "place"; key: string; result: SearchResult }
+  | { type: "tab"; key: string; tabId: string };
 
 /** A search the draft waits on. `token` tells its answer apart from those of earlier searches. */
 export interface SearchDraftRequest {
@@ -83,6 +85,12 @@ export function retryDraftSearch(state: SearchDraftState): SearchDraftStep {
   return search(state, {});
 }
 
+/** Search again for the same text after the places changed, keeping a pick that waits for the rows. */
+export function refreshDraftSearch(state: SearchDraftState): SearchDraftStep {
+  const step = search(state, {});
+  return { ...step, state: { ...step.state, queuedPick: state.queuedPick } };
+}
+
 function resolvePick(state: SearchDraftState, index: number | null): number | undefined {
   const target = index ?? state.highlight;
   return target >= 0 && target < state.rows.length ? target : undefined;
@@ -149,10 +157,15 @@ export function pickDraftRow(state: SearchDraftState, index: number | null): Sea
   return pick === undefined ? { state } : { state, pick };
 }
 
+/** Whether a row is a place that holds others, which the search can run inside. */
+export function rowHasChildren(row: SearchTabRow | undefined): row is Extract<SearchTabRow, { type: "place" }> {
+  return row?.type === "place" && row.result.hasChildren;
+}
+
 /** Search inside the highlighted place, or the place at `index`, when it holds others. */
 export function scopeDraftIn(state: SearchDraftState, index: number | null = null): SearchDraftStep {
   const row = state.rows[index ?? state.highlight];
-  if (state.pending || row?.type !== "place" || !row.result.hasChildren) return { state };
+  if (state.pending || !rowHasChildren(row)) return { state };
   return search(state, { query: "", scopes: [...state.scopes, { key: row.result.key, title: row.result.title }] });
 }
 
@@ -198,12 +211,18 @@ export const SEARCH_DRAFT_RECENT_LIMIT = 6;
 
 /**
  * The rows shown before anything is typed outside a scope: the most used places, then each kind of the app that is not
- * already among them, so a new vault still lists where to go.
+ * already among them, so a new vault still lists where to go. `tabIds` lists open tabs after them, for when the strip
+ * has no room to show every tab.
  */
-export function browseRows(recent: readonly SearchResult[], kinds: readonly SearchResult[]): SearchTabRow[] {
+export function browseRows(
+  recent: readonly SearchResult[],
+  kinds: readonly SearchResult[],
+  tabIds: readonly string[] = [],
+): SearchTabRow[] {
   const shown = recent.slice(0, SEARCH_DRAFT_RECENT_LIMIT);
   const keys = new Set(shown.map((result) => result.key));
-  return [...shown, ...kinds.filter((kind) => !keys.has(kind.key))].map(placeRow);
+  const places = [...shown, ...kinds.filter((kind) => !keys.has(kind.key))].map(placeRow);
+  return [...places, ...tabIds.map((tabId): SearchTabRow => ({ type: "tab", key: `tab:${tabId}`, tabId }))];
 }
 
 /** A row for a search result. */

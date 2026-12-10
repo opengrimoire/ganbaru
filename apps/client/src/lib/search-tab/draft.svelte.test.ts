@@ -19,6 +19,8 @@ function fakeHost() {
     })),
     boosts: vi.fn(() => [{ key: "page:n1", weight: 3 }]),
     kindResults: () => [result("kind", "calendar")],
+    listedTabIds: (): readonly string[] => [],
+    activateTab: vi.fn(),
     open: vi.fn<SearchDraftHost["open"]>(() => new Promise<void>((resolve, reject) => {
       finishOpen = (error) => (error ? reject(error) : resolve());
     })),
@@ -51,8 +53,8 @@ describe("search draft controller", () => {
     const draft = new SearchDraftController(host);
     await answer(0, [result("page", "n1")]);
     expect(draft.handleKey({ key: "2", ...NO_MODIFIERS }, FIELD)).toBe(true);
-    expect(host.open).toHaveBeenCalledWith(result("kind", "calendar"), "");
-    expect(draft.opening).toEqual({ type: "opening", key: "kind:calendar" });
+    expect(host.open).toHaveBeenCalledWith(result("kind", "calendar"), "", expect.any(Function));
+    expect(draft.opening).toMatchObject({ type: "opening", key: "kind:calendar" });
     draft.pick(0);
     expect(host.open).toHaveBeenCalledTimes(1);
     await settleOpen();
@@ -67,7 +69,7 @@ describe("search draft controller", () => {
     expect(draft.handleKey({ key: "Enter", ...NO_MODIFIERS }, FIELD)).toBe(true);
     expect(host.open).not.toHaveBeenCalled();
     await answer(1, [result("page", "roadmap")]);
-    expect(host.open).toHaveBeenCalledWith(result("page", "roadmap"), "road");
+    expect(host.open).toHaveBeenCalledWith(result("page", "roadmap"), "road", expect.any(Function));
   });
 
   it("searches inside a group or folder instead of opening it", async () => {
@@ -92,14 +94,28 @@ describe("search draft controller", () => {
     expect(host.open).toHaveBeenCalledTimes(2);
   });
 
-  it("takes nothing more once disposed", async () => {
+  it("tells a place still opening that it no longer counts once disposed, and takes nothing more", async () => {
     const { host, answer, settleOpen } = fakeHost();
     const draft = new SearchDraftController(host);
     await answer(0, [result("page", "n1")]);
     draft.pick(0);
+    const isCurrent = host.open.mock.calls[0]?.[2];
+    expect(isCurrent?.()).toBe(true);
     draft.dispose();
+    expect(isCurrent?.()).toBe(false);
     await settleOpen();
     expect(host.close).not.toHaveBeenCalled();
+  });
+
+  it("switches to an open tab listed before anything is typed", async () => {
+    const { host, answer } = fakeHost();
+    host.listedTabIds = () => ["t1"];
+    const draft = new SearchDraftController(host);
+    await answer(0, []);
+    draft.pick(1);
+    expect(host.activateTab).toHaveBeenCalledWith("t1");
+    expect(host.close).toHaveBeenCalledTimes(1);
+    expect(host.open).not.toHaveBeenCalled();
   });
 
   it("clears the text with Escape, then closes", async () => {

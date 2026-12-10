@@ -30,6 +30,7 @@ import {
   QUICK_NOTES_PIN_GLIDE_MS,
   QUICK_NOTES_PINNED_NOTE,
   QUICK_NOTES_RECOLOR_MS,
+  QUICK_NOTES_RECORDED_MS,
   QUICK_NOTES_RECORDING_MS,
   QUICK_NOTES_SELECTION_BAR_MS,
   QUICK_NOTES_SWIPE_DRAG,
@@ -279,7 +280,9 @@ describe("welcome quick notes scene", () => {
       expect(beats.stopTap - beats.recordTap).toBe(QUICK_NOTES_RECORDING_MS);
       expect(beats.recordTap).toBeGreaterThan(beats.journalComposerTap);
       expect(quickNotesRecorder(beats.recordTap, mobile)?.recordedMs).toBe(0);
-      expect(quickNotesRecorder(beats.stopTap, mobile)?.recordedMs).toBe(QUICK_NOTES_RECORDING_MS);
+      expect(quickNotesRecorder(beats.stopTap, mobile)?.recordedMs).toBe(QUICK_NOTES_RECORDED_MS);
+      expect(QUICK_NOTES_RECORDED_MS).toBeGreaterThan(60_000);
+      expect(QUICK_NOTES_RECORDED_MS).toBeLessThan(90_000);
       expect(quickNotesRecorder(beats.stopTap, mobile)?.level).toBe(0);
       expect(quickNotesEditor(beats.stopTap - 1, mobile, TEXTS)?.recorded).toBe(false);
       expect(quickNotesEditor(beats.stopTap, mobile, TEXTS)?.recorded).toBe(true);

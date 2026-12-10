@@ -87,7 +87,7 @@
     QUICK_NOTES_JOURNAL_NOTE,
     QUICK_NOTES_OTHER_NOTES,
     QUICK_NOTES_PINNED_NOTE,
-    QUICK_NOTES_RECORDING_MS,
+    QUICK_NOTES_RECORDED_MS,
     QUICK_NOTES_SHEET_GRIP_TARGET,
     QUICK_NOTES_TAG_ORDER,
     QUICK_NOTES_TITLE_BUTTON_TARGET,
@@ -219,7 +219,7 @@
     title: TODAY.toString(),
     body: "",
     drawing: false,
-    recordingMs: QUICK_NOTES_RECORDING_MS,
+    recordingMs: QUICK_NOTES_RECORDED_MS,
   });
 
   const pinned = $derived(quickNotesPinned(elapsed, mobileShell));
@@ -924,7 +924,7 @@
               <div class={cn("flex shrink-0 items-center rounded-2xl bg-current/10", mobileShell ? "gap-1 p-1" : "gap-1.5 px-1.5 py-1")}>
                 <span class="flex size-9 shrink-0 items-center justify-center"><CirclePlay class="size-6" strokeWidth={1.5} /></span>
                 <span class="h-1 min-w-0 flex-1 rounded-full bg-current/25"></span>
-                <span class="w-10 shrink-0 text-right text-xs tabular-nums">{formatPlaybackTime(QUICK_NOTES_RECORDING_MS)}</span>
+                <span class="w-10 shrink-0 text-right text-xs tabular-nums">{formatPlaybackTime(QUICK_NOTES_RECORDED_MS)}</span>
               </div>
             {/if}
           </div>

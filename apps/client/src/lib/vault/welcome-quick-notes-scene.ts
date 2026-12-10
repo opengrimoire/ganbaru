@@ -303,8 +303,14 @@ export function quickNotesDrawingInk(progress: number): QuickNotesDrawingInk {
   return { strokes, tip };
 }
 
-/** How long the voice recording lasts: from the recorder's opening to the tap that stops it, the same on both shells. */
+/** How long the recorder stays open on screen: from its opening to the tap that stops it, the same on both shells. */
 export const QUICK_NOTES_RECORDING_MS = 3000;
+
+/**
+ * How long the voice recording is: a little over a minute, as a spoken journal entry runs, while the recorder stays open
+ * only for `QUICK_NOTES_RECORDING_MS`, so its time runs fast, as a time-lapse does.
+ */
+export const QUICK_NOTES_RECORDED_MS = 64_000;
 
 /** Beats laid out one after another, each the given milliseconds after the one before. */
 function beatsFrom<const Key extends string>(gaps: readonly (readonly [Key, number])[]): Readonly<Record<Key, number>> {
@@ -581,12 +587,16 @@ export interface QuickNotesSceneRecorder {
   level: number;
 }
 
-/** The recorder at `elapsed`, or null while it is closed. It listens from its opening, and its ring follows the voice. */
+/**
+ * The recorder at `elapsed`, or null while it is closed. It listens from its opening, its ring follows the voice, and its
+ * time runs fast to the recording's length by the stop.
+ */
 export function quickNotesRecorder(elapsed: number, mobile: boolean): QuickNotesSceneRecorder | null {
   if (quickNotesOverlay(elapsed, mobile) !== "recorder") return null;
   const beats = quickNotesSceneBeats(mobile);
-  const recordedMs = Math.min(QUICK_NOTES_RECORDING_MS, Math.max(0, elapsed - beats.recordTap));
-  const seconds = recordedMs / 1000;
+  const listened = Math.min(QUICK_NOTES_RECORDING_MS, Math.max(0, elapsed - beats.recordTap));
+  const recordedMs = Math.round((listened / QUICK_NOTES_RECORDING_MS) * QUICK_NOTES_RECORDED_MS);
+  const seconds = listened / 1000;
   const voice = 0.5 + 0.3 * Math.sin(seconds * 9.1) + 0.2 * Math.sin(seconds * 23.7 + 1.3);
   return {
     opacity: overlayOpacity(elapsed, beats.recordTap, beats.stopTap),

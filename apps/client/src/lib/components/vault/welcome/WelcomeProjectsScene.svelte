@@ -74,7 +74,6 @@
   import WelcomeFilmEventPanel from "$lib/components/vault/welcome/WelcomeFilmEventPanel.svelte";
   import WelcomeCaret from "$lib/components/vault/welcome/WelcomeCaret.svelte";
   import WelcomeCursor from "$lib/components/vault/welcome/WelcomeCursor.svelte";
-  import WelcomePhoneNavigation, { type WelcomePhoneTab } from "$lib/components/vault/welcome/WelcomePhoneNavigation.svelte";
   import WelcomePhoneTopBar from "$lib/components/vault/welcome/WelcomePhoneTopBar.svelte";
   import WelcomeTitleBar, { type WelcomeTitleTab } from "$lib/components/vault/welcome/WelcomeTitleBar.svelte";
   import { welcomeCursorFrame, welcomeCursorHovered, type WelcomeCursorPoint } from "$lib/vault/welcome-cursor";
@@ -139,6 +138,7 @@
     PROJECTS_CLOCK,
     PROJECTS_COLOR,
     PROJECTS_CURSOR,
+    PROJECTS_PHONE_TABS_TARGET,
     PROJECTS_TOUCH,
     PROJECTS_SETTINGS_SWIPE_ANCHOR,
     PROJECTS_TIMELINE,
@@ -446,15 +446,8 @@
     },
     { kind: "projects", active: !calendarTabActive },
   ]);
-  /** The phone's tab bar in the scene on defaults, where a tap on the Calendar's tab leaves the project for it. */
-  const phoneTabs = $derived<readonly WelcomePhoneTab[]>([
-    { kind: "calendar", active: calendarTabActive },
-    { kind: "projects", active: !calendarTabActive },
-  ]);
-  const phoneNavigationShown = $derived(mobileShell && part === "defaults");
-  /** The phone tab bar's measured height, which the Calendar's visible hours leave room for. */
-  let navigationH = $state(0);
-  /** The phone top bar's label, which turns from the project's to the Calendar's halfway through the change of tab. */
+  /** Whether the scene has the Calendar open in a second tab, which the phone reaches from the top bar's tab count. */
+  const phoneTabsShown = $derived(mobileShell && part === "defaults");
   const topBarIdentity = $derived(calendarShown >= 0.5 ? "calendar" : "project");
   const topBarIdentityOpacity = $derived(Math.abs(1 - 2 * calendarShown));
   const calendarDark = $derived(isThemeCalendarDark(theme.current));
@@ -472,13 +465,13 @@
       ? projectsEventMinutes(defaultsElapsed)
       : Math.max(CREATE_SNAP_MINUTES, Math.round(projectsEventMinutes(defaultsElapsed) / CREATE_SNAP_MINUTES) * CREATE_SNAP_MINUTES),
   );
-  const viewMinutes = $derived(((canvasH - TOP_BAR_H - CAL_HEADER_H - navigationH) / HOUR_PX) * 60);
+  const viewMinutes = $derived(((canvasH - TOP_BAR_H - CAL_HEADER_H) / HOUR_PX) * 60);
   const hours = $derived(
     Array.from({ length: Math.ceil(viewMinutes / 60) + 1 }, (_, index) => Math.ceil(VIEW_START / 60) + index)
       .filter((hour) => hour * 60 > VIEW_START && hour * 60 < VIEW_START + viewMinutes),
   );
   const scrollThumb = $derived.by(() => {
-    const visibleHeight = canvasH - TOP_BAR_H - CAL_HEADER_H - navigationH;
+    const visibleHeight = canvasH - TOP_BAR_H - CAL_HEADER_H;
     return calendarScrollbarThumb(
       { scrollTop: (VIEW_START / 60) * HOUR_PX, scrollHeight: 24 * HOUR_PX, clientHeight: visibleHeight },
       visibleHeight,
@@ -1343,7 +1336,13 @@
   >
     {#if mobileShell}
       <!-- The phone's top bar, labelled with the Novel project's context switcher and then with the Calendar. -->
-      <WelcomePhoneTopBar height={TOP_BAR_H} identity={topBarIdentity} identityOpacity={topBarIdentityOpacity} />
+      <WelcomePhoneTopBar
+        height={TOP_BAR_H}
+        identity={topBarIdentity}
+        identityOpacity={topBarIdentityOpacity}
+        tabCount={phoneTabsShown ? 2 : 1}
+        tabsCursor={phoneTabsShown ? PROJECTS_PHONE_TABS_TARGET : undefined}
+      />
     {:else}
       <!-- The title bar's tabs and its utilities. -->
       <WelcomeTitleBar height={TOP_BAR_H} endPadding={TITLE_BAR_END_PX} tabs={titleTabs} />
@@ -1611,11 +1610,6 @@
         </div>
       {/if}
     </div>
-
-    {#if phoneNavigationShown}
-      <!-- The phone's tab bar, where the Calendar's tab is tapped. -->
-      <div class="shrink-0" bind:offsetHeight={navigationH}><WelcomePhoneNavigation tabs={phoneTabs} /></div>
-    {/if}
 
     {#if part === "tasks"}
       <!--

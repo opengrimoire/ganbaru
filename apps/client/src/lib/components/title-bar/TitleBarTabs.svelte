@@ -34,7 +34,7 @@
     workspaceTabLabel,
     workspaceTabPositionShortcut,
   } from "$lib/workspace-tabs/presentation";
-  import WorkspaceTabIcon from "$lib/components/title-bar/WorkspaceTabIcon.svelte";
+  import WorkspaceTabIcon from "$lib/components/workspace-tabs/WorkspaceTabIcon.svelte";
   import {
     tabDragLeftBar,
     tabDragPassedTrack,
@@ -47,7 +47,7 @@
     tabStripVisualLeft,
     type TabStripSlot,
   } from "$lib/workspace-tabs/strip-drag";
-  import TitleBarSearchTab from "./TitleBarSearchTab.svelte";
+  import WorkspaceSearchTab from "$lib/components/workspace-tabs/WorkspaceSearchTab.svelte";
   import TitleBarTabGroupEditor from "./TitleBarTabGroupEditor.svelte";
   import { TabDepartures } from "./tab-departures.svelte";
   import {
@@ -1037,7 +1037,7 @@
           </button>
         {/if}
         {#if address}
-          <TitleBarSearchTab focusRequest={address.focusRequest} listOpenTabs={activeOnly} />
+          <WorkspaceSearchTab focusRequest={address.focusRequest} listOpenTabs={activeOnly} />
         {:else}
         <button
           type="button"

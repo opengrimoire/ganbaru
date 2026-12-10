@@ -11,7 +11,7 @@ import {
   PROJECTS_DEFAULT_RAIL,
   PROJECTS_EVENT,
   PROJECTS_PHASES,
-  PROJECTS_PHONE_CALENDAR_TAB_TARGET,
+  PROJECTS_PHONE_TABS_TARGET,
   PROJECTS_SETTINGS_CONTENT_TARGET,
   PROJECTS_PLAYLISTS,
   PROJECTS_CALENDAR_TAB_TARGET,
@@ -386,15 +386,15 @@ describe("welcome projects scene", () => {
       expectTouchLeavesForTyping(PROJECTS_TOUCH, [{ start: B.nameTypeStart, end: B.nameTypeEnd }]);
     });
 
-    it("taps the settings' controls on the pointer's beats, dragging the settings up to each one first, then taps the Calendar's tab in the tab bar", () => {
+    it("taps the settings' controls on the pointer's beats, dragging the settings up to each one first, then switches to the Calendar's tab from the tab count", () => {
       const settings = PROJECTS_CURSOR.slice(0, PROJECTS_CURSOR.findIndex((stop) => stop.target === PROJECTS_CALENDAR_TAB_TARGET));
-      const touchSettings = PROJECTS_TOUCH.slice(0, PROJECTS_TOUCH.findIndex((stop) => stop.target === PROJECTS_PHONE_CALENDAR_TAB_TARGET));
+      const touchSettings = PROJECTS_TOUCH.slice(0, PROJECTS_TOUCH.findIndex((stop) => stop.target === PROJECTS_PHONE_TABS_TARGET));
       const taps = (stops: typeof PROJECTS_TOUCH) => stops.filter((stop) => stop.press && !stop.holds).map((stop) => [stop.target, stop.press]);
       expect(taps(touchSettings)).toEqual(taps(settings));
       expectSwipes(PROJECTS_TOUCH, SETTINGS_SWIPES);
       for (const swipe of touchSettings.filter((stop) => stop.holds)) expect(swipe.target).toBe("projects-settings-scroll");
       const tab = PROJECTS_TOUCH[touchSettings.length];
-      expect(tab.target).toBe(PROJECTS_PHONE_CALENDAR_TAB_TARGET);
+      expect(tab.target).toBe(PROJECTS_PHONE_TABS_TARGET);
       expect(tab.press).toEqual({ start: B.calendarTap - FILM_TAP_MS, end: B.calendarTap });
     });
 

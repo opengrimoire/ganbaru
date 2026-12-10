@@ -2,9 +2,7 @@
   import { onBackButtonPress } from "@tauri-apps/api/app";
   import { onMount, untrack } from "svelte";
   import { notesHeldEditNotice, reportNotesHeldEditFailure } from "$lib/stores/notes/held-edit-notice.svelte";
-  import { COMPACT_IDENTITY_ICON_SIZE, COMPACT_IDENTITY_ICON_STROKE_WIDTH } from "$lib/icon-sizing";
-  import MobileNavigation from "$lib/components/mobile/MobileNavigation.svelte";
-  import MobileTopBar from "$lib/components/mobile/MobileTopBar.svelte";
+  import MobileTopBar, { type MobileSearchFieldComponent, type MobileTabIconComponent, type MobileTabSwitcherIntent } from "$lib/components/mobile/MobileTopBar.svelte";
   import ConfirmDialog from "$lib/components/ui/ConfirmDialog.svelte";
   import ConfirmationHost from "$lib/components/ui/ConfirmationHost.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
@@ -16,18 +14,12 @@
     resolveMobileBackAction,
   } from "$lib/mobile/back";
   import {
-    mobileNavigationPresentation,
-    type MobileNavigationPresentation,
-  } from "$lib/mobile/layout";
-  import {
     classifyLoadFailure,
     recoverLoadFailure,
     type LoadFailure,
   } from "$lib/module-load-recovery";
   import { revealFocusedTextEntry } from "$lib/mobile/keyboard";
-  import { workspaceTabKindIcon } from "$lib/workspace-tabs/presentation";
   import { createDeferredWorkspaceLocationAdapter } from "$lib/mobile/workspace-location.svelte";
-  import { provideMobileIdentitySlot } from "$lib/mobile/identity-slot";
   import { MobilePersistenceLifecycleController } from "$lib/mobile/persistence-lifecycle";
   import { mobileWorkspaceSurface, type MobileProjectHostingState } from "$lib/mobile/project-hosting";
   import { availableAppViews, type View } from "$lib/navigation";
@@ -40,7 +32,7 @@
   import { getPreferences } from "$lib/stores/preferences.svelte";
   import { getPomodoro } from "$lib/stores/pomodoro.svelte";
   import { getMobileBackStack } from "$lib/stores/mobile-back-stack.svelte";
-  import { getViewport, setKeyboardBottomChrome } from "$lib/stores/viewport.svelte";
+  import { getViewport } from "$lib/stores/viewport.svelte";
   import { getWorkspaceTabs } from "$lib/stores/workspace-tabs.svelte";
   import { getSettingsLauncher } from "$lib/stores/settings-launcher.svelte";
   import { getOnboardingReplay } from "$lib/stores/onboarding-replay.svelte";
@@ -59,7 +51,7 @@
   type MusicSoundscapeCoordinatorComponent = typeof import("$lib/components/music/soundscape/MusicSoundscapeCoordinator.svelte").default;
   type PomodoroMenuComponent = typeof import("$lib/components/pomodoro/PomodoroMenuContent.svelte").default;
   type SyncDevicesControlComponent = typeof import("$lib/components/sync/devices/SyncDevicesControl.svelte").default;
-  type TabsPanelComponent = typeof import("$lib/components/mobile/MobileTabsPanel.svelte").default;
+  type TabSwitcherComponent = typeof import("$lib/components/mobile/MobileTabSwitcher.svelte").default;
   type ProjectViewComponents = import("$lib/components/projects/view-components").ProjectViewComponents;
   type ProjectViewSwitcherComponent = typeof import("$lib/components/projects/ProjectMobileViewSwitcher.svelte").default;
   type WorkspaceLocationAdapter = import("$lib/stores/workspace-tabs.svelte").WorkspaceLocationAdapter;
@@ -102,8 +94,6 @@
   const soundscapesAvailable = platformHasCapability(BUILD_PLATFORM_PROFILE, "music.soundscapes");
 
   let showPomodoro = $state(false);
-  let identitySlotElement = $state<HTMLElement | null>(null);
-  provideMobileIdentitySlot({ get target() { return identitySlotElement; } });
   let showSettings = $state(false);
   let showQuickNotes = $state(false);
   let showMusic = $state(false);
@@ -146,8 +136,11 @@
   let stopQuickNoteReminderWatch: (() => void) | null = null;
   let quickNotesTrashPurge = $state.raw<QuickNotesTrashPurgeRuntime | null>(null);
   let quickNotesTrashPurgeLoad: Promise<void> | null = null;
-  let showTabs = $state(false);
-  let TabsPanelSurface = $state<TabsPanelComponent | null>(null);
+  let tabSwitcherIntent = $state<MobileTabSwitcherIntent | null>(null);
+  let TabSwitcherSurface = $state<TabSwitcherComponent | null>(null);
+  let SearchFieldSurface = $state<MobileSearchFieldComponent | null>(null);
+  let TabIconSurface = $state<MobileTabIconComponent | null>(null);
+  let searchFieldFailure = $state<string | null>(null);
   let markBackendReady = (): void => undefined;
   /** Settles once the database is ready, so restoring a tab never loads a store before it. */
   const backendReadyOnce = new Promise<void>((resolve) => {
@@ -157,21 +150,16 @@
   const workspaceTabs = getWorkspaceTabs();
   workspaceTabs.connect({
     adapter: createDeferredWorkspaceLocationAdapter(loadWorkspaceLocationAdapter),
-    // The tabs panel offers no close on the only tab, and Back from the first tab leaves the app.
+    // Closing every tab leaves a new tab, as a phone browser does, and Back from the first tab leaves the app.
     requestWindowClose: () => undefined,
+    emptyWindow: "new-tab",
   });
 
-  const navigationPresentation = $derived(
-    mobileNavigationPresentation(viewport.layoutWidth),
-  );
-  const useNavigationRail = $derived(navigationPresentation === "rail");
-  const bottomNavigationVisible = $derived(!useNavigationRail && !viewport.bottomChromeCovered);
   const suspendInfo = $derived(pomodoro.suspendedAway);
   const suspendDecisionOpen = $derived(suspendInfo !== null);
   const modalOpen = $derived(
     showSettings || showQuickNotes || showMusic || suspendDecisionOpen,
   );
-  const CalendarIcon = workspaceTabKindIcon("calendar");
   const currentTitle = $derived(t(`titleBar.tab.${nav.current}`));
   /** Workspace shown for the current tab; the Projects tab can host the selected project's Notes or Chat. */
   const workspaceSurface = $derived(mobileWorkspaceSurface(nav.current, projectHostingState(nav.current)));
@@ -179,6 +167,8 @@
   const currentDeferredSurface = $derived(
     workspaceSurface === "calendar" ? null : workspaceSurface,
   );
+  /** A new tab not yet pointed anywhere, shown as an empty page under the address bar. */
+  const blankTab = $derived(workspaceTabs.activeTab ? workspaceTabs.activeTab.location === null : false);
   const firstTabActive = $derived(workspaceTabs.activeTabId === workspaceTabs.tabs[0]?.id);
   const shouldInterceptSystemBack = $derived(
     androidSystemBackAvailable && (nestedRouteOpen
@@ -232,26 +222,45 @@
   }
 
   /**
-   * Opens the tabs panel once its chunk loads, or closes it when it is open; a failed load leaves the bar as it was,
-   * so a tap retries.
+   * Opens the tab switcher the way `intent` asks once its chunk loads; a failed load leaves the bar as it was, so a
+   * tap retries.
    */
-  function toggleTabs(): void {
-    if (showTabs) {
-      showTabs = false;
+  function openTabs(intent: MobileTabSwitcherIntent): void {
+    closePomodoro();
+    if (TabSwitcherSurface) {
+      tabSwitcherIntent = intent;
       return;
     }
-    if (TabsPanelSurface) {
-      showTabs = true;
-      return;
-    }
-    import("$lib/components/mobile/MobileTabsPanel.svelte")
+    import("$lib/components/mobile/MobileTabSwitcher.svelte")
       .then((module) => {
         if (mobileAppDisposed) return;
-        TabsPanelSurface = module.default;
-        showTabs = true;
+        TabSwitcherSurface = module.default;
+        tabSwitcherIntent = intent;
       })
       .catch((error: unknown) => {
-        console.error("Failed to load the tabs panel", error);
+        console.error("Failed to load the tab switcher", error);
+      });
+  }
+
+  /**
+   * Loads the address field and the tab icon with project icons once the database is ready, since they read the
+   * Projects, Notes, and Chat stores.
+   */
+  function loadSearchField(): void {
+    searchFieldFailure = null;
+    void backendReadyOnce
+      .then(() => Promise.all([
+        import("$lib/components/workspace-tabs/WorkspaceSearchTab.svelte"),
+        import("$lib/components/workspace-tabs/WorkspaceTabIcon.svelte"),
+      ]))
+      .then(([searchModule, iconModule]) => {
+        if (mobileAppDisposed) return;
+        SearchFieldSurface = searchModule.default;
+        TabIconSurface = iconModule.default;
+      })
+      .catch((error: unknown) => {
+        console.error("Failed to load the search field", error);
+        searchFieldFailure = t("common.viewLoadFailed", t("titleBar.search.label"));
       });
   }
 
@@ -748,21 +757,9 @@
     revealFocusedTextEntry(document, viewport.visibleBottom);
   });
 
-  // The keyboard slides over the bottom tab bar before the page follows it, so content never drops below the bar.
-  $effect(() => {
-    const declared = Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--mobile-bottom-nav-h"));
-    setKeyboardBottomChrome(useNavigationRail || !Number.isFinite(declared) ? 0 : declared * zoom.level);
-    return () => setKeyboardBottomChrome(0);
-  });
-
-  $effect(() => {
-    const root = document.documentElement;
-    root.style.setProperty("--mobile-bottom-chrome-h", bottomNavigationVisible ? "var(--mobile-bottom-nav-h)" : "0px");
-    return () => root.style.removeProperty("--mobile-bottom-chrome-h");
-  });
-
   onMount(() => {
     mobileAppDisposed = false;
+    loadSearchField();
     const detachPersistenceLifecycle = persistenceLifecycle.attach();
     let schedulerResume: Promise<void> | null = null;
     const syncNestedRoute = (): void => {
@@ -906,22 +903,6 @@
   {/if}
 {/snippet}
 
-{#snippet tabBar(presentation: MobileNavigationPresentation)}
-  <MobileNavigation
-    tabs={workspaceTabs.tabs}
-    activeTabId={workspaceTabs.activeTabId}
-    tabsOpen={showTabs}
-    {presentation}
-    onSelect={(tabId) => workspaceTabs.activate(tabId)}
-    onMove={(tabId, targetId, placement) => workspaceTabs.move(tabId, targetId, placement)}
-    onOpenTabs={toggleTabs}
-  />
-{/snippet}
-
-{#snippet calendarIdentityIcon()}
-  <CalendarIcon size={COMPACT_IDENTITY_ICON_SIZE} strokeWidth={COMPACT_IDENTITY_ICON_STROKE_WIDTH} />
-{/snippet}
-
 {#snippet loadingRing()}
   <svg
     viewBox="0 0 48 48"
@@ -1001,11 +982,13 @@
       pomodoroOpen={showPomodoro}
       {PomodoroMenuSurface}
       {SyncDevicesControlSurface}
-      quickNotesOpen={showQuickNotes}
       quickNotesDisabled={!backendReady}
-      musicOpen={showMusic}
       musicDisabled={!backendReady}
       musicVisible={musicAvailable}
+      {SearchFieldSurface}
+      {TabIconSurface}
+      {searchFieldFailure}
+      onRetrySearchField={loadSearchField}
       onTogglePomodoro={() => {
         if (showPomodoro) closePomodoro();
         else openPomodoro();
@@ -1015,18 +998,13 @@
       onOpenMusic={openMusic}
       onOpenSettings={openSettings}
       onOpenHelp={openOnboardingReplay}
-      bind:identityTarget={identitySlotElement}
-      identityLabel={nav.current === "calendar" ? currentTitle : null}
-      identityIcon={nav.current === "calendar" ? calendarIdentityIcon : undefined}
+      onOpenTabs={openTabs}
     />
     {/if}
 
-    <div class="flex min-h-0 flex-1 overflow-hidden">
-      {#if useNavigationRail}
-        {@render tabBar("rail")}
-      {/if}
-
-      <main class="relative min-h-0 min-w-0 flex-1 overflow-hidden" style="background-color: var(--cal-bg);">
+    <main class="relative min-h-0 min-w-0 flex-1 overflow-hidden" style="background-color: var(--cal-bg);">
+      <!-- A new tab shows an empty page over the last place, which stays mounted so leaving the new tab is instant. -->
+      <div class="h-full" inert={blankTab} aria-hidden={blankTab ? "true" : undefined}>
         {#if loadError}
           <div class="flex h-full p-6">
             <Notice
@@ -1055,15 +1033,16 @@
             {@render loadingRing()}
           </div>
         {/if}
-        {#if showTabs && TabsPanelSurface}
-          <TabsPanelSurface tabs={workspaceTabs} onClose={() => { showTabs = false; }} />
-        {/if}
-      </main>
-    </div>
-    {#if bottomNavigationVisible}
-      {@render tabBar("bottom")}
-    {/if}
+      </div>
+      {#if blankTab}
+        <div class="absolute inset-0" style="background-color: var(--cal-bg);" data-mobile-new-tab-page></div>
+      {/if}
+    </main>
   </div>
+
+  {#if TabSwitcherSurface && tabSwitcherIntent}
+    <TabSwitcherSurface tabs={workspaceTabs} intent={tabSwitcherIntent} onClose={() => { tabSwitcherIntent = null; }} />
+  {/if}
 
   {#if MusicPlaybackHostSurface}
     <MusicPlaybackHostSurface />

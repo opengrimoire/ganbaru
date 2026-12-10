@@ -192,7 +192,7 @@ export const PROJECTS_BEATS = {
   /** Save settings saves the defaults and turns back to its idle color, and the close button then closes the panel. */
   settingsSaveTap: 29480,
   settingsCloseTap: 30880,
-  /** A click on the Calendar's tab, or a tap on it in the phone's tab bar, and the list gives way to the Calendar. */
+  /** A click on the Calendar's tab, or a switch to it from the phone's tab count, and the list gives way to the Calendar. */
   calendarTap: 31980,
   calendarIn: 32280,
   /** A press drags an event out over the empty hour, and letting go opens the event panel on it. */
@@ -623,18 +623,18 @@ export const PROJECTS_CURSOR: WelcomeCursorScript = [
   cursorClick("panel-save", B.eventSaveTap),
 ];
 
-/** The name the phone's touch finds the Calendar's tab in the tab bar by. */
-export const PROJECTS_PHONE_CALENDAR_TAB_TARGET = "phone-tab-calendar";
+/** The name the phone's touch finds the top bar's tab count by, which it taps to switch to the Calendar's tab. */
+export const PROJECTS_PHONE_TABS_TARGET = "phone-tabs";
 
 /**
  * The phone's touch, which moves, rests, and presses as the desktop pointer does: it goes through the settings, out of
- * view at the keyboard while the event name is typed, taps the Calendar's tab in the tab bar, drags the event out, and
+ * view at the keyboard while the event name is typed, switches to the Calendar's tab from the tab count, drags the event out, and
  * once the event sheet has risen taps the project trigger, the Personal group, and Novel, and saves the event from the
  * sheet at its peek.
  */
 export const PROJECTS_TOUCH: WelcomeCursorScript = [
   ...SETTINGS_TOUCH_STOPS,
-  cursorClick(PROJECTS_PHONE_CALENDAR_TAB_TARGET, B.calendarTap),
+  cursorClick(PROJECTS_PHONE_TABS_TARGET, B.calendarTap),
   ...CREATE_STOPS,
   cursorClick("panel-project", B.projectTap, { after: B.panelOpen + FILM_SHEET_RISE_MS }),
   cursorClick("panel-group", B.groupTap, { after: B.projectTap, anchor: [0.4, 0.5] }),

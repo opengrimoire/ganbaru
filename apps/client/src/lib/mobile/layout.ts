@@ -1,5 +1,3 @@
-export const MOBILE_NAVIGATION_RAIL_MIN_WIDTH = 600;
-
 /** The widest the phone's Music panel grows. */
 export const MOBILE_MUSIC_PANEL_MAX_WIDTH = 1000;
 /** The height of the Music player's header and controls around its media, in pixels. */
@@ -17,8 +15,6 @@ export function mobileMusicPlayerPanelHeight(panelWidth: number, playlistVisible
   const mediaHeight = panelWidth * MOBILE_MUSIC_MEDIA_HEIGHT_RATIO;
   return MOBILE_MUSIC_PLAYER_CHROME_HEIGHT + (playlistVisible ? mediaHeight / MOBILE_MUSIC_STACKED_MEDIA_SHARE : mediaHeight);
 }
-
-export type MobileNavigationPresentation = "bottom" | "rail";
 
 export interface MobileCenteredPanelGeometryInput {
   anchorLeft: number;
@@ -56,14 +52,6 @@ function clamp(value: number, minimum: number, maximum: number): number {
   return Math.min(Math.max(value, minimum), maximum);
 }
 
-/** Select primary navigation from stable layout width, independent of the input method. */
-export function mobileNavigationPresentation(
-  layoutWidth: number,
-): MobileNavigationPresentation {
-  return Number.isFinite(layoutWidth) && layoutWidth >= MOBILE_NAVIGATION_RAIL_MIN_WIDTH
-    ? "rail"
-    : "bottom";
-}
 
 /** Center a mobile floating panel on its trigger, then keep it inside the visible viewport. */
 export function mobileCenteredPanelGeometry({

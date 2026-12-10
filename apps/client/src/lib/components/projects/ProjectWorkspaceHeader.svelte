@@ -347,13 +347,14 @@
     class={cn(
       "relative",
       mobileLayout
-        ? "min-w-0 flex-1 overflow-hidden"
+        ? "flex min-w-0 flex-1 items-center gap-1 overflow-hidden"
         : "min-w-36 shrink-0 min-[760px]:max-w-md",
     )}
   >
     {#if mobileLayout}
       <MobileContextSwitcher
         bind:triggerElement={projectTriggerElement}
+        class="max-w-1/2 shrink-0"
         title={selectedProject.name}
         expanded={projectNavigatorOpen}
         onclick={() => toggleProjectNavigator(projectCrumbMode, projectTriggerElement)}
@@ -367,7 +368,7 @@
           />
         {/snippet}
       </MobileContextSwitcher>
-      <div class="flex h-12 min-w-0 items-center">
+      <div class="flex h-12 min-w-0 flex-1 items-center">
         <ProjectMobileViewSwitcher projectId={selectedProject.id} {onSelectView} />
       </div>
     {:else}

@@ -496,6 +496,7 @@
 {#snippet mobileHeader()}
   <MobileContextSwitcher
     bind:triggerElement={contextSwitcherElement}
+    class="max-w-1/2 shrink-0"
     title={selectedProject?.name ?? t("notes.title")}
     expanded={navigatorOpen}
     onclick={toggleMobileContextNavigator}
@@ -518,7 +519,7 @@
       {/if}
     {/snippet}
   </MobileContextSwitcher>
-  <div class="flex h-12 min-w-0 max-w-full items-center gap-0 text-identity font-medium">
+  <div class="flex h-12 min-w-0 flex-1 items-center gap-0 text-identity font-medium">
     {#if (selectedPageTitle || databaseSelected) && onOpenExplorer}
       <button
         type="button"
@@ -659,9 +660,11 @@
     bind:this={notesIdentityElement}
     class={cn(
       "relative",
-      mobileLayout || databaseSelected
-        ? "min-w-0 flex-1 overflow-hidden"
-        : "min-w-36 min-[760px]:max-w-xl",
+      mobileLayout
+        ? "flex min-w-0 flex-1 items-center gap-1 overflow-hidden"
+        : databaseSelected
+          ? "min-w-0 flex-1 overflow-hidden"
+          : "min-w-36 min-[760px]:max-w-xl",
     )}
   >
     {#if mobileLayout}

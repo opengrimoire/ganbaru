@@ -20,6 +20,7 @@ import {
   canAddWorkspaceTab,
   closeWorkspaceTab,
   closeWorkspaceTabs,
+  closeWorkspaceTabsToNewTab,
   createWorkspaceTabGroup,
   duplicateWorkspaceTab,
   editWorkspaceTabGroup,
@@ -34,6 +35,7 @@ import {
   insertWorkspaceTab,
   kindLocation,
   moveWorkspaceTab,
+  placeWorkspaceTabs,
   normalizeWorkspaceTabs,
   newTabLocation,
   parseClosedWorkspaceTabs,
@@ -63,6 +65,7 @@ import {
   type WorkspaceTabInsertPosition,
   type WorkspaceTabLocation,
   type WorkspaceTabPlacement,
+  type WorkspaceTabsPlace,
   type WorkspaceTabGroup,
   type WorkspaceTabSplit,
   type WorkspaceTabsState,
@@ -106,6 +109,11 @@ export interface WorkspaceTabsConnection {
   flushPendingEdits?(): Promise<void>;
   /** Ask to close this window, which closes the app when it is the last one open. */
   requestWindowClose(): void;
+  /**
+   * What closing every tab does: close the window, the default, or leave a new tab, as on a phone where the app
+   * has one window that stays open.
+   */
+  emptyWindow?: "close" | "new-tab";
 }
 
 export type WorkspaceTabDetachBlock = "unsupported" | "last-tab";
@@ -776,18 +784,29 @@ function setPinned(id: string, pinned: boolean): void {
   if (partnerTab()?.id !== previousPartner) void restoreActive();
 }
 
-/** Put a tab, with its split partner, in a new group of the next unused color. Returns the group's id. */
-function createGroup(id: string, title = ""): string | null {
+/**
+ * Put tabs, with their split partners, in a new group, by default of the next unused color. The group sits where the
+ * first of them was. Returns the group's id, or null when no tab was grouped.
+ */
+function createGroup(
+  ids: string | readonly string[],
+  title = "",
+  color: WorkspaceTabGroup["color"] = nextWorkspaceTabGroupColor(tabsState.groups),
+): string | null {
   if (!connection) return null;
-  const group = { id: createTabId(), title, color: nextWorkspaceTabGroupColor(tabsState.groups) };
-  return setState(createWorkspaceTabGroup(tabsState, [id], group)) ? group.id : null;
+  const group = { id: createTabId(), title, color };
+  return setState(createWorkspaceTabGroup(tabsState, typeof ids === "string" ? [ids] : ids, group)) ? group.id : null;
 }
 
-/** Close several tabs; closing every tab asks to close this window. */
+/** Close several tabs; closing every tab asks to close this window, or leaves a new tab where the host keeps one. */
 function closeMany(ids: readonly string[]): void {
   const host = connection;
   if (!host || ids.length === 0) return;
   syncClosed();
+  if (host.emptyWindow === "new-tab") {
+    commitState(closeWorkspaceTabsToNewTab(recordShownTabs(), ids, createWorkspaceTab(createTabId(), null)));
+    return;
+  }
   const next = closeWorkspaceTabs(recordShownTabs(), ids);
   if (next === null) host.requestWindowClose();
   else commitState(next);
@@ -842,14 +861,16 @@ function openLocation(location: WorkspaceTabLocation, options: OpenWorkspaceLoca
   commitState(insertWorkspaceTab(tabsState, tab, "after-active"));
 }
 
-/** Close a tab. Closing the last one asks to close this window, which closes the app when it is the last. */
+/** Close a tab. Closing the last one asks to close this window, which closes the app when it is the last, or leaves a new tab where the host keeps one. */
 function close(id: string): void {
   const host = connection;
   if (!host) return;
   syncClosed();
   const next = closeWorkspaceTab(tabsState, id);
-  if (next === null) host.requestWindowClose();
-  else commitState(next);
+  if (next !== null) commitState(next);
+  else if (host.emptyWindow === "new-tab") {
+    commitState(closeWorkspaceTabsToNewTab(tabsState, [id], createWorkspaceTab(createTabId(), null)));
+  } else host.requestWindowClose();
 }
 
 function reopen(closedIndex = 0): void {
@@ -1240,6 +1261,10 @@ export function getWorkspaceTabs() {
     reopen,
     move(id: string, targetId: string, placement: WorkspaceTabPlacement): void {
       setState(moveWorkspaceTab(tabsState, id, targetId, placement));
+    },
+    /** Move tabs as one run beside others, taking the place's pinning and group, as the phone's tab grid does. */
+    place(ids: readonly string[], place: WorkspaceTabsPlace): void {
+      setState(placeWorkspaceTabs(tabsState, ids, place));
     },
     activateRelative(direction: -1 | 1): void {
       const id = relativeWorkspaceTabId(tabsState, direction);

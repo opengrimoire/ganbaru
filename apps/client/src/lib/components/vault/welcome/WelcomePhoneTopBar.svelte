@@ -1,30 +1,28 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
   import CalendarIcon from "@lucide/svelte/icons/calendar";
-  import ChevronDown from "@lucide/svelte/icons/chevron-down";
-  import Music from "@lucide/svelte/icons/eighth-notes";
+  import EllipsisVertical from "@lucide/svelte/icons/ellipsis-vertical";
   import Feather from "@lucide/svelte/icons/feather";
-  import RefreshCw from "@lucide/svelte/icons/refresh-cw";
-  import Settings from "@lucide/svelte/icons/settings";
-  import StickyNote from "@lucide/svelte/icons/sticky-note";
-  import PomodoroProgressRing from "$lib/components/pomodoro/PomodoroProgressRing.svelte";
+  import Plus from "@lucide/svelte/icons/plus";
   import { COMPACT_IDENTITY_ICON_SIZE, COMPACT_IDENTITY_ICON_STROKE_WIDTH } from "$lib/icon-sizing";
+  import { formatNumber } from "$lib/i18n/formatters";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { cn } from "$lib/utils";
   import { workspaceTabKindLabel } from "$lib/workspace-tabs/presentation";
 
   /**
-   * A phone welcome scene's top bar, drawn as the phone shell draws it: the label of what the tab shows, which is the
-   * Calendar's name or the Novel project's context switcher, then the Focus ring, the sync devices control, Quick notes, Music,
-   * and Settings. The label, the Focus ring, Quick notes, and Music are named `phone-identity`, `phone-ring`,
-   * `phone-quick-notes`, and `phone-music` for the
-   * scene's touch.
+   * A phone welcome scene's top bar, drawn as the phone shell draws it: the address of the open tab, which is the
+   * Calendar or a place in the Novel project, then the new tab button, the open tab count, and the menu that holds Focus,
+   * Quick notes, Music, sync, and Settings. The count carries `tabsCursor` for the
+   * scene's touch; the menu carries `menuCursor`, since a scene taps it to reach one of the menu's panels.
    */
   let {
     height,
     identity,
-    identityExpanded = false,
     identityOpacity = 1,
+    tabCount = 1,
+    tabsCursor,
+    menuCursor,
     ring,
     ringOpen = false,
     quickNotesOpen = false,
@@ -32,79 +30,65 @@
   }: {
     /** The bar's height in pixels. */
     height: number;
-    /** What the tab shows: the Calendar, or a place in the Novel project, which has a navigator to open. */
+    /** What the tab shows: the Calendar, or a place in the Novel project. */
     identity: "calendar" | "project";
-    /** Whether the project's navigator is open. */
-    identityExpanded?: boolean;
-    /** How far the label shows, from 0 to 1, as one tab gives way to another. */
+    /** How far the address shows, from 0 to 1, as one tab gives way to another. */
     identityOpacity?: number;
-    /** The Focus ring, when the scene runs Focus; an idle ring otherwise. */
+    /** How many tabs the count shows. */
+    tabCount?: number;
+    /** The touch name of the tab count, when the scene taps it. */
+    tabsCursor?: string;
+    /** The touch name of the menu button, when the scene taps it. */
+    menuCursor?: string;
+    /** The running Focus ring, drawn as the menu button's badge. */
     ring?: Snippet;
-    /** Whether the Focus ring's menu is open. */
+    /** Whether the Focus menu is open from the bar's menu. */
     ringOpen?: boolean;
     quickNotesOpen?: boolean;
     musicOpen?: boolean;
   } = $props();
 
-  const { t } = getLocalization();
+  const localization = getLocalization();
+  const { t } = localization;
 
-  /** The top bar's utility icon size and stroke, as the phone shell draws them. */
-  const UTILITY_ICON_SIZE = 19;
-  const UTILITY_STROKE_WIDTH = 1.8;
-  /** The Focus ring's size in the phone's top bar. */
-  const RING_SIZE = 20;
-  const UTILITY_BUTTON_CLASS = "flex h-full w-(--mobile-chrome-column) shrink-0 items-center justify-center text-muted-foreground";
-  const UTILITY_ICON_CLASS = "relative grid size-(--mobile-chrome-highlight) place-items-center rounded-full";
+  /** The top bar's icon size and stroke, as the phone shell draws them. */
+  const ICON_SIZE = 20;
+  const ICON_STROKE_WIDTH = 1.8;
+  const BUTTON_CLASS = "grid size-10 shrink-0 place-items-center rounded-full text-muted-foreground";
+  const menuOpen = $derived(ringOpen || quickNotesOpen || musicOpen);
 </script>
 
-{#snippet utility(icon: typeof Settings, open: boolean, cursor?: string)}
-  {@const Icon = icon}
-  <span class={cn(UTILITY_BUTTON_CLASS, open && "text-foreground")}>
-    <span data-cursor={cursor} class={cn(UTILITY_ICON_CLASS, open && "bg-accent/70")}><Icon size={UTILITY_ICON_SIZE} strokeWidth={UTILITY_STROKE_WIDTH} /></span>
+<div class="flex shrink-0 items-center gap-0.5 bg-(--cal-bg) pr-1 pl-2 text-foreground" style:height={`${height}px`}>
+  <span
+    class="flex h-9 min-w-0 flex-1 items-center gap-2 rounded-full bg-accent/55 px-3 text-sm"
+    style:opacity={identityOpacity < 1 ? identityOpacity : undefined}
+  >
+    <span class="grid size-5 shrink-0 place-items-center">
+      {#if identity === "calendar"}
+        <CalendarIcon size={COMPACT_IDENTITY_ICON_SIZE} strokeWidth={COMPACT_IDENTITY_ICON_STROKE_WIDTH} />
+      {:else}
+        <Feather size={COMPACT_IDENTITY_ICON_SIZE} strokeWidth={COMPACT_IDENTITY_ICON_STROKE_WIDTH} />
+      {/if}
+    </span>
+    <span class="min-w-0 truncate">{identity === "calendar" ? workspaceTabKindLabel("calendar", t) : t("vaultSetup.projects.project")}</span>
   </span>
-{/snippet}
-
-<div class="flex shrink-0 items-center justify-between gap-1 bg-(--cal-bg) pr-(--mobile-chrome-inset) pl-2 text-foreground" style:height={`${height}px`}>
-  <span class="flex h-full min-w-0 flex-1 items-center">
+  <span class={BUTTON_CLASS}><Plus size={ICON_SIZE} strokeWidth={ICON_STROKE_WIDTH} /></span>
+  <span class={BUTTON_CLASS}>
     <span
-      data-cursor="phone-identity"
-      class={cn(
-        "relative flex h-9 max-w-full min-w-0 items-center gap-2 rounded-full pr-2.5 pl-2 text-identity font-medium",
-        identityExpanded ? "bg-accent" : "bg-accent/55",
-      )}
-      style:opacity={identityOpacity < 1 ? identityOpacity : undefined}
+      data-cursor={tabsCursor}
+      class="grid size-5.5 place-items-center rounded-md border-2 border-current text-[0.6875rem] leading-none font-semibold text-foreground tabular-nums"
     >
-      <span class="grid size-5 shrink-0 place-items-center">
-        {#if identity === "calendar"}
-          <CalendarIcon size={COMPACT_IDENTITY_ICON_SIZE} strokeWidth={COMPACT_IDENTITY_ICON_STROKE_WIDTH} />
-        {:else}
-          <Feather size={COMPACT_IDENTITY_ICON_SIZE} strokeWidth={COMPACT_IDENTITY_ICON_STROKE_WIDTH} />
-        {/if}
-      </span>
-      <span class="min-w-0 truncate">{identity === "calendar" ? workspaceTabKindLabel("calendar", t) : t("vaultSetup.projects.project")}</span>
-      {#if identity === "project"}<ChevronDown size={16} class="shrink-0 text-muted-foreground" />{/if}
+      {formatNumber(localization.locale, tabCount)}
     </span>
   </span>
-  <span class="flex h-full shrink-0 items-center">
-    <span class={cn(UTILITY_BUTTON_CLASS, ringOpen && "text-foreground")}>
-      <span data-cursor="phone-ring" class={cn(UTILITY_ICON_CLASS, ringOpen && "bg-accent/70")}>
-        {#if ring}
-          {@render ring()}
-        {:else}
-          <PomodoroProgressRing
-            active={false}
-            remainingSeconds={0}
-            totalSeconds={0}
-            size={RING_SIZE}
-            trackClass="stroke-muted-foreground/35"
-            progressClass="text-foreground/76 stroke-foreground/76"
-          />
-        {/if}
-      </span>
+  <span class={cn(BUTTON_CLASS, menuOpen && "bg-accent/70 text-foreground")}>
+    <span data-cursor={menuCursor} class="relative grid size-8 place-items-center">
+      <EllipsisVertical size={ICON_SIZE} strokeWidth={ICON_STROKE_WIDTH} />
+      {#if ring}
+        <span class="absolute -top-0.5 -right-0.5 grid size-3.5 place-items-center overflow-hidden rounded-full bg-(--cal-bg)">
+          <span class="scale-[0.6]">{@render ring()}</span>
+        </span>
+      {/if}
     </span>
-    {@render utility(RefreshCw, false)}
-    {@render utility(StickyNote, quickNotesOpen, "phone-quick-notes")}
-    {@render utility(Music, musicOpen, "phone-music")}
-    {@render utility(Settings, false)}
   </span>
 </div>

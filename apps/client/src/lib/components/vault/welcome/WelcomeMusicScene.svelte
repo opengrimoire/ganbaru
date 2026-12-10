@@ -92,6 +92,7 @@
     MUSIC_TOUCH_SCRIPT,
     MUSIC_EVENT,
     MUSIC_PLAYLISTS,
+    MUSIC_PHONE_BUTTON_TARGET,
     MUSIC_TITLE_BUTTON_TARGET,
     musicPlayerPanelPage,
     musicClock,
@@ -641,6 +642,7 @@
         identity="calendar"
         ring={phoneRing}
         musicOpen={panelPage !== null}
+        menuCursor={MUSIC_PHONE_BUTTON_TARGET}
       />
     {:else}
       <!-- The title bar's Calendar tab and utilities, with its Focus ring running with Focus and Music open while its panel is. -->

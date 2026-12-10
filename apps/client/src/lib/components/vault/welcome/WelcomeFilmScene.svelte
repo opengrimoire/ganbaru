@@ -569,7 +569,7 @@
   >
     {#if mobileShell}
       <!-- The phone's top bar, labelled with the Calendar, with its Focus ring lit while its menu is open. -->
-      <WelcomePhoneTopBar height={TOP_BAR_H} identity="calendar" ringOpen={ringMenuOpen}>
+      <WelcomePhoneTopBar height={TOP_BAR_H} identity="calendar" ringOpen={ringMenuOpen} menuCursor="phone-ring">
         {#snippet ring()}
           <PomodoroProgressRing
             active={focusing}

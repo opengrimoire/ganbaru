@@ -1,3 +1,13 @@
+<script lang="ts" module>
+  /** What the sync trigger shows, for a host that offers sync from its own menu instead of the trigger. */
+  export interface SyncTriggerSummary {
+    label: string;
+    /** Sync is halted or reaches no other device. */
+    offline: boolean;
+    warning: boolean;
+  }
+</script>
+
 <script lang="ts">
   import RefreshCw from "@lucide/svelte/icons/refresh-cw";
   import RefreshCwOff from "@lucide/svelte/icons/refresh-cw-off";
@@ -49,10 +59,15 @@
     platform,
     presentation,
     onOpened,
+    showTrigger = true,
+    summary = $bindable(),
   }: {
     platform: "desktop" | "android";
     presentation: "desktop" | "mobile";
     onOpened?: () => void;
+    /** Whether the control shows its own trigger; without it the host opens the panel with `openFrom`. */
+    showTrigger?: boolean;
+    summary?: SyncTriggerSummary;
   } = $props();
 
   const { t } = getLocalization();
@@ -91,6 +106,22 @@
     mobileAddDeviceLoad?.status === "failed" ? t("syncDevices.unknownError") : null,
   );
   let triggerElement = $state<HTMLButtonElement | null>(null);
+  /** Where a host without the trigger asked to open the panel from. */
+  let hostAnchor: HTMLElement | null = null;
+
+  function anchorElement(): HTMLElement | null {
+    return showTrigger ? triggerElement : hostAnchor;
+  }
+
+  /** Open the panel below `anchor`, for a host that offers sync from its own menu. */
+  export function openFrom(anchor: HTMLElement): void {
+    hostAnchor = anchor;
+    openPanel();
+  }
+
+  $effect(() => {
+    summary = { label: triggerLabel, offline: halt !== null || unreachable, warning: hasWarnings };
+  });
   let mobilePanelStyle = $state("");
 
   const mobileAddDevice = $derived(
@@ -156,8 +187,9 @@
   }
 
   function updateMobilePanelPosition(): void {
-    if (presentation !== "mobile" || !triggerElement) return;
-    const triggerRect = triggerElement.getBoundingClientRect();
+    const anchor = anchorElement();
+    if (presentation !== "mobile" || !anchor) return;
+    const triggerRect = anchor.getBoundingClientRect();
     const visualViewport = window.visualViewport;
     const viewportOffsetLeft = visualViewport?.offsetLeft ?? 0;
     const viewportOffsetTop = visualViewport?.offsetTop ?? 0;
@@ -268,7 +300,8 @@
   });
 </script>
 
-<div class={cn("relative shrink-0", presentation === "mobile" && "h-full min-w-0")}>
+<div class={cn(showTrigger ? "relative shrink-0" : "contents", showTrigger && presentation === "mobile" && "h-full min-w-0")}>
+  {#if showTrigger}
   <button
     bind:this={triggerElement}
     type="button"
@@ -307,6 +340,7 @@
       {/if}
     </span>
   </button>
+  {/if}
 
   {#if mobileAddDevice}
     <div

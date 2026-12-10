@@ -89,6 +89,7 @@
     QUICK_NOTES_IDEA_TAG,
     QUICK_NOTES_JOURNAL_NOTE,
     QUICK_NOTES_OTHER_NOTES,
+    QUICK_NOTES_PHONE_BUTTON_TARGET,
     QUICK_NOTES_PINNED_NOTE,
     QUICK_NOTES_RECORDED_MS,
     QUICK_NOTES_REFERENCE_PHOTOS,
@@ -736,7 +737,7 @@
   >
     {#if mobileShell}
       <!-- The phone's top bar on the Calendar, with Quick notes open while the sheet shows. -->
-      <WelcomePhoneTopBar height={TOP_BAR_H} identity="calendar" quickNotesOpen={panelShown} />
+      <WelcomePhoneTopBar height={TOP_BAR_H} identity="calendar" quickNotesOpen={panelShown} menuCursor={QUICK_NOTES_PHONE_BUTTON_TARGET} />
     {:else}
       <!-- The title bar on the Calendar, with Quick notes open while the panel shows. -->
       <WelcomeTitleBar

@@ -2,7 +2,6 @@
   import type { Snippet } from "svelte";
   import ChevronDown from "@lucide/svelte/icons/chevron-down";
   import { getLocalization } from "$lib/i18n/translator.svelte";
-  import { getMobileIdentitySlot, mobileIdentityPortal } from "$lib/mobile/identity-slot";
   import { cn } from "$lib/utils";
 
   let {
@@ -23,11 +22,10 @@
   } = $props();
 
   const { t } = getLocalization();
-  const identitySlot = getMobileIdentitySlot();
 </script>
 
-<!-- The phone top bar shows one context switcher for the active destination; it opens that destination's navigator. -->
-<div use:mobileIdentityPortal={identitySlot?.target ?? null} class={cn("flex h-full min-w-0 max-w-full items-center", className)}>
+<!-- The workspace header shows one context switcher for the active destination; it opens that destination's navigator. -->
+<div class={cn("flex h-full min-w-0 max-w-full items-center", className)}>
   <button
     bind:this={triggerElement}
     type="button"

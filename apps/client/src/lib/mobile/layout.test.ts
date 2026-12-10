@@ -1,9 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
-  MOBILE_NAVIGATION_RAIL_MIN_WIDTH,
   mobileCenteredPanelGeometry,
   mobileMusicPlayerPanelHeight,
-  mobileNavigationPresentation,
   mobileTopBarPanelGeometry,
 } from "./layout";
 
@@ -21,22 +19,6 @@ describe("mobileMusicPlayerPanelHeight", () => {
     const withPlaylist = mobileMusicPlayerPanelHeight(320, true);
     expect(withPlaylist).toBeGreaterThan(mobileMusicPlayerPanelHeight(320));
     expect(180 / (withPlaylist - 132)).toBeCloseTo(0.65);
-  });
-});
-
-describe("mobileNavigationPresentation", () => {
-  it("keeps compact Android navigation in the bottom tab bar", () => {
-    expect(mobileNavigationPresentation(MOBILE_NAVIGATION_RAIL_MIN_WIDTH - 1)).toBe("bottom");
-  });
-
-  it("uses a rail from the Android medium-width boundary", () => {
-    expect(mobileNavigationPresentation(MOBILE_NAVIGATION_RAIL_MIN_WIDTH)).toBe("rail");
-    expect(mobileNavigationPresentation(840)).toBe("rail");
-  });
-
-  it("falls back safely for invalid measurements", () => {
-    expect(mobileNavigationPresentation(Number.NaN)).toBe("bottom");
-    expect(mobileNavigationPresentation(Number.POSITIVE_INFINITY)).toBe("bottom");
   });
 });
 

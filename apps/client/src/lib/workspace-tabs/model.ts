@@ -439,6 +439,42 @@ export function moveWorkspaceTab(
   return normalizeWorkspaceTabs({ ...state, tabs });
 }
 
+/** Where a run of tabs lands: before or after other tabs, and the pinning and group it takes there. */
+export interface WorkspaceTabsPlace {
+  anchorIds: readonly string[];
+  placement: WorkspaceTabPlacement;
+  pinned: boolean;
+  groupId: string | null;
+}
+
+/**
+ * Move `ids`, with their split partners, as one run before the first of `place.anchorIds` or after the last of them,
+ * giving them the place's pinning and group. A phone's tab grid uses it to drop a tab beside a whole group without
+ * joining it, or to move a group's tabs together. Returns the same state when nothing moves.
+ */
+export function placeWorkspaceTabs(
+  state: WorkspaceTabsState,
+  ids: readonly string[],
+  place: WorkspaceTabsPlace,
+): WorkspaceTabsState {
+  const moving = new Set(ids.flatMap((id) => tabBlockIds(state, id)));
+  const anchors = state.tabs.filter((tab) => place.anchorIds.includes(tab.id) && !moving.has(tab.id));
+  if (moving.size === 0 || anchors.length === 0) return state;
+  const anchorId = place.placement === "before" ? anchors[0].id : anchors[anchors.length - 1].id;
+  const run = state.tabs
+    .filter((tab) => moving.has(tab.id))
+    .map((tab) => (
+      tab.pinned === place.pinned && tab.groupId === place.groupId
+        ? tab
+        : { ...tab, pinned: place.pinned, groupId: place.groupId }
+    ));
+  const tabs = state.tabs.filter((tab) => !moving.has(tab.id));
+  const anchorIndex = tabs.findIndex((tab) => tab.id === anchorId);
+  tabs.splice(place.placement === "before" ? anchorIndex : anchorIndex + 1, 0, ...run);
+  if (tabs.every((tab, index) => tab === state.tabs[index])) return state;
+  return normalizeWorkspaceTabs({ ...state, tabs });
+}
+
 /**
  * Show `addedId` beside `currentId` and keep `currentId` active. A tab already in a split leaves it first. When
  * `currentId` is in a split, `addedId` takes its partner's side, keeping the layout, and the partner stays in the
@@ -694,6 +730,21 @@ export function closeWorkspaceTabs(state: WorkspaceTabsState, ids: readonly stri
     if (closed) next = closed;
   }
   return next;
+}
+
+/**
+ * Close tabs where closing every tab leaves `blank` in their place, as a phone browser does, so the window always
+ * has a tab. The closed tabs are remembered, so they can be reopened.
+ */
+export function closeWorkspaceTabsToNewTab(
+  state: WorkspaceTabsState,
+  ids: readonly string[],
+  blank: WorkspaceTab,
+): WorkspaceTabsState {
+  const closing = new Set(ids);
+  if (!state.tabs.every((tab) => closing.has(tab.id))) return closeWorkspaceTabs(state, ids) ?? state;
+  const withBlank = normalizeWorkspaceTabs({ ...state, tabs: [...state.tabs, blank], activeTabId: blank.id });
+  return closeWorkspaceTabs(withBlank, ids) ?? withBlank;
 }
 
 /** Reopen a remembered tab at its former position, the most recent one by default. */

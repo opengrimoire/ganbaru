@@ -32,10 +32,12 @@ import {
   unsplitWorkspaceTab,
   updateWorkspaceTab,
   closeWorkspaceTabs,
+  closeWorkspaceTabsToNewTab,
   createWorkspaceTabGroup,
   duplicateWorkspaceTab,
   editWorkspaceTabGroup,
   nextWorkspaceTabGroupColor,
+  placeWorkspaceTabs,
   setWorkspaceTabGroup,
   setWorkspaceTabPinned,
   ungroupWorkspaceTabGroup,
@@ -761,5 +763,68 @@ describe("closing several tabs", () => {
   it("returns null when every tab would close", () => {
     const current = state([tab("a", "calendar"), tab("b", "projects")]);
     expect(closeWorkspaceTabs(current, ["a", "b"])).toBeNull();
+  });
+
+  it("leaves a new tab in place of every closed tab and remembers them", () => {
+    const current = state([tab("a", "calendar"), tab("b", "projects")], "b");
+    const next = closeWorkspaceTabsToNewTab(current, ["a", "b"], createWorkspaceTab("new", null));
+    expect(ids(next)).toEqual(["new"]);
+    expect(next.activeTabId).toBe("new");
+    expect(next.tabs[0].location).toBeNull();
+    expect(next.closed.map((entry) => entry.location.kind)).toEqual(["calendar", "projects"]);
+  });
+
+  it("closes as usual while some tab stays open", () => {
+    const current = state([tab("a", "calendar"), tab("b", "projects")]);
+    const next = closeWorkspaceTabsToNewTab(current, ["b"], createWorkspaceTab("new", null));
+    expect(ids(next)).toEqual(["a"]);
+  });
+});
+
+describe("placing runs of tabs", () => {
+  const group = { id: "g", title: "Work", color: WORKSPACE_TAB_GROUP_COLORS[0] };
+  const grouped = (): WorkspaceTabsState => ({
+    ...state([
+      tab("pin", "calendar", { pinned: true }),
+      tab("a", "projects"),
+      tab("g1", "notes", { groupId: "g" }),
+      tab("g2", "chat", { groupId: "g" }),
+      tab("b", "projects"),
+    ]),
+    groups: [group],
+  });
+
+  it("drops a tab beside a whole group without joining it", () => {
+    const next = placeWorkspaceTabs(grouped(), ["b"], { anchorIds: ["g1", "g2"], placement: "before", pinned: false, groupId: null });
+    expect(ids(next)).toEqual(["pin", "a", "b", "g1", "g2"]);
+    expect(next.tabs.find((entry) => entry.id === "b")?.groupId).toBeNull();
+  });
+
+  it("moves a group's tabs together and keeps their group", () => {
+    const next = placeWorkspaceTabs(grouped(), ["g1", "g2"], { anchorIds: ["b"], placement: "after", pinned: false, groupId: "g" });
+    expect(ids(next)).toEqual(["pin", "a", "b", "g1", "g2"]);
+    expect(next.groups).toEqual([group]);
+  });
+
+  it("pins a tab dropped beside a pinned tab and unpins one dropped among the others", () => {
+    const pinned = placeWorkspaceTabs(grouped(), ["a"], { anchorIds: ["pin"], placement: "after", pinned: true, groupId: null });
+    expect(ids(pinned)).toEqual(["pin", "a", "g1", "g2", "b"]);
+    expect(pinned.tabs.find((entry) => entry.id === "a")?.pinned).toBe(true);
+    const unpinned = placeWorkspaceTabs(grouped(), ["pin"], { anchorIds: ["b"], placement: "after", pinned: false, groupId: null });
+    expect(ids(unpinned)).toEqual(["a", "g1", "g2", "b", "pin"]);
+    expect(unpinned.tabs.find((entry) => entry.id === "pin")?.pinned).toBe(false);
+  });
+
+  it("keeps a group's last tab leaving it from leaving an empty group behind", () => {
+    const single: WorkspaceTabsState = { ...state([tab("a", "projects"), tab("g1", "notes", { groupId: "g" })]), groups: [group] };
+    const next = placeWorkspaceTabs(single, ["g1"], { anchorIds: ["a"], placement: "before", pinned: false, groupId: null });
+    expect(ids(next)).toEqual(["g1", "a"]);
+    expect(next.groups).toEqual([]);
+  });
+
+  it("returns the same state when nothing moves or the anchors are the moving tabs", () => {
+    const current = grouped();
+    expect(placeWorkspaceTabs(current, ["a"], { anchorIds: ["g1", "g2"], placement: "before", pinned: false, groupId: null })).toBe(current);
+    expect(placeWorkspaceTabs(current, ["a"], { anchorIds: ["a"], placement: "after", pinned: false, groupId: null })).toBe(current);
   });
 });

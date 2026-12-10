@@ -42,7 +42,7 @@
   import { cn } from "$lib/utils";
   import { activeVaultIdentity } from "$lib/vault/active-vault";
   import { workspaceTabFullLabel, workspaceTabKindIcon, workspaceTabKindLabel } from "$lib/workspace-tabs/presentation";
-  import WorkspaceTabIcon from "$lib/components/title-bar/WorkspaceTabIcon.svelte";
+  import WorkspaceTabIcon from "$lib/components/workspace-tabs/WorkspaceTabIcon.svelte";
 
   let {
     focusRequest,

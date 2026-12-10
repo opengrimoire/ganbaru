@@ -123,11 +123,10 @@ export const vaultSetup = {
     headline: "Write it down before it slips away",
     body: "Jot down notes, sketches, and voice recordings in seconds, and sort them with tags.",
     sceneDescription:
-      "A short animation of Quick notes, opened from the Calendar, where a grocery list is pinned above notes tagged Ideas, Quotes, and Journal, and a new note about a dashboard layout is typed, tagged Ideas, given a rough wireframe sketch and a short voice recording, and placed first among the others before the panel closes.",
+      "A short animation of Quick notes, opened from the Calendar, where a grocery list is pinned above notes tagged Ideas, Quotes, and Journal, a new idea is typed, tagged Ideas, and given a rough wireframe sketch, and the Journal filter then shows only journal entries, where a new entry in the Journal color and background is titled with today's date and given a short voice recording before the panel closes.",
     sceneDescriptionTouch:
-      "A short animation of Quick notes, opened from the Calendar, where a grocery list is pinned above notes tagged Ideas, Quotes, and Journal, and a new note about a dashboard layout is typed, tagged Ideas, given a rough wireframe sketch and a short voice recording, and placed first among the others before the panel is swiped down.",
+      "A short animation of Quick notes, opened from the Calendar, where a grocery list is pinned above notes tagged Ideas, Quotes, and Journal, a new idea is typed, tagged Ideas, and given a rough wireframe sketch, and the Journal filter then shows only journal entries, where a new entry in the Journal color and background is titled with today's date and given a short voice recording before the panel is swiped down.",
     notes: {
-      journalToday: "Thoughts from the walk home",
       kidlin: "“If you can write down a problem clearly, you've already solved half of it”.\n- Kidlin's Law.",
       bakery: "A sourdough workshop for the neighbors on Sunday mornings",
       groceries: "Groceries for the week",
@@ -135,8 +134,9 @@ export const vaultSetup = {
       dentist: "Call the dentist before Friday",
       ego: "“The ability to feel despair: There is a path that you can only see when you give up on your journey toward your dream, and that path gives you new potential. Those who keep fighting despite their despair are given the power to achieve their dreams”.\n- Jinpachi Ego.",
       dashboard: "Dashboard layout: a sidebar, three stats on top, and a chart below",
+      journalEarlier: "Slept badly, but the morning run helped. Small steps.",
     },
-    checklist: { oatMilk: "Oat milk", coffee: "Coffee beans", lemons: "Lemons" },
+    checklist: { eggs: "Eggs", bread: "Bread", tomatoes: "Tomatoes" },
   },
   chat: {
     headline: "Bring in AI only when you want it",

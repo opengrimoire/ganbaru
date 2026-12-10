@@ -2,12 +2,14 @@
  * Timing for the welcome scene on Quick notes. It starts on the Calendar, whose Quick notes button opens the panel over
  * it, and the panel's notes already carry the default tags Ideas, Quotes, and Journal. The grocery list is pinned and
  * moves under a Pinned heading above the others, from the Pin action of its card with a pointer, and on a phone from the
- * selection bar that a touch hold on it brings up. "Take a note" then opens the editor, where the new note
- * is typed straight into its body and tagged Ideas from the editor's tag picker. A rough wireframe is sketched on it in the drawing
- * editor and a short voice recording added from the recorder: with a pointer from the editor's toolbar, and on a phone
- * from the add sheet of its bottom toolbar. Once the editor closes, the new note takes the first place among the
- * others. The panel then closes back to the Calendar: by the Quick notes button again with a pointer, and by a swipe
- * down on its grabber on a phone.
+ * selection bar that a touch hold on it brings up. "Take a note" then opens the editor, where an idea is typed straight
+ * into its body, tagged Ideas from the editor's tag picker, and given a rough wireframe sketched by hand in the drawing
+ * editor: with a pointer from the editor's toolbar, and on a phone from the add sheet of its bottom toolbar. Once the
+ * editor closes, the idea takes the first place among the others. The tag bar's Journal then filters the notes down to
+ * the journal entries and gives the composer the Journal tag's color and background, so "Take a note" now starts a
+ * journal entry in them. Today's date is typed as its title and a voice recording added from the recorder, and it takes
+ * the first place among the journal entries. The panel then closes back to the Calendar: by the Quick notes button
+ * again with a pointer, and by a swipe down on its grabber on a phone.
  */
 
 import type { EventColor } from "$lib/calendar/types";
@@ -45,49 +47,48 @@ export function quickNotesSceneTag(key: QuickNotesSceneTag): QuickNoteDefaultTag
 }
 
 /** The scene's notes, by the keys of their text. */
-export type QuickNotesSceneNote = "journalToday" | "kidlin" | "bakery" | "groceries" | "journalYesterday" | "dentist" | "ego";
+export type QuickNotesSceneNote = "kidlin" | "bakery" | "groceries" | "journalYesterday" | "dentist" | "ego" | "journalEarlier";
 
-/** The note the scene writes, by the key of its text. */
-export type QuickNotesSceneNewNote = "dashboard";
+/** The notes the scene writes: the idea, and today's journal entry. */
+export type QuickNotesSceneNewNote = "dashboard" | "journalToday";
 
 /** The items of the scene's checklist, by the keys of their text. */
-export type QuickNotesSceneChecklistItem = "oatMilk" | "coffee" | "lemons";
+export type QuickNotesSceneChecklistItem = "eggs" | "bread" | "tomatoes";
 
 /**
  * A note as the scene starts: its tag, if any, which gives it the tag's color and background; for an untagged note,
  * whether it has the accent color rather than the default one; for a journal entry, how many days before today it was
- * written, whose date in YYYY-MM-DD is its title; the length of its voice recording, if any; and its checklist items,
- * if any, after its body. Every other note has only a body, as notes start in the body.
+ * written, whose date in YYYY-MM-DD is its title; and its checklist items, if any, after its body. Every other note has
+ * only a body, as notes start in the body.
  */
 export interface QuickNotesSceneCard {
   key: QuickNotesSceneNote;
   tag: QuickNotesSceneTag | null;
   accent?: boolean;
   daysAgo?: number;
-  recordingMs?: number;
   checklist?: readonly { item: QuickNotesSceneChecklistItem; checked: boolean }[];
 }
 
 /**
- * The notes in their order: today's journal entry with a voice recording first, yesterday's further down, and the
- * groceries list among them, so pinning it visibly moves it to the top.
+ * The notes in their order: the groceries list among them, so pinning it visibly moves it to the top, and two journal
+ * entries apart from each other, so filtering by Journal visibly brings them together.
  */
 export const QUICK_NOTES_CAST: readonly QuickNotesSceneCard[] = [
-  { key: "journalToday", tag: "journal", daysAgo: 0, recordingMs: 84_000 },
   { key: "kidlin", tag: "quotes" },
+  { key: "journalYesterday", tag: "journal", daysAgo: 1 },
   { key: "bakery", tag: "ideas" },
   {
     key: "groceries",
     tag: null,
     checklist: [
-      { item: "oatMilk", checked: false },
-      { item: "coffee", checked: false },
-      { item: "lemons", checked: true },
+      { item: "eggs", checked: false },
+      { item: "bread", checked: false },
+      { item: "tomatoes", checked: true },
     ],
   },
-  { key: "journalYesterday", tag: "journal", daysAgo: 1 },
   { key: "dentist", tag: null, accent: true },
   { key: "ego", tag: "quotes" },
+  { key: "journalEarlier", tag: "journal", daysAgo: 3 },
 ];
 
 /** The note the scene pins. */
@@ -98,9 +99,20 @@ export const QUICK_NOTES_OTHER_NOTES: readonly QuickNotesSceneNote[] = QUICK_NOT
   .map((card) => card.key)
   .filter((key) => key !== QUICK_NOTES_PINNED_NOTE);
 
-/** The note the scene writes, and the tag it gives it from the editor's tag picker. */
-export const QUICK_NOTES_NEW_NOTE: QuickNotesSceneNewNote = "dashboard";
-export const QUICK_NOTES_NEW_NOTE_TAG: QuickNotesSceneTag = "ideas";
+/** The idea the scene writes, and the tag it gives it from the editor's tag picker. */
+export const QUICK_NOTES_IDEA_NOTE = "dashboard" satisfies QuickNotesSceneNewNote;
+export const QUICK_NOTES_IDEA_TAG: QuickNotesSceneTag = "ideas";
+
+/** The tag the tag bar filters the notes down to, which the journal entry written while filtered takes. */
+export const QUICK_NOTES_FILTER_TAG: QuickNotesSceneTag = "journal";
+
+/** The journal entry the scene writes while the notes are filtered. */
+export const QUICK_NOTES_JOURNAL_NOTE = "journalToday" satisfies QuickNotesSceneNewNote;
+
+/** The notes the filter keeps, in their order. */
+export const QUICK_NOTES_FILTERED_NOTES: readonly QuickNotesSceneNote[] = QUICK_NOTES_CAST
+  .filter((card) => card.tag === QUICK_NOTES_FILTER_TAG)
+  .map((card) => card.key);
 
 /** The palette slots the accent color prefers, in order, so one taken by the default color or a tag has a fallback. */
 const ACCENT_PREFERENCES: readonly EventColor[] = [12, 11, 13, 4, 1, 18];
@@ -119,70 +131,259 @@ export function quickNotesSceneColors(defaultColor: EventColor): QuickNotesScene
   return { tags, accent };
 }
 
-/** Moments of the desktop scene, in milliseconds from its start. A tap's beat is the moment it lands. */
-export const QUICK_NOTES_BEATS = {
-  /** The title bar's Quick notes button opens the panel over the Calendar. */
-  openTap: 900,
-  /** The groceries card's Pin action pins it. */
-  pinTap: 2400,
-  /** "Take a note" opens the editor, and the body is typed. */
-  composerTap: 3700,
-  bodyTypeStart: 4100,
-  bodyTypeEnd: 5700,
-  /** The editor's Tag button opens its tag picker, and Ideas is picked. */
-  tagTap: 6400,
-  tagPick: 7200,
-  /** The editor's drawing button opens the drawing editor, a sketch is drawn, and the back arrow brings it into the note. */
-  drawTap: 8000,
-  strokeStart: 8800,
-  strokeEnd: 12400,
-  doneTap: 13100,
-  /** The editor's recording button opens the recorder, which records until its microphone button stops it. */
-  recordTap: 13900,
-  stopTap: 16900,
-  /** The editor's Close closes the note. */
-  closeTap: 17700,
-  /** The Quick notes button closes the panel again, back to the Calendar. */
-  panelCloseTap: 20500,
-  end: 21700,
-} as const;
+/** The width and height of the drawing page, in the units of its points. */
+export const QUICK_NOTES_DRAWING_WIDTH = 100;
+export const QUICK_NOTES_DRAWING_HEIGHT = 75;
+
+/** A point on the drawing page. */
+export type QuickNotesDrawingPoint = readonly [x: number, y: number];
+
+/** One stroke of the pen: the points it passes through, in order, while it is down on the page. */
+export type QuickNotesDrawingStroke = readonly QuickNotesDrawingPoint[];
+
+/** How many points a stroke is sampled at for each unit of its length between two of its guide points. */
+const STROKE_SAMPLES_PER_UNIT = 1.2;
+
+/** A point `share` of the way from `a` to `b`. */
+function mixPoint(a: QuickNotesDrawingPoint, b: QuickNotesDrawingPoint, share: number): QuickNotesDrawingPoint {
+  return [a[0] + (b[0] - a[0]) * share, a[1] + (b[1] - a[1]) * share];
+}
 
 /**
- * Moments of a phone's scene. A hold's beat is the moment the finger goes down; it selects the note once it has been
- * held for a long press, and lifts a little after.
+ * A smooth stroke through `guides`, the places a hand aims for: a centripetal Catmull-Rom curve, which rounds a corner a
+ * little without looping past it, so a stroke bends where the hand turns and runs on smoothly between.
  */
-export const QUICK_NOTES_MOBILE_BEATS = {
-  /** The top bar's Quick notes button slides the panel up over the Calendar. */
-  openTap: 900,
-  /** A hold selects the groceries note, and the selection bar's Pin pins it. */
-  pinHold: 1900,
-  pinHoldLift: 2500,
-  pinTap: 3200,
-  /** "Take a note", outside the notes and the bar, ends the selection and opens the editor, and the body is typed. */
-  composerTap: 4300,
-  bodyTypeStart: 5040,
-  bodyTypeEnd: 6540,
-  /** The editor's Tag button opens the tag sheet, and Ideas is picked. */
-  tagTap: 7500,
-  tagPick: 8300,
-  /** The bottom toolbar's add button opens the add sheet, whose drawing option opens the drawing editor. */
-  drawAddTap: 9100,
-  drawTap: 9900,
-  strokeStart: 10700,
-  strokeEnd: 14300,
-  doneTap: 15000,
-  /** The add sheet opens again, and its recording option opens the recorder. */
-  recordAddTap: 15800,
-  recordTap: 16600,
-  stopTap: 19600,
-  closeTap: 20400,
-  /** A finger presses on the sheet's grabber, drags the sheet down, and lets go, and the sheet slides away. */
-  swipePress: 22900,
-  swipeLift: 23300,
-  end: 24600,
-} as const;
+function handStroke(guides: readonly QuickNotesDrawingPoint[]): QuickNotesDrawingStroke {
+  const first = guides[0];
+  const last = guides.at(-1);
+  if (!first || !last || guides.length < 2) return guides;
+  const padded = [first, ...guides, last];
+  const knot = (a: QuickNotesDrawingPoint, b: QuickNotesDrawingPoint) => Math.max(1e-4, Math.sqrt(Math.hypot(b[0] - a[0], b[1] - a[1])));
+  const at = (a: QuickNotesDrawingPoint, b: QuickNotesDrawingPoint, ta: number, tb: number, t: number) => mixPoint(a, b, (t - ta) / (tb - ta));
+  const points: QuickNotesDrawingPoint[] = [first];
+  for (let index = 1; index < padded.length - 2; index += 1) {
+    const p0 = padded[index - 1] ?? first;
+    const p1 = padded[index] ?? first;
+    const p2 = padded[index + 1] ?? last;
+    const p3 = padded[index + 2] ?? last;
+    const t1 = knot(p0, p1);
+    const t2 = t1 + knot(p1, p2);
+    const t3 = t2 + knot(p2, p3);
+    const count = Math.max(2, Math.ceil(Math.hypot(p2[0] - p1[0], p2[1] - p1[1]) * STROKE_SAMPLES_PER_UNIT));
+    for (let step = 1; step <= count; step += 1) {
+      const t = t1 + ((t2 - t1) * step) / count;
+      const a1 = at(p0, p1, 0, t1, t);
+      const a2 = at(p1, p2, t1, t2, t);
+      const a3 = at(p2, p3, t2, t3, t);
+      points.push(at(at(a1, a2, 0, t2, t), at(a2, a3, t1, t3, t), t1, t2, t));
+    }
+  }
+  return points;
+}
 
-/** The moments both shells share: opening the panel, pinning, and writing the new note with its sketch and recording. */
+/**
+ * The places each stroke of the sketch aims for, a wireframe of a dashboard drawn quickly by hand, in the units of the
+ * drawing page. The screen's frame takes two strokes whose corners do not quite meet; the sidebar's edge leans a
+ * little; the two menu lines are uneven; each stat box is drawn in one go and left a little open or crossed at its
+ * start; and the chart is one quick zigzag. Lines drift and bow gently one way rather than wobbling.
+ */
+const SKETCH_GUIDES: readonly (readonly QuickNotesDrawingPoint[])[] = [
+  [[11.4, 10.9], [40, 10.1], [70, 9.6], [86.8, 10.3], [88.7, 12.1], [89.2, 36], [88.6, 64.6]],
+  [[11.9, 8.4], [11.1, 34], [11.5, 64.3], [13.8, 66], [52, 66.5], [91.4, 65.2]],
+  [[29.6, 11.6], [29.1, 38], [29.7, 64.4]],
+  [[14.6, 18.6], [20, 18.2], [25.4, 18.8]],
+  [[14.9, 25.1], [18.5, 25.0], [21.6, 24.3]],
+  [[35.4, 17.1], [42.4, 16.5], [48.9, 16.8], [49.3, 22.4], [49.2, 28.2], [42, 28.7], [35.9, 28.4], [35.5, 22.6], [35.9, 18.6]],
+  [[54.1, 17.3], [60.6, 17.0], [67.4, 17.7], [67.2, 23], [66.9, 28.5], [60.2, 28.4], [54.6, 28.1], [54.1, 22.6], [53.7, 16.1]],
+  [[71.9, 16.3], [78.2, 15.9], [84.9, 15.8], [85.5, 21.4], [85.2, 27.8], [78.6, 28.3], [72.2, 28.4], [71.7, 23], [72.1, 19.1]],
+  [[36.6, 57.8], [44.7, 47.4], [53.2, 52.4], [62.8, 39.6], [72.6, 45.3], [84.7, 33.1]],
+];
+
+/** The sketch drawn on the idea, one stroke per pen-down, in the order the hand draws them. */
+export const QUICK_NOTES_DRAWING: readonly QuickNotesDrawingStroke[] = SKETCH_GUIDES.map(handStroke);
+
+/** The length of each stroke, in the page's units. */
+const STROKE_LENGTHS: readonly number[] = QUICK_NOTES_DRAWING.map((stroke) =>
+  stroke.reduce((length, point, index) => {
+    const previous = stroke[index - 1];
+    return previous ? length + Math.hypot(point[0] - previous[0], point[1] - previous[1]) : length;
+  }, 0),
+);
+
+/** How long a stroke takes to draw: a short one takes about as long to start and finish as to move, so time grows less than evenly with length. */
+function strokeMs(length: number): number {
+  return Math.round(150 + 4.5 * length);
+}
+
+/**
+ * How long the hand lifts the pen after each stroke as it looks for where the next starts: longer before a new part of
+ * the drawing than between two parts of the same one, and never quite the same.
+ */
+const PEN_LIFTS_MS: readonly number[] = [300, 470, 330, 270, 490, 350, 310, 450];
+
+/** When each stroke is drawn, in milliseconds from the pen's first move. */
+const STROKE_TIMES: readonly { start: number; end: number }[] = (() => {
+  let at = 0;
+  return STROKE_LENGTHS.map((length, index) => {
+    const start = at;
+    const end = start + strokeMs(length);
+    at = end + (PEN_LIFTS_MS[index] ?? 0);
+    return { start, end };
+  });
+})();
+
+/** How long the drawing takes, from the pen's first move to its last, the same on both shells. */
+export const QUICK_NOTES_DRAWING_MS = STROKE_TIMES.at(-1)?.end ?? 0;
+
+/** When each stroke is drawn, as fractions of the drawing's time. */
+export const QUICK_NOTES_DRAWING_STROKE_SPANS: readonly { start: number; end: number }[] = STROKE_TIMES.map((span) => ({
+  start: span.start / QUICK_NOTES_DRAWING_MS,
+  end: span.end / QUICK_NOTES_DRAWING_MS,
+}));
+
+/**
+ * How far along its length a stroke is once `time` of it, from 0 to 1, has passed: a hand sets off slowly, moves fastest
+ * midway, and slows down into the stroke's end, as the smoothest reach does.
+ */
+function strokePace(time: number): number {
+  const t = Math.min(1, Math.max(0, time));
+  return t * t * t * (10 - 15 * t + 6 * t * t);
+}
+
+/** The part of `stroke` drawn once `part` of its length, from 0 to 1, has been, ending on the pen's tip. */
+function strokeInk(stroke: QuickNotesDrawingStroke, length: number, part: number): QuickNotesDrawingPoint[] {
+  const first = stroke[0];
+  if (!first) return [];
+  const reach = Math.min(1, Math.max(0, part)) * length;
+  const ink: QuickNotesDrawingPoint[] = [first];
+  let walked = 0;
+  for (let index = 1; index < stroke.length; index += 1) {
+    const previous = stroke[index - 1] ?? first;
+    const point = stroke[index] ?? previous;
+    const piece = Math.hypot(point[0] - previous[0], point[1] - previous[1]);
+    if (walked + piece <= reach) {
+      ink.push(point);
+      walked += piece;
+      continue;
+    }
+    const share = piece > 0 ? (reach - walked) / piece : 0;
+    if (share > 0) ink.push(mixPoint(previous, point, share));
+    break;
+  }
+  return ink;
+}
+
+/** The sketch as drawn so far: its strokes up to the pen, the last one cut at the pen's tip, and where the tip is. */
+export interface QuickNotesDrawingInk {
+  strokes: QuickNotesDrawingPoint[][];
+  tip: QuickNotesDrawingPoint;
+}
+
+/**
+ * The sketch once `progress` of the drawing's time, from 0 to 1, has passed: the finished strokes, the one under way
+ * cut at the pen's tip, and the tip, which moves through the air from one stroke's end to the next one's start while
+ * lifted.
+ */
+export function quickNotesDrawingInk(progress: number): QuickNotesDrawingInk {
+  const strokes: QuickNotesDrawingPoint[][] = [];
+  let tip: QuickNotesDrawingPoint = QUICK_NOTES_DRAWING[0]?.[0] ?? [0, 0];
+  for (const [index, stroke] of QUICK_NOTES_DRAWING.entries()) {
+    const span = QUICK_NOTES_DRAWING_STROKE_SPANS[index];
+    const start = stroke[0];
+    if (!span || !start) break;
+    if (progress < span.start) {
+      const lifted = QUICK_NOTES_DRAWING_STROKE_SPANS[index - 1];
+      if (lifted) tip = mixPoint(tip, start, easeInOutCubic(Math.max(0, (progress - lifted.end) / (span.start - lifted.end))));
+      break;
+    }
+    const ink = strokeInk(stroke, STROKE_LENGTHS[index] ?? 0, strokePace((progress - span.start) / (span.end - span.start)));
+    strokes.push(ink);
+    tip = ink.at(-1) ?? start;
+  }
+  return { strokes, tip };
+}
+
+/** How long the voice recording lasts: from the recorder's opening to the tap that stops it, the same on both shells. */
+export const QUICK_NOTES_RECORDING_MS = 3000;
+
+/** Beats laid out one after another, each the given milliseconds after the one before. */
+function beatsFrom<const Key extends string>(gaps: readonly (readonly [Key, number])[]): Readonly<Record<Key, number>> {
+  let at = 0;
+  return Object.fromEntries(gaps.map(([key, gap]) => [key, (at += gap)])) as Record<Key, number>;
+}
+
+/**
+ * Moments of the desktop scene, in milliseconds from its start, each given as the time since the one before. A tap's
+ * beat is the moment it lands. The title bar's Quick notes button opens the panel, and the groceries card's Pin pins
+ * it. "Take a note" opens the editor and the idea's body is typed; the editor's Tag button opens its picker and Ideas is
+ * picked; the drawing button opens the drawing editor, the sketch is drawn, and its back arrow brings it into the note;
+ * and Close closes the idea. The tag bar's Journal filters the notes, "Take a note" opens a journal entry, a click on
+ * its title moves the caret there and the date is typed, the recording button opens the recorder until its microphone
+ * button stops it, and Close closes the entry. The Quick notes button then closes the panel.
+ */
+export const QUICK_NOTES_BEATS = beatsFrom([
+  ["openTap", 900],
+  ["pinTap", 1500],
+  ["composerTap", 1300],
+  ["bodyTypeStart", 400],
+  ["bodyTypeEnd", 1600],
+  ["tagTap", 700],
+  ["tagPick", 800],
+  ["drawTap", 800],
+  ["strokeStart", 800],
+  ["strokeEnd", QUICK_NOTES_DRAWING_MS],
+  ["doneTap", 700],
+  ["closeTap", 800],
+  ["filterTap", 1300],
+  ["journalComposerTap", 1200],
+  ["titleTap", 800],
+  ["titleTypeStart", 300],
+  ["titleTypeEnd", 700],
+  ["recordTap", 800],
+  ["stopTap", QUICK_NOTES_RECORDING_MS],
+  ["journalCloseTap", 800],
+  ["panelCloseTap", 2800],
+  ["end", 1200],
+] as const);
+
+/**
+ * Moments of a phone's scene, as the desktop's are given. A hold's beat is the moment the finger goes down; it selects
+ * the groceries note once held for a long press and lifts a little after, and the selection bar's Pin pins it. The
+ * editor's Tag button opens the tag sheet, and the bottom toolbar's add button opens the add sheet, whose drawing and
+ * recording options open the drawing editor and the recorder. The back arrow closes the editor, and once everything is
+ * written a finger presses on the sheet's grabber, drags the sheet down, and lets go, and the sheet slides away.
+ */
+export const QUICK_NOTES_MOBILE_BEATS = beatsFrom([
+  ["openTap", 900],
+  ["pinHold", 1000],
+  ["pinHoldLift", 600],
+  ["pinTap", 700],
+  ["composerTap", 1100],
+  ["bodyTypeStart", 740],
+  ["bodyTypeEnd", 1500],
+  ["tagTap", 960],
+  ["tagPick", 800],
+  ["drawAddTap", 800],
+  ["drawTap", 800],
+  ["strokeStart", 800],
+  ["strokeEnd", QUICK_NOTES_DRAWING_MS],
+  ["doneTap", 700],
+  ["closeTap", 800],
+  ["filterTap", 1300],
+  ["journalComposerTap", 1200],
+  ["titleTap", 900],
+  ["titleTypeStart", 740],
+  ["titleTypeEnd", 700],
+  ["recordAddTap", 960],
+  ["recordTap", 800],
+  ["stopTap", QUICK_NOTES_RECORDING_MS],
+  ["journalCloseTap", 800],
+  ["swipePress", 2500],
+  ["swipeLift", 400],
+  ["end", 1300],
+] as const);
+
+/** The moments both shells share: opening the panel, pinning, writing the idea with its sketch, filtering, and writing the journal entry with its recording. */
 export interface QuickNotesSceneBeats {
   openTap: number;
   pinTap: number;
@@ -195,9 +396,15 @@ export interface QuickNotesSceneBeats {
   strokeStart: number;
   strokeEnd: number;
   doneTap: number;
+  closeTap: number;
+  filterTap: number;
+  journalComposerTap: number;
+  titleTap: number;
+  titleTypeStart: number;
+  titleTypeEnd: number;
   recordTap: number;
   stopTap: number;
-  closeTap: number;
+  journalCloseTap: number;
   end: number;
 }
 
@@ -215,17 +422,20 @@ export const QUICK_NOTES_END_HOLD_MS = 900;
 /** How long the editor, the drawing editor, and the recorder take to fade in as they open and out as they close. */
 export const QUICK_NOTES_EDITOR_FADE_MS = 150;
 
-/** How long the new note takes to fade into the first place among the others as the notes after it move along. */
+/** How long a new note takes to fade into the first place as the notes after it move along. */
 export const QUICK_NOTES_INSERT_MS = 360;
 
-/** How long the new note takes to change to its tag's color once the tag is picked. */
+/** How long the idea takes to change to its tag's color once the tag is picked. */
 export const QUICK_NOTES_RECOLOR_MS = 260;
 
 /** How long the notes take to glide into their places under the Pinned and Others headings, as the headings fade in. */
 export const QUICK_NOTES_PIN_GLIDE_MS = 420;
 
-/** How long the voice recording lasts: from the recorder's opening to the tap that stops it, the same on both shells. */
-export const QUICK_NOTES_RECORDING_MS = B.stopTap - B.recordTap;
+/**
+ * How long the filter takes: the notes it leaves out fade away with the headings, the journal entries glide together,
+ * and the composer takes the Journal tag's color and background.
+ */
+export const QUICK_NOTES_FILTER_MS = 420;
 
 /** How long a run of the scene lasts on a phone or with a pointer. */
 export function quickNotesSceneEnd(mobile: boolean): number {
@@ -233,12 +443,15 @@ export function quickNotesSceneEnd(mobile: boolean): number {
 }
 
 /**
- * The frame shown as a still with reduced motion: the panel open with the groceries list pinned and the new note first
- * among the others, once the pointer or finger has hidden after closing the editor.
+ * The frame shown as a still with reduced motion: the panel filtered to the journal entries, with today's first and its
+ * recording, once the pointer or finger has hidden after closing the editor.
  */
 export function quickNotesSceneStill(mobile: boolean): number {
   const beats = quickNotesSceneBeats(mobile);
-  return Math.max(beats.closeTap + QUICK_NOTES_EDITOR_FADE_MS + QUICK_NOTES_INSERT_MS, beats.closeTap + WELCOME_CURSOR_HIDDEN_AFTER_MS);
+  return Math.max(
+    beats.journalCloseTap + QUICK_NOTES_EDITOR_FADE_MS + QUICK_NOTES_INSERT_MS,
+    beats.journalCloseTap + WELCOME_CURSOR_HIDDEN_AFTER_MS,
+  );
 }
 
 /**
@@ -289,6 +502,15 @@ export function quickNotesPinned(elapsed: number, mobile: boolean): number {
   return easeInOutCubic(filmSpan(elapsed, tap, tap + QUICK_NOTES_PIN_GLIDE_MS));
 }
 
+/**
+ * How far the notes are filtered down to the journal entries, from 0 to 1, from the tap on the tag bar's Journal. The
+ * pinned list has no tag, so the filter leaves no pinned note and its headings go with the other notes.
+ */
+export function quickNotesFiltered(elapsed: number, mobile: boolean): number {
+  const tap = quickNotesSceneBeats(mobile).filterTap;
+  return easeInOutCubic(filmSpan(elapsed, tap, tap + QUICK_NOTES_FILTER_MS));
+}
+
 /** How long the selection bar takes to rise into place and to drop away, as the panel moves it. */
 export const QUICK_NOTES_SELECTION_BAR_MS = 160;
 
@@ -336,183 +558,13 @@ function overlayOpacity(elapsed: number, open: number, close: number): number {
   return 1 - filmSpan(elapsed, close, close + QUICK_NOTES_EDITOR_FADE_MS);
 }
 
-/** The width and height of the drawing page, in the units of its points. */
-export const QUICK_NOTES_DRAWING_WIDTH = 100;
-export const QUICK_NOTES_DRAWING_HEIGHT = 75;
-
-/** A point on the drawing page. */
-export type QuickNotesDrawingPoint = readonly [x: number, y: number];
-
-/** One stroke of the pen: the points it passes through, in order, while it is down on the page. */
-export type QuickNotesDrawingStroke = readonly QuickNotesDrawingPoint[];
-
-/** How many points a hand-drawn line is sampled at for each unit of its length. */
-const HAND_SAMPLES_PER_UNIT = 0.8;
-
-/** A steady, made-up tremble from -1 to 1 along a line, the same for the same `seed` and place `t`. */
-function handTremble(seed: number, t: number): number {
-  return 0.6 * Math.sin(t * 7.3 + seed * 1.7) + 0.4 * Math.sin(t * 17.9 + seed * 4.1);
-}
-
-/**
- * A line drawn by hand from `from` towards `to`, without its first point: it bows `bow` units to one side, trembles
- * a little along the way, and runs on `overshoot` units past its end, as a quick stroke does.
- */
-function handLine(from: QuickNotesDrawingPoint, to: QuickNotesDrawingPoint, seed: number, bow: number, overshoot = 0): QuickNotesDrawingPoint[] {
-  const dx = to[0] - from[0];
-  const dy = to[1] - from[1];
-  const length = Math.hypot(dx, dy);
-  if (length === 0) return [];
-  const along = [dx / length, dy / length] as const;
-  const across = [-along[1], along[0]] as const;
-  const reach = length + overshoot;
-  const count = Math.max(2, Math.ceil(reach * HAND_SAMPLES_PER_UNIT));
-  return Array.from({ length: count }, (_, index) => {
-    const step = (index + 1) / count;
-    const ahead = step * reach;
-    const aside = bow * Math.sin(Math.PI * Math.min(1, ahead / length)) + 0.3 * handTremble(seed, ahead / 6);
-    return [from[0] + along[0] * ahead + across[0] * aside, from[1] + along[1] * ahead + across[1] * aside] as const;
-  });
-}
-
-/** A corner nudged off its place by up to `amount` units, the same for the same `seed`. */
-function handCorner(point: QuickNotesDrawingPoint, seed: number, amount: number): QuickNotesDrawingPoint {
-  return [point[0] + amount * Math.sin(seed * 12.9), point[1] + amount * Math.cos(seed * 7.7)];
-}
-
-/**
- * A box drawn by hand in one stroke from its top left corner around, with its corners a little off and its last side
- * running past where it started, as a box drawn quickly is.
- */
-function handBox(left: number, top: number, right: number, bottom: number, seed: number): QuickNotesDrawingStroke {
-  const corners = [
-    handCorner([right, top], seed + 1, 0.7),
-    handCorner([right, bottom], seed + 2, 0.7),
-    handCorner([left, bottom], seed + 3, 0.7),
-  ];
-  const start = handCorner([left, top], seed, 0.7);
-  const back: QuickNotesDrawingPoint = [start[0] + 0.4, start[1] + 0.8];
-  const ends = [...corners, back];
-  return [start, ...ends.flatMap((end, index) => handLine(ends[index - 1] ?? start, end, seed * 5 + index, 0.5, index === ends.length - 1 ? 2.5 : 0.6))];
-}
-
-/** A line drawn by hand through `points`, each piece bowing a little to alternating sides. */
-function handPath(points: readonly QuickNotesDrawingPoint[], seed: number): QuickNotesDrawingStroke {
-  const [first, ...rest] = points;
-  if (!first) return [];
-  return [first, ...rest.flatMap((point, index) => handLine(points[index] ?? first, point, seed + index, index % 2 === 0 ? 0.5 : -0.4))];
-}
-
-/**
- * The sketch drawn on the new note, a rough wireframe of a dashboard in the strokes a hand would draw it in: the
- * screen's frame, the sidebar's edge, two menu lines in the sidebar, three stat boxes along the top, and a line chart
- * below them, in the units of the drawing page.
- */
-export const QUICK_NOTES_DRAWING: readonly QuickNotesDrawingStroke[] = [
-  handBox(10, 9, 90, 66, 1),
-  handPath([[29.2, 10.6], [28.5, 64.8]], 11),
-  handPath([[14, 18.2], [24.6, 17.5]], 13),
-  handPath([[14.2, 24.4], [21.8, 24.9]], 17),
-  handBox(35, 16, 49.2, 28.4, 3),
-  handBox(53.6, 16.6, 67.2, 28.2, 5),
-  handBox(71.4, 15.8, 85, 27.8, 7),
-  handPath([[36.5, 57], [45, 46.5], [53.5, 51.5], [63, 38.5], [73.5, 44], [84, 33.5]], 19),
-];
-
-/** How long the drawing takes, from the pen's first move to its last, the same on both shells. */
-export const QUICK_NOTES_DRAWING_MS = 3600;
-
-/** How long the pen is lifted between two strokes as it moves to the start of the next. */
-const QUICK_NOTES_PEN_LIFT_MS = 180;
-
-/** The length of each stroke, in the page's units. */
-const STROKE_LENGTHS: readonly number[] = QUICK_NOTES_DRAWING.map((stroke) =>
-  stroke.reduce((length, point, index) => {
-    const previous = stroke[index - 1];
-    return previous ? length + Math.hypot(point[0] - previous[0], point[1] - previous[1]) : length;
-  }, 0),
-);
-
-/**
- * When each stroke is drawn, as fractions of the drawing's time: the pen draws every stroke at the same pace, and
- * lifts for a moment between them.
- */
-export const QUICK_NOTES_DRAWING_STROKE_SPANS: readonly { start: number; end: number }[] = (() => {
-  const lift = QUICK_NOTES_PEN_LIFT_MS / QUICK_NOTES_DRAWING_MS;
-  const inkTime = 1 - lift * (QUICK_NOTES_DRAWING.length - 1);
-  const total = STROKE_LENGTHS.reduce((sum, length) => sum + length, 0);
-  let at = 0;
-  return STROKE_LENGTHS.map((length, index) => {
-    const start = at;
-    const end = index === STROKE_LENGTHS.length - 1 ? 1 : start + (inkTime * length) / total;
-    at = end + lift;
-    return { start, end };
-  });
-})();
-
-/** The part of `stroke` drawn once `part` of its length, from 0 to 1, has been, ending on the pen's tip. */
-function strokeInk(stroke: QuickNotesDrawingStroke, length: number, part: number): QuickNotesDrawingPoint[] {
-  const first = stroke[0];
-  if (!first) return [];
-  const reach = Math.min(1, Math.max(0, part)) * length;
-  const ink: QuickNotesDrawingPoint[] = [first];
-  let walked = 0;
-  for (let index = 1; index < stroke.length; index += 1) {
-    const previous = stroke[index - 1] ?? first;
-    const point = stroke[index] ?? previous;
-    const piece = Math.hypot(point[0] - previous[0], point[1] - previous[1]);
-    if (walked + piece <= reach) {
-      ink.push(point);
-      walked += piece;
-      continue;
-    }
-    const share = piece > 0 ? (reach - walked) / piece : 0;
-    if (share > 0) ink.push([previous[0] + (point[0] - previous[0]) * share, previous[1] + (point[1] - previous[1]) * share]);
-    break;
-  }
-  return ink;
-}
-
-/** The sketch as drawn so far: its strokes up to the pen, the last one cut at the pen's tip, and where the tip is. */
-export interface QuickNotesDrawingInk {
-  strokes: QuickNotesDrawingPoint[][];
-  tip: QuickNotesDrawingPoint;
-}
-
-/**
- * The sketch once `progress` of the drawing's time, from 0 to 1, has passed: the finished strokes, the one under way
- * cut at the pen's tip, and the tip, which moves straight from one stroke's end to the next one's start while lifted.
- */
-export function quickNotesDrawingInk(progress: number): QuickNotesDrawingInk {
-  const strokes: QuickNotesDrawingPoint[][] = [];
-  const origin: QuickNotesDrawingPoint = QUICK_NOTES_DRAWING[0]?.[0] ?? [0, 0];
-  let tip = origin;
-  for (const [index, stroke] of QUICK_NOTES_DRAWING.entries()) {
-    const span = QUICK_NOTES_DRAWING_STROKE_SPANS[index];
-    const start = stroke[0];
-    if (!span || !start) break;
-    if (progress < span.start) {
-      const lifted = QUICK_NOTES_DRAWING_STROKE_SPANS[index - 1];
-      if (lifted) {
-        const travel = Math.max(0, (progress - lifted.end) / (span.start - lifted.end));
-        tip = [tip[0] + (start[0] - tip[0]) * travel, tip[1] + (start[1] - tip[1]) * travel];
-      }
-      break;
-    }
-    const ink = strokeInk(stroke, STROKE_LENGTHS[index] ?? 0, (progress - span.start) / (span.end - span.start));
-    strokes.push(ink);
-    tip = ink.at(-1) ?? start;
-  }
-  return { strokes, tip };
-}
-
 /** The drawing editor: how far it shows, from 0 to 1, and how far the sketch has been drawn, from 0 to 1. */
 export interface QuickNotesSceneDrawing {
   opacity: number;
   progress: number;
 }
 
-/** The drawing editor at `elapsed`, or null while it is closed. The pen draws the sketch at an even pace. */
+/** The drawing editor at `elapsed`, or null while it is closed. */
 export function quickNotesDrawing(elapsed: number, mobile: boolean): QuickNotesSceneDrawing | null {
   if (quickNotesOverlay(elapsed, mobile) !== "drawing") return null;
   const beats = quickNotesSceneBeats(mobile);
@@ -543,47 +595,78 @@ export function quickNotesRecorder(elapsed: number, mobile: boolean): QuickNotes
   };
 }
 
-/** The editor writing the new note. */
+/** The editor writing one of the new notes. */
 export interface QuickNotesSceneEditor {
+  /** The note it writes: the idea, then the journal entry. */
+  note: QuickNotesSceneNewNote;
   /** How far the editor shows, from 0 to 1. */
   opacity: number;
-  /** As much of the body as has been typed. */
+  /** As much of the title and of the body as has been typed. */
+  title: string;
   body: string;
-  /** Whether the caret shows in the body: steady while it is typed into, blinking after, and gone once the tag picker takes focus. */
-  caretOn: boolean;
-  /** How far the note has taken its tag's color, from 0 to 1. */
+  /** Whether the caret shows in the title or in the body: steady while typed into, blinking after, and gone once another control takes focus. */
+  titleCaret: boolean;
+  bodyCaret: boolean;
+  /** How far the note has taken its tag's color and background, from 0 to 1: the idea from the pick, the journal entry from its start. */
   tagged: number;
   /** Whether the sketch has been brought into the note, and the voice recording added. */
   drawn: boolean;
   recorded: boolean;
 }
 
+/** What the editor types: the idea's body, and the journal entry's title. */
+export interface QuickNotesSceneTexts {
+  ideaBody: string;
+  journalTitle: string;
+}
+
 /**
- * The editor at `elapsed`, with `body` typed into it, or null while it is closed: it opens as the composer's tap lands,
- * with the caret in the body, and fades out as the tap on its Close, or on a phone's back arrow, lands.
+ * The editor at `elapsed`, or null while it is closed. It opens as a composer tap lands, with the caret in the body as a
+ * new note starts, and fades out as the tap on its Close, or on a phone's back arrow, lands. The idea's body is typed
+ * and it takes the Ideas tag from the picker; the journal entry starts in the filter's tag, and its title is tapped and
+ * typed.
  */
-export function quickNotesEditor(elapsed: number, mobile: boolean, body: string): QuickNotesSceneEditor | null {
+export function quickNotesEditor(elapsed: number, mobile: boolean, texts: QuickNotesSceneTexts): QuickNotesSceneEditor | null {
   const beats = quickNotesSceneBeats(mobile);
-  if (elapsed < beats.composerTap || elapsed >= beats.closeTap + QUICK_NOTES_EDITOR_FADE_MS) return null;
-  return {
-    opacity: overlayOpacity(elapsed, beats.composerTap, beats.closeTap),
-    body: filmTyped(elapsed, body, beats.bodyTypeStart, beats.bodyTypeEnd),
-    caretOn: elapsed < beats.tagTap && filmCaretOn(elapsed, beats.bodyTypeEnd),
-    tagged: quickNotesNewNoteTagged(elapsed, mobile),
-    drawn: elapsed >= beats.doneTap,
-    recorded: elapsed >= beats.stopTap,
-  };
+  if (elapsed >= beats.composerTap && elapsed < beats.closeTap + QUICK_NOTES_EDITOR_FADE_MS) {
+    return {
+      note: QUICK_NOTES_IDEA_NOTE,
+      opacity: overlayOpacity(elapsed, beats.composerTap, beats.closeTap),
+      title: "",
+      body: filmTyped(elapsed, texts.ideaBody, beats.bodyTypeStart, beats.bodyTypeEnd),
+      titleCaret: false,
+      bodyCaret: elapsed < beats.tagTap && filmCaretOn(elapsed, beats.bodyTypeEnd),
+      tagged: easeInOutCubic(filmSpan(elapsed, beats.tagPick, beats.tagPick + QUICK_NOTES_RECOLOR_MS)),
+      drawn: elapsed >= beats.doneTap,
+      recorded: false,
+    };
+  }
+  if (elapsed >= beats.journalComposerTap && elapsed < beats.journalCloseTap + QUICK_NOTES_EDITOR_FADE_MS) {
+    const focusLeaves = mobile ? M.recordAddTap : beats.recordTap;
+    return {
+      note: QUICK_NOTES_JOURNAL_NOTE,
+      opacity: overlayOpacity(elapsed, beats.journalComposerTap, beats.journalCloseTap),
+      title: filmTyped(elapsed, texts.journalTitle, beats.titleTypeStart, beats.titleTypeEnd),
+      body: "",
+      titleCaret: elapsed >= beats.titleTap && elapsed < focusLeaves && filmCaretOn(elapsed, beats.titleTypeEnd),
+      bodyCaret: elapsed < beats.titleTap && filmCaretOn(elapsed, beats.journalComposerTap),
+      tagged: 1,
+      drawn: false,
+      recorded: elapsed >= beats.stopTap,
+    };
+  }
+  return null;
 }
 
-/** How far the new note has taken its tag's color, from 0 to 1, from the pick in the tag picker. */
-export function quickNotesNewNoteTagged(elapsed: number, mobile: boolean): number {
-  const pick = quickNotesSceneBeats(mobile).tagPick;
-  return easeInOutCubic(filmSpan(elapsed, pick, pick + QUICK_NOTES_RECOLOR_MS));
-}
-
-/** How far the new note has taken the first place among the others, from 0 to 1, once the editor has faded out. */
+/** How far the idea has taken the first place among the others, from 0 to 1, once its editor has faded out. */
 export function quickNotesInserted(elapsed: number, mobile: boolean): number {
   const start = quickNotesSceneBeats(mobile).closeTap + QUICK_NOTES_EDITOR_FADE_MS;
+  return easeInOutCubic(filmSpan(elapsed, start, start + QUICK_NOTES_INSERT_MS));
+}
+
+/** How far the journal entry has taken the first place among the filtered notes, from 0 to 1, once its editor has faded out. */
+export function quickNotesJournalInserted(elapsed: number, mobile: boolean): number {
+  const start = quickNotesSceneBeats(mobile).journalCloseTap + QUICK_NOTES_EDITOR_FADE_MS;
   return easeInOutCubic(filmSpan(elapsed, start, start + QUICK_NOTES_INSERT_MS));
 }
 
@@ -598,6 +681,9 @@ export const QUICK_NOTES_SHEET_GRIP_TARGET = "quick-notes-sheet-grip";
 export const QUICK_NOTES_TITLE_BUTTON_TARGET = "quick-notes-title-button";
 export const QUICK_NOTES_PHONE_BUTTON_TARGET = "phone-quick-notes";
 
+/** The `data-cursor` name of the tag bar's filter: the filter tag's chip, or the count of hidden tags when it does not fit. */
+export const QUICK_NOTES_FILTER_TARGET = "quick-notes-filter";
+
 /** The `data-cursor` name of the pen's tip on the drawing page, which the pointer or finger follows as it draws. */
 export const QUICK_NOTES_PEN_TARGET = "quick-notes-pen";
 
@@ -609,9 +695,9 @@ const QUICK_NOTES_PEN_DOWN_MS = 120;
 
 /**
  * The pen's strokes on the drawing page: it rests on the sketch's start once the drawing editor opens, and follows the
- * pen's tip until the sketch is drawn, down for each stroke and lifted between them.
+ * pen's tip until the sketch is drawn, pressed for each stroke and lifted between them.
  */
-function penStroke(beats: QuickNotesSceneBeats): WelcomeCursorScript {
+function penStrokes(beats: QuickNotesSceneBeats): WelcomeCursorScript {
   const down = beats.strokeStart - QUICK_NOTES_PEN_DOWN_MS;
   const at = (fraction: number) => beats.strokeStart + fraction * (beats.strokeEnd - beats.strokeStart);
   return [
@@ -625,10 +711,12 @@ function penStroke(beats: QuickNotesSceneBeats): WelcomeCursorScript {
 
 /**
  * The desktop pointer's path through the scene: it rests on the Calendar and clicks the title bar's Quick notes button,
- * moves onto the groceries note, whose actions show under it, and clicks its Pin. It then clicks "Take a note" and
- * stays there while the body is typed, opens the editor's tag picker and picks Ideas, opens the drawing editor, draws
- * the sketch, and clicks its back arrow, opens the recorder and stops it with its microphone button, and clicks the
- * editor's Close. It then clicks the Quick notes button again to close the panel and comes back to rest on the Calendar.
+ * moves onto the groceries note, whose actions show under it, and clicks its Pin. It clicks "Take a note" and stays
+ * there while the idea is typed, opens the editor's tag picker and picks Ideas, opens the drawing editor, draws the
+ * sketch stroke by stroke, clicks its back arrow, and clicks the editor's Close. It clicks the tag bar's Journal and
+ * "Take a note" again, clicks the title and stays while the date is typed, opens the recorder and stops it with its
+ * microphone button, and clicks Close. It then clicks the Quick notes button again to close the panel and comes back
+ * to rest on the Calendar.
  */
 export const QUICK_NOTES_CURSOR: WelcomeCursorScript = [
   cursorRest(QUICK_NOTES_CALENDAR_TARGET, 0, { anchor: CALENDAR_REST_ANCHOR }),
@@ -636,13 +724,17 @@ export const QUICK_NOTES_CURSOR: WelcomeCursorScript = [
   cursorClick(`quick-notes-pin-${QUICK_NOTES_PINNED_NOTE}`, B.pinTap, { after: B.openTap }),
   cursorClick("quick-notes-composer", B.composerTap, { after: B.pinTap, stays: true }),
   cursorClick("quick-notes-editor-tag", B.tagTap, { after: B.bodyTypeEnd }),
-  cursorClick(`quick-notes-option-${QUICK_NOTES_NEW_NOTE_TAG}`, B.tagPick, { after: B.tagTap }),
+  cursorClick(`quick-notes-option-${QUICK_NOTES_IDEA_TAG}`, B.tagPick, { after: B.tagTap }),
   cursorClick("quick-notes-editor-draw", B.drawTap, { after: B.tagPick }),
-  ...penStroke(B),
+  ...penStrokes(B),
   cursorClick("quick-notes-drawing-done", B.doneTap, { after: B.strokeEnd }),
-  cursorClick("quick-notes-editor-record", B.recordTap, { after: B.doneTap }),
+  cursorClick("quick-notes-editor-close", B.closeTap, { after: B.doneTap }),
+  cursorClick(QUICK_NOTES_FILTER_TARGET, B.filterTap, { after: B.closeTap }),
+  cursorClick("quick-notes-composer", B.journalComposerTap, { after: B.filterTap }),
+  cursorClick("quick-notes-editor-title", B.titleTap, { after: B.journalComposerTap, stays: true }),
+  cursorClick("quick-notes-editor-record", B.recordTap, { after: B.titleTypeEnd }),
   cursorClick("quick-notes-recorder-stop", B.stopTap, { after: B.recordTap }),
-  cursorClick("quick-notes-editor-close", B.closeTap, { after: B.stopTap }),
+  cursorClick("quick-notes-editor-close", B.journalCloseTap, { after: B.stopTap }),
   cursorClick(QUICK_NOTES_TITLE_BUTTON_TARGET, B.panelCloseTap, { after: quickNotesSceneStill(false) + QUICK_NOTES_STILL_AWAY_MS }),
   cursorRest(QUICK_NOTES_CALENDAR_TARGET, B.panelCloseTap + WELCOME_CURSOR_REST_MS + WELCOME_CURSOR_TRAVEL_MS, {
     after: B.panelCloseTap + WELCOME_CURSOR_REST_MS,
@@ -650,8 +742,9 @@ export const QUICK_NOTES_CURSOR: WelcomeCursorScript = [
   }),
 ];
 
-/** The phone finger's way down to the keyboard once "Take a note" opens the editor, until it comes back up for the Tag button. */
-const QUICK_NOTES_KEYBOARD = cursorKeyboard(M.composerTap, M.bodyTypeEnd);
+/** The phone finger's ways down to the keyboard as the idea's body and the journal entry's title are typed, until it comes back up. */
+const QUICK_NOTES_IDEA_KEYBOARD = cursorKeyboard(M.composerTap, M.bodyTypeEnd);
+const QUICK_NOTES_JOURNAL_KEYBOARD = cursorKeyboard(M.titleTap, M.titleTypeEnd);
 
 /**
  * A phone's touch hold on a note, going down at `start` and lifting at `lift`, placed as a tap landing a tap's length
@@ -664,11 +757,12 @@ function touchHold(key: QuickNotesSceneNote, start: number, lift: number, after?
 /**
  * The phone's touch through its scene, at the phone's beats: it rests on the Calendar, taps the top bar's Quick notes
  * button, holds the groceries note to select it, and taps the selection bar's Pin. It taps "Take a note", drops out of
- * view to the keyboard while the body is typed, and comes back up to tap the editor's Tag button and Ideas in the tag
- * sheet. It opens the add sheet from the bottom toolbar and taps its drawing option, draws the sketch, and taps the
- * drawing editor's back arrow, then opens the add sheet again, taps its recording option, stops the recorder with its
- * microphone button, and taps the editor's back arrow. It then swipes the sheet down by its grabber, moving with the
- * sheet until it lets go, and hides as the sheet slides away.
+ * view to the keyboard while the idea is typed, and comes back up to tap the editor's Tag button and Ideas in the tag
+ * sheet. It opens the add sheet from the bottom toolbar and taps its drawing option, draws the sketch stroke by stroke,
+ * taps the drawing editor's back arrow, and taps the editor's back arrow. It taps the tag bar's Journal and "Take a
+ * note" again, taps the title and drops to the keyboard while the date is typed, opens the add sheet and taps its
+ * recording option, stops the recorder with its microphone button, and taps the back arrow. It then swipes the sheet
+ * down by its grabber, moving with the sheet until it lets go, and hides as the sheet slides away.
  */
 export const QUICK_NOTES_TOUCH: WelcomeCursorScript = [
   cursorRest(QUICK_NOTES_CALENDAR_TARGET, 0, { anchor: CALENDAR_REST_ANCHOR }),
@@ -676,17 +770,22 @@ export const QUICK_NOTES_TOUCH: WelcomeCursorScript = [
   touchHold(QUICK_NOTES_PINNED_NOTE, M.pinHold, M.pinHoldLift, M.openTap + BOTTOM_SHEET_SETTLE_MS),
   cursorClick("quick-notes-selection-pin", M.pinTap, { after: M.pinHoldLift }),
   cursorClick("quick-notes-composer", M.composerTap, { after: M.pinTap, anchor: [0.3, 0.5] }),
-  QUICK_NOTES_KEYBOARD,
-  cursorClick("quick-notes-editor-tag", M.tagTap, cursorRise(QUICK_NOTES_KEYBOARD)),
-  cursorClick(`quick-notes-option-${QUICK_NOTES_NEW_NOTE_TAG}`, M.tagPick, { after: M.tagTap }),
+  QUICK_NOTES_IDEA_KEYBOARD,
+  cursorClick("quick-notes-editor-tag", M.tagTap, cursorRise(QUICK_NOTES_IDEA_KEYBOARD)),
+  cursorClick(`quick-notes-option-${QUICK_NOTES_IDEA_TAG}`, M.tagPick, { after: M.tagTap }),
   cursorClick("quick-notes-editor-add", M.drawAddTap, { after: M.tagPick }),
   cursorClick("quick-notes-add-drawing", M.drawTap, { after: M.drawAddTap }),
-  ...penStroke(M),
+  ...penStrokes(M),
   cursorClick("quick-notes-drawing-done", M.doneTap, { after: M.strokeEnd }),
-  cursorClick("quick-notes-editor-add", M.recordAddTap, { after: M.doneTap }),
+  cursorClick("quick-notes-editor-close", M.closeTap, { after: M.doneTap }),
+  cursorClick(QUICK_NOTES_FILTER_TARGET, M.filterTap, { after: M.closeTap }),
+  cursorClick("quick-notes-composer", M.journalComposerTap, { after: M.filterTap, anchor: [0.3, 0.5] }),
+  cursorClick("quick-notes-editor-title", M.titleTap, { after: M.journalComposerTap, anchor: [0.2, 0.5] }),
+  QUICK_NOTES_JOURNAL_KEYBOARD,
+  cursorClick("quick-notes-editor-add", M.recordAddTap, cursorRise(QUICK_NOTES_JOURNAL_KEYBOARD)),
   cursorClick("quick-notes-add-recording", M.recordTap, { after: M.recordAddTap }),
   cursorClick("quick-notes-recorder-stop", M.stopTap, { after: M.recordTap }),
-  cursorClick("quick-notes-editor-close", M.closeTap, { after: M.stopTap }),
+  cursorClick("quick-notes-editor-close", M.journalCloseTap, { after: M.stopTap }),
   ...cursorSwipes(QUICK_NOTES_SHEET_GRIP_TARGET, "quick-notes-panel", [QUICK_NOTES_SWIPE_DRAG], {
     after: quickNotesSceneStill(true) + QUICK_NOTES_STILL_AWAY_MS,
     hides: true,

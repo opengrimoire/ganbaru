@@ -131,11 +131,10 @@ export const vaultSetup = {
     headline: "Anótalo antes de que se te escape",
     body: "Toma notas, dibujos y grabaciones de voz en segundos, y ordénalos con etiquetas.",
     sceneDescription:
-      "Una breve animación de las notas rápidas, abiertas desde el Calendario, donde una lista de compras se fija sobre notas con las etiquetas Ideas, Citas y Diario, y una nota nueva sobre el diseño de un panel de control se escribe, recibe la etiqueta Ideas, un boceto rápido de la interfaz y una breve grabación de voz, y queda primera entre las demás antes de que el panel se cierre.",
+      "Una breve animación de las notas rápidas, abiertas desde el Calendario, donde una lista de compras se fija sobre notas con las etiquetas Ideas, Citas y Diario, una idea nueva se escribe, recibe la etiqueta Ideas y un boceto rápido de la interfaz, y el filtro Diario deja solo las entradas del diario, donde una entrada nueva con el color y el fondo de Diario se titula con la fecha de hoy y recibe una breve grabación de voz antes de que el panel se cierre.",
     sceneDescriptionTouch:
-      "Una breve animación de las notas rápidas, abiertas desde el Calendario, donde una lista de compras se fija sobre notas con las etiquetas Ideas, Citas y Diario, y una nota nueva sobre el diseño de un panel de control se escribe, recibe la etiqueta Ideas, un boceto rápido de la interfaz y una breve grabación de voz, y queda primera entre las demás antes de que el panel se deslice hacia abajo.",
+      "Una breve animación de las notas rápidas, abiertas desde el Calendario, donde una lista de compras se fija sobre notas con las etiquetas Ideas, Citas y Diario, una idea nueva se escribe, recibe la etiqueta Ideas y un boceto rápido de la interfaz, y el filtro Diario deja solo las entradas del diario, donde una entrada nueva con el color y el fondo de Diario se titula con la fecha de hoy y recibe una breve grabación de voz antes de que el panel se deslice hacia abajo.",
     notes: {
-      journalToday: "Ideas sueltas del camino a casa",
       kidlin: "«Si puedes escribir un problema con claridad, ya has resuelto la mitad».\n- Ley de Kidlin.",
       bakery: "Un taller de pan de masa madre para los vecinos los domingos por la mañana",
       groceries: "Compras de la semana",
@@ -143,8 +142,9 @@ export const vaultSetup = {
       dentist: "Llamar al dentista antes del viernes",
       ego: "«La capacidad de sentir desesperación: hay un camino que solo puedes ver cuando renuncias a tu viaje hacia tu sueño, y ese camino te da un nuevo potencial. Quienes siguen luchando a pesar de su desesperación reciben el poder de cumplir sus sueños».\n- Jinpachi Ego.",
       dashboard: "Diseño del panel: una barra lateral, tres datos arriba y una gráfica abajo",
+      journalEarlier: "Dormí mal, pero correr por la mañana ayudó. Pasos pequeños.",
     },
-    checklist: { oatMilk: "Leche de avena", coffee: "Café en grano", lemons: "Limones" },
+    checklist: { eggs: "Huevos", bread: "Pan", tomatoes: "Tomates" },
   },
   chat: {
     headline: "Suma la IA solo cuando la quieras",

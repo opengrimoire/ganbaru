@@ -79,8 +79,12 @@
     QUICK_NOTES_CALENDAR_TARGET,
     QUICK_NOTES_CAST,
     QUICK_NOTES_CURSOR,
-    QUICK_NOTES_NEW_NOTE,
-    QUICK_NOTES_NEW_NOTE_TAG,
+    QUICK_NOTES_FILTER_TAG,
+    QUICK_NOTES_FILTER_TARGET,
+    QUICK_NOTES_FILTERED_NOTES,
+    QUICK_NOTES_IDEA_NOTE,
+    QUICK_NOTES_IDEA_TAG,
+    QUICK_NOTES_JOURNAL_NOTE,
     QUICK_NOTES_OTHER_NOTES,
     QUICK_NOTES_PINNED_NOTE,
     QUICK_NOTES_RECORDING_MS,
@@ -90,7 +94,9 @@
     QUICK_NOTES_TOUCH,
     quickNotesDrawing,
     quickNotesEditor,
+    quickNotesFiltered,
     quickNotesInserted,
+    quickNotesJournalInserted,
     quickNotesOverlay,
     quickNotesPanelShown,
     quickNotesPinned,
@@ -110,10 +116,12 @@
    * Quick notes button opens the panel over it, a floating panel with a pointer and a sheet that slides up on a phone.
    * The notes carry the default tags Ideas, Quotes, and Journal, and the grocery list is pinned, from the Pin action of
    * its card with a pointer and from the selection bar a touch hold brings up on a phone. It moves under a Pinned
-   * heading as the rest glide under Others. "Take a note" then opens the editor, where the new note is typed into its
-   * body, tagged Ideas from the editor's tag picker, given a sketch in the drawing editor and a voice recording from the
-   * recorder, and once it closes the note takes the first place among the others. Tags that do not fit the tag bar
-   * collapse into a count, as the tag bar does. The panel then closes back to the Calendar, by the Quick notes button
+   * heading as the rest glide under Others. "Take a note" then opens the editor, where an idea is typed into its body,
+   * tagged Ideas from the editor's tag picker, and given a sketch in the drawing editor, and once it closes the idea
+   * takes the first place among the others. The tag bar's Journal then filters the notes down to the journal entries,
+   * and the composer and a new note take the Journal tag's color and background, as a selected tag gives them. Today's
+   * entry is titled with the date, given a voice recording from the recorder, and takes the first place among the
+   * journal entries. Tags that do not fit the tag bar collapse into a count, as the tag bar does. The panel then closes back to the Calendar, by the Quick notes button
    * with a pointer and by a swipe down on the sheet's grabber on a phone. Every style is a function of `elapsed`, with
    * no CSS transitions.
    */
@@ -191,27 +199,40 @@
   const canvasH = $derived(height - 2 * BEZEL);
 
   const sceneColors = $derived(quickNotesSceneColors(preferences.quickNotesDefaultColor));
-  /** The scene's own notes, then the new note as it shows once written. */
+  /** The scene's own notes, then the idea and today's journal entry as they show once written. */
   const castViews = $derived(QUICK_NOTES_CAST.map(castView));
-  const newNoteView = $derived<SceneCardView>({
-    key: QUICK_NOTES_NEW_NOTE,
-    tag: QUICK_NOTES_NEW_NOTE_TAG,
-    color: sceneColors.tags[QUICK_NOTES_NEW_NOTE_TAG],
-    background: newNoteBackground(),
+  const ideaView = $derived<SceneCardView>({
+    key: QUICK_NOTES_IDEA_NOTE,
+    tag: QUICK_NOTES_IDEA_TAG,
+    color: sceneColors.tags[QUICK_NOTES_IDEA_TAG],
+    background: tagBackground(QUICK_NOTES_IDEA_TAG),
     title: null,
-    body: t(`vaultSetup.quickNotes.notes.${QUICK_NOTES_NEW_NOTE}`),
+    body: t(`vaultSetup.quickNotes.notes.${QUICK_NOTES_IDEA_NOTE}`),
     drawing: true,
+    recordingMs: null,
+  });
+  const journalView = $derived<SceneCardView>({
+    key: QUICK_NOTES_JOURNAL_NOTE,
+    tag: QUICK_NOTES_FILTER_TAG,
+    color: sceneColors.tags[QUICK_NOTES_FILTER_TAG],
+    background: tagBackground(QUICK_NOTES_FILTER_TAG),
+    title: TODAY.toString(),
+    body: "",
+    drawing: false,
     recordingMs: QUICK_NOTES_RECORDING_MS,
   });
 
   const pinned = $derived(quickNotesPinned(elapsed, mobileShell));
   /** A phone's touch selection: the note a hold selected, and how far the selection bar has risen. */
   const selection = $derived(quickNotesSelection(elapsed, mobileShell));
-  const editor = $derived(quickNotesEditor(elapsed, mobileShell, newNoteView.body));
+  const editor = $derived(quickNotesEditor(elapsed, mobileShell, { ideaBody: ideaView.body, journalTitle: journalView.title ?? "" }));
   const overlay = $derived(quickNotesOverlay(elapsed, mobileShell));
   const drawing = $derived(quickNotesDrawing(elapsed, mobileShell));
   const recorder = $derived(quickNotesRecorder(elapsed, mobileShell));
   const inserted = $derived(quickNotesInserted(elapsed, mobileShell));
+  /** How far the notes are filtered down to the journal entries, and how far today's entry has taken the first place among them. */
+  const filtered = $derived(quickNotesFiltered(elapsed, mobileShell));
+  const journalInserted = $derived(quickNotesJournalInserted(elapsed, mobileShell));
   /** Whether the panel shows over the Calendar, and how far a phone's sheet sits below its open place. */
   const panelShown = $derived(quickNotesPanelShown(elapsed, mobileShell));
   const sheetOffset = $derived(mobileShell ? quickNotesSheetOffset(elapsed) : 0);
@@ -219,15 +240,16 @@
   /** Whether the groceries list has been pinned, which turns its Pin into Unpin. */
   const groceriesPinned = $derived(elapsed >= BEATS.pinTap);
 
-  /** The editor's colors: the default ones a new note starts with, fading to the Ideas tag's as it is picked. */
-  const editorColors = $derived.by(() => {
-    const from = getQuickNoteColor(preferences.quickNotesDefaultColor, theme.current);
-    const amount = editor?.tagged ?? 0;
-    if (amount <= 0) return from;
-    const to = getQuickNoteColor(sceneColors.tags[QUICK_NOTES_NEW_NOTE_TAG], theme.current);
-    return { bg: blendHex(to.bg, from.bg, Math.min(1, amount)), text: amount >= 0.5 ? to.text : from.text };
-  });
-  const editorBackground = $derived((editor?.tagged ?? 0) >= 0.5 ? newNoteBackground() : preferences.quickNotesDefaultBackground);
+  /** The tag of the note the editor writes: Ideas, picked for the idea, or Journal, which the filter gives today's entry. */
+  const editorTag = $derived(editor?.note === QUICK_NOTES_JOURNAL_NOTE ? QUICK_NOTES_FILTER_TAG : QUICK_NOTES_IDEA_TAG);
+  /** The editor's colors and background: the default ones a new note starts with, moving to its tag's as it takes the tag. */
+  const editorColors = $derived(tintedColors(sceneColors.tags[editorTag], editor?.tagged ?? 0));
+  const editorBackground = $derived(tintedBackground(editorTag, editor?.tagged ?? 0));
+  /** The composer's colors and background: the default ones, moving to the Journal tag's as the filter selects it. */
+  const composerColors = $derived(tintedColors(sceneColors.tags[QUICK_NOTES_FILTER_TAG], filtered));
+  const composerBackground = $derived(tintedBackground(QUICK_NOTES_FILTER_TAG, filtered));
+  /** Whether the tag bar has Journal selected rather than All. */
+  const filterSelected = $derived(elapsed >= BEATS.filterTap);
 
   /** Whether the desktop pointer has left the canvas, where it hovers the named parts under it. A phone's touch hovers nothing. */
   const cursorAway = $derived(welcomeCursorFrame(QUICK_NOTES_CURSOR, elapsed).away);
@@ -256,7 +278,7 @@
 
   /** Bumped whenever the canvas resizes or fonts finish loading, so the layout is measured again. */
   let layoutTick = $state(0);
-  /** Each note's height at the masonry's card width, the new note last, and the heights of the Pinned and Others headings with their spacing. */
+  /** Each note's height at the masonry's card width, the idea and then today's journal entry last, and the heights of the Pinned and Others headings with their spacing. */
   let cardMeasure = $state<{ heights: readonly number[]; pinnedHeading: number; othersHeading: number } | null>(null);
   /** The editor's Tag button on the canvas while its picker is open, and the picker's size. */
   let pickerLayout = $state<{ anchor: Box; width: number; height: number } | null>(null);
@@ -312,9 +334,22 @@
     return formatNumber(localization.locale, count, { signDisplay: "always" });
   }
 
-  /** The background the new note keeps once tagged: the tag's own, or the default one it started with when the tag has none. */
-  function newNoteBackground(): QuickNoteBackground | null {
-    return quickNotesSceneTag(QUICK_NOTES_NEW_NOTE_TAG).background ?? preferences.quickNotesDefaultBackground;
+  /** The background a note keeps once tagged `tag`: the tag's own, or the default one it started with when the tag has none. */
+  function tagBackground(tag: QuickNotesSceneTag): QuickNoteBackground | null {
+    return quickNotesSceneTag(tag).background ?? preferences.quickNotesDefaultBackground;
+  }
+
+  /** The default note colors `amount` of the way, from 0 to 1, to those of `color`. */
+  function tintedColors(color: EventColor, amount: number): { bg: string; text: string } {
+    const from = getQuickNoteColor(preferences.quickNotesDefaultColor, theme.current);
+    if (amount <= 0) return from;
+    const to = getQuickNoteColor(color, theme.current);
+    return { bg: blendHex(to.bg, from.bg, Math.min(1, amount)), text: amount >= 0.5 ? to.text : from.text };
+  }
+
+  /** The default background, or `tag`'s once a note is past halfway to it. */
+  function tintedBackground(tag: QuickNotesSceneTag, amount: number): QuickNoteBackground | null {
+    return amount >= 0.5 ? tagBackground(tag) : preferences.quickNotesDefaultBackground;
   }
 
   /**
@@ -333,7 +368,7 @@
       body: t(`vaultSetup.quickNotes.notes.${card.key}`),
       checklist: card.checklist,
       drawing: false,
-      recordingMs: card.recordingMs ?? null,
+      recordingMs: null,
     };
   }
 
@@ -349,8 +384,9 @@
   }
 
   /**
-   * The masonry of every note together, and once the groceries list is pinned, its own masonry under the Pinned heading
-   * and the others' under the Others heading, then with the new note first.
+   * The masonry of every note together; once the groceries list is pinned, its own masonry under the Pinned heading and
+   * the others' under the Others heading, then with the idea first; and once filtered, the journal entries alone, then
+   * with today's first.
    */
   const layouts = $derived.by(() => {
     if (!cardMeasure || masonryWidth <= 0) return null;
@@ -360,12 +396,15 @@
     const heightOf = (key: string) => heights[QUICK_NOTES_CAST.findIndex((card) => card.key === key)] ?? 0;
     const pinnedLayout = lay([heightOf(QUICK_NOTES_PINNED_NOTE)]);
     const otherHeights = QUICK_NOTES_OTHER_NOTES.map(heightOf);
+    const filteredHeights = QUICK_NOTES_FILTERED_NOTES.map(heightOf);
     const othersHeadingTop = pinnedHeading + pinnedLayout.height;
     return {
       all: lay(QUICK_NOTES_CAST.map((card) => heightOf(card.key))),
       pinned: pinnedLayout,
       others: lay(otherHeights),
       created: lay([heights[QUICK_NOTES_CAST.length] ?? 0, ...otherHeights]),
+      filtered: lay(filteredHeights),
+      journaled: lay([heights[QUICK_NOTES_CAST.length + 1] ?? 0, ...filteredHeights]),
       pinnedTop: pinnedHeading,
       othersHeadingTop,
       othersTop: othersHeadingTop + othersHeading,
@@ -373,13 +412,27 @@
   });
 
   /**
-   * Where each note is drawn: in its place among all the notes, carried under its heading as the pin glides, and then
-   * along by one place among the others as the new note takes the first.
+   * Where each note is drawn and how far it shows: in its place among all the notes, carried under its heading as the
+   * pin glides, along by one place among the others as the idea takes the first, and then, as the filter applies, a
+   * journal entry glides to its place among the journal entries and every other note fades away. A journal entry moves
+   * along by one place again as today's takes the first.
    */
-  function cardPlace(key: string, index: number): MasonryPosition | null {
+  function cardPlace(key: string, index: number): (MasonryPosition & { opacity: number }) | null {
     if (!layouts) return null;
     const from = layouts.all.positions[index];
     if (!from) return null;
+    const grouped = groupedPlace(key, from);
+    const filteredIndex = QUICK_NOTES_FILTERED_NOTES.findIndex((note) => note === key);
+    if (filteredIndex < 0) return { ...grouped, opacity: 1 - filtered };
+    const kept = layouts.filtered.positions[filteredIndex];
+    const place = kept && filtered > 0 ? mixPlace(grouped, kept, filtered) : grouped;
+    const journaled = layouts.journaled.positions[filteredIndex + 1];
+    return { ...(journaled && journalInserted > 0 ? mixPlace(place, journaled, journalInserted) : place), opacity: 1 };
+  }
+
+  /** A note's place from `from` among all the notes, carried under its heading as the pin glides and along as the idea takes the first place. */
+  function groupedPlace(key: string, from: MasonryPosition): MasonryPosition {
+    if (!layouts) return from;
     if (key === QUICK_NOTES_PINNED_NOTE) {
       const to = layouts.pinned.positions[0];
       return to ? mixPlace(from, shifted(to, layouts.pinnedTop), pinned) : from;
@@ -395,14 +448,22 @@
   const masonryHeight = $derived.by(() => {
     if (!layouts) return 0;
     const grouped = layouts.othersTop + layouts.others.height;
-    const before = layouts.all.height + (grouped - layouts.all.height) * pinned;
-    return before + (layouts.othersTop + layouts.created.height - before) * inserted;
+    const pinnedHeight = layouts.all.height + (grouped - layouts.all.height) * pinned;
+    const created = pinnedHeight + (layouts.othersTop + layouts.created.height - pinnedHeight) * inserted;
+    const kept = created + (layouts.filtered.height - created) * filtered;
+    return kept + (layouts.journaled.height - kept) * journalInserted;
   });
 
-  /** The new note's place once it shows: the first among the others, where it fades in. */
-  const newNotePlace = $derived.by(() => {
-    const place = inserted > 0 ? layouts?.created.positions[0] : undefined;
-    return place && layouts ? shifted(place, layouts.othersTop) : null;
+  /** The idea's place once it shows: the first among the others, where it fades in, and fades away again as the filter leaves it out. */
+  const ideaPlace = $derived.by(() => {
+    const place = inserted > 0 && filtered < 1 ? layouts?.created.positions[0] : undefined;
+    return place && layouts ? { ...shifted(place, layouts.othersTop), opacity: inserted * (1 - filtered) } : null;
+  });
+
+  /** Today's journal entry's place once it shows: the first among the journal entries, where it fades in. */
+  const journalPlace = $derived.by(() => {
+    const place = journalInserted > 0 ? layouts?.journaled.positions[0] : undefined;
+    return place ? { ...place, opacity: journalInserted } : null;
   });
 
   /** Measure the desktop editor's tag picker against its Tag button while it is open. */
@@ -465,9 +526,6 @@
   const CHIP_CLASS = mobileShell
     ? "relative flex h-9 max-w-40 shrink-0 items-center rounded-lg px-3.5 text-sm"
     : "relative flex h-7 max-w-32 shrink-0 items-center rounded-md px-2.5 text-xs";
-
-  /** The composer, in the default color and background new notes start with. */
-  const composerColors = $derived(getQuickNoteColor(preferences.quickNotesDefaultColor, theme.current));
 
   function tagName(tag: QuickNotesSceneTag): string {
     return t(`quickNotes.defaultTags.${tag}`);
@@ -666,16 +724,33 @@
             bind:this={tagRow}
             class={mobileShell ? "relative flex min-h-11 w-full min-w-0 items-center gap-1" : "relative flex min-w-0 flex-1 items-center gap-1"}
           >
-            <span bind:this={allChip} class={CHIP_CLASS} style={chipStyle(preferences.quickNotesDefaultColor, true, false)} data-scene-hover="chip:all">
+            <span
+              bind:this={allChip}
+              class={CHIP_CLASS}
+              style={chipStyle(preferences.quickNotesDefaultColor, !filterSelected, hovered("chip:all"))}
+              data-scene-hover="chip:all"
+            >
               <span class="truncate">{t("quickNotes.collection.active")}</span>
             </span>
             {#each visibleTags as tag (tag)}
-              <span class={CHIP_CLASS} style={chipStyle(sceneColors.tags[tag], false, hovered(`chip:${tag}`))} data-scene-hover={`chip:${tag}`}>
+              <!-- The filter's chip, which the pointer or finger selects, turning All off. -->
+              <span
+                class={CHIP_CLASS}
+                style={chipStyle(sceneColors.tags[tag], tag === QUICK_NOTES_FILTER_TAG && filterSelected, hovered(`chip:${tag}`))}
+                data-scene-hover={`chip:${tag}`}
+                data-cursor={tag === QUICK_NOTES_FILTER_TAG ? QUICK_NOTES_FILTER_TARGET : undefined}
+              >
                 <span class="truncate">{tagName(tag)}</span>
               </span>
             {/each}
             {#if hiddenTagCount > 0}
-              <span class={cn(CHIP_CLASS, "gap-1")} style={moreChipStyle(hovered("chip:more"))} data-scene-hover="chip:more">
+              <!-- When the filter's chip does not fit, the pointer or finger finds it under the count. -->
+              <span
+                class={cn(CHIP_CLASS, "gap-1")}
+                style={moreChipStyle(hovered("chip:more"))}
+                data-scene-hover="chip:more"
+                data-cursor={visibleTags.includes(QUICK_NOTES_FILTER_TAG) ? undefined : QUICK_NOTES_FILTER_TARGET}
+              >
                 <span class="tabular-nums">{moreLabel(hiddenTagCount)}</span>
                 <ChevronDown class="size-3.5 shrink-0" strokeWidth={1.5} />
               </span>
@@ -709,31 +784,38 @@
       </div>
 
       <div class={mobileShell ? "relative min-h-0 flex-1 overflow-hidden px-3 pt-2 pb-4" : "relative min-h-0 flex-1 overflow-hidden px-3 pt-1.5 pb-3"} style:padding-inline={!mobileShell && canvasW >= 640 ? "1rem" : undefined}>
-        <!-- The composer, in the default color and background new notes start with. -->
+        <!-- The composer, in the color and background new notes start with: the default ones, or the selected tag's. -->
         <span
           data-cursor="quick-notes-composer"
           class={cn("relative isolate mx-auto mb-4 flex min-h-12 items-center overflow-hidden rounded-xl px-4 text-left text-sm", mobileShell ? "w-full" : "w-2/3")}
           style:background-color={composerColors.bg}
           style:color={composerColors.text}
         >
-          {#if preferences.quickNotesDefaultBackground}<QuickNoteBackgroundArt design={preferences.quickNotesDefaultBackground} colors={composerColors} />{/if}
+          {#if composerBackground}<QuickNoteBackgroundArt design={composerBackground} colors={composerColors} />{/if}
           {mobileShell ? t("quickNotes.takeNote") : t("quickNotes.takeNoteWithShortcut", formatShortcut("Mod + N"))}
         </span>
 
         <!-- The notes in their masonry, carried under the Pinned and Others headings as the pin glides. -->
         <div class="relative w-full" bind:clientWidth={masonryWidth} style:height={`${masonryHeight}px`}>
-          {#if layouts && pinned > 0}
-            <div class="absolute inset-x-0 top-0" style:opacity={pinned < 1 ? pinned : undefined}>
+          {#if layouts && pinned > 0 && filtered < 1}
+            {@const headings = pinned * (1 - filtered)}
+            <!-- The headings show while a pinned note does, so they fade away as the filter leaves out the untagged pinned list. -->
+            <div class="absolute inset-x-0 top-0" style:opacity={headings < 1 ? headings : undefined}>
               <h3 class={HEADING_CLASS}>{t("quickNotes.pinned")}</h3>
             </div>
-            <div class="absolute inset-x-0 top-0 pt-5" style:transform={`translateY(${layouts.othersHeadingTop}px)`} style:opacity={pinned < 1 ? pinned : undefined}>
+            <div class="absolute inset-x-0 top-0 pt-5" style:transform={`translateY(${layouts.othersHeadingTop}px)`} style:opacity={headings < 1 ? headings : undefined}>
               <h3 class={HEADING_CLASS}>{t("quickNotes.others")}</h3>
             </div>
           {/if}
           {#each castViews as card, index (card.key)}
             {@const place = cardPlace(card.key, index)}
-            {#if place}
-              <div class="absolute top-0 left-0" style:width={`${place.width}px`} style:transform={`translate(${place.left}px, ${place.top}px)`}>
+            {#if place && place.opacity > 0}
+              <div
+                class="absolute top-0 left-0"
+                style:width={`${place.width}px`}
+                style:transform={`translate(${place.left}px, ${place.top}px)`}
+                style:opacity={place.opacity < 1 ? place.opacity : undefined}
+              >
                 {@render noteCard(card, true)}
                 {#if !mobileShell && overlay === null && hovered(`card:${card.key}`)}
                   <!-- The selection circle a pointer finds on the card it points at, as the masonry draws it. -->
@@ -744,23 +826,25 @@
               </div>
             {/if}
           {/each}
-          {#if newNotePlace}
-            <!-- The new note, fading into the first place among the others as the notes after it move along. -->
-            <div
-              class="absolute top-0 left-0"
-              style:width={`${newNotePlace.width}px`}
-              style:transform={`translate(${newNotePlace.left}px, ${newNotePlace.top}px)`}
-              style:opacity={inserted < 1 ? inserted : undefined}
-            >
-              {@render noteCard(newNoteView, true)}
-            </div>
-          {/if}
+          <!-- The new notes, each fading into the first place as the notes after it move along, the idea among the others and today's entry among the journal entries. -->
+          {#each [{ view: ideaView, place: ideaPlace }, { view: journalView, place: journalPlace }] as created (created.view.key)}
+            {#if created.place}
+              <div
+                class="absolute top-0 left-0"
+                style:width={`${created.place.width}px`}
+                style:transform={`translate(${created.place.left}px, ${created.place.top}px)`}
+                style:opacity={created.place.opacity < 1 ? created.place.opacity : undefined}
+              >
+                {@render noteCard(created.view, true)}
+              </div>
+            {/if}
+          {/each}
         </div>
 
-        <!-- The notes and the new note laid out at their card width, and the headings with their spacing, measured for the masonry. -->
+        <!-- The notes and the new ones laid out at their card width, and the headings with their spacing, measured for the masonry. -->
         <div class="pointer-events-none invisible absolute top-0 left-0 overflow-hidden" style:width={`${cardWidth}px`} aria-hidden="true">
           <div bind:this={measurer} class="flex flex-col">
-            {#each [...castViews, newNoteView] as card (card.key)}
+            {#each [...castViews, ideaView, journalView] as card (card.key)}
               <div>{@render noteCard(card, false)}</div>
             {/each}
           </div>
@@ -824,14 +908,16 @@
             {/if}
             <div class="flex items-center gap-2">
               <span class={cn("min-w-0 flex-1 truncate font-semibold", mobileShell ? "flex min-h-12 items-center text-xl" : "block text-lg")}>
-                {@render typedField("", t("quickNotes.editor.titlePlaceholder"), "opacity-55", false)}
+                <span data-cursor="quick-notes-editor-title">
+                  {@render typedField(editor.title, t("quickNotes.editor.titlePlaceholder"), "opacity-55", editor.titleCaret)}
+                </span>
               </span>
               <!-- The pin centers on the title line without growing the row, its glyph on the right margin, as the editor places it. -->
               {#if !mobileShell}<span class={cn(EDITOR_BUTTON_CLASS, "-my-2 -mr-2 -translate-y-0.75")}><Pin class="size-4" strokeWidth={1.5} /></span>{/if}
             </div>
-            <!-- A new note starts in its body, where the caret waits. -->
+            <!-- A new note starts in its body, where the caret waits until the title is tapped. -->
             <span class={cn("my-3 block shrink-0 rounded-md py-1 leading-relaxed", mobileShell ? "text-base" : "text-[0.92rem]")}>
-              {@render typedField(editor.body, t("quickNotes.editor.bodyPlaceholder"), "opacity-50", editor.caretOn)}
+              {@render typedField(editor.body, t("quickNotes.editor.bodyPlaceholder"), "opacity-50", editor.bodyCaret)}
             </span>
             {#if editor.recorded}
               <!-- The voice recording, below the body as the editor lists them. -->
@@ -849,7 +935,7 @@
               <span class={MOBILE_TOOLBAR_BUTTON_CLASS}><Palette strokeWidth={1.5} /></span>
               <span class={MOBILE_TOOLBAR_BUTTON_CLASS}><Baseline strokeWidth={1.5} /></span>
               <span class="ml-auto flex items-center gap-2">
-                <span class={cn(MOBILE_TOOLBAR_BUTTON_CLASS, !editor.body && "*:opacity-35")}><Undo2 strokeWidth={1.5} /></span>
+                <span class={cn(MOBILE_TOOLBAR_BUTTON_CLASS, !editor.body && !editor.title && "*:opacity-35")}><Undo2 strokeWidth={1.5} /></span>
                 <span class={cn(MOBILE_TOOLBAR_BUTTON_CLASS, "*:opacity-35")}><Redo2 strokeWidth={1.5} /></span>
                 <span class={MOBILE_TOOLBAR_BUTTON_CLASS}><EllipsisVertical strokeWidth={1.5} /></span>
               </span>
@@ -879,7 +965,7 @@
               <span class={EDITOR_BUTTON_CLASS}><EllipsisVertical class="size-4" strokeWidth={1.5} /></span>
               <!-- Undo turns on once something is typed; nothing is undone, so Redo stays off. -->
               <span class="ml-auto flex items-center gap-0.5">
-                <span class={cn(EDITOR_BUTTON_CLASS, !editor.body && "opacity-35")}><Undo2 class="size-4" strokeWidth={1.5} /></span>
+                <span class={cn(EDITOR_BUTTON_CLASS, !editor.body && !editor.title && "opacity-35")}><Undo2 class="size-4" strokeWidth={1.5} /></span>
                 <span class={cn(EDITOR_BUTTON_CLASS, "opacity-35")}><Redo2 class="size-4" strokeWidth={1.5} /></span>
               </span>
               <span

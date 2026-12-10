@@ -236,6 +236,8 @@
   let dialog = $state<HTMLDivElement | null>(null);
   let editor = $state<HTMLDivElement | null>(null);
   let scroller = $state<HTMLDivElement | null>(null);
+  /** The positioned frame of the scroll area, where the desktop formatting row sits. */
+  let scrollArea = $state<HTMLDivElement | null>(null);
   let titleInput = $state<HTMLInputElement | null>(null);
   let history = $state(createQuickNoteHistory());
   let composing = false;
@@ -602,6 +604,16 @@
     pendingHeading = null;
     markDirty();
     await restoreEditorSelection(nextSelection);
+  }
+
+  /** A press in the empty space below the note puts the cursor at the end of its text, when the text ends the note. */
+  function continueBodyAtEnd(event: PointerEvent): void {
+    if (readOnly || bodyHidden || checklist.length > 0 || !editor) return;
+    event.preventDefault();
+    const end = quickNotePlainText(runs).length;
+    editor.focus();
+    restoreNotesEditableSelection(editor, { start: end, end });
+    syncSelection();
   }
 
   function syncSelection(): void {
@@ -1444,92 +1456,97 @@
     {/if}
     <div class="flex min-h-0 flex-1 flex-col overflow-hidden">
       <!-- Images, title, and body scroll together, so the images sit at the top of the note like on its card. -->
-      <div bind:this={scroller} use:scrollEdgeFadeAction use:scrollOverflowAction class={["flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto", !mobileLayout && "scroll-gutter-px-4 sm:scroll-gutter-px-5"]}>
-        {#if images.length > 0}
-          <!-- The images keep the text's inset from the note edges. -->
-          <div class={mobileLayout ? "mx-auto w-full max-w-3xl shrink-0 px-5 pt-2" : "shrink-0 pt-4 sm:pt-5"}>
-            <QuickNoteImageMosaic
-              {images}
-              variant="editor"
-              onOpen={openImage}
-              onRemove={readOnly ? undefined : removeImage}
-            />
-          </div>
-        {/if}
-        <div class={mobileLayout ? "mx-auto flex w-full max-w-3xl flex-1 flex-col px-5 pt-2" : "flex flex-1 flex-col pt-4 sm:pt-5"}>
-          <div class="flex items-center gap-2">
-            <input
-              bind:this={titleInput}
-              type="text"
-              value={title}
-              maxlength={QUICK_NOTE_TITLE_MAX_CHARS}
-              readonly={readOnly}
-              class={["min-w-0 flex-1 bg-transparent font-semibold outline-none placeholder:opacity-55", mobileLayout ? "min-h-12 text-xl" : "text-lg"]}
-              placeholder={t("quickNotes.editor.titlePlaceholder")}
-              aria-label={t("quickNotes.editor.titlePlaceholder")}
-              oninput={(event) => updateTitle(event.currentTarget.value)}
-              onkeydown={(event) => {
-                if (event.key === "Enter") {
-                  event.preventDefault();
-                  if (bodyHidden) checklistView?.focusFirst();
-                  else editor?.focus();
-                }
-              }}
-            />
-            <!-- The pin centers on the title line, and the negative margins keep the button from growing the row and put the glyph on the right margin. -->
-            {#if !readOnly && !mobileLayout}{@render pinButton(`${toolbarButton} -my-2 -mr-2 -translate-y-0.75`)}{/if}
-          </div>
-          <div
-            bind:this={editor}
-            data-selectable-content
-            class={["quick-note-content relative my-3 rounded-md py-1 leading-relaxed outline-none", mobileLayout ? "text-base" : "text-[0.92rem]", checklist.length === 0 && "flex-1"]}
-            hidden={bodyHidden}
-            class:cursor-default={readOnly}
-            role="textbox"
-            aria-multiline="true"
-            aria-label={t("quickNotes.editor.bodyLabel")}
-            aria-placeholder={t("quickNotes.editor.bodyPlaceholder")}
-            contenteditable={!readOnly}
-            spellcheck={!readOnly}
-            tabindex="0"
-            data-placeholder={t("quickNotes.editor.bodyPlaceholder")}
-            data-empty={quickNotePlainText(runs).length === 0 ? "true" : undefined}
-            onbeforeinput={handleBeforeInput}
-            oninput={handleInput}
-            onkeydown={handleEditorKeydown}
-            onpaste={handlePaste}
-            oncompositionstart={handleCompositionStart}
-            oncompositionend={handleCompositionEnd}
-            onfocus={handleBodyFocus}
-            onblur={handleBodyBlur}
-            onkeyup={syncSelection}
-            onpointerup={syncSelection}
-            onclick={syncSelection}
-          ><QuickNoteRichText {runs} /></div>
-          {#if checklist.length > 0}
-            <div class={["flex-1 pb-3", bodyHidden && "pt-2"]}>
-              <QuickNoteChecklist
-                bind:this={checklistView}
-                items={checklist}
-                {readOnly}
-                {mobileLayout}
-                onChange={updateChecklist}
-                onLimit={() => { checklistLimit = true; }}
+      <div bind:this={scrollArea} class="relative flex min-h-0 flex-1 flex-col">
+        <div bind:this={scroller} use:scrollEdgeFadeAction use:scrollOverflowAction class={["flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto", !mobileLayout && "scroll-gutter-px-4 sm:scroll-gutter-px-5"]}>
+          {#if images.length > 0}
+            <!-- The images keep the text's inset from the note edges. -->
+            <div class={mobileLayout ? "mx-auto w-full max-w-3xl shrink-0 px-5 pt-2" : "shrink-0 pt-4 sm:pt-5"}>
+              <QuickNoteImageMosaic
+                {images}
+                variant="editor"
+                onOpen={openImage}
+                onRemove={readOnly ? undefined : removeImage}
               />
             </div>
           {/if}
-          {#if recordings.length > 0}
-            <div class="flex flex-col gap-2 pb-4">
-              {#each recordings as recording, index (recording.sha256)}
-                <QuickNoteRecordingPlayer
-                  {recording}
-                  {mobileLayout}
-                  label={t("quickNotes.recordings.recording", index + 1, recordings.length)}
-                  onRemove={readOnly ? undefined : () => removeRecording(index)}
-                />
-              {/each}
+          <div class={mobileLayout ? "mx-auto flex w-full max-w-3xl flex-1 flex-col px-5 pt-2" : "flex flex-1 flex-col pt-4 sm:pt-5"}>
+            <div class="flex items-center gap-2">
+              <input
+                bind:this={titleInput}
+                type="text"
+                value={title}
+                maxlength={QUICK_NOTE_TITLE_MAX_CHARS}
+                readonly={readOnly}
+                class={["min-w-0 flex-1 bg-transparent font-semibold outline-none placeholder:opacity-55", mobileLayout ? "min-h-12 text-xl" : "text-lg"]}
+                placeholder={t("quickNotes.editor.titlePlaceholder")}
+                aria-label={t("quickNotes.editor.titlePlaceholder")}
+                oninput={(event) => updateTitle(event.currentTarget.value)}
+                onkeydown={(event) => {
+                  if (event.key === "Enter") {
+                    event.preventDefault();
+                    if (bodyHidden) checklistView?.focusFirst();
+                    else editor?.focus();
+                  }
+                }}
+              />
+              <!-- The pin centers on the title line, and the negative margins keep the button from growing the row and put the glyph on the right margin. -->
+              {#if !readOnly && !mobileLayout}{@render pinButton(`${toolbarButton} -my-2 -mr-2 -translate-y-0.75`)}{/if}
             </div>
-          {/if}
+            <div
+              bind:this={editor}
+              data-selectable-content
+              class={["quick-note-content relative my-3 rounded-md py-1 leading-relaxed outline-none", mobileLayout ? "text-base" : "text-[0.92rem]", checklist.length === 0 && "flex-1"]}
+              hidden={bodyHidden}
+              class:cursor-default={readOnly}
+              role="textbox"
+              aria-multiline="true"
+              aria-label={t("quickNotes.editor.bodyLabel")}
+              aria-placeholder={t("quickNotes.editor.bodyPlaceholder")}
+              contenteditable={!readOnly}
+              spellcheck={!readOnly}
+              tabindex="0"
+              data-placeholder={t("quickNotes.editor.bodyPlaceholder")}
+              data-empty={quickNotePlainText(runs).length === 0 ? "true" : undefined}
+              onbeforeinput={handleBeforeInput}
+              oninput={handleInput}
+              onkeydown={handleEditorKeydown}
+              onpaste={handlePaste}
+              oncompositionstart={handleCompositionStart}
+              oncompositionend={handleCompositionEnd}
+              onfocus={handleBodyFocus}
+              onblur={handleBodyBlur}
+              onkeyup={syncSelection}
+              onpointerup={syncSelection}
+              onclick={syncSelection}
+            ><QuickNoteRichText {runs} /></div>
+            {#if checklist.length > 0}
+              <div class={["flex-1 pb-3", bodyHidden && "pt-2"]}>
+                <QuickNoteChecklist
+                  bind:this={checklistView}
+                  items={checklist}
+                  {readOnly}
+                  {mobileLayout}
+                  onChange={updateChecklist}
+                  onLimit={() => { checklistLimit = true; }}
+                />
+              </div>
+            {/if}
+            {#if recordings.length > 0}
+              <div class="flex flex-col gap-2 pb-4">
+                {#each recordings as recording, index (recording.sha256)}
+                  <QuickNoteRecordingPlayer
+                    {recording}
+                    {mobileLayout}
+                    label={t("quickNotes.recordings.recording", index + 1, recordings.length)}
+                    onRemove={readOnly ? undefined : () => removeRecording(index)}
+                  />
+                {/each}
+              </div>
+            {/if}
+          </div>
+          <!-- Empty space about as tall as the bottom bar, so the end of a long note never sits against the bar and, on
+               desktop, the formatting row has room above the footer without covering it. A press here continues the text. -->
+          <div class="h-14 shrink-0" aria-hidden="true" onpointerdown={continueBodyAtEnd}></div>
         </div>
       </div>
       <div class={mobileLayout ? "mx-auto max-h-1/2 w-full max-w-3xl shrink-0 overflow-y-auto px-5" : "max-h-1/2 shrink-0 overflow-y-auto px-4 sm:px-5"}>
@@ -1644,7 +1661,7 @@
     {:else}
       <footer class="flex min-h-12 shrink-0 flex-wrap items-center gap-0.5 border-t border-current/10 px-2.5 py-2 sm:px-4">
         {#if !readOnly}
-          <QuickNoteFormattingPanel buttonClass={toolbarButton} surfaceStyle={formattingSurfaceStyle} inside={[editor]} bind:open={formattingOpen}>{@render formattingButtons(toolbarButton, "bg-current/15", "mx-1 h-5 w-px shrink-0 bg-current/15")}</QuickNoteFormattingPanel>
+          <QuickNoteFormattingPanel buttonClass={toolbarButton} surfaceStyle={formattingSurfaceStyle} host={scrollArea} inside={[editor]} bind:open={formattingOpen}>{@render formattingButtons(toolbarButton, "bg-current/15", "mx-1 h-5 w-px shrink-0 bg-current/15")}</QuickNoteFormattingPanel>
           <QuickNoteColorPicker {color} {background} {theme} onSelect={updateColor} onSelectBackground={updateBackground} buttonClass={toolbarButton} />
           <QuickNoteTagPicker {tagId} {tags} {theme} defaultColor={untaggedColor} onSelect={updateTag} onCreate={onCreateTag} buttonClass={toolbarButton} />
           <QuickNoteReminderPicker {reminders} onAdd={addReminder} onRemove={removeReminder} buttonClass={toolbarButton} />

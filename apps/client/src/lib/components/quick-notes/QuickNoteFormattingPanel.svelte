@@ -1,30 +1,32 @@
 <!--
   @component
-  The desktop Quick notes editor's text formatting: a footer button that opens a row of formatting controls floating
-  above it, painted in the note color. Pressing the controls keeps the editor's focus and selection, and the panel
-  stays open while the pointer selects text in the elements named by `inside`.
+  The desktop Quick notes editor's text formatting: a footer button that opens a row of formatting controls in the
+  empty space the editor keeps above its footer, painted in the note color. Pressing the controls keeps the editor's
+  focus and selection, and the row stays open while the pointer selects text in the elements named by `inside`.
 -->
 <script lang="ts">
   import type { Snippet } from "svelte";
   import { tick } from "svelte";
   import Baseline from "@lucide/svelte/icons/baseline";
   import { getLocalization } from "$lib/i18n/translator.svelte";
-  import { anchoredPopover } from "$lib/utils/anchored-popover";
   import { portal } from "$lib/utils/portal";
 
   let {
     buttonClass,
     surfaceStyle,
+    host,
     inside = [],
     open = $bindable(false),
     children,
   }: {
     buttonClass: string;
-    /** Inline style that paints the panel, such as the note color from `sheetSurfaceStyle`. */
+    /** Inline style that paints the row, such as the note color from `sheetSurfaceStyle`. */
     surfaceStyle: string;
-    /** Elements where a pointer press leaves the panel open, such as the note body. */
+    /** The positioned element whose bottom edge the row sits on, the scroll area of the note. */
+    host: HTMLElement | null;
+    /** Elements where a pointer press leaves the row open, such as the note body. */
     inside?: readonly (HTMLElement | null)[];
-    /** Whether the panel shows, bindable so the editor leaves Escape to the panel while it does. */
+    /** Whether the row shows, bindable so the editor leaves Escape to the row while it does. */
     open?: boolean;
     /** The formatting controls. */
     children: Snippet;
@@ -35,7 +37,7 @@
   let panel = $state<HTMLDivElement | null>(null);
   const label = $derived(t("quickNotes.editor.formatting"));
 
-  /** Closes the panel; `refocus` returns focus to the button, as a keyboard dismissal expects. */
+  /** Closes the row; `refocus` returns focus to the button, as a keyboard dismissal expects. */
   function close(refocus = false): void {
     open = false;
     if (refocus) void tick().then(() => button?.focus());
@@ -47,7 +49,7 @@
       return;
     }
     open = true;
-    // A keyboard press moves focus into the panel; a pointer press leaves it in the note.
+    // A keyboard press moves focus into the row; a pointer press leaves it in the note.
     if (event.detail !== 0) return;
     await tick();
     panel?.querySelector<HTMLButtonElement>("button:not([disabled])")?.focus();
@@ -61,8 +63,17 @@
       event.stopPropagation();
       close(panel?.contains(document.activeElement) ?? false);
     };
+    const outside = (event: PointerEvent): void => {
+      const target = event.target;
+      if (!(target instanceof Node)) return;
+      if (![panel, button, ...inside].some((owner) => owner?.contains(target))) close();
+    };
     window.addEventListener("keydown", escape, true);
-    return () => window.removeEventListener("keydown", escape, true);
+    window.addEventListener("pointerdown", outside, true);
+    return () => {
+      window.removeEventListener("keydown", escape, true);
+      window.removeEventListener("pointerdown", outside, true);
+    };
   });
 </script>
 
@@ -77,17 +88,15 @@
   onclick={(event) => void toggle(event)}
 ><Baseline class="size-4" strokeWidth={1.5} aria-hidden="true" /></button>
 
-{#if open}
-  <!-- The panel paints in the note color, an exception to the theme popover colors recorded in the UI foundations. -->
+{#if open && host}
+  <!-- The row paints in the note color, an exception to the theme popover colors recorded in the UI foundations. -->
   <div
     bind:this={panel}
-    use:portal
-    use:anchoredPopover={{ anchor: button ?? undefined, inside: inside.map((element) => element ?? undefined), onOutside: () => close() }}
-    class="surface-floating fixed z-90 flex items-center gap-0.5 overflow-x-auto p-1"
+    use:portal={host}
+    class="surface-floating absolute right-2.5 bottom-2 left-2.5 z-10 flex w-fit items-center gap-0.5 overflow-x-auto p-1 sm:right-4 sm:left-4"
     style={surfaceStyle}
     role="toolbar"
     aria-label={label}
-    data-app-floating-surface
   >
     {@render children()}
   </div>

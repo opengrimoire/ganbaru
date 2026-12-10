@@ -32,6 +32,8 @@ describe("shortcut search", () => {
       "New tab",
       "Close tab",
       "Reopen closed tab",
+      "Go to a place in this tab",
+      "Reload tab",
       "Next tab",
       "Previous tab",
       "Go to tab by position",

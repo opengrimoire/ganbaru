@@ -79,6 +79,8 @@ export const focusAndShortcuts = {
       newTab: "Nueva pestaña",
       closeTab: "Cerrar pestaña",
       reopenClosedTab: "Reabrir pestaña cerrada",
+      addressTab: "Ir a un lugar en esta pestaña",
+      reloadTab: "Recargar pestaña",
       goToTab: "Ir a una pestaña por posición",
       goToLastTab: "Ir a la última pestaña",
       newChat: "Nuevo canal",

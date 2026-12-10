@@ -19,11 +19,22 @@ import {
   activeWorkspaceTab,
   canAddWorkspaceTab,
   closeWorkspaceTab,
+  closeWorkspaceTabs,
+  createWorkspaceTabGroup,
+  duplicateWorkspaceTab,
+  editWorkspaceTabGroup,
+  nextWorkspaceTabGroupColor,
+  setWorkspaceTabGroup,
+  setWorkspaceTabPinned,
+  ungroupWorkspaceTabGroup,
+  workspaceTabGroupTabIds,
+  workspaceTabIdsAfter,
   createWorkspaceTab,
   defaultWorkspaceTabsState,
   insertWorkspaceTab,
   kindLocation,
   moveWorkspaceTab,
+  normalizeWorkspaceTabs,
   newTabLocation,
   parseClosedWorkspaceTabs,
   parseWorkspaceTabsState,
@@ -52,6 +63,7 @@ import {
   type WorkspaceTabInsertPosition,
   type WorkspaceTabLocation,
   type WorkspaceTabPlacement,
+  type WorkspaceTabGroup,
   type WorkspaceTabSplit,
   type WorkspaceTabsState,
 } from "$lib/workspace-tabs/model";
@@ -137,6 +149,8 @@ export interface WorkspaceTabAddress {
 
 let addressEditing = $state.raw<string | null>(null);
 let addressFocusRequest = $state(0);
+/** How many times each pane scope's view was reloaded, which mounts it anew each time. */
+let paneReloads = $state<Record<WorkspacePaneScope, number>>({ primary: 0, secondary: 0 });
 /** The shown tab that reads and restores the secondary view stores, or null when the shown tabs use different stores. */
 let secondaryTabId = $state<string | null>(null);
 let restoreSequence = 0;
@@ -499,7 +513,9 @@ function adoptSavedWindow(vaultId: string | null): WorkspaceTabsState | null {
 
 function loadForVault(vaultId: string | null, initialTab: WorkspaceTab | null, adoptSaved = false): void {
   storageVaultId = vaultId;
-  const initial = initialTab ? { tabs: [initialTab], activeTabId: initialTab.id, closed: [], splits: [] } : null;
+  const initial = initialTab
+    ? normalizeWorkspaceTabs({ tabs: [initialTab], activeTabId: initialTab.id, closed: [], splits: [], groups: [] })
+    : null;
   const loaded = readStoredState(vaultId)
     ?? (adoptSaved ? adoptSavedWindow(vaultId) : null)
     ?? initial
@@ -670,14 +686,15 @@ function newTab(position: WorkspaceTabInsertPosition = "after-active"): void {
   addressFocusRequest += 1;
 }
 
-/** Open a new tab beside the active one in a split view. */
+/** Open a new tab beside the active one in a split view, with its address field taking the keyboard. */
 function openNewInSplit(): void {
   if (!canAddTab()) return;
   const tab = createWorkspaceTab(createTabId(), null);
   const recorded = recordShownTabs();
   cancelRestore();
   const inserted = insertWorkspaceTab(recorded, tab, "after-active", false);
-  setState(splitWorkspaceTabs(inserted, inserted.activeTabId, tab.id));
+  setState(activateWorkspaceTab(splitWorkspaceTabs(inserted, inserted.activeTabId, tab.id), tab.id));
+  addressFocusRequest += 1;
   void restoreActive();
 }
 
@@ -724,6 +741,56 @@ function shownAddress(): WorkspaceTabAddress | null {
   const tab = currentTab();
   if (tab.location && addressEditing !== tab.id) return null;
   return { tabId: tab.id, focusRequest: addressFocusRequest };
+}
+
+/**
+ * Reload a tab like a browser tab: a shown tab's view mounts anew and its place restores into it, and a tab that is not
+ * on screen shows, which loads it fresh. A new tab has nothing to reload.
+ */
+function reload(id: string = tabsState.activeTabId): void {
+  const tab = tabsState.tabs.find((candidate) => candidate.id === id);
+  if (!connection || !tab?.location) return;
+  if (!isShown(id)) {
+    activate(id);
+    return;
+  }
+  setState(recordShownTabs());
+  cancelRestore();
+  paneReloads[scopeOf(id)] += 1;
+  void restoreActive();
+}
+
+/** Open a copy of a tab right after it, showing what the tab shows now. */
+function duplicate(id: string): void {
+  if (!canAddTab()) return;
+  const recorded = recordShownTabs();
+  commitState(duplicateWorkspaceTab(recorded, id, createTabId()));
+}
+
+/** Pin or unpin a tab. */
+function setPinned(id: string, pinned: boolean): void {
+  if (!connection) return;
+  const next = setWorkspaceTabPinned(recordShownTabs(), id, pinned);
+  const previousPartner = partnerTab()?.id;
+  setState(next);
+  if (partnerTab()?.id !== previousPartner) void restoreActive();
+}
+
+/** Put a tab, with its split partner, in a new group of the next unused color. Returns the group's id. */
+function createGroup(id: string, title = ""): string | null {
+  if (!connection) return null;
+  const group = { id: createTabId(), title, color: nextWorkspaceTabGroupColor(tabsState.groups) };
+  return setState(createWorkspaceTabGroup(tabsState, [id], group)) ? group.id : null;
+}
+
+/** Close several tabs; closing every tab asks to close this window. */
+function closeMany(ids: readonly string[]): void {
+  const host = connection;
+  if (!host || ids.length === 0) return;
+  syncClosed();
+  const next = closeWorkspaceTabs(recordShownTabs(), ids);
+  if (next === null) host.requestWindowClose();
+  else commitState(next);
 }
 
 /** Close one side of the split a tab belongs to, the first (left or top) or the second. */
@@ -1091,6 +1158,22 @@ export function getWorkspaceTabs() {
     get split(): WorkspaceTabSplit | null {
       return workspaceTabSplit(tabsState, tabsState.activeTabId);
     },
+    /** This window's tab groups. */
+    get groups(): readonly WorkspaceTabGroup[] {
+      return tabsState.groups;
+    },
+    /** How many times each pane scope's view was reloaded, which keys the mounted view. */
+    get paneReloads(): Readonly<Record<WorkspacePaneScope, number>> {
+      return paneReloads;
+    },
+    /** The ids of the tabs after a tab and its split, which "Close tabs to the right" closes. */
+    tabIdsAfter(id: string): string[] {
+      return workspaceTabIdsAfter(tabsState, id);
+    },
+    /** The ids of a group's tabs, in strip order. */
+    groupTabIds(groupId: string): string[] {
+      return workspaceTabGroupTabIds(tabsState, groupId);
+    },
     /** The tab shown beside the active one, or null. */
     get partnerTab(): WorkspaceTab | null {
       return partnerTab();
@@ -1131,6 +1214,24 @@ export function getWorkspaceTabs() {
     },
     resizeSplit(id: string, ratio: number): void {
       setState(resizeWorkspaceSplit(tabsState, id, ratio));
+    },
+    reload,
+    duplicate,
+    setPinned,
+    createGroup,
+    closeMany,
+    editGroup(groupId: string, patch: Partial<Pick<WorkspaceTabGroup, "title" | "color">>): void {
+      setState(editWorkspaceTabGroup(tabsState, groupId, patch));
+    },
+    /** Add a tab to a group, or take it out of its group with `groupId` null. */
+    setGroup(id: string, groupId: string | null): void {
+      setState(setWorkspaceTabGroup(tabsState, id, groupId));
+    },
+    ungroup(groupId: string): void {
+      setState(ungroupWorkspaceTabGroup(tabsState, groupId));
+    },
+    closeGroup(groupId: string): void {
+      closeMany(workspaceTabGroupTabIds(tabsState, groupId));
     },
     showNeighborOf,
     openKind,

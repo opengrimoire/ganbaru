@@ -13,7 +13,7 @@ import {
   MIN_SPLIT_RATIO,
   moveWorkspaceTab,
   newTabLocation,
-  normalizeWorkspaceSplits,
+  normalizeWorkspaceTabs,
   parseClosedWorkspaceTabs,
   parseWorkspaceTabLocation,
   parseWorkspaceTabsState,
@@ -31,6 +31,17 @@ import {
   takeWorkspaceTab,
   unsplitWorkspaceTab,
   updateWorkspaceTab,
+  closeWorkspaceTabs,
+  createWorkspaceTabGroup,
+  duplicateWorkspaceTab,
+  editWorkspaceTabGroup,
+  nextWorkspaceTabGroupColor,
+  setWorkspaceTabGroup,
+  setWorkspaceTabPinned,
+  ungroupWorkspaceTabGroup,
+  WORKSPACE_TAB_GROUP_COLORS,
+  workspaceTabGroup,
+  workspaceTabIdsAfter,
   workspaceTabIdAtPosition,
   secondaryScopeTabId,
   workspaceSplitPartnerId,
@@ -52,7 +63,7 @@ function tab(id: string, kind: View, overrides: Partial<WorkspaceTab> = {}): Wor
 }
 
 function state(tabs: WorkspaceTab[], activeTabId = tabs[0].id): WorkspaceTabsState {
-  return { tabs, activeTabId, closed: [], splits: [] };
+  return { tabs, activeTabId, closed: [], splits: [], groups: [] };
 }
 
 /** A closed kind tab remembered at a strip position, most recent first when listed. */
@@ -353,7 +364,7 @@ describe("workspace split views", () => {
 
   it("drops splits that point at missing tabs or claim a tab twice, and rejoins separated ones", () => {
     const current = state([tab("a", "calendar"), tab("b", "projects"), tab("c", "notes")]);
-    const normalized = normalizeWorkspaceSplits({
+    const normalized = normalizeWorkspaceTabs({
       ...current,
       splits: [
         { tabIds: ["a", "c"], orientation: "side-by-side", ratio: 0.5 },
@@ -364,7 +375,7 @@ describe("workspace split views", () => {
     });
     expect(normalized.splits.map((split) => split.tabIds)).toEqual([["a", "c"]]);
     expect(ids(normalized)).toEqual(["a", "c", "b"]);
-    expect(normalizeWorkspaceSplits(normalized)).toBe(normalized);
+    expect(normalizeWorkspaceTabs(normalized)).toBe(normalized);
   });
 });
 
@@ -399,6 +410,7 @@ describe("workspace tab persistence", () => {
       activeTabId: "b",
       closed: [{ location: projectA, title: "A", projectTitle: "Alpha", index: 1 }],
       splits: [],
+      groups: [],
     };
     const parsed = parseWorkspaceTabsState(JSON.parse(serializeWorkspaceTabsState(current)), ALL_KINDS);
     expect(parsed?.tabs).toEqual(current.tabs);
@@ -552,5 +564,202 @@ describe("saved windows", () => {
       "other-key",
     ];
     expect(savedWindowLabels(keys, "ganbaru.workspace-tabs.v1:vault-a:")).toEqual(["view-1", "view-2"]);
+  });
+});
+
+describe("pinned tabs", () => {
+  it("moves a pinned tab to the end of the pinned tabs, out of its split and group", () => {
+    const grouped = createWorkspaceTabGroup(
+      splitWorkspaceTabs(state([tab("a", "calendar"), tab("b", "projects"), tab("c", "notes"), tab("d", "chat")]), "c", "d"),
+      ["c"],
+      { id: "g", title: "Work", color: 17 },
+    );
+    const first = setWorkspaceTabPinned(grouped, "b", true);
+    const pinned = setWorkspaceTabPinned(first, "c", true);
+    expect(ids(pinned)).toEqual(["b", "c", "a", "d"]);
+    expect(pinned.tabs.find((candidate) => candidate.id === "c")).toMatchObject({ pinned: true, groupId: null });
+    expect(pinned.splits).toEqual([]);
+    expect(workspaceTabGroup(pinned, "d")?.id).toBe("g");
+  });
+
+  it("moves an unpinned tab to the start of the other tabs", () => {
+    const pinned = setWorkspaceTabPinned(setWorkspaceTabPinned(state([tab("a", "calendar"), tab("b", "projects"), tab("c", "notes")]), "b", true), "c", true);
+    expect(ids(setWorkspaceTabPinned(pinned, "b", false))).toEqual(["c", "b", "a"]);
+    expect(setWorkspaceTabPinned(pinned, "a", false)).toBe(pinned);
+  });
+
+  it("pins a new tab that has not gone anywhere yet", () => {
+    const current = state([tab("a", "calendar"), createWorkspaceTab("b", null)]);
+    expect(ids(setWorkspaceTabPinned(current, "b", true))).toEqual(["b", "a"]);
+  });
+
+  it("pins a tab dropped among pinned tabs and unpins one dropped among the others", () => {
+    const pinned = setWorkspaceTabPinned(state([tab("a", "calendar"), tab("b", "projects"), tab("c", "notes")]), "a", true);
+    const dropped = moveWorkspaceTab(pinned, "c", "a", "after");
+    expect(ids(dropped)).toEqual(["a", "c", "b"]);
+    expect(dropped.tabs[1].pinned).toBe(true);
+    expect(moveWorkspaceTab(dropped, "a", "b", "after").tabs.map((candidate) => [candidate.id, candidate.pinned]))
+      .toEqual([["c", true], ["b", false], ["a", false]]);
+  });
+});
+
+describe("duplicated tabs", () => {
+  it("puts the copy after the tab, or after its split, in the same group and activates it", () => {
+    const split = splitWorkspaceTabs(state([tab("a", "calendar"), tab("b", "projects"), tab("c", "notes")]), "a", "b");
+    const grouped = createWorkspaceTabGroup(split, ["a"], { id: "g", title: "", color: 30 });
+    const copied = duplicateWorkspaceTab(grouped, "a", "copy");
+    expect(ids(copied)).toEqual(["a", "b", "copy", "c"]);
+    expect(copied.activeTabId).toBe("copy");
+    expect(copied.tabs[2]).toMatchObject({ location: kindLocation("calendar"), groupId: "g" });
+    expect(copied.splits).toEqual(grouped.splits);
+  });
+
+  it("copies a new tab as another new tab and can leave the current tab in front", () => {
+    const current = state([createWorkspaceTab("a", null), tab("b", "calendar")]);
+    const copied = duplicateWorkspaceTab(current, "a", "copy", false);
+    expect(copied.tabs[1]).toMatchObject({ id: "copy", location: null });
+    expect(copied.activeTabId).toBe("a");
+  });
+
+  it("does nothing at the tab limit or for a missing tab", () => {
+    const full = state(Array.from({ length: MAX_WORKSPACE_TABS }, (_, index) => tab(`t${index}`, "calendar")));
+    expect(duplicateWorkspaceTab(full, "t0", "copy")).toBe(full);
+    const current = state([tab("a", "calendar")]);
+    expect(duplicateWorkspaceTab(current, "missing", "copy")).toBe(current);
+  });
+});
+
+describe("tab groups", () => {
+  const four = () => state([tab("a", "calendar"), tab("b", "projects"), tab("c", "notes"), tab("d", "chat")]);
+
+  it("gathers a new group's tabs, with their split partners, where the first of them is", () => {
+    const split = splitWorkspaceTabs(four(), "c", "d");
+    const grouped = createWorkspaceTabGroup(split, ["d", "a"], { id: "g", title: "  Work  ", color: 17 });
+    expect(ids(grouped)).toEqual(["a", "c", "d", "b"]);
+    expect(grouped.groups).toEqual([{ id: "g", title: "Work", color: 17 }]);
+    expect(grouped.tabs.filter((candidate) => candidate.groupId === "g").map((candidate) => candidate.id))
+      .toEqual(["a", "c", "d"]);
+    expect(grouped.splits).toHaveLength(1);
+  });
+
+  it("refuses a group id already in use or no existing tab", () => {
+    const grouped = createWorkspaceTabGroup(four(), ["a"], { id: "g", title: "", color: 30 });
+    expect(createWorkspaceTabGroup(grouped, ["b"], { id: "g", title: "", color: 17 })).toBe(grouped);
+    expect(createWorkspaceTabGroup(grouped, ["missing"], { id: "h", title: "", color: 17 })).toBe(grouped);
+  });
+
+  it("unpins tabs that join a group and groups a new tab", () => {
+    const current = state([tab("a", "calendar"), createWorkspaceTab("b", null)]);
+    const pinned = setWorkspaceTabPinned(current, "a", true);
+    const grouped = createWorkspaceTabGroup(pinned, ["a", "b"], { id: "g", title: "", color: 30 });
+    expect(grouped.tabs.map((candidate) => [candidate.pinned, candidate.groupId])).toEqual([[false, "g"], [false, "g"]]);
+  });
+
+  it("adds a tab to the end of a group and takes it out to right after the group", () => {
+    const grouped = createWorkspaceTabGroup(four(), ["b", "c"], { id: "g", title: "", color: 30 });
+    const added = setWorkspaceTabGroup(grouped, "a", "g");
+    expect(ids(added)).toEqual(["b", "c", "a", "d"]);
+    expect(workspaceTabGroup(added, "a")?.id).toBe("g");
+    const removed = setWorkspaceTabGroup(added, "b", null);
+    expect(ids(removed)).toEqual(["c", "a", "b", "d"]);
+    expect(workspaceTabGroup(removed, "b")).toBeNull();
+    expect(setWorkspaceTabGroup(removed, "d", "missing")).toBe(removed);
+  });
+
+  it("drops a group whose last tab leaves, closes, or moves away", () => {
+    const grouped = createWorkspaceTabGroup(four(), ["b"], { id: "g", title: "", color: 30 });
+    expect(setWorkspaceTabGroup(grouped, "b", null).groups).toEqual([]);
+    expect(ids(setWorkspaceTabGroup(grouped, "b", null))).toEqual(["a", "b", "c", "d"]);
+    expect(closeWorkspaceTab(grouped, "b")?.groups).toEqual([]);
+    expect(takeWorkspaceTab(grouped, "b")?.groups).toEqual([]);
+  });
+
+  it("adds a tab opened after a grouped tab to the group", () => {
+    const grouped = createWorkspaceTabGroup(four(), ["a"], { id: "g", title: "", color: 30 });
+    const inserted = insertWorkspaceTab(grouped, createWorkspaceTab("new", null), "after-active");
+    expect(workspaceTabGroup(inserted, "new")?.id).toBe("g");
+    expect(workspaceTabGroup(insertWorkspaceTab(grouped, createWorkspaceTab("end", null), "end"), "end")).toBeNull();
+  });
+
+  it("adds a tab dropped among a group's tabs to the group and removes one dropped outside", () => {
+    const grouped = createWorkspaceTabGroup(four(), ["b", "c"], { id: "g", title: "", color: 30 });
+    const joined = moveWorkspaceTab(grouped, "d", "b", "after");
+    expect(ids(joined)).toEqual(["a", "b", "d", "c"]);
+    expect(workspaceTabGroup(joined, "d")?.id).toBe("g");
+    const left = moveWorkspaceTab(joined, "b", "a", "before");
+    expect(ids(left)).toEqual(["b", "a", "d", "c"]);
+    expect(workspaceTabGroup(left, "b")).toBeNull();
+  });
+
+  it("keeps a group's tabs together when another tab lands between them", () => {
+    const grouped = createWorkspaceTabGroup(four(), ["a", "b"], { id: "g", title: "", color: 30 });
+    const reopened = reopenWorkspaceTab(
+      { ...grouped, closed: [{ location: kindLocation("calendar"), title: null, projectTitle: null, index: 1 }] },
+      () => "r",
+    );
+    expect(reopened && ids(reopened.state)).toEqual(["a", "b", "r", "c", "d"]);
+  });
+
+  it("renames and recolors a group, trimming the title", () => {
+    const grouped = createWorkspaceTabGroup(four(), ["a"], { id: "g", title: "Old", color: 30 });
+    const edited = editWorkspaceTabGroup(grouped, "g", { title: " New ", color: 3 });
+    expect(edited.groups).toEqual([{ id: "g", title: "New", color: 3 }]);
+    expect(editWorkspaceTabGroup(edited, "g", { title: "New" })).toBe(edited);
+    expect(editWorkspaceTabGroup(edited, "missing", { title: "X" })).toBe(edited);
+  });
+
+  it("ungroups tabs in place", () => {
+    const grouped = createWorkspaceTabGroup(four(), ["b", "c"], { id: "g", title: "", color: 30 });
+    const ungrouped = ungroupWorkspaceTabGroup(grouped, "g");
+    expect(ids(ungrouped)).toEqual(["a", "b", "c", "d"]);
+    expect(ungrouped.groups).toEqual([]);
+    expect(ungrouped.tabs.every((candidate) => candidate.groupId === null)).toBe(true);
+  });
+
+  it("picks the first unused color for a new group and cycles once all are used", () => {
+    expect(nextWorkspaceTabGroupColor([])).toBe(WORKSPACE_TAB_GROUP_COLORS[0]);
+    const used = WORKSPACE_TAB_GROUP_COLORS.map((color, index) => ({ id: `g${index}`, title: "", color }));
+    expect(nextWorkspaceTabGroupColor(used.slice(0, 2))).toBe(WORKSPACE_TAB_GROUP_COLORS[2]);
+    expect(WORKSPACE_TAB_GROUP_COLORS).toContain(nextWorkspaceTabGroupColor(used));
+  });
+
+  it("splits only tabs pinned alike and in the same group", () => {
+    const grouped = createWorkspaceTabGroup(four(), ["a"], { id: "g", title: "", color: 30 });
+    const normalized = normalizeWorkspaceTabs({
+      ...grouped,
+      splits: [{ tabIds: ["a", "b"], orientation: "side-by-side", ratio: 0.5 }],
+    });
+    expect(normalized.splits).toEqual([]);
+    const split = splitWorkspaceTabs(grouped, "a", "c");
+    expect(split.splits).toHaveLength(1);
+    expect(workspaceTabGroup(split, "c")?.id).toBe("g");
+  });
+
+  it("round-trips pins and groups and drops memberships of unknown groups", () => {
+    const pinned = setWorkspaceTabPinned(four(), "d", true);
+    const grouped = createWorkspaceTabGroup(pinned, ["a", "b"], { id: "g", title: "Work", color: 17 });
+    const raw = JSON.parse(serializeWorkspaceTabsState(grouped)) as Record<string, unknown>;
+    const parsed = parseWorkspaceTabsState(raw, ALL_KINDS);
+    expect(parsed?.tabs).toEqual(grouped.tabs);
+    expect(parsed?.groups).toEqual(grouped.groups);
+    const unknown = parseWorkspaceTabsState({ ...raw, groups: [{ id: "g", title: "Work", color: 99 }] }, ALL_KINDS);
+    expect(unknown?.groups).toEqual([]);
+    expect(unknown?.tabs.every((candidate) => candidate.groupId === null)).toBe(true);
+    expect(parseWorkspaceTabsState({ ...raw, groups: undefined }, ALL_KINDS)?.groups).toEqual([]);
+  });
+});
+
+describe("closing several tabs", () => {
+  it("closes the tabs after a tab and its split, remembering each at its former position", () => {
+    const split = splitWorkspaceTabs(state([tab("a", "calendar"), tab("b", "projects"), tab("c", "notes"), tab("d", "chat")]), "a", "b");
+    expect(workspaceTabIdsAfter(split, "a")).toEqual(["c", "d"]);
+    const closed = closeWorkspaceTabs(split, workspaceTabIdsAfter(split, "a"));
+    expect(closed && ids(closed)).toEqual(["a", "b"]);
+    expect(closed?.closed.map((entry) => [entry.location.kind, entry.index])).toEqual([["notes", 2], ["chat", 3]]);
+  });
+
+  it("returns null when every tab would close", () => {
+    const current = state([tab("a", "calendar"), tab("b", "projects")]);
+    expect(closeWorkspaceTabs(current, ["a", "b"])).toBeNull();
   });
 });

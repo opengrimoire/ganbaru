@@ -52,6 +52,7 @@ describe("mobileTabBarDropMoves", () => {
       activeTabId,
       closed: [],
       splits: [],
+      groups: [],
     };
   }
 

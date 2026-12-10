@@ -2,7 +2,7 @@
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import { invoke } from "@tauri-apps/api/core";
   import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-  import { onMount, untrack } from "svelte";
+  import { onMount, tick, untrack } from "svelte";
   import { clearAssetUrlCache } from "$lib/api/asset-url-cache";
   import { getPomodoro } from "$lib/stores/pomodoro.svelte";
   import { getTheme } from "$lib/stores/theme.svelte";
@@ -12,6 +12,7 @@
   import type { TitleBarControlId } from "$lib/stores/preference-options";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { getWorkspaceTabs, type WorkspaceTabDetachBlock } from "$lib/stores/workspace-tabs.svelte";
+  import { workspaceTabGroupLabel } from "$lib/workspace-tabs/presentation";
   import { SPLIT_DIVIDER_SIZE, oppositeSplitOrientation, workspaceSplitArrangement, type WorkspaceSplitArea } from "$lib/workspace-tabs/split-layout";
   import ConfirmDialog from "$lib/components/ui/ConfirmDialog.svelte";
   import { FLOATING_WIDTH } from "$lib/components/ui/floating-width";
@@ -28,7 +29,7 @@
   import TitleBarUtilityControls from "./TitleBarUtilityControls.svelte";
   import { createTitleBarWindowController } from "./window-controller.svelte";
   import { createTitleBarTabWindowController } from "./tab-window-controller";
-  import TitleBarMenus, { type TabSplitMenu } from "./TitleBarMenus.svelte";
+  import TitleBarMenus, { type TabMenuTarget, type TabSplitMenu } from "./TitleBarMenus.svelte";
   import {
     createTitleBarShortcutController,
     getAppCloseCoordinator,
@@ -82,7 +83,7 @@
   let titleBarMenuStyle = $state("");
   let tabContextMenuStyle = $state("");
   let tabContextId = $state<string | null>(null);
-  let titleBarTabs: { handleWheel: (event: WheelEvent) => void } | undefined;
+  let titleBarTabs: { handleWheel: (event: WheelEvent) => void; editGroup: (groupId: string) => void } | undefined;
   let mediaControls: { handleVolumeWheel: (event: WheelEvent) => void } | undefined;
   /** Empty title bar space after the tabs, whose end is as far right as a dragged tab may slide. */
   let tabTrackEnd: HTMLDivElement | undefined = $state();
@@ -475,7 +476,7 @@
       "width: max-content",
       "min-width: 196px",
       `max-width: min(${TAB_CONTEXT_MENU_MAX_WIDTH}px, calc(100vw - ${MENU_EDGE_GAP * 2}px))`,
-      `max-height: calc(100vh - ${top + MENU_EDGE_GAP}px)`,
+      `max-height: calc(100vh - ${MENU_EDGE_GAP * 2}px)`,
     ].join("; ");
   }
 
@@ -516,6 +517,43 @@
     }
     return tabs.canOpenInSplit(id) ? { kind: "open" } : null;
   });
+
+  /** The tabs Close other tabs closes: every other tab but the pinned ones, as in a browser. */
+  function otherTabIds(id: string): string[] {
+    return tabs.tabs.filter((tab) => tab.id !== id && !tab.pinned).map((tab) => tab.id);
+  }
+
+  /** The tabs Close tabs to the right closes, which leaves pinned tabs open. */
+  function unpinnedTabIdsAfter(id: string): string[] {
+    const after = new Set(tabs.tabIdsAfter(id));
+    return tabs.tabs.filter((tab) => after.has(tab.id) && !tab.pinned).map((tab) => tab.id);
+  }
+
+  /** What the tab context menu needs to know about the tab it opened on. */
+  const contextTabTarget = $derived.by((): TabMenuTarget | null => {
+    const id = tabContextId;
+    const tab = id ? tabs.tabs.find((candidate) => candidate.id === id) : undefined;
+    if (!tab) return null;
+    return {
+      pinned: tab.pinned,
+      grouped: tab.groupId !== null,
+      canReload: tab.location !== null,
+      canAddTab: tabs.canAddTab,
+      canCloseOthers: otherTabIds(tab.id).length > 0,
+      canCloseToRight: unpinnedTabIdsAfter(tab.id).length > 0,
+      otherGroups: tabs.groups
+        .filter((group) => group.id !== tab.groupId)
+        .map((group) => ({ id: group.id, label: workspaceTabGroupLabel(group, t), color: group.color })),
+    };
+  });
+
+  /** Put the tab in a new group and name it right away, as a browser does. */
+  async function addTabToNewGroup(id: string): Promise<void> {
+    const groupId = tabs.createGroup(id);
+    if (!groupId) return;
+    await tick();
+    titleBarTabs?.editGroup(groupId);
+  }
 
   function toggleTitleBarControl(id: TitleBarControlId) {
     preferences.toggleTitleBarControl(id);
@@ -618,6 +656,7 @@
   bind:tabContextId
   {tabContextMenuStyle}
   moveToNewWindowBlockReason={contextDetachBlockReason}
+  tabTarget={contextTabTarget}
   canReopenTab={tabs.closed.length > 0}
   splitMenu={contextSplitMenu}
   bind:showTitleBarMenu
@@ -626,8 +665,17 @@
     id: control.id,
     label: control.label(),
   }))}
+  onNewTabToRight={() => runTabContextAction((id) => tabs.newTab({ afterId: id }))}
+  onAddToNewGroup={() => runTabContextAction((id) => void addTabToNewGroup(id))}
+  onAddToGroup={(groupId) => runTabContextAction((id) => tabs.setGroup(id, groupId))}
+  onRemoveFromGroup={() => runTabContextAction((id) => tabs.setGroup(id, null))}
   onMoveToNewWindow={tabWindowController.moveToNewWindow}
+  onReload={() => runTabContextAction((id) => tabs.reload(id))}
+  onDuplicate={() => runTabContextAction((id) => tabs.duplicate(id))}
+  onTogglePin={() => runTabContextAction((id) => tabs.setPinned(id, !tabs.tabs.find((tab) => tab.id === id)?.pinned))}
   onCloseTab={() => runTabContextAction((id) => tabs.close(id))}
+  onCloseOtherTabs={() => runTabContextAction((id) => tabs.closeMany(otherTabIds(id)))}
+  onCloseTabsToRight={() => runTabContextAction((id) => tabs.closeMany(unpinnedTabIdsAfter(id)))}
   onReopenTab={() => runTabContextAction(() => tabs.reopen())}
   onOpenInSplit={() => runTabContextAction((id) => tabs.openInSplit(id))}
   onOpenNewInSplit={() => runTabContextAction(() => tabs.openNewInSplit())}

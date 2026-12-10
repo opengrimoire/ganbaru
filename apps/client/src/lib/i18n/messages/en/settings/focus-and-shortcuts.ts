@@ -69,6 +69,8 @@ export const focusAndShortcuts = {
       newTab: "New tab",
       closeTab: "Close tab",
       reopenClosedTab: "Reopen closed tab",
+      addressTab: "Go to a place in this tab",
+      reloadTab: "Reload tab",
       goToTab: "Go to tab by position",
       goToLastTab: "Go to last tab",
       newChat: "New channel",

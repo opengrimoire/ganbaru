@@ -14,9 +14,11 @@
   import { flushSync, tick, untrack } from "svelte";
   import Plus from "@lucide/svelte/icons/plus";
   import X from "@lucide/svelte/icons/x";
+  import { getEventColor } from "$lib/calendar/utils";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { formatShortcut } from "$lib/keyboard-shortcuts";
   import { getPreferences } from "$lib/stores/preferences.svelte";
+  import { getTheme } from "$lib/stores/theme.svelte";
   import {
     TAB_ARRIVAL_TIMEOUT_MS,
     getWorkspaceTabs,
@@ -28,6 +30,7 @@
   import type { WorkspaceTab, WorkspaceTabPlacement } from "$lib/workspace-tabs/model";
   import {
     workspaceTabFullLabel,
+    workspaceTabGroupLabel,
     workspaceTabLabel,
     workspaceTabPositionShortcut,
   } from "$lib/workspace-tabs/presentation";
@@ -45,6 +48,7 @@
     type TabStripSlot,
   } from "$lib/workspace-tabs/strip-drag";
   import TitleBarSearchTab from "./TitleBarSearchTab.svelte";
+  import TitleBarTabGroupEditor from "./TitleBarTabGroupEditor.svelte";
   import { TabDepartures } from "./tab-departures.svelte";
   import {
     TAB_WINDOW_DRAG_MIME,
@@ -98,6 +102,7 @@
 
   const tabs = getWorkspaceTabs();
   const preferences = getPreferences();
+  const theme = getTheme();
   const { t } = getLocalization();
   const reducedMotion = typeof window.matchMedia === "function"
     && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -322,6 +327,29 @@
     setTimeout(() => { wheelCooldown = false; }, 300);
   }
 
+  /** Each group by id, for the label and line its tabs draw. */
+  const groupsById = $derived(new Map(tabs.groups.map((group) => [group.id, group])));
+  /** The first tab of each group, which carries the group's label. */
+  const groupStartIds = $derived.by(() => {
+    const starts = new Set<string>();
+    let previous: string | null = null;
+    for (const tab of tabs.tabs) {
+      if (tab.groupId && tab.groupId !== previous) starts.add(tab.id);
+      previous = tab.groupId;
+    }
+    return starts;
+  });
+  /** The group whose editor is open, with the label it opened below. */
+  let editingGroup = $state<{ id: string; anchor: DOMRect } | null>(null);
+  const editedGroup = $derived(editingGroup ? groupsById.get(editingGroup.id) ?? null : null);
+
+  /** Open the editor of a group below its label, or below the strip while the label is hidden. */
+  export function editGroup(groupId: string): void {
+    const anchor = strip?.querySelector<HTMLElement>(`[data-group-chip="${CSS.escape(groupId)}"]`) ?? strip;
+    if (!anchor) return;
+    editingGroup = { id: groupId, anchor: anchor.getBoundingClientRect() };
+  }
+
   function tabTitle(tab: WorkspaceTab, index: number): string {
     const label = workspaceTabFullLabel(tab, t);
     const shortcut = workspaceTabPositionShortcut(index, tabs.tabs.length);
@@ -337,7 +365,8 @@
   /** A tab opens as soon as it is pressed, as in a browser, so a tab dragged away is the one shown. */
   function handleMouseDown(event: MouseEvent, tab: WorkspaceTab): void {
     if (event.button === 1) event.preventDefault();
-    const onClose = event.target instanceof Element && event.target.closest(".titlebar-tab-close") !== null;
+    const onClose = event.target instanceof Element
+      && event.target.closest(".titlebar-tab-close, .titlebar-group-chip") !== null;
     if (event.button === 0 && !onClose) tabs.activate(tab.id);
   }
 
@@ -934,13 +963,18 @@
       {@const side = splitSide(tab.id)}
       {@const partner = !moving && tab.id === partnerId}
       {@const address = tab.id === addressTabId && canOpenTabs ? tabs.address : null}
+      {@const iconOnly = compact || tab.pinned}
+      {@const group = tab.groupId ? groupsById.get(tab.groupId) ?? null : null}
+      {@const groupColor = group ? getEventColor(group.color, theme.current) : null}
+      {@const groupStart = group !== null && groupStartIds.has(tab.id)}
       <div
         bind:this={tabElements[tab.id]}
         data-tab-id={tab.id}
         data-active={active ? "" : undefined}
         class={cn(
           "titlebar-tab relative z-1 flex items-center rounded-md text-sm font-medium",
-          compact && !address && "titlebar-tab-compact",
+          iconOnly && !address && "titlebar-tab-compact",
+          iconOnly && !address && groupStart && "titlebar-tab-group-start",
           address && "titlebar-tab-address",
           activeOnly && !active && !moving && !partner ? "hidden" : "",
           // A split's tabs join into one piece, closing the strip's gap and squaring their inner corners.
@@ -975,6 +1009,33 @@
         onmousedown={(event) => handleMouseDown(event, tab)}
         onauxclick={(event) => handleAuxClick(event, tab)}
       >
+        {#if group && groupColor}
+          <span
+            class="pointer-events-none absolute inset-x-1.5 bottom-0 h-0.5 rounded-full"
+            style:background-color={groupColor.bg}
+            aria-hidden="true"
+          ></span>
+        {/if}
+        {#if group && groupColor && groupStart && !address}
+          {@const groupLabel = workspaceTabGroupLabel(group, t)}
+          {@const named = group.title !== "" && !iconOnly}
+          <button
+            type="button"
+            tabindex="-1"
+            data-group-chip={group.id}
+            class={cn(
+              "titlebar-group-chip ml-1.5 flex shrink-0 items-center justify-center",
+              named ? "h-4.5 max-w-24 rounded-sm px-1.5 text-xs font-semibold" : "size-2.5 rounded-full",
+            )}
+            style:background-color={groupColor.bg}
+            style:color={groupColor.text}
+            aria-label={t("titleBar.group.edit", groupLabel)}
+            title={t("titleBar.group.label", groupLabel, tabs.groupTabIds(group.id).length)}
+            onclick={(event) => { event.stopPropagation(); editGroup(group.id); }}
+          >
+            {#if named}<span class="truncate">{group.title}</span>{/if}
+          </button>
+        {/if}
         {#if address}
           <TitleBarSearchTab focusRequest={address.focusRequest} listOpenTabs={activeOnly} />
         {:else}
@@ -985,16 +1046,16 @@
           aria-labelledby={`titlebar-tab-name-${tab.id}`}
           class={cn(
             "titlebar-tab-button flex h-full min-w-0 flex-1 items-center rounded-md",
-            compact ? "justify-center" : "gap-1.5 pl-3 pr-1",
+            iconOnly ? "justify-center" : cn("gap-1.5 pr-1", groupStart ? "pl-1.5" : "pl-3"),
           )}
           onclick={() => tabs.activate(tab.id)}
         >
           <!-- Named by a label rather than aria-label, so the tooltip centers on the whole tab, close button included. -->
           <span id={`titlebar-tab-name-${tab.id}`} class="sr-only">{tabs.splitOf(tab.id) ? t("titleBar.split.inSplit", fullLabel) : fullLabel}</span>
-          {@render tabFace(tab, compact)}
+          {@render tabFace(tab, iconOnly)}
         </button>
         {/if}
-        {#if !compact || address}
+        {#if !iconOnly || address}
           <button
             type="button"
             tabindex="-1"
@@ -1033,6 +1094,19 @@
   {/if}
 </div>
 
+{#if editingGroup && editedGroup}
+  {@const groupId = editingGroup.id}
+  <TitleBarTabGroupEditor
+    group={editedGroup}
+    anchor={editingGroup.anchor}
+    onRename={(title) => tabs.editGroup(groupId, { title })}
+    onRecolor={(color) => tabs.editGroup(groupId, { color })}
+    onUngroup={() => { editingGroup = null; tabs.ungroup(groupId); }}
+    onCloseGroup={() => { editingGroup = null; tabs.closeGroup(groupId); }}
+    onDismiss={() => { editingGroup = null; }}
+  />
+{/if}
+
 {#if floating}
   <div
     class={cn(
@@ -1068,6 +1142,12 @@
   .titlebar-tab.titlebar-tab-compact {
     width: 28px;
     min-width: 28px;
+  }
+
+  /* A compact tab that starts a group makes room for the group's dot. */
+  .titlebar-tab.titlebar-tab-compact.titlebar-tab-group-start {
+    width: 40px;
+    min-width: 40px;
   }
 
   @container (width < 6rem) {

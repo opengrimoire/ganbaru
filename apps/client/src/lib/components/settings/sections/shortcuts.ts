@@ -19,6 +19,8 @@ export const SHORTCUT_GROUPS: readonly ShortcutGroup[] = Object.freeze([
       { keys: ["Mod + T"], action: "New tab" },
       { keys: ["Mod + W"], action: "Close tab" },
       { keys: ["Mod + Shift + T"], action: "Reopen closed tab" },
+      { keys: ["F6", "Mod + L"], action: "Go to a place in this tab" },
+      { keys: ["F5", "Mod + R"], action: "Reload tab" },
       { keys: ["Mod + Tab", "Mod + Page down"], action: "Next tab" },
       { keys: ["Mod + Shift + Tab", "Mod + Page up"], action: "Previous tab" },
       { keys: ["Alt + 1-8"], action: "Go to tab by position" },
@@ -139,6 +141,10 @@ function localizedAction(action: string, t: Translate): string {
       return t("settings.shortcuts.action.nextView");
     case "Previous tab":
       return t("settings.shortcuts.action.previousView");
+    case "Go to a place in this tab":
+      return t("settings.shortcuts.action.addressTab");
+    case "Reload tab":
+      return t("settings.shortcuts.action.reloadTab");
     case "Go to tab by position":
       return t("settings.shortcuts.action.goToTab");
     case "Go to last tab":

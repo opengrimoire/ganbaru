@@ -455,3 +455,92 @@ describe("new tabs and the address field", () => {
     expect(tabs.closed).toHaveLength(closedCount);
   });
 });
+
+describe("tab menu actions", () => {
+  const page = { kind: "notes", projectId: null, item: { type: "notes-page", id: "page" } } as const;
+
+  beforeEach(() => {
+    vaultCount += 1;
+    VAULT_ID = `vault-${vaultCount}`;
+  });
+
+  afterEach(() => {
+    cleanups.forEach((cleanup) => cleanup());
+    cleanups = [];
+  });
+
+  it("opens a new tab beside the active one with its address field ready", async () => {
+    const { tabs } = await connect();
+    const active = tabs.activeTabId;
+
+    tabs.openNewInSplit();
+
+    expect(tabs.activeTabId).not.toBe(active);
+    expect(tabs.activeTab.location).toBeNull();
+    expect(tabs.address?.tabId).toBe(tabs.activeTabId);
+    expect(tabs.splitOf(active)).not.toBeNull();
+  });
+
+  it("remounts the shown pane on reload and leaves a new tab alone", async () => {
+    const { tabs } = await connect();
+    tabs.openLocation(page);
+    const scope = tabs.paneScope(tabs.activeTabId);
+    const before = tabs.paneReloads[scope];
+
+    tabs.reload();
+    expect(tabs.paneReloads[scope]).toBe(before + 1);
+
+    tabs.newTab();
+    const blankScope = tabs.paneScope(tabs.activeTabId);
+    const blankBefore = tabs.paneReloads[blankScope];
+    tabs.reload();
+    expect(tabs.paneReloads[blankScope]).toBe(blankBefore);
+  });
+
+  it("shows a hidden tab instead of reloading it", async () => {
+    const { tabs } = await connect();
+    const [first, second] = openSecondTab(tabs);
+    const hidden = tabs.activeTabId === first.id ? second.id : first.id;
+
+    tabs.reload(hidden);
+
+    expect(tabs.activeTabId).toBe(hidden);
+  });
+
+  it("duplicates a tab right after it, keeping its place", async () => {
+    const { tabs } = await connect();
+    tabs.openLocation(page);
+    const original = tabs.activeTabId;
+
+    tabs.duplicate(original);
+
+    const index = tabs.tabs.findIndex((tab) => tab.id === original);
+    expect(tabs.tabs[index + 1]?.location).toEqual(page);
+    expect(tabs.activeTabId).toBe(tabs.tabs[index + 1]?.id);
+  });
+
+  it("moves a pinned tab to the start and takes it out of its group", async () => {
+    const { tabs } = await connect();
+    const [, second] = openSecondTab(tabs);
+    const groupId = tabs.createGroup(second.id);
+    expect(groupId).not.toBeNull();
+
+    tabs.setPinned(second.id, true);
+
+    expect(tabs.tabs[0]?.id).toBe(second.id);
+    expect(tabs.tabs[0]?.pinned).toBe(true);
+    expect(tabs.tabs[0]?.groupId).toBeNull();
+    expect(tabs.groups).toHaveLength(0);
+  });
+
+  it("closes the tabs after a tab and keeps the window when some remain", async () => {
+    const { tabs, requestWindowClose } = await connect();
+    const [first] = openSecondTab(tabs);
+    tabs.newTab("end");
+
+    tabs.closeMany(tabs.tabIdsAfter(first.id));
+
+    expect(tabs.tabs.map((tab) => tab.id)).toEqual([first.id]);
+    expect(requestWindowClose).not.toHaveBeenCalled();
+  });
+});

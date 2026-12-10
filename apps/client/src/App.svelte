@@ -984,6 +984,8 @@
       workspaceTabs.newTab("after-active");
     } else if (action.type === "address") {
       workspaceTabs.editAddress();
+    } else if (action.type === "reload-tab") {
+      workspaceTabs.reload();
     } else if (action.type === "reopen-tab") {
       workspaceTabs.reopen();
     } else {
@@ -996,7 +998,7 @@
    * ProjectsView handles it otherwise, so its settings close guard applies.
    */
   function handleProjectPlaceShortcut(e: KeyboardEvent): void {
-    if (nav.current !== "projects") return;
+    if (!workspaceTabs.activeTab.location || nav.current !== "projects") return;
     const scope = workspaceTabs.paneScope(workspaceTabs.activeTabId);
     const store = projectsIn(scope);
     const view = projectPlaceShortcut(e, store.viewsForProject(store.selectedProjectId));
@@ -1378,6 +1380,7 @@
         focusedTabId={workspaceTabs.activeTabId}
         onFocusPane={workspaceTabs.focusPane}
         onResize={(ratio) => workspaceTabs.resizeSplit(workspaceTabs.activeTabId, ratio)}
+        reloads={workspaceTabs.paneReloads}
         bind:area={splitArea}
       >
         {#snippet content(pane)}

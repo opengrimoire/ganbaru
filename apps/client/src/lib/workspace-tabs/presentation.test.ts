@@ -1,9 +1,11 @@
 import MessagesSquare from "@lucide/svelte/icons/messages-square";
 import { describe, expect, it } from "vitest";
 import { translate } from "$lib/i18n/translator.svelte";
-import { kindLocation } from "./model";
+import { WORKSPACE_TAB_GROUP_COLORS, kindLocation } from "./model";
 import {
   workspaceTabFullLabel,
+  workspaceTabGroupColorLabel,
+  workspaceTabGroupLabel,
   workspaceTabIcon,
   workspaceTabIconProjectId,
   workspaceTabKindIcon,
@@ -90,5 +92,19 @@ describe("workspace tab project names", () => {
     expect(workspaceTabLabel(blank, translate)).toBe(translate("titleBar.tab.newTab"));
     expect(workspaceTabFullLabel(blank, translate)).toBe(translate("titleBar.tab.newTab"));
     expect(workspaceTabProject(blank)).toBeNull();
+  });
+});
+
+describe("workspace tab group names", () => {
+  it("names every group color and falls back for other palette slots", () => {
+    const names = WORKSPACE_TAB_GROUP_COLORS.map((color) => workspaceTabGroupColorLabel(color, translate));
+    expect(new Set(names).size).toBe(WORKSPACE_TAB_GROUP_COLORS.length);
+    expect(names).not.toContain(translate("titleBar.group.color"));
+    expect(workspaceTabGroupColorLabel(0, translate)).toBe(translate("titleBar.group.color"));
+  });
+
+  it("shows a generic name for a group without a title", () => {
+    expect(workspaceTabGroupLabel({ title: "Work" }, translate)).toBe("Work");
+    expect(workspaceTabGroupLabel({ title: "" }, translate)).toBe(translate("titleBar.group.unnamed"));
   });
 });

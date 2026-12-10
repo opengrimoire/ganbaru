@@ -2,7 +2,12 @@
   import type { WorkspaceShownPane } from "$lib/workspace-tabs/shown-panes";
   import type { Snippet } from "svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
-  import { DEFAULT_SPLIT_RATIO, MIN_SPLIT_RATIO, type WorkspaceTabSplit } from "$lib/workspace-tabs/model";
+  import {
+    DEFAULT_SPLIT_RATIO,
+    MIN_SPLIT_RATIO,
+    type WorkspacePaneScope,
+    type WorkspaceTabSplit,
+  } from "$lib/workspace-tabs/model";
   import {
     SPLIT_DIVIDER_SIZE,
     SPLIT_KEYBOARD_STEP,
@@ -20,6 +25,7 @@
     focusedTabId,
     onFocusPane,
     onResize,
+    reloads = { primary: 0, secondary: 0 },
     content,
     area = $bindable({ width: 0, height: 0 }),
   }: {
@@ -29,6 +35,8 @@
     focusedTabId: string;
     onFocusPane: (tabId: string) => void;
     onResize: (ratio: number) => void;
+    /** How many times each pane scope's view was reloaded; a reload mounts the view anew. */
+    reloads?: Readonly<Record<WorkspacePaneScope, number>>;
     content: Snippet<[WorkspaceShownPane]>;
     /** The size of the area the panes share, which decides how a split can show. */
     area?: WorkspaceSplitArea;
@@ -58,10 +66,10 @@
   );
   /**
    * What a pane's view is mounted for, so switching between tabs of one view keeps that view mounted. New tabs show
-   * nothing, so each keys by its own tab and two of them can show side by side.
+   * nothing, so each keys by its own tab and two of them can show side by side. A reload of a scope mounts its view anew.
    */
   const paneKey = (pane: WorkspaceShownPane): string =>
-    pane.view === null ? `new:${pane.tabId}` : `${pane.scope}:${pane.view}`;
+    pane.view === null ? `new:${pane.tabId}` : `${pane.scope}:${pane.view}:${reloads[pane.scope]}`;
   /** Panes in a fixed DOM order, so swapping sides or changing the split never moves or remounts a view. */
   const stablePanes = $derived([...panes].sort((a, b) => paneKey(a).localeCompare(paneKey(b))));
 

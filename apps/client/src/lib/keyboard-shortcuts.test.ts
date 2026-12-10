@@ -92,6 +92,13 @@ describe("app navigation shortcuts", () => {
     expect(appNavigationShortcut(key({ key: "L", code: "KeyL", ctrlKey: true, shiftKey: true }))).toBeNull();
   });
 
+  it("reloads the active tab with F5 or the primary modifier and R", () => {
+    expect(appNavigationShortcut(key({ key: "F5", code: "F5" }))).toEqual({ type: "reload-tab" });
+    expect(appNavigationShortcut(key({ key: "r", code: "KeyR", ctrlKey: true }))).toEqual({ type: "reload-tab" });
+    expect(appNavigationShortcut(key({ key: "F5", code: "F5", ctrlKey: true }))).toBeNull();
+    expect(appNavigationShortcut(key({ key: "R", code: "KeyR", ctrlKey: true, shiftKey: true }))).toBeNull();
+  });
+
   it("leaves typing, indentation, composition, and AltGr to the focused editor", () => {
     for (const event of [
       key({}), key({ shiftKey: true }), key({ ctrlKey: true, isComposing: true }),

@@ -2,6 +2,7 @@ import type { SearchPlaceWeight, SearchResult, SearchResults, SearchQuery } from
 import {
   answerDraftSearch,
   browseRows,
+  createRows,
   edgeDraftHighlight,
   failDraftSearch,
   moveDraftHighlight,
@@ -16,6 +17,7 @@ import {
   scopeDraftTo,
   setDraftHighlight,
   setDraftQuery,
+  type SearchCreate,
   type SearchDraftRequest,
   type SearchDraftState,
   type SearchDraftStep,
@@ -39,6 +41,8 @@ export interface SearchDraftHost {
    * opens nothing once `isCurrent` turns false, which happens when the draft closes or another pick takes over.
    */
   open(result: SearchResult, typed: string, isCurrent: () => boolean): Promise<void>;
+  /** Create something from the typed text and open it, with the same rules as `open`. */
+  create(create: SearchCreate, isCurrent: () => boolean): Promise<void>;
   activateTab(tabId: string): void;
   /** Close the search tab. */
   close(): void;
@@ -84,7 +88,7 @@ export class SearchDraftController {
       const browsing = request.query.trim() === "" && request.scope === null;
       const rows = browsing
         ? browseRows(answer.results, this.#host.kindResults(), this.#host.listedTabIds())
-        : answer.results.map(placeRow);
+        : [...answer.results.map(placeRow), ...createRows(request.query, request.scope)];
       this.#apply(answerDraftSearch(this.state, request.token, rows, answer.scopeMissing));
     } catch (error) {
       this.#apply(failDraftSearch(this.state, request.token, error));
@@ -99,15 +103,26 @@ export class SearchDraftController {
       this.#host.close();
       return;
     }
+    if (row.type === "create") {
+      const create = row.create;
+      this.#run(row.key, (isCurrent) => this.#host.create(create, isCurrent));
+      return;
+    }
     if (holdsOthers(row.result)) {
       this.#apply(scopeDraftIn(this.state, index));
       return;
     }
-    const key = row.key;
+    const { result } = row;
+    const typed = this.state.query;
+    this.#run(row.key, (isCurrent) => this.#host.open(result, typed, isCurrent));
+  }
+
+  /** Run an open or create for the row with `key`, closing the draft when it succeeds while still the latest. */
+  #run(key: string, work: (isCurrent: () => boolean) => Promise<void>): void {
     const token = Symbol(key);
     const isCurrent = () => !this.#disposed && this.opening.type === "opening" && this.opening.token === token;
     this.opening = { type: "opening", key, token };
-    this.#host.open(row.result, this.state.query, isCurrent).then(
+    work(isCurrent).then(
       () => {
         if (!isCurrent()) return;
         this.opening = { type: "idle" };

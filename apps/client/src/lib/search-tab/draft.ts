@@ -1,4 +1,4 @@
-import type { SearchResult } from "$lib/api/navigation-search";
+import { SEARCH_PLACE_KINDS, type SearchPlaceKind, type SearchResult } from "$lib/api/navigation-search";
 
 /** A place the search runs inside, with the title its breadcrumb shows. */
 export interface SearchScope {
@@ -6,9 +6,13 @@ export interface SearchScope {
   title: string;
 }
 
-/** A row the search tab lists: a place it found, or an open tab, listed when the strip has no room to show them all. */
+/**
+ * A row the search tab lists: a place it found, something to create from the typed text, or an open tab, listed when
+ * the strip has no room to show them all.
+ */
 export type SearchTabRow =
   | { type: "place"; key: string; result: SearchResult }
+  | { type: "create"; key: string; create: SearchCreate }
   | { type: "tab"; key: string; tabId: string };
 
 /** A search the draft waits on. `token` tells its answer apart from those of earlier searches. */
@@ -228,4 +232,48 @@ export function browseRows(
 /** A row for a search result. */
 export function placeRow(result: SearchResult): SearchTabRow {
   return { type: "place", key: result.key, result };
+}
+
+/** Something the search tab creates from the typed text, inside the place it searches. */
+export type SearchCreate =
+  | { type: "project"; name: string; groupId: string | null }
+  | { type: "page"; title: string; parent: { kind: "project" | "folder" | "page"; id: string } };
+
+/** Split a place key into its kind and id, or return null for a key the index does not make. */
+function parsePlaceKey(key: string): { kind: SearchPlaceKind; id: string } | null {
+  const colon = key.indexOf(":");
+  if (colon <= 0) return null;
+  const kind = key.slice(0, colon);
+  const id = key.slice(colon + 1);
+  const known = SEARCH_PLACE_KINDS.find((candidate) => candidate === kind);
+  return known && id ? { kind: known, id } : null;
+}
+
+/**
+ * The create rows listed after the results of a typed search: a project at the top or inside a group, and a note
+ * inside a project, folder, or note. A channel or kind holds nothing the search tab can create.
+ */
+export function createRows(query: string, scope: string | null): SearchTabRow[] {
+  const text = query.trim();
+  if (!text) return [];
+  const place = scope === null ? null : parsePlaceKey(scope);
+  if (scope !== null && place === null) return [];
+  const create = searchCreate(text, place);
+  // The text is part of the key, so a failure shown for one text does not carry over to the next.
+  return create ? [{ type: "create", key: `create:${create.type}:${text}`, create }] : [];
+}
+
+function searchCreate(text: string, scope: { kind: SearchPlaceKind; id: string } | null): SearchCreate | null {
+  if (scope === null) return { type: "project", name: text, groupId: null };
+  switch (scope.kind) {
+    case "group":
+      return { type: "project", name: text, groupId: scope.id };
+    case "project":
+    case "folder":
+    case "page":
+      return { type: "page", title: text, parent: { kind: scope.kind, id: scope.id } };
+    case "kind":
+    case "channel":
+      return null;
+  }
 }

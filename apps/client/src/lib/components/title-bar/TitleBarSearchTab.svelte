@@ -2,7 +2,9 @@
   import { onDestroy, onMount, tick, untrack } from "svelte";
   import Check from "@lucide/svelte/icons/check";
   import ChevronRight from "@lucide/svelte/icons/chevron-right";
+  import FilePlus from "@lucide/svelte/icons/file-plus";
   import FileText from "@lucide/svelte/icons/file-text";
+  import FolderPlus from "@lucide/svelte/icons/folder-plus";
   import Folder from "@lucide/svelte/icons/folder";
   import Hash from "@lucide/svelte/icons/hash";
   import Search from "@lucide/svelte/icons/search";
@@ -23,8 +25,9 @@
   import { projectEditAccess } from "$lib/projects/edit-access";
   import { DEFAULT_PROJECT_GROUP_ICON, DEFAULT_PROJECT_ICON, type ProjectHostedViewType } from "$lib/projects/types";
   import { canAddProjectViewType } from "$lib/projects/views";
+  import { isProjectNameTakenError } from "$lib/api/projects";
   import { SearchDraftController } from "$lib/search-tab/draft.svelte";
-  import { highlightSegments, type SearchTabRow } from "$lib/search-tab/draft";
+  import { highlightSegments, type SearchCreate, type SearchTabRow } from "$lib/search-tab/draft";
   import { emptyFrecency, inputBoosts, placeWeights } from "$lib/search-tab/frecency";
   import { readFrecency, recordPlaceUse } from "$lib/search-tab/frecency-storage";
   import { SEARCH_TAB_DIGIT_PICKS } from "$lib/search-tab/keys";
@@ -78,6 +81,11 @@
 
   let draftElement: HTMLDivElement | undefined = $state();
   let input: HTMLInputElement | undefined = $state();
+  /** Where the keyboard was before the search tab took it, given back when the search tab closes without going anywhere. */
+  const returnFocus = document.activeElement instanceof HTMLElement && document.activeElement !== document.body
+    ? document.activeElement
+    : null;
+  let navigated = false;
 
   const channels = $derived<SearchChannelSource[]>(
     chatAvailable && chat.loaded
@@ -112,7 +120,11 @@
     kindResults: () => kinds.map(kindResult),
     listedTabIds: () => (listOpenTabs ? tabs.tabs.map((tab) => tab.id) : []),
     open: openResult,
-    activateTab: (tabId) => tabs.activate(tabId),
+    create: createPlace,
+    activateTab: (tabId) => {
+      navigated = true;
+      tabs.activate(tabId);
+    },
     close: () => tabs.closeSearchDraft(),
   });
 
@@ -121,10 +133,15 @@
   const browsing = $derived(draft.query === "" && draft.scopes.length === 0);
   const numbered = $derived(draft.query === "");
   const firstTabRow = $derived(draft.rows.findIndex((row) => row.type === "tab"));
-  const openFailedLabel = $derived.by(() => {
-    if (opening.type !== "failed") return null;
-    const row = draft.rows.find((candidate) => candidate.key === opening.key);
-    return row ? rowLabel(row) : null;
+  const failedRow = $derived(
+    opening.type === "failed" ? (draft.rows.find((candidate) => candidate.key === opening.key) ?? null) : null,
+  );
+  const openFailedMessage = $derived.by(() => {
+    if (failedRow?.type === "create") {
+      const created = failedRow.create.type === "project" ? failedRow.create.name : failedRow.create.title;
+      return t("titleBar.search.createFailed", created);
+    }
+    return t("titleBar.search.openFailed", failedRow ? rowLabel(failedRow) : "");
   });
 
 
@@ -186,10 +203,77 @@
       }
     }
     if (vaultId !== null) recordPlaceUse(vaultId, result.key, typed, Date.now());
+    navigated = true;
+  }
+
+  /** Create a project or note from the typed text inside the searched place, then open it like a picked place. */
+  async function createPlace(create: SearchCreate, isCurrent: () => boolean): Promise<void> {
+    if (create.type === "project") {
+      await projects.ensureLoaded();
+      if (!isCurrent()) return;
+      let projectId: string | undefined;
+      try {
+        projectId = await projects.addProjectWithoutSelecting(create.groupId, create.name);
+      } catch (error) {
+        if (!isProjectNameTakenError(error)) throw error;
+        throw new LocalizedError(
+          create.groupId === null
+            ? t("projects.navigator.ungroupedProjectNameTaken")
+            : t("projects.navigator.projectNameTaken"),
+        );
+      }
+      if (projectId === undefined) throw new LocalizedError(t("projects.navigator.projectCreateFailed"));
+      if (!isCurrent()) return;
+      await openResult(createdResult("project", projectId, create.name, null), create.name, isCurrent);
+      return;
+    }
+    const projectId = createdPageProject(create.parent);
+    const pageId =
+      create.parent.kind === "page"
+        ? await notes.createPageInBackground(create.title, create.parent.id)
+        : await notes.createPageInBackground(create.title, null, {
+            projectId,
+            folderId: create.parent.kind === "folder" ? create.parent.id : null,
+          });
+    if (!isCurrent()) return;
+    await openResult(createdResult("page", pageId, create.title, projectId), create.title, isCurrent);
+  }
+
+  /** The project a note created inside `parent` belongs to. */
+  function createdPageProject(parent: Extract<SearchCreate, { type: "page" }>["parent"]): string | null {
+    switch (parent.kind) {
+      case "project":
+        return parent.id;
+      case "folder":
+        return notes.folders.find((folder) => folder.id === parent.id)?.project_id ?? null;
+      case "page":
+        return notes.pages.find((page) => page.id === parent.id)?.project_id ?? null;
+    }
+  }
+
+  function createdResult(kind: "project" | "page", id: string, title: string, projectId: string | null): SearchResult {
+    return {
+      key: searchPlaceKey(kind, id),
+      kind,
+      id,
+      title,
+      path: [],
+      projectId,
+      highlights: [],
+      dimmed: false,
+      hasChildren: false,
+    };
+  }
+
+  function createLabel(create: SearchCreate): string {
+    return create.type === "project"
+      ? t("titleBar.search.createProject", create.name)
+      : t("titleBar.search.createPage", create.title);
   }
 
   function rowLabel(row: SearchTabRow): string {
     if (row.type === "place") return row.result.title;
+    if (row.type === "create") return createLabel(row.create);
     const tab = tabs.tabs.find((candidate) => candidate.id === row.tabId);
     return tab ? workspaceTabFullLabel(tab, t) : "";
   }
@@ -211,6 +295,13 @@
       event.preventDefault();
       event.stopPropagation();
     }
+  }
+
+  function restoreFocus(): void {
+    if (navigated || !returnFocus?.isConnected) return;
+    const focused = document.activeElement;
+    if (focused !== null && focused !== document.body && focused !== input) return;
+    returnFocus.focus({ preventScroll: true });
   }
 
   async function focusField(): Promise<void> {
@@ -259,6 +350,7 @@
   });
 
   onDestroy(() => {
+    restoreFocus();
     controller.dispose();
     session.dispose();
   });
@@ -271,6 +363,9 @@
       {@const Icon = workspaceTabIcon(tab)}
       <Icon size={ICON_SIZE} strokeWidth={ICON_STROKE_WIDTH} class="shrink-0" />
     {/if}
+  {:else if row.type === "create"}
+    {@const Icon = row.create.type === "project" ? FolderPlus : FilePlus}
+    <Icon size={ICON_SIZE} strokeWidth={ICON_STROKE_WIDTH} class="shrink-0" />
   {:else if row.result.kind === "kind" && isView(row.result.id)}
     {@const Icon = workspaceTabKindIcon(row.result.id)}
     <Icon size={ICON_SIZE} strokeWidth={ICON_STROKE_WIDTH} class="shrink-0" />
@@ -330,6 +425,7 @@
   </button>
 </div>
 
+<!-- Wider than the shared floating widths, so a deep place shows its title and path on one line. -->
 <div
   use:portal
   use:anchoredPopover={{ anchor: draftElement, inside: [draftElement], onOutside: () => tabs.closeSearchDraft(), horizontalAlign: "start" }}
@@ -372,9 +468,9 @@
     {#if opening.type === "failed"}
       <Notice
         class="px-3 py-2"
-        message={userErrorMessage(opening.error, t("titleBar.search.openFailed", openFailedLabel ?? ""))}
+        message={userErrorMessage(opening.error, openFailedMessage)}
         copy={technicalErrorDetail(opening.error) ?? undefined}
-        onRetry={openFailedLabel === null ? undefined : () => controller.retryOpen()}
+        onRetry={failedRow === null ? undefined : () => controller.retryOpen()}
         onDismiss={() => controller.dismissOpenFailure()}
       />
     {/if}
@@ -395,6 +491,8 @@
         {#if browsing && index === firstTabRow}
           {#if index > 0}<div role="separator" class="menu-separator"></div>{/if}
           <p class="menu-label">{t("titleBar.tab.openTabs")}</p>
+        {:else if row.type === "create" && index > 0}
+          <div role="separator" class="menu-separator"></div>
         {/if}
         {@const label = rowLabel(row)}
         {@const digit = numbered && index < SEARCH_TAB_DIGIT_PICKS ? String(index + 1) : null}

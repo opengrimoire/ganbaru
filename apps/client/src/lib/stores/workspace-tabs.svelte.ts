@@ -675,7 +675,10 @@ function connect(host: WorkspaceTabsConnection): void {
     resetDrag();
     navigation?.unregister();
     navigation = null;
-    if (connection === host) connection = null;
+    if (connection === host) {
+      connection = null;
+      searchDraft = null;
+    }
   });
 }
 

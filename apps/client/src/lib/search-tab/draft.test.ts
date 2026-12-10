@@ -3,6 +3,7 @@ import type { SearchResult } from "$lib/api/navigation-search";
 import {
   answerDraftSearch,
   browseRows,
+  createRows,
   failDraftSearch,
   highlightSegments,
   moveDraftHighlight,
@@ -179,5 +180,27 @@ describe("highlight segments", () => {
       { text: "c", match: true },
     ]);
     expect(highlightSegments("abc", [[5, 9]])).toEqual([{ text: "abc", match: false }]);
+  });
+});
+
+describe("create rows", () => {
+  it("creates a project at the top or in a group, and a note inside a project, folder, or note", () => {
+    expect(createRows("  Plan  ", null)).toEqual([
+      { type: "create", key: "create:project:Plan", create: { type: "project", name: "Plan", groupId: null } },
+    ]);
+    expect(createRows("Plan", "group:g1")).toMatchObject([{ create: { type: "project", groupId: "g1" } }]);
+    for (const kind of ["project", "folder", "page"] as const) {
+      expect(createRows("Plan", `${kind}:x:1`)).toMatchObject([
+        { key: "create:page:Plan", create: { type: "page", title: "Plan", parent: { kind, id: "x:1" } } },
+      ]);
+    }
+  });
+
+  it("offers nothing to create for blank text or a place that holds nothing created here", () => {
+    expect(createRows("   ", null)).toEqual([]);
+    expect(createRows("Plan", "channel:c1")).toEqual([]);
+    expect(createRows("Plan", "kind:calendar")).toEqual([]);
+    expect(createRows("Plan", "unknown:1")).toEqual([]);
+    expect(createRows("Plan", "page:")).toEqual([]);
   });
 });

@@ -21,6 +21,9 @@ function fakeHost() {
     kindResults: () => [result("kind", "calendar")],
     listedTabIds: (): readonly string[] => [],
     activateTab: vi.fn(),
+    create: vi.fn<SearchDraftHost["create"]>(() => new Promise<void>((resolve, reject) => {
+      finishOpen = (error) => (error ? reject(error) : resolve());
+    })),
     open: vi.fn<SearchDraftHost["open"]>(() => new Promise<void>((resolve, reject) => {
       finishOpen = (error) => (error ? reject(error) : resolve());
     })),
@@ -40,6 +43,20 @@ function fakeHost() {
 }
 
 describe("search draft controller", () => {
+  it("lists a create row after the results of typed text and creates from it", async () => {
+    const { host, answer, settleOpen } = fakeHost();
+    const draft = new SearchDraftController(host);
+    await answer(0, []);
+    draft.setQuery("Launch plan");
+    await answer(1, [result("project", "launch")]);
+    expect(draft.state.rows.map((row) => row.key)).toEqual(["project:launch", "create:project:Launch plan"]);
+    draft.pick(1);
+    expect(host.create).toHaveBeenCalledWith({ type: "project", name: "Launch plan", groupId: null }, expect.any(Function));
+    expect(draft.opening).toMatchObject({ type: "opening", key: "create:project:Launch plan" });
+    await settleOpen();
+    expect(host.close).toHaveBeenCalledTimes(1);
+  });
+
   it("lists recent places and the kinds before anything is typed, with boosts for the text", async () => {
     const { host, searches, answer } = fakeHost();
     const draft = new SearchDraftController(host);

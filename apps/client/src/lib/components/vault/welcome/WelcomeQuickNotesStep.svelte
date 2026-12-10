@@ -11,7 +11,7 @@
   import WelcomeScene from "./WelcomeScene.svelte";
   import WelcomeSceneStep from "./WelcomeSceneStep.svelte";
 
-  /** The welcome screen on Quick notes: notes tagged with a new tag, then filtered down to it, on a loop. */
+  /** The welcome screen on Quick notes: notes sorted by the default tags, a pinned list, and a new note written with a sketch and a voice recording, on a loop. */
   const { t } = getLocalization();
   const mobileShell = BUILD_PLATFORM_PROFILE.shell === "mobile";
 </script>

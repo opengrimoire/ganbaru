@@ -5,44 +5,48 @@ import { welcomeCursorFrame, welcomeCursorHovered, welcomeCursorScriptOrdered } 
 import { FILM_TAP_MS } from "./welcome-film";
 import { BOTTOM_SHEET_SETTLE_MS, bottomSheetHeights, settleBottomSheet } from "$lib/mobile/bottom-sheet";
 import { TOUCH_LONG_PRESS_MS } from "$lib/utils/touch-hold";
+import { QUICK_NOTE_DEFAULT_TAGS } from "$lib/quick-notes/default-tags";
 import {
   QUICK_NOTES_BEATS,
   QUICK_NOTES_CAST,
   QUICK_NOTES_CURSOR,
+  QUICK_NOTES_DRAWING,
   QUICK_NOTES_EDITOR_FADE_MS,
-  QUICK_NOTES_FILTER_FADE_MS,
-  QUICK_NOTES_GLIDE_MS,
   QUICK_NOTES_INSERT_MS,
   QUICK_NOTES_MOBILE_BEATS,
-  QUICK_NOTES_MOBILE_CAST,
-  QUICK_NOTES_NEW_NOTE,
+  QUICK_NOTES_NEW_NOTE_TAG,
+  QUICK_NOTES_OTHER_NOTES,
+  QUICK_NOTES_PEN_TARGET,
+  QUICK_NOTES_PIN_GLIDE_MS,
+  QUICK_NOTES_PINNED_NOTE,
   QUICK_NOTES_RECOLOR_MS,
+  QUICK_NOTES_RECORDING_MS,
   QUICK_NOTES_SELECTION_BAR_MS,
   QUICK_NOTES_SWIPE_DRAG,
   QUICK_NOTES_SWIPE_REACH,
   QUICK_NOTES_TAG_ORDER,
-  QUICK_NOTES_TAGGED_NOTES,
   QUICK_NOTES_TOUCH,
+  quickNotesDrawing,
+  quickNotesDrawingInk,
   quickNotesEditor,
-  quickNotesFilter,
-  quickNotesFiltered,
-  quickNotesFilteredNotes,
   quickNotesInserted,
+  quickNotesNewNoteTagged,
+  quickNotesOverlay,
   quickNotesPanelClose,
   quickNotesPanelShown,
-  quickNotesPickerOpen,
+  quickNotesPinned,
+  quickNotesRecorder,
   quickNotesSceneBeats,
-  quickNotesSceneCast,
   quickNotesSceneColors,
   quickNotesSceneEnd,
   quickNotesSceneStill,
   quickNotesSelection,
   quickNotesSheetOffset,
-  quickNotesTripProgress,
 } from "./welcome-quick-notes-scene";
 
 const B = QUICK_NOTES_BEATS;
 const M = QUICK_NOTES_MOBILE_BEATS;
+const BODY = "Plant basil on the balcony";
 
 /** Every step of a scene, for properties that must hold throughout. */
 function moments(end: number, step = 10): number[] {
@@ -59,12 +63,13 @@ describe("welcome quick notes scene", () => {
   it("keeps every fraction between 0 and 1", () => {
     for (const mobile of [false, true]) {
       for (const elapsed of moments(quickNotesSceneEnd(mobile))) {
-        const filter = quickNotesFilter(elapsed, mobile);
-        const selection = quickNotesSelection(elapsed, mobile);
-        const values = [filter.fade, filter.glide, selection.bar, quickNotesInserted(elapsed, mobile)];
-        const editor = quickNotesEditor(elapsed, mobile, "Title", "Body");
-        if (editor) values.push(editor.opacity);
-        for (const key of QUICK_NOTES_TAGGED_NOTES) values.push(quickNotesTripProgress(key, elapsed, mobile));
+        const values = [quickNotesPinned(elapsed, mobile), quickNotesSelection(elapsed, mobile).bar, quickNotesInserted(elapsed, mobile), quickNotesNewNoteTagged(elapsed, mobile)];
+        const editor = quickNotesEditor(elapsed, mobile, BODY);
+        if (editor) values.push(editor.opacity, editor.tagged);
+        const drawing = quickNotesDrawing(elapsed, mobile);
+        if (drawing) values.push(drawing.opacity, drawing.progress);
+        const recorder = quickNotesRecorder(elapsed, mobile);
+        if (recorder) values.push(recorder.opacity, recorder.level);
         for (const value of values) {
           expect(value).toBeGreaterThanOrEqual(0);
           expect(value).toBeLessThanOrEqual(1);
@@ -73,146 +78,124 @@ describe("welcome quick notes scene", () => {
     }
   });
 
-  it("starts with notes already tagged Trip, and the notes it tags untagged and apart", () => {
+  it("shows every default tag on some note, with untagged notes and a dated journal entry among them", () => {
+    expect(QUICK_NOTES_TAG_ORDER).toEqual(QUICK_NOTE_DEFAULT_TAGS.map((tag) => tag.key));
+    for (const tag of QUICK_NOTES_TAG_ORDER) expect(QUICK_NOTES_CAST.some((card) => card.tag === tag)).toBe(true);
+    expect(QUICK_NOTES_CAST.some((card) => card.tag === null)).toBe(true);
+    expect(QUICK_NOTES_CAST.find((card) => card.dated)?.tag).toBe("journal");
+    expect(new Set(QUICK_NOTES_CAST.map((card) => card.key)).size).toBe(QUICK_NOTES_CAST.length);
+  });
+
+  it("pins a note further down, whose move to the top shows, and keeps the rest in their order under it", () => {
     const keys = QUICK_NOTES_CAST.map((card) => card.key);
-    expect(QUICK_NOTES_CAST.some((card) => card.tag === "trip")).toBe(true);
-    for (const key of QUICK_NOTES_TAGGED_NOTES) {
-      expect(QUICK_NOTES_CAST.find((card) => card.key === key)?.tag).toBeNull();
-    }
-    const [first, second] = QUICK_NOTES_TAGGED_NOTES.map((key) => keys.indexOf(key));
-    expect(keys.indexOf("gift")).toBeLessThan(first);
-    expect(second - first).toBeGreaterThan(1);
+    expect(keys.indexOf(QUICK_NOTES_PINNED_NOTE)).toBeGreaterThan(0);
+    expect(QUICK_NOTES_OTHER_NOTES).toEqual(keys.filter((key) => key !== QUICK_NOTES_PINNED_NOTE));
+    expect(QUICK_NOTES_CAST.find((card) => card.key === QUICK_NOTES_PINNED_NOTE)?.checklist?.length).toBeGreaterThan(0);
   });
 
-  it("leads its tags with Trip and shows every tag on some note from the start", () => {
-    expect(QUICK_NOTES_TAG_ORDER[0]).toBe("trip");
-    expect(new Set(QUICK_NOTES_TAG_ORDER).size).toBe(QUICK_NOTES_TAG_ORDER.length);
-    expect(QUICK_NOTES_TAG_ORDER.length).toBeGreaterThan(2);
-    for (const tag of QUICK_NOTES_TAG_ORDER) {
-      expect(QUICK_NOTES_CAST.some((card) => card.tag === tag)).toBe(true);
-    }
-    for (const card of QUICK_NOTES_CAST) {
-      if (card.tag !== null) expect(card.tone).toBe(card.tag);
-    }
-  });
-
-  it("filters down to the notes tagged Trip from the start and the ones it tags, in their order", () => {
-    for (const mobile of [false, true]) {
-      const cast = quickNotesSceneCast(mobile);
-      const filtered = quickNotesFilteredNotes(mobile);
-      const expected = cast.filter((card) => card.tag === "trip" || QUICK_NOTES_TAGGED_NOTES.includes(card.key)).map((card) => card.key);
-      expect(filtered).toEqual(expected);
-      for (const key of QUICK_NOTES_TAGGED_NOTES) expect(filtered).toContain(key);
-      expect(filtered.length).toBeLessThan(cast.length);
-    }
-  });
-
-  it("leads a phone's notes with the ones it holds, so both sit in the first row of its two columns", () => {
-    expect(QUICK_NOTES_MOBILE_CAST.slice(0, QUICK_NOTES_TAGGED_NOTES.length).map((card) => card.key)).toEqual(QUICK_NOTES_TAGGED_NOTES);
-    expect([...QUICK_NOTES_MOBILE_CAST].sort((a, b) => a.key.localeCompare(b.key))).toEqual([...QUICK_NOTES_CAST].sort((a, b) => a.key.localeCompare(b.key)));
-    expect(quickNotesSceneCast(false)).toBe(QUICK_NOTES_CAST);
-  });
-
-  it("gives each tone its own palette slot, never the default note color", () => {
+  it("keeps the accent apart from the default note color and every tag color", () => {
     for (let defaultColor = 0; defaultColor < PALETTE_SIZE; defaultColor += 1) {
-      const colors = Object.values(quickNotesSceneColors(defaultColor));
-      expect(colors).not.toContain(defaultColor);
-      expect(new Set(colors).size).toBe(colors.length);
-      for (const color of colors) {
-        expect(color).toBeGreaterThanOrEqual(0);
-        expect(color).toBeLessThan(PALETTE_SIZE);
-      }
+      const { tags, accent } = quickNotesSceneColors(defaultColor);
+      expect(accent).not.toBe(defaultColor);
+      expect(Object.values(tags)).not.toContain(accent);
+      expect(accent).toBeGreaterThanOrEqual(0);
+      expect(accent).toBeLessThan(PALETTE_SIZE);
+      for (const tag of QUICK_NOTE_DEFAULT_TAGS) expect(tags[tag.key]).toBe(tag.color);
     }
   });
 
-  it("tags each note as Trip is picked from its picker, which then closes", () => {
+  it("glides the pinned note into place from the tap on Pin", () => {
     for (const mobile of [false, true]) {
-      const beats = quickNotesSceneBeats(mobile);
-      const picks = [
-        { key: "passport", open: beats.passportPickerTap, pick: beats.passportPick },
-        { key: "hotel", open: beats.hotelPickerTap, pick: beats.hotelPick },
-      ] as const;
-      for (const { key, open, pick } of picks) {
-        expect(quickNotesPickerOpen(open - 1, mobile)).toBeNull();
-        expect(quickNotesPickerOpen(open, mobile)).toBe(key);
-        expect(quickNotesPickerOpen(pick - 1, mobile)).toBe(key);
-        expect(quickNotesPickerOpen(pick, mobile)).toBeNull();
-        expect(quickNotesTripProgress(key, 0, mobile)).toBe(0);
-        expect(quickNotesTripProgress(key, pick, mobile)).toBe(0);
-        expect(quickNotesTripProgress(key, pick + QUICK_NOTES_RECOLOR_MS, mobile)).toBe(1);
-      }
-      expect(quickNotesTripProgress("gift", beats.end, mobile)).toBe(0);
-      expect(quickNotesTripProgress("packing", beats.end, mobile)).toBe(0);
-      expect(beats.passportPick + QUICK_NOTES_RECOLOR_MS).toBeLessThanOrEqual(beats.hotelPickerTap);
-      expect(beats.hotelPick + QUICK_NOTES_RECOLOR_MS).toBeLessThanOrEqual(beats.filterTap);
+      const { pinTap } = quickNotesSceneBeats(mobile);
+      expect(quickNotesPinned(pinTap, mobile)).toBe(0);
+      expect(quickNotesPinned(pinTap + QUICK_NOTES_PIN_GLIDE_MS / 2, mobile)).toBeGreaterThan(0);
+      expect(quickNotesPinned(pinTap + QUICK_NOTES_PIN_GLIDE_MS, mobile)).toBe(1);
+      expect(pinTap + QUICK_NOTES_PIN_GLIDE_MS).toBeLessThan(quickNotesSceneBeats(mobile).composerTap);
     }
   });
 
-  it("selects each note on a phone once its hold lasts a long press, with the bar up until the Trip chip's tap", () => {
-    const passportSelected = M.passportHold + TOUCH_LONG_PRESS_MS;
-    const hotelSelected = M.hotelHold + TOUCH_LONG_PRESS_MS;
-    expect(quickNotesSelection(passportSelected - 1, true)).toEqual({ note: null, bar: 0 });
-    expect(quickNotesSelection(passportSelected, true)).toEqual({ note: "passport", bar: 0 });
-    expect(quickNotesSelection(passportSelected + QUICK_NOTES_SELECTION_BAR_MS, true)).toEqual({ note: "passport", bar: 1 });
-    expect(quickNotesSelection(hotelSelected - 1, true).note).toBe("passport");
-    expect(quickNotesSelection(hotelSelected, true)).toEqual({ note: "hotel", bar: 1 });
-    expect(quickNotesSelection(M.filterTap - 1, true)).toEqual({ note: "hotel", bar: 1 });
-    expect(quickNotesSelection(M.filterTap + QUICK_NOTES_SELECTION_BAR_MS / 2, true).note).toBeNull();
-    expect(quickNotesSelection(M.filterTap + QUICK_NOTES_SELECTION_BAR_MS / 2, true).bar).toBeCloseTo(0.5);
-    expect(quickNotesSelection(M.filterTap + QUICK_NOTES_SELECTION_BAR_MS, true)).toEqual({ note: null, bar: 0 });
-    // Each hold selects its note before it lifts, and the bar is up before its tag button is tapped.
-    expect(passportSelected).toBeLessThan(M.passportHoldLift);
-    expect(hotelSelected).toBeLessThan(M.hotelHoldLift);
-    expect(passportSelected + QUICK_NOTES_SELECTION_BAR_MS).toBeLessThanOrEqual(M.passportPickerTap - FILM_TAP_MS);
+  it("selects the held note on a phone once the hold is long enough, keeps it through Pin, and ends it on Take a note", () => {
+    const selectedAt = M.pinHold + TOUCH_LONG_PRESS_MS;
+    expect(selectedAt).toBeLessThan(M.pinHoldLift);
+    expect(quickNotesSelection(selectedAt - 1, true)).toEqual({ note: null, bar: 0 });
+    expect(quickNotesSelection(selectedAt + QUICK_NOTES_SELECTION_BAR_MS, true)).toEqual({ note: QUICK_NOTES_PINNED_NOTE, bar: 1 });
+    expect(quickNotesSelection(M.pinTap + 10, true).note).toBe(QUICK_NOTES_PINNED_NOTE);
+    expect(quickNotesSelection(M.composerTap, true).note).toBeNull();
+    expect(quickNotesSelection(M.composerTap + QUICK_NOTES_SELECTION_BAR_MS, true).bar).toBe(0);
     for (const elapsed of moments(B.end)) expect(quickNotesSelection(elapsed, false)).toEqual({ note: null, bar: 0 });
   });
 
-  it("fades the other notes out before the tagged ones glide together, and settles before the scene ends", () => {
-    for (const mobile of [false, true]) {
-      const tap = mobile ? M.filterTap : B.filterTap;
-      expect(quickNotesFiltered(tap - 1, mobile)).toBe(false);
-      expect(quickNotesFiltered(tap, mobile)).toBe(true);
-      expect(quickNotesFilter(tap, mobile)).toEqual({ fade: 0, glide: 0 });
-      expect(quickNotesFilter(tap + QUICK_NOTES_FILTER_FADE_MS, mobile)).toEqual({ fade: 1, glide: 0 });
-      const settled = tap + QUICK_NOTES_FILTER_FADE_MS + QUICK_NOTES_GLIDE_MS;
-      expect(quickNotesFilter(settled, mobile)).toEqual({ fade: 1, glide: 1 });
-      expect(settled).toBeLessThan(quickNotesSceneBeats(mobile).composerTap);
-    }
-  });
-
-  it("writes a new note of its own that the Trip filter keeps", () => {
-    expect(QUICK_NOTES_CAST.map((card) => card.key)).not.toContain(QUICK_NOTES_NEW_NOTE.key);
-    expect(QUICK_NOTES_NEW_NOTE.tag).toBe("trip");
-    expect(QUICK_NOTES_NEW_NOTE.tone).toBe("trip");
-  });
-
-  it("opens the editor on the composer's tap, types the title then the body, and closes it on Close's tap", () => {
-    const title = "Museum tickets";
-    const body = "Book the tile museum for Saturday.";
+  it("opens the editor's overlays one at a time, each from its tap to the tap that closes it", () => {
     for (const mobile of [false, true]) {
       const beats = quickNotesSceneBeats(mobile);
-      expect(quickNotesEditor(beats.composerTap - 1, mobile, title, body)).toBeNull();
-      expect(quickNotesEditor(beats.composerTap, mobile, title, body)).toMatchObject({ opacity: 0, title: "", body: "", field: "title", caretOn: true });
-      expect(quickNotesEditor(beats.composerTap + QUICK_NOTES_EDITOR_FADE_MS, mobile, title, body)?.opacity).toBe(1);
-      expect(beats.composerTap + QUICK_NOTES_EDITOR_FADE_MS).toBeLessThanOrEqual(beats.titleTypeStart);
-      const titleTyping = quickNotesEditor((beats.titleTypeStart + beats.titleTypeEnd) / 2, mobile, title, body);
-      expect(title.startsWith(titleTyping?.title ?? "")).toBe(true);
-      expect(titleTyping?.title.length).toBeGreaterThan(0);
-      expect(titleTyping?.title.length).toBeLessThan(title.length);
-      expect(quickNotesEditor(beats.bodyTypeStart - 1, mobile, title, body)).toMatchObject({ title, body: "", field: "title" });
-      expect(quickNotesEditor(beats.bodyTypeStart, mobile, title, body)).toMatchObject({ field: "body", caretOn: true });
-      expect(quickNotesEditor(beats.bodyTypeEnd, mobile, title, body)).toMatchObject({ title, body, field: "body" });
-      expect(quickNotesEditor(beats.closeTap, mobile, title, body)?.opacity).toBe(1);
-      expect(quickNotesEditor(beats.closeTap + QUICK_NOTES_EDITOR_FADE_MS / 2, mobile, title, body)?.opacity).toBeCloseTo(0.5);
-      expect(quickNotesEditor(beats.closeTap + QUICK_NOTES_EDITOR_FADE_MS, mobile, title, body)).toBeNull();
+      expect(quickNotesOverlay(beats.tagTap - 1, mobile)).toBeNull();
+      expect(quickNotesOverlay(beats.tagTap, mobile)).toBe("tags");
+      expect(quickNotesOverlay(beats.tagPick, mobile)).not.toBe("tags");
+      expect(quickNotesOverlay(beats.drawTap, mobile)).toBe("drawing");
+      expect(quickNotesOverlay(beats.doneTap + QUICK_NOTES_EDITOR_FADE_MS - 1, mobile)).toBe("drawing");
+      expect(quickNotesOverlay(beats.recordTap, mobile)).toBe("recorder");
+      expect(quickNotesOverlay(beats.stopTap + QUICK_NOTES_EDITOR_FADE_MS - 1, mobile)).toBe("recorder");
+      expect(quickNotesOverlay(beats.stopTap + QUICK_NOTES_EDITOR_FADE_MS, mobile)).toBeNull();
+      expect(quickNotesOverlay(beats.closeTap, mobile)).toBeNull();
+      expect(beats.doneTap + QUICK_NOTES_EDITOR_FADE_MS).toBeLessThanOrEqual(mobile ? M.recordAddTap : B.recordTap);
+    }
+    expect(quickNotesOverlay(M.drawAddTap, true)).toBe("add");
+    expect(quickNotesOverlay(M.recordAddTap, true)).toBe("add");
+    expect(quickNotesOverlay(M.recordTap, true)).toBe("recorder");
+    for (const elapsed of moments(B.end)) expect(quickNotesOverlay(elapsed, false)).not.toBe("add");
+  });
+
+  it("draws the sketch at an even pace from the pen's first move, its ink ending on the last point", () => {
+    for (const mobile of [false, true]) {
+      const beats = quickNotesSceneBeats(mobile);
+      expect(quickNotesDrawing(beats.strokeStart, mobile)?.progress).toBe(0);
+      expect(quickNotesDrawing(beats.strokeEnd, mobile)?.progress).toBe(1);
+    }
+    expect(quickNotesDrawingInk(0)).toEqual([QUICK_NOTES_DRAWING[0]]);
+    expect(quickNotesDrawingInk(1)).toEqual(QUICK_NOTES_DRAWING);
+    let previous = 0;
+    for (let step = 0; step <= 100; step += 1) {
+      const ink = quickNotesDrawingInk(step / 100);
+      expect(ink.length).toBeGreaterThanOrEqual(previous);
+      previous = ink.length;
+      for (const [x, y] of ink) {
+        expect(Number.isFinite(x) && Number.isFinite(y)).toBe(true);
+      }
+    }
+    const half = quickNotesDrawingInk(0.5);
+    expect(half.length).toBeGreaterThan(1);
+    expect(half.length).toBeLessThan(QUICK_NOTES_DRAWING.length);
+  });
+
+  it("records from the recorder's tap until its stop, and keeps that length on the note", () => {
+    for (const mobile of [false, true]) {
+      const beats = quickNotesSceneBeats(mobile);
+      expect(beats.stopTap - beats.recordTap).toBe(QUICK_NOTES_RECORDING_MS);
+      expect(quickNotesRecorder(beats.recordTap, mobile)?.recordedMs).toBe(0);
+      expect(quickNotesRecorder(beats.stopTap, mobile)?.recordedMs).toBe(QUICK_NOTES_RECORDING_MS);
+      expect(quickNotesRecorder(beats.stopTap, mobile)?.level).toBe(0);
+      expect(quickNotesEditor(beats.stopTap - 1, mobile, BODY)?.recorded).toBe(false);
+      expect(quickNotesEditor(beats.stopTap, mobile, BODY)?.recorded).toBe(true);
     }
   });
 
-  it("blinks the caret once its field's typing ends", () => {
-    const beats = quickNotesSceneBeats(false);
-    const frames = moments(beats.closeTap - beats.bodyTypeEnd).map((offset) => quickNotesEditor(beats.bodyTypeEnd + offset, false, "Title", "Body"));
-    expect(frames.some((frame) => frame?.caretOn === false)).toBe(true);
-    expect(frames.some((frame) => frame?.caretOn === true)).toBe(true);
+  it("opens the editor on Take a note, types the body, tags, draws, and records, then closes", () => {
+    for (const mobile of [false, true]) {
+      const beats = quickNotesSceneBeats(mobile);
+      expect(quickNotesEditor(beats.composerTap - 1, mobile, BODY)).toBeNull();
+      expect(quickNotesEditor(beats.composerTap, mobile, BODY)?.body).toBe("");
+      expect(quickNotesEditor(beats.bodyTypeEnd, mobile, BODY)?.body).toBe(BODY);
+      expect(quickNotesEditor(beats.tagPick, mobile, BODY)?.tagged).toBe(0);
+      expect(quickNotesEditor(beats.tagPick + QUICK_NOTES_RECOLOR_MS, mobile, BODY)?.tagged).toBe(1);
+      expect(quickNotesEditor(beats.doneTap - 1, mobile, BODY)?.drawn).toBe(false);
+      expect(quickNotesEditor(beats.doneTap, mobile, BODY)?.drawn).toBe(true);
+      expect(quickNotesEditor(beats.closeTap + QUICK_NOTES_EDITOR_FADE_MS, mobile, BODY)).toBeNull();
+      expect(quickNotesEditor(beats.tagTap, mobile, BODY)?.caretOn).toBe(false);
+      const frames = moments(beats.tagTap - beats.bodyTypeEnd).map((offset) => quickNotesEditor(beats.bodyTypeEnd + offset, mobile, BODY));
+      expect(frames.some((frame) => frame?.caretOn === false)).toBe(true);
+      expect(frames.some((frame) => frame?.caretOn === true)).toBe(true);
+    }
+    expect(QUICK_NOTES_NEW_NOTE_TAG).toBe("ideas");
   });
 
   it("inserts the new note only once the editor has faded out, and settles before the scene ends", () => {
@@ -225,14 +208,13 @@ describe("welcome quick notes scene", () => {
     }
   });
 
-  it("shows the filtered notes with the new one, every picker and the editor closed and no touch, in its still frames", () => {
+  it("shows the pinned list and the new note with every overlay closed and no touch in its still frames", () => {
     for (const mobile of [false, true]) {
       const still = quickNotesSceneStill(mobile);
-      expect(quickNotesFilter(still, mobile)).toEqual({ fade: 1, glide: 1 });
-      expect(quickNotesPickerOpen(still, mobile)).toBeNull();
-      for (const key of QUICK_NOTES_TAGGED_NOTES) expect(quickNotesTripProgress(key, still, mobile)).toBe(1);
-      expect(quickNotesEditor(still, mobile, "Title", "Body")).toBeNull();
+      expect(quickNotesPinned(still, mobile)).toBe(1);
       expect(quickNotesInserted(still, mobile)).toBe(1);
+      expect(quickNotesOverlay(still, mobile)).toBeNull();
+      expect(quickNotesEditor(still, mobile, BODY)).toBeNull();
       expect(quickNotesSelection(still, mobile)).toEqual({ note: null, bar: 0 });
       expect(quickNotesPanelShown(still, mobile)).toBe(true);
       if (mobile) expect(quickNotesSheetOffset(still)).toBe(0);
@@ -247,7 +229,7 @@ describe("welcome quick notes scene", () => {
       expect(quickNotesPanelShown(0, mobile)).toBe(false);
       expect(quickNotesPanelShown(beats.openTap - 1, mobile)).toBe(false);
       expect(quickNotesPanelShown(beats.openTap + BOTTOM_SHEET_SETTLE_MS, mobile)).toBe(true);
-      expect(quickNotesPanelShown(beats.passportPickerTap, mobile)).toBe(true);
+      expect(quickNotesPanelShown(beats.recordTap, mobile)).toBe(true);
       expect(quickNotesPanelShown(quickNotesPanelClose(mobile) - 1, mobile)).toBe(true);
       expect(quickNotesPanelShown(beats.end, mobile)).toBe(false);
     }
@@ -280,15 +262,17 @@ describe("welcome quick notes scene", () => {
 
   it("clicks with the desktop pointer on each beat, resting on each control through its press", () => {
     expect(welcomeCursorScriptOrdered(QUICK_NOTES_CURSOR)).toBe(true);
-    const clicks = QUICK_NOTES_CURSOR.filter((stop) => stop.press);
+    const clicks = QUICK_NOTES_CURSOR.filter((stop) => stop.press && !stop.follow);
     expect(clicks.map((stop) => [stop.target, stop.press?.end])).toEqual([
       ["quick-notes-title-button", B.openTap],
-      ["quick-notes-tag-passport", B.passportPickerTap],
-      ["quick-notes-option-trip", B.passportPick],
-      ["quick-notes-tag-hotel", B.hotelPickerTap],
-      ["quick-notes-option-trip", B.hotelPick],
-      ["quick-notes-chip-trip", B.filterTap],
+      [`quick-notes-pin-${QUICK_NOTES_PINNED_NOTE}`, B.pinTap],
       ["quick-notes-composer", B.composerTap],
+      ["quick-notes-editor-tag", B.tagTap],
+      ["quick-notes-option-ideas", B.tagPick],
+      ["quick-notes-editor-draw", B.drawTap],
+      ["quick-notes-drawing-done", B.doneTap],
+      ["quick-notes-editor-record", B.recordTap],
+      ["quick-notes-recorder-stop", B.stopTap],
       ["quick-notes-editor-close", B.closeTap],
       ["quick-notes-title-button", B.panelCloseTap],
     ]);
@@ -298,23 +282,25 @@ describe("welcome quick notes scene", () => {
       expect(press.start).toBe(press.end - FILM_TAP_MS);
       for (let elapsed = press.start; elapsed <= press.end; elapsed += 10) expect(welcomeCursorHovered(QUICK_NOTES_CURSOR, elapsed)).toBe(stop.target);
     }
-    expect(QUICK_NOTES_CURSOR.find((stop) => stop.target === "quick-notes-tag-hotel")?.depart).toBeGreaterThanOrEqual(B.passportPick);
-    expect(QUICK_NOTES_CURSOR.find((stop) => stop.target === "quick-notes-editor-close")?.depart).toBeGreaterThanOrEqual(B.bodyTypeEnd);
+    expect(QUICK_NOTES_CURSOR.find((stop) => stop.target === "quick-notes-editor-tag")?.depart).toBeGreaterThanOrEqual(B.bodyTypeEnd);
   });
 
   it("holds and taps with the phone's touch on each phone beat, resting on each control through its press", () => {
     expect(welcomeCursorScriptOrdered(QUICK_NOTES_TOUCH)).toBe(true);
-    const presses = QUICK_NOTES_TOUCH.filter((stop) => stop.press);
+    const presses = QUICK_NOTES_TOUCH.filter((stop) => stop.press && !stop.follow);
     expect(presses.map((stop) => [stop.target, stop.press?.start, stop.press?.end])).toEqual([
       ["phone-quick-notes", M.openTap - FILM_TAP_MS, M.openTap],
-      ["quick-notes-card-passport", M.passportHold, M.passportHoldLift],
-      ["quick-notes-selection-tag", M.passportPickerTap - FILM_TAP_MS, M.passportPickerTap],
-      ["quick-notes-option-trip", M.passportPick - FILM_TAP_MS, M.passportPick],
-      ["quick-notes-card-hotel", M.hotelHold, M.hotelHoldLift],
-      ["quick-notes-selection-tag", M.hotelPickerTap - FILM_TAP_MS, M.hotelPickerTap],
-      ["quick-notes-option-trip", M.hotelPick - FILM_TAP_MS, M.hotelPick],
-      ["quick-notes-chip-trip", M.filterTap - FILM_TAP_MS, M.filterTap],
+      [`quick-notes-card-${QUICK_NOTES_PINNED_NOTE}`, M.pinHold, M.pinHoldLift],
+      ["quick-notes-selection-pin", M.pinTap - FILM_TAP_MS, M.pinTap],
       ["quick-notes-composer", M.composerTap - FILM_TAP_MS, M.composerTap],
+      ["quick-notes-editor-tag", M.tagTap - FILM_TAP_MS, M.tagTap],
+      ["quick-notes-option-ideas", M.tagPick - FILM_TAP_MS, M.tagPick],
+      ["quick-notes-editor-add", M.drawAddTap - FILM_TAP_MS, M.drawAddTap],
+      ["quick-notes-add-drawing", M.drawTap - FILM_TAP_MS, M.drawTap],
+      ["quick-notes-drawing-done", M.doneTap - FILM_TAP_MS, M.doneTap],
+      ["quick-notes-editor-add", M.recordAddTap - FILM_TAP_MS, M.recordAddTap],
+      ["quick-notes-add-recording", M.recordTap - FILM_TAP_MS, M.recordTap],
+      ["quick-notes-recorder-stop", M.stopTap - FILM_TAP_MS, M.stopTap],
       ["quick-notes-editor-close", M.closeTap - FILM_TAP_MS, M.closeTap],
       ["quick-notes-sheet-grip", M.swipePress, M.swipeLift],
     ]);
@@ -326,8 +312,22 @@ describe("welcome quick notes scene", () => {
       const middle = (press.start + press.end) / 2;
       expect(welcomeCursorFrame(QUICK_NOTES_TOUCH, middle).pressed, `${stop.target} at ${middle}`).toBeGreaterThan(0);
     }
-    expect(QUICK_NOTES_TOUCH.find((stop) => stop.target === "quick-notes-card-hotel")?.depart).toBeGreaterThanOrEqual(M.passportPick);
-    expect(QUICK_NOTES_TOUCH.find((stop) => stop.target === "quick-notes-composer")?.depart).toBeGreaterThanOrEqual(M.filterTap);
-    expectTouchLeavesForTyping(QUICK_NOTES_TOUCH, [{ start: M.titleTypeStart, end: M.bodyTypeEnd }]);
+    expectTouchLeavesForTyping(QUICK_NOTES_TOUCH, [{ start: M.bodyTypeStart, end: M.bodyTypeEnd }]);
+  });
+
+  it("presses the pen down before the stroke and follows its tip until the sketch is drawn", () => {
+    for (const [script, beats] of [
+      [QUICK_NOTES_CURSOR, B],
+      [QUICK_NOTES_TOUCH, M],
+    ] as const) {
+      const pen = script.find((stop) => stop.target === QUICK_NOTES_PEN_TARGET && stop.follow);
+      expect(pen?.press?.start).toBeLessThan(beats.strokeStart);
+      expect(pen?.press?.start).toBeGreaterThan(beats.drawTap);
+      expect(pen?.press?.end).toBe(beats.strokeEnd);
+      for (let elapsed = beats.strokeStart; elapsed < beats.strokeEnd; elapsed += 50) {
+        expect(welcomeCursorHovered(script, elapsed)).toBe(QUICK_NOTES_PEN_TARGET);
+        expect(welcomeCursorFrame(script, elapsed).pressed).toBeGreaterThan(0);
+      }
+    }
   });
 });

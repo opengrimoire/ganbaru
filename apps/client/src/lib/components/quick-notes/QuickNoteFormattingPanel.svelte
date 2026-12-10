@@ -93,7 +93,7 @@
   <div
     bind:this={panel}
     use:portal={host}
-    class="surface-floating absolute right-2.5 bottom-2 left-2.5 z-10 flex w-fit items-center gap-0.5 overflow-x-auto p-1 sm:right-4 sm:left-4"
+    class="surface-floating absolute right-2.5 bottom-1 left-2.5 z-10 flex w-fit items-center gap-0.5 overflow-x-auto p-1 sm:right-4 sm:left-4"
     style={surfaceStyle}
     role="toolbar"
     aria-label={label}

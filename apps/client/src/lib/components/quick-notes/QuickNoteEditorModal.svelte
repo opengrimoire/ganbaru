@@ -1544,9 +1544,9 @@
               </div>
             {/if}
           </div>
-          <!-- Empty space about as tall as the bottom bar, so the end of a long note never sits against the bar and, on
+          <!-- Empty space about as tall as the desktop formatting row, so the end of a long note never sits against the bar and, on
                desktop, the formatting row has room above the footer without covering it. A press here continues the text. -->
-          <div class="h-14 shrink-0" aria-hidden="true" onpointerdown={continueBodyAtEnd}></div>
+          <div class="h-11 shrink-0" aria-hidden="true" onpointerdown={continueBodyAtEnd}></div>
         </div>
       </div>
       <div class={mobileLayout ? "mx-auto max-h-1/2 w-full max-w-3xl shrink-0 overflow-y-auto px-5" : "max-h-1/2 shrink-0 overflow-y-auto px-4 sm:px-5"}>

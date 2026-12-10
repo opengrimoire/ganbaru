@@ -2,12 +2,18 @@
 
 import { createQuickNoteTag, QuickNoteTagError } from "$lib/api/quick-notes";
 import { getLocalization } from "$lib/i18n/translator.svelte";
+import { getActiveVaultInfo } from "$lib/vault/state";
 import { defaultTagsStorage, seedDefaultQuickNoteTags } from "./default-tags";
 
-/** Creates the default tags in the active vault `vaultId` if they are still pending there; call it once localization is set. */
-export async function seedPendingDefaultQuickNoteTags(vaultId: string): Promise<void> {
+/**
+ * Creates the default tags in the active vault if they are still pending there. Call it once localization is set and
+ * just before the app opens, so a starter vault that a synced copy replaces during onboarding never gets them.
+ */
+export async function seedPendingDefaultQuickNoteTags(): Promise<void> {
+  const vault = await getActiveVaultInfo();
+  if (!vault) return;
   const { t } = getLocalization();
-  await seedDefaultQuickNoteTags(defaultTagsStorage(), vaultId, {
+  await seedDefaultQuickNoteTags(defaultTagsStorage(), vault.vaultId, {
     create: async (tag, name) => {
       await createQuickNoteTag(crypto.randomUUID(), name, tag.color, tag.background);
     },

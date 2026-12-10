@@ -163,7 +163,6 @@ const appPromise = (async () => {
             await initializeLocalizationFromConfig();
             await applyPreVaultLanguagePreference();
             await hydrateUserThemes();
-            await seedNewVaultQuickNoteTags(info.vaultId);
           });
           void appRuntimeReady.catch(() => undefined);
           // A vault re-picked to recover from a startup error was already in use, so only a new one shows the tour then.
@@ -200,6 +199,7 @@ const appPromise = (async () => {
       if (opening) return opening;
       opening = Promise.all([appModulePromise, workspacePreparation.catch(prepareWorkspace)])
         .then(async ([{ default: App }]) => {
+          await seedNewVaultQuickNoteTags();
           if (currentView) await unmount(currentView);
           return mount(App, { target });
         })
@@ -322,7 +322,6 @@ const appPromise = (async () => {
     startProfileImageFileSync();
     await initializeLocalizationFromConfig();
     await applyPreVaultLanguagePreference();
-    await seedNewVaultQuickNoteTags(activeVault.vaultId);
     benchmarkResumePending = await hasFreshBenchmarkResumeState();
     if (!benchmarkResumePending) {
       await hydrateUserThemes();
@@ -352,6 +351,7 @@ const appPromise = (async () => {
       console.error("Desktop workspace preparation failed:", error);
     });
   }
+  await seedNewVaultQuickNoteTags();
   return mount(App, {
     target,
   });
@@ -379,11 +379,11 @@ void finishDesktopReadiness({
 
 export default appPromise;
 
-/** Creates the default Quick notes tags in `vaultId` if it was just created, without stopping startup when that fails. */
-async function seedNewVaultQuickNoteTags(vaultId: string): Promise<void> {
+/** Creates the default Quick notes tags in the active vault if it was just created, without stopping startup when that fails. */
+async function seedNewVaultQuickNoteTags(): Promise<void> {
   try {
     const { seedPendingDefaultQuickNoteTags } = await import("$lib/quick-notes/default-tags-runtime");
-    await seedPendingDefaultQuickNoteTags(vaultId);
+    await seedPendingDefaultQuickNoteTags();
   } catch (error) {
     console.warn("Could not create the default Quick notes tags:", error);
   }

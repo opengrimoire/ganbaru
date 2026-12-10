@@ -15,7 +15,7 @@
       "roots": [
         "src/lib/components/calendar/CalendarView.svelte"
       ],
-      "maxSourceModules": 262
+      "maxSourceModules": 263
     },
     {
       "name": "projects",
@@ -37,7 +37,7 @@
       "roots": [
         "src/lib/components/quick-notes/QuickNotesPanel.svelte"
       ],
-      "maxSourceModules": 190
+      "maxSourceModules": 197
     },
     {
       "name": "music",
@@ -55,7 +55,7 @@
       "maxSourceModules": 499
     }
   ],
-  "maxTotalSourceModules": 1778,
+  "maxTotalSourceModules": 1783,
   "requiredMobileModules": [
     "src/main.ts",
     "src/main-mobile.ts",

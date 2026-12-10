@@ -1084,6 +1084,13 @@ export function getWorkspaceTabs() {
     get closed(): readonly ClosedWorkspaceTab[] {
       return tabsState.closed;
     },
+    /**
+     * Whether the shown tabs are restoring their places into the view stores. A view that follows a store, such as
+     * hosted Notes following the selected project, waits until it ends so it does not replace the place being restored.
+     */
+    get restoring(): boolean {
+      return restoring;
+    },
     /** Whether this window shows workspace tabs at all. */
     get canOpenTabs(): boolean {
       return connection !== null;

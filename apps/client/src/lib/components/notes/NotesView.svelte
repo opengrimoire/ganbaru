@@ -18,6 +18,7 @@
   import type { NotesWorkingMarkdownFileRef } from "$lib/notes/types";
   import { useNotesWorkspace } from "$lib/stores/notes.svelte";
   import { useProjects } from "$lib/stores/projects.svelte";
+  import { getWorkspaceTabs } from "$lib/stores/workspace-tabs.svelte";
   import { getMobileBackStack } from "$lib/stores/mobile-back-stack.svelte";
   import { getViewport } from "$lib/stores/viewport.svelte";
   import { isAppShortcutBlockedTarget, isEditableKeyboardTarget } from "$lib/utils";
@@ -60,6 +61,7 @@
   const projectHosted = $derived(projectViews !== undefined || projectViewSwitcher !== undefined);
 
   const notes = useNotesWorkspace();
+  const workspaceTabs = getWorkspaceTabs();
   const paneFocused = getWorkspacePaneFocus();
   const projects = useProjects();
   const mobileBackStack = getMobileBackStack();
@@ -419,13 +421,14 @@
   // Hosted by Projects, the selected project leads, so a note or shell left from another project, such as the
   // Notes tab's last document, is replaced by the selected project's notes instead of pulling the project back to it.
   // Only the main pane counts, so a peek at another project's note stays open, and unsaved working Markdown is kept.
+  // A tab restoring its place selects its project before its note, so alignment waits for the restore to end.
   $effect(() => {
     notes.setPreviewsFollowProject(!projectHosted);
     return () => notes.setPreviewsFollowProject(true);
   });
 
   $effect(() => {
-    if (!projectHosted || workingMarkdownDirty) return;
+    if (!projectHosted || workingMarkdownDirty || workspaceTabs.restoring) return;
     const projectId = projects.selectedProjectId;
     if (!projectId) return;
     const aligned = hostedNotesShowProject(projectId);

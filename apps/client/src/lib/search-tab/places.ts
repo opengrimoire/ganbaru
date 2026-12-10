@@ -1,11 +1,18 @@
 import { searchPlaceKey, type SearchClientPlace, type SearchHostedView } from "$lib/api/navigation-search";
 import type { Project, ProjectGroup, ProjectViewType } from "$lib/projects/types";
+import type { View } from "$lib/navigation";
 
 /** A Chat channel as the search tab lists it. */
 export interface SearchChannelSource {
   id: string;
   projectId: string;
   name: string;
+}
+
+/** An app area outside any project, such as Calendar, as the search tab lists it. */
+export interface SearchAppSource {
+  id: View;
+  title: string;
 }
 
 /** A project view as the search tab lists it, with the name its sidebar shows. */
@@ -18,6 +25,8 @@ export interface SearchViewSource {
 
 /** The client data the search tab indexes beside the Notes places the backend reads itself. */
 export interface SearchPlaceSources {
+  /** App areas outside any project, which search lists as places of their own. */
+  apps: readonly SearchAppSource[];
   groups: readonly Pick<ProjectGroup, "id" | "name">[];
   projects: readonly Pick<Project, "id" | "name" | "groupId" | "status">[];
   /** Every project's views, each project's in sidebar order. */
@@ -30,7 +39,7 @@ function hostedView(viewType: ProjectViewType): SearchHostedView | null {
 }
 
 /**
- * Build the places the client hands the search index. Every project is listed so search reaches hidden and archived
+ * Build the places the client hands the search index. App areas sit at the root. Every project is listed so search reaches hidden and archived
  * work too, dimmed below active projects. A project whose group is gone hangs from the root. A channel hangs from its
  * project's first Chat view, or from the project when it has none, and views or channels of a project that is not
  * listed are left out, like its notes.
@@ -38,7 +47,9 @@ function hostedView(viewType: ProjectViewType): SearchHostedView | null {
 export function searchClientPlaces(sources: SearchPlaceSources): SearchClientPlace[] {
   const groupIds = new Set(sources.groups.map((group) => group.id));
   const projectIds = new Set(sources.projects.map((project) => project.id));
-  const places: SearchClientPlace[] = [];
+  const places: SearchClientPlace[] = sources.apps.map((app) => ({
+    kind: "app", id: app.id, title: app.title, parent: null, hosts: null, dimmed: false,
+  }));
   for (const group of sources.groups) {
     places.push({ kind: "group", id: group.id, title: group.name, parent: null, hosts: null, dimmed: false });
   }

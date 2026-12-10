@@ -3,6 +3,7 @@ import { sameSearchClientPlaces, searchClientPlaces, type SearchPlaceSources } f
 
 function sources(overrides: Partial<SearchPlaceSources> = {}): SearchPlaceSources {
   return {
+    apps: [{ id: "calendar", title: "Calendar" }],
     groups: [{ id: "g1", name: "Work" }],
     projects: [
       { id: "p1", name: "Launch", groupId: "g1", status: "active" },
@@ -24,8 +25,9 @@ function sources(overrides: Partial<SearchPlaceSources> = {}): SearchPlaceSource
 }
 
 describe("search tab places", () => {
-  it("lists groups, projects, views, and channels with the places that hold them", () => {
+  it("lists app areas, groups, projects, views, and channels with the places that hold them", () => {
     expect(searchClientPlaces(sources())).toEqual([
+      { kind: "app", id: "calendar", title: "Calendar", parent: null, hosts: null, dimmed: false },
       { kind: "group", id: "g1", title: "Work", parent: null, hosts: null, dimmed: false },
       { kind: "project", id: "p1", title: "Launch", parent: "group:g1", hosts: null, dimmed: false },
       { kind: "project", id: "p2", title: "Old", parent: null, hosts: null, dimmed: true },

@@ -15,7 +15,7 @@
   import type { SearchClientPlace, SearchResult, SearchRouteSegment } from "$lib/api/navigation-search";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { LocalizedError, technicalErrorDetail, userErrorMessage } from "$lib/i18n/user-errors";
-  import { availableAppViews } from "$lib/navigation";
+  import { availableAppViews, isView } from "$lib/navigation";
   import { NOTES_PAGE_CHROME_EMOJI_SCALE } from "$lib/notes/pages/icon";
   import type { ProjectViewType } from "$lib/projects/types";
   import { SearchDraftController } from "$lib/search-tab/draft.svelte";
@@ -26,6 +26,7 @@
   import {
     sameSearchClientPlaces,
     searchClientPlaces,
+    type SearchAppSource,
     type SearchChannelSource,
     type SearchViewSource,
   } from "$lib/search-tab/places";
@@ -40,7 +41,7 @@
   import { scrollEdgeFadeAction } from "$lib/utils/scroll-edge-fade";
   import { cn } from "$lib/utils";
   import { activeVaultIdentity } from "$lib/vault/active-vault";
-  import { workspaceTabFullLabel } from "$lib/workspace-tabs/presentation";
+  import { workspaceTabFullLabel, workspaceTabKindIcon, workspaceTabKindLabel } from "$lib/workspace-tabs/presentation";
   import WorkspaceTabIcon from "$lib/components/title-bar/WorkspaceTabIcon.svelte";
 
   let {
@@ -108,7 +109,15 @@
       )
       : [],
   );
-  const places = $derived(searchClientPlaces({ groups: projects.groups, projects: projects.projects, views, channels }));
+  /** Calendar is always a place; the Projects area is one only while there is no project to land in instead. */
+  const apps = $derived<SearchAppSource[]>(
+    availableAppViews()
+      .filter((view) => view === "calendar" || (view === "projects" && projects.projects.length === 0))
+      .map((view) => ({ id: view, title: workspaceTabKindLabel(view, t) })),
+  );
+  const places = $derived(
+    searchClientPlaces({ apps, groups: projects.groups, projects: projects.projects, views, channels }),
+  );
   const viewTypes = $derived(new Map<string, ProjectViewType>(views.map((view) => [view.id, view.viewType])));
   const pageIcons = $derived(new Map(notes.pages.map((page) => [page.id, page.icon])));
 
@@ -271,6 +280,9 @@
     {#if tab}
       <WorkspaceTabIcon {tab} size={ICON_SIZE} strokeWidth={ICON_STROKE_WIDTH} emojiScale={EMOJI_SCALE} class="shrink-0" />
     {/if}
+  {:else if row.result.kind === "app"}
+    {@const Icon = isView(row.result.id) ? workspaceTabKindIcon(row.result.id) : FileText}
+    <Icon size={ICON_SIZE} strokeWidth={ICON_STROKE_WIDTH} class="shrink-0" />
   {:else if row.result.kind === "view"}
     {@const viewType = viewTypes.get(row.result.id)}
     {@const Icon = viewType ? PROJECT_VIEW_TYPE_ICONS[viewType] : FileText}

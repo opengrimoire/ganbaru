@@ -209,6 +209,17 @@ fn groups_projects_and_folders_are_never_results() {
 }
 
 #[test]
+fn an_app_area_is_a_destination_with_an_empty_route() {
+    let (mut client, notes) = sample();
+    client.push(self::client(PlaceKind::App, "calendar", "Calendar", None));
+    let index = NavigationIndex::build(&client, &notes, &[]);
+    let result = find(&index, "cal");
+    assert_eq!(result.key, "app:calendar");
+    assert!(result.route.is_empty());
+    assert_eq!(result.project_id, None);
+}
+
+#[test]
 fn a_title_match_ranks_above_a_route_match() {
     let (mut client, notes) = sample();
     client.push(view("v-launch", "Launch plan", "p2", None));

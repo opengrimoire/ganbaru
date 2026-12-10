@@ -5,7 +5,7 @@ import { ensureDbUrl } from "$lib/api/db";
  * Kinds of places the search index holds. Groups, projects, project views, and channels come from the client; Notes
  * folders, pages, and databases come from the vault database.
  */
-export const SEARCH_PLACE_KINDS = ["group", "project", "view", "channel", "folder", "page", "database"] as const;
+export const SEARCH_PLACE_KINDS = ["app", "group", "project", "view", "channel", "folder", "page", "database"] as const;
 export type SearchPlaceKind = (typeof SEARCH_PLACE_KINDS)[number];
 
 /** Project views that host other places: Notes pages hang from a project's Notes view, channels from its Chat view. */
@@ -13,7 +13,7 @@ export type SearchHostedView = "notes" | "chat";
 
 /** A place the client lists from its own stores, already filtered to what the sidebar shows. */
 export interface SearchClientPlace {
-  kind: Extract<SearchPlaceKind, "group" | "project" | "view" | "channel">;
+  kind: Extract<SearchPlaceKind, "app" | "group" | "project" | "view" | "channel">;
   id: string;
   title: string;
   /** Key of the place that holds it, such as `group:{id}` for a project or `view:{id}` for a channel. */

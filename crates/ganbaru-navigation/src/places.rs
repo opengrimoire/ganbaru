@@ -7,6 +7,8 @@ use std::fmt;
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq, Hash)]
 #[serde(rename_all = "kebab-case")]
 pub enum PlaceKind {
+    /// A whole app area outside any project, such as Calendar.
+    App,
     Group,
     Project,
     /// A view in a project's sidebar, such as List, Kanban, Notes, or Chat.
@@ -21,6 +23,7 @@ pub enum PlaceKind {
 impl PlaceKind {
     fn prefix(self) -> &'static str {
         match self {
+            Self::App => "app",
             Self::Group => "group",
             Self::Project => "project",
             Self::View => "view",
@@ -35,7 +38,7 @@ impl PlaceKind {
     pub fn is_client_supplied(self) -> bool {
         matches!(
             self,
-            Self::Group | Self::Project | Self::View | Self::Channel
+            Self::App | Self::Group | Self::Project | Self::View | Self::Channel
         )
     }
 
@@ -44,7 +47,7 @@ impl PlaceKind {
     pub fn is_destination(self) -> bool {
         matches!(
             self,
-            Self::View | Self::Channel | Self::Page | Self::Database
+            Self::App | Self::View | Self::Channel | Self::Page | Self::Database
         )
     }
 }

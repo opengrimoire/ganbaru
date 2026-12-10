@@ -557,7 +557,7 @@ fn join_tokens(tokens: &[Vec<char>]) -> Vec<char> {
 /// A small lead for views, so naming a project lists its views before every note inside it.
 fn kind_prior(kind: PlaceKind) -> f64 {
     match kind {
-        PlaceKind::View => 1.0,
+        PlaceKind::App | PlaceKind::View => 1.0,
         PlaceKind::Channel => 0.4,
         PlaceKind::Database => 0.2,
         PlaceKind::Group | PlaceKind::Project | PlaceKind::Folder | PlaceKind::Page => 0.0,

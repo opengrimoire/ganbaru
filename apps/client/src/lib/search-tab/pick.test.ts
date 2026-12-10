@@ -85,6 +85,15 @@ describe("search picks", () => {
       .toMatchObject({ type: "add-view", fallback: null });
   });
 
+  it("opens an app area on its own when this window shows it", () => {
+    expect(resolveSearchPick(result({ kind: "app", id: "calendar" }), context().value)).toEqual({
+      type: "open",
+      location: { kind: "calendar", projectId: null, item: null },
+    });
+    expect(resolveSearchPick(result({ kind: "app", id: "calendar" }), context({ kinds: ["notes"] }).value)).toBeNull();
+    expect(resolveSearchPick(result({ kind: "app", id: "elsewhere" }), context().value)).toBeNull();
+  });
+
   it("opens a project view in its project", () => {
     const { value } = context();
     expect(resolveSearchPick(result({ kind: "view", id: "v1", projectId: "p1" }), value)).toEqual({

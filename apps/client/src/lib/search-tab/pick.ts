@@ -1,4 +1,6 @@
 import type { SearchResult } from "$lib/api/navigation-search";
+import { isView } from "$lib/navigation";
+import { kindLocation } from "$lib/workspace-tabs/model";
 import { hostedPlaceLocation, resolvePlaceOpen, type PlaceOpen, type PlaceOpenContext } from "$lib/workspace-tabs/place-open";
 
 /** What the search tab knows about projects and kinds when it resolves a pick. */
@@ -10,12 +12,17 @@ function keyId(key: string, kind: string): string | null {
 }
 
 /**
- * Decide what picking a search result does. A project view opens in its project, a page or channel opens like
- * `resolvePlaceOpen` inside its project's Notes or Chat view, and a database opens the page it sits on. Returns null
- * for places that are not destinations and when this window cannot show the result.
+ * Decide what picking a search result does. An app area such as Calendar opens on its own, a project view opens in its
+ * project, a page or channel opens like `resolvePlaceOpen` inside its project's Notes or Chat view, and a database
+ * opens the page it sits on. Returns null for places that are not destinations and when this window cannot show the
+ * result.
  */
 export function resolveSearchPick(result: SearchResult, context: SearchPickContext): PlaceOpen | null {
   switch (result.kind) {
+    case "app":
+      return isView(result.id) && context.kinds.includes(result.id)
+        ? { type: "open", location: kindLocation(result.id) }
+        : null;
     case "view":
       return result.projectId ? { type: "open", location: hostedPlaceLocation(result.projectId, result.id, null) } : null;
     case "page":

@@ -207,20 +207,20 @@ describe("workspace location adapter", () => {
     const adapter = createWorkspaceLocationAdapter(stores);
 
     state.viewIds.p1 = "notes-view";
-    const notes = adapter.read("projects");
+    const notes = adapter.read("projects")!;
     expect(notes.item).toEqual({ type: "project-view", id: "notes-view", place: { type: "notes-page", id: "page" } });
     expect(adapter.itemTitle(notes)).toBe("Page title");
 
     state.viewIds.p1 = "chat-view";
     state.replyThreadTabId = "thread";
-    expect(adapter.read("projects").item).toEqual({
+    expect(adapter.read("projects")?.item).toEqual({
       type: "project-view",
       id: "chat-view",
       place: { type: "chat-reply-thread", id: "thread", channelId: "channel" },
     });
 
     state.viewIds.p1 = "tasks";
-    const tasks = adapter.read("projects");
+    const tasks = adapter.read("projects")!;
     expect(tasks.item).toEqual({ type: "project-view", id: "tasks" });
     expect(adapter.itemTitle(tasks)).toBe("View tasks");
   });

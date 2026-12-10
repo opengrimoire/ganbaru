@@ -22,7 +22,6 @@ import {
   createWorkspaceTab,
   defaultWorkspaceTabsState,
   insertWorkspaceTab,
-  isWithinTabScope,
   kindLocation,
   moveWorkspaceTab,
   newTabLocation,
@@ -33,7 +32,6 @@ import {
   reopenWorkspaceTab,
   resizeWorkspaceSplit,
   savedWindowLabels,
-  sameTabLocation,
   serializeClosedWorkspaceTabs,
   serializeWorkspaceTabsState,
   setWorkspaceSplitOrientation,
@@ -41,7 +39,6 @@ import {
   showWorkspaceTabNeighbor,
   splitWorkspaceTabs,
   swapWorkspaceSplit,
-  tabMatchesTarget,
   takeWorkspaceTab,
   unsplitWorkspaceTab,
   updateWorkspaceTab,
@@ -141,7 +138,6 @@ let secondaryTabId = $state<string | null>(null);
 let restoreSequence = 0;
 /** The latest restore of the shown tabs, settled once they show their locations or a later change takes over. */
 let latestRestore: Promise<void> = Promise.resolve();
-let activationOrder: string[] = [];
 let connection: WorkspaceTabsConnection | null = null;
 /** The last tab opened in the background and the tab it was opened from, so a run of them keeps its order. */
 let lastBackgroundOpen: { fromId: string; tabId: string } | null = null;
@@ -250,8 +246,6 @@ function syncClosed(): void {
 
 function setState(next: WorkspaceTabsState): boolean {
   if (next === tabsState) return false;
-  const ids = new Set(next.tabs.map((tab) => tab.id));
-  activationOrder = [next.activeTabId, ...activationOrder.filter((id) => id !== next.activeTabId && ids.has(id))];
   if (next.closed !== tabsState.closed) persistClosed(next.closed);
   tabsState = next;
   const rescoped = assignPaneScopes();
@@ -281,7 +275,7 @@ function assignPaneScopes(): boolean {
     ? tabsState.tabs.find((tab) => tab.id === previous) ?? null
     : null;
   const location = host && leaving && !restoring ? host.adapter.read(leaving.location.kind, "secondary") : null;
-  if (leaving && location && isWithinTabScope(leaving, location)) {
+  if (leaving && location && meaningfulLocation(location)) {
     tabsState = updateWorkspaceTab(tabsState, leaving.id, { location });
   }
   secondaryTabId = next;
@@ -354,25 +348,9 @@ async function restoreShownTabs(): Promise<void> {
     console.error("Failed to restore workspace tab:", error);
   } finally {
     if (sequence === restoreSequence) {
-      const shown = host.adapter.read(tab.location.kind, scopeOf(tab.id));
-      if (shown) releaseUnreachableThread(tab.id, shown);
-      const partnerShown = partner && partnerIsCurrent()
-        ? host.adapter.read(partner.location.kind, scopeOf(partner.id))
-        : null;
-      if (partner && partnerShown) releaseUnreachableThread(partner.id, partnerShown);
       restoring = false;
     }
   }
-}
-
-/**
- * Let a reply thread tab whose thread could not be shown, for example because it was deleted, take what the stores
- * show instead, so it does not open a new tab every time it is selected.
- */
-function releaseUnreachableThread(tabId: string, shown: WorkspaceTabLocation): void {
-  const tab = tabsState.tabs.find((candidate) => candidate.id === tabId);
-  if (!tab || isWithinTabScope(tab, shown) || !meaningfulLocation(shown)) return;
-  setState(updateWorkspaceTab(tabsState, tabId, { location: shown }));
 }
 
 function commitState(next: WorkspaceTabsState): void {
@@ -381,51 +359,18 @@ function commitState(next: WorkspaceTabsState): void {
 }
 
 /**
- * Adopt what the stores show into the active tab. A reply thread tab keeps its thread: leaving it lands the new
- * location in another tab that holds it, or in a new tab right after the thread tab. A location with neither project
- * nor item is a passing reset, not a destination, so it never leaves a thread tab.
+ * Adopt what the stores show into the active tab. Navigation never leaves the tab it happens in, like a browser
+ * tab.
  */
 function recordLocation(tab: WorkspaceTab, location: WorkspaceTabLocation): void {
-  if (isWithinTabScope(tab, location)) {
-    setState(updateWorkspaceTab(tabsState, tab.id, { location }));
-    return;
-  }
-  if (!meaningfulLocation(location)) return;
-  const target = tabForLocation(location);
-  cancelRestore();
-  setState(target
-    ? activateWorkspaceTab(tabsState, target.id)
-    : insertWorkspaceTab(tabsState, createWorkspaceTab(createTabId(), location), "after-active"));
+  setState(updateWorkspaceTab(tabsState, tab.id, { location }));
 }
 
-/**
- * Adopt what the stores show into the tab beside the active one. The split ends when a reply thread tab there no
- * longer shows its thread.
- */
+/** Adopt what the stores show into the tab beside the active one. */
 function recordPartnerLocation(partnerId: string, location: WorkspaceTabLocation): void {
   const partner = partnerTab();
   if (!connection || partner?.id !== partnerId) return;
-  if (!isWithinTabScope(partner, location)) {
-    if (meaningfulLocation(location)) setState(unsplitWorkspaceTab(tabsState, partnerId));
-    return;
-  }
   setState(updateWorkspaceTab(tabsState, partnerId, { location }));
-}
-
-function mostRecent(candidates: readonly WorkspaceTab[]): WorkspaceTab | null {
-  for (const id of activationOrder) {
-    const tab = candidates.find((candidate) => candidate.id === id);
-    if (tab) return tab;
-  }
-  return candidates[0] ?? null;
-}
-
-/** Pick the tab a location should land in: an exact match, else one on the same project, else the most recent. */
-function tabForLocation(location: WorkspaceTabLocation): WorkspaceTab | null {
-  const candidates = tabsState.tabs.filter((tab) => isWithinTabScope(tab, location));
-  return candidates.find((tab) => sameTabLocation(tab.location, location))
-    ?? mostRecent(candidates.filter((tab) => location.projectId !== null && tab.location.projectId === location.projectId))
-    ?? mostRecent(candidates);
 }
 
 function meaningfulLocation(location: WorkspaceTabLocation): WorkspaceTabLocation | null {
@@ -433,46 +378,33 @@ function meaningfulLocation(location: WorkspaceTabLocation): WorkspaceTabLocatio
 }
 
 /**
- * Land a navigation request in a tab: the active tab when it already shows the kind, else a tab whose scope
- * holds the location (an exact match first, then the same project, then the most recent), else a new tab. The views already changed
- * the stores, so the chosen tab adopts them instead of restoring its own location. A request that names the
- * `scope` it changed lands in the tab beside the active one only when that tab shows through it.
+ * Land a navigation request in the tab it happened in, like a browser tab: the tab beside the active one when the
+ * request changed the stores that tab shows through and it shows the kind, else the active tab, which takes the kind
+ * in place. The views already changed the stores, so the tab adopts them instead of restoring its own location.
  */
 function routeNavigation(kind: View, scope?: WorkspacePaneScope): boolean {
   const host = connection;
   if (!host) return false;
-  const inScope = (tab: WorkspaceTab): boolean => scope === undefined || scopeOf(tab.id) === scope;
   const current = currentTab();
-  if (current.location.kind === kind && inScope(current)) return navigation?.commit(kind) ?? false;
   const partner = partnerTab();
-  if (partner?.location.kind === kind && inScope(partner)) {
+  if (scope !== undefined && scopeOf(current.id) !== scope && partner?.location.kind === kind && scopeOf(partner.id) === scope) {
     focusPane(partner.id);
     return true;
   }
-  const location = host.adapter.read(kind, scope) ?? kindLocation(kind);
-  const target = tabForLocation(location);
-  // The target takes a meaningful location first, so leaving a split, which restores the tabs shown next, keeps
-  // it; an empty read leaves the target's own place to restore.
-  const placed = target && meaningfulLocation(location) ? updateWorkspaceTab(tabsState, target.id, { location }) : tabsState;
-  const next = target
-    ? activateWorkspaceTab(placed, target.id)
-    : insertWorkspaceTab(tabsState, createWorkspaceTab(createTabId(), location), "after-active");
-  if (currentTab().location.kind !== kind && next === tabsState) return false;
-  cancelRestore();
-  setState(next);
+  if (current.location.kind !== kind) {
+    const read = host.adapter.read(kind, scope);
+    cancelRestore();
+    setState(updateWorkspaceTab(tabsState, current.id, { location: read && meaningfulLocation(read) ? read : kindLocation(kind) }));
+  }
   return navigation?.commit(kind) ?? false;
 }
 
 /**
- * The pane scope whose stores should take a navigation to `location`: a shown tab that holds it, else the
- * primary scope the tab the navigation activates shows through. Pass the scope to {@link navigateIn} after
- * changing its stores.
+ * The pane scope whose stores should take a navigation: the scope of the active tab, which the navigation lands in.
+ * Pass the scope to {@link navigateIn} after changing its stores.
  */
-function navigationScope(location: WorkspaceTabLocation): WorkspacePaneScope {
-  const tab = currentTab();
-  if (isWithinTabScope(tab, location)) return scopeOf(tab.id);
-  const partner = partnerTab();
-  return partner && isWithinTabScope(partner, location) ? scopeOf(partner.id) : "primary";
+function navigationScope(): WorkspacePaneScope {
+  return scopeOf(currentTab().id);
 }
 
 /** Navigate to a kind after changing its stores in `scope`, so the request lands in a tab showing through them. */
@@ -565,7 +497,6 @@ function loadForVault(vaultId: string | null, initialTab: WorkspaceTab | null, a
     ?? (adoptSaved ? adoptSavedWindow(vaultId) : null)
     ?? initial
     ?? defaultWorkspaceTabsState(availableAppViews(), createTabId);
-  activationOrder = [];
   setState({ ...loaded, closed: readSharedClosed(vaultId) });
 }
 
@@ -775,17 +706,11 @@ export interface OpenWorkspaceLocationOptions {
 }
 
 /**
- * Open a place in a tab of its own. A tab that already shows it is focused instead, unless the place opens in the
- * background, which always adds a tab, like a link opened in a new browser tab.
+ * Open a place in a new tab, like a link opened in a new browser tab, even when another tab already shows it.
  */
 function openLocation(location: WorkspaceTabLocation, options: OpenWorkspaceLocationOptions = {}): void {
   const host = connection;
   if (!host) return;
-  const existing = options.background ? undefined : tabsState.tabs.find((candidate) => tabMatchesTarget(candidate, location));
-  if (existing) {
-    activate(existing.id);
-    return;
-  }
   const created = createWorkspaceTab(createTabId(), location);
   const tab = { ...created, ...tabNames(host.adapter, created) };
   const activeId = tabsState.activeTabId;
@@ -1028,7 +953,6 @@ function releaseWindow(): void {
  */
 function resetHiddenHostWindow(): void {
   departedTabIds.clear();
-  activationOrder = [];
   cancelRestore();
   setState({ ...defaultWorkspaceTabsState(availableAppViews(), createTabId), closed: tabsState.closed });
   void restoreActive();

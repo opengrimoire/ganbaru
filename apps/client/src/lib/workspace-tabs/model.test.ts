@@ -7,7 +7,6 @@ import {
   DEFAULT_SPLIT_RATIO,
   defaultWorkspaceTabsState,
   insertWorkspaceTab,
-  isWithinTabScope,
   kindLocation,
   MAX_CLOSED_WORKSPACE_TABS,
   MAX_WORKSPACE_TABS,
@@ -29,7 +28,6 @@ import {
   showWorkspaceTabNeighbor,
   splitWorkspaceTabs,
   swapWorkspaceSplit,
-  tabMatchesTarget,
   takeWorkspaceTab,
   unsplitWorkspaceTab,
   updateWorkspaceTab,
@@ -84,31 +82,6 @@ describe("workspace tab defaults", () => {
   it("falls back to the first available kind when no default kind exists", () => {
     const initial = defaultWorkspaceTabsState(["notes", "chat"], idFactory());
     expect(initial.tabs.map((entry) => entry.location.kind)).toEqual(["notes"]);
-  });
-});
-
-describe("workspace tab scope", () => {
-  it("keeps tabs following any location in their kind", () => {
-    const projectTab = createWorkspaceTab("t", projectA);
-    expect(isWithinTabScope(projectTab, projectB)).toBe(true);
-    expect(isWithinTabScope(projectTab, { ...projectA, item: { type: "project-view", id: "v" } })).toBe(true);
-    expect(isWithinTabScope(projectTab, kindLocation("calendar"))).toBe(false);
-
-    const pageTab = createWorkspaceTab("p", pageOne);
-    expect(isWithinTabScope(pageTab, { ...pageOne, item: { type: "notes-page", id: "page-2" } })).toBe(true);
-  });
-
-  it("matches an open tab on the same item, or on the same project for a location without an item", () => {
-    const projectTab = createWorkspaceTab("t", { ...projectA, item: { type: "project-view", id: "v" } });
-    expect(tabMatchesTarget(projectTab, projectA)).toBe(true);
-    expect(tabMatchesTarget(projectTab, projectB)).toBe(false);
-    expect(tabMatchesTarget(projectTab, { ...projectA, item: { type: "project-view", id: "v" } })).toBe(true);
-    expect(tabMatchesTarget(projectTab, { ...projectA, item: { type: "project-view", id: "w" } })).toBe(false);
-    expect(tabMatchesTarget(projectTab, { ...projectA, kind: "notes" })).toBe(false);
-
-    const pageTab = createWorkspaceTab("p", pageOne);
-    expect(tabMatchesTarget(pageTab, pageOne)).toBe(true);
-    expect(tabMatchesTarget(pageTab, { ...pageOne, item: { type: "notes-page", id: "page-2" } })).toBe(false);
   });
 });
 
@@ -500,7 +473,7 @@ describe("workspace tab locations", () => {
     expect(parseWorkspaceTabLocation({ ...location, kind: "notes" })).toBeNull();
   });
 
-  it("round-trips a reply thread tab and confines it to that thread", () => {
+  it("round-trips a reply thread tab", () => {
     const thread: WorkspaceTabLocation = {
       kind: "chat",
       projectId: "a",
@@ -509,12 +482,6 @@ describe("workspace tab locations", () => {
     const threadTab = createWorkspaceTab("t", thread, { title: "Thread", projectTitle: null });
     const parsed = parseWorkspaceTabsState(JSON.parse(serializeWorkspaceTabsState(state([threadTab]))), ALL_KINDS);
     expect(parsed?.tabs).toEqual([threadTab]);
-    expect(isWithinTabScope(threadTab, thread)).toBe(true);
-    expect(isWithinTabScope(threadTab, { ...thread, item: { type: "chat-channel", id: "c" } })).toBe(false);
-    expect(isWithinTabScope(threadTab, { ...thread, item: { type: "chat-reply-thread", id: "r", channelId: "d" } }))
-      .toBe(false);
-    expect(isWithinTabScope(threadTab, { ...thread, item: { type: "chat-reply-thread", id: "s", channelId: "c" } }))
-      .toBe(false);
   });
 
   it("keeps the page or channel a project view hosts and rejects a malformed one", () => {
@@ -534,16 +501,13 @@ describe("workspace tab locations", () => {
     })).toBeNull();
   });
 
-  it("tells project view places apart when matching open tabs", () => {
+  it("moves a tab to another place a project view hosts", () => {
     const at = (pageId: string): WorkspaceTabLocation => ({
       kind: "projects",
       projectId: "a",
       item: { type: "project-view", id: "v", place: { type: "notes-page", id: pageId } },
     });
     const tab = createWorkspaceTab("t", at("p"));
-    expect(tabMatchesTarget(tab, at("p"))).toBe(true);
-    expect(tabMatchesTarget(tab, at("q"))).toBe(false);
-    expect(isWithinTabScope(tab, at("q"))).toBe(true);
     expect(updateWorkspaceTab(state([tab]), "t", { location: at("q") }).tabs[0]?.location).toEqual(at("q"));
   });
 

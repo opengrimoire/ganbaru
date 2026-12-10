@@ -336,7 +336,7 @@ describe("opening places in tabs", () => {
     cleanups = [];
   });
 
-  it("focuses a tab that already shows the place instead of adding another", async () => {
+  it("opens a new tab even when another tab already shows the place, like a browser", async () => {
     const { tabs } = await connect();
     tabs.openLocation(page);
     const shown = tabs.activeTab.id;
@@ -345,8 +345,9 @@ describe("opening places in tabs", () => {
 
     tabs.openLocation(page);
 
-    expect(tabs.tabs).toHaveLength(count);
-    expect(tabs.activeTabId).toBe(shown);
+    expect(tabs.tabs).toHaveLength(count + 1);
+    expect(tabs.activeTabId).not.toBe(shown);
+    expect(tabs.activeTab.location).toEqual(page);
   });
 
   it("adds a background tab even when a tab already shows the place, leaving the current one in front", async () => {

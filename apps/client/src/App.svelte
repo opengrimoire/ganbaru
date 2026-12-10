@@ -223,14 +223,14 @@
       : placeOpenContext().hostedViewId(projectId, "chat");
     const view = viewId ? projects.viewsForProject(projectId).find((entry) => entry.id === viewId) : undefined;
     if (!view) {
-      const scope = workspaceTabs.navigationScope({ kind: "chat", projectId, item: null });
+      const scope = workspaceTabs.navigationScope();
       const store = chatIn(scope);
       await store.ensureLoaded();
       await select(store, scope);
       workspaceTabs.navigateIn("chat", scope);
       return;
     }
-    const scope = workspaceTabs.navigationScope(hostedPlaceLocation(projectId, view.id, null));
+    const scope = workspaceTabs.navigationScope();
     const store = chatIn(scope);
     await store.ensureLoaded();
     await select(store, scope);
@@ -1190,7 +1190,7 @@
       await showProjectChat(projectId, select, target.kind !== "reviewQueue");
       return;
     }
-    const scope = workspaceTabs.navigationScope({ kind: "chat", projectId, item: null });
+    const scope = workspaceTabs.navigationScope();
     const store = chatIn(scope);
     await store.ensureLoaded();
     await select(store);

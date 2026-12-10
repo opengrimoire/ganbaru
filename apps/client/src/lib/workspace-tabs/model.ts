@@ -115,14 +115,6 @@ export function sameTabLocation(a: WorkspaceTabLocation, b: WorkspaceTabLocation
 }
 
 /**
- * Return whether a location keeps its tab on its item. A reply thread tab shows one thread and never follows
- * navigation, so another place opens in another tab.
- */
-export function locationKeepsItem(location: WorkspaceTabLocation): boolean {
-  return location.item?.type === "chat-reply-thread";
-}
-
-/**
  * Return where a new tab opens from what a view shows now. A reply thread belongs to the tab that was opened for it, so
  * a new tab opens at the thread's channel instead of becoming a second copy of that thread tab.
  */
@@ -133,22 +125,6 @@ export function newTabLocation(location: WorkspaceTabLocation): WorkspaceTabLoca
     return { ...location, item: { ...item, place: { type: "chat-channel", id: item.place.channelId } } };
   }
   return location;
-}
-
-/** Return whether a location stays in a tab: any place of its kind, except that a reply thread tab keeps its thread. */
-export function isWithinTabScope(tab: WorkspaceTab, location: WorkspaceTabLocation): boolean {
-  if (tab.location.kind !== location.kind) return false;
-  return !locationKeepsItem(tab.location) || sameTabItem(tab.location.item, location.item);
-}
-
-/**
- * Return whether an open tab already shows what opening this location would show: the same item, or for a location
- * without an item, the same project.
- */
-export function tabMatchesTarget(tab: WorkspaceTab, location: WorkspaceTabLocation): boolean {
-  if (tab.location.kind !== location.kind) return false;
-  if (location.item) return sameTabItem(tab.location.item, location.item);
-  return tab.location.projectId === location.projectId;
 }
 
 export function createWorkspaceTab(

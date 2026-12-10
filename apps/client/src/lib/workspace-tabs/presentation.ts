@@ -16,7 +16,7 @@ const KIND_ICONS: Readonly<Record<View, WorkspaceTabIcon>> = {
   chat: MessageSquare,
 };
 
-/** Icon shown for a tab kind in the strip, the launcher, and the mobile bar. */
+/** Icon shown for a tab kind in the strip, the search tab, and the mobile bar. */
 export function workspaceTabKindIcon(kind: View): WorkspaceTabIcon {
   return KIND_ICONS[kind];
 }

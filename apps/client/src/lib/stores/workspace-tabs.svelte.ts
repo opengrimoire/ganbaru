@@ -758,7 +758,7 @@ function showNeighborOf(id: string): void {
   commitState(showWorkspaceTabNeighbor(recorded, id));
 }
 
-/** Open a new tab of a kind from the launcher. */
+/** Open a new tab of a kind, as the search tab and the phone tabs panel do. */
 function openKind(kind: View): void {
   const host = connection;
   if (!host) return;

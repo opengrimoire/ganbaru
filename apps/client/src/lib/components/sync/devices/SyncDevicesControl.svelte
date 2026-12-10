@@ -5,6 +5,7 @@
   import { onMount, type Component } from "svelte";
   import {
     readPairingStatus,
+    readSuggestedDeviceName,
     type PairingStatus,
   } from "$lib/api/sync-devices";
   import { FLOATING_WIDTH } from "$lib/components/ui/floating-width";
@@ -36,7 +37,6 @@
     onActivated?: () => void;
     onStatusChange?: (status: PairingStatus) => void;
     onOpenDataSettings?: () => void;
-    onAddDevice?: () => void;
   }
 
   interface MobileAddDeviceProps {
@@ -224,11 +224,6 @@
     settingsLauncher.open("data");
   }
 
-  function openAddDevice(): void {
-    closePanel();
-    settingsLauncher.open("data", { syncAddDevice: true });
-  }
-
   $effect(() => sync.subscribe());
   const authorityState = getSyncAuthorityState();
   // Loading the enrolled devices while the vault syncs, not when the panel opens, lets it open with their real names.
@@ -238,6 +233,8 @@
 
   onMount(() => {
     void refreshStatus();
+    // The panel names this device by its system name; reading it now lets the panel open with it.
+    readSuggestedDeviceName().catch((error: unknown) => console.warn("Failed to read the system device name:", error));
     const timer = window.setInterval(() => {
       if (!open) void refreshStatus();
     }, 5_000);
@@ -375,7 +372,6 @@
             onStatusChange={handleStatusChange}
             onActivated={handleActivated}
             onOpenDataSettings={openDataSettings}
-            onAddDevice={platform === "desktop" ? openAddDevice : undefined}
           />
         {:else if panelLoadError}
           <Notice

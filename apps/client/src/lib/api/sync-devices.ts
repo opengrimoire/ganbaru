@@ -61,6 +61,7 @@ export interface EnrolledDevice {
 }
 
 let cachedPairingStatus: PairingStatus | undefined;
+let cachedSuggestedDeviceName: string | undefined;
 
 /** Result of copying the synced vault to this device. */
 export interface VaultBootstrapOutcome {
@@ -333,7 +334,13 @@ export async function readSuggestedDeviceName(): Promise<string> {
   if (typeof value !== "string" || value.trim().length === 0) {
     throw new Error("Invalid device label response");
   }
+  cachedSuggestedDeviceName = value;
   return value;
+}
+
+/** Returns the most recently read suggested device name without native work. */
+export function getCachedSuggestedDeviceName(): string | undefined {
+  return cachedSuggestedDeviceName;
 }
 
 /** Reads device-local enrollment and coordinator status. */

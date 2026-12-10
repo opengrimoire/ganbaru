@@ -25,6 +25,7 @@ import RefreshCwOff from "@lucide/svelte/icons/refresh-cw-off";
     enrollWithDesktop,
     readEnrollmentCode,
     readSuggestedDeviceName,
+    getCachedSuggestedDeviceName,
     readPairingStatus,
     pickJoinFolder,
     recoverLocalVaultCopy,
@@ -91,8 +92,6 @@ import RefreshCwOff from "@lucide/svelte/icons/refresh-cw-off";
     onActivated,
     onStatusChange,
     onOpenDataSettings,
-    onAddDevice,
-    openAddDialogOnLoad = false,
     onContinue,
   }: {
     platform: "desktop" | "android";
@@ -103,10 +102,6 @@ import RefreshCwOff from "@lucide/svelte/icons/refresh-cw-off";
     onActivated?: () => void;
     onStatusChange?: (status: PairingStatus) => void;
     onOpenDataSettings?: () => void;
-    /** Starts adding a device from the title bar control, which lists no other device yet. */
-    onAddDevice?: () => void;
-    /** Opens the add device dialog once the sources to add from are known, for a caller that sent the user here to add one. */
-    openAddDialogOnLoad?: boolean;
     /** Leaves onboarding once the user confirms the device that was added. */
     onContinue?: () => void;
   } = $props();
@@ -125,10 +120,8 @@ import RefreshCwOff from "@lucide/svelte/icons/refresh-cw-off";
   let status = $state<PairingStatus | null>(
     untrack(() => initialStatus ?? getCachedPairingStatus() ?? null),
   );
-  /** The name the operating system gives this device, which names it in the sync control until it has one of its own. */
-  let systemDeviceName = $state<string | null>(null);
-  /** Whether the add device dialog still has to open for a caller that asked for it. */
-  let addDialogPending = $state(untrack(() => openAddDialogOnLoad));
+  /** The name the operating system gives this device, which names it until it has one of its own; the sync control reads it ahead. */
+  let systemDeviceName = $state<string | null>(getCachedSuggestedDeviceName() ?? null);
   /** The vault's server, listed with the devices in the sync control. */
   let server = $state<SyncServerView | null>(null);
   /** Whether this device may manage the server, as the sync section reads it. */
@@ -910,22 +903,12 @@ import RefreshCwOff from "@lucide/svelte/icons/refresh-cw-off";
     }
   }
 
-  $effect(() => {
-    if (!addDialogPending || !status || addSources.length === 0) return;
-    addDialogPending = false;
-    untrack(openAddDialog);
-  });
-
-  async function loadSystemDeviceName(): Promise<void> {
-    try {
-      systemDeviceName = await readSuggestedDeviceName();
-    } catch (error) {
-      console.warn("Failed to read the system device name:", error);
-    }
-  }
-
   onMount(() => {
-    if (presentation === "control") void loadSystemDeviceName();
+    if (presentation === "control" && systemDeviceName === null) {
+      readSuggestedDeviceName()
+        .then((name) => { systemDeviceName = name; })
+        .catch((error: unknown) => console.warn("Failed to read the system device name:", error));
+    }
     if (presentation !== "onboarding") void loadServer();
     if (presentation === "onboarding" && platform === "desktop" && desktopQrAvailable) void loadQrCode();
     const prepareOnboarding = (): void => {
@@ -1248,12 +1231,6 @@ import RefreshCwOff from "@lucide/svelte/icons/refresh-cw-off";
             {@render deviceIdentity(device.kind, device.name, device.detail, device.unreachableSince)}
           {/each}
         </div>
-        {#if controlDevices.length <= 1 && onAddDevice}
-          <button type="button" class={controlButtonClass} onclick={onAddDevice}>
-            <span class="min-w-0 truncate">{t("syncDevices.addDevice")}</span>
-            <Plus size={14} strokeWidth={1.8} class="shrink-0 opacity-70" aria-hidden="true" />
-          </button>
-        {/if}
         {#if warnings.length > 0}
         <div class="flex flex-col gap-2 px-2 py-1.5">
           <h3 class="text-panel-detail font-semibold text-muted-foreground">{t("sync.warnings.heading")}</h3>

@@ -8,7 +8,6 @@
   import VaultBackupRows from "$lib/components/vault/VaultBackupRows.svelte";
   import VaultLockWarning from "$lib/components/vault/VaultLockWarning.svelte";
   import SyncDevicesPanel from "$lib/components/sync/devices/SyncDevicesPanel.svelte";
-  import { getSettingsLauncher } from "$lib/stores/settings-launcher.svelte";
   import Loading from "$lib/components/ui/Loading.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
   import { SETTINGS_SECONDARY_BUTTON_CLASS } from "$lib/components/settings/action-buttons";
@@ -31,7 +30,6 @@
   );
   let error = $state<string | null>(null);
   const { t } = getLocalization();
-  const settingsLauncher = getSettingsLauncher();
 
   const currentFolderPath =$derived(activeVault?.path ?? t("settings.data.noActiveFolder"));
 
@@ -98,7 +96,6 @@
 
   <SyncDevicesPanel
     platform="desktop"
-    openAddDialogOnLoad={settingsLauncher.targetSyncAddDevice}
     onActivated={restartApp}
   />
 

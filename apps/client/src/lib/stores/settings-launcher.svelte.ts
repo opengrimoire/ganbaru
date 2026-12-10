@@ -19,8 +19,6 @@ interface SettingsLaunchOptions {
   distractionsTab?: DistractionsSettingsTab;
   contactsTab?: ContactsSettingsTab;
   agentsSubsection?: AgentsSettingsSubsection;
-  /** Opens the add device dialog of the Data section. */
-  syncAddDevice?: boolean;
   /** Runs once after the modal closes, however it closes, so the opener can bring back what it had to hide. */
   onClosed?: () => void;
 }
@@ -31,7 +29,6 @@ class SettingsLauncherStore {
   targetDistractionsTab = $state<DistractionsSettingsTab | undefined>(undefined);
   targetContactsTab = $state<ContactsSettingsTab | undefined>(undefined);
   targetAgentsSubsection = $state<AgentsSettingsSubsection | undefined>(undefined);
-  targetSyncAddDevice = $state(false);
   private onClosed: (() => void) | null = null;
 
   /**
@@ -46,7 +43,6 @@ class SettingsLauncherStore {
       : undefined;
     this.targetContactsTab = section === "contacts" ? options.contactsTab : undefined;
     this.targetAgentsSubsection = section === "agents" ? options.agentsSubsection : undefined;
-    this.targetSyncAddDevice = section === "data" && options.syncAddDevice === true;
     this.onClosed = options.onClosed ?? null;
     this.isOpen = true;
   }
@@ -59,7 +55,6 @@ class SettingsLauncherStore {
     this.targetDistractionsTab = undefined;
     this.targetContactsTab = undefined;
     this.targetAgentsSubsection = undefined;
-    this.targetSyncAddDevice = false;
     onClosed?.();
   }
 }

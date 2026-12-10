@@ -306,6 +306,7 @@ export const music = {
     addFolder: "Agregar carpeta",
     addLink: "Agregar enlace",
     addLocalFolderHint: "Agrega una carpeta para explorar aquí su música.",
+    otherDeviceFoldersHint: "Las carpetas vinculadas en ese dispositivo aparecen aquí.",
     addYouTubeLinkHint: "Agrega un enlace de vídeo o lista para explorarlo aquí.",
     noSourceItems: "Todavía no hay nada aquí",
     notOnThisDevice: "No está en este dispositivo",

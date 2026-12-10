@@ -100,6 +100,7 @@
   import { musicSourceLocalGroups } from "$lib/music/sources/device-groups";
   import { getCachedSuggestedDeviceName, readSuggestedDeviceName } from "$lib/api/sync-devices";
   import { deviceNames } from "$lib/sync/device-names.svelte";
+  import { getSyncAuthorityState } from "$lib/stores/sync-authority.svelte";
 
   let {
     onOpenPlayer,
@@ -118,6 +119,7 @@
   const library = createMusicLibraryController();
   const inspector = createMusicBuilderInspectorController();
   const sources = getMusicSourcesController();
+  const syncAuthority = getSyncAuthorityState();
   const audition = createMusicReviewAuditionController();
   const review = createMusicReviewController(library, inspector);
   const playlist = createMusicPlaylistController(library);
@@ -203,6 +205,7 @@
   const sourceLocalGroups = $derived(musicSourceLocalGroups(
     sources.bindings,
     sources.rootDevices,
+    syncAuthority.authority?.devices ?? null,
     systemDeviceName,
     {
       thisDevice: (name) => name ? t("music.builder.localMusicOnThisNamedDevice", name) : t("music.builder.localMusicOnThisDevice"),
@@ -224,7 +227,8 @@
   const selectedSourceCollection = $derived(selectedSourceNode?.collectionId
     ? sources.collections.find((collection) => collection.id === selectedSourceNode.collectionId) ?? null
     : null);
-  const unlinkedSelectedSources = $derived(sources.unlinkedLocalSources(sourceCollectionIdsForSelection()));
+  // Folders of another device's group are expected to be missing here, so they raise no choose-folder notice.
+  const unlinkedSelectedSources = $derived(selectedSourceNode?.deviceId ? [] : sources.unlinkedLocalSources(sourceCollectionIdsForSelection()));
   const selectedSourceItems = $derived(selectedSourceNode
     ? musicSourceBrowserItems(selectedSourceNode)
     : allMusicSourceBrowserItems(sourceBrowserNodes));
@@ -461,12 +465,24 @@
     sourceSurface = "add-local";
   }
 
+  /** Whether this device has a folder chosen for a source collection, even one that is now missing. */
+  function collectionLinkedHere(collectionId: string): boolean {
+    const rootId = sources.collections.find((collection) => collection.id === collectionId)?.localRootId;
+    return sources.bindings.some((binding) => binding.rootId === rootId && binding.status !== "unbound");
+  }
+
+  /**
+   * Source collections the open node covers. In another device's group only those linked here too, since refreshing
+   * reads this device's folders.
+   */
   function sourceCollectionIdsForSelection(): string[] | undefined {
     if (!selectedSourceNode) return undefined;
-    if (selectedSourceNode.collectionId) return [selectedSourceNode.collectionId];
-    if (selectedSourceNode.sourceType === "local") {
-      return selectedSourceNode.children.flatMap((child) => child.collectionId ? [child.collectionId] : []);
-    }
+    const ids = selectedSourceNode.collectionId
+      ? [selectedSourceNode.collectionId]
+      : selectedSourceNode.sourceType === "local"
+        ? selectedSourceNode.children.flatMap((child) => child.collectionId ? [child.collectionId] : [])
+        : null;
+    if (ids) return selectedSourceNode.deviceId ? ids.filter(collectionLinkedHere) : ids;
     return sources.collections.filter((collection) => collection.kind === "youtube-playlist").map((collection) => collection.id);
   }
 
@@ -1030,6 +1046,7 @@
       if ((owner === "calendar-event" || owner === "pomodoro") && musicBuilderPlaybackDecision(audition.ownsPlayback, "automation-boundary") === "supersede-review") audition.supersedeForBoundary(owner);
     };
     window.addEventListener(MUSIC_CONTEXT_BOUNDARY_EVENT, handleBoundary);
+    const stopSyncAuthority = syncAuthority.subscribe();
     if (systemDeviceName === null) {
       readSuggestedDeviceName()
         .then((name) => { systemDeviceName = name; })
@@ -1046,7 +1063,10 @@
       if (localRefreshBroadcastSuppression > 0) return;
       void library.refreshAfterMutation();
     });
-    return () => window.removeEventListener(MUSIC_CONTEXT_BOUNDARY_EVENT, handleBoundary);
+    return () => {
+      window.removeEventListener(MUSIC_CONTEXT_BOUNDARY_EVENT, handleBoundary);
+      stopSyncAuthority();
+    };
   });
 
   onDestroy(() => {
@@ -1293,7 +1313,7 @@
           showLocationAction={supportsLocalFileReveal}
           onSelect={(nodeId) => contextViewState.selectedSourceId = nodeId}
           onRefresh={refreshSelectedSource}
-          refreshDisabled={sources.collections.length === 0}
+          refreshDisabled={sources.collections.length === 0 || (selectedSourceNode?.deviceId != null && sourceCollectionIdsForSelection()?.length === 0)}
           refreshing={sourceRefreshActive}
           onTogglePlayback={(item) => { void toggleSourceItem(item); }}
           onShowLocation={showItemLocation}

@@ -150,7 +150,7 @@
     <div class="grid min-h-44 place-items-center px-5 text-center">
       <div>
         <h2 class="text-sm font-medium">{t("music.builder.noSourceItems")}</h2>
-        <p class="mt-1 text-xs text-muted-foreground">{selectedNode?.sourceType === "youtube" ? t("music.builder.addYouTubeLinkHint") : t("music.builder.addLocalFolderHint")}</p>
+        <p class="mt-1 text-xs text-muted-foreground">{selectedNode?.sourceType === "youtube" ? t("music.builder.addYouTubeLinkHint") : selectedNode?.deviceId ? t("music.builder.otherDeviceFoldersHint") : t("music.builder.addLocalFolderHint")}</p>
       </div>
     </div>
   {:else}

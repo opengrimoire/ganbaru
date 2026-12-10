@@ -170,6 +170,8 @@ export class MusicSourcesController {
   private readonly refresh: MusicSourceRefreshController;
   private loadGeneration = 0;
   private pendingLoad: Promise<boolean> | null = null;
+  /** A load asked for while another runs, which starts once that one ends. */
+  private queuedLoad: Promise<boolean> | null = null;
   /** Set once detection ran or the person declined, chose, or added a folder, so detection never runs twice. */
   private defaultFolderSettled = false;
 
@@ -257,6 +259,7 @@ export class MusicSourcesController {
     this.vaultId = normalized;
     this.loadGeneration += 1;
     this.pendingLoad = null;
+    this.queuedLoad = null;
     this.cancelResolution();
     this.roots = [];
     this.collections = [];
@@ -273,8 +276,25 @@ export class MusicSourcesController {
     this.defaultFolderSettled = false;
   }
 
+  /**
+   * Reloads the sources projection. A load asked for while another runs waits for it and then reads again, since the
+   * running one may have read before the change that prompted the request; requests made meanwhile share that load.
+   */
   load(): Promise<boolean> {
-    if (this.pendingLoad) return this.pendingLoad;
+    const running = this.pendingLoad;
+    if (!running) return this.startLoad();
+    if (this.queuedLoad) return this.queuedLoad;
+    const settled = (): void => undefined;
+    const queued = running.then(settled, settled).then(() => {
+      if (this.queuedLoad !== queued) return false;
+      this.queuedLoad = null;
+      return this.startLoad();
+    });
+    this.queuedLoad = queued;
+    return queued;
+  }
+
+  private startLoad(): Promise<boolean> {
     const task = this.loadProjection();
     this.pendingLoad = task;
     void task.then(() => {

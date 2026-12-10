@@ -303,6 +303,7 @@ export const music = {
     addFolder: "Add folder",
     addLink: "Add link",
     addLocalFolderHint: "Add a folder to browse its music here.",
+    otherDeviceFoldersHint: "Folders linked on that device show up here.",
     addYouTubeLinkHint: "Add a video or playlist link to browse it here.",
     noSourceItems: "Nothing here yet",
     notOnThisDevice: "Not on this device",

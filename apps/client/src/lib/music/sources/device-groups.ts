@@ -1,4 +1,4 @@
-import type { SyncDeviceRef } from "$lib/api/sync";
+import type { SyncAuthorityDevice, SyncDeviceRef } from "$lib/api/sync";
 import type { LocalRootBinding, MusicLocalRootDevices } from "$lib/music/library/contracts";
 import type { MusicSourceLocalGroups, MusicSourceOtherDevice } from "$lib/music/sources/browser";
 import type { DeviceNames } from "$lib/sync/device-names.svelte";
@@ -18,11 +18,13 @@ function givenName(device: SyncDeviceRef, names: DeviceNames): string | null {
 
 /**
  * Groups local music by device for Sources. This device's roots come from its own folder bindings, which are current
- * before the replicated links catch up, so a root with a folder chosen here, even a missing one, lists under it. Other
- * devices come from the replicated links.
+ * before the replicated links catch up, so a root with a folder chosen here, even a missing one, lists under it. Every
+ * other desktop or phone of the vault gets a group, even before it links a folder, with the roots its replicated links
+ * name. A removed device and a server get none.
  *
  * @param bindings This device's folder bindings.
  * @param rootDevices This device and the replicated links of every device, or null before they load.
+ * @param vaultDevices The devices enrolled in the vault's sync space, or null while sync is off or not loaded.
  * @param systemName The operating system's name for this device, used while the user gave it no name.
  * @param labels Localized group labels.
  * @param names Names the user gave their devices.
@@ -30,25 +32,29 @@ function givenName(device: SyncDeviceRef, names: DeviceNames): string | null {
 export function musicSourceLocalGroups(
   bindings: readonly LocalRootBinding[],
   rootDevices: MusicLocalRootDevices | null,
+  vaultDevices: readonly SyncAuthorityDevice[] | null,
   systemName: string | null,
   labels: MusicSourceDeviceLabels,
   names: DeviceNames,
 ): MusicSourceLocalGroups {
   const ownName = (rootDevices ? givenName(rootDevices.thisDevice, names) : null) ?? systemName;
+  const ownId = rootDevices?.thisDevice.deviceId ?? null;
   const others = new Map<string, MusicSourceOtherDevice & { rootIds: Set<string> }>();
-  for (const link of rootDevices?.links ?? []) {
-    if (link.device.ownDevice || link.device.deviceId === rootDevices?.thisDevice.deviceId) continue;
-    let device = others.get(link.device.deviceId);
+  const excluded = new Set<string>();
+  const add = (ref: SyncDeviceRef): (MusicSourceOtherDevice & { rootIds: Set<string> }) | null => {
+    if (ref.ownDevice || ref.deviceId === ownId || excluded.has(ref.deviceId)) return null;
+    let device = others.get(ref.deviceId);
     if (!device) {
-      device = {
-        deviceId: link.device.deviceId,
-        name: labels.otherDevice(givenName(link.device, names)),
-        rootIds: new Set(),
-      };
+      device = { deviceId: ref.deviceId, name: labels.otherDevice(givenName(ref, names)), rootIds: new Set() };
       others.set(device.deviceId, device);
     }
-    device.rootIds.add(link.rootId);
+    return device;
+  };
+  for (const member of vaultDevices ?? []) {
+    if (member.removedRevision !== null || member.kind === "server") excluded.add(member.device.deviceId);
+    else add(member.device);
   }
+  for (const link of rootDevices?.links ?? []) add(link.device)?.rootIds.add(link.rootId);
   return {
     thisDevice: {
       name: labels.thisDevice(ownName),

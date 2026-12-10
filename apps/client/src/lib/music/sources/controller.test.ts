@@ -378,6 +378,27 @@ describe("MusicSourcesController", () => {
     expect(plan.targets.map((target) => target.collectionId)).toEqual(["recover"]);
   });
 
+  it("reads again after a running load when another is asked for meanwhile, so a sync change is not missed", async () => {
+    const collection = localCollection("collection-1", "root-1");
+    let releaseFirst!: () => void;
+    const collections = vi.fn()
+      .mockImplementationOnce(() => new Promise<MusicSourceCollection[]>((resolve) => { releaseFirst = () => resolve([]); }))
+      .mockResolvedValue([collection]);
+    const controller = createMusicSourcesController(api({ collections }), () => 10, () => "id", refreshStub());
+    controller.setVault("vault-1");
+
+    const first = controller.load();
+    const second = controller.load();
+    const third = controller.load();
+    expect(second).toBe(third);
+    releaseFirst();
+
+    expect(await first).toBe(true);
+    expect(await second).toBe(true);
+    expect(collections).toHaveBeenCalledTimes(2);
+    expect(controller.collections).toEqual([collection]);
+  });
+
   it("does not finish loading sources before first-use folder detection finishes", async () => {
     let releaseDetection!: () => void;
     const detectDefaultFolder = vi.fn(() => new Promise<null>((resolve) => {

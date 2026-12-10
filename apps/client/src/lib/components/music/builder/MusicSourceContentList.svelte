@@ -1,6 +1,8 @@
 <script lang="ts">
-  import ChevronRight from "@lucide/svelte/icons/chevron-right";
+  import CircleAlert from "@lucide/svelte/icons/circle-alert";
   import Folder from "@lucide/svelte/icons/folder";
+  import Plus from "@lucide/svelte/icons/plus";
+  import { BUILD_PLATFORM_PROFILE } from "$lib/platform";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import type { LocalRootBinding, MusicItemListEntry } from "$lib/music/library/contracts";
   import type { MusicSourceBrowserNode } from "$lib/music/sources/browser";
@@ -10,7 +12,8 @@
 
   type ContentEntry =
     | { kind: "folder"; node: MusicSourceBrowserNode }
-    | { kind: "item"; item: MusicItemListEntry };
+    | { kind: "item"; item: MusicItemListEntry }
+    | { kind: "add-folder" };
 
   let {
     folders,
@@ -21,6 +24,7 @@
     playbackActive = false,
     showLocationAction = true,
     onOpenFolder,
+    onAddFolder = null,
     onTogglePlayback,
     onShowLocation,
     onSnooze,
@@ -34,6 +38,8 @@
     playbackActive?: boolean;
     showLocationAction?: boolean;
     onOpenFolder: (nodeId: string) => void;
+    /** Picks a folder to add, shown as a last folder row; null leaves the row out. */
+    onAddFolder?: (() => void) | null;
     onTogglePlayback: (item: MusicItemListEntry) => void;
     onShowLocation: (item: MusicItemListEntry) => Promise<void>;
     onSnooze: (item: MusicItemListEntry, duration: MusicSnoozePreset, everywhere: boolean) => Promise<void>;
@@ -42,12 +48,14 @@
 
   const { t } = getLocalization();
   const rowHeight = 64;
+  const mobileShell = BUILD_PLATFORM_PROFILE.shell === "mobile";
   let viewport = $state<HTMLElement | null>(null);
   let scrollTop = $state(0);
   let viewportHeight = $state(0);
   let revealedPlayingItemId = $state<string | null>(null);
   const entries = $derived<ContentEntry[]>([
     ...folders.map((node): ContentEntry => ({ kind: "folder", node })),
+    ...(onAddFolder ? [{ kind: "add-folder" } satisfies ContentEntry] : []),
     ...items.map((item): ContentEntry => ({ kind: "item", item })),
   ]);
   const windowed = $derived(musicVirtualWindow({ count: entries.length, scrollTop, viewportHeight, rowHeight, overscan: 6 }));
@@ -60,6 +68,18 @@
     revealedPlayingItemId = playingItemId;
     viewport.scrollTop = revealMusicVirtualIndex(index, viewport.scrollTop, viewport.clientHeight, rowHeight);
   });
+
+  /** Whether the node is a device's local music group that has no folder linked. */
+  function deviceWithoutFolder(node: MusicSourceBrowserNode): boolean {
+    return node.kind === "group" && node.sourceType === "local" && node.children.length === 0;
+  }
+
+  /** Where this device keeps the folder of a local source, shown beside its name on desktop. */
+  function folderLocation(node: MusicSourceBrowserNode): string | null {
+    if (mobileShell || node.kind !== "collection" || node.deviceId !== null || !node.rootId) return null;
+    const binding = bindings.find((candidate) => candidate.rootId === node.rootId);
+    return binding?.status === "unbound" ? null : binding?.folderPath ?? null;
+  }
 
   function viewportAction(node: HTMLElement): { destroy: () => void } {
     viewport = node;
@@ -77,17 +97,33 @@
 
 <div class="source-content-list h-full min-h-0 overflow-y-auto px-2 py-1 outline-none" use:viewportAction role="list">
   <div style={`height: ${windowed.topSpacer}px`} aria-hidden="true"></div>
-  {#each visibleEntries as entry, visibleIndex (entry.kind === "folder" ? `folder:${entry.node.id}` : `item:${entry.item.id}`)}
+  {#each visibleEntries as entry, visibleIndex (entry.kind === "folder" ? `folder:${entry.node.id}` : entry.kind === "item" ? `item:${entry.item.id}` : "add-folder")}
     {#if entry.kind === "folder"}
-      <div class="source-folder-row group" role="listitem" aria-posinset={windowed.startIndex + visibleIndex + 1} aria-setsize={entries.length}>
+      {@const withoutFolder = deviceWithoutFolder(entry.node)}
+      {@const withoutFolderLabel = entry.node.deviceId ? t("music.builder.noFolderOnDevice") : t("music.builder.noFolderHere")}
+      {@const location = folderLocation(entry.node)}
+      <div class="source-folder-row" role="listitem" aria-posinset={windowed.startIndex + visibleIndex + 1} aria-setsize={entries.length}>
         <button type="button" class="absolute inset-0 rounded-xl focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring" onclick={() => onOpenFolder(entry.node.id)} aria-label={entry.node.name} data-app-tooltip-disabled="true"></button>
-        <span class="folder-artwork pointer-events-none"><Folder size={17} strokeWidth={1.5} /></span>
+        <span class="folder-artwork pointer-events-none">
+          <Folder size={17} strokeWidth={1.5} />
+          {#if withoutFolder && mobileShell}<span class="folder-alert-badge" role="img" aria-label={withoutFolderLabel}><CircleAlert size={12} strokeWidth={2} aria-hidden="true" /></span>{/if}
+        </span>
         <span class="pointer-events-none relative min-w-0 flex-1 text-left">
-          <strong class="block truncate text-sm font-semibold">{entry.node.name}</strong>
+          <span class="flex min-w-0 items-center gap-1.5">
+            <strong class="min-w-0 truncate text-sm font-semibold">{entry.node.name}</strong>
+            {#if withoutFolder && !mobileShell}<span class="pointer-events-auto inline-flex shrink-0 text-muted-foreground" role="img" aria-label={withoutFolderLabel} data-app-tooltip={withoutFolderLabel}><CircleAlert size={14} strokeWidth={1.8} aria-hidden="true" /></span>{/if}
+            {#if location}<span class="min-w-0 flex-1 truncate text-xs text-muted-foreground">{location}</span>{/if}
+          </span>
           <span class="mt-0.5 block text-xs text-muted-foreground">{t("music.tracks", entry.node.itemIds.length)}</span>
         </span>
         {#if entry.node.issueCount > 0}<span class="pointer-events-none relative text-xs text-destructive">{t("music.builder.issueCount", entry.node.issueCount)}</span>{/if}
-        <ChevronRight size={14} class="pointer-events-none relative shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5 motion-reduce:transition-none" />
+      </div>
+    {:else if entry.kind === "add-folder"}
+      {@const addLabel = folders.length === 0 ? t("music.builder.addFirstFolder") : t("music.builder.addAnotherFolder")}
+      <div class="source-folder-row" role="listitem" aria-posinset={windowed.startIndex + visibleIndex + 1} aria-setsize={entries.length}>
+        <button type="button" class="absolute inset-0 rounded-xl focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring" onclick={() => onAddFolder?.()} aria-label={addLabel} data-app-tooltip-disabled="true"></button>
+        <span class="folder-artwork pointer-events-none"><Plus size={17} strokeWidth={1.5} /></span>
+        <span class="pointer-events-none relative min-w-0 flex-1 truncate text-left text-sm font-medium">{addLabel}</span>
       </div>
     {:else}
       <MusicBuilderItemRow
@@ -114,4 +150,5 @@
   .source-folder-row { position: relative; display: flex; height: 4rem; min-width: 0; align-items: center; gap: 0.65rem; border-radius: 0.75rem; padding: 0.35rem 0.45rem; }
   .source-folder-row:hover { background: color-mix(in srgb, var(--accent) 55%, transparent); }
   .folder-artwork { position: relative; display: grid; height: 2.75rem; width: 2.75rem; flex: none; place-items: center; overflow: hidden; border-radius: 0.65rem; background: color-mix(in srgb, var(--secondary) 78%, transparent); color: var(--muted-foreground); }
+  .folder-alert-badge { position: absolute; right: 0.2rem; bottom: 0.2rem; display: grid; place-items: center; border-radius: 999px; background: var(--background); color: var(--foreground); }
 </style>

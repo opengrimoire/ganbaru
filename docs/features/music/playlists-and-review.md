@@ -43,7 +43,7 @@ Built-in and custom playlists share one stored order. Reordering starts from an 
 
 ## Sources explorer
 
-Sources is a library explorer, not a configuration dashboard. It has two top-level roots, Local music and YouTube, with user-editable names. Selecting a root, collection, or folder shows its children and tracks, and its full path, with back and forward buttons beside it, leads anywhere up the hierarchy.
+Sources is a library explorer, not a configuration dashboard. Its top level lists a local music group for each device of the vault (see [library and sources](library-and-sources.md)), marked when the device links no folder yet, then YouTube. This device's group ends with a row to add a folder, and on desktop each of its folders shows where it lives on disk. Selecting a root, collection, or folder shows its children and tracks, and its full path, with back and forward buttons beside it, leads anywhere up the hierarchy.
 
 - Local music mirrors each connected folder's structure without copying or changing files. A fresh vault tries to connect the operating system Music folder; when none is found, the player offers to choose one, and the Builder opens only after a folder is chosen. More folders are added inside Local music.
 - YouTube has one link entry point for videos and playlists. Playlists keep their own collection; single videos go to Saved videos. Link previews are playable, and names resolve through YouTube's keyless metadata surface when possible. One failed video never blocks a playlist, and refreshes keep metadata already resolved and any terminal resolution state; only playback asks to resolve a video again.

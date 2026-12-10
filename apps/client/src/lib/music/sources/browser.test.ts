@@ -109,7 +109,7 @@ const NAMES = { youtube: "YouTube", savedVideos: "Saved videos", unlinkedFiles: 
 
 function groups(thisDeviceRootIds: string[] = [], otherDevices: MusicSourceOtherDevice[] = []): MusicSourceLocalGroups {
   return {
-    thisDevice: { name: "Local music on laptop (this device)", rootIds: new Set(thisDeviceRootIds) },
+    thisDevice: { name: "Local music on laptop (this device)", pathName: "Local music on laptop", rootIds: new Set(thisDeviceRootIds) },
     otherDevices,
   };
 }
@@ -215,6 +215,8 @@ describe("music source browser", () => {
       YOUTUBE_MUSIC_SOURCE_ID,
     ]);
     expect(tree[0]!.children.map((node) => node.name)).toEqual(["Old folder"]);
+    expect(tree[0]!.pathName).toBe("Local music on laptop");
+    expect(tree[0]!.children[0]!.pathName).toBe("Old folder");
     expect(phone.children).toEqual([]);
     expect(phone.deviceId).toBe("phone");
     expect(tree[2]!.directItems.map((entry) => entry.id)).toEqual(["loose-track"]);

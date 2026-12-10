@@ -17,6 +17,8 @@ export interface MusicSourceBrowserNode {
   kind: MusicSourceBrowserKind;
   sourceType: MusicSourceBrowserType;
   name: string;
+  /** Name the path at the top of Sources shows, which leaves out what only the list needs, such as "(this device)". */
+  pathName: string;
   /** Another device whose local music group holds the node, or null for this device, unlinked files, and YouTube. */
   deviceId: string | null;
   collectionId: string | null;
@@ -48,7 +50,7 @@ export interface MusicSourceOtherDevice {
  * links no folder yet. This device's group also holds the roots no device links, so no root goes unlisted.
  */
 export interface MusicSourceLocalGroups {
-  thisDevice: { name: string; rootIds: ReadonlySet<string> };
+  thisDevice: { name: string; pathName: string; rootIds: ReadonlySet<string> };
   otherDevices: readonly MusicSourceOtherDevice[];
 }
 
@@ -74,6 +76,7 @@ interface MutableNode {
   kind: MusicSourceBrowserKind;
   sourceType: MusicSourceBrowserType;
   name: string;
+  pathName: string;
   deviceId: string | null;
   collectionId: string | null;
   rootId: string | null;
@@ -98,6 +101,7 @@ function mutableNode(
     kind,
     sourceType,
     name,
+    pathName: name,
     deviceId,
     collectionId,
     rootId,
@@ -169,11 +173,13 @@ function summaryIssues(summaryById: ReadonlyMap<string, MusicSourceSummary>, col
 function localDeviceGroup(
   deviceId: string | null,
   name: string,
+  pathName: string,
   rootCollections: readonly MusicSourceCollection[],
   localItems: readonly MusicItemListEntry[],
   summaryById: ReadonlyMap<string, MusicSourceSummary>,
 ): MutableNode {
   const group = mutableNode(localMusicSourceGroupId(deviceId), "group", "local", name, null, null, "", deviceId);
+  group.pathName = pathName;
   for (const collection of rootCollections) {
     const rootId = collection.localRootId;
     if (!rootId) continue;
@@ -218,6 +224,7 @@ export function buildMusicSourceBrowser(
   const thisDeviceRoot = localDeviceGroup(
     null,
     localGroups.thisDevice.name,
+    localGroups.thisDevice.pathName,
     rootCollections.filter((collection) => {
       const rootId = collection.localRootId ?? "";
       return localGroups.thisDevice.rootIds.has(rootId) || !linkedElsewhere.has(rootId);
@@ -227,6 +234,7 @@ export function buildMusicSourceBrowser(
   );
   const otherDeviceRoots = otherDevices.map((device) => localDeviceGroup(
     device.deviceId,
+    device.name,
     device.name,
     rootCollections.filter((collection) => device.rootIds.has(collection.localRootId ?? "")),
     localItems,

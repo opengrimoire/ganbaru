@@ -306,6 +306,7 @@ export const music = {
     addAnotherFolder: "Select another folder location",
     noFolderHere: "No music folder is linked on this device yet.",
     noFolderOnDevice: "No music folder is linked on that device yet.",
+    folderWithLocation: (folder: string, location: string) => `${folder} (${location})`,
     addYouTubeLinkHint: "Add a video or playlist link to browse it here.",
     noSourceItems: "Nothing here yet",
     notOnThisDevice: "Not on this device",

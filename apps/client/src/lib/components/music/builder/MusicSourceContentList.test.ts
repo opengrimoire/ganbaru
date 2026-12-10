@@ -8,6 +8,7 @@ import MusicSourceContentList from "./MusicSourceContentList.svelte";
 
 function node(patch: Partial<MusicSourceBrowserNode> & Pick<MusicSourceBrowserNode, "id" | "kind" | "name">): MusicSourceBrowserNode {
   return {
+    pathName: patch.name,
     sourceType: "local",
     deviceId: null,
     collectionId: null,
@@ -71,13 +72,13 @@ describe("MusicSourceContentList", () => {
     expect(marks[0]?.closest('[role="listitem"]')?.textContent).toContain("Local music on phone");
   });
 
-  it("shows where this device keeps a folder beside its name, but not for another device's folder", async () => {
+  it("shows where this device keeps a folder after its name, but not for another device's folder", async () => {
     const here = node({ id: "here", kind: "collection", name: "OST", rootId: "root-1" });
     const there = node({ id: "there", kind: "collection", name: "Live", rootId: "root-1", deviceId: "phone" });
     const view = await render([here, there], [{ rootId: "root-1", folderPath: "/media/disk/OST", status: "available" }], null);
 
     const rows = [...view.querySelectorAll('[role="listitem"]')].map((row) => row.textContent ?? "");
-    expect(rows[0]).toContain("/media/disk/OST");
+    expect(rows[0]).toContain("OST (/media/disk/OST)");
     expect(rows[1]).not.toContain("/media/disk/OST");
   });
 

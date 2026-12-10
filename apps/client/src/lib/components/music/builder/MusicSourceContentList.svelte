@@ -74,7 +74,7 @@
     return node.kind === "group" && node.sourceType === "local" && node.children.length === 0;
   }
 
-  /** Where this device keeps the folder of a local source, shown beside its name on desktop. */
+  /** Where this device keeps the folder of a local source, shown after its name on desktop. */
   function folderLocation(node: MusicSourceBrowserNode): string | null {
     if (mobileShell || node.kind !== "collection" || node.deviceId !== null || !node.rootId) return null;
     const binding = bindings.find((candidate) => candidate.rootId === node.rootId);
@@ -110,9 +110,8 @@
         </span>
         <span class="pointer-events-none relative min-w-0 flex-1 text-left">
           <span class="flex min-w-0 items-center gap-1.5">
-            <strong class="min-w-0 truncate text-sm font-semibold">{entry.node.name}</strong>
+            <strong class="min-w-0 truncate text-sm font-semibold">{location ? t("music.builder.folderWithLocation", entry.node.name, location) : entry.node.name}</strong>
             {#if withoutFolder && !mobileShell}<span class="pointer-events-auto inline-flex shrink-0 text-muted-foreground" role="img" aria-label={withoutFolderLabel} data-app-tooltip={withoutFolderLabel}><CircleAlert size={14} strokeWidth={1.8} aria-hidden="true" /></span>{/if}
-            {#if location}<span class="min-w-0 flex-1 truncate text-xs text-muted-foreground">{location}</span>{/if}
           </span>
           <span class="mt-0.5 block text-xs text-muted-foreground">{t("music.tracks", entry.node.itemIds.length)}</span>
         </span>

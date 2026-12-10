@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { expectTouchLeavesForTyping } from "./welcome-cursor.test-helpers";
 import { PALETTE_SIZE } from "$lib/calendar/types";
 import { welcomeCursorFrame, welcomeCursorHovered, welcomeCursorScriptOrdered } from "./welcome-cursor";
@@ -6,6 +6,7 @@ import { FILM_TAP_MS } from "./welcome-film";
 import { BOTTOM_SHEET_SETTLE_MS, bottomSheetHeights, settleBottomSheet } from "$lib/mobile/bottom-sheet";
 import { TOUCH_LONG_PRESS_MS } from "$lib/utils/touch-hold";
 import { QUICK_NOTE_DEFAULT_TAGS } from "$lib/quick-notes/default-tags";
+import { QUICK_NOTE_CARD_IMAGE_LIMIT, quickNoteCardImagePreview } from "$lib/quick-notes/image-layout";
 import {
   QUICK_NOTES_BEATS,
   QUICK_NOTES_CAST,
@@ -32,6 +33,7 @@ import {
   QUICK_NOTES_RECOLOR_MS,
   QUICK_NOTES_RECORDED_MS,
   QUICK_NOTES_RECORDING_MS,
+  QUICK_NOTES_REFERENCE_PHOTOS,
   QUICK_NOTES_SELECTION_BAR_MS,
   QUICK_NOTES_SWIPE_DRAG,
   QUICK_NOTES_SWIPE_REACH,
@@ -55,6 +57,23 @@ import {
   quickNotesSelection,
   quickNotesSheetOffset,
 } from "./welcome-quick-notes-scene";
+
+// Load test-only Node APIs without introducing Node globals into the browser type environment.
+const { readFileSync } = await vi.importActual<{ readFileSync: (path: string) => Uint8Array }>("node:fs");
+const { fileURLToPath, URL: NodeUrl } = await vi.importActual<{
+  URL: typeof URL;
+  fileURLToPath: (url: string) => string;
+}>("node:url");
+
+/** The bytes of the references note's photo `number`, counted from 1. */
+function referencePhoto(number: number): Uint8Array {
+  return readFileSync(fileURLToPath(new NodeUrl(`../../../static/welcome/flowers/flower-${number}.webp`, import.meta.url).href));
+}
+
+/** The ASCII text of `bytes` from `start` to `end`. */
+function ascii(bytes: Uint8Array, start: number, end: number): string {
+  return String.fromCharCode(...bytes.subarray(start, end));
+}
 
 const B = QUICK_NOTES_BEATS;
 const M = QUICK_NOTES_MOBILE_BEATS;
@@ -96,14 +115,45 @@ describe("welcome quick notes scene", () => {
     }
   });
 
-  it("shows every default tag on some note, with untagged notes and journal entries dated before today", () => {
-    expect(QUICK_NOTES_TAG_ORDER).toEqual(QUICK_NOTE_DEFAULT_TAGS.map((tag) => tag.key));
-    for (const tag of QUICK_NOTES_TAG_ORDER) expect(QUICK_NOTES_CAST.some((card) => card.tag === tag)).toBe(true);
+  it("shows every tag on some note or the new idea, with untagged notes and journal entries dated before today", () => {
+    const defaults = QUICK_NOTE_DEFAULT_TAGS.map((tag) => tag.key);
+    expect(QUICK_NOTES_TAG_ORDER.slice(0, defaults.length)).toEqual(defaults);
+    expect(QUICK_NOTES_TAG_ORDER).toContain("references");
+    expect(new Set(QUICK_NOTES_TAG_ORDER).size).toBe(QUICK_NOTES_TAG_ORDER.length);
+    for (const tag of QUICK_NOTES_TAG_ORDER) {
+      expect(tag === QUICK_NOTES_IDEA_TAG || QUICK_NOTES_CAST.some((card) => card.tag === tag)).toBe(true);
+    }
     expect(QUICK_NOTES_CAST.some((card) => card.tag === null)).toBe(true);
     const dated = QUICK_NOTES_CAST.filter((card) => card.daysAgo !== undefined);
     expect(dated.every((card) => card.tag === QUICK_NOTES_FILTER_TAG)).toBe(true);
     expect(dated.map((card) => card.daysAgo)).toEqual([1, 3]);
     expect(new Set(QUICK_NOTES_CAST.map((card) => card.key)).size).toBe(QUICK_NOTES_CAST.length);
+  });
+
+  it("gives the references note more photos than a card previews, each sized as its file and stripped of metadata", () => {
+    const photoNotes = QUICK_NOTES_CAST.filter((card) => card.photos);
+    expect(photoNotes.map((card) => [card.tag, card.titled])).toEqual([["references", true]]);
+    expect(QUICK_NOTES_REFERENCE_PHOTOS.length).toBeGreaterThan(QUICK_NOTE_CARD_IMAGE_LIMIT);
+    expect(quickNoteCardImagePreview(QUICK_NOTES_REFERENCE_PHOTOS).hidden).toBe(QUICK_NOTES_REFERENCE_PHOTOS.length - QUICK_NOTE_CARD_IMAGE_LIMIT);
+    QUICK_NOTES_REFERENCE_PHOTOS.forEach((size, index) => {
+      const bytes = referencePhoto(index + 1);
+      const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+      expect(ascii(bytes, 0, 4)).toBe("RIFF");
+      expect(ascii(bytes, 8, 12)).toBe("WEBP");
+      // A simple lossy file holds only its frame: EXIF and XMP need the extended format's VP8X chunk.
+      expect(ascii(bytes, 12, 16)).toBe("VP8 ");
+      expect(view.getUint32(16, true) + 20 + (view.getUint32(16, true) % 2)).toBe(bytes.byteLength);
+      expect([view.getUint16(26, true) & 0x3fff, view.getUint16(28, true) & 0x3fff]).toEqual([size.width, size.height]);
+    });
+  });
+
+  it("gives the References tag a color of its own, apart from the other tags and the accent", () => {
+    for (const defaultColor of [0, 8, 14, 23, 26]) {
+      const { tags, accent } = quickNotesSceneColors(defaultColor);
+      const others = QUICK_NOTES_TAG_ORDER.filter((tag) => tag !== "references").map((tag) => tags[tag]);
+      expect(others).not.toContain(tags.references);
+      expect(accent).not.toBe(tags.references);
+    }
   });
 
   it("filters down to the journal entries, which leaves out the pinned list, in their order", () => {

@@ -61,6 +61,7 @@
   import { blendHex } from "$lib/color/math";
   import { formatPlaybackTime } from "$lib/music/playback";
   import { getQuickNoteColor } from "$lib/quick-notes/colors";
+  import { QUICK_NOTE_CARD_IMAGE_ROWS, quickNoteCardImagePreview, quickNoteImageMosaic } from "$lib/quick-notes/image-layout";
   import { quickNoteTagVisibleCount } from "$lib/quick-notes/tags";
   import type { QuickNoteBackground } from "$lib/quick-notes/types";
   import {
@@ -88,6 +89,7 @@
     QUICK_NOTES_OTHER_NOTES,
     QUICK_NOTES_PINNED_NOTE,
     QUICK_NOTES_RECORDED_MS,
+    QUICK_NOTES_REFERENCE_PHOTOS,
     QUICK_NOTES_SHEET_GRIP_TARGET,
     QUICK_NOTES_TAG_ORDER,
     QUICK_NOTES_TITLE_BUTTON_TARGET,
@@ -114,16 +116,16 @@
   /**
    * One frame of the welcome scene on Quick notes, drawn with the panel's own surfaces. It starts on the Calendar, whose
    * Quick notes button opens the panel over it, a floating panel with a pointer and a sheet that slides up on a phone.
-   * The notes carry the default tags Ideas, Quotes, and Journal, and the grocery list is pinned, from the Pin action of
-   * its card with a pointer and from the selection bar a touch hold brings up on a phone. It moves under a Pinned
-   * heading as the rest glide under Others. "Take a note" then opens the editor, where an idea is typed into its body,
+   * The notes carry the default tags Quotes and Journal and a References tag, whose note shows flower photos as a card
+   * previews images, and the grocery list is pinned, from the Pin action of its card with a pointer and from the
+   * selection bar a touch hold brings up on a phone. It moves under a Pinned heading as the rest glide under Others. "Take a note" then opens the editor, where an idea is typed into its body,
    * tagged Ideas from the editor's tag picker, and given a sketch in the drawing editor, and once it closes the idea
    * takes the first place among the others. The tag bar's Journal then filters the notes down to the journal entries,
    * and the composer and a new note take the Journal tag's color and background, as a selected tag gives them. Today's
    * entry is titled with the date, given a voice recording from the recorder, and takes the first place among the
-   * journal entries. Tags that do not fit the tag bar collapse into a count, as the tag bar does. The panel then closes back to the Calendar, by the Quick notes button
-   * with a pointer and by a swipe down on the sheet's grabber on a phone. Every style is a function of `elapsed`, with
-   * no CSS transitions.
+   * journal entries. Tags that do not fit the tag bar collapse into a count, as the tag bar does. The panel then closes
+   * back to the Calendar, by the Quick notes button with a pointer and by a swipe down on the sheet's grabber on a
+   * phone. Every style is a function of `elapsed`, with no CSS transitions.
    */
   let { elapsed, width, height }: { elapsed: number; width: number; height: number } = $props();
 
@@ -180,6 +182,19 @@
   const EDITOR_SKETCH_MAX_W = "15rem";
   /** Today's date, from which a journal entry's title is counted back, in YYYY-MM-DD as a journal entry is named. */
   const TODAY = Temporal.Now.plainDateISO();
+  /** The references note's photos, in the order of `QUICK_NOTES_REFERENCE_PHOTOS`, which gives their sizes. */
+  const REFERENCE_PHOTO_URLS: readonly string[] = [
+    new URL("../../../../../static/welcome/flowers/flower-1.webp", import.meta.url).href,
+    new URL("../../../../../static/welcome/flowers/flower-2.webp", import.meta.url).href,
+    new URL("../../../../../static/welcome/flowers/flower-3.webp", import.meta.url).href,
+    new URL("../../../../../static/welcome/flowers/flower-4.webp", import.meta.url).href,
+    new URL("../../../../../static/welcome/flowers/flower-5.webp", import.meta.url).href,
+    new URL("../../../../../static/welcome/flowers/flower-6.webp", import.meta.url).href,
+    new URL("../../../../../static/welcome/flowers/flower-7.webp", import.meta.url).href,
+  ];
+  /** The photos a card previews and how many it counts instead, laid out in rows as a card lays out its images. */
+  const REFERENCE_PREVIEW = quickNoteCardImagePreview(QUICK_NOTES_REFERENCE_PHOTOS.map((size, index) => ({ ...size, url: REFERENCE_PHOTO_URLS[index] ?? "" })));
+  const REFERENCE_ROWS = quickNoteImageMosaic(REFERENCE_PREVIEW.shown, QUICK_NOTE_CARD_IMAGE_ROWS);
   const BEATS = quickNotesSceneBeats(mobileShell);
 
   /** A note as a card draws it. */
@@ -192,6 +207,7 @@
     body: string;
     checklist?: QuickNotesSceneCard["checklist"];
     drawing: boolean;
+    photos: boolean;
     recordingMs: number | null;
   }
 
@@ -209,6 +225,7 @@
     title: null,
     body: t(`vaultSetup.quickNotes.notes.${QUICK_NOTES_IDEA_NOTE}`),
     drawing: true,
+    photos: false,
     recordingMs: null,
   });
   const journalView = $derived<SceneCardView>({
@@ -219,6 +236,7 @@
     title: TODAY.toString(),
     body: "",
     drawing: false,
+    photos: false,
     recordingMs: QUICK_NOTES_RECORDED_MS,
   });
 
@@ -358,16 +376,18 @@
    */
   function castView(card: QuickNotesSceneCard): SceneCardView {
     const color = card.tag ? sceneColors.tags[card.tag] : card.accent ? sceneColors.accent : preferences.quickNotesDefaultColor;
-    const background = card.tag ? quickNotesSceneTag(card.tag).background : card.accent ? null : preferences.quickNotesDefaultBackground;
+    const background = card.background ?? (card.tag ? quickNotesSceneTag(card.tag).background : card.accent ? null : preferences.quickNotesDefaultBackground);
+    const text = t(`vaultSetup.quickNotes.notes.${card.key}`);
     return {
       key: card.key,
       tag: card.tag,
       color,
       background,
-      title: card.daysAgo === undefined ? null : TODAY.subtract({ days: card.daysAgo }).toString(),
-      body: t(`vaultSetup.quickNotes.notes.${card.key}`),
+      title: card.daysAgo !== undefined ? TODAY.subtract({ days: card.daysAgo }).toString() : card.titled ? text : null,
+      body: card.titled ? "" : text,
       checklist: card.checklist,
       drawing: false,
+      photos: card.photos === true,
       recordingMs: null,
     };
   }
@@ -528,7 +548,7 @@
     : "relative flex h-7 max-w-32 shrink-0 items-center rounded-md px-2.5 text-xs";
 
   function tagName(tag: QuickNotesSceneTag): string {
-    return t(`quickNotes.defaultTags.${tag}`);
+    return tag === "references" ? t("vaultSetup.quickNotes.referencesTag") : t(`quickNotes.defaultTags.${tag}`);
   }
 
   function checklistText(item: QuickNotesSceneChecklistItem): string {
@@ -579,6 +599,23 @@
     data-cursor={live && mobileShell ? `quick-notes-card-${card.key}` : undefined}
   >
     {#if card.background}<QuickNoteBackgroundArt design={card.background} {colors} />{/if}
+    {#if card.photos}
+      <!-- The photos keep the text's inset from the card edges, and the last tile counts the ones left out, as a card's images do. -->
+      <span class="flex flex-col gap-1.5 px-3.5 pt-3">
+        {#each REFERENCE_ROWS as row, rowIndex (rowIndex)}
+          <span class="mx-auto flex gap-1.5" style:width={`${row.width * 100}%`}>
+            {#each row.tiles as tile (tile.index)}
+              <span class="relative min-w-0 overflow-hidden rounded-lg" style:flex={`${tile.share} ${tile.share} 0%`} style:aspect-ratio={tile.aspect}>
+                <img class="block size-full object-cover" src={REFERENCE_PREVIEW.shown[tile.index]?.url} alt="" draggable="false" />
+                {#if REFERENCE_PREVIEW.hidden > 0 && tile.index === REFERENCE_PREVIEW.shown.length - 1}
+                  <span class="absolute inset-0 flex items-center justify-center bg-black/45 text-lg font-semibold text-white">{t("quickNotes.images.more", REFERENCE_PREVIEW.hidden)}</span>
+                {/if}
+              </span>
+            {/each}
+          </span>
+        {/each}
+      </span>
+    {/if}
     {#if card.drawing}
       <span class="block px-3.5 pt-3"><WelcomeQuickNotesSketch class="rounded-lg" /></span>
     {/if}
@@ -587,7 +624,7 @@
         <span class="-ml-1.5 mb-1.5 flex max-w-full flex-wrap items-center gap-1">{@render badge(tagName(card.tag))}</span>
       {/if}
       {#if card.title}<span class="mb-1.5 block wrap-break-word text-[0.92rem] font-semibold leading-snug">{card.title}</span>{/if}
-      <span class="line-clamp-12 text-[0.82rem] leading-relaxed whitespace-pre-line">{card.body}</span>
+      {#if card.body}<span class="line-clamp-12 text-[0.82rem] leading-relaxed whitespace-pre-line">{card.body}</span>{/if}
       {#if card.checklist}
         <!-- A checklist lists its unchecked items and counts the checked ones, as the card draws it. -->
         <span class="mt-1.5 block text-[0.82rem] leading-relaxed">

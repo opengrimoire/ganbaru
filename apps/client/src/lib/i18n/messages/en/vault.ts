@@ -123,12 +123,12 @@ export const vaultSetup = {
     headline: "Write it down before it slips away",
     body: "Jot down notes, sketches, and voice recordings in seconds, and sort them with tags.",
     sceneDescription:
-      "A short animation of Quick notes, opened from the Calendar, where a grocery list is pinned above notes tagged Ideas, Quotes, and Journal, a new idea is typed, tagged Ideas, and given a rough wireframe sketch, and the Journal filter then shows only journal entries, where a new entry in the Journal color and background is titled with today's date and given a short voice recording before the panel closes.",
+      "A short animation of Quick notes, opened from the Calendar, where a grocery list is pinned above notes tagged Quotes, Journal, and References, with flower photos to draw from, a new idea is typed, tagged Ideas, and given a rough wireframe sketch, and the Journal filter then shows only journal entries, where a new entry in the Journal color and background is titled with today's date and given a short voice recording before the panel closes.",
     sceneDescriptionTouch:
-      "A short animation of Quick notes, opened from the Calendar, where a grocery list is pinned above notes tagged Ideas, Quotes, and Journal, a new idea is typed, tagged Ideas, and given a rough wireframe sketch, and the Journal filter then shows only journal entries, where a new entry in the Journal color and background is titled with today's date and given a short voice recording before the panel is swiped down.",
+      "A short animation of Quick notes, opened from the Calendar, where a grocery list is pinned above notes tagged Quotes, Journal, and References, with flower photos to draw from, a new idea is typed, tagged Ideas, and given a rough wireframe sketch, and the Journal filter then shows only journal entries, where a new entry in the Journal color and background is titled with today's date and given a short voice recording before the panel is swiped down.",
     notes: {
       kidlin: "“If you can write down a problem clearly, you've already solved half of it”.\n- Kidlin's Law.",
-      bakery: "A sourdough workshop for the neighbors on Sunday mornings",
+      flowers: "Flowers I want to draw",
       groceries: "Groceries for the week",
       journalYesterday: "Finished the report before lunch and took the afternoon off. I haven't felt this light in weeks.",
       dentist: "Call the dentist before Friday",
@@ -136,7 +136,8 @@ export const vaultSetup = {
       dashboard: "Dashboard layout: a sidebar, three stats on top, and a chart below",
       journalEarlier: "Slept badly, but the morning run helped. Small steps.",
     },
-    checklist: { eggs: "Eggs", bread: "Bread", tomatoes: "Tomatoes" },
+    checklist: { eggs: "Eggs", bread: "Bread", tomatoes: "6 tomatoes" },
+    referencesTag: "References",
   },
   chat: {
     headline: "Bring in AI only when you want it",

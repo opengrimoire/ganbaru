@@ -1,8 +1,9 @@
 /**
  * Timing for the welcome scene on Quick notes. It starts on the Calendar, whose Quick notes button opens the panel over
- * it, and the panel's notes already carry the default tags Ideas, Quotes, and Journal. The grocery list is pinned and
- * moves under a Pinned heading above the others, from the Pin action of its card with a pointer, and on a phone from the
- * selection bar that a touch hold on it brings up. "Take a note" then opens the editor, where an idea is typed straight
+ * it, and the panel's notes already carry the default tags Quotes and Journal and a References tag the user added, whose
+ * note keeps flower photos to draw from. The grocery list is pinned and moves under a Pinned heading above the others,
+ * from the Pin action of its card with a pointer, and on a phone from the selection bar that a touch hold on it brings
+ * up. "Take a note" then opens the editor, where an idea is typed straight
  * into its body, tagged Ideas from the editor's tag picker, and given a rough wireframe sketched by hand in the drawing
  * editor: with a pointer from the editor's toolbar, and on a phone from the add sheet of its bottom toolbar. Once the
  * editor closes, the idea takes the first place among the others. The tag bar's Journal then filters the notes down to
@@ -13,7 +14,8 @@
  */
 
 import type { EventColor } from "$lib/calendar/types";
-import { QUICK_NOTE_DEFAULT_TAGS, type QuickNoteDefaultTag, type QuickNoteDefaultTagKey } from "$lib/quick-notes/default-tags";
+import { QUICK_NOTE_DEFAULT_TAGS, type QuickNoteDefaultTagKey } from "$lib/quick-notes/default-tags";
+import type { QuickNoteBackground } from "$lib/quick-notes/types";
 import { BOTTOM_SHEET_SETTLE_EASING, BOTTOM_SHEET_SETTLE_MS } from "$lib/mobile/bottom-sheet";
 import { cubicBezierProgress } from "$lib/utils/cubic-bezier";
 import { TOUCH_LONG_PRESS_MS } from "$lib/utils/touch-hold";
@@ -33,21 +35,34 @@ import {
 } from "./welcome-cursor";
 import { easeInOutCubic, FILM_TAP_MS, filmCaretOn, filmSpan, filmTyped } from "./welcome-film";
 
-/** The scene's tags: the default tags a new vault starts with. */
-export type QuickNotesSceneTag = QuickNoteDefaultTagKey;
+/** The scene's tags: the default tags a new vault starts with, and one the user added for drawing references. */
+export type QuickNotesSceneTag = QuickNoteDefaultTagKey | "references";
 
-/** The tags in the order the tag bar and the tag pickers list them, as a new vault creates them. */
-export const QUICK_NOTES_TAG_ORDER: readonly QuickNotesSceneTag[] = QUICK_NOTE_DEFAULT_TAGS.map((tag) => tag.key);
+/** A tag of the scene, with its palette slot and the background notes created in it start with, if any. */
+export interface QuickNotesSceneTagDefinition {
+  key: QuickNotesSceneTag;
+  color: EventColor;
+  background: QuickNoteBackground | null;
+}
 
-/** The default tag named `key`, with its color and background. */
-export function quickNotesSceneTag(key: QuickNotesSceneTag): QuickNoteDefaultTag {
-  const tag = QUICK_NOTE_DEFAULT_TAGS.find((candidate) => candidate.key === key);
-  if (!tag) throw new Error(`Unknown default Quick notes tag: ${key}`);
+/** The scene's tags in the order the tag bar and the tag pickers list them: the default tags, then the user's own. */
+const QUICK_NOTES_SCENE_TAGS: readonly QuickNotesSceneTagDefinition[] = [
+  ...QUICK_NOTE_DEFAULT_TAGS,
+  { key: "references", color: 14, background: null },
+];
+
+/** The tags in their order, by key. */
+export const QUICK_NOTES_TAG_ORDER: readonly QuickNotesSceneTag[] = QUICK_NOTES_SCENE_TAGS.map((tag) => tag.key);
+
+/** The scene's tag named `key`, with its color and background. */
+export function quickNotesSceneTag(key: QuickNotesSceneTag): QuickNotesSceneTagDefinition {
+  const tag = QUICK_NOTES_SCENE_TAGS.find((candidate) => candidate.key === key);
+  if (!tag) throw new Error(`Unknown Quick notes scene tag: ${key}`);
   return tag;
 }
 
-/** The scene's notes, by the keys of their text. */
-export type QuickNotesSceneNote = "kidlin" | "bakery" | "groceries" | "journalYesterday" | "dentist" | "ego" | "journalEarlier";
+/** The notes the scene starts with, by the keys of their text. */
+export type QuickNotesSceneNote = "kidlin" | "flowers" | "groceries" | "journalYesterday" | "dentist" | "ego" | "journalEarlier";
 
 /** The notes the scene writes: the idea, and today's journal entry. */
 export type QuickNotesSceneNewNote = "dashboard" | "journalToday";
@@ -56,16 +71,40 @@ export type QuickNotesSceneNewNote = "dashboard" | "journalToday";
 export type QuickNotesSceneChecklistItem = "eggs" | "bread" | "tomatoes";
 
 /**
- * A note as the scene starts: its tag, if any, which gives it the tag's color and background; for an untagged note,
- * whether it has the accent color rather than the default one; for a journal entry, how many days before today it was
- * written, whose date in YYYY-MM-DD is its title; and its checklist items, if any, after its body. Every other note has
- * only a body, as notes start in the body.
+ * A photo the scene's references note carries, by its pixel size, which lays out its tile before the photo loads. The
+ * photos are the files `flower-1.webp` to `flower-7.webp` of the client's `static/welcome/flowers/`, in this order.
+ */
+export interface QuickNotesScenePhoto {
+  width: number;
+  height: number;
+}
+
+/** The references note's photos: more than a card previews, so its last tile counts the rest. */
+export const QUICK_NOTES_REFERENCE_PHOTOS: readonly QuickNotesScenePhoto[] = [
+  { width: 1200, height: 1200 },
+  { width: 676, height: 1200 },
+  { width: 676, height: 1200 },
+  { width: 676, height: 1200 },
+  { width: 1200, height: 1200 },
+  { width: 1200, height: 1200 },
+  { width: 1200, height: 1200 },
+];
+
+/**
+ * A note as the scene starts: its tag, if any, which gives it the tag's color and background; its own background, when
+ * it has one apart from its tag's; for an untagged note, whether it has the accent color rather than the default one;
+ * for a journal entry, how many days before today it was written, whose date in YYYY-MM-DD is its title; whether its
+ * text is its title, with no body; whether it carries the reference photos, above its text as a card shows images; and
+ * its checklist items, if any, after its body. Every other note has only a body, as notes start in the body.
  */
 export interface QuickNotesSceneCard {
   key: QuickNotesSceneNote;
   tag: QuickNotesSceneTag | null;
+  background?: QuickNoteBackground;
   accent?: boolean;
   daysAgo?: number;
+  titled?: boolean;
+  photos?: boolean;
   checklist?: readonly { item: QuickNotesSceneChecklistItem; checked: boolean }[];
 }
 
@@ -76,14 +115,14 @@ export interface QuickNotesSceneCard {
 export const QUICK_NOTES_CAST: readonly QuickNotesSceneCard[] = [
   { key: "kidlin", tag: "quotes" },
   { key: "journalYesterday", tag: "journal", daysAgo: 1 },
-  { key: "bakery", tag: "ideas" },
+  { key: "flowers", tag: "references", background: "leaves", titled: true, photos: true },
   {
     key: "groceries",
     tag: null,
     checklist: [
       { item: "eggs", checked: false },
-      { item: "bread", checked: false },
-      { item: "tomatoes", checked: true },
+      { item: "bread", checked: true },
+      { item: "tomatoes", checked: false },
     ],
   },
   { key: "dentist", tag: null, accent: true },
@@ -125,7 +164,7 @@ export interface QuickNotesSceneColors {
 
 /** The scene's colors for a default note color. */
 export function quickNotesSceneColors(defaultColor: EventColor): QuickNotesSceneColors {
-  const tags = Object.fromEntries(QUICK_NOTE_DEFAULT_TAGS.map((tag) => [tag.key, tag.color])) as Record<QuickNotesSceneTag, EventColor>;
+  const tags = Object.fromEntries(QUICK_NOTES_SCENE_TAGS.map((tag) => [tag.key, tag.color])) as Record<QuickNotesSceneTag, EventColor>;
   const taken = new Set<EventColor>([defaultColor, ...Object.values(tags)]);
   const accent = ACCENT_PREFERENCES.find((slot) => !taken.has(slot)) ?? ACCENT_PREFERENCES[0];
   return { tags, accent };

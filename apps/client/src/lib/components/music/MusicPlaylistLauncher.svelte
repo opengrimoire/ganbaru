@@ -11,6 +11,7 @@
     getLocalRootBindings,
     getMusicPlaylistPlaybackEntries,
   } from "$lib/api/music-library";
+  import BottomSheet from "$lib/components/ui/BottomSheet.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { musicErrorMessage } from "$lib/music/user-errors";
@@ -87,10 +88,12 @@
         && event.target instanceof Node
         && !root?.contains(event.target)
         && !popover?.contains(event.target)
+        && !(event.target instanceof Element && event.target.closest("[data-app-floating-surface]"))
       ) close();
     };
     const handleKey = (event: KeyboardEvent) => {
-      if (active && open && event.key === "Escape") {
+      // The phone bottom sheet handles Escape and Back itself.
+      if (active && open && !mobile && event.key === "Escape") {
         event.preventDefault();
         event.stopPropagation();
         close();
@@ -139,7 +142,7 @@
 
   function handleFocusOut(event: FocusEvent): void {
     if (
-      !open
+      !open || mobile
       || !(event.relatedTarget instanceof Node)
       || root?.contains(event.relatedTarget)
       || popover?.contains(event.relatedTarget)
@@ -148,7 +151,7 @@
   }
 
   function positionPopover(): void {
-    if (!open || !trigger) return;
+    if (!open || mobile || !trigger) return;
     const triggerRect = trigger.getBoundingClientRect();
     geometry = pickSelectPopoverGeometry({
       triggerRect,
@@ -216,28 +219,91 @@
 
 </script>
 
-<div bind:this={root} class="relative z-20 min-w-0" onfocusout={handleFocusOut}>
-  <button
-    bind:this={trigger}
-    type="button"
-    onclick={() => { void toggle(); }}
-    class={cn(
-      "flex max-w-56 min-w-0 items-center gap-1.5 rounded-md bg-secondary text-[0.8rem] font-medium text-secondary-foreground transition-colors hover:bg-accent hover:text-accent-foreground",
-      mobile ? "h-9 w-9 justify-center px-0" : "h-7 px-2.5",
-      open && "bg-accent text-accent-foreground",
-    )}
-    aria-haspopup="dialog"
-    aria-expanded={open}
-    aria-busy={opening}
-    aria-label={t("music.launcher.choosePlaylist")}
-    data-music-playlist-launcher
-  >
-    {#if activePlaylist}<span class="grid size-3.5 shrink-0 place-items-center"><MusicPlaylistIcon icon={activePlaylist.icon} size={14} strokeWidth={1.5} /></span>{:else}<ListMusic size={14} strokeWidth={1.5} class="shrink-0" />{/if}
-    <span class="hidden min-w-0 truncate min-[620px]:inline">{player.activePlaylistName ?? t("music.launcher.playlists")}</span>
-    <ChevronDown size={12} class="hidden shrink-0 min-[620px]:block" />
-  </button>
+{#snippet launcherBody()}
+  <div class={cn("shrink-0 pt-1.5", mobile ? "px-3" : "px-1.5")} data-music-playlist-search>
+    <div class="field flex items-center gap-1.5">
+      <Search size={13} strokeWidth={1.5} class="shrink-0 text-muted-foreground" />
+      <input bind:this={searchInput} bind:value={search} type="search" aria-label={t("music.launcher.search")} placeholder={t("music.launcher.search")} class="field-bare" />
+    </div>
+  </div>
+  <div use:scrollEdgeFadeAction class="surface-floating-body min-h-0 flex-1 overflow-y-auto overscroll-contain" data-music-scrollable="true">
+    {#if error}
+      <Notice class="px-2 py-2 text-panel-detail" message={error} retryLabel={t("music.launcher.retry")} onRetry={refresh} />
+    {:else if matching.length === 0}
+      <div class="grid min-h-32 place-items-center px-5 text-center"><div><ListMusic class="mx-auto mb-2 text-muted-foreground" size={20} /><p class="font-medium">{playlists.length === 0 ? t("music.launcher.empty") : t("music.launcher.noMatches")}</p><p class="mt-1 text-panel-detail text-muted-foreground">{playlists.length === 0 ? t("music.launcher.emptyHint") : t("music.launcher.noMatchesHint")}</p></div></div>
+    {:else}
+      {#each matching as playlist (playlist.id)}
+        <button type="button" onclick={() => { void play(playlist); }} disabled={Boolean(playingId)} aria-disabled={playlist.totalCount === 0} class="menu-item">
+          <span class="grid size-4 shrink-0 place-items-center"><MusicPlaylistIcon icon={playlist.icon} size={15} /></span>
+          <span class="min-w-0 flex-1 truncate font-medium">{systemMusicPlaylistName(playlist.id, playlist.name, t)}</span>
+          {#if player.activePlaylistId === playlist.id}<Check size={14} />{/if}
+          <span class="shrink-0 text-panel-detail tabular-nums text-muted-foreground">{#if playingId === playlist.id}<LoaderCircle class="animate-spin motion-reduce:animate-none" size={13} />{:else}{playlist.totalCount}{/if}</span>
+        </button>
+      {/each}
+    {/if}
+  </div>
 
-  {#if open}
+  {#if noEligiblePlaylist}
+    <div class="flex shrink-0 items-center gap-2 px-3 pb-2 text-panel-detail text-muted-foreground" role="status" data-music-playlist-unavailable>
+      <AlertCircle size={13} class="shrink-0" />
+      <span class="min-w-0 flex-1 truncate">{t("music.launcher.unavailable", systemMusicPlaylistName(noEligiblePlaylist.id, noEligiblePlaylist.name, t))}</span>
+      <button type="button" onclick={openIssues} class={cn("shrink-0 font-medium text-primary hover:underline", mobile && "min-h-11 px-1")}>{t("music.launcher.review")}</button>
+    </div>
+  {/if}
+
+  <div class={cn("shrink-0 border-t border-border py-1.5", mobile ? "px-3" : "px-1.5")}>
+    <button type="button" onclick={openBuilder} class={cn("flex w-full items-center justify-center gap-1.5 rounded-floating-item bg-secondary font-medium hover:bg-accent", mobile ? "h-11" : "h-8")}><Settings2 size={13} />{t("music.launcher.openBuilder")}</button>
+  </div>
+{/snippet}
+
+<div bind:this={root} class={cn("relative min-w-0", !mobile && "z-20")} onfocusout={handleFocusOut}>
+  {#if mobile}
+    <button
+      bind:this={trigger}
+      type="button"
+      onclick={() => { void toggle(); }}
+      class="flex min-h-12 max-w-full min-w-0 flex-col items-center justify-center rounded-xl px-3 text-center transition-colors active:bg-accent aria-expanded:bg-accent"
+      aria-haspopup="dialog"
+      aria-expanded={open}
+      aria-busy={opening}
+      aria-label={t("music.launcher.choosePlaylist")}
+      data-music-playlist-launcher
+    >
+      <span class="text-[0.7rem] font-medium tracking-wide text-muted-foreground uppercase">{player.activePlaylistName ? t("music.mobile.playingFrom") : t("music.launcher.playlists")}</span>
+      <span class="flex max-w-full min-w-0 items-center gap-1 font-semibold">
+        <span class="min-w-0 truncate">{player.activePlaylistName ?? t("music.launcher.choosePlaylist")}</span>
+        {#if opening}<LoaderCircle size={13} class="shrink-0 animate-spin motion-reduce:animate-none" />{:else}<ChevronDown size={14} class="shrink-0" />{/if}
+      </span>
+    </button>
+  {:else}
+    <button
+      bind:this={trigger}
+      type="button"
+      onclick={() => { void toggle(); }}
+      class={cn(
+        "flex h-7 max-w-56 min-w-0 items-center gap-1.5 rounded-md bg-secondary px-2.5 text-[0.8rem] font-medium text-secondary-foreground transition-colors hover:bg-accent hover:text-accent-foreground",
+        open && "bg-accent text-accent-foreground",
+      )}
+      aria-haspopup="dialog"
+      aria-expanded={open}
+      aria-busy={opening}
+      aria-label={t("music.launcher.choosePlaylist")}
+      data-music-playlist-launcher
+    >
+      {#if activePlaylist}<span class="grid size-3.5 shrink-0 place-items-center"><MusicPlaylistIcon icon={activePlaylist.icon} size={14} strokeWidth={1.5} /></span>{:else}<ListMusic size={14} strokeWidth={1.5} class="shrink-0" />{/if}
+      <span class="hidden min-w-0 truncate min-[620px]:inline">{player.activePlaylistName ?? t("music.launcher.playlists")}</span>
+      <ChevronDown size={12} class="hidden shrink-0 min-[620px]:block" />
+    </button>
+  {/if}
+
+  {#if open && mobile}
+    <BottomSheet label={t("music.launcher.choosePlaylist")} onClose={close}>
+      <div bind:this={popover} class="flex min-h-0 flex-1 flex-col" data-music-playlist-sheet>
+        <h2 class="shrink-0 px-3 pb-1 pt-1 font-semibold">{t("music.launcher.playlists")}</h2>
+        {@render launcherBody()}
+      </div>
+    </BottomSheet>
+  {:else if open}
     <div
       use:portal
       bind:this={popover}
@@ -249,40 +315,7 @@
       style={popoverStyle()}
       class="playlist-launcher-popover surface-floating fixed z-80 flex flex-col overflow-hidden"
     >
-      <div class="shrink-0 px-1.5 pt-1.5" data-music-playlist-search>
-        <div class="field flex items-center gap-1.5">
-          <Search size={13} strokeWidth={1.5} class="shrink-0 text-muted-foreground" />
-          <input bind:this={searchInput} bind:value={search} type="search" aria-label={t("music.launcher.search")} placeholder={t("music.launcher.search")} class="field-bare" />
-        </div>
-      </div>
-      <div use:scrollEdgeFadeAction class="surface-floating-body min-h-0 flex-1 overflow-y-auto overscroll-contain" data-music-scrollable="true">
-        {#if error}
-          <Notice class="px-2 py-2 text-panel-detail" message={error} retryLabel={t("music.launcher.retry")} onRetry={refresh} />
-        {:else if matching.length === 0}
-          <div class="grid min-h-32 place-items-center px-5 text-center"><div><ListMusic class="mx-auto mb-2 text-muted-foreground" size={20} /><p class="font-medium">{playlists.length === 0 ? t("music.launcher.empty") : t("music.launcher.noMatches")}</p><p class="mt-1 text-panel-detail text-muted-foreground">{playlists.length === 0 ? t("music.launcher.emptyHint") : t("music.launcher.noMatchesHint")}</p></div></div>
-        {:else}
-          {#each matching as playlist (playlist.id)}
-            <button type="button" onclick={() => { void play(playlist); }} disabled={Boolean(playingId)} aria-disabled={playlist.totalCount === 0} class="menu-item">
-              <span class="grid size-4 shrink-0 place-items-center"><MusicPlaylistIcon icon={playlist.icon} size={15} /></span>
-              <span class="min-w-0 flex-1 truncate font-medium">{systemMusicPlaylistName(playlist.id, playlist.name, t)}</span>
-              {#if player.activePlaylistId === playlist.id}<Check size={14} />{/if}
-              <span class="shrink-0 text-panel-detail tabular-nums text-muted-foreground">{#if playingId === playlist.id}<LoaderCircle class="animate-spin motion-reduce:animate-none" size={13} />{:else}{playlist.totalCount}{/if}</span>
-            </button>
-          {/each}
-        {/if}
-      </div>
-
-      {#if noEligiblePlaylist}
-        <div class="flex shrink-0 items-center gap-2 px-3 pb-2 text-panel-detail text-muted-foreground" role="status" data-music-playlist-unavailable>
-          <AlertCircle size={13} class="shrink-0" />
-          <span class="min-w-0 flex-1 truncate">{t("music.launcher.unavailable", systemMusicPlaylistName(noEligiblePlaylist.id, noEligiblePlaylist.name, t))}</span>
-          <button type="button" onclick={openIssues} class="shrink-0 font-medium text-primary hover:underline">{t("music.launcher.review")}</button>
-        </div>
-      {/if}
-
-      <div class="shrink-0 border-t border-border p-1.5">
-        <button type="button" onclick={openBuilder} class="flex h-8 w-full items-center justify-center gap-1.5 rounded-floating-item bg-secondary font-medium hover:bg-accent"><Settings2 size={13} />{t("music.launcher.openBuilder")}</button>
-      </div>
+      {@render launcherBody()}
     </div>
   {/if}
 </div>

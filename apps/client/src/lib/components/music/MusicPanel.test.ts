@@ -139,7 +139,29 @@ describe("MusicPanel", () => {
     expect(isAppKeyboardIsolated()).toBe(false);
   });
 
-  it("uses a square playlist launcher and no close button in the mobile player", async () => {
+  it("shows the phone player as a sheet without volume controls that closes from its header", async () => {
+    vi.stubGlobal("ResizeObserver", ResizeObserverStub);
+    target = document.createElement("div");
+    document.body.append(target);
+    const { default: MusicPanel } = await import("./MusicPanel.svelte");
+    const onClose = vi.fn();
+
+    component = mount(MusicPanel, {
+      target,
+      props: { onClose, presentation: "mobile" },
+    });
+    await tick();
+
+    expect(target.querySelector("[data-music-mobile-sheet]")).not.toBeNull();
+    expect(target.querySelector("[data-music-volume-control]")).toBeNull();
+    expect(target.querySelector("input[type='range'][aria-label='Volume']")).toBeNull();
+    expect(target.querySelector("[data-music-play-toggle]")).not.toBeNull();
+
+    target.querySelector<HTMLButtonElement>("button[aria-label='Close player']")?.click();
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("opens the phone queue in place and returns to the player", async () => {
     vi.stubGlobal("ResizeObserver", ResizeObserverStub);
     target = document.createElement("div");
     document.body.append(target);
@@ -151,12 +173,31 @@ describe("MusicPanel", () => {
     });
     await tick();
 
-    const launcher = target.querySelector<HTMLElement>("[data-music-playlist-launcher]");
-    const header = target.querySelector<HTMLElement>("[data-music-player-header]");
-    expect(launcher?.classList.contains("h-9")).toBe(true);
-    expect(launcher?.classList.contains("w-9")).toBe(true);
-    expect(header?.classList.contains("py-2")).toBe(true);
-    expect(target.querySelector("button[aria-label='Close']")).toBeNull();
+    target.querySelector<HTMLButtonElement>("[data-music-open-queue]")?.click();
+    await tick();
+    expect(target.querySelector("#music-playlist")).not.toBeNull();
+    expect(target.textContent).toContain("The queue is empty");
+    expect(target.querySelector("[data-music-play-toggle]")).toBeNull();
+
+    target.querySelector<HTMLButtonElement>("button[aria-label='Return to player']")?.click();
+    await tick();
+    expect(target.querySelector("#music-playlist")).toBeNull();
+    expect(target.querySelector("[data-music-play-toggle]")).not.toBeNull();
+  });
+
+  it("unmounts the phone sheet while the player is closed", async () => {
+    vi.stubGlobal("ResizeObserver", ResizeObserverStub);
+    target = document.createElement("div");
+    document.body.append(target);
+    const { default: MusicPanel } = await import("./MusicPanel.svelte");
+
+    component = mount(MusicPanel, {
+      target,
+      props: { onClose: vi.fn(), presentation: "mobile", visible: false },
+    });
+    await tick();
+
+    expect(target.querySelector("[data-music-mobile-sheet]")).toBeNull();
   });
 
   it("replaces the speed control with a disabled track-preferences button until a library track plays", async () => {

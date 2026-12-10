@@ -84,7 +84,11 @@
   );
   let nativeYouTubeUnobscured = $state(false);
   const nativeYouTubeVisible = $derived(Boolean(
-    nativeYouTubeUrl && hostHasHitTarget && !player.staleVisual && nativeYouTubeUnobscured,
+    nativeYouTubeUrl
+      && hostHasHitTarget
+      && !player.staleVisual
+      && !player.surfaceMoving
+      && nativeYouTubeUnobscured,
   ));
 
   onMount(() => {
@@ -135,9 +139,11 @@
       [rect.right - inset, rect.bottom - inset],
     ];
     const host = hostElement;
+    const surface = player.surfaceElement;
+    // A transparent surface above the host still shows it, so hits on the surface count as visible.
     return points.every(([x, y]) => {
       const element = document.elementFromPoint(x, y);
-      return element !== null && host.contains(element);
+      return element !== null && (host.contains(element) || surface?.contains(element) === true);
     });
   }
 
@@ -310,7 +316,16 @@
     window.addEventListener("resize", updateRect);
     window.addEventListener("scroll", updateRect, true);
 
+    // Transforms do not trigger resize or scroll, so a moving surface is followed every frame.
+    let frameId: number | null = null;
+    const followFrame = () => {
+      updateRect();
+      frameId = window.requestAnimationFrame(followFrame);
+    };
+    if (player.surfaceMoving) frameId = window.requestAnimationFrame(followFrame);
+
     return () => {
+      if (frameId !== null) window.cancelAnimationFrame(frameId);
       observer.disconnect();
       window.removeEventListener("resize", updateRect);
       window.removeEventListener("scroll", updateRect, true);

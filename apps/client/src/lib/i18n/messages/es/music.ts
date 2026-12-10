@@ -20,6 +20,16 @@ export const music = {
   backToPlayer: "Volver al reproductor",
   returnToPlayerShort: "Volver",
   mediaPlayer: "Reproductor multimedia",
+  mobile: {
+    closePlayer: "Cerrar reproductor",
+    playingFrom: "Reproduciendo desde",
+    nothingPlaying: "Nada en reproducción",
+    choosePlaylistHint: "Elige una lista para empezar",
+    queue: "Cola",
+    queueEmpty: "La cola está vacía",
+    queuePosition: (position: number, total: number) => `${position} de ${total}`,
+    mutedTapToUnmute: "Silenciado, toca para activar",
+  },
   launcher: {
     playlists: "Playlists",
     choosePlaylist: "Elegir una playlist guardada",

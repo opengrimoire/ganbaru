@@ -4,12 +4,23 @@
   import Shuffle from "@lucide/svelte/icons/shuffle";
   import Dice5 from "@lucide/svelte/icons/dice-5";
   import Check from "@lucide/svelte/icons/check";
+  import BottomSheet from "$lib/components/ui/BottomSheet.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import type { MusicPlaybackMode } from "$lib/music/library/contracts";
   import { getMusicPlayer } from "$lib/stores/music-player.svelte";
   import { cn } from "$lib/utils";
+  import { MUSIC_MOBILE_ICON_BUTTON, MUSIC_MOBILE_ICON_SIZE, MUSIC_MOBILE_ICON_STROKE } from "./mobile/controls";
 
-  let { className = "", align = "start" }: { className?: string; align?: "start" | "end" } = $props();
+  let {
+    className = "",
+    align = "start",
+    mobile = false,
+  }: {
+    className?: string;
+    align?: "start" | "end";
+    /** Whether the phone player shows it: a bare icon trigger whose choices open in a bottom sheet with their help shown. */
+    mobile?: boolean;
+  } = $props();
   const { t } = getLocalization();
   const player = getMusicPlayer();
   let root = $state<HTMLElement | null>(null);
@@ -18,10 +29,12 @@
 
   onMount(() => {
     const onPointerDown = (event: PointerEvent) => {
-      if (event.target instanceof Node && !root?.contains(event.target)) open = false;
+      if (!(event.target instanceof Node) || root?.contains(event.target)) return;
+      if (event.target instanceof Element && event.target.closest("[data-app-floating-surface]")) return;
+      open = false;
     };
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && open) {
+      if (event.key === "Escape" && open && !mobile) {
         event.stopPropagation();
         open = false;
         root?.querySelector("button")?.focus();
@@ -42,26 +55,49 @@
   }
 </script>
 
+{#snippet modeIcon(mode: MusicPlaybackMode, size: number, strokeWidth: number)}
+  {#if mode === "mix"}<Dice5 {size} {strokeWidth} />
+  {:else if mode === "shuffle"}<Shuffle {size} {strokeWidth} />
+  {:else}<ListOrdered {size} {strokeWidth} />{/if}
+{/snippet}
+
 <div bind:this={root} class={cn("relative", className)}>
   <button
     type="button"
     onclick={() => open = !open}
     disabled={player.queue.length === 0}
-    class="inline-flex h-9 w-9 items-center justify-center rounded-md bg-secondary text-secondary-foreground transition-colors disabled:pointer-events-none disabled:opacity-50"
+    class={mobile
+      ? cn(MUSIC_MOBILE_ICON_BUTTON, player.playbackMode !== "in-order" && "text-primary")
+      : "inline-flex h-9 w-9 items-center justify-center rounded-md bg-secondary text-secondary-foreground transition-colors disabled:pointer-events-none disabled:opacity-50"}
     aria-label={t("music.playbackMode.current", t(`music.playbackMode.${player.playbackMode}`))}
-    aria-haspopup="menu"
+    aria-haspopup={mobile ? "dialog" : "menu"}
     aria-expanded={open}
+    data-music-playback-mode
   >
-    {#if player.playbackMode === "mix"}<Dice5 size={14} strokeWidth={1.4} />
-    {:else if player.playbackMode === "shuffle"}<Shuffle size={14} strokeWidth={1.4} />
-    {:else}<ListOrdered size={14} strokeWidth={1.4} />{/if}
+    {#if mobile}{@render modeIcon(player.playbackMode, MUSIC_MOBILE_ICON_SIZE, MUSIC_MOBILE_ICON_STROKE)}
+    {:else}{@render modeIcon(player.playbackMode, 14, 1.4)}{/if}
   </button>
-  {#if open}
+  {#if open && mobile}
+    <BottomSheet label={t("music.playbackMode.label")} onClose={() => { open = false; }}>
+      <div class="surface-floating-body flex flex-col" role="menu" aria-label={t("music.playbackMode.label")}>
+        {#each modes as mode (mode)}
+          <button type="button" role="menuitemradio" aria-checked={player.playbackMode === mode} onclick={() => select(mode)} class="menu-item items-start py-2.5">
+            <span class={cn("mt-0.5 shrink-0", player.playbackMode === mode && "text-primary")}>{@render modeIcon(mode, 18, MUSIC_MOBILE_ICON_STROKE)}</span>
+            <span class="flex min-w-0 flex-1 flex-col gap-0.5">
+              <span class="font-medium">{t(`music.playbackMode.${mode}`)}</span>
+              {#if mode !== "in-order"}<span class="text-panel-detail text-muted-foreground">{t(`music.playbackMode.${mode}Help`)}</span>{/if}
+            </span>
+            {#if player.playbackMode === mode}<Check size={16} class="mt-0.5 shrink-0" />{/if}
+          </button>
+        {/each}
+      </div>
+    </BottomSheet>
+  {:else if open}
     <div class={cn("surface-floating surface-floating-body absolute bottom-full z-50 mb-2 min-w-40", align === "end" ? "right-0" : "left-0")} role="menu" aria-label={t("music.playbackMode.label")}>
       {#each modes as mode}
         <div class="flex items-center gap-0.5">
           <button type="button" role="menuitemradio" aria-checked={player.playbackMode === mode} onclick={() => select(mode)} class="menu-item min-w-0 flex-1">
-            {#if mode === "mix"}<Dice5 size={16} />{:else if mode === "shuffle"}<Shuffle size={16} />{:else}<ListOrdered size={16} />{/if}
+            {@render modeIcon(mode, 16, 2)}
             <span class="flex-1">{t(`music.playbackMode.${mode}`)}</span>
             {#if player.playbackMode === mode}<Check size={15} />{/if}
           </button>

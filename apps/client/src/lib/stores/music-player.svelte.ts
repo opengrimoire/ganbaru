@@ -112,6 +112,8 @@ class MusicPlayerStore {
   currentArtworkUrl = $state<string | null>(null);
   staleVisual = $state<MusicStaleVisual | null>(null);
   surfaceElement = $state<HTMLElement | null>(null);
+  /** Whether the claimed surface is moving, such as a sheet being dragged, so hosts track it every frame. */
+  surfaceMoving = $state(false);
   /** Whether this window runs the browser decoders; other windows show the session without its video. */
   decodesBrowserMedia = $state(true);
   sourceActionBusy = $state(false);

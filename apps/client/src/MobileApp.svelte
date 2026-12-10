@@ -16,11 +16,8 @@
     resolveMobileBackAction,
   } from "$lib/mobile/back";
   import {
-    MOBILE_MUSIC_PANEL_MAX_WIDTH,
-    mobileMusicPlayerPanelHeight,
     mobileNavigationPresentation,
     type MobileNavigationPresentation,
-    mobileTopBarPanelGeometry,
   } from "$lib/mobile/layout";
   import {
     classifyLoadFailure,
@@ -105,8 +102,6 @@
   let showSettings = $state(false);
   let showQuickNotes = $state(false);
   let showMusic = $state(false);
-  let musicPanelStyle = $state("");
-  let musicPlaylistPanelStyle = $state("");
   let nestedRouteOpen = $state(false);
   let loadError = $state<LoadFailure | null>(null);
   let backendReady = $state(false);
@@ -259,65 +254,6 @@
   function flushMountedNotes(): Promise<void> {
     if (!notesSurfaceMounted || !notesStore) return Promise.resolve();
     return notesStore.flushPendingWrites();
-  }
-
-  function rootPixelValue(property: string): number {
-    const value = Number.parseFloat(
-      getComputedStyle(document.documentElement).getPropertyValue(property),
-    );
-    return Number.isFinite(value) ? Math.max(0, value) : 0;
-  }
-
-  function utilityPanelStyle(
-    triggerSelector: string,
-    desiredWidth: number,
-    desiredHeight: number | ((panelWidth: number) => number),
-  ): string {
-    const trigger = document.querySelector<HTMLElement>(triggerSelector);
-    if (!trigger) return "";
-    const triggerRect = trigger.getBoundingClientRect();
-    const visualViewport = window.visualViewport;
-    const viewportOffsetLeft = visualViewport?.offsetLeft ?? 0;
-    const viewportOffsetTop = visualViewport?.offsetTop ?? 0;
-    const viewportWidth = visualViewport?.width ?? window.innerWidth;
-    const viewportHeight = visualViewport?.height ?? window.innerHeight;
-    const safeAreaLeft = rootPixelValue("--safe-area-left");
-    const safeAreaRight = rootPixelValue("--safe-area-right");
-    const safeAreaTop = rootPixelValue("--safe-area-top");
-    const safeAreaBottom = rootPixelValue("--safe-area-bottom");
-    const geometry = mobileTopBarPanelGeometry({
-      anchorLeft: triggerRect.left,
-      anchorWidth: triggerRect.width,
-      anchorBottom: triggerRect.bottom,
-      desiredWidth,
-      desiredHeight: viewportHeight,
-      viewportLeft: viewportOffsetLeft + safeAreaLeft,
-      viewportWidth: Math.max(0, viewportWidth - safeAreaLeft - safeAreaRight),
-      viewportTop: viewportOffsetTop + safeAreaTop,
-      viewportHeight: Math.max(0, viewportHeight - safeAreaTop - safeAreaBottom),
-    });
-    const fittedHeight = typeof desiredHeight === "function"
-      ? desiredHeight(geometry.width)
-      : desiredHeight;
-    return [
-      `left:${Math.round(geometry.left)}px`,
-      `top:${Math.round(geometry.top)}px`,
-      `width:${Math.round(geometry.width)}px`,
-      `height:${Math.round(Math.min(geometry.height, Math.max(0, fittedHeight)))}px`,
-    ].join(";");
-  }
-
-  function updateUtilityPanelPositions(): void {
-    musicPanelStyle = utilityPanelStyle(
-      "[data-mobile-music-trigger]",
-      MOBILE_MUSIC_PANEL_MAX_WIDTH,
-      (panelWidth) => mobileMusicPlayerPanelHeight(panelWidth),
-    );
-    musicPlaylistPanelStyle = utilityPanelStyle(
-      "[data-mobile-music-trigger]",
-      MOBILE_MUSIC_PANEL_MAX_WIDTH,
-      (panelWidth) => mobileMusicPlayerPanelHeight(panelWidth, true),
-    );
   }
 
   async function ensureCalendarNotificationScheduler(): Promise<void> {
@@ -715,7 +651,6 @@
     closePomodoro();
     closeSettings();
     closeMusic();
-    updateUtilityPanelPositions();
     showQuickNotes = true;
     void prepareDeferredSurface("quickNotes");
     removeQuickNotesBackLayer();
@@ -733,7 +668,6 @@
     closePomodoro();
     closeSettings();
     closeQuickNotes();
-    updateUtilityPanelPositions();
     showMusic = true;
     void prepareDeferredSurface("music");
     removeMusicBackLayer();
@@ -914,19 +848,6 @@
     notesSurfaceMounted = true;
   });
 
-  $effect(() => {
-    if (!showMusic) return;
-    updateUtilityPanelPositions();
-    const visualViewport = window.visualViewport;
-    window.addEventListener("resize", updateUtilityPanelPositions);
-    visualViewport?.addEventListener("resize", updateUtilityPanelPositions);
-    visualViewport?.addEventListener("scroll", updateUtilityPanelPositions);
-    return () => {
-      window.removeEventListener("resize", updateUtilityPanelPositions);
-      visualViewport?.removeEventListener("resize", updateUtilityPanelPositions);
-      visualViewport?.removeEventListener("scroll", updateUtilityPanelPositions);
-    };
-  });
 </script>
 
 {#snippet hostedProjectViews()}
@@ -1105,12 +1026,10 @@
   {/if}
 
   {#if musicPanelMounted && MusicSurface}
-    <div hidden={!showMusic} inert={!showMusic || suspendDecisionOpen} aria-hidden={!showMusic || suspendDecisionOpen ? "true" : undefined}>
+    <div inert={!showMusic || suspendDecisionOpen} aria-hidden={!showMusic || suspendDecisionOpen ? "true" : undefined}>
       <MusicSurface
         visible={showMusic}
         presentation="mobile"
-        mobilePlayerPanelStyle={musicPanelStyle}
-        mobilePlaylistPanelStyle={musicPlaylistPanelStyle}
         onClose={closeMusic}
       />
     </div>

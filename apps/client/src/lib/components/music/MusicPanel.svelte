@@ -18,6 +18,8 @@
   import MusicTrackPreferences from "./MusicTrackPreferences.svelte";
   import MusicSnoozeButton from "./MusicSnoozeButton.svelte";
   import MusicPlaybackModeControl from "./MusicPlaybackModeControl.svelte";
+  import MusicContextNotice from "./MusicContextNotice.svelte";
+  import MusicMobileSheet from "./mobile/MusicMobileSheet.svelte";
   import MusicSoundscapeControl from "$lib/components/music/soundscape/MusicSoundscapeControl.svelte";
   import MusicPreparationActivity from "$lib/components/music/builder/MusicPreparationActivity.svelte";
   import { revealLocalFile } from "$lib/api/music";
@@ -51,14 +53,10 @@
     onClose,
     visible = true,
     presentation = "desktop",
-    mobilePlayerPanelStyle = "",
-    mobilePlaylistPanelStyle = "",
   }: {
     onClose: () => void;
     visible?: boolean;
     presentation?: "desktop" | "mobile";
-    mobilePlayerPanelStyle?: string;
-    mobilePlaylistPanelStyle?: string;
   } = $props();
 
   const player = getMusicPlayer();
@@ -152,11 +150,7 @@
       : "680px",
   );
   const mobilePresentation = $derived(presentation === "mobile");
-  const mobileBuilderPresentation = $derived(
-    mobilePresentation && builderOpen,
-  );
   const mobileBuilderPanelStyle = "left: var(--visual-viewport-offset-left); top: var(--visual-viewport-offset-top); width: var(--visual-viewport-width); height: var(--visual-viewport-height); padding: var(--safe-area-top) var(--safe-area-right) var(--safe-area-bottom) var(--safe-area-left);";
-  const mobilePlayerFallbackStyle = "left:calc(var(--visual-viewport-offset-left) + var(--safe-area-left) + 0.5rem);top:calc(var(--visual-viewport-offset-top) + var(--safe-area-top) + var(--mobile-topbar-h) + 0.25rem);width:calc(var(--visual-viewport-width) - var(--safe-area-left) - var(--safe-area-right) - 1rem);height:calc(var(--visual-viewport-height) - var(--safe-area-top) - var(--safe-area-bottom) - var(--mobile-topbar-h) - 0.75rem);";
   const desktopPanelStyle = $derived(`top: calc(var(--titlebar-h) + 4px); height: min(${panelMaximumHeight}, calc(100dvh - var(--titlebar-h) - 12px));`);
   const renderedPlaylistWindow = $derived(musicPlaylistWindow(
     player.queue.length,
@@ -174,11 +168,6 @@
     && player.contextPlayback?.state !== "unavailable",
   ));
   const savedQueueOfflineSubset = $derived(Boolean(player.activePlaylistId && !player.online && player.savedQueueSkipBreakdown.offline > 0 && player.currentSource));
-  const visibleContext = $derived(player.contextPlayback?.state === "overridden" ? null : player.contextPlayback);
-  const contextPhaseLabel = $derived(visibleContext ? t(`music.assignment.phase.${visibleContext.phase}`) : "");
-  const contextSummary = $derived(visibleContext
-    ? t("music.assignment.context.selectedBy", contextPhaseLabel, visibleContext.eventTitle)
-    : "");
 
   $effect(() => {
     if (!firstUseFolderReady || firstUseRedirectHandled) return;
@@ -783,17 +772,31 @@
 
 <svelte:window onkeydowncapture={handleKeydown} onpointerdown={handleWindowPointerDown} />
 
+<!-- Phones show the player as a draggable sheet that mounts while open, so it slides in and out. -->
+{#if mobilePresentation}
+  {#if visible}
+    <MusicMobileSheet
+      bind:panel
+      bind:soundscapeControl
+      {onClose}
+      {builderOpen}
+      onOpenBuilder={(action) => openPlaylistBuilder(action ?? undefined)}
+      onRemoveQueueSnooze={removeQueueSnooze}
+      {firstUseNeedsFolder}
+      {firstUseFolderChoosing}
+      {firstUseFolderError}
+      onChooseFirstUseFolder={() => { void chooseFirstUseFolder(); }}
+      {savedQueueUnavailable}
+      {savedQueueOfflineSubset}
+    />
+  {/if}
+{:else}
 <!-- The backdrop covers the title bar, so it unmounts on close, which lets the webview restore the trigger's hover at once; merely hiding it leaves hover stale until the pointer moves. -->
 {#if visible}
   <!-- svelte-ignore a11y_click_events_have_key_events -->
   <!-- svelte-ignore a11y_no_static_element_interactions -->
-  <div
-    class={cn("fixed z-40", !mobilePresentation && "inset-0")}
-    style={mobilePresentation ? "left: var(--visual-viewport-offset-left); top: var(--visual-viewport-offset-top); width: var(--visual-viewport-width); height: var(--visual-viewport-height);" : undefined}
-    onclick={(event) => { if (event.target === event.currentTarget) onClose(); }}
-  ></div>
+  <div class="fixed inset-0 z-40" onclick={(event) => { if (event.target === event.currentTarget) onClose(); }}></div>
 {/if}
-{#if !mobilePresentation}
   <div
     hidden={!visible}
     class="pointer-events-none fixed right-2 z-50 w-[min(1000px,calc(100vw-1rem))] overflow-hidden rounded-floating shadow-floating"
@@ -802,22 +805,15 @@
   >
     <div class="h-full w-full" style="background-color: var(--cal-bg);"></div>
   </div>
-{/if}
 <div
   bind:this={panel}
   hidden={!visible}
   inert={builderOpen}
   class={cn(
     "music-panel-root fixed z-70 flex flex-col overflow-hidden outline-none",
-    mobilePresentation
-      ? "rounded-floating border border-border shadow-floating"
-      : "right-2 w-[min(1000px,calc(100vw-1rem))] rounded-floating border border-border",
+    "right-2 w-[min(1000px,calc(100vw-1rem))] rounded-floating border border-border",
   )}
-  style={mobilePresentation
-    ? `${playlistVisible && mobilePlaylistPanelStyle
-      ? mobilePlaylistPanelStyle
-      : mobilePlayerPanelStyle || mobilePlayerFallbackStyle};background-color:var(--cal-bg);`
-    : desktopPanelStyle}
+  style={desktopPanelStyle}
   role="dialog"
   aria-modal="true"
   aria-label={t("music.title")}
@@ -832,10 +828,7 @@
   <div
     bind:this={musicHeader}
     data-music-player-header
-    class={cn(
-      "relative flex shrink-0 items-stretch",
-      mobilePresentation ? "py-2" : "h-(--toolbar-h)",
-    )}
+    class="relative flex h-(--toolbar-h) shrink-0 items-stretch"
     style="background-color: var(--cal-bg);"
   >
     <div class="relative flex min-w-0 flex-1 items-center gap-3 px-2">
@@ -844,7 +837,6 @@
           active={visible}
           onOpenBuilder={() => openPlaylistBuilder()}
           onOpenIssues={() => openPlaylistBuilder({ kind: "open-issues" })}
-          mobile={mobilePresentation}
         />
       </div>
       <div
@@ -878,7 +870,7 @@
         </div>
       {/if}
     </div>
-    {#if playlistVisible && !mobilePresentation}
+    {#if playlistVisible}
       <div data-music-desktop-playlist-header class="hidden shrink-0 items-center justify-between gap-2 px-4 min-[861px]:flex min-[861px]:w-80">
         {#if playlistHasContent}
           <div class="flex items-center gap-2 text-[0.8rem] font-medium text-muted-foreground">
@@ -898,29 +890,7 @@
     </div>
   {/if}
 
-  {#if visibleContext && (visibleContext.state === "unavailable" || visibleContext.issue)}
-    <Notice
-      class="shrink-0 border-y border-border/55 px-3 py-2 text-[0.68rem]"
-      tone="warning"
-      title={contextSummary}
-      message={visibleContext.issue
-        ? `${t(`music.assignment.context.state.${visibleContext.state}`)} ${t(`music.assignment.context.issue.${visibleContext.issue}`)}`
-        : t(`music.assignment.context.state.${visibleContext.state}`)}
-      retryLabel={t("music.assignment.context.retry")}
-      onRetry={visibleContext.state === "unavailable" ? () => player.requestContextRetry() : undefined}
-      copy={false}
-    >
-      {#snippet actions()}
-        {#if visibleContext.state === "prepared"}
-          <button type="button" class="notice-action-text" onclick={() => { void player.playPlayback(); }}>{t("music.assignment.context.preparedPlay")}</button>
-        {/if}
-        {#if visibleContext.state === "unavailable"}
-          <button type="button" class="notice-action-text" onclick={() => openPlaylistBuilder({ kind: "open-issues" })}>{t("music.assignment.context.openIssues")}</button>
-        {/if}
-        <button type="button" class="notice-action-text" onclick={() => player.inspectContextAssignment()}>{t("music.assignment.context.inspect")}</button>
-      {/snippet}
-    </Notice>
-  {/if}
+  <MusicContextNotice class="shrink-0 border-y border-border/55 px-3 py-2 text-[0.68rem]" onOpenIssues={() => openPlaylistBuilder({ kind: "open-issues" })} />
 
   <div
     class={cn(
@@ -1005,10 +975,7 @@
           {#if playlistHasContent}
             <div
               data-music-stacked-playlist-header
-              class={cn(
-                "flex items-center justify-between gap-2 px-4 py-3",
-                !mobilePresentation && "min-[861px]:hidden",
-              )}
+              class="flex items-center justify-between gap-2 px-4 py-3 min-[861px]:hidden"
             >
               <div class="flex items-center gap-2 text-[0.8rem] font-medium text-muted-foreground">
                 <ListMusic size={musicIconSize} strokeWidth={musicIconStrokeWidth} />
@@ -1257,6 +1224,7 @@
   </div>
 </section>
 </div>
+{/if}
 
 <!-- The builder is a modal over the player, which stays open behind it. Phones show it full screen. It stays mounted while closed so its views and drafts survive reopening. -->
 {#if playlistBuilderMounted || builderOpen}

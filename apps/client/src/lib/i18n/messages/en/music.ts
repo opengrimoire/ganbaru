@@ -17,6 +17,16 @@ export const music = {
     localSourceReviewCancel: "Cancel",
     localSourceReviewMore: "And {count} more",
   },
+  mobile: {
+    closePlayer: "Close player",
+    playingFrom: "Playing from",
+    nothingPlaying: "Nothing playing",
+    choosePlaylistHint: "Choose a playlist to start",
+    queue: "Queue",
+    queueEmpty: "The queue is empty",
+    queuePosition: (position: number, total: number) => `${position} of ${total}`,
+    mutedTapToUnmute: "Muted, tap to unmute",
+  },
   launcher: {
     playlists: "Playlists",
     choosePlaylist: "Choose a saved playlist",

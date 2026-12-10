@@ -11,7 +11,8 @@
   import { dismissOnOutside, type DismissOnOutsideReason } from "$lib/utils/dismiss-on-outside";
   import { scrollEdgeFadeAction } from "$lib/utils/scroll-edge-fade";
   import { createSortableDrag } from "$lib/utils/sortable-drag.svelte";
-  import { workspaceTabFullLabel, workspaceTabIcon, workspaceTabKindIcon, workspaceTabKindLabel } from "$lib/workspace-tabs/presentation";
+  import { workspaceTabFullLabel, workspaceTabKindIcon, workspaceTabKindLabel } from "$lib/workspace-tabs/presentation";
+  import WorkspaceTabIcon from "$lib/components/title-bar/WorkspaceTabIcon.svelte";
 
   /** The workspace tab operations the panel uses. */
   export type MobileTabsPanelTabs = Pick<WorkspaceTabs, "tabs" | "activeTabId" | "activate" | "openKind" | "close" | "move">;
@@ -87,7 +88,6 @@
       <div class="min-h-0 overflow-x-hidden overflow-y-auto p-2" use:scrollEdgeFadeAction>
         <ul class="flex flex-col gap-0.5">
           {#each tabs.tabs as tab (tab.id)}
-            {@const Icon = workspaceTabIcon(tab)}
             {@const active = tab.id === tabs.activeTabId}
             {@const label = workspaceTabFullLabel(tab, t)}
             <li {@attach drag.item(tab.id)} data-mobile-tab-row={tab.id}>
@@ -100,7 +100,7 @@
                   onpointerdown={(event) => drag.pointerDown(event, tab.id)}
                   onclick={() => select(tab.id)}
                 >
-                  <Icon class="shrink-0" size={20} strokeWidth={active ? 2 : iconStrokeWidth} aria-hidden="true" />
+                  <WorkspaceTabIcon {tab} class="shrink-0" size={20} strokeWidth={active ? 2 : iconStrokeWidth} />
                   <span class="min-w-0 flex-1 truncate">{label}</span>
                 </button>
                 {#if canClose}

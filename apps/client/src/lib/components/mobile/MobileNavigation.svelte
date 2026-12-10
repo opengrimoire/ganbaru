@@ -7,7 +7,8 @@
   import { cn } from "$lib/utils";
   import { createSortableDrag } from "$lib/utils/sortable-drag.svelte";
   import type { WorkspaceTab, WorkspaceTabPlacement } from "$lib/workspace-tabs/model";
-  import { workspaceTabFullLabel, workspaceTabIcon, workspaceTabLabel } from "$lib/workspace-tabs/presentation";
+  import { workspaceTabFullLabel, workspaceTabLabel } from "$lib/workspace-tabs/presentation";
+  import WorkspaceTabIcon from "$lib/components/title-bar/WorkspaceTabIcon.svelte";
 
   /**
    * The phone shell's workspace tab bar: the first open tabs that fit, the active one always among them, and a
@@ -77,12 +78,11 @@
   style={presentation === "bottom" ? `background-color: var(--cal-bg); grid-template-columns: repeat(${slots.length + 1}, minmax(0, 1fr));` : undefined}
 >
   {#each slots as tab (tab.id)}
-    {@const Icon = workspaceTabIcon(tab)}
     {@const selected = tab.id === activeTabId}
     {@const label = workspaceTabLabel(tab, t)}
     {@const fullLabel = workspaceTabFullLabel(tab, t)}
     {#snippet icon()}
-      <Icon size={iconSize} strokeWidth={selected ? 2 : 1.7} aria-hidden="true" />
+      <WorkspaceTabIcon {tab} size={iconSize} strokeWidth={selected ? 2 : 1.7} />
     {/snippet}
     <button
       type="button"

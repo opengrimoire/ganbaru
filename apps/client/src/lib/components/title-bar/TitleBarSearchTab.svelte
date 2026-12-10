@@ -44,10 +44,10 @@
   import { activeVaultIdentity } from "$lib/vault/active-vault";
   import {
     workspaceTabFullLabel,
-    workspaceTabIcon,
     workspaceTabKindIcon,
     workspaceTabKindLabel,
   } from "$lib/workspace-tabs/presentation";
+  import WorkspaceTabIcon from "$lib/components/title-bar/WorkspaceTabIcon.svelte";
 
   let {
     focusRequest,
@@ -322,8 +322,7 @@
   {#if row.type === "tab"}
     {@const tab = tabs.tabs.find((candidate) => candidate.id === row.tabId)}
     {#if tab}
-      {@const Icon = workspaceTabIcon(tab)}
-      <Icon size={ICON_SIZE} strokeWidth={ICON_STROKE_WIDTH} class="shrink-0" />
+      <WorkspaceTabIcon {tab} size={ICON_SIZE} strokeWidth={ICON_STROKE_WIDTH} emojiScale={EMOJI_SCALE} class="shrink-0" />
     {/if}
   {:else if row.type === "create"}
     {@const Icon = row.create.type === "project" ? FolderPlus : FilePlus}

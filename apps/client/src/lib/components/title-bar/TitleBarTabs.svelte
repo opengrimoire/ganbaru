@@ -28,10 +28,10 @@
   import type { WorkspaceTab, WorkspaceTabPlacement } from "$lib/workspace-tabs/model";
   import {
     workspaceTabFullLabel,
-    workspaceTabIcon,
     workspaceTabLabel,
     workspaceTabPositionShortcut,
   } from "$lib/workspace-tabs/presentation";
+  import WorkspaceTabIcon from "$lib/components/title-bar/WorkspaceTabIcon.svelte";
   import {
     tabDragLeftBar,
     tabDragPassedTrack,
@@ -889,8 +889,7 @@
 />
 
 {#snippet tabFace(tab: WorkspaceTab, iconOnly: boolean)}
-  {@const Icon = workspaceTabIcon(tab)}
-  <Icon class="shrink-0" size={ICON_SIZE} strokeWidth={ICON_STROKE_WIDTH} />
+  <WorkspaceTabIcon {tab} class="shrink-0" size={ICON_SIZE} strokeWidth={ICON_STROKE_WIDTH} />
   {#if !iconOnly}
     <span class="titlebar-tab-label min-w-0 flex-1 truncate text-start">
       {workspaceTabLabel(tab, t)}

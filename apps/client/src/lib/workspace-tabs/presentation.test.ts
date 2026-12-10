@@ -5,6 +5,7 @@ import { kindLocation } from "./model";
 import {
   workspaceTabFullLabel,
   workspaceTabIcon,
+  workspaceTabIconProjectId,
   workspaceTabKindIcon,
   workspaceTabLabel,
   workspaceTabPositionShortcut,
@@ -18,6 +19,14 @@ describe("workspace tab icons", () => {
     expect(workspaceTabIcon({ location: { ...thread, item: { type: "chat-channel", id: "c" } } }))
       .toBe(workspaceTabKindIcon("chat"));
     expect(workspaceTabIcon({ location: kindLocation("notes") })).toBe(workspaceTabKindIcon("notes"));
+  });
+
+  it("shows the project icon for any tab inside a project, and the kind icon elsewhere", () => {
+    const page = { type: "notes-page" as const, id: "n" };
+    expect(workspaceTabIconProjectId({ location: { kind: "notes", projectId: "p", item: page } })).toBe("p");
+    expect(workspaceTabIconProjectId({ location: { kind: "projects", projectId: "p", item: null } })).toBe("p");
+    expect(workspaceTabIconProjectId({ location: { kind: "notes", projectId: null, item: page } })).toBeNull();
+    expect(workspaceTabIconProjectId({ location: { kind: "calendar", projectId: "p", item: null } })).toBeNull();
   });
 });
 

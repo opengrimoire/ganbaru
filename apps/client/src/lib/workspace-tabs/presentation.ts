@@ -21,9 +21,14 @@ export function workspaceTabKindIcon(kind: View): WorkspaceTabIcon {
   return KIND_ICONS[kind];
 }
 
-/** Icon shown for one tab: the reply thread icon for a reply thread tab, else the icon of its kind. */
+/** Icon shown for one tab outside a project: the reply thread icon for a reply thread tab, else the icon of its kind. */
 export function workspaceTabIcon(tab: Pick<WorkspaceTab, "location">): WorkspaceTabIcon {
   return tab.location.item?.type === "chat-reply-thread" ? MessagesSquare : workspaceTabKindIcon(tab.location.kind);
+}
+
+/** The project whose icon a tab shows, which is any project the tab is inside, or null for the icon of its kind. */
+export function workspaceTabIconProjectId(tab: Pick<WorkspaceTab, "location">): string | null {
+  return tab.location.kind === "calendar" ? null : tab.location.projectId;
 }
 
 /** Localized name of a tab kind. */

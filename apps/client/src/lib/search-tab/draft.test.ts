@@ -3,7 +3,8 @@ import type { SearchResult } from "$lib/api/navigation-search";
 import {
   answerDraftSearch,
   browseRows,
-  createRows,
+  completeDraftQuery,
+  draftCompletion,
   failDraftSearch,
   highlightSegments,
   moveDraftHighlight,
@@ -11,62 +12,64 @@ import {
   pickDraftRow,
   placeRow,
   refreshDraftSearch,
-  scopeDraftIn,
-  scopeDraftOut,
-  scopeDraftTo,
   setDraftQuery,
   SEARCH_DRAFT_RECENT_LIMIT,
   type SearchDraftState,
+  type SearchDraftStep,
   type SearchTabRow,
 } from "./draft";
 
-function result(kind: SearchResult["kind"], id: string, hasChildren = false): SearchResult {
-  return { key: `${kind}:${id}`, kind, id, title: id, path: [], projectId: null, highlights: [], dimmed: false, hasChildren };
+function result(kind: SearchResult["kind"], id: string, title = id): SearchResult {
+  return { key: `${kind}:${id}`, kind, id, title, route: [], projectId: null, highlights: [], dimmed: false };
 }
 
 function answeredRows(rows: SearchTabRow[]): SearchDraftState {
   const opened = openSearchDraft();
-  return answerDraftSearch(opened.state, opened.request?.token ?? 0, rows, false).state;
+  return answerDraftSearch(opened.state, opened.request?.token ?? 0, rows).state;
 }
 
 function answered(results: SearchResult[]): SearchDraftState {
   return answeredRows(results.map(placeRow));
 }
 
+/** Answer the step's search with `results`. */
+function answer(step: SearchDraftStep, results: SearchResult[]): SearchDraftState {
+  return answerDraftSearch(step.state, step.request?.token ?? 0, results.map(placeRow)).state;
+}
+
 describe("search draft", () => {
   it("opens by searching for what shows before anything is typed", () => {
     const { state, request } = openSearchDraft();
-    expect(request).toEqual({ token: 1, query: "", scope: null });
+    expect(request).toEqual({ token: 1, query: "" });
     expect(state.pending).toEqual(request);
     expect(state.answered).toBe(false);
   });
 
   it("keeps the previous rows while a newer search is pending, and ignores older answers", () => {
-    const shown = answered([result("project", "old")]);
+    const shown = answered([result("view", "old")]);
     const first = setDraftQuery(shown, "a");
     const second = setDraftQuery(first.state, "ab");
-    expect(second.state.rows.map((row) => row.key)).toEqual(["project:old"]);
-    const stale = answerDraftSearch(second.state, first.request?.token ?? 0, [placeRow(result("page", "a"))], false);
+    expect(second.state.rows.map((row) => row.key)).toEqual(["view:old"]);
+    const stale = answerDraftSearch(second.state, first.request?.token ?? 0, [placeRow(result("page", "a"))]);
     expect(stale.state).toBe(second.state);
-    const fresh = answerDraftSearch(second.state, second.request?.token ?? 0, [placeRow(result("page", "ab"))], false);
+    const fresh = answerDraftSearch(second.state, second.request?.token ?? 0, [placeRow(result("page", "ab"))]);
     expect(fresh.state.rows.map((row) => row.key)).toEqual(["page:ab"]);
     expect(fresh.state.pending).toBeNull();
+    expect(fresh.state.highlight).toBe(0);
   });
 
   it("does not search again for the same text", () => {
-    const state = answered([]);
-    expect(setDraftQuery(state, "").request).toBeUndefined();
+    expect(setDraftQuery(answered([]), "").request).toBeUndefined();
   });
 
   it("holds a pick made while a search is pending until its rows arrive", () => {
-    const typing = setDraftQuery(answered([result("project", "old")]), "new");
+    const typing = setDraftQuery(answered([result("view", "old")]), "new");
     const held = pickDraftRow(typing.state, null);
     expect(held.pick).toBeUndefined();
     const arrived = answerDraftSearch(
       held.state,
       typing.request?.token ?? 0,
       [placeRow(result("page", "first")), placeRow(result("page", "second"))],
-      false,
     );
     expect(arrived.pick).toBe(0);
     expect(arrived.state.queuedPick).toBeNull();
@@ -77,7 +80,7 @@ describe("search draft", () => {
     const held = pickDraftRow(typing.state, null);
     const refreshed = refreshDraftSearch(held.state);
     expect(refreshed.request).toMatchObject({ query: "road", token: (typing.request?.token ?? 0) + 1 });
-    const arrived = answerDraftSearch(refreshed.state, refreshed.request?.token ?? 0, [placeRow(result("page", "roadmap"))], false);
+    const arrived = answerDraftSearch(refreshed.state, refreshed.request?.token ?? 0, [placeRow(result("page", "roadmap"))]);
     expect(arrived.pick).toBe(0);
   });
 
@@ -92,10 +95,11 @@ describe("search draft", () => {
     expect(failDraftSearch(failed.state, 1, new Error("late")).state).toBe(failed.state);
   });
 
-  it("picks a numbered row only when it exists", () => {
+  it("picks a clicked row only when it exists, and nothing when there are no rows", () => {
     const state = answered([result("page", "a"), result("page", "b")]);
     expect(pickDraftRow(state, 1).pick).toBe(1);
     expect(pickDraftRow(state, 4).pick).toBeUndefined();
+    expect(pickDraftRow(answered([]), null).pick).toBeUndefined();
   });
 
   it("wraps the highlight around the rows", () => {
@@ -104,57 +108,56 @@ describe("search draft", () => {
     expect(moveDraftHighlight(moveDraftHighlight(state, 1).state, 1).state.highlight).toBe(0);
     expect(moveDraftHighlight(answered([]), 1).state.highlight).toBe(0);
   });
+});
 
-  it("searches inside a place that holds others and back out, keeping the text on the way out", () => {
-    const state = answered([result("group", "work", true), result("page", "leaf")]);
-    expect(scopeDraftIn(state, 1).request).toBeUndefined();
-    const inside = scopeDraftIn(setDraftQuery(state, "wo").state);
-    expect(inside.request).toBeUndefined();
-    const ready = scopeDraftIn(state);
-    expect(ready.request).toMatchObject({ query: "", scope: "group:work" });
-    expect(ready.state.scopes).toEqual([{ key: "group:work", title: "work" }]);
-    const typed = setDraftQuery(ready.state, "plan");
-    const out = scopeDraftOut(typed.state);
-    expect(out.request).toMatchObject({ query: "plan", scope: null });
-    expect(scopeDraftOut(out.state).request).toBeUndefined();
+describe("inline completion", () => {
+  it("completes typed text with the rest of the top pick's title, ignoring case and accents", () => {
+    const typed = setDraftQuery(answered([]), "cafe n");
+    const state = answer(typed, [result("page", "n1", "Café notes"), result("page", "n2", "Cafe nights")]);
+    expect(draftCompletion(state)).toBe("otes");
+    const completed = completeDraftQuery(state);
+    expect(completed.request).toMatchObject({ query: "cafe notes" });
+    expect(completed.state.query).toBe("cafe notes");
+    expect(draftCompletion(answer(completed, [result("page", "n1", "Café notes")]))).toBe("");
   });
 
-  it("goes back to a breadcrumb's scope", () => {
-    const outer = scopeDraftIn(answered([result("group", "work", true)]));
-    const inner = answerDraftSearch(outer.state, outer.request?.token ?? 0, [placeRow(result("project", "p", true))], false);
-    const deeper = scopeDraftIn(inner.state);
-    expect(deeper.state.scopes).toHaveLength(2);
-    expect(scopeDraftTo(deeper.state, 1).request).toMatchObject({ scope: "group:work" });
-    expect(scopeDraftTo(deeper.state, 0).request).toMatchObject({ scope: null });
-    expect(scopeDraftTo(deeper.state, 2).request).toBeUndefined();
+  it("offers no completion when the top pick matched elsewhere than the start of its title", () => {
+    const state = answer(setDraftQuery(answered([]), "notes"), [result("page", "n1", "Café notes")]);
+    expect(draftCompletion(state)).toBe("");
+    expect(completeDraftQuery(state).request).toBeUndefined();
   });
 
-  it("leaves a scope that no longer exists and searches again outside it", () => {
-    const inside = scopeDraftIn(answered([result("folder", "gone", true)]));
-    const missing = answerDraftSearch(inside.state, inside.request?.token ?? 0, [], true);
-    expect(missing.state.scopes).toEqual([]);
-    expect(missing.request).toMatchObject({ scope: null });
+  it("offers no completion after a deletion, while a search is pending, or off the top pick", () => {
+    const rows = [result("page", "n1", "Planning"), result("page", "n2", "Plant care")];
+    const typed = setDraftQuery(answered([]), "plan");
+    expect(draftCompletion(typed.state)).toBe("");
+    const shown = answer(typed, rows);
+    expect(draftCompletion(shown)).toBe("ning");
+    expect(draftCompletion(moveDraftHighlight(shown, 1).state)).toBe("");
+    const deleted = answer(setDraftQuery(shown, "pla"), rows);
+    expect(draftCompletion(deleted)).toBe("");
+    expect(draftCompletion(answer(setDraftQuery(deleted, "plan"), rows))).toBe("ning");
+  });
+
+  it("never completes blank text or an open tab row", () => {
+    expect(draftCompletion(answer(setDraftQuery(answered([]), "  "), [result("page", "n1", "  Notes")]))).toBe("");
+    const typed = setDraftQuery(answered([]), "t");
+    const tabs = answerDraftSearch(typed.state, typed.request?.token ?? 0, [{ type: "tab", key: "tab:t", tabId: "t" }]);
+    expect(draftCompletion(tabs.state)).toBe("");
   });
 });
 
 describe("search draft rows before typing", () => {
-  it("lists recent places first, then the kinds not already among them", () => {
-    const recent = [result("page", "n1"), result("kind", "calendar")];
-    const kinds = [result("kind", "calendar"), result("kind", "notes")];
-    expect(browseRows(recent, kinds).map((row) => row.key)).toEqual(["page:n1", "kind:calendar", "kind:notes"]);
-  });
-
-  it("lists open tabs after the places", () => {
-    const rows = browseRows([result("page", "n1")], [], ["t1"]);
+  it("lists recent places first, then open tabs", () => {
+    const rows = browseRows([result("page", "n1")], ["t1"]);
     expect(rows).toEqual([placeRow(result("page", "n1")), { type: "tab", key: "tab:t1", tabId: "t1" }]);
-    expect(scopeDraftIn(answeredRows(rows), 1).request).toBeUndefined();
   });
 
-  it("caps the recent places so the kinds stay within reach", () => {
+  it("caps the recent places so the open tabs stay within reach", () => {
     const recent = Array.from({ length: SEARCH_DRAFT_RECENT_LIMIT + 3 }, (_, index) => result("page", `n${index}`));
-    const rows = browseRows(recent, [result("kind", "calendar")]);
+    const rows = browseRows(recent, ["t1"]);
     expect(rows).toHaveLength(SEARCH_DRAFT_RECENT_LIMIT + 1);
-    expect(rows.at(-1)?.key).toBe("kind:calendar");
+    expect(rows.at(-1)?.key).toBe("tab:t1");
   });
 });
 
@@ -180,42 +183,5 @@ describe("highlight segments", () => {
       { text: "c", match: true },
     ]);
     expect(highlightSegments("abc", [[5, 9]])).toEqual([{ text: "abc", match: false }]);
-  });
-});
-
-describe("create rows", () => {
-  it("creates a project at the top or in a group, and a note inside a project, folder, or note", () => {
-    expect(createRows("  Plan  ", null)).toEqual([
-      { type: "create", key: "create:project:Plan", create: { type: "project", name: "Plan", groupId: null } },
-    ]);
-    expect(createRows("Plan", "group:g1")).toMatchObject([{ create: { type: "project", groupId: "g1" } }]);
-    for (const kind of ["project", "folder", "page"] as const) {
-      expect(createRows("Plan", `${kind}:x:1`)).toMatchObject([
-        { key: "create:page:Plan", create: { type: "page", title: "Plan", parent: { kind, id: "x:1" } } },
-      ]);
-    }
-  });
-
-  it("offers nothing to create for blank text or a place that holds nothing created here", () => {
-    expect(createRows("   ", null)).toEqual([]);
-    expect(createRows("Plan", "channel:c1")).toEqual([]);
-    expect(createRows("Plan", "kind:calendar")).toEqual([]);
-    expect(createRows("Plan", "unknown:1")).toEqual([]);
-    expect(createRows("Plan", "page:")).toEqual([]);
-  });
-
-  it("highlights nothing when only something to create is listed, so Enter after a typo creates nothing", () => {
-    const typed = setDraftQuery(answered([]), "Pln");
-    const create = createRows("Pln", null);
-    const step = answerDraftSearch(typed.state, typed.request?.token ?? 0, create, false);
-    expect(step.state.highlight).toBe(-1);
-    expect(pickDraftRow(step.state, null).pick).toBeUndefined();
-    expect(pickDraftRow(step.state, 0).pick).toBe(0);
-    expect(moveDraftHighlight(step.state, 1).state.highlight).toBe(0);
-    expect(moveDraftHighlight(step.state, -1).state.highlight).toBe(0);
-    const queued = pickDraftRow(typed.state, null);
-    expect(answerDraftSearch(queued.state, typed.request?.token ?? 0, create, false).pick).toBeUndefined();
-    const matched = answerDraftSearch(typed.state, typed.request?.token ?? 0, [placeRow(result("page", "Plan")), ...create], false);
-    expect(matched.state.highlight).toBe(0);
   });
 });

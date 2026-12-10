@@ -3,30 +3,37 @@ import { sameSearchClientPlaces, searchClientPlaces, type SearchPlaceSources } f
 
 function sources(overrides: Partial<SearchPlaceSources> = {}): SearchPlaceSources {
   return {
-    kinds: ["calendar", "notes"],
-    kindTitle: (kind) => (kind === "calendar" ? "Calendar" : "Notes"),
     groups: [{ id: "g1", name: "Work" }],
     projects: [
       { id: "p1", name: "Launch", groupId: "g1", status: "active" },
       { id: "p2", name: "Old", groupId: "gone", status: "archived" },
     ],
+    views: [
+      { id: "v1", projectId: "p1", viewType: "list", title: "List" },
+      { id: "v2", projectId: "p1", viewType: "chat", title: "Team" },
+      { id: "v3", projectId: "p1", viewType: "notes", title: "Notes" },
+      { id: "v4", projectId: "missing", viewType: "list", title: "Stray" },
+    ],
     channels: [
       { id: "c1", projectId: "p1", name: "planning" },
-      { id: "c2", projectId: "missing", name: "stray" },
+      { id: "c2", projectId: "p2", name: "archive" },
+      { id: "c3", projectId: "missing", name: "stray" },
     ],
     ...overrides,
   };
 }
 
 describe("search tab places", () => {
-  it("lists kinds, groups, projects, and channels with the places that hold them", () => {
+  it("lists groups, projects, views, and channels with the places that hold them", () => {
     expect(searchClientPlaces(sources())).toEqual([
-      { kind: "kind", id: "calendar", title: "Calendar", parent: null, dimmed: false },
-      { kind: "kind", id: "notes", title: "Notes", parent: null, dimmed: false },
-      { kind: "group", id: "g1", title: "Work", parent: null, dimmed: false },
-      { kind: "project", id: "p1", title: "Launch", parent: "group:g1", dimmed: false },
-      { kind: "project", id: "p2", title: "Old", parent: null, dimmed: true },
-      { kind: "channel", id: "c1", title: "planning", parent: "project:p1", dimmed: false },
+      { kind: "group", id: "g1", title: "Work", parent: null, hosts: null, dimmed: false },
+      { kind: "project", id: "p1", title: "Launch", parent: "group:g1", hosts: null, dimmed: false },
+      { kind: "project", id: "p2", title: "Old", parent: null, hosts: null, dimmed: true },
+      { kind: "view", id: "v1", title: "List", parent: "project:p1", hosts: null, dimmed: false },
+      { kind: "view", id: "v2", title: "Team", parent: "project:p1", hosts: "chat", dimmed: false },
+      { kind: "view", id: "v3", title: "Notes", parent: "project:p1", hosts: "notes", dimmed: false },
+      { kind: "channel", id: "c1", title: "planning", parent: "view:v2", hosts: null, dimmed: false },
+      { kind: "channel", id: "c2", title: "archive", parent: "project:p2", hosts: null, dimmed: false },
     ]);
   });
 

@@ -2,11 +2,11 @@ import { describe, expect, it, vi } from "vitest";
 import type { SearchQuery, SearchResult, SearchResults } from "$lib/api/navigation-search";
 import { SearchDraftController, type SearchDraftHost } from "./draft.svelte";
 
-function result(kind: SearchResult["kind"], id: string, hasChildren = false): SearchResult {
-  return { key: `${kind}:${id}`, kind, id, title: id, path: [], projectId: null, highlights: [], dimmed: false, hasChildren };
+function result(kind: SearchResult["kind"], id: string, title = id): SearchResult {
+  return { key: `${kind}:${id}`, kind, id, title, route: [], projectId: null, highlights: [], dimmed: false };
 }
 
-const FIELD = { caretAtStart: true, caretAtEnd: true };
+const FIELD = { caretAtEnd: true };
 const NO_MODIFIERS = { altKey: false, ctrlKey: false, metaKey: false, shiftKey: false };
 
 /** A host whose searches answer only when the test says so. */
@@ -18,19 +18,15 @@ function fakeHost() {
       searches.push({ request, resolve, reject });
     })),
     boosts: vi.fn(() => [{ key: "page:n1", weight: 3 }]),
-    kindResults: () => [result("kind", "calendar")],
     listedTabIds: (): readonly string[] => [],
     activateTab: vi.fn(),
-    create: vi.fn<SearchDraftHost["create"]>(() => new Promise<void>((resolve, reject) => {
-      finishOpen = (error) => (error ? reject(error) : resolve());
-    })),
     open: vi.fn<SearchDraftHost["open"]>(() => new Promise<void>((resolve, reject) => {
       finishOpen = (error) => (error ? reject(error) : resolve());
     })),
     close: vi.fn(),
   } satisfies SearchDraftHost;
-  const answer = async (index: number, results: SearchResult[], scopeMissing = false) => {
-    searches[index]?.resolve({ results, scopeMissing });
+  const answer = async (index: number, results: SearchResult[]) => {
+    searches[index]?.resolve({ results });
     await Promise.resolve();
     await Promise.resolve();
   };
@@ -43,39 +39,49 @@ function fakeHost() {
 }
 
 describe("search draft controller", () => {
-  it("lists a create row after the results of typed text and creates from it", async () => {
-    const { host, answer, settleOpen } = fakeHost();
-    const draft = new SearchDraftController(host);
-    await answer(0, []);
-    draft.setQuery("Launch plan");
-    await answer(1, [result("project", "launch")]);
-    expect(draft.state.rows.map((row) => row.key)).toEqual(["project:launch", "create:project:Launch plan"]);
-    draft.pick(1);
-    expect(host.create).toHaveBeenCalledWith({ type: "project", name: "Launch plan", groupId: null }, expect.any(Function));
-    expect(draft.opening).toMatchObject({ type: "opening", key: "create:project:Launch plan" });
-    await settleOpen();
-    expect(host.close).toHaveBeenCalledTimes(1);
-  });
-
-  it("lists recent places and the kinds before anything is typed, with boosts for the text", async () => {
+  it("lists recent places before anything is typed, with boosts for the text", async () => {
     const { host, searches, answer } = fakeHost();
     const draft = new SearchDraftController(host);
-    expect(searches[0]?.request).toMatchObject({ query: "", scope: null, boosts: [{ key: "page:n1", weight: 3 }] });
+    expect(searches[0]?.request).toMatchObject({ query: "", boosts: [{ key: "page:n1", weight: 3 }] });
     await answer(0, [result("page", "n1")]);
-    expect(draft.state.rows.map((row) => row.key)).toEqual(["page:n1", "kind:calendar"]);
+    expect(draft.state.rows.map((row) => row.key)).toEqual(["page:n1"]);
   });
 
-  it("opens the row a digit names, with what was typed, then closes", async () => {
-    const { host, answer, settleOpen } = fakeHost();
+  it("types digits instead of picking rows", async () => {
+    const { host, answer } = fakeHost();
     const draft = new SearchDraftController(host);
     await answer(0, [result("page", "n1")]);
-    expect(draft.handleKey({ key: "2", ...NO_MODIFIERS }, FIELD)).toBe(true);
-    expect(host.open).toHaveBeenCalledWith(result("kind", "calendar"), "", expect.any(Function));
-    expect(draft.opening).toMatchObject({ type: "opening", key: "kind:calendar" });
+    expect(draft.handleKey({ key: "1", ...NO_MODIFIERS }, FIELD)).toBe(false);
+    expect(host.open).not.toHaveBeenCalled();
+  });
+
+  it("opens the highlighted row with Enter and what was typed, then closes", async () => {
+    const { host, answer, settleOpen } = fakeHost();
+    const draft = new SearchDraftController(host);
+    draft.setQuery("n");
+    await answer(1, [result("page", "n1"), result("page", "n2")]);
+    draft.handleKey({ key: "ArrowDown", ...NO_MODIFIERS }, FIELD);
+    expect(draft.handleKey({ key: "Enter", ...NO_MODIFIERS }, FIELD)).toBe(true);
+    expect(host.open).toHaveBeenCalledWith(result("page", "n2"), "n", expect.any(Function));
+    expect(draft.opening).toMatchObject({ type: "opening", key: "page:n2" });
     draft.pick(0);
     expect(host.open).toHaveBeenCalledTimes(1);
     await settleOpen();
     expect(host.close).toHaveBeenCalledTimes(1);
+  });
+
+  it("takes the top pick's completion with Tab and holds Tab when there is none", async () => {
+    const { host, searches, answer } = fakeHost();
+    const draft = new SearchDraftController(host);
+    draft.setQuery("pla");
+    await answer(1, [result("view", "v1", "Planning")]);
+    expect(draft.completion).toBe("nning");
+    expect(draft.handleKey({ key: "Tab", ...NO_MODIFIERS }, FIELD)).toBe(true);
+    expect(draft.state.query).toBe("planning");
+    expect(searches[2]?.request).toMatchObject({ query: "planning" });
+    expect(draft.completion).toBe("");
+    expect(draft.handleKey({ key: "Tab", ...NO_MODIFIERS }, FIELD)).toBe(true);
+    expect(draft.state.query).toBe("planning");
   });
 
   it("picks from the text just typed when Enter comes before its answer", async () => {
@@ -87,16 +93,6 @@ describe("search draft controller", () => {
     expect(host.open).not.toHaveBeenCalled();
     await answer(1, [result("page", "roadmap")]);
     expect(host.open).toHaveBeenCalledWith(result("page", "roadmap"), "road", expect.any(Function));
-  });
-
-  it("searches inside a group or folder instead of opening it", async () => {
-    const { host, searches, answer } = fakeHost();
-    const draft = new SearchDraftController(host);
-    draft.setQuery("work");
-    await answer(1, [result("group", "work", true)]);
-    draft.pick(0);
-    expect(host.open).not.toHaveBeenCalled();
-    expect(searches[2]?.request).toMatchObject({ query: "", scope: "group:work" });
   });
 
   it("keeps a place that failed to open, and opens it again on retry", async () => {
@@ -129,7 +125,7 @@ describe("search draft controller", () => {
     host.listedTabIds = () => ["t1"];
     const draft = new SearchDraftController(host);
     await answer(0, []);
-    draft.pick(1);
+    draft.pick(0);
     expect(host.activateTab).toHaveBeenCalledWith("t1");
     expect(host.close).toHaveBeenCalledTimes(1);
     expect(host.open).not.toHaveBeenCalled();

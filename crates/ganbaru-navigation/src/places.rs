@@ -7,37 +7,49 @@ use std::fmt;
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq, Hash)]
 #[serde(rename_all = "kebab-case")]
 pub enum PlaceKind {
-    /// An app view such as Calendar or Notes, by its view id.
-    Kind,
     Group,
     Project,
+    /// A view in a project's sidebar, such as List, Kanban, Notes, or Chat.
+    View,
     Channel,
     Folder,
     Page,
+    /// A Notes database, which lives on a page.
+    Database,
 }
 
 impl PlaceKind {
     fn prefix(self) -> &'static str {
         match self {
-            Self::Kind => "kind",
             Self::Group => "group",
             Self::Project => "project",
+            Self::View => "view",
             Self::Channel => "channel",
             Self::Folder => "folder",
             Self::Page => "page",
+            Self::Database => "database",
         }
     }
 
-    /// Whether the client supplies places of this kind; Notes folders and pages come from the vault database.
+    /// Whether the client supplies places of this kind; Notes folders, pages, and databases come from the vault database.
     pub fn is_client_supplied(self) -> bool {
         matches!(
             self,
-            Self::Kind | Self::Group | Self::Project | Self::Channel
+            Self::Group | Self::Project | Self::View | Self::Channel
+        )
+    }
+
+    /// Whether a search lists places of this kind. Groups, projects, and folders only hold others, so they show in the
+    /// route of what they hold and a tab never lands on them.
+    pub fn is_destination(self) -> bool {
+        matches!(
+            self,
+            Self::View | Self::Channel | Self::Page | Self::Database
         )
     }
 }
 
-/// The key that names a place across sessions, frecency records, and scopes: `{kind}:{id}`.
+/// The key that names a place across sessions and frecency records: `{kind}:{id}`.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct PlaceKey(String);
 
@@ -62,17 +74,28 @@ impl fmt::Display for PlaceKey {
     }
 }
 
-/// A place the client lists from its own stores: app kinds, project groups, projects, and Chat channels.
+/// The feature a project view hosts, when it shows another feature's workspace scoped to the project.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum HostedView {
+    Notes,
+    Chat,
+}
+
+/// A place the client lists from its own stores: project groups, projects, project views, and Chat channels.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ClientPlace {
     pub kind: PlaceKind,
     pub id: String,
     pub title: String,
-    /// The place that holds it: a project's group or a channel's project, as a key.
+    /// The place that holds it, as a key: a project's group, a view's project, or a channel's Chat view or project.
     #[serde(default)]
     pub parent: Option<String>,
-    /// Archived or inactive places rank below the others.
+    /// The feature a view hosts. The Notes places of a project hang from its Notes view.
+    #[serde(default)]
+    pub hosts: Option<HostedView>,
+    /// Archived or inactive places, and everything they hold, rank below the others.
     #[serde(default)]
     pub dimmed: bool,
 }
@@ -98,11 +121,20 @@ pub struct NotesPagePlace {
     pub title: String,
 }
 
+/// A Notes database read from the vault database, found on the page that holds it.
+#[derive(Clone, Debug)]
+pub struct NotesDatabasePlace {
+    pub id: String,
+    pub page_id: String,
+    pub title: String,
+}
+
 /// The Notes places of one vault.
 #[derive(Clone, Debug, Default)]
 pub struct NotesPlaces {
     pub folders: Vec<NotesFolderPlace>,
     pub pages: Vec<NotesPagePlace>,
+    pub databases: Vec<NotesDatabasePlace>,
 }
 
 /// How often and how recently a place was used, already decayed to now by the client.

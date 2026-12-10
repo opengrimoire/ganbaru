@@ -1,12 +1,12 @@
 //! Search tab commands: open a place search session over the vault, search it on each keystroke, and close it.
 //!
-//! The client sends the places its stores list (app views, groups, projects, channels) and its decayed use weights;
-//! Notes folders and pages come from the vault database here, so a search reaches every note without loading Notes in
-//! the webview. Index builds and searches run on the blocking pool so a large vault never stalls the async runtime.
+//! The client sends the places its stores list (groups, projects, project views, channels) and its decayed use
+//! weights; Notes folders, pages, and databases come from the vault database here, so a search reaches every note
+//! without loading Notes in the webview. Index builds and searches run on the blocking pool so a large vault never stalls the async runtime.
 
 use ganbaru_navigation::{
-    ClientPlace, NavigationSessions, NotesFolderPlace, NotesPagePlace, NotesPlaces, PlaceWeight,
-    SearchRequest, SearchResults,
+    ClientPlace, NavigationSessions, NotesDatabasePlace, NotesFolderPlace, NotesPagePlace,
+    NotesPlaces, PlaceWeight, SearchRequest, SearchResults,
 };
 use ganbaru_notes::workspace_shell::{NotesNavigationRows, load_navigation_rows};
 use tauri::{AppHandle, Manager, Runtime};
@@ -74,7 +74,7 @@ async fn run_blocking<R: Runtime, T: Send + 'static>(
 }
 
 /// Keeps the pages the Notes sidebar places in its hierarchy: subpages under their page and workspace pages in their
-/// folder or at the project root. Pages inside blocks are reached through their page instead.
+/// folder or at the project root, with the databases on them. Pages inside blocks are reached through their page.
 fn notes_places(rows: NotesNavigationRows) -> NotesPlaces {
     let folders = rows
         .folders
@@ -104,7 +104,20 @@ fn notes_places(rows: NotesNavigationRows) -> NotesPlaces {
             })
         })
         .collect();
-    NotesPlaces { folders, pages }
+    let databases = rows
+        .databases
+        .into_iter()
+        .map(|database| NotesDatabasePlace {
+            id: database.id,
+            page_id: database.page_id,
+            title: database.title,
+        })
+        .collect();
+    NotesPlaces {
+        folders,
+        pages,
+        databases,
+    }
 }
 
 #[cfg(test)]
@@ -146,6 +159,7 @@ mod tests {
                 created_time: String::new(),
                 last_edited_time: String::new(),
             }],
+            databases: Vec::new(),
         });
         let pages: Vec<_> = places
             .pages

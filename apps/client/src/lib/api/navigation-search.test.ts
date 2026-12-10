@@ -6,30 +6,29 @@ const result = {
   kind: "page",
   id: "n1",
   title: "Café notes",
-  path: ["Work", "Launch"],
+  route: [
+    { key: "group:g1", kind: "group", title: "Work", highlights: [] },
+    { key: "project:p1", kind: "project", title: "Launch", highlights: [[0, 6]] },
+  ],
   projectId: "p1",
   highlights: [[0, 4]],
   dimmed: false,
-  hasChildren: true,
 };
 
 describe("navigation search client", () => {
   it("accepts well-formed results", () => {
-    expect(parseSearchResults({ results: [result], scopeMissing: false })).toEqual({
-      results: [result],
-      scopeMissing: false,
-    });
-    expect(parseSearchResults({ results: [{ ...result, projectId: null }], scopeMissing: true }).results[0]?.projectId)
-      .toBeNull();
+    expect(parseSearchResults({ results: [result] })).toEqual({ results: [result] });
+    expect(parseSearchResults({ results: [{ ...result, projectId: null }] }).results[0]?.projectId).toBeNull();
   });
 
-  it("refuses unknown kinds, bad paths, and inverted highlights", () => {
-    expect(() => parseSearchResults({ results: [{ ...result, kind: "notes" }], scopeMissing: false })).toThrow();
-    expect(() => parseSearchResults({ results: [{ ...result, path: [1] }], scopeMissing: false })).toThrow();
-    expect(() => parseSearchResults({ results: [{ ...result, highlights: [[4, 1]] }], scopeMissing: false })).toThrow();
-    expect(() => parseSearchResults({ results: [{ ...result, highlights: [[0.5, 1]] }], scopeMissing: false }))
+  it("refuses unknown kinds, bad routes, and inverted highlights", () => {
+    expect(() => parseSearchResults({ results: [{ ...result, kind: "notes" }] })).toThrow();
+    expect(() => parseSearchResults({ results: [{ ...result, route: ["Work"] }] })).toThrow();
+    expect(() => parseSearchResults({ results: [{ ...result, route: [{ ...result.route[0], kind: "kind" }] }] }))
       .toThrow();
-    expect(() => parseSearchResults({ results: [] })).toThrow();
+    expect(() => parseSearchResults({ results: [{ ...result, highlights: [[4, 1]] }] })).toThrow();
+    expect(() => parseSearchResults({ results: [{ ...result, highlights: [[0.5, 1]] }] })).toThrow();
+    expect(() => parseSearchResults({ results: "none" })).toThrow();
     expect(() => parseSearchResults(null)).toThrow();
   });
 

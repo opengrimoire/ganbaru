@@ -659,14 +659,15 @@ fn push_page_cursor(query: &mut QueryBuilder<Sqlite>, cursor: Option<&PageCursor
         .push("))))");
 }
 
-/// The Notes rows a navigation search lists: the pages and folders of the navigation index, read together.
+/// The Notes rows a navigation search lists: the pages, folders, and databases of the navigation index, read together.
 pub struct NotesNavigationRows {
     pub pages: Vec<NotePageSummaryDto>,
     pub folders: Vec<NoteFolderRow>,
+    pub databases: Vec<NoteNavigationDatabaseDto>,
 }
 
-/// Read every page and folder the Notes navigation lists, with the same filters as the workspace shell's navigation
-/// index: no trashed or archived pages and no database rows.
+/// Read every page, folder, and database the Notes navigation lists, with the same filters as the workspace shell's
+/// navigation index: no trashed or archived pages and no database rows.
 pub async fn load_navigation_rows(pool: &SqlitePool) -> Result<NotesNavigationRows, String> {
     let mut transaction = pool
         .begin()
@@ -674,9 +675,14 @@ pub async fn load_navigation_rows(pool: &SqlitePool) -> Result<NotesNavigationRo
         .map_err(|error| format!("begin Notes navigation read: {error}"))?;
     let pages = load_navigation_pages(&mut transaction).await?;
     let folders = load_navigation_folders(&mut transaction).await?;
+    let databases = load_navigation_databases(&mut transaction, None).await?;
     transaction
         .commit()
         .await
         .map_err(|error| format!("commit Notes navigation read: {error}"))?;
-    Ok(NotesNavigationRows { pages, folders })
+    Ok(NotesNavigationRows {
+        pages,
+        folders,
+        databases,
+    })
 }

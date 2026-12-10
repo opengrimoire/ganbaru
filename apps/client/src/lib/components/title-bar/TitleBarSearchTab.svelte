@@ -1,35 +1,34 @@
 <script lang="ts">
   import { onDestroy, onMount, tick, untrack } from "svelte";
   import Check from "@lucide/svelte/icons/check";
-  import ChevronRight from "@lucide/svelte/icons/chevron-right";
-  import FilePlus from "@lucide/svelte/icons/file-plus";
+  import Database from "@lucide/svelte/icons/database";
   import FileText from "@lucide/svelte/icons/file-text";
-  import FolderPlus from "@lucide/svelte/icons/folder-plus";
-  import Folder from "@lucide/svelte/icons/folder";
   import Hash from "@lucide/svelte/icons/hash";
   import Search from "@lucide/svelte/icons/search";
   import NotesPageIcon from "$lib/components/notes/pages/NotesPageIcon.svelte";
-  import ProjectIcon from "$lib/components/projects/ProjectIcon.svelte";
+  import {
+    PROJECT_VIEW_TYPE_ICONS,
+    projectViewLabel,
+  } from "$lib/components/projects/sidebar/project-view-presentation";
   import Loading from "$lib/components/ui/Loading.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
-  import {
-    searchPlaceKey,
-    type SearchClientPlace,
-    type SearchResult,
-  } from "$lib/api/navigation-search";
+  import type { SearchClientPlace, SearchResult, SearchRouteSegment } from "$lib/api/navigation-search";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { LocalizedError, technicalErrorDetail, userErrorMessage } from "$lib/i18n/user-errors";
-  import { availableAppViews, isView, type View } from "$lib/navigation";
+  import { availableAppViews } from "$lib/navigation";
   import { NOTES_PAGE_CHROME_EMOJI_SCALE } from "$lib/notes/pages/icon";
-  import { DEFAULT_PROJECT_GROUP_ICON, DEFAULT_PROJECT_ICON } from "$lib/projects/types";
-  import { isProjectNameTakenError } from "$lib/api/projects";
+  import type { ProjectViewType } from "$lib/projects/types";
   import { SearchDraftController } from "$lib/search-tab/draft.svelte";
-  import { highlightSegments, type SearchCreate, type SearchTabRow } from "$lib/search-tab/draft";
+  import { highlightSegments, type SearchTabRow } from "$lib/search-tab/draft";
   import { emptyFrecency, inputBoosts, placeWeights } from "$lib/search-tab/frecency";
   import { readFrecency, recordPlaceUse } from "$lib/search-tab/frecency-storage";
-  import { SEARCH_TAB_DIGIT_PICKS } from "$lib/search-tab/keys";
   import { resolveSearchPick } from "$lib/search-tab/pick";
-  import { sameSearchClientPlaces, searchClientPlaces, type SearchChannelSource } from "$lib/search-tab/places";
+  import {
+    sameSearchClientPlaces,
+    searchClientPlaces,
+    type SearchChannelSource,
+    type SearchViewSource,
+  } from "$lib/search-tab/places";
   import { SearchSession } from "$lib/search-tab/session";
   import { getChat } from "$lib/stores/chat.svelte";
   import { getNotes } from "$lib/stores/notes.svelte";
@@ -41,11 +40,7 @@
   import { scrollEdgeFadeAction } from "$lib/utils/scroll-edge-fade";
   import { cn } from "$lib/utils";
   import { activeVaultIdentity } from "$lib/vault/active-vault";
-  import {
-    workspaceTabFullLabel,
-    workspaceTabKindIcon,
-    workspaceTabKindLabel,
-  } from "$lib/workspace-tabs/presentation";
+  import { workspaceTabFullLabel } from "$lib/workspace-tabs/presentation";
   import WorkspaceTabIcon from "$lib/components/title-bar/WorkspaceTabIcon.svelte";
 
   let {
@@ -68,8 +63,7 @@
   const notes = getNotes();
   const { t } = getLocalization();
 
-  const kinds = availableAppViews();
-  const chatAvailable = kinds.includes("chat");
+  const chatAvailable = availableAppViews().includes("chat");
   const vaultId = activeVaultIdentity();
   const frecency = vaultId === null ? emptyFrecency() : readFrecency(vaultId, Date.now());
   const sessionId = crypto.randomUUID();
@@ -80,12 +74,29 @@
   let input: HTMLInputElement | undefined = $state();
   /** The results show only while the field has the keyboard, as a browser's address bar does. */
   let focused = $state(false);
+  /** An input method is composing text, so the inline completion stays hidden until it commits. */
+  let composing = $state(false);
+  /** The field scrolled its text sideways, so the completion after it would not line up. */
+  let overflowing = $state(false);
   /** Where the keyboard was before the field took it, given back when the field closes without going anywhere. */
   const returnFocus = document.activeElement instanceof HTMLElement && document.activeElement !== document.body
     ? document.activeElement
     : null;
   let navigated = false;
 
+  const views = $derived<SearchViewSource[]>(
+    projects.projects.flatMap((project) =>
+      projects.viewsForProject(project.id)
+        .filter((view) => (view.viewType !== "notes" && view.viewType !== "chat")
+          || projects.hostableViewTypes.includes(view.viewType))
+        .map((view) => ({
+          id: view.id,
+          projectId: project.id,
+          viewType: view.viewType,
+          title: projectViewLabel(t, view),
+        })),
+    ),
+  );
   const channels = $derived<SearchChannelSource[]>(
     chatAvailable && chat.loaded
       ? projects.projects.flatMap((project) =>
@@ -97,15 +108,8 @@
       )
       : [],
   );
-  const places = $derived(searchClientPlaces({
-    kinds,
-    kindTitle: (kind) => workspaceTabKindLabel(kind, t),
-    groups: projects.groups,
-    projects: projects.projects,
-    channels,
-  }));
-  const groupIcons = $derived(new Map(projects.groups.map((group) => [group.id, group.icon])));
-  const projectIcons = $derived(new Map(projects.projects.map((project) => [project.id, project.icon])));
+  const places = $derived(searchClientPlaces({ groups: projects.groups, projects: projects.projects, views, channels }));
+  const viewTypes = $derived(new Map<string, ProjectViewType>(views.map((view) => [view.id, view.viewType])));
   const pageIcons = $derived(new Map(notes.pages.map((page) => [page.id, page.icon])));
 
   const session = new SearchSession(sessionId, {
@@ -116,10 +120,8 @@
   const controller = new SearchDraftController({
     search: (request) => session.search(request),
     boosts: (query) => inputBoosts(frecency, query, Date.now()),
-    kindResults: () => kinds.map(kindResult),
     listedTabIds: () => (listOpenTabs ? tabs.tabs.map((tab) => tab.id) : []),
     open: openResult,
-    create: createPlace,
     activateTab: (tabId) => {
       navigated = true;
       tabs.activate(tabId);
@@ -129,131 +131,52 @@
 
   const draft = $derived(controller.state);
   const opening = $derived(controller.opening);
-  const browsing = $derived(draft.query === "" && draft.scopes.length === 0);
-  const numbered = $derived(draft.query === "");
+  const completion = $derived(composing || overflowing ? "" : controller.completion);
+  const browsing = $derived(draft.query.trim() === "");
+  /** Nothing to list before typing in a vault with no history, so no empty list hangs under the field. */
+  const emptyList = $derived(
+    browsing && draft.answered && !draft.failure && draft.rows.length === 0 && opening.type === "idle",
+  );
   const firstTabRow = $derived(draft.rows.findIndex((row) => row.type === "tab"));
   const failedRow = $derived(
     opening.type === "failed" ? (draft.rows.find((candidate) => candidate.key === opening.key) ?? null) : null,
   );
-  const openFailedMessage = $derived.by(() => {
-    if (failedRow?.type === "create") {
-      const created = failedRow.create.type === "project" ? failedRow.create.name : failedRow.create.title;
-      return t("titleBar.search.createFailed", created);
-    }
-    return t("titleBar.search.openFailed", failedRow ? rowLabel(failedRow) : "");
-  });
 
-
-  function kindResult(kind: View): SearchResult {
-    return {
-      key: searchPlaceKey("kind", kind),
-      kind: "kind",
-      id: kind,
-      title: workspaceTabKindLabel(kind, t),
-      path: [],
-      projectId: null,
-      highlights: [],
-      dimmed: false,
-      hasChildren: false,
-    };
-  }
-
-  /** Open a picked place: a kind, a project, or a page or channel inside its project's view, adding that view first. */
+  /** Open a picked place inside its project, adding the project's Notes or Chat view first when it lacks one. */
   async function openResult(result: SearchResult, typed: string, isCurrent: () => boolean): Promise<void> {
     await projects.ensureLoaded();
     if (!isCurrent()) return;
     const pick = resolveSearchPick(result, placeOpenContext());
     if (pick === null) throw new LocalizedError(t("titleBar.search.cannotOpen"));
-    if (pick.type === "kind") tabs.navigateToKind(pick.kind);
-    else if (!(await runPlaceOpen(pick, tabs.navigate, isCurrent))) return;
+    if (!(await runPlaceOpen(pick, tabs.navigate, isCurrent))) return;
     if (vaultId !== null) recordPlaceUse(vaultId, result.key, typed, Date.now());
     navigated = true;
   }
 
-  /** Create a project or note from the typed text inside the searched place, then open it like a picked place. */
-  async function createPlace(create: SearchCreate, isCurrent: () => boolean): Promise<void> {
-    if (create.type === "project") {
-      await projects.ensureLoaded();
-      if (!isCurrent()) return;
-      let projectId: string | undefined;
-      try {
-        projectId = await projects.addProjectWithoutSelecting(create.groupId, create.name);
-      } catch (error) {
-        if (!isProjectNameTakenError(error)) throw error;
-        throw new LocalizedError(
-          create.groupId === null
-            ? t("projects.navigator.ungroupedProjectNameTaken")
-            : t("projects.navigator.projectNameTaken"),
-        );
-      }
-      if (projectId === undefined) throw new LocalizedError(t("projects.navigator.projectCreateFailed"));
-      if (!isCurrent()) return;
-      await openResult(createdResult("project", projectId, create.name, null), create.name, isCurrent);
-      return;
-    }
-    const projectId = createdPageProject(create.parent);
-    const pageId =
-      create.parent.kind === "page"
-        ? await notes.createPageInBackground(create.title, create.parent.id)
-        : await notes.createPageInBackground(create.title, null, {
-            projectId,
-            folderId: create.parent.kind === "folder" ? create.parent.id : null,
-          });
-    if (!isCurrent()) return;
-    await openResult(createdResult("page", pageId, create.title, projectId), create.title, isCurrent);
-  }
-
-  /** The project a note created inside `parent` belongs to. */
-  function createdPageProject(parent: Extract<SearchCreate, { type: "page" }>["parent"]): string | null {
-    switch (parent.kind) {
-      case "project":
-        return parent.id;
-      case "folder":
-        return notes.folders.find((folder) => folder.id === parent.id)?.project_id ?? null;
-      case "page":
-        return notes.pages.find((page) => page.id === parent.id)?.project_id ?? null;
-    }
-  }
-
-  function createdResult(kind: "project" | "page", id: string, title: string, projectId: string | null): SearchResult {
-    return {
-      key: searchPlaceKey(kind, id),
-      kind,
-      id,
-      title,
-      path: [],
-      projectId,
-      highlights: [],
-      dimmed: false,
-      hasChildren: false,
-    };
-  }
-
-  function createLabel(create: SearchCreate): string {
-    return create.type === "project"
-      ? t("titleBar.search.createProject", create.name)
-      : t("titleBar.search.createPage", create.title);
-  }
-
   function rowLabel(row: SearchTabRow): string {
     if (row.type === "place") return row.result.title;
-    if (row.type === "create") return createLabel(row.create);
     const tab = tabs.tabs.find((candidate) => candidate.id === row.tabId);
     return tab ? workspaceTabFullLabel(tab, t) : "";
+  }
+
+  /** The route read aloud and shown on hover, outermost first. */
+  function routeLabel(route: readonly SearchRouteSegment[]): string {
+    return route.map((segment) => segment.title).join(" / ");
   }
 
   function rowId(index: number): string {
     return `${listId}-row-${index}`;
   }
 
+  function measureOverflow(): void {
+    overflowing = input !== undefined && input.scrollWidth > input.clientWidth;
+  }
+
   function handleKeydown(event: KeyboardEvent): void {
     const field = event.currentTarget instanceof HTMLInputElement ? event.currentTarget : null;
-    const start = field?.selectionStart ?? 0;
-    const end = field?.selectionEnd ?? 0;
     const length = field?.value.length ?? 0;
     const used = controller.handleKey(event, {
-      caretAtStart: start === 0 && end === 0,
-      caretAtEnd: start === length && end === length,
+      caretAtEnd: field?.selectionStart === length && field.selectionEnd === length,
     });
     if (used) {
       event.preventDefault();
@@ -303,6 +226,12 @@
     });
   });
 
+  // Check after each change of text whether the field still shows all of it, so the completion lines up.
+  $effect(() => {
+    void draft.query;
+    untrack(() => void tick().then(measureOverflow));
+  });
+
   // Send changed places to the backend and search again, so a project renamed or a channel loaded shows at once.
   let sentPlaces: readonly SearchClientPlace[] | null = null;
   $effect(() => {
@@ -342,20 +271,14 @@
     {#if tab}
       <WorkspaceTabIcon {tab} size={ICON_SIZE} strokeWidth={ICON_STROKE_WIDTH} emojiScale={EMOJI_SCALE} class="shrink-0" />
     {/if}
-  {:else if row.type === "create"}
-    {@const Icon = row.create.type === "project" ? FolderPlus : FilePlus}
+  {:else if row.result.kind === "view"}
+    {@const viewType = viewTypes.get(row.result.id)}
+    {@const Icon = viewType ? PROJECT_VIEW_TYPE_ICONS[viewType] : FileText}
     <Icon size={ICON_SIZE} strokeWidth={ICON_STROKE_WIDTH} class="shrink-0" />
-  {:else if row.result.kind === "kind" && isView(row.result.id)}
-    {@const Icon = workspaceTabKindIcon(row.result.id)}
-    <Icon size={ICON_SIZE} strokeWidth={ICON_STROKE_WIDTH} class="shrink-0" />
-  {:else if row.result.kind === "group"}
-    <ProjectIcon name={groupIcons.get(row.result.id) ?? DEFAULT_PROJECT_GROUP_ICON} size={ICON_SIZE} strokeWidth={ICON_STROKE_WIDTH} emojiScale={EMOJI_SCALE} class="shrink-0" />
-  {:else if row.result.kind === "project"}
-    <ProjectIcon name={projectIcons.get(row.result.id) ?? DEFAULT_PROJECT_ICON} size={ICON_SIZE} strokeWidth={ICON_STROKE_WIDTH} emojiScale={EMOJI_SCALE} class="shrink-0" />
   {:else if row.result.kind === "channel"}
     <Hash size={ICON_SIZE} strokeWidth={ICON_STROKE_WIDTH} class="shrink-0" />
-  {:else if row.result.kind === "folder"}
-    <Folder size={ICON_SIZE} strokeWidth={ICON_STROKE_WIDTH} class="shrink-0" />
+  {:else if row.result.kind === "database"}
+    <Database size={ICON_SIZE} strokeWidth={ICON_STROKE_WIDTH} class="shrink-0" />
   {:else}
     {@const icon = pageIcons.get(row.result.id)}
     {#if icon}
@@ -364,6 +287,12 @@
       <FileText size={ICON_SIZE} strokeWidth={ICON_STROKE_WIDTH} class="shrink-0" />
     {/if}
   {/if}
+{/snippet}
+
+{#snippet highlighted(text: string, ranges: readonly (readonly [number, number])[], matchClass: string)}
+  {#each highlightSegments(text, ranges) as segment, part (part)}
+    {#if segment.match}<span class={matchClass}>{segment.text}</span>{:else}{segment.text}{/if}
+  {/each}
 {/snippet}
 
 <div
@@ -375,27 +304,37 @@
   onfocusout={handleFocusOut}
 >
   <Search size={ICON_SIZE} strokeWidth={ICON_STROKE_WIDTH} class="shrink-0 opacity-60" aria-hidden="true" />
-  <input
-    bind:this={input}
-    type="text"
-    value={draft.query}
-    oninput={(event) => controller.setQuery(event.currentTarget.value)}
-    onkeydown={handleKeydown}
-    placeholder={t("titleBar.search.placeholder")}
-    role="combobox"
-    aria-label={t("titleBar.search.label")}
-    aria-expanded={focused}
-    aria-controls={listId}
-    aria-autocomplete="list"
-    aria-activedescendant={draft.highlight >= 0 && draft.highlight < draft.rows.length ? rowId(draft.highlight) : undefined}
-    autocomplete="off"
-    spellcheck="false"
-    class="field-bare min-w-0 flex-1 text-sm"
-  />
+  <div class="relative flex min-w-0 flex-1 items-center">
+    <input
+      bind:this={input}
+      type="text"
+      value={draft.query}
+      oninput={(event) => controller.setQuery(event.currentTarget.value)}
+      onkeydown={handleKeydown}
+      oncompositionstart={() => (composing = true)}
+      oncompositionend={() => (composing = false)}
+      placeholder={t("titleBar.search.placeholder")}
+      role="combobox"
+      aria-label={t("titleBar.search.label")}
+      aria-expanded={focused}
+      aria-controls={listId}
+      aria-autocomplete="both"
+      aria-activedescendant={draft.highlight >= 0 && draft.highlight < draft.rows.length ? rowId(draft.highlight) : undefined}
+      autocomplete="off"
+      spellcheck="false"
+      class="field-bare min-w-0 flex-1 text-sm"
+    />
+    {#if focused && completion}
+      <!-- The typed text, kept invisible, pushes the completion to where the caret ends. -->
+      <div class="pointer-events-none absolute inset-0 flex items-center overflow-hidden whitespace-pre text-sm" aria-hidden="true">
+        <span class="invisible">{draft.query}</span><span class="text-muted-foreground">{completion}</span>
+      </div>
+    {/if}
+  </div>
 </div>
 
-{#if focused}
-<!-- Wider than the shared floating widths, so a deep place shows its title and path on one line. -->
+{#if focused && !emptyList}
+<!-- Wider than the shared floating widths, so a deep place shows its title and route on one line. -->
 <div
   bind:this={listElement}
   use:portal
@@ -403,32 +342,6 @@
   class="surface-floating fixed z-90 flex w-[min(36rem,100vw_-_1rem)] flex-col overflow-hidden"
   data-app-floating-surface
 >
-  {#if draft.scopes.length > 0}
-    <nav class="flex min-w-0 shrink-0 items-center gap-1 truncate px-3 pt-2 text-panel-detail text-muted-foreground" aria-label={t("titleBar.search.scopePath")}>
-      <button
-        type="button"
-        tabindex="-1"
-        class="shrink-0 hover:text-popover-foreground"
-        onmousedown={(event) => event.preventDefault()}
-        onclick={() => controller.scopeTo(0)}
-      >{t("titleBar.search.allPlaces")}</button>
-      {#each draft.scopes as scope, depth (scope.key)}
-        <span aria-hidden="true">/</span>
-        {#if depth === draft.scopes.length - 1}
-          <span class="truncate font-medium text-popover-foreground" aria-current="location">{scope.title}</span>
-        {:else}
-          <button
-            type="button"
-            tabindex="-1"
-            class="truncate hover:text-popover-foreground"
-            onmousedown={(event) => event.preventDefault()}
-            onclick={() => controller.scopeTo(depth + 1)}
-          >{scope.title}</button>
-        {/if}
-      {/each}
-    </nav>
-  {/if}
-
   <div
     id={listId}
     class="surface-floating-body flex min-h-0 flex-1 flex-col overflow-y-auto overflow-x-hidden"
@@ -439,7 +352,7 @@
     {#if opening.type === "failed"}
       <Notice
         class="px-3 py-2"
-        message={userErrorMessage(opening.error, openFailedMessage)}
+        message={userErrorMessage(opening.error, t("titleBar.search.openFailed", failedRow ? rowLabel(failedRow) : ""))}
         copy={technicalErrorDetail(opening.error) ?? undefined}
         onRetry={failedRow === null ? undefined : () => controller.retryOpen()}
         onDismiss={() => controller.dismissOpenFailure()}
@@ -454,7 +367,7 @@
       />
     {:else if !draft.answered}
       <Loading layout="rows" rows={3} label={t("common.loading")} />
-    {:else if draft.rows.length === 0}
+    {:else if draft.rows.length === 0 && !browsing}
       <p class="px-2 py-1.5 text-panel-detail text-muted-foreground">{t("titleBar.search.noResults")}</p>
     {/if}
     {#if draft.answered && !draft.failure}
@@ -462,11 +375,7 @@
         {#if browsing && index === firstTabRow}
           {#if index > 0}<div role="separator" class="menu-separator"></div>{/if}
           <p class="menu-label">{t("titleBar.tab.openTabs")}</p>
-        {:else if row.type === "create" && index > 0}
-          <div role="separator" class="menu-separator"></div>
         {/if}
-        {@const label = rowLabel(row)}
-        {@const digit = numbered && index < SEARCH_TAB_DIGIT_PICKS ? String(index + 1) : null}
         {@const place = row.type === "place" ? row.result : null}
         <!-- The field owns the keys and points at the highlighted option, as a combobox does. -->
         <!-- svelte-ignore a11y_click_events_have_key_events -->
@@ -474,7 +383,6 @@
           id={rowId(index)}
           role="option"
           aria-selected={index === draft.highlight}
-          aria-keyshortcuts={digit ?? undefined}
           tabindex="-1"
           class={cn("menu-item", place?.dimmed && "opacity-60")}
           data-highlighted={index === draft.highlight || undefined}
@@ -483,42 +391,33 @@
           onclick={() => controller.pick(index)}
         >
           {@render rowIcon(row)}
-          <span class="min-w-0 flex-1 truncate">
-            {#if place}
-              {#each highlightSegments(place.title, place.highlights) as segment, part (part)}
-                {#if segment.match}<span class="font-semibold text-popover-foreground">{segment.text}</span>{:else}{segment.text}{/if}
-              {/each}
-              {#if place.path.length > 0}
-                <span class="ml-1.5 text-panel-detail text-muted-foreground">{place.path.join(" / ")}</span>
-              {/if}
+          {#if place}
+            <span class="max-w-3/5 shrink-0 truncate">
+              {@render highlighted(place.title, place.highlights, "font-semibold text-popover-foreground")}
+            </span>
+            {#if place.route.length > 0}
+              <span
+                class="min-w-0 flex-1 truncate"
+                title={routeLabel(place.route)}
+              >
+                <span class="rounded-sm bg-primary/10 px-1.5 py-px text-panel-detail text-primary">
+                  {#each place.route as segment, depth (segment.key)}
+                    {#if depth > 0}<span class="opacity-60"> / </span>{/if}
+                    {@render highlighted(segment.title, segment.highlights, "font-semibold")}
+                  {/each}
+                </span>
+              </span>
             {:else}
-              {label}
+              <span class="flex-1"></span>
             {/if}
-          </span>
+          {:else}
+            <span class="min-w-0 flex-1 truncate">{rowLabel(row)}</span>
+          {/if}
           {#if opening.type === "opening" && opening.key === row.key}
             <Loading layout="inline" label={t("common.loading")} />
           {/if}
-          {#if digit !== null}
-            <span class="shrink-0 text-panel-detail text-muted-foreground tabular-nums">{t("common.pressKey", digit)}</span>
-          {/if}
           {#if row.type === "tab" && row.tabId === tabs.activeTabId}
             <Check class="size-3.5 shrink-0" aria-hidden="true" />
-          {/if}
-          {#if place?.hasChildren}
-            <button
-              type="button"
-              tabindex="-1"
-              class="flex size-4 shrink-0 items-center justify-center rounded-sm text-popover-foreground/60 hover:text-popover-foreground"
-              aria-label={t("titleBar.search.showInside", label)}
-              title={t("titleBar.search.showInside", label)}
-              onmousedown={(event) => event.preventDefault()}
-              onclick={(event) => {
-                event.stopPropagation();
-                controller.scopeIn(index);
-              }}
-            >
-              <ChevronRight size={ICON_SIZE} strokeWidth={ICON_STROKE_WIDTH} />
-            </button>
           {/if}
         </div>
       {/each}

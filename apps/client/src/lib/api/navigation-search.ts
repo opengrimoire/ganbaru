@@ -1,17 +1,25 @@
 import { invoke } from "@tauri-apps/api/core";
 import { ensureDbUrl } from "$lib/api/db";
 
-/** Kinds of places the search tab finds. Notes folders and pages come from the vault database, the rest from the client. */
-export const SEARCH_PLACE_KINDS = ["kind", "group", "project", "channel", "folder", "page"] as const;
+/**
+ * Kinds of places the search index holds. Groups, projects, project views, and channels come from the client; Notes
+ * folders, pages, and databases come from the vault database.
+ */
+export const SEARCH_PLACE_KINDS = ["group", "project", "view", "channel", "folder", "page", "database"] as const;
 export type SearchPlaceKind = (typeof SEARCH_PLACE_KINDS)[number];
+
+/** Project views that host other places: Notes pages hang from a project's Notes view, channels from its Chat view. */
+export type SearchHostedView = "notes" | "chat";
 
 /** A place the client lists from its own stores, already filtered to what the sidebar shows. */
 export interface SearchClientPlace {
-  kind: Extract<SearchPlaceKind, "kind" | "group" | "project" | "channel">;
+  kind: Extract<SearchPlaceKind, "group" | "project" | "view" | "channel">;
   id: string;
   title: string;
-  /** Key of the place that holds it, such as `group:{id}` for a project or `project:{id}` for a channel. */
+  /** Key of the place that holds it, such as `group:{id}` for a project or `view:{id}` for a channel. */
   parent: string | null;
+  /** Which places a project view hosts, for views only. */
+  hosts: SearchHostedView | null;
   /** Archived or inactive places rank below the others. */
   dimmed: boolean;
 }
@@ -24,31 +32,36 @@ export interface SearchPlaceWeight {
 
 export interface SearchQuery {
   query: string;
-  /** Key of the place to search inside, or null for every place. */
-  scope: string | null;
   /** Places the person picked before for this typed text. */
   boosts: readonly SearchPlaceWeight[];
   limit?: number;
 }
 
+/** One place on the route to a result. */
+export interface SearchRouteSegment {
+  key: string;
+  kind: SearchPlaceKind;
+  title: string;
+  /** UTF-16 ranges of the title that the query matched. */
+  highlights: Array<readonly [number, number]>;
+}
+
+/** A place a tab can land on: a project view, a channel, a Notes page, or a Notes database. */
 export interface SearchResult {
   key: string;
   kind: SearchPlaceKind;
   id: string;
   title: string;
-  /** Titles of the places above it, outermost first, below the scope. */
-  path: string[];
+  /** The places that hold it, outermost first. */
+  route: SearchRouteSegment[];
   projectId: string | null;
   /** UTF-16 ranges of the title that the query matched. */
   highlights: Array<readonly [number, number]>;
   dimmed: boolean;
-  hasChildren: boolean;
 }
 
 export interface SearchResults {
   results: SearchResult[];
-  /** The scope is not in the index anymore. */
-  scopeMissing: boolean;
 }
 
 /** Build the key the search index gives a place. */
@@ -102,24 +115,34 @@ function parseRange(value: unknown): readonly [number, number] {
   return [start as number, end as number];
 }
 
+function parseHighlights(value: unknown): Array<readonly [number, number]> {
+  if (!Array.isArray(value)) throw new Error("Invalid search highlights");
+  return value.map(parseRange);
+}
+
+function parseSegment(value: unknown): SearchRouteSegment {
+  if (!isRecord(value)) throw new Error("Invalid search route");
+  const { key, kind, title, highlights } = value;
+  if (typeof key !== "string" || !isPlaceKind(kind) || typeof title !== "string") {
+    throw new Error("Invalid search route");
+  }
+  return { key, kind, title, highlights: parseHighlights(highlights) };
+}
+
 function parseResult(value: unknown): SearchResult {
   if (!isRecord(value)) throw new Error("Invalid search result");
-  const { key, kind, id, title, path, projectId, highlights, dimmed, hasChildren } = value;
+  const { key, kind, id, title, route, projectId, highlights, dimmed } = value;
   if (typeof key !== "string" || !isPlaceKind(kind) || typeof id !== "string" || typeof title !== "string"
-    || !Array.isArray(path) || !path.every((entry) => typeof entry === "string")
-    || (projectId !== null && typeof projectId !== "string") || !Array.isArray(highlights)
-    || typeof dimmed !== "boolean" || typeof hasChildren !== "boolean") {
+    || !Array.isArray(route) || (projectId !== null && typeof projectId !== "string") || typeof dimmed !== "boolean") {
     throw new Error("Invalid search result");
   }
   return {
-    key, kind, id, title, path: path as string[], projectId, highlights: highlights.map(parseRange), dimmed, hasChildren,
+    key, kind, id, title, route: route.map(parseSegment), projectId, highlights: parseHighlights(highlights), dimmed,
   };
 }
 
 /** Validate the search command's response. */
 export function parseSearchResults(value: unknown): SearchResults {
-  if (!isRecord(value) || !Array.isArray(value.results) || typeof value.scopeMissing !== "boolean") {
-    throw new Error("Invalid search results");
-  }
-  return { results: value.results.map(parseResult), scopeMissing: value.scopeMissing };
+  if (!isRecord(value) || !Array.isArray(value.results)) throw new Error("Invalid search results");
+  return { results: value.results.map(parseResult) };
 }

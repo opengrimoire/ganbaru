@@ -3,7 +3,7 @@ import type { SearchClientPlace, SearchResults } from "$lib/api/navigation-searc
 import { SearchSession, type SearchSessionApi } from "./session";
 
 const MISSING = new Error("navigation search session not found");
-const EMPTY: SearchResults = { results: [], scopeMissing: false };
+const EMPTY: SearchResults = { results: [] };
 
 function fakeApi() {
   let resolveOpen: (() => void) | null = null;
@@ -30,8 +30,8 @@ describe("search sessions", () => {
     const { api, holdOpen } = fakeApi();
     const release = holdOpen();
     const search = session(api);
-    const first = search.search({ query: "a", scope: null, boosts: [] });
-    const second = search.search({ query: "ab", scope: null, boosts: [] });
+    const first = search.search({ query: "a", boosts: [] });
+    const second = search.search({ query: "ab", boosts: [] });
     release();
     await Promise.all([first, second]);
     expect(api.open).toHaveBeenCalledTimes(1);
@@ -42,7 +42,7 @@ describe("search sessions", () => {
   it("reopens a session the backend evicted and searches again", async () => {
     const { api } = fakeApi();
     api.query.mockRejectedValueOnce(MISSING);
-    const results = await session(api).search({ query: "a", scope: null, boosts: [] });
+    const results = await session(api).search({ query: "a", boosts: [] });
     expect(results).toBe(EMPTY);
     expect(api.open).toHaveBeenCalledTimes(2);
     expect(api.query).toHaveBeenCalledTimes(2);
@@ -52,8 +52,8 @@ describe("search sessions", () => {
     const { api } = fakeApi();
     api.open.mockRejectedValueOnce(new Error("disk"));
     const search = session(api);
-    await expect(search.search({ query: "a", scope: null, boosts: [] })).rejects.toThrow("disk");
-    await expect(search.search({ query: "a", scope: null, boosts: [] })).resolves.toBe(EMPTY);
+    await expect(search.search({ query: "a", boosts: [] })).rejects.toThrow("disk");
+    await expect(search.search({ query: "a", boosts: [] })).resolves.toBe(EMPTY);
     expect(api.open).toHaveBeenCalledTimes(2);
   });
 
@@ -73,14 +73,14 @@ describe("search sessions", () => {
     const places: SearchClientPlace[] = [];
     const search = session(api, places);
     const prepared = search.prepare();
-    places.push({ kind: "project", id: "p1", title: "Late", parent: null, dimmed: false });
+    places.push({ kind: "project", id: "p1", title: "Late", parent: null, hosts: null, dimmed: false });
     await search.updatePlaces();
     expect(api.update).not.toHaveBeenCalled();
     release();
     await prepared;
     expect(api.update).toHaveBeenCalledTimes(1);
     expect(api.update.mock.calls[0]?.[1]).toHaveLength(1);
-    await search.search({ query: "late", scope: null, boosts: [] });
+    await search.search({ query: "late", boosts: [] });
     expect(api.update).toHaveBeenCalledTimes(1);
   });
 
@@ -99,6 +99,6 @@ describe("search sessions", () => {
     release();
     await prepared;
     expect(api.close).toHaveBeenCalledTimes(2);
-    await expect(opening.search({ query: "a", scope: null, boosts: [] })).rejects.toThrow("search session closed");
+    await expect(opening.search({ query: "a", boosts: [] })).rejects.toThrow("search session closed");
   });
 });

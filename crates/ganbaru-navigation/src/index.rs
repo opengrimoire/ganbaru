@@ -1,12 +1,14 @@
 //! An immutable index of every place one search session can find, and the search over it.
 //!
-//! Ranking adds four signals: how well the query matches the place's title and the titles above it, how often and how
-//! recently the place was used (frecency), what the person picked before for the same typed text, and small priors by
-//! kind. Archived or inactive places and deeply nested ones rank a little lower.
+//! Only places a tab can land on are results: project views, Chat channels, and Notes pages and databases. Groups,
+//! projects, folders, and the pages above a subpage form each result's route, and a query may name a result through
+//! its route as well as its title. Ranking adds four signals: how well the query matches the title and the route, how
+//! often and how recently the place was used (frecency), what the person picked before for the same typed text, and
+//! small priors by kind. Archived or inactive places and deeply nested ones rank a little lower.
 
 use crate::fold::{FoldedText, fold_tokens};
 use crate::matcher::match_token;
-use crate::places::{ClientPlace, NotesPlaces, PlaceKey, PlaceKind, PlaceWeight};
+use crate::places::{ClientPlace, HostedView, NotesPlaces, PlaceKey, PlaceKind, PlaceWeight};
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
@@ -22,8 +24,10 @@ const MAX_DEPTH: usize = 64;
 pub const DEFAULT_RESULT_LIMIT: usize = 30;
 pub const MAX_RESULT_LIMIT: usize = 200;
 
-/// A token matched only in a title above the place counts this much of a title match.
-const PATH_MATCH_WEIGHT: f64 = 0.45;
+/// A token matched only in the route counts this much of a title match.
+const ROUTE_MATCH_WEIGHT: f64 = 0.45;
+/// Each step further up the route takes this much off a route match, so the nearest holder wins.
+const ROUTE_DISTANCE_PENALTY: f64 = 0.02;
 const RELEVANCE_WEIGHT: f64 = 10.0;
 /// The title is the whole query.
 const EXACT_TITLE_BONUS: f64 = 4.0;
@@ -39,14 +43,22 @@ const DEPTH_PENALTY: f64 = 0.08;
 #[serde(rename_all = "camelCase")]
 pub struct SearchRequest {
     pub query: String,
-    /// Key of the place to search inside; results are the places below it.
-    #[serde(default)]
-    pub scope: Option<String>,
     /// Places the person picked before for this typed text, with how strongly.
     #[serde(default)]
     pub boosts: Vec<PlaceWeight>,
     #[serde(default)]
     pub limit: Option<usize>,
+}
+
+/// One place on the route to a result.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RouteSegment {
+    pub key: String,
+    pub kind: PlaceKind,
+    pub title: String,
+    /// UTF-16 ranges of the title that the query matched.
+    pub highlights: Vec<[u32; 2]>,
 }
 
 /// One place a search found.
@@ -57,14 +69,13 @@ pub struct SearchResult {
     pub kind: PlaceKind,
     pub id: String,
     pub title: String,
-    /// Titles of the places above it, outermost first, stopping below the scope.
-    pub path: Vec<String>,
-    /// The project it belongs to, itself for a project.
+    /// The places that hold it, outermost first.
+    pub route: Vec<RouteSegment>,
+    /// The project it belongs to.
     pub project_id: Option<String>,
     /// UTF-16 ranges of the title that the query matched.
     pub highlights: Vec<[u32; 2]>,
     pub dimmed: bool,
-    pub has_children: bool,
 }
 
 /// What a search returns.
@@ -72,8 +83,6 @@ pub struct SearchResult {
 #[serde(rename_all = "camelCase")]
 pub struct SearchResults {
     pub results: Vec<SearchResult>,
-    /// The requested scope is not in the index anymore.
-    pub scope_missing: bool,
 }
 
 #[derive(Debug)]
@@ -88,7 +97,6 @@ struct IndexedPlace {
     depth: usize,
     dimmed: bool,
     frecency: f64,
-    child_count: usize,
 }
 
 /// Every place one session can find, with parents resolved and frecency attached.
@@ -107,16 +115,36 @@ struct PendingPlace {
     parents: Vec<PlaceKey>,
 }
 
+/// Where a token matched a result: its own title, or the route place at this index, with the score it earned.
+struct TokenHit {
+    place: usize,
+    score: f64,
+}
+
 impl NavigationIndex {
     /// Build the index. Notes places of a project the client did not list stay out, so the search shows only what the
-    /// person can reach in the sidebar; a subpage whose parent page is missing hangs from its folder or project.
+    /// person can reach in the sidebar. A project's Notes places hang from its Notes view when it has one, a subpage
+    /// whose parent page is missing hangs from its folder or project, and a database whose page is missing stays out.
     pub fn build(client: &[ClientPlace], notes: &NotesPlaces, frecency: &[PlaceWeight]) -> Self {
-        let mut pending: Vec<PendingPlace> =
-            Vec::with_capacity(client.len() + notes.folders.len() + notes.pages.len());
+        let mut pending: Vec<PendingPlace> = Vec::with_capacity(
+            client.len() + notes.folders.len() + notes.pages.len() + notes.databases.len(),
+        );
+        let mut notes_views: HashMap<&str, PlaceKey> = HashMap::new();
         for place in client
             .iter()
             .filter(|place| place.kind.is_client_supplied())
         {
+            if place.kind == PlaceKind::View
+                && place.hosts == Some(HostedView::Notes)
+                && let Some(project) = place
+                    .parent
+                    .as_deref()
+                    .and_then(|key| key.strip_prefix("project:"))
+            {
+                notes_views
+                    .entry(project)
+                    .or_insert_with(|| PlaceKey::new(PlaceKind::View, &place.id));
+            }
             pending.push(PendingPlace {
                 kind: place.kind,
                 id: place.id.clone(),
@@ -137,24 +165,29 @@ impl NavigationIndex {
         let listed = |project_id: &Option<String>| {
             project_id.as_deref().is_none_or(|id| projects.contains(id))
         };
+        let project_parents = |project_id: Option<&str>| -> Vec<PlaceKey> {
+            let Some(id) = project_id else {
+                return Vec::new();
+            };
+            notes_views
+                .get(id)
+                .cloned()
+                .into_iter()
+                .chain(std::iter::once(PlaceKey::new(PlaceKind::Project, id)))
+                .collect()
+        };
         for folder in notes
             .folders
             .iter()
             .filter(|folder| listed(&folder.project_id))
         {
-            let mut parents = Vec::with_capacity(2);
-            parents.extend(
-                folder
-                    .parent_folder_id
-                    .as_deref()
-                    .map(|id| PlaceKey::new(PlaceKind::Folder, id)),
-            );
-            parents.extend(
-                folder
-                    .project_id
-                    .as_deref()
-                    .map(|id| PlaceKey::new(PlaceKind::Project, id)),
-            );
+            let mut parents: Vec<PlaceKey> = folder
+                .parent_folder_id
+                .as_deref()
+                .map(|id| PlaceKey::new(PlaceKind::Folder, id))
+                .into_iter()
+                .collect();
+            parents.extend(project_parents(folder.project_id.as_deref()));
             pending.push(PendingPlace {
                 kind: PlaceKind::Folder,
                 id: folder.id.clone(),
@@ -163,8 +196,9 @@ impl NavigationIndex {
                 parents,
             });
         }
+        let mut page_ids: HashSet<&str> = HashSet::new();
         for page in notes.pages.iter().filter(|page| listed(&page.project_id)) {
-            let mut parents = Vec::with_capacity(3);
+            let mut parents = Vec::with_capacity(4);
             parents.extend(
                 page.parent_page_id
                     .as_deref()
@@ -175,17 +209,27 @@ impl NavigationIndex {
                     .as_deref()
                     .map(|id| PlaceKey::new(PlaceKind::Folder, id)),
             );
-            parents.extend(
-                page.project_id
-                    .as_deref()
-                    .map(|id| PlaceKey::new(PlaceKind::Project, id)),
-            );
+            parents.extend(project_parents(page.project_id.as_deref()));
+            page_ids.insert(page.id.as_str());
             pending.push(PendingPlace {
                 kind: PlaceKind::Page,
                 id: page.id.clone(),
                 title: page.title.clone(),
                 dimmed: false,
                 parents,
+            });
+        }
+        for database in notes
+            .databases
+            .iter()
+            .filter(|database| page_ids.contains(database.page_id.as_str()))
+        {
+            pending.push(PendingPlace {
+                kind: PlaceKind::Database,
+                id: database.id.clone(),
+                title: database.title.clone(),
+                dimmed: false,
+                parents: vec![PlaceKey::new(PlaceKind::Page, &database.page_id)],
             });
         }
         let weights: HashMap<&str, f64> = frecency
@@ -217,7 +261,6 @@ impl NavigationIndex {
                 project: None,
                 depth: 0,
                 dimmed: place.dimmed,
-                child_count: 0,
             });
         }
         for (position, keys) in parent_keys.iter().enumerate() {
@@ -230,21 +273,23 @@ impl NavigationIndex {
         for position in 0..index.places.len() {
             let mut depth = 0;
             let mut project = None;
+            let mut dimmed = false;
             let mut cursor = Some(position);
             while let Some(current) = cursor {
-                if index.places[current].kind == PlaceKind::Project && project.is_none() {
+                let place = &index.places[current];
+                if place.kind == PlaceKind::Project && project.is_none() {
                     project = Some(current);
                 }
-                cursor = index.places[current].parent;
+                dimmed |= place.dimmed;
+                cursor = place.parent;
                 if cursor.is_some() {
                     depth += 1;
                 }
             }
-            index.places[position].depth = depth;
-            index.places[position].project = project;
-            if let Some(parent) = index.places[position].parent {
-                index.places[parent].child_count += 1;
-            }
+            let place = &mut index.places[position];
+            place.depth = depth;
+            place.project = project;
+            place.dimmed = dimmed;
         }
         index
     }
@@ -274,24 +319,12 @@ impl NavigationIndex {
         self.places.is_empty()
     }
 
-    /// Run a search.
+    /// Run a search. An empty query lists the places used most.
     pub fn search(&self, request: &SearchRequest) -> SearchResults {
         let limit = request
             .limit
             .unwrap_or(DEFAULT_RESULT_LIMIT)
             .clamp(1, MAX_RESULT_LIMIT);
-        let scope = match request.scope.as_deref() {
-            Some(key) => match self.by_key.get(&PlaceKey::from_raw(key)) {
-                Some(&position) => Some(position),
-                None => {
-                    return SearchResults {
-                        results: Vec::new(),
-                        scope_missing: true,
-                    };
-                }
-            },
-            None => None,
-        };
         let boosts: HashMap<&str, f64> = request
             .boosts
             .iter()
@@ -299,74 +332,50 @@ impl NavigationIndex {
             .map(|entry| (entry.key.as_str(), entry.weight))
             .collect();
         let tokens = fold_tokens(&request.query, MAX_QUERY_CHARS, MAX_QUERY_TOKENS);
-        let ranked = if tokens.is_empty() {
-            match scope {
-                Some(scope) => self.children(scope, limit),
-                None => self.recent(&boosts, limit),
-            }
-        } else {
-            self.matches(&tokens, scope, &boosts, limit)
-        };
-        SearchResults {
-            results: ranked
+        let results = if tokens.is_empty() {
+            self.recent(&boosts, limit)
                 .into_iter()
-                .map(|(position, title_positions)| self.result(position, scope, &title_positions))
-                .collect(),
-            scope_missing: false,
-        }
+                .map(|position| self.result(position, &[]))
+                .collect()
+        } else {
+            self.matches(&tokens, &boosts, limit)
+                .into_iter()
+                .map(|position| {
+                    let hits = self.token_hits(position, &tokens);
+                    self.result(position, &self.hit_positions(&tokens, &hits))
+                })
+                .collect()
+        };
+        SearchResults { results }
     }
 
-    /// The most used places, for an empty query outside any scope.
-    fn recent(&self, boosts: &HashMap<&str, f64>, limit: usize) -> Vec<(usize, Vec<usize>)> {
-        let mut scored: Vec<(usize, f64)> = self
-            .places
+    fn destinations(&self) -> impl Iterator<Item = (usize, &IndexedPlace)> {
+        self.places
             .iter()
             .enumerate()
+            .filter(|(_, place)| place.kind.is_destination())
+    }
+
+    /// The most used places, for an empty query.
+    fn recent(&self, boosts: &HashMap<&str, f64>, limit: usize) -> Vec<usize> {
+        let mut scored: Vec<(usize, f64)> = self
+            .destinations()
             .filter_map(|(position, place)| {
                 let weight =
                     place.frecency + boosts.get(place.key.as_str()).copied().unwrap_or(0.0);
                 (weight > 0.0).then_some((position, weight))
             })
             .collect();
-        self.keep_best(&mut scored, limit);
-        scored
-            .into_iter()
-            .map(|(position, _)| (position, Vec::new()))
-            .collect()
-    }
-
-    /// The places directly inside a scope, for an empty query: groups, projects, folders, pages, then channels, each by
-    /// title, so their numbers stay put while browsing.
-    fn children(&self, scope: usize, limit: usize) -> Vec<(usize, Vec<usize>)> {
-        let mut children: Vec<usize> = self
-            .places
-            .iter()
-            .enumerate()
-            .filter(|(_, place)| place.parent == Some(scope))
-            .map(|(position, _)| position)
-            .collect();
-        children.sort_by(|&left, &right| {
-            let (left, right) = (&self.places[left], &self.places[right]);
-            browse_rank(left.kind)
-                .cmp(&browse_rank(right.kind))
-                .then(left.dimmed.cmp(&right.dimmed))
-                .then_with(|| left.folded.chars().cmp(right.folded.chars()))
-                .then_with(|| left.key.cmp(&right.key))
-        });
-        children.truncate(limit);
-        children
-            .into_iter()
-            .map(|position| (position, Vec::new()))
-            .collect()
+        Self::keep_best(&mut scored, limit);
+        scored.into_iter().map(|(position, _)| position).collect()
     }
 
     fn matches(
         &self,
         tokens: &[Vec<char>],
-        scope: Option<usize>,
         boosts: &HashMap<&str, f64>,
         limit: usize,
-    ) -> Vec<(usize, Vec<usize>)> {
+    ) -> Vec<usize> {
         let title_scores: Vec<Vec<Option<f64>>> = tokens
             .iter()
             .map(|token| {
@@ -378,11 +387,8 @@ impl NavigationIndex {
             .collect();
         let phrase: Vec<char> = join_tokens(tokens);
         let mut scored: Vec<(usize, f64)> = Vec::new();
-        for (position, place) in self.places.iter().enumerate() {
-            if scope.is_some_and(|scope| !self.is_below(position, scope)) {
-                continue;
-            }
-            let Some(relevance) = self.relevance(position, scope, &title_scores) else {
+        for (position, place) in self.destinations() {
+            let Some(relevance) = self.relevance(position, &title_scores) else {
                 continue;
             };
             let mut rank = relevance * RELEVANCE_WEIGHT;
@@ -406,68 +412,93 @@ impl NavigationIndex {
             rank -= DEPTH_PENALTY * place.depth as f64;
             scored.push((position, rank));
         }
-        self.keep_best(&mut scored, limit);
-        scored
-            .into_iter()
-            .map(|(position, _)| (position, self.title_positions(position, tokens)))
-            .collect()
+        Self::keep_best(&mut scored, limit);
+        scored.into_iter().map(|(position, _)| position).collect()
     }
 
-    /// The mean token score of a place, with tokens found only above it weighted down; `None` unless every token
-    /// matches somewhere and at least one matches its own title.
-    fn relevance(
-        &self,
-        position: usize,
-        scope: Option<usize>,
-        title_scores: &[Vec<Option<f64>>],
-    ) -> Option<f64> {
+    /// The mean token score of a place, with tokens found only in its route weighted down by how far up they matched;
+    /// `None` unless every token matches the title or the route.
+    fn relevance(&self, position: usize, title_scores: &[Vec<Option<f64>>]) -> Option<f64> {
         let mut total = 0.0;
-        let mut in_title = false;
         for scores in title_scores {
             if let Some(score) = scores[position] {
                 total += score;
-                in_title = true;
                 continue;
             }
-            let mut best: Option<f64> = None;
-            let mut cursor = self.places[position].parent;
-            while let Some(current) = cursor {
-                if Some(current) == scope {
-                    break;
-                }
-                if let Some(score) = scores[current] {
-                    best = Some(best.map_or(score, |value: f64| value.max(score)));
-                }
-                cursor = self.places[current].parent;
-            }
-            total += best? * PATH_MATCH_WEIGHT;
+            total += self
+                .ancestors(position)
+                .enumerate()
+                .filter_map(|(distance, ancestor)| {
+                    scores[ancestor].map(|score| {
+                        score * ROUTE_MATCH_WEIGHT - ROUTE_DISTANCE_PENALTY * distance as f64
+                    })
+                })
+                .max_by(f64::total_cmp)?;
         }
-        in_title.then(|| total / title_scores.len() as f64)
+        Some(total / title_scores.len() as f64)
     }
 
-    fn is_below(&self, position: usize, scope: usize) -> bool {
-        let mut cursor = self.places[position].parent;
-        while let Some(current) = cursor {
-            if current == scope {
-                return true;
-            }
-            cursor = self.places[current].parent;
-        }
-        false
+    /// The places above `position`, nearest first.
+    fn ancestors(&self, position: usize) -> impl Iterator<Item = usize> + '_ {
+        std::iter::successors(self.places[position].parent, |&current| {
+            self.places[current].parent
+        })
     }
 
-    /// Keep the `limit` highest scores, best first; ties go to the shorter title, then the title, then the key.
-    fn keep_best(&self, scored: &mut Vec<(usize, f64)>, limit: usize) {
-        let compare = |left: &(usize, f64), right: &(usize, f64)| -> Ordering {
-            right.1.total_cmp(&left.1).then_with(|| {
-                let (left, right) = (&self.places[left.0], &self.places[right.0]);
-                left.folded
-                    .chars()
-                    .len()
-                    .cmp(&right.folded.chars().len())
-                    .then_with(|| left.folded.chars().cmp(right.folded.chars()))
-                    .then_with(|| left.key.cmp(&right.key))
+    /// Where each token matched: the title when it can, otherwise the nearest route place that scores best.
+    fn token_hits(&self, position: usize, tokens: &[Vec<char>]) -> Vec<Option<TokenHit>> {
+        tokens
+            .iter()
+            .map(|token| {
+                if let Some(found) = match_token(token, &self.places[position].folded) {
+                    return Some(TokenHit {
+                        place: position,
+                        score: found.score,
+                    });
+                }
+                self.ancestors(position)
+                    .enumerate()
+                    .filter_map(|(distance, ancestor)| {
+                        match_token(token, &self.places[ancestor].folded).map(|found| TokenHit {
+                            place: ancestor,
+                            score: found.score - ROUTE_DISTANCE_PENALTY * distance as f64,
+                        })
+                    })
+                    .max_by(|left, right| left.score.total_cmp(&right.score))
             })
+            .collect()
+    }
+
+    /// The folded positions each place matched, keyed by place.
+    fn hit_positions(
+        &self,
+        tokens: &[Vec<char>],
+        hits: &[Option<TokenHit>],
+    ) -> Vec<(usize, Vec<usize>)> {
+        let mut positions: Vec<(usize, Vec<usize>)> = Vec::new();
+        for (token, hit) in tokens.iter().zip(hits) {
+            let Some(hit) = hit else {
+                continue;
+            };
+            let Some(found) = match_token(token, &self.places[hit.place].folded) else {
+                continue;
+            };
+            match positions.iter_mut().find(|(place, _)| *place == hit.place) {
+                Some((_, existing)) => existing.extend(found.positions),
+                None => positions.push((hit.place, found.positions)),
+            }
+        }
+        for (_, list) in &mut positions {
+            list.sort_unstable();
+            list.dedup();
+        }
+        positions
+    }
+
+    /// Keep the `limit` highest scores, best first; ties keep the order the places came in, which is the sidebar order.
+    fn keep_best(scored: &mut Vec<(usize, f64)>, limit: usize) {
+        let compare = |left: &(usize, f64), right: &(usize, f64)| -> Ordering {
+            right.1.total_cmp(&left.1).then(left.0.cmp(&right.0))
         };
         if scored.len() > limit {
             scored.select_nth_unstable_by(limit - 1, compare);
@@ -476,45 +507,38 @@ impl NavigationIndex {
         scored.sort_by(compare);
     }
 
-    fn title_positions(&self, position: usize, tokens: &[Vec<char>]) -> Vec<usize> {
-        let folded = &self.places[position].folded;
-        let mut positions: Vec<usize> = tokens
+    fn highlights(&self, place: usize, matched: &[(usize, Vec<usize>)]) -> Vec<[u32; 2]> {
+        matched
             .iter()
-            .filter_map(|token| match_token(token, folded))
-            .flat_map(|found| found.positions)
-            .collect();
-        positions.sort_unstable();
-        positions.dedup();
-        positions
+            .find(|(candidate, _)| *candidate == place)
+            .map(|(_, positions)| self.places[place].folded.source_ranges(positions))
+            .unwrap_or_default()
     }
 
-    fn result(
-        &self,
-        position: usize,
-        scope: Option<usize>,
-        title_positions: &[usize],
-    ) -> SearchResult {
+    fn result(&self, position: usize, matched: &[(usize, Vec<usize>)]) -> SearchResult {
         let place = &self.places[position];
-        let mut path = Vec::new();
-        let mut cursor = place.parent;
-        while let Some(current) = cursor {
-            if Some(current) == scope {
-                break;
-            }
-            path.push(self.places[current].title.clone());
-            cursor = self.places[current].parent;
-        }
-        path.reverse();
+        let mut route: Vec<RouteSegment> = self
+            .ancestors(position)
+            .map(|ancestor| {
+                let holder = &self.places[ancestor];
+                RouteSegment {
+                    key: holder.key.to_string(),
+                    kind: holder.kind,
+                    title: holder.title.clone(),
+                    highlights: self.highlights(ancestor, matched),
+                }
+            })
+            .collect();
+        route.reverse();
         SearchResult {
             key: place.key.to_string(),
             kind: place.kind,
             id: place.id.clone(),
             title: place.title.clone(),
-            path,
+            route,
             project_id: place.project.map(|project| self.places[project].id.clone()),
-            highlights: place.folded.source_ranges(title_positions),
+            highlights: self.highlights(position, matched),
             dimmed: place.dimmed,
-            has_children: place.child_count > 0,
         }
     }
 }
@@ -530,26 +554,13 @@ fn join_tokens(tokens: &[Vec<char>]) -> Vec<char> {
     phrase
 }
 
-fn browse_rank(kind: PlaceKind) -> u8 {
-    match kind {
-        PlaceKind::Kind => 0,
-        PlaceKind::Group => 1,
-        PlaceKind::Project => 2,
-        PlaceKind::Folder => 3,
-        PlaceKind::Page => 4,
-        PlaceKind::Channel => 5,
-    }
-}
-
-/// A small lead for broad places, so a few letters reach an app view or a project before a note with the same words.
+/// A small lead for views, so naming a project lists its views before every note inside it.
 fn kind_prior(kind: PlaceKind) -> f64 {
     match kind {
-        PlaceKind::Kind => 1.5,
-        PlaceKind::Group => 0.6,
-        PlaceKind::Project => 1.0,
-        PlaceKind::Channel => 0.3,
-        PlaceKind::Folder => 0.3,
-        PlaceKind::Page => 0.0,
+        PlaceKind::View => 1.0,
+        PlaceKind::Channel => 0.4,
+        PlaceKind::Database => 0.2,
+        PlaceKind::Group | PlaceKind::Project | PlaceKind::Folder | PlaceKind::Page => 0.0,
     }
 }
 

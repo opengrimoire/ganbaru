@@ -2,22 +2,17 @@ import type { SearchPlaceWeight, SearchResult, SearchResults, SearchQuery } from
 import {
   answerDraftSearch,
   browseRows,
-  createRows,
-  edgeDraftHighlight,
+  completeDraftQuery,
+  draftCompletion,
   failDraftSearch,
   moveDraftHighlight,
   openSearchDraft,
   pickDraftRow,
-  refreshDraftSearch,
-  rowHasChildren,
   placeRow,
+  refreshDraftSearch,
   retryDraftSearch,
-  scopeDraftIn,
-  scopeDraftOut,
-  scopeDraftTo,
   setDraftHighlight,
   setDraftQuery,
-  type SearchCreate,
   type SearchDraftRequest,
   type SearchDraftState,
   type SearchDraftStep,
@@ -32,8 +27,6 @@ export interface SearchDraftHost {
   search(request: SearchQuery): Promise<SearchResults>;
   /** Places picked before after typing text like this. */
   boosts(query: string): readonly SearchPlaceWeight[];
-  /** The app's kinds as results, listed before anything is typed. */
-  kindResults(): readonly SearchResult[];
   /** Open tabs to list before anything is typed, or none while the strip shows every tab. */
   listedTabIds(): readonly string[];
   /**
@@ -41,8 +34,6 @@ export interface SearchDraftHost {
    * opens nothing once `isCurrent` turns false, which happens when the draft closes or another pick takes over.
    */
   open(result: SearchResult, typed: string, isCurrent: () => boolean): Promise<void>;
-  /** Create something from the typed text and open it, with the same rules as `open`. */
-  create(create: SearchCreate, isCurrent: () => boolean): Promise<void>;
   activateTab(tabId: string): void;
   /** Close the search tab. */
   close(): void;
@@ -54,14 +45,12 @@ export type SearchDraftOpening =
   | { type: "opening"; key: string; token: symbol }
   | { type: "failed"; key: string; error: unknown };
 
-function holdsOthers(result: SearchResult): boolean {
-  return result.kind === "group" || result.kind === "folder";
-}
-
 /** Runs one search tab's draft: its searches, keys, and the place it opens. */
 export class SearchDraftController {
   state = $state.raw<SearchDraftState>(openSearchDraft().state);
   opening = $state.raw<SearchDraftOpening>({ type: "idle" });
+  /** The rest of the top pick's title, shown after the typed text and taken with Tab. */
+  readonly completion = $derived(draftCompletion(this.state));
   readonly #host: SearchDraftHost;
   #disposed = false;
 
@@ -81,15 +70,13 @@ export class SearchDraftController {
     try {
       const answer = await this.#host.search({
         query: request.query,
-        scope: request.scope,
         boosts: this.#host.boosts(request.query),
         limit: SEARCH_DRAFT_RESULT_LIMIT,
       });
-      const browsing = request.query.trim() === "" && request.scope === null;
-      const rows = browsing
-        ? browseRows(answer.results, this.#host.kindResults(), this.#host.listedTabIds())
-        : [...answer.results.map(placeRow), ...createRows(request.query, request.scope)];
-      this.#apply(answerDraftSearch(this.state, request.token, rows, answer.scopeMissing));
+      const rows = request.query.trim() === ""
+        ? browseRows(answer.results, this.#host.listedTabIds())
+        : answer.results.map(placeRow);
+      this.#apply(answerDraftSearch(this.state, request.token, rows));
     } catch (error) {
       this.#apply(failDraftSearch(this.state, request.token, error));
     }
@@ -103,26 +90,12 @@ export class SearchDraftController {
       this.#host.close();
       return;
     }
-    if (row.type === "create") {
-      const create = row.create;
-      this.#run(row.key, (isCurrent) => this.#host.create(create, isCurrent));
-      return;
-    }
-    if (holdsOthers(row.result)) {
-      this.#apply(scopeDraftIn(this.state, index));
-      return;
-    }
     const { result } = row;
     const typed = this.state.query;
-    this.#run(row.key, (isCurrent) => this.#host.open(result, typed, isCurrent));
-  }
-
-  /** Run an open or create for the row with `key`, closing the draft when it succeeds while still the latest. */
-  #run(key: string, work: (isCurrent: () => boolean) => Promise<void>): void {
-    const token = Symbol(key);
+    const token = Symbol(row.key);
     const isCurrent = () => !this.#disposed && this.opening.type === "opening" && this.opening.token === token;
-    this.opening = { type: "opening", key, token };
-    work(isCurrent).then(
+    this.opening = { type: "opening", key: row.key, token };
+    this.#host.open(result, typed, isCurrent).then(
       () => {
         if (!isCurrent()) return;
         this.opening = { type: "idle" };
@@ -130,7 +103,7 @@ export class SearchDraftController {
       },
       (error: unknown) => {
         if (!isCurrent()) return;
-        this.opening = { type: "failed", key, error };
+        this.opening = { type: "failed", key: row.key, error };
       },
     );
   }
@@ -156,6 +129,11 @@ export class SearchDraftController {
     this.#apply(pickDraftRow(this.state, index));
   }
 
+  /** Take the inline completion into the text. */
+  complete(): void {
+    this.#apply(completeDraftQuery(this.state));
+  }
+
   /** Try opening the place that failed to open again. */
   retryOpen(): void {
     const failed = this.opening;
@@ -169,22 +147,12 @@ export class SearchDraftController {
     if (this.opening.type === "failed") this.opening = { type: "idle" };
   }
 
-  scopeIn(index: number | null = null): void {
-    this.#apply(scopeDraftIn(this.state, index));
-  }
-
-  scopeTo(depth: number): void {
-    this.#apply(scopeDraftTo(this.state, depth));
-  }
-
   /** Handle a key pressed in the field; returns whether the draft used it. */
-  handleKey(event: SearchTabKey, field: Omit<SearchTabFieldState, "query" | "scoped" | "highlightHasChildren">): boolean {
-    const highlighted = this.state.rows[this.state.highlight];
+  handleKey(event: SearchTabKey, field: Omit<SearchTabFieldState, "query" | "completion">): boolean {
     const action = searchTabKeyAction(event, {
       ...field,
       query: this.state.query,
-      scoped: this.state.scopes.length > 0,
-      highlightHasChildren: rowHasChildren(highlighted),
+      completion: this.completion !== "",
     });
     switch (action.type) {
       case "none":
@@ -194,17 +162,11 @@ export class SearchDraftController {
       case "move":
         this.#apply(moveDraftHighlight(this.state, action.step));
         return true;
-      case "edge":
-        this.#apply(edgeDraftHighlight(this.state, action.edge));
-        return true;
       case "pick":
-        this.pick(action.index);
+        this.pick(null);
         return true;
-      case "scope-in":
-        this.scopeIn();
-        return true;
-      case "scope-out":
-        this.#apply(scopeDraftOut(this.state));
+      case "complete":
+        this.complete();
         return true;
       case "clear":
         this.setQuery("");

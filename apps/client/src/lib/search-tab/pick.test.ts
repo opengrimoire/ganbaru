@@ -6,11 +6,10 @@ function result(overrides: Partial<SearchResult> & Pick<SearchResult, "kind" | "
   return {
     key: `${overrides.kind}:${overrides.id}`,
     title: "Title",
-    path: [],
+    route: [],
     projectId: null,
     highlights: [],
     dimmed: false,
-    hasChildren: false,
     ...overrides,
   };
 }
@@ -81,21 +80,38 @@ describe("search picks", () => {
     const { value } = context({ kinds: ["calendar", "projects"] });
     expect(resolveSearchPick(result({ kind: "page", id: "loose" }), value)).toBeNull();
     expect(resolveSearchPick(result({ kind: "channel", id: "c1", projectId: "p1" }), value)).toBeNull();
-    expect(resolveSearchPick(result({ kind: "kind", id: "chat" }), value)).toBeNull();
     const adding = context({ canAdd: true, kinds: ["calendar", "projects"] }).value;
     expect(resolveSearchPick(result({ kind: "page", id: "n1", projectId: "p1" }), adding))
       .toMatchObject({ type: "add-view", fallback: null });
   });
 
-  it("opens kinds and projects, leaving groups and folders to be searched inside", () => {
+  it("opens a project view in its project", () => {
     const { value } = context();
-    expect(resolveSearchPick(result({ kind: "kind", id: "calendar" }), value)).toEqual({ type: "kind", kind: "calendar" });
-    expect(resolveSearchPick(result({ kind: "kind", id: "diary" }), value)).toBeNull();
-    expect(resolveSearchPick(result({ kind: "project", id: "p1" }), value)).toEqual({
+    expect(resolveSearchPick(result({ kind: "view", id: "v1", projectId: "p1" }), value)).toEqual({
       type: "open",
-      location: { kind: "projects", projectId: "p1", item: null },
+      location: { kind: "projects", projectId: "p1", item: { type: "project-view", id: "v1" } },
     });
-    expect(resolveSearchPick(result({ kind: "group", id: "g1" }), value)).toBeNull();
-    expect(resolveSearchPick(result({ kind: "folder", id: "f1" }), value)).toBeNull();
+  });
+
+  it("opens a database on the page that holds it", () => {
+    const { value } = context({ hosted: { "p1:notes": "notes-view" } });
+    const database = result({
+      kind: "database",
+      id: "d1",
+      projectId: "p1",
+      route: [{ key: "page:n2", kind: "page", title: "Plan", highlights: [] }],
+    });
+    expect(resolveSearchPick(database, value)).toMatchObject({
+      type: "open",
+      location: { item: { type: "project-view", id: "notes-view", place: { type: "notes-page", id: "n2" } } },
+    });
+    expect(resolveSearchPick({ ...database, route: [] }, value)).toBeNull();
+  });
+
+  it("never opens groups, projects, or folders, which only appear in routes", () => {
+    const { value } = context();
+    for (const kind of ["group", "project", "folder"] as const) {
+      expect(resolveSearchPick(result({ kind, id: "x", projectId: "p1" }), value)).toBeNull();
+    }
   });
 });

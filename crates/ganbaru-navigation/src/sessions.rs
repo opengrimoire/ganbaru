@@ -192,12 +192,7 @@ fn validate_weights(weights: &[PlaceWeight]) -> Result<(), NavigationError> {
 }
 
 fn validate_search(request: &SearchRequest) -> Result<(), NavigationError> {
-    if request.query.len() > MAX_QUERY_BYTES
-        || request
-            .scope
-            .as_ref()
-            .is_some_and(|scope| scope.len() > MAX_ID_BYTES)
-    {
+    if request.query.len() > MAX_QUERY_BYTES {
         return Err(NavigationError::InvalidRequest("query size"));
     }
     validate_weights(&request.boosts)
@@ -214,6 +209,7 @@ mod tests {
             id: id.to_owned(),
             title: title.to_owned(),
             parent: None,
+            hosts: None,
             dimmed: false,
         }
     }
@@ -228,6 +224,7 @@ mod tests {
                 folder_id: None,
                 title: "Roadmap".to_owned(),
             }],
+            databases: Vec::new(),
         }
     }
 

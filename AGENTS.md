@@ -59,13 +59,14 @@ apps/
         pomodoro/: Focus command contracts, native projections, and presentation helpers
         profile/, projects/, quick-notes/: domain logic for those features
         scheduling/: lifecycle and notification schedulers
+        search-tab/: search tab draft state, key handling, place collection, frecency weights, backend search sessions, and result picks
         settings/: Settings section identifiers shared by launchers and the Settings modal
         sync/: sync status presentation helpers
         mobile/: Android shell back handling, layout, top bar context slot, and persistence lifecycle helpers
         stores/: Svelte rune stores and domain controllers for runtime state; large stores keep private modules in a same-named subfolder (calendar/, chat/, music-player/, notes/, projects/)
         themes/: theme definitions, derivation, serialization, operations, editor session, and theme JSON file access
         utils/, vault/, windows/: shared helpers, vault state, and detached window and cross-window sync helpers
-        workspace-tabs/: workspace tab model, location mapping, and presentation helpers
+        workspace-tabs/: workspace tab model, location mapping, opening places inside their project views, and presentation helpers
     static/: static assets
     scripts/: repo-owned scripts grouped by purpose (release/, bundle-contracts/, checks/, provider-protocols/, codegen/, browser-extension/, validation/); tauri-cli.mjs wraps the Tauri CLI
     test-fixtures/: shared test fixtures such as sample .ics files

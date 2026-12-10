@@ -133,6 +133,31 @@ fn places_of_unlisted_projects_stay_out() {
 }
 
 #[test]
+fn a_page_without_a_project_is_found_at_the_root() {
+    let (client, mut notes) = sample();
+    notes.pages.push(NotesPagePlace {
+        project_id: None,
+        ..page("loose", "unused", None, None, "Loose idea")
+    });
+    notes.folders.push(NotesFolderPlace {
+        project_id: None,
+        ..folder("loose-folder", "unused", None, "Inbox")
+    });
+    notes.pages.push(NotesPagePlace {
+        project_id: None,
+        ..page("filed", "unused", Some("loose-folder"), None, "Filed idea")
+    });
+    let index = NavigationIndex::build(&client, &notes, &[]);
+
+    let loose = find(&index, "loose");
+    assert_eq!(loose.key, "page:loose");
+    assert!(loose.path.is_empty());
+    assert_eq!(loose.project_id, None);
+    assert_eq!(find(&index, "filed").path, vec!["Inbox"]);
+    assert_eq!(keys(&index, "idea", Some("folder:loose-folder")), vec!["page:filed"]);
+}
+
+#[test]
 fn a_subpage_whose_parent_is_missing_hangs_from_its_project() {
     let found = find(&index(&[]), "orphan");
     assert_eq!(found.path, vec!["Work", "Launch"]);

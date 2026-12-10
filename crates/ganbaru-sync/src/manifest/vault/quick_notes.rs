@@ -5,7 +5,7 @@ use ganbaru_sync_contracts::{GroupId, TableId};
 use crate::assets::AssetClass;
 
 use crate::domains::quick_notes::{
-    MAX_BACKGROUND_CHARS, MAX_BODY_CHARS, MAX_CONTENT_TYPE_CHARS, MAX_IMAGE_BYTES,
+    MAX_BACKGROUND_CHARS, MAX_BODY_CHARS, MAX_CONTENT_TYPE_CHARS, MAX_HEADING, MAX_IMAGE_BYTES,
     MAX_IMAGE_DIMENSION, MAX_IMAGES, MAX_ITEM_CHARS, MAX_RECORDING_BYTES,
     MAX_RECORDING_CONTENT_TYPE_CHARS, MAX_RECORDING_DURATION_MS, MAX_RECORDINGS, MAX_RUNS,
     SHA256_HEX_CHARS,
@@ -243,6 +243,13 @@ const NOTE_GROUPS: [GroupSpec; 11] = [
                     flag("bold"),
                     flag("italic"),
                     flag("underline"),
+                    ColumnSpec {
+                        name: "heading",
+                        ty: ColumnType::Integer {
+                            min: 0,
+                            max: MAX_HEADING as i64,
+                        },
+                    },
                 ],
                 references: &[],
                 unique: &[],

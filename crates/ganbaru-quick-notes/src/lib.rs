@@ -7,7 +7,7 @@
 use std::collections::HashMap;
 
 use ganbaru_sync::OPEN_CONFLICT_MASK_SQL;
-use ganbaru_sync::domains::quick_notes::BACKGROUND_DESIGNS;
+use ganbaru_sync::domains::quick_notes::{BACKGROUND_DESIGNS, TextRun, normalize_runs};
 use ganbaru_sync::manifest::vault::quick_notes::{NOTES_TABLE, note_group};
 use ganbaru_sync_contracts::{Field, GroupId, OrderKey, Value};
 use ring::rand::{SecureRandom, SystemRandom};
@@ -40,8 +40,6 @@ pub use tags::{QuickNoteTagError, QuickNoteTagRead, QuickNoteTagReorder, QuickNo
 const DEFAULT_PAGE_SIZE: i64 = 60;
 const MAX_PAGE_SIZE: i64 = 60;
 const MAX_TITLE_CHARS: usize = 200;
-const MAX_BODY_CHARS: usize = 65_536;
-const MAX_RUNS: usize = 4_096;
 const PREVIEW_CHARS: usize = 4_096;
 const TRASH_RETENTION_DAYS: i64 = 7;
 
@@ -77,6 +75,34 @@ pub struct QuickNoteTextRun {
     bold: bool,
     italic: bool,
     underline: bool,
+    /// Heading level of the run's lines: 0 for normal text, 1 for the large heading, and 2 for
+    /// the small one.
+    #[serde(default)]
+    heading: u8,
+}
+
+impl From<TextRun> for QuickNoteTextRun {
+    fn from(run: TextRun) -> Self {
+        Self {
+            content: run.content,
+            bold: run.bold,
+            italic: run.italic,
+            underline: run.underline,
+            heading: run.heading,
+        }
+    }
+}
+
+impl From<QuickNoteTextRun> for TextRun {
+    fn from(run: QuickNoteTextRun) -> Self {
+        Self {
+            content: run.content,
+            bold: run.bold,
+            italic: run.italic,
+            underline: run.underline,
+            heading: run.heading,
+        }
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -183,6 +209,7 @@ struct QuickNoteTextRunRow {
     bold: i64,
     italic: i64,
     underline: i64,
+    heading: i64,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -254,36 +281,13 @@ fn validate_optional_tag_id(tag_id: Option<&str>) -> Result<(), String> {
     Ok(())
 }
 
+/// Normalizes a body with the sync codec's canonical form, so local writes and replicated values
+/// agree: empty runs dropped, each line one heading throughout, and equal neighbours merged.
 fn normalized_runs(runs: &[QuickNoteTextRun]) -> Result<Vec<QuickNoteTextRun>, String> {
-    if runs.len() > MAX_RUNS {
-        return Err(format!(
-            "quick note body cannot contain more than {MAX_RUNS} text runs"
-        ));
-    }
-    let mut output: Vec<QuickNoteTextRun> = Vec::new();
-    let mut body_chars = 0;
-    for run in runs {
-        if run.content.is_empty() {
-            continue;
-        }
-        body_chars += run.content.chars().count();
-        if body_chars > MAX_BODY_CHARS {
-            return Err(format!(
-                "quick note body cannot exceed {MAX_BODY_CHARS} characters"
-            ));
-        }
-        if let Some(previous) = output.last_mut() {
-            if previous.bold == run.bold
-                && previous.italic == run.italic
-                && previous.underline == run.underline
-            {
-                previous.content.push_str(&run.content);
-                continue;
-            }
-        }
-        output.push(run.clone());
-    }
-    Ok(output)
+    let runs: Vec<TextRun> = runs.iter().cloned().map(TextRun::from).collect();
+    normalize_runs(&runs)
+        .map(|runs| runs.into_iter().map(QuickNoteTextRun::from).collect())
+        .map_err(|error| error.to_string())
 }
 
 fn validate_content(
@@ -319,8 +323,8 @@ async fn replace_runs(
     for (sort_order, run) in runs.iter().enumerate() {
         sqlx::query(
             "INSERT INTO quick_note_text_runs (
-                note_id, sort_order, content, bold, italic, underline
-             ) VALUES (?, ?, ?, ?, ?, ?)",
+                note_id, sort_order, content, bold, italic, underline, heading
+             ) VALUES (?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(note_id)
         .bind(sort_order as i64)
@@ -328,6 +332,7 @@ async fn replace_runs(
         .bind(i64::from(run.bold))
         .bind(i64::from(run.italic))
         .bind(i64::from(run.underline))
+        .bind(i64::from(run.heading))
         .execute(&mut **tx)
         .await
         .map_err(|error| format!("insert quick note text run: {error}"))?;
@@ -343,7 +348,7 @@ async fn load_run_rows(
         return Ok(Vec::new());
     }
     let mut query = QueryBuilder::<Sqlite>::new(
-        "SELECT note_id, content, bold, italic, underline
+        "SELECT note_id, content, bold, italic, underline, heading
          FROM quick_note_text_runs WHERE note_id IN (",
     );
     {
@@ -371,6 +376,8 @@ fn read_runs(rows: Vec<QuickNoteTextRunRow>) -> HashMap<String, Vec<QuickNoteTex
                 bold: row.bold != 0,
                 italic: row.italic != 0,
                 underline: row.underline != 0,
+                // The column CHECK keeps the level within 0..=2.
+                heading: u8::try_from(row.heading).unwrap_or(0),
             });
     }
     by_note

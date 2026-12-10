@@ -95,11 +95,19 @@ export interface QuickNoteImagePick {
 
 export type QuickNoteImageErrorCode = "unsupported" | "too_large" | "unavailable" | "failed";
 
+/** A line's text style: 0 is normal text, and 1 and 2 are the large and small headings. */
+export type QuickNoteHeading = 0 | 1 | 2;
+
 export interface QuickNoteTextRun {
   content: string;
   bold: boolean;
   italic: boolean;
   underline: boolean;
+  /**
+   * The heading of the line the run sits on, absent for normal text. Every run of a line, its ending line break
+   * included, carries the heading of the line's first character.
+   */
+  heading?: 1 | 2;
 }
 
 /** One checklist item of a note. */

@@ -33,7 +33,11 @@ pub const PREVIEW_CHARS: usize = 240;
 const BOLD: u8 = 1;
 const ITALIC: u8 = 2;
 const UNDERLINE: u8 = 4;
-const STYLE_BITS: u8 = BOLD | ITALIC | UNDERLINE;
+/// The heading level sits in the two bits after the inline styles.
+const HEADING_SHIFT: u8 = 3;
+/// Largest heading level: 1 is the large heading and 2 the small one.
+pub const MAX_HEADING: u8 = 2;
+const STYLE_BITS: u8 = BOLD | ITALIC | UNDERLINE | (0b11 << HEADING_SHIFT);
 /// Largest UTF-8 length of one run: every character of a full body in four bytes.
 const MAX_RUN_BYTES: usize = MAX_BODY_CHARS * 4;
 
@@ -48,6 +52,10 @@ pub struct TextRun {
     pub italic: bool,
     /// Underline style.
     pub underline: bool,
+    /// Heading level of the run's lines: 0 for normal text, up to [`MAX_HEADING`]. A line is one
+    /// heading throughout, its ending line break included, so every run of a line carries the
+    /// level of the line's first character.
+    pub heading: u8,
 }
 
 impl TextRun {
@@ -55,6 +63,7 @@ impl TextRun {
         (u8::from(self.bold) * BOLD)
             | (u8::from(self.italic) * ITALIC)
             | (u8::from(self.underline) * UNDERLINE)
+            | (self.heading << HEADING_SHIFT)
     }
 
     fn from_style(content: String, style: u8) -> Self {
@@ -63,6 +72,7 @@ impl TextRun {
             bold: style & BOLD != 0,
             italic: style & ITALIC != 0,
             underline: style & UNDERLINE != 0,
+            heading: style >> HEADING_SHIFT,
         }
     }
 }
@@ -76,6 +86,8 @@ pub enum RunError {
     TooLong,
     /// The text contains a NUL character.
     Nul,
+    /// A run names a heading level above [`MAX_HEADING`].
+    Heading,
 }
 
 impl fmt::Display for RunError {
@@ -90,33 +102,57 @@ impl fmt::Display for RunError {
                 "quick note body cannot exceed {MAX_BODY_CHARS} characters"
             ),
             Self::Nul => formatter.write_str("quick note body cannot contain NUL characters"),
+            Self::Heading => write!(
+                formatter,
+                "quick note heading must be between 0 and {MAX_HEADING}"
+            ),
         }
     }
 }
 
 impl std::error::Error for RunError {}
 
-/// Canonical form of a run list: empty runs dropped and adjacent runs of equal style merged.
+/// Canonical form of a run list: empty runs dropped, every piece of a line given the heading of
+/// the line's first character, and adjacent runs of equal style merged.
 pub fn normalize_runs(runs: &[TextRun]) -> Result<Vec<TextRun>, RunError> {
     if runs.len() > MAX_RUNS {
         return Err(RunError::TooManyRuns);
     }
     let mut output: Vec<TextRun> = Vec::new();
     let mut chars = 0;
+    // The heading of the line under way, or none at the start of a line.
+    let mut line_heading: Option<u8> = None;
     for run in runs.iter().filter(|run| !run.content.is_empty()) {
         if run.content.contains('\0') {
             return Err(RunError::Nul);
+        }
+        if run.heading > MAX_HEADING {
+            return Err(RunError::Heading);
         }
         chars += run.content.chars().count();
         if chars > MAX_BODY_CHARS {
             return Err(RunError::TooLong);
         }
-        match output.last_mut() {
-            Some(previous) if previous.style() == run.style() => {
-                previous.content.push_str(&run.content);
+        for piece in run.content.split_inclusive('\n') {
+            let heading = *line_heading.get_or_insert(run.heading);
+            if piece.ends_with('\n') {
+                line_heading = None;
             }
-            _ => output.push(run.clone()),
+            let settled = TextRun {
+                content: piece.to_owned(),
+                heading,
+                ..*run
+            };
+            match output.last_mut() {
+                Some(previous) if previous.style() == settled.style() => {
+                    previous.content.push_str(piece);
+                }
+                _ => output.push(settled),
+            }
         }
+    }
+    if output.len() > MAX_RUNS {
+        return Err(RunError::TooManyRuns);
     }
     Ok(output)
 }
@@ -164,13 +200,18 @@ pub fn decode_runs(bytes: &[u8]) -> Result<Vec<TextRun>, AdapterError> {
         if chars > MAX_BODY_CHARS {
             return Err(INVALID);
         }
-        if runs
-            .last()
-            .is_some_and(|previous| previous.style() == style)
-        {
+        let run = TextRun::from_style(text.to_owned(), style);
+        if run.heading > MAX_HEADING {
             return Err(INVALID);
         }
-        runs.push(TextRun::from_style(text.to_owned(), style));
+        if let Some(previous) = runs.last() {
+            // Equal neighbours merge, and a run that continues a line keeps the line's heading.
+            let continues_line = !previous.content.ends_with('\n');
+            if previous.style() == style || (continues_line && previous.heading != run.heading) {
+                return Err(INVALID);
+            }
+        }
+        runs.push(run);
     }
     reader.finish().map_err(|_| INVALID)?;
     Ok(runs)
@@ -416,8 +457,18 @@ fn run_from_fields(fields: Vec<Field>) -> Result<TextRun, AdapterError> {
         _ => Err(INVALID),
     };
     match fields.as_slice() {
-        [Field::Text(_), bold, italic, underline] => {
+        [
+            Field::Text(_),
+            bold,
+            italic,
+            underline,
+            Field::Integer(heading),
+        ] => {
             let (bold, italic, underline) = (flag(bold)?, flag(italic)?, flag(underline)?);
+            let heading = u8::try_from(*heading)
+                .ok()
+                .filter(|heading| *heading <= MAX_HEADING)
+                .ok_or(INVALID)?;
             let Some(Field::Text(content)) = fields.into_iter().next() else {
                 return Err(INVALID);
             };
@@ -426,6 +477,7 @@ fn run_from_fields(fields: Vec<Field>) -> Result<TextRun, AdapterError> {
                 bold,
                 italic,
                 underline,
+                heading,
             })
         }
         _ => Err(INVALID),
@@ -493,6 +545,7 @@ fn run_fields(run: TextRun) -> Vec<Field> {
         Field::Integer(i64::from(run.bold)),
         Field::Integer(i64::from(run.italic)),
         Field::Integer(i64::from(run.underline)),
+        Field::Integer(i64::from(run.heading)),
     ]
 }
 
@@ -515,11 +568,12 @@ fn image_samples() -> Vec<Vec<Vec<Field>>> {
     vec![Vec::new(), full]
 }
 
-/// Run lists that reach the codec bounds: an empty body, every style, and a body of the
-/// largest length in multibyte characters.
+/// Run lists that reach the codec bounds: an empty body, every style on lines of its own, and a
+/// body of the largest length in multibyte characters.
 fn run_samples() -> Vec<Vec<Vec<Field>>> {
     let styles = (0..=STYLE_BITS)
-        .map(|style| TextRun::from_style(format!("run {style} \u{e9}\u{1f600}"), style))
+        .filter(|style| style >> HEADING_SHIFT <= MAX_HEADING)
+        .map(|style| TextRun::from_style(format!("run {style} \u{e9}\u{1f600}\n"), style))
         .map(run_fields)
         .collect();
     let longest = vec![run_fields(TextRun::from_style(
@@ -742,6 +796,82 @@ mod tests {
                 ]
             })
             .collect()
+    }
+
+    fn styled(content: &str, bold: bool, heading: u8) -> TextRun {
+        TextRun {
+            content: content.to_owned(),
+            bold,
+            italic: false,
+            underline: false,
+            heading,
+        }
+    }
+
+    #[test]
+    fn normalizing_gives_each_line_the_heading_of_its_first_character() {
+        let runs = normalize_runs(&[
+            styled("Ti", false, 1),
+            styled("tle\nbo", false, 0),
+            styled("dy", true, 2),
+        ])
+        .unwrap();
+        assert_eq!(
+            runs,
+            vec![
+                styled("Title\n", false, 1),
+                styled("bo", false, 0),
+                styled("dy", true, 0),
+            ]
+        );
+        assert_eq!(
+            normalize_runs(&[styled("x", false, MAX_HEADING + 1)]),
+            Err(RunError::Heading)
+        );
+    }
+
+    #[test]
+    fn headings_round_trip_and_bodies_from_before_headings_decode_as_normal_text() {
+        let runs = vec![styled("Big\n", false, 1), styled("small", true, 2)];
+        assert_eq!(decode_runs(&encode_runs(&runs)).unwrap(), runs);
+        let rows = runs.iter().cloned().map(run_fields).collect::<Vec<_>>();
+        let bytes = QuickNotesAdapter
+            .encode_owned(NOTES_TABLE, RUNS_OWNED, rows.clone())
+            .unwrap();
+        assert_eq!(
+            QuickNotesAdapter
+                .decode_owned(NOTES_TABLE, RUNS_OWNED, &bytes)
+                .unwrap(),
+            rows
+        );
+
+        // A body encoded before headings carried style bytes in the low three bits only.
+        let mut older = Writer::with_capacity(16);
+        older.u32(2);
+        older.u8(BOLD);
+        older.bytes_u32(b"a\n");
+        older.u8(0);
+        older.bytes_u32(b"b");
+        assert_eq!(
+            decode_runs(&older.into_bytes()).unwrap(),
+            vec![styled("a\n", true, 0), styled("b", false, 0)]
+        );
+    }
+
+    #[test]
+    fn decoding_refuses_unknown_headings_and_a_heading_change_inside_a_line() {
+        let encode = |pieces: &[(u8, &[u8])]| {
+            let mut writer = Writer::with_capacity(32);
+            writer.u32(pieces.len() as u32);
+            for (style, text) in pieces {
+                writer.u8(*style);
+                writer.bytes_u32(text);
+            }
+            writer.into_bytes()
+        };
+        assert!(decode_runs(&encode(&[(3 << HEADING_SHIFT, b"x")])).is_err());
+        assert!(decode_runs(&encode(&[(1 << HEADING_SHIFT, b"a"), (0, b"b")])).is_err());
+        assert!(decode_runs(&encode(&[(1 << HEADING_SHIFT, b"a\n"), (0, b"b")])).is_ok());
     }
 
     #[test]

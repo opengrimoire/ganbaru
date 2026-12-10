@@ -5,6 +5,9 @@
   import ArrowLeft from "@lucide/svelte/icons/arrow-left";
   import Baseline from "@lucide/svelte/icons/baseline";
   import Bold from "@lucide/svelte/icons/bold";
+  import CaseSensitive from "@lucide/svelte/icons/case-sensitive";
+  import Heading1 from "@lucide/svelte/icons/heading-1";
+  import Heading2 from "@lucide/svelte/icons/heading-2";
   import Brush from "@lucide/svelte/icons/brush";
   import ImagePlus from "@lucide/svelte/icons/image-plus";
   import Italic from "@lucide/svelte/icons/italic";
@@ -13,6 +16,7 @@
   import LoaderCircle from "@lucide/svelte/icons/loader-circle";
   import Pin from "@lucide/svelte/icons/pin";
   import Redo2 from "@lucide/svelte/icons/redo-2";
+  import RemoveFormatting from "@lucide/svelte/icons/remove-formatting";
   import RotateCcw from "@lucide/svelte/icons/rotate-ccw";
   import Trash2 from "@lucide/svelte/icons/trash";
   import Undo2 from "@lucide/svelte/icons/undo-2";
@@ -49,7 +53,7 @@
   } from "$lib/notes/editor/selection";
   import Notice from "$lib/components/ui/Notice.svelte";
   import UnderlineIcon from "$lib/components/ui/UnderlineIcon.svelte";
-  import { setSheetSurface } from "$lib/components/ui/sheet-surface";
+  import { setSheetSurface, sheetSurfaceStyle } from "$lib/components/ui/sheet-surface";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import {
     checklistFromText,
@@ -72,13 +76,16 @@
   } from "$lib/quick-notes/history";
   import {
     applyQuickNoteBeforeInput,
+    clearQuickNoteFormatting,
     normalizeQuickNoteRuns,
     quickNoteBodyWithinLimit,
     quickNoteFormattingForSelection,
+    quickNoteHeadingForSelection,
     quickNotePlainText,
     quickNoteRunsFromHtml,
     reconcileQuickNotePlainText,
-    replaceQuickNoteRange,
+    pasteQuickNoteRuns,
+    setQuickNoteHeading,
     toggleQuickNoteFormatting,
     type QuickNoteSelection,
   } from "$lib/quick-notes/rich-text";
@@ -96,6 +103,7 @@
     type QuickNoteTag,
     type QuickNoteFormatting,
     type QuickNoteFormattingName,
+    type QuickNoteHeading,
     type QuickNoteImage,
     type QuickNoteImageErrorCode,
     type QuickNoteImagePick,
@@ -120,6 +128,7 @@
   import QuickNoteColorPicker from "./QuickNoteColorPicker.svelte";
   import QuickNoteConflictBanner from "./QuickNoteConflictBanner.svelte";
   import QuickNoteEditorMenu from "./QuickNoteEditorMenu.svelte";
+  import QuickNoteFormattingPanel from "./QuickNoteFormattingPanel.svelte";
   import QuickNoteImageMosaic from "./QuickNoteImageMosaic.svelte";
   import QuickNoteRecordingPlayer from "./QuickNoteRecordingPlayer.svelte";
   import QuickNoteRichText from "./QuickNoteRichText.svelte";
@@ -264,6 +273,18 @@
   const selectedFormatting = $derived(selection.start === selection.end
     ? typingFormatting
     : quickNoteFormattingForSelection(runs, selection));
+  /**
+   * A heading chosen on a last line without characters, which has nothing to carry it yet: the first character typed
+   * at that offset takes it, and moving the caret away drops it.
+   */
+  let pendingHeading = $state<{ offset: number; level: QuickNoteHeading } | null>(null);
+  const selectedHeading = $derived(pendingHeading !== null && selection.start === pendingHeading.offset && selection.end === pendingHeading.offset
+    ? pendingHeading.level
+    : quickNoteHeadingForSelection(runs, selection));
+  // The desktop formatting panel paints with the note color, like the sheets the editor opens on phones.
+  const formattingSurfaceStyle = $derived(sheetSurfaceStyle({ background: colors.bg, foreground: colors.text }));
+  /** Whether the desktop formatting panel shows. */
+  let formattingOpen = $state(false);
   /** Desktop footer buttons. */
   const toolbarButton = "flex size-8 shrink-0 items-center justify-center rounded-md transition-colors hover:bg-current/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-current disabled:opacity-35 aria-expanded:bg-current/10";
   /** Phone buttons: tonal squares in the top bar and tonal circles in the bottom toolbar, dimming only the icon when disabled. */
@@ -492,7 +513,8 @@
         && run.content === other.content
         && run.bold === other.bold
         && run.italic === other.italic
-        && run.underline === other.underline;
+        && run.underline === other.underline
+        && (run.heading ?? 0) === (other.heading ?? 0);
     });
   }
 
@@ -536,6 +558,7 @@
     runs = normalized;
     selection = nextSelection;
     typingFormatting = nextFormatting;
+    pendingHeading = null;
     markDirty();
     await restoreEditorSelection(nextSelection);
   }
@@ -545,6 +568,7 @@
     const next = notesTextSelectionFromEditableRoot(editor);
     if (!next) return;
     const moved = next.start !== selection.start || next.end !== selection.end;
+    if (pendingHeading && (next.start !== pendingHeading.offset || next.end !== pendingHeading.offset)) pendingHeading = null;
     selection = next;
     if (moved || next.start !== next.end) {
       typingFormatting = quickNoteFormattingForSelection(runs, next);
@@ -576,6 +600,7 @@
       currentSelection.start === currentSelection.end
         ? typingFormatting
         : quickNoteFormattingForSelection(runs, currentSelection),
+      pendingHeading?.offset === currentSelection.start ? pendingHeading.level : undefined,
     );
     if (!plan) {
       nativeInputSnapshot = before;
@@ -608,6 +633,38 @@
     const before = snapshot();
     const next = toggleQuickNoteFormatting(runs, selection, name);
     void applyRuns(next, selection, { before, historyKind: "format" });
+  }
+
+  /** Turns the lines the selection touches into a heading or normal text. */
+  function setHeading(level: QuickNoteHeading): void {
+    if (readOnly) return;
+    syncSelection();
+    const text = quickNotePlainText(runs);
+    const caret = selection.start === selection.end ? selection.start : null;
+    if (caret === text.length && (text === "" || text.endsWith("\n"))) {
+      pendingHeading = level === 0 ? null : { offset: caret, level };
+      void restoreEditorSelection(selection);
+      return;
+    }
+    const before = snapshot();
+    void applyRuns(setQuickNoteHeading(runs, selection, level), selection, {
+      before,
+      historyKind: "format",
+      typingFormatting,
+    });
+  }
+
+  /** Removes bold, italic, underline, and headings from the selection, or from the caret's line and next typing. */
+  function clearFormatting(): void {
+    if (readOnly) return;
+    syncSelection();
+    pendingHeading = null;
+    const before = snapshot();
+    void applyRuns(clearQuickNoteFormatting(runs, selection), selection, {
+      before,
+      historyKind: "format",
+      typingFormatting: { ...EMPTY_QUICK_NOTE_FORMATTING },
+    });
   }
 
   function undo(): void {
@@ -655,7 +712,7 @@
     const replacement = html.trim()
       ? quickNoteRunsFromHtml(html)
       : plainText ? [{ content: plainText.replace(/\r\n?/gu, "\n"), ...typingFormatting }] : [];
-    const next = replaceQuickNoteRange(runs, selection, replacement);
+    const next = pasteQuickNoteRuns(runs, selection, replacement);
     const cursor = Math.min(selection.start, selection.end) + quickNotePlainText(replacement).length;
     const before = snapshot();
     void applyRuns(next, { start: cursor, end: cursor }, { before, historyKind: "paste" });
@@ -1174,7 +1231,8 @@
       }
       return;
     }
-    if (event.key !== "Escape") return;
+    // The formatting panel closes on Escape before the note does.
+    if (event.key !== "Escape" || formattingOpen) return;
     event.preventDefault();
     event.stopPropagation();
     void requestClose();
@@ -1229,10 +1287,21 @@
   });
 </script>
 
-{#snippet formattingButtons(buttonClass: string, pressedClass: string)}
+{#snippet formattingButtons(buttonClass: string, pressedClass: string, dividerClass: string | null)}
+  {@const headings = [
+    { level: 1, label: t("quickNotes.formatting.heading1"), Icon: Heading1 },
+    { level: 2, label: t("quickNotes.formatting.heading2"), Icon: Heading2 },
+    { level: 0, label: t("quickNotes.formatting.normalText"), Icon: CaseSensitive },
+  ] as const}
+  {#each headings as heading (heading.level)}
+    <button class={[buttonClass, selectedHeading === heading.level && pressedClass]} type="button" aria-label={heading.label} title={heading.label} aria-pressed={selectedHeading === heading.level} onpointerdown={(event) => event.preventDefault()} onclick={() => setHeading(heading.level)}><heading.Icon class="size-4" strokeWidth={1.5} /></button>
+  {/each}
+  {#if dividerClass}<span class={dividerClass} aria-hidden="true"></span>{/if}
   <button class={[buttonClass, selectedFormatting.bold && pressedClass]} type="button" aria-label={t("quickNotes.formatting.bold")} title={t("quickNotes.formatting.bold")} aria-pressed={selectedFormatting.bold} onpointerdown={(event) => event.preventDefault()} onclick={() => toggleFormatting("bold")}><Bold class="size-4" strokeWidth={1.5} /></button>
   <button class={[buttonClass, selectedFormatting.italic && pressedClass]} type="button" aria-label={t("quickNotes.formatting.italic")} title={t("quickNotes.formatting.italic")} aria-pressed={selectedFormatting.italic} onpointerdown={(event) => event.preventDefault()} onclick={() => toggleFormatting("italic")}><Italic class="size-4" strokeWidth={1.5} /></button>
   <button class={[buttonClass, selectedFormatting.underline && pressedClass]} type="button" aria-label={t("quickNotes.formatting.underline")} title={t("quickNotes.formatting.underline")} aria-pressed={selectedFormatting.underline} onpointerdown={(event) => event.preventDefault()} onclick={() => toggleFormatting("underline")}><UnderlineIcon class="size-4" /></button>
+  {#if dividerClass}<span class={dividerClass} aria-hidden="true"></span>{/if}
+  <button class={buttonClass} type="button" aria-label={t("quickNotes.formatting.clear")} title={t("quickNotes.formatting.clear")} onpointerdown={(event) => event.preventDefault()} onclick={clearFormatting}><RemoveFormatting class="size-4" strokeWidth={1.5} /></button>
 {/snippet}
 
 {#snippet historyButtons(buttonClass: string)}
@@ -1502,7 +1571,8 @@
         <!-- The bottom toolbar rides above the keyboard; while the body has focus, the text formatting strip can replace it. -->
         <div class="mx-auto flex w-full max-w-3xl shrink-0 items-center gap-2 px-3 pt-1 pb-2" data-quick-note-toolbar>
           {#if toolbar === "formatting"}
-            {@render formattingButtons(mobilePlainButton, "bg-current *:text-(--quick-editor-bg)")}
+            <!-- The strip scrolls sideways when its controls are wider than the screen, keeping the close button in place. -->
+            <div class="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto [scrollbar-width:none]">{@render formattingButtons(mobilePlainButton, "bg-current *:text-(--quick-editor-bg)", null)}</div>
             <button class={`${mobilePlainButton} ml-auto`} type="button" aria-label={t("quickNotes.editor.closeFormatting")} title={t("quickNotes.editor.closeFormatting")} onpointerdown={(event) => event.preventDefault()} onclick={() => { toolbar = "actions"; }}><X strokeWidth={1.5} aria-hidden="true" /></button>
           {:else}
             <QuickNoteAddSheet buttonClass={mobileToolbarButton} checklistShown={checklist.length > 0} bind:open={addOpen} onTakePhoto={takePhoto} onAddImages={addImages} onAddDrawing={addDrawing} onAddRecording={addRecording} onToggleChecklist={toggleChecklist} />
@@ -1518,7 +1588,7 @@
     {:else}
       <footer class="flex min-h-12 shrink-0 flex-wrap items-center gap-0.5 border-t border-current/10 px-2.5 py-2 sm:px-4">
         {#if !readOnly}
-          {@render formattingButtons(toolbarButton, "bg-current/15")}
+          <QuickNoteFormattingPanel buttonClass={toolbarButton} surfaceStyle={formattingSurfaceStyle} inside={[editor]} bind:open={formattingOpen}>{@render formattingButtons(toolbarButton, "bg-current/15", "mx-1 h-5 w-px shrink-0 bg-current/15")}</QuickNoteFormattingPanel>
           <QuickNoteColorPicker {color} {background} {theme} onSelect={updateColor} onSelectBackground={updateBackground} buttonClass={toolbarButton} />
           <QuickNoteTagPicker {tagId} {tags} {theme} defaultColor={untaggedColor} onSelect={updateTag} onCreate={onCreateTag} buttonClass={toolbarButton} />
           <button class={toolbarButton} type="button" aria-label={t("quickNotes.images.add")} title={t("quickNotes.images.add")} onclick={addImages}><ImagePlus class="size-4" strokeWidth={1.5} /></button>

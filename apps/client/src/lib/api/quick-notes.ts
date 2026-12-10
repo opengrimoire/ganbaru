@@ -74,12 +74,16 @@ function integer(value: unknown, label: string): number {
 
 function mapRun(value: unknown, label: string): QuickNoteTextRun {
   const row = record(value, label);
-  return {
+  const run: QuickNoteTextRun = {
     content: string(row.content, `${label}.content`),
     bold: boolean(row.bold, `${label}.bold`),
     italic: boolean(row.italic, `${label}.italic`),
     underline: boolean(row.underline, `${label}.underline`),
   };
+  const heading = row.heading === undefined ? 0 : integer(row.heading, `${label}.heading`);
+  if (heading === 1 || heading === 2) run.heading = heading;
+  else if (heading !== 0) throw new Error(`${label}.heading must be 0, 1, or 2`);
+  return run;
 }
 
 const DIGEST_PATTERN = /^[0-9a-f]{64}$/u;

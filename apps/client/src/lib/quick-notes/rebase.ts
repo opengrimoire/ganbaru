@@ -31,7 +31,8 @@ function runsEqual(left: readonly QuickNoteTextRun[], right: readonly QuickNoteT
       && run.content === other.content
       && run.bold === other.bold
       && run.italic === other.italic
-      && run.underline === other.underline;
+      && run.underline === other.underline
+      && (run.heading ?? 0) === (other.heading ?? 0);
   });
 }
 

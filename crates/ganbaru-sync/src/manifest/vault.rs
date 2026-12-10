@@ -20,7 +20,7 @@ pub mod quick_notes;
 pub mod themes;
 
 /// Current vault manifest version.
-pub const VAULT_MANIFEST_VERSION: u16 = 27;
+pub const VAULT_MANIFEST_VERSION: u16 = 28;
 
 /// Oldest vault manifest version whose operations this build applies. Versions before it changed
 /// in place, so their operations would not validate against it. It never rises to get past a

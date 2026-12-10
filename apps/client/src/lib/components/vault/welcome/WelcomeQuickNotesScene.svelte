@@ -20,7 +20,6 @@
   import Archive from "@lucide/svelte/icons/archive";
   import ArrowLeft from "@lucide/svelte/icons/arrow-left";
   import Baseline from "@lucide/svelte/icons/baseline";
-  import Bold from "@lucide/svelte/icons/bold";
   import Brush from "@lucide/svelte/icons/brush";
   import Camera from "@lucide/svelte/icons/camera";
   import Check from "@lucide/svelte/icons/check";
@@ -29,7 +28,6 @@
   import CirclePlay from "@lucide/svelte/icons/circle-play";
   import EllipsisVertical from "@lucide/svelte/icons/ellipsis-vertical";
   import ImagePlus from "@lucide/svelte/icons/image-plus";
-  import Italic from "@lucide/svelte/icons/italic";
   import ListChecks from "@lucide/svelte/icons/list-checks";
   import Mic from "@lucide/svelte/icons/mic";
   import Palette from "@lucide/svelte/icons/palette";
@@ -46,7 +44,6 @@
   import type { EventColor } from "$lib/calendar/types";
   import QuickNoteBackgroundArt from "$lib/components/quick-notes/QuickNoteBackgroundArt.svelte";
   import SheetGrabber from "$lib/components/ui/SheetGrabber.svelte";
-  import UnderlineIcon from "$lib/components/ui/UnderlineIcon.svelte";
   import WelcomeCaret from "$lib/components/vault/welcome/WelcomeCaret.svelte";
   import WelcomeCalendarDay from "$lib/components/vault/welcome/WelcomeCalendarDay.svelte";
   import WelcomeCursor from "$lib/components/vault/welcome/WelcomeCursor.svelte";
@@ -999,9 +996,7 @@
             </div>
           {:else}
             <div class="flex min-h-12 shrink-0 flex-wrap items-center gap-0.5 border-t border-current/10 px-2.5 py-2" style:padding-inline={canvasW >= 640 ? "1rem" : undefined}>
-              <span class={EDITOR_BUTTON_CLASS}><Bold class="size-4" strokeWidth={1.5} /></span>
-              <span class={EDITOR_BUTTON_CLASS}><Italic class="size-4" strokeWidth={1.5} /></span>
-              <span class={EDITOR_BUTTON_CLASS}><UnderlineIcon class="size-4" /></span>
+              <span class={EDITOR_BUTTON_CLASS}><Baseline class="size-4" strokeWidth={1.5} /></span>
               <span class={EDITOR_BUTTON_CLASS}><Palette class="size-4" strokeWidth={1.5} /></span>
               <span
                 data-cursor="quick-notes-editor-tag"

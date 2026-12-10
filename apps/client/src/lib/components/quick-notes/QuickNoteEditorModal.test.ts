@@ -283,6 +283,35 @@ describe("QuickNoteEditorModal", () => {
     expect(buttonWithLabel("Text formatting").disabled).toBe(true);
   });
 
+  it("opens the desktop formatting panel, turns the caret's line into a heading, and closes the panel before the note on Escape", async () => {
+    const onClose = vi.fn();
+    vi.mocked(updateQuickNote).mockImplementation((write) => Promise.resolve({ ...note, ...write, revision: 2 }));
+    mountEditor({ note: { ...note, bodyPlainText: "Title", runs: [{ content: "Title", bold: false, italic: false, underline: false }] }, onClose });
+    expect(document.querySelector("[role='toolbar']")).toBeNull();
+
+    const textNode = document.createTreeWalker(body(), NodeFilter.SHOW_TEXT).nextNode();
+    if (!textNode) throw new Error("No body text");
+    body().focus();
+    document.getSelection()?.collapse(textNode, 2);
+    buttonWithLabel("Text formatting").click();
+    flushSync();
+    expect(buttonWithLabel("Text formatting").getAttribute("aria-expanded")).toBe("true");
+    for (const label of ["Heading 1", "Heading 2", "Normal text", "Bold", "Italic", "Underline", "Clear formatting"]) {
+      expect(buttonWithLabel(label)).toBeTruthy();
+    }
+
+    buttonWithLabel("Heading 1").click();
+    await vi.advanceTimersByTimeAsync(0);
+    flushSync();
+    expect(buttonWithLabel("Heading 1").getAttribute("aria-pressed")).toBe("true");
+    expect(body().querySelector("[data-heading='1']")).toBeTruthy();
+
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    flushSync();
+    expect(document.querySelector("[role='toolbar']")).toBeNull();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
   it("shows restore and permanent deletion for a note in Trash, without editing tools", () => {
     const onRestore = vi.fn();
     mountEditor({ note: { ...note, trashedAt: "2026-11-21T10:00:00.000Z" }, mobileLayout: true, onRestore });

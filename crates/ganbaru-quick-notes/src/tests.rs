@@ -28,6 +28,7 @@ fn runs(content: &str) -> Vec<QuickNoteTextRun> {
         bold: false,
         italic: false,
         underline: false,
+        heading: 0,
     }]
 }
 
@@ -147,18 +148,21 @@ fn normalizes_adjacent_runs_and_enforces_limits() {
             bold: true,
             italic: false,
             underline: false,
+            heading: 0,
         },
         QuickNoteTextRun {
             content: String::new(),
             bold: false,
             italic: false,
             underline: false,
+            heading: 0,
         },
         QuickNoteTextRun {
             content: " two".into(),
             bold: true,
             italic: false,
             underline: false,
+            heading: 0,
         },
     ])
     .unwrap();
@@ -168,6 +172,30 @@ fn normalizes_adjacent_runs_and_enforces_limits() {
     assert!(validate_content("id", "title", &runs("body"), 32).is_err());
 }
 
+#[test]
+fn headings_save_per_line_and_load_back() {
+    block_on(async {
+        let pool = pool().await;
+        let heading = |content: &str, level: u8| QuickNoteTextRun {
+            content: content.into(),
+            bold: false,
+            italic: false,
+            underline: false,
+            heading: level,
+        };
+        let mut write = note("one", "");
+        // The second piece starts no line, so it takes the heading of the line it continues.
+        write.runs = vec![heading("Ti", 1), heading("tle\nbody", 0)];
+        create_from_pool(&pool, write).await.unwrap();
+        let loaded = load_note_from_pool(&pool, "one").await.unwrap();
+        assert_eq!(loaded.runs, vec![heading("Title\n", 1), heading("body", 0)]);
+        assert_eq!(loaded.body_plain_text, "Title\nbody");
+
+        let mut invalid = note("two", "");
+        invalid.runs = vec![heading("x", 3)];
+        assert!(create_from_pool(&pool, invalid).await.is_err());
+    });
+}
 #[test]
 fn search_lifecycle_and_revision_conflicts_are_consistent() {
     block_on(async {

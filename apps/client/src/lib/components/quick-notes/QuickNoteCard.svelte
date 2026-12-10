@@ -135,8 +135,8 @@
           <h3 class="mb-1.5 wrap-break-word text-[0.92rem] font-semibold leading-snug">{note.title}</h3>
         {/if}
         {#if note.runs.length > 0}
-          <!-- The line clamp counts lines across the line blocks and ends the last shown line with an ellipsis. -->
-          <div class="quick-note-preview line-clamp-12 text-[0.82rem] leading-relaxed">
+          <!-- The line clamp counts lines across the line blocks and ends the last shown line with an ellipsis; card headings stay within the title size. -->
+          <div class="quick-note-preview line-clamp-12 text-[0.82rem] leading-relaxed [--quick-note-heading-1:1.12em] [--quick-note-heading-2:1.04em]">
             <QuickNoteRichText runs={previewRuns} />
           </div>
         {/if}

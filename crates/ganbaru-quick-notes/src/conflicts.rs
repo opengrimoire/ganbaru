@@ -139,15 +139,7 @@ pub(super) fn runs_from_value(value: &Value) -> Result<Vec<QuickNoteTextRun>, St
         return Err("quick note body value is invalid".to_string());
     };
     let runs = decode_runs(bytes).map_err(|error| error.to_string())?;
-    Ok(runs
-        .into_iter()
-        .map(|run| QuickNoteTextRun {
-            content: run.content,
-            bold: run.bold,
-            italic: run.italic,
-            underline: run.underline,
-        })
-        .collect())
+    Ok(runs.into_iter().map(QuickNoteTextRun::from).collect())
 }
 
 fn title_from_value(value: &Value) -> Result<String, String> {
@@ -312,8 +304,8 @@ async fn insert_copy(
             .fetch_one(&mut **tx)
             .await
             .map_err(|error| format!("read quick note for copy: {error}"))?;
-    let runs = sqlx::query_as::<_, (String, bool, bool, bool)>(
-        "SELECT content, bold, italic, underline FROM quick_note_text_runs
+    let runs = sqlx::query_as::<_, (String, bool, bool, bool, u8)>(
+        "SELECT content, bold, italic, underline, heading FROM quick_note_text_runs
          WHERE note_id = ? ORDER BY sort_order",
     )
     .bind(id)
@@ -321,12 +313,15 @@ async fn insert_copy(
     .await
     .map_err(|error| format!("read quick note runs for copy: {error}"))?
     .into_iter()
-    .map(|(content, bold, italic, underline)| QuickNoteTextRun {
-        content,
-        bold,
-        italic,
-        underline,
-    })
+    .map(
+        |(content, bold, italic, underline, heading)| QuickNoteTextRun {
+            content,
+            bold,
+            italic,
+            underline,
+            heading,
+        },
+    )
     .collect();
     let images = load_note_images(tx, id).await?;
     let recordings = load_note_recordings(tx, id).await?;

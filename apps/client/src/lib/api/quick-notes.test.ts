@@ -105,6 +105,20 @@ describe("Quick notes API boundary", () => {
     });
   });
 
+  it("keeps line headings and leaves normal text without one", () => {
+    const note = mapQuickNote({
+      ...validQuickNote(),
+      runs: [
+        { content: "Title\n", bold: false, italic: false, underline: false, heading: 1 },
+        { content: "Body", bold: false, italic: false, underline: false, heading: 0 },
+      ],
+    });
+    expect(note.runs).toEqual([
+      { content: "Title\n", bold: false, italic: false, underline: false, heading: 1 },
+      { content: "Body", bold: false, italic: false, underline: false },
+    ]);
+  });
+
   it("maps a known background and reads an unknown design from a newer device as none", () => {
     expect(mapQuickNote(validQuickNote()).background).toBe("clouds");
     expect(mapQuickNote({ ...validQuickNote(), background: null }).background).toBeNull();
@@ -122,6 +136,12 @@ describe("Quick notes API boundary", () => {
         runs: [{ content: "text", bold: "yes", italic: false, underline: false }],
       }),
     ).toThrow("runs[0].bold must be a boolean");
+    expect(() =>
+      mapQuickNote({
+        ...validQuickNote(),
+        runs: [{ content: "text", bold: false, italic: false, underline: false, heading: 3 }],
+      }),
+    ).toThrow("runs[0].heading must be 0, 1, or 2");
     expect(() => mapQuickNote({ ...validQuickNote(), revision: 1.5 })).toThrow(
       "revision must be an integer",
     );

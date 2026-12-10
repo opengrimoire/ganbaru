@@ -39,7 +39,6 @@ import {
   type MusicBulkSnoozeWrite,
   type MusicAdvancedMembershipWrite,
   type MusicAdvancedMembershipReceipt,
-  type MusicCollectionWrite,
   type MusicInspectorDetail,
   type MusicInterchangeImportResult,
   type MusicItemRepairApply,
@@ -298,8 +297,6 @@ export const getMusicSourceCollections = (offset: number, limit: number): Promis
   call("music_library_source_collections", databaseArgs({ offset, limit }), parseCollections);
 export const getMusicPlaylist = (playlistId: string): Promise<MusicPlaylist> =>
   call("music_library_playlist_detail", databaseArgs({ playlistId }), parsePlaylist);
-export const upsertMusicSourceCollection = (request: MusicCollectionWrite): Promise<MusicWriteReceipt> =>
-  call("music_library_upsert_source_collection", databaseArgs({ request }), parseWriteReceipt);
 
 export const getLocalRootBindings = (vaultId: string, rootIds: string[]): Promise<LocalRootBinding[]> =>
   call("music_local_root_bindings", { vaultId, rootIds }, parseBindings);

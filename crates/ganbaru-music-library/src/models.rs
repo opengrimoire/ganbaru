@@ -471,18 +471,6 @@ pub struct MusicItemRepairApply {
     pub applied_at: i64,
 }
 
-/// Source collection save. The row key and identity key derive from the kind and its root or
-/// playlist id.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct MusicCollectionWrite {
-    pub kind: MusicCollectionKind,
-    pub name: String,
-    pub local_root_id: Option<String>,
-    pub youtube_playlist_id: Option<String>,
-    pub updated_at_ms: i64,
-}
-
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MusicPlaylistCreate {

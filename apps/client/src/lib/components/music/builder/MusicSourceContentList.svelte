@@ -9,6 +9,7 @@
   import type { MusicSnoozePreset } from "$lib/music/session/snooze";
   import { musicVirtualWindow, revealMusicVirtualIndex } from "$lib/music/builder/virtual-window";
   import MusicBuilderItemRow from "./MusicBuilderItemRow.svelte";
+  import MusicSourceRowMenu from "./MusicSourceRowMenu.svelte";
 
   type ContentEntry =
     | { kind: "folder"; node: MusicSourceBrowserNode }
@@ -25,6 +26,8 @@
     showLocationAction = true,
     onOpenFolder,
     onAddFolder = null,
+    onRemoveSource = null,
+    onRepairSource = null,
     onTogglePlayback,
     onShowLocation,
     onSnooze,
@@ -40,6 +43,10 @@
     onOpenFolder: (nodeId: string) => void;
     /** Picks a folder to add, shown as a last folder row; null leaves the row out. */
     onAddFolder?: (() => void) | null;
+    /** Removes a source from the vault from its row menu; null leaves the menu out. */
+    onRemoveSource?: ((collectionId: string) => void) | null;
+    /** Chooses the folder of a local source again on this device. */
+    onRepairSource?: ((collectionId: string) => void) | null;
     onTogglePlayback: (item: MusicItemListEntry) => void;
     onShowLocation: (item: MusicItemListEntry) => Promise<void>;
     onSnooze: (item: MusicItemListEntry, duration: MusicSnoozePreset, everywhere: boolean) => Promise<void>;
@@ -81,6 +88,13 @@
     return binding?.status === "unbound" ? null : binding?.folderPath ?? null;
   }
 
+  /** Whether this device can choose the folder of a local source again, because it is missing or has issues. */
+  function sourceNeedsRepair(node: MusicSourceBrowserNode): boolean {
+    if (node.kind !== "collection" || node.sourceType !== "local" || node.deviceId !== null || !node.rootId) return false;
+    const status = bindings.find((candidate) => candidate.rootId === node.rootId)?.status;
+    return (status !== undefined && status !== "available") || node.issueCount > 0;
+  }
+
   function viewportAction(node: HTMLElement): { destroy: () => void } {
     viewport = node;
     const update = () => {
@@ -116,6 +130,15 @@
           <span class="mt-0.5 block text-xs text-muted-foreground">{t("music.tracks", entry.node.itemIds.length)}</span>
         </span>
         {#if entry.node.issueCount > 0}<span class="pointer-events-none relative text-xs text-destructive">{t("music.builder.issueCount", entry.node.issueCount)}</span>{/if}
+        {#if onRemoveSource && entry.node.kind === "collection" && entry.node.collectionId}
+          {@const collectionId = entry.node.collectionId}
+          <MusicSourceRowMenu
+            name={entry.node.name}
+            canRepair={onRepairSource !== null && sourceNeedsRepair(entry.node)}
+            onRepair={() => onRepairSource?.(collectionId)}
+            onRemove={() => onRemoveSource?.(collectionId)}
+          />
+        {/if}
       </div>
     {:else if entry.kind === "add-folder"}
       {@const addLabel = folders.length === 0 ? t("music.builder.addFirstFolder") : t("music.builder.addAnotherFolder")}

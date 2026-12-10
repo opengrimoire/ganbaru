@@ -73,7 +73,6 @@
   import MusicRelinkWizard from "$lib/components/music/builder/MusicRelinkWizard.svelte";
   import MusicSourceRemovalDialog from "$lib/components/music/builder/MusicSourceRemovalDialog.svelte";
   import MusicSourcesBrowser from "$lib/components/music/builder/MusicSourcesBrowser.svelte";
-  import MusicSourceNameDialog from "$lib/components/music/builder/MusicSourceNameDialog.svelte";
   import MusicReviewWorkspace from "$lib/components/music/builder/MusicReviewWorkspace.svelte";
   import MusicReviewTree from "$lib/components/music/builder/MusicReviewTree.svelte";
   import MusicBuilderHeader from "$lib/components/music/builder/MusicBuilderHeader.svelte";
@@ -92,7 +91,6 @@
     findMusicSourceBrowserNode,
     musicSourceBrowserItems,
     musicSourceBrowserPath,
-    YOUTUBE_MUSIC_SOURCE_ID,
     type MusicSourceBrowserNode,
   } from "$lib/music/sources/browser";
   import { projectMusicSourceQueue } from "$lib/music/sources/playback";
@@ -140,18 +138,8 @@
   let sourceSurface = $state<"add-local" | "add-youtube" | "relink" | "remove" | "item-repair" | null>(null);
   let localSourceSelection = $state<MusicLocalSourceSelection | null>(null);
   let sourceSurfaceCollection = $state<MusicSourceCollection | null>(null);
-  let sourceRenameNodeId = $state<string | null>(null);
-  let sourceRenameSaving = $state(false);
-  let sourceRenameError = $state<string | null>(null);
-  let youtubeSourceNameOverride = $state(savedSourceName("music.sources.youtubeName"));
   /** The operating system's name for this device, shown while the user gave it no name. */
   let systemDeviceName = $state<string | null>(getCachedSuggestedDeviceName() ?? null);
-
-  /** Read a saved source name, ignoring a value of any other type that a vault file may hold. */
-  function savedSourceName(key: string): string | null {
-    const saved = getConfigKey<unknown>(key, null);
-    return typeof saved === "string" ? saved : null;
-  }
 
   let repairItemId = $state<string | null>(null);
   let pendingRefreshPlan = $state<MusicSourceRefreshPlan | null>(null);
@@ -197,7 +185,7 @@
   const allLibraryItems = $derived(library.windows.review?.items ?? []);
   const reviewCount = $derived(musicUnreviewedItemCount(allLibraryItems));
   const sourceBrowserNames = $derived({
-    youtube: youtubeSourceNameOverride?.trim() || t("music.builder.youtube"),
+    youtube: t("music.builder.youtube"),
     savedVideos: t("music.builder.savedVideos"),
     unlinkedFiles: t("music.builder.unlinkedFiles"),
   });
@@ -224,9 +212,6 @@
   const selectedSourcePath = $derived(selectedSourceNode
     ? musicSourceBrowserPath(sourceBrowserNodes, selectedSourceNode.id)
     : []);
-  const selectedSourceCollection = $derived(selectedSourceNode?.collectionId
-    ? sources.collections.find((collection) => collection.id === selectedSourceNode.collectionId) ?? null
-    : null);
   // Folders of another device's group are expected to be missing here, so they raise no choose-folder notice.
   const unlinkedSelectedSources = $derived(selectedSourceNode?.deviceId ? [] : sources.unlinkedLocalSources(sourceCollectionIdsForSelection()));
   const selectedSourceItems = $derived(selectedSourceNode
@@ -235,7 +220,6 @@
   const selectedSourceQueue = $derived(projectMusicSourceQueue(selectedSourceItems, sources.bindings));
   const selectedSourceQueueId = $derived(`source-browser:${selectedSourceNode?.id ?? "all"}`);
   const selectedSourceQueueName = $derived(selectedSourceNode?.name ?? t("music.builder.allSources"));
-  const sourceRenameNode = $derived(findMusicSourceBrowserNode(sourceBrowserNodes, sourceRenameNodeId));
   const reviewIssueItemIds = $derived(new Set(library.issues.flatMap((issue) => issue.itemId ? [issue.itemId] : [])));
   const activeReviewItemId = $derived(library.selectedItem?.id ?? firstMusicReviewTreeItemId(reviewTree));
   const activeReviewIssue = $derived(activeReviewItemId
@@ -488,39 +472,6 @@
 
   function refreshSelectedSource(): void {
     requestSourceRefresh(sourceCollectionIdsForSelection());
-  }
-
-  /** Whether a source node takes a name from the user: device groups take theirs from the device instead. */
-  function sourceNodeRenamable(node: MusicSourceBrowserNode): boolean {
-    return node.kind === "group" ? node.sourceType === "youtube" : node.collectionId !== null;
-  }
-
-  function openSourceRename(): void {
-    if (!selectedSourceNode || !sourceNodeRenamable(selectedSourceNode)) return;
-    toolbarMenuOpen = false;
-    sourceRenameError = null;
-    sourceRenameNodeId = selectedSourceNode.id;
-  }
-
-  async function saveSourceName(name: string): Promise<void> {
-    const node = sourceRenameNode;
-    if (!node) return;
-    sourceRenameSaving = true;
-    sourceRenameError = null;
-    try {
-      if (node.id === YOUTUBE_MUSIC_SOURCE_ID) {
-        youtubeSourceNameOverride = name;
-        setConfigKey("music.sources.youtubeName", name);
-      } else if (node.collectionId) {
-        await sources.renameCollection(node.collectionId, name);
-        await library.refreshSummariesAfterMutation();
-      }
-      sourceRenameNodeId = null;
-    } catch (error) {
-      sourceRenameError = musicErrorMessage(error, t("music.errors.sourceRenameFailed"));
-    } finally {
-      sourceRenameSaving = false;
-    }
   }
 
   /** Opens the inline create form at the top of the Playlists view. */
@@ -1008,7 +959,6 @@
     if (playlistManagementActive) return;
     if (event.key === "Escape") {
       if (toolbarMenuOpen) { event.preventDefault(); event.stopPropagation(); toolbarMenuOpen = false; return; }
-      if (sourceRenameNodeId) { event.preventDefault(); event.stopPropagation(); sourceRenameNodeId = null; return; }
       if (sourceSurface || pendingRefreshPlan) { event.stopPropagation(); closeSourceSurface(); pendingRefreshPlan = null; return; }
       if (destination.kind === "review" && reviewTreeViewState.selectedItemIds.length > 0) { event.preventDefault(); event.stopPropagation(); clearReviewSelection(); return; }
       event.stopPropagation();
@@ -1017,7 +967,7 @@
     const target = event.target instanceof Element ? event.target : null;
     const shortcutDestination = event.defaultPrevented ? null : musicBuilderDestinationForShortcut(event, destination, supportsSoundscapes);
     const shortcutBlocked = isInNestedDialog(target)
-      || Boolean(sourceRenameNodeId || sourceSurface || pendingRefreshPlan || playlistSurface || interchange.open);
+      || Boolean(sourceSurface || pendingRefreshPlan || playlistSurface || interchange.open);
     if (shortcutDestination && !shortcutBlocked) {
       event.preventDefault();
       event.stopImmediatePropagation();
@@ -1089,20 +1039,6 @@
   {:else if destination.kind === "sources"}
     {#if selectedSourceNode?.sourceType === "youtube"}
       <button type="button" onclick={openYouTubeSource} class="toolbar-primary"><Plus size={13} />{t("music.builder.addLink")}</button>
-    {/if}
-    {#if selectedSourceNode && sourceNodeRenamable(selectedSourceNode)}
-      <div class="relative">
-        <button type="button" onclick={() => toolbarMenuOpen = !toolbarMenuOpen} class="toolbar-icon" aria-label={t("music.builder.moreActions")}><MoreHorizontal size={15} /></button>
-        {#if toolbarMenuOpen}
-          <div class="toolbar-menu surface-floating surface-floating-body w-floating-sm">
-            <button type="button" class="menu-item" onclick={openSourceRename}>{t("music.builder.renameSource")}</button>
-            {#if selectedSourceCollection?.kind === "local-root" && (unlinkedSelectedSources.length > 0 || (library.sourceSummaries.find((summary) => summary.id === selectedSourceCollection.id)?.openIssueCount ?? 0) > 0)}
-              <button type="button" class="menu-item" onclick={() => { toolbarMenuOpen = false; void openRelink(selectedSourceCollection.id); }}>{t("music.builder.repair")}</button>
-            {/if}
-            {#if selectedSourceCollection}<button type="button" class="menu-item menu-item-destructive" onclick={() => { toolbarMenuOpen = false; void openRemoval(selectedSourceCollection.id); }}>{t("music.builder.removeSource")}</button>{/if}
-          </div>
-        {/if}
-      </div>
     {/if}
   {/if}
 {/snippet}
@@ -1306,6 +1242,8 @@
           unlinkedSources={unlinkedSelectedSources}
           onChooseFolder={(collectionId) => { void openRelink(collectionId); }}
           onAddFolder={() => { void chooseLocalSource(); }}
+          onRemoveSource={(collectionId) => { void openRemoval(collectionId); }}
+          onRepairSource={(collectionId) => { void openRelink(collectionId); }}
           playingItemId={activeSourceQueueInPlayer ? playingItemId : null}
           startingItemId={pendingSourceItemId ?? (activeSourceQueueInPlayer && audition.musicPlayer.youtubePlaybackStarting ? playingItemId : null)}
           playbackActive={activeSourceQueuePlaying}
@@ -1326,8 +1264,6 @@
 
     {#if addSourceKind}
       <MusicAddSourceDialog controller={sources} kind={addSourceKind} localSource={localSourceSelection} onClose={closeSourceSurface} onSaved={() => { closeSourceSurface(); void library.refreshAfterMutation(); }} />
-    {:else if sourceRenameNode}
-      <MusicSourceNameDialog currentName={sourceRenameNode.name} saving={sourceRenameSaving} error={sourceRenameError} onClose={() => sourceRenameNodeId = null} onSave={(name) => { void saveSourceName(name); }} />
     {:else if sourceSurface === "relink" && sourceSurfaceCollection}
       <MusicRelinkWizard controller={sources} collection={sourceSurfaceCollection} onClose={closeSourceSurface} onApplied={() => { sourceSurface = null; sourceSurfaceCollection = null; void library.refreshAfterMutation(); }} />
     {:else if sourceSurface === "remove" && sourceSurfaceCollection}

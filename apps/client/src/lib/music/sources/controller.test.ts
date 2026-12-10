@@ -65,7 +65,6 @@ function api(overrides: Partial<MusicSourcesControllerApi> = {}): MusicSourcesCo
     })),
     youtubeDuplicateCount: vi.fn(async () => 0),
     saveYouTubeVideo: vi.fn(async (request) => ({ id: request.videoId, version: 1 })),
-    saveCollection: vi.fn(async () => ({ id: "collection-1", version: 1 })),
     saveYouTubePlaylist: vi.fn(async (request) => ({
       collectionId: `collection-${request.playlistId}`,
       canonicalItemCount: request.videoIds.length,
@@ -130,32 +129,6 @@ describe("MusicSourcesController", () => {
     expect(controller.loaded).toBe(true);
     expect(controller.roots[0]?.name).toBe("OST");
     expect(controller.bindings[0]?.folderPath).toBe("/music/ost");
-  });
-
-  it("renames an existing collection without changing its source identity", async () => {
-    const collection = {
-      id: "collection-1", kind: "local-root" as const, identityKey: "local-root:root-1",
-      name: "Music", localRootId: "root-1", youtubePlaylistId: null, refreshState: "idle" as const,
-      lastSuccessfulRefreshAtMs: null, previousSuccessfulRefreshAtMs: null, lastRefreshErrorCode: null,
-      snapshotGeneration: 1, createdAtMs: 1, updatedAtMs: 1, version: 1, discoveryEnabled: true, removedAtMs: null,
-    };
-    const saveCollection = vi.fn(async (request: Parameters<MusicSourcesControllerApi["saveCollection"]>[0]) => ({ id: `collection-${request.localRootId ?? request.youtubePlaylistId}`, version: 2 }));
-    const controller = createMusicSourcesController(api({
-      collections: vi.fn(async () => [collection]),
-      saveCollection,
-    }), () => 20, () => "id", refreshStub());
-    controller.setVault("vault-1");
-    await controller.load();
-
-    await controller.renameCollection("collection-1", "Soundtracks");
-
-    expect(saveCollection).toHaveBeenCalledWith(expect.objectContaining({
-      kind: "local-root",
-      name: "Soundtracks",
-      localRootId: "root-1",
-      youtubePlaylistId: null,
-    }));
-    expect(saveCollection.mock.calls[0]?.[0]).not.toHaveProperty("id");
   });
 
   it("preserves folder preview and reports duplicate relationships before writing", async () => {

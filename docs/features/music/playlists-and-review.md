@@ -48,7 +48,7 @@ Sources is a library explorer, not a configuration dashboard. Its top level list
 - Local music mirrors each connected folder's structure without copying or changing files. A fresh vault tries to connect the operating system Music folder; when none is found, the player offers to choose one, and the Builder opens only after a folder is chosen. More folders are added inside Local music.
 - YouTube has one link entry point for videos and playlists. Playlists keep their own collection; single videos go to Saved videos. Link previews are playable, and names resolve through YouTube's keyless metadata surface when possible. One failed video never blocks a playlist, and refreshes keep metadata already resolved and any terminal resolution state; only playback asks to resolve a video again.
 
-Activating a track starts a normal player queue for that source branch. Refresh, rename, repair, and removal are contextual to the selected root or collection. Removal names its scope and consequence explicitly, and disconnecting one device path is distinct from removing a source or unused tracks. Source health appears as an attention marker, with detailed repair in its own workflow.
+Activating a track starts a normal player queue for that source branch. Refresh is contextual to the selected root or collection, and each source row has a menu to remove the source and, when its folder is missing or has issues on this device, to repair it. A local source takes its name from its folder and cannot be renamed. Removal names its scope and consequence explicitly, and disconnecting one device path is distinct from removing a source or unused tracks. Source health appears as an attention marker, with detailed repair in its own workflow.
 
 ## Accessibility
 

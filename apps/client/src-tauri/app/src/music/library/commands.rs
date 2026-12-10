@@ -767,18 +767,6 @@ pub async fn music_library_playlist_detail(
     ganbaru_music_library::queries::playlist_detail(&pool, &playlist_id).await
 }
 
-#[tauri::command]
-pub async fn music_library_upsert_source_collection(
-    app: tauri::AppHandle,
-    db_url: String,
-    request: MusicCollectionWrite,
-) -> MusicLibraryResult<MusicWriteReceipt> {
-    let pool = connect_sqlite(app, db_url)
-        .await
-        .map_err(connection_error)?;
-    ganbaru_music_library::writes::upsert_source_collection(&pool, request).await
-}
-
 #[cfg(not(target_os = "ios"))]
 #[tauri::command]
 pub async fn music_library_soundscapes(

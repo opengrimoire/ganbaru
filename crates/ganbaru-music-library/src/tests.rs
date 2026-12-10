@@ -233,37 +233,6 @@ fn local_root_creation_is_atomic_and_rejects_duplicate_identity() {
         };
         assert!(writes::create_local_root(&pool, duplicate).await.is_err());
         assert_eq!(queries::local_roots(&pool, 0, 10).await.unwrap().len(), 1);
-
-        let rename = |name: &str, updated_at_ms: i64| MusicCollectionWrite {
-            kind: MusicCollectionKind::LocalRoot,
-            name: name.to_string(),
-            local_root_id: Some("root-soundtracks".to_string()),
-            youtube_playlist_id: None,
-            updated_at_ms,
-        };
-        let renamed = writes::upsert_source_collection(&pool, rename("Scores", 1_700_000_000_100))
-            .await
-            .unwrap();
-        assert_eq!(
-            renamed,
-            MusicWriteReceipt {
-                id: receipt.id.clone(),
-                version: 2
-            }
-        );
-        let unchanged =
-            writes::upsert_source_collection(&pool, rename("Scores", 1_700_000_000_200))
-                .await
-                .unwrap();
-        assert_eq!(unchanged, renamed);
-        let stored: (String, i64, i64) = sqlx::query_as(
-            "SELECT name, version, updated_at_ms FROM music_source_collections WHERE id = ?",
-        )
-        .bind(&receipt.id)
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-        assert_eq!(stored, ("Scores".to_string(), 2, 1_700_000_000_100));
     });
 }
 

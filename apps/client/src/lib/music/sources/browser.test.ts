@@ -14,6 +14,7 @@ import {
   type MusicSourceBrowserNode,
   type MusicSourceLocalGroups,
   type MusicSourceOtherDevice,
+  UNLINKED_LOCAL_FILES_ID,
   musicSourceBrowserItems,
   SAVED_YOUTUBE_VIDEOS_ID,
   YOUTUBE_MUSIC_SOURCE_ID,
@@ -188,6 +189,7 @@ describe("music source browser", () => {
     ]);
     expect(findMusicSourceBrowserNode(tree, LOCAL_MUSIC_SOURCE_ID)!.children.map((node) => node.name)).toEqual(["Soundtracks"]);
     expect(phoneGroup.children.map((node) => node.name)).toEqual(["Podcasts", "Soundtracks"]);
+    expect(phoneGroup.children.every((node) => node.deviceId === "phone")).toBe(true);
     const ids = tree.flatMap(nodeIds);
     expect(new Set(ids).size).toBe(ids.length);
     expect(findMusicSourceBrowserNode(tree, "source-folder:shared-root:Games")).not.toBeNull();
@@ -195,7 +197,7 @@ describe("music source browser", () => {
     expect(allMusicSourceBrowserItems(tree).map((entry) => entry.id).toSorted()).toEqual(["phone-track", "shared-track"]);
   });
 
-  it("keeps roots no device links and files of no known root under this device", () => {
+  it("keeps roots no device links under this device and files of no known root under no device", () => {
     const orphan = collection("orphan", "local-root", "Old folder");
     const tree = buildMusicSourceBrowser([
       item("orphan-track", "local-file", { localRootId: "orphan-root", relativePath: "a.flac" }),
@@ -204,8 +206,19 @@ describe("music source browser", () => {
       { deviceId: "phone", name: "Local music on phone", rootIds: new Set(["gone-root"]) },
     ]));
 
-    expect(tree.map((node) => node.id)).toEqual([LOCAL_MUSIC_SOURCE_ID, YOUTUBE_MUSIC_SOURCE_ID]);
-    expect(tree[0]!.children.map((node) => node.name)).toEqual(["Old folder", "Unlinked files"]);
+    const phone = findMusicSourceBrowserNode(tree, localMusicSourceGroupId("phone"))!;
+
+    expect(tree.map((node) => node.id)).toEqual([
+      LOCAL_MUSIC_SOURCE_ID,
+      localMusicSourceGroupId("phone"),
+      UNLINKED_LOCAL_FILES_ID,
+      YOUTUBE_MUSIC_SOURCE_ID,
+    ]);
+    expect(tree[0]!.children.map((node) => node.name)).toEqual(["Old folder"]);
+    expect(phone.children).toEqual([]);
+    expect(phone.deviceId).toBe("phone");
+    expect(tree[2]!.directItems.map((entry) => entry.id)).toEqual(["loose-track"]);
+    expect(tree[2]!.deviceId).toBeNull();
   });
 
   it("sums the open issues of a device group from its own roots", () => {

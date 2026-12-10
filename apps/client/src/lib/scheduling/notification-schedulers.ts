@@ -19,6 +19,8 @@ import {
 
 const EVENT_STARTUP_CATCH_UP_MS = 2_500;
 const NOTES_DELIVERY_RETRY_MS = 60_000;
+/** How long after its time a Quick note reminder whose delivery failed is still retried. */
+const QUICK_NOTE_REMINDER_RETRY_WINDOW_MS = 15 * 60_000;
 
 export type NotificationSchedulerController = LifecycleScheduler;
 
@@ -281,14 +283,14 @@ function quickNoteReminderKey(reminder: QuickNoteUpcomingReminder): string {
 
 /**
  * Schedules Quick note reminders at their exact time. Like Calendar notifications, a reminder whose time passed while
- * the app was closed is not replayed.
+ * the app was closed is not replayed, and one whose delivery fails is retried each minute for a quarter of an hour.
  */
 export function createQuickNoteReminderScheduler(
   options: QuickNoteReminderSchedulerOptions,
 ): NotificationSchedulerController {
   const clock = options.clock ?? systemSchedulerClock;
   const delivered = new Set<string>();
-  /** Reminders whose delivery failed, by key, with their time, so the next list still reaches them. */
+  /** Reminders found due but not delivered yet, by key, with their time, so the next run still reaches them. */
   const retry = new Map<string, number>();
   let lastCheckMs: number | null = null;
 
@@ -311,8 +313,8 @@ export function createQuickNoteReminderScheduler(
       for (const key of delivered) {
         if (!listedKeys.has(key)) delivered.delete(key);
       }
-      for (const key of retry.keys()) {
-        if (!listedKeys.has(key)) retry.delete(key);
+      for (const [key, remindAtMs] of retry) {
+        if (!listedKeys.has(key) || nowMs - remindAtMs > QUICK_NOTE_REMINDER_RETRY_WINDOW_MS) retry.delete(key);
       }
 
       let nextDeadlineMs: number | null = null;
@@ -328,6 +330,8 @@ export function createQuickNoteReminderScheduler(
         }
       }
 
+      // Every due reminder stays held until it is delivered, so a run superseded midway leaves the rest to the next one.
+      for (const delivery of due) retry.set(quickNoteReminderKey(delivery.reminder), delivery.deadlineMs);
       // A failed delivery waits for its own retry, so it never holds back the reminders after it.
       for (const delivery of due) {
         if (!context.isCurrent()) return null;
@@ -337,10 +341,13 @@ export function createQuickNoteReminderScheduler(
           delivered.add(key);
           retry.delete(key);
         } catch (error) {
-          retry.set(key, delivery.deadlineMs);
           options.onError?.(error);
           const retryAtMs = clock.now() + NOTES_DELIVERY_RETRY_MS;
-          nextDeadlineMs = nextDeadlineMs === null ? retryAtMs : Math.min(nextDeadlineMs, retryAtMs);
+          if (retryAtMs - delivery.deadlineMs > QUICK_NOTE_REMINDER_RETRY_WINDOW_MS) {
+            retry.delete(key);
+          } else {
+            nextDeadlineMs = nextDeadlineMs === null ? retryAtMs : Math.min(nextDeadlineMs, retryAtMs);
+          }
         }
       }
 

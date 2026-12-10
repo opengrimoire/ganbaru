@@ -8,6 +8,7 @@ import {
   createNotesNotificationScheduler,
   createProjectTaskReminderScheduler,
   createQuickNoteReminderScheduler,
+  type NotificationSchedulerController,
   type QuickNoteReminderDelivery,
 } from "./notification-schedulers";
 
@@ -344,5 +345,49 @@ describe("notification deadline schedulers", () => {
     scheduler.invalidate();
     await settleScheduler();
     expect(deliver).toHaveBeenCalledTimes(3);
+  });
+
+  it("delivers every Quick note reminder of one instant when a change interrupts the deliveries", async () => {
+    const nowMs = Date.parse("2026-12-10T12:00:00.000Z");
+    const clock = new FakeSchedulerClock(nowMs);
+    const first = { noteId: "note-a", remindAtMs: nowMs + 10_000, title: "Groceries", preview: "" };
+    const second = { noteId: "note-b", remindAtMs: nowMs + 10_000, title: "Call", preview: "" };
+    let scheduler: NotificationSchedulerController | null = null;
+    const deliver = vi.fn(async (delivery: QuickNoteReminderDelivery) => {
+      if (delivery.reminder === first) scheduler?.invalidate();
+    });
+    scheduler = createQuickNoteReminderScheduler({ clock, listUpcoming: async () => [first, second], deliver });
+
+    scheduler.setEnabled(true);
+    await settleScheduler();
+    await clock.advanceTo(nowMs + 10_000);
+    await settleScheduler();
+    expect(deliver.mock.calls.map(([delivery]) => delivery.reminder)).toEqual([first, second]);
+  });
+
+  it("retries a lone failed Quick note reminder after a minute and gives up after a quarter of an hour", async () => {
+    const nowMs = Date.parse("2026-12-10T12:00:00.000Z");
+    const clock = new FakeSchedulerClock(nowMs);
+    const reminder = { noteId: "note-a", remindAtMs: nowMs + 10_000, title: "Groceries", preview: "" };
+    const deliver = vi.fn<(delivery: QuickNoteReminderDelivery) => Promise<void>>()
+      .mockRejectedValue(new Error("notification unavailable"));
+    const scheduler = createQuickNoteReminderScheduler({
+      clock,
+      listUpcoming: async (fromMs) => (reminder.remindAtMs >= fromMs ? [reminder] : []),
+      deliver,
+      onError: () => undefined,
+    });
+
+    scheduler.setEnabled(true);
+    await settleScheduler();
+    await clock.advanceTo(nowMs + 10_000);
+    expect(deliver).toHaveBeenCalledTimes(1);
+    await clock.advanceTo(nowMs + 69_000);
+    expect(deliver).toHaveBeenCalledTimes(1);
+    await clock.advanceTo(nowMs + 70_000);
+    expect(deliver).toHaveBeenCalledTimes(2);
+
+    await clock.advanceTo(nowMs + 60 * 60_000);
+    expect(deliver).toHaveBeenCalledTimes(16);
   });
 });

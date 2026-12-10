@@ -132,7 +132,6 @@ export const vaultSetup = {
       groceries: "Groceries for the week",
       journalYesterday: "Finished the report before lunch and took the afternoon off. I haven't felt this light in weeks.",
       dentist: "Call the dentist before Friday",
-      ego: "“The ability to feel despair: There is a path that you can only see when you give up on your journey toward your dream, and that path gives you new potential. Those who keep fighting despite their despair are given the power to achieve their dreams”.\n- Jinpachi Ego.",
       dashboard: "Dashboard layout: a sidebar, three stats on top, and a chart below",
       journalEarlier: "Slept badly, but the morning run helped. Small steps.",
     },

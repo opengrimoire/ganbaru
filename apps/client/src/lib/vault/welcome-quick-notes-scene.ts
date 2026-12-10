@@ -62,7 +62,7 @@ export function quickNotesSceneTag(key: QuickNotesSceneTag): QuickNotesSceneTagD
 }
 
 /** The notes the scene starts with, by the keys of their text. */
-export type QuickNotesSceneNote = "kidlin" | "flowers" | "groceries" | "journalYesterday" | "dentist" | "ego" | "journalEarlier";
+export type QuickNotesSceneNote = "kidlin" | "flowers" | "groceries" | "journalYesterday" | "dentist" | "journalEarlier";
 
 /** The notes the scene writes: the idea, and today's journal entry. */
 export type QuickNotesSceneNewNote = "dashboard" | "journalToday";
@@ -126,7 +126,6 @@ export const QUICK_NOTES_CAST: readonly QuickNotesSceneCard[] = [
     ],
   },
   { key: "dentist", tag: null, accent: true },
-  { key: "ego", tag: "quotes" },
   { key: "journalEarlier", tag: "journal", daysAgo: 3 },
 ];
 

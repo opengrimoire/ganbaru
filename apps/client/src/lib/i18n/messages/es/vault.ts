@@ -140,7 +140,6 @@ export const vaultSetup = {
       groceries: "Compras de la semana",
       journalYesterday: "Terminé el informe antes de comer y me tomé la tarde libre. Hacía semanas que no me sentía tan bien.",
       dentist: "Llamar al dentista antes del viernes",
-      ego: "«La capacidad de sentir desesperación: hay un camino que solo puedes ver cuando renuncias a tu viaje hacia tu sueño, y ese camino te da un nuevo potencial. Quienes siguen luchando a pesar de su desesperación reciben el poder de cumplir sus sueños».\n- Jinpachi Ego.",
       dashboard: "Diseño del panel: una barra lateral, tres datos arriba y una gráfica abajo",
       journalEarlier: "Dormí mal, pero correr por la mañana ayudó. Pasos pequeños.",
     },

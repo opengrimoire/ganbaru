@@ -6,11 +6,15 @@
 use ganbaru_sync_contracts::derived_key;
 
 use super::block_on;
-use super::replica::{Replica, converge, device_id, quoted, rank};
+use super::replica::{
+    Replica, converge, device_id, forge_change, pair, quoted, rank, sealed_change,
+};
 use crate::manifest::TableSpec;
 use crate::manifest::vault::music::{
     ASSIGNMENTS, COLLECTION_ITEMS, MEMBERSHIPS, PLAYLISTS_TABLE, PRESET_SOUNDS, SIGNALS, STATISTICS,
 };
+use crate::{HoldReason, StoreOutcome};
+use ganbaru_sync_contracts::ChangeAction;
 
 const ITEM: &str = "music-item-shared";
 const PLAYLIST: &str = "music-playlist-shared";
@@ -875,5 +879,119 @@ fn music_new_file_reaches_other_devices_unobserved_and_their_observations_stay_l
             texts(&mut replicas[1], OBSERVATIONS).await,
             ["unknown|-|-|-|unknown"]
         );
+    });
+}
+
+/// The key of `device_id`'s link to [`ROOT`].
+fn root_link_key(device_id: &str) -> String {
+    ganbaru_sync_contracts::music_root_links::root_link_key(device_id, ROOT)
+        .expect("link parts are valid")
+        .into_string()
+}
+
+/// SQL linking or unlinking `device_id`'s folder for [`ROOT`] the way the library does.
+fn link_sql(device_id: &str, linked: bool, at_ms: i64) -> String {
+    format!(
+        "INSERT INTO music_root_device_links (id, device_id, root_id, linked, updated_at_ms)
+         VALUES ({key}, {device}, {root}, {linked}, {at_ms})
+         ON CONFLICT (id) DO UPDATE SET
+            linked = excluded.linked, updated_at_ms = excluded.updated_at_ms
+         WHERE linked IS NOT excluded.linked;",
+        key = quoted(&root_link_key(device_id)),
+        device = quoted(device_id),
+        root = quoted(ROOT),
+        linked = i64::from(linked),
+    )
+}
+
+/// Each linking device and whether its folder is linked.
+const LINKS: &str = "SELECT device_id || ':' || linked FROM music_root_device_links
+    ORDER BY device_id";
+
+async fn replicas_with_root(count: usize) -> Vec<Replica> {
+    shared(
+        count,
+        &format!(
+            "INSERT INTO music_local_roots (id, name, created_at_ms, updated_at_ms)
+             VALUES ({root}, 'Music', {NOW_MS}, {NOW_MS});",
+            root = quoted(ROOT),
+        ),
+    )
+    .await
+}
+
+#[test]
+fn music_root_links_of_every_device_reach_every_replica_and_go_with_the_root() {
+    block_on(async {
+        let mut replicas = replicas_with_root(3).await;
+        let (first, second) = (device_id(0), device_id(1));
+        replicas[0].exec(&link_sql(&first, true, NOW_MS)).await;
+        replicas[1].exec(&link_sql(&second, true, NOW_MS)).await;
+        converge(&mut replicas).await;
+        assert_converged(&mut replicas).await;
+        let mut both = [format!("{first}:1"), format!("{second}:1")];
+        both.sort();
+        for replica in &mut replicas {
+            assert_eq!(texts(replica, LINKS).await, both);
+        }
+
+        // Unlinking keeps the row, so linking again reuses the same key.
+        replicas[1]
+            .exec(&link_sql(&second, false, NOW_MS + 1))
+            .await;
+        converge(&mut replicas).await;
+        assert_converged(&mut replicas).await;
+        assert!(
+            texts(&mut replicas[2], LINKS)
+                .await
+                .contains(&format!("{second}:0"))
+        );
+        replicas[1].exec(&link_sql(&second, true, NOW_MS + 2)).await;
+        converge(&mut replicas).await;
+        assert_converged(&mut replicas).await;
+        assert_eq!(texts(&mut replicas[2], LINKS).await, both);
+
+        replicas[2]
+            .exec(&format!(
+                "DELETE FROM music_local_roots WHERE id = {root};",
+                root = quoted(ROOT)
+            ))
+            .await;
+        converge(&mut replicas).await;
+        assert_converged(&mut replicas).await;
+        for replica in &mut replicas {
+            assert!(texts(replica, LINKS).await.is_empty());
+        }
+    });
+}
+
+#[test]
+fn music_root_link_signed_by_another_device_is_held_invalid() {
+    block_on(async {
+        let mut replicas = replicas_with_root(3).await;
+        let owner = device_id(0);
+        let key = root_link_key(&owner);
+        replicas[0].exec(&link_sql(&owner, true, NOW_MS)).await;
+        replicas[0].seal().await.unwrap();
+        let create = sealed_change(
+            &mut replicas[0],
+            crate::manifest::vault::music::ROOT_LINKS_TABLE,
+            &key,
+            ChangeAction::Create,
+        )
+        .await;
+        let forged = forge_change(&mut replicas[1], create).await;
+        assert_eq!(
+            replicas[2].receive(&[forged]).await,
+            vec![StoreOutcome::Stored {
+                held: Some(HoldReason::Invalid)
+            }]
+        );
+        replicas[2].apply_all().await.unwrap();
+        assert!(texts(&mut replicas[2], LINKS).await.is_empty());
+
+        let (target, source) = pair(&mut replicas, 2, 0);
+        target.pull(source).await;
+        assert_eq!(texts(&mut replicas[2], LINKS).await, [format!("{owner}:1")]);
     });
 }

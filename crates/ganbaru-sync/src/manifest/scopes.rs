@@ -580,6 +580,7 @@ pub const MUSIC: &[TableScope] = &[
     personal(music::PRESETS_TABLE),
     personal(music::PRESET_SOUNDS_TABLE),
     personal(music::ASSIGNMENTS_TABLE),
+    personal(music::ROOT_LINKS_TABLE),
 ];
 
 /// A project roots its space. Project groups, placements, view preferences, custom emojis, and

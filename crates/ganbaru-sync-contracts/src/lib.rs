@@ -32,6 +32,7 @@ pub mod ids;
 pub mod json;
 pub mod keys;
 pub mod mailbox;
+pub mod music_root_links;
 pub mod notes_people;
 pub mod op;
 pub mod order_key;

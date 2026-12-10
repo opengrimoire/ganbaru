@@ -651,6 +651,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             music::library::commands::music_library_soundscape_state,
             music::library::commands::music_library_update_soundscape_state,
             music::root_bindings::music_local_root_bindings,
+            music::root_bindings::music_local_root_devices,
             music::root_bindings::music_set_local_root_binding,
             music::root_bindings::music_clear_local_root_binding,
             music::music_pick_media_folder,

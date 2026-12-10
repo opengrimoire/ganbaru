@@ -28,6 +28,7 @@ pub mod queries;
 pub mod recovery;
 #[cfg(desktop)]
 pub mod relink;
+pub mod root_links;
 mod rows;
 pub mod search;
 pub mod session;

@@ -5,6 +5,7 @@ import { musicSourceLocalGroups, type MusicSourceDeviceLabels } from "./device-g
 
 const LABELS: MusicSourceDeviceLabels = {
   thisDevice: (name) => name ? `Local music on ${name} (this device)` : "Local music on this device",
+  thisDevicePath: (name) => name ? `Local music on ${name}` : "Local music on this device",
   otherDevice: (name) => name ? `Local music on ${name}` : "Local music on another device",
 };
 
@@ -43,6 +44,11 @@ describe("music source device groups", () => {
     expect(musicSourceLocalGroups([], null, null, "victor-pc", LABELS, {}).thisDevice.name)
       .toBe("Local music on victor-pc (this device)");
     expect(musicSourceLocalGroups([], null, null, null, LABELS, {}).thisDevice.name).toBe("Local music on this device");
+  });
+
+  it("leaves \"(this device)\" out of the name the path at the top shows", () => {
+    expect(musicSourceLocalGroups([], rootDevices([]), null, "victor-pc", LABELS, { own: "Desk" }).thisDevice.pathName)
+      .toBe("Local music on Desk");
   });
 
   it("groups the links of other devices by device and skips this device's own links", () => {

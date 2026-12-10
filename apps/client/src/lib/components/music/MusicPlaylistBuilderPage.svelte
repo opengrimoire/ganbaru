@@ -208,6 +208,7 @@
     systemDeviceName,
     {
       thisDevice: (name) => name ? t("music.builder.localMusicOnThisNamedDevice", name) : t("music.builder.localMusicOnThisDevice"),
+      thisDevicePath: (name) => name ? t("music.builder.localMusicOnDevice", name) : t("music.builder.localMusicOnThisDevice"),
       otherDevice: (name) => name ? t("music.builder.localMusicOnDevice", name) : t("music.builder.localMusicOnOtherDevice"),
     },
     deviceNames(),

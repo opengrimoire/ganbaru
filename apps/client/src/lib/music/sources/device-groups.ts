@@ -7,6 +7,8 @@ import type { DeviceNames } from "$lib/sync/device-names.svelte";
 export interface MusicSourceDeviceLabels {
   /** Label of this device's group, given this device's name or null when it has none. */
   thisDevice: (name: string | null) => string;
+  /** Label of this device's group in the path at the top of Sources, which leaves out "(this device)". */
+  thisDevicePath: (name: string | null) => string;
   /** Label of another device's group, given that device's name or null when this device does not know it. */
   otherDevice: (name: string | null) => string;
 }
@@ -58,6 +60,7 @@ export function musicSourceLocalGroups(
   return {
     thisDevice: {
       name: labels.thisDevice(ownName),
+      pathName: labels.thisDevicePath(ownName),
       rootIds: new Set(bindings.flatMap((binding) => binding.status === "unbound" ? [] : [binding.rootId])),
     },
     otherDevices: [...others.values()],

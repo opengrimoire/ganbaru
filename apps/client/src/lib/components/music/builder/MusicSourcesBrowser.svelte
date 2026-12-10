@@ -132,7 +132,7 @@
       <button type="button" onclick={() => onSelect(null)} class="source-crumb" class:source-crumb-current={selectedNode === null} aria-current={selectedNode === null ? "page" : undefined}>{t("music.builder.allSources")}</button>
       {#each selectedPath as node (node.id)}
         <ChevronRight size={13} class="shrink-0 text-muted-foreground" />
-        <button type="button" onclick={() => onSelect(node.id)} class="source-crumb" class:source-crumb-current={selectedNode?.id === node.id} aria-current={selectedNode?.id === node.id ? "page" : undefined} title={node.kind === "group" ? undefined : node.name}>{node.kind === "group" ? node.name : middleTruncate(node.name, CRUMB_MAX_CODE_POINTS)}</button>
+        <button type="button" onclick={() => onSelect(node.id)} class="source-crumb" class:source-crumb-current={selectedNode?.id === node.id} aria-current={selectedNode?.id === node.id ? "page" : undefined} title={node.kind === "group" ? undefined : node.pathName}>{node.kind === "group" ? node.pathName : middleTruncate(node.pathName, CRUMB_MAX_CODE_POINTS)}</button>
       {/each}
     </nav>
   </header>

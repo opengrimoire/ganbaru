@@ -5,6 +5,7 @@ mod interchange;
 mod playback;
 mod query;
 mod relink;
+mod root_links;
 mod source_lifecycle;
 mod transfer;
 

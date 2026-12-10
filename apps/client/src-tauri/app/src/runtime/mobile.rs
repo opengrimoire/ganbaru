@@ -224,6 +224,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             music::youtube::metadata::music_youtube_metadata,
             music::youtube::thumbnail::music_youtube_thumbnail,
             music::root_bindings::music_local_root_bindings,
+            music::root_bindings::music_local_root_devices,
             music::root_bindings::music_set_local_root_binding,
             music::root_bindings::music_clear_local_root_binding,
             music::library::commands::music_library_start_local_refresh,

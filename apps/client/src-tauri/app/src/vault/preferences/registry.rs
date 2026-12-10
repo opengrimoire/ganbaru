@@ -390,7 +390,6 @@ pub(crate) const REGISTRY: &[PreferenceSpec] = &[
     portable("chat.behavior.announceBackgroundWork", BOOL),
     device("chat.behavior.notificationIncludeContent", BOOL),
     portable("music.review.autoplay", BOOL),
-    portable("music.sources.localName", LABEL),
     portable("music.sources.youtubeName", LABEL),
 ];
 
@@ -542,7 +541,7 @@ mod tests {
         for key in device {
             assert!(device_spec(key).is_some(), "{key}");
         }
-        assert_eq!(specs(Scope::Portable).count(), 63);
+        assert_eq!(specs(Scope::Portable).count(), 62);
         assert_eq!(specs(Scope::Device).count(), 23);
     }
 

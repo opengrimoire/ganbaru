@@ -432,6 +432,7 @@ commands.allow = [
   "music_library_upsert_youtube_video",
   "music_library_youtube_duplicate_count",
   "music_local_root_bindings",
+  "music_local_root_devices",
   "music_pick_and_read_interchange_file",
   "music_pick_artwork_file",
   "music_pick_media_file",

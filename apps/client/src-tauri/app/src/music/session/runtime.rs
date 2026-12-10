@@ -690,6 +690,19 @@ impl Owner {
             .await
             .map_err(|error| MusicLibraryError::runtime("attach Android music service", error))?;
         let pool = self.pool.as_ref().expect("session pool initialized");
+        // Bindings live in app state, so links they imply may be missing from a vault opened
+        // after a restore, a snapshot copy, or an app that stopped before recording them.
+        let bound: Vec<String> = self.roots.keys().cloned().collect();
+        if let Err(error) = ganbaru_music_library::root_links::reconcile_root_links(
+            pool,
+            &self.device_id,
+            &bound,
+            now_ms(),
+        )
+        .await
+        {
+            eprintln!("music root links: {error}");
+        }
         if let Some(saved) = persistence::load_checkpoint(pool, &self.device_id).await?
             && let Some(definition) = &saved.queue
         {

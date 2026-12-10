@@ -1,12 +1,13 @@
 //! Music: table ids 48 to 95 and the artwork asset class.
 //!
 //! Roots, items, locations, source collections, playlists, memberships, snoozes, soundscapes,
-//! presets, and Focus phase assignments replicate; the five tables with a composite primary key
-//! are keyed by `sync_key`. Device observations (availability, file size and mtime, refresh
-//! state, generations) are `Local` columns, and sessions, receipts, refresh jobs, and relink
-//! plans stay on the device. Id 56 is retired (see [`INTENDED_USES_RETIREMENT`]), and ids 63 to
-//! 95 are reserved.
+//! presets, Focus phase assignments, and which devices link a folder to each root replicate; the
+//! five tables with a composite primary key are keyed by `sync_key`. Device observations
+//! (availability, file size and mtime, refresh state, generations) are `Local` columns, and
+//! folder paths, sessions, receipts, refresh jobs, and relink plans stay on the device. Id 56 is
+//! retired (see [`INTENDED_USES_RETIREMENT`]), and ids 64 to 95 are reserved.
 
+use ganbaru_sync_contracts::music_root_links::ROOT_LINK_OWNER_PREFIX;
 use ganbaru_sync_contracts::{GroupId, TableId};
 
 use crate::assets::AssetClass;
@@ -21,8 +22,8 @@ use crate::manifest::{
     Collation, ColumnSpec, ColumnType, Deletion, DerivedKey, DeviceTable, DomainManifest,
     DomainTrigger, GroupSpec, GroupStorage, LocalColumn, MergeKind, OnDelete, OwnedBound,
     OwnedCodec, OwnedOrder, OwnedTable, ReferenceColumn, Resolution, Retired, RetiredField,
-    RetiredGroup, Retirement, RowKeyRule, SYNC_KEY_COLUMN, TableIdRange, TableSpec, TriggerPolicy,
-    group_id,
+    RetiredGroup, Retirement, RowKeyRule, RowOwner, SYNC_KEY_COLUMN, TableIdRange, TableSpec,
+    TriggerPolicy, group_id,
 };
 
 /// Domain name for Music.
@@ -59,6 +60,8 @@ pub const PRESETS_TABLE: TableId = TableId(60);
 pub const PRESET_SOUNDS_TABLE: TableId = TableId(61);
 /// `music_context_assignments`.
 pub const ASSIGNMENTS_TABLE: TableId = TableId(62);
+/// `music_root_device_links`.
+pub const ROOT_LINKS_TABLE: TableId = TableId(63);
 
 /// Owned skip ranges of a membership.
 pub const SKIP_RANGES_OWNED: &str = "music_membership_skip_ranges";
@@ -315,6 +318,16 @@ pub mod assignment_group {
     pub const UPDATED: GroupId = group_id(6);
     /// Existence register.
     pub const EXISTS: GroupId = group_id(7);
+}
+
+/// Root device link field groups.
+pub mod root_link_group {
+    use super::{GroupId, group_id};
+
+    /// `device_id`, `root_id`.
+    pub const IDENTITY: GroupId = group_id(0);
+    /// `linked`, `updated_at_ms`.
+    pub const LINK: GroupId = group_id(1);
 }
 
 /// A hidden, non-recoverable group without references.
@@ -1372,6 +1385,36 @@ pub const ASSIGNMENTS: TableSpec = TableSpec {
     ..BASE
 };
 
+/// `music_root_device_links`, whether one device has a folder linked to one root, keyed by the
+/// owner tag of the device followed by a digest of both ids, under [`ROOT_LINK_OWNER_PREFIX`].
+/// Only the device the row names may write it, which every replica enforces from the key, so the
+/// link register has one writer. The folder path stays on the device. Unlinking clears `linked`
+/// instead of deleting the row, since a deleted derived key could not return when the device
+/// links the root again; removing the root removes its links.
+pub const ROOT_LINKS: TableSpec = TableSpec {
+    id: ROOT_LINKS_TABLE,
+    name: "music_root_device_links",
+    owner: Some(RowOwner::KeyTag {
+        prefix: ROOT_LINK_OWNER_PREFIX,
+        device_column: "device_id",
+    }),
+    groups: &[
+        immutable(
+            root_link_group::IDENTITY,
+            "identity",
+            &[trimmed("device_id", MAX_ID_CHARS), row_key("root_id")],
+            &[cascade("root_id", ROOTS_TABLE)],
+        ),
+        group(
+            root_link_group::LINK,
+            "link",
+            MergeKind::Register,
+            &[flag("linked"), positive_ms("updated_at_ms")],
+        ),
+    ],
+    ..BASE
+};
+
 /// The soundscape state every device reads before it can play a soundscape.
 const SOUNDSCAPE_STATE_SEED: &str = "INSERT OR IGNORE INTO music_soundscape_state \
      (singleton, updated_at_ms) VALUES (1, CAST(strftime('%s', 'now') AS INTEGER) * 1000)";
@@ -1408,6 +1451,7 @@ pub const DOMAIN: DomainManifest = DomainManifest {
         PRESETS,
         PRESET_SOUNDS,
         ASSIGNMENTS,
+        ROOT_LINKS,
     ],
     derived: &["music_search_fts", "music_search_index_state"],
     local: &[

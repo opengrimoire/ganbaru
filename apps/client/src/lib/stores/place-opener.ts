@@ -76,3 +76,23 @@ async function openResolvedPlace(location: WorkspaceTabLocation, options: OpenWo
   }
   await runPlaceOpen(resolveLocationOpen(location, placeOpenContext()), options);
 }
+
+/**
+ * Return the id of the project's view hosting `viewType`, adding that view first when the project lacks one and the
+ * person may add it. Returns null when the project cannot host the kind here or adding the view failed, so the caller
+ * shows the place on its own.
+ */
+export async function ensureHostedView(projectId: string, viewType: ProjectHostedViewType): Promise<string | null> {
+  const projects = getProjects();
+  await projects.ensureLoaded();
+  const context = placeOpenContext();
+  const existing = context.hostedViewId(projectId, viewType);
+  if (existing) return existing;
+  if (!context.canAddHostedView(projectId, viewType)) return null;
+  try {
+    return await projects.addView(projectId, viewType);
+  } catch (error) {
+    console.warn("Failed to add a project view; showing the place on its own:", error);
+    return null;
+  }
+}

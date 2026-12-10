@@ -14,7 +14,9 @@
   import { getNotes, getNotesWorkspace } from "$lib/stores/notes.svelte";
   import { getProjects, getProjectsStore, type ProjectsStore } from "$lib/stores/projects.svelte";
   import type { WorkspacePaneScope } from "$lib/workspace-tabs/model";
-  import { getChat, getChatStore, resetChatForVault } from "$lib/stores/chat.svelte";
+  import { hostedPlaceLocation } from "$lib/workspace-tabs/place-open";
+  import { ensureHostedView } from "$lib/stores/place-opener";
+  import { getChat, getChatStore, resetChatForVault, type ChatStore } from "$lib/stores/chat.svelte";
   import { showChatNotification } from "$lib/api/chat/notifications";
   import { parseChatChangeNotification } from "$lib/chat/validation";
   import type { ChatBehaviorPreferences } from "$lib/chat/contracts";
@@ -195,20 +197,49 @@
         displayName: entry.workingFolder.displayName,
       })),
     ensureLoaded: () => chat.ensureLoaded(),
-    // Selects in the stores of the pane Chat shows in, which may be the other side of a split.
-    openProject: async (projectId, workingFolderId) => {
-      const scope = workspaceTabs.navigationScope({ kind: "chat", projectId, item: null });
-      const target = scope === "secondary" ? secondaryChat : chat;
-      await target.ensureLoaded();
+    openProject: (projectId, workingFolderId) => showProjectChat(projectId, async (target, scope) => {
       if (workingFolderId) {
         target.selectWorkingFolder(workingFolderId);
       } else {
         await projectsIn(scope).selectProject(projectId);
         await target.syncProjectSelection(projectId);
       }
-      workspaceTabs.navigateIn("chat", scope);
-    },
+    }),
   };
+
+  /**
+   * Show a project's Chat inside the project's own Chat view, adding that view when the project lacks one and the
+   * person may add it, so the tab stays on the project. `select` first changes the Chat stores of the pane the view
+   * shows in, which may be the other side of a split. A project that cannot host Chat here shows it in Chat on its own.
+   */
+  async function showProjectChat(
+    projectId: string,
+    select: (store: ChatStore, scope: WorkspacePaneScope) => Promise<void>,
+  ): Promise<void> {
+    const viewId = await ensureHostedView(projectId, "chat");
+    const view = viewId ? projects.viewsForProject(projectId).find((entry) => entry.id === viewId) : undefined;
+    if (!view) {
+      const scope = workspaceTabs.navigationScope({ kind: "chat", projectId, item: null });
+      const store = chatIn(scope);
+      await store.ensureLoaded();
+      await select(store, scope);
+      workspaceTabs.navigateIn("chat", scope);
+      return;
+    }
+    const scope = workspaceTabs.navigationScope(hostedPlaceLocation(projectId, view.id, null));
+    const store = chatIn(scope);
+    await store.ensureLoaded();
+    await select(store, scope);
+    const pane = projectsIn(scope);
+    await pane.selectProject(projectId);
+    pane.selectView(view);
+    workspaceTabs.navigateIn("projects", scope);
+  }
+
+  /** The Chat store a pane scope shows through. */
+  function chatIn(scope: WorkspacePaneScope): ChatStore {
+    return scope === "secondary" ? secondaryChat : chat;
+  }
   let unlistenCalendarNotificationOpen: UnlistenFn | null = null;
   let unlistenNotesNotificationOpen: UnlistenFn | null = null;
   let unlistenProjectTaskNotificationOpen: UnlistenFn | null = null;
@@ -1143,14 +1174,21 @@
     if (text) await showChatNotification({ ...text, playSound: true });
   }
 
-  /** Opens the reply thread, review queue, or message a Chat notification names, in the pane Chat shows in. */
+  /** Opens the reply thread, review queue, or message a Chat notification names, in its project's Chat view. */
   async function openChatNotification(target: ChatNotificationTarget): Promise<void> {
+    const select = async (store: ChatStore): Promise<void> => {
+      if (target.kind === "assignment") await store.openReviewItem(target);
+      if (target.kind === "message") await store.openMessagePlace(target);
+    };
     const projectId = target.kind === "reviewQueue" ? projects.selectedProjectId : target.projectId;
+    if (projectId) {
+      await showProjectChat(projectId, select);
+      return;
+    }
     const scope = workspaceTabs.navigationScope({ kind: "chat", projectId, item: null });
-    const store = scope === "secondary" ? secondaryChat : chat;
+    const store = chatIn(scope);
     await store.ensureLoaded();
-    if (target.kind === "assignment") await store.openReviewItem(target);
-    if (target.kind === "message") await store.openMessagePlace(target);
+    await select(store);
     workspaceTabs.navigateIn("chat", scope);
   }
 

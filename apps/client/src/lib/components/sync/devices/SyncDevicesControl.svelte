@@ -36,6 +36,7 @@
     onActivated?: () => void;
     onStatusChange?: (status: PairingStatus) => void;
     onOpenDataSettings?: () => void;
+    onAddDevice?: () => void;
   }
 
   interface MobileAddDeviceProps {
@@ -223,6 +224,11 @@
     settingsLauncher.open("data");
   }
 
+  function openAddDevice(): void {
+    closePanel();
+    settingsLauncher.open("data", { syncAddDevice: true });
+  }
+
   $effect(() => sync.subscribe());
   const authorityState = getSyncAuthorityState();
   // Loading the enrolled devices while the vault syncs, not when the panel opens, lets it open with their real names.
@@ -369,6 +375,7 @@
             onStatusChange={handleStatusChange}
             onActivated={handleActivated}
             onOpenDataSettings={openDataSettings}
+            onAddDevice={platform === "desktop" ? openAddDevice : undefined}
           />
         {:else if panelLoadError}
           <Notice

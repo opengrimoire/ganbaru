@@ -51,7 +51,7 @@ import RefreshCwOff from "@lucide/svelte/icons/refresh-cw-off";
   import { getSync } from "$lib/stores/sync.svelte";
   import { getSyncAuthorityState } from "$lib/stores/sync-authority.svelte";
   import { type SyncAuthorityContext, syncAuthorityDeviceName, syncSortedDevices } from "$lib/sync/authority";
-  import { syncDeviceUnreachableSince, syncDeviceVersion, syncShortTimestamp, syncWarnings } from "$lib/sync/status";
+  import { syncDeviceGivenName, syncDeviceUnreachableSince, syncDeviceVersion, syncShortTimestamp, syncWarnings } from "$lib/sync/status";
   import SyncWarningAvatar from "$lib/components/sync/SyncWarningAvatar.svelte";
   import SyncServer from "$lib/components/sync/SyncServer.svelte";
   import SyncSection from "$lib/components/sync/SyncSection.svelte";
@@ -91,6 +91,8 @@ import RefreshCwOff from "@lucide/svelte/icons/refresh-cw-off";
     onActivated,
     onStatusChange,
     onOpenDataSettings,
+    onAddDevice,
+    openAddDialogOnLoad = false,
     onContinue,
   }: {
     platform: "desktop" | "android";
@@ -101,6 +103,10 @@ import RefreshCwOff from "@lucide/svelte/icons/refresh-cw-off";
     onActivated?: () => void;
     onStatusChange?: (status: PairingStatus) => void;
     onOpenDataSettings?: () => void;
+    /** Starts adding a device from the title bar control, which lists no other device yet. */
+    onAddDevice?: () => void;
+    /** Opens the add device dialog once the sources to add from are known, for a caller that sent the user here to add one. */
+    openAddDialogOnLoad?: boolean;
     /** Leaves onboarding once the user confirms the device that was added. */
     onContinue?: () => void;
   } = $props();
@@ -119,6 +125,10 @@ import RefreshCwOff from "@lucide/svelte/icons/refresh-cw-off";
   let status = $state<PairingStatus | null>(
     untrack(() => initialStatus ?? getCachedPairingStatus() ?? null),
   );
+  /** The name the operating system gives this device, which names it in the sync control until it has one of its own. */
+  let systemDeviceName = $state<string | null>(null);
+  /** Whether the add device dialog still has to open for a caller that asked for it. */
+  let addDialogPending = $state(untrack(() => openAddDialogOnLoad));
   /** The vault's server, listed with the devices in the sync control. */
   let server = $state<SyncServerView | null>(null);
   /** Whether this device may manage the server, as the sync section reads it. */
@@ -320,13 +330,24 @@ import RefreshCwOff from "@lucide/svelte/icons/refresh-cw-off";
   }
 
   /** Lists an enrolled device the way the authority list in Settings names it. */
+  /** This device by the name given to it, else by the name its system gives it, else as this device. */
+  function ownDeviceName(given: string | null): string {
+    const name = given ?? systemDeviceName;
+    return name ? t("sync.authority.ownDeviceName", name) : t("sync.authority.thisDevice");
+  }
+
+  /** An enrolled device by name; this device without a name of its own takes the system name. */
+  function authorityDeviceName(entry: SyncAuthorityDevice): string {
+    return entry.device.ownDevice ? ownDeviceName(syncDeviceGivenName(entry.device)) : syncAuthorityDeviceName(t, entry);
+  }
+
   function authorityListedDevice(entry: SyncAuthorityDevice): ListedDevice {
     const version = syncDeviceVersion(sync.status, entry.device);
     const unreachableSince = syncDeviceUnreachableSince(sync.status, entry.device);
     return {
       id: entry.device.deviceId,
       kind: entry.kind === "server" ? "server" : entry.kind === "mobile" ? "phone" : "desktop",
-      name: syncAuthorityDeviceName(t, entry),
+      name: authorityDeviceName(entry),
       detail: version ? listedDetail(version, unreachableSince) : "",
       unreachableSince,
     };
@@ -352,19 +373,19 @@ import RefreshCwOff from "@lucide/svelte/icons/refresh-cw-off";
       : [];
     if (authorityContext) {
       const live = authorityContext.authority.devices.filter((entry) => entry.removedRevision === null);
-      const listed = syncSortedDevices(live, (entry) => syncAuthorityDeviceName(t, entry), localization.locale)
+      const listed = syncSortedDevices(live, authorityDeviceName, localization.locale)
         .map(authorityListedDevice);
       const anchor: ListedDevice[] = server?.mode === "anchor" && !live.some((entry) => entry.kind === "server")
         ? [{ id: "anchor", kind: "server", name: t("syncDevices.anchorServer"), detail: serverDetail, unreachableSince: null }]
         : [];
       return [...listed, ...anchor, ...relay];
     }
-    const ownGiven = deviceNames()[status.deviceId];
+    const ownGiven = deviceNames()[status.deviceId] ?? null;
     const ownVersion = sync.status.builds.thisDevice?.appVersion;
     const own: ListedDevice = {
       id: status.deviceId,
       kind: platform === "android" ? "phone" : "desktop",
-      name: ownGiven ? t("sync.authority.ownDeviceName", ownGiven) : t("sync.authority.thisDevice"),
+      name: ownDeviceName(ownGiven),
       detail: ownVersion ? t("syncDevices.versionDetail", ownVersion) : "",
       unreachableSince: null,
     };
@@ -889,7 +910,22 @@ import RefreshCwOff from "@lucide/svelte/icons/refresh-cw-off";
     }
   }
 
+  $effect(() => {
+    if (!addDialogPending || !status || addSources.length === 0) return;
+    addDialogPending = false;
+    untrack(openAddDialog);
+  });
+
+  async function loadSystemDeviceName(): Promise<void> {
+    try {
+      systemDeviceName = await readSuggestedDeviceName();
+    } catch (error) {
+      console.warn("Failed to read the system device name:", error);
+    }
+  }
+
   onMount(() => {
+    if (presentation === "control") void loadSystemDeviceName();
     if (presentation !== "onboarding") void loadServer();
     if (presentation === "onboarding" && platform === "desktop" && desktopQrAvailable) void loadQrCode();
     const prepareOnboarding = (): void => {
@@ -1211,10 +1247,13 @@ import RefreshCwOff from "@lucide/svelte/icons/refresh-cw-off";
           {#each controlDevices as device (device.id)}
             {@render deviceIdentity(device.kind, device.name, device.detail, device.unreachableSince)}
           {/each}
-          {#if controlDevices.length <= 1}
-            <p class="text-muted-foreground">{t("syncDevices.noDevices")}</p>
-          {/if}
         </div>
+        {#if controlDevices.length <= 1 && onAddDevice}
+          <button type="button" class={controlButtonClass} onclick={onAddDevice}>
+            <span class="min-w-0 truncate">{t("syncDevices.addDevice")}</span>
+            <Plus size={14} strokeWidth={1.8} class="shrink-0 opacity-70" aria-hidden="true" />
+          </button>
+        {/if}
         {#if warnings.length > 0}
         <div class="flex flex-col gap-2 px-2 py-1.5">
           <h3 class="text-panel-detail font-semibold text-muted-foreground">{t("sync.warnings.heading")}</h3>

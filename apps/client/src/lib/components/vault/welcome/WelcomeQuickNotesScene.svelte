@@ -61,7 +61,12 @@
   import { blendHex } from "$lib/color/math";
   import { formatPlaybackTime } from "$lib/music/playback";
   import { getQuickNoteColor } from "$lib/quick-notes/colors";
-  import { QUICK_NOTE_CARD_IMAGE_ROWS, quickNoteCardImagePreview, quickNoteImageMosaic } from "$lib/quick-notes/image-layout";
+  import {
+    QUICK_NOTE_CARD_IMAGE_ROWS,
+    quickNoteCardImagePreview,
+    quickNoteImageMosaic,
+    type QuickNoteImageRowLayout,
+  } from "$lib/quick-notes/image-layout";
   import { quickNoteTagVisibleCount } from "$lib/quick-notes/tags";
   import type { QuickNoteBackground } from "$lib/quick-notes/types";
   import {
@@ -195,6 +200,9 @@
   /** The photos a card previews and how many it counts instead, laid out in rows as a card lays out its images. */
   const REFERENCE_PREVIEW = quickNoteCardImagePreview(QUICK_NOTES_REFERENCE_PHOTOS.map((size, index) => ({ ...size, url: REFERENCE_PHOTO_URLS[index] ?? "" })));
   const REFERENCE_ROWS = quickNoteImageMosaic(REFERENCE_PREVIEW.shown, QUICK_NOTE_CARD_IMAGE_ROWS);
+  /** The photos' inset from the card edges and the gap between them, as a card's images have (px-3.5 and gap-1.5). */
+  const PHOTO_INSET_PX = 14;
+  const PHOTO_GAP_PX = 6;
   const BEATS = quickNotesSceneBeats(mobileShell);
 
   /** A note as a card draws it. */
@@ -294,7 +302,7 @@
     height: number;
   }
 
-  /** Bumped whenever the canvas resizes or fonts finish loading, so the layout is measured again. */
+  /** Bumped whenever the canvas or the measured notes resize or fonts finish loading, so the layout is measured again. */
   let layoutTick = $state(0);
   /** Each note's height at the masonry's card width, the idea and then today's journal entry last, and the heights of the Pinned and Others headings with their spacing. */
   let cardMeasure = $state<{ heights: readonly number[]; pinnedHeading: number; othersHeading: number } | null>(null);
@@ -307,6 +315,7 @@
     };
     const observer = typeof ResizeObserver === "undefined" || !canvas ? null : new ResizeObserver(bump);
     if (canvas) observer?.observe(canvas);
+    if (measurer) observer?.observe(measurer);
     const fonts = typeof document === "undefined" ? undefined : document.fonts;
     fonts?.addEventListener("loadingdone", bump);
     return () => {
@@ -320,6 +329,16 @@
   const cardWidth = $derived(
     quickNoteMasonryLayout(masonryWidth, [0], density.minimumCardWidth, QUICK_NOTE_MASONRY_GAP, density.maximumColumns).positions[0]?.width ?? 0,
   );
+
+  /**
+   * The height of a row of the references note's photos at the card width: the row's width less its gaps, over the
+   * summed shapes of its tiles, which gives every tile of the row that height at its share of the width.
+   */
+  function photoRowHeight(row: QuickNoteImageRowLayout): number {
+    const width = (cardWidth - 2 * PHOTO_INSET_PX) * row.width - PHOTO_GAP_PX * (row.tiles.length - 1);
+    const shapes = row.tiles.reduce((total, tile) => total + tile.aspect, 0);
+    return shapes > 0 ? Math.max(0, width) / shapes : 0;
+  }
 
   /** Measure the notes and the headings once they lay themselves out for the canvas and the language. */
   $effect(() => {
@@ -601,12 +620,12 @@
     {#if card.background}<QuickNoteBackgroundArt design={card.background} {colors} />{/if}
     {#if card.photos}
       <!-- The photos keep the text's inset from the card edges, and the last tile counts the ones left out, as a card's images do. -->
-      <span class="flex flex-col gap-1.5 px-3.5 pt-3">
+      <span class="flex flex-col pt-3" style:padding-inline={`${PHOTO_INSET_PX}px`} style:gap={`${PHOTO_GAP_PX}px`}>
         {#each REFERENCE_ROWS as row, rowIndex (rowIndex)}
-          <span class="mx-auto flex gap-1.5" style:width={`${row.width * 100}%`}>
+          <!-- Each row takes its height in pixels, so the card measures the same in its measured copy and on the canvas. -->
+          <span class="mx-auto flex" style:width={`${row.width * 100}%`} style:height={`${photoRowHeight(row)}px`} style:gap={`${PHOTO_GAP_PX}px`}>
             {#each row.tiles as tile (tile.index)}
-              <span class="relative min-w-0 overflow-hidden rounded-lg" style:flex={`${tile.share} ${tile.share} 0%`} style:aspect-ratio={tile.aspect}>
-                <!-- The photo fills the tile without sizing it, so the card measures the same before and after it loads. -->
+              <span class="relative min-w-0 overflow-hidden rounded-lg" style:flex={`${tile.share} ${tile.share} 0%`}>
                 <img class="absolute inset-0 size-full object-cover" src={REFERENCE_PREVIEW.shown[tile.index]?.url} alt="" draggable="false" />
                 {#if REFERENCE_PREVIEW.hidden > 0 && tile.index === REFERENCE_PREVIEW.shown.length - 1}
                   <span class="absolute inset-0 flex items-center justify-center bg-black/45 text-lg font-semibold text-white">{t("quickNotes.images.more", REFERENCE_PREVIEW.hidden)}</span>

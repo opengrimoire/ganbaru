@@ -550,6 +550,50 @@ describe("workspace tab locations", () => {
       .toBe(false);
   });
 
+  it("keeps the page or channel a project view hosts and rejects a malformed one", () => {
+    const hosted = {
+      kind: "projects",
+      projectId: "a",
+      item: { type: "project-view", id: "v", place: { type: "notes-page", id: "p" } },
+    };
+    expect(parseWorkspaceTabLocation(hosted)).toEqual(hosted);
+    expect(parseWorkspaceTabLocation({ ...hosted, item: { type: "project-view", id: "v", place: null } }))
+      .toEqual({ kind: "projects", projectId: "a", item: { type: "project-view", id: "v" } });
+    expect(parseWorkspaceTabLocation({ ...hosted, item: { type: "project-view", id: "v", place: { type: "notes-folder", id: "f" } } }))
+      .toBeNull();
+    expect(parseWorkspaceTabLocation({
+      ...hosted,
+      item: { type: "project-view", id: "v", place: { type: "chat-reply-thread", id: "r" } },
+    })).toBeNull();
+  });
+
+  it("tells project view places apart, but keeps a locked view's other pages in its scope", () => {
+    const at = (pageId: string): WorkspaceTabLocation => ({
+      kind: "projects",
+      projectId: "a",
+      item: { type: "project-view", id: "v", place: { type: "notes-page", id: pageId } },
+    });
+    const tab = createWorkspaceTab("t", at("p"), { level: "item", locked: true });
+    expect(tabMatchesTarget(tab, "item", at("p"))).toBe(true);
+    expect(tabMatchesTarget(tab, "item", at("q"))).toBe(false);
+    expect(isWithinTabScope(tab, at("q"))).toBe(true);
+    expect(isWithinTabScope(tab, { ...at("q"), item: { type: "project-view", id: "w" } })).toBe(false);
+    expect(updateWorkspaceTab(state([tab]), "t", { location: at("q") }).tabs[0]?.location).toEqual(at("q"));
+  });
+
+  it("opens a new tab at the channel of a reply thread a project view hosts", () => {
+    const thread: WorkspaceTabLocation = {
+      kind: "projects",
+      projectId: "a",
+      item: { type: "project-view", id: "v", place: { type: "chat-reply-thread", id: "r", channelId: "c" } },
+    };
+    expect(newTabLocation(thread)).toEqual({
+      kind: "projects",
+      projectId: "a",
+      item: { type: "project-view", id: "v", place: { type: "chat-channel", id: "c" } },
+    });
+  });
+
   it("rejects item types that do not belong to the kind", () => {
     expect(parseWorkspaceTabLocation({ kind: "chat", projectId: "a", item: { type: "notes-page", id: "p" } }))
       .toBeNull();

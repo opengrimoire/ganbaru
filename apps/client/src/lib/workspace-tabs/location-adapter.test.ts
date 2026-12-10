@@ -196,6 +196,90 @@ describe("workspace location adapter", () => {
 
     expect(state.pageId).toBe("page");
   });
+
+  it("reads the page or channel a hosted view shows with the view, and titles the tab after it", () => {
+    const views: FakeView[] = [
+      { id: "notes-view", projectId: "p1", hosted: "notes" },
+      { id: "chat-view", projectId: "p1", hosted: "chat" },
+      { id: "tasks", projectId: "p1" },
+    ];
+    const { state, stores } = fakeStores({ projectId: "p1", projects: ["p1"], views, pageId: "page", channelId: "channel" });
+    const adapter = createWorkspaceLocationAdapter(stores);
+
+    state.viewIds.p1 = "notes-view";
+    const notes = adapter.read("projects");
+    expect(notes.item).toEqual({ type: "project-view", id: "notes-view", place: { type: "notes-page", id: "page" } });
+    expect(adapter.itemTitle(notes)).toBe("Page title");
+
+    state.viewIds.p1 = "chat-view";
+    state.replyThreadTabId = "thread";
+    expect(adapter.read("projects").item).toEqual({
+      type: "project-view",
+      id: "chat-view",
+      place: { type: "chat-reply-thread", id: "thread", channelId: "channel" },
+    });
+
+    state.viewIds.p1 = "tasks";
+    const tasks = adapter.read("projects");
+    expect(tasks.item).toEqual({ type: "project-view", id: "tasks" });
+    expect(adapter.itemTitle(tasks)).toBe("View tasks");
+  });
+
+  it("titles a hosted view by its name until the place it shows is loaded", () => {
+    const views: FakeView[] = [{ id: "notes-view", projectId: "p1", hosted: "notes" }];
+    const { stores } = fakeStores({ projects: ["p1"], views });
+    const adapter = createWorkspaceLocationAdapter(stores);
+
+    expect(adapter.itemTitle({
+      kind: "projects",
+      projectId: "p1",
+      item: { type: "project-view", id: "notes-view", place: { type: "notes-page", id: "unloaded" } },
+    })).toBe("View notes-view");
+  });
+
+  it("restores the project, then the place a hosted view shows, then the view", async () => {
+    const views: FakeView[] = [{ id: "notes-view", projectId: "p1", hosted: "notes" }];
+    const { state, stores } = fakeStores({ projects: ["p1"], views });
+    const order: string[] = [];
+    stores.projects.selectProject.mockImplementation(async (id: string) => {
+      order.push("project");
+      state.projectId = id;
+    });
+    stores.notes.selectPage.mockImplementation(async (id: string) => {
+      order.push("page");
+      state.pageId = id;
+    });
+    stores.projects.selectView.mockImplementation((view: FakeView) => {
+      order.push("view");
+      state.viewIds[view.projectId] = view.id;
+    });
+    const adapter = createWorkspaceLocationAdapter(stores);
+
+    await adapter.apply({
+      kind: "projects",
+      projectId: "p1",
+      item: { type: "project-view", id: "notes-view", place: { type: "notes-page", id: "page" } },
+    }, () => true);
+
+    expect(order).toEqual(["project", "page", "view"]);
+  });
+
+  it("stops before selecting the view once a place restore is superseded", async () => {
+    const views: FakeView[] = [{ id: "chat-view", projectId: "p1", hosted: "chat" }];
+    const { stores } = fakeStores({ projectId: "p1", projects: ["p1"], views });
+    let current = true;
+    stores.chat.selectChannel.mockImplementation(async () => { current = false; });
+    const adapter = createWorkspaceLocationAdapter(stores);
+
+    await adapter.apply({
+      kind: "projects",
+      projectId: "p1",
+      item: { type: "project-view", id: "chat-view", place: { type: "chat-channel", id: "channel" } },
+    }, () => current);
+
+    expect(stores.chat.selectChannel).toHaveBeenCalledWith("channel");
+    expect(stores.projects.selectView).not.toHaveBeenCalled();
+  });
 });
 
 describe("workspace pane views", () => {

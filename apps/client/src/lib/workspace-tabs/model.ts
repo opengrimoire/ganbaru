@@ -3,9 +3,16 @@ import { isView, type View } from "$lib/navigation";
 /** How specific a tab is: a whole kind, one project inside a kind, or one item. */
 export type WorkspaceTabLevel = "kind" | "project" | "item";
 
+/** A page, channel, or reply thread a project's hosted Notes or Chat view shows. */
+export type WorkspaceHostedPlace =
+  | { type: "notes-page"; id: string }
+  | { type: "chat-channel"; id: string }
+  | { type: "chat-reply-thread"; id: string; channelId: string };
+
 /** A single place inside a kind that a tab can point at. */
 export type WorkspaceTabItem =
-  | { type: "project-view"; id: string }
+  /** A project view, with the page or channel it shows when it hosts Notes or Chat. */
+  | { type: "project-view"; id: string; place?: WorkspaceHostedPlace }
   | { type: "notes-page"; id: string }
   | { type: "notes-folder"; id: string }
   | { type: "chat-channel"; id: string }
@@ -93,10 +100,29 @@ export function kindLocation(kind: View): WorkspaceTabLocation {
   return { kind, projectId: null, item: null };
 }
 
-export function sameTabItem(a: WorkspaceTabItem | null, b: WorkspaceTabItem | null): boolean {
+function samePlace(a: WorkspaceHostedPlace | null, b: WorkspaceHostedPlace | null): boolean {
   if (!a || !b) return a === b;
   if (a.type !== b.type || a.id !== b.id) return false;
   return a.type !== "chat-reply-thread" || (b.type === "chat-reply-thread" && a.channelId === b.channelId);
+}
+
+/** Return the place a project view item shows inside its hosted view, or null. */
+export function hostedPlaceOf(item: WorkspaceTabItem | null): WorkspaceHostedPlace | null {
+  return item?.type === "project-view" ? item.place ?? null : null;
+}
+
+/** Return whether two items name the same place, comparing a project view without the page or channel it shows. */
+function sameItemIgnoringPlace(a: WorkspaceTabItem | null, b: WorkspaceTabItem | null): boolean {
+  if (a?.type !== "project-view" || b?.type !== "project-view") return sameTabItem(a, b);
+  return a.id === b.id;
+}
+
+export function sameTabItem(a: WorkspaceTabItem | null, b: WorkspaceTabItem | null): boolean {
+  if (!a || !b) return a === b;
+  if (a.type !== b.type || a.id !== b.id) return false;
+  if (a.type === "project-view") return samePlace(a.place ?? null, hostedPlaceOf(b));
+  if (a.type === "chat-reply-thread") return b.type === "chat-reply-thread" && a.channelId === b.channelId;
+  return true;
 }
 
 export function sameTabLocation(a: WorkspaceTabLocation, b: WorkspaceTabLocation): boolean {
@@ -117,8 +143,11 @@ export function locationKeepsItem(location: WorkspaceTabLocation): boolean {
  */
 export function newTabLocation(location: WorkspaceTabLocation): WorkspaceTabLocation {
   const item = location.item;
-  if (item?.type !== "chat-reply-thread") return location;
-  return { ...location, item: { type: "chat-channel", id: item.channelId } };
+  if (item?.type === "chat-reply-thread") return { ...location, item: { type: "chat-channel", id: item.channelId } };
+  if (item?.type === "project-view" && item.place?.type === "chat-reply-thread") {
+    return { ...location, item: { ...item, place: { type: "chat-channel", id: item.place.channelId } } };
+  }
+  return location;
 }
 
 /** Whether a tab at this level and location can be locked: it shows a project or item and is not already kept on it. */
@@ -132,7 +161,7 @@ export function isWithinTabScope(tab: WorkspaceTab, location: WorkspaceTabLocati
   if (locationKeepsItem(tab.location)) return sameTabItem(tab.location.item, location.item);
   if (!tab.locked || tab.level === "kind") return true;
   if (tab.level === "project") return tab.location.projectId === location.projectId;
-  return sameTabItem(tab.location.item, location.item);
+  return sameItemIgnoringPlace(tab.location.item, location.item);
 }
 
 /** Return whether an open tab already shows what a new tab at this level and location would show. */
@@ -574,6 +603,24 @@ function parseTabItem(value: unknown, kind: View): WorkspaceTabItem | null | und
   if (!isRecord(value)) return undefined;
   const id = boundedId(value.id);
   const type = ITEM_TYPES_BY_KIND[kind].find((candidate) => candidate === value.type);
+  if (!id || !type) return undefined;
+  if (type === "project-view") {
+    const place = parseHostedPlace(value.place);
+    if (place === undefined) return undefined;
+    return place ? { type, id, place } : { type, id };
+  }
+  if (type !== "chat-reply-thread") return { type, id };
+  const channelId = boundedId(value.channelId);
+  return channelId ? { type, id, channelId } : undefined;
+}
+
+const HOSTED_PLACE_TYPES: readonly WorkspaceHostedPlace["type"][] = ["notes-page", "chat-channel", "chat-reply-thread"];
+
+function parseHostedPlace(value: unknown): WorkspaceHostedPlace | null | undefined {
+  if (value === null || value === undefined) return null;
+  if (!isRecord(value)) return undefined;
+  const id = boundedId(value.id);
+  const type = HOSTED_PLACE_TYPES.find((candidate) => candidate === value.type);
   if (!id || !type) return undefined;
   if (type !== "chat-reply-thread") return { type, id };
   const channelId = boundedId(value.channelId);

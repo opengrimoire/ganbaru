@@ -31,6 +31,7 @@ function api(overrides: Partial<MusicSourcesControllerApi> = {}): MusicSourcesCo
     roots: vi.fn(async () => []),
     collections: vi.fn(async () => []),
     bindings: vi.fn(async () => []),
+    rootDevices: vi.fn(async () => ({ thisDevice: { deviceId: "device-own", deviceLabel: null, ownDevice: true }, links: [] })),
     pickFolder: vi.fn(async () => null),
     detectDefaultFolder: vi.fn(async () => null),
     pickFile: vi.fn(async () => null),

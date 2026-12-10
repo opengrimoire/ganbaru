@@ -1,3 +1,5 @@
+import { mapSyncDeviceRef, type SyncDeviceRef } from "$lib/api/sync";
+
 export type MusicLibrarySourceKind = "local-file" | "youtube-video";
 export type MusicMediaKind = "audio" | "video" | "unknown";
 export type MusicReviewState = "unreviewed" | "reviewed" | "deferred" | "ignored";
@@ -546,6 +548,10 @@ export interface MusicPlaylist {
 }
 export interface MusicSearchRebuildResult { indexedItemCount: number; schemaVersion: number; fingerprint: string; rebuiltAtMs: number }
 export interface LocalRootBinding { rootId: string; folderPath: string | null; status: LocalRootBindingStatus }
+/** A device that has a folder linked for a local root, as every device of the vault records it. */
+export interface MusicLocalRootDevice { rootId: string; device: SyncDeviceRef }
+/** This device and the devices that have a folder linked for each local root. */
+export interface MusicLocalRootDevices { thisDevice: SyncDeviceRef; links: MusicLocalRootDevice[] }
 
 const sourceKinds = ["local-file", "youtube-video"] as const;
 const mediaKinds = ["audio", "video", "unknown"] as const;
@@ -741,6 +747,14 @@ export function parsePlaylist(value: unknown): MusicPlaylist { const row = objec
 function parseBinding(value: unknown, label: string): LocalRootBinding { const row = object(value, label); return { rootId: string(row.rootId, `${label}.rootId`), folderPath: nullable(row.folderPath, string, `${label}.folderPath`), status: enumeration(row.status, rootStatuses, `${label}.status`) }; }
 export const parseBindings = (value: unknown): LocalRootBinding[] => array(value, parseBinding, "music root bindings");
 export const parseBindingResult = (value: unknown): LocalRootBinding => parseBinding(value, "music root binding");
+function parseRootDevice(value: unknown, label: string): MusicLocalRootDevice { const row = object(value, label); return { rootId: string(row.rootId, `${label}.rootId`), device: mapSyncDeviceRef(row.device, `${label}.device`) }; }
+export function parseRootDevices(value: unknown): MusicLocalRootDevices {
+  const row = object(value, "music root devices");
+  return {
+    thisDevice: mapSyncDeviceRef(row.thisDevice, "music root devices.thisDevice"),
+    links: array(row.links, parseRootDevice, "music root devices.links"),
+  };
+}
 function parsePlaylistPlaybackEntry(value: unknown, label: string): MusicPlaylistPlaybackEntry {
   const row = object(value, label);
   return {

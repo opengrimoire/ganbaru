@@ -23,6 +23,7 @@ import {
   parseRefreshJobProgress,
   parseRelinkPlanSummary,
   parseRelinkPlanWindow,
+  parseRootDevices,
   parseRoots,
   parseSourceSummaries,
   parseSourceRemovalImpact,
@@ -30,6 +31,7 @@ import {
   parseYouTubeSnapshotResult,
   parseAdvancedMembershipReceipt,
   type LocalRootBinding,
+  type MusicLocalRootDevices,
   type MusicBulkMembershipWrite,
   type MusicBulkMembershipEdit,
   type MusicBulkMembershipResult,
@@ -305,3 +307,6 @@ export const setLocalRootBinding = (vaultId: string, rootId: string, folderPath:
   call("music_set_local_root_binding", { vaultId, rootId, folderPath }, parseBindingResult);
 export const clearLocalRootBinding = (vaultId: string, rootId: string): Promise<LocalRootBinding> =>
   call("music_clear_local_root_binding", { vaultId, rootId }, parseBindingResult);
+/** Reads which devices have a folder linked for each local root, linked roots only. */
+export const getMusicLocalRootDevices = (vaultId: string): Promise<MusicLocalRootDevices> =>
+  call("music_local_root_devices", { vaultId }, parseRootDevices);

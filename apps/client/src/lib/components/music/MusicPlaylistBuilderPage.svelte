@@ -94,8 +94,12 @@
     musicSourceBrowserItems,
     musicSourceBrowserPath,
     YOUTUBE_MUSIC_SOURCE_ID,
+    type MusicSourceBrowserNode,
   } from "$lib/music/sources/browser";
   import { projectMusicSourceQueue } from "$lib/music/sources/playback";
+  import { musicSourceLocalGroups } from "$lib/music/sources/device-groups";
+  import { getCachedSuggestedDeviceName, readSuggestedDeviceName } from "$lib/api/sync-devices";
+  import { deviceNames } from "$lib/sync/device-names.svelte";
 
   let {
     onOpenPlayer,
@@ -138,8 +142,9 @@
   let sourceRenameNodeId = $state<string | null>(null);
   let sourceRenameSaving = $state(false);
   let sourceRenameError = $state<string | null>(null);
-  let localSourceNameOverride = $state(savedSourceName("music.sources.localName"));
   let youtubeSourceNameOverride = $state(savedSourceName("music.sources.youtubeName"));
+  /** The operating system's name for this device, shown while the user gave it no name. */
+  let systemDeviceName = $state<string | null>(getCachedSuggestedDeviceName() ?? null);
 
   /** Read a saved source name, ignoring a value of any other type that a vault file may hold. */
   function savedSourceName(key: string): string | null {
@@ -191,16 +196,26 @@
   const allLibraryItems = $derived(library.windows.review?.items ?? []);
   const reviewCount = $derived(musicUnreviewedItemCount(allLibraryItems));
   const sourceBrowserNames = $derived({
-    local: localSourceNameOverride?.trim() || t("music.builder.localMusic"),
     youtube: youtubeSourceNameOverride?.trim() || t("music.builder.youtube"),
     savedVideos: t("music.builder.savedVideos"),
     unlinkedFiles: t("music.builder.unlinkedFiles"),
   });
+  const sourceLocalGroups = $derived(musicSourceLocalGroups(
+    sources.bindings,
+    sources.rootDevices,
+    systemDeviceName,
+    {
+      thisDevice: (name) => name ? t("music.builder.localMusicOnThisNamedDevice", name) : t("music.builder.localMusicOnThisDevice"),
+      otherDevice: (name) => name ? t("music.builder.localMusicOnDevice", name) : t("music.builder.localMusicOnOtherDevice"),
+    },
+    deviceNames(),
+  ));
   const sourceBrowserNodes = $derived(buildMusicSourceBrowser(
     allLibraryItems,
     sources.collections,
     library.sourceSummaries,
     sourceBrowserNames,
+    sourceLocalGroups,
   ));
   const selectedSourceNode = $derived(findMusicSourceBrowserNode(sourceBrowserNodes, contextViewState.selectedSourceId));
   const selectedSourcePath = $derived(selectedSourceNode
@@ -450,7 +465,7 @@
     if (!selectedSourceNode) return undefined;
     if (selectedSourceNode.collectionId) return [selectedSourceNode.collectionId];
     if (selectedSourceNode.sourceType === "local") {
-      return sources.collections.filter((collection) => collection.kind === "local-root").map((collection) => collection.id);
+      return selectedSourceNode.children.flatMap((child) => child.collectionId ? [child.collectionId] : []);
     }
     return sources.collections.filter((collection) => collection.kind === "youtube-playlist").map((collection) => collection.id);
   }
@@ -459,8 +474,13 @@
     requestSourceRefresh(sourceCollectionIdsForSelection());
   }
 
+  /** Whether a source node takes a name from the user: device groups take theirs from the device instead. */
+  function sourceNodeRenamable(node: MusicSourceBrowserNode): boolean {
+    return node.kind === "group" ? node.sourceType === "youtube" : node.collectionId !== null;
+  }
+
   function openSourceRename(): void {
-    if (!selectedSourceNode || (selectedSourceNode.kind !== "group" && !selectedSourceNode.collectionId)) return;
+    if (!selectedSourceNode || !sourceNodeRenamable(selectedSourceNode)) return;
     toolbarMenuOpen = false;
     sourceRenameError = null;
     sourceRenameNodeId = selectedSourceNode.id;
@@ -472,10 +492,7 @@
     sourceRenameSaving = true;
     sourceRenameError = null;
     try {
-      if (node.id === LOCAL_MUSIC_SOURCE_ID) {
-        localSourceNameOverride = name;
-        setConfigKey("music.sources.localName", name);
-      } else if (node.id === YOUTUBE_MUSIC_SOURCE_ID) {
+      if (node.id === YOUTUBE_MUSIC_SOURCE_ID) {
         youtubeSourceNameOverride = name;
         setConfigKey("music.sources.youtubeName", name);
       } else if (node.collectionId) {
@@ -1013,6 +1030,11 @@
       if ((owner === "calendar-event" || owner === "pomodoro") && musicBuilderPlaybackDecision(audition.ownsPlayback, "automation-boundary") === "supersede-review") audition.supersedeForBoundary(owner);
     };
     window.addEventListener(MUSIC_CONTEXT_BOUNDARY_EVENT, handleBoundary);
+    if (systemDeviceName === null) {
+      readSuggestedDeviceName()
+        .then((name) => { systemDeviceName = name; })
+        .catch((error: unknown) => console.warn("The system device name could not be read for Music sources", error));
+    }
     try { void loadVault(requireActiveVaultIdentity()); }
     catch (error) { library.error = localizedMusicError(error, "music.errors.libraryLoadFailed"); }
     unsubscribeVault = onActiveVaultIdentityChange((_previous, next) => {
@@ -1045,12 +1067,12 @@
     </button>
     <div class="relative"><button type="button" onclick={() => toolbarMenuOpen = !toolbarMenuOpen} class="toolbar-icon" aria-label={t("music.builder.moreActions")}><MoreHorizontal size={15} /></button>{#if toolbarMenuOpen}<div class="toolbar-menu surface-floating surface-floating-body w-floating-sm"><button type="button" class="menu-item" onclick={() => { toolbarMenuOpen = false; playlistSurface = "edit"; }}>{t("music.builder.editPlaylist")}</button><button type="button" class="menu-item" onclick={() => { toolbarMenuOpen = false; playlistSurface = "duplicate"; }}>{t("music.builder.duplicatePlaylist")}</button><button type="button" class="menu-item" onclick={() => { toolbarMenuOpen = false; interchange.show("export", destination.playlistId); }}>{t("music.builder.exportPlaylists")}</button><button type="button" class="menu-item menu-item-destructive" disabled={isSystemMusicPlaylistId(destination.playlistId)} title={isSystemMusicPlaylistId(destination.playlistId) ? t("music.builder.defaultPlaylistDeleteProtected") : undefined} onclick={() => { toolbarMenuOpen = false; void playlist.inspectDelete().then((loaded) => { if (loaded) playlistSurface = "delete"; }); }}>{t("music.builder.deletePlaylist")}</button></div>{/if}</div>
   {:else if destination.kind === "sources"}
-    {#if selectedSourceNode?.sourceType === "local" && selectedSourceNode.kind === "group"}
+    {#if selectedSourceNode?.id === LOCAL_MUSIC_SOURCE_ID}
       <button type="button" onclick={() => { void chooseLocalSource(); }} class="toolbar-primary"><Plus size={13} />{t("music.builder.addFolder")}</button>
     {:else if selectedSourceNode?.sourceType === "youtube"}
       <button type="button" onclick={openYouTubeSource} class="toolbar-primary"><Plus size={13} />{t("music.builder.addLink")}</button>
     {/if}
-    {#if selectedSourceNode && (selectedSourceNode.kind === "group" || selectedSourceCollection)}
+    {#if selectedSourceNode && sourceNodeRenamable(selectedSourceNode)}
       <div class="relative">
         <button type="button" onclick={() => toolbarMenuOpen = !toolbarMenuOpen} class="toolbar-icon" aria-label={t("music.builder.moreActions")}><MoreHorizontal size={15} /></button>
         {#if toolbarMenuOpen}

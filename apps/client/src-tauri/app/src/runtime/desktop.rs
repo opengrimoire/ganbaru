@@ -640,7 +640,6 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             music::library::commands::music_library_undo_item_repair,
             music::library::commands::music_library_source_collections,
             music::library::commands::music_library_playlist_detail,
-            music::library::commands::music_library_upsert_source_collection,
             music::library::commands::music_library_soundscapes,
             music::library::commands::music_library_soundscape_presets,
             music::library::commands::music_library_upsert_soundscape_preset,

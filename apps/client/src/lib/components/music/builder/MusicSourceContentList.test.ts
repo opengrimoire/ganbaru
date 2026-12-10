@@ -41,7 +41,12 @@ describe("MusicSourceContentList", () => {
     target = null;
   });
 
-  async function render(folders: MusicSourceBrowserNode[], bindings: LocalRootBinding[], onAddFolder: (() => void) | null): Promise<HTMLDivElement> {
+  async function render(
+    folders: MusicSourceBrowserNode[],
+    bindings: LocalRootBinding[],
+    onAddFolder: (() => void) | null,
+    sourceActions: { onRemoveSource?: (collectionId: string) => void; onRepairSource?: (collectionId: string) => void } = {},
+  ): Promise<HTMLDivElement> {
     target = document.createElement("div");
     document.body.append(target);
     component = mount(MusicSourceContentList, {
@@ -52,6 +57,7 @@ describe("MusicSourceContentList", () => {
         bindings,
         onOpenFolder: vi.fn(),
         onAddFolder,
+        ...sourceActions,
         onTogglePlayback: vi.fn(),
         onShowLocation: vi.fn(async () => undefined),
         onSnooze: vi.fn(async () => undefined),
@@ -97,5 +103,32 @@ describe("MusicSourceContentList", () => {
     const rows = withFolder.querySelectorAll('[role="listitem"]');
     expect(rows).toHaveLength(2);
     expect(rows[1]?.querySelector("button")?.getAttribute("aria-label")).toBe("Select another folder location");
+  });
+
+  it("offers removal from a source row menu, and repair only when the folder is missing here", async () => {
+    const onRemoveSource = vi.fn();
+    const onRepairSource = vi.fn();
+    const linked = node({ id: "linked", kind: "collection", name: "OST", collectionId: "collection-1", rootId: "root-1" });
+    const missing = node({ id: "missing", kind: "collection", name: "Live", collectionId: "collection-2", rootId: "root-2" });
+    const group = node({ id: "group", kind: "group", name: "Local music on phone", deviceId: "phone" });
+    const view = await render([linked, missing, group], [
+      { rootId: "root-1", folderPath: "/music/OST", status: "available" },
+      { rootId: "root-2", folderPath: null, status: "unbound" },
+    ], null, { onRemoveSource, onRepairSource });
+
+    expect(view.querySelectorAll('button[aria-haspopup="menu"]')).toHaveLength(2);
+    view.querySelector<HTMLButtonElement>('button[aria-label="Actions for OST"]')?.click();
+    await tick();
+    expect([...document.querySelectorAll('[role="menuitem"]')].map((item) => item.textContent)).toEqual(["Remove source"]);
+    document.querySelector<HTMLButtonElement>('[role="menuitem"]')?.click();
+    await tick();
+    expect(onRemoveSource).toHaveBeenCalledWith("collection-1");
+
+    view.querySelector<HTMLButtonElement>('button[aria-label="Actions for Live"]')?.click();
+    await tick();
+    const items = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')];
+    expect(items.map((item) => item.textContent)).toEqual(["Repair", "Remove source"]);
+    items[0]?.click();
+    expect(onRepairSource).toHaveBeenCalledWith("collection-2");
   });
 });

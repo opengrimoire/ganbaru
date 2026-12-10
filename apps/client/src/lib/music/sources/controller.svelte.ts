@@ -18,7 +18,6 @@ import {
   previewMusicItemRepair,
   setLocalRootBinding,
   upsertMusicYouTubeVideo,
-  upsertMusicSourceCollection,
   undoMusicItemRepair,
 } from "$lib/api/music-library";
 import {
@@ -100,7 +99,6 @@ export interface MusicSourcesControllerApi {
   saveYouTubePlaylist(request: Parameters<typeof applyMusicYouTubePlaylistSnapshot>[0]): ReturnType<typeof applyMusicYouTubePlaylistSnapshot>;
   removalImpact(collectionId: string): Promise<MusicSourceRemovalImpact>;
   removeSource(request: Parameters<typeof removeMusicSource>[0]): ReturnType<typeof removeMusicSource>;
-  saveCollection(request: Parameters<typeof upsertMusicSourceCollection>[0]): ReturnType<typeof upsertMusicSourceCollection>;
   createRelink(request: Parameters<typeof createMusicRelinkPlan>[0]): Promise<MusicRelinkPlanSummary>;
   relinkEntries(planId: string, offset: number, limit: number): Promise<{ entries: MusicRelinkPlanEntry[]; totalCount: number; offset: number; limit: number }>;
   applyRelink(request: Parameters<typeof applyMusicRelinkPlan>[0]): Promise<MusicRelinkPlanSummary>;
@@ -127,7 +125,6 @@ const defaultApi: MusicSourcesControllerApi = {
   saveYouTubePlaylist: applyMusicYouTubePlaylistSnapshot,
   removalImpact: getMusicSourceRemovalImpact,
   removeSource: removeMusicSource,
-  saveCollection: upsertMusicSourceCollection,
   createRelink: createMusicRelinkPlan,
   relinkEntries: getMusicRelinkPlanEntries,
   applyRelink: applyMusicRelinkPlan,
@@ -485,22 +482,6 @@ export class MusicSourcesController {
       return { source: null, error: translate("music.errors.youtubeLinkRequired") };
     }
     return { source: parsed.source, error: null };
-  }
-
-  async renameCollection(collectionId: string, name: string): Promise<void> {
-    const collection = this.collections.find((entry) => entry.id === collectionId);
-    const trimmedName = name.trim();
-    if (!collection) throw new LocalizedError(translate("music.errors.sourceUnavailable"));
-    if (!trimmedName) throw new LocalizedError(translate("music.errors.sourceNameRequired"));
-    await this.api.saveCollection({
-      kind: collection.kind,
-      name: trimmedName,
-      localRootId: collection.localRootId,
-      youtubePlaylistId: collection.youtubePlaylistId,
-      updatedAtMs: this.now(),
-    });
-    await this.loadProjection();
-    notifyMusicLibraryChanged();
   }
 
   async resolveYouTube(source: YouTubeVideoSource | YouTubePlaylistSource): Promise<MusicYouTubeSourcePreview | null> {

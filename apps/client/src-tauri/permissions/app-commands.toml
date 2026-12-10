@@ -428,7 +428,6 @@ commands.allow = [
   "music_library_upsert_memberships",
   "music_library_upsert_soundscape",
   "music_library_upsert_soundscape_preset",
-  "music_library_upsert_source_collection",
   "music_library_upsert_youtube_video",
   "music_library_youtube_duplicate_count",
   "music_local_root_bindings",

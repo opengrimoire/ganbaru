@@ -110,36 +110,6 @@ fn validate_relative_path(value: &str) -> MusicLibraryResult<()> {
     Ok(())
 }
 
-/// Validates a collection save and returns its derived identity key.
-pub(crate) fn validate_collection_write(
-    collection: &MusicCollectionWrite,
-) -> MusicLibraryResult<String> {
-    validate_name(&collection.name)?;
-    validate_timestamp(collection.updated_at_ms, "updatedAt")?;
-    match (
-        collection.kind,
-        &collection.local_root_id,
-        &collection.youtube_playlist_id,
-    ) {
-        (MusicCollectionKind::LocalRoot, Some(root_id), None) => {
-            validate_id(root_id, "localRootId")?;
-            Ok(crate::identity::local_root_identity_key(root_id))
-        }
-        (MusicCollectionKind::LocalRoot, _, _) => Err(MusicLibraryError::validation(
-            "localRootId",
-            "a local collection requires only a logical root id",
-        )),
-        (MusicCollectionKind::YouTubePlaylist, None, Some(playlist_id)) => {
-            validate_id(playlist_id, "youtubePlaylistId")?;
-            Ok(crate::identity::youtube_playlist_identity_key(playlist_id))
-        }
-        (MusicCollectionKind::YouTubePlaylist, _, _) => Err(MusicLibraryError::validation(
-            "youtubePlaylistId",
-            "a YouTube collection requires only a playlist id",
-        )),
-    }
-}
-
 pub(crate) fn validate_local_root_create(root: &MusicLocalRootCreate) -> MusicLibraryResult<()> {
     validate_id(&root.root_id, "rootId")?;
     validate_name(&root.name)?;

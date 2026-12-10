@@ -269,7 +269,6 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             music::library::commands::music_library_create_local_root,
             music::library::commands::music_library_source_collections,
             music::library::commands::music_library_playlist_detail,
-            music::library::commands::music_library_upsert_source_collection,
             calendar::reads::calendar_load_window,
             calendar::reads::calendar_load_native_window,
             calendar::reads::calendar_load_native_focus_window,

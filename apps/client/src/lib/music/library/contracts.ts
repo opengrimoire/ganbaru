@@ -189,14 +189,6 @@ export interface MusicSnoozeWrite {
 }
 export interface MusicInterchangeImportResult { playlistCount: number; itemCount: number; membershipCount: number; assignmentCount: number }
 export interface MusicItemSignalsWrite { itemIds: string[]; signals: MusicItemSignal[]; updatedAtMs: number }
-/** Source collection save; Rust derives the collection key from the kind and its root or playlist id. */
-export interface MusicCollectionWrite {
-  kind: MusicCollectionKind;
-  name: string;
-  localRootId: string | null;
-  youtubePlaylistId: string | null;
-  updatedAtMs: number;
-}
 /** Local root creation; the receipt id is the derived source collection key. */
 export interface MusicLocalRootCreate {
   rootId: string;

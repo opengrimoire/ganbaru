@@ -28,6 +28,8 @@
     unlinkedSources = [],
     onChooseFolder,
     onAddFolder,
+    onRemoveSource,
+    onRepairSource,
     playingItemId = null,
     startingItemId = null,
     playbackActive = false,
@@ -50,6 +52,10 @@
     onChooseFolder: (collectionId: string) => void;
     /** Picks a folder on this device to add as a local source. */
     onAddFolder: () => void;
+    /** Removes a source from the vault. */
+    onRemoveSource: (collectionId: string) => void;
+    /** Chooses the folder of a local source again on this device. */
+    onRepairSource: (collectionId: string) => void;
     playingItemId?: string | null;
     startingItemId?: string | null;
     playbackActive?: boolean;
@@ -171,6 +177,8 @@
         {showLocationAction}
         onOpenFolder={onSelect}
         onAddFolder={canAddFolder ? onAddFolder : null}
+        {onRemoveSource}
+        {onRepairSource}
         {onTogglePlayback}
         {onShowLocation}
         {onSnooze}

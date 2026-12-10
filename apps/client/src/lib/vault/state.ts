@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { translate, type Translate } from "$lib/i18n/translator.svelte";
 import { localizedErrorText } from "$lib/i18n/user-errors";
 import { setActiveVaultIdentity } from "$lib/vault/active-vault";
+import { defaultTagsStorage, markDefaultQuickNoteTagsPending } from "$lib/quick-notes/default-tags";
 
 export interface VaultInfo {
   path: string;
@@ -131,6 +132,8 @@ function activateVaultInfo(info: VaultInfo | null): VaultInfo | null;
 function activateVaultInfo(info: VaultInfo | null): VaultInfo | null {
   cachedActiveVaultInfo = info;
   setActiveVaultIdentity(info?.vaultId ?? null);
+  // A vault created just now starts with the default Quick notes tags, which the app creates once its language is set.
+  if (info?.created) markDefaultQuickNoteTagsPending(defaultTagsStorage(), info.vaultId);
   return info;
 }
 

@@ -163,6 +163,7 @@ const appPromise = (async () => {
             await initializeLocalizationFromConfig();
             await applyPreVaultLanguagePreference();
             await hydrateUserThemes();
+            await seedNewVaultQuickNoteTags(info.vaultId);
           });
           void appRuntimeReady.catch(() => undefined);
           // A vault re-picked to recover from a startup error was already in use, so only a new one shows the tour then.
@@ -321,6 +322,7 @@ const appPromise = (async () => {
     startProfileImageFileSync();
     await initializeLocalizationFromConfig();
     await applyPreVaultLanguagePreference();
+    await seedNewVaultQuickNoteTags(activeVault.vaultId);
     benchmarkResumePending = await hasFreshBenchmarkResumeState();
     if (!benchmarkResumePending) {
       await hydrateUserThemes();
@@ -376,3 +378,13 @@ void finishDesktopReadiness({
 });
 
 export default appPromise;
+
+/** Creates the default Quick notes tags in `vaultId` if it was just created, without stopping startup when that fails. */
+async function seedNewVaultQuickNoteTags(vaultId: string): Promise<void> {
+  try {
+    const { seedPendingDefaultQuickNoteTags } = await import("$lib/quick-notes/default-tags-runtime");
+    await seedPendingDefaultQuickNoteTags(vaultId);
+  } catch (error) {
+    console.warn("Could not create the default Quick notes tags:", error);
+  }
+}

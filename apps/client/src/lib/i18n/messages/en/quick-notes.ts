@@ -9,6 +9,11 @@ export const quickNotes = {
     archive: "Archive",
     trash: "Trash",
   },
+  defaultTags: {
+    ideas: "Ideas",
+    quotes: "Quotes",
+    journal: "Journal",
+  },
   tag: {
     add: "Add tag",
     new: "New tag",

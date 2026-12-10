@@ -151,6 +151,7 @@ const appPromise = (async () => {
     startProfileImageFileSync();
     await initializeLocalizationFromConfig();
     await applyPreVaultLanguagePreference();
+    await seedNewVaultQuickNoteTags(activeVault.vaultId);
     await hydrateUserThemes();
     const { mobileFocusOnboardingCompleted } = await import(
       "$lib/scheduling/mobile-background-execution"
@@ -180,3 +181,13 @@ void appPromise.catch((error: unknown) => {
 });
 
 export default appPromise;
+
+/** Creates the default Quick notes tags in `vaultId` if it was just created, without stopping startup when that fails. */
+async function seedNewVaultQuickNoteTags(vaultId: string): Promise<void> {
+  try {
+    const { seedPendingDefaultQuickNoteTags } = await import("$lib/quick-notes/default-tags-runtime");
+    await seedPendingDefaultQuickNoteTags(vaultId);
+  } catch (error) {
+    console.warn("Could not create the default Quick notes tags:", error);
+  }
+}

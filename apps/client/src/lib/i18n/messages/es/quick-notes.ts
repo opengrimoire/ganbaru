@@ -12,6 +12,11 @@ export const quickNotes = {
     archive: "Archivo",
     trash: "Papelera",
   },
+  defaultTags: {
+    ideas: "Ideas",
+    quotes: "Citas",
+    journal: "Diario",
+  },
   tag: {
     add: "Añadir etiqueta",
     new: "Nueva etiqueta",

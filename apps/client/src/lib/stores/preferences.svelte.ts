@@ -28,7 +28,6 @@ import {
   DEFAULT_NOTES_USER_MENTION_NOTIFICATIONS_ENABLED,
   DEFAULT_NOTES_SHOW_PROPERTY_ICONS,
   DEFAULT_PROJECTS_SHOW_PROPERTY_ICONS,
-  DEFAULT_EXPERIMENTAL_SEARCH_TAB,
   DEFAULT_TITLE_BAR_VISIBILITY,
   DEFAULT_CALENDAR_VIEW_MODE,
   DEFAULT_CONTACT_TRUST_DURATION,
@@ -134,7 +133,6 @@ const COLLABORATION_NOTIFICATION_INCLUDE_CONTENT_CONFIG_KEY =
 const NOTES_SHOW_PROPERTY_ICONS_CONFIG_KEY = "preferences.notesShowPropertyIcons";
 const PROJECTS_SHOW_PROPERTY_ICONS_CONFIG_KEY = "preferences.projectsShowPropertyIcons";
 const TITLE_BAR_VISIBILITY_CONFIG_KEY = "preferences.titleBarVisibility";
-const EXPERIMENTAL_SEARCH_TAB_CONFIG_KEY = "preferences.experimentalSearchTab";
 const CONTACTS_INVITE_TRUST_DEFAULT_CONFIG_KEY = "contacts.trustDefaults.invite";
 const CONTACTS_MESSAGE_TRUST_DEFAULT_CONFIG_KEY = "contacts.trustDefaults.message";
 
@@ -407,9 +405,6 @@ let projectsShowPropertyIcons = $state<boolean>(
   loadSavedBooleanPreference(PROJECTS_SHOW_PROPERTY_ICONS_CONFIG_KEY, DEFAULT_PROJECTS_SHOW_PROPERTY_ICONS),
 );
 let titleBarVisibility = $state<TitleBarVisibility>(loadSavedTitleBarVisibility());
-let experimentalSearchTab = $state<boolean>(
-  loadSavedBooleanPreference(EXPERIMENTAL_SEARCH_TAB_CONFIG_KEY, DEFAULT_EXPERIMENTAL_SEARCH_TAB),
-);
 let contactsInviteTrustDefault = $state<ContactTrustDuration>(
   loadSavedContactTrustDuration(CONTACTS_INVITE_TRUST_DEFAULT_CONFIG_KEY),
 );
@@ -498,7 +493,6 @@ function reloadSavedPreferences(): void {
     DEFAULT_PROJECTS_SHOW_PROPERTY_ICONS,
   );
   titleBarVisibility = loadSavedTitleBarVisibility();
-  experimentalSearchTab = loadSavedBooleanPreference(EXPERIMENTAL_SEARCH_TAB_CONFIG_KEY, DEFAULT_EXPERIMENTAL_SEARCH_TAB);
   contactsInviteTrustDefault = loadSavedContactTrustDuration(CONTACTS_INVITE_TRUST_DEFAULT_CONFIG_KEY);
   contactsMessageTrustDefault = loadSavedContactTrustDuration(CONTACTS_MESSAGE_TRUST_DEFAULT_CONFIG_KEY);
   applyPreferencesToDom();
@@ -763,11 +757,6 @@ function setProjectsShowPropertyIcons(value: boolean): void {
   setConfigKey(PROJECTS_SHOW_PROPERTY_ICONS_CONFIG_KEY, value);
 }
 
-function setExperimentalSearchTab(value: boolean): void {
-  experimentalSearchTab = value;
-  setConfigKey(EXPERIMENTAL_SEARCH_TAB_CONFIG_KEY, value);
-}
-
 function setTitleBarControlVisible(id: TitleBarControlId, visible: boolean): void {
   if (!isTitleBarControlId(id)) return;
   titleBarVisibility = { ...titleBarVisibility, [id]: visible };
@@ -926,10 +915,6 @@ export function getPreferences() {
     get notesShowPropertyIcons(): boolean {
       return notesShowPropertyIcons;
     },
-    /** Whether new tabs on this device open as a search tab instead of the tab launcher. */
-    get experimentalSearchTab(): boolean {
-      return experimentalSearchTab;
-    },
     /** Whether Projects List column headers show their property type icon. */
     get projectsShowPropertyIcons(): boolean {
       return projectsShowPropertyIcons;
@@ -983,7 +968,6 @@ export function getPreferences() {
     setCollaborationNotificationIncludeContent,
     setNotesShowPropertyIcons,
     setProjectsShowPropertyIcons,
-    setExperimentalSearchTab,
     setTitleBarControlVisible,
     toggleTitleBarControl,
     setContactsInviteTrustDefault,
@@ -1076,9 +1060,6 @@ export function getPreferences() {
     },
     resetProjectsShowPropertyIcons() {
       setProjectsShowPropertyIcons(DEFAULT_PROJECTS_SHOW_PROPERTY_ICONS);
-    },
-    resetExperimentalSearchTab() {
-      setExperimentalSearchTab(DEFAULT_EXPERIMENTAL_SEARCH_TAB);
     },
     resetTitleBarVisibility,
   };

@@ -327,7 +327,6 @@ pub(crate) const REGISTRY: &[PreferenceSpec] = &[
         ValueRule::Choice(&["day", "workweek", "week", "month"]),
     ),
     device("preferences.titleBarVisibility", SMALL_JSON),
-    device("preferences.experimentalSearchTab", BOOL),
     device("preferences.notesMentionNotificationsEnabled", BOOL),
     device("preferences.notesReminderNotificationsEnabled", BOOL),
     device("preferences.notesUserMentionNotificationsEnabled", BOOL),
@@ -525,7 +524,6 @@ mod tests {
         let device = [
             "preferences.fontScale",
             "preferences.titleBarVisibility",
-            "preferences.experimentalSearchTab",
             "theme.activeId",
             "projects.iconPicker.recent",
             "notes.selectedPageId",
@@ -542,7 +540,7 @@ mod tests {
             assert!(device_spec(key).is_some(), "{key}");
         }
         assert_eq!(specs(Scope::Portable).count(), 61);
-        assert_eq!(specs(Scope::Device).count(), 24);
+        assert_eq!(specs(Scope::Device).count(), 23);
     }
 
     #[test]

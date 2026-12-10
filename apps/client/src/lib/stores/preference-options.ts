@@ -120,8 +120,6 @@ export const DEFAULT_COLLABORATION_INVITATION_NOTIFICATIONS_ENABLED = true;
 export const DEFAULT_COLLABORATION_NOTIFICATION_INCLUDE_CONTENT = false;
 export const DEFAULT_NOTES_SHOW_PROPERTY_ICONS = true;
 export const DEFAULT_PROJECTS_SHOW_PROPERTY_ICONS = true;
-/** The experimental search tab stays off until the person turns it on on this device. */
-export const DEFAULT_EXPERIMENTAL_SEARCH_TAB = false;
 export const FOCUS_IDLE_THRESHOLD_MINUTES_OPTIONS = Object.freeze(
   [1, 2, 3, 4, 5, 10, 15] as const,
 );

@@ -9,7 +9,6 @@
   } from "$lib/stores/preference-options";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import Select from "$lib/components/ui/Select.svelte";
-  import SwitchField from "$lib/components/ui/SwitchField.svelte";
   import ThemeList from "$lib/components/themes/ThemeList.svelte";
   import { BUILD_PLATFORM_PROFILE } from "$lib/platform";
 
@@ -145,22 +144,4 @@
       />
     </div>
   </section>
-
-  {#if !mobileShell}
-    <div class="h-px shrink-0 bg-border/50" aria-hidden="true"></div>
-
-    <section class="flex flex-col gap-4">
-      <h2 class="px-1 text-[0.866667rem] font-semibold text-foreground">
-        {t("settings.appearance.experimentalHeading")}
-      </h2>
-      <div class="flex flex-col gap-3">
-        <SwitchField
-          label={t("settings.appearance.searchTab")}
-          description={t("settings.appearance.searchTabDescription")}
-          checked={preferences.experimentalSearchTab}
-          onChange={preferences.setExperimentalSearchTab}
-        />
-      </div>
-    </section>
-  {/if}
 </div>

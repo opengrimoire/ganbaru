@@ -462,11 +462,12 @@
       {:else if trip > 0}
         <!-- The Trip badge opens its row as the note takes the tag, by the height the masonry makes room for. -->
         <span
-          class="block overflow-hidden"
+          class="-ml-1.5 block overflow-hidden"
           style:height={trip < 1 && cardMeasure ? `${cardMeasure.badgeRow * trip}px` : undefined}
           style:opacity={trip < 1 ? trip : undefined}
         >
-          <span class="-ml-1.5 flex max-w-full flex-wrap items-center gap-1 pb-1.5">{@render badge(tripName)}</span>
+          <!-- The row's shift past the text margin sits on the clipping wrapper, so the clip keeps the badge's left edge. -->
+          <span class="flex max-w-full flex-wrap items-center gap-1 pb-1.5">{@render badge(tripName)}</span>
         </span>
       {/if}
       <span class="mb-1.5 block wrap-break-word text-[0.92rem] font-semibold leading-snug">{noteText(card.key, "title")}</span>

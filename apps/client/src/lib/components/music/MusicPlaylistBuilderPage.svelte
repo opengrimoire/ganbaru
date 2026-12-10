@@ -90,7 +90,6 @@
     buildMusicSourceBrowser,
     allMusicSourceBrowserItems,
     findMusicSourceBrowserNode,
-    LOCAL_MUSIC_SOURCE_ID,
     musicSourceBrowserItems,
     musicSourceBrowserPath,
     YOUTUBE_MUSIC_SOURCE_ID,
@@ -1087,9 +1086,7 @@
     </button>
     <div class="relative"><button type="button" onclick={() => toolbarMenuOpen = !toolbarMenuOpen} class="toolbar-icon" aria-label={t("music.builder.moreActions")}><MoreHorizontal size={15} /></button>{#if toolbarMenuOpen}<div class="toolbar-menu surface-floating surface-floating-body w-floating-sm"><button type="button" class="menu-item" onclick={() => { toolbarMenuOpen = false; playlistSurface = "edit"; }}>{t("music.builder.editPlaylist")}</button><button type="button" class="menu-item" onclick={() => { toolbarMenuOpen = false; playlistSurface = "duplicate"; }}>{t("music.builder.duplicatePlaylist")}</button><button type="button" class="menu-item" onclick={() => { toolbarMenuOpen = false; interchange.show("export", destination.playlistId); }}>{t("music.builder.exportPlaylists")}</button><button type="button" class="menu-item menu-item-destructive" disabled={isSystemMusicPlaylistId(destination.playlistId)} title={isSystemMusicPlaylistId(destination.playlistId) ? t("music.builder.defaultPlaylistDeleteProtected") : undefined} onclick={() => { toolbarMenuOpen = false; void playlist.inspectDelete().then((loaded) => { if (loaded) playlistSurface = "delete"; }); }}>{t("music.builder.deletePlaylist")}</button></div>{/if}</div>
   {:else if destination.kind === "sources"}
-    {#if selectedSourceNode?.id === LOCAL_MUSIC_SOURCE_ID}
-      <button type="button" onclick={() => { void chooseLocalSource(); }} class="toolbar-primary"><Plus size={13} />{t("music.builder.addFolder")}</button>
-    {:else if selectedSourceNode?.sourceType === "youtube"}
+    {#if selectedSourceNode?.sourceType === "youtube"}
       <button type="button" onclick={openYouTubeSource} class="toolbar-primary"><Plus size={13} />{t("music.builder.addLink")}</button>
     {/if}
     {#if selectedSourceNode && sourceNodeRenamable(selectedSourceNode)}
@@ -1307,6 +1304,7 @@
           bindings={sources.bindings}
           unlinkedSources={unlinkedSelectedSources}
           onChooseFolder={(collectionId) => { void openRelink(collectionId); }}
+          onAddFolder={() => { void chooseLocalSource(); }}
           playingItemId={activeSourceQueueInPlayer ? playingItemId : null}
           startingItemId={pendingSourceItemId ?? (activeSourceQueueInPlayer && audition.musicPlayer.youtubePlaybackStarting ? playingItemId : null)}
           playbackActive={activeSourceQueuePlaying}

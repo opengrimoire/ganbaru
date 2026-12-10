@@ -5,7 +5,7 @@
   import { untrack } from "svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import type { LocalRootBinding, MusicItemListEntry } from "$lib/music/library/contracts";
-  import type { MusicSourceBrowserNode } from "$lib/music/sources/browser";
+  import { LOCAL_MUSIC_SOURCE_ID, type MusicSourceBrowserNode } from "$lib/music/sources/browser";
   import {
     canGoBackInMusicSources,
     canGoForwardInMusicSources,
@@ -27,6 +27,7 @@
     bindings,
     unlinkedSources = [],
     onChooseFolder,
+    onAddFolder,
     playingItemId = null,
     startingItemId = null,
     playbackActive = false,
@@ -47,6 +48,8 @@
     /** Local sources in the current selection that have no usable folder on this device. */
     unlinkedSources?: readonly UnlinkedMusicSource[];
     onChooseFolder: (collectionId: string) => void;
+    /** Picks a folder on this device to add as a local source. */
+    onAddFolder: () => void;
     playingItemId?: string | null;
     startingItemId?: string | null;
     playbackActive?: boolean;
@@ -65,6 +68,8 @@
   const { t } = getLocalization();
   const visibleNodes = $derived(selectedNode?.children ?? nodes);
   const visibleItems = $derived(selectedNode?.directItems ?? []);
+  // Folders can only be added on this device, so only its own group offers the action.
+  const canAddFolder = $derived(selectedNode?.id === LOCAL_MUSIC_SOURCE_ID);
   let history = $state(createMusicSourceHistory(untrack(() => selectedNode?.id ?? null)));
 
   // Every folder opened, from the path, a row, or elsewhere, becomes the next history entry.
@@ -78,7 +83,7 @@
     onSelect(currentMusicSourceLocation(history));
   }
 
-  /** Longest folder name shown whole in the path; longer ones keep their start and end. */
+  /** Longest folder name shown whole in the path; longer ones keep their start and end. Source groups always show whole. */
   const CRUMB_MAX_CODE_POINTS = 24;
   let pathList = $state<HTMLElement>();
   let pathOverflowStart = $state(false);
@@ -127,7 +132,7 @@
       <button type="button" onclick={() => onSelect(null)} class="source-crumb" class:source-crumb-current={selectedNode === null} aria-current={selectedNode === null ? "page" : undefined}>{t("music.builder.allSources")}</button>
       {#each selectedPath as node (node.id)}
         <ChevronRight size={13} class="shrink-0 text-muted-foreground" />
-        <button type="button" onclick={() => onSelect(node.id)} class="source-crumb" class:source-crumb-current={selectedNode?.id === node.id} aria-current={selectedNode?.id === node.id ? "page" : undefined} title={node.name}>{middleTruncate(node.name, CRUMB_MAX_CODE_POINTS)}</button>
+        <button type="button" onclick={() => onSelect(node.id)} class="source-crumb" class:source-crumb-current={selectedNode?.id === node.id} aria-current={selectedNode?.id === node.id ? "page" : undefined} title={node.kind === "group" ? undefined : node.name}>{node.kind === "group" ? node.name : middleTruncate(node.name, CRUMB_MAX_CODE_POINTS)}</button>
       {/each}
     </nav>
   </header>
@@ -146,11 +151,12 @@
     </Notice>
   {/each}
 
-  {#if visibleNodes.length === 0 && visibleItems.length === 0}
+  {#if visibleNodes.length === 0 && visibleItems.length === 0 && !canAddFolder}
     <div class="grid min-h-44 place-items-center px-5 text-center">
       <div>
         <h2 class="text-sm font-medium">{t("music.builder.noSourceItems")}</h2>
-        <p class="mt-1 text-xs text-muted-foreground">{selectedNode?.sourceType === "youtube" ? t("music.builder.addYouTubeLinkHint") : selectedNode?.deviceId ? t("music.builder.otherDeviceFoldersHint") : t("music.builder.addLocalFolderHint")}</p>
+        {#if selectedNode?.sourceType === "youtube"}<p class="mt-1 text-xs text-muted-foreground">{t("music.builder.addYouTubeLinkHint")}</p>
+        {:else if selectedNode?.kind === "group" && selectedNode.deviceId}<p class="mt-1 text-xs text-muted-foreground">{t("music.builder.otherDeviceFoldersHint")}</p>{/if}
       </div>
     </div>
   {:else}
@@ -164,6 +170,7 @@
         {playbackActive}
         {showLocationAction}
         onOpenFolder={onSelect}
+        onAddFolder={canAddFolder ? onAddFolder : null}
         {onTogglePlayback}
         {onShowLocation}
         {onSnooze}

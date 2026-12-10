@@ -74,19 +74,21 @@ describe("workspace tab project names", () => {
       .toBe("Notes (Alpha)");
   });
 
-  it("labels a project tab with its project alone, leaving the kind to its icon", () => {
-    expect(workspaceTabLabel({ location: notes, title: null, projectTitle: "Alpha" }, translate)).toBe("Alpha");
+  it("labels a tab with the place it shows, leaving the project to its icon", () => {
+    expect(workspaceTabLabel({ location: notes, title: "Roadmap" }, translate)).toBe("Roadmap");
   });
 
-  it("labels an item tab with its project alone, and with its item when the project is unknown", () => {
-    expect(workspaceTabLabel({ location: notes, title: "Roadmap", projectTitle: "Alpha" }, translate)).toBe("Alpha");
-    expect(workspaceTabLabel({ location: notes, title: "Roadmap", projectTitle: null }, translate)).toBe("Roadmap");
+  it("falls back to the kind name for a tab without a place name", () => {
+    expect(workspaceTabLabel({ location: { kind: "calendar", projectId: "p1", item: null }, title: null }, translate))
+      .toBe("Calendar");
+    expect(workspaceTabLabel({ location: kindLocation("notes"), title: null }, translate)).toBe("Notes");
+    expect(workspaceTabLabel({ location: notes, title: null }, translate)).toBe("Notes");
   });
 
-  it("falls back to the kind name for Calendar and tabs outside a project", () => {
-    const calendar = { location: { kind: "calendar" as const, projectId: "p1", item: null }, title: null, projectTitle: "Alpha" };
-    expect(workspaceTabLabel(calendar, translate)).toBe("Calendar");
-    expect(workspaceTabLabel({ location: kindLocation("notes"), title: null, projectTitle: null }, translate)).toBe("Notes");
-    expect(workspaceTabLabel({ location: notes, title: null, projectTitle: null }, translate)).toBe("Notes");
+  it("labels a tab that has not gone anywhere as a new tab, with no project", () => {
+    const blank = { location: null, title: null, projectTitle: null };
+    expect(workspaceTabLabel(blank, translate)).toBe(translate("titleBar.tab.newTab"));
+    expect(workspaceTabFullLabel(blank, translate)).toBe(translate("titleBar.tab.newTab"));
+    expect(workspaceTabProject(blank)).toBeNull();
   });
 });

@@ -3,6 +3,7 @@ import Calendar from "@lucide/svelte/icons/calendar";
 import BriefcaseBusiness from "@lucide/svelte/icons/briefcase-business";
 import MessageSquare from "@lucide/svelte/icons/message-square";
 import MessagesSquare from "@lucide/svelte/icons/messages-square";
+import Search from "@lucide/svelte/icons/search";
 import type { Translate } from "$lib/i18n/translator.svelte";
 import type { View } from "$lib/navigation";
 import type { WorkspaceTab } from "./model";
@@ -21,14 +22,18 @@ export function workspaceTabKindIcon(kind: View): WorkspaceTabIcon {
   return KIND_ICONS[kind];
 }
 
-/** Icon shown for one tab outside a project: the reply thread icon for a reply thread tab, else the icon of its kind. */
+/**
+ * Icon shown for one tab outside a project: the search icon for a new tab, the reply thread icon for a reply thread tab,
+ * else the icon of its kind.
+ */
 export function workspaceTabIcon(tab: Pick<WorkspaceTab, "location">): WorkspaceTabIcon {
+  if (!tab.location) return Search;
   return tab.location.item?.type === "chat-reply-thread" ? MessagesSquare : workspaceTabKindIcon(tab.location.kind);
 }
 
 /** The project whose icon a tab shows, which is any project the tab is inside, or null for the icon of its kind. */
 export function workspaceTabIconProjectId(tab: Pick<WorkspaceTab, "location">): string | null {
-  return tab.location.kind === "calendar" ? null : tab.location.projectId;
+  return !tab.location || tab.location.kind === "calendar" ? null : tab.location.projectId;
 }
 
 /** Localized name of a tab kind. */
@@ -39,22 +44,18 @@ export function workspaceTabKindLabel(kind: View, t: Translate): string {
   return t("titleBar.tab.chat");
 }
 
-/** Name of the place a tab shows: its cached item name when it has one, else its kind. */
-function workspaceTabPlaceLabel(tab: Pick<WorkspaceTab, "location" | "title">, t: Translate): string {
-  return tab.title ?? workspaceTabKindLabel(tab.location.kind, t);
-}
-
 /**
- * Label a tab shows beside its icon: its project name for any tab inside a project, item tabs included, then its
- * item name, then its kind. The icon tells the kinds apart, and the full label names the item.
+ * Label a tab shows beside its icon: the name of the place it landed on, else its kind, or "New tab" for a tab that has
+ * not gone anywhere yet. The icon tells the project apart, like a favicon.
  */
-export function workspaceTabLabel(tab: Pick<WorkspaceTab, "location" | "title" | "projectTitle">, t: Translate): string {
-  return workspaceTabProject(tab) ?? workspaceTabPlaceLabel(tab, t);
+export function workspaceTabLabel(tab: Pick<WorkspaceTab, "location" | "title">, t: Translate): string {
+  if (!tab.location) return t("titleBar.tab.newTab");
+  return tab.title ?? workspaceTabKindLabel(tab.location.kind, t);
 }
 
 /** Project name a tab shows beside its label, or null for Calendar and tabs without a known project. */
 export function workspaceTabProject(tab: Pick<WorkspaceTab, "location" | "projectTitle">): string | null {
-  return tab.location.kind === "calendar" || !tab.location.projectId ? null : tab.projectTitle;
+  return !tab.location || tab.location.kind === "calendar" || !tab.location.projectId ? null : tab.projectTitle;
 }
 
 /** Full accessible name of a tab: its item or kind name followed by its project in parentheses when it has one. */
@@ -62,7 +63,7 @@ export function workspaceTabFullLabel(
   tab: Pick<WorkspaceTab, "location" | "title" | "projectTitle">,
   t: Translate,
 ): string {
-  const label = workspaceTabPlaceLabel(tab, t);
+  const label = workspaceTabLabel(tab, t);
   const project = workspaceTabProject(tab);
   return project ? t("titleBar.tab.withProject", label, project) : label;
 }

@@ -27,7 +27,8 @@ export interface WorkspaceTabLocation {
 
 export interface WorkspaceTab {
   id: string;
-  location: WorkspaceTabLocation;
+  /** Where the tab is, or null for a new tab that has not gone anywhere yet, which shows only its search field. */
+  location: WorkspaceTabLocation | null;
   /** Last known name of the item the tab shows, rendered while the tab is inactive, or null when it shows no item. */
   title: string | null;
   /** Last known name of the project the tab shows, rendered beside its label. */
@@ -110,7 +111,8 @@ export function sameTabItem(a: WorkspaceTabItem | null, b: WorkspaceTabItem | nu
   return true;
 }
 
-export function sameTabLocation(a: WorkspaceTabLocation, b: WorkspaceTabLocation): boolean {
+export function sameTabLocation(a: WorkspaceTabLocation | null, b: WorkspaceTabLocation | null): boolean {
+  if (!a || !b) return a === b;
   return a.kind === b.kind && a.projectId === b.projectId && sameTabItem(a.item, b.item);
 }
 
@@ -129,7 +131,7 @@ export function newTabLocation(location: WorkspaceTabLocation): WorkspaceTabLoca
 
 export function createWorkspaceTab(
   id: string,
-  location: WorkspaceTabLocation,
+  location: WorkspaceTabLocation | null,
   options: { title?: string | null; projectTitle?: string | null } = {},
 ): WorkspaceTab {
   return {
@@ -263,11 +265,13 @@ export function updateWorkspaceTab(
   return { ...state, tabs };
 }
 
+/** Remember a closed tab for reopening. A new tab that never went anywhere has nothing to reopen. */
 function rememberClosed(
   closed: readonly ClosedWorkspaceTab[],
   tab: WorkspaceTab,
   index: number,
 ): ClosedWorkspaceTab[] {
+  if (!tab.location) return [...closed];
   const entry: ClosedWorkspaceTab = {
     location: tab.location,
     title: tab.title,
@@ -413,7 +417,8 @@ export function secondaryScopeTabId(
   current: string | null,
   paneView: (location: WorkspaceTabLocation) => View,
 ): string | null {
-  if (!partner || !sharesViewStores(active.location, partner.location, paneView)) return null;
+  if (!partner?.location || !active.location) return null;
+  if (!sharesViewStores(active.location, partner.location, paneView)) return null;
   return current === active.id || current === partner.id ? current : partner.id;
 }
 
@@ -563,8 +568,8 @@ function parseTitle(value: unknown): string | null {
 export function parseWorkspaceTab(value: unknown, availableKinds: readonly View[]): WorkspaceTab | null {
   if (!isRecord(value)) return null;
   const id = boundedId(value.id);
-  const location = parseWorkspaceTabLocation(value.location);
-  if (!id || !location || !availableKinds.includes(location.kind)) return null;
+  const location = value.location === null ? null : parseWorkspaceTabLocation(value.location);
+  if (!id || (value.location !== null && (!location || !availableKinds.includes(location.kind)))) return null;
   return createWorkspaceTab(id, location, {
     title: parseTitle(value.title),
     projectTitle: parseTitle(value.projectTitle),

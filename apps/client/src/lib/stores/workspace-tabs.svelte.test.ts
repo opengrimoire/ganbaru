@@ -2,7 +2,7 @@
 
 import { flushSync } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { View } from "$lib/navigation";
+import { availableAppViews } from "$lib/navigation";
 import type { TabWindowHandlers, WorkspaceTabWindows } from "$lib/windows/tab-windows";
 import type { WorkspaceTab } from "$lib/workspace-tabs/model";
 import type { WorkspaceLocationAdapter, WorkspaceTabs } from "./workspace-tabs.svelte";
@@ -79,9 +79,9 @@ async function connect(withWindows = true): Promise<Harness> {
 
 /** Two tabs, so either may leave without closing the window. */
 function openSecondTab(tabs: WorkspaceTabs): [WorkspaceTab, WorkspaceTab] {
-  const kinds = tabs.splitKinds();
-  const other = kinds.find((kind) => kind !== tabs.activeTab.location.kind) ?? kinds[0];
-  tabs.openKind(other as View);
+  const kinds = availableAppViews();
+  const other = kinds.find((kind) => kind !== tabs.activeTab.location?.kind) ?? kinds[0];
+  tabs.openKind(other);
   const [first, second] = tabs.tabs;
   if (!first || !second) throw new Error("expected two tabs");
   return [first, second];
@@ -360,6 +360,98 @@ describe("opening places in tabs", () => {
 
     expect(tabs.tabs).toHaveLength(count + 1);
     expect(tabs.activeTabId).toBe(shown);
-    expect(tabs.tabs.filter((tab) => tab.location.item?.id === "page")).toHaveLength(2);
+    expect(tabs.tabs.filter((tab) => tab.location?.item?.id === "page")).toHaveLength(2);
+  });
+});
+
+describe("new tabs and the address field", () => {
+  const page = { kind: "notes", projectId: null, item: { type: "notes-page", id: "page" } } as const;
+
+  beforeEach(() => {
+    vaultCount += 1;
+    VAULT_ID = `vault-${vaultCount}`;
+  });
+
+  afterEach(() => {
+    cleanups.forEach((cleanup) => cleanup());
+    cleanups = [];
+  });
+
+  it("opens a blank new tab after the active one, showing its address field", async () => {
+    const { tabs } = await connect();
+    const [first, second] = openSecondTab(tabs);
+    tabs.activate(first.id);
+
+    tabs.newTab("after-active");
+
+    expect(tabs.tabs.map((tab) => tab.id)).toEqual([first.id, tabs.activeTabId, second.id]);
+    expect(tabs.activeTab.location).toBeNull();
+    expect(tabs.address?.tabId).toBe(tabs.activeTabId);
+  });
+
+  it("puts a new tab from the button after every other tab", async () => {
+    const { tabs } = await connect();
+    const [first] = openSecondTab(tabs);
+    tabs.activate(first.id);
+
+    tabs.newTab("end");
+
+    expect(tabs.tabs.at(-1)?.id).toBe(tabs.activeTabId);
+  });
+
+  it("takes the new tab to a place in place, and puts the label back", async () => {
+    const { tabs } = await connect();
+    tabs.newTab();
+    const blank = tabs.activeTabId;
+    const count = tabs.tabs.length;
+
+    tabs.navigate(page);
+
+    expect(tabs.tabs).toHaveLength(count);
+    expect(tabs.activeTabId).toBe(blank);
+    expect(tabs.activeTab.location).toEqual(page);
+    expect(tabs.address).toBeNull();
+  });
+
+  it("shows the address field of a tab with a place only while it is being edited", async () => {
+    const { tabs } = await connect();
+    tabs.openLocation(page);
+    expect(tabs.address).toBeNull();
+
+    tabs.editAddress();
+    expect(tabs.address?.tabId).toBe(tabs.activeTabId);
+
+    tabs.closeAddress();
+    expect(tabs.address).toBeNull();
+  });
+
+  it("stops editing the address when another tab comes to the front", async () => {
+    const { tabs } = await connect();
+    const [first, second] = openSecondTab(tabs);
+    tabs.editAddress();
+
+    tabs.activate(tabs.activeTabId === first.id ? second.id : first.id);
+
+    expect(tabs.address).toBeNull();
+  });
+
+  it("keeps a new tab's address field when the field is dismissed", async () => {
+    const { tabs } = await connect();
+    tabs.newTab();
+
+    tabs.closeAddress();
+
+    expect(tabs.address?.tabId).toBe(tabs.activeTabId);
+  });
+
+  it("does not remember a blank tab as closed", async () => {
+    const { tabs } = await connect();
+    openSecondTab(tabs);
+    const closedCount = tabs.closed.length;
+    tabs.newTab();
+
+    tabs.close(tabs.activeTabId);
+
+    expect(tabs.closed).toHaveLength(closedCount);
   });
 });

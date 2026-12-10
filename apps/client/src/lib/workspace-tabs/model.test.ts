@@ -75,13 +75,13 @@ const pageOne: WorkspaceTabLocation = {
 describe("workspace tab defaults", () => {
   it("opens only Calendar on first use", () => {
     const initial = defaultWorkspaceTabsState(ALL_KINDS, idFactory());
-    expect(initial.tabs.map((entry) => entry.location.kind)).toEqual(["calendar"]);
+    expect(initial.tabs.map((entry) => entry.location?.kind)).toEqual(["calendar"]);
     expect(initial.activeTabId).toBe(initial.tabs[0].id);
   });
 
   it("falls back to the first available kind when no default kind exists", () => {
     const initial = defaultWorkspaceTabsState(["notes", "chat"], idFactory());
-    expect(initial.tabs.map((entry) => entry.location.kind)).toEqual(["notes"]);
+    expect(initial.tabs.map((entry) => entry.location?.kind)).toEqual(["notes"]);
   });
 });
 
@@ -142,7 +142,7 @@ describe("closing workspace tabs", () => {
       tab("y", "chat"),
     ]);
     expect(ids(next)).toEqual(["a", "b"]);
-    expect(next.closed.map((entry) => [entry.location.kind, entry.index])).toEqual([["chat", 2], ["projects", 2]]);
+    expect(next.closed.map((entry) => [entry.location?.kind, entry.index])).toEqual([["chat", 2], ["projects", 2]]);
     expect(next.closed[1].location).toEqual(projectB);
     expect(rememberClosedWorkspaceTabs(current, [])).toBe(current);
   });
@@ -163,17 +163,17 @@ describe("closing workspace tabs", () => {
     };
     const createId = idFactory();
     const first = reopenWorkspaceTab(current, createId);
-    expect(first?.tab.location.kind).toBe("chat");
-    expect(first?.state.tabs.map((entry) => entry.location.kind)).toEqual(["calendar", "chat"]);
+    expect(first?.tab.location?.kind).toBe("chat");
+    expect(first?.state.tabs.map((entry) => entry.location?.kind)).toEqual(["calendar", "chat"]);
     const second = first && reopenWorkspaceTab(first.state, createId);
-    expect(second?.state.tabs.map((entry) => entry.location.kind)).toEqual(["calendar", "chat", "notes"]);
+    expect(second?.state.tabs.map((entry) => entry.location?.kind)).toEqual(["calendar", "chat", "notes"]);
     expect(second?.state.activeTabId).toBe(second?.tab.id);
     expect(second?.state.closed).toHaveLength(1);
   });
 
   it("reopens a chosen history entry and reports when nothing is left", () => {
     const current = { ...state([tab("a", "calendar")]), closed: [closedAt("notes", 2), closedAt("projects", 1)] };
-    expect(reopenWorkspaceTab(current, idFactory(), 1)?.tab.location.kind).toBe("projects");
+    expect(reopenWorkspaceTab(current, idFactory(), 1)?.tab.location?.kind).toBe("projects");
     expect(reopenWorkspaceTab(state([tab("a", "calendar")]), idFactory())).toBeNull();
   });
 });

@@ -512,9 +512,7 @@
       };
     }
     if (id === tabs.activeTabId) {
-      const kinds = tabs.splitKinds();
-      const blockReason = kinds.length > 0 ? null : t("titleBar.split.tabLimitBlocked");
-      return { kind: "open-new", kinds, blockReason };
+      return { kind: "open-new", blockReason: tabs.canAddTab ? null : t("titleBar.split.tabLimitBlocked") };
     }
     return tabs.canOpenInSplit(id) ? { kind: "open" } : null;
   });
@@ -632,7 +630,7 @@
   onCloseTab={() => runTabContextAction((id) => tabs.close(id))}
   onReopenTab={() => runTabContextAction(() => tabs.reopen())}
   onOpenInSplit={() => runTabContextAction((id) => tabs.openInSplit(id))}
-  onOpenKindInSplit={(kind) => runTabContextAction(() => tabs.openKindInSplit(kind))}
+  onOpenNewInSplit={() => runTabContextAction(() => tabs.openNewInSplit())}
   onUnsplit={() => runTabContextAction((id) => tabs.unsplit(id))}
   onCloseSplitSide={(side) => runTabContextAction((id) => tabs.closeSplitSide(id, side))}
   onTurnSplit={() => {

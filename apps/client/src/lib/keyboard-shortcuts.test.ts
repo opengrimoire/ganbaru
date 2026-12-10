@@ -85,6 +85,13 @@ describe("app navigation shortcuts", () => {
     expect(appNavigationShortcut(key({ key: "W", code: "KeyW", ctrlKey: true, shiftKey: true }))).toBeNull();
   });
 
+  it("focuses the active tab's address field with F6 or the primary modifier and L", () => {
+    expect(appNavigationShortcut(key({ key: "F6", code: "F6" }))).toEqual({ type: "address" });
+    expect(appNavigationShortcut(key({ key: "l", code: "KeyL", ctrlKey: true }))).toEqual({ type: "address" });
+    expect(appNavigationShortcut(key({ key: "F6", code: "F6", shiftKey: true }))).toBeNull();
+    expect(appNavigationShortcut(key({ key: "L", code: "KeyL", ctrlKey: true, shiftKey: true }))).toBeNull();
+  });
+
   it("leaves typing, indentation, composition, and AltGr to the focused editor", () => {
     for (const event of [
       key({}), key({ shiftKey: true }), key({ ctrlKey: true, isComposing: true }),

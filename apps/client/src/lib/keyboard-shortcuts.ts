@@ -65,6 +65,8 @@ export type AppNavigationShortcut =
   /** Zero-based position; the ninth position means the last tab. */
   | { type: "tab"; index: number }
   | { type: "new-tab" }
+  /** Give the active tab's address field the keyboard, as F6 and Mod+L do in a browser. */
+  | { type: "address" }
   | { type: "reopen-tab" }
   | { type: "close-tab" };
 
@@ -84,9 +86,11 @@ export function appNavigationShortcut(
   if (hasOnlyShortcutModifier(event) && (event.key === "PageUp" || event.key === "PageDown")) {
     return { type: "relative-tab", direction: event.key === "PageUp" ? -1 : 1 };
   }
+  if (event.key === "F6" && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) return { type: "address" };
   if (hasOnlyShortcutModifier(event, { shift: true }) && key === "t") return { type: "reopen-tab" };
   if (!hasOnlyShortcutModifier(event)) return null;
   if (key === "t") return { type: "new-tab" };
+  if (key === "l") return { type: "address" };
   if (key === "w") return { type: "close-tab" };
   return null;
 }

@@ -1,5 +1,4 @@
 <script lang="ts" module>
-  import type { View } from "$lib/navigation";
   import type { WorkspaceSplitOrientation } from "$lib/workspace-tabs/model";
 
   /**
@@ -8,7 +7,7 @@
    */
   export type TabSplitMenu =
     | { kind: "open" }
-    | { kind: "open-new"; kinds: readonly View[]; blockReason: string | null }
+    | { kind: "open-new"; blockReason: string | null }
     | { kind: "arrange"; orientation: WorkspaceSplitOrientation; turnBlockReason: string | null };
 </script>
 
@@ -30,7 +29,6 @@
   import { formatShortcut } from "$lib/keyboard-shortcuts";
   import { getPreferences } from "$lib/stores/preferences.svelte";
   import type { TitleBarControlId } from "$lib/stores/preference-options";
-  import { workspaceTabKindIcon, workspaceTabKindLabel } from "$lib/workspace-tabs/presentation";
   import TitleBarSubmenu from "./TitleBarSubmenu.svelte";
 
   let {
@@ -47,7 +45,7 @@
     onCloseTab,
     onReopenTab,
     onOpenInSplit,
-    onOpenKindInSplit,
+    onOpenNewInSplit,
     onUnsplit,
     onCloseSplitSide,
     onTurnSplit,
@@ -69,7 +67,7 @@
     onCloseTab: () => void;
     onReopenTab: () => void;
     onOpenInSplit: () => void;
-    onOpenKindInSplit: (kind: View) => void;
+    onOpenNewInSplit: () => void;
     onUnsplit: () => void;
     /** Close the first (left or top) or second side of the tab's split. */
     onCloseSplitSide: (side: 0 | 1) => void;
@@ -116,20 +114,16 @@
           <span class="shrink-0 whitespace-nowrap">{t("titleBar.split.openInSplit")}</span>
         </button>
       {:else if splitMenu?.kind === "open-new"}
-        <TitleBarSubmenu
-          label={t("titleBar.split.openNewInSplit")}
-          icon={Columns2}
-          disabled={splitMenu.kinds.length === 0}
+        <button
+          role="menuitem"
+          onclick={onOpenNewInSplit}
+          disabled={splitMenu.blockReason !== null}
           title={splitMenu.blockReason ?? undefined}
+          class="menu-item"
         >
-          {#each splitMenu.kinds as kind (kind)}
-            {@const Icon = workspaceTabKindIcon(kind)}
-            <button role="menuitem" onclick={() => onOpenKindInSplit(kind)} class="menu-item">
-              <Icon size={15} strokeWidth={2.2} />
-              <span class="shrink-0 whitespace-nowrap">{workspaceTabKindLabel(kind, t)}</span>
-            </button>
-          {/each}
-        </TitleBarSubmenu>
+          <Columns2 size={15} strokeWidth={2.2} />
+          <span class="shrink-0 whitespace-nowrap">{t("titleBar.split.openNewInSplit")}</span>
+        </button>
       {:else if splitMenu?.kind === "arrange"}
         {@const sideBySide = splitMenu.orientation === "side-by-side"}
         <TitleBarSubmenu label={t("titleBar.split.arrange")} icon={Columns2}>

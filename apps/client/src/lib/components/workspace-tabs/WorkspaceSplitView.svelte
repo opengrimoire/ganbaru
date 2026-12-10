@@ -56,8 +56,12 @@
       ? DEFAULT_SPLIT_RATIO
       : fitSplitRatio(dragRatio ?? split?.ratio ?? DEFAULT_SPLIT_RATIO, extent, minSplitPaneLength(layout)),
   );
-  /** What a pane's view is mounted for, so switching between tabs of one view keeps that view mounted. */
-  const paneKey = (pane: WorkspaceShownPane): string => `${pane.scope}:${pane.view}`;
+  /**
+   * What a pane's view is mounted for, so switching between tabs of one view keeps that view mounted. New tabs show
+   * nothing, so each keys by its own tab and two of them can show side by side.
+   */
+  const paneKey = (pane: WorkspaceShownPane): string =>
+    pane.view === null ? `new:${pane.tabId}` : `${pane.scope}:${pane.view}`;
   /** Panes in a fixed DOM order, so swapping sides or changing the split never moves or remounts a view. */
   const stablePanes = $derived([...panes].sort((a, b) => paneKey(a).localeCompare(paneKey(b))));
 

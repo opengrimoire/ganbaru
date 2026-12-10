@@ -360,8 +360,8 @@
   function closeReplyThreadTab(): void {
     const channel = chat.selectedChannel;
     const replyThreadId = chat.replyThreadTabId;
-    const tab = tabs.tabs.find(({ location: { item } }) =>
-      item?.type === "chat-reply-thread" && item.id === replyThreadId && item.channelId === channel?.id,
+    const tab = tabs.tabs.find(({ location }) =>
+      location?.item?.type === "chat-reply-thread" && location.item.id === replyThreadId && location.item.channelId === channel?.id,
     );
     if (tab && tabs.tabs.length > 1) {
       tabs.close(tab.id);

@@ -14,6 +14,17 @@ function sources(
 }
 
 describe("workspaceShownPanes", () => {
+  it("shows an empty pane for a new tab, even beside a tab that shares its scope", () => {
+    expect(workspaceShownPanes({ id: "a", kind: null }, { id: "b", kind: "notes" }, false, sources("b", {}))).toEqual([
+      { tabId: "a", view: null, scope: "primary", hosted: false },
+      { tabId: "b", view: "notes", scope: "secondary", hosted: false },
+    ]);
+    expect(workspaceShownPanes({ id: "a", kind: null }, { id: "b", kind: null }, false, sources(null, {}))).toEqual([
+      { tabId: "a", view: null, scope: "primary", hosted: false },
+      { tabId: "b", view: null, scope: "primary", hosted: false },
+    ]);
+  });
+
   it("shows a lone tab through the primary stores, hosting the workspace its Projects store opened", () => {
     expect(workspaceShownPanes({ id: "a", kind: "projects" }, null, false, sources(null, { primary: "notes" }))).toEqual([
       { tabId: "a", view: "notes", scope: "primary", hosted: true },

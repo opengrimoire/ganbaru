@@ -118,8 +118,8 @@
   let indicatorStyle = $state("");
   let indicatorFrame = 0;
   let wheelCooldown = false;
-  /** A search tab is open after the tabs, standing in front of the active one until it opens a place. */
-  const drafting = $derived(tabs.searchDraft !== null);
+  /** The tab whose slot shows its address field in place of its label, like a browser's new tab or F6. */
+  const addressTabId = $derived(tabs.address?.tabId ?? null);
   /** The tab drag under way in this vault, from this window or another. */
   const live = $derived(tabs.liveDrag);
   /**
@@ -243,7 +243,7 @@
 
   $effect(() => {
     void tabs.tabs.length;
-    void drafting;
+    void addressTabId;
     void compact;
     void preferences.fontFamilyId;
     void preferences.fontScale;
@@ -912,7 +912,7 @@
     role="tablist"
     aria-orientation="horizontal"
   >
-    {#if indicatorStyle && !tabsDrawHighlight && !drafting}
+    {#if indicatorStyle && !tabsDrawHighlight}
       <div
         class={cn(
           "tab-indicator absolute top-0 h-full rounded-md bg-card shadow-(--tab-active-shadow)",
@@ -933,13 +933,15 @@
       {@const hovered = hoveredTabId === tab.id}
       {@const side = splitSide(tab.id)}
       {@const partner = !moving && tab.id === partnerId}
+      {@const address = tab.id === addressTabId && canOpenTabs ? tabs.address : null}
       <div
         bind:this={tabElements[tab.id]}
         data-tab-id={tab.id}
         data-active={active ? "" : undefined}
         class={cn(
           "titlebar-tab relative z-1 flex items-center rounded-md text-sm font-medium",
-          compact && "titlebar-tab-compact",
+          compact && !address && "titlebar-tab-compact",
+          address && "titlebar-tab-address",
           activeOnly && !active && !moving && !partner ? "hidden" : "",
           // A split's tabs join into one piece, closing the strip's gap and squaring their inner corners.
           side === 0 && "rounded-r-none",
@@ -957,13 +959,13 @@
                   ? "bg-sidebar-accent text-sidebar-accent-foreground"
                   : cn("text-sidebar-foreground/70", side !== null && "bg-sidebar-accent/50"),
               ),
-          (active || moving) && tabsDrawHighlight && !drafting && "bg-card shadow-(--tab-active-shadow)",
+          (active || moving) && tabsDrawHighlight && "bg-card shadow-(--tab-active-shadow)",
           moving && "titlebar-tab-moving",
           lifted && "titlebar-tab-lifted",
           settling && "titlebar-tab-settling",
         )}
         style:translate={moving && !lifted ? `${arriving ? incomingOffset : movingOffset}px 0` : undefined}
-        draggable={!arriving || source}
+        draggable={!address && (!arriving || source)}
         inert={arriving && !source}
         role="presentation"
         title={tabTitle(tab, index)}
@@ -973,6 +975,9 @@
         onmousedown={(event) => handleMouseDown(event, tab)}
         onauxclick={(event) => handleAuxClick(event, tab)}
       >
+        {#if address}
+          <TitleBarSearchTab focusRequest={address.focusRequest} listOpenTabs={activeOnly} />
+        {:else}
         <button
           type="button"
           role="tab"
@@ -988,7 +993,8 @@
           <span id={`titlebar-tab-name-${tab.id}`} class="sr-only">{tabs.splitOf(tab.id) ? t("titleBar.split.inSplit", fullLabel) : fullLabel}</span>
           {@render tabFace(tab, compact)}
         </button>
-        {#if !compact}
+        {/if}
+        {#if !compact || address}
           <button
             type="button"
             tabindex="-1"
@@ -1006,9 +1012,6 @@
         {/if}
       </div>
     {/each}
-    {#if tabs.searchDraft && canOpenTabs}
-      <TitleBarSearchTab focusRequest={tabs.searchDraft.focusRequest} listOpenTabs={activeOnly} />
-    {/if}
   </div>
 
   {#if canOpenTabs}
@@ -1018,13 +1021,12 @@
       class={cn(
         "titlebar-add flex shrink-0 items-center justify-center rounded-md text-sidebar-foreground/70",
         addOffset > 0 && "titlebar-add-pushed",
-        (addHovered || drafting) && "bg-sidebar-accent text-sidebar-accent-foreground",
+        addHovered && "bg-sidebar-accent text-sidebar-accent-foreground",
       )}
       style:translate={addOffset > 0 ? `${addOffset}px 0` : undefined}
       aria-label={t("titleBar.tab.newTab")}
-      aria-pressed={drafting}
       title={t("titleBar.tab.withShortcut", t("titleBar.tab.newTab"), formatShortcut("Mod + T"))}
-      onclick={() => tabs.openSearchDraft()}
+      onclick={() => tabs.newTab("end")}
     >
       <Plus size={ICON_SIZE} strokeWidth={ICON_STROKE_WIDTH} />
     </button>
@@ -1055,6 +1057,12 @@
     width: 12.5rem;
     min-width: 2.25rem;
     height: 28px;
+  }
+
+  /* Wide enough to type in even when the tabs around it shrink or show only their icons. */
+  .titlebar-tab.titlebar-tab-address {
+    flex-shrink: 0.25;
+    min-width: 7.5rem;
   }
 
   .titlebar-tab.titlebar-tab-compact {

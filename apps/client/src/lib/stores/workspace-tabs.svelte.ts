@@ -49,6 +49,7 @@ import {
   type WorkspacePaneScope,
   type WorkspaceSplitOrientation,
   type WorkspaceTab,
+  type WorkspaceTabInsertPosition,
   type WorkspaceTabLocation,
   type WorkspaceTabPlacement,
   type WorkspaceTabSplit,
@@ -104,9 +105,9 @@ export interface TabDragEnd extends TabDragOutcome {
   tabId: string;
 }
 
-const STORAGE_PREFIX = "ganbaru.workspace-tabs.v1";
+const STORAGE_PREFIX = "ganbaru.workspace-tabs.v2";
 /** Reopen history of a vault, shared by every window so a tab closed in one can be reopened in any. */
-const CLOSED_STORAGE_PREFIX = "ganbaru.workspace-tabs-closed.v1";
+const CLOSED_STORAGE_PREFIX = "ganbaru.workspace-tabs-closed.v2";
 /**
  * How long a tab dropped outside its window waits before it opens a window of its own. A drop on another
  * window asks for the tab within this time, and that move wins.
@@ -125,14 +126,17 @@ function createTabId(): string {
 let tabsState = $state.raw<WorkspaceTabsState>(defaultWorkspaceTabsState(availableAppViews(), createTabId));
 let restoring = $state(false);
 /**
- * The search tab being typed in, shown after the tabs until it opens a place or closes. `focusRequest` grows each time
- * the new tab shortcut asks for it, so an open search tab takes the keyboard again.
+ * The address field of the active tab, like a browser's address bar. A new tab always shows it; another tab shows it
+ * while `editing` names it, as after F6. `focusRequest` grows each time a gesture asks for the field, so it takes the
+ * keyboard again.
  */
-export interface SearchDraftRequest {
+export interface WorkspaceTabAddress {
+  tabId: string;
   focusRequest: number;
 }
 
-let searchDraft = $state.raw<SearchDraftRequest | null>(null);
+let addressEditing = $state.raw<string | null>(null);
+let addressFocusRequest = $state(0);
 /** The shown tab that reads and restores the secondary view stores, or null when the shown tabs use different stores. */
 let secondaryTabId = $state<string | null>(null);
 let restoreSequence = 0;
@@ -247,6 +251,7 @@ function syncClosed(): void {
 function setState(next: WorkspaceTabsState): boolean {
   if (next === tabsState) return false;
   if (next.closed !== tabsState.closed) persistClosed(next.closed);
+  if (addressEditing !== null && addressEditing !== next.activeTabId) addressEditing = null;
   tabsState = next;
   const rescoped = assignPaneScopes();
   persist(tabsState);
@@ -274,7 +279,7 @@ function assignPaneScopes(): boolean {
   const leaving = previous !== null && isShown(previous)
     ? tabsState.tabs.find((tab) => tab.id === previous) ?? null
     : null;
-  const location = host && leaving && !restoring ? host.adapter.read(leaving.location.kind, "secondary") : null;
+  const location = host && leaving?.location && !restoring ? host.adapter.read(leaving.location.kind, "secondary") : null;
   if (leaving && location && meaningfulLocation(location)) {
     tabsState = updateWorkspaceTab(tabsState, leaving.id, { location });
   }
@@ -306,9 +311,11 @@ function tabNames(
   tab: WorkspaceTab,
 ): Partial<Pick<WorkspaceTab, "title" | "projectTitle">> {
   const names: Partial<Pick<WorkspaceTab, "title" | "projectTitle">> = {};
-  const title = tab.location.item ? adapter.itemTitle(tab.location) : null;
-  if (!tab.location.item || title !== null) names.title = title;
-  const projectId = tab.location.kind === "calendar" ? null : tab.location.projectId;
+  const location = tab.location;
+  if (!location) return { title: null, projectTitle: null };
+  const title = location.item ? adapter.itemTitle(location) : null;
+  if (!location.item || title !== null) names.title = title;
+  const projectId = location.kind === "calendar" ? null : location.projectId;
   const projectTitle = projectId ? adapter.projectName(projectId) : null;
   if (!projectId || projectTitle !== null) names.projectTitle = projectTitle;
   return names;
@@ -336,14 +343,14 @@ async function restoreShownTabs(): Promise<void> {
   const partner = partnerTab();
   const sequence = ++restoreSequence;
   restoring = true;
-  navigation?.commit(tab.location.kind);
+  if (tab.location) navigation?.commit(tab.location.kind);
   const isCurrent = () => sequence === restoreSequence && tabsState.activeTabId === tab.id;
   const partnerIsCurrent = () => isCurrent() && partnerTab()?.id === partner?.id;
   try {
-    if (partner) {
+    if (partner?.location) {
       await host.adapter.apply(partner.location, partnerIsCurrent, scopeOf(partner.id));
     }
-    if (isCurrent()) await host.adapter.apply(tab.location, isCurrent, scopeOf(tab.id));
+    if (tab.location && isCurrent()) await host.adapter.apply(tab.location, isCurrent, scopeOf(tab.id));
   } catch (error) {
     console.error("Failed to restore workspace tab:", error);
   } finally {
@@ -387,11 +394,11 @@ function routeNavigation(kind: View, scope?: WorkspacePaneScope): boolean {
   if (!host) return false;
   const current = currentTab();
   const partner = partnerTab();
-  if (scope !== undefined && scopeOf(current.id) !== scope && partner?.location.kind === kind && scopeOf(partner.id) === scope) {
+  if (scope !== undefined && scopeOf(current.id) !== scope && partner?.location?.kind === kind && scopeOf(partner.id) === scope) {
     focusPane(partner.id);
     return true;
   }
-  if (current.location.kind !== kind) {
+  if (current.location?.kind !== kind) {
     const read = host.adapter.read(kind, scope);
     cancelRestore();
     setState(updateWorkspaceTab(tabsState, current.id, { location: read && meaningfulLocation(read) ? read : kindLocation(kind) }));
@@ -413,8 +420,8 @@ function navigateIn(kind: View, scope: WorkspacePaneScope): boolean {
 }
 
 /** Where a tab is now: the live stores for a tab on screen, else its recorded location. */
-function liveLocation(tab: WorkspaceTab): WorkspaceTabLocation {
-  if (!isShown(tab.id) || restoring) return tab.location;
+function liveLocation(tab: WorkspaceTab): WorkspaceTabLocation | null {
+  if (!tab.location || !isShown(tab.id) || restoring) return tab.location;
   return connection?.adapter.read(tab.location.kind, scopeOf(tab.id)) ?? tab.location;
 }
 
@@ -575,8 +582,8 @@ function connect(host: WorkspaceTabsConnection): void {
     if (restoring) return;
     const tab = currentTab();
     const partner = partnerTab();
-    const location = host.adapter.read(tab.location.kind, scopeOf(tab.id));
-    const partnerLocation = partner ? host.adapter.read(partner.location.kind, scopeOf(partner.id)) : null;
+    const location = tab.location ? host.adapter.read(tab.location.kind, scopeOf(tab.id)) : null;
+    const partnerLocation = partner?.location ? host.adapter.read(partner.location.kind, scopeOf(partner.id)) : null;
     untrack(() => {
       if (location) recordLocation(tab, location);
       if (partner && partnerLocation) recordPartnerLocation(partner.id, partnerLocation);
@@ -601,7 +608,7 @@ function connect(host: WorkspaceTabsConnection): void {
     navigation = null;
     if (connection === host) {
       connection = null;
-      searchDraft = null;
+      addressEditing = null;
     }
   });
 }
@@ -621,7 +628,7 @@ function focusPane(id: string): void {
   if (tab?.id !== id) return;
   cancelRestore();
   setState(activateWorkspaceTab(tabsState, id));
-  navigation?.commit(tab.location.kind);
+  if (tab.location) navigation?.commit(tab.location.kind);
 }
 
 /** Whether a tab can show beside the active tab: any other tab of this window can. */
@@ -647,29 +654,76 @@ function openInSplit(id: string): void {
   void restoreActive();
 }
 
-/** A new tab of a kind, at what its stores show now, or null when no tab can open. */
-function newKindTab(kind: View): WorkspaceTab | null {
-  const host = connection;
-  if (!host || !canAddWorkspaceTab(tabsState)) return null;
-  const tab = createWorkspaceTab(createTabId(), newTabLocation(host.adapter.read(kind) ?? kindLocation(kind)));
-  return { ...tab, ...tabNames(host.adapter, tab) };
+/** Whether a new tab can open in this window. */
+function canAddTab(): boolean {
+  return connection !== null && canAddWorkspaceTab(tabsState);
 }
 
-/** Kinds a new tab beside the active one can show. */
-function splitKinds(): View[] {
-  return connection && canAddWorkspaceTab(tabsState) ? availableAppViews() : [];
+/**
+ * Open a new tab that has not gone anywhere yet, like a browser's new tab: it shows an empty area and its address
+ * field takes the keyboard. Ctrl+T opens it after the active tab and the new tab button at the end of the strip.
+ */
+function newTab(position: WorkspaceTabInsertPosition = "after-active"): void {
+  if (!canAddTab()) return;
+  const tab = createWorkspaceTab(createTabId(), null);
+  commitState(insertWorkspaceTab(tabsState, tab, position));
+  addressFocusRequest += 1;
 }
 
-/** Open a new tab of a kind beside the active one. */
-function openKindInSplit(kind: View): void {
-  if (!splitKinds().includes(kind)) return;
-  const tab = newKindTab(kind);
-  if (!tab) return;
+/** Open a new tab beside the active one in a split view. */
+function openNewInSplit(): void {
+  if (!canAddTab()) return;
+  const tab = createWorkspaceTab(createTabId(), null);
   const recorded = recordShownTabs();
   cancelRestore();
   const inserted = insertWorkspaceTab(recorded, tab, "after-active", false);
   setState(splitWorkspaceTabs(inserted, inserted.activeTabId, tab.id));
   void restoreActive();
+}
+
+/**
+ * Take the active tab to a place, like typing an address into a browser tab. The address field closes and the place
+ * restores into the stores the tab shows through.
+ */
+function navigate(location: WorkspaceTabLocation): void {
+  const host = connection;
+  if (!host) return;
+  const tab = currentTab();
+  addressEditing = null;
+  cancelRestore();
+  setState(updateWorkspaceTab(tabsState, tab.id, { location, ...tabNames(host.adapter, { ...tab, location }) }));
+  void restoreActive();
+}
+
+/** Take the active tab to a kind, where its stores are now, as the search does for Calendar. */
+function navigateToKind(kind: View): void {
+  const host = connection;
+  if (!host) return;
+  navigate(host.adapter.read(kind) ?? kindLocation(kind));
+}
+
+/**
+ * Show the active tab's address field and give it the keyboard, like F6 or Ctrl+L in a browser. A new tab already
+ * shows it, so its field only takes the keyboard again.
+ */
+function editAddress(): void {
+  if (!connection) return;
+  const tab = currentTab();
+  if (tab.location) addressEditing = tab.id;
+  addressFocusRequest += 1;
+}
+
+/** Put the active tab's label back in place of its address field. A new tab keeps its field. */
+function closeAddress(): void {
+  addressEditing = null;
+}
+
+/** The address field the strip shows in the active tab's slot, or null while the tab shows its label. */
+function shownAddress(): WorkspaceTabAddress | null {
+  if (!connection) return null;
+  const tab = currentTab();
+  if (tab.location && addressEditing !== tab.id) return null;
+  return { tabId: tab.id, focusRequest: addressFocusRequest };
 }
 
 /** Close one side of the split a tab belongs to, the first (left or top) or the second. */
@@ -701,8 +755,6 @@ function openKind(kind: View): void {
 export interface OpenWorkspaceLocationOptions {
   /** Leave the current tab in front. */
   background?: boolean;
-  /** Put the new tab after every other, where the search tab that opened it sat, instead of after the active one. */
-  atEnd?: boolean;
 }
 
 /**
@@ -720,7 +772,7 @@ function openLocation(location: WorkspaceTabLocation, options: OpenWorkspaceLoca
     if (setState(next)) lastBackgroundOpen = { fromId: activeId, tabId: tab.id };
     return;
   }
-  commitState(insertWorkspaceTab(tabsState, tab, options.atEnd ? "end" : "after-active"));
+  commitState(insertWorkspaceTab(tabsState, tab, "after-active"));
 }
 
 /** Close a tab. Closing the last one asks to close this window, which closes the app when it is the last. */
@@ -1019,9 +1071,13 @@ export function getWorkspaceTabs() {
     get canOpenTabs(): boolean {
       return connection !== null;
     },
-    /** The search tab being typed in, or null while there is none. */
-    get searchDraft(): SearchDraftRequest | null {
-      return searchDraft;
+    /** The address field shown in the active tab's slot, or null while that tab shows its label. */
+    get address(): WorkspaceTabAddress | null {
+      return shownAddress();
+    },
+    /** Whether a new tab can open in this window. */
+    get canAddTab(): boolean {
+      return canAddTab();
     },
     /** The tab drag under way in this vault, from this window or another, for this strip to draw as it passes over. */
     get liveDrag(): LiveTabDrag | null {
@@ -1056,9 +1112,13 @@ export function getWorkspaceTabs() {
     activate,
     focusPane,
     canOpenInSplit,
-    splitKinds,
     openInSplit,
-    openKindInSplit,
+    openNewInSplit,
+    newTab,
+    navigate,
+    navigateToKind,
+    editAddress,
+    closeAddress,
     closeSplitSide,
     unsplit(id: string): void {
       setState(unsplitWorkspaceTab(tabsState, id));
@@ -1104,14 +1164,6 @@ export function getWorkspaceTabs() {
     releaseWindow,
     otherOpenWindows,
     restoreWindows,
-    /** Show the search tab, or give it the keyboard again when it is already shown. */
-    openSearchDraft(): void {
-      if (!connection) return;
-      searchDraft = { focusRequest: (searchDraft?.focusRequest ?? 0) + 1 };
-    },
-    closeSearchDraft(): void {
-      searchDraft = null;
-    },
   };
 }
 

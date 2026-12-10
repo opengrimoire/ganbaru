@@ -30,20 +30,20 @@ export function placeOpenContext(): PlaceOpenContext {
 }
 
 /**
- * Carry out a resolved open in a tab, adding the project's missing Notes or Chat view first when it asks for one. When
- * adding the view fails, the place opens on its own if another kind can show it. Returns whether a tab opened, which
- * it does not once `isCurrent` turns false while the view is added.
+ * Carry out a resolved open, adding the project's missing Notes or Chat view first when it asks for one, and hand the
+ * location to `land`, which opens it in a new tab or takes the current tab there. When adding the view fails, the place
+ * opens on its own if another kind can show it. Returns whether the place landed, which it does not once `isCurrent`
+ * turns false while the view is added.
  *
  * @throws The failure to add the view when no other kind can show the place.
  */
 export async function runPlaceOpen(
   open: PlaceOpen,
-  options: OpenWorkspaceLocationOptions = {},
+  land: (location: WorkspaceTabLocation) => void,
   isCurrent: () => boolean = () => true,
 ): Promise<boolean> {
-  const tabs = getWorkspaceTabs();
   if (open.type === "open") {
-    tabs.openLocation(open.location, options);
+    land(open.location);
     return true;
   }
   let viewId: string;
@@ -52,11 +52,11 @@ export async function runPlaceOpen(
   } catch (error) {
     if (!open.fallback || !isCurrent()) throw error;
     console.warn("Failed to add a project view; opening the place on its own:", error);
-    tabs.openLocation(open.fallback, options);
+    land(open.fallback);
     return true;
   }
   if (!isCurrent()) return false;
-  tabs.openLocation(hostedPlaceLocation(open.projectId, viewId, open.place), options);
+  land(hostedPlaceLocation(open.projectId, viewId, open.place));
   return true;
 }
 
@@ -74,7 +74,8 @@ async function openResolvedPlace(location: WorkspaceTabLocation, options: OpenWo
   if (location.projectId !== null && (location.kind === "notes" || location.kind === "chat")) {
     await getProjects().ensureLoaded();
   }
-  await runPlaceOpen(resolveLocationOpen(location, placeOpenContext()), options);
+  const tabs = getWorkspaceTabs();
+  await runPlaceOpen(resolveLocationOpen(location, placeOpenContext()), (resolved) => tabs.openLocation(resolved, options));
 }
 
 /**

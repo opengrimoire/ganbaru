@@ -890,19 +890,19 @@
   }
   /** The area the split view shows in, which decides how the tab menu offers to arrange a split. */
   let splitArea = $state<WorkspaceSplitArea>({ width: 0, height: 0 });
-  /** The kinds of the active tab and the tab shown beside it, if any. */
-  const shownKinds = $derived<readonly View[]>(
-    workspaceTabs.partnerTab ? [nav.current, workspaceTabs.partnerTab.location.kind] : [nav.current],
-  );
   const shownPanes = $derived.by(() => {
     const partner = workspaceTabs.partnerTab;
     return workspaceShownPanes(
-      { id: workspaceTabs.activeTabId, kind: nav.current },
-      partner ? { id: partner.id, kind: partner.location.kind } : null,
+      { id: workspaceTabs.activeTabId, kind: workspaceTabs.activeTab.location ? nav.current : null },
+      partner ? { id: partner.id, kind: partner.location?.kind ?? null } : null,
       partner !== null && workspaceTabs.split?.tabIds[0] === partner.id,
       { scopeOf: workspaceTabs.paneScope, hostedViewIn: projectHostedPlace },
     );
   });
+  /** The kinds of the active tab and the tab shown beside it, leaving out a new tab that shows nothing yet. */
+  const shownKinds = $derived<readonly View[]>(
+    shownPanes.flatMap((pane) => (pane.view === null ? [] : [pane.view])),
+  );
 
   const suspendInfo = $derived(pomodoro.suspendedAway);
   const idleInfo = $derived(pomodoro.idlePaused);
@@ -977,18 +977,15 @@
       if (settingsLauncher.isOpen) settingsLauncher.close();
       else settingsLauncher.open();
     } else if (action.type === "tab") {
-      workspaceTabs.closeSearchDraft();
       workspaceTabs.activateAt(action.index);
     } else if (action.type === "relative-tab") {
-      workspaceTabs.closeSearchDraft();
       workspaceTabs.activateRelative(action.direction);
     } else if (action.type === "new-tab") {
-      workspaceTabs.openSearchDraft();
+      workspaceTabs.newTab("after-active");
+    } else if (action.type === "address") {
+      workspaceTabs.editAddress();
     } else if (action.type === "reopen-tab") {
-      workspaceTabs.closeSearchDraft();
       workspaceTabs.reopen();
-    } else if (workspaceTabs.searchDraft) {
-      workspaceTabs.closeSearchDraft();
     } else {
       workspaceTabs.close(workspaceTabs.activeTabId);
     }
@@ -1396,7 +1393,7 @@
             />
           {:else if pane.view === "notes"}
             <NotesView projectViews={pane.hosted ? hostedProjectViews : undefined} />
-          {:else}
+          {:else if pane.view === "chat"}
             <ChatWorkspace projectViews={pane.hosted ? hostedProjectViews : undefined} />
           {/if}
         {/snippet}

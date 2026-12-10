@@ -8,7 +8,6 @@
   import Folder from "@lucide/svelte/icons/folder";
   import Hash from "@lucide/svelte/icons/hash";
   import Search from "@lucide/svelte/icons/search";
-  import X from "@lucide/svelte/icons/x";
   import NotesPageIcon from "$lib/components/notes/pages/NotesPageIcon.svelte";
   import ProjectIcon from "$lib/components/projects/ProjectIcon.svelte";
   import Loading from "$lib/components/ui/Loading.svelte";
@@ -53,7 +52,7 @@
     focusRequest,
     listOpenTabs,
   }: {
-    /** Grows each time the person asks for a new tab, so the field takes focus again. */
+    /** Grows each time the person asks for the address field, so it takes the keyboard again. */
     focusRequest: number;
     /** List the open tabs below the places, for when the strip cannot show them all. */
     listOpenTabs: boolean;
@@ -77,8 +76,11 @@
   const listId = `search-tab-${sessionId}`;
 
   let draftElement: HTMLDivElement | undefined = $state();
+  let listElement: HTMLDivElement | undefined = $state();
   let input: HTMLInputElement | undefined = $state();
-  /** Where the keyboard was before the search tab took it, given back when the search tab closes without going anywhere. */
+  /** The results show only while the field has the keyboard, as a browser's address bar does. */
+  let focused = $state(false);
+  /** Where the keyboard was before the field took it, given back when the field closes without going anywhere. */
   const returnFocus = document.activeElement instanceof HTMLElement && document.activeElement !== document.body
     ? document.activeElement
     : null;
@@ -122,7 +124,7 @@
       navigated = true;
       tabs.activate(tabId);
     },
-    close: () => tabs.closeSearchDraft(),
+    close: dismiss,
   });
 
   const draft = $derived(controller.state);
@@ -162,8 +164,8 @@
     if (!isCurrent()) return;
     const pick = resolveSearchPick(result, placeOpenContext());
     if (pick === null) throw new LocalizedError(t("titleBar.search.cannotOpen"));
-    if (pick.type === "kind") tabs.openKind(pick.kind);
-    else if (!(await runPlaceOpen(pick, { atEnd: true }, isCurrent))) return;
+    if (pick.type === "kind") tabs.navigateToKind(pick.kind);
+    else if (!(await runPlaceOpen(pick, tabs.navigate, isCurrent))) return;
     if (vaultId !== null) recordPlaceUse(vaultId, result.key, typed, Date.now());
     navigated = true;
   }
@@ -259,6 +261,22 @@
     }
   }
 
+  /**
+   * Leave the field without going anywhere: a tab that shows a place puts its label back, and a new tab keeps its
+   * field but lets go of the keyboard.
+   */
+  function dismiss(): void {
+    tabs.closeAddress();
+    input?.blur();
+  }
+
+  function handleFocusOut(event: FocusEvent): void {
+    const next = event.relatedTarget;
+    if (next instanceof Node && (draftElement?.contains(next) || listElement?.contains(next))) return;
+    focused = false;
+    tabs.closeAddress();
+  }
+
   function restoreFocus(): void {
     if (navigated || !returnFocus?.isConnected) return;
     const focused = document.activeElement;
@@ -350,10 +368,11 @@
 
 <div
   bind:this={draftElement}
-  class="titlebar-tab titlebar-search-tab relative z-1 flex items-center gap-1.5 rounded-md bg-card pl-2.5 pr-1 text-sm font-medium text-foreground shadow-(--tab-active-shadow) dark:text-white"
-  data-active=""
+  class="flex h-full min-w-0 flex-1 items-center gap-1.5 pl-2.5 pr-1"
   role="presentation"
   onwheel={(event) => event.stopPropagation()}
+  onfocusin={() => (focused = true)}
+  onfocusout={handleFocusOut}
 >
   <Search size={ICON_SIZE} strokeWidth={ICON_STROKE_WIDTH} class="shrink-0 opacity-60" aria-hidden="true" />
   <input
@@ -365,7 +384,7 @@
     placeholder={t("titleBar.search.placeholder")}
     role="combobox"
     aria-label={t("titleBar.search.label")}
-    aria-expanded="true"
+    aria-expanded={focused}
     aria-controls={listId}
     aria-autocomplete="list"
     aria-activedescendant={draft.highlight >= 0 && draft.highlight < draft.rows.length ? rowId(draft.highlight) : undefined}
@@ -373,23 +392,14 @@
     spellcheck="false"
     class="field-bare min-w-0 flex-1 text-sm"
   />
-  <button
-    type="button"
-    tabindex="-1"
-    class="flex size-4.5 shrink-0 items-center justify-center rounded-sm opacity-70 hover:bg-sidebar-accent hover:opacity-100"
-    aria-label={t("titleBar.tab.closeTab")}
-    title={t("titleBar.tab.closeTab")}
-    onmousedown={(event) => event.preventDefault()}
-    onclick={() => tabs.closeSearchDraft()}
-  >
-    <X size={12} strokeWidth={1.75} />
-  </button>
 </div>
 
+{#if focused}
 <!-- Wider than the shared floating widths, so a deep place shows its title and path on one line. -->
 <div
+  bind:this={listElement}
   use:portal
-  use:anchoredPopover={{ anchor: draftElement, inside: [draftElement], onOutside: () => tabs.closeSearchDraft(), horizontalAlign: "start" }}
+  use:anchoredPopover={{ anchor: draftElement, inside: [draftElement], onOutside: dismiss, horizontalAlign: "start" }}
   class="surface-floating fixed z-90 flex w-[min(36rem,100vw_-_1rem)] flex-col overflow-hidden"
   data-app-floating-surface
 >
@@ -515,13 +525,4 @@
     {/if}
   </div>
 </div>
-
-<style>
-  /* Wide enough to type in even when the tabs around it shrink or show only their icons. */
-  .titlebar-search-tab {
-    flex: 0 1 auto;
-    width: 12.5rem;
-    min-width: 7.5rem;
-    height: 28px;
-  }
-</style>
+{/if}

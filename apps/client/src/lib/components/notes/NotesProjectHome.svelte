@@ -71,6 +71,7 @@
   } from "$lib/notes/types";
   import { useNotesWorkspace } from "$lib/stores/notes.svelte";
   import { getPreferences } from "$lib/stores/preferences.svelte";
+  import { openPlaceInTab } from "$lib/stores/place-opener";
   import { getWorkspaceTabs } from "$lib/stores/workspace-tabs.svelte";
   import { cn } from "$lib/utils";
   import { scrollOverflowAction } from "$lib/utils/scroll-overflow";
@@ -997,7 +998,7 @@
   }
 
   function openPageInNewTab(pageId: string, intent: OpenInNewTabIntent): void {
-    tabs.openLocation({ kind: "notes", projectId, item: { type: "notes-page", id: pageId } }, intent);
+    openPlaceInTab({ kind: "notes", projectId, item: { type: "notes-page", id: pageId } }, intent);
   }
 
   async function refreshWorkingMarkdown(): Promise<void> {

@@ -321,3 +321,44 @@ describe("workspace tab drags", () => {
     expect(tabs.liveDrag).toBeNull();
   });
 });
+
+describe("opening places in tabs", () => {
+  const page = { kind: "notes", projectId: null, item: { type: "notes-page", id: "page" } } as const;
+
+  beforeEach(() => {
+    vaultCount += 1;
+    VAULT_ID = `vault-${vaultCount}`;
+    localStorage.clear();
+  });
+
+  afterEach(() => {
+    for (const cleanup of cleanups) cleanup();
+    cleanups = [];
+  });
+
+  it("focuses a tab that already shows the place instead of adding another", async () => {
+    const { tabs } = await connect();
+    tabs.openLocation(page);
+    const shown = tabs.activeTab.id;
+    openSecondTab(tabs);
+    const count = tabs.tabs.length;
+
+    tabs.openLocation(page);
+
+    expect(tabs.tabs).toHaveLength(count);
+    expect(tabs.activeTabId).toBe(shown);
+  });
+
+  it("adds a background tab even when a tab already shows the place, leaving the current one in front", async () => {
+    const { tabs } = await connect();
+    tabs.openLocation(page);
+    const shown = tabs.activeTab.id;
+    const count = tabs.tabs.length;
+
+    tabs.openLocation(page, { background: true });
+
+    expect(tabs.tabs).toHaveLength(count + 1);
+    expect(tabs.activeTabId).toBe(shown);
+    expect(tabs.tabs.filter((tab) => tab.location.item?.id === "page")).toHaveLength(2);
+  });
+});

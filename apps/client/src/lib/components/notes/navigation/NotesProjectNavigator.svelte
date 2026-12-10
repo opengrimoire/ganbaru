@@ -58,6 +58,7 @@
   import { createNotesSearchController } from "$lib/stores/notes/search.svelte";
   import NotesPageIcon from "$lib/components/notes/pages/NotesPageIcon.svelte";
   import { useProjects } from "$lib/stores/projects.svelte";
+  import { openPlaceInTab } from "$lib/stores/place-opener";
   import { getWorkspaceTabs } from "$lib/stores/workspace-tabs.svelte";
   import { openInNewTabIntent, preventMiddleClickAutoscroll, type OpenInNewTabIntent } from "$lib/workspace-tabs/gestures";
   import { getPreferences } from "$lib/stores/preferences.svelte";
@@ -679,7 +680,7 @@
     if (intent) {
       event.preventDefault();
       closeNoteSubpanel();
-      tabs.openLocation({ kind: "notes", projectId: project.id, item: null }, intent);
+      openPlaceInTab({ kind: "notes", projectId: project.id, item: null }, intent);
       if (!intent.background) onClose?.();
       return;
     }
@@ -693,7 +694,7 @@
   }
 
   function openPageInNewTab(pageId: string, projectId: string | null, intent: OpenInNewTabIntent): void {
-    tabs.openLocation({ kind: "notes", projectId, item: { type: "notes-page", id: pageId } }, intent);
+    openPlaceInTab({ kind: "notes", projectId, item: { type: "notes-page", id: pageId } }, intent);
     if (intent.background) return;
     closeNoteSubpanel();
     onClose?.();

@@ -37,6 +37,7 @@
   import { useNotesWorkspace } from "$lib/stores/notes.svelte";
   import { useProjects } from "$lib/stores/projects.svelte";
   import { getViewport } from "$lib/stores/viewport.svelte";
+  import { openPlaceInTab } from "$lib/stores/place-opener";
   import { getWorkspaceTabs } from "$lib/stores/workspace-tabs.svelte";
   import { cn } from "$lib/utils";
   import { createHoverMenu } from "$lib/utils/menu-aim";
@@ -185,7 +186,7 @@
   const showSelectedPagePath = $derived(selectedPagePath.length > 0);
 
   function openPageInNewTab(pageId: string, intent: OpenInNewTabIntent): void {
-    tabs.openLocation({
+    openPlaceInTab({
       kind: "notes",
       projectId: selectedProjectId,
       item: { type: "notes-page", id: pageId },

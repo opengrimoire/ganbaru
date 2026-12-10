@@ -16,6 +16,8 @@
   import { useChat } from "$lib/stores/chat.svelte";
   import { getPreferences } from "$lib/stores/preferences.svelte";
   import { getNavigation } from "$lib/stores/navigation.svelte";
+  import { openPlaceInTab } from "$lib/stores/place-opener";
+  import { notesPageProjectId } from "$lib/notes/project-membership";
   import { getWorkspacePaneScope } from "$lib/workspace-tabs/pane-scope";
   import { useProjects } from "$lib/stores/projects.svelte";
   import ChatIdentityButton from "$lib/components/chat/identity/ChatIdentityButton.svelte";
@@ -229,11 +231,18 @@
     navigation.navigate("projects");
   }
 
-  /** Opens the linked page in Notes. */
+  /** Opens the linked page inside its project's Notes view, or in Notes when it has no project this pane knows of. */
   async function openPage(pageId: string): Promise<void> {
     // Notes loads on first use so the Chat bundle does not carry the Notes workspace.
     const { getNotesWorkspace } = await import("$lib/stores/notes.svelte");
-    await getNotesWorkspace(paneScope).selectPage(pageId, { openMode: "full" });
+    const workspace = getNotesWorkspace(paneScope);
+    const page = workspace.allPages.find((candidate) => candidate.id === pageId);
+    const projectId = page ? notesPageProjectId(page) : null;
+    if (projectId !== null) {
+      openPlaceInTab({ kind: "notes", projectId, item: { type: "notes-page", id: pageId } });
+      return;
+    }
+    await workspace.selectPage(pageId, { openMode: "full" });
     navigation.navigate("notes");
   }
 

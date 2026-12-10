@@ -774,11 +774,14 @@ export interface OpenWorkspaceLocationOptions {
   atEnd?: boolean;
 }
 
-/** Open a place in a tab of its own. A tab that already shows it is focused instead. */
+/**
+ * Open a place in a tab of its own. A tab that already shows it is focused instead, unless the place opens in the
+ * background, which always adds a tab, like a link opened in a new browser tab.
+ */
 function openLocation(location: WorkspaceTabLocation, options: OpenWorkspaceLocationOptions = {}): void {
   const host = connection;
   if (!host) return;
-  const existing = tabsState.tabs.find((candidate) => tabMatchesTarget(candidate, location));
+  const existing = options.background ? undefined : tabsState.tabs.find((candidate) => tabMatchesTarget(candidate, location));
   if (existing) {
     activate(existing.id);
     return;

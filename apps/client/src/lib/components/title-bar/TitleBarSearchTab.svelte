@@ -22,21 +22,19 @@
   import { LocalizedError, technicalErrorDetail, userErrorMessage } from "$lib/i18n/user-errors";
   import { availableAppViews, isView, type View } from "$lib/navigation";
   import { NOTES_PAGE_CHROME_EMOJI_SCALE } from "$lib/notes/pages/icon";
-  import { projectEditAccess } from "$lib/projects/edit-access";
-  import { DEFAULT_PROJECT_GROUP_ICON, DEFAULT_PROJECT_ICON, type ProjectHostedViewType } from "$lib/projects/types";
-  import { canAddProjectViewType } from "$lib/projects/views";
+  import { DEFAULT_PROJECT_GROUP_ICON, DEFAULT_PROJECT_ICON } from "$lib/projects/types";
   import { isProjectNameTakenError } from "$lib/api/projects";
   import { SearchDraftController } from "$lib/search-tab/draft.svelte";
   import { highlightSegments, type SearchCreate, type SearchTabRow } from "$lib/search-tab/draft";
   import { emptyFrecency, inputBoosts, placeWeights } from "$lib/search-tab/frecency";
   import { readFrecency, recordPlaceUse } from "$lib/search-tab/frecency-storage";
   import { SEARCH_TAB_DIGIT_PICKS } from "$lib/search-tab/keys";
-  import { hostedPlaceLocation, resolveSearchPick, type SearchPickContext } from "$lib/search-tab/pick";
+  import { resolveSearchPick } from "$lib/search-tab/pick";
   import { sameSearchClientPlaces, searchClientPlaces, type SearchChannelSource } from "$lib/search-tab/places";
   import { SearchSession } from "$lib/search-tab/session";
   import { getChat } from "$lib/stores/chat.svelte";
   import { getNotes } from "$lib/stores/notes.svelte";
-  import { getProjectPeople } from "$lib/stores/project-people.svelte";
+  import { placeOpenContext, runPlaceOpen } from "$lib/stores/place-opener";
   import { getProjects } from "$lib/stores/projects.svelte";
   import { getWorkspaceTabs } from "$lib/stores/workspace-tabs.svelte";
   import { anchoredPopover } from "$lib/utils/anchored-popover";
@@ -69,7 +67,6 @@
   const projects = getProjects();
   const chat = getChat();
   const notes = getNotes();
-  const projectPeople = getProjectPeople();
   const { t } = getLocalization();
 
   const kinds = availableAppViews();
@@ -159,49 +156,14 @@
     };
   }
 
-  function pickContext(): SearchPickContext {
-    return {
-      hostedViewId: (projectId, viewType) =>
-        projects.viewsForProject(projectId).find((view) => view.viewType === viewType)?.id ?? null,
-      canAddHostedView: (projectId, viewType) => canAddHostedView(projectId, viewType),
-      kinds,
-    };
-  }
-
-  function canAddHostedView(projectId: string, viewType: ProjectHostedViewType): boolean {
-    if (!projects.hostableViewTypes.includes(viewType)) return false;
-    const views = projects.views.filter((view) => view.projectId === projectId);
-    return canAddProjectViewType(views, viewType) && projectEditAccess(projectPeople.read(projectId)).structure;
-  }
-
   /** Open a picked place: a kind, a project, or a page or channel inside its project's view, adding that view first. */
   async function openResult(result: SearchResult, typed: string, isCurrent: () => boolean): Promise<void> {
     await projects.ensureLoaded();
     if (!isCurrent()) return;
-    const pick = resolveSearchPick(result, pickContext());
+    const pick = resolveSearchPick(result, placeOpenContext());
     if (pick === null) throw new LocalizedError(t("titleBar.search.cannotOpen"));
-    switch (pick.type) {
-      case "kind":
-        tabs.openKind(pick.kind);
-        break;
-      case "open":
-        tabs.openLocation(pick.location, { atEnd: true });
-        break;
-      case "add-view": {
-        let viewId: string;
-        try {
-          viewId = await projects.addView(pick.projectId, pick.viewType);
-        } catch (error) {
-          if (!pick.fallback || !isCurrent()) throw error;
-          console.warn("Failed to add a project view for the search tab; opening the place on its own:", error);
-          tabs.openLocation(pick.fallback, { atEnd: true });
-          break;
-        }
-        if (!isCurrent()) return;
-        tabs.openLocation(hostedPlaceLocation(pick.projectId, viewId, pick.place), { atEnd: true });
-        break;
-      }
-    }
+    if (pick.type === "kind") tabs.openKind(pick.kind);
+    else if (!(await runPlaceOpen(pick, { atEnd: true }, isCurrent))) return;
     if (vaultId !== null) recordPlaceUse(vaultId, result.key, typed, Date.now());
     navigated = true;
   }

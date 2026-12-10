@@ -606,7 +606,8 @@
           <span class="mx-auto flex gap-1.5" style:width={`${row.width * 100}%`}>
             {#each row.tiles as tile (tile.index)}
               <span class="relative min-w-0 overflow-hidden rounded-lg" style:flex={`${tile.share} ${tile.share} 0%`} style:aspect-ratio={tile.aspect}>
-                <img class="block size-full object-cover" src={REFERENCE_PREVIEW.shown[tile.index]?.url} alt="" draggable="false" />
+                <!-- The photo fills the tile without sizing it, so the card measures the same before and after it loads. -->
+                <img class="absolute inset-0 size-full object-cover" src={REFERENCE_PREVIEW.shown[tile.index]?.url} alt="" draggable="false" />
                 {#if REFERENCE_PREVIEW.hidden > 0 && tile.index === REFERENCE_PREVIEW.shown.length - 1}
                   <span class="absolute inset-0 flex items-center justify-center bg-black/45 text-lg font-semibold text-white">{t("quickNotes.images.more", REFERENCE_PREVIEW.hidden)}</span>
                 {/if}

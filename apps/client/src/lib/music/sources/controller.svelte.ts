@@ -8,6 +8,7 @@ import {
   createMusicLocalRoot,
   createMusicRelinkPlan,
   getLocalRootBindings,
+  getMusicLocalRootDevices,
   getMusicLocalRoots,
   getMusicRelinkPlanEntries,
   getMusicSourceCollections,
@@ -22,6 +23,7 @@ import {
 } from "$lib/api/music-library";
 import {
   type LocalRootBinding,
+  type MusicLocalRootDevices,
   type LocalRootBindingStatus,
   type MusicLocalRoot,
   type MusicItemRepairPreview,
@@ -82,6 +84,7 @@ export interface MusicSourcesControllerApi {
   roots(offset: number, limit: number): Promise<MusicLocalRoot[]>;
   collections(offset: number, limit: number): Promise<MusicSourceCollection[]>;
   bindings(vaultId: string, rootIds: string[]): Promise<LocalRootBinding[]>;
+  rootDevices(vaultId: string): Promise<MusicLocalRootDevices>;
   pickFolder(): Promise<MediaFolderSelection | null>;
   detectDefaultFolder(): Promise<MediaFolderSelection | null>;
   pickFile(): Promise<string | null>;
@@ -108,6 +111,7 @@ const defaultApi: MusicSourcesControllerApi = {
   roots: getMusicLocalRoots,
   collections: getMusicSourceCollections,
   bindings: getLocalRootBindings,
+  rootDevices: getMusicLocalRootDevices,
   pickFolder: pickMediaFolder,
   detectDefaultFolder: detectDefaultMusicFolder,
   pickFile: pickMediaFile,
@@ -140,6 +144,8 @@ export class MusicSourcesController {
   roots = $state<MusicLocalRoot[]>([]);
   collections = $state<MusicSourceCollection[]>([]);
   bindings = $state<LocalRootBinding[]>([]);
+  /** Devices with a folder linked for each local root, this device included. */
+  rootDevices = $state<MusicLocalRootDevices | null>(null);
   refreshStatuses = $state<Record<string, MusicSourceRefreshStatus>>({});
   busy = $state(false);
   loaded = $state(false);
@@ -255,6 +261,7 @@ export class MusicSourcesController {
     this.roots = [];
     this.collections = [];
     this.bindings = [];
+    this.rootDevices = null;
     this.refreshStatuses = {};
     this.error = null;
     this.loaded = false;
@@ -289,11 +296,15 @@ export class MusicSourcesController {
         this.api.roots(0, 500),
         this.api.collections(0, 500),
       ]);
-      const bindings = await this.api.bindings(vaultId, roots.map((root) => root.id));
+      const [bindings, rootDevices] = await Promise.all([
+        this.api.bindings(vaultId, roots.map((root) => root.id)),
+        this.api.rootDevices(vaultId),
+      ]);
       if (generation !== this.loadGeneration || vaultId !== this.vaultId) return false;
       this.roots = roots;
       this.collections = collections;
       this.bindings = bindings;
+      this.rootDevices = rootDevices;
       if (roots.length === 0 && !this.defaultFolderSettled) {
         this.firstUseSession = true;
         await this.detectSystemMusicFolder();

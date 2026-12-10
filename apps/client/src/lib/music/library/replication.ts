@@ -14,6 +14,7 @@ export const MUSIC_SYNC_TABLES: ReadonlySet<string> = new Set([
   "music_soundscape_presets",
   "music_soundscape_preset_sounds",
   "music_context_assignments",
+  "music_root_device_links",
 ]);
 
 /** Replicated table whose recovery offers restore a deleted playlist as a new playlist. */

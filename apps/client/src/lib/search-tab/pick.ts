@@ -8,7 +8,7 @@ export type SearchPick =
   /** Open an app kind such as Calendar. */
   | { type: "kind"; kind: View }
   /** Open a project, or a page or channel inside its hosted view. */
-  | { type: "open"; level: "project" | "item"; location: WorkspaceTabLocation }
+  | { type: "open"; location: WorkspaceTabLocation }
   /**
    * Add the project's missing Notes or Chat view, then open the place inside it. `fallback` opens the place on its own
    * when adding the view fails, or is null when no other kind can show it.
@@ -52,11 +52,11 @@ function openPlace(
   context: SearchPickContext,
 ): SearchPick | null {
   const fallback = standaloneLocation(viewType, projectId, place, context.kinds);
-  if (!projectId) return fallback && { type: "open", level: "item", location: fallback };
+  if (!projectId) return fallback && { type: "open", location: fallback };
   const viewId = context.hostedViewId(projectId, viewType);
-  if (viewId) return { type: "open", level: "item", location: hostedPlaceLocation(projectId, viewId, place) };
+  if (viewId) return { type: "open", location: hostedPlaceLocation(projectId, viewId, place) };
   if (context.canAddHostedView(projectId, viewType)) return { type: "add-view", projectId, viewType, place, fallback };
-  return fallback && { type: "open", level: "item", location: fallback };
+  return fallback && { type: "open", location: fallback };
 }
 
 /**
@@ -73,7 +73,7 @@ export function resolveSearchPick(result: SearchResult, context: SearchPickConte
     case "folder":
       return null;
     case "project":
-      return { type: "open", level: "project", location: { kind: "projects", projectId: result.id, item: null } };
+      return { type: "open", location: { kind: "projects", projectId: result.id, item: null } };
     case "page":
       return openPlace("notes", result.projectId, { type: "notes-page", id: result.id }, context);
     case "channel":

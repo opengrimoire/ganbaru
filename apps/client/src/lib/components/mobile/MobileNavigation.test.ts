@@ -9,7 +9,7 @@ const tabs: WorkspaceTab[] = [
   createWorkspaceTab("calendar-tab", kindLocation("calendar")),
   createWorkspaceTab("projects-tab", kindLocation("projects")),
   createWorkspaceTab("notes-tab", kindLocation("notes")),
-  createWorkspaceTab("roadmap-tab", { kind: "projects", projectId: "project-1", item: null }, { level: "project", locked: true, title: "Roadmap" }),
+  createWorkspaceTab("roadmap-tab", { kind: "projects", projectId: "project-1", item: null }, { title: "Roadmap" }),
   createWorkspaceTab("chat-tab", kindLocation("chat")),
   createWorkspaceTab("journal-tab", kindLocation("notes")),
 ];
@@ -56,14 +56,6 @@ describe("MobileNavigation", () => {
 
     expect(tabButtons.map((button) => button.textContent?.trim())).toEqual(["Calendar", "Projects", "Notes", "Notes"]);
     expect(tabButtons[3]?.getAttribute("aria-current")).toBe("page");
-  });
-
-  it("labels locked tabs and marks them with a lock", async () => {
-    const { tabButtons } = await render();
-
-    expect(tabButtons[3]?.getAttribute("aria-label")).toBe("Roadmap (locked)");
-    expect(tabButtons[3]?.querySelector("[data-mobile-tab-locked]")).not.toBeNull();
-    expect(tabButtons[0]?.querySelector("[data-mobile-tab-locked]")).toBeNull();
   });
 
   it("opens the tabs panel from a button that counts the tabs past the bar", async () => {

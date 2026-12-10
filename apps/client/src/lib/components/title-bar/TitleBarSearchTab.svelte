@@ -185,7 +185,7 @@
         tabs.openKind(pick.kind);
         break;
       case "open":
-        tabs.openLocation(pick.level, pick.location, { atEnd: true });
+        tabs.openLocation(pick.location, { atEnd: true });
         break;
       case "add-view": {
         let viewId: string;
@@ -194,11 +194,11 @@
         } catch (error) {
           if (!pick.fallback || !isCurrent()) throw error;
           console.warn("Failed to add a project view for the search tab; opening the place on its own:", error);
-          tabs.openLocation("item", pick.fallback, { atEnd: true });
+          tabs.openLocation(pick.fallback, { atEnd: true });
           break;
         }
         if (!isCurrent()) return;
-        tabs.openLocation("item", hostedPlaceLocation(pick.projectId, viewId, pick.place), { atEnd: true });
+        tabs.openLocation(hostedPlaceLocation(pick.projectId, viewId, pick.place), { atEnd: true });
         break;
       }
     }

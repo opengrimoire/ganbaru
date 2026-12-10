@@ -21,7 +21,7 @@ const calendarTab = createWorkspaceTab("calendar-tab", kindLocation("calendar"))
 const roadmapTab = createWorkspaceTab(
   "roadmap-tab",
   { kind: "projects", projectId: "project-1", item: null },
-  { level: "project", locked: true, title: "Roadmap" },
+  { title: "Roadmap" },
 );
 const chatTab = createWorkspaceTab("chat-tab", kindLocation("chat"));
 
@@ -61,7 +61,7 @@ describe("MobileTabsPanel", () => {
     const { onClose } = await render(tabs);
 
     expect(row("calendar-tab").querySelector("[aria-current=page]")).not.toBeNull();
-    expect(row("roadmap-tab").querySelector<HTMLButtonElement>("button")?.getAttribute("aria-label")).toBe("Roadmap (locked)");
+    expect(row("roadmap-tab").querySelector<HTMLButtonElement>("button")?.getAttribute("aria-label")).toBe("Roadmap");
 
     row("roadmap-tab").querySelector<HTMLButtonElement>("button")?.click();
 

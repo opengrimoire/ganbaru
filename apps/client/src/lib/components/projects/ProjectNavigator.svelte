@@ -55,7 +55,7 @@
   }
 
   function openProjectInNewTab(project: Project, intent: OpenInNewTabIntent): void {
-    tabs.openLocation("project", { kind: "projects", projectId: project.id, item: null }, intent);
+    tabs.openLocation({ kind: "projects", projectId: project.id, item: null }, intent);
     if (!intent.background) onClose?.();
   }
 </script>

@@ -17,8 +17,6 @@
   import ArrowUpDown from "@lucide/svelte/icons/arrow-up-down";
   import Check from "@lucide/svelte/icons/check";
   import Columns2 from "@lucide/svelte/icons/columns-2";
-  import Lock from "@lucide/svelte/icons/lock";
-  import LockOpen from "@lucide/svelte/icons/lock-open";
   import PanelBottomClose from "@lucide/svelte/icons/panel-bottom-close";
   import PanelLeftClose from "@lucide/svelte/icons/panel-left-close";
   import PanelRightClose from "@lucide/svelte/icons/panel-right-close";
@@ -41,7 +39,6 @@
     tabContextMenuStyle,
     moveToNewWindowBlockReason,
     canReopenTab,
-    lockAction,
     splitMenu,
     showTitleBarMenu = $bindable(),
     titleBarMenuStyle,
@@ -49,7 +46,6 @@
     onMoveToNewWindow,
     onCloseTab,
     onReopenTab,
-    onToggleLock,
     onOpenInSplit,
     onOpenKindInSplit,
     onUnsplit,
@@ -64,8 +60,6 @@
     /** Why the tab cannot move to a new window, or null when it can. */
     moveToNewWindowBlockReason: string | null;
     canReopenTab: boolean;
-    /** Whether the tab can be locked or unlocked, or null when it shows nothing to lock to. */
-    lockAction: "lock" | "unlock" | null;
     /** Split view actions for the tab, or null when this window offers none. */
     splitMenu: TabSplitMenu | null;
     showTitleBarMenu: boolean;
@@ -74,7 +68,6 @@
     onMoveToNewWindow: () => void;
     onCloseTab: () => void;
     onReopenTab: () => void;
-    onToggleLock: () => void;
     onOpenInSplit: () => void;
     onOpenKindInSplit: (kind: View) => void;
     onUnsplit: () => void;
@@ -112,17 +105,6 @@
         <RotateCcw size={15} strokeWidth={2.2} />
         <span class="shrink-0 whitespace-nowrap">{t("titleBar.tab.withShortcut", t("titleBar.tab.reopenClosedTab"), formatShortcut("Mod + Shift + T"))}</span>
       </button>
-      {#if lockAction}
-        <button role="menuitem" onclick={onToggleLock} class="menu-item">
-          {#if lockAction === "lock"}
-            <Lock size={15} strokeWidth={2.2} />
-            <span class="shrink-0 whitespace-nowrap">{t("titleBar.tab.lockTab")}</span>
-          {:else}
-            <LockOpen size={15} strokeWidth={2.2} />
-            <span class="shrink-0 whitespace-nowrap">{t("titleBar.tab.unlockTab")}</span>
-          {/if}
-        </button>
-      {/if}
       <div role="separator" class="menu-separator"></div>
       {#if splitMenu?.kind === "open"}
         <button

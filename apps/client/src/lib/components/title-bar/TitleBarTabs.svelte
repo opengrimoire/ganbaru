@@ -12,7 +12,6 @@
 
 <script lang="ts">
   import { flushSync, tick, untrack } from "svelte";
-  import Lock from "@lucide/svelte/icons/lock";
   import Plus from "@lucide/svelte/icons/plus";
   import X from "@lucide/svelte/icons/x";
   import { getLocalization } from "$lib/i18n/translator.svelte";
@@ -324,8 +323,7 @@
   }
 
   function tabTitle(tab: WorkspaceTab, index: number): string {
-    const name = workspaceTabFullLabel(tab, t);
-    const label = tab.locked ? t("titleBar.tab.lockedTab", name) : name;
+    const label = workspaceTabFullLabel(tab, t);
     const shortcut = workspaceTabPositionShortcut(index, tabs.tabs.length);
     return shortcut ? t("titleBar.tab.withShortcut", label, shortcut) : label;
   }
@@ -936,7 +934,6 @@
       {@const hovered = hoveredTabId === tab.id}
       {@const side = splitSide(tab.id)}
       {@const partner = !moving && tab.id === partnerId}
-      {@const name = tab.locked ? t("titleBar.tab.lockedTab", fullLabel) : fullLabel}
       <div
         bind:this={tabElements[tab.id]}
         data-tab-id={tab.id}
@@ -989,9 +986,8 @@
           onclick={() => tabs.activate(tab.id)}
         >
           <!-- Named by a label rather than aria-label, so the tooltip centers on the whole tab, close button included. -->
-          <span id={`titlebar-tab-name-${tab.id}`} class="sr-only">{tabs.splitOf(tab.id) ? t("titleBar.split.inSplit", name) : name}</span>
+          <span id={`titlebar-tab-name-${tab.id}`} class="sr-only">{tabs.splitOf(tab.id) ? t("titleBar.split.inSplit", fullLabel) : fullLabel}</span>
           {@render tabFace(tab, compact)}
-          {#if !compact && tab.locked}<Lock class="titlebar-tab-lock shrink-0 opacity-60" size={11} strokeWidth={ICON_STROKE_WIDTH} aria-hidden="true" />{/if}
         </button>
         {#if !compact}
           <button
@@ -1074,8 +1070,7 @@
   }
 
   @container (width < 4.5rem) {
-    .titlebar-tab-label,
-    .titlebar-tab :global(.titlebar-tab-lock) {
+    .titlebar-tab-label {
       display: none;
     }
 

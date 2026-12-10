@@ -679,7 +679,7 @@
     if (intent) {
       event.preventDefault();
       closeNoteSubpanel();
-      tabs.openLocation("project", { kind: "notes", projectId: project.id, item: null }, intent);
+      tabs.openLocation({ kind: "notes", projectId: project.id, item: null }, intent);
       if (!intent.background) onClose?.();
       return;
     }
@@ -693,7 +693,7 @@
   }
 
   function openPageInNewTab(pageId: string, projectId: string | null, intent: OpenInNewTabIntent): void {
-    tabs.openLocation("item", { kind: "notes", projectId, item: { type: "notes-page", id: pageId } }, intent);
+    tabs.openLocation({ kind: "notes", projectId, item: { type: "notes-page", id: pageId } }, intent);
     if (intent.background) return;
     closeNoteSubpanel();
     onClose?.();

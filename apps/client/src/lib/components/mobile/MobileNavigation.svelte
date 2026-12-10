@@ -1,5 +1,4 @@
 <script lang="ts">
-  import Lock from "@lucide/svelte/icons/lock";
   import SquarePlus from "@lucide/svelte/icons/square-plus";
   import { formatNumber } from "$lib/i18n/formatters";
   import { getLocalization } from "$lib/i18n/translator.svelte";
@@ -84,14 +83,11 @@
     {@const fullLabel = workspaceTabFullLabel(tab, t)}
     {#snippet icon()}
       <Icon size={iconSize} strokeWidth={selected ? 2 : 1.7} aria-hidden="true" />
-      {#if tab.locked}
-        <Lock class="absolute -right-0.5 -bottom-0.5 rounded-full bg-(--cal-bg) p-px" size={11} strokeWidth={2} aria-hidden="true" data-mobile-tab-locked />
-      {/if}
     {/snippet}
     <button
       type="button"
       aria-current={selected ? "page" : undefined}
-      aria-label={tab.locked ? t("titleBar.tab.lockedTab", fullLabel) : fullLabel}
+      aria-label={fullLabel}
       {@attach drag.item(tab.id)}
       onpointerdown={(event) => drag.pointerDown(event, tab.id)}
       onclick={() => onSelect(tab.id)}

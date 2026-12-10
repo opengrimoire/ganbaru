@@ -119,7 +119,7 @@
   }
 
   function openViewInNewTab(view: ProjectView, intent: OpenInNewTabIntent): void {
-    tabs.openLocation("item", {
+    tabs.openLocation({
       kind: "projects",
       projectId: view.projectId,
       item: { type: "project-view", id: view.id },

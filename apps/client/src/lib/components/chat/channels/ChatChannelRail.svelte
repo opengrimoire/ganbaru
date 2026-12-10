@@ -854,7 +854,7 @@
   }
 
   function openChannelInNewTab(channel: ChatChannelRead, intent: OpenInNewTabIntent): void {
-    tabs.openLocation("item", {
+    tabs.openLocation({
       kind: "chat",
       projectId: channel.projectId,
       item: { type: "chat-channel", id: channel.id },

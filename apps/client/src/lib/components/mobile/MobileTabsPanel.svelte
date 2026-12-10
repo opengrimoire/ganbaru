@@ -1,7 +1,6 @@
 <script lang="ts">
   import ChevronLeft from "@lucide/svelte/icons/chevron-left";
   import ChevronRight from "@lucide/svelte/icons/chevron-right";
-  import Lock from "@lucide/svelte/icons/lock";
   import Plus from "@lucide/svelte/icons/plus";
   import X from "@lucide/svelte/icons/x";
   import { getLocalization } from "$lib/i18n/translator.svelte";
@@ -20,7 +19,7 @@
   /**
    * Every open tab on the phone shell, in a panel that rises from the tab bar over the content without blocking it:
    * switch or close tabs, or open the new tab level to add one of any kind. Holding a row lifts it for reordering while a
-   * swipe scrolls. Stepwise moves, locking, and closing other tabs stay on desktop, so each row keeps a single action. A
+   * swipe scrolls. Stepwise moves and closing other tabs stay on desktop, so each row keeps a single action. A
    * press outside the panel, Back, or Escape closes it; the tabs button that toggles it is left to do so itself. The only
    * tab has no close, since closing it would leave the app with nothing to show.
    */
@@ -97,13 +96,12 @@
                   type="button"
                   class="flex min-h-12 min-w-0 flex-1 items-center gap-3 rounded-xl px-3 text-left text-base active:bg-accent/70"
                   aria-current={active ? "page" : undefined}
-                  aria-label={tab.locked ? t("titleBar.tab.lockedTab", label) : label}
+                  aria-label={label}
                   onpointerdown={(event) => drag.pointerDown(event, tab.id)}
                   onclick={() => select(tab.id)}
                 >
                   <Icon class="shrink-0" size={20} strokeWidth={active ? 2 : iconStrokeWidth} aria-hidden="true" />
                   <span class="min-w-0 flex-1 truncate">{label}</span>
-                  {#if tab.locked}<Lock class="shrink-0 opacity-60" size={14} strokeWidth={iconStrokeWidth} aria-hidden="true" />{/if}
                 </button>
                 {#if canClose}
                   <button

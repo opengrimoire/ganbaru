@@ -1,8 +1,5 @@
 import { isView, type View } from "$lib/navigation";
 
-/** How specific a tab is: a whole kind, one project inside a kind, or one item. */
-export type WorkspaceTabLevel = "kind" | "project" | "item";
-
 /** A page, channel, or reply thread a project's hosted Notes or Chat view shows. */
 export type WorkspaceHostedPlace =
   | { type: "notes-page"; id: string }
@@ -30,11 +27,8 @@ export interface WorkspaceTabLocation {
 
 export interface WorkspaceTab {
   id: string;
-  level: WorkspaceTabLevel;
-  /** A locked tab keeps its scope; navigating outside it opens another tab. */
-  locked: boolean;
   location: WorkspaceTabLocation;
-  /** Last known item name, rendered while the tab is inactive. Kind and project tabs have none and show their kind. */
+  /** Last known name of the item the tab shows, rendered while the tab is inactive, or null when it shows no item. */
   title: string | null;
   /** Last known name of the project the tab shows, rendered beside its label. */
   projectTitle: string | null;
@@ -42,8 +36,6 @@ export interface WorkspaceTab {
 
 /** A closed tab kept for reopening at its former position. */
 export interface ClosedWorkspaceTab {
-  level: WorkspaceTabLevel;
-  locked: boolean;
   location: WorkspaceTabLocation;
   title: string | null;
   projectTitle: string | null;
@@ -93,7 +85,6 @@ const ITEM_TYPES_BY_KIND: Readonly<Record<View, readonly WorkspaceTabItemType[]>
   notes: ["notes-page", "notes-folder"],
   chat: ["chat-channel", "chat-reply-thread"],
 };
-const LEVELS: readonly WorkspaceTabLevel[] = ["kind", "project", "item"];
 
 /** Return the location a kind opens at before any project or item is chosen. */
 export function kindLocation(kind: View): WorkspaceTabLocation {
@@ -111,12 +102,6 @@ export function hostedPlaceOf(item: WorkspaceTabItem | null): WorkspaceHostedPla
   return item?.type === "project-view" ? item.place ?? null : null;
 }
 
-/** Return whether two items name the same place, comparing a project view without the page or channel it shows. */
-function sameItemIgnoringPlace(a: WorkspaceTabItem | null, b: WorkspaceTabItem | null): boolean {
-  if (a?.type !== "project-view" || b?.type !== "project-view") return sameTabItem(a, b);
-  return a.id === b.id;
-}
-
 export function sameTabItem(a: WorkspaceTabItem | null, b: WorkspaceTabItem | null): boolean {
   if (!a || !b) return a === b;
   if (a.type !== b.type || a.id !== b.id) return false;
@@ -130,8 +115,8 @@ export function sameTabLocation(a: WorkspaceTabLocation, b: WorkspaceTabLocation
 }
 
 /**
- * Return whether a location keeps its tab on its item without a lock. A reply thread tab shows one thread and never
- * follows navigation, so another place opens in another tab and the tab never shows a lock.
+ * Return whether a location keeps its tab on its item. A reply thread tab shows one thread and never follows
+ * navigation, so another place opens in another tab.
  */
 export function locationKeepsItem(location: WorkspaceTabLocation): boolean {
   return location.item?.type === "chat-reply-thread";
@@ -150,65 +135,29 @@ export function newTabLocation(location: WorkspaceTabLocation): WorkspaceTabLoca
   return location;
 }
 
-/** Whether a tab at this level and location can be locked: it shows a project or item and is not already kept on it. */
-function lockable(level: WorkspaceTabLevel, location: WorkspaceTabLocation): boolean {
-  return level !== "kind" && !locationKeepsItem(location);
-}
-
-/** Return whether a location stays inside the scope a tab's level, lock, and item define. */
+/** Return whether a location stays in a tab: any place of its kind, except that a reply thread tab keeps its thread. */
 export function isWithinTabScope(tab: WorkspaceTab, location: WorkspaceTabLocation): boolean {
   if (tab.location.kind !== location.kind) return false;
-  if (locationKeepsItem(tab.location)) return sameTabItem(tab.location.item, location.item);
-  if (!tab.locked || tab.level === "kind") return true;
-  if (tab.level === "project") return tab.location.projectId === location.projectId;
-  return sameItemIgnoringPlace(tab.location.item, location.item);
-}
-
-/** Return whether an open tab already shows what a new tab at this level and location would show. */
-export function tabMatchesTarget(
-  tab: WorkspaceTab,
-  level: WorkspaceTabLevel,
-  location: WorkspaceTabLocation,
-): boolean {
-  if (tab.level !== level || tab.location.kind !== location.kind) return false;
-  if (level === "kind") return true;
-  if (level === "project") return tab.location.projectId === location.projectId;
-  return sameTabItem(tab.location.item, location.item);
+  return !locationKeepsItem(tab.location) || sameTabItem(tab.location.item, location.item);
 }
 
 /**
- * Lower a level its location cannot support: items need an item and projects need a project. A location that keeps
- * its tab on its item is always shown at the item level.
+ * Return whether an open tab already shows what opening this location would show: the same item, or for a location
+ * without an item, the same project.
  */
-export function supportedTabLevel(level: WorkspaceTabLevel, location: WorkspaceTabLocation): WorkspaceTabLevel {
-  if (locationKeepsItem(location)) return "item";
-  if (level === "item" && location.item) return "item";
-  if (level !== "kind" && location.projectId) return "project";
-  return "kind";
-}
-
-/**
- * Return the level a tab keeps once locked, or null when it shows nothing to lock to. A kind tab narrows to
- * its project, or to its item when it has no project, so locking always pins what the tab shows now. A tab its
- * location already keeps on its item has nothing to lock.
- */
-export function workspaceTabLockLevel(tab: Pick<WorkspaceTab, "level" | "location">): WorkspaceTabLevel | null {
-  if (locationKeepsItem(tab.location)) return null;
-  if (tab.level !== "kind") return tab.level;
-  if (tab.location.projectId) return "project";
-  return tab.location.item ? "item" : null;
+export function tabMatchesTarget(tab: WorkspaceTab, location: WorkspaceTabLocation): boolean {
+  if (tab.location.kind !== location.kind) return false;
+  if (location.item) return sameTabItem(tab.location.item, location.item);
+  return tab.location.projectId === location.projectId;
 }
 
 export function createWorkspaceTab(
   id: string,
   location: WorkspaceTabLocation,
-  options: { level?: WorkspaceTabLevel; locked?: boolean; title?: string | null; projectTitle?: string | null } = {},
+  options: { title?: string | null; projectTitle?: string | null } = {},
 ): WorkspaceTab {
-  const level = supportedTabLevel(options.level ?? "kind", location);
   return {
     id,
-    level,
-    locked: lockable(level, location) && options.locked === true,
     location,
     title: options.title ?? null,
     projectTitle: options.projectTitle ?? null,
@@ -327,13 +276,9 @@ export function updateWorkspaceTab(
   const index = state.tabs.findIndex((tab) => tab.id === id);
   if (index < 0) return state;
   const current = state.tabs[index];
-  const merged = { ...current, ...patch };
-  const level = supportedTabLevel(merged.level, merged.location);
-  const next = { ...merged, level, locked: lockable(level, merged.location) && merged.locked };
+  const next = { ...current, ...patch };
   if (
-    next.level === current.level
-    && next.locked === current.locked
-    && next.title === current.title
+    next.title === current.title
     && next.projectTitle === current.projectTitle
     && sameTabLocation(next.location, current.location)
   ) return state;
@@ -348,8 +293,6 @@ function rememberClosed(
   index: number,
 ): ClosedWorkspaceTab[] {
   const entry: ClosedWorkspaceTab = {
-    level: tab.level,
-    locked: tab.locked,
     location: tab.location,
     title: tab.title,
     projectTitle: tab.projectTitle,
@@ -559,8 +502,6 @@ export function reopenWorkspaceTab(
   const entry = state.closed[closedIndex];
   if (!entry || !canAddWorkspaceTab(state)) return null;
   const tab = createWorkspaceTab(createId(), entry.location, {
-    level: entry.level,
-    locked: entry.locked,
     title: entry.title,
     projectTitle: entry.projectTitle,
   });
@@ -638,10 +579,6 @@ export function parseWorkspaceTabLocation(value: unknown): WorkspaceTabLocation 
   return { kind, projectId, item };
 }
 
-function parseLevel(value: unknown): WorkspaceTabLevel | null {
-  return LEVELS.find((level) => level === value) ?? null;
-}
-
 function parseTitle(value: unknown): string | null {
   return typeof value === "string" && value.length > 0 ? value.slice(0, MAX_TITLE_LENGTH) : null;
 }
@@ -650,12 +587,9 @@ function parseTitle(value: unknown): string | null {
 export function parseWorkspaceTab(value: unknown, availableKinds: readonly View[]): WorkspaceTab | null {
   if (!isRecord(value)) return null;
   const id = boundedId(value.id);
-  const level = parseLevel(value.level);
   const location = parseWorkspaceTabLocation(value.location);
-  if (!id || !level || !location || !availableKinds.includes(location.kind)) return null;
+  if (!id || !location || !availableKinds.includes(location.kind)) return null;
   return createWorkspaceTab(id, location, {
-    level,
-    locked: value.locked === true,
     title: parseTitle(value.title),
     projectTitle: parseTitle(value.projectTitle),
   });
@@ -663,16 +597,12 @@ export function parseWorkspaceTab(value: unknown, availableKinds: readonly View[
 
 function parseClosedTab(value: unknown, availableKinds: readonly View[]): ClosedWorkspaceTab | null {
   if (!isRecord(value)) return null;
-  const level = parseLevel(value.level);
   const location = parseWorkspaceTabLocation(value.location);
   const index = typeof value.index === "number" && Number.isInteger(value.index) && value.index >= 0
     ? Math.min(value.index, MAX_WORKSPACE_TABS)
     : null;
-  if (!level || !location || index === null || !availableKinds.includes(location.kind)) return null;
-  const supported = supportedTabLevel(level, location);
+  if (!location || index === null || !availableKinds.includes(location.kind)) return null;
   return {
-    level: supported,
-    locked: lockable(supported, location) && value.locked === true,
     location,
     title: parseTitle(value.title),
     projectTitle: parseTitle(value.projectTitle),

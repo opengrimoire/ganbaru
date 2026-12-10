@@ -62,7 +62,7 @@
     const replyThreadId = chat.openReplyThreadId;
     if (!channel || !replyThreadId) return;
     chat.closeReplyThread();
-    tabs.openLocation("item", {
+    tabs.openLocation({
       kind: "chat",
       projectId: channel.projectId,
       item: { type: "chat-reply-thread", id: replyThreadId, channelId: channel.id },

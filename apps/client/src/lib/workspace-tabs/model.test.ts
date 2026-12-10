@@ -36,7 +36,6 @@ import {
   workspaceTabIdAtPosition,
   secondaryScopeTabId,
   workspaceSplitPartnerId,
-  workspaceTabLockLevel,
   type ClosedWorkspaceTab,
   type WorkspaceTab,
   type WorkspaceTabLocation,
@@ -60,7 +59,7 @@ function state(tabs: WorkspaceTab[], activeTabId = tabs[0].id): WorkspaceTabsSta
 
 /** A closed kind tab remembered at a strip position, most recent first when listed. */
 function closedAt(kind: View, index: number): ClosedWorkspaceTab {
-  return { level: "kind", locked: false, location: kindLocation(kind), title: null, projectTitle: null, index };
+  return { location: kindLocation(kind), title: null, projectTitle: null, index };
 }
 
 function ids(value: WorkspaceTabsState): string[] {
@@ -88,44 +87,28 @@ describe("workspace tab defaults", () => {
   });
 });
 
-describe("workspace tab levels", () => {
-  it("lowers levels the location cannot support and never locks a kind tab", () => {
-    expect(createWorkspaceTab("t", kindLocation("projects"), { level: "project", locked: true }))
-      .toMatchObject({ level: "kind", locked: false });
-    expect(createWorkspaceTab("t", projectA, { level: "item", locked: true }))
-      .toMatchObject({ level: "project", locked: true });
-    expect(createWorkspaceTab("t", pageOne, { level: "item" })).toMatchObject({ level: "item" });
-  });
-
-  it("keeps unlocked tabs following any location in their kind", () => {
-    const projectTab = createWorkspaceTab("t", projectA, { level: "project" });
+describe("workspace tab scope", () => {
+  it("keeps tabs following any location in their kind", () => {
+    const projectTab = createWorkspaceTab("t", projectA);
     expect(isWithinTabScope(projectTab, projectB)).toBe(true);
-    expect(isWithinTabScope(projectTab, kindLocation("calendar"))).toBe(false);
-  });
-
-  it("confines locked tabs to their project or item", () => {
-    const projectTab = createWorkspaceTab("t", projectA, { level: "project", locked: true });
     expect(isWithinTabScope(projectTab, { ...projectA, item: { type: "project-view", id: "v" } })).toBe(true);
-    expect(isWithinTabScope(projectTab, projectB)).toBe(false);
+    expect(isWithinTabScope(projectTab, kindLocation("calendar"))).toBe(false);
 
-    const pageTab = createWorkspaceTab("p", pageOne, { level: "item", locked: true });
-    expect(isWithinTabScope(pageTab, { ...pageOne, item: { type: "notes-page", id: "page-2" } })).toBe(false);
-    expect(isWithinTabScope(pageTab, pageOne)).toBe(true);
+    const pageTab = createWorkspaceTab("p", pageOne);
+    expect(isWithinTabScope(pageTab, { ...pageOne, item: { type: "notes-page", id: "page-2" } })).toBe(true);
   });
 
-  it("matches open tabs by the level a new tab would use", () => {
-    const projectTab = createWorkspaceTab("t", projectA, { level: "project" });
-    expect(tabMatchesTarget(projectTab, "project", { ...projectA, item: { type: "project-view", id: "v" } }))
-      .toBe(true);
-    expect(tabMatchesTarget(projectTab, "project", projectB)).toBe(false);
-    expect(tabMatchesTarget(projectTab, "kind", projectA)).toBe(false);
-  });
+  it("matches an open tab on the same item, or on the same project for a location without an item", () => {
+    const projectTab = createWorkspaceTab("t", { ...projectA, item: { type: "project-view", id: "v" } });
+    expect(tabMatchesTarget(projectTab, projectA)).toBe(true);
+    expect(tabMatchesTarget(projectTab, projectB)).toBe(false);
+    expect(tabMatchesTarget(projectTab, { ...projectA, item: { type: "project-view", id: "v" } })).toBe(true);
+    expect(tabMatchesTarget(projectTab, { ...projectA, item: { type: "project-view", id: "w" } })).toBe(false);
+    expect(tabMatchesTarget(projectTab, { ...projectA, kind: "notes" })).toBe(false);
 
-  it("locks a kind tab to its project, else its item, and keeps narrower levels", () => {
-    expect(workspaceTabLockLevel(createWorkspaceTab("t", { ...pageOne, projectId: "a" }))).toBe("project");
-    expect(workspaceTabLockLevel(createWorkspaceTab("t", { ...pageOne, projectId: null }))).toBe("item");
-    expect(workspaceTabLockLevel(createWorkspaceTab("t", kindLocation("notes")))).toBeNull();
-    expect(workspaceTabLockLevel(createWorkspaceTab("t", pageOne, { level: "item" }))).toBe("item");
+    const pageTab = createWorkspaceTab("p", pageOne);
+    expect(tabMatchesTarget(pageTab, pageOne)).toBe(true);
+    expect(tabMatchesTarget(pageTab, { ...pageOne, item: { type: "notes-page", id: "page-2" } })).toBe(false);
   });
 });
 
@@ -159,15 +142,10 @@ describe("opening and updating workspace tabs", () => {
   });
 
   it("returns the same state when an update changes nothing", () => {
-    const current = state([tab("a", "projects", { location: projectA, level: "project" })]);
+    const current = state([tab("a", "projects", { location: projectA })]);
     expect(updateWorkspaceTab(current, "a", { location: { ...projectA } })).toBe(current);
     expect(updateWorkspaceTab(current, "missing", { title: "x" })).toBe(current);
     expect(updateWorkspaceTab(current, "a", { location: projectB }).tabs[0].location).toEqual(projectB);
-  });
-
-  it("ignores a lock request on a kind tab", () => {
-    const current = state([tab("a", "projects")]);
-    expect(updateWorkspaceTab(current, "a", { locked: true })).toBe(current);
   });
 });
 
@@ -443,10 +421,10 @@ describe("workspace tab persistence", () => {
     const current: WorkspaceTabsState = {
       tabs: [
         tab("a", "calendar"),
-        createWorkspaceTab("b", pageOne, { level: "item", locked: true, title: "Page", projectTitle: "Alpha" }),
+        createWorkspaceTab("b", pageOne, { title: "Page", projectTitle: "Alpha" }),
       ],
       activeTabId: "b",
-      closed: [{ level: "project", locked: false, location: projectA, title: "A", projectTitle: "Alpha", index: 1 }],
+      closed: [{ location: projectA, title: "A", projectTitle: "Alpha", index: 1 }],
       splits: [],
     };
     const parsed = parseWorkspaceTabsState(JSON.parse(serializeWorkspaceTabsState(current)), ALL_KINDS);
@@ -457,18 +435,18 @@ describe("workspace tab persistence", () => {
 
   it("round-trips the shared reopen history", () => {
     const closed: ClosedWorkspaceTab[] = [
-      { level: "project", locked: true, location: projectA, title: "A", projectTitle: "Alpha", index: 1 },
-      { level: "kind", locked: false, location: kindLocation("calendar"), title: null, projectTitle: null, index: 0 },
+      { location: projectA, title: "A", projectTitle: "Alpha", index: 1 },
+      { location: kindLocation("calendar"), title: null, projectTitle: null, index: 0 },
     ];
     expect(parseClosedWorkspaceTabs(JSON.parse(serializeClosedWorkspaceTabs(closed)), ALL_KINDS)).toEqual(closed);
   });
 
   it("keeps only valid, available entries of the reopen history, up to its limit", () => {
-    const valid = { level: "kind", locked: false, location: kindLocation("calendar"), index: 0 };
+    const valid = { location: kindLocation("calendar"), index: 0 };
     expect(parseClosedWorkspaceTabs([
       valid,
-      { level: "kind", locked: false, location: kindLocation("chat"), index: 0 },
-      { level: "kind", locked: false, location: kindLocation("notes"), index: -1 },
+      { location: kindLocation("chat"), index: 0 },
+      { location: kindLocation("notes"), index: -1 },
       "closed",
     ], ["calendar", "notes"])).toHaveLength(1);
     expect(parseClosedWorkspaceTabs(Array.from({ length: 20 }, () => valid), ALL_KINDS))
@@ -479,25 +457,17 @@ describe("workspace tab persistence", () => {
   it("drops duplicate, unavailable, and malformed tabs", () => {
     const parsed = parseWorkspaceTabsState({
       tabs: [
-        { id: "a", level: "kind", locked: false, location: kindLocation("calendar") },
-        { id: "a", level: "kind", locked: false, location: kindLocation("notes") },
-        { id: "b", level: "kind", locked: false, location: kindLocation("chat") },
-        { id: "c", level: "bogus", location: kindLocation("notes") },
-        { id: "", level: "kind", location: kindLocation("notes") },
+        { id: "a", location: kindLocation("calendar") },
+        { id: "a", location: kindLocation("notes") },
+        { id: "b", location: kindLocation("chat") },
+        { id: "c", location: { kind: "bogus", projectId: null, item: null } },
+        { id: "", location: kindLocation("notes") },
       ],
       activeTabId: "b",
     }, ["calendar", "projects", "notes"]);
     expect(parsed?.tabs.map((entry) => entry.id)).toEqual(["a"]);
     expect(parsed?.activeTabId).toBe("a");
     expect(parsed?.closed).toEqual([]);
-  });
-
-  it("lowers persisted levels that their location cannot support", () => {
-    const parsed = parseWorkspaceTabsState({
-      tabs: [{ id: "a", level: "item", locked: true, location: { kind: "projects", projectId: null, item: null } }],
-      activeTabId: "a",
-    }, ALL_KINDS);
-    expect(parsed?.tabs[0]).toMatchObject({ level: "kind", locked: false });
   });
 
   it("returns null when no usable tab remains", () => {
@@ -530,16 +500,13 @@ describe("workspace tab locations", () => {
     expect(parseWorkspaceTabLocation({ ...location, kind: "notes" })).toBeNull();
   });
 
-  it("round-trips a reply thread tab unlocked and confines it to that thread", () => {
+  it("round-trips a reply thread tab and confines it to that thread", () => {
     const thread: WorkspaceTabLocation = {
       kind: "chat",
       projectId: "a",
       item: { type: "chat-reply-thread", id: "r", channelId: "c" },
     };
-    const threadTab = createWorkspaceTab("t", thread, { level: "project", locked: true, title: "Thread", projectTitle: null });
-    expect(threadTab).toMatchObject({ level: "item", locked: false });
-    expect(workspaceTabLockLevel(threadTab)).toBeNull();
-    expect(updateWorkspaceTab(state([threadTab]), "t", { locked: true }).tabs[0]?.locked).toBe(false);
+    const threadTab = createWorkspaceTab("t", thread, { title: "Thread", projectTitle: null });
     const parsed = parseWorkspaceTabsState(JSON.parse(serializeWorkspaceTabsState(state([threadTab]))), ALL_KINDS);
     expect(parsed?.tabs).toEqual([threadTab]);
     expect(isWithinTabScope(threadTab, thread)).toBe(true);
@@ -567,17 +534,16 @@ describe("workspace tab locations", () => {
     })).toBeNull();
   });
 
-  it("tells project view places apart, but keeps a locked view's other pages in its scope", () => {
+  it("tells project view places apart when matching open tabs", () => {
     const at = (pageId: string): WorkspaceTabLocation => ({
       kind: "projects",
       projectId: "a",
       item: { type: "project-view", id: "v", place: { type: "notes-page", id: pageId } },
     });
-    const tab = createWorkspaceTab("t", at("p"), { level: "item", locked: true });
-    expect(tabMatchesTarget(tab, "item", at("p"))).toBe(true);
-    expect(tabMatchesTarget(tab, "item", at("q"))).toBe(false);
+    const tab = createWorkspaceTab("t", at("p"));
+    expect(tabMatchesTarget(tab, at("p"))).toBe(true);
+    expect(tabMatchesTarget(tab, at("q"))).toBe(false);
     expect(isWithinTabScope(tab, at("q"))).toBe(true);
-    expect(isWithinTabScope(tab, { ...at("q"), item: { type: "project-view", id: "w" } })).toBe(false);
     expect(updateWorkspaceTab(state([tab]), "t", { location: at("q") }).tabs[0]?.location).toEqual(at("q"));
   });
 

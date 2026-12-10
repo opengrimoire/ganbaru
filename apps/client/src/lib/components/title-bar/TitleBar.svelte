@@ -12,7 +12,6 @@
   import type { TitleBarControlId } from "$lib/stores/preference-options";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { getWorkspaceTabs, type WorkspaceTabDetachBlock } from "$lib/stores/workspace-tabs.svelte";
-  import { workspaceTabLockLevel } from "$lib/workspace-tabs/model";
   import { SPLIT_DIVIDER_SIZE, oppositeSplitOrientation, workspaceSplitArrangement, type WorkspaceSplitArea } from "$lib/workspace-tabs/split-layout";
   import ConfirmDialog from "$lib/components/ui/ConfirmDialog.svelte";
   import { FLOATING_WIDTH } from "$lib/components/ui/floating-width";
@@ -495,12 +494,6 @@
 
   const contextDetachBlockReason = $derived(tabContextId ? detachBlockReason(tabs.detachBlock(tabContextId)) : null);
 
-  const contextLockAction = $derived.by((): "lock" | "unlock" | null => {
-    const tab = tabs.tabs.find((candidate) => candidate.id === tabContextId);
-    if (!tab) return null;
-    if (tab.locked) return "unlock";
-    return workspaceTabLockLevel(tab) ? "lock" : null;
-  });
 
   /**
    * A tab in a split arranges that split. The active tab opens a new tab beside it, and any other tab can show
@@ -628,7 +621,6 @@
   {tabContextMenuStyle}
   moveToNewWindowBlockReason={contextDetachBlockReason}
   canReopenTab={tabs.closed.length > 0}
-  lockAction={contextLockAction}
   splitMenu={contextSplitMenu}
   bind:showTitleBarMenu
   {titleBarMenuStyle}
@@ -639,10 +631,6 @@
   onMoveToNewWindow={tabWindowController.moveToNewWindow}
   onCloseTab={() => runTabContextAction((id) => tabs.close(id))}
   onReopenTab={() => runTabContextAction(() => tabs.reopen())}
-  onToggleLock={() => {
-    const lock = contextLockAction === "lock";
-    runTabContextAction((id) => tabs.setLocked(id, lock));
-  }}
   onOpenInSplit={() => runTabContextAction((id) => tabs.openInSplit(id))}
   onOpenKindInSplit={(kind) => runTabContextAction(() => tabs.openKindInSplit(kind))}
   onUnsplit={() => runTabContextAction((id) => tabs.unsplit(id))}

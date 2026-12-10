@@ -33,7 +33,6 @@ describe("search picks", () => {
     const { value } = context({ hosted: { "p1:notes": "notes-view" } });
     expect(resolveSearchPick(result({ kind: "page", id: "n1", projectId: "p1" }), value)).toEqual({
       type: "open",
-      level: "item",
       location: {
         kind: "projects",
         projectId: "p1",
@@ -65,7 +64,6 @@ describe("search picks", () => {
     const { value } = context();
     expect(resolveSearchPick(result({ kind: "channel", id: "c1", projectId: "p1" }), value)).toEqual({
       type: "open",
-      level: "item",
       location: { kind: "chat", projectId: "p1", item: { type: "chat-channel", id: "c1" } },
     });
   });
@@ -74,7 +72,6 @@ describe("search picks", () => {
     const { value, added } = context({ canAdd: true });
     expect(resolveSearchPick(result({ kind: "page", id: "loose" }), value)).toEqual({
       type: "open",
-      level: "item",
       location: { kind: "notes", projectId: null, item: { type: "notes-page", id: "loose" } },
     });
     expect(added).toEqual([]);
@@ -96,7 +93,6 @@ describe("search picks", () => {
     expect(resolveSearchPick(result({ kind: "kind", id: "diary" }), value)).toBeNull();
     expect(resolveSearchPick(result({ kind: "project", id: "p1" }), value)).toEqual({
       type: "open",
-      level: "project",
       location: { kind: "projects", projectId: "p1", item: null },
     });
     expect(resolveSearchPick(result({ kind: "group", id: "g1" }), value)).toBeNull();

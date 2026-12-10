@@ -369,7 +369,7 @@
     }
     if (!channel) return;
     if (tab) {
-      tabs.openLocation("item", { kind: "chat", projectId: channel.projectId, item: { type: "chat-channel", id: channel.id } });
+      tabs.openLocation({ kind: "chat", projectId: channel.projectId, item: { type: "chat-channel", id: channel.id } });
       tabs.close(tab.id);
       return;
     }

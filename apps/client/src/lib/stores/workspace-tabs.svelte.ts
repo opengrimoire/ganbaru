@@ -24,7 +24,6 @@ import {
   insertWorkspaceTab,
   isWithinTabScope,
   kindLocation,
-  locationKeepsItem,
   moveWorkspaceTab,
   newTabLocation,
   parseClosedWorkspaceTabs,
@@ -48,13 +47,11 @@ import {
   updateWorkspaceTab,
   workspaceSplitPartnerId,
   workspaceTabIdAtPosition,
-  workspaceTabLockLevel,
   workspaceTabSplit,
   type ClosedWorkspaceTab,
   type WorkspacePaneScope,
   type WorkspaceSplitOrientation,
   type WorkspaceTab,
-  type WorkspaceTabLevel,
   type WorkspaceTabLocation,
   type WorkspaceTabPlacement,
   type WorkspaceTabSplit,
@@ -307,16 +304,16 @@ function isShown(id: string): boolean {
 }
 
 /**
- * Current names for a tab's item and project. Only item tabs carry an item name, and Calendar and tabs
- * without a project carry no project name. A name that is not loaded is left out so the cached one stays.
+ * Current names for a tab's item and project. Calendar and tabs without a project carry no project name. A name that
+ * is not loaded is left out so the cached one stays.
  */
 function tabNames(
   adapter: WorkspaceLocationAdapter,
   tab: WorkspaceTab,
 ): Partial<Pick<WorkspaceTab, "title" | "projectTitle">> {
   const names: Partial<Pick<WorkspaceTab, "title" | "projectTitle">> = {};
-  const title = tab.level === "item" ? adapter.itemTitle(tab.location) : null;
-  if (tab.level !== "item" || title !== null) names.title = title;
+  const title = tab.location.item ? adapter.itemTitle(tab.location) : null;
+  if (!tab.location.item || title !== null) names.title = title;
   const projectId = tab.location.kind === "calendar" ? null : tab.location.projectId;
   const projectTitle = projectId ? adapter.projectName(projectId) : null;
   if (!projectId || projectTitle !== null) names.projectTitle = projectTitle;
@@ -358,28 +355,24 @@ async function restoreShownTabs(): Promise<void> {
   } finally {
     if (sequence === restoreSequence) {
       const shown = host.adapter.read(tab.location.kind, scopeOf(tab.id));
-      if (shown) unlockIfUnreachable(tab.id, shown);
+      if (shown) releaseUnreachableThread(tab.id, shown);
       const partnerShown = partner && partnerIsCurrent()
         ? host.adapter.read(partner.location.kind, scopeOf(partner.id))
         : null;
-      if (partner && partnerShown) unlockIfUnreachable(partner.id, partnerShown);
+      if (partner && partnerShown) releaseUnreachableThread(partner.id, partnerShown);
       restoring = false;
     }
   }
 }
 
 /**
- * Drop the lock of a tab whose project or item could not be shown, for example because it was deleted, so
- * the tab follows the stores again instead of opening a new tab every time it is selected. A tab kept on its
- * item without a lock takes what the stores show instead.
+ * Let a reply thread tab whose thread could not be shown, for example because it was deleted, take what the stores
+ * show instead, so it does not open a new tab every time it is selected.
  */
-function unlockIfUnreachable(tabId: string, shown: WorkspaceTabLocation): void {
+function releaseUnreachableThread(tabId: string, shown: WorkspaceTabLocation): void {
   const tab = tabsState.tabs.find((candidate) => candidate.id === tabId);
-  if (!tab || isWithinTabScope(tab, shown)) return;
-  if (tab.locked) setState(updateWorkspaceTab(tabsState, tabId, { locked: false }));
-  else if (locationKeepsItem(tab.location) && meaningfulLocation(shown)) {
-    setState(updateWorkspaceTab(tabsState, tabId, { location: shown }));
-  }
+  if (!tab || isWithinTabScope(tab, shown) || !meaningfulLocation(shown)) return;
+  setState(updateWorkspaceTab(tabsState, tabId, { location: shown }));
 }
 
 function commitState(next: WorkspaceTabsState): void {
@@ -388,9 +381,9 @@ function commitState(next: WorkspaceTabsState): void {
 }
 
 /**
- * Adopt what the stores show into the active tab. A locked tab keeps its scope: leaving it lands the new
- * location in another tab whose scope holds it, or in a new tab right after the locked one. A location with
- * neither project nor item is a passing reset, not a destination, so it never leaves a locked tab.
+ * Adopt what the stores show into the active tab. A reply thread tab keeps its thread: leaving it lands the new
+ * location in another tab that holds it, or in a new tab right after the thread tab. A location with neither project
+ * nor item is a passing reset, not a destination, so it never leaves a thread tab.
  */
 function recordLocation(tab: WorkspaceTab, location: WorkspaceTabLocation): void {
   if (isWithinTabScope(tab, location)) {
@@ -406,8 +399,8 @@ function recordLocation(tab: WorkspaceTab, location: WorkspaceTabLocation): void
 }
 
 /**
- * Adopt what the stores show into the tab beside the active one. The split ends when that tab's lock no longer
- * holds what it shows.
+ * Adopt what the stores show into the tab beside the active one. The split ends when a reply thread tab there no
+ * longer shows its thread.
  */
 function recordPartnerLocation(partnerId: string, location: WorkspaceTabLocation): void {
   const partner = partnerTab();
@@ -471,7 +464,7 @@ function routeNavigation(kind: View, scope?: WorkspacePaneScope): boolean {
 }
 
 /**
- * The pane scope whose stores should take a navigation to `location`: a shown tab whose lock holds it, else the
+ * The pane scope whose stores should take a navigation to `location`: a shown tab that holds it, else the
  * primary scope the tab the navigation activates shows through. Pass the scope to {@link navigateIn} after
  * changing its stores.
  */
@@ -781,21 +774,17 @@ export interface OpenWorkspaceLocationOptions {
   atEnd?: boolean;
 }
 
-/** Open a project or item in a tab of its own. A tab that already shows it at that level is focused instead. */
-function openLocation(
-  level: WorkspaceTabLevel,
-  location: WorkspaceTabLocation,
-  options: OpenWorkspaceLocationOptions = {},
-): void {
+/** Open a place in a tab of its own. A tab that already shows it is focused instead. */
+function openLocation(location: WorkspaceTabLocation, options: OpenWorkspaceLocationOptions = {}): void {
   const host = connection;
   if (!host) return;
-  const created = createWorkspaceTab(createTabId(), location, { level });
-  const tab = { ...created, ...tabNames(host.adapter, created) };
-  const existing = tabsState.tabs.find((candidate) => tabMatchesTarget(candidate, tab.level, location));
+  const existing = tabsState.tabs.find((candidate) => tabMatchesTarget(candidate, location));
   if (existing) {
     activate(existing.id);
     return;
   }
+  const created = createWorkspaceTab(createTabId(), location);
+  const tab = { ...created, ...tabNames(host.adapter, created) };
   const activeId = tabsState.activeTabId;
   if (options.background) {
     const position = lastBackgroundOpen?.fromId === activeId ? { afterId: lastBackgroundOpen.tabId } : "after-active";
@@ -820,14 +809,6 @@ function reopen(closedIndex = 0): void {
   syncClosed();
   const reopened = connection && reopenWorkspaceTab(tabsState, createTabId, closedIndex);
   if (reopened) commitState(reopened.state);
-}
-
-/** Lock a tab to the project or item it shows now, or let it follow navigation again. */
-function setLocked(id: string, locked: boolean): void {
-  const tab = tabsState.tabs.find((candidate) => candidate.id === id);
-  if (!tab) return;
-  const level = locked ? workspaceTabLockLevel(tab) : tab.level;
-  if (level) setState(updateWorkspaceTab(tabsState, id, { level, locked }));
 }
 
 /** Whether a tab may move into a new window of its own, which a window's last tab may not. */
@@ -1162,7 +1143,6 @@ export function getWorkspaceTabs() {
     openLocation,
     close,
     reopen,
-    setLocked,
     move(id: string, targetId: string, placement: WorkspaceTabPlacement): void {
       setState(moveWorkspaceTab(tabsState, id, targetId, placement));
     },

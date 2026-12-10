@@ -19,8 +19,9 @@ describe("search tab keys", () => {
     expect(searchTabKeyAction(key("2"), field({ query: " " }))).toEqual({ type: "none" });
   });
 
-  it("picks with Alt and a digit while typing, and leaves other modified digits alone", () => {
-    expect(searchTabKeyAction(key("3", { altKey: true }), field({ query: "plan" }))).toEqual({ type: "pick", index: 2 });
+  it("leaves modified keys to app shortcuts and keys in a composition to the input method", () => {
+    expect(searchTabKeyAction(key("3", { altKey: true }), field())).toEqual({ type: "none" });
+    expect(searchTabKeyAction(key("Enter", { isComposing: true }), field({ query: "ka" }))).toEqual({ type: "none" });
     expect(searchTabKeyAction(key("3", { ctrlKey: true }), field())).toEqual({ type: "none" });
     expect(searchTabKeyAction(key("3", { shiftKey: true }), field())).toEqual({ type: "none" });
   });
@@ -40,7 +41,7 @@ describe("search tab keys", () => {
     expect(searchTabKeyAction(key("Tab"), holds)).toEqual({ type: "scope-in" });
     expect(searchTabKeyAction(key("ArrowRight"), holds)).toEqual({ type: "scope-in" });
     expect(searchTabKeyAction(key("ArrowRight"), { ...holds, caretAtEnd: false })).toEqual({ type: "none" });
-    expect(searchTabKeyAction(key("Tab"), field({ query: "res" }))).toEqual({ type: "none" });
+    expect(searchTabKeyAction(key("Tab"), field({ query: "res" }))).toEqual({ type: "hold" });
   });
 
   it("leaves a scope with Backspace at the start of the text or Shift and Tab", () => {
@@ -49,6 +50,6 @@ describe("search tab keys", () => {
       .toEqual({ type: "none" });
     expect(searchTabKeyAction(key("Backspace"), field())).toEqual({ type: "none" });
     expect(searchTabKeyAction(key("Tab", { shiftKey: true }), field({ scoped: true }))).toEqual({ type: "scope-out" });
-    expect(searchTabKeyAction(key("Tab", { shiftKey: true }), field())).toEqual({ type: "none" });
+    expect(searchTabKeyAction(key("Tab", { shiftKey: true }), field())).toEqual({ type: "hold" });
   });
 });

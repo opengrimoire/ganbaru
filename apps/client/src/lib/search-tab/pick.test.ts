@@ -90,7 +90,7 @@ describe("search picks", () => {
       .toMatchObject({ type: "add-view", fallback: null });
   });
 
-  it("opens kinds and projects, and searches inside groups and folders", () => {
+  it("opens kinds and projects, leaving groups and folders to be searched inside", () => {
     const { value } = context();
     expect(resolveSearchPick(result({ kind: "kind", id: "calendar" }), value)).toEqual({ type: "kind", kind: "calendar" });
     expect(resolveSearchPick(result({ kind: "kind", id: "diary" }), value)).toBeNull();
@@ -99,7 +99,7 @@ describe("search picks", () => {
       level: "project",
       location: { kind: "projects", projectId: "p1", item: null },
     });
-    expect(resolveSearchPick(result({ kind: "group", id: "g1" }), value)).toEqual({ type: "scope", key: "group:g1" });
-    expect(resolveSearchPick(result({ kind: "folder", id: "f1" }), value)).toEqual({ type: "scope", key: "folder:f1" });
+    expect(resolveSearchPick(result({ kind: "group", id: "g1" }), value)).toBeNull();
+    expect(resolveSearchPick(result({ kind: "folder", id: "f1" }), value)).toBeNull();
   });
 });

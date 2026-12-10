@@ -33,16 +33,19 @@ export interface SearchSessionSources {
   weights(): readonly SearchPlaceWeight[];
 }
 
-/** Where a session stands with the backend. The opening request is kept so every caller waits on the same one. */
+/**
+ * Where a session stands with the backend. The opening request is kept so every caller waits on the same one, and
+ * `stale` marks places that changed after the open read them.
+ */
 type SessionPhase =
   | { type: "closed" }
-  | { type: "opening"; request: Promise<void> }
+  | { type: "opening"; request: Promise<void>; stale: boolean }
   | { type: "open" }
   | { type: "disposed" };
 
 /**
  * One search tab's backend session. It opens on the first search, reopens once when the backend evicted it, and
- * sends place changes only while it is open, since opening reads the latest places anyway.
+ * sends place changes as they come, including those made while it was opening.
  */
 export class SearchSession {
   readonly #id: string;
@@ -61,23 +64,37 @@ export class SearchSession {
     return this.#ensureOpen();
   }
 
+  #isOpening(request: Promise<void>): boolean {
+    return this.#phase.type === "opening" && this.#phase.request === request;
+  }
+
+  /** Send the places that changed while `request` opened the session, until none changed during a send. */
+  async #catchUp(request: Promise<void>): Promise<void> {
+    while (this.#phase.type === "opening" && this.#phase.request === request && this.#phase.stale) {
+      this.#phase = { ...this.#phase, stale: false };
+      await this.#api.update(this.#id, this.#sources.places());
+    }
+  }
+
   #ensureOpen(): Promise<void> {
     const phase = this.#phase;
     if (phase.type === "open") return Promise.resolve();
     if (phase.type === "opening") return phase.request;
     if (phase.type === "disposed") return Promise.reject(new Error("search session closed"));
-    const request = this.#api.open(this.#id, this.#sources.places(), this.#sources.weights()).then(
-      () => {
-        if (this.#phase.type === "opening" && this.#phase.request === request) this.#phase = { type: "open" };
-        // Disposed while opening: the backend session exists now, so close it here.
-        else if (this.#phase.type === "disposed") this.#closeQuietly();
-      },
-      (error: unknown) => {
-        if (this.#phase.type === "opening" && this.#phase.request === request) this.#phase = { type: "closed" };
-        throw error;
-      },
-    );
-    this.#phase = { type: "opening", request };
+    const request: Promise<void> = this.#api.open(this.#id, this.#sources.places(), this.#sources.weights())
+      .then(() => this.#catchUp(request))
+      .then(
+        () => {
+          if (this.#isOpening(request)) this.#phase = { type: "open" };
+          // Disposed while opening: the backend session exists now, so close it here.
+          else if (this.#phase.type === "disposed") this.#closeQuietly();
+        },
+        (error: unknown) => {
+          if (this.#isOpening(request)) this.#phase = { type: "closed" };
+          throw error;
+        },
+      );
+    this.#phase = { type: "opening", request, stale: false };
     return request;
   }
 
@@ -98,8 +115,15 @@ export class SearchSession {
     }
   }
 
-  /** Send changed client places to an open session; a session that is not open reads them when it opens. */
+  /**
+   * Send changed client places. A session still opening sends them once it has opened, and a closed one reads them
+   * when it opens.
+   */
   async updatePlaces(): Promise<void> {
+    if (this.#phase.type === "opening") {
+      this.#phase = { ...this.#phase, stale: true };
+      return;
+    }
     if (this.#phase.type !== "open") return;
     try {
       await this.#api.update(this.#id, this.#sources.places());

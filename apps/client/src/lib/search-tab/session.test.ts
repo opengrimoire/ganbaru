@@ -57,7 +57,7 @@ describe("search sessions", () => {
     expect(api.open).toHaveBeenCalledTimes(2);
   });
 
-  it("sends changed places only while open", async () => {
+  it("leaves places to the open while closed, and sends them once open", async () => {
     const { api } = fakeApi();
     const search = session(api);
     await search.updatePlaces();
@@ -65,6 +65,23 @@ describe("search sessions", () => {
     await search.prepare();
     await search.updatePlaces();
     expect(api.update).toHaveBeenCalledWith("s1", []);
+  });
+
+  it("sends places that changed while the session was opening before it counts as open", async () => {
+    const { api, holdOpen } = fakeApi();
+    const release = holdOpen();
+    const places: SearchClientPlace[] = [];
+    const search = session(api, places);
+    const prepared = search.prepare();
+    places.push({ kind: "project", id: "p1", title: "Late", parent: null, dimmed: false });
+    await search.updatePlaces();
+    expect(api.update).not.toHaveBeenCalled();
+    release();
+    await prepared;
+    expect(api.update).toHaveBeenCalledTimes(1);
+    expect(api.update.mock.calls[0]?.[1]).toHaveLength(1);
+    await search.search({ query: "late", scope: null, boosts: [] });
+    expect(api.update).toHaveBeenCalledTimes(1);
   });
 
   it("closes an open session, and one still opening once it opens", async () => {

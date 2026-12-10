@@ -7,8 +7,6 @@ import type { WorkspaceHostedPlace, WorkspaceTabLocation } from "$lib/workspace-
 export type SearchPick =
   /** Open an app kind such as Calendar. */
   | { type: "kind"; kind: View }
-  /** Search inside a place that only holds others, such as a group or a Notes folder. */
-  | { type: "scope"; key: string }
   /** Open a project, or a page or channel inside its hosted view. */
   | { type: "open"; level: "project" | "item"; location: WorkspaceTabLocation }
   /**
@@ -64,7 +62,8 @@ function openPlace(
 /**
  * Decide what picking a search result does. A page or channel opens inside its project's Notes or Chat view, adding
  * that view when the project lacks one and the person may add it. Otherwise, and for a page without a project, it
- * opens in Notes or Chat on its own. Returns null when this window cannot show the result.
+ * opens in Notes or Chat on its own. Returns null for groups and folders, which the search tab searches inside instead,
+ * and when this window cannot show the result.
  */
 export function resolveSearchPick(result: SearchResult, context: SearchPickContext): SearchPick | null {
   switch (result.kind) {
@@ -72,7 +71,7 @@ export function resolveSearchPick(result: SearchResult, context: SearchPickConte
       return isView(result.id) && context.kinds.includes(result.id) ? { type: "kind", kind: result.id } : null;
     case "group":
     case "folder":
-      return { type: "scope", key: result.key };
+      return null;
     case "project":
       return { type: "open", level: "project", location: { kind: "projects", projectId: result.id, item: null } };
     case "page":

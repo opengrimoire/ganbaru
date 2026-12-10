@@ -10,6 +10,8 @@ export type SearchTabKeyAction =
   | { type: "scope-out" }
   | { type: "clear" }
   | { type: "close" }
+  /** Keep the key from leaving the field, as Tab would. */
+  | { type: "hold" }
   /** Let the field handle the key. */
   | { type: "none" };
 
@@ -20,6 +22,7 @@ export interface SearchTabKey {
   ctrlKey: boolean;
   metaKey: boolean;
   shiftKey: boolean;
+  isComposing?: boolean;
 }
 
 /** The field's state when a key is pressed. */
@@ -45,15 +48,13 @@ function digitIndex(key: string): number | null {
 
 /**
  * Map a key to what the search tab does. A digit picks a numbered result while the field is empty, so typing a digit
- * after any other character, including a leading space, searches for it. Alt and a digit pick at any time.
+ * after any other character, including a leading space, searches for it. Keys with Ctrl, Alt, or Meta stay with the
+ * app's shortcuts.
  */
 export function searchTabKeyAction(event: SearchTabKey, field: SearchTabFieldState): SearchTabKeyAction {
-  const command = event.ctrlKey || event.metaKey;
+  if (event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return { type: "none" };
   const digit = digitIndex(event.key);
-  if (digit !== null && !command && !event.shiftKey && (event.altKey || field.query === "")) {
-    return { type: "pick", index: digit };
-  }
-  if (command || event.altKey) return { type: "none" };
+  if (digit !== null && !event.shiftKey && field.query === "") return { type: "pick", index: digit };
   switch (event.key) {
     case "ArrowDown":
       return { type: "move", step: 1 };
@@ -68,8 +69,8 @@ export function searchTabKeyAction(event: SearchTabKey, field: SearchTabFieldSta
     case "Escape":
       return field.query === "" ? { type: "close" } : { type: "clear" };
     case "Tab":
-      if (event.shiftKey) return field.scoped ? { type: "scope-out" } : { type: "none" };
-      return field.highlightHasChildren ? { type: "scope-in" } : { type: "none" };
+      if (event.shiftKey) return field.scoped ? { type: "scope-out" } : { type: "hold" };
+      return field.highlightHasChildren ? { type: "scope-in" } : { type: "hold" };
     case "ArrowRight":
       return field.caretAtEnd && field.highlightHasChildren ? { type: "scope-in" } : { type: "none" };
     case "Backspace":

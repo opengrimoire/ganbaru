@@ -5,7 +5,7 @@
 <script lang="ts">
   import MoreHorizontal from "@lucide/svelte/icons/ellipsis";
   import Trash2 from "@lucide/svelte/icons/trash";
-  import Wrench from "@lucide/svelte/icons/wrench";
+  import FolderSearch from "@lucide/svelte/icons/folder-search";
   import { FLOATING_WIDTH } from "$lib/components/ui/floating-width";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { projectMusicItemMenuLayout } from "$lib/music/builder/item-menu-layout";
@@ -98,7 +98,7 @@
       aria-label={t("music.builder.sourceActions", name)}
       data-app-shortcuts="ignore"
     >
-      {#if canRepair}<button type="button" class="menu-item" role="menuitem" onclick={() => choose(onRepair)}><Wrench size={14} />{t("music.builder.repair")}</button>{/if}
+      {#if canRepair}<button type="button" class="menu-item" role="menuitem" onclick={() => choose(onRepair)}><FolderSearch size={14} />{t("music.builder.repair")}</button>{/if}
       <button type="button" class="menu-item menu-item-destructive" role="menuitem" onclick={() => choose(onRemove)}><Trash2 size={14} />{t("music.builder.removeSource")}</button>
     </div>
   {/if}

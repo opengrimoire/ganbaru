@@ -64,7 +64,8 @@
     MOBILE_POMODORO_RING_PROGRESS_CLASS,
     MOBILE_POMODORO_RING_SIZE,
     MOBILE_POMODORO_RING_TRACK_CLASS,
-    MOBILE_POMODORO_SQUARE_CLASS,
+    MOBILE_CALENDAR_CORNER_BUTTON_CLASS,
+    MOBILE_POMODORO_SQUARE_OPEN_CLASS,
   } from "$lib/components/mobile/calendar-pomodoro";
   import WelcomeTitleBar, {
     WELCOME_TITLE_AFTER_RING_PX,
@@ -321,17 +322,20 @@
   const viewMinutes = $derived(((canvasH - TOP_BAR_H - BOTTOM_BAR_H - HEADER_H) / HOUR_PX) * 60);
   /** A phone's Pomodoro square, stacked above the create button in the Calendar's bottom right corner. */
   const phoneSquareLeft = $derived(canvasW - MOBILE_CALENDAR_CORNER_INSET_PX - MOBILE_CALENDAR_CORNER_BUTTON_PX);
-  const phoneSquareBottom = $derived(
-    canvasH - BOTTOM_BAR_H - MOBILE_CALENDAR_CORNER_INSET_PX - MOBILE_CALENDAR_CORNER_BUTTON_PX - MOBILE_CALENDAR_CORNER_GAP_PX,
+  const phoneSquareTop = $derived(
+    canvasH - BOTTOM_BAR_H - MOBILE_CALENDAR_CORNER_INSET_PX - 2 * MOBILE_CALENDAR_CORNER_BUTTON_PX - MOBILE_CALENDAR_CORNER_GAP_PX,
   );
-  /** A phone's Focus menu, placed as the phone shell places it: at the left of the Pomodoro square, level with its bottom. */
+  /** The Focus menu's rendered height, which centers it on a phone's Pomodoro square. */
+  let ringMenuHeight = $state(0);
+  /** A phone's Focus menu, placed as the phone shell places it: at the left of the Pomodoro square, centered on it. */
   const phoneMenuPlace = $derived.by(() => {
     if (!mobileShell) return null;
     return mobileSidePanelGeometry({
       anchorLeft: phoneSquareLeft,
-      anchorBottom: phoneSquareBottom,
+      anchorTop: phoneSquareTop,
+      anchorHeight: MOBILE_CALENDAR_CORNER_BUTTON_PX,
       desiredWidth: FLOATING_WIDTH.sm,
-      desiredHeight: canvasH,
+      panelHeight: ringMenuHeight,
       viewportLeft: 0,
       viewportWidth: canvasW,
       viewportTop: 0,
@@ -635,12 +639,13 @@
     {#if ringMenuOpen}
       <div
         class="surface-floating surface-floating-body pointer-events-none absolute z-50 w-floating-sm"
-        style:top={phoneMenuPlace ? `${phoneMenuPlace.bottom}px` : `${MENU_TOP_PX}px`}
-        style:transform={phoneMenuPlace ? "translateY(-100%)" : undefined}
+        bind:offsetHeight={ringMenuHeight}
+        style:top={phoneMenuPlace ? `${phoneMenuPlace.top}px` : `${MENU_TOP_PX}px`}
         style:right={phoneMenuPlace ? undefined : `${MENU_RIGHT_PX}px`}
         style:left={phoneMenuPlace ? `${phoneMenuPlace.left}px` : undefined}
         style:width={phoneMenuPlace ? `${phoneMenuPlace.width}px` : undefined}
-        style:max-height={phoneMenuPlace ? `${phoneMenuPlace.height}px` : undefined}
+        style:max-height={phoneMenuPlace ? `${phoneMenuPlace.maxHeight}px` : undefined}
+        style:visibility={phoneMenuPlace && ringMenuHeight === 0 ? "hidden" : undefined}
       >
         <div class="menu-label tabular-nums">{t("titleBar.pomodoro.left", timerLabel(ringRemaining))}</div>
         <div
@@ -837,7 +842,7 @@
         style:bottom={`${BOTTOM_BAR_H + MOBILE_CALENDAR_CORNER_INSET_PX}px`}
         style:gap={`${MOBILE_CALENDAR_CORNER_GAP_PX}px`}
       >
-        <span data-cursor="phone-ring" class={cn(MOBILE_POMODORO_SQUARE_CLASS, ringMenuOpen && "bg-accent")}>
+        <span data-cursor="phone-ring" class={cn(MOBILE_CALENDAR_CORNER_BUTTON_CLASS, ringMenuOpen && MOBILE_POMODORO_SQUARE_OPEN_CLASS)}>
           <PomodoroProgressRing
             active={focusing}
             remainingSeconds={ringRemaining}
@@ -849,7 +854,7 @@
             progressClass={MOBILE_POMODORO_RING_PROGRESS_CLASS}
           />
         </span>
-        <span class="flex size-14 items-center justify-center rounded-2xl bg-primary text-primary-foreground shadow-floating">
+        <span class={MOBILE_CALENDAR_CORNER_BUTTON_CLASS}>
           <Plus size={25} strokeWidth={2} aria-hidden="true" />
         </span>
       </div>

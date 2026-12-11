@@ -134,10 +134,12 @@ export function mobileBottomBarPanelGeometry({
 export interface MobileSidePanelGeometryInput {
   /** Viewport coordinate of the trigger's left edge; the panel ends just before it. */
   anchorLeft: number;
-  /** Viewport coordinate of the trigger's bottom edge, which the panel's bottom edge lines up with. */
-  anchorBottom: number;
+  /** Viewport coordinate of the trigger's top edge. */
+  anchorTop: number;
+  anchorHeight: number;
   desiredWidth: number;
-  desiredHeight: number;
+  /** The panel's rendered height, which centers it on the trigger; 0 before it is measured. */
+  panelHeight: number;
   viewportLeft: number;
   viewportWidth: number;
   viewportTop: number;
@@ -149,18 +151,21 @@ export interface MobileSidePanelGeometryInput {
 export interface MobileSidePanelGeometry {
   left: number;
   width: number;
-  /** Viewport coordinate of the panel's bottom edge, level with its trigger's bottom so a short panel rests there. */
-  bottom: number;
-  /** The most height the panel may take above that edge. */
-  height: number;
+  top: number;
+  /** The most height the panel may take inside the viewport. */
+  maxHeight: number;
 }
 
-/** Place a mobile utility panel at the left of a trigger near the bottom right, growing upward within the viewport. */
+/**
+ * Place a mobile utility panel at the left of its trigger, centered on it vertically and shifted only as far as the
+ * viewport needs.
+ */
 export function mobileSidePanelGeometry({
   anchorLeft,
-  anchorBottom,
+  anchorTop,
+  anchorHeight,
   desiredWidth,
-  desiredHeight,
+  panelHeight,
   viewportLeft,
   viewportWidth,
   viewportTop,
@@ -181,13 +186,16 @@ export function mobileSidePanelGeometry({
   const safeAnchorLeft = Number.isFinite(anchorLeft) ? anchorLeft : rightBound;
   const right = clamp(safeAnchorLeft - finiteNonNegative(gap), leftBound, rightBound);
   const width = Math.min(finiteNonNegative(desiredWidth), right - leftBound);
-  const safeAnchorBottom = Number.isFinite(anchorBottom) ? anchorBottom : bottomBound;
-  const bottom = clamp(safeAnchorBottom, topBound, bottomBound);
+  const maxHeight = Math.max(0, bottomBound - topBound);
+  const height = Math.min(finiteNonNegative(panelHeight), maxHeight);
+  const anchorCenter = Number.isFinite(anchorTop)
+    ? anchorTop + finiteNonNegative(anchorHeight) / 2
+    : (topBound + bottomBound) / 2;
 
   return {
     left: right - width,
     width,
-    bottom,
-    height: Math.min(finiteNonNegative(desiredHeight), Math.max(0, bottom - topBound)),
+    top: clamp(anchorCenter - height / 2, topBound, bottomBound - height),
+    maxHeight,
   };
 }

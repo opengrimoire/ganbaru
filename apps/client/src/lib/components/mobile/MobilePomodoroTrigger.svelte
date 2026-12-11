@@ -7,7 +7,8 @@
     MOBILE_POMODORO_RING_PROGRESS_CLASS,
     MOBILE_POMODORO_RING_SIZE,
     MOBILE_POMODORO_RING_TRACK_CLASS,
-    MOBILE_POMODORO_SQUARE_CLASS,
+    MOBILE_CALENDAR_CORNER_BUTTON_CLASS,
+    MOBILE_POMODORO_SQUARE_OPEN_CLASS,
   } from "./calendar-pomodoro";
 
   /**
@@ -37,8 +38,8 @@
 <button
   type="button"
   class={cn(
-    MOBILE_POMODORO_SQUARE_CLASS,
-    open && "bg-accent",
+    MOBILE_CALENDAR_CORNER_BUTTON_CLASS,
+    open && MOBILE_POMODORO_SQUARE_OPEN_CLASS,
   )}
   aria-label={pomodoro.isActive ? t("titleBar.pomodoro.remaining", pomodoro.formattedTime) : t("titleBar.control.pomodoro")}
   aria-haspopup="menu"

@@ -19,6 +19,7 @@
   import { getPreferences } from "$lib/stores/preferences.svelte";
   import { getMobileBackStack } from "$lib/stores/mobile-back-stack.svelte";
   import { getMobileCalendarPomodoro } from "$lib/stores/mobile-calendar-pomodoro.svelte";
+  import { MOBILE_CALENDAR_CORNER_BUTTON_CLASS } from "$lib/components/mobile/calendar-pomodoro";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { technicalErrorDetail, userErrorMessage } from "$lib/i18n/user-errors";
   import { onDestroy, onMount, tick, untrack } from "svelte";
@@ -1669,7 +1670,7 @@
         type="button"
         aria-label={t("mobile.createEvent")}
         onclick={(event) => openMobileEventCreate(event.currentTarget)}
-        class="flex size-14 items-center justify-center rounded-2xl bg-primary text-primary-foreground shadow-floating active:opacity-85"
+        class={MOBILE_CALENDAR_CORNER_BUTTON_CLASS}
       >
         <Plus size={25} strokeWidth={2} aria-hidden="true" />
       </button>

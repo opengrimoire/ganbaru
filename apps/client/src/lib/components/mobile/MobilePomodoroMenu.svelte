@@ -6,7 +6,7 @@
 
   type PomodoroMenuComponent = typeof import("$lib/components/pomodoro/PomodoroMenuContent.svelte").default;
 
-  /** The phone's Pomodoro menu, which opens at the left of the Calendar's Pomodoro square and grows upward from its bottom. */
+  /** The phone's Pomodoro menu, which opens at the left of the Calendar's Pomodoro square, centered on it. */
   let {
     anchor,
     PomodoroMenuSurface,
@@ -20,6 +20,8 @@
 
   const { t } = getLocalization();
   let menuStyle = $state("");
+  /** The menu's rendered height, which centers it on the square once measured. */
+  let menuHeight = $state(0);
 
   function rootPixelValue(property: string): number {
     const value = Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue(property));
@@ -36,9 +38,10 @@
     const viewportHeight = visualViewport?.height ?? window.innerHeight;
     const geometry = mobileSidePanelGeometry({
       anchorLeft: triggerRect.left,
-      anchorBottom: triggerRect.bottom,
+      anchorTop: triggerRect.top,
+      anchorHeight: triggerRect.height,
       desiredWidth: FLOATING_WIDTH.sm,
-      desiredHeight: viewportHeight,
+      panelHeight: menuHeight,
       viewportLeft: (visualViewport?.offsetLeft ?? 0) + safeAreaLeft,
       viewportWidth: Math.max(0, (visualViewport?.width ?? window.innerWidth) - safeAreaLeft - safeAreaRight),
       viewportTop: (visualViewport?.offsetTop ?? 0) + safeAreaTop,
@@ -46,11 +49,12 @@
     });
     menuStyle = [
       `left:${Math.round(geometry.left)}px`,
-      `top:${Math.round(geometry.bottom)}px`,
-      "transform:translateY(-100%)",
+      `top:${Math.round(geometry.top)}px`,
       `width:${Math.round(geometry.width)}px`,
-      `max-height:${Math.round(geometry.height)}px`,
-    ].join(";");
+      `max-height:${Math.round(geometry.maxHeight)}px`,
+      // The first frame only measures the menu, so it never shows off center.
+      menuHeight > 0 ? "" : "visibility:hidden",
+    ].filter(Boolean).join(";");
   }
 
   $effect(() => {
@@ -77,6 +81,7 @@
   role="menu"
   class="surface-floating fixed z-75 flex flex-col overflow-hidden"
   style={menuStyle}
+  bind:offsetHeight={menuHeight}
   data-mobile-pomodoro-menu
 >
   <div use:scrollEdgeFadeAction class="surface-floating-body min-h-0 overflow-y-auto">

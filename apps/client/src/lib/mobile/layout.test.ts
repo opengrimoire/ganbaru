@@ -134,55 +134,55 @@ describe("mobileBottomBarPanelGeometry", () => {
 });
 
 describe("mobileSidePanelGeometry", () => {
-  it("ends the panel just before its trigger and lines up their bottoms when the viewport has room", () => {
+  const viewport = { viewportLeft: 0, viewportWidth: 360, viewportTop: 0, viewportHeight: 700 };
+
+  it("ends the panel just before its trigger and centers it on the trigger when the viewport has room", () => {
     expect(mobileSidePanelGeometry({
       anchorLeft: 288,
-      anchorBottom: 620,
+      anchorTop: 500,
+      anchorHeight: 56,
       desiredWidth: 240,
-      desiredHeight: 300,
-      viewportLeft: 0,
-      viewportWidth: 360,
-      viewportTop: 0,
-      viewportHeight: 700,
-    })).toEqual({ left: 40, width: 240, bottom: 620, height: 300 });
+      panelHeight: 200,
+      ...viewport,
+    })).toEqual({ left: 40, width: 240, top: 428, maxHeight: 684 });
   });
 
-  it("narrows the panel to the room beside its trigger and caps its height above the trigger's bottom", () => {
+  it("narrows the panel to the room beside its trigger and lifts it only as far as the viewport bottom needs", () => {
     expect(mobileSidePanelGeometry({
       anchorLeft: 200,
-      anchorBottom: 300,
+      anchorTop: 560,
+      anchorHeight: 56,
       desiredWidth: 240,
-      desiredHeight: 680,
+      panelHeight: 300,
       viewportLeft: 0,
       viewportWidth: 280,
       viewportTop: 24,
       viewportHeight: 600,
-    })).toEqual({ left: 8, width: 184, bottom: 300, height: 268 });
+    })).toEqual({ left: 8, width: 184, top: 316, maxHeight: 584 });
   });
 
-  it("keeps the panel inside the viewport when the trigger is below it", () => {
+  it("pins a panel taller than the viewport to its top", () => {
     expect(mobileSidePanelGeometry({
       anchorLeft: 300,
-      anchorBottom: 900,
+      anchorTop: 400,
+      anchorHeight: 56,
       desiredWidth: 200,
-      desiredHeight: 1000,
+      panelHeight: 1000,
       viewportLeft: 0,
       viewportWidth: 400,
       viewportTop: 0,
       viewportHeight: 600,
-    })).toEqual({ left: 92, width: 200, bottom: 592, height: 584 });
+    })).toEqual({ left: 92, width: 200, top: 8, maxHeight: 584 });
   });
 
-  it("treats an invalid trigger left edge as the viewport's right edge", () => {
+  it("starts an unmeasured panel at the trigger's center and treats an invalid left edge as the viewport's right", () => {
     expect(mobileSidePanelGeometry({
       anchorLeft: Number.NaN,
-      anchorBottom: 500,
+      anchorTop: 400,
+      anchorHeight: 56,
       desiredWidth: 200,
-      desiredHeight: 100,
-      viewportLeft: 0,
-      viewportWidth: 400,
-      viewportTop: 0,
-      viewportHeight: 600,
-    })).toEqual({ left: 184, width: 200, bottom: 500, height: 100 });
+      panelHeight: 0,
+      ...viewport,
+    })).toEqual({ left: 144, width: 200, top: 428, maxHeight: 684 });
   });
 });

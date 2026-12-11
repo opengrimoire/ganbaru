@@ -1,8 +1,8 @@
 //! Mobile Tauri composition with app-private persistence and portable commands.
 
 use crate::{
-    calendar, chat, contacts, db, music, notes, notifications, pomodoro, profile_images, projects,
-    quick_notes, themes, vault,
+    calendar, chat, contacts, db, music, navigation, notes, notifications, pomodoro,
+    profile_images, projects, quick_notes, themes, vault,
 };
 
 /// Run the mobile application without desktop-only processes or lifecycle hooks.
@@ -42,6 +42,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
         .manage(crate::sync::SyncRuntime::default())
         .manage(crate::sync::SyncSubscribers::default())
         .manage(notes::notion_api_import::NotionApiImportCancellations::default())
+        .manage(ganbaru_navigation::NavigationSessions::default())
         .invoke_handler(tauri::generate_handler![
             vault::vault_default_location,
             vault::vault_use_default,
@@ -394,6 +395,10 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             projects::views::projects_delete_view,
             projects::emojis::projects_create_custom_emoji,
             projects::emojis::projects_delete_custom_emoji,
+            navigation::navigation_search_open,
+            navigation::navigation_search_update,
+            navigation::navigation_search_query,
+            navigation::navigation_search_close,
             notes::notes_load_workspace_shell,
             notes::notes_list_trashed_pages,
             notes::notes_list_archived_pages,

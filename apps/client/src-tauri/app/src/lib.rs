@@ -22,7 +22,6 @@ mod mobile_updates;
 mod music;
 #[cfg(desktop)]
 mod native_dialogs;
-#[cfg(desktop)]
 mod navigation;
 #[cfg(desktop)]
 mod navigation_guard;

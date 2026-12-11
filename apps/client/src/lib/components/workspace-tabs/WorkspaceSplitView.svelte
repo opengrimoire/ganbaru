@@ -145,7 +145,7 @@
       {focused}
       scope={pane.scope}
       hidden={layout === "single" && panes.length > 1 && !focused}
-      painted={pane.view === "calendar" || pane.view === "projects"}
+      painted={pane.view === null || pane.view === "calendar" || pane.view === "projects"}
       order={index * 2}
       basis={paneBasis(pane)}
       onFocus={() => onFocusPane(pane.tabId)}

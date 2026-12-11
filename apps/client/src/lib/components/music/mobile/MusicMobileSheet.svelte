@@ -4,7 +4,6 @@
   import AudioLines from "@lucide/svelte/icons/audio-lines";
   import ChevronLeft from "@lucide/svelte/icons/chevron-left";
   import FolderSearch from "@lucide/svelte/icons/folder-search";
-  import Library from "@lucide/svelte/icons/library";
   import ListMusic from "@lucide/svelte/icons/list-music";
   import LoaderCircle from "@lucide/svelte/icons/loader-circle";
   import MonitorPlay from "@lucide/svelte/icons/monitor-play";
@@ -282,8 +281,7 @@
     {:else}
       <div class="flex min-h-0 flex-1 flex-col overflow-y-auto overflow-x-hidden overscroll-contain">
         <div class="flex min-h-full flex-col px-4 pb-4">
-          <div class="-mx-2 grid shrink-0 grid-cols-[3rem_minmax(0,1fr)_3rem] items-center" data-music-player-header>
-            <span aria-hidden="true"></span>
+          <div class="flex shrink-0 justify-center" data-music-player-header>
             <div class="flex min-w-0 justify-center">
               <MusicPlaylistLauncher
                 active={!builderOpen}
@@ -292,7 +290,6 @@
                 onOpenIssues={() => onOpenBuilder({ kind: "open-issues" })}
               />
             </div>
-            <button type="button" class={MUSIC_MOBILE_ICON_BUTTON} onclick={() => onOpenBuilder(null)} aria-label={t("music.playlistBuilder")} data-music-open-builder><Library size={MUSIC_MOBILE_ICON_SIZE} strokeWidth={MUSIC_MOBILE_ICON_STROKE} /></button>
           </div>
 
           {#if savedQueueOfflineSubset}

@@ -6,6 +6,7 @@ import {
   hasShortcutModifier,
   isApplePlatform,
   isNewItemShortcut,
+  isSidebarToggleShortcut,
   menuDigitIndex,
   shortcutParts,
 } from "./keyboard-shortcuts";
@@ -149,5 +150,24 @@ describe("isNewItemShortcut", () => {
       key({ metaKey: true }), key({}), key({ ctrlKey: true, shiftKey: true }), key({ ctrlKey: true, altKey: true }),
       key({ key: "m", ctrlKey: true }), key({ ctrlKey: true, isComposing: true }),
     ]) expect(isNewItemShortcut(event, "Linux x86_64")).toBe(false);
+  });
+});
+
+describe("isSidebarToggleShortcut", () => {
+  const key = (overrides: Partial<Parameters<typeof isSidebarToggleShortcut>[0]>): Parameters<typeof isSidebarToggleShortcut>[0] => ({
+    key: "B", altKey: false, ctrlKey: false, metaKey: false, shiftKey: true, isComposing: false, ...overrides,
+  });
+
+  it("matches the platform modifier with Shift and B in either case", () => {
+    expect(isSidebarToggleShortcut(key({ ctrlKey: true }), "Linux x86_64")).toBe(true);
+    expect(isSidebarToggleShortcut(key({ key: "b", ctrlKey: true }), "Win32")).toBe(true);
+    expect(isSidebarToggleShortcut(key({ metaKey: true }), "MacIntel")).toBe(true);
+  });
+
+  it("leaves bold without Shift, extra modifiers, other keys, and composition alone", () => {
+    for (const event of [
+      key({ ctrlKey: true, shiftKey: false }), key({ metaKey: true }), key({ ctrlKey: true, altKey: true }),
+      key({ key: "N", ctrlKey: true }), key({ ctrlKey: true, isComposing: true }), key({}),
+    ]) expect(isSidebarToggleShortcut(event, "Linux x86_64")).toBe(false);
   });
 });

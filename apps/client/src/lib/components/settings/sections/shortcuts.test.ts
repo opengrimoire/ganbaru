@@ -40,6 +40,7 @@ describe("shortcut search", () => {
       "Go to last tab",
       "Toggle music panel",
       "Toggle Quick notes",
+      "Toggle sidebar",
       "Open or close settings",
       "Zoom in",
       "Zoom out",

@@ -27,6 +27,7 @@ export const SHORTCUT_GROUPS: readonly ShortcutGroup[] = Object.freeze([
       { keys: ["Alt + 9"], action: "Go to last tab" },
       { keys: ["Mod + Shift + M"], action: "Toggle music panel" },
       { keys: ["Mod + Shift + N"], action: "Toggle Quick notes" },
+      { keys: ["Mod + Shift + B"], action: "Toggle sidebar" },
       { keys: ["Mod + ,"], action: "Open or close settings" },
       { keys: ["Mod + +"], action: "Zoom in" },
       { keys: ["Mod + -"], action: "Zoom out" },
@@ -78,7 +79,6 @@ export const SHORTCUT_GROUPS: readonly ShortcutGroup[] = Object.freeze([
       { keys: ["Mod + F"], action: "Focus channel search" },
       { keys: ["Mod + L"], action: "Focus composer" },
       { keys: ["Alt + Arrow up", "Alt + Arrow down"], action: "Previous or next channel" },
-      { keys: ["Mod + B"], action: "Toggle channel explorer" },
       { keys: ["Mod + Shift + J"], action: "Toggle Chat inspector" },
       { keys: ["Mod + ."], action: "Stop active turn" },
       { keys: ["Enter", "Mod + Enter"], action: "Send Chat message" },
@@ -157,8 +157,8 @@ function localizedAction(action: string, t: Translate): string {
       return t("settings.shortcuts.action.focusComposer");
     case "Previous or next channel":
       return t("settings.shortcuts.action.previousNextThread");
-    case "Toggle channel explorer":
-      return t("settings.shortcuts.action.toggleThreadRail");
+    case "Toggle sidebar":
+      return t("settings.shortcuts.action.toggleSidebar");
     case "Toggle Chat inspector":
       return t("settings.shortcuts.action.toggleChatInspector");
     case "Stop active turn":

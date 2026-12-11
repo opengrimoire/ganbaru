@@ -40,7 +40,7 @@
     type ChatRestorePreviewRead,
   } from "$lib/chat/contracts";
   import { defaultChatConfiguration, parseChatChangeNotification } from "$lib/chat/validation";
-  import { hasOnlyShortcutModifier } from "$lib/keyboard-shortcuts";
+  import { hasOnlyShortcutModifier, isSidebarToggleShortcut } from "$lib/keyboard-shortcuts";
   import { firstFocusable, trapTabFocus } from "$lib/chat/focus-navigation";
   import {
     isChatCheckpointRestoreRequest,
@@ -689,6 +689,11 @@
       paneEvents.dispatchEvent(new Event("ganbaru:chat-stop-requested"));
       return;
     }
+    if (!event.defaultPrevented && isSidebarToggleShortcut(event)) {
+      event.preventDefault();
+      toggleRail();
+      return;
+    }
     if (isEditingTarget(event.target)) return;
     if (hasOnlyShortcutModifier(event) && event.key.toLowerCase() === "n") {
       event.preventDefault();
@@ -713,11 +718,6 @@
       const next = nextThreadIndex(index, chat.listedActiveChannels.length, event.key === "ArrowDown" ? "next" : "previous");
       const channel = chat.listedActiveChannels[next];
       if (channel) void chat.selectChannel(channel.id);
-      return;
-    }
-    if (hasOnlyShortcutModifier(event) && event.key.toLowerCase() === "b") {
-      event.preventDefault();
-      toggleRail();
       return;
     }
     if (hasOnlyShortcutModifier(event, { shift: true }) && event.key.toLowerCase() === "j") {

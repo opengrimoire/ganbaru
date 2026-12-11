@@ -2,7 +2,7 @@
   import { onMount, untrack, type Snippet } from "svelte";
   import { requestConfirmation } from "$lib/components/ui/confirmation.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
-  import { hasOnlyShortcutModifier } from "$lib/keyboard-shortcuts";
+  import { hasOnlyShortcutModifier, isSidebarToggleShortcut } from "$lib/keyboard-shortcuts";
   import {
     beginLazyComponentLoad,
     rejectLazyComponentLoad,
@@ -645,6 +645,13 @@
       return;
     }
     if (event.defaultPrevented) return;
+    if (isSidebarToggleShortcut(event)) {
+      if (mobileLayout) return;
+      if (notesRootElement?.querySelector("[role='dialog']:not([data-notes-page-peek])") !== null) return;
+      event.preventDefault();
+      notes.explorerCollapsed = !notes.explorerCollapsed;
+      return;
+    }
     if (event.key.toLowerCase() !== "n" || !hasOnlyShortcutModifier(event)) return;
     if (
       notesShortcutTargetBlocked(event.target)

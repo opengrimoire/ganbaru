@@ -124,3 +124,17 @@ export function isNewItemShortcut(
 ): boolean {
   return !event.isComposing && event.key.toLowerCase() === "n" && hasOnlyShortcutModifier(event, {}, platform);
 }
+
+/** The shortcut that shows or hides the Notes or Chat sidebar, as tooltips and Settings show it. */
+export const SIDEBAR_TOGGLE_SHORTCUT = `${SHORTCUT_MODIFIER_TOKEN} + Shift + B`;
+
+/**
+ * Whether a key is the sidebar toggle, the platform modifier with Shift and B. No text editor uses it, so it also works
+ * while typing. A key in an active composition never matches.
+ */
+export function isSidebarToggleShortcut(
+  event: KeyboardModifierState & Pick<KeyboardEvent, "key" | "isComposing">,
+  platform: string = currentPlatform(),
+): boolean {
+  return !event.isComposing && event.key.toLowerCase() === "b" && hasOnlyShortcutModifier(event, { shift: true }, platform);
+}

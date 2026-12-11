@@ -87,7 +87,7 @@ export const focusAndShortcuts = {
       focusThreadSearch: "Enfocar búsqueda de canales",
       focusComposer: "Enfocar editor de mensajes",
       previousNextThread: "Canal anterior o siguiente",
-      toggleThreadRail: "Alternar panel de canales",
+      toggleSidebar: "Mostrar u ocultar la barra lateral de Notas o Chat",
       toggleChatInspector: "Alternar panel secundario de Chat",
       stopActiveTurn: "Detener turno activo",
       sendChatMessage: "Enviar mensaje de Chat",

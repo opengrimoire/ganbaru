@@ -42,6 +42,7 @@
     type ChatSidebarSection,
   } from "$lib/chat/channel-sections";
   import { getLocalization } from "$lib/i18n/translator.svelte";
+  import { formatShortcut, SIDEBAR_TOGGLE_SHORTCUT } from "$lib/keyboard-shortcuts";
   import { chatErrorMessage } from "$lib/chat/error-presentation";
   import { useChatPaneEvents } from "$lib/chat/pane-events";
   import { useChat, type ChatDirectConversationTarget } from "$lib/stores/chat.svelte";
@@ -962,13 +963,13 @@
     <aside bind:this={railElement} class="explorer-sidebar flex h-full min-h-0 flex-col" class:explorer-dock={showCollapsedStrip} class:explorer-dock-collapsed={showCollapsedStrip && !expanded} aria-label={t("chat.channels.explorerLabel")}>
       {#if showCollapsedStrip}
         <div class="explorer-dock-rail" aria-hidden={expanded} inert={expanded}>
-          <div class="explorer-toolbar justify-center"><button bind:this={expandButton} type="button" class="explorer-icon" aria-expanded="false" data-app-tooltip={t("chat.openRail")} aria-label={t("chat.openRail")} onclick={expandFromStrip}><ChevronsRight size={16} /></button></div>
+          <div class="explorer-toolbar justify-center"><button bind:this={expandButton} type="button" class="explorer-icon" aria-expanded="false" data-app-tooltip={t("common.withShortcut", t("chat.openRail"), formatShortcut(SIDEBAR_TOGGLE_SHORTCUT))} aria-label={t("chat.openRail")} onclick={expandFromStrip}><ChevronsRight size={16} /></button></div>
         </div>
       {/if}
       <div class="flex h-full min-h-0 flex-col" class:explorer-dock-content={showCollapsedStrip} inert={!expanded}>
         <div class="explorer-toolbar">
           <SearchField bind:value={query} label={t("chat.channels.search")} clearLabel={t("chat.channels.clearSearch")} inline focusOnMount={false} />
-          <button bind:this={collapseButton} type="button" class="explorer-icon" data-chat-rail-close aria-label={t("chat.collapseRail")} aria-expanded="true" data-app-tooltip={t("chat.collapseRail")} onclick={collapseToStrip}><ChevronsLeft size={16} /></button>
+          <button bind:this={collapseButton} type="button" class="explorer-icon" data-chat-rail-close aria-label={t("chat.collapseRail")} aria-expanded="true" data-app-tooltip={t("common.withShortcut", t("chat.collapseRail"), formatShortcut(SIDEBAR_TOGGLE_SHORTCUT))} onclick={collapseToStrip}><ChevronsLeft size={16} /></button>
         </div>
         {@render railBody("explorer-list min-h-0 flex-1 pb-2")}
       </div>

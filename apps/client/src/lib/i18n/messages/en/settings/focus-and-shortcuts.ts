@@ -77,7 +77,7 @@ export const focusAndShortcuts = {
       focusThreadSearch: "Focus channel search",
       focusComposer: "Focus composer",
       previousNextThread: "Previous or next channel",
-      toggleThreadRail: "Toggle channel explorer",
+      toggleSidebar: "Show or hide the Notes or Chat sidebar",
       toggleChatInspector: "Toggle Chat secondary panel",
       stopActiveTurn: "Stop active turn",
       sendChatMessage: "Send Chat message",

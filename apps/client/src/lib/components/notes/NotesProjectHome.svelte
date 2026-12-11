@@ -11,6 +11,7 @@
   import Search from "@lucide/svelte/icons/search";
   import SquarePen from "@lucide/svelte/icons/square-pen";
   import { getLocalization } from "$lib/i18n/translator.svelte";
+  import { formatShortcut, SIDEBAR_TOGGLE_SHORTCUT } from "$lib/keyboard-shortcuts";
   import {
     buildWorkingMarkdownTreeItems,
     listNotesWorkingMarkdown,
@@ -1273,7 +1274,7 @@
           class="explorer-icon"
           aria-label={t("notes.expandExplorerSidebar")}
           aria-expanded="false"
-          data-app-tooltip={t("notes.expandExplorerSidebar")}
+          data-app-tooltip={t("common.withShortcut", t("notes.expandExplorerSidebar"), formatShortcut(SIDEBAR_TOGGLE_SHORTCUT))}
           onclick={() => {
             void setExplorerCollapsed(false);
           }}
@@ -1372,7 +1373,7 @@
         class="explorer-icon ml-auto"
         aria-label={t("notes.collapseExplorerSidebar")}
         aria-expanded="true"
-        data-app-tooltip={t("notes.collapseExplorerSidebar")}
+        data-app-tooltip={t("common.withShortcut", t("notes.collapseExplorerSidebar"), formatShortcut(SIDEBAR_TOGGLE_SHORTCUT))}
         onclick={() => {
           void setExplorerCollapsed(true);
         }}

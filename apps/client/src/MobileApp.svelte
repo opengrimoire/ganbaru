@@ -35,7 +35,7 @@
   import { getNavigation } from "$lib/stores/navigation.svelte";
   import { getPreferences } from "$lib/stores/preferences.svelte";
   import { getPomodoro } from "$lib/stores/pomodoro.svelte";
-  import { getMobileCalendarPomodoro } from "$lib/stores/mobile-calendar-toolbar.svelte";
+  import { getMobileCalendarPomodoro } from "$lib/stores/mobile-calendar-pomodoro.svelte";
   import { getMobileBackStack } from "$lib/stores/mobile-back-stack.svelte";
   import { getViewport, setKeyboardBottomChrome } from "$lib/stores/viewport.svelte";
   import { getWorkspaceTabs } from "$lib/stores/workspace-tabs.svelte";
@@ -100,7 +100,7 @@
   const musicAvailable = platformHasCapability(BUILD_PLATFORM_PROFILE, "view.music");
   const soundscapesAvailable = platformHasCapability(BUILD_PLATFORM_PROFILE, "music.soundscapes");
 
-  /** The Calendar toolbar ring the open Pomodoro menu hangs from, or null while the menu is closed. */
+  /** The Calendar Pomodoro square the open Pomodoro menu sits beside, or null while the menu is closed. */
   let pomodoroAnchor = $state<HTMLElement | null>(null);
   /** The bar's section: the Calendar on its own, or Projects with the tab workspace. */
   let section = $state<MobileSection>("calendar");
@@ -652,7 +652,7 @@
     pomodoroAnchor = null;
   }
 
-  /** Opens the Pomodoro menu under `anchor`, or closes it when it already shows. */
+  /** Opens the Pomodoro menu beside `anchor`, or closes it when it already shows. */
   function togglePomodoro(anchor: HTMLElement): void {
     if (pomodoroAnchor) {
       closePomodoro();
@@ -900,7 +900,7 @@
     notesSurfaceMounted = true;
   });
 
-  // Every phone Calendar toolbar draws the Pomodoro ring once its menu can open.
+  // Every phone Calendar draws the Pomodoro square above its create button once its menu can open.
   const mobileCalendarPomodoro = getMobileCalendarPomodoro();
   $effect(() => {
     if (!PomodoroMenuSurface || !SyncDevicesControlSurface) return;

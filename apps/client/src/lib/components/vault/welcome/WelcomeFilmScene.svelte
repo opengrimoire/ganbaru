@@ -18,7 +18,7 @@
    */
   const MIN_CANVAS_W = 360;
   const MAX_CANVAS_W = 920;
-  /** The title bar on desktop, tall enough for its label, or the Calendar toolbar with the Focus ring on a phone. */
+  /** The title bar on desktop, tall enough for its label, or the Calendar toolbar on a phone. */
   const TOP_BAR_H = BUILD_PLATFORM_PROFILE.shell === "mobile" ? WELCOME_PHONE_CALENDAR_TOOLBAR_H : 36;
   /** The phone's bottom bar, which desktop does not draw. */
   const BOTTOM_BAR_H = BUILD_PLATFORM_PROFILE.shell === "mobile" ? WELCOME_PHONE_BOTTOM_BAR_H : 0;
@@ -56,12 +56,16 @@
   import { FLOATING_WIDTH } from "$lib/components/ui/floating-width";
   import WelcomeCursor from "$lib/components/vault/welcome/WelcomeCursor.svelte";
   import WelcomePhoneBottomBar from "$lib/components/vault/welcome/WelcomePhoneBottomBar.svelte";
-  import WelcomePhoneCalendarToolbar, {
-    WELCOME_PHONE_RING_PROGRESS_CLASS,
-    WELCOME_PHONE_RING_SIZE,
-    WELCOME_PHONE_RING_TRACK_CLASS,
-    welcomePhoneCalendarRingBox,
-  } from "$lib/components/vault/welcome/WelcomePhoneCalendarToolbar.svelte";
+  import WelcomePhoneCalendarToolbar from "$lib/components/vault/welcome/WelcomePhoneCalendarToolbar.svelte";
+  import {
+    MOBILE_CALENDAR_CORNER_BUTTON_PX,
+    MOBILE_CALENDAR_CORNER_GAP_PX,
+    MOBILE_CALENDAR_CORNER_INSET_PX,
+    MOBILE_POMODORO_RING_PROGRESS_CLASS,
+    MOBILE_POMODORO_RING_SIZE,
+    MOBILE_POMODORO_RING_TRACK_CLASS,
+    MOBILE_POMODORO_SQUARE_CLASS,
+  } from "$lib/components/mobile/calendar-pomodoro";
   import WelcomeTitleBar, {
     WELCOME_TITLE_AFTER_RING_PX,
     WELCOME_TITLE_RING_PROGRESS_CLASS,
@@ -71,7 +75,7 @@
   } from "$lib/components/vault/welcome/WelcomeTitleBar.svelte";
   import WelcomeFilmEventPanel from "$lib/components/vault/welcome/WelcomeFilmEventPanel.svelte";
   import WelcomeFilmNotification, { type FilmNotificationKind } from "$lib/components/vault/welcome/WelcomeFilmNotification.svelte";
-  import { mobileTopBarPanelGeometry } from "$lib/mobile/layout";
+  import { mobileSidePanelGeometry } from "$lib/mobile/layout";
   import type { EventPanelAnchor } from "$lib/utils/responsive";
   import type { EventColor } from "$lib/calendar/types";
   import ClockPlus from "@lucide/svelte/icons/clock-plus";
@@ -79,6 +83,7 @@
   import Music from "@lucide/svelte/icons/eighth-notes";
   import ExternalLink from "@lucide/svelte/icons/external-link";
   import PauseIcon from "@lucide/svelte/icons/pause";
+  import Plus from "@lucide/svelte/icons/plus";
   import PlayIcon from "@lucide/svelte/icons/play";
   import Repeat from "@lucide/svelte/icons/repeat";
   import SkipBack from "@lucide/svelte/icons/skip-back";
@@ -314,14 +319,17 @@
   const canvasW = $derived(width - 2 * BEZEL);
   const canvasH = $derived(height - 2 * BEZEL);
   const viewMinutes = $derived(((canvasH - TOP_BAR_H - BOTTOM_BAR_H - HEADER_H) / HOUR_PX) * 60);
-  /** A phone's Focus menu, placed as the phone shell places it: under the Calendar toolbar's ring. */
+  /** A phone's Pomodoro square, stacked above the create button in the Calendar's bottom right corner. */
+  const phoneSquareLeft = $derived(canvasW - MOBILE_CALENDAR_CORNER_INSET_PX - MOBILE_CALENDAR_CORNER_BUTTON_PX);
+  const phoneSquareBottom = $derived(
+    canvasH - BOTTOM_BAR_H - MOBILE_CALENDAR_CORNER_INSET_PX - MOBILE_CALENDAR_CORNER_BUTTON_PX - MOBILE_CALENDAR_CORNER_GAP_PX,
+  );
+  /** A phone's Focus menu, placed as the phone shell places it: at the left of the Pomodoro square, level with its bottom. */
   const phoneMenuPlace = $derived.by(() => {
     if (!mobileShell) return null;
-    const item = welcomePhoneCalendarRingBox(canvasW);
-    return mobileTopBarPanelGeometry({
-      anchorLeft: item.left,
-      anchorWidth: item.width,
-      anchorBottom: TOP_BAR_H,
+    return mobileSidePanelGeometry({
+      anchorLeft: phoneSquareLeft,
+      anchorBottom: phoneSquareBottom,
       desiredWidth: FLOATING_WIDTH.sm,
       desiredHeight: canvasH,
       viewportLeft: 0,
@@ -619,28 +627,16 @@
         {/snippet}
       </WelcomeTitleBar>
     {:else}
-      <!-- The phone Calendar's toolbar, with its Focus ring running with Focus and lit while its menu is open. -->
-      <WelcomePhoneCalendarToolbar date={filmDate} viewLabel={`${days.length}d`} ringOpen={ringMenuOpen} ringCursor="phone-ring">
-        {#snippet ring()}
-          <PomodoroProgressRing
-            active={focusing}
-            remainingSeconds={ringRemaining}
-            totalSeconds={ringTotal}
-            {paused}
-            pausedPulseAmount={paused ? focusPausedPulseAmount(elapsed) : null}
-            size={WELCOME_PHONE_RING_SIZE}
-            trackClass={WELCOME_PHONE_RING_TRACK_CLASS}
-            progressClass={WELCOME_PHONE_RING_PROGRESS_CLASS}
-          />
-        {/snippet}
-      </WelcomePhoneCalendarToolbar>
+      <!-- The phone Calendar's toolbar. -->
+      <WelcomePhoneCalendarToolbar date={filmDate} viewLabel={`${days.length}d`} />
     {/if}
 
-    <!-- The Focus ring's menu, open while it is used to pause Focus: under the title bar, or under a phone's Calendar toolbar ring, where it has no Music items. -->
+    <!-- The Focus ring's menu, open while it is used to pause Focus: under the title bar, or at the left of a phone's Pomodoro square, where it has no Music items. -->
     {#if ringMenuOpen}
       <div
         class="surface-floating surface-floating-body pointer-events-none absolute z-50 w-floating-sm"
-        style:top={phoneMenuPlace ? `${phoneMenuPlace.top}px` : `${MENU_TOP_PX}px`}
+        style:top={phoneMenuPlace ? `${phoneMenuPlace.bottom}px` : `${MENU_TOP_PX}px`}
+        style:transform={phoneMenuPlace ? "translateY(-100%)" : undefined}
         style:right={phoneMenuPlace ? undefined : `${MENU_RIGHT_PX}px`}
         style:left={phoneMenuPlace ? `${phoneMenuPlace.left}px` : undefined}
         style:width={phoneMenuPlace ? `${phoneMenuPlace.width}px` : undefined}
@@ -834,6 +830,29 @@
     </div>
 
     {#if mobileShell}
+      <!-- The phone Calendar's corner: the Pomodoro square, its ring running with Focus and lit while its menu is open, above the create button. -->
+      <div
+        class="pointer-events-none absolute z-49 flex flex-col items-center"
+        style:right={`${MOBILE_CALENDAR_CORNER_INSET_PX}px`}
+        style:bottom={`${BOTTOM_BAR_H + MOBILE_CALENDAR_CORNER_INSET_PX}px`}
+        style:gap={`${MOBILE_CALENDAR_CORNER_GAP_PX}px`}
+      >
+        <span data-cursor="phone-ring" class={cn(MOBILE_POMODORO_SQUARE_CLASS, ringMenuOpen && "bg-accent")}>
+          <PomodoroProgressRing
+            active={focusing}
+            remainingSeconds={ringRemaining}
+            totalSeconds={ringTotal}
+            {paused}
+            pausedPulseAmount={paused ? focusPausedPulseAmount(elapsed) : null}
+            size={MOBILE_POMODORO_RING_SIZE}
+            trackClass={MOBILE_POMODORO_RING_TRACK_CLASS}
+            progressClass={MOBILE_POMODORO_RING_PROGRESS_CLASS}
+          />
+        </span>
+        <span class="flex size-14 items-center justify-center rounded-2xl bg-primary text-primary-foreground shadow-floating">
+          <Plus size={25} strokeWidth={2} aria-hidden="true" />
+        </span>
+      </div>
       <!-- The phone's bottom bar on the Calendar. -->
       <WelcomePhoneBottomBar current="calendar" />
     {/if}

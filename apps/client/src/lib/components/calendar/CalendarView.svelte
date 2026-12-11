@@ -18,6 +18,7 @@
   import { useCalendarZoom } from "$lib/stores/calendar-zoom.svelte";
   import { getPreferences } from "$lib/stores/preferences.svelte";
   import { getMobileBackStack } from "$lib/stores/mobile-back-stack.svelte";
+  import { getMobileCalendarPomodoro } from "$lib/stores/mobile-calendar-pomodoro.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { technicalErrorDetail, userErrorMessage } from "$lib/i18n/user-errors";
   import { onDestroy, onMount, tick, untrack } from "svelte";
@@ -119,6 +120,7 @@
   const theme = getTheme();
   const preferences = getPreferences();
   const mobileBackStack = getMobileBackStack();
+  const mobilePomodoro = getMobileCalendarPomodoro();
   const { t } = getLocalization();
   const calendarBannerClass = "shrink-0 border-b border-border bg-popover px-3 py-2 text-sm";
   const toasts = createCalendarViewToastController();
@@ -1660,14 +1662,18 @@
   </div>
 
   {#if mobileLayout}
-    <button
-      type="button"
-      aria-label={t("mobile.createEvent")}
-      onclick={(event) => openMobileEventCreate(event.currentTarget)}
-      class="absolute bottom-4 right-4 z-50 flex min-h-14 min-w-14 items-center justify-center rounded-2xl bg-primary text-primary-foreground shadow-floating active:opacity-85"
-    >
-      <Plus size={25} strokeWidth={2} aria-hidden="true" />
-    </button>
+    <!-- The phone shell's Pomodoro square stacks above the create button. -->
+    <div class="absolute bottom-4 right-4 z-50 flex flex-col items-center gap-3">
+      {#if mobilePomodoro.current}{@render mobilePomodoro.current()}{/if}
+      <button
+        type="button"
+        aria-label={t("mobile.createEvent")}
+        onclick={(event) => openMobileEventCreate(event.currentTarget)}
+        class="flex size-14 items-center justify-center rounded-2xl bg-primary text-primary-foreground shadow-floating active:opacity-85"
+      >
+        <Plus size={25} strokeWidth={2} aria-hidden="true" />
+      </button>
+    </div>
   {/if}
 
   {#if confirm.action}

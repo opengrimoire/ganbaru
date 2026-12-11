@@ -130,3 +130,64 @@ export function mobileBottomBarPanelGeometry({
     height: Math.min(finiteNonNegative(desiredHeight), Math.max(0, bottom - topBound)),
   };
 }
+
+export interface MobileSidePanelGeometryInput {
+  /** Viewport coordinate of the trigger's left edge; the panel ends just before it. */
+  anchorLeft: number;
+  /** Viewport coordinate of the trigger's bottom edge, which the panel's bottom edge lines up with. */
+  anchorBottom: number;
+  desiredWidth: number;
+  desiredHeight: number;
+  viewportLeft: number;
+  viewportWidth: number;
+  viewportTop: number;
+  viewportHeight: number;
+  inset?: number;
+  gap?: number;
+}
+
+export interface MobileSidePanelGeometry {
+  left: number;
+  width: number;
+  /** Viewport coordinate of the panel's bottom edge, level with its trigger's bottom so a short panel rests there. */
+  bottom: number;
+  /** The most height the panel may take above that edge. */
+  height: number;
+}
+
+/** Place a mobile utility panel at the left of a trigger near the bottom right, growing upward within the viewport. */
+export function mobileSidePanelGeometry({
+  anchorLeft,
+  anchorBottom,
+  desiredWidth,
+  desiredHeight,
+  viewportLeft,
+  viewportWidth,
+  viewportTop,
+  viewportHeight,
+  inset = 8,
+  gap = 8,
+}: MobileSidePanelGeometryInput): MobileSidePanelGeometry {
+  const safeViewportLeft = Number.isFinite(viewportLeft) ? viewportLeft : 0;
+  const safeViewportWidth = finiteNonNegative(viewportWidth);
+  const safeViewportTop = Number.isFinite(viewportTop) ? viewportTop : 0;
+  const safeViewportHeight = finiteNonNegative(viewportHeight);
+  const horizontalInset = Math.min(finiteNonNegative(inset), safeViewportWidth / 2);
+  const verticalInset = Math.min(finiteNonNegative(inset), safeViewportHeight / 2);
+  const leftBound = safeViewportLeft + horizontalInset;
+  const rightBound = safeViewportLeft + safeViewportWidth - horizontalInset;
+  const topBound = safeViewportTop + verticalInset;
+  const bottomBound = safeViewportTop + safeViewportHeight - verticalInset;
+  const safeAnchorLeft = Number.isFinite(anchorLeft) ? anchorLeft : rightBound;
+  const right = clamp(safeAnchorLeft - finiteNonNegative(gap), leftBound, rightBound);
+  const width = Math.min(finiteNonNegative(desiredWidth), right - leftBound);
+  const safeAnchorBottom = Number.isFinite(anchorBottom) ? anchorBottom : bottomBound;
+  const bottom = clamp(safeAnchorBottom, topBound, bottomBound);
+
+  return {
+    left: right - width,
+    width,
+    bottom,
+    height: Math.min(finiteNonNegative(desiredHeight), Math.max(0, bottom - topBound)),
+  };
+}

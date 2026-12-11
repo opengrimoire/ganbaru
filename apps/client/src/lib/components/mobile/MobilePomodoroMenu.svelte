@@ -1,18 +1,18 @@
 <script lang="ts">
   import { FLOATING_WIDTH } from "$lib/components/ui/floating-width";
   import { getLocalization } from "$lib/i18n/translator.svelte";
-  import { mobileTopBarPanelGeometry } from "$lib/mobile/layout";
+  import { mobileSidePanelGeometry } from "$lib/mobile/layout";
   import { scrollEdgeFadeAction } from "$lib/utils/scroll-edge-fade";
 
   type PomodoroMenuComponent = typeof import("$lib/components/pomodoro/PomodoroMenuContent.svelte").default;
 
-  /** The phone's Pomodoro menu, which opens below the Calendar toolbar ring that opened it. */
+  /** The phone's Pomodoro menu, which opens at the left of the Calendar's Pomodoro square and grows upward from its bottom. */
   let {
     anchor,
     PomodoroMenuSurface,
     onClose,
   }: {
-    /** The ring that opened the menu. */
+    /** The square that opened the menu. */
     anchor: HTMLElement;
     PomodoroMenuSurface: PomodoroMenuComponent;
     onClose: () => void;
@@ -34,9 +34,8 @@
     const safeAreaTop = rootPixelValue("--safe-area-top");
     const safeAreaBottom = rootPixelValue("--safe-area-bottom");
     const viewportHeight = visualViewport?.height ?? window.innerHeight;
-    const geometry = mobileTopBarPanelGeometry({
+    const geometry = mobileSidePanelGeometry({
       anchorLeft: triggerRect.left,
-      anchorWidth: triggerRect.width,
       anchorBottom: triggerRect.bottom,
       desiredWidth: FLOATING_WIDTH.sm,
       desiredHeight: viewportHeight,
@@ -47,7 +46,8 @@
     });
     menuStyle = [
       `left:${Math.round(geometry.left)}px`,
-      `top:${Math.round(geometry.top)}px`,
+      `top:${Math.round(geometry.bottom)}px`,
+      "transform:translateY(-100%)",
       `width:${Math.round(geometry.width)}px`,
       `max-height:${Math.round(geometry.height)}px`,
     ].join(";");

@@ -49,7 +49,7 @@
   {#if identity === "project"}
     <span
       data-cursor={switcherCursor}
-      class={cn(BUTTON_CLASS, "text-foreground", switcherOpen && "bg-accent")}
+      class={cn("grid size-9 shrink-0 place-items-center rounded-full bg-accent/55 text-foreground", switcherOpen && "bg-accent")}
       style:opacity={identityOpacity < 1 ? identityOpacity : undefined}
     >
       <Feather size={COMPACT_IDENTITY_ICON_SIZE} strokeWidth={COMPACT_IDENTITY_ICON_STROKE_WIDTH} />

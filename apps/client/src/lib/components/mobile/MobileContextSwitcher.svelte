@@ -35,7 +35,7 @@
 >
   <span
     class={cn(
-      "grid size-(--mobile-chrome-highlight) place-items-center rounded-full transition-colors group-active:bg-accent/70",
+      "grid size-9 place-items-center rounded-full bg-accent/55 transition-colors group-active:bg-accent/70",
       expanded && "bg-accent",
     )}
   >

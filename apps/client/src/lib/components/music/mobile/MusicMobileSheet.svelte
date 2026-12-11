@@ -96,6 +96,13 @@
     ? `${Math.min(100, Math.max(0, (player.progressValue / player.progressMax) * 100))}%`
     : "0%");
   const playerError = $derived(player.parseError ?? player.playerError);
+  /**
+   * The error the artwork shows in place of the cover, so a failure reads once, where playback is. A playing video
+   * keeps its frame, and its error shows under the title instead.
+   */
+  const coverError = $derived(showsVideo
+    ? null
+    : playerError ?? (player.snapshot.error ? musicPlaybackErrorMessage(player.snapshot.error) : null));
   const queueWindow = $derived(musicPlaylistWindow(
     player.queue.length,
     queueScrollTop,
@@ -175,19 +182,19 @@
 {/snippet}
 
 {#snippet surfaceContent(iconSize: number)}
-  {#if player.playsInOtherWindow && !player.snapshot.error}
+  {#if player.playsInOtherWindow && !coverError}
     <div class="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-secondary px-4 text-center text-muted-foreground">
       <MonitorPlay size={iconSize} strokeWidth={1.4} />
       {#if iconSize > 24}<span class="text-sm">{t("music.nativeSession.otherWindow")}</span>{/if}
     </div>
   {:else if !showsVideo}
     <div class="absolute inset-0 flex items-center justify-center bg-secondary text-muted-foreground">
-      {#if player.currentArtworkUrl && !player.snapshot.error}
+      {#if player.currentArtworkUrl && !coverError}
         <img src={player.currentArtworkUrl} alt="" class="absolute inset-0 size-full object-cover" draggable="false" onload={() => player.handleArtworkLoaded()} onerror={() => player.handleArtworkError()} />
-      {:else if player.snapshot.error}
+      {:else if coverError}
         <div class="flex max-w-[85%] flex-col items-center gap-2 text-center text-sm">
           <AlertCircle size={Math.min(iconSize, 24)} strokeWidth={1.4} />
-          {#if iconSize > 24}<span class="line-clamp-3">{musicPlaybackErrorMessage(player.snapshot.error)}</span>{/if}
+          {#if iconSize > 24}<span class="line-clamp-3" role="alert">{coverError}</span>{/if}
         </div>
       {:else}
         <Music size={iconSize} strokeWidth={1.2} />
@@ -345,7 +352,8 @@
             <MusicCurrentItemMenu mobile active={!builderOpen} onOpenBuilder={(itemId) => onOpenBuilder(itemId ? { kind: "open-review-item", itemId } : "open-review")} />
           </div>
 
-          {#if playerError}
+          {#if playerError && showsVideo}
+            <!-- A video keeps its frame clear, so its error shows here; every other error shows in the cover. -->
             <div class="mt-2 flex shrink-0 items-start gap-2 text-panel-detail text-muted-foreground" role="alert">
               <AlertCircle size={14} class="mt-0.5 shrink-0" />
               <span class="min-w-0 wrap-break-word">{playerError}</span>

@@ -22,6 +22,7 @@ export const music = {
   mediaPlayer: "Reproductor multimedia",
   mobile: {
     nothingPlaying: "Nada en reproducción",
+    nothingPlayingHint: "Elige una lista para empezar a escuchar",
     queue: "Cola",
     queueEmpty: "La cola está vacía",
     mutedTapToUnmute: "Silenciado, toca para activar",

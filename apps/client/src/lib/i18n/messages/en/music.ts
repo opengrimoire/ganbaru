@@ -19,6 +19,7 @@ export const music = {
   },
   mobile: {
     nothingPlaying: "Nothing playing",
+    nothingPlayingHint: "Choose a playlist to start listening",
     queue: "Queue",
     queueEmpty: "The queue is empty",
     mutedTapToUnmute: "Muted, tap to unmute",

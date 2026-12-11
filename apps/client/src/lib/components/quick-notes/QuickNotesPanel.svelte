@@ -950,8 +950,8 @@
     {/snippet}
     <div class={mobileLayout ? "flex min-w-0 flex-col gap-1" : "flex min-w-0 items-center gap-1"}>
       {#if !mobileLayout}{@render tagBar()}{/if}
-      <div class={mobileLayout ? "flex min-h-12 w-full min-w-0 items-center justify-end gap-1" : "ml-auto flex shrink-0 items-center gap-1"} role="group" aria-label={t("quickNotes.title")}>
-        <!-- Phones name the page at the start of the row, like the Music playlist launcher, with its buttons at the end. -->
+      <div class={mobileLayout ? "-mr-2 flex min-h-12 min-w-0 items-center justify-end gap-1" : "ml-auto flex shrink-0 items-center gap-1"} role="group" aria-label={t("quickNotes.title")}>
+        <!-- Phones name the page at the start of the row, like the Music playlist launcher, with its buttons at the end, reaching past the header padding so their icons sit at the same inset as the title. -->
         {#if mobileLayout && !mobileSearching && !namingTag}
           <h2 class="min-w-0 flex-1 truncate px-1 font-semibold">{t("quickNotes.title")}</h2>
         {/if}

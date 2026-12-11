@@ -87,8 +87,13 @@
   const showsVideo = $derived(Boolean(source && !player.snapshot.error && !player.playsInOtherWindow
     && (source.kind !== "local-file" || player.localHasVideo)));
   const title = $derived(source ? mediaTitleWithoutExtension(player.loadedTitle, source.kind === "local-file") : "");
-  /** The artist under the title: the library's display artist, or Unknown artist for an item without one. */
-  const subtitle = $derived(source ? source.artist?.trim() || t("music.builder.noArtist") : "");
+  /**
+   * The line under the title: the library's display artist, Unknown artist for an item without one, and with nothing
+   * loaded, the empty queue of the chosen playlist or a prompt to choose one.
+   */
+  const subtitle = $derived(source
+    ? source.artist?.trim() || t("music.builder.noArtist")
+    : player.activePlaylistName ? t("music.mobile.queueEmpty") : t("music.mobile.nothingPlayingHint"));
   const seekProgress = $derived(player.progressMax > 0
     ? `${Math.min(100, Math.max(0, (player.progressValue / player.progressMax) * 100))}%`
     : "0%");
@@ -286,10 +291,11 @@
       <div class="flex min-h-0 flex-1 flex-col overflow-y-auto overflow-x-hidden overscroll-contain">
         <div class="flex min-h-full flex-col px-4 pb-8">
           <!--
-            The header keeps the Quick notes phone header's margins: its buttons end at the same inset, and the launcher's
-            pressed pill reaches past the playlist name so the name starts where the Quick notes title does.
+            The player keeps one visible inset on both sides: the playlist name, title, artwork, and bar start at the page
+            padding, and the icon buttons here and in the transport reach past it so their icons line up with that edge.
+            The Quick notes phone header uses the same insets.
           -->
-          <div class="-mx-1 flex shrink-0 items-center gap-1 pt-2" data-music-player-header>
+          <div class="-mr-3 -ml-1 flex shrink-0 items-center gap-1 pt-2" data-music-player-header>
             <div class="-ml-2 flex min-w-0 flex-1">
               <MusicPlaylistLauncher
                 active={!builderOpen}
@@ -377,7 +383,7 @@
             </div>
           {/key}
 
-          <div class="mt-2 flex shrink-0 items-center justify-between" data-music-transport>
+          <div class="-mx-3 mt-2 flex shrink-0 items-center justify-between" data-music-transport>
             <MusicPlaybackModeControl mobile />
             <button type="button" class={cn(MUSIC_MOBILE_ICON_BUTTON, "size-14")} onclick={() => { void player.playPreviousTrack(); }} disabled={!player.canPlayPreviousTrack} aria-label={t("music.lastTrack")}><SkipBack size={28} strokeWidth={0} fill="currentColor" /></button>
             <button

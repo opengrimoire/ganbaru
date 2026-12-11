@@ -1003,8 +1003,9 @@
     {/if}
 
     <main class="relative min-h-0 min-w-0 flex-1 overflow-hidden" style="background-color: var(--cal-bg);">
-      <!-- A new tab shows an empty page over the last place, which stays mounted so leaving the new tab is instant. -->
-      <div class="h-full" inert={blankTab} aria-hidden={blankTab ? "true" : undefined}>
+      <!-- A new tab shows an empty page over the last place, which stays mounted so leaving the new tab is instant. While it shows, the place
+           is its own stacking context, so none of its layers, such as the Calendar create button, paint above the page. -->
+      <div class="h-full" class:isolate={blankTab} inert={blankTab} aria-hidden={blankTab ? "true" : undefined}>
         {#if loadError}
           <div class="flex h-full p-6">
             <Notice
@@ -1035,7 +1036,7 @@
         {/if}
       </div>
       {#if blankTab}
-        <div class="absolute inset-0" style="background-color: var(--cal-bg);" data-mobile-new-tab-page></div>
+        <div class="absolute inset-0 z-1" style="background-color: var(--cal-bg);" data-mobile-new-tab-page></div>
       {/if}
     </main>
   </div>

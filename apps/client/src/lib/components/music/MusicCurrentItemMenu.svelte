@@ -1,7 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import ChevronRight from "@lucide/svelte/icons/chevron-right";
-  import CirclePlus from "@lucide/svelte/icons/circle-plus";
   import ListTodo from "@lucide/svelte/icons/list-todo";
   import LoaderCircle from "@lucide/svelte/icons/loader-circle";
   import MusicPlaylistIcon from "$lib/components/music/builder/MusicPlaylistIcon.svelte";
@@ -220,7 +219,7 @@
     aria-expanded={open}
     aria-haspopup={available ? "dialog" : undefined}
     data-music-current-item-menu
-  >{#if mobile}<CirclePlus size={MUSIC_MOBILE_ICON_SIZE} strokeWidth={MUSIC_MOBILE_ICON_STROKE} />{:else}<ListTodo size={15} />{/if}</button>
+  ><ListTodo size={mobile ? MUSIC_MOBILE_ICON_SIZE : 15} strokeWidth={mobile ? MUSIC_MOBILE_ICON_STROKE : undefined} /></button>
   {#if open && mobile}
     <BottomSheet label={t("music.itemMenu.actions")} onClose={close}>
       <div class="flex min-h-0 flex-col">

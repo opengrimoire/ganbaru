@@ -269,7 +269,6 @@
       aria-label={t("music.launcher.choosePlaylist")}
       data-music-playlist-launcher
     >
-      {#if player.activePlaylistName}<span class="text-[0.7rem] font-medium tracking-wide text-muted-foreground uppercase">{t("music.mobile.playingFrom")}</span>{/if}
       <span class="flex max-w-full min-w-0 items-center gap-1 font-semibold">
         <span class="min-w-0 truncate">{player.activePlaylistName ?? t("music.launcher.choosePlaylist")}</span>
         {#if opening}<LoaderCircle size={13} class="shrink-0 animate-spin motion-reduce:animate-none" />{:else}<ChevronDown size={14} class="shrink-0" />{/if}

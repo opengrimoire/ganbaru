@@ -87,11 +87,8 @@
   const showsVideo = $derived(Boolean(source && !player.snapshot.error && !player.playsInOtherWindow
     && (source.kind !== "local-file" || player.localHasVideo)));
   const title = $derived(source ? mediaTitleWithoutExtension(player.loadedTitle, source.kind === "local-file") : "");
-  const sourceLabel = $derived(source ? t(source.kind === "local-file" ? "music.builder.local" : "music.builder.youtube") : "");
-  const queuePosition = $derived(player.highlightedQueueIndex >= 0 && player.queue.length > 0
-    ? t("music.mobile.queuePosition", player.highlightedQueueIndex + 1, player.queue.length)
-    : "");
-  const subtitle = $derived([sourceLabel, queuePosition].filter(Boolean).join(" · "));
+  /** The artist under the title: the library's display artist, or nothing when the item has none. */
+  const subtitle = $derived(source?.artist?.trim() ?? "");
   const seekProgress = $derived(player.progressMax > 0
     ? `${Math.min(100, Math.max(0, (player.progressValue / player.progressMax) * 100))}%`
     : "0%");
@@ -287,7 +284,7 @@
       </div>
     {:else}
       <div class="flex min-h-0 flex-1 flex-col overflow-y-auto overflow-x-hidden overscroll-contain">
-        <div class="flex min-h-full flex-col px-4 pb-4">
+        <div class="flex min-h-full flex-col px-4 pb-8">
           <!--
             The header keeps the Quick notes phone header's margins: its buttons end at the same inset, and the launcher's
             pressed pill reaches past the playlist name so the name starts where the Quick notes title does.
@@ -304,6 +301,7 @@
             {#if supportsSoundscapes}
               <MusicSoundscapeControl bind:this={soundscapeControl} mobile onOpenSoundscapes={() => onOpenBuilder({ kind: "open-soundscapes" })} />
             {/if}
+            <MusicCurrentItemMenu mobile active={!builderOpen} onOpenBuilder={(itemId) => onOpenBuilder(itemId ? { kind: "open-review-item", itemId } : "open-review")} />
             <button type="button" class={MUSIC_MOBILE_ICON_BUTTON} onclick={() => { void openQueue(); }} aria-label={t("music.mobile.queue")} data-music-open-queue><ListMusic size={MUSIC_MOBILE_ICON_SIZE} strokeWidth={MUSIC_MOBILE_ICON_STROKE} /></button>
           </div>
 
@@ -344,12 +342,9 @@
             {/if}
           </div>
 
-          <div class="flex shrink-0 items-center gap-2">
-            <div class="flex min-w-0 flex-1 flex-col">
-              <h2 class="truncate text-xl font-semibold" title={title || undefined} data-music-mobile-title>{title || t("music.mobile.nothingPlaying")}</h2>
-              {#if subtitle}<span class="truncate text-muted-foreground">{subtitle}</span>{/if}
-            </div>
-            <MusicCurrentItemMenu mobile active={!builderOpen} onOpenBuilder={(itemId) => onOpenBuilder(itemId ? { kind: "open-review-item", itemId } : "open-review")} />
+          <div class="flex shrink-0 min-w-0 flex-col">
+            <h2 class="truncate text-xl font-semibold" title={title || undefined} data-music-mobile-title>{title || t("music.mobile.nothingPlaying")}</h2>
+            {#if subtitle}<span class="truncate text-muted-foreground">{subtitle}</span>{/if}
           </div>
 
           {#if playerError && showsVideo}

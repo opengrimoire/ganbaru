@@ -18,11 +18,9 @@ export const music = {
     localSourceReviewMore: "And {count} more",
   },
   mobile: {
-    playingFrom: "Playing from",
     nothingPlaying: "Nothing playing",
     queue: "Queue",
     queueEmpty: "The queue is empty",
-    queuePosition: (position: number, total: number) => `${position} of ${total}`,
     mutedTapToUnmute: "Muted, tap to unmute",
   },
   launcher: {

@@ -160,6 +160,14 @@
     selecting = true;
   }
 
+  /** Starts picking the tabs of a new group, with the active tab already picked, as the bar's New tab group does. */
+  function startNewGroup(): void {
+    menuOpen = false;
+    segment = "tabs";
+    selected = [tabs.activeTabId];
+    selecting = true;
+  }
+
   function stopSelecting(): void {
     selecting = false;
     selected = [];
@@ -432,6 +440,9 @@
         <button type="button" class="fixed inset-0 z-40 bg-transparent" aria-label={t("common.close")} onclick={() => { menuOpen = false; }}></button>
         <div role="menu" class="surface-floating absolute top-full right-1 z-50 w-floating-sm max-w-[calc(100vw-1rem)]">
           <div class="surface-floating-body">
+            <button type="button" role="menuitem" class="menu-item" onclick={startNewGroup}>
+              <span class="min-w-0 flex-1 truncate">{t("mobile.tabs.newTabGroup")}</span>
+            </button>
             <button type="button" role="menuitem" class="menu-item" onclick={startSelecting}>
               <span class="min-w-0 flex-1 truncate">{t("mobile.tabs.selectTabs")}</span>
             </button>

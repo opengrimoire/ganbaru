@@ -281,8 +281,12 @@
     {:else}
       <div class="flex min-h-0 flex-1 flex-col overflow-y-auto overflow-x-hidden overscroll-contain">
         <div class="flex min-h-full flex-col px-4 pb-4">
-          <div class="-mx-2 flex shrink-0 items-center gap-1" data-music-player-header>
-            <div class="flex min-w-0 flex-1">
+          <!--
+            The header keeps the Quick notes phone header's margins: its buttons end at the same inset, and the launcher's
+            pressed pill reaches past the playlist name so the name starts where the Quick notes title does.
+          -->
+          <div class="-mx-1 flex shrink-0 items-center gap-1 pt-2" data-music-player-header>
+            <div class="-ml-2 flex min-w-0 flex-1">
               <MusicPlaylistLauncher
                 active={!builderOpen}
                 mobile

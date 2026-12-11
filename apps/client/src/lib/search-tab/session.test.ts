@@ -67,6 +67,33 @@ describe("search sessions", () => {
     expect(api.update).toHaveBeenCalledWith("s1", []);
   });
 
+  it("answers a search started during a place update only after the update lands", async () => {
+    const { api } = fakeApi();
+    const search = session(api);
+    await search.prepare();
+    let finishUpdate: () => void = () => undefined;
+    api.update.mockImplementationOnce(() => new Promise<void>((resolve) => { finishUpdate = resolve; }));
+    const update = search.updatePlaces();
+    const answer = search.search({ query: "a", boosts: [] });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(api.query).not.toHaveBeenCalled();
+    finishUpdate();
+    await Promise.all([update, answer]);
+    expect(api.query).toHaveBeenCalledTimes(1);
+  });
+
+  it("still searches the earlier places when a place update fails", async () => {
+    const { api } = fakeApi();
+    const search = session(api);
+    await search.prepare();
+    api.update.mockRejectedValueOnce(new Error("disk"));
+    const update = search.updatePlaces();
+    const answer = search.search({ query: "a", boosts: [] });
+    await expect(update).rejects.toThrow("disk");
+    await expect(answer).resolves.toBe(EMPTY);
+  });
+
   it("sends places that changed while the session was opening before it counts as open", async () => {
     const { api, holdOpen } = fakeApi();
     const release = holdOpen();

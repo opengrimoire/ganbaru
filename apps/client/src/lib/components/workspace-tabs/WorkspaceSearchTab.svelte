@@ -60,6 +60,8 @@
   /** The field draws its icon and text where the tab draws its own, so opening it changes only their color. */
   const FIELD_ICON_SIZE = 14;
   const FIELD_ICON_STROKE_WIDTH = 1.5;
+  /** A wait for results shorter than this shows no list at all, as other loaders wait before showing. */
+  const SEARCH_WAIT_REVEAL_MS = 300;
 
   const tabs = getWorkspaceTabs();
   const projects = getProjects();
@@ -149,6 +151,21 @@
   const emptyList = $derived(
     browsing && draft.answered && !draft.failure && draft.rows.length === 0 && opening.type === "idle",
   );
+  /** A load of the places that failed, so the list stops waiting for it and answers from what it has. */
+  let projectsLoadFailed = $state(false);
+  let chatLoadFailed = $state(false);
+  const placesSettled = $derived(
+    (projects.loaded || projectsLoadFailed) && (!chatAvailable || chat.loaded || chatLoadFailed),
+  );
+  /**
+   * Typed text with no rows to show yet, because its search or the places it searches are still coming, so the list
+   * waits instead of saying nothing matches just before the results land.
+   */
+  const waiting = $derived(
+    !browsing && !draft.failure && draft.rows.length === 0 && (!draft.answered || draft.pending !== null || !placesSettled),
+  );
+  /** Whether a wait lasted long enough to show the list with its loader; a short one shows nothing. */
+  let waitShown = $state(false);
   const firstTabRow = $derived(draft.rows.findIndex((row) => row.type === "tab"));
   const failedRow = $derived(
     opening.type === "failed" ? (draft.rows.find((candidate) => candidate.key === opening.key) ?? null) : null,
@@ -209,7 +226,15 @@
     const next = event.relatedTarget;
     if (next instanceof Node && (draftElement?.contains(next) || listElement?.contains(next))) return;
     focused = false;
+    // A phone keyboard's Go key can drop the keyboard while the picked place opens; the open closes the field itself.
+    if (controller.opening.type === "opening") return;
     tabs.closeAddress();
+  }
+
+  /** The keyboard's Go key, or Enter where no keydown reported it, picks the highlighted row as Enter does. */
+  function handleSubmit(event: SubmitEvent): void {
+    event.preventDefault();
+    controller.pick(null);
   }
 
   function restoreFocus(): void {
@@ -244,9 +269,24 @@
     untrack(() => void tick().then(measureOverflow));
   });
 
-  // Send changed places to the backend and search again, so a project renamed or a channel loaded shows at once.
-  let sentPlaces: readonly SearchClientPlace[] | null = null;
+  // A place that failed to open after the keyboard dropped takes the field back, so its notice and retry show.
   $effect(() => {
+    if (opening.type === "failed" && !untrack(() => focused)) untrack(() => input?.focus());
+  });
+
+  $effect(() => {
+    if (!waiting) {
+      waitShown = false;
+      return;
+    }
+    const timer = setTimeout(() => { waitShown = true; }, SEARCH_WAIT_REVEAL_MS);
+    return () => clearTimeout(timer);
+  });
+
+  // Send changed places to the backend and search again, so a project renamed or a channel loaded shows at once. The
+  // search starts before the list renders and waits for the update, so the list never shows the answer from before.
+  let sentPlaces: readonly SearchClientPlace[] | null = null;
+  $effect.pre(() => {
     const next = places;
     untrack(() => {
       if (sentPlaces === null || sameSearchClientPlaces(sentPlaces, next)) {
@@ -254,19 +294,23 @@
         return;
       }
       sentPlaces = next;
-      session.updatePlaces().then(
-        () => controller.refresh(),
-        (error: unknown) => console.warn("Failed to update the search tab places:", error),
-      );
+      session.updatePlaces().catch((error: unknown) => console.warn("Failed to update the search tab places:", error));
+      controller.refresh();
     });
   });
 
   onMount(() => {
     if (!projects.loaded) {
-      projects.ensureLoaded().catch((error: unknown) => console.warn("Failed to load projects for the search tab:", error));
+      projects.ensureLoaded().catch((error: unknown) => {
+        console.warn("Failed to load projects for the search tab:", error);
+        projectsLoadFailed = true;
+      });
     }
     if (chatAvailable && !chat.loaded) {
-      chat.ensureLoaded().catch((error: unknown) => console.warn("Failed to load channels for the search tab:", error));
+      chat.ensureLoaded().catch((error: unknown) => {
+        console.warn("Failed to load channels for the search tab:", error);
+        chatLoadFailed = true;
+      });
     }
   });
 
@@ -320,7 +364,7 @@
   onmousedown={(event) => { if (event.button === 2) dismiss(); }}
 >
   <Search size={FIELD_ICON_SIZE} strokeWidth={FIELD_ICON_STROKE_WIDTH} class="shrink-0 opacity-60" aria-hidden="true" />
-  <div class="relative flex min-w-0 flex-1 items-center">
+  <form class="relative flex min-w-0 flex-1 items-center" onsubmit={handleSubmit}>
     <input
       bind:this={input}
       type="text"
@@ -338,6 +382,7 @@
       aria-activedescendant={draft.highlight >= 0 && draft.highlight < draft.rows.length ? rowId(draft.highlight) : undefined}
       autocomplete="off"
       spellcheck="false"
+      enterkeyhint="go"
       class="field-bare min-w-0 flex-1 text-sm font-medium"
     />
     {#if focused && completion}
@@ -346,10 +391,10 @@
         <span class="invisible">{draft.query}</span><span class="text-muted-foreground">{completion}</span>
       </div>
     {/if}
-  </div>
+  </form>
 </div>
 
-{#if focused && !emptyList}
+{#if focused && !emptyList && (!waiting || waitShown)}
 <!-- Wider than the shared floating widths, so a deep place shows its title and route on one line. -->
 <div
   bind:this={listElement}
@@ -381,6 +426,9 @@
         copy={technicalErrorDetail(draft.failure.error) ?? undefined}
         onRetry={() => controller.retry()}
       />
+    {:else if waiting}
+      <!-- The list itself waited before showing, so the loader shows at once. -->
+      <Loading layout="rows" rows={3} delay={0} label={t("common.loading")} />
     {:else if !draft.answered}
       <Loading layout="rows" rows={3} label={t("common.loading")} />
     {:else if draft.rows.length === 0 && !browsing}

@@ -52,6 +52,8 @@ export class SearchSession {
   readonly #sources: SearchSessionSources;
   readonly #api: SearchSessionApi;
   #phase: SessionPhase = { type: "closed" };
+  /** The place update being sent, which a search waits for so it never answers from the places before it. */
+  #update: Promise<void> | null = null;
 
   constructor(id: string, sources: SearchSessionSources, api: SearchSessionApi = SEARCH_SESSION_API) {
     this.#id = id;
@@ -105,6 +107,8 @@ export class SearchSession {
   /** Search, reopening the session once when the backend no longer has it. */
   async search(request: SearchQuery): Promise<SearchResults> {
     await this.#ensureOpen();
+    // A failed update leaves the earlier places, which still answer, and updatePlaces reports the failure.
+    if (this.#update) await this.#update.catch(() => undefined);
     try {
       return await this.#api.query(this.#id, request);
     } catch (error) {
@@ -117,20 +121,24 @@ export class SearchSession {
 
   /**
    * Send changed client places. A session still opening sends them once it has opened, and a closed one reads them
-   * when it opens.
+   * when it opens. A search started meanwhile waits for the update.
    */
-  async updatePlaces(): Promise<void> {
+  updatePlaces(): Promise<void> {
     if (this.#phase.type === "opening") {
       this.#phase = { ...this.#phase, stale: true };
-      return;
+      return Promise.resolve();
     }
-    if (this.#phase.type !== "open") return;
-    try {
-      await this.#api.update(this.#id, this.#sources.places());
-    } catch (error) {
-      if (!this.#api.isMissing(error)) throw error;
-      this.#forgetEvicted();
-    }
+    if (this.#phase.type !== "open") return Promise.resolve();
+    const update: Promise<void> = this.#api.update(this.#id, this.#sources.places())
+      .catch((error: unknown) => {
+        if (!this.#api.isMissing(error)) throw error;
+        this.#forgetEvicted();
+      })
+      .finally(() => {
+        if (this.#update === update) this.#update = null;
+      });
+    this.#update = update;
+    return update;
   }
 
   #closeQuietly(): void {

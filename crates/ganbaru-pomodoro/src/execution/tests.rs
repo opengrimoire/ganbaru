@@ -883,6 +883,56 @@ fn execution_android_background_and_recovery_never_create_future_phases() {
 }
 
 #[test]
+fn execution_android_admits_a_due_event_only_while_in_the_foreground_and_not_after_a_stop() {
+    block_on(async {
+        let pool = pool().await;
+        let admission = |now_ms: i64| {
+            FocusObservation::AutomaticAdmission(FocusActivityObservation {
+                observed_at_ms: now_ms,
+                idle_ms: None,
+                webcam_in_use: false,
+            })
+        };
+        let android = |now_ms: i64, foreground: bool| {
+            let mut context = context(now_ms);
+            context.platform = FocusPlatform::Android;
+            context.foreground = foreground;
+            context
+        };
+
+        let background = observe(&pool, admission(START), &android(START, false)).await;
+        assert_eq!(background.revision, 0);
+        let stale = observe(&pool, admission(START), &android(START + 20_000, true)).await;
+        assert_eq!(stale.revision, 0);
+
+        let started = observe(
+            &pool,
+            admission(START + 30_000),
+            &android(START + 30_000, true),
+        )
+        .await;
+        assert_eq!(started.mode, FocusMode::Running);
+        assert_eq!(started.run.as_ref().unwrap().occurrence_id, "focus-event");
+
+        let stopped = execute(
+            &pool,
+            &command("stop", started.revision, FocusIntent::Stop),
+            &android(START + MINUTE, true),
+        )
+        .await
+        .unwrap();
+        let after_stop = observe(
+            &pool,
+            admission(START + 2 * MINUTE),
+            &android(START + 2 * MINUTE, true),
+        )
+        .await;
+        assert_eq!(after_stop.revision, stopped.revision);
+        assert!(after_stop.run.is_none_or(|run| run.ended_at_ms.is_some()));
+    });
+}
+
+#[test]
 fn execution_reconfiguration_atomically_carries_subminute_progress() {
     block_on(async {
         let pool = pool().await;

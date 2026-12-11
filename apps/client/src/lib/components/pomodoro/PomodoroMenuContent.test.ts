@@ -27,7 +27,6 @@ const pomodoro = vi.hoisted(() => ({
   start: vi.fn(),
   addFocusTime: vi.fn(),
   skip: vi.fn(),
-  startScheduledSession: vi.fn(async (): Promise<void> => {}),
 }));
 
 const musicPlayer = vi.hoisted(() => ({
@@ -83,18 +82,17 @@ describe("PomodoroMenuContent", () => {
     target = undefined;
     component = undefined;
     pomodoro.pause.mockClear();
-    pomodoro.startScheduledSession.mockReset();
     pomodoro.isActive = true;
     focusActivity.read.mockReset();
     focusActivity.read.mockResolvedValue([]);
     focusActivity.applied.length = 0;
   });
 
-  function mountMenu(onDismiss = vi.fn(), scheduledStart = false): HTMLDivElement {
+  function mountMenu(onDismiss = vi.fn()): HTMLDivElement {
     const host = document.createElement("div");
     document.body.append(host);
     target = host;
-    component = mount(PomodoroMenuContent, { target: host, props: { scheduledStart, onDismiss } });
+    component = mount(PomodoroMenuContent, { target: host, props: { onDismiss } });
     return host;
   }
 
@@ -131,35 +129,12 @@ describe("PomodoroMenuContent", () => {
     expect(activityLines(host)).toEqual([]);
   });
 
-  it("offers no explicit start on desktop, where due sessions start on their own", () => {
+  it("offers no explicit start while idle, since due sessions start on their own", () => {
     pomodoro.isActive = false;
     const host = mountMenu();
     expect(host.textContent).not.toContain("Start scheduled session");
+    expect(host.querySelectorAll("button")).toHaveLength(3);
     expect(host.querySelector<HTMLButtonElement>("button")?.textContent).toContain("Pause focus");
-  });
-
-  it("asks before an explicit start while another device is focusing", async () => {
-    pomodoro.isActive = false;
-    focusActivity.read.mockResolvedValueOnce([laptopFocusing]);
-    const onDismiss = vi.fn();
-    const host = mountMenu(onDismiss, true);
-    await vi.waitFor(() => expect(activityLines(host)).toHaveLength(1));
-
-    host.querySelector<HTMLButtonElement>("button")?.click();
-    await vi.waitFor(() => expect(host.textContent).toContain("Start here as well?"));
-    expect(pomodoro.startScheduledSession).not.toHaveBeenCalled();
-    expect(activityLines(host)).toEqual(["Laptop is focusing on Write"]);
-
-    const cancel = [...host.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent.includes("Cancel"));
-    cancel?.click();
-    await vi.waitFor(() => expect(host.textContent).not.toContain("Start here as well?"));
-
-    host.querySelector<HTMLButtonElement>("button")?.click();
-    await vi.waitFor(() => expect(host.textContent).toContain("Start anyway"));
-    const startAnyway = [...host.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent.includes("Start anyway"));
-    startAnyway?.click();
-    expect(pomodoro.startScheduledSession).toHaveBeenCalledOnce();
-    await vi.waitFor(() => expect(onDismiss).toHaveBeenCalledOnce());
   });
 
   it("uses the shared Pomodoro actions in touch presentation", () => {
@@ -180,20 +155,5 @@ describe("PomodoroMenuContent", () => {
     actions.item(0).click();
     expect(pomodoro.pause).toHaveBeenCalledOnce();
     expect(onDismiss).toHaveBeenCalledOnce();
-  });
-
-  it("waits for native admission before dismissing an explicit-start menu", async () => {
-    pomodoro.isActive = false;
-    let accept: (() => void) | undefined;
-    pomodoro.startScheduledSession.mockImplementationOnce(() => new Promise<void>((resolve) => { accept = resolve; }));
-    target = document.createElement("div");
-    document.body.append(target);
-    const onDismiss = vi.fn();
-    component = mount(PomodoroMenuContent, { target, props: { scheduledStart: true, onDismiss } });
-    target.querySelector<HTMLButtonElement>("button")?.click();
-    expect(pomodoro.startScheduledSession).toHaveBeenCalledOnce();
-    expect(onDismiss).not.toHaveBeenCalled();
-    accept?.();
-    await vi.waitFor(() => expect(onDismiss).toHaveBeenCalledOnce());
   });
 });

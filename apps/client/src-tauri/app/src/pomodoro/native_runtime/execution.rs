@@ -100,7 +100,7 @@ impl Owner {
             .await
             .map_err(|error| format!("Commit native Focus action: {error}"))?;
         self.next_boundary_ms = calendar.next_boundary_ms;
-        self.calendar_commitment = calendar_commitment;
+        self.note_calendar_commitment(calendar_commitment);
         self.publish_committed(snapshot.clone(), now).await?;
         Ok(snapshot)
     }
@@ -191,7 +191,7 @@ impl Owner {
             .await
             .map_err(|error| format!("Commit native Focus observation: {error}"))?;
         self.next_boundary_ms = calendar.next_boundary_ms;
-        self.calendar_commitment = calendar_commitment;
+        self.note_calendar_commitment(calendar_commitment);
         self.publish_committed(snapshot, now).await
     }
 

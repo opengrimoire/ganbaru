@@ -85,6 +85,6 @@
   data-mobile-pomodoro-menu
 >
   <div use:scrollEdgeFadeAction class="surface-floating-body min-h-0 overflow-y-auto">
-    <PomodoroMenuSurface scheduledStart onDismiss={onClose} />
+    <PomodoroMenuSurface onDismiss={onClose} />
   </div>
 </div>

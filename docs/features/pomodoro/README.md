@@ -40,7 +40,7 @@ Detailed logic lives in [Pomodoro algorithms](../../algorithms/pomodoro/README.m
 
 ## Run lifecycle
 
-A run starts automatically on desktop when a Pomodoro-enabled Calendar event is due and fresh local input activity is observed, and explicitly on Android from the Focus menu's "Start scheduled session" while such an event is due; the desktop Focus menu offers no explicit start. Android never starts a run from a Calendar alarm. Each run records one configuration snapshot so later preference edits do not rewrite active or historical runs.
+A run starts automatically when a Pomodoro-enabled Calendar event is due: on desktop once fresh local input activity is observed, and on Android while the app is in the foreground. The Focus menu offers no explicit start, only pause and resume. Android never starts a run from a Calendar alarm while the app is in the background. Each run records one configuration snapshot so later preference edits do not rewrite active or historical runs.
 
 Every device runs Focus on its own. Closed runs replicate, so Calendar history shows sessions from every device, and the Focus menu shows what other devices are focusing on. Automatic admission passes over an event another device is focusing on, and starting one explicitly first asks for confirmation that names that device and event.
 

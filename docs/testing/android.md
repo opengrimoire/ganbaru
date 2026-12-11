@@ -56,7 +56,7 @@ The rule under test: Calendar alarms are reminders, and only committed native ex
 - Calendar test notification and channel behavior.
 - Event edits cancel and rebuild native deliveries.
 - A due commitment while the Activity is absent or the PC is off produces a reminder and no run or focus history.
-- A late explicit start records its actual start, not the Calendar boundary.
+- A due event starts on its own while the app is in the foreground. Opening the app after the event began starts it then and records that actual start, not the Calendar boundary.
 - Phase deadlines, missed break returns, and repeated recovery create no extra focus phases. A late alarm for a closed phase never replaces a newer phase's ongoing notification.
 - A delayed Guardian phase publication is rejected after the run stops or the vault is replaced, including after process death and in a minified release build.
 - Changing notification language never supplies execution state or recovers a run from notification storage.

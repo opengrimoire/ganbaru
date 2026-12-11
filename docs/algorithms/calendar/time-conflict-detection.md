@@ -16,7 +16,7 @@ At the current instant:
 
 A missing creation identity sorts as the empty string. Rhythm settings, containing another event, and recent interruption confer no priority. Candidate input order does not change the result.
 
-The scheduler wakes at event boundaries and on Calendar or lifecycle changes. Desktop automatic admission also requires fresh local activity; Android only schedules reminders and requires an explicit start. See [Focus authority and evidence](../pomodoro/focus-authority.md).
+The scheduler wakes at event boundaries and on Calendar or lifecycle changes. Automatic admission also requires presence: fresh local input on desktop, and the app in the foreground on Android, where alarms are only reminders. See [Focus authority and evidence](../pomodoro/focus-authority.md).
 
 ## Timeline projection
 

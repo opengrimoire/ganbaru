@@ -48,12 +48,12 @@ When permission, channel settings, or exact-alarm access block delivery, the eve
 
 The execution model is owned by [Pomodoro](../../features/pomodoro/README.md) and [Focus authority](../../algorithms/pomodoro/focus-authority.md). Android-specific rules:
 
-- An explicitly started run owns a special-use foreground service with a silent ongoing progress notification.
+- A running session owns a special-use foreground service with a silent ongoing progress notification.
 - Native state describes only the currently accepted phase. Its alarm delivers a boundary reminder and ends the projection; it never advances to later phases while the WebView is absent.
 - The Rust Focus owner publishes and revokes phase projections. The WebView cannot publish or cancel them and supplies only localized copy, which is never recovery evidence.
 - Opening the app runs `ganbaru-pomodoro` recovery against committed SQLite state. Notification projections cannot create a run or phases.
 - A device-local delivery receipt suppresses repeated alerts. It is presentation state, never execution evidence.
-- Calendar commitment reminders are separate. A due event while the Activity is absent creates no run, focus minutes, or phase-dependent blocking; the user starts it from the explicit **Start scheduled session** action.
+- Calendar commitment reminders are separate. A due event while the Activity is absent creates no run, focus minutes, or phase-dependent blocking; the run starts on its own when the app comes to the foreground.
 
 Manufacturer task cleaners can still override standard behavior. The app offers truthful autostart and battery-setting guidance without claiming it can grant those controls.
 

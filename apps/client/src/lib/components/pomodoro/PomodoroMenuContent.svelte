@@ -19,13 +19,11 @@
   import { getMusicPlayer } from "$lib/stores/music-player.svelte";
   import { getPomodoro } from "$lib/stores/pomodoro.svelte";
 
+  /** Due Calendar sessions start on their own on every platform, so the menu only controls a run. */
   let {
-    scheduledStart = false,
     onDismiss,
     onOpenMusic,
   }: {
-    /** Whether the menu offers an explicit start of a due Calendar session; desktop starts due sessions on its own, Android cannot. */
-    scheduledStart?: boolean;
     onDismiss: () => void;
     /** Opens Music; the menu offers its playback controls only when given. */
     onOpenMusic?: () => void;
@@ -34,10 +32,7 @@
   const pomodoro = getPomodoro();
   const musicPlayer = getMusicPlayer();
   const { t } = getLocalization();
-  let starting = $state(false);
-  let startMessage = $state("");
   let otherActivity = $state<FocusOtherDeviceActivity[]>([]);
-  let confirmingStart = $state(false);
   const activityLines = $derived(focusActivityLines(t, otherActivity));
   const MENU_ICON_SIZE = 14;
   const MENU_ICON_STROKE_WIDTH = 1.5;
@@ -137,33 +132,6 @@
       stopListening?.();
     };
   });
-
-  /** An explicit start while another device is focusing asks for confirmation first. */
-  function requestScheduledStart(): void {
-    if (otherActivity.length > 0 && !confirmingStart) {
-      confirmingStart = true;
-      return;
-    }
-    confirmingStart = false;
-    void startScheduledSession();
-  }
-
-  /** Start an eligible commitment only after native persistence acknowledges it. */
-  async function startScheduledSession(): Promise<void> {
-    if (starting) return;
-    starting = true;
-    startMessage = "";
-    try {
-      await pomodoro.startScheduledSession();
-      onDismiss();
-    } catch (error) {
-      console.warn("Failed to accept scheduled focus session:", error);
-      startMessage = typeof error === "object" && error !== null && "code" in error && error.code === "ineligible_commitment"
-        ? t("pomodoroNotification.noCommitmentDue") : t("pomodoroNotification.startFailed");
-    } finally {
-      starting = false;
-    }
-  }
 </script>
 
 {#if isActive}
@@ -181,29 +149,6 @@
 {#each activityLines as line, index (index)}
   <p class="px-2 py-1.5 text-panel-detail text-muted-foreground" data-focus-activity>{line}</p>
 {/each}
-
-{#if scheduledStart && !isActive}
-  {#if confirmingStart}
-    <p class="px-2 py-1.5 text-panel-detail text-foreground" role="status">
-      {t("pomodoroNotification.startElsewhereQuestion")}
-    </p>
-    <button type="button" disabled={starting} onclick={requestScheduledStart} class={MENU_ITEM_CLASS}>
-      <span>{t("pomodoroNotification.startAnyway")}</span>
-      <PlayIcon class="shrink-0 opacity-70" size={MENU_ICON_SIZE} strokeWidth={MENU_ICON_STROKE_WIDTH} />
-    </button>
-    <button type="button" onclick={() => { confirmingStart = false; }} class={MENU_ITEM_CLASS}>
-      <span>{t("pomodoroNotification.cancelStart")}</span>
-    </button>
-  {:else}
-    <button type="button" disabled={starting} onclick={requestScheduledStart} class={MENU_ITEM_CLASS}>
-      <span>{t("pomodoroNotification.startScheduledSession")}</span>
-      <PlayIcon class="shrink-0 opacity-70" size={MENU_ICON_SIZE} strokeWidth={MENU_ICON_STROKE_WIDTH} />
-    </button>
-  {/if}
-  {#if startMessage}
-    <p class="px-2 py-1.5 text-panel-detail text-muted-foreground" role="status">{startMessage}</p>
-  {/if}
-{/if}
 
 <button
   type="button"

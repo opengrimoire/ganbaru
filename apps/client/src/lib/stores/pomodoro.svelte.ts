@@ -155,7 +155,6 @@ export function getPomodoro() {
       });
     },
     /** Native Calendar resolves configuration; editor drafts cannot become execution input. */
-    async startScheduledSession() { await command({ kind: "start_scheduled", occurrenceId: null }); },
     setActiveIdleThresholdMinutes(minutes: number) { dispatch({ kind: "set_idle_timeout", minutes }); },
     async stopSession() { await command({ kind: "stop" }); },
     pause() { dispatch({ kind: "pause" }); },

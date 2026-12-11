@@ -444,6 +444,8 @@ pub(crate) fn setup(app: &tauri::AppHandle) {
                     if changed.is_err() { break; }
                     let observation = *foreground_receiver.borrow_and_update();
                     owner.foreground = observation.foreground;
+                    // Returning to the application is presence on Android, so a due event starts at once.
+                    if observation.foreground { owner.next_activity_ms = 0; }
                     if let Err(error) = owner.observe(FocusObservation::ForegroundChanged { foreground: observation.foreground }, observation.observed_at_ms).await { owner.record_failure(error); }
                 }
                 _ = invalidation.notified() => {
@@ -1170,6 +1172,15 @@ impl Owner {
             .foreground
             .borrow()
             .foreground;
+    }
+
+    /// Record whether Calendar holds a current commitment. One that just became current
+    /// is probed for automatic admission on the next tick instead of after the retry interval.
+    fn note_calendar_commitment(&mut self, present: bool) {
+        if present && !self.calendar_commitment {
+            self.next_activity_ms = 0;
+        }
+        self.calendar_commitment = present;
     }
 
     fn freeze_requested(&self) -> bool {

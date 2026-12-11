@@ -11,9 +11,9 @@ A timer measures an accepted interval; it does not prove productive work. Calend
 ## Admission
 
 - Desktop automatic starts require an eligible Calendar event and a new native activity observation showing input at or after the event boundary and no older than 15 seconds. Missing, malformed, future, or stale observations cannot authorize execution. While a due commitment waits for activity, the owner rechecks every 15 seconds. Manual start remains available when the source is unavailable.
-- Android starts only through explicit user action. Calendar alarms carry reminder data only, never a run ID, phase plan, or running flag. Permission denial never starts a session.
+- Android starts an eligible Calendar event automatically while the app is in the foreground, which is its presence evidence; a due event while the app is in the background starts when the app opens. Calendar alarms carry reminder data only, never a run ID, phase plan, or running flag. Permission denial never starts a session.
 - A run publishes running state only after its initial write commits. A failed write leaves no executing timer. A late start uses its actual acceptance time.
-- Desktop automatic admission skips an occurrence that a fresh activity row of another device is focusing on. An explicit start is never filtered; the UI names the other device and its event and asks for confirmation first. Replicated rows never start, stop, or change a run on this device.
+- Automatic admission skips an occurrence that a fresh activity row of another device is focusing on, and the Focus menu names that device and its event. Replicated rows never start, stop, or change a run on this device.
 - A finished break waiting for return is not an accepted phase. Waiting for any duration cannot start focus; the user must accept the return ("Ready to return").
 
 Rationale: without these rules, a phone alarm or a desktop that was off at event start could fabricate focus history and drive the distraction blocker or Music as if the user were working.

@@ -839,15 +839,17 @@
 
       <div class={mobileShell ? "relative min-h-0 flex-1 overflow-hidden px-3 pt-2 pb-4" : "relative min-h-0 flex-1 overflow-hidden px-3 pt-1.5 pb-3"} style:padding-inline={!mobileShell && canvasW >= 640 ? "1rem" : undefined}>
         <!-- The composer, in the color and background new notes start with: the default ones, or the selected tag's. -->
-        <span
-          data-cursor="quick-notes-composer"
-          class={cn("relative isolate mx-auto mb-4 flex min-h-12 items-center overflow-hidden rounded-xl px-4 text-left text-sm", mobileShell ? "w-full" : "w-2/3")}
-          style:background-color={composerColors.bg}
-          style:color={composerColors.text}
-        >
-          {#if composerBackground}<QuickNoteBackgroundArt design={composerBackground} colors={composerColors} />{/if}
-          {mobileShell ? t("quickNotes.takeNote") : t("quickNotes.takeNoteWithShortcut", formatShortcut("Mod + N"))}
-        </span>
+        {#if !mobileShell}
+          <span
+            data-cursor="quick-notes-composer"
+            class="relative isolate mx-auto mb-4 flex min-h-12 w-2/3 items-center overflow-hidden rounded-xl px-4 text-left text-sm"
+            style:background-color={composerColors.bg}
+            style:color={composerColors.text}
+          >
+            {#if composerBackground}<QuickNoteBackgroundArt design={composerBackground} colors={composerColors} />{/if}
+            {t("quickNotes.takeNoteWithShortcut", formatShortcut("Mod + N"))}
+          </span>
+        {/if}
 
         <!-- The notes in their masonry, carried under the Pinned and Others headings as the pin glides. -->
         <div class="relative w-full" bind:clientWidth={masonryWidth} style:height={`${masonryHeight}px`}>
@@ -906,6 +908,17 @@
           <div bind:this={othersHeadingSample} class="pt-5 pb-2"><h3 class={HEADING_CLASS}>{t("quickNotes.others")}</h3></div>
         </div>
       </div>
+
+      {#if mobileShell && selection.bar < 1}
+        <!-- The phone + button that creates a note, as Calendar's creates an event, fading out as the selection bar takes the bottom. -->
+        <span
+          data-cursor="quick-notes-composer"
+          class="absolute bottom-4 right-4 z-20 flex min-h-14 min-w-14 items-center justify-center rounded-2xl bg-primary text-primary-foreground shadow-floating"
+          style:opacity={selection.bar > 0 ? 1 - selection.bar : undefined}
+        >
+          <Plus size={25} strokeWidth={2} aria-hidden="true" />
+        </span>
+      {/if}
 
       {#if mobileShell && selection.bar > 0}
         <!-- The selection bar a touch hold brings up within thumb reach, with the one note selected, rising into place as the panel moves it. -->

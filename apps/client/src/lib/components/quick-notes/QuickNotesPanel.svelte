@@ -7,6 +7,7 @@
   import LoaderCircle from "@lucide/svelte/icons/loader-circle";
   import Pin from "@lucide/svelte/icons/pin";
   import PinOff from "@lucide/svelte/icons/pin-off";
+  import Plus from "@lucide/svelte/icons/plus";
   import RotateCcw from "@lucide/svelte/icons/rotate-ccw";
   import Search from "@lucide/svelte/icons/search";
   import Trash2 from "@lucide/svelte/icons/trash";
@@ -158,6 +159,8 @@
   /** The note whose color, background, and tag the selection bar's pickers show checked. */
   const selectionAnchor = $derived(selectedNotes[0] ?? null);
   const selectionShown = $derived(selectedNotes.length > 0);
+  /** The phone + button, shown in the notes view while no selection bar takes the bottom; the undo toast sits above it. */
+  const createButtonShown = $derived(mobileLayout && renderedCollection === "active" && !selectionShown);
   const selectionPinned = $derived(selectedNotes.every((note) => note.pinned));
   const everythingSelected = $derived(nextCursor === null && notes.length > 0 && selectedNotes.length === notes.length);
   const selectionBarButton = $derived(mobileLayout
@@ -1014,15 +1017,15 @@
 
   <!-- The list shows no edge fade on any platform, so the mobile shell leaves it alone. -->
   <div data-quick-notes-scroll data-mobile-scroll-fade-off use:scrollOverflowAction class={mobileLayout ? "min-h-0 flex-1 overscroll-contain overflow-y-auto px-3 pb-20 pt-2" : "min-h-0 flex-1 overflow-y-auto scroll-gutter-px-3 pb-3 pt-1.5 sm:scroll-gutter-px-4"} aria-busy={loading}>
-    {#if renderedCollection === "active"}
+    {#if renderedCollection === "active" && !mobileLayout}
       <button
         type="button"
-        class={`relative isolate mx-auto mb-4 flex min-h-12 items-center overflow-hidden rounded-xl px-4 text-left text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${mobileLayout ? "w-full" : "w-2/3"}`}
+        class="relative isolate mx-auto mb-4 flex min-h-12 w-2/3 items-center overflow-hidden rounded-xl px-4 text-left text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         style="background-color: {creationColors.bg}; color: {creationColors.text};"
         onclick={() => { editorNote = null; }}
       >
         {#if creationBackground}<QuickNoteBackgroundArt design={creationBackground} colors={creationColors} />{/if}
-        {mobileLayout ? t("quickNotes.takeNote") : t("quickNotes.takeNoteWithShortcut", formatShortcut("Mod + N"))}
+        {t("quickNotes.takeNoteWithShortcut", formatShortcut("Mod + N"))}
       </button>
     {:else if renderedCollection === "trash"}
       <div class="mb-3 flex items-center gap-2 rounded-lg bg-muted/45 px-3 py-2">
@@ -1058,7 +1061,18 @@
     The selection bar and the undo toast share one slot within thumb reach at the bottom: whichever appears takes the
     other's place instead of stacking, and a toast hidden by a selection returns when the selection ends.
   -->
-  <div class={cn("pointer-events-none absolute inset-x-3 z-10 grid items-end justify-items-center", "bottom-3")}>
+  <!-- Phones create notes with a floating + button, as Calendar creates events; a selection takes its place. -->
+  {#if createButtonShown}
+    <button
+      type="button"
+      aria-label={t("quickNotes.newNote")}
+      onclick={() => { editorNote = null; }}
+      class="absolute bottom-4 right-4 z-20 flex min-h-14 min-w-14 items-center justify-center rounded-2xl bg-primary text-primary-foreground shadow-floating active:opacity-85"
+    >
+      <Plus size={25} strokeWidth={2} aria-hidden="true" />
+    </button>
+  {/if}
+  <div class={cn("pointer-events-none absolute inset-x-3 z-10 grid items-end justify-items-center", createButtonShown ? "bottom-22" : "bottom-3")}>
     {#if selectionAnchor}
       {@const count = selectedNotes.length}
       <div

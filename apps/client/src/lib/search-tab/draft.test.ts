@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import type { SearchResult } from "$lib/api/navigation-search";
 import {
   answerDraftSearch,
-  browseRows,
   completeDraftQuery,
   draftCompletion,
   failDraftSearch,
@@ -13,7 +12,7 @@ import {
   placeRow,
   refreshDraftSearch,
   setDraftQuery,
-  SEARCH_DRAFT_RECENT_LIMIT,
+  tabRows,
   type SearchDraftState,
   type SearchDraftStep,
   type SearchTabRow,
@@ -148,16 +147,12 @@ describe("inline completion", () => {
 });
 
 describe("search draft rows before typing", () => {
-  it("lists recent places first, then open tabs", () => {
-    const rows = browseRows([result("page", "n1")], ["t1"]);
-    expect(rows).toEqual([placeRow(result("page", "n1")), { type: "tab", key: "tab:t1", tabId: "t1" }]);
+  it("lists the open tabs it is given, in order", () => {
+    expect(tabRows(["t1", "t2"]).map((row) => row.key)).toEqual(["tab:t1", "tab:t2"]);
   });
 
-  it("caps the recent places so the open tabs stay within reach", () => {
-    const recent = Array.from({ length: SEARCH_DRAFT_RECENT_LIMIT + 3 }, (_, index) => result("page", `n${index}`));
-    const rows = browseRows(recent, ["t1"]);
-    expect(rows).toHaveLength(SEARCH_DRAFT_RECENT_LIMIT + 1);
-    expect(rows.at(-1)?.key).toBe("tab:t1");
+  it("lists nothing when no tabs are given", () => {
+    expect(tabRows([])).toEqual([]);
   });
 });
 

@@ -53,7 +53,7 @@ function search(state: SearchDraftState, changes: Partial<SearchDraftState>): Se
   return { state: { ...next, pending: request, queuedPick: null, lastToken: request.token }, request };
 }
 
-/** A new draft, searching for the places shown before anything is typed. */
+/** A new draft with nothing typed yet. */
 export function openSearchDraft(): SearchDraftStep {
   return search({
     query: "",
@@ -191,18 +191,12 @@ export function highlightSegments(title: string, ranges: readonly (readonly [num
   return segments;
 }
 
-/** How many recent places lead the rows before anything is typed. */
-export const SEARCH_DRAFT_RECENT_LIMIT = 8;
-
 /**
- * The rows shown before anything is typed: the most used places, then the open tabs `tabIds` names, for when the strip
- * has no room to show every tab.
+ * The rows shown before anything is typed: none, unless the strip has no room to show every tab, when they are the open
+ * tabs `tabIds` names.
  */
-export function browseRows(recent: readonly SearchResult[], tabIds: readonly string[] = []): SearchTabRow[] {
-  return [
-    ...recent.slice(0, SEARCH_DRAFT_RECENT_LIMIT).map(placeRow),
-    ...tabIds.map((tabId): SearchTabRow => ({ type: "tab", key: `tab:${tabId}`, tabId })),
-  ];
+export function tabRows(tabIds: readonly string[]): SearchTabRow[] {
+  return tabIds.map((tabId): SearchTabRow => ({ type: "tab", key: `tab:${tabId}`, tabId }));
 }
 
 /** A row for a search result. */

@@ -29,7 +29,7 @@ export const titleBar = {
   },
   search: {
     label: "Search tab",
-    placeholder: "Search or go to a place",
+    placeholder: "Search",
     results: "Places",
     noResults: "Nothing matches",
     searchFailed: "Could not search.",

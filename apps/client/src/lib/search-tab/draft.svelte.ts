@@ -1,8 +1,7 @@
 import type { SearchPlaceWeight, SearchResult, SearchResults, SearchQuery } from "$lib/api/navigation-search";
 import {
   answerDraftSearch,
-  browseRows,
-  completeDraftQuery,
+    completeDraftQuery,
   draftCompletion,
   failDraftSearch,
   moveDraftHighlight,
@@ -13,6 +12,7 @@ import {
   retryDraftSearch,
   setDraftHighlight,
   setDraftQuery,
+  tabRows,
   type SearchDraftRequest,
   type SearchDraftState,
   type SearchDraftStep,
@@ -67,16 +67,17 @@ export class SearchDraftController {
   }
 
   async #search(request: SearchDraftRequest): Promise<void> {
+    if (request.query.trim() === "") {
+      this.#apply(answerDraftSearch(this.state, request.token, tabRows(this.#host.listedTabIds())));
+      return;
+    }
     try {
       const answer = await this.#host.search({
         query: request.query,
         boosts: this.#host.boosts(request.query),
         limit: SEARCH_DRAFT_RESULT_LIMIT,
       });
-      const rows = request.query.trim() === ""
-        ? browseRows(answer.results, this.#host.listedTabIds())
-        : answer.results.map(placeRow);
-      this.#apply(answerDraftSearch(this.state, request.token, rows));
+      this.#apply(answerDraftSearch(this.state, request.token, answer.results.map(placeRow)));
     } catch (error) {
       this.#apply(failDraftSearch(this.state, request.token, error));
     }

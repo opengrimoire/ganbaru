@@ -142,7 +142,7 @@
   const opening = $derived(controller.opening);
   const completion = $derived(composing || overflowing ? "" : controller.completion);
   const browsing = $derived(draft.query.trim() === "");
-  /** Nothing to list before typing in a vault with no history, so no empty list hangs under the field. */
+  /** Nothing to list before typing, unless the strip hides tabs, so no empty list hangs under the field. */
   const emptyList = $derived(
     browsing && draft.answered && !draft.failure && draft.rows.length === 0 && opening.type === "idle",
   );
@@ -314,6 +314,7 @@
   onwheel={(event) => event.stopPropagation()}
   onfocusin={() => (focused = true)}
   onfocusout={handleFocusOut}
+  onmousedown={(event) => { if (event.button === 2) dismiss(); }}
 >
   <Search size={ICON_SIZE} strokeWidth={ICON_STROKE_WIDTH} class="shrink-0 opacity-60" aria-hidden="true" />
   <div class="relative flex min-w-0 flex-1 items-center">

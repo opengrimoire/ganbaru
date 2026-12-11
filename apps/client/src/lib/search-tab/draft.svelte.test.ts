@@ -39,10 +39,18 @@ function fakeHost() {
 }
 
 describe("search draft controller", () => {
-  it("lists recent places before anything is typed, with boosts for the text", async () => {
+  it("lists nothing and searches nothing before anything is typed", () => {
+    const { host, searches } = fakeHost();
+    const draft = new SearchDraftController(host);
+    expect(searches).toHaveLength(0);
+    expect(draft.state).toMatchObject({ rows: [], answered: true, pending: null });
+  });
+
+  it("searches what is typed, with boosts for the text", async () => {
     const { host, searches, answer } = fakeHost();
     const draft = new SearchDraftController(host);
-    expect(searches[0]?.request).toMatchObject({ query: "", boosts: [{ key: "page:n1", weight: 3 }] });
+    draft.setQuery("n");
+    expect(searches[0]?.request).toMatchObject({ query: "n", boosts: [{ key: "page:n1", weight: 3 }] });
     await answer(0, [result("page", "n1")]);
     expect(draft.state.rows.map((row) => row.key)).toEqual(["page:n1"]);
   });
@@ -50,6 +58,7 @@ describe("search draft controller", () => {
   it("types digits instead of picking rows", async () => {
     const { host, answer } = fakeHost();
     const draft = new SearchDraftController(host);
+    draft.setQuery("n");
     await answer(0, [result("page", "n1")]);
     expect(draft.handleKey({ key: "1", ...NO_MODIFIERS }, FIELD)).toBe(false);
     expect(host.open).not.toHaveBeenCalled();
@@ -59,7 +68,7 @@ describe("search draft controller", () => {
     const { host, answer, settleOpen } = fakeHost();
     const draft = new SearchDraftController(host);
     draft.setQuery("n");
-    await answer(1, [result("page", "n1"), result("page", "n2")]);
+    await answer(0, [result("page", "n1"), result("page", "n2")]);
     draft.handleKey({ key: "ArrowDown", ...NO_MODIFIERS }, FIELD);
     expect(draft.handleKey({ key: "Enter", ...NO_MODIFIERS }, FIELD)).toBe(true);
     expect(host.open).toHaveBeenCalledWith(result("page", "n2"), "n", expect.any(Function));
@@ -74,11 +83,11 @@ describe("search draft controller", () => {
     const { host, searches, answer } = fakeHost();
     const draft = new SearchDraftController(host);
     draft.setQuery("pla");
-    await answer(1, [result("view", "v1", "Planning")]);
+    await answer(0, [result("view", "v1", "Planning")]);
     expect(draft.completion).toBe("nning");
     expect(draft.handleKey({ key: "Tab", ...NO_MODIFIERS }, FIELD)).toBe(true);
     expect(draft.state.query).toBe("planning");
-    expect(searches[2]?.request).toMatchObject({ query: "planning" });
+    expect(searches[1]?.request).toMatchObject({ query: "planning" });
     expect(draft.completion).toBe("");
     expect(draft.handleKey({ key: "Tab", ...NO_MODIFIERS }, FIELD)).toBe(true);
     expect(draft.state.query).toBe("planning");
@@ -87,17 +96,17 @@ describe("search draft controller", () => {
   it("picks from the text just typed when Enter comes before its answer", async () => {
     const { host, answer } = fakeHost();
     const draft = new SearchDraftController(host);
-    await answer(0, [result("page", "recent")]);
     draft.setQuery("road");
     expect(draft.handleKey({ key: "Enter", ...NO_MODIFIERS }, FIELD)).toBe(true);
     expect(host.open).not.toHaveBeenCalled();
-    await answer(1, [result("page", "roadmap")]);
+    await answer(0, [result("page", "roadmap")]);
     expect(host.open).toHaveBeenCalledWith(result("page", "roadmap"), "road", expect.any(Function));
   });
 
   it("keeps a place that failed to open, and opens it again on retry", async () => {
     const { host, answer, settleOpen } = fakeHost();
     const draft = new SearchDraftController(host);
+    draft.setQuery("n");
     await answer(0, [result("page", "n1")]);
     draft.pick(0);
     await settleOpen(new Error("no access"));
@@ -110,6 +119,7 @@ describe("search draft controller", () => {
   it("tells a place still opening that it no longer counts once disposed, and takes nothing more", async () => {
     const { host, answer, settleOpen } = fakeHost();
     const draft = new SearchDraftController(host);
+    draft.setQuery("n");
     await answer(0, [result("page", "n1")]);
     draft.pick(0);
     const isCurrent = host.open.mock.calls[0]?.[2];
@@ -120,21 +130,19 @@ describe("search draft controller", () => {
     expect(host.close).not.toHaveBeenCalled();
   });
 
-  it("switches to an open tab listed before anything is typed", async () => {
-    const { host, answer } = fakeHost();
+  it("switches to an open tab listed before anything is typed", () => {
+    const { host } = fakeHost();
     host.listedTabIds = () => ["t1"];
     const draft = new SearchDraftController(host);
-    await answer(0, []);
     draft.pick(0);
     expect(host.activateTab).toHaveBeenCalledWith("t1");
     expect(host.close).toHaveBeenCalledTimes(1);
     expect(host.open).not.toHaveBeenCalled();
   });
 
-  it("clears the text with Escape, then closes", async () => {
-    const { host, answer } = fakeHost();
+  it("clears the text with Escape, then closes", () => {
+    const { host } = fakeHost();
     const draft = new SearchDraftController(host);
-    await answer(0, []);
     draft.setQuery("x");
     draft.handleKey({ key: "Escape", ...NO_MODIFIERS }, FIELD);
     expect(draft.state.query).toBe("");

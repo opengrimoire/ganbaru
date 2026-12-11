@@ -238,7 +238,7 @@
 >
   <div class="flex h-9 min-w-0 flex-1 items-center rounded-full bg-accent/55" data-mobile-address>
     {#if editing && SearchFieldSurface && address}
-      <SearchFieldSurface focusRequest={address.focusRequest} listOpenTabs />
+      <SearchFieldSurface focusRequest={address.focusRequest} listOpenTabs={false} />
     {:else if editing && searchFieldFailure}
       <Notice class="min-w-0 flex-1 px-3 text-xs" message={searchFieldFailure} onRetry={onRetrySearchField} />
     {:else}

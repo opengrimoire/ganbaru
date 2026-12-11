@@ -971,6 +971,7 @@
         bind:this={tabElements[tab.id]}
         data-tab-id={tab.id}
         data-active={active ? "" : undefined}
+        data-bare={!active && !moving && !partner && !hovered && side === null ? "" : undefined}
         class={cn(
           "titlebar-tab relative z-1 flex items-center rounded-md text-sm font-medium",
           iconOnly && !address && "titlebar-tab-compact",
@@ -1175,6 +1176,19 @@
     .titlebar-tab-button {
       padding-right: 0;
     }
+  }
+
+  /* A faint line between two unhighlighted tabs, as browsers draw, so the strip reads as separate tabs. */
+  .titlebar-tab[data-bare] + .titlebar-tab[data-bare]::before {
+    content: "";
+    position: absolute;
+    top: 50%;
+    left: -1.5px;
+    width: 1px;
+    height: 1rem;
+    translate: 0 -50%;
+    background: color-mix(in oklab, var(--sidebar-foreground) 20%, transparent);
+    pointer-events: none;
   }
 
   .titlebar-tab-close {

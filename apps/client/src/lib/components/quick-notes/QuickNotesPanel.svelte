@@ -947,7 +947,11 @@
     {/snippet}
     <div class={mobileLayout ? "flex min-w-0 flex-col gap-1" : "flex min-w-0 items-center gap-1"}>
       {#if !mobileLayout}{@render tagBar()}{/if}
-      <div class={mobileLayout ? "flex min-h-12 w-full min-w-0 items-center justify-center gap-1" : "ml-auto flex shrink-0 items-center gap-1"} role="group" aria-label={t("quickNotes.title")}>
+      <div class={mobileLayout ? "flex min-h-12 w-full min-w-0 items-center justify-end gap-1" : "ml-auto flex shrink-0 items-center gap-1"} role="group" aria-label={t("quickNotes.title")}>
+        <!-- Phones name the page at the start of the row, like the Music playlist launcher, with its buttons at the end. -->
+        {#if mobileLayout && !mobileSearching && !namingTag}
+          <h2 class="min-w-0 flex-1 truncate px-1 font-semibold">{t("quickNotes.title")}</h2>
+        {/if}
         {#if !namingTag && searchOpen}
           <div class={mobileLayout ? "relative min-w-0 flex-1" : "relative w-24 sm:w-48"}>
             <Search class={mobileLayout ? "pointer-events-none absolute left-3 top-1/2 size-5 -translate-y-1/2 text-muted-foreground" : "pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground"} strokeWidth={1.5} />

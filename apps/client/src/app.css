@@ -68,31 +68,28 @@
 @custom-variant dark (&:is(.dark *));
 
 /*
- * The Music progress bar: a rounded track with no thumb, filled with the primary color up to the playback position.
- * The transparent block borders keep a taller hit area around the thin track, which the content box paints.
+ * The Music progress bar: a track with semicircle ends and no thumb, filled with the primary color up to the playback
+ * position. The input keeps a taller hit area and the track pseudo-element paints the bar, so its radius is half its
+ * own height.
  */
 .music-seek-slider {
   --music-seek-hit-height: 0.875rem;
   --music-seek-track-height: 0.25rem;
   --music-seek-track-color: color-mix(in srgb, var(--foreground) 22%, transparent);
+  --music-seek-fill: linear-gradient(
+    to right,
+    var(--primary) 0%,
+    var(--primary) var(--music-seek-progress),
+    var(--music-seek-track-color) var(--music-seek-progress),
+    var(--music-seek-track-color) 100%
+  );
 
-  box-sizing: border-box;
   height: var(--music-seek-hit-height);
   padding: 0;
-  border-block: calc((var(--music-seek-hit-height) - var(--music-seek-track-height)) / 2) solid transparent;
-  border-inline: 0;
-  border-radius: 999px;
+  border: 0;
   appearance: none;
   cursor: pointer;
-  background:
-    linear-gradient(
-      to right,
-      var(--primary) 0%,
-      var(--primary) var(--music-seek-progress),
-      var(--music-seek-track-color) var(--music-seek-progress),
-      var(--music-seek-track-color) 100%
-    )
-    content-box;
+  background: transparent;
 }
 
 .music-seek-slider:disabled {
@@ -101,7 +98,8 @@
 
 .music-seek-slider::-webkit-slider-runnable-track {
   height: var(--music-seek-track-height);
-  background: transparent;
+  border-radius: calc(var(--music-seek-track-height) / 2);
+  background: var(--music-seek-fill);
 }
 
 /* A zero-width thumb maps the value across the whole track, so the fill meets the position exactly. */
@@ -113,9 +111,13 @@
   background: transparent;
 }
 
-.music-seek-slider::-moz-range-track,
-.music-seek-slider::-moz-range-progress {
+.music-seek-slider::-moz-range-track {
   height: var(--music-seek-track-height);
+  border-radius: calc(var(--music-seek-track-height) / 2);
+  background: var(--music-seek-fill);
+}
+
+.music-seek-slider::-moz-range-progress {
   background: transparent;
 }
 

@@ -42,7 +42,7 @@
   const mobileBackStack = getMobileBackStack();
   const leading = getMobileTopBarLeading();
   const chromeButtonClass = "group flex h-full w-(--mobile-chrome-column) shrink-0 items-center justify-center text-muted-foreground transition-colors disabled:opacity-40";
-  const chromeIconClass = "grid size-(--mobile-chrome-highlight) place-items-center rounded-full transition-colors group-active:bg-accent/70";
+  const chromeIconClass = "grid size-9 place-items-center rounded-full bg-accent/55 transition-colors group-active:bg-accent/70";
 
   /**
    * Whether the address shows the search field. It opens when the person taps the address or a new tab asks for it,

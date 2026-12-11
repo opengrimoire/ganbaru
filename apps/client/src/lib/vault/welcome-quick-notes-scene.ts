@@ -10,28 +10,23 @@
  * the journal entries and gives the composer the Journal tag's color and background, so "Take a note" now starts a
  * journal entry in them. Today's date is typed as its title and a voice recording added from the recorder, and it takes
  * the first place among the journal entries. The panel then closes back to the Calendar: by the Quick notes button
- * again with a pointer, and by a swipe down on its grabber on a phone.
+ * again with a pointer, and on a phone by the bottom bar's Calendar, which leaves the Quick notes page.
  */
 
 import type { EventColor } from "$lib/calendar/types";
 import { QUICK_NOTE_DEFAULT_TAGS, type QuickNoteDefaultTagKey } from "$lib/quick-notes/default-tags";
 import type { QuickNoteBackground } from "$lib/quick-notes/types";
-import { BOTTOM_SHEET_SETTLE_EASING, BOTTOM_SHEET_SETTLE_MS } from "$lib/mobile/bottom-sheet";
-import { cubicBezierProgress } from "$lib/utils/cubic-bezier";
 import { TOUCH_LONG_PRESS_MS } from "$lib/utils/touch-hold";
 import {
   cursorClick,
   cursorKeyboard,
   cursorRest,
   cursorRise,
-  cursorSwipes,
   WELCOME_CURSOR_HIDDEN_AFTER_MS,
   WELCOME_CURSOR_REST_MS,
   WELCOME_CURSOR_TRAVEL_MS,
-  WELCOME_TOUCH_SWIPE_GRIP_MS,
   type WelcomeCursorScript,
   type WelcomeCursorStop,
-  type WelcomeSwipeDrag,
 } from "./welcome-cursor";
 import { easeInOutCubic, FILM_TAP_MS, filmCaretOn, filmSpan, filmTyped } from "./welcome-film";
 
@@ -395,7 +390,7 @@ export const QUICK_NOTES_BEATS = beatsFrom([
  * the groceries note once held for a long press and lifts a little after, and the selection bar's Pin pins it. The
  * editor's Tag button opens the tag sheet, and the bottom toolbar's add button opens the add sheet, whose drawing and
  * recording options open the drawing editor and the recorder. The back arrow closes the editor, and once everything is
- * written a finger presses on the sheet's grabber, drags the sheet down, and lets go, and the sheet slides away.
+ * written the bottom bar's Calendar closes the Quick notes page.
  */
 export const QUICK_NOTES_MOBILE_BEATS = beatsFrom([
   ["openTap", 900],
@@ -422,9 +417,8 @@ export const QUICK_NOTES_MOBILE_BEATS = beatsFrom([
   ["recordTap", 800],
   ["stopTap", QUICK_NOTES_RECORDING_MS],
   ["journalCloseTap", 800],
-  ["swipePress", 2500],
-  ["swipeLift", 400],
-  ["end", 1300],
+  ["panelCloseTap", 2800],
+  ["end", 1400],
 ] as const);
 
 /** The moments both shells share: opening the panel, pinning, writing the idea with its sketch, filtering, and writing the journal entry with its recording. */
@@ -449,6 +443,7 @@ export interface QuickNotesSceneBeats {
   recordTap: number;
   stopTap: number;
   journalCloseTap: number;
+  panelCloseTap: number;
   end: number;
 }
 
@@ -498,43 +493,15 @@ export function quickNotesSceneStill(mobile: boolean): number {
   );
 }
 
-/**
- * How far a phone's finger drags the sheet down by its grabber before it lets go, as a fraction of the sheet's height.
- * The drag speeds up as it goes, as a flick does, so the sheet is still moving fast when let go and the release closes
- * it rather than settling it back.
- */
-export const QUICK_NOTES_SWIPE_REACH = 0.35;
-
-/** The drag of a phone's swipe that closes the sheet: it grips the grabber, pulls the sheet down, and lets go. */
-export const QUICK_NOTES_SWIPE_DRAG: WelcomeSwipeDrag = {
-  press: { start: M.swipePress, end: M.swipeLift },
-  move: { start: M.swipePress + WELCOME_TOUCH_SWIPE_GRIP_MS, end: M.swipeLift },
-};
-
-/** When the panel starts to close: on the Quick notes button's tap with a pointer, as the finger lets go on a phone. */
+/** When the panel closes: on the Quick notes button's tap with a pointer, on the bottom bar Calendar's tap on a phone. */
 export function quickNotesPanelClose(mobile: boolean): number {
-  return mobile ? M.swipeLift : B.panelCloseTap;
+  return quickNotesSceneBeats(mobile).panelCloseTap;
 }
 
-/**
- * How far a phone's sheet sits below its open place, as a fraction of its height, 1 while it is out of view: it slides
- * up from the bottom on the Quick notes button's tap, follows the finger down its swipe, and slides out once let go, as
- * the panel's sheet does, over the sheet's settle time and curve.
- */
-export function quickNotesSheetOffset(elapsed: number): number {
-  if (elapsed < M.openTap) return 1;
-  if (elapsed < M.swipePress) return 1 - cubicBezierProgress(BOTTOM_SHEET_SETTLE_EASING, filmSpan(elapsed, M.openTap, M.openTap + BOTTOM_SHEET_SETTLE_MS));
-  const { move } = QUICK_NOTES_SWIPE_DRAG;
-  const dragged = filmSpan(elapsed, move.start, move.end);
-  if (elapsed < move.end) return QUICK_NOTES_SWIPE_REACH * dragged * dragged;
-  const out = cubicBezierProgress(BOTTOM_SHEET_SETTLE_EASING, filmSpan(elapsed, move.end, move.end + BOTTOM_SHEET_SETTLE_MS));
-  return QUICK_NOTES_SWIPE_REACH + (1 - QUICK_NOTES_SWIPE_REACH) * out;
-}
-
-/** Whether the panel shows over the Calendar: from the Quick notes button's tap until it closes, or slides out of view on a phone. */
+/** Whether the panel shows over the Calendar: from the Quick notes button's tap until it closes. */
 export function quickNotesPanelShown(elapsed: number, mobile: boolean): boolean {
-  if (mobile) return quickNotesSheetOffset(elapsed) < 1;
-  return elapsed >= B.openTap && elapsed < B.panelCloseTap;
+  const beats = quickNotesSceneBeats(mobile);
+  return elapsed >= beats.openTap && elapsed < beats.panelCloseTap;
 }
 
 /**
@@ -721,13 +688,13 @@ export function quickNotesJournalInserted(elapsed: number, mobile: boolean): num
 /** How long the pointer or finger stays hidden after the still frame before it comes back to close the panel. */
 const QUICK_NOTES_STILL_AWAY_MS = 1000;
 
-/** The `data-cursor` names of the Calendar the scene starts and ends on, and of a phone's sheet grabber. */
+/** The `data-cursor` name of the Calendar the scene starts and ends on. */
 export const QUICK_NOTES_CALENDAR_TARGET = "quick-notes-calendar";
-export const QUICK_NOTES_SHEET_GRIP_TARGET = "quick-notes-sheet-grip";
 
-/** The `data-cursor` names of the Quick notes button in the desktop title bar and in a phone's top bar. */
+/** The `data-cursor` names of the Quick notes button in the desktop title bar and of a phone bottom bar's Quick notes and Calendar items. */
 export const QUICK_NOTES_TITLE_BUTTON_TARGET = "quick-notes-title-button";
 export const QUICK_NOTES_PHONE_BUTTON_TARGET = "phone-quick-notes";
+export const QUICK_NOTES_PHONE_CALENDAR_TARGET = "phone-quick-notes-calendar";
 
 /** The `data-cursor` name of the tag bar's filter: the filter tag's chip, or the count of hidden tags when it does not fit. */
 export const QUICK_NOTES_FILTER_TARGET = "quick-notes-filter";
@@ -803,19 +770,19 @@ function touchHold(key: QuickNotesSceneNote, start: number, lift: number, after?
 }
 
 /**
- * The phone's touch through its scene, at the phone's beats: it rests on the Calendar, taps the top bar's Quick notes
- * button, holds the groceries note to select it, and taps the selection bar's Pin. It taps "Take a note", drops out of
+ * The phone's touch through its scene, at the phone's beats: it rests on the Calendar, taps the bottom bar's Quick notes
+ * item, holds the groceries note to select it, and taps the selection bar's Pin. It taps "Take a note", drops out of
  * view to the keyboard while the idea is typed, and comes back up to tap the editor's Tag button and Ideas in the tag
  * sheet. It opens the add sheet from the bottom toolbar and taps its drawing option, draws the sketch stroke by stroke,
  * taps the drawing editor's back arrow, and taps the editor's back arrow. It taps the tag bar's Journal and "Take a
  * note" again, taps the title and drops to the keyboard while the date is typed, opens the add sheet and taps its
- * recording option, stops the recorder with its microphone button, and taps the back arrow. It then swipes the sheet
- * down by its grabber, moving with the sheet until it lets go, and hides as the sheet slides away.
+ * recording option, stops the recorder with its microphone button, and taps the back arrow. It then taps the bottom
+ * bar's Calendar to close the page and comes back to rest on the Calendar.
  */
 export const QUICK_NOTES_TOUCH: WelcomeCursorScript = [
   cursorRest(QUICK_NOTES_CALENDAR_TARGET, 0, { anchor: CALENDAR_REST_ANCHOR }),
   cursorClick(QUICK_NOTES_PHONE_BUTTON_TARGET, M.openTap, { after: 0 }),
-  touchHold(QUICK_NOTES_PINNED_NOTE, M.pinHold, M.pinHoldLift, M.openTap + BOTTOM_SHEET_SETTLE_MS),
+  touchHold(QUICK_NOTES_PINNED_NOTE, M.pinHold, M.pinHoldLift, M.openTap),
   cursorClick("quick-notes-selection-pin", M.pinTap, { after: M.pinHoldLift }),
   cursorClick("quick-notes-composer", M.composerTap, { after: M.pinTap, anchor: [0.3, 0.5] }),
   QUICK_NOTES_IDEA_KEYBOARD,
@@ -834,8 +801,9 @@ export const QUICK_NOTES_TOUCH: WelcomeCursorScript = [
   cursorClick("quick-notes-add-recording", M.recordTap, { after: M.recordAddTap }),
   cursorClick("quick-notes-recorder-stop", M.stopTap, { after: M.recordTap }),
   cursorClick("quick-notes-editor-close", M.journalCloseTap, { after: M.stopTap }),
-  ...cursorSwipes(QUICK_NOTES_SHEET_GRIP_TARGET, "quick-notes-panel", [QUICK_NOTES_SWIPE_DRAG], {
-    after: quickNotesSceneStill(true) + QUICK_NOTES_STILL_AWAY_MS,
-    hides: true,
+  cursorClick(QUICK_NOTES_PHONE_CALENDAR_TARGET, M.panelCloseTap, { after: quickNotesSceneStill(true) + QUICK_NOTES_STILL_AWAY_MS }),
+  cursorRest(QUICK_NOTES_CALENDAR_TARGET, M.panelCloseTap + WELCOME_CURSOR_REST_MS + WELCOME_CURSOR_TRAVEL_MS, {
+    after: M.panelCloseTap + WELCOME_CURSOR_REST_MS,
+    anchor: CALENDAR_REST_ANCHOR,
   }),
 ];

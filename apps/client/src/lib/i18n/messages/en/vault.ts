@@ -124,8 +124,6 @@ export const vaultSetup = {
     body: "Jot down notes, sketches, and voice recordings in seconds, and sort them with tags.",
     sceneDescription:
       "A short animation of Quick notes, opened from the Calendar, where a grocery list is pinned above notes tagged Quotes, Journal, and References, with flower photos to draw from, a new idea is typed, tagged Ideas, and given a rough wireframe sketch, and the Journal filter then shows only journal entries, where a new entry in the Journal color and background is titled with today's date and given a short voice recording before the panel closes.",
-    sceneDescriptionTouch:
-      "A short animation of Quick notes, opened from the Calendar, where a grocery list is pinned above notes tagged Quotes, Journal, and References, with flower photos to draw from, a new idea is typed, tagged Ideas, and given a rough wireframe sketch, and the Journal filter then shows only journal entries, where a new entry in the Journal color and background is titled with today's date and given a short voice recording before the panel is swiped down.",
     notes: {
       kidlin: "“If you can write down a problem clearly, you've already solved half of it”.\n- Kidlin's Law.",
       flowers: "Flowers I want to draw",

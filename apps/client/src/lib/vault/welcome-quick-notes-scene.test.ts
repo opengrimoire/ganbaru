@@ -3,7 +3,6 @@ import { expectTouchLeavesForTyping } from "./welcome-cursor.test-helpers";
 import { PALETTE_SIZE } from "$lib/calendar/types";
 import { welcomeCursorFrame, welcomeCursorHovered, welcomeCursorScriptOrdered } from "./welcome-cursor";
 import { FILM_TAP_MS } from "./welcome-film";
-import { BOTTOM_SHEET_SETTLE_MS, bottomSheetHeights, settleBottomSheet } from "$lib/mobile/bottom-sheet";
 import { TOUCH_LONG_PRESS_MS } from "$lib/utils/touch-hold";
 import { QUICK_NOTE_DEFAULT_TAGS } from "$lib/quick-notes/default-tags";
 import { QUICK_NOTE_CARD_IMAGE_LIMIT, quickNoteCardImagePreview } from "$lib/quick-notes/image-layout";
@@ -35,8 +34,6 @@ import {
   QUICK_NOTES_RECORDING_MS,
   QUICK_NOTES_REFERENCE_PHOTOS,
   QUICK_NOTES_SELECTION_BAR_MS,
-  QUICK_NOTES_SWIPE_DRAG,
-  QUICK_NOTES_SWIPE_REACH,
   QUICK_NOTES_TAG_ORDER,
   QUICK_NOTES_TOUCH,
   quickNotesDrawing,
@@ -55,7 +52,6 @@ import {
   quickNotesSceneEnd,
   quickNotesSceneStill,
   quickNotesSelection,
-  quickNotesSheetOffset,
 } from "./welcome-quick-notes-scene";
 
 // Load test-only Node APIs without introducing Node globals into the browser type environment.
@@ -410,7 +406,6 @@ describe("welcome quick notes scene", () => {
       expect(quickNotesEditor(still, mobile, TEXTS)).toBeNull();
       expect(quickNotesSelection(still, mobile)).toEqual({ note: null, bar: 0 });
       expect(quickNotesPanelShown(still, mobile)).toBe(true);
-      if (mobile) expect(quickNotesSheetOffset(still)).toBe(0);
       expect(still).toBeLessThan(quickNotesPanelClose(mobile));
       expect(welcomeCursorFrame(mobile ? QUICK_NOTES_TOUCH : QUICK_NOTES_CURSOR, still).shown).toBe(0);
     }
@@ -421,36 +416,12 @@ describe("welcome quick notes scene", () => {
       const beats = quickNotesSceneBeats(mobile);
       expect(quickNotesPanelShown(0, mobile)).toBe(false);
       expect(quickNotesPanelShown(beats.openTap - 1, mobile)).toBe(false);
-      expect(quickNotesPanelShown(beats.openTap + BOTTOM_SHEET_SETTLE_MS, mobile)).toBe(true);
+      expect(quickNotesPanelShown(beats.openTap, mobile)).toBe(true);
       expect(quickNotesPanelShown(beats.recordTap, mobile)).toBe(true);
       expect(quickNotesPanelShown(quickNotesPanelClose(mobile) - 1, mobile)).toBe(true);
       expect(quickNotesPanelShown(beats.end, mobile)).toBe(false);
     }
     expect(quickNotesPanelShown(B.panelCloseTap, false)).toBe(false);
-  });
-
-  it("slides a phone's sheet up on the tap, follows the swipe down, and slides it out once let go, before the scene ends", () => {
-    expect(quickNotesSheetOffset(M.openTap)).toBe(1);
-    expect(quickNotesSheetOffset(M.openTap + BOTTOM_SHEET_SETTLE_MS / 2)).toBeGreaterThan(0);
-    expect(quickNotesSheetOffset(M.openTap + BOTTOM_SHEET_SETTLE_MS / 2)).toBeLessThan(1);
-    expect(quickNotesSheetOffset(M.openTap + BOTTOM_SHEET_SETTLE_MS)).toBe(0);
-    expect(quickNotesSheetOffset(QUICK_NOTES_SWIPE_DRAG.move.start)).toBe(0);
-    expect(quickNotesSheetOffset(QUICK_NOTES_SWIPE_DRAG.move.end)).toBeCloseTo(QUICK_NOTES_SWIPE_REACH);
-    expect(QUICK_NOTES_SWIPE_DRAG.press.end).toBe(M.swipeLift);
-    const sheet = 1000;
-    const lift = QUICK_NOTES_SWIPE_DRAG.move.end;
-    const velocity = ((quickNotesSheetOffset(lift - 10) - quickNotesSheetOffset(lift)) * sheet) / 10;
-    const released = (1 - quickNotesSheetOffset(lift)) * sheet;
-    expect(settleBottomSheet(released, velocity, bottomSheetHeights(sheet, 0, sheet), "close")).toBe("close");
-    expect(settleBottomSheet(released, 0, bottomSheetHeights(sheet, 0, sheet), "close")).not.toBe("close");
-    expect(QUICK_NOTES_SWIPE_DRAG.move.end + BOTTOM_SHEET_SETTLE_MS).toBeLessThan(M.end);
-    const closing = moments(M.end - M.swipePress).map((offset) => quickNotesSheetOffset(M.swipePress + offset));
-    expect(closing).toEqual([...closing].sort((a, b) => a - b));
-    for (const offset of closing) {
-      expect(offset).toBeGreaterThanOrEqual(0);
-      expect(offset).toBeLessThanOrEqual(1);
-    }
-    expect(closing.at(-1)).toBe(1);
   });
 
   it("clicks with the desktop pointer on each beat, resting on each control through its press", () => {
@@ -504,7 +475,7 @@ describe("welcome quick notes scene", () => {
       ["quick-notes-add-recording", M.recordTap - FILM_TAP_MS, M.recordTap],
       ["quick-notes-recorder-stop", M.stopTap - FILM_TAP_MS, M.stopTap],
       ["quick-notes-editor-close", M.journalCloseTap - FILM_TAP_MS, M.journalCloseTap],
-      ["quick-notes-sheet-grip", M.swipePress, M.swipeLift],
+      ["phone-quick-notes-calendar", M.panelCloseTap - FILM_TAP_MS, M.panelCloseTap],
     ]);
     for (const stop of presses) {
       const press = stop.press;

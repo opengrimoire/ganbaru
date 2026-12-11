@@ -674,21 +674,23 @@
     if (closing === "settings" && settingsLauncher.isOpen) settingsLauncher.close();
   }
 
-  /** Opens a page above the bar in place of any other; Quick notes and Music wait for the database. */
+  /** Opens a page above the bar in place of any other page or the tab switcher; Quick notes and Music wait for the database. */
   function openPage(target: MobilePage): void {
     if (page === target) return;
     if (target !== "settings" && !backendReady) return;
     if (target === "music" && !musicAvailable) return;
     closePomodoro();
+    tabSwitcherIntent = null;
     closePage();
     page = target;
     void prepareDeferredSurface(target);
     removePageBackLayer = mobileBackStack.activate({ handle: closePage });
   }
 
-  /** Shows a section of the bar, closing any page above it. */
+  /** Shows a section of the bar, closing any page or tab switcher above it. */
   function showSection(target: MobileSection): void {
     closePomodoro();
+    tabSwitcherIntent = null;
     closePage();
     section = target;
   }

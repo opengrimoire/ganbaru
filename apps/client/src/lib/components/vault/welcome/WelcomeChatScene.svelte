@@ -46,6 +46,7 @@
   import WorkspaceBreadcrumbTerminalIcon from "$lib/components/ui/WorkspaceBreadcrumbTerminalIcon.svelte";
   import WelcomeCaret from "$lib/components/vault/welcome/WelcomeCaret.svelte";
   import WelcomeCursor from "$lib/components/vault/welcome/WelcomeCursor.svelte";
+  import WelcomePhoneBottomBar, { WELCOME_PHONE_BOTTOM_BAR_H } from "$lib/components/vault/welcome/WelcomePhoneBottomBar.svelte";
   import WelcomePhoneTopBar from "$lib/components/vault/welcome/WelcomePhoneTopBar.svelte";
   import WelcomeTitleBar, { type WelcomeTitleTab } from "$lib/components/vault/welcome/WelcomeTitleBar.svelte";
   import { formatDateTime, formatNumber } from "$lib/i18n/formatters";
@@ -99,6 +100,8 @@
 
   /** The title bar on desktop, or the phone's top bar, tall enough for its context switcher. */
   const TOP_BAR_H = mobileShell ? 48 : 36;
+  /** The phone's bottom bar, which desktop does not draw. */
+  const BOTTOM_BAR_H = mobileShell ? WELCOME_PHONE_BOTTOM_BAR_H : 0;
   /** The workspace header and the desktop thread header, as `--toolbar-h` sizes them on each shell. */
   const HEADER_H = mobileShell ? 56 : 40;
   /** The title bar's end padding, as the title bar draws it. */
@@ -181,7 +184,7 @@
   const threadPresentation = $derived(
     chatLayoutDecision({
       containerWidth: canvasW,
-      containerHeight: canvasH - TOP_BAR_H,
+      containerHeight: canvasH - TOP_BAR_H - BOTTOM_BAR_H,
       fontScale: 1,
       railOpen: false,
       inspectorOpen: false,
@@ -507,6 +510,11 @@
         </span>
       {/if}
     </div>
+
+    {#if mobileShell}
+      <!-- The phone's bottom bar, in the Projects section. -->
+      <WelcomePhoneBottomBar current="projects" />
+    {/if}
 
     {#if mobileShell && threadShown > 0}
       <!-- The reply thread in a sheet that rises nearly full over the dimmed channel, as a phone opens it. -->

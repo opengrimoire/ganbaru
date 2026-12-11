@@ -74,6 +74,7 @@
   import WelcomeFilmEventPanel from "$lib/components/vault/welcome/WelcomeFilmEventPanel.svelte";
   import WelcomeCaret from "$lib/components/vault/welcome/WelcomeCaret.svelte";
   import WelcomeCursor from "$lib/components/vault/welcome/WelcomeCursor.svelte";
+  import WelcomePhoneBottomBar, { WELCOME_PHONE_BOTTOM_BAR_H } from "$lib/components/vault/welcome/WelcomePhoneBottomBar.svelte";
   import WelcomePhoneTopBar from "$lib/components/vault/welcome/WelcomePhoneTopBar.svelte";
   import WelcomeTitleBar, { type WelcomeTitleTab } from "$lib/components/vault/welcome/WelcomeTitleBar.svelte";
   import { welcomeCursorFrame, welcomeCursorHovered, type WelcomeCursorPoint } from "$lib/vault/welcome-cursor";
@@ -281,6 +282,8 @@
 
   /** The title bar on desktop, or the phone's top bar, tall enough for its context switcher. */
   const TOP_BAR_H = mobileShell ? 48 : 36;
+  /** The phone's bottom bar, which desktop does not draw. */
+  const BOTTOM_BAR_H = mobileShell ? WELCOME_PHONE_BOTTOM_BAR_H : 0;
   /** The project header, as `--toolbar-h` sizes it on each shell. */
   const HEADER_H = mobileShell ? 56 : 40;
   /** The title bar's end padding, as the title bar draws it. */
@@ -465,13 +468,13 @@
       ? projectsEventMinutes(defaultsElapsed)
       : Math.max(CREATE_SNAP_MINUTES, Math.round(projectsEventMinutes(defaultsElapsed) / CREATE_SNAP_MINUTES) * CREATE_SNAP_MINUTES),
   );
-  const viewMinutes = $derived(((canvasH - TOP_BAR_H - CAL_HEADER_H) / HOUR_PX) * 60);
+  const viewMinutes = $derived(((canvasH - TOP_BAR_H - BOTTOM_BAR_H - CAL_HEADER_H) / HOUR_PX) * 60);
   const hours = $derived(
     Array.from({ length: Math.ceil(viewMinutes / 60) + 1 }, (_, index) => Math.ceil(VIEW_START / 60) + index)
       .filter((hour) => hour * 60 > VIEW_START && hour * 60 < VIEW_START + viewMinutes),
   );
   const scrollThumb = $derived.by(() => {
-    const visibleHeight = canvasH - TOP_BAR_H - CAL_HEADER_H;
+    const visibleHeight = canvasH - TOP_BAR_H - BOTTOM_BAR_H - CAL_HEADER_H;
     return calendarScrollbarThumb(
       { scrollTop: (VIEW_START / 60) * HOUR_PX, scrollHeight: 24 * HOUR_PX, clientHeight: visibleHeight },
       visibleHeight,
@@ -1610,6 +1613,11 @@
         </div>
       {/if}
     </div>
+
+    {#if mobileShell}
+      <!-- The phone's bottom bar, in the Projects section, whose tabs hold the Calendar tab the scene moves to. -->
+      <WelcomePhoneBottomBar current="projects" />
+    {/if}
 
     {#if part === "tasks"}
       <!--

@@ -43,11 +43,10 @@
   import Undo2 from "@lucide/svelte/icons/undo-2";
   import type { EventColor } from "$lib/calendar/types";
   import QuickNoteBackgroundArt from "$lib/components/quick-notes/QuickNoteBackgroundArt.svelte";
-  import SheetGrabber from "$lib/components/ui/SheetGrabber.svelte";
   import WelcomeCaret from "$lib/components/vault/welcome/WelcomeCaret.svelte";
   import WelcomeCalendarDay from "$lib/components/vault/welcome/WelcomeCalendarDay.svelte";
   import WelcomeCursor from "$lib/components/vault/welcome/WelcomeCursor.svelte";
-  import WelcomePhoneTopBar from "$lib/components/vault/welcome/WelcomePhoneTopBar.svelte";
+  import WelcomePhoneBottomBar, { WELCOME_PHONE_BOTTOM_BAR_H } from "$lib/components/vault/welcome/WelcomePhoneBottomBar.svelte";
   import WelcomeQuickNotesDrawing from "$lib/components/vault/welcome/WelcomeQuickNotesDrawing.svelte";
   import WelcomeQuickNotesRecorder from "$lib/components/vault/welcome/WelcomeQuickNotesRecorder.svelte";
   import WelcomeQuickNotesSketch from "$lib/components/vault/welcome/WelcomeQuickNotesSketch.svelte";
@@ -90,10 +89,10 @@
     QUICK_NOTES_JOURNAL_NOTE,
     QUICK_NOTES_OTHER_NOTES,
     QUICK_NOTES_PHONE_BUTTON_TARGET,
+    QUICK_NOTES_PHONE_CALENDAR_TARGET,
     QUICK_NOTES_PINNED_NOTE,
     QUICK_NOTES_RECORDED_MS,
     QUICK_NOTES_REFERENCE_PHOTOS,
-    QUICK_NOTES_SHEET_GRIP_TARGET,
     QUICK_NOTES_TAG_ORDER,
     QUICK_NOTES_TITLE_BUTTON_TARGET,
     QUICK_NOTES_TOUCH,
@@ -110,7 +109,6 @@
     quickNotesSceneColors,
     quickNotesSceneTag,
     quickNotesSelection,
-    quickNotesSheetOffset,
     type QuickNotesSceneCard,
     type QuickNotesSceneChecklistItem,
     type QuickNotesSceneTag,
@@ -118,17 +116,18 @@
 
   /**
    * One frame of the welcome scene on Quick notes, drawn with the panel's own surfaces. It starts on the Calendar, whose
-   * Quick notes button opens the panel over it, a floating panel with a pointer and a sheet that slides up on a phone.
-   * The notes carry the default tags Quotes and Journal and a References tag, whose note shows flower photos as a card
-   * previews images, and the grocery list is pinned, from the Pin action of its card with a pointer and from the
-   * selection bar a touch hold brings up on a phone. It moves under a Pinned heading as the rest glide under Others. "Take a note" then opens the editor, where an idea is typed into its body,
-   * tagged Ideas from the editor's tag picker, and given a sketch in the drawing editor, and once it closes the idea
-   * takes the first place among the others. The tag bar's Journal then filters the notes down to the journal entries,
-   * and the composer and a new note take the Journal tag's color and background, as a selected tag gives them. Today's
-   * entry is titled with the date, given a voice recording from the recorder, and takes the first place among the
-   * journal entries. Tags that do not fit the tag bar collapse into a count, as the tag bar does. The panel then closes
-   * back to the Calendar, by the Quick notes button with a pointer and by a swipe down on the sheet's grabber on a
-   * phone. Every style is a function of `elapsed`, with no CSS transitions.
+   * Quick notes button opens the panel over it, a floating panel with a pointer and, on a phone, a page from its bottom
+   * bar. The notes carry the default tags Quotes and Journal and a References tag, whose note shows flower photos as a
+   * card previews images, and the grocery list is pinned, from the Pin action of its card with a pointer and from the
+   * selection bar a touch hold brings up on a phone. It moves under a Pinned heading as the rest glide under Others.
+   * "Take a note" then opens the editor, where an idea is typed into its body, tagged Ideas from the editor's tag
+   * picker, and given a sketch in the drawing editor, and once it closes the idea takes the first place among the
+   * others. The tag bar's Journal then filters the notes down to the journal entries, and the composer and a new note
+   * take the Journal tag's color and background, as a selected tag gives them. Today's entry is titled with the date,
+   * given a voice recording from the recorder, and takes the first place among the journal entries. Tags that do not
+   * fit the tag bar collapse into a count, as the tag bar does. The panel then closes back to the Calendar, by the Quick
+   * notes button with a pointer and by the bottom bar's Calendar on a phone. Every style is a function of `elapsed`,
+   * with no CSS transitions.
    */
   let { elapsed, width, height }: { elapsed: number; width: number; height: number } = $props();
 
@@ -138,20 +137,20 @@
   const theme = getTheme();
   const mobileShell = BUILD_PLATFORM_PROFILE.shell === "mobile";
 
-  /** The title bar on desktop, or the phone's top bar. */
-  const TOP_BAR_H = mobileShell ? 48 : 36;
+  /** The title bar on desktop; a phone's Calendar section has no top bar. */
+  const TOP_BAR_H = mobileShell ? 0 : 36;
+  /** The phone's bottom bar, which desktop does not draw. */
+  const BOTTOM_BAR_H = mobileShell ? WELCOME_PHONE_BOTTOM_BAR_H : 0;
   /** The title bar's end padding, as the title bar draws it. */
   const TITLE_BAR_END_PX = 6;
   /** The title bar's tabs: the Calendar, which is showing. */
   const TITLE_TABS: readonly WelcomeTitleTab[] = [{ kind: "calendar", active: true }];
   /**
    * How far the desktop panel keeps from the canvas edges, and from the bar above it, as the panel places itself. A
-   * phone's panel is a sheet that fills the screen below the status bar, over the top bar.
+   * phone's panel is a page that fills the screen above its bottom bar.
    */
   const PANEL_INSET_PX = 8;
   const PANEL_TOP_GAP_PX = 4;
-  /** The phone sheet's edge: a soft shadow instead of a border, as the panel draws it. */
-  const PHONE_SHEET_EDGE_SHADOW = "0 0 2px 0px var(--event-panel-edge), 0 1px 2px var(--event-panel-shadow)";
   /** The gap between a tag picker and its button, and the room it keeps from the canvas edges, as the picker places itself. */
   const PICKER_GAP_PX = 4;
   const PICKER_INSET_PX = 8;
@@ -257,9 +256,8 @@
   /** How far the notes are filtered down to the journal entries, and how far today's entry has taken the first place among them. */
   const filtered = $derived(quickNotesFiltered(elapsed, mobileShell));
   const journalInserted = $derived(quickNotesJournalInserted(elapsed, mobileShell));
-  /** Whether the panel shows over the Calendar, and how far a phone's sheet sits below its open place. */
+  /** Whether the panel shows over the Calendar. */
   const panelShown = $derived(quickNotesPanelShown(elapsed, mobileShell));
-  const sheetOffset = $derived(mobileShell ? quickNotesSheetOffset(elapsed) : 0);
   const titleButtonHovered = $derived(!mobileShell && welcomeCursorHovered(QUICK_NOTES_CURSOR, elapsed) === QUICK_NOTES_TITLE_BUTTON_TARGET);
   /** Whether the groceries list has been pinned, which turns its Pin into Unpin. */
   const groceriesPinned = $derived(elapsed >= BEATS.pinTap);
@@ -735,10 +733,7 @@
     style:width={`${canvasW}px`}
     style:height={`${canvasH}px`}
   >
-    {#if mobileShell}
-      <!-- The phone's top bar on the Calendar, with Quick notes open while the sheet shows. -->
-      <WelcomePhoneTopBar height={TOP_BAR_H} identity="calendar" quickNotesOpen={panelShown} menuCursor={QUICK_NOTES_PHONE_BUTTON_TARGET} />
-    {:else}
+    {#if !mobileShell}
       <!-- The title bar on the Calendar, with Quick notes open while the panel shows. -->
       <WelcomeTitleBar
         height={TOP_BAR_H}
@@ -755,24 +750,28 @@
       <WelcomeCalendarDay />
     </div>
 
+    {#if mobileShell}
+      <!-- The phone's bottom bar, with Quick notes selected while its page shows and the Calendar otherwise. -->
+      <WelcomePhoneBottomBar
+        current={panelShown ? "quickNotes" : "calendar"}
+        cursors={{ quickNotes: QUICK_NOTES_PHONE_BUTTON_TARGET, calendar: QUICK_NOTES_PHONE_CALENDAR_TARGET }}
+      />
+    {/if}
+
     <!--
-      The Quick notes panel, open over the Calendar: a floating panel below the title bar, or on a phone a sheet over the
-      top bar that slides up and is swiped away. It stays laid out while closed, so its notes are measured ahead.
+      The Quick notes panel, open over the Calendar: a floating panel below the title bar, or on a phone a page above the
+      bottom bar that shows at once, as the phone's pages do. It stays laid out while closed, so its notes are measured ahead.
     -->
     <div
-      data-cursor="quick-notes-panel"
-      class={mobileShell ? "absolute inset-0 flex flex-col overflow-hidden rounded-t-sheet text-foreground" : "surface-dialog absolute flex flex-col overflow-hidden text-foreground"}
+      class={mobileShell ? "absolute inset-x-0 top-0 flex flex-col overflow-hidden text-foreground" : "surface-dialog absolute flex flex-col overflow-hidden text-foreground"}
       style:top={mobileShell ? undefined : `${TOP_BAR_H + PANEL_TOP_GAP_PX}px`}
       style:left={mobileShell ? undefined : `${PANEL_INSET_PX}px`}
       style:right={mobileShell ? undefined : `${PANEL_INSET_PX}px`}
-      style:bottom={mobileShell ? undefined : `${PANEL_INSET_PX}px`}
+      style:bottom={`${mobileShell ? BOTTOM_BAR_H : PANEL_INSET_PX}px`}
       style:background-color="var(--cal-bg)"
-      style:box-shadow={mobileShell ? PHONE_SHEET_EDGE_SHADOW : undefined}
-      style:transform={mobileShell && sheetOffset > 0 ? `translateY(${sheetOffset * 100}%)` : undefined}
       style:visibility={panelShown ? undefined : "hidden"}
     >
-      {#if mobileShell}<div data-cursor={QUICK_NOTES_SHEET_GRIP_TARGET}><SheetGrabber surface="var(--cal-bg)" /></div>{/if}
-      <div class={mobileShell ? "shrink-0 px-3 pb-2" : "shrink-0 px-3 pt-3 pb-1.5"} style:padding-inline={!mobileShell && canvasW >= 640 ? "1rem" : undefined}>
+      <div class={mobileShell ? "shrink-0 px-3 py-2" : "shrink-0 px-3 pt-3 pb-1.5"} style:padding-inline={!mobileShell && canvasW >= 640 ? "1rem" : undefined}>
         <!-- The tag bar: All, the tags, and the count of those that do not fit. -->
         {#snippet tagBar()}
           <div

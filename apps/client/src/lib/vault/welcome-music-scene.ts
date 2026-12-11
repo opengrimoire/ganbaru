@@ -553,22 +553,23 @@ export const MUSIC_CURSOR_SCRIPT: WelcomeCursorScript = [
   ...PICKER_STOPS,
 ];
 
-/** The phone top bar's Music button, which the touch taps to close the panel. */
-export const MUSIC_PHONE_BUTTON_TARGET = "phone-music";
+/** The phone bottom bar's Calendar item, which the touch taps to close the Music page and go back to the Calendar. */
+export const MUSIC_PHONE_CALENDAR_TARGET = "phone-music-calendar";
 
 /** The phone finger's way down to the keyboard once it taps the title, while the title is typed. */
 const MUSIC_TITLE_KEYBOARD = cursorKeyboard(B.titleTap, B.typeEnd);
 
 /**
  * The phone's touch through the scene, on the phone's taps where the desktop pointer clicks: the same builder, then
- * Music in the top bar, the same drag that draws the event, and in the sheet once it has risen, the project trigger, the
- * group, the project, and the title, which a phone taps before it types, dropping out of view to the keyboard while the
- * title is typed. Once it is, it comes back up to hold the sheet's grabber and drags the sheet to its full height,
- * following the grabber up, before it opens Music, the pickers, and Save.
+ * the Calendar in the bottom bar, which closes the Music page, the same drag that draws the event, and in the sheet
+ * once it has risen, the project trigger, the group, the project, and the title, which a phone taps before it types,
+ * dropping out of view to the keyboard while the title is typed. Once it is, it comes back up to hold the sheet's
+ * grabber and drags the sheet to its full height, following the grabber up, before it opens Music, the pickers, and
+ * Save.
  */
 export const MUSIC_TOUCH_SCRIPT: WelcomeCursorScript = [
   ...BUILDER_STOPS,
-  cursorClick(MUSIC_PHONE_BUTTON_TARGET, B.closeTap, { after: B.backTap }),
+  cursorClick(MUSIC_PHONE_CALENDAR_TARGET, B.closeTap, { after: B.backTap }),
   ...CREATE_STOPS,
   cursorClick("panel-project", B.projectTap, { after: B.panelOpen + FILM_SHEET_RISE_MS }),
   cursorClick("panel-group", B.groupTap, { after: B.projectTap, anchor: [0.4, 0.5] }),

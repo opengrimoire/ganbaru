@@ -2,6 +2,7 @@
   import { CALENDAR_SCROLLBAR_TRACK_PX, calendarScrollbarThumb } from "$lib/calendar/timeline-scroll";
   import { GUTTER_WIDTH_PER_TIMEZONE } from "$lib/calendar/timezone-utils";
   import { calendarZoomGridMinutesForPercent, calendarZoomHourHeightForPercent } from "$lib/calendar/zoom-levels";
+  import { WELCOME_PHONE_BOTTOM_BAR_H } from "$lib/components/vault/welcome/WelcomePhoneBottomBar.svelte";
   import { BUILD_PLATFORM_PROFILE } from "$lib/platform";
 
   /**
@@ -16,8 +17,10 @@
    */
   const MIN_CANVAS_W = 360;
   const MAX_CANVAS_W = 920;
-  /** The title bar on desktop, or the phone's top bar, tall enough for its label. */
-  const TOP_BAR_H = BUILD_PLATFORM_PROFILE.shell === "mobile" ? 48 : 36;
+  /** The title bar on desktop, tall enough for its label; a phone's Calendar section has no top bar. */
+  const TOP_BAR_H = BUILD_PLATFORM_PROFILE.shell === "mobile" ? 0 : 36;
+  /** The phone's bottom bar, which desktop does not draw. */
+  const BOTTOM_BAR_H = BUILD_PLATFORM_PROFILE.shell === "mobile" ? WELCOME_PHONE_BOTTOM_BAR_H : 0;
   const HEADER_H = 40;
   const HOUR_PX = calendarZoomHourHeightForPercent(FILM_ZOOM_PERCENT);
   /** How the drawn event snaps while it is dragged out, in minutes, as the Calendar snaps at the film's zoom. */
@@ -42,15 +45,21 @@
   /** The canvas plus its bezel at its smallest and largest, for the player to fit. */
   export const FILM_SCENE_MIN_WIDTH = MIN_CANVAS_W + 2 * BEZEL;
   export const FILM_SCENE_MAX_WIDTH = MAX_CANVAS_W + 2 * BEZEL;
-  export const FILM_SCENE_MIN_HEIGHT = TOP_BAR_H + HEADER_H + (MIN_VIEW_MINUTES / 60) * HOUR_PX + 2 * BEZEL;
-  export const FILM_SCENE_MAX_HEIGHT = TOP_BAR_H + HEADER_H + (MAX_VIEW_MINUTES / 60) * HOUR_PX + 2 * BEZEL;
+  export const FILM_SCENE_MIN_HEIGHT = TOP_BAR_H + BOTTOM_BAR_H + HEADER_H + (MIN_VIEW_MINUTES / 60) * HOUR_PX + 2 * BEZEL;
+  export const FILM_SCENE_MAX_HEIGHT = TOP_BAR_H + BOTTOM_BAR_H + HEADER_H + (MAX_VIEW_MINUTES / 60) * HOUR_PX + 2 * BEZEL;
 </script>
 
 <script lang="ts">
   import PomodoroMenuVolume from "$lib/components/pomodoro/PomodoroMenuVolume.svelte";
   import PomodoroProgressRing from "$lib/components/pomodoro/PomodoroProgressRing.svelte";
+  import { FLOATING_WIDTH } from "$lib/components/ui/floating-width";
   import WelcomeCursor from "$lib/components/vault/welcome/WelcomeCursor.svelte";
-  import WelcomePhoneTopBar from "$lib/components/vault/welcome/WelcomePhoneTopBar.svelte";
+  import WelcomePhoneBottomBar, {
+    WELCOME_PHONE_RING_PROGRESS_CLASS,
+    WELCOME_PHONE_RING_SIZE,
+    WELCOME_PHONE_RING_TRACK_CLASS,
+    welcomePhoneBarItemBox,
+  } from "$lib/components/vault/welcome/WelcomePhoneBottomBar.svelte";
   import WelcomeTitleBar, {
     WELCOME_TITLE_AFTER_RING_PX,
     WELCOME_TITLE_RING_PROGRESS_CLASS,
@@ -60,6 +69,7 @@
   } from "$lib/components/vault/welcome/WelcomeTitleBar.svelte";
   import WelcomeFilmEventPanel from "$lib/components/vault/welcome/WelcomeFilmEventPanel.svelte";
   import WelcomeFilmNotification, { type FilmNotificationKind } from "$lib/components/vault/welcome/WelcomeFilmNotification.svelte";
+  import { mobileBottomBarPanelGeometry } from "$lib/mobile/layout";
   import type { EventPanelAnchor } from "$lib/utils/responsive";
   import type { EventColor } from "$lib/calendar/types";
   import ClockPlus from "@lucide/svelte/icons/clock-plus";
@@ -139,9 +149,9 @@
 
   /**
    * One frame of the welcome film, drawn with the Calendar's and Focus's own surfaces: the week grid with its Focus
-   * rails and current time, the top bar's Focus timer, and the break and finished screens. Every style is a function
-   * of `elapsed`, with no CSS transitions, so text is never handed to a compositing layer mid-animation and keeps its
-   * rendering from frame to frame.
+   * rails and current time, the Focus timer in the title bar or a phone's bottom bar, and the break and finished
+   * screens. Every style is a function of `elapsed`, with no CSS transitions, so text is never handed to a compositing
+   * layer mid-animation and keeps its rendering from frame to frame.
    */
   let { elapsed, width, height }: { elapsed: number; width: number; height: number } = $props();
 
@@ -158,9 +168,9 @@
   const MENU_ICON_SIZE = 14;
   const MENU_ICON_STROKE_WIDTH = 1.8;
   const FOCUS_EXTENSION_MINUTES = 3;
-  /** Where the Focus menu opens: a little under the bar, its end on the ring's end on desktop and by the screen's edge on a phone. */
+  /** Where the desktop Focus menu opens: a little under the title bar, its end on the ring's end. */
   const MENU_TOP_PX = TOP_BAR_H + 4;
-  const MENU_RIGHT_PX = mobileShell ? 8 : TITLE_BAR_END_PX + WELCOME_TITLE_AFTER_RING_PX;
+  const MENU_RIGHT_PX = TITLE_BAR_END_PX + WELCOME_TITLE_AFTER_RING_PX;
 
   /** The Calendar's Focus rail, and the event area it keeps beside it on every event. */
   const RAIL_LEFT = 2;
@@ -301,14 +311,30 @@
   /** The canvas inside its bezel, and how much of the day it shows. */
   const canvasW = $derived(width - 2 * BEZEL);
   const canvasH = $derived(height - 2 * BEZEL);
-  const viewMinutes = $derived(((canvasH - TOP_BAR_H - HEADER_H) / HOUR_PX) * 60);
+  const viewMinutes = $derived(((canvasH - TOP_BAR_H - BOTTOM_BAR_H - HEADER_H) / HOUR_PX) * 60);
+  /** A phone's Focus menu, placed as the phone shell places it: resting on the bottom bar above the Pomodoro item. */
+  const phoneMenuPlace = $derived.by(() => {
+    if (!mobileShell) return null;
+    const item = welcomePhoneBarItemBox("pomodoro", canvasW);
+    return mobileBottomBarPanelGeometry({
+      anchorLeft: item.left,
+      anchorWidth: item.width,
+      anchorTop: canvasH - BOTTOM_BAR_H,
+      desiredWidth: FLOATING_WIDTH.sm,
+      desiredHeight: canvasH,
+      viewportLeft: 0,
+      viewportWidth: canvasW,
+      viewportTop: 0,
+      viewportHeight: canvasH,
+    });
+  });
   const hours = $derived(
     Array.from({ length: Math.ceil(viewMinutes / 60) + 1 }, (_, index) => Math.ceil(VIEW_START / 60) + index)
       .filter((hour) => hour * 60 > VIEW_START && hour * 60 < VIEW_START + viewMinutes),
   );
   /** The Calendar's scrollbar thumb, placed as if the whole day's grid were scrolled to the visible part. */
   const scrollThumb = $derived.by(() => {
-    const visibleHeight = canvasH - TOP_BAR_H - HEADER_H;
+    const visibleHeight = canvasH - TOP_BAR_H - BOTTOM_BAR_H - HEADER_H;
     return calendarScrollbarThumb(
       { scrollTop: (VIEW_START / 60) * HOUR_PX, scrollHeight: 24 * HOUR_PX, clientHeight: visibleHeight },
       visibleHeight,
@@ -567,23 +593,7 @@
     style:width={`${canvasW}px`}
     style:height={`${canvasH}px`}
   >
-    {#if mobileShell}
-      <!-- The phone's top bar, labelled with the Calendar, with its Focus ring lit while its menu is open. -->
-      <WelcomePhoneTopBar height={TOP_BAR_H} identity="calendar" ringOpen={ringMenuOpen} menuCursor="phone-ring">
-        {#snippet ring()}
-          <PomodoroProgressRing
-            active={focusing}
-            remainingSeconds={ringRemaining}
-            totalSeconds={ringTotal}
-            {paused}
-            pausedPulseAmount={paused ? focusPausedPulseAmount(elapsed) : null}
-            size={20}
-            trackClass="stroke-muted-foreground/35"
-            progressClass="text-foreground/76 stroke-foreground/76"
-          />
-        {/snippet}
-      </WelcomePhoneTopBar>
-    {:else}
+    {#if !mobileShell}
       <!-- The title bar's Calendar tab and utilities, with its Focus ring running with Focus. -->
       <WelcomeTitleBar
         height={TOP_BAR_H}
@@ -608,12 +618,16 @@
       </WelcomeTitleBar>
     {/if}
 
-    <!-- The Focus ring's menu, open while it is used to pause Focus. -->
+    <!-- The Focus ring's menu, open while it is used to pause Focus: under the title bar, or above a phone's bottom bar. -->
     {#if ringMenuOpen}
       <div
         class="surface-floating surface-floating-body pointer-events-none absolute z-50 w-floating-sm"
-        style:top={`${MENU_TOP_PX}px`}
-        style:right={`${MENU_RIGHT_PX}px`}
+        style:top={phoneMenuPlace ? `${phoneMenuPlace.bottom}px` : `${MENU_TOP_PX}px`}
+        style:right={phoneMenuPlace ? undefined : `${MENU_RIGHT_PX}px`}
+        style:left={phoneMenuPlace ? `${phoneMenuPlace.left}px` : undefined}
+        style:width={phoneMenuPlace ? `${phoneMenuPlace.width}px` : undefined}
+        style:transform={phoneMenuPlace ? "translateY(-100%)" : undefined}
+        style:max-height={phoneMenuPlace ? `${phoneMenuPlace.height}px` : undefined}
       >
         <div class="menu-label tabular-nums">{t("titleBar.pomodoro.left", timerLabel(ringRemaining))}</div>
         <div
@@ -799,6 +813,24 @@
         {/each}
       </div>
     </div>
+
+    {#if mobileShell}
+      <!-- The phone's bottom bar on the Calendar, with its Focus ring running with Focus and lit while its menu is open. -->
+      <WelcomePhoneBottomBar current="calendar" pomodoroActive={focusing} pomodoroOpen={ringMenuOpen} cursors={{ pomodoro: "phone-ring" }}>
+        {#snippet ring()}
+          <PomodoroProgressRing
+            active={focusing}
+            remainingSeconds={ringRemaining}
+            totalSeconds={ringTotal}
+            {paused}
+            pausedPulseAmount={paused ? focusPausedPulseAmount(elapsed) : null}
+            size={WELCOME_PHONE_RING_SIZE}
+            trackClass={WELCOME_PHONE_RING_TRACK_CLASS}
+            progressClass={WELCOME_PHONE_RING_PROGRESS_CLASS}
+          />
+        {/snippet}
+      </WelcomePhoneBottomBar>
+    {/if}
 
     <!-- The break screen, with its date and time, countdown, and keys. -->
     {#if breakScreen > 0}

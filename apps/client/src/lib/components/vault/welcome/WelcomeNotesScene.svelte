@@ -66,6 +66,7 @@
   import WorkspaceBreadcrumbTerminalIcon from "$lib/components/ui/WorkspaceBreadcrumbTerminalIcon.svelte";
   import WelcomeCaret from "$lib/components/vault/welcome/WelcomeCaret.svelte";
   import WelcomeCursor from "$lib/components/vault/welcome/WelcomeCursor.svelte";
+  import WelcomePhoneBottomBar from "$lib/components/vault/welcome/WelcomePhoneBottomBar.svelte";
   import WelcomePhoneTopBar from "$lib/components/vault/welcome/WelcomePhoneTopBar.svelte";
   import WelcomeTitleBar, { type WelcomeTitleTab } from "$lib/components/vault/welcome/WelcomeTitleBar.svelte";
   import { formatNumber } from "$lib/i18n/formatters";
@@ -1276,6 +1277,11 @@
         </div>
       </div>
     </div>
+
+    {#if mobileShell}
+      <!-- The phone's bottom bar, in the Projects section. -->
+      <WelcomePhoneBottomBar current="projects" />
+    {/if}
 
     <!--
       The note navigator, as the header opens it on the page's place: below it with the folder's panel beside its row on

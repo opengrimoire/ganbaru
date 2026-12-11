@@ -26,7 +26,7 @@
     duration={quickNotesSceneEnd(mobileShell)}
     hold={QUICK_NOTES_END_HOLD_MS}
     still={quickNotesSceneStill(mobileShell)}
-    description={t(mobileShell ? "vaultSetup.quickNotes.sceneDescriptionTouch" : "vaultSetup.quickNotes.sceneDescription")}
+    description={t("vaultSetup.quickNotes.sceneDescription")}
   >
     {#snippet frame(elapsed, width, height)}<WelcomeQuickNotesScene {elapsed} {width} {height} />{/snippet}
   </WelcomeScene>

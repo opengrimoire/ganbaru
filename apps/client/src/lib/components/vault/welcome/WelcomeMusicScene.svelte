@@ -52,7 +52,12 @@
   import MusicPlaylistIcon from "$lib/components/music/builder/MusicPlaylistIcon.svelte";
   import PomodoroProgressRing from "$lib/components/pomodoro/PomodoroProgressRing.svelte";
   import WelcomeCursor from "$lib/components/vault/welcome/WelcomeCursor.svelte";
-  import WelcomePhoneTopBar from "$lib/components/vault/welcome/WelcomePhoneTopBar.svelte";
+  import WelcomePhoneBottomBar, {
+    WELCOME_PHONE_BOTTOM_BAR_H,
+    WELCOME_PHONE_RING_PROGRESS_CLASS,
+    WELCOME_PHONE_RING_SIZE,
+    WELCOME_PHONE_RING_TRACK_CLASS,
+  } from "$lib/components/vault/welcome/WelcomePhoneBottomBar.svelte";
   import WelcomeTitleBar, {
     WELCOME_TITLE_RING_PROGRESS_CLASS,
     WELCOME_TITLE_RING_SIZE,
@@ -76,7 +81,6 @@
     getTimezoneInfo,
   } from "$lib/calendar/utils";
   import { getLocalization } from "$lib/i18n/translator.svelte";
-  import { MOBILE_MUSIC_PANEL_MAX_WIDTH, mobileMusicPlayerPanelHeight, mobileTopBarPanelGeometry } from "$lib/mobile/layout";
   import { DEFAULT_PLAYBACK_SNAPSHOT, formatPlaybackTime, formatVolumePercent } from "$lib/music/playback";
   import { BUILD_PLATFORM, BUILD_PLATFORM_PROFILE, platformHasCapability } from "$lib/platform";
   import { getPreferences } from "$lib/stores/preferences.svelte";
@@ -92,7 +96,7 @@
     MUSIC_TOUCH_SCRIPT,
     MUSIC_EVENT,
     MUSIC_PLAYLISTS,
-    MUSIC_PHONE_BUTTON_TARGET,
+    MUSIC_PHONE_CALENDAR_TARGET,
     MUSIC_TITLE_BUTTON_TARGET,
     musicPlayerPanelPage,
     musicClock,
@@ -142,8 +146,10 @@
   const mobileShell = BUILD_PLATFORM_PROFILE.shell === "mobile";
   const showSoundscapes = platformHasCapability(BUILD_PLATFORM_PROFILE, "music.soundscapes");
 
-  /** The title bar on desktop, or the phone's top bar, tall enough for its label. */
-  const TOP_BAR_H = mobileShell ? 48 : 36;
+  /** The title bar on desktop, tall enough for its label; a phone's Calendar section has no top bar. */
+  const TOP_BAR_H = mobileShell ? 0 : 36;
+  /** The phone's bottom bar, which desktop does not draw. */
+  const BOTTOM_BAR_H = mobileShell ? WELCOME_PHONE_BOTTOM_BAR_H : 0;
   const HEADER_H = 40;
   const GUTTER_W = GUTTER_WIDTH_PER_TIMEZONE;
   /** The title bar's end padding, as the title bar draws it. */
@@ -240,11 +246,10 @@
 
   const panelPage = $derived(musicPlayerPanelPage(elapsed));
   /**
-   * Where the Music panel floats over the canvas, or null while it fills it. A desktop keeps both pages in the panel
-   * under the title bar. A phone shows the builder full screen, over its top bar, and the player in a panel under the
-   * bar that is as tall as the player's media needs.
+   * Where the Music panel shows over the canvas. A desktop keeps both pages in a floating panel under the title bar. A
+   * phone shows both as a page above its bottom bar, as its Music page opens.
    */
-  const panelFrame = $derived.by<{ left: number; top: number; width: number; height: number } | null>(() => {
+  const panelFrame = $derived.by<{ left: number; top: number; width: number; height: number }>(() => {
     if (!mobileShell) {
       const panelWidth = Math.min(PANEL_MAX_W, canvasW - 2 * PANEL_INSET);
       return {
@@ -254,22 +259,9 @@
         height: Math.min(PANEL_MAX_H, canvasH - TOP_BAR_H - PANEL_TOP_GAP - PANEL_BOTTOM_GAP),
       };
     }
-    if (panelPage !== "player") return null;
-    // The panel takes the bar's whole width, so where its trigger sits along the bar does not move it.
-    const geometry = mobileTopBarPanelGeometry({
-      anchorLeft: canvasW,
-      anchorWidth: 0,
-      anchorBottom: TOP_BAR_H,
-      desiredWidth: MOBILE_MUSIC_PANEL_MAX_WIDTH,
-      desiredHeight: canvasH,
-      viewportLeft: 0,
-      viewportWidth: canvasW,
-      viewportTop: 0,
-      viewportHeight: canvasH,
-    });
-    return { ...geometry, height: Math.min(geometry.height, mobileMusicPlayerPanelHeight(geometry.width)) };
+    return { left: 0, top: 0, width: canvasW, height: canvasH - BOTTOM_BAR_H };
   });
-  const panelW = $derived(panelFrame?.width ?? canvasW);
+  const panelW = $derived(panelFrame.width);
   const withTree = $derived(panelW >= TREE_MIN_W);
   const tightReview = $derived(!withTree && panelW < TIGHT_REVIEW_W);
   const compactPlayer = $derived(canvasW <= PLAYER_COMPACT_MAX_W);
@@ -316,13 +308,13 @@
   const pressMinutes = $derived(musicEventDrawn(elapsed) * (MUSIC_EVENT.end - MUSIC_EVENT.start));
   const typedTitle = $derived(musicTypedTitle(elapsed, eventTitle));
 
-  const viewMinutes = $derived(((canvasH - TOP_BAR_H - HEADER_H) / HOUR_PX) * 60);
+  const viewMinutes = $derived(((canvasH - TOP_BAR_H - BOTTOM_BAR_H - HEADER_H) / HOUR_PX) * 60);
   const hours = $derived(
     Array.from({ length: Math.ceil(viewMinutes / 60) + 1 }, (_, index) => Math.ceil(VIEW_START / 60) + index)
       .filter((hour) => hour * 60 > VIEW_START && hour * 60 < VIEW_START + viewMinutes),
   );
   const scrollThumb = $derived.by(() => {
-    const visibleHeight = canvasH - TOP_BAR_H - HEADER_H;
+    const visibleHeight = canvasH - TOP_BAR_H - BOTTOM_BAR_H - HEADER_H;
     return calendarScrollbarThumb(
       { scrollTop: (VIEW_START / 60) * HOUR_PX, scrollHeight: 24 * HOUR_PX, clientHeight: visibleHeight },
       visibleHeight,
@@ -626,7 +618,7 @@
 {/snippet}
 
 {#snippet phoneRing()}
-  {@render ring(20, "stroke-muted-foreground/35", "text-foreground/76 stroke-foreground/76")}
+  {@render ring(WELCOME_PHONE_RING_SIZE, WELCOME_PHONE_RING_TRACK_CLASS, WELCOME_PHONE_RING_PROGRESS_CLASS)}
 {/snippet}
 
 <div class="rounded-3xl bg-foreground/6 p-1.5">
@@ -635,16 +627,7 @@
     style:width={`${canvasW}px`}
     style:height={`${canvasH}px`}
   >
-    {#if mobileShell}
-      <!-- The phone's top bar, labelled with the Calendar, with its Focus ring running with Focus and Music open while its panel is. -->
-      <WelcomePhoneTopBar
-        height={TOP_BAR_H}
-        identity="calendar"
-        ring={phoneRing}
-        musicOpen={panelPage !== null}
-        menuCursor={MUSIC_PHONE_BUTTON_TARGET}
-      />
-    {:else}
+    {#if !mobileShell}
       <!-- The title bar's Calendar tab and utilities, with its Focus ring running with Focus and Music open while its panel is. -->
       <WelcomeTitleBar
         height={TOP_BAR_H}
@@ -657,17 +640,17 @@
       />
     {/if}
 
-    <!-- The Music panel over the Calendar: floating under the bar, or the whole screen for a phone's builder. -->
+    <!-- The Music panel over the Calendar: floating under the title bar, or a phone's page above its bottom bar. -->
     {#if panelPage !== null}
       <div
         class={cn(
           "absolute z-50 overflow-hidden",
-          panelFrame ? "rounded-floating border border-border bg-(--cal-bg) shadow-floating" : "inset-0 bg-background",
+          mobileShell ? "bg-background" : "rounded-floating border border-border bg-(--cal-bg) shadow-floating",
         )}
-        style:left={panelFrame ? `${panelFrame.left}px` : undefined}
-        style:top={panelFrame ? `${panelFrame.top}px` : undefined}
-        style:width={panelFrame ? `${panelFrame.width}px` : undefined}
-        style:height={panelFrame ? `${panelFrame.height}px` : undefined}
+        style:left={`${panelFrame.left}px`}
+        style:top={`${panelFrame.top}px`}
+        style:width={`${panelFrame.width}px`}
+        style:height={`${panelFrame.height}px`}
       >
       {#if panelPage === "player"}
         {@render playerPage()}
@@ -902,6 +885,17 @@
           </div>
         </div>
     </div>
+
+    {#if mobileShell}
+      <!-- The phone's bottom bar, with its Focus ring running with Focus and Music selected while its page shows. The
+        touch closes the page from the Calendar item, as the phone does. -->
+      <WelcomePhoneBottomBar
+        current={panelPage !== null ? "music" : "calendar"}
+        pomodoroActive={focusing}
+        ring={phoneRing}
+        cursors={{ calendar: MUSIC_PHONE_CALENDAR_TARGET }}
+      />
+    {/if}
 
     <!-- The app's notification as the system shows it, saying which track the phase's playlist autoplays. -->
     {#if notification > 0 && playing && playingTrack}

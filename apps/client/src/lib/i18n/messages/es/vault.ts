@@ -132,8 +132,6 @@ export const vaultSetup = {
     body: "Toma notas, dibujos y grabaciones de voz en segundos, y ordénalos con etiquetas.",
     sceneDescription:
       "Una breve animación de las notas rápidas, abiertas desde el Calendario, donde una lista de compras se fija sobre notas con las etiquetas Citas, Diario y Referencias, con fotos de flores para dibujar, una idea nueva se escribe, recibe la etiqueta Ideas y un boceto rápido de la interfaz, y el filtro Diario deja solo las entradas del diario, donde una entrada nueva con el color y el fondo de Diario se titula con la fecha de hoy y recibe una breve grabación de voz antes de que el panel se cierre.",
-    sceneDescriptionTouch:
-      "Una breve animación de las notas rápidas, abiertas desde el Calendario, donde una lista de compras se fija sobre notas con las etiquetas Citas, Diario y Referencias, con fotos de flores para dibujar, una idea nueva se escribe, recibe la etiqueta Ideas y un boceto rápido de la interfaz, y el filtro Diario deja solo las entradas del diario, donde una entrada nueva con el color y el fondo de Diario se titula con la fecha de hoy y recibe una breve grabación de voz antes de que el panel se deslice hacia abajo.",
     notes: {
       kidlin: "«Si puedes escribir un problema con claridad, ya has resuelto la mitad».\n- Ley de Kidlin.",
       flowers: "Flores que quiero dibujar",

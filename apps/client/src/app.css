@@ -67,13 +67,21 @@
 
 @custom-variant dark (&:is(.dark *));
 
+/*
+ * The Music progress bar: a rounded track with no thumb, filled with the primary color up to the playback position.
+ * The transparent block borders keep a taller hit area around the thin track, which the content box paints.
+ */
 .music-seek-slider {
-  --music-seek-thumb-size: 0.875rem;
+  --music-seek-hit-height: 0.875rem;
   --music-seek-track-height: 0.25rem;
   --music-seek-track-color: color-mix(in srgb, var(--foreground) 22%, transparent);
-  --music-seek-thumb-border: color-mix(in srgb, var(--foreground) 18%, transparent);
 
-  height: var(--music-seek-thumb-size);
+  box-sizing: border-box;
+  height: var(--music-seek-hit-height);
+  padding: 0;
+  border-block: calc((var(--music-seek-hit-height) - var(--music-seek-track-height)) / 2) solid transparent;
+  border-inline: 0;
+  border-radius: 999px;
   appearance: none;
   cursor: pointer;
   background:
@@ -84,48 +92,38 @@
       var(--music-seek-track-color) var(--music-seek-progress),
       var(--music-seek-track-color) 100%
     )
-    center / calc(100% - var(--music-seek-thumb-size)) var(--music-seek-track-height) no-repeat;
+    content-box;
 }
 
 .music-seek-slider:disabled {
   cursor: default;
 }
 
-.music-seek-slider-edge-aligned {
-  width: calc(100% + 0.5rem);
-  margin-inline: -0.25rem;
-  background-size: calc(100% - 0.5rem) var(--music-seek-track-height);
-}
-
 .music-seek-slider::-webkit-slider-runnable-track {
   height: var(--music-seek-track-height);
-  border-radius: 999px;
   background: transparent;
 }
 
+/* A zero-width thumb maps the value across the whole track, so the fill meets the position exactly. */
 .music-seek-slider::-webkit-slider-thumb {
-  width: var(--music-seek-thumb-size);
-  height: var(--music-seek-thumb-size);
-  margin-top: calc((var(--music-seek-track-height) - var(--music-seek-thumb-size)) / 2);
+  width: 0;
+  height: var(--music-seek-track-height);
   appearance: none;
-  border: 1px solid var(--music-seek-thumb-border);
-  border-radius: 999px;
-  background: var(--card);
+  border: 0;
+  background: transparent;
 }
 
 .music-seek-slider::-moz-range-track,
 .music-seek-slider::-moz-range-progress {
   height: var(--music-seek-track-height);
-  border-radius: 999px;
   background: transparent;
 }
 
 .music-seek-slider::-moz-range-thumb {
-  width: var(--music-seek-thumb-size);
-  height: var(--music-seek-thumb-size);
-  border: 1px solid var(--music-seek-thumb-border);
-  border-radius: 999px;
-  background: var(--card);
+  width: 0;
+  height: var(--music-seek-track-height);
+  border: 0;
+  background: transparent;
 }
 
 :root {

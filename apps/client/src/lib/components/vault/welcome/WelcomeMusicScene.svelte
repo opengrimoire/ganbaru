@@ -413,6 +413,15 @@
   </div>
 {/snippet}
 
+<!-- The playback progress bar, a rounded track without a thumb, as the real one draws it. -->
+{#snippet progressBar(fraction: number)}
+  <div class="relative h-3.5">
+    <div class="absolute inset-x-0 top-1/2 h-1 -translate-y-1/2 overflow-hidden rounded-full" style:background="color-mix(in srgb, var(--foreground) 22%, transparent)">
+      <div class="h-full bg-primary" style:width={`${fraction * 100}%`}></div>
+    </div>
+  </div>
+{/snippet}
+
 {#snippet playerButton(Icon: typeof Music, size: number, strokeWidth: number, dimmed: string | false)}
   <span class={cn("inline-flex size-9 shrink-0 items-center justify-center rounded-md bg-secondary text-secondary-foreground", dimmed)}>
     <Icon {size} {strokeWidth} />
@@ -444,7 +453,7 @@
     <div class="shrink-0 p-2">
       <div class="flex items-center gap-2 text-[0.733333rem] tabular-nums text-muted-foreground">
         <span>{formatPlaybackTime(DEFAULT_PLAYBACK_SNAPSHOT.positionMs)}</span>
-        <div class="min-w-0 flex-1 opacity-50">{@render slider(0)}</div>
+        <div class="min-w-0 flex-1 opacity-50">{@render progressBar(0)}</div>
         <span>{formatPlaybackTime(DEFAULT_PLAYBACK_SNAPSHOT.durationMs)}</span>
       </div>
       <div class={cn("mt-2 flex flex-wrap items-center", compactPlayer ? "justify-center gap-2" : "justify-between gap-3")}>
@@ -730,7 +739,7 @@
                         <p class="mt-0.5 truncate text-xs text-muted-foreground">{reviewTrack.artist}</p>
                         <div class="mt-4 flex items-center gap-3">
                           <div class="min-w-0 flex-1 text-[0.68rem] tabular-nums text-muted-foreground">
-                            {@render slider(reviewPlayed)}
+                            {@render progressBar(reviewPlayed)}
                             <div class="mt-1 flex justify-between">
                               <span>{duration(reviewPlayed * reviewTrack.seconds)}</span>
                               <span>{duration(reviewTrack.seconds)}</span>

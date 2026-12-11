@@ -423,6 +423,6 @@
   }
 
   .music-mobile-seek {
-    --music-seek-thumb-size: 1rem;
+    --music-seek-hit-height: 1rem;
   }
 </style>

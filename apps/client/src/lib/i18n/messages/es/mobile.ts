@@ -32,8 +32,8 @@ export const mobile = {
     openGroup: (label: string) => `Abrir ${label}`,
     editGroupName: "Editar nombre del grupo",
     editGroupColor: "Editar color del grupo",
-    rename: "Cambiar nombre",
-    reorderHint: "Mantén pulsada una pestaña para moverla",
+    noGroupMatches: "Ningún grupo de pestañas coincide",
+    reorderHint: "Mantén pulsada una pestaña para moverla y suéltala sobre otra para agruparlas",
   },
   vaultSetup: {
     title: "Configura tus datos",

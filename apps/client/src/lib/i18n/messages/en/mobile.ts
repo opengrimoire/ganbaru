@@ -29,8 +29,8 @@ export const mobile = {
     openGroup: (label: string) => `Open ${label}`,
     editGroupName: "Edit group name",
     editGroupColor: "Edit group color",
-    rename: "Rename",
-    reorderHint: "Hold a tab to move it",
+    noGroupMatches: "No tab group matches",
+    reorderHint: "Hold a tab to move it, and drop it onto another to group them",
   },
   vaultSetup: {
     title: "Set up your data",

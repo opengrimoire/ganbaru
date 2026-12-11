@@ -87,8 +87,8 @@
   const showsVideo = $derived(Boolean(source && !player.snapshot.error && !player.playsInOtherWindow
     && (source.kind !== "local-file" || player.localHasVideo)));
   const title = $derived(source ? mediaTitleWithoutExtension(player.loadedTitle, source.kind === "local-file") : "");
-  /** The artist under the title: the library's display artist, or nothing when the item has none. */
-  const subtitle = $derived(source?.artist?.trim() ?? "");
+  /** The artist under the title: the library's display artist, or Unknown artist for an item without one. */
+  const subtitle = $derived(source ? source.artist?.trim() || t("music.builder.noArtist") : "");
   const seekProgress = $derived(player.progressMax > 0
     ? `${Math.min(100, Math.max(0, (player.progressValue / player.progressMax) * 100))}%`
     : "0%");

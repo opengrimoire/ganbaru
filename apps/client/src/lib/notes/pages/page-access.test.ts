@@ -5,6 +5,7 @@ import {
   FULL_NOTES_PAGE_ACCESS,
   notesPageAccess,
   notesPageKnownRoots,
+  notesPageRootsSettled,
   notesReadOnlyKeyAllowed,
   type NotesPageRootsRead,
 } from "./page-access";
@@ -22,7 +23,12 @@ function guard(answers: Partial<Record<CollaborationCapability, CapabilityAnswer
 }
 
 const ready = (roots: readonly ScopeRef[]): NotesPageRootsRead => ({ phase: "ready", roots });
-const rereading = (previous: readonly ScopeRef[] | null): NotesPageRootsRead => ({ phase: "loading", token: 1, previous });
+const rereading = (previous: readonly ScopeRef[] | null, answered = previous !== null): NotesPageRootsRead => ({
+  phase: "loading",
+  token: 1,
+  previous,
+  answered,
+});
 
 describe("notesPageAccess", () => {
   it("gives a page of the personal space full access without asking the guard", () => {
@@ -60,6 +66,20 @@ describe("notesPageAccess", () => {
   it("refuses both while the guard does not know the shared list yet", () => {
     const { can } = guard({ edit_notes: { state: "unknown" }, comment: { state: "unknown" } });
     expect(notesPageAccess(ready([ROOT]), can)).toEqual(NONE);
+  });
+});
+
+describe("notesPageRootsSettled", () => {
+  it("holds a page only while its first roots read runs", () => {
+    expect(notesPageRootsSettled(rereading(null, false))).toBe(false);
+    expect(notesPageRootsSettled(ready([ROOT]))).toBe(true);
+    expect(notesPageRootsSettled(rereading([ROOT]))).toBe(true);
+  });
+
+  it("never holds a page on a failed or missing read, or on a retry after a failure", () => {
+    expect(notesPageRootsSettled({ phase: "failed", failure: { message: "boom", detail: undefined } })).toBe(true);
+    expect(notesPageRootsSettled(null)).toBe(true);
+    expect(notesPageRootsSettled(rereading(null, true))).toBe(true);
   });
 });
 

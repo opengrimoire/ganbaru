@@ -45,6 +45,7 @@
   import Loading from "$lib/components/ui/Loading.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
   import { getWorkspacePaneFocus } from "$lib/workspace-tabs/pane-focus";
+  import { notesPageRootsSettled } from "$lib/notes/pages/page-access";
 
   let {
     mobileLayout = false,
@@ -263,8 +264,14 @@
   /** The page each pane last started reading the shared roots of, so a pane reads them once per selection. */
   const rootsReadPageIds = new Map<string, string | null>();
 
-  // A page's shared roots decide its title actions, so they are read as soon as a pane selects it, alongside the page.
-  $effect(() => {
+  /** Whether page `pageId` may show with what its shared roots read knows, so its title actions land with it. */
+  function pageRootsSettled(pageId: string | null): boolean {
+    return pageId === null || notesPageRootsSettled(pageRoots.read(pageId));
+  }
+
+  // A page's shared roots decide its title actions, so they are read as soon as a pane selects it, alongside the page, and
+  // before the pane renders, so a page that lands at once still waits for its access with it.
+  $effect.pre(() => {
     for (const pane of notes.editorPanes) {
       const pageId = pane.store.selectedPageId;
       if (rootsReadPageIds.get(pane.id) === pageId) continue;
@@ -913,12 +920,12 @@
                     >
                     {#key store.selectedPageId}
                       <NotesLoadingSkeleton
-                        ready={store.loadedPage?.id === store.selectedPageId && store.primaryContentReady || !!store.loadError}
+                        ready={store.loadedPage?.id === store.selectedPageId && store.primaryContentReady && pageRootsSettled(store.selectedPageId) || !!store.loadError}
                         page={store.allPages.find((page) => page.id === store.selectedPageId) ?? store.linkResolutionPages.find((page) => page.id === store.selectedPageId) ?? null}
                         openMode={isContextual && showPagePeek ? store.pageOpenMode : "full"}
                       >
                         {#snippet children()}
-                          {#if store.loadedPage?.id === store.selectedPageId && store.primaryContentReady
+                          {#if store.loadedPage?.id === store.selectedPageId && store.primaryContentReady && pageRootsSettled(store.selectedPageId)
                             && (!store.selectedDatabaseBlockId || retainedEditorPages[pane.id] === store.selectedPageId)}
                             <NotesEditor
                               projectId={selectedProjectId}

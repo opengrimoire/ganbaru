@@ -16,7 +16,13 @@ export interface NotesPageAccess {
  * change elsewhere does not flash it read-only; a page's read is only ever looked up by its own id.
  */
 export type NotesPageRootsRead =
-  | { phase: "loading"; token: number; previous: readonly ScopeRef[] | null }
+  | {
+      phase: "loading";
+      token: number;
+      previous: readonly ScopeRef[] | null;
+      /** Whether an earlier read of the page answered, even with a failure, so a retry never hides a page already shown. */
+      answered: boolean;
+    }
   | { phase: "ready"; roots: readonly ScopeRef[] }
   | { phase: "failed"; failure: NotesFailure };
 
@@ -74,4 +80,12 @@ export function notesPageAccess(
     edit: can(chain, "edit_notes").state === "allowed",
     comment: can(chain, "comment").state === "allowed",
   };
+}
+
+/**
+ * Whether a page may be shown with what its roots read knows: once a read has answered, or with no read to wait for,
+ * so the title actions land with the page instead of after it, and a failed or dropped read never holds the page back.
+ */
+export function notesPageRootsSettled(read: NotesPageRootsRead | null): boolean {
+  return read === null || read.phase !== "loading" || read.previous !== null || read.answered;
 }

@@ -63,6 +63,19 @@ describe("notes page roots", () => {
     expect(store.read(page)?.phase).toBe("failed");
   });
 
+  it("marks a retry after a failed first read as answered, so the page it showed stays shown", async () => {
+    const reads = deferredReads();
+    const store = getNotesPageRoots();
+    const page = freshPage();
+    store.refresh(page);
+    expect(store.read(page)).toMatchObject({ phase: "loading", previous: null, answered: false });
+    reads[0].reject(new Error("boom"));
+    await Promise.resolve();
+
+    store.refresh(page);
+    expect(store.read(page)).toMatchObject({ phase: "loading", previous: null, answered: true });
+  });
+
   it("does not start a second read of a page whose read is running", () => {
     deferredReads();
     const store = getNotesPageRoots();

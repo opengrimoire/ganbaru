@@ -37,7 +37,8 @@ async function load(pageId: string): Promise<void> {
   const previous = current?.phase === "ready" ? current.roots : current?.phase === "loading" ? current.previous : null;
   // A reread moves the page to the end, so trimming drops the pages read longest ago.
   delete reads[pageId];
-  reads[pageId] = { phase: "loading", token, previous };
+  const answered = current !== undefined && (current.phase !== "loading" || current.answered);
+  reads[pageId] = { phase: "loading", token, previous, answered };
   trimUnshown();
   try {
     const roots = await getNotesPageSharedRoots(pageId);

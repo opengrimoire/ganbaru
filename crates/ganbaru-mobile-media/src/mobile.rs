@@ -118,6 +118,17 @@ pub enum MobileSoundscapeStatus {
     Idle,
 }
 
+/// A part of the app's page in page units, with the page width that maps those units to pixels.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MobileViewRegion {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+    pub page_width: f64,
+}
+
 #[derive(Deserialize)]
 struct OptionalTreeResponse {
     tree: Option<MobileMediaTree>,
@@ -279,6 +290,37 @@ impl<R: Runtime> MobileMedia<R> {
         self.0
             .run_mobile_plugin::<()>("updateSoundscape", UpdateRequest { status })
             .map_err(|error| format!("Android media updateSoundscape: {error}"))
+    }
+
+    /// Copies a region of what the app shows on screen into an image at most `image_width` pixels
+    /// wide, as a data URL, or returns `None` while the window is kept out of screenshots or the
+    /// region is off screen.
+    pub async fn view_snapshot(
+        &self,
+        region: MobileViewRegion,
+        image_width: u32,
+    ) -> Result<Option<String>, String> {
+        #[derive(Serialize)]
+        #[serde(rename_all = "camelCase")]
+        struct SnapshotRequest {
+            #[serde(flatten)]
+            region: MobileViewRegion,
+            image_width: u32,
+        }
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct SnapshotResponse {
+            data_url: Option<String>,
+        }
+        self.command::<SnapshotResponse>(
+            "viewSnapshot",
+            SnapshotRequest {
+                region,
+                image_width,
+            },
+        )
+        .await
+        .map(|response| response.data_url)
     }
 
     /// Opens a separate, bridgeless WebView that serves `page` and forwards its

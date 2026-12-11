@@ -11,6 +11,7 @@
   import Notice from "$lib/components/ui/Notice.svelte";
   import { ensureDbUrl } from "$lib/api/db";
   import { setSyncForeground } from "$lib/api/sync";
+  import { takeViewSnapshot } from "$lib/api/view-snapshot";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import {
     MobileBackListenerController,
@@ -23,11 +24,12 @@
     type LoadFailure,
   } from "$lib/module-load-recovery";
   import { revealFocusedTextEntry } from "$lib/mobile/keyboard";
+  import { getMobileTabPreviews, showsUncovered, viewSnapshotRegion } from "$lib/mobile/tab-previews.svelte";
   import { createDeferredWorkspaceLocationAdapter } from "$lib/mobile/workspace-location.svelte";
   import { MobilePersistenceLifecycleController } from "$lib/mobile/persistence-lifecycle";
   import { mobileWorkspaceSurface, type MobileProjectHostingState } from "$lib/mobile/project-hosting";
   import { availableAppViews, type View } from "$lib/navigation";
-  import { BUILD_PLATFORM_PROFILE, platformHasCapability } from "$lib/platform";
+  import { BUILD_PLATFORM, BUILD_PLATFORM_PROFILE, platformHasCapability } from "$lib/platform";
   import { flushQuickNoteEditors } from "$lib/quick-notes/persistence";
   import { getQuickNotesLauncher } from "$lib/stores/quick-notes-launcher.svelte";
   import { getCalendar } from "$lib/stores/calendar.svelte";
@@ -37,6 +39,7 @@
   import { getPomodoro } from "$lib/stores/pomodoro.svelte";
   import { getMobileCalendarPomodoro } from "$lib/stores/mobile-calendar-pomodoro.svelte";
   import { getMobileBackStack } from "$lib/stores/mobile-back-stack.svelte";
+  import { getTheme } from "$lib/stores/theme.svelte";
   import { getViewport, setKeyboardBottomChrome } from "$lib/stores/viewport.svelte";
   import { getWorkspaceTabs } from "$lib/stores/workspace-tabs.svelte";
   import { getSettingsLauncher } from "$lib/stores/settings-launcher.svelte";
@@ -44,6 +47,7 @@
   import { mark as perfMark } from "$lib/stores/perf-log.svelte";
   import { getZoom } from "$lib/stores/zoom.svelte";
   import { flushConfig } from "$lib/vault/config";
+  import { sameTabLocation } from "$lib/workspace-tabs/model";
 
   type CalendarComponent = typeof import("$lib/components/calendar/CalendarView.svelte").default;
   type ProjectsComponent = typeof import("$lib/components/projects/ProjectsView.svelte").default;
@@ -78,10 +82,17 @@
     reconcile(): Promise<void>;
   }
 
+  /** Longest the tab switcher waits for the copy of the page it covers. */
+  const TAB_PREVIEW_TIMEOUT_MS = 250;
+  /** How long a page stays on one place before it is copied, so it has loaded and stopped moving. */
+  const TAB_PREVIEW_SETTLE_MS = 1200;
+
   perfMark("boot.mobile-shell-script");
 
   const nav = getNavigation();
   const viewport = getViewport();
+  const theme = getTheme();
+  const tabPreviews = getMobileTabPreviews();
   const settingsLauncher = getSettingsLauncher();
   const onboardingReplay = getOnboardingReplay();
   const calendar = getCalendar();
@@ -142,7 +153,10 @@
   let stopQuickNoteReminderWatch: (() => void) | null = null;
   let quickNotesTrashPurge = $state.raw<QuickNotesTrashPurgeRuntime | null>(null);
   let quickNotesTrashPurgeLoad: Promise<void> | null = null;
-  let tabSwitcherOpen = $state(false);
+  /** The tab switcher stays closed while its chunk loads and the page it covers is copied. */
+  let tabSwitcher = $state<"closed" | "opening" | "open">("closed");
+  let shellElement = $state<HTMLElement | null>(null);
+  let sectionElement = $state<HTMLElement | null>(null);
   let TabSwitcherSurface = $state<TabSwitcherComponent | null>(null);
   let SearchFieldSurface = $state<MobileSearchFieldComponent | null>(null);
   let searchFieldFailure = $state<string | null>(null);
@@ -174,6 +188,15 @@
   );
   /** A new tab not yet pointed anywhere, shown as an empty page under the address bar. */
   const blankTab = $derived(section === "projects" && (workspaceTabs.activeTab ? workspaceTabs.activeTab.location === null : false));
+  /** Whether the section shows its view, rather than a loader or an error. */
+  const surfaceShown = $derived(!loadError && Boolean(
+    showsCalendar ? CalendarSurface
+      : workspaceSurface === "projects" ? ProjectsSurface && projectViewComponents
+      : workspaceSurface === "notes" ? NotesSurface
+      : workspaceSurface === "chat" && ChatSurface,
+  ));
+  /** Whether a tab's page is what the phone shows, as far as the shell knows. */
+  const tabPagePresented = $derived(section === "projects" && surfaceShown && !blankTab && !sectionCovered);
   const firstTabActive = $derived(workspaceTabs.activeTabId === workspaceTabs.tabs[0]?.id);
   /** The keyboard hides the bar once it reaches it, and the pages then reach down to the keyboard. */
   const bottomNavigationVisible = $derived(!viewport.bottomChromeCovered);
@@ -230,23 +253,61 @@
     );
   }
 
-  /** Opens the tab switcher once its chunk loads; a failed load leaves the bar as it was, so a tap retries. */
-  function openTabs(): void {
-    closePomodoro();
-    if (TabSwitcherSurface) {
-      tabSwitcherOpen = true;
-      return;
-    }
-    import("$lib/components/mobile/MobileTabSwitcher.svelte")
-      .then((module) => {
-        if (mobileAppDisposed) return;
-        TabSwitcherSurface = module.default;
-        tabSwitcherOpen = true;
-      })
-      .catch((error: unknown) => {
-        console.error("Failed to load the tab switcher", error);
-      });
+  /** Whether the active tab's page is on screen with nothing over it. */
+  function tabPageShown(): boolean {
+    return tabPagePresented && document.visibilityState === "visible" && sectionElement !== null && showsUncovered(sectionElement);
   }
+
+  /** Keeps an image of the active tab's page for the tab switcher while the page is on screen. */
+  async function captureTabPreview(): Promise<void> {
+    const { activeTab } = workspaceTabs;
+    if (BUILD_PLATFORM !== "android" || !activeTab?.location || !sectionElement || !shellElement || !tabPageShown()) return;
+    const { id: tabId, location } = activeTab;
+    const region = viewSnapshotRegion(sectionElement, shellElement);
+    await tabPreviews.capture(
+      { tabId, location, themeId: theme.id },
+      () => takeViewSnapshot(region),
+      () => workspaceTabs.activeTabId === tabId && sameTabLocation(workspaceTabs.activeTab.location, location) && tabPageShown(),
+      TAB_PREVIEW_TIMEOUT_MS,
+    );
+  }
+
+  /**
+   * Opens the tab switcher once its chunk loads and the page it covers is copied for its card. A failed load leaves the
+   * bar as it was, so a tap retries.
+   */
+  async function openTabs(): Promise<void> {
+    if (tabSwitcher !== "closed") return;
+    closePomodoro();
+    tabSwitcher = "opening";
+    try {
+      const [surface] = await Promise.all([
+        TabSwitcherSurface ?? import("$lib/components/mobile/MobileTabSwitcher.svelte").then((module) => module.default),
+        captureTabPreview(),
+      ]);
+      if (mobileAppDisposed) return;
+      TabSwitcherSurface = surface;
+      // Leaving the section meanwhile closes the switcher before it shows.
+      if (tabSwitcher === "opening") tabSwitcher = "open";
+    } catch (error: unknown) {
+      console.error("Failed to load the tab switcher", error);
+      if (tabSwitcher === "opening") tabSwitcher = "closed";
+    }
+  }
+
+  // The page is copied again each time it settles on a place, since a tab can be left without opening the switcher.
+  $effect(() => {
+    if (!tabPagePresented || tabSwitcher !== "closed") return;
+    void workspaceTabs.activeTab.location;
+    void theme.id;
+    const timer = window.setTimeout(() => void captureTabPreview(), TAB_PREVIEW_SETTLE_MS);
+    return () => window.clearTimeout(timer);
+  });
+
+  $effect(() => {
+    const open = workspaceTabs.tabs.map((tab) => tab.id);
+    untrack(() => tabPreviews.retain(open));
+  });
 
   /** Loads the address field once the database is ready, since it reads the Projects, Notes, and Chat stores. */
   function loadSearchField(): void {
@@ -678,7 +739,7 @@
     if (target !== "settings" && !backendReady) return;
     if (target === "music" && !musicAvailable) return;
     closePomodoro();
-    tabSwitcherOpen = false;
+    tabSwitcher = "closed";
     closePage();
     page = target;
     void prepareDeferredSurface(target);
@@ -688,7 +749,7 @@
   /** Shows a section of the bar, closing any page or tab switcher above it. */
   function showSection(target: MobileSection): void {
     closePomodoro();
-    tabSwitcherOpen = false;
+    tabSwitcher = "closed";
     closePage();
     section = target;
   }
@@ -715,7 +776,7 @@
   // Temporary entry to replay the onboarding tour during development; system back leaves it like any other layer.
   function openOnboardingReplay(): void {
     closePomodoro();
-    tabSwitcherOpen = false;
+    tabSwitcher = "closed";
     closePage();
     onboardingReplay.open();
   }
@@ -967,6 +1028,7 @@
 {/snippet}
 
 <div
+  bind:this={shellElement}
   class="mobile-app-shell mobile-viewport-height flex w-screen flex-col overflow-hidden text-foreground"
   data-size-class={viewport.sizeClass}
   style="background-color: var(--cal-bg); width: calc(100vw * var(--mobile-interface-scale-inverse, 1)); height: calc((100vh - var(--page-keyboard-inset)) * var(--mobile-interface-scale-inverse, 1)); height: calc((100dvh - var(--page-keyboard-inset)) * var(--mobile-interface-scale-inverse, 1)); padding: var(--safe-area-top) var(--safe-area-right) var(--safe-area-bottom) var(--safe-area-left);"
@@ -990,11 +1052,11 @@
       {SearchFieldSurface}
       {searchFieldFailure}
       onRetrySearchField={loadSearchField}
-      onOpenTabs={openTabs}
+      onOpenTabs={() => void openTabs()}
     />
     {/if}
 
-    <main class="relative min-h-0 min-w-0 flex-1 overflow-hidden" style="background-color: var(--cal-bg);">
+    <main bind:this={sectionElement} class="relative min-h-0 min-w-0 flex-1 overflow-hidden" style="background-color: var(--cal-bg);">
       <!-- A new tab shows an empty page over the last place, which stays mounted so leaving the new tab is instant. While it shows, the place
            is its own stacking context, so none of its layers, such as the Calendar create button, paint above the page. -->
       <div class="h-full" class:isolate={blankTab} inert={blankTab} aria-hidden={blankTab ? "true" : undefined}>
@@ -1051,8 +1113,8 @@
     </div>
   {/if}
 
-  {#if TabSwitcherSurface && tabSwitcherOpen}
-    <TabSwitcherSurface tabs={workspaceTabs} onOpenHelp={openOnboardingReplay} onClose={() => { tabSwitcherOpen = false; }} />
+  {#if TabSwitcherSurface && tabSwitcher === "open"}
+    <TabSwitcherSurface tabs={workspaceTabs} onOpenHelp={openOnboardingReplay} onClose={() => { tabSwitcher = "closed"; }} />
   {/if}
 
   {#if MusicPlaybackHostSurface}

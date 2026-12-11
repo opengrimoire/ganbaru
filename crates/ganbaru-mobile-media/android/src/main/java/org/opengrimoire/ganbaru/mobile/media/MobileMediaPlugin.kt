@@ -9,6 +9,7 @@ import android.os.SystemClock
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import android.util.Base64
+import android.webkit.WebView
 import androidx.activity.result.ActivityResult
 import app.tauri.annotation.ActivityCallback
 import app.tauri.annotation.Command
@@ -65,6 +66,18 @@ internal class YouTubeOpenArgs : YouTubeBoundsArgs() {
 @InvokeArg
 internal class YouTubePostArgs : YouTubeInstanceArgs() {
   lateinit var message: String
+}
+
+@InvokeArg
+internal class ViewSnapshotArgs {
+  var x: Double = 0.0
+  var y: Double = 0.0
+  var width: Double = 0.0
+  var height: Double = 0.0
+  var pageWidth: Double = 0.0
+  var imageWidth: Int = 0
+
+  fun region() = ViewSnapshotRegion(x, y, width, height, pageWidth)
 }
 
 private val supportedAudioExtensions = setOf(
@@ -150,6 +163,31 @@ class MobileMediaPlugin(private val activity: Activity) : Plugin(activity) {
   }
 
   private val youtubeHosts = YouTubeHostViews(activity)
+  private val viewSnapshot = ViewSnapshot(activity)
+  private var appWebView: WebView? = null
+
+  override fun load(webView: WebView) {
+    appWebView = webView
+  }
+
+  /** Copies a region of what the app shows on screen to a small image, or null when there is nothing it may copy. */
+  @Command
+  fun viewSnapshot(invoke: Invoke) {
+    val args = invoke.parseArgs(ViewSnapshotArgs::class.java)
+    activity.runOnUiThread {
+      try {
+        val webView = checkNotNull(appWebView) { "The app page is not loaded" }
+        viewSnapshot.capture(webView, args.region(), args.imageWidth) { result ->
+          result.fold(
+            { dataUrl -> invoke.resolve(JSObject().apply { put("dataUrl", dataUrl) }) },
+            { error -> invoke.reject(error.message ?: "Failed to copy the window") },
+          )
+        }
+      } catch (error: Exception) {
+        invoke.reject(error.message ?: "Failed to copy the window")
+      }
+    }
+  }
 
   @Command
   fun youtubeOpen(invoke: Invoke) {

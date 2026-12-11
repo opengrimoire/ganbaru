@@ -15,6 +15,7 @@ fn main() {
         "releaseAudioDocument",
         "attachSoundscape",
         "updateSoundscape",
+        "viewSnapshot",
     ])
     .android_path("android")
     .build();

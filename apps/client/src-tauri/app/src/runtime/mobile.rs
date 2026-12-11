@@ -700,6 +700,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             projects::icons::projects_icon_save_image_data_url,
             projects::icons::projects_icon_asset_data_url,
             projects::icons::projects_icon_delete_assets_if_unreferenced,
+            crate::view_snapshot::view_snapshot,
             themes::themes_load_all,
             themes::themes_insert,
             themes::themes_replace_content,

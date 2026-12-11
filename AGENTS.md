@@ -90,6 +90,7 @@ apps/
         src/sync.rs, sync/: sync service host on the Tauri app, dialers, vault assets, recovery listing, status, and sync commands; lan/ holds LAN pairing, enrollment, and snapshot copy
         src/quick_notes.rs, quick_notes/: Quick notes command adapters, image and recording file commands, and native Linux voice capture
         src/navigation.rs: search tab session commands over the place index
+        src/view_snapshot.rs: Android window copies that preview tabs in the tab switcher
         src/tray.rs, app_windows.rs, themes.rs, updates.rs, profile_images.rs: tray, window raising, theme command adapters, updates, and profile images
         src/benchmark.rs, benchmark/, first_use_contracts.rs: benchmark state, seed data, memory reports, and first-use query contracts
       capabilities/: permission declarations (desktop and mobile)

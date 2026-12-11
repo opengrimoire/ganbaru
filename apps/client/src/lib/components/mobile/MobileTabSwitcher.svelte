@@ -378,7 +378,7 @@
   {@const shown = members.slice(0, members.length > GROUP_CELLS ? GROUP_CELLS - 1 : GROUP_CELLS)}
   {@const cellClass = small ? "rounded-md" : "rounded-lg"}
   {#each shown as tab (tab.id)}
-    <MobileTabPage {tab} iconSize={small ? 14 : 24} class={cellClass} />
+    <MobileTabPage {tab} iconSize={small ? 14 : 24} chip={!small} class={cellClass} />
   {/each}
   {#if members.length > GROUP_CELLS}
     <div class={cn("grid place-items-center text-xs font-medium text-muted-foreground", cellClass)} style="background-color: var(--cal-bg);">

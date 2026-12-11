@@ -427,6 +427,18 @@
           "markdownDescription": "Denies the updateSoundscape command without any pre-configured scope."
         },
         {
+          "description": "Enables the viewSnapshot command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-viewSnapshot",
+          "markdownDescription": "Enables the viewSnapshot command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the viewSnapshot command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-viewSnapshot",
+          "markdownDescription": "Denies the viewSnapshot command without any pre-configured scope."
+        },
+        {
           "description": "Enables the youtubeBounds command without any pre-configured scope.",
           "type": "string",
           "const": "allow-youtubeBounds",

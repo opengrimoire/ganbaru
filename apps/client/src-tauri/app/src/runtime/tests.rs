@@ -106,6 +106,7 @@ fn mobile_runtime_registers_portable_core_commands() {
         "vault::vault_pick_and_write_recovery_kit",
         "contacts::contacts_list",
         "contacts::contacts_decode_card_qr",
+        "crate::view_snapshot::view_snapshot",
         "themes::themes_load_all",
         "music::session::runtime::music_session_command",
         "music::library::commands::music_library_playlist_summaries",

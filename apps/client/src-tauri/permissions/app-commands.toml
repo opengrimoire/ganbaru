@@ -889,6 +889,7 @@ commands.allow = [
   "vault_reveal_active",
   "vault_start_new_after_lost_database",
   "vault_use_default",
+  "view_snapshot",
   "write_benchmark_state",
 ]
 

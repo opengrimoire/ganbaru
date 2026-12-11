@@ -296,6 +296,32 @@ Denies the updateSoundscape command without any pre-configured scope.
 <tr>
 <td>
 
+`ganbaru-mobile-media:allow-viewSnapshot`
+
+</td>
+<td>
+
+Enables the viewSnapshot command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`ganbaru-mobile-media:deny-viewSnapshot`
+
+</td>
+<td>
+
+Denies the viewSnapshot command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
 `ganbaru-mobile-media:allow-youtubeBounds`
 
 </td>

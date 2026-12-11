@@ -1,6 +1,5 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
-  import ChevronDown from "@lucide/svelte/icons/chevron-down";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { cn } from "$lib/utils";
 
@@ -10,37 +9,36 @@
     onclick,
     icon,
     triggerElement = $bindable(null),
-    class: className = "",
   }: {
-    /** Visible name of the current project, channel, or page. */
+    /** Name of the current project, channel, or page, read aloud as the button's name. */
     title: string;
     expanded: boolean;
     onclick: (event: MouseEvent) => void;
-    icon?: Snippet;
+    icon: Snippet;
     triggerElement?: HTMLButtonElement | null;
-    class?: string;
   } = $props();
 
   const { t } = getLocalization();
 </script>
 
-<!-- The workspace header shows one context switcher for the active destination; it opens that destination's navigator. -->
-<div class={cn("flex h-full min-w-0 max-w-full items-center", className)}>
-  <button
-    bind:this={triggerElement}
-    type="button"
-    data-mobile-context-switcher
-    aria-label={t("mobile.contextSwitcher", title)}
-    aria-haspopup="dialog"
-    aria-expanded={expanded}
-    {onclick}
+<!-- The top bar starts with the open view's context switcher, a round button with the project's icon that opens that
+     view's navigator. -->
+<button
+  bind:this={triggerElement}
+  type="button"
+  data-mobile-context-switcher
+  aria-label={t("mobile.contextSwitcher", title)}
+  aria-haspopup="dialog"
+  aria-expanded={expanded}
+  {onclick}
+  class="group flex h-full w-(--mobile-chrome-column) shrink-0 items-center justify-center text-foreground"
+>
+  <span
     class={cn(
-      "flex h-9 min-w-0 max-w-full items-center gap-2 rounded-full pr-2.5 pl-2 text-left text-identity font-medium text-foreground transition-colors active:bg-accent",
-      expanded ? "bg-accent" : "bg-accent/55",
+      "grid size-(--mobile-chrome-highlight) place-items-center rounded-full transition-colors group-active:bg-accent/70",
+      expanded && "bg-accent",
     )}
   >
-    {#if icon}<span class="grid size-5 shrink-0 place-items-center" aria-hidden="true">{@render icon()}</span>{/if}
-    <span class="min-w-0 truncate">{title}</span>
-    <ChevronDown size={16} class="shrink-0 text-muted-foreground" aria-hidden="true" />
-  </button>
-</div>
+    <span class="grid size-5 place-items-center" aria-hidden="true">{@render icon()}</span>
+  </span>
+</button>

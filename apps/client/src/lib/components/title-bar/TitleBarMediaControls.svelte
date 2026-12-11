@@ -131,7 +131,6 @@
             onwheel={handleVolumeWheel}
           >
             <PomodoroMenuContent
-              includeMusic
               onDismiss={() => { showMenu = false; }}
               onOpenMusic={onToggleMusic}
             />

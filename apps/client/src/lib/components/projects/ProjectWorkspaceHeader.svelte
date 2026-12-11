@@ -40,6 +40,7 @@
   import ProjectMobileViewSwitcher from "./ProjectMobileViewSwitcher.svelte";
   import ProjectViewStrip from "./ProjectViewStrip.svelte";
   import ProjectShareButton from "./ProjectShareButton.svelte";
+  import { getMobileTopBarLeading } from "$lib/stores/mobile-top-bar.svelte";
 
   let {
     selectedProject,
@@ -328,7 +329,31 @@
       || headerSpacerElement.getBoundingClientRect().width >= requiredWidth;
   }
 
+  const mobileTopBarLeading = getMobileTopBarLeading();
+  $effect(() => {
+    if (!mobileLayout) return;
+    return mobileTopBarLeading.provide(topBarSwitcher);
+  });
 </script>
+
+<!-- The phone draws the project switcher at the start of its top bar. -->
+{#snippet topBarSwitcher()}
+  <MobileContextSwitcher
+    bind:triggerElement={projectTriggerElement}
+    title={selectedProject.name}
+    expanded={projectNavigatorOpen}
+    onclick={() => toggleProjectNavigator(projectCrumbMode, projectTriggerElement)}
+  >
+    {#snippet icon()}
+      <ProjectIcon
+        name={selectedProject.icon}
+        size={projectIdentityIconSize}
+        strokeWidth={projectIdentityIconStrokeWidth}
+        emojiScale={projectIdentityEmojiScale}
+      />
+    {/snippet}
+  </MobileContextSwitcher>
+{/snippet}
 
 <svelte:window onpointerdown={handleProjectWindowPointerDown} />
 
@@ -352,22 +377,6 @@
     )}
   >
     {#if mobileLayout}
-      <MobileContextSwitcher
-        bind:triggerElement={projectTriggerElement}
-        class="max-w-1/2 shrink-0"
-        title={selectedProject.name}
-        expanded={projectNavigatorOpen}
-        onclick={() => toggleProjectNavigator(projectCrumbMode, projectTriggerElement)}
-      >
-        {#snippet icon()}
-          <ProjectIcon
-            name={selectedProject.icon}
-            size={projectIdentityIconSize}
-            strokeWidth={projectIdentityIconStrokeWidth}
-            emojiScale={projectIdentityEmojiScale}
-          />
-        {/snippet}
-      </MobileContextSwitcher>
       <div class="flex h-12 min-w-0 flex-1 items-center">
         <ProjectMobileViewSwitcher projectId={selectedProject.id} {onSelectView} />
       </div>

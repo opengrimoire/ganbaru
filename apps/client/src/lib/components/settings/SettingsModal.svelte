@@ -328,7 +328,7 @@
       (first ?? modalPanel)?.focus();
     });
     function handleKeydown(e: KeyboardEvent) {
-      if (!mobilePresentation) trapModalFocus(e);
+      trapModalFocus(e);
       if (!mobilePresentation && hasOnlyShortcutModifier(e) && e.key === ",") {
         e.preventDefault();
         e.stopPropagation();
@@ -389,16 +389,16 @@
 {/snippet}
 
 {#if mobilePresentation}
-  <!-- Phones show Settings as a page between the status bar and the bottom bar, which stays reachable. -->
   <div
     bind:this={modalPanel}
     data-settings-modal-panel
     data-settings-section={activeSection}
-    role="region"
+    role="dialog"
+    aria-modal="true"
     aria-label={t("settings.title")}
     tabindex="-1"
-    class="fixed z-70 flex flex-col bg-background text-foreground outline-none"
-    style="left: var(--visual-viewport-offset-left); top: calc(var(--visual-viewport-offset-top) + var(--safe-area-top)); width: var(--visual-viewport-width); height: calc(var(--visual-viewport-height) - var(--safe-area-top) - var(--safe-area-bottom) - var(--mobile-bottom-chrome-h)); padding: 0 var(--safe-area-right) 0 var(--safe-area-left);"
+    class="fixed inset-0 z-80 flex flex-col bg-background text-foreground outline-none"
+    style="padding: var(--safe-area-top) var(--safe-area-right) var(--safe-area-bottom) var(--safe-area-left);"
   >
     {#if mobileSectionOpen}
       <!-- Inside a section the header only offers Back; closing Settings stays on the category screen. -->
@@ -470,7 +470,7 @@
         {/if}
       </section>
     {:else}
-      <!-- The header mirrors the category list's padding, width, and reserved scrollbar gutter, so the title starts at the row icons (row padding plus the centered icon's inset). -->
+      <!-- The header mirrors the category list's padding, width, and reserved scrollbar gutter: the title starts at the row icons (row padding plus the centered icon's inset) and the close button, as wide as the chevron plus the row padding on both sides, centers on the row chevrons. -->
       <header class="flex min-h-14 shrink-0 items-center overflow-hidden border-b border-border px-3 [scrollbar-gutter:stable]">
         <div class="mx-auto flex w-full max-w-xl items-center gap-2">
           <h2
@@ -479,6 +479,16 @@
           >
             {t("settings.title")}
           </h2>
+          <button
+            type="button"
+            onclick={onClose}
+            aria-label={t("settings.close")}
+            class="flex shrink-0 items-center justify-center rounded-xl active:bg-accent"
+            style:width={`calc(2 * 0.75rem + ${MOBILE_CATEGORY_ICON_SIZE}px)`}
+            style:height={`calc(2 * 0.75rem + ${MOBILE_CATEGORY_ICON_SIZE}px)`}
+          >
+            <X size={22} aria-hidden="true" />
+          </button>
         </div>
       </header>
 

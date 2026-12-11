@@ -94,7 +94,7 @@ describe("PomodoroMenuContent", () => {
     const host = document.createElement("div");
     document.body.append(host);
     target = host;
-    component = mount(PomodoroMenuContent, { target: host, props: { includeMusic: false, scheduledStart, onDismiss, onOpenMusic: vi.fn() } });
+    component = mount(PomodoroMenuContent, { target: host, props: { scheduledStart, onDismiss } });
     return host;
   }
 
@@ -169,10 +169,8 @@ describe("PomodoroMenuContent", () => {
     component = mount(PomodoroMenuContent, {
       target,
       props: {
-        includeMusic: false,
         touch: true,
         onDismiss,
-        onOpenMusic: vi.fn(),
       },
     });
 
@@ -191,7 +189,7 @@ describe("PomodoroMenuContent", () => {
     target = document.createElement("div");
     document.body.append(target);
     const onDismiss = vi.fn();
-    component = mount(PomodoroMenuContent, { target, props: { includeMusic: false, scheduledStart: true, onDismiss, onOpenMusic: vi.fn() } });
+    component = mount(PomodoroMenuContent, { target, props: { scheduledStart: true, onDismiss } });
     target.querySelector<HTMLButtonElement>("button")?.click();
     expect(pomodoro.startScheduledSession).toHaveBeenCalledOnce();
     expect(onDismiss).not.toHaveBeenCalled();

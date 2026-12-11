@@ -150,6 +150,7 @@
     notesSlashLineShown,
     notesSlashMenuOpen,
     notesSlashQuery,
+    NOTES_PHONE_NAVIGATOR_TARGET,
     NOTES_SWIPE_ANCHORS,
     NOTES_TIMELINE,
     notesTimeline,
@@ -859,7 +860,7 @@
   >
     {#if mobileShell}
       <!-- The phone's top bar, with the Novel project's address. -->
-      <WelcomePhoneTopBar height={TOP_BAR_H} identity="project" />
+      <WelcomePhoneTopBar height={TOP_BAR_H} identity="project" switcherCursor={NOTES_PHONE_NAVIGATOR_TARGET} switcherOpen={navigatorOpen} />
     {:else}
       <!-- The title bar's tabs, with the project's Notes showing, and its utilities. -->
       <WelcomeTitleBar height={TOP_BAR_H} endPadding={TITLE_BAR_END_PX} tabs={TITLE_TABS} />
@@ -869,18 +870,6 @@
       {#if mobileShell}
         <div class="flex shrink-0 items-center gap-0 px-(--mobile-chrome-inset)" style:height={`${HEADER_H}px`}>
           <div class="flex h-12 min-w-0 flex-1 items-center gap-1">
-            <!-- The Novel project's context switcher, which opens the note navigator. -->
-            <span
-              data-cursor="phone-identity"
-              class={cn(
-                "flex h-9 max-w-1/2 min-w-0 shrink-0 items-center gap-2 rounded-full pr-2.5 pl-2 text-identity font-medium",
-                navigatorOpen ? "bg-accent" : "bg-accent/55",
-              )}
-            >
-              <Feather size={IDENTITY_ICON_SIZE} strokeWidth={IDENTITY_ICON_STROKE_WIDTH} class="shrink-0" />
-              <span class="min-w-0 truncate">{t("vaultSetup.projects.project")}</span>
-              <ChevronDown size={16} class="shrink-0 text-muted-foreground" />
-            </span>
             <span class={MOBILE_CHROME_BUTTON_CLASS}><PanelLeft size={MOBILE_ICON_SIZE} strokeWidth={TOOL_ICON_STROKE_WIDTH} /></span>
           </div>
           <span class={MOBILE_CHROME_BUTTON_CLASS}><Share2 size={MOBILE_ICON_SIZE} strokeWidth={TOOL_ICON_STROKE_WIDTH} /></span>

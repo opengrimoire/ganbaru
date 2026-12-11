@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
 
-import { createRawSnippet, mount, tick, unmount } from "svelte";
+import { createRawSnippet, flushSync, mount, tick, unmount } from "svelte";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PrivateConversations } from "$lib/api/collaboration";
 import { chatPaneEvents } from "$lib/chat/pane-events";
 import { getChat } from "$lib/stores/chat.svelte";
 import { getPrivateConversations } from "$lib/stores/private-conversations.svelte";
+import MobileTopBarLeading from "$lib/components/mobile/MobileTopBarLeading.svelte";
 import ChatWorkspaceHeader from "./ChatWorkspaceHeader.svelte";
 
 const projectState = vi.hoisted(() => {
@@ -245,6 +246,17 @@ describe("ChatWorkspaceHeader", () => {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
   });
+
+  /** Renders the phone top bar's leading slot, where the header places its context switcher. */
+  function mountTopBarLeading(): HTMLDivElement {
+    flushSync();
+    const target = document.createElement("div");
+    document.body.append(target);
+    const component = mount(MobileTopBarLeading, { target });
+    mounted.push({ target, component });
+    flushSync();
+    return target;
+  }
 
   function setup(
     explorerExpanded: boolean,
@@ -566,11 +578,12 @@ describe("ChatWorkspaceHeader", () => {
 
   it("names the mobile switcher after the project and opens it at the project's channels", async () => {
     const target = setup(true, false, false, true);
-    const switchers = target.querySelectorAll<HTMLButtonElement>("[data-mobile-context-switcher]");
+    const switchers = mountTopBarLeading().querySelectorAll<HTMLButtonElement>("[data-mobile-context-switcher]");
 
     expect(switchers).toHaveLength(1);
-    expect(switchers[0].textContent).toContain("Ganbaru");
-    expect(switchers[0].textContent).not.toContain("general");
+    expect(switchers[0].getAttribute("aria-label")).toContain("Ganbaru");
+    expect(switchers[0].getAttribute("aria-label")).not.toContain("general");
+    expect(target.querySelector("[data-mobile-context-switcher]")).toBeNull();
     expect(target.querySelector("[data-mobile-channel-name]")?.textContent).toBe("#general");
     expect(target.querySelector("[data-chat-channel-trigger]")).toBeNull();
     expect(target.querySelector("[data-chat-group-trigger]")).toBeNull();
@@ -586,7 +599,7 @@ describe("ChatWorkspaceHeader", () => {
     getChat().selectedChannelId = null;
     const target = setup(true, false, false, true);
 
-    expect(target.querySelector("[data-mobile-context-switcher]")?.textContent).toContain("Ganbaru");
+    expect(mountTopBarLeading().querySelector("[data-mobile-context-switcher]")?.getAttribute("aria-label")).toContain("Ganbaru");
     expect(target.querySelector("[data-mobile-channel-name]")).toBeNull();
   });
 

@@ -30,7 +30,7 @@
       "roots": [
         "src/lib/components/notes/NotesView.svelte"
       ],
-      "maxSourceModules": 532
+      "maxSourceModules": 533
     },
     {
       "name": "quick-notes",
@@ -52,10 +52,10 @@
       "roots": [
         "src/lib/components/chat/ChatWorkspace.svelte"
       ],
-      "maxSourceModules": 503
+      "maxSourceModules": 504
     }
   ],
-  "maxTotalSourceModules": 1809,
+  "maxTotalSourceModules": 1812,
   "requiredMobileModules": [
     "src/main.ts",
     "src/main-mobile.ts",

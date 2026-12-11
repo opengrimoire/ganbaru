@@ -6,6 +6,7 @@ import type { NotesChildDatabaseBlock, NotesDatabaseView, NotesFolder, NotesNavi
 import { applyBlockUpdate } from "$lib/notes/blocks/factory";
 import { createProvisionalNotesPage } from "$lib/notes/pages/creation";
 import type { SidebarSortOrder } from "$lib/utils/sidebar-order";
+import MobileTopBarLeading from "$lib/components/mobile/MobileTopBarLeading.svelte";
 import NotesWorkspaceHeader from "./NotesWorkspaceHeader.svelte";
 
 const notesState = vi.hoisted(() => ({
@@ -154,6 +155,17 @@ describe("NotesWorkspaceHeader", () => {
     vi.unstubAllGlobals();
   });
 
+  /** Renders the phone top bar's leading slot, where the header places its context switcher. */
+  function mountTopBarLeading(): HTMLDivElement {
+    flushSync();
+    const target = document.createElement("div");
+    document.body.append(target);
+    const component = mount(MobileTopBarLeading, { target });
+    mounted.push({ target, component });
+    flushSync();
+    return target;
+  }
+
   function setup(
     selectedPage: NotesPage | null = page,
     pages: NotesPage[] = selectedPage ? [selectedPage] : [],
@@ -247,9 +259,8 @@ describe("NotesWorkspaceHeader", () => {
       parent: { type: "page_id", page_id: parent.id }, project_id: parent.project_id,
     }).page;
     const header = setup(child, [parent, child], true);
-    const switchers = header.querySelectorAll<HTMLButtonElement>("[data-mobile-context-switcher]");
+    const switchers = mountTopBarLeading().querySelectorAll<HTMLButtonElement>("[data-mobile-context-switcher]");
     expect(switchers).toHaveLength(1);
-    expect(switchers[0].textContent?.trim()).toBe("Learning");
     expect(switchers[0].getAttribute("aria-label")).toContain("Learning");
     expect(header.textContent).not.toContain("Routine");
     expect(header.textContent).not.toContain("Main note");

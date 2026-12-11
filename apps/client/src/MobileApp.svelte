@@ -2,7 +2,7 @@
   import { onBackButtonPress } from "@tauri-apps/api/app";
   import { onMount, untrack } from "svelte";
   import { notesHeldEditNotice, reportNotesHeldEditFailure } from "$lib/stores/notes/held-edit-notice.svelte";
-  import MobileTopBar, { type MobileSearchFieldComponent, type MobileTabIconComponent, type MobileTabSwitcherIntent } from "$lib/components/mobile/MobileTopBar.svelte";
+  import MobileTopBar, { type MobileSearchFieldComponent } from "$lib/components/mobile/MobileTopBar.svelte";
   import MobileBottomBar, { type MobileBarDestination } from "$lib/components/mobile/MobileBottomBar.svelte";
   import ConfirmDialog from "$lib/components/ui/ConfirmDialog.svelte";
   import ConfirmationHost from "$lib/components/ui/ConfirmationHost.svelte";
@@ -138,10 +138,9 @@
   let stopQuickNoteReminderWatch: (() => void) | null = null;
   let quickNotesTrashPurge = $state.raw<QuickNotesTrashPurgeRuntime | null>(null);
   let quickNotesTrashPurgeLoad: Promise<void> | null = null;
-  let tabSwitcherIntent = $state<MobileTabSwitcherIntent | null>(null);
+  let tabSwitcherOpen = $state(false);
   let TabSwitcherSurface = $state<TabSwitcherComponent | null>(null);
   let SearchFieldSurface = $state<MobileSearchFieldComponent | null>(null);
-  let TabIconSurface = $state<MobileTabIconComponent | null>(null);
   let searchFieldFailure = $state<string | null>(null);
   let markBackendReady = (): void => undefined;
   /** Settles once the database is ready, so restoring a tab never loads a store before it. */
@@ -227,42 +226,32 @@
     );
   }
 
-  /**
-   * Opens the tab switcher the way `intent` asks once its chunk loads; a failed load leaves the bar as it was, so a
-   * tap retries.
-   */
-  function openTabs(intent: MobileTabSwitcherIntent): void {
+  /** Opens the tab switcher once its chunk loads; a failed load leaves the bar as it was, so a tap retries. */
+  function openTabs(): void {
     closePomodoro();
     if (TabSwitcherSurface) {
-      tabSwitcherIntent = intent;
+      tabSwitcherOpen = true;
       return;
     }
     import("$lib/components/mobile/MobileTabSwitcher.svelte")
       .then((module) => {
         if (mobileAppDisposed) return;
         TabSwitcherSurface = module.default;
-        tabSwitcherIntent = intent;
+        tabSwitcherOpen = true;
       })
       .catch((error: unknown) => {
         console.error("Failed to load the tab switcher", error);
       });
   }
 
-  /**
-   * Loads the address field and the tab icon with project icons once the database is ready, since they read the
-   * Projects, Notes, and Chat stores.
-   */
+  /** Loads the address field once the database is ready, since it reads the Projects, Notes, and Chat stores. */
   function loadSearchField(): void {
     searchFieldFailure = null;
     void backendReadyOnce
-      .then(() => Promise.all([
-        import("$lib/components/workspace-tabs/WorkspaceSearchTab.svelte"),
-        import("$lib/components/workspace-tabs/WorkspaceTabIcon.svelte"),
-      ]))
-      .then(([searchModule, iconModule]) => {
+      .then(() => import("$lib/components/workspace-tabs/WorkspaceSearchTab.svelte"))
+      .then((searchModule) => {
         if (mobileAppDisposed) return;
         SearchFieldSurface = searchModule.default;
-        TabIconSurface = iconModule.default;
       })
       .catch((error: unknown) => {
         console.error("Failed to load the search field", error);
@@ -680,7 +669,7 @@
     if (target !== "settings" && !backendReady) return;
     if (target === "music" && !musicAvailable) return;
     closePomodoro();
-    tabSwitcherIntent = null;
+    tabSwitcherOpen = false;
     closePage();
     page = target;
     void prepareDeferredSurface(target);
@@ -690,7 +679,7 @@
   /** Shows a section of the bar, closing any page or tab switcher above it. */
   function showSection(target: MobileSection): void {
     closePomodoro();
-    tabSwitcherIntent = null;
+    tabSwitcherOpen = false;
     closePage();
     section = target;
   }
@@ -717,6 +706,7 @@
   // Temporary entry to replay the onboarding tour during development; system back leaves it like any other layer.
   function openOnboardingReplay(): void {
     closePomodoro();
+    tabSwitcherOpen = false;
     closePage();
     onboardingReplay.open();
   }
@@ -979,10 +969,8 @@
     {#if section === "projects"}
     <MobileTopBar
       {SearchFieldSurface}
-      {TabIconSurface}
       {searchFieldFailure}
       onRetrySearchField={loadSearchField}
-      onOpenHelp={openOnboardingReplay}
       onOpenTabs={openTabs}
     />
     {/if}
@@ -1057,8 +1045,8 @@
     </div>
   {/if}
 
-  {#if TabSwitcherSurface && tabSwitcherIntent}
-    <TabSwitcherSurface tabs={workspaceTabs} intent={tabSwitcherIntent} onClose={() => { tabSwitcherIntent = null; }} />
+  {#if TabSwitcherSurface && tabSwitcherOpen}
+    <TabSwitcherSurface tabs={workspaceTabs} onOpenHelp={openOnboardingReplay} onClose={() => { tabSwitcherOpen = false; }} />
   {/if}
 
   {#if MusicPlaybackHostSurface}
@@ -1095,7 +1083,8 @@
       />
     </div>
   {:else if page === "settings"}
-    <div class="fixed z-50" inert={suspendDecisionOpen} aria-hidden={suspendDecisionOpen ? "true" : undefined} style={PAGE_FRAME_STYLE}>
+    <!-- Settings covers the whole screen, bottom bar included. -->
+    <div class="fixed inset-0 z-80" inert={suspendDecisionOpen} aria-hidden={suspendDecisionOpen ? "true" : undefined} style="background-color: var(--cal-bg); padding: var(--safe-area-top) var(--safe-area-right) var(--safe-area-bottom) var(--safe-area-left);">
       {@render deferredSurfacePlaceholder("settings", t("settings.title"), closePage)}
     </div>
   {/if}

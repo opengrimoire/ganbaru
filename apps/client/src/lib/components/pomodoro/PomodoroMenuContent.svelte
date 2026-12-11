@@ -20,16 +20,15 @@
   import { getPomodoro } from "$lib/stores/pomodoro.svelte";
 
   let {
-    includeMusic,
     scheduledStart = false,
     onDismiss,
     onOpenMusic,
   }: {
-    includeMusic: boolean;
     /** Whether the menu offers an explicit start of a due Calendar session; desktop starts due sessions on its own, Android cannot. */
     scheduledStart?: boolean;
     onDismiss: () => void;
-    onOpenMusic: () => void;
+    /** Opens Music; the menu offers its playback controls only when given. */
+    onOpenMusic?: () => void;
   } = $props();
 
   const pomodoro = getPomodoro();
@@ -100,7 +99,7 @@
 
   function openMusic(): void {
     onDismiss();
-    onOpenMusic();
+    onOpenMusic?.();
   }
 
   let activityReadSequence = 0;
@@ -248,7 +247,7 @@
   {/if}
 </button>
 
-{#if includeMusic}
+{#if onOpenMusic}
   <div role="separator" class="menu-separator"></div>
   <div class="menu-label">
     <span class="block truncate">{#if musicStatusLoading}<Loading layout="inline" label={t("titleBar.music.status.loading")} />{:else}{musicStatusText}{/if}</span>

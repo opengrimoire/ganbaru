@@ -1,5 +1,4 @@
 <script lang="ts">
-  import ArrowLeft from "@lucide/svelte/icons/arrow-left";
   import Check from "@lucide/svelte/icons/check";
   import EllipsisVertical from "@lucide/svelte/icons/ellipsis-vertical";
   import Group from "@lucide/svelte/icons/group";
@@ -22,7 +21,6 @@
   import { touchHoldScrollGuard } from "$lib/utils/touch-hold";
   import { WORKSPACE_TAB_GROUP_COLORS, type WorkspaceTab, type WorkspaceTabGroup } from "$lib/workspace-tabs/model";
   import { workspaceTabFullLabel, workspaceTabGroupColorLabel } from "$lib/workspace-tabs/presentation";
-  import type { MobileTabSwitcherIntent } from "./MobileTopBar.svelte";
 
   /**
    * Every open tab on the phone as a grid of cards, as a phone browser's tab switcher shows them. Tapping a card opens
@@ -31,12 +29,12 @@
    */
   let {
     tabs,
-    intent,
+    onOpenHelp,
     onClose,
   }: {
     tabs: WorkspaceTabs;
-    /** How the switcher opens; a new intent while open switches to it. */
-    intent: MobileTabSwitcherIntent;
+    /** Temporary entry to replay the onboarding tour during development. */
+    onOpenHelp: () => void;
     onClose: () => void;
   } = $props();
 
@@ -98,16 +96,6 @@
     groupDrag.cancel();
   });
 
-  // Each new intent from the bar opens the switcher the way it asks for.
-  $effect(() => {
-    const next = intent;
-    segment = "tabs";
-    openGroupId = null;
-    if (next === "grid") return;
-    selecting = true;
-    selected = next === "new-group" ? [tabs.activeTabId] : [];
-  });
-
   // A group that empties, by closing or ungrouping its tabs, closes its sheets.
   $effect(() => {
     if (openGroupId && !openGroup) openGroupId = null;
@@ -160,7 +148,7 @@
     selecting = true;
   }
 
-  /** Starts picking the tabs of a new group, with the active tab already picked, as the bar's New tab group does. */
+  /** Starts picking the tabs of a new group, with the active tab already picked. */
   function startNewGroup(): void {
     menuOpen = false;
     segment = "tabs";
@@ -176,6 +164,11 @@
   function closeAll(): void {
     menuOpen = false;
     tabs.closeMany(tabs.tabs.map((tab) => tab.id));
+  }
+
+  function openHelp(): void {
+    menuOpen = false;
+    onOpenHelp();
   }
 
   function closeSelected(): void {
@@ -394,9 +387,16 @@
         {t("mobile.tabs.selectedCount", selected.length)}
       </span>
     {:else}
-      <button type="button" class={iconButtonClass} aria-label={t("common.back")} onclick={onClose}>
-        <ArrowLeft size={20} strokeWidth={1.8} aria-hidden="true" />
-      </button>
+      <!-- System back leaves the switcher, so its first control adds a tab, or a group in the groups segment. -->
+      {#if segment === "tabs"}
+        <button type="button" class={iconButtonClass} disabled={!tabs.canAddTab} aria-label={t("titleBar.tab.newTab")} onclick={newTab} data-mobile-switcher-add>
+          <Plus size={20} strokeWidth={1.8} aria-hidden="true" />
+        </button>
+      {:else}
+        <button type="button" class={iconButtonClass} aria-label={t("mobile.tabs.newTabGroup")} onclick={startNewGroup} data-mobile-switcher-add>
+          <Plus size={20} strokeWidth={1.8} aria-hidden="true" />
+        </button>
+      {/if}
       <div class="flex min-w-0 flex-1 justify-center">
         <div class="flex h-9 items-center rounded-full bg-accent/55 p-0.5" role="tablist">
           <button
@@ -423,9 +423,6 @@
           </button>
         </div>
       </div>
-      <button type="button" class={iconButtonClass} disabled={!tabs.canAddTab} aria-label={t("titleBar.tab.newTab")} onclick={newTab}>
-        <Plus size={20} strokeWidth={1.8} aria-hidden="true" />
-      </button>
       <button
         type="button"
         class={cn(iconButtonClass, menuOpen && "bg-accent/70 text-foreground")}
@@ -448,6 +445,11 @@
             </button>
             <button type="button" role="menuitem" class="menu-item" onclick={closeAll}>
               <span class="min-w-0 flex-1 truncate">{t("mobile.tabs.closeAllTabs")}</span>
+            </button>
+            <div role="separator" class="menu-separator"></div>
+            <!-- Temporary entry to replay the onboarding tour during development. -->
+            <button type="button" role="menuitem" class="menu-item" onclick={openHelp}>
+              <span class="min-w-0 flex-1 truncate">{t("titleBar.help")}</span>
             </button>
           </div>
         </div>

@@ -45,6 +45,7 @@
   import { CHAT_OPEN_CHANNEL_NOTES_EVENT, readChatOpenChannelNotesDetail } from "$lib/components/chat/channels/channel-notes-panel-events";
   import ChatTitleEditor from "./ChatTitleEditor.svelte";
   import MobileContextSwitcher from "$lib/components/mobile/MobileContextSwitcher.svelte";
+  import { getMobileTopBarLeading } from "$lib/stores/mobile-top-bar.svelte";
 
   type ChatNavigatorMode = ProjectNavigatorPanelMode | "channels" | "direct";
 
@@ -353,7 +354,29 @@
     requestAnimationFrame(refreshNavigatorGeometry);
   });
 
+  const mobileTopBarLeading = getMobileTopBarLeading();
+  $effect(() => {
+    if (!mobilePresentation) return;
+    return mobileTopBarLeading.provide(topBarSwitcher);
+  });
 </script>
+
+<!-- The phone draws the project switcher at the start of its top bar. -->
+{#snippet topBarSwitcher()}
+  <MobileContextSwitcher
+    title={selectedProject?.name ?? t("chat.title")}
+    expanded={navigatorOpen}
+    onclick={() => toggleNavigator(selectedProject ? (createsDirect ? "direct" : "channels") : "projects")}
+  >
+    {#snippet icon()}
+      {#if selectedProject}
+        <ProjectIcon name={selectedProject.icon} size={identityIconSize} strokeWidth={identityIconStrokeWidth} emojiScale={identityEmojiScale} />
+      {:else}
+        <MessageSquare size={identityIconSize} strokeWidth={identityIconStrokeWidth} />
+      {/if}
+    {/snippet}
+  </MobileContextSwitcher>
+{/snippet}
 
 <svelte:window onpointerdown={handleWindowPointerDown} />
 
@@ -371,20 +394,6 @@
   {#if showRailButton}<button bind:this={railButtonElement} type="button" class={toolbarIconButtonClass} aria-label={t("chat.openRail")} data-chat-rail-button onclick={onOpenRail}>{#if mobilePresentation}<PanelLeft size={16} strokeWidth={1.75} />{:else}<Menu size={14} />{/if}</button>{/if}
   <div bind:this={identityElement} class={cn("relative", mobilePresentation ? "flex min-w-0 flex-1 items-center gap-1 overflow-hidden" : "min-w-36 shrink-0 min-[760px]:max-w-3xl")}>
     {#if mobilePresentation}
-      <MobileContextSwitcher
-        class="max-w-1/2 shrink-0"
-        title={selectedProject?.name ?? t("chat.title")}
-        expanded={navigatorOpen}
-        onclick={() => toggleNavigator(selectedProject ? (createsDirect ? "direct" : "channels") : "projects")}
-      >
-        {#snippet icon()}
-          {#if selectedProject}
-            <ProjectIcon name={selectedProject.icon} size={identityIconSize} strokeWidth={identityIconStrokeWidth} emojiScale={identityEmojiScale} />
-          {:else}
-            <MessageSquare size={identityIconSize} strokeWidth={identityIconStrokeWidth} />
-          {/if}
-        {/snippet}
-      </MobileContextSwitcher>
       {#if selectedChannel && editingTitle && !selectedChannel.isDefault}
         <div class="flex h-12 min-w-0 flex-1 items-center px-1 text-identity font-medium"><div class="min-w-0 flex-1"><ChatTitleEditor title={selectedChannel.name} onCommit={commitTitle} onCancel={() => { editingTitle = false; }} /></div></div>
       {:else if projectViewSwitcher || selectedChannel || directConversation}

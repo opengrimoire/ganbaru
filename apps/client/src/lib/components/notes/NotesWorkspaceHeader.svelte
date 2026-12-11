@@ -54,6 +54,7 @@
   import NotesProjectNavigator from "$lib/components/notes/navigation/NotesProjectNavigator.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
   import MobileContextSwitcher from "$lib/components/mobile/MobileContextSwitcher.svelte";
+  import { getMobileTopBarLeading } from "$lib/stores/mobile-top-bar.svelte";
 
   type NotesNavigatorMode = ProjectNavigatorPanelMode | "notes";
 
@@ -491,12 +492,18 @@
     void viewportHeight;
     requestAnimationFrame(refreshNavigatorPanelGeometry);
   });
+
+  const mobileTopBarLeading = getMobileTopBarLeading();
+  $effect(() => {
+    if (!mobileLayout) return;
+    return mobileTopBarLeading.provide(topBarSwitcher);
+  });
 </script>
 
-{#snippet mobileHeader()}
+<!-- The phone draws the context switcher at the start of its top bar. -->
+{#snippet topBarSwitcher()}
   <MobileContextSwitcher
     bind:triggerElement={contextSwitcherElement}
-    class="max-w-1/2 shrink-0"
     title={selectedProject?.name ?? t("notes.title")}
     expanded={navigatorOpen}
     onclick={toggleMobileContextNavigator}
@@ -519,6 +526,9 @@
       {/if}
     {/snippet}
   </MobileContextSwitcher>
+{/snippet}
+
+{#snippet mobileHeader()}
   <div class="flex h-12 min-w-0 flex-1 items-center gap-0 text-identity font-medium">
     {#if (selectedPageTitle || databaseSelected) && onOpenExplorer}
       <button

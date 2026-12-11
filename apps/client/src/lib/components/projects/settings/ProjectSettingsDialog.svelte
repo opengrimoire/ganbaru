@@ -14,7 +14,7 @@
     type LazyComponentLoadState,
   } from "$lib/lazy-component-loader";
   import { loadProjectSettingsPanel, type ProjectSettingsPanelComponent } from "./settings-panel-loader";
-  import { getProjectRoster } from "$lib/stores/project-roster.svelte";
+  import { getProjectRoster, projectRosterSettled } from "$lib/stores/project-roster.svelte";
 
   /**
    * The project settings draft editor as a centered modal, fullscreen on phones. Pressing the backdrop or Escape asks to
@@ -48,6 +48,8 @@
   let pressedBackdrop = false;
 
   const title = $derived(scope === "project" ? t("projects.settings.title") : t("projects.settings.taskTitle"));
+  /** Whether the project's agents read has answered, so the agents section opens with the panel instead of after it. */
+  const rosterSettled = $derived(scope !== "project" || projectRosterSettled(projectRoster.read(projectId)));
 
   /** Loads the panel body, ignoring results of a request a retry has replaced. */
   function loadPanel(): void {
@@ -128,7 +130,7 @@
     onclick={(event) => event.stopPropagation()}
     onpointerdown={(event) => event.stopPropagation()}
   >
-    {#if panelLoad?.status === "ready"}
+    {#if panelLoad?.status === "ready" && rosterSettled}
       {@const ProjectSettingsPanel = panelLoad.component}
       <ProjectSettingsPanel
         {projectId}

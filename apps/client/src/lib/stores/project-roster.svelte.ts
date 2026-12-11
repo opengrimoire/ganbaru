@@ -10,7 +10,13 @@ import { loadProjectAgents, type ProjectRosterAgent } from "$lib/api/project-age
 /** The read of one project's roster; a reload keeps the last roster meanwhile. */
 export type ProjectRosterRead =
   | { phase: "idle" }
-  | { phase: "loading"; token: number; previous: ProjectRosterAgent[] | null }
+  | {
+      phase: "loading";
+      token: number;
+      previous: ProjectRosterAgent[] | null;
+      /** Whether an earlier read of the project answered, even with a failure, so a retry never hides what it showed. */
+      answered: boolean;
+    }
   | { phase: "loaded"; roster: ProjectRosterAgent[] }
   | { phase: "failed" };
 
@@ -22,7 +28,8 @@ async function load(projectId: string): Promise<void> {
   const token = ++nextToken;
   const current = reads[projectId];
   const previous = current?.phase === "loaded" ? current.roster : current?.phase === "loading" ? current.previous : null;
-  reads[projectId] = { phase: "loading", token, previous };
+  const answered = current !== undefined && (current.phase === "loaded" || current.phase === "failed" || (current.phase === "loading" && current.answered));
+  reads[projectId] = { phase: "loading", token, previous, answered };
   try {
     const roster = await loadProjectAgents(projectId);
     const latest = reads[projectId];
@@ -34,6 +41,14 @@ async function load(projectId: string): Promise<void> {
     if (latest?.phase !== "loading" || latest.token !== token) return;
     reads[projectId] = { phase: "failed" };
   }
+}
+
+/**
+ * Whether a view of the roster may show with what `read` knows: once a read answered, with a roster from before, or with
+ * no read started, so the agents section lands with its view and a failed read never holds the view back.
+ */
+export function projectRosterSettled(read: ProjectRosterRead): boolean {
+  return read.phase !== "loading" || read.previous !== null || read.answered;
 }
 
 /**

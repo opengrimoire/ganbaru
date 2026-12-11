@@ -281,8 +281,8 @@
     {:else}
       <div class="flex min-h-0 flex-1 flex-col overflow-y-auto overflow-x-hidden overscroll-contain">
         <div class="flex min-h-full flex-col px-4 pb-4">
-          <div class="flex shrink-0 justify-center" data-music-player-header>
-            <div class="flex min-w-0 justify-center">
+          <div class="-mx-2 flex shrink-0 items-center gap-1" data-music-player-header>
+            <div class="flex min-w-0 flex-1">
               <MusicPlaylistLauncher
                 active={!builderOpen}
                 mobile
@@ -290,6 +290,10 @@
                 onOpenIssues={() => onOpenBuilder({ kind: "open-issues" })}
               />
             </div>
+            {#if supportsSoundscapes}
+              <MusicSoundscapeControl bind:this={soundscapeControl} mobile onOpenSoundscapes={() => onOpenBuilder({ kind: "open-soundscapes" })} />
+            {/if}
+            <button type="button" class={MUSIC_MOBILE_ICON_BUTTON} onclick={() => { void openQueue(); }} aria-label={t("music.mobile.queue")} data-music-open-queue><ListMusic size={MUSIC_MOBILE_ICON_SIZE} strokeWidth={MUSIC_MOBILE_ICON_STROKE} /></button>
           </div>
 
           {#if savedQueueOfflineSubset}
@@ -381,22 +385,14 @@
             <MusicTrackPreferences mobile active={!builderOpen} onOpen={() => {}} />
           </div>
 
-          <div class="mt-3 grid shrink-0 grid-cols-[3rem_minmax(0,1fr)_3rem] items-center">
-            {#if supportsSoundscapes}
-              <MusicSoundscapeControl bind:this={soundscapeControl} mobile onOpenSoundscapes={() => onOpenBuilder({ kind: "open-soundscapes" })} />
-            {:else}
-              <span></span>
-            {/if}
-            <div class="flex min-w-0 justify-center">
-              {#if player.muted}
-                <button type="button" class="inline-flex min-h-11 min-w-0 items-center gap-2 rounded-full bg-secondary px-4 text-panel-detail font-medium active:bg-accent" onclick={() => { void player.toggleMute(); }} data-music-muted>
-                  <VolumeX size={16} strokeWidth={MUSIC_MOBILE_ICON_STROKE} class="shrink-0" />
-                  <span class="truncate">{t("music.mobile.mutedTapToUnmute")}</span>
-                </button>
-              {/if}
+          {#if player.muted}
+            <div class="mt-3 flex shrink-0 justify-center">
+              <button type="button" class="inline-flex min-h-11 min-w-0 items-center gap-2 rounded-full bg-secondary px-4 text-panel-detail font-medium active:bg-accent" onclick={() => { void player.toggleMute(); }} data-music-muted>
+                <VolumeX size={16} strokeWidth={MUSIC_MOBILE_ICON_STROKE} class="shrink-0" />
+                <span class="truncate">{t("music.mobile.mutedTapToUnmute")}</span>
+              </button>
             </div>
-            <button type="button" class={MUSIC_MOBILE_ICON_BUTTON} onclick={() => { void openQueue(); }} aria-label={t("music.mobile.queue")} data-music-open-queue><ListMusic size={MUSIC_MOBILE_ICON_SIZE} strokeWidth={MUSIC_MOBILE_ICON_STROKE} /></button>
-          </div>
+          {/if}
         </div>
       </div>
     {/if}

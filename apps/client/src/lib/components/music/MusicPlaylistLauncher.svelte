@@ -262,7 +262,7 @@
       bind:this={trigger}
       type="button"
       onclick={() => { void toggle(); }}
-      class="flex min-h-12 max-w-full min-w-0 flex-col items-center justify-center rounded-xl px-3 text-center transition-colors active:bg-accent aria-expanded:bg-accent"
+      class="flex min-h-12 max-w-full min-w-0 flex-col items-start justify-center rounded-xl px-3 text-left transition-colors active:bg-accent aria-expanded:bg-accent"
       aria-haspopup="dialog"
       aria-expanded={open}
       aria-busy={opening}

@@ -60,7 +60,7 @@ Panel creation uses the same preview, Save, and receipt recovery. Rust validates
 
 A continuing active run keeps its identity through recurrence edits. When its occurrence receives a new event identity, current references transfer atomically while the original run identity, timestamps, and segment facts stay unchanged. Removing Focus configuration stops the owned run in the same transaction.
 
-`End now` applies to one ongoing timed occurrence: it keeps the recorded start, ends at the native acceptance time, and completes the run, including an open pause, without starting a later phase. `Enable Focus` applies to an ongoing standalone event without Focus configuration and starts a run only when no other run is active.
+`End now` applies to one ongoing timed occurrence: it keeps the recorded start, ends at the start of the current minute (or the exact acceptance time when the occurrence began within that minute), and completes the run at the native acceptance time, including an open pause, without starting a later phase. `Enable Focus` applies to an ongoing standalone event without Focus configuration and starts a run only when no other run is active.
 
 An earlier closed run also protects an ongoing occurrence: its start and date kind cannot change, its end cannot move before the current time, and its repeat chain cannot change.
 

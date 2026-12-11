@@ -14,7 +14,7 @@ pub(crate) use scope::{EditScope, ScopeClock, ScopeEvidence, ScopePlan};
 mod deletion;
 pub(crate) use deletion::{DeleteOutcome, DeletePlan};
 mod edit;
-pub(crate) use edit::{RecurrenceIntent, ResolvedTiming, TimingIntent};
+pub(crate) use edit::{RecurrenceIntent, ResolvedTiming, TimingIntent, end_now_cutoff_ms};
 mod edit_plan;
 pub(crate) use edit_plan::{
     ActiveTarget, EditGeometryPlan, EditKind, GeometryDraft, PlannedSeries, SelectedTarget,

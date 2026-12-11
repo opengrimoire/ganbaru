@@ -161,7 +161,10 @@ fn end_now_review_retains_semantic_intent_across_native_clock_changes() {
                 EditAction::EndNow,
             )
             .unwrap();
-            assert_eq!(prepared.selected_after.end_ms, now.epoch_ms);
+            assert_eq!(
+                prepared.selected_after.end_ms,
+                now.epoch_ms - now.epoch_ms.rem_euclid(60_000)
+            );
             revisions.push(prepared.review_revision);
         }
         assert_eq!(revisions[0], revisions[1]);
@@ -212,6 +215,36 @@ fn end_now_review_retains_semantic_intent_across_native_clock_changes() {
         )
         .unwrap();
         assert_ne!(prepared.review_revision, revisions[0]);
+        tx.rollback().await.unwrap();
+    });
+}
+
+#[test]
+fn end_now_keeps_the_exact_instant_only_when_the_minute_would_leave_no_length() {
+    use crate::events::edit::{EditAction, prepare_action};
+    crate::test_support::block_on(async {
+        let pool = super::metadata::seed().await;
+        let mut tx = pool.begin().await.unwrap();
+        for (instant, expected) in [
+            ("2099-05-10T10:00:30.500Z", "2099-05-10T10:00:30.500Z"),
+            ("2099-05-10T10:01:00.000Z", "2099-05-10T10:01:00Z"),
+            ("2099-05-10T10:42:59.999Z", "2099-05-10T10:42:00Z"),
+        ] {
+            let prepared = prepare_action(
+                read_snapshot(&mut tx, "source").await.unwrap(),
+                parse_date("2099-05-10").unwrap(),
+                EditScope::This,
+                clock(instant),
+                EventDraft::default(),
+                EditAction::EndNow,
+            )
+            .unwrap();
+            assert_eq!(
+                prepared.selected_after.end_ms,
+                clock(expected).epoch_ms,
+                "{instant}"
+            );
+        }
         tx.rollback().await.unwrap();
     });
 }
@@ -339,7 +372,7 @@ fn end_now_detach_completion_and_receipt_commit_or_roll_back_together() {
                         .fetch_one(&pool)
                         .await
                         .unwrap();
-                assert_eq!(clock(&end).epoch_ms, accepted.epoch_ms);
+                assert_eq!(clock(&end).epoch_ms, clock("2099-05-10T10:06:00Z").epoch_ms);
                 let mut tx = pool.begin().await.unwrap();
                 let retry = request.read_receipt(&mut tx).await.unwrap().unwrap();
                 assert_eq!(retry.edited_id, receipt.edited_id);

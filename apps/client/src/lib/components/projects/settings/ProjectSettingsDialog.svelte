@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, tick } from "svelte";
+  import { onMount, tick, untrack } from "svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { activateIsolatingKeyboardLayer, activateModalFocus, trapModalTabKey } from "$lib/modal-focus";
   import type { ProjectSettingsPanelScope, ProjectSettingsSection } from "$lib/projects/toolbar";
@@ -14,6 +14,7 @@
     type LazyComponentLoadState,
   } from "$lib/lazy-component-loader";
   import { loadProjectSettingsPanel, type ProjectSettingsPanelComponent } from "./settings-panel-loader";
+  import { getProjectRoster } from "$lib/stores/project-roster.svelte";
 
   /**
    * The project settings draft editor as a centered modal, fullscreen on phones. Pressing the backdrop or Escape asks to
@@ -39,6 +40,7 @@
   } = $props();
 
   const { t } = getLocalization();
+  const projectRoster = getProjectRoster();
 
   let dialog = $state<HTMLDivElement | null>(null);
   let panelLoad = $state.raw<LazyComponentLoadState<"panel", ProjectSettingsPanelComponent> | null>(null);
@@ -63,6 +65,10 @@
   }
 
   loadPanel();
+  // The agents section reads the project roster; starting it beside the panel load lets the section show it at once.
+  untrack(() => {
+    if (scope === "project") projectRoster.refresh(projectId);
+  });
 
   /** Whether a menu, picker, or dialog opened above the settings owns Escape. */
   function surfaceAbove(): boolean {

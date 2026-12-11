@@ -8,7 +8,6 @@
   import { onCollaborationChanged } from "$lib/api/collaboration";
   import {
     addProjectAgent,
-    loadProjectAgents,
     previewProjectAgentRemoval,
     removeProjectAgent,
     type ProjectRosterAgent,
@@ -59,10 +58,13 @@
     read: ChatAiAgentRead;
   }
 
-  /** The roster and this person's agents, read together for one project. */
-  type RosterRead =
+  /**
+   * The agents a person may add, read apart from the roster so the roster shows from the shared project roster at once
+   * while Add agents waits only for this.
+   */
+  type OfferRead =
     | { phase: "loading"; projectId: string }
-    | { phase: "loaded"; projectId: string; roster: ProjectRosterAgent[]; own: OwnAgent[]; shared: boolean }
+    | { phase: "loaded"; projectId: string; own: OwnAgent[]; shared: boolean }
     | { phase: "failed"; projectId: string };
 
   /** One change and the agent it is for, kept on failure so the error shows beside the section. */
@@ -78,7 +80,7 @@
   const { t } = localization;
   const people = getProjectPeople();
   const projectRoster = getProjectRoster();
-  let read = $state.raw<RosterRead>({ phase: "loading", projectId: "" });
+  let offer = $state.raw<OfferRead>({ phase: "loading", projectId: "" });
   let change = $state.raw<Change>({ phase: "idle" });
   let removal = $state.raw<Removal>({ phase: "idle" });
   let request = 0;
@@ -87,13 +89,15 @@
   let addButton = $state<HTMLButtonElement | null>(null);
   const launcher = getSettingsLauncher();
 
-  const shownRead = $derived<RosterRead>(read.projectId === projectId ? read : { phase: "loading", projectId });
+  const rosterRead = $derived(projectRoster.read(projectId));
+  /** The roster to show: the latest read, or the last one while a reread runs, so reopening shows it at once. */
+  const roster = $derived(rosterRead.phase === "loaded" ? rosterRead.roster : rosterRead.phase === "loading" ? rosterRead.previous : null);
+  const shownOffer = $derived<OfferRead>(offer.projectId === projectId ? offer : { phase: "loading", projectId });
+  const shared = $derived(shownOffer.phase === "loaded" && shownOffer.shared);
   const labels = $derived(people.labels(projectId));
   /** This person's agents already on the roster, which the picker shows as added. */
-  const rosterAgentIds = $derived(
-    new Set(shownRead.phase === "loaded" ? shownRead.roster.flatMap((agent) => (agent.localAgentId === null ? [] : [agent.localAgentId])) : []),
-  );
-  const ownAgents = $derived(shownRead.phase === "loaded" ? shownRead.own.map((agent) => agent.read) : []);
+  const rosterAgentIds = $derived(new Set((roster ?? []).flatMap((agent) => (agent.localAgentId === null ? [] : [agent.localAgentId]))));
+  const ownAgents = $derived(shownOffer.phase === "loaded" ? shownOffer.own.map((agent) => agent.read) : []);
 
   $effect(() => {
     loadChatParticipantAvatar().then(
@@ -108,13 +112,19 @@
 
   $effect(() => {
     const target = projectId;
-    untrack(() => void load(target));
-    const stop = onCollaborationChanged(() => void load(target));
+    untrack(() => {
+      // The settings dialog starts the roster read as it opens, so a read already running is not started again.
+      if (projectRoster.read(target).phase !== "loading") projectRoster.refresh(target);
+      void loadOffer(target);
+    });
+    const stop = onCollaborationChanged(() => {
+      projectRoster.refresh(target);
+      void loadOffer(target);
+    });
     return () => {
       void stop.then((unlisten) => unlisten(), (error: unknown) => console.error("Listen for collaboration changes failed", error));
     };
   });
-
   $effect(() => {
     people.ensure(projectId);
   });
@@ -142,39 +152,38 @@
       }));
   }
 
-  async function load(target: string): Promise<void> {
+  /** Reads the agents this person may add to `target` and whether it is shared, ignoring a reply a newer read replaced. */
+  async function loadOffer(target: string): Promise<void> {
     const current = ++request;
-    if (read.projectId !== target || read.phase === "failed") read = { phase: "loading", projectId: target };
+    if (offer.projectId !== target || offer.phase === "failed") offer = { phase: "loading", projectId: target };
     try {
-      const [roster, own, access] = await Promise.all([
-        loadProjectAgents(target),
+      const [own, access] = await Promise.all([
         readOwnAgents(),
         loadAgentAccess({ kind: "scope", scope: { kind: "project", rootKey: target } }),
       ]);
       if (current !== request) return;
-      read = { phase: "loaded", projectId: target, roster, own, shared: access.home !== "personal" };
+      offer = { phase: "loaded", projectId: target, own, shared: access.home !== "personal" };
     } catch (error: unknown) {
-      console.error("Read the project agents failed", error);
+      console.error("Read the agents a project offers failed", error);
       if (current !== request) return;
-      read = { phase: "failed", projectId: target };
+      offer = { phase: "failed", projectId: target };
     }
   }
 
   function landRoster(target: string, roster: ProjectRosterAgent[]): void {
-    if (read.phase === "loaded" && read.projectId === target) read = { ...read, roster };
     projectRoster.land(target, roster);
     people.refreshAgents(target);
   }
 
   /** Adds one of this person's agents, publishing it first in a shared project; false when it failed. */
   async function add(agentId: string): Promise<boolean> {
-    if (shownRead.phase !== "loaded") return false;
+    if (shownOffer.phase !== "loaded") return false;
     const target = projectId;
-    const agent = shownRead.own.find((entry) => entry.agentId === agentId);
+    const agent = shownOffer.own.find((entry) => entry.agentId === agentId);
     if (agent === undefined) return false;
     change = { phase: "running", agentId };
     try {
-      if (shownRead.shared) {
+      if (shownOffer.shared) {
         const access = await loadAgentAccess({ kind: "scope", scope: { kind: "project", rootKey: target } });
         const published = access.published.some((entry) => entry.agentId === agentId);
         if (!published && access.spaceId !== null) {
@@ -263,33 +272,39 @@
     <div class="min-w-0 flex-1">
       <ProjectSettingsSectionHeading label={t("projects.settings.agents.heading")} />
     </div>
-    {#if canEdit && shownRead.phase === "loaded"}
+    {#if canEdit}
+      <!-- Add agents shows with the section and waits, disabled, only for the agents it offers. -->
       <button
         bind:this={addButton}
         type="button"
         class="row-text-action"
         aria-haspopup="dialog"
         aria-expanded={pickerOpen}
-        aria-busy={change.phase === "running"}
-        disabled={change.phase === "running"}
+        aria-busy={change.phase === "running" || shownOffer.phase === "loading"}
+        disabled={change.phase === "running" || shownOffer.phase !== "loaded"}
         data-project-agents-add
         onclick={() => { pickerOpen = !pickerOpen; }}
       ><Bot size={13} /><span>{t("projects.settings.agents.add")}</span></button>
     {/if}
   </div>
-  {#if shownRead.phase === "loading"}
-    <Loading layout="rows" rows={1} label={t("projects.settings.agents.loading")} />
-  {:else if shownRead.phase === "failed"}
-    <Notice message={t("projects.settings.agents.readFailed")} onRetry={() => load(projectId)} />
-  {:else}
-    {#if change.phase === "failed"}
-      <Notice message={change.message} onDismiss={() => { change = { phase: "idle" }; }} />
+  {#if change.phase === "failed"}
+    <Notice message={change.message} onDismiss={() => { change = { phase: "idle" }; }} />
+  {/if}
+  {#if shownOffer.phase === "failed"}
+    <Notice message={t("projects.settings.agents.readFailed")} onRetry={() => loadOffer(projectId)} />
+  {/if}
+  {#if roster === null}
+    {#if rosterRead.phase === "failed"}
+      <Notice message={t("projects.settings.agents.readFailed")} onRetry={() => projectRoster.refresh(projectId)} />
+    {:else}
+      <Loading layout="rows" rows={1} label={t("projects.settings.agents.loading")} />
     {/if}
-    {#if shownRead.roster.length === 0}
+  {:else}
+    {#if roster.length === 0}
       <p class="px-1 text-panel-detail text-muted-foreground">{t("projects.settings.agents.empty")}</p>
     {:else}
       <ul class="grid">
-        {#each shownRead.roster as agent (agent.participantId)}
+        {#each roster as agent (agent.participantId)}
           {@const owner = ownerName(agent)}
           {@const name = agentName(agent)}
           <MemberRow {name} detail={agent.available ? owner : t("projects.settings.agents.unavailable")}>
@@ -317,7 +332,7 @@
               {/if}
             {/snippet}
             {#snippet below()}
-              {#if shownRead.shared && agent.localAgentId !== null && agent.available}
+              {#if shared && agent.localAgentId !== null && agent.available}
                 <div class="agent-below">
                   <AgentGrantsPanel
                     place={{ kind: "scope", scope: { kind: "project", rootKey: projectId } }}
@@ -334,7 +349,7 @@
   {/if}
 </section>
 
-{#if pickerOpen && addButton !== null && shownRead.phase === "loaded"}
+{#if pickerOpen && addButton !== null && shownOffer.phase === "loaded"}
   <ParticipantPicker
     anchor={addButton}
     title={t("projects.settings.agents.add")}

@@ -60,7 +60,7 @@
 
   /** The bar's item and indicator classes, icon size, and strokes, as the phone shell draws them. */
   const ITEM_CLASS = "flex h-full min-w-0 flex-1 items-center justify-center";
-  const INDICATOR_CLASS = "relative grid h-8 w-full max-w-14 place-items-center rounded-full";
+  const INDICATOR_CLASS = "relative grid size-10 place-items-center rounded-full";
   const ICON_SIZE = 19;
   const SELECTED_STROKE_WIDTH = 2;
   const STROKE_WIDTH = 1.7;
@@ -70,7 +70,7 @@
 </script>
 
 {#snippet destination(item: WelcomePhoneBarItem, Icon: Component<{ size?: number; strokeWidth?: number }>)}
-  {@const selected = current === item}
+  {@const selected = current === item && !pomodoroOpen}
   <span class={cn(ITEM_CLASS, selected ? "text-foreground" : "text-muted-foreground")}>
     <span data-cursor={cursors[item]} class={cn(INDICATOR_CLASS, selected && "bg-accent")}>
       <Icon size={ICON_SIZE} strokeWidth={selected ? SELECTED_STROKE_WIDTH : STROKE_WIDTH} />
@@ -84,7 +84,7 @@
 >
   {@render destination("calendar", CalendarIcon)}
   <span class={cn(ITEM_CLASS, pomodoroOpen || pomodoroActive ? "text-foreground" : "text-muted-foreground")}>
-    <span data-cursor={cursors.pomodoro} class={cn(INDICATOR_CLASS, pomodoroOpen && "bg-accent/70")}>
+    <span data-cursor={cursors.pomodoro} class={cn(INDICATOR_CLASS, pomodoroOpen && "bg-accent")}>
       {#if ring}
         {@render ring()}
       {:else}

@@ -68,7 +68,8 @@
 
   const { t } = getLocalization();
   const itemClass = "group flex h-full min-w-0 flex-1 items-center justify-center transition-colors disabled:opacity-40";
-  const indicatorClass = "relative grid h-8 w-full max-w-14 place-items-center rounded-full transition-colors";
+  /** A round mark behind each icon, filled while its destination or panel shows. */
+  const indicatorClass = "relative grid size-10 place-items-center rounded-full transition-colors";
   /** Matches the top bar's icons, so both bars read at one size. */
   const ICON_SIZE = 19;
 
@@ -76,6 +77,9 @@
   let syncButton = $state<HTMLButtonElement | null>(null);
   let syncControl = $state<{ openFrom(anchor: HTMLElement, side: "below" | "above"): void } | null>(null);
   let syncSummary = $state<SyncTriggerSummary | undefined>();
+  let syncOpen = $state(false);
+  /** An open panel takes the mark from the destination behind it, since it is what the person sees. */
+  const panelOpen = $derived(pomodoroOpen || syncOpen);
   let pomodoroMenuStyle = $state("");
 
   const CalendarIcon = workspaceTabKindIcon("calendar");
@@ -142,12 +146,12 @@
 </script>
 
 {#snippet destination(target: MobileBarDestination, label: string, Icon: Component<{ size?: number; strokeWidth?: number }>, disabled = false)}
-  {@const selected = current === target}
+  {@const selected = current === target && !panelOpen}
   <button
     type="button"
     class={cn(itemClass, selected ? "text-foreground" : "text-muted-foreground")}
     aria-label={label}
-    aria-current={selected ? "page" : undefined}
+    aria-current={current === target ? "page" : undefined}
     {disabled}
     onclick={() => onSelect(target)}
     data-mobile-bar-item={target}
@@ -177,7 +181,7 @@
     onclick={togglePomodoro}
     data-mobile-pomodoro-trigger
   >
-    <span class={cn(indicatorClass, pomodoroOpen ? "bg-accent/70" : "group-active:bg-accent/60")}>
+    <span class={cn(indicatorClass, pomodoroOpen ? "bg-accent" : "group-active:bg-accent/60")}>
       <PomodoroProgressRing
         active={pomodoroActive}
         remainingSeconds={pomodoroRemainingSeconds}
@@ -198,14 +202,15 @@
   <button
     bind:this={syncButton}
     type="button"
-    class={cn(itemClass, "text-muted-foreground")}
+    class={cn(itemClass, syncOpen ? "text-foreground" : "text-muted-foreground")}
     aria-label={syncSummary && syncSummary.offline ? `${t("syncDevices.heading")}, ${syncSummary.label}` : t("syncDevices.heading")}
     aria-haspopup="dialog"
+    aria-expanded={syncOpen}
     onclick={openSync}
     data-mobile-sync-trigger
   >
-    <span class={cn(indicatorClass, "group-active:bg-accent/60")}>
-      <SyncIcon size={ICON_SIZE} strokeWidth={1.7} aria-hidden="true" />
+    <span class={cn(indicatorClass, syncOpen ? "bg-accent" : "group-active:bg-accent/60")}>
+      <SyncIcon size={ICON_SIZE} strokeWidth={syncOpen ? 2 : 1.7} aria-hidden="true" />
       {#if syncSummary?.warning}
         <TriangleAlert
           size={11}
@@ -225,6 +230,7 @@
   <SyncDevicesControlSurface
     bind:this={syncControl}
     bind:summary={syncSummary}
+    bind:open={syncOpen}
     platform="android"
     presentation="mobile"
     showTrigger={false}

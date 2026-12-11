@@ -61,6 +61,7 @@
     onOpened,
     showTrigger = true,
     summary = $bindable(),
+    open = $bindable(false),
   }: {
     platform: "desktop" | "android";
     presentation: "desktop" | "mobile";
@@ -68,6 +69,8 @@
     /** Whether the control shows its own trigger; without it the host opens the panel with `openFrom`. */
     showTrigger?: boolean;
     summary?: SyncTriggerSummary;
+    /** Whether the devices panel is open, which a host without the trigger can mark on its own button. */
+    open?: boolean;
   } = $props();
 
   const { t } = getLocalization();
@@ -96,7 +99,6 @@
     syncVersionHeadline(t, sync.status)
       ?? (halt ? t(`sync.halted.${halt}`) : unreachable ? t("sync.halted.unreachable") : t("syncDevices.heading")),
   );
-  let open = $state(false);
 
   let panelLoad = $state.raw<LazyComponentLoadState<"panel", Component<DevicesPanelProps>> | null>(null);
   let mobileAddDeviceLoad = $state.raw<LazyComponentLoadState<"addDevice", Component<MobileAddDeviceProps>> | null>(null);

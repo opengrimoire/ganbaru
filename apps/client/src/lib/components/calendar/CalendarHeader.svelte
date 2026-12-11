@@ -7,6 +7,7 @@
   } from "$lib/calendar/utils";
   import { getCalendars } from "$lib/stores/calendars.svelte";
   import { getMobileBackStack } from "$lib/stores/mobile-back-stack.svelte";
+  import { getMobileCalendarPomodoro } from "$lib/stores/mobile-calendar-toolbar.svelte";
   import { onMount, tick } from "svelte";
   import { getWorkspacePaneFocus } from "$lib/workspace-tabs/pane-focus";
   import ChevronLeft from "@lucide/svelte/icons/chevron-left";
@@ -31,6 +32,7 @@
   const settingsLauncher = getSettingsLauncher();
   const calendarZoom = useCalendarZoom();
   const mobileBackStack = getMobileBackStack();
+  const mobilePomodoro = getMobileCalendarPomodoro();
   const localization = getLocalization();
   const { t } = localization;
   const locale = $derived(localization.locale);
@@ -218,6 +220,7 @@
   $effect(() => {
     void fullMonthYear;
     void mobileLayout;
+    void mobilePomodoro.current;
     void tick().then(updateMonthYearLabel);
   });
 
@@ -333,6 +336,11 @@
 
   {#if !embedded}
     <div class="flex-1"></div>
+  {/if}
+
+  <!-- The phone shell's Pomodoro ring sits just before the view selector. -->
+  {#if mobileLayout && mobilePomodoro.current}
+    <div data-calendar-mobile-fixed class="flex shrink-0">{@render mobilePomodoro.current()}</div>
   {/if}
 
   <!-- View selector -->

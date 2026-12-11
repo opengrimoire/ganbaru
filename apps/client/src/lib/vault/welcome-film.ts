@@ -676,7 +676,7 @@ export function filmCursorScript(): WelcomeCursorScript {
  * The phone's touch through the film, on the same taps the desktop pointer clicks: it presses on the empty morning and
  * drags the session out by its bottom edge, taps the project trigger once the sheet has risen, the project's group and
  * then the project in the picker, and taps in the title, then drops out of view to the keyboard while the title is typed
- * and comes back up to save. It then taps the Focus ring in the bottom bar, its pause item, and Resume on the paused
+ * and comes back up to save. It then taps the Focus ring in the Calendar toolbar, its pause item, and Resume on the paused
  * notification. It is built on call for the same reason as {@link filmCursorScript}.
  */
 export function filmTouchScript(): WelcomeCursorScript {

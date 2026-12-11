@@ -54,9 +54,6 @@
   import WelcomeCursor from "$lib/components/vault/welcome/WelcomeCursor.svelte";
   import WelcomePhoneBottomBar, {
     WELCOME_PHONE_BOTTOM_BAR_H,
-    WELCOME_PHONE_RING_PROGRESS_CLASS,
-    WELCOME_PHONE_RING_SIZE,
-    WELCOME_PHONE_RING_TRACK_CLASS,
   } from "$lib/components/vault/welcome/WelcomePhoneBottomBar.svelte";
   import WelcomeTitleBar, {
     WELCOME_TITLE_RING_PROGRESS_CLASS,
@@ -617,10 +614,6 @@
   {@render ring(WELCOME_TITLE_RING_SIZE, WELCOME_TITLE_RING_TRACK_CLASS, WELCOME_TITLE_RING_PROGRESS_CLASS)}
 {/snippet}
 
-{#snippet phoneRing()}
-  {@render ring(WELCOME_PHONE_RING_SIZE, WELCOME_PHONE_RING_TRACK_CLASS, WELCOME_PHONE_RING_PROGRESS_CLASS)}
-{/snippet}
-
 <div class="rounded-3xl bg-foreground/6 p-1.5">
   <div
     class="relative flex flex-col overflow-hidden rounded-2xl bg-(--cal-bg) text-foreground"
@@ -887,12 +880,10 @@
     </div>
 
     {#if mobileShell}
-      <!-- The phone's bottom bar, with its Focus ring running with Focus and Music selected while its page shows. The
+      <!-- The phone's bottom bar, with Music selected while its page shows. The
         touch closes the page from the Calendar item, as the phone does. -->
       <WelcomePhoneBottomBar
         current={panelPage !== null ? "music" : "calendar"}
-        pomodoroActive={focusing}
-        ring={phoneRing}
         cursors={{ calendar: MUSIC_PHONE_CALENDAR_TARGET }}
       />
     {/if}

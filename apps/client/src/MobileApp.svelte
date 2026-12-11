@@ -4,6 +4,8 @@
   import { notesHeldEditNotice, reportNotesHeldEditFailure } from "$lib/stores/notes/held-edit-notice.svelte";
   import MobileTopBar, { type MobileSearchFieldComponent } from "$lib/components/mobile/MobileTopBar.svelte";
   import MobileBottomBar, { type MobileBarDestination } from "$lib/components/mobile/MobileBottomBar.svelte";
+  import MobilePomodoroMenu from "$lib/components/mobile/MobilePomodoroMenu.svelte";
+  import MobilePomodoroTrigger from "$lib/components/mobile/MobilePomodoroTrigger.svelte";
   import ConfirmDialog from "$lib/components/ui/ConfirmDialog.svelte";
   import ConfirmationHost from "$lib/components/ui/ConfirmationHost.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
@@ -33,6 +35,7 @@
   import { getNavigation } from "$lib/stores/navigation.svelte";
   import { getPreferences } from "$lib/stores/preferences.svelte";
   import { getPomodoro } from "$lib/stores/pomodoro.svelte";
+  import { getMobileCalendarPomodoro } from "$lib/stores/mobile-calendar-toolbar.svelte";
   import { getMobileBackStack } from "$lib/stores/mobile-back-stack.svelte";
   import { getViewport, setKeyboardBottomChrome } from "$lib/stores/viewport.svelte";
   import { getWorkspaceTabs } from "$lib/stores/workspace-tabs.svelte";
@@ -97,7 +100,8 @@
   const musicAvailable = platformHasCapability(BUILD_PLATFORM_PROFILE, "view.music");
   const soundscapesAvailable = platformHasCapability(BUILD_PLATFORM_PROFILE, "music.soundscapes");
 
-  let showPomodoro = $state(false);
+  /** The Calendar toolbar ring the open Pomodoro menu hangs from, or null while the menu is closed. */
+  let pomodoroAnchor = $state<HTMLElement | null>(null);
   /** The bar's section: the Calendar on its own, or Projects with the tab workspace. */
   let section = $state<MobileSection>("calendar");
   let page = $state<MobilePage | null>(null);
@@ -645,11 +649,16 @@
   function closePomodoro(): void {
     removePomodoroBackLayer();
     removePomodoroBackLayer = () => undefined;
-    showPomodoro = false;
+    pomodoroAnchor = null;
   }
 
-  function openPomodoro(): void {
-    showPomodoro = true;
+  /** Opens the Pomodoro menu under `anchor`, or closes it when it already shows. */
+  function togglePomodoro(anchor: HTMLElement): void {
+    if (pomodoroAnchor) {
+      closePomodoro();
+      return;
+    }
+    pomodoroAnchor = anchor;
     removePomodoroBackLayer();
     removePomodoroBackLayer = mobileBackStack.activate({ handle: closePomodoro });
   }
@@ -891,7 +900,17 @@
     notesSurfaceMounted = true;
   });
 
+  // Every phone Calendar toolbar draws the Pomodoro ring once its menu can open.
+  const mobileCalendarPomodoro = getMobileCalendarPomodoro();
+  $effect(() => {
+    if (!PomodoroMenuSurface || !SyncDevicesControlSurface) return;
+    return mobileCalendarPomodoro.provide(calendarPomodoroTrigger);
+  });
 </script>
+
+{#snippet calendarPomodoroTrigger()}
+  <MobilePomodoroTrigger open={pomodoroAnchor !== null} onToggle={togglePomodoro} />
+{/snippet}
 
 {#snippet hostedProjectViews()}
   {#if ProjectViewSwitcherSurface && projectsStore?.selectedProjectId}
@@ -1020,28 +1039,15 @@
       <MobileBottomBar
         current={barDestination}
         visible={bottomNavigationVisible}
-        pomodoroTime={pomodoro.formattedTime}
-        pomodoroActive={pomodoro.isActive}
-        pomodoroRemainingSeconds={pomodoro.remainingSeconds}
-        pomodoroTotalSeconds={pomodoro.totalSecondsForPhase}
-        pomodoroPaused={pomodoro.isActive
-          && pomodoro.phase === "focus"
-          && !pomodoro.isRunning
-          && !pomodoro.suspendedAway
-          && !pomodoro.idlePaused}
-        pomodoroPausedPulseAmount={pomodoro.pausedPulseAmount}
-        pomodoroOpen={showPomodoro}
-        {PomodoroMenuSurface}
         {SyncDevicesControlSurface}
         pagesDisabled={!backendReady}
         musicVisible={musicAvailable}
         onSelect={selectBarDestination}
-        onTogglePomodoro={() => {
-          if (showPomodoro) closePomodoro();
-          else openPomodoro();
-        }}
-        onClosePomodoro={closePomodoro}
+        onSyncOpened={closePomodoro}
       />
+      {#if pomodoroAnchor}
+        <MobilePomodoroMenu anchor={pomodoroAnchor} {PomodoroMenuSurface} onClose={closePomodoro} />
+      {/if}
     </div>
   {/if}
 

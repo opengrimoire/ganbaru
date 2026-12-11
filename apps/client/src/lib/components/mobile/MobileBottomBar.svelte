@@ -11,59 +11,37 @@
   import Settings from "@lucide/svelte/icons/settings";
   import StickyNote from "@lucide/svelte/icons/sticky-note";
   import TriangleAlert from "@lucide/svelte/icons/triangle-alert";
-  import PomodoroProgressRing from "$lib/components/pomodoro/PomodoroProgressRing.svelte";
-  import { FLOATING_WIDTH } from "$lib/components/ui/floating-width";
   import { getLocalization } from "$lib/i18n/translator.svelte";
-  import { mobileBottomBarPanelGeometry } from "$lib/mobile/layout";
   import { cn } from "$lib/utils";
-  import { scrollEdgeFadeAction } from "$lib/utils/scroll-edge-fade";
   import { workspaceTabKindIcon } from "$lib/workspace-tabs/presentation";
   import type { SyncTriggerSummary } from "$lib/components/sync/devices/SyncDevicesControl.svelte";
 
-  type PomodoroMenuComponent = typeof import("$lib/components/pomodoro/PomodoroMenuContent.svelte").default;
   type SyncDevicesControlComponent = typeof import("$lib/components/sync/devices/SyncDevicesControl.svelte").default;
 
   /**
-   * The phone's icon bar along the bottom edge: the Calendar and Projects sections, the Pomodoro and Sync panels that
-   * open above it, and the Quick notes, Music, and Settings pages.
+   * The phone's icon bar along the bottom edge: the Calendar and Projects sections, the Sync panel that opens above
+   * it, and the Quick notes, Music, and Settings pages.
    */
   let {
     current,
     visible,
-    pomodoroTime,
-    pomodoroActive,
-    pomodoroRemainingSeconds,
-    pomodoroTotalSeconds,
-    pomodoroPaused,
-    pomodoroPausedPulseAmount,
-    pomodoroOpen,
-    PomodoroMenuSurface,
     SyncDevicesControlSurface,
     pagesDisabled,
     musicVisible,
     onSelect,
-    onTogglePomodoro,
-    onClosePomodoro,
+    onSyncOpened,
   }: {
     /** The destination on screen, which the bar marks. */
     current: MobileBarDestination;
     /** Whether the bar shows; the keyboard hides it while its panels stay mounted. */
     visible: boolean;
-    pomodoroTime: string;
-    pomodoroActive: boolean;
-    pomodoroRemainingSeconds: number;
-    pomodoroTotalSeconds: number;
-    pomodoroPaused: boolean;
-    pomodoroPausedPulseAmount: number;
-    pomodoroOpen: boolean;
-    PomodoroMenuSurface: PomodoroMenuComponent;
     SyncDevicesControlSurface: SyncDevicesControlComponent;
     /** Whether the Quick notes and Music pages wait for the database. */
     pagesDisabled: boolean;
     musicVisible: boolean;
     onSelect: (destination: MobileBarDestination) => void;
-    onTogglePomodoro: () => void;
-    onClosePomodoro: () => void;
+    /** Called when the Sync panel opens, so other panels can close. */
+    onSyncOpened: () => void;
   } = $props();
 
   const { t } = getLocalization();
@@ -73,80 +51,23 @@
   /** Matches the top bar's icons, so both bars read at one size. */
   const ICON_SIZE = 19;
 
-  let pomodoroButton = $state<HTMLButtonElement | null>(null);
   let syncButton = $state<HTMLButtonElement | null>(null);
   let syncControl = $state<{ openFrom(anchor: HTMLElement, side: "below" | "above"): void } | null>(null);
   let syncSummary = $state<SyncTriggerSummary | undefined>();
   let syncOpen = $state(false);
-  /** An open panel takes the mark from the destination behind it, since it is what the person sees. */
-  const panelOpen = $derived(pomodoroOpen || syncOpen);
-  let pomodoroMenuStyle = $state("");
 
   const CalendarIcon = workspaceTabKindIcon("calendar");
   const ProjectsIcon = workspaceTabKindIcon("projects");
   const SyncIcon = $derived(syncSummary?.offline ? RefreshCwOff : RefreshCw);
 
-  function rootPixelValue(property: string): number {
-    const value = Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue(property));
-    return Number.isFinite(value) ? Math.max(0, value) : 0;
-  }
-
-  function updatePomodoroMenuPosition(): void {
-    if (!pomodoroButton) return;
-    const triggerRect = pomodoroButton.getBoundingClientRect();
-    const visualViewport = window.visualViewport;
-    const safeAreaLeft = rootPixelValue("--safe-area-left");
-    const safeAreaRight = rootPixelValue("--safe-area-right");
-    const safeAreaTop = rootPixelValue("--safe-area-top");
-    const viewportHeight = visualViewport?.height ?? window.innerHeight;
-    const geometry = mobileBottomBarPanelGeometry({
-      anchorLeft: triggerRect.left,
-      anchorWidth: triggerRect.width,
-      anchorTop: triggerRect.top,
-      desiredWidth: FLOATING_WIDTH.sm,
-      desiredHeight: viewportHeight,
-      viewportLeft: (visualViewport?.offsetLeft ?? 0) + safeAreaLeft,
-      viewportWidth: Math.max(0, (visualViewport?.width ?? window.innerWidth) - safeAreaLeft - safeAreaRight),
-      viewportTop: (visualViewport?.offsetTop ?? 0) + safeAreaTop,
-      viewportHeight: Math.max(0, viewportHeight - safeAreaTop),
-    });
-    // The panel grows upward from its bottom edge, so a short menu still rests on the bar.
-    pomodoroMenuStyle = [
-      `left:${Math.round(geometry.left)}px`,
-      `top:${Math.round(geometry.bottom)}px`,
-      "transform:translateY(-100%)",
-      `width:${Math.round(geometry.width)}px`,
-      `max-height:${Math.round(geometry.height)}px`,
-    ].join(";");
-  }
-
-  function togglePomodoro(): void {
-    if (!pomodoroOpen) updatePomodoroMenuPosition();
-    onTogglePomodoro();
-  }
-
   function openSync(): void {
-    onClosePomodoro();
     if (syncButton) syncControl?.openFrom(syncButton, "above");
   }
-
-  $effect(() => {
-    if (!pomodoroOpen) return;
-    updatePomodoroMenuPosition();
-    const visualViewport = window.visualViewport;
-    window.addEventListener("resize", updatePomodoroMenuPosition);
-    visualViewport?.addEventListener("resize", updatePomodoroMenuPosition);
-    visualViewport?.addEventListener("scroll", updatePomodoroMenuPosition);
-    return () => {
-      window.removeEventListener("resize", updatePomodoroMenuPosition);
-      visualViewport?.removeEventListener("resize", updatePomodoroMenuPosition);
-      visualViewport?.removeEventListener("scroll", updatePomodoroMenuPosition);
-    };
-  });
 </script>
 
+<!-- An open panel takes the mark from the destination behind it, since it is what the person sees. -->
 {#snippet destination(target: MobileBarDestination, label: string, Icon: Component<{ size?: number; strokeWidth?: number }>, disabled = false)}
-  {@const selected = current === target && !panelOpen}
+  {@const selected = current === target && !syncOpen}
   <button
     type="button"
     class={cn(itemClass, selected ? "text-foreground" : "text-muted-foreground")}
@@ -171,29 +92,6 @@
   style="background-color: var(--cal-bg);"
 >
   {@render destination("calendar", t("titleBar.tab.calendar"), CalendarIcon)}
-  <button
-    bind:this={pomodoroButton}
-    type="button"
-    class={cn(itemClass, pomodoroOpen || pomodoroActive ? "text-foreground" : "text-muted-foreground")}
-    aria-label={pomodoroActive ? t("titleBar.pomodoro.remaining", pomodoroTime) : t("titleBar.control.pomodoro")}
-    aria-haspopup="menu"
-    aria-expanded={pomodoroOpen}
-    onclick={togglePomodoro}
-    data-mobile-pomodoro-trigger
-  >
-    <span class={cn(indicatorClass, pomodoroOpen ? "bg-accent" : "group-active:bg-accent/60")}>
-      <PomodoroProgressRing
-        active={pomodoroActive}
-        remainingSeconds={pomodoroRemainingSeconds}
-        totalSeconds={pomodoroTotalSeconds}
-        paused={pomodoroPaused}
-        pausedPulseAmount={pomodoroPausedPulseAmount}
-        size={ICON_SIZE}
-        trackClass="stroke-muted-foreground/35"
-        progressClass="text-foreground/76 stroke-foreground/76"
-      />
-    </span>
-  </button>
   {@render destination("projects", t("titleBar.tab.projects"), ProjectsIcon)}
   {@render destination("quickNotes", t("titleBar.control.quickNotes"), StickyNote, pagesDisabled)}
   {#if musicVisible}
@@ -234,28 +132,6 @@
     platform="android"
     presentation="mobile"
     showTrigger={false}
-    onOpened={onClosePomodoro}
+    onOpened={onSyncOpened}
   />
 </div>
-
-{#if pomodoroOpen}
-  <button
-    type="button"
-    class="fixed inset-0 z-75 h-full w-full bg-transparent"
-    aria-label={t("common.close")}
-    onclick={onClosePomodoro}
-  ></button>
-  <div
-    role="menu"
-    class="surface-floating fixed z-75 flex flex-col overflow-hidden"
-    style={pomodoroMenuStyle}
-    data-mobile-pomodoro-menu
-  >
-    <div use:scrollEdgeFadeAction class="surface-floating-body min-h-0 overflow-y-auto">
-      <PomodoroMenuSurface
-        scheduledStart
-        onDismiss={onClosePomodoro}
-      />
-    </div>
-  </div>
-{/if}

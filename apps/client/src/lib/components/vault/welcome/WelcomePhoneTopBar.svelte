@@ -15,6 +15,7 @@
     height,
     identity,
     identityOpacity = 1,
+    address,
     tabCount = 1,
     tabsCursor,
     switcherCursor,
@@ -24,6 +25,8 @@
     height: number;
     /** What the tab shows: the Calendar, or a place in the Novel project. */
     identity: "calendar" | "project";
+    /** The address the pill shows in place of the identity's name, such as a channel's `#name`. */
+    address?: string;
     /** How far the address shows, from 0 to 1, as one tab gives way to another. */
     identityOpacity?: number;
     /** How many tabs the count shows. */
@@ -59,7 +62,7 @@
     class="flex h-9 min-w-0 flex-1 items-center rounded-full bg-accent/55 px-3 text-sm"
     style:opacity={identityOpacity < 1 ? identityOpacity : undefined}
   >
-    <span class="min-w-0 truncate">{identity === "calendar" ? workspaceTabKindLabel("calendar", t) : t("vaultSetup.projects.project")}</span>
+    <span class="min-w-0 truncate">{address ?? (identity === "calendar" ? workspaceTabKindLabel("calendar", t) : t("vaultSetup.projects.project"))}</span>
   </span>
   <span class={BUTTON_CLASS}>
     <span

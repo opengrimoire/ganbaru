@@ -399,8 +399,8 @@
       {:else if projectViewSwitcher || selectedChannel || directConversation}
         <div class="flex h-12 min-w-0 flex-1 items-center">
           {#if projectViewSwitcher}{@render projectViewSwitcher()}{/if}
-          <!-- The context switcher names only the project, so the row names the open channel in the view switcher type. -->
-          {#if selectedChannel}<span class="min-w-0 flex-1 truncate px-1.5 text-xs font-medium text-foreground" data-mobile-channel-name>#{selectedChannel.name}</span>{@render audienceBadge()}
+          <!-- The address pill names the open channel, so the row keeps only its audience; a direct conversation is named here. -->
+          {#if selectedChannel}{@render audienceBadge()}
           {:else if directConversation}<span class="flex min-w-0 flex-1 items-center gap-1 px-1.5 text-xs font-medium text-foreground" data-mobile-direct-name><UserRound size={12} aria-hidden="true" class="shrink-0" /><span class="truncate">{directConversation.title}</span></span>{@render audienceBadge()}{/if}
         </div>
       {/if}

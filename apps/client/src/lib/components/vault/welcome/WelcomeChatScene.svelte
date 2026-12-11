@@ -368,8 +368,8 @@
     style:height={`${canvasH}px`}
   >
     {#if mobileShell}
-      <!-- The phone's top bar, with the Novel project's context switcher. -->
-      <WelcomePhoneTopBar height={TOP_BAR_H} identity="project" />
+      <!-- The phone's top bar, with the Novel project's context switcher and the channel in the address. -->
+      <WelcomePhoneTopBar height={TOP_BAR_H} identity="project" address={`#${channelName}`} />
     {:else}
       <!-- The title bar's tabs, with the project's Chat showing, and its utilities. -->
       <WelcomeTitleBar height={TOP_BAR_H} endPadding={TITLE_BAR_END_PX} tabs={TITLE_TABS} />
@@ -387,10 +387,7 @@
             <span class="flex h-12 w-(--mobile-chrome-column) shrink-0 items-center justify-center text-foreground">
               <PanelLeft size={MOBILE_ICON_SIZE} strokeWidth={MOBILE_ICON_STROKE_WIDTH} />
             </span>
-            <span class="flex h-12 min-w-0 flex-1 items-center gap-1.5 px-1.5 text-foreground">
-              <Hash size={MOBILE_ICON_SIZE} strokeWidth={MOBILE_ICON_STROKE_WIDTH} class="shrink-0" />
-              <span class="min-w-0 truncate text-xs font-medium">{channelName}</span>
-            </span>
+            <span class="min-w-0 flex-1"></span>
             <span class="members"><span class="members-stack"><LocalPersonAvatar size={MEMBER_AVATAR_SIZE} />{#each CHAT_SCENE_AGENTS as agent (agent.key)}<ChatModelAvatar familyId={agent.familyId} label={agent.name} size={MEMBER_AVATAR_SIZE} />{/each}</span><span class="members-count tabular-nums">{formatNumber(localization.locale, CHAT_SCENE_AGENTS.length + 1)}</span></span>
           {:else}
             <span class="flex h-7 min-w-0 items-center gap-0.5 overflow-hidden text-identity font-medium">

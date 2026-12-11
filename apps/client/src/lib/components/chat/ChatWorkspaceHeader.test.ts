@@ -372,7 +372,6 @@ describe("ChatWorkspaceHeader", () => {
 
     const mobile = setup(true, false, false, true);
     expect(mobile.querySelector("[data-mobile-direct-name]")?.textContent).toBe("Bob");
-    expect(mobile.querySelector("[data-mobile-channel-name]")).toBeNull();
     expect(mobile.querySelector("[data-chat-channel-audience]")).toBeNull();
   });
 
@@ -584,7 +583,7 @@ describe("ChatWorkspaceHeader", () => {
     expect(switchers[0].getAttribute("aria-label")).toContain("Ganbaru");
     expect(switchers[0].getAttribute("aria-label")).not.toContain("general");
     expect(target.querySelector("[data-mobile-context-switcher]")).toBeNull();
-    expect(target.querySelector("[data-mobile-channel-name]")?.textContent).toBe("#general");
+    expect(target.textContent).not.toContain("general");
     expect(target.querySelector("[data-chat-channel-trigger]")).toBeNull();
     expect(target.querySelector("[data-chat-group-trigger]")).toBeNull();
     expect(target.querySelector("[data-chat-project-trigger]")).toBeNull();
@@ -600,7 +599,6 @@ describe("ChatWorkspaceHeader", () => {
     const target = setup(true, false, false, true);
 
     expect(mountTopBarLeading().querySelector("[data-mobile-context-switcher]")?.getAttribute("aria-label")).toContain("Ganbaru");
-    expect(target.querySelector("[data-mobile-channel-name]")).toBeNull();
   });
 
   it("opens the mobile channel list from the channel action row", () => {

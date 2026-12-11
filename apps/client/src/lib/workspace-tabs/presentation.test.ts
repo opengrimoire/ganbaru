@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { translate } from "$lib/i18n/translator.svelte";
 import { WORKSPACE_TAB_GROUP_COLORS, kindLocation } from "./model";
 import {
+  workspaceTabAddressLabel,
   workspaceTabFullLabel,
   workspaceTabGroupColorLabel,
   workspaceTabGroupLabel,
@@ -92,6 +93,28 @@ describe("workspace tab project names", () => {
     expect(workspaceTabLabel(blank, translate)).toBe(translate("titleBar.tab.newTab"));
     expect(workspaceTabFullLabel(blank, translate)).toBe(translate("titleBar.tab.newTab"));
     expect(workspaceTabProject(blank)).toBeNull();
+  });
+});
+
+describe("workspace tab address labels", () => {
+  const hosted = (type: "chat-channel" | "notes-page") => ({
+    kind: "projects" as const,
+    projectId: "p1",
+    item: { type: "project-view" as const, id: "v1", place: { type, id: "x" } },
+  });
+
+  it("writes a channel as #name, on its own or inside a project's Chat view", () => {
+    const channel = { kind: "chat" as const, projectId: "p1", item: { type: "chat-channel" as const, id: "c" } };
+    expect(workspaceTabAddressLabel({ location: channel, title: "general" }, translate)).toBe("#general");
+    expect(workspaceTabAddressLabel({ location: hosted("chat-channel"), title: "general" }, translate)).toBe("#general");
+  });
+
+  it("leaves other places, reply threads, and unnamed channels as their tab label", () => {
+    const thread = { kind: "chat" as const, projectId: "p1", item: { type: "chat-reply-thread" as const, id: "r", channelId: "c" } };
+    expect(workspaceTabAddressLabel({ location: hosted("notes-page"), title: "Roadmap" }, translate)).toBe("Roadmap");
+    expect(workspaceTabAddressLabel({ location: thread, title: "Thread" }, translate)).toBe("Thread");
+    expect(workspaceTabAddressLabel({ location: hosted("chat-channel"), title: null }, translate))
+      .toBe(workspaceTabLabel({ location: hosted("chat-channel"), title: null }, translate));
   });
 });
 

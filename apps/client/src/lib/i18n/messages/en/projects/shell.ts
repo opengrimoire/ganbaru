@@ -153,7 +153,7 @@ export const shell = {
     colorRed: "Red",
   },
   tabs: {
-    list: "List",
+    list: "Tasks",
     kanban: "Kanban",
     calendar: "Calendar",
     gantt: "Gantt",

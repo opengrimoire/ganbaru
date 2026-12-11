@@ -156,7 +156,7 @@ export const shell = {
     colorRed: "Rojo",
   },
   tabs: {
-    list: "Lista",
+    list: "Tareas",
     kanban: "Kanban",
     calendar: "Calendario",
     gantt: "Gantt",

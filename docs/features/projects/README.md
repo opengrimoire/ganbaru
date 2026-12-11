@@ -22,7 +22,7 @@ Groups organize projects, and a project may also stand outside every group. Sett
 | Capability | Status |
 | --- | --- |
 | Groups, projects, sections, tasks, subtasks, checklists, archive, and restore | Implemented |
-| Dashboard, List, Kanban, Calendar, and Gantt views | Implemented |
+| Dashboard, Tasks, Kanban, Calendar, and Gantt views | Implemented |
 | Project views that can be added, renamed, reordered, and removed, with autosaved filters per view | Implemented |
 | Embedded web page views | Planned |
 | Filters, sorting, grouping, selection, bulk actions, and custom columns | Implemented |

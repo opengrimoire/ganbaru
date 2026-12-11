@@ -298,7 +298,7 @@
     </button>
   {/if}
 
-  <div bind:this={scrollNode} use:measureViewport onscroll={(event) => scrollTop = event.currentTarget.scrollTop} class="min-h-0 flex-1 overflow-y-auto px-1.5 pb-2 [scrollbar-gutter:stable]" data-music-scrollable="true">
+  <div bind:this={scrollNode} use:measureViewport onscroll={(event) => scrollTop = event.currentTarget.scrollTop} class="min-h-0 flex-1 overflow-y-auto px-1.5 pb-2 scrollbar-gutter-stable" data-music-scrollable="true">
     {#if searching && rows.length === 0}
       <p class="px-3 py-6 text-center text-panel-detail text-muted-foreground">{t("music.builder.noReviewSearchMatches")}</p>
     {/if}

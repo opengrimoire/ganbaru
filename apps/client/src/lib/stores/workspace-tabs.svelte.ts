@@ -157,6 +157,11 @@ export interface WorkspaceTabAddress {
 
 let addressEditing = $state.raw<string | null>(null);
 let addressFocusRequest = $state(0);
+/**
+ * How many times a navigation request took the active tab somewhere or opened a place in a new tab in front, so a
+ * shell that shows the tabs only part of the time, such as the phone's Projects section, can bring them on screen.
+ */
+let navigationRequests = $state(0);
 /** How many times each pane scope's view was reloaded, which mounts it anew each time. */
 let paneReloads = $state<Record<WorkspacePaneScope, number>>({ primary: 0, secondary: 0 });
 /** The shown tab that reads and restores the secondary view stores, or null when the shown tabs use different stores. */
@@ -414,6 +419,7 @@ function meaningfulLocation(location: WorkspaceTabLocation): WorkspaceTabLocatio
 function routeNavigation(kind: View, scope?: WorkspacePaneScope): boolean {
   const host = connection;
   if (!host) return false;
+  navigationRequests += 1;
   const current = currentTab();
   const partner = partnerTab();
   if (scope !== undefined && scopeOf(current.id) !== scope && partner?.location?.kind === kind && scopeOf(partner.id) === scope) {
@@ -713,6 +719,7 @@ function openNewInSplit(): void {
 function navigate(location: WorkspaceTabLocation): void {
   const host = connection;
   if (!host) return;
+  navigationRequests += 1;
   const tab = currentTab();
   addressEditing = null;
   cancelRestore();
@@ -858,6 +865,7 @@ function openLocation(location: WorkspaceTabLocation, options: OpenWorkspaceLoca
     if (setState(next)) lastBackgroundOpen = { fromId: activeId, tabId: tab.id };
     return;
   }
+  navigationRequests += 1;
   commitState(insertWorkspaceTab(tabsState, tab, "after-active"));
 }
 
@@ -1186,6 +1194,10 @@ export function getWorkspaceTabs() {
     /** How many times each pane scope's view was reloaded, which keys the mounted view. */
     get paneReloads(): Readonly<Record<WorkspacePaneScope, number>> {
       return paneReloads;
+    },
+    /** How many navigation requests took the active tab somewhere, which a shell watches to show the tabs. */
+    get navigationRequests(): number {
+      return navigationRequests;
     },
     /** The ids of the tabs after a tab and its split, which "Close tabs to the right" closes. */
     tabIdsAfter(id: string): string[] {

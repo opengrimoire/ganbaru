@@ -21,7 +21,6 @@ export const music = {
   returnToPlayerShort: "Volver",
   mediaPlayer: "Reproductor multimedia",
   mobile: {
-    closePlayer: "Cerrar reproductor",
     playingFrom: "Reproduciendo desde",
     nothingPlaying: "Nada en reproducción",
     queue: "Cola",

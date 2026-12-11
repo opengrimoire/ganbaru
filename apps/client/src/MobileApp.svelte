@@ -3,6 +3,7 @@
   import { onMount, untrack } from "svelte";
   import { notesHeldEditNotice, reportNotesHeldEditFailure } from "$lib/stores/notes/held-edit-notice.svelte";
   import MobileTopBar, { type MobileSearchFieldComponent, type MobileTabIconComponent, type MobileTabSwitcherIntent } from "$lib/components/mobile/MobileTopBar.svelte";
+  import MobileBottomBar, { type MobileBarDestination } from "$lib/components/mobile/MobileBottomBar.svelte";
   import ConfirmDialog from "$lib/components/ui/ConfirmDialog.svelte";
   import ConfirmationHost from "$lib/components/ui/ConfirmationHost.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
@@ -12,6 +13,7 @@
   import {
     MobileBackListenerController,
     resolveMobileBackAction,
+    type MobileSection,
   } from "$lib/mobile/back";
   import {
     classifyLoadFailure,
@@ -32,7 +34,7 @@
   import { getPreferences } from "$lib/stores/preferences.svelte";
   import { getPomodoro } from "$lib/stores/pomodoro.svelte";
   import { getMobileBackStack } from "$lib/stores/mobile-back-stack.svelte";
-  import { getViewport } from "$lib/stores/viewport.svelte";
+  import { getViewport, setKeyboardBottomChrome } from "$lib/stores/viewport.svelte";
   import { getWorkspaceTabs } from "$lib/stores/workspace-tabs.svelte";
   import { getSettingsLauncher } from "$lib/stores/settings-launcher.svelte";
   import { getOnboardingReplay } from "$lib/stores/onboarding-replay.svelte";
@@ -59,6 +61,8 @@
   type NotesStore = ReturnType<typeof import("$lib/stores/notes.svelte").getNotes>;
   type QuickNotesTrashPurgeRuntime = import("$lib/quick-notes/trash-purge-runtime").QuickNotesTrashPurgeRuntime;
   type DeferredSurface = Exclude<View, "calendar"> | "settings" | "quickNotes" | "music";
+  /** A page the bar opens above itself, over the section, which stays mounted behind it. */
+  type MobilePage = "quickNotes" | "music" | "settings";
   interface CalendarNotificationScheduler {
     reconcile(): Promise<void>;
     takeAction(): Promise<string | null>;
@@ -94,9 +98,9 @@
   const soundscapesAvailable = platformHasCapability(BUILD_PLATFORM_PROFILE, "music.soundscapes");
 
   let showPomodoro = $state(false);
-  let showSettings = $state(false);
-  let showQuickNotes = $state(false);
-  let showMusic = $state(false);
+  /** The bar's section: the Calendar on its own, or Projects with the tab workspace. */
+  let section = $state<MobileSection>("calendar");
+  let page = $state<MobilePage | null>(null);
   let nestedRouteOpen = $state(false);
   let loadError = $state<LoadFailure | null>(null);
   let backendReady = $state(false);
@@ -124,9 +128,7 @@
   let mobileAppDisposed = false;
   let stopMusicPreload = (): void => undefined;
   let removePomodoroBackLayer = (): void => undefined;
-  let removeSettingsBackLayer = (): void => undefined;
-  let removeQuickNotesBackLayer = (): void => undefined;
-  let removeMusicBackLayer = (): void => undefined;
+  let removePageBackLayer = (): void => undefined;
   let calendarNotificationScheduler = $state.raw<CalendarNotificationScheduler | null>(null);
   let calendarNotificationSchedulerLoad: Promise<void> | null = null;
   let calendarNotificationSchedulerDisposed = false;
@@ -157,10 +159,10 @@
 
   const suspendInfo = $derived(pomodoro.suspendedAway);
   const suspendDecisionOpen = $derived(suspendInfo !== null);
-  const modalOpen = $derived(
-    showSettings || showQuickNotes || showMusic || suspendDecisionOpen,
-  );
-  const currentTitle = $derived(t(`titleBar.tab.${nav.current}`));
+  /** The section stays mounted under a page, but out of reach until the page closes. */
+  const sectionCovered = $derived(page !== null || suspendDecisionOpen);
+  const showsCalendar = $derived(section === "calendar" || nav.current === "calendar");
+  const currentTitle = $derived(t(`titleBar.tab.${showsCalendar ? "calendar" : nav.current}`));
   /** Workspace shown for the current tab; the Projects tab can host the selected project's Notes or Chat. */
   const workspaceSurface = $derived(mobileWorkspaceSurface(nav.current, projectHostingState(nav.current)));
   const projectHostingActive = $derived(workspaceSurface !== nav.current);
@@ -168,12 +170,16 @@
     workspaceSurface === "calendar" ? null : workspaceSurface,
   );
   /** A new tab not yet pointed anywhere, shown as an empty page under the address bar. */
-  const blankTab = $derived(workspaceTabs.activeTab ? workspaceTabs.activeTab.location === null : false);
+  const blankTab = $derived(section === "projects" && (workspaceTabs.activeTab ? workspaceTabs.activeTab.location === null : false));
   const firstTabActive = $derived(workspaceTabs.activeTabId === workspaceTabs.tabs[0]?.id);
+  /** The keyboard hides the bar once it reaches it, and the pages then reach down to the keyboard. */
+  const bottomNavigationVisible = $derived(!viewport.bottomChromeCovered);
+  const barDestination = $derived<MobileBarDestination>(page ?? section);
+  /** A page's frame: the visible area between the status bar and the bottom bar. */
+  const PAGE_FRAME_STYLE = "background-color: var(--cal-bg); left: var(--visual-viewport-offset-left); top: calc(var(--visual-viewport-offset-top) + var(--safe-area-top)); width: var(--visual-viewport-width); height: calc(var(--visual-viewport-height) - var(--safe-area-top) - var(--safe-area-bottom) - var(--mobile-bottom-chrome-h)); padding: 0 var(--safe-area-right) 0 var(--safe-area-left);";
+  // Back from the Projects section returns to the Calendar, so only the Calendar section leaves the app.
   const shouldInterceptSystemBack = $derived(
-    androidSystemBackAvailable && (nestedRouteOpen
-      || mobileBackStack.hasActiveLayer
-      || !firstTabActive),
+    androidSystemBackAvailable && (mobileBackStack.hasActiveLayer || section === "projects"),
   );
   const backListenerController = new MobileBackListenerController(
     (handler) => onBackButtonPress(handler),
@@ -287,7 +293,7 @@
     const noteId = await quickNoteReminderScheduler?.takeAction();
     if (!noteId) return;
     getQuickNotesLauncher().openNote(noteId);
-    openQuickNotes();
+    openPage("quickNotes");
   }
 
   async function ensureCalendarNotificationScheduler(): Promise<void> {
@@ -319,7 +325,7 @@
         pomodoroScheduleScheduler.reconcile(),
       ]);
       const eventId = await calendarNotificationScheduler.takeAction();
-      if (eventId) nav.navigate("calendar");
+      if (eventId) showSection("calendar");
       await openTappedQuickNoteReminder();
     })().catch((error: unknown) => {
       console.error("Failed to initialize Android Calendar notifications", error);
@@ -394,7 +400,7 @@
   }
 
   $effect(() => {
-    if (showMusic && MusicSurface) musicPanelMounted = true;
+    if (page === "music" && MusicSurface) musicPanelMounted = true;
   });
 
   async function prepareDeferredSurfaceNow(surface: DeferredSurface): Promise<void> {
@@ -654,76 +660,62 @@
   }
 
   function openPomodoro(): void {
-    closeSettings();
-    closeQuickNotes();
-    closeMusic();
     showPomodoro = true;
     removePomodoroBackLayer();
     removePomodoroBackLayer = mobileBackStack.activate({ handle: closePomodoro });
   }
 
-  function closeSettings(): void {
-    removeSettingsBackLayer();
-    removeSettingsBackLayer = () => undefined;
-    showSettings = false;
-    if (settingsLauncher.isOpen) settingsLauncher.close();
+  /** Closes the open page, and the Settings request with it, so the section behind shows again. */
+  function closePage(): void {
+    removePageBackLayer();
+    removePageBackLayer = () => undefined;
+    const closing = page;
+    page = null;
+    if (closing === "settings" && settingsLauncher.isOpen) settingsLauncher.close();
   }
 
-  function openSettings(): void {
+  /** Opens a page above the bar in place of any other; Quick notes and Music wait for the database. */
+  function openPage(target: MobilePage): void {
+    if (page === target) return;
+    if (target !== "settings" && !backendReady) return;
+    if (target === "music" && !musicAvailable) return;
     closePomodoro();
-    closeQuickNotes();
-    closeMusic();
-    showSettings = true;
-    void prepareDeferredSurface("settings");
-    removeSettingsBackLayer();
-    removeSettingsBackLayer = mobileBackStack.activate({ handle: closeSettings });
+    closePage();
+    page = target;
+    void prepareDeferredSurface(target);
+    removePageBackLayer = mobileBackStack.activate({ handle: closePage });
+  }
+
+  /** Shows a section of the bar, closing any page above it. */
+  function showSection(target: MobileSection): void {
+    closePomodoro();
+    closePage();
+    section = target;
+  }
+
+  function selectBarDestination(destination: MobileBarDestination): void {
+    if (destination === "calendar" || destination === "projects") showSection(destination);
+    else openPage(destination);
   }
 
   $effect(() => {
-    if (!settingsLauncher.isOpen || showSettings) return;
-    openSettings();
+    if (!settingsLauncher.isOpen || page === "settings") return;
+    openPage("settings");
   });
 
-  function closeQuickNotes(): void {
-    removeQuickNotesBackLayer();
-    removeQuickNotesBackLayer = () => undefined;
-    showQuickNotes = false;
-  }
-
-  function openQuickNotes(): void {
-    if (showQuickNotes || !backendReady) return;
-    closePomodoro();
-    closeSettings();
-    closeMusic();
-    showQuickNotes = true;
-    void prepareDeferredSurface("quickNotes");
-    removeQuickNotesBackLayer();
-    removeQuickNotesBackLayer = mobileBackStack.activate({ handle: closeQuickNotes });
-  }
-
-  function closeMusic(): void {
-    removeMusicBackLayer();
-    removeMusicBackLayer = () => undefined;
-    showMusic = false;
-  }
-
-  function openMusic(): void {
-    if (!musicAvailable || showMusic || !backendReady) return;
-    closePomodoro();
-    closeSettings();
-    closeQuickNotes();
-    showMusic = true;
-    void prepareDeferredSurface("music");
-    removeMusicBackLayer();
-    removeMusicBackLayer = mobileBackStack.activate({ handle: closeMusic });
-  }
+  // Every navigation lands in a tab, which only the Projects section shows, so it brings that section forward.
+  let seenNavigationRequests = untrack(() => workspaceTabs.navigationRequests);
+  $effect(() => {
+    const requests = workspaceTabs.navigationRequests;
+    if (requests === seenNavigationRequests) return;
+    seenNavigationRequests = requests;
+    untrack(() => showSection("projects"));
+  });
 
   // Temporary entry to replay the onboarding tour during development; system back leaves it like any other layer.
   function openOnboardingReplay(): void {
     closePomodoro();
-    closeSettings();
-    closeQuickNotes();
-    closeMusic();
+    closePage();
     onboardingReplay.open();
   }
 
@@ -735,6 +727,7 @@
   function handleSystemBack(): void {
     const action = resolveMobileBackAction({
       featureLayerOpen: mobileBackStack.hasActiveLayer,
+      section,
       nestedRouteOpen,
       firstTabActive,
     });
@@ -745,6 +738,8 @@
     } else if (action === "activate-first-tab") {
       const firstTab = workspaceTabs.tabs[0];
       if (firstTab) workspaceTabs.activate(firstTab.id);
+    } else if (action === "show-calendar") {
+      showSection("calendar");
     } else {
       void backListenerController.setEnabled(false);
     }
@@ -766,10 +761,10 @@
       nestedRouteOpen = window.location.hash.length > 0;
     };
     const handleMusicAssignmentInspection = (event: Event): void => {
-      if (!(event instanceof CustomEvent) || event.detail?.ready === true || nav.current === "calendar") return;
+      if (!(event instanceof CustomEvent) || event.detail?.ready === true || (section === "calendar" && page === null)) return;
       const eventId = typeof event.detail?.eventId === "string" ? event.detail.eventId : null;
       if (!eventId) return;
-      nav.navigate("calendar");
+      showSection("calendar");
       window.setTimeout(() => {
         window.dispatchEvent(new CustomEvent("ganbaru:inspect-music-assignment", {
           detail: { eventId, ready: true },
@@ -789,7 +784,7 @@
           synchronizeMobileDistractions(),
         ]);
         const eventId = await calendarNotificationScheduler?.takeAction();
-        if (eventId) nav.navigate("calendar");
+        if (eventId) showSection("calendar");
         await openTappedQuickNoteReminder();
       })().catch((error) => {
         console.error("Failed to resume mobile focus schedulers", error);
@@ -830,9 +825,7 @@
       document.removeEventListener("visibilitychange", handleVisibilityChange);
       window.removeEventListener("focus", resumeLifecycleSchedulers);
       removePomodoroBackLayer();
-      removeSettingsBackLayer();
-      removeQuickNotesBackLayer();
-      removeMusicBackLayer();
+      removePageBackLayer();
       detachPersistenceLifecycle();
       stopMusicPreload();
       void persistenceLifecycle.flush();
@@ -858,6 +851,20 @@
 
   $effect(() => {
     void backListenerController.setEnabled(shouldInterceptSystemBack);
+  });
+
+  // The keyboard covers the bar once its inset reaches the bar's height at the current zoom.
+  $effect(() => {
+    const declared = Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--mobile-bottom-nav-h"));
+    setKeyboardBottomChrome(Number.isFinite(declared) ? declared * zoom.level : 0);
+    return () => setKeyboardBottomChrome(0);
+  });
+
+  // Pages, toasts, and panels end above the bar while it shows.
+  $effect(() => {
+    const root = document.documentElement;
+    root.style.setProperty("--mobile-bottom-chrome-h", bottomNavigationVisible ? "var(--mobile-bottom-nav-h)" : "0px");
+    return () => root.style.removeProperty("--mobile-bottom-chrome-h");
   });
 
   $effect(() => {
@@ -964,39 +971,15 @@
   {:else}
   <div
     class="flex min-h-0 flex-1 flex-col"
-    inert={modalOpen}
-    aria-hidden={modalOpen ? "true" : undefined}
+    inert={sectionCovered}
+    aria-hidden={sectionCovered ? "true" : undefined}
   >
-    {#if PomodoroMenuSurface && SyncDevicesControlSurface}
+    {#if section === "projects"}
     <MobileTopBar
-      pomodoroTime={pomodoro.formattedTime}
-      pomodoroActive={pomodoro.isActive}
-      pomodoroRemainingSeconds={pomodoro.remainingSeconds}
-      pomodoroTotalSeconds={pomodoro.totalSecondsForPhase}
-      pomodoroPaused={pomodoro.isActive
-        && pomodoro.phase === "focus"
-        && !pomodoro.isRunning
-        && !pomodoro.suspendedAway
-        && !pomodoro.idlePaused}
-      pomodoroPausedPulseAmount={pomodoro.pausedPulseAmount}
-      pomodoroOpen={showPomodoro}
-      {PomodoroMenuSurface}
-      {SyncDevicesControlSurface}
-      quickNotesDisabled={!backendReady}
-      musicDisabled={!backendReady}
-      musicVisible={musicAvailable}
       {SearchFieldSurface}
       {TabIconSurface}
       {searchFieldFailure}
       onRetrySearchField={loadSearchField}
-      onTogglePomodoro={() => {
-        if (showPomodoro) closePomodoro();
-        else openPomodoro();
-      }}
-      onClosePomodoro={closePomodoro}
-      onOpenQuickNotes={openQuickNotes}
-      onOpenMusic={openMusic}
-      onOpenSettings={openSettings}
       onOpenHelp={openOnboardingReplay}
       onOpenTabs={openTabs}
     />
@@ -1016,7 +999,8 @@
               onRetry={retryWorkspaceLoad}
             />
           </div>
-        {:else if nav.current === "calendar" && CalendarSurface}
+        {:else if showsCalendar && CalendarSurface}
+          <!-- One Calendar serves the Calendar section and a Calendar tab, so moving between them keeps its state. -->
           <CalendarSurface initialViewMode="day" mobileLayout />
         {:else if workspaceSurface === "projects" && ProjectsSurface && projectViewComponents}
           <ProjectsSurface
@@ -1041,6 +1025,36 @@
     </main>
   </div>
 
+  {#if PomodoroMenuSurface && SyncDevicesControlSurface}
+    <div class="contents" inert={suspendDecisionOpen} aria-hidden={suspendDecisionOpen ? "true" : undefined}>
+      <MobileBottomBar
+        current={barDestination}
+        visible={bottomNavigationVisible}
+        pomodoroTime={pomodoro.formattedTime}
+        pomodoroActive={pomodoro.isActive}
+        pomodoroRemainingSeconds={pomodoro.remainingSeconds}
+        pomodoroTotalSeconds={pomodoro.totalSecondsForPhase}
+        pomodoroPaused={pomodoro.isActive
+          && pomodoro.phase === "focus"
+          && !pomodoro.isRunning
+          && !pomodoro.suspendedAway
+          && !pomodoro.idlePaused}
+        pomodoroPausedPulseAmount={pomodoro.pausedPulseAmount}
+        pomodoroOpen={showPomodoro}
+        {PomodoroMenuSurface}
+        {SyncDevicesControlSurface}
+        pagesDisabled={!backendReady}
+        musicVisible={musicAvailable}
+        onSelect={selectBarDestination}
+        onTogglePomodoro={() => {
+          if (showPomodoro) closePomodoro();
+          else openPomodoro();
+        }}
+        onClosePomodoro={closePomodoro}
+      />
+    </div>
+  {/if}
+
   {#if TabSwitcherSurface && tabSwitcherIntent}
     <TabSwitcherSurface tabs={workspaceTabs} intent={tabSwitcherIntent} onClose={() => { tabSwitcherIntent = null; }} />
   {/if}
@@ -1052,26 +1066,22 @@
     <MusicSoundscapeCoordinatorSurface />
   {/if}
 
+  <!-- Music stays mounted once opened, so its player keeps its place while another page or section shows. -->
   {#if musicPanelMounted && MusicSurface}
-    <div inert={!showMusic || suspendDecisionOpen} aria-hidden={!showMusic || suspendDecisionOpen ? "true" : undefined}>
+    <div inert={page !== "music" || suspendDecisionOpen} aria-hidden={page !== "music" || suspendDecisionOpen ? "true" : undefined}>
       <MusicSurface
-        visible={showMusic}
+        visible={page === "music"}
         presentation="mobile"
-        onClose={closeMusic}
+        onClose={closePage}
       />
     </div>
-  {:else if showMusic}
-    <div
-      class="fixed z-50"
-      inert={suspendDecisionOpen}
-      aria-hidden={suspendDecisionOpen ? "true" : undefined}
-      style="background-color: var(--cal-bg); left: var(--visual-viewport-offset-left); top: var(--visual-viewport-offset-top); width: var(--visual-viewport-width); height: var(--visual-viewport-height); padding: var(--safe-area-top) var(--safe-area-right) var(--safe-area-bottom) var(--safe-area-left);"
-    >
-      {@render deferredSurfacePlaceholder("music", t("music.title"), closeMusic)}
+  {:else if page === "music"}
+    <div class="fixed z-50" inert={suspendDecisionOpen} aria-hidden={suspendDecisionOpen ? "true" : undefined} style={PAGE_FRAME_STYLE}>
+      {@render deferredSurfacePlaceholder("music", t("music.title"), closePage)}
     </div>
   {/if}
 
-  {#if showSettings && SettingsSurface}
+  {#if page === "settings" && SettingsSurface}
     <div inert={suspendDecisionOpen} aria-hidden={suspendDecisionOpen ? "true" : undefined}>
       <SettingsSurface
         presentation="mobile"
@@ -1079,32 +1089,22 @@
         initialDistractionsTab={settingsLauncher.targetDistractionsTab}
         initialContactsTab={settingsLauncher.targetContactsTab}
         initialAgentsSubsection={settingsLauncher.targetAgentsSubsection}
-        onClose={closeSettings}
+        onClose={closePage}
       />
     </div>
-  {:else if showSettings}
-    <div
-      class="fixed z-50 bg-background"
-      inert={suspendDecisionOpen}
-      aria-hidden={suspendDecisionOpen ? "true" : undefined}
-      style="left: var(--visual-viewport-offset-left); top: var(--visual-viewport-offset-top); width: var(--visual-viewport-width); height: var(--visual-viewport-height); padding: var(--safe-area-top) var(--safe-area-right) var(--safe-area-bottom) var(--safe-area-left);"
-    >
-      {@render deferredSurfacePlaceholder("settings", t("settings.title"), closeSettings)}
+  {:else if page === "settings"}
+    <div class="fixed z-50" inert={suspendDecisionOpen} aria-hidden={suspendDecisionOpen ? "true" : undefined} style={PAGE_FRAME_STYLE}>
+      {@render deferredSurfacePlaceholder("settings", t("settings.title"), closePage)}
     </div>
   {/if}
 
-  {#if showQuickNotes && QuickNotesSurface}
-    <div inert={suspendDecisionOpen} aria-hidden={suspendDecisionOpen ? "true" : undefined}>
-      <QuickNotesSurface mobileLayout onClose={closeQuickNotes} />
-    </div>
-  {:else if showQuickNotes}
-    <div
-      class="fixed z-50"
-      inert={suspendDecisionOpen}
-      aria-hidden={suspendDecisionOpen ? "true" : undefined}
-      style="background-color: var(--cal-bg); left: var(--visual-viewport-offset-left); top: var(--visual-viewport-offset-top); width: var(--visual-viewport-width); height: var(--visual-viewport-height); padding: var(--safe-area-top) var(--safe-area-right) var(--safe-area-bottom) var(--safe-area-left);"
-    >
-      {@render deferredSurfacePlaceholder("quickNotes", t("quickNotes.title"), closeQuickNotes)}
+  {#if page === "quickNotes"}
+    <div class="fixed z-50" inert={suspendDecisionOpen} aria-hidden={suspendDecisionOpen ? "true" : undefined} style={PAGE_FRAME_STYLE}>
+      {#if QuickNotesSurface}
+        <QuickNotesSurface mobileLayout onClose={closePage} />
+      {:else}
+        {@render deferredSurfacePlaceholder("quickNotes", t("quickNotes.title"), closePage)}
+      {/if}
     </div>
   {/if}
 

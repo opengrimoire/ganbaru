@@ -3,36 +3,46 @@ import {
   MobileBackListenerController,
   resolveMobileBackAction,
   type MobileBackListener,
+  type MobileBackState,
 } from "./back";
+
+function projectsState(overrides: Partial<MobileBackState> = {}): MobileBackState {
+  return {
+    featureLayerOpen: false,
+    nestedRouteOpen: false,
+    firstTabActive: true,
+    section: "projects",
+    ...overrides,
+  };
+}
 
 describe("resolveMobileBackAction", () => {
   it("closes the active visual layer before routes and tabs", () => {
-    expect(resolveMobileBackAction({
+    expect(resolveMobileBackAction(projectsState({
       featureLayerOpen: true,
       nestedRouteOpen: true,
       firstTabActive: false,
-    })).toBe("consume-feature-layer");
+    }))).toBe("consume-feature-layer");
+    expect(resolveMobileBackAction(projectsState({ featureLayerOpen: true, section: "calendar" })))
+      .toBe("consume-feature-layer");
   });
 
   it("closes nested routes before changing tabs", () => {
-    expect(resolveMobileBackAction({
-      featureLayerOpen: false,
-      nestedRouteOpen: true,
-      firstTabActive: false,
-    })).toBe("close-nested-route");
+    expect(resolveMobileBackAction(projectsState({ nestedRouteOpen: true, firstTabActive: false })))
+      .toBe("close-nested-route");
   });
 
-  it("returns to the first tab before releasing Back to Android from it", () => {
-    expect(resolveMobileBackAction({
-      featureLayerOpen: false,
-      nestedRouteOpen: false,
+  it("returns to the first tab, then to the Calendar, before leaving Projects", () => {
+    expect(resolveMobileBackAction(projectsState({ firstTabActive: false }))).toBe("activate-first-tab");
+    expect(resolveMobileBackAction(projectsState())).toBe("show-calendar");
+  });
+
+  it("releases Back to Android from the Calendar even when a Projects route stays open behind it", () => {
+    expect(resolveMobileBackAction(projectsState({
+      section: "calendar",
+      nestedRouteOpen: true,
       firstTabActive: false,
-    })).toBe("activate-first-tab");
-    expect(resolveMobileBackAction({
-      featureLayerOpen: false,
-      nestedRouteOpen: false,
-      firstTabActive: true,
-    })).toBe("release-to-system");
+    }))).toBe("release-to-system");
   });
 });
 

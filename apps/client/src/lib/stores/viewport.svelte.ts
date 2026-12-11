@@ -48,6 +48,7 @@ interface KeyboardSurface {
 }
 
 let keyboardSurface: KeyboardSurface | null = null;
+let bottomChromeHeight = $state(0);
 /** System bar and display cutout insets reported by the Android shell; zero where no shell reports them. */
 let systemBarInsets = $state<SystemBarInsets>({ top: 0, right: 0, bottom: 0, left: 0 });
 
@@ -56,6 +57,7 @@ const isShort = $derived(height < 480);
 const canShowDenseChrome = $derived(isSizeClassAtLeast(sizeClass, "regular") && !isShort);
 const orientation = $derived(viewportOrientation(width, height));
 const keyboardOpen = $derived(keyboardInset > 0 || nativeKeyboardHeight > 0);
+const bottomChromeCovered = $derived(keyboardOpen && keyboardInset >= bottomChromeHeight);
 
 interface ViewportSnapshot {
   width: number;
@@ -217,7 +219,7 @@ function refreshViewport(): void {
   root.style.setProperty("--visual-viewport-offset-left", `${next.offsetLeft}px`);
   root.style.setProperty("--keyboard-inset", `${nextKeyboardInset}px`);
   root.style.setProperty("--keyboard-surface-height", `${surfaceHeight}px`);
-  const pageFollows = keyboardSurface === null && keyboardIsOpen;
+  const pageFollows = keyboardSurface === null && keyboardIsOpen && nextKeyboardInset >= bottomChromeHeight;
   root.style.setProperty("--page-keyboard-inset", `${pageFollows ? nextKeyboardInset : 0}px`);
   applyAndroidSystemBarInsets(root, systemBars);
   if (systemBars !== null) systemBarInsets = systemBars;
@@ -288,6 +290,13 @@ export function getViewport() {
     get keyboardOpen(): boolean {
       return keyboardOpen;
     },
+    /**
+     * Whether an open soft keyboard covers the bottom chrome set by {@link setKeyboardBottomChrome}. The chrome stays
+     * in place under a keyboard that is still sliding over it, and the page starts to follow only once it is covered.
+     */
+    get bottomChromeCovered(): boolean {
+      return bottomChromeCovered;
+    },
     /** Viewport coordinate of the top edge of an open soft keyboard, or the visual viewport bottom while it is hidden. */
     get visibleBottom(): number {
       return offsetTop + visibleHeight;
@@ -321,4 +330,16 @@ export function getViewport() {
       return !isSizeClassAtLeast(sizeClass, minimum);
     },
   };
+}
+
+/**
+ * Set the height of the chrome along the bottom safe area, such as the bottom bar, in viewport pixels. The soft
+ * keyboard slides over that chrome before the page follows it, so the page content stays still until the keyboard
+ * covers the chrome and never drops below where the chrome ends.
+ */
+export function setKeyboardBottomChrome(height: number): void {
+  const next = Number.isFinite(height) ? Math.max(0, height) : 0;
+  if (next === bottomChromeHeight) return;
+  bottomChromeHeight = next;
+  if (initialized) refreshViewport();
 }

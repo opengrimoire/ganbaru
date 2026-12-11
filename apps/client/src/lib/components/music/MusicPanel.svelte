@@ -505,7 +505,7 @@
       onClose();
       return;
     }
-    if (event.key === "Tab" && !event.ctrlKey && !event.metaKey) {
+    if (event.key === "Tab" && !event.ctrlKey && !event.metaKey && !mobilePresentation) {
       trapPanelFocus(event);
       return;
     }
@@ -772,13 +772,12 @@
 
 <svelte:window onkeydowncapture={handleKeydown} onpointerdown={handleWindowPointerDown} />
 
-<!-- Phones show the player as a draggable sheet that mounts while open, so it slides in and out. -->
+<!-- Phones show the player as a page above the bottom bar that mounts while open. -->
 {#if mobilePresentation}
   {#if visible}
     <MusicMobileSheet
       bind:panel
       bind:soundscapeControl
-      {onClose}
       {builderOpen}
       onOpenBuilder={(action) => openPlaylistBuilder(action ?? undefined)}
       onRemoveQueueSnooze={removeQueueSnooze}

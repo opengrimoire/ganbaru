@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  mobileBottomBarPanelGeometry,
   mobileCenteredPanelGeometry,
   mobileMusicPlayerPanelHeight,
   mobileTopBarPanelGeometry,
@@ -88,5 +89,63 @@ describe("mobileTopBarPanelGeometry", () => {
       viewportTop: 24,
       viewportHeight: 700,
     })).toEqual({ left: 20, width: 372, top: 84, height: 632 });
+  });
+});
+
+describe("mobileBottomBarPanelGeometry", () => {
+  it("rests a panel just above its trigger when the viewport has room", () => {
+    expect(mobileBottomBarPanelGeometry({
+      anchorLeft: 180,
+      anchorWidth: 40,
+      anchorTop: 700,
+      desiredWidth: 256,
+      desiredHeight: 300,
+      viewportLeft: 0,
+      viewportWidth: 400,
+      viewportTop: 0,
+      viewportHeight: 760,
+    })).toEqual({ left: 72, width: 256, bottom: 696, height: 300 });
+  });
+
+  it("caps the height at the safe space above its trigger", () => {
+    expect(mobileBottomBarPanelGeometry({
+      anchorLeft: 340,
+      anchorWidth: 40,
+      anchorTop: 300,
+      desiredWidth: 760,
+      desiredHeight: 680,
+      viewportLeft: 12,
+      viewportWidth: 388,
+      viewportTop: 24,
+      viewportHeight: 700,
+    })).toEqual({ left: 20, width: 372, bottom: 296, height: 264 });
+  });
+
+  it("keeps the panel inside the viewport when the trigger is below it", () => {
+    expect(mobileBottomBarPanelGeometry({
+      anchorLeft: 0,
+      anchorWidth: 40,
+      anchorTop: 900,
+      desiredWidth: 200,
+      desiredHeight: 1000,
+      viewportLeft: 0,
+      viewportWidth: 400,
+      viewportTop: 0,
+      viewportHeight: 600,
+    })).toEqual({ left: 8, width: 200, bottom: 592, height: 584 });
+  });
+
+  it("treats an invalid trigger edge as the viewport bottom", () => {
+    expect(mobileBottomBarPanelGeometry({
+      anchorLeft: 0,
+      anchorWidth: 40,
+      anchorTop: Number.NaN,
+      desiredWidth: 200,
+      desiredHeight: 100,
+      viewportLeft: 0,
+      viewportWidth: 400,
+      viewportTop: 0,
+      viewportHeight: 600,
+    }).bottom).toBe(588);
   });
 });

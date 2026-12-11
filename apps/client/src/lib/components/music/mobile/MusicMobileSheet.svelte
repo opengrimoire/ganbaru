@@ -1,9 +1,7 @@
 <script lang="ts">
-  import { onDestroy, tick } from "svelte";
-  import type { TransitionConfig } from "svelte/transition";
+  import { tick } from "svelte";
   import AlertCircle from "@lucide/svelte/icons/circle-alert";
   import AudioLines from "@lucide/svelte/icons/audio-lines";
-  import ChevronDown from "@lucide/svelte/icons/chevron-down";
   import ChevronLeft from "@lucide/svelte/icons/chevron-left";
   import FolderSearch from "@lucide/svelte/icons/folder-search";
   import Library from "@lucide/svelte/icons/library";
@@ -17,7 +15,6 @@
   import SkipForward from "@lucide/svelte/icons/skip-forward";
   import VolumeX from "@lucide/svelte/icons/volume-x";
   import Notice from "$lib/components/ui/Notice.svelte";
-  import SheetGrabber from "$lib/components/ui/SheetGrabber.svelte";
   import MusicContextNotice from "../MusicContextNotice.svelte";
   import MusicCurrentItemMenu from "../MusicCurrentItemMenu.svelte";
   import MusicPlaybackModeControl from "../MusicPlaybackModeControl.svelte";
@@ -30,14 +27,11 @@
   import { musicPlaybackErrorMessage } from "$lib/music/playback-errors";
   import { musicPlaylistWindow } from "$lib/music/playlists/window";
   import { getMusicSourcesController } from "$lib/music/sources/controller.svelte";
-  import { BOTTOM_SHEET_SETTLE_EASING, BOTTOM_SHEET_SETTLE_MS } from "$lib/mobile/bottom-sheet";
-  import { DraggableSheetController } from "$lib/mobile/draggable-sheet.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { BUILD_PLATFORM_PROFILE, platformHasCapability } from "$lib/platform";
   import { getMobileBackStack } from "$lib/stores/mobile-back-stack.svelte";
   import { getMusicPlayer } from "$lib/stores/music-player.svelte";
   import { cn } from "$lib/utils";
-  import { cubicBezierProgress } from "$lib/utils/cubic-bezier";
   import {
     MUSIC_MOBILE_ICON_BUTTON,
     MUSIC_MOBILE_ICON_SIZE,
@@ -46,11 +40,10 @@
   } from "./controls";
 
   /**
-   * Phone Music player: a draggable sheet over the app, like Quick notes, with large artwork or video, the seek bar,
+   * Phone Music player: a page above the bottom bar, like Quick notes, with large artwork or video, the seek bar,
    * transport, and a queue view in place. It leaves volume to the device's buttons.
    */
   let {
-    onClose,
     builderOpen,
     onOpenBuilder,
     onRemoveQueueSnooze,
@@ -63,7 +56,6 @@
     panel = $bindable(null),
     soundscapeControl = $bindable(null),
   }: {
-    onClose: () => void;
     /** Whether the playlist builder covers the player, which leaves the sheet inert. */
     builderOpen: boolean;
     onOpenBuilder: (action: MusicBuilderInitialAction | null) => void;
@@ -84,30 +76,14 @@
   const { t } = getLocalization();
   const mobileBackStack = getMobileBackStack();
   const supportsSoundscapes = platformHasCapability(BUILD_PLATFORM_PROFILE, "music.soundscapes");
-  /** The sheet sits in a still frame below the status bar, which clips the part resting under the screen edge. */
-  const FRAME_STYLE = "left:var(--visual-viewport-offset-left);top:calc(var(--visual-viewport-offset-top) + var(--safe-area-top));width:var(--visual-viewport-width);height:calc(var(--visual-viewport-height) - var(--safe-area-top));";
-  /** The phone sheet edge: a soft shadow instead of a border, the same as the Quick notes and Calendar event sheets'. */
-  const SHEET_EDGE_SHADOW = "0 0 2px 0px var(--event-panel-edge), 0 1px 2px var(--event-panel-shadow)";
-  const SHEET_SETTLE_CLASS = "transition-transform duration-280 ease-[cubic-bezier(0.2,0.8,0.2,1)] motion-reduce:transition-none";
-  /** Extra time after a settle before the media host stops following the sheet every frame. */
-  const SURFACE_SETTLE_MARGIN_MS = 80;
+  /** The page fills the space between the status bar and the bottom bar. */
+  const FRAME_STYLE = "left:var(--visual-viewport-offset-left);top:calc(var(--visual-viewport-offset-top) + var(--safe-area-top));width:var(--visual-viewport-width);height:calc(var(--visual-viewport-height) - var(--safe-area-top) - var(--safe-area-bottom) - var(--mobile-bottom-chrome-h));";
 
   let mediaSurface = $state<HTMLElement | null>(null);
   let queueOpen = $state(false);
   let queueScroller = $state<HTMLElement | null>(null);
   let queueScrollTop = $state(0);
   let queueViewportHeight = $state(0);
-  let settling = $state(false);
-
-  /** The sheet rests at full height and closes when swiped down far or fast enough. */
-  const sheet = new DraggableSheetController({
-    sheet: () => panel ?? undefined,
-    startFull: () => true,
-    peekRatio: 1,
-    fillArea: () => true,
-    onClose: () => onClose(),
-  });
-
   const source = $derived(player.currentSource);
   const showsVideo = $derived(Boolean(source && !player.snapshot.error && !player.playsInOtherWindow
     && (source.kind !== "local-file" || player.localHasVideo)));
@@ -135,24 +111,7 @@
     return player.claimSurface("music-panel", surface);
   });
 
-  // The media host follows the surface every frame while the sheet slides in, follows a finger, or settles.
-  $effect(() => {
-    void sheet.offset;
-    if (!sheet.animated) return;
-    settling = true;
-    const timeout = window.setTimeout(() => { settling = false; }, BOTTOM_SHEET_SETTLE_MS + SURFACE_SETTLE_MARGIN_MS);
-    return () => window.clearTimeout(timeout);
-  });
-
-  $effect(() => {
-    player.surfaceMoving = !sheet.animated || settling;
-  });
-
-  onDestroy(() => {
-    player.surfaceMoving = false;
-  });
-
-  // Back leaves the queue for the player before it closes the sheet.
+  // Back leaves the queue for the player before it closes the page.
   $effect(() => {
     if (!queueOpen) return;
     return mobileBackStack.activate({ handle: closeQueue });
@@ -165,28 +124,6 @@
   function mediaTitleWithoutExtension(value: string, localFile: boolean): string {
     const trimmed = value.trim();
     return localFile ? trimmed.replace(/\.[A-Za-z0-9]{1,8}$/, "") : trimmed;
-  }
-
-  /** Whether the sheet animates: not under reduced motion, and not where the element cannot animate, such as tests. */
-  function sheetMotionAllowed(node: Element): boolean {
-    if (typeof node.animate !== "function") return false;
-    return typeof window.matchMedia !== "function" || !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  }
-
-  /**
-   * Slides a sheet layer from where it rests, or from where the finger let go, down past the screen edge as it closes,
-   * on the curve the sheet settles along, while the media host follows it.
-   */
-  function slideSheetOut(node: Element): TransitionConfig {
-    if (!(node instanceof HTMLElement) || !sheetMotionAllowed(node)) return { duration: 0 };
-    player.surfaceMoving = true;
-    const start = new DOMMatrixReadOnly(getComputedStyle(node).transform).m42;
-    const end = node.offsetHeight;
-    return {
-      duration: BOTTOM_SHEET_SETTLE_MS,
-      easing: (time) => cubicBezierProgress(BOTTOM_SHEET_SETTLE_EASING, time),
-      css: (_t, u) => `transform: translate3d(0, ${start + (end - start) * u}px, 0);`,
-    };
   }
 
   async function openQueue(): Promise<void> {
@@ -260,32 +197,19 @@
   {/if}
 {/snippet}
 
-<!-- svelte-ignore a11y_no_static_element_interactions -->
-<!-- svelte-ignore a11y_click_events_have_key_events -->
-<div class="fixed inset-0 z-40" onclick={(event) => { if (event.target === event.currentTarget) onClose(); }}></div>
-<!-- The opaque sheet paints below the media host, and the controls above it on a clear layer that moves with it, so video shows through. -->
-<div class="pointer-events-none fixed z-50 overflow-clip" style={FRAME_STYLE} aria-hidden="true">
-  <div
-    class={cn("size-full rounded-t-sheet", sheet.animated && SHEET_SETTLE_CLASS)}
-    style={`transform:translate3d(0, ${sheet.offset}, 0);background-color:var(--cal-bg);box-shadow:${SHEET_EDGE_SHADOW};`}
-    out:slideSheetOut|global
-  ></div>
-</div>
-<div class="pointer-events-none fixed z-70 overflow-clip" style={FRAME_STYLE}>
+<!-- The opaque page paints below the media host, and the controls above it on a clear layer, so video shows through. -->
+<div class="pointer-events-none fixed z-50" style={`${FRAME_STYLE}background-color:var(--cal-bg);`} aria-hidden="true"></div>
+<div class="pointer-events-none fixed z-70" style={FRAME_STYLE}>
   <div
     bind:this={panel}
-    class={cn("pointer-events-auto relative flex size-full select-none flex-col overflow-hidden rounded-t-sheet text-foreground outline-none", sheet.animated && SHEET_SETTLE_CLASS)}
-    style={`transform:translate3d(0, ${sheet.offset}, 0);`}
-    out:slideSheetOut|global
-    role="dialog"
-    aria-modal="true"
+    class="pointer-events-auto relative flex size-full select-none flex-col overflow-hidden text-foreground outline-none"
+    role="region"
     aria-label={t("music.title")}
     tabindex="-1"
     inert={builderOpen}
     data-music-mobile-sheet
     data-music-player-page
   >
-    <SheetGrabber surface="var(--cal-bg)" />
     {#if queueOpen}
       <div class="grid shrink-0 grid-cols-[3rem_minmax(0,1fr)_3rem] items-center px-2" data-music-player-header>
         <button type="button" class={MUSIC_MOBILE_ICON_BUTTON} onclick={closeQueue} aria-label={t("music.backToPlayer")}><ChevronLeft size={24} strokeWidth={MUSIC_MOBILE_ICON_STROKE} /></button>
@@ -322,9 +246,9 @@
       <div
         bind:this={queueScroller}
         use:queueViewport
-        data-sheet-scroll
+       
         data-music-scrollable="true"
-        class="min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain px-2 pb-[calc(1rem+var(--safe-area-bottom))]"
+        class="min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain px-2 pb-4"
         id="music-playlist"
       >
         {#if player.queue.length === 0}
@@ -356,10 +280,10 @@
         {/if}
       </div>
     {:else}
-      <div data-sheet-scroll class="flex min-h-0 flex-1 flex-col overflow-y-auto overflow-x-hidden overscroll-contain">
-        <div class="flex min-h-full flex-col px-4 pb-[calc(1rem+var(--safe-area-bottom))]">
+      <div class="flex min-h-0 flex-1 flex-col overflow-y-auto overflow-x-hidden overscroll-contain">
+        <div class="flex min-h-full flex-col px-4 pb-4">
           <div class="-mx-2 grid shrink-0 grid-cols-[3rem_minmax(0,1fr)_3rem] items-center" data-music-player-header>
-            <button type="button" class={MUSIC_MOBILE_ICON_BUTTON} onclick={onClose} aria-label={t("music.mobile.closePlayer")}><ChevronDown size={26} strokeWidth={MUSIC_MOBILE_ICON_STROKE} /></button>
+            <span aria-hidden="true"></span>
             <div class="flex min-w-0 justify-center">
               <MusicPlaylistLauncher
                 active={!builderOpen}
@@ -419,7 +343,7 @@
           {#if playerError}
             <div class="mt-2 flex shrink-0 items-start gap-2 text-panel-detail text-muted-foreground" role="alert">
               <AlertCircle size={14} class="mt-0.5 shrink-0" />
-              <span class="min-w-0 break-words">{playerError}</span>
+              <span class="min-w-0 wrap-break-word">{playerError}</span>
             </div>
           {/if}
 

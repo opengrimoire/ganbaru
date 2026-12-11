@@ -139,16 +139,15 @@ describe("MusicPanel", () => {
     expect(isAppKeyboardIsolated()).toBe(false);
   });
 
-  it("shows the phone player as a sheet without volume controls that closes from its header", async () => {
+  it("shows the phone player as a page without volume controls or a close button", async () => {
     vi.stubGlobal("ResizeObserver", ResizeObserverStub);
     target = document.createElement("div");
     document.body.append(target);
     const { default: MusicPanel } = await import("./MusicPanel.svelte");
-    const onClose = vi.fn();
 
     component = mount(MusicPanel, {
       target,
-      props: { onClose, presentation: "mobile" },
+      props: { onClose: vi.fn(), presentation: "mobile" },
     });
     await tick();
 
@@ -156,9 +155,7 @@ describe("MusicPanel", () => {
     expect(target.querySelector("[data-music-volume-control]")).toBeNull();
     expect(target.querySelector("input[type='range'][aria-label='Volume']")).toBeNull();
     expect(target.querySelector("[data-music-play-toggle]")).not.toBeNull();
-
-    target.querySelector<HTMLButtonElement>("button[aria-label='Close player']")?.click();
-    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(target.querySelector("button[aria-label='Close player']")).toBeNull();
   });
 
   it("opens the phone queue in place and returns to the player", async () => {
@@ -185,7 +182,7 @@ describe("MusicPanel", () => {
     expect(target.querySelector("[data-music-play-toggle]")).not.toBeNull();
   });
 
-  it("unmounts the phone sheet while the player is closed", async () => {
+  it("unmounts the phone page while the player is closed", async () => {
     vi.stubGlobal("ResizeObserver", ResizeObserverStub);
     target = document.createElement("div");
     document.body.append(target);

@@ -6,6 +6,7 @@ export const mobile = {
     "Pomodoro starts automatically when a Pomodoro-enabled calendar block begins.",
   pomodoroOpenCalendar: "Open calendar",
   contextSwitcher: (current: string) => `${current}, change`,
+  primaryNavigation: "Main navigation",
   tabs: {
     moreActions: "More actions",
     newTabGroup: "New tab group",

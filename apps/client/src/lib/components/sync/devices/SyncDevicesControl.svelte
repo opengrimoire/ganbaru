@@ -29,7 +29,7 @@
     resolveLazyComponentLoad,
     type LazyComponentLoadState,
   } from "$lib/lazy-component-loader";
-  import { mobileTopBarPanelGeometry } from "$lib/mobile/layout";
+  import { mobileBottomBarPanelGeometry, mobileTopBarPanelGeometry } from "$lib/mobile/layout";
   import { getMobileBackStack } from "$lib/stores/mobile-back-stack.svelte";
   import { getSettingsLauncher } from "$lib/stores/settings-launcher.svelte";
   import { getSync } from "$lib/stores/sync.svelte";
@@ -97,6 +97,7 @@
       ?? (halt ? t(`sync.halted.${halt}`) : unreachable ? t("sync.halted.unreachable") : t("syncDevices.heading")),
   );
   let open = $state(false);
+
   let panelLoad = $state.raw<LazyComponentLoadState<"panel", Component<DevicesPanelProps>> | null>(null);
   let mobileAddDeviceLoad = $state.raw<LazyComponentLoadState<"addDevice", Component<MobileAddDeviceProps>> | null>(null);
   const DevicesPanel = $derived(panelLoad?.status === "ready" ? panelLoad.component : null);
@@ -108,14 +109,17 @@
   let triggerElement = $state<HTMLButtonElement | null>(null);
   /** Where a host without the trigger asked to open the panel from. */
   let hostAnchor: HTMLElement | null = null;
+  /** Which side of the anchor the mobile panel opens on: below a top-bar trigger, above a bottom-bar one. */
+  let anchorSide: "below" | "above" = "below";
 
   function anchorElement(): HTMLElement | null {
     return showTrigger ? triggerElement : hostAnchor;
   }
 
-  /** Open the panel below `anchor`, for a host that offers sync from its own menu. */
-  export function openFrom(anchor: HTMLElement): void {
+  /** Open the panel on `side` of `anchor`, for a host that offers sync from its own control. */
+  export function openFrom(anchor: HTMLElement, side: "below" | "above" = "below"): void {
     hostAnchor = anchor;
+    anchorSide = side;
     openPanel();
   }
 
@@ -199,17 +203,29 @@
     const safeAreaRight = rootPixelValue("--safe-area-right");
     const safeAreaTop = rootPixelValue("--safe-area-top");
     const safeAreaBottom = rootPixelValue("--safe-area-bottom");
-    const geometry = mobileTopBarPanelGeometry({
+    const frame = {
       anchorLeft: triggerRect.left,
       anchorWidth: triggerRect.width,
-      anchorBottom: triggerRect.bottom,
       desiredWidth: FLOATING_WIDTH.sm,
       desiredHeight: viewportHeight,
       viewportLeft: viewportOffsetLeft + safeAreaLeft,
       viewportWidth: Math.max(0, viewportWidth - safeAreaLeft - safeAreaRight),
       viewportTop: viewportOffsetTop + safeAreaTop,
       viewportHeight: Math.max(0, viewportHeight - safeAreaTop - safeAreaBottom),
-    });
+    };
+    if (!showTrigger && anchorSide === "above") {
+      const above = mobileBottomBarPanelGeometry({ ...frame, anchorTop: triggerRect.top });
+      // The panel grows upward from its bottom edge, so a short panel still rests on its trigger.
+      mobilePanelStyle = [
+        `left:${Math.round(above.left)}px`,
+        `top:${Math.round(above.bottom)}px`,
+        "transform:translateY(-100%)",
+        `width:${Math.round(above.width)}px`,
+        `max-height:${Math.round(above.height)}px`,
+      ].join(";");
+      return;
+    }
+    const geometry = mobileTopBarPanelGeometry({ ...frame, anchorBottom: triggerRect.bottom });
     mobilePanelStyle = [
       `left:${Math.round(geometry.left)}px`,
       `top:${Math.round(geometry.top)}px`,

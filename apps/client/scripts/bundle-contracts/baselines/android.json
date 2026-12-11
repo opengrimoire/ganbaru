@@ -55,7 +55,7 @@
       "maxSourceModules": 503
     }
   ],
-  "maxTotalSourceModules": 1808,
+  "maxTotalSourceModules": 1809,
   "requiredMobileModules": [
     "src/main.ts",
     "src/main-mobile.ts",
@@ -71,6 +71,7 @@
     "src/lib/stores/zoom.mobile.svelte.ts",
     "src/lib/stores/viewport.svelte.ts",
     "src/lib/components/mobile/MobileTopBar.svelte",
+    "src/lib/components/mobile/MobileBottomBar.svelte",
     "src/lib/components/pomodoro/PomodoroMenuContent.svelte",
     "src/lib/components/pomodoro/PomodoroProgressRing.svelte",
     "src/lib/scheduling/mobile-calendar-notifications.ts",

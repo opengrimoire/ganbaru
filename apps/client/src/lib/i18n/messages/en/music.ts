@@ -18,7 +18,6 @@ export const music = {
     localSourceReviewMore: "And {count} more",
   },
   mobile: {
-    closePlayer: "Close player",
     playingFrom: "Playing from",
     nothingPlaying: "Nothing playing",
     queue: "Queue",

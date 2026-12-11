@@ -413,6 +413,21 @@ describe("new tabs and the address field", () => {
     expect(tabs.address).toBeNull();
   });
 
+  it("counts navigations and places opened in front, but not blank, background, or switched tabs", async () => {
+    const { tabs } = await connect();
+    const before = tabs.navigationRequests;
+    const [first] = openSecondTab(tabs);
+    tabs.activate(first.id);
+    tabs.newTab();
+    tabs.openLocation(page, { background: true });
+    expect(tabs.navigationRequests).toBe(before);
+
+    tabs.navigate(page);
+    tabs.openLocation(page);
+
+    expect(tabs.navigationRequests).toBe(before + 2);
+  });
+
   it("shows the address field of a tab with a place only while it is being edited", async () => {
     const { tabs } = await connect();
     tabs.openLocation(page);

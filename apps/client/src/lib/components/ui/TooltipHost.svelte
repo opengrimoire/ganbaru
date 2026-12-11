@@ -18,7 +18,7 @@
   const { t } = getLocalization();
 
   const tooltipId = "app-global-tooltip";
-  const hoverDelayMs = 350;
+  const hoverDelayMs = 700;
   const dragEventTypes = ["dragstart", "dragenter", "dragover"] as const;
   const maxSurfaceLookupDepth = 12;
   const maxTooltipWidthRem = 18;

@@ -57,6 +57,9 @@
   const ICON_SIZE = 13;
   const ICON_STROKE_WIDTH = 1.6;
   const EMOJI_SCALE = 0.94;
+  /** The field draws its icon and text where the tab draws its own, so opening it changes only their color. */
+  const FIELD_ICON_SIZE = 14;
+  const FIELD_ICON_STROKE_WIDTH = 1.5;
 
   const tabs = getWorkspaceTabs();
   const projects = getProjects();
@@ -309,14 +312,14 @@
 
 <div
   bind:this={draftElement}
-  class="flex h-full min-w-0 flex-1 items-center gap-1.5 pl-2.5 pr-1"
+  class="flex h-full min-w-0 flex-1 items-center gap-1.5 pl-3 pr-1"
   role="presentation"
   onwheel={(event) => event.stopPropagation()}
   onfocusin={() => (focused = true)}
   onfocusout={handleFocusOut}
   onmousedown={(event) => { if (event.button === 2) dismiss(); }}
 >
-  <Search size={ICON_SIZE} strokeWidth={ICON_STROKE_WIDTH} class="shrink-0 opacity-60" aria-hidden="true" />
+  <Search size={FIELD_ICON_SIZE} strokeWidth={FIELD_ICON_STROKE_WIDTH} class="shrink-0 opacity-60" aria-hidden="true" />
   <div class="relative flex min-w-0 flex-1 items-center">
     <input
       bind:this={input}
@@ -335,11 +338,11 @@
       aria-activedescendant={draft.highlight >= 0 && draft.highlight < draft.rows.length ? rowId(draft.highlight) : undefined}
       autocomplete="off"
       spellcheck="false"
-      class="field-bare min-w-0 flex-1 text-sm"
+      class="field-bare min-w-0 flex-1 text-sm font-medium"
     />
     {#if focused && completion}
       <!-- The typed text, kept invisible, pushes the completion to where the caret ends. -->
-      <div class="pointer-events-none absolute inset-0 flex items-center overflow-hidden whitespace-pre text-sm" aria-hidden="true">
+      <div class="pointer-events-none absolute inset-0 flex items-center overflow-hidden whitespace-pre text-sm font-medium" aria-hidden="true">
         <span class="invisible">{draft.query}</span><span class="text-muted-foreground">{completion}</span>
       </div>
     {/if}

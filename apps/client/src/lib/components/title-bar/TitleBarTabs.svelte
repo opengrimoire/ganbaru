@@ -1187,7 +1187,7 @@
     width: 1px;
     height: 1rem;
     translate: 0 -50%;
-    background: color-mix(in oklab, var(--sidebar-foreground) 20%, transparent);
+    background: color-mix(in oklab, var(--sidebar-foreground) 14%, transparent);
     pointer-events: none;
   }
 

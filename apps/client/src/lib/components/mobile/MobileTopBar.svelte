@@ -244,20 +244,20 @@
     {:else}
       <button
         type="button"
-        class="flex h-full min-w-0 flex-1 items-center gap-2 rounded-full pr-3 pl-2.5 text-left text-sm"
+        class="flex h-full min-w-0 flex-1 items-center gap-1.5 rounded-full px-3 text-left text-sm font-medium"
         aria-label={t("titleBar.search.label")}
         onclick={editAddress}
       >
         {#if activeTab.location}
           {#if TabIconSurface}
-            <TabIconSurface tab={activeTab} size={15} strokeWidth={1.7} class="shrink-0" />
+            <TabIconSurface tab={activeTab} size={14} strokeWidth={1.5} class="shrink-0" />
           {:else}
             {@const KindIcon = workspaceTabIcon(activeTab)}
-            <KindIcon size={15} strokeWidth={1.7} class="shrink-0" aria-hidden="true" />
+            <KindIcon size={14} strokeWidth={1.5} class="shrink-0" aria-hidden="true" />
           {/if}
           <span class="min-w-0 truncate">{addressLabel}</span>
         {:else}
-          <Search size={15} strokeWidth={1.7} class="shrink-0 opacity-60" aria-hidden="true" />
+          <Search size={14} strokeWidth={1.5} class="shrink-0 opacity-60" aria-hidden="true" />
           <span class="min-w-0 truncate text-muted-foreground">{t("titleBar.search.placeholder")}</span>
         {/if}
       </button>

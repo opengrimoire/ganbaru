@@ -97,9 +97,9 @@
   import type { NotesEditorStore } from "$lib/stores/notes/editor-session.svelte";
   import { provideNotesEditor, provideNotesPageAccess } from "./editor-context";
   import { notesReadOnlyFence } from "./read-only-fence";
-  import { getNotesPageSharedRoots } from "$lib/api/notes";
+  import { getNotesPageRoots } from "$lib/stores/notes-page-roots.svelte";
   import { getSharedScopes } from "$lib/stores/shared-scopes.svelte";
-  import { notesPageAccess, type NotesPageRootsState } from "$lib/notes/pages/page-access";
+  import { notesPageAccess, notesPageKnownRoots } from "$lib/notes/pages/page-access";
   import { getMobileBackStack } from "$lib/stores/mobile-back-stack.svelte";
   import { cn } from "$lib/utils";
   import { FLOATING_WIDTH } from "$lib/components/ui/floating-width";
@@ -220,35 +220,34 @@
 
   const sharedScopes = getSharedScopes();
   sharedScopes.start();
-  let pageRoots = $state.raw<NotesPageRootsState | null>(null);
-  let pageRootsToken = 0;
+  const pageRoots = getNotesPageRoots();
+  const pageRootsRead = $derived(page ? pageRoots.read(page.id) : null);
+  /** The shared roots list the page's roots were last read against, so a change of it rereads them. */
+  let readAgainstScopeRoots: unknown = undefined;
 
-  /**
-   * Reads the shared roots of `pageId`'s space under a new token. A refresh for the page already shown keeps its last
-   * answer until the new one lands, so a change elsewhere does not flash the page read-only.
-   */
-  function readPageRoots(pageId: string): void {
-    pageRootsToken += 1;
-    const token = pageRootsToken;
-    if (pageRoots?.pageId !== pageId || pageRoots.phase !== "ready") pageRoots = { phase: "loading", pageId, token };
-    void getNotesPageSharedRoots(pageId).then(
-      (roots) => {
-        if (token === pageRootsToken) pageRoots = { phase: "ready", pageId, roots };
-      },
-      (error: unknown) => {
-        if (token === pageRootsToken) pageRoots = { phase: "failed", pageId, failure: notesFailure(error, t("notes.pageAccessReadFailed")) };
-      },
-    );
-  }
+  $effect(() => {
+    const pageId = page?.id;
+    if (pageId) return pageRoots.retain(pageId);
+  });
 
   $effect(() => {
     const pageId = page?.id;
     // A share, join, or change of access elsewhere can move the page into or out of a shared space.
-    void sharedScopes.roots;
-    if (pageId) untrack(() => readPageRoots(pageId));
+    const scopeRoots = sharedScopes.roots;
+    if (!pageId) return;
+    untrack(() => {
+      const scopesChanged = readAgainstScopeRoots !== undefined && readAgainstScopeRoots !== scopeRoots;
+      readAgainstScopeRoots = scopeRoots;
+      if (!scopesChanged) {
+        pageRoots.ensure(pageId);
+        return;
+      }
+      pageRoots.dropUnshown();
+      pageRoots.refresh(pageId);
+    });
   });
   const pageAccess = $derived(page
-    ? notesPageAccess(pageRoots, page.id, (chain, capability) => sharedScopes.can(chain, capability))
+    ? notesPageAccess(pageRootsRead, (chain, capability) => sharedScopes.can(chain, capability))
     : { edit: false, comment: false });
   provideNotesPageAccess(() => pageAccess);
   const fieldConflictCount = $derived((notesConflicts.read(page?.id)?.conflicts.length ?? 0) + notesConflicts.settled(page?.id).length);
@@ -1881,10 +1880,10 @@
               onDismiss={() => { pageMoveFailure = null; }}
             />
           {/if}
-          {#if page && pageRoots?.pageId === page.id && pageRoots.phase === "failed"}
-            {@const failure = pageRoots.failure}
-            <Notice class="mt-2 text-sm" message={failure.message} copy={failure.detail} onRetry={() => { if (page) readPageRoots(page.id); }} />
-          {:else if !pageAccess.edit && pageRoots?.phase === "ready"}
+          {#if page && pageRootsRead?.phase === "failed"}
+            {@const failure = pageRootsRead.failure}
+            <Notice class="mt-2 text-sm" message={failure.message} copy={failure.detail} onRetry={() => { if (page) pageRoots.refresh(page.id); }} />
+          {:else if !pageAccess.edit && notesPageKnownRoots(pageRootsRead) !== null}
             <p class="mt-2 text-[0.8rem] text-muted-foreground">
               {pageAccess.comment ? t("notes.pageReadOnlyWithComments") : t("notes.pageReadOnly")}
             </p>

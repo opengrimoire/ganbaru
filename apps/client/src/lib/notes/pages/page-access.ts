@@ -11,11 +11,20 @@ export interface NotesPageAccess {
   comment: boolean;
 }
 
-/** The read of a page's shared roots, kept with the page it was made for so a late answer never lands on another page. */
-export type NotesPageRootsState =
-  | { phase: "loading"; pageId: string; token: number }
-  | { phase: "ready"; pageId: string; roots: readonly ScopeRef[] }
-  | { phase: "failed"; pageId: string; failure: NotesFailure };
+/**
+ * The read of a page's shared roots. A reread keeps the roots it last read for the same page, so reopening a page or a
+ * change elsewhere does not flash it read-only; a page's read is only ever looked up by its own id.
+ */
+export type NotesPageRootsRead =
+  | { phase: "loading"; token: number; previous: readonly ScopeRef[] | null }
+  | { phase: "ready"; roots: readonly ScopeRef[] }
+  | { phase: "failed"; failure: NotesFailure };
+
+/** The roots a read knows: the read ones, or the last ones while a reread runs, or null while none are known. */
+export function notesPageKnownRoots(read: NotesPageRootsRead | null): readonly ScopeRef[] | null {
+  if (read === null || read.phase === "failed") return null;
+  return read.phase === "ready" ? read.roots : read.previous;
+}
 
 /** Full access, for a page of the person's own space and for block renderers that no editor owns. */
 export const FULL_NOTES_PAGE_ACCESS: NotesPageAccess = { edit: true, comment: true };
@@ -47,18 +56,18 @@ export function notesReadOnlyKeyAllowed(
 }
 
 /**
- * The access on page `pageId`, given the read of its shared roots and the capability guard. A page whose roots are
- * not read yet, failed to read, or were read for another page gets nothing, so the editor fails closed. A page of the
- * personal space has no roots and gets full access. A page under a shared root gets what the guard allows, and the
- * guard answers unknown, which refuses, until the shared roots list is current.
+ * The access on a page, given the read of its shared roots and the capability guard. A page whose roots are not known,
+ * because no read has answered or the last one failed, gets nothing, so the editor fails closed. A page of the personal
+ * space has no roots and gets full access. A page under a shared root gets what the guard allows, and the guard answers
+ * unknown, which refuses, until the shared roots list is current.
  */
 export function notesPageAccess(
-  state: NotesPageRootsState | null,
-  pageId: string,
+  read: NotesPageRootsRead | null,
   can: (chain: ScopeChain, capability: CollaborationCapability) => CapabilityAnswer,
 ): NotesPageAccess {
-  if (state === null || state.pageId !== pageId || state.phase !== "ready") return NO_NOTES_PAGE_ACCESS;
-  const [first, ...rest] = state.roots;
+  const roots = notesPageKnownRoots(read);
+  if (roots === null) return NO_NOTES_PAGE_ACCESS;
+  const [first, ...rest] = roots;
   if (first === undefined) return FULL_NOTES_PAGE_ACCESS;
   const chain: ScopeChain = [first, ...rest];
   return {

@@ -17,6 +17,7 @@
   import { notesUndoShortcutAction } from "$lib/notes/history/undo-history";
   import type { NotesWorkingMarkdownFileRef } from "$lib/notes/types";
   import { useNotesWorkspace } from "$lib/stores/notes.svelte";
+  import { getNotesPageRoots } from "$lib/stores/notes-page-roots.svelte";
   import { useProjects } from "$lib/stores/projects.svelte";
   import { getWorkspaceTabs } from "$lib/stores/workspace-tabs.svelte";
   import { getMobileBackStack } from "$lib/stores/mobile-back-stack.svelte";
@@ -61,6 +62,7 @@
   const projectHosted = $derived(projectViews !== undefined || projectViewSwitcher !== undefined);
 
   const notes = useNotesWorkspace();
+  const pageRoots = getNotesPageRoots();
   const workspaceTabs = getWorkspaceTabs();
   const paneFocused = getWorkspacePaneFocus();
   const projects = useProjects();
@@ -256,6 +258,19 @@
 
   $effect(() => {
     if (databaseDeletionPanes.length) untrack(() => requestDatabaseDeletionDialog());
+  });
+
+  /** The page each pane last started reading the shared roots of, so a pane reads them once per selection. */
+  const rootsReadPageIds = new Map<string, string | null>();
+
+  // A page's shared roots decide its title actions, so they are read as soon as a pane selects it, alongside the page.
+  $effect(() => {
+    for (const pane of notes.editorPanes) {
+      const pageId = pane.store.selectedPageId;
+      if (rootsReadPageIds.get(pane.id) === pageId) continue;
+      rootsReadPageIds.set(pane.id, pageId);
+      if (pageId) untrack(() => pageRoots.refresh(pageId));
+    }
   });
 
   $effect(() => {

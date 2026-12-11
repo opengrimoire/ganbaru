@@ -1,7 +1,13 @@
 import { describe, expect, it } from "vitest";
 import type { CollaborationCapability, ScopeRef } from "$lib/api/collaboration";
 import type { CapabilityAnswer, ScopeChain } from "$lib/components/sharing/shared-scopes-model";
-import { FULL_NOTES_PAGE_ACCESS, notesPageAccess, notesReadOnlyKeyAllowed, type NotesPageRootsState } from "./page-access";
+import {
+  FULL_NOTES_PAGE_ACCESS,
+  notesPageAccess,
+  notesPageKnownRoots,
+  notesReadOnlyKeyAllowed,
+  type NotesPageRootsRead,
+} from "./page-access";
 
 const ROOT: ScopeRef = { kind: "notes_page", rootKey: "root" };
 const NONE = { edit: false, comment: false };
@@ -15,37 +21,45 @@ function guard(answers: Partial<Record<CollaborationCapability, CapabilityAnswer
   return { can, seen };
 }
 
-const ready = (roots: readonly ScopeRef[], pageId = "page"): NotesPageRootsState => ({ phase: "ready", pageId, roots });
+const ready = (roots: readonly ScopeRef[]): NotesPageRootsRead => ({ phase: "ready", roots });
+const rereading = (previous: readonly ScopeRef[] | null): NotesPageRootsRead => ({ phase: "loading", token: 1, previous });
 
 describe("notesPageAccess", () => {
   it("gives a page of the personal space full access without asking the guard", () => {
     const { can, seen } = guard({});
-    expect(notesPageAccess(ready([]), "page", can)).toEqual(FULL_NOTES_PAGE_ACCESS);
+    expect(notesPageAccess(ready([]), can)).toEqual(FULL_NOTES_PAGE_ACCESS);
     expect(seen).toEqual([]);
   });
 
-  it("fails closed before the roots are read, after a failed read, and for a read made for another page", () => {
+  it("fails closed before any roots are read and after a failed read", () => {
     const { can } = guard({ edit_notes: { state: "allowed" }, comment: { state: "allowed" } });
-    expect(notesPageAccess(null, "page", can)).toEqual(NONE);
-    expect(notesPageAccess({ phase: "loading", pageId: "page", token: 1 }, "page", can)).toEqual(NONE);
-    expect(notesPageAccess({ phase: "failed", pageId: "page", failure: { message: "boom", detail: undefined } }, "page", can)).toEqual(NONE);
-    expect(notesPageAccess(ready([], "other"), "page", can)).toEqual(NONE);
+    expect(notesPageAccess(null, can)).toEqual(NONE);
+    expect(notesPageAccess(rereading(null), can)).toEqual(NONE);
+    expect(notesPageAccess({ phase: "failed", failure: { message: "boom", detail: undefined } }, can)).toEqual(NONE);
+  });
+
+  it("keeps the roots last read for the page while they are read again", () => {
+    const { can } = guard({ comment: { state: "allowed" } });
+    expect(notesPageAccess(rereading([]), can)).toEqual(FULL_NOTES_PAGE_ACCESS);
+    expect(notesPageAccess(rereading([ROOT]), can)).toEqual({ edit: false, comment: true });
+    expect(notesPageKnownRoots(rereading([ROOT]))).toEqual([ROOT]);
+    expect(notesPageKnownRoots({ phase: "failed", failure: { message: "boom", detail: undefined } })).toBeNull();
   });
 
   it("opens a shared page read-only with comments for a person who may only comment", () => {
     const { can, seen } = guard({ comment: { state: "allowed" } });
-    expect(notesPageAccess(ready([ROOT]), "page", can)).toEqual({ edit: false, comment: true });
+    expect(notesPageAccess(ready([ROOT]), can)).toEqual({ edit: false, comment: true });
     expect(seen).toEqual([[ROOT], [ROOT]]);
   });
 
   it("allows editing a shared page only when the guard allows it", () => {
     const { can } = guard({ edit_notes: { state: "allowed" }, comment: { state: "allowed" } });
-    expect(notesPageAccess(ready([ROOT]), "page", can)).toEqual(FULL_NOTES_PAGE_ACCESS);
+    expect(notesPageAccess(ready([ROOT]), can)).toEqual(FULL_NOTES_PAGE_ACCESS);
   });
 
   it("refuses both while the guard does not know the shared list yet", () => {
     const { can } = guard({ edit_notes: { state: "unknown" }, comment: { state: "unknown" } });
-    expect(notesPageAccess(ready([ROOT]), "page", can)).toEqual(NONE);
+    expect(notesPageAccess(ready([ROOT]), can)).toEqual(NONE);
   });
 });
 

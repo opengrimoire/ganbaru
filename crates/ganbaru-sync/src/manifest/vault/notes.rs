@@ -697,13 +697,17 @@ pub const PAGES: TableSpec = TableSpec {
                 reference_column("folder_id", FOLDERS_TABLE, OnDelete::SetNull),
             ],
         ),
-        reference(
-            page_group::PROJECT,
-            "project",
-            &[optional_row_key("project_id")],
-            PROJECTS_TABLE,
-            OnDelete::SetNull,
-        ),
+        // A move out of a project concurrent with its deletion offers the page for recovery.
+        GroupSpec {
+            recoverable: true,
+            ..reference(
+                page_group::PROJECT,
+                "project",
+                &[optional_row_key("project_id")],
+                PROJECTS_TABLE,
+                OnDelete::Cascade,
+            )
+        },
         reference(
             page_group::ROW_PARENT,
             "row_parent",

@@ -45,6 +45,7 @@ fn mobile_runtime_registers_portable_core_commands() {
         "notes::conflicts::notes_preview_mismatched_value",
         "notes::conflicts::notes_settle_mismatched_value",
         "notes::notes_load_workspace_shell",
+        "notes::notes_count_project_pages",
         "notes::notes_toggle_comment_reaction",
         "notes::notes_set_comment_thread_muted",
         "notes::notes_get_page_notification_settings",

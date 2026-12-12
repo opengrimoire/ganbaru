@@ -53,9 +53,9 @@ pub struct RecoveryEntry {
     pub descendants: usize,
     /// Title and preview of each deleted descendant of another domain than the row's, written or
     /// edited unseen by the deletion, nearest first and at most [`MAX_UNSEEN_PRESENTATIONS`],
-    /// leaving out rows whose adapter presents nothing or finds superseded by another row of the
-    /// offer. A restore brings back rows of the row's own domain only, so the text of these stays
-    /// readable before the offer is closed.
+    /// leaving out rows whose adapter presents nothing, brings back with the row, or finds
+    /// superseded by another row of the offer. A restore does not bring these back, so their text
+    /// stays readable before the offer is closed.
     pub unseen: Vec<Presentation>,
     /// Unseen descendants that would be presented but exceed [`MAX_UNSEEN_PRESENTATIONS`].
     pub unseen_omitted: usize,
@@ -532,8 +532,9 @@ impl Engine {
     /// Presentations of the deleted descendants of another domain than `root`'s that hold a
     /// version of any group their coverage does not cover, such as a message revision posted
     /// while the deletion was unseen, nearest first and at most [`MAX_UNSEEN_PRESENTATIONS`],
-    /// with the count of the ones past that cap. Rows that present nothing, or that their
-    /// adapter finds superseded by another row of the offer, are left out and not counted.
+    /// with the count of the ones past that cap. Rows that present nothing, that come back with
+    /// the root, or that their adapter finds superseded by another row of the offer, are left out
+    /// and not counted.
     async fn unseen_presentations(
         &self,
         conn: &mut SqliteConnection,
@@ -569,7 +570,9 @@ impl Engine {
             let Some(values) = offered.get(row) else {
                 continue;
             };
-            if adapter.superseded_in_offer(spec.id, &row.1, values, &lookup) {
+            if adapter.restored_with_root()
+                || adapter.superseded_in_offer(spec.id, &row.1, values, &lookup)
+            {
                 continue;
             }
             let presentation = adapter.presentation(spec.id, values);

@@ -400,7 +400,7 @@ export function createProjectStoreActions(context: ProjectStoreActionContext) {
   }
 
   /**
-   * Delete a project. The deletion also removes its Chat history and unassigns its Notes pages and Calendar events, so
+   * Delete a project. The deletion also removes its Notes pages and Chat history and unassigns its Calendar events, so
    * those views reload.
    */
   async function removeProject(projectId: string): Promise<void> {

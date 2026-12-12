@@ -137,6 +137,20 @@ async fn require_permanent_delete(pool: &SqlitePool, page_id: &str) -> Result<()
     guard::require(pool, &rows, NoteWrite::Placement).await
 }
 
+/// Refuses deleting `project_id` unless this person may place every page that goes with it, so
+/// a page shared on its own inside the project is checked against its own space.
+pub(crate) async fn require_project_delete(
+    pool: &SqlitePool,
+    project_id: &str,
+) -> Result<(), String> {
+    let rows: Vec<Item> = writes::project_delete_cascade(pool, project_id)
+        .await?
+        .iter()
+        .map(|id| Item::page(id))
+        .collect();
+    guard::require(pool, &rows, NoteWrite::Placement).await
+}
+
 /// Every row a trash or restore of each root changes, the roots included, so a shared page,
 /// block, database, or data source nested under a personal one is checked against its own
 /// space.
@@ -192,6 +206,17 @@ pub async fn notes_load_workspace_shell<R: Runtime>(
 ) -> Result<NoteWorkspaceShellDto, String> {
     let pool = connect_notes(app, db_url).await?;
     workspace_shell::load_workspace_shell(&pool, request).await
+}
+
+/// How many Notes pages a person loses when a project is deleted, for the warning before it.
+#[tauri::command]
+pub async fn notes_count_project_pages<R: Runtime>(
+    app: AppHandle<R>,
+    db_url: String,
+    project_id: String,
+) -> Result<i64, String> {
+    let pool = connect_notes(app, db_url).await?;
+    writes::count_project_pages(&pool, &project_id).await
 }
 
 #[tauri::command]

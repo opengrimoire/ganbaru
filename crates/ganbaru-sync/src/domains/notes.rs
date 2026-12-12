@@ -919,6 +919,11 @@ impl DomainAdapter for NotesAdapter {
             preview: preview(table, values),
         }
     }
+
+    /// Restoring a project brings its pages and folders back with it.
+    fn restored_with_root(&self) -> bool {
+        true
+    }
 }
 
 #[cfg(test)]

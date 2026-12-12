@@ -168,3 +168,9 @@ export async function listNotesSidebarPages(
     trashed_parent_page_ids: shellStringArray(record.trashed_parent_page_ids, "trashed_parent_page_ids"),
   };
 }
+
+/** Counts the pages a person loses when a project is deleted: those outside Trash, without database rows. */
+export async function countProjectNotes(projectId: string): Promise<number> {
+  const dbUrl = await ensureDbUrl();
+  return shellNumber(await invoke<unknown>("notes_count_project_pages", { dbUrl, projectId }), "notes_count_project_pages response");
+}

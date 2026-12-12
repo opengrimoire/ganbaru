@@ -836,15 +836,6 @@ fn a_channel_guest_holds_only_their_channel_and_removal_purges_it() {
     });
 }
 
-/// How many operations in `space` stay held on `device`.
-async fn held_operations(device: &Device, space: SpaceId) -> i64 {
-    sqlx::query_scalar("SELECT COUNT(*) FROM sync_ops WHERE space_id = ? AND state = 'held'")
-        .bind(space.as_bytes().as_slice())
-        .fetch_one(&device.pool)
-        .await
-        .expect("read held operations")
-}
-
 /// Alice deletes the project that holds the shared channel: the channel and its conversation
 /// go with it on her replica, and the deletion reaches the guest through the channel space, so
 /// Bob's vault drops them too and neither replica holds an operation of the space.

@@ -200,7 +200,6 @@ fn schema_keeps_notes_page_project_and_trash_owner_in_columns() {
         assert_eq!(
             remaining,
             [
-                ("folder-page".to_string(), None, None),
                 (
                     "loose-page".to_string(),
                     Some("folder-project-b".to_string()),
@@ -208,7 +207,7 @@ fn schema_keeps_notes_page_project_and_trash_owner_in_columns() {
                 ),
                 ("unassigned-page".to_string(), None, None),
             ],
-            "deleting a project keeps its pages as unassigned workspace pages"
+            "deleting a project deletes its pages and no others"
         );
     });
 }

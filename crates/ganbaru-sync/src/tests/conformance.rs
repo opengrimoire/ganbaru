@@ -2943,6 +2943,7 @@ const RECORDED_MANIFESTS: &[(u16, &str)] = &[
     (27, include_str!("fixtures/vault_manifest_v27.txt")),
     (28, include_str!("fixtures/vault_manifest_v28.txt")),
     (29, include_str!("fixtures/vault_manifest_v29.txt")),
+    (30, include_str!("fixtures/vault_manifest_v30.txt")),
 ];
 #[test]
 fn vault_manifest_changes_only_with_a_version_bump() {

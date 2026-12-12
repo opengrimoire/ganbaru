@@ -15,7 +15,7 @@ Group
         Checklist item
 ```
 
-Groups organize projects, and a project may also stand outside every group. Settings > Projects lists the groups with their project counts and renames or deletes them. Deleting a group keeps its projects with everything they own and moves them outside every group. Deleting a project from its project settings, after a confirmation, removes its tasks, structure, views, and Chat history, while its Notes pages and Calendar events stay without a project and its managed folder stays on disk. Projects own settings, statuses, priorities, tags, custom fields, views, history, and optional working folders. Sections organize tasks without becoming task parents. Tasks can nest and can link to scheduled Calendar events.
+Groups organize projects, and a project may also stand outside every group. Settings > Projects lists the groups with their project counts and renames or deletes them. Deleting a group keeps its projects with everything they own and moves them outside every group. Deleting a project from its project settings, after a confirmation, removes its tasks, structure, views, Notes pages, and Chat history, while its Calendar events stay without a project and its managed folder stays on disk. The confirmation says how many notes go with it. Projects own settings, statuses, priorities, tags, custom fields, views, history, and optional working folders. Sections organize tasks without becoming task parents. Tasks can nest and can link to scheduled Calendar events.
 
 ## Current scope
 

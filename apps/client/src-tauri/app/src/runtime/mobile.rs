@@ -400,6 +400,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             navigation::navigation_search_query,
             navigation::navigation_search_close,
             notes::notes_load_workspace_shell,
+            notes::notes_count_project_pages,
             notes::notes_list_trashed_pages,
             notes::notes_list_archived_pages,
             notes::notes_list_sidebar_pages,

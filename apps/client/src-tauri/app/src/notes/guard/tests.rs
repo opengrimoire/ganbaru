@@ -647,6 +647,7 @@ const COMMAND_SOURCES: [(&str, &str); 15] = [
 /// project's folder, external links, the text merge of values given to it, and the import cancel.
 const UNGUARDED: &[&str] = &[
     "notes_load_workspace_shell",
+    "notes_count_project_pages",
     "notes_list_folders",
     "notes_list_backlinks",
     "notes_page_breadcrumb",

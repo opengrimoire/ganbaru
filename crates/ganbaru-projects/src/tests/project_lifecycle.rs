@@ -262,7 +262,7 @@ fn renames_and_moves_refuse_a_name_taken_in_the_target_group() {
 }
 
 #[test]
-fn delete_project_removes_what_it_owns_and_unassigns_its_notes_and_events() {
+fn delete_project_removes_what_it_owns_with_its_notes_and_unassigns_its_events() {
     block_on(async {
         let pool = migrated_memory_pool().await;
         insert_project_graph_fixture(&pool).await;
@@ -313,9 +313,8 @@ fn delete_project_removes_what_it_owns_and_unassigns_its_notes_and_events() {
             1
         );
         assert_eq!(
-            count("SELECT COUNT(*) FROM notes_pages WHERE id = 'page-a' AND project_id IS NULL")
-                .await,
-            1
+            count("SELECT COUNT(*) FROM notes_pages WHERE id = 'page-a'").await,
+            0
         );
         assert_eq!(
             crate::project_commands::delete_project(&pool, "project-a".to_string())

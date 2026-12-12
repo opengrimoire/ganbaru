@@ -560,6 +560,7 @@ commands.allow = [
   "notes_load_project_history_tree",
   "notes_load_undo_state",
   "notes_load_workspace_shell",
+  "notes_count_project_pages",
   "notes_local_user",
   "notes_mark_comment_threads_read",
   "notes_mark_mention_notifications_delivered",

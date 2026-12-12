@@ -1,3 +1,4 @@
+import { pluralCategory } from "$lib/i18n/formatters";
 import type { shell as enShell } from "../../en/projects/shell";
 import type { MessageShape } from "../../types";
 
@@ -45,7 +46,15 @@ export const shell = {
     restore: "Restaurar",
     deleteProject: "Eliminar proyecto",
     deleteProjectTitle: (name: string) => `¿Eliminar ${name}?`,
-    deleteProjectMessage: "Se eliminan sus tareas, vistas e historial de Chat, mientras que sus notas, eventos de Calendario y carpeta de trabajo se conservan sin el proyecto.",
+    deleteProjectMessage: (notes: number | null) => {
+      const owned = notes === null
+        ? "tareas, vistas, notas e historial de Chat"
+        : notes === 0
+          ? "tareas, vistas e historial de Chat"
+          : `tareas, vistas, ${notes} ${pluralCategory("es", notes) === "one" ? "nota" : "notas"} e historial de Chat`;
+      return `Se eliminan sus ${owned}, mientras que sus eventos de Calendario y carpeta de trabajo se conservan sin el proyecto.`;
+    },
+    deleteProjectFailed: "No se pudo eliminar el proyecto.",
     deleteProjectConfirm: "Eliminar proyecto",
     noViews: "Este proyecto aún no tiene vistas.",
     addView: "Agregar vista",

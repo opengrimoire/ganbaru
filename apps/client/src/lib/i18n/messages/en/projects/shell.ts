@@ -1,3 +1,5 @@
+import { pluralCategory } from "$lib/i18n/formatters";
+
 export const shell = {
   header: {
     searchPlaceholder: "Search tasks...",
@@ -42,7 +44,15 @@ export const shell = {
     restore: "Restore",
     deleteProject: "Delete project",
     deleteProjectTitle: (name: string) => `Delete ${name}?`,
-    deleteProjectMessage: "Its tasks, views, and Chat history are deleted, while its notes, Calendar events, and working folder stay without the project.",
+    deleteProjectMessage: (notes: number | null) => {
+      const owned = notes === null
+        ? "tasks, views, notes, and Chat history"
+        : notes === 0
+          ? "tasks, views, and Chat history"
+          : `tasks, views, ${notes} ${pluralCategory("en", notes) === "one" ? "note" : "notes"}, and Chat history`;
+      return `Its ${owned} are deleted, while its Calendar events and working folder stay without the project.`;
+    },
+    deleteProjectFailed: "Could not delete the project.",
     deleteProjectConfirm: "Delete project",
     noViews: "This project has no views yet.",
     addView: "Add view",

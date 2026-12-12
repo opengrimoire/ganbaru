@@ -21,6 +21,10 @@
 //!   that block.
 //! - A page template has no parent and always returns.
 //!
+//! A project takes its pages and folders with it, so restoring the project also restores them,
+//! into the project it comes back as. A page that was in the trash when the project was deleted
+//! returns to the trash.
+//!
 //! The root leaves the trash, together with the rows that the same trash operation moved there,
 //! and a restored comment is no longer marked deleted. A descendant that can no longer be
 //! inserted, such as one whose referenced row is gone or an alias whose name is now taken, is
@@ -37,6 +41,7 @@ use ganbaru_sync::manifest::vault::notes::{
     DATABASES_TABLE, DOMAIN, FOLDERS_TABLE, OPTIONS_TABLE, PAGE_TEMPLATES_TABLE, PAGES_TABLE,
     RELATION_EDGES_TABLE, THREADS_TABLE, VALUES_TABLE,
 };
+use ganbaru_sync::manifest::vault::projects::PROJECTS_TABLE;
 use ganbaru_sync::manifest::{OnDelete, OwnedOrder, OwnedTable, TableSpec};
 use ganbaru_sync_contracts::{Field, GroupId, TableId, Value};
 use sqlx::{AssertSqlSafe, Connection, SqliteConnection};
@@ -236,7 +241,8 @@ struct Restore {
     /// New ids by retained id. Pages and blocks, and databases and blocks, share ids, so one map
     /// serves every table keyed by a plain id.
     fresh: HashMap<String, String>,
-    /// New keys of the inserted rows by table and retained key.
+    /// New keys of the restored rows by table and retained key: the rows inserted here, and the
+    /// project they return into when its domain restored it first.
     inserted: HashMap<(TableId, String), String>,
     /// Rows of the restore not inserted or left out yet.
     pending: HashSet<(TableId, String)>,
@@ -271,26 +277,7 @@ pub async fn restore_recovered_row(
         return Err(DATABASE_REFUSAL.to_string());
     }
     let root = RestoredRow::new(table, row_key, values)?;
-    // Descendants of other domains are restored by their own domain or not at all, and managed
-    // assets are never deleted.
-    let mut rows = Vec::new();
-    for descendant in descendants {
-        if descendant.table == ASSETS_TABLE {
-            continue;
-        }
-        let Ok(spec) = spec_of(descendant.table) else {
-            continue;
-        };
-        if is_removal(spec, &descendant.values) {
-            continue;
-        }
-        rows.push(RestoredRow::new(
-            descendant.table,
-            &descendant.row_key,
-            &descendant.values,
-        )?);
-    }
-    rows.sort_by_key(RestoredRow::table_order);
+    let rows = descendant_rows(descendants)?;
 
     let mut state = Restore::default();
     state.pending.insert(root.id());
@@ -315,71 +302,130 @@ pub async fn restore_recovered_row(
         }
         Step::Skip(reason) => return Err(reason),
     };
-
-    let mut queue = rows;
-    while !queue.is_empty() {
-        let mut progressed = false;
-        let mut waiting = Vec::new();
-        for row in queue {
-            match state.prepare(conn, &row, false).await {
-                Ok(Step::Wait) => waiting.push(row),
-                Ok(Step::Ready {
-                    row: ready,
-                    key,
-                    patches,
-                }) => {
-                    progressed = true;
-                    let mut savepoint = conn
-                        .begin()
-                        .await
-                        .map_err(|error| format!("begin restore descendant: {error}"))?;
-                    let inserted = state
-                        .insert(&mut savepoint, ready, &key, patches, false)
-                        .await;
-                    if let Err(InsertError::Failed(reason)) = inserted {
-                        return Err(reason);
-                    }
-                    if inserted.is_ok() {
-                        savepoint
-                            .commit()
-                            .await
-                            .map_err(|error| format!("commit restore descendant: {error}"))?;
-                    } else {
-                        savepoint
-                            .rollback()
-                            .await
-                            .map_err(|error| format!("roll back restore descendant: {error}"))?;
-                        state.leave_out(&row);
-                    }
-                }
-                Ok(Step::Skip(_)) => {
-                    progressed = true;
-                    state.leave_out(&row);
-                }
-                Err(reason) => return Err(reason),
-            }
-        }
-        queue = waiting;
-        if !progressed {
-            break;
-        }
-    }
-
-    state.apply_patches(conn).await?;
-    state.remap_mentions(conn).await?;
-    for spec in DOMAIN.tables {
-        let keys: Vec<String> = state
-            .inserted
-            .iter()
-            .filter(|((table, _), _)| *table == spec.id)
-            .map(|(_, key)| key.clone())
-            .collect();
-        refresh_after_apply(conn, spec.id, &keys).await?;
-    }
+    state.insert_descendants(conn, rows).await?;
+    state.finish(conn).await?;
     Ok(root_id)
 }
 
+/// Restores the deleted pages and folders among the descendants of the deleted project
+/// `project_id`, with everything in them, into the project `restored_id` it was restored as, on a
+/// connection inside the caller's transaction.
+pub async fn restore_recovered_project_notes(
+    conn: &mut SqliteConnection,
+    project_id: &str,
+    restored_id: &str,
+    descendants: &[RecoveryDescendant],
+) -> Result<(), String> {
+    let rows = descendant_rows(descendants)?;
+    let mut state = Restore::default();
+    state.inserted.insert(
+        (PROJECTS_TABLE, project_id.to_string()),
+        restored_id.to_string(),
+    );
+    state.pending.extend(rows.iter().map(RestoredRow::id));
+    state.insert_descendants(conn, rows).await?;
+    state.finish(conn).await
+}
+
+/// The Notes rows among the deleted descendants of an offer, in manifest order. Descendants of
+/// other domains are restored by their own domain or not at all, and managed assets are never
+/// deleted.
+fn descendant_rows(descendants: &[RecoveryDescendant]) -> Result<Vec<RestoredRow>, String> {
+    let mut rows = Vec::new();
+    for descendant in descendants {
+        if descendant.table == ASSETS_TABLE {
+            continue;
+        }
+        let Ok(spec) = spec_of(descendant.table) else {
+            continue;
+        };
+        if is_removal(spec, &descendant.values) {
+            continue;
+        }
+        rows.push(RestoredRow::new(
+            descendant.table,
+            &descendant.row_key,
+            &descendant.values,
+        )?);
+    }
+    rows.sort_by_key(RestoredRow::table_order);
+    Ok(rows)
+}
+
 impl Restore {
+    /// Inserts the descendants, each once the rows it needs are in, and leaves out those that can
+    /// no longer be inserted.
+    async fn insert_descendants(
+        &mut self,
+        conn: &mut SqliteConnection,
+        rows: Vec<RestoredRow>,
+    ) -> Result<(), String> {
+        let mut queue = rows;
+        while !queue.is_empty() {
+            let mut progressed = false;
+            let mut waiting = Vec::new();
+            for row in queue {
+                match self.prepare(conn, &row, false).await? {
+                    Step::Wait => waiting.push(row),
+                    Step::Ready {
+                        row: ready,
+                        key,
+                        patches,
+                    } => {
+                        progressed = true;
+                        let mut savepoint = conn
+                            .begin()
+                            .await
+                            .map_err(|error| format!("begin restore descendant: {error}"))?;
+                        let inserted = self
+                            .insert(&mut savepoint, ready, &key, patches, false)
+                            .await;
+                        if let Err(InsertError::Failed(reason)) = inserted {
+                            return Err(reason);
+                        }
+                        if inserted.is_ok() {
+                            savepoint
+                                .commit()
+                                .await
+                                .map_err(|error| format!("commit restore descendant: {error}"))?;
+                        } else {
+                            savepoint.rollback().await.map_err(|error| {
+                                format!("roll back restore descendant: {error}")
+                            })?;
+                            self.leave_out(&row);
+                        }
+                    }
+                    Step::Skip(_) => {
+                        progressed = true;
+                        self.leave_out(&row);
+                    }
+                }
+            }
+            queue = waiting;
+            if !progressed {
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    /// Fills in what waited for every row to be inserted, and refreshes the derived Notes state of
+    /// the restored rows.
+    async fn finish(&self, conn: &mut SqliteConnection) -> Result<(), String> {
+        self.apply_patches(conn).await?;
+        self.remap_mentions(conn).await?;
+        for spec in DOMAIN.tables {
+            let keys: Vec<String> = self
+                .inserted
+                .iter()
+                .filter(|((table, _), _)| *table == spec.id)
+                .map(|(_, key)| key.clone())
+                .collect();
+            refresh_after_apply(conn, spec.id, &keys).await?;
+        }
+        Ok(())
+    }
+
     /// Forgets a row that cannot be restored, so rows that need it are left out too.
     fn leave_out(&mut self, row: &RestoredRow) {
         self.pending.remove(&row.id());
@@ -415,7 +461,7 @@ impl Restore {
             return Ok(Reference::Wait);
         }
         // A reference into another domain, such as a page's project, is only checked for
-        // existence: that domain restores its own rows.
+        // existence, unless the caller restored that row and named the id it came back with.
         let spec = VAULT_MANIFEST
             .table(table)
             .ok_or_else(|| format!("table {} is not a vault table", table.0))?;
@@ -480,7 +526,8 @@ impl Restore {
                         old,
                     });
                 }
-                // A page whose parent block or data source is gone returns to the workspace.
+                // A page whose parent block, data source, or project is gone returns to the
+                // workspace.
                 Reference::Missing
                     if reference.on_delete == OnDelete::SetNull || table == PAGES_TABLE =>
                 {

@@ -340,9 +340,9 @@ pub async fn update_notes_settings(
     project_mutation(pool, project_id).await
 }
 
-/// Deletes a project. Cascading foreign keys remove its tasks, structure, working folders, and
-/// Chat rows, while its Notes pages and Calendar events stay without a project. Files those
-/// rows name, including the managed working folder, are left to the caller.
+/// Deletes a project. Cascading foreign keys remove its tasks, structure, working folders, Notes
+/// pages, and Chat rows, while its Calendar events stay without a project. Files those rows
+/// name, including the managed working folder, are left to the caller.
 ///
 /// # Errors
 ///
@@ -351,23 +351,36 @@ pub async fn delete_project(
     pool: &SqlitePool,
     project_id: String,
 ) -> Result<ProjectsMutationRows, String> {
-    let project_id = project_id.trim();
-    require_non_empty(project_id, "project_id")?;
     let mut tx = pool
         .begin()
         .await
         .map_err(|e| format!("begin project delete: {e}"))?;
+    let mutation = delete_project_tx(&mut tx, &project_id).await?;
+    tx.commit()
+        .await
+        .map_err(|e| format!("commit project delete: {e}"))?;
+    Ok(mutation)
+}
+
+/// [`delete_project`] inside the caller's transaction.
+///
+/// # Errors
+///
+/// Reports a project that does not exist.
+pub async fn delete_project_tx(
+    conn: &mut SqliteConnection,
+    project_id: &str,
+) -> Result<ProjectsMutationRows, String> {
+    let project_id = project_id.trim();
+    require_non_empty(project_id, "project_id")?;
     let result = sqlx::query("DELETE FROM projects WHERE id = ?")
         .bind(project_id)
-        .execute(&mut *tx)
+        .execute(&mut *conn)
         .await
         .map_err(|e| format!("delete project: {e}"))?;
     if result.rows_affected() == 0 {
         return Err("project not found".to_string());
     }
-    tx.commit()
-        .await
-        .map_err(|e| format!("commit project delete: {e}"))?;
     let mut mutation = ProjectsMutationRows::default();
     mutation.removals.push(ProjectMutationRemoval::Project {
         id: project_id.to_string(),

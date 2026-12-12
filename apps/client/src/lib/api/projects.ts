@@ -1080,8 +1080,8 @@ export async function updateProjectGroup(group: ProjectGroupUpdate): Promise<Pro
 }
 
 /**
- * Delete a project with its tasks, structure, working folders, and Chat history; its Notes pages and Calendar events
- * stay without a project.
+ * Delete a project with its tasks, structure, working folders, Notes pages, and Chat history; its Calendar events stay
+ * without a project.
  */
 export async function deleteProject(projectId: string): Promise<ProjectMutation> {
   const dbUrl = await ensureDbUrl();

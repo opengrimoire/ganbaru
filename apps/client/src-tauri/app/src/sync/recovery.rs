@@ -105,18 +105,28 @@ fn refuse_music_item(_: &mut SqliteConnection, _: RecoveredRow) -> RestoreFuture
     })
 }
 
-/// Restores a deleted group, project, section, status, or task as a new row with copies of its
-/// deleted descendants. A refused restore keeps its offer discardable.
+/// Restores a deleted project, section, status, or task as a new row with copies of its deleted
+/// descendants. A project brings back its notes too. A refused restore keeps its offer discardable.
 fn restore_projects_row(conn: &mut SqliteConnection, row: RecoveredRow) -> RestoreFuture<'_> {
     Box::pin(async move {
-        ganbaru_projects::recovery::restore_recovered_row(
+        let restored = ganbaru_projects::recovery::restore_recovered_row(
             conn,
             row.table,
             &row.row_key,
             &row.values,
             &row.descendants,
         )
-        .await
+        .await?;
+        if row.table == projects::PROJECTS.id {
+            ganbaru_notes::recovery::restore_recovered_project_notes(
+                conn,
+                &row.row_key,
+                &restored,
+                &row.descendants,
+            )
+            .await?;
+        }
+        Ok(restored)
     })
 }
 
@@ -225,8 +235,8 @@ pub(crate) struct RecoveryEntryView {
     pub preview: String,
     /// Deleted descendants that restoring the row brings back with it.
     pub descendants: usize,
-    /// Title and preview of deleted descendants of another domain written or edited unseen by
-    /// the deletion, such as Chat posts, which restoring the row does not bring back.
+    /// Title and preview of deleted descendants written or edited unseen by the deletion that
+    /// restoring the row does not bring back, such as Chat posts.
     pub unseen: Vec<RecoveryTextView>,
     /// Unseen rows past the ones listed in `unseen`.
     pub unseen_omitted: usize,

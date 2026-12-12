@@ -864,6 +864,15 @@ async fn purge_without_new_operations(
     );
 }
 
+/// How many operations in `space` stay held on `device`.
+async fn held_operations(device: &Device, space: SpaceId) -> i64 {
+    sqlx::query_scalar("SELECT COUNT(*) FROM sync_ops WHERE space_id = ? AND state = 'held'")
+        .bind(space.as_bytes().as_slice())
+        .fetch_one(&device.pool)
+        .await
+        .expect("read held operations")
+}
+
 fn capabilities(granted: &[Capabilities]) -> Capabilities {
     Capabilities::from_bits(granted.iter().fold(0, |bits, held| bits | held.bits()))
 }

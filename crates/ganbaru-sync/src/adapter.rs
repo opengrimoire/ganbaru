@@ -164,6 +164,12 @@ pub trait DomainAdapter: Send + Sync {
         let _ = (table, key, values, offered);
         false
     }
+
+    /// Whether the domain's deleted rows come back with a root of another domain they were deleted
+    /// with, so the offer leaves them out of the unseen text it says is lost.
+    fn restored_with_root(&self) -> bool {
+        false
+    }
 }
 
 /// Registered adapters by name.

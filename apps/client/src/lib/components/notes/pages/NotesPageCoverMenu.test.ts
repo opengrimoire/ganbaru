@@ -78,6 +78,12 @@ describe("Notes cover selection", () => {
     ]);
   });
 
+  it("draws designs without group opacity, whose offscreen layers corrupt on some Android GPUs", async () => {
+    await mountCoverMenu();
+    expect(document.querySelectorAll("svg g").length).toBeGreaterThan(0);
+    expect(document.querySelectorAll("svg g[opacity]")).toHaveLength(0);
+  });
+
   it("fades only overflowing edges and refreshes when filtered content changes size", async () => {
     await mountCoverMenu();
     const scroll = document.querySelector<HTMLDivElement>(".cover-design-scroll")!;

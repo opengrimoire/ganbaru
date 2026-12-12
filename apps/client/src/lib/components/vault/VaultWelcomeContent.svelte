@@ -90,7 +90,8 @@
 </script>
 
 <div class="@container flex h-full flex-col">
-  <div class="relative min-h-0 flex-1 overflow-hidden">
+  <!-- The soft keyboard covers the navigation, and only the screen above it shortens so a focused field stays visible. -->
+  <div class="relative max-h-[calc(100%-var(--page-keyboard-inset))] min-h-0 flex-1 overflow-hidden">
     <div class="absolute inset-0">
       {#if current === "data"}
         {@render data?.()}

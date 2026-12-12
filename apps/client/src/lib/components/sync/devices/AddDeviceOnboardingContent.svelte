@@ -128,8 +128,9 @@
 
 <div class="@container flex h-full flex-col" data-add-device-onboarding={platform}>
   <!-- The content hangs from the top, so the source choices in the title stay put while the panel below changes height. The title starts
-       where every welcome screen has it; a phone keeps the narrower column its steps and camera need. -->
-  <section class="min-h-0 flex-1 overflow-x-hidden overflow-y-auto" {...{ [FIT_SCROLLER_ATTRIBUTE]: "" }}>
+       where every welcome screen has it; a phone keeps the narrower column its steps and camera need. The soft keyboard covers
+       the navigation, and only this area shortens so the code field stays visible. -->
+  <section class="max-h-[calc(100%-var(--page-keyboard-inset))] min-h-0 flex-1 overflow-x-hidden overflow-y-auto" {...{ [FIT_SCROLLER_ATTRIBUTE]: "" }}>
     <div class={platform === "desktop"
       ? cn(WELCOME_COLUMN_CLASS, WELCOME_TOP_PADDING_CLASS, "flex flex-col gap-3 pb-6")
       : cn("mx-auto flex w-full max-w-md flex-col gap-3 px-4 pb-6 min-[560px]:px-8", WELCOME_TOP_PADDING_CLASS)}>

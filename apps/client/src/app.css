@@ -536,11 +536,12 @@ svg.lucide[stroke-width="1.5"]:not(.app-title-bar *, .explorer-sidebar *) {
 /*
  * The modal surface holding focus follows the soft keyboard while the page and dialogs behind it keep their size. A
  * surface that fills the screen lifts its bottom edge above the keyboard; any other surface keeps its size and moves
- * up only when the keyboard would cover it.
+ * up only when the keyboard would cover it. A page drawn inside a lifted surface follows the keyboard as it would alone.
  * These rules stay outside the layers so they win over positioning utilities such as inset-0; inline styles still win.
  */
 html[data-shell="mobile"] [data-keyboard-surface="lift"] {
   --visual-viewport-height: var(--keyboard-surface-height);
+  --page-keyboard-inset: var(--keyboard-inset);
   bottom: var(--keyboard-inset);
 }
 html[data-shell="mobile"] [data-keyboard-surface="shift"] {

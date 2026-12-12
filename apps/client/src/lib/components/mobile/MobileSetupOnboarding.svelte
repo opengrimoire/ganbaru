@@ -1,5 +1,7 @@
 <script lang="ts">
   import { untrack } from "svelte";
+  import { revealFocusedTextEntry } from "$lib/mobile/keyboard";
+  import { getViewport } from "$lib/stores/viewport.svelte";
   import { carryWelcomeTour, completeWelcomeTour, welcomeTourPending } from "$lib/vault/welcome-tour";
   import MobileFocusOnboarding from "./MobileFocusOnboarding.svelte";
   import MobileAddDeviceOnboarding from "./MobileAddDeviceOnboarding.svelte";
@@ -27,6 +29,14 @@
     addDevicePending: boolean;
     onComplete: () => void | Promise<void>;
   } = $props();
+
+  const viewport = getViewport();
+
+  // The app shell, which keeps the caret above the keyboard everywhere else, is not mounted yet.
+  $effect(() => {
+    if (!viewport.keyboardOpen) return;
+    revealFocusedTextEntry(document, viewport.visibleBottom);
+  });
 
   type Stage = "addDevice" | "tour" | "access";
 

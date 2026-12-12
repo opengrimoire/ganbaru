@@ -16,9 +16,11 @@
     PROFILE_IMAGE_MAX_ZOOM,
     PROFILE_IMAGE_MIN_ZOOM,
     profileImageCropFromDrag,
+    profileImageCropFromPinch,
     profileImageCropLayout,
     profileImageCropWithZoom,
     type ProfileImageCrop,
+    type ProfileImagePoint,
   } from "$lib/profile/identity";
   import { getMobileBackStack } from "$lib/stores/mobile-back-stack.svelte";
   import { portal } from "$lib/utils/portal";
@@ -48,6 +50,12 @@
   const ZOOM_STEP = 0.1;
   const WHEEL_ZOOM_SENSITIVITY = 0.0015;
 
+  interface GesturePointer {
+    id: number;
+    start: ProfileImagePoint;
+    current: ProfileImagePoint;
+  }
+
   let element = $state<HTMLDivElement | null>(null);
   let viewport = $state<HTMLButtonElement | null>(null);
   let viewportSide = $state(0);
@@ -56,7 +64,8 @@
   let imageSize = $state({ width: 0, height: 0 });
   // svelte-ignore state_referenced_locally
   let crop = $state<ProfileImageCrop>({ ...initialCrop });
-  let drag: { pointerId: number; x: number; y: number; crop: ProfileImageCrop } | null = null;
+  /** The pointers on the crop area, at most two, and the crop they started from. */
+  let gesture: { crop: ProfileImageCrop; pointers: GesturePointer[] } | null = null;
   let dragging = $state(false);
   /** Dismiss only presses that begin outside the dialog, not drags that end there. */
   let pressStartedOutside = false;
@@ -89,32 +98,59 @@
     onApply(clampProfileImageCrop(crop, imageSize));
   }
 
-  /** Capture one pointer so the drag continues outside the crop area on mouse and touch. */
-  function startDrag(event: PointerEvent): void {
-    if (!imageReady || event.button !== 0 || drag) return;
+  /** Position of a pointer over the crop area, in crop area sides. */
+  function cropPoint(event: PointerEvent, area: HTMLElement): ProfileImagePoint {
+    const bounds = area.getBoundingClientRect();
+    return { x: (event.clientX - bounds.left) / bounds.width, y: (event.clientY - bounds.top) / bounds.height };
+  }
+
+  /** Restart the gesture from the current crop, so adding or lifting a finger never makes the picture jump. */
+  function anchorGesture(pointers: GesturePointer[]): void {
+    gesture = pointers.length > 0
+      ? { crop: { ...crop }, pointers: pointers.map(({ id, current }) => ({ id, start: current, current })) }
+      : null;
+    dragging = gesture !== null;
+  }
+
+  /** Capture each pointer so a drag or pinch continues outside the crop area. */
+  function startGesture(event: PointerEvent): void {
+    const pointers = gesture?.pointers ?? [];
+    if (!imageReady || event.button !== 0 || pointers.length >= 2) return;
     const target = event.currentTarget;
     if (!(target instanceof HTMLElement)) return;
     event.preventDefault();
     target.focus({ preventScroll: true });
     target.setPointerCapture(event.pointerId);
-    drag = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, crop: { ...crop } };
-    dragging = true;
+    const point = cropPoint(event, target);
+    anchorGesture([...pointers, { id: event.pointerId, start: point, current: point }]);
   }
 
-  function moveDrag(event: PointerEvent): void {
-    if (!drag || drag.pointerId !== event.pointerId || viewportSide <= 0) return;
-    crop = profileImageCropFromDrag(
-      drag.crop,
-      { x: (event.clientX - drag.x) / viewportSide, y: (event.clientY - drag.y) / viewportSide },
-      imageSize,
-    );
+  /** Move the picture with one pointer, or zoom and move it with two. */
+  function moveGesture(event: PointerEvent): void {
+    const target = event.currentTarget;
+    const pointer = gesture?.pointers.find(({ id }) => id === event.pointerId);
+    if (!gesture || !pointer || !(target instanceof HTMLElement) || viewportSide <= 0) return;
+    pointer.current = cropPoint(event, target);
+    const [first, second] = gesture.pointers;
+    if (!first) return;
+    crop = second
+      ? profileImageCropFromPinch(
+        gesture.crop,
+        [first.start, second.start],
+        [first.current, second.current],
+        imageSize,
+      )
+      : profileImageCropFromDrag(
+        gesture.crop,
+        { x: first.current.x - first.start.x, y: first.current.y - first.start.y },
+        imageSize,
+      );
   }
 
-  function stopDrag(event: PointerEvent): void {
-    if (!drag || drag.pointerId !== event.pointerId) return;
-    if (event.type === "pointerup") moveDrag(event);
-    drag = null;
-    dragging = false;
+  function stopGesture(event: PointerEvent): void {
+    if (!gesture?.pointers.some(({ id }) => id === event.pointerId)) return;
+    if (event.type === "pointerup") moveGesture(event);
+    anchorGesture(gesture.pointers.filter(({ id }) => id !== event.pointerId));
     const target = event.currentTarget;
     if (target instanceof HTMLElement && target.hasPointerCapture(event.pointerId)) {
       target.releasePointerCapture(event.pointerId);
@@ -253,11 +289,11 @@
       aria-label={t("settings.profileIdentity.cropArea")}
       aria-disabled={!imageReady}
       data-app-tooltip-disabled="true"
-      onpointerdown={startDrag}
-      onpointermove={moveDrag}
-      onpointerup={stopDrag}
-      onpointercancel={stopDrag}
-      onlostpointercapture={stopDrag}
+      onpointerdown={startGesture}
+      onpointermove={moveGesture}
+      onpointerup={stopGesture}
+      onpointercancel={stopGesture}
+      onlostpointercapture={stopGesture}
     >
       {#if imageUrl && !imageFailed}
         <img

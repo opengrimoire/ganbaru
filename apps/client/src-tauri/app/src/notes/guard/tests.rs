@@ -675,6 +675,7 @@ const UNGUARDED: &[&str] = &[
     "notes_set_comment_thread_muted",
     "notes_list_suggestions",
     "notes_list_pending_mention_notifications",
+    "notes_list_recent_mentions",
     "notes_mark_mention_notifications_delivered",
     "notes_get_page_notification_settings",
     "notes_set_page_notification_level",

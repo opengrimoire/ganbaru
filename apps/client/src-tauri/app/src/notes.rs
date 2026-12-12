@@ -1002,6 +1002,25 @@ pub async fn notes_list_pending_mention_notifications<R: Runtime>(
     mention_notifications::list_pending(&pool).await
 }
 
+/// How many days back [`notes_list_recent_mentions`] reads, the window Chat notices use.
+const RECENT_MENTION_WINDOW_DAYS: i64 = 7;
+
+/// Lists the recent mentions of the local person that other people wrote in Notes, newest first,
+/// leaving out people the vault blocked.
+#[tauri::command]
+pub async fn notes_list_recent_mentions<R: Runtime>(
+    app: AppHandle<R>,
+    db_url: String,
+) -> Result<Vec<mention_notifications::RecentPersonMention>, String> {
+    let pool = connect_notes(app, db_url).await?;
+    let since = (chrono::Utc::now() - chrono::Duration::days(RECENT_MENTION_WINDOW_DAYS))
+        .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+    let blocked = crate::contacts::store::blocked_keys(&pool).await?;
+    let mut mentions = mention_notifications::list_recent_person_mentions(&pool, &since).await?;
+    mentions.retain(|mention| !blocked.contains(&mention.author.to_text()));
+    Ok(mentions)
+}
+
 #[tauri::command]
 pub async fn notes_mark_mention_notifications_delivered<R: Runtime>(
     app: AppHandle<R>,

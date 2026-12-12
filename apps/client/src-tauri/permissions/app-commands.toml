@@ -547,6 +547,7 @@ commands.allow = [
   "notes_list_page_history_snapshots",
   "notes_list_page_templates",
   "notes_list_pending_mention_notifications",
+  "notes_list_recent_mentions",
   "notes_list_project_history_versions",
   "notes_list_sidebar_pages",
   "notes_list_suggestions",

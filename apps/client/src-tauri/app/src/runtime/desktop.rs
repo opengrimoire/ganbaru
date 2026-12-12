@@ -935,6 +935,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             notes::notes_accept_suggestion,
             notes::notes_reject_suggestion,
             notes::notes_list_pending_mention_notifications,
+            notes::notes_list_recent_mentions,
             notes::notes_mark_mention_notifications_delivered,
             notes::notes_get_page_notification_settings,
             notes::notes_set_page_notification_level,

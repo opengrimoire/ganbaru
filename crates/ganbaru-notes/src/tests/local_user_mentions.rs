@@ -342,3 +342,180 @@ fn a_mention_of_another_person_does_not_notify_the_local_person() {
         assert_eq!(targets, vec![local_user_id]);
     });
 }
+
+/// Records that the device `device` of `person` wrote the newest version of `key` in a shared
+/// space, as applying that person's operations does.
+async fn record_shared_version(
+    pool: &SqlitePool,
+    table: ganbaru_sync_contracts::TableId,
+    key: &str,
+    device: u8,
+    person: &ganbaru_contacts::PersonPublicKey,
+) {
+    let mut tx = pool.begin().await.unwrap();
+    for statement in [
+        "INSERT OR IGNORE INTO sync_spaces (space_id, vault_id, created_at_ms)
+         VALUES (zeroblob(16), 'vault', 0)",
+        "INSERT OR IGNORE INTO sync_spaces
+             (space_id, vault_id, kind, parent_space_id, created_at_ms)
+         VALUES (X'01010101010101010101010101010101', 'vault', 'shared', zeroblob(16), 0)",
+    ] {
+        sqlx::query(statement).execute(&mut *tx).await.unwrap();
+    }
+    let writer = [device; 16];
+    let unique_key = [device; 32];
+    sqlx::query(
+        "INSERT INTO sync_devices
+             (space_id, device_id, device_key, tls_fingerprint, kind, role, enrolled_revision,
+              person_key)
+         VALUES (X'01010101010101010101010101010101', ?1, ?2, ?2, 'desktop', 'member', 0, ?3)",
+    )
+    .bind(format!("device-{device}"))
+    .bind(unique_key.as_slice())
+    .bind(person.as_bytes().as_slice())
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO sync_writers
+             (space_id, writer_id, public_key, device_id, certificate, state, stored_seq,
+              applied_seq, head_hash, head_clock, created_at_ms)
+         VALUES (X'01010101010101010101010101010101', ?1, ?2, ?3, X'00', 'active', 1, 1, ?2, 1, 0)",
+    )
+    .bind(writer.as_slice())
+    .bind(unique_key.as_slice())
+    .bind(format!("device-{device}"))
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO sync_rows (table_id, row_key, space_id, state)
+         VALUES (?, ?, X'01010101010101010101010101010101', 'live')",
+    )
+    .bind(i64::from(table.0))
+    .bind(key)
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO sync_register_versions
+             (table_id, row_key, group_id, writer_id, seq, clock, value_hash)
+         VALUES (?, ?, 0, ?, 1, 1, zeroblob(32))",
+    )
+    .bind(i64::from(table.0))
+    .bind(key)
+    .bind(writer.as_slice())
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+}
+
+#[test]
+fn recent_person_mentions_list_only_what_another_person_wrote() {
+    use ganbaru_sync::manifest::vault::notes::{BLOCKS_TABLE, COMMENTS_TABLE};
+    crate::test_block_on(async {
+        const ALWAYS: &str = "2000-01-01T00:00:00.000Z";
+        let pool = migrated_memory_pool().await;
+        let local_user =
+            serde_json::to_value(local_user::load_local_user(&pool).await.unwrap()).unwrap();
+        let local_id = local_user["id"].as_str().unwrap().to_string();
+        let own_key: String = sqlx::query_scalar("SELECT public_key FROM contacts_local_identity")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        let own_key = ganbaru_contacts::PersonPublicKey::from_text(&own_key).unwrap();
+        let other = ganbaru_contacts::PersonPublicKey::from_bytes([7; 32]);
+
+        for (page, block) in [(PAGE_A, BLOCK_A), (PAGE_B, BLOCK_B)] {
+            create_page(&pool, page, block).await;
+            writes::update_block(
+                &pool,
+                block,
+                block_update(
+                    "paragraph",
+                    json!({
+                        "rich_text": [rich_text("Ask "), user_mention(&local_id, "Alice")],
+                        "color": "default"
+                    }),
+                ),
+            )
+            .await
+            .unwrap();
+        }
+        comments::create_comment(
+            &pool,
+            NoteCommentCreate {
+                id: COMMENT_A.to_string(),
+                parent: Some(page_parent(PAGE_A)),
+                discussion_id: None,
+                anchor: None,
+                rich_text: vec![rich_text("Ping "), user_mention(&local_id, "Alice")],
+                attachments: None,
+            },
+        )
+        .await
+        .unwrap();
+        assert!(
+            mention_notifications::list_recent_person_mentions(&pool, ALWAYS)
+                .await
+                .unwrap()
+                .is_empty(),
+            "a mention no chain attributes stays out"
+        );
+
+        record_shared_version(&pool, BLOCKS_TABLE, BLOCK_A, 2, &other).await;
+        record_shared_version(&pool, BLOCKS_TABLE, BLOCK_B, 3, &own_key).await;
+        let comment = comment_key(&pool, COMMENT_A).await;
+        record_shared_version(&pool, COMMENTS_TABLE, &comment, 4, &other).await;
+
+        let recent = serde_json::to_value(
+            mention_notifications::list_recent_person_mentions(&pool, ALWAYS)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        let mut sources = recent
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|mention| {
+                assert_eq!(mention["author_person_id"], other.contact_id());
+                assert_eq!(mention["page_id"], PAGE_A);
+                mention["source_type"].as_str().unwrap().to_string()
+            })
+            .collect::<Vec<_>>();
+        sources.sort();
+        assert_eq!(sources, ["block", "comment"]);
+
+        mention_notifications::mark_delivered(
+            &pool,
+            NoteMentionNotificationDeliveryUpdate {
+                ids: recent
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|mention| mention["id"].as_str().unwrap().to_string())
+                    .collect(),
+            },
+        )
+        .await
+        .unwrap();
+        let count = |since: &'static str| {
+            let pool = pool.clone();
+            async move {
+                mention_notifications::list_recent_person_mentions(&pool, since)
+                    .await
+                    .unwrap()
+                    .len()
+            }
+        };
+        assert_eq!(count(ALWAYS).await, 2, "delivery keeps a mention listed");
+        assert_eq!(count("2999-01-01T00:00:00.000Z").await, 0);
+
+        mention_notifications::set_page_notification_level(&pool, PAGE_A, "none")
+            .await
+            .unwrap();
+        assert_eq!(count(ALWAYS).await, 0, "a silenced page stays out");
+    });
+}

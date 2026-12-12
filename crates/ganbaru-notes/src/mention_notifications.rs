@@ -3,6 +3,8 @@ use crate::models::{
     NotePageNotificationSettingsDto,
 };
 use crate::validation::{date_mention_reminder_minutes_before, require_uuid};
+use ganbaru_contacts::PersonPublicKey;
+use serde::Serialize;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use sqlx::{QueryBuilder, Sqlite, SqlitePool, Transaction};
@@ -11,6 +13,8 @@ const PAGE_NOTIFICATION_LEVEL_ALL: &str = "all";
 /// `all` delivers reminders and mentions, `mentions` delivers only person mentions, and `none` stays silent.
 const PAGE_NOTIFICATION_LEVELS: [&str; 3] = [PAGE_NOTIFICATION_LEVEL_ALL, "mentions", "none"];
 const MAX_NOTIFICATION_BATCH: usize = 200;
+/// The most mentions one recent listing returns.
+const MAX_RECENT_MENTIONS: usize = 50;
 const MAX_PLAIN_TEXT_LENGTH: usize = 500;
 const MAX_SOURCE_TEXT_LENGTH: usize = 2000;
 /// Reminders of a database row's date properties, keyed by the row page and named by their property.
@@ -27,12 +31,79 @@ struct MentionNotificationCandidate {
 }
 
 pub async fn list_pending(pool: &SqlitePool) -> Result<Vec<NoteMentionNotificationDto>, String> {
-    let rows = active_pending_notification_rows(pool)
+    let local_person_id = crate::comments::current_local_person_id(pool).await?;
+    let rows = active_notification_rows(pool, &local_person_id, NotificationSelection::Pending)
         .await?
         .into_iter()
         .map(NoteMentionNotificationDto::new)
         .collect();
     Ok(rows)
+}
+
+/// A recent mention of the local person and who wrote it.
+#[derive(Serialize)]
+pub struct RecentPersonMention {
+    #[serde(flatten)]
+    notification: NoteMentionNotificationDto,
+    author_person_id: String,
+    /// The author's key, for callers that leave out people the vault blocked.
+    #[serde(skip)]
+    pub author: PersonPublicKey,
+}
+
+/// Lists the mentions of the local person created at or after `since` that another person wrote,
+/// newest first, whether or not they were delivered.
+///
+/// The author is the person behind the newest replicated version of the block or comment, as the
+/// signed log names them. A mention the local person wrote is left out, since it tells them nothing new,
+/// and so is one no chain attributes. Muted pages and discussions are left out too.
+pub async fn list_recent_person_mentions(
+    pool: &SqlitePool,
+    since: &str,
+) -> Result<Vec<RecentPersonMention>, String> {
+    use ganbaru_sync::manifest::vault::notes::{BLOCKS_TABLE, COMMENTS_TABLE};
+    let local_person_id = crate::comments::current_local_person_id(pool).await?;
+    let rows = active_notification_rows(
+        pool,
+        &local_person_id,
+        NotificationSelection::PersonMentionsSince(since),
+    )
+    .await?;
+    let mut connection = pool
+        .acquire()
+        .await
+        .map_err(|e| format!("acquire notes mention author read: {e}"))?;
+    let mut mentions = Vec::new();
+    for row in rows {
+        if mentions.len() == MAX_RECENT_MENTIONS {
+            break;
+        }
+        if row.suppressed {
+            continue;
+        }
+        let table = if row.source_type == "comment" {
+            COMMENTS_TABLE
+        } else {
+            BLOCKS_TABLE
+        };
+        let author = ganbaru_sync::provenance::latest_version_person(
+            &mut connection,
+            &[(table, row.source_id.as_str())],
+        )
+        .await
+        .map_err(|e| format!("read notes mention author: {e}"))?;
+        let Some(author) = author else { continue };
+        let author_person_id = author.contact_id();
+        if author_person_id == local_person_id {
+            continue;
+        }
+        mentions.push(RecentPersonMention {
+            notification: NoteMentionNotificationDto::new(row),
+            author_person_id,
+            author,
+        });
+    }
+    Ok(mentions)
 }
 
 pub async fn mark_delivered(
@@ -498,11 +569,38 @@ async fn replace_source_candidates(
     Ok(())
 }
 
-async fn active_pending_notification_rows(
+/// Which mention notifications a listing admits.
+#[derive(Clone, Copy)]
+enum NotificationSelection<'a> {
+    /// Every kind still waiting for delivery, in delivery order.
+    Pending,
+    /// Person mentions created at or after this timestamp, delivered or not, newest first.
+    PersonMentionsSince(&'a str),
+}
+
+async fn active_notification_rows(
     pool: &SqlitePool,
+    local_person_id: &str,
+    selection: NotificationSelection<'_>,
 ) -> Result<Vec<NoteMentionNotificationRow>, String> {
-    let local_person_id = crate::comments::current_local_person_id(pool).await?;
-    sqlx::query_as::<_, NoteMentionNotificationRow>(
+    let (admitted, order, since) = match selection {
+        NotificationSelection::Pending => (
+            "notification.status = 'pending'",
+            "notification.trigger_at IS NULL DESC,
+                  notification.trigger_at ASC,
+                  notification.created_time ASC,
+                  notification.id ASC",
+            None,
+        ),
+        NotificationSelection::PersonMentionsSince(since) => (
+            "notification.kind = 'user_mention'
+           AND notification.status IN ('pending', 'delivered')
+           AND notification.created_time >= ?2",
+            "notification.created_time DESC, notification.id DESC",
+            Some(since),
+        ),
+    };
+    let mut query = sqlx::query_as::<_, NoteMentionNotificationRow>(sqlx::AssertSqlSafe(format!(
         "SELECT notification.*,
                 page.title AS page_title,
                 CASE
@@ -524,7 +622,7 @@ async fn active_pending_notification_rows(
          LEFT JOIN notes_page_notification_settings AS settings
            ON settings.page_id = notification.page_id
           AND settings.person_id = ?1
-         WHERE notification.status = 'pending'
+         WHERE {admitted}
            AND notification.suppressed_by_history_restore = 0
            AND (notification.kind <> 'user_mention' OR notification.target_id = ?1)
            AND page.in_trash = 0
@@ -575,15 +673,16 @@ async fn active_pending_notification_rows(
                    )
                )
            )
-         ORDER BY notification.trigger_at IS NULL DESC,
-                  notification.trigger_at ASC,
-                  notification.created_time ASC,
-                  notification.id ASC",
-    )
-    .bind(&local_person_id)
-    .fetch_all(pool)
-    .await
-    .map_err(|e| format!("list pending notes mention notifications: {e}"))
+         ORDER BY {order}",
+    )))
+    .bind(local_person_id);
+    if let Some(since) = since {
+        query = query.bind(since);
+    }
+    query
+        .fetch_all(pool)
+        .await
+        .map_err(|e| format!("list notes mention notifications: {e}"))
 }
 
 fn collect_rich_text_arrays<'a>(value: &'a Value, arrays: &mut Vec<&'a [Value]>) {

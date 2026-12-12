@@ -76,14 +76,18 @@ async fn handle<R: Runtime>(
             request_id,
             signature,
         } => {
-            requests::receive_request_for_coordinator(
+            let reply = requests::receive_request_for_coordinator(
                 app,
                 &recipient_card_nonce,
                 &requester_card,
                 &request_id,
                 &signature,
             )
-            .await
+            .await;
+            if matches!(reply, Ok(PeerReply::Received { .. })) {
+                crate::collaboration::emit_changed(app);
+            }
+            reply
         }
         ContactOperation::Status {
             request_id,

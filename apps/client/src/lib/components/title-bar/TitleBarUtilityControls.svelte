@@ -9,27 +9,34 @@
   import { formatShortcut } from "$lib/keyboard-shortcuts";
   import type { TitleBarControlId } from "$lib/stores/preference-options";
   import { cn } from "$lib/utils";
+  import TitleBarNotifications from "./TitleBarNotifications.svelte";
 
   let {
     showTheme,
     showPerformance,
+    showNotificationsControl,
     showSettings,
     themeIsDark,
     lockedByThemeEditor,
+    showNotifications = $bindable(),
     showOverflow = $bindable(),
     overflowControls,
     onToggleTheme,
     onTogglePerformance,
     onOpenSettings,
     onOpenHelp,
+    onNotificationsOpened,
     onActivateOverflow,
     onOverflowOpened,
   }: {
     showTheme: boolean;
     showPerformance: boolean;
+    /** Whether this window shows the notifications button, which only the main window has. */
+    showNotificationsControl: boolean;
     showSettings: boolean;
     themeIsDark: boolean;
     lockedByThemeEditor: boolean;
+    showNotifications: boolean;
     showOverflow: boolean;
     overflowControls: Array<{ id: TitleBarControlId; label: string; disabled: boolean }>;
     onToggleTheme: () => void;
@@ -37,6 +44,7 @@
     onOpenSettings: () => void;
     /** Temporary entry to replay the onboarding tour during development. */
     onOpenHelp: () => void;
+    onNotificationsOpened: () => void;
     onActivateOverflow: (id: TitleBarControlId) => void;
     onOverflowOpened: () => void;
   } = $props();
@@ -104,6 +112,14 @@
     >
       <CircleQuestionMark size={TITLE_BAR_ICON_SIZE} strokeWidth={TITLE_BAR_ICON_STROKE_WIDTH} />
     </button>
+
+    {#if showNotificationsControl}
+      <TitleBarNotifications
+        bind:open={showNotifications}
+        disabled={lockedByThemeEditor}
+        onOpened={onNotificationsOpened}
+      />
+    {/if}
 
     {#if showSettings}
       <button

@@ -20,6 +20,7 @@ Source paths, schema inventories, cache tuning, device test matrices, and delive
 | Localization | Partial | [Localization](localization.md) |
 | Workspace tabs | Partial | [Workspace tabs](workspace-tabs.md) |
 | Quick notes | Implemented | [Quick notes](quick-notes.md) |
+| Notifications | Implemented | [Notifications](notifications.md) |
 | Profile | Implemented | [Profile](profile.md) |
 | Contacts and invitations | Partial | [Contacts and invitations](collaboration/README.md) |
 

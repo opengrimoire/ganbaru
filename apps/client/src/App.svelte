@@ -16,8 +16,9 @@
   import type { WorkspacePaneScope } from "$lib/workspace-tabs/model";
   import { projectViewLocation } from "$lib/workspace-tabs/place-open";
   import { followNotesLinkHash, followNotesTarget } from "$lib/stores/notes-opener";
-  import { ensureContentView, placeOpenContext } from "$lib/stores/place-opener";
-  import { getChat, getChatStore, resetChatForVault, type ChatStore } from "$lib/stores/chat.svelte";
+  import { getChat, getChatStore, resetChatForVault } from "$lib/stores/chat.svelte";
+  import { openChatNotification, showProjectChat } from "$lib/stores/chat-opener";
+  import { getNotifications } from "$lib/stores/notifications.svelte";
   import { showChatNotification } from "$lib/api/chat/notifications";
   import { parseChatChangeNotification } from "$lib/chat/validation";
   import type { ChatBehaviorPreferences } from "$lib/chat/contracts";
@@ -207,43 +208,6 @@
     }),
   };
 
-  /**
-   * Show a project's Chat inside the project's own Chat view, adding that view when the project lacks one and the
-   * person may add it and `addView` allows it, so the tab stays on the project. `select` first changes the Chat stores
-   * of the pane the view shows in, which may be the other side of a split. A project without a Chat view here shows
-   * its Chat on its own.
-   */
-  async function showProjectChat(
-    projectId: string,
-    select: (store: ChatStore, scope: WorkspacePaneScope) => Promise<void>,
-    addView = true,
-  ): Promise<void> {
-    const viewId = addView
-      ? await ensureContentView(projectId, "chat")
-      : placeOpenContext().contentViewId(projectId, "chat");
-    const view = viewId ? projects.viewsForProject(projectId).find((entry) => entry.id === viewId) : undefined;
-    if (!view) {
-      const scope = workspaceTabs.navigationScope();
-      const store = chatIn(scope);
-      await store.ensureLoaded();
-      await select(store, scope);
-      workspaceTabs.navigateIn("chat", scope);
-      return;
-    }
-    const scope = workspaceTabs.navigationScope();
-    const store = chatIn(scope);
-    await store.ensureLoaded();
-    await select(store, scope);
-    const pane = projectsIn(scope);
-    await pane.selectProject(projectId);
-    pane.selectView(view);
-    workspaceTabs.navigateIn("projects", scope);
-  }
-
-  /** The Chat store a pane scope shows through. */
-  function chatIn(scope: WorkspacePaneScope): ChatStore {
-    return scope === "secondary" ? secondaryChat : chat;
-  }
   let unlistenCalendarNotificationOpen: UnlistenFn | null = null;
   let unlistenNotesNotificationOpen: UnlistenFn | null = null;
   let unlistenProjectTaskNotificationOpen: UnlistenFn | null = null;
@@ -392,6 +356,7 @@
     const invitations = getInvitations();
     invitations.start();
     getSharedScopes().start();
+    const stopNotifications = getNotifications().start();
     const claims = createNoticeClaimRunner({
       claim: claimInvitationNotices,
       show: (notice) => showCollaborationNotification({
@@ -427,6 +392,7 @@
       disposed = true;
       claims.dispose();
       invitationNoticeClaims = null;
+      stopNotifications();
       stopJoined();
       unsubscribeVault();
       for (const listener of [changes, openEvents]) {
@@ -1162,31 +1128,15 @@
     if (text) await showChatNotification({ ...text, playSound: true });
   }
 
-  /** Opens the reply thread, review queue, or message a Chat notification names, in its project's Chat view. */
-  async function openChatNotification(target: ChatNotificationTarget): Promise<void> {
-    const select = async (store: ChatStore): Promise<void> => {
-      if (target.kind === "assignment") await store.openReviewItem(target);
-      if (target.kind === "message") await store.openMessagePlace(target);
-    };
-    const projectId = target.kind === "reviewQueue" ? projects.selectedProjectId : target.projectId;
-    if (projectId) {
-      // The review queue only borrows the selected project, so it never adds a view to it.
-      await showProjectChat(projectId, select, target.kind !== "reviewQueue");
-      return;
-    }
-    const scope = workspaceTabs.navigationScope();
-    const store = chatIn(scope);
-    await store.ensureLoaded();
-    await select(store);
-    workspaceTabs.navigateIn("chat", scope);
-  }
-
   /** Rereads the review queue when a native Chat change may have moved work into or out of it. */
   function handleChatChangeForNotifications(payload: unknown): void {
     const change = parseChatChangeNotification(payload);
     chatNotifications?.handleChange(change.changedProjectionKeys);
     const keys = change.changedProjectionKeys;
-    if (keys.includes("organizational") || keys.includes("unknown")) chatNotices?.refresh();
+    if (keys.includes("organizational") || keys.includes("unknown")) {
+      chatNotices?.refresh();
+      getNotifications().refreshChat();
+    }
   }
 
   $effect(() => {

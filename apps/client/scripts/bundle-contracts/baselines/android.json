@@ -8,14 +8,14 @@
         "src/main-mobile.ts",
         "src/MobileApp.svelte"
       ],
-      "maxSourceModules": 180
+      "maxSourceModules": 184
     },
     {
       "name": "calendar",
       "roots": [
         "src/lib/components/calendar/CalendarView.svelte"
       ],
-      "maxSourceModules": 268
+      "maxSourceModules": 269
     },
     {
       "name": "projects",
@@ -23,14 +23,14 @@
         "src/lib/components/projects/ProjectsView.svelte",
         "src/lib/components/projects/list/ProjectListView.svelte"
       ],
-      "maxSourceModules": 384
+      "maxSourceModules": 385
     },
     {
       "name": "notes",
       "roots": [
         "src/lib/components/notes/NotesView.svelte"
       ],
-      "maxSourceModules": 536
+      "maxSourceModules": 537
     },
     {
       "name": "quick-notes",
@@ -55,7 +55,7 @@
       "maxSourceModules": 506
     }
   ],
-  "maxTotalSourceModules": 1829,
+  "maxTotalSourceModules": 1845,
   "requiredMobileModules": [
     "src/main.ts",
     "src/main-mobile.ts",

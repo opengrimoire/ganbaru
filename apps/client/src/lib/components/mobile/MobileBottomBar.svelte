@@ -5,6 +5,7 @@
 
 <script lang="ts">
   import type { Component } from "svelte";
+  import Bell from "@lucide/svelte/icons/bell";
   import Music from "@lucide/svelte/icons/eighth-notes";
   import RefreshCw from "@lucide/svelte/icons/refresh-cw";
   import RefreshCwOff from "@lucide/svelte/icons/refresh-cw-off";
@@ -19,8 +20,8 @@
   type SyncDevicesControlComponent = typeof import("$lib/components/sync/devices/SyncDevicesControl.svelte").default;
 
   /**
-   * The phone's icon bar along the bottom edge: the Calendar and Projects sections, the Sync panel that opens above
-   * it, and the Quick notes, Music, and Settings pages.
+   * The phone's icon bar along the bottom edge: the Calendar and Projects sections, the Quick notes, Music,
+   * and Settings pages, and the Sync and notifications panels that open above it.
    */
   let {
     current,
@@ -28,7 +29,10 @@
     SyncDevicesControlSurface,
     pagesDisabled,
     musicVisible,
+    unreadNotifications,
+    notificationsOpen,
     onSelect,
+    onToggleNotifications,
     onSyncOpened,
   }: {
     /** The destination on screen, which the bar marks. */
@@ -36,10 +40,15 @@
     /** Whether the bar shows; the keyboard hides it while its panels stay mounted. */
     visible: boolean;
     SyncDevicesControlSurface: SyncDevicesControlComponent;
-    /** Whether the Quick notes and Music pages wait for the database. */
+    /** Whether the Quick notes and Music pages and the notifications wait for the database. */
     pagesDisabled: boolean;
     musicVisible: boolean;
+    /** How many notifications are unread. */
+    unreadNotifications: number;
+    notificationsOpen: boolean;
     onSelect: (destination: MobileBarDestination) => void;
+    /** Opens the notifications list above `anchor`, or closes it. */
+    onToggleNotifications: (anchor: HTMLElement) => void;
     /** Called when the Sync panel opens, so other panels can close. */
     onSyncOpened: () => void;
   } = $props();
@@ -67,7 +76,7 @@
 
 <!-- An open panel takes the mark from the destination behind it, since it is what the person sees. -->
 {#snippet destination(target: MobileBarDestination, label: string, Icon: Component<{ size?: number; strokeWidth?: number }>, disabled = false)}
-  {@const selected = current === target && !syncOpen}
+  {@const selected = current === target && !syncOpen && !notificationsOpen}
   <button
     type="button"
     class={cn(itemClass, selected ? "text-foreground" : "text-muted-foreground")}
@@ -117,6 +126,23 @@
           style="background-color: var(--cal-bg);"
           aria-hidden="true"
         />
+      {/if}
+    </span>
+  </button>
+  <button
+    type="button"
+    class={cn(itemClass, notificationsOpen ? "text-foreground" : "text-muted-foreground")}
+    aria-label={t("notifications.open", unreadNotifications)}
+    aria-haspopup="dialog"
+    aria-expanded={notificationsOpen}
+    disabled={pagesDisabled}
+    onclick={(event) => onToggleNotifications(event.currentTarget)}
+    data-mobile-notifications-trigger
+  >
+    <span class={cn(indicatorClass, notificationsOpen ? "bg-accent" : "group-active:bg-accent/60")}>
+      <Bell size={ICON_SIZE} strokeWidth={notificationsOpen ? 2 : 1.7} aria-hidden="true" />
+      {#if unreadNotifications > 0}
+        <span class="absolute top-2 right-2 size-2 rounded-full bg-primary" aria-hidden="true"></span>
       {/if}
     </span>
   </button>

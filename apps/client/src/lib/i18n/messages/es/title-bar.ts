@@ -81,6 +81,7 @@ export const titleBar = {
     music: "Música",
     theme: "Cambio de tema",
     performance: "Diagnóstico",
+    notifications: "Notificaciones",
     settings: "Ajustes",
     compactTabs: "Pestañas compactas",
     more: "Más controles",

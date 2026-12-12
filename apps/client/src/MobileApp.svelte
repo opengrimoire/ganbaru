@@ -4,6 +4,7 @@
   import { notesHeldEditNotice, reportNotesHeldEditFailure } from "$lib/stores/notes/held-edit-notice.svelte";
   import MobileTopBar, { type MobileSearchFieldComponent } from "$lib/components/mobile/MobileTopBar.svelte";
   import MobileBottomBar, { type MobileBarDestination } from "$lib/components/mobile/MobileBottomBar.svelte";
+  import MobileNotifications from "$lib/components/mobile/MobileNotifications.svelte";
   import MobilePomodoroMenu from "$lib/components/mobile/MobilePomodoroMenu.svelte";
   import MobilePomodoroTrigger from "$lib/components/mobile/MobilePomodoroTrigger.svelte";
   import ConfirmDialog from "$lib/components/ui/ConfirmDialog.svelte";
@@ -54,6 +55,8 @@
   type NotesComponent = typeof import("$lib/components/notes/NotesView.svelte").default;
   type ChatComponent = typeof import("$lib/components/chat/ChatWorkspace.svelte").default;
   type QuickNotesComponent = typeof import("$lib/components/quick-notes/QuickNotesPanel.svelte").default;
+  type NotificationsPanelComponent = typeof import("$lib/components/notifications/NotificationsPanel.svelte").default;
+  type NotificationsStore = ReturnType<typeof import("$lib/stores/notifications.svelte").getNotifications>;
   type SettingsComponent = typeof import("$lib/components/settings/SettingsModal.svelte").default;
   type MusicComponent = typeof import("$lib/components/music/MusicPanel.svelte").default;
   type MusicPlaybackHostComponent = typeof import("$lib/components/music/MusicPlaybackHost.svelte").default;
@@ -67,7 +70,7 @@
   type ProjectsStore = ReturnType<typeof import("$lib/stores/projects.svelte").getProjects>;
   type NotesStore = ReturnType<typeof import("$lib/stores/notes.svelte").getNotes>;
   type QuickNotesTrashPurgeRuntime = import("$lib/quick-notes/trash-purge-runtime").QuickNotesTrashPurgeRuntime;
-  type DeferredSurface = Exclude<View, "calendar"> | "settings" | "quickNotes" | "music";
+  type DeferredSurface = Exclude<View, "calendar"> | "settings" | "quickNotes" | "music" | "notifications";
   /** A page the bar opens above itself, over the section, which stays mounted behind it. */
   type MobilePage = "quickNotes" | "music" | "settings";
   interface CalendarNotificationScheduler {
@@ -113,6 +116,8 @@
 
   /** The Calendar Pomodoro square the open Pomodoro menu sits beside, or null while the menu is closed. */
   let pomodoroAnchor = $state<HTMLElement | null>(null);
+  /** The bar button the open notifications list rests on, or null while the list is closed. */
+  let notificationsAnchor = $state<HTMLElement | null>(null);
   /** The bar's section: the Calendar on its own, or Projects with the tab workspace. */
   let section = $state<MobileSection>("calendar");
   let page = $state<MobilePage | null>(null);
@@ -132,6 +137,8 @@
   let MusicSoundscapeCoordinatorSurface = $state<MusicSoundscapeCoordinatorComponent | null>(null);
   let musicPanelMounted = $state(false);
   let PomodoroMenuSurface = $state<PomodoroMenuComponent | null>(null);
+  let NotificationsPanelSurface = $state<NotificationsPanelComponent | null>(null);
+  let notificationsStore = $state.raw<NotificationsStore | null>(null);
   let SyncDevicesControlSurface = $state<SyncDevicesControlComponent | null>(null);
   let notesStore = $state.raw<NotesStore | null>(null);
   let notesSurfaceMounted = $state(false);
@@ -141,7 +148,9 @@
   let deferredPreparationStarted = false;
   let mobileAppDisposed = false;
   let stopMusicPreload = (): void => undefined;
+  let stopNotifications = (): void => undefined;
   let removePomodoroBackLayer = (): void => undefined;
+  let removeNotificationsBackLayer = (): void => undefined;
   let removePageBackLayer = (): void => undefined;
   let calendarNotificationScheduler = $state.raw<CalendarNotificationScheduler | null>(null);
   let calendarNotificationSchedulerLoad: Promise<void> | null = null;
@@ -277,7 +286,7 @@
    */
   async function openTabs(): Promise<void> {
     if (tabSwitcher !== "closed") return;
-    closePomodoro();
+    closeFloatingPanels();
     tabSwitcher = "opening";
     try {
       const [surface] = await Promise.all([
@@ -449,6 +458,7 @@
     if (surface === "chat") return ChatSurface !== null;
     if (surface === "settings") return SettingsSurface !== null;
     if (surface === "quickNotes") return QuickNotesSurface !== null;
+    if (surface === "notifications") return NotificationsPanelSurface !== null;
     return MusicSurface !== null && MusicPlaybackHostSurface !== null;
   }
 
@@ -542,6 +552,17 @@
       });
       return;
     }
+    if (surface === "notifications") {
+      const [storeModule, module] = await Promise.all([
+        import("$lib/stores/notifications.svelte"),
+        import("$lib/components/notifications/NotificationsPanel.svelte"),
+      ]);
+      if (mobileAppDisposed) return;
+      notificationsStore = storeModule.getNotifications();
+      NotificationsPanelSurface = module.default;
+      stopNotifications = notificationsStore.start();
+      return;
+    }
     const [panelModule, playbackHostModule, preloadModule, soundscapeModule] = await Promise.all([
       import("$lib/components/music/MusicPanel.svelte"),
       import("$lib/components/music/MusicPlaybackHost.svelte"),
@@ -588,6 +609,7 @@
     const batches: readonly (readonly DeferredSurface[])[] = [
       ["projects"],
       ["settings"],
+      ["notifications"],
       ["quickNotes"],
       ["notes"],
       ["chat"],
@@ -702,9 +724,34 @@
       closePomodoro();
       return;
     }
+    closeNotifications();
     pomodoroAnchor = anchor;
     removePomodoroBackLayer();
     removePomodoroBackLayer = mobileBackStack.activate({ handle: closePomodoro });
+  }
+
+  function closeNotifications(): void {
+    removeNotificationsBackLayer();
+    removeNotificationsBackLayer = () => undefined;
+    notificationsAnchor = null;
+  }
+
+  /** Opens the notifications list above `anchor`, or closes it when it already shows. */
+  function toggleNotifications(anchor: HTMLElement): void {
+    if (notificationsAnchor) {
+      closeNotifications();
+      return;
+    }
+    closePomodoro();
+    notificationsAnchor = anchor;
+    void prepareDeferredSurface("notifications");
+    removeNotificationsBackLayer = mobileBackStack.activate({ handle: closeNotifications });
+  }
+
+  /** Closes the panels that float over the shell, before something else takes the screen. */
+  function closeFloatingPanels(): void {
+    closePomodoro();
+    closeNotifications();
   }
 
   /** Closes the open page, and the Settings request with it, so the section behind shows again. */
@@ -721,7 +768,7 @@
     if (page === target) return;
     if (target !== "settings" && !backendReady) return;
     if (target === "music" && !musicAvailable) return;
-    closePomodoro();
+    closeFloatingPanels();
     tabSwitcher = "closed";
     closePage();
     page = target;
@@ -731,7 +778,7 @@
 
   /** Shows a section of the bar, closing any page or tab switcher above it. */
   function showSection(target: MobileSection): void {
-    closePomodoro();
+    closeFloatingPanels();
     tabSwitcher = "closed";
     closePage();
     section = target;
@@ -758,7 +805,7 @@
 
   // Temporary entry to replay the onboarding tour during development; system back leaves it like any other layer.
   function openOnboardingReplay(): void {
-    closePomodoro();
+    closeFloatingPanels();
     tabSwitcher = "closed";
     closePage();
     onboardingReplay.open();
@@ -868,7 +915,9 @@
       window.removeEventListener("ganbaru:inspect-music-assignment", handleMusicAssignmentInspection);
       document.removeEventListener("visibilitychange", handleVisibilityChange);
       window.removeEventListener("focus", resumeLifecycleSchedulers);
+      stopNotifications();
       removePomodoroBackLayer();
+      removeNotificationsBackLayer();
       removePageBackLayer();
       detachPersistenceLifecycle();
       stopMusicPreload();
@@ -1082,10 +1131,22 @@
         pagesDisabled={!backendReady}
         musicVisible={musicAvailable}
         onSelect={selectBarDestination}
-        onSyncOpened={closePomodoro}
+        unreadNotifications={notificationsStore?.unread ?? 0}
+        notificationsOpen={notificationsAnchor !== null}
+        onToggleNotifications={toggleNotifications}
+        onSyncOpened={closeFloatingPanels}
       />
       {#if pomodoroAnchor}
         <MobilePomodoroMenu anchor={pomodoroAnchor} {PomodoroMenuSurface} onClose={closePomodoro} />
+      {/if}
+      {#if notificationsAnchor}
+        <MobileNotifications
+          anchor={notificationsAnchor}
+          {NotificationsPanelSurface}
+          failure={deferredLoadErrors.notifications?.message ?? null}
+          onRetry={() => retryDeferredSurface("notifications")}
+          onClose={closeNotifications}
+        />
       {/if}
     </div>
   {/if}

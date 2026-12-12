@@ -157,6 +157,7 @@ export const TITLE_BAR_CONTROL_IDS = [
   "music",
   "theme",
   "performance",
+  "notifications",
   "settings",
   "compactTabs",
 ] as const;
@@ -169,6 +170,7 @@ export const DEFAULT_TITLE_BAR_VISIBILITY: TitleBarVisibility = Object.freeze({
   music: true,
   theme: true,
   performance: false,
+  notifications: true,
   settings: true,
   compactTabs: false,
 });

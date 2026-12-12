@@ -44,7 +44,7 @@ apps/
       main-desktop.ts, main-mobile.ts, main.ts: platform bootstraps and virtual entry selector
       lib/: shared frontend code
         api/: typed wrappers around Tauri commands, split by domain (Chat and Notes have several clients)
-        components/: Svelte components grouped by feature (calendar, chat, collections, contacts, diagnostics, icon-picker, invitations, mobile, music, notes, pomodoro, projects, quick-notes, settings, sharing, sync, themes, title-bar, vault, and others), with subfolders that mirror lib/ domains (for example calendar/grid/, chat/timeline/, notes/blocks/, projects/list/); ui/ holds handwritten shared primitives
+        components/: Svelte components grouped by feature (calendar, chat, collections, contacts, diagnostics, icon-picker, invitations, mobile, music, notes, notifications, pomodoro, projects, quick-notes, settings, sharing, sync, themes, title-bar, vault, and others), with subfolders that mirror lib/ domains (for example calendar/grid/, chat/timeline/, notes/blocks/, projects/list/); ui/ holds handwritten shared primitives
         benchmark/: benchmark runner, samplers, output, and scenarios
         build/: build-time CSS transforms used by the Vite config
         calendar/: shared Calendar logic, types, recurrence rules, navigation helpers, and iCalendar parser/serializer
@@ -56,6 +56,7 @@ apps/
         i18n/: typed localization catalogs, locale resolution, and formatters
         music/: frontend music source and playback helpers
         notes/: Notes contracts, validation, editor operations, databases, and tree helpers
+        notifications/: what the notifications list holds, its read state, and the places its rows open
         pomodoro/: Focus command contracts, native projections, and presentation helpers
         profile/, projects/, quick-notes/: domain logic for those features
         scheduling/: lifecycle and notification schedulers

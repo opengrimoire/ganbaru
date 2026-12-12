@@ -1,0 +1,41 @@
+# Notifications
+
+Status: Implemented in source. Delivery between people and devices shares the pending physical acceptance of [sync](../data/sync.md) and [collaboration](collaboration/README.md).
+
+The notifications button gathers what waits for the person in one place, so an invitation or a mention missed as a system notification is still found later. It sits in the title bar on desktop and in the bottom bar on Android, with a dot while something is unread. The title bar button can be hidden like the other title bar controls, and only the window the app starts with has it.
+
+## The list
+
+- Each row is one short line that says what happened, with who or where under it and how long ago.
+- Unread rows come first, then newest first.
+- Selecting a row marks it as read, closes the list, and opens the place where the person acts on it. Read all marks every row as read without opening anything.
+- Reading never resolves anything. A row leaves the list when what it names is settled: the invitation is answered, the conflict is resolved, the update is installed. Mentions and messages leave after seven days.
+- Read state belongs to each device and vault. It does not sync.
+- A source that cannot be read shows an error with a retry under the rows of the other sources.
+
+## What is listed
+
+| Kind | Opens |
+| --- | --- |
+| Invitations received | Settings > Contacts > Invitations |
+| People waiting for approval to join, and offers to take over a shared space (desktop) | Settings > Contacts > Invitations |
+| Contact requests received | Settings > Contacts |
+| Chat mentions and direct messages from other people | The message |
+| Agent work that needs an answer or a review | The reply thread, or the review queue |
+| Mentions of the person in Notes | The block |
+| Sync conflicts, late changes, contested authority, and a recovery kit not saved yet | Settings > Data |
+| A failed automatic backup | Settings > Data |
+| A new version of the app | Settings > About |
+
+Linux, Windows, and Android list the same kinds, except the ones only the desktop that shares a space can act on. On Android the app update is listed only in the directly installed release APK, since other builds cannot install it.
+
+## What is not listed
+
+A kind belongs here only when it is rare, still matters hours later, and has a place where the person acts on it. These do not qualify:
+
+- Calendar event, task, Quick note, and Notes date reminders, which repeat all day and lose their meaning once their time passes.
+- Focus phase changes, Music, and distraction usage limits, which describe the current moment and show where they happen.
+- Sync progress, unreachable devices, and devices on another version, which the devices control shows.
+- Provider CLI updates, which arrive almost daily and have the updates indicator in the title bar.
+
+System notifications are separate: their own settings decide whether they show, and turning one off does not remove its kind from this list. Android shows no system notification for Chat and Notes mentions, so there the list is the only place that gathers them.

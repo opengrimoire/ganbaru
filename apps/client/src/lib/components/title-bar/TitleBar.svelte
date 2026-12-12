@@ -80,6 +80,7 @@
   let showTitleBarMenu = $state(false);
   let showTabContextMenu = $state(false);
   let showUtilityOverflowMenu = $state(false);
+  let showNotifications = $state(false);
   let titleBarMenuStyle = $state("");
   let tabContextMenuStyle = $state("");
   let tabContextId = $state<string | null>(null);
@@ -99,6 +100,7 @@
 
   function togglePerfMenu() {
     showPerfMenu = !showPerfMenu;
+    showNotifications = false;
     showPomodoroMenu = false;
     showUtilityOverflowMenu = false;
     showQuickNotes = false;
@@ -107,6 +109,7 @@
 
   function toggleTheme() {
     if (lockedByThemeEditor) return;
+    showNotifications = false;
     showPomodoroMenu = false;
     showUtilityOverflowMenu = false;
     showQuickNotes = false;
@@ -129,6 +132,7 @@
       tabContextMenu: showTabContextMenu,
       utilityOverflow: showUtilityOverflowMenu,
       themeQuickSwitcher: showThemeQuickSwitcher,
+      notifications: showNotifications,
       settings: settingsLauncher.isOpen,
     };
   }
@@ -159,6 +163,7 @@
     if (pendingQuickNotesOpen === request) pendingQuickNotesOpen = null;
     if (!applies) return;
     showQuickNotes = true;
+    showNotifications = false;
     showMusicPanel = false;
     showPomodoroMenu = false;
     showPerfMenu = false;
@@ -183,6 +188,7 @@
 
   function openMusicPanel(): void {
     showMusicPanel = true;
+    showNotifications = false;
     showQuickNotes = false;
     showPomodoroMenu = false;
     showPerfMenu = false;
@@ -239,6 +245,7 @@
   function openThemeQuickSwitcher() {
     if (lockedByThemeEditor) return;
     if (!perfPinned) showPerfMenu = false;
+    showNotifications = false;
     settingsLauncher.close();
     showPomodoroMenu = false;
     showTitleBarMenu = false;
@@ -249,6 +256,7 @@
   }
 
   function openSettings(section?: SectionId) {
+    showNotifications = false;
     showPomodoroMenu = false;
     showUtilityOverflowMenu = false;
     showQuickNotes = false;
@@ -265,6 +273,7 @@
 
   function activateOverflowControl(id: TitleBarControlId) {
     if (overflowControlDisabled(id)) return;
+    showNotifications = false;
     showPomodoroMenu = false;
     showUtilityOverflowMenu = false;
     if (id === "theme") {
@@ -360,6 +369,7 @@
     { id: "music", label: () => t("titleBar.control.music") },
     { id: "theme", label: () => t("titleBar.control.theme") },
     { id: "performance", label: () => t("titleBar.control.performance") },
+    { id: "notifications", label: () => t("titleBar.control.notifications") },
     { id: "settings", label: () => t("titleBar.control.settings") },
   ];
 
@@ -368,6 +378,7 @@
   const MENU_EDGE_GAP = 8;
   const themeEditorLockedControlIds = new Set<TitleBarControlId>([
     "theme",
+    "notifications",
     "settings",
   ]);
   const TITLE_BAR_ICON_COLOR_CLASS = "text-foreground/68 dark:text-white/76";
@@ -411,6 +422,11 @@
       return;
     }
 
+    if (showNotifications && e.key === "Escape") {
+      showNotifications = false;
+      return;
+    }
+
     if (showTabContextMenu && e.key === "Escape") {
       showTabContextMenu = false;
       tabContextId = null;
@@ -434,6 +450,7 @@
   function openTitleBarMenu(e: MouseEvent) {
     e.preventDefault();
     e.stopPropagation();
+    showNotifications = false;
     showPomodoroMenu = false;
     showQuickNotes = false;
     showMusicPanel = false;
@@ -457,6 +474,7 @@
   function openTabContextMenu(e: MouseEvent, tabId: string) {
     e.preventDefault();
     e.stopPropagation();
+    showNotifications = false;
     showPomodoroMenu = false;
     showQuickNotes = false;
     showMusicPanel = false;
@@ -594,6 +612,7 @@
       musicPanelOpen={showMusicPanel}
       bind:showMenu={showPomodoroMenu}
       onMenuOpened={() => {
+        showNotifications = false;
         showPerfMenu = false;
         showTitleBarMenu = false;
         showUtilityOverflowMenu = false;
@@ -607,9 +626,11 @@
     <TitleBarUtilityControls
       showTheme={titleBarControlVisible("theme")}
       showPerformance={titleBarControlVisible("performance")}
+      showNotificationsControl={isHostWindow && titleBarControlVisible("notifications")}
       showSettings={titleBarControlVisible("settings")}
       themeIsDark={theme.isDark}
       {lockedByThemeEditor}
+      bind:showNotifications
       bind:showOverflow={showUtilityOverflowMenu}
       overflowControls={overflowActionControls.map((control) => ({
         id: control.id,
@@ -620,8 +641,17 @@
       onTogglePerformance={togglePerfMenu}
       onOpenSettings={() => openSettings()}
       onOpenHelp={() => onboardingReplay.open()}
+      onNotificationsOpened={() => {
+        showPomodoroMenu = false;
+        showPerfMenu = false;
+        showTitleBarMenu = false;
+        showUtilityOverflowMenu = false;
+        showQuickNotes = false;
+        showMusicPanel = false;
+      }}
       onActivateOverflow={activateOverflowControl}
       onOverflowOpened={() => {
+        showNotifications = false;
         showPomodoroMenu = false;
         showPerfMenu = false;
         showQuickNotes = false;
@@ -661,7 +691,7 @@
   splitMenu={contextSplitMenu}
   bind:showTitleBarMenu
   {titleBarMenuStyle}
-  controls={titleBarControls.map((control) => ({
+  controls={titleBarControls.filter((control) => isHostWindow || control.id !== "notifications").map((control) => ({
     id: control.id,
     label: control.label(),
   }))}

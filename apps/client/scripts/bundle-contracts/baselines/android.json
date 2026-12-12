@@ -8,7 +8,7 @@
         "src/main-mobile.ts",
         "src/MobileApp.svelte"
       ],
-      "maxSourceModules": 179
+      "maxSourceModules": 180
     },
     {
       "name": "calendar",
@@ -55,7 +55,7 @@
       "maxSourceModules": 506
     }
   ],
-  "maxTotalSourceModules": 1824,
+  "maxTotalSourceModules": 1825,
   "requiredMobileModules": [
     "src/main.ts",
     "src/main-mobile.ts",

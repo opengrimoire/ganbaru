@@ -1,6 +1,6 @@
 //! Small images of what the Android app shows on screen, which its tab switcher previews tabs with.
 //!
-//! The image goes back to the page that asked and is kept nowhere else.
+//! The image goes only to the page that asked, which keeps it in its own storage for a limited time.
 
 use serde::Deserialize;
 

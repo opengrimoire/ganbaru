@@ -306,7 +306,7 @@
 
   $effect(() => {
     const open = workspaceTabs.tabs.map((tab) => tab.id);
-    untrack(() => tabPreviews.retain(open));
+    untrack(() => void tabPreviews.follow(open));
   });
 
   /** Loads the address field once the database is ready, since it reads the Projects, Notes, and Chat stores. */

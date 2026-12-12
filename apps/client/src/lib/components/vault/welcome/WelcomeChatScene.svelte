@@ -617,8 +617,9 @@
   .thread-composer { display: flex; flex: 0 0 auto; justify-content: center; padding: 0.5rem 0.5rem 0.75rem; }
   .thread-separator { position: absolute; top: 0; bottom: 0; left: 0; z-index: 1; width: 1px; background: var(--border); }
 
-  /* The phone thread sheet and its grabber, as the bottom sheet draws them. */
-  .thread-sheet { position: absolute; inset-inline: 0; bottom: 0; display: flex; flex-direction: column; overflow: clip; background: var(--cal-bg); box-shadow: var(--floating-shadow); }
+  /* The phone thread sheet and its grabber, as the bottom sheet draws them. Its own compositor layer keeps Android WebView
+     from painting the backdrop twice behind it, which would leave a darker band above the sheet. */
+  .thread-sheet { position: absolute; inset-inline: 0; bottom: 0; display: flex; flex-direction: column; overflow: clip; background: var(--cal-bg); box-shadow: var(--floating-shadow); will-change: opacity; }
   .sheet-handle { display: flex; flex: 0 0 auto; flex-direction: column; align-items: center; gap: 0.6rem; padding-block: 0.75rem 0.5625rem; }
   .sheet-grabber { width: 2.25rem; height: 2px; border-radius: 9999px; background: var(--foreground); }
   .sheet-title { color: var(--foreground); font-size: calc(0.875rem * var(--type-scale)); font-weight: 500; line-height: 1; }

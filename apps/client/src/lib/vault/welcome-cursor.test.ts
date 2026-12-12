@@ -290,6 +290,8 @@ describe("welcome touch", () => {
     expect(half.fill).toBeGreaterThan(resting.fill);
     expect(held.ring).toBeGreaterThan(resting.ring);
     expect(held.ringWidth).toBeGreaterThan(resting.ringWidth);
+    expect(held.edge).toBeGreaterThan(resting.edge);
+    expect(held.edgeWidth).toBeGreaterThan(resting.edgeWidth);
     expect(held.scale).toBeGreaterThan(0.75);
   });
 

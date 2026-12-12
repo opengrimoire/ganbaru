@@ -20,8 +20,9 @@
    *
    * As a mouse pointer, a held button shows as a ring under a slightly smaller pointer, and it keeps the system's black
    * arrow with a white edge in every theme, as the real one does. As a phone's touch, it is a fingertip's soft circle
-   * centered on its place, in the theme's foreground, that presses deeper while it is held. A finger that swipes
-   * content moves with the content's element while it holds it, kept within the drawing, and stays where it lets go.
+   * centered on its place, in the theme's foreground with an edge in its background, so it shows over surfaces of either
+   * color, that presses deeper while it is held. A finger that swipes content moves with the content's element while it
+   * holds it, kept within the drawing, and stays where it lets go.
    */
   let {
     script,
@@ -143,7 +144,7 @@
       style:opacity={frame.shown < 1 ? frame.shown : undefined}
       style:transform={`scale(${touch.scale})`}
       style:background-color={`color-mix(in srgb, var(--foreground) ${touch.fill * 100}%, transparent)`}
-      style:box-shadow={`0 0 0 ${touch.ringWidth}px color-mix(in srgb, var(--foreground) ${touch.ring * 100}%, transparent)`}
+      style:box-shadow={`0 0 0 ${touch.ringWidth}px color-mix(in srgb, var(--foreground) ${touch.ring * 100}%, transparent), 0 0 0 ${touch.ringWidth + touch.edgeWidth}px color-mix(in srgb, var(--background) ${touch.edge * 100}%, transparent)`}
     ></span>
   {:else if position && frame.shown > 0}
     {#if frame.pressed > 0}

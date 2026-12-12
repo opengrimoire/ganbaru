@@ -105,22 +105,29 @@ export type WelcomeCursorKind = "pointer" | "touch";
 /** The fingertip circle's drawn diameter in logical pixels. */
 export const WELCOME_TOUCH_SIZE_PX = 24;
 
-/** How the fingertip circle draws at one moment: its scale, and its fill and ring as fractions of the foreground. */
+/**
+ * How the fingertip circle draws at one moment: its scale, its fill and ring as fractions of the foreground, and the edge
+ * around the ring as a fraction of the background.
+ */
 export interface WelcomeTouchLook {
   scale: number;
   fill: number;
   ring: number;
   /** The ring's width in logical pixels. */
   ringWidth: number;
+  edge: number;
+  /** The edge's width in logical pixels, outside the ring. */
+  edgeWidth: number;
 }
 
 /**
  * How the fingertip circle draws while it is held `pressed`, from 0 to 1: a press reads as the finger pressing deeper,
- * so the circle shrinks a little while its fill darkens and its ring strengthens.
+ * so the circle shrinks a little while its fill darkens and its ring strengthens. The edge takes the background's color,
+ * which outlines the circle over a primary control, such as a + button, whose fill is the foreground's own color.
  */
 export function welcomeTouchLook(pressed: number): WelcomeTouchLook {
   const amount = Math.min(1, Math.max(0, pressed));
-  return { scale: 1 - 0.16 * amount, fill: 0.14 + 0.24 * amount, ring: 0.3 + 0.3 * amount, ringWidth: 1.5 + amount };
+  return { scale: 1 - 0.16 * amount, fill: 0.14 + 0.24 * amount, ring: 0.3 + 0.3 * amount, ringWidth: 1.5 + amount, edge: 0.45 + 0.3 * amount, edgeWidth: 1.5 + 0.5 * amount };
 }
 
 /** How long the pointer takes to reach the next place by default. */

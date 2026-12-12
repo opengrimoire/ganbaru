@@ -70,6 +70,7 @@ import {
   taskListColumnWidthsPreferenceValue,
   type ProjectTaskListColumnWidths,
 } from "$lib/projects/list/view";
+import { nextAutomaticColor } from "$lib/projects/automatic-color";
 import { normalizeProjectName } from "$lib/projects/text";
 import { mergeReorderedSubset } from "$lib/utils/sidebar-order";
 import { adjacentPlacement, compareProjectOrder, provisionalOrderKeys } from "$lib/projects/order";
@@ -297,16 +298,22 @@ export function createProjectStoreActions(context: ProjectStoreActionContext) {
     invalidateAssetUrl("project-icon", previousPath);
   }
 
+  /** The color a new group or project starts with: the one the sidebar uses least. */
+  function automaticColor(): EventColor {
+    const { groups, projects } = readSnapshot();
+    return nextAutomaticColor([...groups, ...projects].map((place) => place.color));
+  }
+
   /** Create a project group. Returns its id, or `undefined` when the name is blank. */
-  async function addGroup(name: string, icon: string = DEFAULT_PROJECT_GROUP_ICON): Promise<string | undefined> {
+  async function addGroup(name: string, color: EventColor | null = automaticColor()): Promise<string | undefined> {
     const displayName = normalizeProjectName(name);
     if (!displayName) return;
     const id = crypto.randomUUID();
     await commitMutation(`group:${id}`, () => createProjectGroup({
       id,
       name: displayName,
-      icon,
-      color: null,
+      icon: DEFAULT_PROJECT_GROUP_ICON,
+      color,
     }));
     return id;
   }
@@ -385,7 +392,11 @@ export function createProjectStoreActions(context: ProjectStoreActionContext) {
    * Create a project in a group, or outside every group when `groupId` is `null`, and return its id, which the calling
    * pane selects; an empty name creates nothing.
    */
-  async function addProject(groupId: string | null, name: string, icon: string = DEFAULT_PROJECT_ICON): Promise<string | undefined> {
+  async function addProject(
+    groupId: string | null,
+    name: string,
+    color: EventColor | null = automaticColor(),
+  ): Promise<string | undefined> {
     const displayName = normalizeProjectName(name);
     if (!displayName) return;
     const project: ProjectCreate = {
@@ -393,7 +404,8 @@ export function createProjectStoreActions(context: ProjectStoreActionContext) {
       id: crypto.randomUUID(),
       groupId,
       name: displayName,
-      icon,
+      icon: DEFAULT_PROJECT_ICON,
+      color,
     };
     await commitMutation(`project:${project.id}`, () => createProjectBackend(project));
     return project.id;
@@ -458,12 +470,6 @@ export function createProjectStoreActions(context: ProjectStoreActionContext) {
     if (status === expected) return;
     await commitMutation(`project:${project.id}`, () =>
       setProjectLifecycle({ projectId: project.id, expected, next: status }));
-  }
-
-  /** Sets the color new events in a project start with. */
-  async function setProjectColor(project: Project, color: EventColor): Promise<void> {
-    if (color === project.color) return;
-    await updateProject(projectUpdatePayload(project, { color }));
   }
 
   async function addSection(projectId: string, name: string): Promise<void> {
@@ -1166,7 +1172,6 @@ export function createProjectStoreActions(context: ProjectStoreActionContext) {
     renameProject,
     moveProjectToGroup,
     setProjectStatus,
-    setProjectColor,
     addSection,
     updateSection,
     hideSection,

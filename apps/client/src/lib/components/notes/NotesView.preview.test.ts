@@ -391,8 +391,11 @@ describe("Notes preview ownership", () => {
     const { notes, other } = await setup();
     notes.explorerCollapsed = false;
     await tick();
+    // Named by their written label, without the initials an avatar draws before it.
+    const label = (button: HTMLElement): string => [...button.childNodes].map((node) =>
+      node instanceof Element && node.matches(".picture-avatar") ? "" : node instanceof HTMLElement ? label(node) : node.textContent).join("").trim();
     const namedButton = (name: string) => [...document.querySelectorAll<HTMLButtonElement>("button")]
-      .find((button) => button.textContent?.trim() === name);
+      .find((button) => label(button) === name);
     namedButton("Group")!.click();
     await vi.waitFor(() => expect(namedButton("Other group")).toBeDefined());
     namedButton("Other group")!.click();

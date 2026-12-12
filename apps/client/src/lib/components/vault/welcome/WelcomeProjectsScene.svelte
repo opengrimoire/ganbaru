@@ -37,9 +37,7 @@
   import Ellipsis from "@lucide/svelte/icons/ellipsis";
   import Repeat from "@lucide/svelte/icons/repeat";
   import Users from "@lucide/svelte/icons/users";
-  import Feather from "@lucide/svelte/icons/feather";
   import FolderPlus from "@lucide/svelte/icons/folder-plus";
-  import Heart from "@lucide/svelte/icons/heart";
   import Layers from "@lucide/svelte/icons/layers";
   import List from "@lucide/svelte/icons/list";
   import ListFilter from "@lucide/svelte/icons/list-filter";
@@ -71,6 +69,9 @@
   import PriorityFlagIcon from "$lib/components/projects/PriorityFlagIcon.svelte";
   import ProjectStatusBadge from "$lib/components/projects/ProjectStatusBadge.svelte";
   import { projectListColumnKind } from "$lib/components/projects/list/property-kinds";
+  import ProjectAvatar from "$lib/components/projects/ProjectAvatar.svelte";
+  import { COMPACT_IDENTITY_AVATAR_SIZE } from "$lib/icon-sizing";
+  import { WELCOME_PLACE_COLORS } from "$lib/vault/welcome-places";
   import WorkspaceBreadcrumbTerminalIcon from "$lib/components/ui/WorkspaceBreadcrumbTerminalIcon.svelte";
   import WelcomeFilmEventPanel from "$lib/components/vault/welcome/WelcomeFilmEventPanel.svelte";
   import WelcomeCaret from "$lib/components/vault/welcome/WelcomeCaret.svelte";
@@ -102,7 +103,6 @@
   import { BUILD_PLATFORM_PROFILE, platformHasCapability } from "$lib/platform";
   import { COUNT_PRESET_RHYTHMS, pomodoroPresetChoices, type PomodoroPresetKey } from "$lib/pomodoro/rhythm";
   import { projectPomodoroSummaryLabel } from "$lib/projects/default-pomodoro";
-  import { parseProjectIcon, projectIconDisplayLabel } from "$lib/projects/icons/values";
   import { DEFAULT_FOCUS_ADAPTIVE_PRESET_ENABLED } from "$lib/stores/preference-options";
   import { projectListDateLabel } from "$lib/projects/list/presentation";
   import {
@@ -291,9 +291,7 @@
   const HEADER_H = mobileShell ? 56 : 40;
   /** The title bar's end padding, as the title bar draws it. */
   const TITLE_BAR_END_PX = 6;
-  /** The project's header icons, as the breadcrumb and the view toolbar draw them. */
-  const IDENTITY_ICON_SIZE = 14;
-  const IDENTITY_ICON_STROKE_WIDTH = 1.5;
+  /** The project's header icons, as the view toolbar draws them. */
   const TOOL_ICON_SIZE = 14;
   const TOOL_ICON_STROKE_WIDTH = 1.75;
   const MOBILE_ICON_SIZE = 16;
@@ -302,9 +300,8 @@
   const HEADER_ICON_STROKE_WIDTH = 1.75;
   /** The icon of a section heading's text action, such as Add people. */
   const ROW_ACTION_ICON_SIZE = 13;
-  /** The project icon in the icon picker's trigger. */
-  const ICON_PICKER_ICON_SIZE = 15;
-  const ICON_PICKER_ICON_STROKE_WIDTH = 1.8;
+  /** The project picture in its settings row. */
+  const ICON_PICKER_AVATAR_SIZE = 20;
   /** The avatar size of the members section's rows. */
   const MEMBER_AVATAR_SIZE = 26;
   /** The avatar size of the list's assignee and reviewer cells, as the people picker draws them there. */
@@ -491,17 +488,14 @@
       height: px(PROJECTS_EVENT.drawnEnd - PROJECTS_EVENT.start),
     };
   });
-  /** The Novel project's icon, which its settings name the way the icon picker does. */
-  const NOVEL_ICON = "lucide:feather";
-  const NOVEL_ICON_LABEL = projectIconDisplayLabel(parseProjectIcon(NOVEL_ICON));
   /** The event panel's project picker: the groups the Calendar film shows, with Novel in Personal. */
   const eventPicker = $derived<WelcomeEventPanelPicker>({
     groups: [
-      { id: "university", icon: "lucide:graduation-cap", label: t("vaultSetup.film.universityGroup") },
-      { id: "health", icon: "lucide:apple", label: t("vaultSetup.film.healthGroup") },
-      { id: "personal", icon: "lucide:heart", label: t("vaultSetup.film.personalGroup") },
+      { id: "university", color: WELCOME_PLACE_COLORS.university, label: t("vaultSetup.film.universityGroup") },
+      { id: "health", color: WELCOME_PLACE_COLORS.health, label: t("vaultSetup.film.healthGroup") },
+      { id: "personal", color: WELCOME_PLACE_COLORS.personal, label: t("vaultSetup.film.personalGroup") },
     ],
-    projects: [{ id: "novel", icon: NOVEL_ICON, label: t("vaultSetup.projects.project") }],
+    projects: [{ id: "novel", color: WELCOME_PLACE_COLORS.novel, label: t("vaultSetup.projects.project") }],
     group: "personal",
     project: "novel",
   });
@@ -1213,8 +1207,7 @@
 {#snippet iconControl()}
   <span class={cn("flex h-(--control-height) min-w-0 items-center justify-between gap-2 rounded-md border border-border bg-card px-2.5 text-left text-[0.8rem] font-medium text-foreground dark:bg-transparent", stackedRows ? "w-full" : "w-44")}>
     <span class="flex min-w-0 items-center gap-2">
-      <Feather size={ICON_PICKER_ICON_SIZE} strokeWidth={ICON_PICKER_ICON_STROKE_WIDTH} class="shrink-0" />
-      <span class="truncate">{NOVEL_ICON_LABEL}</span>
+      <ProjectAvatar place={{ name: t("vaultSetup.projects.project"), color: WELCOME_PLACE_COLORS.novel }} size={ICON_PICKER_AVATAR_SIZE} class="shrink-0" />
     </span>
     {@render chevron(false)}
   </span>
@@ -1366,12 +1359,12 @@
         <div class="flex shrink-0 items-center gap-1 px-3" style:height={`${HEADER_H}px`}>
           <span class="flex h-7 min-w-0 items-center gap-0.5 overflow-hidden text-identity font-medium">
             <span class="flex h-7 min-w-0 items-center gap-1.5 rounded-md px-1.5">
-              <Heart size={IDENTITY_ICON_SIZE} strokeWidth={IDENTITY_ICON_STROKE_WIDTH} class="shrink-0" />
+              <ProjectAvatar place={{ name: t("vaultSetup.film.personalGroup"), color: WELCOME_PLACE_COLORS.personal }} size={COMPACT_IDENTITY_AVATAR_SIZE} class="shrink-0" />
               <span class="truncate">{t("vaultSetup.film.personalGroup")}</span>
             </span>
             <span class="shrink-0 px-0.5 font-semibold text-muted-foreground">/</span>
             <span class="flex h-7 min-w-0 items-center gap-1.5 rounded-md px-1.5">
-              <Feather size={IDENTITY_ICON_SIZE} strokeWidth={IDENTITY_ICON_STROKE_WIDTH} class="shrink-0" />
+              <ProjectAvatar place={{ name: t("vaultSetup.projects.project"), color: WELCOME_PLACE_COLORS.novel }} size={COMPACT_IDENTITY_AVATAR_SIZE} class="shrink-0" />
               <span class="truncate">{t("vaultSetup.projects.project")}</span>
               <WorkspaceBreadcrumbTerminalIcon kind="chevron" class="shrink-0 text-muted-foreground" />
             </span>

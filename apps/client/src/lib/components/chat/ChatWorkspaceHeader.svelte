@@ -12,7 +12,7 @@
   import { summarizeChannelMembers } from "$lib/chat/agents/channel-members";
   import { canStartPrivateConversation, directConversationReach } from "$lib/chat/private-conversations";
   import {
-    COMPACT_IDENTITY_EMOJI_SCALE,
+    COMPACT_IDENTITY_AVATAR_SIZE,
     COMPACT_IDENTITY_ICON_SIZE,
     COMPACT_IDENTITY_ICON_STROKE_WIDTH,
   } from "$lib/icon-sizing";
@@ -32,7 +32,7 @@
   import type { OpenInNewTabIntent } from "$lib/workspace-tabs/gestures";
   import ChatParticipantAvatar from "$lib/components/chat/identity/ChatParticipantAvatar.svelte";
   import LocalPersonAvatar from "$lib/components/contacts/LocalPersonAvatar.svelte";
-  import ProjectIcon from "$lib/components/projects/ProjectIcon.svelte";
+  import ProjectAvatar from "$lib/components/projects/ProjectAvatar.svelte";
   import ProjectPickerMobileDialog from "$lib/components/projects/pickers/ProjectPickerMobileDialog.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
   import WorkspaceBreadcrumbTerminalIcon from "$lib/components/ui/WorkspaceBreadcrumbTerminalIcon.svelte";
@@ -89,7 +89,6 @@
   const identityIconStrokeWidth = COMPACT_IDENTITY_ICON_STROKE_WIDTH;
   const toolbarIconButtonClass = $derived(cn("chat-toolbar-icon-button", mobilePresentation && "mobile-chrome-button"));
   const toolbarMembersTriggerClass = $derived(cn("chat-members-trigger", mobilePresentation && "mobile-chrome-button"));
-  const identityEmojiScale = COMPACT_IDENTITY_EMOJI_SCALE;
   /** Avatars shown in the header trigger before the count takes over. */
   const MEMBER_STACK_LIMIT = 3;
   const MEMBER_STACK_AVATAR_SIZE = 18;
@@ -366,7 +365,7 @@
   >
     {#snippet icon()}
       {#if selectedProject}
-        <ProjectIcon name={selectedProject.icon} size={identityIconSize} strokeWidth={identityIconStrokeWidth} emojiScale={identityEmojiScale} />
+        <ProjectAvatar place={selectedProject} size={COMPACT_IDENTITY_AVATAR_SIZE} />
       {:else}
         <MessageSquare size={identityIconSize} strokeWidth={identityIconStrokeWidth} />
       {/if}
@@ -404,10 +403,10 @@
     <div class="flex h-7 min-w-0 max-w-full items-center gap-0.5 overflow-hidden text-identity font-medium">
       {#if selectedProject}
         {#if selectedGroup}
-          <button bind:this={groupTriggerElement} type="button" class={cn("chat-context-segment", navigatorOpen && navigatorMode === "groups" && "bg-accent")} aria-label={t("projects.navigator.open")} aria-expanded={navigatorOpen && navigatorMode === "groups"} data-chat-group-trigger onpointerenter={(event) => { navigatorHover.enterTrigger(event, () => openNavigator("groups")); }} onpointerleave={navigatorHover.leave} onclick={() => toggleNavigator("groups")}><ProjectIcon name={selectedGroup.icon} size={identityIconSize} strokeWidth={identityIconStrokeWidth} emojiScale={identityEmojiScale} /><span class="truncate">{selectedGroup.name}</span></button>
+          <button bind:this={groupTriggerElement} type="button" class={cn("chat-context-segment", navigatorOpen && navigatorMode === "groups" && "bg-accent")} aria-label={t("projects.navigator.open")} aria-expanded={navigatorOpen && navigatorMode === "groups"} data-chat-group-trigger onpointerenter={(event) => { navigatorHover.enterTrigger(event, () => openNavigator("groups")); }} onpointerleave={navigatorHover.leave} onclick={() => toggleNavigator("groups")}><ProjectAvatar place={selectedGroup} size={COMPACT_IDENTITY_AVATAR_SIZE} /><span class="truncate">{selectedGroup.name}</span></button>
           <span class="chat-context-divider">/</span>
         {/if}
-        <button bind:this={projectTriggerElement} type="button" class={cn("chat-context-segment", navigatorOpen && navigatorMode === projectCrumbMode && "bg-accent")} aria-label={t("projects.navigator.open")} aria-expanded={navigatorOpen && navigatorMode === projectCrumbMode} data-chat-project-trigger onpointerenter={(event) => { navigatorHover.enterTrigger(event, () => openNavigator(projectCrumbMode)); }} onpointerleave={navigatorHover.leave} onclick={() => toggleNavigator(projectCrumbMode)}><ProjectIcon name={selectedProject.icon} size={identityIconSize} strokeWidth={identityIconStrokeWidth} emojiScale={identityEmojiScale} /><span class="truncate">{selectedProject.name}</span>{#if !selectedChannel && !directConversation}<WorkspaceBreadcrumbTerminalIcon kind="chevron" context="chat" class="shrink-0 text-muted-foreground" />{/if}</button>
+        <button bind:this={projectTriggerElement} type="button" class={cn("chat-context-segment", navigatorOpen && navigatorMode === projectCrumbMode && "bg-accent")} aria-label={t("projects.navigator.open")} aria-expanded={navigatorOpen && navigatorMode === projectCrumbMode} data-chat-project-trigger onpointerenter={(event) => { navigatorHover.enterTrigger(event, () => openNavigator(projectCrumbMode)); }} onpointerleave={navigatorHover.leave} onclick={() => toggleNavigator(projectCrumbMode)}><ProjectAvatar place={selectedProject} size={COMPACT_IDENTITY_AVATAR_SIZE} /><span class="truncate">{selectedProject.name}</span>{#if !selectedChannel && !directConversation}<WorkspaceBreadcrumbTerminalIcon kind="chevron" context="chat" class="shrink-0 text-muted-foreground" />{/if}</button>
         {#if selectedChannel}
           <span class="chat-context-divider">/</span>
           {#if editingTitle && !selectedChannel.isDefault}

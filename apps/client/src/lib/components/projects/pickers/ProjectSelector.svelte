@@ -5,7 +5,7 @@
   import { useProjects } from "$lib/stores/projects.svelte";
   import { cn } from "$lib/utils";
   import { portal } from "$lib/utils/portal";
-  import ProjectIcon from "$lib/components/projects/ProjectIcon.svelte";
+  import ProjectAvatar from "$lib/components/projects/ProjectAvatar.svelte";
   import ProjectPickerPanels from "./ProjectPickerPanels.svelte";
   import ProjectPickerMobileDialog from "./ProjectPickerMobileDialog.svelte";
   import TapTooltip from "$lib/components/ui/TapTooltip.svelte";
@@ -18,7 +18,6 @@
     triggerClass = undefined,
     mobileLayout = false,
     onSelect,
-    onCreate = undefined,
   }: {
     selectedProjectId?: string;
     disabled?: boolean;
@@ -27,15 +26,11 @@
     triggerClass?: string;
     mobileLayout?: boolean;
     onSelect: (projectId: string | undefined) => void;
-    /** Receives a project created from the picker instead of `onSelect`. */
-    onCreate?: (projectId: string) => void;
   } = $props();
 
   const projects = useProjects();
   const { t } = getLocalization();
-  const PROJECT_ICON_SIZE = 18;
-  const PROJECT_EMOJI_SCALE = 0.82;
-  const PROJECT_ICON_STROKE_WIDTH = 1.5;
+  const ICON_SIZE = 18;
   const EMPTY_ICON_STROKE_WIDTH = 1.6;
   const PANEL_MIN_WIDTH = 202;
   const PANEL_MAX_WIDTH = 259;
@@ -174,8 +169,7 @@
   }
 
   async function handleProjectCreated(projectId: string | null): Promise<void> {
-    if (projectId && onCreate) onCreate(projectId);
-    else onSelect(projectId ?? undefined);
+    onSelect(projectId ?? undefined);
     closeDropdown();
   }
 
@@ -213,14 +207,9 @@
     }}
   >
     {#if selectedProject}
-      <ProjectIcon
-        name={selectedProject.icon}
-        size={PROJECT_ICON_SIZE}
-        strokeWidth={PROJECT_ICON_STROKE_WIDTH}
-        emojiScale={PROJECT_EMOJI_SCALE}
-      />
+      <ProjectAvatar place={selectedProject} size={ICON_SIZE} />
     {:else}
-      <SquareDashedPlus size={PROJECT_ICON_SIZE} strokeWidth={EMPTY_ICON_STROKE_WIDTH} />
+      <SquareDashedPlus size={ICON_SIZE} strokeWidth={EMPTY_ICON_STROKE_WIDTH} />
     {/if}
   </button>
 

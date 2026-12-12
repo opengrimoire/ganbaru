@@ -187,7 +187,7 @@ export interface Project {
 export const DEFAULT_PROJECT_ICON = "lucide:briefcase-business";
 export const DEFAULT_PROJECT_GROUP_ICON = "lucide:layers";
 
-/** Settings every new project starts with; the person chooses only its name and icon at creation. */
+/** Settings every new project starts with; the person chooses only its name at creation. */
 export const PROJECT_CREATE_DEFAULTS = {
   color: null,
   defaultEventName: null,

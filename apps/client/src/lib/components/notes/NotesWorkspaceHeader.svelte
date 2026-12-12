@@ -13,7 +13,7 @@
     type LazyComponentLoadState,
   } from "$lib/lazy-component-loader";
   import {
-    COMPACT_IDENTITY_EMOJI_SCALE,
+    COMPACT_IDENTITY_AVATAR_SIZE,
     COMPACT_IDENTITY_ICON_SIZE,
     COMPACT_IDENTITY_ICON_STROKE_WIDTH,
   } from "$lib/icon-sizing";
@@ -42,7 +42,7 @@
   import { cn } from "$lib/utils";
   import { createHoverMenu } from "$lib/utils/menu-aim";
   import type { OpenInNewTabIntent } from "$lib/workspace-tabs/gestures";
-  import ProjectIcon from "$lib/components/projects/ProjectIcon.svelte";
+  import ProjectAvatar from "$lib/components/projects/ProjectAvatar.svelte";
   import WorkspaceBreadcrumbTerminalIcon from "$lib/components/ui/WorkspaceBreadcrumbTerminalIcon.svelte";
   import {
     loadNotesOptionalComponent,
@@ -104,7 +104,6 @@
   const { t } = getLocalization();
   const identityIconSize = COMPACT_IDENTITY_ICON_SIZE;
   const identityIconStrokeWidth = COMPACT_IDENTITY_ICON_STROKE_WIDTH;
-  const projectIdentityEmojiScale = COMPACT_IDENTITY_EMOJI_SCALE;
   const newPageShortcut = $derived(formatShortcut("Mod + N"));
   const newPageTitle = $derived(`${t("notes.newPage")} (${newPageShortcut})`);
 
@@ -506,12 +505,7 @@
   >
     {#snippet icon()}
       {#if selectedProject}
-        <ProjectIcon
-          name={selectedProject.icon}
-          size={identityIconSize}
-          strokeWidth={identityIconStrokeWidth}
-          emojiScale={projectIdentityEmojiScale}
-        />
+        <ProjectAvatar place={selectedProject} size={COMPACT_IDENTITY_AVATAR_SIZE} />
       {:else}
         <NotesPageIcon
           icon={null}
@@ -699,13 +693,7 @@
             onpointerleave={navigatorHover.leave}
             onclick={() => toggleNavigator("groups")}
           >
-            <ProjectIcon
-              name={selectedGroup.icon}
-              size={identityIconSize}
-              strokeWidth={identityIconStrokeWidth}
-              emojiScale={projectIdentityEmojiScale}
-              class="shrink-0"
-            />
+            <ProjectAvatar place={selectedGroup} size={COMPACT_IDENTITY_AVATAR_SIZE} class="shrink-0" />
             <span class="min-w-0 truncate text-foreground">{selectedGroup.name}</span>
           </button>
           <span class="shrink-0 px-0.5 font-semibold text-muted-foreground">/</span>
@@ -727,13 +715,7 @@
           onpointerleave={navigatorHover.leave}
           onclick={handleProjectTriggerClick}
         >
-          <ProjectIcon
-            name={selectedProject.icon}
-            size={identityIconSize}
-            strokeWidth={identityIconStrokeWidth}
-            emojiScale={projectIdentityEmojiScale}
-            class="shrink-0"
-          />
+          <ProjectAvatar place={selectedProject} size={COMPACT_IDENTITY_AVATAR_SIZE} class="shrink-0" />
           <span class="min-w-0 truncate text-foreground">{selectedProject.name}</span>
           {#if !showSelectedPagePath}
             <WorkspaceBreadcrumbTerminalIcon kind="chevron" context="notes" class="shrink-0 text-muted-foreground" />

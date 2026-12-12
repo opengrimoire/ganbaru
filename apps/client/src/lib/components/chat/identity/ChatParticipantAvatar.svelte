@@ -63,7 +63,7 @@
 <style>
   .participant-avatar { display:inline-grid; flex:0 0 auto; place-items:center; border:1px solid color-mix(in srgb,var(--border) 75%,transparent); border-radius:var(--chat-participant-avatar-radius); background:var(--accent); color:var(--foreground); font-size: calc(0.72rem * var(--type-scale)); font-weight:700; }
   .participant-avatar.local { overflow:hidden; border:0; background:transparent; }
-  .participant-avatar.local :global(.profile-avatar) { display:grid; }
+  .participant-avatar.local :global(.picture-avatar) { display:grid; }
   .participant-avatar.agent { overflow:hidden; border:0; background:transparent; }
   .agent-fallback { display:grid; width:100%; height:100%; place-items:center; border:1px solid color-mix(in srgb,var(--border) 75%,transparent); border-radius:var(--chat-participant-avatar-radius); background:var(--accent); color:var(--muted-foreground); }
 </style>

@@ -17,5 +17,5 @@
 
 <style>
   .local-person-avatar { display: inline-grid; flex: 0 0 auto; overflow: hidden; border-radius: 22%; }
-  .local-person-avatar :global(.profile-avatar) { display: grid; }
+  .local-person-avatar :global(.picture-avatar) { display: grid; }
 </style>

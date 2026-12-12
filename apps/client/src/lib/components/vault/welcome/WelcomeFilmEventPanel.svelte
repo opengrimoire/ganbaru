@@ -15,7 +15,7 @@
   import Users from "@lucide/svelte/icons/users";
   import X from "@lucide/svelte/icons/x";
   import { untrack, type Component } from "svelte";
-  import ProjectIcon from "$lib/components/projects/ProjectIcon.svelte";
+  import ProjectAvatar from "$lib/components/projects/ProjectAvatar.svelte";
   import StarredIconBadge from "$lib/components/ui/StarredIconBadge.svelte";
   import { FLOATING_WIDTH } from "$lib/components/ui/floating-width";
   import { displayCanonicalTime } from "$lib/components/calendar/event-panel/date-time-controller.svelte";
@@ -65,6 +65,7 @@
     WelcomeEventPanelPickerRow,
   } from "$lib/vault/welcome-event-panel";
   import { filmPressTransform } from "$lib/vault/welcome-film";
+  import { WELCOME_PLACE_COLORS } from "$lib/vault/welcome-places";
 
   /**
    * The event panel of the welcome scenes, drawn with the event panel's own classes: it opens on an event, where a
@@ -130,14 +131,12 @@
   const SUBPANEL_VISIBLE_ROWS = 6;
   const SUBPANEL_LIST_PADDING = 8;
   const SUBPANEL_ROW_HEIGHT = 32;
-  const PICKER_ICON_SIZE = mobileLayout ? 18 : 13;
+  const PICKER_AVATAR_SIZE = mobileLayout ? 18 : 16;
+  const PICKER_GLYPH_SIZE = mobileLayout ? 18 : 13;
   const PICKER_ICON_STROKE_WIDTH = 1.6;
-  const PICKER_EMOJI_SCALE = 0.94;
   /** The project trigger's icon, as the selector draws it. */
   const TRIGGER_ICON_SIZE = 18;
-  const TRIGGER_ICON_STROKE_WIDTH = 1.5;
   const TRIGGER_EMPTY_STROKE_WIDTH = 1.6;
-  const TRIGGER_EMOJI_SCALE = 0.82;
   const METADATA_ICON_SIZE = 11;
   const METADATA_ICON_CLASS = "shrink-0 translate-y-[0.5px]";
   const SECTION_ICON_SIZE = 14;
@@ -153,13 +152,13 @@
   /** The Calendar film's picker: the project groups, and the University group's projects, where Thesis is picked. */
   const filmPicker = $derived<WelcomeEventPanelPicker>({
     groups: [
-      { id: "university", icon: "lucide:graduation-cap", label: t("vaultSetup.film.universityGroup") },
-      { id: "health", icon: "lucide:apple", label: t("vaultSetup.film.healthGroup") },
-      { id: "personal", icon: "lucide:heart", label: t("vaultSetup.film.personalGroup") },
+      { id: "university", color: WELCOME_PLACE_COLORS.university, label: t("vaultSetup.film.universityGroup") },
+      { id: "health", color: WELCOME_PLACE_COLORS.health, label: t("vaultSetup.film.healthGroup") },
+      { id: "personal", color: WELCOME_PLACE_COLORS.personal, label: t("vaultSetup.film.personalGroup") },
     ],
     projects: [
-      { id: "thesis", icon: "lucide:book-open", label: t("vaultSetup.film.thesisProject") },
-      { id: "assignments", icon: "lucide:folder", label: t("vaultSetup.film.assignmentsProject") },
+      { id: "thesis", color: WELCOME_PLACE_COLORS.thesis, label: t("vaultSetup.film.thesisProject") },
+      { id: "assignments", color: WELCOME_PLACE_COLORS.assignments, label: t("vaultSetup.film.assignmentsProject") },
     ],
     group: "university",
     project: "thesis",
@@ -449,7 +448,7 @@
 
 {#snippet searchField()}
   <div class={cn("field flex items-center gap-1.5", mobileLayout ? "min-h-12 rounded-xl pl-3" : "py-0 pl-2 pr-1")}>
-    <Search size={PICKER_ICON_SIZE} strokeWidth={PICKER_ICON_STROKE_WIDTH} class="shrink-0 text-popover-foreground/60" />
+    <Search size={PICKER_GLYPH_SIZE} strokeWidth={PICKER_ICON_STROKE_WIDTH} class="shrink-0 text-popover-foreground/60" />
     <span
       class={cn(
         "project-picker-search field-bare truncate text-popover-foreground/60",
@@ -476,7 +475,7 @@
     data-highlighted={project.id === pickedProject.id && projectHighlighted ? "" : undefined}
   >
     <StarredIconBadge>
-      <ProjectIcon name={project.icon} size={PICKER_ICON_SIZE} strokeWidth={PICKER_ICON_STROKE_WIDTH} emojiScale={PICKER_EMOJI_SCALE} />
+      <ProjectAvatar place={{ name: project.label, color: project.color }} size={PICKER_AVATAR_SIZE} />
     </StarredIconBadge>
     <span class="min-w-0 flex-1 truncate">{project.label}</span>
   </div>
@@ -548,12 +547,7 @@
                   )}
                 >
                   {#if picked}
-                    <ProjectIcon
-                      name={pickedProject.icon}
-                      size={TRIGGER_ICON_SIZE}
-                      strokeWidth={TRIGGER_ICON_STROKE_WIDTH}
-                      emojiScale={TRIGGER_EMOJI_SCALE}
-                    />
+                    <ProjectAvatar place={{ name: pickedProject.label, color: pickedProject.color }} size={TRIGGER_ICON_SIZE} />
                   {:else}
                     <SquareDashedPlus size={TRIGGER_ICON_SIZE} strokeWidth={TRIGGER_EMPTY_STROKE_WIDTH} />
                   {/if}
@@ -769,7 +763,7 @@
                         class="menu-item relative grid min-h-12 grid-cols-[1.125rem_minmax(0,1fr)_1.5rem] gap-2 px-3"
                         data-highlighted={group.id === pickedGroup.id && groupHighlighted ? "" : undefined}
                       >
-                        <ProjectIcon name={group.icon} size={PICKER_ICON_SIZE} strokeWidth={PICKER_ICON_STROKE_WIDTH} emojiScale={PICKER_EMOJI_SCALE} class="shrink-0" />
+                        <ProjectAvatar place={{ name: group.label, color: group.color }} size={PICKER_AVATAR_SIZE} class="shrink-0" />
                         <span class="truncate text-sm">{group.label}</span>
                         <ChevronRight size={18} strokeWidth={PICKER_ICON_STROKE_WIDTH} class="justify-self-end text-popover-foreground/60" />
                       </div>
@@ -804,13 +798,13 @@
                       class="menu-item relative grid grid-cols-[1rem_minmax(0,1fr)_1rem] gap-2"
                       data-highlighted={groupHighlighted ? "" : undefined}
                     >
-                      <ProjectIcon name={group.icon} size={PICKER_ICON_SIZE} strokeWidth={PICKER_ICON_STROKE_WIDTH} emojiScale={PICKER_EMOJI_SCALE} class="shrink-0" />
+                      <ProjectAvatar place={{ name: group.label, color: group.color }} size={PICKER_AVATAR_SIZE} class="shrink-0" />
                       <span class="truncate">{group.label}</span>
                       <ChevronRight size={13} strokeWidth={PICKER_ICON_STROKE_WIDTH} class="justify-self-end text-popover-foreground/60" />
                     </div>
                   {:else}
                     <div class="menu-item grid grid-cols-[1rem_minmax(0,1fr)_1rem] gap-2">
-                      <ProjectIcon name={group.icon} size={PICKER_ICON_SIZE} strokeWidth={PICKER_ICON_STROKE_WIDTH} emojiScale={PICKER_EMOJI_SCALE} class="shrink-0" />
+                      <ProjectAvatar place={{ name: group.label, color: group.color }} size={PICKER_AVATAR_SIZE} class="shrink-0" />
                       <span class="truncate">{group.label}</span>
                       <ChevronRight size={13} strokeWidth={PICKER_ICON_STROKE_WIDTH} class="justify-self-end text-popover-foreground/60" />
                     </div>

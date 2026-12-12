@@ -21,12 +21,10 @@
   import ArrowUp from "@lucide/svelte/icons/arrow-up";
   import ChevronRight from "@lucide/svelte/icons/chevron-right";
   import Clock3 from "@lucide/svelte/icons/clock-3";
-  import Feather from "@lucide/svelte/icons/feather";
   import FileText from "@lucide/svelte/icons/file-text";
   import Folder from "@lucide/svelte/icons/folder";
   import FolderOpen from "@lucide/svelte/icons/folder-open";
   import Hash from "@lucide/svelte/icons/hash";
-  import Heart from "@lucide/svelte/icons/heart";
   import MessageCircle from "@lucide/svelte/icons/message-circle";
   import MessageSquareShare from "@lucide/svelte/icons/message-square-share";
   import MessagesSquare from "@lucide/svelte/icons/messages-square";
@@ -44,6 +42,9 @@
   import { REPLY_THREAD_SHEET_PEEK_RATIO } from "$lib/components/chat/timeline/reply-thread-sheet";
   import ChatModelAvatar from "$lib/components/chat/identity/ChatModelAvatar.svelte";
   import LocalPersonAvatar from "$lib/components/contacts/LocalPersonAvatar.svelte";
+  import ProjectAvatar from "$lib/components/projects/ProjectAvatar.svelte";
+  import { COMPACT_IDENTITY_AVATAR_SIZE } from "$lib/icon-sizing";
+  import { WELCOME_PLACE_COLORS } from "$lib/vault/welcome-places";
   import WorkspaceBreadcrumbTerminalIcon from "$lib/components/ui/WorkspaceBreadcrumbTerminalIcon.svelte";
   import WelcomeCaret from "$lib/components/vault/welcome/WelcomeCaret.svelte";
   import WelcomeCursor from "$lib/components/vault/welcome/WelcomeCursor.svelte";
@@ -393,12 +394,12 @@
           {:else}
             <span class="flex h-7 min-w-0 items-center gap-0.5 overflow-hidden text-identity font-medium">
               <span class={cn("flex h-7 min-w-0 items-center gap-1.5 rounded-md px-1.5", hovered("crumb:group") && "bg-accent")} data-scene-hover="crumb:group">
-                <Heart size={IDENTITY_ICON_SIZE} strokeWidth={IDENTITY_ICON_STROKE_WIDTH} class="shrink-0" />
+                <ProjectAvatar place={{ name: t("vaultSetup.film.personalGroup"), color: WELCOME_PLACE_COLORS.personal }} size={COMPACT_IDENTITY_AVATAR_SIZE} class="shrink-0" />
                 <span class="truncate">{t("vaultSetup.film.personalGroup")}</span>
               </span>
               <span class="shrink-0 px-0.5 font-semibold text-muted-foreground">/</span>
               <span class={cn("flex h-7 min-w-0 items-center gap-1.5 rounded-md px-1.5", hovered("crumb:project") && "bg-accent")} data-scene-hover="crumb:project">
-                <Feather size={IDENTITY_ICON_SIZE} strokeWidth={IDENTITY_ICON_STROKE_WIDTH} class="shrink-0" />
+                <ProjectAvatar place={{ name: projectName, color: WELCOME_PLACE_COLORS.novel }} size={COMPACT_IDENTITY_AVATAR_SIZE} class="shrink-0" />
                 <span class="truncate">{projectName}</span>
               </span>
               <span class="shrink-0 px-0.5 font-semibold text-muted-foreground">/</span>

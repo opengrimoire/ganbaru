@@ -20,5 +20,5 @@
 
 <style>
   .person-avatar { display: inline-grid; flex: 0 0 auto; overflow: hidden; border-radius: 22%; }
-  .person-avatar :global(.profile-avatar) { display: grid; }
+  .person-avatar :global(.picture-avatar) { display: grid; }
 </style>

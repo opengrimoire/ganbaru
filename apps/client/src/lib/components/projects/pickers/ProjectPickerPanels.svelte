@@ -43,8 +43,6 @@
     type ProjectPickerPanelBounds,
   } from "$lib/projects/picker-panels";
   import {
-    DEFAULT_PROJECT_GROUP_ICON,
-    DEFAULT_PROJECT_ICON,
     type Project,
     type ProjectGroup,
   } from "$lib/projects/types";
@@ -69,7 +67,7 @@
   import type { ProjectNavigatorPanelMode } from "$lib/projects/toolbar";
   import { isProjectNameTaken, projectNameKey } from "$lib/projects/text";
   import { isProjectNameTakenError } from "$lib/api/projects";
-  import ProjectIcon from "$lib/components/projects/ProjectIcon.svelte";
+  import ProjectAvatar from "$lib/components/projects/ProjectAvatar.svelte";
   import ProjectNameDraftForm from "./ProjectNameDraftForm.svelte";
 
   /** A list the picker shows projects from: a group, or the projects outside every group when `group` is `null`. */
@@ -174,7 +172,7 @@
   const mobileBackStack = getMobileBackStack();
   const { t } = getLocalization();
   const iconSize = $derived(mobileLayout ? 18 : 13);
-  const EMOJI_SCALE = 0.94;
+  const avatarSize = $derived(mobileLayout ? 18 : 16);
   const PANEL_FALLBACK_HEADER_HEIGHT = 40;
   const PANEL_FALLBACK_FOOTER_HEIGHT = 44;
   const PANEL_LIST_PADDING = 6;
@@ -186,11 +184,9 @@
   const SUBPANEL_GAP = 4;
 
   let groupDraft = $state("");
-  let groupIconDraft = $state(DEFAULT_PROJECT_GROUP_ICON);
   let createGroupOpen = $state(false);
   let createProjectListKey = $state<ProjectListKey | null>(null);
   let projectDraftByList = $state<Partial<Record<ProjectListKey, string>>>({});
-  let projectIconDraftByList = $state<Partial<Record<ProjectListKey, string>>>({});
   /** Name key the backend refused per list, for a project the snapshot has not caught up with yet. */
   let refusedProjectNameByList = $state<Partial<Record<ProjectListKey, string>>>({});
   let activeGroupId = $state<string | null>(untrack(() => mobileLayout ? initialMobileGroupId : null));
@@ -798,9 +794,8 @@
   async function submitGroup(): Promise<void> {
     const name = groupDraft.trim();
     if (!name) return;
-    await projects.addGroup(name, groupIconDraft);
+    await projects.addGroup(name);
     groupDraft = "";
-    groupIconDraft = DEFAULT_PROJECT_GROUP_ICON;
     if (mobileLayout) closeMobileGroupCreator();
     else createGroupOpen = false;
   }
@@ -820,18 +815,13 @@
     const name = (projectDraftByList[listKey] ?? "").trim();
     if (!name || projectDraftError(listKey)) return;
     try {
-      await projects.addProject(
-        projectListGroupId(listKey),
-        name,
-        projectIconDraftByList[listKey] ?? DEFAULT_PROJECT_ICON,
-      );
+      await projects.addProject(projectListGroupId(listKey), name);
     } catch (error: unknown) {
       if (!isProjectNameTakenError(error)) throw error;
       refusedProjectNameByList = { ...refusedProjectNameByList, [listKey]: projectNameKey(name) };
       return;
     }
     projectDraftByList = { ...projectDraftByList, [listKey]: "" };
-    projectIconDraftByList = { ...projectIconDraftByList, [listKey]: DEFAULT_PROJECT_ICON };
     if (mobileLayout) closeMobileProjectCreator();
     else createProjectListKey = null;
     await onProjectCreated?.(projects.selectedProjectId);
@@ -941,7 +931,6 @@
 {#snippet projectCreator(listKey: ProjectListKey, onCancel: (() => void) | undefined)}
   <ProjectNameDraftForm
     bind:name={() => projectDraftByList[listKey] ?? "", (value) => { projectDraftByList = { ...projectDraftByList, [listKey]: value }; }}
-    bind:icon={() => projectIconDraftByList[listKey] ?? DEFAULT_PROJECT_ICON, (value) => { projectIconDraftByList = { ...projectIconDraftByList, [listKey]: value }; }}
     placeholder={t("projects.navigator.projectNamePlaceholder")}
     error={projectDraftError(listKey)}
     {mobileLayout}
@@ -1127,7 +1116,7 @@
                   onclick={(event) => handleProjectRowClick(event, project)}
                   onauxclick={(event) => handleProjectRowClick(event, project)}
                     >
-                      <StarredIconBadge starred={projects.isProjectStarred(project.id)}><ProjectIcon name={project.icon} size={iconSize} strokeWidth={iconStrokeWidth} emojiScale={EMOJI_SCALE} /></StarredIconBadge>
+                      <StarredIconBadge starred={projects.isProjectStarred(project.id)}><ProjectAvatar place={project} size={avatarSize} /></StarredIconBadge>
                       <span class="min-w-0 flex-1 truncate">{project.name}</span>
                       {#if showLifecycleBadges && project.status !== "active"}
                         <ProjectLifecycleIcon status={project.status} size={iconSize} strokeWidth={iconStrokeWidth} class="text-popover-foreground/60" />
@@ -1169,7 +1158,7 @@
                     }}
                     onclick={(event) => showProjectSubpanel(group, event.currentTarget)}
                   >
-                    <ProjectIcon name={group.icon} size={iconSize} strokeWidth={iconStrokeWidth} emojiScale={EMOJI_SCALE} class="shrink-0" />
+                    <ProjectAvatar place={group} size={avatarSize} class="shrink-0" />
                     <span class={cn("truncate", mobileLayout && "text-sm")}>{group.name}</span>
                     <ChevronRight size={mobileLayout ? 18 : 13} strokeWidth={iconStrokeWidth} class="justify-self-end text-popover-foreground/60" />
                   </button>
@@ -1200,7 +1189,7 @@
                     onclick={(event) => handleProjectRowClick(event, project)}
                     onauxclick={(event) => handleProjectRowClick(event, project)}
                   >
-                    <StarredIconBadge starred={projects.isProjectStarred(project.id)}><ProjectIcon name={project.icon} size={iconSize} strokeWidth={iconStrokeWidth} emojiScale={EMOJI_SCALE} /></StarredIconBadge>
+                    <StarredIconBadge starred={projects.isProjectStarred(project.id)}><ProjectAvatar place={project} size={avatarSize} /></StarredIconBadge>
                     <span class="min-w-0 flex-1 truncate">{project.name}</span>
                     {#if projectRowsHaveChildren || (showLifecycleBadges && project.status !== "active")}
                       <span class="flex min-w-0 items-center justify-end gap-1">
@@ -1250,7 +1239,7 @@
                   onclick={(event) => handleProjectRowClick(event, project)}
                   onauxclick={(event) => handleProjectRowClick(event, project)}
                 >
-                  <StarredIconBadge starred={projects.isProjectStarred(project.id)}><ProjectIcon name={project.icon} size={iconSize} strokeWidth={iconStrokeWidth} emojiScale={EMOJI_SCALE} /></StarredIconBadge>
+                  <StarredIconBadge starred={projects.isProjectStarred(project.id)}><ProjectAvatar place={project} size={avatarSize} /></StarredIconBadge>
                   <span class="min-w-0 flex-1 truncate">{project.name}</span>
                   {#if projectRowsHaveChildren || (showLifecycleBadges && project.status !== "active")}
                     <span class="flex min-w-0 items-center justify-end gap-1">
@@ -1291,7 +1280,6 @@
         {#if createGroupOpen}
           <ProjectNameDraftForm
             bind:name={groupDraft}
-            bind:icon={groupIconDraft}
             placeholder={t("projects.navigator.groupNamePlaceholder")}
             {mobileLayout}
             {iconStrokeWidth}
@@ -1405,7 +1393,7 @@
                   onclick={(event) => handleProjectRowClick(event, project)}
                   onauxclick={(event) => handleProjectRowClick(event, project)}
                 >
-                  <StarredIconBadge starred={projects.isProjectStarred(project.id)}><ProjectIcon name={project.icon} size={iconSize} strokeWidth={iconStrokeWidth} emojiScale={EMOJI_SCALE} /></StarredIconBadge>
+                  <StarredIconBadge starred={projects.isProjectStarred(project.id)}><ProjectAvatar place={project} size={avatarSize} /></StarredIconBadge>
                   <span class="min-w-0 flex-1 truncate">{project.name}</span>
                   {#if showProjectChildren || (showLifecycleBadges && project.status !== "active")}
                     <span class="flex min-w-0 items-center justify-end gap-1">

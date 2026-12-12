@@ -27,12 +27,10 @@
   import Copy from "@lucide/svelte/icons/copy";
   import Ellipsis from "@lucide/svelte/icons/ellipsis";
   import Eye from "@lucide/svelte/icons/eye";
-  import Feather from "@lucide/svelte/icons/feather";
   import FileText from "@lucide/svelte/icons/file-text";
   import Folder from "@lucide/svelte/icons/folder";
   import FolderPlus from "@lucide/svelte/icons/folder-plus";
   import GripVertical from "@lucide/svelte/icons/grip-vertical";
-  import Heart from "@lucide/svelte/icons/heart";
   import LinkIcon from "@lucide/svelte/icons/link";
   import List from "@lucide/svelte/icons/list";
   import MessageSquare from "@lucide/svelte/icons/message-square";
@@ -65,6 +63,9 @@
   import NotesPageIcon from "$lib/components/notes/pages/NotesPageIcon.svelte";
   import { NOTES_TEXT_CONTEXT_PARAGRAPH_ITEMS } from "$lib/components/notes/rich-text/text-context-menu-items";
   import { FLOATING_WIDTH } from "$lib/components/ui/floating-width";
+  import ProjectAvatar from "$lib/components/projects/ProjectAvatar.svelte";
+  import { COMPACT_IDENTITY_AVATAR_SIZE } from "$lib/icon-sizing";
+  import { WELCOME_PLACE_COLORS } from "$lib/vault/welcome-places";
   import WorkspaceBreadcrumbTerminalIcon from "$lib/components/ui/WorkspaceBreadcrumbTerminalIcon.svelte";
   import WelcomeCaret from "$lib/components/vault/welcome/WelcomeCaret.svelte";
   import WelcomeCursor from "$lib/components/vault/welcome/WelcomeCursor.svelte";
@@ -883,12 +884,12 @@
         <div class="flex shrink-0 items-center gap-1 px-3" style:height={`${HEADER_H}px`}>
           <span class="flex h-7 min-w-0 items-center gap-0.5 overflow-hidden text-identity font-medium">
             <span class="flex h-7 min-w-0 items-center gap-1.5 rounded-md px-1.5">
-              <Heart size={IDENTITY_ICON_SIZE} strokeWidth={IDENTITY_ICON_STROKE_WIDTH} class="shrink-0" />
+              <ProjectAvatar place={{ name: t("vaultSetup.film.personalGroup"), color: WELCOME_PLACE_COLORS.personal }} size={COMPACT_IDENTITY_AVATAR_SIZE} class="shrink-0" />
               <span class="truncate">{t("vaultSetup.film.personalGroup")}</span>
             </span>
             <span class="shrink-0 px-0.5 font-semibold text-muted-foreground">/</span>
             <span class="flex h-7 min-w-0 items-center gap-1.5 rounded-md px-1.5">
-              <Feather size={IDENTITY_ICON_SIZE} strokeWidth={IDENTITY_ICON_STROKE_WIDTH} class="shrink-0" />
+              <ProjectAvatar place={{ name: t("vaultSetup.projects.project"), color: WELCOME_PLACE_COLORS.novel }} size={COMPACT_IDENTITY_AVATAR_SIZE} class="shrink-0" />
               <span class="truncate">{t("vaultSetup.projects.project")}</span>
             </span>
             <span class="shrink-0 px-0.5 font-semibold text-muted-foreground">/</span>

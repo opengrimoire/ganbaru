@@ -4,7 +4,6 @@
   import ProjectNameDraftForm from "$lib/components/projects/pickers/ProjectNameDraftForm.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
-  import { DEFAULT_PROJECT_ICON } from "$lib/projects/types";
   import { isProjectNameTaken } from "$lib/projects/text";
   import { useProjects } from "$lib/stores/projects.svelte";
   import { cn } from "$lib/utils";
@@ -29,7 +28,6 @@
 
   let createState = $state.raw<CreateState>({ phase: "idle" });
   let name = $state("");
-  let icon = $state(DEFAULT_PROJECT_ICON);
   const failure = $derived(createState.phase === "editing" ? createState.failure : null);
   const nameTaken = $derived(failure === "name_taken" || isProjectNameTaken(projects.projects, null, name));
 
@@ -37,7 +35,7 @@
     if (createState.phase !== "editing" || !name.trim() || isProjectNameTaken(projects.projects, null, name)) return;
     createState = { phase: "creating" };
     try {
-      await projects.addProject(null, name.trim(), icon);
+      await projects.addProject(null, name.trim());
     } catch (error: unknown) {
       console.error("Failed to create the first project", error);
       createState = { phase: "editing", failure: isProjectNameTakenError(error) ? "name_taken" : "failed" };
@@ -45,7 +43,6 @@
     }
     createState = { phase: "idle" };
     name = "";
-    icon = DEFAULT_PROJECT_ICON;
     onCreated?.();
   }
 </script>
@@ -73,7 +70,6 @@
           name = value;
           if (failure) createState = { phase: "editing", failure: null };
         }}
-        bind:icon
         placeholder={t("projects.navigator.projectNamePlaceholder")}
         error={nameTaken ? t("projects.navigator.ungroupedProjectNameTaken") : null}
         {mobileLayout}

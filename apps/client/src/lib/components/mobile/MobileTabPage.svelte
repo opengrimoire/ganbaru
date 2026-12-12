@@ -36,6 +36,6 @@
       </span>
     {/if}
   {:else}
-    <WorkspaceTabIcon {tab} size={iconSize} strokeWidth={1.3} emojiScale={1.1} />
+    <WorkspaceTabIcon {tab} size={iconSize} strokeWidth={1.3} />
   {/if}
 </div>

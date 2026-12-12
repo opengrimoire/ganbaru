@@ -9,11 +9,7 @@
   import Settings2 from "@lucide/svelte/icons/settings-2";
   import SlidersHorizontal from "@lucide/svelte/icons/sliders-horizontal";
   import { getLocalization } from "$lib/i18n/translator.svelte";
-  import {
-    COMPACT_IDENTITY_EMOJI_SCALE,
-    COMPACT_IDENTITY_ICON_SIZE,
-    COMPACT_IDENTITY_ICON_STROKE_WIDTH,
-  } from "$lib/icon-sizing";
+  import { COMPACT_IDENTITY_AVATAR_SIZE } from "$lib/icon-sizing";
   import {
     projectNavigatorPanelGeometry,
     projectToolbarPanelsForView,
@@ -31,7 +27,7 @@
   import { getViewport } from "$lib/stores/viewport.svelte";
   import { cn } from "$lib/utils";
   import { createHoverMenu } from "$lib/utils/menu-aim";
-  import ProjectIcon from "./ProjectIcon.svelte";
+  import ProjectAvatar from "$lib/components/projects/ProjectAvatar.svelte";
   import WorkspaceBreadcrumbTerminalIcon from "$lib/components/ui/WorkspaceBreadcrumbTerminalIcon.svelte";
   import ProjectNavigator from "./ProjectNavigator.svelte";
   import ProjectPickerMobileDialog from "$lib/components/projects/pickers/ProjectPickerMobileDialog.svelte";
@@ -86,9 +82,6 @@
   const mobileBackStack = getMobileBackStack();
   const viewport = getViewport();
   const { t } = getLocalization();
-  const projectIdentityIconSize = COMPACT_IDENTITY_ICON_SIZE;
-  const projectIdentityIconStrokeWidth = COMPACT_IDENTITY_ICON_STROKE_WIDTH;
-  const projectIdentityEmojiScale = COMPACT_IDENTITY_EMOJI_SCALE;
 
   let projectNavigatorOpen = $state(false);
   let mobileCustomizationMenuOpen = $state(false);
@@ -345,12 +338,7 @@
     onclick={() => toggleProjectNavigator(projectCrumbMode, projectTriggerElement)}
   >
     {#snippet icon()}
-      <ProjectIcon
-        name={selectedProject.icon}
-        size={projectIdentityIconSize}
-        strokeWidth={projectIdentityIconStrokeWidth}
-        emojiScale={projectIdentityEmojiScale}
-      />
+      <ProjectAvatar place={selectedProject} size={COMPACT_IDENTITY_AVATAR_SIZE} />
     {/snippet}
   </MobileContextSwitcher>
 {/snippet}
@@ -399,13 +387,7 @@
           onpointerleave={projectNavigatorHover.leave}
           onclick={() => toggleProjectNavigator("groups", projectGroupTriggerElement)}
         >
-          <ProjectIcon
-            name={selectedGroup.icon}
-            size={projectIdentityIconSize}
-            strokeWidth={projectIdentityIconStrokeWidth}
-            emojiScale={projectIdentityEmojiScale}
-            class="shrink-0"
-          />
+          <ProjectAvatar place={selectedGroup} size={COMPACT_IDENTITY_AVATAR_SIZE} class="shrink-0" />
           <span class="min-w-0 truncate text-foreground">{selectedGroup.name}</span>
         </button>
         <span class="shrink-0 px-0.5 font-semibold text-muted-foreground">/</span>
@@ -426,13 +408,7 @@
         onpointerleave={projectNavigatorHover.leave}
         onclick={() => toggleProjectNavigator(projectCrumbMode, projectTriggerElement)}
       >
-        <ProjectIcon
-          name={selectedProject.icon}
-          size={projectIdentityIconSize}
-          strokeWidth={projectIdentityIconStrokeWidth}
-          emojiScale={projectIdentityEmojiScale}
-          class="shrink-0"
-        />
+        <ProjectAvatar place={selectedProject} size={COMPACT_IDENTITY_AVATAR_SIZE} class="shrink-0" />
         <span class="min-w-0 truncate text-foreground">{selectedProject.name}</span>
         <WorkspaceBreadcrumbTerminalIcon kind="chevron" class="shrink-0 text-muted-foreground" />
       </button>

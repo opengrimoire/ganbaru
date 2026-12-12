@@ -39,7 +39,7 @@
     overflow: hidden;
     border-radius: 50%;
   }
-  .comment-avatar :global(.profile-avatar) {
+  .comment-avatar :global(.picture-avatar) {
     display: grid;
   }
 </style>

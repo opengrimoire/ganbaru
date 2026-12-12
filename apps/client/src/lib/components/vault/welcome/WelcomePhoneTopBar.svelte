@@ -1,6 +1,7 @@
 <script lang="ts">
-  import Feather from "@lucide/svelte/icons/feather";
-  import { COMPACT_IDENTITY_ICON_SIZE, COMPACT_IDENTITY_ICON_STROKE_WIDTH } from "$lib/icon-sizing";
+  import ProjectAvatar from "$lib/components/projects/ProjectAvatar.svelte";
+  import { WELCOME_PLACE_COLORS } from "$lib/vault/welcome-places";
+  import { COMPACT_IDENTITY_AVATAR_SIZE } from "$lib/icon-sizing";
   import { formatNumber } from "$lib/i18n/formatters";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { cn } from "$lib/utils";
@@ -27,6 +28,7 @@
   } = $props();
 
   const localization = getLocalization();
+  const { t } = localization;
 
   /** The tabs the count shows: the scene's own. */
   const TAB_COUNT = 1;
@@ -38,7 +40,7 @@
   style:height={`${height}px`}
 >
   <span data-cursor={switcherCursor} class={cn(BUTTON_CLASS, switcherOpen && "bg-accent")}>
-    <Feather size={COMPACT_IDENTITY_ICON_SIZE} strokeWidth={COMPACT_IDENTITY_ICON_STROKE_WIDTH} />
+    <ProjectAvatar place={{ name: t("vaultSetup.projects.project"), color: WELCOME_PLACE_COLORS.novel }} size={COMPACT_IDENTITY_AVATAR_SIZE} />
   </span>
   <span class="flex h-9 min-w-0 flex-1 items-center rounded-full bg-accent/55 px-3 text-sm">
     <span class="min-w-0 truncate">{place}</span>

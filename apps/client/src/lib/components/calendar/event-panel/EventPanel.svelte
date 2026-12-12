@@ -240,22 +240,6 @@
     if (changed && musicAssignmentsAvailable) void musicAssignments.adoptProjectMusicSnapshot(projectId);
   };
 
-  const handleProjectCreate = (projectId: string): void => {
-    const changed = session.projectId !== projectId;
-    session.handleProjectCreated(projectId);
-    if (changed && musicAssignmentsAvailable) void musicAssignments.adoptProjectMusicSnapshot(projectId);
-  };
-
-  /** Gives a project created from this panel the color of its first saved event. */
-  function adoptCreatedProjectColor(saved: PanelSaveData): void {
-    const color = session.createdProjectColorForSave(saved);
-    const project = projects.projectById(saved.projectId);
-    if (color === null || !project) return;
-    void projects.setProjectColor(project, color).catch((error) => {
-      console.error("set created project color failed", error);
-    });
-  }
-
   const musicAssignments = new EventPanelMusicAssignmentsController({
     available: musicAssignmentsAvailable,
     initKey: () => session.lastInitKey,
@@ -741,7 +725,6 @@
     session.savePending = true;
     try {
       if (await onSave(data, s)) {
-        adoptCreatedProjectColor(data);
         musicAssignments.markMusicAssignmentsSaved();
       }
     } finally {
@@ -1238,7 +1221,6 @@
             triggerClass={browsingReadOnly ? "readonly-interactive" : undefined}
             {mobileLayout}
             onSelect={handleProjectSelect}
-            onCreate={handleProjectCreate}
           />
           {#if !controlsDisabled || browsingReadOnly}
             <EventColorPicker

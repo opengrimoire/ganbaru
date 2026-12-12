@@ -32,13 +32,14 @@
   import type { Snippet } from "svelte";
   import Calendar from "@lucide/svelte/icons/calendar";
   import Music from "@lucide/svelte/icons/eighth-notes";
-  import Feather from "@lucide/svelte/icons/feather";
   import Plus from "@lucide/svelte/icons/plus";
   import RefreshCw from "@lucide/svelte/icons/refresh-cw";
   import Settings from "@lucide/svelte/icons/settings";
   import StickyNote from "@lucide/svelte/icons/sticky-note";
   import X from "@lucide/svelte/icons/x";
   import PomodoroProgressRing from "$lib/components/pomodoro/PomodoroProgressRing.svelte";
+  import ProjectAvatar from "$lib/components/projects/ProjectAvatar.svelte";
+  import { WELCOME_PLACE_COLORS } from "$lib/vault/welcome-places";
   import WelcomeTitleIcon from "$lib/components/vault/welcome/WelcomeTitleIcon.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { cn } from "$lib/utils";
@@ -95,7 +96,6 @@
   <div class="flex min-w-0 flex-1 items-center gap-0.5 pl-1.5">
     <div class="flex min-w-0 items-center gap-0.5 overflow-hidden">
       {#each tabs as tab (tab.place)}
-        {@const Icon = tab.place === null ? Calendar : Feather}
         <span
           data-cursor={tab.cursor}
           data-active={tab.active ? "" : undefined}
@@ -109,7 +109,11 @@
           )}
         >
           <span class="title-tab-face flex h-full min-w-0 flex-1 items-center gap-1.5 pr-1 pl-3">
-            <Icon class="shrink-0" size={ICON_SIZE} strokeWidth={ICON_STROKE_WIDTH} />
+            {#if tab.place === null}
+              <Calendar class="shrink-0" size={ICON_SIZE} strokeWidth={ICON_STROKE_WIDTH} />
+            {:else}
+              <ProjectAvatar place={{ name: t("vaultSetup.projects.project"), color: WELCOME_PLACE_COLORS.novel }} size={ICON_SIZE} />
+            {/if}
             <span class="title-tab-label min-w-0 flex-1 truncate text-start">
               {tab.place ?? t("titleBar.tab.calendar")}
             </span>

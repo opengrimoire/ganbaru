@@ -125,6 +125,13 @@ const page: NotesPage = {
   source_last_edited_time: null,
 };
 
+/** The written label of a breadcrumb button, without the initials its avatar draws. */
+function buttonLabel(button: HTMLElement): string {
+  const copy = button.cloneNode(true) as HTMLElement;
+  for (const avatar of copy.querySelectorAll(".picture-avatar")) avatar.remove();
+  return copy.textContent?.trim() ?? "";
+}
+
 describe("NotesWorkspaceHeader", () => {
   const mounted: { target: HTMLDivElement; component: ReturnType<typeof mount> }[] = [];
 
@@ -221,8 +228,8 @@ describe("NotesWorkspaceHeader", () => {
       parent: { type: "page_id", page_id: parent.id }, project_id: parent.project_id,
     }).page;
     const header = setup(child, [parent, child]);
-    const labels = Array.from(header.querySelectorAll("button")).map((button) => button.textContent?.trim());
-    expect(labels.filter((label) => ["Routine", "Learning", "Main note", "Sub-note"].includes(label ?? "")))
+    const labels = Array.from(header.querySelectorAll("button")).map(buttonLabel);
+    expect(labels.filter((label) => ["Routine", "Learning", "Main note", "Sub-note"].includes(label)))
       .toEqual(["Routine", "Learning", "Main note", "Sub-note"]);
   });
 
@@ -380,12 +387,12 @@ describe("NotesWorkspaceHeader", () => {
     const header = setup(owner);
     await tick();
     const projectTrigger = Array.from(header.querySelectorAll<HTMLButtonElement>("button"))
-      .find((button) => button.textContent?.trim() === "Learning");
+      .find((button) => buttonLabel(button) === "Learning");
     expect(projectTrigger).toBeDefined();
     projectTrigger!.dispatchEvent(new Event("pointerenter"));
     await vi.waitFor(() => expect(header.querySelector('[role="dialog"] input')).not.toBeNull());
     const projectRow = Array.from(header.querySelectorAll<HTMLButtonElement>('[role="dialog"] button'))
-      .find((button) => button.textContent?.trim() === "Learning");
+      .find((button) => buttonLabel(button) === "Learning");
     expect(projectRow).toBeDefined();
     projectRow!.focus();
     await vi.waitFor(() => expect(header.querySelector('[role="dialog"] button[aria-label="Reading"]')).not.toBeNull());

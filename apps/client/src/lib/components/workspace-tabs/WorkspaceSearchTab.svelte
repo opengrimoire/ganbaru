@@ -56,7 +56,6 @@
 
   const ICON_SIZE = 13;
   const ICON_STROKE_WIDTH = 1.6;
-  const EMOJI_SCALE = 0.94;
   /** The field draws its icon and text where the tab draws its own, so opening it changes only their color. */
   const FIELD_ICON_SIZE = 14;
   const FIELD_ICON_STROKE_WIDTH = 1.5;
@@ -325,7 +324,7 @@
   {#if row.type === "tab"}
     {@const tab = tabs.tabs.find((candidate) => candidate.id === row.tabId)}
     {#if tab}
-      <WorkspaceTabIcon {tab} size={ICON_SIZE} strokeWidth={ICON_STROKE_WIDTH} emojiScale={EMOJI_SCALE} class="shrink-0" />
+      <WorkspaceTabIcon {tab} size={ICON_SIZE} strokeWidth={ICON_STROKE_WIDTH} class="shrink-0" />
     {/if}
   {:else if row.result.kind === "app"}
     {@const Icon = isView(row.result.id) ? workspaceTabKindIcon(row.result.id) : FileText}

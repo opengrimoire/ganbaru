@@ -173,7 +173,7 @@
 <style>
   .scheduled-preview { display:grid; grid-template-columns:34px minmax(0,1fr); gap:0.65rem; padding:var(--chat-conversation-entry-space,0.45rem) 0.65rem; }
   .avatar-cell { min-height:1px; }
-  .avatar-cell :global(.profile-avatar) { display:grid; }
+  .avatar-cell :global(.picture-avatar) { display:grid; }
   .message-body { --chat-message-action-anchor-bottom:1.3rem; position:relative; min-width:0; transform:translateY(-4px); }
   header { display:flex; min-height:1.3rem; align-items:baseline; gap:0.4rem; }
   header strong { font-size:var(--chat-organizational-font-size,calc(0.875rem * var(--type-scale))); }

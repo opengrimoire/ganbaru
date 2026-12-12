@@ -3,6 +3,7 @@
  * panel is a pure function of the scene's time, the same in the Calendar film and in the Music scene.
  */
 
+import type { EventColor } from "$lib/calendar/types";
 import type { PomodoroPresetKey } from "$lib/pomodoro/rhythm";
 
 /** The phases an event's music names a playlist for, in the event panel's order. */
@@ -86,10 +87,10 @@ export interface WelcomeEventPanelFrame {
   scroll: number;
 }
 
-/** One row of the drawn project picker: a group or a project, with its icon name and localized label. */
+/** One row of the drawn project picker: a group or a project, with its localized name and the palette slot behind its initials. */
 export interface WelcomeEventPanelPickerRow {
   id: string;
-  icon: string;
+  color: EventColor;
   label: string;
 }
 

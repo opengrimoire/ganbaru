@@ -414,12 +414,6 @@ async function loadWorkspace(projectId: string | null, quiet: boolean, pane: Pro
       if (optionalDataLoadedKeys.delete(customEmojiKey)) optionalDataVersion += 1;
       await ensureCustomEmojis();
     }
-    if (snapshot.groups.some((group) => group.icon.startsWith("custom-emoji:"))
-      || snapshot.projects.some((project) => project.icon.startsWith("custom-emoji:"))) {
-      void ensureCustomEmojis().catch((error) => {
-        console.error("load project custom emoji metadata failed", error);
-      });
-    }
   } catch (error) {
     if (requestId !== loadRequestId) return;
     if (!quiet) loadError = error instanceof Error ? error.message : String(error);

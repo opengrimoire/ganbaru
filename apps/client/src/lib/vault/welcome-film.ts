@@ -79,6 +79,12 @@ const FILM_SETTLE_MINUTES = 2;
 /** How strongly the break screen shows over the app at the middle of a break the session fast-forwards through. */
 export const FILM_BREAK_TINT_MAX = 0.5;
 
+/** A scene's beats laid out one after another, each the given milliseconds after the one before. */
+export function filmBeats<const Key extends string>(gaps: readonly (readonly [Key, number])[]): Readonly<Record<Key, number>> {
+  let at = 0;
+  return Object.fromEntries(gaps.map(([key, gap]) => [key, (at += gap)])) as Record<Key, number>;
+}
+
 /** How long a tap on the Focus ring or its menu takes, and how quickly the touch fades in and out. */
 export const FILM_TAP_MS = 260;
 const FILM_TAP_FADE_MS = 60;

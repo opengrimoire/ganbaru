@@ -1,11 +1,16 @@
 import { describe, expect, it } from "vitest";
 import { expectTouchLeavesForTyping } from "./welcome-cursor.test-helpers";
 import {
+  MUSIC_ADD_TARGET,
   MUSIC_BACK_TARGET,
   MUSIC_BEATS,
   MUSIC_CREATE_PRESS_MS,
   MUSIC_CURSOR_SCRIPT,
+  MUSIC_MOBILE_BEATS,
   MUSIC_PHONE_CALENDAR_TARGET,
+  MUSIC_SAVE_TARGET,
+  MUSIC_SHEET_CLOSE_TARGET,
+  MUSIC_SHEET_RISE_MS,
   MUSIC_TOUCH_SCRIPT,
   MUSIC_DEFAULT_RAIL,
   MUSIC_EVENT,
@@ -13,7 +18,8 @@ import {
   MUSIC_EVENT_PLAYLISTS,
   MUSIC_PROJECT_PRESET,
   MUSIC_RAIL,
-  MUSIC_STILL,
+  musicSceneBeats,
+  musicSceneStill,
   MUSIC_TITLE_BUTTON_TARGET,
   musicBuilderTouches,
   musicPlayerPanelPage,
@@ -30,8 +36,9 @@ import {
   musicPhase,
   musicPhaseSeconds,
   musicPickerPhase,
-  musicPlaylistChecked,
+  musicCheckedPlaylist,
   musicPlaylistCount,
+  musicPlaylistSheet,
   musicRailRecorded,
   musicSectionOpen,
   musicReviewItem,
@@ -51,18 +58,22 @@ import {
   welcomeCursorScriptOrdered,
 } from "./welcome-cursor";
 
-const B = MUSIC_BEATS;
-
-/** Every step of the scene, for properties that must hold throughout. */
-function moments(step = 10): number[] {
-  return Array.from({ length: Math.floor(B.end / step) + 1 }, (_, index) => index * step);
+/** Every step of a scene that lasts until `end`, for properties that must hold throughout. */
+function momentsUntil(end: number, step = 10): number[] {
+  return Array.from({ length: Math.floor(end / step) + 1 }, (_, index) => index * step);
 }
 
 function lookup(key: MusicScenePlaylist): { icon: string; name: string } {
   return { icon: `icon:${key}`, name: `name:${key}` };
 }
 
-describe("welcome music scene", () => {
+describe.each([
+  ["desktop", false],
+  ["phone", true],
+])("welcome music scene on a %s", (_shell, mobile) => {
+  const B = musicSceneBeats(mobile);
+  const moments = (step?: number) => momentsUntil(B.end, step);
+
   it("keeps its beats in order", () => {
     const beats = Object.values(B);
     expect(beats).toEqual([...beats].sort((a, b) => a - b));
@@ -70,16 +81,11 @@ describe("welcome music scene", () => {
 
   it("keeps every fraction between 0 and 1", () => {
     for (const elapsed of moments()) {
-      const touches = musicBuilderTouches(elapsed);
+      const touches = musicBuilderTouches(elapsed, mobile);
       const values = [
-        musicReviewProgressOfTrack(elapsed),
-        touches.localPick,
-        touches.localSave,
-        touches.youtubePick,
-        touches.youtubeSave,
-        touches.back,
-        touches.close,
-        musicNowPlaying(elapsed)?.progress ?? 0,
+        musicReviewProgressOfTrack(elapsed, mobile),
+        ...Object.values(touches),
+        musicNowPlaying(elapsed, mobile)?.progress ?? 0,
       ];
       for (const value of values) {
         expect(value).toBeGreaterThanOrEqual(0);
@@ -89,76 +95,76 @@ describe("welcome music scene", () => {
   });
 
   it("leaves the builder for the empty player, then closes the Music panel before the event is drawn", () => {
-    expect(musicPlayerPanelPage(0)).toBe("builder");
-    expect(musicPlayerPanelPage(B.youtubeSaveTap)).toBe("builder");
-    expect(musicPlayerPanelPage(B.backTap - 1)).toBe("builder");
-    expect(musicPlayerPanelPage(B.backTap)).toBe("player");
-    expect(musicPlayerPanelPage(B.closeTap - 1)).toBe("player");
-    expect(musicPlayerPanelPage(B.closeTap)).toBeNull();
-    expect(musicPlayerPanelPage(B.end)).toBeNull();
+    expect(musicPlayerPanelPage(0, mobile)).toBe("builder");
+    expect(musicPlayerPanelPage(B.youtubeSaveTap, mobile)).toBe("builder");
+    expect(musicPlayerPanelPage(B.backTap - 1, mobile)).toBe("builder");
+    expect(musicPlayerPanelPage(B.backTap, mobile)).toBe("player");
+    expect(musicPlayerPanelPage(B.closeTap - 1, mobile)).toBe("player");
+    expect(musicPlayerPanelPage(B.closeTap, mobile)).toBeNull();
+    expect(musicPlayerPanelPage(B.end, mobile)).toBeNull();
     expect(B.closeTap).toBeLessThan(B.createStart - MUSIC_CREATE_PRESS_MS);
   });
 
   it("taps the way back and the bar's Music button on their beats", () => {
-    expect(musicBuilderTouches(B.backTap - FILM_TAP_MS / 2).back).toBeGreaterThan(0);
-    expect(musicBuilderTouches(B.backTap - FILM_TAP_MS / 2).close).toBe(0);
-    expect(musicBuilderTouches(B.closeTap - FILM_TAP_MS / 2).close).toBeGreaterThan(0);
-    expect(musicBuilderTouches(B.closeTap - FILM_TAP_MS / 2).back).toBe(0);
+    expect(musicBuilderTouches(B.backTap - FILM_TAP_MS / 2, mobile).back).toBeGreaterThan(0);
+    expect(musicBuilderTouches(B.backTap - FILM_TAP_MS / 2, mobile).close).toBe(0);
+    expect(musicBuilderTouches(B.closeTap - FILM_TAP_MS / 2, mobile).close).toBeGreaterThan(0);
+    expect(musicBuilderTouches(B.closeTap - FILM_TAP_MS / 2, mobile).back).toBe(0);
   });
 
   it("reviews the local track, then the YouTube video, then opens the next video", () => {
-    expect(musicReviewItem(0)).toEqual({ source: "local", row: 2 });
-    expect(musicReviewItem(B.localSaveTap)).toEqual({ source: "youtube", row: 1 });
-    expect(musicReviewItem(B.youtubeSaveTap)).toEqual({ source: "youtube", row: 2 });
-    expect(musicItemReviewed(B.localSaveTap - 1, "local", 2)).toBe(false);
-    expect(musicItemReviewed(B.localSaveTap, "local", 2)).toBe(true);
-    expect(musicItemReviewed(B.end, "youtube", 2)).toBe(false);
+    expect(musicReviewItem(0, mobile)).toEqual({ source: "local", row: 2 });
+    expect(musicReviewItem(B.localSaveTap, mobile)).toEqual({ source: "youtube", row: 1 });
+    expect(musicReviewItem(B.youtubeSaveTap, mobile)).toEqual({ source: "youtube", row: 2 });
+    expect(musicItemReviewed(B.localSaveTap - 1, "local", 2, mobile)).toBe(false);
+    expect(musicItemReviewed(B.localSaveTap, "local", 2, mobile)).toBe(true);
+    expect(musicItemReviewed(B.end, "youtube", 2, mobile)).toBe(false);
   });
 
   it("counts review progress up by one at each save", () => {
     const total = musicTracks("local").length + musicTracks("youtube").length;
-    expect(musicReviewProgress(0)).toEqual({ reviewed: 3, total });
-    expect(musicReviewProgress(B.localSaveTap)).toEqual({ reviewed: 4, total });
-    expect(musicReviewProgress(B.youtubeSaveTap)).toEqual({ reviewed: 5, total });
+    expect(musicReviewProgress(0, mobile)).toEqual({ reviewed: 3, total });
+    expect(musicReviewProgress(B.localSaveTap, mobile)).toEqual({ reviewed: 4, total });
+    expect(musicReviewProgress(B.youtubeSaveTap, mobile)).toEqual({ reviewed: 5, total });
   });
 
   it("checks a playlist at the pick tap and adds the track to it only at the save", () => {
-    expect(musicPlaylistChecked(B.localPickTap - 1, "workFocus")).toBe(false);
-    expect(musicPlaylistChecked(B.localPickTap, "workFocus")).toBe(true);
-    expect(musicPlaylistCount(B.localPickTap, "workFocus")).toBe(12);
-    expect(musicPlaylistChecked(B.localSaveTap, "workFocus")).toBe(false);
-    expect(musicPlaylistCount(B.localSaveTap, "workFocus")).toBe(13);
-    expect(musicPlaylistChecked(B.youtubePickTap, "breakCalm")).toBe(true);
-    expect(musicPlaylistCount(B.youtubeSaveTap, "breakCalm")).toBe(8);
-    expect(musicPlaylistCount(B.end, "workGanbare")).toBe(8);
+    expect(musicCheckedPlaylist(B.localPickTap - 1, mobile)).toBeNull();
+    expect(musicCheckedPlaylist(B.localPickTap, mobile)).toBe("workFocus");
+    expect(musicPlaylistCount(B.localPickTap, "workFocus", mobile)).toBe(12);
+    expect(musicCheckedPlaylist(B.localSaveTap, mobile)).toBeNull();
+    expect(musicPlaylistCount(B.localSaveTap, "workFocus", mobile)).toBe(13);
+    expect(musicCheckedPlaylist(B.youtubePickTap, mobile)).toBe("breakCalm");
+    expect(musicPlaylistCount(B.youtubeSaveTap, "breakCalm", mobile)).toBe(8);
+    expect(musicPlaylistCount(B.end, "workGanbare", mobile)).toBe(8);
   });
 
   it("restarts the review's progress on each track it opens", () => {
-    expect(musicReviewProgressOfTrack(B.localSaveTap)).toBe(0);
-    expect(musicReviewProgressOfTrack(B.localSaveTap - 1)).toBeGreaterThan(0);
+    expect(musicReviewProgressOfTrack(B.localSaveTap, mobile)).toBe(0);
+    expect(musicReviewProgressOfTrack(B.localSaveTap - 1, mobile)).toBeGreaterThan(0);
   });
 
   it("gives the event the project's Focus rhythm but no music once the project is picked", () => {
-    const before = musicEventPanelFrame(B.projectPick - 1, "Title", lookup);
-    const after = musicEventPanelFrame(B.projectPick, "Title", lookup);
+    const before = musicEventPanelFrame(B.projectPick - 1, "Title", lookup, mobile);
+    const after = musicEventPanelFrame(B.projectPick, "Title", lookup, mobile);
     expect(before.picked).toBe(false);
     expect(after.picked).toBe(true);
     expect(after.preset).toBe(MUSIC_PROJECT_PRESET);
-    for (const frame of [before, after, musicEventPanelFrame(B.focusOptionTap - 1, "Title", lookup)]) {
+    for (const frame of [before, after, musicEventPanelFrame(B.focusOptionTap - 1, "Title", lookup, mobile)]) {
       expect(frame.music?.enabled).toBe(false);
       expect(frame.music?.rows.map((row) => [row.phase, row.chosen])).toEqual([["focus", false], ["short-break", false], ["long-break", false]]);
     }
-    expect(musicEventRail(B.projectPick - 1)).toBe(MUSIC_DEFAULT_RAIL);
-    expect(musicEventRail(B.projectPick)).toBe(MUSIC_RAIL);
+    expect(musicEventRail(B.projectPick - 1, mobile)).toBe(MUSIC_DEFAULT_RAIL);
+    expect(musicEventRail(B.projectPick, mobile)).toBe(MUSIC_RAIL);
   });
 
   it("sets each row to the playlist its picker sets at once, and leaves the long break on none", () => {
-    const chosen = (elapsed: number) => musicEventPanelFrame(elapsed, "Title", lookup).music?.rows.map((row) => row.chosen);
-    const focusSet = musicEventPanelFrame(B.focusOptionTap, "Title", lookup);
+    const chosen = (elapsed: number) => musicEventPanelFrame(elapsed, "Title", lookup, mobile).music?.rows.map((row) => row.chosen);
+    const focusSet = musicEventPanelFrame(B.focusOptionTap, "Title", lookup, mobile);
     expect(focusSet.music?.enabled).toBe(true);
     expect(chosen(B.breakPickerTap)).toEqual([true, false, false]);
     expect(chosen(B.saveTap - 1)).toEqual([true, true, false]);
-    const rows = musicEventPanelFrame(B.saveTap - 1, "Title", lookup).music?.rows ?? [];
+    const rows = musicEventPanelFrame(B.saveTap - 1, "Title", lookup, mobile).music?.rows ?? [];
     expect(rows.filter((row) => row.chosen).map((row) => [row.phase, row.playlistName])).toEqual(
       MUSIC_EVENT_PLAYLISTS.map(({ phase, playlist }) => [phase, `name:${playlist}`]),
     );
@@ -171,10 +177,10 @@ describe("welcome music scene", () => {
   });
 
   it("drags the phone sheet to its full height with every section closed before Music is tapped", () => {
-    const peek = musicEventPanelFrame(B.sheetDragStart - 200, "Title", lookup);
-    const dragging = musicEventPanelFrame((B.sheetDragStart + B.sheetDragEnd) / 2, "Title", lookup);
-    const full = musicEventPanelFrame(B.sheetDragEnd, "Title", lookup);
-    const beforeTap = musicEventPanelFrame(B.musicTap - FILM_TAP_MS - 1, "Title", lookup);
+    const peek = musicEventPanelFrame(B.sheetDragStart - 200, "Title", lookup, mobile);
+    const dragging = musicEventPanelFrame((B.sheetDragStart + B.sheetDragEnd) / 2, "Title", lookup, mobile);
+    const full = musicEventPanelFrame(B.sheetDragEnd, "Title", lookup, mobile);
+    const beforeTap = musicEventPanelFrame(B.musicTap - FILM_TAP_MS - 1, "Title", lookup, mobile);
     expect(peek.sheetExpand).toBe(0);
     expect(dragging.touches.sheetDrag).toBe(1);
     expect(dragging.sheetExpand).toBeGreaterThan(0);
@@ -186,94 +192,94 @@ describe("welcome music scene", () => {
   });
 
   it("opens the Music section once its header is tapped, scrolling it into view as it opens", () => {
-    const closed = musicEventPanelFrame(B.musicTap - 1, "Title", lookup);
-    const open = musicEventPanelFrame(B.saveTap - 1, "Title", lookup);
+    const closed = musicEventPanelFrame(B.musicTap - 1, "Title", lookup, mobile);
+    const open = musicEventPanelFrame(B.saveTap - 1, "Title", lookup, mobile);
     expect(closed.music?.expanded).toBe(0);
     expect(closed.scroll).toBe(0);
     expect(open.music?.expanded).toBe(1);
     expect(open.scroll).toBe(1);
     for (const elapsed of moments()) {
-      const frame = musicEventPanelFrame(elapsed, "Title", lookup);
+      const frame = musicEventPanelFrame(elapsed, "Title", lookup, mobile);
       expect(frame.scroll).toBe(frame.music?.expanded);
     }
-    expect(musicPanelOpen(B.panelOpen - 1)).toBe(false);
-    expect(musicPanelOpen(B.panelOpen)).toBe(true);
-    expect(musicPanelOpen(B.saveTap)).toBe(false);
+    expect(musicPanelOpen(B.panelOpen - 1, mobile)).toBe(false);
+    expect(musicPanelOpen(B.panelOpen, mobile)).toBe(true);
+    expect(musicPanelOpen(B.saveTap, mobile)).toBe(false);
   });
 
   it("draws the event out on the empty day before its panel opens on it", () => {
-    expect(musicEventDrawnIn(B.createStart - 1)).toBe(false);
-    expect(musicEventDrawn(B.createStart)).toBe(0);
-    expect(musicEventDrawn(B.createEnd)).toBe(1);
-    expect(musicEventRail(B.panelOpen - 1)).toBeNull();
-    expect(musicEventCreating(B.createStart)).toBe(true);
-    expect(musicEventCreating(B.saveTap)).toBe(false);
+    expect(musicEventDrawnIn(B.createStart - 1, mobile)).toBe(false);
+    expect(musicEventDrawn(B.createStart, mobile)).toBe(0);
+    expect(musicEventDrawn(B.createEnd, mobile)).toBe(1);
+    expect(musicEventRail(B.panelOpen - 1, mobile)).toBeNull();
+    expect(musicEventCreating(B.createStart, mobile)).toBe(true);
+    expect(musicEventCreating(B.saveTap, mobile)).toBe(false);
     let previous = 0;
     for (const elapsed of moments()) {
-      const drawn = musicEventDrawn(elapsed);
+      const drawn = musicEventDrawn(elapsed, mobile);
       expect(drawn).toBeGreaterThanOrEqual(previous);
       previous = drawn;
-      if (musicPanelOpen(elapsed)) expect(drawn).toBe(1);
+      if (musicPanelOpen(elapsed, mobile)) expect(drawn).toBe(1);
     }
   });
 
   it("types the title into the panel after the project is picked, a character at a time", () => {
-    expect(musicEventPanelFrame(B.typeStart - 1, "Title", lookup).typed).toBe("");
-    expect(musicEventPanelFrame(B.typeStart - 1, "Title", lookup).picked).toBe(true);
-    expect(musicTypedTitle((B.typeStart + B.typeEnd) / 2, "Title").length).toBeGreaterThan(0);
-    expect(musicTypedTitle((B.typeStart + B.typeEnd) / 2, "Title").length).toBeLessThan(5);
-    expect(musicEventPanelFrame(B.typeEnd, "Title", lookup).typed).toBe("Title");
-    expect(musicEventPanelFrame(B.musicTap, "Title", lookup).typing).toBe(false);
+    expect(musicEventPanelFrame(B.typeStart - 1, "Title", lookup, mobile).typed).toBe("");
+    expect(musicEventPanelFrame(B.typeStart - 1, "Title", lookup, mobile).picked).toBe(true);
+    expect(musicTypedTitle((B.typeStart + B.typeEnd) / 2, "Title", mobile).length).toBeGreaterThan(0);
+    expect(musicTypedTitle((B.typeStart + B.typeEnd) / 2, "Title", mobile).length).toBeLessThan(5);
+    expect(musicEventPanelFrame(B.typeEnd, "Title", lookup, mobile).typed).toBe("Title");
+    expect(musicEventPanelFrame(B.musicTap, "Title", lookup, mobile).typing).toBe(false);
   });
 
   it("opens the Focus, then the short break picker, each on none and closed by the tap on the playlist it sets", () => {
-    expect(musicEventPanelFrame(B.focusPickerTap - 1, "Title", lookup).music?.picker).toBeNull();
-    const focus = musicEventPanelFrame(B.focusPickerTap, "Title", lookup).music?.picker;
+    expect(musicEventPanelFrame(B.focusPickerTap - 1, "Title", lookup, mobile).music?.picker).toBeNull();
+    const focus = musicEventPanelFrame(B.focusPickerTap, "Title", lookup, mobile).music?.picker;
     expect(focus?.phase).toBe("focus");
     expect(focus?.selected).toBeNull();
     expect(focus?.target).toBe("workFocus");
     expect(focus?.options.map((option) => [option.key, option.count])).toEqual(
       MUSIC_PLAYLISTS.map((entry) => [entry.key, entry.tracks + (entry.key === "workFocus" || entry.key === "breakCalm" ? 1 : 0)]),
     );
-    expect(musicPickerPhase(B.focusOptionTap - 1)).toBe("focus");
-    expect(musicPickerPhase(B.focusOptionTap)).toBeNull();
-    expect(musicPickerPhase(B.breakPickerTap)).toBe("short-break");
-    expect(musicEventPanelFrame(B.breakPickerTap, "Title", lookup).music?.picker?.target).toBe("breakCalm");
-    expect(musicPickerPhase(B.breakOptionTap)).toBeNull();
+    expect(musicPickerPhase(B.focusOptionTap - 1, mobile)).toBe("focus");
+    expect(musicPickerPhase(B.focusOptionTap, mobile)).toBeNull();
+    expect(musicPickerPhase(B.breakPickerTap, mobile)).toBe("short-break");
+    expect(musicEventPanelFrame(B.breakPickerTap, "Title", lookup, mobile).music?.picker?.target).toBe("breakCalm");
+    expect(musicPickerPhase(B.breakOptionTap, mobile)).toBeNull();
     for (const elapsed of moments()) {
-      const phase = musicPickerPhase(elapsed);
-      if (phase) expect(musicSectionOpen(elapsed)).toBe(1);
-      if (phase) expect(musicPanelOpen(elapsed)).toBe(true);
+      const phase = musicPickerPhase(elapsed, mobile);
+      if (phase) expect(musicSectionOpen(elapsed, mobile)).toBe(1);
+      if (phase) expect(musicPanelOpen(elapsed, mobile)).toBe(true);
     }
   });
 
   it("moves the current time forward only", () => {
-    let previous = musicClock(0);
+    let previous = musicClock(0, mobile);
     for (const elapsed of moments()) {
-      const now = musicClock(elapsed);
+      const now = musicClock(elapsed, mobile);
       expect(now).toBeGreaterThanOrEqual(previous);
       previous = now;
     }
-    expect(musicClock(B.focusStart)).toBe(MUSIC_EVENT.start);
+    expect(musicClock(B.focusStart, mobile)).toBe(MUSIC_EVENT.start);
   });
 
   it("runs focus, then the first break, and ends as the break runs out", () => {
-    expect(musicPhase(B.focusStart - 1)).toBeNull();
-    expect(musicPhase(B.focusStart)).toBe("focus");
-    expect(musicPhase(B.breakStart)).toBe("short-break");
-    expect(musicPhase(B.end)).toBe("short-break");
-    const seconds = musicPhaseSeconds(B.breakStart);
+    expect(musicPhase(B.focusStart - 1, mobile)).toBeNull();
+    expect(musicPhase(B.focusStart, mobile)).toBe("focus");
+    expect(musicPhase(B.breakStart, mobile)).toBe("short-break");
+    expect(musicPhase(B.end, mobile)).toBe("short-break");
+    const seconds = musicPhaseSeconds(B.breakStart, mobile);
     expect(seconds.total).toBe(Math.round((MUSIC_RAIL.breaks[0].end - MUSIC_RAIL.breaks[0].start) * 60));
     expect(seconds.remaining).toBe(seconds.total);
-    expect(musicPhaseSeconds(B.end).remaining).toBe(0);
-    expect(musicClock(B.end)).toBe(MUSIC_RAIL.breaks[0].end);
+    expect(musicPhaseSeconds(B.end, mobile).remaining).toBe(0);
+    expect(musicClock(B.end, mobile)).toBe(MUSIC_RAIL.breaks[0].end);
   });
 
   it("plays the playlist the event set for each phase", () => {
-    expect(musicNowPlaying(B.focusStart - 1)).toBeNull();
+    expect(musicNowPlaying(B.focusStart - 1, mobile)).toBeNull();
     for (const elapsed of moments(100).filter((value) => value >= B.focusStart)) {
-      const phase = musicPhase(elapsed);
-      const playing = musicNowPlaying(elapsed);
+      const phase = musicPhase(elapsed, mobile);
+      const playing = musicNowPlaying(elapsed, mobile);
       const expected = MUSIC_EVENT_PLAYLISTS.find((entry) => entry.phase === phase)?.playlist;
       expect(playing?.playlist).toBe(expected);
       expect(playing && musicTracks(playing.source)[playing.row]).toBeDefined();
@@ -282,7 +288,7 @@ describe("welcome music scene", () => {
 
   it("never records focus over a break", () => {
     for (const elapsed of moments()) {
-      for (const span of musicRailRecorded(elapsed)) {
+      for (const span of musicRailRecorded(elapsed, mobile)) {
         expect(span.end).toBeGreaterThan(span.start);
         for (const pause of MUSIC_RAIL.breaks) {
           expect(span.end <= pause.start || span.start >= pause.end).toBe(true);
@@ -292,32 +298,38 @@ describe("welcome music scene", () => {
   });
 
   it("shows the autoplay notification once per phase, gone before the break and kept until the scene ends", () => {
-    expect(musicNotification(B.focusStart)).toBe(0);
-    expect(musicNotification(B.focusNoticeIn + 400)).toBe(1);
-    expect(musicNotification(B.breakStart)).toBe(0);
-    expect(musicNotification(B.breakNoticeIn + 400)).toBe(1);
-    expect(musicNotification(B.end)).toBe(1);
+    expect(musicNotification(B.focusStart, mobile)).toBe(0);
+    expect(musicNotification(B.focusNoticeIn + 400, mobile)).toBe(1);
+    expect(musicNotification(B.breakStart, mobile)).toBe(0);
+    expect(musicNotification(B.breakNoticeIn + 400, mobile)).toBe(1);
+    expect(musicNotification(B.end, mobile)).toBe(1);
     for (const elapsed of moments()) {
-      const shown = musicNotification(elapsed);
+      const shown = musicNotification(elapsed, mobile);
       expect(shown).toBeGreaterThanOrEqual(0);
       expect(shown).toBeLessThanOrEqual(1);
-      if (shown > 0) expect(musicNowPlaying(elapsed)?.playlist).toBe(elapsed < B.breakStart ? "workFocus" : "breakCalm");
+      if (shown > 0) expect(musicNowPlaying(elapsed, mobile)?.playlist).toBe(elapsed < B.breakStart ? "workFocus" : "breakCalm");
     }
   });
 
   it("stills on the notification with the break's video", () => {
-    expect(musicNotification(MUSIC_STILL)).toBe(1);
-    expect(musicPhase(MUSIC_STILL)).toBe("short-break");
-    expect(musicNowPlaying(MUSIC_STILL)).toMatchObject({ source: "youtube", playlist: "breakCalm" });
+    expect(musicNotification(musicSceneStill(mobile), mobile)).toBe(1);
+    expect(musicPhase(musicSceneStill(mobile), mobile)).toBe("short-break");
+    expect(musicNowPlaying(musicSceneStill(mobile), mobile)).toMatchObject({ source: "youtube", playlist: "breakCalm" });
   });
 
+});
+
+describe("welcome music scene scripts", () => {
   describe("desktop pointer", () => {
+    const mobile = false;
+    const B = MUSIC_BEATS;
+
     /** Every click the pointer makes, with the beat its touch lands on a phone. */
     const CLICKS: readonly [target: string, tap: number][] = [
       [musicCursorCard("workFocus"), B.localPickTap],
-      ["music-save", B.localSaveTap],
+      [MUSIC_SAVE_TARGET, B.localSaveTap],
       [musicCursorCard("breakCalm"), B.youtubePickTap],
-      ["music-save", B.youtubeSaveTap],
+      [MUSIC_SAVE_TARGET, B.youtubeSaveTap],
       [MUSIC_BACK_TARGET, B.backTap],
       [MUSIC_TITLE_BUTTON_TARGET, B.closeTap],
       ["panel-project", B.projectTap],
@@ -384,17 +396,24 @@ describe("welcome music scene", () => {
     it("heads for the Focus picker only once the panel has scrolled the Music section into view", () => {
       const trigger = MUSIC_CURSOR_SCRIPT.find((stop) => stop.target === "panel-playlist-focus");
       expect(trigger).toBeDefined();
-      expect(musicEventPanelFrame(trigger?.depart ?? 0, "Title", lookup).scroll).toBe(1);
+      expect(musicEventPanelFrame(trigger?.depart ?? 0, "Title", lookup, mobile).scroll).toBe(1);
     });
   });
 
   describe("phone touch", () => {
+    const mobile = true;
+    const B = MUSIC_MOBILE_BEATS;
+
     /** Every tap the touch makes, with its beat and the beat that draws its control. */
     const TAPS: readonly [target: string, tap: number, shown: number][] = [
-      [musicCursorCard("workFocus"), B.localPickTap, 0],
-      ["music-save", B.localSaveTap, B.localPickTap],
-      [musicCursorCard("breakCalm"), B.youtubePickTap, B.localSaveTap],
-      ["music-save", B.youtubeSaveTap, B.youtubePickTap],
+      [MUSIC_ADD_TARGET, B.localAddTap, 0],
+      [musicCursorCard("workFocus"), B.localPickTap, B.localAddTap + MUSIC_SHEET_RISE_MS],
+      [MUSIC_SHEET_CLOSE_TARGET, B.localSheetClose, B.localPickTap],
+      [MUSIC_SAVE_TARGET, B.localSaveTap, B.localSheetClose],
+      [MUSIC_ADD_TARGET, B.youtubeAddTap, B.localSaveTap],
+      [musicCursorCard("breakCalm"), B.youtubePickTap, B.youtubeAddTap + MUSIC_SHEET_RISE_MS],
+      [MUSIC_SHEET_CLOSE_TARGET, B.youtubeSheetClose, B.youtubePickTap],
+      [MUSIC_SAVE_TARGET, B.youtubeSaveTap, B.youtubeSheetClose],
       [MUSIC_BACK_TARGET, B.backTap, 0],
       [MUSIC_PHONE_CALENDAR_TARGET, B.closeTap, 0],
       ["panel-project", B.projectTap, B.panelOpen + FILM_SHEET_RISE_MS],
@@ -427,10 +446,10 @@ describe("welcome music scene", () => {
     });
 
     it("presses exactly as the phone's taps and drags show, outside the drag that draws the event", () => {
-      for (const elapsed of moments()) {
+      for (const elapsed of momentsUntil(B.end)) {
         if (elapsed >= B.createStart - MUSIC_CREATE_PRESS_MS && elapsed <= B.createEnd) continue;
-        const builder = musicBuilderTouches(elapsed);
-        const panel = musicEventPanelFrame(elapsed, "Title", lookup);
+        const builder = musicBuilderTouches(elapsed, mobile);
+        const panel = musicEventPanelFrame(elapsed, "Title", lookup, mobile);
         const expected = Math.max(
           ...Object.values(builder),
           ...Object.values(panel.touches),
@@ -450,8 +469,34 @@ describe("welcome music scene", () => {
     });
 
     it("draws the event with the same press and drag as the desktop pointer", () => {
-      const drags = (script: typeof MUSIC_TOUCH_SCRIPT) => script.filter((stop) => stop.target === "music-create-edge");
-      expect(drags(MUSIC_TOUCH_SCRIPT)).toEqual(drags(MUSIC_CURSOR_SCRIPT));
+      /** The script's stops on the event's edge, timed from the press that starts drawing it. */
+      const drags = (script: typeof MUSIC_TOUCH_SCRIPT, createStart: number) =>
+        script
+          .filter((stop) => stop.target === "music-create-edge")
+          .map((stop) => ({
+            ...stop,
+            depart: stop.depart - createStart,
+            arrive: stop.arrive - createStart,
+            press: stop.press && { start: stop.press.start - createStart, end: stop.press.end - createStart },
+          }));
+      expect(drags(MUSIC_TOUCH_SCRIPT, B.createStart)).toEqual(drags(MUSIC_CURSOR_SCRIPT, MUSIC_BEATS.createStart));
+    });
+
+    it("raises the playlist sheet for each pick, and has it gone before the save", () => {
+      expect(musicPlaylistSheet(B.localAddTap - 1)).toBeNull();
+      for (const tap of [B.localPickTap, B.youtubePickTap]) {
+        expect(musicPlaylistSheet(tap - FILM_TAP_MS)).toEqual({ rise: 1, backdrop: 1 });
+        expect(musicPlaylistSheet(tap)).toEqual({ rise: 1, backdrop: 1 });
+      }
+      for (const tap of [B.localSaveTap, B.youtubeSaveTap]) expect(musicPlaylistSheet(tap - FILM_TAP_MS)).toBeNull();
+      for (const elapsed of momentsUntil(B.end)) {
+        const sheet = musicPlaylistSheet(elapsed);
+        for (const value of sheet ? [sheet.rise, sheet.backdrop] : []) {
+          expect(value).toBeGreaterThanOrEqual(0);
+          expect(value).toBeLessThanOrEqual(1);
+        }
+        if (sheet) expect(musicPlayerPanelPage(elapsed, mobile)).toBe("builder");
+      }
     });
 
     it("hides once the event is saved, while the session plays on without it", () => {

@@ -28,7 +28,7 @@ import {
   type WelcomeCursorScript,
   type WelcomeCursorStop,
 } from "./welcome-cursor";
-import { easeInOutCubic, FILM_TAP_MS, filmCaretOn, filmSpan, filmTyped } from "./welcome-film";
+import { easeInOutCubic, FILM_TAP_MS, filmBeats, filmCaretOn, filmSpan, filmTyped } from "./welcome-film";
 
 /** The scene's tags: the default tags a new vault starts with, and one the user added for drawing references. */
 export type QuickNotesSceneTag = QuickNoteDefaultTagKey | "references";
@@ -345,12 +345,6 @@ export const QUICK_NOTES_RECORDING_MS = 3000;
  */
 export const QUICK_NOTES_RECORDED_MS = 64_000;
 
-/** Beats laid out one after another, each the given milliseconds after the one before. */
-function beatsFrom<const Key extends string>(gaps: readonly (readonly [Key, number])[]): Readonly<Record<Key, number>> {
-  let at = 0;
-  return Object.fromEntries(gaps.map(([key, gap]) => [key, (at += gap)])) as Record<Key, number>;
-}
-
 /**
  * Moments of the desktop scene, in milliseconds from its start, each given as the time since the one before. A tap's
  * beat is the moment it lands. The title bar's Quick notes button opens the panel, and the groceries card's Pin pins
@@ -360,7 +354,7 @@ function beatsFrom<const Key extends string>(gaps: readonly (readonly [Key, numb
  * its title moves the caret there and the date is typed, the recording button opens the recorder until its microphone
  * button stops it, and Close closes the entry. The Quick notes button then closes the panel.
  */
-export const QUICK_NOTES_BEATS = beatsFrom([
+export const QUICK_NOTES_BEATS = filmBeats([
   ["openTap", 900],
   ["pinTap", 1500],
   ["composerTap", 1300],
@@ -392,7 +386,7 @@ export const QUICK_NOTES_BEATS = beatsFrom([
  * recording options open the drawing editor and the recorder. The back arrow closes the editor, and once everything is
  * written the bottom bar's Calendar closes the Quick notes page.
  */
-export const QUICK_NOTES_MOBILE_BEATS = beatsFrom([
+export const QUICK_NOTES_MOBILE_BEATS = filmBeats([
   ["openTap", 900],
   ["pinHold", 1000],
   ["pinHoldLift", 600],

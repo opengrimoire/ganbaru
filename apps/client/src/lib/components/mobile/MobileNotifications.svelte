@@ -77,7 +77,8 @@
           {onRetry}
         />
       {:else}
-        <Loading layout="rows" />
+        <!-- As tall as the heading and one row, so the panel keeps its height. -->
+        <Loading layout="rows" rows={2} />
       {/if}
     </div>
   {/if}

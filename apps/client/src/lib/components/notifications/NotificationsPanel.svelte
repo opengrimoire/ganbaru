@@ -58,7 +58,7 @@
   }
 </script>
 
-<div class="flex min-h-9 shrink-0 items-center justify-between gap-2 pt-1 pr-1 pl-3 text-panel">
+<div class="flex min-h-9 shrink-0 items-center justify-between gap-2 pt-1 pr-1 pl-3.5 text-panel">
   <h2 class="min-w-0 truncate font-medium">{t("notifications.title")}</h2>
   {#if notifications.unread > 0}
     <button type="button" class="row-text-action" onclick={notifications.readAll}>{t("notifications.readAll")}</button>
@@ -104,9 +104,10 @@
     />
   {:else if notifications.items.length === 0}
     {#if notifications.loading}
-      <Loading layout="rows" />
+      <!-- As tall as the line or row that replaces it, so the panel keeps its height. -->
+      <Loading layout="rows" rows={1} />
     {:else}
-      <p class="px-2 py-1.5 text-muted-foreground">{t("notifications.empty")}</p>
+      <p class="flex min-h-(--panel-row-height) items-center px-2 text-muted-foreground">{t("notifications.empty")}</p>
     {/if}
   {/if}
 </div>

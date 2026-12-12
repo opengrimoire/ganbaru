@@ -1,7 +1,10 @@
 import { sourceValue, transition, type SourceEvent, type SourceState } from "./source-state";
 
-/** Runs the reads of one list and keeps the latest. Refreshes asked for while one runs become one more read. */
-export class PolledSource<T> {
+/**
+ * Runs the reads of one list and keeps the latest. Refreshes asked for while one runs become one more read. A list is
+ * never null, because null means that nothing loaded yet.
+ */
+export class PolledSource<T extends NonNullable<unknown>> {
   private state = $state.raw<SourceState<T>>({ phase: "idle" });
   private nextToken = 1;
 

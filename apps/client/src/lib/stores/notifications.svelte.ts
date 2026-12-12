@@ -51,7 +51,7 @@ const authority = getSyncAuthorityState();
 const notices = new PolledSource("Chat messages", listChatPersonalNotices);
 const reviewQueue = new PolledSource("agent work", async () => attentionSignals(await listChatReviewQueue(null)).signals);
 const mentions = new PolledSource("Notes mentions", listRecentNotesMentions);
-const backup = new PolledSource("backup status", async () => (await getAutomaticBackupStatus()).failure);
+const backup = new PolledSource("backup status", getAutomaticBackupStatus);
 const polled = [notices, reviewQueue, mentions, backup] as const;
 
 function readStored(): ReadonlySet<string> {
@@ -100,7 +100,7 @@ const listed = $derived.by((): NotificationItem[] => {
       lateChanges: authority.lateChanges,
       lateTotal: authority.lateTotal,
     }),
-    ...backupItems(t, backup.value),
+    ...backupItems(t, backup.value?.failure ?? null),
     ...appUpdateItems(t, availableAppUpdate()),
   ];
 });

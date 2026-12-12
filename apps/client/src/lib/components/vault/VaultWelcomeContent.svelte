@@ -51,7 +51,7 @@
     lastSecondary?: Snippet;
     /** Temporary entry to replay the onboarding tour during development, without the coding agents screen. */
     replay?: boolean;
-    /** Runs once the profile screen saved a new display name, to refresh what shows it in an app already running. */
+    /** Runs once the profile screen saved a new display name, where Notes may already hold the previous one. */
     onDisplayNameSaved?: () => Promise<unknown>;
   } = $props();
 

@@ -28,6 +28,12 @@
       opening = { phase: "failed", cause: error };
     }
   }
+
+  /** Notes loads its author name while the workspace is prepared behind this tour, so a name saved here must reach it. */
+  async function refreshNotesAuthor(): Promise<void> {
+    const { getNotes } = await import("$lib/stores/notes.svelte");
+    await getNotes().refreshLocalAuthor();
+  }
 </script>
 
 {#snippet openFailure()}
@@ -40,6 +46,7 @@
 <OnboardingWindowFrame class="app-shell">
   <VaultWelcomeContent
     stage="tour"
+    onDisplayNameSaved={refreshNotesAuthor}
     last={{
       label: opening.phase === "failed" ? t("common.retry") : t("vaultSetup.continue"),
       onClick: () => void finish(),

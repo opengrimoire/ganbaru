@@ -37,7 +37,7 @@
   }: {
     /** Moves to the next screen, for Enter on the last name. */
     onContinue: () => void;
-    /** Runs once a new display name is saved, for a host over the running app to refresh what shows it. */
+    /** Runs once a new display name is saved, where Notes may already hold the previous one. */
     onDisplayNameSaved?: () => Promise<unknown>;
   } = $props();
 

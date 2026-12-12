@@ -652,6 +652,7 @@ const UNGUARDED: &[&str] = &[
     "notes_list_backlinks",
     "notes_page_breadcrumb",
     "notes_page_location",
+    "notes_page_project",
     "notes_page_shared_roots",
     "notes_page_move_spaces",
     "notes_block_move_crosses_spaces",

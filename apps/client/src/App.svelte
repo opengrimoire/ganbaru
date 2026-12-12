@@ -15,6 +15,7 @@
   import { getProjects, getProjectsStore, type ProjectsStore } from "$lib/stores/projects.svelte";
   import type { WorkspacePaneScope } from "$lib/workspace-tabs/model";
   import { hostedPlaceLocation } from "$lib/workspace-tabs/place-open";
+  import { followNotesLinkHash, followNotesTarget } from "$lib/stores/notes-opener";
   import { ensureHostedView, placeOpenContext } from "$lib/stores/place-opener";
   import { getChat, getChatStore, resetChatForVault, type ChatStore } from "$lib/stores/chat.svelte";
   import { showChatNotification } from "$lib/api/chat/notifications";
@@ -47,7 +48,6 @@
   import { getProviderUpdates } from "$lib/stores/chat/provider-updates.svelte";
   import { UPDATE_AUTO_CHECK_INTERVAL_MS } from "$lib/stores/update-policy";
   import { getViewport } from "$lib/stores/viewport.svelte";
-  import { parseNotesLinkHash } from "$lib/notes/links/block-link";
   import {
     listPendingNotesMentionNotifications,
     markNotesMentionNotificationsDelivered,
@@ -355,20 +355,8 @@
     };
   }
 
-  function notesHashForNotification(payload: NotesNotificationOpenPayload): string {
-    const params = new URLSearchParams({ page: payload.page_id });
-    if (payload.block_id) params.set("block", payload.block_id);
-    return `#notes?${params.toString()}`;
-  }
-
   function openNotesNotification(payload: NotesNotificationOpenPayload): void {
-    const nextHash = notesHashForNotification(payload);
-    nav.navigate("notes");
-    if (window.location.hash === nextHash) {
-      window.dispatchEvent(new HashChangeEvent("hashchange"));
-      return;
-    }
-    window.location.hash = nextHash;
+    followNotesTarget({ pageId: payload.page_id, ...(payload.block_id ? { blockId: payload.block_id } : {}) });
   }
 
   function projectTaskNotificationProjectId(payload: unknown): string | null {
@@ -716,9 +704,6 @@
     document.addEventListener("contextmenu", blockNativeContextMenu, { capture: true });
 
     const root = document.documentElement;
-    const navigateToNotesHash = () => {
-      if (parseNotesLinkHash(window.location.hash)) nav.navigate("notes");
-    };
     const markPointerFocus = () => {
       root.dataset.focusIntent = "pointer";
     };
@@ -728,10 +713,10 @@
       }
     };
     markPointerFocus();
-    navigateToNotesHash();
+    followNotesLinkHash();
     document.addEventListener("pointerdown", markPointerFocus, { capture: true });
     document.addEventListener("keydown", markKeyboardFocus, { capture: true });
-    window.addEventListener("hashchange", navigateToNotesHash);
+    window.addEventListener("hashchange", followNotesLinkHash);
 
     // Track device time zone changes (travel, OS-level update) and reload
     // Calendar events so wall-clock strings reflect the new zone. The zone is
@@ -788,7 +773,7 @@
       document.removeEventListener("contextmenu", blockNativeContextMenu, { capture: true });
       document.removeEventListener("pointerdown", markPointerFocus, { capture: true });
       document.removeEventListener("keydown", markKeyboardFocus, { capture: true });
-      window.removeEventListener("hashchange", navigateToNotesHash);
+      window.removeEventListener("hashchange", followNotesLinkHash);
       document.removeEventListener("visibilitychange", onVisibility);
       window.removeEventListener("focus", onFocus);
       window.removeEventListener("ganbaru:inspect-music-assignment", handleMusicAssignmentInspection);

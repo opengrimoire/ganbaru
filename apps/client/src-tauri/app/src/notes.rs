@@ -363,6 +363,17 @@ pub async fn notes_page_location<R: Runtime>(
     reads::page_location(&pool, &page_id).await
 }
 
+/// The project a page belongs to through its ancestors, or none for a page outside every project.
+#[tauri::command]
+pub async fn notes_page_project<R: Runtime>(
+    app: AppHandle<R>,
+    db_url: String,
+    page_id: String,
+) -> Result<Option<String>, String> {
+    let pool = connect_notes(app, db_url).await?;
+    reads::page_project_id(&pool, &page_id).await
+}
+
 /// The shared roots of the space a page lives in, empty for a page of the personal space.
 #[tauri::command]
 pub async fn notes_page_shared_roots<R: Runtime>(

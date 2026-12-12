@@ -12,7 +12,6 @@ import { registerNotesMentionLabelSource } from "$lib/notes/rich-text/mention-la
 import { notesPageTitle } from "$lib/notes/pages/title";
 import { LocalizedError } from "$lib/i18n/user-errors";
 import type { NotesBlockLinkTarget, NotesPageLinkTarget } from "$lib/notes/links/block-link";
-import { parseNotesLinkHash } from "$lib/notes/links/block-link";
 import { notesDatabaseSession } from "$lib/notes/database/session.svelte";
 import {
   notesIndentationContextIds,
@@ -1673,15 +1672,8 @@ export function createNotesEditorStore(
 
   /** Return to the containing note without reloading blocks or database snapshots. */
   function closeDatabase(): void {
-    const blockId = selectedDatabaseBlockId;
     pageSelectionRequest += 1;
     resetDatabaseSelection();
-    if (typeof window === "undefined" || !blockId) return;
-    const target = parseNotesLinkHash(window.location.hash);
-    if (target?.pageId !== pageSession.selectedPageId || target.blockId !== blockId) return;
-    const url = new URL(window.location.href);
-    url.hash = `notes?${new URLSearchParams({ page: target.pageId }).toString()}`;
-    window.history.replaceState(window.history.state, "", url);
   }
 
   /** Hydrate a database reference under its owner and ignore late navigation results. */
@@ -1723,17 +1715,8 @@ export function createNotesEditorStore(
     await navigation.select(pageId, {
       databaseBlockId,
     });
-    const opened = navigation.editors().some((session) => session.selectedPageId === pageId
+    return navigation.editors().some((session) => session.selectedPageId === pageId
       && session.selectedDatabaseBlock?.id === databaseBlockId);
-    if (opened && typeof window !== "undefined") {
-      const hashTarget = parseNotesLinkHash(window.location.hash);
-      if (hashTarget?.pageId === reference.page_id && hashTarget.blockId === reference.block_id) {
-        const url = new URL(window.location.href);
-        url.hash = `notes?${new URLSearchParams({ page: pageId, block: databaseBlockId }).toString()}`;
-        window.history.replaceState(window.history.state, "", url);
-      }
-    }
-    return opened;
   }
 
   /** Ask one editor showing the linked page, preferring this one, to reveal the linked thread. */
@@ -1756,6 +1739,22 @@ export function createNotesEditorStore(
   function completeDiscussionRequest(requestId: number): void {
     if (discussionRequest.requestId !== requestId || discussionRequest.discussionId === null) return;
     discussionRequest = { ...discussionRequest, discussionId: null };
+  }
+
+  /**
+   * Load a block of the open page that a link names, since a long note keeps only part of its blocks in memory.
+   *
+   * @returns Whether the block shows in the page, which it does not inside a collapsed parent.
+   */
+  async function loadLinkedBlock(pageId: string, blockId: string): Promise<boolean> {
+    if (visibleBlockIds().includes(blockId)) return true;
+    const generation = pageSession.generation;
+    if (pendingPageOutline && pageSession.isCurrent(pendingPageOutline.generation, pendingPageOutline.pageId)) {
+      await pendingPageOutline.promise;
+    }
+    if (!pageSession.isCurrent(generation, pageId)) return false;
+    await hydrateBlockRange([...Object.keys(treeProjection.blocksById), blockId], generation);
+    return pageSession.isCurrent(generation, pageId) && visibleBlockIds().includes(blockId);
   }
 
   async function openNotesLink(target: NotesPageLinkTarget): Promise<boolean> {
@@ -1795,8 +1794,8 @@ export function createNotesEditorStore(
       revealLinkedDiscussion(target);
       return true;
     }
-    if (!treeProjection.blocksById[target.blockId] || !visibleBlockIds().includes(target.blockId)) return false;
     closeDatabase();
+    if (!(await loadLinkedBlock(target.pageId, target.blockId))) return false;
     requestPageLoadFocus(target.blockId);
     return true;
   }

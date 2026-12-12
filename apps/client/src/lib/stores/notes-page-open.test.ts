@@ -433,6 +433,27 @@ describe("Notes critical page opening", () => {
     expect(backend.count("open")).toBe(0);
   });
 
+  it("goes to a linked block that a long open note has not loaded yet", async () => {
+    await notes.selectPage(null);
+    const previousPage = backend.pages.get(pageBId);
+    const blocks = Array.from({ length: 300 }, (_, index) =>
+      paragraph(`20000000-0000-4000-8000-${String(index).padStart(12, "0")}`, { type: "page_id", page_id: pageBId }));
+    const loaded = response(pageBId, blocks);
+    loaded.blocks.results = blocks.slice(0, 100);
+    backend.pages.set(pageBId, loaded);
+    await notes.selectPage(pageBId, { openMode: "full" });
+    const linked = blocks[250].id;
+    expect(notes.blockById(linked)).toBeUndefined();
+    backend.clear();
+    expect(await notes.openNotesLink({ pageId: pageBId, blockId: linked })).toBe(true);
+    expect(notes.blockById(linked)?.id).toBe(linked);
+    expect(notes.focusBlockId).toBe(linked);
+    expect(backend.count("open")).toBe(0);
+    await notes.selectPage(null);
+    if (previousPage) backend.pages.set(pageBId, previousPage);
+    await notes.selectPage(pageAId);
+  });
+
   it.each(["single block", "block selection", "atomic document range"])("leaves a database unchanged when deleting its %s is cancelled", async (kind) => {
     await notes.selectPage(pageAId);
     const database = notes.blockById(topAId);

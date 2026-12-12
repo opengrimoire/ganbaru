@@ -116,7 +116,6 @@
   /** The bar's section: the Calendar on its own, or Projects with the tab workspace. */
   let section = $state<MobileSection>("calendar");
   let page = $state<MobilePage | null>(null);
-  let nestedRouteOpen = $state(false);
   let loadError = $state<LoadFailure | null>(null);
   let backendReady = $state(false);
   let initializingWorkspace = $state(false);
@@ -678,22 +677,6 @@
     return attempt;
   }
 
-  function clearNestedRoute(): void {
-    if (window.location.hash.length === 0) {
-      nestedRouteOpen = false;
-      return;
-    }
-    const previousUrl = window.location.href;
-    const nextUrl = new URL(previousUrl);
-    nextUrl.hash = "";
-    window.history.replaceState(window.history.state, "", nextUrl);
-    nestedRouteOpen = false;
-    window.dispatchEvent(new HashChangeEvent("hashchange", {
-      oldURL: previousUrl,
-      newURL: nextUrl.href,
-    }));
-  }
-
   function formatAwayDuration(totalSeconds: number): string {
     const hours = Math.floor(totalSeconds / 3600);
     const minutes = Math.floor((totalSeconds % 3600) / 60);
@@ -790,13 +773,10 @@
     const action = resolveMobileBackAction({
       featureLayerOpen: mobileBackStack.hasActiveLayer,
       section,
-      nestedRouteOpen,
       firstTabActive,
     });
     if (action === "consume-feature-layer") {
       mobileBackStack.consume();
-    } else if (action === "close-nested-route") {
-      clearNestedRoute();
     } else if (action === "activate-first-tab") {
       const firstTab = workspaceTabs.tabs[0];
       if (firstTab) workspaceTabs.activate(firstTab.id);
@@ -819,9 +799,6 @@
     loadSearchField();
     const detachPersistenceLifecycle = persistenceLifecycle.attach();
     let schedulerResume: Promise<void> | null = null;
-    const syncNestedRoute = (): void => {
-      nestedRouteOpen = window.location.hash.length > 0;
-    };
     const handleMusicAssignmentInspection = (event: Event): void => {
       if (!(event instanceof CustomEvent) || event.detail?.ready === true || (section === "calendar" && page === null)) return;
       const eventId = typeof event.detail?.eventId === "string" ? event.detail.eventId : null;
@@ -867,9 +844,15 @@
       }
       resumeLifecycleSchedulers();
     };
-    syncNestedRoute();
-    window.addEventListener("hashchange", syncNestedRoute);
-    window.addEventListener("popstate", syncNestedRoute);
+    const openLinkedNote = (): void => {
+      if (!window.location.hash) return;
+      void backendReadyOnce
+        .then(() => import("$lib/stores/notes-opener"))
+        .then(({ followNotesLinkHash }) => followNotesLinkHash())
+        .catch((error: unknown) => console.error("Failed to open a linked note", error));
+    };
+    openLinkedNote();
+    window.addEventListener("hashchange", openLinkedNote);
     window.addEventListener("ganbaru:inspect-music-assignment", handleMusicAssignmentInspection);
     document.addEventListener("visibilitychange", handleVisibilityChange);
     window.addEventListener("focus", resumeLifecycleSchedulers);
@@ -881,8 +864,7 @@
       mobileAppDisposed = true;
       stopQuickNoteReminderWatch?.();
       stopQuickNoteReminderWatch = null;
-      window.removeEventListener("hashchange", syncNestedRoute);
-      window.removeEventListener("popstate", syncNestedRoute);
+      window.removeEventListener("hashchange", openLinkedNote);
       window.removeEventListener("ganbaru:inspect-music-assignment", handleMusicAssignmentInspection);
       document.removeEventListener("visibilitychange", handleVisibilityChange);
       window.removeEventListener("focus", resumeLifecycleSchedulers);
@@ -949,11 +931,6 @@
   $effect(() => {
     if (!backendReady || !currentDeferredSurface) return;
     void prepareDeferredSurface(currentDeferredSurface);
-  });
-
-  // A Notes link route belongs to the Notes surface, so leaving it for another tab or view drops the route.
-  $effect(() => {
-    if (workspaceSurface !== "notes") untrack(clearNestedRoute);
   });
 
   $effect(() => {

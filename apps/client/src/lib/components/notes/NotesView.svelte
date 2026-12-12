@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, untrack, type Snippet } from "svelte";
+  import { onDestroy, onMount, untrack, type Snippet } from "svelte";
   import { requestConfirmation } from "$lib/components/ui/confirmation.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { hasOnlyShortcutModifier, isSidebarToggleShortcut } from "$lib/keyboard-shortcuts";
@@ -9,7 +9,6 @@
     resolveLazyComponentLoad,
     type LazyComponentLoadState,
   } from "$lib/lazy-component-loader";
-  import { parseNotesLinkHash } from "$lib/notes/links/block-link";
   import { notesPageContainingFolderId } from "$lib/notes/navigation/hierarchy-menu";
   import { firstNotesNavigationPage, notesFoldersForProject } from "$lib/notes/navigation/tree";
   import { notesPageTitle } from "$lib/notes/pages/title";
@@ -20,6 +19,8 @@
   import { getNotesPageRoots } from "$lib/stores/notes-page-roots.svelte";
   import { useProjects } from "$lib/stores/projects.svelte";
   import { getWorkspaceTabs } from "$lib/stores/workspace-tabs.svelte";
+  import { ensureHostedView } from "$lib/stores/place-opener";
+  import { getWorkspacePaneScope } from "$lib/workspace-tabs/pane-scope";
   import { getMobileBackStack } from "$lib/stores/mobile-back-stack.svelte";
   import { getViewport } from "$lib/stores/viewport.svelte";
   import { isAppShortcutBlockedTarget, isEditableKeyboardTarget } from "$lib/utils";
@@ -67,6 +68,7 @@
   const pageRoots = getNotesPageRoots();
   const workspaceTabs = getWorkspaceTabs();
   const paneFocused = getWorkspacePaneFocus();
+  const paneScope = getWorkspacePaneScope();
   const projects = useProjects();
   const mobileBackStack = getMobileBackStack();
   const viewport = getViewport();
@@ -75,11 +77,18 @@
   const CENTER_PEEK_FULL_PAGE_MIN_WIDTH_PX = 608;
   const CENTER_PEEK_FULL_PAGE_MIN_HEIGHT_PX = 520;
   type ActiveNotesSurfaceKind = NotesSurfaceKind | "home" | "editor";
+  /** How the notes shown inside a project's Notes view relate to the selected project. */
+  type ProjectAlignment =
+    | { type: "unknown" }
+    /** The project's notes were asked for, so a load that failed is not retried in a loop. */
+    | { type: "loading"; projectId: string | null }
+    | { type: "aligned"; projectId: string }
+    /** A note of another project opened from `projectId`, and the tab is moving to where that note belongs. */
+    | { type: "following"; projectId: string; pageId: string };
 
   let creationFolderOverride = $state<string | null | undefined>(undefined);
   let projectSelectionInFlight: { projectId: string | null } | null = null;
-  /** Project hosted Notes last tried to align with, so a failed load is not retried in a loop. */
-  let hostedAlignmentProjectId: string | null | undefined;
+  let projectAlignment: ProjectAlignment = { type: "unknown" };
   let creationContextProjectId = $state<string | null>(null);
   let creationContextPageId = $state<string | null>(null);
   let notesRootElement = $state<HTMLDivElement | null>(null);
@@ -327,35 +336,12 @@
   });
 
   onMount(() => {
-    async function openHashTarget(): Promise<void> {
-      // The window has one hash, so of two Notes panes only the focused one opens its target.
-      if (!paneFocused()) return;
-      const target = parseNotesLinkHash(window.location.hash);
-      if (!target) {
-        return;
-      }
-      const opened = await notes.openNotesLink(target);
-      if (!opened) console.warn("notes link target was not found");
-    }
-
-    void notes.ensureLoaded()
-      .then(openHashTarget)
-      .catch((error) => {
-        console.error("load notes failed", error);
-      })
-      ;
+    void notes.ensureLoaded().catch((error) => {
+      console.error("load notes failed", error);
+    });
     void projects.ensureLoaded().catch((error) => {
       console.error("load projects failed", error);
     });
-    const handleHashChange = () => {
-      void openHashTarget().catch((error) => {
-        console.error("open notes block link failed", error);
-      });
-    };
-    window.addEventListener("hashchange", handleHashChange);
-    return () => {
-      window.removeEventListener("hashchange", handleHashChange);
-    };
   });
 
   $effect(() => {
@@ -414,7 +400,7 @@
     if (projectSelectionInFlight && projectSelectionInFlight.projectId === projectId) return;
     const selection = { projectId };
     projectSelectionInFlight = selection;
-    hostedAlignmentProjectId = projectId;
+    projectAlignment = { type: "loading", projectId };
     pendingProjectSettingsAction = null;
     projectSettingsOpen = false;
     projectSettingsDirty = false;
@@ -433,43 +419,83 @@
   }
 
   /**
-   * Whether hosted Notes shows the selected project: the open note belongs to it, or the project home or list is
-   * loaded for it. A note of the selected project counts even before its shell refresh finishes, and `null` means the
-   * main pane is still loading.
+   * What the main pane shows: its open note with the project that owns it, or the project whose home or list is
+   * loaded. A note counts even before its project's shell refresh finishes, and null means the pane is still loading.
    */
-  function hostedNotesShowProject(projectId: string): boolean | null {
-    const main = notes.editorPanes.find((pane) => pane.id === notes.mainPaneId)?.store;
+  function mainPaneNotes(): { pageId: string | null; projectId: string | null } | null {
+    const main = mainPaneStore();
     if (!main || !main.loaded || main.loading) return null;
-    if (main.selectedPageId) {
-      const page = main.loadedPage;
-      if (page?.id !== main.selectedPageId) return null;
-      if (notesPageProjectId(page) === projectId) return true;
-    }
-    return !main.selectedPageId && main.workspaceProjectId === projectId;
+    if (!main.selectedPageId) return { pageId: null, projectId: main.workspaceProjectId };
+    const page = main.loadedPage;
+    return page?.id === main.selectedPageId ? { pageId: page.id, projectId: notesPageProjectId(page) } : null;
   }
 
-  // Hosted by Projects, the selected project leads, so a note or shell left from another project, such as the
-  // Notes tab's last document, is replaced by the selected project's notes instead of pulling the project back to it.
-  // Only the main pane counts, so a peek at another project's note stays open, and unsaved working Markdown is kept.
-  // A tab restoring its place selects its project before its note, so alignment waits for the restore to end.
+  function mainPaneStore() {
+    return notes.editorPanes.find((pane) => pane.id === notes.mainPaneId)?.store;
+  }
+
+  /**
+   * Moves the tab to the project of a note opened from another project, showing that project's Notes view. A note
+   * without a project, or of one that cannot show Notes here, stays open in Notes on its own.
+   */
+  async function followOpenedNote(following: ProjectAlignment & { type: "following" }, projectId: string | null): Promise<void> {
+    const viewId = projectId ? await ensureHostedView(projectId, "notes") : null;
+    if (projectAlignment !== following) return;
+    if (workspaceTabs.restoring
+      || projects.selectedProjectId !== following.projectId
+      || mainPaneStore()?.selectedPageId !== following.pageId) {
+      projectAlignment = { type: "unknown" };
+      return;
+    }
+    const view = projectId ? projects.viewsForProject(projectId).find((candidate) => candidate.id === viewId) : undefined;
+    if (!view) {
+      workspaceTabs.navigateIn("notes", paneScope);
+      return;
+    }
+    projects.selectView(view);
+    await projects.selectProject(view.projectId);
+    if (projects.selectedProjectId === view.projectId) await mainPaneStore()?.refreshProjectNavigation();
+  }
+
+  // Inside a project, the tab shows the project's place, so opening or focusing a note never moves the selection by
+  // itself: a peek at another project's note leaves the project as it is.
   $effect(() => {
-    notes.setPreviewsFollowProject(!projectHosted);
-    return () => notes.setPreviewsFollowProject(true);
+    notes.setSelectionFollowsNotes(!projectHosted);
+    return () => notes.setSelectionFollowsNotes(true);
   });
 
+  // The main pane and the selected project have to agree. A note of another project opened from the project's own
+  // notes takes the tab to that project. Otherwise the selected project leads, so a note or shell left from another
+  // project is replaced by the selected project's notes. Unsaved working Markdown is kept, and a tab restoring its
+  // place selects its project before its note, so alignment waits for the restore to end.
   $effect(() => {
     if (!projectHosted || workingMarkdownDirty || workspaceTabs.restoring) return;
     const projectId = projects.selectedProjectId;
     if (!projectId) return;
-    const aligned = hostedNotesShowProject(projectId);
-    if (aligned === null) return;
-    if (aligned) {
-      hostedAlignmentProjectId = undefined;
+    const shown = mainPaneNotes();
+    if (!shown) return;
+    if (shown.projectId === projectId) {
+      projectAlignment = { type: "aligned", projectId };
       return;
     }
-    if (hostedAlignmentProjectId === projectId) return;
-    hostedAlignmentProjectId = projectId;
+    if (projectAlignment.type === "loading" && projectAlignment.projectId === projectId) return;
+    const { pageId } = shown;
+    const leftProject = (projectAlignment.type === "aligned" || projectAlignment.type === "following")
+      && projectAlignment.projectId === projectId;
+    if (leftProject && pageId) {
+      if (projectAlignment.type === "following" && projectAlignment.pageId === pageId) return;
+      const following = { type: "following" as const, projectId, pageId };
+      projectAlignment = following;
+      untrack(() => void followOpenedNote(following, shown.projectId).catch((error: unknown) => {
+        console.error("Failed to open a note's project:", error);
+      }));
+      return;
+    }
     untrack(handleProjectSelected);
+  });
+
+  onDestroy(() => {
+    projectAlignment = { type: "unknown" };
   });
 
   /**
@@ -609,21 +635,7 @@
   }
 
   function closePagePeek(): void {
-    void notes.closeContextualPage().then(() => {
-      if (mobileLayout) clearMobileNotesHash();
-    }).catch((error: unknown) => console.warn("Close Notes preview failed", error));
-  }
-
-  function clearMobileNotesHash(): void {
-    if (!window.location.hash) return;
-    const previousUrl = window.location.href;
-    const nextUrl = new URL(previousUrl);
-    nextUrl.hash = "";
-    window.history.replaceState(window.history.state, "", nextUrl);
-    window.dispatchEvent(new HashChangeEvent("hashchange", {
-      oldURL: previousUrl,
-      newURL: nextUrl.href,
-    }));
+    void notes.closeContextualPage().catch((error: unknown) => console.warn("Close Notes preview failed", error));
   }
 
   function notesShortcutTargetBlocked(target: EventTarget | Element | null): boolean {
@@ -901,9 +913,9 @@
                 data-notes-main-page={pane.id === notes.mainPaneId ? store.selectedPageId : undefined}
                 role="presentation"
                 onpointerdowncapture={(event) => {
-                  if (event.target !== event.currentTarget || !center) notes.activatePane(pane.id, !projectHosted);
+                  if (event.target !== event.currentTarget || !center) notes.activatePane(pane.id);
                 }}
-                onfocusincapture={() => notes.activatePane(pane.id, !projectHosted)}
+                onfocusincapture={() => notes.activatePane(pane.id)}
                 onclick={(event) => { if (center && event.target === event.currentTarget) closePagePeek(); }}
               >
                 <div

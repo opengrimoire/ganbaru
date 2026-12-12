@@ -9,7 +9,6 @@ import {
 function projectsState(overrides: Partial<MobileBackState> = {}): MobileBackState {
   return {
     featureLayerOpen: false,
-    nestedRouteOpen: false,
     firstTabActive: true,
     section: "projects",
     ...overrides,
@@ -17,19 +16,13 @@ function projectsState(overrides: Partial<MobileBackState> = {}): MobileBackStat
 }
 
 describe("resolveMobileBackAction", () => {
-  it("closes the active visual layer before routes and tabs", () => {
+  it("closes the active visual layer before changing tabs", () => {
     expect(resolveMobileBackAction(projectsState({
       featureLayerOpen: true,
-      nestedRouteOpen: true,
       firstTabActive: false,
     }))).toBe("consume-feature-layer");
     expect(resolveMobileBackAction(projectsState({ featureLayerOpen: true, section: "calendar" })))
       .toBe("consume-feature-layer");
-  });
-
-  it("closes nested routes before changing tabs", () => {
-    expect(resolveMobileBackAction(projectsState({ nestedRouteOpen: true, firstTabActive: false })))
-      .toBe("close-nested-route");
   });
 
   it("returns to the first tab, then to the Calendar, before leaving Projects", () => {
@@ -37,10 +30,9 @@ describe("resolveMobileBackAction", () => {
     expect(resolveMobileBackAction(projectsState())).toBe("show-calendar");
   });
 
-  it("releases Back to Android from the Calendar even when a Projects route stays open behind it", () => {
+  it("releases Back to Android from the Calendar even when another tab stays open behind it", () => {
     expect(resolveMobileBackAction(projectsState({
       section: "calendar",
-      nestedRouteOpen: true,
       firstTabActive: false,
     }))).toBe("release-to-system");
   });

@@ -4,7 +4,6 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { applyBlockUpdate, blockPlainText, createBlockUpdate } from "$lib/notes/blocks/factory";
 import { notesBlockOutlineFromBlock } from "$lib/notes/blocks/outline";
 import { createProvisionalNotesPage } from "$lib/notes/pages/creation";
-import { parseNotesLinkHash } from "$lib/notes/links/block-link";
 import type { NotesBlockHydrationRequest, NotesBlockUpdate, NotesChildPageFromBlockCreate, NotesDataSourceTableView, NotesDatabaseCreateRequest, NotesDatabaseReference, NotesLocalUser, NotesPageCreate, NotesPageOpenResponse, NotesWorkspaceShell, NotesWorkspaceShellRequest } from "$lib/notes/types";
 import type { NotesPageOpenMode } from "$lib/notes/pages/open-mode";
 import type { NotesCompoundEdit, NotesCompoundEditResult } from "$lib/api/notes/compound-edits";
@@ -22,6 +21,9 @@ const backend = vi.hoisted(() => ({
   otherProjectCursor: null as string | null,
   projectsLoaded: true,
   projectsReady: vi.fn(async (): Promise<void> => undefined),
+  /** Projects with a Notes view, each with that view's id. */
+  projectNotesViews: new Map<string, string>(),
+  selectView: vi.fn(),
 }));
 
 vi.mock("$lib/api/notes/compound-edits", () => ({
@@ -112,6 +114,13 @@ vi.mock("$lib/stores/projects.svelte", async () => {
     projectsForGroup: (id: string) => projects.filter((project) => project.groupId === id),
     projectsForGroupIncludingInactive: (id: string) => projects.filter((project) => project.groupId === id),
     isProjectStarred: () => false,
+    views: [], hostableViewTypes: [],
+    viewsForProject: (projectId: string) => {
+      const id = backend.projectNotesViews.get(projectId);
+      return id ? [{ id, projectId, viewType: "notes" }] : [];
+    },
+    selectView: backend.selectView,
+    selectProject: async (id: string | null): Promise<void> => { store.selectedProjectId = id; },
   };
   return { getProjects: () => store, useProjects: () => store, getProjectsStore: () => store };
 });
@@ -213,7 +222,9 @@ describe("Notes preview ownership", () => {
     backend.projectsLoaded = true;
     backend.projectsReady.mockResolvedValue(undefined);
     backend.databaseReference.mockReset();
-    window.history.replaceState(null, "", window.location.pathname);
+    backend.projectNotesViews.clear();
+    const { getNavigation } = await import("$lib/stores/navigation.svelte");
+    getNavigation().navigate("calendar");
   });
 
   async function setup(openMode: NotesPageOpenMode = "full", emptyChildWithCover = false, parentBodyId?: string, parentPageId = "parent") {
@@ -552,16 +563,12 @@ describe("Notes preview ownership", () => {
     expect(document.querySelector("[data-notes-page-peek]")).toBeNull();
   }, 15_000);
 
-  it("opens a database hash as a dedicated surface and returns to the note without a second page read", async () => {
+  it("opens a database link as a dedicated surface and returns to the note without a second page read", async () => {
     const { notes, parent } = await setup("full", false, crypto.randomUUID(), crypto.randomUUID());
     await notes.selectPage(null);
     const { blockId } = databaseInPage(parent);
-    const hash = `#notes?page=${parent.page.id}&block=${blockId}`;
-    window.history.replaceState(null, "", hash);
-    const target = parseNotesLinkHash(hash);
-    if (!target) throw new Error("Expected a Notes database link");
     const pageReads = backend.open.mock.calls.length;
-    expect(await notes.openNotesLink(target)).toBe(true);
+    expect(await notes.openNotesLink({ pageId: parent.page.id, blockId })).toBe(true);
     await vi.waitFor(() => expect(document.querySelector("[data-notes-database-page] input[aria-label='Database title']")).not.toBeNull());
     expect(document.querySelector("[data-notes-editor-scroll]")).toBeNull();
     expect(backend.open).toHaveBeenCalledTimes(pageReads + 1);
@@ -570,7 +577,6 @@ describe("Notes preview ownership", () => {
     header.querySelector<HTMLButtonElement>('button[aria-label="Main note"]')!.click();
     await vi.waitFor(() => expect(document.querySelector("[data-notes-editor-scroll]")).not.toBeNull());
     expect(backend.open).toHaveBeenCalledTimes(pageReads + 1);
-    expect(parseNotesLinkHash(window.location.hash)).toEqual({ pageId: parent.page.id });
   }, 15_000);
 
   it("settles pending owner writes before database navigation and retains the draft if saving fails", async () => {
@@ -679,6 +685,40 @@ describe("Notes preview ownership", () => {
     expect(backend.workspaceRequests).toContainEqual(expect.objectContaining({
       project_id: "other-project", selected_page_id: null, include_navigation_index: true,
     }));
+  });
+
+  /** Show Notes as the view of a project that owns the open note, instead of on its own. */
+  async function showInProject(): Promise<void> {
+    await unmount(component!);
+    const { default: NotesView } = await import("./NotesView.svelte");
+    const projectViews = createRawSnippet(() => ({ render: () => "<nav></nav>" }));
+    component = mount(NotesView, { target: document.body, props: { projectViews } });
+    await tick(); await tick();
+  }
+
+  it("takes a project's tab to the project of a note opened from it", async () => {
+    const { notes, other } = await setup();
+    const { getProjects } = await import("$lib/stores/projects.svelte");
+    const { getNavigation } = await import("$lib/stores/navigation.svelte");
+    backend.projectNotesViews.set("other-project", "other-notes");
+    await showInProject();
+    await notes.selectPage(other.page.id, { openMode: "full" });
+    await vi.waitFor(() => expect(getProjects().selectedProjectId).toBe("other-project"));
+    await tick(); await tick();
+    expect(backend.selectView).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: "other-notes" }));
+    expect(notes.selectedPageId).toBe(other.page.id);
+    expect(getNavigation().current).toBe("calendar");
+  });
+
+  it("opens a note on its own when its project cannot show Notes here", async () => {
+    const { notes, other } = await setup();
+    const { getProjects } = await import("$lib/stores/projects.svelte");
+    const { getNavigation } = await import("$lib/stores/navigation.svelte");
+    await showInProject();
+    await notes.selectPage(other.page.id, { openMode: "full" });
+    await vi.waitFor(() => expect(getNavigation().current).toBe("notes"));
+    expect(notes.selectedPageId).toBe(other.page.id);
+    expect(getProjects().selectedProjectId).toBe("project");
   });
 
   it("keeps a peek at another project's note open in a Projects place without changing the project", async () => {

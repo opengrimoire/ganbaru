@@ -7,7 +7,7 @@
 
   /**
    * Tells the user, wherever they are in the app, that a held Notes edit refused a close, tab move, or hide, and
-   * opens Notes, whose pane still shows the page that waits for a choice. When that page was removed, it keeps the
+   * opens the page that waits for a choice in its project. When that page was removed, it keeps the
    * held text until the user copies it or dismisses the notice.
    */
   const { t } = getLocalization();
@@ -17,9 +17,16 @@
   let copyFailedText = $state.raw<string | null>(null);
   const copyFailed = $derived(notice?.kind === "removed" && notice.text === copyFailedText);
 
-  function openNotes(): void {
+  /** Opens the held page, or Notes on its own when the edit names no page, whose pane still shows it. */
+  async function openHeldPage(pageId: string | null): Promise<void> {
     notesHeldEditNotice.dismiss();
-    nav.navigate("notes");
+    if (pageId === null) {
+      nav.navigate("notes");
+      return;
+    }
+    // Loads on use, because the phone shell mounts this before the project and Notes stores it opens pages through.
+    const { followNotesTarget } = await import("$lib/stores/notes-opener");
+    followNotesTarget({ pageId });
   }
 
   /**
@@ -57,10 +64,11 @@
 </script>
 
 {#if notice?.kind === "held"}
+  {@const { pageId } = notice}
   <ActionToast
     message={t("notes.conflict.heldNotice")}
     actionLabel={t("notes.conflict.heldOpen")}
-    onAction={openNotes}
+    onAction={() => openHeldPage(pageId)}
     onDismiss={dismiss}
   />
 {:else if notice?.kind === "removed"}

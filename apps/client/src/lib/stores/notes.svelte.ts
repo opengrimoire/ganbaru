@@ -45,7 +45,7 @@ function createNotesWorkspace({ scope, remembersSelection }: NotesWorkspaceOptio
   let activePaneId = $state(untrack(() => main.id));
   const active = $derived(preview?.id === activePaneId ? preview : main);
   const panes = $derived(preview ? [main, preview] : [main]);
-  let previewsFollowProject = true;
+  let selectionFollowsNotes = true;
 
   function createPane(restoreSelection = false): NotesEditorPane {
     const id = `notes-pane-${++nextPaneId}`;
@@ -116,7 +116,7 @@ function createNotesWorkspace({ scope, remembersSelection }: NotesWorkspaceOptio
 
   /** Follow the active document's owning project without reopening its content. */
   async function synchronizeProjectContext(pane: NotesEditorPane): Promise<void> {
-    if (!previewsFollowProject && pane.id !== main.id) return;
+    if (!selectionFollowsNotes) return;
     const page = pane.store.loadedPage;
     if (!page || page.id !== pane.store.selectedPageId) return;
     const projectId = notesPageProjectId(page);
@@ -286,8 +286,11 @@ function createNotesWorkspace({ scope, remembersSelection }: NotesWorkspaceOptio
     get previewPane(): NotesEditorPane | null { return preview; },
     get activePaneId(): string { return activePaneId; },
     activatePane,
-    /** Choose whether opening or focusing a preview moves the project selection to its note, as the Notes tab does. */
-    setPreviewsFollowProject(follow: boolean): void { previewsFollowProject = follow; },
+    /**
+     * Choose whether opening or focusing a note selects its project. Notes shown inside a project turns it off, since
+     * there the selected project is the tab's place.
+     */
+    setSelectionFollowsNotes(follow: boolean): void { selectionFollowsNotes = follow; },
     closePane,
     showPaneAs,
     closeContextualPage: () => preview ? closePreview() : closePane(main.id),

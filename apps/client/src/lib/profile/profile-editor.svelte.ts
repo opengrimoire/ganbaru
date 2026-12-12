@@ -281,6 +281,14 @@ export function createProfileEditor(host: ProfileEditorHost = {}) {
     void persistPicture();
   }
 
+  /** Use a color as the picture; an image stays saved so the person can return to it. */
+  function showColor(color: EventColor): void {
+    draftColor = color;
+    if (draftImagePath) draftUseImage = false;
+    saveError = null;
+    void persistPicture();
+  }
+
   return {
     get displayName() {
       return draftDisplayName;
@@ -344,6 +352,7 @@ export function createProfileEditor(host: ProfileEditorHost = {}) {
     chooseImage,
     adjustImage,
     removeImage,
+    showColor,
     applyCrop,
     cancelCrop,
   };

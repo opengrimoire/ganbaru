@@ -50,6 +50,8 @@
   const fieldId = $props.id();
   const AVATAR_SIZE = 72;
   const touch = BUILD_PLATFORM_PROFILE.shell === "mobile";
+  const PICTURE_ICON_BUTTON_CLASS =
+    "inline-flex size-11 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground active:bg-accent disabled:cursor-not-allowed disabled:opacity-60";
 
   let displayNameInput = $state<HTMLInputElement | null>(null);
   let fullNameInput = $state<HTMLInputElement | null>(null);
@@ -61,6 +63,17 @@
   });
 
   const namesReady = $derived(profile.hasDisplayName && profile.validationMessage === null);
+
+  /** The main picture button; a saved image set aside for a color comes back instead of being picked again. */
+  const pictureAction = $derived.by(() => {
+    if (profile.shownImagePath) {
+      return { label: t("settings.profileIdentity.replacePicture"), run: () => void profile.chooseImage() };
+    }
+    if (profile.hasImage) {
+      return { label: t("settings.profileIdentity.useImage"), run: () => (profile.useImage = true) };
+    }
+    return { label: t("settings.profileIdentity.uploadPicture"), run: () => void profile.chooseImage() };
+  });
 
   $effect.pre(() => {
     canContinue = namesReady;
@@ -140,57 +153,53 @@
               color={profile.color}
               size={AVATAR_SIZE}
             />
-            <div class="flex min-w-0 flex-wrap gap-2">
+            <div class="flex min-w-0 items-center gap-1">
               <button
                 bind:this={pictureButton}
                 type="button"
                 class={ONBOARDING_SECONDARY_BUTTON_CLASS}
                 disabled={profile.savingImage}
-                onclick={() => void profile.chooseImage()}
+                onclick={pictureAction.run}
               >
                 {#if profile.savingImage}
                   <LoaderCircle size={16} strokeWidth={2} class="shrink-0 animate-spin motion-reduce:animate-none" aria-hidden="true" />
                 {:else}
                   <ImagePlus size={16} strokeWidth={1.75} class="shrink-0" aria-hidden="true" />
                 {/if}
-                <span class="truncate">
-                  {t(profile.shownImagePath ? "settings.profileIdentity.replacePicture" : "settings.profileIdentity.uploadPicture")}
-                </span>
+                <span class="truncate">{pictureAction.label}</span>
               </button>
               {#if profile.shownImagePath}
                 <button
                   type="button"
-                  class={ONBOARDING_SECONDARY_BUTTON_CLASS}
+                  class={PICTURE_ICON_BUTTON_CLASS}
+                  aria-label={t("settings.profileIdentity.adjustPicture")}
                   disabled={profile.savingImage}
                   onclick={profile.adjustImage}
                 >
-                  <Crop size={16} strokeWidth={1.75} class="shrink-0" aria-hidden="true" />
-                  <span class="truncate">{t("settings.profileIdentity.adjustPicture")}</span>
+                  <Crop size={18} strokeWidth={1.75} aria-hidden="true" />
                 </button>
                 <button
                   type="button"
-                  class={ONBOARDING_SECONDARY_BUTTON_CLASS}
+                  class={PICTURE_ICON_BUTTON_CLASS}
+                  aria-label={t("settings.profileIdentity.removePicture")}
                   disabled={profile.savingImage}
                   onclick={profile.removeImage}
                 >
-                  <Trash2 size={16} strokeWidth={1.75} class="shrink-0" aria-hidden="true" />
-                  <span class="truncate">{t("settings.profileIdentity.removePicture")}</span>
+                  <Trash2 size={18} strokeWidth={1.75} aria-hidden="true" />
                 </button>
               {/if}
             </div>
           </div>
-          {#if !profile.shownImagePath}
-            <ColorSwatchGrid
-              selected={profile.color}
-              theme={theme.current}
-              label={t("settings.profileIdentity.colorHeading")}
-              swatchLabel={(_slot, index) => t("settings.profileIdentity.selectColor", index + 1)}
-              touch
-              fill={touch}
-              class="mx-0"
-              onSelect={(slot) => (profile.color = slot)}
-            />
-          {/if}
+          <ColorSwatchGrid
+            selected={profile.shownImagePath ? null : profile.color}
+            theme={theme.current}
+            label={t("settings.profileIdentity.colorHeading")}
+            swatchLabel={(_slot, index) => t("settings.profileIdentity.selectColor", index + 1)}
+            touch
+            fill={touch}
+            class="mx-0"
+            onSelect={(slot) => profile.showColor(slot)}
+          />
           {#if profile.saveError}
             <Notice message={profile.saveError} />
           {/if}

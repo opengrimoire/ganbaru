@@ -27,8 +27,8 @@
   import WelcomeStepHeader from "./WelcomeStepHeader.svelte";
 
   /**
-   * The welcome screen where the person says who they are: a display name, an optional full name, and a picture, which
-   * is either a color with their initial or an image. It edits the same profile as Settings, so it opens with whatever
+   * The welcome screen where the person says who they are: a display name, an optional full name, and a picture: an
+   * image, or their initials on a color, which stays selectable for when there is no image. It edits the same profile as Settings, so it opens with whatever
    * is already saved, and everything saves as it changes. Only the display name is required: `canContinue` stays false
    * until it is filled. Enter moves from one name to the next and then on.
    */
@@ -64,7 +64,7 @@
 
   const namesReady = $derived(profile.hasDisplayName && profile.validationMessage === null);
 
-  /** The main picture button; a saved image set aside for a color comes back instead of being picked again. */
+  /** The main picture button; a saved image turned off in Settings comes back instead of being picked again. */
   const pictureAction = $derived.by(() => {
     if (profile.shownImagePath) {
       return { label: t("settings.profileIdentity.replacePicture"), run: () => void profile.chooseImage() };
@@ -191,14 +191,14 @@
             </div>
           </div>
           <ColorSwatchGrid
-            selected={profile.shownImagePath ? null : profile.color}
+            selected={profile.color}
             theme={theme.current}
             label={t("settings.profileIdentity.colorHeading")}
             swatchLabel={(_slot, index) => t("settings.profileIdentity.selectColor", index + 1)}
             touch
             fill={touch}
             class="mx-0"
-            onSelect={(slot) => profile.showColor(slot)}
+            onSelect={(slot) => (profile.color = slot)}
           />
           {#if profile.saveError}
             <Notice message={profile.saveError} />

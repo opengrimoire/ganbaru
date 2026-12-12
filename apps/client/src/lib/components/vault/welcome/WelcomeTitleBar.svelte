@@ -1,9 +1,8 @@
 <script lang="ts" module>
-  import type { View } from "$lib/navigation";
-
   /** A tab in a desktop welcome scene's title bar. */
   export interface WelcomeTitleTab {
-    kind: View;
+    /** The place in the Novel project the tab shows, by its name, or null for the Calendar. */
+    place: string | null;
     /** Whether the tab is the one showing. */
     active: boolean;
     /** Whether the pointer is on the tab. */
@@ -31,7 +30,9 @@
 
 <script lang="ts">
   import type { Snippet } from "svelte";
+  import Calendar from "@lucide/svelte/icons/calendar";
   import Music from "@lucide/svelte/icons/eighth-notes";
+  import Feather from "@lucide/svelte/icons/feather";
   import Plus from "@lucide/svelte/icons/plus";
   import RefreshCw from "@lucide/svelte/icons/refresh-cw";
   import Settings from "@lucide/svelte/icons/settings";
@@ -41,13 +42,11 @@
   import WelcomeTitleIcon from "$lib/components/vault/welcome/WelcomeTitleIcon.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { cn } from "$lib/utils";
-  import { workspaceTabKindIcon, workspaceTabKindLabel } from "$lib/workspace-tabs/presentation";
 
   /**
    * A desktop welcome scene's title bar, drawn as the title bar draws it: the open tabs and the new tab button, then
    * the Focus ring, the sync devices control, Quick notes, Music, and Settings. The theme switch is left out, since the welcome
-   * screens do not introduce it. The Calendar's tab carries its name, and a tab in the Novel project carries the
-   * project's name beside its kind's icon.
+   * screens do not introduce it. A tab in the Novel project carries the project's icon beside the name of its place.
    */
   let {
     height,
@@ -95,8 +94,8 @@
 <div class="flex shrink-0 items-center gap-2 bg-sidebar" style:height={`${height}px`} style:padding-right={`${endPadding}px`}>
   <div class="flex min-w-0 flex-1 items-center gap-0.5 pl-1.5">
     <div class="flex min-w-0 items-center gap-0.5 overflow-hidden">
-      {#each tabs as tab (tab.kind)}
-        {@const Icon = workspaceTabKindIcon(tab.kind)}
+      {#each tabs as tab (tab.place)}
+        {@const Icon = tab.place === null ? Calendar : Feather}
         <span
           data-cursor={tab.cursor}
           data-active={tab.active ? "" : undefined}
@@ -112,7 +111,7 @@
           <span class="title-tab-face flex h-full min-w-0 flex-1 items-center gap-1.5 pr-1 pl-3">
             <Icon class="shrink-0" size={ICON_SIZE} strokeWidth={ICON_STROKE_WIDTH} />
             <span class="title-tab-label min-w-0 flex-1 truncate text-start">
-              {tab.kind === "calendar" ? workspaceTabKindLabel(tab.kind, t) : t("vaultSetup.projects.project")}
+              {tab.place ?? t("titleBar.tab.calendar")}
             </span>
           </span>
           <span class={cn("title-tab-close mr-1 flex shrink-0 items-center justify-center rounded-sm", tab.active || tab.hovered ? "opacity-70" : "opacity-0")}>

@@ -144,7 +144,7 @@
   /** The title bar's end padding, as the title bar draws it. */
   const TITLE_BAR_END_PX = 6;
   /** The title bar's tabs: the Calendar, which is showing. */
-  const TITLE_TABS: readonly WelcomeTitleTab[] = [{ kind: "calendar", active: true }];
+  const TITLE_TABS: readonly WelcomeTitleTab[] = [{ place: null, active: true }];
   /**
    * How far the desktop panel keeps from the canvas edges, and from the bar above it, as the panel places itself. A
    * phone's panel is a page that fills the screen above its bottom bar.

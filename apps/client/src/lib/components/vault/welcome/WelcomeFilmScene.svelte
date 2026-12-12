@@ -171,7 +171,7 @@
   /** The desktop title bar's end padding, as the title bar draws it. */
   const TITLE_BAR_END_PX = 6;
   /** The title bar's tabs: the Calendar alone, as a new vault opens. */
-  const TITLE_TABS: readonly WelcomeTitleTab[] = [{ kind: "calendar", active: true }];
+  const TITLE_TABS: readonly WelcomeTitleTab[] = [{ place: null, active: true }];
   /** The Focus menu's icons and how much its extend item adds, as the menu draws them. */
   const MENU_ICON_SIZE = 14;
   const MENU_ICON_STROKE_WIDTH = 1.8;

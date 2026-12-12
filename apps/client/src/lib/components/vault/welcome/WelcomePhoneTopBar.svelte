@@ -4,7 +4,6 @@
   import { formatNumber } from "$lib/i18n/formatters";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { cn } from "$lib/utils";
-  import { workspaceTabKindLabel } from "$lib/workspace-tabs/presentation";
 
   /**
    * A phone welcome scene's top bar in the Projects section, drawn as the phone shell draws it: the Novel project's
@@ -13,9 +12,8 @@
    */
   let {
     height,
-    identity,
-    identityOpacity = 1,
-    address,
+    place,
+    placeOpacity = 1,
     tabCount = 1,
     tabsCursor,
     switcherCursor,
@@ -23,12 +21,10 @@
   }: {
     /** The bar's height in pixels. */
     height: number;
-    /** What the tab shows: the Calendar, or a place in the Novel project. */
-    identity: "calendar" | "project";
-    /** The address the pill shows in place of the identity's name, such as a channel's `#name`. */
-    address?: string;
+    /** The address of the Novel project's place the tab shows, such as a channel's `#name`, or null for the Calendar. */
+    place: string | null;
     /** How far the address shows, from 0 to 1, as one tab gives way to another. */
-    identityOpacity?: number;
+    placeOpacity?: number;
     /** How many tabs the count shows. */
     tabCount?: number;
     /** The touch name of the tab count, when the scene taps it. */
@@ -46,23 +42,23 @@
 </script>
 
 <div
-  class={cn("flex shrink-0 items-center gap-0.5 bg-(--cal-bg) pr-1 text-foreground", identity === "project" ? "pl-1" : "pl-2")}
+  class={cn("flex shrink-0 items-center gap-0.5 bg-(--cal-bg) pr-1 text-foreground", place === null ? "pl-2" : "pl-1")}
   style:height={`${height}px`}
 >
-  {#if identity === "project"}
+  {#if place !== null}
     <span
       data-cursor={switcherCursor}
       class={cn("grid size-9 shrink-0 place-items-center rounded-full bg-accent/55 text-foreground", switcherOpen && "bg-accent")}
-      style:opacity={identityOpacity < 1 ? identityOpacity : undefined}
+      style:opacity={placeOpacity < 1 ? placeOpacity : undefined}
     >
       <Feather size={COMPACT_IDENTITY_ICON_SIZE} strokeWidth={COMPACT_IDENTITY_ICON_STROKE_WIDTH} />
     </span>
   {/if}
   <span
     class="flex h-9 min-w-0 flex-1 items-center rounded-full bg-accent/55 px-3 text-sm"
-    style:opacity={identityOpacity < 1 ? identityOpacity : undefined}
+    style:opacity={placeOpacity < 1 ? placeOpacity : undefined}
   >
-    <span class="min-w-0 truncate">{address ?? (identity === "calendar" ? workspaceTabKindLabel("calendar", t) : t("vaultSetup.projects.project"))}</span>
+    <span class="min-w-0 truncate">{place ?? t("titleBar.tab.calendar")}</span>
   </span>
   <span class={BUTTON_CLASS}>
     <span

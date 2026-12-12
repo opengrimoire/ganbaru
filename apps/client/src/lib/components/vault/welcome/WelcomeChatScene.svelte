@@ -106,8 +106,6 @@
   const HEADER_H = mobileShell ? 56 : 40;
   /** The title bar's end padding, as the title bar draws it. */
   const TITLE_BAR_END_PX = 6;
-  /** The title bar's tabs: the Calendar, and the Novel project's, which is showing. */
-  const TITLE_TABS: readonly WelcomeTitleTab[] = [{ kind: "calendar", active: false }, { kind: "chat", active: true }];
   /** The header's identity icons, as the breadcrumb draws them, and the phone header's icons. */
   const IDENTITY_ICON_SIZE = 14;
   const IDENTITY_ICON_STROKE_WIDTH = 1.5;
@@ -145,6 +143,8 @@
   const userName = $derived(preferences.profileDisplayName.trim() || t("chat.timeline.you"));
   const projectName = $derived(t("vaultSetup.projects.project"));
   const channelName = $derived(t("vaultSetup.chat.channel"));
+  /** The title bar's tabs: the Calendar, and the Novel project's channel, which is showing. */
+  const titleTabs = $derived<readonly WelcomeTitleTab[]>([{ place: null, active: false }, { place: channelName, active: true }]);
   const question = $derived(t("vaultSetup.chat.prompt"));
   const reply = $derived(t("vaultSetup.chat.reply"));
   const chapterPath = $derived(t("vaultSetup.chat.chapterPath"));
@@ -369,10 +369,10 @@
   >
     {#if mobileShell}
       <!-- The phone's top bar, with the Novel project's context switcher and the channel in the address. -->
-      <WelcomePhoneTopBar height={TOP_BAR_H} identity="project" address={`#${channelName}`} />
+      <WelcomePhoneTopBar height={TOP_BAR_H} place={`#${channelName}`} />
     {:else}
       <!-- The title bar's tabs, with the project's Chat showing, and its utilities. -->
-      <WelcomeTitleBar height={TOP_BAR_H} endPadding={TITLE_BAR_END_PX} tabs={TITLE_TABS} />
+      <WelcomeTitleBar height={TOP_BAR_H} endPadding={TITLE_BAR_END_PX} tabs={titleTabs} />
     {/if}
 
     <div class="relative flex min-h-0 flex-1">

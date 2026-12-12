@@ -439,20 +439,19 @@
 
   const calendarShown = $derived(projectsCalendarShown(defaultsElapsed));
   const calendarTabActive = $derived(projectsCalendarTabActive(defaultsElapsed));
-  /** The title bar's tabs: the Calendar's, which the pointer clicks in the scene on defaults, and the Novel project's. */
+  /** The title bar's tabs: the Calendar's, which the pointer clicks in the scene on defaults, and the Novel project's List view. */
   const titleTabs = $derived<readonly WelcomeTitleTab[]>([
     {
-      kind: "calendar",
+      place: null,
       active: calendarTabActive,
       hovered: cursorHovered === PROJECTS_CALENDAR_TAB_TARGET,
       cursor: PROJECTS_CALENDAR_TAB_TARGET,
     },
-    { kind: "projects", active: !calendarTabActive },
+    { place: t("projects.tabs.list"), active: !calendarTabActive },
   ]);
   /** Whether the scene has the Calendar open in a second tab, which the phone reaches from the top bar's tab count. */
   const phoneTabsShown = $derived(mobileShell && part === "defaults");
-  const topBarIdentity = $derived(calendarShown >= 0.5 ? "calendar" : "project");
-  const topBarIdentityOpacity = $derived(Math.abs(1 - 2 * calendarShown));
+  const topBarPlaceOpacity = $derived(Math.abs(1 - 2 * calendarShown));
   const calendarDark = $derived(isThemeCalendarDark(theme.current));
   const fullEventName = $derived(t("vaultSetup.projects.eventName"));
   const drawnIn = $derived(projectsEventDrawnIn(defaultsElapsed));
@@ -1341,8 +1340,8 @@
       <!-- The phone's top bar, labelled with the Novel project's context switcher and then with the Calendar. -->
       <WelcomePhoneTopBar
         height={TOP_BAR_H}
-        identity={topBarIdentity}
-        identityOpacity={topBarIdentityOpacity}
+        place={calendarShown >= 0.5 ? null : t("projects.tabs.list")}
+        placeOpacity={topBarPlaceOpacity}
         tabCount={phoneTabsShown ? 2 : 1}
         tabsCursor={phoneTabsShown ? PROJECTS_PHONE_TABS_TARGET : undefined}
       />

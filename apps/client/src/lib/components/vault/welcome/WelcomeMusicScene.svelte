@@ -152,7 +152,7 @@
   /** The title bar's end padding, as the title bar draws it. */
   const TITLE_BAR_END_PX = 6;
   /** The title bar's tabs: the Calendar alone, as a new vault opens. */
-  const TITLE_TABS: readonly WelcomeTitleTab[] = [{ kind: "calendar", active: true }];
+  const TITLE_TABS: readonly WelcomeTitleTab[] = [{ place: null, active: true }];
   /** The app's notification that a phase's music autoplays, drawn as this platform's system shows it. */
   const notificationKind: FilmNotificationKind = mobileShell
     ? "android"

@@ -226,8 +226,9 @@
   const HEADER_H = mobileShell ? 56 : 40;
   /** The title bar's end padding, as the title bar draws it. */
   const TITLE_BAR_END_PX = 6;
-  /** The title bar's tabs: the Calendar, and the Novel project's, which is showing. */
-  const TITLE_TABS: readonly WelcomeTitleTab[] = [{ kind: "calendar", active: false }, { kind: "notes", active: true }];
+  const pageName = $derived(t("vaultSetup.notes.page"));
+  /** The title bar's tabs: the Calendar, and the Novel project's page, which is showing. */
+  const titleTabs = $derived<readonly WelcomeTitleTab[]>([{ place: null, active: false }, { place: pageName, active: true }]);
   /** The header's icons, as the breadcrumb and the page actions draw them. */
   const IDENTITY_ICON_SIZE = 14;
   const IDENTITY_ICON_STROKE_WIDTH = 1.5;
@@ -674,7 +675,7 @@
 
   /** A navigator row's name: the Characters page the scene is on, or one of the project's other notes and folders. */
   function navigatorName(item: NotesSceneNavigatorItem): string {
-    return item.key === "page" ? t("vaultSetup.notes.page") : t(`vaultSetup.notes.navigation.${item.key}`);
+    return item.key === "page" ? pageName : t(`vaultSetup.notes.navigation.${item.key}`);
   }
 
   /** `items` in the navigator's order for a fresh project: folders before notes, then by name. */
@@ -860,10 +861,10 @@
   >
     {#if mobileShell}
       <!-- The phone's top bar, with the Novel project's address. -->
-      <WelcomePhoneTopBar height={TOP_BAR_H} identity="project" switcherCursor={NOTES_PHONE_NAVIGATOR_TARGET} switcherOpen={navigatorOpen} />
+      <WelcomePhoneTopBar height={TOP_BAR_H} place={pageName} switcherCursor={NOTES_PHONE_NAVIGATOR_TARGET} switcherOpen={navigatorOpen} />
     {:else}
       <!-- The title bar's tabs, with the project's Notes showing, and its utilities. -->
-      <WelcomeTitleBar height={TOP_BAR_H} endPadding={TITLE_BAR_END_PX} tabs={TITLE_TABS} />
+      <WelcomeTitleBar height={TOP_BAR_H} endPadding={TITLE_BAR_END_PX} tabs={titleTabs} />
     {/if}
 
     <div bind:this={notesArea} class="relative flex min-h-0 flex-1 flex-col bg-(--cal-bg)">
@@ -896,7 +897,7 @@
               class={cn("flex h-7 min-w-0 items-center gap-1.5 rounded-md px-1.5", (navigatorOpen || hovered("breadcrumb:page")) && "bg-accent")}
             >
               <FileText size={IDENTITY_ICON_SIZE} strokeWidth={IDENTITY_ICON_STROKE_WIDTH} class="shrink-0" />
-              <span class="truncate">{t("vaultSetup.notes.page")}</span>
+              <span class="truncate">{pageName}</span>
               <WorkspaceBreadcrumbTerminalIcon kind="chevron" class="shrink-0 text-muted-foreground" />
             </span>
           </span>
@@ -914,7 +915,7 @@
         <div bind:this={pageContent} data-cursor={NOTES_PAGE_CONTENT_TARGET} style:transform={scrollPx > 0 ? `translateY(${-scrollPx}px)` : undefined}>
           <div class="mx-auto flex w-full max-w-208 flex-col pt-3 pb-12" style:padding-inline={`${editorPad}px`}>
             <div class="min-w-0 pb-5">
-              <h1 class="notes-editor-page-title block w-full min-w-0 font-bold leading-[1.2] break-words text-foreground">{t("vaultSetup.notes.page")}</h1>
+              <h1 class="notes-editor-page-title block w-full min-w-0 font-bold leading-[1.2] break-words text-foreground">{pageName}</h1>
             </div>
 
             <!-- The page's first line, a paragraph until Quote in its context menu turns it into a quote. -->

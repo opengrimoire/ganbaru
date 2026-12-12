@@ -197,15 +197,25 @@ describe("welcome quick notes scene", () => {
     }
   });
 
-  it("selects the held note on a phone once the hold is long enough, keeps it through Pin, and ends it on Take a note", () => {
+  it("selects the held note on a phone once the hold is long enough, keeps it through Pin, and ends it on a tap on it", () => {
     const selectedAt = M.pinHold + TOUCH_LONG_PRESS_MS;
     expect(selectedAt).toBeLessThan(M.pinHoldLift);
     expect(quickNotesSelection(selectedAt - 1, true)).toEqual({ note: null, bar: 0 });
     expect(quickNotesSelection(selectedAt + QUICK_NOTES_SELECTION_BAR_MS, true)).toEqual({ note: QUICK_NOTES_PINNED_NOTE, bar: 1 });
     expect(quickNotesSelection(M.pinTap + 10, true).note).toBe(QUICK_NOTES_PINNED_NOTE);
-    expect(quickNotesSelection(M.composerTap, true).note).toBeNull();
-    expect(quickNotesSelection(M.composerTap + QUICK_NOTES_SELECTION_BAR_MS, true).bar).toBe(0);
+    expect(quickNotesSelection(M.deselectTap - 1, true)).toEqual({ note: QUICK_NOTES_PINNED_NOTE, bar: 1 });
+    expect(quickNotesSelection(M.deselectTap, true).note).toBeNull();
+    expect(quickNotesSelection(M.deselectTap + QUICK_NOTES_SELECTION_BAR_MS, true).bar).toBe(0);
     for (const elapsed of moments(B.end)) expect(quickNotesSelection(elapsed, false)).toEqual({ note: null, bar: 0 });
+  });
+
+  it("shows the phone's + button, which a selection hides, before the touch goes to it", () => {
+    const creates = QUICK_NOTES_TOUCH.filter((stop) => stop.target === "quick-notes-composer");
+    expect(creates).toHaveLength(2);
+    for (const stop of creates) {
+      expect(quickNotesSelection(stop.depart, true).note).toBeNull();
+      expect(quickNotesSelection(stop.arrive, true).bar).toBe(0);
+    }
   });
 
   it("opens the editor's overlays one at a time, each from its tap to the tap that closes it", () => {
@@ -461,6 +471,7 @@ describe("welcome quick notes scene", () => {
       ["phone-quick-notes", M.openTap - FILM_TAP_MS, M.openTap],
       [`quick-notes-card-${QUICK_NOTES_PINNED_NOTE}`, M.pinHold, M.pinHoldLift],
       ["quick-notes-selection-pin", M.pinTap - FILM_TAP_MS, M.pinTap],
+      [`quick-notes-card-${QUICK_NOTES_PINNED_NOTE}`, M.deselectTap - FILM_TAP_MS, M.deselectTap],
       ["quick-notes-composer", M.composerTap - FILM_TAP_MS, M.composerTap],
       ["quick-notes-editor-tag", M.tagTap - FILM_TAP_MS, M.tagTap],
       ["quick-notes-option-ideas", M.tagPick - FILM_TAP_MS, M.tagPick],

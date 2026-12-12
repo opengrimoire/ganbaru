@@ -1,16 +1,17 @@
 /**
  * Timing for the welcome scene on Quick notes. It starts on the Calendar, whose Quick notes button opens the panel over
- * it, and the panel's notes already carry the default tags Quotes and Journal and a References tag the user added, whose
- * note keeps flower photos to draw from. The grocery list is pinned and moves under a Pinned heading above the others,
- * from the Pin action of its card with a pointer, and on a phone from the selection bar that a touch hold on it brings
- * up. "Take a note" then opens the editor, where an idea is typed straight
- * into its body, tagged Ideas from the editor's tag picker, and given a rough wireframe sketched by hand in the drawing
- * editor: with a pointer from the editor's toolbar, and on a phone from the add sheet of its bottom toolbar. Once the
- * editor closes, the idea takes the first place among the others. The tag bar's Journal then filters the notes down to
- * the journal entries and gives the composer the Journal tag's color and background, so "Take a note" now starts a
- * journal entry in them. Today's date is typed as its title and a voice recording added from the recorder, and it takes
- * the first place among the journal entries. The panel then closes back to the Calendar: by the Quick notes button
- * again with a pointer, and on a phone by the bottom bar's Calendar, which leaves the Quick notes page.
+ * it, and the panel's notes already carry the default tags Quotes and Journal and a References tag the user added,
+ * whose note keeps flower photos to draw from. The grocery list is pinned and moves under a Pinned heading above the
+ * others, from the Pin action of its card with a pointer, and on a phone from the selection bar that a touch hold on it
+ * brings up, where a tap on it then takes it out of the selection so the + button returns. "Take a note", a phone's +
+ * button, then opens the editor, where an idea is typed straight into its body, tagged Ideas from the editor's tag
+ * picker, and given a rough wireframe sketched by hand in the drawing editor: with a pointer from the editor's toolbar,
+ * and on a phone from the add sheet of its bottom toolbar. Once the editor closes, the idea takes the first place among
+ * the others. The tag bar's Journal then filters the notes down to the journal entries and gives the composer the
+ * Journal tag's color and background, so "Take a note" now starts a journal entry in them. Today's date is typed as its
+ * title and a voice recording added from the recorder, and it takes the first place among the journal entries. The
+ * panel then closes back to the Calendar: by the Quick notes button again with a pointer, and on a phone by the bottom
+ * bar's Calendar, which leaves the Quick notes page.
  */
 
 import type { EventColor } from "$lib/calendar/types";
@@ -183,8 +184,8 @@ function mixPoint(a: QuickNotesDrawingPoint, b: QuickNotesDrawingPoint, share: n
 }
 
 /**
- * A smooth stroke through `guides`, the places a hand aims for: a centripetal Catmull-Rom curve, which rounds a corner a
- * little without looping past it, so a stroke bends where the hand turns and runs on smoothly between.
+ * A smooth stroke through `guides`, the places a hand aims for: a centripetal Catmull-Rom curve, which rounds a corner
+ * a little without looping past it, so a stroke bends where the hand turns and runs on smoothly between.
  */
 function handStroke(guides: readonly QuickNotesDrawingPoint[]): QuickNotesDrawingStroke {
   const first = guides[0];
@@ -275,8 +276,8 @@ export const QUICK_NOTES_DRAWING_STROKE_SPANS: readonly { start: number; end: nu
 }));
 
 /**
- * How far along its length a stroke is once `time` of it, from 0 to 1, has passed: a hand sets off slowly, moves fastest
- * midway, and slows down into the stroke's end, as the smoothest reach does.
+ * How far along its length a stroke is once `time` of it, from 0 to 1, has passed: a hand sets off slowly, moves
+ * fastest midway, and slows down into the stroke's end, as the smoothest reach does.
  */
 function strokePace(time: number): number {
   const t = Math.min(1, Math.max(0, time));
@@ -340,19 +341,19 @@ export function quickNotesDrawingInk(progress: number): QuickNotesDrawingInk {
 export const QUICK_NOTES_RECORDING_MS = 3000;
 
 /**
- * How long the voice recording is: a little over a minute, as a spoken journal entry runs, while the recorder stays open
- * only for `QUICK_NOTES_RECORDING_MS`, so its time runs fast, as a time-lapse does.
+ * How long the voice recording is: a little over a minute, as a spoken journal entry runs, while the recorder stays
+ * open only for `QUICK_NOTES_RECORDING_MS`, so its time runs fast, as a time-lapse does.
  */
 export const QUICK_NOTES_RECORDED_MS = 64_000;
 
 /**
  * Moments of the desktop scene, in milliseconds from its start, each given as the time since the one before. A tap's
  * beat is the moment it lands. The title bar's Quick notes button opens the panel, and the groceries card's Pin pins
- * it. "Take a note" opens the editor and the idea's body is typed; the editor's Tag button opens its picker and Ideas is
- * picked; the drawing button opens the drawing editor, the sketch is drawn, and its back arrow brings it into the note;
- * and Close closes the idea. The tag bar's Journal filters the notes, "Take a note" opens a journal entry, a click on
- * its title moves the caret there and the date is typed, the recording button opens the recorder until its microphone
- * button stops it, and Close closes the entry. The Quick notes button then closes the panel.
+ * it. "Take a note" opens the editor and the idea's body is typed; the editor's Tag button opens its picker and Ideas
+ * is picked; the drawing button opens the drawing editor, the sketch is drawn, and its back arrow brings it into the
+ * note; and Close closes the idea. The tag bar's Journal filters the notes, "Take a note" opens a journal entry, a
+ * click on its title moves the caret there and the date is typed, the recording button opens the recorder until its
+ * microphone button stops it, and Close closes the entry. The Quick notes button then closes the panel.
  */
 export const QUICK_NOTES_BEATS = filmBeats([
   ["openTap", 900],
@@ -381,16 +382,18 @@ export const QUICK_NOTES_BEATS = filmBeats([
 
 /**
  * Moments of a phone's scene, as the desktop's are given. A hold's beat is the moment the finger goes down; it selects
- * the groceries note once held for a long press and lifts a little after, and the selection bar's Pin pins it. The
- * editor's Tag button opens the tag sheet, and the bottom toolbar's add button opens the add sheet, whose drawing and
- * recording options open the drawing editor and the recorder. The back arrow closes the editor, and once everything is
- * written the bottom bar's Calendar closes the Quick notes page.
+ * the groceries note once held for a long press and lifts a little after, the selection bar's Pin pins it, and a tap on
+ * it takes it out of the selection, which brings the + button back. The editor's Tag button opens the tag sheet, and
+ * the bottom toolbar's add button opens the add sheet, whose drawing and recording options open the drawing editor and
+ * the recorder. The back arrow closes the editor, and once everything is written the bottom bar's Calendar closes the
+ * Quick notes page.
  */
 export const QUICK_NOTES_MOBILE_BEATS = filmBeats([
   ["openTap", 900],
   ["pinHold", 1000],
   ["pinHoldLift", 600],
   ["pinTap", 700],
+  ["deselectTap", 1200],
   ["composerTap", 1100],
   ["bodyTypeStart", 740],
   ["bodyTypeEnd", 1500],
@@ -529,14 +532,14 @@ export interface QuickNotesSceneSelection {
 const PIN_SELECTED_AT = M.pinHold + TOUCH_LONG_PRESS_MS;
 
 /**
- * The touch selection at `elapsed`: the groceries note from its hold, which pinning keeps, until the tap on "Take a
- * note", outside the notes and the bar, ends it and the bar drops away. A pointer selects nothing.
+ * The touch selection at `elapsed`: the groceries note from its hold, which pinning keeps, until a tap on it takes it
+ * out and the bar drops away, which gives the + button its place back. A pointer selects nothing.
  */
 export function quickNotesSelection(elapsed: number, mobile: boolean): QuickNotesSceneSelection {
   if (!mobile) return { note: null, bar: 0 };
   const shown = filmSpan(elapsed, PIN_SELECTED_AT, PIN_SELECTED_AT + QUICK_NOTES_SELECTION_BAR_MS);
-  const bar = shown * (1 - filmSpan(elapsed, M.composerTap, M.composerTap + QUICK_NOTES_SELECTION_BAR_MS));
-  if (elapsed < PIN_SELECTED_AT || elapsed >= M.composerTap) return { note: null, bar };
+  const bar = shown * (1 - filmSpan(elapsed, M.deselectTap, M.deselectTap + QUICK_NOTES_SELECTION_BAR_MS));
+  if (elapsed < PIN_SELECTED_AT || elapsed >= M.deselectTap) return { note: null, bar };
   return { note: QUICK_NOTES_PINNED_NOTE, bar };
 }
 
@@ -587,8 +590,8 @@ export interface QuickNotesSceneRecorder {
 }
 
 /**
- * The recorder at `elapsed`, or null while it is closed. It listens from its opening, its ring follows the voice, and its
- * time runs fast to the recording's length by the stop.
+ * The recorder at `elapsed`, or null while it is closed. It listens from its opening, its ring follows the voice, and
+ * its time runs fast to the recording's length by the stop.
  */
 export function quickNotesRecorder(elapsed: number, mobile: boolean): QuickNotesSceneRecorder | null {
   if (quickNotesOverlay(elapsed, mobile) !== "recorder") return null;
@@ -630,8 +633,8 @@ export interface QuickNotesSceneTexts {
 }
 
 /**
- * The editor at `elapsed`, or null while it is closed. It opens as a composer tap lands, with the caret in the body as a
- * new note starts, and fades out as the tap on its Close, or on a phone's back arrow, lands. The idea's body is typed
+ * The editor at `elapsed`, or null while it is closed. It opens as a composer tap lands, with the caret in the body as
+ * a new note starts, and fades out as the tap on its Close, or on a phone's back arrow, lands. The idea's body is typed
  * and it takes the Ideas tag from the picker; the journal entry starts in the filter's tag, and its title is tapped and
  * typed.
  */
@@ -764,21 +767,22 @@ function touchHold(key: QuickNotesSceneNote, start: number, lift: number, after?
 }
 
 /**
- * The phone's touch through its scene, at the phone's beats: it rests on the Calendar, taps the bottom bar's Quick notes
- * item, holds the groceries note to select it, and taps the selection bar's Pin. It taps "Take a note", drops out of
- * view to the keyboard while the idea is typed, and comes back up to tap the editor's Tag button and Ideas in the tag
- * sheet. It opens the add sheet from the bottom toolbar and taps its drawing option, draws the sketch stroke by stroke,
- * taps the drawing editor's back arrow, and taps the editor's back arrow. It taps the tag bar's Journal and "Take a
- * note" again, taps the title and drops to the keyboard while the date is typed, opens the add sheet and taps its
- * recording option, stops the recorder with its microphone button, and taps the back arrow. It then taps the bottom
- * bar's Calendar to close the page and comes back to rest on the Calendar.
+ * The phone's touch through its scene, at the phone's beats: it rests on the Calendar, taps the bottom bar's Quick
+ * notes item, holds the groceries note to select it, taps the selection bar's Pin, and taps the note, now first, to
+ * deselect it. It taps the + button, drops out of view to the keyboard while the idea is typed, and comes back up to
+ * tap the editor's Tag button and Ideas in the tag sheet. It opens the add sheet from the bottom toolbar and taps its
+ * drawing option, draws the sketch stroke by stroke, taps the drawing editor's back arrow, and taps the editor's back
+ * arrow. It taps the tag bar's Journal and the + button again, taps the title and drops to the keyboard while the date
+ * is typed, opens the add sheet and taps its recording option, stops the recorder with its microphone button, and taps
+ * the back arrow. It then taps the bottom bar's Calendar to close the page and comes back to rest on the Calendar.
  */
 export const QUICK_NOTES_TOUCH: WelcomeCursorScript = [
   cursorRest(QUICK_NOTES_CALENDAR_TARGET, 0, { anchor: CALENDAR_REST_ANCHOR }),
   cursorClick(QUICK_NOTES_PHONE_BUTTON_TARGET, M.openTap, { after: 0 }),
   touchHold(QUICK_NOTES_PINNED_NOTE, M.pinHold, M.pinHoldLift, M.openTap),
   cursorClick("quick-notes-selection-pin", M.pinTap, { after: M.pinHoldLift }),
-  cursorClick("quick-notes-composer", M.composerTap, { after: M.pinTap }),
+  cursorClick(`quick-notes-card-${QUICK_NOTES_PINNED_NOTE}`, M.deselectTap, { after: M.pinTap + QUICK_NOTES_PIN_GLIDE_MS }),
+  cursorClick("quick-notes-composer", M.composerTap, { after: M.deselectTap }),
   QUICK_NOTES_IDEA_KEYBOARD,
   cursorClick("quick-notes-editor-tag", M.tagTap, cursorRise(QUICK_NOTES_IDEA_KEYBOARD)),
   cursorClick(`quick-notes-option-${QUICK_NOTES_IDEA_TAG}`, M.tagPick, { after: M.tagTap }),

@@ -29,12 +29,16 @@
   /**
    * The welcome screen where the person says who they are: a display name, an optional full name, and a picture, which
    * is either a color with their initial or an image. It edits the same profile as Settings, so it opens with whatever
-   * is already saved, and everything saves as it changes. Enter moves from one name to the next and then on.
+   * is already saved, and everything saves as it changes. Only the display name is required: `canContinue` stays false
+   * until it is filled. Enter moves from one name to the next and then on.
    */
   let {
+    canContinue = $bindable(false),
     onContinue,
     onDisplayNameSaved,
   }: {
+    /** Whether the names as typed let the person move on. */
+    canContinue?: boolean;
     /** Moves to the next screen, for Enter on the last name. */
     onContinue: () => void;
     /** Runs once a new display name is saved, where Notes may already hold the previous one. */
@@ -47,6 +51,7 @@
   const AVATAR_SIZE = 72;
   const touch = BUILD_PLATFORM_PROFILE.shell === "mobile";
 
+  let displayNameInput = $state<HTMLInputElement | null>(null);
   let fullNameInput = $state<HTMLInputElement | null>(null);
   let pictureButton = $state<HTMLButtonElement | null>(null);
 
@@ -54,6 +59,17 @@
     onDisplayNameSaved: () => onDisplayNameSaved?.() ?? Promise.resolve(),
     onCropClosed: () => pictureButton?.focus({ preventScroll: true }),
   });
+
+  const namesReady = $derived(profile.hasDisplayName && profile.validationMessage === null);
+
+  $effect.pre(() => {
+    canContinue = namesReady;
+  });
+
+  function continueFromFullName(): void {
+    if (namesReady) onContinue();
+    else displayNameInput?.focus();
+  }
 
   function handleNameKeydown(event: KeyboardEvent, advance: () => void): void {
     if (event.key !== "Enter" || event.isComposing) return;
@@ -72,9 +88,10 @@
         <div class="flex min-w-0 flex-col gap-4 @min-[760px]:gap-5">
           <div class="flex flex-col gap-2">
             <label for="{fieldId}-display-name" class="text-sm font-medium text-foreground">
-              {t("settings.profileIdentity.displayName")}
+              {t("settings.profileIdentity.displayName")}<span class="ml-0.5 text-destructive" aria-hidden="true">*</span>
             </label>
             <input
+              bind:this={displayNameInput}
               id="{fieldId}-display-name"
               class="field min-h-11 w-full min-w-0 px-3 text-base text-foreground"
               bind:value={profile.displayName}
@@ -83,15 +100,15 @@
               autocapitalize="words"
               spellcheck="false"
               enterkeyhint="next"
+              aria-required="true"
               onchange={() => void profile.saveNames()}
               onpointerdown={moveTextInputCaretToPointer}
               onkeydown={(event) => handleNameKeydown(event, () => fullNameInput?.focus())}
             />
           </div>
           <div class="flex flex-col gap-2">
-            <label for="{fieldId}-full-name" class="flex items-baseline justify-between gap-3 text-sm font-medium text-foreground">
+            <label for="{fieldId}-full-name" class="text-sm font-medium text-foreground">
               {t("settings.profileIdentity.fullName")}
-              <span class="font-normal text-muted-foreground">{t("vaultSetup.profile.optional")}</span>
             </label>
             <input
               bind:this={fullNameInput}
@@ -103,14 +120,10 @@
               autocapitalize="words"
               spellcheck="false"
               enterkeyhint="next"
-              aria-describedby="{fieldId}-full-name-use"
               onchange={() => void profile.saveNames()}
               onpointerdown={moveTextInputCaretToPointer}
-              onkeydown={(event) => handleNameKeydown(event, onContinue)}
+              onkeydown={(event) => handleNameKeydown(event, continueFromFullName)}
             />
-            <p id="{fieldId}-full-name-use" class="text-sm text-pretty text-muted-foreground">
-              {t("settings.profileIdentity.fullNameDescription")}
-            </p>
           </div>
           {#if profile.validationMessage}
             <p role="alert" class="text-sm text-destructive">{profile.validationMessage}</p>

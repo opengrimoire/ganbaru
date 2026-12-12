@@ -289,6 +289,10 @@ export function createProfileEditor(host: ProfileEditorHost = {}) {
       draftDisplayName = value;
       saveError = null;
     },
+    /** Whether the display name as typed is valid and not blank. */
+    get hasDisplayName() {
+      return normalizedDisplayName.ok && normalizedDisplayName.value !== "";
+    },
     get fullName() {
       return draftFullName;
     },

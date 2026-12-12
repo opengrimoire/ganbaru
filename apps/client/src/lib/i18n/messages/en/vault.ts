@@ -75,7 +75,6 @@ export const vaultSetup = {
   profile: {
     headline: "Set up your profile",
     body: "Your name and picture appear on your messages and comments.",
-    optional: "Optional",
   },
   tasks: {
     headline: "Organize your work in projects",

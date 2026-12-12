@@ -60,6 +60,9 @@
   const index = $derived(replay ? clampReplayStep(step, steps.length) : clampWelcomeStep(stage, step));
   const current = $derived(steps[index]);
   const onLast = $derived(index === steps.length - 1);
+  let profileReady = $state(false);
+  /** Whether the screen still needs something before the person can move on. */
+  const blocked = $derived(current === "profile" && !profileReady);
   const progress = $derived(
     !showStepDots ? undefined : replay ? { index, count: steps.length } : welcomeProgress(stage, index),
   );
@@ -78,7 +81,7 @@
   });
 
   function next(): void {
-    if (!onLast) step = index + 1;
+    if (!onLast && !blocked) step = index + 1;
   }
 
   function back(): void {
@@ -106,7 +109,7 @@
       {:else if current === "tasks"}
         <WelcomeTasksStep />
       {:else if current === "profile"}
-        <WelcomeProfileStep onContinue={next} {onDisplayNameSaved} />
+        <WelcomeProfileStep bind:canContinue={profileReady} onContinue={next} {onDisplayNameSaved} />
       {:else if current === "notes"}
         <WelcomeNotesStep />
       {:else if current === "quickNotes"}
@@ -124,7 +127,7 @@
   </div>
 
   <OnboardingNav
-    primary={onLast ? last : { label: t("vaultSetup.continue"), onClick: next }}
+    primary={onLast ? last : { label: t("vaultSetup.continue"), onClick: next, disabled: blocked }}
     onBack={index > 0 ? back : undefined}
     backLocked={stage === "tour" && !replay}
     backDisabled={onLast && lastBackDisabled}

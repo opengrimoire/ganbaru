@@ -1,6 +1,8 @@
 <script lang="ts" module>
+  import { WELCOME_MIN_CANVAS_W } from "$lib/vault/welcome-canvas";
+
   /** Canvas geometry in logical pixels: a width and a height the room chooses between these bounds. */
-  const MIN_CANVAS_W = 360;
+  const MIN_CANVAS_W = WELCOME_MIN_CANVAS_W;
   const MAX_CANVAS_W = 920;
   const MIN_CANVAS_H = 470;
   const MAX_CANVAS_H = 650;

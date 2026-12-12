@@ -1,4 +1,5 @@
 <script lang="ts" module>
+  import { WELCOME_MIN_CANVAS_W } from "$lib/vault/welcome-canvas";
   import { CALENDAR_SCROLLBAR_TRACK_PX, calendarScrollbarThumb } from "$lib/calendar/timeline-scroll";
   import { GUTTER_WIDTH_PER_TIMEZONE } from "$lib/calendar/timezone-utils";
   import { calendarZoomGridMinutesForPercent, calendarZoomHourHeightForPercent } from "$lib/calendar/zoom-levels";
@@ -16,7 +17,7 @@
    * Canvas geometry in logical pixels, matching the Calendar's own measures at the film's zoom. The width is chosen by
    * the room between these bounds, so a wide window gets wider day columns.
    */
-  const MIN_CANVAS_W = 360;
+  const MIN_CANVAS_W = WELCOME_MIN_CANVAS_W;
   const MAX_CANVAS_W = 920;
   /** The title bar on desktop, tall enough for its label, or the Calendar toolbar on a phone. */
   const TOP_BAR_H = BUILD_PLATFORM_PROFILE.shell === "mobile" ? WELCOME_PHONE_CALENDAR_TOOLBAR_H : 36;

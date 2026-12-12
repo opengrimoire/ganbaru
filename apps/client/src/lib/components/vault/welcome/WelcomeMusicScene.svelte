@@ -1,4 +1,5 @@
 <script lang="ts" module>
+  import { WELCOME_MIN_CANVAS_W } from "$lib/vault/welcome-canvas";
   import { calendarZoomGridMinutesForPercent, calendarZoomHourHeightForPercent } from "$lib/calendar/zoom-levels";
 
   /** The Calendar zoom the scene's day is drawn at, zoomed in from the default so the hour long event reads tall. */
@@ -11,7 +12,7 @@
    * Canvas geometry in logical pixels: a width and a height the room chooses between these bounds. The smallest height
    * keeps two playlist cards in view under the review's player on a phone's builder.
    */
-  const MIN_CANVAS_W = 360;
+  const MIN_CANVAS_W = WELCOME_MIN_CANVAS_W;
   const MAX_CANVAS_W = 920;
   const MIN_CANVAS_H = 470;
   const MAX_CANVAS_H = 650;

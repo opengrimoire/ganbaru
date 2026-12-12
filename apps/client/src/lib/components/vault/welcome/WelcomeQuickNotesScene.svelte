@@ -1,8 +1,9 @@
 <script lang="ts" module>
+  import { WELCOME_MIN_CANVAS_W } from "$lib/vault/welcome-canvas";
   import { BUILD_PLATFORM_PROFILE } from "$lib/platform";
 
   /** Canvas geometry in logical pixels: a width and a height the room chooses between these bounds. */
-  const MIN_CANVAS_W = BUILD_PLATFORM_PROFILE.shell === "mobile" ? 360 : 480;
+  const MIN_CANVAS_W = BUILD_PLATFORM_PROFILE.shell === "mobile" ? WELCOME_MIN_CANVAS_W : 480;
   const MAX_CANVAS_W = 920;
   const MIN_CANVAS_H = 470;
   const MAX_CANVAS_H = 650;

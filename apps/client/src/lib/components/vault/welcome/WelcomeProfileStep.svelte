@@ -27,10 +27,11 @@
   import WelcomeStepHeader from "./WelcomeStepHeader.svelte";
 
   /**
-   * The welcome screen where the person says who they are: a display name, an optional full name, and a picture: an
-   * image, or their initials on a color, which stays selectable for when there is no image. It edits the same profile as Settings, so it opens with whatever
-   * is already saved, and everything saves as it changes. Only the display name is required: `canContinue` stays false
-   * until it is filled. Enter moves from one name to the next and then on.
+   * The welcome screen where the person says who they are: a display name, an optional full name, and a picture. The
+   * picture is an image, or their initials on a color; the color stays selectable beside an image, for when it is
+   * removed. It edits the same profile as Settings, so it opens with whatever is already saved, and everything saves as
+   * it changes. Only the display name is required: `canContinue` stays false until it is filled. Enter moves from one
+   * name to the next and then on.
    */
   let {
     canContinue = $bindable(false),
@@ -63,17 +64,6 @@
   });
 
   const namesReady = $derived(profile.hasDisplayName && profile.validationMessage === null);
-
-  /** The main picture button; a saved image turned off in Settings comes back instead of being picked again. */
-  const pictureAction = $derived.by(() => {
-    if (profile.shownImagePath) {
-      return { label: t("settings.profileIdentity.replacePicture"), run: () => void profile.chooseImage() };
-    }
-    if (profile.hasImage) {
-      return { label: t("settings.profileIdentity.useImage"), run: () => (profile.useImage = true) };
-    }
-    return { label: t("settings.profileIdentity.uploadPicture"), run: () => void profile.chooseImage() };
-  });
 
   $effect.pre(() => {
     canContinue = namesReady;
@@ -159,14 +149,16 @@
                 type="button"
                 class={ONBOARDING_SECONDARY_BUTTON_CLASS}
                 disabled={profile.savingImage}
-                onclick={pictureAction.run}
+                onclick={() => void profile.chooseImage()}
               >
                 {#if profile.savingImage}
                   <LoaderCircle size={16} strokeWidth={2} class="shrink-0 animate-spin motion-reduce:animate-none" aria-hidden="true" />
                 {:else}
                   <ImagePlus size={16} strokeWidth={1.75} class="shrink-0" aria-hidden="true" />
                 {/if}
-                <span class="truncate">{pictureAction.label}</span>
+                <span class="truncate">
+                  {t(profile.shownImagePath ? "settings.profileIdentity.replacePicture" : "settings.profileIdentity.uploadPicture")}
+                </span>
               </button>
               {#if profile.shownImagePath}
                 <button

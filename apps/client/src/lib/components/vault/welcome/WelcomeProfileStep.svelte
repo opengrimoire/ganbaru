@@ -51,8 +51,7 @@
   const fieldId = $props.id();
   const AVATAR_SIZE = 72;
   const touch = BUILD_PLATFORM_PROFILE.shell === "mobile";
-  const PICTURE_ICON_BUTTON_CLASS =
-    "inline-flex size-11 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground active:bg-accent disabled:cursor-not-allowed disabled:opacity-60";
+  const PICTURE_ICON_BUTTON_CLASS = cn(ONBOARDING_SECONDARY_BUTTON_CLASS, "w-11 shrink-0 px-0");
 
   let displayNameInput = $state<HTMLInputElement | null>(null);
   let fullNameInput = $state<HTMLInputElement | null>(null);
@@ -143,7 +142,7 @@
               color={profile.color}
               size={AVATAR_SIZE}
             />
-            <div class="flex min-w-0 items-center gap-1">
+            <div class="flex min-w-0 items-center gap-2">
               <button
                 bind:this={pictureButton}
                 type="button"
@@ -168,7 +167,7 @@
                   disabled={profile.savingImage}
                   onclick={profile.adjustImage}
                 >
-                  <Crop size={18} strokeWidth={1.75} aria-hidden="true" />
+                  <Crop size={16} strokeWidth={1.75} aria-hidden="true" />
                 </button>
                 <button
                   type="button"
@@ -177,7 +176,7 @@
                   disabled={profile.savingImage}
                   onclick={profile.removeImage}
                 >
-                  <Trash2 size={18} strokeWidth={1.75} aria-hidden="true" />
+                  <Trash2 size={16} strokeWidth={1.75} aria-hidden="true" />
                 </button>
               {/if}
             </div>

@@ -1013,8 +1013,9 @@ pub async fn notes_list_recent_mentions<R: Runtime>(
     db_url: String,
 ) -> Result<Vec<mention_notifications::RecentPersonMention>, String> {
     let pool = connect_notes(app, db_url).await?;
-    let since = (chrono::Utc::now() - chrono::Duration::days(RECENT_MENTION_WINDOW_DAYS))
-        .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+    let since = (chrono::DateTime::<chrono::Utc>::from(std::time::SystemTime::now())
+        - chrono::Duration::days(RECENT_MENTION_WINDOW_DAYS))
+    .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
     let blocked = crate::contacts::store::blocked_keys(&pool).await?;
     let mut mentions = mention_notifications::list_recent_person_mentions(&pool, &since).await?;
     mentions.retain(|mention| !blocked.contains(&mention.author.to_text()));

@@ -12,7 +12,7 @@
   import Star from "@lucide/svelte/icons/star";
   import Trash2 from "@lucide/svelte/icons/trash";
   import { getLocalization } from "$lib/i18n/translator.svelte";
-  import { PROJECT_HOSTED_VIEW_TYPES, type ProjectView, type ProjectViewType } from "$lib/projects/types";
+  import { PROJECT_CONTENT_VIEW_TYPES, type ProjectView, type ProjectViewType } from "$lib/projects/types";
   import { projectViewAddOptions, projectViewsFor } from "$lib/projects/views";
   import { getMobileBackStack } from "$lib/stores/mobile-back-stack.svelte";
   import { useProjects } from "$lib/stores/projects.svelte";
@@ -66,12 +66,12 @@
     return current.page === "view" ? views.find((view) => view.id === current.viewId) ?? null : null;
   });
   /**
-   * Types a view can still be added for. Every view of the project counts, including hosted views this window hides, and
-   * a hosted type the project already has is left out because touch has no tooltip to explain why it is unavailable.
+   * Types a view can still be added for. Every view of the project counts, including content views this window hides, and
+   * a content type the project already has is left out because touch has no tooltip to explain why it is unavailable.
    */
   const addableViewTypes = $derived(
     actions.structureEditable
-      ? projectViewAddOptions(projectViewsFor(projects.views, projectId, PROJECT_HOSTED_VIEW_TYPES), projects.hostableViewTypes)
+      ? projectViewAddOptions(projectViewsFor(projects.views, projectId, PROJECT_CONTENT_VIEW_TYPES), projects.contentViewTypes)
         .filter((option) => option.available)
         .map((option) => option.viewType)
       : [],

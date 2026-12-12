@@ -14,11 +14,11 @@ function result(overrides: Partial<SearchResult> & Pick<SearchResult, "kind" | "
   };
 }
 
-function context(options: { hosted?: Record<string, string>; canAdd?: boolean; kinds?: SearchPickContext["kinds"] } = {}) {
+function context(options: { contentViews?: Record<string, string>; canAdd?: boolean; kinds?: SearchPickContext["kinds"] } = {}) {
   const added: string[] = [];
   const value: SearchPickContext = {
-    hostedViewId: (projectId, viewType) => options.hosted?.[`${projectId}:${viewType}`] ?? null,
-    canAddHostedView: (projectId, viewType) => {
+    contentViewId: (projectId, viewType) => options.contentViews?.[`${projectId}:${viewType}`] ?? null,
+    canAddContentView: (projectId, viewType) => {
       added.push(`${projectId}:${viewType}`);
       return options.canAdd ?? false;
     },
@@ -29,7 +29,7 @@ function context(options: { hosted?: Record<string, string>; canAdd?: boolean; k
 
 describe("search picks", () => {
   it("opens a page inside its project's Notes view", () => {
-    const { value } = context({ hosted: { "p1:notes": "notes-view" } });
+    const { value } = context({ contentViews: { "p1:notes": "notes-view" } });
     expect(resolveSearchPick(result({ kind: "page", id: "n1", projectId: "p1" }), value)).toEqual({
       type: "open",
       location: {
@@ -41,7 +41,7 @@ describe("search picks", () => {
   });
 
   it("opens a channel inside its project's Chat view", () => {
-    const { value } = context({ hosted: { "p1:chat": "chat-view" } });
+    const { value } = context({ contentViews: { "p1:chat": "chat-view" } });
     expect(resolveSearchPick(result({ kind: "channel", id: "c1", projectId: "p1" }), value)).toMatchObject({
       type: "open",
       location: { item: { type: "project-view", id: "chat-view", place: { type: "chat-channel", id: "c1" } } },
@@ -103,7 +103,7 @@ describe("search picks", () => {
   });
 
   it("opens a database on the page that holds it", () => {
-    const { value } = context({ hosted: { "p1:notes": "notes-view" } });
+    const { value } = context({ contentViews: { "p1:notes": "notes-view" } });
     const database = result({
       kind: "database",
       id: "d1",

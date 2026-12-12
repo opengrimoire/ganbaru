@@ -5,7 +5,7 @@ import type {
 } from "./types";
 
 /**
- * A header panel of the Projects tab. `settings` holds the project-wide settings (identity, members, working folders,
+ * A header panel of a project. `settings` holds the project-wide settings (identity, members, working folders,
  * and event defaults), and `members` opens the same settings at the members, as the Share button does; `taskSettings`
  * holds the task structure the task views share (tags, custom fields, statuses, and priorities); the rest configure the
  * open task view.

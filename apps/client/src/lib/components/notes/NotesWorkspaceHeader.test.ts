@@ -290,7 +290,7 @@ describe("NotesWorkspaceHeader", () => {
     expect(projectHome.querySelector('button[aria-label="New note"]')).toBeNull();
   });
 
-  it("keeps the mobile action row at project home while Projects hosts Notes, for the project view switcher", () => {
+  it("keeps the mobile action row at project home inside a project, for the project view switcher", () => {
     const switcher = createRawSnippet(() => ({ render: () => "<button data-test-view-switcher>Views</button>" }));
     const projectHome = setup(null, [], true, vi.fn(), vi.fn(), switcher);
     expect(projectHome.querySelector('[data-notes-mobile-action-row="visible"]')).not.toBeNull();

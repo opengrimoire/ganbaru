@@ -71,9 +71,9 @@
     railButtonElement?: HTMLButtonElement | null;
     /** Workspace actions placed at the end of the row, used where they are not overlaid on the header. */
     trailingActions?: Snippet;
-    /** Phone switcher between the views of the project that hosts Chat, shown in the mobile action row. */
+    /** Phone switcher between the project's views, shown in the mobile action row when Chat shows inside a project. */
     projectViewSwitcher?: Snippet;
-    /** Desktop strip of the views of the project that hosts Chat, placed before the channel actions. */
+    /** Desktop strip of the project's views, placed before the channel actions when Chat shows inside a project. */
     projectViews?: Snippet;
   } = $props();
 

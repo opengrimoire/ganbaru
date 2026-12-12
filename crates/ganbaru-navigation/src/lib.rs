@@ -17,7 +17,7 @@ pub use index::{
     SearchResult, SearchResults,
 };
 pub use places::{
-    ClientPlace, HostedView, NotesDatabasePlace, NotesFolderPlace, NotesPagePlace, NotesPlaces,
+    ClientPlace, ContentView, NotesDatabasePlace, NotesFolderPlace, NotesPagePlace, NotesPlaces,
     PlaceKey, PlaceKind, PlaceWeight,
 };
 pub use sessions::{

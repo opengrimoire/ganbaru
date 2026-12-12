@@ -1,7 +1,7 @@
 import type { SearchResult } from "$lib/api/navigation-search";
 import { isView } from "$lib/navigation";
 import { kindLocation } from "$lib/workspace-tabs/model";
-import { hostedPlaceLocation, resolvePlaceOpen, type PlaceOpen, type PlaceOpenContext } from "$lib/workspace-tabs/place-open";
+import { projectViewLocation, resolvePlaceOpen, type PlaceOpen, type PlaceOpenContext } from "$lib/workspace-tabs/place-open";
 
 /** What the search tab knows about projects and kinds when it resolves a pick. */
 export type SearchPickContext = PlaceOpenContext;
@@ -24,7 +24,7 @@ export function resolveSearchPick(result: SearchResult, context: SearchPickConte
         ? { type: "open", location: kindLocation(result.id) }
         : null;
     case "view":
-      return result.projectId ? { type: "open", location: hostedPlaceLocation(result.projectId, result.id, null) } : null;
+      return result.projectId ? { type: "open", location: projectViewLocation(result.projectId, result.id, null) } : null;
     case "page":
       return resolvePlaceOpen("notes", result.projectId, { type: "notes-page", id: result.id }, context);
     case "database": {

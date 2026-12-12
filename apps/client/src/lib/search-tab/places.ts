@@ -1,4 +1,4 @@
-import { searchPlaceKey, type SearchClientPlace, type SearchHostedView } from "$lib/api/navigation-search";
+import { searchPlaceKey, type SearchClientPlace, type SearchContentView } from "$lib/api/navigation-search";
 import type { Project, ProjectGroup, ProjectViewType } from "$lib/projects/types";
 import type { View } from "$lib/navigation";
 
@@ -34,7 +34,7 @@ export interface SearchPlaceSources {
   channels: readonly SearchChannelSource[];
 }
 
-function hostedView(viewType: ProjectViewType): SearchHostedView | null {
+function contentView(viewType: ProjectViewType): SearchContentView | null {
   return viewType === "notes" || viewType === "chat" ? viewType : null;
 }
 
@@ -66,7 +66,7 @@ export function searchClientPlaces(sources: SearchPlaceSources): SearchClientPla
   const chatViews = new Map<string, string>();
   for (const view of sources.views) {
     if (!projectIds.has(view.projectId)) continue;
-    const hosts = hostedView(view.viewType);
+    const hosts = contentView(view.viewType);
     if (hosts === "chat" && !chatViews.has(view.projectId)) chatViews.set(view.projectId, view.id);
     places.push({
       kind: "view",

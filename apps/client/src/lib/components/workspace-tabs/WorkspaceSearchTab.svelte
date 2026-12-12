@@ -94,7 +94,7 @@
     projects.projects.flatMap((project) =>
       projects.viewsForProject(project.id)
         .filter((view) => (view.viewType !== "notes" && view.viewType !== "chat")
-          || projects.hostableViewTypes.includes(view.viewType))
+          || projects.contentViewTypes.includes(view.viewType))
         .map((view) => ({
           id: view.id,
           projectId: project.id,

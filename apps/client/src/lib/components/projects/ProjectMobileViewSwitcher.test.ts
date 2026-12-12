@@ -2,13 +2,13 @@
 
 import { flushSync, mount, unmount } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ProjectHostedViewType, ProjectView, ProjectViewType } from "$lib/projects/types";
+import type { ProjectContentViewType, ProjectView, ProjectViewType } from "$lib/projects/types";
 import { projectViewsFor } from "$lib/projects/views";
 import ProjectMobileViewSwitcher from "./ProjectMobileViewSwitcher.svelte";
 
 const store = vi.hoisted(() => ({
   views: [] as ProjectView[],
-  hostableViewTypes: [] as ProjectHostedViewType[],
+  contentViewTypes: [] as ProjectContentViewType[],
   activeViewId: null as string | null,
   addView: vi.fn(),
   renameView: vi.fn(),
@@ -20,9 +20,9 @@ const store = vi.hoisted(() => ({
 vi.mock("$lib/stores/projects.svelte", () => {
   const getProjects = () => ({
     get views() { return store.views; },
-    get hostableViewTypes() { return store.hostableViewTypes; },
+    get contentViewTypes() { return store.contentViewTypes; },
     get activeViewId() { return store.activeViewId; },
-    viewsForProject: (projectId: string) => projectViewsFor(store.views, projectId, store.hostableViewTypes),
+    viewsForProject: (projectId: string) => projectViewsFor(store.views, projectId, store.contentViewTypes),
     addView: store.addView,
     renameView: store.renameView,
     reorderViews: store.reorderViews,
@@ -73,7 +73,7 @@ beforeEach(() => {
   target = document.createElement("div");
   document.body.append(target);
   store.views = [view("overview", "dashboard", "1000"), view("list", "list", "2000", "Backlog"), view("notes", "notes", "3000")];
-  store.hostableViewTypes = ["notes", "chat"];
+  store.contentViewTypes = ["notes", "chat"];
   store.activeViewId = "list";
   store.addView.mockReset();
   store.renameView.mockReset().mockResolvedValue(undefined);
@@ -162,7 +162,7 @@ describe("ProjectMobileViewSwitcher", () => {
     expect(addViewRow().getAttribute("aria-expanded")).toBe("false");
   });
 
-  it("leaves out hosted views the project already has and opens a newly added view", async () => {
+  it("leaves out content views the project already has and opens a newly added view", async () => {
     const onSelectView = vi.fn();
     render(onSelectView);
     switcher().click();

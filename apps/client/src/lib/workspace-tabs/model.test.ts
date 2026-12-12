@@ -247,7 +247,7 @@ describe("tabs leaving for another window", () => {
 });
 
 describe("workspace pane scopes", () => {
-  const hostedNotes: WorkspaceTabLocation = { kind: "projects", projectId: "a", item: { type: "project-view", id: "notes-view" } };
+  const projectNotes: WorkspaceTabLocation = { kind: "projects", projectId: "a", item: { type: "project-view", id: "notes-view" } };
   const paneView = (location: WorkspaceTabLocation): View => (
     location.item?.type === "project-view" && location.item.id === "notes-view" ? "notes" : location.kind
   );
@@ -268,9 +268,9 @@ describe("workspace pane scopes", () => {
     expect(secondaryScopeTabId(second, first, "two", paneView)).toBe("two");
   });
 
-  it("gives secondary stores to a project view hosting the view of the tab beside it", () => {
-    const hosted = tab("hosted", "projects", { location: hostedNotes });
-    expect(secondaryScopeTabId(first, hosted, null, paneView)).toBe("hosted");
+  it("gives secondary stores to a project's Notes beside Notes on its own", () => {
+    const inProject = tab("project", "projects", { location: projectNotes });
+    expect(secondaryScopeTabId(first, inProject, null, paneView)).toBe("project");
   });
 
   it("gives the partner secondary stores when both views follow the selected project", () => {
@@ -485,24 +485,24 @@ describe("workspace tab locations", () => {
     expect(parsed?.tabs).toEqual([threadTab]);
   });
 
-  it("keeps the page or channel a project view hosts and rejects a malformed one", () => {
-    const hosted = {
+  it("keeps the page or channel a project view shows and rejects a malformed one", () => {
+    const location = {
       kind: "projects",
       projectId: "a",
       item: { type: "project-view", id: "v", place: { type: "notes-page", id: "p" } },
     };
-    expect(parseWorkspaceTabLocation(hosted)).toEqual(hosted);
-    expect(parseWorkspaceTabLocation({ ...hosted, item: { type: "project-view", id: "v", place: null } }))
+    expect(parseWorkspaceTabLocation(location)).toEqual(location);
+    expect(parseWorkspaceTabLocation({ ...location, item: { type: "project-view", id: "v", place: null } }))
       .toEqual({ kind: "projects", projectId: "a", item: { type: "project-view", id: "v" } });
-    expect(parseWorkspaceTabLocation({ ...hosted, item: { type: "project-view", id: "v", place: { type: "project-view", id: "w" } } }))
+    expect(parseWorkspaceTabLocation({ ...location, item: { type: "project-view", id: "v", place: { type: "project-view", id: "w" } } }))
       .toBeNull();
     expect(parseWorkspaceTabLocation({
-      ...hosted,
+      ...location,
       item: { type: "project-view", id: "v", place: { type: "chat-reply-thread", id: "r" } },
     })).toBeNull();
   });
 
-  it("moves a tab to another place a project view hosts", () => {
+  it("moves a tab to another place of a project view", () => {
     const at = (pageId: string): WorkspaceTabLocation => ({
       kind: "projects",
       projectId: "a",

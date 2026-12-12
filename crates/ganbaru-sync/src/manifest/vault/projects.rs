@@ -1620,7 +1620,7 @@ pub const CHANGE_EVENTS: TableSpec = TableSpec {
 };
 
 /// `project_views`. Views keep plain ids: default views use `view-{project_id}-{type}`, and two
-/// devices adding one hosted view concurrently keep two.
+/// devices adding one Notes or Chat view concurrently keep two.
 pub const VIEWS: TableSpec = TableSpec {
     id: VIEWS_TABLE,
     name: "project_views",

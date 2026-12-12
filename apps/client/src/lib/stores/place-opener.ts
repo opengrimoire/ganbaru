@@ -1,10 +1,10 @@
 import { availableAppViews } from "$lib/navigation";
 import { projectEditAccess } from "$lib/projects/edit-access";
-import type { ProjectHostedViewType } from "$lib/projects/types";
+import type { ProjectContentViewType } from "$lib/projects/types";
 import { canAddProjectViewType } from "$lib/projects/views";
-import type { WorkspaceHostedPlace, WorkspaceTabLocation } from "$lib/workspace-tabs/model";
+import type { ProjectContentPlace, WorkspaceTabLocation } from "$lib/workspace-tabs/model";
 import {
-  hostedPlaceLocation,
+  projectViewLocation,
   resolvePlaceOpen,
   type PlaceOpen,
   type PlaceOpenContext,
@@ -18,10 +18,10 @@ export function placeOpenContext(): PlaceOpenContext {
   const projects = getProjects();
   const projectPeople = getProjectPeople();
   return {
-    hostedViewId: (projectId, viewType) =>
+    contentViewId: (projectId, viewType) =>
       projects.viewsForProject(projectId).find((view) => view.viewType === viewType)?.id ?? null,
-    canAddHostedView: (projectId: string, viewType: ProjectHostedViewType) => {
-      if (!projects.hostableViewTypes.includes(viewType)) return false;
+    canAddContentView: (projectId: string, viewType: ProjectContentViewType) => {
+      if (!projects.contentViewTypes.includes(viewType)) return false;
       const views = projects.views.filter((view) => view.projectId === projectId);
       return canAddProjectViewType(views, viewType) && projectEditAccess(projectPeople.read(projectId)).structure;
     },
@@ -56,7 +56,7 @@ export async function runPlaceOpen(
     return true;
   }
   if (!isCurrent()) return false;
-  land(hostedPlaceLocation(open.projectId, viewId, open.place));
+  land(projectViewLocation(open.projectId, viewId, open.place));
   return true;
 }
 
@@ -66,9 +66,9 @@ export async function runPlaceOpen(
  * logged, since the gesture that asked has nothing to show it in.
  */
 export function openPlaceInTab(
-  viewType: ProjectHostedViewType,
+  viewType: ProjectContentViewType,
   projectId: string | null,
-  place: WorkspaceHostedPlace | null,
+  place: ProjectContentPlace | null,
   options: OpenWorkspaceLocationOptions = {},
 ): void {
   void openResolvedPlace(viewType, projectId, place, options).catch((error: unknown) => {
@@ -77,9 +77,9 @@ export function openPlaceInTab(
 }
 
 async function openResolvedPlace(
-  viewType: ProjectHostedViewType,
+  viewType: ProjectContentViewType,
   projectId: string | null,
-  place: WorkspaceHostedPlace | null,
+  place: ProjectContentPlace | null,
   options: OpenWorkspaceLocationOptions,
 ): Promise<void> {
   if (projectId !== null) await getProjects().ensureLoaded();
@@ -88,17 +88,17 @@ async function openResolvedPlace(
 }
 
 /**
- * Return the id of the project's view hosting `viewType`, adding that view first when the project lacks one and the
- * person may add it. Returns null when the project cannot host the kind here or adding the view failed, so the caller
+ * Return the id of the project's Notes or Chat view, adding it first when the project lacks one and the person may add
+ * it. Returns null when the project cannot show that view here or adding it failed, so the caller
  * shows the place on its own.
  */
-export async function ensureHostedView(projectId: string, viewType: ProjectHostedViewType): Promise<string | null> {
+export async function ensureContentView(projectId: string, viewType: ProjectContentViewType): Promise<string | null> {
   const projects = getProjects();
   await projects.ensureLoaded();
   const context = placeOpenContext();
-  const existing = context.hostedViewId(projectId, viewType);
+  const existing = context.contentViewId(projectId, viewType);
   if (existing) return existing;
-  if (!context.canAddHostedView(projectId, viewType)) return null;
+  if (!context.canAddContentView(projectId, viewType)) return null;
   try {
     return await projects.addView(projectId, viewType);
   } catch (error) {

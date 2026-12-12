@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { projectHostablePlaces, projectPlaceShortcut } from "./places";
+import { projectContentViewTypes, projectPlaceShortcut } from "./places";
 
 const LINUX = "Linux x86_64";
 const MAC = "MacIntel";
@@ -9,15 +9,15 @@ function keydown(init: Partial<Parameters<typeof projectPlaceShortcut>[0]>): Par
 }
 
 describe("project places", () => {
-  it("hosts a feature only in a window that shows its tab", () => {
-    expect(projectHostablePlaces(["calendar", "projects", "notes", "chat"])).toEqual(["notes", "chat"]);
-    expect(projectHostablePlaces(["calendar", "projects", "chat"])).toEqual(["chat"]);
-    expect(projectHostablePlaces(["chat", "notes"])).toEqual(["notes", "chat"]);
-    expect(projectHostablePlaces(["projects"])).toEqual([]);
+  it("shows a content view only in a window that has its feature", () => {
+    expect(projectContentViewTypes(["calendar", "projects", "notes", "chat"])).toEqual(["notes", "chat"]);
+    expect(projectContentViewTypes(["calendar", "projects", "chat"])).toEqual(["chat"]);
+    expect(projectContentViewTypes(["chat", "notes"])).toEqual(["notes", "chat"]);
+    expect(projectContentViewTypes(["projects"])).toEqual([]);
   });
 
-  it("never treats the project Calendar view as the hosted Calendar tab", () => {
-    expect(projectHostablePlaces(["calendar"])).toEqual([]);
+  it("never treats the project Calendar view as a content view", () => {
+    expect(projectContentViewTypes(["calendar"])).toEqual([]);
   });
 
   it("opens sidebar entries by position with the shortcut modifier and a digit", () => {

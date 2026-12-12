@@ -2,7 +2,7 @@ import { PALETTE_SIZE, type EventColor } from "$lib/calendar/types";
 import { isView, type View } from "$lib/navigation";
 
 /** What Notes or Chat shows: a page, a channel, or one reply thread on its own with the channel it belongs to. */
-export type WorkspaceHostedPlace =
+export type ProjectContentPlace =
   | { type: "notes-page"; id: string }
   | { type: "chat-channel"; id: string }
   | { type: "chat-reply-thread"; id: string; channelId: string };
@@ -11,7 +11,7 @@ export type WorkspaceHostedPlace =
  * What a tab shows inside its kind: a project view, with the page or channel open in it when it is the project's Notes
  * or Chat, or the bare place when Notes or Chat shows it outside a project.
  */
-export type WorkspaceTabItem = { type: "project-view"; id: string; place?: WorkspaceHostedPlace } | WorkspaceHostedPlace;
+export type WorkspaceTabItem = { type: "project-view"; id: string; place?: ProjectContentPlace } | ProjectContentPlace;
 
 /** Where a tab is, in a form that is saved with the tab and restores into the view stores of the pane showing it. */
 export interface WorkspaceTabLocation {
@@ -105,21 +105,21 @@ export function kindLocation(kind: View): WorkspaceTabLocation {
   return { kind, projectId: null, item: null };
 }
 
-function samePlace(a: WorkspaceHostedPlace | null, b: WorkspaceHostedPlace | null): boolean {
+function samePlace(a: ProjectContentPlace | null, b: ProjectContentPlace | null): boolean {
   if (!a || !b) return a === b;
   if (a.type !== b.type || a.id !== b.id) return false;
   return a.type !== "chat-reply-thread" || (b.type === "chat-reply-thread" && a.channelId === b.channelId);
 }
 
-/** Return the place a project view item shows inside its hosted view, or null. */
-export function hostedPlaceOf(item: WorkspaceTabItem | null): WorkspaceHostedPlace | null {
+/** Return the page or channel a project view item shows, or null. */
+export function contentPlaceOf(item: WorkspaceTabItem | null): ProjectContentPlace | null {
   return item?.type === "project-view" ? item.place ?? null : null;
 }
 
 export function sameTabItem(a: WorkspaceTabItem | null, b: WorkspaceTabItem | null): boolean {
   if (!a || !b) return a === b;
   if (a.type !== b.type || a.id !== b.id) return false;
-  if (a.type === "project-view") return samePlace(a.place ?? null, hostedPlaceOf(b));
+  if (a.type === "project-view") return samePlace(a.place ?? null, contentPlaceOf(b));
   if (a.type === "chat-reply-thread") return b.type === "chat-reply-thread" && a.channelId === b.channelId;
   return true;
 }
@@ -483,8 +483,8 @@ export function splitWorkspaceTabs(state: WorkspaceTabsState, currentId: string,
 export type WorkspacePaneScope = "primary" | "secondary";
 
 /**
- * Whether two locations show through the same stores: tabs of one kind, the same view, such as Notes hosted in
- * Projects, or two views that follow the selected project, which every view except Calendar does.
+ * Whether two locations show through the same stores: tabs of one kind, the same view, such as Notes inside
+ * a project and on its own, or two views that follow the selected project, which every view except Calendar does.
  */
 export function sharesViewStores(
   a: WorkspaceTabLocation,
@@ -771,24 +771,24 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-const NOTES_PLACE_TYPES: readonly WorkspaceHostedPlace["type"][] = ["notes-page"];
-const CHAT_PLACE_TYPES: readonly WorkspaceHostedPlace["type"][] = ["chat-channel", "chat-reply-thread"];
+const NOTES_PLACE_TYPES: readonly ProjectContentPlace["type"][] = ["notes-page"];
+const CHAT_PLACE_TYPES: readonly ProjectContentPlace["type"][] = ["chat-channel", "chat-reply-thread"];
 
 function parseTabItem(value: unknown, kind: Exclude<View, "calendar">): WorkspaceTabItem | null | undefined {
-  if (kind === "notes") return parseHostedPlace(value, NOTES_PLACE_TYPES);
-  if (kind === "chat") return parseHostedPlace(value, CHAT_PLACE_TYPES);
+  if (kind === "notes") return parseContentPlace(value, NOTES_PLACE_TYPES);
+  if (kind === "chat") return parseContentPlace(value, CHAT_PLACE_TYPES);
   if (value === null || value === undefined) return null;
   if (!isRecord(value)) return undefined;
   const id = boundedId(value.id);
-  const place = parseHostedPlace(value.place, [...NOTES_PLACE_TYPES, ...CHAT_PLACE_TYPES]);
+  const place = parseContentPlace(value.place, [...NOTES_PLACE_TYPES, ...CHAT_PLACE_TYPES]);
   if (!id || value.type !== "project-view" || place === undefined) return undefined;
   return place ? { type: "project-view", id, place } : { type: "project-view", id };
 }
 
-function parseHostedPlace(
+function parseContentPlace(
   value: unknown,
-  types: readonly WorkspaceHostedPlace["type"][],
-): WorkspaceHostedPlace | null | undefined {
+  types: readonly ProjectContentPlace["type"][],
+): ProjectContentPlace | null | undefined {
   if (value === null || value === undefined) return null;
   if (!isRecord(value)) return undefined;
   const id = boundedId(value.id);

@@ -10,7 +10,7 @@
   import Trash2 from "@lucide/svelte/icons/trash";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { shortcutModifierLabel } from "$lib/keyboard-shortcuts";
-  import { PROJECT_HOSTED_VIEW_TYPES, type ProjectView, type ProjectViewType } from "$lib/projects/types";
+  import { PROJECT_CONTENT_VIEW_TYPES, type ProjectView, type ProjectViewType } from "$lib/projects/types";
   import { projectViewAddOptions, projectViewsFor } from "$lib/projects/views";
   import { useProjects } from "$lib/stores/projects.svelte";
   import { getWorkspaceTabs } from "$lib/stores/workspace-tabs.svelte";
@@ -64,9 +64,9 @@
 
   const actions = createProjectViewActions(() => projectId, "header");
   const views = $derived(actions.views);
-  /** Every view of the project, including hosted views this window hides, so a hosted view already present stays unavailable. */
-  const allProjectViews = $derived(projectViewsFor(projects.views, projectId, PROJECT_HOSTED_VIEW_TYPES));
-  const addOptions = $derived(projectViewAddOptions(allProjectViews, projects.hostableViewTypes));
+  /** Every view of the project, including content views this window hides, so a content view already present stays unavailable. */
+  const allProjectViews = $derived(projectViewsFor(projects.views, projectId, PROJECT_CONTENT_VIEW_TYPES));
+  const addOptions = $derived(projectViewAddOptions(allProjectViews, projects.contentViewTypes));
   const structureEditable = $derived(actions.structureEditable);
   const managersOnlyReason = $derived(structureEditable ? undefined : t("projects.access.managersOnly"));
   const menuView = $derived.by(() => {

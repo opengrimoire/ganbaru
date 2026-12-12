@@ -88,9 +88,9 @@
     onShowHome: () => void;
     /** Opens the phone explorer panel over an open note. */
     onOpenExplorer?: () => void;
-    /** Phone switcher between the views of the project that hosts Notes, kept in the action row on every surface. */
+    /** Phone switcher between the project's views, kept in the action row on every surface when Notes shows inside a project. */
     projectViewSwitcher?: Snippet;
-    /** Desktop strip of the views of the project that hosts Notes, placed before the page actions. */
+    /** Desktop strip of the project's views, placed before the page actions when Notes shows inside a project. */
     projectViews?: Snippet;
     projectSettingsOpen: boolean;
     onToggleProjectSettings: () => void;
@@ -163,8 +163,8 @@
   const selectedDatabaseBlock = $derived(notes.selectedDatabaseBlock);
   const databaseSelected = $derived(notes.viewMode === "pages" && notes.selectedDatabaseBlockId != null);
   /**
-   * The mobile action row carries Back, page actions, and the hosting project's view switcher, so it collapses on the
-   * project explorer only when Notes is not hosted.
+   * The mobile action row carries Back, page actions, and the project's view switcher, so it collapses on the
+   * project explorer only when Notes shows outside a project.
    */
   const mobileActionRowVisible = $derived(
     mobileLayout && (selectedPageTitle !== null || databaseSelected || projectViewSwitcher !== undefined),

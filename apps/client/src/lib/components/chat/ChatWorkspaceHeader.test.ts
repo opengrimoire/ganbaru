@@ -625,7 +625,7 @@ describe("ChatWorkspaceHeader", () => {
     expect(onOpenRail).toHaveBeenCalledOnce();
   });
 
-  it("keeps the channel list button beside the project view switcher while Projects hosts Chat", () => {
+  it("keeps the channel list button beside the project view switcher while Chat shows inside a project", () => {
     const target = document.createElement("div");
     document.body.append(target);
     const component = mount(ChatWorkspaceHeader, {

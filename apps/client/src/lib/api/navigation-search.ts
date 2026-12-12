@@ -9,7 +9,7 @@ export const SEARCH_PLACE_KINDS = ["app", "group", "project", "view", "channel",
 export type SearchPlaceKind = (typeof SEARCH_PLACE_KINDS)[number];
 
 /** Project views that host other places: Notes pages hang from a project's Notes view, channels from its Chat view. */
-export type SearchHostedView = "notes" | "chat";
+export type SearchContentView = "notes" | "chat";
 
 /** A place the client lists from its own stores, already filtered to what the sidebar shows. */
 export interface SearchClientPlace {
@@ -18,8 +18,8 @@ export interface SearchClientPlace {
   title: string;
   /** Key of the place that holds it, such as `group:{id}` for a project or `view:{id}` for a channel. */
   parent: string | null;
-  /** Which places a project view hosts, for views only. */
-  hosts: SearchHostedView | null;
+  /** Which of the project's places a content view shows, for views only. */
+  hosts: SearchContentView | null;
   /** Archived or inactive places rank below the others. */
   dimmed: boolean;
 }

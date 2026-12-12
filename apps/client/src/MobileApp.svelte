@@ -27,7 +27,7 @@
   import { getMobileTabPreviews, showsUncovered, viewSnapshotRegion } from "$lib/mobile/tab-previews.svelte";
   import { createDeferredWorkspaceLocationAdapter } from "$lib/mobile/workspace-location.svelte";
   import { MobilePersistenceLifecycleController } from "$lib/mobile/persistence-lifecycle";
-  import { mobileWorkspaceSurface, type MobileProjectHostingState } from "$lib/mobile/project-hosting";
+  import { mobileWorkspaceSurface, type MobileProjectContentState } from "$lib/mobile/project-content";
   import { availableAppViews, type View } from "$lib/navigation";
   import { BUILD_PLATFORM, BUILD_PLATFORM_PROFILE, platformHasCapability } from "$lib/platform";
   import { flushQuickNoteEditors } from "$lib/quick-notes/persistence";
@@ -179,9 +179,9 @@
   const sectionCovered = $derived(page !== null || suspendDecisionOpen);
   const showsCalendar = $derived(section === "calendar" || nav.current === "calendar");
   const currentTitle = $derived(t(`titleBar.tab.${showsCalendar ? "calendar" : nav.current}`));
-  /** Workspace shown for the current tab; the Projects tab can host the selected project's Notes or Chat. */
-  const workspaceSurface = $derived(mobileWorkspaceSurface(nav.current, projectHostingState(nav.current)));
-  const projectHostingActive = $derived(workspaceSurface !== nav.current);
+  /** Workspace shown for the current tab; a project tab shows its open Notes or Chat view. */
+  const workspaceSurface = $derived(mobileWorkspaceSurface(nav.current, projectContentState(nav.current)));
+  const projectContentOpen = $derived(workspaceSurface !== nav.current);
   const currentDeferredSurface = $derived(
     workspaceSurface === "calendar" ? null : workspaceSurface,
   );
@@ -226,11 +226,11 @@
     },
   });
 
-  /** Reads the Projects state that decides hosting, only for the Projects tab and once the store has loaded. */
-  function projectHostingState(view: View): MobileProjectHostingState | null {
+  /** Reads which project view is open, only for a project tab and once the store has loaded. */
+  function projectContentState(view: View): MobileProjectContentState | null {
     if (view !== "projects" || !projectsStore) return null;
     return {
-      hostedPlace: projectsStore.hostedPlace,
+      openContentView: projectsStore.openContentView,
       projectSelected: Boolean(projectsStore.selectedProject),
     };
   }
@@ -490,7 +490,7 @@
         gantt: ganttModule.default,
       };
       const store = storeModule.getProjects();
-      store.hostableViewTypes = placesModule.projectHostablePlaces(availableAppViews());
+      store.contentViewTypes = placesModule.projectContentViewTypes(availableAppViews());
       projectsStore = store;
       void store.ensureLoaded().catch((error) => {
         console.warn("Mobile Projects preload failed", error);
@@ -927,7 +927,7 @@
     void reconcileQuickNoteReminders();
   });
 
-  // Prepare whatever the active tab shows, including a Notes or Chat view hosted in a project tab.
+  // Prepare whatever the active tab shows, including a project's Notes or Chat view.
   $effect(() => {
     if (!backendReady || !currentDeferredSurface) return;
     void prepareDeferredSurface(currentDeferredSurface);
@@ -950,7 +950,7 @@
   <MobilePomodoroTrigger open={pomodoroAnchor !== null} onToggle={togglePomodoro} />
 {/snippet}
 
-{#snippet hostedProjectViews()}
+{#snippet projectContentViews()}
   {#if ProjectViewSwitcherSurface && projectsStore?.selectedProjectId}
     <ProjectViewSwitcherSurface
       projectId={projectsStore.selectedProjectId}
@@ -1056,9 +1056,9 @@
             viewComponents={projectViewComponents}
           />
         {:else if workspaceSurface === "notes" && NotesSurface}
-          <NotesSurface mobileLayout projectViewSwitcher={projectHostingActive ? hostedProjectViews : undefined} />
+          <NotesSurface mobileLayout inProject={projectContentOpen} projectViewSwitcher={projectContentOpen ? projectContentViews : undefined} />
         {:else if workspaceSurface === "chat" && ChatSurface}
-          <ChatSurface projectViewSwitcher={projectHostingActive ? hostedProjectViews : undefined} />
+          <ChatSurface projectViewSwitcher={projectContentOpen ? projectContentViews : undefined} />
         {:else if currentDeferredSurface}
           {@render deferredSurfacePlaceholder(currentDeferredSurface, t(`titleBar.tab.${workspaceSurface}`))}
         {:else}

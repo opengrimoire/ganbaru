@@ -2,7 +2,7 @@ import type { View } from "$lib/navigation";
 import type { WorkspaceLocationAdapter } from "$lib/stores/workspace-tabs.svelte";
 import {
   kindLocation,
-  type WorkspaceHostedPlace,
+  type ProjectContentPlace,
   type WorkspacePaneScope,
   type WorkspaceTabItem,
   type WorkspaceTabLocation,
@@ -18,8 +18,8 @@ export interface WorkspaceLocationProjects<TView extends { id: string }> {
   /** Display name of a project view, or null when it is not loaded. */
   viewName(projectId: string, viewId: string): string | null;
   viewsForProject(projectId: string): readonly TView[];
-  /** The other kind a project view hosts, such as Notes, or null for a task view or one not loaded. */
-  hostedView(projectId: string, viewId: string): View | null;
+  /** The kind a project's Notes or Chat view shows, or null for a task view or one not loaded. */
+  contentView(projectId: string, viewId: string): View | null;
   selectProject(projectId: string): Promise<void>;
   selectView(view: TView): void;
 }
@@ -52,15 +52,15 @@ export interface WorkspaceLocationStores<TView extends { id: string }> {
   chat: WorkspaceLocationChat;
 }
 
-function readHostedPlace<TView extends { id: string }>(
-  hosted: View | null,
+function readContentPlace<TView extends { id: string }>(
+  view: View | null,
   stores: WorkspaceLocationStores<TView>,
-): WorkspaceHostedPlace | null {
-  if (hosted === "notes") {
+): ProjectContentPlace | null {
+  if (view === "notes") {
     const id = stores.notes.selectedPageId;
     return id ? { type: "notes-page", id } : null;
   }
-  if (hosted === "chat") {
+  if (view === "chat") {
     const channelId = stores.chat.selectedChannelId;
     if (!channelId) return null;
     const replyThreadId = stores.chat.replyThreadTabId;
@@ -79,14 +79,14 @@ function readItem<TView extends { id: string }>(
   if (kind === "projects") {
     const id = stores.projects.activeViewId;
     if (!id) return null;
-    const place = projectId ? readHostedPlace(stores.projects.hostedView(projectId, id), stores) : null;
+    const place = projectId ? readContentPlace(stores.projects.contentView(projectId, id), stores) : null;
     return place ? { type: "project-view", id, place } : { type: "project-view", id };
   }
-  return readHostedPlace(kind, stores);
+  return readContentPlace(kind, stores);
 }
 
 function placeTitle<TView extends { id: string }>(
-  place: WorkspaceHostedPlace,
+  place: ProjectContentPlace,
   projectId: string | null,
   stores: WorkspaceLocationStores<TView>,
 ): string | null {
@@ -109,7 +109,7 @@ function itemTitle<TView extends { id: string }>(
 }
 
 async function applyPlace<TView extends { id: string }>(
-  place: WorkspaceHostedPlace,
+  place: ProjectContentPlace,
   stores: WorkspaceLocationStores<TView>,
 ): Promise<void> {
   if (place.type === "notes-page") {
@@ -125,7 +125,7 @@ async function applyPlace<TView extends { id: string }>(
 }
 
 /**
- * Restore an item. A project view restores the page or channel it hosts before the view itself, so the hosted view
+ * Restore an item. A project view restores its page or channel before the view itself, so Notes or Chat
  * mounts already showing that place instead of first aligning to the project's home.
  */
 async function applyItem<TView extends { id: string }>(
@@ -175,7 +175,7 @@ export function createWorkspaceLocationAdapter<TView extends { id: string }>(
     paneView(location) {
       const { kind, projectId, item } = location;
       if (kind !== "projects" || !projectId || item?.type !== "project-view") return kind;
-      return primary.projects.hostedView(projectId, item.id) ?? kind;
+      return primary.projects.contentView(projectId, item.id) ?? kind;
     },
     async apply(location, isCurrent, scope = "primary") {
       if (location.kind === "calendar") return;

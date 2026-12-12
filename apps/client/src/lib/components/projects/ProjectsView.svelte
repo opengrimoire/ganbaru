@@ -316,7 +316,7 @@
 
   const paneFocused = getWorkspacePaneFocus();
 
-  /** Switches project views with the Ctrl and digit shortcut, even while typing; the app shell handles hosted views. */
+  /** Switches project views with the Ctrl and digit shortcut, even while typing; the app shell handles Notes and Chat. */
   function handlePlaceShortcut(event: KeyboardEvent): void {
     if (event.defaultPrevented || !projects.selectedProject || !paneFocused()) return;
     const view = projectPlaceShortcut(event, selectedProjectViews);

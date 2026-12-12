@@ -5,7 +5,7 @@ const targets = new Map<WorkspacePaneScope, EventTarget>();
 
 /**
  * The target for Chat interface events, such as opening a file or stopping a turn, within one split pane, so two
- * Chat tabs shown side by side each handle only their own.
+ * Chats shown side by side each handle only their own.
  */
 export function chatPaneEvents(scope: WorkspacePaneScope): EventTarget {
   let target = targets.get(scope);

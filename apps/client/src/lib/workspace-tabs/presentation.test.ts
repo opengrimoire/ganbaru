@@ -97,7 +97,7 @@ describe("workspace tab project names", () => {
 });
 
 describe("workspace tab address labels", () => {
-  const hosted = (type: "chat-channel" | "notes-page") => ({
+  const projectPlace = (type: "chat-channel" | "notes-page") => ({
     kind: "projects" as const,
     projectId: "p1",
     item: { type: "project-view" as const, id: "v1", place: { type, id: "x" } },
@@ -106,15 +106,15 @@ describe("workspace tab address labels", () => {
   it("writes a channel as #name, on its own or inside a project's Chat view", () => {
     const channel = { kind: "chat" as const, projectId: "p1", item: { type: "chat-channel" as const, id: "c" } };
     expect(workspaceTabAddressLabel({ location: channel, title: "general" }, translate)).toBe("#general");
-    expect(workspaceTabAddressLabel({ location: hosted("chat-channel"), title: "general" }, translate)).toBe("#general");
+    expect(workspaceTabAddressLabel({ location: projectPlace("chat-channel"), title: "general" }, translate)).toBe("#general");
   });
 
   it("leaves other places, reply threads, and unnamed channels as their tab label", () => {
     const thread = { kind: "chat" as const, projectId: "p1", item: { type: "chat-reply-thread" as const, id: "r", channelId: "c" } };
-    expect(workspaceTabAddressLabel({ location: hosted("notes-page"), title: "Roadmap" }, translate)).toBe("Roadmap");
+    expect(workspaceTabAddressLabel({ location: projectPlace("notes-page"), title: "Roadmap" }, translate)).toBe("Roadmap");
     expect(workspaceTabAddressLabel({ location: thread, title: "Thread" }, translate)).toBe("Thread");
-    expect(workspaceTabAddressLabel({ location: hosted("chat-channel"), title: null }, translate))
-      .toBe(workspaceTabLabel({ location: hosted("chat-channel"), title: null }, translate));
+    expect(workspaceTabAddressLabel({ location: projectPlace("chat-channel"), title: null }, translate))
+      .toBe(workspaceTabLabel({ location: projectPlace("chat-channel"), title: null }, translate));
   });
 });
 

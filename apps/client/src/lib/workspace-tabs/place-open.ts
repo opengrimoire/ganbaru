@@ -1,6 +1,6 @@
 import type { View } from "$lib/navigation";
-import type { ProjectHostedViewType } from "$lib/projects/types";
-import type { WorkspaceHostedPlace, WorkspaceTabLocation } from "./model";
+import type { ProjectContentViewType } from "$lib/projects/types";
+import type { ProjectContentPlace, WorkspaceTabLocation } from "./model";
 
 /** How to open a place that may belong inside a project's Notes or Chat view. */
 export type PlaceOpen =
@@ -13,26 +13,26 @@ export type PlaceOpen =
   | {
     type: "add-view";
     projectId: string;
-    viewType: ProjectHostedViewType;
-    place: WorkspaceHostedPlace | null;
+    viewType: ProjectContentViewType;
+    place: ProjectContentPlace | null;
     fallback: WorkspaceTabLocation | null;
   };
 
 /** What resolving a place needs to know about the projects and kinds of this window. */
 export interface PlaceOpenContext {
-  /** The id of the project's view hosting this kind, or null when the project has none this window shows. */
-  hostedViewId(projectId: string, viewType: ProjectHostedViewType): string | null;
-  /** Whether this person may add a view hosting this kind to the project. */
-  canAddHostedView(projectId: string, viewType: ProjectHostedViewType): boolean;
+  /** The id of the project's Notes or Chat view, or null when the project has none this window shows. */
+  contentViewId(projectId: string, viewType: ProjectContentViewType): string | null;
+  /** Whether this person may add that view to the project. */
+  canAddContentView(projectId: string, viewType: ProjectContentViewType): boolean;
   /** The kinds this window can show on their own. */
   kinds: readonly View[];
 }
 
 /** Return the location of a project view, showing a place inside it when one is given. */
-export function hostedPlaceLocation(
+export function projectViewLocation(
   projectId: string,
   viewId: string,
-  place: WorkspaceHostedPlace | null,
+  place: ProjectContentPlace | null,
 ): WorkspaceTabLocation {
   const item = place ? { type: "project-view" as const, id: viewId, place } : { type: "project-view" as const, id: viewId };
   return { kind: "projects", projectId, item };
@@ -44,17 +44,17 @@ export function hostedPlaceLocation(
  * it opens in Notes or Chat on its own. Returns null when this window cannot show it.
  */
 export function resolvePlaceOpen(
-  viewType: ProjectHostedViewType,
+  viewType: ProjectContentViewType,
   projectId: string | null,
-  place: WorkspaceHostedPlace | null,
+  place: ProjectContentPlace | null,
   context: PlaceOpenContext,
 ): PlaceOpen | null {
   const fallback: WorkspaceTabLocation | null = context.kinds.includes(viewType)
     ? { kind: viewType, projectId, item: place }
     : null;
   if (!projectId) return fallback && { type: "open", location: fallback };
-  const viewId = context.hostedViewId(projectId, viewType);
-  if (viewId) return { type: "open", location: hostedPlaceLocation(projectId, viewId, place) };
-  if (context.canAddHostedView(projectId, viewType)) return { type: "add-view", projectId, viewType, place, fallback };
+  const viewId = context.contentViewId(projectId, viewType);
+  if (viewId) return { type: "open", location: projectViewLocation(projectId, viewId, place) };
+  if (context.canAddContentView(projectId, viewType)) return { type: "add-view", projectId, viewType, place, fallback };
   return fallback && { type: "open", location: fallback };
 }

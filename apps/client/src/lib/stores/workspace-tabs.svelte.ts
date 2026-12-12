@@ -92,7 +92,7 @@ export interface WorkspaceLocationAdapter {
   itemTitle(location: WorkspaceTabLocation): string | null;
   /** Name of a project, or null when it is not loaded. */
   projectName(projectId: string): string | null;
-  /** The view that shows a location, such as Notes for a project view that hosts Notes. */
+  /** The view that shows a location, such as Notes for a project's Notes view. */
   paneView(location: WorkspaceTabLocation): View;
   /** Restore a location into a pane scope, the primary one by default, stopping between steps once `isCurrent` turns false. */
   apply(location: WorkspaceTabLocation, isCurrent: () => boolean, scope?: WorkspacePaneScope): Promise<void>;
@@ -1141,7 +1141,7 @@ export function getWorkspaceTabs() {
     },
     /**
      * Whether the shown tabs are restoring their places into the view stores. A view that follows a store, such as
-     * hosted Notes following the selected project, waits until it ends so it does not replace the place being restored.
+     * a project's Notes following the selected project, waits until it ends so it does not replace the place being restored.
      */
     get restoring(): boolean {
       return restoring;

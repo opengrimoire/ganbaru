@@ -1,17 +1,17 @@
 import { describe, expect, it } from "vitest";
 import type { View } from "$lib/navigation";
-import type { ProjectHostedViewType } from "$lib/projects/types";
+import type { ProjectContentViewType } from "$lib/projects/types";
 import { resolvePlaceOpen, type PlaceOpenContext } from "./place-open";
 
 const ALL_KINDS: readonly View[] = ["calendar", "projects", "notes", "chat"];
 
 function context(
-  views: Partial<Record<ProjectHostedViewType, string>>,
+  views: Partial<Record<ProjectContentViewType, string>>,
   options: { canAdd?: boolean; kinds?: readonly View[] } = {},
 ): PlaceOpenContext {
   return {
-    hostedViewId: (projectId, viewType) => (projectId === "p" ? views[viewType] ?? null : null),
-    canAddHostedView: () => options.canAdd ?? false,
+    contentViewId: (projectId, viewType) => (projectId === "p" ? views[viewType] ?? null : null),
+    canAddContentView: () => options.canAdd ?? false,
     kinds: options.kinds ?? ALL_KINDS,
   };
 }

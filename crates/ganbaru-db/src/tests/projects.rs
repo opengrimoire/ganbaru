@@ -160,7 +160,7 @@ fn project_icons_require_their_size_only_for_managed_files() {
 }
 
 #[test]
-fn project_views_allow_merged_hosted_views_and_cascade_their_preferences() {
+fn project_views_allow_merged_content_views_and_cascade_their_preferences() {
     super::block_on(async {
         let pool = migrated_memory_pool().await;
         sqlx::raw_sql(

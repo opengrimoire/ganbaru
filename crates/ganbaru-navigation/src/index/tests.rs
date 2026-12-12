@@ -12,7 +12,7 @@ fn client(kind: PlaceKind, id: &str, title: &str, parent: Option<&str>) -> Clien
     }
 }
 
-fn view(id: &str, title: &str, project: &str, hosts: Option<HostedView>) -> ClientPlace {
+fn view(id: &str, title: &str, project: &str, hosts: Option<ContentView>) -> ClientPlace {
     ClientPlace {
         hosts,
         ..client(
@@ -63,8 +63,8 @@ fn sample() -> (Vec<ClientPlace>, NotesPlaces) {
         client(PlaceKind::Group, "g1", "Work", None),
         client(PlaceKind::Project, "p1", "Launch", Some("group:g1")),
         view("v-list", "List", "p1", None),
-        view("v-notes", "Notes", "p1", Some(HostedView::Notes)),
-        view("v-chat", "Chat", "p1", Some(HostedView::Chat)),
+        view("v-notes", "Notes", "p1", Some(ContentView::Notes)),
+        view("v-chat", "Chat", "p1", Some(ContentView::Chat)),
         client(PlaceKind::Project, "p2", "Garden", None),
         view("v-board", "Kanban", "p2", None),
         client(PlaceKind::Channel, "c1", "planning", Some("view:v-chat")),

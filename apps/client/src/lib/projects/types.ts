@@ -37,11 +37,11 @@ export const PROJECT_VIEW_IDS = ["dashboard", "list", "kanban", "calendar", "gan
 export type ProjectViewId = (typeof PROJECT_VIEW_IDS)[number];
 
 /** View types that host another feature's workspace scoped to the project; a project holds at most one of each. */
-export const PROJECT_HOSTED_VIEW_TYPES = ["notes", "chat"] as const;
-export type ProjectHostedViewType = (typeof PROJECT_HOSTED_VIEW_TYPES)[number];
+export const PROJECT_CONTENT_VIEW_TYPES = ["notes", "chat"] as const;
+export type ProjectContentViewType = (typeof PROJECT_CONTENT_VIEW_TYPES)[number];
 
 /** Every type a project view can have, in the order the add menu offers them. */
-export const PROJECT_VIEW_TYPES = [...PROJECT_VIEW_IDS, ...PROJECT_HOSTED_VIEW_TYPES] as const;
+export const PROJECT_VIEW_TYPES = [...PROJECT_VIEW_IDS, ...PROJECT_CONTENT_VIEW_TYPES] as const;
 export type ProjectViewType = (typeof PROJECT_VIEW_TYPES)[number];
 
 /** One entry in a project's sidebar. A missing name shows the localized label of its type. */

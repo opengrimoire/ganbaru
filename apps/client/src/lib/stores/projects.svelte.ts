@@ -38,7 +38,7 @@ import {
   saveStarredViewIds,
 } from "$lib/projects/ui-preferences";
 import {
-  isProjectHostedViewType,
+  isProjectContentViewType,
   isProjectTaskViewType,
   projectViewForType,
   projectViewsFor,
@@ -76,7 +76,7 @@ import type {
   ProjectTaskTagLink,
   ProjectViewPreference,
   ProjectViewId,
-  ProjectHostedViewType,
+  ProjectContentViewType,
   ProjectView,
 } from "$lib/projects/types";
 
@@ -105,7 +105,7 @@ let snapshot = $state<ProjectsSnapshot>({
 let loaded = $state(false);
 let loading = $state(false);
 let loadError = $state<string | null>(null);
-let hostableViewTypes = $state<ProjectHostedViewType[]>([]);
+let contentViewTypes = $state<ProjectContentViewType[]>([]);
 let starredProjectIds = $state<string[]>(loadSavedStarredProjectIds());
 let starredViewIds = $state<string[]>(loadSavedStarredViewIds());
 let showInactiveProjects = $state(loadSavedShowInactiveProjects());
@@ -211,9 +211,9 @@ function markProjectDataLoaded(projectId: string): void {
   loadedProjectIds = [...loadedProjectIds, projectId];
 }
 
-/** Returns a project's views in sidebar order, keeping hosted views only where this window can host them. */
+/** Returns a project's views in sidebar order, keeping content views only where this window can show them. */
 function viewsForProject(projectId: string | null | undefined): ProjectView[] {
-  return starredFirst(projectViewsFor(snapshot.views, projectId, hostableViewTypes), isViewStarred);
+  return starredFirst(projectViewsFor(snapshot.views, projectId, contentViewTypes), isViewStarred);
 }
 
 function isProjectStarred(project: Project): boolean {
@@ -284,10 +284,10 @@ function selectView(pane: ProjectsPane, view: ProjectView): void {
   if (pane.owner) saveProjectActiveViewIds(pane.activeViewIds);
 }
 
-/** Leaves a pane's hosted workspace for its project's first task view. */
+/** Leaves a pane's open content view for its project's first task view. */
 function showProjectView(pane: ProjectsPane): void {
   const view = activeProjectView(pane);
-  if (!view || !isProjectHostedViewType(view.viewType)) return;
+  if (!view || !isProjectContentViewType(view.viewType)) return;
   const taskView = viewsForProject(view.projectId).find((entry) => isProjectTaskViewType(entry.viewType));
   if (taskView) selectView(pane, taskView);
 }
@@ -961,13 +961,13 @@ function createProjectsStore(pane: ProjectsPane) {
       return snapshot.views;
     },
     viewsForProject,
-    /** Hosted view types this window can open, set by the shell from its visible tabs. */
-    get hostableViewTypes(): readonly ProjectHostedViewType[] {
-      return hostableViewTypes;
+    /** Content view types this window can show, set by the shell from its available views. */
+    get contentViewTypes(): readonly ProjectContentViewType[] {
+      return contentViewTypes;
     },
-    set hostableViewTypes(types: readonly ProjectHostedViewType[]) {
-      if (types.length === hostableViewTypes.length && types.every((type, index) => hostableViewTypes[index] === type)) return;
-      hostableViewTypes = [...types];
+    set contentViewTypes(types: readonly ProjectContentViewType[]) {
+      if (types.length === contentViewTypes.length && types.every((type, index) => contentViewTypes[index] === type)) return;
+      contentViewTypes = [...types];
     },
     /** The open view of the selected project, or undefined when the project has no views. */
     get activeProjectView(): ProjectView | undefined {
@@ -976,7 +976,7 @@ function createProjectsStore(pane: ProjectsPane) {
     get activeViewId(): string | null {
       return activeProjectView(pane)?.id ?? null;
     },
-    /** Task view type rendered in the Projects workspace, or null while a hosted view is open or no view exists. */
+    /** Task view type rendered in the Projects workspace, or null while a content view is open or no view exists. */
     get activeTaskView(): ProjectViewId | null {
       const view = activeProjectView(pane);
       return view && isProjectTaskViewType(view.viewType) ? view.viewType : null;
@@ -992,15 +992,15 @@ function createProjectsStore(pane: ProjectsPane) {
     set activeView(viewType: ProjectViewId) {
       setActiveView(pane, viewType);
     },
-    /** Hosted workspace open in the Projects tab, or null while a task view is open. */
-    get hostedPlace(): ProjectHostedViewType | null {
+    /** The selected project's open Notes or Chat view, or null while a task view is open. */
+    get openContentView(): ProjectContentViewType | null {
       const view = activeProjectView(pane);
-      return view && isProjectHostedViewType(view.viewType) ? view.viewType : null;
+      return view && isProjectContentViewType(view.viewType) ? view.viewType : null;
     },
     selectView(view: ProjectView): void {
       selectView(pane, view);
     },
-    /** Leaves a hosted workspace for the project's first task view, for routes that open a project or one of its tasks. */
+    /** Leaves an open content view for the project's first task view, for routes that open a project or one of its tasks. */
     showProjectView(): void {
       showProjectView(pane);
     },

@@ -80,11 +80,11 @@
     projectViews = undefined,
     projectViewSwitcher = undefined,
   }: {
-    /** Desktop strip of the views of the project that hosts Chat, shown in the channel header. */
+    /** Desktop strip of the project's views, shown in the channel header when Chat shows inside a project. */
     projectViews?: Snippet;
     /**
-     * Phone switcher between the views of the project that hosts Chat. The phone keeps the channel sheet, so hosting
-     * there only adds the switcher to the action row.
+     * Phone switcher between the project's views, shown in the action row when Chat shows inside a project. The
+     * phone keeps the channel sheet.
      */
     projectViewSwitcher?: Snippet;
   } = $props();
@@ -480,7 +480,7 @@
     else if (state === "failed") politeAnnouncement = t("chat.accessibility.turnFailed");
   });
 
-  // One pane speaks background work, so a split of two Chat tabs announces each change once.
+  // One pane speaks background work, so a split showing Chat twice announces each change once.
   const tabs = getWorkspaceTabs();
   const announcesBackgroundWork = getWorkspacePaneScope() === "primary";
   const quietStatus = getChatQuietStatus();

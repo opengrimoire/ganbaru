@@ -4,7 +4,7 @@ export type MobileBackAction =
   | "show-calendar"
   | "release-to-system";
 
-/** The phone's two sections: the Calendar, where Back leaves the app, and the Projects tab workspace. */
+/** The phone's two sections: the Calendar, where Back leaves the app, and Projects, with each project's tasks, Notes, and Chat. */
 export type MobileSection = "calendar" | "projects";
 
 export interface MobileBackState {

@@ -4,7 +4,7 @@ import { createWorkspaceLocationAdapter, type WorkspaceLocationStores } from "./
 interface FakeView {
   id: string;
   projectId: string;
-  hosted?: "notes" | "chat";
+  shows?: "notes" | "chat";
 }
 
 function fakeStores(options: {
@@ -35,8 +35,8 @@ function fakeStores(options: {
         views.some((view) => view.projectId === projectId && view.id === viewId) ? `View ${viewId}` : null
       ),
       viewsForProject: (id: string) => views.filter((view) => view.projectId === id),
-      hostedView: (projectId: string, viewId: string) => (
-        views.find((view) => view.projectId === projectId && view.id === viewId)?.hosted ?? null
+      contentView: (projectId: string, viewId: string) => (
+        views.find((view) => view.projectId === projectId && view.id === viewId)?.shows ?? null
       ),
       selectProject: vi.fn(async (id: string) => { state.projectId = id; }),
       selectView: vi.fn((view: FakeView) => { state.viewIds[view.projectId] = view.id; }),
@@ -195,10 +195,10 @@ describe("workspace location adapter", () => {
     expect(state.pageId).toBe("page");
   });
 
-  it("reads the page or channel a hosted view shows with the view, and titles the tab after it", () => {
+  it("reads the page or channel a project's Notes or Chat view shows with the view, and titles the tab after it", () => {
     const views: FakeView[] = [
-      { id: "notes-view", projectId: "p1", hosted: "notes" },
-      { id: "chat-view", projectId: "p1", hosted: "chat" },
+      { id: "notes-view", projectId: "p1", shows: "notes" },
+      { id: "chat-view", projectId: "p1", shows: "chat" },
       { id: "tasks", projectId: "p1" },
     ];
     const { state, stores } = fakeStores({ projectId: "p1", projects: ["p1"], views, pageId: "page", channelId: "channel" });
@@ -223,8 +223,8 @@ describe("workspace location adapter", () => {
     expect(adapter.itemTitle(tasks)).toBe("View tasks");
   });
 
-  it("titles a hosted view by its name until the place it shows is loaded", () => {
-    const views: FakeView[] = [{ id: "notes-view", projectId: "p1", hosted: "notes" }];
+  it("titles a project's Notes or Chat view by its name until the place it shows is loaded", () => {
+    const views: FakeView[] = [{ id: "notes-view", projectId: "p1", shows: "notes" }];
     const { stores } = fakeStores({ projects: ["p1"], views });
     const adapter = createWorkspaceLocationAdapter(stores);
 
@@ -235,8 +235,8 @@ describe("workspace location adapter", () => {
     })).toBe("View notes-view");
   });
 
-  it("restores the project, then the place a hosted view shows, then the view", async () => {
-    const views: FakeView[] = [{ id: "notes-view", projectId: "p1", hosted: "notes" }];
+  it("restores the project, then the place its Notes or Chat view shows, then the view", async () => {
+    const views: FakeView[] = [{ id: "notes-view", projectId: "p1", shows: "notes" }];
     const { state, stores } = fakeStores({ projects: ["p1"], views });
     const order: string[] = [];
     stores.projects.selectProject.mockImplementation(async (id: string) => {
@@ -263,7 +263,7 @@ describe("workspace location adapter", () => {
   });
 
   it("stops before selecting the view once a place restore is superseded", async () => {
-    const views: FakeView[] = [{ id: "chat-view", projectId: "p1", hosted: "chat" }];
+    const views: FakeView[] = [{ id: "chat-view", projectId: "p1", shows: "chat" }];
     const { stores } = fakeStores({ projectId: "p1", projects: ["p1"], views });
     let current = true;
     stores.chat.selectChannel.mockImplementation(async () => { current = false; });
@@ -283,7 +283,7 @@ describe("workspace location adapter", () => {
 describe("workspace pane views", () => {
   it("renders project views that host another kind as that kind", () => {
     const { stores } = fakeStores({
-      views: [{ id: "board", projectId: "p1" }, { id: "docs", projectId: "p1", hosted: "notes" }],
+      views: [{ id: "board", projectId: "p1" }, { id: "docs", projectId: "p1", shows: "notes" }],
     });
     const adapter = createWorkspaceLocationAdapter(stores);
     const projectView = (id: string) => ({ kind: "projects" as const, projectId: "p1", item: { type: "project-view" as const, id } });

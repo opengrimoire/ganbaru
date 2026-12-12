@@ -19,7 +19,7 @@
   import { getNotesPageRoots } from "$lib/stores/notes-page-roots.svelte";
   import { useProjects } from "$lib/stores/projects.svelte";
   import { getWorkspaceTabs } from "$lib/stores/workspace-tabs.svelte";
-  import { ensureHostedView } from "$lib/stores/place-opener";
+  import { ensureContentView } from "$lib/stores/place-opener";
   import { getWorkspacePaneScope } from "$lib/workspace-tabs/pane-scope";
   import { getMobileBackStack } from "$lib/stores/mobile-back-stack.svelte";
   import { getViewport } from "$lib/stores/viewport.svelte";
@@ -51,18 +51,19 @@
 
   let {
     mobileLayout = false,
+    inProject = false,
     projectViews = undefined,
     projectViewSwitcher = undefined,
   }: {
     mobileLayout?: boolean;
-    /** Desktop strip of the views of the project that hosts Notes, shown at the end of the header. */
+    /** Whether Notes shows as a view of the selected project, so the selected project leads what it shows. */
+    inProject?: boolean;
+    /** Desktop strip of the project's views, shown at the end of the header when `inProject`. */
     projectViews?: Snippet;
-    /** Phone switcher between the views of the project that hosts Notes, shown in the mobile action row. */
+    /** Phone switcher between the project's views, shown in the mobile action row when `inProject`. */
     projectViewSwitcher?: Snippet;
   } = $props();
 
-  /** Whether Notes opens as one view of the selected project, so the selected project leads what it shows. */
-  const projectHosted = $derived(projectViews !== undefined || projectViewSwitcher !== undefined);
 
   const notes = useNotesWorkspace();
   const pageRoots = getNotesPageRoots();
@@ -439,7 +440,7 @@
    * without a project, or of one that cannot show Notes here, stays open in Notes on its own.
    */
   async function followOpenedNote(following: ProjectAlignment & { type: "following" }, projectId: string | null): Promise<void> {
-    const viewId = projectId ? await ensureHostedView(projectId, "notes") : null;
+    const viewId = projectId ? await ensureContentView(projectId, "notes") : null;
     if (projectAlignment !== following) return;
     if (workspaceTabs.restoring
       || projects.selectedProjectId !== following.projectId
@@ -460,7 +461,7 @@
   // Inside a project, the tab shows the project's place, so opening or focusing a note never moves the selection by
   // itself: a peek at another project's note leaves the project as it is.
   $effect(() => {
-    notes.setSelectionFollowsNotes(!projectHosted);
+    notes.setSelectionFollowsNotes(!inProject);
     return () => notes.setSelectionFollowsNotes(true);
   });
 
@@ -469,7 +470,7 @@
   // project is replaced by the selected project's notes. Unsaved working Markdown is kept, and a tab restoring its
   // place selects its project before its note, so alignment waits for the restore to end.
   $effect(() => {
-    if (!projectHosted || workingMarkdownDirty || workspaceTabs.restoring) return;
+    if (!inProject || workingMarkdownDirty || workspaceTabs.restoring) return;
     const projectId = projects.selectedProjectId;
     if (!projectId) return;
     const shown = mainPaneNotes();

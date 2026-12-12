@@ -2,7 +2,7 @@
 
 import { flushSync, mount, unmount } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import HostedProjectViewStrip from "./HostedProjectViewStrip.svelte";
+import ProjectContentViewStrip from "./ProjectContentViewStrip.svelte";
 
 vi.mock("$lib/stores/projects.svelte", () => {
   const getProjects = () => ({ selectedProjectId: "project-a", activeViewId: null, showInactiveProjects: false });
@@ -10,11 +10,11 @@ vi.mock("$lib/stores/projects.svelte", () => {
 });
 
 vi.mock("./ProjectViewStrip.svelte", async () => ({
-  default: (await import("./HostedProjectViewStripStripMock.test.svelte")).default,
+  default: (await import("./ProjectContentViewStripMock.test.svelte")).default,
 }));
 
 vi.mock("./settings/ProjectSettingsDialog.svelte", async () => ({
-  default: (await import("./HostedProjectViewStripDialogMock.test.svelte")).default,
+  default: (await import("./ProjectContentViewDialogMock.test.svelte")).default,
 }));
 
 
@@ -30,7 +30,7 @@ function button(selector: string): HTMLButtonElement {
 beforeEach(() => {
   target = document.createElement("div");
   document.body.append(target);
-  component = mount(HostedProjectViewStrip, { target, props: { onSelectView: () => undefined } });
+  component = mount(ProjectContentViewStrip, { target, props: { onSelectView: () => undefined } });
   flushSync();
 });
 
@@ -40,7 +40,7 @@ afterEach(async () => {
   document.body.replaceChildren();
 });
 
-describe("HostedProjectViewStrip", () => {
+describe("ProjectContentViewStrip", () => {
   it("opens project settings whose panel reports its unsaved state from an effect", () => {
     button("[data-strip-settings]").click();
     flushSync();

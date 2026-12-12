@@ -77,10 +77,10 @@ impl fmt::Display for PlaceKey {
     }
 }
 
-/// The feature a project view hosts, when it shows another feature's workspace scoped to the project.
+/// What a project's content view shows: its notes or its chat.
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
-pub enum HostedView {
+pub enum ContentView {
     Notes,
     Chat,
 }
@@ -95,9 +95,9 @@ pub struct ClientPlace {
     /// The place that holds it, as a key: a project's group, a view's project, or a channel's Chat view or project.
     #[serde(default)]
     pub parent: Option<String>,
-    /// The feature a view hosts. The Notes places of a project hang from its Notes view.
+    /// What a content view shows, or none for a task view. The Notes places of a project hang from its Notes view.
     #[serde(default)]
-    pub hosts: Option<HostedView>,
+    pub hosts: Option<ContentView>,
     /// Archived or inactive places, and everything they hold, rank below the others.
     #[serde(default)]
     pub dimmed: bool,

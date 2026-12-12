@@ -8,8 +8,8 @@
   import ProjectViewStrip from "./ProjectViewStrip.svelte";
 
   /**
-   * The project view strip for a view that Projects hosts in another workspace, such as Notes or Chat, which owns its
-   * project settings panel and asks before discarding unsaved settings.
+   * The project view strip shown in the Notes and Chat headers inside a project. It owns its project settings panel
+   * and asks before discarding unsaved settings.
    */
   let {
     onSelectView,

@@ -27,8 +27,8 @@ vi.mock("./workspace-tabs.svelte", () => ({
 }));
 vi.mock("./place-opener", () => ({
   placeOpenContext: (): PlaceOpenContext => ({
-    hostedViewId: () => app.notesViewId,
-    canAddHostedView: () => false,
+    contentViewId: () => app.notesViewId,
+    canAddContentView: () => false,
     kinds: ["notes"],
   }),
   runPlaceOpen: async (open: { location: WorkspaceTabLocation }, land: (location: WorkspaceTabLocation) => void) => {

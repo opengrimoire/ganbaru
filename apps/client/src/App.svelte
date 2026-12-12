@@ -14,9 +14,9 @@
   import { getNotes, getNotesWorkspace } from "$lib/stores/notes.svelte";
   import { getProjects, getProjectsStore, type ProjectsStore } from "$lib/stores/projects.svelte";
   import type { WorkspacePaneScope } from "$lib/workspace-tabs/model";
-  import { hostedPlaceLocation } from "$lib/workspace-tabs/place-open";
+  import { projectViewLocation } from "$lib/workspace-tabs/place-open";
   import { followNotesLinkHash, followNotesTarget } from "$lib/stores/notes-opener";
-  import { ensureHostedView, placeOpenContext } from "$lib/stores/place-opener";
+  import { ensureContentView, placeOpenContext } from "$lib/stores/place-opener";
   import { getChat, getChatStore, resetChatForVault, type ChatStore } from "$lib/stores/chat.svelte";
   import { showChatNotification } from "$lib/api/chat/notifications";
   import { parseChatChangeNotification } from "$lib/chat/validation";
@@ -88,7 +88,7 @@
   import MusicSoundscapeCoordinator from "$lib/components/music/soundscape/MusicSoundscapeCoordinator.svelte";
   import NotesView from "$lib/components/notes/NotesView.svelte";
   import ProjectsView from "$lib/components/projects/ProjectsView.svelte";
-  import HostedProjectViewStrip from "$lib/components/projects/HostedProjectViewStrip.svelte";
+  import ProjectContentViewStrip from "$lib/components/projects/ProjectContentViewStrip.svelte";
   import ProjectDashboardView from "$lib/components/projects/views/ProjectDashboardView.svelte";
   import ProjectGanttView from "$lib/components/projects/views/ProjectGanttView.svelte";
   import ProjectKanbanView from "$lib/components/projects/views/ProjectKanbanView.svelte";
@@ -131,8 +131,8 @@
   import { getQuickNotesLauncher } from "$lib/stores/quick-notes-launcher.svelte";
   import { getProjectTaskReminderSchedule } from "$lib/projects/task-reminder-schedule.svelte";
   import { projectTaskReminderNotificationText } from "$lib/projects/task-reminder-notification";
-  import type { ProjectChatIntegration, ProjectHostedViewType } from "$lib/projects/types";
-  import { projectHostablePlaces, projectPlaceShortcut } from "$lib/projects/places";
+  import type { ProjectChatIntegration, ProjectContentViewType } from "$lib/projects/types";
+  import { projectContentViewTypes, projectPlaceShortcut } from "$lib/projects/places";
   import type { QuickNotesTrashPurgeRuntime } from "$lib/quick-notes/trash-purge-runtime";
 
   perfMark("boot.script-start");
@@ -219,8 +219,8 @@
     addView = true,
   ): Promise<void> {
     const viewId = addView
-      ? await ensureHostedView(projectId, "chat")
-      : placeOpenContext().hostedViewId(projectId, "chat");
+      ? await ensureContentView(projectId, "chat")
+      : placeOpenContext().contentViewId(projectId, "chat");
     const view = viewId ? projects.viewsForProject(projectId).find((entry) => entry.id === viewId) : undefined;
     if (!view) {
       const scope = workspaceTabs.navigationScope();
@@ -861,16 +861,16 @@
 
   // Runs before the first paint so a remembered Notes or Chat view opens without showing a task view first.
   $effect.pre(() => {
-    projects.hostableViewTypes = projectHostablePlaces(availableAppViews());
+    projects.contentViewTypes = projectContentViewTypes(availableAppViews());
   });
   /** The Projects store a pane scope shows through. */
   function projectsIn(scope: WorkspacePaneScope): ProjectsStore {
     return scope === "secondary" ? secondaryProjects : projects;
   }
-  /** Workspace a Projects pane hosts in place of a task view; hosting needs an open project to scope it. */
-  function projectHostedPlace(scope: WorkspacePaneScope): ProjectHostedViewType | null {
+  /** The content view a Projects pane shows in place of a task view, which needs an open project to scope it. */
+  function projectContentView(scope: WorkspacePaneScope): ProjectContentViewType | null {
     const store = projectsIn(scope);
-    const place = store.hostedPlace;
+    const place = store.openContentView;
     return place && store.selectedProject ? place : null;
   }
   /** The area the split view shows in, which decides how the tab menu offers to arrange a split. */
@@ -881,7 +881,7 @@
       { id: workspaceTabs.activeTabId, kind: workspaceTabs.activeTab.location ? nav.current : null },
       partner ? { id: partner.id, kind: partner.location?.kind ?? null } : null,
       partner !== null && workspaceTabs.split?.tabIds[0] === partner.id,
-      { scopeOf: workspaceTabs.paneScope, hostedViewIn: projectHostedPlace },
+      { scopeOf: workspaceTabs.paneScope, contentViewIn: projectContentView },
     );
   });
   /** The kinds of the active tab and the tab shown beside it, leaving out a new tab that shows nothing yet. */
@@ -979,7 +979,7 @@
   }
 
   /**
-   * Switches project views from a hosted workspace and holds the shortcut while the app is suspended or idle.
+   * Switches project views from a project's Notes or Chat and holds the shortcut while the app is suspended or idle.
    * ProjectsView handles it otherwise, so its settings close guard applies.
    */
   function handleProjectPlaceShortcut(e: KeyboardEvent): void {
@@ -989,7 +989,7 @@
     const view = projectPlaceShortcut(e, store.viewsForProject(store.selectedProjectId));
     if (!view) return;
     const paused = Boolean(suspendInfo || idleInfo);
-    if (!paused && !projectHostedPlace(scope)) return;
+    if (!paused && !projectContentView(scope)) return;
     e.preventDefault();
     e.stopImmediatePropagation();
     if (!paused) store.selectView(view);
@@ -1369,8 +1369,8 @@
         bind:area={splitArea}
       >
         {#snippet content(pane)}
-          {#snippet hostedProjectViews()}
-            <HostedProjectViewStrip onSelectView={(view) => projectsIn(pane.scope).selectView(view)} />
+          {#snippet projectContentViews()}
+            <ProjectContentViewStrip onSelectView={(view) => projectsIn(pane.scope).selectView(view)} />
           {/snippet}
           {#if pane.view === "calendar"}
             <CalendarView />
@@ -1380,9 +1380,9 @@
               projectChat={projectChatIntegration}
             />
           {:else if pane.view === "notes"}
-            <NotesView projectViews={pane.hosted ? hostedProjectViews : undefined} />
+            <NotesView inProject={pane.inProject} projectViews={pane.inProject ? projectContentViews : undefined} />
           {:else if pane.view === "chat"}
-            <ChatWorkspace projectViews={pane.hosted ? hostedProjectViews : undefined} />
+            <ChatWorkspace projectViews={pane.inProject ? projectContentViews : undefined} />
           {/if}
         {/snippet}
       </WorkspaceSplitView>

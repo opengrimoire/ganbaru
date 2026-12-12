@@ -8,7 +8,7 @@
 
 use crate::fold::{FoldedText, fold_tokens};
 use crate::matcher::match_token;
-use crate::places::{ClientPlace, HostedView, NotesPlaces, PlaceKey, PlaceKind, PlaceWeight};
+use crate::places::{ClientPlace, ContentView, NotesPlaces, PlaceKey, PlaceKind, PlaceWeight};
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
@@ -135,7 +135,7 @@ impl NavigationIndex {
             .filter(|place| place.kind.is_client_supplied())
         {
             if place.kind == PlaceKind::View
-                && place.hosts == Some(HostedView::Notes)
+                && place.hosts == Some(ContentView::Notes)
                 && let Some(project) = place
                     .parent
                     .as_deref()

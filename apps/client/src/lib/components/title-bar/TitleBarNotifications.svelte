@@ -7,6 +7,7 @@
   import { getViewport } from "$lib/stores/viewport.svelte";
   import { cn } from "$lib/utils";
   import { anchoredPanelStyle } from "$lib/utils/anchored-panel";
+  import { portal } from "$lib/utils/portal";
 
   /** The title bar's notifications button and the list it opens. */
   let {
@@ -43,11 +44,6 @@
     });
   });
 
-  /** Keeps the wheel on the list, since the title bar around it turns wheel movement into tab changes. */
-  function keepWheel(event: WheelEvent): void {
-    event.stopPropagation();
-  }
-
   function toggle(): void {
     open = !open;
     if (open) onOpened();
@@ -76,15 +72,16 @@
 </button>
 
 {#if open}
+  <!-- Outside the title bar, which turns the wheel into tab changes and right clicks into its own menu. -->
   <!-- svelte-ignore a11y_click_events_have_key_events -->
   <!-- svelte-ignore a11y_no_static_element_interactions -->
-  <div class="fixed inset-0 z-40" onwheel={keepWheel} onclick={() => { open = false; }}></div>
+  <div use:portal class="fixed inset-0 z-40" onclick={() => { open = false; }}></div>
   <div
+    use:portal
     role="dialog"
     aria-label={t("notifications.title")}
     class="surface-floating z-50 flex flex-col overflow-hidden"
     style={panelStyle}
-    onwheel={keepWheel}
   >
     <NotificationsPanel onClose={() => { open = false; }} />
   </div>

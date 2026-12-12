@@ -20,7 +20,7 @@ describe("welcome steps", () => {
 
   it("tours the features from the Calendar, checks the coding agents after Chat on desktop, and ends on the app's credentials", () => {
     expect(welcomeTourSteps(desktop)).toEqual([
-      "calendar", "blocking", "limits", "music", "tasks", "profile", "projects", "notes", "quickNotes", "chat", "agents", "about",
+      "calendar", "blocking", "limits", "music", "tasks", "profile", "ownProjects", "projects", "notes", "quickNotes", "chat", "agents", "about",
     ]);
     expect(welcomeTourSteps(platformProfileFor("windows"))).toContain("agents");
   });
@@ -28,12 +28,12 @@ describe("welcome steps", () => {
   it("leaves the coding agents screen out where the device does not run agents", () => {
     expect(welcomeTourSteps(android)).not.toContain("agents");
     expect(welcomeTourSteps(android).slice(-2)).toEqual(["chat", "about"]);
-    expect(welcomeStepAt("tour", 10, android)).toBe("about");
+    expect(welcomeStepAt("tour", 11, android)).toBe("about");
   });
 
   it("replays every tour screen in order without the coding agents or setup screens", () => {
     expect(welcomeReplaySteps(desktop)).toEqual([
-      "calendar", "blocking", "limits", "music", "tasks", "profile", "projects", "notes", "quickNotes", "chat", "about",
+      "calendar", "blocking", "limits", "music", "tasks", "profile", "ownProjects", "projects", "notes", "quickNotes", "chat", "about",
     ]);
     expect(welcomeReplaySteps(android)).toEqual(welcomeTourSteps(android));
     for (const profile of [desktop, android]) {

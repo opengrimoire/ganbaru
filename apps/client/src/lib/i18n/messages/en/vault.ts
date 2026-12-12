@@ -76,6 +76,17 @@ export const vaultSetup = {
     headline: "Set up your profile",
     body: "Your name and picture appear on your messages and comments.",
   },
+  ownProjects: {
+    headline: "What are you working on?",
+    body: "Add a project for each thing you work on, and group them if you like.",
+    ungrouped: "Projects without a group",
+    addProject: "Add a project",
+    newGroup: "New group",
+    projectActions: (project: string) => `Options for ${project}`,
+    remove: "Remove",
+    removeGroup: (group: string) => group ? `Remove group ${group}` : "Remove group",
+    saveFailed: "Some projects could not be saved, so try again.",
+  },
   tasks: {
     headline: "Organize your work in projects",
     body: "Split a big goal into small tasks and follow each one from start to finish.",

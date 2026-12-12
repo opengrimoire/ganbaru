@@ -12,7 +12,7 @@ Project settings can define:
 - Project-local statuses, priorities, tags, and custom fields.
 - Working folders where the platform supports them.
 
-Creating a project or group asks only for its name; Enter creates it. Like a person, a project or group is shown by the initials of its name on its color, starting with an automatic color that differs from its neighbors. New projects default to no event name, the balanced Pomodoro preset, global idle behavior, and no playlists, and start with a General section plus the default statuses and priorities.
+Creating a project or group asks only for its name; Enter creates it. Like a person, a project or group is shown by the initials of its name on its color, starting with an automatic color that differs from its neighbors. The welcome tour asks for the projects the person works on, grouped if they like, and creates them when they move on. New projects default to no event name, the balanced Pomodoro preset, global idle behavior, and no playlists, and start with a General section plus the default statuses and priorities.
 
 Playlist selectors list real Music playlists. Choosing a playlist plays it automatically during that phase; choosing None means silence. On platforms with soundscapes, each phase also chooses None (the default) or a soundscape, independently of its playlist. A missing or deleted playlist or soundscape remains an explicit unavailable assignment with a repair path. Track-level settings stay in Music playlist membership data; see [Music automation](../music/automation.md).
 

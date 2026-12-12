@@ -1,8 +1,10 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
+  import type { OwnProjectsEditor } from "$lib/vault/own-projects-editor.svelte";
   import { loadWelcomeAgentsStep } from "$lib/vault/welcome-agents-loader";
-  import { clampWelcomeStep, welcomeProgress, welcomeReplaySteps, welcomeStageSteps, type WelcomeStage } from "$lib/vault/welcome-steps";
+  import { loadWelcomeOwnProjectsStep } from "$lib/vault/welcome-own-projects-loader";
+  import { clampWelcomeStep, welcomeProgress, welcomeReplaySteps, welcomeStageSteps, type WelcomeStage, type WelcomeStep } from "$lib/vault/welcome-steps";
   import OnboardingNav, { type OnboardingNavPrimary } from "./OnboardingNav.svelte";
   import WelcomeAboutStep from "./welcome/WelcomeAboutStep.svelte";
   import WelcomeBlockingStep from "./welcome/WelcomeBlockingStep.svelte";
@@ -61,6 +63,9 @@
   const current = $derived(steps[index]);
   const onLast = $derived(index === steps.length - 1);
   let profileReady = $state(false);
+  /** The projects typed on their screen, kept while the person moves between screens and saved as they leave it. */
+  let ownProjects = $state.raw<OwnProjectsEditor | null>(null);
+  const saving = $derived(ownProjects?.saving ?? false);
   let navHeight = $state(0);
   /** Whether the screen still needs something before the person can move on. */
   const blocked = $derived(current === "profile" && !profileReady);
@@ -72,21 +77,32 @@
     return Number.isFinite(value) ? Math.min(count - 1, Math.max(0, Math.trunc(value))) : 0;
   }
 
-  // The agents screen loads its own module, so the screen before it starts the load and Continue shows it at once.
+  // Some screens load their own module, so the screen before each starts the load and Continue shows it at once.
   $effect(() => {
-    const agentsIndex = steps.indexOf("agents");
-    if (agentsIndex === -1 || index < agentsIndex - 1) return;
-    loadWelcomeAgentsStep().catch((error: unknown) => {
-      console.warn("Could not load the coding agents welcome screen:", error);
-    });
+    if (nearing("agents")) preload(loadWelcomeAgentsStep());
+    if (nearing("ownProjects")) preload(loadWelcomeOwnProjectsStep());
   });
 
-  function next(): void {
-    if (!onLast && !blocked) step = index + 1;
+  function nearing(target: WelcomeStep): boolean {
+    const targetIndex = (steps as readonly WelcomeStep[]).indexOf(target);
+    return targetIndex !== -1 && index >= targetIndex - 1;
+  }
+
+  function preload(loading: Promise<unknown>): void {
+    loading.catch((error: unknown) => {
+      console.warn("Could not load the next welcome screen:", error);
+    });
+  }
+
+  async function next(): Promise<void> {
+    if (onLast || blocked || saving) return;
+    const following = index + 1;
+    if (current === "ownProjects" && ownProjects !== null && !await ownProjects.save()) return;
+    step = following;
   }
 
   function back(): void {
-    if (index > 0) step = index - 1;
+    if (index > 0 && !saving) step = index - 1;
   }
 </script>
 
@@ -111,6 +127,10 @@
         <WelcomeTasksStep />
       {:else if current === "profile"}
         <WelcomeProfileStep bind:canContinue={profileReady} onContinue={next} {onDisplayNameSaved} />
+      {:else if current === "ownProjects"}
+        {#await loadWelcomeOwnProjectsStep() then WelcomeOwnProjectsStep}
+          <WelcomeOwnProjectsStep bind:editor={ownProjects} onContinue={next} />
+        {/await}
       {:else if current === "notes"}
         <WelcomeNotesStep />
       {:else if current === "quickNotes"}
@@ -129,10 +149,10 @@
 
   <OnboardingNav
     bind:height={navHeight}
-    primary={onLast ? last : { label: t("vaultSetup.continue"), onClick: next, disabled: blocked }}
+    primary={onLast ? last : { label: t("vaultSetup.continue"), onClick: next, disabled: blocked, busy: saving }}
     onBack={index > 0 ? back : undefined}
     backLocked={stage === "tour" && !replay}
-    backDisabled={onLast && lastBackDisabled}
+    backDisabled={saving || (onLast && lastBackDisabled)}
     secondary={onLast ? lastSecondary : undefined}
     {progress}
   />

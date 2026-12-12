@@ -61,6 +61,7 @@
   const current = $derived(steps[index]);
   const onLast = $derived(index === steps.length - 1);
   let profileReady = $state(false);
+  let navHeight = $state(0);
   /** Whether the screen still needs something before the person can move on. */
   const blocked = $derived(current === "profile" && !profileReady);
   const progress = $derived(
@@ -89,9 +90,8 @@
   }
 </script>
 
-<div class="@container flex h-full flex-col">
-  <!-- The soft keyboard covers the navigation, and only the screen above it shortens so a focused field stays visible. -->
-  <div class="relative onboarding-keyboard-area min-h-0 flex-1 overflow-hidden">
+<div class="@container flex h-full flex-col" style:--onboarding-nav-height="{navHeight}px">
+  <div class="relative min-h-0 flex-1 overflow-hidden">
     <div class="absolute inset-0">
       {#if current === "data"}
         {@render data?.()}
@@ -128,6 +128,7 @@
   </div>
 
   <OnboardingNav
+    bind:height={navHeight}
     primary={onLast ? last : { label: t("vaultSetup.continue"), onClick: next, disabled: blocked }}
     onBack={index > 0 ? back : undefined}
     backLocked={stage === "tour" && !replay}

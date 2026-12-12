@@ -48,6 +48,7 @@
   const { t } = getLocalization();
   let status = $state<PairingStatus | null>(untrack(() => initialStatus));
   let completing = $state(false);
+  let navHeight = $state(0);
   /**
    * Whether skipping the step first asks the user to acknowledge that the vault lives only on this device.
    * Android keeps the vault in app storage, which uninstalling removes; a desktop vault is a folder the user keeps.
@@ -126,11 +127,11 @@
   }
 </script>
 
-<div class="@container flex h-full flex-col" data-add-device-onboarding={platform}>
+<div class="@container flex h-full flex-col" style:--onboarding-nav-height="{navHeight}px" data-add-device-onboarding={platform}>
   <!-- The content hangs from the top, so the source choices in the title stay put while the panel below changes height. The title starts
        where every welcome screen has it; a phone keeps the narrower column its steps and camera need. The soft keyboard covers
-       the navigation, and only this area shortens so the code field stays visible. -->
-  <section class="onboarding-keyboard-area min-h-0 flex-1 overflow-x-hidden overflow-y-auto" {...{ [FIT_SCROLLER_ATTRIBUTE]: "" }}>
+       the lower part, and the area gains the room to scroll the code field above it. -->
+  <section class="onboarding-scroller min-h-0 flex-1 overflow-x-hidden overflow-y-auto" {...{ [FIT_SCROLLER_ATTRIBUTE]: "" }}>
     <div class={platform === "desktop"
       ? cn(WELCOME_COLUMN_CLASS, WELCOME_TOP_PADDING_CLASS, "flex flex-col gap-3 pb-6")
       : cn("mx-auto flex w-full max-w-md flex-col gap-3 px-4 pb-6 min-[560px]:px-8", WELCOME_TOP_PADDING_CLASS)}>
@@ -147,5 +148,5 @@
     </div>
   </section>
 
-  <OnboardingNav {primary} {backLocked} {progress} primaryNotice={skipNotice} />
+  <OnboardingNav bind:height={navHeight} {primary} {backLocked} {progress} primaryNotice={skipNotice} />
 </div>

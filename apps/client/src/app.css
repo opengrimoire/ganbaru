@@ -570,13 +570,14 @@ html[data-shell="mobile"] *::-webkit-scrollbar {
 }
 
 /*
- * The part of an onboarding screen above its navigation, which the soft keyboard covers: only this part shortens, so a
- * focused field stays visible. The keyboard is a clear edge by itself, so the bottom scroll fade goes away while it is open.
+ * A scrolling onboarding screen with text fields. The soft keyboard covers its lower part and the navigation below it,
+ * and the screen keeps its size so what is behind the keyboard is already drawn when the keyboard leaves. It only gains
+ * the room to scroll a focused field above the keyboard, which the bottom scroll fade does not announce.
  */
-.onboarding-keyboard-area {
-  max-height: calc(100% - var(--page-keyboard-inset));
+.onboarding-scroller {
+  padding-bottom: max(0px, var(--page-keyboard-inset) - var(--onboarding-nav-height, 0px));
 }
-html[data-shell="mobile"] .onboarding-keyboard-area {
+html[data-shell="mobile"] .onboarding-scroller {
   --scroll-fade-bottom-size: max(0px, 3rem - var(--page-keyboard-inset));
 }
 

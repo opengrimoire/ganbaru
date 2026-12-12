@@ -55,6 +55,7 @@
     secondary,
     progress,
     primaryNotice = null,
+    height = $bindable(0),
     class: className = "",
   }: {
     primary: OnboardingNavPrimary;
@@ -68,6 +69,8 @@
     progress?: OnboardingNavProgress;
     /** A notice shown above the primary action while it waits for acknowledgement. */
     primaryNotice?: OnboardingNavNotice | null;
+    /** The measured height of the navigation, which a screen above it subtracts from what the soft keyboard covers. */
+    height?: number;
     class?: string;
   } = $props();
 
@@ -79,7 +82,7 @@
   }
 </script>
 
-<div class={cn(WELCOME_COLUMN_CLASS, "mt-auto shrink-0 pb-6 @min-[860px]:pb-10", className)}>
+<div bind:offsetHeight={height} class={cn(WELCOME_COLUMN_CLASS, "shrink-0 pb-6 @min-[860px]:pb-10", className)}>
   <div class="flex flex-col gap-2 border-t border-border pt-4">
     {@render secondary?.()}
     <div class="flex items-center gap-2">

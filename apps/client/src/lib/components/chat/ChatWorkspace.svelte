@@ -354,25 +354,16 @@
   }
 
   /**
-   * Closes the workspace tab that shows the reply thread on its own. When it is this window's only tab, its channel
-   * opens in a tab first, so closing the thread never closes the window.
+   * Closes the active tab, which shows the reply thread on its own. This window's only tab goes to the thread's channel
+   * instead, so closing the thread never closes the window.
    */
   function closeReplyThreadTab(): void {
+    if (tabs.tabs.length > 1) {
+      tabs.close(tabs.activeTabId);
+      return;
+    }
     const channel = chat.selectedChannel;
-    const replyThreadId = chat.replyThreadTabId;
-    const tab = tabs.tabs.find(({ location }) =>
-      location?.item?.type === "chat-reply-thread" && location.item.id === replyThreadId && location.item.channelId === channel?.id,
-    );
-    if (tab && tabs.tabs.length > 1) {
-      tabs.close(tab.id);
-      return;
-    }
     if (!channel) return;
-    if (tab) {
-      tabs.openLocation({ kind: "chat", projectId: channel.projectId, item: { type: "chat-channel", id: channel.id } });
-      tabs.close(tab.id);
-      return;
-    }
     void chat.selectChannel(channel.id).catch((error: unknown) => {
       layoutError = chatErrorMessage(error);
     });

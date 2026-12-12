@@ -7,6 +7,7 @@
   import { chatErrorMessage } from "$lib/chat/error-presentation";
   import { BUILD_PLATFORM_PROFILE, platformHasCapability } from "$lib/platform";
   import { useChat } from "$lib/stores/chat.svelte";
+  import { openPlaceInTab } from "$lib/stores/place-opener";
   import { getWorkspaceTabs } from "$lib/stores/workspace-tabs.svelte";
   import { cn } from "$lib/utils";
   import ShareEntry from "$lib/components/sharing/ShareEntry.svelte";
@@ -62,11 +63,7 @@
     const replyThreadId = chat.openReplyThreadId;
     if (!channel || !replyThreadId) return;
     chat.closeReplyThread();
-    tabs.openLocation({
-      kind: "chat",
-      projectId: channel.projectId,
-      item: { type: "chat-reply-thread", id: replyThreadId, channelId: channel.id },
-    });
+    openPlaceInTab("chat", channel.projectId, { type: "chat-reply-thread", id: replyThreadId, channelId: channel.id });
   }
 </script>
 

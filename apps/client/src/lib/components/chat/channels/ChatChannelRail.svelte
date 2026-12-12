@@ -856,11 +856,7 @@
   }
 
   function openChannelInNewTab(channel: ChatChannelRead, intent: OpenInNewTabIntent): void {
-    openPlaceInTab({
-      kind: "chat",
-      projectId: channel.projectId,
-      item: { type: "chat-channel", id: channel.id },
-    }, intent);
+    openPlaceInTab("chat", channel.projectId, { type: "chat-channel", id: channel.id }, intent);
   }
 
   /** Route a row click to a new tab when the gesture asks for one, else open the channel here. */

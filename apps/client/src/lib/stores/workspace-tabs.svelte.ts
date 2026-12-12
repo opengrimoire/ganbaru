@@ -37,7 +37,6 @@ import {
   moveWorkspaceTab,
   placeWorkspaceTabs,
   normalizeWorkspaceTabs,
-  newTabLocation,
   parseClosedWorkspaceTabs,
   parseWorkspaceTabsState,
   relativeWorkspaceTabId,
@@ -727,13 +726,6 @@ function navigate(location: WorkspaceTabLocation): void {
   void restoreActive();
 }
 
-/** Take the active tab to a kind, where its stores are now, as the search does for Calendar. */
-function navigateToKind(kind: View): void {
-  const host = connection;
-  if (!host) return;
-  navigate(host.adapter.read(kind) ?? kindLocation(kind));
-}
-
 /**
  * Show the active tab's address field and give it the keyboard, like F6 or Ctrl+L in a browser. A new tab already
  * shows it, so its field only takes the keyboard again.
@@ -834,15 +826,6 @@ function showNeighborOf(id: string): void {
   if (!tab || id !== tabsState.activeTabId) return;
   const recorded = updateWorkspaceTab(tabsState, id, { location: liveLocation(tab) });
   commitState(showWorkspaceTabNeighbor(recorded, id));
-}
-
-/** Open a new tab of a kind, as the search tab and the phone tabs panel do. */
-function openKind(kind: View): void {
-  const host = connection;
-  if (!host) return;
-  const location = newTabLocation(host.adapter.read(kind) ?? kindLocation(kind));
-  const tab = createWorkspaceTab(createTabId(), location);
-  commitState(insertWorkspaceTab(tabsState, { ...tab, ...tabNames(host.adapter, tab) }, "end"));
 }
 
 export interface OpenWorkspaceLocationOptions {
@@ -1232,7 +1215,6 @@ export function getWorkspaceTabs() {
     openNewInSplit,
     newTab,
     navigate,
-    navigateToKind,
     editAddress,
     closeAddress,
     closeSplitSide,
@@ -1267,7 +1249,6 @@ export function getWorkspaceTabs() {
       closeMany(workspaceTabGroupTabIds(tabsState, groupId));
     },
     showNeighborOf,
-    openKind,
     openLocation,
     close,
     reopen,

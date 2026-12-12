@@ -196,7 +196,7 @@
 
   function openProjectInNewTab(project: Project, intent: OpenInNewTabIntent): void {
     closeChannelPanel();
-    openPlaceInTab({ kind: "chat", projectId: project.id, item: null }, intent);
+    openPlaceInTab("chat", project.id, null, intent);
     if (!intent.background) onClose?.();
   }
 
@@ -219,11 +219,7 @@
   }
 
   function openChannelInNewTab(channel: ChatChannelRead, intent: OpenInNewTabIntent): void {
-    openPlaceInTab({
-      kind: "chat",
-      projectId: channel.projectId,
-      item: { type: "chat-channel", id: channel.id },
-    }, intent);
+    openPlaceInTab("chat", channel.projectId, { type: "chat-channel", id: channel.id }, intent);
     if (intent.background) return;
     closeChannelPanel();
     onClose?.();

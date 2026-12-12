@@ -1,8 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { View } from "$lib/navigation";
 import type { ProjectHostedViewType } from "$lib/projects/types";
-import type { WorkspaceTabLocation } from "./model";
-import { resolveLocationOpen, resolvePlaceOpen, type PlaceOpenContext } from "./place-open";
+import { resolvePlaceOpen, type PlaceOpenContext } from "./place-open";
 
 const ALL_KINDS: readonly View[] = ["calendar", "projects", "notes", "chat"];
 
@@ -59,28 +58,5 @@ describe("resolving where a place opens", () => {
       type: "open",
       location: { kind: "projects", projectId: "p", item: { type: "project-view", id: "c" } },
     });
-  });
-});
-
-describe("resolving where a location opens", () => {
-  it("moves a project's page, channel, and reply thread into the project's views", () => {
-    const at = (location: WorkspaceTabLocation) => resolveLocationOpen(location, context({ notes: "v", chat: "c" }));
-    expect(at({ kind: "notes", projectId: "p", item: page })).toMatchObject({
-      location: { kind: "projects", item: { id: "v", place: page } },
-    });
-    expect(at({ kind: "chat", projectId: "p", item: { type: "chat-channel", id: "h" } })).toMatchObject({
-      location: { kind: "projects", item: { id: "c", place: { type: "chat-channel", id: "h" } } },
-    });
-    expect(at({ kind: "chat", projectId: "p", item: { type: "chat-reply-thread", id: "r", channelId: "h" } }))
-      .toMatchObject({ location: { item: { id: "c", place: { type: "chat-reply-thread", id: "r", channelId: "h" } } } });
-  });
-
-  it("keeps locations a project view cannot host as they are", () => {
-    const folder: WorkspaceTabLocation = { kind: "notes", projectId: "p", item: { type: "notes-folder", id: "f" } };
-    const calendar: WorkspaceTabLocation = { kind: "calendar", projectId: null, item: null };
-    const loose: WorkspaceTabLocation = { kind: "notes", projectId: null, item: page };
-    for (const location of [folder, calendar, loose]) {
-      expect(resolveLocationOpen(location, context({ notes: "v" }))).toEqual({ type: "open", location });
-    }
   });
 });

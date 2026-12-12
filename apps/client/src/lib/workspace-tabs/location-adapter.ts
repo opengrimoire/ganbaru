@@ -101,7 +101,7 @@ function itemTitle<TView extends { id: string }>(
   stores: WorkspaceLocationStores<TView>,
 ): string | null {
   const { item, projectId } = location;
-  if (!item || item.type === "notes-folder") return null;
+  if (!item) return null;
   if (item.type !== "project-view") return placeTitle(item, projectId, stores);
   if (!projectId) return null;
   const place = item.place ? placeTitle(item.place, projectId, stores) : null;
@@ -134,7 +134,7 @@ async function applyItem<TView extends { id: string }>(
   isCurrent: () => boolean,
 ): Promise<void> {
   const item = location.item;
-  if (!item || item.type === "notes-folder") return;
+  if (!item) return;
   if (item.type !== "project-view") {
     await applyPlace(item, stores);
     return;

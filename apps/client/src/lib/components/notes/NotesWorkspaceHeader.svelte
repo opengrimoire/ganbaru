@@ -187,11 +187,7 @@
   const showSelectedPagePath = $derived(selectedPagePath.length > 0);
 
   function openPageInNewTab(pageId: string, intent: OpenInNewTabIntent): void {
-    openPlaceInTab({
-      kind: "notes",
-      projectId: selectedProjectId,
-      item: { type: "notes-page", id: pageId },
-    }, intent);
+    openPlaceInTab("notes", selectedProjectId, { type: "notes-page", id: pageId }, intent);
     if (!intent.background) navigatorOpen = false;
   }
 

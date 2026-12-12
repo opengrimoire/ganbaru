@@ -230,11 +230,7 @@
   }
 
   function openChannelInNewTab(channel: ChatChannelRead, intent: OpenInNewTabIntent): void {
-    openPlaceInTab({
-      kind: "chat",
-      projectId: channel.projectId,
-      item: { type: "chat-channel", id: channel.id },
-    }, intent);
+    openPlaceInTab("chat", channel.projectId, { type: "chat-channel", id: channel.id }, intent);
     if (!intent.background) navigatorOpen = false;
   }
 

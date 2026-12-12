@@ -680,7 +680,7 @@
     if (intent) {
       event.preventDefault();
       closeNoteSubpanel();
-      openPlaceInTab({ kind: "notes", projectId: project.id, item: null }, intent);
+      openPlaceInTab("notes", project.id, null, intent);
       if (!intent.background) onClose?.();
       return;
     }
@@ -694,7 +694,7 @@
   }
 
   function openPageInNewTab(pageId: string, projectId: string | null, intent: OpenInNewTabIntent): void {
-    openPlaceInTab({ kind: "notes", projectId, item: { type: "notes-page", id: pageId } }, intent);
+    openPlaceInTab("notes", projectId, { type: "notes-page", id: pageId }, intent);
     if (intent.background) return;
     closeNoteSubpanel();
     onClose?.();

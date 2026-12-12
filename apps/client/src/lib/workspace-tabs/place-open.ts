@@ -38,26 +38,6 @@ export function hostedPlaceLocation(
   return { kind: "projects", projectId, item };
 }
 
-function isHostedViewType(kind: View): kind is ProjectHostedViewType {
-  return kind === "notes" || kind === "chat";
-}
-
-/** Return the place a project's hosted view can show for a Notes or Chat location, or undefined when it cannot. */
-function hostedPlaceFor(location: WorkspaceTabLocation): WorkspaceHostedPlace | null | undefined {
-  const item = location.item;
-  if (item === null) return null;
-  switch (item.type) {
-    case "notes-page":
-    case "chat-channel":
-      return { type: item.type, id: item.id };
-    case "chat-reply-thread":
-      return { type: item.type, id: item.id, channelId: item.channelId };
-    case "notes-folder":
-    case "project-view":
-      return undefined;
-  }
-}
-
 /**
  * Decide how to open a page or channel. One that belongs to a project opens inside the project's Notes or Chat view,
  * adding that view when the project lacks one and the person may add it. Otherwise, and for a page without a project,
@@ -77,16 +57,4 @@ export function resolvePlaceOpen(
   if (viewId) return { type: "open", location: hostedPlaceLocation(projectId, viewId, place) };
   if (context.canAddHostedView(projectId, viewType)) return { type: "add-view", projectId, viewType, place, fallback };
   return fallback && { type: "open", location: fallback };
-}
-
-/**
- * Decide how to open a location. A Notes or Chat location of a project resolves like `resolvePlaceOpen`, so it lands
- * in the project's own view; every other location opens as it is.
- */
-export function resolveLocationOpen(location: WorkspaceTabLocation, context: PlaceOpenContext): PlaceOpen {
-  const kind = location.kind;
-  if (!isHostedViewType(kind) || location.projectId === null) return { type: "open", location };
-  const place = hostedPlaceFor(location);
-  if (place === undefined) return { type: "open", location };
-  return resolvePlaceOpen(kind, location.projectId, place, context) ?? { type: "open", location };
 }

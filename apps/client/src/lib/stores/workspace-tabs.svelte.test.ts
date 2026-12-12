@@ -4,7 +4,7 @@ import { flushSync } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { availableAppViews } from "$lib/navigation";
 import type { TabWindowHandlers, WorkspaceTabWindows } from "$lib/windows/tab-windows";
-import type { WorkspaceTab } from "$lib/workspace-tabs/model";
+import { kindLocation, type WorkspaceTab } from "$lib/workspace-tabs/model";
 import type { WorkspaceLocationAdapter, WorkspaceTabs } from "./workspace-tabs.svelte";
 
 /** Each test connects to a vault of its own, so no tabs carry over from the one before. */
@@ -81,7 +81,7 @@ async function connect(withWindows = true): Promise<Harness> {
 function openSecondTab(tabs: WorkspaceTabs): [WorkspaceTab, WorkspaceTab] {
   const kinds = availableAppViews();
   const other = kinds.find((kind) => kind !== tabs.activeTab.location?.kind) ?? kinds[0];
-  tabs.openKind(other);
+  tabs.openLocation(kindLocation(other));
   const [first, second] = tabs.tabs;
   if (!first || !second) throw new Error("expected two tabs");
   return [first, second];
@@ -415,8 +415,8 @@ describe("new tabs and the address field", () => {
 
   it("counts navigations and places opened in front, but not blank, background, or switched tabs", async () => {
     const { tabs } = await connect();
-    const before = tabs.navigationRequests;
     const [first] = openSecondTab(tabs);
+    const before = tabs.navigationRequests;
     tabs.activate(first.id);
     tabs.newTab();
     tabs.openLocation(page, { background: true });

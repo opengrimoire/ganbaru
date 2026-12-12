@@ -1,26 +1,24 @@
 import { PALETTE_SIZE, type EventColor } from "$lib/calendar/types";
 import { isView, type View } from "$lib/navigation";
 
-/** A page, channel, or reply thread a project's hosted Notes or Chat view shows. */
+/** What Notes or Chat shows: a page, a channel, or one reply thread on its own with the channel it belongs to. */
 export type WorkspaceHostedPlace =
   | { type: "notes-page"; id: string }
   | { type: "chat-channel"; id: string }
   | { type: "chat-reply-thread"; id: string; channelId: string };
 
-/** A single place inside a kind that a tab can point at. */
-export type WorkspaceTabItem =
-  /** A project view, with the page or channel it shows when it hosts Notes or Chat. */
-  | { type: "project-view"; id: string; place?: WorkspaceHostedPlace }
-  | { type: "notes-page"; id: string }
-  | { type: "notes-folder"; id: string }
-  | { type: "chat-channel"; id: string }
-  /** One Chat reply thread shown on its own, with the channel it belongs to. */
-  | { type: "chat-reply-thread"; id: string; channelId: string };
+/**
+ * What a tab shows inside its kind: a project view, with the page or channel open in it when it is the project's Notes
+ * or Chat, or the bare place when Notes or Chat shows it outside a project.
+ */
+export type WorkspaceTabItem = { type: "project-view"; id: string; place?: WorkspaceHostedPlace } | WorkspaceHostedPlace;
 
-export type WorkspaceTabItemType = WorkspaceTabItem["type"];
-
-/** Serializable location a tab restores into the singleton view stores. */
+/** Where a tab is, in a form that is saved with the tab and restores into the view stores of the pane showing it. */
 export interface WorkspaceTabLocation {
+  /**
+   * The view the tab opens. A project's Notes and Chat are views of `projects`; `notes` and `chat` show only what has no
+   * project, or a project that cannot show the view here.
+   */
   kind: View;
   projectId: string | null;
   item: WorkspaceTabItem | null;
@@ -102,13 +100,6 @@ export const WORKSPACE_TAB_GROUP_COLORS: readonly EventColor[] = [30, 17, 3, 8, 
 /** Kinds opened when a vault has no saved tabs yet. */
 export const DEFAULT_WORKSPACE_TAB_KINDS: readonly View[] = ["calendar"];
 
-const ITEM_TYPES_BY_KIND: Readonly<Record<View, readonly WorkspaceTabItemType[]>> = {
-  calendar: [],
-  projects: ["project-view"],
-  notes: ["notes-page", "notes-folder"],
-  chat: ["chat-channel", "chat-reply-thread"],
-};
-
 /** Return the location a kind opens at before any project or item is chosen. */
 export function kindLocation(kind: View): WorkspaceTabLocation {
   return { kind, projectId: null, item: null };
@@ -136,19 +127,6 @@ export function sameTabItem(a: WorkspaceTabItem | null, b: WorkspaceTabItem | nu
 export function sameTabLocation(a: WorkspaceTabLocation | null, b: WorkspaceTabLocation | null): boolean {
   if (!a || !b) return a === b;
   return a.kind === b.kind && a.projectId === b.projectId && sameTabItem(a.item, b.item);
-}
-
-/**
- * Return where a new tab opens from what a view shows now. A reply thread belongs to the tab that was opened for it, so
- * a new tab opens at the thread's channel instead of becoming a second copy of that thread tab.
- */
-export function newTabLocation(location: WorkspaceTabLocation): WorkspaceTabLocation {
-  const item = location.item;
-  if (item?.type === "chat-reply-thread") return { ...location, item: { type: "chat-channel", id: item.channelId } };
-  if (item?.type === "project-view" && item.place?.type === "chat-reply-thread") {
-    return { ...location, item: { ...item, place: { type: "chat-channel", id: item.place.channelId } } };
-  }
-  return location;
 }
 
 export function createWorkspaceTab(
@@ -793,29 +771,28 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function parseTabItem(value: unknown, kind: View): WorkspaceTabItem | null | undefined {
+const NOTES_PLACE_TYPES: readonly WorkspaceHostedPlace["type"][] = ["notes-page"];
+const CHAT_PLACE_TYPES: readonly WorkspaceHostedPlace["type"][] = ["chat-channel", "chat-reply-thread"];
+
+function parseTabItem(value: unknown, kind: Exclude<View, "calendar">): WorkspaceTabItem | null | undefined {
+  if (kind === "notes") return parseHostedPlace(value, NOTES_PLACE_TYPES);
+  if (kind === "chat") return parseHostedPlace(value, CHAT_PLACE_TYPES);
   if (value === null || value === undefined) return null;
   if (!isRecord(value)) return undefined;
   const id = boundedId(value.id);
-  const type = ITEM_TYPES_BY_KIND[kind].find((candidate) => candidate === value.type);
-  if (!id || !type) return undefined;
-  if (type === "project-view") {
-    const place = parseHostedPlace(value.place);
-    if (place === undefined) return undefined;
-    return place ? { type, id, place } : { type, id };
-  }
-  if (type !== "chat-reply-thread") return { type, id };
-  const channelId = boundedId(value.channelId);
-  return channelId ? { type, id, channelId } : undefined;
+  const place = parseHostedPlace(value.place, [...NOTES_PLACE_TYPES, ...CHAT_PLACE_TYPES]);
+  if (!id || value.type !== "project-view" || place === undefined) return undefined;
+  return place ? { type: "project-view", id, place } : { type: "project-view", id };
 }
 
-const HOSTED_PLACE_TYPES: readonly WorkspaceHostedPlace["type"][] = ["notes-page", "chat-channel", "chat-reply-thread"];
-
-function parseHostedPlace(value: unknown): WorkspaceHostedPlace | null | undefined {
+function parseHostedPlace(
+  value: unknown,
+  types: readonly WorkspaceHostedPlace["type"][],
+): WorkspaceHostedPlace | null | undefined {
   if (value === null || value === undefined) return null;
   if (!isRecord(value)) return undefined;
   const id = boundedId(value.id);
-  const type = HOSTED_PLACE_TYPES.find((candidate) => candidate === value.type);
+  const type = types.find((candidate) => candidate === value.type);
   if (!id || !type) return undefined;
   if (type !== "chat-reply-thread") return { type, id };
   const channelId = boundedId(value.channelId);

@@ -1002,7 +1002,7 @@
   }
 
   function openPageInNewTab(pageId: string, intent: OpenInNewTabIntent): void {
-    openPlaceInTab({ kind: "notes", projectId, item: { type: "notes-page", id: pageId } }, intent);
+    openPlaceInTab("notes", projectId, { type: "notes-page", id: pageId }, intent);
   }
 
   async function refreshWorkingMarkdown(): Promise<void> {

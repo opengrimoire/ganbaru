@@ -98,8 +98,6 @@ describe("workspace location adapter", () => {
       .toBe("general");
     expect(adapter.itemTitle({ kind: "projects", projectId: "p2", item: { type: "project-view", id: "v1" } }))
       .toBeNull();
-    expect(adapter.itemTitle({ kind: "notes", projectId: "p1", item: { type: "notes-folder", id: "f" } }))
-      .toBeNull();
     expect(adapter.itemTitle({ kind: "chat", projectId: "p1", item: null })).toBeNull();
   });
 

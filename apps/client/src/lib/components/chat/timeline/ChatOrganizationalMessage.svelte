@@ -17,8 +17,6 @@
   import { getPreferences } from "$lib/stores/preferences.svelte";
   import { getNavigation } from "$lib/stores/navigation.svelte";
   import { openPlaceInTab } from "$lib/stores/place-opener";
-  import { notesPageProjectId } from "$lib/notes/project-membership";
-  import { getWorkspacePaneScope } from "$lib/workspace-tabs/pane-scope";
   import { useProjects } from "$lib/stores/projects.svelte";
   import ChatIdentityButton from "$lib/components/chat/identity/ChatIdentityButton.svelte";
   import ChatPersonIdentityButton from "$lib/components/chat/identity/ChatPersonIdentityButton.svelte";
@@ -76,8 +74,6 @@
   const paneEvents = useChatPaneEvents();
   const preferences = getPreferences();
   const navigation = getNavigation();
-  /** The workspace pane this message renders in, so a linked page opens in the matching Notes workspace. */
-  const paneScope = getWorkspacePaneScope();
   const projects = useProjects();
   const touchActionsKey = $props.id();
   let actionToolbarVisible = $state(false);
@@ -231,19 +227,11 @@
     navigation.navigate("projects");
   }
 
-  /** Opens the linked page inside its project's Notes view, or in Notes when it has no project this pane knows of. */
+  /** Opens the linked page in a new tab, inside its project's Notes view unless it has no project here. */
   async function openPage(pageId: string): Promise<void> {
-    // Notes loads on first use so the Chat bundle does not carry the Notes workspace.
-    const { getNotesWorkspace } = await import("$lib/stores/notes.svelte");
-    const workspace = getNotesWorkspace(paneScope);
-    const page = workspace.allPages.find((candidate) => candidate.id === pageId);
-    const projectId = page ? notesPageProjectId(page) : null;
-    if (projectId !== null) {
-      openPlaceInTab({ kind: "notes", projectId, item: { type: "notes-page", id: pageId } });
-      return;
-    }
-    await workspace.selectPage(pageId, { openMode: "full" });
-    navigation.navigate("notes");
+    const { loadNotesPageProjectId } = await import("$lib/api/notes/workspace");
+    const projectId = await loadNotesPageProjectId(pageId);
+    openPlaceInTab("notes", projectId, { type: "notes-page", id: pageId });
   }
 
   $effect(() => {

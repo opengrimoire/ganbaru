@@ -2,10 +2,10 @@ import { availableAppViews } from "$lib/navigation";
 import { projectEditAccess } from "$lib/projects/edit-access";
 import type { ProjectHostedViewType } from "$lib/projects/types";
 import { canAddProjectViewType } from "$lib/projects/views";
-import type { WorkspaceTabLocation } from "$lib/workspace-tabs/model";
+import type { WorkspaceHostedPlace, WorkspaceTabLocation } from "$lib/workspace-tabs/model";
 import {
   hostedPlaceLocation,
-  resolveLocationOpen,
+  resolvePlaceOpen,
   type PlaceOpen,
   type PlaceOpenContext,
 } from "$lib/workspace-tabs/place-open";
@@ -61,21 +61,30 @@ export async function runPlaceOpen(
 }
 
 /**
- * Open a location in a tab. A project's page or channel lands inside the project's own Notes or Chat view, so every
- * tab inside a project shows that project. A failure is logged, since the gesture that asked has nothing to show it in.
+ * Open Notes or Chat in a new tab, at a page, channel, or reply thread when one is given. What belongs to a project
+ * lands inside the project's own Notes or Chat view, so every tab inside a project shows that project. A failure is
+ * logged, since the gesture that asked has nothing to show it in.
  */
-export function openPlaceInTab(location: WorkspaceTabLocation, options: OpenWorkspaceLocationOptions = {}): void {
-  void openResolvedPlace(location, options).catch((error: unknown) => {
+export function openPlaceInTab(
+  viewType: ProjectHostedViewType,
+  projectId: string | null,
+  place: WorkspaceHostedPlace | null,
+  options: OpenWorkspaceLocationOptions = {},
+): void {
+  void openResolvedPlace(viewType, projectId, place, options).catch((error: unknown) => {
     console.error("Failed to open a place in a tab:", error);
   });
 }
 
-async function openResolvedPlace(location: WorkspaceTabLocation, options: OpenWorkspaceLocationOptions): Promise<void> {
-  if (location.projectId !== null && (location.kind === "notes" || location.kind === "chat")) {
-    await getProjects().ensureLoaded();
-  }
-  const tabs = getWorkspaceTabs();
-  await runPlaceOpen(resolveLocationOpen(location, placeOpenContext()), (resolved) => tabs.openLocation(resolved, options));
+async function openResolvedPlace(
+  viewType: ProjectHostedViewType,
+  projectId: string | null,
+  place: WorkspaceHostedPlace | null,
+  options: OpenWorkspaceLocationOptions,
+): Promise<void> {
+  if (projectId !== null) await getProjects().ensureLoaded();
+  const open = resolvePlaceOpen(viewType, projectId, place, placeOpenContext());
+  if (open) await runPlaceOpen(open, (location) => getWorkspaceTabs().openLocation(location, options));
 }
 
 /**

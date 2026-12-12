@@ -12,7 +12,6 @@ import {
   MAX_WORKSPACE_TABS,
   MIN_SPLIT_RATIO,
   moveWorkspaceTab,
-  newTabLocation,
   normalizeWorkspaceTabs,
   parseClosedWorkspaceTabs,
   parseWorkspaceTabLocation,
@@ -464,18 +463,6 @@ describe("workspace tab persistence", () => {
 });
 
 describe("workspace tab locations", () => {
-  it("opens a new tab at a reply thread's channel instead of copying the thread tab", () => {
-    const thread: WorkspaceTabLocation = {
-      kind: "chat",
-      projectId: "a",
-      item: { type: "chat-reply-thread", id: "r", channelId: "c" },
-    };
-    expect(newTabLocation(thread)).toEqual({ kind: "chat", projectId: "a", item: { type: "chat-channel", id: "c" } });
-    const channel: WorkspaceTabLocation = { kind: "chat", projectId: "a", item: { type: "chat-channel", id: "c" } };
-    expect(newTabLocation(channel)).toBe(channel);
-    expect(newTabLocation(kindLocation("chat"))).toEqual(kindLocation("chat"));
-  });
-
   it("keeps a reply thread with its channel and rejects one without a valid channel", () => {
     const location = { kind: "chat", projectId: "a", item: { type: "chat-reply-thread", id: "r", channelId: "c" } };
     expect(parseWorkspaceTabLocation(location)).toEqual(location);
@@ -507,7 +494,7 @@ describe("workspace tab locations", () => {
     expect(parseWorkspaceTabLocation(hosted)).toEqual(hosted);
     expect(parseWorkspaceTabLocation({ ...hosted, item: { type: "project-view", id: "v", place: null } }))
       .toEqual({ kind: "projects", projectId: "a", item: { type: "project-view", id: "v" } });
-    expect(parseWorkspaceTabLocation({ ...hosted, item: { type: "project-view", id: "v", place: { type: "notes-folder", id: "f" } } }))
+    expect(parseWorkspaceTabLocation({ ...hosted, item: { type: "project-view", id: "v", place: { type: "project-view", id: "w" } } }))
       .toBeNull();
     expect(parseWorkspaceTabLocation({
       ...hosted,
@@ -525,24 +512,13 @@ describe("workspace tab locations", () => {
     expect(updateWorkspaceTab(state([tab]), "t", { location: at("q") }).tabs[0]?.location).toEqual(at("q"));
   });
 
-  it("opens a new tab at the channel of a reply thread a project view hosts", () => {
-    const thread: WorkspaceTabLocation = {
-      kind: "projects",
-      projectId: "a",
-      item: { type: "project-view", id: "v", place: { type: "chat-reply-thread", id: "r", channelId: "c" } },
-    };
-    expect(newTabLocation(thread)).toEqual({
-      kind: "projects",
-      projectId: "a",
-      item: { type: "project-view", id: "v", place: { type: "chat-channel", id: "c" } },
-    });
-  });
-
   it("rejects item types that do not belong to the kind", () => {
     expect(parseWorkspaceTabLocation({ kind: "chat", projectId: "a", item: { type: "notes-page", id: "p" } }))
       .toBeNull();
-    expect(parseWorkspaceTabLocation({ kind: "notes", projectId: "a", item: { type: "notes-folder", id: "f" } }))
-      .toEqual({ kind: "notes", projectId: "a", item: { type: "notes-folder", id: "f" } });
+    expect(parseWorkspaceTabLocation({ kind: "notes", projectId: "a", item: { type: "project-view", id: "v" } }))
+      .toBeNull();
+    expect(parseWorkspaceTabLocation({ kind: "projects", projectId: "a", item: { type: "notes-page", id: "p" } }))
+      .toBeNull();
   });
 
   it("normalizes Calendar locations and rejects unknown kinds", () => {

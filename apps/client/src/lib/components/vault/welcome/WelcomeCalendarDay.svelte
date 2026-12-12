@@ -7,7 +7,6 @@
   import {
     CALENDAR_EVENT_RIGHT_GUTTER_PCT,
     dayNameFormatForWidth,
-    formatDayName,
     formatTimeRange,
     getEventColor,
     getHourInTimezone,
@@ -15,27 +14,35 @@
     getTimezoneInfo,
   } from "$lib/calendar/utils";
   import { calendarZoomHourHeightForPercent } from "$lib/calendar/zoom-levels";
+  import WelcomeDayHeaderLabel from "$lib/components/vault/welcome/WelcomeDayHeaderLabel.svelte";
+  import WelcomePhoneCalendarCorner from "$lib/components/vault/welcome/WelcomePhoneCalendarCorner.svelte";
+  import WelcomePhoneCalendarToolbar, {
+    WELCOME_PHONE_CALENDAR_TOOLBAR_H,
+  } from "$lib/components/vault/welcome/WelcomePhoneCalendarToolbar.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
+  import { BUILD_PLATFORM_PROFILE } from "$lib/platform";
   import { getPreferences } from "$lib/stores/preferences.svelte";
   import { getTheme } from "$lib/stores/theme.svelte";
   import { filmWorkday } from "$lib/vault/welcome-film";
 
   /**
    * A still Calendar day for a welcome scene that opens a panel over the Calendar, drawn as the Calendar film draws its
-   * day: the day's header, the hour gutter and grid, and a few events of an ordinary workday. It fills its parent.
+   * day: the day's header, the hour gutter and grid, and a few events of an ordinary workday, with the toolbar and the
+   * corner squares of a phone's Calendar on a phone. It fills its parent.
    */
   let { viewStart = 8 * 60 }: {
     /** The minute of the day at the top of the visible grid, as if the grid were scrolled there. */
     viewStart?: number;
   } = $props();
 
-  const localization = getLocalization();
-  const { t } = localization;
+  const { t } = getLocalization();
   const preferences = getPreferences();
   const theme = getTheme();
 
   /** The zoom the day is drawn at: the Calendar's default. */
   const HOUR_PX = calendarZoomHourHeightForPercent(100);
+  const mobileShell = BUILD_PLATFORM_PROFILE.shell === "mobile";
+  const TOOLBAR_H = mobileShell ? WELCOME_PHONE_CALENDAR_TOOLBAR_H : 0;
   const HEADER_H = 40;
   const GUTTER_W = GUTTER_WIDTH_PER_TIMEZONE;
   /** The room each event keeps for the Calendar's Focus rail, and the gap above an event that follows another. */
@@ -69,7 +76,7 @@
 
   let width = $state(0);
   let height = $state(0);
-  const gridHeight = $derived(Math.max(0, height - HEADER_H));
+  const gridHeight = $derived(Math.max(0, height - TOOLBAR_H - HEADER_H));
   const viewMinutes = $derived((gridHeight / HOUR_PX) * 60);
   const hours = $derived(
     Array.from({ length: Math.ceil(viewMinutes / 60) + 1 }, (_, index) => Math.ceil(viewStart / 60) + index)
@@ -110,13 +117,12 @@
 </script>
 
 <div class="absolute inset-0 isolate flex flex-col bg-(--cal-bg)" bind:clientWidth={width} bind:clientHeight={height}>
+  {#if mobileShell}
+    <WelcomePhoneCalendarToolbar date={day} viewLabel="1d" />
+  {/if}
   <div class="flex shrink-0 border-b border-sidebar" style:height={`${HEADER_H}px`}>
     <span class="flex shrink-0 items-center justify-center text-[0.866667rem]" style:width={`${GUTTER_W}px`}>{timezoneLabel}</span>
-    <div class="flex min-w-0 flex-1 items-center justify-center overflow-hidden whitespace-nowrap">
-      <span class="text-[0.866667rem]">
-        {#if dayFormat !== "none"}{formatDayName(day, dayFormat, localization.locale)}&nbsp;{/if}{day.getDate()}
-      </span>
-    </div>
+    <WelcomeDayHeaderLabel date={day} format={dayFormat} />
   </div>
 
   <div class="relative flex min-h-0 flex-1 overflow-hidden">
@@ -180,4 +186,8 @@
       </div>
     </div>
   </div>
+
+  {#if mobileShell}
+    <WelcomePhoneCalendarCorner />
+  {/if}
 </div>

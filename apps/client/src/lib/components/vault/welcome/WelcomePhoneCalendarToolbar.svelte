@@ -38,7 +38,7 @@
 >
   <span class={COLUMN_CLASS}><ChevronLeft size={14} /></span>
   <span class="min-w-0 truncate px-1.5 text-identity leading-none font-medium whitespace-nowrap">
-    {formatMonthYear(date, localization.locale, "short")}
+    {formatMonthYear(date, localization.locale)}
   </span>
   <span class={COLUMN_CLASS}><ChevronRight size={14} /></span>
   <span class="flex-1"></span>

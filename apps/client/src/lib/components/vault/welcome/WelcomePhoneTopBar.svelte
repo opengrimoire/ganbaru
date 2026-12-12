@@ -7,28 +7,19 @@
 
   /**
    * A phone welcome scene's top bar in the Projects section, drawn as the phone shell draws it: the Novel project's
-   * context switcher while a place in it is open, the address of the open tab, which is the Calendar or that place, and
-   * the open tab count. The switcher carries `switcherCursor` and the count `tabsCursor` for the scene's touch.
+   * context switcher, the address of the place the open tab shows, and the open tab count. The switcher carries
+   * `switcherCursor` for the scene's touch.
    */
   let {
     height,
     place,
-    placeOpacity = 1,
-    tabCount = 1,
-    tabsCursor,
     switcherCursor,
     switcherOpen = false,
   }: {
     /** The bar's height in pixels. */
     height: number;
-    /** The address of the Novel project's place the tab shows, such as a channel's `#name`, or null for the Calendar. */
-    place: string | null;
-    /** How far the address shows, from 0 to 1, as one tab gives way to another. */
-    placeOpacity?: number;
-    /** How many tabs the count shows. */
-    tabCount?: number;
-    /** The touch name of the tab count, when the scene taps it. */
-    tabsCursor?: string;
+    /** The address of the Novel project's place the tab shows, such as a channel's `#name`. */
+    place: string;
     /** The touch name of the context switcher, when the scene taps it. */
     switcherCursor?: string;
     /** Whether the context switcher's navigator shows. */
@@ -36,36 +27,27 @@
   } = $props();
 
   const localization = getLocalization();
-  const { t } = localization;
 
+  /** The tabs the count shows: the scene's own. */
+  const TAB_COUNT = 1;
   const BUTTON_CLASS = "grid size-9 shrink-0 place-items-center rounded-full bg-accent/55";
 </script>
 
 <div
-  class={cn("flex shrink-0 items-center gap-0.5 bg-(--cal-bg) pr-1 text-foreground", place === null ? "pl-2" : "pl-1")}
+  class="flex shrink-0 items-center gap-0.5 bg-(--cal-bg) px-1 text-foreground"
   style:height={`${height}px`}
 >
-  {#if place !== null}
-    <span
-      data-cursor={switcherCursor}
-      class={cn("grid size-9 shrink-0 place-items-center rounded-full bg-accent/55 text-foreground", switcherOpen && "bg-accent")}
-      style:opacity={placeOpacity < 1 ? placeOpacity : undefined}
-    >
-      <Feather size={COMPACT_IDENTITY_ICON_SIZE} strokeWidth={COMPACT_IDENTITY_ICON_STROKE_WIDTH} />
-    </span>
-  {/if}
-  <span
-    class="flex h-9 min-w-0 flex-1 items-center rounded-full bg-accent/55 px-3 text-sm"
-    style:opacity={placeOpacity < 1 ? placeOpacity : undefined}
-  >
-    <span class="min-w-0 truncate">{place ?? t("titleBar.tab.calendar")}</span>
+  <span data-cursor={switcherCursor} class={cn(BUTTON_CLASS, switcherOpen && "bg-accent")}>
+    <Feather size={COMPACT_IDENTITY_ICON_SIZE} strokeWidth={COMPACT_IDENTITY_ICON_STROKE_WIDTH} />
+  </span>
+  <span class="flex h-9 min-w-0 flex-1 items-center rounded-full bg-accent/55 px-3 text-sm">
+    <span class="min-w-0 truncate">{place}</span>
   </span>
   <span class={BUTTON_CLASS}>
     <span
-      data-cursor={tabsCursor}
       class="grid size-5.5 place-items-center rounded-md border-2 border-current text-[0.6875rem] leading-none font-semibold text-foreground tabular-nums"
     >
-      {formatNumber(localization.locale, tabCount)}
+      {formatNumber(localization.locale, TAB_COUNT)}
     </span>
   </span>
 </div>

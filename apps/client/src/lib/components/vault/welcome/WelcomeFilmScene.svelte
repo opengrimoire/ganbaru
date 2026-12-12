@@ -56,16 +56,13 @@
   import { FLOATING_WIDTH } from "$lib/components/ui/floating-width";
   import WelcomeCursor from "$lib/components/vault/welcome/WelcomeCursor.svelte";
   import WelcomePhoneBottomBar from "$lib/components/vault/welcome/WelcomePhoneBottomBar.svelte";
+  import WelcomeDayHeaderLabel from "$lib/components/vault/welcome/WelcomeDayHeaderLabel.svelte";
+  import WelcomePhoneCalendarCorner from "$lib/components/vault/welcome/WelcomePhoneCalendarCorner.svelte";
   import WelcomePhoneCalendarToolbar from "$lib/components/vault/welcome/WelcomePhoneCalendarToolbar.svelte";
   import {
     MOBILE_CALENDAR_CORNER_BUTTON_PX,
     MOBILE_CALENDAR_CORNER_GAP_PX,
     MOBILE_CALENDAR_CORNER_INSET_PX,
-    MOBILE_POMODORO_RING_PROGRESS_CLASS,
-    MOBILE_POMODORO_RING_SIZE,
-    MOBILE_POMODORO_RING_TRACK_CLASS,
-    MOBILE_CALENDAR_CORNER_BUTTON_CLASS,
-    MOBILE_POMODORO_SQUARE_OPEN_CLASS,
   } from "$lib/components/mobile/calendar-pomodoro";
   import WelcomeTitleBar, {
     WELCOME_TITLE_AFTER_RING_PX,
@@ -84,7 +81,6 @@
   import Music from "@lucide/svelte/icons/eighth-notes";
   import ExternalLink from "@lucide/svelte/icons/external-link";
   import PauseIcon from "@lucide/svelte/icons/pause";
-  import Plus from "@lucide/svelte/icons/plus";
   import PlayIcon from "@lucide/svelte/icons/play";
   import Repeat from "@lucide/svelte/icons/repeat";
   import SkipBack from "@lucide/svelte/icons/skip-back";
@@ -95,7 +91,6 @@
   import {
     CALENDAR_EVENT_RIGHT_GUTTER_PCT,
     dayNameFormatForWidth,
-    formatDayName,
     formatTimeRange,
     getEventColor,
     getHourInTimezone,
@@ -428,6 +423,8 @@
   /** The pull back: other days open beside today, which narrows to one column of the week. */
   const pullBack = $derived(easeInOutCubic(filmSpan(elapsed, FILM_BEATS.pullBack, FILM_BEATS.pullBack + FILM_PULL_BACK_MS)));
   const otherGrow = $derived(pullBack);
+  /** A phone's view selector names the day view until the pull back opens the workweek, as picking that view would. */
+  const viewDays = $derived(elapsed < FILM_BEATS.pullBack ? 1 : days.length);
   const dayFormat = $derived(dayNameFormatForWidth((canvasW - GUTTER_W) / (1 + (days.length - 1) * otherGrow)));
 
   /** The first break's screen, then a faint glimpse of it for each break the session fast-forwards through. */
@@ -632,7 +629,7 @@
       </WelcomeTitleBar>
     {:else}
       <!-- The phone Calendar's toolbar. -->
-      <WelcomePhoneCalendarToolbar date={filmDate} viewLabel={`${days.length}d`} />
+      <WelcomePhoneCalendarToolbar date={filmDate} viewLabel={`${viewDays}d`} />
     {/if}
 
     <!-- The Focus ring's menu, open while it is used to pause Focus: under the title bar, or at the left of a phone's Pomodoro square, where it has no Music items. -->
@@ -688,17 +685,20 @@
       </div>
     {/if}
 
-    <!-- The week view's header row: the time zone over the gutter, then each day's name and number. -->
+    <!-- The Calendar's header row: the time zone over the gutter, then each day's name and number. -->
     <div class="flex shrink-0 border-b border-sidebar" style:height={`${HEADER_H}px`}>
       <span class="flex shrink-0 items-center justify-center text-[0.866667rem]" style:width={`${GUTTER_W}px`}>{timezoneLabel}</span>
       {#each days as day (day.offset)}
         <div
-          class="flex min-w-0 basis-0 items-center justify-center overflow-hidden whitespace-nowrap"
+          class="flex min-w-0 basis-0 overflow-hidden"
           style:flex-grow={day.offset === 0 ? 1 : otherGrow}
         >
-          <span class="text-[0.866667rem]" style:color={day.offset < 0 ? "var(--muted-foreground)" : "var(--foreground)"}>
-            {#if dayFormat !== "none"}{formatDayName(day.date, dayFormat, localization.locale)}&nbsp;{/if}{day.date.getDate()}
-          </span>
+          <WelcomeDayHeaderLabel
+            date={day.date}
+            format={dayFormat}
+            centered={pullBack}
+            color={day.offset < 0 ? "var(--muted-foreground)" : "var(--foreground)"}
+          />
         </div>
       {/each}
     </div>
@@ -836,28 +836,16 @@
 
     {#if mobileShell}
       <!-- The phone Calendar's corner: the Pomodoro square, its ring running with Focus and lit while its menu is open, above the create button. -->
-      <div
-        class="pointer-events-none absolute z-49 flex flex-col items-center"
-        style:right={`${MOBILE_CALENDAR_CORNER_INSET_PX}px`}
-        style:bottom={`${BOTTOM_BAR_H + MOBILE_CALENDAR_CORNER_INSET_PX}px`}
-        style:gap={`${MOBILE_CALENDAR_CORNER_GAP_PX}px`}
-      >
-        <span data-cursor="phone-ring" class={cn(MOBILE_CALENDAR_CORNER_BUTTON_CLASS, ringMenuOpen && MOBILE_POMODORO_SQUARE_OPEN_CLASS)}>
-          <PomodoroProgressRing
-            active={focusing}
-            remainingSeconds={ringRemaining}
-            totalSeconds={ringTotal}
-            {paused}
-            pausedPulseAmount={paused ? focusPausedPulseAmount(elapsed) : null}
-            size={MOBILE_POMODORO_RING_SIZE}
-            trackClass={MOBILE_POMODORO_RING_TRACK_CLASS}
-            progressClass={MOBILE_POMODORO_RING_PROGRESS_CLASS}
-          />
-        </span>
-        <span class={MOBILE_CALENDAR_CORNER_BUTTON_CLASS}>
-          <Plus size={25} strokeWidth={2} aria-hidden="true" />
-        </span>
-      </div>
+      <WelcomePhoneCalendarCorner
+        bottomInset={BOTTOM_BAR_H}
+        active={focusing}
+        remainingSeconds={ringRemaining}
+        totalSeconds={ringTotal}
+        {paused}
+        pausedPulseAmount={paused ? focusPausedPulseAmount(elapsed) : null}
+        open={ringMenuOpen}
+        ringCursor="phone-ring"
+      />
       <!-- The phone's bottom bar on the Calendar. -->
       <WelcomePhoneBottomBar current="calendar" />
     {/if}

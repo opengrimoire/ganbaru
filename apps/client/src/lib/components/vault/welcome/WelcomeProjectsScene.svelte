@@ -74,6 +74,9 @@
   import WelcomeFilmEventPanel from "$lib/components/vault/welcome/WelcomeFilmEventPanel.svelte";
   import WelcomeCaret from "$lib/components/vault/welcome/WelcomeCaret.svelte";
   import WelcomeCursor from "$lib/components/vault/welcome/WelcomeCursor.svelte";
+  import WelcomeDayHeaderLabel from "$lib/components/vault/welcome/WelcomeDayHeaderLabel.svelte";
+  import WelcomePhoneCalendarCorner from "$lib/components/vault/welcome/WelcomePhoneCalendarCorner.svelte";
+  import WelcomePhoneCalendarToolbar, { WELCOME_PHONE_CALENDAR_TOOLBAR_H } from "$lib/components/vault/welcome/WelcomePhoneCalendarToolbar.svelte";
   import WelcomePhoneBottomBar, { WELCOME_PHONE_BOTTOM_BAR_H } from "$lib/components/vault/welcome/WelcomePhoneBottomBar.svelte";
   import WelcomePhoneTopBar from "$lib/components/vault/welcome/WelcomePhoneTopBar.svelte";
   import WelcomeTitleBar, { type WelcomeTitleTab } from "$lib/components/vault/welcome/WelcomeTitleBar.svelte";
@@ -85,7 +88,6 @@
     CALENDAR_EVENT_RIGHT_GUTTER_PCT,
     dayNameFormatForWidth,
     EVENT_COLOR_OPTIONS,
-    formatDayName,
     formatTimeRange,
     getEventColor,
     getHourInTimezone,
@@ -139,7 +141,7 @@
     PROJECTS_CLOCK,
     PROJECTS_COLOR,
     PROJECTS_CURSOR,
-    PROJECTS_PHONE_TABS_TARGET,
+    PROJECTS_PHONE_CALENDAR_TARGET,
     PROJECTS_TOUCH,
     PROJECTS_SETTINGS_SWIPE_ANCHOR,
     PROJECTS_TIMELINE,
@@ -280,8 +282,8 @@
   const showSoundscapes = platformHasCapability(BUILD_PLATFORM_PROFILE, "music.soundscapes");
   const idleDetectionAvailable = platformHasCapability(BUILD_PLATFORM_PROFILE, "pomodoro.native-idle-detection");
 
-  /** The title bar on desktop, or the phone's top bar, tall enough for its context switcher. */
-  const TOP_BAR_H = mobileShell ? 48 : 36;
+  /** The title bar on desktop, or the phone's top bar, as tall as the Calendar toolbar that replaces it. */
+  const TOP_BAR_H = mobileShell ? WELCOME_PHONE_CALENDAR_TOOLBAR_H : 36;
   /** The phone's bottom bar, which desktop does not draw. */
   const BOTTOM_BAR_H = mobileShell ? WELCOME_PHONE_BOTTOM_BAR_H : 0;
   /** The project header, as `--toolbar-h` sizes it on each shell. */
@@ -449,9 +451,6 @@
     },
     { place: t("projects.tabs.list"), active: !calendarTabActive },
   ]);
-  /** Whether the scene has the Calendar open in a second tab, which the phone reaches from the top bar's tab count. */
-  const phoneTabsShown = $derived(mobileShell && part === "defaults");
-  const topBarPlaceOpacity = $derived(Math.abs(1 - 2 * calendarShown));
   const calendarDark = $derived(isThemeCalendarDark(theme.current));
   const fullEventName = $derived(t("vaultSetup.projects.eventName"));
   const drawnIn = $derived(projectsEventDrawnIn(defaultsElapsed));
@@ -1337,14 +1336,8 @@
     style:height={`${canvasH}px`}
   >
     {#if mobileShell}
-      <!-- The phone's top bar, labelled with the Novel project's context switcher and then with the Calendar. -->
-      <WelcomePhoneTopBar
-        height={TOP_BAR_H}
-        place={calendarShown >= 0.5 ? null : t("projects.tabs.list")}
-        placeOpacity={topBarPlaceOpacity}
-        tabCount={phoneTabsShown ? 2 : 1}
-        tabsCursor={phoneTabsShown ? PROJECTS_PHONE_TABS_TARGET : undefined}
-      />
+      <!-- The phone's top bar on the Novel project's List view. -->
+      <WelcomePhoneTopBar height={TOP_BAR_H} place={t("projects.tabs.list")} />
     {:else}
       <!-- The title bar's tabs and its utilities. -->
       <WelcomeTitleBar height={TOP_BAR_H} endPadding={TITLE_BAR_END_PX} tabs={titleTabs} />
@@ -1491,16 +1484,24 @@
         </div>
       </div>
 
-      <!-- The Calendar's day, as the Calendar film draws it, where the drawn event takes the Novel project's defaults. -->
+      <!--
+        The Calendar's day, as the Calendar film draws it, where the drawn event takes the Novel project's defaults. A
+        phone's Calendar is a section of its own, so its toolbar takes the place of the Projects section's top bar.
+      -->
       {#if calendarShown > 0}
-        <div data-scene-cover class="absolute inset-0 z-45 flex flex-col bg-(--cal-bg)" style:opacity={calendarShown < 1 ? calendarShown : undefined}>
+        <div
+          data-scene-cover
+          class="absolute inset-0 z-45 flex flex-col bg-(--cal-bg)"
+          style:top={mobileShell ? `${-TOP_BAR_H}px` : undefined}
+          style:opacity={calendarShown < 1 ? calendarShown : undefined}
+        >
+          {#if mobileShell}
+            <WelcomePhoneCalendarToolbar date={sceneDate} viewLabel="1d" />
+            <WelcomePhoneCalendarCorner />
+          {/if}
           <div class="flex shrink-0 border-b border-sidebar" style:height={`${CAL_HEADER_H}px`}>
             <span class="flex shrink-0 items-center justify-center text-[0.866667rem]" style:width={`${GUTTER_W}px`}>{timezoneLabel}</span>
-            <div class="flex min-w-0 flex-1 items-center justify-center overflow-hidden whitespace-nowrap">
-              <span class="text-[0.866667rem]">
-                {#if dayFormat !== "none"}{formatDayName(sceneDate, dayFormat, localization.locale)}&nbsp;{/if}{sceneDate.getDate()}
-              </span>
-            </div>
+            <WelcomeDayHeaderLabel date={sceneDate} format={dayFormat} />
           </div>
 
           <div class="relative flex min-h-0 flex-1 overflow-hidden">
@@ -1614,8 +1615,11 @@
     </div>
 
     {#if mobileShell}
-      <!-- The phone's bottom bar, in the Projects section, whose tabs hold the Calendar tab the scene moves to. -->
-      <WelcomePhoneBottomBar current="projects" />
+      <!-- The phone's bottom bar, in the Projects section until the scene taps the Calendar. -->
+      <WelcomePhoneBottomBar
+        current={calendarTabActive ? "calendar" : "projects"}
+        cursors={{ calendar: PROJECTS_PHONE_CALENDAR_TARGET }}
+      />
     {/if}
 
     {#if part === "tasks"}

@@ -319,7 +319,7 @@
           {/if}
           <MusicContextNotice class="shrink-0 py-2 text-panel-detail" onOpenIssues={() => onOpenBuilder({ kind: "open-issues" })} />
 
-          <div class="music-mobile-media-cell relative flex min-h-48 flex-1 items-center justify-center py-4">
+          <div class="music-mobile-media-cell relative flex min-h-48 flex-1 items-center justify-center">
             {#if savedQueueUnavailable}
               <div class="flex flex-col items-center justify-center gap-3 px-6 text-center" role="status" data-music-playlist-unavailable>
                 <AlertCircle size={28} strokeWidth={1.4} class="text-muted-foreground" />
@@ -413,8 +413,15 @@
 </div>
 
 <style>
+  /*
+   * The artwork sits midway between the visible text around it: the baseline of the playlist name and the capitals of
+   * the title. The launcher is a 3rem touch target, so its name ends further from this cell than the title starts. The
+   * offset is that difference, from Inter's metrics at the two text sizes, taken from the top padding.
+   */
   .music-mobile-media-cell {
+    --music-media-text-offset: calc(1.5rem - 0.784rem * var(--type-scale));
     container-type: size;
+    padding-block: max(0rem, calc(1rem - var(--music-media-text-offset))) 1rem;
   }
 
   /* Artwork is a square and video keeps 16:9, each as large as the cell allows. */

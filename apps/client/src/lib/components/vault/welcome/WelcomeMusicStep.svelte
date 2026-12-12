@@ -8,6 +8,7 @@
 
   /** The welcome screen on Music: local files and YouTube in playlists, which a project's events play for work and for breaks, on a loop. */
   const { t } = getLocalization();
+  /** A phone plays a longer scene, since it opens a sheet to pick each playlist. */
   const mobileShell = BUILD_PLATFORM_PROFILE.shell === "mobile";
 </script>
 

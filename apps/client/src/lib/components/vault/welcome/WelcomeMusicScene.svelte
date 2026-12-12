@@ -1021,6 +1021,7 @@
 
     <!-- The event panel, where the Thesis project gives the event its music for each phase. -->
     {#if panelOpen}
+      <WelcomeFilmEventPanel
         frame={musicEventPanelFrame(elapsed, eventTitle, playlistLookup, mobileShell)}
         canvasWidth={canvasW}
         canvasHeight={canvasH}

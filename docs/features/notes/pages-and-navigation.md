@@ -66,5 +66,5 @@ Notes and Chat sidebars share one visual system: theme-derived tint, expanded wi
 
 - On desktop, the selected note or channel appears in the workspace header only while its sidebar is collapsed; mobile headers always show it because navigation is a separate surface.
 - Row action buttons appear on pointer hover or keyboard focus and are always visible on touch layouts. Truncated names show a full-name tooltip.
-- List content width stays stable as the list grows, and the expanded or collapsed state survives switching application tabs.
+- List content width stays stable as the list grows, and the expanded or collapsed state survives switching tabs and views.
 - Notes search opens below the toolbar and takes focus; Chat search stays in the toolbar without taking focus.

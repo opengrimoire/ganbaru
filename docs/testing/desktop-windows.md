@@ -4,7 +4,7 @@
 
 Run the desktop app with a development vault and record the operating system, display server or compositor, and result.
 
-- Detach a Calendar, Projects, Notes, and Chat tab into its own window by menu and by dragging out. Each window opens at the drop point or centered, uses the theme background, and loads its view, edits, and saves normally.
+- Detach a Calendar tab and tabs showing a project's task, Notes, and Chat views into their own windows by menu and by dragging out. Each window opens at the drop point or centered, uses the theme background, and loads its view, edits, and saves normally.
 - Detach a tab from a detached window, reattach tabs, close windows, and reopen a saved tab window. Focus moves to an already open window instead of creating a duplicate.
 - Change zoom, minimize, maximize, drag, and resize a detached window.
 - Start a Focus run that shows the overlay and one that shows the blocker on every monitor. Both render, react to pause, resume, skip, idle, and dismiss, and close when the phase ends.

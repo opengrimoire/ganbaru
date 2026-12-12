@@ -38,6 +38,38 @@ export async function listPendingNotesMentionNotifications():
   return rows.map(mapNotesMentionNotificationDto);
 }
 
+/** One recent mention of this person, written by someone else in a shared page. */
+export interface RecentNotesMention {
+  id: string;
+  pageId: string;
+  pageTitle: string;
+  blockId: string | null;
+  /** The person who wrote it, null when unknown. */
+  authorPersonId: string | null;
+  createdTime: string;
+}
+
+function parseRecentNotesMention(value: unknown): RecentNotesMention {
+  const mention = mapNotesMentionNotificationDto(value);
+  const author = (value as { author_person_id?: unknown }).author_person_id ?? null;
+  if (author !== null && typeof author !== "string") throw new Error("recent mention.author_person_id must be a string");
+  return {
+    id: mention.id,
+    pageId: mention.page_id,
+    pageTitle: mention.page_title,
+    blockId: mention.block_id,
+    authorPersonId: author,
+    createdTime: mention.created_time,
+  };
+}
+
+/** Lists the mentions of this person that other people wrote in the last week, newest first. */
+export async function listRecentNotesMentions(): Promise<RecentNotesMention[]> {
+  const rows = await invoke<unknown>("notes_list_recent_mentions", { dbUrl: await ensureDbUrl() });
+  if (!Array.isArray(rows)) throw new Error("notes_list_recent_mentions returned a non-array payload");
+  return rows.map(parseRecentNotesMention);
+}
+
 export async function markNotesMentionNotificationsDelivered(
   request: NotesMentionNotificationDeliveryUpdate,
 ): Promise<NotesMentionNotification[]> {

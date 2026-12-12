@@ -81,7 +81,7 @@ export function parseChatPersonalNotices(value: unknown): ChatPersonalNotice[] {
 
 /**
  * Reads the recent unread messages that mention this device's person or were written to them in a direct
- * conversation, newest first. Desktop only.
+ * conversation, newest first.
  */
 export async function listChatPersonalNotices(): Promise<ChatPersonalNotice[]> {
   return parseChatPersonalNotices(await invoke<unknown>("chat_list_personal_notices", { dbUrl: await ensureDbUrl() }));

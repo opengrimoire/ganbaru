@@ -377,6 +377,8 @@ export function getInvitations() {
       const data = inboxData(state);
       return data === null ? 0 : unseenCount(seenState, currentKeys(data));
     },
+    /** Whether the person saw the item with this badge key in the inbox. */
+    isSeen(key: string): boolean { return seenState.seen.has(key); },
     /** Whether the row with this badge key was new when the inbox opened. */
     isUnread(key: string): boolean { return seenState.unread.has(key); },
     /** The invitation a notification opened, or null. */

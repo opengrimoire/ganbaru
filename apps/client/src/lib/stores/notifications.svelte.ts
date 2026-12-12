@@ -1,0 +1,247 @@
+import { onCollaborationChanged } from "$lib/api/collaboration";
+import { listChatReviewQueue } from "$lib/api/chat/coordination";
+import { listChatPersonalNotices } from "$lib/api/chat/notices";
+import { listRecentNotesMentions } from "$lib/api/notes/collaboration";
+import { listenSyncApplied } from "$lib/api/sync";
+import { attentionSignals } from "$lib/chat/notifications/gate";
+import { CHAT_SYNC_TABLES } from "$lib/chat/sync-presentation";
+import { getLocalization } from "$lib/i18n/translator.svelte";
+import { isNotesSyncTable } from "$lib/notes/sync-presentation";
+import { availableAppUpdate, startAppUpdateChecks } from "$lib/notifications/device-updates";
+import {
+  appUpdateItems,
+  assignmentItems,
+  authorityItems,
+  backupItems,
+  conflictItems,
+  contactRequestItems,
+  invitationItems,
+  isUnread,
+  messageItems,
+  noteMentionItems,
+  orderNotifications,
+  type NotificationItem,
+  type NotificationSource,
+} from "$lib/notifications/model";
+import { PolledSource } from "$lib/notifications/polled-source.svelte";
+import { markRead, parseRead, pruneRead, readStorageKey, serializeRead } from "$lib/notifications/read-state";
+import { getContacts } from "$lib/stores/contacts.svelte";
+import { getInvitations } from "$lib/stores/invitations.svelte";
+import { getSync } from "$lib/stores/sync.svelte";
+import { getSyncAuthorityState } from "$lib/stores/sync-authority.svelte";
+import { syncPresentations } from "$lib/sync/presentations";
+import { syncConflictLines } from "$lib/sync/status";
+import { activeVaultIdentity, onActiveVaultIdentityChange } from "$lib/vault/active-vault";
+import { getAutomaticBackupStatus } from "$lib/vault/automatic-backup";
+import { listenForAutomaticBackupChanges } from "$lib/vault/automatic-backup-events";
+
+/**
+ * The notifications panel of the main window: what waits for this person or happened to them, gathered from the
+ * features that own it. Nothing is stored except which rows were read on this device, so a row leaves the panel when
+ * its feature resolves it. Reminders, Focus changes, and other repeated announcements stay out on purpose; see
+ * `docs/features/notifications.md`.
+ */
+
+const { t } = getLocalization();
+const invitations = getInvitations();
+const contacts = getContacts();
+const sync = getSync();
+const authority = getSyncAuthorityState();
+
+const notices = new PolledSource("Chat messages", listChatPersonalNotices);
+const reviewQueue = new PolledSource("agent work", async () => attentionSignals(await listChatReviewQueue(null)).signals);
+const mentions = new PolledSource("Notes mentions", listRecentNotesMentions);
+const backup = new PolledSource("backup status", async () => (await getAutomaticBackupStatus()).failure);
+const polled = [notices, reviewQueue, mentions, backup] as const;
+
+function readStored(): ReadonlySet<string> {
+  const vaultId = activeVaultIdentity();
+  if (vaultId === null) return parseRead(null);
+  try {
+    return parseRead(localStorage.getItem(readStorageKey(vaultId)));
+  } catch (cause: unknown) {
+    console.warn("[notifications] read marks could not be loaded", cause);
+    return parseRead(null);
+  }
+}
+
+let read = $state.raw<ReadonlySet<string>>(readStored());
+let stopRunning: (() => void) | null = null;
+
+/** Replaces the read marks and stores them for the active vault. */
+function updateRead(next: ReadonlySet<string>): void {
+  if (next === read) return;
+  read = next;
+  const vaultId = activeVaultIdentity();
+  if (vaultId === null) return;
+  try {
+    localStorage.setItem(readStorageKey(vaultId), serializeRead(next));
+  } catch (cause: unknown) {
+    console.warn("[notifications] read marks could not be saved", cause);
+  }
+}
+
+const listed = $derived.by((): NotificationItem[] => {
+  const inbox = invitations.data;
+  return [
+    ...(inbox === null ? [] : invitationItems(t, inbox, invitations.now)),
+    ...contactRequestItems(t, contacts.receivedPending),
+    ...assignmentItems(t, reviewQueue.value ?? []),
+    ...messageItems(t, notices.value ?? []),
+    ...noteMentionItems(
+      t,
+      mentions.value ?? [],
+      (personId) => contacts.contacts.find((contact) => contact.id === personId)?.displayName ?? null,
+    ),
+    ...conflictItems(t, syncConflictLines(t, syncPresentations, sync.status)),
+    ...authorityItems(t, {
+      kitPending: authority.pendingKit !== null,
+      contests: authority.contests?.contests ?? [],
+      lateChanges: authority.lateChanges,
+      lateTotal: authority.lateTotal,
+    }),
+    ...backupItems(t, backup.value),
+    ...appUpdateItems(t, availableAppUpdate()),
+  ];
+});
+
+/** What was read here, plus what was seen in the invitations inbox, which reads the same items. */
+const effectiveRead = $derived.by((): ReadonlySet<string> => {
+  const seen = listed.flatMap((item) => item.keys.filter((key) => invitations.isSeen(key)));
+  return seen.length === 0 ? read : new Set([...read, ...seen]);
+});
+const items = $derived(orderNotifications(listed, effectiveRead));
+const unread = $derived(listed.filter((item) => isUnread(item, effectiveRead)).length);
+
+/** The sources whose list is complete, so a read mark they no longer list can be forgotten. */
+const readySources = $derived.by((): ReadonlySet<NotificationSource> => {
+  const ready = new Set<NotificationSource>();
+  if (invitations.data !== null) ready.add("invitation").add("approval").add("transfer");
+  if (contacts.loaded) ready.add("contactRequest");
+  if (reviewQueue.phase === "ready") ready.add("assignment");
+  if (notices.phase === "ready") ready.add("message");
+  if (mentions.phase === "ready") ready.add("note");
+  if (backup.phase === "ready") ready.add("backup");
+  // The status reads as off with no conflicts until the sync service answers.
+  if (sync.loaded && sync.status.state === "idle") ready.add("conflict");
+  if (authority.authority !== null && !authority.loadFailed) ready.add("authority");
+  // Without a finished check there is no version to compare the old marks with.
+  if (availableAppUpdate() !== null) ready.add("appUpdate");
+  return ready;
+});
+
+const inboxLoadFailed = $derived(invitations.failure !== null && invitations.failure.action === null);
+const contactsLoadFailed = $derived(!contacts.loaded && contacts.error !== null);
+const failed = $derived(
+  polled.some((source) => source.phase === "failed") || inboxLoadFailed || contactsLoadFailed,
+);
+const loading = $derived(
+  polled.some((source) => source.value === null && source.phase === "loading")
+  || invitations.state.phase === "loading"
+  || (!contacts.loaded && contacts.loading),
+);
+
+/** Reads the lists that have no change signal of their own again. */
+function refresh(): void {
+  if (activeVaultIdentity() === null) return;
+  for (const source of polled) void source.refresh();
+  void contacts.refresh();
+}
+
+/** Reads the Chat lists again after a Chat change. */
+function refreshChat(): void {
+  if (stopRunning === null || activeVaultIdentity() === null) return;
+  void notices.refresh();
+  void reviewQueue.refresh();
+}
+
+/** Runs every read that failed again. */
+function retry(): void {
+  for (const source of polled) if (source.phase === "failed") void source.refresh();
+  if (inboxLoadFailed) invitations.retry();
+  if (contactsLoadFailed) void contacts.refresh();
+}
+
+/** Keeps the result of a listener that may resolve after the store stopped. */
+function keepListener(stops: (() => void)[], label: string, listener: Promise<() => void>, stopped: () => boolean): void {
+  listener.then(
+    (stop) => {
+      if (stopped()) stop();
+      else stops.push(stop);
+    },
+    (cause: unknown) => console.warn(`[notifications] ${label} could not be observed`, cause),
+  );
+}
+
+/**
+ * Starts gathering notifications; calling it again while it runs changes nothing. Only the main window runs it.
+ *
+ * @returns A function that stops it.
+ */
+function start(): () => void {
+  if (stopRunning !== null) return stopRunning;
+  let stopped = false;
+  const stops: (() => void)[] = [sync.subscribe(), startAppUpdateChecks()];
+  const isStopped = () => stopped;
+
+  invitations.start();
+  keepListener(stops, "applied sync changes", listenSyncApplied((tables) => {
+    if (tables.some((table) => CHAT_SYNC_TABLES.includes(table))) refreshChat();
+    if (tables.some(isNotesSyncTable)) void mentions.refresh();
+  }), isStopped);
+  keepListener(stops, "automatic backups", listenForAutomaticBackupChanges(() => void backup.refresh()), isStopped);
+  // Loading also starts the store's own listener for contact changes that sync applies.
+  void contacts.ensureLoaded();
+  // A contact request from another person arrives with no sync change.
+  keepListener(stops, "contact requests", onCollaborationChanged(() => void contacts.refresh()), isStopped);
+
+  const refreshWhenVisible = () => {
+    if (document.visibilityState === "visible") refresh();
+  };
+  document.addEventListener("visibilitychange", refreshWhenVisible);
+  stops.push(() => document.removeEventListener("visibilitychange", refreshWhenVisible));
+
+  stops.push(onActiveVaultIdentityChange(() => {
+    for (const source of polled) source.reset();
+    read = readStored();
+    refresh();
+  }));
+
+  stops.push($effect.root(() => {
+    // A vault that never synced has no contests, late changes, or kit to ask about.
+    const syncing = $derived(sync.status.state !== "off");
+    $effect(() => (syncing ? authority.subscribe() : undefined));
+    $effect(() => {
+      updateRead(pruneRead(read, new Set(listed.flatMap((item) => item.keys)), readySources));
+    });
+  }));
+
+  stopRunning = () => {
+    stopped = true;
+    stopRunning = null;
+    for (const stop of stops) stop();
+  };
+  read = readStored();
+  refresh();
+  return stopRunning;
+}
+
+/** The notifications of the active vault and what marks them as read. */
+export function getNotifications() {
+  return {
+    /** Every row, unread first and then newest first. */
+    get items(): readonly NotificationItem[] { return items; },
+    get unread(): number { return unread; },
+    /** Whether a first list is still loading. */
+    get loading(): boolean { return loading; },
+    /** Whether some list could not load; the rows of the others still show. */
+    get failed(): boolean { return failed; },
+    isUnread(item: NotificationItem): boolean { return isUnread(item, effectiveRead); },
+    markRead(item: NotificationItem): void { updateRead(markRead(read, item.keys)); },
+    readAll(): void { updateRead(markRead(read, listed.flatMap((item) => item.keys))); },
+    start,
+    refresh,
+    refreshChat,
+    retry,
+  };
+}

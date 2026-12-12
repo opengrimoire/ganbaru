@@ -1,0 +1,236 @@
+import { describe, expect, it } from "vitest";
+import type { ChatPersonalNotice } from "$lib/api/chat/notices";
+import type { PendingApproval, ReceivedInvitation, TransferOffer } from "$lib/api/collaboration";
+import type { RecentNotesMention } from "$lib/api/notes/collaboration";
+import type { SyncLateChange } from "$lib/api/sync";
+import type { ChatAttentionSignal } from "$lib/chat/notifications/gate";
+import { translateFromPartialCatalog, type Translate } from "$lib/i18n/translator.svelte";
+import {
+  MAX_NOTIFICATION_KEY_LENGTH,
+  appUpdateItems,
+  assignmentItems,
+  authorityItems,
+  backupItems,
+  conflictItems,
+  invitationItems,
+  isUnread,
+  messageItems,
+  noteMentionItems,
+  orderNotifications,
+  type NotificationItem,
+} from "./model";
+
+const t: Translate = ((key, ...args) => translateFromPartialCatalog({}, key, ...args)) as Translate;
+const NOW = Date.parse("2026-06-15T12:00:00Z");
+/** Titles isolate names for right-to-left text; the marks are invisible and only get in the way here. */
+const plain = (text: string) => text.replace(/[⁨⁩]/g, "");
+
+function invitation(overrides: Partial<ReceivedInvitation> = {}): ReceivedInvitation {
+  return {
+    id: "one",
+    title: "Trip",
+    inviterKey: "key",
+    inviterName: "Alice",
+    scopeKind: "project",
+    capabilities: [],
+    accessEndsAt: null,
+    expiresAt: "2026-06-20T00:00:00Z",
+    state: "pending",
+    held: false,
+    verificationCode: null,
+    join: null,
+    ...overrides,
+  } as ReceivedInvitation;
+}
+
+function approval(overrides: Partial<PendingApproval> = {}): PendingApproval {
+  return { codeId: "code", state: "redeemed", redeemerName: "Bob", title: "Trip", ...overrides } as PendingApproval;
+}
+
+function transfer(overrides: Partial<TransferOffer> = {}): TransferOffer {
+  return {
+    offerId: "offer",
+    direction: "received",
+    state: "open",
+    title: null,
+    otherName: "Alice",
+    offeredAt: "2026-06-14T00:00:00Z",
+    expiresAt: null,
+    ...overrides,
+  } as TransferOffer;
+}
+
+function notice(overrides: Partial<ChatPersonalNotice> = {}): ChatPersonalNotice {
+  return {
+    itemId: "item",
+    conversationId: "conversation",
+    kind: "mention",
+    projectId: "project",
+    channelId: "channel",
+    channelName: "general",
+    replyThreadId: null,
+    authorName: "Alice",
+    preview: "Hello",
+    createdAt: "2026-06-15T10:00:00Z",
+    ...overrides,
+  };
+}
+
+function item(key: string, atMs: number | null): NotificationItem {
+  return { key, source: "note", title: key, detail: null, atMs, target: { kind: "contacts" }, keys: [key] };
+}
+
+describe("invitation notifications", () => {
+  const data = (parts: Partial<Parameters<typeof invitationItems>[1]>) =>
+    invitationItems(t, { invitations: [], approvals: [], transfers: [], ...parts }, NOW);
+
+  it("lists only what still waits for an answer", () => {
+    const items = data({
+      invitations: [
+        invitation(),
+        invitation({ id: "declined", state: "declined" }),
+        invitation({ id: "expired", expiresAt: "2026-06-15T11:00:00Z" as ReceivedInvitation["expiresAt"] }),
+      ],
+      approvals: [approval(), approval({ codeId: "done", state: "approved" as PendingApproval["state"] })],
+      transfers: [transfer(), transfer({ offerId: "sent", direction: "sent" })],
+    });
+    expect(items.map(({ key }) => key)).toEqual(["invitation:one", "approval:code", "transfer:offer"]);
+  });
+
+  it("opens the invitation it is about and names the person", () => {
+    const [row] = data({ invitations: [invitation()] });
+    expect(plain(row!.title)).toBe("Alice invited you");
+    expect(row!.detail).toBe("Trip");
+    expect(row!.target).toEqual({ kind: "invitations", invitationId: "one" });
+  });
+
+  it("stays readable when the person is unknown", () => {
+    const items = data({
+      invitations: [invitation({ inviterName: null, title: "  " })],
+      approvals: [approval({ redeemerName: null })],
+      transfers: [transfer({ otherName: null })],
+    });
+    expect(items.map(({ title }) => title)).toEqual(["New invitation", "Someone wants to join", "Ownership offer"]);
+    expect(items[0]!.detail).toBeNull();
+  });
+});
+
+describe("Chat notifications", () => {
+  it("keeps one row per conversation that opens its newest message and reads them all", () => {
+    const rows = messageItems(t, [
+      notice({ itemId: "old", preview: "First" }),
+      notice({ itemId: "new", preview: "Second", createdAt: "2026-06-15T11:00:00Z" }),
+    ]);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.detail).toBe("Second");
+    expect(rows[0]!.target).toMatchObject({ kind: "chat", target: { kind: "message", itemId: "new" } });
+    expect([...rows[0]!.keys].sort()).toEqual(["message:new", "message:old"]);
+  });
+
+  it("is unread again when a conversation gets another message", () => {
+    const [before] = messageItems(t, [notice({ itemId: "old" })]);
+    const read = new Set(before!.keys);
+    const [after] = messageItems(t, [notice({ itemId: "old" }), notice({ itemId: "new" })]);
+    expect(isUnread(before!, read)).toBe(false);
+    expect(isUnread(after!, read)).toBe(true);
+  });
+
+  it("leaves out a message that has no place to open", () => {
+    expect(messageItems(t, [notice({ projectId: null })])).toEqual([]);
+  });
+
+  it("titles a direct message by its author and keeps no reply thread", () => {
+    const [row] = messageItems(t, [notice({ kind: "direct", channelId: null, channelName: null, replyThreadId: "thread", preview: "" })]);
+    expect(plain(row!.title)).toContain("Alice");
+    expect(row!.detail).toBeNull();
+    expect(row!.target).toMatchObject({ target: { channelId: null, replyThreadId: null, title: "Alice" } });
+  });
+
+  it("makes agent work unread again at its next revision", () => {
+    const signal = {
+      assignmentId: "work",
+      revision: 1,
+      kind: "approval",
+      projectId: "project",
+      channelId: "channel",
+      replyThreadId: "thread",
+      agentName: "Codex",
+      channelName: "general",
+      updatedAt: "2026-06-15T10:00:00Z",
+    } as ChatAttentionSignal;
+    const [first] = assignmentItems(t, [signal]);
+    const [second] = assignmentItems(t, [{ ...signal, revision: 2 }]);
+    expect(isUnread(second!, new Set(first!.keys))).toBe(true);
+  });
+});
+
+describe("Notes mentions", () => {
+  const mention: RecentNotesMention = {
+    id: "m",
+    pageId: "page",
+    pageTitle: "Plan",
+    blockId: "block",
+    authorPersonId: "alice",
+    createdTime: "2026-06-15T10:00:00Z",
+  };
+
+  it("names the author when this device knows them", () => {
+    const [known] = noteMentionItems(t, [mention], () => "Alice");
+    const [unknown] = noteMentionItems(t, [mention], () => null);
+    expect(plain(known!.title)).toBe("Alice mentioned you in Notes");
+    expect(unknown!.title).toBe("You were mentioned in Notes");
+    expect(known!.target).toEqual({ kind: "notes", pageId: "page", blockId: "block" });
+  });
+
+  it("names a page without a title", () => {
+    expect(noteMentionItems(t, [{ ...mention, pageTitle: " " }], () => null)[0]!.detail).toBe(t("notes.untitled"));
+  });
+});
+
+describe("vault notifications", () => {
+  const lateChange = (rowKey: string, changedAtMs: number | null = null) =>
+    ({ removalRevision: 4, table: "notes_pages", rowKey, changedAtMs }) as SyncLateChange;
+  const quiet = { kitPending: false, contests: [], lateChanges: [], lateTotal: 0 };
+
+  it("has nothing to say about a healthy vault", () => {
+    expect(authorityItems(t, quiet)).toEqual([]);
+    expect(backupItems(t, null)).toEqual([]);
+    expect(appUpdateItems(t, null)).toEqual([]);
+    expect(conflictItems(t, [])).toEqual([]);
+  });
+
+  it("joins late changes in one row that only a new change makes unread", () => {
+    const state = { ...quiet, lateChanges: [lateChange("a", 10), lateChange("b", 20)], lateTotal: 2 };
+    const [row] = authorityItems(t, state);
+    expect(row!.title).toBe("2 late changes to review");
+    expect(row!.atMs).toBe(20);
+    const read = new Set(row!.keys);
+    const [fewer] = authorityItems(t, { ...quiet, lateChanges: [lateChange("a")], lateTotal: 1 });
+    const [more] = authorityItems(t, { ...quiet, lateChanges: [lateChange("a"), lateChange("c")], lateTotal: 2 });
+    expect(isUnread(fewer!, read)).toBe(false);
+    expect(isUnread(more!, read)).toBe(true);
+  });
+
+  it("bounds the key of a late change, whose row key another device chose", () => {
+    const [row] = authorityItems(t, { ...quiet, lateChanges: [lateChange("x".repeat(500))], lateTotal: 1 });
+    expect(row!.keys[0]).toHaveLength(MAX_NOTIFICATION_KEY_LENGTH);
+  });
+
+  it("repeats a backup failure only when the reason changes, and an update only for another version", () => {
+    const at = "2026-06-15T10:00:00Z";
+    const [first] = backupItems(t, { kind: "failed", at });
+    const [later] = backupItems(t, { kind: "failed", at: "2026-06-16T10:00:00Z" });
+    const [other] = backupItems(t, { kind: "folderUnavailable", at });
+    expect(later!.keys).toEqual(first!.keys);
+    expect(other!.keys).not.toEqual(first!.keys);
+    expect(appUpdateItems(t, "1.1.0")[0]!.keys).not.toEqual(appUpdateItems(t, "1.2.0")[0]!.keys);
+  });
+});
+
+describe("orderNotifications", () => {
+  it("puts unread rows first, newest first, with rows that wait without a time leading", () => {
+    const items = [item("old", 1), item("read", 9), item("new", 5), item("waiting", null), item("also waiting", null)];
+    expect(orderNotifications(items, new Set(["read"])).map(({ key }) => key))
+      .toEqual(["waiting", "also waiting", "new", "old", "read"]);
+  });
+});

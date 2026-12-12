@@ -12,6 +12,7 @@ import { music } from "./music";
 import { mobile } from "./mobile";
 import { notes } from "./notes";
 import { contacts } from "./contacts";
+import { notifications } from "./notifications";
 import { projects } from "./projects";
 import { quickNotes } from "./quick-notes";
 import { settings } from "./settings";
@@ -42,6 +43,7 @@ export const en = {
   diagnostics,
   benchmark,
   notes,
+  notifications,
   contacts,
   projects,
   quickNotes,

@@ -86,7 +86,6 @@
   import {
     CALENDAR_EVENT_RIGHT_GUTTER_PCT,
     dayNameFormatForWidth,
-    formatDayName,
     formatTimeRange,
     getEventColor,
     getHourInTimezone,

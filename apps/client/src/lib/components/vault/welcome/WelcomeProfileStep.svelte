@@ -65,11 +65,11 @@
 
 <section class="relative flex h-full flex-col">
   <div use:scrollEdgeFadeAction={{ edges: "bottom" }} class="min-h-0 flex-1 overflow-x-hidden overflow-y-auto">
-    <div class={cn(WELCOME_COLUMN_CLASS, WELCOME_TOP_PADDING_CLASS, "flex flex-col gap-8 pb-6 @min-[860px]:gap-10")}>
+    <div class={cn(WELCOME_COLUMN_CLASS, WELCOME_TOP_PADDING_CLASS, "flex flex-col gap-6 pb-4 @min-[860px]:gap-10 @min-[860px]:pb-6")}>
       <WelcomeStepHeader headline={t("vaultSetup.profile.headline")} body={t("vaultSetup.profile.body")} />
 
-      <div class="grid gap-8 @min-[760px]:grid-cols-2 @min-[760px]:gap-12">
-        <div class="flex min-w-0 flex-col gap-5">
+      <div class="grid gap-6 @min-[760px]:grid-cols-2 @min-[760px]:gap-12">
+        <div class="flex min-w-0 flex-col gap-4 @min-[760px]:gap-5">
           <div class="flex flex-col gap-2">
             <label for="{fieldId}-display-name" class="text-sm font-medium text-foreground">
               {t("settings.profileIdentity.displayName")}
@@ -117,7 +117,7 @@
           {/if}
         </div>
 
-        <div role="group" aria-labelledby="{fieldId}-picture" class="flex min-w-0 flex-col gap-4">
+        <div role="group" aria-labelledby="{fieldId}-picture" class="flex min-w-0 flex-col gap-3 @min-[760px]:gap-4">
           <h2 id="{fieldId}-picture" class="text-sm font-medium text-foreground">{t("settings.profileIdentity.picture")}</h2>
           <div class="flex min-w-0 items-center gap-4">
             <ProfileAvatar

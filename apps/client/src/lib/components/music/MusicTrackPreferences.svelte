@@ -30,7 +30,6 @@
   import { MUSIC_WEIGHT_ORDER, musicMembershipsForScope, musicSnoozesForScope, musicWeightForScope } from "$lib/music/library/track-preferences";
   import { MUSIC_MIX_WEIGHT_VALUES } from "$lib/music/playlists/playback";
   import { pickMusicFrequencyTooltipPosition, type MusicFrequencyTooltipPosition } from "$lib/music/library/frequency-tooltip-position";
-  import { systemMusicPlaylistName } from "$lib/music/playlists/system";
   import { getMusicPlayer } from "$lib/stores/music-player.svelte";
   import { portal } from "$lib/utils/portal";
   import { MUSIC_MOBILE_ICON_BUTTON, MUSIC_MOBILE_ICON_SIZE, MUSIC_MOBILE_ICON_STROKE } from "./mobile/controls";
@@ -167,7 +166,7 @@
 
   function playlistName(playlistId: string): string {
     const summary = playlists.find((entry) => entry.id === playlistId);
-    return summary ? systemMusicPlaylistName(summary.id, summary.name, t) : playlistId;
+    return summary ? summary.name : playlistId;
   }
 
   async function toggle(): Promise<void> {

@@ -9,7 +9,6 @@
   import MusicBuilderDialog from "./MusicBuilderDialog.svelte";
   import type { MusicPlaylistController, MusicPlaylistDraft } from "$lib/music/playlists/controller.svelte";
   import type { MusicPlaybackMode, MusicRepeatMode } from "$lib/music/library/contracts";
-  import { isSystemMusicPlaylistId, systemMusicPlaylistName } from "$lib/music/playlists/system";
 
   let {
     controller,
@@ -35,19 +34,17 @@
   let playbackMode = $state<MusicPlaybackMode>("shuffle");
   let repeatMode = $state<MusicRepeatMode>("all");
   let replacementPlaylistId = $state("");
-  const protectedIdentity = $derived(Boolean(controller.detail && isSystemMusicPlaylistId(controller.detail.id)));
   const replacementOptions = $derived([
     { value: "", label: t("music.builder.safeNoPlaylist") },
     ...playlists
       .filter((entry) => entry.id !== controller.detail?.id)
-      .map((playlist) => ({ value: playlist.id, label: systemMusicPlaylistName(playlist.id, playlist.name, t) })),
+      .map((playlist) => ({ value: playlist.id, label: playlist.name })),
   ]);
 
   onMount(() => {
     const detail = controller.detail;
     if (detail) {
-      const displayName = systemMusicPlaylistName(detail.id, detail.name, t);
-      name = mode === "duplicate" ? t("music.builder.playlistCopyName", displayName) : displayName;
+      name = mode === "duplicate" ? t("music.builder.playlistCopyName", detail.name) : detail.name;
       icon = detail.icon;
       playbackMode = detail.mixEnabled ? "mix" : detail.shuffleEnabled ? "shuffle" : "in-order";
       repeatMode = detail.repeatMode;
@@ -128,7 +125,7 @@
       {:else}
         <label class="block text-xs font-medium" for="music-playlist-name">{t("music.builder.playlistName")}</label>
         <div class="mt-1.5 flex items-center gap-2">
-          {#if mode !== "duplicate" && !protectedIdentity}
+          {#if mode !== "duplicate"}
             <IconPicker value={icon} onChange={(value) => icon = value} ariaLabel={t("music.builder.selectPlaylistIcon")} showUpload={false}>
               {#snippet trigger({ open, toggle, panelId })}
                 <button
@@ -145,7 +142,7 @@
               {/snippet}
             </IconPicker>
           {/if}
-          <input data-dialog-autofocus id="music-playlist-name" bind:value={name} disabled={protectedIdentity && mode === "edit"} class="field min-w-0 flex-1 px-3 text-sm" />
+          <input data-dialog-autofocus id="music-playlist-name" bind:value={name} class="field min-w-0 flex-1 px-3 text-sm" />
         </div>
         {#if mode !== "duplicate"}
           <div class={playbackMode === "mix" ? "mt-4" : "mt-4 grid grid-cols-2 gap-3"}>

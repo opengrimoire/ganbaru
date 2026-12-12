@@ -199,7 +199,7 @@ const appPromise = (async () => {
       if (opening) return opening;
       opening = Promise.all([appModulePromise, workspacePreparation.catch(prepareWorkspace)])
         .then(async ([{ default: App }]) => {
-          await seedNewVaultQuickNoteTags();
+          await createDefaultsForNewVault();
           if (currentView) await unmount(currentView);
           return mount(App, { target });
         })
@@ -351,7 +351,7 @@ const appPromise = (async () => {
       console.error("Desktop workspace preparation failed:", error);
     });
   }
-  await seedNewVaultQuickNoteTags();
+  await createDefaultsForNewVault();
   return mount(App, {
     target,
   });
@@ -379,12 +379,12 @@ void finishDesktopReadiness({
 
 export default appPromise;
 
-/** Creates the default Quick notes tags in the active vault if it was just created, without stopping startup when that fails. */
-async function seedNewVaultQuickNoteTags(): Promise<void> {
+/** Creates the default tags and playlists in the active vault if it was just created, without stopping startup when that fails. */
+async function createDefaultsForNewVault(): Promise<void> {
   try {
-    const { seedPendingDefaultQuickNoteTags } = await import("$lib/quick-notes/default-tags-runtime");
-    await seedPendingDefaultQuickNoteTags();
+    const { createPendingNewVaultDefaults } = await import("$lib/vault/new-vault-defaults-runtime");
+    await createPendingNewVaultDefaults();
   } catch (error) {
-    console.warn("Could not create the default Quick notes tags:", error);
+    console.warn("Could not create the default content of the new vault:", error);
   }
 }

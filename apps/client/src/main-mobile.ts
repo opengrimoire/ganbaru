@@ -115,7 +115,7 @@ async function mountMobileSetupOnboarding(
     if (transitionPromise) return transitionPromise;
     transitionPromise = mobileAppModulePromise
       .then(async ({ default: MobileApp }) => {
-        await seedNewVaultQuickNoteTags();
+        await createDefaultsForNewVault();
         await unmount(onboardingView);
         mountMobileApp(MobileApp, target);
       })
@@ -173,7 +173,7 @@ const appPromise = (async () => {
   }
 
   const { default: MobileApp } = await import("./MobileApp.svelte");
-  await seedNewVaultQuickNoteTags();
+  await createDefaultsForNewVault();
   return mountMobileApp(MobileApp, document.getElementById("app")!);
 })();
 
@@ -183,12 +183,12 @@ void appPromise.catch((error: unknown) => {
 
 export default appPromise;
 
-/** Creates the default Quick notes tags in the active vault if it was just created, without stopping startup when that fails. */
-async function seedNewVaultQuickNoteTags(): Promise<void> {
+/** Creates the default tags and playlists in the active vault if it was just created, without stopping startup when that fails. */
+async function createDefaultsForNewVault(): Promise<void> {
   try {
-    const { seedPendingDefaultQuickNoteTags } = await import("$lib/quick-notes/default-tags-runtime");
-    await seedPendingDefaultQuickNoteTags();
+    const { createPendingNewVaultDefaults } = await import("$lib/vault/new-vault-defaults-runtime");
+    await createPendingNewVaultDefaults();
   } catch (error) {
-    console.warn("Could not create the default Quick notes tags:", error);
+    console.warn("Could not create the default content of the new vault:", error);
   }
 }

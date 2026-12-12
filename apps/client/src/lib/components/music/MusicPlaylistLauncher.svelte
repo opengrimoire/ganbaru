@@ -18,7 +18,7 @@
   import type { MusicPlaylistSummary } from "$lib/music/library/contracts";
   import { projectMusicPlaylistPlayback } from "$lib/music/playlists/playback";
   import { getMusicPlaylistSummaryCache } from "$lib/music/playlists/summary-cache.svelte";
-  import { orderMusicPlaylists, systemMusicPlaylistName } from "$lib/music/playlists/system";
+  import { orderMusicPlaylists } from "$lib/music/playlists/order";
   import { getMusicPlayer } from "$lib/stores/music-player.svelte";
   import { requireActiveVaultIdentity } from "$lib/vault/active-vault";
   import { cn } from "$lib/utils";
@@ -68,7 +68,7 @@
   const matching = $derived.by(() => {
     const query = search.trim().toLocaleLowerCase();
     return orderMusicPlaylists(playlists).filter((playlist) => !query
-      || systemMusicPlaylistName(playlist.id, playlist.name, t).toLocaleLowerCase().includes(query));
+      || playlist.name.toLocaleLowerCase().includes(query));
   });
 
   $effect(() => {
@@ -191,7 +191,7 @@
       if (entries.length === 0) return;
       const loaded = await player.loadSavedPlaylist(
         playlist.id,
-        systemMusicPlaylistName(playlist.id, playlist.name, t),
+        playlist.name,
         projection.entries,
         playlist.shuffleEnabled,
         playlist.repeatMode,
@@ -235,7 +235,7 @@
       {#each matching as playlist (playlist.id)}
         <button type="button" onclick={() => { void play(playlist); }} disabled={Boolean(playingId)} aria-disabled={playlist.totalCount === 0} class="menu-item">
           <span class="grid size-4 shrink-0 place-items-center"><MusicPlaylistIcon icon={playlist.icon} size={15} /></span>
-          <span class="min-w-0 flex-1 truncate font-medium">{systemMusicPlaylistName(playlist.id, playlist.name, t)}</span>
+          <span class="min-w-0 flex-1 truncate font-medium">{playlist.name}</span>
           {#if player.activePlaylistId === playlist.id}<Check size={14} />{/if}
           <span class="shrink-0 text-panel-detail tabular-nums text-muted-foreground">{#if playingId === playlist.id}<LoaderCircle class="animate-spin motion-reduce:animate-none" size={13} />{:else}{playlist.totalCount}{/if}</span>
         </button>
@@ -246,7 +246,7 @@
   {#if noEligiblePlaylist}
     <div class="flex shrink-0 items-center gap-2 px-3 pb-2 text-panel-detail text-muted-foreground" role="status" data-music-playlist-unavailable>
       <AlertCircle size={13} class="shrink-0" />
-      <span class="min-w-0 flex-1 truncate">{t("music.launcher.unavailable", systemMusicPlaylistName(noEligiblePlaylist.id, noEligiblePlaylist.name, t))}</span>
+      <span class="min-w-0 flex-1 truncate">{t("music.launcher.unavailable", noEligiblePlaylist.name)}</span>
       <button type="button" onclick={openIssues} class={cn("shrink-0 font-medium text-primary hover:underline", mobile && "min-h-11 px-1")}>{t("music.launcher.review")}</button>
     </div>
   {/if}

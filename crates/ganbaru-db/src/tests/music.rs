@@ -183,7 +183,7 @@ fn canonical_music_schema_enforces_identity_membership_and_snooze_invariants() {
 }
 
 #[test]
-fn default_playlists_have_a_complete_order_without_memberships_or_obsolete_resume_storage() {
+fn fresh_vaults_have_no_playlists_or_obsolete_resume_storage() {
     super::block_on(async {
         let pool = migrated_memory_pool().await;
 
@@ -191,35 +191,7 @@ fn default_playlists_have_a_complete_order_without_memberships_or_obsolete_resum
             .fetch_one(&pool)
             .await
             .unwrap();
-        let memberships: i64 =
-            sqlx::query_scalar("SELECT COUNT(*) FROM music_playlist_memberships")
-                .fetch_one(&pool)
-                .await
-                .unwrap();
-        let order: Vec<(String, String)> =
-            sqlx::query_as("SELECT id, order_key FROM music_playlists ORDER BY order_key, id")
-                .fetch_all(&pool)
-                .await
-                .unwrap();
-        assert_eq!(playlists, 11);
-        assert_eq!(memberships, 0);
-        assert_eq!(
-            order.first().map(|(id, _)| id.as_str()),
-            Some("playlist-default-start-of-day")
-        );
-        assert_eq!(
-            order.last().map(|(id, _)| id.as_str()),
-            Some("playlist-default-commute")
-        );
-        let keys = order
-            .iter()
-            .map(|(_, key)| key.as_str())
-            .collect::<Vec<_>>();
-        assert!(keys.windows(2).all(|pair| pair[0] < pair[1]));
-        assert!(
-            keys.iter()
-                .all(|key| key.len() == 4 && key.starts_with('c'))
-        );
+        assert_eq!(playlists, 0);
 
         let obsolete_tables: i64 = sqlx::query_scalar(
             "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'music_playback_states'",

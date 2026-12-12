@@ -20,7 +20,6 @@
   } from "$lib/music/event-playlists";
   import type { MusicPlaylistSummary } from "$lib/music/library/contracts";
   import type { MusicActivityPhase, MusicContextAssignmentDraft } from "$lib/music/context-assignment";
-  import { systemMusicPlaylistName } from "$lib/music/playlists/system";
   import type { MusicSoundChoice } from "$lib/music/sound-choice";
   import { presetDisplayName } from "$lib/music/soundscape/presets";
   import { BUILD_PLATFORM_PROFILE, platformHasCapability } from "$lib/platform";
@@ -82,7 +81,7 @@
       const row = rows[0];
       const playlist = playlists.find((entry) => entry.id === row?.playlistId);
       const parts = [
-        row?.playlistId ? (playlist ? systemMusicPlaylistName(playlist.id, playlist.name, t) : t("music.assignment.missingPlaylist")) : null,
+        row?.playlistId ? (playlist ? playlist.name : t("music.assignment.missingPlaylist")) : null,
         showSounds && row && eventSoundPlays(row.sound) ? soundName(row.sound) : null,
       ];
       return parts.filter((part) => part !== null).join(" · ");

@@ -1,3 +1,11 @@
+import type { MusicPlaylistSummary } from "$lib/music/library/contracts";
+import { compareOrderKeyThenId } from "$lib/utils/order-key";
+
+/** Orders playlists like the native list: by order key, then id, compared by code unit. */
+export function orderMusicPlaylists(playlists: readonly MusicPlaylistSummary[]): MusicPlaylistSummary[] {
+  return playlists.toSorted((left, right) => compareOrderKeyThenId(left.orderKey, left.id, right.orderKey, right.id));
+}
+
 /**
  * Moves one playlist to a bounded position without mutating the source array.
  *

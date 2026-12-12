@@ -7198,19 +7198,6 @@ CREATE TABLE music_transfer_receipts (
 
 -- Music seed rows.
 
-INSERT INTO music_playlists (id, name, created_at_ms, updated_at_ms, icon, shuffle_enabled, repeat_mode, version, mix_enabled, order_key) VALUES
-  ('playlist-default-start-of-day', 'Start of the day!', 1, 1, 'lucide:sunrise', 1, 'all', 1, 0, 'c000'),
-  ('playlist-default-work-focus', 'Work (focus)', 1, 1, 'lucide:laptop', 1, 'all', 1, 0, 'c001'),
-  ('playlist-default-work-ganbare', 'Work (ganbare!)', 1, 1, 'lucide:coffee', 1, 'all', 1, 0, 'c002'),
-  ('playlist-default-break-calm', 'Break (calm)', 1, 1, 'lucide:armchair', 1, 'all', 1, 0, 'c003'),
-  ('playlist-default-break-active', 'Break (active)', 1, 1, 'lucide:footprints', 1, 'all', 1, 0, 'c004'),
-  ('playlist-default-meditate', 'Meditate', 1, 1, 'lucide:smile', 1, 'all', 1, 0, 'c005'),
-  ('playlist-default-exercise', 'Exercise', 1, 1, 'lucide:sport-shoe', 1, 'all', 1, 0, 'c006'),
-  ('playlist-default-hygiene', 'Hygiene', 1, 1, 'lucide:bath', 1, 'all', 1, 0, 'c007'),
-  ('playlist-default-chores', 'Chores', 1, 1, 'lucide:shopping-cart', 1, 'all', 1, 0, 'c008'),
-  ('playlist-default-cooking', 'Cooking', 1, 1, 'lucide:apple', 1, 'all', 1, 0, 'c009'),
-  ('playlist-default-commute', 'Commute', 1, 1, 'lucide:bike', 1, 'all', 1, 0, 'c00A');
-
 INSERT INTO music_soundscapes (id, source_kind, generated_kind, bundled_identity, name, icon, availability, created_at_ms, updated_at_ms, version) VALUES
   ('generated-white-noise', 'generated-noise', 'white', NULL, 'White noise', 'lucide:audio-lines', 'available', CAST(unixepoch('subsec') * 1000 AS INTEGER), CAST(unixepoch('subsec') * 1000 AS INTEGER), 1),
   ('generated-pink-noise', 'generated-noise', 'pink', NULL, 'Pink noise', 'lucide:audio-lines', 'available', CAST(unixepoch('subsec') * 1000 AS INTEGER), CAST(unixepoch('subsec') * 1000 AS INTEGER), 1),

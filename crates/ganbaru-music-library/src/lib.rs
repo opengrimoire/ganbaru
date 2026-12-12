@@ -6,7 +6,6 @@
 
 #[cfg(desktop)]
 pub mod artwork;
-mod defaults;
 #[cfg(desktop)]
 pub mod fixtures;
 pub mod identity;

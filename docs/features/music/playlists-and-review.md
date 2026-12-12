@@ -2,9 +2,9 @@
 
 ## Playlist identity
 
-A playlist has a stable identity, a localized or user-authored name, an icon or emoji, a playback order mode, a repeat mode, and ordered memberships.
+A playlist has a stable identity, a name, an icon or emoji, a playback order mode, a repeat mode, and ordered memberships.
 
-Fresh vaults provide starter playlists for focus, breaks, meditation, exercise, hygiene, chores, cooking, and commute. Built-in playlists have localized names and icons and cannot be renamed or deleted, but their membership and order are the user's. Custom playlists can be created, renamed, reordered, and deleted. Deleting a playlist never deletes library items or media files.
+A new vault starts with playlists for the start of the day, focus, breaks, meditation, exercise, hygiene, chores, cooking, and commute. They are ordinary playlists, created once and named in the language the app shows while the vault is created, so renaming or deleting them sticks and changing the language later does not rename them. Vaults that are restored or copied from another device never get them. Every playlist can be renamed, given another icon, reordered, and deleted, including the last one. Deleting a playlist never deletes library items or media files.
 
 Across your devices, playlists and memberships merge without a visible conflict: the same track added to one playlist on two devices becomes one membership, a removed membership can be added again anywhere, and concurrent moves settle on one order. A playlist deleted on one device while another edits it is deleted everywhere, and the edits are offered in sync recovery, where restoring brings the playlist back as a new playlist with those memberships. Listening counts are kept per device and summed in the library.
 

@@ -124,13 +124,6 @@ pub async fn update_playlist(
     request: MusicPlaylistUpdate,
 ) -> MusicLibraryResult<MusicWriteReceipt> {
     validate_playlist_update(&request)?;
-    let protected_identity = super::defaults::built_in_music_playlist(&request.id);
-    let protected_name = protected_identity
-        .map(|playlist| playlist.name)
-        .unwrap_or(request.name.trim());
-    let protected_icon = protected_identity
-        .map(|playlist| playlist.icon)
-        .unwrap_or(request.icon.trim());
     let mut transaction = pool
         .begin()
         .await
@@ -155,15 +148,15 @@ pub async fn update_playlist(
          WHERE id = ?
            AND (name, icon, shuffle_enabled, mix_enabled, repeat_mode) IS NOT (?, ?, ?, ?, ?)",
     )
-    .bind(protected_name)
-    .bind(protected_icon)
+    .bind(request.name.trim())
+    .bind(request.icon.trim())
     .bind(request.shuffle_enabled)
     .bind(request.mix_enabled)
     .bind(request.repeat_mode.as_ref())
     .bind(request.updated_at_ms)
     .bind(&request.id)
-    .bind(protected_name)
-    .bind(protected_icon)
+    .bind(request.name.trim())
+    .bind(request.icon.trim())
     .bind(request.shuffle_enabled)
     .bind(request.mix_enabled)
     .bind(request.repeat_mode.as_ref())
@@ -295,7 +288,6 @@ async fn delete_impact_in_transaction(
     transaction: &mut Transaction<'_, Sqlite>,
     playlist_id: &str,
 ) -> MusicLibraryResult<MusicPlaylistDeleteImpact> {
-    super::defaults::reject_built_in_playlist_delete(playlist_id)?;
     if !playlist_exists(transaction, playlist_id).await? {
         return Err(MusicLibraryError::not_found("music playlist", playlist_id));
     }

@@ -16,7 +16,6 @@
   import TriangleAlert from "@lucide/svelte/icons/triangle-alert";
   import X from "@lucide/svelte/icons/x";
   import BottomSheet from "$lib/components/ui/BottomSheet.svelte";
-  import { systemMusicPlaylistName } from "$lib/music/playlists/system";
   import ConfirmDialog from "$lib/components/ui/ConfirmDialog.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
@@ -177,7 +176,7 @@
     const ids = selectionMode && selectionProjectionReady ? bulk.checkedIds : checkedIds;
     const names = library.playlistSummaries
       .filter((playlist) => ids.has(playlist.id))
-      .map((playlist) => systemMusicPlaylistName(playlist.id, playlist.name, t));
+      .map((playlist) => playlist.name);
     return names.length > 0 ? formatList(locale, names) : "";
   });
   const membershipsChanged = $derived(Boolean(item)

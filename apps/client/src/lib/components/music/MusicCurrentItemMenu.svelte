@@ -18,7 +18,6 @@
   import { notifyMusicLibraryChanged } from "$lib/music/library/events";
   import type { MusicPlaylistSummary } from "$lib/music/library/contracts";
   import { sortReviewPlaylists } from "$lib/music/review";
-  import { systemMusicPlaylistName } from "$lib/music/playlists/system";
   import { getMusicPlayer } from "$lib/stores/music-player.svelte";
   import { cn } from "$lib/utils";
   import { scrollEdgeFadeAction } from "$lib/utils/scroll-edge-fade";
@@ -195,7 +194,7 @@
       {@const selected = draftIds.has(playlist.id)}
       <label class={cn("menu-item", saving ? "cursor-wait" : "cursor-pointer")}>
         <span class="grid h-6 w-6 shrink-0 place-items-center"><MusicPlaylistIcon icon={playlist.icon} size={15} /></span>
-        <span class="min-w-0 flex-1 truncate">{systemMusicPlaylistName(playlist.id, playlist.name, t)}</span>
+        <span class="min-w-0 flex-1 truncate">{playlist.name}</span>
         <Checkbox checked={selected} disabled={saving} onChange={() => togglePlaylist(playlist.id)} label={selected ? t("music.builder.removeFromPlaylist", playlist.name) : t("music.builder.addToPlaylist", playlist.name)} />
       </label>
     {/each}

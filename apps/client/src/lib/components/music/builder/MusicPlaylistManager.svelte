@@ -11,10 +11,10 @@
     moveMusicPlaylistOrder,
     musicPlaylistGridInsertion,
     musicPlaylistGridLayout,
+    orderMusicPlaylists,
     MUSIC_PLAYLIST_GRID_CARD_HEIGHT,
     type MusicPlaylistGridPosition,
   } from "$lib/music/playlists/order";
-  import { isSystemMusicPlaylistId, orderMusicPlaylists, systemMusicPlaylistName } from "$lib/music/playlists/system";
   import MusicPlaylistIcon from "./MusicPlaylistIcon.svelte";
 
   let {
@@ -122,7 +122,7 @@
     if (!moved) return;
     visualPlaylists = moveMusicPlaylistOrder(visualPlaylists, playlistId, boundedTarget);
     applyLayout();
-    announcement = t("music.builder.playlistMoved", systemMusicPlaylistName(moved.id, moved.name, t), boundedTarget + 1, visualPlaylists.length);
+    announcement = t("music.builder.playlistMoved", moved.name, boundedTarget + 1, visualPlaylists.length);
   }
 
   function restoreOrder(originIds: readonly string[]): void {
@@ -381,7 +381,7 @@
       if (!keyboardPlaylistId) {
         keyboardPlaylistId = playlist.id;
         keyboardOriginIds = ids();
-        announcement = t("music.builder.playlistReorderPickedUp", systemMusicPlaylistName(playlist.id, playlist.name, t));
+        announcement = t("music.builder.playlistReorderPickedUp", playlist.name);
       } else if (active) {
         const origin = keyboardOriginIds;
         keyboardPlaylistId = null;
@@ -499,8 +499,6 @@
 {/if}
 <div bind:this={managerRoot} class="relative w-full" style={`height: ${layoutHeight}px;`} aria-busy={saving} role="list">
   {#each renderedPlaylists as playlist (playlist.id)}
-    {@const protectedPlaylist = isSystemMusicPlaylistId(playlist.id)}
-    {@const playlistName = systemMusicPlaylistName(playlist.id, playlist.name, t)}
     {@const visualIndex = visualPlaylists.findIndex((entry) => entry.id === playlist.id)}
     {@const position = positions[playlist.id]}
     <div
@@ -513,7 +511,7 @@
         <button
           type="button"
           class={`grid h-9 w-7 shrink-0 touch-none place-items-center rounded-lg text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60 ${drag?.playlistId === playlist.id ? "cursor-grabbing" : "cursor-grab"}`}
-          aria-label={t("music.builder.reorderPlaylist", playlistName, visualIndex + 1, visualPlaylists.length)}
+          aria-label={t("music.builder.reorderPlaylist", playlist.name, visualIndex + 1, visualPlaylists.length)}
           aria-pressed={keyboardPlaylistId === playlist.id}
           data-app-tooltip-disabled="true"
           disabled={saving}
@@ -522,17 +520,13 @@
         ><GripVertical size={16} /></button>
         <span class="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-secondary text-foreground"><MusicPlaylistIcon icon={playlist.icon} size={17} /></span>
         <span class="min-w-0 flex-1">
-          <strong class="block truncate text-panel font-semibold">{playlistName}</strong>
+          <strong class="block truncate text-panel font-semibold">{playlist.name}</strong>
           <span class="mt-0.5 block text-panel-detail tabular-nums text-muted-foreground">{t("music.tracks", playlist.totalCount)}</span>
         </span>
-        <span class="flex shrink-0 items-center">{#if onOpen}<button type="button" class="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-muted-foreground hover:bg-accent hover:text-foreground" onclick={() => onOpen(playlist.id)} aria-label={t("music.builder.openNamedPlaylist", playlistName)} title={t("music.builder.openNamedPlaylist", playlistName)} disabled={saving} data-playlist-open={playlist.id}><Eye size={14} /></button>{/if}
-        {#if protectedPlaylist}
-          <button type="button" class="grid h-8 w-8 shrink-0 cursor-not-allowed place-items-center rounded-lg text-muted-foreground opacity-35" aria-disabled="true" aria-label={t("music.builder.defaultPlaylistEditProtected")} title={t("music.builder.defaultPlaylistEditProtected")}><Pencil size={14} /></button>
-          <button type="button" class="grid h-8 w-8 shrink-0 cursor-not-allowed place-items-center rounded-lg text-muted-foreground opacity-35" aria-disabled="true" aria-label={t("music.builder.defaultPlaylistDeleteProtected")} title={t("music.builder.defaultPlaylistDeleteProtected")}><Trash2 size={14} /></button>
-        {:else}
-          <button type="button" class="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-muted-foreground hover:bg-accent hover:text-foreground" onclick={() => onEdit(playlist.id)} aria-label={t("music.builder.editNamedPlaylist", playlistName)} title={t("music.builder.editNamedPlaylist", playlistName)} disabled={saving}><Pencil size={14} /></button>
-          <button type="button" class="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-muted-foreground hover:bg-destructive/10 hover:text-destructive" onclick={() => onDelete(playlist.id)} aria-label={t("music.builder.deleteNamedPlaylist", playlistName)} title={t("music.builder.deleteNamedPlaylist", playlistName)} disabled={saving}><Trash2 size={14} /></button>
-        {/if}</span>
+        <span class="flex shrink-0 items-center">{#if onOpen}<button type="button" class="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-muted-foreground hover:bg-accent hover:text-foreground" onclick={() => onOpen(playlist.id)} aria-label={t("music.builder.openNamedPlaylist", playlist.name)} title={t("music.builder.openNamedPlaylist", playlist.name)} disabled={saving} data-playlist-open={playlist.id}><Eye size={14} /></button>{/if}
+          <button type="button" class="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-muted-foreground hover:bg-accent hover:text-foreground" onclick={() => onEdit(playlist.id)} aria-label={t("music.builder.editNamedPlaylist", playlist.name)} title={t("music.builder.editNamedPlaylist", playlist.name)} disabled={saving}><Pencil size={14} /></button>
+          <button type="button" class="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-muted-foreground hover:bg-destructive/10 hover:text-destructive" onclick={() => onDelete(playlist.id)} aria-label={t("music.builder.deleteNamedPlaylist", playlist.name)} title={t("music.builder.deleteNamedPlaylist", playlist.name)} disabled={saving}><Trash2 size={14} /></button>
+        </span>
       </div>
     </div>
   {/each}

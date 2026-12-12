@@ -4,7 +4,6 @@
   import type { MusicInterchangeController } from "$lib/music/library/interchange-controller.svelte";
   import type { MusicTransferCommit } from "$lib/music/library/interchange";
   import type { MusicPlaylistSummary } from "$lib/music/library/contracts";
-  import { systemMusicPlaylistName } from "$lib/music/playlists/system";
   import Checkbox from "$lib/components/ui/Checkbox.svelte";
   import Select from "$lib/components/ui/Select.svelte";
   import MusicBuilderDialog from "./MusicBuilderDialog.svelte";
@@ -58,7 +57,7 @@
         <fieldset class="divide-y divide-border border-y border-border"><legend class="sr-only">{t("music.builder.exportPlaylists")}</legend><label class="format-choice"><input type="radio" name="music-export-format" checked={controller.format === "json"} onchange={() => controller.format = "json"} class="mt-1 accent-primary" /><span><strong>{t("music.builder.ganbaruJson")}</strong><small>{t("music.builder.ganbaruJsonHint")}</small></span></label><label class="format-choice"><input type="radio" name="music-export-format" checked={controller.format === "m3u8"} onchange={() => controller.format = "m3u8"} class="mt-1 accent-primary" /><span><strong>M3U8</strong><small>{t("music.builder.m3u8Hint")}</small></span></label></fieldset>
         {#if controller.format === "m3u8"}<p class="mt-3 rounded-lg border border-warning/20 bg-warning/8 p-2.5 text-xs leading-relaxed text-muted-foreground">{t("music.builder.m3u8LossWarning")}</p>{/if}
         <div class="mt-4 flex items-center justify-between"><h3 class="text-xs font-semibold">{t("music.builder.choosePlaylists")}</h3><button type="button" onclick={() => controller.selectedPlaylistIds = new Set(playlists.map((playlist) => playlist.id))} class="text-xs text-primary hover:underline">{t("music.builder.selectAll")}</button></div>
-        <div class="mt-2 divide-y divide-border border-y border-border">{#each playlists as playlist}<label class="flex min-w-0 items-center gap-2 py-2.5 text-xs"><Checkbox checked={controller.selectedPlaylistIds.has(playlist.id)} onChange={() => controller.togglePlaylist(playlist.id)} /><span class="min-w-0 flex-1 truncate">{systemMusicPlaylistName(playlist.id, playlist.name, t)}</span><span class="text-muted-foreground">{playlist.totalCount}</span></label>{/each}</div>
+        <div class="mt-2 divide-y divide-border border-y border-border">{#each playlists as playlist}<label class="flex min-w-0 items-center gap-2 py-2.5 text-xs"><Checkbox checked={controller.selectedPlaylistIds.has(playlist.id)} onChange={() => controller.togglePlaylist(playlist.id)} /><span class="min-w-0 flex-1 truncate">{playlist.name}</span><span class="text-muted-foreground">{playlist.totalCount}</span></label>{/each}</div>
       {:else if !preview && !m3u}
         <div class="py-8 text-center"><h3 class="text-sm font-semibold">{t("music.builder.chooseImportFile")}</h3><p class="mx-auto mt-1 max-w-sm text-xs leading-relaxed text-muted-foreground">{t("music.builder.chooseImportFileHint")}</p><button type="button" onclick={() => { void controller.readImport(); }} disabled={controller.busy} class="mt-4 min-h-10 rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground disabled:opacity-50">{t("music.builder.browseFiles")}</button></div>
       {:else if preview}

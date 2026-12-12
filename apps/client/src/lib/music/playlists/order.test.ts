@@ -1,13 +1,27 @@
 import { describe, expect, it } from "vitest";
+import type { MusicPlaylistSummary } from "$lib/music/library/contracts";
 import {
   moveMusicPlaylistOrder,
   musicPlaylistGridInsertion,
   musicPlaylistGridLayout,
+  orderMusicPlaylists,
 } from "./order";
 
 const playlists = ["a", "b", "c", "d"].map((id) => ({ id }));
 
 describe("music playlist order", () => {
+  it("compares persisted order keys by code unit and breaks ties by id", () => {
+    const playlist = (id: string, orderKey: string) => ({ id, name: id, orderKey }) as MusicPlaylistSummary;
+    const ordered = orderMusicPlaylists([
+      playlist("lower", "a0V"),
+      playlist("upper", "a0B"),
+      playlist("tie-b", "Zz"),
+      playlist("tie-a", "Zz"),
+    ]);
+
+    expect(ordered.map(({ id }) => id)).toEqual(["tie-a", "tie-b", "upper", "lower"]);
+  });
+
   it("moves playlists in either direction without mutating the source", () => {
     expect(moveMusicPlaylistOrder(playlists, "b", 3).map(({ id }) => id)).toEqual(["a", "c", "d", "b"]);
     expect(moveMusicPlaylistOrder(playlists, "d", 1).map(({ id }) => id)).toEqual(["a", "d", "b", "c"]);

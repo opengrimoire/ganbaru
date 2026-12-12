@@ -1,6 +1,5 @@
 <script lang="ts">
   import { getCurrentWindow } from "@tauri-apps/api/window";
-  import { invoke } from "@tauri-apps/api/core";
   import { listen, type UnlistenFn } from "@tauri-apps/api/event";
   import { onMount, tick, untrack } from "svelte";
   import { clearAssetUrlCache } from "$lib/api/asset-url-cache";
@@ -23,6 +22,7 @@
   import type { StartupMemorySnapshot } from "$lib/diagnostics/memory-report";
   import type { SectionId } from "$lib/settings/types";
   import { formatShortcut } from "$lib/keyboard-shortcuts";
+  import { resetLocalData } from "$lib/vault/state";
   import TitleBarOverlayHost from "./TitleBarOverlayHost.svelte";
   import TitleBarTabs from "./TitleBarTabs.svelte";
   import TitleBarMediaControls from "./TitleBarMediaControls.svelte";
@@ -260,7 +260,7 @@
     showResetConfirm = false;
     pomodoro.stopSession();
     clearAssetUrlCache();
-    await invoke("reset_database");
+    await resetLocalData();
   }
 
   function activateOverflowControl(id: TitleBarControlId) {

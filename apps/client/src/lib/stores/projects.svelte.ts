@@ -181,8 +181,9 @@ function shownProjectIds(): (string | null)[] {
   return [...new Set(allPanes().map((pane) => pane.selectedProjectId))];
 }
 
+/** Keeps a pane on an existing project, or on none once the loaded workspace holds no projects. */
 function ensureSelectedProject(pane: ProjectsPane): void {
-  if (snapshot.projects.length === 0) return;
+  if (snapshot.projects.length === 0 && !loaded) return;
   if (pane.selectedProjectId && snapshot.projects.some((project) => project.id === pane.selectedProjectId)) {
     return;
   }
@@ -389,6 +390,7 @@ async function loadWorkspace(projectId: string | null, quiet: boolean, pane: Pro
     }
     if (pane) setSelectedProjectId(pane, resolvedProjectId);
     loaded = true;
+    for (const openPane of allPanes()) ensureSelectedProject(openPane);
     if (resolvedProjectId && optionalKindsToRefresh.length > 0) {
       await Promise.allSettled(
         optionalKindsToRefresh

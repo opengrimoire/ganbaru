@@ -7,7 +7,7 @@ use std::path::PathBuf;
 fn project_create(id: &str) -> ProjectCreate {
     ProjectCreate {
         id: id.to_string(),
-        group_id: Some(ROUTINE_GROUP_ID.to_string()),
+        group_id: None,
         name: "Created test".to_string(),
         icon: "lucide:folder".to_string(),
         color: None,
@@ -132,38 +132,9 @@ fn named_project(id: &str, group_id: &str, name: &str) -> ProjectCreate {
 
 fn ungrouped_project(id: &str, name: &str) -> ProjectCreate {
     ProjectCreate {
-        group_id: None,
         name: name.to_string(),
         ..project_create(id)
     }
-}
-
-#[test]
-fn seeded_routine_folders_are_named_after_their_projects() {
-    block_on(async {
-        let pool = migrated_memory_pool().await;
-        let paths: Vec<(String, Option<String>)> = sqlx::query_as(
-            "SELECT id, managed_relative_path FROM project_working_folders
-             WHERE kind = 'managed' ORDER BY id",
-        )
-        .fetch_all(&pool)
-        .await
-        .unwrap();
-        assert_eq!(paths.len(), 12);
-        for (id, path) in paths {
-            let path = path.unwrap();
-            let name = path.strip_prefix("projects/").unwrap();
-            assert!(!name.starts_with("project-"), "{id} keeps {path}");
-            assert_eq!(
-                location(&pool, &id).await,
-                Some((name.to_string(), name.to_lowercase()))
-            );
-        }
-        assert_eq!(
-            location(&pool, "working-folder-routine-eat").await,
-            Some(("Eating".to_string(), "eating".to_string()))
-        );
-    });
 }
 
 #[test]
@@ -178,7 +149,6 @@ fn project_folders_skip_claimed_names_and_entries_left_in_projects() {
             ("project-a", "group-a", "Thesis"),
             ("project-b", "group-b", "thesis"),
             ("project-c", "group-a", "Leftover"),
-            ("project-d", "group-a", "Learning"),
             ("project-e", "group-a", "Work: Q3/Q4?"),
         ] {
             create_project(&pool, &vault_root, named_project(id, group, name))
@@ -190,7 +160,6 @@ fn project_folders_skip_claimed_names_and_entries_left_in_projects() {
             ("project-a", "Thesis"),
             ("project-b", "thesis 2"),
             ("project-c", "Leftover 2"),
-            ("project-d", "Learning 2"),
             ("project-e", "Work Q3 Q4"),
         ] {
             let working_folder = format!("working-folder:{id}");
@@ -404,18 +373,6 @@ fn project_names_are_unique_within_a_group_ignoring_case() {
                 .await
                 .unwrap();
         assert_eq!(stored, 0);
-        let routine = create_project(
-            &pool,
-            &vault_root,
-            named_project("project-d", ROUTINE_GROUP_ID, "LEARNING"),
-        )
-        .await
-        .err()
-        .expect("a Routine project name is taken in its group");
-        assert!(
-            routine.starts_with(crate::project_commands::PROJECT_NAME_TAKEN_PREFIX),
-            "{routine}"
-        );
 
         create_project(&pool, &vault_root, ungrouped_project("project-e", "Thesis"))
             .await

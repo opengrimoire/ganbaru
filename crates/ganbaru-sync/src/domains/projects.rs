@@ -1149,11 +1149,6 @@ mod tests {
         };
 
         assert!(admits("working-folder:project", "project", "managed"));
-        assert!(admits(
-            "working-folder-routine-learning",
-            "project-routine-learning",
-            "managed"
-        ));
         let external = "working-folder:external:0f8e2c4a-6b1d-4e3f-9a7c-5d2b8e1f0a63";
         assert!(admits(external, "project", "external"));
         assert!(admits("folder-external", "project", "external"));
@@ -1163,16 +1158,6 @@ mod tests {
         assert!(!admits(external, "project", "managed"));
         assert!(!admits("working-folder:project", "project", "external"));
         assert!(!admits("working-folder:project", "other", "external"));
-        assert!(!admits(
-            "working-folder-routine-learning",
-            "project",
-            "external"
-        ));
-        assert!(!admits(
-            "working-folder:project-routine-learning",
-            "project-routine-learning",
-            "managed"
-        ));
     }
 
     #[test]

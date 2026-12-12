@@ -79,20 +79,6 @@ describe("projectDraftDirty", () => {
 
     expect(projectDraftDirty(currentProject, draft)).toBe(true);
   });
-
-  it("ignores locked identity drafts for built-in Routine projects", () => {
-    const currentProject = project({
-      id: "project-routine-eat",
-      groupId: "group-routine",
-      name: "Eating",
-    });
-    const draft = updateDraft(projectDraftFromProject(currentProject), {
-      name: "Renamed",
-      groupId: "group-2",
-    });
-
-    expect(projectDraftDirty(currentProject, draft)).toBe(false);
-  });
 });
 
 describe("projectUpdateFromDraft", () => {
@@ -141,43 +127,6 @@ describe("projectUpdateFromDraft", () => {
     expect(result).toMatchObject({
       ok: true,
       value: { groupId: "group-2", placement: { kind: "end" } },
-    });
-  });
-
-  it("preserves the built-in Routine project identity", () => {
-    const currentProject = project({
-      id: "project-routine-eat",
-      groupId: "group-routine",
-      name: "Comer",
-      orderKey: "a0",
-    });
-    const draft = updateDraft(projectDraftFromProject(currentProject), {
-      name: "Renamed",
-      groupId: "group-2",
-      icon: "lucide:utensils",
-      status: "hidden",
-    });
-
-    const result = projectUpdateFromDraft({
-      project: currentProject,
-      draft,
-      visibleGroupIds: new Set(["group-routine", "group-2"]),
-    });
-
-    expect(result).toMatchObject({
-      ok: true,
-      value: {
-        groupId: "group-routine",
-        name: "Comer",
-        placement: undefined,
-        icon: "lucide:utensils",
-      },
-    });
-    expect(result.ok && "status" in result.value).toBe(false);
-    expect(projectLifecycleChangeFromDraft(currentProject.id, draft)).toEqual({
-      projectId: "project-routine-eat",
-      expected: "active",
-      next: "hidden",
     });
   });
 

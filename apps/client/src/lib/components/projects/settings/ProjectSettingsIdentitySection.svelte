@@ -30,7 +30,6 @@
     projectIconDraft = $bindable<string>(),
     projectGroupOptions,
     lifecycleOptions,
-    identityLocked = false,
     projectEditable = true,
     setLifecycleStatus,
   }: {
@@ -42,7 +41,6 @@
     projectIconDraft: string;
     projectGroupOptions: ProjectListOption[];
     lifecycleOptions: SelectOption[];
-    identityLocked?: boolean;
     /** Whether the viewer may change the shared project's name, lifecycle, and icon; the group stays personal. */
     projectEditable?: boolean;
     setLifecycleStatus: (value: string) => void;
@@ -82,7 +80,7 @@
         <span class="min-w-0 flex-1 text-[0.866667rem] text-foreground">{t("projects.settings.name")}</span>
         <input
           bind:value={projectNameDraft}
-          disabled={identityLocked || !projectEditable}
+          disabled={!projectEditable}
           aria-label={t("projects.settings.name")}
           class="field w-44 min-w-0 px-2.5 text-left font-medium text-foreground disabled:opacity-100 max-[480px]:w-full"
           onpointerdown={moveTextInputCaretToPointer}
@@ -115,7 +113,6 @@
         label={t("projects.settings.group")}
         value={projectListKey(projectGroupDraft)}
         options={projectGroupOptions}
-        disabled={identityLocked}
         onChange={chooseGroup}
         class="w-44"
       />

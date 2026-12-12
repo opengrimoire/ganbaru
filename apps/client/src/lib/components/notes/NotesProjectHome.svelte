@@ -1,5 +1,7 @@
 <script lang="ts">
   import MobileSidebarPanel from "$lib/components/mobile/MobileSidebarPanel.svelte";
+  import ProjectCreatePrompt from "$lib/components/projects/ProjectCreatePrompt.svelte";
+  import { useProjects } from "$lib/stores/projects.svelte";
   import SearchField from "$lib/components/ui/SearchField.svelte";
   import { onMount, tick } from "svelte";
   import ChevronsLeft from "@lucide/svelte/icons/chevrons-left";
@@ -135,6 +137,7 @@
   }
 
   const notes = useNotesWorkspace();
+  const projects = useProjects();
   const preferences = getPreferences();
   const tabs = getWorkspaceTabs();
   /** The docked explorer opens pages in new tabs; the phone panel leaves the gesture out. */
@@ -1430,6 +1433,10 @@
     {#if notes.loaded && treeItems.length === 0 && (mobileLayout || !workingMarkdownHasMatches) && search.trim()}
       <div class="px-1 py-2 text-[0.8rem] text-muted-foreground">
         {t("notes.noSearchResults")}
+      </div>
+    {:else if mobileLayout && projects.loaded && projects.projects.length === 0}
+      <div class="flex min-h-48 flex-col items-center justify-center px-4 py-8">
+        <ProjectCreatePrompt mobileLayout />
       </div>
     {:else if mobileLayout && notes.loaded && treeItems.length === 0}
       <div class="flex min-h-48 flex-col items-center justify-center gap-3 px-4 py-8 text-center">

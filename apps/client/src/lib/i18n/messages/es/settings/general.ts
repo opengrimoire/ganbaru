@@ -91,7 +91,6 @@ export const general = {
   projectsGroups: {
     heading: "Grupos",
     empty: "No hay grupos",
-    builtIn: "Grupo integrado",
     projectCount: (count: number) => `${count} ${count === 1 ? "proyecto" : "proyectos"}`,
     renameGroup: (name: string) => `Renombrar ${name}`,
   },

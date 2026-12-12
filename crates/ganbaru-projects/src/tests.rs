@@ -152,7 +152,6 @@ mod project_lifecycle;
 mod project_working_folders;
 mod relationships;
 mod reorder;
-mod routine;
 mod structure;
 mod sync_keys;
 mod task_bulk;

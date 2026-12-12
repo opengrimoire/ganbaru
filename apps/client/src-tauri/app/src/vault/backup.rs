@@ -1481,15 +1481,18 @@ mod tests {
             .connect_path(database_path(&source))
             .await
             .unwrap();
+        ganbaru_db::test_support::insert_test_project(&source_pool, "project-learning", "Learning")
+            .await
+            .unwrap();
         for statement in [
             "INSERT INTO calendar_events (id, title, start_time, end_time) VALUES ('snapshot-calendar', 'Portable calendar', '2026-09-14T09:00:00Z', '2026-09-14T10:00:00Z')",
             "INSERT INTO calendar_event_alarms (id, event_id, trigger_value) VALUES ('snapshot-alarm', 'snapshot-calendar', '-PT10M')",
             "INSERT INTO calendar_event_pomodoro_configs (event_id, rhythm_kind, rhythm_source, preset_key) VALUES ('snapshot-calendar', 'count', 'preset', 'balanced')",
             "INSERT INTO pomodoro_runs (id, event_id, original_event_id, event_date, planned_start, planned_end, started_at, ended_at, end_reason, rhythm_kind, rhythm_source, preset_key, last_heartbeat) VALUES ('snapshot-run', 'snapshot-calendar', 'snapshot-calendar', '2026-09-14', '2026-09-14T09:00:00Z', '2026-09-14T10:00:00Z', '2026-09-14T09:00:00Z', '2026-09-14T09:45:00Z', 'completed', 'count', 'preset', 'balanced', '2026-09-14T09:45:00Z')",
-            "INSERT INTO project_tasks (id, project_id, section_id, status_id, title, section_order_key, status_order_key) VALUES ('snapshot-task', 'project-routine-learning', 'section-routine-learning-general', 'status-routine-learning-todo', 'Portable project task', 'a1', 'a1')",
+            "INSERT INTO project_tasks (id, project_id, section_id, status_id, title, section_order_key, status_order_key) VALUES ('snapshot-task', 'project-learning', 'section-project-learning', 'status-project-learning-todo', 'Portable project task', 'a1', 'a1')",
             "INSERT INTO notes_pages (id, parent_type, title) VALUES ('snapshot-note', 'workspace', 'Portable note')",
-            "INSERT INTO chat_conversations (id, project_id, conversation_kind, last_activity_at, created_at, updated_at) VALUES ('snapshot-conversation', 'project-routine-learning', 'channel', '2026-09-14T09:00:00Z', '2026-09-14T09:00:00Z', '2026-09-14T09:00:00Z')",
-            "INSERT INTO chat_channels (id, project_id, conversation_id, name, created_at, updated_at) VALUES ('snapshot-channel', 'project-routine-learning', 'snapshot-conversation', 'Portable chat', '2026-09-14T09:00:00Z', '2026-09-14T09:00:00Z')",
+            "INSERT INTO chat_conversations (id, project_id, conversation_kind, last_activity_at, created_at, updated_at) VALUES ('snapshot-conversation', 'project-learning', 'channel', '2026-09-14T09:00:00Z', '2026-09-14T09:00:00Z', '2026-09-14T09:00:00Z')",
+            "INSERT INTO chat_channels (id, project_id, conversation_id, name, created_at, updated_at) VALUES ('snapshot-channel', 'project-learning', 'snapshot-conversation', 'Portable chat', '2026-09-14T09:00:00Z', '2026-09-14T09:00:00Z')",
             "INSERT INTO quick_notes (id, title, body_plain_text, order_key) VALUES ('snapshot-quick-note', 'Portable quick note', 'Portable quick-note body', 'a0')",
             "INSERT INTO themes (id, display_name, blend_canvas, seed_blend_canvas, derivation_engine_version, created_at_ms, updated_at_ms, icon_label, seed_icon_label) VALUES ('snapshot-theme', 'Portable theme', '{}', '{}', 1, 1, 1, 'dark', 'dark')",
             "INSERT INTO distractions_usage_samples (id, source_type, source_key, display_name, started_at_ms, elapsed_seconds, local_date, created_at_ms) VALUES ('snapshot-usage', 'mobile-app', 'app.example', 'Portable usage', 1, 45, '2026-09-14', 1)",
@@ -1515,7 +1518,7 @@ mod tests {
             ),
             ("assets/project-icons/icon.txt", b"project icon".as_slice()),
             (
-                "projects/project-routine-learning/brief.md",
+                "projects/project-learning/brief.md",
                 b"project document".as_slice(),
             ),
         ];

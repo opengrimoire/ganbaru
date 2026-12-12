@@ -22,7 +22,6 @@ import {
   DEFAULT_FOCUS_IDLE_THRESHOLD_MINUTES,
   type FocusIdleThresholdMinutes,
 } from "$lib/stores/preference-options";
-import { projectHasLockedSystemIdentity } from "$lib/projects/system-defaults";
 
 /** `group_unavailable` means the chosen group disappeared; no group at all is a valid choice. */
 export type ProjectDraftError =
@@ -120,9 +119,8 @@ export function projectDraftDirty(
   project: Project,
   draft: ProjectDraft,
 ): boolean {
-  const identityDirty = !projectHasLockedSystemIdentity(project)
-    && (draft.name !== project.name || draft.groupId !== project.groupId);
-  return identityDirty
+  return draft.name !== project.name
+    || draft.groupId !== project.groupId
     || draft.icon !== project.icon
     || draft.status !== draft.openedStatus
     || draft.color !== project.color
@@ -148,9 +146,8 @@ export function projectLifecycleChangeFromDraft(projectId: string, draft: Projec
 export function projectUpdateFromDraft(
   input: ProjectDraftUpdateInput,
 ): ProjectDraftResult<ProjectUpdate> {
-  const identityLocked = projectHasLockedSystemIdentity(input.project);
-  const name = identityLocked ? input.project.name : input.draft.name.trim();
-  const groupId = identityLocked ? input.project.groupId : input.draft.groupId;
+  const name = input.draft.name.trim();
+  const groupId = input.draft.groupId;
   if (!name) return { ok: false, error: "name_required" };
   if (groupId !== null && !input.visibleGroupIds.has(groupId)) return { ok: false, error: "group_unavailable" };
   const duration = projectSettingsProjectDurationFromDraft(input.draft);

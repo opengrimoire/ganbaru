@@ -465,17 +465,6 @@ describe("project identity and lifecycle actions", () => {
     expect(updateProject).not.toHaveBeenCalled();
   });
 
-  it("keeps the name and group of built-in projects but lets their lifecycle change", async () => {
-    const sleep = project({ id: "project-routine-sleep", name: "Sleep" });
-    const { actions } = setup([sleep]);
-    await expect(actions.renameProject(sleep, "Nap")).rejects.toThrow("keeps its name and group");
-    await expect(actions.moveProjectToGroup(sleep, "home")).rejects.toThrow("keeps its name and group");
-    expect(updateProject).not.toHaveBeenCalled();
-    await actions.setProjectStatus(sleep, "hidden");
-    expect(setProjectLifecycle).toHaveBeenCalledExactlyOnceWith({ projectId: "project-routine-sleep", expected: "active", next: "hidden" });
-    expect(updateProject).not.toHaveBeenCalled();
-  });
-
   it("moves a project lifecycle from the status the caller read", async () => {
     const launch = project({ status: "hidden" });
     const { actions, readSnapshot } = setup([launch]);

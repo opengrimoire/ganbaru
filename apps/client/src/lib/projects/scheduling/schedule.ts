@@ -6,7 +6,6 @@ import {
   type ProjectGlobalIdleDefaults,
 } from "$lib/projects/default-pomodoro";
 import type { Project } from "$lib/projects/types";
-import { effectiveProjectDefaultEventName } from "$lib/projects/system-defaults";
 
 export interface ProjectScheduleStart {
   date: string;
@@ -113,7 +112,7 @@ export function projectCalendarCreateDefaults(
     if (nextWindow) end = nextWindow.end;
   }
   return {
-    title: effectiveProjectDefaultEventName(project) ?? "",
+    title: project.defaultEventName ?? "",
     start,
     end,
     allDay: allDay || undefined,

@@ -201,7 +201,7 @@
   /** The planned event's breaks while it has its rail to itself. */
   const PLANNED_BREAKS = inDay(FILM_PLANNED_RAIL.breaks);
 
-  /** Palette slots, so the drawing follows the active theme's event colors. Meals take the Eating routine's color. */
+  /** Palette slots, so the drawing follows the active theme's event colors. */
   const BLUE = 18;
   const PURPLE = 22;
   const CYAN = 16;

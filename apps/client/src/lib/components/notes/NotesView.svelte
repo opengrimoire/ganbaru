@@ -36,6 +36,7 @@
   import NotesEditor from "./NotesEditor.svelte";
   import NotesDatabasePage from "$lib/components/notes/database/NotesDatabasePage.svelte";
   import NotesLoadingSkeleton from "./NotesLoadingSkeleton.svelte";
+  import ProjectCreatePrompt from "$lib/components/projects/ProjectCreatePrompt.svelte";
   import NotesProjectEmptyState from "./NotesProjectEmptyState.svelte";
   import NotesProjectHome from "./NotesProjectHome.svelte";
   import NotesProjectSettingsPanel from "$lib/components/notes/NotesProjectSettingsPanel.svelte";
@@ -164,6 +165,13 @@
     && selectedProjectId !== null
     && notes.workspaceProjectId === selectedProjectId
     && notesPagesForProject(notes.navigationPages, selectedProjectId).length === 0,
+  );
+  const showNoProjectState = $derived(
+    !mobileLayout
+    && projects.loaded
+    && projects.projects.length === 0
+    && activeSurfaceKind === "home"
+    && !hasContextualSelection,
   );
   const projectHistoryLoadState = $derived(optionalLoadStates["project-history"] ?? null);
   const confirmDialogLoadState = $derived(optionalLoadStates["confirm-dialog"] ?? null);
@@ -865,6 +873,10 @@
             {:else}
               <Loading layout="fill" label={activeSurfaceKind === "archive" ? t("notes.loadingArchive") : t("notes.loadingTrash")} class="min-w-0 flex-1" />
             {/if}
+          {:else if showNoProjectState}
+            <div class="flex min-h-0 min-w-0 flex-1 items-center justify-center overflow-y-auto p-4">
+              <ProjectCreatePrompt />
+            </div>
           {:else if showEmptyProjectState}
             <NotesProjectEmptyState onCreate={createPage} />
           {:else}

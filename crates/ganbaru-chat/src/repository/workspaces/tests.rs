@@ -150,18 +150,13 @@ async fn list_workspaces_skips_a_row_that_does_not_parse() {
 async fn create_workspace_refuses_a_managed_folder_id() {
     let pool = migrated_pool().await;
     insert_project_with_external_folder(&pool).await;
-    for reserved in [
-        "working-folder:project-other",
-        "working-folder-routine-other",
-    ] {
-        let request = CreateProjectWorkingFolderRequest {
-            id: ProjectWorkingFolderId::new(reserved.to_string()).unwrap(),
-            project_id: "project-removal".to_string(),
-            display_name: "Repository".to_string(),
-        };
-        let error = create_workspace(&pool, &request, &now()).await.unwrap_err();
-        assert_eq!(error.code, ChatErrorCode::Validation, "{reserved}");
-    }
+    let request = CreateProjectWorkingFolderRequest {
+        id: ProjectWorkingFolderId::new("working-folder:project-other".to_string()).unwrap(),
+        project_id: "project-removal".to_string(),
+        display_name: "Repository".to_string(),
+    };
+    let error = create_workspace(&pool, &request, &now()).await.unwrap_err();
+    assert_eq!(error.code, ChatErrorCode::Validation);
 
     let request = CreateProjectWorkingFolderRequest {
         id: ProjectWorkingFolderId::new(

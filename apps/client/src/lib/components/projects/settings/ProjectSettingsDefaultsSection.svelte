@@ -53,7 +53,6 @@
     pomodoroPresetLabel,
     projectColorDraft = $bindable<EventColor | undefined>(),
     projectDefaultEventNameDraft = $bindable<string>(),
-    projectDefaultEventNamePlaceholder,
     projectEventTimeModeDraft = $bindable<ProjectDefaultEventTimeMode>(),
     projectDurationDraft = $bindable<string>(),
     projectPomodoroModeDraft = $bindable<ProjectDefaultPomodoroMode>(),
@@ -81,7 +80,6 @@
     pomodoroPresetLabel: (preset: PomodoroPresetKey) => string;
     projectColorDraft: EventColor | undefined;
     projectDefaultEventNameDraft: string;
-    projectDefaultEventNamePlaceholder?: string;
     projectEventTimeModeDraft: ProjectDefaultEventTimeMode;
     projectDurationDraft: string;
     projectPomodoroModeDraft: ProjectDefaultPomodoroMode;
@@ -479,7 +477,7 @@
       <span class="min-w-0 flex-1 text-[0.866667rem] text-foreground">{t("projects.settings.defaultEventName")}</span>
       <input
         bind:value={projectDefaultEventNameDraft}
-        placeholder={projectDefaultEventNamePlaceholder ?? t("common.none")}
+        placeholder={t("common.none")}
         aria-label={t("projects.settings.defaultEventName")}
         class="field w-44 min-w-0 px-2.5 text-left font-medium text-foreground max-[480px]:w-full"
         onpointerdown={moveTextInputCaretToPointer}

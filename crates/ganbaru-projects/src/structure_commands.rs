@@ -18,7 +18,6 @@ use super::mutations::{
 };
 use super::order::{OrderGroup, OrderPlacement};
 use super::placement::{PROJECT_ROW_SELECT, materialize_missing, project_order};
-use super::routine::ROUTINE_GROUP_ID;
 use super::task_completion::move_status_task_completion;
 use super::validation::{
     require_non_empty, validate_group_create, validate_group_update, validate_optional_group_id,
@@ -99,18 +98,13 @@ pub async fn create_group(
     group_mutation(pool, &group.id).await
 }
 
-/// Updates a group. The built-in Routine group keeps its name; an icon file under `vault_root` is sized.
+/// Updates a group; an icon file under `vault_root` is sized.
 pub async fn update_group(
     pool: &SqlitePool,
     vault_root: &Path,
     group: ProjectGroupUpdate,
 ) -> Result<ProjectsMutationRows, String> {
     validate_group_update(&group)?;
-    let group_name = if group.id == ROUTINE_GROUP_ID {
-        "Routine"
-    } else {
-        group.name.trim()
-    };
     let icon_byte_size = required_icon_byte_size(vault_root, &group.icon)?;
     let mut tx = pool
         .begin()
@@ -126,7 +120,7 @@ pub async fn update_group(
              updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
          WHERE id = ?",
     )
-    .bind(group_name)
+    .bind(group.name.trim())
     .bind(group.icon.trim())
     .bind(icon_byte_size)
     .bind(group.color)
@@ -153,9 +147,6 @@ pub async fn delete_group(
 ) -> Result<ProjectsMutationRows, String> {
     let group_id = group_id.trim();
     require_non_empty(group_id, "group_id")?;
-    if group_id == ROUTINE_GROUP_ID {
-        return Err("built-in Routine group cannot be deleted".to_string());
-    }
     let mut tx = pool
         .begin_with("BEGIN IMMEDIATE")
         .await

@@ -91,13 +91,8 @@ import type {
   ProjectViewCreate,
 } from "$lib/projects/types";
 import { isProjectViewType } from "$lib/projects/views";
-import { translate } from "$lib/i18n/translator.svelte";
 import { PROJECT_CUSTOM_FIELD_TYPES } from "$lib/projects/types";
 import { withLocalizedProjectsRefusal } from "$lib/projects/refusals";
-import {
-  systemProjectGroupName,
-  systemProjectName,
-} from "$lib/projects/system-defaults";
 
 interface ProjectGroupRow {
   id: string;
@@ -510,12 +505,9 @@ function mapFocusIdleThresholdMinutes(value: number): FocusIdleThresholdMinutes 
 }
 
 function mapGroup(row: ProjectGroupRow): ProjectGroup {
-  const storedName = row.name;
   return {
     id: row.id,
-    get name() {
-      return systemProjectGroupName(row.id, storedName, translate);
-    },
+    name: row.name,
     icon: row.icon,
     color: optionalNumber(row.color),
     orderKey: row.order_key,
@@ -526,13 +518,10 @@ function mapGroup(row: ProjectGroupRow): ProjectGroup {
 }
 
 function mapProject(row: ProjectRow): Project {
-  const storedName = row.name;
   return {
     id: row.id,
     groupId: row.group_id,
-    get name() {
-      return systemProjectName(row.id, storedName, translate);
-    },
+    name: row.name,
     icon: row.icon,
     color: optionalNumber(row.color),
     orderKey: row.order_key,
@@ -1092,7 +1081,7 @@ export async function updateProjectGroup(group: ProjectGroupUpdate): Promise<Pro
 
 /**
  * Delete a project with its tasks, structure, working folders, and Chat history; its Notes pages and Calendar events
- * stay without a project. Built-in Routine projects are refused.
+ * stay without a project.
  */
 export async function deleteProject(projectId: string): Promise<ProjectMutation> {
   const dbUrl = await ensureDbUrl();

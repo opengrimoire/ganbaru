@@ -10,7 +10,6 @@ use super::models::{
 use super::mutations::{
     normalized_optional_identifier, normalized_optional_text, project_mutation,
 };
-use super::routine::{ROUTINE_GROUP_ID, built_in_routine_project};
 use super::validation::{
     require_non_empty, validate_enum, validate_project_create, validate_project_update,
 };
@@ -158,9 +157,8 @@ pub async fn create_project(
     Ok(mutation)
 }
 
-/// Updates a project. Built-in Routine projects keep their group, name, and place. A project moved to another group
-/// goes to the end of that group unless a placement names a sibling there; icon files under `vault_root` are sized.
-/// The managed working folder keeps its name when the project is renamed.
+/// Updates a project. A project moved to another group goes to the end of that group unless a placement names a
+/// sibling there; icon files under `vault_root` are sized. The managed working folder keeps its name when the project is renamed.
 ///
 /// # Errors
 ///
@@ -173,14 +171,8 @@ pub async fn update_project(
     project: ProjectUpdate,
 ) -> Result<ProjectsMutationRows, String> {
     validate_project_update(&project)?;
-    let built_in = built_in_routine_project(&project.id);
-    let group_id = match built_in {
-        Some(_) => Some(ROUTINE_GROUP_ID),
-        None => project.group_id.as_deref(),
-    };
-    let name = built_in
-        .map(|default| default.name)
-        .unwrap_or_else(|| project.name.trim());
+    let group_id = project.group_id.as_deref();
+    let name = project.name.trim();
     let icon_byte_size = required_icon_byte_size(vault_root, &project.icon)?;
     let mut transaction = pool
         .begin_with("BEGIN IMMEDIATE")
@@ -203,7 +195,6 @@ pub async fn update_project(
         require_free_project_name(&mut transaction, group_id, &project.id, name).await?;
     }
     let placement = match (&project.placement, same_group) {
-        _ if built_in.is_some() => None,
         (Some(placement), _) => Some(placement.clone()),
         (None, true) => None,
         (None, false) => Some(OrderPlacement::End),
@@ -355,16 +346,13 @@ pub async fn update_notes_settings(
 ///
 /// # Errors
 ///
-/// Refuses the built-in Routine projects and reports a project that does not exist.
+/// Reports a project that does not exist.
 pub async fn delete_project(
     pool: &SqlitePool,
     project_id: String,
 ) -> Result<ProjectsMutationRows, String> {
     let project_id = project_id.trim();
     require_non_empty(project_id, "project_id")?;
-    if built_in_routine_project(project_id).is_some() {
-        return Err("built-in Routine projects cannot be deleted".to_string());
-    }
     let mut tx = pool
         .begin()
         .await

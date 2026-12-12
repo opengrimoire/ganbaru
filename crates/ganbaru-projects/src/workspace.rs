@@ -6,7 +6,7 @@ use super::models::*;
 pub use super::task_views::{load_task_detail, load_task_view};
 use super::views::load_all_views;
 
-/// Loads the workspace. Loads are read-only: commands protect the built-in Routine rows, and no load repairs them.
+/// Loads the workspace without changing it.
 pub async fn load_workspace(
     pool: &SqlitePool,
     preferred_project_id: Option<&str>,

@@ -1709,8 +1709,8 @@ async fn assert_item_keeps_created_at(
 
 #[test]
 fn create_covering_an_immutable_version_keeps_it() {
-    const FIRST_PROJECT: &str = "project-routine-learning";
-    const OTHER_PROJECT: &str = "project-routine-reading";
+    const FIRST_PROJECT: &str = "project-learning";
+    const OTHER_PROJECT: &str = "project-reading";
     const CONVERSATION: &str = "conversation:design";
     const CREATED_AT: &str = "2027-01-01T00:00:00.000Z";
     const FORGED_CREATED_AT: &str = "2026-12-01T00:00:00.000Z";
@@ -1718,6 +1718,11 @@ fn create_covering_an_immutable_version_keeps_it() {
     block_on(async {
         let mut replicas = replicas(3).await;
         for replica in &mut replicas {
+            for (id, name) in [(FIRST_PROJECT, "Learning"), (OTHER_PROJECT, "Reading")] {
+                replica
+                    .exec(&ganbaru_db::test_support::test_project_sql(id, name))
+                    .await;
+            }
             let now = replica.now_ms;
             replica
                 .engine

@@ -1,5 +1,6 @@
 use super::helpers::{
-    insert_default_channel, load_project_chat_graph, migrated_memory_pool, unseeded_memory_pool,
+    insert_default_channel, insert_learning_project, load_project_chat_graph, migrated_memory_pool,
+    unseeded_memory_pool,
 };
 use sqlx::{AssertSqlSafe, Row};
 
@@ -75,41 +76,19 @@ async fn insert_thread(
 }
 
 #[test]
-fn built_in_projects_have_one_protected_managed_working_folder() {
+fn the_managed_working_folder_of_a_project_is_protected() {
     super::block_on(async {
         let pool = migrated_memory_pool().await;
-        let projects: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM projects")
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-        let managed: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM project_working_folders WHERE kind = 'managed' AND archived_at IS NULL",
-        )
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-        assert_eq!(managed, projects);
-        let invalid_paths: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM project_working_folders AS folders
-             LEFT JOIN project_managed_folder_locations AS locations
-                 ON locations.working_folder_id = folders.id
-             WHERE folders.kind = 'managed'
-               AND (locations.folder_name IS NULL
-                    OR folders.managed_relative_path != ('projects/' || locations.folder_name))",
-        )
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-        assert_eq!(invalid_paths, 0);
+        insert_learning_project(&pool).await;
         let archive = sqlx::query(
-            "UPDATE project_working_folders SET archived_at = ? WHERE id = 'working-folder-routine-learning'",
+            "UPDATE project_working_folders SET archived_at = ? WHERE id = 'working-folder:project-learning'",
         )
         .bind(NOW)
         .execute(&pool)
         .await;
         assert!(archive.is_err());
         let delete = sqlx::query(
-            "DELETE FROM project_working_folders WHERE id = 'working-folder-routine-learning'",
+            "DELETE FROM project_working_folders WHERE id = 'working-folder:project-learning'",
         )
         .execute(&pool)
         .await;
@@ -389,20 +368,9 @@ fn schema_creates_chat_tables_indexes_and_no_device_paths() {
 }
 
 #[test]
-fn fresh_vaults_seed_primary_folders_but_no_chat_conversations_or_pending_keys() {
+fn fresh_vaults_seed_no_chat_conversations_or_pending_keys() {
     super::block_on(async {
         let pool = migrated_memory_pool().await;
-        let projects: i64 = sqlx::query_scalar("SELECT count(*) FROM projects")
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-        let primary_folders: i64 =
-            sqlx::query_scalar("SELECT count(*) FROM project_primary_working_folders")
-                .fetch_one(&pool)
-                .await
-                .unwrap();
-        assert!(projects > 0);
-        assert_eq!(primary_folders, projects);
         // Default channels are created on demand with derived ids, so a fresh vault holds no
         // conversation rows whose random ids would duplicate across devices.
         for table in [
@@ -1187,9 +1155,10 @@ fn chat_workspace_schema_records_forks_worktrees_reviews_and_cleanup_failures() 
 fn chat_draft_schema_supports_plain_text_and_validates_rich_content() {
     super::block_on(async {
         let pool = migrated_memory_pool().await;
+        insert_learning_project(&pool).await;
         sqlx::query(
             "INSERT INTO chat_drafts (id, working_folder_id, text, updated_at)
-             VALUES ('draft-1', 'working-folder-routine-learning', 'Keep this', ?)",
+             VALUES ('draft-1', 'working-folder:project-learning', 'Keep this', ?)",
         )
         .bind(NOW)
         .execute(&pool)
@@ -2406,7 +2375,7 @@ fn terminal_layouts_are_keyed_by_channel_and_folder_and_follow_both() {
     super::block_on(async {
         let pool = migrated_memory_pool().await;
         let (_, channel_id) = insert_default_channel(&pool).await;
-        insert_working_folder(&pool, "folder-docs", "project-routine-learning").await;
+        insert_working_folder(&pool, "folder-docs", "project-learning").await;
         let insert = |folder: &'static str| {
             sqlx::query(
                 "INSERT INTO chat_terminal_layouts (channel_id, working_folder_id, updated_at)
@@ -2416,7 +2385,7 @@ fn terminal_layouts_are_keyed_by_channel_and_folder_and_follow_both() {
             .bind(folder)
             .bind(NOW)
         };
-        insert("working-folder-routine-learning")
+        insert("working-folder:project-learning")
             .execute(&pool)
             .await
             .unwrap();

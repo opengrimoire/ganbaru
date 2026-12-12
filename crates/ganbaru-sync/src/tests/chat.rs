@@ -62,7 +62,7 @@ const POLICY_ROUNDS: usize = 4;
 const LATER_MS: u64 = 60_000;
 
 /// Replicas that each seeded their existing rows at vault open, as the app does, with operations
-/// exchanged, so the local owner, vault agent settings, and routine projects are published
+/// exchanged, so the local owner, vault agent settings, and [`PROJECT`] are published
 /// everywhere. Built once per count and copied, since converging the seeded rows dominates every
 /// Chat test.
 async fn replicas(count: usize) -> Vec<Replica> {
@@ -71,6 +71,11 @@ async fn replicas(count: usize) -> Vec<Replica> {
         for index in 0..count {
             let mut replica = Replica::new(index, SALT).await;
             seed_owner(&mut replica).await;
+            replica
+                .exec(&ganbaru_db::test_support::test_project_sql(
+                    PROJECT, "Learning",
+                ))
+                .await;
             let now = replica.now_ms;
             replica
                 .engine
@@ -896,8 +901,8 @@ pub(super) async fn seed_owner(replica: &mut Replica) {
         .await;
 }
 
-const PROJECT: &str = "project-routine-learning";
-const FOLDER: &str = "working-folder-routine-learning";
+const PROJECT: &str = "project-learning";
+const FOLDER: &str = "working-folder:project-learning";
 const CONVERSATION: &str = "conversation:design";
 pub(super) const CHANNEL: &str = "channel:design";
 
@@ -1025,7 +1030,7 @@ impl Scope {
             Self::App => ("chat_agent_app_settings", "id = 'vault'"),
             Self::Project => (
                 "chat_project_agent_settings",
-                "project_id = 'project-routine-learning'",
+                "project_id = 'project-learning'",
             ),
             Self::Channel => ("chat_channels", "id = 'channel:design'"),
         }

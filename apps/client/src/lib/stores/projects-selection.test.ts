@@ -103,4 +103,23 @@ describe("Projects selection", () => {
     notifyProjectsSyncChanged();
     await vi.waitFor(() => expect(projects.loadError).toBeNull());
   });
+
+  it("clears every pane's selection once the reloaded workspace holds no projects", async () => {
+    const { getProjects, getProjectsStore } = await import("./projects.svelte");
+    const primary = getProjects();
+    const secondary = getProjectsStore("secondary");
+    await primary.ensureLoaded();
+    expect(primary.selectedProjectId).not.toBeNull();
+    expect(secondary.selectedProjectId).not.toBeNull();
+
+    const empty = workspace("project-1").snapshot;
+    vi.mocked(refreshProjectsWorkspace).mockResolvedValue({
+      resolvedProjectId: null,
+      snapshot: { ...empty, projects: [] },
+    });
+    notifyProjectsSyncChanged();
+
+    await vi.waitFor(() => expect(primary.selectedProjectId).toBeNull());
+    expect(secondary.selectedProjectId).toBeNull();
+  });
 });

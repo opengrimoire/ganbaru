@@ -650,8 +650,6 @@
           {/if}
       {:else}
         <ProjectEmptyState
-          {selectedProjectId}
-          bind:showInactiveProjects={projects.showInactiveProjects}
           {mobileLayout}
           onProjectSelected={handleProjectSelected}
         />

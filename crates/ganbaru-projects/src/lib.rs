@@ -31,7 +31,6 @@ pub mod project_commands;
 pub mod recovery;
 pub mod relationship_commands;
 pub mod reorder;
-mod routine;
 pub mod scheduling;
 pub mod shared_writes;
 pub mod shells;
@@ -52,10 +51,6 @@ pub mod workspace;
 pub use models::*;
 pub use number::{FixedPointNumber, NUMBER_DECIMAL_PLACES};
 pub use order::OrderPlacement;
-#[cfg(test)]
-use routine::BUILT_IN_ROUTINE_PROJECTS;
-#[cfg(test)]
-use routine::ROUTINE_GROUP_ID;
 pub use space::{adopt_unattributed_activity, carry_agents_into_space, forget_event_activity};
 #[cfg(test)]
 use task_views::{load_task_detail, load_task_view};

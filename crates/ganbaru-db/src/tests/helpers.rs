@@ -85,19 +85,27 @@ pub(super) async fn load_project_chat_graph(pool: &SqlitePool) {
         .unwrap();
 }
 
-/// Creates the default channel of `project-routine-learning` with its owner membership, as
-/// Chat does on first use, since fresh vaults seed no conversations. Returns the conversation
+/// Creates the project `project-learning` with its managed working folder.
+pub(super) async fn insert_learning_project(pool: &SqlitePool) {
+    crate::test_support::insert_test_project(pool, "project-learning", "Learning")
+        .await
+        .unwrap();
+}
+
+/// Creates `project-learning` and its default channel with its owner membership, as Chat does on
+/// first use. Returns the conversation
 /// and channel ids.
 pub(super) async fn insert_default_channel(pool: &SqlitePool) -> (String, String) {
+    insert_learning_project(pool).await;
     sqlx::raw_sql(
         "INSERT INTO chat_conversations
             (id, project_id, conversation_kind, last_activity_at, created_at, updated_at)
-         VALUES ('conversation-default-learning', 'project-routine-learning', 'channel',
+         VALUES ('conversation-default-learning', 'project-learning', 'channel',
                  '2026-10-23T00:00:00.000Z', '2026-10-23T00:00:00.000Z',
                  '2026-10-23T00:00:00.000Z');
          INSERT INTO chat_channels
             (id, project_id, conversation_id, name, is_default, created_at, updated_at)
-         VALUES ('channel-default-learning', 'project-routine-learning',
+         VALUES ('channel-default-learning', 'project-learning',
                  'conversation-default-learning', 'general', 1, '2026-10-23T00:00:00.000Z',
                  '2026-10-23T00:00:00.000Z');
          INSERT INTO chat_conversation_memberships

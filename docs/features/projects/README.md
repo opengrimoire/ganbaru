@@ -39,11 +39,9 @@ Groups organize projects, and a project may also stand outside every group. Sett
 | Guided planning and generated reports | Planned |
 | Work-environment and anti-distraction defaults | Planned |
 
-## Routine group
+## First project
 
-The built-in Routine group holds a fixed set of life-maintenance projects (such as Learning, Reading, Exercise, Chores, and Sleep). The group cannot be deleted or renamed, and built-in Routine projects cannot be deleted and keep their names, group, and order. A fresh vault receives them once; a missing built-in project is not recreated when the workspace loads, so a deletion made on another device stays deleted. Otherwise they are ordinary projects for tasks, views, scheduling, Notes, and Music defaults; their protected identity grants no broader access or special task semantics.
-
-Rationale: Calendar, Pomodoro, and Music need stable everyday categories that exist in every vault without setup.
+A fresh vault holds no groups and no projects. Projects, Notes, and Chat offer to create the first project in place, outside every group, instead of showing an empty workspace, and Calendar and Focus work without one.
 
 ## Project names
 

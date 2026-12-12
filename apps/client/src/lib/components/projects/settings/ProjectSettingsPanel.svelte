@@ -63,7 +63,6 @@
   import ProjectSettingsAgentsSection from "./ProjectSettingsAgentsSection.svelte";
   import ProjectSettingsMembersSection from "./ProjectSettingsMembersSection.svelte";
   import ProjectSettingsWorkingFoldersSection from "$lib/components/projects/settings/ProjectSettingsWorkingFoldersSection.svelte";
-  import { projectHasLockedSystemIdentity } from "$lib/projects/system-defaults";
   import { projectListKey, UNGROUPED_PROJECT_LIST_KEY } from "$lib/projects/lists";
   import type { ProjectListOption } from "./ProjectSettingsIdentitySection.svelte";
   import ProjectSettingsPanelShell from "./ProjectSettingsPanelShell.svelte";
@@ -159,9 +158,6 @@
   /** Experimental presets stay listed while the saved project uses one, so its choice remains selectable. */
   const pomodoroOptions = $derived(
     pomodoroPresetChoices(preferences.focusAdaptivePresetEnabled, selectedProject?.defaultPomodoroPresetKey),
-  );
-  const selectedProjectIdentityLocked = $derived(
-    selectedProject ? projectHasLockedSystemIdentity(selectedProject) : false,
   );
   const visibleProjectGroups = $derived.by(() => projects.visibleGroups());
   const statuses = $derived(structure.statuses);
@@ -265,11 +261,6 @@
     ) {
       loadDraft(selectedProject);
     }
-  });
-
-  $effect(() => {
-    if (!selectedProject || !selectedProjectIdentityLocked) return;
-    session.synchronizeLockedIdentity(selectedProject);
   });
 
   /** Reports the unsaved state without tracking what the parent reads while handling it, so its own state cannot loop back here. */
@@ -901,7 +892,6 @@
             bind:projectIconDraft={sessionState.projectDraft.icon}
             {projectGroupOptions}
             {lifecycleOptions}
-            identityLocked={selectedProjectIdentityLocked}
             projectEditable={settingsAccess.structure}
             {setLifecycleStatus}
           />
@@ -934,7 +924,6 @@
             theme={theme.current}
             {pomodoroOptions}
             {pomodoroPresetLabel}
-            projectDefaultEventNamePlaceholder={selectedProjectIdentityLocked ? selectedProject.name : undefined}
             bind:projectColorDraft={sessionState.projectDraft.color}
             bind:projectDefaultEventNameDraft={sessionState.projectDraft.defaultEventName}
             bind:projectEventTimeModeDraft={sessionState.projectDraft.defaultEventTimeMode}

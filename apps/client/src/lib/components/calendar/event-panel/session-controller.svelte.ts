@@ -13,7 +13,6 @@ import type {
 } from "$lib/calendar/types";
 import type { Project } from "$lib/projects/types";
 import type { CalendarTimeFormat } from "$lib/stores/preference-options";
-import { effectiveProjectDefaultEventName } from "$lib/projects/system-defaults";
 import {
   projectDefaultIdleTimeoutMinutes,
   projectDefaultPomodoroConfig,
@@ -430,7 +429,7 @@ export class EventPanelSessionController {
     }
     this.title = projectDefaultEventTitleForSelection({
       currentTitle: this.title,
-      defaultEventName: effectiveProjectDefaultEventName(selectedProject),
+      defaultEventName: selectedProject.defaultEventName,
     });
     if (nextProjectId !== this.createdProjectId || selectedProject.color !== undefined) {
       this.color = selectedProject.color;

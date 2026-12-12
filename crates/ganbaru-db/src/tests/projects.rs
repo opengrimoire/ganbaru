@@ -223,50 +223,23 @@ fn project_views_allow_merged_hosted_views_and_cascade_their_preferences() {
 }
 
 #[test]
-fn migration_gives_seeded_projects_the_default_views_in_order_key_order() {
-    super::block_on(async {
-        let pool = migrated_memory_pool().await;
-        let rows: Vec<(String, String)> = sqlx::query_as(
-            "SELECT id, view_type FROM project_views
-             WHERE project_id = 'project-routine-learning'
-             ORDER BY order_key, id",
-        )
-        .fetch_all(&pool)
-        .await
-        .unwrap();
-        assert_eq!(
-            rows,
-            [
-                ("view-project-routine-learning-dashboard", "dashboard"),
-                ("view-project-routine-learning-list", "list"),
-                ("view-project-routine-learning-notes", "notes"),
-                ("view-project-routine-learning-chat", "chat"),
-            ]
-            .map(|(id, view_type)| (id.to_string(), view_type.to_string())),
-        );
-    });
-}
-
-#[test]
-fn fresh_vault_plans_the_seeded_learning_project_with_the_balanced_preset() {
+fn a_fresh_vault_holds_no_groups_and_no_projects() {
     super::block_on(async {
         let pool = unseeded_memory_pool().await;
-        let row: (String, Option<String>) = sqlx::query_as(
-            "SELECT default_pomodoro_mode, default_pomodoro_preset_key FROM projects
-             WHERE id = 'project-routine-learning'",
-        )
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-        assert_eq!(row, ("preset".to_string(), Some("balanced".to_string())));
-        let captures: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM sync_capture")
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-        assert_eq!(
-            captures, 0,
-            "an unseeded vault publishes the row when projects are seeded"
-        );
+        for table in [
+            "project_groups",
+            "projects",
+            "collab_placements",
+            "project_working_folders",
+            "chat_execution_environments",
+        ] {
+            let rows: i64 =
+                sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT COUNT(*) FROM {table}")))
+                    .fetch_one(&pool)
+                    .await
+                    .unwrap();
+            assert_eq!(rows, 0, "{table}");
+        }
     });
 }
 

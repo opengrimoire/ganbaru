@@ -116,6 +116,60 @@ pub async fn seed_test_local_person(pool: &SqlitePool) -> Result<(), String> {
     Ok(())
 }
 
+/// SQL that creates an ungrouped project in the shape the app gives a new one, without priorities.
+///
+/// The project `id` gets the section `section-{id}`, the statuses `status-{id}-todo` and `status-{id}-done`, the four
+/// default views, its managed working folder `working-folder:{id}`, and that folder's Chat execution environment.
+/// Neither `id` nor `name` may hold a quote.
+pub fn test_project_sql(id: &str, name: &str) -> String {
+    let at = "'2026-10-23T08:00:00.000Z'";
+    let folder = format!("working-folder:{id}");
+    let folder_key = name.to_lowercase();
+    format!(
+        "INSERT INTO projects (id, name, icon, created_at, updated_at)
+         VALUES ('{id}', '{name}', 'lucide:folder', {at}, {at});
+         INSERT INTO collab_placements (id, group_id, order_key, created_at, updated_at)
+         VALUES ('{id}', NULL, 'c000', {at}, {at});
+         INSERT INTO project_sections (id, project_id, name, order_key, created_at, updated_at)
+         VALUES ('section-{id}', '{id}', 'General', 'c000', {at}, {at});
+         INSERT INTO project_statuses
+            (id, project_id, name, category, terminal, order_key, created_at, updated_at)
+         VALUES ('status-{id}-todo', '{id}', 'To do', 'not_started', 0, 'c000', {at}, {at}),
+                ('status-{id}-done', '{id}', 'Done', 'done', 1, 'c001', {at}, {at});
+         INSERT INTO project_views (id, project_id, view_type, order_key, created_at, updated_at)
+         VALUES ('view-{id}-dashboard', '{id}', 'dashboard', 'c000', {at}, {at}),
+                ('view-{id}-list', '{id}', 'list', 'c001', {at}, {at}),
+                ('view-{id}-notes', '{id}', 'notes', 'c002', {at}, {at}),
+                ('view-{id}-chat', '{id}', 'chat', 'c003', {at}, {at});
+         INSERT INTO project_working_folders
+            (id, project_id, display_name, kind, managed_relative_path, sort_order, created_at,
+             updated_at)
+         VALUES ('{folder}', '{id}', '{name}', 'managed', 'projects/{name}', 0, {at}, {at});
+         INSERT INTO project_managed_folder_locations (working_folder_id, folder_name, folder_key)
+         VALUES ('{folder}', '{name}', '{folder_key}');
+         INSERT INTO project_primary_working_folders
+            (project_id, working_folder_id, revision, created_at, updated_at)
+         VALUES ('{id}', '{folder}', 1, {at}, {at});
+         INSERT INTO chat_execution_environments
+            (id, working_folder_id, kind, display_name, lifecycle_state, created_at, updated_at)
+         VALUES ('current-folder:{folder}', '{folder}', 'current_folder', '{name}',
+                 'available', {at}, {at});"
+    )
+}
+
+/// Creates the project of [`test_project_sql`].
+///
+/// # Errors
+///
+/// Returns an error when a row cannot be written, for example because the project exists.
+pub async fn insert_test_project(pool: &SqlitePool, id: &str, name: &str) -> Result<(), String> {
+    sqlx::raw_sql(sqlx::AssertSqlSafe(test_project_sql(id, name)))
+        .execute(pool)
+        .await
+        .map(|_| ())
+        .map_err(|error| format!("insert test project {id}: {error}"))
+}
+
 /// Writes a copy of the migrated template to the database file at `path`, so opening it
 /// through [`crate::DatabasePoolRegistry`] validates the schema and applies no migrations.
 ///

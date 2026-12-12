@@ -262,33 +262,6 @@ fn renames_and_moves_refuse_a_name_taken_in_the_target_group() {
 }
 
 #[test]
-fn built_in_routine_projects_stay_in_the_routine_group() {
-    block_on(async {
-        let pool = migrated_memory_pool().await;
-        let project = ProjectUpdate {
-            id: "project-routine-learning".to_string(),
-            group_id: None,
-            name: "Learning".to_string(),
-            music_assignments: None,
-            music_assignments_updated_at: None,
-            ..valid_project_update()
-        };
-
-        super::super::project_commands::update_project(&pool, &std::env::temp_dir(), project)
-            .await
-            .unwrap();
-
-        let group_id: Option<String> = sqlx::query_scalar(
-            "SELECT group_id FROM collab_placements WHERE id = 'project-routine-learning'",
-        )
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-        assert_eq!(group_id.as_deref(), Some(ROUTINE_GROUP_ID));
-    });
-}
-
-#[test]
 fn delete_project_removes_what_it_owns_and_unassigns_its_notes_and_events() {
     block_on(async {
         let pool = migrated_memory_pool().await;
@@ -350,28 +323,6 @@ fn delete_project_removes_what_it_owns_and_unassigns_its_notes_and_events() {
                 .err(),
             Some("project not found".to_string())
         );
-    });
-}
-
-#[test]
-fn delete_project_refuses_built_in_routine_projects() {
-    block_on(async {
-        let pool = migrated_memory_pool().await;
-
-        let refused =
-            crate::project_commands::delete_project(&pool, "project-routine-sleep".to_string())
-                .await;
-
-        assert_eq!(
-            refused.err(),
-            Some("built-in Routine projects cannot be deleted".to_string())
-        );
-        let remaining: i64 =
-            sqlx::query_scalar("SELECT COUNT(*) FROM projects WHERE id = 'project-routine-sleep'")
-                .fetch_one(&pool)
-                .await
-                .unwrap();
-        assert_eq!(remaining, 1);
     });
 }
 

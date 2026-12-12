@@ -9,7 +9,6 @@
   import Loading from "$lib/components/ui/Loading.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
-  import { projectHasLockedSystemIdentity } from "$lib/projects/system-defaults";
   import type { Project } from "$lib/projects/types";
   import { useProjects } from "$lib/stores/projects.svelte";
   import { getSharing } from "$lib/stores/sharing.svelte";
@@ -37,7 +36,6 @@
 
   let confirmingDelete = $state(false);
 
-  const deletable = $derived(projectEditable && !projectHasLockedSystemIdentity(project));
   /** The sharing read open for this project, `null` while it shows another item or none. */
   const sharingHere = $derived.by(() => {
     const current = sharing.state;
@@ -54,7 +52,7 @@
 
   function confirmDelete(): void {
     confirmingDelete = false;
-    if (!deletable) return;
+    if (!projectEditable) return;
     void projects.removeProject(project.id).catch((error: unknown) => {
       console.error("Failed to delete a project from its settings", error);
     });
@@ -74,7 +72,7 @@
   }
 </script>
 
-{#if canStop || stopFailure !== null || deletable}
+{#if canStop || stopFailure !== null || projectEditable}
 <section class="flex flex-col gap-0.5" data-project-settings-actions>
   <div class="mb-1.5 h-px bg-border/70" aria-hidden="true"></div>
   {#if canStop}
@@ -92,7 +90,7 @@
       copy={false}
     />
   {/if}
-  {#if deletable}
+  {#if projectEditable}
     <button type="button" class="menu-item menu-item-destructive" onclick={() => (confirmingDelete = true)}>
       <Trash2 />
       <span>{t("projects.sidebar.deleteProject")}</span>

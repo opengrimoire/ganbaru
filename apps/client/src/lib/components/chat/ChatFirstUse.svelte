@@ -12,7 +12,9 @@
   import { getNavigation } from "$lib/stores/navigation.svelte";
   import { useProjects } from "$lib/stores/projects.svelte";
   import { getSettingsLauncher } from "$lib/stores/settings-launcher.svelte";
+  import { BUILD_PLATFORM_PROFILE } from "$lib/platform";
   import Notice from "$lib/components/ui/Notice.svelte";
+  import ProjectCreatePrompt from "$lib/components/projects/ProjectCreatePrompt.svelte";
 
   const { t } = getLocalization();
   const chat = useChat();
@@ -81,6 +83,8 @@
     {#if firstUse.kind !== "no_thread" && firstUse.kind !== "provider_unavailable"}<div class="mb-4 flex size-12 items-center justify-center rounded-2xl border border-border bg-card"><MessageSquare size={22} /></div>{/if}
     {#if firstUse.kind === "no_provider"}
       <h2 class="text-lg font-semibold">{t("chat.firstUse.noProviderTitle")}</h2><p class="mt-2 max-w-lg text-sm text-muted-foreground">{t("chat.firstUse.noProviderDescription")}</p><div class="mt-5 flex flex-wrap justify-center gap-2"><button type="button" class="chat-primary-button" onclick={() => settings.open("agents", { agentsSubsection: "providers" })}><Settings size={15} />{t("chat.firstUse.setUpProvider")}</button></div><div class="mt-5 flex flex-wrap justify-center gap-2 text-xs text-muted-foreground"><span>Codex</span><span>Claude</span><span>Cursor</span><span>OpenCode</span></div>
+    {:else if firstUse.kind === "no_project" && projects.loaded && projects.projects.length === 0}
+      <ProjectCreatePrompt mobileLayout={BUILD_PLATFORM_PROFILE.shell === "mobile"} />
     {:else if firstUse.kind === "no_project"}
       <h2 class="text-lg font-semibold">{t("chat.firstUse.noProjectTitle")}</h2><p class="mt-2 max-w-lg text-sm text-muted-foreground">{t("chat.firstUse.noProjectDescription")}</p><button type="button" class="chat-primary-button mt-5" onclick={() => navigation.navigate("projects")}>{t("chat.firstUse.openProjects")}</button>
     {:else if firstUse.kind === "archived_project"}

@@ -441,8 +441,8 @@ describe("notes asset-rich-text boundary validation", () => {
       href: null,
     });
 
-    expect(parseNotesRichTextArray([objectMention("project-routine-chores")], "rich_text")[0]).toMatchObject({
-      mention: { type: "ganbaru_object", ganbaru_object: { type: "project", id: "project-routine-chores" } },
+    expect(parseNotesRichTextArray([objectMention("project-chores")], "rich_text")[0]).toMatchObject({
+      mention: { type: "ganbaru_object", ganbaru_object: { type: "project", id: "project-chores" } },
     });
     expect(() => parseNotesRichTextArray([objectMention(" ")], "rich_text")).toThrow("must not be empty");
   });

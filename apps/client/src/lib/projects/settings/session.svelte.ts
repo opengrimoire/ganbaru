@@ -26,7 +26,6 @@ import {
   type NewCustomFieldOptionDraft,
   type CustomFieldDraftError,
 } from "./custom-field-drafts";
-import { projectHasLockedSystemIdentity } from "$lib/projects/system-defaults";
 import { getLocalization } from "$lib/i18n/translator.svelte";
 import { userErrorMessage } from "$lib/i18n/user-errors";
 import { getProjects, type ProjectsStore } from "$lib/stores/projects.svelte";
@@ -188,13 +187,6 @@ export function createProjectSettingsSession(options: ProjectSettingsSessionOpti
     state.newCustomFieldOptionDrafts = {};
     state.newCustomFieldOptionRows = [];
     state.newCustomFieldOptionName = "";
-  }
-
-  function synchronizeLockedIdentity(project: Project): void {
-    if (!projectHasLockedSystemIdentity(project)) return;
-    if (state.projectDraftId !== project.id || state.projectDraft.name === project.name) return;
-    state.projectDraft.name = project.name;
-    state.projectDraft.groupId = project.groupId;
   }
 
   function discard(
@@ -444,7 +436,6 @@ export function createProjectSettingsSession(options: ProjectSettingsSessionOpti
     state,
     load,
     discard,
-    synchronizeLockedIdentity,
     dirty,
     setCustomFieldDraftError,
     save,

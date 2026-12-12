@@ -73,7 +73,6 @@ import {
 import { normalizeProjectName } from "$lib/projects/text";
 import { mergeReorderedSubset } from "$lib/utils/sidebar-order";
 import { adjacentPlacement, compareProjectOrder, provisionalOrderKeys } from "$lib/projects/order";
-import { projectHasLockedSystemIdentity } from "$lib/projects/system-defaults";
 import { sectionLifecycleChange } from "$lib/projects/section-lifecycle";
 import { PROJECT_LIST_PRESENTATION_KEY, type ProjectListPresentation } from "$lib/projects/list/presentation";
 import { PROJECT_VIEW_QUERY_PREFERENCE_KEY, serializeProjectViewQuery, type ProjectViewQuery } from "$lib/projects/view-query";
@@ -429,7 +428,6 @@ export function createProjectStoreActions(context: ProjectStoreActionContext) {
 
   /** Renames a project. Built-in projects keep their name, and an empty name is rejected. */
   async function renameProject(project: Project, name: string): Promise<void> {
-    assertProjectIdentityEditable(project);
     const normalized = normalizeProjectName(name);
     if (!normalized) throw new Error("A project name is required");
     if (normalized === project.name) return;
@@ -441,7 +439,6 @@ export function createProjectStoreActions(context: ProjectStoreActionContext) {
    * projects keep their group.
    */
   async function moveProjectToGroup(project: Project, groupId: string | null): Promise<void> {
-    assertProjectIdentityEditable(project);
     if (groupId === project.groupId) return;
     if (groupId !== null && !selectors.visibleGroups().some((group) => group.id === groupId)) {
       throw new Error(`Project group ${groupId} is not available`);
@@ -467,12 +464,6 @@ export function createProjectStoreActions(context: ProjectStoreActionContext) {
   async function setProjectColor(project: Project, color: EventColor): Promise<void> {
     if (color === project.color) return;
     await updateProject(projectUpdatePayload(project, { color }));
-  }
-
-  function assertProjectIdentityEditable(project: Project): void {
-    if (projectHasLockedSystemIdentity(project)) {
-      throw new Error(`Built-in project ${project.id} keeps its name and group`);
-    }
   }
 
   async function addSection(projectId: string, name: string): Promise<void> {

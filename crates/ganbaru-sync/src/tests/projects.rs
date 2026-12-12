@@ -1743,27 +1743,6 @@ fn a_forged_managed_create_of_another_project_on_a_managed_key_is_held() {
 }
 
 #[test]
-fn seeded_managed_folders_are_keyed_by_their_project() {
-    block_on(async {
-        let mut replica = Replica::new(0, 96).await;
-        let rows = texts(
-            &mut replica,
-            "SELECT id || '|' || project_id FROM project_working_folders WHERE kind = 'managed'",
-        )
-        .await;
-        assert!(!rows.is_empty());
-        for row in rows {
-            let (folder, project) = row.split_once('|').unwrap();
-            assert_eq!(
-                ganbaru_working_folders::managed_folder_project(folder).as_deref(),
-                Some(project),
-                "{folder}"
-            );
-        }
-    });
-}
-
-#[test]
 fn an_external_folder_with_a_client_key_replicates() {
     const CLIENT_FOLDER: &str = "working-folder:external:0f8e2c4a-6b1d-4e3f-9a7c-5d2b8e1f0a63";
     block_on(async {

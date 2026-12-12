@@ -88,7 +88,6 @@ export const general = {
   projectsGroups: {
     heading: "Groups",
     empty: "No groups",
-    builtIn: "Built-in group",
     projectCount: (count: number) => `${count} ${count === 1 ? "project" : "projects"}`,
     renameGroup: (name: string) => `Rename ${name}`,
   },

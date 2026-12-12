@@ -36,7 +36,7 @@ export interface ProjectDraftIdentity {
 export const PROJECT_VIEW_IDS = ["dashboard", "list", "kanban", "calendar", "gantt"] as const;
 export type ProjectViewId = (typeof PROJECT_VIEW_IDS)[number];
 
-/** View types that host another feature's workspace scoped to the project; a project holds at most one of each. */
+/** View types that show the project's Notes or Chat instead of its tasks; commands add at most one of each per project. */
 export const PROJECT_CONTENT_VIEW_TYPES = ["notes", "chat"] as const;
 export type ProjectContentViewType = (typeof PROJECT_CONTENT_VIEW_TYPES)[number];
 

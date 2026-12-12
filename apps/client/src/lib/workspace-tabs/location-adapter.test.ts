@@ -281,7 +281,7 @@ describe("workspace location adapter", () => {
 });
 
 describe("workspace pane views", () => {
-  it("renders project views that host another kind as that kind", () => {
+  it("renders a project's Notes or Chat view as that kind", () => {
     const { stores } = fakeStores({
       views: [{ id: "board", projectId: "p1" }, { id: "docs", projectId: "p1", shows: "notes" }],
     });

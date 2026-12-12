@@ -8,7 +8,7 @@ import { ensureDbUrl } from "$lib/api/db";
 export const SEARCH_PLACE_KINDS = ["app", "group", "project", "view", "channel", "folder", "page", "database"] as const;
 export type SearchPlaceKind = (typeof SEARCH_PLACE_KINDS)[number];
 
-/** Project views that host other places: Notes pages hang from a project's Notes view, channels from its Chat view. */
+/** What a project's content view shows: Notes pages hang from its Notes view, channels from its Chat view. */
 export type SearchContentView = "notes" | "chat";
 
 /** A place the client lists from its own stores, already filtered to what the sidebar shows. */

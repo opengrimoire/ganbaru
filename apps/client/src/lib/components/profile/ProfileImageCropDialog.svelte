@@ -21,7 +21,12 @@
     type ProfileImageCrop,
   } from "$lib/profile/identity";
   import { getMobileBackStack } from "$lib/stores/mobile-back-stack.svelte";
+  import { portal } from "$lib/utils/portal";
 
+  /**
+   * Positions and zooms a profile picture inside its frame. It leaves its place in the page for the nearest floating root,
+   * or the body, so a container around the caller neither clips it nor offsets it.
+   */
   let {
     imagePath,
     initialCrop,
@@ -166,6 +171,10 @@
     }
   }
 
+  function floatDialog(node: HTMLElement) {
+    return portal(node, node.parentElement?.closest<HTMLElement>("[data-floating-root]") ?? document.body);
+  }
+
   /** Zoom with the wheel or touchpad without scrolling the dialog. */
   function wheelZoom(node: HTMLElement) {
     const handle = (event: WheelEvent): void => {
@@ -201,6 +210,7 @@
 <!-- svelte-ignore a11y_click_events_have_key_events -->
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div
+  use:floatDialog
   class="fixed z-90 flex items-center justify-center"
   style="left: var(--visual-viewport-offset-left); top: var(--visual-viewport-offset-top); width: var(--visual-viewport-width); height: var(--visual-viewport-height); padding: calc(var(--safe-area-top) + 1rem) calc(var(--safe-area-right) + 1rem) calc(var(--safe-area-bottom) + 1rem) calc(var(--safe-area-left) + 1rem);"
   onpointerdown={(event) => { pressStartedOutside = !element?.contains(event.target as Node | null); }}

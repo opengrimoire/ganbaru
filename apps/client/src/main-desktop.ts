@@ -158,6 +158,9 @@ const appPromise = (async () => {
         onReady: async (info, preferenceReady) => {
           const appRuntimeReady = preferenceReady.then(async () => {
             await ensureConfigLoaded();
+            // The setup screens load the preferences store before any vault is open, so it still holds defaults.
+            const { reloadSavedPreferences } = await import("./lib/stores/preferences.svelte");
+            reloadSavedPreferences();
             startConfigWindowSync(listenSyncApplied);
             startProfileImageFileSync();
             await initializeLocalizationFromConfig();

@@ -429,8 +429,11 @@ if (typeof document !== "undefined") {
 /** Config branches this store reads, so a change another window saved under them reloads it. */
 const PREFERENCE_CONFIG_BRANCHES = ["preferences", "profile", "contacts.trustDefaults"] as const;
 
-/** Reread every preference from the cache after another window saved some of them. */
-function reloadSavedPreferences(): void {
+/**
+ * Reread every preference from the cache, after another window saved some of them or once a vault opened behind a screen
+ * that had already loaded this store.
+ */
+export function reloadSavedPreferences(): void {
   fontFamilyId = loadSavedFontFamilyId();
   fontScale = loadSavedFontScale();
   eventTimezoneDisplay = loadSavedEventTimezoneDisplay();

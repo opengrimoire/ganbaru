@@ -80,6 +80,11 @@ export const vaultSetup = {
       done: "Hecho",
     },
   },
+  profile: {
+    headline: "Crea tu perfil",
+    body: "Tu nombre y tu foto aparecen en tus mensajes y comentarios.",
+    optional: "Opcional",
+  },
   tasks: {
     headline: "Organiza tu trabajo en proyectos",
     body: "Divide una meta grande en tareas pequeñas y sigue cada una de principio a fin.",

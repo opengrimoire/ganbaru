@@ -7,12 +7,12 @@
   import VaultWelcomeContent from "./VaultWelcomeContent.svelte";
 
   /**
-   * Temporary entry to replay the onboarding tour during development: the welcome tour's animated feature scenes over
-   * the whole window, above the app, which stays mounted underneath. The last screen's Continue and Escape call
-   * `onClose`; nothing here writes onboarding progress, permissions, preferences, or vault data. Without `frame` it
-   * draws the Android onboarding layout, with the segmented progress bar at the top instead of the step dots; `frame`
-   * wraps the tour in a desktop window frame instead, which stays out of this component so the Android build never
-   * loads desktop window code.
+   * Temporary entry to replay the onboarding tour during development: the welcome tour over the whole window, above the
+   * app, which stays mounted underneath. The last screen's Continue and Escape call `onClose`. Nothing here writes
+   * onboarding progress or permissions, but the profile screen edits the saved profile. Without `frame` it draws the
+   * Android onboarding layout, with the segmented progress bar at the top instead of the step dots; `frame` wraps the
+   * tour in a desktop window frame instead, which stays out of this component so the Android build never loads desktop
+   * window code.
    */
   let { onClose, frame }: { onClose: () => void; frame?: Snippet<[Snippet]> } = $props();
 
@@ -20,6 +20,11 @@
   let root = $state<HTMLDivElement | null>(null);
   let step = $state(0);
   const replayCount = welcomeReplaySteps().length;
+
+  async function refreshNotesAuthor(): Promise<void> {
+    const { getNotes } = await import("$lib/stores/notes.svelte");
+    await getNotes().refreshLocalAuthor();
+  }
 
   onMount(() => {
     root?.focus();
@@ -33,10 +38,10 @@
 </script>
 
 {#snippet content()}
-  <VaultWelcomeContent stage="tour" replay last={{ label: t("vaultSetup.continue"), onClick: onClose }} />
+  <VaultWelcomeContent stage="tour" replay onDisplayNameSaved={refreshNotesAuthor} last={{ label: t("vaultSetup.continue"), onClick: onClose }} />
 {/snippet}
 
-<div bind:this={root} tabindex="-1" role="presentation" class="fixed inset-0 z-130 outline-none">
+<div bind:this={root} tabindex="-1" role="presentation" data-floating-root class="fixed inset-0 z-130 outline-none">
   {#if frame}
     {@render frame(content)}
   {:else}
@@ -48,6 +53,7 @@
         <VaultWelcomeContent
           stage="tour"
           replay
+          onDisplayNameSaved={refreshNotesAuthor}
           bind:step
           showStepDots={false}
           last={{ label: t("vaultSetup.continue"), onClick: onClose }}

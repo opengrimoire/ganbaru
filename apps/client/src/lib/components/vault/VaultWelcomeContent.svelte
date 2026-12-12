@@ -12,6 +12,7 @@
   import WelcomeLimitsStep from "./welcome/WelcomeLimitsStep.svelte";
   import WelcomeMusicStep from "./welcome/WelcomeMusicStep.svelte";
   import WelcomeNotesStep from "./welcome/WelcomeNotesStep.svelte";
+  import WelcomeProfileStep from "./welcome/WelcomeProfileStep.svelte";
   import WelcomeProjectsStep from "./welcome/WelcomeProjectsStep.svelte";
   import WelcomeQuickNotesStep from "./welcome/WelcomeQuickNotesStep.svelte";
   import WelcomeTasksStep from "./welcome/WelcomeTasksStep.svelte";
@@ -23,9 +24,9 @@
    * screen's primary action is `last`, such as the default location on the data screen; the shell's other data choices
    * sit in the data screen itself. `step` is bindable so a shell can start on a later screen or show the progress in
    * its own chrome; with `showStepDots`, the navigation shows it across every first-use screen instead. The tour's
-   * first screen shows Back disabled, since the screens before it cannot be chosen again. With `replay`, the tour shows
-   * only its animated feature scenes, counted by their own dots, as a temporary entry to replay the onboarding tour during
-   * development.
+   * first screen shows Back disabled, since the screens before it cannot be chosen again. With `replay`, the tour leaves
+   * out the coding agents screen and counts its screens with their own dots, as a temporary entry to replay the onboarding
+   * tour during development.
    */
   let {
     stage,
@@ -36,6 +37,7 @@
     lastBackDisabled = false,
     lastSecondary,
     replay = false,
+    onDisplayNameSaved,
   }: {
     stage: WelcomeStage;
     step?: number;
@@ -47,8 +49,10 @@
     lastBackDisabled?: boolean;
     /** What the last screen shows above its primary action, such as why that action failed. */
     lastSecondary?: Snippet;
-    /** Temporary entry to replay the onboarding tour during development: the feature scenes only. */
+    /** Temporary entry to replay the onboarding tour during development, without the coding agents screen. */
     replay?: boolean;
+    /** Runs once the profile screen saved a new display name, to refresh what shows it in an app already running. */
+    onDisplayNameSaved?: () => Promise<unknown>;
   } = $props();
 
   const { t } = getLocalization();
@@ -101,6 +105,8 @@
         <WelcomeProjectsStep />
       {:else if current === "tasks"}
         <WelcomeTasksStep />
+      {:else if current === "profile"}
+        <WelcomeProfileStep onContinue={next} {onDisplayNameSaved} />
       {:else if current === "notes"}
         <WelcomeNotesStep />
       {:else if current === "quickNotes"}

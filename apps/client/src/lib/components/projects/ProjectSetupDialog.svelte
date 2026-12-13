@@ -1,5 +1,4 @@
 <script lang="ts">
-  import X from "@lucide/svelte/icons/x";
   import { onMount } from "svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { activateIsolatingKeyboardLayer, activateModalFocus } from "$lib/modal-focus";
@@ -66,7 +65,6 @@
     data-floating-root
     onclick={(event) => event.stopPropagation()}
   >
-    <button type="button" class="dialog-icon-button absolute top-3 right-3 z-10" aria-label={t("common.close")} disabled={saving} onclick={dismiss}><X size={16} /></button>
     {#if focused}<ProjectSetup bind:saving {onDone} />{/if}
   </div>
 </div>

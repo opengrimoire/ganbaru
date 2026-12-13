@@ -260,6 +260,35 @@ describe("own projects editor", () => {
     expect(savedGroups()[0].image).toEqual(picture("writing.webp"));
   });
 
+  it("fails instead of dropping a picture whose project is not listed yet, and stores it on the next try", async () => {
+    const { store, log, saved } = fakeStore();
+    const deleted: string[] = [];
+    let listed = false;
+    const late: OwnProjectsStore = {
+      ...store,
+      get projects() { return listed ? saved() as Project[] : []; },
+      visibleGroups: store.visibleGroups,
+    };
+    const editor = createOwnProjectsEditor(late, (path) => deleted.push(path));
+    editor.setImage(type(editor, "Novel"), picture("novel.webp"));
+    expect(await editor.save()).toBe(false);
+    listed = true;
+    expect(await editor.save()).toBe(true);
+    expect(log).toEqual(["add Novel to null", "picture Novel"]);
+    editor.dispose();
+    expect(deleted).toEqual([]);
+  });
+
+  it("keeps an unsaved picture when the screen opens again", async () => {
+    const { store } = fakeStore({ projects: [{ id: "novel", name: "Novel", groupId: null, status: "active", color: 5 }] });
+    const editor = createOwnProjectsEditor(store, () => {});
+    await editor.load();
+    const key = editor.rowsOf(null)[0].key;
+    editor.setImage(key, picture("novel.webp"));
+    await editor.load();
+    expect(editor.projectRow(key)).toMatchObject({ image: picture("novel.webp"), pictureEdited: true });
+  });
+
   it("asks for the name of a project that only has a picture", async () => {
     const { store, log } = fakeStore();
     const editor = createOwnProjectsEditor(store, () => {});

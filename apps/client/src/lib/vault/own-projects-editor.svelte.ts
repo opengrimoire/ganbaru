@@ -337,6 +337,11 @@ export function createOwnProjectsEditor(store: OwnProjectsStore, deleteImage: (p
     return hidden ? "nameTaken" : null;
   }
 
+  /** Fails the save of a picture whose project or group the store does not show yet, so that trying again stores it. */
+  function requireSavedPicture(row: OwnPicture): void {
+    if (row.pictureEdited) throw new Error("The project or group of an edited picture is not loaded");
+  }
+
   async function saveGroup(row: OwnGroupRow): Promise<void> {
     const name = normalizeProjectName(row.name);
     if (row.groupId === null) {
@@ -348,7 +353,8 @@ export function createOwnProjectsEditor(store: OwnProjectsStore, deleteImage: (p
       if (!row.image) row.pictureEdited = false;
     }
     const saved = store.visibleGroups().find((group) => group.id === row.groupId);
-    if (!saved || (!row.pictureEdited && (!name || saved.name === name))) return;
+    if (!saved) return requireSavedPicture(row);
+    if (!row.pictureEdited && (!name || saved.name === name)) return;
     const picture = row.pictureEdited ? { color: row.color ?? undefined, image: row.image } : {};
     await store.updateGroup(saved, { name: name || saved.name, ...picture });
     row.pictureEdited = false;
@@ -372,7 +378,8 @@ export function createOwnProjectsEditor(store: OwnProjectsStore, deleteImage: (p
     const renaming = saved();
     if (renaming && name) await store.renameProject(renaming, name);
     const pictured = saved();
-    if (!pictured || !row.pictureEdited) return;
+    if (!pictured) return requireSavedPicture(row);
+    if (!row.pictureEdited) return;
     await store.updateProject(projectUpdatePayload(pictured, { color: row.color ?? undefined, image: row.image }));
     row.pictureEdited = false;
   }

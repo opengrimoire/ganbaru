@@ -130,6 +130,11 @@
     sheetOpen = !wide;
   }
 
+  /** Names a project or group to assistive technology, also before it has a name. */
+  function placeLabel(place: OwnProjectRow | OwnGroupRow): string {
+    return place.name.trim() || t("groupKey" in place ? "projects.navigator.projectNamePlaceholder" : "projects.navigator.groupName");
+  }
+
   function addGroup(projectKey: string | null = null): void {
     sheetOpen = false;
     list.addGroup(projectKey);
@@ -170,13 +175,13 @@
   }
 </script>
 
-{#snippet pictureButton(place: OwnProjectRow | OwnGroupRow, name: string)}
+{#snippet pictureButton(place: OwnProjectRow | OwnGroupRow)}
   <button
     type="button"
     class={cn(PICTURE_CLASS, "group outline-none")}
     data-own-project-picture={place.key}
     data-app-tooltip-disabled="true"
-    aria-label={t("projects.picture.edit", name)}
+    aria-label={t("projects.picture.edit", placeLabel(place))}
     aria-haspopup={wide ? undefined : "dialog"}
     aria-pressed={wide ? selected.key === place.key : undefined}
     onclick={() => openPlace(place.key)}
@@ -227,7 +232,7 @@
           <OwnPlaceAvatar place={row} size={AVATAR_SIZE} outlined={!row.pictureEdited} />
         </label>
       {:else}
-        {@render pictureButton(row, row.name.trim() || t("projects.navigator.projectNamePlaceholder"))}
+        {@render pictureButton(row)}
       {/if}
       <input
         id="{fieldId}-{row.key}-name"
@@ -270,7 +275,7 @@
   {@const message = problemMessage(group)}
   <div class="min-w-0 bg-accent/50">
     <div class="flex min-w-0 items-center">
-      {@render pictureButton(group, group.name.trim() || t("projects.navigator.groupName"))}
+      {@render pictureButton(group)}
       <input
         bind:value={() => group.name, (name) => list.setGroupName(group.key, name)}
         data-own-project-field={group.key}
@@ -334,7 +339,7 @@
           </ul>
 
           {#each list.groups as group (group.key)}
-            <div role="group" aria-label={group.name.trim() || t("projects.navigator.groupName")} class={LIST_CLASS}>
+            <div role="group" aria-label={placeLabel(group)} class={LIST_CLASS}>
               {@render groupHeader(group)}
               <ul class="flex min-w-0 flex-col divide-y divide-border">
                 {#each list.rowsOf(group.key) as row (row.key)}
@@ -357,7 +362,7 @@
         </div>
 
         {#if wide}
-          <div role="group" aria-label={t("projects.picture.edit", selected.name.trim())} class="sticky top-6 flex min-w-0 flex-col gap-5">
+          <div role="group" aria-label={placeLabel(selected)} class="sticky top-6 flex min-w-0 flex-col gap-5">
             {@render placeFields()}
           </div>
         {/if}
@@ -368,7 +373,7 @@
 
 {#if sheetOpen && !wide}
   <BottomSheet
-    label={selected.name.trim() || t("projects.picture.edit", "")}
+    label={placeLabel(selected)}
     root={root?.closest<HTMLElement>("[data-floating-root]") ?? "body"}
     onClose={() => (sheetOpen = false)}
   >

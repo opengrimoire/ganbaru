@@ -8,6 +8,7 @@
   import { activateIsolatingKeyboardLayer, trapModalTabKey } from "$lib/modal-focus";
   import { BUILD_PLATFORM_PROFILE } from "$lib/platform";
   import { getTheme } from "$lib/stores/theme.svelte";
+  import PictureIconButton from "$lib/components/ui/PictureIconButton.svelte";
   import ColorSwatchGrid from "$lib/components/ui/ColorSwatchGrid.svelte";
   import Switch from "$lib/components/ui/Switch.svelte";
   import { FLOATING_WIDTH } from "$lib/components/ui/floating-width";
@@ -15,19 +16,22 @@
   import { portal } from "$lib/utils/portal";
   import { scrollEdgeFadeAction } from "$lib/utils/scroll-edge-fade";
 
-  /** The choices behind a picture: an image with its crop, and the color shown without one. */
+  /** The choices behind a picture: an image with its crop, an icon, and the color shown without an image. */
   let {
     anchor,
     label,
     align = "end",
     hasImage,
     useImage,
+    icon,
+    useIcon,
     color,
     busy = false,
     onUpload,
     onAdjust,
     onRemove,
     onUseImageChange,
+    onIconChange,
     onColorChange,
     onClose,
     children,
@@ -39,6 +43,9 @@
     align?: "start" | "end";
     hasImage: boolean;
     useImage: boolean;
+    /** Slug of the chosen icon, or null before one is chosen. */
+    icon: string | null;
+    useIcon: boolean;
     /** The current color, or null while the picture keeps the neutral surface. */
     color: EventColor | null;
     busy?: boolean;
@@ -46,6 +53,8 @@
     onAdjust: () => void;
     onRemove: () => void;
     onUseImageChange: (useImage: boolean) => void;
+    /** Receives the chosen icon and whether it shows. */
+    onIconChange: (icon: string, useIcon: boolean) => void;
     onColorChange: (color: EventColor) => void;
     onClose: () => void;
     /** More choices about what the picture stands for, after the color. */
@@ -71,6 +80,14 @@
     onUpload();
   }
 
+  let iconButton = $state<ReturnType<typeof PictureIconButton> | null>(null);
+  let iconPickerOpen = $state(false);
+
+  function toggleUseIcon(next: boolean): void {
+    if (icon !== null) onIconChange(icon, next);
+    else if (next) iconButton?.open();
+  }
+
   /** Anchor the panel to the picture and close it on outside pointer or Escape. */
   function floatPanel(node: HTMLDivElement) {
     const portaled = portal(node, anchor.closest<HTMLElement>("[data-floating-root]") ?? document.body);
@@ -91,6 +108,8 @@
     // Above the dialog or screen that holds the picture, so Escape closes only the panel.
     const deactivateKeyboard = activateIsolatingKeyboardLayer((event) => {
       if (event.key !== "Escape") return trapModalTabKey(node, event);
+      // The icon picker inside the panel closes first.
+      if (iconPickerOpen) return false;
       event.preventDefault();
       onClose();
       anchor.focus();
@@ -126,6 +145,7 @@
   aria-label={label}
   aria-busy={busy}
   data-app-floating-surface
+  data-floating-root
   class="surface-floating z-80 flex flex-col overflow-hidden focus:outline-none"
 >
   <div use:scrollEdgeFadeAction class="surface-floating-body min-h-0 overflow-y-auto">
@@ -155,6 +175,29 @@
         <span class="min-w-0 flex-1 truncate">{t("settings.profileIdentity.removePicture")}</span>
       </button>
     {/if}
+
+    <div class="menu-separator" aria-hidden="true"></div>
+
+    <p class="menu-label">{t("settings.profileIdentity.iconHeading")}</p>
+    <div class="flex min-h-(--panel-row-height) w-full min-w-0 items-center gap-2 px-2">
+      <span class="min-w-0 flex-1 truncate">{t("settings.profileIdentity.useIcon")}</span>
+      <Switch
+        size="compact"
+        checked={useIcon}
+        ariaLabel={t("settings.profileIdentity.useIcon")}
+        onChange={toggleUseIcon}
+      />
+    </div>
+    <!-- The picker wraps its button in a span, which takes the row's width. -->
+    <div class="flex flex-col *:w-full">
+      <PictureIconButton
+        bind:this={iconButton}
+        {icon}
+        class="menu-item"
+        onChange={(chosen) => onIconChange(chosen, true)}
+        onOpenChange={(open) => (iconPickerOpen = open)}
+      />
+    </div>
 
     <div class="menu-separator" aria-hidden="true"></div>
 

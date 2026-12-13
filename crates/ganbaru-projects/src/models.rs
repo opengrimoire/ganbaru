@@ -108,6 +108,10 @@ pub struct ProjectGroupRow {
     pub(crate) image_zoom: i64,
     /// Whether the image shows instead of the initials.
     pub(crate) image_enabled: i64,
+    /// Name of the chosen Lucide icon.
+    pub(crate) icon_name: Option<String>,
+    /// Whether the icon shows instead of the initials while no image does.
+    pub(crate) icon_enabled: i64,
     pub(crate) order_key: String,
     pub(crate) collapsed: i64,
     pub(crate) created_at: String,
@@ -122,6 +126,8 @@ impl_sqlite_from_row!(ProjectGroupRow {
     image_center_y,
     image_zoom,
     image_enabled,
+    icon_name,
+    icon_enabled,
     order_key,
     collapsed,
     created_at,
@@ -145,6 +151,10 @@ pub struct ProjectRow {
     pub(crate) image_zoom: i64,
     /// Whether the image shows instead of the initials.
     pub(crate) image_enabled: i64,
+    /// Name of the chosen Lucide icon.
+    pub(crate) icon_name: Option<String>,
+    /// Whether the icon shows instead of the initials while no image does.
+    pub(crate) icon_enabled: i64,
     pub(crate) order_key: String,
     /// Whether the caller has a placement row for the project; an unplaced project sorts after every placed one.
     pub(crate) placed: bool,
@@ -180,6 +190,8 @@ impl_sqlite_from_row!(ProjectRow {
     image_center_y,
     image_zoom,
     image_enabled,
+    icon_name,
+    icon_enabled,
     order_key,
     placed,
     status,
@@ -1079,6 +1091,16 @@ pub struct ProjectImage {
     pub(crate) enabled: bool,
 }
 
+/// The icon a project or group can show on its color instead of its initials. A shown image wins over it.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectPictureIcon {
+    /// Name of the chosen Lucide icon, `None` for none.
+    pub(crate) name: Option<String>,
+    /// Whether the icon shows instead of the initials.
+    pub(crate) enabled: bool,
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectGroupCreate {
@@ -1096,6 +1118,7 @@ pub struct ProjectGroupUpdate {
     pub(crate) name: String,
     pub(crate) color: Option<i64>,
     pub(crate) image: ProjectImage,
+    pub(crate) icon: ProjectPictureIcon,
     #[serde(default)]
     pub(crate) placement: Option<OrderPlacement>,
     pub(crate) collapsed: bool,
@@ -1136,6 +1159,7 @@ pub struct ProjectUpdate {
     pub(crate) name: String,
     pub(crate) color: Option<i64>,
     pub(crate) image: ProjectImage,
+    pub(crate) icon: ProjectPictureIcon,
     #[serde(default)]
     pub(crate) placement: Option<OrderPlacement>,
     pub(crate) default_event_name: Option<String>,

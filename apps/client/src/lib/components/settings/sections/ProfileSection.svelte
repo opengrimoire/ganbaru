@@ -119,6 +119,7 @@
               displayName={profile.displayName || PROFILE_DISPLAY_NAME_FALLBACK}
               imagePath={profile.shownImagePath}
               crop={profile.imageCrop}
+              icon={profile.shownIcon}
               color={profile.color}
               size={PROFILE_AVATAR_SIZE}
             />
@@ -143,12 +144,15 @@
             label={t("settings.profileIdentity.editPicture")}
             hasImage={profile.hasImage}
             useImage={profile.useImage}
+            icon={profile.icon}
+            useIcon={profile.shownIcon !== null}
             color={profile.color}
             busy={profile.savingImage}
             onUpload={() => void profile.chooseImage()}
             onAdjust={profile.adjustImage}
             onRemove={profile.removeImage}
             onUseImageChange={(useImage) => (profile.useImage = useImage)}
+            onIconChange={profile.setIcon}
             onColorChange={(color) => (profile.color = color)}
             onClose={() => (avatarPanelOpen = false)}
           />

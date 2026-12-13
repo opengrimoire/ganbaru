@@ -4,6 +4,7 @@
   import ProjectAvatar from "$lib/components/projects/ProjectAvatar.svelte";
   import PicturePanel from "$lib/components/ui/PicturePanel.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
+  import { drawnPictureIcon } from "$lib/profile/picture-icon";
   import type { OwnGroupRow, OwnProjectRow, OwnProjectsEditor } from "$lib/vault/own-projects-editor.svelte";
 
   /** The panel a project or group opens from its picture on desktop: its picture and, for a project, its group. */
@@ -40,7 +41,16 @@
 
   function removeImage(): void {
     editor.setImage(place.key, undefined);
-    // An unnamed project without its image is the empty row again, which has no picture to edit.
+    closeWhenBlank();
+  }
+
+  function changeIcon(name: string, shown: boolean): void {
+    editor.setIcon(place.key, { name, shown });
+    closeWhenBlank();
+  }
+
+  /** An unnamed project without an image or an icon is the empty row again, which has no picture to edit. */
+  function closeWhenBlank(): void {
     if (project && editor.isBlank(project)) onClose();
   }
 
@@ -67,12 +77,15 @@
   align="start"
   hasImage={place.image !== undefined}
   useImage={place.image?.shown ?? false}
+  icon={place.icon?.name ?? null}
+  useIcon={drawnPictureIcon(place.icon, place.image?.shown ?? false) !== null}
   color={place.color}
   {busy}
   {onUpload}
   {onAdjust}
   onRemove={removeImage}
   onUseImageChange={(shown) => { if (place.image) editor.setImage(place.key, { ...place.image, shown }); }}
+  onIconChange={changeIcon}
   onColorChange={(color) => editor.setColor(place.key, color)}
   {onClose}
 >

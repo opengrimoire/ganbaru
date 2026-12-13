@@ -220,6 +220,8 @@ pub async fn update_project(
              image_center_y = ?,
              image_zoom = ?,
              image_enabled = ?,
+             icon_name = ?,
+             icon_enabled = ?,
              default_event_name = ?,
              default_event_time_mode = ?,
              default_event_duration_minutes = ?,
@@ -247,6 +249,8 @@ pub async fn update_project(
     .bind(project.image.center_y)
     .bind(project.image.zoom)
     .bind(i64::from(project.image.enabled))
+    .bind(&project.icon.name)
+    .bind(i64::from(project.icon.enabled))
     .bind(normalized_optional_text(
         project.default_event_name.as_deref(),
     ))

@@ -891,6 +891,7 @@
             bind:projectStatusDraft={sessionState.projectDraft.status}
             bind:projectColorDraft={sessionState.projectDraft.color}
             bind:projectImageDraft={sessionState.projectDraft.image}
+            bind:projectIconDraft={sessionState.projectDraft.icon}
             {projectGroupOptions}
             {lifecycleOptions}
             projectEditable={settingsAccess.structure}

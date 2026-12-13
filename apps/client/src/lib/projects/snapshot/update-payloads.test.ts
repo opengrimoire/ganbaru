@@ -72,6 +72,13 @@ describe("groupUpdatePayload pictures", () => {
     });
   });
 
+  it("keeps the icon through another change and sends none without one", () => {
+    const withIcon: ProjectGroup = { ...group, icon: { name: "rocket", shown: true } };
+    expect(groupUpdatePayload(withIcon, { name: "Job" }).icon).toEqual({ name: "rocket", enabled: true });
+    expect(groupUpdatePayload(withIcon, { icon: undefined }).icon).toEqual({ name: null, enabled: false });
+    expect(groupUpdatePayload(group, { name: "Job" }).icon).toEqual({ name: null, enabled: false });
+  });
+
   it("removes the image and keeps the color", () => {
     const payload = groupUpdatePayload(group, { color: 4, image: undefined });
     expect(payload.color).toBe(4);

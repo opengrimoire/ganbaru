@@ -7,6 +7,8 @@
   import PictureCropDialog from "$lib/components/ui/PictureCropDialog.svelte";
   import PicturePanel from "$lib/components/ui/PicturePanel.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
+  import { drawnPictureIcon, type PictureIcon } from "$lib/profile/picture-icon";
+  import { withProjectIcon, withProjectImage, type ProjectPicture } from "$lib/projects/image";
   import { createProjectPictureEditor, type ProjectPictureTarget } from "$lib/projects/picture-editor.svelte";
   import type { ProjectImage } from "$lib/projects/types";
   import { cn } from "$lib/utils";
@@ -19,6 +21,7 @@
     name,
     color,
     image,
+    icon,
     label,
     size = 40,
     disabled = false,
@@ -29,13 +32,14 @@
     name: string;
     color: EventColor | null;
     image: ProjectImage | undefined;
+    icon: PictureIcon | undefined;
     /** Names the button and its panel, since the picture itself is decorative. */
     label: string;
     size?: number;
     disabled?: boolean;
     /** Whether the host is storing a change. */
     saving?: boolean;
-    onChange: (picture: { color: EventColor | null; image: ProjectImage | undefined }) => void;
+    onChange: (picture: ProjectPicture & { color: EventColor | null }) => void;
     /** Receives why an image could not be used, or null once the person tries again. */
     onError: (message: string | null) => void;
   } = $props();
@@ -47,7 +51,7 @@
 
   const target: ProjectPictureTarget = {
     image: () => image,
-    setImage: (next) => onChange({ color, image: next }),
+    setImage: changeImage,
   };
   const picture = createProjectPictureEditor({
     discard: discardFile,
@@ -61,6 +65,10 @@
   $effect(() => {
     if (disabled) panelOpen = false;
   });
+
+  function changeImage(next: ProjectImage | undefined): void {
+    onChange({ color, ...withProjectImage({ image, icon }, next) });
+  }
 
   /** Delete a picked copy unless it is the current picture or another place uses it. */
   function discardFile(path: string): void {
@@ -82,7 +90,7 @@
   data-app-tooltip-disabled="true"
   onclick={() => (panelOpen = !panelOpen)}
 >
-  <ProjectAvatar place={{ name, color, image }} {size} />
+  <ProjectAvatar place={{ name, color, image, icon }} {size} />
   {#if !disabled}
     <span
       class={cn(
@@ -106,13 +114,16 @@
     {label}
     hasImage={image !== undefined}
     useImage={image?.shown ?? false}
+    icon={icon?.name ?? null}
+    useIcon={drawnPictureIcon(icon, image?.shown ?? false) !== null}
     {color}
     {busy}
     onUpload={() => { if (!saving) void picture.choose(target); }}
     onAdjust={() => { if (!saving) picture.adjust(target); }}
-    onRemove={() => onChange({ color, image: undefined })}
-    onUseImageChange={(shown) => { if (image) onChange({ color, image: { ...image, shown } }); }}
-    onColorChange={(next) => onChange({ color: next, image })}
+    onRemove={() => changeImage(undefined)}
+    onUseImageChange={(shown) => { if (image) changeImage({ ...image, shown }); }}
+    onIconChange={(name, shown) => onChange({ color, ...withProjectIcon({ image, icon }, { name, shown }) })}
+    onColorChange={(next) => onChange({ color: next, image, icon })}
     onClose={() => (panelOpen = false)}
   />
 {/if}

@@ -20,7 +20,7 @@ pub mod quick_notes;
 pub mod themes;
 
 /// Current vault manifest version.
-pub const VAULT_MANIFEST_VERSION: u16 = 31;
+pub const VAULT_MANIFEST_VERSION: u16 = 32;
 
 /// Oldest vault manifest version whose operations this build applies. Versions before it changed
 /// in place, so their operations would not validate against it. It never rises to get past a
@@ -46,10 +46,22 @@ pub const VAULT_GROUP_ADDITIONS: &[GroupAddition] = &[
         defaults: projects::IMAGE_DEFAULTS,
     },
     GroupAddition {
+        table: projects::GROUPS_TABLE,
+        group: projects::group_group::ICON,
+        since: 32,
+        defaults: projects::ICON_DEFAULTS,
+    },
+    GroupAddition {
         table: projects::PROJECTS_TABLE,
         group: projects::project_group::IMAGE,
         since: 31,
         defaults: projects::IMAGE_DEFAULTS,
+    },
+    GroupAddition {
+        table: projects::PROJECTS_TABLE,
+        group: projects::project_group::ICON,
+        since: 32,
+        defaults: projects::ICON_DEFAULTS,
     },
 ];
 

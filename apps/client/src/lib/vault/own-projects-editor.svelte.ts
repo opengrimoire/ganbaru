@@ -1,9 +1,11 @@
 import { isProjectNameTakenError } from "$lib/api/projects";
 import type { EventColor } from "$lib/calendar/types";
 import { nextAutomaticColor } from "$lib/projects/automatic-color";
+import { withoutProjectIcon, withProjectIcon, withProjectImage, type ProjectPicture } from "$lib/projects/image";
 import { projectUpdatePayload } from "$lib/projects/snapshot/update-payloads";
 import { normalizeProjectName, projectNameKey } from "$lib/projects/text";
 import type { ProjectImage } from "$lib/projects/types";
+import type { PictureIcon } from "$lib/profile/picture-icon";
 import type { ProjectsStore } from "$lib/stores/projects.svelte";
 
 /** What the editor reads and calls on the Projects store. */
@@ -23,10 +25,9 @@ export type OwnProjectsStore = Pick<
 >;
 
 /** The picture of a project or group on the screen. */
-interface OwnPicture {
+interface OwnPicture extends ProjectPicture {
   /** Picked automatically until the person picks one, so neighbors differ. It stays under an image for when that goes. */
   color: EventColor | null;
-  image: ProjectImage | undefined;
   /** Whether the person changed the picture here and it is not saved yet. */
   pictureEdited: boolean;
 }
@@ -87,7 +88,7 @@ export function createOwnProjectsEditor(store: OwnProjectsStore, deleteImage: (p
   }
 
   function newProjectRow(groupKey: string | null, name = ""): OwnProjectRow {
-    return { key: crypto.randomUUID(), projectId: null, name, color: nextColor(), image: undefined, pictureEdited: false, groupKey };
+    return { key: crypto.randomUUID(), projectId: null, name, color: nextColor(), image: undefined, icon: undefined, pictureEdited: false, groupKey };
   }
 
   function rowsOf(groupKey: string | null): OwnProjectRow[] {
@@ -95,7 +96,7 @@ export function createOwnProjectsEditor(store: OwnProjectsStore, deleteImage: (p
   }
 
   function isBlank(row: OwnProjectRow): boolean {
-    return row.projectId === null && !row.name.trim() && row.image === undefined;
+    return row.projectId === null && !row.name.trim() && row.image === undefined && !row.icon?.shown;
   }
 
   /** The groups a project can move to: the named ones, and its own even before it has a name. */
@@ -124,6 +125,7 @@ export function createOwnProjectsEditor(store: OwnProjectsStore, deleteImage: (p
         name: group.name,
         color: group.color ?? null,
         image: group.image,
+        icon: group.icon,
         pictureEdited: false,
       });
     }
@@ -137,6 +139,7 @@ export function createOwnProjectsEditor(store: OwnProjectsStore, deleteImage: (p
         name: project.name,
         color: project.color ?? null,
         image: project.image,
+        icon: project.icon,
         pictureEdited: false,
         groupKey: groups.find((group) => group.groupId === project.groupId)?.key ?? null,
       }));
@@ -186,7 +189,7 @@ export function createOwnProjectsEditor(store: OwnProjectsStore, deleteImage: (p
     edited();
   }
 
-  /** Shows `image` as the picture of the project or group `key`, or its initials without one. */
+  /** Shows `image` as the picture of the project or group `key`, or its icon or initials without one. */
   function setImage(key: string, image: ProjectImage | undefined): void {
     const row = placeRow(key);
     if (!row) {
@@ -194,13 +197,30 @@ export function createOwnProjectsEditor(store: OwnProjectsStore, deleteImage: (p
       return;
     }
     const replaced = row.image;
-    row.image = image;
-    row.pictureEdited = true;
+    setPicture(row, withProjectImage(row, image));
     if (replaced) discardImage(replaced.path);
+  }
+
+  /** Shows `icon` as the picture of the project or group `key`. */
+  function setIcon(key: string, icon: PictureIcon): void {
+    const row = placeRow(key);
+    if (row) setPicture(row, withProjectIcon(row, icon));
+  }
+
+  /** Takes the icon of the project or group `key` away, back to the image it had or its initials. */
+  function removeIcon(key: string): void {
+    const row = placeRow(key);
+    if (row) setPicture(row, withoutProjectIcon(row));
+  }
+
+  function setPicture(row: OwnProjectRow | OwnGroupRow, picture: ProjectPicture): void {
+    row.image = picture.image;
+    row.icon = picture.icon;
+    row.pictureEdited = true;
     edited();
     if ("groupKey" in row) {
-      // Without its image, an unnamed row is the empty one to type into.
-      if (isBlank(row)) projects = projects.filter((other) => other.key === key || other.groupKey !== row.groupKey || !isBlank(other));
+      // Without an image or an icon, an unnamed row is the empty one to type into.
+      if (isBlank(row)) projects = projects.filter((other) => other.key === row.key || other.groupKey !== row.groupKey || !isBlank(other));
       addTrailingRows();
     }
   }
@@ -267,7 +287,7 @@ export function createOwnProjectsEditor(store: OwnProjectsStore, deleteImage: (p
 
   /** Adds a group ready to be named, taking the project `projectKey` with it when given. */
   function addGroup(projectKey: string | null = null): void {
-    const group: OwnGroupRow = { key: crypto.randomUUID(), groupId: null, name: "", color: nextColor(), image: undefined, pictureEdited: false };
+    const group: OwnGroupRow = { key: crypto.randomUUID(), groupId: null, name: "", color: nextColor(), image: undefined, icon: undefined, pictureEdited: false };
     groups.push(group);
     if (projectKey !== null) moveProject(projectKey, group.key);
     edited();
@@ -325,7 +345,7 @@ export function createOwnProjectsEditor(store: OwnProjectsStore, deleteImage: (p
     if (saveState.phase === "failed" && saveState.key === key && saveState.nameTaken) return "nameTaken";
     const group = groupRow(key);
     if (group) {
-      const used = group.image !== undefined || rowsOf(key).some((row) => !isBlank(row));
+      const used = group.image !== undefined || group.icon?.shown || rowsOf(key).some((row) => !isBlank(row));
       return !group.name.trim() && used ? "groupUnnamed" : null;
     }
     const row = projectRow(key);
@@ -355,12 +375,12 @@ export function createOwnProjectsEditor(store: OwnProjectsStore, deleteImage: (p
       row.groupId = id;
       created.add(id);
       // Creating it stored the color already.
-      if (!row.image) row.pictureEdited = false;
+      if (!row.image && !row.icon) row.pictureEdited = false;
     }
     const saved = store.visibleGroups().find((group) => group.id === row.groupId);
     if (!saved) return requireSavedPicture(row);
     if (!row.pictureEdited && (!name || saved.name === name)) return;
-    const picture = row.pictureEdited ? { color: row.color ?? undefined, image: row.image } : {};
+    const picture = row.pictureEdited ? { color: row.color ?? undefined, image: row.image, icon: row.icon } : {};
     await store.updateGroup(saved, { name: name || saved.name, ...picture });
     row.pictureEdited = false;
   }
@@ -374,7 +394,7 @@ export function createOwnProjectsEditor(store: OwnProjectsStore, deleteImage: (p
       row.projectId = id;
       created.add(id);
       // Creating it stored the color already.
-      if (!row.image) row.pictureEdited = false;
+      if (!row.image && !row.icon) row.pictureEdited = false;
     }
     const projectId = row.projectId;
     const saved = () => store.projects.find((project) => project.id === projectId);
@@ -385,7 +405,7 @@ export function createOwnProjectsEditor(store: OwnProjectsStore, deleteImage: (p
     const pictured = saved();
     if (!pictured) return requireSavedPicture(row);
     if (!row.pictureEdited) return;
-    await store.updateProject(projectUpdatePayload(pictured, { color: row.color ?? undefined, image: row.image }));
+    await store.updateProject(projectUpdatePayload(pictured, { color: row.color ?? undefined, image: row.image, icon: row.icon }));
     row.pictureEdited = false;
   }
 
@@ -475,6 +495,8 @@ export function createOwnProjectsEditor(store: OwnProjectsStore, deleteImage: (p
     setGroupName,
     setColor,
     setImage,
+    setIcon,
+    removeIcon,
     discardImage,
     pasteNames,
     settleProject,

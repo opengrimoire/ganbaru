@@ -10,7 +10,8 @@ import {
   PROJECT_MAX_DURATION_MINUTES,
   type ProjectDefaultEventTimeMode,
 } from "./duration";
-import { projectImagesEqual, projectImageUpdate } from "$lib/projects/image";
+import { pictureIconsEqual, type PictureIcon } from "$lib/profile/picture-icon";
+import { projectIconUpdate, projectImagesEqual, projectImageUpdate } from "$lib/projects/image";
 import {
   type Project,
   type ProjectImage,
@@ -39,6 +40,7 @@ export interface ProjectDraft {
   groupId: string | null;
   name: string;
   image: ProjectImage | undefined;
+  icon: PictureIcon | undefined;
   status: ProjectLifecycleStatus;
   /** The status the draft was opened with, which a status change expects the project still has. */
   openedStatus: ProjectLifecycleStatus;
@@ -70,6 +72,7 @@ export function emptyProjectDraft(): ProjectDraft {
     groupId: null,
     name: "",
     image: undefined,
+    icon: undefined,
     status: "active",
     openedStatus: "active",
     color: undefined,
@@ -96,6 +99,7 @@ export function projectDraftFromProject(project: Project): ProjectDraft {
     groupId: project.groupId,
     name: project.name,
     image: project.image,
+    icon: project.icon,
     status: project.status,
     openedStatus: project.status,
     color: project.color,
@@ -123,6 +127,7 @@ export function projectDraftDirty(
   return draft.name !== project.name
     || draft.groupId !== project.groupId
     || !projectImagesEqual(draft.image, project.image)
+    || !pictureIconsEqual(draft.icon, project.icon)
     || draft.status !== draft.openedStatus
     || draft.color !== project.color
     || draft.defaultEventName !== (project.defaultEventName ?? "")
@@ -161,6 +166,7 @@ export function projectUpdateFromDraft(
       groupId,
       name,
       image: projectImageUpdate(input.draft.image),
+      icon: projectIconUpdate(input.draft.icon),
       color: input.draft.color ?? null,
       placement: groupId === input.project.groupId ? undefined : { kind: "end" },
       defaultEventName: normalizeOptionalText(input.draft.defaultEventName),

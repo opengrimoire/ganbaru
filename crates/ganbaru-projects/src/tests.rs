@@ -38,6 +38,14 @@ pub(super) fn no_image() -> ProjectImage {
     }
 }
 
+/// The icon value of a project or group that has none.
+pub(super) fn no_icon() -> ProjectPictureIcon {
+    ProjectPictureIcon {
+        name: None,
+        enabled: false,
+    }
+}
+
 pub(super) async fn insert_project_graph_fixture(pool: &SqlitePool) {
     sqlx::query(
         "INSERT INTO project_groups (id, name, order_key)

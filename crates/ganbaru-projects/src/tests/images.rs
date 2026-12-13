@@ -34,6 +34,7 @@ fn group_update(image: ProjectImage) -> ProjectGroupUpdate {
         name: "Work".to_string(),
         color: Some(4),
         image,
+        icon: no_icon(),
         placement: None,
         collapsed: false,
     }
@@ -171,4 +172,100 @@ fn an_image_outside_its_bounds_is_refused() {
         assert!(validate_group_update(&group_update(image)).is_err());
     }
     assert!(validate_group_update(&group_update(shown(IMAGE))).is_ok());
+}
+
+fn chosen(name: &str, enabled: bool) -> ProjectPictureIcon {
+    ProjectPictureIcon {
+        name: Some(name.to_string()),
+        enabled,
+    }
+}
+
+async fn stored_icon(pool: &SqlitePool, table: &str, id: &str) -> (Option<String>, i64) {
+    sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT icon_name, icon_enabled FROM {table} WHERE id = ?"
+    )))
+    .bind(id)
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
+#[test]
+fn an_icon_stays_chosen_next_to_the_image_while_either_is_switched_off() {
+    block_on(async {
+        let pool = migrated_memory_pool().await;
+        let vault_root = vault_with_image("picture-icon");
+        create_group(
+            &pool,
+            ProjectGroupCreate {
+                id: "group-image".to_string(),
+                name: "Work".to_string(),
+                color: Some(4),
+                placement: crate::order::OrderPlacement::End,
+            },
+        )
+        .await
+        .unwrap();
+        let mut created = project_working_folders::project_create("project-icon");
+        created.group_id = None;
+        create_project(&pool, &vault_root, created).await.unwrap();
+        assert_eq!(
+            stored_icon(&pool, "project_groups", "group-image").await,
+            (None, 0)
+        );
+
+        for enabled in [true, false] {
+            let group = update_group(
+                &pool,
+                &vault_root,
+                ProjectGroupUpdate {
+                    icon: chosen("rocket", enabled),
+                    ..group_update(shown(IMAGE))
+                },
+            )
+            .await
+            .unwrap();
+            assert_eq!(group.groups[0].icon_name.as_deref(), Some("rocket"));
+            assert_eq!(group.groups[0].icon_enabled, i64::from(enabled));
+            assert_eq!(group.groups[0].image_path.as_deref(), Some(IMAGE));
+
+            let project = update_project(
+                &pool,
+                &vault_root,
+                ProjectUpdate {
+                    id: "project-icon".to_string(),
+                    group_id: None,
+                    icon: chosen("book-open", enabled),
+                    music_assignments: None,
+                    music_assignments_updated_at: None,
+                    ..project_lifecycle::valid_project_update()
+                },
+            )
+            .await
+            .unwrap();
+            assert_eq!(project.projects[0].icon_name.as_deref(), Some("book-open"));
+            assert_eq!(project.projects[0].icon_enabled, i64::from(enabled));
+        }
+
+        update_group(&pool, &vault_root, group_update(shown(IMAGE)))
+            .await
+            .unwrap();
+        assert_eq!(
+            stored_icon(&pool, "project_groups", "group-image").await,
+            (None, 0)
+        );
+        fs::remove_dir_all(&vault_root).unwrap();
+    });
+}
+
+#[test]
+fn an_icon_name_that_is_not_a_lucide_name_is_refused() {
+    for name in ["", "Rocket", "lucide:rocket", "-rocket", &"a".repeat(65)] {
+        let update = ProjectGroupUpdate {
+            icon: chosen(name, true),
+            ..group_update(no_image())
+        };
+        assert!(validate_group_update(&update).is_err(), "{name:?}");
+    }
 }

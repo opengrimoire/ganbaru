@@ -1,21 +1,24 @@
 <script lang="ts">
   import type { EventColor } from "$lib/calendar/types";
   import { getEventColor } from "$lib/calendar/utils";
+  import LucideNodeIcon from "$lib/components/icon-picker/LucideNodeIcon.svelte";
   import {
     PROFILE_IMAGE_DEFAULT_CROP,
     profileImageCropLayout,
     profileInitials,
     type ProfileImageCrop,
   } from "$lib/profile/identity";
+  import { loadLucideIconNode, readyLucideIconNode, type LucideIconDrawing } from "$lib/projects/icons/lucide-node";
   import { getTheme } from "$lib/stores/theme.svelte";
 
   /**
-   * The square that stands for a person, a project, or a project group: an image, or the initials of its name on a
-   * palette color. Where two letters would be illegible it draws one.
+   * The square that stands for a person, a project, or a project group: an image, or an icon or the initials of
+   * its name on a palette color. Where two letters would be illegible it draws one.
    */
   let {
     name,
     imagePath = null,
+    icon = null,
     loadImageUrl,
     imageRevision = 0,
     crop = PROFILE_IMAGE_DEFAULT_CROP,
@@ -25,15 +28,17 @@
     class: className = "",
   }: {
     name: string;
-    /** Managed path of the image, or none to draw the initials. */
+    /** Managed path of the image, or none to draw the icon or the initials. */
     imagePath?: string | null;
+    /** Slug of the Lucide icon drawn instead of the initials. */
+    icon?: string | null;
     /** Reads the image bytes as a URL the page can show. */
     loadImageUrl: (path: string) => Promise<string>;
     /** Changes when files behind unchanged paths arrive, so the image is read again. */
     imageRevision?: number;
     /** Square crop of the image; the default fills the avatar from the image center. */
     crop?: ProfileImageCrop;
-    /** Theme palette slot behind the initials; null keeps the neutral surface. */
+    /** Theme palette slot behind the icon or the initials; null keeps the neutral surface. */
     color?: EventColor | null;
     size?: number;
     /** Hides the avatar from assistive technology when its name is written beside it. */
@@ -43,6 +48,8 @@
 
   /** Narrowest avatar that fits two letters at the smallest legible size. */
   const TWO_LETTER_MIN_SIZE = 20;
+  /** Share of the avatar an icon spans, so it reads as the picture rather than as one more letter. */
+  const ICON_SHARE = 0.62;
 
   const theme = getTheme();
   let imageUrl = $state<string | null>(null);
@@ -54,6 +61,13 @@
     return size < TWO_LETTER_MIN_SIZE ? Array.from(all)[0] ?? all : all;
   });
   const fontSize = $derived(size < TWO_LETTER_MIN_SIZE ? Math.round(size * 0.62) : Math.max(10, Math.round(size * 0.34)));
+  let iconRequestId = 0;
+  let loadedIcon = $state.raw<{ slug: string; drawing: LucideIconDrawing } | null>(null);
+  /** The icon to draw: undefined while it loads, and null for the initials. */
+  const iconDrawing = $derived.by((): LucideIconDrawing | undefined => {
+    if (icon === null) return null;
+    return loadedIcon?.slug === icon ? loadedIcon.drawing : readyLucideIconNode(icon);
+  });
   const colorEntry = $derived(color === null ? null : getEventColor(color, theme.current));
   const layout = $derived(profileImageCropLayout(crop, imageSize));
 
@@ -74,6 +88,20 @@
       })
       .catch(() => {
         if (requestId === imageRequestId) imageUrl = null;
+      });
+  });
+
+  $effect(() => {
+    const slug = icon;
+    const requestId = ++iconRequestId;
+    if (slug === null || readyLucideIconNode(slug) !== undefined) return;
+    void loadLucideIconNode(slug)
+      .then((drawing) => {
+        if (requestId === iconRequestId) loadedIcon = { slug, drawing };
+      })
+      .catch((error: unknown) => {
+        console.error("Failed to load a picture icon", error);
+        if (requestId === iconRequestId) loadedIcon = { slug, drawing: null };
       });
   });
 </script>
@@ -106,7 +134,9 @@
         imageSize = { width: image.naturalWidth, height: image.naturalHeight };
       }}
     />
-  {:else}
+  {:else if iconDrawing}
+    <LucideNodeIcon iconNode={iconDrawing} size={Math.round(size * ICON_SHARE)} strokeWidth={2} />
+  {:else if iconDrawing === null}
     <span aria-hidden="true">{initials}</span>
   {/if}
 </span>

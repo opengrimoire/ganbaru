@@ -14,10 +14,10 @@ use ganbaru_sync_contracts::{GroupId, TableId};
 use crate::assets::AssetClass;
 use crate::domains::projects::{
     IMAGE_MAX_ZOOM, IMAGE_UNIT, MAX_DATE_CHARS, MAX_ENUM_CHARS, MAX_FOLDER_ID_CHARS,
-    MAX_FOLDER_NAME_CHARS, MAX_ICON_BYTES, MAX_ICON_CHARS, MAX_ICON_FILE_BYTES, MAX_ID_CHARS,
-    MAX_LONG_TEXT_CHARS, MAX_NAME_CHARS, MAX_PERSON_ENTRIES, MAX_PERSON_NAME_CHARS,
-    MAX_PREFERENCE_CHARS, MAX_RELATIVE_PATH_CHARS, MAX_REPOSITORY_IDENTITY_CHARS,
-    MAX_SELECTED_OPTIONS, MAX_TIME_CHARS, MAX_TITLE_CHARS,
+    MAX_FOLDER_NAME_CHARS, MAX_ICON_BYTES, MAX_ICON_CHARS, MAX_ICON_FILE_BYTES,
+    MAX_ICON_NAME_CHARS, MAX_ID_CHARS, MAX_LONG_TEXT_CHARS, MAX_NAME_CHARS, MAX_PERSON_ENTRIES,
+    MAX_PERSON_NAME_CHARS, MAX_PREFERENCE_CHARS, MAX_RELATIVE_PATH_CHARS,
+    MAX_REPOSITORY_IDENTITY_CHARS, MAX_SELECTED_OPTIONS, MAX_TIME_CHARS, MAX_TITLE_CHARS,
 };
 use crate::manifest::AcyclicSpec;
 use crate::manifest::{
@@ -130,6 +130,8 @@ pub mod group_group {
     /// The image shown instead of the name on a color, with its crop and switch. Id 2 is retired
     /// (see [`GROUP_ICON_RETIREMENT`](super::GROUP_ICON_RETIREMENT)).
     pub const IMAGE: GroupId = group_id(6);
+    /// The icon shown instead of the name on a color, with its switch.
+    pub const ICON: GroupId = group_id(7);
 }
 
 /// Project field groups.
@@ -165,6 +167,8 @@ pub mod project_group {
     /// The image shown instead of the name on a color, with its crop and switch. Id 3 is retired
     /// (see [`PROJECT_ICON_RETIREMENT`](super::PROJECT_ICON_RETIREMENT)).
     pub const IMAGE: GroupId = group_id(16);
+    /// The icon shown instead of the name on a color, with its switch.
+    pub const ICON: GroupId = group_id(17);
 }
 
 /// Working folder field groups.
@@ -761,6 +765,16 @@ pub const IMAGE_DEFAULTS: &[DefaultField] = &[
     DefaultField::Integer(1),
 ];
 
+/// The name of the chosen Lucide icon, and whether it shows instead of the name on the color. The
+/// icon stays chosen when it is switched off.
+const ICON_COLUMNS: &[ColumnSpec] = &[
+    optional_text("icon_name", MAX_ICON_NAME_CHARS),
+    flag("icon_enabled"),
+];
+
+/// Values of [`ICON_COLUMNS`] in rows written before projects and groups could show an icon.
+pub const ICON_DEFAULTS: &[DefaultField] = &[DefaultField::Null, DefaultField::Integer(0)];
+
 /// The icon of a project or group, an icon name, emoji, or managed file reference, and the size
 /// of the file it names.
 const RETIRED_ICON_FIELDS: &[RetiredField] = &[
@@ -816,6 +830,7 @@ pub const GROUPS: TableSpec = TableSpec {
         order(group_group::ORDER),
         updated(group_group::UPDATED),
         register(group_group::IMAGE, "image", IMAGE_COLUMNS),
+        register(group_group::ICON, "picture_icon", ICON_COLUMNS),
     ],
     local_columns: &[COLLAPSED],
     resolutions: &[within(
@@ -916,6 +931,7 @@ pub const PROJECTS: TableSpec = TableSpec {
         ),
         updated(project_group::UPDATED),
         register(project_group::IMAGE, "image", IMAGE_COLUMNS),
+        register(project_group::ICON, "picture_icon", ICON_COLUMNS),
     ],
     resolutions: &[
         within(&["image_path", "image_byte_size"], project_group::IMAGE),

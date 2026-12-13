@@ -12,7 +12,7 @@
 </script>
 
 <span class="local-person-avatar" style={`width:${size}px;height:${size}px`} aria-hidden="true">
-  <ProfileAvatar {displayName} imagePath={preferences.profileAvatarImagePath} crop={preferences.profileImageCrop} color={preferences.profileColor} {size} />
+  <ProfileAvatar {displayName} imagePath={preferences.profileAvatarImagePath} crop={preferences.profileImageCrop} icon={preferences.profileAvatarIcon} color={preferences.profileColor} {size} />
 </span>
 
 <style>

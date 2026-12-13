@@ -71,6 +71,7 @@ import {
   PROFILE_IMAGE_DEFAULT_CROP,
   type ProfileImageCrop,
 } from "$lib/profile/identity";
+import { drawnPictureIcon, isPictureIconName, type PictureIcon } from "$lib/profile/picture-icon";
 import { getLocalization } from "$lib/i18n/translator.svelte";
 import {
   DEFAULT_NOTES_PAGE_OPEN_MODE,
@@ -89,6 +90,8 @@ const PROFILE_IMAGE_CONFIG_KEY = "profile.image";
 const PROFILE_USE_IMAGE_CONFIG_KEY = "profile.useImage";
 const PROFILE_COLOR_CONFIG_KEY = "profile.color";
 const PROFILE_IMAGE_CROP_CONFIG_KEY = "profile.imageCrop";
+const PROFILE_ICON_CONFIG_KEY = "profile.icon";
+const PROFILE_USE_ICON_CONFIG_KEY = "profile.useIcon";
 const FONT_FAMILY_CONFIG_KEY = "preferences.fontFamilyId";
 const FONT_SCALE_CONFIG_KEY = "preferences.fontScale";
 const EVENT_TIMEZONE_DISPLAY_CONFIG_KEY = "preferences.eventTimezoneDisplay";
@@ -193,6 +196,12 @@ function loadSavedProfileColor(): EventColor {
 function loadSavedProfileImageCrop(): ProfileImageCrop {
   const saved = getConfigKey<unknown>(PROFILE_IMAGE_CROP_CONFIG_KEY, undefined);
   return isProfileImageCrop(saved) ? { x: saved.x, y: saved.y, zoom: saved.zoom } : { ...PROFILE_IMAGE_DEFAULT_CROP };
+}
+
+function loadSavedProfileIcon(): PictureIcon | undefined {
+  const name = getConfigKey<unknown>(PROFILE_ICON_CONFIG_KEY, undefined);
+  if (!isPictureIconName(name)) return undefined;
+  return { name, shown: getConfigKey<unknown>(PROFILE_USE_ICON_CONFIG_KEY, undefined) === true };
 }
 
 function loadSavedCalendarTimeFormat(): CalendarTimeFormat {
@@ -327,6 +336,7 @@ let profileImage = $state<ProfileImage | null>(loadSavedProfileImage());
 let profileUseImage = $state<boolean>(loadSavedProfileUseImage());
 let profileColor = $state<EventColor>(loadSavedProfileColor());
 let profileImageCrop = $state<ProfileImageCrop>(loadSavedProfileImageCrop());
+let profileIcon = $state<PictureIcon | undefined>(loadSavedProfileIcon());
 let calendarTimeFormat = $state<CalendarTimeFormat>(loadSavedCalendarTimeFormat());
 let calendarViewMode = $state<CalendarViewMode>(loadSavedCalendarViewMode());
 let calendarDimPastEvents = $state<boolean>(loadSavedCalendarDimPastEvents());
@@ -443,6 +453,7 @@ export function reloadSavedPreferences(): void {
   profileUseImage = loadSavedProfileUseImage();
   profileColor = loadSavedProfileColor();
   profileImageCrop = loadSavedProfileImageCrop();
+  profileIcon = loadSavedProfileIcon();
   calendarTimeFormat = loadSavedCalendarTimeFormat();
   calendarViewMode = loadSavedCalendarViewMode();
   calendarDimPastEvents = loadSavedCalendarDimPastEvents();
@@ -575,6 +586,14 @@ function setProfileColor(value: EventColor): boolean {
   if (!isProfileColor(value)) return false;
   profileColor = value;
   setConfigKey(PROFILE_COLOR_CONFIG_KEY, value);
+  return true;
+}
+
+function setProfileIcon(value: PictureIcon | undefined): boolean {
+  if (value && !isPictureIconName(value.name)) return false;
+  profileIcon = value ? { name: value.name, shown: value.shown } : undefined;
+  setConfigKey(PROFILE_ICON_CONFIG_KEY, value?.name);
+  setConfigKey(PROFILE_USE_ICON_CONFIG_KEY, value?.shown ? true : undefined);
   return true;
 }
 
@@ -810,11 +829,18 @@ export function getPreferences() {
     get profileUseImage(): boolean {
       return profileUseImage;
     },
-    /** Picture the avatar shows, or null when there is none or the color is preferred. */
+    /** Picture the avatar shows, or null when there is none or the person turned it off. */
     get profileAvatarImagePath(): string | null {
       return profileUseImage ? profileImage?.path ?? null : null;
     },
-    /** Theme palette slot behind the avatar initials. */
+    get profileIcon(): PictureIcon | undefined {
+      return profileIcon;
+    },
+    /** Slug of the icon the avatar shows, or null while it shows the picture or the initials. */
+    get profileAvatarIcon(): string | null {
+      return drawnPictureIcon(profileIcon, profileUseImage && profileImage !== null);
+    },
+    /** Theme palette slot behind the avatar icon or initials. */
     get profileColor(): EventColor {
       return profileColor;
     },
@@ -941,6 +967,7 @@ export function getPreferences() {
     setProfileUseImage,
     setProfileColor,
     setProfileImageCrop,
+    setProfileIcon,
     setLanguagePreference: localization.setLanguagePreference,
     setEventTimezoneDisplay,
     setCalendarTimeFormat,

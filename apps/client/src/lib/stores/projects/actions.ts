@@ -365,7 +365,7 @@ export function createProjectStoreActions(context: ProjectStoreActionContext) {
 
   async function updateGroup(
     group: ProjectGroup,
-    patch: Partial<Pick<ProjectGroup, "name" | "image" | "color" | "collapsed">> & PlacementPatch,
+    patch: Partial<Pick<ProjectGroup, "name" | "image" | "icon" | "color" | "collapsed">> & PlacementPatch,
   ): Promise<void> {
     const nextName = normalizeProjectName(patch.name ?? group.name);
     if (!nextName) return;

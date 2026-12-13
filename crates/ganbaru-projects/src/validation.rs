@@ -1,6 +1,6 @@
 use super::models::*;
 use ganbaru_sync::domains::projects::{
-    IMAGE_MAX_ZOOM, IMAGE_UNIT, MAX_PERSON_ENTRIES, MAX_PERSON_NAME_CHARS,
+    IMAGE_MAX_ZOOM, IMAGE_UNIT, MAX_ICON_NAME_CHARS, MAX_PERSON_ENTRIES, MAX_PERSON_NAME_CHARS,
 };
 
 const PALETTE_SIZE: i64 = 32;
@@ -78,6 +78,19 @@ fn validate_image(image: &ProjectImage) -> Result<(), String> {
     Ok(())
 }
 
+/// Checks a picture icon: a name must have the form of a Lucide icon name. The interface shows the initials for a
+/// name its catalog lacks.
+fn validate_picture_icon(icon: &ProjectPictureIcon) -> Result<(), String> {
+    if icon
+        .name
+        .as_deref()
+        .is_some_and(|name| !is_valid_lucide_slug(name) || name.len() > MAX_ICON_NAME_CHARS)
+    {
+        return Err("icon name must be a Lucide icon name".to_string());
+    }
+    Ok(())
+}
+
 pub(super) fn validate_group_create(group: &ProjectGroupCreate) -> Result<(), String> {
     require_non_empty(&group.id, "id")?;
     require_non_empty(&group.name, "name")?;
@@ -90,6 +103,7 @@ pub(super) fn validate_group_update(group: &ProjectGroupUpdate) -> Result<(), St
     require_non_empty(&group.name, "name")?;
     validate_color(group.color)?;
     validate_image(&group.image)?;
+    validate_picture_icon(&group.icon)?;
     Ok(())
 }
 
@@ -125,6 +139,7 @@ pub(super) fn validate_project_update(project: &ProjectUpdate) -> Result<(), Str
     require_non_empty(&project.name, "name")?;
     validate_color(project.color)?;
     validate_image(&project.image)?;
+    validate_picture_icon(&project.icon)?;
     validate_optional_text(&project.default_event_name, "default_event_name")?;
     validate_project_event_time_defaults(
         &project.default_event_time_mode,

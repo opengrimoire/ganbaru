@@ -1,10 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
-import { projectImageFromRow } from "$lib/projects/image";
+import { projectIconFromRow, projectImageFromRow } from "$lib/projects/image";
 import type { Project, ProjectGroup, ProjectImage } from "$lib/projects/types";
 import { createOwnProjectsEditor, type OwnProjectsEditor, type OwnProjectsStore } from "./own-projects-editor.svelte";
 
-type SavedProject = Pick<Project, "id" | "name" | "groupId" | "status" | "color" | "image">;
-type SavedGroup = Pick<ProjectGroup, "id" | "name" | "color" | "image">;
+type SavedProject = Pick<Project, "id" | "name" | "groupId" | "status" | "color" | "image" | "icon">;
+type SavedGroup = Pick<ProjectGroup, "id" | "name" | "color" | "image" | "icon">;
 
 /** A Projects store that keeps plain records, with a log of what the editor asked for. */
 function fakeStore(initial: { projects?: SavedProject[]; groups?: SavedGroup[] } = {}) {
@@ -60,7 +60,8 @@ function fakeStore(initial: { projects?: SavedProject[]; groups?: SavedGroup[] }
         image_zoom: zoom,
         image_enabled: Number(enabled),
       });
-      projects = projects.map((candidate) => candidate.id === update.id ? { ...candidate, color: update.color ?? undefined, image } : candidate);
+      const icon = projectIconFromRow({ icon_name: update.icon.name, icon_enabled: Number(update.icon.enabled) });
+      projects = projects.map((candidate) => candidate.id === update.id ? { ...candidate, color: update.color ?? undefined, image, icon } : candidate);
     },
     moveProjectToGroup: async (project, groupId) => {
       record(`move ${project.name} to ${groupId}`);
@@ -303,6 +304,49 @@ describe("own projects editor", () => {
     editor.setImage(key, undefined);
     expect(editor.rowsOf(null).map((row) => row.key)).toEqual([key]);
     expect(await editor.save()).toBe(true);
+  });
+
+  it("saves an icon chosen before or after the project exists and keeps the image it replaced", async () => {
+    const { store, log, saved, savedGroups } = fakeStore();
+    const deleted: string[] = [];
+    const editor = createOwnProjectsEditor(store, (path) => deleted.push(path));
+    const novel = type(editor, "Novel");
+    editor.setImage(novel, picture("novel.webp"));
+    editor.setIcon(novel, { name: "feather", shown: true });
+    editor.addGroup(novel);
+    const group = editor.groups[0];
+    editor.setGroupName(group.key, "Writing");
+    editor.setIcon(group.key, { name: "pen", shown: true });
+    expect(await editor.save()).toBe(true);
+    const hidden = { ...picture("novel.webp"), shown: false };
+    expect(saved()[0]).toMatchObject({ image: hidden, icon: { name: "feather", shown: true } });
+    expect(savedGroups()[0].icon).toEqual({ name: "pen", shown: true });
+
+    const before = log.length;
+    editor.removeIcon(novel);
+    expect(await editor.save()).toBe(true);
+    expect(log.slice(before)).toEqual(["picture Novel"]);
+    expect(saved()[0]).toMatchObject({ image: picture("novel.webp"), icon: undefined });
+    expect(deleted).toEqual([]);
+  });
+
+  it("asks for the name of a place that only has an icon, until the icon is turned off", async () => {
+    const { store, log } = fakeStore();
+    const editor = createOwnProjectsEditor(store, () => {});
+    const key = editor.rowsOf(null)[0].key;
+    editor.setIcon(key, { name: "feather", shown: true });
+    expect(names(editor)).toEqual(["", ""]);
+    expect(editor.problem(key)).toBe("projectUnnamed");
+    editor.setIcon(key, { name: "feather", shown: false });
+    expect(editor.rowsOf(null).map((row) => row.key)).toEqual([key]);
+    expect(editor.problem(key)).toBeNull();
+
+    editor.addGroup();
+    const group = editor.groups[0];
+    editor.setIcon(group.key, { name: "pen", shown: true });
+    expect(editor.problem(group.key)).toBe("groupUnnamed");
+    expect(await editor.save()).toBe(false);
+    expect(log).toEqual([]);
   });
 
   it("deletes a picked image once no row shows it", () => {

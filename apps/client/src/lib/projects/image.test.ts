@@ -1,9 +1,14 @@
 import { describe, expect, it } from "vitest";
 import {
+  projectIconFromRow,
+  projectIconUpdate,
   projectImageFromRow,
   projectImagesEqual,
   projectImageUpdate,
   storableProjectImageCrop,
+  withoutProjectIcon,
+  withProjectIcon,
+  withProjectImage,
 } from "./image";
 
 const ROW = {
@@ -61,5 +66,37 @@ describe("project images", () => {
     expect(projectImagesEqual(image, { ...image, shown: true })).toBe(false);
     expect(projectImagesEqual(image, { ...image, path: "project-icons/b.png" })).toBe(false);
     expect(projectImagesEqual(image, { ...image, crop: { ...image.crop, zoom: 2 } })).toBe(false);
+  });
+});
+
+describe("project pictures", () => {
+  const image = { path: ROW.image_path, crop: { x: 0.5, y: 0.5, zoom: 1 }, shown: true };
+  const icon = { name: "book-open", shown: true };
+
+  it("reads an icon and sends the same values back", () => {
+    const saved = projectIconFromRow({ icon_name: "book-open", icon_enabled: 0 });
+    expect(saved).toEqual({ name: "book-open", shown: false });
+    expect(projectIconUpdate(saved)).toEqual({ name: "book-open", enabled: false });
+    expect(projectIconFromRow({ icon_name: null, icon_enabled: 0 })).toBeUndefined();
+    expect(projectIconUpdate(undefined)).toEqual({ name: null, enabled: false });
+  });
+
+  it("keeps the image when the icon takes its place, and the other way around", () => {
+    const withIcon = withProjectIcon({ image, icon: undefined }, icon);
+    expect(withIcon).toEqual({ image: { ...image, shown: false }, icon });
+    expect(withProjectImage(withIcon, image)).toEqual({ image, icon: { ...icon, shown: false } });
+  });
+
+  it("changes nothing else when one of them is turned off or removed", () => {
+    const hiddenImage = { ...image, shown: false };
+    const hiddenIcon = { ...icon, shown: false };
+    expect(withProjectIcon({ image: hiddenImage, icon }, hiddenIcon)).toEqual({ image: hiddenImage, icon: hiddenIcon });
+    expect(withProjectIcon({ image, icon: undefined }, hiddenIcon)).toEqual({ image, icon: hiddenIcon });
+    expect(withProjectImage({ image: hiddenImage, icon }, undefined)).toEqual({ image: undefined, icon });
+  });
+
+  it("brings the image back when the icon is removed", () => {
+    expect(withoutProjectIcon({ image: { ...image, shown: false }, icon })).toEqual({ image, icon: undefined });
+    expect(withoutProjectIcon({ image: undefined, icon })).toEqual({ image: undefined, icon: undefined });
   });
 });

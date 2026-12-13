@@ -2,6 +2,7 @@
   import { projectIconAssetUrl } from "$lib/api/project-icons";
   import type { EventColor } from "$lib/calendar/types";
   import PictureAvatar from "$lib/components/ui/PictureAvatar.svelte";
+  import { drawnPictureIcon, type PictureIcon } from "$lib/profile/picture-icon";
   import type { ProjectImage } from "$lib/projects/types";
   import { projectPictureFiles } from "$lib/stores/project-picture-files.svelte";
 
@@ -11,7 +12,7 @@
     size = 16,
     class: className = "",
   }: {
-    place: { name: string; color?: EventColor | null; image?: ProjectImage | null };
+    place: { name: string; color?: EventColor | null; image?: ProjectImage | null; icon?: PictureIcon | null };
     size?: number;
     class?: string;
   } = $props();
@@ -20,6 +21,7 @@
 <PictureAvatar
   name={place.name}
   imagePath={place.image?.shown ? place.image.path : null}
+  icon={drawnPictureIcon(place.icon, place.image?.shown ?? false)}
   loadImageUrl={projectIconAssetUrl}
   imageRevision={projectPictureFiles.revision}
   crop={place.image?.crop}

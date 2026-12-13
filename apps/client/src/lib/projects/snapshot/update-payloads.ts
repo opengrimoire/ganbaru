@@ -1,4 +1,4 @@
-import { projectImageUpdate } from "$lib/projects/image";
+import { projectIconUpdate, projectImageUpdate } from "$lib/projects/image";
 import type {
   Project,
   ProjectChecklistItem,
@@ -127,13 +127,14 @@ export function customFieldOptionUpdatePayload(
 
 export function groupUpdatePayload(
   group: ProjectGroup,
-  patch: Partial<Pick<ProjectGroup, "name" | "image" | "color" | "collapsed">> & PlacementPatch,
+  patch: Partial<Pick<ProjectGroup, "name" | "image" | "icon" | "color" | "collapsed">> & PlacementPatch,
 ): ProjectGroupUpdate {
   const merged = { ...group, ...patch };
   return {
     id: merged.id,
     name: merged.name,
     image: projectImageUpdate(merged.image),
+    icon: projectIconUpdate(merged.icon),
     color: merged.color ?? null,
     ...placementField(patch.placement),
     collapsed: merged.collapsed,
@@ -147,6 +148,7 @@ export function projectUpdatePayload(project: Project, patch: Partial<Project> &
     groupId: merged.groupId,
     name: merged.name,
     image: projectImageUpdate(merged.image),
+    icon: projectIconUpdate(merged.icon),
     color: merged.color ?? null,
     ...placementField(patch.placement),
     defaultEventName: merged.defaultEventName,

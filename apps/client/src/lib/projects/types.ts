@@ -14,6 +14,7 @@ import type { ProjectDefaultEventTimeMode } from "$lib/projects/settings/duratio
 import type { NotesPageOpenMode } from "$lib/notes/pages/open-mode";
 import type { NotesHistoryRetentionDays } from "$lib/notes/history/retention";
 import type { ProfileImageCrop } from "$lib/profile/identity";
+import type { PictureIcon } from "$lib/profile/picture-icon";
 
 /** One step toward the start (-1) or the end (1) of a manual order. */
 export type MoveDirection = -1 | 1;
@@ -142,14 +143,14 @@ export interface ProjectChatIntegration {
 }
 
 /**
- * The image that stands for a project or a project group. Without one, or while it is not shown, the initials of the name
- * stand on its color.
+ * The image that stands for a project or a project group. Without one, or while it is not shown, its icon or the initials
+ * of the name stand on its color.
  */
 export interface ProjectImage {
   /** Managed path, `project-icons/{file}`. */
   path: string;
   crop: ProfileImageCrop;
-  /** Whether the image shows instead of the initials. */
+  /** Whether the image shows instead of the icon or the initials. */
   shown: boolean;
 }
 
@@ -162,10 +163,17 @@ export interface ProjectImageUpdate {
   enabled: boolean;
 }
 
+/** An icon as Rust stores it; `name` is `null` for no icon. */
+export interface ProjectIconUpdate {
+  name: string | null;
+  enabled: boolean;
+}
+
 export interface ProjectGroup {
   id: string;
   name: string;
   image?: ProjectImage;
+  icon?: PictureIcon;
   color?: EventColor;
   orderKey: string;
   collapsed: boolean;
@@ -179,6 +187,7 @@ export interface Project {
   groupId: string | null;
   name: string;
   image?: ProjectImage;
+  icon?: PictureIcon;
   color?: EventColor;
   orderKey: string;
   /** False while the person has not arranged the project, which sorts it after every arranged one; absent means arranged. */
@@ -841,6 +850,7 @@ export interface ProjectGroupUpdate {
   id: string;
   name: string;
   image: ProjectImageUpdate;
+  icon: ProjectIconUpdate;
   color: EventColor | null;
   placement?: ProjectOrderPlacement;
   collapsed: boolean;
@@ -880,6 +890,7 @@ export interface ProjectUpdate {
   groupId: string | null;
   name: string;
   image: ProjectImageUpdate;
+  icon: ProjectIconUpdate;
   color: EventColor | null;
   placement?: ProjectOrderPlacement;
   defaultEventName: string | null;

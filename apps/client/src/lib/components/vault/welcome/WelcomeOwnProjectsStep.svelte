@@ -457,6 +457,7 @@
     label={placeLabel(place)}
     root={root?.closest<HTMLElement>("[data-floating-root]") ?? "body"}
     onClose={() => (pictureOpen = false)}
+    rootAttributes={{ "data-floating-root": true }}
   >
     <div class="flex min-h-0 flex-col gap-5 overflow-y-auto px-5 pt-3 pb-6">
       <OwnPlaceFields

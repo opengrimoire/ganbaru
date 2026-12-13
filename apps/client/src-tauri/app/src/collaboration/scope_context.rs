@@ -220,8 +220,8 @@ async fn ancestors_of(
 }
 
 /// The project as a context ancestor, held to the context bounds: the title is trimmed and
-/// cut to its bound, and a project whose title is not displayable shows nothing. A project has no
-/// icon, and a member does not hold its image, so the icon is always omitted.
+/// cut to its bound, and a project whose title is not displayable shows nothing. A project is
+/// told apart by its color here, and a member does not hold its image, so the icon is always omitted.
 fn project_ancestor(name: &str, color: Option<i64>) -> Option<ScopeContextAncestor> {
     let title: String = name
         .trim()

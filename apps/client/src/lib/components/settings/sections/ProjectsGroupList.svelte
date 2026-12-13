@@ -8,7 +8,8 @@
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { userErrorMessage } from "$lib/i18n/user-errors";
   import { normalizeProjectName } from "$lib/projects/text";
-  import type { ProjectGroup, ProjectImage } from "$lib/projects/types";
+  import type { ProjectPicture } from "$lib/projects/image";
+  import type { ProjectGroup } from "$lib/projects/types";
   import { getProjects } from "$lib/stores/projects.svelte";
 
   /**
@@ -79,12 +80,12 @@
   /** Saves a new picture as soon as it changes. */
   async function savePicture(
     group: ProjectGroup,
-    picture: { color: EventColor | null; image: ProjectImage | undefined },
+    picture: ProjectPicture & { color: EventColor | null },
   ): Promise<void> {
     setGroupPending(group.id, true);
     actionError = null;
     try {
-      await projects.updateGroup(group, { color: picture.color ?? undefined, image: picture.image });
+      await projects.updateGroup(group, { color: picture.color ?? undefined, image: picture.image, icon: picture.icon });
     } catch (error: unknown) {
       actionError = userErrorMessage(error, t("projects.picture.updateFailed"));
     } finally {
@@ -141,6 +142,7 @@
             name={group.name}
             color={group.color ?? null}
             image={group.image}
+            icon={group.icon}
             label={t("projects.picture.edit", group.name)}
             size={32}
             saving={pendingGroupIds.has(group.id)}

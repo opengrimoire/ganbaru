@@ -60,6 +60,19 @@ describe("projectDraftFromProject", () => {
 });
 
 describe("projectDraftDirty", () => {
+  it("notices an icon that was chosen or turned off, and saves it", () => {
+    const currentProject = project({ icon: { name: "rocket", shown: true } });
+    const clean = projectDraftFromProject(currentProject);
+    expect(projectDraftDirty(currentProject, clean)).toBe(false);
+    const draft = updateDraft(clean, { icon: { name: "rocket", shown: false } });
+    expect(projectDraftDirty(currentProject, draft)).toBe(true);
+    expect(projectDraftDirty(currentProject, updateDraft(clean, { icon: undefined }))).toBe(true);
+    expect(projectUpdateFromDraft({ project: currentProject, draft, visibleGroupIds: new Set(["group-1"]) })).toMatchObject({
+      ok: true,
+      value: { icon: { name: "rocket", enabled: false } },
+    });
+  });
+
   it("treats a loaded project draft as clean", () => {
     const currentProject = project();
 

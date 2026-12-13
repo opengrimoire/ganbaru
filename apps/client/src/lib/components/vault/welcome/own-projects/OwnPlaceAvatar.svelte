@@ -7,8 +7,8 @@
   import type { OwnGroupRow, OwnProjectRow } from "$lib/vault/own-projects-editor.svelte";
 
   /**
-   * The picture of a project or group being written. Until it has a name or an image to draw, it is only
-   * its color.
+   * The picture of a project or group being written. Until it has a name, an image, or an icon to draw, it is
+   * only its color.
    */
   let {
     place,
@@ -22,7 +22,7 @@
   } = $props();
 
   const theme = getTheme();
-  const drawn = $derived(place.name.trim() !== "" || (place.image?.shown ?? false));
+  const drawn = $derived(place.name.trim() !== "" || (place.image?.shown ?? false) || (place.icon?.shown ?? false));
   const color = $derived(outlined || place.color === null ? null : getEventColor(place.color, theme.current));
 </script>
 

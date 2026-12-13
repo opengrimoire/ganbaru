@@ -16,6 +16,7 @@
   import Select from "$lib/components/ui/Select.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { moveTextInputCaretToPointer } from "$lib/utils/text-input-caret";
+  import type { PictureIcon } from "$lib/profile/picture-icon";
   import type { ProjectImage, ProjectLifecycleStatus } from "$lib/projects/types";
   import { projectListGroupId, projectListKey } from "$lib/projects/lists";
   import ProjectPicturePicker from "$lib/components/projects/ProjectPicturePicker.svelte";
@@ -31,6 +32,7 @@
     projectStatusDraft = $bindable<ProjectLifecycleStatus>(),
     projectColorDraft = $bindable<EventColor | undefined>(),
     projectImageDraft = $bindable<ProjectImage | undefined>(),
+    projectIconDraft = $bindable<PictureIcon | undefined>(),
     projectGroupOptions,
     lifecycleOptions,
     projectEditable = true,
@@ -43,6 +45,7 @@
     projectStatusDraft: ProjectLifecycleStatus;
     projectColorDraft: EventColor | undefined;
     projectImageDraft: ProjectImage | undefined;
+    projectIconDraft: PictureIcon | undefined;
     projectGroupOptions: ProjectListOption[];
     lifecycleOptions: SelectOption[];
     /** Whether the viewer may change the shared project's name, lifecycle, and picture; the group stays personal. */
@@ -107,11 +110,13 @@
           name={projectNameDraft}
           color={projectColorDraft ?? null}
           image={projectImageDraft}
+          icon={projectIconDraft}
           label={t("projects.picture.edit", projectNameDraft)}
           disabled={!projectEditable}
-          onChange={({ color, image }) => {
+          onChange={({ color, image, icon }) => {
             projectColorDraft = color ?? undefined;
             projectImageDraft = image;
+            projectIconDraft = icon;
           }}
           onError={(message) => { pictureError = message; }}
         />

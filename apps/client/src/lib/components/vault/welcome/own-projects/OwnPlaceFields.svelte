@@ -3,6 +3,7 @@
   import ProjectAvatar from "$lib/components/projects/ProjectAvatar.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { cn } from "$lib/utils";
+  import { drawnPictureIcon } from "$lib/profile/picture-icon";
   import type { OwnGroupRow, OwnProjectRow, OwnProjectsEditor } from "$lib/vault/own-projects-editor.svelte";
   import { ONBOARDING_SECONDARY_BUTTON_CLASS } from "$lib/vault/welcome-layout";
   import WelcomePictureFields from "../WelcomePictureFields.svelte";
@@ -51,11 +52,14 @@
 
 <WelcomePictureFields
   hasImage={place.image?.shown ?? false}
+  icon={drawnPictureIcon(place.icon, place.image?.shown ?? false)}
   color={place.color}
   {busy}
   {onUpload}
   {onAdjust}
   onRemove={() => editor.setImage(place.key, undefined)}
+  onIconChange={(name) => editor.setIcon(place.key, { name, shown: true })}
+  onIconRemove={() => editor.removeIcon(place.key)}
   onColorChange={(color) => editor.setColor(place.key, color)}
 >
   {#snippet avatar()}

@@ -137,6 +137,9 @@ fn project_images_need_a_managed_file_with_its_size_and_a_bounded_crop() {
                 "image_zoom = 9999".to_string(),
                 "image_zoom = 40001".to_string(),
                 "image_enabled = 2".to_string(),
+                "icon_enabled = 2".to_string(),
+                "icon_enabled = NULL".to_string(),
+                format!("icon_name = '{}'", "a".repeat(65)),
             ] {
                 let message = format!("{table} {refused}");
                 assert!(update(refused).execute(&pool).await.is_err(), "{message}");
@@ -147,6 +150,7 @@ fn project_images_need_a_managed_file_with_its_size_and_a_bounded_crop() {
                      image_center_y = 10000, image_zoom = 40000, image_enabled = 0"
                 ),
                 "image_path = NULL, image_byte_size = NULL".to_string(),
+                "icon_name = 'rocket', icon_enabled = 1, image_enabled = 1".to_string(),
             ] {
                 update(accepted).execute(&pool).await.unwrap();
             }

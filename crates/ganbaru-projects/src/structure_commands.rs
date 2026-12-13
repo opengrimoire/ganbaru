@@ -120,6 +120,8 @@ pub async fn update_group(
              image_center_y = ?,
              image_zoom = ?,
              image_enabled = ?,
+             icon_name = ?,
+             icon_enabled = ?,
              collapsed = ?,
              updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
          WHERE id = ?",
@@ -132,6 +134,8 @@ pub async fn update_group(
     .bind(group.image.center_y)
     .bind(group.image.zoom)
     .bind(i64::from(group.image.enabled))
+    .bind(&group.icon.name)
+    .bind(i64::from(group.icon.enabled))
     .bind(if group.collapsed { 1_i64 } else { 0_i64 })
     .bind(&group.id)
     .execute(&mut *tx)

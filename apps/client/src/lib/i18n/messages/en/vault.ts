@@ -87,6 +87,7 @@ export const vaultSetup = {
       personal: "Group name (e.g. Personal)",
     },
     createGroup: "Create a group of projects",
+    save: "Save projects",
     newGroup: "New group",
     removeProject: (project: string) => project ? `Remove ${project}` : "Remove project",
     removeGroup: (group: string) => group ? `Remove group ${group}` : "Remove group",

@@ -22,6 +22,7 @@
     WELCOME_COLUMN_CLASS,
     WELCOME_TOP_PADDING_CLASS,
   } from "$lib/vault/welcome-layout";
+  import OwnNameMark from "./own-projects/OwnNameMark.svelte";
   import OwnPlaceAvatar from "./own-projects/OwnPlaceAvatar.svelte";
   import OwnPlaceFields from "./own-projects/OwnPlaceFields.svelte";
   import OwnPlacePanel from "./own-projects/OwnPlacePanel.svelte";
@@ -60,6 +61,7 @@
         groupRow: "bg-accent/50",
         picture: "grid size-14 shrink-0 place-items-center",
         field: "min-h-14 pr-3",
+        markedField: "pr-11",
         remove: "mr-1.5 size-11",
         problem: "pr-3 pb-3 pl-14",
       }
@@ -75,6 +77,7 @@
         groupRow: "group/row border-b border-border",
         picture: "mr-3 grid h-11 w-8 shrink-0 place-items-center",
         field: "min-h-11 pr-3",
+        markedField: "pr-9",
         remove: "size-8 opacity-0 group-focus-within/row:opacity-100 group-hover/row:opacity-100",
         problem: "pb-2.5 pl-11",
       };
@@ -98,8 +101,6 @@
 
   const list = editor ?? createOwnProjectsEditor(getProjects(), deletePicture);
   let root = $state<HTMLElement | null>(null);
-  /** The field being typed in, whose name is not judged until the person leaves it or moves on. */
-  let activeKey = $state<string | null>(null);
   /** The project or group whose picture was opened last, which keeps the focus and any error once it closes. */
   let pictureKey = $state<string | null>(null);
   let pictureOpen = $state(false);
@@ -195,12 +196,16 @@
     return !pictureOpen && pictureKey === key ? pictureError : null;
   }
 
-  /** A missing name waits until the person tries to move on, since they can fill the list in any order. */
-  function problemMessage(row: OwnProjectRow | OwnGroupRow): string | null {
-    const problem = list.problem(row.key);
-    if (problem === null || (!list.attempted && (problem !== "nameTaken" || activeKey === row.key))) return null;
+  /** Why a name is missing, once the person tries to move on, since they can fill the list in any order. */
+  function missingNameMessage(row: OwnProjectRow | OwnGroupRow): string | null {
+    const problem = list.attempted ? list.problem(row.key) : null;
     if (problem === "groupUnnamed") return t("projects.navigator.groupNameRequired");
-    if (problem === "projectUnnamed") return t("projects.settings.nameRequired");
+    return problem === "projectUnnamed" ? t("projects.settings.nameRequired") : null;
+  }
+
+  /** Why a repeated name cannot be used, shown as it is typed because the host does not let the person move on with it. */
+  function takenNameMessage(row: OwnProjectRow | OwnGroupRow): string | null {
+    if (list.problem(row.key) !== "nameTaken") return null;
     return t("groupKey" in row && row.groupKey !== null
       ? "projects.navigator.projectNameTaken"
       : "projects.navigator.ungroupedProjectNameTaken");
@@ -281,9 +286,20 @@
   {/if}
 {/snippet}
 
+<!-- The mark follows the name inside its field: an unseen copy of the name holds its place, and a long name ends before it. -->
+{#snippet nameMark(row: OwnProjectRow | OwnGroupRow, message: string | null, nameClass = "")}
+  {#if message}
+    <div class="pointer-events-none absolute inset-0 flex items-center text-base">
+      <span class={cn("invisible min-w-0 overflow-hidden whitespace-pre", nameClass)}>{row.name}</span>
+      <OwnNameMark id="{fieldId}-{row.key}" {message} />
+    </div>
+  {/if}
+{/snippet}
+
 {#snippet projectRow(row: OwnProjectRow, placeholderIndex: number)}
   {@const blank = list.isBlank(row)}
-  {@const message = problemMessage(row)}
+  {@const missing = missingNameMessage(row)}
+  {@const taken = takenNameMessage(row)}
   <li class={cn("min-w-0", LAYOUT.row)}>
     <div class="flex min-w-0 items-center">
       {#if blank}
@@ -297,67 +313,66 @@
       {:else}
         {@render pictureButton(row)}
       {/if}
-      <input
-        id="{fieldId}-{row.key}-name"
-        bind:value={() => row.name, (name) => list.setProjectName(row.key, name)}
-        data-own-project-field={row.key}
-        class={cn("field-bare text-base text-ellipsis text-foreground", LAYOUT.field)}
-        placeholder={t(PROJECT_PLACEHOLDERS[placeholderIndex % PROJECT_PLACEHOLDERS.length])}
-        aria-label={t("projects.navigator.projectNamePlaceholder")}
-        aria-invalid={message ? "true" : undefined}
-        aria-describedby={message ? `${fieldId}-${row.key}` : undefined}
-        autocomplete="off"
-        autocapitalize="sentences"
-        spellcheck="false"
-        enterkeyhint="next"
-        onfocus={() => (activeKey = row.key)}
-        onblur={() => {
-          activeKey = null;
-          list.settleProject(row.key);
-        }}
-        onpointerdown={moveTextInputCaretToPointer}
-        onkeydown={(event) => handleProjectKeydown(event, row)}
-        onpaste={(event) => handlePaste(event, row)}
-      />
+      <div class="relative flex min-w-0 flex-1">
+        <input
+          id="{fieldId}-{row.key}-name"
+          bind:value={() => row.name, (name) => list.setProjectName(row.key, name)}
+          data-own-project-field={row.key}
+          class={cn("field-bare text-base text-ellipsis text-foreground", LAYOUT.field, taken && LAYOUT.markedField)}
+          placeholder={t(PROJECT_PLACEHOLDERS[placeholderIndex % PROJECT_PLACEHOLDERS.length])}
+          aria-label={t("projects.navigator.projectNamePlaceholder")}
+          aria-invalid={missing || taken ? "true" : undefined}
+          aria-describedby={missing || taken ? `${fieldId}-${row.key}` : undefined}
+          autocomplete="off"
+          autocapitalize="sentences"
+          spellcheck="false"
+          enterkeyhint="next"
+          onblur={() => list.settleProject(row.key)}
+          onpointerdown={moveTextInputCaretToPointer}
+          onkeydown={(event) => handleProjectKeydown(event, row)}
+          onpaste={(event) => handlePaste(event, row)}
+        />
+        {@render nameMark(row, taken)}
+      </div>
       {#if list.canRemoveProject(row)}
         {@render removeButton(t("vaultSetup.ownProjects.removeProject", row.name.trim()), () => list.removeProject(row.key))}
       {/if}
     </div>
-    {@render problemText(row.key, message)}
+    {@render problemText(row.key, missing)}
     {@render problemText(`${row.key}-picture`, pictureMessage(row.key))}
   </li>
 {/snippet}
 
 {#snippet groupHeader(group: OwnGroupRow, index: number)}
-  {@const message = problemMessage(group)}
+  {@const missing = missingNameMessage(group)}
+  {@const taken = takenNameMessage(group)}
   <div class={cn("min-w-0", LAYOUT.groupRow)}>
     <div class="flex min-w-0 items-center">
       {@render pictureButton(group)}
-      <input
-        bind:value={() => group.name, (name) => list.setGroupName(group.key, name)}
-        data-own-project-field={group.key}
-        class={cn("field-bare text-base font-semibold text-ellipsis text-foreground", LAYOUT.field)}
-        placeholder={t(GROUP_PLACEHOLDERS[index % GROUP_PLACEHOLDERS.length])}
-        aria-label={t("projects.navigator.groupName")}
-        aria-invalid={message ? "true" : undefined}
-        aria-describedby={message ? `${fieldId}-${group.key}` : undefined}
-        autocomplete="off"
-        autocapitalize="sentences"
-        spellcheck="false"
-        enterkeyhint="next"
-        onfocus={() => (activeKey = group.key)}
-        onblur={() => {
-          activeKey = null;
-          list.settleGroup(group.key);
-        }}
-        onpointerdown={moveTextInputCaretToPointer}
-        onkeydown={(event) => handleGroupKeydown(event, group)}
-      />
+      <div class="relative flex min-w-0 flex-1">
+        <input
+          bind:value={() => group.name, (name) => list.setGroupName(group.key, name)}
+          data-own-project-field={group.key}
+          class={cn("field-bare text-base font-semibold text-ellipsis text-foreground", LAYOUT.field, taken && LAYOUT.markedField)}
+          placeholder={t(GROUP_PLACEHOLDERS[index % GROUP_PLACEHOLDERS.length])}
+          aria-label={t("projects.navigator.groupName")}
+          aria-invalid={missing || taken ? "true" : undefined}
+          aria-describedby={missing || taken ? `${fieldId}-${group.key}` : undefined}
+          autocomplete="off"
+          autocapitalize="sentences"
+          spellcheck="false"
+          enterkeyhint="next"
+          onblur={() => list.settleGroup(group.key)}
+          onpointerdown={moveTextInputCaretToPointer}
+          onkeydown={(event) => handleGroupKeydown(event, group)}
+        />
+        {@render nameMark(group, taken, "font-semibold")}
+      </div>
       {#if list.canRemoveGroup(group)}
         {@render removeButton(t("vaultSetup.ownProjects.removeGroup", group.name.trim()), () => list.removeGroup(group.key))}
       {/if}
     </div>
-    {@render problemText(group.key, message)}
+    {@render problemText(group.key, missing)}
     {@render problemText(`${group.key}-picture`, pictureMessage(group.key))}
   </div>
 {/snippet}

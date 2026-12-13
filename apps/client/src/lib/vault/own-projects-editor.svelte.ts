@@ -460,6 +460,8 @@ export function createOwnProjectsEditor(store: OwnProjectsStore, deleteImage: (p
     /** Whether the last save failed for a reason other than a name. */
     get saveFailed(): boolean { return saveState.phase === "failed" && !saveState.nameTaken; },
     get attempted(): boolean { return attempted; },
+    /** Whether a repeated name keeps the list from saving. */
+    get nameTaken(): boolean { return [...groups, ...projects].some((row) => problem(row.key) === "nameTaken"); },
     /** The row whose field the screen focuses next; the screen clears it with {@link clearFocus}. */
     get focusKey(): string | null { return focusKey; },
     clearFocus(): void { focusKey = null; },

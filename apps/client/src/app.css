@@ -577,6 +577,10 @@ html[data-shell="mobile"] *::-webkit-scrollbar {
 .onboarding-scroller {
   padding-bottom: max(0px, var(--page-keyboard-inset) - var(--onboarding-nav-height, 0px));
 }
+/* The scrollbar starts beside the title, below the corner where a dialog has its close button. */
+.onboarding-scroller::-webkit-scrollbar-track {
+  margin-block: 3rem 1rem;
+}
 html[data-shell="mobile"] .onboarding-scroller {
   --scroll-fade-bottom-size: max(0px, 3rem - var(--page-keyboard-inset));
 }

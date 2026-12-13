@@ -70,6 +70,8 @@
   let navHeight = $state(0);
   /** Whether the screen still needs something before the person can move on. */
   const blocked = $derived(current === "profile" && !profileReady);
+  /** A repeated project name turns Continue off, while Enter still saves and so goes to the name to correct. */
+  const projectNameTaken = $derived(current === "ownProjects" && (ownProjects?.nameTaken ?? false));
   const progress = $derived(
     !showStepDots ? undefined : replay ? { index, count: steps.length } : welcomeProgress(stage, index),
   );
@@ -150,7 +152,7 @@
 
   <OnboardingNav
     bind:height={navHeight}
-    primary={onLast ? last : { label: t("vaultSetup.continue"), onClick: next, disabled: blocked, busy: saving }}
+    primary={onLast ? last : { label: t("vaultSetup.continue"), onClick: next, disabled: blocked || projectNameTaken, busy: saving }}
     onBack={index > 0 ? back : undefined}
     backLocked={stage === "tour" && !replay}
     backDisabled={saving || (onLast && lastBackDisabled)}

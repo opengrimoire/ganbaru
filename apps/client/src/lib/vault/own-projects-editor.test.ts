@@ -160,12 +160,14 @@ describe("own projects editor", () => {
     const archived = type(editor, "garden");
     expect(editor.problem(repeated)).toBe("nameTaken");
     expect(editor.problem(archived)).toBe("nameTaken");
+    expect(editor.nameTaken).toBe(true);
     expect(await editor.save()).toBe(false);
     expect(editor.focusKey).toBe(repeated);
     editor.removeProject(archived);
     editor.addGroup(repeated);
     const group = editor.groups[0].key;
     expect(editor.problem(repeated)).toBeNull();
+    expect(editor.nameTaken).toBe(false);
     expect(editor.problem(group)).toBe("groupUnnamed");
     expect(await editor.save()).toBe(false);
     expect(editor.focusKey).toBe(group);

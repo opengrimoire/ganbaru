@@ -111,6 +111,25 @@ describe("the first projects dialog", () => {
     await vi.waitFor(() => expect(onDone).toHaveBeenCalledExactlyOnceWith("project-Thesis"));
   });
 
+  it("marks a repeated name and cannot save until it changes", () => {
+    type("Thesis");
+    const fields = () => [...dialog().querySelectorAll<HTMLInputElement>("input[data-own-project-field]")];
+    const rename = (name: string) => {
+      fields()[1].value = name;
+      fields()[1].dispatchEvent(new Event("input", { bubbles: true }));
+      flushSync();
+    };
+    rename("thesis");
+    const mark = document.getElementById(fields()[1].getAttribute("aria-describedby") ?? "");
+    expect(mark?.dataset.appTooltip).toBe("Another project without a group already has this name");
+    expect(dialog().querySelector("[role='alert']")).toBeNull();
+    expect(primary().disabled).toBe(true);
+
+    rename("Novel");
+    expect(fields()[1].hasAttribute("aria-describedby")).toBe(false);
+    expect(primary().disabled).toBe(false);
+  });
+
   it("leaves when projects arrive from another device, unless something was typed", async () => {
     type("Thesis");
     vault.receive("Novel");

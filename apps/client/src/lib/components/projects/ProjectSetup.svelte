@@ -93,6 +93,6 @@
   {/if}
   <OnboardingNav
     bind:height={navHeight}
-    primary={{ label: t("vaultSetup.continue"), onClick: () => void save(), disabled: !named, busy: phase === "saving" }}
+    primary={{ label: t("vaultSetup.ownProjects.save"), onClick: () => void save(), disabled: !named || (editor?.nameTaken ?? false), busy: phase === "saving" }}
   />
 </div>

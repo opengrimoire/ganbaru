@@ -74,9 +74,9 @@ function fakeStore(initial: { projects?: SavedProject[]; groups?: SavedGroup[] }
   return { store, log, failNext: (entry: string) => { failOn = entry; }, saved: () => projects, savedGroups: () => groups };
 }
 
-/** Types a name into the first of the empty rows a section ends with and returns its key. */
+/** Types a name into the empty last row of a section and returns its key. */
 function type(editor: OwnProjectsEditor, name: string, groupKey: string | null = null): string {
-  const key = editor.trailingRows(groupKey)[0].key;
+  const key = editor.rowsOf(groupKey).at(-1)!.key;
   editor.setProjectName(key, name);
   return key;
 }
@@ -86,41 +86,14 @@ const picture = (file: string): ProjectImage => ({ path: `project-icons/${file}`
 const names = (editor: OwnProjectsEditor, groupKey: string | null = null) => editor.rowsOf(groupKey).map((row) => row.name);
 
 describe("own projects editor", () => {
-  it("starts with three empty rows, adds another once the last one is used, and gives neighbors different colors", () => {
+  it("always ends a section with one empty row and gives neighbors different colors", () => {
     const editor = createOwnProjectsEditor(fakeStore().store, () => {});
-    expect(names(editor)).toEqual(["", "", ""]);
+    expect(names(editor)).toEqual([""]);
     type(editor, "Novel");
     type(editor, "Thesis");
     expect(names(editor)).toEqual(["Novel", "Thesis", ""]);
-    const garden = type(editor, "G");
-    expect(names(editor)).toEqual(["Novel", "Thesis", "G", ""]);
     const [novel, thesis] = editor.rowsOf(null);
     expect(novel.color).not.toBe(thesis.color);
-    editor.setProjectName(garden, "");
-    expect(editor.rowsOf(null).map((row) => row.key)).toEqual([novel.key, thesis.key, garden]);
-  });
-
-  it("starts a group with one empty row", () => {
-    const editor = createOwnProjectsEditor(fakeStore().store, () => {});
-    editor.addGroup();
-    expect(names(editor, editor.groups[0].key)).toEqual([""]);
-  });
-
-  it("keeps a row left empty between others only while the list is at its starting length", () => {
-    const editor = createOwnProjectsEditor(fakeStore().store, () => {});
-    const [first, second, third] = editor.rowsOf(null);
-    editor.setProjectName(second.key, "Novel");
-    editor.settleProject(first.key);
-    expect(names(editor)).toEqual(["", "Novel", ""]);
-    editor.setProjectName(third.key, "Thesis");
-    expect(names(editor)).toEqual(["", "Novel", "Thesis", ""]);
-    editor.settleProject(first.key);
-    expect(names(editor)).toEqual(["Novel", "Thesis", ""]);
-  });
-
-  it("moves on from any of the empty rows at the end", () => {
-    const editor = createOwnProjectsEditor(fakeStore().store, () => {});
-    expect(editor.rowsOf(null).map((row) => editor.focusNext(row.key))).toEqual([false, false, false]);
   });
 
   it("saves nothing for an empty list, even when the store cannot load", async () => {
@@ -208,7 +181,7 @@ describe("own projects editor", () => {
     type(editor, "Novel", group);
     await editor.save();
     editor.removeGroup(group);
-    expect(names(editor)).toEqual(["Novel", "", ""]);
+    expect(names(editor)).toEqual(["Novel", ""]);
     expect(await editor.save()).toBe(true);
     expect(saved()).toMatchObject([{ name: "Novel", groupId: null }]);
     expect(store.visibleGroups()).toEqual([]);
@@ -321,13 +294,12 @@ describe("own projects editor", () => {
     const editor = createOwnProjectsEditor(store, () => {});
     const key = editor.rowsOf(null)[0].key;
     editor.setImage(key, picture("novel.webp"));
-    expect(names(editor)).toEqual(["", "", ""]);
+    expect(names(editor)).toEqual(["", ""]);
     expect(editor.problem(key)).toBe("projectUnnamed");
     expect(await editor.save()).toBe(false);
     expect(log).toEqual([]);
     editor.setImage(key, undefined);
-    expect(editor.rowsOf(null)[0].key).toBe(key);
-    expect(editor.trailingRows(null)).toHaveLength(3);
+    expect(editor.rowsOf(null).map((row) => row.key)).toEqual([key]);
     expect(await editor.save()).toBe(true);
   });
 

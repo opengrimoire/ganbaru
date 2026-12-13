@@ -29,8 +29,8 @@
 
   /**
    * The welcome screen where the person adds the projects they work on and, if they want, groups them. It is a list to
-   * type into, where each project shows its picture as it is written: Enter goes to the next name, and Enter on an empty
-   * one at the end moves on. Touch draws boxed sections with large rows; desktop draws one list of compact rows. The
+   * type into, where each project shows its picture as it is written: Enter goes to the next name, and Enter on the empty
+   * last one moves on. Touch draws boxed sections with large rows; desktop draws one list of compact rows. The
    * picture of a project opens its picture and group to edit, in a panel or, on touch, in a sheet.
    * Nothing is required, so an empty list simply creates nothing. The host keeps `editor` while the screens change and
    * saves it when the person moves on.
@@ -40,7 +40,7 @@
     onContinue,
   }: {
     editor?: OwnProjectsEditor | null;
-    /** Moves to the next screen, for Enter on an empty name at the end. */
+    /** Moves to the next screen, for Enter on the empty last name. */
     onContinue: () => void;
   } = $props();
 
@@ -50,6 +50,8 @@
   const LAYOUT = touch
     ? {
         avatarSize: 40,
+        badge: "size-5",
+        badgeIconSize: 10,
         list: "gap-4",
         section: "flex min-w-0 flex-col divide-y divide-border overflow-hidden rounded-xl border border-border",
         groupSection: "",
@@ -62,27 +64,29 @@
         problem: "pr-3 pb-3 pl-14",
       }
     : {
-        avatarSize: 24,
+        avatarSize: 30,
+        badge: "size-4",
+        badgeIconSize: 8,
         list: "",
         section: "flex min-w-0 flex-col",
         groupSection: "mt-6",
         groupRows: "flex min-w-0 flex-col",
         row: "group/row border-b border-border",
         groupRow: "group/row border-b border-border",
-        picture: "mr-3 grid h-11 w-6 shrink-0 place-items-center",
+        picture: "mr-3 grid h-11 w-8 shrink-0 place-items-center",
         field: "min-h-11 pr-3",
         remove: "size-8 opacity-0 group-focus-within/row:opacity-100 group-hover/row:opacity-100",
-        problem: "pb-2.5 pl-9",
+        problem: "pb-2.5 pl-11",
       };
 
   /** Names suggested in the empty rows. The projects outside every group start with the first ones. */
   const PROJECT_PLACEHOLDERS = [
     "vaultSetup.ownProjects.projectPlaceholders.thesis",
-    "vaultSetup.ownProjects.projectPlaceholders.podcast",
+    "vaultSetup.ownProjects.projectPlaceholders.startup",
     "vaultSetup.ownProjects.projectPlaceholders.novel",
     "vaultSetup.ownProjects.projectPlaceholders.physics",
     "vaultSetup.ownProjects.projectPlaceholders.website",
-    "vaultSetup.ownProjects.projectPlaceholders.trip",
+    "vaultSetup.ownProjects.projectPlaceholders.videoGame",
   ] as const;
   /** Where the groups start in {@link PROJECT_PLACEHOLDERS}, each one further than the last, so they suggest other names. */
   const GROUPED_PLACEHOLDER_START = 3;
@@ -145,7 +149,7 @@
     editor = list;
     void load();
     // A soft keyboard would cover the screen before the person has read it.
-    if (!touch) focusField(list.trailingRows(null)[0]?.key ?? null);
+    if (!touch) focusField(list.rowsOf(null).at(-1)?.key ?? null);
   });
 
   function focusField(key: string | null): void {
@@ -226,7 +230,6 @@
 </script>
 
 {#snippet pictureButton(place: OwnProjectRow | OwnGroupRow)}
-  {@const picking = picture.picking && pictureKey === place.key}
   <button
     type="button"
     class={cn(LAYOUT.picture, "group outline-none")}
@@ -240,21 +243,17 @@
     <span class="relative flex rounded-[22%] ring-offset-2 ring-offset-background group-focus-visible:ring-2 group-focus-visible:ring-ring">
       <OwnPlaceAvatar {place} size={LAYOUT.avatarSize} />
       <span
-        class={touch
-          ? cn(
-              "absolute -right-1 -bottom-1 grid size-5 place-items-center rounded-full border border-border bg-card text-foreground transition-colors group-hover:bg-accent group-active:bg-accent",
-              openedPlace?.key === place.key && "bg-accent",
-            )
-          : cn(
-              "absolute inset-0 grid place-items-center rounded-[22%] bg-background/75 text-foreground opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100",
-              (openedPlace?.key === place.key || picking) && "opacity-100",
-            )}
+        class={cn(
+          "absolute -right-1 -bottom-1 grid place-items-center rounded-full border border-border bg-card text-foreground transition-colors group-hover:bg-accent group-active:bg-accent",
+          LAYOUT.badge,
+          openedPlace?.key === place.key && "bg-accent",
+        )}
         aria-hidden="true"
       >
-        {#if picking}
-          <LoaderCircle size={11} strokeWidth={2} class="animate-spin motion-reduce:animate-none" />
+        {#if picture.picking && pictureKey === place.key}
+          <LoaderCircle size={LAYOUT.badgeIconSize + 1} strokeWidth={2} class="animate-spin motion-reduce:animate-none" />
         {:else}
-          <Pencil size={10} strokeWidth={2} />
+          <Pencil size={LAYOUT.badgeIconSize} strokeWidth={2} />
         {/if}
       </span>
     </span>
@@ -402,7 +401,7 @@
             )}
             onclick={() => addGroup()}
           >
-            <span class="grid w-6 shrink-0 place-items-center" aria-hidden="true"><FolderPlus size={16} strokeWidth={1.75} /></span>
+            <span class="grid w-8 shrink-0 place-items-center" aria-hidden="true"><FolderPlus size={16} strokeWidth={1.75} /></span>
             {t("vaultSetup.ownProjects.newGroup")}
           </button>
         {/if}

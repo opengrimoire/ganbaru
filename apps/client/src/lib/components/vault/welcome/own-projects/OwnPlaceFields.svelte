@@ -8,12 +8,11 @@
   import WelcomePictureFields from "../WelcomePictureFields.svelte";
   import OwnPlaceAvatar from "./OwnPlaceAvatar.svelte";
 
-  /** Everything about one project or group besides its name: its picture and, for a project, its group. */
+  /** What the sheet of a project or group holds on touch: its picture and, for a project, its group. */
   let {
     editor,
     place,
     busy,
-    uploadButton = $bindable(null),
     onUpload,
     onAdjust,
     onNewGroup,
@@ -22,7 +21,6 @@
     place: OwnProjectRow | OwnGroupRow;
     /** Whether an image is being picked. */
     busy: boolean;
-    uploadButton?: HTMLButtonElement | null;
     onUpload: () => void;
     onAdjust: () => void;
     /** Moves the project into a group yet to be named. */
@@ -52,7 +50,6 @@
 {/snippet}
 
 <WelcomePictureFields
-  bind:uploadButton
   hasImage={place.image?.shown ?? false}
   color={place.color}
   {busy}
@@ -77,8 +74,8 @@
     <div class="flex min-w-0 flex-wrap gap-2">
       {#if editor.groups.length > 0}
         {@render groupChip(null)}
-        {#each editor.groups as group (group.key)}
-          {#if group.name.trim() || group.key === project.groupKey}{@render groupChip(group)}{/if}
+        {#each editor.groupChoices(project) as group (group.key)}
+          {@render groupChip(group)}
         {/each}
       {/if}
       <button type="button" class={CHIP_CLASS} onclick={onNewGroup}>

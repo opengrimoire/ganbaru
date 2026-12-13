@@ -1,10 +1,11 @@
 <script lang="ts">
-  import { tick } from "svelte";
+  import { tick, type Snippet } from "svelte";
   import Crop from "@lucide/svelte/icons/crop";
   import ImagePlus from "@lucide/svelte/icons/image-plus";
   import Trash2 from "@lucide/svelte/icons/trash";
   import type { EventColor } from "$lib/calendar/types";
   import { getLocalization } from "$lib/i18n/translator.svelte";
+  import { activateIsolatingKeyboardLayer, trapModalTabKey } from "$lib/modal-focus";
   import { BUILD_PLATFORM_PROFILE } from "$lib/platform";
   import { getTheme } from "$lib/stores/theme.svelte";
   import ColorSwatchGrid from "$lib/components/ui/ColorSwatchGrid.svelte";
@@ -18,6 +19,7 @@
   let {
     anchor,
     label,
+    align = "end",
     hasImage,
     useImage,
     color,
@@ -28,10 +30,13 @@
     onUseImageChange,
     onColorChange,
     onClose,
+    children,
   }: {
     anchor: HTMLElement;
     /** Names the panel, such as whose picture it edits. */
     label: string;
+    /** The edge of the anchor the panel lines up with. */
+    align?: "start" | "end";
     hasImage: boolean;
     useImage: boolean;
     /** The current color, or null while the picture keeps the neutral surface. */
@@ -43,6 +48,8 @@
     onUseImageChange: (useImage: boolean) => void;
     onColorChange: (color: EventColor) => void;
     onClose: () => void;
+    /** More choices about what the picture stands for, after the color. */
+    children?: Snippet;
   } = $props();
 
   const { t } = getLocalization();
@@ -75,26 +82,26 @@
         viewportHeight: window.innerHeight,
         preferredWidth: panelWidth,
         contentHeight: node.scrollHeight,
-        horizontalAlign: "end",
+        horizontalAlign: align,
       });
     };
     const outside = (event: Event) => {
       if (event.target instanceof Node && !node.contains(event.target) && !anchor.contains(event.target)) onClose();
     };
-    const escape = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
+    // Above the dialog or screen that holds the picture, so Escape closes only the panel.
+    const deactivateKeyboard = activateIsolatingKeyboardLayer((event) => {
+      if (event.key !== "Escape") return trapModalTabKey(node, event);
       event.preventDefault();
-      event.stopPropagation();
       onClose();
       anchor.focus();
-    };
+      return true;
+    });
     const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(place);
     observer?.observe(node);
     observer?.observe(anchor);
     window.addEventListener("resize", place);
     window.addEventListener("scroll", place, true);
     window.addEventListener("pointerdown", outside, true);
-    window.addEventListener("keydown", escape, true);
     void tick().then(() => {
       place();
       node.focus({ preventScroll: true });
@@ -105,7 +112,7 @@
         window.removeEventListener("resize", place);
         window.removeEventListener("scroll", place, true);
         window.removeEventListener("pointerdown", outside, true);
-        window.removeEventListener("keydown", escape, true);
+        deactivateKeyboard();
         portaled.destroy();
       },
     };
@@ -162,5 +169,6 @@
         onSelect={(slot) => onColorChange(slot)}
       />
     </div>
+    {@render children?.()}
   </div>
 </div>

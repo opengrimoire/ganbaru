@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount, tick } from "svelte";
   import FolderPlus from "@lucide/svelte/icons/folder-plus";
+  import LoaderCircle from "@lucide/svelte/icons/loader-circle";
   import Pencil from "@lucide/svelte/icons/pencil";
   import X from "@lucide/svelte/icons/x";
   import { deleteProjectIconAssetsIfUnreferenced, projectIconAssetUrl } from "$lib/api/project-icons";
@@ -22,14 +23,15 @@
   } from "$lib/vault/welcome-layout";
   import OwnPlaceAvatar from "./own-projects/OwnPlaceAvatar.svelte";
   import OwnPlaceFields from "./own-projects/OwnPlaceFields.svelte";
+  import OwnPlacePanel from "./own-projects/OwnPlacePanel.svelte";
   import WelcomeStepHeader from "./WelcomeStepHeader.svelte";
 
   /**
    * The welcome screen where the person adds the projects they work on and, if they want, groups them. It is a list to
    * type into, where each project shows its picture as it is written: Enter goes to the next name, and Enter on the empty
-   * last one moves on. The picture and group of the selected project are edited beside the list, or in a sheet its
-   * picture opens where there is no room. Nothing is required, so an empty list simply creates nothing. The host keeps
-   * `editor` while the screens change and saves it when the person moves on.
+   * last one moves on. The picture of a project opens its picture and group to edit, in a panel or, on touch, in a sheet.
+   * Nothing is required, so an empty list simply creates nothing. The host keeps `editor` while the screens change and
+   * saves it when the person moves on.
    */
   let {
     editor = $bindable(null),
@@ -44,35 +46,32 @@
   const fieldId = $props.id();
   const touch = BUILD_PLATFORM_PROFILE.shell === "mobile";
   const AVATAR_SIZE = 40;
-  /** Width in CSS pixels from which the selected project is edited beside the list; matches `@min-[760px]`. */
-  const PANE_MIN_WIDTH = 760;
   const LIST_CLASS = "flex min-w-0 flex-col divide-y divide-border overflow-hidden rounded-xl border border-border";
   const PICTURE_CLASS = "grid size-14 shrink-0 place-items-center";
 
   const list = editor ?? createOwnProjectsEditor(getProjects(), deletePicture);
   let root = $state<HTMLElement | null>(null);
-  let uploadButton = $state<HTMLButtonElement | null>(null);
-  let width = $state(0);
   /** The field being typed in, whose name is not judged until the person leaves it or moves on. */
   let activeKey = $state<string | null>(null);
-  let selectedKey = $state<string | null>(null);
-  let sheetOpen = $state(false);
+  /** The project or group whose picture was opened last, which keeps the focus and any error once it closes. */
+  let pictureKey = $state<string | null>(null);
+  let pictureOpen = $state(false);
   let loadFailed = $state(false);
   let pictureError = $state<string | null>(null);
 
-  const wide = $derived(width >= PANE_MIN_WIDTH);
-  /** The project or group being edited; until one is picked, the first there is, or the empty row to type into. */
-  const selected = $derived.by((): OwnProjectRow | OwnGroupRow => {
-    const picked = selectedKey === null ? undefined : list.projectRow(selectedKey) ?? list.groupRow(selectedKey);
-    const ungrouped = list.rowsOf(null);
-    return picked ?? ungrouped.find((row) => !list.isBlank(row)) ?? list.groups[0] ?? ungrouped[0];
-  });
+  const openedPlace = $derived(
+    pictureOpen && pictureKey !== null ? list.projectRow(pictureKey) ?? list.groupRow(pictureKey) : undefined,
+  );
 
   const picture = createProjectPictureEditor({
     discard: list.discardImage,
-    onError: (message) => (pictureError = message),
-    onCropOpened: () => (sheetOpen = false),
-    onCropClosed: () => focusPicture(),
+    onError: (message) => {
+      pictureError = message;
+      // The panel would cover the message under the name; the sheet shows it inside.
+      if (message !== null && !touch) pictureOpen = false;
+    },
+    onCropOpened: () => (pictureOpen = false),
+    onCropClosed: () => pictureElement()?.focus({ preventScroll: true }),
   });
 
   function deletePicture(path: string): void {
@@ -111,10 +110,8 @@
     root?.querySelector<HTMLInputElement>(`input[data-own-project-field="${key}"]`)?.focus();
   }
 
-  /** Returns focus to what opened the crop dialog. */
-  function focusPicture(): void {
-    const opener = wide ? uploadButton : root?.querySelector<HTMLButtonElement>(`button[data-own-project-picture="${selected.key}"]`);
-    opener?.focus({ preventScroll: true });
+  function pictureElement(): HTMLButtonElement | null {
+    return root?.querySelector<HTMLButtonElement>(`button[data-own-project-picture="${pictureKey}"]`) ?? null;
   }
 
   $effect(() => {
@@ -124,10 +121,16 @@
     void tick().then(() => focusField(key));
   });
 
-  function openPlace(key: string): void {
-    selectedKey = key;
+  function togglePicture(key: string): void {
+    pictureOpen = !(pictureOpen && pictureKey === key);
+    pictureKey = key;
     pictureError = null;
-    sheetOpen = !wide;
+  }
+
+  /** Follows a project to the group it was moved to, which can be off screen. */
+  function showMovedProject(): void {
+    pictureOpen = false;
+    void tick().then(() => pictureElement()?.focus());
   }
 
   /** Names a project or group to assistive technology, also before it has a name. */
@@ -136,8 +139,13 @@
   }
 
   function addGroup(projectKey: string | null = null): void {
-    sheetOpen = false;
+    pictureOpen = false;
     list.addGroup(projectKey);
+  }
+
+  /** Why the picture could not be changed, once neither its panel nor its sheet is in the way. */
+  function pictureMessage(key: string): string | null {
+    return !pictureOpen && pictureKey === key ? pictureError : null;
   }
 
   function problemMessage(row: OwnProjectRow | OwnGroupRow): string | null {
@@ -171,7 +179,6 @@
     if (lines.length < 2 || row.name.trim()) return;
     event.preventDefault();
     list.pasteNames(row.key, lines);
-    selectedKey = row.key;
   }
 </script>
 
@@ -182,25 +189,25 @@
     data-own-project-picture={place.key}
     data-app-tooltip-disabled="true"
     aria-label={t("projects.picture.edit", placeLabel(place))}
-    aria-haspopup={wide ? undefined : "dialog"}
-    aria-pressed={wide ? selected.key === place.key : undefined}
-    onclick={() => openPlace(place.key)}
+    aria-haspopup="dialog"
+    aria-expanded={openedPlace?.key === place.key}
+    onclick={() => togglePicture(place.key)}
   >
-    <span
-      class={cn(
-        "relative flex rounded-[22%] ring-offset-2 ring-offset-background group-focus-visible:ring-2 group-focus-visible:ring-ring",
-        wide && selected.key === place.key && "ring-2 ring-foreground",
-      )}
-    >
+    <span class="relative flex rounded-[22%] ring-offset-2 ring-offset-background group-focus-visible:ring-2 group-focus-visible:ring-ring">
       <OwnPlaceAvatar {place} size={AVATAR_SIZE} />
-      {#if !wide}
-        <span
-          class="absolute -right-1 -bottom-1 grid size-5 place-items-center rounded-full border border-border bg-card text-foreground transition-colors group-hover:bg-accent group-active:bg-accent"
-          aria-hidden="true"
-        >
+      <span
+        class={cn(
+          "absolute -right-1 -bottom-1 grid size-5 place-items-center rounded-full border border-border bg-card text-foreground transition-colors group-hover:bg-accent group-active:bg-accent",
+          openedPlace?.key === place.key && "bg-accent",
+        )}
+        aria-hidden="true"
+      >
+        {#if picture.picking && pictureKey === place.key}
+          <LoaderCircle size={11} strokeWidth={2} class="animate-spin motion-reduce:animate-none" />
+        {:else}
           <Pencil size={10} strokeWidth={2} />
-        </span>
-      {/if}
+        {/if}
+      </span>
     </span>
   </button>
 {/snippet}
@@ -236,10 +243,7 @@
       {/if}
       <input
         id="{fieldId}-{row.key}-name"
-        bind:value={() => row.name, (name) => {
-          list.setProjectName(row.key, name);
-          if (!list.isBlank(row)) selectedKey = row.key;
-        }}
+        bind:value={() => row.name, (name) => list.setProjectName(row.key, name)}
         data-own-project-field={row.key}
         class="field-bare min-h-14 pr-3 text-base text-foreground"
         placeholder={t("vaultSetup.ownProjects.addProject")}
@@ -250,11 +254,7 @@
         autocapitalize="sentences"
         spellcheck="false"
         enterkeyhint="next"
-        onfocus={() => {
-          activeKey = row.key;
-          // Moving on to the empty row leaves the project just written at hand, to pick its picture or group.
-          if (!list.isBlank(row)) selectedKey = row.key;
-        }}
+        onfocus={() => (activeKey = row.key)}
         onblur={() => {
           activeKey = null;
           list.settleProject(row.key);
@@ -268,6 +268,7 @@
       {/if}
     </div>
     {@render problemText(row.key, message)}
+    {@render problemText(`${row.key}-picture`, pictureMessage(row.key))}
   </li>
 {/snippet}
 
@@ -288,10 +289,7 @@
         autocapitalize="sentences"
         spellcheck="false"
         enterkeyhint="next"
-        onfocus={() => {
-          activeKey = group.key;
-          selectedKey = group.key;
-        }}
+        onfocus={() => (activeKey = group.key)}
         onblur={() => {
           activeKey = null;
           list.settleGroup(group.key);
@@ -304,25 +302,11 @@
       {/if}
     </div>
     {@render problemText(group.key, message)}
+    {@render problemText(`${group.key}-picture`, pictureMessage(group.key))}
   </div>
 {/snippet}
 
-{#snippet placeFields()}
-  <OwnPlaceFields
-    editor={list}
-    place={selected}
-    busy={picture.picking}
-    bind:uploadButton
-    onUpload={() => void picture.choose(pictureTarget(selected.key))}
-    onAdjust={() => picture.adjust(pictureTarget(selected.key))}
-    onNewGroup={() => addGroup(selected.key)}
-  />
-  {#if pictureError}
-    <Notice message={pictureError} />
-  {/if}
-{/snippet}
-
-<section bind:this={root} bind:clientWidth={width} class="relative flex h-full flex-col">
+<section bind:this={root} class="relative flex h-full flex-col">
   <div use:scrollEdgeFadeAction={{ edges: "bottom" }} class="onboarding-scroller min-h-0 flex-1 overflow-x-hidden overflow-y-auto">
     <div
       class={cn(WELCOME_COLUMN_CLASS, WELCOME_TOP_PADDING_CLASS, "flex flex-col gap-6 pb-4 @min-[860px]:gap-10 @min-[860px]:pb-6")}
@@ -330,57 +314,79 @@
     >
       <WelcomeStepHeader headline={t("vaultSetup.ownProjects.headline")} />
 
-      <div class="grid items-start gap-12 @min-[760px]:grid-cols-2">
-        <div class="flex min-w-0 flex-col gap-4">
-          <ul class={LIST_CLASS} aria-label={t("vaultSetup.ownProjects.ungrouped")}>
-            {#each list.rowsOf(null) as row (row.key)}
-              {@render projectRow(row)}
-            {/each}
-          </ul>
-
-          {#each list.groups as group (group.key)}
-            <div role="group" aria-label={placeLabel(group)} class={LIST_CLASS}>
-              {@render groupHeader(group)}
-              <ul class="flex min-w-0 flex-col divide-y divide-border">
-                {#each list.rowsOf(group.key) as row (row.key)}
-                  {@render projectRow(row)}
-                {/each}
-              </ul>
-            </div>
+      <div class="flex min-w-0 flex-col gap-4">
+        <ul class={LIST_CLASS} aria-label={t("vaultSetup.ownProjects.ungrouped")}>
+          {#each list.rowsOf(null) as row (row.key)}
+            {@render projectRow(row)}
           {/each}
+        </ul>
 
-          <button type="button" class={cn(ONBOARDING_SECONDARY_BUTTON_CLASS, "w-full")} onclick={() => addGroup()}>
-            <FolderPlus size={16} strokeWidth={1.75} class="shrink-0" aria-hidden="true" />
-            {t("vaultSetup.ownProjects.newGroup")}
-          </button>
-
-          {#if loadFailed}
-            <Notice message={t("projects.loadFailed")} onRetry={load} />
-          {:else if list.saveFailed}
-            <Notice message={t("vaultSetup.ownProjects.saveFailed")} />
-          {/if}
-        </div>
-
-        {#if wide}
-          <div role="group" aria-label={placeLabel(selected)} class="sticky top-6 flex min-w-0 flex-col gap-5">
-            {@render placeFields()}
+        {#each list.groups as group (group.key)}
+          <div role="group" aria-label={placeLabel(group)} class={LIST_CLASS}>
+            {@render groupHeader(group)}
+            <ul class="flex min-w-0 flex-col divide-y divide-border">
+              {#each list.rowsOf(group.key) as row (row.key)}
+                {@render projectRow(row)}
+              {/each}
+            </ul>
           </div>
+        {/each}
+
+        <button type="button" class={cn(ONBOARDING_SECONDARY_BUTTON_CLASS, "w-full")} onclick={() => addGroup()}>
+          <FolderPlus size={16} strokeWidth={1.75} class="shrink-0" aria-hidden="true" />
+          {t("vaultSetup.ownProjects.newGroup")}
+        </button>
+
+        {#if loadFailed}
+          <Notice message={t("projects.loadFailed")} onRetry={load} />
+        {:else if list.saveFailed}
+          <Notice message={t("vaultSetup.ownProjects.saveFailed")} />
         {/if}
       </div>
     </div>
   </div>
 </section>
 
-{#if sheetOpen && !wide}
+{#if openedPlace && touch}
+  {@const place = openedPlace}
   <BottomSheet
-    label={placeLabel(selected)}
+    label={placeLabel(place)}
     root={root?.closest<HTMLElement>("[data-floating-root]") ?? "body"}
-    onClose={() => (sheetOpen = false)}
+    onClose={() => (pictureOpen = false)}
   >
     <div class="flex min-h-0 flex-col gap-5 overflow-y-auto px-5 pt-3 pb-6">
-      {@render placeFields()}
+      <OwnPlaceFields
+        editor={list}
+        {place}
+        busy={picture.picking}
+        onUpload={() => void picture.choose(pictureTarget(place.key))}
+        onAdjust={() => picture.adjust(pictureTarget(place.key))}
+        onNewGroup={() => addGroup(place.key)}
+      />
+      {#if pictureError}
+        <Notice message={pictureError} />
+      {/if}
     </div>
   </BottomSheet>
+{:else if openedPlace}
+  {@const place = openedPlace}
+  {#key place.key}
+    {@const anchor = pictureElement()}
+    {#if anchor}
+      <OwnPlacePanel
+        editor={list}
+        {place}
+        {anchor}
+        label={t("projects.picture.edit", placeLabel(place))}
+        busy={picture.picking}
+        onUpload={() => void picture.choose(pictureTarget(place.key))}
+        onAdjust={() => picture.adjust(pictureTarget(place.key))}
+        onNewGroup={() => addGroup(place.key)}
+        onMoved={showMovedProject}
+        onClose={() => (pictureOpen = false)}
+      />
+    {/if}
+  {/key}
 {/if}
 
 {#if picture.cropEditor}

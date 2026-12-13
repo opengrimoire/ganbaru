@@ -1,4 +1,3 @@
-import { availableAppViews } from "$lib/navigation";
 import { projectEditAccess } from "$lib/projects/edit-access";
 import type { ProjectContentViewType } from "$lib/projects/types";
 import { canAddProjectViewType } from "$lib/projects/views";
@@ -25,7 +24,7 @@ export function placeOpenContext(): PlaceOpenContext {
       const views = projects.views.filter((view) => view.projectId === projectId);
       return canAddProjectViewType(views, viewType) && projectEditAccess(projectPeople.read(projectId)).structure;
     },
-    kinds: availableAppViews(),
+    kinds: getWorkspaceTabs().kinds,
   };
 }
 

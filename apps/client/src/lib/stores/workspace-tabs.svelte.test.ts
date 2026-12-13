@@ -55,6 +55,9 @@ const adapter: WorkspaceLocationAdapter = {
   apply: async () => undefined,
 };
 
+/** What a test changes in the connection. */
+type ConnectionOverrides = Partial<Parameters<WorkspaceTabs["connect"]>[0]>;
+
 interface Harness {
   tabs: WorkspaceTabs;
   windows: FakeWindows | undefined;
@@ -63,7 +66,7 @@ interface Harness {
 
 let cleanups: (() => void)[] = [];
 
-async function connect(withWindows = true): Promise<Harness> {
+async function connect(withWindows = true, overrides: ConnectionOverrides = {}): Promise<Harness> {
   const { setActiveVaultIdentity } = await import("$lib/vault/active-vault");
   setActiveVaultIdentity(VAULT_ID);
   const { getWorkspaceTabs } = await import("./workspace-tabs.svelte");
@@ -71,7 +74,7 @@ async function connect(withWindows = true): Promise<Harness> {
   const windows = withWindows ? fakeWindows() : undefined;
   const requestWindowClose = vi.fn();
   cleanups.push($effect.root(() => {
-    tabs.connect({ adapter, windows, requestWindowClose, flushPendingEdits: async () => undefined });
+    tabs.connect({ adapter, windows, requestWindowClose, flushPendingEdits: async () => undefined, ...overrides });
   }));
   flushSync();
   return { tabs, windows, requestWindowClose };
@@ -557,5 +560,62 @@ describe("tab menu actions", () => {
 
     expect(tabs.tabs.map((tab) => tab.id)).toEqual([first.id]);
     expect(requestWindowClose).not.toHaveBeenCalled();
+  });
+});
+
+describe("workspace tab limits set by the shell", () => {
+  const PHONE_KINDS = availableAppViews().filter((kind) => kind !== "calendar");
+
+  beforeEach(() => {
+    vaultCount += 1;
+    VAULT_ID = `vault-${vaultCount}`;
+    localStorage.clear();
+  });
+
+  afterEach(() => {
+    for (const cleanup of cleanups) cleanup();
+    cleanups = [];
+  });
+
+  it("starts on the first kind its tabs can show", async () => {
+    const { getNavigation } = await import("./navigation.svelte");
+    getNavigation().navigate("calendar");
+
+    const { tabs } = await connect(false, { tabKinds: PHONE_KINDS });
+
+    expect(tabs.kinds).toEqual(PHONE_KINDS);
+    expect(tabs.tabs.map((tab) => tab.location?.kind)).toEqual([PHONE_KINDS[0]]);
+    expect(getNavigation().current).toBe(PHONE_KINDS[0]);
+  });
+
+  it("hands a kind its tabs leave out to the shell and keeps the tabs as they are", async () => {
+    const { getNavigation } = await import("./navigation.svelte");
+    const showOutsideTabs = vi.fn();
+    const { tabs } = await connect(false, { tabKinds: PHONE_KINDS, showOutsideTabs });
+    const before = tabs.tabs;
+    const requests = tabs.navigationRequests;
+
+    tabs.navigate(kindLocation("calendar"));
+    tabs.openLocation(kindLocation("calendar"));
+    tabs.openLocation(kindLocation("calendar"), { background: true });
+    getNavigation().navigate("calendar");
+
+    expect(showOutsideTabs.mock.calls).toEqual([["calendar"], ["calendar"], ["calendar"], ["calendar"]]);
+    expect(tabs.tabs).toEqual(before);
+    expect(tabs.navigationRequests).toBe(requests);
+    expect(getNavigation().current).toBe(PHONE_KINDS[0]);
+  });
+
+  it("opens no new tab while the shell shows something in its place", async () => {
+    let intercepts = true;
+    const { tabs } = await connect(false, { interceptNewTab: () => intercepts });
+
+    tabs.newTab();
+    tabs.openNewInSplit();
+    expect(tabs.tabs).toHaveLength(1);
+
+    intercepts = false;
+    tabs.newTab();
+    expect(tabs.tabs).toHaveLength(2);
   });
 });

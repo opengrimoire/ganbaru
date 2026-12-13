@@ -113,6 +113,12 @@ export interface WorkspaceTabsConnection {
    * has one window that stays open.
    */
   emptyWindow?: "close" | "new-tab";
+  /** The kinds a tab can show, every available app view by default. */
+  tabKinds?: readonly View[];
+  /** Show a kind that {@link tabKinds} leaves out, such as the phone's Calendar section. */
+  showOutsideTabs?(kind: View): void;
+  /** Runs as the person asks for a new tab, which does not open when this returns true. */
+  interceptNewTab?(): boolean;
 }
 
 export type WorkspaceTabDetachBlock = "unsupported" | "last-tab";
@@ -207,7 +213,7 @@ function storageKey(vaultId: string): string | null {
 function readStoredKey(key: string): WorkspaceTabsState | null {
   try {
     const raw = localStorage.getItem(key);
-    return raw ? parseWorkspaceTabsState(JSON.parse(raw) as unknown, availableAppViews()) : null;
+    return raw ? parseWorkspaceTabsState(JSON.parse(raw) as unknown, tabKinds()) : null;
   } catch (error) {
     console.warn("Failed to read workspace tabs:", error);
     return null;
@@ -250,7 +256,7 @@ function readSharedClosed(vaultId: string | null): ClosedWorkspaceTab[] {
   if (!vaultId || typeof localStorage === "undefined") return [];
   try {
     const raw = localStorage.getItem(closedStorageKey(vaultId));
-    return raw ? parseClosedWorkspaceTabs(JSON.parse(raw) as unknown, availableAppViews()) : [];
+    return raw ? parseClosedWorkspaceTabs(JSON.parse(raw) as unknown, tabKinds()) : [];
   } catch (error) {
     console.warn("Failed to read closed workspace tabs:", error);
     return [];
@@ -410,6 +416,18 @@ function meaningfulLocation(location: WorkspaceTabLocation): WorkspaceTabLocatio
   return location.projectId || location.item ? location : null;
 }
 
+/** The kinds a tab can show in this window. */
+function tabKinds(): readonly View[] {
+  return connection?.tabKinds ?? availableAppViews();
+}
+
+/** Hand a kind no tab can show to the shell, which leaves the tabs as they are. Returns whether it was one. */
+function showedOutsideTabs(host: WorkspaceTabsConnection, kind: View): boolean {
+  if (tabKinds().includes(kind)) return false;
+  host.showOutsideTabs?.(kind);
+  return true;
+}
+
 /**
  * Land a navigation request in the tab it happened in, like a browser tab: the tab beside the active one when the
  * request changed the stores that tab shows through and it shows the kind, else the active tab, which takes the kind
@@ -418,6 +436,7 @@ function meaningfulLocation(location: WorkspaceTabLocation): WorkspaceTabLocatio
 function routeNavigation(kind: View, scope?: WorkspacePaneScope): boolean {
   const host = connection;
   if (!host) return false;
+  if (showedOutsideTabs(host, kind)) return true;
   navigationRequests += 1;
   const current = currentTab();
   const partner = partnerTab();
@@ -532,7 +551,7 @@ function loadForVault(vaultId: string | null, initialTab: WorkspaceTab | null, a
   const loaded = readStoredState(vaultId)
     ?? (adoptSaved ? adoptSavedWindow(vaultId) : null)
     ?? initial
-    ?? defaultWorkspaceTabsState(availableAppViews(), createTabId);
+    ?? defaultWorkspaceTabsState(tabKinds(), createTabId);
   setState({ ...loaded, closed: readSharedClosed(vaultId) });
 }
 
@@ -597,6 +616,9 @@ function connect(host: WorkspaceTabsConnection): void {
   windowReleased = false;
   departedTabIds.clear();
   navigation = registerNavigationRouter(routeNavigation);
+  // The view the app starts on may be one the tabs leave out, and a blank tab would keep it.
+  const [firstKind] = tabKinds();
+  if (firstKind && !tabKinds().includes(getNavigation().current)) navigation.commit(firstKind);
   loadForVault(activeVaultIdentity(), host.initialTab ?? null, true);
   const cleanups = [connectWindows(host)];
   cleanups.push(onActiveVaultIdentityChange((_previous, next) => {
@@ -693,7 +715,7 @@ function canAddTab(): boolean {
  * field takes the keyboard. Ctrl+T opens it after the active tab and the new tab button at the end of the strip.
  */
 function newTab(position: WorkspaceTabInsertPosition = "after-active"): void {
-  if (!canAddTab()) return;
+  if (!canAddTab() || connection?.interceptNewTab?.()) return;
   const tab = createWorkspaceTab(createTabId(), null);
   commitState(insertWorkspaceTab(tabsState, tab, position));
   addressFocusRequest += 1;
@@ -701,7 +723,7 @@ function newTab(position: WorkspaceTabInsertPosition = "after-active"): void {
 
 /** Open a new tab beside the active one in a split view, with its address field taking the keyboard. */
 function openNewInSplit(): void {
-  if (!canAddTab()) return;
+  if (!canAddTab() || connection?.interceptNewTab?.()) return;
   const tab = createWorkspaceTab(createTabId(), null);
   const recorded = recordShownTabs();
   cancelRestore();
@@ -717,7 +739,7 @@ function openNewInSplit(): void {
  */
 function navigate(location: WorkspaceTabLocation): void {
   const host = connection;
-  if (!host) return;
+  if (!host || showedOutsideTabs(host, location.kind)) return;
   navigationRequests += 1;
   const tab = currentTab();
   addressEditing = null;
@@ -838,7 +860,7 @@ export interface OpenWorkspaceLocationOptions {
  */
 function openLocation(location: WorkspaceTabLocation, options: OpenWorkspaceLocationOptions = {}): void {
   const host = connection;
-  if (!host) return;
+  if (!host || showedOutsideTabs(host, location.kind)) return;
   const created = createWorkspaceTab(createTabId(), location);
   const tab = { ...created, ...tabNames(host.adapter, created) };
   const activeId = tabsState.activeTabId;
@@ -1085,7 +1107,7 @@ function releaseWindow(): void {
 function resetHiddenHostWindow(): void {
   departedTabIds.clear();
   cancelRestore();
-  setState({ ...defaultWorkspaceTabsState(availableAppViews(), createTabId), closed: tabsState.closed });
+  setState({ ...defaultWorkspaceTabsState(tabKinds(), createTabId), closed: tabsState.closed });
   void restoreActive();
 }
 
@@ -1145,6 +1167,10 @@ export function getWorkspaceTabs() {
      */
     get restoring(): boolean {
       return restoring;
+    },
+    /** The kinds a tab can show in this window. */
+    get kinds(): readonly View[] {
+      return tabKinds();
     },
     /** Whether this window shows workspace tabs at all. */
     get canOpenTabs(): boolean {

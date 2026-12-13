@@ -13,7 +13,7 @@
   import { buildDesktopFocusNotificationCopy, type DesktopFocusNotificationCopy } from "$lib/api/focus";
   import { getNotes, getNotesWorkspace } from "$lib/stores/notes.svelte";
   import { getProjects, getProjectsStore, type ProjectsStore } from "$lib/stores/projects.svelte";
-  import type { WorkspacePaneScope } from "$lib/workspace-tabs/model";
+  import type { WorkspacePaneScope, WorkspaceTabLocation } from "$lib/workspace-tabs/model";
   import { projectViewLocation } from "$lib/workspace-tabs/place-open";
   import { followNotesLinkHash, followNotesTarget } from "$lib/stores/notes-opener";
   import { getChat, getChatStore, resetChatForVault } from "$lib/stores/chat.svelte";
@@ -45,6 +45,7 @@
   import { getPreferences } from "$lib/stores/preferences.svelte";
   import { getSettingsLauncher } from "$lib/stores/settings-launcher.svelte";
   import { getOnboardingReplay } from "$lib/stores/onboarding-replay.svelte";
+  import { getProjectSetupLauncher } from "$lib/stores/project-setup.svelte";
   import { getUpdateManager } from "$lib/stores/updates.svelte";
   import { getProviderUpdates } from "$lib/stores/chat/provider-updates.svelte";
   import { UPDATE_AUTO_CHECK_INTERVAL_MS } from "$lib/stores/update-policy";
@@ -158,6 +159,7 @@
   const preferences = getPreferences();
   const settingsLauncher = getSettingsLauncher();
   const onboardingReplay = getOnboardingReplay();
+  const projectSetup = getProjectSetupLauncher();
   const updates = getUpdateManager();
   const providerUpdates = getProviderUpdates();
   const viewport = getViewport();
@@ -176,7 +178,27 @@
     initialTab: isMainWindow ? null : parseTabWindowSearch(window.location.search, availableAppViews()),
     flushPendingEdits: flushBeforeWindowClose,
     requestWindowClose: () => appClose.request(),
+    interceptNewTab: () => {
+      if (!needsFirstProject()) return false;
+      projectSetup.open();
+      return true;
+    },
   });
+
+  /** Whether a new tab would have nothing to show: the vault holds no projects and nobody shares anything with it. */
+  function needsFirstProject(): boolean {
+    return projects.loaded && !projects.loadError && projects.projects.length === 0 && getSharedScopes().roots.length === 0;
+  }
+
+  /** Closes the first projects dialog and opens the project the person added, in place of a tab that shows none. */
+  function finishProjectSetup(projectId: string | null): void {
+    projectSetup.close();
+    if (projectId === null) return;
+    const location: WorkspaceTabLocation = { kind: "projects", projectId, item: null };
+    const current = workspaceTabs.activeTab.location;
+    if (current === null || (current.kind === "projects" && current.projectId === null)) workspaceTabs.navigate(location);
+    else workspaceTabs.openLocation(location);
+  }
   const notesNotificationSchedule = getNotesNotificationSchedule();
   const projectTaskReminderSchedule = getProjectTaskReminderSchedule();
   const notesProjectHistoryScheduler = getNotesProjectHistoryScheduler();
@@ -1387,6 +1409,12 @@
     {#await import("$lib/components/notes/conflicts/NotesHeldEditToast.svelte") then module}
       {@const NotesHeldEditToast = module.default}
       <NotesHeldEditToast />
+    {/await}
+  {/if}
+  {#if projectSetup.isOpen}
+    {#await import("$lib/components/projects/ProjectSetupDialog.svelte") then module}
+      {@const ProjectSetupDialog = module.default}
+      <ProjectSetupDialog onDone={finishProjectSetup} onClose={() => projectSetup.close()} />
     {/await}
   {/if}
   <!-- Temporary entry to replay the onboarding tour during development. -->

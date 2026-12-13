@@ -45,6 +45,7 @@
   import { getWorkspaceTabs } from "$lib/stores/workspace-tabs.svelte";
   import { getSettingsLauncher } from "$lib/stores/settings-launcher.svelte";
   import { getOnboardingReplay } from "$lib/stores/onboarding-replay.svelte";
+  import { getSharedScopes } from "$lib/stores/shared-scopes.svelte";
   import { mark as perfMark } from "$lib/stores/perf-log.svelte";
   import { getZoom } from "$lib/stores/zoom.svelte";
   import { flushConfig } from "$lib/vault/config";
@@ -65,6 +66,7 @@
   type SyncDevicesControlComponent = typeof import("$lib/components/sync/devices/SyncDevicesControl.svelte").default;
   type TabSwitcherComponent = typeof import("$lib/components/mobile/MobileTabSwitcher.svelte").default;
   type ProjectViewComponents = import("$lib/components/projects/view-components").ProjectViewComponents;
+  type ProjectSetupComponent = typeof import("$lib/components/projects/ProjectSetup.svelte").default;
   type ProjectViewSwitcherComponent = typeof import("$lib/components/projects/ProjectMobileViewSwitcher.svelte").default;
   type WorkspaceLocationAdapter = import("$lib/stores/workspace-tabs.svelte").WorkspaceLocationAdapter;
   type ProjectsStore = ReturnType<typeof import("$lib/stores/projects.svelte").getProjects>;
@@ -98,6 +100,7 @@
   const tabPreviews = getMobileTabPreviews();
   const settingsLauncher = getSettingsLauncher();
   const onboardingReplay = getOnboardingReplay();
+  const sharedScopes = getSharedScopes();
   const calendar = getCalendar();
   const calendars = getCalendars();
   const pomodoro = getPomodoro();
@@ -143,6 +146,9 @@
   let notesStore = $state.raw<NotesStore | null>(null);
   let notesSurfaceMounted = $state(false);
   let projectViewComponents = $state.raw<ProjectViewComponents | null>(null);
+  let ProjectSetupSurface = $state<ProjectSetupComponent | null>(null);
+  /** The projects screen opened and has not finished, so a save that stops halfway keeps what the person typed. */
+  let projectSetupStarted = $state(false);
   let deferredLoadErrors = $state<Partial<Record<DeferredSurface, LoadFailure>>>({});
   const deferredSurfaceLoads = new Map<DeferredSurface, Promise<void>>();
   let deferredPreparationStarted = false;
@@ -180,13 +186,21 @@
     // Closing every tab leaves a new tab, as a phone browser does, and Back from the first tab leaves the app.
     requestWindowClose: () => undefined,
     emptyWindow: "new-tab",
+    // The bar's Calendar section is the only place for the Calendar, so nobody looks for their events in two places.
+    tabKinds: availableAppViews().filter((view) => view !== "calendar"),
+    showOutsideTabs: () => showSection("calendar"),
+    interceptNewTab: () => {
+      if (!projectSetupShown || sharedScopes.roots.length > 0) return false;
+      showSection("projects");
+      return true;
+    },
   });
 
   const suspendInfo = $derived(pomodoro.suspendedAway);
   const suspendDecisionOpen = $derived(suspendInfo !== null);
   /** The section stays mounted under a page, but out of reach until the page closes. */
   const sectionCovered = $derived(page !== null || suspendDecisionOpen);
-  const showsCalendar = $derived(section === "calendar" || nav.current === "calendar");
+  const showsCalendar = $derived(section === "calendar");
   const currentTitle = $derived(t(`titleBar.tab.${showsCalendar ? "calendar" : nav.current}`));
   /** Workspace shown for the current tab; a project tab shows its open Notes or Chat view. */
   const workspaceSurface = $derived(mobileWorkspaceSurface(nav.current, projectContentState(nav.current)));
@@ -196,6 +210,16 @@
   );
   /** A new tab not yet pointed anywhere, shown as an empty page under the address bar. */
   const blankTab = $derived(section === "projects" && (workspaceTabs.activeTab ? workspaceTabs.activeTab.location === null : false));
+  /** Whether the active tab has nothing to show but projects, so the projects screen can take its place. */
+  const tabAwaitsProject = $derived(section === "projects" && (blankTab || nav.current === "projects"));
+  const projectSetupNeeded = $derived(
+    !loadError && projectsStore !== null && projectsStore.loaded && !projectsStore.loadError && projectsStore.projects.length === 0,
+  );
+  const projectSetupShown = $derived(tabAwaitsProject && ProjectSetupSurface !== null && (projectSetupNeeded || projectSetupStarted));
+  /** The top bar leaves when the projects screen is all there is: no other tab to switch to and nothing shared to find. */
+  const topBarVisible = $derived(
+    section === "projects" && (!projectSetupShown || workspaceTabs.tabs.length > 1 || sharedScopes.roots.length > 0),
+  );
   /** Whether the section shows its view, rather than a loader or an error. */
   const surfaceShown = $derived(!loadError && Boolean(
     showsCalendar ? CalendarSurface
@@ -204,7 +228,7 @@
       : workspaceSurface === "chat" && ChatSurface,
   ));
   /** Whether a tab's page is what the phone shows, as far as the shell knows. */
-  const tabPagePresented = $derived(section === "projects" && surfaceShown && !blankTab && !sectionCovered);
+  const tabPagePresented = $derived(section === "projects" && surfaceShown && !blankTab && !projectSetupShown && !sectionCovered);
   const firstTabActive = $derived(workspaceTabs.activeTabId === workspaceTabs.tabs[0]?.id);
   /** The keyboard hides the bar once it reaches it, and the pages then reach down to the keyboard. */
   const bottomNavigationVisible = $derived(!viewport.bottomChromeCovered);
@@ -478,6 +502,7 @@
         calendarModule,
         switcherModule,
         placesModule,
+        setupModule,
       ] = await Promise.all([
         import("$lib/stores/projects.svelte"),
         import("$lib/components/projects/ProjectsView.svelte"),
@@ -488,9 +513,11 @@
         import("$lib/components/calendar/CalendarView.svelte"),
         import("$lib/components/projects/ProjectMobileViewSwitcher.svelte"),
         import("$lib/projects/places"),
+        import("$lib/components/projects/ProjectSetup.svelte"),
       ]);
       if (mobileAppDisposed) return;
       ProjectsSurface = projectsModule.default;
+      ProjectSetupSurface = setupModule.default;
       ProjectViewSwitcherSurface = switcherModule.default;
       projectViewComponents = {
         list: listModule.default,
@@ -784,6 +811,17 @@
     section = target;
   }
 
+  // Before the page updates, so finishing the screen is what removes it and not the first project it adds.
+  $effect.pre(() => {
+    if (projectSetupShown) projectSetupStarted = true;
+  });
+
+  /** Opens the first project the person added in the active tab, which had nothing to show. */
+  function finishProjectSetup(projectId: string | null): void {
+    projectSetupStarted = false;
+    if (projectId !== null && tabAwaitsProject) workspaceTabs.navigate({ kind: "projects", projectId, item: null });
+  }
+
   function selectBarDestination(destination: MobileBarDestination): void {
     if (destination === "calendar" || destination === "projects") showSection(destination);
     else openPage(destination);
@@ -1073,7 +1111,7 @@
     inert={sectionCovered}
     aria-hidden={sectionCovered ? "true" : undefined}
   >
-    {#if section === "projects"}
+    {#if topBarVisible}
     <MobileTopBar
       {SearchFieldSurface}
       {searchFieldFailure}
@@ -1085,39 +1123,52 @@
     <main bind:this={sectionElement} class="relative min-h-0 min-w-0 flex-1 overflow-hidden" style="background-color: var(--cal-bg);">
       <!-- A new tab shows an empty page over the last place, which stays mounted so leaving the new tab is instant. While it shows, the place
            is its own stacking context, so none of its layers, such as the Calendar create button, paint above the page. -->
-      <div class="h-full" class:isolate={blankTab} inert={blankTab} aria-hidden={blankTab ? "true" : undefined}>
-        {#if loadError}
-          <div class="flex h-full p-6">
-            <Notice
-              layout="fill"
-              class="text-sm"
-              message={t("common.viewLoadFailed", currentTitle)}
-              copy={loadError.message}
-              onRetry={retryWorkspaceLoad}
+      {#if !projectSetupShown}
+        <div class="h-full" class:isolate={blankTab} inert={blankTab} aria-hidden={blankTab ? "true" : undefined}>
+          {#if loadError}
+            <div class="flex h-full p-6">
+              <Notice
+                layout="fill"
+                class="text-sm"
+                message={t("common.viewLoadFailed", currentTitle)}
+                copy={loadError.message}
+                onRetry={retryWorkspaceLoad}
+              />
+            </div>
+          {:else if showsCalendar && CalendarSurface}
+            <CalendarSurface initialViewMode="day" mobileLayout />
+          {:else if workspaceSurface === "projects" && ProjectsSurface && projectViewComponents}
+            <ProjectsSurface
+              mobileLayout
+              viewComponents={projectViewComponents}
             />
-          </div>
-        {:else if showsCalendar && CalendarSurface}
-          <!-- One Calendar serves the Calendar section and a Calendar tab, so moving between them keeps its state. -->
-          <CalendarSurface initialViewMode="day" mobileLayout />
-        {:else if workspaceSurface === "projects" && ProjectsSurface && projectViewComponents}
-          <ProjectsSurface
-            mobileLayout
-            viewComponents={projectViewComponents}
-          />
-        {:else if workspaceSurface === "notes" && NotesSurface}
-          <NotesSurface mobileLayout inProject={projectContentOpen} projectViewSwitcher={projectContentOpen ? projectContentViews : undefined} />
-        {:else if workspaceSurface === "chat" && ChatSurface}
-          <ChatSurface projectViewSwitcher={projectContentOpen ? projectContentViews : undefined} />
-        {:else if currentDeferredSurface}
-          {@render deferredSurfacePlaceholder(currentDeferredSurface, t(`titleBar.tab.${workspaceSurface}`))}
-        {:else}
-          <div class="flex h-full items-center justify-center">
-            {@render loadingRing()}
-          </div>
+          {:else if workspaceSurface === "notes" && NotesSurface}
+            <NotesSurface mobileLayout inProject={projectContentOpen} projectViewSwitcher={projectContentOpen ? projectContentViews : undefined} />
+          {:else if workspaceSurface === "chat" && ChatSurface}
+            <ChatSurface projectViewSwitcher={projectContentOpen ? projectContentViews : undefined} />
+          {:else if currentDeferredSurface}
+            {@render deferredSurfacePlaceholder(currentDeferredSurface, t(`titleBar.tab.${workspaceSurface}`))}
+          {:else}
+            <div class="flex h-full items-center justify-center">
+              {@render loadingRing()}
+            </div>
+          {/if}
+        </div>
+        {#if blankTab}
+          <div class="absolute inset-0 z-1" style="background-color: var(--cal-bg);" data-mobile-new-tab-page></div>
         {/if}
-      </div>
-      {#if blankTab}
-        <div class="absolute inset-0 z-1" style="background-color: var(--cal-bg);" data-mobile-new-tab-page></div>
+      {/if}
+      {#if ProjectSetupSurface && (projectSetupShown || projectSetupStarted)}
+        <!-- It stays mounted behind another section or tab, so nothing typed is lost. The shell already ends above the
+             keyboard, so the screen leaves no room for it. -->
+        <div
+          class="h-full"
+          class:hidden={!projectSetupShown}
+          style="--page-keyboard-inset: 0px; --background: var(--cal-bg);"
+          inert={!projectSetupShown}
+        >
+          <ProjectSetupSurface listsInvitations onDone={finishProjectSetup} />
+        </div>
       {/if}
     </main>
   </div>

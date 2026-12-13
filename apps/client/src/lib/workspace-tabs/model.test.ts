@@ -456,6 +456,25 @@ describe("workspace tab persistence", () => {
     expect(parsed?.closed).toEqual([]);
   });
 
+  it("drops the splits and groups that lose their tabs to an unavailable kind", () => {
+    const group = { id: "g", name: "Planning", color: 1 };
+    const raw = {
+      tabs: [
+        { id: "a", location: kindLocation("calendar"), groupId: "g" },
+        { id: "b", location: kindLocation("projects") },
+      ],
+      activeTabId: "a",
+      splits: [{ tabIds: ["a", "b"], orientation: "stacked", ratio: 0.5 }],
+      groups: [group],
+    };
+    const parsed = parseWorkspaceTabsState(raw, ["projects", "notes"]);
+    expect(parsed?.tabs.map((entry) => entry.id)).toEqual(["b"]);
+    expect(parsed?.activeTabId).toBe("b");
+    expect(parsed?.splits).toEqual([]);
+    expect(parsed?.groups).toEqual([]);
+    expect(parseWorkspaceTabsState(raw, ["notes"])).toBeNull();
+  });
+
   it("returns null when no usable tab remains", () => {
     expect(parseWorkspaceTabsState({ tabs: [] }, ALL_KINDS)).toBeNull();
     expect(parseWorkspaceTabsState("tabs", ALL_KINDS)).toBeNull();

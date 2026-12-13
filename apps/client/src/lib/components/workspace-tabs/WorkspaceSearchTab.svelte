@@ -113,9 +113,9 @@
       )
       : [],
   );
-  /** Calendar is always a place; the Projects area is one only while there is no project to land in instead. */
+  /** Calendar is a place wherever tabs can show it; the Projects area is one only while there is no project to land in instead. */
   const apps = $derived<SearchAppSource[]>(
-    availableAppViews()
+    tabs.kinds
       .filter((view) => view === "calendar" || (view === "projects" && projects.projects.length === 0))
       .map((view) => ({ id: view, title: workspaceTabKindLabel(view, t) })),
   );

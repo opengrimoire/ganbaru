@@ -41,7 +41,7 @@ Groups organize projects, and a project may also stand outside every group. Sett
 
 ## First project
 
-A fresh vault holds no groups and no projects. Projects, Notes, and Chat offer to create the first project in place, outside every group, instead of showing an empty workspace, and Calendar and Focus work without one.
+A fresh vault holds no groups and no projects. Projects, Notes, and Chat offer to create the first project in place, outside every group, instead of showing an empty workspace, and Calendar and Focus work without one. While a vault has no projects, because none were added yet or all were deleted, the onboarding's projects screen also comes back: on phones it fills the Projects page, and on desktop it opens as a dialog when the person asks for a new tab.
 
 ## Project names
 

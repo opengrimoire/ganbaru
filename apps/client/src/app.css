@@ -573,8 +573,14 @@ html[data-shell="mobile"] *::-webkit-scrollbar {
  * A scrolling onboarding screen with text fields. The soft keyboard covers its lower part and the navigation below it,
  * and the screen keeps its size so what is behind the keyboard is already drawn when the keyboard leaves. It only gains
  * the room to scroll a focused field above the keyboard, which the bottom scroll fade does not announce.
+ *
+ * Its column is as wide as the screen's container, so the scrollbar lies over the side margin: the content neither moves
+ * when it appears nor loses its alignment with the navigation.
  */
 .onboarding-scroller {
+  display: grid;
+  grid-template-columns: 100cqw;
+  align-content: start;
   padding-bottom: max(0px, var(--page-keyboard-inset) - var(--onboarding-nav-height, 0px));
 }
 /* The scrollbar starts beside the title instead of in the corner. */

@@ -33,8 +33,9 @@
   /**
    * The welcome screen where the person adds the projects they work on and, if they want, groups them. It is a list to
    * type into, where each project shows its picture as it is written: Enter goes to the next name, and Enter on the empty
-   * last one moves on. Touch draws boxed sections with large rows; desktop draws one list of compact rows. The
-   * picture of a project opens its picture and group to edit, in a panel or, on touch, in a sheet.
+   * last one moves on. Touch draws boxed sections with large rows; desktop draws one list of compact rows, with
+   * the projects of a group slightly indented. The picture of a project opens its picture and group to edit, in a panel
+   * or, on touch, in a sheet.
    * Nothing is required, so an empty list simply creates nothing. The host keeps `editor` while the screens change and
    * saves it when the person moves on.
    */
@@ -74,7 +75,7 @@
         list: "",
         section: "flex min-w-0 flex-col",
         groupSection: "mt-6",
-        groupRows: "flex min-w-0 flex-col",
+        groupRows: "flex min-w-0 flex-col pl-4",
         row: "group/row border-b border-border",
         groupRow: "group/row border-b border-border",
         picture: "mr-3 grid h-11 w-8 shrink-0 place-items-center",

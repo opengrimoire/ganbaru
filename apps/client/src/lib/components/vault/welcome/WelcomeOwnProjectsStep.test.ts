@@ -4,7 +4,10 @@ import { mount, tick, unmount } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { activateIsolatingKeyboardLayer } from "$lib/modal-focus";
 import { createOwnProjectsEditor, type OwnProjectsEditor, type OwnProjectsStore } from "$lib/vault/own-projects-editor.svelte";
+import { revealInScroller } from "$lib/utils/scroll-reveal";
 import WelcomeOwnProjectsStep from "./WelcomeOwnProjectsStep.svelte";
+
+vi.mock("$lib/utils/scroll-reveal", () => ({ revealInScroller: vi.fn() }));
 
 /** A Projects store with nothing saved, for a screen that only edits. */
 const EMPTY_STORE: OwnProjectsStore = {
@@ -53,6 +56,19 @@ describe("own projects picture panel", () => {
     await unmount(component);
     deactivateHost();
     root.remove();
+  });
+
+  it("scrolls to a new group with its projects and the button after it", async () => {
+    vi.mocked(revealInScroller).mockClear();
+    const create = () => [...root.querySelectorAll("button")].find((button) => button.textContent?.includes("Create a group"))!;
+    create().click();
+    await vi.waitFor(() => expect(revealInScroller).toHaveBeenCalledOnce());
+    const [, first, last] = vi.mocked(revealInScroller).mock.calls[0];
+    const name = root.querySelector(`input[data-own-project-field="${editor.groups[1].key}"]`);
+    expect(document.activeElement).toBe(name);
+    expect(first.contains(name)).toBe(true);
+    expect(first.querySelectorAll("li")).toHaveLength(1);
+    expect(last).toBe(create());
   });
 
   const pictureOf = (key: string) => root.querySelector<HTMLButtonElement>(`button[data-own-project-picture="${key}"]`)!;

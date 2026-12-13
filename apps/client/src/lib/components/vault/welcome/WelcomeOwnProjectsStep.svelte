@@ -13,8 +13,10 @@
   import { BUILD_PLATFORM_PROFILE } from "$lib/platform";
   import { createProjectPictureEditor, type ProjectPictureTarget } from "$lib/projects/picture-editor.svelte";
   import { getProjects } from "$lib/stores/projects.svelte";
+  import { getViewport } from "$lib/stores/viewport.svelte";
   import { cn } from "$lib/utils";
   import { scrollEdgeFadeAction } from "$lib/utils/scroll-edge-fade";
+  import { revealInScroller } from "$lib/utils/scroll-reveal";
   import { moveTextInputCaretToPointer } from "$lib/utils/text-input-caret";
   import { createOwnProjectsEditor, type OwnGroupRow, type OwnProjectRow, type OwnProjectsEditor } from "$lib/vault/own-projects-editor.svelte";
   import {
@@ -100,7 +102,9 @@
   ] as const;
 
   const list = editor ?? createOwnProjectsEditor(getProjects(), deletePicture);
+  const viewport = getViewport();
   let root = $state<HTMLElement | null>(null);
+  let scroller = $state<HTMLElement | null>(null);
   /** The project or group whose picture was opened last, which keeps the focus and any error once it closes. */
   let pictureKey = $state<string | null>(null);
   let pictureOpen = $state(false);
@@ -150,12 +154,27 @@
     editor = list;
     void load();
     // A soft keyboard would cover the screen before the person has read it.
-    if (!touch) focusField(list.rowsOf(null).at(-1)?.key ?? null);
+    if (!touch) focusField(list.rowsOf(null).at(-1)?.key ?? null, true);
   });
 
-  function focusField(key: string | null): void {
+  function focusField(key: string | null, instant = false): void {
     if (key === null) return;
-    root?.querySelector<HTMLInputElement>(`input[data-own-project-field="${key}"]`)?.focus();
+    focusInView(root?.querySelector<HTMLInputElement>(`input[data-own-project-field="${key}"]`) ?? null, instant);
+  }
+
+  /**
+   * Focuses a control of a project or group and scrolls to show it whole, a group with its projects, along with what
+   * comes after it, such as the next name to fill or the button that creates a group.
+   */
+  function focusInView(element: HTMLElement | null, instant = false): void {
+    if (!element) return;
+    element.focus({ preventScroll: true });
+    const row = element.closest("li");
+    const section = element.closest("[role='group']") ?? row?.parentElement;
+    const place = row ?? section;
+    if (!scroller || !place) return;
+    const next = place.nextElementSibling ?? section?.nextElementSibling ?? place;
+    revealInScroller(scroller, place, next, { visibleBottom: viewport.visibleBottom, instant });
   }
 
   function pictureElement(): HTMLButtonElement | null {
@@ -178,7 +197,7 @@
   /** Follows a project to the group it was moved to, which can be off screen. */
   function showMovedProject(): void {
     pictureOpen = false;
-    void tick().then(() => pictureElement()?.focus());
+    void tick().then(() => focusInView(pictureElement()));
   }
 
   /** Names a project or group to assistive technology, also before it has a name. */
@@ -378,7 +397,7 @@
 {/snippet}
 
 <section bind:this={root} class="relative flex h-full flex-col">
-  <div use:scrollEdgeFadeAction={{ edges: "bottom" }} class="onboarding-scroller min-h-0 flex-1 overflow-x-hidden overflow-y-auto">
+  <div bind:this={scroller} use:scrollEdgeFadeAction={{ edges: "bottom" }} class="onboarding-scroller min-h-0 flex-1 overflow-x-hidden overflow-y-auto">
     <div
       class={cn(WELCOME_COLUMN_CLASS, WELCOME_TOP_PADDING_CLASS, "flex flex-col gap-6 pb-4 @min-[860px]:gap-10 @min-[860px]:pb-6")}
       inert={list.saving}
